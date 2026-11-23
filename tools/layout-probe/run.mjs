@@ -369,7 +369,7 @@ const CHECKS = [
         v.disabled.length === 0 &&
         enabled.length >= 2 &&
         enabled.some((x) => x.includes('助手（内置）')) &&
-        ['沉淀起草者', '记忆整理者', '智能体生成者', '编排生成者'].every(
+        ['技能生成者', '记忆整理者', '智能体生成者', '编排生成者'].every(
           (n) => !enabled.some((x) => x.includes(n)),
         )
       )

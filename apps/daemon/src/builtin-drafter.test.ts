@@ -29,9 +29,13 @@ import { ulid } from '@agentdeck/protocol'
 import type { Agent, WorkspaceId } from '@agentdeck/protocol'
 import {
   DRAFTER_INSTRUCTIONS_BODY,
+  DRAFTER_INSTRUCTIONS_HISTORY,
+  DRAFTER_INSTRUCTIONS_PREVIOUS,
   DRAFTER_INSTRUCTIONS_V1,
   DRAFTER_NAME,
   DRAFTER_NAME_LEGACY,
+  DRAFTER_NAME_PREVIOUS,
+  DRAFTER_NAME_SUFFIXED,
   ensureBuiltinAgents,
   ensureBuiltinDrafter,
   ensureBuiltinMemoryTidy,
@@ -130,18 +134,52 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
     assert.equal(after.instructions, '我们团队的规范：每条 skill 都要带一个检查清单。')
   })
 
-  test('★★★ 名字还是旧默认「起草者」⇒ 同步成「沉淀起草者」', async () => {
-    const mine = (await drafterOf())!
-    await store.insertAgent({ ...mine, name: DRAFTER_NAME_LEGACY })
+  test('★★★ 名字还是旧默认（起草者 / 沉淀起草者）⇒ 同步成「技能生成者」', async () => {
+    /*
+     * ★ D267：改名「沉淀起草者 → 技能生成者」之后，**两种旧默认都要认出来**——
+     *   只认最早那个的话，上一版装过的工作区会永远停在旧名字上（界面只读，改不了）。
+     */
+    await ensureBuiltinDrafter(store, WS)
+    for (const legacy of [DRAFTER_NAME_LEGACY, DRAFTER_NAME_PREVIOUS, DRAFTER_NAME_SUFFIXED]) {
+      const mine = await drafterOf()
+      assert.ok(mine, '工作区里要有一条起草者')
+      await store.insertAgent({ ...mine, name: legacy })
+      const result = await ensureBuiltinDrafter(store, WS)
+      assert.equal(result.action, 'healed', `旧默认名「${legacy}」必须被认出来并同步`)
+      const after = (await drafterOf())!
+      assert.equal(after.name, DRAFTER_NAME)
+    }
+  })
+
+  test('★★★ 旧自称（「沉淀起草者」那一版指令）也会被换成新身份——改名不能只改一半', async () => {
+    // 自足：先保证有一条起草者（不依赖前一条测试的副作用）
+    await ensureBuiltinDrafter(store, WS)
+    const mine = await drafterOf()
+    assert.ok(mine, '工作区里要有一条起草者')
+    // 直接用"改名之前那一份默认"（带旧自称）铺进去，模拟"上一版装过"的工作区
+    assert.ok(
+      DRAFTER_INSTRUCTIONS_HISTORY.includes(DRAFTER_INSTRUCTIONS_PREVIOUS),
+      '带旧自称的那一份必须在历史里（否则老工作区升不上来）',
+    )
+    assert.ok(DRAFTER_INSTRUCTIONS_PREVIOUS.includes('平台内置的沉淀起草者'), '这一份里写着旧自称')
+    await store.insertAgent({
+      ...mine,
+      name: DRAFTER_NAME_PREVIOUS,
+      instructions: DRAFTER_INSTRUCTIONS_PREVIOUS,
+    })
 
     const result = await ensureBuiltinDrafter(store, WS)
-    assert.equal(result.action, 'healed', '旧默认名字必须被认出来并同步')
+    assert.equal(result.action, 'healed')
     const after = (await drafterOf())!
     assert.equal(after.name, DRAFTER_NAME)
+    assert.ok(after.instructions.includes('技能生成者'), '身份正文里的自称也要换过来')
+    assert.ok(!after.instructions.includes('沉淀起草者'), '不许留旧自称')
   })
 
   test('★★★ 使用者改过的名字必须活过对账（判据是"旧默认"，不是"与默认不同"）', async () => {
-    const mine = (await drafterOf())!
+    await ensureBuiltinDrafter(store, WS)
+    const mine = await drafterOf()
+    assert.ok(mine, '工作区里要有一条起草者')
     await store.insertAgent({ ...mine, name: '我改的起草者' })
 
     const result = await ensureBuiltinDrafter(store, WS)

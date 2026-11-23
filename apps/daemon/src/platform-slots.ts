@@ -224,10 +224,10 @@ export async function slotOf(
   return legacySlotOf(agent)
 }
 
-/** 给界面/日志的一句中文件名（"沉淀起草者" 这种），未知槽位给通用说法。 */
+/** 给界面/日志的一句中文件名（"技能生成者" 这种），未知槽位给通用说法。 */
 export const SLOT_LABELS: Record<PlatformSlot, string> = {
   assistant: '助手',
-  drafter: '沉淀起草者',
+  drafter: '技能生成者',
   'memory-tidy': '记忆整理者',
   'agent-maker': '智能体生成者',
   'workflow-maker': '编排生成者',

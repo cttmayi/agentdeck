@@ -40,7 +40,7 @@ const BUNDLED_ROOT = fileURLToPath(new URL('../catalog/material/', import.meta.u
 const PACK_LABEL: Record<MaterialPack, string> = {
   orchestration: '编排写法（给「编排生成者」）',
   agent: '智能体写法（给「智能体生成者」）',
-  skill: '技能写法（给「技能起草者」）',
+  skill: '技能写法（给「技能生成者」）',
 }
 
 export interface SeedMaterialOptions {

@@ -194,7 +194,8 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       //    `workflows/<id>/workflow.json` + `main.js`，D224），所以这里传一份数组进去，
       //    并断言它**一个字节都没被动过**——"只报不改"。
       const workflows = [
-        { name: '老编排', code: "await flow([agent('沉淀起草者')], '{{task}}')" },
+        // ★ D267：用**当前**默认名（内置成员不可被编排引用 ⇒ 必须被点名）
+        { name: '老编排', code: "await flow([agent('技能生成者')], '{{task}}')" },
       ]
       const snapshot = JSON.stringify(workflows)
       await reconcileStartup({

@@ -814,7 +814,7 @@
             cards().find(
               (c) => (c.querySelector('strong')?.textContent ?? '').includes(needle),
             ) ?? null
-          const drafterRow = rowOf('起草者')
+          const drafterRow = rowOf('技能生成者')
           facts['agents.drafterRowFound'] = !!drafterRow
           /*
            * ⚠️ 2026-11（D155）：这里原来还量"起草者那一行的**徽标**写着「起草」"。
@@ -1236,10 +1236,10 @@
               // ★ 2026-11（D161）：这里原来选「助手」当"自建 agent"的样本——它现在是**平台成员**
               //   （只读），所以换成本探针自己造的自建夹具（`短名`，见 run.mjs 的长名字夹具）。
               await selectAgentByName('短名')
-              await selectAgentByName('起草者')
+              await selectAgentByName('技能生成者')
             }
           }
-          const picked = await selectAgentByName('起草者')
+          const picked = await selectAgentByName('技能生成者')
           if (!picked) {
             if (prevName !== '') await selectAgentByName(prevName)
             return { found: false }
@@ -1387,7 +1387,7 @@
               memorySwitch: d().querySelector('[data-memory-enabled]') !== null,
             }
           }
-          if (!(await selectAgentByName('起草者'))) return { found: false }
+          if (!(await selectAgentByName('技能生成者'))) return { found: false }
           const builtin = shape()
           if (!(await selectAgentByName('短名'))) return { found: false }
           const own = shape()
@@ -5822,7 +5822,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             d().querySelector('[data-list-group="builtin"]')?.getAttribute('aria-expanded') ===
             'true'
           await expandAllGroups()
-          const drafterRow2 = rowOf('起草者')
+          const drafterRow2 = rowOf('技能生成者')
           if (drafterRow2) {
             click(drafterRow2)
             /**

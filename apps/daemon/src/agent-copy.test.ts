@@ -317,7 +317,8 @@ describe('★ 老工作区：已有的成员被认领进槽位表，名字与接
         `所有内置成员的名字都不该再带后缀（实际：${agents.map((a) => a.name).join('、')}）`,
       )
       for (const [name, slot] of [
-        ['沉淀起草者', 'drafter'],
+        // ★ D267：改名后这里必须是新默认名（旧默认名只在"老数据认领"那一档出现）
+        ['技能生成者', 'drafter'],
         ['记忆整理者', 'memory-tidy'],
         ['智能体生成者', 'agent-maker'],
         ['编排生成者', 'workflow-maker'],

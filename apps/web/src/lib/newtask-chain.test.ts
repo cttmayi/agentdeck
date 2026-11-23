@@ -83,7 +83,7 @@ describe('★ 任务执行者候选：只留能接活的，内置的带标识', 
     const all = [
       user('u1', '我的执行者', ['chat', 'task', 'workflow']),
       platform('a1', '助手', ['chat', 'task', 'workflow']),
-      platform('d1', '沉淀起草者', ['action:skill-draft']),
+      platform('d1', '技能生成者', ['action:skill-draft']),
       platform('m1', '记忆整理者', ['action:memory-tidy']),
       platform('k1', '智能体生成者', ['chat', 'action:agent-commit']),
     ]

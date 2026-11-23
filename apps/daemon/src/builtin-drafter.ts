@@ -125,7 +125,12 @@ export function builtinKindOf(
  */
 
 /**
- * 内置起草者的默认名字（使用者可改，改名不影响它是不是内置——认的是 `builtin` + `role`）。
+ * 内置「技能生成者」的默认名字（使用者可改；是不是内置认的是 `builtin` + `role`）。
+ *
+ * ★ 2026-11（D267，使用者："沉淀起草者 适合改名叫 技能生成者 吗？" → 选「技能生成者」）：
+ *   三个生成者现在按**产物**同名：编排生成者 / 智能体生成者 / **技能生成者**。
+ *   它干的活就是"把素材写成一条可复用的 skill"，产物只有技能（沉淀成 Agent 那条分支
+ *   D191 已删），所以这个名字比"起草者"准确。
  *
  * ★ 2026-11（使用者："内置智能体的名字'起草者'是不是应该改名为'沉淀起草者'，
  *   不然很容易误解"）：改成「沉淀起草者」——它干的是**沉淀这条链**的
@@ -150,7 +155,7 @@ export const ASSISTANT_NAME = '助手'
 export const ASSISTANT_INSTRUCTIONS =
   '你是一个严谨的协作者。先理解任务，再动手；报告要写清楚结论与不确定的地方。'
 
-export const DRAFTER_NAME = '沉淀起草者'
+export const DRAFTER_NAME = '技能生成者'
 
 /**
  * 改名前的**两个旧默认值**（迁移判据，见 `ensureBuiltinDrafter`）。
@@ -162,6 +167,13 @@ export const DRAFTER_NAME = '沉淀起草者'
 export const DRAFTER_NAME_LEGACY = '起草者（内置）'
 /** ★ 2026-11（D161）：**上一版默认名**（带「（内置）」后缀）。它要被认出来并同步成新默认名。 */
 export const DRAFTER_NAME_SUFFIXED = '沉淀起草者（内置）'
+/**
+ * ★ 2026-11（D267）：改名前的默认名（D143 那一版起用的「沉淀起草者」）。
+ *
+ * 老工作区里那条记录的字面名字就是它；不认出来它就会永远停在旧名字上（界面只读，
+ * 使用者改不了）。判据与另外两个旧默认一样：**逐字相等**才动。
+ */
+export const DRAFTER_NAME_PREVIOUS = '沉淀起草者'
 
 /**
  * 默认指令。
@@ -226,7 +238,7 @@ export const DRAFTER_NAME_SUFFIXED = '沉淀起草者（内置）'
  * 一处。
  */
 export const DRAFTER_INSTRUCTIONS_BODY =
-  '你是平台内置的沉淀起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
+  '你是平台内置的技能生成者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
   '素材不足以支撑时如实说，不要硬凑。' +
   '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
   '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
@@ -239,6 +251,19 @@ export const DRAFTER_INSTRUCTIONS = withConduct(DRAFTER_INSTRUCTIONS_BODY)
 const OLD_V8_INSTRUCTIONS = withConduct(
   '你是平台内置的沉淀起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
     '素材不足以支撑时如实说，不要硬凑。',
+)
+/**
+ * ★ D267：改名（沉淀起草者 → 技能生成者）之前的那一份——第一句自称是旧名字。
+ *
+ * 导出给测试用（要钉住"它在历史里、且能被一次治好"）；`DRAFTER_INSTRUCTIONS_HISTORY`
+ * 里也必须有它，否则老工作区那条记录的正文永远改不过来。
+ */
+export const DRAFTER_INSTRUCTIONS_PREVIOUS = withConduct(
+  '你是平台内置的沉淀起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
+    '素材不足以支撑时如实说，不要硬凑。' +
+    '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
+    '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
+    '`checklist.md` 是入库前平台会逐条体检的项——照着写，别等入库被拒再改。',
 )
 
 /** 内置「记忆整理者」的默认名字（与起草者同一套：名字可改，认的是 `builtin` + `role`）。 */
@@ -1150,7 +1175,7 @@ export function builtinDefaultsOf(kind: BuiltinKind): {
     }
   }
   if (kind === 'drafter') {
-    return { name: DRAFTER_NAME, instructions: DRAFTER_INSTRUCTIONS_BODY, label: '平台内置的沉淀起草者（沉淀这条链的作者）' }
+    return { name: DRAFTER_NAME, instructions: DRAFTER_INSTRUCTIONS_BODY, label: '平台内置的技能生成者（沉淀这条链的作者）' }
   }
   if (kind === 'memory-tidy') {
     return {
@@ -1340,7 +1365,11 @@ const OLD_V6_INSTRUCTIONS =
   瞬时错误都算）；证据不足以支持改动时同理。
 `
 
-const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
+/**
+ * 历史默认指令（判据是"**逐字等于某一版历史默认**"，不是"与当前不同"——后者会覆盖
+ * 使用者自己写的那份）。导出给测试用（D267）。
+ */
+export const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
   DRAFTER_INSTRUCTIONS_V1,
   DRAFTER_INSTRUCTIONS_V2,
   // 分批第 48 批：专属从 3 条扩到 8 条之后，把 47 那一份（419 字）也认出来
@@ -1359,6 +1388,8 @@ const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
   OLD_V7_INSTRUCTIONS,
   // D257：加"先读 material/skill/"之前的那一份
   OLD_V8_INSTRUCTIONS,
+  // D267：改名（沉淀起草者 → 技能生成者）之前的那一份（自称还是旧名字）
+  DRAFTER_INSTRUCTIONS_PREVIOUS,
 ]
 
 /**
@@ -1883,44 +1914,47 @@ async function ensureBuiltinDrafterInner(
     claimSlot(slots, 'drafter', agent.id as string)
     return { action: 'created', agentId: agent.id as string }
   }
+  /*
+   * ══════════════════════════════════════════════════════════════════
+   * 自愈的两件事：**名字** 与 **指令**（一次对账里一起做完）
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * 判据都是"**逐字等于某个历史默认**"，不是"与当前默认不同"——后者会覆盖使用者
+   * 自己写的那份（名字可改、指令可改，那是他的资产）。
+   *
+   * ★ D267：改名那一轮发现"一次只治一样"的毛病：老工作区里那条记录的**名字**是
+   *   「沉淀起草者」、**指令**里的自称也是「沉淀起草者」。原来名字分支直接 return，
+   *   指令得等下一次启动才被治——中间那段时间它叫技能生成者、却自称被废弃的那个。
+   *   现在两件事一起算，最后只写一次库（`why` 里把两件事都说出来）。
+   */
+  const why: string[] = []
+  let next = found
   if (found.instructions.trim() === '') {
     // 指令被清空 ⇒ 起草 run 拿到的身份是空的，产出会变成"随便写写"。补回默认。
-    await store.insertAgent({ ...found, instructions: DRAFTER_INSTRUCTIONS_BODY, updatedAt: Date.now() })
-    return { action: 'healed', agentId: found.id as string, why: '指令被清空了' }
+    next = { ...next, instructions: DRAFTER_INSTRUCTIONS_BODY }
+    why.push('指令被清空了')
+  } else if (DRAFTER_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(next))) {
+    // ★ 分批第 31 批：平台改了默认指令，老工作区要跟上来。
+    next = { ...next, instructions: DRAFTER_INSTRUCTIONS_BODY }
+    why.push('内置指令还是旧版')
   }
-  // ★ 2026-11（使用者："名字'起草者'是不是应该改名为'沉淀起草者'"）：老工作区里
-  //    名字还是旧默认「起草者」的同步成「沉淀起草者」。判据是
-  //    "逐字等于旧默认值"——使用者**改过的名字**（自定义）不动（内置智能体的名字
-  //    可改，认的是 `builtin` + `role`，不靠名字认身份）。
   /*
-   * ★ 2026-11（D161）：名字里的「（内置）」后缀去掉了（使用者："内置智能体的名称都有一个
-   *   『（内置）』，不好看，有没有简洁的表达"）。所以**两种旧形态**都要认出来并同步：
-   *   「起草者」（更早的默认）与「沉淀起草者」（上一版默认）。
+   * ★ 2026-11（D161 / D267）：名字的旧默认一共三种形态，都要认出来并同步：
+   *   「起草者（内置）」（更早的）、「沉淀起草者（内置）」（D161 之前）、
+   *   「沉淀起草者」（D143 起、D267 之前）。判据同样是**逐字相等**——使用者改过的
+   *   名字（自定义）一个字都不动（内置认的是 `owner` + 槽位表，不靠名字认身份）。
    */
-  if (found.name === DRAFTER_NAME_LEGACY || found.name === DRAFTER_NAME_SUFFIXED) {
-    await store.insertAgent({ ...found, name: DRAFTER_NAME, updatedAt: Date.now() })
-    return { action: 'healed', agentId: found.id as string, why: '内置名字还是旧默认（去掉「（内置）」后缀）' }
+  if (
+    found.name === DRAFTER_NAME_LEGACY ||
+    found.name === DRAFTER_NAME_SUFFIXED ||
+    found.name === DRAFTER_NAME_PREVIOUS
+  ) {
+    next = { ...next, name: DRAFTER_NAME }
+    why.push('内置名字还是旧默认')
   }
-  // ══════════════════════════════════════════════════════════════════
-  // ★ 分批第 31 批：**平台改了默认指令，老工作区要跟上来**
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // 使用者问："当前是不是没有使用 智能体『起草者』"。量下来不是"没用它"，
-  // 是**它的规则还停在旧版**：代码默认 462 字、盘上 288 字，逐字等于"当前默认去掉
-  // 3b 那条"——第 26 批加的「使用者的要求是默认约定」从没进过起草者的身份块。
-  //
-  // 判据是"逐字等于某个历史默认"，不是"与当前默认不同"：后者会覆盖使用者自己写的指令。
-  if (DRAFTER_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(found))) {
-    await store.insertAgent({
-      ...found,
-      instructions: DRAFTER_INSTRUCTIONS_BODY,
-      updatedAt: Date.now(),
-    })
-    return {
-      action: 'healed',
-      agentId: found.id as string,
-      why: '内置指令还是旧版（使用者的要求要当默认约定，见第 3b 条）',
-    }
+  if (why.length > 0) {
+    await store.insertAgent({ ...next, updatedAt: Date.now() })
+    return { action: 'healed', agentId: found.id as string, why: why.join('；') }
   }
   return { action: 'left-alone', agentId: found.id as string }
 }
