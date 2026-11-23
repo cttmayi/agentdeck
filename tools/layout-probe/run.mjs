@@ -1834,6 +1834,7 @@ const CHECKS = [
     key: 'skills.sourceUnderName',
     label:
       '★★★ 「来源」不在列里、也不带徽标：它是**技能名下面那行淡色小字**（D266），'
+      + '写成 `来源: <来源标识>`（提炼的那条就是 `来源: mine:<名字>`，不再拼「我提炼的 ·」）；'
       + '本地装进来的那条写着来源目录；主表里一枚 `.badge` 都没有',
     ok: (v) =>
       !!v &&
@@ -1842,6 +1843,7 @@ const CHECKS = [
       v['有来源行的技能数'] >= 1 &&
       v['来源在名字下面'] === true &&
       v['本地那行带着目录'] === true &&
+      v['提炼那条写成来源标识'] === true &&
       Array.isArray(v['表头']) &&
       !v['表头'].includes('来源'),
     show: (v) => JSON.stringify(v),

@@ -3714,6 +3714,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 const main = d().querySelector('.main table')
                 const sourceLines = [...(main?.querySelectorAll('[data-skill-source]') ?? [])]
                 const localLine = localRow?.querySelector('[data-skill-source]') ?? null
+                // 提炼的那条（夹具 `probe-mine`）：来源行应当**只有** `mine:…`，不再拼「我提炼的」
+                const mineRow = [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
+                  [...r.querySelectorAll('code, .skill-slug')].some(
+                    (c) => text(c) === 'probe-mine',
+                  ),
+                )
+                const mineLine = mineRow?.querySelector('[data-skill-source]') ?? null
                 return {
                   本地装进来的那行还在: !!localRow,
                   主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
@@ -3725,6 +3732,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                   本地那行带着目录: (text(localLine) ?? '').includes(
                     installedSkill?.localDir ?? '@@',
                   ),
+                  提炼那条写成来源标识: (() => {
+                    const t2 = (text(mineLine) ?? '').trim()
+                    return (
+                      t2.startsWith('来源: mine:') &&
+                      !t2.includes('我提炼的') &&
+                      !t2.includes('·')
+                    )
+                  })(),
+                  提炼那条的来源行: (text(mineLine) ?? '').trim(),
                   表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
                     (text(th) ?? '').trim(),
                   ),

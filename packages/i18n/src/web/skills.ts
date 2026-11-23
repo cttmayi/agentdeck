@@ -267,8 +267,11 @@ export const skillsText = {
   'skills.historyNoChanges': { zh: '与上一版一字不差', en: 'Identical to the previous version' },
   'skills.historyChanges': { zh: '相对上一版：{n} 个文件', en: 'vs previous: {n} files' },
   'skills.historyCompareFailed': { zh: '对比没算出来：{reason}', en: 'Compare failed: {reason}' },
-  /** 本地目录装进来的那条：来源写成**那个目录**（D266 起在名字下面一行淡色小字里）。 */
-  'skills.fromDir': { zh: '来自 {dir}', en: 'From {dir}' },
+  /**
+   * 名字下面那一行的格式（D266）：**`来源: <值>`**，值是来源标识（`mine:…` / `github:…` /
+   * 本地目录路径），没有标识时退回「本机 / 远端 / 我提炼的」。
+   */
+  'skills.sourceLine': { zh: '来源: {value}', en: 'Source: {value}' },
 
   // ── 命令式文案：toast / confirm / 就地错误（事件回调里用 `tx`）──
   'skills.errEmptySource': {

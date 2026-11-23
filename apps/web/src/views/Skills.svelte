@@ -75,17 +75,26 @@
    */
   function sourceLineOf(skill: Skill): { text: string; title: string } {
     const ref = (skill.sourceRef ?? '').trim()
-    if (skill.localDir) {
-      return { text: $t('skills.fromDir', { dir: skill.localDir }), title: skill.localDir }
-    }
-    const label =
-      skill.source === 'mine'
-        ? $t('crystallize.mineBadge')
-        : skill.source === 'local'
-          ? $t('skills.sourceLocal')
-          : $t('skills.sourceRemote')
-    const text = ref === '' ? label : `${label} · ${ref}`
-    return { text, title: text }
+    /*
+     * ★ 2026-11（D266，使用者两次定稿）：名字下面那一行写成 **`来源: <值>`**，
+     *   值优先给**来源标识**（`mine:<名字>`、`github:owner/repo`、本地目录路径）——
+     *   那才是能对上的信息；没有标识时才退回「本机 / 远端 / 我提炼的」。
+     *
+     *   原话两版：
+     *     · 「"我提炼的 · mine:technical-writing-style" 改成 "mine:technical-writing-style"」
+     *     · 「"我提炼的 · mine:technical-writing-style" 改成 "来源: mine:technical-writing-style"」
+     *   所以这一页已经按 `我提炼的 / 安装的` 分组了，名字下面不必再说一遍"我提炼的"。
+     */
+    const value = skill.localDir
+      ? skill.localDir
+      : ref !== ''
+        ? ref
+        : skill.source === 'mine'
+          ? $t('crystallize.mineBadge')
+          : skill.source === 'local'
+            ? $t('skills.sourceLocal')
+            : $t('skills.sourceRemote')
+    return { text: $t('skills.sourceLine', { value }), title: value }
   }
 
   // ── 安装面板 ──
