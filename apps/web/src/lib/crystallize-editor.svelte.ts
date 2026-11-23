@@ -379,15 +379,69 @@ if (typeof window !== 'undefined') {
  * 空 id = 没装：起草请求就不带 `skillIds`（注入是**可选**的，不装也能沉淀）。
  */
 export const draftSkill = $state({
-  /** 装好后这条技能的 id（`POST /api/crystallize/draft` 的 `skillIds`）。 */
+  /** 装好的**第一份**的 id（老的 `id === ''` 判据仍然按"一份都没装"工作）。 */
   id: '',
   name: '',
   /** 最近一次扫描/安装的错误（界面上说清为什么装不上）。 */
   error: '',
+  /**
+   * ★ 2026-11（D270，使用者："点『一键按钮』，只安装了 distilly，没有安装 skill-creator"）：
+   * 沉淀用技能现在是**一组**（D269），所以这里记的是"这一组里装了哪几份"——
+   * 记的是**源名字**（`distilly` / `skill-creator`），不是库里的实际名。
+   */
+  installed: [] as string[],
 })
 
-/** 一键安装的那个地址（技能不预置在仓库里，装的是上游那份）。 */
-export const DISTILLY_SOURCE = 'https://github.com/titanwings/distilly'
+/**
+ * 沉淀线要装的**一组**技能（D269/D270）：平台替技能生成者维护的就是这一组，
+ * 一键安装要把**缺的那几份**都装上——只装一条会出现"点击一键安装，结果还差一份"。
+ *
+ * ⚠️ 地址就是上游那份（平台不预置技能内容）：
+ *   · `distilly`      —— titanwings/distilly（沉淀线一直在用的 persona 蒸馏器，自带 writer）；
+ *   · `skill-creator` —— anthropics/skills 里的 `skills/skill-creator`（写 skill 的通用写法）。
+ */
+export const DRAFT_SKILL_SOURCES = [
+  { name: 'distilly', url: 'https://github.com/titanwings/distilly' },
+  {
+    name: 'skill-creator',
+    url: 'https://github.com/anthropics/skills/tree/main/skills/skill-creator',
+  },
+] as const
+
+/** 兼容老引用（单条那版的地址）。 */
+export const DISTILLY_SOURCE = DRAFT_SKILL_SOURCES[0].url
+
+/**
+ * 把"这一组里装了哪几份"读进 `draftSkill`（一处读、两处界面用：沉淀设置 + 智能体页）。
+ *
+ * 匹配规则：名字**逐字相等**或带 `-<后缀>`（同名多条时安装会加后缀，`distilly-2`）；
+ * 这是唯一一处认法，别在组件里各写一份。
+ */
+export async function refreshDraftSkills(
+  list: Array<{ id: string; name: string }>,
+): Promise<void> {
+  const hits: Array<{ id: string; name: string }> = []
+  /** 命中的**源名字**（不是库里的实际名：同名多条会带 `-2` 后缀，判"缺不缺"要按源名）。 */
+  const matched: string[] = []
+  for (const src of DRAFT_SKILL_SOURCES) {
+    const hit = list.find((sk) => sk.name === src.name || sk.name.startsWith(`${src.name}-`))
+    if (hit) {
+      hits.push(hit)
+      matched.push(src.name)
+    }
+  }
+  draftSkill.installed = matched
+  draftSkill.id = hits[0]?.id ?? ''
+  draftSkill.name = hits[0]?.name ?? ''
+}
+
+/** 这一组里还缺哪几份（一键安装装的就是它们）。 */
+export function missingDraftSkills(): Array<{ name: string; url: string }> {
+  return DRAFT_SKILL_SOURCES.filter((src) => !draftSkill.installed.includes(src.name)).map((s) => ({
+    name: s.name,
+    url: s.url,
+  }))
+}
 
 /**
  * 单例。理由见文件头：一个页面只有一条沉淀被打开；`open()` 会整份重置。

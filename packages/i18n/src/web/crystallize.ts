@@ -371,8 +371,15 @@ export const crystallizeText = {
   'crystallize.artifactResize': { zh: '拖动调整产物栏宽度', en: 'Drag to resize the artifact pane' },
   // ── 沉淀用技能（分批第 173 批：注入式，但不预置在仓库里，由使用者自己装）──
   'crystallize.draftSkill': { zh: '沉淀用技能', en: 'Skill for drafting' },
-  'crystallize.draftSkillInstalled': { zh: '已装好：{name}（起草时会注入它）', en: 'Installed: {name} (injected while drafting)' },
-  'crystallize.draftSkillInstall': { zh: '一键安装 distilly', en: 'Install distilly' },
+  /*
+   * ⚠️ D270：`crystallize.draftSkillInstalled`（"已装好：{name}"）删掉了——那一句是"一条技能"
+   *   时代的话：一组技能时它只能说出第一条，剩下的看不见。现在改成一**份一行**
+   *   （`draftSkillDone` / `draftSkillMissing`）+ 装完的 note（`settingsInstalled`）。
+   */
+  'crystallize.draftSkillInstall': { zh: '一键安装（缺的那几份）', en: 'Install missing' },
+  /** ★ D270：一组技能，一份一行——装了 / 还缺 各一句。 */
+  'crystallize.draftSkillDone': { zh: '已安装', en: 'installed' },
+  'crystallize.draftSkillMissing': { zh: '还缺这一份', en: 'missing' },
   // ── 沉淀设置页（分批第 175 批）──
   /**
    * ★ 296 批（使用者："把名字也改一下'沉淀设置'改成'设置'"）：这一页就在沉淀页里，
@@ -390,7 +397,15 @@ export const crystallizeText = {
     zh: '还没安装：装好之前不能开始沉淀（起草者手里没有"怎么写"的那份依据）。',
     en: 'Not installed — crystallization cannot start until it is (the drafter would have no "how to write" reference).',
   },
-  'crystallize.settingsInstalled': { zh: '装好了，现在可以开始沉淀。', en: 'Installed — crystallization can start now.' },
+  /** ★ D270：一键安装装的是"缺的那几份"，note 里点名装上了哪些。 */
+  'crystallize.settingsInstalled': {
+    zh: '装好了：{names}。现在可以开始沉淀。',
+    en: 'Installed: {names}. Crystallization can start now.',
+  },
+  'crystallize.settingsInstalledAll': {
+    zh: '这一组都装好了，没有缺的。',
+    en: 'All set — nothing missing.',
+  },
   // ── GitHub 加速器（分批第 187 批：设置项，改完即时生效，不用重启）──
   'crystallize.settingsProxy': { zh: 'GitHub 加速器', en: 'GitHub accelerator' },
   'crystallize.settingsProxyHint': {

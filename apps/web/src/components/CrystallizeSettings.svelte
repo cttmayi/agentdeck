@@ -6,11 +6,17 @@
    * 它是"这条线能不能开始"的前提（使用者定：没装 distilly 就不该能沉淀），
    * 这种"一次配好、之后每条沉淀都按它跑"的东西属于设置；而"改这一版"属于操作。
    *
-   * ⚠️ 技能**不随项目发布**：装的是上游仓库那份（`DISTILLY_SOURCE`），平台不 vendored。
+   * ⚠️ 技能**不随项目发布**：装的是上游仓库那几份（`DRAFT_SKILL_SOURCES`，D270 起是一组），
+   *   平台不 vendored。
    */
   import { t } from '../lib/i18n.ts'
   import { api } from '../lib/api.ts'
-  import { DISTILLY_SOURCE, draftSkill } from '../lib/crystallize-editor.svelte.ts'
+  import {
+    DRAFT_SKILL_SOURCES,
+    draftSkill,
+    missingDraftSkills,
+    refreshDraftSkills,
+  } from '../lib/crystallize-editor.svelte.ts'
   import SettingsPanel from './SettingsPanel.svelte'
 
   /**
@@ -61,44 +67,57 @@
   }
 
   /**
-   * 读"沉淀用技能装了没有"。
+   * 读"这一组沉淀用技能装了哪几份"（认法收在 `refreshDraftSkills` 一处）。
    *
-   * ★ D269（使用者："技能生成者 也挂上 skill-creator"）：**装上任一份都算装了**
-   *   （`distilly` 或 `skill-creator`）——门禁是"起草者挂着至少一份"，这里不能只认 distilly，
-   *   否则装的是 skill-creator 时这一页会一直说"没装"。
+   * ★ D270（使用者："点『一键按钮』，只安装了 distilly，没有安装 skill-creator"）：
+   *   一份一份看，**缺哪份就列哪份**——首页只认"有/没有"会让"还差一份"看不见。
    */
-  const DRAFT_SKILL_NAMES = ['distilly', 'skill-creator']
-
   async function reload(): Promise<void> {
     try {
       const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
-      const found = res.skills.find((sk) =>
-        DRAFT_SKILL_NAMES.some((n) => sk.name === n || sk.name.startsWith(`${n}-`)),
-      )
-      draftSkill.id = found?.id ?? ''
-      draftSkill.name = found?.name ?? ''
+      await refreshDraftSkills(res.skills)
       draftSkill.error = ''
     } catch (err) {
       draftSkill.error = String(err instanceof Error ? err.message : err)
     }
   }
 
+  /**
+   * **一键安装**：把这一组里**缺的每一份**都装上（D270）。
+   *
+   * 为什么不是"装一条固定地址"：沉淀用技能是一组（D269），只装第一条会出现
+   * "点了一键安装，结果还差一份"。装完重读一次，页面按"哪几份已装"显示。
+   */
   async function install(): Promise<void> {
     if (busy) return
     busy = true
     note = ''
+    draftSkill.error = ''
+    const missing = missingDraftSkills()
+    const installed: string[] = []
     try {
-      await api('/api/skills/install', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        // ⚠️ `POST /api/skills/install` 的 `source` 是**对象**（`{kind:'url', url}`），
-        //    传字符串会被 400「需要 source（对象）」——第一版就是这么错的。
-        body: JSON.stringify({ source: { kind: 'url', url: DISTILLY_SOURCE } }),
-      })
+      for (const src of missing) {
+        await api('/api/skills/install', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          // ⚠️ `POST /api/skills/install` 的 `source` 是**对象**（`{kind:'url', url}`），
+          //    传字符串会被 400「需要 source（对象）」——第一版就是这么错的。
+          body: JSON.stringify({ source: { kind: 'url', url: src.url } }),
+        })
+        installed.push(src.name)
+      }
       await reload()
-      note = $t('crystallize.settingsInstalled')
+      note =
+        installed.length === 0
+          ? $t('crystallize.settingsInstalledAll')
+          : $t('crystallize.settingsInstalled', { names: installed.join('、') })
     } catch (err) {
+      // 一份装失败也要把已经装上的说出来（否则人以为整件事没发生）
       draftSkill.error = String(err instanceof Error ? err.message : err)
+      if (installed.length > 0) {
+        await reload()
+        note = $t('crystallize.settingsInstalled', { names: installed.join('、') })
+      }
     } finally {
       busy = false
     }
@@ -123,21 +142,35 @@
   <section class="drawer-section">
     <h3>{$t('crystallize.settingsSkill')}</h3>
     <p class="faint fs-xs">{$t('crystallize.settingsSkillHint')}</p>
-    {#if draftSkill.id !== ''}
-      <p>
-        {$t('crystallize.draftSkillInstalled', { name: draftSkill.name || draftSkill.name })}
-      </p>
-    {:else}
+    <!--
+      ★ D270：**一份一行**（装了/没装各说一句）。原来只写"（装了就说名字、没装就给按钮）"，
+      一组技能时看不出"还差哪一份"——使用者就是在这一步发现只装了 distilly 的。
+    -->
+    <ul class="draft-skill-list" data-draft-skills>
+      {#each DRAFT_SKILL_SOURCES as src (src.name)}
+        {@const done = draftSkill.installed.includes(src.name)}
+        <li data-draft-skill={src.name}>
+          <span class="mono">{src.name}</span>
+          <span class="faint fs-xs" class:ok={done}>
+            {done ? $t('crystallize.draftSkillDone') : $t('crystallize.draftSkillMissing')}
+          </span>
+          <span class="faint fs-xs mono ellipsis" title={src.url}>{src.url}</span>
+        </li>
+      {/each}
+    </ul>
+    {#if missingDraftSkills().length > 0}
       <div class="notice warn fs-xs">
         <p>{$t('crystallize.settingsSkillRequired')}</p>
-        <button type="button" class="btn btn--primary btn--sm" disabled={busy} onclick={() => void install()}>
-          {busy ? '…' : $t('crystallize.draftSkillInstall')}
-        </button>
+        <button
+          type="button"
+          class="btn btn--primary btn--sm"
+          disabled={busy}
+          onclick={() => void install()}
+        >{busy ? '…' : $t('crystallize.draftSkillInstall')}</button>
       </div>
     {/if}
     {#if note !== ''}<p class="notice good fs-xs">{note}</p>{/if}
     {#if draftSkill.error !== ''}<p class="notice bad fs-xs">{draftSkill.error}</p>{/if}
-    <p class="faint fs-xs mono">{DISTILLY_SOURCE}</p>
   </section>
 
   <section class="drawer-section">
@@ -166,4 +199,25 @@
 <style>
   /* ★ D174：`.proxy-row` 已删（改用全局 `.field-row`：一行 = 控件 + 按钮）。
      这一段只剩**本面板自己的**样式。 */
+
+  /* ★ D270：沉淀用技能**一份一行**（名字 / 已装还是缺 / 上游地址）。 */
+  .draft-skill-list {
+    list-style: none;
+    margin: 0 0 var(--sp-2);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+
+  .draft-skill-list > li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+
+  .draft-skill-list .ok {
+    color: var(--accent);
+  }
 </style>

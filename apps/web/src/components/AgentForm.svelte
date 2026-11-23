@@ -20,9 +20,10 @@
   import { askConfirm } from '../lib/confirm.ts'
   import { t, tx } from '../lib/i18n.ts'
   // ★ 分批第 208 批：起草者的「沉淀用技能」可以从**这一页**直接装（使用者定：安装入口留两处，
-  //   另一处是「沉淀设置」）。装的是同一个上游地址，走的是同一个接口。
+  //   另一处是「沉淀设置」）。★ D270：装的是**一组**里缺的那几份（`DRAFT_SKILL_SOURCES`），
+  //   走的是同一个接口。
   import { api, type Workflow } from '../lib/api.ts'
-  import { DISTILLY_SOURCE } from '../lib/crystallize-editor.svelte.ts'
+  import { missingDraftSkills, refreshDraftSkills } from '../lib/crystallize-editor.svelte.ts'
   import { showToast } from '../lib/view.ts'
   import { workflows } from '../lib/stores.ts'
   import PromptField from './PromptField.svelte'
@@ -249,12 +250,21 @@
     if (installingSkill) return
     installingSkill = true
     try {
-      await api('/api/skills/install', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        // ⚠️ `source` 是**对象**（`{kind:'url', url}`）；传字符串会被 400 拒
-        body: JSON.stringify({ source: { kind: 'url', url: DISTILLY_SOURCE } }),
-      })
+      /*
+       * ★ D270（使用者："点『一键按钮』，只安装了 distilly，没有安装 skill-creator"）：
+       * 沉淀用技能是一组（D269）——这里把**缺的每一份**都装上，而不是只装第一条。
+       * 先读一次技能列表算出缺哪几份（认法收在 `refreshDraftSkills` 一处）。
+       */
+      const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
+      await refreshDraftSkills(res.skills)
+      for (const src of missingDraftSkills()) {
+        await api('/api/skills/install', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          // ⚠️ `source` 是**对象**（`{kind:'url', url}`）；传字符串会被 400 拒
+          body: JSON.stringify({ source: { kind: 'url', url: src.url } }),
+        })
+      }
       await Promise.all([loadAgents(), loadSkills()])
       showToast($t('agents.skillInstallDone'))
     } catch (err) {
