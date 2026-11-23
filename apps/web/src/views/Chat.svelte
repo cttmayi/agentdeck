@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { afterUpdate, onMount, onDestroy } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import MainArea from '../components/MainArea.svelte'
   import ListRow from '../components/ListRow.svelte'
@@ -422,6 +422,49 @@
     if (newest === undefined) return null
     return newest.problems.some((p) => p.level === 'error') ? null : newest
   })()
+  /**
+   * ★ 2026-11（D263，使用者："聊天中不会自动往下滚动呢（建议如果滚动条在最下面，
+   *   有新消息就要自动往下滚动）"）：**贴着底就走，滚上去了就别抢**。
+   *
+   * 判据是"**你**在哪儿"：滚动条离底 ≤8px 视为贴底（新内容进来就跟到底）；
+   * 一旦你往上滚开，后续内容不再动你的位置——只有你**自己**滚回底部才重新贴上。
+   *
+   * ⚠️ 这些**不能用 runes**：本组件是 Svelte 5 的**遗留模式**（全文件 `$:`），
+   *   `$state` / `$effect` / `$bindable` 一出现就整块报 "runes mode" 错（踩过两次）。
+   *   所以：状态用 `let`，跟随用 `afterUpdate`（DOM 更新之后那一下），换对话用 `$:`。
+   *
+   * 为什么用 `afterUpdate` 而不是只盯 `$chatDetail`：回复是**流式**的（同一条气泡里的
+   * 文字一直在长），store 只在轮次开始/结束变——只盯 store 会漏掉"文字正在长"，
+   * 而人往上翻时任何一次文本增长都会把他拽回底部（正是这条要避免的）。
+   */
+  let streamEl: HTMLElement | null = null
+  /** 现在是不是"贴底"（决定新内容进来要不要跟）。 */
+  let stickToBottom = true
+  /** 上一次贴底跟过的那次对话（换对话 = 重新贴底；同一对话里往上翻不算）。 */
+  let stickConversation: string | null = null
+  let streamScrollBound = false
+
+  function onStreamScroll(): void {
+    const el = streamEl
+    if (el === null) return
+    stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+  }
+
+  /** 绑定滚动监听（元素由 `MainArea` 渲染，`bind:bodyEl` 绑出来）。 */
+  $: if (streamEl !== null && !streamScrollBound) {
+    streamScrollBound = true
+    streamEl.addEventListener('scroll', onStreamScroll, { passive: true })
+  }
+
+  /**
+   * 换对话：**直接落到底**（打开一个对话应当看到最新那条），并把"贴底"重置。
+   * 下一帧 `afterUpdate` 会把位置钉到底部——这里只改意图，不碰 DOM。
+   */
+  $: if (($activeConversationId ?? null) !== stickConversation) {
+    stickConversation = $activeConversationId ?? null
+    stickToBottom = true
+  }
+
   /** 正在收的那条候选（`dir`；空串 = 没有在收）。 */
   let wfAdopting = ''
   /** 收失败时那一行错（键 = `dir`，卡片上原样显示）。 */
@@ -671,9 +714,23 @@
       },
     },
   ])
+  /*
+   * ★ D263：**新内容进来就跟着往下走**——但只在"你本来就贴着底"时。
+   * 挂在 `afterUpdate` 上而不是某个 store 上：流式回复是"同一条气泡里的字在长"，
+   * 那一下更新的不是 store，是这个组件的模板。
+   */
+  afterUpdate(() => {
+    const el = streamEl
+    if (el === null || !stickToBottom) return
+    const bottom = el.scrollHeight - el.clientHeight
+    // 差 >1px 才写：滚动到底之后每帧都写同一个值会让滚动位置抖动
+    if (bottom - el.scrollTop > 1) el.scrollTop = bottom
+  })
+
   onDestroy(() => {
     // ★ 281 批：页面走了就别再按期发出去（那颗定时器不该在别的页面里开火）
     cancelPendingVoiceSend()
+    streamEl?.removeEventListener('scroll', onStreamScroll)
     clearPageActions('chat')
   })
 
@@ -1219,6 +1276,7 @@
          · 输入条在草稿与对话**两支都在**（D46/D58 的教训：新对话选完执行者必须
            能说第一句话），走 foot snippet 且在空态不渲染。 -->
     <MainArea
+      bind:bodyEl={streamEl}
       empty={!chatSettingsOpen && !drafting && activeConversation === null}
       emptyTitle={$t('chat.noSelection')}
       bodyClass={chatSettingsOpen ? 'detail-scroll settings-body' : activeConversation !== null ? 'chat-stream' : ''}

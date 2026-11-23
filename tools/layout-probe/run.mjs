@@ -1507,6 +1507,23 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.autoScroll',
+    /**
+     * ★★ D263（使用者："聊天中不会自动往下滚动呢"）：**贴底就跟、往上翻不抢**。
+     */
+    label:
+      '★★★ 聊天流：打开对话落在底部；**贴在底部时新回复自动跟随**；往上翻看旧消息时新回复**不许**把人拽回底部；自己滚回底部后又重新跟上',
+    ok: (v) =>
+      !!v &&
+      v['可滚'] === true &&
+      v['打开就在底部'] === true &&
+      v['贴底时跟随'] === true &&
+      v['往上翻不抢'] === true &&
+      v['滚回底又跟上'] === true,
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '聊天',
     key: 'chat.agentCandidateAbsent',
     label: '★ D256：没有候选目录的对话**不出现**候选智能体卡片（条件出现，不置灰）',
     ok: (v) => v === true,
@@ -1855,6 +1872,19 @@ const CHECKS = [
     ok: (v) => v === true,
   },
   { view: '技能', key: 'skills.tableRows', label: 'skill 列表有内容', ok: (v) => v >= 1, show: (v) => `${v} 行` },
+  {
+    view: '技能',
+    key: 'skills.pageScroll',
+    /**
+     * ★★ D263（使用者："技能页，没有滚动条，看不到下面的内容"）。
+     * 原来 `.main` 对整页一个 `.main-panel` 的页面是 `overflow: hidden`——长表被裁掉且没有
+     * 滚动条（裁切 ≠ 滚动）。判据钉三件：可滚（不是 hidden）、能滚到底、滚到底之后
+     * **最后一行可见**。
+     */
+    label: '★★★ 技能页能滚：`.main` 纵向可滚（不是 hidden），长表能滚到底、最后一行在可见区里',
+    ok: (v) => !!v && v['可滚'] === true && v['能滚到底'] === true && v['最后一行可见'] === true,
+    show: (v) => JSON.stringify(v),
+  },
   {
     view: '技能',
     key: 'skills.descriptionShown',
@@ -6941,6 +6971,11 @@ function writeFakeGenericCli() {
       'PROBE_WFLOW_EOF',
       `    printf '{"type":"text","text":"编排写好了：workflow-draft/探针两段流水线/。"}\n'`,
       '    exit 0 ;;',
+      /*
+       * ★ D263（使用者："聊天中不会自动往下滚动"）：需要一条**很长**的回复，才能把
+       * 聊天流撑出滚动条来量"贴底跟随 / 往上翻不抢"。记号在 prompt 里 ⇒ 吐一段长文本。
+       */
+      `  *${PROBE_CHAT_LONG_MARKER}*) printf '{"type":"text","text":"${PROBE_CHAT_LONG_HEAD}"}\n'; exit 0 ;;`,
       '  *) echo "agent-cli: 探针假 CLI 只服务起草那一屏（其余 run 保持"跑不起来"的原样）" >&2; exit 127 ;;',
       'esac',
       '',
@@ -6956,6 +6991,15 @@ function writeFakeGenericCli() {
  *    那条 run 也点着/或反过来，于是两屏互相污染（夹具之间不许互相消费，这个仓库踩过）。
  */
 const PROBE_STUB_DRAFT_LINE = '探针夹具：起草 run 正在跑（假 CLI 的一条输出）。'
+/**
+ * ★ D263：把聊天流撑长的假回复（一段中文长文，**没有换行**——JSON 里换行要转义，
+ * 而这一条只要"够高"就行）。
+ */
+const PROBE_CHAT_LONG_MARKER = 'PROBE-CHAT-LONG'
+const PROBE_CHAT_LONG_HEAD =
+  '探针夹具：这是一段用来把聊天流撑出滚动条的长回复，重复 ' +
+  '一二三四五六七八九十'.repeat(40) +
+  ' 结束。'
 const PROBE_DRAFT_MARKER = 'PROBE-STUB-DRAFT-ONLY'
 
 /**

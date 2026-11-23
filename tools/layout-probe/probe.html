@@ -3160,6 +3160,48 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['skills.oldInlinePanel'] = need('正文里还有 .install-panel 吗', () =>
           !!d().querySelector('.install-panel'),
         )
+        /**
+         * ★★ D263（使用者："技能页，没有滚动条，看不到下面的内容"）：
+         * `.main` 原来对"整页一个 `.main-panel`"的写法是 `overflow: hidden`——短表单看不出来，
+         * 而技能主表是一屏放不下的长表 ⇒ **裁掉、连滚动条都没有**（裁切 ≠ 滚动）。
+         *
+         * 量三件：`.main` 的纵向是不是可滚（不是 hidden）、内容比视口高时能不能滚到底、
+         * 滚到底之后最后一行**真的在可见区里**（"看不到下面的内容"说的就是最后这件）。
+         */
+        facts['skills.pageScroll'] = (() => {
+          const main = d().querySelector('main.main')
+          if (main === null) return null
+          const overflowY = getComputedStyle(main).overflowY
+          // 夹具里只有几张技能，装不满一屏 ⇒ 注入一条**只给这一测量用**的样式把表格拉高，
+          // 量"内容超出一屏时能不能滚到底、最后一行到不到得了"。量完立刻撤掉（后续判据
+          // 不该看到被撑高的页面）。
+          const style = d().createElement('style')
+          style.textContent = '.main table { min-height: 160vh; }'
+          d().head.append(style)
+          const beforeTop = main.scrollTop
+          const canOverflow = main.scrollHeight - main.clientHeight
+          main.scrollTop = main.scrollHeight
+          const reachedBottom = main.scrollTop
+          const rows = [...d().querySelectorAll('.main table tbody tr')]
+          const last = rows.at(-1) ?? null
+          const lastRect = last === null ? null : last.getBoundingClientRect()
+          const mainRect = main.getBoundingClientRect()
+          const lastVisible =
+            lastRect === null
+              ? true
+              : lastRect.bottom <= mainRect.bottom + 1 && lastRect.top >= mainRect.top - 1
+          // 撤掉注入的样式，并把滚动位置还原
+          style.remove()
+          main.scrollTop = beforeTop
+          return {
+            可滚: overflowY === 'auto' || overflowY === 'scroll',
+            overflowY,
+            撑高后比视口高: Math.round(canOverflow),
+            能滚到底: canOverflow > 0 && reachedBottom > 0,
+            最后一行可见: lastVisible,
+            行数: rows.length,
+          }
+        })()
         facts['skills.noLegacyDrawerBeforeOpen'] = !d().querySelector('.drawer')
         const skillRows = () => d().querySelectorAll('.main table tbody tr').length
         /**
@@ -10302,6 +10344,75 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         }
         const chatOpenFixtureConversation = chatEnsureFixtureConversation
+
+        /**
+         * ★★ D263（使用者："聊天中不会自动往下滚动呢（建议如果滚动条在最下面，有新消息就要
+         *   自动往下滚动）"）：量**两条规矩**——
+         *   ① 你贴在底部时，新内容进来要跟着走（不然人看不到刚说的那句）；
+         *   ② 你往上翻看过往时，新内容**不许**把你拽回底部（那会让人没法读）。
+         *
+         * 为什么要三条长消息：夹具对话本来就短，不撑出滚动条就量不到"跟不跟"。
+         * 每次发一句带记号的 prompt ⇒ 假 CLI 吐一段长回复（`PROBE-CHAT-LONG`）。
+         */
+        facts['chat.autoScroll'] = await (async () => {
+          if (!(await chatEnsureFixtureConversation())) return null
+          const stream = () => d().querySelector('.chat-stream')
+          const turns = () => d().querySelectorAll('[data-chat-turn]').length
+          const gap = () => {
+            const el = stream()
+            return el === null ? -1 : el.scrollHeight - el.scrollTop - el.clientHeight
+          }
+          const sendLong = async () => {
+            const before = turns()
+            const input = d().querySelector('.detail-pane [data-composer] .composer-input')
+            const send = d().querySelector('.detail-pane [data-composer-send]')
+            if (!input || !send) return false
+            input.value = `探针：自动滚动 ${'PROBE-CHAT-LONG'}`
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+            await wait(60)
+            send.click()
+            // 等**新气泡**出现（不是等"有文字"——旧气泡里本来就有字）
+            const ok = await until(() => {
+              const el = stream()
+              return el !== null && turns() > before + 1 && gap() >= 0
+            }, 120)
+            // 再等一拍：回复是流式的，最后一段文字落进气泡之后高度还会变
+            await wait(500)
+            return ok
+          }
+          // 初始：打开对话应当落在底部（如果本来装得下，这条无意义——用长消息撑开再看）
+          if (!(await sendLong())) return { 原因: '第一条长消息没等到新气泡' }
+          const openedAtBottom = gap() <= 8
+
+          // ① 贴底时跟随：不滚动，再发一条 ⇒ 新的底部要追上
+          if (!(await sendLong())) return { 原因: '第二条长消息没等到新气泡' }
+          const followedWhenStuck = gap() <= 8
+
+          // ② 往上翻之后不抢：滚到顶，再发一条 ⇒ 位置应当**不动**
+          const el = () => stream()
+          el().scrollTop = 0
+          el().dispatchEvent(new Event('scroll', { bubbles: false }))
+          await wait(120)
+          const scrolledUp = el().scrollTop
+          if (!(await sendLong())) return { 原因: '第三条长消息没等到新气泡' }
+          const stayedPut = el().scrollTop <= scrolledUp + 4
+
+          // ③ 自己滚回底部之后，又该重新跟上了
+          el().scrollTop = el().scrollHeight
+          el().dispatchEvent(new Event('scroll', { bubbles: false }))
+          await wait(120)
+          if (!(await sendLong())) return { 原因: '第四条长消息没等到新气泡' }
+          const followedAgain = gap() <= 8
+
+          return {
+            可滚: el().scrollHeight > el().clientHeight,
+            打开就在底部: openedAtBottom,
+            贴底时跟随: followedWhenStuck,
+            往上翻不抢: stayedPut,
+            滚回底又跟上: followedAgain,
+            末态距底: Math.round(gap()),
+          }
+        })()
 
         /**
          * ★ 2026-11（使用者：每个列表的宽度要能拖动）：列表与详情之间有一条拖动把手

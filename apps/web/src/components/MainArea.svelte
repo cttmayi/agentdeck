@@ -48,6 +48,14 @@
     emptyTitle = '', // 空态标题（emptyContent 没给时用）
     emptyHint = '', // 空态提示（同上）
     bodyClass = '', // pane-body 的额外 class（detail-scroll / chat-stream / create-body…）
+    /**
+     * 正文容器本身（`bind:bodyEl`）。
+     *
+     * ★ 2026-11（D263）：聊天要"贴着底就走"，而**滚动容器就是 `.pane-body`**——它由这个组件
+     *   渲染，视图自己拿不到。把元素绑出来比在视图里 `document.querySelector('.chat-stream')`
+     *   稳（不依赖类名、不依赖 DOM 顺序，也不会有"同页两个聊天流"时抓错）。
+     */
+    bodyEl = $bindable(null),
     body, // Snippet 正文
     foot, // Snippet 栏脚（聊天的输入条）
   }: {
@@ -63,6 +71,7 @@
     emptyTitle?: string | undefined
     emptyHint?: string | undefined
     bodyClass?: string | undefined
+    bodyEl?: HTMLElement | null
     body: Snippet
     foot?: Snippet | undefined
   } = $props()
@@ -105,7 +114,7 @@
     </header>
   {/if}
 
-  <div class="pane-body {bodyClass}">
+  <div class="pane-body {bodyClass}" bind:this={bodyEl}>
     {#if empty}
       {#if emptyContent}
         {@render emptyContent()}
