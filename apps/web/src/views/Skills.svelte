@@ -30,7 +30,7 @@
     type InstallMessage,
     type InstallResult,
   } from '../lib/skill-install.ts'
-  import type { LocalSkillCandidate, LocalSkillScanDir } from '../lib/api.ts'
+  import type { LocalSkillCandidate, LocalSkillScanDir, Skill } from '../lib/api.ts'
 
   /**
    * Skills。
@@ -66,6 +66,28 @@
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((s) => ({ skill: s, group: 'installed' as const })),
   ]
+  /**
+   * 一条技能的「来源」那一行（D266）：名字下面那行淡色小字。
+   *
+   * 有 `localDir`（从本地技能目录装进来的）就写**那个目录**——能追回自己点的那个目录；
+   * 提炼的写「我提炼的」；其余按 `source` 写本机/远端，有 `sourceRef` 再接一串（`github:…`）。
+   * 本地目录那条的 `sourceRef` 就是 `localdir:<同一个目录>`，**不重复显示**。
+   */
+  function sourceLineOf(skill: Skill): { text: string; title: string } {
+    const ref = (skill.sourceRef ?? '').trim()
+    if (skill.localDir) {
+      return { text: $t('skills.fromDir', { dir: skill.localDir }), title: skill.localDir }
+    }
+    const label =
+      skill.source === 'mine'
+        ? $t('crystallize.mineBadge')
+        : skill.source === 'local'
+          ? $t('skills.sourceLocal')
+          : $t('skills.sourceRemote')
+    const text = ref === '' ? label : `${label} · ${ref}`
+    return { text, title: text }
+  }
+
   // ── 安装面板 ──
   /**
    * ══════════════════════════════════════════════════════════════════
@@ -1156,11 +1178,10 @@
        *     版本只有提炼版才有、装来的永远写「无版本」，文件数则完全可以从展开后的
        *     目录里看到（展开就是目录树，D264 起）。
        *
-       * ★ 2026-11（D265，使用者："来源的标识（我提炼的，本地，来自， …）很丑，去掉"）：
-       *   「来源」整列删掉——它里面全是徽标（`badge`）与被截断的来源串，扫列时最扎眼，
-       *   而"这条是我的还是装的"这件事**分组标题行**已经说了（我提炼的 / 安装的）。
-       *   一并删掉的还有安装来源那串路径（`SourceRef`）与「被你的版本遮蔽」徽标；
-       *   后者是**真的丢了信息**，见 D265 的说明（要它回来就放到别处）。
+       * ★ 2026-11（D265 → D266）：D265 先把「来源」整列删掉（徽标又丑又扎眼），
+       *   D266 按使用者"来源放技能名下面、不要带徽标"把它**降一行**：不进列，
+       *   只作为名字下面一行淡色小字（`sourceLineOf()`）。「被你的版本遮蔽」那枚徽标
+       *   仍然没有位置（行为没变），见 D265/D266 的待定项。
        */
       { label: $t('skills.colName') },
       { label: $t('skills.colSummary') },
@@ -1199,6 +1220,19 @@
                 />
                 <code class="skill-name">{s.name}</code>
               </div>
+              <!--
+                ★ 2026-11（D266，使用者："来源 放 技能名 下面，不要带徽标"）：
+                来源回到列表里，但**只作为名字下面一行淡色小字**——不画徽标、不单独占一列。
+                内容与删掉那一列等价：我提炼的 / 来自 <目录> / 本机 / 远端，
+                有 `sourceRef`（`github:…` 之类）就接在后面；全文在 `title` 里。
+              -->
+              {#if sourceLineOf(s).text !== ''}
+                <div
+                  class="faint fs-xs ellipsis skill-source"
+                  title={sourceLineOf(s).title}
+                  data-skill-source>{sourceLineOf(s).text}</div
+                >
+              {/if}
             </td>
             <!--
               ★ D264：描述**单独一列**（原来贴在名字下面那一格里）。
@@ -1349,6 +1383,15 @@
   }
   /* "跳过了什么"缩进一行：它是对上面那个目录的补充，不是另一个目录 */
   .dir-skip { padding-left: var(--sp-3); padding-bottom: var(--sp-2); }
+
+  /*
+   * ★ D266：名字下面那行「来源」（淡色小字、无徽标）。单行省略——来源串可能是
+   *   一长条路径（`localdir:/Users/…`），换行会把这一行撑高。
+   */
+  .skill-source {
+    margin-top: 2px;
+    max-width: 100%;
+  }
 
   /*
    * ★ D264：描述单独一列。限宽是为了"再长的说明也只占这一列的宽"，两行截断由全局

@@ -334,7 +334,8 @@ export const crystallizeText = {
    */
   'crystallize.groupMine': { zh: '我提炼的', en: 'Mine' },
   'crystallize.groupInstalled': { zh: '安装的', en: 'Installed' },
-  // ⚠️ D265：`crystallize.mineBadge`（「我提炼的」徽标）随之删除——分组标题用 `crystallize.groupMine`。
+  /** D266：这条技能是提炼出来的（名字下面那行小字用；分组标题另有 `groupMine`）。 */
+  'crystallize.mineBadge': { zh: '我提炼的', en: 'mine' },
 
   // ── 产物栏（分批第 92 批：U1 骨架的右栏，常驻、不随对话滚走） ──
   // ★ 分批第 155 批：`crystallize.artifactFiles`（"文件"那一节的标题）删掉了——

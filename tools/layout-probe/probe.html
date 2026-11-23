@@ -3710,11 +3710,21 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                * 徽标全删了。这一条改成量**两件事**：那条本地装进来的技能仍在列表里（功能
                * 没跟着删），以及主表里**一枚徽标都没有**了（来源列真的没了）。
                */
-              facts['skills.sourceBadgesGone'] = (() => {
+              facts['skills.sourceUnderName'] = (() => {
                 const main = d().querySelector('.main table')
+                const sourceLines = [...(main?.querySelectorAll('[data-skill-source]') ?? [])]
+                const localLine = localRow?.querySelector('[data-skill-source]') ?? null
                 return {
                   本地装进来的那行还在: !!localRow,
                   主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
+                  有来源行的技能数: sourceLines.length,
+                  来源在名字下面:
+                    localRow === null
+                      ? null
+                      : localRow.children[0]?.contains(localLine ?? ({})) === true,
+                  本地那行带着目录: (text(localLine) ?? '').includes(
+                    installedSkill?.localDir ?? '@@',
+                  ),
                   表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
                     (text(th) ?? '').trim(),
                   ),
