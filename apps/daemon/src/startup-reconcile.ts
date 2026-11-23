@@ -50,7 +50,7 @@ import {
   migratePlatformMemberFields,
   platformMemberRefsInWorkflows,
 } from './platform-member.ts'
-import { DRAFTER_SKILL_SLUG } from './builtin-drafter.ts'
+import { DRAFTER_SKILL_SLUGS } from './builtin-drafter.ts'
 import {
   PLATFORM_SLOTS,
   alignMemberEntries,
@@ -314,8 +314,9 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
        */
       const mount = await syncDrafterSkillMount(store, workspaceId, slots)
       if (mount.skillIds.length === 0) {
+        // ★ D269：应挂的是一个集合（distilly / skill-creator），装上任一份就会自动挂上。
         info(
-          `起草者还没挂上「沉淀用技能」（${DRAFTER_SKILL_SLUG}）：装好之后自动挂上，` +
+          `起草者还没挂上「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）：装好之后自动挂上，` +
             '在装好之前不能开始沉淀',
         )
       } else {

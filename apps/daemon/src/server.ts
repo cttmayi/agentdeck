@@ -188,6 +188,7 @@ import {
   ensureBuiltinDrafter,
   ensureBuiltinMemoryTidy,
   DRAFTER_SKILL_SLUG,
+  DRAFTER_SKILL_SLUGS,
   syncDrafterSkillMount,
 } from './builtin-drafter.ts'
 import {
@@ -2264,7 +2265,7 @@ async function injectedSkillsOf(
         status: 400,
         body: {
           error:
-            '起草需要「沉淀用技能」（distilly）——先在「沉淀设置」里一键安装（沉淀页右上角），再改这一版。',
+            `起草需要一份「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）——先在「沉淀设置」里一键安装（沉淀页右上角），再改这一版。`,
           code: 'draft_skill_required',
         },
       }
@@ -2432,7 +2433,7 @@ async function injectedSkillsOf(
         status: 400,
         body: {
           error:
-            '起草需要「沉淀用技能」（distilly）——先在「沉淀设置」里一键安装（沉淀页右上角），再接着说。',
+            `起草需要一份「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）——先在「沉淀设置」里一键安装（沉淀页右上角），再接着说。`,
           code: 'draft_skill_required',
         },
       }
@@ -3132,6 +3133,11 @@ async function injectedSkillsOf(
          * 硬编码一份，两处迟早漂。挂载本身仍然只存在 `Agent.skillIds` 上（这里只是"应该挂哪条"）。
          */
         drafterSkillName: DRAFTER_SKILL_SLUG,
+        /**
+         * ★ D269：应挂的**一组**名字（`distilly` + `skill-creator`）。老字段
+         * `drafterSkillName` 留着（历史/兼容），新的按这份读。
+         */
+        drafterSkillNames: [...DRAFTER_SKILL_SLUGS],
         /**
          * ★ 分批第 47 批：新建智能体时会**预填**的守则（设置页那个框读它，
          * 新建表单也用它做初值——否则使用者看到空框、保存后才有内容，像"没预填"）。
@@ -7795,7 +7801,8 @@ async function injectedSkillsOf(
        *    要提前摘挂；生成者的分支整个删掉（上一版那个"允许卸载、下次启动再装回来"
        *    的特殊处理被统一机制取代了）。
        */
-      const platformMountNames = [DRAFTER_SKILL_SLUG]
+      // ★ D269：平台替技能生成者维护的是一个**集合** ⇒ 这个集合里的每一份在删除前都要先摘挂
+      const platformMountNames: readonly string[] = [...DRAFTER_SKILL_SLUGS]
       if (platformMountNames.includes(skill.name)) {
         /*
          * ⚠️ 2026-11（S4）：这里原来按 `a.role === 'drafter'` 认"平台替你挂的那条"。

@@ -60,10 +60,21 @@
     }
   }
 
+  /**
+   * 读"沉淀用技能装了没有"。
+   *
+   * ★ D269（使用者："技能生成者 也挂上 skill-creator"）：**装上任一份都算装了**
+   *   （`distilly` 或 `skill-creator`）——门禁是"起草者挂着至少一份"，这里不能只认 distilly，
+   *   否则装的是 skill-creator 时这一页会一直说"没装"。
+   */
+  const DRAFT_SKILL_NAMES = ['distilly', 'skill-creator']
+
   async function reload(): Promise<void> {
     try {
       const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
-      const found = res.skills.find((sk) => sk.name === 'distilly' || sk.name.startsWith('distilly'))
+      const found = res.skills.find((sk) =>
+        DRAFT_SKILL_NAMES.some((n) => sk.name === n || sk.name.startsWith(`${n}-`)),
+      )
       draftSkill.id = found?.id ?? ''
       draftSkill.name = found?.name ?? ''
       draftSkill.error = ''

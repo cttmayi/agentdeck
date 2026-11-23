@@ -1241,12 +1241,26 @@ export function describeBuiltinAgent(slot: PlatformSlot | null): string {
 export const DRAFTER_SKILL_SLUG = 'distilly'
 
 /**
+ * ★ 2026-11（D269，使用者："技能生成者 也挂上 skill-creator，它可以用来沉淀 Skill，
+ *   也可以用来生成 Skill"）：**平台替技能生成者维护的是一组技能**，不是一条。
+ *
+ *   · `distilly`      —— 沉淀线一直在用的那份（persona 蒸馏器，自带 writer）；
+ *   · `skill-creator` —— 写 skill 的通用写法（使用者也用它给智能体 / 编排生成技能）。
+ *
+ * 两件事要说清：
+ *   1. **只管挂载、不管内容**：平台只认名字，把库里那条挂上/摘下，不去改它们；
+ *   2. **装哪份都行**：起草门禁是"挂着至少一份"，不是"必须挂着 distilly"
+ *      （使用者装哪份就按哪份写——这符合"写法归使用者装的那份技能"这条老口径）。
+ */
+export const DRAFTER_SKILL_SLUGS: readonly string[] = ['distilly', 'skill-creator']
+
+/**
  * 把起草者的**技能挂载**与技能库对齐（自愈；返回这条 agent 现在挂着哪些）。
  *
  * 三条口径：
  *   · 只在"改了才写"（避免每次调用都 insertAgent 一条日志）；
- *   · 只挂 name === `DRAFTER_SKILL_SLUG` 的那一条，**其它一概不动**（将来若允许给起草者挂
- *     别的技能，这里不会把它们抹掉）；
+ *   · 只动 name 在 `DRAFTER_SKILL_SLUGS` 里的那几份（D269 起是 distilly + skill-creator），
+ *     别的技能**一概不动**（使用者自己挂的不被抹掉）；
  *   · 内置 agent 是只读的 ⇒ 这个字段由**平台**维护（装/卸技能、daemon 启动、每次起草前都会对齐），
  *     界面上那句话要说清"平台替你挂的"。
  */
@@ -1282,12 +1296,13 @@ async function syncDrafterSkillMountInner(
   if (!drafter) return { agentId: null, skillIds: [], skillNames: [] }
 
   const skills = await store.listSkills(workspaceId)
-  const wanted = skills.filter((sk) => sk.name === DRAFTER_SKILL_SLUG)
+  // ★ D269：这一组里的**每一份**都挂上（装没装是使用者的事，没装就是没挂）
+  const wanted = skills.filter((sk) => DRAFTER_SKILL_SLUGS.includes(sk.name))
   const wantedIds = new Set(wanted.map((sk) => sk.id as string))
-  // 保留它自己原有的、且不是"沉淀用技能"的那些（现在恒为空，但别写死成"清空"）
+  // 保留它自己原有的、且不属于"平台维护的那几份"的技能（现在恒为空，但别写死成"清空"）
   const kept = drafter.skillIds
     .map((id) => id as string)
-    .filter((id) => !skills.some((sk) => (sk.id as string) === id && sk.name === DRAFTER_SKILL_SLUG))
+    .filter((id) => !skills.some((sk) => (sk.id as string) === id && DRAFTER_SKILL_SLUGS.includes(sk.name)))
   const next = [...kept, ...wantedIds]
   const same =
     next.length === drafter.skillIds.length &&

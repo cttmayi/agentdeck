@@ -547,6 +547,96 @@ describe('D80 端到端：沉淀整条链（目标 → 起草 → 入库 → git
     assert.equal(status, 'completed', '假后端应完成起草 run')
   })
 
+  /**
+   * ★★★ D269（使用者："技能生成者 也挂上 skill-creator，它可以用来沉淀 Skill"）：
+   * 平台替技能生成者维护的是一组技能 ⇒ **装 skill-creator 也能起草**；
+   * 把 distilly 卸掉之后，挂载自动变成只剩 skill-creator，门禁照样放行。
+   *
+   * 这条是"端到端"的：走真路由（建技能 → 起草者的挂载对齐 → 门禁），不是单测里的纯函数。
+   */
+  test('★★★ 只有 skill-creator 也能起草（挂载是一组；卸掉 distilly 后门禁照样放行）', async () => {
+    // ① 把 skill-creator 也装进库（另一条"沉淀用技能"）
+    const made = await fetch(`${daemon.url}/api/skills`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        skills: [
+          {
+            name: 'skill-creator',
+            source: 'mine',
+            sourceRef: 'mine:skill-creator',
+            body:
+              '---\nname: skill-creator\ndescription: 写 skill 的夹具技能\n---\n\n# 怎么写\n\n1. 写 frontmatter。\n',
+            files: {},
+            verdictSchemaVersion: 1,
+          },
+        ],
+      }),
+    })
+    const madeBody = (await made.json()) as { installed?: Array<{ id: string }> }
+    const creatorId = madeBody.installed?.[0]?.id ?? ''
+    assert.notEqual(creatorId, '', 'skill-creator 夹具要造出来')
+
+    // ② 起草者的挂载应当同时挂着两份（对齐由 daemon 在起草/启动时做）
+    const runId = await runReviewed('D269 素材源')
+    const accepted = await draftPost({ runId, target: { kind: 'new', purpose: 'D269' } })
+    assert.equal(accepted.status, 202, '两份都装着 ⇒ 照旧能起草')
+    const drafter = (
+      (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+        agents: Array<{ slot?: string; skillIds: string[] }>
+      }
+    ).agents.find((a) => a.slot === 'drafter')
+    assert.ok(drafter, '要有起草者（技能生成者）')
+    assert.equal(drafter.skillIds.length, 2, 'distilly + skill-creator 都要挂上')
+
+    // ③ 卸掉 distilly ⇒ 挂载只剩 skill-creator，门禁仍然放行（先把刚起草的那条放弃掉）
+    const discard = await fetch(`${daemon.url}/api/crystallize/discard`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ draftRunId: ((await accepted.json()) as { draftRunId: string }).draftRunId }),
+    })
+    assert.equal(discard.status, 200)
+    const del = await fetch(`${daemon.url}/api/skills/${draftSkillId}`, { method: 'DELETE' })
+    assert.equal(del.status, 200, 'distilly 是平台替起草者挂的那份 ⇒ 删除前会自动摘挂，不该被"还挂着"拦住')
+    const againRun = await runReviewed('D269 只有 skill-creator')
+    const again = await draftPost({ runId: againRun, target: { kind: 'new', purpose: 'D269' } })
+    assert.equal(again.status, 202, '只剩 skill-creator 也要能起草')
+    const againBody = (await again.json()) as { draftRunId: string }
+    await fetch(`${daemon.url}/api/crystallize/discard`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ draftRunId: againBody.draftRunId }),
+    })
+
+    // ④ 收尾：把 distilly 装回来（后面的用例都靠它；夹具顺序不该被这条测试破坏）
+    const restored = await fetch(`${daemon.url}/api/skills`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        skills: [
+          {
+            name: 'distilly',
+            source: 'mine',
+            sourceRef: 'mine:distilly',
+            body:
+              '---\nname: distilly\ndescription: 起草用的夹具技能\n---\n\n# 怎么起草\n\n## Procedure\n\n1. 先读索引。\n',
+            files: {},
+            verdictSchemaVersion: 1,
+          },
+        ],
+      }),
+    })
+    const restoredBody = (await restored.json()) as { installed?: Array<{ id: string }> }
+    draftSkillId = restoredBody.installed?.[0]?.id ?? ''
+    assert.notEqual(draftSkillId, '', '收尾要把 distilly 装回去')
+    /*
+     * ⚠️ 这条**必须**卸掉 skill-creator：同一文件后面还有一条"库里没有沉淀用技能 ⇒ 400"
+     *   的用例，它靠的是"库里的名字都不是沉淀用技能"。留着两份的话那条会变成 202。
+     */
+    const dropCreator = await fetch(`${daemon.url}/api/skills/${creatorId}`, { method: 'DELETE' })
+    assert.equal(dropCreator.status, 200, '收尾要把 skill-creator 卸掉（不然后面的门禁用例会误判）')
+  })
+
   test('★ 新建入库：落 skills-mine（真文件 + 列表 source:mine + git 提交）', async () => {
     const runId = await runReviewed('产出一份可复用的流程')
     const draftRunId = await draftAndWait({

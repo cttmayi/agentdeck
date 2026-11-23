@@ -379,6 +379,50 @@ describe('ensureBuiltinMemoryTidy：建 / 幂等 / 自愈', () => {
  * 判据落在**库里的条数**上（不是"函数返回了什么"）：跑五遍，平台上永远只有那四条。
  */
 describe('★★★ 幂等：反复对齐挂载 / 反复对账，平台上永远只有四条', () => {
+  /**
+   * ★★ D269（使用者："技能生成者 也挂上 skill-creator，它可以用来沉淀 Skill，也可以
+   *   用来生成 Skill"）：平台替技能生成者维护的是**一组**技能；装哪份就挂哪份，
+   *   两份都装就都挂；两者都没有就是没挂（门禁会拦）。
+   */
+  test('★★★ 挂载是一组：distilly + skill-creator 都在库里 ⇒ 两份都挂上；只装一份就只挂那份', async () => {
+    const { FileStore } = await import('@agentdeck/store-file')
+    const { wsId } = await import('@agentdeck/domain/testing')
+    for (const [names, expect] of [
+      [['distilly', 'skill-creator'], ['distilly', 'skill-creator']],
+      [['skill-creator'], ['skill-creator']],
+      [['distilly'], ['distilly']],
+      [[], []],
+    ] as const) {
+      const dir = await makeTempDir('drafter-mount-set')
+      const store2 = await FileStore.open({ dataDir: dir, fsync: false })
+      const WS2 = wsId(`ws-mount-${names.join('+') || 'none'}`)
+      await ensureTestWorkspace(store2, WS2)
+      await ensureBuiltinDrafter(store2, WS2)
+      for (const name of names) {
+        await store2.insertSkill({
+          id: ulid() as never,
+          workspaceId: WS2,
+          name,
+          description: null,
+          body: '# x',
+          files: {},
+          source: 'local',
+          sourceRef: null,
+          version: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        } as never)
+      }
+      const mount = await syncDrafterSkillMount(store2, WS2)
+      assert.deepEqual(
+        [...mount.skillNames].sort(),
+        [...expect].sort(),
+        `库里是 ${JSON.stringify(names)} ⇒ 该挂 ${JSON.stringify(expect)}`,
+      )
+      await cleanup(dir)
+    }
+  })
+
   test('syncDrafterSkillMount 跑五遍 ⇒ 起草者仍然只有一条', async () => {
     const WS_MOUNT = wsId('ws-mount-idempotent')
     await ensureTestWorkspace(store, WS_MOUNT)
