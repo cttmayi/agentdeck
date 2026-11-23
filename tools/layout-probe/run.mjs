@@ -1885,12 +1885,6 @@ const CHECKS = [
     ok: (v) => !!v && v['可滚'] === true && v['能滚到底'] === true && v['最后一行可见'] === true,
     show: (v) => JSON.stringify(v),
   },
-  {
-    view: '技能',
-    key: 'skills.descriptionShown',
-    label: '★ 名称列把 SKILL.md frontmatter 里的说明显示出来了（不是永远空的一格）',
-    ok: (v) => v === true,
-  },
   { view: '技能', key: 'skills.openButtonFound', label: '找得到「安装技能」按钮', ok: (v) => v === true },
   {
     view: '技能',
@@ -1898,99 +1892,47 @@ const CHECKS = [
     label: '★ 每行有「卸载」（D38 补齐：原来"装了要删只有改库"）',
     ok: (v) => v === true,
   },
-  // ── P2：历史（git）那一节（只有 source:'mine' 才有）──────────────
+  // ── 展开行 = 目录树（D264）──────
   //
-  // 夹具是真入库的 `probe-mine`（daemon 真打了一条 commit）。这一族量四件事：它在
-  // mine 出现、**不在安装来的技能上出现**、默认选中最新那条、界面上列的文件数与
-  // **后端算的那一份**一一对上（前端只渲染，不许自己算）。
+  // 使用者三句话把技能表定成：展开**只显示目录**、去掉版本/文件两列、名字与描述分开。
+  // 这一族量两件：展开那一格里**只剩目录树**（没有正文块/附件/历史/再折一次的题头），
+  // 以及列集合就是 技能 / 说明 / 来源 / 更新于 / 操作。
   {
     view: '技能',
-    key: 'skills.historyMineRowFound',
-    label: '★ 夹具「probe-mine」（真入库 ⇒ 有 git 历史）那一行在表里——这一族判据全靠它',
-    ok: (v) => v === true,
+    key: 'skills.expandedShowsDirOnly',
+    label:
+      '★★★ 展开一条技能 ⇒ **直接是这一条技能的目录树**（真的有文件）；没有正文块、没有附件列表、没有「历史（git）」、没有第二层「目录」折叠头',
+    ok: (v) =>
+      !!v &&
+      v.目录树有文件 === true &&
+      v.有正文块 === false &&
+      v.有附件列表 === false &&
+      v.有历史入口 === false &&
+      v.有再折一次的目录头 === false &&
+      v.跨列 === '5',
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
-    key: 'skills.historySectionOnMine',
-    label: '★★★ 展开「我提炼的」那一行 ⇒ 里面有「历史（git）」这一节',
-    ok: (v) => v === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyFoldTag',
-    label: '折叠入口是**真按钮**（tab 能到、读屏器能读）——不是标题文字假装的',
-    ok: (v) => v === 'BUTTON',
-  },
-  {
-    view: '技能',
-    key: 'skills.historyAbsentOnInstalled',
-    label: '★★★ 安装来的技能**没有**这一节（外部内容重新装就行；点开看到"版本管理未启用"是噪音）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyEntryCount',
-    label: '★★★ 历史列表里**真的**列出了提交（≥1 条；0 = 接口或夹具没通）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 条`,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyTopActive',
-    label: '★★★ 默认选中**最新**那条（打开这一节想问的是"最近改了什么"）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyFirstVersionBadge',
-    label: '★ 只有一条提交时标出「首次入库（全部新增）」——否则最早那条会被读成"改了什么"',
-    ok: (v) => v === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyDiffFileCount',
-    label: '★★★ 选中之后**真的**渲染出逐文件差异（≥1 个文件块）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 个文件`,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyDiffHunkCount',
-    label: '★ 差异里有 hunk 头（@@ … @@）——不是只列了文件名',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 个 hunk`,
-  },
-  {
-    view: '技能',
-    key: 'skills.historyDiffChangeBadges',
-    label: '★★★ 首次入库那一版全是「新增」——对着空目录比，不该出现修改/删除',
-    ok: (v) => Array.isArray(v) && v.length >= 1 && v.every((x) => x === '新增'),
+    key: 'skills.columns',
+    label: '★★★ 列集合 = 技能 / 说明 / 来源 / 更新于 / 操作——**没有「版本」「文件」两列**（D264）',
+    ok: (v) =>
+      Array.isArray(v) &&
+      v.length === 5 &&
+      v[0] === '技能' &&
+      v[1] === '说明' &&
+      v[2] === '来源' &&
+      !v.includes('版本') &&
+      !v.includes('文件') &&
+      !v.includes('更新于') === false,
     show: (v) => (Array.isArray(v) ? v.join(' / ') : String(v)),
   },
   {
     view: '技能',
-    key: 'skills.historyDiffMatchesApi',
-    label: '★★★ 界面列出的文件数 == 后端 /compare 算出来的"非 same"文件数（前端只渲染、不自己算）',
-    ok: (v) => !!v && v.界面上 === v.后端算的,
-    show: (v) => (v ? `界面 ${v.界面上} / 后端 ${v.后端算的}` : '没量到这个值'),
-  },
-  {
-    view: '技能',
-    key: 'skills.filesCellFormat',
-    label: '★ 文件列是 `SKILL.md`（夹具没带支持文件；不许显示成"0 个文件"，D69.5）',
-    ok: (v) => v === 'SKILL.md',
-  },
-  {
-    view: '技能',
-    key: 'skills.slugHeader',
-    label: '★ 首列叫「技能」（不是「标识」，D69.7）',
-    ok: (v) => v === '技能',
-  },
-  {
-    view: '技能',
-    key: 'skills.sourceBeforeVersion',
-    label: '★ 「来源」列在「版本」之前（D69.7 统一列序）',
-    ok: (v) => v === true,
+    key: 'skills.descriptionShown',
+    label: '★★ 名字与描述**分两列**：说明在自己那一格（第 2 列），名字那一格里没有说明（D264）',
+    ok: (v) => !!v && v.说明格里有说明 === true && v.名字格里没有说明 === true && v.描述单独有格 === true,
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
@@ -2036,24 +1978,6 @@ const CHECKS = [
     key: 'skills.panelBackLabel',
     label: '返回入口说的是「← 返回技能列表」',
     ok: (v) => v === '← 返回技能列表',
-  },
-  {
-    view: '技能',
-    key: 'skills.dirSection',
-    /**
-     * ★ D253：技能也有自己的「目录」一节（提炼的在 `skills-mine/<名字>/`、安装的在
-     *   `skills/<名字>/`；目录由后端按 `source` 解析，前端不猜路径）。
-     *   判据只看"在展开的正文里、可展开"——三类实体共用同一个组件。
-     */
-    label: '★★ 展开一条技能 ⇒ 正文底部有「目录」一节且可展开（提炼的 / 安装的各在自己目录，D253）',
-    ok: (v) =>
-      !!v &&
-      v['有目录一节'] === true &&
-      v['可展开'] === true &&
-      v['在展开的正文里'] === true &&
-      // 点开**真的取到文件**：证 `skill:<名字>` 这个 scope 能把提炼的 / 安装的目录都解析对
-      v['展开后有文件'] === true,
-    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',

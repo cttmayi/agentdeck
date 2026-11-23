@@ -34,10 +34,10 @@ export const skillsText = {
    * 现在页面**直接从面板头开始**（「已安装的技能 · N 个」，D219 加的那行头），
    *   那行头已经说清"这块是什么"。词条没人用就一起删，不留死接口。 */
   'skills.install': { zh: '安装技能', en: 'Install skill' },
-  'skills.dirHint': {
-    zh: '这个技能的文件（SKILL.md 与附带的材料）——点文件名就能改，保存写回磁盘',
-    en: 'This skill’s files (SKILL.md and its support files); open one to edit and save',
-  },
+  /*
+   * ⚠️ 这里原来有 `skills.dirHint`（「目录」那一节的说明）——D264 起展开行**直接就是目录树**，
+   *   没有再折一次的题头，那句说明也就没了去处；词条随界面一起删（死词条有测试盯着）。
+   */
   /*
    * ★ 2026-10：安装面板从右侧抽屉改成主区的就地面板，于是需要一句"怎么回去"。
    *   它**必须一直可见**（面板把列表换掉了）——与任务页/智能体页的「← …列表」
@@ -190,7 +190,7 @@ export const skillsText = {
 
   // ⚠️ 列头「技能」那条在文件更上面（`skills.colName`，D236 前叫 `colSlug`）。
   'skills.colSource': { zh: '来源', en: 'Source' },
-  'skills.colFiles': { zh: '文件', en: 'Files' },
+  // ⚠️ D264：`skills.colFiles`（「文件」列）已删——文件数在展开后的目录树里就能看到。
   // ⚠️ 这里原来还有一条 `colAllowedActions`（列表里那一列动作）——那一列随
   //    "skill 不再带动作"一起去掉了。
   'skills.colUpdatedAt': { zh: '更新于', en: 'Updated' },
@@ -211,7 +211,7 @@ export const skillsText = {
   },
   // ★ 「卸载」/「卸载中…」不放这儿：`common.uninstall` / `common.uninstalling` 就是这两句，
   //   再写一份就有两个出处（改一处漏一处）。只有这句带说明的标题是本区域独有的。
-  'skills.supportFiles': { zh: '支持文件（{count}）', en: 'Support files ({count})' },
+  // ⚠️ D264：`skills.supportFiles`（附件列表的标题）已删——附件在目录树里，正文也在 SKILL.md 上。
 
   // ── 「从本地安装」页签（把别的 AI 工具那儿的 skill 装进来）──
   /**

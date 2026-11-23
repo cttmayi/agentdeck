@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { afterUpdate, onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import MainArea from '../components/MainArea.svelte'
   import ListRow from '../components/ListRow.svelte'
@@ -442,7 +442,8 @@
   let stickToBottom = true
   /** 上一次贴底跟过的那次对话（换对话 = 重新贴底；同一对话里往上翻不算）。 */
   let stickConversation: string | null = null
-  let streamScrollBound = false
+  let streamWatchersBound = false
+  let streamWatchersOff: (() => void) | null = null
 
   function onStreamScroll(): void {
     const el = streamEl
@@ -450,10 +451,39 @@
     stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
   }
 
-  /** 绑定滚动监听（元素由 `MainArea` 渲染，`bind:bodyEl` 绑出来）。 */
-  $: if (streamEl !== null && !streamScrollBound) {
-    streamScrollBound = true
+  /** 落到底（只在真的没到底时写 `scrollTop`：每帧写同一个值会让滚动位置发抖）。 */
+  function scrollStreamToBottom(): void {
+    const el = streamEl
+    if (el === null) return
+    const bottom = el.scrollHeight - el.clientHeight
+    if (bottom - el.scrollTop > 1) el.scrollTop = bottom
+  }
+
+  /**
+   * 绑定三个观察者（元素由 `MainArea` 渲染，`bind:bodyEl` 绑出来）。
+   *
+   * ⚠️ 为什么不止一个：真机上量到过"第四条消息没跟上"（差 67px）——那 67px 不是消息
+   *   **内容**长出来的，是**容器**变矮了（一轮结束后栏脚那排从「停止」变回输入条）。
+   *   三种变化各由一个观察者负责，缺一个就会漏：
+   *   · `scroll`：你自己滚没滚（贴底判据）；
+   *   · `MutationObserver`：流式回复——**同一条气泡里的字在长**（不会触发 store 变化）；
+   *   · `ResizeObserver`：容器自身尺寸变化（栏脚变高/变矮、窗口缩放）。
+   */
+  $: if (streamEl !== null && !streamWatchersBound) {
+    streamWatchersBound = true
+    const followIfStuck = (): void => {
+      if (stickToBottom) scrollStreamToBottom()
+    }
+    const observer = new MutationObserver(followIfStuck)
+    observer.observe(streamEl, { childList: true, subtree: true, characterData: true })
+    const resizeObserver = new ResizeObserver(followIfStuck)
+    resizeObserver.observe(streamEl)
     streamEl.addEventListener('scroll', onStreamScroll, { passive: true })
+    streamWatchersOff = () => {
+      observer.disconnect()
+      resizeObserver.disconnect()
+      streamEl?.removeEventListener('scroll', onStreamScroll)
+    }
   }
 
   /**
@@ -714,23 +744,10 @@
       },
     },
   ])
-  /*
-   * ★ D263：**新内容进来就跟着往下走**——但只在"你本来就贴着底"时。
-   * 挂在 `afterUpdate` 上而不是某个 store 上：流式回复是"同一条气泡里的字在长"，
-   * 那一下更新的不是 store，是这个组件的模板。
-   */
-  afterUpdate(() => {
-    const el = streamEl
-    if (el === null || !stickToBottom) return
-    const bottom = el.scrollHeight - el.clientHeight
-    // 差 >1px 才写：滚动到底之后每帧都写同一个值会让滚动位置抖动
-    if (bottom - el.scrollTop > 1) el.scrollTop = bottom
-  })
-
   onDestroy(() => {
     // ★ 281 批：页面走了就别再按期发出去（那颗定时器不该在别的页面里开火）
     cancelPendingVoiceSend()
-    streamEl?.removeEventListener('scroll', onStreamScroll)
+    streamWatchersOff?.()
     clearPageActions('chat')
   })
 

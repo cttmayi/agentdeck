@@ -19,8 +19,7 @@
   import { fetchSkillList, type SkillListEntry, type SkillListResult } from '../lib/skill-list.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { Table, SourceRef, ExpandToggle } from '@agentdeck/ui/components'
-  import SkillHistory from '../components/SkillHistory.svelte'
-  import DirSection from '../components/DirSection.svelte'
+  import WorkDirTree from '../components/WorkDirTree.svelte'
   import {
     InstallError,
     describeInstallMessages,
@@ -1145,11 +1144,18 @@
 {:else}
   <Table
     columns={[
-      /* ★ D236：名字只有一个（= 目录名），所以原来那两列（标识 / 名称）并成一列 */
+      /*
+       * ★ 2026-11（D264，使用者三句话）：把「名字」与「描述」拆成两列、去掉「版本」「文件」
+       *   两列。
+       *   · 名字一列只放 **名字**（它是目录名、也是引用键，一个标识）；描述单独一列——
+       *     两者挤在同一格里时，描述一长就把那一行撑成两行，扫列时对不齐；
+       *   · 版本（`v1.2.3`）与文件（`SKILL.md +2`）对"要不要用这条技能"没有帮助：
+       *     版本只有提炼版才有、装来的永远写「无版本」，文件数则完全可以从展开后的
+       *     目录里看到（展开就是目录树，D264 起）。
+       */
       { label: $t('skills.colName') },
+      { label: $t('skills.colSummary') },
       { label: $t('skills.colSource') },
-      { label: $t('skills.colVersion') },
-      { label: $t('skills.colFiles') },
       { label: $t('skills.colUpdatedAt') },
       { label: '', ariaLabel: $t('skills.colActions') },
     ]}
@@ -1157,11 +1163,10 @@
     {#snippet rows()}
       {#each groupedSkills as entry, i (entry.skill.id)}
           {@const s = entry.skill}
-          {@const fileCount = Object.keys(s.files ?? {}).length}
           {@const prev = groupedSkills[i - 1]}
           {#if i === 0 || !prev || prev.group !== entry.group}
             <tr class="group-head">
-              <td colspan="6">
+              <td colspan="5">
                 <span class="faint fs-xs group-label">
                   {entry.group === 'mine'
                     ? $t('crystallize.groupMine')
@@ -1186,12 +1191,15 @@
                 />
                 <code class="skill-name">{s.name}</code>
               </div>
-              <!-- ★ 与工具页同一格式：名字下面跟一句说明（没有就不画）。
-                   ⚠️ 说明可能很长（实测有 400+ 字符的），所以**最多两行**截断、
-                   全文在 `title` 里——列表是用来扫的，一行被撑成十行就扫不动了。
-                   完整内容在展开后的正文里。 -->
+            </td>
+            <!--
+              ★ D264：描述**单独一列**（原来贴在名字下面那一格里）。
+              ⚠️ 描述可能很长（实测有 400+ 字符的），所以最多两行截断、全文在 `title` 里
+                 ——列表是用来扫的，一行被撑成十行就扫不动了。空描述就留空（不写"无"）。
+            -->
+            <td class="faint fs-xs desc-cell">
               {#if s.description}
-                <div class="faint fs-xs desc-clamp" title={s.description}>{s.description}</div>
+                <div class="desc-clamp" title={s.description} data-skill-desc>{s.description}</div>
               {/if}
             </td>
             <td>
@@ -1232,12 +1240,6 @@
                 <SourceRef value={s.sourceRef} />
               {/if}
             </td>
-            <td class="faint fs-xs">
-              {s.version ? `v${s.version}` : $t('common.noVersion')}
-            </td>
-            <td class="faint fs-xs">
-              SKILL.md{#if fileCount > 0} +{fileCount}{/if}
-            </td>
             <td class="faint fs-xs" title={absoluteTime(s.updatedAt)}>{relativeTime(s.updatedAt, now)}</td>
             <!-- ⚠️ 与工具页同一做法：flex 放在**内层 div** 上，不放 td 上 -->
             <td>
@@ -1260,35 +1262,25 @@
           </tr>
           {#if expanded === s.id}
             <tr>
-              <!-- 6 列（D236 把"标识 + 名称"并成一列）：动作那一列随"skill 不再带动作"一起去掉了 -->
-              <td colspan="6">
-                <pre class="skill-body">{s.body}</pre>
-                <!-- 历史（git）只对「我提炼的」有意义：安装来的是外部内容，重新装就行
-                     （设计 §「版本管理」那一行）。所以 non-mine 连这一节都不出现——
-                     点开一条装来的技能看到"版本管理未启用"是纯噪音。
-                     ★ 2026-10：这一节就是 P2 的界面（历史一直躺在 skills-mine 的 git 里，
-                       从前没有入口 ⇒ "更新之后看不出改了什么"，进化等于盲签）。 -->
-                {#if s.source === 'mine'}
-                  <SkillHistory skill={{ id: s.id, name: s.name, source: s.source }} />
-                {/if}
+              <!-- 5 列：名字 / 描述 / 来源 / 更新时间 / 操作 -->
+              <td colspan="5">
                 <!--
-                  ★ D253（使用者："把其他几个入口都加上"）：**「目录」一节**——技能也住在一个
-                  目录里（提炼的在 `skills-mine/<名字>/`、安装的在 `skills/<名字>/`，含
-                  `SKILL.md` 与附带的材料）。与智能体编辑页同一个组件 `DirSection`：
-                  默认收起、点文件名进 `FileViewer` 的原文面改、保存写回磁盘。
+                  ★ D264（使用者："每条技能展开**直接显示目录**，其他都不要"）：
+                  展开只剩**这一条技能的目录**（`skills-mine/<名字>/` 或 `skills/<名字>/`，
+                  含 `SKILL.md` 与附带的材料），点文件名进 `FileViewer` 的原文面改、保存写回磁盘。
+
+                  删掉的三样（`grep` 历史即可见）：
+                    · `pre.skill-body`（把 SKILL.md 正文铺在展开行里）——正文就在目录里那份
+                      `SKILL.md` 上，再铺一份就是同一份内容两个出处（点它还能改，改哪份？）；
+                    · 附件列表（支持文件的正文）——同上，目录里都看得到；
+                    · 「历史（git）」一节——它现在是**没有入口**的（`SkillHistory` 组件还在，
+                      见 D264 的说明：要么删、要么搬家，等使用者定）。
                   ⚠️ 目录由**后端按这条技能的 `source` 解析**（`skill:<名字>` scope）——
                     两个根都可能有同名技能，前端不猜、也不传路径。
                 -->
-                <DirSection base={`/api/fs/skill:${s.name}`} hint={$t('skills.dirHint')} />
-                {#if fileCount > 0}
-                  <details class="support">
-                    <summary>{$t('skills.supportFiles', { count: fileCount })}</summary>
-                    {#each Object.entries(s.files ?? {}) as [path, content] (path)}
-                      <p class="faint fs-xs" style="margin:var(--sp-2) 0 0"><code>{path}</code></p>
-                      <pre class="skill-body">{content}</pre>
-                    {/each}
-                  </details>
-                {/if}
+                <div class="skill-dir-body" data-skill-dir>
+                  <WorkDirTree base={`/api/fs/skill:${s.name}`} reloadKey={`skill:${s.name}`} />
+                </div>
               </td>
             </tr>
           {/if}
@@ -1388,27 +1380,21 @@
   /* "跳过了什么"缩进一行：它是对上面那个目录的补充，不是另一个目录 */
   .dir-skip { padding-left: var(--sp-3); padding-bottom: var(--sp-2); }
 
-  .skill-body {
-    margin: 0;
-    padding: var(--sp-3);
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    white-space: pre-wrap;
-    font-size: var(--fs-xs);
-    line-height: 1.6;
-    max-height: 24rem;
-    overflow-y: auto;
+  /*
+   * ★ D264：描述单独一列。限宽是为了"再长的说明也只占这一列的宽"，两行截断由全局
+   *   `.desc-clamp` 负责（`packages/ui/src/styles/app.css`）。
+   */
+  .desc-cell {
+    max-width: 34rem;
+    min-width: 12rem;
   }
 
-  .support {
-    margin-top: var(--sp-2);
-  }
-
-  .support summary {
-    cursor: pointer;
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
+  /*
+   * 展开行：**只有这一条技能的目录树**（D264）。给一点内距，让树与上面那一行的
+   * 名字对得齐（树自己有缩进与行高）。
+   */
+  .skill-dir-body {
+    padding: var(--sp-2) 0 var(--sp-1);
   }
 
   /* D80：分组表头行（我提炼的 / 安装的）——不喧宾夺主，只把两摊分开 */

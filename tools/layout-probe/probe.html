@@ -3249,32 +3249,37 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             那行原文: row ? (text(row) ?? '').slice(0, 140) : null,
           }
         })()
-        facts['skills.descriptionShown'] = need('技能表名称列里的说明', () => {
+        /**
+         * ★ D264（使用者："技能名和技能描述要分开，不要放同一列"）：说明在**自己那一格**
+         * （第 2 列），名字那一格里除了名字什么都没有。
+         */
+        facts['skills.descriptionShown'] = (() => {
           const row = rowOfSlug('probe-skill')
-          return !!row && text(row).includes('探针夹具的说明')
-        })
+          if (row === null) return null
+          const descCell = row.children[1] ?? null
+          const nameCell = row.children[0] ?? null
+          return {
+            说明格里有说明: (text(descCell) ?? '').includes('探针夹具的说明'),
+            名字格里没有说明: !(text(nameCell) ?? '').includes('探针夹具的说明'),
+            描述单独有格: descCell !== null && !!descCell.querySelector('[data-skill-desc]'),
+          }
+        })()
         // 卸载入口：README 里"没有卸载"那个缺口补上了
         facts['skills.uninstallButtonFound'] = [...d().querySelectorAll('.main table tbody button')].some(
           (b) => b.textContent.trim() === '卸载',
         )
-        // ★ D69.6：文件列是 `SKILL.md` + 支持文件数（夹具没带支持文件 → 裸 SKILL.md，
-        //   不许显示成"0 个文件"那种）。钉住格式与 remote 同一档。
-        facts['skills.filesCellFormat'] = (() => {
-          const row = [...d().querySelectorAll('.main table tbody tr')].find((r) =>
-            text(r).includes('probe-skill'),
-          )
-          // ★ D236：表少了一列（"标识 + 名称"并成一列）⇒ 文件列从第 5 格挪到第 4 格
-          const cell = row ? row.children[3] : null
-          return cell ? text(cell).trim() : null
-        })()
-        // ★ D69.7：技能表首列叫「技能」（不是「标识」），且「来源」列在「版本」之前
+        /**
+         * ★ D264（使用者："去掉版本列，文件列；技能名和技能描述要分开"）：
+         * 列集合就是 **技能 / 说明 / 来源 / 更新于 / 操作**——不多不少，
+         * 尤其不许再有「版本」「文件」两列。
+         */
+        facts['skills.columns'] = [...d().querySelectorAll('.main table thead th')].map((th) =>
+          (text(th) ?? '').trim(),
+        )
+        // ★ D69.7：技能表首列叫「技能」（不是「标识」）
         facts['skills.slugHeader'] = (() => {
           const ths = [...d().querySelectorAll('.main table thead th')]
           return ths[0] ? text(ths[0]) : null
-        })()
-        facts['skills.sourceBeforeVersion'] = (() => {
-          const ths = [...d().querySelectorAll('.main table thead th')].map((th) => text(th))
-          return ths.indexOf('来源') !== -1 && ths.indexOf('来源') < ths.indexOf('版本')
         })()
         // ★ D69.8：首格 `▸ slug` 由 flex（.row-title）撑住、flex-wrap 必须 nowrap
         //   ——列一窄内联元素会折行，flex 不会（这就是"▸ xxx 被换行"的一劳永逸修法）
@@ -3297,7 +3302,6 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // 只能量到「还没有历史」，列表、首次入库标记、全部新增的 diff 一条都量不到。
         const mineRow = rowOfSlug('probe-mine')
         const installRow = rowOfSlug('probe-skill')
-        facts['skills.historyMineRowFound'] = !!mineRow
         /** 展开某一行并等它里面的内容（点首格 chevron，与工具页同一做法）。 */
         const expandRow = async (row) => {
           const toggle = row?.querySelector('.expand-toggle')
@@ -3311,91 +3315,34 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           row?.nextElementSibling?.querySelector('td[colspan]') ??
           row?.parentElement?.querySelector('td[colspan]') ??
           null
-        if (mineRow) {
-          await expandRow(mineRow)
-          const cell = expandedCell(mineRow)
-          const foldTitle = () =>
-            [...(cell?.querySelectorAll('button, summary') ?? [])].find((b) =>
+        /**
+         * ★★ D264（使用者："每条技能展开**直接显示目录**，其他都不要"）：
+         * 展开那一行里**只剩目录树**——正文块（`pre.skill-body`）、附件列表
+         * （`details.support`）、「历史（git）」这一节、「目录」那个再折一次的题头，全都不该在。
+         *
+         * 用安装来的那条（`probe-skill`）量：它的正文/附件/历史本来都有过，
+         * 现在一并用"都不该在"钉住。
+         */
+        facts['skills.expandedShowsDirOnly'] = await (async () => {
+          const target = installRow ?? mineRow
+          if (target === null) return null
+          if (!(await expandRow(target))) return null
+          const cell = expandedCell(target)
+          if (cell === null) return null
+          // 目录树要**真的取到文件**（点得开、列表空也算开的话，这条就假了）
+          await until(() => cell.querySelectorAll('.wd li').length > 0, 80)
+          return {
+            目录树有文件: cell.querySelectorAll('.wd li').length > 0,
+            文件条数: cell.querySelectorAll('.wd li').length,
+            有正文块: cell.querySelector('pre.skill-body') !== null,
+            有附件列表: cell.querySelector('details.support') !== null,
+            有历史入口: [...cell.querySelectorAll('button, summary')].some((b) =>
               (text(b) ?? '').includes('历史（git）'),
-            ) ?? null
-          facts['skills.historySectionOnMine'] = !!foldTitle()
-          // 折叠入口必须是**真按钮**（tab 能到、读屏器能读）——与全站折叠区块同一纪律
-          facts['skills.historyFoldTag'] = foldTitle()?.tagName ?? null
-          const fold = foldTitle()
-          if (fold) {
-            click(fold)
-            // 打开 ⇒ 组件挂载 ⇒ 取历史 ⇒ 默认选中最新那条（都要等异步回来）
-            await until(() => !!d().querySelector('.history-row'))
+            ),
+            有再折一次的目录头: cell.querySelector('[data-dir] .dir-head') !== null,
+            跨列: cell.getAttribute('colspan'),
           }
-          const rows = [...d().querySelectorAll('.history-row')]
-          facts['skills.historyEntryCount'] = rows.length
-          // 默认选中**最新**那条（打开这一节想问的是"最近改了什么"）
-          facts['skills.historyTopActive'] =
-            rows.length > 0 ? rows[0].classList.contains('active') : null
-          facts['skills.historyRowText'] = rows.length > 0 ? (text(rows[0]) ?? '').slice(0, 80) : null
-          // 只有一条提交时，它就是"首次入库"——那条标记要看得见（否则最早那条会被
-          // 读成"相对上一版改了什么"，而它其实是对着空目录）
-          facts['skills.historyFirstVersionBadge'] =
-            rows.length === 1 ? (text(rows[0]) ?? '').includes('首次入库') : null
-          const diffs = [...d().querySelectorAll('.rev-diff .file-diff')]
-          facts['skills.historyDiffFileCount'] = diffs.length
-          facts['skills.historyDiffChangeBadges'] = [
-            ...d().querySelectorAll('.rev-diff .change'),
-          ].map((el) => (text(el) ?? '').trim())
-          facts['skills.historyDiffHunkCount'] = d().querySelectorAll('.rev-diff .hunk-head').length
-          // ★ 界面上的文件数必须与**后端算的那一份**对得上（前端只渲染，不自己算）：
-          //   比 DOM 行数与 `/compare` 返回的"非 same 文件数"，多一个少一个都要红。
-          facts['skills.historyDiffMatchesApi'] = await (async () => {
-            try {
-              const list = await f.contentWindow.fetch('/api/skills').then((r) => r.json())
-              const mine = (list.skills ?? []).find((sk) => sk.name === 'probe-mine')
-              if (!mine) return null
-              const hist = await f.contentWindow
-                .fetch(`/api/skills/${encodeURIComponent(mine.id)}/history`)
-                .then((r) => r.json())
-              if (!hist.available || (hist.entries ?? []).length === 0) return null
-              const rev = hist.entries[0].rev
-              const cmp = await f.contentWindow
-                .fetch(
-                  `/api/skills/${encodeURIComponent(mine.id)}/compare?from=empty&to=${encodeURIComponent(rev)}`,
-                )
-                .then((r) => r.json())
-              if (!cmp.available) return null
-              const changed = (cmp.files ?? []).filter((x) => x.change !== 'same').length
-              return { 界面上: diffs.length, 后端算的: changed }
-            } catch {
-              return null
-            }
-          })()
-          // 安装来的技能**不该**有这一节（那是外部内容，重新装就行；点开看到
-          // "版本管理未启用"是纯噪音）
-          if (installRow) {
-            await expandRow(installRow)
-            const installCell = expandedCell(installRow)
-            facts['skills.historyAbsentOnInstalled'] = ![
-              ...(installCell?.querySelectorAll('button, summary') ?? []),
-            ].some((b) => (text(b) ?? '').includes('历史（git）'))
-            /*
-             * ★ D253（使用者："把其他几个入口都加上"）：**技能也有自己的目录**——
-             * 展开某一行之后，正文底部有「目录」一节（`DirSection`，默认收起、可展开）。
-             * 与智能体 / 编排 / 定时任务同一个组件，所以判据只看"在不在、可不可展开"。
-             */
-            const skillDirBtn = installCell?.querySelector('[data-dir] .dir-head') ?? null
-            let skillDirRows = 0
-            if (skillDirBtn && skillDirBtn.disabled === false) {
-              click(skillDirBtn)
-              // 展开后要**真的取到文件**——不然"点得开、列表空/404"也能算绿
-              await until(() => (installCell?.querySelectorAll('[data-dir] .wd li').length ?? 0) > 0, 60)
-              skillDirRows = installCell?.querySelectorAll('[data-dir] .wd li').length ?? 0
-            }
-            facts['skills.dirSection'] = {
-              有目录一节: skillDirBtn !== null,
-              可展开: skillDirBtn?.disabled === false,
-              在展开的正文里: skillDirBtn !== null,
-              展开后有文件: skillDirRows > 0,
-            }
-          }
-        }
+        })()
 
         const openBtn = [...d().querySelectorAll('button')].find(
           (b) => b.textContent.trim() === '安装技能',
