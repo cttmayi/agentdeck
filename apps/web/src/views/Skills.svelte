@@ -48,20 +48,23 @@
    * updatedAt 倒序。遮蔽标注：安装的 name 若已有提炼版（注入时提炼版优先，
    * 见 daemon `loadAgentSkills`），在行尾点破"被你的版本遮蔽"。
    */
-  $: mineNames = new Set($skills.filter((s) => s.source === 'mine').map((s) => s.name))
+  /**
+   * 表里的两组：我提炼的 / 安装的。
+   *
+   * ★ D265：原来每条还带一个 `shadowed`（装的那条被我的同名版本遮蔽 ⇒ 注入不生效），
+   *   用来画一枚「被你的版本遮蔽」徽标——「来源」那一列删掉之后它没有地方显示了。
+   *   这是**真的丢了信息**（行为没变，界面上看不出来了），已在 D265 里记为待定：
+   *   要它回来就放到别处（例如名字旁边一行小字），不要再长回一列徽标。
+   */
   $: groupedSkills = [
     ...$skills
       .filter((s) => s.source === 'mine')
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((s) => ({ skill: s, group: 'mine' as const, shadowed: false })),
+      .map((s) => ({ skill: s, group: 'mine' as const })),
     ...$skills
       .filter((s) => s.source !== 'mine')
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((s) => ({
-        skill: s,
-        group: 'installed' as const,
-        shadowed: mineNames.has(s.name),
-      })),
+      .map((s) => ({ skill: s, group: 'installed' as const })),
   ]
   // ── 安装面板 ──
   /**
@@ -1152,10 +1155,15 @@
        *   · 版本（`v1.2.3`）与文件（`SKILL.md +2`）对"要不要用这条技能"没有帮助：
        *     版本只有提炼版才有、装来的永远写「无版本」，文件数则完全可以从展开后的
        *     目录里看到（展开就是目录树，D264 起）。
+       *
+       * ★ 2026-11（D265，使用者："来源的标识（我提炼的，本地，来自， …）很丑，去掉"）：
+       *   「来源」整列删掉——它里面全是徽标（`badge`）与被截断的来源串，扫列时最扎眼，
+       *   而"这条是我的还是装的"这件事**分组标题行**已经说了（我提炼的 / 安装的）。
+       *   一并删掉的还有安装来源那串路径（`SourceRef`）与「被你的版本遮蔽」徽标；
+       *   后者是**真的丢了信息**，见 D265 的说明（要它回来就放到别处）。
        */
       { label: $t('skills.colName') },
       { label: $t('skills.colSummary') },
-      { label: $t('skills.colSource') },
       { label: $t('skills.colUpdatedAt') },
       { label: '', ariaLabel: $t('skills.colActions') },
     ]}
@@ -1166,7 +1174,7 @@
           {@const prev = groupedSkills[i - 1]}
           {#if i === 0 || !prev || prev.group !== entry.group}
             <tr class="group-head">
-              <td colspan="5">
+              <td colspan="4">
                 <span class="faint fs-xs group-label">
                   {entry.group === 'mine'
                     ? $t('crystallize.groupMine')
@@ -1202,44 +1210,6 @@
                 <div class="desc-clamp" title={s.description} data-skill-desc>{s.description}</div>
               {/if}
             </td>
-            <td>
-              {#if s.localDir}
-                <!-- 来自某个本地技能目录：来源要写成**那个目录**，而不是笼统的
-                     "本机自建"——使用者要能对上自己装它时点的那个目录。它只是一条
-                     来源标记：装完就是普通技能，正文在我们自己的 skills/ 下。 -->
-                <span class="badge local">
-                  {$t('skills.fromDir', { dir: s.localDir })}
-                </span>
-              {:else if s.source === 'mine'}
-                <!-- D80：我提炼的（skills-mine 根，git 版本管理）——与安装的分组
-                     徽标，让"这是我的资产"一眼可辨。 -->
-                <span class="badge mine">
-                  {$t('crystallize.mineBadge')}
-                </span>
-              {:else}
-                <!-- D69：来源徽标统一配方——同步/远端 = 默认灰徽章，本地 = accent。
-                     不再借任务状态色 `todo/in_review`（那是给任务状态用的）。 -->
-                <span class="badge" class:local={s.source === 'local'}>
-                  {s.source === 'local' ? $t('skills.sourceLocal') : $t('skills.sourceRemote')}
-                </span>
-              {/if}
-              {#if entry.shadowed}
-                <!-- D80：安装的 name 被提炼版遮蔽——注入用提炼版，这一条实际不生效 -->
-                <span class="badge shadowed" title={$t('crystallize.shadowed')}>
-                  {$t('crystallize.shadowed')}
-                </span>
-              {/if}
-              {#if s.sourceRef && !s.localDir}
-                <!-- 来源标识要能看见：出问题时第一件事就是"它到底从哪儿来的"。
-                     ⚠️ 但来自本地目录的那条**不重复显示**：它的 `sourceRef` 就是
-                     `localdir:<那个目录>`，而上面那个徽标已经把同一个路径写出来了
-                     ——同一行里写两遍同一个路径，只会让人以为它们是两件事。
-                     ⚠️ 长路径**不许换行**：单行省略，全文在 `title` 里。
-                     ★ 2026-10（紧凑性）：与工具页同一做法——`span` 与徽章同行，
-                     块级 div 换行会把整行撑高一截。 -->
-                <SourceRef value={s.sourceRef} />
-              {/if}
-            </td>
             <td class="faint fs-xs" title={absoluteTime(s.updatedAt)}>{relativeTime(s.updatedAt, now)}</td>
             <!-- ⚠️ 与工具页同一做法：flex 放在**内层 div** 上，不放 td 上 -->
             <td>
@@ -1262,8 +1232,8 @@
           </tr>
           {#if expanded === s.id}
             <tr>
-              <!-- 5 列：名字 / 描述 / 来源 / 更新时间 / 操作 -->
-              <td colspan="5">
+              <!-- 4 列：名字 / 说明 / 更新于 / 操作（D265 把「来源」整列删了） -->
+              <td colspan="4">
                 <!--
                   ★ D264（使用者："每条技能展开**直接显示目录**，其他都不要"）：
                   展开只剩**这一条技能的目录**（`skills-mine/<名字>/` 或 `skills/<名字>/`，
@@ -1406,14 +1376,5 @@
   .group-label {
     text-transform: none;
     letter-spacing: 0.02em;
-  }
-  .badge.mine {
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  .badge.shadowed {
-    color: var(--text-faint);
-    border-color: var(--line);
-    opacity: 0.85;
   }
 </style>

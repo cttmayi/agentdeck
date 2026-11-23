@@ -3705,11 +3705,20 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 (text(r) ?? '').includes(firstInstall.slug),
               )
               facts['skills.localRowInList'] = !!localRow
-              facts['skills.localBadgeHasPath'] = (() => {
-                if (!localRow) return false
-                // 那一行的来源列里要出现**来源目录的路径**（逐字，不截断成"本地"）
-                const wanted = installedSkill?.localDir ?? '@@'
-                return (text(localRow) ?? '').includes(wanted)
+              /**
+               * ★ D265（使用者："来源的标识（我提炼的，本地，来自， …）很丑，去掉"）：
+               * 徽标全删了。这一条改成量**两件事**：那条本地装进来的技能仍在列表里（功能
+               * 没跟着删），以及主表里**一枚徽标都没有**了（来源列真的没了）。
+               */
+              facts['skills.sourceBadgesGone'] = (() => {
+                const main = d().querySelector('.main table')
+                return {
+                  本地装进来的那行还在: !!localRow,
+                  主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
+                  表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
+                    (text(th) ?? '').trim(),
+                  ),
+                }
               })()
             } else {
               facts['skills.localInstallCandidate'] = null

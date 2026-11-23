@@ -196,8 +196,7 @@ export const skillsText = {
   'skills.colUpdatedAt': { zh: '更新于', en: 'Updated' },
   /** 最后一列是按钮列、没有可见表头，读屏器用这个 aria-label（与工具页同一做法）。 */
   'skills.colActions': { zh: '操作', en: 'Actions' },
-  'skills.sourceLocal': { zh: '本机', en: 'Local' },
-  'skills.sourceRemote': { zh: '远端', en: 'Remote' },
+  // ⚠️ D265：`skills.sourceLocal` / `skills.sourceRemote`（来源徽标的两句话）随「来源」列删除。
   /**
    * ⚠️ 这两个键名还带着 `Standard`，而它们按的其实是**这个 skill 的正文**
    *    （`SKILL.md` 展开/收起）。键名留着是为了少改一处调用点，**措辞必须准**：
@@ -263,7 +262,7 @@ export const skillsText = {
   'skills.historyNoChanges': { zh: '与上一版一字不差', en: 'Identical to the previous version' },
   'skills.historyChanges': { zh: '相对上一版：{n} 个文件', en: 'vs previous: {n} files' },
   'skills.historyCompareFailed': { zh: '对比没算出来：{reason}', en: 'Compare failed: {reason}' },
-  'skills.fromDir': { zh: '来自 {dir}', en: 'From {dir}' },
+  // ⚠️ D265：`skills.fromDir`（「来自 <目录>」徽标）随「来源」列删除。
 
   // ── 命令式文案：toast / confirm / 就地错误（事件回调里用 `tx`）──
   'skills.errEmptySource': {

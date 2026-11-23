@@ -1831,12 +1831,17 @@ const CHECKS = [
   },
   {
     view: '技能',
-    key: 'skills.localBadgeHasPath',
-    label: '★★★ 列表里那枚来源徽标里**带着来源目录的路径**（不是笼统的「本机自建」：装进来的'
-      + '正文已经落在我们自己的 skills 目录下，徽标是唯一能追回去的线索）',
-    ok: (v) => v === true,
-    show: (v, f) =>
-      `${v}　接口上的 localDir：${JSON.stringify(f['skills.localInstallSourcePath'] ?? null)}`,
+    key: 'skills.sourceBadgesGone',
+    label:
+      '★★★ 主表里**一枚来源徽标都没有**（D265：我提炼的 / 本机 / 远端 / 来自 <目录> 全删），'
+      + '而"从本地目录装进来的那条"仍在列表里——去掉的是标识，不是那条技能',
+    ok: (v) =>
+      !!v &&
+      v['本地装进来的那行还在'] === true &&
+      v['主表里还有徽标'] === 0 &&
+      Array.isArray(v['表头']) &&
+      !v['表头'].includes('来源'),
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
@@ -1909,22 +1914,23 @@ const CHECKS = [
       v.有附件列表 === false &&
       v.有历史入口 === false &&
       v.有再折一次的目录头 === false &&
-      v.跨列 === '5',
+      v.跨列 === '4',
     show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
     key: 'skills.columns',
-    label: '★★★ 列集合 = 技能 / 说明 / 来源 / 更新于 / 操作——**没有「版本」「文件」两列**（D264）',
+    label:
+      '★★★ 列集合 = 技能 / 说明 / 更新于 / 操作——没有「来源」「版本」「文件」三列（D264 去版本与文件，D265 去来源）',
     ok: (v) =>
       Array.isArray(v) &&
-      v.length === 5 &&
+      v.length === 4 &&
       v[0] === '技能' &&
       v[1] === '说明' &&
-      v[2] === '来源' &&
+      v[2] === '更新于' &&
+      !v.includes('来源') &&
       !v.includes('版本') &&
-      !v.includes('文件') &&
-      !v.includes('更新于') === false,
+      !v.includes('文件'),
     show: (v) => (Array.isArray(v) ? v.join(' / ') : String(v)),
   },
   {

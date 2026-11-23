@@ -327,10 +327,14 @@ export const crystallizeText = {
    *   不能沉淀"）随沉淀门槛一起删。
    */
   'crystallize.optimize': { zh: '沉淀技能', en: 'Crystallize' },
-  'crystallize.shadowed': { zh: '被你的版本遮蔽', en: 'shadowed by yours' },
+  /*
+   * ⚠️ D265：「被你的版本遮蔽」那枚徽标随「来源」列一起删了，`crystallize.shadowed`
+   *   这条词条也就没有去处——词条删掉（死词条有判据盯着）。语义本身还在（装的那条
+   *   被我的同名版本遮蔽时，注入用的是提炼版），只是界面上暂时不显示，见 D265 的待定项。
+   */
   'crystallize.groupMine': { zh: '我提炼的', en: 'Mine' },
   'crystallize.groupInstalled': { zh: '安装的', en: 'Installed' },
-  'crystallize.mineBadge': { zh: '我提炼的', en: 'mine' },
+  // ⚠️ D265：`crystallize.mineBadge`（「我提炼的」徽标）随之删除——分组标题用 `crystallize.groupMine`。
 
   // ── 产物栏（分批第 92 批：U1 骨架的右栏，常驻、不随对话滚走） ──
   // ★ 分批第 155 批：`crystallize.artifactFiles`（"文件"那一节的标题）删掉了——
