@@ -3729,9 +3729,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                     localRow === null
                       ? null
                       : localRow.children[0]?.contains(localLine ?? ({})) === true,
+                  /*
+                   * ★ D266 追加（使用者："路径不全呢，少了名字"）：来源行要指到**那一条技能**
+                   *   自己的目录（以它的名字结尾），不是扫描的根目录。
+                   */
                   本地那行带着目录: (text(localLine) ?? '').includes(
                     installedSkill?.localDir ?? '@@',
                   ),
+                  本地那行以技能名结尾: (text(localLine) ?? '')
+                    .trim()
+                    .endsWith(`/${installedSkill?.name ?? '@@'}`),
                   提炼那条写成来源标识: (() => {
                     const t2 = (text(mineLine) ?? '').trim()
                     return (

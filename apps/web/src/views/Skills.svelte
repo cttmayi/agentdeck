@@ -72,6 +72,12 @@
    * 有 `localDir`（从本地技能目录装进来的）就写**那个目录**——能追回自己点的那个目录；
    * 提炼的写「我提炼的」；其余按 `source` 写本机/远端，有 `sourceRef` 再接一串（`github:…`）。
    * 本地目录那条的 `sourceRef` 就是 `localdir:<同一个目录>`，**不重复显示**。
+   *
+   * ⚠️ 老记录（D266 之前装的）存的是**扫描的根目录**（`localdir:~/.claude/skills`）——
+   *   只写根目录等于"哪儿都指不到"。所以这里兜一下：**存的那条路径不以技能名结尾**
+   *   就补 `/<名字>`（扁平布局下这就是准确路径；`~/.codex/skills/.system/<名字>` 那种
+   *   老记录补不出分组目录，只能到这个精度——装的时候没把 `rel` 记下来，事后无法还原）。
+   *   新装的记录存的就是技能自己的目录，走"原样显示"那一支。
    */
   function sourceLineOf(skill: Skill): { text: string; title: string } {
     const ref = (skill.sourceRef ?? '').trim()
@@ -85,8 +91,15 @@
      *     · 「"我提炼的 · mine:technical-writing-style" 改成 "来源: mine:technical-writing-style"」
      *   所以这一页已经按 `我提炼的 / 安装的` 分组了，名字下面不必再说一遍"我提炼的"。
      */
-    const value = skill.localDir
-      ? skill.localDir
+    const localDir = (skill.localDir ?? '').trim()
+    const localPath =
+      localDir === ''
+        ? ''
+        : localDir.endsWith(`/${skill.name}`)
+          ? localDir
+          : `${localDir.replace(/\/+$/, '')}/${skill.name}`
+    const value = localPath !== ''
+      ? localPath
       : ref !== ''
         ? ref
         : skill.source === 'mine'
@@ -525,8 +538,14 @@
    * 从「从本地安装」页签装一条。
    *
    * ★ 走的是**与手填路径同一条路**（`installFromPathOrUrl`）——`path` 指向那个技能
-   *   目录，额外带上 `sourceRef: localdir:<根目录>`（来源标记）。daemon 那边解析、
-   *   校验、落库都是同一套，所以 name 规则只有一处。
+   *   目录，额外带上 `sourceRef: localdir:<这个技能的目录>`（来源标记）。daemon 那边
+   *   解析、校验、落库都是同一套，所以 name 规则只有一处。
+   *
+   * ⚠️ 2026-11（D266 追加，使用者指着真机上那行说："路径不全呢，少了名字"）：
+   *   `sourceRef` 原来记的是**扫描的那一级根目录**（`localdir:~/.claude/skills`），于是
+   *   来源行只到目录、看不出是其中哪一条。现在记 `candidate.dir`（= 那个技能自己的
+   *   目录，`~/.claude/skills/technical-writing-style` 或 `~/.codex/skills/.system/foo`）
+   *   ——它本来就在手里，而且比"根 + 名字"更准（`.system/` 那种分组目录补不出来）。
    */
   async function installFromDir(dir: LocalSkillScanDir, candidate: LocalSkillCandidate): Promise<void> {
     installingDir = candidate.dir
@@ -537,7 +556,7 @@
           kind: 'path',
           value: candidate.dir,
           name: candidate.name,
-          sourceRef: dir.sourceRef,
+          sourceRef: `localdir:${candidate.dir}`,
           ...(overwrite ? { overwrite: true } : {}),
         }),
       )

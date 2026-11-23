@@ -7464,8 +7464,10 @@ async function injectedSkillsOf(
           //   新装的记录在写入时就带上了正确的 description。
           description: skill.description ?? extractSkillMeta(skill.body).description ?? null,
           // 从**本地技能目录**装进来的（null = 手装 / 远端 / 给路径装的）——
-          // 界面据此显示「来自本地技能目录：…」。装完就是一条普通技能了，
+          // 界面据此在名字下面显示一行「来源: <路径>」。装完就是一条普通技能了，
           // 这里只是留个来源标记，没有任何"跟随磁盘"的语义。
+          // ★ D266：新记录的值 = **那条技能自己的目录**；老记录是扫描的根目录
+          //   （界面会补上 `/<名字>`，见 `Skills.svelte` 的 `sourceLineOf`）。
           localDir: sourceDirOf(skill),
         }
       })

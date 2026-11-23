@@ -39,7 +39,14 @@ import type { Skill } from '@agentdeck/protocol'
  *    那条路的事（它复用 `resolveLocalPath`，所以"是不是一个技能"只有一处判据）。
  */
 
-/** 认领标记：记录 `sourceRef` 以此开头时，说明它是从本地技能目录装进来的。 */
+/**
+ * 认领标记：记录 `sourceRef` 以此开头时，说明它是从本地技能目录装进来的。
+ *
+ * ⚠️ 2026-11（D266）：值记的是**那个技能自己的目录**（`localdir:<…>/technical-writing-style`），
+ *   不是扫描的那一级根目录——只记根目录时界面上"来源"只能显示到目录、看不出是哪一条。
+ *   老记录里仍是根目录：界面按"不以技能名结尾就补 `/<名字>`"兜一下（扁平布局准确，
+ *   `~/.codex/skills/.system/<名字>` 那种补不出分组目录——装的时候没记 `rel`）。
+ */
 export const LOCAL_DIR_SOURCE_PREFIX = 'localdir:'
 
 /** 扫描时跳过的目录名（版本库 / 依赖目录，不是技能内容）。 */
