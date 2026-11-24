@@ -51,7 +51,7 @@ export interface AvailableSummary {
   /** 技能（名字）。 */
   skills: string[]
   /**
-   * 被排除在可用名单外的平台成员**数量**（D275 起不再列出名字：清单只列能用的）。
+   * **没勾「编排」接入点**、因而没进清单的人数（D276：判据只看接入点，不针对某一类成员）。
    * 留着是为了日志能说清"排除了几个"。
    */
   excluded: number
@@ -78,22 +78,25 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
   const now = opts.now ?? Date.now()
 
   /*
-   * ★ D275（使用者："'不能写进编排的平台成员' 这段不用加"）：**清单里只列能用的**。
+   * ★ D276（使用者："不是平台成员不列名字，而是没有勾选编排的，就不用展现""不用特别去说什么
+   *   不能用，没有必要"）：**判据只有一条——勾没勾「编排」这个接入点**。
    *
-   * 平台成员（助手 / 各生成者 / 记忆整理者）本来就进不了 `agent('…')`（采纳校验会拒），
-   * 把它们单列一段"不可引用"是在替模型做排除法——而它只需要知道"手头能用谁"。
-   * 排除仍然发生（不进可用名单），只是不再单独成段。
+   * `canBeReferencedByWorkflow` 看的正是 `entries` 里有没有 `workflow`；没勾的人（不管是
+   * 平台成员，还是使用者自己建了却没勾的）都不进清单。不针对任何一类成员写特例，
+   * 也不在清单里解释"谁不能用"——清单只回答"手头能用谁"。
    */
   const usable = agents
     .filter((a) => canBeReferencedByWorkflow(a))
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
+  /** 没勾「编排」接入点的人（不进清单；数量只用于日志）。 */
   const blockedCount = agents.length - usable.length
 
   const lines: string[] = [
     '# 这次的现场：可用的人与技能（平台在起对话前覆盖写）',
     '',
     '> 这一份**不是**手写资料，是平台按**此刻的库**生成的清单（每次对话前覆盖写）。',
-    '> 它回答一件事：**手头已经有什么**。用不用、缺不缺，由你在计划里说清（见下）。',
+    '> 它回答一件事：**手头已经有什么**（能让 `agent(\'名字\')` 引用的，与技能库里有的）。',
+    '> 用不用、缺不缺，由你在计划里说清（见下）。',
     '',
     '## 可以写进编排的人（`agent(\'名字\')`）',
     '',
@@ -153,5 +156,5 @@ export function wantsAvailability(slot: string | null | undefined): boolean {
 
 /** 给日志/测试的一句话（"清单里 N 个人、M 个技能"）。 */
 export function summarizeAvailable(summary: AvailableSummary): string {
-  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能（排除了 ${summary.excluded} 个不可引用的平台成员，不写进清单）`
+  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能（另有 ${summary.excluded} 个没勾「编排」接入点，不列进清单）`
 }

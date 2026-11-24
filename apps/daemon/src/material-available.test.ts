@@ -4,8 +4,8 @@
  *
  * 三条判据（每条都对应一个会出事的写法）：
  *   1. 能被编排引用的人**列出来**（名字 + 一句摘要）；
- *   2. **平台成员不进可用名单**——它们出现在 `agent('…')` 里会被采纳校验拒掉，
- *      列出来等于诱使它写一个必然被拒的名字（D275 起也不再多写一段"不可引用"：清单只列能用的）；
+ *   2. **只列勾了「编排」接入点的人**——没勾的人（不管是哪一类成员）都不进清单，
+ *      也不在清单里解释谁不能用；
  *   3. 技能列出名字 + 说明 + 来源，正文不塞进来（几十条技能全文既贵又没用）。
  */
 import assert from 'node:assert/strict'
@@ -70,6 +70,27 @@ describe('writeAvailabilityMaterial：这次的现场清单', () => {
       updatedAt: now,
     } as never)
 
+    /*
+     * 再加一个**使用者自建、但没勾「编排」**的人：判据是接入点，不是成员类别 ⇒ 也不列。
+     * （这条钉的正是使用者 D276 的口径："没有勾选编排的，就不用展现"。）
+     */
+    await store.insertAgent({
+      id: ulid() as never,
+      workspaceId: WS,
+      name: '只用来聊天的人',
+      instructions: '你是聊天用的。',
+      model: null,
+      runtimeKey: 'default',
+      workDir: null,
+      skillIds: [],
+      env: {},
+      owner: 'user',
+      entries: ['chat'],
+      reviewStandard: null,
+      createdAt: now,
+      updatedAt: now,
+    } as never)
+
     const workDir = join(dir, 'chat-demo')
     const summary = await writeAvailabilityMaterial({ workDir, store, workspaceId: WS, now })
     const text = await readFile(join(workDir, MATERIAL_DIR, AVAILABLE_FILE), 'utf8')
@@ -82,14 +103,19 @@ describe('writeAvailabilityMaterial：这次的现场清单', () => {
     assert.ok(!text.includes('# x\n'), '技能的正文不塞进清单')
 
     /*
-     * ★ D275（使用者："'不能写进编排的平台成员' 这段不用加"）：清单**只列能用的**——
-     * 平台成员不进可用名单，也不再单列一段"不可引用"（排除仍然发生，只是不占版面）。
+     * ★ D276（使用者："不是平台成员不列名字，而是没有勾选编排的，就不用展现""不用特别去说什么
+     *   不能用"）：判据只有一条——**勾没勾「编排」接入点**。没勾的人（含平台成员）不进清单，
+     *   也不在清单里解释谁不能用。
      */
     assert.ok(summary.agents.includes('资料员'))
-    assert.ok(!summary.agents.some((n) => n.includes('生成者')), '生成者不是可用的人')
-    assert.ok(summary.excluded > 0, '被排除的平台成员数量仍要说得出（进日志）')
-    assert.ok(!text.includes('## 不能写进编排的平台成员'), '那一段按使用者要求去掉了')
-    assert.ok(!text.includes('`编排生成者`'), '平台成员不列名字')
+    assert.ok(
+      !summary.agents.includes('只用来聊天的人'),
+      '没勾「编排」接入点的人不列——判据是接入点，不是"是不是平台成员"',
+    )
+    assert.ok(!summary.agents.some((n) => n.includes('生成者')), '生成者没有「编排」接入点 ⇒ 不列')
+    assert.ok(summary.excluded > 0, '没勾「编排」的人数仍要说得出（只进日志）')
+    assert.ok(!text.includes('## 不能写进编排的平台成员'), '不再单列一段"不能用"')
+    assert.ok(!text.includes('`编排生成者`'), '没勾「编排」的人不列名字')
     assert.equal(typeof summarizeAvailable(summary), 'string')
   })
 
