@@ -50,8 +50,11 @@ export interface AvailableSummary {
   agents: string[]
   /** 技能（名字）。 */
   skills: string[]
-  /** 不能用于编排的平台成员（名字）。 */
-  platformMembers: string[]
+  /**
+   * 被排除在可用名单外的平台成员**数量**（D275 起不再列出名字：清单只列能用的）。
+   * 留着是为了日志能说清"排除了几个"。
+   */
+  excluded: number
 }
 
 /** 一行摘要：指令的第一句（不能太长——清单是拿来扫的）。 */
@@ -74,10 +77,17 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
   const skills = await opts.store.listSkills(opts.workspaceId)
   const now = opts.now ?? Date.now()
 
+  /*
+   * ★ D275（使用者："'不能写进编排的平台成员' 这段不用加"）：**清单里只列能用的**。
+   *
+   * 平台成员（助手 / 各生成者 / 记忆整理者）本来就进不了 `agent('…')`（采纳校验会拒），
+   * 把它们单列一段"不可引用"是在替模型做排除法——而它只需要知道"手头能用谁"。
+   * 排除仍然发生（不进可用名单），只是不再单独成段。
+   */
   const usable = agents
     .filter((a) => canBeReferencedByWorkflow(a))
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
-  const blocked = agents.filter((a) => !canBeReferencedByWorkflow(a))
+  const blockedCount = agents.length - usable.length
 
   const lines: string[] = [
     '# 这次的现场：可用的人与技能（平台在起对话前覆盖写）',
@@ -118,19 +128,6 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
     lines.push('')
   }
 
-  if (blocked.length > 0) {
-    lines.push(
-      '## 不能写进编排的平台成员',
-      '',
-      '> 这些是平台自己的成员（不是你的可用资源）：编排代码里引用它们会被采纳校验拒掉',
-      '> （`platform_member_in_workflow`）。**不要**在 `agent(\'…\')` 里写它们；要类似的能力，',
-      '> 就自己造一个人，把能力写进他的 `instructions.md`。',
-      '',
-      ...blocked.map((a) => `- \`${a.name}\``),
-      '',
-    )
-  }
-
   lines.push(`落盘时间：${new Date(now).toISOString()}`, '')
 
   const target = join(opts.workDir, MATERIAL_DIR)
@@ -140,7 +137,7 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
   return {
     agents: usable.map((a) => a.name),
     skills: skills.map((s) => s.name),
-    platformMembers: blocked.map((a) => a.name),
+    excluded: blockedCount,
   }
 }
 
@@ -156,5 +153,5 @@ export function wantsAvailability(slot: string | null | undefined): boolean {
 
 /** 给日志/测试的一句话（"清单里 N 个人、M 个技能"）。 */
 export function summarizeAvailable(summary: AvailableSummary): string {
-  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能（另有 ${summary.platformMembers.length} 个平台成员不可引用）`
+  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能（排除了 ${summary.excluded} 个不可引用的平台成员，不写进清单）`
 }
