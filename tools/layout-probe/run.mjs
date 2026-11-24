@@ -3542,10 +3542,11 @@ const CHECKS = [
     view: '智能体',
     key: 'agents.builtinSkillsText',
     label:
-      '★★★ 起草者那一格**真的挂着「沉淀用技能」**（agents.builtinSkillsText 里看得到 distilly）——' +
+      '★★★ 起草者那一格**真的挂着「沉淀用技能」这一组**（agents.builtinSkillsText 里看得到 distilly 与 skill-creator）——' +
       '分批第 207 批：技能集合改由 `Agent.skillIds` 决定（与任务 run 同一条通道），' +
-      '内置 agent 只读 ⇒ 挂载由平台装/卸时对齐',
-    ok: (v) => typeof v === 'string' && v.includes('distilly'),
+      '内置 agent 只读 ⇒ 挂载由平台装/卸时对齐；★ D269/D271：一组（distilly + skill-creator）',
+    ok: (v) =>
+      typeof v === 'string' && v.includes('distilly') && v.includes('skill-creator'),
     show: (v) => JSON.stringify((v ?? '').slice(0, 80)),
   },
   {
@@ -7923,17 +7924,23 @@ try {
          *   所以夹具必须先装一条 **slug = distilly** 的技能，否则门禁（`draft_skill_required`）
          *   会把这一屏挡在门外——这正是它的职责。
          */
+        /*
+         * ★ D269/D271：平台替技能生成者维护的是**一组**（distilly + skill-creator），
+         *   所以夹具两份都装——这样"挂着就不摆一键安装按钮"那条判据量的才是"一组都齐了"，
+         *   而不是"只装了第一条所以还缺一条"（后者现在是**该**出现按钮的）。
+         */
         const allSkills = (await (await fetch(`${base}/api/skills`)).json()).skills ?? []
-        if (!allSkills.some((sk) => sk.name === 'distilly')) {
+        for (const name of ['distilly', 'skill-creator']) {
+          if (allSkills.some((sk) => sk.name === name)) continue
           const installRes = await fetch(`${base}/api/skills/install`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               source: {
                 kind: 'payload',
-                name: 'distilly',
+                name,
                 body:
-                  '---\nname: distilly\ndescription: 探针夹具：沉淀用技能\n---\n\n' +
+                  `---\nname: ${name}\ndescription: 探针夹具：沉淀用技能（${name}）\n---\n\n` +
                   '# 探针的起草规范\n\n## Procedure\n\n1. 先读素材索引。\n',
                 files: {},
               },
@@ -7942,7 +7949,7 @@ try {
           if (![200, 201].includes(installRes.status)) {
             log(
               yellow(
-                `⚠ 装「沉淀用技能」夹具失败：HTTP ${installRes.status} ${await installRes.text().catch(() => '')}——起草那一屏会被门禁挡住`,
+                `⚠ 装「沉淀用技能」夹具（${name}）失败：HTTP ${installRes.status} ${await installRes.text().catch(() => '')}——起草那一屏会被门禁挡住`,
               ),
             )
           }

@@ -23,7 +23,11 @@
   //   另一处是「沉淀设置」）。★ D270：装的是**一组**里缺的那几份（`DRAFT_SKILL_SOURCES`），
   //   走的是同一个接口。
   import { api, type Workflow } from '../lib/api.ts'
-  import { missingDraftSkills, refreshDraftSkills } from '../lib/crystallize-editor.svelte.ts'
+  import {
+    DRAFT_SKILL_SOURCES,
+    missingDraftSkills,
+    refreshDraftSkills,
+  } from '../lib/crystallize-editor.svelte.ts'
   import { showToast } from '../lib/view.ts'
   import { workflows } from '../lib/stores.ts'
   import PromptField from './PromptField.svelte'
@@ -1117,6 +1121,16 @@
    */
   $: actionEntries = actionEntriesOf(agent)
 
+  /**
+   * ★ 2026-11（D271，使用者："一键安装是不是只检查 distilly 才出现"）：
+   * 这一组沉淀用技能里**还缺哪几份** —— 与沉淀设置页同一个判据（`DRAFT_SKILL_SOURCES`），
+   * 不再是"一份都没挂才给按钮"。挂在 `$skills` 上算：装完 `loadSkills()` 一刷新就消失。
+   */
+  $: missingDraftSkillsOf = DRAFT_SKILL_SOURCES.filter(
+    (src) =>
+      !$skills.some((sk) => sk.name === src.name || sk.name.startsWith(`${src.name}-`)),
+  )
+
   $: attached = $skills.filter((s) => agent.skillIds.includes(s.id))
   /**
    * 能挂上去的 skill。
@@ -1581,13 +1595,16 @@
               </div>
             {/if}
             {#if agent.slot === 'drafter'}
-              {#if agent.skillIds.length === 0}
-                <!-- 只有起草者这一格能**动手**（装那条沉淀技能），而且这是平台给的动作，
-                     不是"改它"。装完 daemon 自己挂上——所以按钮留着。 -->
+              {#if missingDraftSkillsOf.length > 0}
+                <!-- 只有起草者这一格能**动手**（装这一组沉淀用技能），而且这是平台给的动作，
+                     不是"改它"。装完 daemon 自己挂上——所以按钮留着。
+                     ★ D271：判据从"一份都没挂"改成"这一组里**缺任一份**"——只装了 distilly
+                       还缺 skill-creator 时，这里也要有入口（与沉淀设置页同一句话）。 -->
                 <button
                   type="button"
                   class="btn btn--ghost btn--sm"
                   data-install-drafter-skill
+                  title={missingDraftSkillsOf.map((s) => s.name).join(' / ')}
                   disabled={installingSkill}
                   onclick={() => void installDrafterSkill()}
                 >{installingSkill ? $t('common.saving') : $t('agents.skillInstallNow')}</button>
