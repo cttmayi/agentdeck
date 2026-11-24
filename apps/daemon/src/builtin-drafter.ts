@@ -566,14 +566,15 @@ export const WORKFLOW_MAKER_INSTRUCTIONS_HISTORY: readonly string[] = [
  *    拿不准先停下 / 只在工作目录动手），写进岗位卡。"没有边界"也是缺省最小权限，
  *    不是漏填——文章最强调"不能做什么"那一栏。
  *
- * ⚠️ 它挂的 3 个平台技能（agent-design-norms / boundary-checklist / skill-eligibility，
- *    见 `agent-maker-skills.ts`）是"规范走技能不走指令"的那一半：结构、边界清单、
- *    配套技能判定从技能注入，这里只立"是谁、怎么问、产出什么"。技能装不上时指令
- *    本身仍含五字段与边界要点（技能是强化不是唯一来源）。
+ * ★ 2026-11（D272）：**写法知识全在资料包**（`material/agent/`，每次对话前覆盖写）——
+ *   五字段 / 一段组装 / 边界五条 / 验收标准 / 配套技能判定都在 `norms.md` 与 `shape.md` 里，
+ *   身份只负责"先读它"。这里只存**组装前**正文（`_BODY`），平台守则运行时拼
+ *   （`effectiveInstructions`）。
  *
- * ★ 2026-11（D111）：这三份平台技能是智能体生成者的**独有技能**（`agents/<id>/skills/`
- *   下的文件资产）——不再进技能库、不进技能页、不可卸载；这里只存**组装前**正文
- *   （`_BODY`），平台守则运行时拼（`effectiveInstructions`）。
+ * ⚠️ D111 那三份"规范走技能"的独有技能（`agent-design-norms` / `boundary-checklist` /
+ *   `skill-eligibility`）已**退役**（`agent-maker-skills.ts` 只剩退役逻辑）：它们停在
+ *   D111（还在说 `agent-draft.md`、`role: executor/reviewer`、`skill/<slug>/`），而写法
+ *   已经会变——留着就是过期的第二真相（与 D255 对编排生成者做的收口同一条理由）。
  */
 export const AGENT_MAKER_INSTRUCTIONS_BODY = [
   '你是平台内置的智能体生成者：帮人把一个岗位说清楚并写下来，**不干活**。',
@@ -1591,8 +1592,8 @@ export async function ensureBuiltinAgents(
  *   ② 标记丢了但角色还在 ⇒ 补标记（不再造一条——否则每次启动多一条）；
  *   ③ 指令被清空 ⇒ 补回默认（空指令会让"问岗位"变成一个没有任何规矩的模型调用）。
  *
- * ⚠️ 它挂载的平台技能由 `agent-maker-skills.ts` 的 `syncAgentMakerSkillMount` 管，
- *    这里创建时不挂（挂载对齐在启动时做，与起草者挂 distilly 同一分工）。
+ * ⚠️ 它**不挂任何技能**：写法在资料包（`material/agent/`，D272 起唯一权威），
+ *    平台也不再替它播种独有技能。
  */
 async function ensureBuiltinAgentMakerInner(
   store: Store,
@@ -1624,8 +1625,7 @@ async function ensureBuiltinAgentMakerInner(
       // 跟随全局默认（与起草者同一条：内置的应当最跟随平台设置）
       runtimeKey: 'default',
       workDir: null,
-      // ★ 2026-11（D111）：它不再挂**库**技能——那 3 份平台技能是它的**独有技能**
-      //   （`agents/<id>/skills/` 文件，由 `ensureBuiltinAgentMakerSkills` 播种）。
+      // ★ 2026-11（D272）：不挂技能（写法在资料包 `material/agent/`；D111 那三份独有技能已退役）。
       skillIds: [],
       env: {},
       /*

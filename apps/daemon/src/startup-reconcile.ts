@@ -39,10 +39,7 @@ import {
   syncDrafterSkillMount,
   type EnsureDrafterResult,
 } from './builtin-drafter.ts'
-import {
-  ensureBuiltinAgentMakerSkills,
-  migratePlatformSkillsToExclusive,
-} from './agent-maker-skills.ts'
+import { retireAgentMakerPlatformSkills } from './agent-maker-skills.ts'
 import { retireWorkflowMakerPlatformSkill } from './workflow-maker-skill-retire.ts'
 import { runAgentLegacyCleanupOnce } from './agent-legacy-cleanup.ts'
 import { migrateMemoryEnabledDefaults } from './memory.ts'
@@ -94,7 +91,7 @@ export type ReconcileStepId =
   | 'memory-defaults'
   | 'builtin-agents'
   | 'drafter-skill-mount'
-  | 'agent-maker-skills'
+  | 'agent-maker-skill-retire'
   | 'workflow-maker-skill-retire'
   | 'agent-legacy-cleanup'
   | 'platform-member-fields'
@@ -128,7 +125,7 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     what: '起草者的「沉淀用技能」挂载对齐技能库现状',
   },
   {
-    id: 'agent-maker-skills',
+    id: 'agent-maker-skill-retire',
     needs: ['builtin-agents'],
     what: '智能体生成者的平台技能：老库里的迁进独有目录 + 缺的播种',
   },
@@ -324,24 +321,20 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
     },
 
-    'agent-maker-skills': async () => {
+    'agent-maker-skill-retire': async () => {
       /*
-       * ★ 设计定稿（§3.3）+ D111：**智能体生成者的平台技能 = 它的独有技能**。
-       *   上一版是"动态安装进技能库 + 挂载对齐"——技能页会看到三条、还能卸。现在这三份
-       *   是生成者目录里的**文件资产**（不进技能库、不进技能页、不可卸载）：老库里的三条
-       *   **搬进**生成者目录（一次性迁移），缺的从随仓库分发的 `catalog/platform-skills/`
-       *   **播种**（幂等）。装不上只是"规范没注入"，不阻塞启动。
+       * ★ D272：**退役**智能体生成者的三份平台技能（D111 播种的那三份）。
+       *
+       * 与 D255 对编排生成者做的事同一条理由：写法知识已经全在资料包
+       * （`material/agent/`，每次对话前覆盖写），而技能是"播种一次就不再覆盖"的，
+       * 那三份还停在 D111（`agent-draft.md`、`role: executor/reviewer`、`skill/<slug>/`）——
+       * 留着就是过期的第二真相。
+       *
+       * 幂等：老工作区第一次启动会命中一次，之后每次都什么都不做。
        */
-      const migrated = await migratePlatformSkillsToExclusive(store, workspaceId)
-      if (migrated.moved.length > 0) {
-        info(`生成者平台技能已从技能库迁入独有目录：${migrated.moved.join('、')}`)
-      }
-      const ensure = await ensureBuiltinAgentMakerSkills(store, workspaceId)
-      if (ensure.seeded.length > 0) {
-        info(`生成者平台技能已就位（独有技能）：${ensure.seeded.join('、')}`)
-      }
-      if (ensure.skipped.length > 0) {
-        warn(`生成者平台技能播种跳过：${ensure.skipped.join('；')}`)
+      const out = await retireAgentMakerPlatformSkills(store, workspaceId)
+      if (out.removed.length > 0) {
+        info(`智能体生成者的旧平台技能已退役：${out.removed.join('、')}`)
       }
     },
 

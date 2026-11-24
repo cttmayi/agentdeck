@@ -156,7 +156,8 @@ describe('智能体生成者（agent-maker）的对账（2026-11 设计定稿 §
       assert.equal(maker.name, AGENT_MAKER_NAME)
       assert.equal(maker.instructions, AGENT_MAKER_INSTRUCTIONS_BODY)
       assert.equal(maker.owner, 'platform', '新记录只写 owner')
-      assert.deepEqual(maker.skillIds, [], '挂载由 syncAgentMakerSkillMount 管，对账不挂')
+      // ★ D272：它不挂技能——写法在资料包（`material/agent/`），D111 那三份独有技能已退役。
+      assert.deepEqual(maker.skillIds, [], '生成者不挂技能：写法在 material/agent/')
 
       // 幂等：再跑一遍不动任何东西
       const again = await ensureBuiltinAgentMaker(store, WS)

@@ -101,10 +101,6 @@ import {
   type WorkflowRun,
   type WorkflowStep,
 } from './workflows.ts'
-import {
-  ensureBuiltinAgentMakerSkills,
-  migratePlatformSkillsToExclusive,
-} from './agent-maker-skills.ts'
 import { MEMORY_EXISTING_MEMORY_FILE, MEMORY_TRANSCRIPT_FILE } from './platform-actions.ts'
 import { resolveWorkflowAgent } from './workflow-agents.ts'
 import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from './fs-scope.ts'

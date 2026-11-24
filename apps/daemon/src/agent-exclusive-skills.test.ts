@@ -149,7 +149,7 @@ describe('★ 独有技能 API（D111）', () => {
     })
   })
 
-  test('★ 内置智能体只读：PUT / DELETE 都 403（平台播种，不许手改）', async () => {
+  test('★ 内置智能体只读：PUT / DELETE 都 403（平台成员，不许手改）', async () => {
     await withDaemon(async (url) => {
       const agents = (await (await fetch(`${url}/api/agents`)).json()) as {
         agents: Array<{ id: string; builtin?: boolean; builtinKind?: string; slot?: string | null }>
@@ -163,18 +163,26 @@ describe('★ 独有技能 API（D111）', () => {
       })
       assert.equal(put.status, 400)
       assert.equal(((await put.json()) as { code?: string }).code, 'builtin_agent_readonly')
-      const del = await fetch(`${url}/api/agents/${drafter.id}/skills/agent-design-norms`, {
+      const del = await fetch(`${url}/api/agents/${drafter.id}/skills/whatever`, {
         method: 'DELETE',
       })
       assert.equal(del.status, 400)
       assert.equal(((await del.json()) as { code?: string }).code, 'builtin_agent_readonly')
-      // 生成者播种的 3 条独有技能在列表里（GET 只读，仍可见）
+      /*
+       * ★ D272：智能体生成者**不再播种**那三份平台技能（`agent-design-norms` /
+       *   `boundary-checklist` / `skill-eligibility` 已退役，写法全在资料包
+       *   `material/agent/`）。所以这里从"断言那三条在"改成"断言它一条都没有"——
+       *   那条旧断言正是"D111 播种"这条路的产物，随退役一起改向。
+       */
       const maker = agents.agents.find((a) => a.slot === 'agent-maker')!
       const list = (await (await fetch(`${url}/api/agents/${maker.id}/skills`)).json()) as {
         skills: Array<{ name: string }>
       }
-      const names = list.skills.map((s) => s.name).sort()
-      assert.deepEqual(names, ['agent-design-norms', 'boundary-checklist', 'skill-eligibility'])
+      assert.deepEqual(
+        list.skills.map((s) => s.name).sort(),
+        [],
+        '生成者不再有平台播种的独有技能（写法在 material/agent/）',
+      )
     })
   })
 

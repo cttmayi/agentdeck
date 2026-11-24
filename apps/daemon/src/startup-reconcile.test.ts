@@ -42,7 +42,7 @@ describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () 
       'memory-defaults',
       'builtin-agents',
       'drafter-skill-mount',
-      'agent-maker-skills',
+      'agent-maker-skill-retire',
       'workflow-maker-skill-retire',
       'agent-legacy-cleanup',
       'platform-member-fields',
