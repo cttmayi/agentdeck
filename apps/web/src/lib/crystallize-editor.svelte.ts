@@ -393,23 +393,16 @@ export const draftSkill = $state({
 })
 
 /**
- * 沉淀线要装的**一组**技能（D269/D270）：平台替技能生成者维护的就是这一组，
- * 一键安装要把**缺的那几份**都装上——只装一条会出现"点击一键安装，结果还差一份"。
+ * 沉淀线要装的**一组**技能（D269/D270；D278 起随包 vendor）。
  *
- * ⚠️ 地址就是上游那份（平台不预置技能内容）：
- *   · `distilly`      —— titanwings/distilly（沉淀线一直在用的 persona 蒸馏器，自带 writer）；
- *   · `skill-creator` —— anthropics/skills 里的 `skills/skill-creator`（写 skill 的通用写法）。
+ * 这些技能的**内容**是第三方的（`distilly` MIT / `skill-creator` Apache-2.0），按 pin
+ * vendor 在 `apps/daemon/catalog/vendor/`（每个子目录带 `UPSTREAM.md`：url / commit / 许可 /
+ * 内容指纹）。安装走 `POST /api/draft-skills/install`——**从本地 vendor 目录读，不联网**。
  */
 export const DRAFT_SKILL_SOURCES = [
-  { name: 'distilly', url: 'https://github.com/titanwings/distilly' },
-  {
-    name: 'skill-creator',
-    url: 'https://github.com/anthropics/skills/tree/main/skills/skill-creator',
-  },
+  { name: 'distilly' },
+  { name: 'skill-creator' },
 ] as const
-
-/** 兼容老引用（单条那版的地址）。 */
-export const DISTILLY_SOURCE = DRAFT_SKILL_SOURCES[0].url
 
 /**
  * 把"这一组里装了哪几份"读进 `draftSkill`（一处读、两处界面用：沉淀设置 + 智能体页）。
@@ -436,10 +429,9 @@ export async function refreshDraftSkills(
 }
 
 /** 这一组里还缺哪几份（一键安装装的就是它们）。 */
-export function missingDraftSkills(): Array<{ name: string; url: string }> {
+export function missingDraftSkills(): Array<{ name: string }> {
   return DRAFT_SKILL_SOURCES.filter((src) => !draftSkill.installed.includes(src.name)).map((s) => ({
     name: s.name,
-    url: s.url,
   }))
 }
 

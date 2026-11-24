@@ -109,6 +109,8 @@ import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 import { bundledMaterialVersion, seedDrafterMaterial } from './material-seed.ts'
+// ★ D278：内置智能体要用的第三方技能**随包 vendor**（不联网现装）
+import { vendoredDraftSkillDirs } from './vendor-skills.ts'
 import { slugForAgentName } from '@agentdeck/store-file'
 import { builtinAccountingRows, reconcileStartup } from './startup-reconcile.ts'
 import {
@@ -7976,6 +7978,55 @@ async function injectedSkillsOf(
         sourceRef: resolved.sourceRef,
         included: resolved.included,
         ignored: resolved.ignored,
+      })
+      return
+    }
+
+    // ── 内置智能体的「沉淀用技能」：从**随包 vendor 目录**装（D278）──
+    //
+    // 与 `/api/skills/install` 的区别只有"从哪读"：那条从 GitHub/本地路径读，这条从
+    // `catalog/vendor/` 读——**不联网**，所以"一键安装"不会再因为网络失败而失败。
+    // 校验、落库、同名处理全走同一个内核（`installSkillPayloads` + `resolveLocalPath`）。
+    if (req.method === 'POST' && path === '/api/draft-skills/install') {
+      const dirs = vendoredDraftSkillDirs()
+      const existing = new Set((await store.listSkills(workspaceId)).map((s) => s.name))
+      const payloads: Array<Partial<Skill> & { name: string }> = []
+      const unavailable: string[] = []
+      for (const item of dirs) {
+        if (existing.has(item.name)) continue
+        try {
+          const resolved = await resolveLocalPath(item.dir)
+          payloads.push({
+            name: resolved.name,
+            description: extractSkillMeta(resolved.body).description ?? null,
+            body: resolved.body,
+            files: resolved.files,
+            // 来源如实记：**内置**（不是 remote / local），界面据此显示"内置"
+            source: 'local',
+            sourceRef: `vendor:${item.name}`,
+            version: null,
+          } as Partial<Skill> & { name: string })
+        } catch (err) {
+          // vendor 目录缺了/坏了：如实说，不假装装上了
+          unavailable.push(`${item.name}（${err instanceof Error ? err.message : String(err)}）`)
+        }
+      }
+      const outcome =
+        payloads.length === 0
+          ? { installed: [] as Skill[], skipped: [] as Array<{ name: string; reason: string; existingSource: string }> }
+          : await installSkillPayloads({
+              store,
+              workspaceId,
+              payloads,
+              overwrite: false,
+              now: Date.now(),
+            })
+      // 装完对齐起草者的挂载（与 `/api/skills/install` 同一句收尾）
+      await syncDrafterSkillMount(store, workspaceId)
+      sendJson(res, outcome.installed.length > 0 ? 201 : 200, {
+        installed: outcome.installed.map((s) => s.name),
+        skipped: outcome.skipped,
+        unavailable,
       })
       return
     }

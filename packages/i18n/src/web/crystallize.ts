@@ -380,6 +380,13 @@ export const crystallizeText = {
   /** ★ D270：一组技能，一份一行——装了 / 还缺 各一句。 */
   'crystallize.draftSkillDone': { zh: '已安装', en: 'installed' },
   'crystallize.draftSkillMissing': { zh: '还缺这一份', en: 'missing' },
+  /** ★ D278：技能内容随包 vendor，界面显示"内置"（不再显示 GitHub 地址）。 */
+  'crystallize.draftSkillBuiltin': { zh: '内置', en: 'built in' },
+  /** 随包的那份 vendor 目录缺了/坏了：如实说，不假装装上了。 */
+  'crystallize.settingsVendorMissing': {
+    zh: '这些内置技能装不上（随包的那份读不到）：{list}',
+    en: 'Could not install these built-in skills (bundled copy missing): {list}',
+  },
   // ── 沉淀设置页（分批第 175 批）──
   /**
    * ★ 296 批（使用者："把名字也改一下'沉淀设置'改成'设置'"）：这一页就在沉淀页里，

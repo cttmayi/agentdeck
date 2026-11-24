@@ -524,7 +524,8 @@ export const agentsText = {
    */
   /**
    * ★ 分批第 208 批（使用者定："留两处"）：安装入口 = 「沉淀设置」+ **智能体页这一格**。
-   * 两处装的是同一个上游地址（`DISTILLY_SOURCE`）、走同一个接口，装完 daemon 自动挂上。
+   * 两处装的是**同一份随包 vendor 技能**（D278：`catalog/vendor/`，不联网），走同一个接口
+   * （`POST /api/draft-skills/install`），装完 daemon 自动挂上。
    */
   'agents.skillInstallNow': { zh: '一键安装', en: 'Install now' },
   'agents.skillInstallDone': { zh: '已安装「沉淀用技能」，并自动挂到起草者身上', en: 'Installed the crystallization skill and mounted it on the drafter' },

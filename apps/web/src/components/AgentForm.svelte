@@ -259,17 +259,16 @@
        * 沉淀用技能是一组（D269）——这里把**缺的每一份**都装上，而不是只装第一条。
        * 先读一次技能列表算出缺哪几份（认法收在 `refreshDraftSkills` 一处）。
        */
+      /*
+       * ★ D278：这两份技能**随包 vendor**（`apps/daemon/catalog/vendor/`）⇒ 走
+       * `POST /api/draft-skills/install`（服务端从本地目录读，不联网）。
+       * 装到的名字由刷新后的技能列表读回来（`refreshDraftSkills`），前端不自己猜。
+       */
+      await api('/api/draft-skills/install', { method: 'POST' })
+      await loadSkills()
       const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
       await refreshDraftSkills(res.skills)
-      for (const src of missingDraftSkills()) {
-        await api('/api/skills/install', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          // ⚠️ `source` 是**对象**（`{kind:'url', url}`）；传字符串会被 400 拒
-          body: JSON.stringify({ source: { kind: 'url', url: src.url } }),
-        })
-      }
-      await Promise.all([loadAgents(), loadSkills()])
+      await loadAgents()
       showToast($t('agents.skillInstallDone'))
     } catch (err) {
       showToast($t('agents.skillInstallFailed', { error: String(err instanceof Error ? err.message : err) }))

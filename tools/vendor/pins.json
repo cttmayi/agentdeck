@@ -1,0 +1,22 @@
+{
+  "schema": "agentdeck/vendor-pins@1",
+  "note": "内置智能体要用的第三方技能：**按 pin 原样 vendor 进仓库**（不联网安装）。改 ref 就改这里，然后跑 `pnpm run sync:vendor`。skip 里的目录**不 vendor**（.github / 文档站素材 / 上游自己的测试），理由记在每个 UPSTREAM.md 里。",
+  "items": [
+    {
+      "name": "distilly",
+      "repo": "https://github.com/titanwings/distilly",
+      "ref": "dot-skill",
+      "subdir": "",
+      "license": "MIT",
+      "skip": [".github", "docs", "tests"]
+    },
+    {
+      "name": "skill-creator",
+      "repo": "https://github.com/anthropics/skills",
+      "ref": "main",
+      "subdir": "skills/skill-creator",
+      "license": "Apache-2.0",
+      "skip": []
+    }
+  ]
+}

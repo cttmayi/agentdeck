@@ -96,16 +96,22 @@
     const missing = missingDraftSkills()
     const installed: string[] = []
     try {
-      for (const src of missing) {
-        await api('/api/skills/install', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          // ⚠️ `POST /api/skills/install` 的 `source` 是**对象**（`{kind:'url', url}`），
-          //    传字符串会被 400「需要 source（对象）」——第一版就是这么错的。
-          body: JSON.stringify({ source: { kind: 'url', url: src.url } }),
+      /*
+       * ★ D278：这两份技能**随包 vendor**（`apps/daemon/catalog/vendor/`），所以安装走
+       *   `POST /api/draft-skills/install`——一次请求、服务端从本地目录读、**不联网**。
+       *   （从前是逐个 `POST /api/skills/install` 带 GitHub 地址；那条路没网就装不上。）
+       */
+      const out = await api<{ installed?: string[]; unavailable?: string[] }>(
+        '/api/draft-skills/install',
+        { method: 'POST' },
+      )
+      installed.push(...(out.installed ?? []))
+      if ((out.unavailable ?? []).length > 0) {
+        draftSkill.error = $t('crystallize.settingsVendorMissing', {
+          list: (out.unavailable ?? []).join('、'),
         })
-        installed.push(src.name)
       }
+      void missing
       await reload()
       note =
         installed.length === 0
@@ -154,7 +160,7 @@
           <span class="faint fs-xs" class:ok={done}>
             {done ? $t('crystallize.draftSkillDone') : $t('crystallize.draftSkillMissing')}
           </span>
-          <span class="faint fs-xs mono ellipsis" title={src.url}>{src.url}</span>
+          <span class="faint fs-xs">{$t('crystallize.draftSkillBuiltin')}</span>
         </li>
       {/each}
     </ul>
