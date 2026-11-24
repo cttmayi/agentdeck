@@ -94,10 +94,16 @@ describe('★ 分批第 47 批：通用工作守则', () => {
    * 原来这一组钉的是"身份里必须有 6~8 条岗位规矩、必须带限定语、不许粘写作规范"——
    * 全部**随这次简化作废**。现在钉三条新的、也是唯一还需要保证的语义：
    */
-  test('★★★ 起草者的身份是**极简的**：只说"照着注入的技能写"，不再带守则清单', () => {
+  test('★★★ 起草者的身份是**极简的**：写法规矩只指向 `material/skill/`，不再带守则清单', () => {
+    // ★ D279：撤掉"必须装一份起草技能"的门禁之后，身份不能再假定"一定注入了技能"。
+    //   现在钉的是三件事：以资料为准、装了技能只当参考、资料冲突时听资料的。
     assert.ok(
-      DRAFTER_INSTRUCTIONS.includes('照着你被注入的那份技能'),
-      '身份必须说清"按技能干"——那是它现在唯一的写法来源（平台不再规定章节与守则）',
+      DRAFTER_INSTRUCTIONS.includes('material/skill/'),
+      '身份必须点出写法来源是 `material/skill/`（撤门禁后技能可能一份都没装）',
+    )
+    assert.ok(
+      DRAFTER_INSTRUCTIONS.includes('写法以这两份资料为准'),
+      '要把"资料才是权威"说死，否则它会照着自己或技能的习惯瞎写',
     )
     // ★ 分批第 191 批：「沉淀成 Agent」删了 ⇒ 起草者只产出 skill。
     //   反过来钉一句：身份里**不许**再出现"智能体的指令"——那句会让它去找一个
@@ -106,9 +112,11 @@ describe('★ 分批第 47 批：通用工作守则', () => {
       DRAFTER_INSTRUCTIONS.includes('skill') && !DRAFTER_INSTRUCTIONS.includes('智能体的指令'),
       '只产出 skill（改指令的功能已经下线）',
     )
+    // D279 把 400 提到 600：新增的「注入的技能只当参考 + 冲突时听资料」那几句是必要的，
+    // 但仍远低于"退场前那版 6~8 条岗位守则"的体量——这里拦的是**规则清单**，不是字数。
     assert.ok(
-      !DRAFTER_INSTRUCTIONS.includes('| 1. |') && DRAFTER_INSTRUCTIONS.length < 400,
-      `身份要短（现在 ${String(DRAFTER_INSTRUCTIONS.length)} 字符）——规则已经交给技能与任务书`,
+      !DRAFTER_INSTRUCTIONS.includes('| 1. |') && DRAFTER_INSTRUCTIONS.length < 600,
+      `身份要短（现在 ${String(DRAFTER_INSTRUCTIONS.length)} 字符）——规则已经交给资料与任务书`,
     )
     assert.ok(
       !DRAFTER_INSTRUCTIONS.includes('When to Use') && !DRAFTER_INSTRUCTIONS.includes('Procedure'),

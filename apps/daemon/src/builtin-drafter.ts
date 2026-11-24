@@ -257,11 +257,12 @@ export const DRAFTER_NAME_PREVIOUS = '沉淀起草者'
  * 一处。
  */
 export const DRAFTER_INSTRUCTIONS_BODY =
-  '你是平台内置的技能生成者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
-  '素材不足以支撑时如实说，不要硬凑。' +
+  '你是平台内置的技能生成者：把素材写成一条可复用的 skill。素材不足以支撑时如实说，不要硬凑。' +
   '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
   '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
-  '`checklist.md` 是入库前平台会逐条体检的项——照着写，别等入库被拒再改。'
+  '`checklist.md` 是入库前平台会逐条体检的项——**写法以这两份资料为准**，照着写，别等入库被拒再改。' +
+  '\n\n如果这一轮另外**注入了一份技能**（例如 distilly / skill-creator），它可以当参考' +
+  '（流程、写法习惯），但**产物形状与硬要求仍以上面的资料为准**——两者冲突时听资料的。'
 export const DRAFTER_INSTRUCTIONS = withConduct(DRAFTER_INSTRUCTIONS_BODY)
 /**
  * ★ D257：加"先读 `material/skill/`"之前的默认（分批第 191 批那份）。
@@ -279,6 +280,21 @@ const OLD_V8_INSTRUCTIONS = withConduct(
  */
 export const DRAFTER_INSTRUCTIONS_PREVIOUS = withConduct(
   '你是平台内置的沉淀起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
+    '素材不足以支撑时如实说，不要硬凑。' +
+    '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
+    '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
+    '`checklist.md` 是入库前平台会逐条体检的项——照着写，别等入库被拒再改。',
+)
+
+/**
+ * ★ D279：**D267 改名之后、撤门禁之前**的那一版（第一句是「你是平台内置的**技能生成者**：
+ * 照着你被注入的那份技能…」）。
+ *
+ * 必须逐字登记：老工作区里那条记录的正文就是它。这一轮撤门禁时第一句也改了（不再假定
+ * 注入过技能——可能一份都没注入），不认它的话那批记录会永远停在旧的第一句上。
+ */
+export const DRAFTER_INSTRUCTIONS_INJECTED = withConduct(
+  '你是平台内置的技能生成者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。' +
     '素材不足以支撑时如实说，不要硬凑。' +
     '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
     '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
@@ -1494,6 +1510,8 @@ export const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
   DRAFTER_INSTRUCTIONS_PREVIOUS,
   // D273：更早的 61 字默认（D143 改名前的「起草者」版）——老工作区里还有记录停在这一版
   "你是平台内置的起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。素材不足以支撑时如实说，不要硬凑。",
+  // D279：撤门禁之前那一版（「你是平台内置的技能生成者：照着你被注入的那份技能…」）
+  DRAFTER_INSTRUCTIONS_INJECTED,
 ]
 
 /**

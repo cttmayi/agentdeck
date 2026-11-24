@@ -350,9 +350,11 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       const mount = await syncDrafterSkillMount(store, workspaceId, slots)
       if (mount.skillIds.length === 0) {
         // ★ D269：应挂的是一个集合（distilly / skill-creator），装上任一份就会自动挂上。
+        // ★ D279：这两份是**可选参考**了（写法的权威是 `material/skill/`）——这句话不能再说
+        //   "装好之前不能开始沉淀"，否则日志与真相相反（撤了门禁还吓人）。
         info(
-          `起草者还没挂上「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）：装好之后自动挂上，` +
-            '在装好之前不能开始沉淀',
+          `起草者还没挂上「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）：装好之后自动挂上；` +
+            '不装也能起草（写法以 material/skill 为准，技能只是参考）',
         )
       } else {
         info(`起草者挂了：${mount.skillNames.join('、')}`)

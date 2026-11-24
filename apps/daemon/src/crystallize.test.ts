@@ -756,8 +756,12 @@ describe('buildDraftPrompt：起草指令（210/211/218 批：只说索引页没
       outputDir: 'skill',
       skillNames: [],
     })
-    // ★ 分批第 220 批：写法那一句改成"写法与产物格式照你挂着的技能"。
-    assert.match(prompt, /照你挂着的技能/)
+    /*
+     * ★ D279：**没挂技能时**说法不同——写法权威改成资料包（`material/skill/`），
+     *   而不是把模型指向"你挂着的技能"（那时什么都没挂，那句话指向空气）。
+     */
+    assert.match(prompt, /material\/skill\//, '没挂技能时指向资料包')
+    assert.doesNotMatch(prompt, /照你挂着的技能/, '没挂技能时别说"你挂着的技能"')
     assert.doesNotMatch(prompt, /`distilly`/)
   })
 })

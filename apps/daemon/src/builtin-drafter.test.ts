@@ -114,9 +114,14 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
     assert.equal(result.action, 'healed', '旧默认必须被认出来并升级')
     const after = (await drafterOf())!
     assert.equal(after.instructions, DRAFTER_INSTRUCTIONS_BODY, '升级后必须等于当前默认')
+    // ★ D279：撤门禁之后不再假定"一定注入过技能"——以资料为准，注入的技能只当参考
     assert.ok(
-      after.instructions.includes('照着你被注入的那份技能'),
-      '当前默认必须点出"按注入的技能干"（规则已经交给技能）',
+      after.instructions.includes('material/skill/') && after.instructions.includes('写法以这两份资料为准'),
+      '当前默认必须点出"写法以 material/skill/ 为准"（技能可能一份都没安装）',
+    )
+    assert.ok(
+      after.instructions.includes('注入了一份技能'),
+      '装了技能时也要说明它可以当参考（否则那两份装了等于白装）',
     )
   })
 

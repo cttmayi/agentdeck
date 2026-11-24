@@ -2260,25 +2260,13 @@ async function injectedSkillsOf(
     }
 
     /**
-     * 「按意见改一版」是同一条链的另一半 ⇒ 它也要**注入起草者挂着的那份技能**
-     * （分批第 210 批）。
+     * 「按意见改一版」用的技能：**挂着就注入，没挂就按资料写**（D279）。
      *
-     * 这里从前写的是 `skills: []` + 「写作规范在 prompt 里」。规范改成"归使用者装的
-     * 那份技能"之后，那条写法就变成了**什么都不给**：改一版的那一轮既没有技能、
-     * prompt 里也没有规范 ⇒ 它只能凭记忆重写，而"改一版"恰恰是上一版结构不对时才会
-     * 走的路。所以门禁与注入都跟第一版对齐：挂载解析不到 ⇒ 400，与开始提炼同一个判据。
+     * 从前这里和"开始提炼"共用同一道门禁（解析不到技能 ⇒ 400 `draft_skill_required`）。
+     * 使用者拍板撤掉之后（D279：写法以 `material/skill/` 为准，技能只是可选的参考），
+     * 改一版也不再被"没装技能"挡住——否则第一版能出、改一版却不能，那是最难理解的半截门。
      */
     const reviseSkills = await injectedSkillsOf(workspaceId, taskDir)
-    if (reviseSkills.length === 0) {
-      return {
-        status: 400,
-        body: {
-          error:
-            `起草需要一份「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）——先在「沉淀设置」里一键安装（沉淀页右上角），再改这一版。`,
-          code: 'draft_skill_required',
-        },
-      }
-    }
     const revisePrompt = buildDraftPrompt({
       materialDir: 'material',
       outputDir: 'skill',
@@ -2434,19 +2422,15 @@ async function injectedSkillsOf(
         body: { error: `素材准备失败：${err instanceof Error ? err.message : String(err)}`, code: 'material_write_failed' },
       }
     }
-    // 技能要**先**解析（prompt 里要点名实际注入的那几份，分批第 210 批）；
-    // 解析不到就不该起这一轮——没有技能的那一轮只会凭印象写，而它看起来像正常产出。
+    /*
+     * 技能要**先**解析：prompt 里要点名"这一轮真的注入的那几份"（分批第 210 批）。
+     *
+     * ★ D279（使用者："撤"）：**不再要求"至少装一份"**。写法知识的权威是资料包
+     *   （`material/skill/{format,checklist}.md`，每轮覆盖写）；技能只是**可选的参考**
+     *   （装了 distilly / skill-creator 就一并注入）。门禁撤掉之后，"没网装不上"这类
+     *   事不会再让沉淀变成不可用。
+     */
     const skills = await injectedSkillsOf(workspaceId, taskDir)
-    if (skills.length === 0) {
-      return {
-        status: 400,
-        body: {
-          error:
-            `起草需要一份「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）——先在「沉淀设置」里一键安装（沉淀页右上角），再接着说。`,
-          code: 'draft_skill_required',
-        },
-      }
-    }
     const prompt = buildDraftPrompt({
       materialDir: 'material',
       outputDir: 'skill',
@@ -6966,14 +6950,8 @@ async function injectedSkillsOf(
           files: (found.files ?? {}) as Record<string, string>,
         })
       }
-      if (draftSkills.length === 0) {
-        sendJson(res, 400, {
-          error:
-            '起草需要「沉淀用技能」（distilly）——先在「沉淀设置」里一键安装（沉淀页右上角），再开始沉淀。',
-          code: 'draft_skill_required',
-        })
-        return
-      }
+      // ★ D279：**不再要求"至少装一份技能"**（见上面那段说明）——没挂技能照样起草，
+      //   prompt 会改成"按 `material/skill/` 的规范写"（`buildDraftPrompt` 里按 skillNames 空判断）。
       /**
        * 任务块（③）要在**技能解析之后**才组装：里面点名"照哪份技能写"（分批第 210 批），
        * 点的是这一轮真的会注入到工作目录里的那几份，不是写死的 name。

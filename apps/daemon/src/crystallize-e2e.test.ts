@@ -2046,60 +2046,67 @@ describe('§10.13 删除材料：只有使用者给的（appended/）能删，�
   })
 })
 
-describe('§10.17 起草门禁：没装「沉淀用技能」不许沉淀（分批第 176 批；第 207 批改判据来源）', () => {
+describe('§10.17 起草不再要求"先装技能"（D279：门禁已撤，写法以资料为准）', () => {
   /**
-   * ★ 分批第 207 批：门禁的**来源变了**——不再是"请求里没带 `skillIds`"，而是
-   *   "**起草者这条智能体没挂上可解析的「沉淀用技能」**"（技能集合现在来自 agent 的挂载）。
-   *   判据的意图没变（没装 distilly 就不许沉淀），只是把那条技能**从库里删掉**再试，
-   *   然后装回去。
+   * ★ D279（使用者："撤"）：原先的门禁是"没装 distilly 不许沉淀"（分批第 176/207 批）。
+   *   现在写法权威是资料包（`material/skill/`，每轮覆盖写），技能只是**可选的参考**——
+   *   所以这里钉的是**反面**：把技能删光之后，起草**照常受理**，而且那一轮的 prompt
+   *   指向 `material/skill/`（不是"你挂着的技能"，那时什么都没挂）。
    */
-  test('★★★ 库里没有 distilly ⇒ 400 draft_skill_required；装回去就受理', async () => {
-    const runId = await runReviewed('审过的流程（门禁）')
-    // 前提：夹具装了一条 name=distilly 的技能（见 `before`）
-    const installed = (await (await fetch(`${daemon.url}/api/skills`)).json()) as {
-      skills: Array<{ id: string; name: string; source: string }>
+  test('★★★ 把沉淀用技能全删掉 ⇒ 起草照常受理（202），且任务块指向 material/skill', async () => {
+    const runId = await runReviewed('审过的流程（撤门禁之后）')
+    const restore = async (): Promise<void> => {
+      const res = await fetch(`${daemon.url}/api/skills/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: {
+            kind: 'payload',
+            name: 'distilly',
+            body: '---\nname: distilly\ndescription: 起草用的夹具技能\n---\n\n# 怎么起草\n\n## Procedure\n\n1. 先读索引。\n',
+            files: {},
+          },
+        }),
+      })
+      assert.ok([200, 201].includes(res.status), await res.clone().text())
     }
-    const distilly = installed.skills.find((sk) => sk.name === 'distilly')
-    assert.ok(distilly, '前提：夹具里装着 distilly')
-    // 只装了一份夹具技能 ⇒ 删掉它就是"没装 distilly"
-    const removed = await fetch(`${daemon.url}/api/skills/${distilly.id}`, { method: 'DELETE' })
-    assert.equal(removed.status, 200, await removed.clone().text())
-
-    // 删掉之后：起草者的**挂载**也空了（平台侧摘挂，否则它会一直挂着一条不存在的技能）
-    const drafterAfterDelete = (
-      (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
-        agents: Array<{ builtinKind?: string; slot?: string | null; skillIds: string[] }>
+    try {
+      // 前提：夹具装着 distilly（见 `before`）——先删光，制造"一份都没装"
+      const installed = (await (await fetch(`${daemon.url}/api/skills`)).json()) as {
+        skills: Array<{ id: string; name: string }>
       }
-    ).agents.find((a) => a.slot === 'drafter')
-    assert.deepEqual(drafterAfterDelete?.skillIds ?? ['?'], [], '起草者不该还挂着已删的技能')
-
-    const blocked = await draftPost({ runId, target: { kind: 'new', purpose: '门禁' } })
-    assert.equal(blocked.status, 400, await blocked.clone().text())
-    assert.equal(((await blocked.json()) as { code?: string }).code, 'draft_skill_required')
-
-    // 装回去（同 name，会复用原 id）⇒ 起草者的挂载由 daemon 自动对齐
-    const reinstalled = await fetch(`${daemon.url}/api/skills/install`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        source: {
-          kind: 'payload',
-          name: 'distilly',
-          body: '---\nname: distilly\ndescription: 起草用的夹具技能\n---\n\n# 怎么起草\n\n## Procedure\n\n1. 先读索引。\n',
-          files: {},
-        },
-      }),
-    })
-    assert.ok([200, 201].includes(reinstalled.status), await reinstalled.clone().text())
-    const ok = await draftPost({ runId, target: { kind: 'new', purpose: '门禁' } })
-    assert.equal(ok.status, 202, await ok.clone().text())
-    // 装回来之后：挂载**自动对齐**（这就是"挂在 Agent 上"的全部机制）
-    const drafterAfterInstall = (
-      (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
-        agents: Array<{ builtinKind?: string; slot?: string | null; skillIds: string[] }>
+      for (const sk of installed.skills.filter((x) => x.name === 'distilly' || x.name === 'skill-creator')) {
+        const removed = await fetch(`${daemon.url}/api/skills/${sk.id}`, { method: 'DELETE' })
+        assert.equal(removed.status, 200, await removed.clone().text())
       }
-    ).agents.find((a) => a.slot === 'drafter')
-    assert.equal(drafterAfterInstall?.skillIds.length, 1, '装回来之后起草者要自动挂上它')
+      // 起草者的挂载应当被摘干净（平台侧摘挂，不留悬空引用）
+      const drafter = (
+        (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+          agents: Array<{ slot?: string | null; skillIds: string[] }>
+        }
+      ).agents.find((a) => a.slot === 'drafter')
+      assert.deepEqual(drafter?.skillIds ?? ['?'], [], '不该还挂着已删的技能')
+
+      const accepted = await draftPost({ runId, target: { kind: 'new', purpose: '撤门禁' } })
+      assert.equal(accepted.status, 202, await accepted.clone().text())
+      const body = (await accepted.json()) as { draftRunId: string }
+
+      // 任务块（③）由 executor 在 run 起来之后才落日志 ⇒ 等它出现（不是一受理就有）
+      let task: string | null = null
+      for (let i = 0; i < 60 && task === null; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        const out = (await (await fetch(
+          `${daemon.url}/api/crystallize/request?draftRunId=${body.draftRunId}`,
+        )).json()) as { task: string | null }
+        task = out.task
+      }
+      assert.ok(task, '要能读到这一轮投递出去的任务块')
+      assert.match(task ?? '', /material\/skill\//, '没挂技能时写法指向资料包')
+      assert.doesNotMatch(task ?? '', /照你挂着的技能/, '没挂技能时别说"你挂着的技能"')
+    } finally {
+      // 收尾：把 distilly 装回去（后面的用例默认它在库里）
+      await restore()
+    }
   })
 })
 

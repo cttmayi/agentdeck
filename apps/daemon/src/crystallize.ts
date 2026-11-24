@@ -424,7 +424,18 @@ export function buildDraftPrompt(opts: {
   const { materialDir, outputDir, skillNames, revised = false, continuing = false } = opts
   // 空 = 调用方漏了注入（门禁应当先拦下来）；那时不写括号，只说"你挂着的技能"。
   const listedNames = skillNames.map((s) => `\`${s}\``).join('、')
-  return `素材在 \`${materialDir}/\`（先读 \`${materialDir}/00-README.md\`），产出写到 \`${outputDir}/<技能名>/\` 下（目录名 = 技能名，和 \`skills/<名字>/\` 一个形状）——\`SKILL.md\` 是主产出，**写法与产物格式照你挂着的技能${listedNames === '' ? '' : `（${listedNames}）`}**，只把它自己那份 \`./skills/…\` 换成这里的 \`${outputDir}/<技能名>/\`。
+  /*
+   * ★ D279（使用者："撤"）：**没挂技能也能起草**。这时写法权威只有一个——资料包
+   *   （`material/skill/`）；挂了技能才把它当作参考（它可能是使用者自己装的那份写法）。
+   *
+   * ⚠️ 两种情形要说**不同的话**：从前空数组时那句会退化成"照你挂着的技能"，而那时
+   *   什么都没挂——一句话把模型指向不存在的东西（D255 的坑：两处权威，其中一处是空的）。
+   */
+  const styleClause =
+    listedNames === ''
+      ? '**写法与产物格式照资料里的 `material/skill/`（`format.md` 的形状、`checklist.md` 的入库体检项）**'
+      : `**写法与产物格式照你挂着的技能（${listedNames}）**，只把它自己那份 \`./skills/…\` 换成这里的 \`${outputDir}/<技能名>/\``
+  return `素材在 \`${materialDir}/\`（先读 \`${materialDir}/00-README.md\`），产出写到 \`${outputDir}/<技能名>/\` 下（目录名 = 技能名，和 \`skills/<名字>/\` 一个形状）——\`SKILL.md\` 是主产出，${styleClause}。
 
 交不出东西就用说的：要问就问、不值得做就直说——别自己编答案，也别硬凑一条 skill。
 ${

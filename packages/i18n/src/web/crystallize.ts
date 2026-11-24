@@ -396,23 +396,32 @@ export const crystallizeText = {
   'crystallize.settingsEntry': { zh: '设置', en: 'Settings' },
   'crystallize.settingsSubtitle': { zh: '沉淀这条线的配置', en: 'Settings for crystallization' },
   'crystallize.settingsSkill': { zh: '沉淀用技能', en: 'Skill for drafting' },
+  /**
+   * ★ D278/D279：技能内容**随包 vendor**（不联网）；而且它**不是**开始沉淀的前提——
+   *   写法以 `material/skill/` 为准，这两份只是可选参考。
+   */
   'crystallize.settingsSkillHint': {
-    zh: '起草时把这个技能注入给起草者（它按技能里的流程干活）。技能不随项目发布，一键安装的是上游仓库那份。',
-    en: 'Injected into the drafter (it follows that skill). Not bundled — the one-click install pulls the upstream copy.',
+    zh: '装了会在起草时一并注入给起草者当参考；不装也能起草（写法以 material/skill 为准）。内容随平台分发，不联网。',
+    en: 'If installed, injected into the drafter as a reference. Drafting works without it (the material/skill docs are the authority). Bundled — no network.',
   },
   'crystallize.settingsSkillRequired': {
-    zh: '还没安装：装好之前不能开始沉淀（起草者手里没有"怎么写"的那份依据）。',
-    en: 'Not installed — crystallization cannot start until it is (the drafter would have no "how to write" reference).',
+    zh: '还没安装（可选：不装也能起草，只是起草者少一份参考）。',
+    en: 'Not installed (optional — drafting works without it; the drafter just has one less reference).',
   },
   /** ★ D270：一键安装装的是"缺的那几份"，note 里点名装上了哪些。 */
   'crystallize.settingsInstalled': {
-    zh: '装好了：{names}。现在可以开始沉淀。',
-    en: 'Installed: {names}. Crystallization can start now.',
+    zh: '装好了：{names}。',
+    en: 'Installed: {names}.',
   },
   'crystallize.settingsInstalledAll': {
     zh: '这一组都装好了，没有缺的。',
     en: 'All set — nothing missing.',
   },
+  /*
+   * ⚠️ D279：曾经想另加一条 `settingsInstalledNote`（"装好了：{names}。起草时会一并注入当参考"），
+   *   但界面上 `settingsInstalled` 已经会说"装好了：{names}"——多一条同义词条只会让人纠结用哪条。
+   *   所以直接把 `settingsInstalled` 那句里的"现在可以开始沉淀"删掉（门禁撤了，那句话不再成立）。
+   */
   // ── GitHub 加速器（分批第 187 批：设置项，改完即时生效，不用重启）──
   'crystallize.settingsProxy': { zh: 'GitHub 加速器', en: 'GitHub accelerator' },
   'crystallize.settingsProxyHint': {
