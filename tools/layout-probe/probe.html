@@ -12285,6 +12285,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              * `material/` 下要有 agent + skill 两包（原先只有 agent）。
              */
             资料包: await materialPacksOf(conv),
+            /*
+             * ★ D273（使用者："还是在 material 的某个地方告诉它有哪些 Agent 和 Skill 吧"）：
+             * 起对话前平台要写一份**现场清单** `material/available.md`（可用的人 / 技能 / 不可引用的平台成员）。
+             * 这里量"它真的在"，而不是"代码里有这个函数"。
+             */
+            现场清单: await (async () => {
+              if (conv === null) return null
+              const res = await f.contentWindow
+                .fetch(`/api/conversations/${encodeURIComponent(conv.id)}/files?dir=material`)
+                .then((r) => r.json())
+                .catch(() => null)
+              return (res?.entries ?? []).map((e) => e.name ?? e.path)
+            })(),
           }
         })()
 
@@ -12463,6 +12476,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              * 与技能 ⇒ `material/` 下要有 orchestration + agent + skill 三包。
              */
             资料包: await materialPacksOf(conv),
+            /*
+             * ★ D273（使用者："还是在 material 的某个地方告诉它有哪些 Agent 和 Skill 吧"）：
+             * 起对话前平台要写一份**现场清单** `material/available.md`（可用的人 / 技能 / 不可引用的平台成员）。
+             * 这里量"它真的在"，而不是"代码里有这个函数"。
+             */
+            现场清单: await (async () => {
+              if (conv === null) return null
+              const res = await f.contentWindow
+                .fetch(`/api/conversations/${encodeURIComponent(conv.id)}/files?dir=material`)
+                .then((r) => r.json())
+                .catch(() => null)
+              return (res?.entries ?? []).map((e) => e.name ?? e.path)
+            })(),
           }
         })()
 
@@ -14123,6 +14149,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              * 与技能 ⇒ `material/` 下要有 orchestration + agent + skill 三包。
              */
             资料包: await materialPacksOf(conv),
+            /*
+             * ★ D273（使用者："还是在 material 的某个地方告诉它有哪些 Agent 和 Skill 吧"）：
+             * 起对话前平台要写一份**现场清单** `material/available.md`（可用的人 / 技能 / 不可引用的平台成员）。
+             * 这里量"它真的在"，而不是"代码里有这个函数"。
+             */
+            现场清单: await (async () => {
+              if (conv === null) return null
+              const res = await f.contentWindow
+                .fetch(`/api/conversations/${encodeURIComponent(conv.id)}/files?dir=material`)
+                .then((r) => r.json())
+                .catch(() => null)
+              return (res?.entries ?? []).map((e) => e.name ?? e.path)
+            })(),
           }
         })()
 

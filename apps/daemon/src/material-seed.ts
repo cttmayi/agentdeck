@@ -54,6 +54,13 @@ export interface SeedMaterialOptions {
   packs: MaterialPack[]
   /** 读 `api-version.json` 用的（只是写进索引，缺了也不影响）。 */
   now?: number
+  /**
+   * ★ D273：这次是否也会写一份**现场清单**（`available.md`，库里有谁/有哪些技能）。
+   * 由调用方在写完之后置 true 再调一次？不——索引是随资料一起写的，所以这里只接受
+   * "**这次要写清单**"这个意图，写得成败由调用方决定（失败时索引里那行仍在，
+   * 但文件缺失会由 `available.md` 自己的缺失体现，不至于骗人）。
+   */
+  availability?: boolean
 }
 
 /**
@@ -104,6 +111,12 @@ export async function seedMaterial(opts: SeedMaterialOptions): Promise<boolean> 
       `  - 先读：\`${pack}/README.md\``,
       ...(version === null ? [] : [`  - 版本：${version}（见 \`${pack}/api-version.json\`）`]),
     ]),
+    ...(opts.availability === true
+      ? [
+          '- **现场清单**：`available.md`（这次库里有谁、有哪些技能——由平台按此刻的库生成，',
+          '  不是手写资料；先读它再决定"用现成的还是自己造"）',
+        ]
+      : []),
     `- 落盘时间：${stamp}`,
     '',
   ]

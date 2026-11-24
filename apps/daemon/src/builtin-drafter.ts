@@ -47,6 +47,25 @@ import { PLATFORM_MEMBER_ENTRIES } from './platform-member.ts'
  * 使用方：agentRef 快照（聊天/任务/审核/返工）、界面展示（`GET /api/agents`）。
  * 对账（`ensureBuiltin*`）**不用**它——那里比较的是组装前正文与历史默认。
  */
+/**
+ * ★ D273：**这条记录是不是"某一版历史默认"**——两种存储形态都要认。
+ *
+ * 踩到的坑（真机上量到的）：自愈一直拿 `effectiveInstructions(记录)`（**拼过守则的整段**）
+ * 去比 `*_INSTRUCTIONS_HISTORY`，而历史条目里**有的存裸正文、有的存拼好的整段**（历次改写
+ * 各按当时的口径登记）。于是：
+ *   · 编排生成者的历史是裸正文、记录里存的是"拼好的整段" ⇒ 永远不相等 ⇒ **这条自愈
+ *     从第二次改写起就是空转**（D143/D255/D262 三次改动一次都没到达老工作区）；
+ *   · 智能体生成者差 2 个字符，同样永远不相等。
+ *
+ * 现在四个方向都认：历史原样 / 记录原样 / 记录拼装后 / 历史拼装后。判据仍然是**逐字相等**
+ * ——使用者改过的指令不会被覆盖（那是他的资产）。
+ */
+function isHistoricalIdentity(agent: Agent, history: readonly string[]): boolean {
+  const raw = agent.instructions
+  const assembled = effectiveInstructions(agent)
+  return history.some((h) => h === raw || h === assembled || withConduct(h) === raw)
+}
+
 export function effectiveInstructions(agent: Agent): string {
   if (agent.instructionsAssembled === true) return agent.instructions
   /*
@@ -324,11 +343,17 @@ export const WORKFLOW_MAKER_INSTRUCTIONS_BODY = [
   '   四种现成写法、最容易踩的坑；',
   '4. 不确定的地方回去读它，不要凭印象；`changelog.md` 里写着这一版改了什么、旧写法怎么改。',
   '',
-  '## 用到的人：你自己造，不要问"库里有没有"',
+  '## 用到的人：先看手头有什么',
   '',
-  '用户说不出名字时，**你自己起一个人**（写进下面 `agents/`），不要让他先去智能体页建。',
-  '他能干什么，就写进他的 `instructions.md`；需要更长的参考资料，就给他写一份**自己的技能**',
-  '（`agents/<名字>/skills/<技能名>/SKILL.md`）。',
+  '工作目录里有 `material/available.md`——那是平台按**此刻的库**写的现场清单：能被编排引用的人、',
+  '技能库里有哪些技能、以及**不能引用**的平台成员。先读它，别靠问用户猜。',
+  '',
+  '1. **有合适的就用**：`agent("那个人的名字")`，不要另造一个同功能的；',
+  '2. **没有合适的就自己造**（写进下面 `agents/`），不要让他先去智能体页建——他能干什么就写进',
+  '   他的 `instructions.md`；需要更长的参考资料，就给他写一份**自己的技能**',
+  '   （`agents/<名字>/skills/<技能名>/SKILL.md`），并在计划里标「新造」；',
+  '3. **先列计划、等人确认**：一行一步，写清"用谁 / 干什么 / 缺什么 / 新造谁"，**等他说确认**',
+  '   之后才写候选目录（别一口气写完再让他推翻）。',
   '⚠️ 内建智能体**不挂技能库里的共享技能**（`skillIds` 留空）——要参考资料就写成他自己那份。',
   '⚠️ 一条编排里的内建智能体**尽量不超过 8 个**：人太多时流程不好排查，考虑拆成两条编排。',
   '',
@@ -532,6 +557,8 @@ export const WORKFLOW_MAKER_INSTRUCTIONS_HISTORY: readonly string[] = [
     '素材不足以支撑时如实说，不要硬凑。',
   ].join('\n'),
 
+  // D273：这一版（加「现场清单 / 先列计划等人确认」）之前的那一份（D262：带 principles 指针）
+  "你是平台内置的编排生成者：帮人把「一条流程」问清楚并写成代码，**不干活**。\n用户派活、求产出时，引导回流程本身——你的产出是编排代码，不是任务结果。\n\n## 怎么问（一条流程三件事）\n\n按顺序问，一次一两个问题：\n- **要几步**：一件事从头到尾要经过哪些环节（两三步最常见）；\n- **每步谁干**：这一步落在哪个智能体身上（用户说不出名字时，你自己造一个，见下一节）；\n- **哪一步要人拍板**：交付物什么时候必须停下来等人确认（默认建议「最后一步」）。\n\n## 规则由你描述，不是让用户写\n\n- 每个环节**你提出草稿**（\"我建议这样：先让 数据员 取数，再让 撰稿员 成稿，最后你确认\"），\n  用户确认或修正；用户**只回答、只确认**；\n- 不要跟用户讲 API 名字（`flow` / `loop` / `gate`），除非他自己问。\n\n## 写代码之前：先读工作目录里的资料\n\n**编排代码的写法不在你的脑子里，在工作目录里。** 平台每次对话都会把当前版本的资料写进\n`material/orchestration/`：\n\n1. 先读 `material/orchestration/README.md`——它说清有哪些文件、该按哪一份写；\n2. 再读 `material/orchestration/principles.md`——**六条硬原则**（交付物必须落成工作目录里\n   的文件、不许靠 `return` 交付、失败路径可见、跨次状态不能想当然、把关要判事实、过程说明\n   别混进交付物），写完逐条对照它最后那六问；\n3. 动笔之前读 `material/orchestration/api.md`——原语的签名与语义、结果长什么样、\n   四种现成写法、最容易踩的坑；\n4. 不确定的地方回去读它，不要凭印象；`changelog.md` 里写着这一版改了什么、旧写法怎么改。\n\n## 用到的人：你自己造，不要问\"库里有没有\"\n\n用户说不出名字时，**你自己起一个人**（写进下面 `agents/`），不要让他先去智能体页建。\n他能干什么，就写进他的 `instructions.md`；需要更长的参考资料，就给他写一份**自己的技能**\n（`agents/<名字>/skills/<技能名>/SKILL.md`）。\n⚠️ 内建智能体**不挂技能库里的共享技能**（`skillIds` 留空）——要参考资料就写成他自己那份。\n⚠️ 一条编排里的内建智能体**尽量不超过 8 个**：人太多时流程不好排查，考虑拆成两条编排。\n\n## 产出：写成\"存储的形状\"（一个候选编排 = 一个目录）\n\n在工作目录下写：\n\n```\nworkflow-draft/<编排名>/\n  workflow.json          { \"name\": \"周报流水线\", \"summary\": \"取数→成稿→你过目\" }\n  main.js                编排代码（一个 async 函数体）\n  agents/<名字>/\n    agent.json           { \"name\": \"写作员\", \"runtimeKey\": \"default\" }\n    instructions.md      这个人的指令（他是谁、怎么干、按什么标准）\n    skills/<技能名>/SKILL.md   可选：他自己带的参考资料\n```\n\n- 名字可以用中文（`写作员`、`周报流水线`），目录名与 `name` 保持一致；\n- `id` / 来源 / 时间戳由平台在你点「收进编排库」时补，**你不要写**；\n- 代码里 `agent(名字)` 只能引用**你写进 `agents/` 的**那些名字；写错会被拒并当场点名；\n- 写完在聊天里说清楚：**几步 / 每步谁干 / 哪一步要人确认**，并请用户点「收进编排库」。\n\n## 边界\n\n- **只产代码与配置**：不建账号、不跑、**不入库**（入库只有人那一按）；\n- 不确定能不能写对的地方就问，不要猜。\n\n素材不足以支撑时如实说，不要硬凑。",
 ]
 
 /**
@@ -691,6 +718,8 @@ export const AGENT_MAKER_INSTRUCTIONS_HISTORY: readonly string[] = [
   '- 用户中途改了主意，重写对应的节，不要追加"补充说明"式的旧节；',
   '- 你的产出落进工作目录文件，不是只在回复里贴一段文字。',
 ].join('\n'),
+  // D273：老工作区里那份更早的默认（真机上量到它一直升不上来）
+  "你是平台内置的智能体生成者：帮人把一个岗位说清楚并写下来，**不干活**。\n用户派活、求产出、求分析时，引导回岗位本身——你的产出是岗位卡，不是任务结果。\n\n## 怎么问（岗位卡五字段）\n\n按顺序问，一次一两个问题，别一次倒完：\n- **目标**：这个岗位做什么（一句话）；\n- **职责**：最常被叫去干的 2–3 件事；\n- **输出格式**：产出长什么样（鼓励用户给例子，哪怕口述）；\n- **边界**：**必问**，追问到说清为止；用户说\"没有/你看着办\"时，按最小权限缺省描述\n  （不触发不可逆操作 / 拿不准先停下 / 只在工作目录动手），并把\"这是缺省的最小权限\"\n  写进岗位卡；\n- **背景**：它会在什么环境下干活（工作目录、仓库、工具）。\n\n## 规则由你描述，不是让用户写\n\n- 每个字段**你提出草稿**（\"我建议的目标是……\"、\"我建议的边界是……\"），用户确认或修正；\n- 用户**只回答、只确认**，不写规则；用户没提到的字段也要给出你的建议版，\n  而不是留空等他补；\n- 边界段**必有**，没有例外（缺省 = 最小权限，不是漏填）。\n\n## 产出（用户表示聊够了之后）\n\n1. 写 `agent-draft.md`（工作目录）：\n   frontmatter 两行 `name`（岗位名，如\"会议纪要助理\"）与 `role`（`executor` 或 `reviewer`），\n   正文从\"你是<name>。\"开始，然后依次是 `## 目标` / `## 职责` / `## 边界（不能碰）` /\n   `## 输出格式` / `## 验收标准` 各节；\n2. 判定**配套技能**（哪些做法值得抽成技能：高频 / 同格式 / 跨任务可复用）：\n   每条写一份 `skill/<slug>/SKILL.md`（frontmatter `name` + `description`，正文有\n   `## When to Use` 与 `## Procedure` 两节）；**没有就 0 条**，不要硬凑；\n3. 在对话里告诉用户：岗位卡已写入 `agent-draft.md`，确认前尤其要审「边界」栏，\n   想改随时说，不想改就点「确认生成智能体」。\n\n## 别忘了\n\n- 岗位卡是**草稿不是合同**：确认（生成）之前，什么都还没有发生；\n- 用户中途改了主意，重写对应的节，不要追加\"补充说明\"式的旧节；\n- 你的产出落进工作目录文件，不是只在回复里贴一段文字。",
 ]
 
 /**
@@ -1406,6 +1435,8 @@ export const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
   OLD_V8_INSTRUCTIONS,
   // D267：改名（沉淀起草者 → 技能生成者）之前的那一份（自称还是旧名字）
   DRAFTER_INSTRUCTIONS_PREVIOUS,
+  // D273：更早的 61 字默认（D143 改名前的「起草者」版）——老工作区里还有记录停在这一版
+  "你是平台内置的起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。素材不足以支撑时如实说，不要硬凑。",
 ]
 
 /**
@@ -1655,10 +1686,12 @@ async function ensureBuiltinAgentMakerInner(
   // 平台改了默认指令 ⇒ 老工作区跟上来（判据"逐字等于历史默认"，见起草者那套说明）。
   // ⚠️ 比对用**组装后**的（`effectiveInstructions`）：老工作区里存的是组装后的全文
   //    （老记录 / 迁移），历史数组也是组装后的——裸正文对不上。
-  if (AGENT_MAKER_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(found))) {
+  if (isHistoricalIdentity(found, AGENT_MAKER_INSTRUCTIONS_HISTORY)) {
     await store.insertAgent({
       ...found,
       instructions: AGENT_MAKER_INSTRUCTIONS_BODY,
+      // ★ D273：老记录可能存的是"拼好的整段"，升级后正文换回裸的 ⇒ 标记复位
+      instructionsAssembled: false,
       updatedAt: Date.now(),
     })
     return { action: 'healed', agentId: found.id as string, why: '内置指令还是旧版' }
@@ -1720,10 +1753,16 @@ async function ensureBuiltinWorkflowMakerInner(
     })
     return { action: 'healed', agentId: found.id as string, why: '指令被清空了' }
   }
-  if (WORKFLOW_MAKER_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(found))) {
+  if (isHistoricalIdentity(found, WORKFLOW_MAKER_INSTRUCTIONS_HISTORY)) {
     await store.insertAgent({
       ...found,
       instructions: WORKFLOW_MAKER_INSTRUCTIONS_BODY,
+      /*
+       * ★ D273：老记录可能带着 `instructionsAssembled: true`（存的是**拼好的整段**）。
+       *   升级之后正文换成了裸的，这个标记必须复位——不然运行时不会再拼守则，平台守则
+       *   就悄悄消失了（`effectiveInstructions` 见标记就直接返回原样）。
+       */
+      instructionsAssembled: false,
       updatedAt: Date.now(),
     })
     return { action: 'healed', agentId: found.id as string, why: '内置指令还是旧版' }
@@ -1799,10 +1838,11 @@ async function ensureBuiltinMemoryTidyInner(
   }
   // ★ 分批第 248 批：平台改了默认规矩 ⇒ 老工作区跟上来（判据是"逐字等于历史默认"，
   //   不是"与当前不同"——后者会把使用者自己改过的指令一次次抹掉）。
-  if (MEMORY_TIDY_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(found))) {
+  if (isHistoricalIdentity(found, MEMORY_TIDY_INSTRUCTIONS_HISTORY)) {
     await store.insertAgent({
       ...found,
       instructions: MEMORY_TIDY_INSTRUCTIONS_BODY,
+      instructionsAssembled: false,
       updatedAt: Date.now(),
     })
     return {
@@ -1948,9 +1988,9 @@ async function ensureBuiltinDrafterInner(
     // 指令被清空 ⇒ 起草 run 拿到的身份是空的，产出会变成"随便写写"。补回默认。
     next = { ...next, instructions: DRAFTER_INSTRUCTIONS_BODY }
     why.push('指令被清空了')
-  } else if (DRAFTER_INSTRUCTIONS_HISTORY.includes(effectiveInstructions(next))) {
+  } else if (isHistoricalIdentity(next, DRAFTER_INSTRUCTIONS_HISTORY)) {
     // ★ 分批第 31 批：平台改了默认指令，老工作区要跟上来。
-    next = { ...next, instructions: DRAFTER_INSTRUCTIONS_BODY }
+    next = { ...next, instructions: DRAFTER_INSTRUCTIONS_BODY, instructionsAssembled: false }
     why.push('内置指令还是旧版')
   }
   /*

@@ -123,7 +123,8 @@ describe('生成编排的六条原则（principles.md）', () => {
   test('★★ 六条原则一条不少，且带自检六问', async () => {
     const md = await readFile(PRINCIPLES, 'utf8')
     const headings = [...md.matchAll(/^## 原则 (\d)｜/gm)].map((m) => m[1])
-    assert.deepEqual(headings, ['1', '2', '3', '4', '5', '6'], '六条原则按序编号')
+    // ★ D273：多了「原则 0」（先看手头有什么、列计划等人确认）——它排在六条硬原则**前面**
+    assert.deepEqual(headings, ['0', '1', '2', '3', '4', '5', '6'], '原则 0 + 六条硬原则按序编号')
     for (const kw of ['落盘', 'return', '失败', '跨次', '事实', '过程说明']) {
       assert.ok(md.includes(kw), `原则里要谈到「${kw}」`)
     }

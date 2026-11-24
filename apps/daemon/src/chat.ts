@@ -13,6 +13,12 @@ import { resolveWorkDir } from './workdir.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
 import { effectiveInstructions } from './builtin-drafter.ts'
 import { materialPackForSlot, seedMaterial } from './material-seed.ts'
+// ★ D273：现场清单（库里此刻有哪些人 / 哪些技能）——生成者对话起 run 前覆盖写
+import {
+  summarizeAvailable,
+  wantsAvailability,
+  writeAvailabilityMaterial,
+} from './material-available.ts'
 import { loadSlotTable, slotOfAgent } from './platform-slots.ts'
 
 /**
@@ -148,6 +154,11 @@ export async function submitChatTurn(
   text: string,
   now: number,
   workRoot: string,
+  /**
+   * 日志出口（可选）：资料/现场清单**写失败**要说出来——"没写"与"写了但空"在界面上
+   * 长得一样，而这个仓库最防的就是静默失败。不传 = 不记（测试/CLI 场景）。
+   */
+  log?: { info?: (message: string) => void; warn?: (message: string) => void },
 ): Promise<ChatTurnOutcome> {
   // ★ 上文的延续：拿**最近一条带 run 的**轮次去 resume。最后那一轮可能因为
   //   没抢到并发位而没有 run（见上面的顺序），此时要往回找一条——否则一次
@@ -174,8 +185,23 @@ export async function submitChatTurn(
   const slot = slotTable === null ? null : slotOfAgent(slotTable, agent.id as string)
   // ★ D259：一个生成者可能读**几包**（编排生成者也自己写内建智能体与技能）
   const packs = materialPackForSlot(slot)
+  const wantsAvailable = wantsAvailability(slot)
   if (packs.length > 0) {
-    await seedMaterial({ workDir: dir, packs, now }).catch(() => false)
+    await seedMaterial({ workDir: dir, packs, now, availability: wantsAvailable }).catch(() => false)
+  }
+  /*
+   * ★ D273（使用者："还是在 material 的某个地方告诉它有哪些 Agent 和 Skill 吧…"）：
+   * **现场清单**——库里此刻有哪些能被编排引用的人、有哪些技能，覆盖写进 `material/available.md`。
+   * 失败只告警：清单是辅助，缺了最多让它多问一句，对话必须照常能说。
+   */
+  if (wantsAvailable) {
+    await writeAvailabilityMaterial({ workDir: dir, store, workspaceId: conversation.workspaceId, now })
+      .then((summary) => log?.info?.(summarizeAvailable(summary)))
+      .catch((err: unknown) => {
+        log?.warn?.(
+          `现场清单没写出来（这次它只能靠问用户）：${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
   }
 
   const seq = maxSeq(await store.listChatTurns(conversation.id)) + 1

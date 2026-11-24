@@ -151,6 +151,43 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
     }
   })
 
+  /**
+   * ★★★ D273（真机上量到的）：老记录里存的是**拼过守则的整段**，而历史里存的是**裸正文**
+   * —— 判据拿 `effectiveInstructions(记录)` 去比，两边永远不相等 ⇒ 自愈从第二次改写起就是
+   * 空转（编排生成者 D143/D255/D262 三次都没到达老工作区）。现在两种形态都认。
+   *
+   * 这条钉的是"**形态**"：拿一条确实在某版历史里的正文、按"拼好守则"的形态存进记录，
+   * 再跑对账——必须被认出来并升级。
+   */
+  test('★★★ 记录里存的是"拼好的整段"（老形态）也能被认出来——判据不能只比拼装后', async () => {
+    const { ensureBuiltinAgents } = await import('./builtin-drafter.ts')
+    const { WORKFLOW_MAKER_INSTRUCTIONS_BODY, WORKFLOW_MAKER_INSTRUCTIONS_HISTORY } = await import(
+      './builtin-drafter.ts'
+    )
+    const { withConduct } = await import('./agent-conduct.ts')
+    const { wsId } = await import('@agentdeck/domain/testing')
+    const WS3 = wsId('ws-d273-form')
+    await ensureTestWorkspace(store, WS3)
+    await ensureBuiltinAgents(store, WS3)
+    const maker = (await platformMemberOf(store, WS3, 'workflow-maker'))!
+    const historical = WORKFLOW_MAKER_INSTRUCTIONS_HISTORY[1]!
+    await store.insertAgent({
+      ...maker,
+      instructions: withConduct(historical),
+      instructionsAssembled: true,
+      updatedAt: Date.now(),
+    })
+
+    const out = await ensureBuiltinAgents(store, WS3)
+    const after = (await platformMemberOf(store, WS3, 'workflow-maker'))!
+    assert.equal(
+      after.instructions,
+      WORKFLOW_MAKER_INSTRUCTIONS_BODY,
+      `老形态（拼好守则）的正文必须被认成历史默认并升级（对账结果：${JSON.stringify(out)}）`,
+    )
+    assert.equal(after.instructionsAssembled, false, '升级之后按"存裸正文、运行时拼守则"来')
+  })
+
   test('★★★ 旧自称（「沉淀起草者」那一版指令）也会被换成新身份——改名不能只改一半', async () => {
     // 自足：先保证有一条起草者（不依赖前一条测试的副作用）
     await ensureBuiltinDrafter(store, WS)

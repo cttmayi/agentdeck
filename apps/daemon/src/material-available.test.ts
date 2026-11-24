@@ -1,0 +1,98 @@
+/**
+ * ★★ D273：**现场清单**（`material/available.md`）——起对话前按此刻的库写一份，
+ * 让生成者不必靠问用户才知道"手头有什么人、有哪些技能"。
+ *
+ * 三条判据（每条都对应一个会出事的写法）：
+ *   1. 能被编排引用的人**列出来**（名字 + 一句摘要）；
+ *   2. **平台成员不能列进可用名单**——它们出现在 `agent('…')` 里会被采纳校验拒掉，
+ *      列出来等于诱使它写一个必然被拒的名字，所以只在末尾"不可引用"一段里点名；
+ *   3. 技能列出名字 + 说明 + 来源，正文不塞进来（几十条技能全文既贵又没用）。
+ */
+import assert from 'node:assert/strict'
+import { after, before, describe, test } from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { FileStore } from '@agentdeck/store-file'
+import { wsId } from '@agentdeck/domain/testing'
+import { ulid } from '@agentdeck/protocol'
+import { AVAILABLE_FILE, summarizeAvailable, wantsAvailability, writeAvailabilityMaterial } from './material-available.ts'
+import { MATERIAL_DIR } from './material-seed.ts'
+import { ensureBuiltinAgents } from './builtin-drafter.ts'
+import { ensureTestWorkspace } from './testing/test-workspace.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+let dir: string
+let store: FileStore
+const WS = wsId('ws-d273-available')
+
+before(async () => {
+  dir = await makeTempDir('material-available')
+  store = await FileStore.open({ dataDir: dir, fsync: false })
+  await ensureTestWorkspace(store, WS)
+})
+
+after(async () => {
+  await cleanup(dir)
+})
+
+describe('writeAvailabilityMaterial：这次的现场清单', () => {
+  test('★★★ 列出可用的人（不含平台成员）、技能名与说明，并单独点名不可引用的平台成员', async () => {
+    await ensureBuiltinAgents(store, WS)
+    const now = Date.now()
+    // 一个普通执行者：可被编排引用
+    await store.insertAgent({
+      id: ulid() as never,
+      workspaceId: WS,
+      name: '资料员',
+      instructions: '你是资料员：先把素材里的数字抄进对照表，再写结论。',
+      model: null,
+      runtimeKey: 'default',
+      workDir: null,
+      skillIds: [],
+      env: {},
+      owner: 'user',
+      entries: ['chat', 'task', 'workflow'],
+      reviewStandard: null,
+      createdAt: now,
+      updatedAt: now,
+    } as never)
+    await store.insertSkill({
+      id: ulid() as never,
+      workspaceId: WS,
+      name: 'meeting-notes-format',
+      description: '会议纪要的固定形状',
+      body: '# x\n',
+      files: {},
+      source: 'mine',
+      sourceRef: 'mine:x',
+      version: null,
+      createdAt: now,
+      updatedAt: now,
+    } as never)
+
+    const workDir = join(dir, 'chat-demo')
+    const summary = await writeAvailabilityMaterial({ workDir, store, workspaceId: WS, now })
+    const text = await readFile(join(workDir, MATERIAL_DIR, AVAILABLE_FILE), 'utf8')
+
+    assert.ok(text.includes('## 可以写进编排的人'), '先给可用名单')
+    assert.ok(text.includes('`资料员`'), '普通执行者要列出来')
+    assert.ok(text.includes('你是资料员'), '带一句摘要（扫一眼就知道他能干什么）')
+    assert.ok(text.includes('meeting-notes-format'), '技能要列名字')
+    assert.ok(text.includes('会议纪要的固定形状'), '技能要带说明')
+    assert.ok(!text.includes('# x\n'), '技能的正文不塞进清单')
+
+    // 平台成员：不能出现在可用名单里，但要在"不可引用"一段里点名
+    assert.ok(summary.agents.includes('资料员'))
+    assert.ok(!summary.agents.some((n) => n.includes('生成者')), '生成者不是可用的人')
+    assert.ok(summary.platformMembers.length > 0, '平台成员要被点名')
+    assert.ok(text.includes('## 不能写进编排的平台成员'))
+    assert.equal(typeof summarizeAvailable(summary), 'string')
+  })
+
+  test('★ 哪个槽位要清单：只有生成者', () => {
+    assert.equal(wantsAvailability('workflow-maker'), true)
+    assert.equal(wantsAvailability('agent-maker'), true)
+    assert.equal(wantsAvailability('drafter'), false, '起草者的输入是素材，不是"库里有什么人"')
+    assert.equal(wantsAvailability(null), false)
+  })
+})

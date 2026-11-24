@@ -8720,6 +8720,8 @@ async function injectedSkillsOf(
         text,
         Date.now(),
         workRoot,
+        // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
+        { info: (m) => info(m), warn: (m) => warn(m) },
       )
       if (out.failure === 'no_capacity') {
         res.setHeader('retry-after', String(Math.ceil((out.retryAfterMs ?? 2000) / 1000)))

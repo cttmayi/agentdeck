@@ -1572,7 +1572,7 @@ const CHECKS = [
     label:
       '★★★ 编排生成者把候选**写成存储的形状**（workflow-draft/<名字>/）之后，聊天里出现候选卡片：'
       + '名字/摘要/内建智能体与代码行数、没有错；**对话头**那颗「收进编排库」（挨着「整理成记忆」）这时才可点（默认置灰）；'
-      + '工作目录里同时有平台写的 material/（写法资料）',
+      + '工作目录里同时有平台写的 material/（写法资料）与 material/available.md（现场清单：手头有哪些人 / 技能）',
     ok: (v) =>
       !!v &&
       v['卡片在'] === true &&
@@ -1585,6 +1585,8 @@ const CHECKS = [
       (v['工作目录顶层'] ?? []).includes('workflow-draft') &&
       // ★ D261：夹具里那句顶层 `return` 必须被列成**提示**（不是 error）
       (v['提示'] ?? []).some((t) => String(t).includes('return')) &&
+      // ★ D273：起对话前写了**现场清单**（material/available.md）——生成者不必靠问用户才知道手头有什么
+      (v['现场清单'] ?? []).includes('available.md') &&
       // ★ D259（使用者：「编排生成者不需要生成 Agent 的资料吗」）：它自己写内建智能体与技能，
       //   所以三包都要在——少 agent 那包，它只能从 api.md 目录树那两行猜"指令怎么写"
       (v['资料包'] ?? []).includes('orchestration') &&
