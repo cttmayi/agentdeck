@@ -103,6 +103,31 @@ describe('入库：候选 → workflows/<id>/', () => {
     await cleanup(root)
   })
 
+  /**
+   * ★★★ D277：代码里引用**库里现成的人**（勾了「编排」接入点）必须能入库——预检与入库
+   * 都按"两池"校验（内建优先、其次全局，与运行时同一句判据）。
+   */
+  test('★★★ 代码引用库里现成的人也能入库（availableAgentNames）', async () => {
+    const root = await makeTempDir('wf-adopt-library')
+    const { workDir, dataDir } = await staging(root)
+    // 把候选的 main.js 换成"内建人 + 库里的人"混用
+    await writeFile(
+      join(workDir, 'workflow-draft', '周报流水线', 'main.js'),
+      "const 内 = agent('写作员')\nconst 库 = agent('文章审查员', (意见) => ({ result: 'pass' }))\nawait flow([内, 库], '{{task}}')\n",
+      'utf8',
+    )
+    const out = await adoptCandidate({
+      dataDir,
+      workDir,
+      dir: '周报流水线',
+      workspaceId: WS,
+      conversationId: 'conv-lib',
+      availableAgentNames: ['文章审查员'],
+      now: 1_700_000_000_000,
+    })
+    assert.equal(out.ok, true, `库里现成的人应当放行（实际：${JSON.stringify(out).slice(0, 200)}）`)
+  })
+
   test('★★ 覆盖：id 不变、旧的内建人被删掉（整份替换）', async () => {
     const root = await makeTempDir('wf-adopt-overwrite')
     const { workDir, dataDir } = await staging(root)

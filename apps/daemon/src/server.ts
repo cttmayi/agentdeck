@@ -122,6 +122,7 @@ import {
 import {
   USER_ENTRIES,
   canBeDispatched,
+  workflowReferenceableNames,
   canBeReferencedByWorkflow,
   canChat,
   entriesOf,
@@ -2066,6 +2067,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
  * 读的时候只保留**仍然存在**的（人被删了某条技能不算错误：少注入一条比整轮失败好，
  * 但要在 run 的 note 里说清——这里返回空则该轮不带技能）。
  */
+/**
+ * ★ D277：**库里可以被编排引用的名字**（勾了「编排」接入点的账号智能体）。
+ *
+ * 给候选预检用：预检必须与运行时同一句判据（内建优先、其次全局）。少了这一份，
+ * 「用库里现成的人」就会被当成写错名字——而那正是 D273 鼓励的做法。
+ */
+async function workflowReferenceNames(): Promise<string[]> {
+  return workflowReferenceableNames(await store.listAgents(workspaceId))
+}
+
 async function injectedSkillsOf(
   workspaceId: WorkspaceId,
   _taskDir: string,
@@ -8367,7 +8378,9 @@ async function injectedSkillsOf(
             workRoot,
           }).path
           agentCandidates = await readAgentCandidates(dir).catch(() => [])
-          workflowCandidates = await readCandidates(dir).catch(() => [])
+          workflowCandidates = await readCandidates(dir, await workflowReferenceNames()).catch(
+            () => [],
+          )
         }
         sendJson(res, 200, {
           conversation,
@@ -8593,7 +8606,7 @@ async function injectedSkillsOf(
         fallbackId: conversation.id,
         workRoot,
       }).path
-      sendJson(res, 200, { candidates: await readCandidates(dir) })
+      sendJson(res, 200, { candidates: await readCandidates(dir, await workflowReferenceNames()) })
       return
     }
 
@@ -8635,7 +8648,7 @@ async function injectedSkillsOf(
        * 同名冲突：**由界面先问人**（用户拍板"如果有同名，要提示是否覆盖"），
        * 所以这里只负责在"没带上覆盖意图"时如实 409，并给出现有那条的 id/name。
        */
-      const candidate = await readCandidate(workDir, dirName)
+      const candidate = await readCandidate(workDir, dirName, await workflowReferenceNames())
       const sameName = workflows.find(
         (w) => w.workspaceId === workspaceId && w.name.trim() === candidate.name.trim(),
       )
@@ -8655,6 +8668,8 @@ async function injectedSkillsOf(
         dir: dirName,
         workspaceId,
         conversationId: conversation.id,
+        // ★ D277：入库时也按"两池"校验，否则"用库里现成的人"会被 400（与预检同一口径）
+        availableAgentNames: await workflowReferenceNames(),
         ...(await bundledMaterialVersion('orchestration').then((v) =>
           v === undefined ? {} : { apiVersion: v },
         )),

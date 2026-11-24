@@ -91,7 +91,16 @@ export async function listCandidateDirs(workDir: string): Promise<string[]> {
  *
  * 不抛错：读不到的东西一律变成 `problems` 里的一条 `error`（界面据此说清"哪里不对"）。
  */
-export async function readCandidate(workDir: string, dir: string): Promise<WorkflowCandidate> {
+export async function readCandidate(
+  workDir: string,
+  dir: string,
+  /**
+   * 库里"勾了编排接入点"的账号智能体名字（D277）。不传 = 只认内建人（测试/纯函数场景）。
+   *
+   * ⚠️ 必须传：不传的话"用现成的人"会被判成错——而那是 D273 明确鼓励的做法。
+   */
+  availableAgentNames: readonly string[] = [],
+): Promise<WorkflowCandidate> {
   const absDir = join(workDir, WORKFLOW_DRAFT_DIR, dir)
   const problems: WorkflowCandidateProblem[] = []
   const agents: WorkflowCandidateAgent[] = []
@@ -232,15 +241,24 @@ export async function readCandidate(workDir: string, dir: string): Promise<Workf
 
   // ── ④ 代码：语法 + 只引用这里的人 + 只调用六个原语 ──
   if (code.trim() !== '') {
-    const inlineNames = new Set(agents.map((a) => a.name))
-    const check = checkCandidateCode(code, inlineNames)
+    /*
+     * ★ D277：**两池并集**——`agents/` 下的内建人 + 库里勾了「编排」接入点的账号智能体。
+     *   运行时解析本来就是这个顺序（内建优先，其次全局），预检不能比它更严。
+     */
+    const knownNames = new Set<string>([
+      ...agents.map((a) => a.name),
+      ...availableAgentNames,
+    ])
+    const check = checkCandidateCode(code, knownNames)
     if (check.syntaxError !== null) {
       problems.push({ level: 'error', message: `main.js 有语法错误：${check.syntaxError}` })
     }
     for (const unknown of check.unknownAgents) {
       problems.push({
         level: 'error',
-        message: `\`agent('${unknown}')\` 在 \`agents/\` 下没有这个人——要么改名，要么在 \`agents/${unknown}/\` 给他写一份 instructions.md`,
+        message:
+          `\`agent('${unknown}')\` 在 \`agents/\` 与智能体库里都没有这个人（要么名字写错了，` +
+          `要么在 \`agents/${unknown}/\` 给他写一份 instructions.md；库里现成的人要勾上「编排」接入点才能用）`,
       })
     }
     for (const bad of check.unknownCalls) {
@@ -276,10 +294,13 @@ export async function readCandidate(workDir: string, dir: string): Promise<Workf
 }
 
 /** `readCandidate` 的批量版（按目录名排）。 */
-export async function readCandidates(workDir: string): Promise<WorkflowCandidate[]> {
+export async function readCandidates(
+  workDir: string,
+  availableAgentNames: readonly string[] = [],
+): Promise<WorkflowCandidate[]> {
   const dirs = await listCandidateDirs(workDir)
   const out: WorkflowCandidate[] = []
-  for (const dir of dirs) out.push(await readCandidate(workDir, dir))
+  for (const dir of dirs) out.push(await readCandidate(workDir, dir, availableAgentNames))
   return out
 }
 
@@ -289,7 +310,14 @@ export async function readCandidates(workDir: string): Promise<WorkflowCandidate
 
 export interface CandidateCodeCheck {
   syntaxError: string | null
-  /** 引用了、但 `agents/` 下没有的名字。 */
+  /**
+   * 引用了、但**两池都没有**的名字：既不在 `agents/` 下（内建人），也不是库里那个
+   * 「勾了编排接入点」的账号智能体。
+   *
+   * ⚠️ D277：这条判据以前**只认内建人**——于是"用库里现成的人"（D273 明确鼓励的做法）
+   *   会被误判成错，卡片上写"还没能收"，而运行时其实解析得到（先内建、后全局，
+   *   `resolveWorkflowAgent`）。真机上就这样拦下过一条完全正确的候选。
+   */
   unknownAgents: string[]
   /** 调用了、但不是六个原语的名字（`inline`、`Flow` 这种拼错/不存在的）。 */
   unknownCalls: string[]
@@ -454,7 +482,15 @@ function declaredNames(code: string): Set<string> {
  * 与引擎**同一条构造路径**（`AsyncFunction(...primitives, code)` 只构造不调用）：
  * 所以"这里过了、跑起来炸"只可能剩下语义问题，不会是语法问题。
  */
-export function checkCandidateCode(code: string, inlineNames: ReadonlySet<string>): CandidateCodeCheck {
+export function checkCandidateCode(
+  code: string,
+  /**
+   * 可以引用的名字：`agents/` 下的内建人 **∪** 库里"勾了编排接入点"的账号智能体。
+   *
+   * ⚠️ D277：这里以前只传内建人，于是"用库里现成的人"被当成写错名字。
+   */
+  knownNames: ReadonlySet<string>,
+): CandidateCodeCheck {
   const out: CandidateCodeCheck = {
     syntaxError: null,
     unknownAgents: [],
@@ -485,7 +521,7 @@ export function checkCandidateCode(code: string, inlineNames: ReadonlySet<string
     literalCount += 1
     seen.add(nm)
   }
-  for (const nm of seen) if (!inlineNames.has(nm)) out.unknownAgents.push(nm)
+  for (const nm of seen) if (!knownNames.has(nm)) out.unknownAgents.push(nm)
 
   // ② `agent(` 里不是字面量的那些：数得清"有几处"，数不清"是谁"
   const totalAgentCalls = [...cleaned.matchAll(/\bagent\s*\(/g)].length

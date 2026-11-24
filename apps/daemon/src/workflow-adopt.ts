@@ -33,6 +33,13 @@ import type { Workflow, WorkflowInlineAgent } from './workflows.ts'
 import { listWorkflowAgents, removeWorkflowDir, workflowsRoot } from './workflows-dirs.ts'
 
 export interface AdoptOptions {
+  /**
+   * 库里"勾了编排接入点"的账号智能体名字（D277）。
+   *
+   * ⚠️ 必传（调用方从 store 取）：不传时 `readCandidate` 只认内建人 ⇒ **用库里现成的人**
+   *   的候选会被判成"写错名字"而 400——真机上已经拦下过一条完全正确的候选。
+   */
+  availableAgentNames?: readonly string[]
   dataDir: string
   /** 对话的工作目录（候选就在它下面的 `workflow-draft/` 里）。 */
   workDir: string
@@ -69,7 +76,7 @@ function assertSafeDir(dir: string): string {
  */
 export async function adoptCandidate(opts: AdoptOptions): Promise<AdoptResult> {
   const dir = assertSafeDir(opts.dir)
-  const candidate = await readCandidate(opts.workDir, dir)
+  const candidate = await readCandidate(opts.workDir, dir, opts.availableAgentNames ?? [])
   const errors = candidate.problems.filter((p) => p.level === 'error')
   if (errors.length > 0) return { ok: false, reason: 'invalid', candidate }
 

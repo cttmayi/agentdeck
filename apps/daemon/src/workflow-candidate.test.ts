@@ -101,6 +101,39 @@ describe('交付物落盘约定（原则 1 / D262）', () => {
   })
 })
 
+/**
+ * ★★★ D277（真机上量到的）：候选代码里 `agent('文章写作员')` / `agent('文章审查员')` 是
+ * **库里现成的账号智能体**（用户自己建的、勾了「编排」接入点），而预检只认 `agents/` 下的
+ * 内建人 ⇒ 卡片写"还没能收"，可运行时明明解析得到（先内建、后全局）。这条钉两件事：
+ *   ① 库里可引用的名字**不算错**；② 两池都没有的名字仍然报错（预检不能变成放行一切）。
+ */
+describe('候选代码引用"库里现成的人"（D277）', () => {
+  test('★★★ 库里勾了「编排」的人不算写错；两池都没有才算', async () => {
+    const { workDir } = await makeCandidate({
+      mainJs:
+        "const a = agent('文章写作员')\n" +
+        "const b = agent('文章审查员', (意见) => ({ result: 'pass' }))\n" +
+        "const c = agent('不认识的人')\n" +
+        'await flow([a, b, c], "{{task}}")\n',
+      agents: [{ name: '内建写手' }],
+    })
+    const withLibrary = await readCandidate(workDir, '周报流水线', ['文章写作员', '文章审查员'])
+    assert.deepEqual(
+      withLibrary.problems.filter((p) => p.level === 'error').map((p) => p.message),
+      ['`agent(\'不认识的人\')` 在 `agents/` 与智能体库里都没有这个人（要么名字写错了，要么在 `agents/不认识的人/` 给他写一份 instructions.md；库里现成的人要勾上「编排」接入点才能用）'],
+      '只有"两池都没有"的那个才报',
+    )
+
+    // 不传库里名字 ⇒ 那两条也会被判错（这是旧行为，钉住"传与不传的差别"）
+    const withoutLibrary = await readCandidate(workDir, '周报流水线')
+    assert.equal(
+      withoutLibrary.problems.filter((p) => p.level === 'error').length,
+      3,
+      '不传库里名字时三条都算错——所以调用方必须传（接口/入库两处都传了）',
+    )
+  })
+})
+
 describe('资料落盘（material）', () => {
   test('★★ 覆盖写：第二次落盘是新版，且只换这一包', async () => {
     const root = await makeTempDir('material-seed')
