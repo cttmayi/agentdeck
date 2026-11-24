@@ -239,6 +239,13 @@ before(async () => {
     // ★ skillsMineRoot 指进测试目录：commit 只写这里，不碰真家目录（NFR-T-01）
     skillsMineRoot: mineRoot,
     workRoot,
+    /*
+     * ★ D280：**关掉"启动自动装随包技能"**。这一整套夹具自己造了同名的假技能
+     *   （`distilly` / `skill-creator`，正文是 `# 怎么起草`）来量"注入的是哪一份"——
+     *   真的随包内容先进了库，夹具就会因同名被跳过，整套断言都会指向别的东西。
+     *   真·自动装的行为在 `vendor-skills.test.ts` 里单独量（那边没设这个开关）。
+     */
+    installVendorSkills: false,
   })
 
   const agents = await (

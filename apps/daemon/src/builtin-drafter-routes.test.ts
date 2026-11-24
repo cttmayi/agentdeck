@@ -67,7 +67,7 @@ async function drafterOf(url: string): Promise<AgentRow> {
 }
 
 describe('内置起草者：启动就有、不能删、不能改坏、能恢复默认', () => {
-  test('★ 启动之后它就在（岗位是起草者、指令是默认值、不挂技能）', async () => {
+  test('★ 启动之后它就在（岗位是起草者、指令是默认值、挂着随包那两份技能）', async () => {
     await withDaemon(async (url) => {
       const drafter = await drafterOf(url)
       assert.equal(drafter.slot, 'drafter', '★ 2026-11（D154）：认人看槽位（记录上不再有岗位字段）')
@@ -76,7 +76,9 @@ describe('内置起草者：启动就有、不能删、不能改坏、能恢复�
       assert.deepEqual(drafter.entries, ['action:skill-draft'])
       assert.equal(drafter.name, DRAFTER_NAME)
       assert.equal(drafter.instructions, DRAFTER_INSTRUCTIONS)
-      assert.deepEqual(drafter.skillIds, [])
+      // ★ D280：随包 vendor 的 distilly / skill-creator 由启动对账**自动装好并挂上**——
+      //   "不挂技能"这条从 D280 起就不再成立（那是 D207 时代"要人点一键安装"的形状）。
+      assert.equal(drafter.skillIds.length, 2, '两份随包技能都要挂在它身上')
     })
   })
 
@@ -118,7 +120,7 @@ describe('内置起草者：启动就有、不能删、不能改坏、能恢复�
       }
       const after = await drafterOf(url)
       assert.equal(after.slot, 'drafter', '★ 2026-11（D154）：认人看槽位')
-      assert.deepEqual(after.skillIds, [])
+      assert.equal(after.skillIds.length, 2, '挂载由平台维护（D280 自动挂随包那两份），PATCH 动不了它')
       assert.equal(after.name, DRAFTER_NAME)
       assert.equal(after.instructions, DRAFTER_INSTRUCTIONS)
     })

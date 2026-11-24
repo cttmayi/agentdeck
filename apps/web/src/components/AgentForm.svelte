@@ -19,15 +19,9 @@
   } from '../lib/stores.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { t, tx } from '../lib/i18n.ts'
-  // ★ 分批第 208 批：起草者的「沉淀用技能」可以从**这一页**直接装（使用者定：安装入口留两处，
-  //   另一处是「沉淀设置」）。★ D270：装的是**一组**里缺的那几份（`DRAFT_SKILL_SOURCES`），
-  //   走的是同一个接口。
+  // ★ D280：**这一页不再装技能**（安装入口只剩「沉淀设置」里那个"装回"）——随包那两份
+  //   现在由启动对账自动装好并挂上，见技能那一格的注释。
   import { api, type Workflow } from '../lib/api.ts'
-  import {
-    DRAFT_SKILL_SOURCES,
-    missingDraftSkills,
-    refreshDraftSkills,
-  } from '../lib/crystallize-editor.svelte.ts'
   import { showToast } from '../lib/view.ts'
   import { workflows } from '../lib/stores.ts'
   import PromptField from './PromptField.svelte'
@@ -145,9 +139,6 @@
   let busy = false
   let error = ''
 
-  /** 正在装「沉淀用技能」（防连点）。 */
-  let installingSkill = false
-
   // ── 独有技能（2026-11，D111）──
   // 只属于这个智能体的技能文件（agents/<id>/skills/<name>/SKILL.md）。与上面那格
   // 「挂载的技能」（技能库引用）两码事：不进技能库、不进技能页、不可卸载。
@@ -242,38 +233,6 @@
       await loadExclusive()
     } catch (err) {
       showToast($t('agents.exclusiveSkillsDeleteFailed', { error: String(err instanceof Error ? err.message : err) }))
-    }
-  }
-
-  /**
-   * ★ 分批第 208 批（使用者定：**安装入口留两处**——「沉淀设置」与本页）：
-   * 从起草者这一格直接装它该挂的那条技能。装完 daemon 会**自动把它挂到起草者身上**
-   * （`syncDrafterSkillMount`），所以这里只要重读列表即可。
-   */
-  async function installDrafterSkill(): Promise<void> {
-    if (installingSkill) return
-    installingSkill = true
-    try {
-      /*
-       * ★ D270（使用者："点『一键按钮』，只安装了 distilly，没有安装 skill-creator"）：
-       * 沉淀用技能是一组（D269）——这里把**缺的每一份**都装上，而不是只装第一条。
-       * 先读一次技能列表算出缺哪几份（认法收在 `refreshDraftSkills` 一处）。
-       */
-      /*
-       * ★ D278：这两份技能**随包 vendor**（`apps/daemon/catalog/vendor/`）⇒ 走
-       * `POST /api/draft-skills/install`（服务端从本地目录读，不联网）。
-       * 装到的名字由刷新后的技能列表读回来（`refreshDraftSkills`），前端不自己猜。
-       */
-      await api('/api/draft-skills/install', { method: 'POST' })
-      await loadSkills()
-      const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
-      await refreshDraftSkills(res.skills)
-      await loadAgents()
-      showToast($t('agents.skillInstallDone'))
-    } catch (err) {
-      showToast($t('agents.skillInstallFailed', { error: String(err instanceof Error ? err.message : err) }))
-    } finally {
-      installingSkill = false
     }
   }
 
@@ -1120,16 +1079,6 @@
    */
   $: actionEntries = actionEntriesOf(agent)
 
-  /**
-   * ★ 2026-11（D271，使用者："一键安装是不是只检查 distilly 才出现"）：
-   * 这一组沉淀用技能里**还缺哪几份** —— 与沉淀设置页同一个判据（`DRAFT_SKILL_SOURCES`），
-   * 不再是"一份都没挂才给按钮"。挂在 `$skills` 上算：装完 `loadSkills()` 一刷新就消失。
-   */
-  $: missingDraftSkillsOf = DRAFT_SKILL_SOURCES.filter(
-    (src) =>
-      !$skills.some((sk) => sk.name === src.name || sk.name.startsWith(`${src.name}-`)),
-  )
-
   $: attached = $skills.filter((s) => agent.skillIds.includes(s.id))
   /**
    * 能挂上去的 skill。
@@ -1593,22 +1542,13 @@
                 {/each}
               </div>
             {/if}
-            {#if agent.slot === 'drafter'}
-              {#if missingDraftSkillsOf.length > 0}
-                <!-- 只有起草者这一格能**动手**（装这一组沉淀用技能），而且这是平台给的动作，
-                     不是"改它"。装完 daemon 自己挂上——所以按钮留着。
-                     ★ D271：判据从"一份都没挂"改成"这一组里**缺任一份**"——只装了 distilly
-                       还缺 skill-creator 时，这里也要有入口（与沉淀设置页同一句话）。 -->
-                <button
-                  type="button"
-                  class="btn btn--ghost btn--sm"
-                  data-install-drafter-skill
-                  title={missingDraftSkillsOf.map((s) => s.name).join(' / ')}
-                  disabled={installingSkill}
-                  onclick={() => void installDrafterSkill()}
-                >{installingSkill ? $t('common.saving') : $t('agents.skillInstallNow')}</button>
-              {/if}
-            {/if}
+            <!--
+              ★ D280（使用者："技能生成者怎么没有发现有挂内置SKILL呢，而且还是有一键安装的按钮"）：
+              **这里不再有「一键安装」**——随包那两份技能（`distilly` / `skill-creator`）由
+              启动对账自动装好并挂上，上面那一列勾选框就是"它身上挂着什么"的事实。
+              重新装回的入口只有一个（「沉淀设置」，且只在被卸过之后才出现）——
+              两处都能装，就会有两处判据，也就迟早出现"这里说没装、那里说装了"。
+            -->
           {:else}
             {#if pickableSkills.length === 0}
               <!-- ★ D249：技能库还空着时说出来（新建页原来有这句；合并后编辑页也适用

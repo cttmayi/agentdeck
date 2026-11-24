@@ -37,6 +37,9 @@ async function withDaemon<T>(fn: (url: string) => Promise<T>): Promise<T> {
     } as never,
     onWarn: () => {},
     onInfo: () => {},
+    // ★ D280：这一套只量"独有技能"的边界 ⇒ 技能库要**空着**才量得干净
+    //   （随包自动装的那两份会让"技能页一条都没有"这条断言永远红）
+    installVendorSkills: false,
   })
   try {
     return await fn(d.url)

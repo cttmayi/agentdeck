@@ -376,7 +376,14 @@ export const crystallizeText = {
    *   时代的话：一组技能时它只能说出第一条，剩下的看不见。现在改成一**份一行**
    *   （`draftSkillDone` / `draftSkillMissing`）+ 装完的 note（`settingsInstalled`）。
    */
-  'crystallize.draftSkillInstall': { zh: '一键安装（缺的那几份）', en: 'Install missing' },
+  /**
+   * ★ D280：装好是**启动对账自动做的**（随包 vendor）；这里的"装"只剩两种场合：
+   *   使用者主动卸过之后装回、或这一轮自动装没成功（vendor 读不出来）。所以文案从
+   *   「一键安装（缺的那几份）」改成两个动作、两句话。
+   */
+  'crystallize.draftSkillInstall': { zh: '重新安装', en: 'Install again' },
+  'crystallize.draftSkillRestore': { zh: '装回', en: 'Restore' },
+  'crystallize.draftSkillDeclined': { zh: '已卸掉', en: 'removed' },
   /** ★ D270：一组技能，一份一行——装了 / 还缺 各一句。 */
   'crystallize.draftSkillDone': { zh: '已安装', en: 'installed' },
   'crystallize.draftSkillMissing': { zh: '还缺这一份', en: 'missing' },
@@ -404,9 +411,17 @@ export const crystallizeText = {
     zh: '装了会在起草时一并注入给起草者当参考；不装也能起草（写法以 material/skill 为准）。内容随平台分发，不联网。',
     en: 'If installed, injected into the drafter as a reference. Drafting works without it (the material/skill docs are the authority). Bundled — no network.',
   },
-  'crystallize.settingsSkillRequired': {
-    zh: '还没安装（可选：不装也能起草，只是起草者少一份参考）。',
-    en: 'Not installed (optional — drafting works without it; the drafter just has one less reference).',
+  /**
+   * ★ D280：这一条原来叫 `settingsSkillRequired`（"还没安装…"）。自动装之后，"缺"只剩
+   *   两种成因，得分开说：人卸了 / 这一轮没装上（vendor 读不出来）。
+   */
+  'crystallize.settingsSkillDeclined': {
+    zh: '这几份你卸掉了：不装也能起草（写法以 material/skill 为准），装回就再挂上。',
+    en: 'You removed these — drafting works without them (the material/skill docs are the authority). Restore to mount them again.',
+  },
+  'crystallize.settingsSkillMissing': {
+    zh: '这一轮没装上（随包内容读不出来）：可以重试；装不上也不影响起草。',
+    en: 'Not installed this round (the bundled copy could not be read). Retry if you want; drafting works either way.',
   },
   /** ★ D270：一键安装装的是"缺的那几份"，note 里点名装上了哪些。 */
   'crystallize.settingsInstalled': {

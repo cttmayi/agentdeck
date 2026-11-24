@@ -5936,7 +5936,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const skillsCell = d().querySelector('.skills-cell')
           facts['agents.builtinSkillsLocked'] = !!(skillsCell && skillsCell.className.includes('locked'))
           facts['agents.builtinSkillsText'] = skillsCell ? text(skillsCell) : null
-          // ★ 208 批：装着的时候**不该**再摆一颗「一键安装」（那是"未装"那一态的按钮）
+          /*
+           * ★ 208 批：装着的时候**不该**再摆一颗「一键安装」。
+           * ★ D280：这个按钮**整个撤掉了**（随包技能由启动对账自动装；唯一的"装回"入口在
+           *   「沉淀设置」，而且只在人主动卸过之后才出现）⇒ 这条事实现在恒为 `false`。
+           *   留着它是**防止有人把按钮加回来**（加了这里就红），不是它还在量什么两态。
+           */
           facts['agents.drafterSkillInstallButton'] = !!d().querySelector(
             '[data-install-drafter-skill]',
           )

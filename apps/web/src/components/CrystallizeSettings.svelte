@@ -6,10 +6,10 @@
    *
    * ★ D279（使用者："撤"）：它**不再是"能不能开始沉淀"的前提**——写法权威是资料包
    *   （`material/skill/`，每轮覆盖写），这两份技能只是**可选的参考**（装了会一并注入）。
-   *   所以这里从"必须先装"改成"要不要参考"，装不装都不拦起草。
    *
-   * ⚠️ 技能**不随项目发布**：装的是上游仓库那几份（`DRAFT_SKILL_SOURCES`，D270 起是一组），
-   *   平台不 vendored。
+   * ★ D280：这两份**随包分发**（D278 vendor），启动对账会**自动装好并挂上**；所以这一页
+   *   不再是"一键安装"的入口，而是**状态 + 唯一的装回入口**：被人主动卸掉的那几份才会
+   *   出现「装回」（不出现"一键安装"——没东西可装的时候给一个按钮，等于催人做多余的事）。
    */
   import { t } from '../lib/i18n.ts'
   import { api } from '../lib/api.ts'
@@ -17,6 +17,7 @@
     DRAFT_SKILL_SOURCES,
     draftSkill,
     missingDraftSkills,
+    refreshDeclinedDraftSkills,
     refreshDraftSkills,
   } from '../lib/crystallize-editor.svelte.ts'
   import SettingsPanel from './SettingsPanel.svelte'
@@ -76,8 +77,13 @@
    */
   async function reload(): Promise<void> {
     try {
-      const res = await api<{ skills: Array<{ id: string; name: string }> }>('/api/skills')
+      const [res, id] = await Promise.all([
+        api<{ skills: Array<{ id: string; name: string }> }>('/api/skills'),
+        // ★ D280：拒绝表在同一趟里读（两个接口都是 GET，串行读会让"被卸了"闪一下"还没装"）
+        api<{ declinedVendorSkills?: string[] }>('/api/identity'),
+      ])
       await refreshDraftSkills(res.skills)
+      refreshDeclinedDraftSkills(id.declinedVendorSkills)
       draftSkill.error = ''
     } catch (err) {
       draftSkill.error = String(err instanceof Error ? err.message : err)
@@ -85,10 +91,11 @@
   }
 
   /**
-   * **一键安装**：把这一组里**缺的每一份**都装上（D270）。
+   * **装回**：把这一组里**缺的每一份**都装回来（D280 之后这是它唯一的用途——
+   * 装好是启动对账自动做的，见文件头）。
    *
-   * 为什么不是"装一条固定地址"：沉淀用技能是一组（D269），只装第一条会出现
-   * "点了一键安装，结果还差一份"。装完重读一次，页面按"哪几份已装"显示。
+   * 服务端会把装成功的那几份从"我不要"里划掉（`clearVendorSkillDeclined`），
+   * 所以装完重读一次，状态就变成「已装」。
    */
   async function install(): Promise<void> {
     if (busy) return
@@ -157,24 +164,41 @@
     <ul class="draft-skill-list" data-draft-skills>
       {#each DRAFT_SKILL_SOURCES as src (src.name)}
         {@const done = draftSkill.installed.includes(src.name)}
+        {@const declined = draftSkill.declined.includes(src.name)}
         <li data-draft-skill={src.name}>
           <span class="mono">{src.name}</span>
           <span class="faint fs-xs" class:ok={done}>
-            {done ? $t('crystallize.draftSkillDone') : $t('crystallize.draftSkillMissing')}
+            {done
+              ? $t('crystallize.draftSkillDone')
+              : declined
+                ? $t('crystallize.draftSkillDeclined')
+                : $t('crystallize.draftSkillMissing')}
           </span>
           <span class="faint fs-xs">{$t('crystallize.draftSkillBuiltin')}</span>
         </li>
       {/each}
     </ul>
+    <!--
+      ★ D280：只有"缺的"才给动作，而且**只有被卸过才叫「装回」**——
+      没装过是自动装没成功（vendor 读不出来），那时说的是"没装上"，动作还是装。
+    -->
     {#if missingDraftSkills().length > 0}
       <div class="notice warn fs-xs">
-        <p>{$t('crystallize.settingsSkillRequired')}</p>
+        <p>
+          {draftSkill.declined.length > 0
+            ? $t('crystallize.settingsSkillDeclined')
+            : $t('crystallize.settingsSkillMissing')}
+        </p>
         <button
           type="button"
           class="btn btn--primary btn--sm"
           disabled={busy}
           onclick={() => void install()}
-        >{busy ? '…' : $t('crystallize.draftSkillInstall')}</button>
+        >{busy
+          ? '…'
+          : draftSkill.declined.length > 0
+            ? $t('crystallize.draftSkillRestore')
+            : $t('crystallize.draftSkillInstall')}</button>
       </div>
     {/if}
     {#if note !== ''}<p class="notice good fs-xs">{note}</p>{/if}

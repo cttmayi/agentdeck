@@ -38,6 +38,8 @@ async function withDaemon<T>(fn: (url: string) => Promise<T>): Promise<T> {
     } as never,
     onWarn: () => {},
     onInfo: () => {},
+    // ★ D280：有一条判据要量"技能库一条都没有时的文案" ⇒ 随包那两份不能自动装进库
+    installVendorSkills: false,
   })
   try {
     return await fn(d.url)

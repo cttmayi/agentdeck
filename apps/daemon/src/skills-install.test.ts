@@ -59,6 +59,9 @@ async function withDaemon<T>(
     } as never,
     onWarn: () => {},
     onInfo: () => {},
+    // ★ D280：这套量的是"装/卸/固化"这些动作本身 ⇒ 随包那两份不该被启动对账偷偷装进库
+    //   （否则"卸完一条都不剩"这类断言永远不成立）
+    installVendorSkills: false,
   })
   try {
     return await fn(d.url, { dir, skillsRoot })

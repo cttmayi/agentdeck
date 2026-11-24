@@ -36,11 +36,13 @@ async function withStore<T>(fn: (store: FileStore) => Promise<T>): Promise<T> {
 }
 
 describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () => {
-  test('八步一个不少，id 不重复', () => {
+  test('九步一个不少，id 不重复', () => {
     const ids = RECONCILE_PLAN.map((s) => s.id)
     assert.deepEqual(ids, [
       'memory-defaults',
       'builtin-agents',
+      // ★ D280：随包技能自动装（排在挂载对齐**之前**——挂载是"库里有什么就挂什么"）
+      'vendor-draft-skills',
       'drafter-skill-mount',
       'agent-maker-skill-retire',
       'workflow-maker-skill-retire',

@@ -50,6 +50,7 @@ import {
   platformMemberRefsInWorkflows,
 } from './platform-member.ts'
 import { DRAFTER_SKILL_SLUGS } from './builtin-drafter.ts'
+import { declinedVendorSkillsOf, installVendoredDraftSkills } from './vendor-skills.ts'
 import {
   PLATFORM_SLOTS,
   alignMemberEntries,
@@ -93,6 +94,7 @@ export function builtinAccountingRows(
 export type ReconcileStepId =
   | 'memory-defaults'
   | 'builtin-agents'
+  | 'vendor-draft-skills'
   | 'drafter-skill-mount'
   | 'agent-maker-skill-retire'
   | 'workflow-maker-skill-retire'
@@ -137,8 +139,13 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     what: '内置成员对账：缺的建回、坏的修回默认（使用者改过的指令一字不动）',
   },
   {
-    id: 'drafter-skill-mount',
+    id: 'vendor-draft-skills',
     needs: ['builtin-agents'],
+    what: '把随包 vendor 的沉淀用技能装进技能库（使用者卸过的跳过）',
+  },
+  {
+    id: 'drafter-skill-mount',
+    needs: ['builtin-agents', 'vendor-draft-skills'],
     what: '起草者的「沉淀用技能」挂载对齐技能库现状',
   },
   {
@@ -185,6 +192,14 @@ export type ReconcileDeps = {
   workflows: ReadonlyArray<{ name: string; code: string }>
   info: (message: string) => void
   warn: (message: string) => void
+  /**
+   * ★ D280：要不要把随包 vendor 的技能自动装进库（缺省**要**）。
+   *
+   * 关掉它的只有一个场合：**测试夹具自己要用同名技能**（`crystallize-e2e` 的夹具
+   * `distilly` / `skill-creator` 是假的、名字故意与真的相同）。生产路径永远不传它——
+   * 这一条与 `skillDirCandidates` 那几个"测试才传"的口子方向相反，所以写在这里点明。
+   */
+  installVendorSkills?: boolean
 }
 
 export type ReconcileResult = {
@@ -201,6 +216,7 @@ export type ReconcileResult = {
  */
 export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileResult> {
   const { store, workspaceId, workflows, info, warn } = deps
+  const installVendorSkills = deps.installVendorSkills !== false
   const done = new Set<ReconcileStepId>()
   let builtin: ReconcileResult['builtin'] | null = null
   /** 对账认领过的槽位表（后面的步骤要用它认人，见 `drafter-skill-mount`）。 */
@@ -340,6 +356,27 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
     },
 
+    'vendor-draft-skills': async () => {
+      /*
+       * ★ D280（使用者看技能生成者："怎么没有发现有挂内置SKILL呢，而且还是有一键安装的按钮"）：
+       *   随包 vendor 的那两份（`distilly` / `skill-creator`，D278）**启动时自动装进库并挂上**。
+       *
+       * 为什么该自动：它们已经在包里面（不联网、零成本），却要人在两个地方各点一次按钮
+       * 才挂上——那正是"D268 当初定的是手动装"的遗留。撤掉门禁（D279）之后连"必须装"
+       * 都不成立了，"要人点一下"就只剩麻烦。
+       *
+       * 为什么**跳过使用者卸过的**：不记这一笔，他卸一次、下次启动又回来（删不干净）。
+       * 拒绝表在 `Workspace.declinedVendorSkills`，删除路由写、装回时划掉。
+       */
+      if (!installVendorSkills) return
+      const outcome = await installVendoredDraftSkills({ store, workspaceId, now: Date.now() })
+      if (outcome.installed.length > 0) info(`随包技能已装进库：${outcome.installed.join('、')}`)
+      if (outcome.declined.length > 0) {
+        info(`随包技能被卸过、不再自动装：${outcome.declined.join('、')}（要装回在「沉淀设置」里装回）`)
+      }
+      for (const why of outcome.unavailable) warn(`随包技能读不出来，这一轮没装：${why}`)
+    },
+
     'drafter-skill-mount': async () => {
       /*
        * ★ 分批第 207 批：**把起草者的技能挂载与技能库对齐**。
@@ -349,6 +386,15 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
        */
       const mount = await syncDrafterSkillMount(store, workspaceId, slots)
       if (mount.skillIds.length === 0) {
+        // ★ D280：被卸过的那几份不是"还没装"，是"人不要了"——两句话不能混成一句
+        const declined = declinedVendorSkillsOf(await store.getWorkspace(workspaceId))
+        if (declined.length === DRAFTER_SKILL_SLUGS.length) {
+          info(
+            `起草者身上没有「沉淀用技能」（${declined.join('、')} 被卸掉了）：` +
+              '起草照常能跑（写法以 material/skill 为准），要这两份参考在「沉淀设置」里装回',
+          )
+          return
+        }
         // ★ D269：应挂的是一个集合（distilly / skill-creator），装上任一份就会自动挂上。
         // ★ D279：这两份是**可选参考**了（写法的权威是 `material/skill/`）——这句话不能再说
         //   "装好之前不能开始沉淀"，否则日志与真相相反（撤了门禁还吓人）。

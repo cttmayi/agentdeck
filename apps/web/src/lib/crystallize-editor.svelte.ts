@@ -390,6 +390,13 @@ export const draftSkill = $state({
    * 记的是**源名字**（`distilly` / `skill-creator`），不是库里的实际名。
    */
   installed: [] as string[],
+  /**
+   * ★ D280：被**主动卸掉**的那几份（`/api/identity` 的 `declinedVendorSkills`）。
+   *
+   * 自动装之后，"库里没有"的成因只剩两种：人卸了、或 vendor 读不出来。界面上这两种
+   * 不能说同一句话——对"人卸了"再喊"还缺这一份"就是在催他装回自己刚卸掉的东西。
+   */
+  declined: [] as string[],
 })
 
 /**
@@ -405,7 +412,8 @@ export const DRAFT_SKILL_SOURCES = [
 ] as const
 
 /**
- * 把"这一组里装了哪几份"读进 `draftSkill`（一处读、两处界面用：沉淀设置 + 智能体页）。
+ * 把"这一组里装了哪几份"读进 `draftSkill`（**一处读**：只有「沉淀设置」用它；D280 之后
+ * 智能体页那一格不装技能了，它显示的就是 `Agent.skillIds`）。
  *
  * 匹配规则：名字**逐字相等**或带 `-<后缀>`（同名多条时安装会加后缀，`distilly-2`）；
  * 这是唯一一处认法，别在组件里各写一份。
@@ -428,7 +436,13 @@ export async function refreshDraftSkills(
   draftSkill.name = hits[0]?.name ?? ''
 }
 
-/** 这一组里还缺哪几份（一键安装装的就是它们）。 */
+/** 把"使用者主动卸掉的"读进模型（`/api/identity` 的 `declinedVendorSkills`）。 */
+export function refreshDeclinedDraftSkills(names: readonly string[] | undefined): void {
+  const known = new Set<string>(DRAFT_SKILL_SOURCES.map((s) => s.name))
+  draftSkill.declined = (names ?? []).filter((n) => known.has(n))
+}
+
+/** 这一组里还缺哪几份（"装回"装的就是它们）。 */
 export function missingDraftSkills(): Array<{ name: string }> {
   return DRAFT_SKILL_SOURCES.filter((src) => !draftSkill.installed.includes(src.name)).map((s) => ({
     name: s.name,

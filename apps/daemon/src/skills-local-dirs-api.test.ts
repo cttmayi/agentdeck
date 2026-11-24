@@ -54,6 +54,8 @@ async function withDaemon<T>(
     } as never,
     onWarn: () => {},
     onInfo: () => {},
+    // ★ D280：这套量的是"扫描出来还没装" ⇒ 随包那两份不能被启动对账装进库
+    installVendorSkills: false,
   })
   try {
     return await fn({ url: d.url, store: d.store, skillsRoot })

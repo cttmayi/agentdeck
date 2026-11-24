@@ -34,6 +34,7 @@ import {
   exportAudit,
   type Store,
 } from '@agentdeck/domain'
+import { installSkillPayloads } from './skill-install.ts'
 import {
   LOCAL_DIR_SOURCE_PREFIX,
   localSkillDirCandidates,
@@ -110,7 +111,12 @@ import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 import { bundledMaterialVersion, seedDrafterMaterial } from './material-seed.ts'
 // ★ D278：内置智能体要用的第三方技能**随包 vendor**（不联网现装）
-import { vendoredDraftSkillDirs } from './vendor-skills.ts'
+import {
+  clearVendorSkillDeclined,
+  declinedVendorSkillsOf,
+  installVendoredDraftSkills,
+  markVendorSkillDeclined,
+} from './vendor-skills.ts'
 import { slugForAgentName } from '@agentdeck/store-file'
 import { builtinAccountingRows, reconcileStartup } from './startup-reconcile.ts'
 import {
@@ -576,6 +582,13 @@ export interface DaemonOptions {
    */
   skillDirCandidates?: () => LocalSkillDirCandidate[]
   /**
+   * ★ D280：启动对账要不要把**随包 vendor 的技能**（`distilly` / `skill-creator`）自动装进库。
+   *
+   * 缺省**要**（产品行为：包里的东西不该要人点一次按钮）。关掉它的只有测试夹具——
+   * 见 `ReconcileDeps.installVendorSkills` 那段说明。
+   */
+  installVendorSkills?: boolean
+  /**
    * 注入 fetch，供"从 GitHub 安装 skill"使用。
    *
    * ★ 存在的理由是 **NFR-T-01**：测试**绝不能联网**。不注入的话，任何一条
@@ -797,121 +810,6 @@ async function runBelongsToIssue(store: Store, run: Run, issueId: IssueId): Prom
   return false
 }
 
-
-/**
- * 安装内核：**两个接口共用这一份**。
- *
- * ══════════════════════════════════════════════════════════════════
- * 为什么必须抽出来，而不是在两处各写一遍
- * ══════════════════════════════════════════════════════════════════
- *
- * "同名怎么办"是一条**安全规则**：同名一律拒绝写入，避免"下载顺手覆盖了
- * 你自己的东西"；要替换必须显式说。抽出来之前只有批量那个接口有这条规则，
- * 新加的"从路径安装"如果各写一份，两边迟早会不一致——而那种不一致的表现是
- * "从远端装会被拒、从 GitHub 装会静默覆盖"，属于最难发现的一类。
- */
-async function installSkillPayloads(input: {
-  store: Store
-  workspaceId: WorkspaceId
-  payloads: Array<Partial<Skill> & { name?: string }>
-  overwrite: boolean
-  now: number
-}): Promise<{
-  installed: Skill[]
-  skipped: Array<{ name: string; reason: string; existingSource: string }>
-}> {
-  const { store, workspaceId, payloads, overwrite, now } = input
-  const existing = await store.listSkills(workspaceId)
-  const byName = new Map(existing.map((s) => [s.name, s]))
-  const installed: Skill[] = []
-  const skipped: Array<{ name: string; reason: string; existingSource: string }> = []
-
-  for (const payload of payloads) {
-    const name = typeof payload.name === 'string' ? payload.name : ''
-    if (name === '') {
-      skipped.push({ name: '(空)', reason: 'name 是 skill 的权威标识，不能为空', existingSource: '' })
-      continue
-    }
-
-    // ══════════════════════════════════════════════════════════════════
-    // ★ 在这里过一遍"这确实是一个技能"——两个接口**同一关**
-    // ══════════════════════════════════════════════════════════════════
-    //
-    // 这条校验原来只在"从路径/GitHub 安装"那条路上（`resolvePayloadEntry`），
-    // 而批量接口（设置抽屉里那个「安装」）**直接收下**：一个 `body: ''` 的条目
-    // 会被原样写进库——装进去的技能永远不会生效，而界面显示"已安装"。
-    //
-    // 抽到内核里做，是因为"从哪装"不该改变"装成什么"：批量那条路同样要满足
-    // 「有 SKILL.md 的内容」「限额之内」。README 上那句"两条路都要过同一关"
-    // 在此之前**只对其中一条成立**。
-    let validated
-    try {
-      validated = resolvePayloadEntry({
-        name,
-        body: typeof payload.body === 'string' ? payload.body : '',
-        files: payload.files ?? null,
-        sourceRef: payload.sourceRef ?? `remote:${name}`,
-      })
-    } catch (err) {
-      skipped.push({
-        name,
-        existingSource: '',
-        reason: err instanceof Error ? err.message : String(err),
-      })
-      continue
-    }
-
-    const clash = byName.get(name)
-    if (clash && !overwrite) {
-      skipped.push({
-        name,
-        existingSource: clash.source,
-        reason:
-          `已有同名 skill（来源：${clash.source}）。` +
-          `同名一律拒绝写入，避免"下载顺手覆盖了你自己的东西"；` +
-          `确实要替换请显式传 overwrite: true。`,
-      })
-      continue
-    }
-
-    const skill: Skill = {
-      // 同名替换时**复用原 id**：否则会留下一条永远没人引用的孤儿记录
-      id: (clash?.id ?? payload.id ?? (ulid() as Skill['id'])) as Skill['id'],
-      workspaceId,
-      name,
-      // ★ payload 给了就用 payload 的；没有就从 SKILL.md frontmatter 解析
-      //   （作者写的那句用途说明）。都没有才是真的"没有说明"。
-      description: payload.description ?? extractSkillMeta(validated.body).description ?? null,
-      // 用**校验过的**正文与支持文件，而不是原始入参：规范化（比如 frontmatter
-      // 里的 name 与 name 对齐）在 `resolvePayloadEntry` 那边已经做过了
-      body: validated.body,
-      // 支持文件要落库，否则"装进来了但注入时只有 SKILL.md"——
-      // 那种技能是坏的，而且坏得很安静
-      ...(Object.keys(validated.files).length > 0 ? { files: validated.files } : {}),
-      verdictSchemaVersion: 1,
-      // ⚠️ 这里原来写 `allowedActions`（默认 `['comment.create']`）。D40 收口之后
-      //    **skill 没有这个字段了**——动作权限一度搬到智能体组，2026-11（D123）又
-      //    随整个动作能力退场消失；安装 skill 从头到尾不收、也不写动作配置。
-      //    老客户端在 source/payload 或批量条目里传了它会被忽略（不是"装错了"，
-      //    只是那一项不再属于 skill）；写回它反而会让实体多出一个协议里没有的键。
-      // ★ 缺省是 `remote`：批量这条路本来就是"页面从远端目录下载好交过来"。
-      //   把默认值反过来会让"下载来的"默认冒充"使用者自有的"，而 FR-AGENT-10
-      //   正是靠这个字段判断"本地内容会不会因远端变化而改变"。
-      //   显式声明 `local` 的调用方（从本地路径/GitHub 装的）不受影响。
-      source: payload.source === 'local' ? 'local' : 'remote',
-      sourceRef: payload.sourceRef ?? null,
-      // 版本如实落库：界面靠它判断"已安装 / 可更新"
-      version: payload.version ?? null,
-      createdAt: clash?.createdAt ?? now,
-      updatedAt: now,
-    }
-    await store.insertSkill(skill)
-    byName.set(name, skill)
-    installed.push(skill)
-  }
-
-  return { installed, skipped }
-}
 
 /**
  * 校验安装来源。**逐字段**校验，因为这是运行时的任意 JSON。
@@ -1968,7 +1866,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 那句"清了谁"随之消失，`agent-legacy-cleanup.test.ts` 当场抓过）。现在顺序是
    * **数据**（`RECONCILE_PLAN` 的 `needs`），有判据、也有运行时自检。
    */
-  await reconcileStartup({ store, workspaceId, workflows, info, warn })
+  await reconcileStartup({
+    store,
+    workspaceId,
+    workflows,
+    info,
+    warn,
+    ...(options.installVendorSkills === undefined ? {} : { installVendorSkills: options.installVendorSkills }),
+  })
 
   // ★ Web UI 的构建产物不进版本库（gitignore），所以 clone 下来直接起 daemon
   //   会**没有界面**。这种情况必须说清楚怎么做，而不是发一个空白页让人以为
@@ -3131,6 +3036,12 @@ async function injectedSkillsOf(
          * `drafterSkillName` 留着（历史/兼容），新的按这份读。
          */
         drafterSkillNames: [...DRAFTER_SKILL_SLUGS],
+        /**
+         * ★ D280：使用者**主动卸掉**的随包技能（`distilly` / `skill-creator` 里哪几份）。
+         *   「沉淀设置」靠它把"被卸了"与"还没装"分成两种话——自动装之后，"没装"
+         *   这个状态只剩两种成因（人卸了 / vendor 读不出来），不区分就会一直催人装。
+         */
+        declinedVendorSkills: declinedVendorSkillsOf(await store.getWorkspace(workspaceId)),
         /**
          * ★ 分批第 47 批：新建智能体时会**预填**的守则（设置页那个框读它，
          * 新建表单也用它做初值——否则使用者看到空框、保存后才有内容，像"没预填"）。
@@ -7833,8 +7744,14 @@ async function injectedSkillsOf(
         return
       }
       const removed = await store.deleteSkill(skillId)
-      // ★ 分批第 207 批：卸了技能 ⇒ 对齐起草者的挂载（卸掉的是 distilly 就摘下来，
-      //   然后"装好之前不能沉淀"这条门槛会重新亮起来）
+      /*
+       * ★ D280：卸掉的是**随包那两份之一** ⇒ 记一笔"我不要了"（`declinedVendorSkills`）。
+       *   不记的话下次启动对账又会自动装回来——"删不干净"比"没装"更让人恼火。
+       *   装回来一次（`POST /api/draft-skills/install`）就划掉这一笔。
+       */
+      await markVendorSkillDeclined({ store, workspaceId, name: skill.name })
+      // ★ 分批第 207 批：卸了技能 ⇒ 对齐起草者的挂载（卸掉的是 distilly 就摘下来）。
+      //   ★ D279：撤了门禁 ⇒ 这里不再有任何"门槛重新亮起来"的说法。
       await syncDrafterSkillMount(store, workspaceId)
       sendJson(res, 200, { removed, name: skill.name })
       return
@@ -7966,45 +7883,26 @@ async function injectedSkillsOf(
     // `catalog/vendor/` 读——**不联网**，所以"一键安装"不会再因为网络失败而失败。
     // 校验、落库、同名处理全走同一个内核（`installSkillPayloads` + `resolveLocalPath`）。
     if (req.method === 'POST' && path === '/api/draft-skills/install') {
-      const dirs = vendoredDraftSkillDirs()
-      const existing = new Set((await store.listSkills(workspaceId)).map((s) => s.name))
-      const payloads: Array<Partial<Skill> & { name: string }> = []
-      const unavailable: string[] = []
-      for (const item of dirs) {
-        if (existing.has(item.name)) continue
-        try {
-          const resolved = await resolveLocalPath(item.dir)
-          payloads.push({
-            name: resolved.name,
-            description: extractSkillMeta(resolved.body).description ?? null,
-            body: resolved.body,
-            files: resolved.files,
-            // 来源如实记：**内置**（不是 remote / local），界面据此显示"内置"
-            source: 'local',
-            sourceRef: `vendor:${item.name}`,
-            version: null,
-          } as Partial<Skill> & { name: string })
-        } catch (err) {
-          // vendor 目录缺了/坏了：如实说，不假装装上了
-          unavailable.push(`${item.name}（${err instanceof Error ? err.message : String(err)}）`)
-        }
-      }
-      const outcome =
-        payloads.length === 0
-          ? { installed: [] as Skill[], skipped: [] as Array<{ name: string; reason: string; existingSource: string }> }
-          : await installSkillPayloads({
-              store,
-              workspaceId,
-              payloads,
-              overwrite: false,
-              now: Date.now(),
-            })
-      // 装完对齐起草者的挂载（与 `/api/skills/install` 同一句收尾）
-      await syncDrafterSkillMount(store, workspaceId)
+      /*
+       * ★ D280：这条路现在是"**装回**"（自动装见启动对账的 `vendor-draft-skills`），
+       *   所以装成功后要把这几份从"我不要"里划掉——否则下次启动又跳过。
+       *
+       * 内核收在一处：`installVendoredDraftSkills`（幂等：库里已有的不动、没装过的从
+       * vendor 目录读、装完对齐起草者的挂载）。
+       */
+      // 使用者点「装回」= 明确要了 ⇒ **不看**拒绝表（`respectDeclined: false`）
+      const outcome = await installVendoredDraftSkills({
+        store,
+        workspaceId,
+        now: Date.now(),
+        respectDeclined: false,
+      })
+      await clearVendorSkillDeclined({ store, workspaceId, names: outcome.installed })
+      const keptDeclined = declinedVendorSkillsOf(await store.getWorkspace(workspaceId))
       sendJson(res, outcome.installed.length > 0 ? 201 : 200, {
-        installed: outcome.installed.map((s) => s.name),
-        skipped: outcome.skipped,
-        unavailable,
+        installed: outcome.installed,
+        declined: keptDeclined,
+        unavailable: outcome.unavailable,
       })
       return
     }

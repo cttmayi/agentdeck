@@ -522,14 +522,11 @@ export const agentsText = {
    * ★ 分批第 207 批：起草者这一格现在**真的挂**着「沉淀用技能」（`Agent.skillIds`），
    * 而内置 agent 只读 ⇒ 挂载由平台维护（装/卸技能、启动时对齐）。三句话要说清这三件事。
    */
-  /**
-   * ★ 分批第 208 批（使用者定："留两处"）：安装入口 = 「沉淀设置」+ **智能体页这一格**。
-   * 两处装的是**同一份随包 vendor 技能**（D278：`catalog/vendor/`，不联网），走同一个接口
-   * （`POST /api/draft-skills/install`），装完 daemon 自动挂上。
+  /*
+   * ⚠️ ★ D280：`skillInstallNow` / `skillInstallDone` / `skillInstallFailed` 三条删掉了——
+   *   智能体页那一格不再有「一键安装」（随包那两份由启动对账自动装好并挂上；唯一的装回入口
+   *   在「沉淀设置」，而且只在人主动卸过之后才出现）。三条文案留着就是没有调用方的死键。
    */
-  'agents.skillInstallNow': { zh: '一键安装', en: 'Install now' },
-  'agents.skillInstallDone': { zh: '已安装「沉淀用技能」，并自动挂到起草者身上', en: 'Installed the crystallization skill and mounted it on the drafter' },
-  'agents.skillInstallFailed': { zh: '安装失败：{error}', en: 'Install failed: {error}' },
   /**
    * ★ 分批第 271 批（使用者："感觉显示上就叫 default 好一点"）：下拉里那条**就叫 `default`**。
    *
