@@ -159,6 +159,53 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
    * 这条钉的是"**形态**"：拿一条确实在某版历史里的正文、按"拼好守则"的形态存进记录，
    * 再跑对账——必须被认出来并升级。
    */
+  /**
+   * ★★★ D274（使用者："自愈仍然静默，没懂你的意思" → "加吧"）：**把静默的那一半说出来**。
+   *
+   * 自愈只在"逐字等于某一版历史默认"时修，其它情况 `left-alone` 且不留日志。某一版默认
+   * 漏登记时，那台机器就几个月跑旧提示词而日志一片安静。这条判据钉四件事：
+   *   ① 当前默认 ⇒ 不报；② 历史默认 ⇒ 不报（自愈会修它，不需要提醒）；
+   *   ③ 平台措辞但不认识 ⇒ **报**（"多半是平台漏登记"）；
+   *   ④ 使用者自己写的 ⇒ 不报（不吵人）。
+   */
+  test('★★★ 平台措辞但不认识的旧身份会被认出来（只报不改）；当前/历史/自写都不报', async () => {
+    const { ensureBuiltinAgents, unknownPlatformIdentity, WORKFLOW_MAKER_INSTRUCTIONS_HISTORY, WORKFLOW_MAKER_INSTRUCTIONS_BODY } =
+      await import('./builtin-drafter.ts')
+    const { withConduct } = await import('./agent-conduct.ts')
+    const { wsId } = await import('@agentdeck/domain/testing')
+    const WS4 = wsId('ws-d274-stale')
+    await ensureTestWorkspace(store, WS4)
+    await ensureBuiltinAgents(store, WS4)
+    const found = (await platformMemberOf(store, WS4, 'workflow-maker'))!
+
+    // ① 当前默认 ⇒ 不报
+    assert.equal(
+      unknownPlatformIdentity('workflow-maker', { ...found, instructions: WORKFLOW_MAKER_INSTRUCTIONS_BODY }),
+      null,
+    )
+    // ② 历史默认（拼装形态）⇒ 不报（自愈会修）
+    assert.equal(
+      unknownPlatformIdentity('workflow-maker', {
+        ...found,
+        instructions: withConduct(WORKFLOW_MAKER_INSTRUCTIONS_HISTORY[0]!),
+        instructionsAssembled: true,
+      }),
+      null,
+    )
+    // ③ 平台措辞、但不是任何已知版本 ⇒ 报
+    const stale = unknownPlatformIdentity('workflow-maker', {
+      ...found,
+      instructions: '你是平台内置的编排生成者：这是一版从没登记过的身份。',
+    })
+    assert.ok(stale, '平台措辞的未知版本要报出来')
+    assert.match(stale!.reason, /漏登记|旧版本/)
+    // ④ 使用者自己写的 ⇒ 不报
+    assert.equal(
+      unknownPlatformIdentity('workflow-maker', { ...found, instructions: '你是我们团队的编排助手：先看清单再写。' }),
+      null,
+    )
+  })
+
   test('★★★ 记录里存的是"拼好的整段"（老形态）也能被认出来——判据不能只比拼装后', async () => {
     const { ensureBuiltinAgents } = await import('./builtin-drafter.ts')
     const { WORKFLOW_MAKER_INSTRUCTIONS_BODY, WORKFLOW_MAKER_INSTRUCTIONS_HISTORY } = await import(

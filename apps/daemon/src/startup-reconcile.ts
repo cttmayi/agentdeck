@@ -37,6 +37,8 @@ import type { Store } from '@agentdeck/domain'
 import {
   ensureBuiltinAgents,
   syncDrafterSkillMount,
+  unknownPlatformIdentity,
+  type BuiltinKind,
   type EnsureDrafterResult,
 } from './builtin-drafter.ts'
 import { retireAgentMakerPlatformSkills } from './agent-maker-skills.ts'
@@ -52,6 +54,7 @@ import {
   PLATFORM_SLOTS,
   alignMemberEntries,
   loadSlotTable,
+  platformMemberOf,
   saveSlotTable,
   type SlotTable,
 } from './platform-slots.ts'
@@ -103,6 +106,20 @@ export type ReconcileStepId =
  * ⚠️ `needs` 不是装饰：`reconcileStartup()` 真的按它自检（依赖没跑过就抛）。
  *    写在这里的每一条都对应一次**真实的**踩坑或真实的不变量：
  */
+/**
+ * 有"默认身份"的内置成员（对账时逐个检查"是不是某一版已知默认"，见 D274）。
+ *
+ * ⚠️ 与 `BuiltinKind` 分开：那里还留着已下线的 `skill-reviewer`（老记录仍可读，
+ *    但没有默认值可恢复，也就没有"身份是否过期"这件事）。
+ */
+const BUILTIN_KINDS_WITH_IDENTITY = [
+  'assistant',
+  'drafter',
+  'memory-tidy',
+  'agent-maker',
+  'workflow-maker',
+] as const satisfies readonly BuiltinKind[]
+
 export const RECONCILE_PLAN: ReadonlyArray<{
   id: ReconcileStepId
   needs: readonly ReconcileStepId[]
@@ -298,6 +315,27 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
           info(`已建立${label}（${why}，可在「智能体」页查看与编辑）`)
         } else if (r.action === 'healed') {
           warn(`${label}被修复：${r.why}（已恢复成默认，使用者改过的内容不会被动）`)
+        }
+      }
+      /*
+       * ★ D274（使用者："自愈仍然静默，没懂你的意思" → "加吧"）：**把静默的那一半说出来**。
+       *
+       * 自愈只在"逐字等于某一版历史默认"时才修；其它情况一律 `left-alone`、**连日志都不留**。
+       * 于是某一版默认忘了登记进历史时（真发生过三次：编排 1376 / 智能体 1201 / 技能 61 字），
+       * 那台机器会几个月跑旧提示词，而日志里一个字都没有——人只会觉得"这模型怎么这么笨"。
+       *
+       * 这里**只报不改**：措辞是我们自己的（`你是平台内置的` 开头）、却既不是当前默认也不在
+       * 任何历史默认里的，几乎只可能是平台漏登记 ⇒ 提醒一句，修不修由人决定（智能体页有
+       * 「恢复成默认值」）。使用者手写的指令不会以那句开头，所以不会被这条吵到。
+       */
+      for (const kind of BUILTIN_KINDS_WITH_IDENTITY) {
+        const agent = await platformMemberOf(store, workspaceId, kind)
+        if (agent === null) continue
+        const stale = unknownPlatformIdentity(kind, agent)
+        if (stale !== null) {
+          warn(
+            `内置「${stale.name}」的${stale.reason}——可在「智能体」页点「恢复成默认值」升级（现在这条身份不会自动升）`,
+          )
         }
       }
     },

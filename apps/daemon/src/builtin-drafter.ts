@@ -1189,6 +1189,63 @@ export const DRAFTER_INSTRUCTIONS_V2 = [
 //      平台不悄悄删人的东西）；它只是不再被沉淀线用到——`builtinKindOf` 仍认得出它，
 //      使用者可以在「智能体」页自己删。
 
+/** 所有内置默认身份的开头（`unknownPlatformIdentity` 的措辞判据）。 */
+const PLATFORM_IDENTITY_PREFIX = '你是平台内置的'
+
+/**
+ * ★ D274：**认出"平台措辞、但不是我任何一版默认"的内置身份**——给启动对账打一行提醒用。
+ *
+ * 背景（真机上量到的）：自愈只在"逐字等于某一版历史默认"时才会修；其它情况一律
+ * `left-alone`，**连日志都不留**。于是某一版默认**忘了登记**进历史时（真发生过三次：
+ * 编排 1376 / 智能体 1201 / 技能 61 字），那台机器会几个月都跑旧提示词，而日志里
+ * 一个字都没有——人只会觉得"这模型怎么这么笨"。
+ *
+ * 判据用**措辞**而不是"与默认不同"：所有内置默认都以 `你是平台内置的` 开头，而使用者
+ * 手改的指令几乎不会恰好从这句开始 ⇒ 落在这个条件里的，基本只有"我们自己漏登记"。
+ * 仍然是"只报不改"：修不修由人决定（智能体页有「恢复成默认值」）。
+ */
+export function unknownPlatformIdentity(
+  kind: BuiltinKind,
+  agent: Agent,
+): { name: string; reason: string } | null {
+  const raw = agent.instructions ?? ''
+  const assembled = effectiveInstructions(agent)
+  if (!raw.startsWith(PLATFORM_IDENTITY_PREFIX) && !assembled.startsWith(PLATFORM_IDENTITY_PREFIX)) {
+    return null
+  }
+  const current = builtinDefaultsOf(kind)
+  if (current.instructions === '' || raw === current.instructions) return null
+  if (assembled === withConduct(current.instructions)) return null
+  const history = historyOfKind(kind)
+  if (history !== undefined && isHistoricalIdentity(agent, history)) return null
+  return {
+    name: String(agent.name ?? ''),
+    reason:
+      '它的指令是平台措辞的旧版本，却不在任何已知历史默认里（多半是平台漏登记了这一版）',
+  }
+}
+
+/**
+ * 各内置成员的历史默认（`unknownPlatformIdentity` 用；没有历史的给 `undefined`）。
+ *
+ * ⚠️ 写成**函数**而不是常量表：这几份 HISTORY 都在文件更下面才声明，常量表会在模块
+ *    初始化时撞 TDZ（`used before its declaration`）。函数体在调用时才读，不会。
+ */
+function historyOfKind(kind: BuiltinKind): readonly string[] | undefined {
+  switch (kind) {
+    case 'drafter':
+      return DRAFTER_INSTRUCTIONS_HISTORY
+    case 'agent-maker':
+      return AGENT_MAKER_INSTRUCTIONS_HISTORY
+    case 'workflow-maker':
+      return WORKFLOW_MAKER_INSTRUCTIONS_HISTORY
+    case 'memory-tidy':
+      return MEMORY_TIDY_INSTRUCTIONS_HISTORY
+    default:
+      return undefined
+  }
+}
+
 export function builtinDefaultsOf(kind: BuiltinKind): {
   name: string
   instructions: string
