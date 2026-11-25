@@ -19,6 +19,7 @@ import ListRow from '../components/ListRow.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { leaveCreate } from '../lib/leave-create.ts'
   import { creating, goCreate, goCrystallize, selectedIssueId, showToast } from '../lib/view.ts'
+  import EntityId from '../components/EntityId.svelte'
   import WorkflowRunView from '../components/WorkflowRunView.svelte'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
@@ -775,6 +776,8 @@ import ListRow from '../components/ListRow.svelte'
              不再有返工 run，"这个任务审了不止一轮"这件事也就不存在了。 -->
         <span class="faint fs-xs">{agentName(issue.assignee?.id ?? null)}</span>
         <span class="faint fs-xs" title={absoluteTime(issue.updatedAt)}>{relativeTime(issue.updatedAt, now)}</span>
+        <!-- ★ D289：短 id（点一下复制完整 id）——使用者要能"说一个任务"给我分析 -->
+        <EntityId id={issue.id} />
       </span>
     {/snippet}
     {#snippet action()}
@@ -1031,6 +1034,8 @@ import ListRow from '../components/ListRow.svelte'
           <span class="faint">{agentName(selected.assignee?.id ?? null)}</span>
           <!-- ★ 完整时间戳放在栏头副题：列表只剩日期了（见 D42 原注释） -->
           <span class="faint">{$t('tasks.updatedAt', { time: new Date(selected.updatedAt).toLocaleString() })}</span>
+          <!-- ★ D289：短 id（点一下复制完整 id） -->
+          <EntityId id={selected.id} />
         {/if}
       {/snippet}
       {#snippet actions()}

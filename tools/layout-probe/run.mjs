@@ -1784,6 +1784,31 @@ const CHECKS = [
           : `卡片 ${String(v.cards?.length ?? 0)} 张（${[...new Set(v.cards ?? [])].join(' / ')}）、` +
             `老壳 ${String(v.legacyCardShell)} 个、带 aria-expanded 的头 ${String(v.expandableHeads)} 个`,
   },
+  {
+    view: '任务',
+    key: 'ids.entityShortId',
+    /**
+     * ★ D289（使用者："是否可以在每个聊天和任务显示一个 ID，后面我可以比较简单的描述给你，
+     *   让你分析某个聊天"）：任务与聊天的列表行、详情栏头都有**可点的短 id**。
+     *   判据四条：行里有 / 栏头里有 / 显示的是**后 8 位**（前缀是时间，同一秒会撞）/
+     *   `title` 与 `data-entity-id` 都是**完整 id**（点了复制的是它）。
+     */
+    label:
+      '★★★ 任务/聊天的列表行与详情栏头都有短 id（后 8 位、可点复制完整 id）——说一个 id 就能定位（D289）',
+    ok: (v) =>
+      !!v &&
+      v.rows > 0 &&
+      v.rowsWithId === v.rows &&
+      v.headHasId === true &&
+      v.fullLen > 8 &&
+      v.isTail === true &&
+      v.titleIsFull === true,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `${String(v.rowsWithId)}/${String(v.rows)} 行有 id、栏头有 ${String(v.headHasId)}、` +
+          `显示 ${String(v.shown)}（完整 ${String(v.fullLen)} 位）、取尾 8 位 ${String(v.isTail)}`,
+  },
   { view: '任务', key: 'tasks.listGripPresent', label: '列表拖动把手在页面上（2026-11）', ok: (v) => v === true },
   {
     view: '任务',

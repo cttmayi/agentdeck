@@ -28,6 +28,7 @@
   import { agents, issues } from '../lib/stores.ts'
   import { go } from '../lib/view.ts'
   import { buildCards, needsFetch } from '../lib/workflow-cards.ts'
+  import EntityId from './EntityId.svelte'
   import CardNode from './workflow/CardNode.svelte'
   import WorkDirTree from './WorkDirTree.svelte'
 
@@ -319,6 +320,8 @@
               <span class="badge {workflowRunStatusClass(run.status)}">
                 {$t(workflowRunStatusKey(run.status))}
               </span>
+              <!-- ★ D289：编排任务那一屏的标题就是那条 issue——短 id 跟着在副题里（可点复制） -->
+              {#if issue}<EntityId id={issue.id} />{/if}
               {#if run.error}
                 <span class="bad ellipsis" title={run.error}
                   >{$t('workflows.runStatusFailed')}: {run.error}</span

@@ -179,6 +179,12 @@
         ['.view-switch button', '标签胶囊', [22]],
         ['.expand-toggle', '内联小件', [13]],
         ['.switch', '内联小件', [20]],
+        /*
+         * ★ D289：**短 id**（聊天/任务列表行与栏头那一格）是"句子里的几个字"，不是控件——
+         *   高度就是副信息那一行的行盒（19）。它是 `span[role=button]`（不是 `<button>`，
+         *   理由见 `EntityId.svelte`），所以在这里登记成文字档。
+         */
+        ['.entity-id', '行内 id', [19]],
         // ★ D217：可选格子（频率 / 星期）是**控件档**：30 高、13px 字
         ['.chip-row > button', '可选格子', [30]],
       ]
@@ -2569,6 +2575,31 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
         facts['tasks.duplicateStageTextCount'] = need('「等待审核」出现次数', () =>
           (d().documentElement.innerHTML.match(/等待审核/g) ?? []).length,
         )
+
+        /*
+         * ★ D289：**短 id**（使用者："是否可以在每个聊天和任务显示一个 ID，后面我可以比较
+         *   简单的描述给你，让你分析某个聊天来改善某些内容"）。判据四条：
+         *   列表行里有它 / 详情栏头里有它 / 显示的是**后 8 位**（不是前 8 位）/
+         *   `title` 与 `data-entity-id` 都是**完整 id**（点一下复制的就是它）。
+         */
+        facts['ids.entityShortId'] = (() => {
+          const rows = [...d().querySelectorAll('.list-pane .list-row-main')]
+          const inRow = rows.map((r) => r.querySelector('[data-entity-id]')).filter(Boolean)
+          const head = d().querySelector('.detail-pane .detail-head [data-entity-id]')
+          const sample = inRow[0] ?? null
+          const full = sample?.getAttribute('data-entity-id') ?? ''
+          const shown = sample ? text(sample) : ''
+          return {
+            rows: rows.length,
+            rowsWithId: inRow.length,
+            headHasId: head !== null,
+            fullLen: full.length,
+            shown,
+            /** 显示的是**后 8 位**（带 `#`）：同一秒批量建的东西前缀会撞，尾部才是随机部分 */
+            isTail: full !== '' && shown === `#${full.slice(-8)}`,
+            titleIsFull: sample !== null && sample.getAttribute('title') === full,
+          }
+        })()
 
         // ── 点一行 → 右栏显示**完整**的标题 ──
         // 列表把标题截断了，所以"完整标题还能不能看到"必须另有地方证明：

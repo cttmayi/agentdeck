@@ -3,6 +3,7 @@
   import ListPane from '../components/ListPane.svelte'
   import MainArea from '../components/MainArea.svelte'
   import ListRow from '../components/ListRow.svelte'
+  import EntityId from '../components/EntityId.svelte'
   import RunLog from '../components/RunLog.svelte'
   // ★ 分批第 194 批：气泡形状抽到 `@agentdeck/ui`（沉淀页共用同一份，见 ChatBubble 头注释）
   // ★ 分批第 197 批：栏脚的折叠清单与输入条也抽成共享组件（沉淀页用同一份）
@@ -1265,6 +1266,8 @@
                       turns: conversation.turnCount,
                       when: relativeTime(conversation.lastTurnAt, now),
                     })}
+                <!-- ★ D289：短 id（点一下复制完整 id）——使用者要能"说一个聊天"给我分析 -->
+                <EntityId id={conversation.id} />
               </span>
             {/snippet}
             {#snippet action()}
@@ -1386,6 +1389,8 @@
               ? $t('chat.neverUsed')
               : $t('chat.turnCount', { count: activeConversation.turnCount })}{#if activeSkillNames.length > 0}
               · {activeSkillNames.join(' + ')}{/if}
+            <!-- ★ D289：短 id（点一下复制完整 id） -->
+            <EntityId id={activeConversation.id} />
           </span>
         </div>
         <div class="detail-actions pane-actions">

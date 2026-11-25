@@ -62,4 +62,9 @@ export const commonText = {
   'common.inHours': { zh: '{count} 小时后', en: 'in {count} h' },
   'common.inDays': { zh: '{count} 天后', en: 'in {count} d' },
   'common.busyHint': { zh: '上一次操作还没结束，稍等一下', en: 'The previous action has not finished yet — one moment' },
+  /**
+   * ★ D289：点短 id 复制完整 id 之后的回执（与 `files.copied` 同一句话，但那一句属于
+   * 文件查看器；跨命名空间借键会让"这句是谁的"查不清）。
+   */
+  'common.copied': { zh: '已复制', en: 'Copied' },
 } as const satisfies TextCatalog
