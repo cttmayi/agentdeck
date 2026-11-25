@@ -2460,7 +2460,36 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             const h2 = head?.querySelector('h2')
             const sub = head?.querySelector('.detail-sub')
             const R2 = (el) => (el ? el.getBoundingClientRect() : null)
+            const headStyle = head ? cs(head) : null
+            const runLayout = d().querySelector('.wf-run-layout')
+            const mainArea = d().querySelector('.wf-run-main')
             facts['tasks.wfRunHead'] = {
+              /**
+               * ★ D287：**栏头的高度与内距要跟别的页面同一套**（16/24/12），而且它必须
+               *   **贴着容器顶边**（不能被父容器的留白再缩进一圈——那样就是"嵌进去的一块"，
+               *   使用者："高度太高了，这部分没有统一？"）。
+               */
+              headPad: headStyle
+                ? [headStyle.paddingTop, headStyle.paddingRight, headStyle.paddingBottom, headStyle.paddingLeft].join('/')
+                : null,
+              headH: head ? Math.round(head.getBoundingClientRect().height) : null,
+              /** 栏头到运行画面容器顶边的距离（应当 0） */
+              headTopInset:
+                head === null || runLayout === null
+                  ? null
+                  : Math.round(
+                      head.getBoundingClientRect().top - runLayout.getBoundingClientRect().top,
+                    ),
+              /** 内容网格的内距（应当与 `.pane-body` 同档 16/24） */
+              mainPad: mainArea
+                ? [mainArea.getBoundingClientRect().width > 0 ? '' : '', ''].join('')
+                : null,
+              bodyPad: mainArea
+                ? (() => {
+                    const c = cs(mainArea)
+                    return [c.paddingTop, c.paddingRight, c.paddingBottom, c.paddingLeft].join('/')
+                  })()
+                : null,
               hasMain: !!head?.querySelector('.detail-head-main'),
               hasNav: !!head?.querySelector('.head-nav'),
               hasHeadText: !!head?.querySelector('.head-text'),

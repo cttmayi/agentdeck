@@ -1009,7 +1009,13 @@ import ListRow from '../components/ListRow.svelte'
         : wfRunForSelected
           ? undefined
           : (selected?.title ?? '')}
-      bodyClass={$creating ? 'create-body' : logMode ? 'detail-scroll log-mode' : 'detail-scroll'}
+      bodyClass={wfRunForSelected
+        ? 'wf-run-body'
+        : $creating
+          ? 'create-body'
+          : logMode
+            ? 'detail-scroll log-mode'
+            : 'detail-scroll'}
     >
       {#snippet sub()}
         {#if $creating}
@@ -1620,6 +1626,17 @@ import ListRow from '../components/ListRow.svelte'
      只有日志视图才 flex——结果视图保持整栏滚动 + sticky 裁决条。
      ⚠️ D69.15 起 pane-body 由 MainArea 渲染（bodyClass 传入 `log-mode`），
      scoped 样式跨不过组件边界——三个选择器打成 :global 才能命中。 */
+  /*
+   * ★ D287：编排任务这一屏的**栏头由运行画面自己画**（D286），所以正文容器不再吃内距——
+   *   否则页面留白（16/24）会叠在栏头的内距（16/24/12）外面，栏头变成"嵌进去的一块"，
+   *   与任务页里那半个栏头两种高度（使用者："还是不对，高度太高了，这部分没有统一？"）。
+   *   内距交给运行画面自己的两栏网格（`--pad-frame-body`）。
+   */
+  :global(.pane-body.wf-run-body) {
+    padding: 0;
+    overflow: hidden;
+  }
+
   :global(.detail-scroll.log-mode) {
     display: flex;
     flex-direction: column;

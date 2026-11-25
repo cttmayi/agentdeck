@@ -356,7 +356,16 @@
     ondone={leaveAgentEditor}
   />
 {:else if $workflowRun}
-  <WorkflowRunView runId={$workflowRun.runId} />
+  <!--
+    ★ D287：运行画面整页形态**包一层 `.pane.detail-pane`**——它自己的栏头要贴着容器
+    顶边，而不是再被 `.main` 的页面留白（24/32）缩进一圈（D239 定的同一条：
+    "整页只放一个 pane ⇒ 留白与滚动交给那个 pane"，规则在 `app.css` 的
+    `.main:has(> .pane.detail-pane)`）。不包的话栏头是"嵌进去的一块"，与任务页里
+    那半个栏头两种高度。
+  -->
+  <section class="pane detail-pane">
+    <WorkflowRunView runId={$workflowRun.runId} />
+  </section>
 {:else}
   <div
     class="split-layout"

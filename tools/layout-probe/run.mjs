@@ -1736,12 +1736,25 @@ const CHECKS = [
       v.hasHeadText === true &&
       v.h2InSub === false &&
       v.backSameRow !== false &&
-      v.subBelowTitle !== false,
+      v.subBelowTitle !== false &&
+      /*
+       * ★ D287：高度与内距要"统一"——栏头内距与全站同一套（16/24/12）、高度不比一屏栏头
+       *   高出常规（标题 + 副题 ≈ 73px），而且它**贴着容器顶边**（不能被父容器留白缩进）；
+       *   内容网格的内距与 `.pane-body` 同档（16/24），不是页面级的 24/32。
+       */
+      v.headPad === '16px/24px/12px/24px' &&
+      typeof v.headH === 'number' &&
+      // 「标题 + 副题」的栏头 = 比只有标题的（新建视图 63px）高一档副题（≈16px）⇒ 76~90 都算正常
+      v.headH >= 60 &&
+      v.headH <= 90 &&
+      v.headTopInset === 0 &&
+      v.bodyPad === '16px/24px/16px/24px',
     show: (v) =>
       v === null
         ? 'null'
         : `-main ${String(v.hasMain)}、head-nav ${String(v.hasNav)}、head-text ${String(v.hasHeadText)}、` +
-          `标题在副题里 ${String(v.h2InSub)}、返回同一行 ${String(v.backSameRow)}、元信息在下 ${String(v.subBelowTitle)}`,
+          `标题在副题里 ${String(v.h2InSub)}、返回同一行 ${String(v.backSameRow)}、元信息在下 ${String(v.subBelowTitle)}　` +
+          `栏头内距 ${String(v.headPad)} / 高 ${String(v.headH)}px / 顶边内缩 ${String(v.headTopInset)}／正文内距 ${String(v.bodyPad)}`,
   },
   {
     view: '任务',

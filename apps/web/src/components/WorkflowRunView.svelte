@@ -411,9 +411,10 @@
     grid-template-columns: 1fr minmax(16rem, 22rem);
     gap: var(--sp-3);
     overflow: hidden;
-    /* ★ D284：页面内距走 `--pad-page`（24/32）——原来写的 12/16 是"凑"出来的，
-       既不是页面内距也不是面板内距（`ui-style.md` §1：别处不许凑内距）。 */
-    padding: var(--pad-page);
+    /* ★ D287：内容内距与**别的页面 body** 同档（`--pad-frame-body` 16/24）。
+       D284 曾把它改成 `--pad-page`（24/32）——那是**页面级**留白，套在栏头下面的
+       内容区里就多了一圈：与任务页详情栏同屏对比时"高度太高、没统一"，使用者的原话。 */
+    padding: var(--pad-frame-body);
   }
   /* ★ 主从形态（编排任务列表右栏，2026-11 使用者拍板"列表不该消失"）：右栏 ~850px，
      工作目录侧栏收窄到 11-13rem，卡片树拿剩下的宽度。整页形态（'workflows' 视图）
