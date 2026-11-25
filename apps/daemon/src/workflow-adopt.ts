@@ -100,6 +100,8 @@ export async function adoptCandidate(opts: AdoptOptions): Promise<AdoptResult> {
     source: 'ai',
     templateKey: null,
     ...(candidate.summary === '' ? {} : { summary: candidate.summary }),
+    // ★ D292：候选里写了 `input`（要不要用户填任务）就原样带进 `workflow.json`
+    ...(candidate.input === undefined ? {} : { input: candidate.input }),
     ...(opts.apiVersion === undefined || opts.apiVersion === '' ? {} : { apiVersion: opts.apiVersion }),
     origin: `conversation:${opts.conversationId}`,
     inlineAgents,

@@ -90,6 +90,7 @@ import {
   executeWorkflow,
   loadWorkflowRuns,
   loadWorkflows,
+  resolveTaskInput,
   removeWorkflow,
   saveWorkflow,
   saveWorkflowRun,
@@ -5423,7 +5424,14 @@ async function injectedSkillsOf(
     // 执行画面在「编排任务页」（独立页面，不破坏现有任务页——使用者拍板）。
 
     if (req.method === 'GET' && path === '/api/workflows') {
-      sendJson(res, 200, { items: workflows })
+      /*
+       * ★ D292：**顺带下发解析后的 `taskInput`**——界面据此决定"运行对话框里要不要
+       *   出现任务描述那一栏"。解析只有一处（`resolveTaskInput`），界面不自己再判一遍
+       *   （两处各判一次，迟早分叉：界面说不用填、路由却说必填，就是那个样子）。
+       */
+      sendJson(res, 200, {
+        items: workflows.map((w) => ({ ...w, taskInput: resolveTaskInput(w) })),
+      })
       return
     }
     /*
@@ -5650,6 +5658,24 @@ async function injectedSkillsOf(
       }
       const body = (await readJsonBody(req)) as Record<string, unknown>
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+      /*
+       * ★ D292：这一条编排**要不要**用户填任务，由 `resolveTaskInput` 一处判（与界面同一句）：
+       *   · `required` 而空着 ⇒ 400（空着跑的话 `{{task}}` 会变成空串——那是**静默**的错，
+       *     界面上看不出任何异常，只是 agent 收到一句空的"任务是："）；
+       *   · `none` 而传了字 ⇒ 400（界面不会显示那一栏，说明调用方在硬塞；静默丢掉等于假装收下）。
+       */
+      const taskInput = resolveTaskInput(wf)
+      if (taskInput.mode === 'required' && prompt === '') {
+        return sendJson(res, 400, {
+          error: `这条编排需要「任务描述」（代码里用了 \`{{task}}\`）——说清这次要做什么再发起`,
+          code: 'task_required',
+        })
+      }
+      /*
+       * `mode === 'none'` 时**不拒**多传的那段字：它会成为这条任务的标题与描述（在任务列表里
+       * 看得见），只是不会进流程——那是有用的（"这次运行是为谁开的"），不是错误。
+       * 界面按 `taskInput.mode` 已经把那一栏藏起来了，所以正常路径根本不会传。
+       */
       const title = prompt.split('\n')[0]!.slice(0, 80) || wf.name
       const now = Date.now()
       const issue: Issue = {

@@ -77,9 +77,15 @@
   // ── 发起运行（居中对话框，不是右栏的一块）──
   let runOpen = false
   let runPrompt = ''
+
   let runWorkDir = ''
   let runDirPickerOpen = false
   let runError = ''
+  /** ★ D292：由 `GET /api/workflows` 在打开对话框时读（`startRun` 前由 `openRun` 设置）。 */
+  let runTaskInput: { mode: 'required' | 'optional' | 'none'; hint: string } = {
+    mode: 'required',
+    hint: '',
+  }
   let runBusy = false
 
   // 模板清单（「从模板」入口的数据源）
@@ -297,6 +303,16 @@
     }
   }
 
+  /**
+   * ★ D292：打开「发起运行」对话框时读一次"这条编排要不要任务描述"
+   *   （服务端 `GET /api/workflows` 已经算好 `taskInput`；界面不自己扫代码）。
+   *   放在打开那一刻而不是 `$:` 里：`selected` 变了但对话框没开时没必要重算。
+   */
+  function openRun(): void {
+    runTaskInput = selected?.taskInput ?? { mode: 'required', hint: '' }
+    runOpen = true
+  }
+
   async function startRun(): Promise<void> {
     if (runBusy || !selectedId) return
     runError = ''
@@ -448,7 +464,9 @@
           {$t('workflows.save')}
         </button>
         {#if !creating && selected}
-          <button type="button" class="btn btn--secondary" onclick={() => (runOpen = true)}>
+          <button type="button" class="btn btn--secondary" onclick={() => {
+            openRun()
+          }}>
             {$t('workflows.run')}
           </button>
         {/if}
@@ -571,16 +589,23 @@
     closeLabel={$t('common.close')}
     onclose={() => (runOpen = false)}
   >
-    <div class="field">
-      <label for="wf-run-prompt">{$t('workflows.promptLabel')}</label>
-      <textarea
-        id="wf-run-prompt"
-        rows="4"
-        bind:value={runPrompt}
-        placeholder={$t('workflows.promptPlaceholder')}
-      ></textarea>
-      <p class="hint fs-sm">{@html $t('workflows.promptHint')}</p>
-    </div>
+    {#if runTaskInput.mode !== 'none'}
+      <div class="field">
+        <label for="wf-run-prompt">{$t('workflows.promptLabel')}</label>
+        <textarea
+          id="wf-run-prompt"
+          rows="4"
+          bind:value={runPrompt}
+          placeholder={$t('workflows.promptPlaceholder')}
+        ></textarea>
+        <!-- `input.hint` 给了就用它（编排作者自己写的那句），否则用默认说明 -->
+        {#if runTaskInput.hint !== ''}
+          <p class="hint fs-sm">{runTaskInput.hint}</p>
+        {:else}
+          <p class="hint fs-sm">{@html $t('workflows.promptHint')}</p>
+        {/if}
+      </div>
+    {/if}
     <div class="field">
       <label for="wf-run-workdir">{$t('workflows.workDirLabel')}</label>
       <!-- 与「新建任务」「定时任务」同一个控件（.field-row + 浏览… + DirPicker）：
@@ -607,7 +632,15 @@
       <button type="button" class="btn btn--secondary" onclick={() => (runOpen = false)}>
         {$t('common.cancel')}
       </button>
-      <button type="button" class="btn btn--primary" disabled={runBusy} onclick={() => void startRun()}>
+      <button
+        type="button"
+        class="btn btn--primary"
+        disabled={runBusy || (runTaskInput.mode === 'required' && runPrompt.trim() === '')}
+        title={runTaskInput.mode === 'required' && runPrompt.trim() === ''
+          ? $t('workflows.promptRequired')
+          : ''}
+        onclick={() => void startRun()}
+      >
         {$t('workflows.startRun')}
       </button>
     </svelte:fragment>

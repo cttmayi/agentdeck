@@ -353,3 +353,75 @@ describe('候选编排预检（workflow-candidate）', () => {
     assert.equal(check.syntaxError, null)
   })
 })
+
+/**
+ * ★ D292（使用者："因为有可能有 `{{task}}`，也可能没有，目前是怎么决定的？可能需要加一个
+ * json 属性，来指示界面显示是否需要用户输入任务信息"）。
+ *
+ * 判据三条：`auto` 照代码推导（缺省）/ 显式三档照写 / **代码与 `input` 打架要说出来**
+ * （`none` + 用了 `{{task}}` = 错；`required` + 没用 = 提示）。
+ */
+describe('D292：`input.task`（要不要用户填任务）', () => {
+  test('★★★ 缺省 auto：用了 `{{task}}` ⇒ required，没用 ⇒ none', async () => {
+    const withTask = await makeCandidate()
+    const a = await readCandidate(withTask.workDir, '周报流水线')
+    // 候选本身不解析（解析在 `resolveTaskInput`，路由与界面共用）；这里钉"候选没写 input"
+    assert.equal(a.input, undefined, '没写就不带（= auto）')
+    await cleanup(withTask.root)
+
+    const without = await makeCandidate({ mainJs: "await flow([agent('写作员')], '固定一句话')\n" })
+    const b = await readCandidate(without.workDir, '周报流水线')
+    assert.equal(b.input, undefined)
+    await cleanup(without.root)
+  })
+
+  test('★★★ 显式写法被读进来（含 hint）', async () => {
+    const { root, workDir } = await makeCandidate({
+      workflowJson: JSON.stringify({
+        name: '周报流水线',
+        summary: '取数→成稿→你过目',
+        input: { task: 'optional', hint: '写清这周要盯哪几个指标' },
+      }),
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    assert.deepEqual(out.input, { task: 'optional', hint: '写清这周要盯哪几个指标' })
+    await cleanup(root)
+  })
+
+  test('★★★ `none` 但代码用了 `{{task}}` ⇒ **error**（运行时它会静默变空串）', async () => {
+    const { root, workDir } = await makeCandidate({
+      workflowJson: JSON.stringify({ name: '周报流水线', input: { task: 'none' } }),
+      mainJs: "await flow([agent('写作员')], '{{task}}')\n",
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    assert.ok(
+      out.problems.some((p) => p.level === 'error' && p.message.includes('{{task}}')),
+      `要说清两者只能留一个：${JSON.stringify(out.problems)}`,
+    )
+    await cleanup(root)
+  })
+
+  test('★★ `required` 但代码没用到 ⇒ 只提示（不拒）', async () => {
+    const { root, workDir } = await makeCandidate({
+      workflowJson: JSON.stringify({ name: '周报流水线', input: { task: 'required' } }),
+      mainJs: "await flow([agent('写作员')], '固定一句话')\n",
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    assert.equal(out.problems.filter((p) => p.level === 'error').length, 0, JSON.stringify(out.problems))
+    assert.ok(out.problems.some((p) => p.level === 'warn' && p.message.includes('required')))
+    await cleanup(root)
+  })
+
+  test('★★ 写错的值 ⇒ 提示并按 auto 处理（不静默吞掉）', async () => {
+    const { root, workDir } = await makeCandidate({
+      workflowJson: JSON.stringify({ name: '周报流水线', input: { task: 'sometimes' } }),
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    assert.ok(
+      out.problems.some((p) => p.level === 'warn' && p.message.includes('input.task')),
+      JSON.stringify(out.problems),
+    )
+    assert.equal(out.input, undefined, '认不出的值不落进候选（= auto）')
+    await cleanup(root)
+  })
+})

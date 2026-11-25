@@ -203,6 +203,13 @@ export interface Workflow {
   source: 'template' | 'manual' | 'ai'
   templateKey: string | null
   inlineAgents: WorkflowInlineAgent[]
+  /**
+   * ★ D292：**这次运行要不要用户填任务**（服务端解析好的，界面直接用）。
+   *
+   * 判据在 daemon 的 `resolveTaskInput`（`auto` 扫代码里有没有 `{{task}}`）——界面不自己
+   * 再判一遍：两处各判一次，迟早出现"界面藏了输入框、接口却说必填"。
+   */
+  taskInput?: { mode: 'required' | 'optional' | 'none'; hint: string }
   createdAt: number
   updatedAt: number
 }

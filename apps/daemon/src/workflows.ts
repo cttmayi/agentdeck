@@ -79,10 +79,53 @@ export interface Workflow {
    * 的判断与追溯；不参与解析。
    */
   origin?: string
+  /**
+   * ★ D292：**这次运行要不要用户填任务**（界面据此显示/隐藏「任务描述」那一栏）。
+   *
+   * 缺省 `auto`：扫代码里有没有 `{{task}}`——
+   *   · 有 ⇒ `required`（必填；空着发起的话运行时 `{{task}}` 会变成空串，那是**静默**的错）；
+   *   · 没有 ⇒ `none`（对话框里根本不出现那一栏）。
+   *
+   * 为什么"推导为主、显式覆盖为辅"（使用者："可能需要加一个 json 属性"）：代码是唯一真相，
+   * 手写布尔值会与代码漂——删了占位符而 json 还写着"要输入"⇒ 人填了没人用；反过来
+   * ⇒ 人填不到、`{{task}}` 变空。所以 `auto` 是缺省，其余三档只在推导不成立时手动写。
+   */
+  input?: WorkflowInput
   /** 编排内嵌智能体（只在编排里有效，不占智能体组页）。 */
   inlineAgents: WorkflowInlineAgent[]
   createdAt: number
   updatedAt: number
+}
+
+/** ★ D292：`workflow.json` 里的 `input`（见 `Workflow.input`）。 */
+export interface WorkflowInput {
+  /**
+   * 界面要不要用户填任务描述。
+   *   · `auto`（缺省）⇒ 照代码里有没有 `{{task}}` 推导；
+   *   · `required` ⇒ 一定有，且**非空才能发起**；
+   *   · `optional` ⇒ 显示但可留空；
+   *   · `none` ⇒ 不显示（代码里却用了 `{{task}}` ⇒ 候选预检**报错**）。
+   */
+  task?: 'auto' | 'required' | 'optional' | 'none' | undefined
+  /** 对话框里那句说明（可选；不给就用界面默认那句）。 */
+  hint?: string | undefined
+}
+
+/** 代码里用了 `{{task}}` 占位符吗（`auto` 的唯一判据）。 */
+export function usesTaskPlaceholder(code: string): boolean {
+  return code.includes('{{task}}')
+}
+
+/** 解析后"这次运行到底要不要任务输入"（运行路由与界面**共用同一条判据**）。 */
+export function resolveTaskInput(workflow: {
+  code: string
+  input?: WorkflowInput | undefined
+}): { mode: 'required' | 'optional' | 'none'; hint: string } {
+  const wanted = workflow.input?.task ?? 'auto'
+  const hint = workflow.input?.hint ?? ''
+  const used = usesTaskPlaceholder(workflow.code)
+  const mode = wanted === 'auto' ? (used ? 'required' : 'none') : wanted
+  return { mode, hint: hint.trim() }
 }
 
 /** 编排内嵌智能体：只在编排里有效的执行者/审核者（2026-11 使用者："可以给编排

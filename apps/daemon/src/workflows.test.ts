@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import {
   loadWorkflowRuns,
   loadWorkflows,
   removeWorkflow,
+  resolveTaskInput,
   saveWorkflow,
   saveWorkflowRun,
   workflowDirPath,
@@ -329,4 +330,35 @@ test('★★ 内建智能体改名 ⇒ 目录跟着搬；删编排 ⇒ 连内建
 
   await removeWorkflow(TMP, 'wf-rn')
   await assert.rejects(() => readdir(join(TMP, 'workflows', 'wf-rn')), /ENOENT/)
+})
+
+/**
+ * ★ D292：`resolveTaskInput` ——"这次运行要不要用户填任务"的**唯一判据**
+ * （运行路由与界面共用它；界面不自己扫代码）。
+ */
+describe('D292：resolveTaskInput（要不要用户填任务）', () => {
+  test('★★★ auto（缺省）：用了 `{{task}}` ⇒ required；没用 ⇒ none', () => {
+    assert.equal(resolveTaskInput({ code: "await flow([a], '{{task}}')" }).mode, 'required')
+    assert.equal(resolveTaskInput({ code: "await flow([a], '固定的一句话')" }).mode, 'none')
+    // 显式写 auto 与不写等价
+    assert.equal(
+      resolveTaskInput({ code: "await flow([a], '{{task}}')", input: { task: 'auto' } }).mode,
+      'required',
+    )
+  })
+
+  test('★★ 显式三档照写（不被代码推导覆盖）', () => {
+    const code = "await flow([a], '{{task}}')"
+    assert.equal(resolveTaskInput({ code, input: { task: 'optional' } }).mode, 'optional')
+    assert.equal(resolveTaskInput({ code, input: { task: 'required' } }).mode, 'required')
+    assert.equal(
+      resolveTaskInput({ code: "await flow([a], 'x')", input: { task: 'none' } }).mode,
+      'none',
+    )
+  })
+
+  test('★ hint 原样带出来（空串表示"用界面默认那句"）', () => {
+    assert.equal(resolveTaskInput({ code: '', input: { hint: ' 写清指标 ' } }).hint, '写清指标')
+    assert.equal(resolveTaskInput({ code: '' }).hint, '')
+  })
 })

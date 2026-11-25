@@ -30,6 +30,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WORKFLOW_DRAFT_DIR, WORKFLOW_PRIMITIVES } from './workflow-maker.ts'
+import { usesTaskPlaceholder, type WorkflowInput } from './workflows.ts'
 
 /** 一个 candidate 只由目录名标识（人点的是那个子目录）。 */
 export interface WorkflowCandidateAgent {
@@ -53,6 +54,11 @@ export interface WorkflowCandidate {
   dir: string
   name: string
   summary: string
+  /**
+   * ★ D292：候选 `workflow.json` 里的 `input`（"这次运行要不要用户填任务"）。
+   *   缺省不写就是 `auto`（照代码里有没有 `{{task}}` 推导）；入库时原样写进 `workflow.json`。
+   */
+  input?: WorkflowInput
   agents: WorkflowCandidateAgent[]
   problems: WorkflowCandidateProblem[]
   /** 绝对路径（"打开目录"用；不含它界面就没法把文件夹递给操作系统）。 */
@@ -106,6 +112,7 @@ export async function readCandidate(
   const agents: WorkflowCandidateAgent[] = []
   let name = ''
   let summary = ''
+  let input: WorkflowInput | undefined
   let code = ''
 
   // ── ① workflow.json ──
@@ -125,6 +132,31 @@ export async function readCandidate(
       const obj = json as Record<string, unknown>
       name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
       summary = typeof obj['summary'] === 'string' ? obj['summary'].trim() : ''
+      /*
+       * ★ D292：`input.task` 可选（缺省 auto）。写错的值不当场拒（作者可能只是拼错一个词），
+       *   但要说出来——静默回落 auto 会让人以为自己的设置生效了。
+       */
+      const rawInput = obj['input']
+      if (rawInput !== undefined && rawInput !== null) {
+        if (typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+          problems.push({ level: 'warn', message: '"input" 应当是对象（{ "task": "auto" }），已忽略' })
+        } else {
+          const io = rawInput as Record<string, unknown>
+          const mode = io['task']
+          const allowed: readonly string[] = ['auto', 'required', 'optional', 'none']
+          if (mode !== undefined && (typeof mode !== 'string' || !allowed.includes(mode))) {
+            problems.push({
+              level: 'warn',
+              message: `"input.task" 只能是 ${allowed.join(' / ')}（现在是 ${JSON.stringify(mode)}），已按 auto 处理`,
+            })
+          } else if (typeof mode === 'string') {
+            input = { task: mode as WorkflowInput['task'] }
+          }
+          if (typeof io['hint'] === 'string' && io['hint'].trim() !== '') {
+            input = { ...(input ?? {}), hint: io['hint'].trim() }
+          }
+        }
+      }
       if (name === '') problems.push({ level: 'error', message: 'workflow.json 缺 `name`（编排名）' })
       else if (name.length > 100)
         problems.push({ level: 'error', message: `编排名太长（${name.length} 字，上限 100）` })
@@ -138,6 +170,23 @@ export async function readCandidate(
     code = await readFile(join(absDir, 'main.js'), 'utf8')
   } catch {
     problems.push({ level: 'error', message: '缺 `main.js`（编排代码）' })
+  }
+  /*
+   * ★ D292：**代码与 input 打架时当场说**——`none`（不需要任务）却用了 `{{task}}`，
+   *   发起运行时会静默变空串（出坏任务）⇒ 算**错**；`required` 却没用到占位符，
+   *   让人填一段没人读的字 ⇒ 只是提示。
+   */
+  if (input?.task === 'none' && usesTaskPlaceholder(code)) {
+    problems.push({
+      level: 'error',
+      message: 'input.task 写的是 none（不需要任务描述），但 main.js 里用了 {{task}}——两者只能留一个',
+    })
+  }
+  if (input?.task === 'required' && !usesTaskPlaceholder(code)) {
+    problems.push({
+      level: 'warn',
+      message: 'input.task 写的是 required，但 main.js 里没用到 {{task}}——这段描述不会影响流程',
+    })
   }
 
   // ── ③ agents/<名字>/ ──
@@ -286,6 +335,7 @@ export async function readCandidate(
     dir,
     name: name === '' ? dir : name,
     summary,
+    ...(input === undefined ? {} : { input }),
     agents,
     problems,
     absDir,

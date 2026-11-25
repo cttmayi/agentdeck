@@ -3248,3 +3248,60 @@ describe('编排：没 await 代码的兜底（gate 否决打回）', () => {
     }
   })
 })
+
+/**
+ * ★ D292：**「要不要用户填任务」由 `resolveTaskInput` 一处判**（运行路由与界面共用）。
+ *
+ * 使用者："因为有可能有 `{{task}}`，也可能没有，目前是怎么决定的？可能需要加一个 json 属性，
+ * 来指示界面显示是否需要用户输入任务信息"。
+ *
+ * 判据两条：① 代码用了 `{{task}}`（auto ⇒ required）而**空着发起** ⇒ 400（否则运行时
+ * `{{task}}` 变空串，静默出坏任务）；② 代码没用占位符（auto ⇒ none）⇒ 空着发起照常 201
+ * （界面不显示那一栏），而多传的那段字仍会成为任务标题/描述。
+ */
+test('★★★ D292：用 `{{task}}` 的编排空着发起 ⇒ 400；没用占位符的编排不需要任务', async () => {
+  {
+    const post = async <T>(
+      path: string,
+      body: unknown,
+    ): Promise<{ status: number; body: T }> => {
+      const res = await fetch(`${daemon.url}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, body: (await res.json()) as T }
+    }
+    /** 造一条编排（直接用存储形状的接口，不经过生成者）。 */
+    const makeWorkflow = async (code: string): Promise<string> => {
+      const created = await post<{ workflow: { id: string } }>('/api/workflows', {
+        name: `D292 夹具 ${Math.random().toString(36).slice(2, 8)}`,
+        code,
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      return created.body.workflow.id
+    }
+
+    // ① 用了占位符 + 空任务 ⇒ 400（不是静默跑一个空任务）
+    const needsTask = await makeWorkflow("await flow([agent('短名')], '{{task}}')\n")
+    const rejected = await post<{ code?: string }>(`/api/workflows/${needsTask}/run`, { prompt: '' })
+    assert.equal(rejected.status, 400, JSON.stringify(rejected.body))
+    assert.equal(rejected.body.code, 'task_required')
+
+    // ② 没用占位符 + 空任务 ⇒ 201（界面不会显示那一栏，直接能跑）
+    const fixed = await makeWorkflow("await flow([agent('短名')], '固定的一句话')\n")
+    const accepted = await post<{ run: { id: string } }>(`/api/workflows/${fixed}/run`, { prompt: '' })
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body))
+    /*
+     * ⚠️ 它会在后台真跑起来（假后端，几百毫秒）。**等它收口**再走人：不等的话，这一套的
+     *   `after` 清临时目录时会与"run 还在往数据目录里写"撞上（实测 ENOTEMPTY）。
+     */
+    for (let i = 0; i < 60; i += 1) {
+      const one = (await (await fetch(`${daemon.url}/api/workflow-runs/${accepted.body.run.id}`)).json()) as {
+        run: { status: string }
+      }
+      if (['done', 'failed', 'waiting-human', 'paused'].includes(one.run.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+})
