@@ -44,7 +44,7 @@ describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () 
       'memory-defaults',
       'builtin-agents',
       // ★ D288：随包技能对齐成技能生成者的独有技能（并退役库里的同名旧条目）
-      'vendor-drafter-skills',
+      'builtin-exclusive-skills',
       'agent-maker-skill-retire',
       'workflow-maker-skill-retire',
       'agent-legacy-cleanup',
@@ -68,7 +68,7 @@ describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () 
     const pos = (id: string) => RECONCILE_PLAN.findIndex((s) => s.id === id)
     assert.ok(pos('agent-legacy-cleanup') < pos('platform-member-fields'), '老字段清理必须在属性写回之前')
     // ★ D288：独有技能要写在"技能生成者"身上 ⇒ 成员必须先建出来
-    assert.ok(pos('builtin-agents') < pos('vendor-drafter-skills'), '成员还没建，独有技能没处写')
+    assert.ok(pos('builtin-agents') < pos('builtin-exclusive-skills'), '成员还没建，独有技能没处写')
     assert.ok(pos('platform-member-fields') < pos('workflow-refs-scan'), '引用扫描读的就是那两个属性')
   })
 

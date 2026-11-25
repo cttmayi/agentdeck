@@ -17,7 +17,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { VENDORED_DRAFT_SKILLS, vendorSkillDir } from '../apps/daemon/src/vendor-skills.ts'
+import { VENDORED_SKILLS, vendorSkillDir } from '../apps/daemon/src/vendor-skills.ts'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const PINS = join(ROOT, 'tools/vendor/pins.json')
@@ -88,7 +88,7 @@ describe('vendor：pin 得住、来源可核、字节没被改', () => {
   test('★ 服务端认的那几份与 pins.json 的 name 一一对应（名字漂了就是两套事实）', async () => {
     const pins = JSON.parse(await readFile(PINS, 'utf8')) as { items: Pin[] }
     const pinNames = pins.items.map((p) => p.name).sort()
-    const codeNames = VENDORED_DRAFT_SKILLS.map((s) => s.name).sort()
+    const codeNames = VENDORED_SKILLS.map((s) => s.name).sort()
     assert.deepEqual(codeNames, pinNames)
     for (const name of codeNames) {
       assert.ok(vendorSkillDir(name)?.endsWith(name), `${name}：目录要能解析出来`)

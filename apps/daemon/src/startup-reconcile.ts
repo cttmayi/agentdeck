@@ -48,7 +48,11 @@ import {
   migratePlatformMemberFields,
   platformMemberRefsInWorkflows,
 } from './platform-member.ts'
-import { alignDrafterExclusiveSkills, retireLibraryVendoredDraftSkills } from './vendor-skills.ts'
+import {
+  BUILTIN_EXCLUSIVE_SKILLS,
+  alignBuiltinExclusiveSkills,
+  retireLibraryVendoredDraftSkills,
+} from './vendor-skills.ts'
 import { backfillRunOutcomes } from './run-outcome-backfill.ts'
 import {
   PLATFORM_SLOTS,
@@ -56,6 +60,7 @@ import {
   loadSlotTable,
   platformMemberOf,
   saveSlotTable,
+  type PlatformSlot,
   type SlotTable,
 } from './platform-slots.ts'
 import { PLATFORM_MEMBER_ENTRIES, canBeDispatched, canChat, ownerOf } from './platform-member.ts'
@@ -94,7 +99,7 @@ export type ReconcileStepId =
   | 'run-outcome-backfill'
   | 'memory-defaults'
   | 'builtin-agents'
-  | 'vendor-drafter-skills'
+  | 'builtin-exclusive-skills'
   | 'agent-maker-skill-retire'
   | 'workflow-maker-skill-retire'
   | 'agent-legacy-cleanup'
@@ -143,9 +148,9 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     what: '内置成员对账：缺的建回、坏的修回默认（使用者改过的指令一字不动）',
   },
   {
-    id: 'vendor-drafter-skills',
+    id: 'builtin-exclusive-skills',
     needs: ['builtin-agents'],
-    what: '随包技能对齐成技能生成者的独有技能（并退役库里的同名旧条目）',
+    what: '随包技能对齐成各内置成员的独有技能（并退役库里的同名旧条目）',
   },
   {
     id: 'agent-maker-skill-retire',
@@ -365,7 +370,8 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
        * 「恢复成默认值」）。使用者手写的指令不会以那句开头，所以不会被这条吵到。
        */
       for (const kind of BUILTIN_KINDS_WITH_IDENTITY) {
-        const agent = await platformMemberOf(store, workspaceId, kind)
+        // `skill-reviewer` 没有槽位（已下线）⇒ 这份清单里它永远是空的，不会走到这里
+        const agent = await platformMemberOf(store, workspaceId, kind as PlatformSlot)
         if (agent === null) continue
         const stale = unknownPlatformIdentity(kind, agent)
         if (stale !== null) {
@@ -376,7 +382,7 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
     },
 
-    'vendor-drafter-skills': async () => {
+    'builtin-exclusive-skills': async () => {
       /*
        * ★ D288（使用者："突然想把 distilly 和 skill-creator 复制到『技能生成者』的内置技能……
        *   不作为安装来使用，这样就存在卸载等问题"）：两者**不再装进技能库**，改成技能生成者
@@ -396,19 +402,34 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
             '（不进技能库、不进技能页、不可卸载），别再往库里装',
         )
       }
-      const drafter = await platformMemberOf(store, workspaceId, 'drafter')
-      if (drafter === null) {
-        warn('找不到技能生成者，这一轮没法把随包技能对齐成它的独有技能')
-        return
+      /*
+       * ★ D290：**不止技能生成者**了——`BUILTIN_EXCLUSIVE_SKILLS` 说清"谁挂哪几份"
+       *   （现在：起草者 distilly + skill-creator，助手 grilling）。名单只有那一份。
+       */
+      for (const [kind, names] of Object.entries(BUILTIN_EXCLUSIVE_SKILLS) as Array<
+        [BuiltinKind, readonly string[]]
+      >) {
+        if (names.length === 0) continue
+        // `skill-reviewer` 没有槽位（已下线）⇒ 这份清单里它永远是空的，不会走到这里
+        const agent = await platformMemberOf(store, workspaceId, kind as PlatformSlot)
+        if (agent === null) {
+          warn(`找不到「${kind}」这个内置成员，这一轮没法把随包技能对齐成它的独有技能`)
+          continue
+        }
+        const outcome = await alignBuiltinExclusiveSkills({
+          store,
+          agentId: agent.id as AgentId,
+          names,
+        })
+        if (outcome.written.length > 0) {
+          info(
+            `「${agent.name}」的独有技能已对齐：${outcome.written.join('、')}（内容以 vendor 为准）`,
+          )
+        }
+        for (const why of outcome.unavailable) {
+          warn(`随包技能读不出来，这一轮没对齐：${why}`)
+        }
       }
-      const outcome = await alignDrafterExclusiveSkills({
-        store,
-        drafterId: drafter.id as AgentId,
-      })
-      if (outcome.written.length > 0) {
-        info(`技能生成者的独有技能已对齐：${outcome.written.join('、')}（内容以 vendor 为准）`)
-      }
-      for (const why of outcome.unavailable) warn(`随包技能读不出来，这一轮没对齐：${why}`)
     },
 
     'agent-maker-skill-retire': async () => {

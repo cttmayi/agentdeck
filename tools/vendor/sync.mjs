@@ -194,8 +194,28 @@ async function vendorOne(item) {
     written += 1
   }
 
-  const licenseFile = (await readdir(target)).find((n) => /^LICEN[SC]E/i.test(n))
-  if (!licenseFile) throw new Error(`${item.name}：vendor 进来的内容里没有 LICENSE —— 不能这么发布`)
+  /*
+   * 许可原文必须随内容一起（D278 的硬规矩）。但**子目录里没有 LICENSE** 是个常见形状：
+   * 上游只在**仓库根**放一份（`mattpocock/skills` 就是这样——`skills/productivity/grilling/`
+   * 里只有 SKILL.md）。那种情况把根上的 `LICENSE*` 取下来放进 vendored 目录，
+   * 并在 `UPSTREAM.md` 里写明"许可原文取自仓库根"（不伪造、不改写）。
+   *
+   * 连根上都没有 ⇒ 仍然拒发（没有许可原文就不该分发别人的内容）。
+   */
+  let licenseFile = (await readdir(target)).find((n) => /^LICEN[SC]E/i.test(n))
+  let licenseFromRoot = ''
+  if (!licenseFile) {
+    const rootLicense = tar.find((entry) => {
+      const rel = entry.path.replace(new RegExp(`^${top.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`), '')
+      return /^LICEN[SC]E/i.test(rel) && !rel.includes('/')
+    })
+    if (rootLicense === undefined) {
+      throw new Error(`${item.name}：vendor 进来的内容里没有 LICENSE，仓库根也没有 —— 不能这么发布`)
+    }
+    licenseFile = 'LICENSE'
+    licenseFromRoot = `（取自**仓库根**的 \`${rootLicense.path.split('/').pop()}\`——该子目录里没有单独一份）`
+    await writeFile(join(target, licenseFile), rootLicense.bytes)
+  }
 
   const files = await listFiles(target)
 
@@ -210,7 +230,7 @@ async function vendorOne(item) {
     `- 分支 / 标签：${item.ref}`,
     `- **commit**：\`${sha}\``,
     `- 取的是：${item.subdir === '' ? '仓库根' : `\`${item.subdir}/\``}`,
-    `- 许可：${item.license}（原文见 \`${licenseFile}\`）`,
+    `- 许可：${item.license}（原文见 \`${licenseFile}\`）${licenseFromRoot}`,
     ...(skippedDirs.size === 0
       ? []
       : [

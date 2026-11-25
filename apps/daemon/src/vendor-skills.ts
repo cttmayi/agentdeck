@@ -24,37 +24,65 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { agentSkillOwner, type Store } from '@agentdeck/domain'
 import type { AgentId, WorkspaceId } from '@agentdeck/protocol'
+import type { BuiltinKind } from './builtin-drafter.ts'
 import { resolveLocalPath } from '@agentdeck/skill-source'
 
 /** vendor 目录（`apps/daemon/catalog/vendor/`，随包分发）。 */
 const VENDOR_ROOT = fileURLToPath(new URL('../catalog/vendor/', import.meta.url))
 
 /**
- * 内置智能体要用的那几份技能（`name` = 独有技能目录名）。
+ * **随包的技能清单**（`name` = 独有技能目录名）。
  *
  * ⚠️ 与 `tools/vendor/pins.json` 的 `name` 一一对应——`tests/vendor-sync.test.ts` 盯着这件事。
  */
-export const VENDORED_DRAFT_SKILLS = [
+export const VENDORED_SKILLS = [
   { name: 'distilly', dir: 'distilly' },
   { name: 'skill-creator', dir: 'skill-creator' },
+  { name: 'grilling', dir: 'grilling' },
 ] as const
 
-export type VendoredDraftSkill = (typeof VENDORED_DRAFT_SKILLS)[number]
+export type VendoredSkill = (typeof VENDORED_SKILLS)[number]
+
+/**
+ * **哪个内置成员挂哪几份**（D288 起"随包技能 = 它的独有技能"；D290 起不止技能生成者）。
+ *
+ * 三条口径：
+ *   · 只有**真的用得上**的成员才挂——技能是"干活时的参考"，挂给用不上的成员只是噪音；
+ *   · 名单在这里**只有一份**（不要写进资料包、也不要散在启动对账里）；
+ *   · 加一份技能 = 往 `pins.json` 加一条 + 这里加一行 + `pnpm run sync:vendor`。
+ */
+export const BUILTIN_EXCLUSIVE_SKILLS: Record<BuiltinKind, readonly string[]> = {
+  /** 起草：这两份是它写 skill 的参考（D269/D288）。 */
+  drafter: ['distilly', 'skill-creator'],
+  /**
+   * 助手（聊天里默认干活的那个）：`grilling`——把计划/设计/想法按"设计树 + 分轮 frontier"
+   * 逼问清楚，每题带推荐答案。**只给它**：两个生成者的资料包里已经有"先问清楚 → 先列
+   * 计划 → 等人确认"（D273），再挂一套访谈纪律就是两套权威（D255/D272 的坑）。
+   */
+  assistant: ['grilling'],
+  // 其余成员没有随包技能：生成者的写法知识在资料包（D255/D256/D272），
+  // 整理记忆与已下线的评审各走各的。
+  'agent-maker': [],
+  'workflow-maker': [],
+  'memory-tidy': [],
+  'skill-reviewer': [],
+}
+
+/** 曾经作为**库技能**装过的那两份（D288 退役；删除路由拿它兜底认老条目）。 */
+export const VENDORED_DRAFT_SKILL_NAMES: readonly string[] = ['distilly', 'skill-creator']
+
+/** 全部随包技能的名字（测试与日志用）。 */
+export const VENDORED_SKILL_NAMES: readonly string[] = VENDORED_SKILLS.map((s) => s.name)
 
 /** 某份 vendor 技能的本地目录（绝对路径）；不认识的名字 → `null`。 */
 export function vendorSkillDir(name: string): string | null {
-  const hit = VENDORED_DRAFT_SKILLS.find((s) => s.name === name)
+  const hit = VENDORED_SKILLS.find((s) => s.name === name)
   return hit === undefined ? null : join(VENDOR_ROOT, hit.dir)
 }
 
 /* ══════════════════════════════════════════════════════════════════
  * 对齐（D288）：vendor 内容 → 技能生成者的独有技能
  * ══════════════════════════════════════════════════════════════════ */
-
-/** 这两份技能的名字（退役库里的同名条目、日志、测试都用它）。 */
-export const VENDORED_DRAFT_SKILL_NAMES: readonly string[] = VENDORED_DRAFT_SKILLS.map(
-  (s) => s.name,
-)
 
 export type AlignResult = {
   /** 这一轮真的写下去的那几份（原来没有 / 内容变了）。 */
@@ -76,12 +104,14 @@ export type AlignResult = {
  * ⚠️ 为什么可以覆盖：独有技能对平台成员**只读**（界面与接口都拒改），唯一能写它的是
  *   平台自己；而"只播种不覆盖"会让内容停在旧版——D272 的三份平台技能就是这么退役的。
  */
-export async function alignDrafterExclusiveSkills(input: {
+export async function alignBuiltinExclusiveSkills(input: {
   store: Store
-  drafterId: AgentId
+  agentId: AgentId
+  /** 这个成员该挂哪几份（缺省从 `BUILTIN_EXCLUSIVE_SKILLS` 取，测试可覆盖）。 */
+  names: readonly string[]
 }): Promise<AlignResult> {
-  const { store, drafterId } = input
-  const owner = agentSkillOwner(drafterId)
+  const { store, agentId, names } = input
+  const owner = agentSkillOwner(agentId)
   const existing = new Map(
     (await store.listExclusiveSkills(owner)).map((s) => [
       s.name,
@@ -91,7 +121,13 @@ export async function alignDrafterExclusiveSkills(input: {
   const written: string[] = []
   const unchanged: string[] = []
   const unavailable: string[] = []
-  for (const item of VENDORED_DRAFT_SKILLS) {
+  for (const name of names) {
+    const item = VENDORED_SKILLS.find((s) => s.name === name)
+    if (item === undefined) {
+      // 清单里写了 vendor 目录里没有的名字：说出来，别静默跳过
+      unavailable.push(`${name}（pins.json 里没有这一条）`)
+      continue
+    }
     let resolved
     try {
       resolved = await resolveLocalPath(join(VENDOR_ROOT, item.dir))

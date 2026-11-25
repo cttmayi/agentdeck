@@ -27,8 +27,9 @@ import { platformMemberOf } from './platform-slots.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
-  VENDORED_DRAFT_SKILLS,
+  BUILTIN_EXCLUSIVE_SKILLS,
   VENDORED_DRAFT_SKILL_NAMES,
+  VENDORED_SKILLS,
   retireLibraryVendoredDraftSkills,
   vendorSkillDir,
 } from './vendor-skills.ts'
@@ -107,7 +108,7 @@ const exists = (p: string): Promise<boolean> =>
 
 describe('vendored 技能：内容读得出', () => {
   test('★★★ 两份都能被 resolveLocalPath 认出（名字 / 正文 / 许可 / 出处）', async () => {
-    for (const item of VENDORED_DRAFT_SKILLS) {
+    for (const item of VENDORED_SKILLS) {
       const dir = vendorSkillDir(item.name)
       assert.ok(dir, `${item.name}：目录要能解析`)
       const resolved = await resolveLocalPath(dir!)
@@ -303,4 +304,39 @@ test('★★ 独有技能真的落在磁盘上（人能打开看）', async () =
   } finally {
     await closeDaemon(d)
   }
+})
+
+describe('D290：每个内置成员挂各自的随包技能（名单只有一份）', () => {
+  test('★★★ 起草者有 distilly + skill-creator；**助手有 grilling**；两个生成者一份都没有', async () => {
+    const d = await openDaemon()
+    try {
+      const ws = await workspaceOf(d.daemon.store)
+      const namesOf = async (kind: 'drafter' | 'assistant' | 'agent-maker' | 'workflow-maker') => {
+        const agent = await platformMemberOf(d.daemon.store, ws.id, kind)
+        assert.ok(agent, `要有「${kind}」`)
+        const list = await d.daemon.store.listExclusiveSkills(
+          agentSkillOwner(agent.id as Agent['id']),
+        )
+        return list.map((s) => s.name).sort()
+      }
+      assert.deepEqual(await namesOf('drafter'), ['distilly', 'skill-creator'])
+      assert.deepEqual(await namesOf('assistant'), ['grilling'], '助手挂 grilling（把计划问清楚）')
+      assert.deepEqual(await namesOf('agent-maker'), [], '生成者的写法知识在资料包，不挂技能')
+      assert.deepEqual(await namesOf('workflow-maker'), [], '同上')
+      // 名单本身（`BUILTIN_EXCLUSIVE_SKILLS`）是唯一来源
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.assistant], ['grilling'])
+    } finally {
+      await closeDaemon(d)
+    }
+  })
+
+  test('★★ grilling 的内容与支持文件：SKILL.md + 仓库根的 LICENSE（MIT）', async () => {
+    const WS = await makeTempDir('vendor-grill')
+    void WS
+    const resolved = await resolveLocalPath(vendorSkillDir('grilling')!)
+    assert.ok(resolved.body.includes('design tree'), '正文是"设计树 + 分轮"那一份')
+    const files = Object.keys(resolved.files ?? {})
+    assert.ok(files.includes('LICENSE'), '许可原文要跟着（它取自仓库根）')
+    assert.ok(files.includes('UPSTREAM.md'), '出处要跟着')
+  })
 })

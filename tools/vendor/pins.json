@@ -8,7 +8,11 @@
       "ref": "dot-skill",
       "subdir": "",
       "license": "MIT",
-      "skip": [".github", "docs", "tests"]
+      "skip": [
+        ".github",
+        "docs",
+        "tests"
+      ]
     },
     {
       "name": "skill-creator",
@@ -17,6 +21,16 @@
       "subdir": "skills/skill-creator",
       "license": "Apache-2.0",
       "skip": []
+    },
+    {
+      "name": "grilling",
+      "repo": "https://github.com/mattpocock/skills",
+      "ref": "main",
+      "subdir": "skills/productivity/grilling",
+      "license": "MIT",
+      "skip": [
+        "agents"
+      ]
     }
   ]
 }
