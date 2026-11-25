@@ -11,4 +11,3 @@
 > 挂给谁只有一份名单：`apps/daemon/src/vendor-skills.ts` 的 `BUILTIN_EXCLUSIVE_SKILLS`
 > （起草者 distilly + skill-creator，助手 grilling，生成者不挂——它们的写法知识在资料包）。
 > `grilling` 的 `LICENSE` **取自仓库根**（上游子目录里没有单独一份，`UPSTREAM.md` 里写明了）。
-- `grilling/` —— 2 个文件，commit `6f7f7831a6`
