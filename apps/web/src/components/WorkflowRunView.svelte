@@ -3,10 +3,13 @@
    * 编排运行画面（`#/workflows/run/<runId>`，2026-11 使用者立项）。
    *
    * 布局 = 任务页 v2 形态（使用者拍板："运行画面保留 v2 形态"）：
-   *   左 = 步骤链（pending→running→done，gate 挂起等确认）；
-   *   中 = 当前步骤的 RunLog + gate 确认面板；
+   *   左（主体）= **卡片树**（每一步/每一轮/每条 run 一张卡，gate 确认也在卡里）；
    *   右 = 工作目录树（`WorkDirTree`，base 用当前步骤的 runId——工作目录按任务
    *        设定，各步同一目录；使用者拍板："执行时一定要能预览工作目录"）。
+   *
+   * ⚠️ ★ D283（使用者："把卡片左边的『步骤』也拿掉吧，看卡片就够了"）：原先还有
+   *   **最左边那一栏「步骤」列表**（步骤号 / 状态 / 原型 / 门文案）。它和卡片树说的是
+   *   同一件事，卡片展开之后就是同一批信息 ⇒ 删掉，画面收成两栏。
    *
    * 数据 = 轮询 `GET /api/workflow-runs/:id`（执行画面要"中途可看"；run 状态
    * 在 daemon 内存 + 文件，SSE 不为编排专门开一路，轮询是这一期最稳的取数）。
@@ -21,9 +24,6 @@
     runStatusKey,
     workflowRunStatusClass,
     workflowRunStatusKey,
-    workflowStepStatusClass,
-    workflowStepStatusKey,
-    workflowStepKindKey,
   } from '../lib/run-status.ts'
   import { agents, issues } from '../lib/stores.ts'
   import { go } from '../lib/view.ts'
@@ -302,33 +302,7 @@
     <div class="skeleton skeleton--block"></div>
   {:else}
     <div class="wf-run-main">
-      <!-- ══════════ 左：步骤链 ══════════ -->
-      <aside class="wf-steps">
-        <h4>{$t('workflows.stepsTitle')}</h4>
-        {#if run.steps.length === 0}
-          <p class="hint">{$t('workflows.noRunYet')}</p>
-        {:else}
-          <ol class="wf-step-list">
-            {#each run.steps as st (st.seq)}
-              <li class="wf-step {st.status === 'running' ? 'on' : ''}">
-                <span class="wf-step-seq mono">{st.seq}</span>
-                <span class="wf-step-main">
-                  <span class="wf-step-label">
-                    <span class="badge {workflowStepStatusClass(st.status)}">{$t(workflowStepStatusKey(st.status))}</span>
-                    <span class="faint">{$t(workflowStepKindKey(st.kind))}</span>
-                  </span>
-                  <span class="wf-step-text">{st.label}</span>
-                  {#if st.gateText}
-                    <span class="wf-step-gate">"{st.gateText}"</span>
-                  {/if}
-                </span>
-              </li>
-            {/each}
-          </ol>
-        {/if}
-      </aside>
-
-      <!-- ══════════ 中：步骤输出流（每步最后输出）+ gate 面板 ══════════ -->
+      <!-- ══════════ 主体：卡片树（每步 / 每轮 / 每条 run 一张卡；gate 确认也在卡里） ══════════ -->
       <section class="wf-run-log">
         {#if run.steps.length === 0}
           <p class="hint">{$t('workflows.noRunYet')}</p>
@@ -336,7 +310,7 @@
           <!--
             ★ 卡片树（2026-11 使用者："卡片模块化……也要支持卡片嵌套"）：
               · 这里只负责**按数据画树**（`treeCards`，纯函数 `buildCards` 拼好的）；
-              · 每张卡的展开/收起、日志开关都在**卡片自己**里
+              · 每张卡的展开/收起都在**卡片自己**里
                 （`components/workflow/{Container,Run,Gate}Card.svelte`）。
             ⚠️ key 用节点自带的稳定 id（`step:seq` / `round:seq:i` / `run:<runId>`）——
               用下标会让卡片每 2 秒重建、展开状态每轮被重置。
@@ -380,25 +354,18 @@
     /* ★ 2026-11（D166）：同一条原因——不写这条，网格内容一多就顶出可视区 */
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(16rem, 22rem) 1fr minmax(16rem, 22rem);
+    /* ★ D283：两栏（卡片树 + 工作目录）。原先最左边还有「步骤」列表，与卡片树说的是
+       同一件事 ⇒ 拿掉了，主体那一栏因此宽出一整栏（16-22rem）。 */
+    grid-template-columns: 1fr minmax(16rem, 22rem);
     gap: var(--sp-3);
     overflow: hidden;
     padding: var(--sp-3) var(--sp-4);
   }
-  /* ★ 主从形态（编排任务列表右栏，2026-11 使用者拍板"列表不该消失"）：右栏
-     ~850px 放三栏，侧栏按 16-22rem 会把日志压到 ~150px——收窄侧栏到 11-14rem，
-     日志回到 ~406px。整页形态（'workflows' 视图）不 embedded，保持 16-22rem。 */
+  /* ★ 主从形态（编排任务列表右栏，2026-11 使用者拍板"列表不该消失"）：右栏 ~850px，
+     工作目录侧栏收窄到 11-13rem，卡片树拿剩下的宽度。整页形态（'workflows' 视图）
+     不 embedded，保持 16-22rem。 */
   .embedded .wf-run-main {
-    /* 11-13rem（minmax 在 fr 网格里优先取 max）：右栏窄容器里把宽度让给日志栏——
-       2026-11 使用者："窗口太小了，只有一行"（原 11-14rem 时日志 ~406px） */
-    grid-template-columns: minmax(11rem, 13rem) minmax(0, 1fr) minmax(11rem, 13rem);
-  }
-  .wf-steps {
-    overflow-y: auto;
-    /* flex/grid 子项默认 `min-height: auto` ⇒ 内容一多就不肯缩，把容器顶出可视区
-       （那就变成"外面没有滚动条、里面内容被裁掉"）。三栏都要显式给 0。 */
-    min-height: 0;
-    padding-right: var(--sp-2);
+    grid-template-columns: minmax(0, 1fr) minmax(11rem, 13rem);
   }
 
   /*
@@ -406,8 +373,8 @@
    *   「编排任务的卡片 多个卡片导致很高，也没有显示出滚动条来」。
    *
    *   根因两层：
-   *     ① `.wf-run-main` 是 `overflow: hidden` 的网格，三栏里只有 `.wf-steps` 与
-   *        `.wf-workdir` 写了 `overflow-y: auto`，**中栏 `.wf-run-log` 一条样式都没有**
+   *     ① `.wf-run-main` 是 `overflow: hidden` 的网格，侧栏写了 `overflow-y: auto`，
+   *        而**主体那一栏 `.wf-run-log` 一条样式都没有**
    *        ⇒ 卡片越多它越高，而外层 `overflow: hidden` 把它**裁掉**：既看不到下半截，
    *        也没有滚动条（"内容被悄悄吃掉"是最糟的一种，比报错难查得多）；
    *     ② grid/flex 子项默认 `min-height: auto` ⇒ 内容再高也**不肯缩**，

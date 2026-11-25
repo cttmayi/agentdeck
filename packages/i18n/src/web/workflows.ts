@@ -159,7 +159,11 @@ export const workflowsText = {
 
   // ── 运行画面（`#/workflows/run/<runId>`）──
   'workflows.runBack': { zh: '返回编排', en: 'Back to workflows' },
-  'workflows.stepsTitle': { zh: '步骤', en: 'Steps' },
+  /*
+   * ⚠️ ★ D283：`workflows.stepsTitle`（运行画面最左那栏「步骤」的标题）删掉了——
+   *   使用者："把卡片左边的『步骤』也拿掉吧，看卡片就够了"。那一栏与卡片树说的是
+   *   同一件事，收成两栏（卡片树 + 工作目录）。
+   */
   'workflows.stepPending': { zh: '等待', en: 'Pending' },
   'workflows.stepRunning': { zh: '进行中', en: 'Running' },
   'workflows.stepDone': { zh: '完成', en: 'Done' },

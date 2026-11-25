@@ -1688,8 +1688,8 @@ const CHECKS = [
      * 高度不超过容器、三栏底边都在容器内、页面没有横向溢出。
      */
     label:
-      '★★★ 编排运行画面（三栏）三栏都能自己滚：中栏 `overflow-y: auto` + `min-height: 0`、' +
-      '高度不超过容器、三栏底边都在容器内——卡片一多不会把画面撑高，也不会被裁掉',
+      '★★★ 编排运行画面（两栏：卡片树 + 工作目录）能自己滚：主体 `overflow-y: auto` + ' +
+      '`min-height: 0`、高度不超过容器、底边在容器内、左边那栏「步骤」已删（D283）',
     ok: (v) =>
       !!v &&
       typeof v === 'object' &&
@@ -1698,7 +1698,11 @@ const CHECKS = [
       v.minHeight === '0px' &&
       v.logH <= v.mainH + 1 &&
       v.logBottomInside === true &&
-      v.stepsBottomInside !== false &&
+      /*
+       * ★ D283：最左边那栏「步骤」已经删掉（使用者："看卡片就够了"）——
+       *   这里从"它在容器内"翻成"它不在"，防止有人把它加回来。
+       */
+      v.stepsPresent === false &&
       v.workdirBottomInside !== false &&
       v.pageOverflowX === 0,
     show: (v) =>
@@ -1706,8 +1710,9 @@ const CHECKS = [
         ? 'null'
         : v.error !== undefined
           ? `夹具失败：${String(v.error)}`
-          : `中栏 overflow-y ${String(v.overflowY)} / min-height ${String(v.minHeight)}　` +
-            `高度 中${String(v.logH)} ≤ 容${String(v.mainH)}　底边在内 ${String(v.logBottomInside)}　` +
+          : `主体 overflow-y ${String(v.overflowY)} / min-height ${String(v.minHeight)}　` +
+            `高度 主体${String(v.logH)} ≤ 容${String(v.mainH)}　底边在内 ${String(v.logBottomInside)}　` +
+            `步骤栏还在 ${String(v.stepsPresent)}　` +
             `横向溢出 ${String(v.pageOverflowX)}px`,
   },
   { view: '任务', key: 'tasks.listGripPresent', label: '列表拖动把手在页面上（2026-11）', ok: (v) => v === true },

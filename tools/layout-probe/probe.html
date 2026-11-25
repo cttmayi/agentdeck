@@ -2433,6 +2433,10 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
 
           const mainEl = d().querySelector('.wf-run-main')
           const logEl = d().querySelector('.wf-run-log')
+          /*
+           * ★ D283（使用者："把卡片左边的『步骤』也拿掉吧，看卡片就够了"）：
+           *   那一栏删掉了 ⇒ 这里量的不只是"它在不在容器内"，还要量"它**不在**"。
+           */
           const stepsEl = d().querySelector('.wf-steps')
           const workdirEl = d().querySelector('.wf-workdir')
           if (!mainEl || !logEl) return { error: '运行画面没渲染出三栏' }
@@ -2464,9 +2468,8 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             logH: Math.round(logBox.height),
             mainH: Math.round(mainBox.height),
             logBottomInside: Math.round(logBox.bottom) <= Math.round(mainBox.bottom) + 1,
-            stepsBottomInside: stepsEl
-              ? Math.round(R(stepsEl).bottom) <= Math.round(mainBox.bottom) + 1
-              : null,
+            /** ★ D283：那一栏应当**不存在**（`true` = 还在，判据会红） */
+            stepsPresent: !!stepsEl,
             workdirBottomInside: workdirEl
               ? Math.round(R(workdirEl).bottom) <= Math.round(mainBox.bottom) + 1
               : null,
