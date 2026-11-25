@@ -307,7 +307,7 @@ test('★★ 独有技能真的落在磁盘上（人能打开看）', async () =
 })
 
 describe('D290：每个内置成员挂各自的随包技能（名单只有一份）', () => {
-  test('★★★ 起草者有 distilly + skill-creator；**助手有 grilling**；两个生成者一份都没有', async () => {
+  test('★★★ 起草者有 distilly + skill-creator；**助手与两个生成者都有 grilling**', async () => {
     const d = await openDaemon()
     try {
       const ws = await workspaceOf(d.daemon.store)
@@ -321,10 +321,16 @@ describe('D290：每个内置成员挂各自的随包技能（名单只有一份
       }
       assert.deepEqual(await namesOf('drafter'), ['distilly', 'skill-creator'])
       assert.deepEqual(await namesOf('assistant'), ['grilling'], '助手挂 grilling（把计划问清楚）')
-      assert.deepEqual(await namesOf('agent-maker'), [], '生成者的写法知识在资料包，不挂技能')
-      assert.deepEqual(await namesOf('workflow-maker'), [], '同上')
+      /*
+       * ★ D291：两个生成者也挂——但它们**自己的访谈细则已经删掉/改成指路**（身份与
+       *   资料包里都写着"怎么问听 grilling"）。这两件事必须同时成立，`material` 那边
+       *   由 `material-sync.test.ts` 与 D291 的文档盯着。
+       */
+      assert.deepEqual(await namesOf('agent-maker'), ['grilling'], '智能体生成者也挂（问法归 grilling）')
+      assert.deepEqual(await namesOf('workflow-maker'), ['grilling'], '同上')
       // 名单本身（`BUILTIN_EXCLUSIVE_SKILLS`）是唯一来源
       assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.assistant], ['grilling'])
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS['agent-maker']], ['grilling'])
     } finally {
       await closeDaemon(d)
     }

@@ -56,14 +56,21 @@ export const BUILTIN_EXCLUSIVE_SKILLS: Record<BuiltinKind, readonly string[]> = 
   drafter: ['distilly', 'skill-creator'],
   /**
    * 助手（聊天里默认干活的那个）：`grilling`——把计划/设计/想法按"设计树 + 分轮 frontier"
-   * 逼问清楚，每题带推荐答案。**只给它**：两个生成者的资料包里已经有"先问清楚 → 先列
-   * 计划 → 等人确认"（D273），再挂一套访谈纪律就是两套权威（D255/D272 的坑）。
+   * 逼问清楚，每题带推荐答案。
    */
   assistant: ['grilling'],
-  // 其余成员没有随包技能：生成者的写法知识在资料包（D255/D256/D272），
-  // 整理记忆与已下线的评审各走各的。
-  'agent-maker': [],
-  'workflow-maker': [],
+  /*
+   * ★ D291（使用者："我想反过来，去掉 material 的某些规则，让 grilling 有作用"）：
+   *   两个生成者也挂 `grilling`——但要**先把它们原来的访谈细则删掉/改成指路**，
+   *   否则就是两套纪律（身份里写"一次一两个问题"、材料里写"先列计划等人确认"，
+   *   与 grilling 的分轮规则打架 ⇒ 以谁为准说不清，D255/D272 踩过同一个坑）。
+   *
+   * ⚠️ 所以这三行与"资料包/身份的改动"是一体的：**它们必须同时存在**。只挂技能不改
+   *   资料，等于在已有规则上再叠一套；只改资料不挂技能，则"按你挂着的 grilling"是
+   *   空指路（D255 的"两处权威、其中一处是空的"）。
+   */
+  'agent-maker': ['grilling'],
+  'workflow-maker': ['grilling'],
   'memory-tidy': [],
   'skill-reviewer': [],
 }
