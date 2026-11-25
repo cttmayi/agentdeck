@@ -359,7 +359,9 @@
     grid-template-columns: 1fr minmax(16rem, 22rem);
     gap: var(--sp-3);
     overflow: hidden;
-    padding: var(--sp-3) var(--sp-4);
+    /* ★ D284：页面内距走 `--pad-page`（24/32）——原来写的 12/16 是"凑"出来的，
+       既不是页面内距也不是面板内距（`ui-style.md` §1：别处不许凑内距）。 */
+    padding: var(--pad-page);
   }
   /* ★ 主从形态（编排任务列表右栏，2026-11 使用者拍板"列表不该消失"）：右栏 ~850px，
      工作目录侧栏收窄到 11-13rem，卡片树拿剩下的宽度。整页形态（'workflows' 视图）
@@ -393,7 +395,7 @@
   .wf-outputs {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--sp-2);
   }
 
   .wf-workdir {

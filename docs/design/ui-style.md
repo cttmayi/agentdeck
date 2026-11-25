@@ -828,6 +828,7 @@ D223 之后连那处也没有了——使用者说「还有些页面也是第一
 | 浮层 | `.drawer*` / `.modal*` / `.page-menu` / `.toast` | 遮罩 + 描边 + `--shadow-2` 三层一起给 |
 | 表格 | `.table-wrap`（壳）+ `<table class="table">` | 307 批：表头/单元格内距等规则挂**元素选择器与 `.table` 两条**，所以"长得像表格但不是 `<table>` 元素"的东西加 `class="table"` 就同款 |
 | 折叠 | `.fold-section` / `.fold-head` / `.fold-body` | |
+| 嵌套卡片（树里的卡） | `.tree-card` / `--strong` / `-head`（`--static` 不可点）/ `-line` / `-title` / `-toggle` / `-body` / `-preview` / `-children` | **D284**：编排运行画面那种"一张卡里还有卡"的结构（步骤 → 轮 → run 三层）。外壳、头、正文、预览、子卡区**只有 app.css 一份**；页面只决定"放什么、嵌几层"。与 `.fold-section` 的分工：那个是**平铺的折叠段**（一层、无卡边），这个是**树里的卡片**（有边、父子靠缩进 + 左侧竖线表达层级）。与 `.main-panel` 的分工：那个是"一页几张卡"的版面单位，这个是"卡里有卡"的结构单位。可展开的头必须带 `aria-expanded` |
 
 #### 2.4.2 五类页面的标准骨架（已定 · 看得见的版本在 `ui-demo.html` 第 ⑨ 节）
 

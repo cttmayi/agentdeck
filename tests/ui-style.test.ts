@@ -173,6 +173,36 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     )
   })
 
+  /**
+   * ★ D284：**嵌套卡片（`.tree-card*`）也只许 app.css 一份**。
+   *
+   * 为什么补这一条：编排运行画面的三个卡片组件曾经各自定义一遍
+   * `.card { border / border-radius / background / overflow }`，而且两两不一致
+   * （`--line` 与 `--line-strong`）——使用者原话"突然发现这 1 页不符合 ui-style 的定义"。
+   * 上面那条只盯 `.btn/.badge/.field`，`.card` 这种"新造一套壳"因此一路绿着长出来。
+   */
+  test('组件里不许重画嵌套卡片：`.tree-card*` 的形状只在 app.css（D284）', async () => {
+    const files = await load()
+    const bad: string[] = []
+    for (const [file, text] of files) {
+      if (file === APP_CSS || !file.endsWith('.svelte')) continue
+      for (const rule of rulesOf(text)) {
+        const base = rule.selector.split(',').map((s) => s.trim())
+        const hits = base.filter((s) => /^\.tree-card(-[a-z-]+)?$/.test(s))
+        if (hits.length === 0) continue
+        const shape = rule.body.split('\n').filter((l) => SHAPE_PROPS.test(l) && !l.trim().startsWith('*'))
+        if (shape.length > 0) {
+          bad.push(`${file}:${rule.line}  ${rule.selector} → ${(shape[0] ?? '').trim()}`)
+        }
+      }
+    }
+    assert.deepEqual(
+      bad,
+      [],
+      '嵌套卡片的外壳/头/体只有 app.css 一份（`.tree-card` 族）；页面只能调位置',
+    )
+  })
+
   test('不许引用不存在的 CSS 变量（写了也等于没写）', async () => {
     const files = await load()
     const defined = new Set<string>()
@@ -1051,6 +1081,9 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       // 折叠 / 导航 / 行 / 标签这一族（形状由 `.X button` 的元素选择器定）
       'fold-head', 'expand-toggle', 'nav-item', 'row', 'dir', 'dir-head', 'column-label',
       'list-group-head', 'list-row-main', 'list-row-action', 'card', 'card-head',
+      // ★ D284：嵌套卡片树的整行头（`aria-expanded` 那一颗）——与 `.fold-head` 同一类
+      //   结构性控件（整行可点、形状由 app.css 的 `.tree-card-head` 定，不拿按钮族高度）
+      'tree-card-head',
       'tab', 'run-tab', 'theme-picker', 'view-switch', 'stage-chips', 'source-toggle',
       // 各自的专用控件
       'intake-choice', 'skill-choice', 'artifact-tab', 'draft-turn-toggle', 'file-row',

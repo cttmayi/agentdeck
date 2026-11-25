@@ -56,19 +56,26 @@
   }
 </script>
 
-<div class="card" class:round={variant === 'round'}>
-  <button type="button" class="card-head" onclick={toggle}>
-    <span class="card-line">
+<div class="tree-card" class:tree-card--strong={variant === 'round'}>
+  <!--
+    ★ D284：头是**整行真按钮**，并带上 `aria-expanded`——全局 `.fold-head` 一直是这么做的，
+    而这里过去既没有 `aria-expanded`、又自己画了一遍 padding/hover（同一件事的第二份实现）。
+    现在只剩"点它展开/收起"这一个职责，形状归 `.tree-card-head`。
+  -->
+  <button type="button" class="tree-card-head" aria-expanded={open} onclick={toggle}>
+    <span class="tree-card-line">
       <span class="badge {workflowStepStatusClass(status)}">{$t(workflowStepStatusKey(status))}</span>
       {#if stepKind !== null}
-        <span class="kind">{$t(workflowStepKindKey(stepKind))}</span>
+        <!-- ★ D284：这一格原来是页面私有的 `.kind`（11px + 自描边小方框）——它就是
+             `badge--sm` + `badge--outline` 那一档，自己再画一遍会在改 `.badge` 时被漏掉。 -->
+        <span class="badge badge--sm badge--outline">{$t(workflowStepKindKey(stepKind))}</span>
       {/if}
-      <span class="card-title ellipsis">{title}</span>
+      <span class="tree-card-title ellipsis">{title}</span>
       {#if runId !== null}
         <span class="mono faint fs-xs">{runId.slice(-8)}</span>
       {/if}
     </span>
-    <span class="card-toggle">
+    <span class="tree-card-toggle">
       {open ? '▾ ' + $t('workflows.collapse') : '▸ ' + $t('workflows.expand')}
     </span>
   </button>
@@ -79,92 +86,20 @@
       （使用者 2026-11："需求多放几行"、"还是用滚动条，可以多看几行"、"点展开过程就隐藏这几行"）。
       ⚠️ 放在按钮**外面**：滚动区套在 `<button>` 里，滚轮与点击会互相打架。
     -->
-    <div class="card-preview">{preview}</div>
+    <div class="tree-card-preview">{preview}</div>
   {/if}
 
   {#if open}
-    <div class="card-body">
-      <div class="card-children">{@render children()}</div>
+    <div class="tree-card-body">
+      <div class="tree-card-children">{@render children()}</div>
     </div>
   {/if}
 </div>
 
 <style>
-  .card {
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    overflow: hidden;
-  }
-  /* 轮次卡再轻一档：它是"步骤里面的一层"，不该和步骤卡抢同等份量 */
-  .card.round {
-    border-color: var(--line-strong);
-  }
-  .card-head {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--sp-2);
-    width: 100%;
-    padding: var(--sp-2) var(--sp-3);
-    background: none;
-    border: 0;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .card-head:hover {
-    background: var(--surface-hover);
-  }
-  .card-line {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
-  .kind {
-    flex: 0 0 auto;
-    font-size: var(--fs-2xs);
-    color: var(--text-dim);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    padding: 0 var(--sp-1);
-    white-space: nowrap;
-  }
-  .card-title {
-  /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    min-width: 0;
-    font-weight: 600;
-  }
-  .card-toggle {
-    flex: 0 0 auto;
-    color: var(--text-faint);
-    font-size: var(--fs-xs);
-    white-space: nowrap;
-  }
-  /* 收起态预览：多行 + 换行 + 自己滚（约 6 行） */
-  .card-preview {
-    margin: 0 var(--sp-3) var(--sp-2);
-    padding: 2px var(--sp-2);
-    border-left: 2px solid var(--line-strong);
-    color: var(--text-faint);
-    font-size: var(--fs-sm);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: calc(1.5em * 6);
-    overflow-y: auto;
-  }
-  .card-body {
-    padding: 0 var(--sp-3) var(--sp-2);
-  }
-  /* 子卡区：左侧一条竖线 = "这些在这一卡里面"；嵌套时自然多缩进一层 */
-  .card-children {
-    border-left: 2px solid var(--line);
-    margin-left: 2px;
-    padding-left: var(--sp-3);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+  /*
+   * ★ D284：这一格**没有自己的样式**了——外壳、头、标题、切换、正文、预览、子卡区
+   * 全在 `app.css` 的 `.tree-card*` 族里（三张卡共用一份）。
+   * 页面只决定"放什么、放在哪"，不决定"长什么样"（ui-style.md 总纲）。
+   */
 </style>

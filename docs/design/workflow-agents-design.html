@@ -2620,6 +2620,103 @@ tbody tr:last-child td,
   gap: var(--sp-2);
 }
 
+/* ══════════════ 嵌套卡片（`.tree-card`，D284）══════════════
+   ★ 使用者："突然发现这 1 页不符合 docs/design/ui-style.md 的定义，请检查"——
+   查出来的第一处就是这个：编排运行画面的**三个**卡片组件各自定义了一遍
+   `.card { border / border-radius / background / overflow }`，而且彼此还不一致
+   （`--line` 与 `--line-strong` 两种描边）。「同一个东西在哪个页面都得长得一样」
+   在这里连"同一个页面里的三张卡"都没做到。
+
+   所以这一族进 app.css，只有一份定义：
+     · `.tree-card`        外壳（描边 + 圆角 + 底色）
+     · `.tree-card--strong` 强一档描边（轮次卡 / 单条 run 卡用它，步骤卡用默认档）
+     · `.tree-card-head`   整行可点的头（真 `<button>`，带 `aria-expanded`）
+     · `.tree-card-line`   头里那一行内容（徽标 + 标题 + 元信息）
+     · `.tree-card-title`  标题（600）
+     · `.tree-card-toggle` 右侧的「展开 / 收起」
+     · `.tree-card-body`   正文
+     · `.tree-card-preview` 收起时那块多行预览（自带滚动）
+     · `.tree-card-children` 子卡区（左侧一条竖线 = "这些在这一卡里面"）
+
+   ⚠️ 与 `.fold-section` 的分工：那个是**平铺的折叠段**（一层，没有嵌套语义、
+   没有卡片边）；这个是**树里的卡片**（可嵌套、有边、父子靠缩进表达层级）。
+   两者不合并——合并会把"步骤 / 轮 / run"三层压平。
+   ⚠️ 与页面卡片（`.main-panel` + `.card-grid`，§2.9.1）的分工：那个是"一页几张卡"
+   的版面单位；这个是"一张卡里还有卡"的结构单位。 */
+.tree-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.tree-card--strong {
+  border-color: var(--line-strong);
+}
+.tree-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-none);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+/* 不可点的头（单条 run 卡 / gate 卡：它们没有"展开"这回事） */
+.tree-card-head--static {
+  cursor: default;
+}
+.tree-card-head:hover:not(.tree-card-head--static) {
+  background: var(--surface-hover);
+}
+.tree-card-line {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.tree-card-title {
+  min-width: 0;
+  font-weight: 600;
+}
+.tree-card-toggle {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.tree-card-body {
+  padding: 0 var(--sp-3) var(--sp-2);
+}
+/* 收起态那块产出预览：多行、换行、自己滚（约 6 行） */
+.tree-card-preview {
+  margin: 0 var(--sp-3) var(--sp-2);
+  padding: 0 var(--sp-2);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: calc(1.5em * 6);
+  overflow-y: auto;
+}
+/* 子卡区：左侧一条竖线 = "这些在这一卡里面"；嵌套时自然多缩进一层 */
+.tree-card-children {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  border-left: 2px solid var(--line);
+  padding-left: var(--sp-3);
+}
+
 /* 折叠区块（D69.9）：头部是**整行真按钮**，chevron + 标题 + 右侧小字摘要——
    "重要资讯直接展示、非重要资讯折叠"的载体，与表格 `.expand-toggle` 同一视觉
    语言。内容只在展开时渲染（`{#if}`）。 */

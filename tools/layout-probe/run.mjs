@@ -1715,6 +1715,34 @@ const CHECKS = [
             `步骤栏还在 ${String(v.stepsPresent)}　` +
             `横向溢出 ${String(v.pageOverflowX)}px`,
   },
+  {
+    view: '任务',
+    key: 'tasks.wfRunCardFamily',
+    /**
+     * ★ D284：使用者"突然发现这 1 页不符合 ui-style 的定义"——那页的三个卡片组件曾经
+     *   各自定义一遍 `.card` 外壳（描边还两样）。现在卡片只有 app.css 的 `.tree-card` 族。
+     * 判据三条一起量：卡片类名是那一族 / 老的私有壳一个都不剩 / 可展开的头都带 `aria-expanded`。
+     */
+    label:
+      '★★★ 编排运行画面的卡片只用全局 `.tree-card` 族（老的私有 `.card` 壳一个不剩），' +
+      '可展开的卡片头都带 `aria-expanded`（D284）',
+    ok: (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      v.error === undefined &&
+      Array.isArray(v.cards) &&
+      v.cards.length > 0 &&
+      v.cards.every((c) => /^tree-card(\s+tree-card--strong)?$/.test(c)) &&
+      v.legacyCardShell === 0 &&
+      v.expandableHeads >= 1,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : v.error !== undefined
+          ? `夹具失败：${String(v.error)}`
+          : `卡片 ${String(v.cards?.length ?? 0)} 张（${[...new Set(v.cards ?? [])].join(' / ')}）、` +
+            `老壳 ${String(v.legacyCardShell)} 个、带 aria-expanded 的头 ${String(v.expandableHeads)} 个`,
+  },
   { view: '任务', key: 'tasks.listGripPresent', label: '列表拖动把手在页面上（2026-11）', ok: (v) => v === true },
   {
     view: '任务',

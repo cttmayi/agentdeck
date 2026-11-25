@@ -172,6 +172,46 @@ test('★★ 卡片只有一套壳：`.card-grid` 网格 + `.main-panel` 卡片�
   assert.match(settings.text, /<div class="card-grid">/)
 })
 
+test('★★★ 不许再新造一张私有的卡片壳（D284）：`.card` / `.tree-card` 都只许一份', () => {
+  /**
+   * ★ D284：使用者"突然发现这 1 页不符合 ui-style 的定义"——查出来编排运行画面的**三个**
+   *   卡片组件各定义了一遍 `.card { border / border-radius / background / overflow }`，
+   *   而且两两描边不一致（`--line` vs `--line-strong`）。上一版这条测试只禁**退役的名字**
+   *   （`.ab-card` / `.set-card`），于是"再新造一个叫 `.card` 的壳"完全合法的长出来了。
+   *
+   * 现在口径是：**卡片壳最多三处**，且都在 app.css：
+   *   · `.main-panel`——页面上的卡片（§2.9.1，设置 / 关于 / 技能）；
+   *   · `.tree-card`——树里的嵌套卡片（D284，编排运行画面）；
+   *   · 无第三处。
+   * 组件里出现 `.card` 之类的外壳**定义**（不是使用，是定义）就红，除非在下面这张
+   * 点名白名单里——白名单只收"已经在、且各有理由"的两处，**不许再加**。
+   */
+  const ALLOW_PRIVATE_SHELL: Record<string, string> = {
+    // 任务看板里那种"浅底小方块"（点击选任务）——不是卡片外壳，是列表里的一条
+    'apps/web/src/views/Tasks.svelte': '看板小方块（浅底 + 无描边），与卡片外壳不是一回事',
+    // 智能体表单那张卡（`.card.agent-card`，D187 起只用 `.pair-field` 排法）
+    'apps/web/src/components/AgentForm.svelte': '表单外壳（`.card.agent-card`），等表单族重画时一起收',
+  }
+  const offenders: string[] = []
+  for (const { rel, text } of sources) {
+    if (ALLOW_PRIVATE_SHELL[rel] !== undefined) continue
+    const body = styleBlocks(text)
+    for (const m of body.matchAll(/(^|\n)\s*(\.card(?:\.[a-z-]+)?|\.tree-card(?:-[a-z-]+)?)\s*\{([^}]*)\}/g)) {
+      const selector = (m[2] ?? '').trim()
+      const decls = m[3] ?? ''
+      const isShell = /(border|border-radius|background)\s*:/.test(decls)
+      if (isShell) offenders.push(`${rel}  ${selector} { … }`)
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    '卡片外壳只许两份全局定义：`.main-panel`（页面卡）与 `.tree-card`（嵌套卡，app.css）。' +
+      '组件里要新外壳就得先抽象进 app.css（ui-style.md §2.9.1 / 开工清单第 3–5 步）：\n' +
+      offenders.join('\n'),
+  )
+})
+
 test('★★ 填充档不许当边框线：`--surface-2` 只用来填背景（胶囊描边是唯一例外）', () => {
   /**
    * D167 定过：线用 `--line`、填充用 `--surface-2`（对比 1.16 的"线"在深色底上根本看不见）。

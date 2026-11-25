@@ -23,15 +23,16 @@
   }
 </script>
 
-<div class="card card--gate">
-  <div class="card-head">
-    <span class="card-line">
+<div class="tree-card tree-card--strong" data-gate-card>
+  <div class="tree-card-head tree-card-head--static">
+    <span class="tree-card-line">
       <span class="badge blocked">{$t('workflows.stepWaitingHuman')}</span>
-      <span class="kind">{$t('workflows.stepKindGate')}</span>
+      <!-- ★ D284：与 ContainerCard 同一处理——`.kind` 就是 `badge--sm` + `badge--outline` -->
+      <span class="badge badge--sm badge--outline">{$t('workflows.stepKindGate')}</span>
       <span class="gate-text">{text}</span>
     </span>
   </div>
-  <div class="card-body">
+  <div class="tree-card-body">
     <article class="gate">
       <label class="field">
         <span class="faint fs-xs">{$t('workflows.gateFeedbackLabel')}</span>
@@ -56,41 +57,12 @@
 </div>
 
 <style>
-  .card {
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--surface);
-    overflow: hidden;
-  }
-  .card-head {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-2) var(--sp-3);
-  }
-  .card-line {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
-  .kind {
-    flex: 0 0 auto;
-    font-size: var(--fs-2xs);
-    color: var(--text-dim);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    padding: 0 var(--sp-1);
-    white-space: nowrap;
-  }
+  /* ★ D284：外壳 / 头 / 体由 `app.css` 的 `.tree-card*` 族定义。
+     这里只剩"一句话 + 意见框 + 两颗按钮"这块 gate 自己的内容。 */
   .gate-text {
     min-width: 0;
     color: var(--text-dim);
     font-size: var(--fs-sm);
-  }
-  .card-body {
-    padding: 0 var(--sp-3) var(--sp-3);
   }
   .gate {
     border: 1px solid var(--status-blocked);

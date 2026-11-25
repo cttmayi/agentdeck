@@ -28,45 +28,25 @@
 
 </script>
 
-<div class="card card--run" data-run-card={node.runId}>
-  <div class="card-head">
-    <span class="card-line">
+<div class="tree-card tree-card--strong" data-run-card={node.runId}>
+  <div class="tree-card-head tree-card-head--static">
+    <span class="tree-card-line">
       <span class="badge {workflowRunStatusClass(node.status)}">{$t(runStatusKey(node.status))}</span>
       <span class="run-name">{node.name}</span>
       {#if node.meta}<span class="faint fs-xs">{node.meta}</span>{/if}
     </span>
   </div>
-  <div class="card-body">
+  <div class="tree-card-body">
     <div class="run-text" class:streaming={node.streaming}>{node.text}</div>
   </div>
 </div>
 
 <style>
-  .card {
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--surface);
-    overflow: hidden;
-  }
-  .card-head {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-2) var(--sp-3);
-  }
-  .card-line {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
+  /* ★ D284：外壳 / 头 / 体由 `app.css` 的 `.tree-card*` 族定义（三张卡共用一份）。
+     这里只剩"这条 run 的正文"这一样它自己的东西。 */
   .run-name {
     font-weight: 600;
     color: var(--text-dim);
-  }
-  .card-body {
-    padding: 0 var(--sp-3) var(--sp-2);
   }
   .run-text {
     border: 1px solid var(--line);
