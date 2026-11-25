@@ -155,16 +155,11 @@ export const Workspace = z.object({
    */
   githubProxy: z.string().default('').optional(),
 
-  /**
-   * ★ D280：使用者**主动卸掉**的随包技能（`vendor:` 那两份）——记住了就别在下次启动装回来。
-   *
-   * 为什么需要它：`distilly` / `skill-creator` 现在随包分发（D278），于是启动对账会
-   * **自动装好并挂上**（不然"技能生成者身上什么都没有"这件事每台新机器都要人点一次按钮）。
-   * 但"自动装"和"使用者想卸掉"会打架：不记这一笔，他卸一次、下次启动又回来，删不干净。
-   *
-   * 值 = 技能的 `name`（`distilly` / `skill-creator`）。清空（或装回来一次）就恢复自动装。
+  /*
+   * ⚠️ ★ D288：这里原来是 `declinedVendorSkills`（D280 的"我卸过，别装回来"）。
+   *   distilly / skill-creator 改成技能生成者的**独有技能**之后，它们不在技能库里、
+   *   不可卸载 ⇒ 没有"卸过"这回事，这个键整条删掉（老数据里的值留着不读）。
    */
-  declinedVendorSkills: z.array(z.string()).default([]).optional(),
 
   /**
    * **全局 runtime 默认值**（2026-10）：agent 的 `runtimeKey` 写 `'default'` 时用它。

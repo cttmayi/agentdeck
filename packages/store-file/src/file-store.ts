@@ -1733,7 +1733,7 @@ export class FileStore implements Store {
   /** 列出这个来源的独有技能（名字 + 正文）。 */
   async listExclusiveSkills(
     owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string }>> {
+  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     if (dir === null) return [] // 智能体不存在 ⇒ 没有独有技能（读不该抛）
     return listExclusiveSkillBodiesIn(dir)
@@ -1749,11 +1749,12 @@ export class FileStore implements Store {
     owner: ExclusiveSkillOwner,
     name: string,
     body: string,
+    files: Record<string, string> = {},
   ): Promise<void> {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     // 写要抛：往一个不存在的智能体写技能，只会造出一个没有 agent.json 的孤儿目录
     if (dir === null) throw new Error(`智能体不存在，不能给它写独有技能：${owner.kind === 'agent' ? owner.agentId : owner.workflowId}`)
-    await this.#agentsMutex.run(() => writeExclusiveSkillBodyIn(dir, name, body))
+    await this.#agentsMutex.run(() => writeExclusiveSkillBodyIn(dir, name, body, files))
   }
 
   async removeExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<boolean> {

@@ -36,14 +36,20 @@ function libraryToPayload(s: Skill): SkillPayload {
   }
 }
 
-function exclusiveToPayload(name: string, body: string): SkillPayload {
+function exclusiveToPayload(
+  name: string,
+  body: string,
+  files: Record<string, string> = {},
+): SkillPayload {
   const meta = extractSkillMeta(body)
   return {
     // ★ 独有技能**没有库 id**（D111）：ref 只留名字 + 来源 `agent`。
     ref: { id: null, name, source: 'agent' },
     body,
     ...(meta.description ? { description: meta.description } : {}),
-    files: {},
+    // ★ D288：支持文件跟着注入下去——独有技能与库技能**同一套形状**（在此之前
+    //   这里恒为 `{}`，于是"带工具的技能"搬进独有目录之后就只剩一个 SKILL.md）。
+    files,
   }
 }
 
@@ -110,5 +116,5 @@ export async function loadInjectableSkills(
   const exclusive = await store.listExclusiveSkills(sources.exclusive)
   const exclusiveNames = new Set(exclusive.map((e) => e.name))
   const shared = libraryPayloads.filter((p) => !exclusiveNames.has(p.ref.name))
-  return [...shared, ...exclusive.map((e) => exclusiveToPayload(e.name, e.body))]
+  return [...shared, ...exclusive.map((e) => exclusiveToPayload(e.name, e.body, e.files ?? {}))]
 }

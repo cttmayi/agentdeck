@@ -269,14 +269,30 @@ export interface Store {
   //   现在参数是 `ExclusiveSkillOwner`：说清"这是谁的文件"，不说"它在哪个目录"。
   //   目录从哪来由**存储实现**决定（文件适配器按 owner 解析；路径词汇不许进端口，
   //   `FR-STOR-03` 那条机器判据盯着）。
-  /** 列出这个来源的独有技能（名字 + 正文）。正文 = `SKILL.md` 原文。 */
+  /**
+   * 列出这个来源的独有技能（名字 + 正文 + **支持文件**）。正文 = `SKILL.md` 原文。
+   *
+   * ★ D288：支持文件是这一版加的。之前独有技能只认 `SKILL.md` 一个文件，于是
+   *   "带工具的技能"（例如 `distilly` 的 `tools/skill_writer.py`）搬进来会只剩一个壳。
+   *   现在与库技能（`Skill.files`）**同一套形状**：相对路径 → 内容，注入时一起下去。
+   */
   listExclusiveSkills(
     owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string }>>
+  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>>
   /** 读一条独有技能的正文；没有返回 null（**不是错误**）。 */
   getExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<string | null>
-  /** 写一条独有技能（覆盖同名）。校验（名字/正文规则）由调用方做。 */
-  writeExclusiveSkill(owner: ExclusiveSkillOwner, name: string, body: string): Promise<void>
+  /**
+   * 写一条独有技能（覆盖同名）。校验（名字/正文规则）由调用方做。
+   *
+   * `files` 可省（老调用方只写正文）；给了就**整份重写**该技能目录——与库技能的
+   * `writeSkillFiles` 同一条纪律：先清空再写，否则上一版的幽灵文件会被当成这一版的一部分。
+   */
+  writeExclusiveSkill(
+    owner: ExclusiveSkillOwner,
+    name: string,
+    body: string,
+    files?: Record<string, string>,
+  ): Promise<void>
   /** 删一条独有技能。真的删到了返回 true；本来就没有返回 false（**不是错误**）。 */
   removeExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<boolean>
 

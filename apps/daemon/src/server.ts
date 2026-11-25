@@ -110,12 +110,7 @@ import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 import { bundledMaterialVersion, seedDrafterMaterial } from './material-seed.ts'
 // ★ D278：内置智能体要用的第三方技能**随包 vendor**（不联网现装）
-import {
-  clearVendorSkillDeclined,
-  declinedVendorSkillsOf,
-  installVendoredDraftSkills,
-  markVendorSkillDeclined,
-} from './vendor-skills.ts'
+import { VENDORED_DRAFT_SKILL_NAMES } from './vendor-skills.ts'
 import { slugForAgentName } from '@agentdeck/store-file'
 import { builtinAccountingRows, reconcileStartup } from './startup-reconcile.ts'
 import {
@@ -193,7 +188,6 @@ import {
   ensureBuiltinMemoryTidy,
   DRAFTER_SKILL_SLUG,
   DRAFTER_SKILL_SLUGS,
-  syncDrafterSkillMount,
 } from './builtin-drafter.ts'
 import {
   appendMaterial,
@@ -2008,23 +2002,29 @@ async function injectedSkillsOf(
   _taskDir: string,
 ): Promise<
   Array<{
-    ref: { id: Skill['id']; name: string; source: Skill['source'] }
+    /** ★ D288：独有技能没有库 id（D111）⇒ `null`；下游只用 `name` 与 `source`。 */
+    ref: { id: Skill['id'] | null; name: string; source: Skill['source'] }
     body: string
     description?: string
     files: Record<string, string>
   }>
 > {
-  const mount = await syncDrafterSkillMount(store, workspaceId)
-  const all = await store.listSkills(workspaceId)
-  const wanted = new Set(mount.skillIds)
-  return all
-    .filter((skill) => wanted.has(skill.id as string))
-    .map((s) => ({
-      ref: { id: s.id, name: s.name, source: s.source },
-      body: s.body,
-      ...(s.description ? { description: s.description } : {}),
-      files: (s.files ?? {}) as Record<string, string>,
-    }))
+  /*
+   * ★ D288：起草注入的技能 = **技能生成者自己的独有技能**（`distilly` / `skill-creator`），
+   *   不再走"库技能 + 平台挂载"那条路。于是这里没有 mount、没有 `Agent.skillIds`——
+   *   那两份文件本来就归它（不进库、不进技能页、不可卸载）。
+   *
+   * ⚠️ `ref.id` 现在是 `null`（独有技能没有库 id，D111）：下游只用 `ref.name` 点名与
+   *   `ref.source` 分流，没有一处读 `id`。
+   */
+  const drafter = await platformMemberOf(store, workspaceId, 'drafter')
+  if (drafter === null) return []
+  const exclusive = await store.listExclusiveSkills(agentSkillOwner(drafter.id as AgentId))
+  return exclusive.map((sk) => ({
+    ref: { id: null, name: sk.name, source: 'agent' as Skill['source'] },
+    body: sk.body,
+    files: sk.files ?? {},
+  }))
 }
 
   async function startReviseRun(input: {
@@ -3067,7 +3067,6 @@ async function injectedSkillsOf(
          *   「沉淀设置」靠它把"被卸了"与"还没装"分成两种话——自动装之后，"没装"
          *   这个状态只剩两种成因（人卸了 / vendor 读不出来），不区分就会一直催人装。
          */
-        declinedVendorSkills: declinedVendorSkillsOf(await store.getWorkspace(workspaceId)),
         /**
          * ★ 分批第 47 批：新建智能体时会**预填**的守则（设置页那个框读它，
          * 新建表单也用它做初值——否则使用者看到空框、保存后才有内容，像"没预填"）。
@@ -6859,38 +6858,18 @@ async function injectedSkillsOf(
         // ★ 2026-11（D111）：兜底对象没有 builtin ⇒ 组装 = 原样；找到起草者时按内置拼守则
         instructions: DRAFTER_INSTRUCTIONS_BODY,
       }) as Agent
-      /**
-       * ★ 分批第 207 批（使用者定："就挂在 Agent 上，而不是在沉淀做特别处理"）：
-       * 起草 run 的技能集合 = **这条起草者挂的**（与任务 run 同一条路），不再从请求体读。
-       *
-       * 两件事因此成立：
-       *   · 只有一条投递通道（`agent.skillIds` → `executor.submit({ skills })`）；
-       *   · 「这条草稿照着哪条技能写的」仍然可查——落一份 `material/injected-skills.json`
-       *     （**记录**，不是输入；下一轮的输入同样是 agent 的挂载）。
-       *
-       * 门槛保留（使用者定："在没有安装 distilly 之前不能沉淀"）：挂载解析不到任何技能 ⇒ 400，
-       * 并且说清去哪儿装（界面还有一道，这里兜底）。
+      /*
+       * ⚠️ 这里原来是"起草 run 的技能集合 = 起草者挂的库技能"（分批第 207 批），
+       *   D288 起改成"它自己的独有技能"——见下面那段。
+       * ★ D288（使用者："突然想把 distilly 和 skill-creator 复制到『技能生成者』的
+       *   内置技能……不作为安装来使用，这样就存在卸载等问题"）：起草注入的技能就是
+       *   **技能生成者的独有技能**（`agents/<目录>/skills/`）——不再走"库技能 + 平台挂载"
+       *   那条路。于是这里没有 mount、没有 `Agent.skillIds`、也没有"至少装一份"这道门禁
+       *   （D279 已撤）。
        */
-      const mount = await syncDrafterSkillMount(store, workspaceId)
-      const allForDraft = await store.listSkills(workspaceId)
-      const draftSkills: Array<{
-        ref: { id: Skill['id']; name: string; source: Skill['source'] }
-        body: string
-        description?: string
-        files: Record<string, string>
-      }> = []
-      for (const id of mount.skillIds) {
-        const found = allForDraft.find((sk) => (sk.id as string) === id)
-        if (!found) continue
-        draftSkills.push({
-          ref: { id: found.id, name: found.name, source: found.source },
-          body: found.body,
-          ...(found.description ? { description: found.description } : {}),
-          files: (found.files ?? {}) as Record<string, string>,
-        })
-      }
-      // ★ D279：**不再要求"至少装一份技能"**（见上面那段说明）——没挂技能照样起草，
-      //   prompt 会改成"按 `material/skill/` 的规范写"（`buildDraftPrompt` 里按 skillNames 空判断）。
+      const draftSkills = await injectedSkillsOf(workspaceId, draftDir)
+      // ★ D279/D288：没有任何技能也照样起草——prompt 会改成"按 `material/skill/` 的规范写"
+      //   （`buildDraftPrompt` 按 skillNames 是否为空分两种话）。
       /**
        * 任务块（③）要在**技能解析之后**才组装：里面点名"照哪份技能写"（分批第 210 批），
        * 点的是这一轮真的会注入到工作目录里的那几份，不是写死的 name。
@@ -6898,7 +6877,7 @@ async function injectedSkillsOf(
       const draftPrompt = buildDraftPrompt({
         materialDir: 'material',
         outputDir: 'skill',
-            skillNames: draftSkills.map((sk) => sk.ref.name),
+        skillNames: draftSkills.map((sk) => sk.ref.name),
       })
       /**
        * 记录（**不是输入**）：这一版照着哪条技能写的。下一轮仍然按**挂载**取，
@@ -7523,8 +7502,7 @@ async function injectedSkillsOf(
         overwrite: raw.overwrite === true,
         now: Date.now(),
       })
-      // ★ 分批第 207 批：装了/更新了技能 ⇒ 对齐起草者的挂载（装的是 distilly 就挂上）
-      await syncDrafterSkillMount(store, workspaceId)
+      // ★ D288：技能生成者的那两份是**独有技能** ⇒ 装/卸库技能不再影响它，无需对齐。
       sendJson(res, 201, outcome)
       return
     }
@@ -7727,9 +7705,14 @@ async function injectedSkillsOf(
        *    要提前摘挂；生成者的分支整个删掉（上一版那个"允许卸载、下次启动再装回来"
        *    的特殊处理被统一机制取代了）。
        */
-      // ★ D269：平台替技能生成者维护的是一个**集合** ⇒ 这个集合里的每一份在删除前都要先摘挂
-      const platformMountNames: readonly string[] = [...DRAFTER_SKILL_SLUGS]
-      if (platformMountNames.includes(skill.name)) {
+      /*
+       * ★ D288：技能生成者的那两份（distilly / skill-creator）**已经不在技能库里**了——
+       *   它们是它自己的独有技能（不进库、不在技能页、不可卸载）。所以这里不再有
+       *   "平台替起草者挂的那条要先摘挂"这件事：删除路由回到最朴素的一条规矩
+       *   （被谁引用就拒）。留 `VENDORED_DRAFT_SKILL_NAMES` 只在"老库里还有同名条目"时兜底。
+       */
+      const legacyVendorNames: readonly string[] = [...VENDORED_DRAFT_SKILL_NAMES]
+      if (legacyVendorNames.includes(skill.name)) {
         /*
          * ⚠️ 2026-11（S4）：这里原来按 `a.role === 'drafter'` 认"平台替你挂的那条"。
          * ★ 2026-11（D154）：再换成**查槽位表**——"我那条起草者"只在表里说。
@@ -7772,15 +7755,6 @@ async function injectedSkillsOf(
         return
       }
       const removed = await store.deleteSkill(skillId)
-      /*
-       * ★ D280：卸掉的是**随包那两份之一** ⇒ 记一笔"我不要了"（`declinedVendorSkills`）。
-       *   不记的话下次启动对账又会自动装回来——"删不干净"比"没装"更让人恼火。
-       *   装回来一次（`POST /api/draft-skills/install`）就划掉这一笔。
-       */
-      await markVendorSkillDeclined({ store, workspaceId, name: skill.name })
-      // ★ 分批第 207 批：卸了技能 ⇒ 对齐起草者的挂载（卸掉的是 distilly 就摘下来）。
-      //   ★ D279：撤了门禁 ⇒ 这里不再有任何"门槛重新亮起来"的说法。
-      await syncDrafterSkillMount(store, workspaceId)
       sendJson(res, 200, { removed, name: skill.name })
       return
     }
@@ -7890,8 +7864,7 @@ async function injectedSkillsOf(
         throw err
       }
 
-      // ★ 分批第 207 批：从路径/链接装的也可能就是 distilly ⇒ 对齐起草者的挂载
-      await syncDrafterSkillMount(store, workspaceId)
+      // ★ D288：同上一处——装/卸库技能不再影响技能生成者（它的是独有技能）。
       sendJson(res, outcome.installed.length > 0 ? 201 : 200, {
         ...outcome,
         // 来源解析的**过程与结果**要如实回报：使用者得知道
@@ -7901,36 +7874,6 @@ async function injectedSkillsOf(
         sourceRef: resolved.sourceRef,
         included: resolved.included,
         ignored: resolved.ignored,
-      })
-      return
-    }
-
-    // ── 内置智能体的「沉淀用技能」：从**随包 vendor 目录**装（D278）──
-    //
-    // 与 `/api/skills/install` 的区别只有"从哪读"：那条从 GitHub/本地路径读，这条从
-    // `catalog/vendor/` 读——**不联网**，所以"一键安装"不会再因为网络失败而失败。
-    // 校验、落库、同名处理全走同一个内核（`installSkillPayloads` + `resolveLocalPath`）。
-    if (req.method === 'POST' && path === '/api/draft-skills/install') {
-      /*
-       * ★ D280：这条路现在是"**装回**"（自动装见启动对账的 `vendor-draft-skills`），
-       *   所以装成功后要把这几份从"我不要"里划掉——否则下次启动又跳过。
-       *
-       * 内核收在一处：`installVendoredDraftSkills`（幂等：库里已有的不动、没装过的从
-       * vendor 目录读、装完对齐起草者的挂载）。
-       */
-      // 使用者点「装回」= 明确要了 ⇒ **不看**拒绝表（`respectDeclined: false`）
-      const outcome = await installVendoredDraftSkills({
-        store,
-        workspaceId,
-        now: Date.now(),
-        respectDeclined: false,
-      })
-      await clearVendorSkillDeclined({ store, workspaceId, names: outcome.installed })
-      const keptDeclined = declinedVendorSkillsOf(await store.getWorkspace(workspaceId))
-      sendJson(res, outcome.installed.length > 0 ? 201 : 200, {
-        installed: outcome.installed,
-        declined: keptDeclined,
-        unavailable: outcome.unavailable,
       })
       return
     }

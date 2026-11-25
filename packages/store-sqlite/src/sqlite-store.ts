@@ -1079,7 +1079,7 @@ export class SqliteStore implements Store {
   //    假装能存更诚实——真接线时（SQLite 管文件路径？）再重新设计。
   async listExclusiveSkills(
     _owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string }>> {
+  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }
 
@@ -1091,6 +1091,7 @@ export class SqliteStore implements Store {
     _owner: ExclusiveSkillOwner,
     _name: string,
     _body: string,
+    _files: Record<string, string> = {},
   ): Promise<void> {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }

@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import type { Agent } from '@agentdeck/protocol'
+import type { Agent, Skill } from '@agentdeck/protocol'
 import { slugForAgentName, uniqueAgentDirName } from './agent-slug.ts'
+import { readSkillContent, writeSkillFiles } from './skill-files.ts'
 import { atomicWrite, ensureDir, exists, readJsonOrNull, removeQuietly } from './fs-utils.ts'
 
 /**
@@ -246,25 +247,23 @@ export async function migrateExclusiveSkillsDirCase(dataDir: string): Promise<{
   return { renamed, conflicts, failed }
 }
 
-/** 列出这个目录下的独有技能（名字 + 正文）。目录由调用方按来源解析（D228）。 */
+/** 列出这个目录下的独有技能（名字 + 正文 + 支持文件）。目录由调用方按来源解析（D228）。 */
 export async function listExclusiveSkillBodiesIn(
   skillsDirectory: string,
-): Promise<Array<{ name: string; body: string }>> {
+): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
   let names: string[]
   try {
     names = await readdir(skillsDirectory)
   } catch {
     return []
   }
-  const out: Array<{ name: string; body: string }> = []
+  const out: Array<{ name: string; body: string; files: Record<string, string> }> = []
   for (const name of names) {
     if (name.startsWith('.')) continue
-    try {
-      const body = await readFile(join(skillsDirectory, name, 'SKILL.md'), 'utf8')
-      out.push({ name, body })
-    } catch {
-      // 某个 SKILL.md 缺失 ⇒ 跳过（独有技能不是共享技能，缺一个不该让整个列表失败）
-    }
+    // ★ D288：正文 + 支持文件一起读（与库技能用同一份 `readSkillContent`，磁盘为准）
+    const content = await readSkillContent(skillsDirectory, name)
+    if (content === null) continue // SKILL.md 缺失 ⇒ 跳过（缺一个不该让整个列表失败）
+    out.push({ name, body: content.body, files: content.files })
   }
   return out
 }
@@ -289,13 +288,21 @@ export async function getExclusiveSkillBodyIn(
   }
 }
 
+/**
+ * 写一条独有技能（★ D288：连同**支持文件**）。
+ *
+ * 为什么支持文件走同一份 `writeSkillFiles`（库技能那份）：独有技能的目录形状
+ * （`<root>/<name>/SKILL.md` + 支持文件）与库技能**逐字相同**，两条路各写一份
+ * "先清空再写 + 路径合法性检查"就是迟早分叉——support 文件的 `..`/绝对路径那道
+ * 防线尤其不能有两份。
+ */
 export async function writeExclusiveSkillBodyIn(
   skillsDirectory: string,
   name: string,
   body: string,
+  files: Record<string, string> = {},
 ): Promise<void> {
-  await ensureDir(join(skillsDirectory, name))
-  await atomicWrite(join(skillsDirectory, name, 'SKILL.md'), body)
+  await writeSkillFiles(skillsDirectory, { name, body, files } as Skill)
 }
 
 export async function removeExclusiveSkillBodyIn(

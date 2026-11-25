@@ -370,84 +370,13 @@ if (typeof window !== 'undefined') {
   })
 }
 
-/**
- * ★ 分批第 173 批（使用者定："走注入，但**不要默认放项目中**，让用户自己装（建议一键安装）"）：
- * **这条沉淀用的技能**。
- *
- * 为什么是模块状态：起草请求在 `CrystallizeView`（legacy）里拼，而"装没装 / 装的是谁"在右栏
- * （runes）里显示——跨模式传不了 prop（§12.50 坑 4），所以放模块里两边直接读。
- * 空 id = 没装：起草请求就不带 `skillIds`（注入是**可选**的，不装也能沉淀）。
+/*
+ * ⚠️ ★ D288：这里原来有一整套"沉淀用技能装没装"的模块状态（`draftSkill` /
+ * `DRAFT_SKILL_SOURCES` / `refreshDraftSkills` / `missingDraftSkills` / 拒绝表）。
+ * distilly 与 skill-creator 改成**技能生成者的独有技能**之后（不进技能库、不进技能页、
+ * 不可卸载），"装 / 卸 / 缺哪份 / 装回"这四个状态全部不存在了 ⇒ 整段删掉。
  */
-export const draftSkill = $state({
-  /** 装好的**第一份**的 id（老的 `id === ''` 判据仍然按"一份都没装"工作）。 */
-  id: '',
-  name: '',
-  /** 最近一次扫描/安装的错误（界面上说清为什么装不上）。 */
-  error: '',
-  /**
-   * ★ 2026-11（D270，使用者："点『一键按钮』，只安装了 distilly，没有安装 skill-creator"）：
-   * 沉淀用技能现在是**一组**（D269），所以这里记的是"这一组里装了哪几份"——
-   * 记的是**源名字**（`distilly` / `skill-creator`），不是库里的实际名。
-   */
-  installed: [] as string[],
-  /**
-   * ★ D280：被**主动卸掉**的那几份（`/api/identity` 的 `declinedVendorSkills`）。
-   *
-   * 自动装之后，"库里没有"的成因只剩两种：人卸了、或 vendor 读不出来。界面上这两种
-   * 不能说同一句话——对"人卸了"再喊"还缺这一份"就是在催他装回自己刚卸掉的东西。
-   */
-  declined: [] as string[],
-})
 
-/**
- * 沉淀线要装的**一组**技能（D269/D270；D278 起随包 vendor）。
- *
- * 这些技能的**内容**是第三方的（`distilly` MIT / `skill-creator` Apache-2.0），按 pin
- * vendor 在 `apps/daemon/catalog/vendor/`（每个子目录带 `UPSTREAM.md`：url / commit / 许可 /
- * 内容指纹）。安装走 `POST /api/draft-skills/install`——**从本地 vendor 目录读，不联网**。
- */
-export const DRAFT_SKILL_SOURCES = [
-  { name: 'distilly' },
-  { name: 'skill-creator' },
-] as const
-
-/**
- * 把"这一组里装了哪几份"读进 `draftSkill`（**一处读**：只有「沉淀设置」用它；D280 之后
- * 智能体页那一格不装技能了，它显示的就是 `Agent.skillIds`）。
- *
- * 匹配规则：名字**逐字相等**或带 `-<后缀>`（同名多条时安装会加后缀，`distilly-2`）；
- * 这是唯一一处认法，别在组件里各写一份。
- */
-export async function refreshDraftSkills(
-  list: Array<{ id: string; name: string }>,
-): Promise<void> {
-  const hits: Array<{ id: string; name: string }> = []
-  /** 命中的**源名字**（不是库里的实际名：同名多条会带 `-2` 后缀，判"缺不缺"要按源名）。 */
-  const matched: string[] = []
-  for (const src of DRAFT_SKILL_SOURCES) {
-    const hit = list.find((sk) => sk.name === src.name || sk.name.startsWith(`${src.name}-`))
-    if (hit) {
-      hits.push(hit)
-      matched.push(src.name)
-    }
-  }
-  draftSkill.installed = matched
-  draftSkill.id = hits[0]?.id ?? ''
-  draftSkill.name = hits[0]?.name ?? ''
-}
-
-/** 把"使用者主动卸掉的"读进模型（`/api/identity` 的 `declinedVendorSkills`）。 */
-export function refreshDeclinedDraftSkills(names: readonly string[] | undefined): void {
-  const known = new Set<string>(DRAFT_SKILL_SOURCES.map((s) => s.name))
-  draftSkill.declined = (names ?? []).filter((n) => known.has(n))
-}
-
-/** 这一组里还缺哪几份（"装回"装的就是它们）。 */
-export function missingDraftSkills(): Array<{ name: string }> {
-  return DRAFT_SKILL_SOURCES.filter((src) => !draftSkill.installed.includes(src.name)).map((s) => ({
-    name: s.name,
-  }))
-}
 
 /**
  * 单例。理由见文件头：一个页面只有一条沉淀被打开；`open()` 会整份重置。

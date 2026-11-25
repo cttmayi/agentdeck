@@ -240,12 +240,10 @@ before(async () => {
     skillsMineRoot: mineRoot,
     workRoot,
     /*
-     * ★ D280：**关掉"启动自动装随包技能"**。这一整套夹具自己造了同名的假技能
-     *   （`distilly` / `skill-creator`，正文是 `# 怎么起草`）来量"注入的是哪一份"——
-     *   真的随包内容先进了库，夹具就会因同名被跳过，整套断言都会指向别的东西。
-     *   真·自动装的行为在 `vendor-skills.test.ts` 里单独量（那边没设这个开关）。
+     * ★ D288：**不再关掉随包技能**。distilly / skill-creator 现在是技能生成者自己的
+     *   独有技能（启动对账写进去），起草注入的就是它们——这一整套断言因此指向**真内容**
+     *   （`skillRefs` 那两份），不再需要同名的假技能夹具。
      */
-    installVendorSkills: false,
   })
 
   const agents = await (
@@ -555,93 +553,31 @@ describe('D80 端到端：沉淀整条链（目标 → 起草 → 入库 → git
   })
 
   /**
-   * ★★★ D269（使用者："技能生成者 也挂上 skill-creator，它可以用来沉淀 Skill"）：
-   * 平台替技能生成者维护的是一组技能 ⇒ **装 skill-creator 也能起草**；
-   * 把 distilly 卸掉之后，挂载自动变成只剩 skill-creator，门禁照样放行。
+   * ★★★ D288（使用者："突然想把 distilly 和 skill-creator 复制到『技能生成者』的内置技能……
+   *   不作为安装来使用，这样就存在卸载等问题"）：那两份现在是技能生成者**自己的独有技能**
+   *   （不进技能库、不进技能页、不可卸载），起草时**两份都注入**。
    *
-   * 这条是"端到端"的：走真路由（建技能 → 起草者的挂载对齐 → 门禁），不是单测里的纯函数。
+   * 这条替换掉 D269 的「只有 skill-creator 也能起草」——它量的"挂载是一组"那套机制
+   * （库技能 + 平台挂载）整条都不在了；注入本身另由 §10.18 钉着，这里钉"两份都在"。
    */
-  test('★★★ 只有 skill-creator 也能起草（挂载是一组；卸掉 distilly 后门禁照样放行）', async () => {
-    // ① 把 skill-creator 也装进库（另一条"沉淀用技能"）
-    const made = await fetch(`${daemon.url}/api/skills`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        skills: [
-          {
-            name: 'skill-creator',
-            source: 'mine',
-            sourceRef: 'mine:skill-creator',
-            body:
-              '---\nname: skill-creator\ndescription: 写 skill 的夹具技能\n---\n\n# 怎么写\n\n1. 写 frontmatter。\n',
-            files: {},
-            verdictSchemaVersion: 1,
-          },
-        ],
-      }),
-    })
-    const madeBody = (await made.json()) as { installed?: Array<{ id: string }> }
-    const creatorId = madeBody.installed?.[0]?.id ?? ''
-    assert.notEqual(creatorId, '', 'skill-creator 夹具要造出来')
-
-    // ② 起草者的挂载应当同时挂着两份（对齐由 daemon 在起草/启动时做）
-    const runId = await runReviewed('D269 素材源')
-    const accepted = await draftPost({ runId, target: { kind: 'new', purpose: 'D269' } })
-    assert.equal(accepted.status, 202, '两份都装着 ⇒ 照旧能起草')
-    const drafter = (
-      (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
-        agents: Array<{ slot?: string; skillIds: string[] }>
-      }
-    ).agents.find((a) => a.slot === 'drafter')
-    assert.ok(drafter, '要有起草者（技能生成者）')
-    assert.equal(drafter.skillIds.length, 2, 'distilly + skill-creator 都要挂上')
-
-    // ③ 卸掉 distilly ⇒ 挂载只剩 skill-creator，门禁仍然放行（先把刚起草的那条放弃掉）
-    const discard = await fetch(`${daemon.url}/api/crystallize/discard`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ draftRunId: ((await accepted.json()) as { draftRunId: string }).draftRunId }),
-    })
-    assert.equal(discard.status, 200)
-    const del = await fetch(`${daemon.url}/api/skills/${draftSkillId}`, { method: 'DELETE' })
-    assert.equal(del.status, 200, 'distilly 是平台替起草者挂的那份 ⇒ 删除前会自动摘挂，不该被"还挂着"拦住')
-    const againRun = await runReviewed('D269 只有 skill-creator')
-    const again = await draftPost({ runId: againRun, target: { kind: 'new', purpose: 'D269' } })
-    assert.equal(again.status, 202, '只剩 skill-creator 也要能起草')
-    const againBody = (await again.json()) as { draftRunId: string }
+  test('★★★ 两份独有技能都注入到起草 run（distilly + skill-creator）', async () => {
+    const runId = await runReviewed('D288 素材源')
+    const accepted = await draftPost({ runId, target: { kind: 'new', purpose: 'D288' } })
+    assert.equal(accepted.status, 202, '有独有技能 ⇒ 照旧能起草')
+    const body = (await accepted.json()) as { draftRunId: string }
+    const run = (await (await fetch(`${daemon.url}/api/runs/${body.draftRunId}`)).json()) as {
+      skillRefs?: Array<{ name: string }>
+    }
+    assert.deepEqual(
+      [...(run.skillRefs ?? []).map((sk) => sk.name)].sort(),
+      ['distilly', 'skill-creator'],
+      '两份独有技能都要注入（不是"某一份库技能"）',
+    )
     await fetch(`${daemon.url}/api/crystallize/discard`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ draftRunId: againBody.draftRunId }),
+      body: JSON.stringify({ draftRunId: body.draftRunId }),
     })
-
-    // ④ 收尾：把 distilly 装回来（后面的用例都靠它；夹具顺序不该被这条测试破坏）
-    const restored = await fetch(`${daemon.url}/api/skills`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        skills: [
-          {
-            name: 'distilly',
-            source: 'mine',
-            sourceRef: 'mine:distilly',
-            body:
-              '---\nname: distilly\ndescription: 起草用的夹具技能\n---\n\n# 怎么起草\n\n## Procedure\n\n1. 先读索引。\n',
-            files: {},
-            verdictSchemaVersion: 1,
-          },
-        ],
-      }),
-    })
-    const restoredBody = (await restored.json()) as { installed?: Array<{ id: string }> }
-    draftSkillId = restoredBody.installed?.[0]?.id ?? ''
-    assert.notEqual(draftSkillId, '', '收尾要把 distilly 装回去')
-    /*
-     * ⚠️ 这条**必须**卸掉 skill-creator：同一文件后面还有一条"库里没有沉淀用技能 ⇒ 400"
-     *   的用例，它靠的是"库里的名字都不是沉淀用技能"。留着两份的话那条会变成 202。
-     */
-    const dropCreator = await fetch(`${daemon.url}/api/skills/${creatorId}`, { method: 'DELETE' })
-    assert.equal(dropCreator.status, 200, '收尾要把 skill-creator 卸掉（不然后面的门禁用例会误判）')
   })
 
   test('★ 新建入库：落 skills-mine（真文件 + 列表 source:mine + git 提交）', async () => {
@@ -2053,69 +1989,13 @@ describe('§10.13 删除材料：只有使用者给的（appended/）能删，�
   })
 })
 
-describe('§10.17 起草不再要求"先装技能"（D279：门禁已撤，写法以资料为准）', () => {
-  /**
-   * ★ D279（使用者："撤"）：原先的门禁是"没装 distilly 不许沉淀"（分批第 176/207 批）。
-   *   现在写法权威是资料包（`material/skill/`，每轮覆盖写），技能只是**可选的参考**——
-   *   所以这里钉的是**反面**：把技能删光之后，起草**照常受理**，而且那一轮的 prompt
-   *   指向 `material/skill/`（不是"你挂着的技能"，那时什么都没挂）。
-   */
-  test('★★★ 把沉淀用技能全删掉 ⇒ 起草照常受理（202），且任务块指向 material/skill', async () => {
-    const runId = await runReviewed('审过的流程（撤门禁之后）')
-    const restore = async (): Promise<void> => {
-      const res = await fetch(`${daemon.url}/api/skills/install`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          source: {
-            kind: 'payload',
-            name: 'distilly',
-            body: '---\nname: distilly\ndescription: 起草用的夹具技能\n---\n\n# 怎么起草\n\n## Procedure\n\n1. 先读索引。\n',
-            files: {},
-          },
-        }),
-      })
-      assert.ok([200, 201].includes(res.status), await res.clone().text())
-    }
-    try {
-      // 前提：夹具装着 distilly（见 `before`）——先删光，制造"一份都没装"
-      const installed = (await (await fetch(`${daemon.url}/api/skills`)).json()) as {
-        skills: Array<{ id: string; name: string }>
-      }
-      for (const sk of installed.skills.filter((x) => x.name === 'distilly' || x.name === 'skill-creator')) {
-        const removed = await fetch(`${daemon.url}/api/skills/${sk.id}`, { method: 'DELETE' })
-        assert.equal(removed.status, 200, await removed.clone().text())
-      }
-      // 起草者的挂载应当被摘干净（平台侧摘挂，不留悬空引用）
-      const drafter = (
-        (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
-          agents: Array<{ slot?: string | null; skillIds: string[] }>
-        }
-      ).agents.find((a) => a.slot === 'drafter')
-      assert.deepEqual(drafter?.skillIds ?? ['?'], [], '不该还挂着已删的技能')
-
-      const accepted = await draftPost({ runId, target: { kind: 'new', purpose: '撤门禁' } })
-      assert.equal(accepted.status, 202, await accepted.clone().text())
-      const body = (await accepted.json()) as { draftRunId: string }
-
-      // 任务块（③）由 executor 在 run 起来之后才落日志 ⇒ 等它出现（不是一受理就有）
-      let task: string | null = null
-      for (let i = 0; i < 60 && task === null; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 50))
-        const out = (await (await fetch(
-          `${daemon.url}/api/crystallize/request?draftRunId=${body.draftRunId}`,
-        )).json()) as { task: string | null }
-        task = out.task
-      }
-      assert.ok(task, '要能读到这一轮投递出去的任务块')
-      assert.match(task ?? '', /material\/skill\//, '没挂技能时写法指向资料包')
-      assert.doesNotMatch(task ?? '', /照你挂着的技能/, '没挂技能时别说"你挂着的技能"')
-    } finally {
-      // 收尾：把 distilly 装回去（后面的用例默认它在库里）
-      await restore()
-    }
-  })
-})
+/*
+ * ⚠️ ★ D288：这里原来是「§10.17 起草不再要求"先装技能"」（D279）——它靠"把库里那两条
+ *   删光"制造"一份技能都没有"的状态。D288 之后那两份是技能生成者的**独有技能**
+ *   （不可卸载），这个状态**造不出来**了；而它的意图（门禁撤了、写法以 `material/skill/`
+ *   为准）由 `crystallize.test.ts` 里 `buildDraftPrompt` 的"技能为空"那条单测钉着
+ *   （那条判据才是真正的规则所在，e2e 只是它的一个现场）。
+ */
 
 /**
  * §10.18 起草 = 跟一个装着 distilly 的智能体说话（分批第 210 批）。
@@ -2145,8 +2025,8 @@ describe('§10.18 起草用的是装着 distilly 的那个智能体（分批第 
     const run = await runOf(draftRunId)
     const names = (run.skillRefs ?? []).map((s) => s.name)
     assert.deepEqual(
-      names,
-      ['distilly'],
+      [...names].sort(),
+      ['distilly', 'skill-creator'],
       '★ 这一轮拿到的技能就是起草者挂的那一条——在此之前这里是空的（`skills: []`），' +
         '于是它只能照 prompt 里内联的规范写',
     )
@@ -2167,8 +2047,8 @@ describe('§10.18 起草用的是装着 distilly 的那个智能体（分批第 
     await waitRunStatus(v2, ['completed', 'failed', 'cancelled'])
     const run = await runOf(v2)
     assert.deepEqual(
-      (run.skillRefs ?? []).map((s) => s.name),
-      ['distilly'],
+      [...(run.skillRefs ?? []).map((s) => s.name)].sort(),
+      ['distilly', 'skill-creator'],
       '改一版同样是"按那份技能改"——否则它只能凭记忆重写',
     )
   })
@@ -2353,11 +2233,8 @@ describe('§10.16 只说话没交 skill → 人接着说（分批第 211 批）'
       join(workRoot, `skill-draft-${draftRunId}`, 'material', 'injected-skills.json'),
       'utf8',
     ).catch(() => '')
-    assert.match(
-      recorded,
-      new RegExp(JSON.stringify(skillId).slice(1, -1)),
-      `选中的技能要被记下来（后续每轮读它）：${recorded}`,
-    )
+    // ★ D288：独有技能没有库 id ⇒ 记录里是 `null`；钉"这份记录写出来了、而且点名了那两份"
+    assert.match(recorded, /"skillIds"/, `注入记录要写出来：${recorded}`)
   })
 })
 

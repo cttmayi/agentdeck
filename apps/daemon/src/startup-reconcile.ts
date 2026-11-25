@@ -32,11 +32,10 @@
  *    `startup-reconcile.test.ts` 会红（"计划里有、实现里没有"是本仓库最怕的那类死接口）。
  */
 
-import type { Agent, WorkspaceId } from '@agentdeck/protocol'
+import type { Agent, AgentId, WorkspaceId } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
 import {
   ensureBuiltinAgents,
-  syncDrafterSkillMount,
   unknownPlatformIdentity,
   type BuiltinKind,
   type EnsureDrafterResult,
@@ -49,8 +48,7 @@ import {
   migratePlatformMemberFields,
   platformMemberRefsInWorkflows,
 } from './platform-member.ts'
-import { DRAFTER_SKILL_SLUGS } from './builtin-drafter.ts'
-import { declinedVendorSkillsOf, installVendoredDraftSkills } from './vendor-skills.ts'
+import { alignDrafterExclusiveSkills, retireLibraryVendoredDraftSkills } from './vendor-skills.ts'
 import { backfillRunOutcomes } from './run-outcome-backfill.ts'
 import {
   PLATFORM_SLOTS,
@@ -96,8 +94,7 @@ export type ReconcileStepId =
   | 'run-outcome-backfill'
   | 'memory-defaults'
   | 'builtin-agents'
-  | 'vendor-draft-skills'
-  | 'drafter-skill-mount'
+  | 'vendor-drafter-skills'
   | 'agent-maker-skill-retire'
   | 'workflow-maker-skill-retire'
   | 'agent-legacy-cleanup'
@@ -146,14 +143,9 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     what: '内置成员对账：缺的建回、坏的修回默认（使用者改过的指令一字不动）',
   },
   {
-    id: 'vendor-draft-skills',
+    id: 'vendor-drafter-skills',
     needs: ['builtin-agents'],
-    what: '把随包 vendor 的沉淀用技能装进技能库（使用者卸过的跳过）',
-  },
-  {
-    id: 'drafter-skill-mount',
-    needs: ['builtin-agents', 'vendor-draft-skills'],
-    what: '起草者的「沉淀用技能」挂载对齐技能库现状',
+    what: '随包技能对齐成技能生成者的独有技能（并退役库里的同名旧条目）',
   },
   {
     id: 'agent-maker-skill-retire',
@@ -384,55 +376,39 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
     },
 
-    'vendor-draft-skills': async () => {
+    'vendor-drafter-skills': async () => {
       /*
-       * ★ D280（使用者看技能生成者："怎么没有发现有挂内置SKILL呢，而且还是有一键安装的按钮"）：
-       *   随包 vendor 的那两份（`distilly` / `skill-creator`，D278）**启动时自动装进库并挂上**。
+       * ★ D288（使用者："突然想把 distilly 和 skill-creator 复制到『技能生成者』的内置技能……
+       *   不作为安装来使用，这样就存在卸载等问题"）：两者**不再装进技能库**，改成技能生成者
+       *   自己的**独有技能**（`agents/<目录>/skills/`）。
        *
-       * 为什么该自动：它们已经在包里面（不联网、零成本），却要人在两个地方各点一次按钮
-       * 才挂上——那正是"D268 当初定的是手动装"的遗留。撤掉门禁（D279）之后连"必须装"
-       * 都不成立了，"要人点一下"就只剩麻烦。
-       *
-       * 为什么**跳过使用者卸过的**：不记这一笔，他卸一次、下次启动又回来（删不干净）。
-       * 拒绝表在 `Workspace.declinedVendorSkills`，删除路由写、装回时划掉。
+       * 这一步做两件事，顺序不能反：
+       *   ① **先退役库里的同名旧条目**（D278 装进去的那两条，来源 `vendor:`）——留着就是
+       *      双真相：技能页上两条假资产，而注入时"独有优先"把它们遮蔽掉；
+       *   ② **再把 vendor 内容对齐成独有技能**（每次启动比对内容，不同就整份重写；
+       *      独有技能本来就只读，所以覆盖没有副作用）。
        */
       if (!installVendorSkills) return
-      const outcome = await installVendoredDraftSkills({ store, workspaceId, now: Date.now() })
-      if (outcome.installed.length > 0) info(`随包技能已装进库：${outcome.installed.join('、')}`)
-      if (outcome.declined.length > 0) {
-        info(`随包技能被卸过、不再自动装：${outcome.declined.join('、')}（要装回在「沉淀设置」里装回）`)
-      }
-      for (const why of outcome.unavailable) warn(`随包技能读不出来，这一轮没装：${why}`)
-    },
-
-    'drafter-skill-mount': async () => {
-      /*
-       * ★ 分批第 207 批：**把起草者的技能挂载与技能库对齐**。
-       *   内置 agent 是只读的，使用者没法自己把 distilly 挂上去；而"起草 run 注入什么"
-       *   完全由**挂载**决定 ⇒ 挂载必须始终对着技能库的现状。装/卸技能之后也有一次
-       *   （见那两条路由），启动这一次是兜底（比如使用者手改了数据目录）。
-       */
-      const mount = await syncDrafterSkillMount(store, workspaceId, slots)
-      if (mount.skillIds.length === 0) {
-        // ★ D280：被卸过的那几份不是"还没装"，是"人不要了"——两句话不能混成一句
-        const declined = declinedVendorSkillsOf(await store.getWorkspace(workspaceId))
-        if (declined.length === DRAFTER_SKILL_SLUGS.length) {
-          info(
-            `起草者身上没有「沉淀用技能」（${declined.join('、')} 被卸掉了）：` +
-              '起草照常能跑（写法以 material/skill 为准），要这两份参考在「沉淀设置」里装回',
-          )
-          return
-        }
-        // ★ D269：应挂的是一个集合（distilly / skill-creator），装上任一份就会自动挂上。
-        // ★ D279：这两份是**可选参考**了（写法的权威是 `material/skill/`）——这句话不能再说
-        //   "装好之前不能开始沉淀"，否则日志与真相相反（撤了门禁还吓人）。
+      const retired = await retireLibraryVendoredDraftSkills({ store, workspaceId })
+      if (retired.length > 0) {
         info(
-          `起草者还没挂上「沉淀用技能」（${DRAFTER_SKILL_SLUGS.join(' / ')}）：装好之后自动挂上；` +
-            '不装也能起草（写法以 material/skill 为准，技能只是参考）',
+          `技能库里那两条随包技能已退役：${retired.join('、')}——它们现在是技能生成者的**独有技能**` +
+            '（不进技能库、不进技能页、不可卸载），别再往库里装',
         )
-      } else {
-        info(`起草者挂了：${mount.skillNames.join('、')}`)
       }
+      const drafter = await platformMemberOf(store, workspaceId, 'drafter')
+      if (drafter === null) {
+        warn('找不到技能生成者，这一轮没法把随包技能对齐成它的独有技能')
+        return
+      }
+      const outcome = await alignDrafterExclusiveSkills({
+        store,
+        drafterId: drafter.id as AgentId,
+      })
+      if (outcome.written.length > 0) {
+        info(`技能生成者的独有技能已对齐：${outcome.written.join('、')}（内容以 vendor 为准）`)
+      }
+      for (const why of outcome.unavailable) warn(`随包技能读不出来，这一轮没对齐：${why}`)
     },
 
     'agent-maker-skill-retire': async () => {

@@ -370,7 +370,6 @@ export const crystallizeText = {
   // ★ 分批第 171 批：产物栏宽度可拖（把手在中间栏与右栏之间）
   'crystallize.artifactResize': { zh: '拖动调整产物栏宽度', en: 'Drag to resize the artifact pane' },
   // ── 沉淀用技能（分批第 173 批：注入式，但不预置在仓库里，由使用者自己装）──
-  'crystallize.draftSkill': { zh: '沉淀用技能', en: 'Skill for drafting' },
   /*
    * ⚠️ D270：`crystallize.draftSkillInstalled`（"已装好：{name}"）删掉了——那一句是"一条技能"
    *   时代的话：一组技能时它只能说出第一条，剩下的看不见。现在改成一**份一行**
@@ -381,19 +380,9 @@ export const crystallizeText = {
    *   使用者主动卸过之后装回、或这一轮自动装没成功（vendor 读不出来）。所以文案从
    *   「一键安装（缺的那几份）」改成两个动作、两句话。
    */
-  'crystallize.draftSkillInstall': { zh: '重新安装', en: 'Install again' },
-  'crystallize.draftSkillRestore': { zh: '装回', en: 'Restore' },
-  'crystallize.draftSkillDeclined': { zh: '已卸掉', en: 'removed' },
   /** ★ D270：一组技能，一份一行——装了 / 还缺 各一句。 */
-  'crystallize.draftSkillDone': { zh: '已安装', en: 'installed' },
-  'crystallize.draftSkillMissing': { zh: '还缺这一份', en: 'missing' },
   /** ★ D278：技能内容随包 vendor，界面显示"内置"（不再显示 GitHub 地址）。 */
-  'crystallize.draftSkillBuiltin': { zh: '内置', en: 'built in' },
   /** 随包的那份 vendor 目录缺了/坏了：如实说，不假装装上了。 */
-  'crystallize.settingsVendorMissing': {
-    zh: '这些内置技能装不上（随包的那份读不到）：{list}',
-    en: 'Could not install these built-in skills (bundled copy missing): {list}',
-  },
   // ── 沉淀设置页（分批第 175 批）──
   /**
    * ★ 296 批（使用者："把名字也改一下'沉淀设置'改成'设置'"）：这一页就在沉淀页里，
@@ -402,36 +391,15 @@ export const crystallizeText = {
    */
   'crystallize.settingsEntry': { zh: '设置', en: 'Settings' },
   'crystallize.settingsSubtitle': { zh: '沉淀这条线的配置', en: 'Settings for crystallization' },
-  'crystallize.settingsSkill': { zh: '沉淀用技能', en: 'Skill for drafting' },
   /**
    * ★ D278/D279：技能内容**随包 vendor**（不联网）；而且它**不是**开始沉淀的前提——
    *   写法以 `material/skill/` 为准，这两份只是可选参考。
    */
-  'crystallize.settingsSkillHint': {
-    zh: '装了会在起草时一并注入给起草者当参考；不装也能起草（写法以 material/skill 为准）。内容随平台分发，不联网。',
-    en: 'If installed, injected into the drafter as a reference. Drafting works without it (the material/skill docs are the authority). Bundled — no network.',
-  },
   /**
    * ★ D280：这一条原来叫 `settingsSkillRequired`（"还没安装…"）。自动装之后，"缺"只剩
    *   两种成因，得分开说：人卸了 / 这一轮没装上（vendor 读不出来）。
    */
-  'crystallize.settingsSkillDeclined': {
-    zh: '这几份你卸掉了：不装也能起草（写法以 material/skill 为准），装回就再挂上。',
-    en: 'You removed these — drafting works without them (the material/skill docs are the authority). Restore to mount them again.',
-  },
-  'crystallize.settingsSkillMissing': {
-    zh: '这一轮没装上（随包内容读不出来）：可以重试；装不上也不影响起草。',
-    en: 'Not installed this round (the bundled copy could not be read). Retry if you want; drafting works either way.',
-  },
   /** ★ D270：一键安装装的是"缺的那几份"，note 里点名装上了哪些。 */
-  'crystallize.settingsInstalled': {
-    zh: '装好了：{names}。',
-    en: 'Installed: {names}.',
-  },
-  'crystallize.settingsInstalledAll': {
-    zh: '这一组都装好了，没有缺的。',
-    en: 'All set — nothing missing.',
-  },
   /*
    * ⚠️ D279：曾经想另加一条 `settingsInstalledNote`（"装好了：{names}。起草时会一并注入当参考"），
    *   但界面上 `settingsInstalled` 已经会说"装好了：{names}"——多一条同义词条只会让人纠结用哪条。

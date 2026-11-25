@@ -1,26 +1,39 @@
 /**
- * **随包 vendor 的沉淀用技能**（D278 有了 vendor 目录，D280 变成"启动自动装"）。
+ * **随包技能 = 技能生成者的独有技能**（D278 有 vendor，D288 改挂载方式）。
  *
- * 判据分三组，每组对应一条真实的规矩：
- *   ① **读得出**——目录名 = 技能名、正文非空（`resolveLocalPath` 认它）；
- *   ② **启动自动装**——全新工作区起来之后库里就有这两份、而且**挂在起草者身上**；
- *      库里已有同名（使用者自己装/改过）时**绝不覆盖**；再启动一次不重复；
- *   ③ **"我不要"要被记住**——使用者卸掉一份 ⇒ 下次启动**不装回来**，装回一次才恢复。
- *      这条是 D280 的全部复杂度来源：自动装与"删得干净"会打架。
+ * 使用者原话（D288）："突然想把 distilly 和 skill-creator 复制到『技能生成者』的内置技能，
+ * 你觉得如何，**不作为安装来使用，这样就存在卸载等问题**"。
  *
- * ⚠️ 全程**不注入任何 fetch**：这条路的价值就是离线可用，真联网时在断网机器上会红，
- *    而不是悄悄成功。
+ * 所以这一份测试钉五件事：
+ *   ① **读得出**：vendor 目录里两份技能名对得上、正文非空、许可与出处都在；
+ *   ② **启动就对齐**：全新工作区起来之后，两份都在**技能生成者的独有技能**里
+ *      （含支持文件——distilly 的 `tools/`），而且**不在技能库**；
+ *   ③ **内容变了就重写**：目录被改过 ⇒ 下一次启动按 vendor 版本整份写回
+ *      （独有技能本来就只读，覆盖没有副作用；"只播种不覆盖"正是 D272 的教训）；
+ *   ④ **库里同名旧条目退役**：D278 装进技能库的那两条（来源 `vendor:`）会被删掉——
+ *      留着就是双真相；**使用者自己装的同名技能不动**；
+ *   ⑤ **注入带着支持文件**：起草时那两份的支持文件跟着下去（不然只剩一个壳）。
+ *
+ * ⚠️ 全程**不注入任何 fetch**：这条路的价值就是离线可用。
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { access, readdir } from 'node:fs/promises'
 import { resolveLocalPath } from '@agentdeck/skill-source'
-import type { Store } from '@agentdeck/domain'
-import type { Skill } from '@agentdeck/protocol'
+import { agentSkillOwner } from '@agentdeck/domain'
+import type { Agent, Skill } from '@agentdeck/protocol'
+import { loadInjectableSkills } from './agent-injectable-skills.ts'
+import { platformMemberOf } from './platform-slots.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
-import { VENDORED_DRAFT_SKILLS, vendorSkillDir } from './vendor-skills.ts'
+import {
+  VENDORED_DRAFT_SKILLS,
+  VENDORED_DRAFT_SKILL_NAMES,
+  retireLibraryVendoredDraftSkills,
+  vendorSkillDir,
+} from './vendor-skills.ts'
 
-/** 假后端：这些用例一条 run 都不跑，但要满足 `startDaemon` 的注入约定（NFR-T-01）。 */
+/** 假后端：这些用例跑不到模型（NFR-T-01）。 */
 const fakeBackend = {
   key: 'generic',
   protocol: 'stream-json',
@@ -37,15 +50,13 @@ type VendorDaemon = {
   daemon: DaemonHandle
   dataDir: string
   workRoot: string
-  json: <T>(path: string, init?: RequestInit) => Promise<T>
 }
 
-/** 起一个 daemon；`installVendorSkills` 缺省不传（= 产品行为：自动装）。 */
 async function openDaemon(
   opts: { dataDir?: string; workRoot?: string; installVendorSkills?: boolean } = {},
 ): Promise<VendorDaemon> {
-  const dataDir = opts.dataDir ?? (await makeTempDir('vendor-auto-data'))
-  const workRoot = opts.workRoot ?? (await makeTempDir('vendor-auto-work'))
+  const dataDir = opts.dataDir ?? (await makeTempDir('vendor-ex-data'))
+  const workRoot = opts.workRoot ?? (await makeTempDir('vendor-ex-work'))
   const daemon = await startDaemon({
     dataDir,
     port: 0,
@@ -59,9 +70,7 @@ async function openDaemon(
       ? {}
       : { installVendorSkills: opts.installVendorSkills }),
   })
-  const json = async <T>(path: string, init?: RequestInit): Promise<T> =>
-    (await (await fetch(`${daemon.url}${path}`, init)).json()) as T
-  return { daemon, dataDir, workRoot, json }
+  return { daemon, dataDir, workRoot }
 }
 
 async function closeDaemon(d: VendorDaemon): Promise<void> {
@@ -70,80 +79,118 @@ async function closeDaemon(d: VendorDaemon): Promise<void> {
   await cleanup(d.workRoot)
 }
 
-/** 这个工作区（测试里只有一个）。 */
-async function workspaceOf(store: Store) {
+async function workspaceOf(store: DaemonHandle['store']) {
   const id = (await store.listWorkspaceIds())[0]!
   const ws = await store.getWorkspace(id)
   assert.ok(ws, '要有工作区')
   return ws
 }
 
-/** 技能库里的名字（升序，方便逐字比）。 */
-async function libraryNames(store: Store): Promise<string[]> {
-  const workspace = await workspaceOf(store)
-  const skills = await store.listSkills(workspace.id)
-  return skills.map((s) => s.name).sort()
+async function drafterIdOf(store: DaemonHandle['store']): Promise<Agent['id']> {
+  const ws = await workspaceOf(store)
+  const drafter = await platformMemberOf(store, ws.id, 'drafter')
+  assert.ok(drafter, '要有技能生成者')
+  return drafter.id as Agent['id']
 }
 
-/** 起草者身上挂着的技能名字（升序）。 */
-async function mountedNames(store: Store): Promise<string[]> {
-  const workspace = await workspaceOf(store)
-  const agents = await store.listAgents(workspace.id)
-  const drafter = agents.find((a) => a.name === '技能生成者') ?? agents.find((a) => a.owner === 'platform')
-  assert.ok(drafter, '要有起草者')
-  const skills = await store.listSkills(workspace.id)
-  const byId = new Map(skills.map((s) => [s.id as string, s.name]))
-  return (drafter.skillIds as string[]).map((id) => byId.get(id) ?? `(未知：${id})`).sort()
+/** 技能生成者身上独有技能的名字（升序）。 */
+async function exclusiveNames(store: DaemonHandle['store']): Promise<string[]> {
+  const owner = agentSkillOwner(await drafterIdOf(store))
+  return (await store.listExclusiveSkills(owner)).map((s) => s.name).sort()
 }
 
-describe('vendored 技能：读得出', () => {
-  test('★★★ 两份都能被 resolveLocalPath 认出（名字/正文/许可都在）', async () => {
+const exists = (p: string): Promise<boolean> =>
+  access(p).then(
+    () => true,
+    () => false,
+  )
+
+describe('vendored 技能：内容读得出', () => {
+  test('★★★ 两份都能被 resolveLocalPath 认出（名字 / 正文 / 许可 / 出处）', async () => {
     for (const item of VENDORED_DRAFT_SKILLS) {
       const dir = vendorSkillDir(item.name)
       assert.ok(dir, `${item.name}：目录要能解析`)
       const resolved = await resolveLocalPath(dir!)
       assert.equal(resolved.name, item.name, `${item.name}：目录名 = 技能名`)
       assert.ok(resolved.body.length > 0, `${item.name}：正文不能是空的`)
+      const files = Object.keys(resolved.files ?? {})
+      assert.ok(files.length > 0, `${item.name}：支持文件不能是空的`)
+      // 许可文件名随上游（distilly 是 `LICENSE`，skill-creator 是 `LICENSE.txt`）
       assert.ok(
-        resolved.files !== undefined || resolved.body.includes('---'),
-        `${item.name}：得有 frontmatter 或支持文件`,
+        files.some((f) => /^LICENSE(\.txt)?$/.test(f)),
+        `${item.name}：许可原文要跟着（实际：${files.filter((f) => f.includes('LICENSE')).join('、') || '一个都没有'}）`,
       )
+      assert.ok(files.includes('UPSTREAM.md'), `${item.name}：出处说明要跟着`)
     }
   })
 })
 
-describe('D280：启动对账自动装（随包 ⇒ 不该要人点按钮）', () => {
-  test('★★★ 全新工作区起来之后：两份都在库里、都挂在起草者身上，来源记成 vendor:', async () => {
+describe('D288：启动对账把它们写成技能生成者的独有技能', () => {
+  test('★★★ 全新工作区：两份都在独有技能里（含支持文件），技能库里一条都没有', async () => {
     const d = await openDaemon()
     try {
-      const skills = (await d.json<{ skills: Skill[] }>('/api/skills')).skills
-      const names = skills.map((s) => s.name).sort()
-      assert.deepEqual(names, VENDORED_DRAFT_SKILLS.map((s) => s.name).sort(), '两份都要自动装上')
-      for (const s of skills) {
-        assert.equal(
-          s.sourceRef,
-          `vendor:${s.name}`,
-          '来源要如实记成随包（界面据此显示「内置」，删除路由据此记住"我不要"）',
-        )
-      }
-      // 挂载跟着对齐（"装了但没挂"是最难看的半截状态）
+      assert.deepEqual(await exclusiveNames(d.daemon.store), [...VENDORED_DRAFT_SKILL_NAMES].sort())
+      const owner = agentSkillOwner(await drafterIdOf(d.daemon.store))
+      const distilly = (await d.daemon.store.listExclusiveSkills(owner)).find(
+        (s) => s.name === 'distilly',
+      )!
+      assert.ok(
+        Object.keys(distilly.files).length > 60,
+        `distilly 的支持文件要整份搬进来（现在 ${String(Object.keys(distilly.files).length)} 个）`,
+      )
+      const ws = await workspaceOf(d.daemon.store)
+      const library = (await d.daemon.store.listSkills(ws.id)).map((s) => s.name)
       assert.deepEqual(
-        await mountedNames(d.daemon.store),
-        VENDORED_DRAFT_SKILLS.map((s) => s.name).sort(),
-        '自动装完要挂到起草者身上',
+        library.filter((n) => VENDORED_DRAFT_SKILL_NAMES.includes(n)),
+        [],
+        '技能库里不该有它们（独有技能不进库、不进技能页）',
       )
     } finally {
       await closeDaemon(d)
     }
   })
 
-  test('★★ 再启动一次：不重复装（同一个工作区、同一个库）', async () => {
+  test('★★ 再启动一次：内容一致 ⇒ 不重写（幂等）', async () => {
     const first = await openDaemon()
     const { dataDir, workRoot } = first
+    await first.daemon.close()
     const infos: string[] = []
+    const second = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: fakeBackend as never,
+      onWarn: () => {},
+      onInfo: (m) => infos.push(m),
+    })
     try {
-      await first.daemon.close()
-      const second = await startDaemon({
+      assert.deepEqual(await exclusiveNames(second.store), [...VENDORED_DRAFT_SKILL_NAMES].sort())
+      assert.ok(
+        !infos.some((m) => m.includes('独有技能已对齐')),
+        `内容没变就不该重写（实际日志：${infos.join(' | ')}）`,
+      )
+    } finally {
+      await second.close()
+      await cleanup(dataDir)
+      await cleanup(workRoot)
+    }
+  })
+
+  test('★★★ 内容被改过 ⇒ 下一次启动按 vendor 版本整份写回（不是"播种一次"）', async () => {
+    const d = await openDaemon()
+    const { dataDir, workRoot } = d
+    try {
+      const owner = agentSkillOwner(await drafterIdOf(d.daemon.store))
+      // 模拟"目录被改过 / 停在上一个版本"
+      await d.daemon.store.writeExclusiveSkill(owner, 'distilly', '# 我手改过的版本\n', {
+        '手写的.md': 'x',
+      })
+      await d.daemon.close()
+
+      const infos: string[] = []
+      const again = await startDaemon({
         dataDir,
         port: 0,
         fsync: false,
@@ -154,13 +201,17 @@ describe('D280：启动对账自动装（随包 ⇒ 不该要人点按钮）', (
         onInfo: (m) => infos.push(m),
       })
       try {
-        assert.deepEqual(await libraryNames(second.store), VENDORED_DRAFT_SKILLS.map((s) => s.name).sort())
+        const after = (await again.store.listExclusiveSkills(owner)).find(
+          (s) => s.name === 'distilly',
+        )!
+        assert.ok(after.body.length > 500, '正文要回到 vendor 那份')
+        assert.ok(!('手写的.md' in after.files), '改出来的幽灵文件要被整份重写抹掉')
         assert.ok(
-          !infos.some((m) => m.includes('随包技能已装进库')),
-          `第二次启动不该再"装一遍"（实际日志：${infos.join(' | ')}）`,
+          infos.some((m) => m.includes('独有技能已对齐')),
+          `日志要说清"这一轮对齐了"（实际：${infos.join(' | ')}）`,
         )
       } finally {
-        await second.close()
+        await again.close()
       }
     } finally {
       await cleanup(dataDir)
@@ -168,108 +219,88 @@ describe('D280：启动对账自动装（随包 ⇒ 不该要人点按钮）', (
     }
   })
 
-  test('★★★ 库里已有同名（使用者自己装/改过）⇒ **绝不覆盖**', async () => {
+  test('★★ 关掉开关（测试夹具用）⇒ 一份都不写', async () => {
     const d = await openDaemon({ installVendorSkills: false })
     try {
-      const workspace = await workspaceOf(d.daemon.store)
-      const mine: Skill = {
-        id: '01AAAAAAAAAAAAAAAAAAAAAAAA' as Skill['id'],
-        workspaceId: workspace.id,
-        name: 'distilly',
-        description: '我自己写的那份',
-        body: '---\nname: distilly\ndescription: 我自己写的那份\n---\n\n# 我写的\n',
-        verdictSchemaVersion: 1,
-        source: 'mine',
-        sourceRef: 'mine:distilly',
-        version: null,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }
-      await d.daemon.store.insertSkill(mine)
-      await d.daemon.close()
-
-      const again = await openDaemon({ dataDir: d.dataDir, workRoot: d.workRoot })
-      try {
-        const skills = (await again.json<{ skills: Skill[] }>('/api/skills')).skills
-        const hit = skills.find((s) => s.name === 'distilly')!
-        assert.equal(hit.sourceRef, 'mine:distilly', '同名在库里 ⇒ 保留使用者那份')
-        assert.ok(hit.body.includes('# 我写的'), '正文一个字都不许被随包内容盖掉')
-      } finally {
-        await again.daemon.close()
-      }
-    } finally {
-      await cleanup(d.dataDir)
-      await cleanup(d.workRoot)
-    }
-  })
-
-  test('★★ 关掉开关（测试夹具用）⇒ 一份都不装', async () => {
-    const d = await openDaemon({ installVendorSkills: false })
-    try {
-      assert.deepEqual(await libraryNames(d.daemon.store), [], '开关关了就什么都不该装')
+      assert.deepEqual(await exclusiveNames(d.daemon.store), [], '开关关了就什么都不该写')
     } finally {
       await closeDaemon(d)
     }
   })
 })
 
-describe('D280：卸掉之后别装回来（"记住我不要"）', () => {
-  test('★★★ 卸一份 ⇒ 记住、挂载只剩另一份、重启也不装回；装回一次才恢复', async () => {
-    const d = await openDaemon()
-    const { dataDir, workRoot } = d
+describe('D288：库里的同名旧条目退役（双真相要清掉）', () => {
+  test('★★★ 来源 `vendor:` 的两条退役；使用者自己装的同名技能不动', async () => {
+    const d = await openDaemon({ installVendorSkills: false })
     try {
-      // ① 卸掉 distilly（平台替起草者挂着 ⇒ 删除前会自动摘挂，不该被"还挂着"拦住）
-      const skills = (await d.json<{ skills: Skill[] }>('/api/skills')).skills
-      const target = skills.find((s) => s.name === 'distilly')!
-      const del = await d.json<{ removed: boolean }>(`/api/skills/${target.id}`, { method: 'DELETE' })
-      assert.equal(del.removed, true, '要真的删掉')
+      const ws = await workspaceOf(d.daemon.store)
+      const now = Date.now()
+      const mk = (name: string, sourceRef: string): Skill =>
+        ({
+          id: `01${name.replace(/-/g, '').toUpperCase()}000000000000000000`.slice(0, 26) as Skill['id'],
+          workspaceId: ws.id,
+          name,
+          description: null,
+          body: '# x\n',
+          files: {},
+          verdictSchemaVersion: 1,
+          source: 'local',
+          sourceRef,
+          version: null,
+          createdAt: now,
+          updatedAt: now,
+        }) as Skill
+      await d.daemon.store.insertSkill(mk('distilly', 'vendor:distilly'))
+      await d.daemon.store.insertSkill(mk('skill-creator', 'mine:skill-creator'))
 
-      // ② 拒绝表记住了（/api/identity 说得出"你卸了它"）
-      const id = await d.json<{ declinedVendorSkills: string[] }>('/api/identity')
-      assert.deepEqual(id.declinedVendorSkills, ['distilly'], '卸掉要记进拒绝表')
-
-      // ③ 挂载跟着变成只剩 skill-creator
-      assert.deepEqual(await mountedNames(d.daemon.store), ['skill-creator'])
-
-      // ④ 重启：**不装回来**（这条就是"删得干净"）
-      await d.daemon.close()
-      const again = await openDaemon({ dataDir, workRoot })
-      try {
-        assert.deepEqual(await libraryNames(again.daemon.store), ['skill-creator'], '重启不许把卸掉的装回')
-        assert.deepEqual(await mountedNames(again.daemon.store), ['skill-creator'])
-
-        // ⑤ 装回：重新进库、重新挂上、拒绝表被划掉
-        const restored = await again.json<{ installed: string[] }>('/api/draft-skills/install', {
-          method: 'POST',
-        })
-        assert.deepEqual(restored.installed, ['distilly'], '装回就只装缺的那一份')
-        assert.deepEqual(await libraryNames(again.daemon.store), ['distilly', 'skill-creator'])
-        assert.deepEqual(await mountedNames(again.daemon.store), ['distilly', 'skill-creator'])
-        const after = await again.json<{ declinedVendorSkills: string[] }>('/api/identity')
-        assert.deepEqual(after.declinedVendorSkills, [], '装回之后拒绝表要清掉')
-      } finally {
-        await again.daemon.close()
-      }
-    } finally {
-      await cleanup(dataDir)
-      await cleanup(workRoot)
-    }
-  })
-
-  test('★★★ 两份都卸掉 ⇒ 起草页面照常能开（撤了门禁，D279）', async () => {
-    const d = await openDaemon()
-    try {
-      const skills = (await d.json<{ skills: Skill[] }>('/api/skills')).skills
-      for (const s of skills) {
-        const del = await d.json<{ removed: boolean }>(`/api/skills/${s.id}`, { method: 'DELETE' })
-        assert.equal(del.removed, true, `${s.name} 要能删`)
-      }
-      assert.deepEqual(await libraryNames(d.daemon.store), [])
-      assert.deepEqual(await mountedNames(d.daemon.store), [], '拆光了就什么都不挂')
-      const id = await d.json<{ declinedVendorSkills: string[] }>('/api/identity')
-      assert.deepEqual([...id.declinedVendorSkills].sort(), ['distilly', 'skill-creator'], '两份都要记进拒绝表')
+      const retired = await retireLibraryVendoredDraftSkills({
+        store: d.daemon.store,
+        workspaceId: ws.id,
+      })
+      assert.deepEqual(retired, ['distilly'], '只退役随包装进来的那份')
+      const left = (await d.daemon.store.listSkills(ws.id)).map((s) => s.name).sort()
+      assert.deepEqual(left, ['skill-creator'], '使用者自己的同名技能不动')
     } finally {
       await closeDaemon(d)
     }
   })
+})
+
+describe('D288：注入时支持文件跟着下去', () => {
+  test('★★★ 起草注入带 distilly 的 tools/（不是只剩一个 SKILL.md）', async () => {
+    const d = await openDaemon()
+    try {
+      const ws = await workspaceOf(d.daemon.store)
+      const drafterId = await drafterIdOf(d.daemon.store)
+      const payloads = await loadInjectableSkills(d.daemon.store, {
+        workspaceId: ws.id,
+        libraryIds: [],
+        exclusive: agentSkillOwner(drafterId),
+      })
+      const distilly = payloads.find((p) => p.ref.name === 'distilly')
+      assert.ok(distilly, '要有 distilly')
+      const files = Object.keys(distilly.files ?? {})
+      assert.ok(files.length > 60, `支持文件要一起注入（现在 ${String(files.length)} 个）`)
+      assert.ok(
+        files.some((f) => f.startsWith('tools/')),
+        'tools/ 下的工具文件要跟着（distilly 的写入器就在这儿）',
+      )
+    } finally {
+      await closeDaemon(d)
+    }
+  })
+})
+
+test('★★ 独有技能真的落在磁盘上（人能打开看）', async () => {
+  const d = await openDaemon()
+  try {
+    const dirs = await readdir(`${d.dataDir}/agents`)
+    let found = false
+    for (const dir of dirs) {
+      if (await exists(`${d.dataDir}/agents/${dir}/skills/distilly/SKILL.md`)) found = true
+    }
+    assert.ok(found, 'SKILL.md 要落在 agents/<目录>/skills/distilly/ 下')
+  } finally {
+    await closeDaemon(d)
+  }
 })
