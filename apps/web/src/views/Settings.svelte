@@ -71,10 +71,19 @@
    * 界面自己不猜大小：**压完必须重新拉一次**（写动作成功后界面要跟着数据走）。
    */
   interface LogStorage {
-    collections: Array<{ workspaceId: string; name: string; logBytes: number; snapshotBytes: number }>
+    collections: Array<{
+      workspaceId: string
+      name: string
+      /** ★ D281：`data`（db/，删了丢数据）/ `log`（logs/，删了不影响功能）。 */
+      kind: 'data' | 'log'
+      logBytes: number
+      snapshotBytes: number
+    }>
     logBytes: number
     snapshotBytes: number
     totalBytes: number
+    /** ★ D281：两棵树各占多少（老 daemon 没有这个字段 ⇒ 回落成总数）。 */
+    treeBytes?: { data: number; logs: number }
   }
   let logStorage: LogStorage | null = null
   let compacting = false
@@ -326,7 +335,10 @@
     {#if logStorage}
       <div class="field-row" data-set-storage>
         <span class="faint fs-xs" data-storage-size
-          >{$t('settings.logUsage', { size: humanSize(logStorage.totalBytes) })}</span
+          >{$t('settings.logUsage', {
+            data: humanSize(logStorage.treeBytes?.data ?? logStorage.totalBytes),
+            logs: humanSize(logStorage.treeBytes?.logs ?? 0),
+          })}</span
         >
         <button
           type="button"

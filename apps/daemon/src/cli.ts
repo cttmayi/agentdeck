@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { openDaemonLog } from './daemon-log.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import {
   defaultSkillsRoot,
@@ -510,6 +511,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       })
     }
 
+    /*
+     * ★ D281：daemon 自己的输出也落一份文件——使用者把"日志"定义成**为 DEBUG 用**
+     *   的东西，而过去这一半只在终端里（关掉终端就没了）。规矩见 `daemon-log.ts`：
+     *   只写日志、按天切、留 7 天、写不进去不许影响启动。
+     *
+     * ⚠️ 终端输出**照旧保留**：日志文件是给"事后"看的，终端是给"现在"看的。
+     */
+    const daemonLog = await openDaemonLog({ dir: join(options.dataDir, 'logs', 'daemon') })
     daemon = await startDaemon({
       dataDir: options.dataDir,
       port: options.port,
@@ -524,9 +533,16 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
       ...(options.allowBuiltinEdits ? { allowBuiltinEdits: true } : {}),
       ...(options.skillListPath ? { skillListPath: options.skillListPath } : {}),
-      onInfo: (m) => process.stdout.write(`${m}\n`),
-      onWarn: (m) => process.stderr.write(`[警告] ${m}\n`),
+      onInfo: (m) => {
+        process.stdout.write(`${m}\n`)
+        daemonLog.info(m)
+      },
+      onWarn: (m) => {
+        process.stderr.write(`[警告] ${m}\n`)
+        daemonLog.info(`⚠️ ${m}`)
+      },
     })
+    process.stdout.write(`  日志：${daemonLog.path}（按天切，留 7 天）\n`)
     if (options.githubProxy) {
       // ★ 必须**大声说**：从这里开始，每一次"从 GitHub 装 skill"都会经过第三方主机，
       //   而它能看、也能改内容。这种事实不该只写在帮助文本里等人去读。

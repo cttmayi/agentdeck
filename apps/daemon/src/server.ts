@@ -8,7 +8,6 @@ import { pipeline } from 'node:stream/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   ALL_KINDS,
-  BLOCK_LABELS,
   buildBlocks,
   checkVersionSupport,
   DEFAULT_TEMPLATES,
@@ -164,7 +163,7 @@ import {
   listCrystallizeSources,
   resolveSourceRun,
 } from './crystallize.ts'
-import { lastTextOf } from './run-text.ts'
+import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { diffFileSets } from './text-diff.ts'
 import {
   commitMine,
@@ -1212,6 +1211,26 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    *   ② agent 的输出里满是代码片段与路径，进 prompt 只会把偏见拉偏。
    * ⚠️ 只**读** store，一行都不写（这一层的纪律：不写库、不建 run、不建链接）。
    */
+  /**
+   * ★ D281：**一条 run 的终稿**——功能口径的唯一入口。
+   *
+   * 顺序：先读**结果摘要**（`RunOutcome.finalText`，跑完时由 executor 从流水里算出并落库），
+   * 读不到才回落**流水**（老 run 没有摘要；正在跑的 run 还没收尾）。
+   *
+   * 为什么要有这个函数：这些文本已经从"日志"变成了"功能数据"，散在七八处各写一遍
+   * `lastTextOf(await store.listRunMessages(...))` 就等于**功能仍然依赖日志**——
+   * 清掉 `logs/` 之后它们会一起变空，而那是使用者明确不要的（D281）。
+   */
+  async function finalTextOf(runId: RunId): Promise<string | null> {
+    try {
+      const outcome = await store.readRunOutcome(runId)
+      if (outcome !== null) return outcome.finalText
+    } catch {
+      // 摘要读不出来（文件坏了/被删）⇒ 回落流水，别让整条路断掉
+    }
+    return lastTextOf(await store.listRunMessages(runId))
+  }
+
   const voiceContextProvider = async (
     conversationId: string,
   ): Promise<{ userTexts: string[]; agentTexts: string[] }> => {
@@ -1228,7 +1247,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     for (const turn of recent) {
       if (turn.runId === null) continue
       try {
-        const last = lastTextOf(await store.listRunMessages(turn.runId))
+        const last = await finalTextOf(turn.runId)
         if (last !== null && last !== '') agentTexts.push(last)
       } catch {
         // 这一轮的输出读不出来就算了
@@ -2619,8 +2638,8 @@ async function injectedSkillsOf(
               const final = await waitForRunDone(runId)
               if (final === 'completed') {
                 // ★ 2026-11（统一模型）把关需要产出：收口后带出最后一条文本。
-                const output =
-                  lastTextOf(await store.listRunMessages(runId)) ?? ''
+                // ★ D281：先读结果摘要（功能数据），老 run 才回落流水
+                const output = (await finalTextOf(runId)) ?? ''
                 return { ok: true, runId, output }
               }
               const target = await store.getRun(runId)
@@ -4741,7 +4760,8 @@ async function injectedSkillsOf(
           return
         }
         const existing = await listActiveMemory(store, workspaceId, agentId)
-        const parsed = parseTidyOutput(lastTextOf(await store.listRunMessages(run.id)) ?? '')
+        // ★ D281：整理记忆的输入是"那次 run 的结论"——走结果摘要，不依赖日志
+        const parsed = parseTidyOutput((await finalTextOf(run.id)) ?? '')
         const resolveOld = (texts: readonly string[]): MemoryEntry[] => {
           const out: MemoryEntry[] = []
           for (const t of texts) {
@@ -5974,13 +5994,13 @@ async function injectedSkillsOf(
         sendJson(res, 404, { error: `起草 run 不存在（${draftRunId}）`, code: 'draft_run_not_found' })
         return
       }
-      const messages = await store.listRunMessages(draftRun.id)
-      let task: string | null = null
-      for (const m of messages) {
-        const content = m.content ?? ''
-        if (!content.startsWith(`===== ${BLOCK_LABELS.task} =====`)) continue
-        task = content.slice(`===== ${BLOCK_LABELS.task} =====`.length).trim()
-      }
+      /*
+       * ★ D281：这块文本是**功能数据**（起草页要靠它显示目的/反馈）⇒ 读结果摘要。
+       *   老 run 没有摘要（或者还在跑）⇒ 回落流水，用同一个 `taskBlockOf` 认它——
+       *   "写进摘要的那份"与"这里认的那份"必须同一个实现，否则两边会各认一套。
+       */
+      let task: string | null = (await store.readRunOutcome(draftRun.id))?.taskBlock ?? null
+      if (task === null) task = taskBlockOf(await store.listRunMessages(draftRun.id))
       sendJson(res, 200, { task })
       return
     }
@@ -6085,7 +6105,8 @@ async function injectedSkillsOf(
       } else {
         draftFiles = await readDraftSkillDir(join(await draftTaskDir(draftRunId), 'skill'))
         if (draftFiles === null) {
-          const text = lastTextOf(await store.listRunMessages(draftRun.id))
+          // ★ D281：兜底也读结果摘要——它本身就是"起草 run 的终稿"
+          const text = await finalTextOf(draftRun.id)
           draftFiles = text === null ? {} : { 'SKILL.md': text }
         }
       }
@@ -8256,13 +8277,16 @@ async function injectedSkillsOf(
             continue
           }
           const run = await store.getRun(turn.runId)
+          /*
+           * ★ D281：**回复**（`output`）是功能数据 ⇒ 读结果摘要；老 run 才回落流水。
+           *   `toolCount` 是过程计数、只在流水里有——日志被清掉之后它归零，
+           *   那是"过程正在被清理"的如实表现，不是丢数据。
+           */
           const messages = await store.listRunMessages(turn.runId)
-          // ★ 与任务详情页同一条规则：取**最后一条** text，不是拼接。
-          //   拼接会把"它中途说过一句话又改了主意"变成两段都留着。
-          let output: string | null = null
+          let output: string | null = (await store.readRunOutcome(turn.runId))?.finalText ?? null
           let toolCount = 0
           for (const m of messages) {
-            if (m.type === 'text' && m.content.trim() !== '') output = m.content
+            if (output === null && m.type === 'text' && m.content.trim() !== '') output = m.content
             if (m.type === 'tool_use') toolCount += 1
           }
           view.push({
@@ -8739,7 +8763,8 @@ async function injectedSkillsOf(
          *   标题里的专名，就标成"只对这次成立"（界面默认不勾）。
          *   使用者两次打回的都是这种：调研 Distilly 的对话里整理出「Distilly 本体就是一个 Skill」。
          */
-        const parsed = parseTidyOutput(lastTextOf(messages) ?? '', humanTexts, [
+        // ★ D281：终稿是功能数据（结果摘要）——`messages` 只剩下面 `transcript` 那份全文要用
+        const parsed = parseTidyOutput((await finalTextOf(run.id)) ?? '', humanTexts, [
           conversation.title,
           ...humanTexts.slice(0, 1),
         ])
@@ -8877,8 +8902,8 @@ async function injectedSkillsOf(
       for (const turn of turns) {
         let output: string | null = null
         if (turn.runId) {
-          const messages = await store.listRunMessages(turn.runId)
-          const text = lastTextOf(messages)
+          // ★ D281：每轮的输出就是那条 run 的终稿（结果摘要），不再读流水
+          const text = await finalTextOf(turn.runId)
           output = text === null || text.trim() === '' ? null : text
         }
         tidyTurns.push({ seq: turn.seq, userText: turn.userText, output })
@@ -9310,7 +9335,11 @@ async function injectedSkillsOf(
     return {
       runId,
       status: run.status,
-      output: lastTextOf(messages),
+      /*
+       * ★ D281：`output` 是**功能数据**（结果摘要）——CLI/MCP 拿它当"这次跑出了什么"。
+       *   `transcript` 仍是流水的全文拼接（那是排查性质的；日志被清掉就为空，如实反映）。
+       */
+      output: await finalTextOf(runId),
       transcript: texts.join('\n\n'),
       /**
        * 让它归属的那条任务（自动建的那条）。调用方拿它能在界面里找到这次跑。

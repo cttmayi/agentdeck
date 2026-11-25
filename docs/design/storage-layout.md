@@ -24,6 +24,13 @@
 3. **权威只有一个。** 正文文件（`.md` / `.js`）是权威，索引记录里只留元数据；
    镜像文件的第一句必须写明"改它不生效"。
    两处都能改、谁赢说不清，是本仓库最恨的那类缺陷（"看起来生效了"）。
+4. **功能与日志分两棵树（D281）。** `db/` 是**数据**（删了 = 丢东西），`logs/` 是
+   **只为排查软件问题**的流水（整个删掉，功能不降级）。判据只有一句：
+   **`logs/` 里的任何东西，删掉之后不该有任何功能读不到它要的东西。**
+   反过来说——一个东西如果是功能要的，它**不许**只住在 `logs/` 里。
+   （这条是被一次真实的混淆逼出来的：过去 agent 的回复、任务的最后结果、起草的
+   ③ 任务块**只存在 run 的消息流里**，于是"清日志"等于"清功能"，而使用者对日志的
+   定义很干脆：「我指的日志主要是为软件 DEBUG 用的」。）
 
 ---
 
@@ -54,7 +61,19 @@
 ├── lock                          { pid, startedAt } 单进程锁
 ├── device.json                   { id, name, createdAt, lastSeenAt }
 ├── migrations.json               **迁移账本**（跑过哪些一次性迁移；§14）
-├── workspaces.json               workspace 记录（普通 JSON 数组，**不是日志**，§6）
+│
+├── db/                           ★ 功能数据（D281）：删了 = 丢东西
+│   ├── workspaces.json           workspace 记录（普通 JSON 数组，**不是日志**，§6）
+│   └── workspaces/<wsId>/
+│       ├── collections/<集合>.jsonl(+.snapshot)   任务 / run / 对话 / 技能索引…（§10）
+│       ├── runs/<runId>.json     **这条 run 的结果摘要**（终稿 + ③ 任务块，D281）
+│       └── blobs/<前两位>/<sha256>  内容寻址（不可变，路径即摘要）
+│
+├── logs/                         ★ 只为排查（D281）：整个删掉，功能不降级
+│   ├── daemon/daemon-YYYY-MM-DD.log   daemon 自己的输出（按天切，留 7 天）
+│   └── workspaces/<wsId>/
+│       ├── runs/<runId>.jsonl    这条 run 的消息流（§9，debug 主体）
+│       └── audit/audit.jsonl     审计（跑过什么、用了哪个 CLI 版本与 argv）
 │
 ├── agents/<名字>/                ★ 一个智能体 = 一个目录（§3；**目录名 = 名字的 slug**，D231）
 │   ├── agent.json                结构化（**不含指令正文**）
@@ -86,16 +105,16 @@
 ├── codex-config/                 codex 的受管 CODEX_HOME（§11）
 ├── tool-tmp/                     脚本临时目录（跑完即删）
 │
-└── workspaces/<wsId>/
-    ├── log/<collection>.jsonl    append-only 权威记录（§10）
-    ├── log/<collection>.jsonl.snapshot  压缩后的快照（只有 compact 过才有）
-    ├── blobs/<前两位>/<sha256>   内容寻址（不可变，路径即摘要）
-    └── runs/<runId>/messages.jsonl   这条 run 的消息流（§9）
 ```
 
-> 一句话读法：**凡走 JSONL 日志的都是「会不断变化的业务记录」（`workspaces/<wsId>/log/`），
+> ⚠️ 想看"哪些文件可以放心删"：只看 `logs/`。`db/`、`agents/`、`skills*/`、`workflows/`、
+> `schedules/` 与 `workflow-runs/` 全是**功能数据**，删一个就少一个东西。
+
+> 一句话读法：**凡走 JSONL 的都是「会不断变化的业务记录」（`db/…/collections/`），
 > 凡是一个实体一个目录的都是「一份配置 + 一篇人能读的正文」（`agents/` `workflows/`
-> `schedules/`）**。两种形状不混用——日志用来记"它变过几次"，目录用来记"它现在是什么"。
+> `schedules/`）**。两种形状不混用——JSONL 记"它变过几次"，目录记"它现在是什么"。
+> 而 `logs/` 是**第三类**：它不是业务记录，是**排查材料**（消息流 / 审计 / daemon 输出），
+> 所以它单独一棵树、可以整个删（D281）。
 
 ---
 
@@ -271,8 +290,11 @@ daemon 在装配 `FileStore` 时把"owner → 目录"的解析函数注入进去
 ## 6. 工作区登记表 —— `workspaces.json`（D226，2026-11 已落地）
 
 ```
-~/.agentdeck/data/workspaces.json     一个普通 JSON 数组（今天 1 条），整文件原子写
+~/.agentdeck/data/db/workspaces.json     一个普通 JSON 数组（今天 1 条），整文件原子写
 ```
+
+> ★ D281：它跟着库搬到 `db/` 了。老位置（数据目录根）的那份由启动迁移搬过来
+> （`db/` 里已有就不覆盖，两份都在时会 `warn` 点名叫人确认）。
 
 **改了之前是什么**：`workspaces.jsonl`——与 issue / run 那些**业务集合**共用同一套
 append-only 日志。真机上量到的样子：**一个**工作区、**87 行**、**67 KB**（每次保存设置都是
@@ -291,7 +313,7 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 
 > ⚠️ **这份文件是「数据目录的总钥匙」**：`#stores`（每个 workspace 的日志、runs、blobs）
 > 全是按它登记的 id 打开的。它丢了，daemon 会新建一个「默认工作区」（新 id）——
-> 界面看起来数据全没了，而文件其实还在 `workspaces/<老 id>/` 里。所以装载时有一条
+> 界面看起来数据全没了，而文件其实还在 `db/workspaces/<老 id>/` 里。所以装载时有一条
 > **按数据自愈**的兜底（见下），这是这一轮比"省空间"更重要的那半。
 
 **装载三步**（`FileStore.#loadWorkspaces`）：
@@ -300,7 +322,8 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 2. 读不到且老 `workspaces.jsonl` 还在 ⇒ **回放**（`put` 覆盖 / `patch` 合并 / `del` 删除）
    成最后状态、写进新文件、**核对通过后删掉老文件**（D227；核对不通过就原样留着并报错）；
 3. 还是空的、或**登记表缺了盘上有的工作区** ⇒ **按数据重建**：来源是
-   `workspaces/<id>/` 目录 **+** `agents/<id>/agent.json` 里的 `workspaceId`
+   `db/workspaces/<id>/` 目录（老库还停在 `workspaces/<id>/` 时先搬）**+**
+   `agents/<id>/agent.json` 里的 `workspaceId`
    （智能体是平铺的，不属于哪个工作区目录——只扫目录会在"只有智能体"的数据目录上一无所获）。
    名称在目录里没有留档 ⇒ 用默认名，并打一条 `info` 说清。
 
@@ -414,22 +437,35 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 > 老文件核对通过后被删除，第二次跑 `migrated: null`。新建 / 改正文 / 删除走 HTTP
 > 也各验过一遍（改的是 `task.md`，删的是整个目录）。
 
-## 9. run、消息流、会话
+## 9. run、消息流、会话（D281 重写）
 
-| 位置 | 内容 | 权威 |
-|---|---|---|
-| `workspaces/<ws>/log/run.jsonl` | run 记录（一条 run 一行 put，状态变化是 patch） | **权威** |
-| `workspaces/<ws>/runs/<runId>/messages.jsonl` | 这条 run 的消息流（`{type, seq, at, tool, content, input, output, …}`，**只追加不修改**） | **权威** |
-| `workspaces/<ws>/log/{conversation,chat-turn}.jsonl` | 对话本体 + 回合 | 权威 |
+| 位置 | 内容 | 权威 | 在哪棵树 |
+|---|---|---|---|
+| `db/workspaces/<ws>/collections/run.jsonl` | run 记录（一条 run 一行 put，状态变化是 patch） | **权威** | 数据 |
+| `db/workspaces/<ws>/collections/{conversation,chat-turn}.jsonl` | 对话本体 + 回合 | 权威 | 数据 |
+| `db/workspaces/<ws>/runs/<runId>.json` | **这条 run 的结果摘要**（`finalText` 终稿 + `taskBlock` ③ 任务块） | **权威**（功能读它） | 数据 |
+| `logs/workspaces/<ws>/runs/<runId>.jsonl` | 这条 run 的消息流（`{type, seq, at, tool, content, input, output, …}`，**只追加不修改**） | 权威（**但只为排查**） | 日志 |
 
-**刻意没写 `runs/<runId>/run.json`**：run 记录已经在 `run.jsonl` 里，再存一份就是
-**双份真相**，迟早不一致。`runs/<runId>/` 只放消息流。
+**为什么要有 `result.json`（D281）**：这些文本过去**只存在消息流里**——
+
+* `finalText`：任务详情「最后结果」、对话里 agent 的回复、整理记忆的输入、
+  `/api/tasks/:id/payload` 的 `output`（都是"最后一段非空 text"这一个口径）；
+* `taskBlock`：起草页「这一轮被交代了什么」里那块 ③ 任务。
+
+消息流是**日志**（排查用、可删），而上面这些是**功能**。混在一起的后果是"清日志 =
+清功能"，正是 D281 要拆开的。所以 executor 在**唯一收尾点**（`#finish`）从流水里算出
+这一份写进 `db/`，之后功能**只读它**（读不到才回落流水：老 run 与正在跑的 run）。
+
+> 这不是"双份真相"：写入方只有一个（`#finish`），流水是**原件**（逐条证据），
+> `result.json` 是从原件算出的**派生结果**——两者职责不同，不是一个东西存两处。
 
 **消息流为什么单独存**：一次 run 可能几千条消息，而实体记录是低频状态变更。
-混在一起会让实体日志压缩得又大又频繁。消息**只追加**，所以不需要 `JsonlLog` 那套索引，
+混在一起会让集合压缩得又大又频繁。消息**只追加**，所以不需要 `JsonlLog` 那套索引，
 只维护内存里的 `lastSeq`。
 
-**智能体的聊天回复不在 `chat-turn` 里**：它就是那条 run 的 `messages`（存两份必然分叉）。
+**智能体的聊天回复不在 `chat-turn` 里**：`ChatTurn` 只有你说的那句；回复读
+`RunOutcome.finalText`（先）或那条 run 的流水（后补）。所以删掉 `logs/` 之后，
+对话里 agent 说过什么**仍然在**（`apps/daemon/src/storage-split.test.ts` 钉着）。
 
 ---
 
@@ -449,8 +485,13 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 **白名单就是这条边界的实现**：名单外的文件不会被读、更不会被连带删除；名单内坏掉的一行
 也只影响那一条记录，不会拖垮整份。
 
+**集合也分两棵树（D281）**：`audit` 落在 `logs/workspaces/<ws>/audit/audit.jsonl`
+（审计是"事后追溯"，删了不影响任何功能路径——成本卡读的是 run 记录里的 `usage`），
+其余集合全在 `db/workspaces/<ws>/collections/`。压缩对两者一视同仁（它们都是 `JsonlLog`），
+但**设置页把两个数字分开报**（数据 / 日志），让人知道哪一边可以放心删。
+
 **压缩（compact）＝ 唯一能把日志变小的机制**（D227 起**每次开库自动跑**）：
-把当前状态物化成 `log/<collection>.jsonl.snapshot`，再删掉增量日志。
+把当前状态物化成 `collections/<collection>.jsonl.snapshot`（审计在 `logs/…/audit/`），再删掉增量日志。
 顺序不可颠倒——**先 fsync 快照落地，再删日志**（反过来崩溃会同时丢两者 = 清空工作区）。
 
 判据是两条比例式，**任一**成立就压（`JsonlLog.pendingOps` 是 D227 为此加的）：
@@ -463,14 +504,14 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 只盯条数会漏掉第二种——实测 `skill.jsonl` 按条数算才 88 条，压不动。
 
 > 实测（真数据拷贝）：`skill.jsonl` 4.3 MB → 0（快照 6 KB，13 个技能正文照样读得回来）、
-> `run.jsonl` 1.2 MB → 0（快照 407 KB，397 条运行完好），整个 `log/` 从 **6.9 MB → 415 KB**。
+> `run.jsonl` 1.2 MB → 0（快照 407 KB，397 条运行完好），整个集合目录从 **6.9 MB → 415 KB**。
 > 启动日志逐条打出"从多少降到多少、现存几条"——省了多少必须看得见。
 
 **两个入口**（都不用重启 daemon）：
 
 | 从哪按 | 怎么按 | 看见什么 |
 |---|---|---|
-| 设置页「成本」卡 | 一行「日志占用 1.4 MB」+ 一颗「压缩」（`btn--secondary`）；压完 toast「已压缩，省下 3.2 MB」并**重新拉一次占用** | 体积 + 省了多少 |
+| 设置页「成本」卡 | 一行「数据 1.2 MB · 日志 115 MB」+ 一颗「压缩」（`btn--secondary`）；压完 toast「已压缩，省下 3.2 MB」并**重新拉一次占用** | 体积 + 省了多少 |
 | CLI | `pnpm run cli storage` / `pnpm run cli compact`（`--human` 给人看，默认 JSON） | 同上的数字（JSON 给 agent 用） |
 
 两者打的是同一对接口：`GET /api/maintenance/storage`（按集合列出 `logBytes` / `snapshotBytes`）
@@ -493,6 +534,27 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 隔离的目的只有一个：**用户级的 skill / MCP 不进任务**（`~/.claude/skills/` 里的个人
 skill、`~/.claude.json` 的 `mcpServers` 会拉起 npx/浏览器，天然在任务边界之外）。
 认证不丢的做法是把 `~/.claude/settings.json` 的 `env` 复制进受管目录。
+
+### 11.1 daemon 自己的日志 —— `logs/daemon/`（D281）
+
+```
+logs/daemon/daemon-2026-11-25.log   每行 [ISO 时间] 消息，按天切，留最近 7 天
+```
+
+**为什么有它**：使用者把"日志"定义成**为排查软件问题用的东西**。按这个口径，平台过去
+缺了另一半——run 的流水有（agent 干了什么），而 **daemon 自己的输出没有**：启动对账、
+存储迁移、`⚠ 环境有问题`、随包技能装上没有……全部只打终端（用 systemd 起、双击起、
+关掉终端起，这些字就永远消失了）。
+
+三条规矩（`apps/daemon/src/daemon-log.ts`，`apps/daemon/src/daemon-log.test.ts` 钉着）：
+
+1. **只写日志**：这个文件删掉不影响任何功能（D281 的判据）；
+2. **按天切、留 7 天**：跨天换文件，打开时与跨天时各清一次——一个长跑的 daemon 不该把磁盘写满；
+3. **写不进去不影响启动**：磁盘满/权限不对时只报一次，daemon 照常起来（因为写不了日志而启动
+   失败是本末倒置）。
+
+⚠️ **终端输出照旧保留**：文件是给"事后"看的，终端是给"现在"看的。启动横幅里会印一行
+`日志：<路径>（按天切，留 7 天）`。
 
 ---
 
@@ -530,7 +592,10 @@ skill、`~/.claude.json` 的 `mcpServers` 会拉起 npx/浏览器，天然在任
 
 ## 14. 迁移纪律（含迁移账本 `migrations.json`，D230）
 
-- **幂等**：再跑一次不重复做。现存的三个启动迁移都在 `FileStore.open()` 里按序跑一次：
+- **幂等**：再跑一次不重复做。现存的启动迁移都在 `FileStore.open()` 里按序跑一次：
+  **`#migrateStorageLayout`（D281：`workspaces/<ws>/log/` → `db/…/collections/`、
+  `runs/<id>/messages.jsonl` → `logs/…/runs/<id>.jsonl`、`audit` → `logs/…/audit/`、
+  整棵 `workspaces/` → `db/workspaces/`，搬完才删老目录、任一步失败就整轮作废并保留老目录）**、
   `#migrateAgentsToDirs`（老 `log/agent.jsonl` → 目录）、`#migrateMemoryToAgentDirs`
   （workspace 级记忆 → `agents/<id>/memory.jsonl`，孤儿丢掉并计数）、
   `#migrateSkillsToDisk`（老记录里的正文 → `<skillsRoot>/<名字>/`）；

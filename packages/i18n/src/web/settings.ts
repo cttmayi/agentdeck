@@ -100,7 +100,11 @@ export const settingsText = {
    * ⚠️ 不写解释段落：「日志是 append-only、压缩会把历史折成快照」那种话属于
    *    `docs/design/storage-layout.md`，界面上只需要"占多大 + 按一下"。
    */
-  'settings.logUsage': { zh: '日志占用 {size}', en: 'Logs take {size}' },
+  /**
+   * ★ D281：存储分成两棵树——`db/`（功能数据，**删了丢数据**）与 `logs/`（排查用流水，
+   * **删了不影响功能**）。界面把两个数分开报，人才知道"哪一边可以删"。
+   */
+  'settings.logUsage': { zh: '数据 {data} · 日志 {logs}', en: 'Data {data} · logs {logs}' },
   'settings.compactLogs': { zh: '压缩', en: 'Compact' },
   'settings.compacting': { zh: '压缩中…', en: 'Compacting…' },
   'settings.compactHint': {

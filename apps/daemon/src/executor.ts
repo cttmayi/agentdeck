@@ -58,6 +58,7 @@ const LANGUAGE_NAME: Record<'zh' | 'en', string> = {
   en: 'English',
 }
 import { checkEnvironment } from './environment.ts'
+import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { ensureWorkDir, resolveWorkDir } from './workdir.ts'
 import {
   listActiveMemory,
@@ -1890,6 +1891,26 @@ export class RunExecutor {
       } catch (err) {
         this.#deps.onWarn?.(`run ${runId} 终态写入失败：${String(err)}`)
       }
+    }
+
+    /*
+     * ★ D281：**把功能要的那几段文本落成结果摘要**（`result.json` / sqlite 的 run_outcome）。
+     *
+     * 为什么在这里、且只在这里：`#finish` 是 run 唯一的收尾点，此刻消息流已经写完。
+     * 从此**功能读摘要，排查读流水**——清掉 `logs/` 不会再连累任务详情、对话回复、
+     * 记忆整理、起草任务块。
+     *
+     * ⚠️ 失败了只 warn：run 已经跑完，摘要写不进去不该把它变成失败（同 `#appendAudit`）。
+     */
+    try {
+      const messages = await store.listRunMessages(runId)
+      await store.writeRunOutcome(runId, {
+        finalText: lastTextOf(messages),
+        taskBlock: taskBlockOf(messages),
+        savedAt: this.#now(),
+      })
+    } catch (err) {
+      this.#deps.onWarn?.(`run ${runId} 的结果摘要落库失败（功能不受影响，但清日志后那段文本会丢）：${String(err)}`)
     }
 
     registry.emit(runId, { t: 'terminal', status: terminal, result, error })

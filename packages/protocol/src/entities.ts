@@ -1481,3 +1481,31 @@ export const InboxItem = z.object({
   createdAt: EpochMs,
 })
 export type InboxItem = z.infer<typeof InboxItem>
+
+// ─────────────────────────────────────────────────────────────
+// 一条 run 的「结果」（D281：功能数据，不进日志）
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * ★ D281：这条 run 跑完之后**功能还需要的那几段文本**。
+ *
+ * 为什么单独存一份：这些文本过去**只存在消息流里**（`messages.jsonl`），而消息流是
+ * 排查用的日志——于是"清日志"会连带把功能要的东西清掉：
+ *
+ *   · `finalText`：任务详情「最后结果」、对话里 agent 的回复、整理记忆的输入、
+ *     `/api/tasks/:id/payload` 的 `output` —— 全都是"最后一段非空 text"；
+ *   · `taskBlock`：起草页「这一轮被交代了什么」里那块 ③ 任务（起草按它显示目的/反馈）。
+ *
+ * 写入方**只有一个**：executor 收尾（`#finish`）时从流水里算出这一份落库。
+ * 所以它不是"第二份真相"，而是**原件（流水）+ 摘要（结果）**：流水可以随时清，
+ * 摘要必须一直在。
+ */
+export const RunOutcome = z.object({
+  /** 最后一段非空 text（`lastTextOf` 的口径）。没产出文本 ⇒ null。 */
+  finalText: z.string().nullable(),
+  /** 第一句话里那块 ③ 任务（老记录/没有任务块 ⇒ null）。 */
+  taskBlock: z.string().nullable(),
+  /** 落库时间（排查看：它是哪一次收尾写的）。 */
+  savedAt: EpochMs,
+})
+export type RunOutcome = z.infer<typeof RunOutcome>

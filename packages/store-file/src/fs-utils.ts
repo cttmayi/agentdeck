@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** 目录创建（幂等）。 */
@@ -146,9 +146,27 @@ export class AppendHandle {
 }
 
 /** 存在与否。 */
+/**
+ * 这个**文件**读得出来吗（给"整读一份文件之前先看看在不在"用）。
+ *
+ * ⚠️ 它对**目录**恒为 `false`（底层是 `readFile`，对目录返回 EISDIR）。判"这个目录
+ *   在不在"要用 `pathExists`——D281 的存储迁移就是踩在这上面：用 `exists()` 判
+ *   `workspaces/` 在不在，永远得到 `false`，于是整轮迁移"什么都不用搬"，而且**一条
+ *   日志都没有**（它看起来像"已经搬过了"）。
+ */
 export async function exists(path: string): Promise<boolean> {
   try {
     await readFile(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 这个路径**在不在**（文件或目录都算）。判目录用它，别用 `exists`。 */
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
     return true
   } catch {
     return false
@@ -170,3 +188,41 @@ export async function readBytesOrNull(path: string): Promise<Uint8Array | null> 
 }
 
 export { writeFile, join }
+
+/**
+ * 自底向上删掉**已经空了**的目录，返回"还有东西、所以留着"的目录（相对路径）。
+ *
+ * 为什么需要它：D281 的存储迁移把老目录里的文件一个个搬走之后，老目录只剩空壳。
+ * 整棵 `rename(老, 新)` 不行（新目录已经被搬文件的步骤建出来了，非空 ⇒ ENOTEMPTY），
+ * 而递归 `rm -rf` 又太狠——万一里面还有我们**不认识**的东西，那是使用者的数据。
+ * 所以只删空的，有东西的留下并报出来。
+ */
+export async function removeEmptyDirs(root: string): Promise<string[]> {
+  const leftovers: string[] = []
+  async function walk(dir: string, rel: string): Promise<boolean> {
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    } catch {
+      return true
+    }
+    let allGone = true
+    for (const name of names) {
+      const full = join(dir, name)
+      const childRel = rel === '' ? name : `${rel}/${name}`
+      const info = await stat(full).catch(() => null)
+      if (info === null) continue
+      if (info.isDirectory()) {
+        const empty = await walk(full, childRel)
+        if (!empty) allGone = false
+      } else {
+        allGone = false
+        leftovers.push(childRel)
+      }
+    }
+    if (allGone) await rmdir(dir).catch(() => {})
+    return allGone
+  }
+  await walk(root, '')
+  return leftovers
+}

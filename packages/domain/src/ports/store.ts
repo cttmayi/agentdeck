@@ -17,6 +17,7 @@ import type {
   Run,
   RunId,
   RunMessage,
+  RunOutcome,
   RunStatus,
   Skill,
   SkillId,
@@ -466,6 +467,22 @@ export interface Store {
   appendRunMessage(runId: RunId, message: RunMessage): Promise<void>
   /** 按 `since` 取消息（不含该序号本身）。 */
   listRunMessages(runId: RunId, since?: number): Promise<RunMessage[]>
+
+  /**
+   * ★ D281：写这条 run 的**结果摘要**（终稿 + ③ 任务块）。
+   *
+   * 谁写：**只有** executor 收尾（`#finish`）写一次。谁读：凡是"功能需要那段文本"的
+   * 地方（任务详情的最后结果、对话回复、整理记忆、起草任务块、任务 payload）——
+   * 它们**不再依赖消息流**，所以清掉 `logs/` 之后功能照样完整。
+   *
+   * 为什么不是"把终稿也塞进 Run 记录"：run.jsonl 是状态机记录（每次状态变化追加一条），
+   * 正文跟着它在压缩后会被反复物化；一条 run 一个 `result.json` 更小、更好手看，
+   * 而且删 run 时连带删（`deleteRun` 一并清），不会留孤儿。
+   */
+  writeRunOutcome(runId: RunId, outcome: RunOutcome): Promise<void>
+
+  /** 读这条 run 的结果摘要（没写过 ⇒ null：老 run / 还在跑 / 已被清理）。 */
+  readRunOutcome(runId: RunId): Promise<RunOutcome | null>
   /** 该 run 已产生到第几号消息——页面据此决定补齐起点。 */
   lastRunMessageSeq(runId: RunId): Promise<number>
 

@@ -1,5 +1,5 @@
 import { readFile, readdir, rename, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   ACTIVE_RUN_STATUSES,
   type ExclusiveSkillOwner,
@@ -29,6 +29,7 @@ import type {
   Run,
   RunId,
   RunMessage,
+  RunOutcome,
   RunStatus,
   Skill,
   SkillId,
@@ -41,6 +42,8 @@ import { BlobStore } from './blobs.ts'
 import {
   atomicWrite,
   ensureDir,
+  pathExists,
+  removeEmptyDirs,
   exists,
   readJsonOrNull,
   removeQuietly,
@@ -48,7 +51,7 @@ import {
 } from './fs-utils.ts'
 import { JsonlLog } from './log.ts'
 import { LockHeldError, acquireLock } from './lock.ts'
-import { MessageLog, ensureRunDir, messageLogPath } from './messages.ts'
+import { MessageLog } from './messages.ts'
 import { MIGRATIONS, MigrationLedger } from './migrations.ts'
 import { Mutex, pruneUndefined } from './mutex.ts'
 import { readSkillContent, removeSkillFiles, writeSkillFiles } from './skill-files.ts'
@@ -262,10 +265,17 @@ function isActiveRun(run: Run): boolean {
  */
 /** 日志占用的现状（`GET /api/maintenance/storage` 的返回体）。 */
 export interface LogStorageReport {
-  /** 每个集合两份文件的字节数（`logBytes` = 增量日志，`snapshotBytes` = 已物化的快照）。 */
+  /**
+   * 每个集合两份文件的字节数（`logBytes` = 增量日志，`snapshotBytes` = 已物化的快照）。
+   *
+   * ★ D281：多了 `kind`——集合现在分两棵树：`data`（`db/`，**删了丢数据**）与
+   *   `log`（`logs/`，只有审计，**删了不影响功能**）。界面据此把"数据/日志"分开报。
+   */
   collections: Array<{
     workspaceId: string
     name: string
+    /** 这个集合在哪棵树上。 */
+    kind: 'data' | 'log'
     logBytes: number
     snapshotBytes: number
   }>
@@ -273,6 +283,14 @@ export interface LogStorageReport {
   snapshotBytes: number
   /** 两者之和——界面上那颗「压缩」按钮说的就是它。 */
   totalBytes: number
+  /**
+   * ★ D281：两棵树各占多少（给人看的那个数）。
+   *
+   * `data` = 集合（库）；`logs` = 集合里的审计 + **消息流**（`logs/…/runs/*.jsonl`，
+   * 排查用，可以整个删）。这两个数分开报，是为了让"删日志"这件事在界面上是**安全的**：
+   * 人得先知道哪一边是可以删的。
+   */
+  treeBytes: { data: number; logs: number }
 }
 
 /** 一次压缩的结果（`POST /api/maintenance/compact` 的返回体，也是启动日志的来源）。 */
@@ -346,9 +364,25 @@ function runBelongsToIssueInLog(
   return false
 }
 
-/** 单个 workspace 的数据。 */
+/**
+ * 单个 workspace 的数据。
+ *
+ * ★ D281：**功能数据与日志分两棵树**（使用者："功能和日志分开存储，不要混在一起"）。
+ *
+ *   · `#root`（功能）= `<dataDir>/db/workspaces/<wsId>/`——集合（原 `log/*.jsonl`）、
+ *     每条 run 的 `result.json`、blobs。**删了 = 丢数据。**
+ *   · `#logsRoot`（日志）= `<dataDir>/logs/workspaces/<wsId>/`——`runs/<runId>.jsonl`
+ *     消息流（debug 主体）与 `audit/audit.jsonl`（追溯）。**整个删掉，功能不降级。**
+ *
+ * 这两棵树**不许混**：`logs/` 下只许有消息流与审计（`tests/storage-split.test.ts` 盯着）。
+ * 从前它们都在 `workspaces/<ws>/log/` 与 `workspaces/<ws>/runs/`，而 `chat-turn` 那条
+ * 注释自己写着"智能体的回复就是那条 run 的 messages"——功能正文躺在日志里，
+ * 于是"清日志"与"清数据"变成了同一件事。
+ */
 class WorkspaceStore {
   readonly #root: string
+  /** 这个工作区的**日志**根（`<dataDir>/logs/workspaces/<wsId>`）。 */
+  readonly #logsRoot: string
   readonly #wsId: WorkspaceId
   readonly #fsync: boolean
   readonly #mutex = new Mutex()
@@ -360,17 +394,42 @@ class WorkspaceStore {
 
   #opened = false
 
-  constructor(root: string, wsId: WorkspaceId, fsync: boolean) {
+  constructor(root: string, wsId: WorkspaceId, fsync: boolean, logsRoot: string) {
     this.#root = root
+    this.#logsRoot = logsRoot
     this.#wsId = wsId
     this.#fsync = fsync
     this.blobs = new BlobStore(join(root, 'blobs'))
 
     const logs = {} as Record<CollectionName, JsonlLog<{ id: string }>>
     for (const name of COLLECTIONS) {
-      logs[name] = new JsonlLog<{ id: string }>(join(root, 'log', `${name}.jsonl`), { fsync })
+      logs[name] = new JsonlLog<{ id: string }>(this.collectionPathFor(name), { fsync })
     }
     this.logs = logs
+  }
+
+  /**
+   * 每个集合落在哪棵树上（D281）。
+   *
+   * 只有 `audit` 归日志：它是"事后追溯"，删了不影响任何功能路径（成本卡读的是
+   * run 记录里的 `usage`）。其余集合**全是功能数据**（任务 / run / 对话 / 技能索引…）。
+   */
+  collectionDirFor(name: CollectionName): string {
+    return name === 'audit' ? join(this.#logsRoot, 'audit') : join(this.#root, 'collections')
+  }
+
+  collectionPathFor(name: CollectionName): string {
+    return join(this.collectionDirFor(name), `${name}.jsonl`)
+  }
+
+  /** 这条 run 的**结果**（功能）：`db/workspaces/<ws>/runs/<runId>.json`。 */
+  runOutcomePath(runId: RunId): string {
+    return join(this.#root, 'runs', `${String(runId)}.json`)
+  }
+
+  /** 这条 run 的**消息流**（日志）：`logs/workspaces/<ws>/runs/<runId>.jsonl`。 */
+  messageLogPath(runId: RunId): string {
+    return join(this.#logsRoot, 'runs', `${String(runId)}.jsonl`)
   }
 
   get mutex(): Mutex {
@@ -441,9 +500,10 @@ class WorkspaceStore {
     const key = runId as string
     let log = this.#messages.get(key)
     if (!log) {
-      const dir = join(this.#root, 'runs')
-      await ensureRunDir(dir, runId)
-      log = new MessageLog(messageLogPath(dir, runId), { fsync: this.#fsync })
+      // ★ D281：消息流在**日志树**里（一个 run 一个文件），功能树那边只有 `result.json`
+      const path = this.messageLogPath(runId)
+      await ensureDir(join(this.#logsRoot, 'runs'))
+      log = new MessageLog(path, { fsync: this.#fsync })
       await log.open()
       this.#messages.set(key, log)
     }
@@ -465,7 +525,7 @@ class WorkspaceStore {
 
   /** 消息流文件在磁盘上的路径（仅 deleteRun 删除文件时用）。 */
   messageLogPathOf(runId: RunId): string {
-    return messageLogPath(join(this.#root, 'runs'), runId)
+    return this.messageLogPath(runId)
   }
 
   /*
@@ -579,8 +639,13 @@ export class FileStore implements Store {
    *    的兜底：索引为空、或索引里缺了盘上有的目录 ⇒ 用目录重建登记。
    */
 
-  /** workspace 索引文件的落点。 */
+  /** workspace 索引文件的落点（★ D281：进 `db/`，与库同root）。 */
   #workspacesPath(): string {
+    return join(this.#dbRoot(), 'workspaces.json')
+  }
+
+  /** 老位置（★ D281 之前：数据目录根）——只用于一次性搬迁。 */
+  #legacyWorkspacesIndexPath(): string {
     return join(this.#dataDir, 'workspaces.json')
   }
 
@@ -599,13 +664,17 @@ export class FileStore implements Store {
 
   /** 盘上有哪些 workspace 目录（自愈与"孤儿"检查都靠它）。 */
   async #workspaceDirsOnDisk(): Promise<string[]> {
-    const root = join(this.#dataDir, 'workspaces')
-    try {
-      const names = await readdir(root)
-      return names.filter((n) => !n.startsWith('.'))
-    } catch {
-      return []
+    // ★ D281：先看 `db/workspaces/`；老库还停在数据目录根时，那一步迁移会搬过来
+    for (const root of [join(this.#dbRoot(), 'workspaces'), join(this.#dataDir, 'workspaces')]) {
+      try {
+        const names = await readdir(root)
+        const kept = names.filter((n) => !n.startsWith('.'))
+        if (kept.length > 0) return kept
+      } catch {
+        // 这个位置没有目录 ⇒ 看下一个
+      }
     }
+    return []
   }
 
   /**
@@ -681,7 +750,10 @@ export class FileStore implements Store {
       for (const id of missing) {
         let at = Date.now()
         try {
-          const info = await stat(join(this.#dataDir, 'workspaces', id))
+          // ★ D281：重活之后目录在 `db/workspaces/`；老库可能还停在数据目录根
+          const dbDir = join(this.#dbRoot(), 'workspaces', id)
+          const dir = (await pathExists(dbDir)) ? dbDir : join(this.#dataDir, 'workspaces', id)
+          const info = await stat(dir)
           at = Math.round(info.mtimeMs) || at
         } catch {
           // 目录刚被并发删掉 ⇒ 用当前时间，不影响后面重建
@@ -701,6 +773,161 @@ export class FileStore implements Store {
           `${rebuilt.join('、')}（名称回到默认——原登记表里没有留档）`,
       )
     }
+  }
+
+  /**
+   * ★ D281：**把"功能数据"与"日志"分成两棵树**（使用者："功能和日志分开存储，不要混在一起，
+   * 也不能把功能需要的东西放 log 目录下"）。
+   *
+   * 搬三样东西，各自有明确的归属：
+   *
+   *   `workspaces/<ws>/log/<集合>.jsonl(+.snapshot)` → `db/workspaces/<ws>/collections/`
+   *       ↑ 这是**库**（任务 / run / 对话 / 技能索引…），只是过去叫 log
+   *   `workspaces/<ws>/log/audit.jsonl`             → `logs/workspaces/<ws>/audit/`
+   *       ↑ 事后追溯，删了不影响功能
+   *   `workspaces/<ws>/runs/<id>/messages.jsonl`    → `logs/workspaces/<ws>/runs/<id>.jsonl`
+   *       ↑ 排查用的流水（debug 主体）
+   *   最后 `workspaces/` 整个搬成 `db/workspaces/`；登记表 `workspaces.json` 也进 `db/`。
+   *
+   * 三条纪律（与其它迁移同源，`migrations.ts` 里那张档位表）：
+   *   · **判据便宜就不门账本**：先 stat 一眼 `db/workspaces` 在不在，在 ⇒ 什么都不做
+   *     （正常启动只花一次 stat）；
+   *   · **搬完才删**：每个文件都是 `rename`（同盘瞬间完成、原子）；任何一步失败 ⇒
+   *     **保留老目录**、warn 出来，下一轮再试（不写标记）；
+   *   · **幂等**：老目录不在、新目录在 ⇒ 跳过；中途搬了一半（老目录里只剩部分集合）
+   *     ⇒ 再跑一次会接着搬剩下的。
+   *
+   * ⚠️ 这一步**早于** `#loadWorkspaces()`：登记表的路径也跟着变了，必须先搬再读，
+   *   否则第一次启动会读不到登记表、按目录自愈出一堆"默认工作区"。
+   */
+  async #migrateStorageLayout(): Promise<void> {
+    const dbRoot = this.#dbRoot()
+    const logsRoot = this.#logsRoot()
+    const legacyWorkspaces = join(this.#dataDir, 'workspaces')
+    const dbWorkspaces = join(dbRoot, 'workspaces')
+
+    // ⚠️ 判**目录**必须用 `pathExists`：`exists()` 底层是 readFile，对目录恒为 false
+    //   （第一版就踩在这里——整轮迁移"什么都没搬"却一条日志都没有，看起来像已搬过）
+    const legacyThere = await pathExists(legacyWorkspaces)
+    const dbThere = await pathExists(dbWorkspaces)
+    if (!legacyThere) {
+      // 新库（或已经搬过）：只把老位置的登记表搬进来（判据同样便宜）
+      await this.#moveFileIfNeeded(this.#legacyWorkspacesIndexPath(), this.#workspacesPath())
+      return
+    }
+
+    let wsIds: string[] = []
+    try {
+      wsIds = (await readdir(legacyWorkspaces)).filter((n) => !n.startsWith('.'))
+    } catch (err) {
+      this.#onInfo(`⚠️ 存储分层迁移：读不了老目录 ${legacyWorkspaces}（数据没动）：${String(err)}`)
+      return
+    }
+
+    let movedCollections = 0
+    let movedMessages = 0
+    let movedAudit = 0
+    const failures: string[] = []
+    for (const wsId of wsIds) {
+      const legacyWs = join(legacyWorkspaces, wsId)
+      const logsWs = join(logsRoot, 'workspaces', wsId)
+      // ① 消息流：`runs/<id>/messages.jsonl` → `logs/.../runs/<id>.jsonl`
+      try {
+        const legacyRuns = join(legacyWs, 'runs')
+        const runIds = await readdir(legacyRuns).catch(() => [] as string[])
+        for (const runId of runIds) {
+          const from = join(legacyRuns, runId, 'messages.jsonl')
+          const to = join(logsWs, 'runs', `${runId}.jsonl`)
+          if (!(await exists(from))) continue
+          if (await this.#moveFileIfNeeded(from, to)) movedMessages += 1
+          // 空掉的 run 目录顺手删（老形状是"一个 run 一个目录"）
+          await removeQuietly(join(legacyRuns, runId))
+        }
+      } catch (err) {
+        failures.push(`消息流 ${wsId}：${String(err)}`)
+      }
+      // ② 集合：`log/<集合>.jsonl` → `db/.../collections/`（audit 去 logs/）
+      try {
+        const legacyLog = join(legacyWs, 'log')
+        const names = await readdir(legacyLog).catch(() => [] as string[])
+        for (const name of names) {
+          const from = join(legacyLog, name)
+          const isAudit = name.startsWith('audit.jsonl')
+          const to = isAudit
+            ? join(logsWs, 'audit', name)
+            : join(dbWorkspaces, wsId, 'collections', name)
+          if (await this.#moveFileIfNeeded(from, to)) {
+            if (isAudit) movedAudit += 1
+            else movedCollections += 1
+          }
+        }
+        await removeQuietly(legacyLog)
+      } catch (err) {
+        failures.push(`集合 ${wsId}：${String(err)}`)
+      }
+    }
+
+    // ③ blobs（功能数据，跟着库走）
+    for (const wsId of wsIds) {
+      const from = join(legacyWorkspaces, wsId, 'blobs')
+      const to = join(dbWorkspaces, wsId, 'blobs')
+      if (await pathExists(from)) {
+        try {
+          await rename(from, to)
+        } catch {
+          // 目标已存在（搬过一半）⇒ 保留老目录，交给人工（宁可多一份也不要半份）
+          failures.push(`blobs ${wsId}：目标已存在，老目录留着`)
+        }
+      }
+    }
+
+    if (failures.length > 0) {
+      this.#onInfo(
+        `⚠️ 存储分层迁移**没搬完**（老目录原样保留，下次启动再试）：${failures.join('；')}`,
+      )
+      return
+    }
+
+    /*
+     * ④ 收尾：老目录此刻已经**空壳**（文件都搬走了）。
+     *
+     * ⚠️ 这里**刻意不整棵 rename**：`db/workspaces/<ws>/collections/` 已经在搬文件时
+     *   建出来了 ⇒ `rename(老, 新)` 会 ENOTEMPTY（第一版就是这么失败的，还顺便让日志里
+     *   出现了"已搬成"的假话）。改成**自底向上删空目录**：只删已经空了的，
+     *   还有东西（不认识的残留）就留着并 warn——删空壳是清场，删数据不是。
+     */
+    const leftovers = await removeEmptyDirs(legacyWorkspaces)
+    if (leftovers.length > 0) {
+      this.#onInfo(
+        `⚠️ 存储分层迁移：老目录 ${legacyWorkspaces} 里还有不认识的东西，原样留着：` +
+          leftovers.join('、'),
+      )
+    }
+    await this.#moveFileIfNeeded(this.#legacyWorkspacesIndexPath(), this.#workspacesPath())
+
+    if (movedCollections + movedMessages + movedAudit > 0) {
+      this.#onInfo(
+        `存储已分层（D281）：集合 ${movedCollections} 个文件 → db/workspaces/<ws>/collections/，` +
+          `消息流 ${movedMessages} 个 → logs/workspaces/<ws>/runs/，审计 ${movedAudit} 个 → logs/workspaces/<ws>/audit/` +
+          '；logs/ 只留消息流与审计，其余都在 db/',
+      )
+    }
+  }
+
+  /**
+   * `rename` 一个文件（自动建父目录）；**目标已存在就不动**（幂等、且绝不覆盖）。
+   * 返回是否真的搬了。
+   */
+  async #moveFileIfNeeded(from: string, to: string): Promise<boolean> {
+    if (!(await exists(from))) return false
+    if (await exists(to)) {
+      // 两边都有：以新位置为准（它可能已经更新），老文件留着让人看（不静默删数据）
+      this.#onInfo(`⚠️ 迁移遇到"两处都有"：${from} 与 ${to} 同时存在，保留老文件不覆盖`)
+      return false
+    }
+    await ensureDir(dirname(to))
+    await rename(from, to)
+    return true
   }
 
   /**
@@ -791,6 +1018,12 @@ export class FileStore implements Store {
     )
     // 锁必须在读日志之前拿到，否则第二个进程会先读到一半状态
     store.#releaseLock = await acquireLock(dataDir)
+    /*
+     * ★ D281：**先分层再读**——登记表、集合、消息流都可能还在老位置（`workspaces/<ws>/log/`、
+     *   `workspaces/<ws>/runs/`）。必须在 `#loadWorkspaces()` 之前搬，否则第一次启动会
+     *   读不到登记表、按目录自愈出一堆"默认工作区"（那条自愈本身是对的，但在这里是错的）。
+     */
+    await store.#migrateStorageLayout()
     await store.#loadWorkspaces()
 
     // 预加载所有已知 workspace。
@@ -920,7 +1153,8 @@ export class FileStore implements Store {
     for (const ws of this.#stores.values()) {
       for (const name of COLLECTIONS) {
         const log = ws.logs[name]
-        const path = join(ws.root, 'log', `${name}.jsonl`)
+        // ★ D281：集合可能落在两棵树上（`audit` 在 logs/）⇒ 路径只从 WorkspaceStore 取
+        const path = ws.collectionPathFor(name)
         const before = await stat(path).then((s) => s.size).catch(() => 0)
         if (before === 0) continue
         // 只 stat，不序列化（D230）：快照字节数是"当前状态有多大"的够用近似
@@ -977,16 +1211,62 @@ export class FileStore implements Store {
     const collections: LogStorageReport['collections'] = []
     for (const ws of this.#stores.values()) {
       for (const name of COLLECTIONS) {
-        const base = join(ws.root, 'log', `${name}.jsonl`)
+        const base = ws.collectionPathFor(name)
         const logBytes = await stat(base).then((s) => s.size).catch(() => 0)
         const snapshotBytes = await stat(`${base}.snapshot`).then((s) => s.size).catch(() => 0)
         if (logBytes === 0 && snapshotBytes === 0) continue
-        collections.push({ workspaceId: String(ws.workspaceId), name, logBytes, snapshotBytes })
+        collections.push({
+          workspaceId: String(ws.workspaceId),
+          name,
+          kind: name === 'audit' ? 'log' : 'data',
+          logBytes,
+          snapshotBytes,
+        })
       }
     }
     const logBytes = collections.reduce((n, c) => n + c.logBytes, 0)
     const snapshotBytes = collections.reduce((n, c) => n + c.snapshotBytes, 0)
-    return { collections, logBytes, snapshotBytes, totalBytes: logBytes + snapshotBytes }
+    // ★ D281：两棵树各占多少（集合按 `kind` 归队；消息流只算在 logs 那边）
+    let dataTree = 0
+    let logsTree = 0
+    for (const c of collections) {
+      const bytes = c.logBytes + c.snapshotBytes
+      if (c.kind === 'data') dataTree += bytes
+      else logsTree += bytes
+    }
+    logsTree += await this.#messageLogsBytes()
+    return {
+      collections,
+      logBytes,
+      snapshotBytes,
+      totalBytes: logBytes + snapshotBytes,
+      treeBytes: { data: dataTree, logs: logsTree },
+    }
+  }
+
+  /**
+   * `logs/` 下所有 run 消息流的总字节数（★ D281：给"数据/日志各占多少"那个数用）。
+   *
+   * 为什么单独算：消息流**不是集合**（一个 run 一个文件），所以它不在这份
+   * `collections` 列表里；而它恰恰是"可以整个删掉"的那一半里最大的一块，
+   * 不报出来就没人知道删它能省多少。
+   */
+  async #messageLogsBytes(): Promise<number> {
+    let total = 0
+    const root = join(this.#logsRoot(), 'workspaces')
+    const wsIds = await readdir(root).catch(() => [] as string[])
+    for (const wsId of wsIds) {
+      const runsDir = join(root, wsId, 'runs')
+      const names = await readdir(runsDir).catch(() => [] as string[])
+      for (const name of names) {
+        if (!name.endsWith('.jsonl')) continue
+        const size = await stat(join(runsDir, name))
+          .then((st) => st.size)
+          .catch(() => 0)
+        total += size
+      }
+    }
+    return total
   }
 
   /**
@@ -1051,12 +1331,12 @@ export class FileStore implements Store {
   /** 删掉每个 workspace 的 `log/agent.jsonl`（D111：迁移完成后老记录不再有读者）。 */
   async #removeLegacyAgentLogs(): Promise<void> {
     for (const ws of this.#stores.values()) {
-      await removeQuietly(join(ws.root, 'log', 'agent.jsonl'))
+      await removeQuietly(ws.collectionPathFor('agent'))
     }
   }
 
   /**
-   * 把老 workspace 级记忆（`log/memory.jsonl`）迁进智能体目录
+   * 把老 workspace 级记忆（集合 `memory` 的那份日志）迁进智能体目录
    * （`agents/<id>/memory.jsonl`）（D112，2026-11）。
    *
    * 为什么迁：使用者纠正过——"记忆应该是智能体自己的，不是智能体之间也共享"。
@@ -1076,7 +1356,7 @@ export class FileStore implements Store {
   async #migrateMemoryToAgentDirs(): Promise<{ dropped: number }> {
     let hasLegacy = false
     for (const ws of this.#stores.values()) {
-      if (await exists(join(ws.root, 'log', 'memory.jsonl'))) {
+      if (await exists(ws.collectionPathFor('memory'))) {
         hasLegacy = true
         break
       }
@@ -1086,7 +1366,7 @@ export class FileStore implements Store {
     let dropped = 0
     await this.#agentsMutex.run(async () => {
       for (const ws of this.#stores.values()) {
-        const legacyPath = join(ws.root, 'log', 'memory.jsonl')
+        const legacyPath = ws.collectionPathFor('memory')
         if (!(await exists(legacyPath))) continue
         const legacy = new JsonlLog<MemoryEntry & { id: string }>(legacyPath, { fsync: false })
         await legacy.open()
@@ -1102,7 +1382,7 @@ export class FileStore implements Store {
       }
     })
     for (const ws of this.#stores.values()) {
-      await removeQuietly(join(ws.root, 'log', 'memory.jsonl'))
+      await removeQuietly(ws.collectionPathFor('memory'))
     }
     if (dropped > 0) {
       this.#onInfo(
@@ -1170,11 +1450,26 @@ export class FileStore implements Store {
     return this.#meta.formatVersion
   }
 
+  /** 功能数据根（`<dataDir>/db`）：集合、每 run 的 result.json、blobs 与登记表。 */
+  #dbRoot(): string {
+    return join(this.#dataDir, 'db')
+  }
+
+  /** 日志根（`<dataDir>/logs`）：消息流与审计。整个删掉**不影响功能**。 */
+  #logsRoot(): string {
+    return join(this.#dataDir, 'logs')
+  }
+
   async #ws(workspaceId: WorkspaceId): Promise<WorkspaceStore> {
     const key = workspaceId as string
     let ws = this.#stores.get(key)
     if (!ws) {
-      ws = new WorkspaceStore(join(this.#dataDir, 'workspaces', key), workspaceId, this.#fsync)
+      ws = new WorkspaceStore(
+        join(this.#dbRoot(), 'workspaces', key),
+        workspaceId,
+        this.#fsync,
+        join(this.#logsRoot(), 'workspaces', key),
+      )
       await ws.open()
       this.#stores.set(key, ws)
     }
@@ -1838,7 +2133,9 @@ export class FileStore implements Store {
     //    也会在下次 close 时踩到 ENOENT）。
     await ws.closeMessageLog(id)
     await removeQuietly(ws.messageLogPathOf(id))
-    // ⑤ run 记录本体
+    // ⑤ 结果摘要（★ D281：功能数据，与消息流分两棵树，但删 run 时一起清）
+    await removeQuietly(ws.runOutcomePath(id))
+    // ⑥ run 记录本体
     await ws.run().del(id)
   }
 
@@ -1984,6 +2281,25 @@ export class FileStore implements Store {
     const ws = await this.#findWorkspaceOfRun(runId)
     const log = await ws.mutex.run(async () => ws.messageLogFor(runId))
     return log.read(since)
+  }
+
+  /**
+   * ★ D281：这条 run 的**结果摘要**（功能数据）——`db/workspaces/<ws>/runs/<runId>.json`。
+   *
+   * 与消息流（`logs/…/runs/<runId>.jsonl`）**物理分开**：清日志不会碰到它。
+   */
+  async writeRunOutcome(runId: RunId, outcome: RunOutcome): Promise<void> {
+    const ws = await this.#findWorkspaceOfRun(runId)
+    await ws.mutex.run(async () => {
+      const path = ws.runOutcomePath(runId)
+      await ensureDir(dirname(path))
+      await atomicWrite(path, `${JSON.stringify(outcome, null, 2)}\n`)
+    })
+  }
+
+  async readRunOutcome(runId: RunId): Promise<RunOutcome | null> {
+    const ws = await this.#findWorkspaceOfRun(runId)
+    return readJsonOrNull<RunOutcome>(ws.runOutcomePath(runId))
   }
 
   async lastRunMessageSeq(runId: RunId): Promise<number> {

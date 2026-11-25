@@ -30,6 +30,7 @@ import type {
   Run,
   RunId,
   RunMessage,
+  RunOutcome,
   RunStatus,
   Skill,
   SkillId,
@@ -385,6 +386,17 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS run_workspace ON run(workspace_id, status)`,
   `CREATE INDEX IF NOT EXISTS run_work_dir ON run(work_dir, status)`,
   `CREATE INDEX IF NOT EXISTS run_subject_agent ON run(subject_type, subject_id, agent_id, status)`,
+  /*
+   * ★ D281：run 的**结果摘要**（终稿 + ③ 任务块）。
+   *
+   * 文件适配器把它落成 `db/…/runs/<runId>.json`（与日志分两棵树）；这边单独一张表——
+   * 同样是"功能数据、单独存放、删 run 时一起删"。**不塞进 `run.json`**：那份记录是
+   * 状态机（每次状态变化整条重写），正文跟着它写来写去没有意义。
+   */
+  `CREATE TABLE IF NOT EXISTS run_outcome (
+     run_id TEXT PRIMARY KEY,
+     json TEXT NOT NULL
+   )`,
 
   /*
    * ⚠️ 2026-11（D125）：这里原来是 `verdict` 表与它的 `verdict_run` 索引（判决按
@@ -690,6 +702,12 @@ const NAMED_SQL = {
   messageInsert: `INSERT INTO run_message(run_id, seq, json) VALUES(?, ?, ?)`,
   messagesSince: `SELECT json FROM run_message WHERE run_id = ? AND seq > ? ORDER BY seq, rowid`,
   messageLastSeq: `SELECT MAX(seq) AS last FROM run_message WHERE run_id = ?`,
+
+  // ── run 的结果摘要（D281）──
+  runOutcomeUpsert: `INSERT INTO run_outcome(run_id, json) VALUES(?, ?)
+     ON CONFLICT(run_id) DO UPDATE SET json = excluded.json`,
+  runOutcomeSelect: `SELECT json FROM run_outcome WHERE run_id = ?`,
+  runOutcomeDelete: `DELETE FROM run_outcome WHERE run_id = ?`,
 
   // ── 内容寻址 ──
   blobPut: `INSERT INTO blob(ref, bytes) VALUES(?, ?) ON CONFLICT(ref) DO NOTHING`,
@@ -1349,9 +1367,10 @@ export class SqliteStore implements Store {
      *   读者遇到。为了清死数据而在删除路径上多开一句 SQL，等于把删除语义绑在一份
      *   没人读的数据上。老库想彻底清掉的话，那是迁移工具的活。
      */
-    // ③ artifacts、④ 消息流、⑤ run 本体
+    // ③ artifacts、④ 消息流、⑤ 结果摘要（D281）、⑥ run 本体
     this.#named('artifactsDeleteByRun').run(id as string)
     this.#named('runMessagesDeleteByRun').run(id as string)
+    this.#named('runOutcomeDelete').run(id as string)
     this.#stmt('del:run').run(id as string)
     return true
   }
@@ -1492,6 +1511,26 @@ export class SqliteStore implements Store {
     const row = this.#named('messageLastSeq').get(runId as string) as { last: number | null }
     // 没有消息时 -1：与文件适配器一致（它是从 -1 起算的），不是 0
     return row.last ?? -1
+  }
+
+  /*
+   * ★ D281：run 的**结果摘要**（终稿 + ③ 任务块）。
+   *
+   * 文件适配器把它单独落一个 `result.json`，为的是"清日志不影响功能"；sqlite 这边
+   * 本来就分不清"日志表"与"业务表"（都在同一个库里），所以直接存 `run.outcome`
+   * 一列即可——**语义与文件适配器一致**（写一次、读一次、删 run 时一起没）。
+   */
+  async writeRunOutcome(runId: RunId, outcome: RunOutcome): Promise<void> {
+    this.#requireRun(runId)
+    this.#named('runOutcomeUpsert').run(runId as string, JSON.stringify(outcome))
+  }
+
+  async readRunOutcome(runId: RunId): Promise<RunOutcome | null> {
+    const row = this.#named('runOutcomeSelect').get(runId as string) as
+      | { json: string }
+      | undefined
+    if (!row) return null
+    return JSON.parse(row.json) as RunOutcome
   }
 
   /**

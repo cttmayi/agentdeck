@@ -65,3 +65,27 @@ export function lastTextOf(
   }
   return last
 }
+
+/**
+ * ★ D281：这条 run 被交代的 **③ 任务**（第一句话里那一块）。
+ *
+ * 为什么抽出来：起草页要显示"这一轮被交代了什么"（目的 / 反馈），过去是**扫消息流**
+ * 找 `===== 任务 =====` 这一行（`server.ts` 里那段，分批第 210 批）。现在这份文本要
+ * 落到**功能数据**里（`RunOutcome.taskBlock`），所以"怎么从流水里认出它"必须有唯一一个
+ * 实现——否则"写进 result 的那份"与"页面上显示的那份"会各认一套。
+ *
+ * 口径：**最后一条**以该标签开头的消息（重投递时以后来的为准），取标签之后的全部内容。
+ */
+export function taskBlockOf(
+  messages: Array<{ type: string; content: string }>,
+  label: string = '③ 任务',
+): string | null {
+  const marker = `===== ${label} =====`
+  let block: string | null = null
+  for (const m of messages) {
+    const content = m.content ?? ''
+    if (!content.startsWith(marker)) continue
+    block = content.slice(marker.length).trim()
+  }
+  return block
+}

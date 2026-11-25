@@ -1,3 +1,17 @@
+/**
+ * ★ D281：**功能数据与日志分两棵树**——测试里取路径也照这个口径，别再写死 `log/`。
+ *
+ *  · `db/workspaces/<ws>/collections/<集合>.jsonl`  —— 集合（= 库）
+ *  · `logs/workspaces/<ws>/runs/<runId>.jsonl`      —— 消息流（debug 流水）
+ *  · `db/workspaces/<ws>/runs/<runId>.json`         —— 这条 run 的结果摘要（功能）
+ */
+const wsCollections = (d: string, ws: string): string => join(d, 'db', 'workspaces', ws, 'collections')
+const wsCollection = (d: string, ws: string, name: string): string =>
+  join(wsCollections(d, ws), `${name}.jsonl`)
+const wsLogsDir = (d: string, ws: string): string => join(d, 'logs', 'workspaces', ws)
+const runLogPath = (d: string, ws: string, runId: string): string =>
+  join(wsLogsDir(d, ws), 'runs', `${runId}.jsonl`)
+
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -234,7 +248,7 @@ describe('★ D226：workspace 登记表是普通 JSON（不是日志）', () =>
       await st.insertWorkspace(ws('ws-a', '甲改名'))
       await st.close()
 
-      const raw = await readFile(join(d, 'workspaces.json'), 'utf8')
+      const raw = await readFile(join(d, 'db', 'workspaces.json'), 'utf8')
       const list = JSON.parse(raw) as Array<{ id: string; name: string }>
       assert.equal(list.length, 1, '同一条两次写 ⇒ 文件里仍是一条（覆盖，不是追加）')
       assert.equal(list[0]!.name, '甲改名', '后写的赢')
@@ -277,7 +291,7 @@ describe('★ D226：workspace 登记表是普通 JSON（不是日志）', () =>
        */
       await assert.rejects(() => readFile(join(d, 'workspaces.jsonl'), 'utf8'))
       await assert.rejects(() => readFile(join(d, 'workspaces.jsonl.migrated'), 'utf8'))
-      const list = JSON.parse(await readFile(join(d, 'workspaces.json'), 'utf8')) as unknown[]
+      const list = JSON.parse(await readFile(join(d, 'db', 'workspaces.json'), 'utf8')) as unknown[]
       assert.equal(list.length, 1)
     } finally {
       await cleanup(d)
@@ -293,7 +307,7 @@ describe('★ D226：workspace 登记表是普通 JSON（不是日志）', () =>
       await a.close()
 
       // 手工删掉登记表：模拟"这份文件丢了/坏了"
-      await rm(join(d, 'workspaces.json'), { force: true })
+      await rm(join(d, 'db', 'workspaces.json'), { force: true })
 
       const b = await FileStore.open({ dataDir: d, fsync: false })
       /*
@@ -306,7 +320,7 @@ describe('★ D226：workspace 登记表是普通 JSON（不是日志）', () =>
       await b.close()
       // 重建结果已经落盘
       assert.equal(
-        (JSON.parse(await readFile(join(d, 'workspaces.json'), 'utf8')) as unknown[]).length,
+        (JSON.parse(await readFile(join(d, 'db', 'workspaces.json'), 'utf8')) as unknown[]).length,
         1,
       )
     } finally {
@@ -321,7 +335,8 @@ describe('★ D226：workspace 登记表是普通 JSON（不是日志）', () =>
       await a.insertWorkspace(ws('ws-a', '甲'))
       await a.close()
       // 造一个"盘上有、登记表里没有"的目录（比如另一份数据被拷进来）
-      await mkdir(join(d, 'workspaces', 'ws-b'), { recursive: true })
+      // ★ D281：工作区目录现在在 `db/workspaces/` 下（老位置由启动迁移搬过去）
+      await mkdir(join(d, 'db', 'workspaces', 'ws-b'), { recursive: true })
 
       const b = await FileStore.open({ dataDir: d, fsync: false })
       assert.deepEqual((await b.listWorkspaceIds()).sort(), ['ws-a', 'ws-b'])
@@ -355,7 +370,7 @@ describe('★ D227：日志回收（compact 终于有调用点）与迁移留档
       )
       // 物化之后：状态还在（最后一版），快照文件在
       assert.equal((await b.getSkill(skillId('s1')))?.name, 'bloat')
-      await access(join(d, 'workspaces', String(WS), 'log', 'skill.jsonl.snapshot'))
+      await access(`${wsCollection(d, String(WS), 'skill')}.snapshot`)
       await b.close()
     } finally {
       await cleanup(d)
@@ -687,7 +702,7 @@ describe('★ D230：迁移账本（`migrations.json`）——判据贵的迁移
        * `skills-to-disk` 的判据是内存里看记录有没有 body——便宜，所以**不门住**，
        * 它应该照常把正文落盘。这条与上一条成对：贵的不扫、便宜的照跑。
        */
-      const logDir = join(d, 'workspaces', String(WS), 'log')
+      const logDir = wsCollections(d, String(WS))
       await mkdir(logDir, { recursive: true })
       await writeFile(
         join(logDir, 'skill.jsonl'),
@@ -1230,7 +1245,7 @@ describe('deleteRun：删掉一条 run 连同它派生的一切', () => {
       await assert.rejects(() => s.listRunMessages(rid), /找不到 run/)
       // 消息流文件真的从磁盘上没了
       await assert.rejects(
-        access(join(d, 'runs', 'r-iso', 'messages.jsonl')),
+        access(runLogPath(d, String(WS), 'r-iso')),
         (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
       )
       // 第二次删：本来就没有，不是错误
@@ -1397,7 +1412,7 @@ describe('deleteIssue：删掉一条任务连同挂它名下的一切', () => {
       assert.equal(await s.getRun(runId('r-review')), null)
       // 消息流文件也删了
       await assert.rejects(
-        access(join(d, 'runs', 'r-exec', 'messages.jsonl')),
+        access(runLogPath(d, String(WS), 'r-exec')),
         (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
       )
       // 聊天 run 安然无恙
@@ -1425,7 +1440,7 @@ describe('deleteIssue：删掉一条任务连同挂它名下的一切', () => {
 //    目录改成显式安装"撤掉，见 D73）。
 describe('技能内容落盘：正文与支持文件存成真文件', () => {
   const WS2 = wsId('ws-skilldisk')
-  const skillLogPath = (d: string): string => join(d, 'workspaces', WS2, 'log', 'skill.jsonl')
+  const skillLogPath = (d: string): string => wsCollection(d, WS2, 'skill')
 
   async function openStore(): Promise<{ d: string; s: FileStore }> {
     const d = await makeTempDir('skilldisk')
@@ -1674,7 +1689,7 @@ describe('技能内容落盘：正文与支持文件存成真文件', () => {
 // 安装根（`skillsRoot`）不受影响：安装的照旧落那边。
 describe('技能双根（D80）：mine 落提炼根，与安装根分离', () => {
   const WS3 = wsId('ws-mine')
-  const mineLogPath = (d: string): string => join(d, 'workspaces', WS3, 'log', 'skill.jsonl')
+  const mineLogPath = (d: string): string => wsCollection(d, WS3, 'skill')
 
   async function openStore(): Promise<{ d: string; s: FileStore }> {
     const d = await makeTempDir('mine-root')
@@ -1824,9 +1839,9 @@ describe('技能双根（D80）：mine 落提炼根，与安装根分离', () =>
         createdAt: 1,
         updatedAt: 1,
       }
-      await mkdir(join(d, 'workspaces', String(ws), 'log'), { recursive: true })
+      await mkdir(wsCollections(d, String(ws)), { recursive: true })
       await writeFile(
-        join(d, 'workspaces', String(ws), 'log', 'skill.jsonl'),
+        wsCollection(d, String(ws), 'skill'),
         `${JSON.stringify({ seq: 1, at: 1, op: 'put', id: 'sk-legacy', value: legacy })}\n`,
         'utf8',
       )
@@ -1846,7 +1861,7 @@ describe('技能双根（D80）：mine 落提炼根，与安装根分离', () =>
        *   开库后再改文件，它看不到）。
        */
       await writeFile(
-        join(d, 'workspaces', String(ws), 'log', 'skill.jsonl'),
+        wsCollection(d, String(ws), 'skill'),
         `${JSON.stringify({ seq: 1, at: 1, op: 'put', id: 'sk-legacy', value: legacy })}\n` +
           `${JSON.stringify({
             seq: 2,

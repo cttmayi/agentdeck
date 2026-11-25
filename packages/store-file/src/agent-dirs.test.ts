@@ -313,9 +313,11 @@ describe('老 JSONL → 目录的迁移（D111）', () => {
 
       // 第二轮前：**模拟备份/拷贝把老 jsonl 放回来**——jsonl 已经在上一次 open 里
       // 删掉了，能把它放回来的只有"人/备份"。标记在 ⇒ 不许重迁复活。
+      // ★ D281：集合现在住在 `db/workspaces/<ws>/collections/`（搬家之后"老位置"就是它）
       const now = Date.now()
+      await mkdir(join(d2, 'db', 'workspaces', String(WS), 'collections'), { recursive: true })
       await appendFile(
-        join(d2, 'workspaces', String(WS), 'log', 'agent.jsonl'),
+        join(d2, 'db', 'workspaces', String(WS), 'collections', 'agent.jsonl'),
         JSON.stringify({ seq: 1, at: now, op: 'put', id: 'old-zombie', value: mk('old-zombie', { instructions: '老正文' }) }) + '\n',
       )
       const s2 = await FileStore.open({ dataDir: d2, fsync: false })
