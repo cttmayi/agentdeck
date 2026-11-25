@@ -32,6 +32,12 @@
      *    （任务页的新建态就是 `'detail-head create-head'`）。
      */
     headClass = 'detail-head',
+    /**
+     * ★ D286：这一屏的栏头由 body 里的子组件自己画（`WorkflowRunView`）。
+     * 编排任务在任务页里显示时过去是"外层一个只有按钮的栏头 + 里层运行画面自带的标题栏"
+     * ——使用者："还是不对，你看上面的按钮（删除任务）都跑上面去了"。
+     */
+    headless = false,
     backLabel, // 返回按钮文案（给了才显示）
     onBack, // () => void 返回回调
     title, // string 栏头标题（h2）
@@ -61,6 +67,8 @@
   }: {
     head?: Snippet | undefined
     headClass?: string | undefined
+    /** ★ D286：这一屏的栏头由 body 里的子组件自己画（见上面 `headless` 的说明） */
+    headless?: boolean
     backLabel?: string | undefined
     onBack?: (() => void) | undefined
     title?: string | undefined
@@ -80,7 +88,7 @@
 <section class="pane detail-pane">
   {#if head}
     {@render head()}
-  {:else if !empty && (backLabel || title || sub || actions)}
+  {:else if !headless && !empty && (backLabel || title || sub || actions)}
     <header class={headClass}>
       {#if backLabel}
         <button type="button" class="btn btn--ghost btn--sm back-to-list" onclick={onBack}>

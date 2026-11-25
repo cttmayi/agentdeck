@@ -16,7 +16,7 @@
    *
    * ⚠️ Svelte 5 legacy 模式：不引 runes（与 Tasks.svelte 同款约束）。
    */
-  import { onMount } from 'svelte'
+  import { onMount, type Snippet } from 'svelte'
   import { t } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
   import { api, type WorkflowRun, type WorkflowStep } from '../lib/api.ts'
@@ -38,6 +38,24 @@
    * 整页形态不传（返回按钮照常显示）。
    */
   export let embedded = false
+  /**
+   * ★ D286：**由外层带进来的栏头动作**（任务页：沉淀技能&智能体 / 删除任务）。
+   *
+   * 为什么要有：编排任务在任务页里显示时，过去**有两个栏头**——上面是任务页的
+   * （没有标题、只有两颗按钮），下面是运行画面的（有标题、没有那两颗按钮）。
+   * 使用者："还是不对，你看上面的按钮（删除任务）都跑上面去了"。一个标题栏里
+   * 该有的事（标题 / 状态 / 动作）被拆到两处，就成了那个样子。
+   *
+   * 现在：任务页把它的两颗按钮**交进来**，与运行画面自己的动作（暂停 / 继续 / 重试）
+   * 排在**同一个** `.detail-actions` 里；任务页那边的栏头则整块不画（没有标题也没有
+   * 动作）。一屏只有一个栏头。
+   */
+  export let actions: Snippet | undefined = undefined
+  /**
+   * ★ D286：窄屏的「返回列表」——嵌入形态下这一屏**没有**外层栏头了，所以返回入口
+   * 得由这里画（`.back-to-list`：宽屏 `display:none`、窄屏才出现，与主从布局同一套）。
+   */
+  export let backToList: { label: string; onBack: () => void } | undefined = undefined
 
   let run: WorkflowRun | null = null
   let error = ''
@@ -273,6 +291,14 @@
   <div class="detail-head">
     <div class="detail-head-main">
       <div class="head-nav">
+        {#if backToList}
+          <!-- 窄屏的「返回列表」（宽屏列表就在左边，`.back-to-list` 自己会藏起来） -->
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm back-to-list"
+            onclick={backToList.onBack}
+          >{backToList.label}</button>
+        {/if}
         {#if !embedded}
           <!--
             ⚠️ 2026-11（D132）：这里原来按 `wfReturn` 决定回哪儿（定义页 or「编排任务」页）。
@@ -304,6 +330,8 @@
       </div>
     </div>
     <div class="detail-actions">
+      <!-- ★ D286：外层（任务页）交进来的动作排在前面，与运行画面自己的动作同一排 -->
+      {@render actions?.()}
       {#if run?.status === 'running'}
         <button type="button" class="btn btn--secondary" disabled={busy} onclick={() => void control('pause')}>
           {$t('workflows.pause')}

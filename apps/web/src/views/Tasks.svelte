@@ -1000,15 +1000,23 @@ import ListRow from '../components/ListRow.svelte'
       emptyTitle={$t('tasks.pickOneTitle')}
       emptyHint={$t('tasks.pickOneHint')}
       headClass={$creating ? 'detail-head create-head' : 'detail-head'}
-      backLabel={selected ? $t('tasks.backToList') : undefined}
+      /* ★ D286：编排任务这一屏**整块不画外层栏头**（标题/状态/动作都在运行画面里） */
+      headless={wfRunForSelected !== null}
+      backLabel={selected && !wfRunForSelected ? $t('tasks.backToList') : undefined}
       onBack={() => selectedIssueId.set(null)}
-      title={$creating ? $t('shell.navNewTask') : wfRunForSelected ? undefined : selected?.title ?? ''}
+      title={$creating
+        ? $t('shell.navNewTask')
+        : wfRunForSelected
+          ? undefined
+          : (selected?.title ?? '')}
       bodyClass={$creating ? 'create-body' : logMode ? 'detail-scroll log-mode' : 'detail-scroll'}
     >
       {#snippet sub()}
         {#if $creating}
           <span class="faint">{$t('shell.navNewTaskHint')}</span>
-        {:else if selected}
+        {:else if selected && !wfRunForSelected}
+          <!-- ★ D286：编排任务这一屏的栏头由 `WorkflowRunView` 画（标题 / 状态 / 两边的动作
+               都在那一处）。这里再画一遍副题，就会变成"上面一个只有副题的栏头"。 -->
           {#if selectedStage}
             <span class="stage-tag {selectedStage.stage}"
             >{$t(stageShortId(selectedStage.stage))}</span
@@ -1041,8 +1049,13 @@ import ListRow from '../components/ListRow.svelte'
             data-task-cancel
             onclick={() => void closeCreate()}
           >{$t('common.cancel')}</button>
-        {:else if selected}
+        {:else if selected && !wfRunForSelected}
           <!--
+            ★ D286：编排任务的两颗动作**搬进运行画面的栏头**了（见下面 body 里那个
+            `{#snippet actions()}`）。使用者："还是不对，你看上面的按钮（删除任务）都跑
+            上面去了"——过去它们在任务页栏头里，而那个栏头**没有标题**（编排任务的标题画在
+            运行画面里），于是两颗按钮孤零零地悬在标题上方。现在只有**一个**栏头。
+
             D80：任务「沉淀技能&智能体」按钮（§4.3）——按钮可用 ⟺ 任务 run 终态
             且（有用户反馈 或 审核过）。置灰时 title 说明"为什么灰"。
             ★ 三轮：点按钮**跳到沉淀页**（`#/crystallize/<runId>`），流程在那里进行。
@@ -1077,10 +1090,43 @@ import ListRow from '../components/ListRow.svelte'
         {#if $creating}
           <NewTaskForm onState={(s2) => (createState = s2)} />
         {:else if wfRunForSelected}
-          <!-- ★ 编排任务（2026-11 再改）：主区直接显示运行画面（步骤链 + 日志 +
-               工作目录树）——与「编排任务」视图的右栏同一形态（embedded 隐藏
-               返回按钮，栏头由 WorkflowRunView 自带标题/状态/控制）。 -->
-          <WorkflowRunView runId={wfRunForSelected.id} embedded />
+          <!--
+            ★ 编排任务（2026-11 再改）：主区直接显示运行画面（卡片树 + 工作目录）——
+            与「编排任务」视图同一形态（embedded 隐藏「返回编排」，窄屏的「返回列表」
+            由它自己画）。
+            ★★ D286（使用者："还是不对，你看上面的按钮（删除任务）都跑上面去了"）：
+            这一屏**只有一个栏头**，就是运行画面这一个。任务页自己的栏头整块不画
+            （title / sub / actions / backLabel 都不传），两颗任务动作通过 `actions`
+            片段交给它渲染——否则就是"上面一个只有按钮的栏头 + 下面一个只有标题的栏头"。
+          -->
+          <WorkflowRunView
+            runId={wfRunForSelected.id}
+            embedded
+            backToList={{ label: $t('tasks.backToList'), onBack: () => selectedIssueId.set(null) }}
+          >
+            {#snippet actions()}
+              <button
+                type="button"
+                class="btn btn--ghost"
+                disabled={!canOptimizeSkill}
+                title={canOptimizeSkill ? '' : $t('tasks.optimizeNeedsFinishedRun')}
+                onclick={() => goCrystallize(activeRun?.runId ?? '')}
+              >
+                {$t('crystallize.optimize')}
+              </button>
+              <button
+                type="button"
+                class="btn btn--danger"
+                data-task-delete
+                onclick={() => {
+                  const id = selected?.id
+                  if (id !== undefined) void removeTask(id)
+                }}
+              >
+                {$t('tasks.delete')}
+              </button>
+            {/snippet}
+          </WorkflowRunView>
         {:else if selected}
           {#key selected.id}
 

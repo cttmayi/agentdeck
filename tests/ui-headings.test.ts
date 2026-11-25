@@ -250,6 +250,37 @@ test('★★★ 栏头骨架只有一份（D285）：`-main` 那一层必须在�
   assert.deepEqual(offenders, [], `栏头骨架只有一份（ui-style.md §2.4 / D285）：\n${offenders.join('\n')}`)
 })
 
+test('★★★ 编排任务那一屏只有运行画面一个栏头（D286）：Tasks 传 `headless` + 动作进 snippet', () => {
+  /**
+   * ★ D286：使用者"还是不对，你看上面的按钮（删除任务）都跑上面去了"。
+   *
+   * 那一屏过去有**两个**栏头：任务页那个（`title` 是空的，只剩两颗动作按钮——所以按钮
+   * 看着像"跑上面去了"）+ 运行画面自带的（有标题、没有那两颗按钮）。
+   *
+   * ⚠️ 为什么这条在源码层判、而不是探针：那条编排任务的 issue 是探针用接口现造的，
+   *   而任务列表读页面级 store（只在挂载时重拉）——为了让它进列表就得刷新，刷新会换掉
+   *   列表行元素，而探针后面一批判据攥着旧的行快照去点（实测会报 `NO-FOLD-HEAD`）。
+   *   所以这里钉**形状**（谁把什么交给谁），运行画面的整页栏头由探针 `tasks.wfRunHead` 量。
+   */
+  const tasks = sources.find((s) => s.rel === 'apps/web/src/views/Tasks.svelte')
+  assert.ok(tasks, '找不到 Tasks.svelte')
+  const text = tasks.text
+  assert.match(
+    text,
+    /headless=\{wfRunForSelected !== null\}/,
+    '编排任务这一屏必须传 `headless`（外层栏头整块不画，否则会多出一个只有按钮的栏头）',
+  )
+  assert.match(
+    text,
+    /<WorkflowRunView[\s\S]{0,200}embedded[\s\S]{0,400}backToList=/,
+    '嵌入形态要自己画窄屏的「返回列表」（外层栏头没了）',
+  )
+  // 两颗任务动作必须在交给运行画面的 snippet 里，而不是留在任务页栏头里
+  const snippet = /\{#snippet actions\(\)\}([\s\S]*?)\{\/snippet\}/.exec(text)?.[1] ?? ''
+  assert.match(snippet, /data-task-delete/, '「删除任务」要放进运行画面的 actions 片段')
+  assert.match(snippet, /goCrystallize/, '「沉淀技能」同理')
+})
+
 test('★★ 填充档不许当边框线：`--surface-2` 只用来填背景（胶囊描边是唯一例外）', () => {
   /**
    * D167 定过：线用 `--line`、填充用 `--surface-2`（对比 1.16 的"线"在深色底上根本看不见）。
