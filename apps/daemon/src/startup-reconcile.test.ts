@@ -36,9 +36,11 @@ async function withStore<T>(fn: (store: FileStore) => Promise<T>): Promise<T> {
 }
 
 describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () => {
-  test('九步一个不少，id 不重复', () => {
+  test('十步一个不少，id 不重复', () => {
     const ids = RECONCILE_PLAN.map((s) => s.id)
     assert.deepEqual(ids, [
+      // ★ D281：旧 run 补结果摘要（功能不再依赖日志）——放最前，它只碰 store 与日志
+      'run-outcome-backfill',
       'memory-defaults',
       'builtin-agents',
       // ★ D280：随包技能自动装（排在挂载对齐**之前**——挂载是"库里有什么就挂什么"）

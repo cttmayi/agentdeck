@@ -51,6 +51,7 @@ import {
 } from './platform-member.ts'
 import { DRAFTER_SKILL_SLUGS } from './builtin-drafter.ts'
 import { declinedVendorSkillsOf, installVendoredDraftSkills } from './vendor-skills.ts'
+import { backfillRunOutcomes } from './run-outcome-backfill.ts'
 import {
   PLATFORM_SLOTS,
   alignMemberEntries,
@@ -92,6 +93,7 @@ export function builtinAccountingRows(
  * ══════════════════════════════════════════════════════════════════ */
 
 export type ReconcileStepId =
+  | 'run-outcome-backfill'
   | 'memory-defaults'
   | 'builtin-agents'
   | 'vendor-draft-skills'
@@ -128,6 +130,11 @@ export const RECONCILE_PLAN: ReadonlyArray<{
   /** 一句话说清这一步在补什么（给人读，也进日志的错误信息）。 */
   what: string
 }> = [
+  {
+    id: 'run-outcome-backfill',
+    needs: [],
+    what: '旧 run 补结果摘要（D281：功能不再依赖日志）',
+  },
   {
     id: 'memory-defaults',
     needs: [],
@@ -223,6 +230,27 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
   let slots: SlotTable = {}
 
   const steps: Record<ReconcileStepId, () => Promise<void>> = {
+    'run-outcome-backfill': async () => {
+      /*
+       * ★ D281：**把旧 run 的结果摘要补齐**。
+       *
+       * 新 run 的摘要由 executor 收尾（`#finish`）写；而 D281 之前跑过的 run 没有它——
+       * 那些 run 的「最后结果」「对话里的回复」仍然只能从**日志**（消息流）里读。
+       * 也就是说：不补的话，"删掉 logs/ 不影响功能"这句话**只对新 run 成立**，
+       * 老历史一删就空——那正是这次要拆掉的那种半截承诺。
+       *
+       * 判据便宜（内存里过一遍 run 列表 + 每条一次 stat），所以**不门账本**：
+       * 补过之后全部命中、等于一次 no-op；而从备份恢复一份老数据时它还能再补一次。
+       */
+      const { backfilled, failed } = await backfillRunOutcomes(store, workspaceId)
+      if (backfilled > 0) {
+        info(`旧 run 的结果摘要已补齐：${String(backfilled)} 条（此后功能读摘要，不再依赖日志）`)
+      }
+      if (failed > 0) {
+        warn(`${String(failed)} 条旧 run 的结果摘要没补上（它们的最后结果仍要靠日志读）`)
+      }
+    },
+
     'memory-defaults': async () => {
       /*
        * ★ 分批第 259 批（使用者："除了助手，启用记忆的默认值需要是关闭"）。

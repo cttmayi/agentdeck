@@ -194,3 +194,93 @@ test('★★★ 一条 run 跑完：结果进 db/、流水进 logs/，删掉 log
     await cleanup(workRoot)
   }
 })
+
+/**
+ * ★ D281 的另一半：**旧 run 也要补上结果摘要**。
+ *
+ * 不补的话，"删掉 logs/ 不影响功能"这句只对**新** run 成立——老历史一删就空，
+ * 而那正是这次要拆掉的那种半截承诺。这条测试造一条"没有摘要但有流水"的 run
+ * （D281 之前跑出来的形状），走一次启动对账，再删 logs/ 验证功能仍然读得回来。
+ */
+test('★★★ 旧 run（只有流水、没有 result.json）⇒ 启动对账补上摘要；之后删 logs/ 仍读得回来', async () => {
+  const dataDir = await makeTempDir('backfill-data')
+  const workRoot = await makeTempDir('backfill-work')
+  const FINAL = '老 run 的结论：那份摘要是补出来的。'
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: textBackend(FINAL) as never,
+      installVendorSkills: false,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const json = async <T>(path: string, init?: RequestInit): Promise<T> =>
+      (await (await fetch(`${daemon!.url}${path}`, init)).json()) as T
+    const started = await fetch(`${daemon.url}/api/task`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: '补摘要验证', wait: 30 }),
+    })
+    const runId = String(((await started.json()) as { runId?: string }).runId ?? '')
+    assert.notEqual(runId, '', '要跑出一条 run')
+
+    // 把摘要删掉，伪装成"这条 run 是 D281 之前跑的"（流水留着）
+    await daemon.close()
+    daemon = null
+    const wsIds = await readdir(join(dataDir, 'db', 'workspaces'))
+    const wsId = wsIds[0]!
+    const outcomePath = join(dataDir, 'db', 'workspaces', wsId, 'runs', `${runId}.json`)
+    await rm(outcomePath, { force: true })
+
+    // 再起一次：启动对账应当把它补回来
+    const infos: string[] = []
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: textBackend(FINAL) as never,
+      installVendorSkills: false,
+      onWarn: () => {},
+      onInfo: (m) => infos.push(m),
+    })
+    assert.ok(
+      infos.some((m) => m.includes('旧 run 的结果摘要已补齐')),
+      `启动日志要说清补了几条（实际：${infos.join(' | ')}）`,
+    )
+    const again = async <T>(path: string): Promise<T> =>
+      (await (await fetch(`${daemon!.url}${path}`)).json()) as T
+    // 摘要真写回去了
+    const raw = JSON.parse(await readFile(outcomePath, 'utf8')) as { finalText: string | null }
+    assert.equal(raw.finalText, FINAL, '补出来的摘要里要有终稿')
+
+    // 删掉 logs/ 之后，功能侧仍然拿得到那段文本
+    await daemon.close()
+    daemon = null
+    await rm(join(dataDir, 'logs'), { recursive: true, force: true })
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: textBackend(FINAL) as never,
+      installVendorSkills: false,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const after = await again<{ output: string | null }>(`/api/task/${runId}`)
+    assert.equal(after.output, FINAL, '补过摘要的旧 run：删了日志也照样读得回来')
+    void json
+  } finally {
+    if (daemon !== null) await daemon.close()
+    await cleanup(dataDir)
+    await cleanup(workRoot)
+  }
+})
