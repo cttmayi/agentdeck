@@ -112,6 +112,8 @@ async function runExecute(
   agentName: string,
   prompt: string,
   resumeFromRunId: string | null,
+  /** ★ D282：run 一创建就回调（卡片要"一提交就出现"，不等跑完） */
+  onSubmitted?: (runId: RunId) => void,
 ): Promise<{ ok: boolean; runId: string | null; output: string; error?: string }> {
   /*
    * ⚠️ 2026-11（D125）：这里原来还有一个 `review` 参数——把关者位提交一条**审核
@@ -126,6 +128,8 @@ async function runExecute(
     // 这一步要跑哪个智能体——**显式带上**，不靠 step.nodeId 被叶子改花（B7）
     agentName,
     ...(resumeFromRunId ? { resumeFromRunId: resumeFromRunId as never } : {}),
+    // ★ D282：runId 一到手就报（调用方据此把卡片挂出来），不等这条 run 跑完
+    ...(onSubmitted === undefined ? {} : { onSubmitted }),
   })
   if (out.ok && out.runId) {
     if (!step.runIds.includes(out.runId)) step.runIds.push(out.runId)
@@ -238,7 +242,15 @@ export function makePrimitives(env: Env): Primitives {
         return { result: 'done', message: lastTextOf(await stepOutputCached(step)) }
       }
       await beginStep(env, step)
-      const out = await runExecute(env, step, name, input, resume ? lastRunId : null)
+      const out = await runExecute(
+        env,
+        step,
+        name,
+        input,
+        resume ? lastRunId : null,
+        // ★ D282：把"一提交就报"透传下去（loop 用它把卡片挂出来）
+        ctx?.onSubmitted,
+      )
       /**
        * ★ 2026-11（使用者报的真机缺陷，第一批硬闸）：**执行 run 没跑成，不能当产出**。
        *
@@ -469,6 +481,20 @@ export function makePrimitives(env: Env): Primitives {
         const round: { runIds: RunId[]; gate: string | null } = { runIds: [], gate: null }
         step.rounds.push(round)
         const roundStart = step.runIds.length
+        /**
+         * ★ D282：**run 一提交就记进这一轮**。
+         *
+         * 运行画面按轮渲染卡片（`step.rounds[i].runIds`）。这个数组过去只在 run
+         * **跑完之后**才补（下面那两句 `slice(roundStart)`），于是执行者/把关者正在
+         * 跑的那几分钟里卡片根本不存在——使用者原话："执行者在执行的时候，卡片没有
+         * 显示出来，直到执行完毕才显示出来，把关者也是一样。"
+         *
+         * 现在由 `onSubmitted` 在 runId 一到手就补；跑完那两句仍然保留（去重后的
+         * 兜底：万一某个执行侧没回调，收口时也不会漏记）。
+         */
+        const absorb = (id: RunId): void => {
+          if (!round.runIds.includes(id)) round.runIds.push(id)
+        }
 
         let execText: string
         if (reuseText !== '') {
@@ -478,7 +504,7 @@ export function makePrimitives(env: Env): Primitives {
           reuseText = ''
         } else {
           // ① 执行者（resume 是执行者 run 自己的事——loop 不管）
-          execReply = await executor.run(taskNow, { owner: step })
+          execReply = await executor.run(taskNow, { owner: step, onSubmitted: absorb })
           execText = Array.isArray(execReply.message)
             ? execReply.message.join('\n')
             : (execReply.message ?? '')
@@ -495,12 +521,12 @@ export function makePrimitives(env: Env): Primitives {
         if (execText.trim() === '') {
           throw new Error('执行者这一轮没有产出（空文本），不提交审核')
         }
-        round.runIds.push(...(step.runIds.slice(roundStart) as RunId[]))
+        for (const id of step.runIds.slice(roundStart) as RunId[]) absorb(id)
         // ② 把关者——**就是一次普通执行 run**（那段审视任务的文字由
         //    `reviewTaskText` 组装；gate 把关者忽略材料——人看的是运行画面）。
         const beforeGuard = step.runIds.length
-        guardReply = await guard.run(reviewTaskText(execText), { owner: step })
-        round.runIds.push(...(step.runIds.slice(beforeGuard) as RunId[]))
+        guardReply = await guard.run(reviewTaskText(execText), { owner: step, onSubmitted: absorb })
+        for (const id of step.runIds.slice(beforeGuard) as RunId[]) absorb(id)
         // gate 的把关文案记进这一轮（人确认的那一轮没有执行 run，界面照样画得出来）
         if (step.gateText !== null && round.gate === null) round.gate = step.gateText
         if (guardReply.result === 'pass') {

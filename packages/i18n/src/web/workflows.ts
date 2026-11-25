@@ -213,7 +213,11 @@ export const workflowsText = {
    *  我可以分开查看其日志。"
    */
   // 开关状态靠箭头（▸ / ▾）表达，词条只有一份——两条同文的词就是噪音。
-  'workflows.log': { zh: '日志', en: 'Log' },
+  /*
+   * ⚠️ ★ D282：`workflows.log`（卡片右上角那颗「日志」开关）删掉了——卡片里那个日志面板
+   *   只有一行高、看不了，使用者说"暂时不需要此功能"。那条 run 的完整流水在**任务页的
+   *   执行记录**里看，卡片只留"谁在跑 + 最新一段文字"。
+   */
   'workflows.loopReviewing': { zh: '（把关中…）', en: '(checking…)' },
   'workflows.expand': { zh: '展开过程', en: 'Show log' },
   'workflows.collapse': { zh: '收起过程', en: 'Hide log' },

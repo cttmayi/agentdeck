@@ -6,7 +6,6 @@ import {
   TERMINAL_RUN_STATUSES,
   buildCards,
   isRunTerminal,
-  logExpanded,
   loopRounds,
   needsFetch,
   runCardBody,
@@ -106,17 +105,6 @@ describe('编排运行画面：每个 run 一张卡片', () => {
     assert.equal(stepSummaryRunId({ kind: 'parallel', runIds: ['only'] }), 'only')
     // gate 没有 run ⇒ 由调用方改显示等确认的文案
     assert.equal(stepSummaryRunId({ kind: 'gate', runIds: [] }), null)
-  })
-
-  test('★★ 日志默认只展开「正在跑」的那条；人点过的以人为准', () => {
-    assert.equal(logExpanded(undefined, 'running'), true)
-    assert.equal(logExpanded(undefined, 'queued'), true)
-    assert.equal(logExpanded(undefined, undefined), true, '还没取到状态 ⇒ 当成在跑，亮出来')
-    assert.equal(logExpanded(undefined, 'completed'), false)
-    assert.equal(logExpanded(undefined, 'failed'), false)
-    // 人点过：一律听人的（刷新轮询不许把它收回去，也不许悄悄展开）
-    assert.equal(logExpanded(true, 'completed'), true)
-    assert.equal(logExpanded(false, 'running'), false)
   })
 
   test('★★ 收起态卡头预览**多行、可换行**（不是第一行 + 省略号）', () => {

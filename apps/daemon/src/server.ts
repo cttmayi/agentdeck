@@ -2629,6 +2629,13 @@ async function injectedSkillsOf(
               //   中栏一直"还没开始跑"（使用者："步骤右边一直没有东西"）。
               //   引擎 runStep 返回后还会 push 一次——那里有 includes 去重。
               if (!step.runIds.includes(runId)) step.runIds.push(runId)
+              /*
+               * ★ D282：**runId 一到手就告诉引擎**（`opts.onSubmitted`）。
+               *   `loop` 要靠它把"这一轮交了哪条 run"记进 `rounds[i].runIds`——
+               *   运行画面按轮渲染卡片，记晚了（跑完才记）就会出现"执行中卡片不存在、
+               *   跑完才冒出来"（使用者报的正是这个）。
+               */
+              opts?.onSubmitted?.(runId)
               await hooks.persist(run)
               // ★ 2026-11：**等这步的组跑真正跑完**再算完成。提交返回 202 只表示
               //   "run 已创建"，不表示跑完了——以前把 202 当完成，5 步编排 120ms

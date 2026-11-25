@@ -134,27 +134,6 @@ export function stepSummaryRunId(step: {
 }
 
 /**
- * 这条 run 的日志现在该不该展开。
- *
- * @param manual 人手动设过的状态（`true` 展开 / `false` 收起 / `undefined` 没动过）
- * @param status 这条 run 的状态（`undefined` = 还没取到）
- *
- * 使用者 2026-11 定的默认："**只自动展开'正在跑'的那一条**"——所以：
- *   · 人点过 ⇒ 一律听人的（点了就一直是那个状态，刷新轮询不会把它收回去）；
- *   · 没点过 ⇒ **非终态自动展开**（正在跑的那条），终态自动收起。
- *
- * ⚠️ 用"非终态"而不是"等于 running"：`queued` / `dispatched` / `waiting_local_directory`
- *    也都是"还没结束"，它们同样应该把日志亮出来（否则刚提交的那两拍是空的）。
- */
-export function logExpanded(
-  manual: boolean | undefined,
-  status: string | undefined | null,
-): boolean {
-  if (manual !== undefined) return manual
-  return !isRunTerminal(status)
-}
-
-/**
  * 收起态卡头那块「最后往下的产出」预览：**取前几行、并限制总字数**。
  *
  * 使用者 2026-11："'步骤卡头只放摘要（第一行）'，这个不对，需求多放几行。也建议换行显示。"

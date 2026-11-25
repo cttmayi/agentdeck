@@ -2,67 +2,42 @@
   /**
    * RunCard —— **一条 run 一张卡**（一个 Agent 的一次执行）。
    *
+   * 卡上只有三样东西：状态徽标 + 谁在跑（agent 名 + 「第 N 轮 · 执行」这类元信息）+
+   * **它正在写的文字**（非终态时末尾有光标，一直在长）。
+   *
    * ══════════════════════════════════════════════════════════════════
-   * 这个组件自己管自己的日志开关
+   * ★ D282：卡里的「日志」面板**删掉了**
    * ══════════════════════════════════════════════════════════════════
    *
-   * 使用者 2026-11："卡片内部右上角有一个按钮来决定是否要展开日志……这样并行多个
-   * Agent 的时候，我可以分开查看其日志。"
+   * 使用者 2026-11："点开卡片中的日志，日志的显示值有一行不到，无法看，暂时不需要
+   * 此功能吧，不需要显示日志了。"
    *
-   * 所以展开状态**住在这个组件里**（`manual`），父组件既不知道也不管：
-   * 它只决定"有哪些 run ⇒ 有哪些卡"。上一版把状态放在视图的一个字典里
-   * （`openLogs[runId]`），于是"谁展开"由主流程说了算——两次修都没修干净。
+   * 那块的根因是它挂在一个没有高度的盒子里（`RunLog` 要 `fill` 才撑得开），于是
+   * 一展开就是一条缝。卡片要回答的是"这一步谁在跑、跑到哪了、写了什么"；那条 run
+   * 的完整流水在**任务页的执行记录**里看（同一条 run，那里有整块高度 + 滚动条）。
    *
-   * `manual === undefined` ⇒ 按默认：**正在跑的那条自动展开**，跑完自动收起
-   * （判据 `lib/workflow-cards.ts#logExpanded`）。人点过一次之后一直是人的选择，
-   * 2s 轮询不会把它收回去。
-   *
-   * ⚠️ 卡片实例由父组件的 `{#each … (node.key)}` 保活（key 用 runId）——用下标当 key
-   *    会让卡片每轮重建、开关状态每 2 秒被重置。
+   * 所以这里不再有日志开关，也**不再挂 RunLog**（⇒ 卡片不会为每条 run 各开一路 SSE）。
+   * 卡片正文 `node.text` 仍是"最新一段文字"，随轮询刷新——那是卡片上真正要看的。
    */
   import { t } from '../../lib/i18n.ts'
-  import { cardState, readOpen, writeOpen } from '../../lib/card-state.ts'
   import type { CardNode } from '../../lib/workflow-cards.ts'
-  import { logExpanded } from '../../lib/workflow-cards.ts'
   import { runStatusKey, workflowRunStatusClass } from '../../lib/run-status.ts'
-  import RunLog from '../RunLog.svelte'
 
   /** 卡片树里的 `run` 节点（类型由 `lib/workflow-cards.ts` 的 `CardNode` 收口）。 */
   export let node: Extract<CardNode, { kind: 'run' }>
 
-  /*
-   * 展开状态：**按卡片 key 存在 `lib/card-state.ts`**，不是组件局部变量。
-   *
-   * ⚠️ 为什么不能是局部 `let`：父卡收起时子卡不渲染（`{#if open}`，收起时不挂
-   *    `RunLog`、不占 SSE），组件实例会被销毁 ⇒ 局部状态跟着没了 ⇒ 再展开父卡时
-   *   使用者刚点开的这条日志被悄悄关掉。按 key 存就没有这个问题。
-   *
-   * `$cardState` 参与依赖：别人改了会触发重算（自己改的那次也会）。
-   */
-  $: open = readOpen(node.key, logExpanded(undefined, node.status)) && $cardState >= 0
-
-  function toggle(): void {
-    writeOpen(node.key, !open)
-  }
 </script>
 
-<div class="card card--run">
+<div class="card card--run" data-run-card={node.runId}>
   <div class="card-head">
     <span class="card-line">
       <span class="badge {workflowRunStatusClass(node.status)}">{$t(runStatusKey(node.status))}</span>
       <span class="run-name">{node.name}</span>
       {#if node.meta}<span class="faint fs-xs">{node.meta}</span>{/if}
     </span>
-    <button type="button" class="btn btn--ghost btn--sm" onclick={toggle}>
-      {open ? '▾ ' : '▸ '}{$t('workflows.log')}
-    </button>
   </div>
   <div class="card-body">
     <div class="run-text" class:streaming={node.streaming}>{node.text}</div>
-    {#if open}
-      <!-- 只有展开了才挂 RunLog：没展开就不开那一路 SSE -->
-      <div class="run-log"><RunLog runId={node.runId} fill /></div>
-    {/if}
   </div>
 </div>
 
@@ -115,8 +90,5 @@
     to {
       visibility: hidden;
     }
-  }
-  .run-log {
-    margin-top: var(--sp-1);
   }
 </style>

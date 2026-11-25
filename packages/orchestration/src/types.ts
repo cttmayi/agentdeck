@@ -47,6 +47,16 @@ export interface Reply {
 export interface RunContext {
   /** 这一步所属的步骤（容器传下来；叶子原语不再自己登记步骤）。 */
   owner?: WorkflowStep
+  /**
+   * ★ D282：**这条 run 一提交就叫一声**（拿到 runId，不等它跑完）。
+   *
+   * 为什么需要：`loop` 要把"这一轮交了哪些 run"记在 `step.rounds[i].runIds` 里，
+   * 而运行画面**按轮渲染卡片**。过去这个数组是在 run **跑完之后**才补的
+   * （`step.runIds.slice(roundStart)`），于是执行者/把关者正在跑的那几分钟里
+   * 卡片**根本不存在**——使用者原话："执行者在执行的时候，卡片没有显示出来，
+   * 直到执行完毕才显示出来，把关者也是一样。"
+   */
+  onSubmitted?: (runId: RunId) => void
   /*
    * ⚠️ 2026-11（D125）：这里原来还有两个字段——`review`（把关者位，提交一条
    *   **审核 run**，subject = 被审执行 run）与 `subjectRunId`（被审的 run）。
@@ -127,6 +137,11 @@ export interface StepSubmitOptions {
    *   `step.nodeId` 保持"这一步自己的节点"（容器 = null）。
    */
   agentName?: string
+  /**
+   * ★ D282：run 一创建就回调（同一个理由见 `RunContext.onSubmitted`）。
+   * 实现方（daemon 的 `submitStep`）必须在**创建 run 之后、等它跑完之前**调用。
+   */
+  onSubmitted?: (runId: RunId) => void
 }
 
 /** 提交一步的结果（server → 引擎）。 */

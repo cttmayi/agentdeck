@@ -45,7 +45,9 @@ test('★★ 写进去的每一行都带时间戳（事后看要能对时）', a
     const log = await openDaemonLog({ dir, now })
     log.info('存储已分层：集合 12 个文件 → db/')
     log.info('⚠️ 环境有问题：~/.claude 不可写')
-    const text = await eventually(log.path, '存储已分层')
+    // ⚠️ 等的是**第二行**：`eventually` 一看到目标文本就返回，只等第一行的话
+    //   第二行可能还没落盘（全量并发跑时真的红过一次）
+    const text = await eventually(log.path, '环境有问题')
     assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] 存储已分层：集合 12 个文件 → db\/$/m)
     assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] ⚠️ 环境有问题：~\/\.claude 不可写$/m)
     assert.equal(log.path, join(dir, 'daemon-2026-11-25.log'), '落在 <dir>/daemon-<日期>.log')

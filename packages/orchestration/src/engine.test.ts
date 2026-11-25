@@ -78,6 +78,61 @@ async function run(code: string, hooks: EngineHooks): Promise<WorkflowRun> {
  * 惰性 / await / Reply
  * ══════════════════════════════════════════════════════════════════ */
 
+/**
+ * ★ D282：**run 一提交就记进 `rounds[i].runIds`**（不等它跑完）。
+ *
+ * 为什么这条必须钉住：运行画面按轮渲染卡片（`step.rounds[i].runIds`）。这个数组
+ * 过去只在 run **跑完之后**才补，于是执行者 / 把关者正在跑的那几分钟里卡片**不存在**
+ * ——使用者原话："执行者在执行的时候，卡片没有显示出来，直到执行完毕才显示出来，
+ * 把关者也是一样。"
+ *
+ * 测法：让 `submit` 在**返回之前**先看一眼当时的数据形状（这正是界面轮询时看到的），
+ * 再放行。这样"跑完才记"的实现会当场红。
+ */
+test('★★★ 执行中的 run 也在 rounds 里（提交那一刻就记，不等跑完）', async () => {
+  const seen: Array<{ prompt: string; rounds: Array<{ runIds: readonly string[] }> }> = []
+  const hooks: EngineHooks = {
+    // 假 hooks 也要守同一条契约：**run 一创建就回调 `opts.onSubmitted`**
+    // （daemon 的 `submitStep` 就是在"创建 run 之后、等它跑完之前"那一句调它）
+    submit: async (step, prompt, opts) => {
+      const n = seen.length + 1
+      opts?.onSubmitted?.(`r-${n}` as never)
+      // 这一眼 = 界面在"它正在跑"的那两拍轮询到的形状
+      seen.push({
+        prompt,
+        rounds: (step.rounds ?? []).map((r) => ({ runIds: [...r.runIds] })),
+      })
+      // 偶数位 = 把关者：第一次判「不通过」逼出第二轮，第二次判「通过」收口
+      const output = n % 2 === 1 ? (n === 1 ? '第一版' : '第二版') : n === 2 ? '不通过：再改' : '通过'
+      return { ok: true, runId: `r-${n}` as never, output }
+    },
+    waitForGateConfirm: async () => ({ kind: 'passed' as const }),
+    persist: async () => {},
+    waitIfPaused: async () => {},
+  }
+  // 执行者第二版仍 PASS：两轮都由"执行 → 把关"组成
+  const r = await run(
+    `const 写 = agent('写作员')\nawait loop(写, agent('审查员', (t) => t.includes('不通过') ? { result: 'fail', message: '再改' } : { result: 'pass' }), '{{task}}', { maxRounds: 1 })`,
+    hooks,
+  )
+  const loopStep = r.steps.find((s) => s.kind === 'loop')!
+  // 提交了 4 条 run：执行1 / 把关1 / 执行2 / 把关2
+  assert.equal(seen.length, 4, `应当提交 4 条 run（实际 ${seen.length}）`)
+
+  // 第 1 次提交（执行1）时：这一轮的 runIds **已经含它自己**
+  assert.deepEqual(seen[0]!.rounds[0]!.runIds, ['r-1'], '执行者一提交就要出现在轮里')
+  // 第 2 次（把关1）时：执行1 在前、把关1 也在
+  assert.deepEqual(seen[1]!.rounds[0]!.runIds, ['r-1', 'r-2'], '把关者一提交也要出现')
+  // 第 3 次（执行2）时：第二轮已经开出来，且只含它自己
+  assert.equal(seen[2]!.rounds.length, 2, '第二轮已经开出来')
+  assert.deepEqual(seen[2]!.rounds[1]!.runIds, ['r-3'])
+  // 收口后：两轮的 runIds 一条不少、顺序不变
+  assert.deepEqual(loopStep.rounds!.map((x) => x.runIds), [
+    ['r-1', 'r-2'],
+    ['r-3', 'r-4'],
+  ])
+})
+
 test('★ 惰性：构造了但不 await —— 不执行（无 submit 调用）', async () => {
   const { hooks, submitted } = makeHooks()
   const r = await run(`agent('写作员')`, hooks)
