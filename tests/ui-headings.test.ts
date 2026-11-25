@@ -212,6 +212,44 @@ test('★★★ 不许再新造一张私有的卡片壳（D284）：`.card` / `.
   )
 })
 
+test('★★★ 栏头骨架只有一份（D285）：`-main` 那一层必须在，标题不许住进 `.detail-sub`', () => {
+  /**
+   * ★ D285：使用者"你看看编排任务标题栏，明确不符合设计"——编排运行画面那一页把
+   *   **`.detail-sub`（副题那一格）拿去装"返回 + 标题 + 元信息"整行**：没有
+   *   `.detail-head-main`、返回按钮没有 `.head-nav`、元信息用 `.hint`、失败原因用一个
+   *   **连样式都没有的页私有类** `.wf-error`。
+   *
+   * 钉三条（都来自 `ui-style.md` §2.4「详情头」与 D139/D247）：
+   *   ① `.detail-head` 的左列必须有一层 `-main`（`.detail-head-main`，聊天页是
+   *      `.chat-head-main`）——少了它，副题会霸占动作那一格（探针 `template.panelHead` 量过）；
+   *   ② **`<h2>` 不许出现在 `.detail-sub` 里**：那个类是"第二行副题"，标题住进去就变成
+   *      "标题与元信息挤一行"（本页就是这么错的）；
+   *   ③ **栏头的常驻返回**（`.btn` 形态、带 `panel-back` 或 `data-*-back`）必须与
+   *      `.head-nav` + `.head-text` 同现——D247 定的"按钮在左、标题块在右"。
+   */
+  const offenders: string[] = []
+  for (const { rel, text } of sources) {
+    if (!/class="detail-head\b/.test(text)) continue
+    if (!/class="(detail-head-main|chat-head-main)"/.test(text)) {
+      offenders.push(`${rel}：缺一层 -main（.detail-head-main / .chat-head-main）`)
+    }
+    // ② `.detail-sub` 那一块里出现 `<h2`：标题住进了副题格
+    const subBlocks = text.match(/class="detail-sub"[\s\S]{0,600}?<\/(p|div)>/g) ?? []
+    if (subBlocks.some((b) => /<h2/.test(b))) {
+      offenders.push(`${rel}：<h2> 被塞进了 .detail-sub（那是第二行副题的位置）`)
+    }
+    // ③ 常驻返回必须与 .head-nav/.head-text 同现
+    const hasPersistentBack =
+      /class="btn[^"]*panel-back/.test(text) ||
+      /class="btn[^"]*"[^>]*data-[a-z-]*back/.test(text) ||
+      /data-[a-z-]*back/.test(text)
+    if (hasPersistentBack && !(/class="head-nav"/.test(text) && /class="head-text"/.test(text))) {
+      offenders.push(`${rel}：栏头有常驻返回，但没有 .head-nav + .head-text 包住（D247）`)
+    }
+  }
+  assert.deepEqual(offenders, [], `栏头骨架只有一份（ui-style.md §2.4 / D285）：\n${offenders.join('\n')}`)
+})
+
 test('★★ 填充档不许当边框线：`--surface-2` 只用来填背景（胶囊描边是唯一例外）', () => {
   /**
    * D167 定过：线用 `--line`、填充用 `--surface-2`（对比 1.16 的"线"在深色底上根本看不见）。

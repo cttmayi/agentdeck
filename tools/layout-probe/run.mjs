@@ -1717,6 +1717,34 @@ const CHECKS = [
   },
   {
     view: '任务',
+    key: 'tasks.wfRunHead',
+    /**
+     * ★ D285：使用者"你看看编排任务标题栏，明确不符合设计"。那一页的栏头曾经把
+     *   `.detail-sub`（副题那一格）拿去装"返回 + 标题 + 元信息"整行。判据三条：
+     *   ① 有 `.detail-head-main` + `.head-nav` + `.head-text`；
+     *   ② 返回按钮与标题**同一行**（顶边差 ≤2px，D247）；
+     *   ③ `.detail-sub` 在标题**下面**（第一行标题、第二行元信息，§2.4）；
+     *   另外 `<h2>` 不许住进 `.detail-sub`（那是本页原来的错法）。
+     */
+    label:
+      '★★★ 编排运行画面的栏头是标准骨架（D285）：`.detail-head-main` + `.head-nav` + `.head-text`，' +
+      '返回与标题同一行、元信息在标题下面',
+    ok: (v) =>
+      !!v &&
+      v.hasMain === true &&
+      v.hasNav === true &&
+      v.hasHeadText === true &&
+      v.h2InSub === false &&
+      v.backSameRow !== false &&
+      v.subBelowTitle !== false,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `-main ${String(v.hasMain)}、head-nav ${String(v.hasNav)}、head-text ${String(v.hasHeadText)}、` +
+          `标题在副题里 ${String(v.h2InSub)}、返回同一行 ${String(v.backSameRow)}、元信息在下 ${String(v.subBelowTitle)}`,
+  },
+  {
+    view: '任务',
     key: 'tasks.wfRunCardFamily',
     /**
      * ★ D284：使用者"突然发现这 1 页不符合 ui-style 的定义"——那页的三个卡片组件曾经

@@ -255,29 +255,53 @@
 </script>
 
 <div class="wf-run-layout" class:embedded>
+  <!--
+    ★ D285：栏头改成**标准形状**（`ui-style.md` §2.4「详情头」+ D139/D247）。使用者：
+    "你看看编排任务标题栏，明确不符合设计"。
+
+    改之前这一页的栏头是这么拼的（四类问题叠在一起）：
+      · `.detail-sub`（**副题那一格**的类）被拿来装"返回 + 标题 + 元信息"整行；
+      · 没有 `.detail-head-main`（D139 起标题块必须包一层，否则副题会霸占动作那一格）；
+      · 返回按钮没有 `.head-nav` 容器（D247 定的"按钮在左、标题块在右"），也没 `btn--sm`；
+      · 元信息用 `.hint`（说明句的类）而不是 `.detail-sub`；失败原因用了一个**页私有的
+        `.wf-error`**——而它连样式都没有（写了类名等于没写）。
+
+    现在与任务页 / 技能页 / 聊天页同一个骨架：
+      `.detail-head` → `.detail-head-main` → `.head-nav`（[返回] + `.head-text`） + `.detail-actions`
+    第一行 = 标题（+ 动作在右列），第二行 = 元信息（`.detail-sub`：状态徽标 + 失败原因）。
+  -->
   <div class="detail-head">
-    <div class="detail-sub">
-      <!--
-        ⚠️ 2026-11（D132）：这里原来按 `wfReturn` 决定回哪儿（定义页 or「编排任务」页）。
-        那一页删掉之后，整页形态只剩"从编排定义页进来"这一种 ⇒ 返回恒回「编排」页；
-        embedded 形态（任务页里）本来就不画返回按钮。
-      -->
-      {#if !embedded}
-        <button type="button" class="btn btn--ghost" onclick={() => go('workflows')}>
-          {$t('workflows.runBack')}
-        </button>
-      {/if}
-      <h2>{issue?.title ?? runId.slice(0, 8)}</h2>
-      <p class="hint">
-        {#if run}
-          <span class="badge {workflowRunStatusClass(run.status)}">
-            {$t(workflowRunStatusKey(run.status))}
-          </span>
-          {#if run.error}
-            <span class="wf-error">{$t('workflows.runStatusFailed')}: {run.error}</span>
-          {/if}
+    <div class="detail-head-main">
+      <div class="head-nav">
+        {#if !embedded}
+          <!--
+            ⚠️ 2026-11（D132）：这里原来按 `wfReturn` 决定回哪儿（定义页 or「编排任务」页）。
+            那一页删掉之后，整页形态只剩"从编排定义页进来"这一种 ⇒ 返回恒回「编排」页；
+            embedded 形态（任务页里）本来就不画返回按钮。
+          -->
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm"
+            data-wf-run-back
+            onclick={() => go('workflows')}
+          >{$t('workflows.runBack')}</button>
         {/if}
-      </p>
+        <div class="head-text">
+          <h2 class="ellipsis">{issue?.title ?? runId.slice(0, 8)}</h2>
+          {#if run}
+            <p class="detail-sub">
+              <span class="badge {workflowRunStatusClass(run.status)}">
+                {$t(workflowRunStatusKey(run.status))}
+              </span>
+              {#if run.error}
+                <span class="bad ellipsis" title={run.error}
+                  >{$t('workflows.runStatusFailed')}: {run.error}</span
+                >
+              {/if}
+            </p>
+          {/if}
+        </div>
+      </div>
     </div>
     <div class="detail-actions">
       {#if run?.status === 'running'}

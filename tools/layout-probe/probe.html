@@ -2447,6 +2447,34 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
            * ⚠️ 要**等卡片渲染出来**再量：这一屏的步骤/卡片是 run 提交之后才有的，
            *   只等 `.wf-run-main` 时会量到 0 张（第二版就是这么红的）。
            */
+          /*
+           * ★ D285：栏头骨架也量一下（使用者指的就是它："编排任务标题栏明确不符合设计"）。
+           *   标准形状：`.detail-head > .detail-head-main > .head-nav([返回] + .head-text > h2 + .detail-sub)`。
+           *   这里量三件事：那一层 `-main` 在不在、返回按钮与标题是否同一行（顶边差 ≤2px）、
+           *   元信息 `.detail-sub` 是否在标题**下面**（两行结构）。
+           */
+          await until(() => !!d().querySelector('.detail-head h2'), 120)
+          {
+            const head = d().querySelector('.detail-head')
+            const back = head?.querySelector('.btn')
+            const h2 = head?.querySelector('h2')
+            const sub = head?.querySelector('.detail-sub')
+            const R2 = (el) => (el ? el.getBoundingClientRect() : null)
+            facts['tasks.wfRunHead'] = {
+              hasMain: !!head?.querySelector('.detail-head-main'),
+              hasNav: !!head?.querySelector('.head-nav'),
+              hasHeadText: !!head?.querySelector('.head-text'),
+              h2InSub: !!head?.querySelector('.detail-sub h2'),
+              backSameRow:
+                back === null || back === undefined || h2 === null || h2 === undefined
+                  ? null
+                  : Math.abs(Math.round(R2(back).top) - Math.round(R2(h2).top)) <= 2,
+              subBelowTitle:
+                sub === null || sub === undefined || h2 === null || h2 === undefined
+                  ? null
+                  : Math.round(R2(sub).top) > Math.round(R2(h2).bottom) - 2,
+            }
+          }
           await until(() => !!d().querySelector('.wf-outputs .tree-card'), 120)
           facts['tasks.wfRunCardFamily'] = {
             cards: [...d().querySelectorAll('.wf-outputs .tree-card')].map((el) =>
