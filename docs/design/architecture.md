@@ -811,7 +811,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
 | GET | `/api/agents/{id}` | 读单个（**含 `memory`**：这个 agent 的记忆，分批第 240 批） |
 | PATCH / PUT | `/api/agents/{id}` | 改（PATCH 语义：只改给的字段；**未知字段明确 400**） |
 | PUT | `/api/agents/default` | 默认执行者（只认 executor，没有"取消默认"这回事，D36） |
-| POST | `/api/agents/{id}/review-standard/adopt-from-skills` | 把挂载 skill 里的判断依据**原样**并进 agent 的「指令」并摘掉挂载（D38；2026-09 之前落点是 `reviewStandard`），解析不出来的动作进 `droppedActions` 如实回报。⚠️ 界面上**目前没有入口**（那个按钮在 2026-10 的改版里被删了，见 §14） |
+| ~~`/api/agents/{id}/review-standard/adopt-from-skills`~~ | ⚠️ **已退场（2026-11，D295）**：那条"把老形态的判断依据并进「指令」"的端点整套删除（路由 + 客户端 `stores.ts` 的 `adoptReviewStandard()` + 解析器 `review-standard.ts`）。界面上早在 2026-10 就没有入口、客户端零调用，而"并进「指令」"这件事 `PATCH` 保存时本来就会做（`foldInOnSave`，且投递出去的字节不变）。见 §16 D295 | |
 | ~~智能体组~~ | ⚠️ **已退场（2026-11，D126）**：`/api/agent-groups` 的 5 条路由整套删除（列表 / 新建（含 `createAgents` 私有成员草稿）/ 详情 / PATCH / DELETE+级联删私有成员）。组当年是"谁审谁"与"判完允许动什么"的唯一权威——审核（D125）与动作（D123）退场后它成了纯记账。见 §16 D126 | |
 | **工作区设定** | | |
 | PUT | `/api/workspace/locale` | 界面语言（`zh` / `en`，挂在 workspace 上，D39） |
@@ -1654,8 +1654,8 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | **不做沙箱隔离**（NG7） | 默认 run 以启动 daemon 的 OS 用户完整权限执行 | 明确的范围决定，**不是待办**。`--sandbox workdir-write` 是可选缓解，**不是安全边界** |
 | **脚本动作执行器不做沙箱** | 工具包脚本继承 daemon 的权限 | 它的边界是"参数有界、环境干净、超时有界、入口不经 shell"，**不是**"改不了你的文件" |
 | INV-14 / 15 / 16（回路边界） | ⚠️ **三条强度不同，别当成一档**：INV-14（深度）**有一条**生产路径（`autoChainReview`，形态是"发通知 + 停止派生"）；INV-15（环检测）**零生产调用点**；INV-16（`derivedFrom`）**没有生产者**（D41 删了唯一能派生 run 的动作，重试/返工靠 `subject` + `resumeFromRunId` 关联）。逐条见 §4.3 | 将来加回"能派生 run 的动作"时边界已经在那儿。**但两份 README 原先把它说成"在写库之前强制校验"，已按实情改过** |
-| `TERMINAL_RUN_STATUSES` 有 4 份定义（INV-18 的漂移） | `packages/protocol/src/enums.ts` 那份是官方来源，但**配套的 `isTerminalRunStatus()` 零引用**；另外三份分别在 `apps/daemon/src/server.ts`、`apps/web/src/lib/pipeline.ts`、`apps/web/src/lib/chat.ts`（外加 `reconcile.ts` 一份语义不同的 `NON_TERMINAL_RUN_STATUSES`）。`enums.ts` 开头写着"枚举只在这里定义" | 值目前一致（`chat.test.ts` 钉住了其中一份），所以**不会立刻出错**；但改协议时没有任何机制会让这四处跟着动。**这是 INV-18 目前唯一被破的地方** |
-| `POST /api/agents/{id}/review-standard/adopt-from-skills` 界面无入口 | 接口活着、测试覆盖着，但界面上**那个按钮在 2026-10 的改版里被删了**（"没有预览页了，选中即编辑"）；它唯一的客户端函数 `stores.ts` 的 `adoptReviewStandard()` **零调用**，`AgentDetail.svelte` 里只剩一个提示段落 | 带内联老标准的审核者现在**看得见但搬不动**——正是这次改造想消掉的那个状态，又回来了。要恢复只需给那个提示段落接一个按钮（接口不用动） |
+| ~~`TERMINAL_RUN_STATUSES` 有 4 份定义~~ **（2026-11 已收口，D294）** | 现在只剩**两份**：`packages/protocol/src/enums.ts`（官方，daemon 直接 import 它的 `isTerminalRunStatus`，16 处调用）与 `apps/web/src/lib/run-status.ts`（前端不 import protocol，这一份是没法避免的"抄"，但全站只此一份）。`tests/terminal-status.test.ts` 三条判据钉着：三元组只许出现在指定的三处（出现新的即红并点名）、两份逐项相同、协议那个判定必须有真实调用点。刻意保留的两处"看着像、其实不是同一件事"：状态机转移表与 `reconcile.ts` 的 `NON_TERMINAL_RUN_STATUSES` |
+| ~~`…/review-standard/adopt-from-skills` 界面无入口~~ **（2026-11 已关闭，D295）** | 端点、客户端函数与解析器整条删除，`Agent.reviewStandard` 字段保留为冻结的兼容字段（唯一去处是 `PATCH` 的 `foldInOnSave`）。删的理由有三条，都是查出来的：界面无入口（按钮 2026-10 就删了）、两种老形态已经不会再产生、内联老字段的清理"保存一次"本来就会做 |
 | `pnpm run probe:layout` 需要真 Chrome | 探针要真无头 Chrome，而 Chrome 在受限环境里可能连 Crashpad 目录都写不了（`exit 133`）；跑不起来时**不许把它当成"界面没问题"**，要如实报"没量到" | 界面回归网 = `apps/web/src/lib/*.test.ts` + `svelte-check`（**不量布局与真实交互**）+ 探针（**要能起真 Chrome**）。探针自身的现状与预算说明见 `tools/layout-probe/README.md` |
 | NFR-T-01「测试绝不调用真实 CLI」只有约定，没有机器守卫 | `DaemonOptions.backend` 就是为它存在的（字段文档里明写），全仓 42 处 `startDaemon` 都注入了假后端——**但 `apps/daemon/src/remote-tool-install.test.ts` 漏了**，于是 `server.ts` 的 `backend.probe()` 会真的 spawn 使用者的 `claude --version`（探测失败还会 fork 登录 shell 去加载 rc） | 影响有限（`--version` 不烧额度），但"这句话绝不会发生"在这条用例上不成立。对比：`tmpdir()` 有 `tests/test-safety.test.ts` 守着，这条规则**什么守卫都没有** |
 | INV-6（显式声明才等批准） | `requiresApproval` 无消费方；`awaiting_approval` 无生产调用点 | 当前默认路径恒为 `auto_approved`。**与 D46 的人工裁决不是一回事**：那个不是"判决的前置审批"，而是**另出一条判决**（模型已出过结论之后追加），两者刻意不合并 |

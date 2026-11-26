@@ -246,18 +246,15 @@ export async function setDefaultAgent(agentId: string): Promise<void> {
   await loadAgents()
 }
 
-/**
- * 把"来自挂载 skill 的标准"固化到这个审核者身上，并摘掉那些挂载（D38）。
+/*
+ * ★ D295：这里原来有一个 `adoptReviewStandard(agentId)`——"把来自挂载 skill 的标准
+ *   固化到这个审核者身上，并摘掉那些挂载（D38）"，对应
+ *   `POST /api/agents/:id/review-standard/adopt-from-skills`。
  *
- * 过渡期的迁移入口：老数据里审核者的标准是从挂载的 skill 推出来的，而"卸载那条
- * skill"必须先有这一步——否则审核者会失去依据（平台于是不会再把产出交给它审）。
+ *   它**零调用**（那颗按钮随 2026-10 的改版一起删了），端点也随 D295 删了，所以
+ *   这个客户端函数一起删。**能力没丢**：老的内联正文由 `PATCH /api/agents/:id`
+ *   在保存时并进「指令」并清掉老字段，界面上就是"在编辑页点一次保存"。
  */
-export async function adoptReviewStandard(agentId: string): Promise<void> {
-  await api(`/api/agents/${encodeURIComponent(agentId)}/review-standard/adopt-from-skills`, {
-    method: 'POST',
-  })
-  await Promise.all([loadAgents(), loadSkills()])
-}
 
 /**
  * 卸载一条 skill（D38）。

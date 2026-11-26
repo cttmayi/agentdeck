@@ -3,7 +3,6 @@ import { describe, test } from 'node:test'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon } from './server.ts'
-import { resolveReviewStandard } from './review-standard.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -1013,152 +1012,19 @@ describe('★ 卸载 skill（D38）', () => {
 
 /**
  * ══════════════════════════════════════════════════════════════════
- * 过渡期迁移：把"来自挂载 skill 的判断依据"并进 agent 的「指令」（D38）
+ * 老形态的判断依据：**保存时并进「指令」**（D49 ⑯）
  * ══════════════════════════════════════════════════════════════════
  *
- * 这条路的由来：使用者**删不掉**那条内置的 `general-review`——因为他的审核者还挂着
- * 它，而且**它的判断依据正来自它**（老数据）。而"先摘掉 skill 再卸载"会先把审核者
- * 变成一个没依据的状态，平台于是不再把产出交给它审。
+ * 老数据里的 `Agent.reviewStandard.body` 仍然会被合进 ② 身份，所以"清的时机"本身
+ * 就是一条判据：**保存一次就该清掉**（`PATCH` 的 `foldInOnSave`），而且这一次合并不许
+ * 改变投递出去的文字（下面逐字节比对）。
  *
- * 所以需要一步"原样搬移"：把当前生效的标准**正文**（= 挂载 skill 的正文拼起来）
- * 并进 agent 自己的 `instructions`（② 身份那一块；2026-09 之前是写进
- * `reviewStandard`，那个字段现在只剩兼容读取），**动作权限**写进
- * `Agent.allowedActions`（D40 收口之后动作不再从 skill 推出来，也不再住在标准里），
- * 并摘掉那些挂载。搬完之后那条 skill 才能被卸载。
+ * ★ D295：这个 `describe` 原来叫"把挂载的 skill 里的判断依据并进「指令」（D38 的迁移
+ *   入口）"，包着两条走 `adopt-from-skills` 端点的用例——那条端点随 D295 删掉了
+ *   （界面上没有入口、客户端零调用、两种老形态也已经不会再产生）。**能留下的判据
+ *   只有这一组**：它覆盖内联老字段的唯一清理路径。
  */
-describe('★ 把挂载的 skill 里的判断依据并进「指令」（D38 的迁移入口）', () => {
-  async function adopt(url: string, agentId: string) {
-    const res = await fetch(
-      `${url}/api/agents/${encodeURIComponent(agentId)}/review-standard/adopt-from-skills`,
-      { method: 'POST' },
-    )
-    return { status: res.status, body: (await res.json()) as Record<string, unknown> }
-  }
-
-  test('★ 固化之后：标准与"固化之前生效的那份"一致、挂载清空、skill 可以卸载了', async () => {
-    await withDaemon(async (url) => {
-      // 造一条技能 + 一个只挂它、没有内联标准的审核者（＝老数据的形态）
-      const installed = await install(url, {
-        skills: [
-          { name: 'legacy-a', body: '# 甲\n\n只看甲。', source: 'local' },
-          { name: 'legacy-b', body: '# 乙\n\n只看乙。', source: 'local' },
-        ],
-        batchId: 'b1',
-      })
-      const ids = (installed.body['installed'] as Array<{ id: string; builtin?: boolean }>).map((s) => s.id)
-      const reviewer = (await (
-        await fetch(`${url}/api/agents`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ name: '老形态审核者', skillIds: ids }),
-        })
-      ).json()) as { id: string; reviewStandard: unknown; skillIds: string[] }
-      assert.equal(reviewer.reviewStandard, null)
-      assert.equal(reviewer.skillIds.length, 2)
-
-      const res = await adopt(url, reviewer.id)
-      assert.equal(res.status, 200)
-      const adopted = res.body['adopted'] as { name: string; fromSkills: string[] }
-      assert.deepEqual(adopted.fromSkills.sort(), ['legacy-a', 'legacy-b'])
-      // ⚠️ 这里原来断言固化会回传 `droppedActions`（"哪些动作没搬过来"，D41）。
-      //    2026-10 起 agent 上没有动作字段可搬，所以那个字段**整个不再存在**——
-      //    固化只搬**正文**。断言因此改成"它确实没有这个键"：留着"回传空数组"
-      //    那种期待，下一个人会以为动作还会被搬。
-      assert.equal(
-        res.body['droppedActions'],
-        undefined,
-        '固化只搬正文（动作只属于组），不再有"没搬过来的动作"这回事',
-      )
-
-      const after = ((await (await fetch(`${url}/api/agents`)).json()) as {
-        agents: Array<{
-          id: string
-          instructions: string | null
-          skillIds: string[]
-          reviewStandard: { body: string } | null
-        }>
-      }).agents.find((a) => a.id === reviewer.id)!
-      assert.deepEqual(after.skillIds, [], '挂载要摘掉——正文已经搬进「指令」了')
-      /**
-       * ★★ 2026-09：落点是**「指令」**，不再是那个已经撤掉的「标准」字段。
-       *    使用者的口径是「审核 Agent 的标准也放 ② 里面，不用单独设置」。
-       */
-      assert.match(after.instructions ?? '', /只看甲/, '搬进「指令」了')
-      assert.match(after.instructions ?? '', /只看乙/, '两份 skill 的正文都要在')
-      assert.equal(
-        after.reviewStandard,
-        null,
-        '★ 老字段要清掉：留着的话同一段文字会在「指令」与老字段里各存一份，两处迟早不一致',
-      )
-      // ⚠️ 这里原来还断言 `after.reviewStandard.name` 里有"老标准甲"——那个字段
-      //    已经删掉了（"名字"不承载任何东西，理由见协议里 `ReviewStandard`）。
-      //    固化只搬**正文**，所以上面那两条断言才是这条测试真正守的东西。
-      // ⚠️ 这里原来断言"固化把动作也搬到 `Agent.allowedActions` 上"（D40 收口）。
-      //    2026-10 起 agent 上没有动作字段（动作只属于**组**），固化**只搬正文**
-      //    ——所以判据改成"记录里连这个键都不该有"。留着"空数组"那种期待，
-      //    下一个人会以为这里还有一份动作配置。
-      assert.equal(
-        (after as unknown as Record<string, unknown>)['allowedActions'],
-        undefined,
-        'agent 上不该有任何动作字段（动作只属于组），固化也只搬正文',
-      )
-
-      // ★ 现在两条 skill 都不再被引用 ⇒ 可以卸载
-      for (const id of ids) {
-        const del = await fetch(`${url}/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' })
-        assert.equal(del.status, 200, '固化之后卸载应当成功')
-      }
-      const remaining = await listSkills(url)
-      // ★ 2026-11（D111）：平台技能（生成者的手则）已经是生成者的**独有技能**（目录
-      //   文件），不再进技能库 ⇒ 卸完那两条老标准后库里应该**一个都不剩**。
-      assert.equal(remaining.length, 0, '那两条老标准要卸载干净；库里不该有平台技能')
-      assert.equal(
-        remaining.some((s) => s.name === 'legacy-a' || s.name === 'legacy-b'),
-        false,
-        '那两条老标准要卸载干净',
-      )
-    })
-  })
-
-  /**
-   * ★★ 第二种老形态：正文内联在老字段里、**没有挂任何 skill**。
-   *
-   * ⚠️ 这一条是使用者自己库里的形状（审核者：68 字「指令」＋ 289 字内联标准）。
-   *    原来界面上只显示它、**没有按钮**（按钮只给"正文来自挂载 skill"那一种），
-   *    于是那份判断依据只能靠手抄。既然两种都是"依据还走在老形态上"，就没有理由
-   *    只搬一种——而且「审核标准」那一段已经从界面上删掉了，不给入口的话这段文字
-   *    就只剩"看得见、动不了"。
-   */
-  test('★★ 内联老标准（没挂任何 skill）也能一步并进「指令」，而且顺序是指令在前', async () => {
-    await withDaemon(async (url) => {
-      const reviewer = (await (
-        await fetch(`${url}/api/agents`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            name: '带内联老标准的审核者',
-            instructions: '你是严格的审核者。',
-            reviewStandard: { body: '## 判定\n\n只看证据。' },
-          }),
-        })
-      ).json()) as { id: string; reviewStandard: { body: string } | null }
-      assert.equal(reviewer.reviewStandard?.body, '## 判定\n\n只看证据。')
-
-      const res = await adopt(url, reviewer.id)
-      assert.equal(res.status, 200, JSON.stringify(res.body))
-      const after = ((await (await fetch(`${url}/api/agents`)).json()) as {
-        agents: Array<{ id: string; instructions: string; reviewStandard: unknown }>
-      }).agents.find((a) => a.id === reviewer.id)!
-      assert.match(after.instructions, /你是严格的审核者。/, '原来的身份还在')
-      assert.match(after.instructions, /只看证据。/, '老标准的正文搬进来了')
-      assert.ok(
-        after.instructions.indexOf('你是严格的审核者。') < after.instructions.indexOf('只看证据。'),
-        '★ 指令在前：反过来的话"它原来写的身份"就不在开头了',
-      )
-      assert.equal(after.reviewStandard, null, '老字段要清掉，否则同一段文字会被投递两遍')
-    })
-  })
-
+describe('★ 老形态的判断依据：保存时并进「指令」（PATCH 的 foldInOnSave）', () => {
   /**
    * ★★ 保存时**顺手**把内联老标准并进「指令」（2026-09）。
    *
@@ -1217,7 +1083,12 @@ describe('★ 把挂载的 skill 里的判断依据并进「指令」（D38 的�
          *   随审核 run 一起退场了，而这条用例要守的东西一个字没变：
          *   **搬家前后，这些文字一个字都不许丢**。
          */
-        const legacyBody = resolveReviewStandard(before, [])?.body ?? ''
+        /*
+         * ★ D295：这里原来读 `resolveReviewStandard(before, [])?.body`。那个解析器随
+         *   `adopt-from-skills` 一起删了，而这条用例要的东西一直只是**那个字段的正文**——
+         *   直接读字段反而更硬：判据不再依赖一个可能会改口径的函数。
+         */
+        const legacyBody = before.reviewStandard?.body?.trim() ?? ''
         assert.equal(legacyBody, '## 判定\n\n只看证据。', '前提：它此刻确实走在老形态上')
 
         // 改的是**别的字段**（名字）——这正是"我什么都没配、保存一下提示该没了"的场景
@@ -1229,7 +1100,7 @@ describe('★ 把挂载的 skill 里的判断依据并进「指令」（D38 的�
         assert.match(after.instructions, /你是严格的审核者。/)
         assert.match(after.instructions, /只看证据。/, '老标准的正文并进来了')
 
-        assert.equal(resolveReviewStandard(after, []), null, '并完之后不再依赖老字段')
+        assert.equal(after.reviewStandard, null, '并完之后不再依赖老字段')
         assert.equal(
           after.instructions,
           `你是严格的审核者。\n\n${legacyBody}`,
@@ -1262,7 +1133,7 @@ describe('★ 把挂载的 skill 里的判断依据并进「指令」（D38 的�
       })
     })
 
-    test('★ 正文来自挂载的 skill ⇒ 保存**不**摘挂载（那要他自己点按钮）', async () => {
+    test('★ 正文来自挂载的 skill ⇒ 保存**不**摘挂载（那要他本人同意）', async () => {
       await withDaemon(async (url) => {
         const installed = await install(url, {
           skills: [{ name: 'legacy-body', body: '# 甲\n\n只看甲。', source: 'local' }],
@@ -1279,34 +1150,14 @@ describe('★ 把挂载的 skill 里的判断依据并进「指令」（D38 的�
         assert.deepEqual(
           after.skillIds,
           [skillId],
-          '★ 保存一次不该把别人挂着的 skill 摘掉——那是他没同意的改动；那一种仍然走详情页那颗按钮',
+          '★ 保存一次不该把别人挂着的 skill 摘掉——那是他没同意的改动（想摘就自己点「技能」那一格）',
         )
         assert.doesNotMatch(after.instructions, /只看甲。/, '也不该把 skill 正文抄进「指令」')
       })
     })
   })
 
-  test('没有判断依据可搬 / 非审核角色 ⇒ 400，并说清怎么做', async () => {
-    await withDaemon(async (url) => {
-      const empty = await fetch(`${url}/api/agents`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: '没标准的审核者' }),
-      }).then((r) => r.json() as Promise<{ id: string }>)
-      const res = await adopt(url, empty.id)
-      assert.equal(res.status, 400)
-      assert.match(String(res.body['error']), /没有可搬移的判断依据/)
 
-      const executor = await fetch(`${url}/api/agents`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: '执行者' }),
-      }).then((r) => r.json() as Promise<{ id: string }>)
-      assert.equal((await adopt(url, executor.id)).status, 400)
-
-      assert.equal((await adopt(url, 'not-an-agent')).status, 404)
-    })
-  })
 })
 
 // ══════════════════════════════════════════════════════════════════

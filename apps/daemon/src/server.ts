@@ -69,7 +69,6 @@ import {
   type MemoryEntry,
 } from '@agentdeck/protocol'
 import { FileStore } from '@agentdeck/store-file'
-import { resolveReviewStandard } from './review-standard.ts'
 
 
 import {
@@ -7596,79 +7595,28 @@ async function injectedSkillsOf(
     // ⚠️ **还挂着它的 agent 会让删除被拒**，并把它们列出来。理由：静默删掉一条
     //    还被引用的东西，症状是"某个 agent 的 skill 突然没了"——那要在很久以后
     //    才被发现（而且看起来像技能求解的 bug）。宁可让使用者先摘掉引用。
-    // ── 把老形态的判断依据并进「指令」（D38，2026-09 改落点）──
-    //
-    // 过渡期的迁移入口。老数据有两种形态，**这条端点两种都收**（判据是
-    // `resolveReviewStandard`：内联老标准优先，没有才看挂载的 skill）：
-    //   ① 正文写在老字段 `reviewStandard` 里；
-    //   ② 正文来自挂载的 skill（更老的形态）——那时"卸载那条 skill"必须先走这一步，
-    //      否则审核者会失去依据。
-    // ⚠️ ① 那种（使用者的库里正好有一个）原来在界面上**只显示、没有按钮**，
-    //    现在统一给入口：两种都是"依据还走在老形态上"，没理由只搬一种。
-    //
-    // ★ 解析用**服务端同一个函数**（`resolveReviewStandard`）——里面是"正文拼起来、
-    //   动作取并集"那套规则。让前端自己拼一遍，两处规则迟早分叉，而分叉的表现是
-    //   "搬完之后生效的与搬之前生效的不是同一份"。
-    const adoptMatch = /^\/api\/agents\/([^/]+)\/review-standard\/adopt-from-skills$/.exec(path)
-    if (adoptMatch && req.method === 'POST') {
-      const agentId = decodeURIComponent(adoptMatch[1]!) as Agent['id']
-      const agent = await store.getAgentById(agentId)
-      if (!agent) {
-        sendJson(res, 404, { error: `agent 不存在：${agentId}` })
-        return
-      }
-      /*
-       * ⚠️ 2026-11（S4）：这里原来要求 `role === 'reviewer'`。**角色退场** ⇒ 判据换成
-       *   "它身上**真的**有可搬移的东西"（下面 `resolveReviewStandard` 那一步在查）——
-       *   角色只是当年的近似说法，事实依据是那个字段 / 挂载的 skill。
-       */
-      const mounted = await loadAgentSkills(store, agent)
-      const resolved = resolveReviewStandard(agent, mounted)
-      if (!resolved) {
-        sendJson(res, 400, {
-          error:
-            '它没有可搬移的判断依据：既没有内联的老标准，挂着的 skill 也都没有正文。' +
-            '先在详情页给它写一段「指令」。',
-        })
-        return
-      }
-      // ⚠️ 这里原来有一段"把动作权限过一遍运行时判据再落下来"（D41 加的，为了不让
-      //    老数据里那串死名字被原样搬进新字段）。agent 上不再有动作字段之后，
-      //    这一步没有对象了——动作只属于智能体组，固化只搬**正文**。
-      const updated: Agent = {
-        ...agent,
-        /**
-         * ★★ 2026-09：落点是**「指令」**，不再是那个已经撤掉的「标准」字段。
-         *
-         * 使用者定的口径是「审核 Agent 的标准也放 ② 里面，不用单独设置」——② 就是
-         * 「指令」。所以这一步现在做的是**搬家**：把当前生效的那份正文并进「指令」，
-         * 并把老的标准字段清掉。
-         *
-         * ⚠️ 必须**清掉**老字段而不是留着：`reviewerIdentity` 会把两处合成一段，
-         *    留着就是同一段文字被投递**两遍**（模型的上下文里出现两次一样的标准，
-         *    而我们自己看不出来）。
-         * ⚠️ 指令在前、正文在后（与 `reviewerIdentity` 同一个顺序）：这样"它原来写的
-         *    身份"仍然排在最前面。
-         */
-        instructions: [agent.instructions?.trim() ?? '', resolved.body.trim()]
-          .filter((part) => part !== '')
-          .join('\n\n'),
-        reviewStandard: null,
-        // ⚠️ 这里原来还搬「动作权限」并回传 `droppedActions`（"没搬过来的动作"）。
-        //    2026-10 起 agent 上**没有**动作字段——动作只属于智能体组，所以这一步
-        //    只搬**正文**，也就没有"没搬过来的动作"可报。
-        // 摘掉挂载：正文已经搬进「指令」了，再挂着同一份东西只会让"依据是什么"
-        // 有两处答案（而且那两处随时可能不一致）
-        skillIds: [],
-        updatedAt: Date.now(),
-      }
-      await store.insertAgent(updated)
-      sendJson(res, 200, {
-        agent: updated,
-        adopted: { fromSkills: mounted.map((s) => s.name) },
-      })
-      return
-    }
+    /*
+     * ★ D295：这里原来有 `POST /api/agents/:id/review-standard/adopt-from-skills`
+     *   ——把老形态的判断依据（内联的 `reviewStandard.body`，或更老的"正文来自
+     *   挂载的 skill"）并进「指令」、摘掉挂载、清掉老字段。
+     *
+     *   它**整条删掉**了，三个理由都是查出来的、不是猜的：
+     *   ① 界面上**没有入口**（可以进这个文件的门已经不存在了）：那颗按钮随
+     *      2026-10 的改版一起没了，客户端 `stores.ts` 的 `adoptReviewStandard()`
+     *      **零调用**，探针/CLI/MCP 也一处都不提它——留下一个"接口活着、界面无入口"
+     *      的东西，下一个人只会以为界面坏了。
+     *   ② 它唯一的用途是**迁移**：库里那两种老形态现在**已经不会再产生**（新建/
+     *      编辑根本不写 `reviewStandard`，挂载 skill 也不再被当成判断依据的正文——
+     *      投递那一侧的 `{{standards}}` 变量早就退役了）。
+     *   ③ 内联老字段的那一半**已经有别的路径**：`PATCH /api/agents/:id` 保存时会
+     *      顺手把它并进「指令」并清掉（`foldInOnSave`），而且那条路径**不改变投递
+     *      出去的文字**（有测试逐字节钉着）。也就是说删掉这条端点，使用者的能力
+     *      一点没少：他只要在编辑页点一次保存。
+     *
+     *   ⚠️ 字段本身**没有删**：`Agent.reviewStandard` 仍是冻结的兼容字段（别人的库里
+     *      可能还有正文），唯一的清理路径就是上面那个 `foldInOnSave`。删字段的前提
+     *      是"库外老数据也不再出现"，不是"我这台机器上恰好都是 null"。
+     */
 
     // ══════════════════════════════════════════════════════════════════
     // 我提炼的技能的 git 历史（P2，§7.4）：三条**只读**接口
@@ -7796,24 +7744,19 @@ async function injectedSkillsOf(
       const holdersNow = await store.listAgents(workspaceId)
       const holders = holdersNow.filter((a) => a.skillIds.includes(skillId))
       if (holders.length > 0) {
-        // ★ 过渡期最常见的形态：审核者**没有内联标准**，它的判断依据正来自这条
-        //   skill（老数据，见 `resolveReviewStandard` 的兼容路径）。这时光说
-        //   "先摘掉它"是不够的——摘掉之后审核者就没依据了。所以直接指出那一步：
-        //   去详情页把判断依据并进「指令」（`adopt-from-skills`）。
         /*
-         * ⚠️ 2026-11（S4）：判据原来是 `role === 'reviewer' && !reviewStandard`。
-         *   角色退场 ⇒ 只看"它身上没有自己的判断依据"这一条事实。
+         * ⚠️ D295：这里原来还有第二支——"其中 X 还没有自己的判断依据，它现在正拿
+         *   这条 skill 当标准，先去详情页点「把这份判断依据并进「指令」」"。那两句
+         *   **现在都是假话**：挂载的 skill 早就不再被当成判断依据的正文（`{{standards}}`
+         *   变量已退役），而它指向的那个按钮/端点也已经删掉。指向一个不存在的按钮，
+         *   比不给提示更糟——使用者会去那一页找一个没有的东西，然后怀疑是界面坏了。
+         *   所以只剩一句真话：先摘掉引用，再卸载。
          */
-        const needsAdopt = holders.filter((a) => !a.reviewStandard)
         const names = holders.map((a) => a.name).join('、')
         sendJson(res, 400, {
           error:
             `还有 ${holders.length} 个智能体挂着「${skill.name}」：${names}。` +
-            (needsAdopt.length > 0
-              ? `其中「${needsAdopt.map((a) => a.name).join('、')}」还没有自己的判断依据` +
-                `——它现在正拿这条 skill 当标准。去智能体页点开它，按「把这份判断依据 ` +
-                `并进「指令」」，再回来卸载。`
-              : `先在它们的配置里把它摘掉，再卸载`) +
+            `先在它们的配置里把它摘掉，再卸载` +
             `——静默删掉一条还被引用的东西，症状会在很久以后才出现` +
             `（而且看起来像技能求解坏了）。`,
         })
@@ -10257,26 +10200,16 @@ function issueIdOfSubject(run: Run): Issue['id'] | null {
   return run.subject.type === 'issue' ? (run.subject.id as Issue['id']) : null
 }
 
-/** 取一个 agent 挂载的 skill 内容（按 agent 求解的子集，D22）。 */
-async function loadAgentSkills(store: Store, agent: Agent): Promise<Skill[]> {
-  const all = await store.listSkills(agent.workspaceId)
-  const byId = new Map(all.map((s) => [s.id as string, s]))
-  const resolved = agent.skillIds.flatMap((id) => {
-    const skill = byId.get(id as string)
-    return skill ? [skill] : []
-  })
-  // ★ 同 name 遮蔽（D80，设计 §1.1）：提炼的（mine）优先于安装的。
-  //   使用者挂的是安装版的 id，但库里已有他提炼的同 name 版本——注入的是
-  //   提炼版（那是他的资产；安装版被遮蔽，列表里标注）。
-  const mineByName = new Map(
-    all.filter((s) => s.source === 'mine').map((s) => [s.name, s]),
-  )
-  return resolved.map((skill) => {
-    if (skill.source === 'mine') return skill
-    const mine = mineByName.get(skill.name)
-    return mine ?? skill
-  })
-}
+/*
+ * ★ D295：这里原来还有一个 `loadAgentSkills(store, agent)`——"取一个 agent 挂载的
+ *   skill 内容（按 agent 求解的子集，D22）"，含 D80 那条同 name 遮蔽规则。
+ *   它唯一的调用方是刚删掉的 `adopt-from-skills` 端点（搬移前要知道"正文来自哪几条
+ *   skill"）。删掉端点之后它成了**零调用**的死函数，所以一并删。
+ *
+ *   ⚠️ 那条遮蔽规则**没有丢**：真正注入 skill 的是
+ *   `agent-injectable-skills.ts`（它自己算 `mine` 优先，同一份判据），这里那份只是
+ *   当年为了"读正文"顺手抄的第二份实现——正是 D294 那种"同一件事两处各写一份"。
+ */
 
 /*
  * ⚠️ 2026-11（D125）：这里原来还有一行 `export { parseVerdict }`——把判决解析器转出去，

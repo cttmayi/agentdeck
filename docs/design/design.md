@@ -581,7 +581,7 @@ device                                      (本机设备标识，不是账号)
 | `/api/issues/{id}/abandon` · `/api/issues/{id}/reopen` | POST | 人的两条出路（D47）：放弃会**取消还在跑的 run**；恢复回 `todo` |
 | `/api/issues/{id}` | DELETE | **删一条任务连同挂它名下的一切**（它名下的 run——顺 `subject` 链，审核 run 也跟着走、评论、任务本体）；先取消仍在跑的 run，inbox 通知保留。任务列表每项右侧的「×」走它 |
 | `/api/skills/local-dirs` | GET | **只读发现**：扫内置的本机技能目录（别的 AI 工具的 `skills/`），列出发现的技能与「已装」标记（D73；原来的 PUT 对账已删） |
-| `/api/agents/{id}/review-standard/adopt-from-skills` | POST | 把老形态的判断依据**并进「指令」**并摘掉挂载（D38；2026-09 起落点是 `instructions`） |
+| ~~`/api/agents/{id}/review-standard/adopt-from-skills`~~ | ~~POST~~ | ⚠️ **已退场（D295）**：老形态的判断依据改由 `PATCH /api/agents/{id}` 保存时并进「指令」（`foldInOnSave`） |
 | `/api/runs/{id}/files` · `/api/runs/{id}/file` | GET | 某条 run 工作目录的文件树 / 文件内容（查看器用） |
 | `/api/conversations` · `/api/conversations/{id}` | GET/POST/PATCH/DELETE | 聊天：对话（**由第一句话诞生**）、轮次、工作目录；删对话**连同轮次**，但那一轮的 run 一个都不动（D49） |
 | `/api/conversations/{id}/turns` | POST | 说下一句（一轮 = 一条 execute run，`reviewerAgentId: null`） |
@@ -3381,7 +3381,9 @@ general-review 卸载不掉呢」。查他的库（只读 GET）看到的事实�
 
 所以补了一个一步到位的迁移入口：
 
-- `POST /api/agents/:id/review-standard/adopt-from-skills`：把**当前生效**的标准搬进
+- ~~`POST /api/agents/:id/review-standard/adopt-from-skills`~~：⚠️ **端点已于 D295 删除**
+  （界面无入口、客户端零调用；内联老字段由 `PATCH` 保存时并进「指令」）。下面是它当年的形状，
+  留作历史：把**当前生效**的标准搬进
   agent 自己的「指令」（**2026-09 三块组装之后落点是 ② 身份**；在那之前写的是
   `reviewStandard`，那个字段现在只剩兼容读取），动作权限写进 `Agent.allowedActions`，
   并清空 `skillIds`。**解析用服务端同一个 `resolveReviewStandard`**——让前端自己拼一遍
