@@ -42,6 +42,7 @@ import { describeMissingCommand, isRunnableFile } from './executable-check.ts'
 import { describeDropped, type DroppedArg } from './blocked-args.ts'
 import { describeSpawnError } from './spawn-target.ts'
 import { detectVersion, probeCommand } from './probe.ts'
+import { assertRealCliAllowed } from './real-cli-guard.ts'
 import { cliStateDir, planSandbox } from './sandbox.ts'
 import { spawnProcessTree } from './process-tree.ts'
 import type { RuntimeProtocol } from '@agentdeck/protocol'
@@ -130,6 +131,20 @@ export abstract class AgentBackendBase {
     if (!path) {
       return { available: false, command: this.descriptor.command, cliVersion: null }
     }
+    /*
+     * ★ D304：NFR-T-01 的机器护栏装在这里，而不是装在 `resolveExecutable`。
+     *
+     * 差别是量出来的：装在 `resolveExecutable` 会连"去 PATH 里找一下"都拦，
+     * 于是 `generic` 那条**正向**用例（命令不存在 ⇒ `probe()` 如实说 `available: false`，
+     * 不假装可用）当场变成红的——护栏误伤了正确写法。真正会**跑**使用者的 CLI 的是
+     * 这一句 `detectVersion`（它执行 `<cli> --version`）以及 `execute()` 里那次起进程，
+     * 所以闸就装在这两处：不该跑的**跑**才拦，"找不到"照旧如实汇报。
+     */
+    assertRealCliAllowed({
+      command: this.descriptor.command,
+      operation: 'probe（要跑一次 `<cli> --version`）',
+      executablePath: this.options.executablePath,
+    })
     return {
       available: true,
       command: this.descriptor.command,
@@ -187,6 +202,16 @@ export abstract class LineStreamBackendBase<P extends LineStreamParserLike>
   async execute(opts: ExecOptions): Promise<AgentSession> {
     const executablePath = await this.resolveExecutable()
     if (!executablePath) throw new Error(await this.missingExecutableMessage())
+    /*
+     * ★ D304：起进程之前拦一道——这里是"跑一次使用者的 CLI"的入口。
+     *   放在 `resolveExecutable` 之后：命令**没装**时仍报原来那条诚实的错
+     *   （"没找到 CLI，装一下 / 用 --executable 指过去"），而不是被护栏抢走。
+     */
+    assertRealCliAllowed({
+      command: this.descriptor.command,
+      operation: '起一次 run',
+      executablePath: this.options.executablePath,
+    })
     // ★ 起进程之前先问"这个路径真的能跑吗"：只剩 spawn 之后看结果的话，
     //   "路径写错 / 指到目录 / 缺执行权限"全会伪装成"输出不可解析"。
     await this.assertRunnable(executablePath)

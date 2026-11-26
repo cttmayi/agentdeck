@@ -467,6 +467,18 @@ export interface DaemonOptions {
    *   所以测试用假后端，真后端只在真实运行时构造。
    */
   backend?: AgentBackend
+  /**
+   * ★ D304：**按 runtime key 注入假后端**（`backend` 只覆盖启动时选中的那一个）。
+   *
+   * 为什么需要这一层：`/api/identity` 会报出**每个已验证 runtime** 的可用性，
+   * 而它拿到的方式是**真的去探测**——`adapter.create(...).probe()`，也就是跑一次
+   * `<cli> --version`。测试进程里那等于启动使用者装的 codex（NFR-T-01 明令禁止）。
+   *
+   * 所以规则是：**注入了就只用注入的**，没注入的才去探测。用例要断言"其它 runtime
+   * 也可用"时注入一个桩（`apps/daemon/src/testing/stub-runtime.ts`）。
+   * 生产永远不传它——那时这一段是空的，行为与从前一模一样。
+   */
+  backends?: Partial<Record<string, AgentBackend>>
   maxConcurrentRuns?: number
   /**
    * 自动分配的工作目录根（D27）。
@@ -1588,6 +1600,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   这个错误当场就被测试抓到了（S2 的用例集体超时 8 秒），因为假后端
       //   不再被调用、真 CLI 却在等输入。**没有那条测试的话，它只会在使用者
       //   的账单上体现出来。**
+      // ★ D304：按 key 注入的优先（测试用），其次才是"启动时选中的那个"。
+      const injected = options.backends?.[key]
+      if (injected) {
+        return { backend: injected, descriptor: adapter.descriptor }
+      }
       if (options.backend && key === selected.descriptor.key) {
         return { backend: options.backend, descriptor: adapter.descriptor }
       }
@@ -2982,9 +2999,31 @@ async function injectedSkillsOf(
       const runtimes = await Promise.all(
         adapterEntries.map(async ([key, adapter]) => {
           const isCurrent = key === descriptor.key
+          /*
+           * ★ D304：非当前 runtime 的可用性**一直是靠真探测**拿的（跑一次
+           *   `<cli> --version`）。测试进程里那等于启动使用者装的另一个 CLI
+           *   （NFR-T-01）⇒ 注入了 `backends[key]` 就用它，没注入才探测。
+           *   生产不传 `backends`，行为与从前一模一样。
+           */
+          const injected = options.backends?.[key]
           const live = isCurrent
             ? { available: probe.available, cliVersion: probe.cliVersion }
-            : await adapter.create({ onWarn: warn }).probe()
+            : injected
+              ? await injected.probe()
+              : options.backend
+                ? /*
+                    ★ D304：**夹具 daemon 不探测其它 runtime**。
+                    `options.backend` 被注入 ⇒ 这是一个测试/夹具 daemon，它对
+                    "这台机器上装没装 codex"这件事**本来就没有答案**；而"去探测一下"
+                    = 跑一次 `<cli> --version>` = 启动使用者装的另一个 CLI
+                    （NFR-T-01 明令禁止，D304 的护栏现在会当场抛错）。
+                    所以这里如实报"这个 runtime 在**本 daemon** 里不可用"。
+                    用例想断言别的 runtime 也可用时，用 `backends` 显式注入一个桩
+                    （`apps/daemon/src/testing/stub-runtime.ts`）——那是**显式**给出的答案，
+                    不是替使用者编出来的。
+                  */
+                  { available: false, cliVersion: null }
+                : await adapter.create({ onWarn: warn }).probe()
 
           const desc = isCurrent ? descriptor : adapter.descriptor
 

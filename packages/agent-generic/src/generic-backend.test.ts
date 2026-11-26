@@ -390,6 +390,32 @@ describe('GenericBackend —— 可执行文件缺失与探测', () => {
     assert.equal(probe.command, 'definitely-not-a-real-cli-xyz')
   })
 
+  test('★★ 命令在 PATH 上时 probe() 会被 NFR-T-01 护栏拦住（测试里绝不跑真 CLI）', async () => {
+    /*
+     * ★ D304：这条是护栏的**集成**证明——不是"函数返回 false"那种单元证明。
+     *
+     * 场景就是"漏注入"的样子：适配器没有 `executablePath`，命令又真的在 PATH 上
+     * （这里用 `node`，测试进程里必然存在）。走到这一步，`probe()` 本来会去跑一次
+     * `<cli> --version` ——那正是 NFR-T-01 禁止的事（真实 daemon 里这条路径照旧可用，
+     * 护栏只在测试进程生效）。
+     *
+     * 为什么用 `node` 而不是 `claude`：这条判据要**不依赖机器上装了什么**。
+     */
+    const backend = new GenericBackend({
+      descriptor: descriptorFor({ command: 'node' }),
+      useProbeCache: false,
+    })
+    await assert.rejects(
+      () => backend.probe(),
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err)
+        assert.match(message, /NFR-T-01/)
+        assert.match(message, /executablePath/, '报错要告诉你两条合法写法之一')
+        return true
+      },
+    )
+  })
+
   test('探测到假 CLI 时返回版本（`--version` 早返回，不与剧本输出混在一起）', async () => {
     const backend = new GenericBackend({
       descriptor: descriptorFor({}),

@@ -15,6 +15,7 @@ import {
   deliveryModeFor,
 } from '@agentdeck/agent-core'
 import { ulid, type Issue, type RunId, type RunEvent } from '@agentdeck/protocol'
+import { stubRuntimeBackend } from './testing/stub-runtime.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { workDirHomeFor } from './run-hooks/managed-home.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -377,6 +378,54 @@ describe('端到端：一个 execute run 跑通整条链路', () => {
       assert.equal(rt.evidence, 'verified', `runtimes 里不该出现未验证的 runtime：${rt.key}`)
     }
     assert.ok(!body.runtimes.some((r) => r.key === 'generic'), 'generic 不该出现在 UI 的 runtime 清单里')
+
+    /*
+     * ★★ D304：**夹具 daemon 不探测其它 runtime**。
+     *
+     * 这条原来没有判据，而行为是"真的去探测"——也就是每条打到 `/api/identity` 的用例
+     * 都在跑一次使用者装的 `codex --version`（NFR-T-01 明令禁止）。D304 的护栏把这个
+     * 当场变成红的（6 处），这才发现它一直在漏。现在的规则：注入 `backend` ⇒ 夹具 daemon
+     * ⇒ 其余 runtime 如实报"在**本 daemon**里不可用"，不去探测。
+     * 想断言"别的 runtime 也可用"的用例必须**显式**注入（下一条用例）。
+     */
+    const codex = body.runtimes.find((r) => r.key === 'codex')
+    if (codex) {
+      assert.equal(
+        codex.available,
+        false,
+        '夹具 daemon 里其它 runtime 必须报 available:false——探测它们等于启动使用者真实的 CLI',
+      )
+    }
+  })
+
+  test('★★ 其它 runtime 的可用性只能来自显式注入（`backends`，D304）', async () => {
+    /*
+     * 为什么单独立一条：`/api/identity` 的 `runtimes` 里非当前那一项，唯一合法的
+     * 来源是 `DaemonOptions.backends[key]`（测试给的桩）。没有这条，注入这条路就
+     * 没人走过——而"没人走过的路"在下一个重构里会被删掉。
+     */
+    const dDir = await makeTempDir('stub-runtimes')
+    const d = await startDaemon({
+      dataDir: dDir,
+      port: 0,
+      fsync: false,
+      backend,
+      backends: { codex: stubRuntimeBackend('codex', { available: true, cliVersion: '0.9.9-stub' }) },
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    try {
+      const body = (await (await fetch(`${d.url}/api/identity`)).json()) as {
+        runtimes: Array<{ key: string; available: boolean; cliVersion: string | null }>
+      }
+      const codex = body.runtimes.find((r) => r.key === 'codex')
+      assert.ok(codex, '注入了 codex 桩之后，它就该出现在 runtimes 里')
+      assert.equal(codex.available, true, '注入了就要用注入的答案，不许去探测真 CLI')
+      assert.equal(codex.cliVersion, '0.9.9-stub')
+    } finally {
+      await d.close()
+      await cleanup(dDir)
+    }
   })
 
   test('★ 提交 run → 收到流式消息 → 终态 completed', async () => {

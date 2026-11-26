@@ -18,6 +18,7 @@ export * from './executable-check.ts'
 export * from './process-tree.ts'
 export * from './async-queue.ts'
 export * from './probe.ts'
+export * from './real-cli-guard.ts'
 export * from './spawn-target.ts'
 export * from './skill-injection.ts'
 

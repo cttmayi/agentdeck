@@ -65,6 +65,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 ## 改代码前必须知道的硬约束
 
 1. **测试里绝不调用真实 CLI**（NFR-T-01）。会烧真实额度、可能让 agent 改文件。注入假的 `AgentBackend`（`DaemonOptions.backend`），GitHub 相关的注入 `fetchImpl`。
+   ⚠️ **2026-11（D304）起这有机器护栏**：测试进程里适配器一旦要跑真 CLI 就当场抛错（`packages/agent-core/src/real-cli-guard.ts`）——给 `executablePath`（测试自己造的假 CLI，`makeFakeCli`）一律放行。另外 `/api/identity` 会报**每个已验证 runtime** 的可用性，夹具 daemon（注入了 `backend`）**不再探测**它们；要断言别的 runtime 可用，显式注入 `DaemonOptions.backends[key]`（桩在 `apps/daemon/src/testing/stub-runtime.ts`）。
 2. **测试临时目录建在仓库内 `.cache/test-tmp`**，不用系统 tmp。有一条自动检查（`tests/test-safety.test.ts`）：测试文件里**不许出现 `tmpdir()`**，也不许对危险目录做递归删除——来自一次真实事故。
 3. **注释与测试名写"为什么"，用中文**，包括踩过的坑（哪一版错了、错在哪、怎么发现的）。这是本仓库最主要的防复发手段——只写结论的注释留不住教训。
 4. **`erasableSyntaxOnly: true`**：不能用 TS 的 `enum` / `namespace` / 构造函数参数属性（`constructor(readonly x: string)` 这类需要 tsc 生成代码的写法被禁）。后端直接跑 `.ts`，没有编译步骤。

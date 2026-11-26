@@ -31,6 +31,7 @@
  */
 import { AgentBackendBase, type LineStreamBackendOptions } from './backend-base.ts'
 import type { ExecOptions } from './backend.ts'
+import { assertRealCliAllowed } from './real-cli-guard.ts'
 import type { RuntimeDescriptor } from './runtime-table.ts'
 import { cliStateDir, planSandbox, type SandboxPlan } from './sandbox.ts'
 
@@ -64,6 +65,16 @@ export abstract class ServiceBackendBase extends AgentBackendBase {
   protected async prepareLaunch(opts: ExecOptions, args: readonly string[]): Promise<ServiceLaunch> {
     const executablePath = await this.resolveExecutable()
     if (!executablePath) throw new Error(await this.missingExecutableMessage())
+    /*
+     * ★ D304：NFR-T-01 的机器护栏——service 这一族起常驻进程的地方。
+     *   与 cli 那一族（`LineStreamBackendBase.execute`）同一条纪律、同一份实现，
+     *   只是入口不同：codex 走这条，漏了它护栏就只盖住两个适配器。
+     */
+    assertRealCliAllowed({
+      command: this.descriptor.command,
+      operation: '起一次 run（常驻进程）',
+      executablePath: this.options.executablePath,
+    })
     // 与 cli 那一族同一份实现（根类的 assertRunnable）
     await this.assertRunnable(executablePath)
     const plan = await planSandbox({

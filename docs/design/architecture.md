@@ -1559,6 +1559,12 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 
 - **测试里绝不调用真实 CLI**（NFR-T-01）：注入假的 `AgentBackend`（`DaemonOptions.backend`），
   GitHub 相关的注入 `fetchImpl`。会消耗真实额度、还可能让 agent 改文件。
+  ⚠️ **2026-11（D304）起这条有机器护栏**：`packages/agent-core/src/real-cli-guard.ts` 在
+  三个适配器族"真的要跑一次 `<cli>`"的两处（`probe()` 里的 `detectVersion`、cli 族的
+  `execute()`、service 族的 `prepareLaunch()`）判断"现在是测试进程吗 + 这次有没有注入
+  `executablePath`"——没有注入就在测试进程里当场抛错。**豁免很关键**：给了 `executablePath`
+  （测试自己造的假 CLI，`makeFakeCli`）一律放行，否则护栏会误伤正确写法、然后被人删掉。
+  它不再拦"去 PATH 里查找"，所以 `generic` 那条"命令不存在 ⇒ 如实报不可用"仍然可测。
 - **测试的临时目录建在仓库内**（`.cache/test-tmp`），不用系统 tmp——受限沙箱里后者可能不可写。
   还有一条自动检查（`tests/test-safety.test.ts`）：测试文件里**不许出现 `tmpdir()`**，
   也不许对危险目录做递归删除（这条规矩来自一次真实事故）。
@@ -1639,6 +1645,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | **短 id**（界面上那一格，D289 / D296） | `apps/web/src/lib/short-id.test.ts`（后 8 位、`#` 前缀、复制的是完整 id）+ 探针 `ids.entityShortId` / `ids.skillsShortId` / `ids.workflowDefShortId` / `ids.scheduleShortId`（每一行都有、显示的是尾部、`title` 是完整 id） |
 | **部署参数面**（daemon / remote 的旗标、端口） | `apps/daemon/src/cli.test.ts`（`parseCliArgs` 的严格校验：`--sandbox` 写错不悄悄退回、`--` 直接报错）+ `tests/doc-deployment.test.ts`（手册的参数表对着 `CLI_OPTIONS` 逐项、端口对着两个 `DEFAULT_*_PORT`） |
 | **安全边界的四条硬事实** | `tests/doc-security.test.ts`：CSP 的**字符串字面量**里不许出现 `allow-same-origin`（`apps/daemon/src/e2e.test.ts` 另在响应上断言）、`isAllowedHost` 只认回环、文档点到的文件都存在、三句「如实披露」不能少 |
+| **NFR-T-01（测试绝不跑真 CLI）** | `packages/agent-core/src/real-cli-guard.ts`（测试进程 + 没注入 `executablePath` ⇒ 抛）× 三处装闸（`probe()` 的 `detectVersion`、`LineStreamBackendBase.execute`、`ServiceBackendBase.prepareLaunch`）；`packages/agent-core/src/real-cli-guard.test.ts`（两个方向都验：真实 daemon 不拦、给了 `executablePath` 放行）与 `packages/agent-generic/src/generic-backend.test.ts` 的集成判据（命令在 PATH 上时 `probe()` 被拦） |
 | **命令行**（命令集 / 帮助文本 / 退出码） | `apps/cli/src/cli.test.ts`：不许出现"提交任意 run / 写 skill / 改 agent 配置"这类命令、`USAGE` 与 `COMMANDS` 的命令集逐个相同、要位置参数的命令都声明了 `needsPositional`；`tests/doc-cli-commands.test.ts`：手册的命令表与退出码表分别对着 `COMMANDS` 与 `main.ts` 的 `EXIT` |
 | **这一节本身**（代码索引别漂，D297） | `tests/doc-code-index.test.ts`：§13 里反引号点到的每个路径都必须真实存在；已退场的条目必须整行划掉并写明"已退场 + 决策号"，行内提到已删文件要写成 `` `~~路径~~` `` |
 
@@ -1665,7 +1672,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | ~~`TERMINAL_RUN_STATUSES` 有 4 份定义~~ **（2026-11 已收口，D294）** | 现在只剩**两份**：`packages/protocol/src/enums.ts`（官方，daemon 直接 import 它的 `isTerminalRunStatus`，16 处调用）与 `apps/web/src/lib/run-status.ts`（前端不 import protocol，这一份是没法避免的"抄"，但全站只此一份）。`tests/terminal-status.test.ts` 三条判据钉着：三元组只许出现在指定的三处（出现新的即红并点名）、两份逐项相同、协议那个判定必须有真实调用点。刻意保留的两处"看着像、其实不是同一件事"：状态机转移表与 `reconcile.ts` 的 `NON_TERMINAL_RUN_STATUSES` |
 | ~~`…/review-standard/adopt-from-skills` 界面无入口~~ **（2026-11 已关闭，D295）** | 端点、客户端函数与解析器整条删除，`Agent.reviewStandard` 字段保留为冻结的兼容字段（唯一去处是 `PATCH` 的 `foldInOnSave`）。删的理由有三条，都是查出来的：界面无入口（按钮 2026-10 就删了）、两种老形态已经不会再产生、内联老字段的清理"保存一次"本来就会做 |
 | `pnpm run probe:layout` 需要真 Chrome | 探针要真无头 Chrome，而 Chrome 在受限环境里可能连 Crashpad 目录都写不了（`exit 133`）；跑不起来时**不许把它当成"界面没问题"**，要如实报"没量到" | 界面回归网 = `apps/web/src/lib/*.test.ts` + `svelte-check`（**不量布局与真实交互**）+ 探针（**要能起真 Chrome**）。探针自身的现状与预算说明见 `tools/layout-probe/README.md` |
-| **NFR-T-01「测试绝不调用真实 CLI」只有约定，没有机器守卫** | `DaemonOptions.backend` 就是为它存在的（字段文档里明写），测试里 95 处 `startDaemon` 都注入了假后端。⚠️ 2026-11（D123）：原先唯一漏掉的那份用例 `apps/daemon/src/remote-tool-install.test.ts`（它走 `backend.probe()` 真 spawn 使用者的 `claude --version`）已随工具包装载退场整份删除 ⇒ **现在没有已知漏点，但仍然没有机器守卫** | "离不开人的自觉"这件事本身仍是开口：对比 `tmpdir()` 有 `tests/test-safety.test.ts` 守着。想补守卫，形状是"扫测试文件里的 `startDaemon(...)` 调用点，必须出现 `backend`"——不是截获 spawn（那会把适配器的正常路径也拦掉） |
+| ~~**NFR-T-01「测试绝不调用真实 CLI」只有约定，没有机器守卫**~~ **已补（2026-11，D304）** | 护栏在 `packages/agent-core/src/real-cli-guard.ts`，装在三个适配器族"真的要跑一次 `<cli>`"的两处（`probe()` 里那次 `detectVersion`、cli 族 `execute()`、service 族 `prepareLaunch()`）：测试进程里没注入 `executablePath` ⇒ 当场抛错。**补它的时候当场量出 6 处真漏点**——`/api/identity` 为了报"每个已验证 runtime 可不可用"，一直在**真的探测**其它 runtime：每条打到它的用例都在跑一次使用者装的 `codex --version`（`e2e` / `memory` / `skills-install` / `voice-api` / `conversation-files-e2e` 各一条，plus `e2e` 两条断言）。修法不是"放过它"，而是：夹具 daemon（注入了 `backend`）**不探测**其它 runtime、如实报"在本 daemon 里不可用"；用例要断言别的 runtime 可用就显式注入 `DaemonOptions.backends[key]`（桩在 `apps/daemon/src/testing/stub-runtime.ts`）| 取舍说明：原先设想的形状是"扫测试文件里的 `startDaemon(...)` 必须出现 `backend`"（静态扫描），实际做的是**运行期拦截**——因为静态扫描管不住"注入了 backend、但别处又造了个真适配器"这种漏法（上面那 6 处正是这种），而运行期拦截只看"这一刻是不是真的要跑真 CLI"。原先担心的误伤（"把适配器正常路径也拦掉"）用 `executablePath` 豁免解决：适配器用例本来就全都指向测试自己造的假 CLI |
 | ~~INV-6（显式声明才等批准）~~ | ⚠️ **已退场（2026-11，D125）**：`requiresApproval` 字段与 `awaiting_approval` 状态随结构化判决一起删除（那张"方案先挂起、等人批准"的流程从来就没有生产者） | — |
 | ~~人工裁决的锚点校验~~ | ⚠️ **已退场（2026-11，D125）**：`POST /api/runs/{id}/human-verdict` 与 `canHostHumanVerdict` 整条删除。人的两个出路现在只有「反馈」（另派一条执行 run，不落记录）与「放弃 / 恢复」（改任务状态），都不需要"锚点"这个概念 | — |
 | `store-sqlite` | 已实现、行为契约与 `store-file` 一致，但 **daemon 未接线**（无 driver 开关）。⚠️ 比"没接线"更硬一层：`apps/daemon/package.json` 里**根本没有这个依赖**，所以 daemon 现在连 import 都解析不到；`cli.ts` 里也没有任何 store 相关参数 | 切换要改 `startDaemon` 的装配点，**并且要先把它加进 daemon 的依赖**。另注：`packages/store-file` 与 `packages/store-sqlite` 各自导出的 `openFileStore` / `openSqliteStore` **都是死函数**（daemon 走的是静态方法 `FileStore.open`） |
