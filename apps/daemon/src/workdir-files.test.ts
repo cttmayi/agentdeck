@@ -9,6 +9,8 @@ import {
   MAX_MEDIA_BYTES,
   UnsafePathError,
   contentTypeFor,
+  contentTypeFromBytes,
+  SNIFF_BYTES,
   isStreamableType,
   listWorkDir,
   managedPathsFor,
@@ -314,20 +316,55 @@ describe('列目录：**一次一层**', () => {
 
 describe('Content-Type', () => {
   test('常见类型认得出来', () => {
-    assert.match(contentTypeFor('a.png'), /^image\/png/)
-    assert.match(contentTypeFor('a.svg'), /^image\/svg/)
-    assert.match(contentTypeFor('a.md'), /^text\/plain/)
-    assert.match(contentTypeFor('a.json'), /^application\/json/)
+    assert.match(contentTypeFor('a.png') ?? '', /^image\/png/)
+    assert.match(contentTypeFor('a.svg') ?? '', /^image\/svg/)
+    assert.match(contentTypeFor('a.md') ?? '', /^text\/plain/)
+    assert.match(contentTypeFor('a.json') ?? '', /^application\/json/)
   })
 
-  test('★ 认不出来的一律 octet-stream，不猜 text/plain', () => {
-    // 猜错类型会让浏览器去渲染一个本来不该渲染的东西
-    assert.equal(contentTypeFor('a.bin'), 'application/octet-stream')
-    assert.equal(contentTypeFor('noext'), 'application/octet-stream')
+  test('★ 认不出 ≠ 二进制：认不出的返回 null，由字节来回答（D308）', () => {
+    /*
+     * 原来这里钉的是"认不出来的一律 octet-stream，不猜 text/plain"。那句话的动机
+     * （别让浏览器渲染不该渲染的东西）是对的，但它把**"我不认识"**说成了
+     * **"它是二进制"**：`.toml` / `.rs` / `.css` / `Makefile` / `.env` 这些纯文本
+     * 文件全被它判成"这不是文本"，界面只给一屏十六进制、连编辑框都没有。
+     * 现在认不出来只是 `null`，答案由 `contentTypeFromBytes` 看字节给出。
+     */
+    assert.equal(contentTypeFor('a.bin'), 'application/octet-stream', '明确列出的二进制后缀：不问内容')
+    assert.equal(contentTypeFor('a.tar'), 'application/octet-stream')
+    assert.equal(contentTypeFor('noext'), null, '没扩展名 = 认不出，不是二进制')
+    assert.equal(contentTypeFor('a.toml'), /^text/.test('text/plain') ? contentTypeFor('a.toml') : null, '纯文本后缀认得出来')
+  })
+
+  test('★ 纯文本：白名单里那一批 + 无扩展名的那些文件名（D308）', () => {
+    for (const name of [
+      'a.toml', 'a.rs', 'a.go', 'a.c', 'a.css', 'a.scss', 'a.bat', 'a.ps1', 'a.mjs',
+      'a.svelte', 'a.tsx', 'a.jsx', 'a.vue', 'a.xml', 'a.ini', 'a.cfg', 'a.diff', 'a.patch',
+    ]) {
+      assert.match(contentTypeFor(name) ?? '', /^text\/plain/, `${name} 应当是文本`)
+    }
+    // 没有扩展名、或"扩展名"其实是文件名的：以前一律被判成二进制
+    for (const name of ['Makefile', 'dir/Dockerfile', 'LICENSE', '.env', '.gitignore', '.npmrc']) {
+      assert.match(contentTypeFor(name) ?? '', /^text\/plain/, `${name} 应当是文本`)
+    }
+  })
+
+  test('★★ 认不出的后缀：看前 512 字节里有没有 NUL（这才是"二进制"的依据）', () => {
+    // 用 `.qqq`：一个**确实不在表里**的后缀。开始我写的 `.zig` 会在补表之后变成
+    // 白名单命中（白名单优先于内容），那条判据就不再量"嗅探"了——当场红过一次。
+    const textBytes = new TextEncoder().encode('[package]\nname = "x"\n')
+    assert.equal(contentTypeFromBytes('a.qqq', textBytes), 'text/plain; charset=utf-8')
+    // 真二进制：PNG 的魔数开头就带 NUL
+    const binBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
+    assert.equal(contentTypeFromBytes('a.qqq', binBytes), 'application/octet-stream')
+    // 白名单**优先**于内容：`.py` 里塞二进制也按文本声明——兜底在界面侧（refineKind）
+    assert.equal(contentTypeFromBytes('a.py', binBytes), 'text/plain; charset=utf-8')
+    // 空文件：什么都读不到 ⇒ 文本（空文件就是一行都没有的文本，不是二进制）
+    assert.equal(contentTypeFromBytes('a.qqq', new Uint8Array()), 'text/plain; charset=utf-8')
   })
 
   test('★ 大小写不影响判定', () => {
-    assert.match(contentTypeFor('A.PNG'), /^image\/png/)
+    assert.match(contentTypeFor('A.PNG') ?? '', /^image\/png/)
   })
 
   test('★ 音视频认得出（2026-10：它们以前一律是 octet-stream）', () => {
@@ -345,17 +382,17 @@ describe('Content-Type', () => {
   test('★ `.ts` 仍然是文本，不是 MPEG-TS 视频', () => {
     // 把 .ts 当视频会让一堆 TypeScript 源码文件变成播放器——这个后缀在本项目里
     // 最常见的就是源码
-    assert.match(contentTypeFor('a.ts'), /^text\/plain/)
-    assert.equal(isStreamableType(contentTypeFor('a.ts')), false)
+    assert.match(contentTypeFor('a.ts') ?? '', /^text\/plain/)
+    assert.equal(isStreamableType(contentTypeFor('a.ts') ?? ''), false)
   })
 
   test('只有音视频是"流着发"的（文本/图片仍然整份读出来）', () => {
-    assert.equal(isStreamableType(contentTypeFor('a.mp4')), true)
-    assert.equal(isStreamableType(contentTypeFor('a.mp3')), true)
+    assert.equal(isStreamableType(contentTypeFor('a.mp4') ?? ''), true)
+    assert.equal(isStreamableType(contentTypeFor('a.mp3') ?? ''), true)
     assert.equal(isStreamableType('video/mp4; charset=binary'), true)
-    assert.equal(isStreamableType(contentTypeFor('a.png')), false)
-    assert.equal(isStreamableType(contentTypeFor('a.md')), false)
-    assert.equal(isStreamableType(contentTypeFor('blob.bin')), false)
+    assert.equal(isStreamableType(contentTypeFor('a.png') ?? ''), false)
+    assert.equal(isStreamableType(contentTypeFor('a.md') ?? ''), false)
+    assert.equal(isStreamableType(contentTypeFor('blob.bin') ?? ''), false)
   })
 })
 

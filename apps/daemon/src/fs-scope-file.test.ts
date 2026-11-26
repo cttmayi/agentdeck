@@ -117,6 +117,41 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
       ).text()
       assert.equal(after, next, 'PUT 之后读回来的是新正文')
 
+      /*
+       * ★★ D308：**认不出的后缀要看内容，不能一律判成二进制。**
+       *
+       * 使用者的原话是"文件显示有些不合理"，提示是「这不是文本（application/octet-stream）,
+       * 所以没有「渲染」这一面」。根因是服务端只查一张很小的扩展名表，认不出就当二进制——
+       * 于是一个**纯文本**的 `.qqq`（或者 `.toml` / `Makefile` / `.env`）被画成一屏十六进制。
+       *
+       * 这两条判据成对：同样的后缀，内容有 NUL 才是二进制，没有就是文本。
+       * 只量其中一条的话，"一律当文本"或"一律当二进制"都能通过。
+       */
+      const putText = await fetch(`${base}/file`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: 'notes.qqq', text: '纯文本内容，没有 NUL。\n' }),
+      })
+      assert.equal(putText.status, 200)
+      const textRes = await fetch(`${base}/file?path=${encodeURIComponent('notes.qqq')}`)
+      const textType = textRes.headers.get('content-type') ?? ''
+      assert.ok(textType.startsWith('text/'), `认不出的后缀 + 纯文本内容 ⇒ 文本类，实际是：${textType}`)
+      assert.equal(await textRes.text(), '纯文本内容，没有 NUL。\n')
+
+      const putBin = await fetch(`${base}/file`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        // 同样的 `.qqq`，但内容带 NUL 字节 —— 真二进制的判据就是这个
+        body: JSON.stringify({ path: 'blob.qqq', text: 'PNG\u0000\u0000rest' }),
+      })
+      assert.equal(putBin.status, 200)
+      const binRes = await fetch(`${base}/file?path=${encodeURIComponent('blob.qqq')}`)
+      assert.equal(
+        binRes.headers.get('content-type'),
+        'application/octet-stream',
+        '带 NUL 字节 ⇒ 二进制，界面会给十六进制那一面',
+      )
+
       // ⑤ 认不出来的 scope / 不存在的实体：如实报错，不是 200 空文
       const badScope = await fetch(`${daemon.url}/api/fs/nope:whatever/file?path=x`)
       assert.equal(badScope.status, 400)

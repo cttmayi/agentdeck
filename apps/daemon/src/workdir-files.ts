@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -314,7 +314,7 @@ export async function openWorkFile(workDir: string, relPath: string): Promise<Wo
   const full = await resolveWorkFilePath(workDir, relPath)
   const info = await stat(full)
   if (!info.isFile()) throw new UnsafePathError(`不是一个文件：${relPath}`)
-  const contentType = contentTypeFor(relPath)
+  const contentType = contentTypeFromBytes(relPath, await readHead(full))
   const streamable = isStreamableType(contentType)
   const cap = streamable ? MAX_MEDIA_BYTES : MAX_FILE_BYTES
   if (info.size > cap) {
@@ -415,6 +415,80 @@ const CONTENT_TYPES: Record<string, string> = {
   '.js': 'text/plain; charset=utf-8',
   '.ts': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
+  // ── 更多文本（2026-11，D308）───────────────────────────────────────
+  //
+  // ⚠️ 这张表原来只认得上面那十来个后缀，于是 49 个常见文件名里 **43 个**落到
+  //    `application/octet-stream`——界面把 octet-stream 当成"这不是文本"的表态，
+  //    于是 `.toml` / `.rs` / `.css` / `.bat` / `Makefile` 这些纯文本文件被画成
+  //    一屏十六进制、连编辑框都没有。补表是这一半，另一半是"认不出就看字节"
+  //    （见下面 `contentTypeFor` 的注释）。
+  '.toml': 'text/plain; charset=utf-8',
+  '.ini': 'text/plain; charset=utf-8',
+  '.cfg': 'text/plain; charset=utf-8',
+  '.conf': 'text/plain; charset=utf-8',
+  '.properties': 'text/plain; charset=utf-8',
+  '.lock': 'text/plain; charset=utf-8',
+  '.rs': 'text/plain; charset=utf-8',
+  '.go': 'text/plain; charset=utf-8',
+  '.c': 'text/plain; charset=utf-8',
+  '.h': 'text/plain; charset=utf-8',
+  '.cc': 'text/plain; charset=utf-8',
+  '.cpp': 'text/plain; charset=utf-8',
+  '.hpp': 'text/plain; charset=utf-8',
+  '.m': 'text/plain; charset=utf-8',
+  '.cs': 'text/plain; charset=utf-8',
+  '.java': 'text/plain; charset=utf-8',
+  '.rb': 'text/plain; charset=utf-8',
+  '.php': 'text/plain; charset=utf-8',
+  '.swift': 'text/plain; charset=utf-8',
+  '.kt': 'text/plain; charset=utf-8',
+  '.kts': 'text/plain; charset=utf-8',
+  '.lua': 'text/plain; charset=utf-8',
+  '.sql': 'text/plain; charset=utf-8',
+  '.svelte': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.jsx': 'text/plain; charset=utf-8',
+  '.mjs': 'text/plain; charset=utf-8',
+  '.cjs': 'text/plain; charset=utf-8',
+  '.vue': 'text/plain; charset=utf-8',
+  '.xml': 'text/plain; charset=utf-8',
+  '.diff': 'text/plain; charset=utf-8',
+  '.patch': 'text/plain; charset=utf-8',
+  '.tex': 'text/plain; charset=utf-8',
+  '.proto': 'text/plain; charset=utf-8',
+  '.graphql': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.bat': 'text/plain; charset=utf-8',
+  '.cmd': 'text/plain; charset=utf-8',
+  '.hbs': 'text/plain; charset=utf-8',
+  '.astro': 'text/plain; charset=utf-8',
+  '.scss': 'text/plain; charset=utf-8',
+  '.sass': 'text/plain; charset=utf-8',
+  '.less': 'text/plain; charset=utf-8',
+  '.css': 'text/plain; charset=utf-8',
+  '.gradle': 'text/plain; charset=utf-8',
+  '.groovy': 'text/plain; charset=utf-8',
+  '.pl': 'text/plain; charset=utf-8',
+  '.r': 'text/plain; charset=utf-8',
+  '.jl': 'text/plain; charset=utf-8',
+  '.zig': 'text/plain; charset=utf-8',
+  '.nim': 'text/plain; charset=utf-8',
+  '.ex': 'text/plain; charset=utf-8',
+  '.erl': 'text/plain; charset=utf-8',
+  '.hs': 'text/plain; charset=utf-8',
+  '.clj': 'text/plain; charset=utf-8',
+  '.scala': 'text/plain; charset=utf-8',
+  '.tf': 'text/plain; charset=utf-8',
+  '.hcl': 'text/plain; charset=utf-8',
+  '.nix': 'text/plain; charset=utf-8',
+  '.bzl': 'text/plain; charset=utf-8',
+  '.cmake': 'text/plain; charset=utf-8',
+  '.mk': 'text/plain; charset=utf-8',
+  '.asm': 'text/plain; charset=utf-8',
+  '.s': 'text/plain; charset=utf-8',
+  '.srt': 'text/plain; charset=utf-8',
+  '.vtt': 'text/plain; charset=utf-8',
+  '.ipynb': 'application/json; charset=utf-8',
   '.pdf': 'application/pdf',
   // ── 音视频（2026-10）──────────────────────────────────────────────
   //
@@ -446,10 +520,118 @@ const CONTENT_TYPES: Record<string, string> = {
   '.opus': 'audio/ogg',
 }
 
-export function contentTypeFor(name: string): string {
-  const dot = name.lastIndexOf('.')
-  if (dot === -1) return 'application/octet-stream'
-  return CONTENT_TYPES[name.slice(dot).toLowerCase()] ?? 'application/octet-stream'
+/**
+ * 没有扩展名、或"扩展名"其实是文件名的那一批（`Makefile` / `.env` / `LICENSE`）。
+ *
+ * 它们以前一律被打成 `application/octet-stream`——`.env` / `Makefile` / `LICENSE`
+ * 是**纯文本**，把它们说成"这不是文本"是平台在撒谎。
+ */
+const TEXT_FILE_NAMES: Record<string, string> = {
+  makefile: 'text/plain; charset=utf-8',
+  dockerfile: 'text/plain; charset=utf-8',
+  containerfile: 'text/plain; charset=utf-8',
+  procfile: 'text/plain; charset=utf-8',
+  gemfile: 'text/plain; charset=utf-8',
+  rakefile: 'text/plain; charset=utf-8',
+  justfile: 'text/plain; charset=utf-8',
+  license: 'text/plain; charset=utf-8',
+  licence: 'text/plain; charset=utf-8',
+  readme: 'text/plain; charset=utf-8',
+  changelog: 'text/plain; charset=utf-8',
+  authors: 'text/plain; charset=utf-8',
+  contributors: 'text/plain; charset=utf-8',
+  notice: 'text/plain; charset=utf-8',
+  '.env': 'text/plain; charset=utf-8',
+  '.gitignore': 'text/plain; charset=utf-8',
+  '.gitattributes': 'text/plain; charset=utf-8',
+  '.dockerignore': 'text/plain; charset=utf-8',
+  '.editorconfig': 'text/plain; charset=utf-8',
+  '.npmrc': 'text/plain; charset=utf-8',
+  '.nvmrc': 'text/plain; charset=utf-8',
+  '.prettierrc': 'text/plain; charset=utf-8',
+  '.eslintrc': 'text/plain; charset=utf-8',
+  '.babelrc': 'text/plain; charset=utf-8',
+}
+
+/**
+ * 明确是二进制的那一批：**不嗅**、直接 `application/octet-stream`。
+ *
+ * 为什么还要单独列：往下那条兜底是"闻一下有没有 NUL 字节"，而压缩包前 512 字节
+ * 里**不一定**有 NUL（deflate 流的开头可能一个都没有）。列出来的这些后缀不参加
+ * 嗅探，判定立刻收敛；没列出来的怪后缀才走嗅探（那时错判的代价也只是"看一屏
+ * 十六进制"，而不是下载一个可执行文件）。
+ */
+const BINARY_EXTS = new Set([
+  '.zip', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar', '.tar', '.zst',
+  '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp',
+  '.bin', '.exe', '.dll', '.so', '.dylib', '.o', '.a', '.jar', '.class', '.pyc', '.wasm',
+  '.ttf', '.otf', '.woff', '.woff2', '.eot',
+  '.db', '.sqlite', '.sqlite3', '.dat', '.pkl', '.npy', '.npz', '.parquet', '.avro', '.protobuf',
+  '.iso', '.dmg', '.pkg', '.msi', '.deb', '.rpm', '.apk', '.ipa',
+])
+
+/**
+ * 名字 → 类型。**认不出来时返回 `null`（不是 octet-stream）**。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么把"认不出"与"是二进制"分开（2026-11，D308）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 原来这里认不出就回 `application/octet-stream`，而界面那边把它读成服务端的
+ * **明确表态**："这不是文本" ⇒ 只给十六进制、连编辑框都不给。于是 `.toml`、
+ * `.rs`、`.css`、`.bat`、`Makefile`、`.env`、`LICENSE` 这些**纯文本**文件全被
+ * 说成"这不是文本"（量过：49 个常见文件名里 43 个落到 octet-stream）。
+ *
+ * 那句提示的错不在措辞，在**把"我不认识"当成了"它是二进制"**。现在认不出来
+ * 只是 `null`，由 `contentTypeFromBytes` 去**看前 512 字节**再回答：
+ *   有 NUL 字节 ⇒ `application/octet-stream`（真二进制，这个判断是有依据的）；
+ *   没有 NUL     ⇒ `text/plain`（文本文件里不会有 NUL，压缩/可执行/图片里到处都是）。
+ *
+ * ⚠️ 白名单仍然**优先于**内容：`.py` 里塞二进制也还是按 text/plain 声明——
+ *    那一层兜底在界面侧（`file-view.ts` 的 `refineKind`：解出来带 NUL 就翻成
+ *    二进制）。两处各管一段，不要在这里重复实现。
+ */
+export function contentTypeFor(name: string): string | null {
+  const base = name.slice(name.lastIndexOf('/') + 1).slice(name.lastIndexOf('\\') + 1)
+  const named = TEXT_FILE_NAMES[base.toLowerCase()]
+  if (named) return named
+  const dot = base.lastIndexOf('.')
+  if (dot === -1) return null
+  const ext = base.slice(dot).toLowerCase()
+  const known = CONTENT_TYPES[ext]
+  if (known) return known
+  return BINARY_EXTS.has(ext) ? 'application/octet-stream' : null
+}
+
+/** 嗅探读多少字节。小到不影响打开大文件，又足够撞见 NUL。 */
+export const SNIFF_BYTES = 512
+
+/** 只看字节：有 NUL ⇒ 二进制，没有 ⇒ 文本。 */
+export function sniffContentType(head: Uint8Array): string {
+  return head.includes(0) ? 'application/octet-stream' : 'text/plain; charset=utf-8'
+}
+
+/**
+ * 名字优先，认不出才看字节。
+ *
+ * 服务端两条路径都用它，所以"这是什么文件"只有一个答案：
+ *   · `openWorkFile`（决定上限与是否可流式）；
+ *   · `server.ts` 发原始字节时那个 `content-type`。
+ */
+export function contentTypeFromBytes(name: string, head: Uint8Array): string {
+  return contentTypeFor(name) ?? sniffContentType(head)
+}
+
+/** 读文件开头那几个字节（认不出类型时用）。空文件读不到东西 ⇒ 交给嗅探判成文本。 */
+async function readHead(fullPath: string, bytes = SNIFF_BYTES): Promise<Uint8Array> {
+  const handle = await open(fullPath, 'r')
+  try {
+    const buf = Buffer.alloc(bytes)
+    const { bytesRead } = await handle.read(buf, 0, bytes, 0)
+    return buf.subarray(0, bytesRead)
+  } finally {
+    await handle.close()
+  }
 }
 
 /**

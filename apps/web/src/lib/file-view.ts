@@ -157,9 +157,12 @@ export function extOf(path: string): string {
  *    而 `.md` / `.py` / `.json` 在它那里都是 `text/plain`——单靠类型分不出
  *    Markdown 与普通文本，所以文本这一类必须再按扩展名细分。
  *
- * ⚠️ `application/octet-stream` 是服务端的**明确表态**："这不是我认识的文本类型"
- *    （见它的注释：认不出来的一律 octet-stream，**不猜** text/plain）。所以它优先
- *    于扩展名：一个叫 `.py` 但内容是二进制的东西，按二进制处理才对。
+ * ⚠️ `application/octet-stream` 是服务端的**表态**："这是二进制"，而且在 2026-11
+ *    （D308）之后这句话**是有依据的**——服务端认不出后缀时会读前 512 字节，只有撞见
+ *    NUL 字节才这么答（以前是"认不出 ⇒ 一律 octet-stream"，于是纯文本的 `.toml` /
+ *    `Makefile` 也被当成二进制，使用者看到的是「这不是文本」）。
+ *    所以它优先于扩展名：一个叫 `.py` 但内容是二进制的东西，按二进制处理才对
+ *    （白名单仍优先于字节，这一层由本文件的 `refineKind` 用 NUL 判据兜住）。
  */
 export function fileKindOf(contentType: string, path: string): FileKind {
   const type = contentType.split(';')[0]!.trim().toLowerCase()

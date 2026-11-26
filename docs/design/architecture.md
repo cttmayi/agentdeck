@@ -1408,7 +1408,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | `chat.ts` | 214 | 聊天的纯逻辑：终态那一列（有测试**读协议源码**把它钉上，抄的东西会腐烂）、"正在跑"看状态而不是看界面记没记住，以及"新对话"那个下拉的选项（`executorChoices` / `applyChoice`——**skill 是执行者的另一条入口**：只认执行者、多人挂同一个 skill 时优先平台默认执行者、**没人挂的也能选**（绑当前执行者 + 由对话自己带着）、选没人挂的那条时不许把执行者换掉、以及"工作目录那一栏该不该画"（`chatFilesState`：草稿态 / 旧 daemon / 正常）） |
 | `time.ts` | 45 | **相对时间与完整时间戳的唯一出处**（`relativeTime` / `absoluteTime`）：列表一律显示相对时间、准确时间放 `title`。⚠️ 这两个函数原来住在 `chat.ts` 里——而时间格式化跟聊天没关系，结果每个页面各写一份（任务列表只到天、技能/工具表到分钟、聊天与智能体列表干脆不显示）。⚠️ 相对时间那四条词条也随之从 `chat.*` 提到 `common.*` |
 | `confirm.ts` | 74 | **平台自己的确认框**（`askConfirm` → `Promise<boolean>`），取代 `window.confirm`：浏览器那个是浏览器 chrome（位置、样式、语言都归它管，还会阻塞整个 JS 线程，在部分 webview 里干脆被忽略）。命令式是因为四处调用点（删对话 / 删任务 / 卸技能 / 卸工具包）要的是同一件事；全局只有一个待答请求，后来的把前一个按**取消**收场（否则那个 `await` 永久挂起） |
-| `file-view.ts` | 412 | 文件查看器的判据：按 content-type 与扩展名分类（⚠️ 2026-10 加了音视频，含"老 daemon 回 octet-stream 时按后缀补上"那一档）、默认看哪一面、**取字节还是交给播放器**（`previewMode`）、着色阈值（256KB）、语言映射（认不出给 null，绝不 `highlightAuto`）、十六进制、CSV 拆表（RFC4180 最小集）。全部纯函数、有测试——写在模板里的分支只能靠手点界面验证，而"Markdown 被当纯文本显示"**不报错** |
+| `file-view.ts` | 412 | 文件查看器的判据：按 content-type 与扩展名分类（⚠️ 服务端 2026-11（D308）起**认不出的后缀会读前 512 字节**，只有撞见 NUL 才回 `application/octet-stream`——所以界面这一层可以把它当成"确实是二进制"的表态）（⚠️ 2026-10 加了音视频，含"老 daemon 回 octet-stream 时按后缀补上"那一档）、默认看哪一面、**取字节还是交给播放器**（`previewMode`）、着色阈值（256KB）、语言映射（认不出给 null，绝不 `highlightAuto`）、十六进制、CSV 拆表（RFC4180 最小集）。全部纯函数、有测试——写在模板里的分支只能靠手点界面验证，而"Markdown 被当纯文本显示"**不报错** |
 | `tool-view.ts` / `workdir-view.ts` / `skill-catalog.ts` / `view.ts` / `locale.ts` / `i18n.ts` | 124 / 100 / 235 / 110 / 34 / 68 | 视图模型、目录版本比较（安装/更新/退回）、路由与本地化 |
 
 **SSE 的处理不在 `src/lib/`，而在 `src/components/RunLog.svelte`**（590 行）。

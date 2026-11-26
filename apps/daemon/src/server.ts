@@ -257,7 +257,8 @@ import {
   MEDIA_FILE_HEADERS,
   UnsafePathError,
   WORK_FILE_HEADERS,
-  contentTypeFor,
+  contentTypeFromBytes,
+  SNIFF_BYTES,
   listWorkDir,
   openWorkFile,
   parseByteRange,
@@ -2899,7 +2900,12 @@ async function injectedSkillsOf(
            *   `allow-same-origin`）也必须带上：这些目录里的文件同样是 agent 写的。
            */
           res.writeHead(200, {
-            'content-type': contentTypeFor(rel),
+            /*
+             * ★ D308：**用手里这份 `buf` 的开头去判断类型**（`contentTypeFromBytes`），
+             *   不再只信扩展名——认不出的后缀要闻一下有没有 NUL 字节。这里不另读盘：
+             *   整个文件已经在内存里了。
+             */
+            'content-type': contentTypeFromBytes(rel, buf.subarray(0, SNIFF_BYTES)),
             'content-length': buf.byteLength,
             ...WORK_FILE_HEADERS,
           })
