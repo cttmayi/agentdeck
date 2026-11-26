@@ -268,32 +268,30 @@ zod 校验，所以旧 daemon 会**忽略**不认识的字段——于是"界面
 
 ## 4. 领域层：`packages/domain`
 
-**职责**：状态机、不变量、路由、回路边界、审核决策、审计。纯逻辑，不碰 IO
-（唯一的例外是 `node:crypto` 的哈希，且只用于校验和）。
+**职责**：状态机、审计、存储端口。纯逻辑，不碰 IO（唯一的例外是 `node:crypto`
+的哈希，且只用于校验和）。
+
+⚠️ 2026-11（D122–D129 退场后的实情，D297 逐条核对过）：这个包比 2026-10 瘦了一大半。
+「不变量 / 路由 / 回路边界 / 审核决策」那一半钉的都是"审核 run → 结构化判决 → 动作 →
+派生 run"这条链，那条链退场之后它们**全部没有输入了**，于是连同码表里对应的错误码一起
+删掉（不是"暂时留着"——留一组没有生产者的纯函数，最坏结果是后来的我照着它写分支）。
 
 ```
 packages/domain/src/
-├── errors.ts              DomainErrorCode（7 个码）+ DomainError / IllegalTransitionError / ReviewerMustDifferError
+├── errors.ts              DomainErrorCode（只剩 ILLEGAL_TRANSITION 一个）+ DomainError / IllegalTransitionError
 ├── ports/store.ts         Store 端口（唯一的存储抽象，见 §4.1）
-├── state/
-│   ├── run.ts             Run 状态机（8 态）
-│   ├── verdict.ts         Verdict 状态机（8 态）
-│   └── action.ts          Action 状态机（8 态）+ 幂等键
-├── review/
-│   ├── distinct.ts        INV-1~3：reviewer ≠ executor
-│   └── pipeline.ts        decideReview：判决 → 八种决策
-├── loop/
-│   ├── bounds.ts          回路边界：深度上限 + 环检测（INV-14~16）
-│   └── chain.ts           沿 derivedFrom 边重建链路
-├── routing/kind.ts        报告 → 审核者路由；agent 的技能子集求解
-├── actions/
-│   ├── definition.ts      ActionDefinition 形状 + validateActionAllowed
-│   └── tool-actions.ts    工具包动作定义、参数绑定/校验/合并（879 行，纯函数）
-└── audit/
-    ├── record.ts          redactArgv 脱敏 + buildAuditRecord
-    ├── export.ts          审计导出 + 校验和 + 成本聚合
-    └── snapshot.ts        数据快照导出/导入（存储无关通道）
+├── state/run.ts           Run 状态机（8 态；判决 / 动作那两套状态机随 D122–D129 退场）
+├── audit/
+│   ├── record.ts          redactArgv 脱敏 + buildAuditRecord
+│   ├── export.ts          审计导出 + 校验和 + 成本聚合
+│   └── snapshot.ts        数据快照导出/导入（存储无关通道）
+└── testing/fixtures.ts    测试夹具（makeAgent / makeSkill / …）
 ```
+
+已整份删除（**别再按旧文档去找它们**）：`review/{distinct,pipeline}.ts`、`loop/{bounds,chain}.ts`、
+`state/{verdict,action}.ts`、`actions/{definition,tool-actions}.ts`、`routing/kind.ts`（最后一个
+是 D297 删的：`resolveSkillsForAgent` / `resolveRunSkills` 全仓零调用点，真正在用的那份解析在
+`packages/agent-core/src/agent-injectable-skills.ts`）。
 
 ### 4.1 Store 端口（`src/ports/store.ts`）
 
@@ -1581,32 +1579,32 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 
 | 想改 | 去哪 |
 |---|---|
-| 判决的字段 / 取值 / 围栏标记 | `packages/protocol/src/verdict.ts` |
+| ~~判决的字段 / 取值 / 围栏标记~~ | ⚠️ **已退场（2026-11，D122–D125）**：`packages/protocol/src/verdict.ts`（`Verdict`、五种判决、围栏标记）随"结构化判决"整份删除。现在 run 的输出就是产出，没有"判决"这一层 |
 | 状态、原因码、动作名、失败原因 | `packages/protocol/src/enums.ts` |
 | 实体字段（Agent / Run / Action …） | `packages/protocol/src/entities.ts` |
 | 本地接口的形状 / 版本号 / capability | `packages/protocol/src/local-api.ts` |
-| 状态机转移表 | `packages/domain/src/state/{run,verdict,action}.ts` |
-| 判决 → 决策的分流 | `packages/domain/src/review/pipeline.ts` |
-| 动作白名单 / 参数绑定 / 固定参数 | `packages/domain/src/actions/tool-actions.ts` |
-| 回路边界（深度 / 环） | `packages/domain/src/loop/{bounds,chain}.ts` |
-| 报告 → 审核者的路由 | `packages/domain/src/routing/kind.ts` |
+| 状态机转移表 | `packages/domain/src/state/run.ts`（run 的八态与终态，见 INV-18）——判决 / 动作那两套状态机随 D122–D129 退场，文件已删 |
+| ~~判决 → 决策的分流~~ | ⚠️ **已退场（2026-11，D125）**：`packages/domain/src/review/pipeline.ts`（`decideReview`：判决 → 八种决策）整份删除 |
+| ~~动作白名单 / 参数绑定 / 固定参数~~ | ⚠️ **已退场（2026-11，D123）**：`packages/domain/src/actions/{definition,tool-actions}.ts` 整份删除（工具包动作表 + 绑定参数 + 开放参数上限那套设计随之作废） |
+| run 的链路深度 / 派生来源（**只是两个数据字段，没有守卫**） | `packages/protocol/src/entities.ts` 的 `Run.derivedFrom` / `Run.chainDepth`，写库处 `apps/daemon/src/executor.ts`。⚠️ 回路边界的纯函数（INV-14/15）与自动派生 run（`autoChainReview`）都已退场（D123 / D125）⇒ **现在没有任何东西读这两个字段**；将来接"run 派生 run"时先把边界接上再上线（见 §4.3 的 INV-14 那一行） |
+| ~~报告 → 审核者的路由 / agent 用哪些 skill~~ | ⚠️ **已退场（2026-11，D297）**：`packages/domain/src/routing/kind.ts` 整份删除（`routeReportToReviewers` 随 D125 删，剩下的 `resolveSkillsForAgent` / `resolveRunSkills` 全仓零调用点）。**skill 解析真正的实现**是 `packages/agent-core/src/agent-injectable-skills.ts`（"我的"优先遮蔽，见 D80） |
 | 审计脱敏 / 导出 / 快照 | `packages/domain/src/audit/{record,export,snapshot}.ts` |
 | 存储端口（加方法） | `packages/domain/src/ports/store.ts` → 两套实现都要改 |
 | 本地接口路由 / 中间件 | `apps/daemon/src/server.ts`（`startDaemon`） |
 | run 的执行流程 | `apps/daemon/src/executor.ts` |
-| 审核收口 | `apps/daemon/src/review.ts`（+ `review-standard.ts`） |
-| **人的三个出路**（D46 / D47） | daemon：`apps/daemon/src/server.ts` 的 `canHostHumanVerdict` + `POST /api/runs/{id}/human-verdict`、`runBelongsToIssue` + `POST /api/issues/{id}/abandon\|reopen`；**锚点判据只有一处**：`apps/web/src/lib/pipeline.ts` 的 `stageOf`（`finished ?? humanOnExecute`，以及 `abandoned` 那层覆盖）；界面在 `apps/web/src/views/Tasks.svelte`（`passGate` / `canDecide` / `feedbackReady` / `canAbandon` + `passTask` / `feedback` / `setAbandoned`）；词条在 `packages/i18n/src/web/tasks.ts` 的 `decide*` 那组 |
-| 动作执行 / 脚本进程 | `apps/daemon/src/actions.ts` / `script-executor.ts` |
+| ~~审核收口~~ | ⚠️ **已退场（2026-11，D125 / D295）**：`apps/daemon/src/review.ts` 与 `review-standard.ts`（+ 它的测试）整份删除。"跑完这一次"的收口现在就是 `apps/daemon/src/executor.ts` 的收尾 |
+| **人的两个出路**（D47；D125 之后只剩这两件） | ①「反馈」= **不落任何记录**，就是派一条新的执行 run（`resumeFromRunId` 指向上一条跑完的 run）：界面 `apps/web/src/views/Tasks.svelte` 的 `canDecide` / `feedbackReady` / `feedback()` → `sendFollowUp()`；②「放弃 / 恢复」= 改任务状态（放弃会顺手取消正在跑的 run）：daemon `apps/daemon/src/server.ts` 的 `/^\/api\/issues\/([^/]+)\/(abandon|reopen)$/` + 界面 `canAbandon` / `setAbandoned()`。**锚点判据只有一处**：`apps/web/src/lib/pipeline.ts` 的 `stageOf`（`finished ?? humanOnExecute`，以及 `abandoned` 那层覆盖）；词条在 `packages/i18n/src/web/tasks.ts`。⚠️ 第三件「人工裁决」（`POST /api/runs/{id}/human-verdict` + `canHostHumanVerdict`）随 D125 退场，界面上 2026-10 就没有入口 |
+| ~~动作执行 / 脚本进程~~ | ⚠️ **已退场（2026-11，D123）**：`apps/daemon/src/actions.ts` / `script-executor.ts` 整份删除。**进程怎么起**现在只在 `packages/agent-core/src/spawn-target.ts`（exec 什么）+ `process-tree.ts`（怎么收）两处 |
 | 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
 | 重启对账 | `apps/daemon/src/reconcile.ts` |
-| 装 skill / 装工具包 | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**）/ `apps/daemon/src/tool-source.ts`；「从本地安装」扫别的 AI 工具的技能目录：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
+| 装 skill | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**；工具包那半（`~~apps/daemon/src/tool-source.ts~~`）随 D123 退场）；「从本地安装」扫别的 AI 工具的技能目录：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
 | 第一句话的组装与模版 | `packages/agent-core/src/first-sentence.ts` |
 | runtime 描述表（加 runtime） | `packages/agent-core/src/runtime-table.ts` + `apps/daemon/src/runtime-registry.ts` |
 | 技能 / 工具注入与清理 | `packages/agent-core/src/skill-injection.ts` |
 | **任务隔离（引导 + 拦截，D76）** | 引导：`packages/agent-core/src/first-sentence.ts` 的 ③ 任务块无条件追加「任务边界」；拦截：`apps/daemon/src/run-hooks/pre-tool-use.py` 的 PreToolUse hook（结构化路径全拦、Bash 只拦明显越界）。★ **2026-10 分批第 76 批：hook 不再写进任务工作目录**，而是由 `claude-config.ts` 随受管 `CLAUDE_CONFIG_DIR/settings.json` 一起装（`env` / `enabledPlugins` / `hooks` 同一个写点，脚本落 `<受管目录>/agentdeck-hooks/`）——工作目录里没有平台文件；隔离没生效（自动退回）时这轮就没有拦截，note 会明说。见 §4.3.34 |
 | **技能内容落盘 / 回读 / 迁移** | `packages/store-file/src/skill-files.ts`（`<skillsRoot>/<名字>/`）+ `file-store.ts` 的 `insertSkill` / `#hydrate` / `#migrateSkillsToDisk`；路径兜底 `apps/daemon/src/workdir.ts`（`defaultSkillsRoot` / `fallbackSkillsRoot`），CLI `--skills-root` 在 `apps/daemon/src/cli.ts` |
 | 沙箱 | `packages/agent-core/src/sandbox.ts` |
-| **一个进程怎么起**（探测到什么 / 该 exec 什么 / 起不来怎么解释） | `packages/agent-core/src/spawn-target.ts`（`.cmd` 垫片解开、`.ps1` 拒绝、`cmd.exe` 兜底、`describeSpawnError`）——**唯一一处**平台差异判断，接在 `process-tree.ts` 与 `apps/daemon/src/script-executor.ts` 上 |
+| **一个进程怎么起**（探测到什么 / 该 exec 什么 / 起不来怎么解释） | `packages/agent-core/src/spawn-target.ts`（`.cmd` 垫片解开、`.ps1` 拒绝、`cmd.exe` 兜底、`describeSpawnError`）——**唯一一处**平台差异判断，接在 `packages/agent-core/src/process-tree.ts` 上（`~~apps/daemon/src/script-executor.ts~~` 随 D123 退场） |
 | CLI 入口的 Node 版本守卫 | `scripts/node-entry.mjs`（**所有** `pnpm run` 命令都过它，含 `test`；`.mjs` 是必须的，写在 `.ts` 里跑不到）。裸 Node ≥ 22.6 且默认没开类型擦除时自动补 `--experimental-strip-types` 重跑 |
 | 预检：CLI 状态目录能不能写 | `apps/daemon/src/environment.ts`（Windows 上**真写一次**，不信 `access(W_OK)`） |
 | 原子写 / 追加句柄 | `packages/store-file/src/fs-utils.ts`（`renameWithRetry` 只在 win32 上重试） |
@@ -1614,7 +1612,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | CLI 适配器 | `packages/agent-claude/` / `packages/agent-generic/` / `packages/agent-codex/` |
 | ~~智能体组~~ | ⚠️ **已退场（2026-11，D126）**：`groups/shape.ts`、`AgentGroup`、`/api/agent-groups` 那 5 条、`POST /api/runs` 的组展开、`views/Groups.svelte` + `MemberSlotForm.svelte` 全部删除。设计缘由见 `docs/design/agent-groups.md`（已过期） |
 | **内置「记忆整理者」**（分批第 244 批） | 角色 `role: 'memory-tidy'`，默认身份 = 挑记忆的全部规矩（可在「智能体」页查看与编辑、可「恢复成默认值」）；对账在 `apps/daemon/src/builtin-drafter.ts` 的 `ensureBuiltinMemoryTidy`（幂等 / 自愈 / 不覆盖使用者改动，与起草者同一套）。设计缘由见 §4.3.38 |
-| **智能体记忆**（攒下的经验） | 形状与三条硬规则：`packages/protocol/src/entities.ts` 的 `MemoryEntry`；注入排序与预算：`packages/agent-core/src/memory.ts`（`rankMemory` / `memoryBlockText`，纯函数）；读写与上限：`apps/daemon/src/memory.ts`；**磁盘镜像 + git**：`apps/daemon/src/memory-files.ts`；**「整理成记忆」的分析 run**：`apps/daemon/src/memory-tidy.ts`（对话正文渲染 / 平台任务 / 输出解析，纯函数）；界面：`apps/web/src/components/AgentDetail.svelte` 的「记忆」一节 + `ChatMemoryTidy.svelte`（分析 → 候选 → 确认）+ `ChatSettings.svelte`（触发词）。设计缘由见 §4.3.38 |
+| **智能体记忆**（攒下的经验） | 形状与三条硬规则：`packages/protocol/src/entities.ts` 的 `MemoryEntry`；注入排序与预算：`packages/agent-core/src/memory.ts`（`rankMemory` / `memoryBlockText`，纯函数）；读写与上限：`apps/daemon/src/memory.ts`；**磁盘镜像 + git**：`apps/daemon/src/memory-files.ts`；**「整理成记忆」的分析 run**：`apps/daemon/src/memory-tidy.ts`（对话正文渲染 / 平台任务 / 输出解析，纯函数）；界面：`apps/web/src/components/AgentForm.svelte`（智能体编辑页的「记忆」开关，`AgentDetail.svelte` 已删）+ `ChatMemoryTidy.svelte`（分析 → 候选 → 确认）+ `ChatSettings.svelte`（触发词）。设计缘由见 §4.3.38 |
 | 界面视图 / 组件 | `apps/web/src/views/` / `components/` |
 | 界面文案（中/英） | `packages/i18n/src/web/` |
 | 远端接口 / 插件 | `apps/remote/src/server.ts` / `plugins.ts` |
@@ -1625,15 +1623,20 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 改动范围 | 会被这些测试挡住 |
 |---|---|
 | 本地接口 / 端到端链路 | `apps/daemon/src/e2e.test.ts`、`s1-e2e.test.ts`、`m4-routes.test.ts` |
-| ~~审核与判决~~ | ⚠️ **已退场（2026-11，D125）**：`review-e2e` / `reviewer-override` / `human-verdict` / `s1-e2e` / `review-fail-e2e` / `loop-closure` 整份删除；`review-standard.test.ts` 只剩"搬家"那几条。现在守"执行收口"的是 `e2e.test.ts`、`rounds-files.test.ts`、`snapshot.test.ts`、`runtime-agnostic.test.ts` |
+| ~~审核与判决~~ | ⚠️ **已退场（2026-11，D125）**：`review-e2e` / `reviewer-override` / `human-verdict` / `s1-e2e` / `review-fail-e2e` / `loop-closure` 整份删除；`review-standard.test.ts` 到 D295 也整份删了（解析器随端点一起退场）。现在守"执行收口"的是 `e2e.test.ts`、`rounds-files.test.ts`、`snapshot.test.ts`、`runtime-agnostic.test.ts` |
 | ~~智能体组~~ | ⚠️ **已退场（2026-11，D126）**：`groups-e2e` / `shape.test` / `task-action-whitelist` / `task-action-params` / `group-save.test` 整份删除。留在 `agents-delete.test.ts` / `agents-create.test.ts` 里的只有 agent 本身的用例 |
-| 返工回路（D45） | `rework-e2e.test.ts` |
+| ~~返工回路（D45）~~ | ⚠️ **已退场（2026-11，D124）**：`rework-e2e.test.ts` 整份删除（返工 = 去掉，`Issue.maxReworks` 也不再读） |
 | **人的出路**（D47；D125 之后只剩"反馈 / 放弃"） | `apps/web/src/lib/pipeline.test.ts`（三档阶段推导、`abandoned` 覆盖每一档、两列覆盖率）、`apps/daemon/src/e2e.test.ts`（放弃 ⇒ 取消正在跑的 run） |
-| 动作与工具包 | `tool-action-e2e.test.ts`、`task-action-params.test.ts`、`task-action-whitelist.test.ts`、`tools-api.test.ts`、`no-builtin-actions.test.ts`、`script-executor.test.ts` |
-| 安装（skill / 工具） | `skills-install.test.ts`、`skill-source.test.ts`、`tool-source.test.ts`、`remote-tool-install.test.ts`、`skills-local-dirs-api.test.ts`（从本地安装：扫描 → 装 → 落盘 → 挂给智能体）、`local-skill-dirs.test.ts`（扫描） |
+| ~~动作与工具包~~ | ⚠️ **已退场（2026-11，D123）**：`tool-action-e2e.test.ts`、`task-action-params.test.ts`、`task-action-whitelist.test.ts`、`tools-api.test.ts`、`no-builtin-actions.test.ts`、`script-executor.test.ts` 六份全删 |
+| 安装 skill | `apps/daemon/src/skills-install.test.ts`、`packages/skill-source/src/skill-source.test.ts`、`apps/daemon/src/skills-local-dirs-api.test.ts`（从本地安装：扫描 → 装 → 落盘 → 挂给智能体）、`apps/daemon/src/local-skill-dirs.test.ts`（扫描）——`tool-source.test.ts` / `remote-tool-install.test.ts` 随 D123 退场 |
 | 换一个 runtime | `runtime-agnostic.test.ts`、`runtime-registry.test.ts` |
 | 第一句话模版 | `template-e2e.test.ts`、`packages/agent-core/src/first-sentence.test.ts` |
 | 工作目录与文件服务 | `workdir.test.ts`、`workdir-files.test.ts`、`fs-browse.test.ts`（目录浏览：隐藏项 / 符号链接 / 截断 / 四种失败码）、`reveal.test.ts`（「打开」：三个平台各起什么命令 / argv 直传 / 先解析链接 / 没有桌面环境怎么说） |
+| **终态那一列**（INV-18，D294） | `tests/terminal-status.test.ts`：三元组只许出现在三处（出现新的即红并点名）、协议与 Web 两份逐项相同、协议那个判定必须有真实调用点 |
+| **编排**（定义 / 运行 / 任务输入档位，D293） | `apps/daemon/src/workflows.test.ts`（档位解析与 `none` + `{{task}}` 冲突）、`apps/daemon/src/workflow-candidate.test.ts`（候选校验）、`apps/daemon/src/workflow-adopt.test.ts`（入库）、`apps/daemon/src/e2e.test.ts`（编排端到端）+ 探针 `workflows.taskInput`（编辑页那两格并排、运行框按档位显示） |
+| **短 id**（界面上那一格，D289 / D296） | `apps/web/src/lib/short-id.test.ts`（后 8 位、`#` 前缀、复制的是完整 id）+ 探针 `ids.entityShortId` / `ids.skillsShortId` / `ids.workflowDefShortId` / `ids.scheduleShortId`（每一行都有、显示的是尾部、`title` 是完整 id） |
+| **这一节本身**（代码索引别漂，D297） | `tests/doc-code-index.test.ts`：§13 里反引号点到的每个路径都必须真实存在；已退场的条目必须整行划掉并写明"已退场 + 决策号"，行内提到已删文件要写成 `` `~~路径~~` `` |
+
 | **智能体记忆** | `apps/daemon/src/memory.test.ts`（上限不驱逐 / 删是打时间戳 / 差量"改=加+删" / 触发词全局 / HTTP 层 / **端到端：第一句话里真的有那几条、跑完 useCount=1**）、`packages/agent-core/src/memory.test.ts`（排序 / 预算 / 截断如实说 / 从属声明）、`apps/web/src/lib/chat.test.ts` 的「记忆触发词」组（只认开头 / 太短不算 / 空表=关） |
 | 重启 / 关闭 / 空闲 | `reconcile.test.ts`、`shutdown.test.ts`、`idle-watchdog.test.ts` |
 | Host 校验等安全项 | `daemon.test.ts` |
@@ -1652,17 +1655,17 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 项 | 现状 | 影响 |
 |---|---|---|
 | **不做沙箱隔离**（NG7） | 默认 run 以启动 daemon 的 OS 用户完整权限执行 | 明确的范围决定，**不是待办**。`--sandbox workdir-write` 是可选缓解，**不是安全边界** |
-| **脚本动作执行器不做沙箱** | 工具包脚本继承 daemon 的权限 | 它的边界是"参数有界、环境干净、超时有界、入口不经 shell"，**不是**"改不了你的文件" |
-| INV-14 / 15 / 16（回路边界） | ⚠️ **三条强度不同，别当成一档**：INV-14（深度）**有一条**生产路径（`autoChainReview`，形态是"发通知 + 停止派生"）；INV-15（环检测）**零生产调用点**；INV-16（`derivedFrom`）**没有生产者**（D41 删了唯一能派生 run 的动作，重试/返工靠 `subject` + `resumeFromRunId` 关联）。逐条见 §4.3 | 将来加回"能派生 run 的动作"时边界已经在那儿。**但两份 README 原先把它说成"在写库之前强制校验"，已按实情改过** |
+| ~~脚本动作执行器不做沙箱~~ | ⚠️ **已退场（2026-11，D123）**：脚本动作执行器（`script-executor.ts`）与整张动作表一起删了，这条开口不存在了。**进程怎么起**只剩 `packages/agent-core/src/spawn-target.ts` 一处 | — |
+| **INV-14 / 15 / 16（回路边界）** | ⚠️ **三条现在都是零生产路径**（2026-11，D123 / D125 / D297 逐条核对）：INV-14（深度）当年唯一的生产路径是 `autoChainReview`，它随审核退场删除；INV-15（环检测）从来没有生产调用点；INV-16（`derivedFrom`）的写入者 D41 就删了。`Run.derivedFrom` / `Run.chainDepth` **两个字段还在**（老记录里还有这个键，删了整条读不出来），但**没有任何代码读它们**。逐条见 §4.3 | **这条不变量本身仍然成立**（"会自我维持的派生环迟早烧光额度"）。将来任何"run 能派生 run"的能力上线前，必须先把边界与"派生打标"接上——现在接回去是**从零开始**，不是"边界已经在那儿"。两份 README 原先把它说成"在写库之前强制校验"，已按实情改过 |
 | ~~`TERMINAL_RUN_STATUSES` 有 4 份定义~~ **（2026-11 已收口，D294）** | 现在只剩**两份**：`packages/protocol/src/enums.ts`（官方，daemon 直接 import 它的 `isTerminalRunStatus`，16 处调用）与 `apps/web/src/lib/run-status.ts`（前端不 import protocol，这一份是没法避免的"抄"，但全站只此一份）。`tests/terminal-status.test.ts` 三条判据钉着：三元组只许出现在指定的三处（出现新的即红并点名）、两份逐项相同、协议那个判定必须有真实调用点。刻意保留的两处"看着像、其实不是同一件事"：状态机转移表与 `reconcile.ts` 的 `NON_TERMINAL_RUN_STATUSES` |
 | ~~`…/review-standard/adopt-from-skills` 界面无入口~~ **（2026-11 已关闭，D295）** | 端点、客户端函数与解析器整条删除，`Agent.reviewStandard` 字段保留为冻结的兼容字段（唯一去处是 `PATCH` 的 `foldInOnSave`）。删的理由有三条，都是查出来的：界面无入口（按钮 2026-10 就删了）、两种老形态已经不会再产生、内联老字段的清理"保存一次"本来就会做 |
 | `pnpm run probe:layout` 需要真 Chrome | 探针要真无头 Chrome，而 Chrome 在受限环境里可能连 Crashpad 目录都写不了（`exit 133`）；跑不起来时**不许把它当成"界面没问题"**，要如实报"没量到" | 界面回归网 = `apps/web/src/lib/*.test.ts` + `svelte-check`（**不量布局与真实交互**）+ 探针（**要能起真 Chrome**）。探针自身的现状与预算说明见 `tools/layout-probe/README.md` |
-| NFR-T-01「测试绝不调用真实 CLI」只有约定，没有机器守卫 | `DaemonOptions.backend` 就是为它存在的（字段文档里明写），全仓 42 处 `startDaemon` 都注入了假后端——**但 `apps/daemon/src/remote-tool-install.test.ts` 漏了**，于是 `server.ts` 的 `backend.probe()` 会真的 spawn 使用者的 `claude --version`（探测失败还会 fork 登录 shell 去加载 rc） | 影响有限（`--version` 不烧额度），但"这句话绝不会发生"在这条用例上不成立。对比：`tmpdir()` 有 `tests/test-safety.test.ts` 守着，这条规则**什么守卫都没有** |
-| INV-6（显式声明才等批准） | `requiresApproval` 无消费方；`awaiting_approval` 无生产调用点 | 当前默认路径恒为 `auto_approved`。**与 D46 的人工裁决不是一回事**：那个不是"判决的前置审批"，而是**另出一条判决**（模型已出过结论之后追加），两者刻意不合并 |
-| 人工裁决的锚点校验 | daemon 侧只判"这条审核审的执行是不是最新的一次执行"（`canHostHumanVerdict`），**不重算整个 `stageOf`** | 直接调接口时，若传一条**已失效但仍能通过那一条检查**的审核 run（例如同一执行上多条审核 run），判决会落在一个阶段推导不看的地方。界面走不到那条路（它从 `stageOf` 取锚点）；**完整规则只有 `pipeline.ts` 一处实现**，这是刻意的不重复 |
+| **NFR-T-01「测试绝不调用真实 CLI」只有约定，没有机器守卫** | `DaemonOptions.backend` 就是为它存在的（字段文档里明写），测试里 95 处 `startDaemon` 都注入了假后端。⚠️ 2026-11（D123）：原先唯一漏掉的那份用例 `apps/daemon/src/remote-tool-install.test.ts`（它走 `backend.probe()` 真 spawn 使用者的 `claude --version`）已随工具包装载退场整份删除 ⇒ **现在没有已知漏点，但仍然没有机器守卫** | "离不开人的自觉"这件事本身仍是开口：对比 `tmpdir()` 有 `tests/test-safety.test.ts` 守着。想补守卫，形状是"扫测试文件里的 `startDaemon(...)` 调用点，必须出现 `backend`"——不是截获 spawn（那会把适配器的正常路径也拦掉） |
+| ~~INV-6（显式声明才等批准）~~ | ⚠️ **已退场（2026-11，D125）**：`requiresApproval` 字段与 `awaiting_approval` 状态随结构化判决一起删除（那张"方案先挂起、等人批准"的流程从来就没有生产者） | — |
+| ~~人工裁决的锚点校验~~ | ⚠️ **已退场（2026-11，D125）**：`POST /api/runs/{id}/human-verdict` 与 `canHostHumanVerdict` 整条删除。人的两个出路现在只有「反馈」（另派一条执行 run，不落记录）与「放弃 / 恢复」（改任务状态），都不需要"锚点"这个概念 | — |
 | `store-sqlite` | 已实现、行为契约与 `store-file` 一致，但 **daemon 未接线**（无 driver 开关）。⚠️ 比"没接线"更硬一层：`apps/daemon/package.json` 里**根本没有这个依赖**，所以 daemon 现在连 import 都解析不到；`cli.ts` 里也没有任何 store 相关参数 | 切换要改 `startDaemon` 的装配点，**并且要先把它加进 daemon 的依赖**。另注：`packages/store-file` 与 `packages/store-sqlite` 各自导出的 `openFileStore` / `openSqliteStore` **都是死函数**（daemon 走的是静态方法 `FileStore.open`） |
 | `statusAfterDispatch()` | 域函数只在测试里被调用（daemon 直接写 `transitionRun`） | 同目录串行化的判据没有走这个域函数 |
-| `invalidAttempts` 计数器 | **只在内存**（`executor.ts` 按 subject 键） | daemon 重启后"判决不合规"的重试预算被重置；`reconcile.ts` 不碰它 |
+| ~~`invalidAttempts` 计数器~~ | ⚠️ **已退场（2026-11，D125）**：它数的是"判决不合规重试过几次"，判决退场后连同计数器一起删了 | — |
 | `Run.attempt` / `maxAttempts` | 落了库，但**没有消费方** | 重试是**新建 run**，不是 attempt+1；这两个字段目前是纯记录 |
 | `ManagedPaths.files` | 恒为空数组（只有 `dirs` 有生产者） | runtime 描述表要声明"平台注入的单个文件"时这条路径还没接通 |
 | 远端 `/api/records` | **只存内存**（裁剪到 5000 条） | 重启即丢，`/api/stats` 是进程内统计。刻意的：它只是统计 |

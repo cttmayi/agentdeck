@@ -48,10 +48,12 @@ export * from './state/run.ts'
  *   `run.derivedFrom → action → verdict → 上一个 run`，而动作记录退场之后
  *   `derivedFrom` 再也没有写入者——那条走法一步都走不通，模块整个删掉。
  *   ⚠️ 它本来就**没有生产调用点**（`review.ts` 里 `chainSteps` 早已删）。
- *   环检测那几条纯函数仍在 `./loop/bounds.ts`：它们是**能力的规定**（INV-14~16），
- *   不依赖动作，等 S2 处理返工/链深时再一并收。
+ * ⚠️ 2026-11（D297）：这里原来是 `export * from './routing/kind.ts'`（skill 解析：
+ *   `resolveSkillsForAgent` / `resolveRunSkills`）。报告路由退场（D125）之后这两个
+ *   函数就**零调用点**了——全仓（含 apps）只有它们自己和自己的测试在引用；真正在用的
+ *   那份解析是 `packages/agent-core/src/agent-injectable-skills.ts`（只一层、"我的"
+ *   优先遮蔽，与这边当年的"按 kind 覆盖"早已不是同一件事）。文件与测试整份删掉。
  */
-export * from './routing/kind.ts'
 export * from './audit/record.ts'
 export * from './audit/export.ts'
 export * from './audit/snapshot.ts'
