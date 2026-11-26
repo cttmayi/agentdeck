@@ -38,7 +38,7 @@ test('★ 文件名按本地日期切、行带 ISO 时间戳', () => {
   )
 })
 
-test('★★ 写进去的每一行都带时间戳（事后看要能对时）', async () => {
+test('★★ 写进去的每一行都带时间戳，且**按调用顺序**落盘（事后看要能对时、能排序）', async () => {
   const dir = await makeTempDir('daemon-log')
   try {
     const now = () => new Date(2026, 10, 25, 9, 30, 0).getTime()
@@ -50,6 +50,17 @@ test('★★ 写进去的每一行都带时间戳（事后看要能对时）', a
     const text = await eventually(log.path, '环境有问题')
     assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] 存储已分层：集合 12 个文件 → db\/$/m)
     assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] ⚠️ 环境有问题：~\/\.claude 不可写$/m)
+    /*
+     * ★ 顺序也要钉住（D293 顺带修的真缺陷）：这两行是**同一个时间戳**，所以"按内容
+     *   排得出来"只能靠写入顺序。原来 `info()` 里是 `void appendFile(...)`，两次紧挨着
+     *   调用会并发打开同一个文件、完成顺序没有保证 ⇒ 这两行可以反过来。
+     *   ⚠️ 这条断言**是这一轮才有的**：修好之前的判据只检查"两行都在"，顺序反了照样绿
+     *   （全量并发跑时红过一次，才把它揪出来）。
+     */
+    assert.ok(
+      text.indexOf('存储已分层') < text.indexOf('环境有问题'),
+      `两行的先后反了：${JSON.stringify(text.slice(0, 200))}`,
+    )
     assert.equal(log.path, join(dir, 'daemon-2026-11-25.log'), '落在 <dir>/daemon-<日期>.log')
     await log.close()
   } finally {

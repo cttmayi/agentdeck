@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  WORKFLOW_INPUT_HINT_MAX,
+  WORKFLOW_TASK_MODES,
   WORKFLOW_TEMPLATES,
   checkReviewable,
   legacyWorkflowRunsPath,
   legacyWorkflowsPath,
   loadWorkflowRuns,
   loadWorkflows,
+  parseWorkflowInput,
   removeWorkflow,
   resolveTaskInput,
   saveWorkflow,
@@ -360,5 +363,75 @@ describe('D292：resolveTaskInput（要不要用户填任务）', () => {
   test('★ hint 原样带出来（空串表示"用界面默认那句"）', () => {
     assert.equal(resolveTaskInput({ code: '', input: { hint: ' 写清指标 ' } }).hint, '写清指标')
     assert.equal(resolveTaskInput({ code: '' }).hint, '')
+  })
+})
+
+/**
+ * ★ D293：`parseWorkflowInput` ——**接口侧**严格解析（`POST` / `PUT /api/workflows`）。
+ *
+ * 与候选预检（`readCandidate`）**有意不同**：那里读的是生成者写的文件，写错一个词很正常
+ * 且有候选卡片能把问题说出来 ⇒ 宽容 + warn；这里背后是人在编辑页点保存（或 curl），
+ * 静默回落 `auto` 的表现是"我明明选了必填，怎么又变了"⇒ **当场 400 并点名字段**。
+ *
+ * 判据的意图是四条：① 没写 = 不覆盖（不落一行没意义的 `task:"auto"`）；
+ * ② 值域外的值不许被默默吞掉（要报出"给的是什么"）；③ `none` + `{{task}}` 是**错**，
+ * 不是提示（否则发起时那段字变空串）；④ 不认识/超长的字段也当场拒。
+ */
+describe('D293：parseWorkflowInput（接口侧的严格解析）', () => {
+  test('★★ 没写 / 写 null ⇒ 不覆盖（与显式 auto 在落盘上是一样的）', () => {
+    assert.deepEqual(parseWorkflowInput(undefined, 'code'), { ok: true, input: undefined })
+    assert.deepEqual(parseWorkflowInput(null, 'code'), { ok: true, input: undefined })
+  })
+
+  test('★★ 四档都收，hint 顺手 trim；只给 hint 也算写了', () => {
+    for (const mode of WORKFLOW_TASK_MODES) {
+      const fixedCode = mode === 'none' ? "await flow([a], '固定')" : 'await flow([a], x)'
+      const got = parseWorkflowInput({ task: mode }, fixedCode)
+      assert.equal(got.ok, true, `${mode} 应当收下`)
+      assert.deepEqual(got.ok ? got.input : null, { task: mode })
+    }
+    const hintOnly = parseWorkflowInput({ hint: '  写清指标  ' }, '')
+    assert.deepEqual(hintOnly.ok ? hintOnly.input : null, { hint: '写清指标' })
+    // 空白的 hint 等于没写
+    assert.deepEqual(parseWorkflowInput({ hint: '   ' }, ''), { ok: true, input: undefined })
+  })
+
+  test('★★★ 值域外的档位 ⇒ 400 并点名给的是什么（不许静默按 auto）', () => {
+    const bad = parseWorkflowInput({ task: 'must' }, '')
+    assert.equal(bad.ok, false)
+    assert.equal(bad.ok ? '' : bad.code, 'workflow_input_bad')
+    assert.match(bad.ok ? '' : bad.error, /input\.task/)
+    assert.match(bad.ok ? '' : bad.error, /"must"/)
+  })
+
+  test('★★★ `none` 与代码里的 `{{task}}` 只能留一个（这里直接 400，不是提示）', () => {
+    const conflict = parseWorkflowInput({ task: 'none' }, "await flow([a], '{{task}}')")
+    assert.equal(conflict.ok, false)
+    assert.equal(conflict.ok ? '' : conflict.code, 'workflow_input_conflict')
+    // 反过来：`required` 但代码没用占位符 —— **允许**（那段字仍会进任务标题/描述，D292）
+    assert.equal(parseWorkflowInput({ task: 'required' }, "await flow([a], '固定')").ok, true)
+  })
+
+  test('★ 形状不对（数组 / 字符串 / 不认识的键 / 超长 hint）都当场拒', () => {
+    assert.equal(parseWorkflowInput(['a'], '').ok, false)
+    assert.equal(parseWorkflowInput('auto', '').ok, false)
+    const unknownKey = parseWorkflowInput({ mode: 'none' }, '')
+    assert.equal(unknownKey.ok, false)
+    assert.match(unknownKey.ok ? '' : unknownKey.error, /不认识的键.*mode/)
+    assert.equal(parseWorkflowInput({ hint: 42 }, '').ok, false)
+    const tooLong = parseWorkflowInput({ hint: 'x'.repeat(WORKFLOW_INPUT_HINT_MAX + 1) }, '')
+    assert.equal(tooLong.ok, false)
+    assert.match(tooLong.ok ? '' : tooLong.error, new RegExp(String(WORKFLOW_INPUT_HINT_MAX)))
+  })
+
+  test('★ 与 resolveTaskInput 接得上：解析出来的那份喂进去，解析结果就是预期档位', () => {
+    const parsed = parseWorkflowInput({ task: 'optional', hint: '写成周报' }, "flow([a], '{{task}}')")
+    assert.equal(parsed.ok, true)
+    const resolved = resolveTaskInput({
+      code: "flow([a], '{{task}}')",
+      ...(parsed.ok && parsed.input ? { input: parsed.input } : {}),
+    })
+    assert.equal(resolved.mode, 'optional')
+    assert.equal(resolved.hint, '写成周报')
   })
 })

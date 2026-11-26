@@ -95,6 +95,7 @@ import {
   saveWorkflow,
   saveWorkflowRun,
   workflowsRoot,
+  parseWorkflowInput,
   type EngineHooks,
   type Workflow,
   type GateVerdict,
@@ -5590,6 +5591,16 @@ async function injectedSkillsOf(
         return
       }
       const templateKey = typeof body.templateKey === 'string' ? body.templateKey : null
+      /*
+       * ★ D293：`input`（这次运行要不要用户填任务）**在新建时就能定**——
+       *   以前只有生成者写的那份 `workflow.json` 能带它，人建的编排只能手改磁盘
+       *   （"字段都在、界面没有入口"）。校验是严格的那一种（见 `parseWorkflowInput`）。
+       */
+      const parsedInput = parseWorkflowInput(body['input'], code)
+      if (!parsedInput.ok) {
+        sendJson(res, 400, { error: parsedInput.error, code: parsedInput.code })
+        return
+      }
       const now = Date.now()
       const wf: Workflow = {
         id: ulid() as Workflow['id'],
@@ -5598,6 +5609,8 @@ async function injectedSkillsOf(
         code,
         source: templateKey ? 'template' : 'manual',
         templateKey,
+        // ⚠️ `exactOptionalPropertyTypes`：不能写 `input: undefined`，只能整键不带。
+        ...(parsedInput.input === undefined ? {} : { input: parsedInput.input }),
         inlineAgents: [],
         createdAt: now,
         updatedAt: now,
@@ -5626,7 +5639,27 @@ async function injectedSkillsOf(
       }
       const body = (await readJsonBody(req)) as Record<string, unknown>
       if (typeof body.name === 'string' && body.name.trim() !== '') wf.name = body.name.trim()
+      /*
+       * ⚠️ 顺序要紧：先落 `code`，**再**校验 `input`——`none` 与 `{{task}}` 打架那条
+       *   判据吃的是**改过之后**的代码。反过来写的话，"同一次保存里既改了代码又选了
+       *   none"会被按旧代码放过，然后下一次运行静默变空串。
+       */
       if (typeof body.code === 'string' && body.code !== '') wf.code = body.code
+      /*
+       * ★ D293：`input` 用 `Object.hasOwn` 区分"没传"与"传了 null"——
+       *   没传 = 不动这一项；传 null = **清掉显式设置**（回到 auto 推导）。
+       *   UI 上"选回『自动』且说明清空"就发 null，否则那个曾经选过的 `required`
+       *   会一直留在 workflow.json 里（界面显示"自动"、实际还是必填）。
+       */
+      if (Object.hasOwn(body, 'input')) {
+        const parsedInput = parseWorkflowInput(body['input'], wf.code)
+        if (!parsedInput.ok) {
+          sendJson(res, 400, { error: parsedInput.error, code: parsedInput.code })
+          return
+        }
+        if (parsedInput.input === undefined) delete wf.input
+        else wf.input = parsedInput.input
+      }
       wf.updatedAt = Date.now()
       await saveWorkflow(options.dataDir, wf)
       sendJson(res, 200, { workflow: wf })

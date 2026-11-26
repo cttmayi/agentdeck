@@ -128,6 +128,127 @@ export function resolveTaskInput(workflow: {
   return { mode, hint: hint.trim() }
 }
 
+/* ══════════════════════════════════════════════════════════════════
+ * ★ D293：`input` 的**接口侧**校验
+ * ══════════════════════════════════════════════════════════════════ */
+
+/**
+ * `input.task` 的四个取值（**唯一一份**：候选预检、接口校验、界面下拉都从这里来）。
+ */
+export const WORKFLOW_TASK_MODES = ['auto', 'required', 'optional', 'none'] as const
+
+/** `input.hint` 的长度上限（它要显示在运行对话框里，太长会把那一栏撑成一堵墙）。 */
+export const WORKFLOW_INPUT_HINT_MAX = 200
+
+/**
+ * ★ D293：**接口侧**严格解析 `input`（`POST` / `PUT /api/workflows`）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么接口"拒"，而候选预检（`readCandidate`）只"warn"
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 两处的读者不一样：
+ *
+ *   · 候选那条路读的是**生成者写的文件**。写错一个词很正常（作者可能是 LLM），
+ *     而且**有地方说话**——聊天里那张候选卡片会把每条问题列出来。所以宽容 + warn。
+ *   · 接口这条路背后是**人在编辑页点保存**（或一个 curl）。这里没有卡片，静默回落
+ *     `auto` 的表现是"我明明选了『必填』，怎么又变了"——正是本仓库最恨的那种
+ *     "看起来生效了"。所以**当场 400，并点名是哪个字段、给了什么值**（P7：宁可失败，
+ *     不可静默降级）。
+ *
+ * 判据本身仍只有一处：四个取值来自 `WORKFLOW_TASK_MODES`，`none` 与 `{{task}}`
+ * 打架这条来自同一个 `usesTaskPlaceholder`。
+ */
+export function parseWorkflowInput(
+  raw: unknown,
+  code: string,
+):
+  | { ok: true; input: WorkflowInput | undefined }
+  | { ok: false; code: string; error: string } {
+  // 没写 / 写成 null ⇒ 不覆盖（= 跟随 auto 推导）。这与"显式写 auto"是同一件事，
+  // 但落盘上不写这一个键，`workflow.json` 里就不会多一行没意义的 `task: "auto"`。
+  if (raw === undefined || raw === null) return { ok: true, input: undefined }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      code: 'workflow_input_bad',
+      error: `"input" 应当是对象（例如 {"task":"required"}），现在给的是 ${describeValue(raw)}`,
+    }
+  }
+  const obj = raw as Record<string, unknown>
+  const unknownKeys = Object.keys(obj).filter((k) => k !== 'task' && k !== 'hint')
+  if (unknownKeys.length > 0) {
+    // 与"agent 上传不认识的字段就 400"同一条口径：拼错的键若被默默忽略，人写的那行
+    // 配置就永远不会生效，而界面上下一次读回来又是旧值。
+    return {
+      ok: false,
+      code: 'workflow_input_bad',
+      error: `"input" 里不认识的键：${unknownKeys.join(' / ')}（只认 task 与 hint）`,
+    }
+  }
+
+  const built: WorkflowInput = {}
+  if (Object.hasOwn(obj, 'task')) {
+    const mode = obj['task']
+    if (typeof mode !== 'string' || !(WORKFLOW_TASK_MODES as readonly string[]).includes(mode)) {
+      return {
+        ok: false,
+        code: 'workflow_input_bad',
+        error: `"input.task" 只能是 ${WORKFLOW_TASK_MODES.join(' / ')}，现在给的是 ${describeValue(mode)}`,
+      }
+    }
+    built.task = mode as WorkflowInput['task']
+  }
+  if (Object.hasOwn(obj, 'hint')) {
+    const hint = obj['hint']
+    if (typeof hint !== 'string') {
+      return {
+        ok: false,
+        code: 'workflow_input_bad',
+        error: `"input.hint" 应当是字符串，现在给的是 ${describeValue(hint)}`,
+      }
+    }
+    const trimmed = hint.trim()
+    if (trimmed.length > WORKFLOW_INPUT_HINT_MAX) {
+      return {
+        ok: false,
+        code: 'workflow_input_bad',
+        error: `"input.hint" 太长了（${trimmed.length} 字，上限 ${WORKFLOW_INPUT_HINT_MAX}）`,
+      }
+    }
+    if (trimmed !== '') built.hint = trimmed
+  }
+
+  /*
+   * `none`（不需要任务描述）却用了 `{{task}}` ⇒ 发起时那段字会静默变空串（出坏任务）。
+   * 这条与候选预检是**同一句判据**（那里是 error），这里直接 400。
+   */
+  if (built.task === 'none' && usesTaskPlaceholder(code)) {
+    return {
+      ok: false,
+      code: 'workflow_input_conflict',
+      error: 'input.task 写的是 none（不需要任务描述），但代码里用了 {{task}}——两者只能留一个',
+    }
+  }
+
+  const hasAny = built.task !== undefined || built.hint !== undefined
+  return { ok: true, input: hasAny ? built : undefined }
+}
+
+/** 把来路不明的值写进错误信息里（只说形状，不 dump 整段内容）。 */
+function describeValue(v: unknown): string {
+  if (v === null) return 'null'
+  if (Array.isArray(v)) return '数组'
+  const type = typeof v
+  if (type === 'string') {
+    const s = v as string
+    return s.length > 40 ? `字符串（前 40 字）${JSON.stringify(s.slice(0, 40))}…` : JSON.stringify(s)
+  }
+  if (type === 'number' || type === 'boolean') return `${type} ${String(v)}`
+  if (type === 'object') return '对象'
+  return type
+}
+
 /** 编排内嵌智能体：只在编排里有效的执行者/审核者（2026-11 使用者："可以给编排
  *  单独设置智能体（只在编排有用）"）。代码里用 `agent('名字')` 引用。
  *

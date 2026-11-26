@@ -76,6 +76,19 @@ export async function openDaemonLog(opts: {
   let filePath = join(opts.dir, daemonLogFileName(now()))
   let day = daemonLogFileName(now())
   let broken = false
+  /**
+   * ★ 写入要**串行**（2026-11，D293 顺带修的真缺陷）。
+   *
+   * 原来是 `void appendFile(...)`：两次 `info()` 紧挨着调用时，两个 appendFile 会**并发**
+   * 打开同一个文件，完成顺序没有保证 ⇒ 日志里那两行可以反过来。而这条日志的全部用途
+   * 就是"事后按时间戳把发生过的事排出来"（`daemon-log.test.ts` 的判据原话），顺序反了
+   * 就等于是坏日志。全量并发跑测试时**真的红过一次**（判据等第二行、看到它时第一行
+   * 还没落盘），复现方式就是两次 `info()`。
+   *
+   * 用一条 Promise 链：每次写排在上一次后面。`target` 在**调用这一刻**定下来——
+   * 跨天之后 `filePath` 已经换到新文件了，那一行仍属于它发生的那一天。
+   */
+  let chain: Promise<unknown> = Promise.resolve()
 
   try {
     await mkdir(opts.dir, { recursive: true })
@@ -126,16 +139,19 @@ export async function openDaemonLog(opts: {
       const prune = (): void => {
         if (rotated) void pruneOldLogs(opts.dir, keep)
       }
-      void appendFile(filePath, formatDaemonLogLine(at, message))
+      const target = filePath
+      chain = chain
+        .then(() => appendFile(target, formatDaemonLogLine(at, message)))
         .then(prune)
         .catch((err: unknown) => {
           // 只报一次：磁盘满了的时候每一行都报一次，等于把终端刷爆
           broken = true
-          process.stderr.write(`[警告] daemon 日志写不进去（${filePath}）：${String(err)}\n`)
+          process.stderr.write(`[警告] daemon 日志写不进去（${target}）：${String(err)}\n`)
         })
     },
     async close(): Promise<void> {
       // 追加写是"开→写→关"，没有常开句柄；这里只是等最后一次写落盘的礼貌做法
+      await chain
       await stat(filePath).catch(() => {})
     },
   }

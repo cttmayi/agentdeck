@@ -210,6 +210,15 @@ export interface Workflow {
    * 再判一遍：两处各判一次，迟早出现"界面藏了输入框、接口却说必填"。
    */
   taskInput?: { mode: 'required' | 'optional' | 'none'; hint: string }
+  /**
+   * ★ D293：**磁盘上那份显式的 `input` 覆盖**（`workflow.json` 里写的那个）。
+   *
+   * 与上面 `taskInput`（解析结果）是两件事：`taskInput` 回答"这一次运行到底要不要
+   * 任务输入"，`input` 回答"作者显式写了什么"。编辑器要回填的必须是**后者**——
+   * 用 `taskInput` 回填的话，选「自动」的那条会被填成推导出来的 `required`，
+   * 一保存就把自动推导变成了写死的必填。
+   */
+  input?: { task?: 'auto' | 'required' | 'optional' | 'none'; hint?: string }
   createdAt: number
   updatedAt: number
 }

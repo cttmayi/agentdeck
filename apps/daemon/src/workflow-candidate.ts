@@ -30,7 +30,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WORKFLOW_DRAFT_DIR, WORKFLOW_PRIMITIVES } from './workflow-maker.ts'
-import { usesTaskPlaceholder, type WorkflowInput } from './workflows.ts'
+import { usesTaskPlaceholder, WORKFLOW_TASK_MODES, type WorkflowInput } from './workflows.ts'
 
 /** 一个 candidate 只由目录名标识（人点的是那个子目录）。 */
 export interface WorkflowCandidateAgent {
@@ -143,7 +143,12 @@ export async function readCandidate(
         } else {
           const io = rawInput as Record<string, unknown>
           const mode = io['task']
-          const allowed: readonly string[] = ['auto', 'required', 'optional', 'none']
+          /*
+           * ★ D293：四个取值不再在这里手写一份——`WORKFLOW_TASK_MODES` 是唯一来源
+           *   （接口校验 `parseWorkflowInput` 与界面的下拉也都用它）。手写两份的后果是
+           *   "加了第五档，接口认、候选卡片不认"，而这种不一致没有任何判据看得见。
+           */
+          const allowed: readonly string[] = WORKFLOW_TASK_MODES
           if (mode !== undefined && (typeof mode !== 'string' || !allowed.includes(mode))) {
             problems.push({
               level: 'warn',

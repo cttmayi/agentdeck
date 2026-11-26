@@ -3305,3 +3305,91 @@ test('★★★ D292：用 `{{task}}` 的编排空着发起 ⇒ 400；没用占�
     }
   }
 })
+
+/**
+ * ★ D293：`input` 从**接口**进得来（新建 / 更新各一条路），且坏值当场 400。
+ *
+ * 为什么这条必须是 HTTP 层的：`parseWorkflowInput` 的单测只证明"解析函数对不对"，
+ * 而这一轮修的缺陷恰恰是**函数没接上**——`input` 字段在协议里、在 `workflow.json` 里、
+ * 在运行路由里都有，只有"新建/更新"这两条写入口没读它，于是人建的编排永远设不了。
+ * 一条纯函数单测对这个形状是看不见的（本仓库最恨的"字段都在、没有代码路径"）。
+ */
+test('★★★ D293：新建/更新都能写 `input`，坏值 400，`null` 清回自动', async () => {
+  const request = async <T>(
+    method: 'POST' | 'PUT' | 'GET',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: T }> => {
+    const res = await fetch(`${daemon.url}${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    })
+    return { status: res.status, body: (await res.json()) as T }
+  }
+
+  // ① 新建时带 input ⇒ 存下来，且列表里解析成对应的档位
+  const created = await request<{ workflow: { id: string; input?: { task?: string; hint?: string } } }>(
+    'POST',
+    '/api/workflows',
+    {
+      name: `D293 夹具 ${Math.random().toString(36).slice(2, 8)}`,
+      code: "await flow([agent('短名')], '固定的一句话')\n",
+      input: { task: 'optional', hint: ' 这次写成周报 ' },
+    },
+  )
+  assert.equal(created.status, 201, JSON.stringify(created.body))
+  assert.deepEqual(created.body.workflow.input, { task: 'optional', hint: '这次写成周报' })
+  const id = created.body.workflow.id
+  {
+    const list = await request<{ items: Array<{ id: string; taskInput: { mode: string; hint: string } }> }>(
+      'GET',
+      '/api/workflows',
+    )
+    const mine = list.body.items.find((w) => w.id === id)
+    assert.equal(mine?.taskInput.mode, 'optional', '列表下发的 taskInput 要跟着 input 走')
+    assert.equal(mine?.taskInput.hint, '这次写成周报')
+  }
+
+  // ② 更新时改档位 ⇒ 落盘；`null` ⇒ **清掉显式设置**（回到 auto 推导 = none，因为代码没用占位符）
+  const updated = await request<{ workflow: { input?: { task?: string } } }>('PUT', `/api/workflows/${id}`, {
+    input: { task: 'required' },
+  })
+  assert.equal(updated.status, 200, JSON.stringify(updated.body))
+  assert.equal(updated.body.workflow.input?.task, 'required')
+  const cleared = await request<{ workflow: { input?: unknown } }>('PUT', `/api/workflows/${id}`, {
+    input: null,
+  })
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body))
+  assert.equal(cleared.body.workflow.input, undefined, 'null 要真的把 input 从定义里摘掉')
+  {
+    const list = await request<{ items: Array<{ id: string; taskInput: { mode: string } }> }>(
+      'GET',
+      '/api/workflows',
+    )
+    const mine = list.body.items.find((w) => w.id === id)
+    assert.equal(mine?.taskInput.mode, 'none', '清掉之后要回到"按代码推导"（这里代码没有占位符）')
+  }
+
+  // ③ 坏值：值域外 / `none` 与 `{{task}}` 打架 ⇒ 400，且**不落盘**（定义原样不动）
+  const badMode = await request<{ code?: string; error?: string }>('PUT', `/api/workflows/${id}`, {
+    input: { task: 'must' },
+  })
+  assert.equal(badMode.status, 400, JSON.stringify(badMode.body))
+  assert.equal(badMode.body.code, 'workflow_input_bad')
+  assert.match(badMode.body.error ?? '', /input\.task/)
+  {
+    const withTask = await request<{ workflow: { id: string } }>('POST', '/api/workflows', {
+      name: `D293 冲突夹具 ${Math.random().toString(36).slice(2, 8)}`,
+      code: "await flow([agent('短名')], '{{task}}')\n",
+      input: { task: 'none' },
+    })
+    assert.equal(withTask.status, 400, JSON.stringify(withTask.body))
+    assert.equal((withTask.body as unknown as { code?: string }).code, 'workflow_input_conflict')
+  }
+
+  // ④ 清理（不留夹具：下一个用例/下一次真机跑会看到它们）
+  const removed = await fetch(`${daemon.url}/api/workflows/${id}`, { method: 'DELETE' })
+  assert.equal(removed.status, 200)
+})

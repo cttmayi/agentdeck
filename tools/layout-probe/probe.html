@@ -5034,6 +5034,150 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /*
+         * ⑦a ★ D293：**任务输入**两格（`workflow.json` 的 `input`）。
+         *
+         * 这一轮修的是"字段都在、只有生成者能写"——`input` 在协议里、在 workflow.json 里、
+         * 在运行路由里都有，唯独**新建/更新两条写入口没读它**，于是人建的编排设不了。
+         * 所以判据不看"接口收没收"（那是 e2e 的事），而是**从界面上真的改一遍**：
+         *
+         *   ① 右栏有这两格，且它们是**一行两列**（与全站 `.pair-field` 同一条规矩）；
+         *   ② 选「不显示」并存盘 ⇒ 发起运行的对话框里**没有**「任务描述」那一栏；
+         *   ③ 选「可选」+ 写一句说明存盘 ⇒ 那一栏回来了、说明就是写的那句、空着也能点「开始运行」。
+         *
+         * ⚠️ 夹具必须用**代码里没有 `{{task}}`** 的那一条：探针主夹具的代码里用了占位符，
+         *   选「不显示」会被服务端 400 挡回来（`workflow_input_conflict`）——那不是这一条
+         *   要量的东西。所以这里现造一条不带占位符的编排。
+         */
+        facts['workflows.taskInput'] = await (async () => {
+          const mainRow = d().querySelector('.list-pane .wf-row')
+          if (!mainRow) return null
+          click(mainRow.querySelector('.list-row-main') ?? mainRow)
+          await until(() => !!d().querySelector('.detail-pane select#wf-task-mode'), 60)
+          const modeSel = d().querySelector('.detail-pane select#wf-task-mode')
+          const hintInp = d().querySelector('.detail-pane input#wf-task-hint')
+          if (!modeSel || !hintInp) return { 两格都在: false }
+
+          // ① 一行两列（同一行：纵向不重叠、横向相接 ⇒ 真并排）
+          const modeRect = modeSel.getBoundingClientRect()
+          const hintRect = hintInp.getBoundingClientRect()
+          const sideBySide =
+            Math.abs(modeRect.top - hintRect.top) < 6 && hintRect.left >= modeRect.right - 4
+          const bothInPair = !!modeSel.closest('.pair-field') && !!hintInp.closest('.pair-field')
+          /*
+           * ⚠️ 档位要在**动它之前**记下来：后面那几步会把这两格改成 none / optional，
+           *   而 `modeSel` 指向的是这一刻的那个元素。第一版就在最后读它，读到的是
+           *   改过之后的值（`optional`），判据因此红在一个与意图无关的地方。
+           */
+          const initialMode = modeSel.value
+
+          // 现造一条**没有占位符**的编排（代码里不用 {{task}} ⇒ 默认就是"不显示"）
+          const noTaskId = await f.contentWindow
+            .fetch('/api/workflows', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                name: `探针任务输入 ${Math.floor(Math.random() * 9000) + 1000}`,
+                code: "await flow([agent('短名')], '固定的一句话')\n",
+              }),
+            })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((body) => body?.workflow?.id ?? null)
+            .catch(() => null)
+          if (noTaskId === null) return { 两格都在: true, 并排: sideBySide, 夹具: false }
+          const refreshBtn = [...d().querySelectorAll('.topbar .page-actions button')].find(
+            (b) => (text(b) ?? '').trim() === '刷新',
+          )
+          if (refreshBtn) click(refreshBtn)
+          await wait(250)
+          // 选中新造的那条
+          const rows = [...d().querySelectorAll('.list-pane .wf-row')]
+          const newRow = rows.find((r) => (text(r.querySelector('.wf-title')) ?? '').includes('探针任务输入'))
+          if (newRow) click(newRow.querySelector('.list-row-main') ?? newRow)
+          await until(() => !!d().querySelector('.detail-pane select#wf-task-mode'), 60)
+          await wait(150)
+
+          /** 改档位 / 写说明后点「保存」，等它真的落库（保存键回到置灰 = 没有未存改动）。 */
+          const saveWith = async (mode, hint) => {
+            const sel = d().querySelector('.detail-pane select#wf-task-mode')
+            const inp = d().querySelector('.detail-pane input#wf-task-hint')
+            const saveBtn = () =>
+              [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
+                (b) => (text(b) ?? '').trim() === '保存',
+              )
+            if (sel) {
+              sel.value = mode
+              sel.dispatchEvent(new Event('change', { bubbles: true }))
+            }
+            if (inp) {
+              inp.value = hint
+              inp.dispatchEvent(new Event('input', { bubbles: true }))
+            }
+            await wait(60)
+            const btn = saveBtn()
+            if (!btn || btn.disabled) return false
+            click(btn)
+            return await until(() => saveBtn()?.disabled === true, 80)
+          }
+          /** 打开「运行」对话框，读"任务描述那一栏"在不在与说明那句。 */
+          const runDialogTask = async () => {
+            const runBtn = [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
+              (b) => (text(b) ?? '').trim() === '运行',
+            )
+            if (runBtn) click(runBtn)
+            const opened = await until(() => !!d().querySelector('.modal'), 60)
+            if (!opened) return { 打开了: false, 关掉: false }
+            const field = d().querySelector('.modal textarea#wf-run-prompt')
+            const hintLine = field
+              ? (text(field.parentElement.querySelector('.hint') ?? null) ?? '').trim()
+              : ''
+            /*
+             * ⚠️ 这两颗按钮的**文案要与 i18n 对得上**：发起 = `workflows.startRun`（「发起」），
+             *   关闭是弹窗右上那颗 ✕（`closeLabel` 只在 aria-label 上，`textContent` 是空的）。
+             *   第一版按「开始运行」「关闭」找，两颗都没找到 ⇒ 弹窗没关掉，后面的读数
+             *   全落在**上一个**弹窗里（"开着的对话框"会一直盖着这一屏）。
+             */
+            const startBtn = [...d().querySelectorAll('.modal .modal-foot button')].find(
+              (b) => (text(b) ?? '').trim() === '发起',
+            )
+            const closeBtn =
+              d().querySelector('.modal .modal-head button') ??
+              [...d().querySelectorAll('.modal .modal-foot button')].find(
+                (b) => (text(b) ?? '').trim() === '取消',
+              )
+            if (closeBtn) click(closeBtn)
+            const closed = await until(() => !d().querySelector('.modal'), 40)
+            return {
+              打开了: true,
+              任务栏在: field !== null,
+              说明: hintLine,
+              可点: startBtn ? startBtn.disabled === false : null,
+              关掉: closed,
+            }
+          }
+
+          // ② 「不显示」⇒ 运行对话框里那一栏**不存在**
+          const hidSaved = await saveWith('none', '')
+          const hidden = await runDialogTask()
+          // ③ 「可选」+ 说明 ⇒ 那一栏回来、说明是写的那句、空着也能点
+          const optSaved = await saveWith('optional', '这一版写成周报')
+          const shown = await runDialogTask()
+
+          return {
+            两格都在: true,
+            并排: sideBySide,
+            同属一格: bothInPair,
+            首条档位: initialMode,
+            不显示已存: hidSaved,
+            不显示_运行框里没有任务栏: hidden['任务栏在'] === false,
+            弹窗都能关掉: hidden['关掉'] === true && shown['关掉'] === true,
+            可选已存: optSaved,
+            可选_运行框里有任务栏: shown['任务栏在'] === true,
+            可选_说明是写的那句: shown['说明'] === '这一版写成周报',
+            可选_空着也能点: shown['可点'] === true,
+          }
+        })()
+
+        /*
          * ⑦b 编排内建智能体（D237）：右栏那一节 + 点「编辑」跳到独立页、返回回同一条编排。
          *
          * 夹具：真接口造两条内建智能体——`探针写作员` 与 **`短名`**（探针的自建智能体

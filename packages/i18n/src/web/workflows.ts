@@ -86,6 +86,17 @@ export const workflowsText = {
   'workflows.nameRequired': { zh: '先给编排起个名字', en: 'Give the workflow a name first' },
   'workflows.codeRequired': { zh: '编排代码不能为空', en: 'Workflow code cannot be empty' },
   'workflows.namePlaceholder': { zh: '如：日报流水线', en: 'e.g. Daily pipeline' },
+  /* ── ★ D293：编辑页的「任务输入」两格（决定运行对话框里那一栏显不显示） ── */
+  'workflows.taskInputLabel': { zh: '任务输入', en: 'Task input' },
+  'workflows.taskModeAuto': { zh: '自动（看代码）', en: 'Auto (from code)' },
+  'workflows.taskModeRequired': { zh: '必填', en: 'Required' },
+  'workflows.taskModeOptional': { zh: '可选', en: 'Optional' },
+  'workflows.taskModeNone': { zh: '不显示', en: 'Hidden' },
+  'workflows.taskHintLabel': { zh: '说明', en: 'Hint' },
+  'workflows.taskHintPlaceholder': {
+    zh: '发起运行时显示在任务栏下面（可留空）',
+    en: 'Shown under the task field when starting a run (optional)',
+  },
   'workflows.codeLabel': { zh: '编排代码', en: 'Workflow code' },
   'workflows.codePlaceholder': { zh: "await flow('组A', '要做什么')", en: "await flow('Group A', 'what to do')" },
   /* ── 编排内建智能体（D237）：右栏那一节 + 点「编辑」跳过去的那一页 ── */

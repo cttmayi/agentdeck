@@ -74,6 +74,28 @@
   let formError = ''
   let busy = false
 
+  /**
+   * ★ D293：**任务输入**的两格（`workflow.json` 的 `input`）。
+   *
+   * `auto` 是**推导**而不是一档"设置"：选了它就等于把判断交回代码（扫 `{{task}}`）。
+   * 为什么必须给人这三档显式值：生成者写的编排里 `none`（纯 gate 的流程不该让人填
+   * 任务）与 `required` 都是常见写法，而人建的编排以前只能手改磁盘才能表达同一件事。
+   *
+   * ⚠️ 回填读的是 `selected.input`（**作者写了什么**），不是 `selected.taskInput`
+   *   （解析结果）——用后者的话，「自动」会显示成推导出来的 `required`，一保存就把
+   *   "跟着代码走"变成"写死必填"，而且之后再改代码也不会跟着变了。
+   */
+  type TaskMode = 'auto' | 'required' | 'optional' | 'none'
+  const TASK_MODES: readonly TaskMode[] = ['auto', 'required', 'optional', 'none']
+  const TASK_MODE_LABELS: Record<TaskMode, WebTextId> = {
+    auto: 'workflows.taskModeAuto',
+    required: 'workflows.taskModeRequired',
+    optional: 'workflows.taskModeOptional',
+    none: 'workflows.taskModeNone',
+  }
+  let formTask: TaskMode = 'auto'
+  let formHint = ''
+
   // ── 发起运行（居中对话框，不是右栏的一块）──
   let runOpen = false
   let runPrompt = ''
@@ -186,6 +208,9 @@
     formName = w.name
     formCode = w.code
     formTemplateKey = w.templateKey
+    // ★ D293：`input` 回填（缺省 = auto + 空说明，也就是"没写这一项"）
+    formTask = w.input?.task ?? 'auto'
+    formHint = w.input?.hint ?? ''
     formError = ''
     runOpen = false
   }
@@ -217,6 +242,9 @@
     formName = ''
     formCode = ''
     formTemplateKey = null
+    // ★ D293：新建态回到"没写这一项"（= 自动），不要把上一条的档位带过来
+    formTask = 'auto'
+    formHint = ''
     formError = ''
     runOpen = false
   }
@@ -226,10 +254,17 @@
    * ★ D251（使用者："刚才请你整理的『新建 / 编辑』，请全面按智能体的方式修正一遍"）：
    **草稿有没有改动**——与智能体编辑页同一条规矩：没改动时「保存」置灰
    （点了也不会有事发生，那是假按钮）。新建态还要名字与代码都非空。
+   *
+   * ★ D293：**任务输入那两格也算改动**——否则"只改了档位"的那种保存会被置灰挡住，
+   *   看起来又成了"点了没反应"（假按钮的另一半是同一种病）。
    */
   $: wfDirty = creating
     ? formName.trim() !== '' && formCode.trim() !== ''
-    : selected !== null && (formName !== selected.name || formCode !== selected.code)
+    : selected !== null &&
+      (formName !== selected.name ||
+        formCode !== selected.code ||
+        formTask !== (selected.input?.task ?? 'auto') ||
+        formHint.trim() !== (selected.input?.hint ?? ''))
 
   function closeDetail(): void {
     creating = false
@@ -257,11 +292,23 @@
       return
     }
     busy = true
+    /*
+     * ★ D293：`input` 这一项**要么带值、要么显式 null**。
+     *   带 `null` 的意思是"清掉磁盘上那条显式设置"（回到 auto 推导）——不这么做的话，
+     *   曾经选过的 `required` 会一直留在 `workflow.json` 里，界面显示「自动」而实际还是必填。
+     *   两格都空时才是 null：只填了说明（`auto` + hint）仍然要落盘。
+     */
+    const inputBody = formTask === 'auto' && formHint.trim() === ''
+      ? null
+      : {
+          task: formTask,
+          ...(formHint.trim() === '' ? {} : { hint: formHint.trim() }),
+        }
     try {
       if (creating) {
         const out = await api<{ workflow: Workflow }>('/api/workflows', {
           method: 'POST',
-          body: JSON.stringify({ name, code: formCode, templateKey: formTemplateKey }),
+          body: JSON.stringify({ name, code: formCode, templateKey: formTemplateKey, input: inputBody }),
         })
         // 存完立刻转成编辑态（与任务页"提交后选中新任务"同一条：界面跟着数据走）
         creating = false
@@ -269,9 +316,14 @@
       } else if (selectedId) {
         await api<{ workflow: Workflow }>(`/api/workflows/${selectedId}`, {
           method: 'PUT',
-          body: JSON.stringify({ name, code: formCode }),
+          body: JSON.stringify({ name, code: formCode, input: inputBody }),
         })
       }
+      /*
+       * ⚠️ 必须重拉：`PUT` 只回这一条定义（**没有** `taskInput` 那个解析结果），
+       *   而「发起运行」对话框读的是列表里的 `taskInput`。不重拉的话，刚把档位从
+       *   「不显示」改回「必填」，对话框里那一栏**还是不出现**——典型"写完界面没跟数据走"。
+       */
       await loadWorkflows()
       toast.set(tx('workflows.saved'))
     } catch (err) {
@@ -536,6 +588,35 @@
               placeholder={$t('workflows.codePlaceholder')}
               ariaLabel={$t('workflows.codeLabel')}
             />
+          </div>
+          <!--
+            ★ D293（承接 D292）：**任务输入**。
+            「发起运行」对话框里要不要显示「任务描述」、空着能不能发起，由这两格决定。
+            「自动」不是第三档设置，而是**推导**：扫代码里有没有 `{{task}}`——有就要填、
+            没有就不显示。代码是唯一真相，所以它是缺省；另三档只在推导不成立时才写。
+            ⚠️ 「不显示」与代码里的 `{{task}}` 只能留一个（服务端 400 `workflow_input_conflict`；
+              否则发起时那段字会静默变空串，出一个坏任务）。
+          -->
+          <div class="pair-field">
+            <div class="field">
+              <label for="wf-task-mode">{$t('workflows.taskInputLabel')}</label>
+              <select id="wf-task-mode" bind:value={formTask}>
+                {#each TASK_MODES as mode (mode)}
+                  <option value={mode}>{$t(TASK_MODE_LABELS[mode])}</option>
+                {/each}
+              </select>
+            </div>
+            <div class="field">
+              <label for="wf-task-hint">{$t('workflows.taskHintLabel')}</label>
+              <input
+                id="wf-task-hint"
+                type="text"
+                bind:value={formHint}
+                placeholder={$t('workflows.taskHintPlaceholder')}
+                maxlength="200"
+                autocomplete="off"
+              />
+            </div>
           </div>
           {#if formError}
             <div class="notice bad">{formError}</div>
