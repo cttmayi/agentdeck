@@ -4246,6 +4246,12 @@ const CHECKS = [
     ok: (v) => v === true,
   },
   {
+    view: '设置（2026-11）',
+    key: 'settings.reportingNeedsLogin',
+    label: '★ 未登录时**没有**「上报给远端」开关（这份设定存在远端账号上，没登录就没有可写的对象——D306）',
+    ok: (v) => v === true,
+  },
+  {
     view: '新建表单 / 设置',
     key: 'settings.defaultRuntimePresent',
     label:

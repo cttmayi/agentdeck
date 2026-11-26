@@ -46,6 +46,35 @@ export function readSyncSettings(settings: unknown): SyncSettings {
   }
 }
 
+/**
+ * 把「上报开/关」写进远端，并**回读**它最终答的是什么（2026-11，D306）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么要"写完之后回读"，而不是把本地那个值当成结果
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 权威的那份在**远端**（`PUT /api/settings` 之后到底是什么，由远端决定：它可能合并、
+ * 可能拒改、可能把布尔值存成字符串）。把"我发出去的"当成"生效的"是这一类缺陷的
+ * 标准形状——界面显示"已关"，而远端仍然是开的，下一次上报照发（这正是 D306 要修的
+ * 那件事的另一面：原来连改都改不了，只能手写 curl）。
+ *
+ * 所以返回的是**远端回读出来的**那个值；调用方必须用返回值去更新界面（不许自己假设）。
+ *
+ * `api` 是注入的（用例不需要真网络）：形状取 `remote` 里那两个现成方法。
+ */
+export interface ReportingSettingsApi {
+  settings: () => Promise<unknown>
+  saveSettings: (patch: Record<string, unknown>) => Promise<unknown>
+}
+
+export async function writeReportingEnabled(
+  api: ReportingSettingsApi,
+  enabled: boolean,
+): Promise<boolean> {
+  await api.saveSettings({ reportingEnabled: enabled })
+  return readSyncSettings(await api.settings()).reportingEnabled
+}
+
 export function readQueue(): unknown[] {
   try {
     const raw = localStorage.getItem(QUEUE_KEY)

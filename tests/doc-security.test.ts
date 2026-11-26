@@ -95,6 +95,41 @@ describe('★ 安全边界文档（docs/reference/security.md）', () => {
     }
   })
 
+  test('★★ 「关掉上报」这件事：文档指的入口必须真的在界面上（D306）', () => {
+    /*
+     * ★ 这条判据的来由是一个**持续了半年的假话**：D56（2026-10）把设置抽屉里几节撤掉时，
+     * 顺手把「上报开关」那句话改成"界面上暂无入口"——诚实，但等于承认**无路可走**；
+     * 而 README 一直承诺"可以关"。真正的入口只有手写 `curl -X PUT …/api/settings`。
+     * D306 把开关装回设置页，于是两个地方必须**同时**成立：界面上有那个控件、文档指着它。
+     *
+     * 反过来也成立：哪天有人把那个控件删了，这条会红——逼着"删界面"与"改文档"一起发生，
+     * 而不是又留下一句指向不存在之处的指引（这正是 D56 那次踩的坑）。
+     */
+    const settingsView = fs.readFileSync(
+      path.join(ROOT, 'apps', 'web', 'src', 'views', 'Settings.svelte'),
+      'utf8',
+    )
+    assert.match(settingsView, /data-reporting/, '设置页里没有上报开关（`data-reporting` 那个选择器）')
+    assert.match(
+      settingsView,
+      /writeReportingEnabled/,
+      '开关必须走"写进远端再回读"那条路（`writeReportingEnabled`）——直接改本地状态是假的',
+    )
+
+    const rootReadme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
+    for (const [name, text] of [
+      ['docs/reference/security.md', md],
+      ['README.md', rootReadme],
+    ] as const) {
+      assert.equal(
+        /界面上(暂无|没有)(这个)?入口/.test(text),
+        false,
+        `${name} 又写回"界面上没有入口"了，但设置页上那个开关还在（两处必须说同一句话）`,
+      )
+      assert.match(text, /设置页/, `${name} 没有指到"设置页"上的那个开关，等于没说清怎么关`)
+    }
+  })
+
   test('★★ 「如实披露」里那三句话还在（不许被悄悄删掉）', () => {
     /*
      * 这三句是全篇最"不舒服"的部分，也是最容易被后来的整理者顺手抹平的：

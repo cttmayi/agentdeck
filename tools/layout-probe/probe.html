@@ -6785,6 +6785,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               return first ? String(first.className).includes('card-grid') : null
             })()
             facts['settings.noBackdropWhenOpen'] = !d().querySelector('.drawer-backdrop')
+            /*
+             * ★ D306：**「关掉上报」那个开关只在登录后出现**。
+             *   这份设定存在远端账号上（`PUT /api/settings`），没登录就没有可写的对象——
+             *   所以未登录时它**不该**在页面上。这条判据钉的就是这个缺席：
+             *   哪天有人把它改成无条件渲染，使用者会看到一个点了没反应的开关。
+             */
+            facts['settings.reportingNeedsLogin'] = d().querySelector('[data-reporting]') === null
             const drSection = d().querySelector('[data-set-general] [data-default-runtime]')
             facts['settings.defaultRuntimePresent'] = !!drSection
             const drSelect = drSection ? drSection.querySelector('select') : null

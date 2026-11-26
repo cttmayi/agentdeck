@@ -196,23 +196,24 @@ export const settingsText = {
     zh: '，权威记录在这台机器上。',
     en: '; the authoritative record is on this machine.',
   },
-  /**
-   * ⚠️ 这里原来把配置键当句子用（`上报可以用 reportingEnabled: false 关闭`，2026-09
-   *    改写）：那句话对读界面的人是"一个我该去哪儿改的东西"，而不是一个键名。
-   *    键名仍然看得见——「我的设定」那一段列着它，那里才是改它的地方。
+  /*
+   * ★ 2026-11（D306）：下面这三条是**关掉上报的入口**（`Settings.svelte` 里那个两档选择器）。
+   *
+   * 这一段文案换过三次写法，每次都跟着"入口在哪"变（教训：**一句话里写着"去哪儿改"，
+   * 那个地方就必须真的存在**）：2026-09 把配置键当句子用（「上报可以用 reportingEnabled: false
+   * 关闭」）——对读界面的人那不是"一个我能点的地方"，是个键名；2026-10 演变成「去接口
+   * PUT /api/settings，界面上暂无入口」——诚实，但**等于承认无路可走**；2026-11 开关装回了
+   * 界面，所以原来那条 `reportingBefore2`（"怎么关"）**整条删除**，不再用文字指路。
    */
-  // ⚠️ 2026-10：远端设置那一节（「我的设定」）已从界面上撤掉，所以这句话不能再指向它。
-  //    上报开关本身仍然存在（远端的 `reportingEnabled`），只是改为**走接口**：
-  //    界面上没有入口了 —— 与其指一个不存在的地方，不如直说怎么关。
-  'settings.reportingBefore2': {
-    // ⚠️ 不许用反引号/星号这类 markdown 记号：界面上是**纯文本**渲染，记号会原样显示
-    //    （`i18n.test.ts` 有一条守卫拦这两种记号）。这里原来带了反引号，已被它拦下。
-    zh: '关掉上报：给远端写一条设定 reportingEnabled: false（接口 PUT /api/settings，界面上暂无入口）',
-    en: 'To turn reporting off: write reportingEnabled: false to the remote settings (API PUT /api/settings; no UI entry for now)',
-  },
+  'settings.reportingHeading': { zh: '上报给远端', en: 'Report to the remote' },
+  'settings.reportingOn': { zh: '开', en: 'On' },
+  'settings.reportingOff': { zh: '关', en: 'Off' },
+  /**
+   * ⚠️ 这一句原本接着 `reportingBefore2` 往下写（开头带一个分号）。那条删掉之后它单独成句。
+   */
   'settings.reportingAfter2': {
-    zh: '；关掉之后本机功能完整可用。远端不可达时记录会',
-    en: '; with it off, everything local still works. When the remote is unreachable, records are ',
+    zh: '关掉之后本机功能完整可用。远端不可达时记录会',
+    en: 'With it off, everything local still works. When the remote is unreachable, records are ',
   },
   'settings.reportingStrong5': { zh: '本地暂存、恢复后补交', en: 'queued locally and resubmitted once it is back' },
   'settings.reportingEnd': { zh: '。', en: '.' },

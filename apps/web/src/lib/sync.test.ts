@@ -69,6 +69,47 @@ describe('★ 同步设定：坏值要夹住，不能照单全收', () => {
   })
 })
 
+describe('★ 关掉上报：写进远端之后必须回读（D306）', () => {
+  /**
+   * 原来「关闭上报」只有 curl 一条路（D56 撤了设置抽屉那一节，界面从此没有入口），
+   * 而文档一直写着「可以关」。这一轮把入口接回界面，判据盯住的是**最容易做错的那一步**：
+   * 写完之后界面用的到底是"我发出去的值"还是"远端答的值"。
+   */
+  test('★ 用远端回读出来的值，而不是我们发出去那个', async () => {
+    // 远端"收下了但没照做"（合并/拒改/存成字符串都长这样）——这是最容易被假装成功的情形
+    const api = {
+      saveSettings: async () => ({ ok: true }),
+      settings: async () => ({ reportingEnabled: true }),
+    }
+    assert.equal(await sync.writeReportingEnabled(api, false), true)
+  })
+
+  test('★ 远端读得到"关"，就返回"关"（正常路径）', async () => {
+    let stored: Record<string, unknown> = {}
+    const api = {
+      saveSettings: async (patch: Record<string, unknown>) => {
+        stored = { ...stored, ...patch }
+        return stored
+      },
+      settings: async () => stored,
+    }
+    assert.equal(await sync.writeReportingEnabled(api, false), false)
+    assert.equal(stored.reportingEnabled, false)
+    // 再打开一次，读回来也该是开
+    assert.equal(await sync.writeReportingEnabled(api, true), true)
+  })
+
+  test('★ 写失败就抛出去（界面显示错、不假装关上了）', async () => {
+    const api = {
+      saveSettings: async () => {
+        throw new Error('远端不可达')
+      },
+      settings: async () => ({}),
+    }
+    await assert.rejects(() => sync.writeReportingEnabled(api, false), /远端不可达/)
+  })
+})
+
 describe('★ 上报队列：失败要暂存，且不能无限涨', () => {
   test('入队与读出', () => {
     sync.clearQueue()

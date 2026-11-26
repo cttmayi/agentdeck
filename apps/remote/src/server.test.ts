@@ -212,6 +212,34 @@ describe('远端服务（M3）', () => {
     })
     // 合并而非覆盖——页面可能只提交改动的字段。
     assert.deepEqual(merged.body, { theme: 'dark', locale: 'zh-CN' })
+
+    /*
+     * ★ D306：设置页那个「上报给远端」开关写的就是这个字段，所以它必须是**布尔**——
+     * 某次序列化里变成字符串 "false" 的话，页面里 `reportingEnabled !== false` 这条判据
+     * 会把它读成"开"，于是使用者刚点了"关"，界面却显示"开"（下一次照样上报）。
+     * 这条判据盯的是那个**类型**，不是"存进去了"。
+     */
+    // 用**另一个账号**：这一段所在的用例共用 a@example.com 的设定，
+    // 而"重启后设定还在"那条用例会把整份设定逐字段比对——别去污染它。
+    const email2 = 'switch@example.com'
+    await call('/api/accounts/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: email2, password: 'hunter2hunter2' }),
+    })
+    const login2 = await call('/api/accounts/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: email2, password: 'hunter2hunter2' }),
+    })
+    const token2 = (login2.body as { token: string }).token
+    const off = await call('/api/settings', {
+      method: 'PUT',
+      token: token2,
+      body: JSON.stringify({ reportingEnabled: false }),
+    })
+    assert.equal((off.body as Record<string, unknown>).reportingEnabled, false)
+    assert.equal(typeof (off.body as Record<string, unknown>).reportingEnabled, 'boolean')
+    const readBack = await call('/api/settings', { token: token2 })
+    assert.equal((readBack.body as Record<string, unknown>).reportingEnabled, false, '回读必须是关')
   })
 
   it('第三方查询经插件转发', async () => {
