@@ -32,18 +32,15 @@
  *    ——与 `chat.ts` 同一个做法：抄一份而不钉住，才是真正危险的那种抄。
  */
 
-/**
- * 已经结束的 run 状态（协议 `RunStatus` 里的终态子集）。
- *
- * ⚠️ 必须与 `packages/protocol/src/enums.ts` 的 `TERMINAL_RUN_STATUSES` 逐项相同。
+/*
+ * ★ D294：终态那一列搬到 `lib/run-status.ts`（前端只留一份）。
+ *   这里删掉了自己抄的那份数组与 `isRunTerminal`——它和 `chat.ts`、`pipeline.ts`、
+ *   `draft-live.ts` 各抄了一份，值一致所以没出错，但改协议的那天没有任何联动。
+ *   `isTerminalRunStatus` 的语义与原来的 `isRunTerminal` 完全相同
+ *   （`undefined` / `null` / 空串都不算终态）。
  */
-export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as const
 
-/** 这个 run 状态是不是终态（`undefined` / `null` = 还不知道 ⇒ 不算终态）。 */
-export function isRunTerminal(status: string | undefined | null): boolean {
-  if (status === undefined || status === null) return false
-  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)
-}
+import { isTerminalRunStatus } from './run-status.ts'
 
 /**
  * 这条 run 的「状态 + 产出」还要不要再拉一次。
@@ -62,7 +59,7 @@ export function isRunTerminal(status: string | undefined | null): boolean {
  */
 export function needsFetch(status: string | undefined | null, hasOutput: boolean): boolean {
   if (status === undefined || status === null) return true
-  if (!isRunTerminal(status)) return true
+  if (!isTerminalRunStatus(status)) return true
   return !hasOutput
 }
 
@@ -100,7 +97,7 @@ export function runCardBody(
   output: string | undefined,
 ): RunCardBody {
   if (output !== undefined && output.trim() !== '') return 'text'
-  return isRunTerminal(status) ? 'empty' : 'running'
+  return isTerminalRunStatus(status) ? 'empty' : 'running'
 }
 
 /**
@@ -322,7 +319,7 @@ function runNode(
     meta,
     status: status ?? 'queued',
     text,
-    streaming: !isRunTerminal(status),
+    streaming: !isTerminalRunStatus(status),
   }
 }
 
@@ -442,7 +439,7 @@ export function buildCards(
     if (!finished) return look.text.stepWorking
     if (out !== undefined && out.trim() !== '') return stepPreview(out).text
     // 终态但没有产出：只有 run 也终态时"没有产出"才是实话（run 可能还在收尾）
-    return isRunTerminal(perRun) ? look.text.noOutput : look.text.stepWorking
+    return isTerminalRunStatus(perRun) ? look.text.noOutput : look.text.stepWorking
   })()
 
   return {

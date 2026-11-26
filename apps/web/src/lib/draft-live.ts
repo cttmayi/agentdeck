@@ -16,8 +16,13 @@
  * 三种输入在单测里就能钉死。
  */
 
-/** 已经结束的状态：这些才有"最后结果"可看。 */
-const TERMINAL = ['completed', 'failed', 'cancelled']
+/*
+ * ★ D294：这里原来自己有一份私有的 `TERMINAL` 数组（"已经结束的状态：这些才有
+ *   『最后结果』可看"）。终态那一列前端只留一份（`lib/run-status.ts`），
+ *   所以改成调 `isTerminalRunStatus`——语义完全一样（未知/空串都算"在跑"）。
+ */
+
+import { isTerminalRunStatus } from './run-status.ts'
 
 /**
  * `status` 是界面此刻知道的起草状态；`null` = **还没收到终态**。
@@ -31,5 +36,5 @@ const TERMINAL = ['completed', 'failed', 'cancelled']
  */
 export function draftIsLive(status: string | null | undefined): boolean {
   if (status === null || status === undefined || status === '') return true
-  return !TERMINAL.includes(status)
+  return !isTerminalRunStatus(status)
 }

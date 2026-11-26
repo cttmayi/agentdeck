@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ActionRefType, RunFailureReason, RunKind, RunStatus } from './enums.ts'
+import { ActionRefType, RunFailureReason, RunKind, RunStatus, TERMINAL_RUN_STATUSES } from './enums.ts'
 /*
  * ⚠️ 2026-11（D125）：这里原来还导入了 `VerdictStatus`——`RunSummary.verdict`
  *   用的就是它。审核 run 与判决一起退场，那份投影字段删了。
@@ -362,7 +362,11 @@ export const RunEvent = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('terminal'),
     seq: z.number().int().nonnegative(),
-    status: z.enum(['completed', 'failed', 'cancelled']),
+    /*
+     * ★ D294：从协议那份终态清单派生，不再手写一份——`terminal` 事件只该带终态，
+     *   手写一份就等于"事件能带的状态"与"终态的定义"两处各自演化。
+     */
+    status: z.enum(TERMINAL_RUN_STATUSES),
     result: RunResult.nullable(),
     error: RunFailure.nullable(),
   }),

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import { agentMemoryEnabled } from './chat.ts'
 import { describe, test } from 'node:test'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import {
-  TERMINAL_RUN_STATUSES,
   applyChoice,
   chatFilesState,
   canChatAgent,
@@ -17,15 +14,12 @@ import {
 import type { Agent, Skill } from './api.ts'
 
 describe('聊天的纯逻辑', () => {
-  test('★ 终态那一列必须与协议里的终态逐项相同（抄一份不钉住，才是最危险的那种抄）', () => {
-    // 前端不 import protocol（`api.ts` 顶部写着理由），所以终态在这边是抄的一列
-    // 常量。抄的东西会腐烂——这条测试读**协议源码**把它对上，腐烂当场变红。
-    const path = fileURLToPath(new URL('../../../../packages/domain/src/state/run.ts', import.meta.url))
-    const source = readFileSync(path, 'utf8')
-    const expected = [...source.matchAll(/^\s{2}(\w+): \[\],?$/gm)].map((m) => m[1]!)
-    assert.ok(expected.length >= 3, `没能从 ${path} 里抠出终态，检查那条正则`)
-    assert.deepEqual([...TERMINAL_RUN_STATUSES].sort(), expected.sort())
-  })
+  /*
+   * ★ D294：这里原来有一条"终态那一列与协议逐项相同"的判据（读协议源码对的）。
+   *   终态现在**全站只有一份**（`lib/run-status.ts`），那条判据的意图搬到
+   *   `tests/terminal-status.test.ts` 去了——同一件事只该有一个出处，
+   *   否则三份测试各钉一半，改的时候谁也说不清哪一处是权威。
+   */
 
   test('"正在跑"看状态，不看界面记没记住那条 run（刷新回来的页面也得对）', () => {
     assert.equal(isTurnRunning({ runId: 'r1', status: 'running' }), true)

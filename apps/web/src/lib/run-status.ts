@@ -43,6 +43,43 @@ export function runStatusKey(status: string): WebTextId {
 }
 
 /* ══════════════════════════════════════════════════════════════════
+ * ★ D294：终态那一列，**前端只留这一份**
+ * ══════════════════════════════════════════════════════════════════ */
+
+/**
+ * 已经结束的 run 状态（协议 `RunStatus` 里的终态子集）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么这里仍然是一份"抄的"常量，以及为什么现在只抄一次
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 前端**不 import `@agentdeck/protocol`**（`api.ts` 顶部写着理由：前端类型是手写的，
+ * 引协议包会把整个协议层拖进浏览器产物）。所以这一列只能在 Web 侧抄一份。
+ *
+ * 抄一份**不是**问题，抄成好几份才是：D294 之前它是四份——`pipeline.ts` 一个 `Set`、
+ * `chat.ts` 与 `workflow-cards.ts` 各一个只读数组、`draft-live.ts` 一个私有 `TERMINAL`，
+ * 外加 daemon 自己那一份。值当时一致，所以谁都没出错；但**改协议的那一天**没有任何
+ * 机制让这五处联动（§14 记的正是这条"唯一被点名的活口"）。现在：
+ *
+ *   · Web 侧全站只从这里取（有测试按源码扫描钉着"别处不许再写这个三元组"）；
+ *   · daemon 侧直接 `import` 协议的 `isTerminalRunStatus`（D294 之前它零引用）；
+ *   · `tests/terminal-status.test.ts` 再钉一条"这两份逐项相同"。
+ */
+export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as const
+
+/**
+ * 这个 run 状态是不是终态。
+ *
+ * 三种"不知道"都不算终态：`null` / `undefined`（还没拿到那条 run）与空串。
+ * 这是**有意的**方向——把"还在跑"误判成"跑完了"会让界面提前收掉实时日志，
+ * 而反过来只是多显示一会儿。
+ */
+export function isTerminalRunStatus(status: string | null | undefined): boolean {
+  if (status === null || status === undefined) return false
+  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)
+}
+
+/* ══════════════════════════════════════════════════════════════════
  * 编排（2026-11）：run / 步骤状态 → 徽标颜色类与词条 id。
  *
  * ⚠️ 与 `RUN_STATUS_CLASS` 同一套语义色、同一个"能共享就别复制"纪律：

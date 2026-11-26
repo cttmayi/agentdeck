@@ -1,5 +1,6 @@
 import type { TextParams, WebTextId } from '@agentdeck/i18n'
 import type { Issue, RunSummary } from './api.ts'
+import { isTerminalRunStatus } from './run-status.ts'
 
 /**
  * 任务流水线的阶段推导。
@@ -77,8 +78,11 @@ export type Stage = 'executing' | 'done' | 'failed'
    */
   | 'abandoned'
 
-/** run 的终态。不在其中的都算"还在进行"。 */
-export const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled'])
+/*
+ * ★ D294：这个 `Set` 搬到 `lib/run-status.ts` 了——终态那一列前端只留一份。
+ *   这里原来自己一个 `Set`，而 `chat.ts` / `workflow-cards.ts` / `draft-live.ts`
+ *   又各抄了一份数组，四份各自演化、没有任何机制让它们联动（改协议时最容易漏）。
+ */
 
 export interface StageInfo {
   stage: Stage
@@ -303,7 +307,7 @@ function deriveStage(issueId: string, allRuns: readonly RunSummary[]): StageInfo
     }
   }
 
-  if (!TERMINAL_RUN_STATUSES.has(latest.status)) {
+  if (!isTerminalRunStatus(latest.status)) {
     return {
       stage: 'executing',
       executeRun: latest,

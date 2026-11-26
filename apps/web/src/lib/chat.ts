@@ -1,5 +1,6 @@
 import { renderText, webText, type TextParams, type WebTextId } from '@agentdeck/i18n'
 import { currentLocale } from './locale.ts'
+import { isTerminalRunStatus } from './run-status.ts'
 import type { Agent, ChatTurnView, Skill } from './api.ts'
 import { hasEntry, isPlatformMember } from './members.ts'
 
@@ -15,19 +16,12 @@ function tx(id: WebTextId, params?: TextParams): string {
   return renderText(webText, id, currentLocale(), params)
 }
 
-/**
- * 跑完了的状态（与 `packages/domain/src/state/run.ts` 里的终态一致）。
- *
- * ⚠️ 抄一份常量是不理想的，但**不能**引协议包（`api.ts` 顶部写着理由：前端
- *    不 import protocol）。所以这里由一条测试钉住"这一列与协议里的终态逐项相同"
- *    ——抄一份而不钉住，才是真正危险的那种抄。
+/*
+ * ★ D294：这里原来自己抄了一份终态数组（`TERMINAL_RUN_STATUSES`）与一个
+ *   `isTurnTerminal`。终态那一列前端只留一份（`lib/run-status.ts`）——
+ *   抄一份本身没法避免（前端不 import protocol，见 `api.ts` 顶部），
+ *   但**抄四份**就是另一回事了：协议加一个终态，四处各漏一处都没人报。
  */
-export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as const
-
-export function isTurnTerminal(status: string | null): boolean {
-  if (status === null) return false
-  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)
-}
 
 /**
  * 这一轮现在是不是"正在跑"——决定界面上显示实时日志还是结果气泡。
@@ -37,7 +31,7 @@ export function isTurnTerminal(status: string | null): boolean {
  * "它还在跑"。
  */
 export function isTurnRunning(turn: Pick<ChatTurnView, 'runId' | 'status'>): boolean {
-  return turn.runId !== null && !isTurnTerminal(turn.status)
+  return turn.runId !== null && !isTerminalRunStatus(turn.status)
 }
 
 /**

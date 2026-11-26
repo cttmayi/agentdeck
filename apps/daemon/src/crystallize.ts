@@ -15,13 +15,18 @@
  * 由 server.ts 的沉淀路由调用 executor / store / skill-mine 完成。
  */
 
+import { isTerminalRunStatus } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
 import { formatRunMessages, lastTextOf } from './run-text.ts'
 import { groupByChain } from './draft-chain.ts'
 import { collectMaterial, isMaterialEmpty } from './crystallize-material.ts'
 
-/** 与 `server.ts` 的 `TERMINAL_RUN_STATUSES` 同一份清单（crystallize 不 import server）。 */
-const TERMINAL_EXEC_STATUSES = ['completed', 'failed', 'cancelled']
+/*
+ * ★ D294：这里原来有一份 `TERMINAL_EXEC_STATUSES = ['completed','failed','cancelled']`，
+ *   注释写着"与 server.ts 的同一份清单（crystallize 不 import server）"——"不 import
+ *   server"是对的，但**它谁也不该抄**：协议里本来就有一份（还有个 `isTerminalRunStatus()`，
+ *   当时零引用）。所以现在直接调协议那个判定，这份清单删掉。
+ */
 import type {
   Agent,
   Conversation,
@@ -626,7 +631,7 @@ export async function listCrystallizeSources(
         r.kind === 'execute' &&
         r.subject.type === 'issue' &&
         r.subject.id === issue.id &&
-        TERMINAL_EXEC_STATUSES.includes(r.status),
+        isTerminalRunStatus(r.status),
     )
     if (execRuns.length === 0) continue
     const latest = execRuns.sort((a, b) => b.queuedAt - a.queuedAt)[0]!

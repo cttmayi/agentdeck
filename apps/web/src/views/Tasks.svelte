@@ -23,11 +23,10 @@ import ListRow from '../components/ListRow.svelte'
   import WorkflowRunView from '../components/WorkflowRunView.svelte'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
-  import { runStatusClass, runStatusKey } from '../lib/run-status.ts'
+  import { isTerminalRunStatus, runStatusClass, runStatusKey } from '../lib/run-status.ts'
   import { finalResultText } from '../lib/final-output.ts'
   import {
     PIPELINE_COLUMNS as COLUMNS,
-    TERMINAL_RUN_STATUSES,
     formatRunStamp,
     runsForIssue,
     stageOf,
@@ -363,7 +362,7 @@ import ListRow from '../components/ListRow.svelte'
   let showRawLog = false
 
   $: activeIsTerminal =
-    activeRun !== null && ['completed', 'failed', 'cancelled'].includes(activeRun.status)
+    activeRun !== null && isTerminalRunStatus(activeRun.status)
   /**
    * ★ D69.12：日志视图（正在跑 / 点「看完整日志」）。此时详情栏切成 flex
    *   纵向布局：日志 `flex:1` 精确填满剩余空间、内部滚动——外置滚动条消失。
@@ -505,7 +504,7 @@ import ListRow from '../components/ListRow.svelte'
    * 后面，看起来像没生效。
    */
   $: feedbackReady =
-    lastExecuteRun !== null && TERMINAL_RUN_STATUSES.has(lastExecuteRun.status)
+    lastExecuteRun !== null && isTerminalRunStatus(lastExecuteRun.status)
 
   let humanReason = ''
   /** 哪个按钮正在跑（`null` = 都闲着）。三个动作共用一个"忙"状态。 */
@@ -636,7 +635,7 @@ import ListRow from '../components/ListRow.svelte'
     // 工作目录那一栏的状态现在住在 `WorkDirTree` 里，换 run 时由 `reloadKey`
     // 触发它自己清空重取——这里不再需要手动重置六个变量。
     // 跑完的才去取结果；还在跑的时候右边是实时日志，没必要多拉一次
-    if (['completed', 'failed', 'cancelled'].includes(run.status)) await loadResult(run)
+    if (isTerminalRunStatus(run.status)) await loadResult(run)
   }
 
   // ── 接着沟通（在同一任务上继续）──
@@ -724,7 +723,7 @@ import ListRow from '../components/ListRow.svelte'
     // 那一份，否则"跑完切到结果视图"这个切换永远不会发生。
     const fresh = $runs.find((r) => r.runId === activeRun!.runId) ?? activeRun
     activeRun = fresh
-    if (['completed', 'failed', 'cancelled'].includes(fresh.status)) await loadResult(fresh)
+    if (isTerminalRunStatus(fresh.status)) await loadResult(fresh)
   }
 </script>
 

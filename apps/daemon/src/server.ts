@@ -44,6 +44,7 @@ import {
 import {
   LOCAL_PROTOCOL_VERSION,
   Capability,
+  isTerminalRunStatus,
   ulid,
   type Agent,
   type AgentId,
@@ -53,6 +54,7 @@ import {
   type BlobRef,
   type Run,
   type RunId,
+  type RunStatus,
   type RunMessage,
   type RunEvent,
   type Conversation,
@@ -417,7 +419,11 @@ function taskIssueTitle(prompt: string): string {
  * 并结束流**。不补的话页面永远收不到终态——既不刷新，也不关闭连接，
  * 而 `EventSource` 每次断开都会自动重连，于是刷屏"连接中断，正在重连…"。
  */
-const TERMINAL_RUN_STATUSES: readonly string[] = ['completed', 'failed', 'cancelled']
+/*
+ * ★ D294：这里原来自己写了一份 `['completed','failed','cancelled']`（协议里那份是
+ *   官方来源，而它配套的 `isTerminalRunStatus()` 在 D294 之前**零引用**）。
+ *   现在直接 import 协议的判定——daemon 本来就依赖 protocol，没有理由再抄一遍。
+ */
 
 /**
  * ★ 分批第 191 批：「优化智能体指令」这条沉淀目标已经删了。
@@ -2460,7 +2466,7 @@ async function injectedSkillsOf(
           for (;;) {
             const target = await store.getRun(runId)
             if (!target) return 'cancelled'
-            if (TERMINAL_RUN_STATUSES.includes(target.status)) return target.status
+            if (isTerminalRunStatus(target.status)) return target.status
             await new Promise((resolve) => setTimeout(resolve, 250))
           }
         }
@@ -4763,7 +4769,7 @@ async function injectedSkillsOf(
           sendJson(res, 404, { error: `合并任务不存在（${runId}）` })
           return
         }
-        if (!TERMINAL_RUN_STATUSES.includes(run.status)) {
+        if (!isTerminalRunStatus(run.status)) {
           sendJson(res, 200, { status: run.status, candidates: null, dropped: [], parsed: false })
           return
         }
@@ -4827,7 +4833,7 @@ async function injectedSkillsOf(
         (r) =>
           r.subject.type === 'memory-consolidate' &&
           r.subject.id === (agentId as string) &&
-          !TERMINAL_RUN_STATUSES.includes(r.status),
+          !isTerminalRunStatus(r.status),
       )
       if (running) {
         sendJson(res, 200, { consolidateRunId: running.id, reused: true })
@@ -5070,7 +5076,7 @@ async function injectedSkillsOf(
         if (!(await runBelongsToIssue(store, run, issueId))) continue
         // ★ 分批第 61 批：删之前把这条任务用到的目录都记下来（删完 run 就查不到了）
         if (run.workDir !== null && run.workDir !== undefined) issueWorkDirs.add(run.workDir)
-        if (TERMINAL_RUN_STATUSES.includes(run.status)) continue
+        if (isTerminalRunStatus(run.status)) continue
         await executor.cancel(run.id)
       }
       // 一条 run 都没跑过时目录也可能已经建出来了（`ensureWorkDir` 在受理时就建）
@@ -5129,7 +5135,7 @@ async function injectedSkillsOf(
       if (action === 'abandon') {
         const page = await store.listRuns({ workspaceId, limit: 10_000 })
         for (const run of page.items) {
-          if (TERMINAL_RUN_STATUSES.includes(run.status)) continue
+          if (isTerminalRunStatus(run.status)) continue
           // 只碰**这条任务**的 run：review run 的 subject 是执行 run 的 id，
           // 所以要顺着它的 subject 往上找一层，否则会漏掉正在跑的审核。
           if (!(await runBelongsToIssue(store, run, issueId))) continue
@@ -6619,7 +6625,7 @@ async function injectedSkillsOf(
         const run = id === draftRunId ? draftRun : await store.getRun(id as RunId)
         if (run === null || run === undefined) continue
         // 还在跑就先停掉（否则它跑完又会出现在列表里）
-        if (!['completed', 'failed', 'cancelled'].includes(run.status)) {
+        if (!isTerminalRunStatus(run.status)) {
           await executor.cancel(id as RunId).catch(() => {})
         }
         await store.insertRun({ ...run, discarded: true })
@@ -8757,7 +8763,7 @@ async function injectedSkillsOf(
           sendJson(res, 404, { error: `整理任务不存在（${tidyRunId}）` })
           return
         }
-        if (!TERMINAL_RUN_STATUSES.includes(run.status)) {
+        if (!isTerminalRunStatus(run.status)) {
           sendJson(res, 200, { status: run.status, candidates: null, dropped: [], parsed: false })
           return
         }
@@ -8891,7 +8897,7 @@ async function injectedSkillsOf(
         (r) =>
           r.subject.type === 'memory-tidy' &&
           r.subject.id === (conversationId as string) &&
-          !TERMINAL_RUN_STATUSES.includes(r.status),
+          !isTerminalRunStatus(r.status),
       )
       if (running) {
         sendJson(res, 200, { tidyRunId: running.id, reused: true })
@@ -9120,7 +9126,7 @@ async function injectedSkillsOf(
     let lastRun: Run | null = null
     if (s.lastRunId) {
       lastRun = await store.getRun(s.lastRunId)
-      if (lastRun && !TERMINAL_RUN_STATUSES.includes(lastRun.status)) {
+      if (lastRun && !isTerminalRunStatus(lastRun.status)) {
         pushScheduleRecord(s, {
           triggeredAt: now,
           runId: null,
@@ -9270,7 +9276,7 @@ async function injectedSkillsOf(
   async function awaitRunTerminal(runId: RunId, waitSec: number): Promise<Run | null> {
     const first = await store.getRun(runId)
     if (first === null) return null
-    if (TERMINAL_RUN_STATUSES.includes(first.status)) return first
+    if (isTerminalRunStatus(first.status)) return first
     if (waitSec <= 0) return first
 
     await new Promise<void>((resolve) => {
@@ -9288,7 +9294,7 @@ async function injectedSkillsOf(
       })
       // 订阅完再补一次检查（见上面那条注释）
       void store.getRun(runId).then((again) => {
-        if (again !== null && TERMINAL_RUN_STATUSES.includes(again.status)) finish()
+        if (again !== null && isTerminalRunStatus(again.status)) finish()
       })
     })
     return await store.getRun(runId)
@@ -9526,7 +9532,7 @@ async function injectedSkillsOf(
             return
           }
           const payload = await taskPayloadOf(derived)
-          const settled = TERMINAL_RUN_STATUSES.includes(existing.status)
+          const settled = isTerminalRunStatus(existing.status)
           sendJson(res, settled ? 200 : 202, { ...payload, deduplicated: true })
           return
         }
@@ -9643,7 +9649,9 @@ async function injectedSkillsOf(
 
       await awaitRunTerminal(runId, waitSec)
       const payload = await taskPayloadOf(runId)
-      const settled = TERMINAL_RUN_STATUSES.includes(String(payload['status']))
+      // ⚠️ 这里的 status 是从 JSON payload 里取出来的**字符串**（D91 一次性任务接口），
+      //   所以要显式断言成 `RunStatus` 再喂给协议的判定（判定函数收的是协议类型）。
+      const settled = isTerminalRunStatus(String(payload['status']) as RunStatus)
       sendJson(res, settled ? 200 : 202, settled ? payload : { ...payload, poll: `/api/task/${runId}` })
       return
     }
@@ -9657,7 +9665,7 @@ async function injectedSkillsOf(
         return
       }
       const payload = await taskPayloadOf(runId)
-      const settled = TERMINAL_RUN_STATUSES.includes(run.status)
+      const settled = isTerminalRunStatus(run.status)
       sendJson(res, settled ? 200 : 202, settled ? payload : { ...payload, poll: `/api/task/${runId}` })
       return
     }
@@ -9812,7 +9820,7 @@ async function injectedSkillsOf(
           sendJson(res, 404, { error: 'run 不存在' })
           return
         }
-        if (!TERMINAL_RUN_STATUSES.includes(run.status)) {
+        if (!isTerminalRunStatus(run.status)) {
           sendJson(res, 409, { error: '这条 run 还在执行中，先取消或等它结束再删除' })
           return
         }
@@ -10013,7 +10021,7 @@ async function injectedSkillsOf(
     //
     // 修法：晚订阅时**补发**一个 terminal，然后主动 `end()`。
     // 客户端收到终态就会关掉订阅，重连循环自然停下。
-    if (TERMINAL_RUN_STATUSES.includes(run.status)) {
+    if (isTerminalRunStatus(run.status)) {
       write({
         t: 'terminal',
         status: run.status,

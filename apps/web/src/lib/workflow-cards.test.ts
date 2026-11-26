@@ -1,11 +1,8 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isTerminalRunStatus } from './run-status.ts'
 import {
-  TERMINAL_RUN_STATUSES,
   buildCards,
-  isRunTerminal,
   loopRounds,
   needsFetch,
   runCardBody,
@@ -28,19 +25,11 @@ import {
  */
 
 describe('编排运行画面：每个 run 一张卡片', () => {
-  test('★ 终态那一列与协议逐项相同（抄了一份常量，就得钉住）', async () => {
-    // ⚠️ 前端不 import protocol 包（`api.ts` 顶部写了理由），所以这里是**抄的一份**。
-    //    抄一份不钉住 = 真正危险的那种抄：协议加了终态，这里不知道，卡片永远"正在跑"。
-    // apps/web/src/lib → 仓库根是四层
-    const src = await readFile(
-      join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'protocol', 'src', 'enums.ts'),
-      'utf8',
-    )
-    const m = /export const TERMINAL_RUN_STATUSES = \[([^\]]*)\]/.exec(src)
-    assert.ok(m, '协议里找不到 TERMINAL_RUN_STATUSES')
-    const theirs = [...m[1]!.matchAll(/'([a-z_]+)'/g)].map((x) => x[1]!)
-    assert.deepEqual([...TERMINAL_RUN_STATUSES].sort(), theirs.sort())
-  })
+  /*
+   * ★ D294：这里原来有一条"终态与协议逐项相同"的判据（读协议源码对的）。
+   *   终态现在全站只有一份（`lib/run-status.ts`），那条意图搬进
+   *   `tests/terminal-status.test.ts`（按源码扫描钉住"别处不许再写这个三元组"）。
+   */
 
   test('★ 非终态 ⇒ 一直重拉（「一直接受文字消息并显示」）', () => {
     for (const status of ['queued', 'dispatched', 'running', 'waiting_local_directory']) {
@@ -61,7 +50,7 @@ describe('编排运行画面：每个 run 一张卡片', () => {
     assert.equal(needsFetch(undefined, false), true)
     assert.equal(needsFetch(undefined, true), true)
     assert.equal(needsFetch(null, true), true)
-    assert.equal(isRunTerminal(undefined), false)
+    assert.equal(isTerminalRunStatus(undefined), false)
   })
 
   test('★ loop 的 runIds 两两配对；奇数按半轮如实渲染（不硬凑空把关者）', () => {
