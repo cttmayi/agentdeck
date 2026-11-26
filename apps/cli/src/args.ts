@@ -70,6 +70,14 @@ export interface ParsedArgs {
  * 当成位置参数，而 `pnpm run cli -- ...` 这种写法极其常见（daemon 的 CLI
  * 就为此专门加了一道拒绝）。这里**显式**把 `--` 当成用法错误，
  * 而不是让它悄悄吞掉后面所有选项。
+ *
+ * ★ 2026-11（D301）：`-h` 要认。
+ *
+ * 原来这里只把 `--` 开头的 token 当旗标 ⇒ `-h` 落进"第一个非旗标 token"那一格、
+ * 被当成**命令名**，于是 `agentdeck -h` 打的是「未知命令：-h」并以 2 退出，
+ * 而同一份 `USAGE` 里明写着 `-h, --help`。**帮助里写的选项必须是能用的**——
+ * 一个"自报家门却没人能用"的旗标，比少写一行糟得多（写文档的人会照着它去教别人）。
+ * 这条也是写 `docs/reference/cli.md` 时当场试出来的（`node apps/cli/src/cli.ts -h`）。
  */
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const ddIndex = argv.indexOf('--')
@@ -86,6 +94,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]!
+    // ★ D301：短的帮助旗标（`-h`）先收——它是唯一一个"单横线"的合法旗标
+    if (token === '-h') {
+      flags.set('help', true)
+      continue
+    }
     if (token.startsWith('--')) {
       const name = token.slice(2)
       const next = argv[i + 1]

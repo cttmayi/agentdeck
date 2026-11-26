@@ -1616,7 +1616,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 界面视图 / 组件 | `apps/web/src/views/` / `components/` |
 | 界面文案（中/英） | `packages/i18n/src/web/` |
 | 远端接口 / 插件 | `apps/remote/src/server.ts` / `plugins.ts` |
-| 命令行 / MCP 工具集 | `apps/cli/src/commands.ts` / `apps/mcp/src/server.ts` |
+| 命令行 / MCP 工具集 | `apps/cli/src/commands.ts`（命令表）与 `apps/cli/src/args.ts`（帮助文本 / 参数解析 / 退出码在 `main.ts`）/ `apps/mcp/src/server.ts`（`TOOLS`）；**手册** `docs/reference/cli.md`（命令表、走哪个接口、退出码怎么分支、为什么它不许提交任意 run），与代码的一致性由 `apps/cli/src/cli.test.ts` + `tests/doc-cli-commands.test.ts` 钉着 |
 
 ### 13.1 谁钉住了什么（改之前先跑这些）
 
@@ -1635,6 +1635,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | **终态那一列**（INV-18，D294） | `tests/terminal-status.test.ts`：三元组只许出现在三处（出现新的即红并点名）、协议与 Web 两份逐项相同、协议那个判定必须有真实调用点 |
 | **编排**（定义 / 运行 / 任务输入档位，D293） | `apps/daemon/src/workflows.test.ts`（档位解析与 `none` + `{{task}}` 冲突）、`apps/daemon/src/workflow-candidate.test.ts`（候选校验）、`apps/daemon/src/workflow-adopt.test.ts`（入库）、`apps/daemon/src/e2e.test.ts`（编排端到端）+ 探针 `workflows.taskInput`（编辑页那两格并排、运行框按档位显示） |
 | **短 id**（界面上那一格，D289 / D296） | `apps/web/src/lib/short-id.test.ts`（后 8 位、`#` 前缀、复制的是完整 id）+ 探针 `ids.entityShortId` / `ids.skillsShortId` / `ids.workflowDefShortId` / `ids.scheduleShortId`（每一行都有、显示的是尾部、`title` 是完整 id） |
+| **命令行**（命令集 / 帮助文本 / 退出码） | `apps/cli/src/cli.test.ts`：不许出现"提交任意 run / 写 skill / 改 agent 配置"这类命令、`USAGE` 与 `COMMANDS` 的命令集逐个相同、要位置参数的命令都声明了 `needsPositional`；`tests/doc-cli-commands.test.ts`：手册的命令表与退出码表分别对着 `COMMANDS` 与 `main.ts` 的 `EXIT` |
 | **这一节本身**（代码索引别漂，D297） | `tests/doc-code-index.test.ts`：§13 里反引号点到的每个路径都必须真实存在；已退场的条目必须整行划掉并写明"已退场 + 决策号"，行内提到已删文件要写成 `` `~~路径~~` `` |
 
 | **智能体记忆** | `apps/daemon/src/memory.test.ts`（上限不驱逐 / 删是打时间戳 / 差量"改=加+删" / 触发词全局 / HTTP 层 / **端到端：第一句话里真的有那几条、跑完 useCount=1**）、`packages/agent-core/src/memory.test.ts`（排序 / 预算 / 截断如实说 / 从属声明）、`apps/web/src/lib/chat.test.ts` 的「记忆触发词」组（只认开头 / 太短不算 / 空表=关） |

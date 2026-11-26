@@ -40,6 +40,17 @@ describe('参数解析', () => {
     assert.throws(() => parseArgs(['--', 'status']), /去掉那个 `--`/)
   })
 
+  test('★ `-h` 认（帮助里写了就得能用）', () => {
+    /*
+     * ★ D301：原来解析器只把 `--` 开头的 token 当旗标 ⇒ `-h` 成了**命令名**，
+     *   `agentdeck -h` 打「未知命令：-h」并以 2 退出，而 `USAGE` 里明写着 `-h, --help`。
+     *   判据就一句：`-h` 与 `--help` 解析出来的东西等价。
+     */
+    assert.equal(parseArgs(['-h']).flags.get('help'), true)
+    assert.equal(parseArgs(['--help']).flags.get('help'), true)
+    assert.equal(parseArgs(['-h']).command, null, '-h 不能落成命令名')
+  })
+
   test('`--flag=value` 形式也会被当成旗标名，不会误判为位置参数', () => {
     const p = parseArgs(['issues', '--status=todo'])
     assert.equal(p.command, 'issues')
@@ -113,6 +124,31 @@ describe('★ 命令集的范围：不提供代码执行入口', () => {
     for (const name of ['run', 'run-audits', 'run-cancel', 'inbox-read', 'issue-create']) {
       assert.equal(findCommand(name)?.needsPositional, true, `${name} 应当声明需要位置参数`)
     }
+  })
+})
+
+describe('★ 帮助文本与实际命令集一致', () => {
+  test('★★ `USAGE` 里列出的命令与 `COMMANDS` 逐个相同（漏一条 = 使用者以为没有）', async () => {
+    /*
+     * ★ D301：`USAGE` 是手写的多行字符串，`COMMANDS` 是代码里的表——两份东西各自演化
+     *   的结果，一定是"帮里少一条"或者"帮里有条已经不存在的"。后者更糟：照它去调用
+     *   会 404（`reports` 退场那次就是这么删掉的）。
+     *   判据只比**命令列**（每行缩进两格或以上、第一个词是命令名），不比摘要文字。
+     */
+    const { USAGE } = await import('./args.ts')
+    /*
+     * 只切「命令：」到「选项：」之间那一段：上面「用法：」里也有一行以两个空格开头
+     * （`agentdeck <命令> …`），第一版没切，于是 `agentdeck` 被当成了"一条命令"。
+     * 再按"恰好两个空格"筛：续行（摘要那一行）缩进远不止两个。
+     */
+    const body = USAGE.slice(USAGE.indexOf('命令：'), USAGE.indexOf('选项：'))
+    const inUsage = [...body.matchAll(/^ {2}([a-z][a-z-]*) /gm)].map((m) => m[1]!)
+    const inCode = COMMANDS.map((c) => c.name)
+    assert.deepEqual(
+      [...inUsage].sort(),
+      [...inCode].sort(),
+      `USAGE 与 COMMANDS 的命令集不一致（USAGE：${inUsage.join(', ')}；COMMANDS：${inCode.join(', ')}）`,
+    )
   })
 })
 
