@@ -51,6 +51,7 @@
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { Modal } from '@agentdeck/ui/components'
   import ListPane from '../components/ListPane.svelte'
+  import EntityId from '../components/EntityId.svelte'
   import ListRow from '../components/ListRow.svelte'
   import CodeEditor from '../components/CodeEditor.svelte'
   import MainArea from '../components/MainArea.svelte'
@@ -468,6 +469,8 @@
                   <span class="faint"
                     >{$t('workflows.updated', { time: relativeTime(w.updatedAt, Date.now()) })}</span
                   >
+                  <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务同一格 -->
+                  <EntityId id={w.id} />
                 </span>
               {/snippet}
             </ListRow>
@@ -492,6 +495,8 @@
           <span class="faint"
             >{$t('workflows.updated', { time: relativeTime(selected.updatedAt, Date.now()) })}</span
           >
+          <!-- ★ D296：栏头副题里也放一份（列表被窄屏收起时这里是唯一看得到的地方） -->
+          <EntityId id={selected.id} />
         {:else if creating}
           <span class="faint">{$t('workflows.templatesLabel')}</span>
         {/if}

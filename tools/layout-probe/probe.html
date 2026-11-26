@@ -3345,6 +3345,32 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return { 单元格: m(td), 表头: th ? m(th) : null, 行高: row ? Math.round(row.getBoundingClientRect().height) : null }
         })()
         facts['skills.tableRows'] = skillRows()
+        /*
+         * ★ D296：**技能的短 id**（D289 立的规矩"This 8 位随机尾巴能直接 grep 到，
+         *   所以'说一个 id 我就能把它挖出来'"当时只铺到了聊天与任务；技能页是同一类
+         *   "说一个东西"的对象，而**技能名是可以重复的**（同名的安装版与提炼版同时
+         *   存在，见 D80 的遮蔽规则）——只靠名字说清是哪一条做不到）。
+         *   只认**已装技能那张表**（`code.skill-name` 那一格所在的行）：目录/远端那两张
+         *   表列的是"还没装的东西"，它们没有 id（还没有实体）。
+         */
+        facts['ids.skillsShortId'] = (() => {
+          const rows = [...d().querySelectorAll('.main table tbody tr')].filter((r) =>
+            r.querySelector('code.skill-name'),
+          )
+          const ids = rows.map((r) => r.querySelector('[data-entity-id]')).filter(Boolean)
+          const sample = ids[0] ?? null
+          const full = sample?.getAttribute('data-entity-id') ?? ''
+          const shown = sample ? text(sample) : ''
+          return {
+            行数: rows.length,
+            有id的行: ids.length,
+            显示: shown,
+            /** 显示的是**后 8 位**（带 `#`）——前 8 位是时间前缀，同一秒建的东西会撞 */
+            isTail: full !== '' && shown === `#${full.slice(-8)}`,
+            /** `title` 是**完整 id**（鼠标一停就能核对；点一下复制的也是它） */
+            titleIsFull: sample !== null && sample.getAttribute('title') === full,
+          }
+        })()
         // ★ 2026-10：「说明」列要真的显示出来。夹具的 SKILL.md frontmatter 里写着
         //   `description: 探针夹具的说明`——它必须出现在**名称列**（那一格是
         //   名称 + 说明两行），否则这一列就是永远空着的装饰。
@@ -4601,6 +4627,68 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        /*
+         * ★ D296：**定时任务的短 id**——列表行与栏头副题各一份。
+         *   夹具**自己造、量完就删**（这一页的夹具都是"随用随删"的，前面那些段落
+         *   已经把列表清过好几轮，不能指望列表里恰好有别人留下的东西）。
+         */
+        facts['ids.scheduleShortId'] = await (async () => {
+          const execId = new URLSearchParams(location.search).get('chainExecutor') ?? ''
+          if (!execId) {
+            errors.push('scheduleShortId：拿不到夹具执行者 id')
+            return null
+          }
+          const name = '探针短 id 定时任务'
+          const created = await f.contentWindow
+            .fetch('/api/schedules', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                name,
+                cron: '0 9 * * *',
+                executorType: 'agent',
+                executorId: execId,
+                taskText: 'x',
+              }),
+            })
+            .then((r) => r.json())
+          // 换页再回来：页面 store 是启动时拉的，这样它才会重读（与别处同一招）
+          f.contentWindow.location.hash = '#/chat'
+          await until(() => !d().querySelector('.detail-pane'))
+          f.contentWindow.location.hash = '#/schedules'
+          await until(() => !!d().querySelector('.detail-pane'))
+          const rowOf = () =>
+            [...d().querySelectorAll('.sched-row')].find((r) => text(r).includes(name)) ?? null
+          await untilNet(() => rowOf() !== null, 60)
+          let row = rowOf()
+          if (!row) return { 建出来了: false }
+          // 选中它（栏头副题里的那一份只在这时候才渲染）
+          click(row.querySelector('.list-row-main') ?? row)
+          const gotHead = await until(
+            () => !!d().querySelector('.detail-pane .detail-head [data-entity-id]'),
+            60,
+          )
+          row = rowOf()
+          const rowId = row?.querySelector('[data-entity-id]') ?? null
+          const headId = d().querySelector('.detail-pane .detail-head [data-entity-id]')
+          const rowFull = rowId?.getAttribute('data-entity-id') ?? ''
+          const headFull = headId?.getAttribute('data-entity-id') ?? ''
+          const result = {
+            建出来了: true,
+            行有id: rowId !== null,
+            栏头有id: gotHead,
+            行显示: rowId ? text(rowId) : '',
+            栏头显示: headId ? text(headId) : '',
+            行isTail: rowFull !== '' && text(rowId) === `#${rowFull.slice(-8)}`,
+            栏头isTail: headFull !== '' && text(headId) === `#${headFull.slice(-8)}`,
+            /** 行里与栏头里说的是**同一条**（不是"两处都有 id"就算数） */
+            两处同一个: rowFull !== '' && rowFull === headFull,
+            行titleIsFull: rowId !== null && rowId.getAttribute('title') === rowFull,
+          }
+          await f.contentWindow.fetch(`/api/schedules/${created.id}`, { method: 'DELETE' })
+          return result
+        })()
+
         // 2026-11（使用者要求"保存后立刻测试"，两态都有）：新建表单栏头就要有
         // 「保存并立即触发」；再真建一条 → 点行进详情 → 点编辑 → 编辑态也有。
         facts['schedules.editHasTrigger'] = await (async () => {
@@ -5174,6 +5262,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             可选_运行框里有任务栏: shown['任务栏在'] === true,
             可选_说明是写的那句: shown['说明'] === '这一版写成周报',
             可选_空着也能点: shown['可点'] === true,
+          }
+        })()
+
+        /*
+         * ★ D296：**编排定义的短 id**——列表行与栏头副题各一份（窄屏是列表收起、
+         *   详情栏是唯一看得见的地方；反过来宽屏扫列表时不用点开也知道说的是哪条）。
+         */
+        facts['ids.workflowDefShortId'] = (() => {
+          const rows = [...d().querySelectorAll('.list-pane .wf-row')]
+          const ids = rows.map((r) => r.querySelector('[data-entity-id]')).filter(Boolean)
+          const head = d().querySelector('.detail-pane .detail-head [data-entity-id]')
+          const sample = ids[0] ?? null
+          const full = sample?.getAttribute('data-entity-id') ?? ''
+          const shown = sample ? text(sample) : ''
+          return {
+            行数: rows.length,
+            有id的行: ids.length,
+            栏头有id: head !== null,
+            行显示: shown,
+            栏头显示: head ? text(head) : '',
+            行isTail: full !== '' && shown === `#${full.slice(-8)}`,
+            栏头isTail:
+              head !== null &&
+              text(head) === `#${(head.getAttribute('data-entity-id') ?? '').slice(-8)}`,
+            行titleIsFull: sample !== null && sample.getAttribute('title') === full,
           }
         })()
 

@@ -20,6 +20,7 @@
   import { t, tx } from '../lib/i18n.ts'
   import { Table, SourceRef, ExpandToggle } from '@agentdeck/ui/components'
   import WorkDirTree from '../components/WorkDirTree.svelte'
+  import EntityId from '../components/EntityId.svelte'
   import {
     InstallError,
     describeInstallMessages,
@@ -1261,6 +1262,9 @@
                   data-skill-source>{sourceLineOf(s).text}</div
                 >
               {/if}
+              <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排/定时任务同一格，
+                   这样"说一条技能"也能直接说 id（不然只能靠名字，而名字是可以重复的） -->
+              <div><EntityId id={s.id} /></div>
             </td>
             <!--
               ★ D264：描述**单独一列**（原来贴在名字下面那一格里）。

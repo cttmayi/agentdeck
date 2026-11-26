@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
 import MainArea from '../components/MainArea.svelte'
+import EntityId from '../components/EntityId.svelte'
 import ListRow from '../components/ListRow.svelte'
   import PromptField from '../components/PromptField.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -609,6 +610,8 @@ import type { WebTextId } from '@agentdeck/i18n'
                     </span>
                   </span>
                 {/if}
+                <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排同一格 -->
+                <EntityId id={s.id} />
               </span>
             {/snippet}
             {#snippet action()}
@@ -647,6 +650,8 @@ import type { WebTextId } from '@agentdeck/i18n'
       {#if s.triggerCount > 0}
         <span class="muted">{$t('schedules.triggeredCount', { n: s.triggerCount })}</span>
       {/if}
+      <!-- ★ D296：栏头副题里也放一份 -->
+      <EntityId id={s.id} />
     {/if}
     {/snippet}
 

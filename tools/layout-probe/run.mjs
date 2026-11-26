@@ -1809,6 +1809,53 @@ const CHECKS = [
         : `${String(v.rowsWithId)}/${String(v.rows)} 行有 id、栏头有 ${String(v.headHasId)}、` +
           `显示 ${String(v.shown)}（完整 ${String(v.fullLen)} 位）、取尾 8 位 ${String(v.isTail)}`,
   },
+  {
+    view: '技能',
+    key: 'ids.skillsShortId',
+    /**
+     * ★ D296：D289 立的规矩（"8 位随机尾巴能直接在磁盘上 grep 到，所以'说一个 id
+     *   我就能把它挖出来'"）当时只铺到了**聊天与任务**。技能页是同一类"说一个东西"
+     *   的对象，而且**技能名可以重复**（同名的安装版与提炼版同时存在，D80 遮蔽规则）
+     *   ——只靠名字说不清是哪一条。判据三条：**每一行**都有 / 显示的是后 8 位 /
+     *   `title` 是完整 id。
+     */
+    label:
+      '★★★ 技能列表的每一行都有短 id（后 8 位、点一下复制完整 id）——技能名可以重复，得有个准话（D296）',
+    ok: (v) =>
+      !!v &&
+      v.行数 > 0 &&
+      v.有id的行 === v.行数 &&
+      v.isTail === true &&
+      v.titleIsFull === true,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `${String(v.有id的行)}/${String(v.行数)} 行有 id、显示 ${String(v.显示)}、取尾 8 位 ${String(v.isTail)}`,
+  },
+  {
+    view: '编排',
+    key: 'ids.workflowDefShortId',
+    /**
+     * ★ D296：编排定义也是"说一个东西"的对象（生成者会造一批同名/近名的编排）。
+     *   两处都要：**列表行**（宽屏扫列表时不用点开就知道是哪条）与**栏头副题**
+     *   （窄屏列表被收起，栏头是唯一看得见的地方）。
+     */
+    label:
+      '★★★ 编排定义的列表行与栏头副题都有短 id（后 8 位、点一下复制完整 id）（D296）',
+    ok: (v) =>
+      !!v &&
+      v.行数 > 0 &&
+      v.有id的行 === v.行数 &&
+      v.栏头有id === true &&
+      v.行isTail === true &&
+      v.栏头isTail === true &&
+      v.行titleIsFull === true,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `${String(v.有id的行)}/${String(v.行数)} 行有 id、行 ${String(v.行显示)}、` +
+          `栏头 ${String(v.栏头显示)}、栏头有 ${String(v.栏头有id)}`,
+  },
   { view: '任务', key: 'tasks.listGripPresent', label: '列表拖动把手在页面上（2026-11）', ok: (v) => v === true },
   {
     view: '任务',
@@ -2349,6 +2396,31 @@ const CHECKS = [
   { view: '定时任务（D115）', key: 'schedules.compactGrid',
     label: '★ 2026-11 紧凑排布：表单主体两列 grid（「什么时候跑 | 要做什么」并排），窄窗自动退单列——防"grid 没生效、又变回上下排"回归',
     ok: (v) => v === true },
+  {
+    view: '定时任务（D115）',
+    key: 'ids.scheduleShortId',
+    /**
+     * ★ D296：定时任务的短 id——列表行与栏头副题各一份，而且**必须是同一个 id**
+     *   （"两处都有 id"这种判法会放过"两处各写了一行别人的 id"）。
+     *   夹具自己造、量完就删（这一页的夹具都是随用随删的）。
+     */
+    label:
+      '★★★ 定时任务的列表行与栏头副题都有短 id，且两处是同一条（后 8 位、点一下复制完整 id）（D296）',
+    ok: (v) =>
+      !!v &&
+      v.建出来了 === true &&
+      v.行有id === true &&
+      v.栏头有id === true &&
+      v.行isTail === true &&
+      v.栏头isTail === true &&
+      v.行titleIsFull === true &&
+      v.两处同一个 === true,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `行 ${String(v.行显示)}、栏头 ${String(v.栏头显示)}、` +
+          `两处同一个 ${String(v.两处同一个)}、栏头有 ${String(v.栏头有id)}`,
+  },
   { view: '定时任务（D115）', key: 'schedules.formPresets',
     label: '★ 预设交互真能点（2026-11 v8 定型：每周→工作日快捷点亮且 cron 出 1-5、每月→最后一天（L）、自定义→cron 输入框）+ 星期按钮无文字溢出 + 表单切页不丢（#/schedules/new 地址驱动）+ 编辑态「保存并立即触发」按钮——防「界面画出来了但脚本挂了」「文字出框」「切回来表单消失」回归',
     ok: (v) => v === true },
