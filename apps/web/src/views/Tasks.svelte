@@ -857,7 +857,8 @@ import ListRow from '../components/ListRow.svelte'
                 {/if}
 
                 {#each items as { issue, info } (issue.id)}
-                  <button type="button" class="card" onclick={() => selectFromBoard(issue.id)}>
+                  <!-- ★ D299：看板方格的**外壳**在全局 `.card--tile` 里（这一页只调位置） -->
+                  <button type="button" class="card card--tile" onclick={() => selectFromBoard(issue.id)}>
                     <span class="card-title">{issue.title}</span>
                     <span class="card-meta">
                       <span class="faint fs-xs">{agentName(issue.assignee?.id ?? null)}</span>
@@ -1782,23 +1783,10 @@ import ListRow from '../components/ListRow.svelte'
     justify-content: space-between;
   }
 
-  .card {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: var(--surface-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    padding: var(--sp-2);
+  /* ★ D299：外壳（描边 / 圆角 / 底色 / 内边距）在全局 `.card` + `.card--tile`，
+     这一页只剩**位置**——列与列之间没有 gap，方格之间的间距就在这里。 */
+  .card--tile {
     margin-bottom: var(--sp-1);
-    cursor: pointer;
-    color: var(--text);
-  }
-
-  .card:hover {
-    background: var(--surface-hover);
-    border-color: var(--line-strong);
-    filter: none;
   }
 
   .card-title {

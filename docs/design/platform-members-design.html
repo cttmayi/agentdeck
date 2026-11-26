@@ -1580,6 +1580,52 @@ hr {
   align-items: start;
 }
 
+/* ══════════════ 页面卡片（`.card`，D299）══════════════
+ * ★ 使用者 2026-11 拍板"收进全局族，两处都统一"。
+ *
+ * 起因与 D284 那批同款：**同一样东西在几个页面各写一遍**。这里的两处是
+ *   ① 任务页看板里的方格（`<button class="card">`，自己写了一份 `--surface-2` 底 +
+ *      透明描边 + `--radius-sm` + `--sp-2`）；
+ *   ② 智能体编辑页那张卡（`<section class="card agent-card">`，自己写了一份
+ *      `--line` 描边 + `--radius` 圆角 + `--sp-4` 内边距）。
+ * 两者都叫 `.card`，却不是同一套值 ⇒ "这是不是同一种卡片"谁也说不清。
+ *
+ * 现在只有一份定义、两档：
+ *   · `.card`       页面卡片（把一组内容包成一张卡）：`--line` 描边 + `--radius` 圆角 +
+ *                    `--sp-4` 内边距，**不设底色**（跟页面底色走——设置/关于那几张卡一直如此）
+ *   · `.card--tile` 看板里的方块档：`--surface-2` 底、透明描边（悬停才亮）、`--radius-sm`、
+ *                    `--sp-2`（它是**可点的小格**，与"包一组字段的卡"不是同一档）
+ *
+ * ⚠️ 与 `.tree-card`（D284）的分工：那个是**嵌套**卡片（卡里还有卡，父子靠缩进表达）；
+ *    这个是**页面单位**（一页里的一张）。
+ * ⚠️ 与 `.main-panel` / `.card-grid` 的分工：那两个是版面（页面的主区；一页里几张卡怎么排），
+ *    这个是**单张卡的外壳**。三层各管一件事，不合并。
+ * ⚠️ 只在页面里调**位置**（`margin` / `align-self`）；**形状**要改就改这里。
+ */
+.card {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--sp-4);
+}
+.card--tile {
+  display: block;
+  width: 100%;
+  margin: 0;
+  text-align: left;
+  background: var(--surface-2);
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2);
+  cursor: pointer;
+  color: var(--text);
+}
+.card--tile:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  filter: none;
+}
+
 .main-panel {
   display: flex;
   flex-direction: column;

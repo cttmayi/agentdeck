@@ -2244,12 +2244,8 @@
      ⚠️ D249 之前这段注释在说"与 `NewAgentForm.svelte` 那一份逐字相同"——两份一样本身就是
      bug 的前兆（改一处忘一处），所以那次合并把它们变成了这一份。
      现在只剩"卡片这张皮"。 */
-  .card.agent-card {
-    margin: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-  }
+  /* ★ D299：外壳（描边 / 圆角 / 内边距 / margin）在全局 `.card` 里——这一页不再自己画。
+     `agent-card` 这个类名留着：探针按 `.card.agent-card` 找这张卡。 */
 
   .cell {
     display: flex;

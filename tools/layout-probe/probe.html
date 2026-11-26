@@ -1198,6 +1198,26 @@
           }
         })()
 
+        /*
+         * ★ D299：**智能体编辑页那张卡的外壳**（`section.card.agent-card`）。
+         *   收编进全局 `.card` 之后，外壳值必须还是原来那四个：`--line` 描边 /
+         *   `--radius` 圆角 / `--sp-4` 内边距 / 无底色（用的是页面底色）。
+         *   判据不是"好看不好看"，是"收编没顺手改外观"。
+         */
+        facts['style.agentCard'] = (() => {
+          const card = d().querySelector('.detail-pane .card.agent-card') ?? null
+          if (!card) return null
+          const c = cs(card)
+          return {
+            classes: (card.getAttribute('class') ?? '').split(/\s+/).filter(Boolean),
+            bg: c.backgroundColor,
+            borderColor: c.borderTopColor,
+            borderStyle: c.borderTopStyle,
+            radius: c.borderTopLeftRadius,
+            padding: c.padding,
+          }
+        })()
+
 
         /**
          * ★ 分批第 273/274 批（使用者："这些内置智能体在我点击之后是不能修改的，那这些保存、删除
@@ -3270,6 +3290,29 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             (h.textContent ?? '').trim().split('\n')[0].trim(),
           )
         }
+        /*
+         * ★ D299：**页面卡片的外壳只有 app.css 一份**（使用者拍板"收进全局族，两处都统一"）。
+         *   这一节量**看板里的小方块**（`<button class="card card--tile">`）：
+         *   量的不是"好看不好看"，而是"它的外壳值还是原来那四个 token"——
+         *   收编最怕的是"顺手把一档外观也改了"，所以值要和收编前**逐项相同**
+         *   （`--surface-2` 底 / 透明描边 / `--radius-sm` 圆角 / `--sp-2` 内边距）。
+         */
+        facts['style.boardTile'] = (() => {
+          const tile = d().querySelector('.board .card') ?? null
+          if (!tile) return null
+          const c = cs(tile)
+          return {
+            /** 类名 token（收编后必须带 `card--tile`——它是全局族里的"看板档"） */
+            classes: (tile.getAttribute('class') ?? '').split(/\s+/).filter(Boolean),
+            /** CSS 变量的**真实取值**（`var()` 在浏览器里已经解析成具体颜色） */
+            bg: c.backgroundColor,
+            borderColor: c.borderTopColor,
+            borderStyle: c.borderTopStyle,
+            radius: c.borderTopLeftRadius,
+            padding: c.padding,
+          }
+        })()
+
 
         // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
         publish(false)

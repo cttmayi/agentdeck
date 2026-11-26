@@ -454,6 +454,30 @@ const CHECKS = [
   },
   // ── 智能体：主从布局 ──
   { view: '智能体', key: 'agents.gotData', label: 'agent 数据到得了界面（列表不是空的）', ok: (v) => v === true },
+  {
+    view: '智能体',
+    key: 'style.agentCard',
+    /**
+     * ★ D299：智能体编辑页那张卡的外壳收进全局 `.card`。与上面看板方格同一条纪律：
+     *   **值必须与收编前逐项相同**（无色底 / `--line` 描边 / `--radius` 圆角 / `--sp-4` 内边距）。
+     *   `agent-card` 这个类名必须还在——探针多处按 `.card.agent-card` 找这张卡。
+     */
+    label:
+      '★★ 智能体编辑页那张卡用的是全局 `.card`，外壳值仍是收编前那四个 token（D299）',
+    ok: (v) =>
+      !!v &&
+      v.classes.includes('card') &&
+      v.classes.includes('agent-card') &&
+      v.bg === 'rgba(0, 0, 0, 0)' &&
+      v.borderColor === 'rgb(210, 216, 225)' &&
+      v.radius === '8px' &&
+      v.padding === '16px',
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `${v.classes.filter((c) => !c.startsWith('svelte-')).join(' ')}　底 ${String(v.bg)}　` +
+          `描边 ${String(v.borderColor)}　圆角 ${String(v.radius)}　内边距 ${String(v.padding)}`,
+  },
   { view: '智能体', key: 'agents.cardCount', label: '渲染出 agent 卡片', ok: (v) => v >= 1, show: (v) => `${v} 张` },
   {
     view: '智能体',
@@ -1875,6 +1899,31 @@ const CHECKS = [
         ? 'null'
         : `${String(v.有id的行)}/${String(v.行数)} 行有 id、行 ${String(v.行显示)}、` +
           `栏头 ${String(v.栏头显示)}、栏头有 ${String(v.栏头有id)}`,
+  },
+  {
+    view: '任务',
+    key: 'style.boardTile',
+    /**
+     * ★ D299：看板方格的**外壳**收进全局 `.card--tile`（使用者拍板"两处都统一"）。
+     *   判据是"收编没顺手改外观"——值必须与收编前逐项相同：`--surface-2` 底、
+     *   透明描边（悬停才亮）、`--radius-sm` 圆角、`--sp-2` 内边距；类名必须带 `card--tile`
+     *   （只写 `card` 就等于回退到"页面卡片"那一档，底会变成透明）。
+     */
+    label:
+      '★★ 看板方格用的是全局 `.card--tile`，外壳值仍是收编前那四个 token（D299）',
+    ok: (v) =>
+      !!v &&
+      v.classes.includes('card') &&
+      v.classes.includes('card--tile') &&
+      v.bg === 'rgb(226, 231, 238)' &&
+      v.borderColor === 'rgba(0, 0, 0, 0)' &&
+      v.radius === '4px' &&
+      v.padding === '8px',
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `${v.classes.filter((c) => !c.startsWith('svelte-')).join(' ')}　底 ${String(v.bg)}　` +
+          `描边 ${String(v.borderColor)}　圆角 ${String(v.radius)}　内边距 ${String(v.padding)}`,
   },
   { view: '任务', key: 'tasks.listGripPresent', label: '列表拖动把手在页面上（2026-11）', ok: (v) => v === true },
   {

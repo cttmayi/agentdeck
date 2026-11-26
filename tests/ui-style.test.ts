@@ -203,6 +203,41 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     )
   })
 
+  /**
+   * ★ D299：**页面卡片（`.card` / `.card--*`）也只许 app.css 一份**。
+   *
+   * 与 D284 那条（`.tree-card*`）同一个形状的缺陷，只是换了一层：任务页看板的小方块
+   * 与智能体编辑页那张卡**都叫 `.card`**，却各写一份 `border / border-radius /
+   * background / padding`，而且值不一样（`--surface-2` vs 无底色、`--radius-sm` vs
+   * `--radius`、`--sp-2` vs `--sp-4`）——"这是不是同一种卡片"谁也说不清。
+   * 使用者 2026-11 拍板"收进全局族，两处都统一"之后，这条把它焊住。
+   *
+   * 页面里剩下能写的只有**位置**（`margin` / `align-self` 之类）——看板方格之间的
+   * 间距就是这种（`apps/web/src/views/Tasks.svelte` 的 `.card--tile { margin-bottom }`）。
+   */
+  test('组件里不许重画页面卡片：`.card` / `.card--*` 的形状只在 app.css（D299）', async () => {
+    const files = await load()
+    const bad: string[] = []
+    for (const [file, text] of files) {
+      if (file === APP_CSS || !file.endsWith('.svelte')) continue
+      for (const rule of rulesOf(text)) {
+        const base = rule.selector.split(',').map((s) => s.trim())
+        const hits = base.filter((s) => /^\.card(--[a-z-]+)?$/.test(s))
+        if (hits.length === 0) continue
+        const shape = rule.body.split('\n').filter((l) => SHAPE_PROPS.test(l) && !l.trim().startsWith('*'))
+        if (shape.length > 0) {
+          bad.push(`${file}:${rule.line}  ${rule.selector} → ${(shape[0] ?? '').trim()}`)
+        }
+      }
+    }
+    assert.deepEqual(
+      bad,
+      [],
+      '页面卡片的外壳只有 app.css 一份（`.card` + `.card--tile` 两档）；页面只能调位置' +
+        '（要新外观就在 app.css 加变体，ui-style.md §0.2）',
+    )
+  })
+
   test('不许引用不存在的 CSS 变量（写了也等于没写）', async () => {
     const files = await load()
     const defined = new Set<string>()
