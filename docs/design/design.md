@@ -2,22 +2,34 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | **v2.9**（**2026-10 Windows 兼容性**：`spawn` 之前先解 npm 垫片（`.cmd` 不能直接 exec）、`.ps1` 出探测候选、入口加一层 `.mjs` Node 版本守卫、B 级若干（解释器文案 / 可写判据 / `rename` 重试）——见 §15.59 与 [`../reference/windows-compat.md`](../reference/windows-compat.md)）。此前：**v2.8**（**2026-09 第一句话改成三块组装**：① 框架（模版，每轮都发）/ ② 身份（`Agent.instructions`，审核者接上老标准）/ ③ 任务；投递两档 A（`--append-system-prompt`）/ B（三块合成一段）且记在 `Run.deliveryMode` 上；六个模版变量退役、变量表 9 条；聊天有自己的 ① 且 ② 也发 —— 见 §15.33。同批收口：「审核标准」那一整段从界面删除（依据并进 ②，老数据保存时自动并进「指令」）、三个"只看老字段"的判据修掉（动作权限的取法、报告路由的粗筛、详情页那条红警告）。此前：**v2.7** D45 返工回路（`fail` 不处置、交回执行者重做；新增终态 `rework_requested`）；D37–D44 对齐（标准内联、动作只来自工具包、界面中英双语、新建任务三步链、动作固定参数、行动权限「左选右配」） |
+| 文档版本 | **v3.0**（**2026-11 时效标注**：把 §7 / §10 / §11 / §14.1 / §15 的"读起来像现状"逐处标明退场，§14.1 的"在位的爆炸半径控制"与 §15 里程碑状态列改成实情，§15.1 的目录树**取消第二份**改为指向 [`architecture.md`](./architecture.md) §2.1，§16 的 R1/R5/R6 标退场；历史叙述一个字没动——理由见文首那段说明。决策记录见 `../srs/requirements.md` §16 的 D305）。此前：**v2.9**（**2026-10 Windows 兼容性**：`spawn` 之前先解 npm 垫片（`.cmd` 不能直接 exec）、`.ps1` 出探测候选、入口加一层 `.mjs` Node 版本守卫、B 级若干（解释器文案 / 可写判据 / `rename` 重试）——见 §15.59 与 [`../reference/windows-compat.md`](../reference/windows-compat.md)）。此前：**v2.8**（**2026-09 第一句话改成三块组装**：① 框架（模版，每轮都发）/ ② 身份（`Agent.instructions`，审核者接上老标准）/ ③ 任务；投递两档 A（`--append-system-prompt`）/ B（三块合成一段）且记在 `Run.deliveryMode` 上；六个模版变量退役、变量表 9 条；聊天有自己的 ① 且 ② 也发 —— 见 §15.33。同批收口：「审核标准」那一整段从界面删除（依据并进 ②，老数据保存时自动并进「指令」）、三个"只看老字段"的判据修掉（动作权限的取法、报告路由的粗筛、详情页那条红警告）。此前：**v2.7** D45 返工回路（`fail` 不处置、交回执行者重做；新增终态 `rework_requested`）；D37–D44 对齐（标准内联、动作只来自工具包、界面中英双语、新建任务三步链、动作固定参数、行动权限「左选右配」） |
 | 状态 | 待评审 |
 | 上游 | [`../srs/requirements.md`](./../srs/requirements.md) v2.0（FR-* / INV-* / NFR-* 均指向该文档） |
 | 本文档回答 | **怎么实现** |
 
 > 阅读顺序建议：§2 总体架构 → §4 数据模型 → §5 接口 → §7 Verdict schema → §8 本地 Daemon → §9 Claude 适配层。
 
-> ⚠️ **读本文档前请知道一件事（2026-10）**：`Agent.reviewerAgentId`（执行者的「由谁审它」）、
-> `Agent.allowedActions` / `actionParams` / `debugActions`（审核者的「行动权限」）以及
-> `ReviewStandard.allowedActions` **已经整个撤掉**——"谁审谁"与"判完允许动什么"现在
-> **只有智能体组**能回答（没选组 ⇒ 这条任务没有审核者）。本文档是**按时间累积的决策记录**，
-> 所以下面 §15 的 D40/D42 等章节里仍然写着那两个字段的来龙去脉（那是当时的决定，保留原文）；
-> 凡读到它们，请当作**历史**，以 `docs/design/agent-groups.md` §16（这一轮的完整清单、
-> 老数据的清理方式、直接后果）与 `docs/runtime/pipeline.md` 的现状表为准。
-> ★ run 上的同名字段（`Run.reviewerAgentId` / `allowedActions` / …）**没有撤**：它们是
-> "这一次的事实"，语义一个字没改。
+> ⚠️⚠️ **读本文档前请知道一件事（2026-11 重写，D305）**：这份文档是**按时间累积的决策记录**，
+> 而 2026-11 有一整批能力**退场**了——**报告摄取 → 审核 run → 结构化判决 → 动作/工具包 → 返工 →
+> 智能体组/执行-审核角色**（决策号 **D122–D129**）。所以下面有一批章节描述的东西**现在不存在**：
+>
+> | 章节 | 里面描述的东西 | 现在 |
+> |---|---|---|
+> | §7 Verdict schema（120 行） | 判决 schema、`invalid` 路径、出口规则 | **没了**（D125）。连 `packages/protocol/src/verdict.ts` 这个文件都不在了 |
+> | §10 审核流水线 | 三种组合、谁来审、怎么串 | **没了**（D125） |
+> | §11 动作注册表与审计 | Action 两类、`ActionRunner`、dry-run | **没了**（D123）。`apps/daemon/src/actions.ts` 不在了 |
+> | §14.1「在位的爆炸半径控制」 | 三条控制 | **两条随上面一起退场**（见该节已改） |
+> | §15 里程碑表 / §15.1 目录树 | M1 审核、M2 闭环 ✅ 已实现；当前代码长什么样 | 状态列已改；目录树已改为指向 §2.1 |
+>
+> **这些章节一个字都没删**，因为它们是"当年为什么这么设计"的唯一记录；每节开头加了一块
+> ⛔ 说明，读到时请当作**历史**。**现状索引只有两个地方**：
+> [`architecture.md`](./architecture.md) §13（改哪段代码去哪几个文件）与 §13.1（谁钉住了什么）、
+> 以及 [`../reference/security.md`](../reference/security.md)（安全边界现状）。
+>
+> ★ **另一件事**（2026-10，仍然成立）：`Agent.reviewerAgentId` / `allowedActions` / `actionParams` /
+> `debugActions` 与 `ReviewStandard.allowedActions` 也都撤掉了（随上面同一批）。当年这段文字把读者
+> 指向 `docs/design/agent-groups.md` §16 作为权威出处——**那份稿子现在整份过期**（D126，它开头
+> 自己也写着 ⛔），所以那条指针在本轮一并换成上面的两个索引。
 
 ---
 
@@ -757,6 +769,13 @@ proposed ──┬──▶ auto_approved ──▶ executing ──┬──▶
 
 ## 7. Verdict schema 设计
 
+> ⛔ **本节已过期（2026-11，D125）：判决（verdict）随"审核 run"整条退场，实体与 schema 都不存在了。**
+> `packages/protocol/src/verdict.ts` 这个文件**已被删除**——本节里每一处 `// packages/protocol/src/verdict.ts`
+> 的引用都指向一个不存在的路径。留着它是因为它记录了"一个判决要管哪些事、出口怎么分"的那套思考，
+> 而这套思考的一部分**仍然适用于今天**：`Run` 的终态判定（见 `packages/domain/src/state/run.ts`）
+> 与"失败要如实说失败"（见 [`../reference/security.md`](../reference/security.md) 的"宁可失败不可静默降级"）。
+> 现状：一条 run 只有"做完 / 失败 / 放弃"，**没有中间那个判决层**。
+
 ### 7.1 全局结构（D2：全局统一）
 
 ```ts
@@ -1216,6 +1235,12 @@ inject(file, block):
 
 ## 10. 审核流水线
 
+> ⛔ **本节已过期（2026-11，D125）：审核 run 与"谁来审、怎么串"整条退场。**
+> 现在的心智模型只有三件事：**任务 → run → 产出**；把关者不再是一个独立的 run 类型，而是
+> **编排里的一次普通 run**（要审就在编排里再加一个节点，它和其他节点完全同构）。
+> §10.1 那张"三种组合（S3 纯执行 / S1 审核后动作 / S2 …）"的图现在只剩第一种。
+> 现状：`docs/srs/requirements.md` §16 的 D122–D129 与 [`architecture.md`](./architecture.md) §13。
+
 ### 10.1 三种组合
 
 ```
@@ -1282,6 +1307,13 @@ function assertReviewerDistinct(reviewRun: Run, subject: Run | Report): void {
 ---
 
 ## 11. 动作注册表与审计
+
+> ⛔ **本节已过期（2026-11，D123）：动作（Action）与工具包整层删除**，`ActionRunner`、动作白名单、
+> `dryRun`、固定参数全部不存在；`apps/daemon/src/actions.ts` 与 `apps/daemon/src/tool-source.ts`
+> **都已被删除**。**审计那半节仍然部分成立**——审计链还在（`packages/domain/src/audit/`、
+> `apps/daemon/src/daemon-log.ts`），但它记的是"跑过什么、用了哪个 CLI 版本与 argv（脱敏后）"，
+> 不是"哪一次判决引出了哪一次动作"。现状：[`../reference/security.md`](../reference/security.md) §2 第 8 条与
+> [`architecture.md`](./architecture.md) §13。
 
 ### 11.1 两类 Action（D18）
 
@@ -1378,9 +1410,12 @@ interface AuditRecord {
 
 ## 12. 远端能力
 
-### 12.1 公共目录：工具包 + 技能推荐清单（D40 / D50）
+### 12.1 公共目录：~~工具包~~ + 技能推荐清单（~~D40~~ / D50）
 
-- **工具包**（D40）：`apps/remote/catalog/tools/<slug>/`，仓库里带可装的范例。
+> ⛔ **标题里的"工具包"那半节已退场（2026-11，D123）**：`apps/remote/catalog/tools/<slug>/`
+> **这个目录不存在了**，远端目录只剩**技能**。下面"技能"那一半仍是现状（2026-11 核过）。
+
+- ~~**工具包**（D40）：`apps/remote/catalog/tools/<slug>/`，仓库里带可装的范例。~~
 - **技能**（D50，2026-10）：`tools/skill-catalog-sync/recommended-skills.json` 是
   **推荐清单**（只有 GitHub 链接与我们自己写的说明），维护者跑 `pnpm run sync-skills`
   （**独立工具**，`tools/skill-catalog-sync/`）把内容抓下来落进**一个目录**
@@ -1455,10 +1490,11 @@ interface AuditRecord {
 
 ### 12.4 report 解析器设计（**提议，待确认 —— 对应 Q3**）
 
-> ⚠️ **这一节大半已经作废**：`kind` 路由（"按 `kind` 选 skill"）**在代码里没有了**——
-> agent 不再声明它认哪些 `kind`，因此第 2 步与下面那段"为什么 `kind` 是关键"都不成立。
-> 报告进来之后**不做 kind 路由**（`apps/daemon/src/ingest.ts` 里还留着一句引用 D24 的旧注释，
-> 那是代码侧的清理项，不是现状）。留这一节是因为"报告怎么变成审核对象"这部分仍然有效。
+> ⛔ **本节已整份过期（2026-11，D305 重新标注）：报告摄取（D122）与审核/判决（D125）都退场了。**
+> 这里写的"报告怎么进来、怎么被切成结构、怎么变成一个审核对象"**整条链现在不存在**——
+> `apps/daemon/src/ingest.ts` 这个文件已被删除，`report` 实体也不在了。
+> 当年它自己那句"这一节大半已经作废、留它是因为报告怎么变成审核对象仍然有效"**也不再成立**：
+> 现在**没有"审核对象"这种东西**，一条 run 的产出就是产出。现状：一条 run 只有做完 / 失败 / 放弃。
 
 > 这一节是**给出一个参考设计**供确认，不是已冻结的方案。
 
@@ -1778,6 +1814,10 @@ interface AgentReviewConfig {
 
 ## 14. 安全边界与如实披露
 
+> ⚠️ **本节的"事实"部分仍然成立，但"控制"部分有两行已经退场（2026-11 改，D305）**。
+> 现状与逐条清单一律以 [`../reference/security.md`](../reference/security.md) 为准——那份是
+> 2026-11 重写的，它的每一条都指到代码与判据；本节只保留"为什么这么设计"。
+
 ### 14.1 不做沙箱隔离（NG7）
 
 | 项 | 事实 |
@@ -1786,17 +1826,21 @@ interface AgentReviewConfig {
 | CLI 权限模式 | `--permission-mode bypassPermissions`（无人值守必需） |
 | 不做的事 | 不做文件系统沙箱、不做容器 / microVM、不做凭据代理 |
 | 远端存有的敏感物 | agent 环境变量、账号与设定、记录副本 |
-| **"代码不出本机"的边界** | 工作目录不出本机；但 agent 读写并写进报告 / 判决的内容会回到远端 |
+| **"代码不出本机"的边界** | 工作目录不出本机；但 agent 读到的、写进**回复**的内容会回到远端（~~写进报告 / 判决~~：报告与判决随 D125 退场，现在只有 run 的产出与回复） |
 
 README 与安全文档必须包含上述事实表、推荐的边界做法（**专用 Unix 用户 → 容器 → 独立 VM**），以及"把 daemon 当作用户本人运行"意味着什么。
 
-**在位的爆炸半径控制**：
+**爆炸半径控制**（2026-11 逐条核过一遍，D305——原来这张表标题写的是"**在位**的"，而三条里两条已经不在了）：
 
-| 机制 | 作用 |
-|---|---|
-| 同一工作目录串行化 | 并发 run 不互相踩 |
-| 任务级配置覆盖 | 平台写入不漏进使用者的全局配置 |
-| 动作白名单 + dry-run + 幂等 | 判决带来的副作用有界 |
+| 机制 | 作用 | 现在 |
+|---|---|---|
+| 同一工作目录串行化 | 并发 run 不互相踩 | ✅ 还在（`apps/daemon/src/workdir-locks.ts` / `semaphore.ts`） |
+| ~~任务级配置覆盖~~ | ~~平台写入不漏进使用者的全局配置~~ | 🛑 **随审核/动作退场**（D123–D125）：那是"判完允许动什么"的配置层，现在没有这一层 |
+| ~~动作白名单 + dry-run + 幂等~~ | ~~判决带来的副作用有界~~ | 🛑 **整层删除**（D123）：动作能力不存在了，所以这条保护**不是"变弱"，是不存在** |
+
+> ⚠️ **读这张表最容易犯的错**：以为"平台还有 dry-run / 幂等 / 动作白名单在兜底"。**没有。**
+> 今天的爆炸半径控制是**另一套**东西（工作目录串行化、任务隔离 hook、可选沙箱、argv 脱敏、
+> 回环绑定），逐条在 [`../reference/security.md`](../reference/security.md) §2。
 
 ### 14.2 本地接口的攻击面（同源后已收敛）
 
@@ -1852,48 +1896,37 @@ README 与安全文档必须包含上述事实表、推荐的边界做法（**�
 
 ## 15. 里程碑落地
 
+> ⚠️ **本节前半是"里程碑表 + 当时的代码长什么样"，后半（§15.1 之后）是**时间线**。
+> 时间线里"当时为什么这么定"的叙述**全部保留原文**（它是决策记录的部分）；但**状态列与目录树**
+> 属于"读起来像现状"的东西，2026-11 已按实情改过（D305）。
+
 | 里程碑 | 交付物 | 覆盖场景 | 状态 |
 |---|---|---|---|
 | **M0 骨架** | 本地实例 / issue / agent / runtime / daemon / **本地 UI 与接口** / `run(execute)` / 流式回传 / 看板 / 文件存储 / 存储端口 | S3 | ✅ **已实现** |
-| **M1 审核** | `report` / `run(review)` / verdict schema 与校验 / `invalid` 路径 / reviewer≠executor / 上下文块注入 / 技能注入 / 审核模板 / 通知中心 | S2 | ✅ **已实现** |
-| **M2 闭环** | ~~action registry~~（**D41 已删**，动作来自工具包）/ 两类执行端 / 审计链 / execute→review→verdict→action 自动串接 / 链路深度上限 | S1 | ✅ **已实现**（动作派生 run 曾接通；⚠️ **D41 之后那条边没有调用点了**——唯一会派生 run 的 `issue.assign_agent` 随内置动作一起删了，见 §15.29） |
+| **M1 审核** | ~~`report` / `run(review)` / verdict schema 与校验 / `invalid` 路径 / reviewer≠executor / 审核模板~~ / 上下文块注入 / 技能注入 / 通知中心 | S2 | ✅ **当时已实现**；🛑 **审核那一半随 D122–D126 整条退场**（现在只有"任务 → run → 产出"，把关者是编排里的一次普通 run）。仍有效的是**上下文块 / 技能注入**与**通知中心** |
+| **M2 闭环** | ~~action registry / 两类执行端 / execute→review→verdict→action 自动串接 / 链路深度上限~~（**D41 删 action registry，D123–D125 把动作、判决、审核整层带走**）/ **审计链** | S1 | ✅ **当时已实现**；🛑 **闭环那一段现在一条都不在**——`derivedFrom` / `chainDepth` 这两个字段还被冻结留在协议里（无人读），见 [`architecture.md`](./architecture.md) §14。仍有效的是**审计链** |
 | **M3 远端能力** | 账号与登录 / 用户设定 / 公共目录与下载 / 第三方查询适配层 / 记录与统计上报 | 全部 | ✅ **已实现**（浏览器侧已接入，见 §15.3） |
 | **M4 加固** | 成本可视 / 审计导出 / 数据库适配器 / 对外 MCP server / 第二个 CLI 适配器 / 可选沙箱 | 全部 | ✅ **已实现** |
 | **D27 工作目录** | 每个任务默认自动分配独立目录，不必使用者指定 | 全部 | ✅ **已实现**（§15.9） |
 
 ### 15.1 实现状态明细
 
-```
-apps/
-  remote/    plugins（白名单校验 + 失败隔离）· loader（代码加载 + 越界防护）
-             · plugin-store（启停 + 密钥分开存放）· server（五职责）· cli
-  mcp/       对外 MCP server（stdio JSON-RPC，daemon 的客户端）· cli
-  cli/       命令行（FR-INTEG-02）：daemon 的客户端，默认 JSON 输出、退出码有含义
-             · args（含 `--` 拒绝）· commands · main
-  daemon/    server · executor · registry · actions · review · ingest · workdir-locks · semaphore · cli
-  web/       Vite + Svelte 5（产物 dist/ 由 daemon 托管）
-             src/App.svelte · views/{NewTask,Tasks,Agents,Skills}.svelte
-             · components/{Topbar,Sidebar,InboxDrawer,SettingsDrawer,RunLog}.svelte
-             · lib/{api,remote,sync,stores,view}.ts · styles/app.css（设计令牌层）
-             server/index.ts = daemon 侧的静态服务
-packages/
-  protocol/     枚举 · 实体 · verdict（一开一合）· 本地接口契约 · 审计导出格式版本
-  domain/       存储端口 · 三套状态机 · kind 路由 · 回路边界（含链路重建）· 动作定义与白名单（D41 起没有内置动作表）
-                · 审核决策（含"重试有没有意义"的判据）· 审计 · 审计导出与校验
-                · 成本聚合 · 数据快照导出与导入（FR-STOR-05）
-  store-file/   append-only 日志 · 内容寻址 blob · 单进程锁 · 压缩
-  store-sqlite/ node:sqlite 适配器（生成列 + 同步 API，与文件适配器差分对拍）
-  agent-core/   runtime 表（含 sessionState 三态与版本范围声明）· 禁改参数 · argv
-                · 技能注入 · 进程树 · 探测 · 沙箱 · 版本支持判定
-  agent-claude/ stream-json 解析 · 适配器
-  agent-generic/ 第二个 CLI 适配器的描述表 · NDJSON 解析 · 适配器
-  agent-codex/  codex app-server 适配器：JSON-RPC 传输 · 通知流解析 · 适配器（service 形状）
-```
+> 🛑 **这一节原来挂着一棵"当前代码长什么样"的目录树，2026-11（D305）把它删掉了**——因为它是
+> **第二份真相**，而它已经漂得很远：树里还写着 `daemon/ … actions · review · ingest`（三个文件
+> 都已删）、`packages/domain … 三套状态机 · kind 路由 · 回路边界 · 动作定义与白名单 · 审核决策`
+> （那个包现在只剩 `errors.ts` / `ports/` / `state/run.ts` / `audit/` / `testing/`）、
+> `protocol/ … verdict`、`web/ … views/NewTask`、`styles/app.css`（现在在
+> `packages/ui/src/styles/app.css`）。
+>
+> **现状树只有一处**：[`architecture.md`](./architecture.md) §2.1「目录布局」。
+> 改结构就改那一处，别再在这里抄第二份——"两处都写过"的东西迟早不一致，而这一处的不一致
+> 会让读者**按它去找一个不存在的文件**（与 D297 修 §13 时量到的 15 处同一类）。
 
-**M2 里曾经的占位已补齐**：`issue.assign_agent` 早先返回 `pending:<issueId>:<agentId>`
-这样一个**看起来像成功、实际没有创建 run** 的标记。它的真正代价不是"功能缺失"，
-而是**环检测端到端从未被走到过**——环需要真的有一条链路才存在。
-现已接通，见 §15.2。
+**M2 里曾经的占位已补齐**（⚠️ 下面这段是 §15.2 的来龙去脉，属**历史**；动作派生 run 那条边
+D41 之后就没有调用点，动作层本身在 D123 整层删除）：`issue.assign_agent` 早先返回
+`pending:<issueId>:<agentId>` 这样一个**看起来像成功、实际没有创建 run** 的标记。它的真正代价
+不是"功能缺失"，而是**环检测端到端从未被走到过**——环需要真的有一条链路才存在。现已接通，
+见 §15.2。
 
 ### 15.2 M2 闭环补齐：动作派生 run 与回路边界
 
@@ -5017,16 +5050,16 @@ GET /api/catalog → catalog.skills[]（每次请求重扫）
 
 | # | 项 | 说明 |
 |---|---|---|
-| R1 | **Q3 未定** | 首批 `report` 解析器形态。解析器是第三方适配层的一个环节，接口先按"接收任意文本 + 可选出结构"设计 |
+| ~~R1~~ | ~~**Q3 未定**：首批 `report` 解析器形态~~ | 🛑 **已退场**（D125，报告摄取整条链删除）：连 `report` 这个实体都不存在了，所以这条风险没有对象 |
 | R2 | **单 CLI 风险** | Claude Code 的破坏性变更会直接影响可用性。对冲：§9.1 描述表 + §9.7「不可解析必须报错」 |
 | R3 | **文件存储的规模上限** | 未做压测。目标域为"数百 issue / 几十 agent"；超出后由 `Store` 端口换数据库解决 |
 | R4 | **`node:sqlite` 备选** | 若文件存储成为瓶颈，可先换 Node 内置 `node:sqlite`（无原生模块），再考虑外部数据库 |
-| R5 | **判决提取的健壮性** | §9.5 的"约定围栏 + 确定性切片"需实测不同输出风格下的成功率；**这是 M1 的主要技术风险** |
-| R6 | **未验证的 CLI 版本范围** | 必须以实际版本验证。M1 开始前必须先固定一个 Claude Code 版本并跑通端到端 |
+| ~~R5~~ | ~~**判决提取的健壮性**~~ | 🛑 **已退场**（D125）：判决层不存在，没有"从输出里切判决"这件事 |
+| R6 | **未验证的 CLI 版本范围** | 必须以实际版本验证（~~M1 开始前~~ M1 已退场，这一条现在落在"接一个 runtime 时填 `verifiedWith`"上，见 R10） |
 | R7 | **同源反向风险** | 本机可在该源执行脚本的东西（扩展、注入）都能驱动 daemon；daemon 无法防御（§14.2） |
 | **R8** | **插件机制的三点待确认** | 见 §12.5：P1 是否可执行代码（**倾向可以**）、P2 是否沙箱（**倾向不沙箱，靠 scope 白名单**）、P3 范围边界（**倾向首版只做 `login` + `third-party`**）。已按倾向写入 D26，若有异议需回改。**M3 实现后状态**：P2 的 scope 白名单与 P3 的能力边界已落地并被测试固定；**P1 已落地**（见 §15.3 ⑥）——`entry` 里的代码现在真的会被加载执行，`entry` 越界、语法错误、非 `.js/.mjs` 都会被拒绝，且单个插件的失败不影响其他插件。**仍然不做沙箱**：插件跑在宿主进程里，边界靠 scope 白名单声明式约束 |
 | ~~R9~~ | ~~`stateless` 槽位加了但没用起来~~ | **已解决**：改成三态 `sessionState: 'stateful' \| 'stateless' \| 'unknown'`（二态的 `undefined` 同时承担了"有会话"和"不知道"两个意思，会逼着没验证过的 runtime 二选一撒谎）。执行器按它决定是否恢复，三种状态的**措辞不同**——"确认不支持"与"没验证过"需要的后续动作不一样。见 §15.7 ③ |
-| **R10** | **`FR-CLI-07` 的版本范围：机制已就位，但 `verifiedWith` 是空的** | 已实现 `versions: { range, verifiedWith, onMismatch }` + `checkVersionSupport()` + `--verify-runtime` 命令，并把判定结果接进 `/api/identity` 与页面。**关键设计**：`verifiedWith` 为空的一行被如实报成 `undeclared`（未声明），而不是"支持"——需求写着"以实际版本验证，**不得凭文档推断**"，而填一个范围字符串就宣称支持，正是该需求要防的事，且**比不填更有害**（看起来像验证过了）。<br>**仍未完成的部分**：本仓库的测试禁止调用真实 CLI（NFR-T-01），所以没有任何人端到端跑通过真实 Claude Code，`verifiedWith` 只能留空。`--verify-runtime` 把"探测"自动化了（免费、无副作用），但**刻意不替你填那个数组**——探测到版本号只证明二进制在那儿，不证明字段名对得上。让命令去填，等于把"没验证"伪装成"验证过了" |
+| **R10** | **`FR-CLI-07` 的版本范围：机制已就位，但 `verifiedWith` 是空的** | 已实现 `versions: { range, verifiedWith, onMismatch }` + `checkVersionSupport()` + `--verify-runtime` 命令，并把判定结果接进 `/api/identity` 与页面。**关键设计**：`verifiedWith` 为空的一行被如实报成 `undeclared`（未声明），而不是"支持"——需求写着"以实际版本验证，**不得凭文档推断**"，而填一个范围字符串就宣称支持，正是该需求要防的事，且**比不填更有害**（看起来像验证过了）。<br>**仍未完成的部分**：本仓库的测试禁止调用真实 CLI（NFR-T-01，**2026-11 D304 起有机器护栏**，`packages/agent-core/src/real-cli-guard.ts`），所以没有任何人端到端跑通过真实 Claude Code，`verifiedWith` 只能留空。`--verify-runtime` 把"探测"自动化了（免费、无副作用），但**刻意不替你填那个数组**——探测到版本号只证明二进制在那儿，不证明字段名对得上。让命令去填，等于把"没验证"伪装成"验证过了" |
 | **R11** | **`blockedArgs` 的值语法是 POSIX 专属** | `withValue` 靠"下一个 token 不以 `-` 开头"判定。Windows 风格 `/flag:value` 覆盖不到。当前没踩到只因 generic 刻意用了长旗标 |
 | **R12** | **可选沙箱不是安全边界** | `--sandbox workdir-write` 只在 macOS（`sandbox-exec`）与 Linux（`bwrap`）上可用，且 `sandbox-exec` 已被 Apple 标注为 deprecated。它挡误操作，不挡对手。**不可用时会明确报错而不是静默降级**——静默降级会让人在以为自己被保护着的情况下裸奔。README 与安全文档必须连这段一起说 |
 | **R13** | **"支持 N 个 runtime"的成本尚未真正降到 O(1)** | `apps/daemon/src/runtime-registry.ts` 是描述符→适配器的唯一装配点，所以"接一个新适配器包"要在那里加一行。这是**一次性**的，不是"每个用到 backend 的地方各加 if"（后者才是 FR-CLI-47 要防的）。但它确实还不是纯粹的"加一行数据" |

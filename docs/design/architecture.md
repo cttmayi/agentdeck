@@ -119,27 +119,31 @@
 ```
 agentdeck/
 ├── apps/
-│   ├── daemon/       本机服务：Web UI 托管 + 全部本地接口 + 执行 + 审核 + 动作
+│   ├── daemon/       本机服务：Web UI 托管 + 全部本地接口 + 调度与执行（执行 / 聊天 /
+│   │                 沉淀起草 / 编排的每个节点 / 定时任务，全部同构）
 │   ├── web/          Web UI（Svelte 5 + Vite 6）——产物是纯静态文件
-│   ├── remote/       远端服务（含 catalog/ 公共工具包目录）
-│   ├── cli/          命令行客户端（daemon 的客户端）
-│   └── mcp/          对外 MCP server（stdio）
+│   ├── remote/       远端服务（账号 / 设定 / 公共**技能**目录 / 统计；不存使用者 payload）
+│   ├── cli/          命令行客户端（daemon 的客户端，见 `../reference/cli.md`）
+│   └── mcp/          对外 MCP server（stdio，5 个只读工具）
 ├── packages/
-│   ├── protocol/     契约单一来源：实体 / 枚举 / Verdict schema / 本地接口类型
-│   ├── domain/       领域层：状态机 / 不变量 / 路由 / 回路边界 / 审核决策 / 审计
+│   ├── protocol/     契约单一来源：实体 / 枚举 / 本地接口类型（~~Verdict schema~~ 随 D125 退场）
+│   ├── domain/       领域层：存储端口 / 状态机 / 审计（~~路由 / 回路边界 / 审核决策~~ 随 D122–D129 退场）
 │   ├── store-file/   Store 端口实现 v1（JSONL + 内容寻址 blob）——**当前默认**
 │   ├── store-sqlite/ Store 端口实现 v2（SQLite）——已实现，daemon 未接线
-│   ├── agent-core/   与具体 CLI 无关的适配层：描述表 / argv / 第一句话 / 注入 / 沙箱
+│   ├── agent-core/   与具体 CLI 无关的适配层：描述表 / argv / 第一句话 / 注入 / 沙箱 / 进程树
+│   │                 / NFR-T-01 护栏（`real-cli-guard.ts`，D304）
 │   ├── agent-claude/ Claude Code 适配器（首版参考实现）
 │   ├── agent-generic/ 第二个 CLI 适配器（证明可插拔，而非"多支持一个厂商"）
 │   ├── agent-codex/  codex app-server 适配器（**第一个 service 形状**：JSON-RPC，无 run 级 argv）
+│   ├── orchestration/ 编排：用代码把多次 run 串起来（模板 / 步骤 / 内建智能体）
+│   ├── skill-source/ 装技能的唯一出网边界：https + GitHub 主机白名单 + 每跳重校验
 │   └── i18n/         界面词表（中/英）+ 机器值的标签映射
-├── docs/             文档（本文在其中）
-├── examples/tools/   可照抄的本机工具包示例
 ├── packages/ui/      两个前端共用的设计系统（令牌 + 基础组件样式 + 主题判定）
+├── docs/             文档（本文在其中）
 ├── tools/            独立工具（不属于任何 app 的运行时）
 │   ├── layout-probe/    界面布局探针（真浏览器量布局）
 │   ├── skill-catalog-sync/ 推荐技能目录的同步工具（抓 GitHub 写目录，远端服务只读它）
+│   ├── ui-demo/         文档里内嵌 `app.css` 的同步工具（`tests/ui-style.test.ts` 逐字盯着）
 │   └── remote-ui-probe/    远端管理页的界面探针（真浏览器量布局并断言）
 ├── tests/            仓库级自动检查（如"测试里不许出现 tmpdir()"）
 └── ref/              上游行为分析材料（参考输入，**不是本项目文档**）
