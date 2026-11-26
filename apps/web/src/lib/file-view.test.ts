@@ -6,6 +6,7 @@ import {
   HEX_PEEK_BYTES,
   HIGHLIGHT_MAX_BYTES,
   defaultFace,
+  showsFaceSwitch,
   extOf,
   fileKindOf,
   fileUrl,
@@ -178,6 +179,33 @@ describe('文件查看器：两面', () => {
       assert.equal(hasFace(k, 'rendered'), true, `${k} 应该有渲染面`)
       assert.equal(hasFace(k, 'raw'), true, `${k} 应该有原文面`)
     }
+  })
+
+  test('★★ 纯文本不画两面切换器：它两面的字一模一样（D309）', () => {
+    /*
+     * 使用者的原话："把没有支持渲染的格式上面的渲染模式选项去掉"。
+     * 纯文本（`text`）没有着色 ⇒ 渲染面既没有行号也没有重排 ⇒ 与原文面**逐字相同**，
+     * 那个切换器切了等于没切。
+     *
+     * ⚠️ `code` 必须留着：它的渲染面有行号 + 着色，原文面可编辑、不加任何加工，
+     *    那是两件真不一样的东西。把这条判据写成"有高亮才画"会在加载时闪一下
+     *    （高亮是异步算的）。
+     */
+    assert.equal(showsFaceSwitch('text'), false)
+    for (const k of ['markdown', 'html', 'json', 'csv', 'code'] as const) {
+      assert.equal(showsFaceSwitch(k), true, `${k} 两面真有差别，切换器要有`)
+    }
+    // 只有一面的那几档本来就不画（binary 只有原文、pdf/音视频只有渲染）
+    for (const k of ['binary', 'pdf', 'video', 'audio'] as const) {
+      assert.equal(showsFaceSwitch(k), false, `${k} 只有一面，不该有切换器`)
+    }
+  })
+
+  test('★ 纯文本默认落到「原文」面——那是唯一能编辑的那一面（D309）', () => {
+    // 切换器不画了，要是默认还落在"渲染"面，纯文本就再也改不了（`canEdit &&
+    // face === 'raw'` 才给编辑框）。删界面元素 ≠ 删功能。
+    assert.equal(defaultFace('text'), 'raw')
+    assert.equal(defaultFace('code'), 'rendered')
   })
 
   test('默认看哪一面：能渲染的给渲染，二进制给原文', () => {

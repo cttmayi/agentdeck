@@ -3903,6 +3903,12 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerPlainTextNoSwitch',
+    label: '★★ 纯文本**不画**「渲染 | 原文」切换器（两面逐字相同，切了等于没切），且打开就落在**原文**面（D309）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerBinaryIsHex',
     label:
       '★★ 二进制不当文本渲染：只有说明 + 前若干字节的十六进制（当文本渲染得到的是一屏替换字符，看起来像文件坏了）',
@@ -7528,6 +7534,10 @@ try {
     )
     put('blob.bin', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x41, 0x42, 0x00, 0xff]))
     put('big.py', Array.from({ length: 40000 }, (_, i) => `x${i} = ${i}`).join('\n') + '\n')
+    // ★ D309：一份**纯文本**夹具（`.txt` 不在 `CODE_EXT` 里 ⇒ kind 是 `text`）。
+    //   「纯文本不画面切换器」那条判据需要它——拿 `.md` 去量会量错：markdown 两面
+    //   真有差别，切换器本来就该在。
+    put('备注.txt', '纯文本一行。\n第二行。\n')
 
     // ── 音视频（2026-10）──
     //

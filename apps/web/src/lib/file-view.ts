@@ -218,8 +218,29 @@ export function refineKind(kind: FileKind, text: string): FileKind {
   return looksBinaryText(text) ? 'binary' : kind
 }
 
+/**
+ * 「渲染」那一面对这一类文件**有没有额外东西**——决定要不要画那个切换器（D309）。
+ *
+ * 纯文本（`text`）没有：它的「渲染」面与「原文」面**逐字相同**（没着色就没行号没
+ * 重排），切换器只是噪声——使用者的原话是"把没有支持渲染的格式上面的渲染模式选项
+ * 去掉"。补一句为什么不是"一律去掉切换器"：
+ *   · `code` 留着——它的渲染面有**行号 + 着色**，与原文面（可编辑、不加任何加工）
+ *     是两件真不一样的东西；
+ *   · 二进制/PDF/音视频只有一面，`hasFace` 早就把它们挡在外面了。
+ *
+ * ⚠️ 别把它实现成"看 `highlighted` 是否为空"：那是异步算出来的，切换器会闪。
+ *    认语言这件事本来也只有 `code` 才该关心。
+ */
+export function showsFaceSwitch(kind: FileKind): boolean {
+  return kind !== 'text' && hasFace(kind, 'rendered') && hasFace(kind, 'raw')
+}
+
 /** 打开一份文件时默认看哪一面。 */
 export function defaultFace(kind: FileKind): FileFace {
+  // ★ D309：纯文本默认落到**原文**那一面。理由不是"反正都一样"，而是"另一面有事可做"：
+  //   编辑框、保存、复制原文全在原文面（`canEdit && face === 'raw'`）。切换器不画了，
+  //   要是不默认给这一面，纯文本就**再也编辑不了**——删界面元素 ≠ 删功能。
+  if (kind === 'text') return 'raw'
   // 二进制没有"渲染"可言；图片/PDF 的"渲染"就是它本身，那才是想看的东西。
   if (kind === 'binary') return 'raw'
   if (kind === 'markdown' || kind === 'html') return 'rendered'

@@ -55,7 +55,7 @@
     fileKindOf,
     defaultFace,
     fileUrl,
-    hasFace,
+    showsFaceSwitch,
     mediaFailureReason,
     mediaKindOf,
     previewMode,
@@ -144,8 +144,13 @@
    */
   $: mediaKind = entry === null ? null : mediaKindOf(entry.path)
   $: shownKind = mediaKind ?? kind
-  $: canRendered = entry !== null && hasFace(shownKind, 'rendered')
-  $: canRaw = entry !== null && hasFace(shownKind, 'raw')
+  /*
+   * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
+   *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
+   *   "把没有支持渲染的格式上面的渲染模式选项去掉"。二进制/PDF/音视频只有一面，
+   *   本来就不画（见 file-view.ts 的 hasFace）。
+   */
+  $: canSwitchFace = entry !== null && showsFaceSwitch(shownKind)
   $: sizeText = bytes === 0 ? '' : humanSize(bytes)
   /** 已经为哪个路径取过——`entry` 变了就重取。 */
   let loadedPath: string | null = null
@@ -416,8 +421,10 @@
         两面切换。只有一种面时不画按钮（二进制没有渲染面、PDF 没有可读的原文面）
         ——画一个点了没反应的按钮，比不画更坏。图片两面都有：SVG 的「原文」是
         源码，位图的「原文」是十六进制（见 file-view.ts 的 hasFace / rawFaceIsHex）。
+        ★ D309：纯文本（`text`）也不画——它两面的字一模一样（没着色就没有行号），
+        切换器不传达任何信息。判据在 file-view.ts 的 showsFaceSwitch。
       -->
-      {#if canRendered && canRaw}
+      {#if canSwitchFace}
         <span class="fv-toggle" role="group">
           <button
             type="button"

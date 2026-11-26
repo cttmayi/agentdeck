@@ -11621,6 +11621,44 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return notice.length > 0
         })()
 
+        /*
+         * ★★ D309：**纯文本不画两面切换器**（使用者的原话"把没有支持渲染的格式
+         *   上面的渲染模式选项去掉"）。判据三件事，缺一不可：
+         *     ① 标题栏里**没有** `[data-face-raw]` / `[data-face-rendered]`；
+         *     ② 打开时落在**原文**那一面（`data-raw-text` 在）——切换器不画之后，
+         *        原文面是唯一能编辑的那一面，落在别处等于把编辑弄没了；
+         *     ③ 字就是文件里那几个字（不是十六进制、不是替换字符）。
+         */
+        facts['chat.fileViewerPlainTextNoSwitch'] = await (async () => {
+          if (!(await fvOpenFile('备注.txt'))) return false
+          // ⚠️ 这里用 `d()` 直接找，不用 `fvDialogFor`/`fvScene`——那两个是**后面**
+          //    才定义的 `const`（TDZ：在定义之前调用会当场抛错）。正文里同一时刻只
+          //    开着这一个对话框，直接查是对的（与上面「二进制是十六进制」那条一致）。
+          const bar = d().querySelector('.fv-bar')
+          const switchBtn =
+            bar === null
+              ? null
+              : bar.querySelector('[data-face-raw], [data-face-rendered]')
+          const rawText = d().querySelector('pre[data-raw-text]')?.textContent ?? ''
+          const hex = d().querySelector('pre[data-hex]') !== null
+          await fvClose()
+          if (switchBtn !== null) {
+            errors.push(
+              '纯文本文件还是画了「渲染 | 原文」切换器——它两面的字一模一样，切了等于没切',
+            )
+            return false
+          }
+          if (rawText === '') {
+            errors.push('纯文本打开时没落在「原文」面（切换器不画之后，那是唯一能编辑的一面）')
+            return false
+          }
+          if (hex) {
+            errors.push('纯文本被当二进制画成十六进制了')
+            return false
+          }
+          return rawText.includes('纯文本一行')
+        })()
+
         facts['chat.fileViewerTooBigNoHighlight'] = await (async () => {
           if (!(await fvOpenFile('big.py'))) return false
           const text_ = d().querySelector('.fv-pre[data-plain-text]')?.textContent ?? ''
