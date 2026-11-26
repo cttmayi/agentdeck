@@ -27,6 +27,7 @@
   import PromptField from './PromptField.svelte'
   import DirSection from './DirSection.svelte'
   import ChatMemoryTidy from './ChatMemoryTidy.svelte'
+  import EntityId from './EntityId.svelte'
   import {
     USER_ENTRY_CHOICES,
     USER_ENTRY_LABEL_KEYS,
@@ -1297,6 +1298,13 @@
             : $t('agents.headMemoryOff'),
           skills: String(draft.skillIds.length),
         })}
+        <!-- ★ D298：短 id（点一下复制完整 id）——与聊天/任务/技能/编排/定时任务同一条规矩。
+             只放在**栏头副题**里：列表行那份副信息已经挤了四样（指令摘要 + 技能数 +
+             记忆数 + runtimeKey），再加一格会把"扫列表"变成"读小字"。
+             ⚠️ 新建态没有实体，所以没有 id 可放（那时 `agent` 是空白基准值）。 -->
+        {#if !isNew}
+          <EntityId id={agent.id} />
+        {/if}
       {/if}
     </p>
       </div>

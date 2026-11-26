@@ -1833,6 +1833,26 @@ const CHECKS = [
         : `${String(v.有id的行)}/${String(v.行数)} 行有 id、显示 ${String(v.显示)}、取尾 8 位 ${String(v.isTail)}`,
   },
   {
+    view: '智能体',
+    key: 'ids.agentShortId',
+    /**
+     * ★ D298：智能体页的短 id（使用者拍板"按同类一致处理"）。**只放栏头副题**：
+     *   列表行那份副信息已经挤了四样（指令摘要 / 技能数 / 记忆数 / runtimeKey）。
+     */
+    label:
+      '★★★ 智能体详情栏头的副题里有短 id（后 8 位、点一下复制完整 id）——与另外五页同一规矩（D298）',
+    ok: (v) =>
+      !!v &&
+      v.栏头有id === true &&
+      v.完整位数 > 8 &&
+      v.isTail === true &&
+      v.titleIsFull === true,
+    show: (v) =>
+      v === null
+        ? 'null'
+        : `栏头有 ${String(v.栏头有id)}、显示 ${String(v.显示)}、取尾 8 位 ${String(v.isTail)}`,
+  },
+  {
     view: '编排',
     key: 'ids.workflowDefShortId',
     /**
