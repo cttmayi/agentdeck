@@ -96,6 +96,8 @@ pnpm install
 pnpm run build:web      # ⚠️ 必做一次：界面是构建产物，不进版本库
 ```
 
+要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
+
 然后按需起下面几个进程：
 
 ```bash
