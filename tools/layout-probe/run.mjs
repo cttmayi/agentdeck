@@ -3395,6 +3395,34 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.quotePickerNoEmptyChats',
+    label: '★★ 候选是**全部**别的对话里**有轮次的**那些（不受左栏搜索影响，也不列勾了没反应的空气泡）',
+    ok: (v) =>
+      v !== null && typeof v === 'object' && v['该有的都在'] === true && v['没有空对话'] === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `${v['行数']} 段`),
+  },
+  {
+    view: '聊天',
+    key: 'chat.quoteAttachedClearedOnSwitch',
+    label: '★★ 切到别的对话时"已引用"那块挂件要清掉（留着会被误挂到另一条对话的下一句）',
+    ok: (v) =>
+      v !== null &&
+      typeof v === 'object' &&
+      v['挂件出现了'] === true &&
+      v['切过去了'] === true &&
+      v['切走之后挂件没了'] === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : String(v['切过去了'])),
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotedJumpBack',
+    label: '★★ 引用块里的出处点得回去（标了出处却点不动，等于只给了一半）',
+    ok: (v) => v !== null && typeof v === 'object' && v['回到了源对话'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object' ? String(v) : `${v['跳回之前']} → ${v['跳回之后']}`,
+  },
+  {
+    view: '聊天',
     key: 'chat.quoteConfirmGated',
     label: '★ 没选轮次时确认键按不动，勾一段对话之后才亮',
     ok: (v) =>

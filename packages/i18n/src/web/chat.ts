@@ -138,10 +138,17 @@ export const chatText = {
    */
   'chat.quoteAction': { zh: '引用对话', en: 'Quote chat' },
   'chat.quoteTitle': { zh: '引用其他对话', en: 'Quote another chat' },
+  /**
+   * ⚠️ D321（使用者报"引用其他对话界面有问题"）：副标题原来是一整句技术解释，连
+   *   `material/quoted/` 这种路径都写在面板上。界面文案不加解释（`ui-style.md`），
+   *   这里只说"选了会怎样"，一句。
+   */
   'chat.quoteHint': {
-    zh: '选中的轮次会作为素材放进这个对话的工作目录（material/quoted/），并在这一轮里告诉它"这些不是你在这个对话里说过的"。',
-    en: 'Selected turns go into this chat\'s work dir as material (material/quoted/) and the turn is told these are not from this chat.',
+    zh: '选中的轮次会作为这一句的素材。',
+    en: 'Selected turns become material for this message.',
   },
+  /** 源对话在引用之后被删了：块还留着（素材是证据），但跳不回去。 */
+  'chat.quotedSourceGone': { zh: '源对话已删除', en: 'Source chat deleted' },
   'chat.quoteEmpty': { zh: '没有别的对话可引用。', en: 'No other chats to quote.' },
   'chat.quoteNoneSelected': { zh: '还没选轮次。', en: 'No turns selected yet.' },
   'chat.quoteConfirm': { zh: '引用这 {n} 轮', en: 'Quote {n} turns' },

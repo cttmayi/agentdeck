@@ -542,6 +542,10 @@
   /** **下一句**要带上的引用。发送后清空——素材属于那一轮，不属于这条对话。 */
   let quoteAttached: QuotedConversation[] = []
   $: quoteTotal = quoteSel.reduce((n, ref) => n + ref.seqs.length, 0)
+  /** 能在弹窗里挑的：**别的**对话，且有轮次（空对话勾了也没东西可引用）。 */
+  $: quoteCandidates = $conversations.filter(
+    (c) => c.id !== $activeConversationId && c.turnCount > 0,
+  )
 
   function selOf(conversationId: string): QuotedConversation | undefined {
     return quoteSel.find((ref) => ref.conversationId === conversationId)
@@ -604,6 +608,23 @@
       // 再过一次弹窗时，把上一次还没发出去的引用**原样接上**（不是从空开始）
       quoteSel = [...quoteSel, { ...ref, seqs: [...ref.seqs] }]
     }
+    /*
+     * ★ D321：接上的那几段要**同时把轮次列表读出来**——否则重开弹窗时它们勾着，
+     *   下面却是一片空白（轮次只在"刚勾上"那一刻才去拉）。
+     */
+    for (const ref of quoteAttached) void ensureQuoteTurns(ref.conversationId)
+  }
+
+  /*
+   * ★★ D321：**挂件跟着对话跑**。引用是"这一条对话的下一句要带的材料"，切到另一条
+   * 对话时它必须清掉——留着就会被误挂到那条对话的消息上（引用记录里的标题与
+   * 对话 id 都是另一条的，服务端还会因为"引用的对话不在同一 workspace 之外"照收）。
+   */
+  let quoteOwner = ''
+  $: if ($activeConversationId !== quoteOwner) {
+    quoteOwner = $activeConversationId ?? ''
+    quoteAttached = []
+    quoteSel = []
   }
 
   /** 关掉弹窗 = 取消这次挑选（已挂上的那份不动：它属于下一条消息）。 */
@@ -629,10 +650,15 @@
     return $t('chat.quoteTurnLine', { n: String(seq) })
   }
 
-  /** 「《A》第 1、2、3 轮 · 《B》第 2 轮」——弹窗底栏、引用块、附件条都用它。 */
+  /** 「第 1、2、3 轮」——块里与挂件都用它（拼法只此一处）。 */
+  function quoteSeqsText(seqs: readonly number[]): string {
+    return seqs.map((s) => quoteTurnText(s)).join('、')
+  }
+
+  /** 「《A》第 1、2、3 轮 · 《B》第 2 轮」——挂件条用这一句。 */
   function quoteLabel(refs: readonly QuotedConversation[]): string {
     return refs
-      .map((ref) => `《${ref.title}》${ref.seqs.map((s) => $t('chat.quoteTurnLine', { n: String(s) })).join('、')}`)
+      .map((ref) => `《${ref.title}》${quoteSeqsText(ref.seqs)}`)
       .join(' · ')
   }
   /*
@@ -1703,7 +1729,26 @@
             {#if (turn.quotedTurns ?? []).length > 0}
               <p class="quoted-note" data-quoted-note>
                 <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
-                <span class="quoted-note-t">{quoteLabel(turn.quotedTurns ?? [])}</span>
+                <span class="quoted-note-t">
+                  {#each turn.quotedTurns ?? [] as ref (ref.conversationId)}
+                    <!--
+                      ★ D321：出处**点得回去**（当初定的是"标出处 + 能跳回源对话"）。
+                      跳过去就走左栏那一项的同一条路（`select()`），落地是那条对话。
+                      ⚠️ 源对话被删了就只写「源对话已删除」——块本身留着（素材是证据，
+                         `material/quoted/` 里那份也还在），但那条路已经不存在了。
+                    -->
+                    {#if $conversations.some((c) => c.id === ref.conversationId)}
+                      <button
+                        type="button"
+                        class="btn btn--link btn--quiet"
+                        data-quoted-jump={ref.conversationId}
+                        onclick={() => void select(ref.conversationId)}
+                      >《{ref.title}》{quoteSeqsText(ref.seqs)}</button>
+                    {:else}
+                      <span data-quoted-gone>《{ref.title}》{$t('chat.quotedSourceGone')}</span>
+                    {/if}
+                  {/each}
+                </span>
               </p>
             {/if}
             <ChatBubble role="user" who={$t('chat.you')} text={turn.userText} />
@@ -2003,10 +2048,15 @@
         {#if quoteError !== ''}
           <p class="notice bad">{quoteError}</p>
         {/if}
-        {#if visibleConversations.filter((c) => c.id !== $activeConversationId).length === 0}
+        <!--
+          ★ D321：候选是**全部**对话（`$conversations`），不是左栏那份 `visibleConversations`
+          ——那份被搜索框过滤过，聊天列表里打了字，别的对话就从候选里消失了。
+          也没有轮次的空对话不列：勾了它下面一片空白，什么都没发生。
+        -->
+        {#if quoteCandidates.length === 0}
           <p class="hint">{$t('chat.quoteEmpty')}</p>
         {/if}
-        {#each visibleConversations.filter((c) => c.id !== $activeConversationId) as c (c.id)}
+        {#each quoteCandidates as c (c.id)}
           <!--
             ⚠️ 不用 `{@const}`：它会把块体变成函数作用域，里面的 `$t(...)` 就变成
             "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里直接调 `selOf()`。

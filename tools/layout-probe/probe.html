@@ -14180,7 +14180,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const row = [...d().querySelectorAll('.conv-row')].find((li) =>
             text(li).includes('被引用者'),
           )
-          if (row) click(row)
+          if (row) click(row.querySelector('.list-row-main'))
           /*
            * ⚠️ 再点一次同一行**不会重取**（`select()` 认的是"换了一条才重开"），而刚才
            *   那一轮是**接口**发的，页面手里的详情还是旧的 ⇒ 必须离开再回来：回来时
@@ -14239,6 +14239,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           )
         }
         if (!quoteProbe.skip) {
+          /*
+           * ★ D321：先在**左栏那个搜索框**里打一个字，再看候选。
+           *   第一版候选用的是左栏那份 `visibleConversations`（被搜索过滤过）——打了字，
+           *   别的对话就从候选里消失了。下面那条"该有的都在"靠这行字才有牙齿：
+           *   不先过滤的话，两种实现量出来一模一样（这条判据就变成摆设）。
+           */
+          await (async () => {
+            const box = d().querySelector('.list-pane .pane-head input')
+            if (!box) {
+              errors.push('聊天左栏的搜索框找不到了——候选那条会量得偏松')
+              return
+            }
+            const setter = Object.getOwnPropertyDescriptor(
+              f.contentWindow.HTMLInputElement.prototype,
+              'value',
+            ).set
+            setter.call(box, '引用素材源')
+            box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+            await wait(500)
+          })()
           facts['chat.quotePickerOpens'] = need('点「引用其他对话」能开挑选弹窗', () => {
             const btn = d().querySelector('[data-quote-action]')
             if (!click(btn)) return null
@@ -14292,12 +14312,108 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
         }
 
+        if (!quoteProbe.skip) {
+          /* 候选里不许有"没有轮次的空对话"：勾了它下面一片空白，什么都没发生。 */
+          const convs = ((await f.contentWindow.fetch('/api/conversations').then((r) => r.json()))
+            .items ?? [])
+          facts['chat.quotePickerNoEmptyChats'] = need(
+            '候选是全部别的对话里**有轮次的**那些（左栏搜着字也照样全在；也不列空对话）',
+            () => {
+              const picker = d().querySelector('[data-quote-picker]')
+              if (!picker) return null
+              const rows = [...picker.querySelectorAll('[data-quote-row]')].map((r) =>
+                r.getAttribute('data-quote-row') ?? '',
+              )
+              const expected = convs
+                .filter((c) => c.id !== quoteProbe.被引用id && c.turnCount > 0)
+                .map((c) => c.id)
+              const empty = convs.filter((c) => c.turnCount === 0).map((c) => c.id)
+              return {
+                行数: rows.length,
+                该有的都在: expected.every((id) => rows.includes(id)),
+                没有空对话: !rows.some((id) => empty.includes(id)),
+              }
+            },
+          )
+
+          // 上面那行字是给"候选不受搜索影响"那条用的，量完就清掉——否则左栏只剩源对话，
+          // 后面要按标题找"被引用者"那一行就找不到了。
+          await (async () => {
+            const box = d().querySelector('.list-pane .pane-head input')
+            if (!box) return
+            const setter = Object.getOwnPropertyDescriptor(
+              f.contentWindow.HTMLInputElement.prototype,
+              'value',
+            ).set
+            setter.call(box, '')
+            box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+            await wait(500)
+          })()
+
+          /**
+           * ★★ D321：**挂件跟着对话跑**。勾了源对话并确认 ⇒ 输入条上方出现挂件；
+           *   这时切到源对话那一项 ⇒ 挂件必须消失（留着就会被误挂到另一条对话的下一句）。
+           */
+          facts['chat.quoteAttachedClearedOnSwitch'] = await (async () => {
+            const confirm = d().querySelector('[data-quote-confirm]')
+            if (!confirm) {
+              errors.push('挑选弹窗里没有确认键')
+              return null
+            }
+            click(confirm)
+            await until(() => !!d().querySelector('[data-quoted-attached]'), 40)
+            const 挂件出现了 = d().querySelector('[data-quoted-attached]') !== null
+            const srcRow = [...d().querySelectorAll('.conv-row')].find((li) =>
+              text(li).includes('引用素材源'),
+            )
+            if (!srcRow) {
+              errors.push('左栏找不到源对话那一行——切对话这条没法量')
+              return { 挂件出现了, 切过去了: false }
+            }
+            click(srcRow.querySelector('.list-row-main'))
+            await wait(900)
+            return {
+              挂件出现了,
+              切过去了: (text(d().querySelector('.detail-head h2')) ?? '').includes('引用素材源'),
+              切走之后挂件没了: d().querySelector('[data-quoted-attached]') === null,
+            }
+          })()
+
+          /**
+           * ★★ D321：引用块里的出处**点得回去**（当初定的是"标出处 + 能跳回源对话"）。
+           */
+          facts['chat.quotedJumpBack'] = await (async () => {
+            const hostRow = [...d().querySelectorAll('.conv-row')].find((li) =>
+              text(li).includes('被引用者'),
+            )
+            if (!hostRow) {
+              errors.push('左栏找不到被引用者那一行——跳回源对话这条没法量')
+              return null
+            }
+            click(hostRow.querySelector('.list-row-main'))
+            await until(() => !!d().querySelector('[data-quoted-jump]'), 60)
+            const jump = d().querySelector('[data-quoted-jump]')
+            if (!jump) {
+              errors.push('引用块里的出处不是可点的那种（[data-quoted-jump] 找不到）')
+              return { 跳回之前: text(d().querySelector('.detail-head h2')) ?? '' }
+            }
+            const 跳回之前 = text(d().querySelector('.detail-head h2')) ?? ''
+            click(jump)
+            await wait(900)
+            return {
+              跳回之前,
+              跳回之后: text(d().querySelector('.detail-head h2')) ?? '',
+              回到了源对话: (text(d().querySelector('.detail-head h2')) ?? '').includes('引用素材源'),
+            }
+          })()
+        }
+
         // 收尾：撤掉夹具（引用块已经量完了，别把现场留给后面的运行）
         if (!quoteProbe.skip) {
           const cancel = [...d().querySelectorAll('.modal .modal-foot button')].find((b) =>
             (text(b) ?? '').includes('取消'),
           )
-          click(cancel)
+          if (cancel) click(cancel)
           await wait(300)
           for (const id of [quoteProbe.被引用id, quoteProbe.源对话id]) {
             if (id) await f.contentWindow.fetch('/api/conversations/' + id, { method: 'DELETE' })
