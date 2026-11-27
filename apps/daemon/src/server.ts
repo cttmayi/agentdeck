@@ -154,6 +154,7 @@ import type { CaptureFactory } from './voice/capture.ts'
 import type { SessionLimits } from './voice/session.ts'
 import type { TranscriberLoader } from './voice/transcriber.ts'
 import { submitChatTurn, titleFromText } from './chat.ts'
+import { resolveQuotedTurns } from './quoted-material.ts'
 import {
   buildDraftPrompt,
   crystallizeTargets,
@@ -8664,10 +8665,20 @@ async function injectedSkillsOf(
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
-      const body = (await readJsonBody(req)) as { text?: unknown }
+      const body = (await readJsonBody(req)) as { text?: unknown; quotedTurns?: unknown }
       const text = typeof body?.text === 'string' ? body.text.trim() : ''
       if (text === '') {
         sendJson(res, 400, { error: '缺少 text', code: 'text_required' })
+        return
+      }
+      /*
+       * ★ D320：这一轮**引用的素材**（别的对话里的若干轮）。校验在这里一次做足：
+       *   对话要在、轮次要在、不许引用自己、数量有上限——每一种都点名说清是哪一条
+       *   （"引用的素材没带上"这种含糊的错，界面上没法处理）。
+       */
+      const quoted = await resolveQuotedTurns(store, workspaceId, conversation.id, body?.quotedTurns)
+      if (!quoted.ok) {
+        sendJson(res, 400, { error: quoted.error, code: quoted.code })
         return
       }
       // 执行者可能在这中间被删掉了。**这时候要说清是哪一步坏了**，而不是
@@ -8689,8 +8700,12 @@ async function injectedSkillsOf(
         text,
         Date.now(),
         workRoot,
-        // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
-        { info: (m) => info(m), warn: (m) => warn(m) },
+        {
+          // ★ D320：引用的素材（已在上面的 `resolveQuotedTurns` 校验过）
+          quotedTurns: quoted.refs,
+          // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
+          log: { info: (m) => info(m), warn: (m) => warn(m) },
+        },
       )
       if (out.failure === 'no_capacity') {
         res.setHeader('retry-after', String(Math.ceil((out.retryAfterMs ?? 2000) / 1000)))

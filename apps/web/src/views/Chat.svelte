@@ -54,6 +54,8 @@
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import type { WebTextId } from '@agentdeck/i18n'
+  import type { QuotedConversation } from '../lib/api.ts'
+  import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
     agents,
@@ -512,6 +514,127 @@
   //   沉淀的整个过程在那里进行，聊天页只留入口。切走再回来 / 刷新都还在。
   $: crystallizeRunId = [...activeTurns].reverse().find((turn) => turn.runId && !turn.error)?.runId ?? ''
   $: crystallizeEnabled = activeConversation !== null && activeTurns.some((turn) => turn.runId && !isTurnRunning(turn))
+
+  /*
+   * ══════════════════════════════════════════════════════════════════
+   * 引用其他对话（D320）
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * 使用者：「我们先回过头来看『沉淀』……在聊天页增加一个加载其他聊天内容的操作」。
+   *
+   * 它是**素材**，不是把别人的话搬进这个对话：选中的轮次由服务端落成工作目录里的
+   * `material/quoted/<标题-短id>/<轮次>.md`，这一轮的第一句话只多一行指针
+   * （"这些不是你在这个对话里说过的"）。
+   *
+   * ⚠️ 为什么不能"直接并进这一句的文字"：记忆整理核对出处用的是 `userText`——
+   *    并进去，**别人说的原话**会被核成"你在这个对话里说过的"，然后写进你的记忆。
+   *    出处必须是结构化的（`ChatTurn.quotedTurns`），见协议里那段注释。
+   */
+  /** 弹窗开着没有。 */
+  let quoting = false
+  /** 弹窗里正在读轮次（选中一段对话才拉它的轮次，不预取整个库）。 */
+  let quoteBusy = false
+  let quoteError = ''
+  /** 选择结果：一段对话一条，`seqs` 至少一轮（选空了就把这条删掉）。 */
+  let quoteSel: QuotedConversation[] = []
+  /** 展开过的对话的轮次缓存（每段只拉一次）。 */
+  let quoteTurns: Record<string, ChatTurnView[]> = {}
+  /** **下一句**要带上的引用。发送后清空——素材属于那一轮，不属于这条对话。 */
+  let quoteAttached: QuotedConversation[] = []
+  $: quoteTotal = quoteSel.reduce((n, ref) => n + ref.seqs.length, 0)
+
+  function selOf(conversationId: string): QuotedConversation | undefined {
+    return quoteSel.find((ref) => ref.conversationId === conversationId)
+  }
+
+  /** 一段对话的轮次（没展开过就去拉一次；拉失败只报错，不挡住别的对话）。 */
+  async function ensureQuoteTurns(conversationId: string): Promise<ChatTurnView[]> {
+    const cached = quoteTurns[conversationId]
+    if (cached !== undefined) return cached
+    quoteBusy = true
+    quoteError = ''
+    try {
+      const out = await api<{ turns: ChatTurnView[] }>(`/api/conversations/${conversationId}`)
+      const turns = out.turns ?? []
+      quoteTurns = { ...quoteTurns, [conversationId]: turns }
+      return turns
+    } catch (err) {
+      quoteError = err instanceof Error ? err.message : String(err)
+      return []
+    } finally {
+      quoteBusy = false
+    }
+  }
+
+  /** 勾一段对话 = 勾它**现在所有轮次**（默认全选；之后可以逐个取消）。 */
+  async function toggleQuoteConversation(c: { id: string; title: string }): Promise<void> {
+    const current = selOf(c.id)
+    if (current !== undefined) {
+      quoteSel = quoteSel.filter((ref) => ref.conversationId !== c.id)
+      return
+    }
+    const turns = await ensureQuoteTurns(c.id)
+    if (turns.length === 0) return
+    quoteSel = [
+      ...quoteSel,
+      { conversationId: c.id, title: c.title, seqs: turns.map((t) => t.seq) },
+    ]
+  }
+
+  /** 勾/取消某一轮。取消到一轮不剩 ⇒ 整段对话取消勾选（空引用没有意义）。 */
+  function toggleQuoteSeq(conversationId: string, seq: number): void {
+    const current = selOf(conversationId)
+    if (current === undefined) return
+    const on = current.seqs.includes(seq)
+    const seqs = on ? current.seqs.filter((s) => s !== seq) : [...current.seqs, seq]
+    if (seqs.length === 0) {
+      quoteSel = quoteSel.filter((ref) => ref.conversationId !== conversationId)
+      return
+    }
+    quoteSel = quoteSel.map((ref) =>
+      ref.conversationId === conversationId ? { ...ref, seqs: seqs.slice().sort((a, b) => a - b) } : ref,
+    )
+  }
+
+  function openQuote(): void {
+    quoting = true
+    quoteError = ''
+    quoteSel = []
+    for (const ref of quoteAttached) {
+      // 再过一次弹窗时，把上一次还没发出去的引用**原样接上**（不是从空开始）
+      quoteSel = [...quoteSel, { ...ref, seqs: [...ref.seqs] }]
+    }
+  }
+
+  /** 关掉弹窗 = 取消这次挑选（已挂上的那份不动：它属于下一条消息）。 */
+  function closeQuote(): void {
+    quoting = false
+  }
+
+  function confirmQuote(): void {
+    quoteAttached = quoteSel.map((ref) => ({ ...ref, seqs: ref.seqs.slice() }))
+    quoting = false
+  }
+
+  function clearQuote(): void {
+    quoteAttached = []
+  }
+
+  /**
+   * 「第 n 轮」。
+   * ⚠️ 单独一个函数是因为 Svelte 5 **只允许在组件顶层作用域订阅 store**：弹窗里那
+   *    两层 each 的内层直接用 `$t(...)` 会被判成"非顶层订阅"（`store_invalid_scoped_subscription`）。
+   */
+  function quoteTurnText(seq: number): string {
+    return $t('chat.quoteTurnLine', { n: String(seq) })
+  }
+
+  /** 「《A》第 1、2、3 轮 · 《B》第 2 轮」——弹窗底栏、引用块、附件条都用它。 */
+  function quoteLabel(refs: readonly QuotedConversation[]): string {
+    return refs
+      .map((ref) => `《${ref.title}》${ref.seqs.map((s) => $t('chat.quoteTurnLine', { n: String(s) })).join('、')}`)
+      .join(' · ')
+  }
   /*
    * ⚠️ 2026-11（S4，D127）：判据从 `role === 'executor'` 换成"不是平台内置岗位"。
    *   用户建的 agent 一律能聊天；内置的只有「智能体生成者」放行（那在
@@ -857,7 +980,12 @@
     // 乐观插入：这一句立刻出现在屏幕上（见 `pendingText` 的说明）。
     pendingText = text
     try {
-      const out = await sendChatTurn(id, text)
+      /*
+       * ★ D320：把**这一轮**的引用交给服务端（它校验、落盘、并在第一句话里加指针）。
+       *   发出去之后清空——素材属于那一轮，不属于这条对话（下一句不该被顺带引用）。
+       */
+      const out = await sendChatTurn(id, text, quoteAttached)
+      quoteAttached = []
       chatLiveRunId.set(out.runId)
       if (out.runId === null) {
         errorText = out.turn.error ?? $t('chat.turnFailed')
@@ -1447,6 +1575,18 @@
             {$t('crystallize.title')}
           </button>
           <!--
+            ★ D320（使用者："在聊天页增加一个加载其他聊天内容的操作"）：
+            「引用其他对话」排在这一排的**最后**——与上面几颗同位置同款，它是
+            "给这个对话带材料"，不是"拿它做点什么"。
+          -->
+          <button
+            class="btn btn--ghost"
+            data-quote-action
+            onclick={openQuote}
+          >
+            {$t('chat.quoteAction')}
+          </button>
+          <!--
             ★ 2026-11（D135）：编排生成者写完草稿（`workflow-draft/workflow-draft.md`）
             才出现「确认采纳编排」——与上面那颗同一模式：**按条件出现**，不置灰。
           -->
@@ -1556,6 +1696,16 @@
         {/if}
         {#each activeTurns as turn (turn.id)}
           <article class="turn">
+            <!--
+              ★ D320：**这一轮引用了什么**必须看得见，而且在使用者那句话上面——
+              否则"它怎么会知道别的对话里的事"这件事在回看时无从对号。
+            -->
+            {#if (turn.quotedTurns ?? []).length > 0}
+              <p class="quoted-note" data-quoted-note>
+                <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
+                <span class="quoted-note-t">{quoteLabel(turn.quotedTurns ?? [])}</span>
+              </p>
+            {/if}
             <ChatBubble role="user" who={$t('chat.you')} text={turn.userText} />
             {#if memNotes[turn.id] !== undefined}
               <p class="mem-note" data-mem-note>
@@ -1792,6 +1942,20 @@
           但同时栏头多了一颗「创建对话」——先建 item、再进对话页敲第一句。
           两条路并存是**故意的**：想马上说就用输入条，想先建再说就按「创建对话」。
       -->
+      <!--
+        ★ D320：还没发出去的那份引用挂在输入条**上方**，可以点「不用了」撤掉。
+        放在输入条之外而不是塞进它的 extra：那一条的高度由输入框决定（见下面那段
+        关于"一行只放单行控件"的规矩）。
+      -->
+      {#if quoteAttached.length > 0}
+        <p class="quoted-attached" data-quoted-attached>
+          <span class="quoted-note-k">{$t('chat.quoteAttached', { n: String(quoteAttached.reduce((n, r) => n + r.seqs.length, 0)) })}</span>
+          <span class="quoted-note-t ellipsis">{quoteLabel(quoteAttached)}</span>
+          <button type="button" class="btn btn--link btn--quiet" data-quote-clear onclick={clearQuote}>
+            {$t('chat.quoteClear')}
+          </button>
+        </p>
+      {/if}
       <ChatComposer
         bind:value={input}
         placeholder={$t('chat.placeholder')}
@@ -1822,6 +1986,77 @@
         {/if}
       {/snippet}
     </MainArea>
+
+    <!--
+      ★ D320：「引用其他对话」对话框。选中的轮次**不在这一页落库**——它们跟着下一条
+      消息一起交给服务端（校验 + 落成 material/quoted/ + 在第一句话里给指针）。
+    -->
+    <Modal
+      bind:open={quoting}
+      title={$t('chat.quoteTitle')}
+      subtitle={$t('chat.quoteHint')}
+      closeLabel={$t('common.close')}
+      ariaLabel={$t('chat.quoteTitle')}
+      onclose={closeQuote}
+    >
+      <div class="quote-pick" data-quote-picker>
+        {#if quoteError !== ''}
+          <p class="notice bad">{quoteError}</p>
+        {/if}
+        {#if visibleConversations.filter((c) => c.id !== $activeConversationId).length === 0}
+          <p class="hint">{$t('chat.quoteEmpty')}</p>
+        {/if}
+        {#each visibleConversations.filter((c) => c.id !== $activeConversationId) as c (c.id)}
+          <!--
+            ⚠️ 不用 `{@const}`：它会把块体变成函数作用域，里面的 `$t(...)` 就变成
+            "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里直接调 `selOf()`。
+          -->
+          <div class="quote-row" data-quote-row={c.id}>
+            <label class="quote-row-main">
+              <input
+                type="checkbox"
+                checked={selOf(c.id) !== undefined}
+                onchange={() => void toggleQuoteConversation({ id: c.id, title: c.title })}
+              />
+              <span class="quote-row-title ellipsis">{c.title || $t('chat.untitled')}</span>
+              <span class="faint fs-xs">{$t('chat.turnCount', { count: c.turnCount })}</span>
+            </label>
+            {#if selOf(c.id) !== undefined}
+              {#if (quoteTurns[c.id] ?? []).length === 0 && quoteBusy}
+                <p class="hint">{$t('chat.quoteTurnsLoading')}</p>
+              {:else}
+                <div class="quote-turns">
+                  {#each quoteTurns[c.id] ?? [] as t (t.id)}
+                    <label class="quote-turn">
+                      <input
+                        type="checkbox"
+                        checked={(selOf(c.id)?.seqs ?? []).includes(t.seq)}
+                        onchange={() => toggleQuoteSeq(c.id, t.seq)}
+                      />
+                      <span class="faint fs-xs">{quoteTurnText(t.seq)}</span>
+                      <span class="ellipsis fs-xs">{t.userText}</span>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          </div>
+        {/each}
+      </div>
+      <svelte:fragment slot="foot">
+        <button type="button" class="btn btn--ghost" onclick={closeQuote}>{$t('common.cancel')}</button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          data-quote-confirm
+          disabled={quoteTotal === 0}
+          title={quoteTotal === 0 ? $t('chat.quoteNoneSelected') : ''}
+          onclick={confirmQuote}
+        >
+          {$t('chat.quoteConfirm', { n: String(quoteTotal) })}
+        </button>
+      </svelte:fragment>
+    </Modal>
 
     <!--
       ★ 分批第 240 批：「整理成记忆」对话框（**手动**打开）。
@@ -1883,6 +2118,66 @@
   .mem-note-t {
   /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
     min-width: 0;
+  }
+  /*
+   * ★ D320：引用块与附件条。它们**只做排布**——颜色/字号全走令牌，控件类名全用
+   * `.btn`/`.hint`（`ui-style.md` §2 的现成件）。与 `.mem-note` 同一副形状：
+   * 贴着那一轮/输入条的一行小字，不抢正文。
+   */
+  .quoted-note,
+  .quoted-attached {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 0 0 var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+    border-left: 2px solid var(--accent);
+    background: var(--accent-dim);
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+  }
+  .quoted-note-k {
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .quoted-note-t {
+    min-width: 0;
+  }
+  /* 弹窗里的挑选器：一段对话一块，块内是它的轮次（勾选即引用） */
+  .quote-pick {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .quote-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
+  .quote-row-main {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    cursor: pointer;
+  }
+  .quote-row-title {
+    min-width: 0;
+    flex: 1;
+  }
+  .quote-turns {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-left: var(--sp-4);
+  }
+  .quote-turn {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    cursor: pointer;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */
   .mem-chip {

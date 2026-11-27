@@ -3347,6 +3347,64 @@ const CHECKS = [
     label: '★ 输入框**不在**左栏里',
     ok: (v) => v === true,
   },
+  /*
+   * ★ D320（使用者：「在聊天页增加一个加载其他聊天内容的操作」）。
+   * 引用素材是**素材**不是"把别人的话搬进这个对话"：界面上要看得见"这一轮引用了什么"，
+   * 而且那几段的出处要写出来（不然回看时不知道它凭什么知道别的事）。
+   */
+  {
+    view: '聊天',
+    key: 'chat.quoteActionInToolbar',
+    label: '★「引用其他对话」在对话头那排工具条里（与「整理记忆」「沉淀」并列）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotedBlockOnTurn',
+    label: '★★ 引用过的那一轮上面有一块「这一轮引用了」（不是只在库里记着）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotedBlockAboveText',
+    label: '★ 那一块在**这一句气泡之上**（顺序反过来就不是"这句的依据"了）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotedBlockNamesSource',
+    label: '★ 块里写着出处（源对话的标题）——"它凭什么知道别的事"要答得出',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotePickerOpens',
+    label: '点「引用其他对话」能开挑选弹窗',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quotePickerRows',
+    label: '★★ 弹窗里列着**别的**对话，当前这条不在里面（引用自己没有意义，服务端也会拒）',
+    ok: (v) =>
+      v !== null &&
+      typeof v === 'object' &&
+      v['源对话在里面'] === true &&
+      v['当前对话不在里面'] === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `${v['行数']} 段`),
+  },
+  {
+    view: '聊天',
+    key: 'chat.quoteConfirmGated',
+    label: '★ 没选轮次时确认键按不动，勾一段对话之后才亮',
+    ok: (v) =>
+      v !== null &&
+      typeof v === 'object' &&
+      v['没选时禁用'] === true &&
+      v['勾上了'] === true &&
+      v['勾上后可用'] === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : String(v['按钮文字'] ?? '')),
+  },
   {
     view: '聊天',
     key: 'chat.agentPickerOrHint',

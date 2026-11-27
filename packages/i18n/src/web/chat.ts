@@ -128,6 +128,29 @@ export const chatText = {
    *   （它在对话头那排工具条里，与「沉淀技能&智能体」并列，靠位置说明"这是个入口"）。
    */
   'chat.tidyAction': { zh: '整理记忆', en: 'Tidy memory' },
+  /*
+   * ★ D320（使用者：「在聊天页增加一个加载其他聊天内容的操作」）。
+   * 它排在那排工具条的**最后**（先"拿这段对话做点什么"，再"把别的对话带进来"）。
+   * ⚠️ 按钮文字**只四个字**：那一排是固定高度的工具条，多两个字就把栏头主行挤窄
+   *   （实测：加了「引用其他对话」之后改名那一行被挤成两行，`probe` 当场红了两条）。
+   *   弹窗标题才写全称（`chat.quoteTitle`）。
+   * 界面上不加解释文字（`ui-style.md` 的规矩）——下面的 hint 只出现在弹窗里。
+   */
+  'chat.quoteAction': { zh: '引用对话', en: 'Quote chat' },
+  'chat.quoteTitle': { zh: '引用其他对话', en: 'Quote another chat' },
+  'chat.quoteHint': {
+    zh: '选中的轮次会作为素材放进这个对话的工作目录（material/quoted/），并在这一轮里告诉它"这些不是你在这个对话里说过的"。',
+    en: 'Selected turns go into this chat\'s work dir as material (material/quoted/) and the turn is told these are not from this chat.',
+  },
+  'chat.quoteEmpty': { zh: '没有别的对话可引用。', en: 'No other chats to quote.' },
+  'chat.quoteNoneSelected': { zh: '还没选轮次。', en: 'No turns selected yet.' },
+  'chat.quoteConfirm': { zh: '引用这 {n} 轮', en: 'Quote {n} turns' },
+  'chat.quoteAttached': { zh: '已引用 {n} 轮', en: 'Quoting {n} turns' },
+  'chat.quoteClear': { zh: '不用了', en: 'Clear' },
+  'chat.quoteTurnsLoading': { zh: '正在读轮次…', en: 'Loading turns…' },
+  'chat.quoteTurnLine': { zh: '第 {n} 轮', en: 'Turn {n}' },
+  'chat.quotedBlock': { zh: '这一轮引用了', en: 'Quoted for this turn' },
+
   /**
    * 按钮在「沉淀技能」左侧；两种"不能用"都用**置灰 + 说明**表达，不隐藏。
    * ⚠️ 这块位置翻过一次车（262 批按"关着就不该有"改成不渲染，使用者回头又问

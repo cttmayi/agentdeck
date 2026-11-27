@@ -772,11 +772,25 @@ export interface ChatTurnView {
   runId: string | null
   createdAt: number
   error: string | null
+  /**
+   * 这一轮**引用的素材**（D320）：别的对话里的若干轮。没有引用就没有这个键。
+   * 界面上要在这一轮上方画一块"引用了什么"，否则人会以为 agent 凭空知道了别的事。
+   */
+  quotedTurns?: QuotedConversation[]
   /** 那一轮的最后一段正文（取最后一条 text，与任务详情页同一规则）。 */
   output: string | null
   status: string | null
   toolCount: number
   durationMs: number | null
+}
+
+/** 引用的一段素材（D320，与 `@agentdeck/protocol` 的 `QuotedConversation` 同形）。 */
+export interface QuotedConversation {
+  conversationId: string
+  /** 引用那一刻的标题快照（源对话后来改名不追改）。 */
+  title: string
+  /** 引用的轮次（**那个对话**内的 seq）。 */
+  seqs: number[]
 }
 
 export interface RunSummary {

@@ -10,6 +10,7 @@ import {
   type FirstSentenceKind,
   type Identity,
   type InboxItem,
+  type QuotedConversation,
   type WorkflowCandidate,
   type AgentCandidate,
   type Issue,
@@ -382,14 +383,22 @@ export async function startConversation(input: {
   return out
 }
 
-/** 接着说一句。`no_capacity`（429）会被 `BusyError` 抛出来，由界面显示原文。 */
+/**
+ * 接着说一句。`no_capacity`（429）会被 `BusyError` 抛出来，由界面显示原文。
+ *
+ * ★ D320：`quotedTurns` = 这一轮**引用的素材**（别的对话里的若干轮）。省掉这个键
+ *   就是"没有引用"——服务端据此在投递时不加指针（投递内容与使用者那句话**逐字相同**）。
+ */
 export async function sendChatTurn(
   conversationId: string,
   text: string,
+  quotedTurns?: readonly QuotedConversation[],
 ): Promise<{ turn: ChatTurnView; runId: string | null }> {
+  const body: Record<string, unknown> = { text }
+  if (quotedTurns !== undefined && quotedTurns.length > 0) body['quotedTurns'] = quotedTurns
   const out = await api<{ turn: ChatTurnView; runId: string | null }>(
     `/api/conversations/${conversationId}/turns`,
-    { method: 'POST', body: JSON.stringify({ text }) },
+    { method: 'POST', body: JSON.stringify(body) },
   )
   return out
 }

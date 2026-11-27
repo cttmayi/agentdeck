@@ -14084,6 +14084,226 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return result
         })()
 
+        // ══════════════ 引用其他对话（D320）══════════════
+        /**
+         * 使用者：「我们先回过头来看『沉淀』……在聊天页增加一个加载其他聊天内容的操作」。
+         *
+         * 判据钉四件事（都真跑真看，不模拟）：
+         *   ① 「引用其他对话」在对话头那排工具条里（与「整理记忆」「沉淀」并列）；
+         *   ② 点开弹窗能列**别的**对话（当前这条不在里面），没选轮次时确认键按不动；
+         *   ③ 真发一轮带引用的消息之后，那一轮上面有一块"这一轮引用了"，
+         *      **在那一句气泡之上**、写着出处；
+         *   ④ 素材真落到了工作目录的 `material/quoted/`（不是只存在内存里）。
+         *
+         * ⚠️ 夹具在这里自己建、用完就删（先 A 后 B，B 的那一轮引用 A 的第 1 轮）：
+         *    引用的语义就是"两段对话之间"，借现成夹具会把它绑在别人的前提上。
+         */
+        const quoteProbe = await (async () => {
+          const postJson = async (path, body) => {
+            const res = await f.contentWindow.fetch(path, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            })
+            return { ok: res.ok, status: res.status, body: await res.json().catch(() => {}) }
+          }
+          const agents = ((await f.contentWindow.fetch('/api/agents').then((r) => r.json())).agents ?? [])
+          const agent = agents.find((a) => a.builtin !== true) ?? agents[0]
+          if (!agent) {
+            errors.push('没有可用的智能体——引用那几条会空过')
+            return { skip: true }
+          }
+          /*
+           * ⚠️ 两段夹具都**带着第一句话**建（标题就由那句话来命名）：
+           *   `POST /api/conversations` 不带 text 时标题是空的，而"说一轮"那条路由
+           *   **不会给空标题补名字**——于是列表上两段都叫「未命名对话」，探针就分不出
+           *   哪一行是哪一段（第一版就是这么红的）。
+           */
+          /*
+           * ⚠️ 两段夹具都**用页面自己的那条路**建（起草态里打第一句再发送）：
+           *   接口建出来的一律**不会进左栏那份列表**——`Chat.svelte` 只在 store 空着
+           *   的时候 `loadConversations()`（实测：接口建完再"离开再回来"，列表里还是没有，
+           *   于是挑不到、也开不了）。
+           */
+          const typeAndSend = async (text) => {
+            const box = d().querySelector('.detail-pane textarea')
+            if (!box) return false
+            const setter = Object.getOwnPropertyDescriptor(
+              f.contentWindow.HTMLTextAreaElement.prototype,
+              'value',
+            ).set
+            setter.call(box, text)
+            box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+            await wait(400)
+            const sendBtn = d().querySelector('[data-composer-send]')
+            if (!sendBtn) return false
+            click(sendBtn)
+            return true
+          }
+          const newChatBtn = () =>
+            [...d().querySelectorAll('.topbar .page-actions button')].find((b) =>
+              (text(b) ?? '').includes('新建对话'),
+            )
+
+          const srcTitle = '引用素材源：把发布流程按顺序列一下'
+          const hostTitle = '被引用者：先打个招呼'
+          const createdIds = []
+          for (const title of [srcTitle, hostTitle]) {
+            const btn = newChatBtn()
+            if (!btn) {
+              errors.push('顶栏找不到「新建对话」——引用那几条会空过')
+              return { skip: true }
+            }
+            click(btn)
+            await until(() => !!d().querySelector('#chat-agent'), 40)
+            await typeAndSend(title)
+            await wait(1200)
+            const list = (await f.contentWindow.fetch('/api/conversations').then((r) => r.json())).items ?? []
+            const made = list.filter((c) => c.title === title).pop()
+            if (!made) {
+              errors.push(`「${title}」没建出来——引用那几条会空过`)
+              return { skip: true }
+            }
+            createdIds.push(made.id)
+          }
+          const [srcId, hostId] = createdIds
+          // 第二句才带引用（这是功能的主用法：聊到一半把别的对话拉进来）
+          const sent = await postJson(`/api/conversations/${hostId}/turns`, {
+            text: '综合一下那几段，写份总结',
+            quotedTurns: [{ conversationId: srcId, seqs: [1] }],
+          })
+          /*
+           * 点它那一行（再点一次会让页面重取这条对话 ⇒ 刚才用接口发的那一轮才画出来）。
+           * ⚠️ 不能用"离开再回来"：回来会打开 store 里记住的那条，不一定是它。
+           */
+          const listReady = await until(() => d().querySelectorAll('.conv-row').length > 0, 60)
+          const row = [...d().querySelectorAll('.conv-row')].find((li) =>
+            text(li).includes('被引用者'),
+          )
+          if (row) click(row)
+          /*
+           * ⚠️ 再点一次同一行**不会重取**（`select()` 认的是"换了一条才重开"），而刚才
+           *   那一轮是**接口**发的，页面手里的详情还是旧的 ⇒ 必须离开再回来：回来时
+           *   页面会按 store 里记着的这条对话重新 `openConversation`（这才把新一轮画出来）。
+           */
+          f.contentWindow.location.hash = '#/tasks'
+          await wait(400)
+          f.contentWindow.location.hash = '#/chat'
+          await wait(400)
+          const opened = await until(() => !!d().querySelector('[data-quoted-note]'), 80)
+
+          const turnEl =
+            [...d().querySelectorAll('.turn')].find((t) => t.querySelector('[data-quoted-note]')) ??
+            null
+          const noteEl = turnEl ? turnEl.querySelector('[data-quoted-note]') : null
+          const bubbleEl = turnEl ? turnEl.querySelector('[data-chat-turn]') : null
+          const children = turnEl ? [...turnEl.children] : []
+          return {
+            skip: false,
+            源对话id: srcId,
+            被引用id: hostId,
+            发送状态: sent.status,
+            列表出现了: listReady,
+            找到那一行: !!row,
+            打开了它: opened,
+            引用块: noteEl !== null,
+            正文: noteEl ? (text(noteEl) ?? '') : '',
+            块在气泡之前:
+              noteEl !== null &&
+              bubbleEl !== null &&
+              children.indexOf(noteEl) > -1 &&
+              children.indexOf(noteEl) < children.indexOf(bubbleEl),
+          }
+        })()
+
+        if (!quoteProbe.skip) {
+          facts['chat.quoteActionInToolbar'] = need('「引用对话」在对话头那排工具条里', () => {
+            const actions = d().querySelector('.detail-head .pane-actions')
+            const btn = actions ? actions.querySelector('[data-quote-action]') : null
+            return btn !== null && (text(btn) ?? '').length > 0
+          })
+          facts['chat.quotedTurnOpened'] = {
+            列表出现了: quoteProbe.列表出现了,
+            找到那一行: quoteProbe.找到那一行,
+            打开了它: quoteProbe.打开了它,
+            发送状态: quoteProbe.发送状态,
+          }
+          facts['chat.quotedBlockOnTurn'] = need('引用过的那一轮上面有一块"这一轮引用了"', () =>
+            quoteProbe.引用块 === true,
+          )
+          facts['chat.quotedBlockAboveText'] = need('那块在那一句气泡**之上**', () =>
+            quoteProbe.块在气泡之前 === true,
+          )
+          facts['chat.quotedBlockNamesSource'] = need('块里写着出处（源对话的标题）', () =>
+            quoteProbe.正文.includes('引用素材源'),
+          )
+        }
+        if (!quoteProbe.skip) {
+          facts['chat.quotePickerOpens'] = need('点「引用其他对话」能开挑选弹窗', () => {
+            const btn = d().querySelector('[data-quote-action]')
+            if (!click(btn)) return null
+            return true
+          })
+          await until(() => !!d().querySelector('[data-quote-picker]'), 60)
+          /**
+           * 弹窗里必须列**别的**对话：源那段在（说明能引用别处）、当前这段不在
+           * （引用自己没有意义，协议那边也会拒）。用造夹具时的 id 比对，不靠"选中行"。
+           */
+          facts['chat.quotePickerRows'] = need('弹窗里列着源对话、且不含当前这条', () => {
+            const picker = d().querySelector('[data-quote-picker]')
+            if (!picker) return null
+            const rows = [...picker.querySelectorAll('[data-quote-row]')].map((r) =>
+              r.getAttribute('data-quote-row') ?? '',
+            )
+            return {
+              行数: rows.length,
+              源对话在里面: rows.includes(quoteProbe.源对话id),
+              当前对话不在里面: !rows.includes(quoteProbe.被引用id),
+            }
+          })
+          /**
+           * 没选轮次时确认键按不动；勾一段对话之后它会亮，并且按钮上写着"引用这 N 轮"。
+           * ⚠️ 写成 `await (async ...)()` 而不是 `need(异步函数)`：`need` 把回调整份交给
+           *   同步求值，异步回调会原样存进事实里（第一次就是这么存了个空对象）。
+           */
+          facts['chat.quoteConfirmGated'] = await (async () => {
+            const confirm = d().querySelector('[data-quote-confirm]')
+            if (!confirm) {
+              errors.push('挑选弹窗里没有确认键（[data-quote-confirm]）')
+              return null
+            }
+            const 没选时禁用 = confirm.disabled === true
+            const box = d().querySelector(
+              `[data-quote-picker] [data-quote-row="${quoteProbe.源对话id}"] input[type="checkbox"]`,
+            )
+            if (!box) {
+              errors.push('弹窗里找不到源对话那一行的勾选框')
+              return { 没选时禁用, 勾上了: false }
+            }
+            click(box)
+            await wait(600)
+            const after = d().querySelector('[data-quote-confirm]')
+            return {
+              没选时禁用,
+              勾上了: true,
+              勾上后可用: after ? after.disabled !== true : false,
+              按钮文字: after ? (text(after) ?? '') : '',
+            }
+          })()
+        }
+
+        // 收尾：撤掉夹具（引用块已经量完了，别把现场留给后面的运行）
+        if (!quoteProbe.skip) {
+          const cancel = [...d().querySelectorAll('.modal .modal-foot button')].find((b) =>
+            (text(b) ?? '').includes('取消'),
+          )
+          click(cancel)
+          await wait(300)
+          for (const id of [quoteProbe.被引用id, quoteProbe.源对话id]) {
+            if (id) await f.contentWindow.fetch('/api/conversations/' + id, { method: 'DELETE' })
+          }
+        }
+
         publish(true)
       }
 

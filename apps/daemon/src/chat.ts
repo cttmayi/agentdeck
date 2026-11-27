@@ -3,6 +3,7 @@ import type {
   Agent,
   ChatTurn,
   Conversation,
+  QuotedConversation,
   RunId,
   SkillPayload,
   SubmitRunRequest,
@@ -20,6 +21,7 @@ import {
   writeAvailabilityMaterial,
 } from './material-available.ts'
 import { loadSlotTable, slotOfAgent } from './platform-slots.ts'
+import { writeQuotedMaterial } from './quoted-material.ts'
 
 /**
  * 聊天那一轮的服务端逻辑。
@@ -155,11 +157,18 @@ export async function submitChatTurn(
   now: number,
   workRoot: string,
   /**
-   * 日志出口（可选）：资料/现场清单**写失败**要说出来——"没写"与"写了但空"在界面上
-   * 长得一样，而这个仓库最防的就是静默失败。不传 = 不记（测试/CLI 场景）。
+   * 可选的一揽子：
+   *   · `quotedTurns`——这一轮**引用的素材**（别的对话里的若干轮，D320）。校验在
+   *     路由里做（`resolveQuotedTurns`），这里只负责落盘 + 在第一句话里给指针；
+   *   · `log`——日志出口：资料/现场清单/引用素材**写失败**要说出来（"没写"与
+   *     "写了但空"在界面上长得一样，而这个仓库最防的就是静默失败）。不传 = 不记。
    */
-  log?: { info?: (message: string) => void; warn?: (message: string) => void },
+  opts?: {
+    quotedTurns?: readonly QuotedConversation[]
+    log?: { info?: (message: string) => void; warn?: (message: string) => void }
+  },
 ): Promise<ChatTurnOutcome> {
+  const log = opts?.log
   // ★ 上文的延续：拿**最近一条带 run 的**轮次去 resume。最后那一轮可能因为
   //   没抢到并发位而没有 run（见上面的顺序），此时要往回找一条——否则一次
   //   失败会把整个对话的上文切断。
@@ -205,6 +214,26 @@ export async function submitChatTurn(
   }
 
   const seq = maxSeq(await store.listChatTurns(conversation.id)) + 1
+  /*
+   * ★ D320：**引用的素材落盘**（`material/quoted/…`），并把"这次引用了什么"记进这一轮。
+   *
+   * 顺序刻意与上面的资料注入一致：**先落盘，再建 run**。落盘失败只降级不抛（素材
+   * 是辅助，对话必须照常能说），但**第一句话里的指针要跟着撤掉**——指着一个不存在
+   * 的目录说话，比不说更坏。
+   */
+  const quotedRefs = opts?.quotedTurns ?? []
+  let pointer: string | null = null
+  if (quotedRefs.length > 0) {
+    try {
+      const written = await writeQuotedMaterial({ workDir: dir, refs: quotedRefs, store })
+      pointer = written.pointer
+      log?.info?.(`引用的素材落盘：${written.files.join('、')}`)
+    } catch (err: unknown) {
+      log?.warn?.(
+        `引用的素材没写出来（这一轮不告诉它素材在哪）：${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
   const turn: ChatTurn = {
     id: ulid() as ChatTurn['id'],
     workspaceId: conversation.workspaceId,
@@ -214,6 +243,7 @@ export async function submitChatTurn(
     runId: null,
     createdAt: now,
     error: null,
+    ...(quotedRefs.length > 0 ? { quotedTurns: [...quotedRefs] } : {}),
   }
   await store.insertChatTurn(turn)
 
@@ -247,7 +277,12 @@ export async function submitChatTurn(
     //      模版的 `{{instructions}}` 送出去）。这是**有意的**——那段文字是按任务
     //      场景写的（"先理解任务，再动手""报告要写清楚结论"），套进聊天正好把
     //      要去掉的那套语气带回来。选智能体在聊天里仍然决定 runtime 与技能。
-    prompt: text.trim(),
+    //
+    //   ★ D320：**引用了素材的那一轮**才在前面多一行指针（`material/quoted/`）。
+    //     没有引用时这一段与 `text.trim()` **逐字相同**——"逐字"是这个功能的卖点，
+    //     也有测试钉着（chat-e2e）。指针不是模版，它只说明"素材在哪、那是不是
+    //     你在这个对话里说过的"。
+    prompt: pointer === null ? text.trim() : `${pointer}\n\n${text.trim()}`,
     workDir: dir,
     limits: { maxTurns: null, timeoutMs: null },
     /*

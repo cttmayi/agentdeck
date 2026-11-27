@@ -994,6 +994,32 @@ export const Conversation = z.object({
 export type Conversation = z.infer<typeof Conversation>
 
 /**
+ * 引用的一段素材：**别的对话**里的其中几轮（D320）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么是结构化记录，而不是"把那段文字粘进 userText"
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 两条都是真的：
+ *   · **记忆整理**核对出处用的是 `listChatTurns(...).map(t => t.userText)`
+ *     （分批第 244 批：候选里的原话必须能在"人说过的话"里逐字找到）。粘进
+ *     `userText` ⇒ **别人说的原话**会被核成"你在这个对话里说过的"，然后写进
+ *     你的记忆。这是数据完整性问题，不是排版问题。
+ *   · **沉淀素材**要标出处（"这份做法依据哪一轮"）。裸文本分不清是谁的活，
+ *     起草者会把别人的做法当这段对话的做法。
+ *
+ * `title` 是**引用那一刻**的标题快照：源对话后来改名不追改——`material/quoted/`
+ * 的目录名也是那一刻定的，追改等于让历史文件名跟着变。
+ */
+export const QuotedConversation = z.object({
+  conversationId: ConversationId,
+  title: z.string(),
+  /** 引用的轮次（**那个对话**内的 seq，从 1 开始）。 */
+  seqs: z.array(z.number().int().positive()).min(1),
+})
+export type QuotedConversation = z.infer<typeof QuotedConversation>
+
+/**
  * ChatTurn：对话里的**一回合**——使用者说的一句话 + 它换来的那条 run。
  *
  * ══════════════════════════════════════════════════════════════════
@@ -1025,6 +1051,11 @@ export const ChatTurn = z.object({
   createdAt: EpochMs,
   /** 建 run 失败时的原因原文（成功则 null）。 */
   error: z.string().nullable(),
+  /**
+   * 这一轮**引用的素材**（D320）：别的对话里的若干轮，落成工作目录里的
+   * `material/quoted/`。没引用就没有这个键（老记录读出来也一样）。
+   */
+  quotedTurns: z.array(QuotedConversation).optional(),
 })
 export type ChatTurn = z.infer<typeof ChatTurn>
 

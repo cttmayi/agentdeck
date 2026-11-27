@@ -23,8 +23,10 @@
 import { copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Store } from '@agentdeck/domain'
-import type { Conversation, Issue, Run, RunId } from '@agentdeck/protocol'
+import type { Conversation, Issue, QuotedConversation, Run, RunId } from '@agentdeck/protocol'
 import { formatRunMessages } from './run-text.ts'
+// ★ D320：引用素材（`ChatTurn.quotedTurns`）也要跟着进素材目录
+import { quotedMaterialPieces } from './quoted-material.ts'
 // ★ 分批第 26 批：从素材里机械抽出"使用者的要求"（见该文件头注与 §10.41）
 import {
   extractRequirements,
@@ -97,6 +99,19 @@ export async function collectMaterial(
   if (run.subject.type === 'conversation') {
     const conversationId = run.subject.id as Conversation['id']
     const allTurns = await store.listChatTurns(conversationId)
+    /*
+     * ★ D320：这一段对话的某些轮次**引用了别的对话**（`ChatTurn.quotedTurns`）。
+     *   那些素材也算"这份做法依据了什么"的一部分，所以要跟着进素材目录。
+     *
+     *   ⚠️ 一律按引用记录**从库里重新读**（`quotedMaterialPieces`），不读聊天工作
+     *      目录里那份副本——素材是证据，而工作目录里的文件 agent 改得到、删得掉。
+     */
+    const quotedRefs: QuotedConversation[] = []
+    for (const turn of allTurns) {
+      for (const ref of turn.quotedTurns ?? []) quotedRefs.push(ref)
+    }
+    const quotedPieces = quotedRefs.length > 0 ? await quotedMaterialPieces(store, quotedRefs) : []
+
     for (const turn of allTurns) {
       const seq = String(turn.seq).padStart(3, '0')
       if (!turn.runId) {
@@ -117,6 +132,9 @@ export async function collectMaterial(
           `## 执行记录\n\n${body === '' ? '（这一轮没有消息）' : body}\n`,
       })
     }
+    // 引用进来的那几段素材：与 `turns/` 平级（`quoted/<标题-短id>/<轮次>.md`），
+    // 每份文件头都写着出处——起草者据此区分"这段对话的活"与"别人对话里的活"。
+    for (const piece of quotedPieces) pieces.push({ relPath: piece.relPath, text: piece.text })
   } else {
     turns = 1
     const messages = await store.listRunMessages(run.id)
