@@ -336,15 +336,20 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
 // ⚠️ 把 agent('…') 里的名字换成你智能体页里真实的智能体
 const 取数 = agent('数据员')
 const 撰稿 = agent('撰稿员')
+const 收尾 = agent('记录员') // 没过要有**一步**把话写下来（原则 3）
 
 // ① 取数 → 成稿（第二个人接着第一个人的产物写）
-await flow([取数, 撰稿], '{{task}}')
+//    交付物是**工作目录里的一份文件**，不是"某一步的对话文本"（原则 1）
+await flow([取数, 撰稿], '{{task}}\\n\\n把周报正文写成一份文件：周报-今天.md（放在工作目录里）')
 
 // ② 你过目：**不重写**，直接把这一版摆到你面前；不满意就带着你的意见重写（最多 3 次）
-await loop(撰稿, gate('这版周报可以发了吗？不满意请说明，我会打回重写'), {
+const 人审 = await loop(撰稿, gate('这版周报可以发了吗？不满意请说明，我会打回重写'), {
   maxRounds: 3,
   reuseOutput: true,
-})`.trimEnd(),
+})
+if (人审.result === 'fail') {
+  await 收尾.run('把人否掉的原因和最后一版正文写到 未通过-今天.md：\\n\\n' + (人审.guard?.message ?? ''))
+}`.trimEnd(),
     summary: '两个人接力写完，再让你放行',
   },
   {
@@ -352,15 +357,44 @@ await loop(撰稿, gate('这版周报可以发了吗？不满意请说明，我�
     name: '写完自动复查（不过就重写）',
     code: `// 写完自动复查：机器把关在前、你放行在后
 // ⚠️ 把 agent('…') 里的名字换成你智能体页里真实的智能体
+
+// ── 判定函数（照抄 api.md §3.2 那一段，别自己缩写）──────────────
+// 为什么不能写成 /通过/.test(意见)，也不能写成 /结论[：:]\\s*(通过)/
+//   ① "不通过" 里也有"通过" ⇒ 会把**没过**判成**过**（最坏的方向：坏稿子放行）；
+//   ② 把关员习惯写「结论：**通过**」，粗体星号夹在冒号和结论之间，\\s* 吃不下它
+//      ⇒ 会把**过了**判成**没过**（真机上就这么白跑了两轮）；
+//   ③ 中途改口时会出现两处「结论」，只有**最后**一处是最终的。
+const 判定 = (意见) => {
+  const 全文 = (Array.isArray(意见) ? 意见.join('\\n') : String(意见 ?? ''))
+    .replace(/[*_\`]/g, '')       // 抹掉 markdown 强调标记
+    .replace(/[：:]/g, ':')       // 全角冒号统一成半角
+  const 末次 = [...全文.matchAll(/结论\\s*:\\s*(不通过|未通过|打回|通过|PASS|FAIL|pass|fail)/g)].at(-1)?.[1]
+  if (末次 === undefined) {
+    return { result: 'fail', message: '没找到「结论：…」，按不通过处理（把关员要写清结论）' }
+  }
+  if (/^(不通过|未通过|打回|FAIL|fail)$/.test(末次)) return { result: 'fail', message: 全文 }
+  return { result: 'pass' }
+}
+
 const 开发 = agent('开发')
-const 复查 = agent('代码审查员', (意见) =>
-  意见.includes('不通过') ? { result: 'fail', message: 意见 } : { result: 'pass' })
+// ★ 把关者每一轮都要**新会话**：它判的是这一版，不该被自己上一轮的结论锚住（见 api.md §4 第 3 条）
+const 复查 = agent('代码审查员', 判定, { resume: false })
+const 收尾 = agent('记录员')
 
-// ① 写 ↔ 复查：不通过就带着意见重写（最多 3 轮）
-await loop(开发, 复查, '{{task}}', { maxRounds: 3 })
+// ① 写 ↔ 复查：不通过就带着意见重写（最多 3 轮）；交付物落在工作目录里的文件
+const 复查结果 = await loop(开发, 复查, '{{task}}\\n\\n把改动说明写成工作目录里的 改动说明-今天.md', {
+  maxRounds: 3,
+})
 
-// ② 机器过了再给你看：不重写，只等你决定
-await loop(开发, gate('改完了，请过目'), { maxRounds: 2, reuseOutput: true })`.trimEnd(),
+if (复查结果.result === 'fail') {
+  await 收尾.run('把两轮复查意见与最后一版说明写到 未通过-今天.md：\\n\\n' + (复查结果.guard?.message ?? ''))
+} else {
+  // ② 机器过了再给你看：不重写，只等你决定
+  const 人审 = await loop(开发, gate('改完了，请过目'), { maxRounds: 2, reuseOutput: true })
+  if (人审.result === 'fail') {
+    await 收尾.run('把你否掉的原因写到 未通过-今天.md：\\n\\n' + (人审.guard?.message ?? ''))
+  }
+}`.trimEnd(),
     summary: '机器先挑一遍毛病，再交给你',
   },
   {
@@ -371,19 +405,23 @@ await loop(开发, gate('改完了，请过目'), { maxRounds: 2, reuseOutput: t
 const 甲 = agent('调研员甲')
 const 乙 = agent('调研员乙')
 const 汇总 = agent('报告撰写员')
+const 收尾 = agent('记录员')
 
-// ① 分头查（同一任务，两个人各查一路）
-const 两路 = await parallel([甲, 乙], '{{task}}')
+// ① 分头查（同一任务，两个人各查一路）——每人把材料写成工作目录里的一份 .md 笔记
+const 两路 = await parallel([甲, 乙], '{{task}}\\n\\n查到的东西写成工作目录里的一份 .md 笔记（文件名带你自己的名字）')
 const 材料 = 两路
   .map((r) => (typeof r.message === 'string' ? r.message : ''))
   .filter((s) => s.trim() !== '')
   .join('\\n\\n')
 
-// ② 合成一份（并行结果由 JS 拼好，再交给一个人收口）
-await flow([汇总], '把下面几路材料整理成一份报告：\\n\\n' + 材料)
+// ② 合成一份：交付物是工作目录里的 报告-今天.md（并行结果由 JS 拼好，再交给一个人收口）
+await flow([汇总], '把下面几路材料整理成一份报告，写成工作目录里的 报告-今天.md：\\n\\n' + 材料)
 
 // ③ 你过目
-await loop(汇总, gate('报告可以发了吗'), { maxRounds: 3, reuseOutput: true })`.trimEnd(),
+const 人审 = await loop(汇总, gate('报告可以发了吗'), { maxRounds: 3, reuseOutput: true })
+if (人审.result === 'fail') {
+  await 收尾.run('把人否的原因写到 未通过-今天.md：\\n\\n' + (人审.guard?.message ?? ''))
+}`.trimEnd(),
     summary: '两路并行查，一份汇总给你',
   },
   {
@@ -395,19 +433,23 @@ const 模块A = agent('模块A负责人')
 const 模块B = agent('模块B负责人')
 const 模块C = agent('模块C负责人')
 const 核验 = agent('合并核验员')
+const 收尾 = agent('记录员')
 
-// ① 三路同时改
-const 三路 = await parallel([模块A, 模块B, 模块C], '{{task}}')
+// ① 三路同时改——每路把自己的改动写成工作目录里的一份 .md 说明
+const 三路 = await parallel([模块A, 模块B, 模块C], '{{task}}\\n\\n把你的改动写成工作目录里的一份 .md 说明（文件名带模块名）')
 const 清单 = 三路
   .map((r) => (typeof r.message === 'string' ? r.message : ''))
   .filter((s) => s.trim() !== '')
   .join('\\n\\n')
 
-// ② 核验 + 给合并顺序
-await flow([核验], '下面几路改动是否互相冲突？给出合并顺序与风险点：\\n\\n' + 清单)
+// ② 核验 + 给合并顺序：交付物是工作目录里的 合并顺序-今天.md
+await flow([核验], '下面几路改动是否互相冲突？给出合并顺序与风险点，写成工作目录里的 合并顺序-今天.md：\\n\\n' + 清单)
 
-// ③ 你决定要不要合
-await gate('改动清单与合并顺序在这，确认后你自己合并')`.trimEnd(),
+// ③ 你决定要不要合（否决也要有人把话写下来）
+const 放行 = await gate('改动清单与合并顺序在这，确认后你自己合并')
+if (放行.result !== 'pass') {
+  await 收尾.run('把人的否决意见写到 未通过-今天.md：\\n\\n' + (放行.message ?? ''))
+}`.trimEnd(),
     summary: '多模块并行改，先核验再交给你',
   },
   {
@@ -417,19 +459,23 @@ await gate('改动清单与合并顺序在这，确认后你自己合并')`.trim
 // ⚠️ 把 agent('…') 里的名字换成你智能体页里真实的智能体
 const 检查 = [agent('测试员'), agent('安全审查员'), agent('文档校对')]
 const 收口 = agent('发布协调员')
+const 收尾 = agent('记录员')
 
-// ① 各查各的
-const 结论 = await parallel(检查, '{{task}}')
+// ① 各查各的——每项把自己的结论写成工作目录里的一份 .md
+const 结论 = await parallel(检查, '{{task}}\\n\\n把你这一项的检查结论写成工作目录里的一份 .md（文件名带你负责的那项）')
 const 汇总材料 = 结论
   .map((r) => (typeof r.message === 'string' ? r.message : ''))
   .filter((s) => s.trim() !== '')
   .join('\\n\\n')
 
-// ② 合成一句结论
-await flow([收口], '把下面几项检查结论汇总成"能不能发布"+ 阻塞项：\\n\\n' + 汇总材料)
+// ② 合成一句结论：交付物是工作目录里的 发布结论-今天.md
+await flow([收口], '把下面几项检查结论汇总成"能不能发布"+ 阻塞项，写成工作目录里的 发布结论-今天.md：\\n\\n' + 汇总材料)
 
-// ③ 你拍板
-await gate('可以发布了吗')`.trimEnd(),
+// ③ 你拍板（否决也要有人把话写下来）
+const 放行 = await gate('可以发布了吗')
+if (放行.result !== 'pass') {
+  await 收尾.run('把人的否决意见写到 未通过-今天.md：\\n\\n' + (放行.message ?? ''))
+}`.trimEnd(),
     summary: '测试 / 安全 / 文档并行查，你来放行',
   },
 ]
