@@ -146,8 +146,37 @@ test('★ await agent → Reply（result/message）——不再包 Handle', asyn
   const r = await run(`const h = agent('写作员')\nawait h`, hooks)
   assert.equal(submitted.length, 1)
   const step = r.steps[0]!
-  assert.equal(step.kind, 'flow')
+  /*
+   * ★ D315：kind 从 `'flow'` 改成 `'agent'`（卡片徽标原来写「流水线」，与标签「执行 · 甲」打架，
+   * 且与真正的多人接力分不开）。这里同时钉住**标签格式**——界面认旧数据（旧记录里这一步
+   * 还存成 `flow`）就靠 `执行 · ` 这个前缀（`workflow-cards.ts` 的 `stepKindOf`），
+   * 标签一漂，那条归一就静默失效、退回「流水线」，所以格式必须钉死在这里。
+   */
+  assert.equal(step.kind, 'agent')
+  assert.equal(step.label, '执行 · 写作员')
   assert.equal(step.runIds.length, 1)
+})
+
+test('★★ loop 标签要带出**把关者**：两道把关在运行画面上分得开', async () => {
+  /*
+   * ★ D315（真机撞到）：`把关循环 · <执行者>` 只带执行者，于是同一条编排里
+   *   机器审校（agent 带解析函数）与人审（gate）**执行者是同一个人**时，两张卡片标签
+   *   一字不差（`把关循环 · AI日报撰稿员` 出现两次），运行画面上分不出哪道是哪道。
+   */
+  const { hooks } = makeHooks({ outputOf: () => '产出' })
+  const 机器 = await run(
+    `const 判 = (意见) => ({ result: 意见.includes('不通过') ? 'fail' : 'pass', message: 意见 })\n` +
+      `await loop(agent('撰稿员'), agent('审校员', 判), '写一份', { maxRounds: 1 })`,
+    hooks,
+  )
+  assert.equal(机器.steps[0]!.label, '把关循环 · 撰稿员 ⇄ 审校员')
+
+  const 人 = await run(
+    `await loop(agent('撰稿员'), gate('这版能发吗'), '写一份', { maxRounds: 1 })`,
+    hooks,
+  )
+  // gate 那句提问可能很长 ⇒ 标签里只写「等人确认」（与徽标词条同一个词，界面不出现两种叫法）
+  assert.equal(人.steps[0]!.label, '把关循环 · 撰稿员 ⇄ 等人确认')
 })
 
 test('★ await flow：链内接力——第二步收到第一步产出', async () => {

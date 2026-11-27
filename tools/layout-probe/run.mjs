@@ -1797,6 +1797,27 @@ const CHECKS = [
   },
   {
     view: '任务',
+    key: 'tasks.wfRunKindBadge',
+    /**
+     * ★ D315（使用者报的："编排的 agent.run 的卡片显示是「流水线」"）：
+     *   单次执行的卡片徽标原来读 `step.kind === 'flow'` ⇒ 写「流水线」，与卡片标签
+     *   「执行 · 甲」打架，且与真正的多人接力（`流水线 · 甲 → 乙`）分不开。
+     *   夹具里的第一张卡**故意是旧数据形状**（`kind: 'flow'` + 标签前缀「执行 · 」）——
+     *   这里量的是"旧记录也能显示成执行者"这条归一，和"loop 的徽标仍是把关循环"。
+     */
+    label:
+      '★★★ 单次执行的卡片徽标是「执行者」（旧记录同样认得出来），把关循环仍是「把关循环」' +
+      '——徽标不许写「流水线」跟卡片标题打架（D315）',
+    ok: (v) => {
+      if (v === null || typeof v !== 'object' || !Array.isArray(v.kindBadges)) return false
+      const 单次 = v.kindBadges.find((b) => b.title.startsWith('执行 · ')) ?? null
+      const 循环 = v.kindBadges.find((b) => b.title.startsWith('把关循环 · ')) ?? null
+      return 单次 !== null && 单次.kind === '执行者' && 循环 !== null && 循环.kind === '把关循环'
+    },
+    show: (v) => JSON.stringify(v?.kindBadges ?? v),
+  },
+  {
+    view: '任务',
     key: 'tasks.wfRunCardFamily',
     /**
      * ★ D284：使用者"突然发现这 1 页不符合 ui-style 的定义"——那页的三个卡片组件曾经
@@ -8172,6 +8193,7 @@ try {
         const fixtureRun = ulid()
         const execRun = ulid()
         const guardRun = ulid()
+        const agentRun = ulid()
         const runDoc = {
           id: fixtureRun,
           issueId: ulid(),
@@ -8179,8 +8201,26 @@ try {
           workDir: null,
           status: 'done',
           steps: [
+            /*
+             * ★ D315：**故意写成旧数据的形状**（`kind: 'flow'` + 标签「执行 · …」——
+             *   使用者现有的运行记录就长这样），用来在真浏览器里量那条归一规则：
+             *   卡片徽标必须显示「执行者」，而不是「流水线」。
+             */
             {
               seq: 0,
+              kind: 'flow',
+              label: '执行 · 探针用的目录执行者',
+              nodeId: null,
+              prompt: '探针夹具：单次执行的步骤（旧数据 kind=flow）',
+              gateText: null,
+              runIds: [agentRun],
+              status: 'done',
+              startedAt: nowMs - 900,
+              finishedAt: nowMs - 700,
+              rounds: [],
+            },
+            {
+              seq: 1,
               kind: 'loop',
               label: '把关循环 · 探针用的目录执行者',
               nodeId: null,

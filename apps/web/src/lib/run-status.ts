@@ -131,6 +131,8 @@ export const WORKFLOW_STEP_STATUS_KEY: Record<string, WebTextId> = {
 
 /** 编排步骤原语 → 词条 id（`workflows.stepKind*`）。 */
 export const WORKFLOW_STEP_KIND_KEY: Record<string, WebTextId> = {
+  // ★ D315：单次执行（引擎新记的 kind）
+  agent: 'workflows.stepKindAgent',
   flow: 'workflows.stepKindFlow',
   parallel: 'workflows.stepKindParallel',
   // 老数据里有 aggregate（早期引擎产出过）⇒ 词条留着，不然那一步会退回"流水线"

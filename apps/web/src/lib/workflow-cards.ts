@@ -336,6 +336,20 @@ function runNode(
  *
  * @param step 引擎记录的步骤（`seq` 稳定 ⇒ 卡片 key 稳定 ⇒ 展开状态在 2s 轮询里留得住）
  */
+/**
+ * 卡片要显示的**原语**。
+ *
+ * ★ D315：引擎从这一版起给单次执行记 `'agent'`；但**已经跑过的记录**（存放在
+ * `workflow-runs/*.json` 里的 `steps[].kind`）还是旧的 `'flow'`——不改数据也能认出来，
+ * 靠的是单次执行那一步的标签格式 `执行 · <名字>`（引擎里唯一一处这样写，
+ * `engine.test.ts` 钉着这个格式；标签一漂这条归一就失效，会退回「流水线」，不会骗人）。
+ *
+ * 真正的多人接力标签是 `流水线 · 甲 → 乙`，kind 也是 flow ⇒ 这里不动它。
+ */
+function stepKindOf(step: { kind: string; label: string }): string {
+  return step.kind === 'flow' && step.label.startsWith('执行 · ') ? 'agent' : step.kind
+}
+
 export function buildCards(
   step: {
     seq: number
@@ -456,7 +470,7 @@ export function buildCards(
     kind: 'step',
     key: `step:${step.seq}`,
     title: step.label,
-    stepKind: step.kind,
+    stepKind: stepKindOf(step),
     status: step.status,
     runId: summaryId,
     preview,

@@ -307,4 +307,40 @@ describe('编排运行画面：每个 run 一张卡片', () => {
     assert.equal(step.children[0].children[0].text, '请过目')
     assert.deepEqual(step.children[1].children.map((c: any) => c.kind), ['run'], '第二轮是执行 run')
   })
+
+  /*
+   * ★★ D315（真机撞到）：单次执行的卡片徽标原来读的是 `flow` ⇒ 写「流水线」，
+   *   而卡片标签写「执行 · 甲」——两句话打架，且与真正的多人接力（kind 也是 flow、
+   *   标签「流水线 · 甲 → 乙」）**肉眼分不开**。
+   *   现在引擎给单次执行记 `agent`；**旧记录**（已存在 `workflow-runs/*.json` 里）还是
+   *   旧的 `flow`，这里钉住"旧数据也能认出来"的归一规则，以及"别把真流水线也归一掉"。
+   */
+  test('★★ 卡片原语：单次执行显示「执行者」；旧记录靠标签前缀认得出来，真流水线不许被归一', () => {
+    const look = {
+      statusOf: () => 'completed',
+      outputOf: (id: string) => `out-${id}`,
+      nameOf: (id: string) => `agent-${id}`,
+      text: {
+        stepWorking: '跑着', noOutput: '没产出', loopReviewing: '把关中',
+        stepWaitingHuman: '等你确认',
+        roundTitle: (n: number) => `第${n}轮`,
+        execMeta: (n: number) => `E${n}`, guardMeta: (n: number) => `G${n}`,
+        stageMeta: (i: number, t: number) => `${i}/${t}`,
+        execLabel: '执行者', guardLabel: '把关者',
+      },
+    }
+    const kindOf = (kind: string, label: string) =>
+      (buildCards(
+        { seq: 0, kind, label, status: 'done', gateText: null, runIds: ['r1'] },
+        look,
+      ) as any).stepKind
+    // 新版引擎记的：agent
+    assert.equal(kindOf('agent', '执行 · 情报员'), 'agent')
+    // 旧记录：kind 还是 flow，靠「执行 · 」前缀认出来
+    assert.equal(kindOf('flow', '执行 · 情报员'), 'agent')
+    // 真流水线：标签是「流水线 · 甲 → 乙」，必须仍是 flow
+    assert.equal(kindOf('flow', '流水线 · 甲 → 乙'), 'flow')
+    // 别的原语不受影响
+    for (const k of ['loop', 'parallel', 'route', 'gate']) assert.equal(kindOf(k, `${k} 的标签`), k)
+  })
 })

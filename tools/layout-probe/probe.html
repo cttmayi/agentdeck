@@ -2619,7 +2619,17 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             const badge = d().querySelector('[data-step-verdict="fail"]')
             const card = badge === null ? null : badge.closest('.tree-card')
             const headStatus = card === null ? null : card.querySelector('.tree-card-head .badge')
+            /*
+             * ★ D315：同一屏顺带量**每张卡的原语徽标**（`badge--sm badge--outline` 那一格）。
+             *   夹具里第一张卡故意写成旧数据（`kind: 'flow'` + 标签「执行 · …」）：
+             *   徽标必须是「执行者」——这一条正是使用者报的那个缺陷（原来写「流水线」）。
+             */
+            const kindBadges = [...d().querySelectorAll('.wf-outputs .tree-card-head')].map((h) => ({
+              title: (h.querySelector('.tree-card-title')?.textContent ?? '').trim(),
+              kind: (h.querySelector('.badge--outline')?.textContent ?? '').trim(),
+            }))
             const out = {
+              kindBadges,
               badgeText: badge === null ? '' : badge.textContent.trim(),
               statusBadge: headStatus === null ? '' : (headStatus.textContent ?? '').trim(),
               cardTitle:
@@ -2627,6 +2637,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
               runStatus: ((detail?.run ?? detail)?.status ?? '').trim(),
               serverVerdicts: steps.map((st) => st.verdict ?? null),
             }
+            facts['tasks.wfRunKindBadge'] = { kindBadges }
             // 回到任务页：这一段把地址切到运行画面去了，后面整段判据都靠任务页的现场
             f.contentWindow.location.hash = '#/tasks'
             await until(() => !!d().querySelector('.list-pane .list-row-main'), 120)

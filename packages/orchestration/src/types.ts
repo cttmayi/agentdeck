@@ -227,7 +227,15 @@ export interface WorkflowStep {
    *   但**持久化的老运行里存在**（实测到 `step 3 aggregate done`）。删掉枚举值会让
    *   那些记录读不出来——与协议里 `RunKind 'review'` 同一处置：留着，读得懂就行。
    */
-  kind: 'flow' | 'parallel' | 'aggregate' | 'loop' | 'route' | 'gate'
+  /**
+   * ★ 2026-11（D315）：加了 `'agent'`——**单次执行自己一类**。
+   *
+   * 原来 `await 甲.run(...)`（没有外层容器的 agent）登记成 `'flow'`，于是卡片徽标写
+   * 「流水线」，而卡片标签写「执行 · 甲」——两句话打架，且与真正的多人接力
+   * （`flow([甲, 乙])`，标签「流水线 · 甲 → 乙」）**肉眼分不开**。
+   * `'aggregate'` 是早期引擎产出过的老值，只为读旧数据留着。
+   */
+  kind: 'agent' | 'flow' | 'parallel' | 'aggregate' | 'loop' | 'route' | 'gate'
   /** 展示名（如"起草 A · 组A"、"gate · 等你确认"）。 */
   label: string
   /** 节点（组 id 或内嵌智能体 id）。gate/并行聚合时可能为 null。 */

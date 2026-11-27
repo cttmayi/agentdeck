@@ -193,6 +193,12 @@ export const workflowsText = {
    *   `'aggregate'`，但**引擎没有任何原语产出它**（`flow` / `parallel` / `loop` /
    *   `route` / `gate` 五个原语，没有 aggregate）——一条永远不会被渲染的词条。
    */
+  /*
+   * ★ D315：单次执行（`await 甲.run(...)`，没有外层容器）原来记成 `flow`、徽标写「流水线」，
+   * 与卡片标签「执行 · 甲」打架，也分不出"一个人干一次"和"几个人接力"。
+   * 现在引擎记 `agent`，徽标用这个词——**「执行者」说清"这一步是一个人"**。
+   */
+  'workflows.stepKindAgent': { zh: '执行者', en: 'Executor' },
   'workflows.stepKindFlow': { zh: '流水线', en: 'Flow' },
   'workflows.stepKindParallel': { zh: '并行', en: 'Parallel' },
   // ⚠️ 老数据里有 `aggregate`（早期引擎产出过），词条保留——删了那一步会显示成"流水线"

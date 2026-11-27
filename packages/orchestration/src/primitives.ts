@@ -281,7 +281,12 @@ export function makePrimitives(env: Env): Primitives {
       const ownsStep = ctx?.owner === undefined
       const step =
         ctx?.owner ??
-        (await env.nextStep('flow', `执行 · ${name}`, `inline:${name}`, input, null))
+        /*
+         * ★ D315：单次执行登记成 `'agent'`（不是 `'flow'`）——见 `WorkflowStep.kind` 的注释。
+         * 标签保持「执行 · 名字」：老记录里这个前缀是**唯一**能认出"这里是单次执行"的线索
+         * （界面按它把旧数据的 `flow` 归一成 `agent`，判据钉着这个格式）。
+         */
+        (await env.nextStep('agent', `执行 · ${name}`, `inline:${name}`, input, null))
       if (step.status === 'done' && step.runIds.length > 0) {
         return { result: 'done', message: lastTextOf(await stepOutputCached(step)) }
       }
@@ -491,9 +496,17 @@ export function makePrimitives(env: Env): Primitives {
         )
       }
       const task = taskOf(input, promptText)
+      /*
+       * ★ D315：标签**带上把关者**——原来只有 `把关循环 · 执行者名`，于是同一条编排里
+       * 两道把关（机器审校 / 人审）的执行者是同一个人时，两张卡片的标签**一字不差**，
+       * 运行画面上分不出哪道是哪道（真机撞到：`把关循环 · AI日报撰稿员` 出现两次）。
+       *
+       * gate 当把关者时不写它那句提问（可能很长），写「等人确认」——与卡片徽标
+       * `workflows.stepKindGate` 用同一个词，界面里不出现两种叫法。
+       */
       const step = await env.nextStep(
         'loop',
-        `把关循环 · ${executor.label ?? '?'}`,
+        `把关循环 · ${executor.label ?? '?'} ⇄ ${guard.judge === 'human' ? '等人确认' : (guard.label ?? '?')}`,
         null,
         task,
         null,
