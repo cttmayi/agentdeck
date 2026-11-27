@@ -74,6 +74,22 @@ export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as con
  * 这是**有意的**方向——把"还在跑"误判成"跑完了"会让界面提前收掉实时日志，
  * 而反过来只是多显示一会儿。
  */
+/**
+ * ★ D317：这一拍**是不是"刚跑完"**——上一拍不是终态（含"还不知道"）、这一拍是终态。
+ *
+ * 为什么要单独一个函数：运行画面靠它决定"该不该把工作目录那一栏重取一次"。
+ * 规则本身只有一行，但**两个方向的错都很容易犯**：
+ *   · 判宽了（只要这一拍是终态就重取）⇒ 每 2 秒轮询都把使用者展开的目录收回一次；
+ *   · 判窄了（只认 `running → completed`）⇒ 打开一条早就跑完的 run 时那一次重取没了。
+ * 所以把它抽出来单测，而不是写在组件的轮询里当一行代码。
+ */
+export function runJustFinished(
+  prev: string | null | undefined,
+  next: string | null | undefined,
+): boolean {
+  return isTerminalRunStatus(next) && !isTerminalRunStatus(prev)
+}
+
 export function isTerminalRunStatus(status: string | null | undefined): boolean {
   if (status === null || status === undefined) return false
   return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)

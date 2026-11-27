@@ -21,6 +21,7 @@
   import type { WebTextId } from '@agentdeck/i18n'
   import { api, type WorkflowRun, type WorkflowStep } from '../lib/api.ts'
   import {
+    runJustFinished,
     runStatusKey,
     workflowRunStatusClass,
     workflowRunStatusKey,
@@ -200,6 +201,14 @@
             try {
               // ⚠️ GET /api/runs/<id> 返回 run 对象**本身**（不是 { run } 包装）
               const d = await api<{ status: string; agentId?: string }>(`/api/runs/${rid}`)
+              /*
+               * ★ D317：**非终态 → 终态**这一跃迁是"它多半刚写完文件"的信号 ⇒ 让工作目录
+               *   那一栏重取一次（`filesTick` 进 `reloadKey`）。
+               *   判据要三种情况一起看：上一拍是"未知"或"非终态"、这一拍是终态 ⇒ 加一；
+               *   其余（一直在跑、一直终态）不加——加多了每 2 秒就把人展开的目录收回一次。
+               */
+              if (runJustFinished(上一拍状态[rid], d.status)) filesTick += 1
+              上一拍状态 = { ...上一拍状态, [rid]: d.status }
               execStatuses = { ...execStatuses, [rid]: d.status }
               if (typeof d.agentId === 'string') {
                 runAgentIds = { ...runAgentIds, [rid]: d.agentId }
@@ -224,6 +233,18 @@
       error = err instanceof Error ? err.message : String(err)
     }
   }
+
+  /**
+   * ★ D317：工作目录那一栏的重取开关（进 `WorkDirTree` 的 `reloadKey`）。
+   *
+   * 与任务页同一个缺陷：那一栏只认 `reloadKey`，而这里传的是 `activeRunId`——run id
+   * 在同一步之内不会变 ⇒ 一条 run 跑完、agent 把产出写进目录后，这一栏**一直停在
+   * 打开那一刻的样子**（使用者："运行完毕没有刷新"）。
+   * 这里加两件事：一条 run **由非终态变成终态**时自动加一；栏头一颗「刷新」。
+   */
+  let filesTick = 0
+  /** 上一拍看到的每条 run 状态——只为认出"非终态 → 终态"这个跃迁。 */
+  let 上一拍状态: Record<string, string> = {}
 
   let timer: ReturnType<typeof setInterval> | null = null
   onMount(() => {
@@ -385,9 +406,22 @@
 
       <!-- ══════════ 右：工作目录树（按任务设定，各步同一目录） ══════════ -->
       <aside class="wf-workdir">
-        <h4>{$t('workflows.workDirTitle')}</h4>
+        <div class="col-head">
+          <h4>{$t('workflows.workDirTitle')}</h4>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm"
+            data-files-refresh
+            onclick={() => (filesTick += 1)}
+          >
+            {$t('files.refresh')}
+          </button>
+        </div>
         {#if activeRunId}
-          <WorkDirTree base={`/api/runs/${activeRunId}`} reloadKey={activeRunId} />
+          <WorkDirTree
+            base={`/api/runs/${activeRunId}`}
+            reloadKey={[activeRunId, String(filesTick)].join('\u0000')}
+          />
         {:else if run?.status === 'running' && currentStep?.kind === 'parallel'}
           <p class="hint">{$t('workflows.parallelRunning')}</p>
         {:else}
@@ -461,7 +495,5 @@
     min-height: 0;
     overflow-y: auto;
   }
-  .wf-workdir h4 {
-    margin: 0 0 var(--sp-2);
-  }
+  /* ★ D317：栏目头那行的间距归 `.col-head`（app.css 一处定义） */
 </style>

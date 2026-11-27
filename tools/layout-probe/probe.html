@@ -2427,6 +2427,149 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           !!d().querySelector('.split-layout .detail-pane'),
         )
         /**
+         * ★★★ D317（使用者："编排任务的工作目录……运行完毕没有刷新，或者可以考虑加一个刷新按钮"）：
+         *
+         *   工作目录那一栏**只认 `reloadKey`**，而运行画面传的是 `activeRunId`——run id
+         *   在同一步之内不变 ⇒ 一条 run 跑完、产出写进目录后，那一栏一直停在打开那一刻。
+         *
+         * 这里在真浏览器里量三件事：
+         *   ① 栏头有「刷新」这颗按钮（`[data-files-refresh]`，在 `.col-head` 里）；
+         *   ② 点它 ⇒ **列表接口真的又被请求一次**（不是装饰按钮）；
+         *   ③ 打开画面时**自动**也重取过一次——那条 run 的终态跃迁
+         *      （`runJustFinished(undefined, 'completed')` ⇒ `filesTick += 1`）。
+         *
+         * ⚠️ 数请求的办法是**包住 iframe 的 fetch**（量完还回去：别的判据还在用它）。
+         *    只量"按钮在不在"是不够的——一颗没有接线的按钮同样绿，而那正是使用者担心的。
+         */
+        facts['workflows.filesRefresh'] = await (async () => {
+          const api = (path, init) =>
+            f.contentWindow.fetch(path, init).then((r) => (r.status === 204 ? null : r.json()))
+          const created = await api('/api/workflows', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name: '探针编排：工作目录刷新',
+              code: "await flow([agent('短名')], '{{task}}')",
+            }),
+          })
+          const wfId = created?.workflow?.id ?? created?.id ?? null
+          if (wfId === null) return { error: '造编排失败', created }
+          const started = await api(`/api/workflows/${wfId}/run`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ prompt: '探针：量工作目录那一栏的刷新' }),
+          })
+          const runId = started?.run?.id ?? null
+          const issueId = started?.issueId ?? started?.run?.issueId ?? null
+          if (runId === null) return { error: '起编排失败', started }
+
+          /*
+           * ⚠️ 先等这条编排**真的开始跑**（第一步提交出 run 来了）再打开画面。
+           *   第一版是"起编排就跳过去量"：那一刻 `steps[].runIds` 还空着 ⇒
+           *   `activeRunId` 为 null ⇒ 那一栏压根不出现（量到 0 次请求，全红空过）。
+           */
+          let 有run = false
+          let 快照 = null
+          for (let i = 0; i < 25; i += 1) {
+            快照 = (await api(`/api/workflow-runs/${runId}`))?.run ?? null
+            if (快照 && (快照.steps ?? []).some((st) => (st.runIds ?? []).length > 0)) {
+              有run = true
+              break
+            }
+            await wait(400)
+          }
+          if (!有run) {
+            return {
+              error: '编排没开始跑（10 秒内没有任何步骤提交出 runId）',
+              runId,
+              steps: (快照?.steps ?? []).map((st) => ({ kind: st.kind, status: st.status, n: (st.runIds ?? []).length })),
+            }
+          }
+
+          /*
+           * 这一栏显示的是"当前/最后一步的最后一条 runId"（与 `activeRunId` 同一个算法）
+           * ——盯它跑完没，就知道"终态跃迁"什么时候该发生。
+           */
+          const 步骤 = 快照?.steps ?? []
+          const 目标step =
+            步骤.find((st) => st.status !== 'done' && (st.runIds ?? []).length > 0) ??
+            步骤.filter((st) => (st.runIds ?? []).length > 0).at(-1) ??
+            null
+          const 目标runId = 目标step ? 目标step.runIds[目标step.runIds.length - 1] : null
+          let 目标状态 = 目标runId === null ? null : ((await api(`/api/runs/${目标runId}`))?.status ?? null)
+
+          // 数「列表接口被请求了几次」（`{base}/files`）
+          const 计数 = { n: 0 }
+          const 原fetch = f.contentWindow.fetch
+          f.contentWindow.fetch = (u, o) => {
+            if (String(u).includes('/files')) 计数.n += 1
+            return 原fetch.call(f.contentWindow, u, o)
+          }
+          try {
+            f.contentWindow.location.hash = `#/workflow-runs/${runId}`
+            await until(() => !!d().querySelector('.wf-run-main'), 120)
+            await until(() => !!d().querySelector('.wf-workdir'), 120)
+            /*
+             * 给"自动重取"那一次留出时间：它发生在**第一拍轮询落地**之后
+             * （`runJustFinished(undefined, 'completed')` ⇒ `filesTick += 1`），
+             * 所以这里等的是"列表接口被请求到第 2 次"，不是干等一段固定时长。
+             */
+            // 先确保那一栏真的挂上了（有 runId 才画树）：第一次列表请求出现
+            const 首取等到 = await until(() => 计数.n >= 1, 40)
+            /*
+             * 再等**它自己那次**（非终态 → 终态的跃迁）。
+             *
+             * ⚠️ 不能干等"假 CLI 跑完"：这一拍的 run 什么时候收口不受控（量过：等 18 秒
+             *   它还是 `running`）。改成**由探针把那条 run 推到终态**（`POST /api/runs/<id>/cancel`
+             *   ⇒ `cancelled`）——这就是"跑完"这个跃迁的确定性版本，界面那一拍的判定
+             *   （`runJustFinished`）一模一样地要触发。
+             */
+            let 自动等到 = false
+            if (目标runId !== null) {
+              await api(`/api/runs/${目标runId}/cancel`, { method: 'POST' })
+              for (let i = 0; i < 40; i += 1) {
+                await wait(300)
+                目标状态 = (await api(`/api/runs/${目标runId}`))?.status ?? 目标状态
+                if (['completed', 'failed', 'cancelled'].includes(目标状态 ?? '')) break
+              }
+              自动等到 = await until(() => 计数.n >= 2, 40)
+            }
+            const btn = d().querySelector('.wf-workdir [data-files-refresh]')
+            const 打开时计数 = 计数.n
+            if (btn === null) return { error: '栏头没有「刷新」按钮（.wf-workdir [data-files-refresh]）' }
+            btn.click()
+            await new Promise((r) => setTimeout(r, 400))
+            const 点击后计数 = 计数.n
+            return {
+              目标runId: 目标runId,
+              目标状态: 目标状态,
+              首取等到: 首取等到,
+              有按钮: true,
+              按钮文案: (btn.textContent ?? '').trim(),
+              在栏目头里: btn.closest('.col-head') !== null,
+              自动等到: 自动等到,
+              打开时请求数: 打开时计数,
+              点击后请求数: 点击后计数,
+              自动重取: 打开时计数 >= 2,
+              点击真的重取: 点击后计数 > 打开时计数,
+            }
+          } finally {
+            f.contentWindow.fetch = 原fetch
+            /*
+             * ⚠️ 量完**收拾干净**：这条夹具会在任务列表里多一行带徽标的长标题
+             *   （实测 66px，而那一页其余行是 64px）⇒ `skeleton.rowMetrics` 的
+             *   "页内行高恒定 ≤1px" 会跟着红。那不是我的改动碰坏了列表，是夹具的
+             *   内容把它撑高了——所以让夹具自己退场，而不去动那条判据的阈值
+             *   （`docs/design/operations-discipline.md` §8：意图没变，判据不能删）。
+             */
+            await api(`/api/issues/${issueId}`, { method: 'DELETE' }).catch(() => null)
+            await api(`/api/workflows/${wfId}`, { method: 'DELETE' }).catch(() => null)
+            f.contentWindow.location.hash = '#/tasks'
+            await until(() => !!d().querySelector('.list-pane .list-row-main'), 120)
+          }
+        })()
+
+        /**
          * ★★★ 2026-11（D166）：**编排运行画面（三栏）的三栏都要能自己滚**。
          *
          * 使用者报的：「编排任务的卡片 多个卡片导致很高，也没有显示出滚动条来」。
@@ -8052,6 +8195,46 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (again.includes('取不到工作目录的文件')) {
               errors.push('任务详情那一栏等完之后变成了"取不到"')
               return false
+            }
+            /*
+             * ★★ D317（使用者："编排任务的工作目录……运行完毕没有刷新，或者可以考虑
+             *   加一个刷新按钮"）：这一栏**只认 `reloadKey`**，而任务页传的是
+             *   `activeRun.runId`——run id 跑完不变 ⇒ agent 写进目录的产出永远看不到。
+             *
+             * 量两件事：栏头那颗「刷新」在不在、**点它是不是真的又取了一次**。
+             * ⚠️ 只量"按钮在不在"不够——一颗没接线的按钮同样绿。数请求靠包住 iframe
+             *   的 fetch（量完还回去，后面几条判据还在用）。
+             * ⚠️ 只在第一条能列出东西的任务上量一次（`facts[...] === undefined`）；
+             *   循环里每一条都点一次会把同一个事实写成几个版本，读数就成了"最后一次"。
+             */
+            if (facts['tasks.filesRefresh'] === undefined) {
+              const nowAside = d().querySelector('.detail-pane aside.result-files') ?? aside
+              const btn = nowAside.querySelector('[data-files-refresh]')
+              if (btn === null) {
+                facts['tasks.filesRefresh'] = { 有按钮: false }
+              } else {
+                const 计数 = { n: 0 }
+                const 原fetch = f.contentWindow.fetch
+                f.contentWindow.fetch = (u, o) => {
+                  if (String(u).includes('/files')) 计数.n += 1
+                  return 原fetch.call(f.contentWindow, u, o)
+                }
+                try {
+                  const 前 = 计数.n
+                  btn.click()
+                  await wait(600)
+                  facts['tasks.filesRefresh'] = {
+                    有按钮: true,
+                    按钮文案: (btn.textContent ?? '').trim(),
+                    在栏目头里: btn.closest('.col-head') !== null,
+                    点击前请求数: 前,
+                    点击后请求数: 计数.n,
+                    点击真的重取: 计数.n > 前,
+                  }
+                } finally {
+                  f.contentWindow.fetch = 原fetch
+                }
+              }
             }
             // ★ D69.12：点「看完整日志」不该有**外置滚动条**（使用者报双滚动条：
             //   .log 内置一条 + 详情栏又一条）。正解：日志视图时详情栏切成

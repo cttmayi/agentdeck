@@ -3753,6 +3753,24 @@ const CHECKS = [
   },
   {
     view: '任务',
+    key: 'tasks.filesRefresh',
+    label:
+      '★★★ D317：任务详情那栏有「刷新」，且**点它真的又取了一次**（它只认 `reloadKey`，`activeRun.runId` 跑完不变 ⇒ 不点/不接线的话产出永远看不到——使用者："运行完毕没有刷新"）——要求按钮在栏目头（`.col-head`）里、点击后列表接口多来一次请求',
+    ok: (v) =>
+      v?.有按钮 === true && v?.在栏目头里 === true && v?.点击真的重取 === true,
+    show: (v) => String(JSON.stringify(v)),
+  },
+  {
+    view: '任务',
+    key: 'workflows.filesRefresh',
+    label:
+      '★★★ D317：编排运行画面那栏的「工作目录」**跑完会自动重取、也能手动刷新**——打开画面后列表接口至少被请求 2 次（挂载那次 + 终态跃迁 `runJustFinished` 那次），再点「刷新」再多一次；按钮要在 `.col-head` 里',
+    ok: (v) =>
+      v?.有按钮 === true && v?.在栏目头里 === true && v?.自动重取 === true && v?.点击真的重取 === true,
+    show: (v) => String(JSON.stringify(v)),
+  },
+  {
+    view: '任务',
     key: 'tasks.filesColumnStillRenders',
     label:
       '★★ 任务详情结果区**右侧栏**照旧能列（D69.9.1 文件回右侧栏、不折叠——使用者：高频项；共用组件那条路径没坏：base 传错会表现成"取不到"或一直骨架屏，两者肉眼都不明显）——要求真的拿到东西，且**不许**出现"取不到"那一块',

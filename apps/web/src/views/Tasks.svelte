@@ -347,6 +347,15 @@ import ListRow from '../components/ListRow.svelte'
 
   let activeRun: RunSummary | null = null
   /**
+   * ★ D317：工作目录那一栏的重取开关（它进 `WorkDirTree` 的 `reloadKey`）。
+   *
+   * 为什么需要：那一栏**只认 `reloadKey`**（`WorkDirTree` 一句 `if (reloadKey !== loadedKey) reset()`），
+   * 而任务页传的是 `activeRun.runId`——run id 跑完不变 ⇒ agent 写进目录的产出永远看不到
+   * （使用者："运行完毕没有刷新"）。聊天页与沉淀页早就是这个写法（`filesTick` / `reloadTick`），
+   * 这里补齐：**跑完自动加一**（`RunLog` 的 `onterminal`）+ 栏头一颗「刷新」。
+   */
+  let filesTick = 0
+  /**
    * 「沉淀技能」这个按钮什么时候能点：**这条 run 跑完了**。
    *
    * ⚠️ D80：这里原来还有一道"置灰门"——要**有用户反馈或者审核过**才许沉淀
@@ -1263,13 +1272,26 @@ import ListRow from '../components/ListRow.svelte'
           </div>
 
           <aside class="result-files">
-            <h4>{$t('files.heading')}</h4>
+            <div class="col-head">
+              <h4>{$t('files.heading')}</h4>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-files-refresh
+                onclick={() => (filesTick += 1)}
+              >
+                {$t('files.refresh')}
+              </button>
+            </div>
             <!--
               工作目录那一栏现在与聊天**共用**一个组件（`WorkDirTree.svelte`）：
               两处的差别只有"问谁"——这里按某次执行的目录问。判据（排序、注入物
               弱化、一次一层、取不到时说什么）都在那一个组件里，见它的注释。
             -->
-            <WorkDirTree base={`/api/runs/${activeRun.runId}`} reloadKey={activeRun.runId} />
+            <WorkDirTree
+              base={`/api/runs/${activeRun.runId}`}
+              reloadKey={[activeRun.runId, String(filesTick)].join('\u0000')}
+            />
           </aside>
         </div>
       {:else}
@@ -1277,7 +1299,16 @@ import ListRow from '../components/ListRow.svelte'
              一条消息的序号"。`since` 的语义是"跳过它及之前的一切"，于是打开一条
              已经跑完的任务时全部历史都被跳过 —— 日志空的，agent 的最后产出看不到。
              订阅游标现在由 RunLog 自己持有，父组件没有机会传错。 -->
-        <RunLog runId={activeRun.runId} onterminal={() => void refresh()} fill />
+        <RunLog
+          runId={activeRun.runId}
+          onterminal={() => {
+            // ★ D317：这一轮多半刚把产出写进工作目录 ⇒ 那一栏顺手重取一次
+            //    （与聊天页 `RunLog` 的 `onterminal` 同一个写法、同一个理由）
+            filesTick += 1
+            void refresh()
+          }}
+          fill
+        />
       {/if}
 
       {#if !logMode}
@@ -1589,9 +1620,8 @@ import ListRow from '../components/ListRow.svelte'
     padding-left: var(--sp-4);
   }
 
-  .result-files h4 {
-    margin: 0 0 var(--sp-2);
-  }
+  /* ★ D317：栏目头那行的间距归 `.col-head`（app.css 一处定义），这里不再给 h4 写 margin */
+
 
   /*
     人的三个出路共用那一个输入框（D46 + D47）。
