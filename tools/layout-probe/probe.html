@@ -14282,6 +14282,45 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
           })
           /**
+           * ★★ D322（使用者："引用对话，列表的的名字都没有出来，完全看不到是什么"）：
+           *   逐行量**名字**——文字在不在、宽度够不够。顺便把弹窗的 DOM 摘要带出来，
+           *   免得下一次又只能靠猜（这条判据第一版只量了"行在不在"，名字空了照样绿）。
+           */
+          facts['chat.quotePickerRowNames'] = need('每一行都能看出是哪一段对话（名字真的画出来了）', () => {
+            const picker = d().querySelector('[data-quote-picker]')
+            if (!picker) return null
+            const rows = [...picker.querySelectorAll('[data-quote-row]')].map((row) => {
+              const nameEl = row.querySelector('.quote-row-title')
+              const r = nameEl ? nameEl.getBoundingClientRect() : null
+              return {
+                id: (row.getAttribute('data-quote-row') ?? '').slice(-6),
+                名字: (text(nameEl) ?? ''),
+                宽: r ? Math.round(r.width) : 0,
+                高: r ? Math.round(r.height) : 0,
+              }
+            })
+            /*
+             * 宽度链一起量：名字被压成 0px 时，只看"文字在不在"是看不出根因的
+             * （这条判据第一版就是这么绿着过的）。谁把它挤没了，一量就知道。
+             */
+            const w = (el) => (el ? Math.round(el.getBoundingClientRect().width) : -1)
+            const row0 = picker.querySelector('[data-quote-row]')
+            const label0 = row0 ? row0.querySelector('.quote-row-main') : null
+            const name0 = row0 ? row0.querySelector('.quote-row-title') : null
+            return {
+              rows,
+              行数: rows.length,
+              每行都有名字: rows.every((x) => x.名字 !== '' && x.宽 > 8),
+              宽度链: {
+                弹窗: w(d().querySelector('.modal')),
+                行: w(row0),
+                名字: w(name0),
+                勾选框: row0 ? w(row0.querySelector('input[type="checkbox"]')) : -1,
+              },
+            }
+          })
+
+          /**
            * 没选轮次时确认键按不动；勾一段对话之后它会亮，并且按钮上写着"引用这 N 轮"。
            * ⚠️ 写成 `await (async ...)()` 而不是 `need(异步函数)`：`need` 把回调整份交给
            *   同步求值，异步回调会原样存进事实里（第一次就是这么存了个空对象）。
@@ -14303,11 +14342,22 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             click(box)
             await wait(600)
             const after = d().querySelector('[data-quote-confirm]')
+            // 勾上之后**当场**看看那一行的轮次列表画出来没有
+            const 轮次行 = [...d().querySelectorAll('[data-quote-picker] .quote-turn')].map((row) =>
+              [...row.querySelectorAll('span')].map((sp) => ({
+                字: (text(sp) ?? '').slice(0, 20),
+                宽: Math.round(sp.getBoundingClientRect().width),
+              })),
+            )
             return {
               没选时禁用,
               勾上了: true,
               勾上后可用: after ? after.disabled !== true : false,
               按钮文字: after ? (text(after) ?? '') : '',
+              轮次行数: 轮次行.length,
+              每行都看得见: 轮次行.length > 0 && 轮次行.every((x) => x.every((y) => y.宽 > 8)),
+              轮次首行: 轮次行[0] ?? [],
+              报错: d().querySelector('[data-quote-picker] .notice')?.textContent ?? '',
             }
           })()
         }
@@ -14349,6 +14399,27 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
             await wait(500)
           })()
+
+          /**
+           * ★ D322：轮次那几行同理——勾了对话之后每一行要看得见「第 n 轮」与那句原话。
+           *   （勾选框被全局 `input { width: 100% }` 撑满时，这里也会是一片空白。）
+           */
+          /**
+           * ★★ D322：**勾选状态要活下来**——上面那一步勾好之后，这里再越过一次列表刷新
+           *   看一眼：勾选框还是勾着的、轮次列表还在。（第一版在这里量出"勾着但轮次是空的"，
+           *   根因不在轮次，而在勾选框被全局样式撑满整行把名字挤没了。）
+           */
+          facts['chat.quoteSelectionSurvives'] = need('勾着的对话要一直是勾着的（不与界面上的勾选框打架）', () => {
+            const rows = [...d().querySelectorAll('[data-quote-picker] [data-quote-row]')]
+            const 勾着的 = rows.filter(
+              (r) => r.querySelector('input[type="checkbox"]')?.checked === true,
+            )
+            return {
+              勾着的行数: 勾着的.length,
+              勾着的行还带着轮次: 勾着的.length > 0 &&
+                勾着的.every((r) => r.querySelectorAll('.quote-turn').length > 0),
+            }
+          })
 
           /**
            * ★★ D321：**挂件跟着对话跑**。勾了源对话并确认 ⇒ 输入条上方出现挂件；

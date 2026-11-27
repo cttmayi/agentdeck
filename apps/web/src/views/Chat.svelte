@@ -551,6 +551,19 @@
     return quoteSel.find((ref) => ref.conversationId === conversationId)
   }
 
+  /**
+   * ★★ D322：模板里**不要再调 `selOf()`**——`{#if selOf(c.id) !== undefined}` 这种写法
+   *   的依赖是**编译期**认的：`selOf` 只是个普通函数，编译器不知道它读了 `quoteSel`，
+   *   于是 `quoteSel` 变了模板**不会重算**（点勾选框 → 状态确实变了、底栏按钮也亮了，
+   *   但那一行的轮次列表永远不出现；使用者看到的正是"勾了没反应、什么都看不到"）。
+   *   改成读一个派生变量（它的依赖是 `quoteSel`，编译器认）。
+   *   ⚠️ 踩过的坑：D320 那版就是这么写的，探针只量了"行在不在"，所以一直绿着。
+   */
+  $: quoteSelById = quoteSel.reduce<Record<string, QuotedConversation>>((map, ref) => {
+    map[ref.conversationId] = ref
+    return map
+  }, {})
+
   /** 一段对话的轮次（没展开过就去拉一次；拉失败只报错，不挡住别的对话）。 */
   async function ensureQuoteTurns(conversationId: string): Promise<ChatTurnView[]> {
     const cached = quoteTurns[conversationId]
@@ -2059,19 +2072,20 @@
         {#each quoteCandidates as c (c.id)}
           <!--
             ⚠️ 不用 `{@const}`：它会把块体变成函数作用域，里面的 `$t(...)` 就变成
-            "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里直接调 `selOf()`。
+            "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里读派生变量
+            `quoteSelById[c.id]`，不套 `{@const}`。
           -->
           <div class="quote-row" data-quote-row={c.id}>
             <label class="quote-row-main">
               <input
                 type="checkbox"
-                checked={selOf(c.id) !== undefined}
+                checked={quoteSelById[c.id] !== undefined}
                 onchange={() => void toggleQuoteConversation({ id: c.id, title: c.title })}
               />
               <span class="quote-row-title ellipsis">{c.title || $t('chat.untitled')}</span>
               <span class="faint fs-xs">{$t('chat.turnCount', { count: c.turnCount })}</span>
             </label>
-            {#if selOf(c.id) !== undefined}
+            {#if quoteSelById[c.id] !== undefined}
               {#if (quoteTurns[c.id] ?? []).length === 0 && quoteBusy}
                 <p class="hint">{$t('chat.quoteTurnsLoading')}</p>
               {:else}
@@ -2080,7 +2094,7 @@
                     <label class="quote-turn">
                       <input
                         type="checkbox"
-                        checked={(selOf(c.id)?.seqs ?? []).includes(t.seq)}
+                        checked={(quoteSelById[c.id]?.seqs ?? []).includes(t.seq)}
                         onchange={() => toggleQuoteSeq(c.id, t.seq)}
                       />
                       <span class="faint fs-xs">{quoteTurnText(t.seq)}</span>
@@ -2207,6 +2221,22 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
   }
+  /*
+   * ★★ D322（使用者："引用对话，列表的的名字都没有出来，完全看不到是什么"）：
+   *   全局 `input { width: 100% }`（单行输入框那条规矩）**也会作用到勾选框**——
+   *   实测勾选框被撑到 562px，把名字挤成 0px（文字在、宽度 0，看上去就是一片空白）。
+   *   这里把勾选框按"原生大小"放回去（`width:auto` + `flex:0 0 auto`）。
+   *   ⚠️ 与 `AgentForm` 的 `.entry-option input { width: auto }` 同一做法：这是**这一行
+   *      自己的排布**，不是重新定义控件的长相（后者只在 `app.css`）。
+   */
+  .quote-row-main input,
+  .quote-turn input {
+    width: auto;
+    height: auto;
+    margin: 0;
+    flex: 0 0 auto;
+  }
+
   .quote-row-main {
     display: flex;
     align-items: center;

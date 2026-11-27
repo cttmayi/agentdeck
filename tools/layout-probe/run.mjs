@@ -3395,6 +3395,24 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.quotePickerRowNames',
+    label: '★★ 候选每一行都看得出是哪一段对话（名字真的画出来、宽度够）',
+    ok: (v) => v !== null && typeof v === 'object' && v['每行都有名字'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `${v['行数']} 行：${(v['rows'] ?? []).map((r) => `${r['名字'] || '（空）'} ${r['宽']}px`).join(' / ')}`,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quoteSelectionSurvives',
+    label: '★ 勾着的对话要一直是勾着的（界面上的勾选框与选择状态不许打架）',
+    ok: (v) =>
+      v !== null && typeof v === 'object' && v['勾着的行数'] > 0 && v['勾着的行还带着轮次'] === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `${v['勾着的行数']} 行`),
+  },
+  {
+    view: '聊天',
     key: 'chat.quotePickerNoEmptyChats',
     label: '★★ 候选是**全部**别的对话里**有轮次的**那些（不受左栏搜索影响，也不列勾了没反应的空气泡）',
     ok: (v) =>
@@ -3424,14 +3442,20 @@ const CHECKS = [
   {
     view: '聊天',
     key: 'chat.quoteConfirmGated',
-    label: '★ 没选轮次时确认键按不动，勾一段对话之后才亮',
+    label: '★ 没选轮次时确认键按不动，勾一段对话之后才亮（并且那一行的轮次真的画出来了）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v['没选时禁用'] === true &&
       v['勾上了'] === true &&
-      v['勾上后可用'] === true,
-    show: (v) => (v === null || typeof v !== 'object' ? String(v) : String(v['按钮文字'] ?? '')),
+      v['勾上后可用'] === true &&
+      // ★ D322：勾了之后那一行的轮次要**真的画出来**（这次就是"按钮亮了、轮次是空的"）
+      v['轮次行数'] > 0 &&
+      v['每行都看得见'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `${v['按钮文字'] ?? ''}　${v['轮次行数']} 轮`,
   },
   {
     view: '聊天',
