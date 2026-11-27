@@ -1782,6 +1782,21 @@ const CHECKS = [
   },
   {
     view: '任务',
+    key: 'tasks.wfRunLoopVerdict',
+    label:
+      '★★★ 把关循环没过：卡片头上出现「未通过」角标，而**同一张卡的状态仍是「完成」**' +
+      '（"跑完了"与"没过"是两件事）——夹具是一条终态的编排 run，接口里 steps[].verdict 真是 fail（D310）',
+    ok: (v) =>
+      v !== null &&
+      typeof v === 'object' &&
+      v.badgeText === '未通过' &&
+      v.statusBadge === '完成' &&
+      Array.isArray(v.serverVerdicts) &&
+      v.serverVerdicts.includes('fail'),
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '任务',
     key: 'tasks.wfRunCardFamily',
     /**
      * ★ D284：使用者"突然发现这 1 页不符合 ui-style 的定义"——那页的三个卡片组件曾经
@@ -7222,6 +7237,13 @@ const PROBE_CHAT_LONG_HEAD =
   ' 结束。'
 const PROBE_DRAFT_MARKER = 'PROBE-STUB-DRAFT-ONLY'
 
+/*
+ * ★ D310 起初的设计是"让假 CLI 回来驱动一条真的会超轮的编排"（记号 `PROBE-D310`）。
+ * 它被**放弃**了，理由记在 `verdictRunId` 那里（虚拟时钟 / RunLog 的 SSE 让探针量不出结果）。
+ * 那一段的实现（记号常量 + 假 CLI 的两个分支）一并删掉——留着就是"存在但没有任何代码
+ * 会走到"的死路径，而本仓库最恨这种缺陷（硬约束 5）。
+ */
+
 /**
  * ★ 2026-11（智能体生成者，D109）：假 CLI 的生成者分支。
  *
@@ -7510,6 +7532,21 @@ try {
   //    **要量那一栏的那一刻**自己建（见 probe.html 里 `chatEnsureFixtureConversation`）。
   const chatFilesDir = path.join(SCRATCH, 'chat-files-wd')
   let chatFilesWorkDir = ''
+  /**
+   * ★ D310：**把关循环没过的夹具 run** 的 id。
+   *
+   * 为什么要夹具、而不是像探针里别处那样真跑一条编排：真跑那条我试过了，**量不出来**——
+   *   · 要等两条 CLI 跑完，而探针的时钟是虚拟的（任务队列空的中段直接跳过，SSE 开着时
+   *     干脆不走），`wait()`/`until()` 都不作数；改成 `performance.now()` 忙等能等到，
+   *     但那条 run 的 RunLog 会开 SSE，于是虚拟时间被冻住、dump 永远写不出来（实打实
+   *     超时一次、10 分钟）；
+   *   · 排查成本落在"探针为什么挂住"，而不是"角标画没画"。
+   *
+   * 所以分工：**"引擎真的把判定写进步骤"由 `engine.test.ts` 钉**（真跑、假 submit）；
+   *   **"界面把步骤上的判定画成「未通过」"由探针钉**（一条**终态**的夹具 run，
+   *   没有 SSE、没有等待）。夹具的形状是照真机产出抄的（见 `verdict: 'fail'` 那个字段）。
+   */
+  let verdictRunId = ''
   try {
     // 用 `fs.*Sync`（与上面工具夹具同一套）：这一段在起 daemon 之前跑，同步更直白
     const put = (rel, text) => {
@@ -8118,6 +8155,56 @@ try {
           at: now - 27_000,
         })
       }
+      /*
+       * ★ D310：**把关循环超轮（未通过）的那条夹具 run**。
+       *
+       * 形状照真机产出抄：`status: 'done'` + 步骤 `status: 'done'` + `verdict: 'fail'`
+       * （"关关完了"与"没过"是两件事，正是要画出来的那一对）。**必须是终态**：
+       * 非终态会被 daemon 起时的 `reconcileInterruptedRuns` 收成 failed，量到的就是
+       * 另一屏（探针里为这个坑写过两次注释了）。
+       *
+       * ⚠️ 直接写 `workflow-runs/<id>.json`（daemon 起时从磁盘读，`FileStore` 不管这一族）。
+       * ⚠️ `issueId` 是随手编的一个 ULID：**没有**对应 issue ⇒ 这条不会出现在任务列表里，
+       *    于是不会把后面「列表行高 ≤1px」那条判据带红（不用再像上一版那样靠删 issue 来清场）。
+       */
+      {
+        const nowMs = Date.now()
+        const fixtureRun = ulid()
+        const execRun = ulid()
+        const guardRun = ulid()
+        const runDoc = {
+          id: fixtureRun,
+          issueId: ulid(),
+          workflowId: ulid(),
+          workDir: null,
+          status: 'done',
+          steps: [
+            {
+              seq: 0,
+              kind: 'loop',
+              label: '把关循环 · 探针用的目录执行者',
+              nodeId: null,
+              prompt: '请审核下面这份产出，给出审核意见。\n意见里明确「通过」或「不通过」；不通过时说明要改什么。',
+              gateText: null,
+              runIds: [execRun, guardRun],
+              status: 'done',
+              startedAt: nowMs - 500,
+              finishedAt: nowMs,
+              rounds: [{ runIds: [execRun, guardRun], gate: null }],
+              verdict: 'fail',
+            },
+          ],
+          gateFeedback: null,
+          taskAppend: null,
+          error: null,
+          createdAt: nowMs - 600,
+          updatedAt: nowMs,
+        }
+        const dir = path.join(dataDir, 'workflow-runs')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, `${fixtureRun}.json`), `${JSON.stringify(runDoc, null, 2)}\n`)
+        verdictRunId = fixtureRun
+      }
     } finally {
       await store.close()
     }
@@ -8456,6 +8543,7 @@ try {
         `&crystalNoOutput=${encodeURIComponent(crystalFixture.noOutputRunId)}` +
         `&crystalSource=${encodeURIComponent(crystalFixture.sourceRunId)}` +
         `&crystalRevised=${encodeURIComponent(crystalFixture.revisedRunId)}` +
+        `&verdictRun=${encodeURIComponent(verdictRunId)}` +
         `&localSkillsDir=${encodeURIComponent(fixtureLocalSkillsRoot)}` +
         (chatFilesWorkDir ? `&chatFilesWorkDir=${encodeURIComponent(chatFilesWorkDir)}` : '') +
         // 分批第 30 批：`PROBE_IFRAME_H` 换 iframe 高度，用来量"窗口高/矮时界面是否自适应"。

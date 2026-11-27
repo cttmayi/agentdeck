@@ -235,6 +235,20 @@ export interface WorkflowStep {
   rounds?: Array<{ runIds: RunId[]; gate: string | null }>
   /** gate 的等待文案。 */
   gateText: string | null
+  /**
+   * ★ 2026-11（D310）：**这一关的结论**（只有 `loop` 会写）。
+   *
+   * 为什么要有它：`loop` 超轮时 `Reply.result` 是 `'fail'`，而**步骤状态仍然是
+   * `'done'`**（关是关完了，只是没通过——编排之后还要往失败分支走）。于是运行画面上
+   * "两轮没过"和"两轮过了"的卡片长得一模一样，使用者原话："有没有机会卡片上显示 FAIL，
+   * 让我知道 FAIL 后走到了这个流程来。"
+   *
+   * 原先这个判定只活在内存里的 `Reply` 里，编排往下走一步就丢了；现在记进步骤
+   * （落盘是 `JSON.stringify(run)` 整体写、接口原样发，所以字段自己跟着走）。
+   *
+   * ⚠️ 老运行没有这个字段 ⇒ 界面不画（与 `rounds` 同一处置）。
+   */
+  verdict?: 'pass' | 'fail'
   status: 'pending' | 'running' | 'done' | 'failed' | 'waiting-human' | 'skipped'
   startedAt: number | null
   finishedAt: number | null

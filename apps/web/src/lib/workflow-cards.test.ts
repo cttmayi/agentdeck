@@ -142,6 +142,44 @@ describe('编排运行画面：每个 run 一张卡片', () => {
     assert.equal(stepExpanded(false, 'waiting-human'), false)
   })
 
+  test('★★ 卡片树要带上关的结论（D310）：loop 超轮 ⇒ verdict fail，老数据 ⇒ null', () => {
+    /*
+     * 使用者："有没有机会卡片上显示 FAIL，让我知道 FAIL 后走到了这个流程来。"
+     * 卡片树是界面唯一的取数口，所以判定必须经由这里——否则界面拿不到，
+     * 引擎记下来的东西等于没记（这个仓库最恨的"字段在、就是没人读"）。
+     */
+    const look = {
+      statusOf: () => 'completed',
+      outputOf: (id: string) => `out-${id}`,
+      nameOf: (id: string) => `agent-${id}`,
+      text: {
+        stepWorking: '跑着', noOutput: '没产出', loopReviewing: '把关中',
+        stepWaitingHuman: '等你确认',
+        roundTitle: (n: number) => `第${n}轮`,
+        execMeta: (n: number) => `E${n}`, guardMeta: (n: number) => `G${n}`,
+        stageMeta: (i: number, t: number) => `${i}/${t}`,
+        execLabel: '执行者', guardLabel: '把关者',
+      },
+    }
+    const failed = buildCards(
+      { seq: 0, kind: 'loop', label: '把关循环', status: 'done', gateText: null, runIds: ['e1', 'g1'], verdict: 'fail' },
+      look,
+    )
+    assert.equal((failed as any).verdict, 'fail', '引擎记的 fail 要传到卡片上')
+    assert.equal((failed as any).status, 'done', '状态仍是 done——"跑完了"和"没过"是两件事')
+    const passed = buildCards(
+      { seq: 1, kind: 'loop', label: '把关循环', status: 'done', gateText: null, runIds: ['e2', 'g2'], verdict: 'pass' },
+      look,
+    )
+    assert.equal((passed as any).verdict, 'pass')
+    // 老运行（没有这个字段）⇒ null，界面不画角标（与 rounds 同一处置）
+    const old = buildCards(
+      { seq: 2, kind: 'loop', label: '把关循环', status: 'done', gateText: null, runIds: ['e3', 'g3'] },
+      look,
+    )
+    assert.equal((old as any).verdict, null)
+  })
+
   test('★★ 卡片树：loop 的两轮 → 两个 RoundCard，各含执行/把关；gate 把关挂 GateCard', () => {
     const st = (id: string) => ({ e1: 'completed', g1: 'completed', e2: 'running' })[id]
     const look = {

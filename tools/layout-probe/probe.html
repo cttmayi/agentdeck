@@ -2581,6 +2581,59 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
            *   整页形态的栏头由上面的 `tasks.wfRunHead` 在真 Chrome 里量。
            */
           /*
+           * ★★ D310：**把关循环没过的判定要显示在卡片上**。
+           *
+           * 使用者原话："有没有机会卡片上显示 FAIL，让我知道 FAIL 后走到了这个流程来。"
+           *
+           * ⚠️ 这一条量的是**界面**，不是引擎：夹具是一条**终态**的编排 run（`verdict: 'fail'`，
+           *    在 `run.mjs` 里落盘、不用任何等待）。为什么不在探针里真跑一条会超轮的编排——
+           *    试过了，时间轴对不上：真要等两条 CLI 跑完，而探针的时钟是虚拟的（任务队列空的
+           *    中段直接跳过、RunLog 的 SSE 一开干脆冻住），改成 `performance.now()` 忙等能等到，
+           *    但那条 run 的 SSE 会让 dump 永远写不出来（实打实超时一次、十分钟）。
+           *    "引擎真的把判定写进步骤"由 `engine.test.ts` 单独钉（真跑、假 submit）；
+           *    两条合起来才是一句完整的话：判定被写下来、**且**被画出来。
+           *
+           * 量四件事：
+           *   ① 卡片头上有 `[data-step-verdict="fail"]`（不是靠标题里塞字）；
+           *   ② 那三个字是「未通过」；
+           *   ③ **同一张卡的状态仍是「完成」**——"跑完了"与"没过"是两件事，混了就是假信息；
+           *   ④ 接口里 `steps[].verdict` 真的是 `fail`（界面不是自己猜出来的）。
+           */
+          facts['tasks.wfRunLoopVerdict'] = await (async () => {
+            /** 夹具 run 的 id 从 URL 传（与别的夹具一个理由：探针不许猜"列表里第一条"）。 */
+            const fixtureRunId = new URLSearchParams(location.search).get('verdictRun') ?? ''
+            if (fixtureRunId === '') return { error: '没拿到夹具 run 的 id（`&verdictRun=`）' }
+            const api = (path) =>
+              f.contentWindow.fetch(path).then((r) => (r.status === 204 ? null : r.json()))
+            const detail = await api(`/api/workflow-runs/${fixtureRunId}`).catch(() => null)
+            const steps = (detail?.run ?? detail)?.steps ?? []
+            /*
+             * ⚠️ `until()` 只回 **true/false**（见它自己的实现），不回元素——
+             *    第一版写成 `const badge = await until(...)` 再 `badge.closest(...)`，
+             *    当场 TypeError，整段异常还把后面一百多条判据一起带成"没量到"。
+             *    所以先用它**等**，再自己查一次。
+             */
+            f.contentWindow.location.hash = `#/workflow-runs/${fixtureRunId}`
+            await until(() => !!d().querySelector('.wf-run-main'), 120)
+            await until(() => !!d().querySelector('[data-step-verdict="fail"]'), 120)
+            const badge = d().querySelector('[data-step-verdict="fail"]')
+            const card = badge === null ? null : badge.closest('.tree-card')
+            const headStatus = card === null ? null : card.querySelector('.tree-card-head .badge')
+            const out = {
+              badgeText: badge === null ? '' : badge.textContent.trim(),
+              statusBadge: headStatus === null ? '' : (headStatus.textContent ?? '').trim(),
+              cardTitle:
+                card === null ? '' : (card.querySelector('.tree-card-title')?.textContent ?? '').trim(),
+              runStatus: ((detail?.run ?? detail)?.status ?? '').trim(),
+              serverVerdicts: steps.map((st) => st.verdict ?? null),
+            }
+            // 回到任务页：这一段把地址切到运行画面去了，后面整段判据都靠任务页的现场
+            f.contentWindow.location.hash = '#/tasks'
+            await until(() => !!d().querySelector('.list-pane .list-row-main'), 120)
+            return out
+          })()
+
+          /*
            * ⚠️ 量完把这条件务删掉：它会留在任务列表里，而后面 `skeleton.rowMinH`
            * 要求"页内行高差 ≤1px"——这条编排运行行的高度与普通任务不同，留着就把那条判据
            * 带红（第一版就是这么红的）。删任务会连带删它上面的 run，这正是我们想要的清理。

@@ -200,6 +200,14 @@ export const workflowsText = {
   'workflows.stepKindLoop': { zh: '把关循环', en: 'Loop' },
   'workflows.stepKindRoute': { zh: '路由', en: 'Route' },
   'workflows.stepKindGate': { zh: '等人确认', en: 'Confirm' },
+  /*
+   * ★ D310：把关循环的**结论**角标（只画"未通过"）。
+   *
+   * 使用者原话："有没有机会卡片上显示 FAIL，让我知道 FAIL 后走到了这个流程来。"
+   * 不画"通过"是刻意的：步骤状态 `done` 已经说明这一关关完了，再补一个「通过」
+   * 是纯噪声（且每张卡片都会多一个徽标）。词条只有「未通过」这一个用户=把关循环卡片。
+   */
+  'workflows.stepVerdictFail': { zh: '未通过', en: 'Not passed' },
   'workflows.pause': { zh: '暂停', en: 'Pause' },
   'workflows.resume': { zh: '继续', en: 'Resume' },
   'workflows.confirm': { zh: '确认', en: 'Confirm' },

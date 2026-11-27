@@ -36,6 +36,7 @@
     status={node.status}
     title={node.title}
     stepKind={node.kind === 'step' ? node.stepKind : null}
+    verdict={node.kind === 'step' ? node.verdict : null}
     runId={node.kind === 'step' ? node.runId : null}
     preview={node.kind === 'step' ? node.preview : ''}
   >

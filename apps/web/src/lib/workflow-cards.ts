@@ -237,6 +237,14 @@ export type CardNode =
       runId: string | null
       /** 收起时那块多行预览（`stepPreview` 的结果）。 */
       preview: string
+      /**
+       * ★ D310：这一关的结论（只有 `loop` 有；`null` = 没有/老数据）。
+       *
+       * `status` 说的是"这一关跑没跑完"，`verdict` 说的是"这一关的结论"——
+       * 两件事。超轮时 `status` 仍是 `done`（编排接着走失败分支），所以"没过"
+       * 只能靠它显示出来。
+       */
+      verdict: 'pass' | 'fail' | null
       children: CardNode[]
     }
   | {
@@ -338,6 +346,8 @@ export function buildCards(
     runIds: readonly string[]
     /** 引擎记下的轮次结构（只有 loop，且老数据没有） */
     rounds?: ReadonlyArray<{ runIds: readonly string[]; gate: string | null }>
+    /** 这一关的结论（只有 loop 写，老数据没有；见 `WorkflowStep.verdict`） */
+    verdict?: 'pass' | 'fail'
   },
   look: CardLookups,
 ): CardNode {
@@ -450,6 +460,7 @@ export function buildCards(
     status: step.status,
     runId: summaryId,
     preview,
+    verdict: step.verdict ?? null,
     children,
   }
 }

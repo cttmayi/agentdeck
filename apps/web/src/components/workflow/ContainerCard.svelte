@@ -37,6 +37,15 @@
   export let title: string
   /** 步骤原型（只有 `variant === 'step'` 才显示那个灰框小标签）。 */
   export let stepKind: string | null = null
+  /**
+   * ★ D310：这一关的结论（`loop` 才有；`null` = 没结论/老数据）。
+   *
+   * 为什么它不能合并进 `status`：超轮时这一关**确实跑完了**（`status = done`，
+   * 编排接着往失败分支走），说 `failed` 会把"编排失败了"和"这一关没过"混成一件事。
+   * 所以单独一个角标：**状态说"跑没跑完"，结论说"过没过"**。
+   * 只画 `fail`：通过时不画——`done` 已经说明关完了，再补一个「通过」是纯噪声。
+   */
+  export let verdict: 'pass' | 'fail' | null = null
   /** 右侧那串短 runId（流水线最后一级那条）。 */
   export let runId: string | null = null
   /** 收起时那块**多行、可滚**的产出预览（空串 = 不画）。 */
@@ -65,6 +74,16 @@
   <button type="button" class="tree-card-head" aria-expanded={open} onclick={toggle}>
     <span class="tree-card-line">
       <span class="badge {workflowStepStatusClass(status)}">{$t(workflowStepStatusKey(status))}</span>
+      {#if verdict === 'fail'}
+        <!--
+          ★ D310：使用者要的就是这一眼——"让我知道 FAIL 后走到了这个流程来"。
+          贴**状态徽标**放（而不是标题旁）：它们是同一类信息（"这一步怎么了"），
+          中间夹别的会读成两件事。
+        -->
+        <span class="badge badge--sm failed" data-step-verdict="fail"
+          >{$t('workflows.stepVerdictFail')}</span
+        >
+      {/if}
       {#if stepKind !== null}
         <!-- ★ D284：这一格原来是页面私有的 `.kind`（11px + 自描边小方框）——它就是
              `badge--sm` + `badge--outline` 那一档，自己再画一遍会在改 `.badge` 时被漏掉。 -->

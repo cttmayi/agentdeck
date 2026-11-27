@@ -306,6 +306,16 @@ test('★ loop 超轮：编排兜底——Reply fail（executor.message + guard�
   assert.equal(reply.result, 'fail', '超轮 → fail')
   assert.equal(reply.message, '半成品', 'message = 执行者最后产物（仍可用）')
   assert.equal(reply.guard?.message, '不通过：还不行', 'guard = 最后审核者返回')
+  /*
+   * ★★ D310：**判定必须记进步骤**。
+   *
+   * 超轮时 `finishStep` 把步骤标成 `done`（关是关完了，编排接着往失败分支走），
+   * 所以"没过"这件事原先只在内存里的 `Reply` 里——运行画面立刻丢掉它，使用者
+   * 看到的是"两轮没过"和"两轮过了"一模一样的卡片（他的原话："有没有机会卡片上
+   * 显示 FAIL，让我知道 FAIL 后走到了这个流程来"）。
+   */
+  assert.equal(run1.steps[0]?.verdict, 'fail', '超轮 ⇒ 步骤上记下 verdict=fail（卡片靠它画「未通过」）')
+  assert.equal(run1.steps[0]?.status, 'done', '状态仍是 done——"跑完了"与"没过"是两件事，别混')
 })
 
 /*

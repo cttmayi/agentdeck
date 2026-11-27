@@ -530,6 +530,7 @@ export function makePrimitives(env: Env): Primitives {
         // gate 的把关文案记进这一轮（人确认的那一轮没有执行 run，界面照样画得出来）
         if (step.gateText !== null && round.gate === null) round.gate = step.gateText
         if (guardReply.result === 'pass') {
+          step.verdict = 'pass'
           finishStep(step)
           return { result: 'done', message: execReply.message, guard: guardReply } as Reply & { guard: Reply }
         }
@@ -542,6 +543,12 @@ export function makePrimitives(env: Env): Primitives {
         taskNow = appendFeedback(task, guardReply.message as string | undefined)
         await env.atBoundary(step)
       }
+      /*
+       * ★ D310：**把判定记进步骤**。超轮时步骤状态仍是 `done`（关是关完了，编排接着
+       *   往失败分支走），所以"没过"这件事没有别的落点——不记下来，运行画面上就
+       *   看不出来（使用者："让我知道 FAIL 后走到了这个流程来"）。
+       */
+      step.verdict = 'fail'
       // 超轮：编排兜底——run 不挂，返回执行者最后产物 + 审核意见
       finishStep(step)
       return { result: 'fail', message: execReply.message, guard: guardReply } as Reply & { guard: Reply }
