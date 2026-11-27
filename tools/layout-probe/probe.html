@@ -14321,6 +14321,40 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })
 
           /**
+           * ★★ D322（使用者："每个 item 为什么那么高，看起来怪怪的"）：
+           *   一行的"高"和勾选框的"宽"一起量。全局 `input { width: 100%; height: var(--ctl-h);
+           *   padding: 0 12px; border: 1px }` 漏到勾选框上时，每行会又高又空（这条就是这么红的）。
+           */
+          facts['chat.quotePickerRowBox'] = need('每一行都是紧凑的一条（行高、勾选框大小都在正常范围）', () => {
+            const picker = d().querySelector('[data-quote-picker]')
+            if (!picker) return null
+            const rows = [...picker.querySelectorAll('[data-quote-row]')].map((row) => {
+              const box = row.querySelector('input[type="checkbox"]')
+              const r = row.getBoundingClientRect()
+              const b = box ? box.getBoundingClientRect() : null
+              return {
+                高: Math.round(r.height),
+                勾选框宽: b ? Math.round(b.width) : -1,
+                勾选框高: b ? Math.round(b.height) : -1,
+              }
+            })
+            return {
+              rows,
+              行数: rows.length,
+              // 对照：左栏那一行是这一页自己的"标准行"，候选不该比它更高
+              左栏一行高: (() => {
+                const r = d().querySelector('.conv-row')
+                return r ? Math.round(r.getBoundingClientRect().height) : -1
+              })(),
+              每行都紧凑: rows.length > 0 &&
+                rows.every(
+                  // 一行的内容就是一行字（约 21px）+ 上下各 4px 内距 + 1px 边框 ⇒ 31px
+                  (x) => x.高 > 0 && x.高 <= 32 && x.勾选框宽 > 8 && x.勾选框宽 <= 20,
+                ),
+            }
+          })
+
+          /**
            * 没选轮次时确认键按不动；勾一段对话之后它会亮，并且按钮上写着"引用这 N 轮"。
            * ⚠️ 写成 `await (async ...)()` 而不是 `need(异步函数)`：`need` 把回调整份交给
            *   同步求值，异步回调会原样存进事实里（第一次就是这么存了个空对象）。

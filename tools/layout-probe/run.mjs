@@ -3395,6 +3395,16 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.quotePickerRowBox',
+    label: '★★ 每一行都是紧凑的一条（一行字 + 上下各 4px = 31px；勾选框 13px）——文本框的规矩漏到勾选框上的话就会又高又空',
+    ok: (v) => v !== null && typeof v === 'object' && v['每行都紧凑'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `${v['行数']} 行：${(v['rows'] ?? []).map((r) => `${r['高']}px/${r['勾选框宽']}px`).join(' / ')}（对照左栏一行 ${v['左栏一行高']}px）`,
+  },
+  {
+    view: '聊天',
     key: 'chat.quotePickerRowNames',
     label: '★★ 候选每一行都看得出是哪一段对话（名字真的画出来、宽度够）',
     ok: (v) => v !== null && typeof v === 'object' && v['每行都有名字'] === true,

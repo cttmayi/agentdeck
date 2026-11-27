@@ -2463,6 +2463,25 @@ select {
  * `textarea` 是多行控件：高度由 `rows` 定（写死会把字切掉），字号与内距跟上面同一套。
  * ⚠️ 竖内距取 `--sp-1`（4px）而不是 `--sp-2`：单行文本域（`rows=1`）与输入框同高时才不突兀。
  */
+/**
+ * ★★ D322（使用者："引用对话，列表的的名字都没有出来，完全看不到是什么" 之后又一句
+ *   "每个 item 为什么那么高，看起来怪怪的"）：上面那条 `input { width: 100%; height:
+ *   var(--ctl-h); padding: 0 12px; border: ... }` 是给**单行文本输入**定的，但它
+ *   **也命中了勾选框**——实测一个 `<input type="checkbox">` 被撑成 **562px 宽**、
+ *   还套着输入框的边距与边框，于是行变得又高又空、旁边的文字被挤成 0px。
+ *   勾选框不是文本框：宽度/高度/内距/边框都交回浏览器原生渲染。
+ *   ⚠️ 与 `textarea` 分成两条同一个道理：**一种控件一条定义**，别让文本框的规矩漏到别的控件上。
+ *   （组件里原来各自写 `.entry-option input { width: auto }` 这类补丁，现在可以不用再打。）
+ */
+input[type='checkbox'],
+input[type='radio'] {
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 textarea {
   font: inherit;
   font-size: var(--fs-sm);

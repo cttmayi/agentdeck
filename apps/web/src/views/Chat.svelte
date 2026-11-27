@@ -2213,11 +2213,15 @@
     flex-direction: column;
     gap: var(--sp-2);
   }
+  /*
+   * ★ D322：使用者说"每个 item 为什么那么高，看起来怪怪的"。一行的高度只该由**一行字**
+   *   决定（约 21px）+ 上下各 4px 内距；竖向内距给 12px 时每条都胖成 39px。
+   */
   .quote-row {
     display: flex;
     flex-direction: column;
     gap: var(--sp-1);
-    padding: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
   }
@@ -2231,16 +2235,21 @@
    */
   .quote-row-main input,
   .quote-turn input {
-    width: auto;
-    height: auto;
+    /* 勾选框的长相已在 `app.css` 归位（D322），这里只管它在**这一行**里别多出上外边距 */
     margin: 0;
-    flex: 0 0 auto;
   }
 
-  .quote-row-main {
+  /*
+   * ⚠️ 这两行是 `label`：全局 `label` 带着 `margin-bottom: var(--sp-3)` 与暗色文字，
+   *   不排掉的话每一行底下都空出 12px、标题也比别处暗（使用者："每个 item 为什么那么高"）。
+   */
+  .quote-row-main,
+  .quote-turn {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+    margin: 0;
+    color: var(--text);
     cursor: pointer;
   }
   .quote-row-title {
@@ -2252,12 +2261,6 @@
     flex-direction: column;
     gap: var(--sp-1);
     margin-left: var(--sp-4);
-  }
-  .quote-turn {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    cursor: pointer;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */
   .mem-chip {
