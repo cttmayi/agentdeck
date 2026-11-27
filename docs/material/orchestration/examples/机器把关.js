@@ -15,8 +15,10 @@ const 判定 = (意见) => {
   return { result: 'pass' }
 }
 
-const 写作 = agent('写作员')
-const 审查 = agent('审查员', 判定)
+const 写作 = agent('写作员') // 执行者：默认续会话（每轮都在同一份稿子上改）
+// ⚠️ 把关者要 `{ resume: false }`：每一轮都拿标准重新判**这一版**。不写它，第二轮的把关就带着
+//    自己上一轮的结论和前几版稿子重新判（还会搞不清"我在审哪一版"）。
+const 审查 = agent('审查员', 判定, { resume: false })
 const 收尾 = agent('收尾员') // 失败那一条要有**一步**把话写下来（原则 3）
 
 const 结果 = await loop(写作, 审查, '{{task}}', { maxRounds: 2 })

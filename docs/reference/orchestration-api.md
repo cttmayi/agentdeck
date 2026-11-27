@@ -147,6 +147,13 @@ await loop(loop(写作, 审查), gate('请过目'))
 | `agent('X', { resume: false })` | 每轮 new 会话 |
 | `X.reset()` | 运行时重置（复合 Handle 递归） |
 
+> ★ D318（2026-11，使用者："把关者不 resume、执行者 resume 这条常规做法没有传给生成者"）：
+> **约定**——`loop` 的执行者用默认（续会话，它在同一份稿子上改），把关者写 `{ resume: false }`
+> （每轮拿标准重新判这一版；带着自己上一轮的结论会朝"我上次说了什么"对齐，上下文里还堆着前几版稿子）。
+> 本轮**只改材料**（`docs/material/orchestration/` 五处），**没有**在引擎里强制——`loop()` 仍然
+> 原样调 `guard.run(...)`。要让引擎保证，改法是：调把关者时传 `RunContext.independent: true`
+> （`agent()` 里已有 `resume && ctx?.independent !== true` 这条判据，`parallel` 用的就是它）。
+
 ### 3.4 界面展示（每个原语在运行画面）
 
 | 原语 | 画面 | 展示价值 |

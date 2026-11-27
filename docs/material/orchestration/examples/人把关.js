@@ -13,8 +13,9 @@ const 判定 = (意见) => {
   return { result: 'pass' }
 }
 
-const 写作 = agent('写作员')
-const 机器审查 = agent('审查员', 判定)
+const 写作 = agent('写作员') // 执行者：默认续会话（每轮都在同一份稿子上改）
+// 把关者一律 `{ resume: false }`：每一轮拿标准重新判**这一版**（理由见 `机器把关.js` 那句注释）
+const 机器审查 = agent('审查员', 判定, { resume: false })
 
 await loop(写作, 机器审查, '{{task}}') // 机器先过一道
 
