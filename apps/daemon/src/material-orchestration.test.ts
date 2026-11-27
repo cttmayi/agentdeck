@@ -72,6 +72,59 @@ describe('编排写法资料（docs/material/orchestration）与引擎一致', (
     }
   })
 
+  /*
+   * ★★ D312：**资料里那份判定函数范例必须真的判得对**——它自己是这次翻车的现场。
+   *
+   * 使用者真机上报："明明通过了，但还是一直判断不通过。" 查下来是 `AI调研者` 自己写的那段
+   * 判定函数（编排代码，不是引擎）：
+   *
+   *   /结论[：:]\s*(通过|PASS|pass)/.test(<含「结论」的那一行>)
+   *
+   * 把关员三轮都把结论写成 `结论：**通过**` / `结论：**不通过**`——粗体星号夹在冒号和结论之间，
+   * `\s*` 只吃空白、吃不下 `**`，于是**一个都不命中**，三轮全判 `fail`，超轮走了失败分支
+   * （工作目录里同时躺着 `审校意见-…md` 首行「结论：通过」和交付员写的 `未通过-…md`）。
+   *
+   * 而资料里当时教的是 `result: /通过|没问题/.test(意见)`——那是反方向的错：`"不通过"` 里
+   * 也有 `"通过"`，会把**没过**判成**过**（坏稿子放行）。
+   *
+   * 所以这条判据直接在 `api.md` §3.2 那一段上跑（**跑的是人真会照抄的那几行文字**，不是另写一份）：
+   * 喂四段**真实形状**的文本，要求 pass / fail / fail / pass 各就各位。
+   */
+  test('★★ api.md §3.2 的判定函数范例判得对：粗体、否决词、没结论、中途改口', async () => {
+    const md = await apiMd()
+    const block = [...md.matchAll(/```js\n([\s\S]*?)```/g)]
+      .map((m) => m[1] ?? '')
+      .find((b) => b.includes('判定函数（照抄这一段）'))
+    assert.ok(block !== undefined, 'api.md 里要有一段标着「判定函数（照抄这一段）」的范例')
+    // 跑的是同一段文字：声明 + return 出来，再一个个喂
+    type 判定函数 = (意见: unknown) => { result: string; message?: string }
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+      body: string,
+    ) => () => Promise<判定函数>
+    const 判定 = await new AsyncFunction(block + '\nreturn 判定')()
+
+    // ① 真机上第二轮的原话：已经通过了，但结论带粗体
+    const 过 = 判定('我先核对修订后的草稿…现在把审校结论更新为通过。结论：**通过**。审校意见已更新至 `审校意见-2026-11-27.md`。')
+    assert.equal(过.result, 'pass', '「结论：**通过**」必须判 pass（否则就是这次翻车）')
+
+    // ② 第一轮的原话：真的不通过（粗体不能让它"看起来像通过"）
+    const 否 = 判定('…现写入审校意见。结论：**不通过**。审校意见已写入 `审校意见-2026-11-27.md`。')
+    assert.equal(否.result, 'fail', '「结论：**不通过**」必须判 fail，且不能被当成"含通过"')
+
+    // ③ 把关员只写了旁白、没写结论 ⇒ 按不通过处理（并说明缺什么）
+    const 空 = 判定('我先按审校清单读取草稿与素材，再逐条打开引用链接核验原文。')
+    assert.equal(空.result, 'fail', '找不到结论时按不通过处理（不能默默放行）')
+    assert.match(String(空.message ?? ''), /没找到/, '要说清"没找到结论"——不然人只会看到一条没头没尾的打回')
+
+    // ④ 中途改口：先说不通过、改完再说通过 ⇒ 认**最后**一处
+    const 改口 = 判定('第一轮：结论：不通过。看完第 2 版：结论：通过。')
+    assert.equal(改口.result, 'pass', '两处结论时认最后一处（只认第一处会把改口后的"过"判成没过）')
+
+    // ⑤ 数组形状（`意见` 可能是一组 Reply）也要吃得下
+    const 数组 = 判定(['前一段', '结论：通过。'])
+    assert.equal(数组.result, 'pass', '意见是数组时也要能判')
+  })
+
   test('★★ api.md 里每个 js 代码块都能编译', async () => {
     const md = await apiMd()
     const blocks = [...md.matchAll(/```(?:js|javascript)\n([\s\S]*?)```/g)].map((m) => m[1] ?? '')
