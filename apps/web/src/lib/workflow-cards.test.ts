@@ -309,6 +309,52 @@ describe('编排运行画面：每个 run 一张卡片', () => {
   })
 
   /*
+   * ★★ D316（真机撞到，原话："待你确认展开看不到任何按钮"）：
+   *   引擎的轮次结构里 `rounds[i].gate` 过去是**人确认完了之后**才补的，人在等的这段时间
+   *   它是 `null` ⇒ 那一轮没有子卡片 ⇒ GateCard（「通过」/「打回」两颗按钮）根本没画出来，
+   *   人无从确认。引擎已改成"一开始等就记"，这里还要**兜住已经写下的旧记录**。
+   *
+   * 三个方向都要量：真的等人时要有卡；跑完的步骤不许挂按钮；没有文案时不许凭空造一张。
+   */
+  test('★★ 等人确认的轮次必须挂 GateCard（旧记录同样），跑完的步骤不许挂着按钮', () => {
+    const look = {
+      statusOf: () => 'completed',
+      outputOf: (id: string) => `out-${id}`,
+      nameOf: (id: string) => `agent-${id}`,
+      text: {
+        stepWorking: '跑着', noOutput: '没产出', loopReviewing: '把关中',
+        stepWaitingHuman: '等你确认',
+        roundTitle: (n: number) => `第${n}轮`,
+        execMeta: (n: number) => `E${n}`, guardMeta: (n: number) => `G${n}`,
+        stageMeta: (i: number, t: number) => `${i}/${t}`,
+        execLabel: '执行者', guardLabel: '把关者',
+      },
+    }
+    const 一份 = (status: string, gate: string | null, gateText: string | null, runIds: string[]) =>
+      buildCards(
+        { seq: 0, kind: 'loop', label: '把关循环 · 写手', status, gateText, runIds, rounds: [{ runIds, gate }] },
+        look,
+      ) as any
+    // ① 真机形状：`reuseOutput` 的第一轮**没有执行 run**、gate 还是 null ⇒ 仍要挂 GateCard
+    const 等人 = 一份('waiting-human', null, '草稿好了，请过目', [])
+    assert.deepEqual(
+      等人.children[0].children.map((c: any) => c.kind),
+      ['gate'],
+      '等人确认时这一轮里必须有那张带按钮的卡',
+    )
+    assert.equal(等人.children[0].children[0].text, '草稿好了，请过目')
+    // ② 跑完的步骤：同一个 gate=null 的旧记录，不许还挂着可点的按钮
+    assert.deepEqual(一份('done', null, '草稿好了，请过目', []).children[0].children, [])
+    // ③ 没有文案 ⇒ 不凭空造卡（旧数据里 gateText 可能就是空）
+    assert.deepEqual(一份('waiting-human', null, '', []).children[0].children, [])
+    // ④ 引擎记过 gate 的（新一轮）照旧
+    assert.deepEqual(
+      一份('waiting-human', '草稿好了，请过目', null, []).children[0].children.map((c: any) => c.kind),
+      ['gate'],
+    )
+  })
+
+  /*
    * ★★ D315（真机撞到）：单次执行的卡片徽标原来读的是 `flow` ⇒ 写「流水线」，
    *   而卡片标签写「执行 · 甲」——两句话打架，且与真正的多人接力（kind 也是 flow、
    *   标签「流水线 · 甲 → 乙」）**肉眼分不开**。

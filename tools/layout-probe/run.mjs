@@ -1797,6 +1797,34 @@ const CHECKS = [
   },
   {
     view: '任务',
+    key: 'tasks.wfRunGateCard',
+    /**
+     * ★★ D316（使用者："待你确认展开看不到任何按钮"）：等人确认的那一轮必须真的画出
+     *   GateCard（意见框 + 「通过」/「打回」两颗按钮），而且按钮可用。
+     *   夹具 run 的形状照真机卡住的那条抄（`rounds[0] = { runIds: [], gate: null }`
+     *   + 步骤自己的 `gateText`）——**探针以前从来没量过 gate 卡**，所以这个缺陷
+     *   一路漏到了使用者手上。
+     */
+    label:
+      '★★★ 等人确认的那一步里真的画出 GateCard：意见框在、「通过」/「打回」两颗按钮在且可用' +
+      '（夹具是 `rounds[0].gate === null` + 步骤 `gateText` 的真机形状）',
+    ok: (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      v.error === undefined &&
+      v.hasCard === true &&
+      v.有意见框 === true &&
+      v.按钮数 >= 2 &&
+      // 空框时：能「通过」；「打回」置灰（意见必填）
+      v.空框?.确认 === '可用' &&
+      v.空框?.打回 === '置灰' &&
+      // 写了意见之后「打回」也要变成可用——否则那颗按钮只是个装饰
+      v.写字后?.打回 === '可用' &&
+      v.在等待步骤里 === true,
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '任务',
     key: 'tasks.wfRunKindBadge',
     /**
      * ★ D315（使用者报的："编排的 agent.run 的卡片显示是「流水线」"）：
@@ -7568,6 +7596,14 @@ try {
    *   没有 SSE、没有等待）。夹具的形状是照真机产出抄的（见 `verdict: 'fail'` 那个字段）。
    */
   let verdictRunId = ''
+  /**
+   * ★ D316：**等人确认的夹具 run** 的 id（使用者报"待你确认展开看不到任何按钮"）。
+   *
+   * 形状照真机那条卡住的运行抄：`status: 'waiting-human'` + loop 步骤的 `rounds[0]`
+   * 是 `{ runIds: [], gate: null }`（`reuseOutput` 的第一轮没有执行 run，而 gate 那一格
+   * 当时引擎还没补字）——**正是那个让界面画不出 GateCard 的形状**。
+   */
+  let gateRunId = ''
   try {
     // 用 `fs.*Sync`（与上面工具夹具同一套）：这一段在起 daemon 之前跑，同步更直白
     const put = (rel, text) => {
@@ -8245,6 +8281,46 @@ try {
         fs.writeFileSync(path.join(dir, `${fixtureRun}.json`), `${JSON.stringify(runDoc, null, 2)}\n`)
         verdictRunId = fixtureRun
       }
+      /*
+       * ★ D316：等人确认的夹具（整条形状照真机卡住的那条运行抄）。
+       *   为什么必须是夹具：真要跑到"停在等人确认"这一步，得先让机器把关那条 loop 跑完
+       *   两三条 CLI（探针的时钟是虚拟的，量不出结果，与 D310 那条同一理由）。
+       */
+      {
+        const nowMs = Date.now()
+        const fixtureRun = ulid()
+        const runDoc = {
+          id: fixtureRun,
+          issueId: ulid(),
+          workflowId: ulid(),
+          workDir: null,
+          status: 'waiting-human',
+          steps: [
+            {
+              seq: 0,
+              kind: 'loop',
+              label: '把关循环 · 探针用的目录执行者 ⇄ 等人确认',
+              nodeId: null,
+              prompt: '{{task}}',
+              gateText: '草稿好了，请过目：满意就点「通过」，要改就写清哪一段、怎么改。',
+              runIds: [],
+              status: 'waiting-human',
+              startedAt: nowMs - 500,
+              finishedAt: null,
+              rounds: [{ runIds: [], gate: null }],
+            },
+          ],
+          gateFeedback: null,
+          taskAppend: null,
+          error: null,
+          createdAt: nowMs - 600,
+          updatedAt: nowMs,
+        }
+        const gdir = path.join(dataDir, 'workflow-runs')
+        fs.mkdirSync(gdir, { recursive: true })
+        fs.writeFileSync(path.join(gdir, `${fixtureRun}.json`), `${JSON.stringify(runDoc, null, 2)}\n`)
+        gateRunId = fixtureRun
+      }
     } finally {
       await store.close()
     }
@@ -8584,6 +8660,7 @@ try {
         `&crystalSource=${encodeURIComponent(crystalFixture.sourceRunId)}` +
         `&crystalRevised=${encodeURIComponent(crystalFixture.revisedRunId)}` +
         `&verdictRun=${encodeURIComponent(verdictRunId)}` +
+        `&gateRun=${encodeURIComponent(gateRunId)}` +
         `&localSkillsDir=${encodeURIComponent(fixtureLocalSkillsRoot)}` +
         (chatFilesWorkDir ? `&chatFilesWorkDir=${encodeURIComponent(chatFilesWorkDir)}` : '') +
         // 分批第 30 批：`PROBE_IFRAME_H` 换 iframe 高度，用来量"窗口高/矮时界面是否自适应"。

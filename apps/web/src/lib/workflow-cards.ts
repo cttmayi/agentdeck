@@ -375,6 +375,8 @@ export function buildCards(
      * 老数据没有 `rounds` ⇒ 走下面的配对分支。
      */
     step.rounds.forEach((r: { runIds: readonly string[]; gate: string | null }, i: number) => {
+      // ⚠️ 必须显式标 `CardNode[]`：`.map(...)` 会把元素类型推成 `runNode` 的**窄类型**
+      //    （就那个 run 变体），后面 push 一张 gate 卡就报 TS2322（第一版这么红的）。
       const roundChildren: CardNode[] = r.runIds.map((rid: string, j: number) =>
         runNode(rid, j === 0 ? 'exec' : 'guard', j === 0 ? look.text.execMeta(i + 1) : look.text.guardMeta(i + 1), look),
       )
@@ -382,6 +384,32 @@ export function buildCards(
         roundChildren.push({ kind: 'gate', key: `gate:${step.seq}:${i}`, text: r.gate })
       }
       const isLast = i === step.rounds!.length - 1
+      /*
+       * ★★ D316（真机撞到：`待你确认`的卡片展开后**一个按钮也没有**）：
+       *
+       *   这一格 `r.gate` 是引擎在**人确认完了之后**才补的；人还在等的这段时间里它是
+       *   `null`，于是这一轮**没有子卡片**——GateCard（那颗「通过」/「打回」）根本没画出来，
+       *   人无从确认，编排就永远停在 waiting-human。（引擎侧也一并改了：gate 一开始等
+       *   就把文案记进这一轮；这里再兜一层，**已经跑过的那条记录**不用等重跑也能显示。）
+       *
+       * 条件收得很紧，避免"跑完的步骤还挂着按钮"：
+       *   · 只有**最后一轮**（等人确认的一定是当前那一轮）；
+       *   · 只有整个步骤**正停在 waiting-human**（一旦通过/否决，状态就变了）；
+       *   · `r.gate` 为空、而步骤自己的 `gateText` 有字（两种记录形状都覆盖）。
+       */
+      // 先把文案收进一个局部（与上面 `r.gate` 那条同一个写法：`string` 而不是 `string | null`）
+      const gateText = (step.gateText ?? '').trim()
+      /*
+       * ⚠️ 别写 `roundChildren.every((c) => c.kind !== 'gate')` 当条件——TS 5.5 会把这种
+       *   箭头函数**推成类型谓词**（`value is Exclude<CardNode, {kind:'gate'}>`），
+       *   于是 if 体内 `roundChildren` 被窄成"不含 gate 的数组"，push 一张 gate 卡当场
+       *   TS2322，而报错信息读起来像"CardNode 里没有 gate"（我在这上面绕了四轮）。
+       *   这里也不需要它：`r.gate === null` 已经说明上面那条 `r.gate` 分支没 push，
+       *   而 `runNode` 只会产出 run 卡。
+       */
+      if (isLast && r.gate === null && step.status === 'waiting-human' && gateText !== '') {
+        roundChildren.push({ kind: 'gate', key: `gate:${step.seq}:${i}`, text: gateText })
+      }
       children.push({
         kind: 'round',
         key: `round:${step.seq}:${i}`,
@@ -478,3 +506,4 @@ export function buildCards(
     children,
   }
 }
+

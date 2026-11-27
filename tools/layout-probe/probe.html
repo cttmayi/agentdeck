@@ -2645,6 +2645,61 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           })()
 
           /*
+           * ★ D316（使用者："待你确认展开看不到任何按钮"）：
+           *
+           *   夹具 run 停在 `waiting-human`，轮次结构是 `{ runIds: [], gate: null }` +
+           *   步骤自己的 `gateText`——**真机卡住的那条就长这样**。原来这一轮没有子卡片，
+           *   GateCard（那颗「通过」/「打回」+ 意见框）根本没画出来，人无从确认。
+           *
+           * 量的三件事：卡在 / 意见框在 / 两颗按钮在且能点（元素没被 disabled）。
+           */
+          facts['tasks.wfRunGateCard'] = await (async () => {
+            const gateRunId2 = new URLSearchParams(location.search).get('gateRun') ?? ''
+            if (gateRunId2 === '') return { error: '没拿到等人确认夹具的 id（`&gateRun=`）' }
+            f.contentWindow.location.hash = `#/workflow-runs/${gateRunId2}`
+            await until(() => !!d().querySelector('.wf-run-main'), 120)
+            await until(() => !!d().querySelector('[data-gate-card]'), 120)
+            const card = d().querySelector('[data-gate-card]')
+            const area = card === null ? null : card.querySelector('textarea')
+            const btns = card === null ? [] : [...card.querySelectorAll('.gate-actions button')]
+            /*
+             * ⚠️ 第一版这里断言"两颗按钮都可用"，实测**红**了——而界面是对的：
+             *   「打回」按设计要求**意见必填**（空框时置灰，`GateCard` 里就是
+             *   `disabled={busy || feedback.trim() === ''}`）。所以判据要分两种状态量：
+             *   空框时「通过」可用、「打回」置灰；框里写了字之后「打回」也变可用。
+             *   —— 只量一种状态的话，"两颗按钮根本连着同一个空函数"这种缺陷量不出来。
+             */
+            const 状态 = (b) => (b === undefined ? '（没这颗）' : b.hasAttribute('disabled') ? '置灰' : '可用')
+            const 空框 = {
+              确认: 状态(btns[0]),
+              打回: 状态(btns[1]),
+            }
+            if (area !== null) {
+              // 往意见框里写一句（Svelte 的 bind:value 走 input 事件）
+              area.value = '探针：这一段要改。'
+              area.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+              await new Promise((r) => setTimeout(r, 30))
+            }
+            const 写字后 = {
+              确认: 状态(btns[0]),
+              打回: 状态(btns[1]),
+            }
+            const out = {
+              hasCard: card !== null,
+              有意见框: area !== null,
+              按钮数: btns.length,
+              按钮文字: btns.map((b) => (b.textContent ?? '').trim()),
+              空框,
+              写字后,
+              // 卡片必须真的在"等人确认"的那张步骤卡里面（不是被塞到别处）
+              在等待步骤里: card !== null && card.closest('.wf-outputs') !== null,
+            }
+            f.contentWindow.location.hash = '#/tasks'
+            await until(() => !!d().querySelector('.list-pane .list-row-main'), 120)
+            return out
+          })()
+
+          /*
            * ⚠️ 量完把这条件务删掉：它会留在任务列表里，而后面 `skeleton.rowMinH`
            * 要求"页内行高差 ≤1px"——这条编排运行行的高度与普通任务不同，留着就把那条判据
            * 带红（第一版就是这么红的）。删任务会连带删它上面的 run，这正是我们想要的清理。

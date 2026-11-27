@@ -45,8 +45,13 @@ function freshRun(): WorkflowRun {
 function makeHooks(opts: {
   // 每次 submit 返回的产出文本（默认按 prompt 生成）
   outputOf?: (prompt: string, step: WorkflowStep) => string
-  // gate 裁决
-  gateVerdict?: (step: WorkflowStep) => GateVerdict
+  /*
+   * gate 裁决。
+   * ★ D316：允许返回 **Promise**——要量"人还在等的时候"数据长什么样，就得把 gate
+   *   卡在半空中（先不 resolve），等探到中间态再放行。`waitForGateConfirm` 本身是
+   *   async，`return` 一个 promise 会被自动 await，语义不变。
+   */
+  gateVerdict?: (step: WorkflowStep) => GateVerdict | Promise<GateVerdict>
 } = {}) {
   const submitted: SubmitLog[] = []
   let gateCalls = 0
@@ -155,6 +160,49 @@ test('★ await agent → Reply（result/message）——不再包 Handle', asyn
   assert.equal(step.kind, 'agent')
   assert.equal(step.label, '执行 · 写作员')
   assert.equal(step.runIds.length, 1)
+})
+
+test('★★ 人确认期间 `rounds[i].gate` 就必须有字（否则界面上那张卡一个按钮也没有）', async () => {
+  /*
+   * ★★ D316（真机撞到，使用者原话："待你确认展开看不到任何按钮"）：
+   *
+   *   `rounds[i].gate` 原来是在 `guard.run(...)` **返回之后**才补的。而 gate 的把关
+   *   就是**阻塞等人**——人在等的那段时间里这一格还是 `null`，界面按轮渲染时这一轮
+   *   没有子卡片 ⇒ GateCard（「通过」/「打回」）根本没画出来，人无从确认，编排永远卡住。
+   *
+   * 所以这条判据必须在**等到一半**的时候读数据。⚠️ 只看"等完了之后有字"是不够的：
+   *   原来那版等完了也有字，坑正好在中间那一段——这就是为什么这里自己造 run 对象
+   *   （`executeWorkflow` 原地改写它），而不是 `await run(...)` 之后再断言（那样是空判据）。
+   */
+  const r = freshRun()
+  /*
+   * ⚠️ 放行器写成**一个对象的字段**，不是 `let 放行: (() => void) | null`：
+   *   TS 对"在闭包里被赋值的 let"分不清——它把初值 `null` 的窄化一路带到底，
+   *   于是判过空之后仍然报 TS2349（这一版连试了三种写法：`assert.fail` / `throw` /
+   *   const 拷贝都不行，最后靠"字段不走窄化"才稳住）。
+   */
+  const 放行: { 可以了: boolean; 放: () => void } = { 可以了: false, 放: () => undefined }
+  const { hooks } = makeHooks({
+    outputOf: () => '草稿全文',
+    gateVerdict: () =>
+      new Promise<GateVerdict>((resolve) => {
+        放行.放 = () => resolve({ kind: 'passed' })
+        放行.可以了 = true
+      }),
+  })
+  const 跑 = executeWorkflow(
+    r,
+    `await loop(agent('撰稿员'), gate('草稿好了，请过目'), '写一份', { maxRounds: 1 })`,
+    hooks,
+  )
+  for (let i = 0; i < 80 && !放行.可以了; i += 1) await new Promise((res) => setTimeout(res, 0))
+  if (!放行.可以了) throw new Error('应当停进 gate 的等待里（gate 的 hook 没被调用）')
+  // ★ 关键一眼：人**还没回答**，数据里就得有字（界面此刻正在渲染这一轮）
+  assert.equal(r.steps[0]!.rounds![0]!.gate, '草稿好了，请过目')
+  放行.放()
+  await 跑
+  // 并确认它是真的走完了（不是靠提前返回蒙过去的）
+  assert.equal(r.steps[0]!.status, 'done')
 })
 
 test('★★ loop 标签要带出**把关者**：两道把关在运行画面上分得开', async () => {

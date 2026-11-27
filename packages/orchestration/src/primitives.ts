@@ -352,6 +352,18 @@ export function makePrimitives(env: Env): Primitives {
         (await env.nextStep('gate', `确认 · ${text}`, null, input || null, text))
       // 人确认：统一在这里等（loop 里等的是同一个 hook）
       step.gateText = text
+      /*
+       * ★★ D316（真机撞到：`待你确认`的卡片展开后**什么都没有**）：
+       *   轮次结构里那一格 `rounds[i].gate` 原来是 loop 在 `guard.run(...)` **返回之后**
+       *   才补的（`primitives.ts` 里那句 `if (step.gateText !== null && round.gate === null)`）。
+       *   可 gate 的把关是**阻塞等人**的——人在等的正是这段时间，而这段时间里
+       *   `rounds[i].gate` 还是 `null` ⇒ 界面按轮渲染时这一轮**没有子卡片**，
+       *   于是「等你确认」那张卡展开后一个按钮也没有（人没法确认，永远卡住）。
+       *
+       *   所以要在**开始等的那一刻**就记下来：数据先说实话，界面才画得出来。
+       */
+      const 本轮 = step.rounds?.at(-1)
+      if (本轮 !== undefined && 本轮.gate === null) 本轮.gate = text
       step.status = 'waiting-human'
       step.startedAt = step.startedAt ?? now()
       env.run.status = 'waiting-human'
