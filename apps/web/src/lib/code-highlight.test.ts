@@ -9,6 +9,15 @@ import { highlightJs } from './code-highlight.ts'
  *   ① **顺序**：先转义再包标签——代码里的 `<` 不许变成真的标签（XSS）；
  *   ② **逐字**：把标签剥掉之后必须与原文**完全相同**（高亮只加颜色，不动字符）；
  *   ③ 该上色的上色：注释 / 字符串 / 数字 / 关键字 / 六个原语。
+ *
+ * ★ 2026-11（D314）末尾那条**对照判据**：把同一段代码同时喂给 `highlight.js`（仓库里
+ *   本来就有、文件查看器在用），**只在这个测试里**当 oracle——它说是正则/字符串/注释/数字的地方，
+ *   我们必须也落在对应的 token 上。
+ *
+ *   为什么不干脆把运行时换成 hljs（量过：同一份 88 行编排，它 12.7ms、我们 0.25ms，
+ *   而且它把 `agent`/`loop` 当普通函数名，六原语的强调色就没了）：**自写的代价是"永远可能
+ *   还有下一个边角"**（D313 那个反引号就是），用一个成熟语法当对照，比换掉运行时划算得多。
+ *   所以 hljs **只出现在测试里**，别把它搬进 `code-highlight.ts`。
  */
 
 /** 剥掉我们自己加的 `<span class="tok-…">` 与转义，还原成原文。 */
@@ -19,6 +28,72 @@ function plain(html: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 对照 oracle（只在测试里用）：highlight.js
+ * ══════════════════════════════════════════════════════════════════ */
+
+interface 区间 {
+  start: number
+  end: number
+  cls: string
+}
+
+/** 解 HTML 实体（我们与 hljs 各转各的，要比就得先都还原成原文）。 */
+function 反转义(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|#x27|#39);/g, (_m, n: string) => {
+    if (n === 'amp') return '&'
+    if (n === 'lt') return '<'
+    if (n === 'gt') return '>'
+    if (n === 'quot') return '"'
+    return "'"
+  })
+}
+
+/**
+ * 把 `<span class="…">` 包出来的 HTML 拆成**原文 + 每段 token 的字符区间**。
+ *
+ * 为什么要区间而不是"数几个 token"：要判"两边说的是**同一段字**"，只有偏移量能判。
+ * 两边的类名先统一成一套：我们的是 `tok-regex`，hljs 的是 `hljs-regexp` / `hljs-string` …
+ * 其余 hljs 类统一成 `other`（我们不强求跟它同一种着色，只要求该认出来的认出来）。
+ */
+function 拆区间(html: string): { text: string; tok: 区间[] } {
+  const tok: 区间[] = []
+  const 栈: 区间[] = []
+  let text = ''
+  let i = 0
+  const tag = /<span class="([^"]*)">|<\/span>/g
+  const 归一 = (raw: string): string => {
+    if (raw.startsWith('tok-')) return raw.slice(4)
+    if (raw.startsWith('hljs-regexp')) return 'regexp'
+    if (raw.startsWith('hljs-string')) return 'string'
+    if (raw.startsWith('hljs-comment')) return 'comment'
+    if (raw.startsWith('hljs-number')) return 'number'
+    return 'other'
+  }
+  for (const m of html.matchAll(tag)) {
+    const at = m.index ?? 0
+    text += 反转义(html.slice(i, at))
+    i = at + m[0].length
+    // 先把当前长度同步给所有还开着的 span（含马上要收尾的这个），顺序错了 end 会短一截
+    for (const 开 of 栈) 开.end = text.length
+    if (m[1] === undefined) {
+      栈.pop()
+    } else {
+      const 段: 区间 = { start: text.length, end: text.length, cls: 归一(m[1]) }
+      栈.push(段)
+      tok.push(段)
+    }
+  }
+  text += 反转义(html.slice(i))
+  for (const 开 of 栈) 开.end = text.length
+  return { text, tok }
+}
+
+/** 某个字符区间是否整段落在某一类 token 里。 */
+function 命中(tok: 区间[], start: number, end: number, cls: string): boolean {
+  return tok.some((t) => t.cls === cls && t.start <= start && t.end >= end)
 }
 
 describe('编排代码高亮', () => {
@@ -116,6 +191,92 @@ describe('编排代码高亮', () => {
     const html = highlightJs('const re = /a\\/b/gi')
     assert.equal(plain(html), 'const re = /a\\/b/gi')
     assert.ok(html.includes('tok-regex">/a\\/b/gi</span>'), '转义斜杠与 flags 都在同一个 token 里')
+  })
+
+  /*
+   * ★★★ D314：**对照判据**——同一段代码，我们和 `highlight.js` 必须对"这几段字是什么"有同一套说法。
+   *
+   * 为什么需要它：D313 那个坑（正则字符类里的反引号被当成模板串）**原有判据全绿**，
+   * 因为"剥标签逐字相同"看得见丢字、看不见"颜色跨了十几行"。这类缺陷靠人肉看是不行的，
+   * 得有个**独立实现**在旁边对着说。hljs 成熟、认全 JS，正好当这个 oracle。
+   *
+   * 量四件事（都按**字符区间**比，不是数个数）：
+   *   ① 正则：hljs 说是 `regexp` 的地方我们必须是 `regex`，我们说是 `regex` 的地方它也必须是
+   *      `regexp`——**两个方向都量**（只量一个方向的话，"全当正则"或"全不当正则"都能蒙过一边）；
+   *   ② 字符串 / ③ 注释 / ④ 数字：要求**包含**（hljs 的区间要落在我们对应 token 里）。
+   *      用包含而不是相等：hljs 会把模板串里的 `${…}` 再套一层 `hljs-subst`，
+   *      我们只画一整段 `tok-string`——那是**更粗**但同样正确的说法，不该判红。
+   */
+  test('★★★ 与 highlight.js 对照：正则/字符串/注释/数字四种说法不许打架', async () => {
+    const core = (await import('highlight.js/lib/core')) as unknown as {
+      default: {
+        registerLanguage: (n: string, l: unknown) => void
+        highlight: (c: string, o: unknown) => { value: string }
+      }
+    }
+    const js = (await import('highlight.js/lib/languages/javascript')) as unknown as { default: unknown }
+    core.default.registerLanguage('javascript', js.default)
+
+    /*
+     * 语料：真机上撞过的形状 + 材料里的五份例子。
+     *   ⚠️ 用的是**仓库里的**材料，不读使用者的数据目录（测试不许依赖本机装了什么）。
+     */
+    const 片段 = [
+      // D313 现场：字符类里的反引号
+      "const 全文 = String(意见 ?? '').replace(/[*_`]/g, '')",
+      'const 末次 = [...全文.matchAll(/结论\\s*:/g)].at(-1)?.[1]',
+      // 除号 / 正则的边界
+      'const avg = total / 2',
+      'const re = /a\\/b/gi',
+      'if (/fail/.test(全文)) await 收尾.run(`重写：${全文}`)',
+      // 注释里带引号、字符串里带 //、
+      "// 别写成 '/结论[：:]\\s*(通过)/'（会把 **通过** 判成不通过）",
+      "const u = 'http://example.com/a/b'",
+      'const 模板 = `第一段 ${日期} 第二段`',
+      'const n = 1500_000 + 0.5e3 + 0x1f + 0b1010 + 2n',
+    ]
+    const 材料 = await (async () => {
+      const { readdir, readFile } = await import('node:fs/promises')
+      const { join } = await import('node:path')
+      const dir = new URL('../../../../docs/material/orchestration/examples/', import.meta.url)
+      const 名 = (await readdir(dir)).filter((n) => n.endsWith('.js')).sort()
+      return Promise.all(名.map((n) => readFile(join(dir.pathname, n), 'utf8')))
+    })()
+    const 全语料 = [...片段, ...材料]
+
+    let 比过 = 0
+    for (const code of 全语料) {
+      const 我们 = 拆区间(highlightJs(code))
+      const 它 = 拆区间(core.default.highlight(code, { language: 'javascript', ignoreIllegals: true }).value)
+      // 底线：两边还原的原文都必须逐字相同（谁多一个字，后面的区间就没法比）
+      assert.equal(我们.text, code, '我们还原的原文必须逐字相同')
+      assert.equal(它.text, code, 'hljs 还原的原文也必须逐字相同')
+
+      // ① 正则：两个方向
+      for (const t of 它.tok.filter((x) => x.cls === 'regexp')) {
+        assert.ok(
+          命中(我们.tok, t.start, t.end, 'regex'),
+          `hljs 说是正则、我们没说：${JSON.stringify(code.slice(t.start, t.end))}\n代码：${code}`,
+        )
+      }
+      for (const t of 我们.tok.filter((x) => x.cls === 'regex')) {
+        assert.ok(
+          t.start === t.end || 命中(它.tok, t.start, t.end, 'regexp'),
+          `我们说是正则、hljs 没说：${JSON.stringify(code.slice(t.start, t.end))}\n代码：${code}`,
+        )
+      }
+      // ②③④ 包含
+      for (const cls of ['string', 'comment', 'number'] as const) {
+        for (const t of 它.tok.filter((x) => x.cls === cls)) {
+          assert.ok(
+            命中(我们.tok, t.start, t.end, cls),
+            `hljs 说是 ${cls}、我们漏了：${JSON.stringify(code.slice(t.start, t.end))}\n代码：${code}`,
+          )
+        }
+      }
+      比过 += 1
+    }
+    assert.ok(比过 >= 9, `语料至少 9 段（现在 ${比过}）`)
   })
 
   test('没闭合的字符串 / 注释不许把整段吞掉（宁可整段灰掉，也不要循环或丢字）', () => {

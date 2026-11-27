@@ -189,10 +189,26 @@ export function highlightJs(code: string): string {
       i = Math.min(j, code.length)
       continue
     }
-    // 数字
-    if (/[0-9]/.test(ch) && !/[A-Za-z0-9_$]/.test(code[i - 1] ?? '')) {
+    /*
+     * 数字：**一个字面量就是一个 token**。
+     *   ★ D314：原来只吃 `[0-9._]`，于是 `0.5e3` 被切成 `0.5` + `e3`、`0x1F` 被切成 `0` + `x1F`
+     *   ——对照判据（hljs）当场报「hljs 说是 number、我们漏了」才发现。顺手把这几种补全：
+     *   指数（`1e3` / `0.5e3` / `2E+10`）、十六/二/八进制前缀、BigInt 的 `n` 尾巴。
+     */
+    if (/[0-9]/.test(ch) && !/[A-Za-z0-9_$.]/.test(code[i - 1] ?? '')) {
       let j = i + 1
-      while (j < code.length && /[0-9._]/.test(code[j]!)) j += 1
+      if (ch === '0' && /[xXbBoO]/.test(code[j] ?? '')) {
+        j += 1
+        while (j < code.length && /[0-9a-fA-F_]/.test(code[j]!)) j += 1
+      } else {
+        while (j < code.length && /[0-9._]/.test(code[j]!)) j += 1
+        if ((code[j] === 'e' || code[j] === 'E') && /[0-9+-]/.test(code[j + 1] ?? '')) {
+          j += 1
+          if (code[j] === '+' || code[j] === '-') j += 1
+          while (j < code.length && /[0-9_]/.test(code[j]!)) j += 1
+        }
+      }
+      if (code[j] === 'n') j += 1 // BigInt：`1500n`
       out.push(span('number', code.slice(i, j)))
       i = j
       continue
