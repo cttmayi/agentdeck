@@ -328,6 +328,16 @@ export async function readCandidate(
           `代码里有 ${check.topLevelReturns} 处 \`return\`：**返回值不会出现在任何地方**（平台执行完就丢掉，「main.js」不是一个"返回结果"的函数）——loop / flow 的结果都保留在**步骤里**。那段拼出来的字用不上就删掉，要用就让它成为某一步的产出（再挂一个人把结论写出来）。`,
       })
     }
+    if (check.unhandledFailBranches > 0) {
+      problems.push({
+        level: 'warn',
+        message:
+          `有 ${check.unhandledFailBranches} 处"没通过"的分支里**没有任何一步**（只有拼出来的字）——` +
+          '人只看到「跑完了」，看不到「没过」。让那个分支**落到某一步上**：交给收尾员把' +
+          '「未通过 + 意见 + 最后一版正文」写成文件，或者干脆 `throw`（那样整条编排会标 failed，至少看得见）。' +
+          '（原则 3，见 `material/orchestration/principles.md`）',
+      })
+    }
     if (check.unverifiable > 0) {
       problems.push({
         level: 'warn',
@@ -391,6 +401,16 @@ export interface CandidateCodeCheck {
    * "编排跑完了，但我没看到它说的那句提醒"。
    */
   topLevelReturns: number
+  /**
+   * ★ D311：**"没通过"的分支里没有任何一步**的处数（原则 3）。
+   *
+   * 库里四条编排有**三条**是"把关循环 + `if (结果.result === 'fail')` 里拼一段字"：
+   * 那段字没人看（`topLevelReturns` 已经提示了），但更关键的是**失败这件事没有落点**
+   * ——人只看到"跑完了"，看不到"没过"。这一条数的是"条件里带 `fail` 的分支，
+   * 块里既没有 `await` 也没有 `throw`"（有 await = 至少落到某一步上；`throw` = 整条
+   * 编排 failed，运行画面上看得见，两种都算"有落点"）。
+   */
+  unhandledFailBranches: number
 }
 
 /** 作用域里合法的"全局"（JS 自带的那几个），除此之外的标识符调用都算可疑。 */
@@ -446,6 +466,60 @@ function stripStringsAndComments(code: string): string {
     i++
   }
   return out
+}
+
+/**
+ * ★ D311：**"没通过"的分支里没有任何一步**的处数。
+ *
+ * 为什么要在采纳时数：库里四条编排里**三条**长这样——
+ *
+ * ```js
+ * if (结果.result === 'fail') {
+ *   return '两轮都没过，最后意见：' + (结果.guard?.message ?? '')   // 没人看
+ * }
+ * ```
+ *
+ * 那段字平台不会展示（`return` 被丢掉），于是"这次没过"**完全没有落点**：人看到的是
+ * "编排跑完了"。原则 3 要的是"失败路径看得见"——所以这一条判据是：
+ *
+ *   · 条件里带 `fail` 的分支；
+ *   · 块里既没有 `await` 也没有 `throw`。
+ *
+ * 为什么 `throw` 也算"有落点"：抛错会让这一步 `failed`、整条编排 `failed`，
+ * 运行画面上一眼能看到（这也是"这条编排不允许失败"的正当写法）。而 `await` 意味着
+ * 至少落到了某一步上（写文件、交给收尾员），人能看到。
+ *
+ * ⚠️ 只数**带 `fail` 字面量的条件**（`'fail'` / `"fail"` / `\`fail\``）：数的是
+ *   "资料里教的那个样板"，不是"所有分支"。`return` 一侧另有 `topLevelReturns` 那条。
+ * ⚠️ 必须在**原始代码**上扫（`stripStringsAndComments` 会把 `'fail'` 换成 `""`，
+ *   那就再也认不出条件里说的是什么了）。字符串里的 `//` 之类会干扰吗——不会：
+ *   这里只认 `if` 后面括号里的 `fail`，字符串字面量在条件里就是我们要找的东西。
+ */
+function countUnhandledFailBranches(code: string): number {
+  let count = 0
+  const ifPattern = /\bif\s*\(([^)]{0,200}?)\)\s*(\{?)/g
+  for (const m of code.matchAll(ifPattern)) {
+    const cond = m[1] ?? ''
+    if (!/(['"`])fail\1/.test(cond)) continue
+    // 分支体：带 `{` ⇒ 一直到配对的 `}`（粗略配对：只数花括号）；不带 ⇒ 本行剩下的部分
+    let body = ''
+    const start = (m.index ?? 0) + m[0].length
+    if (m[2] === '{') {
+      let depth = 1
+      let i = start
+      while (i < code.length && depth > 0) {
+        const ch = code[i]!
+        if (ch === '{') depth += 1
+        else if (ch === '}') depth -= 1
+        if (depth > 0) body += ch
+        i += 1
+      }
+    } else {
+      body = code.slice(start, code.indexOf('\n', start) === -1 ? code.length : code.indexOf('\n', start))
+    }
+    if (!/\bawait\b/.test(body) && !/\bthrow\b/.test(body)) count += 1
+  }
+  return count
 }
 
 /**
@@ -552,6 +626,7 @@ export function checkCandidateCode(
     unknownCalls: [],
     unverifiable: 0,
     topLevelReturns: 0,
+    unhandledFailBranches: 0,
   }
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
@@ -595,5 +670,6 @@ export function checkCandidateCode(
   }
   out.unknownCalls = [...calls].sort()
   out.topLevelReturns = countTopLevelReturns(cleaned)
+  out.unhandledFailBranches = countUnhandledFailBranches(code)
   return out
 }

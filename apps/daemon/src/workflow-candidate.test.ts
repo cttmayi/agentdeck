@@ -55,6 +55,50 @@ describe('顶层 return：提示"返回值没人用"（D261）', () => {
     assert.equal(inner.topLevelReturns, 0, '函数内部的 return 是正常的')
   })
 
+  /*
+   * ★★ D311：**"没通过"的分支里没有任何一步**（原则 3）。
+   *
+   * 为什么单列一条：库里四条编排里三条就是这个形状——`if (结果.result === 'fail') { return '…' }`。
+   * `return` 那条判据（D261）已经提示"返回值没人看"，但它提示不了更重要的那一半：
+   * **失败这件事完全没有落点**（人看到的是「跑完了」）。
+   *
+   * 三个方向都要量（只量"该提示的"会误伤静止写法）：
+   *   ① 只有拼字符串/return 的 fail 分支 ⇒ 数到 1；
+   *   ② 分支里 `await 收尾.run(...)`（落到某一步）⇒ 0；
+   *   ③ 分支里 `throw`（整条编排 failed，运行画面看得见）⇒ 0；
+   *   ④ 根本没写 fail 分支 ⇒ 0（不是每条编排都必须有关卡）。
+   */
+  test('★★ 未处理的失败分支：只拼字符串/return ⇒ 数到；有 await / throw ⇒ 不算', () => {
+    const base = [
+      "const 调研 = agent('调研者')",
+      "const 审校 = agent('审校员', (意见) => ({ result: /通过/.test(意见) ? 'pass' : 'fail' }))",
+      "const 收尾 = agent('收尾员')",
+      "const 结果 = await loop(调研, 审校, '{{task}}', { maxRounds: 2 })",
+    ].join('\n')
+    const names = new Set(['调研者', '审校员', '收尾员'])
+
+    const dead = checkCandidateCode(base + "\nif (结果.result === 'fail') {\n  return '两轮都没过'\n}", names)
+    assert.equal(dead.unhandledFailBranches, 1, '只拼一段字的 fail 分支 = 没落点')
+
+    const sunk = checkCandidateCode(
+      base + "\nif (结果.result === 'fail') {\n  await 收尾.run(`写未通过.md：${结果.message}`)\n}",
+      names,
+    )
+    assert.equal(sunk.unhandledFailBranches, 0, '分支里真的有一步 ⇒ 不算')
+
+    const thrown = checkCandidateCode(
+      base + "\nif (结果.result === 'fail') {\n  throw new Error('没过')\n}",
+      names,
+    )
+    assert.equal(thrown.unhandledFailBranches, 0, 'throw ⇒ 整条 run failed，看得见，不算没落点')
+
+    const none = checkCandidateCode(
+      base + "\nawait 收尾.run(`写终稿.md：${结果.message}`)",
+      names,
+    )
+    assert.equal(none.unhandledFailBranches, 0, '没有 fail 分支 ⇒ 0')
+  })
+
   test('★ 候选卡片上确实带着这条提示（warn 级：能入库，但会写着）', async () => {
     const { workDir } = await makeCandidate({
       mainJs: "const 甲 = agent('甲')\nawait 甲\nreturn '一段没人看的话'\n",

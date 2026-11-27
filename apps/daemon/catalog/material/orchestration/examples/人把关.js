@@ -6,7 +6,13 @@ await loop(写作, 审查, '{{task}}') // 机器先过一道
 
 const 人审 = await loop(写作, gate('文章已完成，请过目；不满意就写意见'), {
   maxRounds: 3,
-  reuseOutput: true,
+  reuseOutput: true, // 人刚审过的那版不再重跑
 })
-if (人审.result === 'fail') return '人没有通过：' + (人审.guard?.message ?? '')
-return 人审.message
+
+// 人没通过也要有一步把事情写下来（原则 3）
+const 收尾 = agent('收尾员')
+if (人审.result === 'fail') {
+  await 收尾.run(`把人的否决意见与最后一版正文写到 未通过-今天.md：${人审.guard?.message ?? ''}`)
+} else {
+  await 收尾.run(`把通过的终稿写到 终稿-今天.md：\n\n${人审.message ?? ''}`)
+}

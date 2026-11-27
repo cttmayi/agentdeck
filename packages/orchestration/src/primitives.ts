@@ -169,6 +169,43 @@ export interface Primitives {
 }
 
 /** 构造一个惰性 Handle（thenable：await 触发 run）。 */
+/**
+ * ★ D311：按**并发上限**跑一批惰性句柄（`parallel` 的 `opts.concurrency`）。
+ *
+ * `limit <= 0` 或不小于批大小 ⇒ 与 `Promise.all` 逐字相同（不限）；
+ * 否则开 `limit` 个 worker 从同一个游标里取任务——波次之间必然有等待，所以
+ * **分支不许共享会话锚点**（`independent`，见 `RunContext`）。
+ *
+ * ⚠️ 结果**按输入顺序**放回（`results[i]`），不是在完成顺序——`const [甲, 乙] = await
+ *   parallel(...)` 拿到的是谁都对得上号。
+ *
+ * **导出是为了让上面那两条（限流、顺序）可以被直接量**：从编排代码外面看不到
+ * 返回的 `Reply[]`（`executeWorkflow` 只回 `WorkflowRun`），所以"顺序对不对"只能在这一层
+ * 量。第一版把它写成"从 run 里读 result"——那条判据的断言恒成立（`result` 那个字段
+ * 根本不在 run 上），是假绿。
+ */
+export async function runWithLimit<T>(
+  items: readonly T[],
+  limit: number,
+  /** `Handle.run` 是"同步或异步"（`Reply | Promise<Reply>`），所以这里也收两者。 */
+  fn: (item: T) => unknown,
+): Promise<unknown[]> {
+  const n = Math.floor(limit)
+  if (!(n > 0) || n >= items.length) return Promise.all(items.map((item) => fn(item)))
+  const results: unknown[] = new Array(items.length)
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const i = cursor
+      cursor += 1
+      if (i >= items.length) return
+      results[i] = await fn(items[i]!)
+    }
+  }
+  await Promise.all(Array.from({ length: n }, worker))
+  return results
+}
+
 function makeHandle(
   run: (input: string, ctx?: RunContext) => Reply | Promise<Reply>,
   label: string,
@@ -233,6 +270,13 @@ export function makePrimitives(env: Env): Primitives {
     const resume = opts?.resume !== false
 
     const exec = async (input: string, ctx?: RunContext): Promise<Reply> => {
+      /*
+       * ★ D311：**扇出的分支不续会话**（见 `RunContext.independent`）。
+       *
+       * 两个方向都要断：不读别人的 `lastRunId`（否则第 2 支带着第 1 支的上下文），
+       * 也不写（否则这个句柄下一次单独调用会 resume 到"扇出里的某一支"）。
+       */
+      const chains = resume && ctx?.independent !== true
       // 外层容器给了步骤就用它；**没有外层**（用户直接 `await agent('甲')`）才自己登记
       const ownsStep = ctx?.owner === undefined
       const step =
@@ -247,7 +291,7 @@ export function makePrimitives(env: Env): Primitives {
         step,
         name,
         input,
-        resume ? lastRunId : null,
+        chains ? lastRunId : null,
         // ★ D282：把"一提交就报"透传下去（loop 用它把卡片挂出来）
         ctx?.onSubmitted,
       )
@@ -270,14 +314,15 @@ export function makePrimitives(env: Env): Primitives {
         step.finishedAt = now()
         throw new Error(`执行失败：${out.error ?? '未知原因'}`)
       }
-      if (resume) lastRunId = out.runId
+      if (chains) lastRunId = out.runId
       /*
        * ★ 2026-11（D134）：把**正文**也挂到句柄上。
        *   `loop(..., { reuseOutput: true })` 要"先把已经写好的那一版拿去问人"，
        *   而句柄原来只记 `lastRunId`（会话锚点）——正文要再读一次 run 才拿得到。
        *   这里顺手缓存一份（只是文本，不改变任何语义）。
        */
-      handle.lastOutput = out.output
+      // ★ D311：独立分支不覆盖共享句柄上的缓存（它属于"这个 agent 最近一次自己的产出"）
+      if (chains) handle.lastOutput = out.output
       let reply: Reply = { result: 'done', message: out.output }
       if (run) {
         const handled = run(out.output)
@@ -360,6 +405,11 @@ export function makePrimitives(env: Env): Primitives {
   const parallel: Primitives['parallel'] = (agents, prompts, opts) => {
     const agentList = Array.isArray(agents) ? agents : [agents]
     const promptList: string[] = prompts === undefined ? [] : typeof prompts === 'string' ? [prompts] : prompts
+    /*
+     * ★ D311：这个参数**一直是死的**（读了、从没用过——"字段在、没人读"的典型）。
+     *   现在它真的生效：> 0 时按波次跑，每波最多这么多支同时在跑。
+     *   `0`（缺省）= 不限（与 D311 之前的行为一致，老编排不受影响）。
+     */
     const concurrency = opts?.concurrency ?? 0
 
     // 归一化：1×N 广播 / N×N 派发 / N×1 多任务 / 不匹配报错
@@ -391,7 +441,8 @@ export function makePrimitives(env: Env): Primitives {
           null,
         )
         await beginStep(env, step)
-        const reply = await a.run(taskOf(input, p), { owner: step })
+        // ★ D311：扇出的每一支都是独立的（不续会话——见 `RunContext.independent`）
+        const reply = await a.run(taskOf(input, p), { owner: step, independent: true })
         finishStep(step)
         return reply
       }
@@ -403,7 +454,10 @@ export function makePrimitives(env: Env): Primitives {
       then?: (resolve: (replies: Reply[]) => void, reject?: (err: unknown) => void) => void
     }
     thenable.then = (resolve, reject) => {
-      Promise.all(handles.map((h) => h.run(''))).then(resolve, reject ?? ((e) => { throw e }))
+      runWithLimit(handles, concurrency, (h) => h.run('')).then(
+        (replies) => resolve(replies as Reply[]),
+        reject ?? ((e) => { throw e }),
+      )
     }
     return thenable
   }

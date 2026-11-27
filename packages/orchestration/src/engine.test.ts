@@ -228,6 +228,92 @@ test('★ parallel 多任务（N×1）：同一 agent 跑不同任务', async ()
   assert.equal(submitted[1]!.prompt, '任务2')
 })
 
+/*
+ * ★★ D311：`concurrency` 原来是**死参数**（`primitives.ts` 读了、从没用过）。
+ * 现在它真的限流，而"限流"立刻暴露出另一件事：**扇出的分支不许共享会话锚点**
+ * （`agent()` 句柄内部的 `lastRunId` 是闭包状态，一个句柄被叫 N 次就会串）。
+ *
+ * 两条判据必须成对量：
+ *   ① 同时在跑的分支**不超过**上限（不然"限流"没生效）；
+ *   ② 每一支**都不带 `resumeFromRunId`**——尤其第二波（它在第一波之后才起，
+ *      如果实现还续会话，它就会拿到第一波里某支的 runId，而且**界面上看不出来**：
+ *      那一支会带着别人的上下文，看着像"自己记得"）。
+ */
+test('★★ parallel 并发上限：同时在跑的不超过 limit，且扇出分支不串会话', async () => {
+  let inFlight = 0
+  let peak = 0
+  const resumeSeen: Array<string | undefined> = []
+  const hooks: EngineHooks = {
+    submit: async (step, prompt, opts) => {
+      resumeSeen.push(opts?.resumeFromRunId as string | undefined)
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      // 真的让一段"活"占着：不 await 一下的话 Promise.all 那一路的 in-flight 恒为 1
+      await new Promise((r) => setTimeout(r, 5))
+      inFlight -= 1
+      const runId = `r-${resumeSeen.length}`
+      if (!step.runIds.includes(runId as never)) step.runIds.push(runId as never)
+      return { ok: true, runId: runId as never, output: `产出：${prompt}` }
+    },
+    waitForGateConfirm: async () => ({ kind: 'passed' as const }),
+    persist: async () => {},
+    waitIfPaused: async () => {},
+  }
+  const r = await run(
+    // N×1：**同一个** agent 配 5 个任务（多源扇出的典型形状）
+    `const 甲 = agent('调研者')\nconst 结果 = await parallel(甲, ['来源1', '来源2', '来源3', '来源4', '来源5'], { concurrency: 2 })`,
+    hooks,
+  )
+  assert.equal(r.status, 'done', `编排应当跑完（error: ${r.error ?? '—'}）`)
+  assert.equal(resumeSeen.length, 5, '五支都要交')
+  assert.equal(peak, 2, `同时在跑的分支不得超过 2（实际峰值 ${peak}）——否则 concurrency 还是没生效`)
+  assert.deepEqual(
+    resumeSeen,
+    [undefined, undefined, undefined, undefined, undefined],
+    '扇出的分支一律不续会话（第二波尤其不能拿到第一波的 runId）',
+  )
+  // 顺序那条在这条判据里量不到（`executeWorkflow` 只回 run，看不到 `Reply[]`），
+  // 所以单独量 `runWithLimit` 本身（见下面那条 `★ 结果按输入顺序`）。
+})
+
+test('★ 结果按输入顺序放回（不是完成顺序）——`runWithLimit` 的直接判据', async () => {
+  /*
+   * 为什么要单独量：`const [甲, 乙] = await parallel(...)` 靠的就是"按输入顺序"，
+   * 而编排跑完之后从外面看不到那份 `Reply[]`（`executeWorkflow` 只回 run）。
+   * 第一版在 `parallel` 那条用例里读 `run.result` —— 那个字段不存在，断言恒成立（假绿）。
+   */
+  const { runWithLimit } = await import('./primitives.ts')
+  const order: string[] = []
+  const out = await runWithLimit([3, 1, 2], 3, async (n) => {
+    // 数字越大等越久 ⇒ 完成顺序是 1,2,3，而结果必须仍是 [3,1,2]
+    await new Promise((r) => setTimeout(r, n * 4))
+    order.push(String(n))
+    return `done-${n}`
+  })
+  assert.deepEqual(out, ['done-3', 'done-1', 'done-2'], '结果按输入顺序放回')
+  assert.deepEqual(order, ['1', '2', '3'], '（对照）完成顺序确实被打乱了，这条判据才有意义')
+  // limit 不生效时会把所有都放出去，所以还要量一次上限
+  let peak = 0
+  let inFlight = 0
+  await runWithLimit([1, 2, 3, 4], 2, async () => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await new Promise((r) => setTimeout(r, 3))
+    inFlight -= 1
+  })
+  assert.equal(peak, 2, `同时在跑不得超过 2（实际 ${peak}）`)
+  // 0 / 负数 = 不限（老编排的缺省行为不许被改）
+  let peak0 = 0
+  inFlight = 0
+  await runWithLimit([1, 2, 3], 0, async () => {
+    inFlight += 1
+    peak0 = Math.max(peak0, inFlight)
+    await new Promise((r) => setTimeout(r, 3))
+    inFlight -= 1
+  })
+  assert.equal(peak0, 3, '0 = 不限（Promise.all 那一档）')
+})
+
 test('★ parallel 数量不匹配 → run failed（错误信息）', async () => {
   const { hooks } = makeHooks()
   const r = await run(`await parallel([agent('A'), agent('B')], ['任务1', '任务2', '任务3'])`, hooks)

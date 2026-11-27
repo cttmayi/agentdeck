@@ -112,22 +112,32 @@ describe('编排写法资料（docs/material/orchestration）与引擎一致', (
  * 判据与引擎同一套：技能目录名 = frontmatter `name`，且都过 `^[a-z0-9][a-z0-9-]{0,62}$`。
  */
 /**
- * ★ D262：**六条原则必须在资料里**（生成者读的是它旁边的 `principles.md`）。
+ * ★ D262：**原则必须在资料里**（生成者读的是它旁边的 `principles.md`）。
  *
  * 用字面钉子而不是"文件存在"：这几条是防复发的，被人删掉一条时这条测试要红。
+ *
+ * ★ D311：加了「原则 3.5｜多处来源就展开成并行分支」。编号取 3.5 是**故意的**：
+ *   它讲的是原则 3（失败路径可见）之后、"跨次累计"之前的那一类事，而重新编号会让
+ *   `api.md` / `principles.md` / 决策记录里已有的「原则 1/2/3」引用全部错位。
  */
-describe('生成编排的六条原则（principles.md）', () => {
+describe('生成编排的原则（principles.md）', () => {
   const PRINCIPLES = fileURLToPath(
     new URL('../../../docs/material/orchestration/principles.md', import.meta.url),
   )
-  test('★★ 六条原则一条不少，且带自检六问', async () => {
+  test('★★ 原则一条不少，且带自检七问', async () => {
     const md = await readFile(PRINCIPLES, 'utf8')
-    const headings = [...md.matchAll(/^## 原则 (\d)｜/gm)].map((m) => m[1])
-    // ★ D273：多了「原则 0」（先看手头有什么、列计划等人确认）——它排在六条硬原则**前面**
-    assert.deepEqual(headings, ['0', '1', '2', '3', '4', '5', '6'], '原则 0 + 六条硬原则按序编号')
-    for (const kw of ['落盘', 'return', '失败', '跨次', '事实', '过程说明']) {
+    const headings = [...md.matchAll(/^## 原则 ([\d.]+)｜/gm)].map((m) => m[1])
+    // ★ D273：多了「原则 0」（先看手头有什么、列计划等人确认）——排在硬原则**前面**
+    // ★ D311：多了「原则 3.5」（多源就展开）——插在原则 3 之后（见上面的说明）
+    assert.deepEqual(
+      headings,
+      ['0', '1', '2', '3', '3.5', '4', '5', '6'],
+      '原则 0 + 六条硬原则 + 原则 3.5 按序编号',
+    )
+    for (const kw of ['落盘', 'return', '失败', 'parallel', '跨次', '事实', '过程说明']) {
       assert.ok(md.includes(kw), `原则里要谈到「${kw}」`)
     }
+    assert.match(md, /写完自检（七问/, '自检清单要跟着条数走（加一条原则就加一问）')
     assert.match(md, /写完自检/, '要有自检清单（生成者自己过一遍）')
     // 交付物落盘的约定要写出来（校验就是按它认的）
     assert.match(md, /落盘[:：]\s*终稿/, '要写出 `落盘：终稿-<日期>.md` 这个约定')
