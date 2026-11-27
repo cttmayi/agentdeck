@@ -176,6 +176,11 @@
   .hl :global(.tok-string) {
     color: var(--hl-string);
   }
+  /* 正则字面量与字符串同色（都是"字面量"）：只是**单独一类 token**，
+     高亮器认得出它才不会把字符类里的反引号当成模板串开头（D313） */
+  .hl :global(.tok-regex) {
+    color: var(--hl-string);
+  }
   .hl :global(.tok-number) {
     color: var(--hl-number);
   }

@@ -61,9 +61,53 @@ const span = (cls: string, text: string): string =>
   `<span class="tok-${cls}">${escapeHtml(text)}</span>`
 
 /**
+ * 这个位置的 `/` 是**正则开头**还是**除号**？
+ *
+ * 判法：看它前面最近的那个**非空白字符**——
+ *   · 什么也没有 / 是运算符或开括号（`( [ { , ; : = ! & | ? + - * % ~ ^ < >`）⇒ 正则；
+ *   · 是标识符/数字/`)`/`]`/引号收尾 ⇒ 除号（`a / b`、`f() / 2`）；
+ *   · 是标识符，但那个词是"后面能接表达式"的关键字（`return` / `typeof` / `case` …）⇒ 正则。
+ *
+ * 这是极简高亮器能做到的最好口径：宁可把某个怪写法当除号（少上色），
+ * 也不能把整段代码当字符串（那正是这一版要修的错）。
+ */
+const REGEX_AFTER_CHAR = new Set(['(', '[', '{', ';', ',', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '~', '^', '<', '>'])
+const REGEX_AFTER_WORD = new Set([
+  'return', 'typeof', 'case', 'in', 'of', 'new', 'delete', 'void', 'instanceof', 'throw',
+  'else', 'do', 'yield', 'await',
+])
+const WORD_CHAR = /[A-Za-z0-9_$]/
+
+function 可以起正则(code: string, slashAt: number): boolean {
+  let k = slashAt - 1
+  while (k >= 0 && /[ \t]/.test(code[k]!)) k -= 1
+  if (k < 0) return true
+  const prev = code[k]!
+  if (prev === '\n') return true
+  if (REGEX_AFTER_CHAR.has(prev)) return true
+  if (!WORD_CHAR.test(prev)) return false
+  let start = k
+  while (start >= 0 && WORD_CHAR.test(code[start]!)) start -= 1
+  return REGEX_AFTER_WORD.has(code.slice(start + 1, k + 1))
+}
+
+/**
  * 把一段 JS 变成带 `<span class="tok-*">` 的 HTML（**已经转义过**）。
  *
- * 认这几类：行注释 / 块注释 / 字符串（含模板串）/ 数字 / 关键字 / 原语名 / 标点。
+ * 认这几类：行注释 / 块注释 / 正则字面量 / 字符串（含模板串）/ 数字 / 关键字 / 原语名 / 标点。
+ *
+ * ★ 2026-11（D313）**正则字面量必须单独认**——不认就会撞下面这个真事：
+ *
+ * ```js
+ * const 全文 = … .replace(/[*_`]/g, '')      // 字符类里有一个反引号
+ * const 末次 = [...全文.matchAll(/结论\s*:\s*(不通过|…)/g)].at(-1)?.[1]
+ * ```
+ *
+ * 第一版不认正则：扫到 `/` 当标点、接着在字符类里撞见那个 **反引号**，把它当成
+ * **模板串的开头**——于是一路找到**下一个**反引号（那是下面 prompt 里的 `${…}` 模板）
+ * 才收尾，中间十几行全被画成字符串。使用者看到的就是"` 之后开始高亮就乱了"。
+ * 字符一个没丢（只错颜色），所以原有那两条判据全绿——**这正是"只量逐字"的盲区**。
+ *
  * 认不出来的按普通文本输出——**宁可少上色，也不要把字符吞掉或挪位**。
  */
 export function highlightJs(code: string): string {
@@ -91,6 +135,39 @@ export function highlightJs(code: string): string {
       out.push(span('comment', code.slice(i, stop)))
       i = stop
       continue
+    }
+    /*
+     * ★ D313 正则字面量：多了一个分支，就为了"字符类里的反引号/引号不许被当成字符串开头"。
+     *   扫法：`\\` 转义跳两格；`[...]` 里 `/` 是普通字符；字符串外的 `/` 收尾；后面跟 flags。
+     *   行尾都没闭合 ⇒ 不是正则（退回标点），一个字符也不吞。
+     */
+    if (ch === '/' && 可以起正则(code, i)) {
+      let j = i + 1
+      let inClass = false
+      let closed = false
+      while (j < code.length) {
+        const c = code[j]!
+        if (c === '\n') break
+        if (c === '\\') {
+          j += 2
+          continue
+        }
+        if (c === '[') inClass = true
+        else if (c === ']') inClass = false
+        else if (c === '/' && !inClass) {
+          j += 1
+          closed = true
+          break
+        }
+        j += 1
+      }
+      if (closed) {
+        while (j < code.length && /[a-z]/.test(code[j]!)) j += 1 // g i m s u y d
+        out.push(span('regex', code.slice(i, j)))
+        i = j
+        continue
+      }
+      // 没闭合：把那个 `/` 当普通标点（下面的通用分支会处理）
     }
     // 字符串：'…' / "…" / `…`（支持反斜杠转义；没闭合就到行尾，避免吞掉整个文件）
     if (ch === '"' || ch === "'" || ch === '`') {
