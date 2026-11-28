@@ -42,14 +42,8 @@
   } from '../lib/chat.ts'
   import { memberLabel } from '../lib/members.ts'
   import { get } from 'svelte/store'
-  import {
-    agentReturn,
-    goCrystallize,
-    pickChatAgentIntent,
-    showToast,
-    skillReturn,
-    wfAgentReturn,
-  } from '../lib/view.ts'
+  import { goCrystallize, pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { setFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import type { WebTextId } from '@agentdeck/i18n'
@@ -1797,7 +1791,7 @@
             candidates={detail.agentCandidates}
             onadopted={(a) => {
               // 一次性意图：智能体页挂载时拿它选中刚生成的那条
-              agentReturn.set(a.id)
+              setFocusIntent('agents', a.id)
               location.hash = '#/agents'
             }}
           />
@@ -1810,7 +1804,7 @@
             candidates={wfCandidates}
             onadopted={(w) => {
               // 一次性意图：编排页挂载时拿它选中刚入库的那条
-              wfAgentReturn.set(w.id)
+              setFocusIntent('workflows', w.id)
               location.hash = '#/workflows'
             }}
           />
@@ -1821,7 +1815,7 @@
             candidates={skCandidates}
             onadopted={(sk) => {
               // 一次性意图：技能页挂载时拿它展开刚入库的那一行
-              skillReturn.set(sk.id)
+              setFocusIntent('skills', sk.id)
               location.hash = '#/skills'
             }}
           />

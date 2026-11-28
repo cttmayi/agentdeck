@@ -21,7 +21,8 @@ import ListRow from '../components/ListRow.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { t } from '../lib/i18n.ts'
   import { paneResize } from '../lib/pane-resize.ts'
-  import { agentReturn, pickChatAgentIntent } from '../lib/view.ts'
+  import { pickChatAgentIntent } from '../lib/view.ts'
+  import { focusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
 
   /**
    * 智能体视图 = agent 配置 + runtime 状态。
@@ -61,11 +62,12 @@ import ListRow from '../components/ListRow.svelte'
   let selectedId: string | null = null
   /**
    * ★ D256：聊天里「生成智能体」落库之后切到这一页 ⇒ 选中刚生成的那条。
-   * 与编排页的 `wfAgentReturn` 同一个规格：读一次就清，不是持久设置。
+   * ★★ D330：意图收进 `focusIntent`（"读一次就清"只有一处实现）。
+   *   这里仍放在 `$:` 里并显式读 `$focusIntent`：列表还没到时要**等**（等一下那次读会
+   *   把意图消费掉，人就看不到选中态了）。
    */
-  $: if ($agentReturn !== null) {
-    const want = $agentReturn
-    agentReturn.set(null)
+  $: if ($focusIntent !== null) {
+    const want = takeFocusIntent('agents')
     const hit = $agents.find((a) => a.id === want) ?? null
     if (hit) selectedId = hit.id
   }
@@ -293,7 +295,7 @@ import ListRow from '../components/ListRow.svelte'
      * 那个"没有自己的入口"，只能在聊天里被聊出来——使用者点出来的正是这处不对称。
      *
      * 链路本身早就在了（D256）：聊天里出「候选智能体」卡片 →（对话头）「生成智能体」→
-     * 入库并过机械定检 → `agentReturn` 跳回这一页、选中那一条。这里补的只是**起点**。
+     * 入库并过机械定检 → 一次性意图跳回这一页、选中那一条（D330：`focusIntent('agents', …)`）。这里补的只是**起点**。
      * ⚠️ 顺序要紧：**先**置意图、**再**改 hash（反过来只有靠"hashchange 异步派发"这个
      *   平台细节才成立；真被同步派发时聊天页 `onMount` 读到空意图，表现为"点了没反应"）。
      */

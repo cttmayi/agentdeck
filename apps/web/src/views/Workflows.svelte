@@ -46,7 +46,8 @@
     loadWorkflows,
     loadWorkflowRuns,
   } from '../lib/stores.ts'
-  import { pickChatAgentIntent, wfAgent, wfAgentReturn, workflowRun, toast } from '../lib/view.ts'
+  import { pickChatAgentIntent, wfAgent, workflowRun, toast } from '../lib/view.ts'
+  import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { Modal } from '@agentdeck/ui/components'
@@ -126,9 +127,8 @@
    * 从内建智能体编辑页返回时，要回到**同一条**编排（D237）：读一次性意图并清掉。
    * 放在 `$:` 里而不是 `onMount`：编辑页刚关掉那一刻列表已经在了，选中就直接生效。
    */
-  $: if ($wfAgentReturn !== null) {
-    const want = $wfAgentReturn
-    wfAgentReturn.set(null)
+  $: if ($focusIntent !== null) {
+    const want = takeFocusIntent('workflows')
     const hit = $workflows.find((w) => w.id === want) ?? null
     if (hit) selectOne(hit)
   }
@@ -232,7 +232,8 @@
    *   使用者会以为"我刚配的那条不见了"）。
    */
   function leaveAgentEditor(): void {
-    wfAgentReturn.set(selectedId ?? $wfAgent?.workflowId ?? null)
+    const back = selectedId ?? $wfAgent?.workflowId ?? ''
+    if (back !== '') setFocusIntent('workflows', back)
     location.hash = '#/workflows'
   }
 

@@ -11,7 +11,8 @@
     uninstallSkill,
   } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
-  import { pickChatAgentIntent, showToast, skillReturn } from '../lib/view.ts'
+  import { pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
@@ -503,11 +504,10 @@
     void loadSkills()
     /*
      * ★ D324：聊天里「收进技能库」之后跳到这里，并把这个一次性意图清掉——
-     *   **展开那一行**（与 `agentReturn` 在智能体页选中那一条同一条规格：
+     *   **展开那一行**（与智能体页选中那一条同一条规格（D330 收成 `focusIntent`）：
      *   新入库的那条在列表里，不展开就"看不出刚才那一下干了什么"）。
      */
-    const want = get(skillReturn)
-    skillReturn.set(null)
+    const want = takeFocusIntent('skills')
     if (want !== null) expanded = want
   })
 
