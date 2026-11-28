@@ -326,6 +326,32 @@ export async function writeAttachment(input: {
 const RAW_DIR_SEG = 'raw'
 
 /**
+ * 把存储里的 `Attachment` 映射成投递层要的视图（`agent-core` 的 `AttachmentView`）。
+ *
+ * ★ D337：这张表是**唯一**的一处映射——执行器把它交给第 ④ 块渲染，别处不许再拼一遍
+ *   （"清单长什么样"只能有一个出处，否则界面与投递会各说各的）。
+ */
+export function attachmentViewsOf(
+  attachments: readonly Attachment[] | undefined,
+): Array<{
+  kind: 'quote' | 'file' | 'dir'
+  label: string
+  files: readonly string[]
+  bytes?: number
+  fileCount?: number
+  binary?: boolean
+}> {
+  return (attachments ?? []).map((a) => ({
+    kind: a.kind,
+    label: a.label,
+    files: a.files,
+    ...(a.bytes === undefined ? {} : { bytes: a.bytes }),
+    ...(a.source.fileCount === undefined ? {} : { fileCount: a.source.fileCount }),
+    ...(a.source.binary === undefined ? {} : { binary: a.source.binary }),
+  }))
+}
+
+/**
  * **读兼容**：老记录里的 `quotedTurns` 映射成附件（D337 之前写下的那些）。
  *
  * 为什么在这里做而不让界面自己判：老对话回看时那一块「这一轮引用了…」必须照样显示，

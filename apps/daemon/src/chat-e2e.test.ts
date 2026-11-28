@@ -162,7 +162,43 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     for (const artifact of ['# 任务', '## 护栏', '## 要做的事', '第一句话', '请用简体中文回答']) {
       assert.ok(!sent.includes(artifact), `正文里不该出现 ${artifact}`)
     }
-    // 智能体自己的「指令」也不在这条路上（它按任务场景写的，套进来正好把要去掉的语气带回来）
+    /**
+   * ★★★ D337：**带附件的那一轮**——④ 块里有清单（带落地路径），③ 仍是那一句话。
+   *
+   * ⚠️ 这条守的是一个真实缺陷的形状：`attachmentViewsOf()` 那一行曾经漏在计划里，
+   *   后果是"附件在盘上、记录里也有，而模型拿到的第一句话里一个字都没有"——
+   *   全链路每一步都"成功"，只有模型不知道有料。
+   */
+  test('★★★ 带附件：④ 块列出落地路径，且 ③ 仍是使用者那句话（A 档：④ 在 user 里）', async () => {
+    const text = '看着这份需求写个方案'
+    const agentIdForTest = agentId
+    const created = await postJson('/api/conversations', { agentId: agentIdForTest, text: '' })
+    assert.equal(created.status, 201)
+    const conversationId = (created.body as { conversation: { id: string } }).conversation.id
+    // 先把附件落在盘上（真实走的是界面那条 attach 接口）
+    const attached = await postJson(`/api/conversations/${conversationId}/attachments`, {
+      kind: 'file',
+      files: [{ name: '需求.md', base64: Buffer.from('# 需求\n做点什么\n').toString('base64') }],
+    })
+    assert.equal(attached.status, 201)
+    const attachments = (attached.body as { attachments: unknown[] }).attachments
+    const turn = await postJson(`/api/conversations/${conversationId}/turns`, {
+      text,
+      attachments,
+    })
+    assert.equal(turn.status, 202, JSON.stringify(turn.body))
+    const runId = (turn.body as { runId: string }).runId
+    await waitForTerminal(runId)
+
+    const sent = backend.seen.at(-1)!
+    assert.ok(sent.endsWith(text), `★ ③ 仍是使用者那句话（逐字）：${sent.slice(-80)}`)
+    assert.match(sent, /attachments\/files\/需求\.md/, '★ ④ 里要有落地路径')
+    assert.match(sent, /这一轮带的附件/, '④ 的引导语来自模版（可见、可改）')
+    // 系统提示里没有附件清单（④ 属于"这一次的材料"，不进 system）
+    assert.doesNotMatch(backend.seenSystem.at(-1) ?? '', /需求\.md/, '④ 不进系统提示')
+  })
+
+  // 智能体自己的「指令」也不在这条路上（它按任务场景写的，套进来正好把要去掉的语气带回来）
     /**
      * ⚠️ 这一条**被决定推翻了**（2026-09）：聊天里**也发** agent 的「指令」（②）。
      *

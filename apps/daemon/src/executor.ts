@@ -58,6 +58,7 @@ const LANGUAGE_NAME: Record<'zh' | 'en', string> = {
   en: 'English',
 }
 import { checkEnvironment } from './environment.ts'
+import { attachmentViewsOf } from './attachments.ts'
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { ensureWorkDir, resolveWorkDir } from './workdir.ts'
 import {
@@ -1270,6 +1271,12 @@ export class RunExecutor {
               instructions: agentInstructions,
               memory: memoryItems,
               language,
+              /*
+               * ★★ D337：**这一轮新加的附件**交给投递层，由第 ④ 块渲染成清单。
+               *   ⚠️ 漏了这一行就是"列了但没送出去"——附件在盘上、记录里也有，
+               *   而模型拿到的第一句话里一个字都没有（最坏的那种静默失败）。
+               */
+              attachments: attachmentViewsOf(req.attachments),
               template: migrated.chat,
             }, mode)
           : renderDelivery({
@@ -1281,6 +1288,8 @@ export class RunExecutor {
               instructions: agentInstructions,
               memory: memoryItems,
               language,
+              // ★ D337：附件清单（第 ④ 块）——任务的 run 也走同一条投递
+              attachments: attachmentViewsOf(req.attachments),
               // 派活全用**同一份**模版（任务 / 定时任务 / 编排的每个节点，含把关者）。
               // ⚠️ 2026-11（D131）：这里原来还有一个"编排用 `migrated.workflow` + 传
               //   `defaultKind = 'workflow'`（空模板回落到 # 编排任务）"的分支，随两档
