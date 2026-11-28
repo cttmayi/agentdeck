@@ -21,6 +21,11 @@
  *
  * 这就是本函数的全部逻辑。它的价值在于把"日志"与"线上"钉在一起：
  * 以后任何一次"我明明写了它却没照做"的争论，都可以先看这一行。
+ *
+ * ★★ D361：这条钉子现在**有两半**——`turn/start` 的正文（② 任务）与
+ * `thread/start` 的指令（① 设定）。使用者："「设定」在输入 codex CLI 的时候是
+ * 怎么输入的，建议在输入点上，可以看到。当前是提前打印的" ⇒ `part` 参数就是为了
+ * 让结论那一行说清"比的是哪一半"。
  */
 
 export interface SentTextVerdict {
@@ -33,15 +38,27 @@ export interface SentTextVerdict {
 /**
  * 比对"帧里真的发出去的文本"与"日志里记下的第一句话（user 部分）"。
  *
- * @param declared 日志里记下的那份（executor 的 `delivery.user`；A 档是 ③ 那一块）
- * @param sent 帧里真的发出去的那份（`turn/start` 的 input[0].text）
+ * @param declared 日志里记下的那份（executor 的 `delivery.user` / `delivery.system`）
+ * @param sent 帧里真的发出去的那份（`turn/start` 的 input[0].text / `thread/start` 的 baseInstructions）
+ * @param part 比的是哪一部分：`user`（② 任务，用户消息）或 `system`（① 设定，挂在线程/系统提示上）。
+ *   ★★ D361：加了这一维——同一个函数要能说清"哪一半"对上了，否则线程那一行会说成
+ *   "user 部分"，而它比的其实是设定。
  */
-export function verifySentText(declared: string, sent: string): SentTextVerdict {
+export type SentTextPart = 'user' | 'system'
+
+/** 两半在日志里的叫法（与 `BLOCK_LABELS` 的口径对齐：① 设定 / ② 任务）。 */
+const PART_LABEL: Record<SentTextPart, string> = { user: 'user 部分（② 任务）', system: '① 设定' }
+
+export function verifySentText(
+  declared: string,
+  sent: string,
+  part: SentTextPart = 'user',
+): SentTextVerdict {
   if (declared === sent) {
     return {
       identical: true,
       headline:
-        `✓ 发给 CLI 的内容 = 上面「第一句话」的 user 部分（逐字相同，${String(sent.length)} 字符）` +
+        `✓ 发给 CLI 的内容 = 上面「第一句话」的 ${PART_LABEL[part]}（逐字相同，${String(sent.length)} 字符）` +
         '——这一行是把"日志里读到的"与"CLI 真收到的"钉在一起的那颗钉子',
     }
   }
@@ -59,7 +76,7 @@ export function verifySentText(declared: string, sent: string): SentTextVerdict 
   return {
     identical: false,
     headline:
-      `⚠️ 发给 CLI 的内容与上面「第一句话」**不一致**（日志 ${String(declared.length)} 字符 / ` +
+      `⚠️ 发给 CLI 的内容与上面「第一句话」的 ${PART_LABEL[part]}**不一致**（日志 ${String(declared.length)} 字符 / ` +
       `线上 ${String(sent.length)} 字符，第 ${String(firstDiff + 1)} 个字符起不同）` +
       '——以**上面那份原文**为准（那才是它真收到的）：',
   }

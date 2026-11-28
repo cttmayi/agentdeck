@@ -31,6 +31,17 @@ class RpcShapedBackend implements AgentBackend {
   async execute(opts: ExecOptions): Promise<AgentSession> {
     opts.onRpcFrame?.({ direction: 'out', method: 'initialize', headline: '→ initialize（clientInfo）' })
     opts.onRpcFrame?.({ direction: 'in', method: 'initialize', headline: '← initialize 成功（3ms）' })
+    /*
+     * ★★ D361：`thread/start` 那一帧带上**挂到线程上的指令原文**（① 设定）。
+     *   真实 codex 适配器就是这么报的（`sentSystemText`）；这里按同样的形状报，
+     *   才能量到"执行器有没有在**输入点**把设定原文打出来"。
+     */
+    opts.onRpcFrame?.({
+      direction: 'out',
+      method: 'thread/start',
+      headline: '→ thread/start（线程级指令 42 字符）',
+      ...(opts.systemPrompt === undefined ? {} : { sentSystemText: opts.systemPrompt }),
+    })
     opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: '→ turn/start（input 1 项）' })
     opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: '（正文）', sentText: opts.prompt })
     const queue = new AsyncQueue<AgentMessage>()
@@ -167,6 +178,34 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
         '原文要带标题打出来，而且标题要说明**它是从写进 stdin 的那一行里抠出来的**',
       )
       assert.match(text, /把 a\.txt 读完/u, '★ 送出去的**那一段正文**要真的在日志里')
+
+      /*
+       * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在输入点上，
+       *   可以看到。当前是提前打印的"）：
+       *   设定（① 那一块）**在它真正被输入的那一帧里**也要看得到原文——而不只是日志开头
+       *   提前打印的那一份 + 一个字符数。
+       */
+      assert.match(
+        text,
+        /===== 已挂到线程上的指令原文（thread\/start，/u,
+        '★ 输入点那一帧要打原文（和 turn/start 那条一样），不是只给字符数',
+      )
+      /*
+       * 设定块的内容随 fixture 而定（这个夹具的 agent 没写指令 ⇒ 设定里只有框架那几行），
+       * 所以判据认的是**只有设定里才有的那几行**：run 头与语言行。
+       */
+      const settingNote = msgs.messages
+        .map((m) => m.content)
+        .find((c) => c.startsWith('===== 已挂到线程上的指令原文'))
+      assert.ok(settingNote !== undefined, '输入点那一帧的原文要在日志里')
+      assert.match(settingNote!, /- run：/u, '★ 设定正文（run 头）要真的在那一行里')
+      assert.match(settingNote!, /请用简体中文回答/u, '★ 语言那句也在（它就是设定块的内容）')
+      assert.ok(settingNote!.includes(runId), '这次 run 的 id 要在里面（证明不是别处的旧文本）')
+      assert.match(
+        text,
+        /✓ 发给 CLI 的内容 = 上面「第一句话」的 ① 设定（逐字相同/u,
+        '★ 一行逐字比对，且要说清比的是**设定**那一半（不是笼统的"user 部分"）',
+      )
     } finally {
       await daemon.close()
       await cleanup(dataDir)

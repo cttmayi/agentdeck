@@ -41,6 +41,16 @@ export interface RpcDeliveryNote {
   headline: string
   /** 这一帧携带的**正文**（`turn/start` 的 input）；其余帧没有。 */
   sentText?: string
+  /**
+   * ★★ D361：这一帧**挂到线程上的指令原文**（`thread/start` 的 `baseInstructions`，
+   *   也就是「① 设定」那一块）；其余帧没有。
+   *
+   * 为什么要单独给：`turn/start` 的正文（② 任务）一直会在输入点原样打出来，
+   * 而**① 设定**只在日志开头提前打印过一遍——到了真正输入的那一行（`thread/start`）
+   * 只剩一个字符数。使用者："建议在输入点上，可以看到。当前是提前打印的"。
+   * 于是 `thread/start` 与 `turn/start` 在日志里长得一样：**先原文、再逐字比对的结论**。
+   */
+  sentSystemText?: string
 }
 
 export interface ExecOptions {

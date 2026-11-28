@@ -304,8 +304,11 @@ export class CodexBackend extends ServiceBackendBase {
      *   （与 claude 那边 `--append-system-prompt` 缺失旗标时的处置一致：
      *   "规则与身份没送到，而两边都不报错"是这个仓库反复在防的形状）。
      */
+    /** 这一轮要挂到线程上的指令（空串 / 未给 ⇒ null）。日志与参数共用这一处判据。 */
+    const threadInstructionsOf = (opts: ExecOptions): string | null =>
+      opts.systemPrompt !== undefined && opts.systemPrompt !== '' ? opts.systemPrompt : null
     const threadStartParams = (opts: ExecOptions): Record<string, unknown> => {
-      const instructions = opts.systemPrompt !== undefined && opts.systemPrompt !== '' ? opts.systemPrompt : null
+      const instructions = threadInstructionsOf(opts)
       const param = this.#descriptor.threadInstructions?.param ?? null
       if (instructions !== null && param === null) {
         throw new Error(
@@ -355,8 +358,17 @@ export class CodexBackend extends ServiceBackendBase {
      * 用 `sentText` 交出去——由调用方（executor）与"第一句话"逐字比对，于是
      * "日志里看到的"与"CLI 收到的"是同一件事。
      */
-    const rpc = async <T>(method: string, params: unknown, headline: string): Promise<T> => {
-      opts.onRpcFrame?.({ direction: 'out', method, headline })
+    const rpc = async <T>(
+      method: string,
+      params: unknown,
+      headline: string,
+      /**
+       * ★★ D361：这一帧**挂上去的指令原文**（只有 `thread/start` 有）。
+       *   与 `turn/start` 的 `sentText` 同一套用法：调用方拿它打原文 + 逐字比对。
+       */
+      extra: { sentSystemText?: string } = {},
+    ): Promise<T> => {
+      opts.onRpcFrame?.({ direction: 'out', method, headline, ...extra })
       const startedAt = Date.now()
       try {
         const res = await transport.request<T>(method, params, { timeoutMs })
@@ -429,6 +441,7 @@ export class CodexBackend extends ServiceBackendBase {
             'thread/start',
             threadStartParams(opts),
             `→ thread/start（重新建线程：${threadStartNote(opts)}）`,
+            { ...(threadInstructionsOf(opts) === null ? {} : { sentSystemText: threadInstructionsOf(opts)! }) },
           )
           const t = asRecord(res)
           const tId = asString(asRecord(t?.['thread'])?.['id'])
@@ -443,6 +456,7 @@ export class CodexBackend extends ServiceBackendBase {
           'thread/start',
           threadStartParams(opts),
           `→ thread/start（${threadStartNote(opts)}）`,
+          { ...(threadInstructionsOf(opts) === null ? {} : { sentSystemText: threadInstructionsOf(opts)! }) },
         )
         const t = asRecord(res)
         const tId = asString(asRecord(t?.['thread'])?.['id'])

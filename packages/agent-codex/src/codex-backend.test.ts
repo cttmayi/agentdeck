@@ -59,6 +59,13 @@ function makeBackend(
   }
 }
 
+/**
+ * ★★ D360/D361：设定块（原 ① 框架 + ② 身份）的夹具——**两块之后只有两条块名**。
+ * 放在模块级：`thread/start` 那条用例要用它断言"挂上去的指令逐字相同"。
+ */
+const SETTING_FIXTURE =
+  '===== ① 设定 =====\n\n你在一个聊天窗口里和一个人说话。\n\n你是一个严谨的协作者。'
+
 function execOpts(
   overrides: Partial<ExecOptions> & { workDir: string; env: Record<string, string> },
 ): ExecOptions {
@@ -146,8 +153,9 @@ describe('★★★ D120：恢复响应里的 U+2028/U+2029 不能把帧撕碎',
  *   · 恢复被拒后**重建线程**时**也要**带 `developerInstructions`（上文没了 ≠ 身份也没了）。
  */
 describe('★ 分批第 74 批：线程级指令（thread/start.developerInstructions）', () => {
+  // ★★ D360：三块并成两块——夹具也跟着只有两条块名（设定 + 任务）
   const INSTR =
-    '===== ① 框架 =====\n\n你在一个聊天窗口里和一个人说话。\n\n===== ② 身份 =====\n\n你是一个严谨的协作者。'
+    '===== ① 设定 =====\n\n你在一个聊天窗口里和一个人说话。\n\n你是一个严谨的协作者。'
 
   test('★★★ 建线程带 developerInstructions；这一轮的 input 只有 ③', async () => {
     const { backend, env, echoFile } = makeBackend({ scenario: 'ok' })
@@ -290,10 +298,19 @@ describe('★ 分批第 44 批：JSON-RPC 摘要要报给调用方（service 形
     const { backend, env } = makeBackend({ scenario: 'ok' })
     const workDir = await makeTempDir('codex-rpc-log')
     try {
-      const notes: Array<{ direction: string; method: string; headline: string; sentText?: string }> = []
+      const notes: Array<{
+        direction: string
+        method: string
+        headline: string
+        sentText?: string
+        /** ★ D361：`thread/start` 挂上去的指令原文 */
+        sentSystemText?: string
+      }> = []
       const opts = execOpts({
         workDir,
         env,
+        // ★ D361：带上设定，才量得到"挂到线程上的指令原文"
+        systemPrompt: SETTING_FIXTURE,
         onRpcFrame: (n) => notes.push(n),
       })
       await run(backend, opts)
@@ -311,6 +328,21 @@ describe('★ 分批第 44 批：JSON-RPC 摘要要报给调用方（service 形
         notes.some((n) => n.direction === 'in' && n.method === 'turn/start' && n.headline.includes('成功')),
         '入站摘要要带上成功/失败与耗时——排查时要分清"没回"与"回了错"',
       )
+
+      /*
+       * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在输入点上，
+       *   可以看到。当前是提前打印的"）：**挂到线程上的指令**（① 设定）也要在输入点交给
+       *   调用方——`turn/start` 的正文早就有 `sentText`，而 `thread/start` 只有字符数。
+       */
+      const sysSent = notes.filter((n) => n.sentSystemText !== undefined)
+      assert.equal(sysSent.length, 1, `只该有 thread/start 带指令原文，实际 ${String(sysSent.length)} 条`)
+      assert.equal(sysSent[0]?.method, 'thread/start')
+      assert.equal(
+        sysSent[0]?.sentSystemText,
+        SETTING_FIXTURE,
+        '★ 必须与真正挂上去的那一份**逐字相同**（不是另拼一遍）',
+      )
+      assert.ok((sysSent[0]?.sentSystemText ?? '').includes('严谨的协作者'), '设定里那句话要在')
 
       // ★★ 真正发出去的正文必须交给调用方（它是"我看到的输入是不是它收到的输入"的唯一凭据）
       const sent = notes.filter((n) => n.sentText !== undefined)

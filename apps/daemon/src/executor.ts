@@ -1449,6 +1449,28 @@ export class RunExecutor {
          */
         onRpcFrame: (note) => {
           void this.#note(runId, note.headline)
+          /*
+           * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在
+           *   输入点上，可以看到。当前是提前打印的"）：
+           *   **① 设定**的原文也要在**它真正被输入的那一帧**里打出来。
+           *
+           * 在之前：② 任务有 `sentText`（`turn/start` 的 input）⇒ 输入点能看到原文 +
+           *   一行逐字比对；而 ① 设定挂在线程上（`thread/start.baseInstructions`），
+           *   那一行只有「线程级指令 1372 字符」——原文只在日志开头"第一句话"那一段里。
+           *   使用者要的正是"在输入点上看得见"，所以这里补齐，与 `turn/start` 一模一样：
+           *   先原文、再一行逐字比对（比对的是 `delivery.system`，A 档下就是 ① 设定）。
+           */
+          if (note.sentSystemText !== undefined) {
+            void this.#note(
+              runId,
+              `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符）=====\n\n` +
+                note.sentSystemText,
+            )
+            void this.#note(
+              runId,
+              verifySentText(delivery.system, note.sentSystemText, 'system').headline,
+            )
+          }
           if (note.sentText === undefined) return
           /**
            * ★ 分批第 45 批：**把它原文打出来**。
