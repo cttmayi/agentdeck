@@ -201,12 +201,26 @@ function checkSkeleton(text: string | null): ExecCheckItem[] {
     status: description === undefined ? 'fail' : 'ok',
     detail: description === undefined ? 'frontmatter 里没有 description' : 'frontmatter 里有 description',
   })
+  /**
+   * ★★ D325：这两节**只记事实，不再拦住入库**。
+   *
+   * 这里原来是 `fail`——而**写给生成者的规范说"不再要求"**（`docs/material/skill/format.md`：
+   * 「⚠️ 不再要求 `## When to Use` / `## Procedure` 这类固定小节（那是我们的口味，不是
+   * 技能规范的形态）」）。两处对不上，后果是**照规范写的技能在入库时被拦**，而卡片/差错信息
+   * 只会说"缺 ## Procedure"——使用者按规范改了却还是收不了。
+   *
+   * 为什么改这里而不是改规范：那份规范是 D259 定稿、并且**是生成者真正读到的那份**；
+   * 定检这半边是更早的口味（D151），它把"我们想要的排版"当成了"能不能入库"。
+   * 现在按"宁可少校验、别把好好的东西拒掉"（同一族纪律）降成 `note`：
+   * 有就记一句"有"，没有就记一句"没有"——**判定留给审核者与使用者**。
+   */
   for (const heading of ['## When to Use', '## Procedure']) {
+    const has = new RegExp(`^${heading}\\s*$`, 'm').test(text)
     items.push({
       kind: 'skeleton',
       target,
-      status: new RegExp(`^${heading}\\s*$`, 'm').test(text) ? 'ok' : 'fail',
-      detail: new RegExp(`^${heading}\\s*$`, 'm').test(text) ? `有 ${heading} 这一节` : `缺 ${heading} 这一节`,
+      status: has ? 'ok' : 'note',
+      detail: has ? `有 ${heading} 这一节` : `没有 ${heading} 这一节（规范不要求，只是常见写法）`,
     })
   }
   return items

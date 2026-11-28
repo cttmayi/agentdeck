@@ -96,14 +96,27 @@ describe('骨架', () => {
     assert.ok(skeleton.some((i) => i.detail.includes('kebab-case')))
   })
 
-  test('缺 `## Procedure` ⇒ 明确报缺哪一节（不是一句"结构不对"）', async () => {
+  /*
+   * ★★ D325：缺那两节**不再是 fail**——写给生成者的规范（`docs/material/skill/format.md`）
+   *   明说"不再要求"。定检只记事实（`note`），判定留给审核者与使用者。
+   *   ⚠️ 这条判据是**反向**的：它钉的是"别把照规范写的东西拒掉"，不是"缺了也算通过"。
+   */
+  test('★★ 没有 `## Procedure` ⇒ **不拦入库**（只记一句事实）；frontmatter 缺 name 仍然拦', async () => {
     const dir = await makeSkill('skeleton-missing', {
       'SKILL.md': GOOD_SKILL.replace('## Procedure', '## Steps'),
     })
     const report = await runSkillExecCheck(dir)
-    const bad = find(report, 'skeleton').filter((i) => i.status === 'fail')
-    assert.equal(bad.length, 1)
-    assert.match(first(bad, '骨架失败项').detail, /缺 ## Procedure/)
+    const item = find(report, 'skeleton').find((i) => i.detail.includes('Procedure'))
+    assert.ok(item !== undefined, '缺这一节要**说得出**来（不能静默）')
+    assert.equal(item!.status, 'note', '只记事实，不是失败')
+    assert.equal(find(report, 'skeleton').filter((i) => i.status === 'fail').length, 0)
+    // 硬的部分不变：没有 frontmatter 的 name ⇒ 仍然 fail（那是装不进去的）
+    const noName = await makeSkill('skeleton-no-name', {
+      'SKILL.md': GOOD_SKILL.replace('name: trace-topic-to-primary-source', 'description: 只有说明'),
+    })
+    const r2 = await runSkillExecCheck(noName)
+    assert.equal(find(r2, 'skeleton').filter((i) => i.status === 'fail').length, 1)
+    assert.match(first(find(r2, 'skeleton').filter((i) => i.status === 'fail'), '骨架失败项').detail, /没有 name/)
   })
 
   test('name 不是 kebab-case ⇒ 报出实际值（人要能直接改）', async () => {
