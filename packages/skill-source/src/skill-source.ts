@@ -504,7 +504,20 @@ export function toSkillName(name: string): string {
     .slice(0, 63)
 }
 
-const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
+/**
+ * ★★ D329：**"技能名"这条规则只有这一份**。从前它被写成字面量四次（这里、`skill-maker.ts`、
+ * `crystallize-artifacts.ts`、`agent-candidate.ts`）——四条路径各自判"这个名字行不行"，
+ * 改一处另三处不会跟着变（D325 那次"定检与规范互相矛盾"正是这种缝）。
+ *
+ * `assertValidSkillName` 抛错（"装不进去就失败"那条路用）；`isValidSkillName` 不抛错
+ * （预检要的是"说一句哪里不对"，不是异常）。
+ */
+export const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+/** 技能名合不合规（不抛错，给预检/判定用）。 */
+export function isValidSkillName(name: string): boolean {
+  return SKILL_NAME_PATTERN.test(name)
+}
 
 export function assertValidSkillName(name: string, hint: string | null = null): void {
   if (!SKILL_NAME_PATTERN.test(name)) {

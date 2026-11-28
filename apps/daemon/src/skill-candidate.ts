@@ -19,9 +19,12 @@
  * 没有 description（模型挑技能的信号弱了）、有二进制文件（库只收文本，会跳过它）。
  */
 
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { SKILL_DRAFT_DIR, SKILL_NAME_PATTERN } from './skill-maker.ts'
+import { isValidSkillName } from '@agentdeck/skill-source'
+import { SKILL_DRAFT_DIR } from './skill-maker.ts'
+// ★★ D329：读树 / 拆 frontmatter / 名字规则都收进共用的一份（与沉淀那边的产物预检同一份）
+import { checkSkillMd, readSkillDirTree } from './skill-draft.ts'
 
 /** 一条问题：`error` 挡住入库，`warn` 只提示。 */
 export interface SkillCandidateProblem {
@@ -84,90 +87,24 @@ export async function listSkillCandidateDirs(workDir: string): Promise<string[]>
 }
 
 /**
- * 判一段字节是不是文本。
- *
- * 两个判据一起用（与 `skill-source.isProbablyText` 同一口径）：单独用任一个都会误判——
- * NUL 字节抓不到 GBK 中文，UTF-8 往返抓不到某些恰好可解码的二进制。
- */
-function isProbablyText(buf: Buffer): boolean {
-  if (buf.includes(0)) return false
-  return Buffer.from(buf.toString('utf8'), 'utf8').equals(buf)
-}
-
-/**
  * 读一棵候选目录树（`SKILL.md` 是正文，其余是文本支持文件）。
  *
- * 不抛错：读不到的一律记进 `skipped`（调用方据此说"这个文件没带上"）。
+ * ★★ D329：读器本身在 `skill-draft.ts`（与沉淀的产物预检共用一份）；这里只做**这一族**
+ * 关心的切分：正文单独给，支持文件是一张表，没带上的（二进制 / 太大 / 太深）带原因。
+ * 限额也只有这一族要（候选是生成者随手写的，一条坏候选不该把磁盘走穿；沉淀那边不设限，
+ * 因为它有 `validateArtifactFiles` 把"文件过大"报给人看）。
  */
 export async function readSkillDraftTree(absDir: string): Promise<SkillDraftTree> {
+  const tree = await readSkillDirTree(absDir, {
+    maxDepth: MAX_DEPTH,
+    maxFileBytes: MAX_SUPPORT_BYTES,
+  })
   const files: Record<string, string> = {}
-  const skipped: Record<string, string> = {}
-  let body = ''
-  try {
-    body = await readFile(join(absDir, 'SKILL.md'), 'utf8')
-  } catch {
-    body = ''
+  for (const [rel, text] of Object.entries(tree.files)) {
+    if (rel === 'SKILL.md') continue // 正文单独给（下面拆出来）
+    files[rel] = text
   }
-  const walk = async (rel: string, depth: number): Promise<void> => {
-    let names: string[]
-    try {
-      names = await readdir(rel === '' ? absDir : join(absDir, rel))
-    } catch {
-      return
-    }
-    for (const name of names) {
-      if (name.startsWith('.')) continue
-      const relPath = rel === '' ? name : `${rel}/${name}`
-      if (relPath === 'SKILL.md') continue // 正文单独读过了
-      const abs = join(absDir, relPath)
-      let info
-      try {
-        info = await stat(abs)
-      } catch {
-        continue
-      }
-      if (info.isDirectory()) {
-        if (depth + 1 >= MAX_DEPTH) {
-          skipped[relPath] = '目录层数太深，没往下读'
-          continue
-        }
-        await walk(relPath, depth + 1)
-        continue
-      }
-      if (info.size > MAX_SUPPORT_BYTES) {
-        skipped[relPath] = `太大（${Math.round(info.size / 1024)} KB）`
-        continue
-      }
-      try {
-        const buf = await readFile(abs)
-        const text = isProbablyText(buf) ? buf.toString('utf8') : null
-        if (text === null) {
-          skipped[relPath] = '不是文本（技能库只收文本文件）'
-          continue
-        }
-        files[relPath] = text
-      } catch (err) {
-        skipped[relPath] = `读不到：${err instanceof Error ? err.message : String(err)}`
-      }
-    }
-  }
-  await walk('', 0)
-  return { body, files, skipped }
-}
-
-/** 从正文里抠 frontmatter 的 `name` / `description`（读不到就是空串）。 */
-function frontmatterOf(body: string): { name: string; description: string } {
-  const out = { name: '', description: '' }
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(body)
-  if (!m) return out
-  for (const line of (m[1] ?? '').split(/\r?\n/)) {
-    const hit = /^(name|description)\s*:\s*(.*)$/.exec(line.trim())
-    if (!hit) continue
-    const key = hit[1] as 'name' | 'description'
-    const value = (hit[2] ?? '').trim().replace(/^["'](.*)["']$/, '$1').trim()
-    if (value !== '') out[key] = value
-  }
-  return out
+  return { body: tree.files['SKILL.md'] ?? '', files, skipped: tree.skipped }
 }
 
 /**
@@ -180,13 +117,19 @@ export async function readSkillCandidate(workDir: string, dir: string): Promise<
   const problems: SkillCandidateProblem[] = []
   const name = dir
   const tree = await readSkillDraftTree(absDir)
-  const meta = frontmatterOf(tree.body)
+  /*
+   * ★★ D329：`checkSkillMd` 给出"哪里不对"的清单，**轻重在这里定**——这一族只认两条
+   * 硬错（没有正文 / 目录名不合规），frontmatter 的 name 与 description 都只是提示👇。
+   * 为什么与沉淀那边不同：那边是"要发布入库"的产物，这边是预检，且**技能名以目录名为准**
+   * （D236 注入侧会改写 frontmatter），所以 frontmatter 缺 name 不影响能不能收。
+   */
+  const { parsed: meta } = checkSkillMd(tree.body)
   const files = Object.keys(tree.files)
 
   if (tree.body.trim() === '') {
     problems.push({ level: 'error', message: '缺 `SKILL.md` 的正文（没有正文的技能装进去也不生效）' })
   }
-  if (!SKILL_NAME_PATTERN.test(name)) {
+  if (!isValidSkillName(name)) {
     problems.push({
       level: 'error',
       message:

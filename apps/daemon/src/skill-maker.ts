@@ -23,13 +23,9 @@
 /** 生成产物的暂存根（工作目录下的 `skills-draft/`；一个候选 = 一个子目录）。 */
 export const SKILL_DRAFT_DIR = 'skills-draft'
 
-/**
+/*
  * 技能名同时是**磁盘上的目录名**（`<技能库根>/<名字>/`、注入时 `<skillsRoot>/<名字>/`），
- * 所以格式是硬的：小写字母/数字/连字符、最长 63、以字母或数字开头。
- *
- * ★ 这一条与协议 `Skill.name` 的正则、`skill-source` 的 `SKILL_NAME_PATTERN` 是**同一个规则**；
- *   这里之所以再写一遍常量而不是 import：候选校验要**不抛错**地给出"这个名字不行"，
- *   而 `assertValidSkillName` 是抛错的（它服务于"装不进去就失败"的那条路）。
- *   三处口径若哪天分叉，`skill-candidate.test.ts` 里那条 kebab 用例会先红。
+ * 所以格式是硬的。那条规则现在**只在 `@agentdeck/skill-source` 一处**（`isValidSkillName` /
+ * `assertValidSkillName`）——D329 之前这里还抄了一份字面量，四处各判一次"这个名字行不行"。
+ * 本模块只剩"产物写在哪"（`SKILL_DRAFT_DIR`）。
  */
-export const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/

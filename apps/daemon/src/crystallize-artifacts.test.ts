@@ -16,12 +16,13 @@ import {
   findSkillMd,
   hashDraftFiles,
   isSafeDraftRelPath,
-  parseSkillMd,
   readDraftSkillDir,
   validateArtifactFiles,
   writeDraftSkillFiles,
   dropForeignVersions,
 } from './crystallize-artifacts.ts'
+// ★★ D329：拆 frontmatter 搬去了 `skill-draft.ts`（与聊天候选共用一份），判据留在这里测
+import { parseSkillMd } from './skill-draft.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 let dir: string

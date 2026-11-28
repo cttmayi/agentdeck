@@ -20,7 +20,8 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseSkillMd } from './crystallize-artifacts.ts'
+// ★★ D329：判据与拆 frontmatter 收进 `skill-draft.ts`（沉淀 / 聊天候选 / 这里三处共用一份）
+import { checkSkillMd } from './skill-draft.ts'
 import { AGENT_DRAFT_DIR } from './agent-maker.ts'
 
 /** 一条候选里带的配套技能。 */
@@ -156,30 +157,23 @@ export async function readAgentCandidate(workDir: string, dir: string): Promise<
         })
         continue
       }
-      const parsed = parseSkillMd(body)
-      if (!body.replace(/^\uFEFF/, '').trimStart().startsWith('---')) {
-        problems.push({
-          level: 'error',
-          message: `技能 \`${s}\` 的 SKILL.md 缺 frontmatter（第一行必须是 \`---\`）`,
-        })
-        continue
-      }
-      if (parsed.name === '') {
-        problems.push({ level: 'error', message: `技能 \`${s}\` 的 frontmatter 缺 \`name\`` })
-        continue
-      }
-      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(parsed.name)) {
-        problems.push({
-          level: 'error',
-          message: `技能 \`${s}\` 的 name 必须是 kebab-case（现在是「${parsed.name}」）`,
-        })
-        continue
-      }
-      if (parsed.description === '') {
-        problems.push({
-          level: 'error',
-          message: `技能 \`${s}\` 的 frontmatter 缺 \`description\`（模型靠它决定何时加载）`,
-        })
+      /*
+       * ★★ D329：判据在 `skill-draft.ts`（与沉淀的产物预检、聊天候选同一份）；这里只定轻重
+       * 与话术。配套技能是要**跟着智能体一起入库**的，所以一条不对就拦（`error` + `continue`），
+       * 与"预检只提示"那一族相反——这是有意的差（见 `skill-draft.ts` 头注释）。
+       */
+      const { parsed, issues } = checkSkillMd(body)
+      const first = issues[0]
+      if (first !== undefined) {
+        const message =
+          first === 'no-frontmatter'
+            ? `技能 \`${s}\` 的 SKILL.md 缺 frontmatter（第一行必须是 \`---\`）`
+            : first === 'no-name'
+              ? `技能 \`${s}\` 的 frontmatter 缺 \`name\``
+              : first === 'bad-name'
+                ? `技能 \`${s}\` 的 name 必须是 kebab-case（现在是「${parsed.name}」）`
+                : `技能 \`${s}\` 的 frontmatter 缺 \`description\`（模型靠它决定何时加载）`
+        problems.push({ level: 'error', message })
         continue
       }
       if (body.trim() === '') {

@@ -1,5 +1,6 @@
 /**
- * 起草产出的**读取与校验**（2026-10-19 四轮）。
+ * 起草产出的**读取与校验**（2026-10-19 四轮；读与拆 frontmatter 的那几段 D329 搬去了
+ * `skill-draft.ts`，与聊天里的候选技能共用一份——见那个文件的头注释）。
  *
  * ══════════════════════════════════════════════════════════════════
  * 为什么产出从"一段文本"变成"一个目录"
@@ -19,22 +20,10 @@
  * 而且界面要能**定位**到是哪个文件哪一条不满足。
  */
 import { createHash } from 'node:crypto'
-// ★ 分批第 221 批：二进制判定与上传/建聊同一条实现（`looksBinary`，同一个 daemon 包）
-import { looksBinary } from './workdir-upload.ts'
-import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-
-/** SKILL.md 的解析结果（frontmatter 拆出来的三个字段 + 全文）。 */
-export interface SkillMd {
-  /** frontmatter 里的 name（可能为空 = 没写）。 */
-  name: string
-  /** frontmatter 里的 description（可能为空）。 */
-  description: string
-  /** 去掉 frontmatter 的正文（预览用）。 */
-  body: string
-  /** SKILL.md 全文（含 frontmatter）——入库时原样交给 resolvePayloadEntry。 */
-  raw: string
-}
+// ★★ D329：读树与拆 frontmatter 收进 `skill-draft.ts`（与聊天里的候选技能共用一份）
+import { checkSkillMd, firstLineOf, parseSkillMd, readSkillDirTree, type SkillMd } from './skill-draft.ts'
 
 /** 校验问题：带文件位置，界面能定位。 */
 export interface ArtifactProblem {
@@ -77,78 +66,6 @@ export interface DraftArtifacts {
 const MAX_FILE_BYTES = 256 * 1024
 const MAX_TOTAL_BYTES = 1024 * 1024
 const MAX_FILES = 64
-
-/** 文件首行的摘要（报错时引出来，使用者一眼知道该删哪一行）。 */
-export function firstLineOf(text: string): string {
-  const line = text.replace(/^\uFEFF/, '').split('\n').find((l) => l.trim() !== '') ?? ''
-  return line.trim().slice(0, 60)
-}
-
-/**
- * 极简 frontmatter 拆解：`---` 头块里的 `name:` / `description:`。
- *
- * 只容忍**空行**：SKILL.md 的 frontmatter 必须在第一个非空行——CLI 就是靠它认出
- * 技能的，前面多一行（实测有旧草稿写成「应并入：xxx」）在运行时就是"技能没装上"。
- */
-export function parseSkillMd(text: string): SkillMd {
-  const trimmed = text.replace(/^\uFEFF/, '').trimStart()
-  if (!trimmed.startsWith('---')) return { name: '', description: '', body: trimmed, raw: text }
-  const end = trimmed.indexOf('\n---', 3)
-  if (end < 0) return { name: '', description: '', body: trimmed, raw: text }
-  const head = trimmed.slice(3, end)
-  let name = ''
-  let description = ''
-  for (const line of head.split('\n')) {
-    const mName = line.match(/^name\s*:\s*(.+)$/)
-    if (mName?.[1]) name = stripQuotes(mName[1].trim())
-    const mDesc = line.match(/^description\s*:\s*(.+)$/)
-    if (mDesc?.[1]) description = stripQuotes(mDesc[1].trim())
-  }
-  return { name, description, body: trimmed.slice(end + 4), raw: text }
-}
-
-function stripQuotes(v: string): string {
-  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
-    return v.slice(1, -1)
-  }
-  return v
-}
-
-/**
- * 递归读目录（跳过隐藏文件与 `.claude`——那是注入的技能，不是产出）。
- *
- * ★ 分批第 221 批（使用者问"为什么要写这句『图片与二进制会变成乱码』"）：**二进制文件直接跳过**，
- *   不再硬按 UTF-8 读成乱码。理由：
- *     · 以 UTF-8 读一坨二进制只会得到替换字符，那份"文件"对模型和人都没有意义；
- *     · 安装那一路（`readSkillFromDir`）本来就是这么做的（二进制支持文件明确"没装"而不是写坏）；
- *     · 而"别写图片"这类提醒，本来就该由平台处理，不该占任务块的字。
- *   代价说清：它真写了图片，那份文件**不会进草稿**（静默消失）。所以这里在服务端日志里留一句，
- *   排查时看得到"它写了什么被跳过了"。
- */
-async function readTree(dir: string): Promise<Record<string, string>> {
-  const out: Record<string, string> = {}
-  const walk = async (current: string, prefix: string): Promise<void> => {
-    let entries
-    try {
-      entries = await readdir(current, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue
-      const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
-      const full = join(current, entry.name)
-      if (entry.isDirectory()) await walk(full, rel)
-      else if (entry.isFile()) {
-        const buf = await readFile(full)
-        if (looksBinary(buf)) continue
-        out[rel] = buf.toString('utf8')
-      }
-    }
-  }
-  await walk(dir, '')
-  return out
-}
 
 /**
  * 校验一组文件（供 artifacts 与入库路由共用：同一套规则只写一遍）。
@@ -196,20 +113,20 @@ export function validateArtifactFiles(
 
   const skillMd = files[skillPath]
   if (skillMd !== undefined) {
-    const parsed = parseSkillMd(skillMd)
-    if (!skillMd.replace(/^\uFEFF/, '').trimStart().startsWith('---')) {
-      // 把当前首行引出来：只说"缺少 frontmatter"的话，使用者还得自己找是哪一行挡着
-      problems.push({
-        file: skillPath,
-        message: `frontmatter 必须在第一行（现在是「${firstLineOf(skillMd)}」）`,
-      })
-    } else {
-      if (parsed.name === '') {
+    // ★★ D329：判据在 `skill-draft.ts`（与聊天候选共用一份），这里只负责"报成哪一句、拦不拦"
+    const { parsed, issues } = checkSkillMd(skillMd)
+    for (const issue of issues) {
+      if (issue === 'no-frontmatter') {
+        // 把当前首行引出来：只说"缺少 frontmatter"的话，使用者还得自己找是哪一行挡着
+        problems.push({
+          file: skillPath,
+          message: `frontmatter 必须在第一行（现在是「${firstLineOf(skillMd)}」）`,
+        })
+      } else if (issue === 'no-name') {
         problems.push({ file: skillPath, message: 'frontmatter 缺少 name' })
-      } else if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(parsed.name)) {
+      } else if (issue === 'bad-name') {
         problems.push({ file: skillPath, message: `name 必须是 kebab-case（现在是「${parsed.name}」）` })
-      }
-      if (parsed.description === '') {
+      } else {
         problems.push({ file: skillPath, message: 'frontmatter 缺少 description（模型靠它决定何时加载）' })
       }
     }
@@ -297,7 +214,7 @@ export interface WriteDraftResult {
  *
  * 1. **只写、不删**。入库那条路是"清空目录再写"，于是文本兜底草稿更新时会把目标技能的
  *    支持文件全删掉（见 server.ts 里那段注释）——同一个错误在这里更贵：人只是改了
- *    `SKILL.md`，保存却把他没看见（点文件、二进制、`readTree` 之外的东西）的文件删了。
+ *    `SKILL.md`，保存却把他没看见（点文件、二进制、`readSkillDirTree` 之外的东西）的文件删了。
  *    "删文件"该是**一个明确的动作**，不是"保存"的副作用。
  *
  * 2. **每个路径都要过 `resolveDraftWritePath`**（形状 + 前缀 + 真实路径三层）。
@@ -379,8 +296,10 @@ export async function readDraftSkillDir(dir: string): Promise<Record<string, str
   } catch {
     return null
   }
-  const files = await readTree(dir)
-  return Object.keys(files).length === 0 ? null : files
+  // 读器在 `skill-draft.ts`（D329）。这里**不设限额、不看 skipped**：限额由下游
+  // `validateArtifactFiles` 逐条报给人看（"文件过大"要是一句话，不能悄悄少一个文件）。
+  const tree = await readSkillDirTree(dir)
+  return Object.keys(tree.files).length === 0 ? null : tree.files
 }
 
 /**

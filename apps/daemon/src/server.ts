@@ -220,7 +220,6 @@ import {
   draftVersionSkillDir,
   filesAtSkillRoot,
   findSkillMd,
-  parseSkillMd,
   readDraftVersions,
   // ★ 分批第 22 批：剔掉版本表里"别的链"的条目（真机上 `9D67DN` 的目录里混着 `H5YM0E` 的 4 条）
   dropForeignVersions,
@@ -235,6 +234,8 @@ import {
   validateArtifactFiles,
   writeDraftSkillFiles,
 } from './crystallize-artifacts.ts'
+// ★★ D329：拆 frontmatter 与读树收进 `skill-draft.ts`（与聊天候选共用一份）
+import { parseSkillMd } from './skill-draft.ts'
 // ★ 分批第 22 批：链条只认 `revisedFrom`（四处口径统一到一个地方）。
 //   原来"同来源 + 同目标"在真机上把两条不相干的任务并成一条：列表一行 18 版、
 //   返工额度被邻链撑爆（自动返工一次都没触发）、任务目录可能被搬错内容。
