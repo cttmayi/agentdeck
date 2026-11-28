@@ -198,7 +198,10 @@ import { writeWorkDirUpload } from './workdir-upload.ts'
 //   （它只服务那条循环的"收敛闸门"）。
 // ⚠️ 2026-11（D124）：任务线的审核返工（D45）也退场了——平台不再派生任何返工 run
 //   （详见 `docs/srs/requirements.md` 的 D124）。
-import { checkTermCoverage, requirementTerms } from './user-requirements.ts'
+// ⚠️ D333：这里原来 import 了 `checkTermCoverage` / `requirementTerms`（`user-requirements.ts`）——
+//   它们只在**沉淀**那条链里被调用（“要求的专名有没有落到 skill 正文里”，是起审核之前的一道检查）。
+//   那条链退场后它们**没有调用点了**（只剩测试在用）⇒ 按硬约束 5（不留死接口）
+//   模块与测试一起删，这行 import 也删。
 // ★ 分批第 20 批：可执行性定检（平台侧、不花 LLM 额度，见 `skill-exec-check.ts` 头注）
 import {
   execCheckFailures,

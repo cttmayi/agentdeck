@@ -1510,8 +1510,9 @@ proposed → (auto_approved | awaiting_approval) → executing → executed | fa
 三个 `.process-pane` 打 `data-process-pane` 身份（probe 量对地方）；`server.ts` 的闸门**不再写**
 `.auto-rework.json`（只写 `rework-guard.md` + `rework-guard.json`），`readAutoReworkStopped` 把已作废的
 `stoppedBy:'regressed'` 按"没停"处理；review 接口 `autoRework` 增加 `stopBy` 与 `guard`。
-**第 26 批**（使用者的要求 ⇒ 长期约定，见 §10.41）：新增 `apps/daemon/src/user-requirements.ts`
+**第 26 批**（使用者的要求 ⇒ 长期约定，见 §10.41）：新增 `~~apps/daemon/src/user-requirements.ts~~`
 （`extractRequirements`/`looksLikeRequirement`/`requirementTerms`/`checkTermCoverage`/`renderUserRequirements`；
+⚠️ **D333 已整份删除**——它服务的是沉淀链的素材，链没了就没有调用点，只余测试在用；
 提问不算要求）；素材多出 `user-requirements.md`、`00-README.md` 的"怎么用"拆成"要求 ⇒ 约定"/"执行细节 ⇒ 做法"两条；
 `DRAFTER_INSTRUCTIONS` 新增 3b；`SKILL_REVIEWER_INSTRUCTIONS` 由四项判据变五项（第 5 项"要求有没有落点"），
 ⚠️ 冻结的 `SKILL_REVIEWER_INSTRUCTIONS_V1` **一个字都没动**；`startDraftAudit` 起审核前做专名落点检查并追加进
