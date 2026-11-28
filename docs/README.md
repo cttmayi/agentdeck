@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **修：`→ thread/start` 丢行、`turn/start` 正文被吞（D367）**（2026-11，✅ 已实施） | 你提三条：`→ thread/start` 那行不见了、`→ turn/start` 的输入内容不见了、回执要跟在请求同一行。前两条都是 D364 引入的真 bug（「带正文就不攒」 + `quiet` 早退把正文吞了）。现在：出站一律攒、回执合成一行、正文攒到回执之后打、`quiet` 只压 headline。桩后端也改成与真实适配器同序 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **修（第二形态）：注释被提前截断（D366）**（2026-11，✅ 已实施） | 你说「一样有问题」——这次漏出来的是**半截注释**：我在 HTML 注释里举例写了注释的起止符号，里层结束符把注释提前收尾。修法：注释里不写那对符号；判据再加一条（注释体里不许出现起止符号），当场抓到存量一处（`Tasks.svelte` 两个注释叠在一起）并合并 | [`./design/ui-style.md`](./design/ui-style.md) §7 |
 | **修：过程弹窗每行前面多出乱码（D365）**（2026-11，✅ 已实施） | 你报「莫名奇妙出了一堆乱乱的文字」——我上一轮在 `{#each}` 里写了**JS 块注释**，它不在 `<script>` 里 ⇒ Svelte 当**文本**逐行渲染。改成 HTML 注释；并加机器判据（模板区里、花括号表达式之外，不许出现行首块注释），一上来抓到存量两处（`Agents` / `Tasks` 把说明写在属性之间） | [`./design/ui-style.md`](./design/ui-style.md) §7 |
 | **按行瘦身（D364）**（2026-11，✅ 已实施） | 你贴了一条真 run 并逐行点名：删「工作目录」「投递档」两行（cli 形状除外）、RPC 一出站一回执合成一行、比对结论并进原文标题、正文超 600 字默认折叠（可展开） | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |

@@ -42,8 +42,21 @@ class RpcShapedBackend implements AgentBackend {
       headline: '→ thread/start（线程级指令 42 字符）',
       ...(opts.systemPrompt === undefined ? {} : { sentSystemText: opts.systemPrompt }),
     })
+    opts.onRpcFrame?.({ direction: 'in', method: 'thread/start', headline: '← thread/start 成功（12ms）' })
     opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: '→ turn/start（input 1 项）' })
-    opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: '（正文）', sentText: opts.prompt })
+    /*
+     * ★ D367：正文那一帧与真实适配器一样标 `quiet`（它的 headline 不进日志，
+     * 只承载 `sentText`）。不标的话它会覆盖掉 `→ turn/start（…）` 那行。
+     */
+    opts.onRpcFrame?.({
+      direction: 'out',
+      method: 'turn/start',
+      headline: '（正文）',
+      quiet: true,
+      sentText: opts.prompt,
+      sentBytes: 231,
+    })
+    opts.onRpcFrame?.({ direction: 'in', method: 'turn/start', headline: '← turn/start 成功（24ms）' })
     const queue = new AsyncQueue<AgentMessage>()
     queue.push({ type: 'text', content: '读完了。' })
     queue.close()

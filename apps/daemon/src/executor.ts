@@ -1485,14 +1485,49 @@ export class RunExecutor {
        *   "发出去了什么"留在日志里，那是排查时最要紧的一行。
        */
       let pendingRpc: string | null = null
+      /** ★ D367：这一帧的**正文块**（`===== 原文 =====` + 内容），攒到回执之后再打。 */
+      let pendingPayload: string | null = null
       const flushPendingRpc = async (): Promise<void> => {
-        if (pendingRpc === null) return
-        await this.#note(runId, `${pendingRpc} · ⚠️ 没有收到回执`)
-        pendingRpc = null
+        if (pendingRpc !== null) {
+          await this.#note(runId, `${pendingRpc} · ⚠️ 没有收到回执`)
+          pendingRpc = null
+        }
+        if (pendingPayload !== null) {
+          await this.#note(runId, pendingPayload)
+          pendingPayload = null
+        }
       }
-      /** 这一帧带正文吗（带的话不攒：它自己会打一行原文）。 */
-      const hasPayload = (n: { sentText?: string; sentSystemText?: string }): boolean =>
-        n.sentText !== undefined || n.sentSystemText !== undefined
+      /**
+       * ★ D367：把一帧的正文做成"要打的那一块"（标题里带上逐字比对结论）。
+       *
+       * 两种帧：`sentSystemText`（`thread/start` 挂上去的 ① 设定）与 `sentText`
+       * （`turn/start` 的 ② 任务）。标题里那句 `✓ 与上面「第一句话」的 … 逐字相同`
+       * 就是"日志里读到的"与"CLI 真收到的"钉在一起的那颗钉子。
+       */
+      const payloadNoteOf = (note: {
+        method: string
+        sentText?: string
+        sentSystemText?: string
+        sentBytes?: number
+      }): string | null => {
+        if (note.sentSystemText !== undefined) {
+          const verdict = verifySentText(delivery.system, note.sentSystemText, 'system')
+          return (
+            `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符 · ${verdict.headline}）=====\n\n` +
+            note.sentSystemText
+          )
+        }
+        if (note.sentText !== undefined) {
+          const verdict = verifySentText(delivery.user, note.sentText)
+          return (
+            `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符` +
+            (note.sentBytes === undefined ? '' : `／整帧 ${String(note.sentBytes)} 字节`) +
+            ` · ${verdict.headline}）=====\n\n` +
+            note.sentText
+          )
+        }
+        return null
+      }
       const session = await runtime.backend.execute({
         // ★ 发的是**组装好的第一句话**，不是原始的 req.prompt：身份、材料、
         //   技能清单、护栏、判决契约都在里面（见 `first-sentence.ts`）。
@@ -1537,72 +1572,43 @@ export class RunExecutor {
          */
         onRpcFrame: (note) => {
           /*
-           * ★★★ D364（使用者："8、9 行可以打印一起吗 / 12 行貌似也不要 / 16 行貌似不需要"）：
-           *   **一次请求与它的回执合成一行**——出站那行先攒着，等回执到了再一起打，
-           *   写成 `→ method（参数摘要）· 成功 72ms`。原来每个 RPC 占两行
-           *   （`→ …` 与 `← … 成功（72ms）`），一次 run 就有三对。
+           * ★★★ D367（使用者对着一条真 run 说："→ thread/start 方式呢 / → turn/start 输入内容
+           *   不见了 / turn/start 成功也单独显示吧，或者一定成功也不用显示了"）：
+           *   帧日志的三条规矩。
            *
-           * ⚠️ 回执一直不来（进程死了 / 超时）时，收尾要把攒着的那行打出来——
-           *   否则"发出去了但没回"这个最重要的现场会一个字都没有（见 `flushPendingRpc`）。
-           * ⚠️ 带正文的帧（`sentText` / `sentSystemText`）不攒：它们各自带一行原文，
-           *   攒着会把原文与标题错开。
+           *   ① **一出站一回执合成一行**：`→ method（参数摘要） · method 成功（72ms）`。
+           *   ② **带正文的帧，正文在回执之后打**（`===== 原文 =====` + 内容）。D364 的写法是
+           *      "出站帧带正文就不攒"——于是 `→ thread/start（…）` 那行**整条丢了**，
+           *      而回执变成孤零零一条 `← thread/start 成功（135ms）`（使用者第 1 条问的就是它）。
+           *   ③ **`quiet` 只压 headline，不压正文**。D363 给 `turn/start` 的正文帧打了 `quiet`
+           *      （免得与 `→ turn/start（…）` 重复），而 D364 加了 `if (quiet) return` 的早退，
+           *      顺手把**正文一起吞了**——使用者的第 2 条"输入内容不见了"就是它。
+           *
+           * ⚠️ 回执一直不来（进程死了 / 超时）时，收尾把攒着的东西都打出来——
+           *    "发出去了但没回"是最重要的现场（见 `flushPendingRpc`）。
            */
           if (note.direction === 'out') {
-            if (note.quiet !== true && note.headline !== '' && !hasPayload(note)) {
-              pendingRpc = note.headline
+            if (note.quiet !== true && note.headline !== '') pendingRpc = note.headline
+            /*
+             * 正文先攒着，等回执到了再打：这样顺序是
+             *   `→ thread/start（…） · thread/start 成功（135ms）`
+             *   `===== 已挂到线程上的指令原文 … =====` + 内容
+             * 而不是"正文夹在请求与回执之间"（那样一行请求会被内容劈成两半）。
+             */
+            pendingPayload = payloadNoteOf(note)
+          } else {
+            if (pendingRpc !== null) {
+              void this.#note(runId, `${pendingRpc} · ${note.headline.replace(/^←\s*/u, '')}`)
+              pendingRpc = null
+            } else if (note.headline !== '') {
+              // 没有攒着出站行（比如重连后只看到回执）⇒ 回执自己成行
+              void this.#note(runId, note.headline)
             }
-          } else if (pendingRpc !== null) {
-            void this.#note(runId, `${pendingRpc} · ${note.headline.replace(/^←\s*/u, '')}`)
-            pendingRpc = null
-          } else if (note.quiet !== true && note.headline !== '') {
-            // 没有攒着出站行（比如重连后只看到回执）⇒ 回执自己成行
-            void this.#note(runId, note.headline)
+            if (pendingPayload !== null) {
+              void this.#note(runId, pendingPayload)
+              pendingPayload = null
+            }
           }
-          if (note.quiet === true) return
-          /*
-           * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在
-           *   输入点上，可以看到。当前是提前打印的"）：
-           *   **① 设定**的原文也要在**它真正被输入的那一帧**里打出来。
-           *
-           * 在之前：② 任务有 `sentText`（`turn/start` 的 input）⇒ 输入点能看到原文 +
-           *   一行逐字比对；而 ① 设定挂在线程上（`thread/start.baseInstructions`），
-           *   那一行只有「线程级指令 1372 字符」——原文只在日志开头"第一句话"那一段里。
-           *   使用者要的正是"在输入点上看得见"，所以这里补齐，与 `turn/start` 一模一样：
-           *   先原文、再一行逐字比对（比对的是 `delivery.system`，A 档下就是 ① 设定）。
-           */
-          if (note.sentSystemText !== undefined) {
-            // ★ D364：比对结论并进标题（原来它单独占一行）——"原文 + 它是哪一份"一件事
-            const verdict = verifySentText(delivery.system, note.sentSystemText, 'system')
-            void this.#note(
-              runId,
-              `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符 · ${verdict.headline}）=====\n\n` +
-                note.sentSystemText,
-            )
-          }
-          if (note.sentText === undefined) return
-          /**
-           * ★ 分批第 45 批：**把它原文打出来**。
-           *
-           * 分批第 44 批只打了"与第一句话逐字相同"这一行结论，使用者当场反馈
-           * 「我还是没有看到第一个命令到底是什么给到 codex 的」——他说得对：
-           * 结论行是给"校对"用的，而他要的是**内容本身**。而且 claude 那条路上
-           * 内容就明明白白在 `命令行：` 里，凭什么叫 codex 的使用者去上面翻三块模版？
-           *
-           * ⚠️ 代价是这一段在日志里出现两次（三块模版 + 这里）。选择仍然倾向"看得见"：
-           *    上一批担心的"哪一份是真的"由下面那行**逐字比对**回答，
-           *    而"内容根本看不见"没有任何替代品。
-           * ⚠️ 只有 service 形状会走到这里（`sentText` 只由 codex 后端给），
-           *    claude / generic 的日志一个字都不变。
-           */
-          // ★ D364：同样把比对结论并进标题（原来单独一行）
-          const verdict = verifySentText(delivery.user, note.sentText)
-          void this.#note(
-            runId,
-            `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符` +
-              (note.sentBytes === undefined ? '' : `／整帧 ${String(note.sentBytes)} 字节`) +
-              ` · ${verdict.headline}）=====\n\n` +
-              note.sentText,
-          )
         },
         onCommandLine: ({ argv, sandboxDescription }) => {
           actualArgv = argv
