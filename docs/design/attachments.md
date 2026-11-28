@@ -143,6 +143,9 @@ POST /api/conversations/:id/attachments
 
 ### 4.1 块表
 
+> ⚠️ **D340 已改**：附件清单**不再单开一块**——它是 **③ 任务块里的变量** `{{attachments}}`（使用者：「我发现增加了一个附件，不对我，我以为你直接添加到『任务』即可了」）。下面 4.1～4.4 记的是 D337 当时的四块形状，保留作考古；**当下的形状看 §4.6**。
+
+
 ```
 DeliveryBlocks { frame, identity, attachments, task }
 TEMPLATE_BLOCKS = ['frame', 'identity', 'attachments', 'task']
@@ -203,6 +206,21 @@ BLOCK_LABELS    = { attachments: '④ 附件' }
 
 ④ 进 user 的三条理由：它是"这一次的材料"（与"要做什么"贴一起才读得对）；system 里塞清单
 **每轮都带**；实测系统提示**活不过 `--resume`**（D49 的记录）。
+
+### 4.6 ★ D340：当下真正落地的形状（三块 + 任务块里的附件变量）
+
+```
+DeliveryBlocks { frame, identity, task }
+TEMPLATE_BLOCKS = ['frame', 'identity', 'task']        ← 回到三块，设置页三个页签
+③ 任务块的两个变量：{{task}}（这次要干的事） · {{attachments}}（这一轮新加的材料清单）
+默认任务框 = {{#attachments}}…{{attachments}}…{{/attachments}} + {{task}}
+```
+
+- 为什么并进 ③：材料与"这次要干什么"本来就是同一件事的两半；单开一块会让设置页多一个
+  页签，而清单只是"前提"，不是"另一种交代"。
+- 仍然是**模版说了算**：清单由平台渲染（`renderAttachments`），但那句引导语、位置、要不要
+  带它，全在**任务模版框**里（看得见、改得掉）；代码不碰 `prompt`。
+- 没有附件 ⇒ 条件段整段消失 ⇒ 投递与 D337 之前逐字节相同。
 
 ### 4.5 `chat.ts` 那行删掉
 

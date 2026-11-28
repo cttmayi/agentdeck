@@ -601,8 +601,7 @@ export type FirstSentenceKind = 'execute' | 'chat'
  * 三块各自的模版框（2026-10 三框改造）：① 框架 / ② 身份 / ③ 任务。
  * 与 `BLOCK_LABELS` 一一对应。
  */
-/** ★ D337：第 ④ 块（附件清单）加进来——四块各一个模版框。 */
-export type TemplateBlock = 'frame' | 'identity' | 'attachments' | 'task'
+export type TemplateBlock = 'frame' | 'identity' | 'task'
 
 /** `GET /api/first-sentence/templates`：变量对照表 + 默认模版（按 kind × block）。 */
 export interface TemplateVariable {
@@ -627,8 +626,6 @@ export interface TemplateVariable {
 export interface BlockTemplates {
   frame: string
   identity: string
-  /** ★ D337：第 ④ 块（附件清单）。空串 = 平台默认。 */
-  attachments?: string
   task: string
 }
 

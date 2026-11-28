@@ -214,7 +214,7 @@ const setBlock = (kind: string, block: string, text: string) =>
   setTemplates({ [kind]: { [block]: text } })
 
 describe('D32：第一句话模版是全局配置（接口与写入口）', () => {
-  test('★ 变量表、默认模版、以及**当前生效的那几份**由接口给出（四框形状）', async () => {
+  test('★ 变量表、默认模版、以及**当前生效的那几份**由接口给出（三框形状）', async () => {
     const { status, body } = await getTemplates()
     assert.equal(status, 200)
     const payload = body as unknown as {
@@ -229,16 +229,24 @@ describe('D32：第一句话模版是全局配置（接口与写入口）', () =
      *   审核模版随审核 run 一起退场 ⇒ 那一档没有了。
      */
     assert.equal(payload.defaults['execute']!['identity'], '{{identity}}')
-    assert.equal(payload.defaults['execute']!['task'], '{{task}}')
-    // ★ D337：第 ④ 块有一份默认（条件段包着，空附件时整块不发）
-    assert.match(payload.defaults['execute']!['attachments'] ?? '', /\{\{attachments\}\}/)
-    assert.match(payload.defaults['chat']!['attachments'] ?? '', /\{\{attachments\}\}/)
+    /*
+     * ★★ D340：附件清单并进 ③ 任务框——**没有第 ④ 块了**（使用者："不对我，我以为你
+     *   直接添加到『任务』即可了"）。任务框的默认因此带一段条件包着的附件清单，
+     *   后面才是 `{{task}}`。
+     */
+    assert.match(String(payload.defaults['execute']!['task']), /\{\{#attachments\}\}/)
+    assert.match(String(payload.defaults['chat']!['task']), /\{\{#attachments\}\}/)
+    assert.equal(
+      payload.defaults['execute']!['attachments'],
+      undefined,
+      '不再有独立的 attachments 块',
+    )
     assert.equal(payload.defaults['chat']!['frame'], DEFAULT_TEMPLATES.chat.frame)
 
     const names = payload.variables.map((v) => v.name)
     /*
      * 2026-09：六个变量退役（身份/任务/材料由平台放）；2026-10：加 {{identity}} / {{task}}；
-     * ★ D337：加 {{attachments}}（第 ④ 块——附件清单，人说的"不要偷偷改 prompt"）。
+     * ★ D337/D340：加 {{attachments}}——**挂在 ③ 任务块**上（附件清单）。
      */
     assert.deepEqual(names, [
       'runId',
@@ -253,10 +261,7 @@ describe('D32：第一句话模版是全局配置（接口与写入口）', () =
     for (const v of payload.variables) {
       assert.ok(v.label.length > 0, `${v.name} 要有中文说明`)
       assert.ok(Array.isArray(v.kinds) && v.kinds.length > 0)
-      assert.ok(
-        ['frame', 'identity', 'attachments', 'task'].includes(v.block),
-        `${v.name} 要有块归属`,
-      )
+      assert.ok(['frame', 'identity', 'task'].includes(v.block), `${v.name} 要有块归属`)
     }
 
     // 一开始没人设过模版 ⇒ 三块都是空（= 平台默认）

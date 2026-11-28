@@ -138,15 +138,18 @@ describe('第一句话：三块的内容归属', () => {
 // ══════════════════════════════════════════════════════════════════
 
 /**
- * ★★ D337：第 ④ 块（附件清单）。
+ * ★★ D340：**附件清单在 ③ 任务块里**（`{{attachments}}`），不单开一块。
  *
- * 使用者 2026-11：「不要偷偷修改 prompt，一定要呈现在模版中」。这一组钉四件事：
- *   ① 附件**进 ④ 块、绝不进 `prompt`**（③ 永远是那一句话）；
- *   ② 空附件 ⇒ ④ 整块不发（投递与从前一字不差）；
- *   ③ 清单里每个附件都带**落地路径**（"说了有料却不给路"比不说更坏）；
- *   ④ A 档里 ④ 跟着 ③ 进用户消息（不进系统提示）。
+ * 演变史（别删，它是"为什么不单开一块"的答案）：D337 当时把它做成了第 ④ 块，
+ * 使用者看过后否掉——「我发现增加了一个附件，不对我，我以为你直接添加到『任务』即可了」。
+ *
+ * 这一组钉四件事：
+ *   ① 附件清单进 ③（模块内），位置在 `{{task}}` **之前**（材料在前、要求在后）；
+ *   ② 每个附件都带**落地路径**（"说了有料却不给路"比不说更坏）；
+ *   ③ 没有附件 ⇒ 条件段整段消失（投递与从前**一字不差**）；
+ *   ④ 它仍由**模版**渲染（默认任务框里看得见 `{{#attachments}}`），不是代码偷改 prompt。
  */
-describe('第一句话：第 ④ 块（附件，D337）', () => {
+describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
   const QUOTE = {
     kind: 'quote' as const,
     label: '《调研》整段，4 轮',
@@ -166,41 +169,45 @@ describe('第一句话：第 ④ 块（附件，D337）', () => {
     fileCount: 12,
   }
 
-  test('★★★ 有附件：④ 列出每一条（带路径），③ 仍是使用者那句话**逐字**', () => {
-    const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, attachments: [QUOTE, FILE, DIR] }, 'B')
-    assert.match(d.blocks.attachments, /这一轮带的附件/)
-    assert.match(d.blocks.attachments, /《调研》整段，4 轮/, '引用的名字要在')
-    assert.match(d.blocks.attachments, /attachments\/quoted\/调研-F775Z8\.md/, '★ 落地路径必须写出来')
-    assert.match(d.blocks.attachments, /2\.1 MB/, '文件大小（人能对上"是不是那份"）')
-    assert.match(d.blocks.attachments, /二进制/)
-    assert.match(d.blocks.attachments, /12 个文件/, '目录报文件数')
-    assert.equal(d.blocks.task, EXECUTE_TASK, '★ ③ 一个字都不许变')
-    // 块序：④ 在 ③ 之前（材料在前、要求在后）
+  test('★★★ 有附件：清单在 ③ 里、在那句话之前，且每一条都带落地路径', () => {
+    const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, attachments: [QUOTE, FILE, DIR] })
+    assert.match(blocks.task, /这一轮带的附件/, '③ 里有清单')
+    assert.match(blocks.task, /《调研》整段，4 轮/, '引用的名字要在')
+    assert.match(blocks.task, /attachments\/quoted\/调研-F775Z8\.md/, '★ 落地路径必须写出来')
+    assert.match(blocks.task, /2\.1 MB/, '文件大小（人能对上"是不是那份"）')
+    assert.match(blocks.task, /二进制/)
+    assert.match(blocks.task, /12 个文件/, '目录报文件数')
+    // 清单在那句话之前（材料在前、要求在后）
     assert.ok(
-      d.user.indexOf('④ 附件') < d.user.indexOf('③ 任务'),
-      `④ 要排在 ③ 之前：${d.user.slice(0, 80)}`,
+      blocks.task.indexOf('这一轮带的附件') < blocks.task.indexOf(EXECUTE_TASK),
+      '清单要在「这次要干的事」之前',
     )
+    assert.ok(blocks.task.endsWith(EXECUTE_TASK), '③ 的最后仍是那一件事（逐字）')
   })
 
-  test('★★★ 没有附件：④ 整块不发（连标题都不留）', () => {
+  test('★★★ 没有附件：条件段整段消失（投递与从前一字不差）', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, attachments: [] }, 'B')
-    assert.equal(d.blocks.attachments, '')
-    assert.doesNotMatch(d.user, /④ 附件/)
-    assert.doesNotMatch(d.user, /这一轮带的附件/)
+    assert.doesNotMatch(d.blocks.task, /这一轮带的附件/)
+    assert.doesNotMatch(d.user, /附件/)
+    assert.equal(d.user, [
+      `===== ① 框架 =====\n\n${EXECUTE_FRAME}`,
+      `===== ② 身份 =====\n\n${EXECUTE_IDENTITY}`,
+      `===== ③ 任务 =====\n\n${EXECUTE_TASK}`,
+    ].join('\n\n'), '没有附件时与 D337 之前**逐字节相同**')
   })
 
-  test('★★ A 档：④ 跟着 ③ 进**用户消息**，不进系统提示', () => {
+  test('★★ 附件清单不出现在 ①② 里（它是"这一次的材料"，进 system 就是提示注入的靶子）', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, attachments: [FILE] }, 'A')
-    assert.match(d.user, /attachments\/files\/需求\.pdf/, '④ 在 user 里')
-    assert.doesNotMatch(d.system, /需求\.pdf/, '★ 系统提示里不许有附件清单（每轮都带 + 活不过 resume）')
-    assert.ok(d.user.endsWith(EXECUTE_TASK), '③ 仍在最后，且逐字')
+    assert.match(d.user, /attachments\/files\/需求\.pdf/, '③ 在 user 消息里')
+    assert.doesNotMatch(d.system, /需求\.pdf/, '系统提示里不许有附件清单')
+    assert.ok(d.user.endsWith(EXECUTE_TASK), '③ 的最后仍是那一件事')
   })
 
-  test('★ 变量表里 `attachments` 归属第 ④ 块，且**不是必需变量**', () => {
+  test('★ 变量表里 `attachments` 归属 ③ 任务块，且**不是必需变量**', () => {
     const v = TEMPLATE_VARIABLES.find((x) => x.name === 'attachments')
     assert.ok(v, '要有 attachments 这个变量')
-    assert.equal(v.block, 'attachments')
-    assert.deepEqual(v.requiredFor, [], '空附件时整块不发 ⇒ 它不能是必需变量')
+    assert.equal(v.block, 'task', '★ D340：它是 ③ 任务块的一个变量，不是独立一块')
+    assert.deepEqual(v.requiredFor, [], '没有附件时那段不出现 ⇒ 它不能是必需变量')
   })
 })
 
@@ -321,10 +328,17 @@ describe('第一句话：默认模版', () => {
     assert.doesNotMatch(DEFAULT_TEMPLATES.execute.frame ?? '', /干活时能用的工具包/)
   })
 
-  test('★ ② 身份框与 ③ 任务框的默认就是 `{{identity}}` / `{{task}}`（改造前逐字节相同）', () => {
+  test('★ ② 身份框默认就是 `{{identity}}`；③ 任务框 = 附件段（条件）+ `{{task}}`', () => {
     for (const kind of KINDS) {
       assert.equal(DEFAULT_TEMPLATES[kind].identity, '{{identity}}', `${kind} 身份框默认`)
-      assert.equal(DEFAULT_TEMPLATES[kind].task, '{{task}}', `${kind} 任务框默认`)
+      /*
+       * ★★ D340：③ 任务框的默认**多了一段条件包着的附件清单**（`{{#attachments}}…`），
+       *   后面才是 `{{task}}`——附件不是独立一块，而是任务块里的一个变量。
+       *   没有附件时条件段整段消失 ⇒ 渲染结果与改造前**逐字节相同**（下一组判据钉着）。
+       */
+      const task: string = DEFAULT_TEMPLATES[kind].task ?? ''
+      assert.match(task, /\{\{#attachments\}\}/, '有附件的条件段')
+      assert.ok(task.trimEnd().endsWith('{{task}}'), '最后是 {{task}}（这次要干的事）')
     }
   })
 
@@ -509,22 +523,19 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         'language',
         'skills',
         'identity',
-        // ★ D337：第 ④ 块的那一个（附件清单）
+        // ★ D340：附件清单是 ③ 任务块的第二个变量（D337 时短暂当过"第 ④ 块"）
         'attachments',
         'task',
       ],
-      '框架五条 + ②③④ 各自的 {{identity}} / {{attachments}} / {{task}} 三条 = 八条',
+      '框架五条 + ② 的 {{identity}} + ③ 的 {{attachments}} / {{task}} = 八条',
     )
-    // 每条声明都属于一个块
+    // 每条声明都属于一个块（三块）
     for (const v of TEMPLATE_VARIABLES) {
-      assert.ok(
-        ['frame', 'identity', 'attachments', 'task'].includes(v.block),
-        `${v.name} 要有块归属`,
-      )
+      assert.ok(['frame', 'identity', 'task'].includes(v.block), `${v.name} 要有块归属`)
     }
     // 每一条都必须在渲染时真的有值：把某个 (kind, block) 的全部变量写满，渲染后不该留 `{{`
     for (const kind of ['execute', 'chat'] as const) {
-      for (const block of ['frame', 'identity', 'attachments', 'task'] as const) {
+      for (const block of ['frame', 'identity', 'task'] as const) {
         const names = templateVariablesFor(kind, block).map((v) => v.name)
         const template = names.map((n) => `${n}={{${n}}}`).join('\n')
         const check = validateTemplate(kind, block, template)

@@ -931,9 +931,6 @@ async function readWorkspaceSettings(
   reviewTaskTemplate: string
   chatIdentityTemplate: string
   chatTaskTemplate: string
-  /** ★ D337：第 ④ 块（附件清单）——两条链路各一份。 */
-  executeAttachmentsTemplate: string
-  chatAttachmentsTemplate: string
   defaultAgentId: string | null
   locale: Locale
   /** D77：claude 的 WebSearch/WebFetch 开关。老数据没有这个键 ⇒ 默认开。 */
@@ -961,9 +958,6 @@ async function readWorkspaceSettings(
     reviewTaskTemplate: workspace?.reviewTaskTemplate ?? '',
     chatIdentityTemplate: workspace?.chatIdentityTemplate ?? '',
     chatTaskTemplate: workspace?.chatTaskTemplate ?? '',
-    // ★ D337：第 ④ 块（附件清单）——老 workspace 没有 ⇒ 空 = 平台默认
-    executeAttachmentsTemplate: workspace?.executeAttachmentsTemplate ?? '',
-    chatAttachmentsTemplate: workspace?.chatAttachmentsTemplate ?? '',
     /*
      * ⚠️ 2026-11（D131）：`workflowTemplate` / `workflowIdentityTemplate` /
      *   `workflowTaskTemplate` 三个键并进 execute，这里**不再读**（老库里存过的
@@ -3076,15 +3070,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * `adjustments` 按 kind × block 把"调了什么"如实带出去，界面据此告诉他
        * "平台替你调整过，内容一个字没丢"。**不静默**。
        */
-      const flat: Record<
-        FirstSentenceKind,
-        { frame: string; identity: string; attachments: string; task: string }
-      > = {
+      const flat: Record<FirstSentenceKind, { frame: string; identity: string; task: string }> = {
         execute: {
           frame: stored.executeTemplate,
           identity: stored.executeIdentityTemplate,
-          // ★ D337：第 ④ 块（附件清单）
-          attachments: stored.executeAttachmentsTemplate ?? '',
           task: stored.executeTaskTemplate,
         },
         /*
@@ -3096,8 +3085,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         chat: {
           frame: stored.chatTemplate,
           identity: stored.chatIdentityTemplate,
-          // ★ D337：第 ④ 块（附件清单）
-          attachments: stored.chatAttachmentsTemplate ?? '',
           task: stored.chatTaskTemplate,
         },
       }
@@ -3107,30 +3094,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * 老数据里没有）；但接口按 kind × block 给形状，界面据此逐块显示。
        */
       const migrateKind = (
-        t: { frame: string; identity: string; attachments: string; task: string },
+        t: { frame: string; identity: string; task: string },
       ): {
         next: BlockTemplates
         perBlock: Record<TemplateBlock, { removed: string[]; orphanLines: string[] }>
       } => {
         const frame = migrateTemplate(t.frame)
         const identity = migrateTemplate(t.identity)
-        // ★ D337：第 ④ 块也过同一道迁移（老模版里不会有它，空串 = 平台默认）
-        const attachments = migrateTemplate(t.attachments)
         const task = migrateTemplate(t.task)
         return {
-          next: {
-            frame: frame.next,
-            identity: identity.next,
-            attachments: attachments.next,
-            task: task.next,
-          },
+          next: { frame: frame.next, identity: identity.next, task: task.next },
           perBlock: {
             frame: { removed: frame.removed, orphanLines: frame.orphanLines },
             identity: { removed: identity.removed, orphanLines: identity.orphanLines },
-            attachments: {
-              removed: attachments.removed,
-              orphanLines: attachments.orphanLines,
-            },
             task: { removed: task.removed, orphanLines: task.orphanLines },
           },
         }
@@ -3171,8 +3147,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         execute: {
           frame: 'executeTemplate',
           identity: 'executeIdentityTemplate',
-          // ★ D337：第 ④ 块（附件清单）自己的模版框
-          attachments: 'executeAttachmentsTemplate',
           task: 'executeTaskTemplate',
         },
         /*
@@ -3183,8 +3157,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         chat: {
           frame: 'chatTemplate',
           identity: 'chatIdentityTemplate',
-          // ★ D337：第 ④ 块（附件清单）自己的模版框
-          attachments: 'chatAttachmentsTemplate',
           task: 'chatTaskTemplate',
         },
       }

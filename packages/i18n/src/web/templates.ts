@@ -159,7 +159,6 @@ export const templatesText = {
    */
   'tpl.settings.tabFrame': { zh: '① 框架', en: '① Frame' },
   'tpl.settings.tabIdentity': { zh: '② 身份', en: '② Identity' },
-  'tpl.settings.tabAttachments': { zh: '④ 附件', en: '④ Attachments' },
   'tpl.settings.tabTask': { zh: '③ 任务', en: '③ Task' },
   'tpl.settings.hint.frame.before': {
     zh: '这一块是框架：',
@@ -190,20 +189,6 @@ export const templatesText = {
     // ⚠️ 反引号去掉（同上：纯文本渲染，记号会原样显示）
     zh: '——放一个 {{identity}} 就行。它就是智能体页里那条「指令」（审核者会自动接上它的「审核标准」，合成同一块）；这一段在智能体页编辑，这里只决定它出现在哪儿、包什么标题。',
     en: ' — place {{identity}} once. It is the agent’s “instructions” field (for reviewers their review standard is merged in); you edit the text on the agent page, this only decides where it appears and what heading wraps it.',
-  },
-  /**
-   * ★ D337：第 ④ 块（附件清单）。
-   *
-   * ⚠️ 文案**不加解释文字**（`ui-style.md`）：说清"这一块是什么、放哪个变量、谁来填"就够。
-   */
-  'tpl.settings.hint.attachments.before': { zh: '这一块是附件：', en: 'This block is the attachments: ' },
-  'tpl.settings.hint.attachments.strong': {
-    zh: '这一轮新加了哪些材料',
-    en: 'what material this turn newly added',
-  },
-  'tpl.settings.hint.attachments.after': {
-    zh: '——放一个 {{attachments}} 就行。清单由平台按落地路径逐条列出；这一块没有附件时整块不发，所以「没有附件」不会在投递里留下一个空标题。',
-    en: ' — place {{attachments}} once. The platform lists every item with its path; when there is nothing new this block is not sent at all, so “no attachments” never leaves an empty heading in the delivery.',
   },
   'tpl.settings.hint.task.before': { zh: '这一块是任务：', en: 'This block is the task: ' },
   'tpl.settings.hint.task.strong': {

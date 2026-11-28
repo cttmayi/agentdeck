@@ -91,14 +91,6 @@ export const Workspace = z.object({
    */
   executeIdentityTemplate: z.string().default('').optional(),
   executeTaskTemplate: z.string().default('').optional(),
-  /**
-   * ★ D337：**第 ④ 块（附件）**的模版框。空 = 平台默认（见 `DEFAULT_TEMPLATES`）。
-   *
-   * 为什么要它：使用者 2026-11「不要偷偷修改 prompt，一定要呈现在模版中」——附件清单
-   * 现在由模版渲染，人能在设置页改它前面的那句话，而不是只能读代码才知道模型收到了什么。
-   */
-  executeAttachmentsTemplate: z.string().default('').optional(),
-  chatAttachmentsTemplate: z.string().default('').optional(),
   reviewIdentityTemplate: z.string().default('').optional(),
   reviewTaskTemplate: z.string().default('').optional(),
   chatIdentityTemplate: z.string().default('').optional(),
