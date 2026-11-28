@@ -606,10 +606,10 @@ export interface ReviewStandard {
 export type FirstSentenceKind = 'execute' | 'chat'
 
 /**
- * 三块各自的模版框（2026-10 三框改造）：① 框架 / ② 身份 / ③ 任务。
- * 与 `BLOCK_LABELS` 一一对应。
+ * **两块**各自的模版框（★ D360：原 ① 框架 + ② 身份 并成 ① 设定）。
+ * 与 `BLOCK_LABELS` 一一对应；块边界 = 投递通道（设定 → 系统提示 / 任务 → 用户消息）。
  */
-export type TemplateBlock = 'frame' | 'identity' | 'task'
+export type TemplateBlock = 'setting' | 'task'
 
 /** `GET /api/first-sentence/templates`：变量对照表 + 默认模版（按 kind × block）。 */
 export interface TemplateVariable {
@@ -630,10 +630,9 @@ export interface TemplateVariable {
   label: string
 }
 
-/** 一条链路的三块模版原文（空串 = 平台默认）。 */
+/** 一条链路的两块模版原文（空串 = 平台默认）。 */
 export interface BlockTemplates {
-  frame: string
-  identity: string
+  setting: string
   task: string
 }
 

@@ -263,11 +263,26 @@ export function firstSentenceKindFor(run: {
 }
 
 /**
- * 三块各自的模版框（2026-10 三框改造）。
+ * **两块**各自的模版框（2026-10 三框改造 → ★★ D360 合成两块）。
  *
- * ① 框架 / ② 身份 / ③ 任务 / ④ 附件各有一个独立的模版框：空 = 平台默认
- * （`DEFAULT_TEMPLATES`，见下）。块与 `BLOCK_LABELS` 一一对应，
- * 顺序与展示口径一致（`BLOCK_ORDER`）。
+ * ① 设定 / ② 任务：空 = 平台默认（`DEFAULT_TEMPLATES`，见下）。块与
+ * `BLOCK_LABELS` 一一对应，顺序与展示口径一致（`BLOCK_ORDER`）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * ★★★ D360：① 框架 与 ② 身份 **合成一块**「① 设定」
+ * ══════════════════════════════════════════════════════════════════
+ * 使用者看着过程弹窗里的三段标签问："① 框架 和 ② 身份 是否可以在模版中合并成 1 个"。
+ * 查下来这道边界**在投递上根本不存在**：A 档（claude / codex 都是 A 档）发出去的是
+ * `[frame, identity].join('\n\n')` —— **一个 system 串**；只有 B 档（generic）才把
+ * 三块合成一段、带 `===== N =====` 标签，而那三个标签在**日志**里也会出现（执行器按
+ * `BLOCK_ORDER` 分块打印），所以"看得见 ①②"的地方有两处，而投递里一处都没有。
+ *
+ * 于是块边界纯属**编辑面**——它不表达任何投递语义，却让人以为它有意义（使用者正是
+ * 因此发问）。合成两块之后：**块 = 投递通道**（① 设定 → 系统提示 / ② 任务 → 用户消息），
+ * 设置页从三个页签变两个，存储字段从六个变四个（老字段留着读，见 daemon 的读入口）。
+ *
+ * ⚠️ 唯一真正的损失：不能再单独替换"身份这一段的外包装"。而 `{{identity}}` 变量仍在
+ *   合并后的框里，想包哪一段就写在哪一段——所以损失接近零。
  *
  * ══════════════════════════════════════════════════════════════════
  * ★★ D340：附件清单**并进 ③ 任务块**（`{{attachments}}`），不单开一块
@@ -282,17 +297,38 @@ export function firstSentenceKindFor(run: {
  *     那句 `{{#attachments}}…{{/attachments}}` 看得见、删得掉；
  *   · 没有附件时那一整段不出现（条件段），所以"没有附件"的投递与从前一字不差。
  */
-export type TemplateBlock = 'frame' | 'identity' | 'task'
+export type TemplateBlock = 'setting' | 'task'
 
-/** 一块模版的四个框。`undefined` / 空串 / null = 那一块用平台默认。 */
+/** 一块模版的**两块**框。`undefined` / 空串 / null = 那一块用平台默认。 */
 export interface BlockTemplates {
-  frame?: string | null
-  identity?: string | null
+  setting?: string | null
   task?: string | null
 }
 
-/** 四块的名字与展示顺序——与 `DeliveryBlocks` / `BLOCK_LABELS` 同一套。 */
-export const TEMPLATE_BLOCKS: readonly TemplateBlock[] = ['frame', 'identity', 'task'] as const
+/** 两块的名字与展示顺序——与 `DeliveryBlocks` / `BLOCK_LABELS` 同一套。 */
+export const TEMPLATE_BLOCKS: readonly TemplateBlock[] = ['setting', 'task'] as const
+
+/**
+ * ★★ D360：把老的「② 身份框」内容并回「① 设定框」——**两块合并的读兼容**。
+ *
+ * 数据库里可能还存着 `…IdentityTemplate`（合并前是两个独立框）。合成一块之后它不再
+ * 是独立的框，所以读的时候拼回去：框架的话在前、身份整块在后——**与合并前的投递顺序
+ * 逐字一致**（`[frame, identity].join('\n\n')`）。
+ *
+ * ⚠️ 只在**读**的时候拼：保存时界面写的是合并后的那一格，并把老格子清空
+ *   （见 daemon 的模板写入口）。不这样的话老内容会被拼两遍。
+ * ⚠️ 只有一个出处：执行器（真的投递）与设置页（显示的是哪份）都调它——
+ *   否则"界面显示的模版"与"真的用的模版"会分叉，而这个仓库已经因为分叉被咬过。
+ */
+export function settingOf(
+  frame: string | null | undefined,
+  identity: string | null | undefined,
+): string {
+  return [frame ?? '', identity ?? '']
+    .map((t) => t.trim())
+    .filter((t) => t !== '')
+    .join('\n\n')
+}
 
 export interface ExecuteFirstSentenceInput {
   kind: 'execute'
@@ -513,7 +549,7 @@ const EXECUTE_ONLY = ['execute'] as const
 export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   {
     name: 'runId',
-    block: 'frame',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
@@ -521,7 +557,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   },
   {
     name: 'subjectType',
-    block: 'frame',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
@@ -529,7 +565,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   },
   {
     name: 'subjectId',
-    block: 'frame',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
@@ -537,7 +573,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   },
   {
     name: 'language',
-    block: 'frame',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
@@ -547,7 +583,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   },
   {
     name: 'skills',
-    block: 'frame',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
@@ -566,12 +602,12 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
 
   {
     name: 'identity',
-    block: 'identity',
+    block: 'setting',
     kinds: ALL_KINDS,
     multiline: true,
     requiredFor: [],
     label:
-      '② 身份整块：那个 agent 的「指令」；（审核者）自动接上它的审核标准，合成同一块。' +
+      '那个 agent 的「指令」整块（★ 2026-11 D360 起与框架同一块「① 设定」）。' +
       '放一个 `{{identity}}` 就行，标题与前后文字由你写。指令为空时这块为空（不发）',
   },
   {
@@ -586,7 +622,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
      */
     requiredFor: [],
     label:
-      '附件清单（在 ③ 任务块里）：这一轮**新加**的材料（引用对话 / 上传的文件、目录），' +
+      '附件清单（在 ② 任务块里）：这一轮**新加**的材料（引用对话 / 上传的文件、目录），' +
       '平台按落地路径逐条列出来。放一个 `{{attachments}}` 就行；前面要说什么由你写',
   },
   {
@@ -596,7 +632,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
     multiline: true,
     requiredFor: ALL_KINDS,
     label:
-      '③ 任务整块：这次要干的事（执行=任务正文；聊天=使用者那句话）。放一个 `{{task}}` 就行，' +
+      '② 任务整块：这次要干的事（执行=任务正文；聊天=使用者那句话）。放一个 `{{task}}` 就行，' +
       '标题与前后文字由你写',
   },
 ]
@@ -618,10 +654,12 @@ export function isKnownVariable(name: string, kind: FirstSentenceKind): boolean 
 
 export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
   /**
-   * 三种链路各三框。① 框架框的说明见 `TEMPLATE_VARIABLES` 上面那段；
-   * ② 身份框默认就是 `{{identity}}`（渲染结果 = 平台组装的那整块，逐字不变）；
-   * ③ 任务框默认就是 `{{task}}`（同理）。所以"什么都不改"与"填回默认"渲染
-   * 出来逐字节相同。
+   * 两种链路各两框（★ D360：原 ① 框架 + ② 身份 并成 ① 设定）。
+   *
+   * ⚠️ 设定框默认 = **原来框架那几行 + 一个空行 + `{{identity}}`**：渲染结果与合并前
+   *   的"框架块 + 空行 + 身份块"**逐字相同**（身份框默认就是 `{{identity}}`，所以那一半
+   *   插进来就是平台组装的那整块）。任务框默认仍是 `{{task}}`（外加条件段里的附件清单）。
+   *   因此"什么都不改"与"填回默认"渲染出来逐字节相同——这条判据仍然钉着。
    *
    * 条件段（`{{#x}}…{{/x}}`）仍然负责"有才出现"：没挂 skill、没有关联 issue 时，
    * 那几行连同它们的标题一起消失，不会留下空标题或光秃秃的标签行。
@@ -637,7 +675,7 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
      *   ⚠️ `{{subjectType}}` / `{{subjectId}}` **两个变量都还在**（见 `TEMPLATE_VARIABLES`）：
      *   想知道这次是哪条任务的人，把它写进自己的模版就行——平台不替他决定要不要。
      */
-    frame: [
+    setting: [
       '# 任务',
       '',
       '- run：`{{runId}}`',
@@ -652,8 +690,11 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       //   它们属于"与岗位无关的工作纪律"，现在在 **② 身份的通用工作守则**里
       //   （`apps/daemon/src/agent-conduct.ts` 的 `GENERAL_WORK_CONDUCT`）。
       //   两处同时写的话，改一处另一处不动 ⇒ "规则在哪儿"变成要靠记的事。
+      // ★★ D360：原来这里是 ② 身份框的默认 `{{identity}}`——两块合并之后它并进设定框，
+      //   位置与合并前一致（框架的话在前、身份整块在后）。
+      '',
+      '{{identity}}',
     ].join('\n'),
-    identity: '{{identity}}',
     /*
      * ★ D337：第 ④ 块。默认**只有清单**（`renderAttachments` 渲染的那几行），
      *   前面一句引导写死在这里——于是它和别的默认文案一样**可见、可改**。
@@ -698,7 +739,7 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
    *    能改的。
    */
   chat: {
-    frame: [
+    setting: [
       '你在一个聊天窗口里和一个人说话。',
       '',
       '- 可以在这里直接干活：读文件、写文件、跑命令都可以，就在这个对话自己的工作目录里。',
@@ -710,10 +751,13 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       '{{/skills}}',
       '',
       '请用{{language}}回答。',
+      // ★★ D360：② 身份整块并进设定块（与上面 execute 那份同一做法）。
+      '',
+      '{{identity}}',
     ].join('\n'),
-    identity: '{{identity}}',
-    // ★★ D340：附件清单并进 ③（同 execute 那份，措辞更短）
-    // ★ D357：与 chat 那份同一族、同一顺序（原话在前、清单在后）。
+    // ★★ D340：附件清单并进任务块（两份同一形状）
+    // ★ D357：与 execute 那份同一族、同一顺序（原话在前、清单在后）。
+    // ★ D358/D359：中间那条带说明文字的分隔线。
     task: [
       '{{task}}',
       '{{#attachments}}',
@@ -816,9 +860,8 @@ function kindName(kind: FirstSentenceKind): string {
 }
 
 function blockName(block: TemplateBlock): string {
-  if (block === 'identity') return '② 身份'
-  if (block === 'task') return '③ 任务'
-  return '① 框架'
+  // ★ D360：只有两块了（① 设定 / ② 任务），名字从 `BLOCK_LABELS` 一处取。
+  return BLOCK_LABELS[block]
 }
 
 /**
@@ -1131,9 +1174,9 @@ function taskBlock(input: FirstSentenceInput): string {
 
 /** 三块：① 框架 / ② 身份 / ③ 任务。空串 = 这一块没有内容。 */
 export interface DeliveryBlocks {
-  frame: string
-  identity: string
-  /** ③ 任务（★ D340 起，附件清单在这一块里——`{{attachments}}` 那个变量）。 */
+  /** ① 设定（★ D360：原 ① 框架 + ② 身份 合成一块，A 档整块进系统提示）。 */
+  setting: string
+  /** ② 任务（★ D340 起，附件清单在这一块里——`{{attachments}}` 那个变量）。 */
   task: string
 }
 
@@ -1161,7 +1204,7 @@ export function buildBlocks(input: FirstSentenceInput): DeliveryBlocks {
    *   显式传进来。两档合并 ⇒ 没有第二份默认可回落，参数删掉。
    */
   const defaults = DEFAULT_TEMPLATES[input.kind]
-  const blocks: DeliveryBlocks = { frame: '', identity: '', task: '' }
+  const blocks: DeliveryBlocks = { setting: '', task: '' }
   for (const block of TEMPLATE_BLOCKS) {
     const written = custom[block]?.trim()
     const template = written && written !== '' ? written : (defaults[block] ?? '')
@@ -1170,16 +1213,19 @@ export function buildBlocks(input: FirstSentenceInput): DeliveryBlocks {
       if (!check.ok) throw new TemplateInvalidError(input.kind, check.error)
     }
     const values =
-      block === 'frame'
-        ? frameValues(input)
-        : block === 'identity'
-          ? { identity: identityBlock(input) }
-          : /*
+      block === 'setting'
+        ? /*
+           * ★★ D360：设定块同时拿到"框架那几个变量"与 `{{identity}}`
+           *   （原 ② 身份整块）。两块合成一块之后，模版里想怎么排就怎么排——
+           *   默认是"框架的话在前、身份在后"，与合并前的顺序**逐字一致**。
+           */
+          { ...frameValues(input), identity: identityBlock(input) }
+        : /*
              * ★★ D340：③ 任务块有**两个**变量——`{{task}}`（这次要干的事）与
              *   `{{attachments}}`（这一轮新加的材料清单）。清单由 `renderAttachments`
              *   渲染（唯一出处），位置与措辞由模版决定。
              */
-            { task: taskBlock(input), attachments: renderAttachments(input.attachments ?? []) }
+          { task: taskBlock(input), attachments: renderAttachments(input.attachments ?? []) }
     blocks[block] = normalizeBlankLines(renderTemplate(template, values))
   }
   return blocks
@@ -1234,15 +1280,16 @@ export interface Delivery {
 }
 
 /**
- * 三块的显示名（2026-09 与文档口径一致：① 框架 / ② 身份 / ③ 任务）。
+ * **两块**的显示名（★ D360 起：① 设定 / ② 任务）。
  *
- * ★ 日志与 B 档的块边界标记共用这一份——执行器记日志、B 档合成一段、
- *   （未来的）界面展示都从这里取名字，改名只动这一处。
+ * ★ 日志与 B 档的块边界标记共用这一份——执行器记日志、B 档合成一段、界面展示
+ *   都从这里取名字，改名只动这一处。
+ * ⚠️ 与 `TemplateBlock` 的键**一一对应**（setting/task），不是两套名字。
  */
-export const BLOCK_LABELS = { frame: '① 框架', identity: '② 身份', task: '③ 任务' } as const
+export const BLOCK_LABELS = { setting: '① 设定', task: '② 任务' } as const
 export type BlockKey = keyof typeof BLOCK_LABELS
-/** 展示顺序（= 三块在文档里的顺序；`DeliveryBlocks` 的键序不保证顺序）。 */
-export const BLOCK_ORDER: readonly BlockKey[] = ['frame', 'identity', 'task'] as const
+/** 展示顺序（= 两块在文档里的顺序；`DeliveryBlocks` 的键序不保证顺序）。 */
+export const BLOCK_ORDER: readonly BlockKey[] = ['setting', 'task'] as const
 
 /**
  * 一次投递**真正送出去的字节**——输入哈希与"它被交代了什么"都按这一份算。
@@ -1263,7 +1310,12 @@ export function renderDelivery(
 ): Delivery {
   const blocks = buildBlocks(input)
   if (mode === 'A') {
-    const system = [blocks.frame, blocks.identity].filter((b) => !isBlankBlock(b)).join('\n\n')
+    /*
+     * ★★ D360：设定块**整块**进系统提示。合并前这里是
+     *   `[blocks.frame, blocks.identity].join('\n\n')` —— 也就是说 A 档投递里
+     *   这两块本来就是一个串，块的边界在模型那边从来不存在。
+     */
+    const system = blocks.setting
     return { mode, system, user: blocks.task, blocks }
   }
   const parts: string[] = []

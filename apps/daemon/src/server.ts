@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   ALL_KINDS,
+  BLOCK_LABELS,
   buildBlocks,
   checkVersionSupport,
   DEFAULT_TEMPLATES,
@@ -16,6 +17,7 @@ import {
   rankMemory,
   renderFirstSentence,
   SAMPLE_FIRST_SENTENCE_INPUTS,
+  settingOf,
   shouldRefuseToRun,
   TEMPLATE_BLOCKS,
   TEMPLATE_VARIABLES,
@@ -1102,8 +1104,9 @@ function kindNameForApi(kind: FirstSentenceKind): string {
   return kind === 'execute' ? '任务' : '聊天'
 }
 
+/** ★ D360：只有两块（① 设定 / ② 任务）——名字与日志/B 档共用 `BLOCK_LABELS`。 */
 function blockNameForApi(block: TemplateBlock): string {
-  return block === 'frame' ? '① 框架' : block === 'identity' ? '② 身份' : '③ 任务'
+  return BLOCK_LABELS[block]
 }
 
 function parseTemplateField(
@@ -3083,10 +3086,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * `adjustments` 按 kind × block 把"调了什么"如实带出去，界面据此告诉他
        * "平台替你调整过，内容一个字没丢"。**不静默**。
        */
-      const flat: Record<FirstSentenceKind, { frame: string; identity: string; task: string }> = {
+      /*
+       * ★★ D360：① 设定框 = 老的「框架框」+「身份框」拼起来（`settingOf`，唯一出处）。
+       *   两块合并之后 `…IdentityTemplate` 不再是独立的框，但库里可能存着内容——
+       *   读的时候拼回去，**界面显示的与真的投递的是同一份**。
+       */
+      const flat: Record<FirstSentenceKind, { setting: string; task: string }> = {
         execute: {
-          frame: stored.executeTemplate,
-          identity: stored.executeIdentityTemplate,
+          setting: settingOf(stored.executeTemplate, stored.executeIdentityTemplate),
           task: stored.executeTaskTemplate,
         },
         /*
@@ -3096,8 +3103,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * ⚠️ 更早（D125）这里还整档删过 `review`（审核模版）。
          */
         chat: {
-          frame: stored.chatTemplate,
-          identity: stored.chatIdentityTemplate,
+          setting: settingOf(stored.chatTemplate, stored.chatIdentityTemplate),
           task: stored.chatTaskTemplate,
         },
       }
@@ -3107,19 +3113,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * 老数据里没有）；但接口按 kind × block 给形状，界面据此逐块显示。
        */
       const migrateKind = (
-        t: { frame: string; identity: string; task: string },
+        t: { setting: string; task: string },
       ): {
         next: BlockTemplates
         perBlock: Record<TemplateBlock, { removed: string[]; orphanLines: string[] }>
       } => {
-        const frame = migrateTemplate(t.frame)
-        const identity = migrateTemplate(t.identity)
+        const setting = migrateTemplate(t.setting)
         const task = migrateTemplate(t.task)
         return {
-          next: { frame: frame.next, identity: identity.next, task: task.next },
+          next: { setting: setting.next, task: task.next },
           perBlock: {
-            frame: { removed: frame.removed, orphanLines: frame.orphanLines },
-            identity: { removed: identity.removed, orphanLines: identity.orphanLines },
+            setting: { removed: setting.removed, orphanLines: setting.orphanLines },
             task: { removed: task.removed, orphanLines: task.orphanLines },
           },
         }
@@ -3149,17 +3153,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: `workspace 不存在：${workspaceId}` })
         return
       }
-      // 请求体：{ execute?: { frame?, identity?, task? }, review?: {...}, chat?: {...} }
+      // 请求体：{ execute?: { setting?, task? }, chat?: { setting?, task? } }
       // 未传的块 = 别动它；空串 / null = 回到平台默认。
-      // ★ 平面键映射（kind × block → workspace 键）：执行/审核/聊天 × 框架/身份/任务
-      //   = 九个键。老键 `executeTemplate` 等就是框架框（改名会弄丢老 workspace 内容）。
+      // ★★ D360：两块了。**设定框**写进老键 `executeTemplate` / `chatTemplate`
+      //   （改名会弄丢老 workspace 里已存的内容），同时把老的「身份框」
+      //   （`…IdentityTemplate`）**清空**——它的内容已经被并进设定框，
+      //   不清的话读的时候 `settingOf` 会把它拼第二遍。
       const TEMPLATE_KEYS: Record<
         FirstSentenceKind,
         Record<TemplateBlock, keyof Workspace>
       > = {
         execute: {
-          frame: 'executeTemplate',
-          identity: 'executeIdentityTemplate',
+          setting: 'executeTemplate',
           task: 'executeTaskTemplate',
         },
         /*
@@ -3168,17 +3173,24 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 协议里那三个字段与 `review*` 一样留着：**删字段等于让老数据整条读不出来**。
          */
         chat: {
-          frame: 'chatTemplate',
-          identity: 'chatIdentityTemplate',
+          setting: 'chatTemplate',
           task: 'chatTaskTemplate',
         },
+      }
+      /**
+       * ★ D360：设定框对应的那些**老的独立身份框**——写设定的时候一起清空。
+       *   留一张表而不是散在 if 里：将来任何"合并掉的块"都从这里走。
+       */
+      const CLEARED_ON_SETTING_WRITE: Record<FirstSentenceKind, Array<keyof Workspace>> = {
+        execute: ['executeIdentityTemplate'],
+        chat: ['chatIdentityTemplate'],
       }
       const patch: Record<string, string> = {}
       for (const kind of ALL_KINDS) {
         const kindBody = body[kind]
         if (kindBody === undefined || kindBody === null) continue
         if (typeof kindBody !== 'object' || Array.isArray(kindBody)) {
-          sendJson(res, 400, { error: `${kindNameForApi(kind)}的模版必须是对象（{ frame, identity, task }）` })
+          sendJson(res, 400, { error: `${kindNameForApi(kind)}的模版必须是对象（{ setting, task }）` })
           return
         }
         const blocks = kindBody as Record<string, unknown>
@@ -3196,7 +3208,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             return
           }
           // undefined = 这次没传（别动它）；空串 = 回到平台默认
-          if (parsed.value !== undefined) patch[TEMPLATE_KEYS[kind][block]] = parsed.value
+          if (parsed.value !== undefined) {
+            patch[TEMPLATE_KEYS[kind][block]] = parsed.value
+            /*
+             * ★★ D360：写设定框时，把老的独立「身份框」一起清空——它的内容已经被
+             *   并进设定框（读的时候 `settingOf` 会拼），不清就会拼两遍。
+             *   只在**真的写了设定框**时清（没传 = 别动它）。
+             */
+            if (block === 'setting') {
+              for (const key of CLEARED_ON_SETTING_WRITE[kind]) patch[key] = ''
+            }
+          }
         }
       }
       if (Object.keys(patch).length > 0) {
@@ -3224,8 +3246,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const kind = kindRaw as FirstSentenceKind
-      // ★ 2026-10：预览指定**哪一块**（框架/身份/任务）。只渲染那一块——作者想看的
-      //   就是"我的 ② 身份框会变成什么"，不是把三块拼起来再看。
+      // ★ 2026-10 / ★★ D360：预览指定**哪一块**（① 设定 / ② 任务）。只渲染那一块——
+      //   作者想看的就是"我的设定框会变成什么"，不是把两块拼起来再看。
       const blockRaw = body['block']
       if (typeof blockRaw !== 'string' || !(TEMPLATE_BLOCKS as readonly string[]).includes(blockRaw)) {
         sendJson(res, 400, { error: `block 必须是 ${TEMPLATE_BLOCKS.join(' / ')} 之一` })

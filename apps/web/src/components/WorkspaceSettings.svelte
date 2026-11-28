@@ -38,17 +38,17 @@
   export let onclose: () => void = () => {}
 
   let tab: FirstSentenceKind = 'execute'
-  let block: TemplateBlock = 'frame'
+  let block: TemplateBlock = 'setting'
 
   /**
-   * 三块各一份的草稿（空串 = 那一块用平台默认）。
+   * 两块各一份的草稿（空串 = 那一块用平台默认）。★ D360：三块 → 两块。
    *
    * ⚠️ 2026-11（D131）：这里原来还有第三档 `workflow`（编排）。两档合并——编排并进
    *    「任务」——之后它没有宿主了，唯一的"档"就是 `execute` 与 `chat`。
    */
   let drafts: Record<FirstSentenceKind, BlockTemplates> = {
-    execute: { frame: '', identity: '', task: '' },
-    chat: { frame: '', identity: '', task: '' },
+    execute: { setting: '', task: '' },
+    chat: { setting: '', task: '' },
   }
   /**
    * 初始值**每次打开取一次**（不是"一辈子取一次"）。
@@ -66,7 +66,7 @@
   let busy = false
   let error = ''
 
-  const emptyKit = (): BlockTemplates => ({ frame: '', identity: '', task: '' })
+  const emptyKit = (): BlockTemplates => ({ setting: '', task: '' })
   /**
    * ★ 必须**值拷贝**，不能把 `$templateKit.current[kind]` 的引用直接塞进草稿：
    *   草稿是"正在编辑、没保存"的东西，打字会**原地改对象**——引用同一个对象时，
@@ -74,8 +74,8 @@
    *   没保存的草稿（使用者报过"内容没有恢复"）。
    */
   const copyKit = (t?: BlockTemplates): BlockTemplates => ({
-    frame: t?.frame ?? '',
-    identity: t?.identity ?? '',
+    // ★ D360：两块了（原 ① 框架 + ② 身份 并成 ① 设定）
+    setting: t?.setting ?? '',
     task: t?.task ?? '',
   })
 
@@ -120,20 +120,15 @@
     drafts[tab][block] = next
   }
   function kindDirty(kind: FirstSentenceKind): boolean {
-    return (
-      drafts[kind].frame.trim() !== '' ||
-      drafts[kind].identity.trim() !== '' ||
-      drafts[kind].task.trim() !== ''
-    )
+    return drafts[kind].setting.trim() !== '' || drafts[kind].task.trim() !== ''
   }
-  const BLOCKS: TemplateBlock[] = ['frame', 'identity', 'task']
+  const BLOCKS: TemplateBlock[] = ['setting', 'task']
   /**
    * 块页签的标签键。⚠️ 不能拼字符串再传给 `$t`：它的参数是**字面量联合**
    *   （`WebTextId`），拼出来的 `string` 过不了类型——字典加键时这里必须同步。
    */
   const BLOCK_TAB_KEY: Record<TemplateBlock, WebTextId> = {
-    frame: 'tpl.settings.tabFrame',
-    identity: 'tpl.settings.tabIdentity',
+    setting: 'tpl.settings.tabSetting',
     task: 'tpl.settings.tabTask',
   }
 

@@ -6825,7 +6825,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             text(panel.querySelector('.main-panel-foot button')),
           )
           const kindTabs = [...(panel?.querySelectorAll('.tabs:not(.block-tabs) .tab') ?? [])]
-          // ★ 2026-10：每条链路下面还有第二排「块」页签（① 框架 / ② 身份 / ③ 任务）
+          // ★ 2026-10 / ★★ D360：每条链路下面还有第二排「块」页签（① 设定 / ② 任务）
           const blockTabs = [...(panel?.querySelectorAll('.block-tabs .tab') ?? [])]
           /**
            * 聊天那一份的夹具：一句能认出来的话 + 一个**只属于这一档**的变量写法。
@@ -6916,9 +6916,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               '{{previousContext}}',
               '{{verdict}}',
             ].some((name) => rows.some((r) => (r.textContent ?? '').includes(name)))
-            // ⚠️ 2026-11（S6）：九条 → **五条**（一个链路的框架框：runId / subjectType /
-            //    subjectId / language / skills）。审核那四个变量随 D125 一起退役。
-            facts['settings.varRowCountIsFive'] = rows.length === 5
+            /*
+             * ★★ D360：**五条 → 六条**——`{{identity}}` 现在也归「① 设定」这一块
+             *   （合并前它在 ② 身份框里）。判据的意图没变：表里条数 = 这一块真实的
+             *   变量数，变了就说明表与代码/文档又分叉了。
+             */
+            facts['settings.varRowCountIsFive'] =
+              rows.length === 6 &&
+              rows.some((r) => (r.textContent ?? '').includes('{{identity}}'))
           }
 
           const pvBtn = findIn(d().querySelector('[data-settings-panel]'), '预览')
@@ -6937,7 +6942,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['settings.previewHasNoRawVar'] = !rendered.includes('{{')
             facts['settings.previewOverflowX'] = pre ? pre.scrollWidth - pre.clientWidth : null
           }
-          // ★ 2026-10 三框改造：预览按块。示例材料在 **③ 任务框**里（`{{task}}` 展开
+          // ★ 2026-10 / ★★ D360：预览按块。示例任务在 **② 任务框**里（`{{task}}` 展开
           //   的那整块），切到任务块再预览一次——材料标记/正文要真的渲染出来。
           const taskTab = blockTabs.find((t) => text(t).includes('任务'))
           if (taskTab) {
@@ -6977,9 +6982,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (chatTab) {
             click(chatTab)
             await wait(250)
-            // ★ 2026-10：块页签跨链路**保持**（刚才在审核/任务块）。聊天这份要写
-            //   的是它的 ① 框架（`{{language}}` 是框架变量），先切回框架块。
-            const chatFrameTab = blockTabs.find((t) => text(t).includes('框架'))
+            // ★ 2026-10：块页签跨链路**保持**。聊天这份要写的是它的 ① 设定
+            //   （`{{language}}` 是设定块里的变量），先切回设定块。
+            const chatFrameTab = blockTabs.find((t) => text(t).includes('设定'))
             if (chatFrameTab) {
               click(chatFrameTab)
               await wait(200)
@@ -7018,15 +7023,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               .fetch('/api/first-sentence/templates')
               .then((r) => r.json())
               .catch(() => null)
-            // ★ 2026-10 三框改造：接口的 current 按 kind × block 给
-            //   （`current.execute.frame` 就是老 `executeTemplate`，身份/任务框是新的）
+            // ★ 2026-10 / ★★ D360：接口的 current 按 kind × block 给（两块）
+            //   （`current.execute.setting` 落在老 `executeTemplate` 上）
             facts['settings.savedExecute'] = api
-              ? (api.current?.execute?.frame ?? '').length > 0
+              ? (api.current?.execute?.setting ?? '').length > 0
               : null
             // ★ 聊天那一份必须**真的落库**（不只是界面上显示着）：写入口漏掉这个 key
             //   时，这里读回来的是空串，而界面刚刚才提示过"已保存"。
             facts['settings.savedChat'] = api
-              ? String(api.current?.chat?.frame ?? '').includes(CHAT_MARK)
+              ? String(api.current?.chat?.setting ?? '').includes(CHAT_MARK)
               : null
             const again = paneBtn('设置')
             if (again) {

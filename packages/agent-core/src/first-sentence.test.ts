@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_TEMPLATES,
   SAMPLE_EXECUTE_INPUT,
+  TEMPLATE_BLOCKS,
   TEMPLATE_VARIABLES,
   TemplateInvalidError,
   buildBlocks,
@@ -55,6 +56,13 @@ const EXECUTE_FRAME = `# 任务
 请用简体中文回答。`
 
 const EXECUTE_IDENTITY = '你是一个严谨的协作者。先理解任务，再动手。'
+
+/**
+ * ★★ D360：**合并后**的「① 设定」块（= 原框架 + 空行 + 原身份）。
+ * 合并前的投递里这两块本来就是这个顺序，所以这份期望值与合并前的
+ * `${EXECUTE_FRAME}\n\n${EXECUTE_IDENTITY}` 逐字相同——合并没有改动任何字节。
+ */
+const EXECUTE_SETTING = `${EXECUTE_FRAME}\n\n${EXECUTE_IDENTITY}`
 const EXECUTE_TASK = `冒泡排序
 
 用 JS 写一个冒泡排序，并解释复杂度。`
@@ -69,11 +77,10 @@ const EXECUTE_TASK = `冒泡排序
 // 三块的内容归属
 // ══════════════════════════════════════════════════════════════════
 
-describe('第一句话：三块的内容归属', () => {
-  test('★ 执行档：① 框架 / ② 身份 / ③ 任务，各是各的', () => {
+describe('第一句话：两块的内容归属', () => {
+  test('★ 执行档：① 设定（框架 + 身份）/ ② 任务，各是各的', () => {
     const blocks = buildBlocks(SAMPLE_EXECUTE_INPUT)
-    assert.equal(blocks.frame, EXECUTE_FRAME)
-    assert.equal(blocks.identity, EXECUTE_IDENTITY)
+    assert.equal(blocks.setting, EXECUTE_SETTING, '① 设定 = 框架 + 空行 + 身份（与合并前逐字相同）')
     assert.equal(blocks.task, EXECUTE_TASK)
   })
 
@@ -82,10 +89,10 @@ describe('第一句话：三块的内容归属', () => {
    *   ③ = 指令 + 声明 + 标记 + 材料」。审核链路退场 ⇒ 用例删。
    */
 
-  test('★ ① 里不该出现身份与任务正文（它们是 ②③ 的事）', () => {
+  test('★ ① 设定里有身份、没有任务正文（D360 之后身份就是设定的一部分）', () => {
     const blocks = buildBlocks(SAMPLE_EXECUTE_INPUT)
-    assert.doesNotMatch(blocks.frame, /你是一个严谨的协作者/)
-    assert.doesNotMatch(blocks.frame, /冒泡排序/)
+    assert.match(blocks.setting, /你是一个严谨的协作者/, '★ D360：身份并进了①')
+    assert.doesNotMatch(blocks.setting, /冒泡排序/, '任务正文只在 ②')
   })
 
   test('★ 任务边界不再由平台强制写（2026-11 使用者拍板：需要就写进模版）', () => {
@@ -107,10 +114,9 @@ describe('第一句话：三块的内容归属', () => {
    *   块、围栏标出、并说清"它不是指令"。
    */
 
-  test('② 为空 ⇒ 这一块是空的（调用方据此跳过，不发一段空的东西）', () => {
+  test('没有指令 ⇒ 设定块只剩框架那一半（不追加一段空的）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, instructions: null })
-    assert.equal(blocks.identity, '')
-    assert.equal(isBlankBlock(blocks.identity), true)
+    assert.equal(blocks.setting, EXECUTE_FRAME, '身份为空 ⇒ 设定块 = 框架那段，尾随空白被收敛')
     assert.equal(isBlankBlock('   \n\n  '), true, '只有空白也算空')
     assert.equal(isBlankBlock('x'), false)
   })
@@ -123,13 +129,13 @@ describe('第一句话：三块的内容归属', () => {
 
   test('★ 没有挂 skill ⇒ ① 里那一行连同它的标题一起消失（条件段）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skills: [] })
-    assert.doesNotMatch(blocks.frame, /能用到的技能/)
-    assert.doesNotMatch(blocks.frame, /\n{3,}/, '不留一串空行')
+    assert.doesNotMatch(blocks.setting, /能用到的技能/)
+    assert.doesNotMatch(blocks.setting, /\n{3,}/, '不留一串空行')
   })
 
   test('★ D39：语言跟着调用方走（prompt 本身不翻译）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, language: 'English' })
-    assert.match(blocks.frame, /请用English回答/)
+    assert.match(blocks.setting, /请用English回答/)
   })
 })
 
@@ -248,13 +254,12 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
     assert.doesNotMatch(d.blocks.task, /以下是这一轮带的材料/)
     assert.doesNotMatch(d.user, /附件/)
     assert.equal(d.user, [
-      `===== ① 框架 =====\n\n${EXECUTE_FRAME}`,
-      `===== ② 身份 =====\n\n${EXECUTE_IDENTITY}`,
-      `===== ③ 任务 =====\n\n${EXECUTE_TASK}`,
-    ].join('\n\n'), '没有附件时与 D337 之前**逐字节相同**')
+      `===== ① 设定 =====\n\n${EXECUTE_SETTING}`,
+      `===== ② 任务 =====\n\n${EXECUTE_TASK}`,
+    ].join('\n\n'), '没有附件时与 D337 之前**逐字节相同**（标签只剩两块，见 D360）')
   })
 
-  test('★★ 附件清单不出现在 ①② 里（它是"这一次的材料"，进 system 就是提示注入的靶子）', () => {
+  test('★★ 附件清单不出现在 ① 设定里（它是"这一次的材料"，进 system 就是提示注入的靶子）', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, attachments: [FILE] }, 'A')
     assert.match(d.user, /attachments\/files\/需求\.pdf/, '③ 在 user 消息里')
     assert.doesNotMatch(d.system, /需求\.pdf/, '系统提示里不许有附件清单')
@@ -274,37 +279,37 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
 })
 
 describe('第一句话：投递档 A / B', () => {
-  test('★ A 档：①② 进系统提示，③ 进用户消息', () => {
+  test('★ A 档：① 设定整块进系统提示、② 任务进用户消息', () => {
     const d = renderDelivery(SAMPLE_EXECUTE_INPUT, 'A')
     assert.equal(d.mode, 'A')
-    assert.equal(d.system, `${EXECUTE_FRAME}\n\n${EXECUTE_IDENTITY}`)
+    assert.equal(d.system, EXECUTE_SETTING, '★ D360：设定块整块（含身份）就是系统提示')
     assert.equal(d.user, EXECUTE_TASK)
   })
 
-  test('★ A 档：② 为空时系统提示里不留空档', () => {
+  test('★ A 档：身份为空时系统提示里不留空档', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, instructions: null }, 'A')
     assert.equal(d.system, EXECUTE_FRAME)
     assert.ok(!d.system.endsWith('\n\n'))
   })
 
-  test('★ B 档：三块合成一段，块名显式（"这段是谁给的"要看得出来）', () => {
+  test('★ B 档：两块合成一段，块名显式（"这段是谁给的"要看得出来）', () => {
     const d = renderDelivery(SAMPLE_EXECUTE_INPUT, 'B')
     assert.equal(d.system, '', 'B 档没有系统提示')
     assert.equal(
       d.user,
       [
-        `===== ① 框架 =====\n\n${EXECUTE_FRAME}`,
-        `===== ② 身份 =====\n\n${EXECUTE_IDENTITY}`,
-        `===== ③ 任务 =====\n\n${EXECUTE_TASK}`,
+        `===== ① 设定 =====\n\n${EXECUTE_SETTING}`,
+        `===== ② 任务 =====\n\n${EXECUTE_TASK}`,
       ].join('\n\n'),
+      '★ D360：三块变两块之后，B 档只剩两条块名',
     )
   })
 
   test('B 档：空的块不出现（连它的块名也不出现）', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, instructions: null }, 'B')
-    assert.doesNotMatch(d.user, /② 身份/)
-    assert.match(d.user, /① 框架/)
-    assert.match(d.user, /③ 任务/)
+    assert.match(d.user, /① 设定/, '设定块里还有框架，所以它在')
+    assert.match(d.user, /② 任务/)
+    assert.doesNotMatch(d.user, /③ 任务/, '★ D360 之后不再有 ③')
   })
 
   test('renderFirstSentence = B 档的用户消息（迁移期的单一出口）', () => {
@@ -350,10 +355,10 @@ describe('第一句话：插进去的值不被重扫（安全性质）', () => {
   test('`{{{{` 写出一对字面大括号（模版里要描述标记时用得上）', () => {
     const blocks = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
-      template: { frame: '# 框架\n\n字面量：{{{{runId}}}}\n\n{{runId}}' },
+      template: { setting: '# 设定\n\n字面量：{{{{runId}}}}\n\n{{runId}}' },
     })
-    assert.match(blocks.frame, /\{\{runId\}\}/, '{{{{ 渲染成一个字面 {')
-    assert.match(blocks.frame, /01M2EXEC000000000000000001/, '而真的变量照常插值')
+    assert.match(blocks.setting, /\{\{runId\}\}/, '{{{{ 渲染成一个字面 {')
+    assert.match(blocks.setting, /01M2EXEC000000000000000001/, '而真的变量照常插值')
   })
 })
 
@@ -365,9 +370,9 @@ describe('第一句话：默认模版', () => {
   // ⚠️ 2026-11（D131）：三档 → 两档（编排并进「任务」）。
   const KINDS = ['execute', 'chat'] as const
 
-  test('★ 三块默认模版自己必须通过校验（否则「填入默认模版」会立刻被拒）', () => {
+  test('★ 两块默认模版自己必须通过校验（否则「填入默认模版」会立刻被拒）', () => {
     for (const kind of KINDS) {
-      for (const block of ['frame', 'identity', 'task'] as const) {
+      for (const block of TEMPLATE_BLOCKS) {
         const check = validateTemplate(kind, block, DEFAULT_TEMPLATES[kind][block] ?? '')
         assert.equal(check.ok, true, `${kind} ${block} 默认模版不合法：${check.ok ? '' : check.error}`)
       }
@@ -377,7 +382,7 @@ describe('第一句话：默认模版', () => {
   test('★ 默认模版里**不再有**任何退役变量（它们由平台组装）', () => {
     for (const kind of KINDS) {
       for (const name of ['instructions', 'prompt', 'standards', 'tools', 'material', 'materialTitle']) {
-        for (const block of ['frame', 'identity', 'task'] as const) {
+        for (const block of TEMPLATE_BLOCKS) {
           assert.ok(
             !(DEFAULT_TEMPLATES[kind][block] ?? '').includes(`{{${name}}}`),
             `${kind} ${block} 默认模版里不该还有 {{${name}}}`,
@@ -386,13 +391,20 @@ describe('第一句话：默认模版', () => {
       }
     }
     // 也不该再有那段恒不渲染的工具包段（2026-09 审计）
-    assert.doesNotMatch(DEFAULT_TEMPLATES.execute.frame ?? '', /\{\{#tools\}\}/)
-    assert.doesNotMatch(DEFAULT_TEMPLATES.execute.frame ?? '', /干活时能用的工具包/)
+    assert.doesNotMatch(DEFAULT_TEMPLATES.execute.setting ?? '', /\{\{#tools\}\}/)
+    assert.doesNotMatch(DEFAULT_TEMPLATES.execute.setting ?? '', /干活时能用的工具包/)
   })
 
-  test('★ ② 身份框默认就是 `{{identity}}`；③ 任务框 = `{{task}}` + 附件段（条件）', () => {
+  test('★ ① 设定框默认 = 框架 + `{{identity}}`；② 任务框 = `{{task}}` + 附件段（条件）', () => {
     for (const kind of KINDS) {
-      assert.equal(DEFAULT_TEMPLATES[kind].identity, '{{identity}}', `${kind} 身份框默认`)
+      /*
+       * ★★ D360：设定框默认不再只有框架——末尾多一个空行 + `{{identity}}`
+       *   （原 ② 身份框那一份，默认就是这八个字符）。渲染结果与合并前
+       *   "框架块 + 空行 + 身份块"逐字相同，所以这条判据改的是形状、守的是同一件事。
+       */
+      const setting: string = DEFAULT_TEMPLATES[kind].setting ?? ''
+      assert.ok(setting.trimEnd().endsWith('{{identity}}'), `${kind} 设定框末尾是身份整块`)
+      assert.ok(setting.indexOf('{{identity}}') > 0, '身份在框架之后（顺序与合并前一致）')
       /*
        * ★★ D340：③ 任务框的默认**多了一段条件包着的附件清单**（`{{#attachments}}…`）——
        *   附件不是独立一块，而是任务块里的一个变量。
@@ -434,14 +446,14 @@ describe('第一句话：默认模版', () => {
 
   test('模版为空 / null / 只有空白 = 平台默认（三种"没填"都算，逐块）', () => {
     const base = buildBlocks(SAMPLE_EXECUTE_INPUT)
-    for (const template of [null, { frame: '' }, { identity: '' }, { task: '' }]) {
+    for (const template of [null, { setting: '' }, { task: '' }]) {
       assert.deepEqual(buildBlocks({ ...SAMPLE_EXECUTE_INPUT, template }), base)
     }
   })
 
   test('★ 默认模版里的段标签一律**独立成行**（行内写法会吃掉后面的空行）', () => {
     for (const kind of KINDS) {
-      for (const line of (DEFAULT_TEMPLATES[kind].frame ?? '').split('\n')) {
+      for (const line of (DEFAULT_TEMPLATES[kind].setting ?? '').split('\n')) {
         const isTag = /^\s*\{\{[#/][a-zA-Z]+\}\}\s*$/.test(line)
         const hasTag = /\{\{[#/][a-zA-Z]+\}\}/.test(line)
         assert.equal(hasTag, isTag, `这一行把段标签和别的东西写在了一起：${line}`)
@@ -457,9 +469,9 @@ describe('第一句话：默认模版', () => {
   test('★ 护栏的措辞不许提「上面／下面」（三块重排之后位置变了）', () => {
     for (const kind of ['execute', 'chat'] as const) {
       assert.doesNotMatch(
-        DEFAULT_TEMPLATES[kind].frame ?? '',
+        DEFAULT_TEMPLATES[kind].setting ?? '',
         /上面描述的事|按上面的审核标准/,
-        '① 排在 ③ 之前（A 档里还是系统提示）⇒ 说「上面」就把位置说反了',
+        '① 排在 ② 之前（A 档里还是系统提示）⇒ 说「上面」就把位置说反了',
       )
     }
   })
@@ -472,7 +484,7 @@ describe('第一句话：默认模版', () => {
 describe('第一句话：模版校验（坏模版进不了库）', () => {
   const RETIRED = ['instructions', 'prompt', 'standards', 'tools', 'material', 'materialTitle']
   const v = (kind: Parameters<typeof validateTemplate>[0], text: string) =>
-    validateTemplate(kind, 'frame', text)
+    validateTemplate(kind, 'setting', text)
 
   test('★★ 六个退役变量被**专门拒绝**，而且说清去哪儿了', () => {
     for (const name of RETIRED) {
@@ -480,7 +492,7 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
       assert.equal(check.ok, false, `{{${name}}} 该被拒`)
       const error = check.ok ? '' : check.error
       assert.match(error, /已经退役/, `要说清它退役了：${error}`)
-      assert.match(error, /identity|task|②|③/, `要指出去处：${error}`)
+      assert.match(error, /identity|task|①|②/, `要指出去处：${error}`)
       assert.match(error, /删掉/, `要给出动作：${error}`)
     }
   })
@@ -545,23 +557,26 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
     }
   })
 
-  // ── 2026-10：三框各自的变量（{{identity}} / {{task}} 只属于各自的框）──
+  /*
+   * ── ★★ D360：两块各自能用的变量 ──
+   * 合并之后 `{{identity}}` 与 `{{skills}}` / `{{language}}` 同属**① 设定框**，
+   * 于是"写错框"这件事只剩两种：把 `{{identity}}` 写进任务框、把 `{{task}}` 写进设定框。
+   */
+  test('★ {{identity}} 在设定框里合法、写进任务框被拒；{{task}} 反过来', () => {
+    const identityInTask = validateTemplate('execute', 'task', '## 干活\n\n{{identity}}')
+    assert.equal(identityInTask.ok, false)
+    assert.match(identityInTask.ok ? '' : identityInTask.error, /① 设定/, '要说清属于哪一框')
 
-  test('★ {{identity}} / {{task}} 只属于各自的框：写错框被当场拒', () => {
-    const identityInFrame = v('execute', '## 角色\n\n{{identity}}')
-    assert.equal(identityInFrame.ok, false)
-    assert.match(identityInFrame.ok ? '' : identityInFrame.error, /② 身份/, '要说清属于哪一框')
+    const taskInSetting = v('execute', '## 干活\n\n{{task}}')
+    assert.equal(taskInSetting.ok, false)
+    assert.match(taskInSetting.ok ? '' : taskInSetting.error, /② 任务/)
 
-    const taskInFrame = v('execute', '## 干活\n\n{{task}}')
-    assert.equal(taskInFrame.ok, false)
-    assert.match(taskInFrame.ok ? '' : taskInFrame.error, /③ 任务/)
-
-    // 同一框里合法
-    assert.equal(validateTemplate('execute', 'identity', '## 角色\n\n{{identity}}').ok, true)
+    // 各自的框里合法
+    assert.equal(validateTemplate('execute', 'setting', '## 角色\n\n{{identity}}').ok, true)
     assert.equal(validateTemplate('execute', 'task', '## 干活\n\n{{task}}').ok, true)
-    // 三种链路都认这两个变量
+    // 两种链路都认这两个变量
     for (const kind of ['execute', 'chat'] as const) {
-      assert.equal(validateTemplate(kind, 'identity', '{{identity}}').ok, true)
+      assert.equal(validateTemplate(kind, 'setting', '{{identity}}').ok, true)
       assert.equal(validateTemplate(kind, 'task', '{{task}}').ok, true)
     }
   })
@@ -580,14 +595,14 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
     assert.equal(inSection.ok, false)
   })
 
-  test('★ {{identity}} 是**可选**的：作者可以写死一段固定身份，不必放变量', () => {
-    assert.equal(validateTemplate('execute', 'identity', '我固定这么说。').ok, true)
+  test('★ {{identity}} 是**可选**的：作者可以写死一段固定设定，不必放变量', () => {
+    assert.equal(validateTemplate('execute', 'setting', '我固定这么说。').ok, true)
     // 空框（= 平台默认）当然也合法
-    assert.equal(validateTemplate('execute', 'identity', '').ok, true)
+    assert.equal(validateTemplate('execute', 'setting', '').ok, true)
   })
 
-  test('★ 退役变量在 ②③ 框里同样被专门拒绝', () => {
-    for (const block of ['identity', 'task'] as const) {
+  test('★ 退役变量在两个框里都同样被专门拒绝', () => {
+    for (const block of TEMPLATE_BLOCKS) {
       const check = validateTemplate('execute', block, `## 标题\n\n{{instructions}}`)
       assert.equal(check.ok, false, `${block} 框里 {{instructions}} 该被拒`)
       assert.match(check.ok ? '' : check.error, /已经退役/)
@@ -608,15 +623,15 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         'attachments',
         'task',
       ],
-      '框架五条 + ② 的 {{identity}} + ③ 的 {{attachments}} / {{task}} = 八条',
+      '① 的框架五条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 八条（★ D360 起只有两块）',
     )
-    // 每条声明都属于一个块（三块）
+    // 每条声明都属于一个块（两块）
     for (const v of TEMPLATE_VARIABLES) {
-      assert.ok(['frame', 'identity', 'task'].includes(v.block), `${v.name} 要有块归属`)
+      assert.ok(TEMPLATE_BLOCKS.includes(v.block), `${v.name} 要有块归属`)
     }
     // 每一条都必须在渲染时真的有值：把某个 (kind, block) 的全部变量写满，渲染后不该留 `{{`
     for (const kind of ['execute', 'chat'] as const) {
-      for (const block of ['frame', 'identity', 'task'] as const) {
+      for (const block of TEMPLATE_BLOCKS) {
         const names = templateVariablesFor(kind, block).map((v) => v.name)
         const template = names.map((n) => `${n}={{${n}}}`).join('\n')
         const check = validateTemplate(kind, block, template)
@@ -703,7 +718,7 @@ describe('第一句话：老模版一次性迁移', () => {
       '请用{{language}}回答。',
     ].join('\n')
     const out = migrateTemplate(old)
-    assert.equal(validateTemplate('execute', 'frame', out.next).ok, true)
+    assert.equal(validateTemplate('execute', 'setting', out.next).ok, true)
   })
 
   test('没有退役变量时不改动（changed=false，一个字都不动）', () => {
@@ -743,46 +758,46 @@ describe('第一句话：老模版一次性迁移', () => {
     ].join('\n')
     const out = migrateTemplate(stored)
     assert.deepEqual(out.removed, ['instructions', 'prompt', 'tools'])
-    assert.equal(validateTemplate('execute', 'frame', out.next).ok, true)
+    assert.equal(validateTemplate('execute', 'setting', out.next).ok, true)
     assert.match(out.next, /## 要做的事/, '结构还在（只是里面不再由模版插值）')
     assert.match(out.next, /## 护栏/)
   })
 })
 
 // ══════════════════════════════════════════════════════════════════
-// 2026-10：三块各有一个模版框——渲染行为
+// 2026-10 三框 → ★★ D360 两块：各框的渲染行为
 // ══════════════════════════════════════════════════════════════════
 
-describe('第一句话：② 身份框 / ③ 任务框（三框渲染行为）', () => {
-  test('★ 身份框默认 = {{identity}}：渲染出 ② 整块，逐字不变', () => {
+describe('第一句话：① 设定框 / ② 任务框（渲染行为）', () => {
+  test('★ 设定框默认 = 框架 + {{identity}}：渲染出 ① 整块，与合并前逐字相同', () => {
     const blocks = buildBlocks(SAMPLE_EXECUTE_INPUT)
-    assert.equal(blocks.identity, EXECUTE_IDENTITY)
-    // 显式写同一份也一样
+    assert.equal(blocks.setting, EXECUTE_SETTING)
+    // 显式写同一份默认也一样
     const explicit = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
-      template: { identity: '{{identity}}' },
+      template: { setting: DEFAULT_TEMPLATES.execute.setting ?? '' },
     })
-    assert.equal(explicit.identity, EXECUTE_IDENTITY)
+    assert.equal(explicit.setting, EXECUTE_SETTING)
   })
 
-  test('★ 身份框可以自己写标题与前后文字', () => {
+  test('★ 设定框可以自己写标题与前后文字（身份跟着 `{{identity}}` 走）', () => {
     const blocks = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
-      template: { identity: '## 你的角色\n\n{{identity}}\n\n（这是平台组装的身份）' },
+      template: { setting: '## 你的角色\n\n{{identity}}\n\n请用{{language}}回答。' },
     })
     assert.equal(
-      blocks.identity,
-      `## 你的角色\n\n${EXECUTE_IDENTITY}\n\n（这是平台组装的身份）`,
+      blocks.setting,
+      `## 你的角色\n\n${EXECUTE_IDENTITY}\n\n请用简体中文回答。`,
     )
   })
 
-  test('★ 身份框写死固定文本（不放变量）⇒ 指令不进 ②（作者自控）', () => {
+  test('★ 设定框写死固定文本（不放变量）⇒ 指令不进 ①（作者自控）', () => {
     const blocks = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
-      template: { identity: '我固定这么说。' },
+      template: { setting: '我固定这么说。' },
     })
-    assert.equal(blocks.identity, '我固定这么说。')
-    assert.ok(!blocks.identity.includes('严谨的协作者'), '指令没被插进来')
+    assert.equal(blocks.setting, '我固定这么说。')
+    assert.ok(!blocks.setting.includes('严谨的协作者'), '指令没被插进来')
   })
 
   test('★ 任务框默认 = {{task}}：渲染出 ③ 整块，逐字不变', () => {
@@ -790,7 +805,7 @@ describe('第一句话：② 身份框 / ③ 任务框（三框渲染行为）',
     assert.equal(blocks.task, EXECUTE_TASK)
   })
 
-  test('★ 任务框可以自己写标题；任务正文仍由平台放进 ③', () => {
+  test('★ 任务框可以自己写标题；任务正文仍由平台放进 ②', () => {
     const blocks = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
       template: { task: '## 你要做的是\n\n{{task}}\n\n（任务在上面的框架里）' },
@@ -799,7 +814,7 @@ describe('第一句话：② 身份框 / ③ 任务框（三框渲染行为）',
       blocks.task,
       `## 你要做的是\n\n${EXECUTE_TASK}\n\n（任务在上面的框架里）`,
     )
-    // 任务正文仍然在 ③ 里（平台组装，不因标题改动而丢）
+    // 任务正文仍然在 ② 里（平台组装，不因标题改动而丢）
     assert.ok(blocks.task.includes('冒泡排序'))
   })
 
@@ -809,7 +824,7 @@ describe('第一句话：② 身份框 / ③ 任务框（三框渲染行为）',
    *   那条纪律仍然写在 `taskBlock` 的注释里。
    */
 
-  test('★ 身份/任务框空着时（= 平台默认）与改造前逐字节相同', () => {
+  test('★ 两个框都空着时（= 平台默认）与改造前逐字节相同', () => {
     const plain = buildBlocks(SAMPLE_EXECUTE_INPUT)
     const boxed = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, template: {} })
     assert.deepEqual(boxed, plain)
@@ -828,18 +843,18 @@ describe('第一句话：绕过校验直接塞坏模版', () => {
       () =>
         buildBlocks({
           ...SAMPLE_EXECUTE_INPUT,
-          template: { frame: '# 框架\n\n{{nosuch}}' },
+          template: { setting: '# 设定\n\n{{nosuch}}' },
         }),
       (err: unknown) => err instanceof TemplateInvalidError,
     )
   })
 
-  test('★ 身份/任务框里塞坏模版同样明确失败（三个框都过同一道关）', () => {
+  test('★ 两个框里塞坏模版同样明确失败（同一道关）', () => {
     assert.throws(
       () =>
         buildBlocks({
           ...SAMPLE_EXECUTE_INPUT,
-          template: { identity: '{{nosuch}}' },
+          template: { setting: '{{nosuch}}' },
         }),
       (err: unknown) => err instanceof TemplateInvalidError,
     )
@@ -912,37 +927,37 @@ describe('第一句话：「经验」那一块', () => {
     { kind: 'fact' as const, text: '这个仓库跑测试用 pnpm' },
   ]
 
-  test('★★ 记忆接在 ②（身份）后面、③（任务）之前——人设是人定的，记忆是长出来的', () => {
+  test('★★ 记忆接在身份后面、且在 ① 设定里（人设是人定的，记忆是长出来的）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, memory: MEMORY })
-    assert.match(blocks.identity, /你是一个严谨的协作者/, '② 里先是人设')
-    assert.match(blocks.identity, /过去记下的经验/, '然后才是经验')
+    assert.match(blocks.setting, /你是一个严谨的协作者/, '① 里先是人设')
+    assert.match(blocks.setting, /过去记下的经验/, '然后才是经验')
     assert.ok(
-      blocks.identity.indexOf('你是一个严谨的协作者') < blocks.identity.indexOf('过去记下的经验'),
+      blocks.setting.indexOf('你是一个严谨的协作者') < blocks.setting.indexOf('过去记下的经验'),
       '顺序：人设 → 经验',
     )
-    assert.doesNotMatch(blocks.task, /过去记下的经验/, '经验不进 ③')
-    assert.doesNotMatch(blocks.frame, /过去记下的经验/, '经验也不进 ①')
+    assert.doesNotMatch(blocks.task, /过去记下的经验/, '经验不进 ② 任务')
   })
 
   test('★★ 经验自带从属声明：可能过时、与身份/任务冲突时以它们为准', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, memory: MEMORY })
-    assert.match(blocks.identity, /可能已经过时/)
-    assert.match(blocks.identity, /以它们为准/)
+    assert.match(blocks.setting, /可能已经过时/)
+    assert.match(blocks.setting, /以它们为准/)
   })
 
   test('★★ 每行带类型标记（约定 / 事实），而且顺序与注入顺序一致', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, memory: MEMORY })
-    const commitment = blocks.identity.indexOf('- [约定] 报告里不许出现')
-    const fact = blocks.identity.indexOf('- [事实] 这个仓库跑测试用 pnpm')
+    const commitment = blocks.setting.indexOf('- [约定] 报告里不许出现')
+    const fact = blocks.setting.indexOf('- [事实] 这个仓库跑测试用 pnpm')
     assert.ok(commitment > 0 && fact > 0, '两条都在')
     assert.ok(commitment < fact, '约定排在事实前面')
   })
 
-  test('★ 没有记忆 ⇒ ② 与原来逐字节相同（这一块整块不出现）', () => {
+  test('★ 没有记忆 ⇒ ① 里只有人设那一段（经验整块不出现）', () => {
     const withNone = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, memory: [] })
     const without = buildBlocks(SAMPLE_EXECUTE_INPUT)
-    assert.equal(withNone.identity, without.identity)
-    assert.equal(withNone.identity, EXECUTE_IDENTITY)
+    assert.equal(withNone.setting, without.setting)
+    assert.equal(withNone.setting, EXECUTE_SETTING, '没有人设之外的东西')
+    assert.doesNotMatch(withNone.setting, /过去记下的经验/)
   })
 
   /*
@@ -956,7 +971,7 @@ describe('第一句话：「经验」那一块', () => {
       ...SAMPLE_EXECUTE_INPUT,
       memory: [{ kind: 'fact' as const, text: '注意 {{verdict}} 这几个字' }],
     })
-    assert.match(blocks.identity, /\{\{verdict\}\}/, '原样那几个字')
-    assert.doesNotMatch(blocks.identity, /"verdict"/, '没有把判决契约插进来')
+    assert.match(blocks.setting, /\{\{verdict\}\}/, '原样那几个字')
+    assert.doesNotMatch(blocks.setting, /"verdict"/, '没有把判决契约插进来')
   })
 })

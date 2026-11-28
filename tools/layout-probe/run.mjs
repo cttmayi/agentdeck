@@ -4976,23 +4976,18 @@ const CHECKS = [
     view: '新建表单 / 设置',
     key: 'settings.blockTabLabels',
     label:
-      '★★ 每条链路下面有**块**页签：① 框架 / ② 身份 / ③ 任务（2026-10 三框改造——不是合并成一篇）；' +
-      '★ D340：附件清单是 **③ 任务块里的变量**（`{{attachments}}`），**不单开一块**' +
-      '（使用者：「我发现增加了一个附件，不对我，我以为你直接添加到『任务』即可了」）',
-    ok: (v) =>
-      Array.isArray(v) &&
-      v.length === 3 &&
-      v[0] === '① 框架' &&
-      v[1] === '② 身份' &&
-      v[2] === '③ 任务',
+      '★★ 每条链路下面有**块**页签：① 设定 / ② 任务（★★ D360：原 ① 框架 + ② 身份 合成一块——' +
+      '块边界 = 投递通道：设定进系统提示、任务进用户消息）；' +
+      '★ D340：附件清单是 **任务块里的变量**（`{{attachments}}`），**不单开一块**',
+    ok: (v) => Array.isArray(v) && v.length === 2 && v[0] === '① 设定' && v[1] === '② 任务',
     show: (v) => (Array.isArray(v) ? v.join(' | ') : String(v)),
   },
   { view: '新建表单 / 设置', key: 'settings.activeTab', label: '默认停在「任务」（原来的「执行」档，D131 改名）', ok: (v) => v === '任务' },
   {
     view: '新建表单 / 设置',
     key: 'settings.activeBlock',
-    label: '★ 默认停在「① 框架」那一块',
-    ok: (v) => v === '① 框架',
+    label: '★ 默认停在「① 设定」那一块（D360 起第一块是设定）',
+    ok: (v) => v === '① 设定',
   },
   { view: '新建表单 / 设置', key: 'settings.tplFieldPresent', label: '有模版输入框', ok: (v) => v === true },
   {
@@ -5055,7 +5050,8 @@ const CHECKS = [
     //    D125 把 `reportKind` / `issueId` / `previousContext` / `verdict` 四个**只给审核用**
     //    的变量也删了 ⇒ 现在一个链路的**框架框**只有五条：runId / subjectType / subjectId /
     //    language / skills。判据的意图没变（"条数变了就说明表与文档/代码又分叉了"）。
-    label: '变量表正好五条（审核那四个变量退役之后）——条数变了就说明表与文档/代码又分叉了',
+    label:
+      '变量表正好六条（★ D360：`{{identity}}` 并进「① 设定」之后）——条数变了就说明表与文档/代码又分叉了',
     ok: (v) => v === true,
   },
   {

@@ -7,7 +7,7 @@
 > [`../srs/requirements.md`](../srs/requirements.md) §16。
 >
 > 相关：[`./chains.md`](./chains.md)（行为链）、[`./ui-style.md`](./ui-style.md)（输入条那一族控件）、
-> `packages/agent-core/src/first-sentence.ts`（三块模版与投递档）。
+> `packages/agent-core/src/first-sentence.ts`（两块模版与投递档；★ D360 起三块并成两块）。
 
 ---
 
@@ -130,7 +130,7 @@ POST /api/conversations/:id/attachments
 
 ### 5.1 位置（D340）
 
-模版仍是**三块**（① 框架 / ② 身份 / ③ 任务，2026-10 三框改造的形状）；附件清单是
+模版是**两块**（① 设定 = 框架 + 身份 / ② 任务；★★ D360 起，之前是三块）；附件清单是
 **③ 任务块的第二个变量** `{{attachments}}`（另一个是 `{{task}}`）。
 
 ```ts
@@ -241,7 +241,7 @@ POST /api/conversations/:id/attachments
 | 5 | **选完不落盘**；发送之后才落盘、字节逐字相等 | 把落盘挪回选完那一刻 ⇒ 红 |
 | 6 | 三种 kind 各落对地方（`quoted/<名>/transcript.md` + `raw/`、`files/<原名>`、`files/<目录名>/…`），目录**保留子路径** | 让 dir 拍平 ⇒ 红 |
 | 7 | 落盘**逃不出** `attachments/`；`verifyAttachments` 只认盘上真有的路径 | 放宽守卫 ⇒ 红 |
-| 8 | 模版里**只有三个页签**（没有"④ 附件"） | 加回第四块 ⇒ 红 |
+| 8 | 模版里**只有两个页签**（没有"④ 附件"，也没有独立的身份块） | 加回第四块 / 拆回三块 ⇒ 红 |
 | 9 | 三颗入口紧跟「打开」同一行；chips 在输入条上方；发送后清空 | 塞进输入框 / 另起一行 ⇒ 红 |
 | 10 | 引用块在**气泡之内、正文之前**、`user-select: none` | 挪出气泡 / 可选中 ⇒ 红 |
 | 11 | 起草态**没有**附件入口 | 起草态画出三颗 ⇒ 红 |

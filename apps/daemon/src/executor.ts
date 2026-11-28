@@ -10,6 +10,7 @@ import {
   renderDelivery,
   deliveredBytes,
   deliveryModeFor,
+  settingOf,
   firstSentenceKindFor,
   isBlankBlock,
   BLOCK_LABELS,
@@ -1090,24 +1091,24 @@ export class RunExecutor {
       //
       // ⚠️ `workspace` 本身在上面就读了（分批第 41 批把它提前到隔离块之前）——
       //    这里**不要**再读一次：两个读点会分别拿到不同时刻的设定。
-      // ★ 2026-10：每条链路三块模版各一份（① 框架 / ② 身份 / ③ 任务）。
-      //   `executeTemplate` / `reviewTemplate` / `chatTemplate` 这三个老键就是
-      //   **框架框**（改名会弄丢老 workspace 里已存的内容）；身份/任务框是后加的
-      //   六个键。
-      //
-      //   store 不做 schema 迁移，加字段之前建的 workspace 读回来没有后加的那六个键，
-      //   所以在 `?? ''` 这一层补齐——**与界面上显示的那份走同一段代码**
-      //   （`readWorkspaceSettings` 也这么读），否则"界面显示的"与"真的投递的"会分叉。
+      /*
+       * ★★ D360：每条链路**两块**模版各一份（① 设定 / ② 任务）。
+       *   `executeTemplate` / `chatTemplate` 这两个老键仍是**设定框**（原 ① 框架；
+       *   改名会弄丢老 workspace 里已存的内容），任务框是 `…TaskTemplate`。
+       *
+       *   ⚠️ 原来还有一对 `…IdentityTemplate`（② 身份框）。两块合并之后它**不再是
+       *   独立的框**——但库里可能存着内容，所以读的时候**拼回设定框**（`settingOf`），
+       *   顺序与原投递一致（框架的话在前、身份整块在后）。界面保存时会把它并进
+       *   `…Template` 并把这一格清空，见 server.ts 的模板写入口。
+       */
       const templates: Record<FirstSentenceKind, BlockTemplates> = {
         execute: {
-          frame: workspace?.executeTemplate ?? '',
-          identity: workspace?.executeIdentityTemplate ?? '',
+          setting: settingOf(workspace?.executeTemplate, workspace?.executeIdentityTemplate),
           task: workspace?.executeTaskTemplate ?? '',
         },
         // 聊天那一份（2026-09 加的）。老 workspace 里没有这些键 ⇒ 空 = 平台默认。
         chat: {
-          frame: workspace?.chatTemplate ?? '',
-          identity: workspace?.chatIdentityTemplate ?? '',
+          setting: settingOf(workspace?.chatTemplate, workspace?.chatIdentityTemplate),
           task: workspace?.chatTaskTemplate ?? '',
         },
         /*
@@ -1159,16 +1160,15 @@ export class RunExecutor {
        * 每个框都迁移一遍（身份/任务框是新字段，防御性处理）。
        */
       const migratedBlocks = (t: BlockTemplates): BlockTemplates => ({
-        frame: migrateTemplate(t.frame ?? '').next,
-        identity: migrateTemplate(t.identity ?? '').next,
+        setting: migrateTemplate(t.setting ?? '').next,
         task: migrateTemplate(t.task ?? '').next,
       })
       const migrated: Record<FirstSentenceKind, BlockTemplates> = {
         execute: migratedBlocks(templates.execute),
         chat: migratedBlocks(templates.chat),
       }
-      // 只有框架框里可能出现退役变量（身份/任务框是新字段）
-      const retiredSeen = [...new Set(migrateTemplate(templates.execute.frame ?? '').removed)]
+      // 只有设定框（原框架框）里可能出现退役变量（任务框是新字段）
+      const retiredSeen = [...new Set(migrateTemplate(templates.execute.setting ?? '').removed)]
       if (retiredSeen.length > 0) {
         await this.#note(
           runId,
@@ -1332,9 +1332,9 @@ export class RunExecutor {
       const modeLabel =
         delivery.mode === 'A'
           ? threadChannel === null
-            ? `投递档 A：①② 走系统提示（${delivery.system.length} 字符，每轮重发），③ 走用户消息`
-            : `投递档 A：①② 走线程级指令（${delivery.system.length} 字符，建线程时一次），③ 走用户消息`
-          : `投递档 B：三块合成一段（${delivery.user.length} 字符）`
+            ? `投递档 A：① 设定走系统提示（${delivery.system.length} 字符，每轮重发），② 任务走用户消息`
+            : `投递档 A：① 设定走线程级指令（${delivery.system.length} 字符，建线程时一次），② 任务走用户消息`
+          : `投递档 B：两块合成一段（${delivery.user.length} 字符）`
       await this.#note(
         runId,
         req.subject.type === 'conversation'
@@ -1348,7 +1348,7 @@ export class RunExecutor {
       )
       // ★ 三块**分开、带名字**进日志（2026-09 的决定；使用者投诉过"只看到框架和
       //   身份、看不到任务"——A 档 ③ 是一条无标签的单行，夹在状态行里认不出来）。
-      //   与 B 档（三块合成一段时本来就用 `===== N =====`）同一套标签：日志不
+      //   与 B 档（两块合成一段时本来就用 `===== N =====`）同一套标签：日志不
       //   分档长得一样，头行说明投递档位。块名与顺序来自 `BLOCK_LABELS` /
       //   `BLOCK_ORDER`（first-sentence.ts 的单一出口），改名只动那一处。
       //

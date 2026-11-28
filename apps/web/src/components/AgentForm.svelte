@@ -481,7 +481,12 @@
       }>('/api/first-sentence/preview', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'execute', block: 'identity', agentId: agent.id }),
+        /*
+         * ★★ D360：块名从 `identity` 改成 `setting`——两块之后没有独立的身份块了，
+         *   身份整块在「① 设定」里（`{{identity}}`）。这一屏要回答的还是同一个问题：
+         *   "我改的这些记忆，会以什么样子出现在它这一轮的输入里"。
+         */
+        body: JSON.stringify({ kind: 'execute', block: 'setting', agentId: agent.id }),
       })
       memPreview = res.text
       memPreviewStats =

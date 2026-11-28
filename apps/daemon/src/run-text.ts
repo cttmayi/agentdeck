@@ -79,7 +79,12 @@ export function lastTextOf(
  */
 export function taskBlockOf(
   messages: Array<{ type: string; content: string }>,
-  label: string = '③ 任务',
+  /*
+   * ★★ D360：块名从「③ 任务」改成「② 任务」（三块并成两块）。默认值跟着改，
+   *   免得这里成了**第二处**写死块号的地方——块名真正的一处出处在
+   *   `first-sentence.ts` 的 `BLOCK_LABELS`，调用方也可以显式传。
+   */
+  label: string = '② 任务',
 ): string | null {
   const marker = `===== ${label} =====`
   let block: string | null = null

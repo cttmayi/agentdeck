@@ -253,17 +253,20 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.ok(lead !== undefined, '那条引导语要在')
     assert.match(lead.content!, /这一轮是对话/)
     assert.ok(!lead.content!.includes('第一句话'), '对话不该被说成"第一句话"')
-    // ⚠️ A 档下引导语后面是**三块各自带名**的日志（2026-09：①②③ 分开记、
-    //    带 `===== N =====` 块名）——所以"逐字"要认 ③ 那一块，而不是紧邻的一条。
+    /*
+     * ⚠️ A 档下引导语后面是**两块各自带名**的日志（2026-09 起分块记、带 `===== N =====`
+     *    块名；★★ D360 起三块并成两块）——所以"逐字"要认任务那一块，而不是紧邻的一条。
+     */
     const idx = messages.indexOf(lead)
-    const frameNote = messages[idx + 1]!.content ?? ''
-    assert.match(frameNote, /===== ① 框架 =====/, '第一条是 ① 框架（带块名）')
-    assert.match(frameNote, /聊天窗口|派活|护栏/, '① 框架是聊天那份（不是任务那份）')
+    const settingNote = messages[idx + 1]!.content ?? ''
+    assert.match(settingNote, /===== ① 设定 =====/, '第一条是 ① 设定（带块名）')
+    assert.match(settingNote, /聊天窗口|派活|护栏/, '① 设定是聊天那份（不是任务那份）')
+    assert.match(settingNote, /严谨的协作者|你在一个聊天窗口里/, '★ D360：身份也在 ① 里')
     const taskNote = messages
       .slice(idx + 1)
       .map((m) => m.content ?? '')
-      .find((c) => c.startsWith('===== ③ 任务 ====='))
-    assert.equal(taskNote, `===== ③ 任务 =====\n\n${text}`, '★ 使用者那句话仍然逐字（在 ③ 那一块）')
+      .find((c) => c.startsWith('===== ② 任务 ====='))
+    assert.equal(taskNote, `===== ② 任务 =====\n\n${text}`, '★ 使用者那句话仍然逐字（在任务那一块）')
   })
 
   test('★★ 对话自己带的 skill（没人挂的那种）真的被注入——执行日志里那一行说了', async () => {

@@ -36,7 +36,7 @@
   /** 这是哪一条链路（执行 / 审核 / 聊天）。 */
   export let kind: FirstSentenceKind
   /** 这是哪一块（① 框架 / ② 身份 / ③ 任务）。 */
-  export let block: TemplateBlock = 'frame'
+  export let block: TemplateBlock = 'setting'
   /** 模版原文。空串 = 用平台默认模版。 */
   export let value: string
   /** 值变了（父组件自己保存；这里不做双向绑定，免得两种写法混着用）。 */
@@ -153,7 +153,7 @@
     {/if}
     <strong>{$t('tpl.hintVarsOnly')}</strong>{$t('tpl.hintVarsOnlyAfter')}
     {$t('tpl.settings.hint.emptyMeans')}<strong>{$t('tpl.settings.hint.platformDefault')}</strong>
-    {#if block === 'frame'}{$t('tpl.hintDefaultGuardsLead')}{$t('tpl.hintDefaultGuards')}{/if}
+    {#if block === 'setting'}{$t('tpl.hintDefaultGuardsLead')}{$t('tpl.hintDefaultGuards')}{/if}
   </p>
 
   <!-- `rows` 只是没有脚本时的兜底；实际高度由 `autosize()` 按内容算 -->

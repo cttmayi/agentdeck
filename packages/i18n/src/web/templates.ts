@@ -126,14 +126,18 @@ export const templatesText = {
     zh: '第一句话是平台交给模型的',
     en: 'The first sentence is what the platform hands the model — ',
   },
-  'tpl.settings.hint.threeBlocks.strong': { zh: '三块', en: 'three blocks' },
+  'tpl.settings.hint.threeBlocks.strong': { zh: '两块', en: 'two blocks' },
+  /*
+   * ★★ D360：三块 → 两块。**块边界现在就是投递通道**——① 设定进系统提示、② 任务进
+   *   用户消息（claude / codex 都是这条），所以"哪一块"不再只关系到"写在哪一格"。
+   */
   'tpl.settings.hint.threeBlocks.after': {
-    zh: '：① 框架（每轮都一样）、② 身份（这个智能体是谁）、③ 任务（这次要干的事）。两档（任务 / 聊天）各有一套，在下面按「档 × 块」分别设置。',
-    en: ': ① the frame (the same every run), ② the identity (who this agent is), ③ the task (what this run is to do). Each of the two kinds (tasks / chat) has its own set — configure them below by kind × block.',
+    zh: '：① 设定（每轮都一样的那套 + 这个智能体是谁）、② 任务（这次要干的事）。两档（任务 / 聊天）各有一套，在下面按「档 × 块」分别设置。',
+    en: ': ① the setup (what is the same every run, plus who this agent is) and ② the task (what this run is to do). Each of the two kinds (tasks / chat) has its own set — configure them below by kind × block.',
   },
   'tpl.settings.hint.blocksPlatform.before': {
-    zh: '三块的内容仍由平台组装（材料标记、标准合成这些安全件不交给模版），模版只决定',
-    en: 'The three blocks’ content is still assembled by the platform (material markers, standard merging and the like never go into the template) — the template only decides ',
+    zh: '两块的内容仍由平台组装（材料标记、身份整块这些安全件不交给模版），模版只决定',
+    en: 'The two blocks’ content is still assembled by the platform (material markers, the whole identity block and the like never go into the template) — the template only decides ',
   },
   'tpl.settings.hint.blocksPlatform.strong': {
     zh: '位置、标题与包装',
@@ -154,41 +158,30 @@ export const templatesText = {
     en: ' follows it, including the ones already created.',
   },
   /**
-   * ★ 2026-10 三框改造：每条链路三块模版各一份（① 框架 / ② 身份 / ③ 任务）。
-   * 页面上的页签现在是「链路 × 块」两排。
+   * ★ 2026-10 三框改造 → ★★ D360 两块：① 设定（框架 + 身份）/ ② 任务。
+   * 页面上的页签是「链路 × 块」两排。
    */
-  'tpl.settings.tabFrame': { zh: '① 框架', en: '① Frame' },
-  'tpl.settings.tabIdentity': { zh: '② 身份', en: '② Identity' },
-  'tpl.settings.tabTask': { zh: '③ 任务', en: '③ Task' },
-  'tpl.settings.hint.frame.before': {
-    zh: '这一块是框架：',
-    en: 'This block is the frame: ',
+  'tpl.settings.tabSetting': { zh: '① 设定', en: '① Setup' },
+  'tpl.settings.tabTask': { zh: '② 任务', en: '② Task' },
+  /*
+   * ★★ D360：框架与身份合成一块之后，说明也合成一句。**必须提 `{{identity}}`**——
+   *   合并之后自定义这一格就是整块替换，忘了写它，这个智能体的指令一个字都送不进去。
+   */
+  'tpl.settings.hint.setting.before': {
+    zh: '这一块是设定：每轮都一样的骨架（run 头、回答语言、技能清单）+ ',
+    en: 'This block is the setup: the skeleton that is the same every run (run header, answer language, skill list) plus ',
   },
-  'tpl.settings.hint.frame.strong': { zh: '每轮都一样', en: 'the same every run' },
-  'tpl.settings.hint.frame.after': {
-    zh: '的骨架（run/对象头、回答语言、技能清单、护栏，审核那份还有判决契约）。',
-    en: ' (run/object header, answer language, skill list, guardrails, and for reviews the verdict contract).',
-  },
-  'tpl.settings.hint.identity.before': {
-    zh: '这一块是身份：',
-    en: 'This block is the identity: ',
-  },
-  'tpl.settings.hint.identity.strong': {
+  'tpl.settings.hint.setting.strong': {
     zh: '这个智能体是谁',
     en: 'who this agent is',
   },
   /**
-   * ★ 分批第 53 批：点明「② 身份」就是智能体页里的**「指令」**。
-   *
-   * 使用者报：「配置智能体的时候叫『指令』，模版里面叫『身份』，这样不明确」。
-   * 两个名字说的是同一份文本（`Agent.instructions`），只是两个页面各叫各的。
-   * 这里不改词，而是**每处点明对应关系**——改名会让界面词与字段名（instructions）、
-   * 已有文档与日志全部不一致，代价比一句说明大得多。
+   * ★ 分批第 53 批那条仍然有效：点明「身份」就是智能体页里的**「指令」**。
    */
-  'tpl.settings.hint.identity.after': {
+  'tpl.settings.hint.setting.after': {
     // ⚠️ 反引号去掉（同上：纯文本渲染，记号会原样显示）
-    zh: '——放一个 {{identity}} 就行。它就是智能体页里那条「指令」（审核者会自动接上它的「审核标准」，合成同一块）；这一段在智能体页编辑，这里只决定它出现在哪儿、包什么标题。',
-    en: ' — place {{identity}} once. It is the agent’s “instructions” field (for reviewers their review standard is merged in); you edit the text on the agent page, this only decides where it appears and what heading wraps it.',
+    zh: '——身份放一个 {{identity}} 就行，它就是智能体页里那条「指令」。这一块整块进系统提示，所以',
+    en: ' — place {{identity}} once for the identity; it is the agent’s “instructions” field. The whole block goes into the system prompt, so ',
   },
   'tpl.settings.hint.task.before': { zh: '这一块是任务：', en: 'This block is the task: ' },
   'tpl.settings.hint.task.strong': {

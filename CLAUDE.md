@@ -70,7 +70,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 3. **注释与测试名写"为什么"，用中文**，包括踩过的坑（哪一版错了、错在哪、怎么发现的）。这是本仓库最主要的防复发手段——只写结论的注释留不住教训。
 4. **`erasableSyntaxOnly: true`**：不能用 TS 的 `enum` / `namespace` / 构造函数参数属性（`constructor(readonly x: string)` 这类需要 tsc 生成代码的写法被禁）。后端直接跑 `.ts`，没有编译步骤。
 5. **不要留死接口**：本仓库最常见的缺陷是"字段/接口/界面都在，就是没有代码路径让它发生"。留一处死接口，早晚有人以为它生效了。
-6. **交给 CLI 的只有「第一句话」**（D29）：由 `packages/agent-core/src/first-sentence.ts` 一处组装（三块：框架/身份/任务），整块进 run 日志。要往里面加东西就加在那一个函数里——**不要另开投递通道**，也不要写 CLI 认识的项目记忆文件名。
+6. **交给 CLI 的只有「第一句话」**（D29）：由 `packages/agent-core/src/first-sentence.ts` 一处组装（**两块**：① 设定（框架+身份）/ ② 任务 —— ★ D360 起三块并成两块，块边界 = 投递通道），整块进 run 日志。要往里面加东西就加在那一个函数里——**不要另开投递通道**，也不要写 CLI 认识的项目记忆文件名。
 7. **界面改动要过 `svelte-check`**（`pnpm run check` 已含，`tsc` 看不见 `.svelte` 模板）；改布局再跑 `pnpm run probe:layout`。
 8. **改界面之前的四件事**（详见 [`docs/README.md`](docs/README.md)；样式规则见
    [`docs/design/ui-style.md`](docs/design/ui-style.md)——**控件长什么样只有一处定义**
