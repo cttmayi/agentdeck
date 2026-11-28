@@ -583,7 +583,12 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
         '★ 说清写进哪个目录（现在是受管 CODEX_HOME，不是写死的工作目录）',
       )
       assert.match(text, new RegExp(skill.name), '并点名是哪个 skill')
-      assert.match(text, /已移除本次注入的 skill/, '★ 跑完要收掉：工作目录只留 agent 的产出')
+      /*
+       * ★★ D362（使用者："我想去掉冗余信息"）：收尾那条**不再进运行日志**——注入那条
+       *   已经把"这次用了什么"说清了，收尾只是确认打扫干净，回看时没有信息量。
+       *   "确实收掉了"由下面那条**目录断言**保证（它才是能变红的那个）。
+       */
+      assert.doesNotMatch(text, /已移除本次注入的 skill/u, '收尾那条不再进日志')
       // ③ 收尾之后受管目录里那份也收干净了（"跑完即清"的设计，不是没写）
       assert.deepEqual(
         await readdir(backend.skillsTargetAtExecute).catch(() => [] as string[]),

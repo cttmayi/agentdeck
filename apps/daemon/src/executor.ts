@@ -285,6 +285,17 @@ const DEFAULT_SHUTDOWN_GRACE_MS = 5_000
 const MAX_STDERR_LOG_LINES = 200
 
 /**
+ * ★★ D362（使用者："我想去掉冗余信息"）：**stderr 只留看得出有事的行**。
+ *
+ * 真机量到：60 条 run 有 200 行 stderr / 63.6 KB，绝大多数是 codex 自己的
+ * 带 ANSI 的日志与 `ignoring 2 unrecognized configuration settings`——
+ * 每轮一模一样、又不指向要动手的事。留的是**错误类**（error / failed /
+ * panic / permission denied …）；其余按行数汇总成一条，不静默丢。
+ */
+const STDERR_KEEP =
+  /\b(error|failed|failure|fatal|panic|warn|warning|deprecat|denied|refused|EPERM|EACCES|ENOSPC|timed out)\b/i
+
+/**
  * 注入的工具包在工作目录里的位置（D42）。
  *
  * 与技能不同，CLI **不会**自动发现这个目录——工具靠**模型自己读**：第一句话里
@@ -805,15 +816,15 @@ export class RunExecutor {
                 injectedSkills,
               )
             : { removed: [] as string[], kept: [] as string[] }
-        if (swept.removed.length > 0) {
-          await this.#note(
-            runId,
-            `已移除本次注入的 skill：${swept.removed.join('、')}` +
-              (injectedSkillTarget !== null && injectedSkillTarget.base !== run.workDir
-                ? `（技能在受管运行时目录里，跑完同样收走；本次用了什么标准见上面的注入记录）`
-                : `（工作目录里只留 agent 的产出；本次用了什么标准见上面的注入记录）`),
-          )
-        }
+        /*
+         * ★★ D362（使用者："我想去掉冗余信息"）：**收尾那条不再进日志**。
+         *
+         *   它原来写「已移除本次注入的 skill：grilling（…跑完同样收走…）」——那是一条
+         *   **清理记录**：注入那条已经把"这次用了什么"说清了，收尾只是确认打扫干净了，
+         *   回看时没有任何信息量（真机 55 行 / 15.4 KB，占 status 字节 2%）。
+         *   ⚠️ 失败仍然要说（下面的 catch 走 onWarn），"删不掉"与"删掉了"不是一回事。
+         */
+        void swept
       } catch (err) {
         this.#deps.onWarn?.(`移除注入的技能失败：${String(err)}`)
       }
@@ -839,6 +850,14 @@ export class RunExecutor {
        *
        * ⚠️ 唯一的差异是"受管目录按不按工作目录分"（codex 按、claude 不按，理由写在那张表上）。
        */
+      /*
+       * ★★ D362：空闲上限是**环境**的一部分，并进下面那一行摘要；值每轮都写出来
+       *   （卡死兜底是安全事实，不能为了省字让它消失）。
+       */
+      const idleFact =
+        req.limits.timeoutMs === null
+          ? `空闲上限：默认 ${Math.round(DEFAULT_IDLE_TIMEOUT_MS / 60_000)} 分钟`
+          : `空闲上限：${Math.round(req.limits.timeoutMs / 60_000)} 分钟（这次显式给的）`
       if (isIsolatedRuntime(runtime.descriptor.key)) {
         const runtimeKey = runtime.descriptor.key
         /**
@@ -886,7 +905,15 @@ export class RunExecutor {
           //   （`<CODEX_HOME>/skills`，见 `skillTargetOf`）。失败时保持 null ⇒
           //   技能退回工作目录（绝不写使用者真实的 ~/.codex）。
           if (sync.ok) managedRuntimeHome = sync.home
+          /*
+           * ★★ D362（使用者："我想去掉冗余信息"）：正常态的环境说明收成**一行**
+           *   （`sync.summary`），只有**异常**才额外单独成行（`sync.notes`）。
+           *   原来这里是"五行逐条打"——真机上占 status 字节的 18%，且每轮一字不差。
+           *   为什么不改成"只在变化时打"：跨 run 记忆会让**单条 run 的日志孤立看时
+           *   缺环境信息**，而排查时打开的就是单条 run。
+           */
           for (const note of sync.notes) await this.#note(runId, note)
+          await this.#note(runId, `环境：${sync.summary} · ${idleFact}`)
           // 顺手清理太旧的受管目录（只有"按工作目录分"的策略才有意义）
           await pruneRuntimeConfigHomes(runtimeKey, rootDir, sync.home).catch(() => [])
         }
@@ -1389,6 +1416,8 @@ export class RunExecutor {
       //   脱敏：安全逻辑只有一份，不会漂。
       let stderrLines = 0
       let stderrTruncated = 0
+      /** ★ D362：被"只留错误类"这条规则收起来的行数（跑完汇总成一条）。 */
+      let stderrSuppressed = 0
       // ══════════════════════════════════════════════════════════════════
       // ★ agent 的**模型**与**环境变量**：在这里解析，不在各个调用点传
       // ══════════════════════════════════════════════════════════════════
@@ -1506,6 +1535,14 @@ export class RunExecutor {
         onStderrLine: (line) => {
           const text = line.trimEnd()
           if (text === '') return
+          /*
+           * ★★ D362：**只留看得出有事的行**。其余按行数计数，跑完汇总成一条
+           *   （"另有 N 行"），不静默丢——静默丢会让人以为它只说了这些。
+           */
+          if (!STDERR_KEEP.test(text)) {
+            stderrSuppressed += 1
+            return
+          }
           if (stderrLines < MAX_STDERR_LOG_LINES) {
             stderrLines += 1
             void this.#note(runId, `stderr: ${text}`)
@@ -1524,6 +1561,12 @@ export class RunExecutor {
             `完整内容见运行记录里的失败信息或本地重跑）`,
         )
       }
+      if (stderrSuppressed > 0) {
+        await this.#note(
+          runId,
+          `（stderr 另有 ${stderrSuppressed} 行普通日志没有写进运行日志——只留 error / failed 这类）`,
+        )
+      }
 
       this.#running.set(runId, { cancel: () => session.cancel() })
 
@@ -1538,13 +1581,11 @@ export class RunExecutor {
       //     而界面从来不发 timeoutMs——缺省值就是那道兜底（见那个常量的说明）。
       let idleTimedOut = false
       const idleTimeoutMs = req.limits.timeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
-      if (req.limits.timeoutMs === null) {
-        await this.#note(
-          runId,
-          `本次没有给空闲上限（timeoutMs=null），使用平台默认：` +
-            `空闲 ${Math.round(DEFAULT_IDLE_TIMEOUT_MS / 60_000)} 分钟没有任何输出就判定卡住并终止`,
-        )
-      }
+      /*
+       * ★★ D362：空闲上限**不再单独占一行**，而是并进上面那条「环境」行
+       *   （`idleFactOf`）——它本来就是"这台机器怎么配的"的一部分。
+       *   值仍然每轮都写出来：卡死兜底是安全事实，不能因为省字而消失。
+       */
       watchdog =
         startIdleWatchdog({
           session,

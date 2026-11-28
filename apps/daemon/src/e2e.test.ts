@@ -2328,7 +2328,11 @@ describe('★ 日志要够 debug：命令行 / stderr / 退出码', () => {
         await fetch(`${d.url}/api/runs/${runId}/messages`)
       ).json()) as { messages: Array<{ content: string }> }
       const text = out.messages.map((m) => m.content).join('\n')
-      assert.match(text, /stderr: .*deprecation warning/, 'stderr 要逐行进日志')
+      /*
+       * ★★ D362：stderr 不再是"逐行全进"，而是**只留看得出有事的行**（error / failed /
+       *   warn …），其余按行数汇总。这条夹具是 `deprecation warning` ⇒ 它属于要留的那类。
+       */
+      assert.match(text, /stderr: .*deprecation warning/u, 'stderr 里"有事"的行要留（warn 也算）')
 
       // ★ 命令行进日志，但**凭据不能进**。
       //   脱敏走的是 domain 的 redactArgv —— 与审计记录同一份实现。
@@ -2675,10 +2679,14 @@ describe('★ 没给 timeoutMs 也有兜底：平台默认空闲上限（防静�
         await fetch(`${d.url}/api/runs/${runId}/messages`)
       ).json()) as { messages: Array<{ content: string }> }
       const text = out.messages.map((m) => m.content).join('\n')
+      /*
+       * ★★ D362（使用者："我想去掉冗余信息"）：这条不再单独成行，而是并进「环境」那一行——
+       *   **但值仍然每轮都写出来**：卡死兜底是安全事实，不能为了省字让它消失。
+       */
       assert.match(
         text,
-        /使用平台默认：空闲 30 分钟没有任何输出就判定卡住并终止/,
-        '★ 缺省时默认上限必须说出口——否则"卡死没人管"会继续静默存在',
+        /环境：.*空闲上限：默认 30 分钟/u,
+        '★ 缺省时默认上限必须说出口（在「环境」那一行里）——否则"卡死没人管"会继续静默存在',
       )
     } finally {
       await d.close()

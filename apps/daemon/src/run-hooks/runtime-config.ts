@@ -72,8 +72,13 @@ export interface RuntimeConfigSyncResult {
   home: string
   /** 要注入给 CLI 的环境变量（**平台最后写**，覆盖 agent 自己配的同名项）。 */
   env: Record<string, string>
-  /** 写进运行日志的说明（成功、失败都在这里，**不许静默**）。 */
+  /** 写进运行日志的**异常**说明（隔离失败、配置需要解码…）。 */
   notes: string[]
+  /**
+   * ★★ D362：这次 run 的**环境摘要**（一行）。正常态只打这一条，
+   *   原来那五条"这台机器怎么搭的"收进它（使用者："我想去掉冗余信息"）。
+   */
+  summary: string
 }
 
 /**
@@ -93,6 +98,7 @@ export async function syncRuntimeConfig(
       home: input.rootDir,
       env: {},
       notes: [],
+      summary: `没有配置隔离（runtime ${input.runtimeKey} 没有配置档）`,
     }
   }
   const home = managedHomeFor(input.runtimeKey, input.rootDir, input.workDir)
@@ -108,6 +114,7 @@ export async function syncRuntimeConfig(
     home: outcome.home,
     env: outcome.env,
     notes: outcome.notes,
+    summary: outcome.summary,
   }
 }
 

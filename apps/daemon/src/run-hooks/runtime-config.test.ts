@@ -78,8 +78,14 @@ describe('★ 分批第 64 批：两个 runtime 一条逻辑', () => {
     )
     assert.equal(claude.env['CLAUDE_CONFIG_DIR'], claude.home)
     assert.equal(claude.env['CLAUDE_CODE_DISABLE_BUNDLED_SKILLS'], '1')
-    assert.ok(claude.notes.some((n) => n.includes('claude 个人配置隔离：已启用')))
-    assert.ok(claude.notes.some((n) => n.includes('plugin-authoring@builtin=false')))
+    /*
+     * ★★ D362：正常态那几条环境说明收进**一行摘要**（`summary`），不再堆成 notes。
+     *   判据的意图没变——"隔离真的生效了、自带 skills 真的关了"——只是改看 `summary`。
+     */
+    assert.match(claude.summary, /claude 个人配置隔离：已启用受管配置目录/u)
+    assert.match(claude.summary, /自带 skills 已关/u)
+    assert.match(claude.summary, /任务隔离 hook 已装/u, 'hook 装上了要在一行摘要里看出来')
+    assert.deepEqual(claude.notes, [], '正常态不该有多余的 notes（那是给异常留的）')
 
     const codex = await syncRuntimeConfig({
       runtimeKey: 'codex',
@@ -91,8 +97,15 @@ describe('★ 分批第 64 批：两个 runtime 一条逻辑', () => {
     assert.equal(codex.ok, true, codex.reason ?? '')
     assert.equal(codex.home, codexHomeFor(join(dataDir, 'codex-config'), work))
     assert.equal(codex.env['CODEX_HOME'], codex.home)
-    assert.ok(codex.notes.some((n) => n.includes('codex 个人配置隔离：已启用')))
-    assert.ok(codex.notes.some((n) => n.includes('宿主级技能：已逐条禁用 1 个')))
+    assert.match(codex.summary, /codex 个人配置隔离：已启用受管配置目录/u)
+    assert.match(codex.summary, /宿主级技能已禁用 1 个/u, '★ 宿主技能禁用的事实要在一行里看得见')
+    assert.match(codex.summary, /自带 skills 已关/u)
+    /*
+     * ★ D362：摘要用 ` · ` 拼接——钉一下格式，免得哪天某段少写一个空格，
+     *   整行变成 `config.toml· 宿主级技能…` 那种读不顺的长串。
+     */
+    assert.doesNotMatch(codex.summary, /[）)。、]·/u, '摘要里的分隔符两边要有空格')
+    assert.deepEqual(codex.notes, [], '正常态不该有多余的 notes')
   })
 
   test('★★★ 删除/清理也按策略走：codex 真删、claude 无操作', async () => {

@@ -610,9 +610,16 @@ describe('★ 分批第 62 批：claude 也关掉自带 skills', () => {
         '1',
         '★ 隔离生效时必须关掉 claude 自带的 13 条 skills（否则它们混进模型清单）',
       )
-      assert.ok(
-        on.notes.some((n) => n.includes('claude 自带的 skills：已关闭')),
-        `日志要说清这件事（含"还剩 plugin-authoring"）：${on.notes.join(' | ')}`,
+      /*
+       * ★★ D362：正常态的环境说明收进**一行摘要**（`summary`），不再是 notes 里的一条。
+       *   "关掉自带 skills"这件事仍然要说清，而且**机制**也要在（plugin-authoring 那个
+       *   键名是排查"为什么还剩一条"的唯一线索）。
+       */
+      const envLine = on.notes.find((n) => n.startsWith('环境：')) ?? ''
+      assert.match(
+        envLine,
+        /自带 skills 已关.*plugin-authoring/u,
+        `日志要说清这件事（含"还剩 plugin-authoring"）：${envLine}`,
       )
 
       // ★ 分批第 75 批：开关删了。等价情形是"复制失败 ⇒ 自动退回"——

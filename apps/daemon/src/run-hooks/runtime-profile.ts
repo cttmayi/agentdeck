@@ -60,7 +60,20 @@ export interface IsolationSyncOutcome {
   reason: string | null
   home: string
   env: Record<string, string>
+  /**
+   * 要进运行日志的**异常**说明（隔离没生效、配置需要解码、自带 skills 没关掉…）。
+   * ★★ D362：**只放异常**——正常态那几条环境说明收进 `summary` 那一行，
+   *   不再每轮打五条（使用者："我想去掉冗余信息"）。
+   */
   notes: string[]
+  /**
+   * ★★ D362：这次 run 的**环境摘要**（一行）。正常态只打这一条。
+   *
+   * 为什么不做成"只在变化时打"：跨 run 记忆会让**单条 run 的日志孤立看时缺环境
+   * 信息**，而排查时打开的就是单条 run。所以取"每轮一行摘要 + 异常才详说"——
+   * 既不重复五行，也不依赖"前一条 run 打过没"。
+   */
+  summary: string
 }
 
 export interface IsolationSyncContext {
@@ -98,7 +111,14 @@ export abstract class RuntimeProfile {
    * 默认实现 = 不做隔离（诚实：没写就是没有）。
    */
   async syncIsolation(ctx: IsolationSyncContext): Promise<IsolationSyncOutcome> {
-    return { ok: false, reason: '这个 runtime 没有配置隔离', home: ctx.home, env: {}, notes: [] }
+    return {
+      ok: false,
+      reason: '这个 runtime 没有配置隔离',
+      home: ctx.home,
+      env: {},
+      notes: [],
+      summary: '没有配置隔离（这个 runtime 没有受管目录）',
+    }
   }
 
   /** 删实体时清掉这份受管目录（只有 `perWorkDir` 才有意义）。返回是否真的删了。 */
@@ -192,6 +212,7 @@ export class ClaudeProfile extends RuntimeProfile {
         reason: sync.reason ?? null,
         home: ctx.home,
         env: { CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1' },
+        summary: '⚠️ claude 个人配置隔离**未生效**（直接用你自己的 ~/.claude）',
         notes: [
           `⚠️ claude 个人配置隔离未生效（${sync.reason ?? '未知原因'}）——` +
             '本次 run **直接用你自己的 ~/.claude 配置**（不复制、不重定向）；' +
@@ -205,15 +226,25 @@ export class ClaudeProfile extends RuntimeProfile {
       reason: null,
       home: ctx.home,
       env: { CLAUDE_CONFIG_DIR: ctx.home, CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1' },
-      notes: [
-        `claude 个人配置隔离：已启用受管配置目录（${sync.configDir}）——` +
-          `用户级 skill/MCP 不可见，env ${String(sync.envCount ?? 0)} 项已同步。`,
-        'claude 自带的 skills：已关闭（CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1 + 受管 settings 里的 ' +
-          'enabledPlugins.plugin-authoring@builtin=false）——这次的技能清单只剩平台注入的那些。',
-        // ★ 分批第 76 批：任务隔离 hook 也在这份受管 settings 里（不再写工作目录）
-        `任务隔离：PreToolUse hook 同在这份受管 settings 里（脚本 ${sync.hookScript ?? '（未知）'}）——` +
-          `越界路径会被 deny；工作目录里不写任何平台文件。`,
-      ],
+      /*
+       * ★★ D362：三条 → **一行摘要**。原来这三条每轮都打（受管目录 / 自带 skills 关闭 /
+       *   任务隔离 hook），合计约 500 字符，而它们表达的是"这台机器怎么搭的"、每轮一字不差。
+       */
+      summary: [
+        `claude 个人配置隔离：已启用受管配置目录（${sync.configDir}）`,
+        `用户级 skill/MCP 不可见，env ${String(sync.envCount ?? 0)} 项已同步`,
+        // ⚠️ 机制要留着：只写"已关"的话，"靠什么关的"就只剩翻代码一条路
+        '自带 skills 已关（`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1` + settings 里 ' +
+          '`enabledPlugins.plugin-authoring@builtin=false`）',
+        ...(sync.hookScript === null || sync.hookScript === undefined ? [] : ['任务隔离 hook 已装']),
+      ].join(' · '),
+      notes:
+        sync.hookScript === null || sync.hookScript === undefined
+          ? [
+              // 异常：**没有 hook 就没有越界拦截**——这条必须单独说清，不能只藏在摘要里。
+              '⚠️ 任务隔离 hook 没装上：这次**没有越界路径拦截**（PreToolUse hook 住在受管 settings 里）。',
+            ]
+          : [],
     }
   }
 }
@@ -261,7 +292,14 @@ export class CodexProfile extends RuntimeProfile {
           '本次 run **直接用你自己的 ~/.codex 配置**（不复制、不重定向）；' +
           '代价是 agent 能看到并使用你的用户级 skill（如 browser-use）。',
       )
-      return { ok: false, reason: sync.reason ?? null, home: ctx.home, env: {}, notes }
+      return {
+        ok: false,
+        reason: sync.reason ?? null,
+        home: ctx.home,
+        env: {},
+        notes,
+        summary: '⚠️ codex 个人配置隔离**未生效**（直接用你自己的 ~/.codex）',
+      }
     }
     const env = { CODEX_HOME: ctx.home }
 
@@ -272,44 +310,51 @@ export class CodexProfile extends RuntimeProfile {
           `你的配置在被我们改写之前是**读不出来的**，这次的端点是按解码后的内容用的。`,
       )
     }
-    notes.push(
-      `codex 个人配置隔离：已启用受管配置目录（${sync.configDir}）——` +
-        '`CODEX_HOME` 下的用户级 skill 不可见，' +
-        `已同步 ${sync.copied.join('、')}；` +
-        '⚠️ `$HOME/.agents/skills`（跨 agent 的全局目录）**不在隔离范围内**，那些技能仍然可见。',
-    )
+    /*
+     * ★★ D362（使用者："我想去掉冗余信息"）：原来这里是**五条**每轮都打的说明
+     *   （受管目录 / 宿主技能禁用清单 / 宿主技能开关 / 自带 skills / 项目级 trusted），
+     *   合计 1.4–2 KB，而它们表达的是"这台机器怎么搭的"——每轮一字不差。
+     *   现在收成**一行摘要**（` · ` 分隔）；**异常**（自带 skills 没关掉、你的
+     *   config 需要解码、隔离没生效）仍然单独成行，因为那几件是要动手的。
+     */
+    const facts: string[] = [
+      `codex 个人配置隔离：已启用受管配置目录（${sync.configDir}）`,
+      `CODEX_HOME 下用户级 skill 不可见，已同步 ${sync.copied.join('、')}`,
+    ]
     if (sync.hostSkillsDisabled.length > 0) {
-      notes.push(
-        `宿主级技能：已逐条禁用 ${String(sync.hostSkillsDisabled.length)} 个` +
-          '（`$HOME/.agents/skills` 下的 SKILL.md；它们不属于平台，但 codex 会扫到）——' +
-          `${sync.hostSkillsDisabled
-            .map((p) => p.replace(/^.*\.agents\/skills\//u, ''))
-            .join('、')}`,
+      facts.push(
+        `宿主级技能已禁用 ${String(sync.hostSkillsDisabled.length)} 个` +
+          `（${sync.hostSkillsDisabled.map((p) => p.replace(/^.*\.agents\/skills\//u, '')).join('、')}）`,
       )
     }
     if (sync.hostSkillsAlreadyListed.length > 0) {
+      facts.push(`宿主级技能 ${String(sync.hostSkillsAlreadyListed.length)} 个你自己配过（不覆盖）`)
+    }
+    if (sync.bundledSkills === 'disabled') {
+      facts.push('自带 skills 已关')
+    } else {
+      // 异常：没关掉会把 codex 自带的 6 个塞进技能清单——这条要单独说清原因
       notes.push(
-        `宿主级技能：${String(sync.hostSkillsAlreadyListed.length)} 个你已经在 config 里写过开关，` +
-          '平台**不覆盖**你的取值。',
+        '⚠️ codex 自带的 system skills：**没有关掉**（你自己的 config.toml 里已经有 ' +
+          '[skills.bundled] 段，平台不覆盖你的配置）——它们会出现在这次的技能清单里。',
       )
     }
-    notes.push(
-      sync.bundledSkills === 'disabled'
-        ? 'codex 自带的 system skills：已关闭（受管 config 里写了 [skills.bundled] enabled = false）——' +
-            '这次的技能清单只剩平台注入的 + $HOME/.agents/skills。'
-        : '⚠️ codex 自带的 system skills：**没有关掉**（你自己的 config.toml 里已经有 ' +
-            '[skills.bundled] 段，平台不覆盖你的配置）——它们会出现在这次的技能清单里。',
-    )
     if (sync.trustedProject !== null) {
-      notes.push(
-        `codex 项目级配置：已把工作目录标为 trusted（${sync.trustedProject}）——` +
-          '项目级 config / hooks / exec policies **会加载**' +
-          (sync.trustedProjectConfigHash === null
-            ? '；这个目录里没有 `.codex/config.toml`（只开了门、没装东西）。'
-            : `；那份 \`.codex/config.toml\` 的指纹是 ${sync.trustedProjectConfigHash}。`),
-      )
+      facts.push(`项目级 trusted（${sync.trustedProject}）`)
+      if (sync.trustedProjectConfigHash !== null) {
+        notes.push(
+          `codex 项目级 config：\`.codex/config.toml\` 会加载（指纹 ${sync.trustedProjectConfigHash}）。`,
+        )
+      }
     }
-    return { ok: true, reason: null, home: ctx.home, env, notes }
+    return {
+      ok: true,
+      reason: null,
+      home: ctx.home,
+      env,
+      notes,
+      summary: facts.join(' · '),
+    }
   }
 }
 
