@@ -118,20 +118,87 @@
   const SUMMARY_CHARS = 60
 
   /**
-   * 把多行内容压成一行摘要：取**第一个非空行**、把连续空白压成一个空格、超长截断。
+   * 多行内容 → 一行摘要：取**第一个带信息的行**、把连续空白压成一个空格、超长截断。
    *
-   * 为什么不直接 `slice(0, 60)`：命令与输出常常以换行/缩进开头（heredoc、缩进脚本），
-   * 直接切会得到一行"什么都没有"的空白摘要——那比不显示更糟。
+   * 三条都是踩出来的（D356，使用者："比如 command，只显示了一个 `{`，什么信息都没有"）：
+   *   ① 跳过空白行（heredoc / 缩进脚本开头常常是空的）；
+   *   ② **跳过纯结构符号行**（`{` / `[`）——工具的 `input` 被 `JSON.stringify(…, null, 2)`
+   *      格式化之后，第一行永远是一个 `{`，摘要就成了一个花括号；
+   *   ③ 超长才截断（截在字数上，不是切成一行空白）。
    */
   function oneLine(value: string, limit = SUMMARY_CHARS): string {
     if (!value) return ''
-    const first =
-      value
-        .split('\n')
-        .map((l) => l.trim())
-        .find((l) => l !== '') ?? ''
-    const flat = first.replace(/\s+/g, ' ')
-    return flat.length > limit ? `${flat.slice(0, limit)}…` : flat
+    for (const raw of value.split('\n')) {
+      const line = raw.trim().replace(/\s+/g, ' ')
+      if (line === '') continue
+      // 纯结构符号（`{` `[` `}` `]` 以及它们的组合）不带任何信息
+      if (line.length < 4 && /^[{}[\]]+$/.test(line)) continue
+      return line.length > limit ? `${line.slice(0, limit)}…` : line
+    }
+    return ''
+  }
+
+  /**
+   * ★★ D356：从工具的 `input` 里挑**信息量最大的那一个字段**做摘要。
+   *
+   * 为什么不能直接 `formatInput` 再取首行：真机上出现最多的一种 input 是 codex 的
+   * `command`，它有 **13 个键**（`type` / `id` / `command` / `cwd` / `exitCode` / `status` …），
+   * 于是 `formatInput` 走"美化 JSON"那条路，首行是 `{` —— 界面上就只剩一个花括号。
+   * 而人要看的是"这条命令在干什么"：那个字段几乎总是 `command`。
+   *
+   * 顺序是按真机里出现频次排的（`command` 11178 次、`file_path` 900+、`query`/`url`/`prompt` 若干）。
+   * 一个都对不上时退回**单行 JSON**（至少能看出键与值，不是空的）。
+   */
+  const SUMMARY_KEYS = [
+    'command',
+    'cmd',
+    'file_path',
+    'filePath',
+    'path',
+    'notebook_path',
+    'url',
+    'query',
+    'pattern',
+    'description',
+    'prompt',
+    'goal',
+  ] as const
+
+  /** 把任意值压成一行文字（数组拼起来、对象走单行 JSON）。 */
+  function flatValue(value: unknown): string {
+    if (value === null || value === undefined) return ''
+    if (typeof value === 'string') return value
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+    if (Array.isArray(value)) {
+      return value.map((v) => flatValue(v)).filter((v) => v !== '').join(' ')
+    }
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return ''
+    }
+  }
+
+  /**
+   * ★ D356：命令里那层 shell 包装（`/bin/zsh -lc …`）剥掉——60 字的上限里它要吃掉十几个，
+   * 而"这是一条 shell 命令"这件事工具名（`command`/`Bash`）已经说了。全文仍在展开里。
+   */
+  function stripShellWrapper(command: string): string {
+    return command.replace(/^\S*\/(?:zsh|bash|sh)\s+-\w*c\s+/, '')
+  }
+
+  function summarizeInput(input: Record<string, unknown> | null): string {
+    if (!input) return ''
+    for (const key of SUMMARY_KEYS) {
+      const flat = flatValue(input[key])
+      if (flat.trim() === '') continue
+      return key === 'command' || key === 'cmd' ? stripShellWrapper(flat) : flat
+    }
+    try {
+      return JSON.stringify(input)
+    } catch {
+      return ''
+    }
   }
 
   /**
@@ -509,7 +576,7 @@
           · 真正要读的 `text`（agent 中途说的话）只占 4.6%。
       -->
       {@const detail = row.kind === 'tool_use' ? formatInput(row.input) : row.kind === 'tool_result' ? row.text : ''}
-      {@const flat = oneLine(detail)}
+      {@const flat = row.kind === 'tool_use' ? oneLine(summarizeInput(row.input)) : oneLine(detail)}
       {@const canExpand = detail.trim() !== '' && (detail.length > SUMMARY_CHARS || detail.includes('\n'))}
       <div class="log-row">
         <span class="log-seq">{row.seq ?? '·'}</span>

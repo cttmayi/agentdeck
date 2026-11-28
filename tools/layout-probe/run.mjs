@@ -1701,7 +1701,7 @@ const CHECKS = [
      * 阈值 30px 正好卡在两者之间。这条判据在改坏时（把 `pre` 换行放回来）会立刻红。
      */
     label:
-      '★★★ 过程里**一次工具调用 / 一条工具输出各占一行**（行高 ≤ 30px、摘要 ≤ 61 字），平台记录默认收起、点一下能显示（D355）',
+      '★★★ 过程里**一次工具调用 / 一条工具输出各占一行**（行高 ≤ 30px、摘要 10–61 字、含命令本身而不是 JSON 片段），平台记录默认收起、点一下能显示（D355/D356）',
     ok: (v) =>
       !!v &&
       v['工具行'] >= 1 &&
@@ -1709,7 +1709,17 @@ const CHECKS = [
       v['工具行高'] <= 30 &&
       v['输出行高'] > 0 &&
       v['输出行高'] <= 30 &&
+      String(v['工具摘要']).length >= 10 &&
       String(v['工具摘要']).length <= 61 &&
+      /* ★ D356：摘要不许是纯结构符号（`{` 那种）——真机上"只显示一个花括号"就是这么来的 */
+      !/^[{}[\]]+$/.test(String(v['工具摘要']).trim()) &&
+      /*
+       * ★★ D356 的第二半（反证时补上的）：摘要里得**能看到命令本身**。
+       *   只钉"不是纯符号"是不够的——把摘要改回"格式化 JSON 的第二行"时，量到的是
+       *   `"type": "commandExecution",`：既不是纯符号、长度也够，**仍然什么信息都没有**。
+       *   夹具的命令里有「探针」两个字，摘要取对了必然包含它。
+       */
+      String(v['工具摘要']).includes('探针') &&
       String(v['平台按钮']).length > 0 &&
       v['展开后行数'] > v['收起时行数'],
     show: (v) =>
@@ -6519,7 +6529,12 @@ function writeFakeGenericCli() {
        *     反斜杠只出现在 printf 的格式串里。
        */
       `  *${PROBE_CHAT_LONG_MARKER}*)` +
-        ` printf '%s\\n' '{"type":"tool_use","name":"command","input":{"command":"/bin/zsh -lc echo 探针：这是一条故意写得很长的命令，用来确认它会被压成一行摘要而不是铺满整个宽度，超过六十个字就该截断"}}'` +
+        /*
+         * ⚠️ D356（使用者："比如 command，只显示了一个 `{`"）：`input` 故意写成**和真机
+         *   一样多键**（codex 的 `command` 有 13 个键，`command` 只是其中之一）——
+         *   只写单键那种形状，"美化 JSON 之后首行是个 `{`"这个坑根本量不出来。
+         */
+        ` printf '%s\\n' '{"type":"tool_use","name":"command","input":{"type":"commandExecution","id":"call_probe","command":"/bin/zsh -lc echo 探针：这是一条故意写得很长的命令，用来确认它会被压成一行摘要而不是铺满整个宽度，超过六十个字就该截断","cwd":"/tmp","exitCode":0,"status":"completed"}}'` +
         ` '{"type":"tool_result","name":"command","output":"探针工具输出的第一行\\n第二行：这里是输出里的细节，默认不该出现\\n第三行：同上"}'` +
         ` '{"type":"text","text":"${PROBE_CHAT_LONG_HEAD}"}'; exit 0 ;;`,
       '  *) echo "agent-cli: 探针假 CLI 只服务起草那一屏（其余 run 保持"跑不起来"的原样）" >&2; exit 127 ;;',

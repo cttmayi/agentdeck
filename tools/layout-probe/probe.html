@@ -9277,7 +9277,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : 0)
           const 工具行高 = h(rowEl('.log-text.tool_use'))
           const 输出行高 = h(rowEl('.log-text.tool_result'))
-          const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '') : ''
+          const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '').trim() : ''
           const 输出摘要 = body
             ? (body.querySelector('.log-text.tool_result')?.textContent ?? '')
             : ''
