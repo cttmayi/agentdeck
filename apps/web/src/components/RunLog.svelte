@@ -420,8 +420,20 @@
     {#if visibleRows.length === 0}
       <div class="log-row">
         <span class="log-seq">·</span>
-        <span class="hint">
-          {$t(thinkingCount > 0 ? 'runs.thinkingOnlyHidden' : 'runs.waitingOutput')}
+        <span class="hint" data-log-empty>
+          <!--
+            ★ D351：**已经收尾却一条都没有**要说实话。原来这里一律写「等待输出…」，
+               而"跑完了但 `logs/` 被清过"（那份目录按 D281 只为排查、可随时删）也会落到
+               这一句上——它看起来像"还在跑"，使用者会一直等。`live` 在收到终态时置 false，
+               所以这个区分不需要调用方传任何东西。
+          -->
+          {$t(
+            thinkingCount > 0
+              ? 'runs.thinkingOnlyHidden'
+              : live
+                ? 'runs.waitingOutput'
+                : 'runs.logGone'
+          )}
         </span>
       </div>
     {/if}

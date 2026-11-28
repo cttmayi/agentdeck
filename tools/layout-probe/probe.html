@@ -9216,6 +9216,78 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /**
+         * ★★★ D351（使用者："CLI 的答复目前只显示最后的结果，我想在气泡中增加一个点击按钮，
+         *   可以弹出显示来让用户查看细节"）：**过程入口**在气泡上方那行元信息里，点开是
+         *   这一轮 run 的完整流水（`RunLog` 对已经跑完的 run 也会从 `since=-1` 补发历史）。
+         *
+         * 量四样，缺一样都不是那个形状：
+         *   ① 按钮在**元信息行**（`.who`）里、**不在气泡里**——放进气泡正文会被读成
+         *      "答复的一部分"，拖选复制也会带走它的文字（D351 的取舍）；
+         *   ② 点一下弹窗真的开；
+         *   ③ 弹窗里真的有**那一轮的历史行**（不是空窗）——空窗就等于"细节"没给出来；
+         *   ④ 能关掉（关不掉 = 盖在消息流上出不去）。
+         */
+        facts['chat.turnDetailModal'] = await (async () => {
+          const btns = [...d().querySelectorAll('[data-turn-detail]')]
+          /*
+           * ⚠️ 要挑**有回复内容**的那一轮：夹具对话的第一轮是故意让它**跑不起来**的
+           *   （假 CLI 的默认分支 exit 127），它的流水里只有 status 行——拿它量
+           *   「弹窗里有文字行」会恒为 0。`chat.autoScroll` 最后发的那几轮才有长回复，
+           *   所以从**最后**一个有正文的轮次往前找。
+           */
+          /*
+           * ⚠️ 这一格是**外层**每个轮次的 `<article class="turn">` 里的 `.who`，
+           *   而 agent 气泡是它的**兄弟**（`ChatBubble` 自己的 `.turn` 只装气泡）。
+           *   所以判"这一轮有没有回复"要从按钮的父节点往下找 `.bubble.agent`。
+           */
+          const btn =
+            [...btns].reverse().find((b) => {
+              const who = b.closest('.who')
+              const host = who ? who.parentElement : null
+              return host !== null && host.querySelector('.bubble.agent') !== null
+            }) ?? null
+          if (btn === null) return null
+          const who = btn.closest('.who')
+          const 在元信息行 = who !== null && btn.closest('.bubble') === null
+          const 标签 = (text(btn) ?? '').trim()
+          btn.click()
+          const opened = await until(() => !!d().querySelector('[data-turn-detail-body]'), 120)
+          /*
+           * ⚠️ 弹窗一出现就量会量到空：`RunLog` 的历史是**异步补发**的（SSE 从 -1 重放）。
+           *   所以等**第一行正文**出现再量。而"行数"必须数 `.log-text`（真正的日志行），
+           *   不能数 `.log-row`——空态那句「等待输出…/记录不在了」本身也是一个 `.log-row`，
+           *   数它会把这个判据变成永远绿的空判据。
+           */
+          await until(
+            () => d().querySelector('[data-turn-detail-body] .log-text') !== null,
+            120,
+          )
+          const body = d().querySelector('[data-turn-detail-body]')
+          const 行数 = body ? body.querySelectorAll('.log-text').length : 0
+          const 工具行 = body ? body.querySelectorAll('.log-text.tool_use').length : 0
+          const 文字行 = body ? body.querySelectorAll('.log-text.text').length : 0
+          // 终态那一行 = 历史真的**补到了末尾**（夹具的假 CLI 不产生工具调用，
+          // 所以"有没有工具行"在这里量不出差别，用它才说明补发是完整的）
+          const 结束行 = body ? body.querySelectorAll('.log-text.terminal').length : 0
+          const 空态 = body ? body.querySelector('[data-log-empty]') !== null : false
+          // 关掉：弹窗头那颗「关闭」
+          const closer = d().querySelector('.modal-head button')
+          if (closer) click(closer)
+          const closed = await until(() => d().querySelector('[data-turn-detail-body]') === null, 80)
+          return {
+            按钮: 标签,
+            在元信息行,
+            打开了: opened,
+            行数,
+            工具行,
+            文字行,
+            结束行,
+            空态,
+            关掉了: closed,
+          }
+        })()
+
+        /**
          * ★★★ D350（使用者："聊天页的『你』和气泡高度对齐吧，这样紧凑些"）：
          *   **说的人那一格与气泡同一行**、贴在气泡**左侧**、与气泡的**首行**对齐
          *   （原来它在气泡上方单独占一行——一条短消息也要两行高度）。

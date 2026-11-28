@@ -469,6 +469,20 @@
    */
   type QuoteScope = 'all' | 'recent' | 'userOnly'
 
+  /**
+   * ★★ D351（使用者："CLI 的答复目前只显示最后的结果，我想在气泡中增加一个点击按钮，
+   *   可以弹出显示来让用户查看细节"）：**这一轮的过程**。
+   *
+   * 气泡里显示的一直只是 `run.finalText`（服务端 `finalTextOf`：结果摘要里的最后一段
+   * 非空 text）。而这条 run 的流水（思考 / 每次工具调用带命令与输出 / 中间那几段话）
+   * **一直在库里**——它只在"正在跑"的时候被 `RunLog` 显示，一轮结束就跟着卸载了。
+   * 所以这更像"跑完把过程弄丢了"，不是"从来没打算给看"。
+   *
+   * 弹出的就是同一个 `RunLog`（它对**已经跑完**的 run 也会从 `since=-1` 补发全部历史、
+   * 收到终态就收流），所以这里没有第二个渲染器、也没有新接口。
+   */
+  let detailRunId = ''
+
   /** 弹窗开着没有。 */
   let quoting = false
   let quoteError = ''
@@ -1848,6 +1862,21 @@
                   {#if turn.durationMs !== null}
                     · {$t('chat.duration', { seconds: Math.round(turn.durationMs / 1000) })}
                   {/if}
+                  <!--
+                    ★ D351：入口放在**这一行元信息**里，不放气泡正文——
+                      · 气泡里是已渲染的 Markdown，塞按钮会被读成"答复的一部分"，
+                        拖选复制这段回答时它的文字也会被一起带走；
+                      · 这行本来就是"这一轮的属性"（谁说的 / 用了几个工具 / 多久），
+                        过程属于同一类东西，而"这段回答"不是。
+                      · 跑着的时候本来就在下面直接显示着过程（`RunLog`），所以这里
+                        只在**已经跑完**那一支出现——正是"过程消失"的那一格。
+                  -->
+                  <button
+                    type="button"
+                    class="btn btn--link btn--quiet"
+                    data-turn-detail={turn.id}
+                    onclick={() => (detailRunId = turn.runId ?? '')}
+                  >{$t('chat.turnDetail')}</button>
                 </div>
                 {#if turn.output}
                   <ChatBubble role="agent" html={renderedFor(turn)} />
@@ -2156,6 +2185,27 @@
       （`POST …/attachments`），返回值变成附件条上的一个 chip——不再是"挂在输入条上
       等发送"（那时落盘 = 懒加载，使用者明确不要）。
     -->
+    <!--
+      ★★ D351：**这一轮的过程**弹窗。`size="wide"` 与引用挑选器同一档（要装得下
+      "调用工具 + 命令 + 输出"那种长行）。里面的 `RunLog` 用 `fill`：它吃满这一层
+      的高度、自己内部滚动——给固定 max-height 会让弹窗里出现**两个**滚动条
+      （任务详情页为这件事改过一次，D69.12）。
+    -->
+    <Modal
+      open={detailRunId !== ''}
+      title={$t('chat.turnDetailTitle')}
+      size="wide"
+      closeLabel={$t('common.close')}
+      ariaLabel={$t('chat.turnDetailTitle')}
+      onclose={() => (detailRunId = '')}
+    >
+      <div class="turn-detail" data-turn-detail-body>
+        {#if detailRunId !== ''}
+          <RunLog runId={detailRunId} fill />
+        {/if}
+      </div>
+    </Modal>
+
     <Modal
       bind:open={quoting}
       title={$t('chat.quoteTitle')}
@@ -2593,6 +2643,20 @@
 
   .stop {
     margin-left: auto;
+  }
+
+  /**
+   * ★ D351：弹窗里那一层的高度。
+   *
+   * 为什么**必须**给一个确定高度：里面的 `RunLog` 用 `fill`（`flex: 1` + 内部滚动），
+   * 而 flex 的高度要由外部给定——不给它就会拿内容高度，于是"弹窗里两个滚动条"
+   * （`modal-body` 自己也在滚）。任务详情页为这件事改过一次（D69.12），同一个坑。
+   */
+  .turn-detail {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: min(64vh, 34rem);
   }
 
 

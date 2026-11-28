@@ -32,6 +32,10 @@ export const runsText = {
     en: '(only thinking is hidden right now; there is no other output)',
   },
   'runs.waitingOutput': { zh: '等待输出…', en: 'Waiting for output…' },
+  // ★ D351：**已经结束却一条记录都没有**——如实说，而不是继续显示「等待输出…」。
+  //   真会发生的形态：这一轮跑过（结果摘要还在 `db/` 里），但 `logs/` 被清过
+  //   （那份目录按 D281 是「只为排查、可随时删」）。
+  'runs.logGone': { zh: '这一轮的记录不在了（日志目录被清理过）', en: 'The record of this run is gone (the log directory was cleared)' },
 
   // ── RunLog.svelte：长输入 / 输出的折叠 ────────────────────────────
   'runs.collapsePayload': { zh: '收起', en: 'Collapse' },

@@ -530,6 +530,10 @@ export const chatText = {
   'chat.noOutput': { zh: '这一轮没有文字产出。', en: 'This turn produced no text.' },
   'chat.turnFailed': { zh: '这一轮没跑起来', en: "This turn didn't start" },
   'chat.duration': { zh: '用时 {seconds} 秒', en: '{seconds}s' },
+  // ★ D351：气泡上方那行元信息里的入口——点开看**这一轮是怎么跑出来的**（思考 + 每次工具调用
+  //   + 中间那几段话）。原来跑完过程就跟着 `RunLog` 一起卸载了，只剩最后那段答复。
+  'chat.turnDetail': { zh: '过程', en: 'Process' },
+  'chat.turnDetailTitle': { zh: '这一轮的过程', en: 'How this turn ran' },
 
   'chat.rename': { zh: '改名', en: 'Rename' },
   'chat.renameSave': { zh: '保存', en: 'Save' },
