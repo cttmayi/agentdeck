@@ -1713,11 +1713,17 @@
         {#each activeTurns as turn (turn.id)}
           <article class="turn">
             <!--
-              ★ D320：**这一轮引用了什么**必须看得见，而且在使用者那句话上面——
-              否则"它怎么会知道别的对话里的事"这件事在回看时无从对号。
+              ★ D320：**这一轮引用了什么**必须看得见，否则"它怎么会知道别的对话里的事"
+              在回看时无从对号。
+              ⚠️ D320/D321 当时把它放在气泡**之上**（"是这句的依据"）；★ D342 使用者说
+              「我觉得顺序不对」⇒ 挪到气泡**之下**（与「已记进它的记忆 · 撤销」同一读法）。
             -->
+            <ChatBubble role="user" who={$t('chat.you')} text={turn.userText} />
             <!--
-              ★ D337：**这一轮带了什么**必须看得见，而且在使用者那句话上面——
+              ★★ D342（使用者：「我觉得顺序不对」）：这一块从**气泡之上**挪到了**气泡之下**——
+              先看到你说了什么，再注一句"这一轮带了这些料"，与隔壁那条「已记进它的记忆 · 撤销」
+              （`.mem-note`）**同一种读法**：同一轮的两条旁注都跟在气泡后面。
+              ★ D337：**这一轮带了什么**必须看得见——
               否则"它怎么会知道别的对话里的事 / 那份文件" 在回看时无从对号。
               服务端已经把老记录（`quotedTurns`）映射成 `attachments`，所以这里只认一份。
             -->
@@ -1749,7 +1755,6 @@
                 </span>
               </p>
             {/if}
-            <ChatBubble role="user" who={$t('chat.you')} text={turn.userText} />
             {#if memNotes[turn.id] !== undefined}
               <p class="mem-note" data-mem-note>
                 <span class="mem-note-k">{$t('chat.memorySaved')}</span>

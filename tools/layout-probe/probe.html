@@ -12555,11 +12555,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             打开了它: opened,
             引用块: noteEl !== null,
             正文: noteEl ? (text(noteEl) ?? '') : '',
-            块在气泡之前:
+            /*
+             * ★ D342（使用者：「我觉得顺序不对」）：旁注从气泡**之上**挪到了**之下**——
+             *   先看到你说了什么，再注一句"这一轮带了这些料"。
+             */
+            块在气泡之后:
               noteEl !== null &&
               bubbleEl !== null &&
               children.indexOf(noteEl) > -1 &&
-              children.indexOf(noteEl) < children.indexOf(bubbleEl),
+              children.indexOf(noteEl) > children.indexOf(bubbleEl),
           }
         })()
 
@@ -12769,11 +12773,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
           })
 
-          facts['chat.quotedBlockOnTurn'] = need('引用过的那一轮上面有一块"这一轮引用了"', () =>
+          facts['chat.quotedBlockOnTurn'] = need('引用过的那一轮有一块"这一轮引用了"', () =>
             quoteProbe.引用块 === true,
           )
-          facts['chat.quotedBlockAboveText'] = need('那块在那一句气泡**之上**', () =>
-            quoteProbe.块在气泡之前 === true,
+          facts['chat.quotedBlockBelowText'] = need('那块在那一句气泡**之下**（D342）', () =>
+            quoteProbe.块在气泡之后 === true,
           )
           facts['chat.quotedBlockNamesSource'] = need('块里写着出处（源对话的标题）', () =>
             quoteProbe.正文.includes('引用素材源'),
