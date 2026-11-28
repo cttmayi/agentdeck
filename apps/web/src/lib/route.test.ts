@@ -40,9 +40,18 @@ describe('parseHash', () => {
    *   这条地址属于"认不出来"，判据并进了下面那条「沉淀的旧地址一律回落任务」。
    */
 
-  it('★★ 未知地址回落「任务」（D58 改的方向：合并之后任务才是主场）', () => {
+  /**
+   * ★★ D348（使用者：「http://127.0.0.1:4517/ 的入口现在是 task，改成 chat」）：
+   *   空地址（打开根路径）与认不出来的地址都回落**聊天**——首页就是侧栏第一项。
+   *   两者用同一条回落：不然"刚打开应用"与"我输错地址了"会落到不同地方。
+   */
+  it('★★ 空地址与未知地址都回落「聊天」（D348；D58 那条"回落任务"被取代）', () => {
     for (const bogus of ['', '#', '#/', '#/nope', '#/newtask', '#/tasks/board']) {
-      assert.deepEqual(parseHash(bogus), { view: 'tasks', creating: false, workflowRun: null, wfAgent: null }, bogus)
+      assert.deepEqual(
+        parseHash(bogus),
+        { view: 'chat', creating: false, workflowRun: null, wfAgent: null },
+        bogus,
+      )
     }
   })
 
@@ -73,10 +82,10 @@ describe('hashFor', () => {
    * ⚠️ D333：这里原来有两条"沉淀页选中地址与 parseHash 是一对"的判据。沉淀页整条退场、
    *   视图名删掉之后，那两个地址形态**必须回落**而不是白屏——所以判据改成这条。
    */
-  it('★ 沉淀的旧地址（D333 之后）回落「任务」，不制造白屏视图', () => {
+  it('★ 沉淀的旧地址（D333 之后）回落**首页**（D348：现在是聊天），不制造白屏视图', () => {
     for (const hash of ['#/crystallize/01M57WHC', '#/chat/crystallize/01M57WHC', '#/tasks/crystallize/01M57WHC']) {
       assert.deepEqual(parseHash(hash), {
-        view: 'tasks',
+        view: 'chat',
         creating: false,
         workflowRun: null,
         wfAgent: null,
@@ -127,9 +136,9 @@ describe('hashFor', () => {
     assert.deepEqual(parseHash(hashFor('workflows', { workflowRun: { runId: '01M57WHC' } })), r)
   })
 
-  it('★ `#/workflow-runs`（没有 id 的旧列表地址）回落成任务页，不制造白屏视图', () => {
+  it('★ `#/workflow-runs`（没有 id 的旧列表地址）回落成**首页**（D348：聊天），不制造白屏视图', () => {
     assert.deepEqual(parseHash('#/workflow-runs'), {
-      view: 'tasks',
+      view: 'chat',
       creating: false,
       workflowRun: null,
       wfAgent: null,

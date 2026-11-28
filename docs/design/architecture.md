@@ -1382,11 +1382,13 @@ macOS 上能碰巧读到，Linux 上不行。
 
 **路由是极简的 hash 路由，没有路由库**（`src/lib/route.ts` 是判据、`src/lib/view.ts`
 是它的两个 store）：白名单是 `VIEWS` 里那**八个**值（`chat` / `tasks` / `agents` /
-`skills` / `schedules` / `workflows` / `settings` / `about`），不在白名单里回落 **`#/tasks`**。
-⚠️ 2026-11（D333）：`crystallize` 从这份白名单里删了——`#/crystallize/<id>` 那种旧地址
-现在按"不认识"回落 `#/tasks`（与 `#/groups`、`#/tools`、`#/workflow-runs` 同一条规矩）。⚠️ 2026-10（D58）三处：
-① 回落目标从 `#/new` 改成 `#/tasks`——合并之后"任务"才是主场，把人扔到一个表单上
-会显得莫名其妙；② `#/tasks/new` 与老的 `#/new` **都解析成同一个状态**
+`skills` / `schedules` / `workflows` / `settings` / `about`），**不在白名单里（含空地址，
+即打开根路径）回落 `#/chat`**——★ D348：首页就是侧栏第一项。⚠️ 2026-11（D333）：
+`crystallize` 从这份白名单里删了——`#/crystallize/<id>` 那种旧地址按"不认识"回落首页
+（与 `#/groups`、`#/tools`、`#/workflow-runs` 同一条规矩）。⚠️ 2026-10（D58）两处：
+（① 那条"回落目标从 `#/new` 改成 `#/tasks`"已被 D348 取代：现在回落 `#/chat`；
+空地址与认不出来的地址用**同一条**回落，否则"刚打开应用"与"地址输错了"会落到两个地方。）
+② `#/tasks/new` 与老的 `#/new` **都解析成同一个状态**
 （`{ tasks, creating: true }`），老地址继续有效（书签、文档、探针都在用），而
 `hashFor()` 只吐正规那个；③ **判据从 `view.ts` 里搬到了 `route.ts`**——原来它在
 `view.ts`（那个文件挂着 store 与 `window`，`node --test` import 不了），于是

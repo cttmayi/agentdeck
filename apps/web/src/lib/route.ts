@@ -157,9 +157,18 @@ export function parseHash(hash: string): Route {
   if (raw === 'tasks/new' || raw === 'new') {
     return { view: 'tasks', creating: true, workflowRun: null, wfAgent: null }
   }
-  // 未知地址回落 `tasks`（D58 改的：原来回落到那个表单，而合并之后"任务"才是主场）
+  /*
+   * ★★ D348（使用者：「http://127.0.0.1:4517/ 的入口现在是 task，改成 chat」）：
+   *   空地址（打开根路径）与"认不出来的地址"都回落 **聊天**——首页就是侧栏第一项。
+   *
+   *   D58 当时回落「任务」，理由是"合并之后任务才是主场"。现在主场是聊天：
+   *   侧栏第一项、最轻的一页（不带任务列表那种"要有内容才不空"的压力），
+   *   而任务的入口本来就从顶栏「新建任务」进得去。
+   *   ⚠️ 两者用**同一条**回落：两个不同的兜底（空地址→A、认不出来→B）会让人
+   *   在"我输错地址了"和"我刚打开应用"两种情况下落到不同地方，说不清为什么。
+   */
   if (!(VIEWS as readonly string[]).includes(raw)) {
-    return { view: 'tasks', creating: false, workflowRun: null, wfAgent: null }
+    return { view: 'chat', creating: false, workflowRun: null, wfAgent: null }
   }
   return { view: raw as ViewName, creating: false, workflowRun: null, wfAgent: null }
 }
