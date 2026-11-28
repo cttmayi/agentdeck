@@ -361,6 +361,31 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     assert.deepEqual(bad, [], `模板区里的 JS 注释会被当文本渲染：${bad.join('、')}`)
   })
 
+  test('★★★ HTML 注释体里不许再出现注释的起止符号（内层结束符会把注释提前截断）', async () => {
+    /*
+     * 真实事故第二形态（D365）：块注释那件修完之后，我在 HTML 注释里**举例写了对
+     * 注释起止符号**，里层那个结束符直接把注释提前收尾 —— 剩下的半截又漏成了文本，
+     * 使用者看到的还是"每一行前面一段乱码"。症状一样，成因不同。
+     *
+     * 这条判据扫的是 HTML 注释体本身：不许含 `<!--`，也不许含 `-->`
+     * （用贪婪匹配取"从某个 `<!--` 到最后一个 `-->`"，中间再出现结束符就被抓出来）。
+     */
+    const bad: string[] = []
+    for (const rel of await walk('apps/web/src')) {
+      if (!rel.endsWith('.svelte')) continue
+      const text = await readFile(join(REPO_ROOT, rel), 'utf8')
+      // 贪婪：一段里出现两次结束符时，body 里就会含着它
+      for (const m of text.matchAll(/<!--([\s\S]*?)-->/g)) {
+        const body = m[1] ?? ''
+        if (body.includes('-->') || body.includes('<!--')) {
+          const line = text.slice(0, m.index ?? 0).split('\n').length
+          bad.push(`${rel}:${String(line)}`)
+        }
+      }
+    }
+    assert.deepEqual(bad, [], `HTML 注释体里有注释符号（会提前截断）：${bad.join('、')}`)
+  })
+
   test('★★ 行容器只有一处定义：用 ListRow 的页面 `<ul>` 必须带 `list-stack`，且不许自己再写一份 reset', async () => {
     /*
      * ★ 2026-11（D136）：这条判据是"编排列表整列右移 40px"那次的产物。

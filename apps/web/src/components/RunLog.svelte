@@ -598,11 +598,14 @@
       {@const flat = row.kind === 'tool_use' ? oneLine(summarizeInput(row.input)) : oneLine(detail)}
       {@const canExpand = detail.trim() !== '' && (detail.length > SUMMARY_CHARS || detail.includes('\n'))}
       <!--
-        ⚠️ ★ D364：这里**必须是 HTML 注释**（`<!-- -->`）。我第一版写成了 JS 的
-        `/* … */`——Svelte 把它当**文本**原样渲染，于是每一行前面都多出一段乱码
-        （使用者报的"莫名奇妙出了一堆乱乱的文字"就是它）。
-        正文（`text`）行也可能是几屏长的，所以折叠它并给一个展开按钮；
-        与 tool_use / tool_result 的 `canExpand` 是两件事（那两个是输入/输出）。
+        ⚠️ ★ D364：这里**必须是 HTML 注释**，不能写 JS 的块注释——它不在 script 里，
+        Svelte 会把注释体当**文本**原样渲染，于是每一行前面都多出一段乱码
+        （使用者连着报了两轮"莫名奇妙出了一堆乱乱的文字"）。
+        ⚠️ 而且**注释体里不许再出现注释的起止符号**：第一版修订时我在注释里写了
+        一对起止符号举例，那一对内层的结束符号直接把注释提前截断，剩下的半截又漏成了
+        文本（同一个症状的第二形态）。举例就用说的，别写符号。
+        正文（text）行也可能是几屏长的，所以折叠它并给一个展开按钮；
+        与 tool_use / tool_result 的 canExpand 是两件事（那两个是输入输出）。
       -->
       {@const textFold =
         row.kind === 'text' &&
