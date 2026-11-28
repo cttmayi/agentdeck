@@ -158,8 +158,12 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
         messages: Array<{ content: string }>
       }
       const text = msgs.messages.map((m) => m.content).join('\n---\n')
+      /*
+       * ★ D364：**出站与回执合成一行**（`→ initialize（…） · initialize 成功（3ms）`），
+       *   所以判据从"两行都在"改成"一行里两件事都在"。
+       */
       assert.match(text, /→ initialize/u, `日志里要有出站帧摘要：${text.slice(0, 400)}`)
-      assert.match(text, /← initialize 成功/u, '入站也要有（分得清"没回"与"回了错"）')
+      assert.match(text, /→ initialize[^\n]*成功/u, '回执要跟在同一行里（分得清"没回"与"回了错"）')
       assert.match(text, /→ turn\/start/u, 'turn/start 这一帧最关键：它是"内容真的发出去了"的证据')
       assert.match(
         text,

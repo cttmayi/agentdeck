@@ -9283,6 +9283,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const 工具行高 = h(rowEl('.log-text.tool_use'))
           const 输出行高 = h(rowEl('.log-text.tool_result'))
           const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '').trim() : ''
+          /*
+           * ★★ D364（使用者："18 行 可以增加展开功能吗"）：**正文行**（agent 的回复）
+           *   太长时默认折叠、带一个展开按钮。夹具那条回复是几百字，正好落在阈值之外，
+           *   所以这里量"有没有折叠按钮 + 点了之后文字变长"。
+           */
+          const 正文行 = body ? body.querySelector('.log-text.text') : null
+          const 正文折叠按钮 = 正文行
+            ? [...(正文行.closest('.log-body')?.querySelectorAll('button') ?? [])].find((b) =>
+                (b.textContent ?? '').includes('展开'),
+              ) ?? null
+            : null
+          const 折叠时正文长 = 正文行 ? (正文行.textContent ?? '').length : 0
+          let 展开后正文长 = 折叠时正文长
+          if (正文折叠按钮) {
+            click(正文折叠按钮)
+            await wait(150)
+            展开后正文长 = 正文行 ? (正文行.textContent ?? '').length : 0
+            click(正文折叠按钮)
+            await wait(120)
+          }
           const 输出摘要 = body
             ? (body.querySelector('.log-text.tool_result')?.textContent ?? '')
             : ''
@@ -9361,6 +9381,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             输出行高,
             工具摘要,
             输出摘要,
+            有正文折叠: 正文折叠按钮 !== null,
+            折叠时正文长,
+            展开后正文长,
             平台按钮,
             收起时行数,
             展开后行数,
@@ -9422,6 +9445,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         /*
          * ★ D355：**精简的效果**单独成一条事实（判"够大" / "有历史" / "够紧凑" 是三件事）。
          */
+        /*
+         * ★ D364：正文折叠单独成一条事实（判"精简"与判"正文可折叠"是两件事）。
+         */
+        facts['chat.turnDetailTextFold'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          return {
+            有正文折叠: m['有正文折叠'],
+            折叠时正文长: m['折叠时正文长'],
+            展开后正文长: m['展开后正文长'],
+          }
+        })()
+
         facts['chat.turnDetailCompact'] = (() => {
           const m = facts['chat.turnDetailModal']
           if (!m || typeof m !== 'object') return null

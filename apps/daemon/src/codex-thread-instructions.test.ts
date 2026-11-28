@@ -176,12 +176,25 @@ describe('★★★ codex：①② 走线程级指令，每轮只发 ③', () =>
         'prompt 里不许再出现框架正文（那属于线程级指令）',
       )
 
-      // ④ 日志里说清走的是哪条通道（否则"每轮重发 vs 挂线程"只能靠翻代码）
+      /*
+       * ④ "走的是哪条通道"必须说得清（否则"每轮重发 vs 挂线程"只能靠翻代码）。
+       *
+       * ★★ D364：**日志里那行不再有**——service 形状的每一帧都写着通道
+       *   （`thread/start（… 线程级指令 N 字符）`、`turn/start（…）`），"投递档 A：…"
+       *   那一行纯属重复，被使用者点名去掉了。
+       *   而这条用例用的是**桩后端**（不发帧），所以这里改判**落库的事实**：
+       *   `run.deliveryMode` 就是"这一次走的哪条路"的权威记录（上面第 157 行已经断言 A）。
+       *   真实适配器的帧日志由 `packages/agent-codex/src/codex-backend.test.ts` 钉着。
+       */
       const { messages } = (await (
         await fetch(`${url}/api/runs/${runId}/messages`)
       ).json()) as { messages: Array<{ content: string }> }
-      const head = messages.find((m) => m.content.includes('投递档'))?.content ?? ''
-      assert.match(head, /线程级指令/u, `日志该说清是线程级通道：${head}`)
+      assert.doesNotMatch(
+        messages.map((m) => m.content).join('\n'),
+        /投递档/u,
+        '★ service 形状不再打"投递档"那一行（D364）',
+      )
+      assert.equal(run['deliveryMode'], 'A', '通道记在 run 上（这才是权威）')
     })
   })
 

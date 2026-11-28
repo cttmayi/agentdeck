@@ -118,6 +118,25 @@
   const SUMMARY_CHARS = 60
 
   /**
+   * ★★ D364（使用者对着一条 run 的"18 行"说："可以增加展开功能吗"）：
+   *   **正文（`text` 行）超过这个长度就折叠**，默认只给前几行，点「展开」看全文。
+   *
+   * 为什么是这条阈值：过程弹窗里 agent 的每次回复都是一整段（真机常见 300–2000 字），
+   * 一次 run 有好几段，全展开时"过程"被正文淹没、工具调用与帧摘要反而看不见——
+   * 而"过程"要的正是**骨架**（发了什么、调了什么），正文是结论、它在上面的气泡里已经有了。
+   * 600 字 ≈ 十几个换行 ≈ 半屏，够判断"这段大概说了什么"。
+   */
+  const TEXT_FOLD_CHARS = 600
+  /**
+   * ★ D364 补：**行数**也算"长"。真机上一条 205 字、10 行的回复（使用者点名要看折叠的
+   *   就是它）既不到 600 字、却占掉十行——扫描"过程"时最碍事的是高度，不是字数。
+   */
+  const TEXT_FOLD_LINES = 6
+  /** 折叠时露出来的前缀：前几行 + 字符上限（够看清开头两三句）。 */
+  const TEXT_FOLD_HEAD = 240
+  const TEXT_FOLD_HEAD_LINES = 3
+
+  /**
    * 多行内容 → 一行摘要：取**第一个带信息的行**、把连续空白压成一个空格、超长截断。
    *
    * 三条都是踩出来的（D356，使用者："比如 command，只显示了一个 `{`，什么信息都没有"）：
@@ -578,6 +597,15 @@
       {@const detail = row.kind === 'tool_use' ? formatInput(row.input) : row.kind === 'tool_result' ? row.text : ''}
       {@const flat = row.kind === 'tool_use' ? oneLine(summarizeInput(row.input)) : oneLine(detail)}
       {@const canExpand = detail.trim() !== '' && (detail.length > SUMMARY_CHARS || detail.includes('\n'))}
+      /*
+       * ★ D364：正文（`text`）行也可能是几屏长的——折叠它，并给一个展开按钮。
+       * 与 tool_use / tool_result 的 `canExpand` 是两件事（那两个是"输入/输出"），
+       * 所以状态也分开记（同一个 index 不会同时是两种行）。
+       */
+      {@const textFold =
+        row.kind === 'text' &&
+        (row.text.length > TEXT_FOLD_CHARS || row.text.split('\n').length > TEXT_FOLD_LINES)}
+      {@const textOpen = !textFold || expanded.has(i)}
       <div class="log-row">
         <span class="log-seq">{row.seq ?? '·'}</span>
         <div class="log-body">
@@ -588,6 +616,8 @@
               {#if !open && flat}<span class="tool-arg">{flat}</span>{/if}
             {:else if row.kind === 'tool_result' && !open}
               {flat}
+            {:else if textFold && !textOpen}
+              {(row.text.split('\n').slice(0, TEXT_FOLD_HEAD_LINES).join('\n').slice(0, TEXT_FOLD_HEAD) + '…')}
             {:else}
               {row.text}
             {/if}
@@ -602,11 +632,15 @@
             ★ 2026-10（紧凑性）：折叠按钮与"输出已被截断"提示原来各占一行
               ——合并进同一行（按钮左、提示右，中间留 gap）。
           -->
-          {#if canExpand || row.outputTruncated}
+          {#if canExpand || textFold || row.outputTruncated}
             <span class="payload-meta">
               {#if canExpand}
                 <button type="button" class="btn btn--ghost btn--sm tiny" onclick={() => toggleRow(i)}>
                   {$t(open ? 'runs.collapsePayload' : 'runs.expandPayload', { count: detail.length })}
+                </button>
+              {:else if textFold}
+                <button type="button" class="btn btn--ghost btn--sm tiny" onclick={() => toggleRow(i)}>
+                  {$t(textOpen ? 'runs.collapsePayload' : 'runs.expandText', { count: row.text.length })}
                 </button>
               {/if}
               {#if row.outputTruncated}

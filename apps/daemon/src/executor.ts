@@ -448,12 +448,18 @@ export class RunExecutor {
       startedAt: now,
     })
 
-    // ★ 工作目录进日志——**正常路径也要进**。
-    //
-    //   原来只有"继承与 agent 默认目录冲突"时才有话，正常路径上一个字都没有。
-    //   而"它这次跑在哪个目录、为什么是那个目录"是使用者去找产出时问的第一个
-    //   问题（`resolveWorkDir` 早就算出了 `origin` 与一句人话解释，只是一直没被用）。
-    await this.#note(req.runId, `工作目录：${resolved.path}（${resolved.explanation}）`)
+    /*
+     * ★★★ D364（使用者对着一条 run 逐行数："0 行的信息后面有呢"）：**默认不再报这一行**。
+     *
+     *   后面 `#run` 里有两处补：
+     *   · **cli 形状**（claude / generic）的帧里没有 cwd ⇒ 那里照旧报一行（否则看不出它跑哪儿）；
+     *   · **service 形状**（codex）每帧都写着 `cwd=…` ⇒ 那里不再报（这正是使用者看到的那条）。
+     *   这里只留"**有人选过**一个不寻常目录"的情形：继承 / agent 默认目录——
+     *   那是人会想知道的意外，而且解释只有这里拿得到（`resolved.explanation`）。
+     */
+    if (resolved.origin === 'inherited' || resolved.origin === 'agent-default') {
+      await this.#note(req.runId, `工作目录：${resolved.path}（${resolved.explanation}）`)
+    }
 
     // ★ 继承与"agent 默认目录"冲突时，**明说**。
     //
@@ -1370,19 +1376,30 @@ export class RunExecutor {
             ? `投递档 A：① 设定走系统提示（${delivery.system.length} 字符，每轮重发），② 任务走用户消息`
             : `投递档 A：① 设定走线程级指令（${delivery.system.length} 字符，建线程时一次），② 任务走用户消息`
           : `投递档 B：两块合成一段（${delivery.user.length} 字符）`
-      await this.#note(
-        runId,
-        req.subject.type === 'conversation'
-          ? `这一轮是对话：交给 CLI 的就是使用者那句话（${delivery.user.length} 字符，没套任何模版）｜${modeLabel}`
-          /*
-           * ⚠️ D333：这里原来还有一档 `subject.type === 'skill-draft'`（"这一轮是沉淀"）。
-           *   沉淀退场 ⇒ 没有 run 会带着这个类型产生（协议枚举留着只为读历史记录），
-           *   那一档日志**永远不会打印**，删掉。
-           */
-          : echoesAtInputPoint
-            ? `第一句话（${modeLabel}）——原文见下面的输入点：`
+      /*
+       * ★★★ D364（"3 行 感觉也不需要"）：**service 形状不再打这一行**。
+       *
+       *   它的作用是"说清用哪一档投递、各多少字符"；而 codex 的每次输入都在日志里
+       *   逐帧写着（`→ thread/start（… 线程级指令 177 字符）`、`→ turn/start（… 6 字符）`），
+       *   这一行纯属重复。cli 形状的 runtime 仍然要打——它们的正文不进 JSON-RPC 帧，
+       *   这一行是"用哪一档"的唯一出处。
+       */
+      if (!echoesAtInputPoint) {
+        // ★ D364：cli 形状没有帧、也就没有 cwd ⇒ 这一行必须打（解释语在 submit() 那边
+        //   对"不寻常来源"另有一句，这里只报位置）
+        if (run.workDir !== null) await this.#note(runId, `工作目录：${run.workDir}`)
+        await this.#note(
+          runId,
+          req.subject.type === 'conversation'
+            ? `这一轮是对话：交给 CLI 的就是使用者那句话（${delivery.user.length} 字符，没套任何模版）｜${modeLabel}`
+            /*
+             * ⚠️ D333：这里原来还有一档 `subject.type === 'skill-draft'`（"这一轮是沉淀"）。
+             *   沉淀退场 ⇒ 没有 run 会带着这个类型产生（协议枚举留着只为读历史记录），
+             *   那一档日志**永远不会打印**，删掉。
+             */
             : `第一句话（${modeLabel}，以下就是交给 CLI 的全部内容）：`,
-      )
+        )
+      }
       // ★ 三块**分开、带名字**进日志（2026-09 的决定；使用者投诉过"只看到框架和
       //   身份、看不到任务"——A 档 ③ 是一条无标签的单行，夹在状态行里认不出来）。
       //   与 B 档（两块合成一段时本来就用 `===== N =====`）同一套标签：日志不
@@ -1462,6 +1479,20 @@ export class RunExecutor {
       // 解析放在执行器里而不是各调用点，理由与工作目录同源（见 `submit` 里
       // 那段）：提交 run 的路径有五条（页面建任务、动作派生、自动串接审核、
       // 重试、报告摄取），任意一处忘了带就会被静默丢掉——**而这正是已经发生的事**。
+      /*
+       * ★ D364：攒着"出站那一行"，等回执到了合成一行打（`→ method（…） · 成功 72ms`）。
+       *   `flushPendingRpc` 在收尾兜底——回执没来（进程死了 / 超时）也必须把
+       *   "发出去了什么"留在日志里，那是排查时最要紧的一行。
+       */
+      let pendingRpc: string | null = null
+      const flushPendingRpc = async (): Promise<void> => {
+        if (pendingRpc === null) return
+        await this.#note(runId, `${pendingRpc} · ⚠️ 没有收到回执`)
+        pendingRpc = null
+      }
+      /** 这一帧带正文吗（带的话不攒：它自己会打一行原文）。 */
+      const hasPayload = (n: { sentText?: string; sentSystemText?: string }): boolean =>
+        n.sentText !== undefined || n.sentSystemText !== undefined
       const session = await runtime.backend.execute({
         // ★ 发的是**组装好的第一句话**，不是原始的 req.prompt：身份、材料、
         //   技能清单、护栏、判决契约都在里面（见 `first-sentence.ts`）。
@@ -1505,8 +1536,29 @@ export class RunExecutor {
          * 一致就一行话；**不一致才打全文**——那才是需要全文的异常现场。
          */
         onRpcFrame: (note) => {
-          // ★ D363：`quiet` 的帧只是承载正文的载体（它的 headline 与 `→ turn/start` 重复）
-          if (note.quiet !== true && note.headline !== '') void this.#note(runId, note.headline)
+          /*
+           * ★★★ D364（使用者："8、9 行可以打印一起吗 / 12 行貌似也不要 / 16 行貌似不需要"）：
+           *   **一次请求与它的回执合成一行**——出站那行先攒着，等回执到了再一起打，
+           *   写成 `→ method（参数摘要）· 成功 72ms`。原来每个 RPC 占两行
+           *   （`→ …` 与 `← … 成功（72ms）`），一次 run 就有三对。
+           *
+           * ⚠️ 回执一直不来（进程死了 / 超时）时，收尾要把攒着的那行打出来——
+           *   否则"发出去了但没回"这个最重要的现场会一个字都没有（见 `flushPendingRpc`）。
+           * ⚠️ 带正文的帧（`sentText` / `sentSystemText`）不攒：它们各自带一行原文，
+           *   攒着会把原文与标题错开。
+           */
+          if (note.direction === 'out') {
+            if (note.quiet !== true && note.headline !== '' && !hasPayload(note)) {
+              pendingRpc = note.headline
+            }
+          } else if (pendingRpc !== null) {
+            void this.#note(runId, `${pendingRpc} · ${note.headline.replace(/^←\s*/u, '')}`)
+            pendingRpc = null
+          } else if (note.quiet !== true && note.headline !== '') {
+            // 没有攒着出站行（比如重连后只看到回执）⇒ 回执自己成行
+            void this.#note(runId, note.headline)
+          }
+          if (note.quiet === true) return
           /*
            * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在
            *   输入点上，可以看到。当前是提前打印的"）：
@@ -1519,14 +1571,12 @@ export class RunExecutor {
            *   先原文、再一行逐字比对（比对的是 `delivery.system`，A 档下就是 ① 设定）。
            */
           if (note.sentSystemText !== undefined) {
+            // ★ D364：比对结论并进标题（原来它单独占一行）——"原文 + 它是哪一份"一件事
+            const verdict = verifySentText(delivery.system, note.sentSystemText, 'system')
             void this.#note(
               runId,
-              `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符）=====\n\n` +
+              `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符 · ${verdict.headline}）=====\n\n` +
                 note.sentSystemText,
-            )
-            void this.#note(
-              runId,
-              verifySentText(delivery.system, note.sentSystemText, 'system').headline,
             )
           }
           if (note.sentText === undefined) return
@@ -1544,16 +1594,15 @@ export class RunExecutor {
            * ⚠️ 只有 service 形状会走到这里（`sentText` 只由 codex 后端给），
            *    claude / generic 的日志一个字都不变。
            */
+          // ★ D364：同样把比对结论并进标题（原来单独一行）
+          const verdict = verifySentText(delivery.user, note.sentText)
           void this.#note(
             runId,
-            // ★ D363：整帧字节数并进这一行（原来它单独有一条 `↓ 已写入 codex stdin：…`）
             `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符` +
               (note.sentBytes === undefined ? '' : `／整帧 ${String(note.sentBytes)} 字节`) +
-              `）=====\n\n` +
+              ` · ${verdict.headline}）=====\n\n` +
               note.sentText,
           )
-          const verdict = verifySentText(delivery.user, note.sentText)
-          void this.#note(runId, verdict.headline)
         },
         onCommandLine: ({ argv, sandboxDescription }) => {
           actualArgv = argv
@@ -1653,6 +1702,8 @@ export class RunExecutor {
 
       const result = await session.result
       watchdog?.stop()
+      // ★ D364：回执没来的那些出站帧也要留在日志里（"发出去了什么"是最要紧的现场）
+      await flushPendingRpc()
 
       // ★ 退出码也进日志：它是"进程到底怎么结束的"最直接的证据，
       //   而原来它只在失败时以一句话的形式出现

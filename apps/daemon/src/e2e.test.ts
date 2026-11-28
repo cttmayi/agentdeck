@@ -2487,8 +2487,12 @@ describe('★ 日志要说清「交给 CLI 的到底是什么」', () => {
     assert.match(text, /===== ② 任务 =====/, '② 任务带标签在日志里')
     assert.doesNotMatch(text, /===== ③ 任务 =====/, '★ D360 之后不再有第三块')
 
-    // 顺带：这些也都该在
-    assert.match(text, /工作目录：/, '它跑到哪儿去了')
+    /*
+     * 顺带：这些也都该在。
+     * ★ D364：`工作目录：` 那行**默认不再打**（后面 cwd 出现好几次）⇒ 判据改成
+     * "cwd 在日志里看得到"：cli 形状在 `命令行：`… 里未必带目录，所以认 workDir 字符串本身。
+     */
+    assert.ok(text.includes(workDir), `它跑到哪儿去了（cwd 要在日志里）：${text.slice(0, 300)}`)
     assert.match(text, /会话：/, '接着上次说还是从头开始')
     assert.match(text, /→\d+ token/, '花了多少（★ D363 起与退出码同一行）')
   })

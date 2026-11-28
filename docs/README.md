@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **按行瘦身（D364）**（2026-11，✅ 已实施） | 你贴了一条真 run 并逐行点名：删「工作目录」「投递档」两行（cli 形状除外）、RPC 一出站一回执合成一行、比对结论并进原文标题、正文超 600 字默认折叠（可展开） | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **日志瘦身收口（D363）**（2026-11，✅ 已实施） | 你说「A 留第二遍，开头那个也不需要；B 按你建议」。A：块原文只留**输入点**那一遍（cli 形状的 runtime 除外——它们的输入点不回显），顺手把 `taskBlock` 从「从日志反推」改成「直接传 `delivery.blocks.task`」（D281 的教训）。B：三处重复说明合并（stdin 帧说明 / 比对尾巴 / 进程结束+用量） | [`./design/architecture.md`](./design/architecture.md) §6.3 |
 | **平台记录瘦身（D362）**（2026-11，✅ 已实施） | 你说「我想去掉冗余信息，你先列给我」。量了真机 60 条 run（1815 条 status / 829 KB）后按你选的做：**环境注记合成一行**（异常才详说）、**删掉收尾那条「已移除注入的 skill」**、**stderr 只留 error/warn 这类**（其余计数）。没做的两条：开头块与输入点原文二选一（A）、合并 stdin 帧说明/比对尾巴/进程结束+用量（B） | [`./design/architecture.md`](./design/architecture.md) §8.1 |
 | **设定在输入点也看得见（D361）**（2026-11，✅ 已实施） | 你问「设定在输入 codex CLI 的时候是怎么输入的，建议在输入点上可以看到」。查实：**任务**那一半（`turn/start`）一直会打原文 + 逐字比对，而**设定**（`thread/start.baseInstructions`）只有字符数、原文只在日志开头提前打印过。现在两半一样：`thread/start` 那一帧也打「已挂到线程上的指令原文」+ 「✓ … ① 设定（逐字相同）」 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |

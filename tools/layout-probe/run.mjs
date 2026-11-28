@@ -1731,6 +1731,25 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.turnDetailTextFold',
+    /**
+     * ★★★ D364（使用者对着一条 run 的第 18 行说："可以增加展开功能吗"）：
+     *   **正文行（agent 的回复）太长时默认折叠，点「展开全文」看全部**。
+     *
+     * 为什么要它：一次 run 里 agent 的每次回复都是一整段，全展开时"过程"被正文淹没，
+     * 工具调用与帧摘要反而看不见——而"过程"要的是骨架，正文在上面的气泡里已经有了。
+     */
+    label:
+      '★★★ 过程弹窗里**正文太长默认折叠**、点「展开全文」看全部（D364）',
+    ok: (v) =>
+      !!v && v['有正文折叠'] === true && v['展开后正文长'] > v['折叠时正文长'],
+    show: (v) =>
+      v === null
+        ? 'null（没开出弹窗，量不到）'
+        : `折叠按钮 ${String(v['有正文折叠'])}、折叠时 ${String(v['折叠时正文长'])} 字 → 展开后 ${String(v['展开后正文长'])} 字`,
+  },
+  {
+    view: '聊天',
     key: 'chat.agentCandidateAbsent',
     label: '★ D256：没有候选目录的对话**不出现**候选智能体卡片（条件出现，不置灰）',
     ok: (v) => v === true,
@@ -6553,7 +6572,7 @@ function writeFakeGenericCli() {
 const PROBE_CHAT_LONG_MARKER = 'PROBE-CHAT-LONG'
 const PROBE_CHAT_LONG_HEAD =
   '探针夹具：这是一段用来把聊天流撑出滚动条的长回复，重复 ' +
-  '一二三四五六七八九十'.repeat(40) +
+  '一二三四五六七八九十'.repeat(90) +
   ' 结束。'
 
 /*

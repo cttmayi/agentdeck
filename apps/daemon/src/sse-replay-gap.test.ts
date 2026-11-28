@@ -129,10 +129,16 @@ describe('★★★ SSE：补历史与挂订阅之间不许丢事件（分批第
             `第 ${String(round)} 轮 seq 有洞（丢了事件）：${unique.join(',')}`,
           )
         }
-        // 再钉一条具体的：最早那条 note（工作目录）必须在
-        assert.ok(
-          events.some((e) => e.t === 'message' && e.message.content.startsWith('工作目录')),
-          `第 ${String(round)} 轮没收到最早的"工作目录"那条 note：${JSON.stringify(events.slice(0, 3))}`,
+        /*
+         * 再钉一条具体的：**本次 run 最早的那条 note** 必须在。
+         * ★ D364：最早那条从「工作目录」换成了「环境」（默认目录不再单独报一行），
+         *   所以判据改成"seq 最小的那条消息一定收到了"，比认死某句话更稳。
+         */
+        const firstBySeq = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))[0]
+        assert.equal(
+          firstBySeq?.seq,
+          0,
+          `第 ${String(round)} 轮没收到最早的 note（seq=0）：${JSON.stringify(events.slice(0, 3))}`,
         )
       }
     } finally {

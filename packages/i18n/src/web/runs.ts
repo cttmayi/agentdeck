@@ -46,6 +46,8 @@ export const runsText = {
   // ── RunLog.svelte：长输入 / 输出的折叠 ────────────────────────────
   'runs.collapsePayload': { zh: '收起', en: 'Collapse' },
   'runs.expandPayload': { zh: '展开全部（{count} 字符）', en: 'Expand all ({count} chars)' },
+  // ★ D364：agent 的**正文**很长时也折叠（过程要的是骨架，正文是结论）
+  'runs.expandText': { zh: '展开全文（{count} 字符）', en: 'Show full text ({count} chars)' },
   'runs.outputTruncated': {
     zh: '（这段输出在采集时已被截断，原文更长）',
     en: '(this output was truncated during collection; the original is longer)',
