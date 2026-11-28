@@ -9426,7 +9426,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * 点了要在系统文件管理器里打开这个目录。
          *
          * 量三件事：
-         *   ① 按钮在、而且**是头部最后一个按钮**（"最右侧"是使用者的原话，位置是需求的一部分）；
+         *   ① 按钮在、而且**后面只剩附件入口那一组**（★ D339：使用者要的是"『打开』后面
+         *      紧跟着『引用对话』"——原来"打开必须是最右侧"那条意图被这一条取代了）；
          *   ② 点它真的**发出** `POST /api/fs/reveal`，body 里的 `path` 与栏头显示的那条路径
          *     **一致**（只量"按钮在"会放过一个接错路径的按钮）；
          *   ③ 走的是 POST（GET 语义上不该有副作用）。
@@ -9449,8 +9450,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return { present: false, last: false, method: '', same: false, shown }
           }
           const buttons = [...head.querySelectorAll('button')]
-          const last = buttons[buttons.length - 1] === btn
-          if (!last) errors.push('「打开」不是栏头最后一个按钮——使用者要的是**最右侧**')
+          /*
+           * ★ D339：原来的判据是"「打开」必须是栏头**最后一个**按钮"（那时它确实最右）。
+           *   使用者现在要的是"『打开』后面紧跟着『引用对话』" ⇒ 意图改成：
+           *   **「打开」之后只剩附件入口那一组**（三颗，顺序固定），不再有别的按钮。
+           */
+          const after = buttons.slice(buttons.indexOf(btn) + 1)
+          const attachIds = new Set(['data-attach-quote', 'data-attach-file', 'data-attach-dir'])
+          const last =
+            buttons.indexOf(btn) > -1 &&
+            after.length === 3 &&
+            after.every((b) => [...attachIds].some((k) => b.hasAttribute(k)))
+          if (!last) errors.push('「打开」后面应当只跟着附件入口那三颗（引用对话 / 传文件 / 传目录）')
           const real = f.contentWindow.fetch
           let sent = null
           f.contentWindow.fetch = function (input, init) {
@@ -10630,8 +10641,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               //   「收进编排库」「收进技能库」搬去了各自的候选卡片。判据的本意是
               //   "每格同高、与顶栏同高"，不是"恰好几颗"（数人头会把一次正常的
               //   加/减按钮判成回归）。
+              /*
+               * ★ D339：这一排现在是**两颗**（整理记忆 / 删除对话）——「引用对话」挪去了
+               *   材料区栏头。门槛跟着当前事实走（>= 2），本意没变：每格同高、与顶栏同高。
+               */
               cellsSame:
-                heights.length >= 3 &&
+                heights.length >= 2 &&
                 heights.every((h) => h === heights[0]) &&
                 topHeights.length > 0 &&
                 Math.abs(heights[0] - topHeights[0]) <= 1,
@@ -12549,31 +12564,46 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         if (!quoteProbe.skip) {
-          /**
-           * ★★★ D337：**附件条**（引用对话 / 传文件 / 传目录，三种来源同一个条）。
-           *
-           * 四条事实，逐条对应设计稿 §6 的判据 9 与 10：
-           *   · `chat.attachBarAboveComposer` —— 条在输入条**上方**（塞进输入框会让栏脚长高）；
-           *   · `chat.attachChipRemovable` —— chip 上的 × 真的能移除（只移引用，不删文件）；
-           *   · `chat.attachClearedOnSend` —— 发送之后 chips 清空（属于那一轮，不属于这条对话）；
-           *   · `chat.attachBarAbsentOnDraft` —— **起草态（新建对话页）没有附件条**（本次刻意不支持）。
+/**
+           * ★★★ D339（使用者：「工作目录的『打开』后面，紧跟着『引用对话』，现在换行了」）：
+           *   三颗附件入口（引用对话 / 传文件 / 传目录）在**材料区栏头**里，且**紧跟「打开」**、
+           *   与它同一行。判据量三件事：都在、同一行（纵向中心差 ≤ 4px）、顺序在「打开」之后。
            */
-          facts['chat.attachBarAboveComposer'] = need('附件条在输入条上方，且三个入口都在', () => {
-            const bar = d().querySelector('[data-attach-bar]')
-            const composer = d().querySelector('.chat-composer')
-            if (!bar || !composer) return null
-            const b = bar.getBoundingClientRect()
-            const c = composer.getBoundingClientRect()
-            const buttons = ['data-attach-quote', 'data-attach-file', 'data-attach-dir'].map(
-              (k) => d().querySelector(`[${k}]`) !== null,
-            )
+          facts['chat.attachEntryBesideReveal'] = need('三颗附件入口紧跟「打开」、同一行', () => {
+            const head = d().querySelector('[data-foot-files] .foot-files-head')
+            if (!head) return null
+            const reveal = head.querySelector('[data-workdir-reveal]')
+            const quote = head.querySelector('[data-attach-quote]')
+            const file = head.querySelector('[data-attach-file]')
+            const dir = head.querySelector('[data-attach-dir]')
+            if (!reveal || !quote || !file || !dir) {
+              return { 都在: false, 同一行: false, 在打开之后: false }
+            }
+            const box = (el) => el.getBoundingClientRect()
+            const r = box(reveal)
+            const mid = (b) => b.top + b.height / 2
+            const sameRow = [quote, file, dir].every((el) => Math.abs(mid(box(el)) - mid(r)) <= 4)
             return {
-              在输入条上方: b.bottom <= c.top + 1,
-              三个入口: buttons.every(Boolean),
-              有chips: d().querySelectorAll('[data-attach-chip]').length,
+              都在: true,
+              同一行: sameRow,
+              在打开之后: box(quote).left >= r.left,
+              顺序: [reveal, quote, file, dir].map((el) => (text(el) ?? '').trim()),
             }
           })
 
+          /**
+           * ★★ D339（使用者：「顶栏的『引用对话』就不需要了吧」）：对话头那排**不再有**它
+           *   ——动作还在，只是挪到了材料区栏头。这条防它被加回去（两处入口会让人以为是两个功能）。
+           */
+          facts['chat.quoteActionNotInToolbar'] = need('对话头那排不再有「引用对话」', () => {
+            const actions = d().querySelector('.detail-head .pane-actions')
+            const inToolbar = actions === null ? false : (text(actions) ?? '').includes('引用对话')
+            return { 顶栏有: inToolbar }
+          })
+
+          /* chips 在不在输入条上方，在下面"可移除"那一段里量（那时 chips 才真的在）。 */
+
+          
           /*
            * chip 可移除：从界面上加一段引用（点条上的「引用对话」→ 勾源对话 → 确认），
            * 等 chip 出现，点它的 ×，看它没了。
@@ -12594,6 +12624,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             click(confirm)
             const appeared = await until(() => d().querySelectorAll('[data-attach-chip]').length > 0, 80)
             const before = d().querySelectorAll('[data-attach-chip]').length
+            /*
+             * ★ D339：顺手量"chips 在输入条上方"——它回答"这一句会带什么"，
+             *   而塞进输入条会让栏脚凭空长高一行（老坑）。
+             */
+            const chipsEl = d().querySelector('[data-attach-chips]')
+            const composerEl = d().querySelector('.chat-composer')
+            const 在输入条上方 =
+              chipsEl !== null &&
+              composerEl !== null &&
+              chipsEl.getBoundingClientRect().bottom <= composerEl.getBoundingClientRect().top + 1
             const x = d().querySelector('[data-attach-remove]')
             if (x) click(x)
             await wait(300)
@@ -12601,8 +12641,23 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             // 收尾：把状态清干净（下面的发送那条要自己造 chips）
             for (const btn of [...d().querySelectorAll('[data-attach-remove]')]) click(btn)
             await wait(200)
-            return { 添加了: appeared, 移除前: before, 移除后: after, 点得掉: appeared && after < before }
+            return {
+              添加了: appeared,
+              移除前: before,
+              移除后: after,
+              点得掉: appeared && after < before,
+              在输入条上方,
+            }
           })()
+
+          facts['chat.attachChipsAboveComposer'] = need('挂上之后 chips 在输入条上方', () =>
+            facts['chat.attachChipRemovable'] === null
+              ? null
+              : {
+                  有chips: facts['chat.attachChipRemovable'].添加了 === true,
+                  在输入条上方: facts['chat.attachChipRemovable'].在输入条上方 === true,
+                },
+          )
 
           /*
            * 发送后清空：再挂一段引用 ⇒ 输入条里打一句 ⇒ 发送 ⇒ chips 归零。
@@ -12657,11 +12712,6 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return { 起草态有条 }
           })()
 
-          facts['chat.quoteActionInToolbar'] = need('「引用对话」在对话头那排工具条里', () => {
-            const actions = d().querySelector('.detail-head .pane-actions')
-            const btn = actions ? actions.querySelector('[data-quote-action]') : null
-            return btn !== null && (text(btn) ?? '').length > 0
-          })
           facts['chat.quotedTurnOpened'] = {
             列表出现了: quoteProbe.列表出现了,
             找到那一行: quoteProbe.找到那一行,
@@ -12699,8 +12749,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
             await wait(500)
           })()
-          facts['chat.quotePickerOpens'] = need('点「引用其他对话」能开挑选弹窗', () => {
-            const btn = d().querySelector('[data-quote-action]')
+          /*
+           * ★ D339：入口从对话头那排挪到了**材料区栏头**（「打开」后面那颗「引用对话」）。
+           */
+          facts['chat.quotePickerOpens'] = need('点材料区栏头的「引用对话」能开挑选弹窗', () => {
+            const btn = d().querySelector('[data-attach-quote]')
             if (!click(btn)) return null
             return true
           })

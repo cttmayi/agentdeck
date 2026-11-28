@@ -3474,21 +3474,43 @@ const CHECKS = [
    * 而且那几段的出处要写出来（不然回看时不知道它凭什么知道别的事）。
    */
   /*
-   * ★★★ D337：附件条（引用对话 / 传文件 / 传目录，三种来源同一个条）。
-   *   与它配套的三条见下面 `chat.attachChipRemovable` / `chat.attachClearedOnSend` /
-   *   `chat.attachBarAbsentOnDraft`。
+   * ★★★ D339：附件入口搬到**材料区栏头**（使用者：「工作目录的『打开』后面，紧跟着
+   *   『引用对话』，现在换行了」），对话头那排那颗撤掉（「顶栏的『引用对话』就不需要了吧」）。
    */
   {
     view: '聊天',
-    key: 'chat.attachBarAboveComposer',
+    key: 'chat.attachEntryBesideReveal',
     label:
-      '★★★ 附件条在输入条**上方**、三个入口（引用对话 / 传文件 / 传目录）都在——' +
-      '★ D337：三种来源同一个条；塞进输入条会让栏脚凭空长高一行（老坑）',
-    ok: (v) => !!v && typeof v === 'object' && v['在输入条上方'] === true && v['三个入口'] === true,
+      '★★★ 三颗附件入口（引用对话 / 传文件 / 传目录）在**材料区栏头**、**紧跟「打开」且同一行**' +
+      '——★ D339：它们与"打开这个目录"是同一件事的两半（给这个目录带材料）；' +
+      '原来它们自己占一行，使用者看到的是"打开"之后换行',
+    ok: (v) =>
+      !!v && typeof v === 'object' && v['都在'] === true && v['同一行'] === true && v['在打开之后'] === true,
     show: (v) =>
       v === null || typeof v !== 'object'
         ? String(v)
-        : `上方=${String(v['在输入条上方'])}　入口齐=${String(v['三个入口'])}　chips=${String(v['有chips'])}`,
+        : `${(v['顺序'] ?? []).join(' → ')}　同一行=${String(v['同一行'])}`,
+  },
+  {
+    view: '聊天',
+    key: 'chat.quoteActionNotInToolbar',
+    label:
+      '★★ 对话头那排**不再有**「引用对话」（★ D339：动作在，只是挪进了材料区栏头）——' +
+      '两处入口会让人以为是两个功能；这条防它被加回去',
+    ok: (v) => !!v && typeof v === 'object' && v['顶栏有'] === false,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `顶栏有=${String(v['顶栏有'])}`),
+  },
+  {
+    view: '聊天',
+    key: 'chat.attachChipsAboveComposer',
+    label:
+      '★★ 挂上附件之后 chips 在输入条**上方**（它回答"这一句会带什么"）——' +
+      '塞进输入条会让栏脚凭空长高一行（老坑）',
+    ok: (v) => !!v && typeof v === 'object' && v['有chips'] === true && v['在输入条上方'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `有chips=${String(v['有chips'])}　上方=${String(v['在输入条上方'])}`,
   },
   {
     view: '聊天',
@@ -3515,16 +3537,10 @@ const CHECKS = [
     view: '聊天',
     key: 'chat.attachBarAbsentOnDraft',
     label:
-      '★★ **起草态（新建对话页）没有附件条**——★ D337：使用者定了"新建对话先不可加文件"，' +
-      '界面也不许暗示支持（免得人以为能传、点了没反应）',
+      '★★ **起草态（新建对话页）没有附件入口**——★ D337：使用者定了"新建对话先不可加文件"，' +
+      '界面也不许暗示支持（免得人以为能传、点了没反应）；★ D339：判据改看那三颗入口',
     ok: (v) => !!v && typeof v === 'object' && v['起草态有条'] === false,
     show: (v) => (v === null || typeof v !== 'object' ? String(v) : `起草态有条=${String(v['起草态有条'])}`),
-  },
-  {
-    view: '聊天',
-    key: 'chat.quoteActionInToolbar',
-    label: '★「引用其他对话」在对话头那排工具条里（与「整理记忆」「沉淀」并列）',
-    ok: (v) => v === true,
   },
   {
     view: '聊天',
@@ -3547,7 +3563,7 @@ const CHECKS = [
   {
     view: '聊天',
     key: 'chat.quotePickerOpens',
-    label: '点「引用其他对话」能开挑选弹窗',
+    label: '点材料区栏头的「引用对话」能开挑选弹窗（★ D339：入口从对话头那排挪过来的）',
     ok: (v) => v === true,
   },
   {
@@ -3659,8 +3675,9 @@ const CHECKS = [
      * 探针**把这次请求拦下来**：真发出去会在开发机弹文件管理器窗口。
      */
     label:
-      '★★★ 「工作目录的文件」栏最右侧有「打开」，点了发出 `POST /api/fs/reveal` 且路径与栏头一致' +
-      '（在系统文件管理器里打开这个目录）',
+      '★★★ 「工作目录的文件」栏有「打开」，点了发出 `POST /api/fs/reveal` 且路径与栏头一致' +
+      '（在系统文件管理器里打开这个目录）；★ D339：「打开」**后面紧跟附件入口那三颗**' +
+      '（使用者要的是"打开后面紧跟着引用对话"）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&

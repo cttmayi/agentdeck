@@ -19,7 +19,7 @@
   import ChatAgentCandidates from '../components/ChatAgentCandidates.svelte'
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
-  import AttachmentBar from '../components/AttachmentBar.svelte'
+  import AttachmentChips from '../components/AttachmentChips.svelte'
   import {
     api,
     type Agent,
@@ -492,8 +492,24 @@
    * 立刻返回真实路径），所以这里每一项都是"盘上真有这份东西"。
    */
   let attachments: Attachment[] = []
-  /** 正在上传（附件条上的按钮置灰、文字改「上传中…」）。 */
+  /** 正在上传（材料区栏头那三颗入口置灰、传文件那颗改「上传中…」）。 */
   let attaching = false
+  /**
+   * 隐藏的文件输入（★ D339：入口在材料区栏头，input 与它同处）。
+   * ⚠️ 用普通 `let` 而不是 `$state`：这一页是**legacy 模式**（通篇 `$:`），
+   *    写一个 `$state` 会把整个组件切成 runes 模式、`$:` 当场报错。
+   */
+  let fileInput: HTMLInputElement | null = null
+  let dirInput: HTMLInputElement | null = null
+
+  /** 选完就传（不懒加载）：把 `File[]` 交给 `attachFiles`。 */
+  function onPickedFiles(event: Event, kind: 'file' | 'dir'): void {
+    const input = event.currentTarget as HTMLInputElement | null
+    const files = [...(input?.files ?? [])]
+    // 清空 value：再选同一个文件时 `change` 才会再触发
+    if (input) input.value = ''
+    if (files.length > 0) void attachFiles(files, kind)
+  }
   $: quoteTotal = quoteSel.length
   /** 能在弹窗里挑的：**别的**对话，且有轮次（空对话勾了也没东西可引用）。 */
   $: quoteCandidates = $conversations.filter(
@@ -1580,17 +1596,11 @@
             （D327 之后"收进编排库 / 收进技能库"已经在各自的候选卡片上）。
           -->
           <!--
-            ★ D320（使用者："在聊天页增加一个加载其他聊天内容的操作"）：
-            「引用其他对话」排在这一排的**最后**——与上面几颗同位置同款，它是
-            "给这个对话带材料"，不是"拿它做点什么"。
+            ★★ D339（使用者："顶栏的『引用对话』就不需要了吧"）：这一排那颗**撤掉**。
+            它挪到了**材料区栏头**（「工作目录的文件」那一行、「打开」的后面）——
+            引用与上传都是"给这个目录/这一轮带材料"，与"打开这个目录"是同一件事的两半。
+            ⚠️ 撤的是**位置**不是功能：动作还在，只是不再站在"拿这段对话做点什么"那一排里。
           -->
-          <button
-            class="btn btn--ghost"
-            data-quote-action
-            onclick={openQuote}
-          >
-            {$t('chat.quoteAction')}
-          </button>
           <!--
             ★ 2026-11（D135）：编排生成者写完草稿（`workflow-draft/workflow-draft.md`）
             才出现「确认采纳编排」——与上面那颗同一模式：**按条件出现**，不置灰。
@@ -1880,6 +1890,50 @@
           revealLabel={$t('dirs.reveal')}
           revealTitle={$t('dirs.revealTitle')}
         >
+          <!--
+            ★★ D339：**附件入口紧跟「打开」**（使用者：「工作目录的『打开』后面，紧跟着
+            『引用对话』，现在换行了」）。三种 kind 同一组：引用对话 / 传文件 / 传目录。
+            ⚠️ 隐藏的文件输入放在这里，与按钮同源——不然"按钮在这、input 在别处"又要同步一次。
+          -->
+          {#snippet headEnd()}
+            <button type="button" class="btn btn--ghost" data-attach-quote disabled={attaching} onclick={openQuote}>
+              {$t('chat.attachQuote')}
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-attach-file
+              disabled={attaching}
+              onclick={() => fileInput?.click()}
+            >
+              {attaching ? $t('chat.attaching') : $t('chat.attachFile')}
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-attach-dir
+              disabled={attaching}
+              onclick={() => dirInput?.click()}
+            >
+              {$t('chat.attachDir')}
+            </button>
+            <input
+              bind:this={fileInput}
+              type="file"
+              multiple
+              hidden
+              onchange={(e) => onPickedFiles(e as unknown as Event, 'file')}
+            />
+            <!-- `webkitdirectory`：目录靠它拿 `webkitRelativePath`（服务端按"目录名/子路径"落盘） -->
+            <input
+              bind:this={dirInput}
+              type="file"
+              webkitdirectory
+              multiple
+              hidden
+              onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')}
+            />
+          {/snippet}
           {#snippet actions()}
             {#if filesOpen && filesState === 'ready'}
               <button type="button" class="btn btn--ghost" onclick={() => (filesTick += 1)}>
@@ -2005,14 +2059,7 @@
         三种来源同一个条：引用对话 / 传文件 / 传目录，选完**立刻**上传（不懒加载）。
       -->
       {#if activeConversation !== null}
-        <AttachmentBar
-          {attachments}
-          busy={attaching}
-          onquote={openQuote}
-          onfiles={(files, kind) => void attachFiles(files, kind)}
-          onremove={removeAttachment}
-          onerror={(message) => showToast(message)}
-        />
+        <AttachmentChips {attachments} onremove={removeAttachment} />
       {/if}
         <!--
           ★ D337：回形针撤掉——上传归附件条（那里还能选目录、且选完会变成 chip）。

@@ -65,6 +65,14 @@
     /** 「打开」那颗按钮的字与悬停说明（空串 = 不画）。 */
     revealLabel = '',
     revealTitle = '',
+    /**
+     * ★ D339：**「打开」后面那一组**（附件入口：引用对话 / 传文件 / 传目录）。
+     *
+     * 为什么新增这一个位置而不是复用 `actions`：`actions` 在「打开」**之前**（刷新钮那一组），
+     * 而使用者要的是**紧跟着「打开」**（原话：「工作目录的『打开』后面，紧跟着『引用对话』」）。
+     * 附件入口属于"这个目录里的材料"，与"打开这个目录"是同一件事的两半，挨在一起才对。
+     */
+    headEnd,
   }: {
     title?: string
     count?: string
@@ -77,6 +85,7 @@
     onreveal?: (() => void) | undefined
     revealLabel?: string
     revealTitle?: string
+    headEnd?: Snippet
   } = $props()
 
   /** 有文件悬在这一栏上（给一点反馈：这一块收文件）。 */
@@ -134,6 +143,8 @@
         onclick={onreveal}
       >{revealLabel}</button>
     {/if}
+    <!-- ★ D339：附件入口紧跟着「打开」（同一行，不再另起一行） -->
+    {#if headEnd}{@render headEnd()}{/if}
   </div>
   <!--
     ⚠️ 正文**一直挂着**（收起只是 `hidden`），不是 `{#if open}`。

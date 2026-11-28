@@ -136,7 +136,6 @@ export const chatText = {
    *   弹窗标题才写全称（`chat.quoteTitle`）。
    * 界面上不加解释文字（`ui-style.md` 的规矩）——下面的 hint 只出现在弹窗里。
    */
-  'chat.quoteAction': { zh: '引用对话', en: 'Quote chat' },
   'chat.quoteTitle': { zh: '引用其他对话', en: 'Quote another chat' },
   /**
    * ⚠️ D321（使用者报"引用其他对话界面有问题"）：副标题原来是一整句技术解释，连
@@ -163,6 +162,11 @@ export const chatText = {
   'chat.quoteScopeUserOnly': { zh: '只带原话', en: 'My messages only' },
   /** ★ D337：附件条（引用对话 / 传文件 / 传目录）与上传失败。 */
   'chat.attachFailed': { zh: '附件没传上去：{error}', en: 'Attachment upload failed: {error}' },
+  /** ★ D339：附件入口搬到材料区栏头（「打开」后面）——三颗的字。 */
+  'chat.attachQuote': { zh: '引用对话', en: 'Quote chat' },
+  'chat.attachFile': { zh: '传文件', en: 'Upload file' },
+  'chat.attachDir': { zh: '传目录', en: 'Upload folder' },
+  'chat.attaching': { zh: '上传中…', en: 'Uploading…' },
   'chat.quoteTurnLine': { zh: '第 {n} 轮', en: 'Turn {n}' },
   'chat.quotedBlock': { zh: '这一轮引用了', en: 'Quoted for this turn' },
 
