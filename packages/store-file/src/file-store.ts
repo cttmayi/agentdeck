@@ -61,6 +61,7 @@ import {
   getExclusiveSkillBodyIn,
   listAgentDirs,
   listExclusiveSkillBodiesIn,
+  listExclusiveSkillNamesIn,
   migrateAgentDirsToNames,
   migrateExclusiveSkillsDirCase,
   readAgentDirIn,
@@ -1737,6 +1738,16 @@ export class FileStore implements Store {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     if (dir === null) return [] // 智能体不存在 ⇒ 没有独有技能（读不该抛）
     return listExclusiveSkillBodiesIn(dir)
+  }
+
+  /**
+   * ★ D335：只要名字（列表页数数用）——**不读正文与支持文件**。
+   *   用 `listExclusiveSkills` 数会把 `distilly` 那 73 个文件全读一遍，只为得到一个数字。
+   */
+  async listExclusiveSkillNames(owner: ExclusiveSkillOwner): Promise<string[]> {
+    const dir = await this.#exclusiveSkillsDirOf(owner)
+    if (dir === null) return []
+    return listExclusiveSkillNamesIn(dir)
   }
 
   async getExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<string | null> {

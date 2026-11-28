@@ -4124,6 +4124,22 @@ const CHECKS = [
     show: (v) => JSON.stringify((v ?? '').slice(0, 80)),
   },
   {
+    view: '智能体',
+    key: 'agents.skillCountMatches',
+    label:
+      '★★★ 列表那行「N 个技能」= 详情里真挂着的那几条（勾着的共享技能 + 独有技能栏）——' +
+      '★ D335：它原来数的是 `skillIds.length`（引用条数），于是一台老机器上写着 2、点开一条都' +
+      '勾不着（那两条引用指着早已删掉的 vendor 记录），而真正的三条是独有技能',
+    ok: (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      v.shown !== null &&
+      v.exclusive >= 1 &&
+      v.shown === v.shared + v.exclusive,
+    show: (v) =>
+      v ? `行里写 ${String(v.shown)} = 共享 ${String(v.shared)} + 独有 ${String(v.exclusive)}` : '没量到',
+  },
+  {
     view: '聊天',
     key: 'chat.uploadToWorkDir',
     label:

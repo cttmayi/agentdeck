@@ -51,6 +51,7 @@ import {
 import {
   BUILTIN_EXCLUSIVE_SKILLS,
   alignBuiltinExclusiveSkills,
+  pruneDanglingSkillRefs,
   retireLibraryVendoredDraftSkills,
 } from './vendor-skills.ts'
 import { backfillRunOutcomes } from './run-outcome-backfill.ts'
@@ -383,6 +384,25 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
     },
 
     'builtin-exclusive-skills': async () => {
+      /*
+       * ★★ D335（使用者："技能生成者有 BUG，提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除"）：
+       *   **先收拾悬空引用**，再谈随包技能。老工作区里技能生成者的 `skillIds` 一直指着两条
+       *   在 D288 就删掉的 vendor 记录——那行小字写着「2 个技能」、点开一条也勾不着，
+       *   而每轮注入还要去查两条空气（查不到就静静少给）。
+       *
+       *   判据是"**库里没有这个 id**"而不是"这一轮退役了谁"：老机器上那两条是几轮之前退的，
+       *   按后者永远修不到它。每次启动跑一次，幂等（正常 0/0）。
+       *   ⚠️ 与下面的开关无关（关掉 vendor 安装也要跑）——所以放在 `if (!installVendorSkills)` 前面。
+       */
+      const pruned = await pruneDanglingSkillRefs({ store, workspaceId })
+      if (pruned.agents > 0 || pruned.conversations > 0) {
+        info(
+          `摘掉 ${String(pruned.agents)} 个智能体、${String(pruned.conversations)} 个对话里` +
+            '指向**已不存在的技能**的引用（D335）——那种引用解析不出来，只会让"它挂了几个技能"' +
+            '这个数字与每轮注入都对不上',
+        )
+      }
+
       /*
        * ★ D288（使用者："突然想把 distilly 和 skill-creator 复制到『技能生成者』的内置技能……
        *   不作为安装来使用，这样就存在卸载等问题"）：两者**不再装进技能库**，改成技能生成者

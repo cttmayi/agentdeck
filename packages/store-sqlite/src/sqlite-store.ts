@@ -1083,6 +1083,10 @@ export class SqliteStore implements Store {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }
 
+  async listExclusiveSkillNames(_owner: ExclusiveSkillOwner): Promise<string[]> {
+    throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
+  }
+
   async getExclusiveSkill(_owner: ExclusiveSkillOwner, _name: string): Promise<string | null> {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }

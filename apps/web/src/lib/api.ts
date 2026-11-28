@@ -457,6 +457,17 @@ export interface Agent {
   /** 列表接口给的记忆条数（左栏那行小字）。 */
   memoryCount?: number
   /**
+   * ★★ D335：**真挂着的技能数** = 库里还在的引用 + 独有技能（列表接口给）。
+   *
+   * 为什么不是直接数 `skillIds.length`：那只是**引用条数**。删掉一条库记录时如果引用
+   * 没跟着摘（老工作区里就有：技能生成者指着两条已退役的 vendor 记录），数出来是 2
+   * 而实际一条也勾不着——它真正的三条（distilly / skill-creator / grilling）都是**独有技能**，
+   * 根本不走 `skillIds`。
+   */
+  skillCount?: number
+  /** 独有技能那几条（详情栏头在编辑时数 `draft.skillIds.length + 它`，要活数）。 */
+  exclusiveSkillCount?: number
+  /**
    * ⚠️ 2026-10：这里原来有 `reviewerAgentId: string | null`（"由谁来审**这个执行
    *    agent** 的产出"）。那个字段连同概念一起撤掉了：**谁审由智能体组决定**
    *    （组里那个 `role === 'reviewer'` 的成员），而"挂在执行者身上"的那个字段

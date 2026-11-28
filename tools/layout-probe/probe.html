@@ -6681,6 +6681,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const skillsCell = d().querySelector('.skills-cell')
           facts['agents.builtinSkillsLocked'] = !!(skillsCell && skillsCell.className.includes('locked'))
           facts['agents.builtinSkillsText'] = skillsCell ? text(skillsCell) : null
+          /**
+           * ★★★ D335（使用者："技能生成者有 BUG，提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除"）：
+           *   列表那行小字里的**数字**必须等于详情里真的挂着的那几条
+           *   （勾着的共享技能 + 独有技能那一栏）。它原来数的是 `skillIds.length`——**引用条数**，
+           *   于是一台老机器上写着 2、点开一条都勾不着（那两条引用指着早已删掉的 vendor 记录）。
+           *
+           * 量的是"同一个数字在两处是否一致"，不是硬编码某个数：夹具换了几条技能它都成立。
+           */
+          facts['agents.skillCountMatches'] = (() => {
+            const name = (text(d().querySelector('[data-agent-head-name]')) ?? '').trim()
+            const row = [...d().querySelectorAll('.agent-list .agent-row')].find(
+              (r) => (text(r.querySelector('.agent-line strong')) ?? '').trim() === name,
+            )
+            const sub = row ? (text(row.querySelector('.agent-notes-meta')) ?? '') : ''
+            const shown = Number(/(\d+)\s*个技能/.exec(sub)?.[1] ?? NaN)
+            return {
+              name,
+              shown: Number.isNaN(shown) ? null : shown,
+              shared: d().querySelectorAll('.skill-picker.locked input:checked').length,
+              exclusive: d().querySelectorAll('[data-exclusive-list] [data-exclusive-row]').length,
+            }
+          })()
           /*
            * ★ 208 批：装着的时候**不该**再摆一颗「一键安装」。
            * ★ D280：这个按钮**整个撤掉了**（随包技能由启动对账自动装；唯一的"装回"入口在

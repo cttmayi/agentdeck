@@ -279,6 +279,14 @@ export interface Store {
   listExclusiveSkills(
     owner: ExclusiveSkillOwner,
   ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>>
+  /**
+   * 只要**名字**（不读正文与支持文件）。
+   *
+   * ★ D335：智能体列表那行小字要数"它身上有几条技能"——库引用 + 独有技能。
+   *   用 `listExclusiveSkills` 数会为每条技能读一遍正文与全部支持文件
+   *   （`distilly` 一份就 73 个文件），而这里只要一个数字。
+   */
+  listExclusiveSkillNames(owner: ExclusiveSkillOwner): Promise<string[]>
   /** 读一条独有技能的正文；没有返回 null（**不是错误**）。 */
   getExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<string | null>
   /**

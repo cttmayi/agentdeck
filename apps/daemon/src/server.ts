@@ -2712,8 +2712,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (row.removedAt !== null) continue
         memoryCount.set(row.agentId as string, (memoryCount.get(row.agentId as string) ?? 0) + 1)
       }
+      /*
+       * ★★ D335（使用者："技能生成者提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除"）：
+       *   那行小字原来数的是 `skillIds.length`——**引用条数**，不是"它身上真有几条技能"。
+       *   老工作区里技能生成者的 `skillIds` 指着两条早已删掉的 vendor 记录 ⇒ 界面写 2，
+       *   点开一条也勾不着，而它实际挂着三条独有技能（distilly / skill-creator / grilling）。
+       *
+       *   现在算的是**真挂着的**：库里还在的引用 + 独有技能。两个数都算好给界面：
+       *   · `skillCount`：总数（列表行用）；
+       *   · `exclusiveSkillCount`：独有那一半（详情栏头在编辑时数 `draft.skillIds.length + 它`，
+       *     否则编辑者一边勾一边看，那个数字不动）。
+       */
+      const libraryIds = new Set((await store.listSkills(workspaceId)).map((s) => s.id as string))
+      const skillCounts = new Map<string, { total: number; exclusive: number }>()
+      for (const a of agents) {
+        const live = a.skillIds.filter((id) => libraryIds.has(id as string)).length
+        const exclusive = (await store.listExclusiveSkillNames(agentSkillOwner(a.id))).length
+        skillCounts.set(a.id as string, { total: live + exclusive, exclusive })
+      }
       const withMemory = agents.map((a) => ({
         ...a,
+        ...(() => {
+          const c = skillCounts.get(a.id as string) ?? { total: 0, exclusive: 0 }
+          return { skillCount: c.total, exclusiveSkillCount: c.exclusive }
+        })(),
         // ★ 2026-11（D111）：界面拿到的指令是**组装后**的最终指令（内置 = 身份 +
         //   平台守则）——与模型真正读到的一致，不然详情页展示的"指令"和实际生效的
         //   不是同一份。
@@ -3687,6 +3709,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           rawInstructions: agent.instructions,
           owner: ownerOf(agent),
           entries: entriesOf(agent),
+          /*
+           * ★ D335：与列表**同一口径**的技能数（库里还在的引用 + 独有技能）。
+           *   详情页要它，是因为栏头副题那句「CLI：… · N 个技能」原来数的是
+           *   `draft.skillIds.length` —— 内置成员一个库引用都没有，那句就永远写 0，
+           *   而下面「独有技能」那一栏明明列着三条。
+           */
+          ...(await (async () => {
+            const known = new Set((await store.listSkills(workspaceId)).map((x) => x.id as string))
+            const exclusive = await store.listExclusiveSkillNames(agentSkillOwner(agent.id))
+            return {
+              skillCount: agent.skillIds.filter((id) => known.has(id as string)).length + exclusive.length,
+              exclusiveSkillCount: exclusive.length,
+            }
+          })()),
           // ★ 2026-11（D154）：与列表同一口径（详情页要显示"这是哪一条"）
           slot: slotOfAgent(await loadSlotTable(store, workspaceId), agent.id as string) ?? legacySlotOf(agent),
           memory,

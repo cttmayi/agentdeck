@@ -447,7 +447,12 @@ import ListRow from '../components/ListRow.svelte'
                   : $t('agents.noInstructions')}
               </span>
               <span class="agent-notes-meta">
-                {$t('agents.skillCount', { count: a.skillIds.length })}
+                <!--
+                  ★★ D335：数"真挂着的"（库里还在的引用 + 独有技能），不再数引用条数。
+                  原来数 `skillIds.length`：老工作区里技能生成者指着两条已删的 vendor 记录，
+                  行里写「2 个技能」而点开一条都勾不着（它的三条都是独有技能）。
+                -->
+                {$t('agents.skillCount', { count: a.skillCount ?? a.skillIds.length })}
                 <!-- ★ 记忆条数（0 条不画——空着的时候没有任何信息） -->
                 {#if (a.memoryCount ?? 0) > 0}
                   <span class="mem-count" data-agent-memory-count

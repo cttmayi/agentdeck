@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveLocalPath } from '@agentdeck/skill-source'
 import { agentSkillOwner } from '@agentdeck/domain'
-import type { Agent, Skill } from '@agentdeck/protocol'
+import type { Agent, Conversation, Skill } from '@agentdeck/protocol'
 import { loadInjectableSkills } from './agent-injectable-skills.ts'
 import { platformMemberOf } from './platform-slots.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
@@ -33,6 +33,7 @@ import {
   BUILTIN_EXCLUSIVE_SKILLS,
   VENDORED_DRAFT_SKILL_NAMES,
   VENDORED_SKILLS,
+  pruneDanglingSkillRefs,
   retireLibraryVendoredDraftSkills,
   vendorSkillDir,
 } from './vendor-skills.ts'
@@ -267,8 +268,35 @@ describe('D288：库里的同名旧条目退役（双真相要清掉）', () => 
           createdAt: now,
           updatedAt: now,
         }) as Skill
-      await d.daemon.store.insertSkill(mk('distilly', 'vendor:distilly'))
-      await d.daemon.store.insertSkill(mk('skill-creator', 'mine:skill-creator'))
+      const distillySkill = mk('distilly', 'vendor:distilly')
+      const mineSkill = mk('skill-creator', 'mine:skill-creator')
+      await d.daemon.store.insertSkill(distillySkill)
+      await d.daemon.store.insertSkill(mineSkill)
+
+      /*
+       * ★★ D335：**同时挂在一个智能体和一个对话上**——退役这两条时要连引用一起摘掉。
+       *   老工作区里技能生成者的 `skillIds` 就一直指着这两个已删的 id（使用者看到的
+       *   "提示 2 个技能、点开一条都没有"就是它）。
+       */
+      const agent = await platformMemberOf(d.daemon.store, ws.id, 'assistant')
+      assert.ok(agent, '要有「助手」')
+      await d.daemon.store.insertAgent({
+        ...agent,
+        skillIds: [distillySkill.id, mineSkill.id] as Agent['skillIds'],
+      })
+      const conversation = {
+        id: '01CONV0000000000000000000' as Conversation['id'],
+        workspaceId: ws.id,
+        agentId: agent.id,
+        skillIds: [distillySkill.id] as Conversation['skillIds'],
+        title: '老对话',
+        workDir: null,
+        createdAt: now,
+        updatedAt: now,
+        lastTurnAt: null,
+        turnCount: 0,
+      }
+      await d.daemon.store.insertConversation(conversation)
 
       const retired = await retireLibraryVendoredDraftSkills({
         store: d.daemon.store,
@@ -277,6 +305,92 @@ describe('D288：库里的同名旧条目退役（双真相要清掉）', () => 
       assert.deepEqual(retired, ['distilly'], '只退役随包装进来的那份')
       const left = (await d.daemon.store.listSkills(ws.id)).map((s) => s.name).sort()
       assert.deepEqual(left, ['skill-creator'], '使用者自己的同名技能不动')
+
+      /*
+       * ★★ D335：**退役只管删记录，摘引用是另一步**（`pruneDanglingSkillRefs`）。
+       *   分成两步是因为判据不同：退役看"名字 + 来源是 vendor:"，摘引用看"库里还有没有这个 id"
+       *   ——后者才能把历史上任何路径留下的悬空引用都收掉（老机器上那两条就是几轮之前退的）。
+       */
+      const pruned = await pruneDanglingSkillRefs({ store: d.daemon.store, workspaceId: ws.id })
+      assert.deepEqual(pruned, { agents: 1, conversations: 1 }, '悬空引用要摘掉')
+      const after = await d.daemon.store.getAgentById(agent.id)
+      assert.deepEqual(
+        after?.skillIds,
+        [mineSkill.id],
+        '留在引用里的只剩使用者自己那份同名技能（它还在库里，是合法引用）',
+      )
+      const conv = await d.daemon.store.getConversation(conversation.id)
+      assert.deepEqual(conv?.skillIds, [], '对话侧也摘干净（否则每轮都静静少注入一条）')
+
+      // 幂等：再跑一次什么都不用摘
+      const again = await pruneDanglingSkillRefs({ store: d.daemon.store, workspaceId: ws.id })
+      assert.deepEqual(again, { agents: 0, conversations: 0 })
+    } finally {
+      await closeDaemon(d)
+    }
+  })
+})
+
+describe('D335：智能体页那行「N 个技能」说的是"真挂着的"', () => {
+  /**
+   * ★★★ 使用者报的现象：「技能生成者有 BUG，提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除」。
+   *
+   * 那个 2 是**引用条数**（`skillIds.length`），而那两条引用指着早已删掉的 vendor 记录
+   * ⇒ 界面上写着 2、点开一条都勾不着，而它真正的三条（distilly / skill-creator / grilling）
+   * 是**独有技能**，根本不走 `skillIds`。
+   *
+   * 这里钉两件事：
+   *   ① 服务端给的 `skillCount` = 库里还在的引用 + 独有技能（列表与详情同一口径）；
+   *   ② 悬空引用在启动时被摘掉（`pruneDanglingSkillRefs`），所以那个数不会再被空气撑大。
+   */
+  test('★★★ 技能生成者：列表与详情都报 3（三条独有技能），不是引用条数', async () => {
+    const d = await openDaemon()
+    try {
+      const list = (await (await fetch(`${d.daemon.url}/api/agents`)).json()) as {
+        agents: Array<{ id: string; slot?: string | null; skillCount?: number; exclusiveSkillCount?: number }>
+      }
+      const row = list.agents.find((a) => a.slot === 'drafter')
+      assert.ok(row, '要有技能生成者')
+      assert.equal(row.exclusiveSkillCount, 3, '三条独有技能（D334 起是 distilly + skill-creator + grilling）')
+      assert.equal(row.skillCount, 3, '总数 = 库引用 0 + 独有 3')
+
+      const one = (await (await fetch(`${d.daemon.url}/api/agents/${row.id}`)).json()) as {
+        skillCount?: number
+        exclusiveSkillCount?: number
+      }
+      assert.equal(one.skillCount, row.skillCount, '详情与列表同一口径（两处都画这个数字）')
+      assert.equal(one.exclusiveSkillCount, row.exclusiveSkillCount)
+    } finally {
+      await closeDaemon(d)
+    }
+  })
+
+  test('★★★ 指着"不存在的技能"的引用会被摘掉（agent 与对话）', async () => {
+    const d = await openDaemon()
+    try {
+      const ws = await workspaceOf(d.daemon.store)
+      const agent = await platformMemberOf(d.daemon.store, ws.id, 'assistant')
+      assert.ok(agent, '要有「助手」')
+      // 造两条空气引用（正是老工作区里那两条的形状：id 还在、库记录早没了）
+      await d.daemon.store.insertAgent({
+        ...agent,
+        skillIds: ['01GONE00000000000000000000', '01ALSOGONE0000000000000000'] as Agent['skillIds'],
+      })
+      const pruned = await pruneDanglingSkillRefs({ store: d.daemon.store, workspaceId: ws.id })
+      assert.deepEqual(pruned, { agents: 1, conversations: 0 }, '改了一条记录')
+      const after = await d.daemon.store.getAgentById(agent.id)
+      assert.deepEqual(after?.skillIds, [], '空气引用摘干净')
+
+      /*
+       * 界面那个数跟着走：助手自己还挂着一条独有技能（`grilling`），所以是 **1**——
+       * 两条空气引用不许再撑数（摘之前那个数是 3）。
+       */
+      const list = (await (await fetch(`${d.daemon.url}/api/agents`)).json()) as {
+        agents: Array<{ id: string; skillCount?: number; exclusiveSkillCount?: number }>
+      }
+      const row = list.agents.find((a) => a.id === agent.id)
+      assert.equal(row?.skillCount, 1, '只剩它自己那条独有技能')
+      assert.equal(row?.skillCount, row?.exclusiveSkillCount, '库引用那一半已经是 0')
     } finally {
       await closeDaemon(d)
     }

@@ -1296,7 +1296,9 @@
           memory: draft.memoryEnabled
             ? $t('agents.headMemoryOn', { n: String(activeMemRows.length) })
             : $t('agents.headMemoryOff'),
-          skills: String(draft.skillIds.length),
+          // ★ D335：编辑时是活数（勾一条 +1）——所以取"选中的库引用 + 独有技能"，
+          //   不能直接用服务端的 `skillCount`（那份是打开页面那一刻的数）。
+          skills: String(draft.skillIds.length + (agent?.exclusiveSkillCount ?? 0)),
         })}
         <!-- ★ D298：短 id（点一下复制完整 id）——与聊天/任务/技能/编排/定时任务同一条规矩。
              只放在**栏头副题**里：列表行那份副信息已经挤了四样（指令摘要 + 技能数 +

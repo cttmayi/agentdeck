@@ -268,6 +268,27 @@ export async function listExclusiveSkillBodiesIn(
   return out
 }
 
+/**
+ * 只要**名字**的版本（D335）：列表页数数用，不读正文。
+ *
+ * 判据与 `listExclusiveSkillBodiesIn` 一致（没有 `SKILL.md` 的目录不算一条技能），
+ * 只是不做读文件那一步——那条路上的代价全在读文件上。
+ */
+export async function listExclusiveSkillNamesIn(skillsDirectory: string): Promise<string[]> {
+  let names: string[]
+  try {
+    names = await readdir(skillsDirectory)
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const name of names) {
+    if (name.startsWith('.')) continue
+    if (await exists(join(skillsDirectory, name, 'SKILL.md'))) out.push(name)
+  }
+  return out.sort()
+}
+
 /*
  * ★ D228：下面三个（连同上面的 list）改成**吃目录**的 "In" 版。
  *

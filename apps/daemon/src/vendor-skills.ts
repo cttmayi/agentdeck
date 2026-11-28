@@ -23,7 +23,7 @@
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { agentSkillOwner, type Store } from '@agentdeck/domain'
-import type { AgentId, WorkspaceId } from '@agentdeck/protocol'
+import type { Agent, AgentId, Conversation, WorkspaceId } from '@agentdeck/protocol'
 import type { BuiltinKind } from './builtin-drafter.ts'
 import { resolveLocalPath } from '@agentdeck/skill-source'
 
@@ -212,4 +212,60 @@ export async function retireLibraryVendoredDraftSkills(input: {
     if (removed) retired.push(skill.name)
   }
   return retired
+}
+
+/** 这一轮摘掉了多少处**悬空引用**（每项是"改了几条记录"，不是"摘了几个 id"）。 */
+export type PruneResult = { agents: number; conversations: number }
+
+/**
+ * **摘掉指向"已经不存在的技能"的引用**（D335）。
+ *
+ * 使用者报的现象：「技能生成者有 BUG，提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除」。
+ * 查实：那两条 vendor 记录早在 D288 就**已经从库里删掉**了，但删的时候没人摘引用 ⇒
+ * 技能生成者的 `Agent.skillIds` 里留着两个指向空气的 id，于是
+ *   · 智能体页那行写着「2 个技能」，点开一条也勾不着（它真正的三条是**独有技能**，不走 skillIds）；
+ *   · 每轮注入都要去查这两条不存在的技能，查不到就**静静少给**——最难查的一类症状
+ *     （`docs/reference/skills.md` 里那条纪律专门写过："静默删掉一条还被引用的东西，
+ *     症状会在很久以后才出现（而且看起来像技能坏了）"）。
+ *
+ * 为什么判据是"**库里没有这个 id**"而不是"这一轮退役了哪几条"：前者是**当前事实**，
+ * 一次就能把历史上所有路径留下的悬空引用都修掉（老机器上那两条就是几轮之前退的，
+ * 按"这一轮退役了谁"来摘，永远修不到它们）。而"库里没有 ⇒ 用不上"是恒真的：
+ * 引用的唯一用途就是解析成一条库技能，解析不出来这条引用就是空气。
+ *
+ * 独有技能不受影响：它们**不在** `skillIds` 里（按 owner 目录解析），不会被误摘。
+ *
+ * `DELETE /api/skills/:id` 那条路由本身有"还被谁挂着就拒"的守卫，所以正常卸载不会制造悬空；
+ * 会产生悬空的只有绕过守卫的那条路（D288 的退役）。这里做的是**收尾**，不是主路径。
+ *
+ * ⚠️ 幂等：摘干净之后下一次启动是 no-op（0/0）。
+ */
+export async function pruneDanglingSkillRefs(input: {
+  store: Store
+  workspaceId: WorkspaceId
+}): Promise<PruneResult> {
+  const { store, workspaceId } = input
+  const live = new Set((await store.listSkills(workspaceId)).map((s) => s.id as string))
+  const dead = (id: string): boolean => !live.has(id)
+  let agents = 0
+  let conversations = 0
+  for (const agent of await store.listAgents(workspaceId)) {
+    if (!agent.skillIds.some((id) => dead(id as string))) continue
+    await store.insertAgent({
+      ...agent,
+      skillIds: agent.skillIds.filter((id) => !dead(id as string)) as Agent['skillIds'],
+      updatedAt: Date.now(),
+    })
+    agents += 1
+  }
+  for (const conversation of await store.listConversations(workspaceId)) {
+    const ids = conversation.skillIds ?? []
+    if (!ids.some((id) => dead(id as string))) continue
+    await store.insertConversation({
+      ...conversation,
+      skillIds: ids.filter((id) => !dead(id as string)) as Conversation['skillIds'],
+    })
+    conversations += 1
+  }
+  return { agents, conversations }
 }
