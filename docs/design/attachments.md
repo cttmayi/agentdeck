@@ -1,6 +1,6 @@
 # 通用附件（Attachment）：引用对话 + 上传文件/目录，一条通道
 
-> 状态：**设计稿 v2，未实施**（2026-11）。实施时补决策号 **D337**（§16）与判据。
+> 状态：**设计稿 v3，未实施**（2026-11，四条已拍板见 §10）。实施时补决策号 **D337**（§16）与判据。
 >
 > 这份文档回答五件事：① 现在"引用对话"与"上传"为什么是两条各长各的路、坏在哪；
 > ② 统一成**一个附件模型 + 一个端点 + 一处落盘**之后长什么样（**分支点只有两处**）；
@@ -104,18 +104,24 @@ POST /api/conversations/:id/attachments
 
 ---
 
-## 3. 落盘：一个根，索引跟着它的 kind 走
+## 3. 落盘：一个根（工作目录下的 `attachments/`），索引跟着它的 kind 走
 
 ```
-<工作目录>/material/attachments/
+<工作目录>/attachments/
   quoted/
     00-README.md                       ← **引用的索引**（它就该在 quoted/ 里）
     <标题-短id>.md                     ← 可读版（原话 + 回答，工具记录折成一行）
     <标题-短id>/raw/<轮次>.md          ← 原始记录（证据）
   files/
     需求.pdf                           ← 单文件
-    设计稿/ a.md  b/ c.png             ← 目录（整棵，按相对路径）
+    设计稿/ a.md  b/ c.png             ← 目录（整棵，保留子路径）
 ```
+
+根就挂在**工作目录第一层**（使用者 2026-11 定：「不是 `material/attachments/`，改成 `attachments/`」）。
+两个理由：① `material/` 是**平台维护的资料**（`material/skill/`、`material/available.md`，由
+`seedMaterial` 覆盖写、顶层 `README.md` 只有一个写者）——附件是**这一次的输入**，与它们不是
+一类东西，混进去会让"平台给的知识"与"人给的料"长得一样；② 挂在第一层，模型 `ls` 一眼就看到，
+人也能直接翻、直接删。
 
 - **没有顶层 `attachments/00-README.md`**。理由就是使用者那句：索引是**某个 kind 自己的**
   事——引用的索引里有"哪几轮、可读版在哪、raw 在哪"，文件没有等价的索引，硬凑一个顶层
@@ -125,9 +131,9 @@ POST /api/conversations/:id/attachments
   第二份清单，迟早和 ④ 说的不一样。
 - 老的 `uploads/` 与 `material/quoted/` **不迁**（历史证据不动）。老的 `uploads/` 里那些
   文件**已经不是"这一轮新加的"**，所以也不会进 ④——需要的话人重新选一次。
-- 为什么挂在 `material/` 下：那是"这次带的料"的既有词汇（`material/skill/`、`material/quoted/`、
-  `material/available.md`），而且顶层 `material/README.md` **只有一个写者**（`seedMaterial`）——
-  附件写自己的子目录，两个写者永不碰同一个文件（D336 为引用定下的同一条纪律）。
+- **老的引用素材还在 `material/quoted/`**（D336 落在那里）——**不迁**：历史证据不动，老对话里
+  那几份路径只活在历史消息里（模型读到的是当时的事实）。新写入一律走 `attachments/quoted/`。
+  两个老目录（`material/quoted/`、`uploads/`）都是人能直接看、直接删的。
 
 ---
 
@@ -171,19 +177,20 @@ BLOCK_LABELS    = { attachments: '④ 附件' }
 ```markdown
 # 这一轮新加的附件
 
-- 《调研 AI 大厂》（整段，12 轮）→ `material/attachments/quoted/调研-AI-大厂-F775Z8.md`
+- 《调研 AI 大厂》（整段，12 轮）→ `attachments/quoted/调研-AI-大厂-F775Z8.md`
   （完整原始记录在同名目录 `raw/` 下，要证据时才读）
-- `需求.pdf`（2.1 MB，二进制）→ `material/attachments/files/需求.pdf`
-- `设计稿/`（12 个文件）→ `material/attachments/files/设计稿/`
-
-这些**不是**你在这个对话里说过的话；写依据时按每份文件头的出处说。
+- `需求.pdf`（2.1 MB，二进制）→ `attachments/files/需求.pdf`
+- `设计稿/`（12 个文件）→ `attachments/files/设计稿/`
 ```
 
 三条硬要求（都会写成判据）：
 
 1. **每个附件必须写出落地路径**。"说了有料、却不给路"比不说更坏——模型会去找，找不到就编。
 2. **空附件 ⇒ 整块不发**。所以**没有附件的轮次，`prompt` 与使用者那句话逐字节相同**。
-3. 那句"不是你说的话"**从代码搬进模版**：设置页能改、能删。
+3. 默认文案**只有清单、不写"这些不是你在这个对话里说过的话"**（使用者 2026-11：「先不加了」）。
+   ⚠️ 那层保护**没有丢**：它现在在**引用那几份文件自己的文件头**里（D336 的可读版第一段就写着
+   "来自另一个对话、不是你在本对话说过的话"）——**逐份声明**比在 ④ 里说一句更准（一条对话可以
+   同时挂着文件与引用，只看 ④ 那句话分不清哪份是哪个来路）。想加回那句话，人自己在模版里写。
 
 ### 4.4 投递档（A / B）
 
@@ -204,7 +211,7 @@ attachments: [...],           // 交给投递层，由 ④ 块渲染
 ```
 
 并且 `submitChatTurn` **不再落盘**（那是 attach 时刻的事，见 §5.1），只做两件事：
-校验路径（不信任客户端：`files` 必须都在本对话工作目录的 `material/attachments/` 下且存在）、
+校验路径（不信任客户端：`files` 必须都在本对话工作目录的 `attachments/` 下且存在）、
 写 `ChatTurn.attachments`。
 
 ---
@@ -226,7 +233,7 @@ attachments: [...],           // 交给投递层，由 ④ 块渲染
 因为"写盘失败"把整轮吞掉（今天引用那条路就有这个降级分支：写失败 → 撤指针）。
 
 ⚠️ 代价说清：**落了盘又被移除的附件会留在盘上**（移除 chip 不删文件）。这是故意的——删文件
-是不可逆动作，而"多一个没人引用的文件"无害；真要清理，`material/attachments/` 是人能直接看
+是不可逆动作，而"多一个没人引用的文件"无害；真要清理，`attachments/` 是人能直接看
 能直接删的目录。
 
 ### 5.2 附件条：一个条，三种来源
@@ -244,19 +251,13 @@ attachments: [...],           // 交给投递层，由 ④ 块渲染
 - chip 状态：上传中 / 失败（就地报错，不弹窗）；点 × 只移除引用，不删文件；
 - 发送后**清空 chip**（属于那一轮）；切对话也清空（D321 同一条纪律）。
 
-### 5.3 新建对话页也要能上传
+### 5.3 新建对话页：**本次不做**（使用者 2026-11：「算了，新建对话先不可加文件了」）
 
-使用者 2026-11：「在新建对话页面，增加一个可以上传文件的界面」。
+起草态（还没有对话、只有一条输入框）**不挂附件条**。要带料就先按「创建对话」建出这条 item
+（D220 的空对话），再在对话页里传——路径只有一条，平台不用为"还没有对话"准备第二个落点。
 
-难点：起草态**还没有对话**，而落盘要工作目录。两条路：
-
-| 做法 | 怎么走 | 代价 |
-|---|---|---|
-| **A. 第一次 attach 就把这条对话建出来**（建议） | 草稿态点上传/引用 ⇒ 先 `POST /api/conversations`（`text` 空 = D220 的空对话，本来合法）⇒ 拿到 id 与工作目录 ⇒ 正常走 §5.1 | 列表里会出现一条马上就被用的是"未命名对话"；点了又放弃则留下一条空对话（可删） |
-| B. 暂存区再搬 | 先落到 `<workRoot>/_drafts/<draftId>/`，建对话时整棵搬进去 | 多一个"搬"的分支（与"分支点只有两处"相冲），还得管暂存目录的清理与跨目录引用 |
-
-选 **A**：它就是"流程同一"——起草态与已建对话走同一条路，只差"第一条对话由平台顺手建出来"。
-B 会在最不该加分支的地方（落盘）加一个分支。
+⚠️ 这条边界要写进界面判据：**起草态不出现附件条**（免得人以为能传、点了没反应）。
+二期若要支持，做法已经想过（attach 时顺手建空对话），但那是另一件事，本次不引入。
 
 ---
 
@@ -281,14 +282,15 @@ B 会在最不该加分支的地方（落盘）加一个分支。
 | 4 | ④ **只含本轮新增**：上一轮的附件不出现在这一轮的 ④ 里 | 改成"列全部" ⇒ 红 |
 | 5 | **attach 即落盘**：调完端点文件就在盘上（不用等 run） | 把落盘挪回 `submitChatTurn` ⇒ 红 |
 | 6 | 三种 kind 各自落对地方：quote → `quoted/`，file → `files/`，dir → `files/<目录名>/`（递归、保留子路径、同名 `-2`） | 让 dir 拍平成单层 ⇒ 红 |
-| 7 | 落盘**不能逃出** `material/attachments/`（`..`、绝对路径、`.agentdeck/` 一律拒） | 放宽守卫 ⇒ 红 |
+| 7 | 落盘**不能逃出** `attachments/`（`..`、绝对路径、`.agentdeck/` 一律拒） | 放宽守卫 ⇒ 红 |
 | 8 | 设置页能改 ④、能恢复默认；空串 = 平台默认 | 变量表里删掉 `attachments` ⇒ 保存报错 |
 | 9 | 附件条在输入条**上方**、chip 可移除、发送后清空、切对话清空 | 塞进输入框 ⇒ 探针量行高 |
-| 10 | **新建对话页**也能上传，且第一条消息就带着它 | 起草态不挂附件 ⇒ 红 |
+| 10 | **起草态（新建对话页）不出现附件条**——本次刻意不支持，界面也不许暗示支持 | 起草态画出附件条 ⇒ 红 |
 | 11 | 老记录（只有 `quotedTurns`）回看时照常显示"这一轮引用了…" | 删掉映射 ⇒ 红 |
 
 探针（`probe:layout`）：新增 `chat.attachBarAboveComposer` / `chat.attachChipRemovable` /
-`chat.attachClearedOnSend` / `chat.newConvUpload`；既有的 `chat.quotedBlock*` 三条不动。
+`chat.attachClearedOnSend` / `chat.attachBarAbsentOnDraft`（起草态没有附件条）；
+既有的 `chat.quotedBlock*` 三条不动。
 
 ---
 
@@ -296,8 +298,8 @@ B 会在最不该加分支的地方（落盘）加一个分支。
 
 | 期 | 内容 |
 |---|---|
-| **Phase 1**（本稿） | `Attachment`（含 **`dir`**）+ `ChatTurn.attachments`（`quotedTurns` 只读兼容）；`POST …/attachments` 一个端点三种 kind；落盘统一到 `material/attachments/{quoted,files}`；**第 ④ 块**（`TEMPLATE_VARIABLES` / `validateTemplate` / `DEFAULT_TEMPLATES` 两份 + 设置页第 4 个块页签 + 工作区两个新字段）；附件条（引用 / 文件 / 目录）；**新建对话页也能传**；判据 11 条 + 探针 4 条 |
-| **Phase 2** | 任务 / 编排接入：`Run.attachments` / `Issue.attachments`，任务模版里 `{{attachments}}` 生效，新建任务能带文件与目录 |
+| **Phase 1**（本稿） | `Attachment`（含 **`dir`**）+ `ChatTurn.attachments`（`quotedTurns` 只读兼容）；`POST …/attachments` 一个端点三种 kind；落盘统一到 `attachments/{quoted,files}`；**第 ④ 块**（`TEMPLATE_VARIABLES` / `validateTemplate` / `DEFAULT_TEMPLATES` 两份 + 设置页第 4 个块页签 + 工作区两个新字段）；附件条（引用 / 文件 / 目录，**只在已建对话的页面上**）；判据 11 条 + 探针 4 条 |
+| **Phase 2**（暂缓，使用者 2026-11：「暂时不做，后面再考虑」） | 任务 / 编排接入：`Run.attachments` / `Issue.attachments`，任务模版里 `{{attachments}}` 生效，新建任务能带文件与目录 |
 | **Phase 3**（可选） | 图片内联预览、超大目录的按需部分上传、按类型给"读法"（pdf → 先转文本） |
 
 Phase 1 刻意不动任务页：先把一条路做透、判据立住，再照它接第二条（D255→D256→D324 都是这么走的）。
@@ -311,7 +313,7 @@ Phase 1 刻意不动任务页：先把一条路做透、判据立住，再照它
 | `packages/protocol` | `Attachment`；`ChatTurn.attachments`；`Workspace` 加 `chatAttachmentsTemplate` / `executeAttachmentsTemplate`（PATCH 语义：空串 = 回默认） |
 | `packages/agent-core` | `TemplateBlock` / `BlockTemplates` / `TEMPLATE_BLOCKS` / `BLOCK_ORDER` / `BLOCK_LABELS` / `TEMPLATE_VARIABLES`（+`attachments`）/ `validateTemplate` / `DEFAULT_TEMPLATES`（chat + execute 各一份 ④）/ `buildBlocks` / `renderDelivery` A·B 两侧 / 老模版迁移（不写 ④ 也照常渲染） |
 | `apps/daemon` | 新 `attachments.ts`（三 kind 落盘 + 统一守卫）；`quoted-material.ts` 保留渲染、落盘改用新根；`workdir-upload.ts` 扩成 file/dir；新路由 `POST …/attachments`（取代 `/upload`）；`chat.ts` 删指针拼接、删落盘、改交 `attachments`；`server.ts`（turn 路由 / 模版读写 / 新建对话页那条路） |
-| `apps/web` | `AttachmentBar.svelte`（新，含"传文件 / 传目录"两个入口）；`Chat.svelte`（附件条 + 起草态 attach 触发建对话）；`WorkspaceSettings.svelte`（第 4 个块页签）；`api.ts` 类型；i18n 一组新词条（含 `tpl.settings.tabAttachments`） |
+| `apps/web` | `AttachmentBar.svelte`（新，含"传文件 / 传目录"两个入口）；`Chat.svelte`（附件条：**只在已建对话时出现**；起草态不挂）；`WorkspaceSettings.svelte`（第 4 个块页签）；`api.ts` 类型；i18n 一组新词条（含 `tpl.settings.tabAttachments`） |
 | 判据 | daemon 一组新用例 + `chat-e2e` 两条"逐字"（有 / 无附件） |
 | 探针 | 4 条新增；既有 `quotedBlock*` 不动 |
 | 文档 | 本文；`README` 地图与进行中；`requirements.md` §16 的 D337；`ui-style.md` 输入条那一族 + 附件条；`architecture.md` 里若干"三块"的说法（**一次原子改动**，否则会出现"界面有第四个页签、服务端只认三个"的半截状态——S6 那个 `review` 页签就是这么来的） |
@@ -330,14 +332,15 @@ Phase 1 刻意不动任务页：先把一条路做透、判据立住，再照它
 
 ---
 
-## 10. 需要拍板
+## 10. 已定（2026-11 使用者拍板）
 
-| # | 岔口 | 建议 |
+| # | 岔口 | 定了什么 |
 |---|---|---|
-| 1 | ④ 默认带不带"这些不是你在这个对话里说过的话"那句 | **带**（防"把别人的话当自己的上文"，默认该保护人） |
-| 2 | 新建对话页走 A（attach 时顺手建对话）还是 B（暂存后搬） | **A** |
-| 3 | `dir` 的落点是 `files/<目录名>/…`（保留子路径）还是拍平 | **保留**（拍平会撞名、也丢结构） |
-| 4 | Phase 2（任务/编排）现在一起做吗 | **分开**（先把聊天这条做透） |
+| 1 | ④ 默认文案要不要那句"这些不是你在这个对话里说过的话" | **不要**（「先不加了」）——那层保护改由**引用文件自己的文件头**承担（见 §4.3） |
+| 2 | 新建对话页要不要能加附件 | **不要**（「算了，新建对话先不可加文件了」）——起草态不画附件条，要带料就先「创建对话」 |
+| 3 | `dir` 的落点 | **保留子目录**（`files/<目录名>/…`），不拍平 |
+| 4 | Phase 2（任务 / 编排）现在一起做吗 | **暂缓**（「暂时不做，后面再考虑」） |
+| 5 | 落盘根 | **`attachments/`**（工作目录第一层），**不是** `material/attachments/` |
 
 ---
 
@@ -348,6 +351,18 @@ Phase 1 刻意不动任务页：先把一条路做透、判据立住，再照它
 | ① 「`00-README.md` 是做什么的，如果是 for 引用对话的，就要放 `quoted` 目录里面」 | **删掉顶层 `attachments/00-README.md`**；索引只留在 `quoted/00-README.md`（它本来就该在那儿）；`files/` 不设索引，④ 块就是清单 |
 | ② 「流程同一，分支点是否只包括传一份对话的转换、传一个文件的复制」 | **是**：§2.3 明写两个分支点（quote = 转换 / file·dir = 复制），其余全同；API 也收成**一个端点** |
 | ③ 「这次把 dir 类型加上（在上传目录中）」 | Phase 1 就含 `kind:'dir'`（`webkitdirectory`，递归落 `files/<目录名>/`），并进判据 6 |
-| ④ 「新建对话页面增加上传文件的界面」 | §5.3：起草态 attach ⇒ 顺手建出空对话（D220 合法），走同一条落盘路 |
+| ④ 「新建对话页面增加上传文件的界面」 | ~~v2：起草态 attach ⇒ 顺手建空对话~~ ⇒ **v3 改为本次不做**（§5.3、§10 第 2 条） |
 | ⑤ 「CLI 输入不要每次传全部文件信息，只传本轮新添加的」 | §4.2：`ChatTurn.attachments` 与 ④ 块**只装本轮新增**；历史附件仍在盘上、不重复宣告 |
 | ⑥ 「不要懒加载，立刻上传，而不是等 CLI 执行」 | §5.1：**选的那一刻就落盘**；`submitChatTurn` 不再落盘，只校验路径 + 写记录（连引用那条"写失败撤指针"的降级分支一起消失） |
+
+---
+
+## 12. 本稿相对 v2 的改动（2026-11 四条拍板 + 路径改名）
+
+| 改动 | 落点 |
+|---|---|
+| 落盘根 `material/attachments/` → **`attachments/`**（工作目录第一层） | §3、§4.3 的清单、§6 判据 7、§7、§8 |
+| ④ 默认文案**去掉**"这些不是你在这个对话里说过的话"那句 | §4.3（保护改由引用文件自己的文件头承担，逐份声明更准） |
+| **新建对话页不做附件**（起草态不画附件条） | §5.3、§6 判据 10、§7 Phase 1、§8 web 那一行 |
+| `dir` **保留子目录** | 已是 v2 的形状，本稿确认；§6 判据 6 |
+| Phase 2（任务 / 编排）**暂缓** | §7 |
