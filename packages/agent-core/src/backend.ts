@@ -51,6 +51,17 @@ export interface RpcDeliveryNote {
    * 于是 `thread/start` 与 `turn/start` 在日志里长得一样：**先原文、再逐字比对的结论**。
    */
   sentSystemText?: string
+  /**
+   * ★★ D363：这一帧的 `headline` **不用进日志**（它只是承载 `sentText` 的载体）。
+   *
+   * `turn/start` 的正文原来要两条说明：`→ turn/start（…）` 与
+   * `↓ 已写入 codex stdin：整帧 N 字节…`——同一件事说两遍。现在前者留着（它带
+   * method / 字符数 / cwd），后者的**字节数**并进"已写入 CLI stdin 的原文"那一行的
+   * 标题里，headline 本身不再打。
+   */
+  quiet?: boolean
+  /** ★ D363：整帧字节数（`turn/start` 的那一帧），并进原文标题。 */
+  sentBytes?: number
 }
 
 export interface ExecOptions {

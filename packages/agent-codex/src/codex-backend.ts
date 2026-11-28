@@ -113,9 +113,10 @@ function reportSentTurnInput(
     opts.onRpcFrame({
       direction: 'out',
       method: 'turn/start',
+      // ★ D363：这条是"为什么没打正文"的说明，跟着 `→ turn/start` 那行走，不单独成行
       headline:
-        `↓ 已写入 codex stdin（turn/start，${String(Buffer.byteLength(line, 'utf8'))} 字节）：` +
-        `input 有 ${String(input.length)} 段，只有 1 段时才会把正文打出来`,
+        `（input 有 ${String(input.length)} 段，只有 1 段时才把正文打出来；` +
+        `整帧 ${String(Buffer.byteLength(line, 'utf8'))} 字节）`,
     })
     return
   }
@@ -123,10 +124,15 @@ function reportSentTurnInput(
   opts.onRpcFrame({
     direction: 'out',
     method: 'turn/start',
-    headline:
-      `↓ 已写入 codex stdin：整帧 ${String(Buffer.byteLength(line, 'utf8'))} 字节，` +
-      `其中 input[0].text 共 ${String(text.length)} 字符（下面这段是**从写出去的那一行里抠出来的**）`,
+    /*
+     * ★★ D363（使用者："B 按你建议"）：这条 headline **不再进日志**——它原来和
+     *   `→ turn/start（…）` 说的是同一件事（这一帧带了多少）。字节数并进
+     *   "已写入 CLI stdin 的原文"那一行的标题里，信息不丢、行数少一条。
+     */
+    headline: '',
+    quiet: true,
     sentText: text,
+    sentBytes: Buffer.byteLength(line, 'utf8'),
   })
 }
 

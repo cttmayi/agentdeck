@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **日志瘦身收口（D363）**（2026-11，✅ 已实施） | 你说「A 留第二遍，开头那个也不需要；B 按你建议」。A：块原文只留**输入点**那一遍（cli 形状的 runtime 除外——它们的输入点不回显），顺手把 `taskBlock` 从「从日志反推」改成「直接传 `delivery.blocks.task`」（D281 的教训）。B：三处重复说明合并（stdin 帧说明 / 比对尾巴 / 进程结束+用量） | [`./design/architecture.md`](./design/architecture.md) §6.3 |
 | **平台记录瘦身（D362）**（2026-11，✅ 已实施） | 你说「我想去掉冗余信息，你先列给我」。量了真机 60 条 run（1815 条 status / 829 KB）后按你选的做：**环境注记合成一行**（异常才详说）、**删掉收尾那条「已移除注入的 skill」**、**stderr 只留 error/warn 这类**（其余计数）。没做的两条：开头块与输入点原文二选一（A）、合并 stdin 帧说明/比对尾巴/进程结束+用量（B） | [`./design/architecture.md`](./design/architecture.md) §8.1 |
 | **设定在输入点也看得见（D361）**（2026-11，✅ 已实施） | 你问「设定在输入 codex CLI 的时候是怎么输入的，建议在输入点上可以看到」。查实：**任务**那一半（`turn/start`）一直会打原文 + 逐字比对，而**设定**（`thread/start.baseInstructions`）只有字符数、原文只在日志开头提前打印过。现在两半一样：`thread/start` 那一帧也打「已挂到线程上的指令原文」+ 「✓ … ① 设定（逐字相同）」 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **① 框架 与 ② 身份 合成「① 设定」（D360）**（2026-11，✅ 已实施） | 你问「① 框架 和 ② 身份 是否可以合并成 1 个」。查下来**这道边界在投递上不存在**：A 档（claude/codex）发出去的就是 `frame + '\n\n' + identity` 一个 system 串；只有 B 档与**日志**里才看得见分块。现在三块 → 两块（**块 = 投递通道**）：① 设定（框架+身份）→ 系统提示，② 任务 → 用户消息；设置页 3 页签 → 2。⚠️ 代价：设定框是整块替换，自定义时没写 `{{identity}}` ⇒ 该 agent 的指令不进投递（判据钉着） | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §2 |

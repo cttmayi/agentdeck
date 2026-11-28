@@ -305,6 +305,9 @@ describe('★ 分批第 44 批：JSON-RPC 摘要要报给调用方（service 形
         sentText?: string
         /** ★ D361：`thread/start` 挂上去的指令原文 */
         sentSystemText?: string
+        /** ★ D363：这一帧的 headline 不进日志（只承载正文），以及整帧字节数 */
+        quiet?: boolean
+        sentBytes?: number
       }> = []
       const opts = execOpts({
         workDir,
@@ -349,17 +352,18 @@ describe('★ 分批第 44 批：JSON-RPC 摘要要报给调用方（service 形
       assert.equal(sent.length, 1, `只该有 turn/start 带正文，实际 ${String(sent.length)} 条`)
       assert.equal(sent[0]?.method, 'turn/start')
       assert.equal(sent[0]?.sentText, '把 a.txt 读完', 'sentText 必须是**原样**的 input 文本')
-      /**
-       * ★ 分批第 46 批（使用者：「尽量在发送的位置直接打，保证真实性」）：
-       * 正文必须是**从写进 stdin 的那一行字节里**抠出来的，而不是"我们打算发的那份"。
-       * 报出来的标题要说清这一点，并带上整帧的字节数（能对上"发出去的确实是这一帧"）。
+      /*
+       * ★ 分批第 46 批（使用者：「尽量在发送的位置直接打，保证真实性」）：正文必须是
+       *   **从写进 stdin 的那一行字节里**抠出来的，而不是"我们打算发的那份"。
+       * ★★ D363（使用者："B 按你建议"）：这一帧的 headline **不再进日志**（它与
+       *   `→ turn/start（…）` 重复），改由 `quiet` 标记 + `sentBytes` 承载：
+       *   整帧字节数并进"已写入 CLI stdin 的原文"那一行的标题里。
        */
-      assert.match(
-        sent[0]?.headline ?? '',
-        /已写入 codex stdin/u,
-        `标题要说明它是从写出去的那一行里取的：${sent[0]?.headline ?? ''}`,
+      assert.equal(sent[0]?.quiet, true, '这一帧只是承载正文的载体，headline 不进日志')
+      assert.ok(
+        typeof sent[0]?.sentBytes === 'number' && sent[0]!.sentBytes! > 0,
+        `要带上整帧字节数（能对上"发出去的确实是这一帧"）：${String(sent[0]?.sentBytes)}`,
       )
-      assert.match(sent[0]?.headline ?? '', /字节/u, '要带上整帧字节数')
     } finally {
       await cleanup(workDir)
     }

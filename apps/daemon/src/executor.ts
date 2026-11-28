@@ -60,7 +60,7 @@ const LANGUAGE_NAME: Record<'zh' | 'en', string> = {
 }
 import { checkEnvironment } from './environment.ts'
 import { attachmentViewsOf } from './attachments.ts'
-import { lastTextOf, taskBlockOf } from './run-text.ts'
+import { lastTextOf } from './run-text.ts'
 import { ensureWorkDir, resolveWorkDir } from './workdir.ts'
 import {
   listActiveMemory,
@@ -1356,6 +1356,14 @@ export class RunExecutor {
       // ★ 分批第 74 批：A 档有**两条**通道，日志必须说清走的是哪条——
       //   否则"①② 到底每轮重发还是挂在线程上"只能靠翻适配器代码才知道。
       const threadChannel = runtime.descriptor.threadInstructions?.param ?? null
+      /*
+       * ★★★ D363：**这个 runtime 会不会在输入点把正文回显出来**（codex 会：`thread/start`
+       *   的指令与 `turn/start` 的 input 都有专门一行原文；claude / generic 不会）。
+       *   决定了"开头还要不要那份块原文"——见下面那段长注释。
+       */
+      const echoesAtInputPoint = runtime.descriptor.kind === 'service'
+      // ★ D363：任务块直接留给收尾写摘要（不再从日志里捞，见 `#taskBlocks` 的说明）
+      this.#taskBlocks.set(runId, delivery.blocks.task)
       const modeLabel =
         delivery.mode === 'A'
           ? threadChannel === null
@@ -1371,7 +1379,9 @@ export class RunExecutor {
            *   沉淀退场 ⇒ 没有 run 会带着这个类型产生（协议枚举留着只为读历史记录），
            *   那一档日志**永远不会打印**，删掉。
            */
-          : `第一句话（${modeLabel}，以下就是交给 CLI 的全部内容）：`,
+          : echoesAtInputPoint
+            ? `第一句话（${modeLabel}）——原文见下面的输入点：`
+            : `第一句话（${modeLabel}，以下就是交给 CLI 的全部内容）：`,
       )
       // ★ 三块**分开、带名字**进日志（2026-09 的决定；使用者投诉过"只看到框架和
       //   身份、看不到任务"——A 档 ③ 是一条无标签的单行，夹在状态行里认不出来）。
@@ -1382,10 +1392,28 @@ export class RunExecutor {
       // ⚠️ 展示归展示、投递归投递：这里记的是三块**分开**的原文，而真正交给 CLI
       //   的仍是 system/user 两块（见头行）。审计哈希照旧只认 `deliveredBytes()`，
       //   与这三条日志无关。
-      for (const key of BLOCK_ORDER) {
-        const block = delivery.blocks[key]
-        if (isBlankBlock(block)) continue
-        await this.#note(runId, `===== ${BLOCK_LABELS[key]} =====\n\n${block}`)
+      /*
+       * ★★★ D363（使用者："A 留第二遍，开头那个也不需要"）：**开头不再打块原文**。
+       *
+       * 原来这里按 `BLOCK_ORDER` 把两块各自带标签打一遍，而它们在**真正的输入点**
+       * （codex 的 `thread/start` / `turn/start`）又被原样打一遍——同一段文字在一条 run
+       * 的日志里出现两次，占 status 字节的 51%（60 条 run 量到 426 KB / 829 KB）。
+       *
+       * 现在留**输入点那一遍**（它是"真的发出去了"的证据，还带逐字比对），开头只留
+       * 上一行那句"投递档 + 去向"。
+       *
+       * ⚠️ **例外：cli 形状的 runtime 仍然在这里打**。它们的正文不进 JSON-RPC 帧：
+       *   · claude：prompt 走 stdin 的 stream-json，适配器不回显；
+       *   · generic：prompt 是命令行参数（在 `命令行：` 那行里，但和 flag 糊在一起）。
+       *   对这些 runtime 删掉这一遍 = **日志里再也看不到"它被交代了什么"**，
+       *   而那正是 D29 立下的硬约束。所以判据是"这个 runtime 会不会在输入点回显"。
+       */
+      if (!echoesAtInputPoint) {
+        for (const key of BLOCK_ORDER) {
+          const block = delivery.blocks[key]
+          if (isBlankBlock(block)) continue
+          await this.#note(runId, `===== ${BLOCK_LABELS[key]} =====\n\n${block}`)
+        }
       }
 
       await store.transitionRun(runId, 'dispatched', 'running', { startedAt: this.#now() })
@@ -1477,7 +1505,8 @@ export class RunExecutor {
          * 一致就一行话；**不一致才打全文**——那才是需要全文的异常现场。
          */
         onRpcFrame: (note) => {
-          void this.#note(runId, note.headline)
+          // ★ D363：`quiet` 的帧只是承载正文的载体（它的 headline 与 `→ turn/start` 重复）
+          if (note.quiet !== true && note.headline !== '') void this.#note(runId, note.headline)
           /*
            * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在
            *   输入点上，可以看到。当前是提前打印的"）：
@@ -1517,7 +1546,10 @@ export class RunExecutor {
            */
           void this.#note(
             runId,
-            `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符）=====\n\n` +
+            // ★ D363：整帧字节数并进这一行（原来它单独有一条 `↓ 已写入 codex stdin：…`）
+            `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符` +
+              (note.sentBytes === undefined ? '' : `／整帧 ${String(note.sentBytes)} 字节`) +
+              `）=====\n\n` +
               note.sentText,
           )
           const verdict = verifySentText(delivery.user, note.sentText)
@@ -1624,29 +1656,28 @@ export class RunExecutor {
 
       // ★ 退出码也进日志：它是"进程到底怎么结束的"最直接的证据，
       //   而原来它只在失败时以一句话的形式出现
+      /*
+       * ★★ D363（使用者："B 按你建议"）：退出码与用量**并成一行**。
+       *
+       *   原来这是两条（`进程结束：status=… 耗时 N 秒` 与 `用量：输入 … / 输出 …`），
+       *   而它们本来就是"这一次怎么收尾的"同一件事的两半。合并后仍以
+       *   `进程结束：` 开头——那个锚点在判据里用着，且它是最自然的行首。
+       */
+      const usageFact = result.usage
+        ? `${String(result.usage.inputTokens)}→${String(result.usage.outputTokens)} token` +
+          ` · $${(result.usage.costUsdMicros / 1_000_000).toFixed(4)}` +
+          `（${result.usage.costSource === 'provider' ? 'CLI 上报' : '本地估算'}）`
+        : '用量：CLI 没有报告（界面上的用量会是空的，那不是平台漏记）'
       await this.#note(
         runId,
+        // ⚠️ `status=` 这个前缀有判据在用（`waitForText(/进程结束：status=/)`），别改
         `进程结束：status=${result.status}` +
           (result.exitCode !== undefined && result.exitCode !== null
             ? ` exitCode=${result.exitCode}`
             : '') +
-          ` 耗时 ${Math.round(result.durationMs / 1000)} 秒`,
+          ` · ${Math.round(result.durationMs / 1000)} 秒 · ${usageFact}`,
       )
       if (result.usage) registry.emit(runId, { t: 'usage', usage: result.usage })
-
-      // ★ 用量与成本进日志。
-      //
-      //   界面里有，但"这次花了多少"是要和产出一起被回看的——日志是那条时间线。
-      //   CLI 不报告时说一句"没有报告"，因为**空着与没报告不是一回事**：
-      //   前者让人以为是平台没记，后者是上游就没给。
-      await this.#note(
-        runId,
-        result.usage
-          ? `用量：输入 ${result.usage.inputTokens} / 输出 ${result.usage.outputTokens} token，` +
-              `成本 $${(result.usage.costUsdMicros / 1_000_000).toFixed(4)}` +
-              `（${result.usage.costSource === 'provider' ? 'CLI 上报' : '本地估算'}）`
-          : '用量：CLI 没有报告（界面上的用量会是空的，那不是平台漏记）',
-      )
 
       // ★ 「恢复被拒绝」必须与「无法判断」分开报（FR-CLI-06）。
       //
@@ -1921,6 +1952,18 @@ export class RunExecutor {
    */
 
 
+  /**
+   * ★★★ D363：**这次 run 的 ② 任务块原文**（执行期算好，收尾时直接写进结果摘要）。
+   *
+   * 为什么不再从日志里反着捞（`taskBlockOf(messages)`）：
+   *   · D363 之后"开头那份块原文"只在 cli 形状的 runtime 上才有了，service 形状
+   *     （codex）的日志里**没有** `===== ② 任务 =====` 这个锚点——继续捞会捞到空；
+   *   · 更重要的是：`taskBlock` 是**功能数据**（起草页靠它显示"这一轮被交代了什么"），
+   *     而 D281 的教训正是"功能数据不该靠 logs/ 反推"——日志清掉就一起变空。
+   *   手上本来就有 `delivery.blocks.task`，直接传是最省也最不容易错的做法。
+   */
+  readonly #taskBlocks = new Map<RunId, string>()
+
   async #finish(
     runId: RunId,
     terminal: 'completed' | 'failed' | 'cancelled',
@@ -1978,11 +2021,14 @@ export class RunExecutor {
       const messages = await store.listRunMessages(runId)
       await store.writeRunOutcome(runId, {
         finalText: lastTextOf(messages),
-        taskBlock: taskBlockOf(messages),
+        taskBlock: this.#taskBlocks.get(runId) ?? null,
         savedAt: this.#now(),
       })
     } catch (err) {
       this.#deps.onWarn?.(`run ${runId} 的结果摘要落库失败（功能不受影响，但清日志后那段文本会丢）：${String(err)}`)
+    } finally {
+      // ★ D363：用完即删——这张表只服务"这一次收尾"，留着就是一个没人清的泄漏点。
+      this.#taskBlocks.delete(runId)
     }
 
     registry.emit(runId, { t: 'terminal', status: terminal, result, error })

@@ -203,7 +203,7 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
       assert.ok(settingNote!.includes(runId), '这次 run 的 id 要在里面（证明不是别处的旧文本）')
       assert.match(
         text,
-        /✓ 发给 CLI 的内容 = 上面「第一句话」的 ① 设定（逐字相同/u,
+        /✓ 与上面「第一句话」的 ① 设定 逐字相同/u,
         '★ 一行逐字比对，且要说清比的是**设定**那一半（不是笼统的"user 部分"）',
       )
     } finally {

@@ -57,9 +57,9 @@ export function verifySentText(
   if (declared === sent) {
     return {
       identical: true,
-      headline:
-        `✓ 发给 CLI 的内容 = 上面「第一句话」的 ${PART_LABEL[part]}（逐字相同，${String(sent.length)} 字符）` +
-        '——这一行是把"日志里读到的"与"CLI 真收到的"钉在一起的那颗钉子',
+      // ★★ D363：只说结论。原来后面还挂着一句"这一行是把…钉在一起的那颗钉子"——
+      //   那是解释这个设计用的，每轮重复 30 字；要解释就写在文档里。
+      headline: `✓ 与上面「第一句话」的 ${PART_LABEL[part]} 逐字相同（${String(sent.length)} 字符）`,
     }
   }
   /**
