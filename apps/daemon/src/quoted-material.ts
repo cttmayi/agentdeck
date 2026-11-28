@@ -224,8 +224,18 @@ export interface QuotedPiece {
 
 /** 可读版的文件名（`quoted/<目录>.md`）。原始记录在同名目录的 `raw/` 下。 */
 export function readablePathOf(ref: QuotedConversation): string {
-  return `${ATTACHMENTS_ROOT}/${QUOTED_DIR}/${quotedDirOf(ref)}.md`
+  return `${ATTACHMENTS_ROOT}/${QUOTED_DIR}/${quotedDirOf(ref)}/${READABLE_FILE}`
 }
+
+/**
+ * 可读版的文件名（放在**这段对话自己的目录里**）。
+ *
+ * ★★ D346（使用者）：① 「可读版与同名目录并列」看着像两个东西 ⇒ 收进目录；
+ *   ② 名字要**英文**。叫 `transcript.md` 还与仓库里既有的约定一致——
+ *   `MEMORY_TRANSCRIPT_FILE = 'transcript.md'`（整理记忆那一轮读的"整段对话"也是这个形状：
+ *   说话人 + 原话 + 回答）。两处同名，读的人不用再学第二个词。
+ */
+export const READABLE_FILE = 'transcript.md'
 
 /** 原始记录里某一轮的文件名（`quoted/<目录>/raw/<轮次三位>.md`）。 */
 export function rawPathOf(ref: QuotedConversation, seq: number): string {
@@ -382,7 +392,7 @@ export function quoteScopeText(ref: QuotedConversation): string {
  * 把引用落成工作目录里的 `material/quoted/…`，并刷新那个目录自己的索引。
  *
  * 索引按**盘上实际有什么**重扫，而不是只写这次那几段：上一次引用的素材还在
- * （agent 这一轮可能仍要读它），索引不列它就成了"存在但没人知道"。
+ * （agent 这一轮可能仍要读它）——★ D346 起不再维护索引页，见下面那段说明。
  */
 export async function writeQuotedMaterial(params: {
   workDir: string
@@ -391,7 +401,6 @@ export async function writeQuotedMaterial(params: {
 }): Promise<{ files: string[] }> {
   const { workDir, refs, store } = params
   if (refs.length === 0) return { files: [] }
-  const root = join(workDir, ATTACHMENTS_ROOT, QUOTED_DIR)
   const pieces = await quotedMaterialPieces(store, refs)
   // 写入是并发的（份数不多：每段引用 1 份可读版 + 每轮 1 份 raw）
   await Promise.all(
@@ -402,7 +411,6 @@ export async function writeQuotedMaterial(params: {
       await writeFile(abs, piece.text, 'utf8')
     }),
   )
-  await writeFile(join(root, '00-README.md'), await renderIndex(root), 'utf8')
   /*
    * ⚠️ D337：这里原来还返回 `pointer`（拼进 prompt 的那一行）。现在**没有指针**了——
    *   附件清单由模版第 ④ 块渲染（`renderAttachments`），`chat.ts` 一个字都不拼。
@@ -410,48 +418,17 @@ export async function writeQuotedMaterial(params: {
   return { files: pieces.map((p) => p.relPath) }
 }
 
-/** 扫一遍 `material/quoted/` 生成索引（一段对话一行：可读版 + 原始记录在哪）。 */
-async function renderIndex(root: string): Promise<string> {
-  let entries: string[] = []
-  try {
-    entries = (await readdir(root, { withFileTypes: true }))
-      .map((e) => ({ name: e.name, dir: e.isDirectory() }))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((e) => (e.dir ? `${e.name}/` : e.name))
-  } catch {
-    entries = []
-  }
-  const lines: string[] = [
-    '# 引用的素材（material/quoted/）',
-    '',
-    '这些是**别的对话**里的原话与执行记录，由平台在你引用它们的那一轮之前落盘。',
-    '它们**不是**你在这个对话里说过的话——写依据时要按每份文件头的出处说。',
-    '',
-    '- `<名字>.md` —— **可读版**（原话 + 回答，工具记录折叠成一行）：先读它；',
-    `- \`<名字>/${RAW_DIR}/\` —— **原始记录**（含工具调用与结果）：要看证据/复现某一步时读。`,
-    '',
-  ]
-  for (const entry of entries) {
-    if (entry.endsWith('.md')) continue
-    const dir = entry.slice(0, -1)
-    let seqs: string[] = []
-    try {
-      seqs = (await readdir(join(root, dir, RAW_DIR)))
-        .filter((f) => f.endsWith('.md'))
-        .map((f) => String(Number(f.replace(/\.md$/, '')) || '').trim())
-        .filter((s) => s !== '')
-        .sort((a, b) => Number(a) - Number(b))
-    } catch {
-      seqs = []
-    }
-    lines.push(
-      `- \`${QUOTED_DIR}/${dir}.md\` —— 可读版（原始记录在 \`${QUOTED_DIR}/${dir}/${RAW_DIR}/\`，` +
-        (seqs.length === 0 ? '空）' : `第 ${seqs.join('、')} 轮）`),
-    )
-  }
-  lines.push('')
-  return lines.join('\n')
-}
+/*
+ * ⚠️ D346（使用者：「`00-README.md` 是否可删除，感觉没有必要」）：这里原来有一个
+ *   索引页 `quoted/00-README.md`（按盘上实际有什么重扫，列出每一段引用与它的轮次）。
+ *
+ * 为什么可以删：它能说的那几件事，别处都已经说了——
+ *   · **这一轮带了什么**：投递的第 ③ 块（`{{attachments}}`）里写着名字与路径；
+ *   · **这份材料是谁的、不是你说的话**：每一份可读版自己的文件头里就写着；
+ *   · **目录里还有什么**：`ls` 一下就是，而且路径里已经带着对话名。
+ * 多维护一份"盘上有什么"的清单，就是多一处会与盘上不一致的地方。
+ */
+
 
 /**
  * 校验并归一 HTTP 里传上来的 `quotedTurns`（**在这里就把话说清楚**，别等落盘才发现）。

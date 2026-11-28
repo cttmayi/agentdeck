@@ -153,7 +153,7 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
   const QUOTE = {
     kind: 'quote' as const,
     label: '《调研》整段，4 轮',
-    files: ['attachments/quoted/调研-F775Z8.md', 'attachments/quoted/调研-F775Z8/raw/001.md'],
+    files: ['attachments/quoted/调研-F775Z8/transcript.md', 'attachments/quoted/调研-F775Z8/raw/001.md'],
   }
   const FILE = {
     kind: 'file' as const,
@@ -173,7 +173,11 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, attachments: [QUOTE, FILE, DIR] })
     assert.match(blocks.task, /这一轮带的附件/, '③ 里有清单')
     assert.match(blocks.task, /《调研》整段，4 轮/, '引用的名字要在')
-    assert.match(blocks.task, /attachments\/quoted\/调研-F775Z8\.md/, '★ 落地路径必须写出来')
+    assert.match(
+      blocks.task,
+      /attachments\/quoted\/调研-F775Z8\/transcript\.md/,
+      '★ 落地路径必须写出来（D346：可读版在对话目录里，叫 transcript.md）',
+    )
     /*
      * ★★ D345（使用者：「我觉得太复杂了，是否可以**只给名字和目录位置**就好了」）：
      *   清单收成**一行一条、只有名字与位置**——不再带括号解释、不再逐份列 raw。

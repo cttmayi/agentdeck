@@ -233,15 +233,23 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
    * 这条是这次改动的核心——原来每轮一个文件、每个文件塞满工具日志，真机上
    * 94% 的内容是噪音。
    */
-  test('★★★ 可读版在 quoted/<标题-短id>.md，原始记录在它的 raw/ 下', async () => {
+  /**
+   * ★★★ D346（使用者）：① 可读版**收进这段对话自己的目录**（不再与同名目录并列）；
+   *   ② 名字用**英文** `transcript.md`（与仓库里既有的 `MEMORY_TRANSCRIPT_FILE` 同名同义）；
+   *   ③ 不再维护 `00-README.md` 索引（使用者：「感觉没有必要」）。
+   */
+  test('★★★ 一段对话 = 一个目录：目录名 → transcript.md + raw/，且不再写索引', async () => {
     const workDir = join(WORK_ROOT, 'chat-1')
     const refs = [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }]
     const written = await writeQuotedMaterial({ workDir, refs, store })
     assert.deepEqual(written.files, [
-      'attachments/quoted/A-对话-conv-a.md',
+      'attachments/quoted/A-对话-conv-a/transcript.md',
       'attachments/quoted/A-对话-conv-a/raw/001.md',
     ])
-    const readable = await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a.md'), 'utf8')
+    const readable = await readFile(
+      join(workDir, 'attachments/quoted/A-对话-conv-a/transcript.md'),
+      'utf8',
+    )
     assert.match(readable, /# 《A 对话》（引用的素材 · 可读版）/)
     assert.match(readable, /## 第 1 轮/)
     assert.match(readable, /\*\*使用者\*\*：第一句/, '使用者原话要进来')
@@ -255,14 +263,16 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
     )
 
     // 原始记录：完整证据还在
-    const raw = await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a/raw/001.md'), 'utf8')
+    const raw = await readFile(
+      join(workDir, 'attachments/quoted/A-对话-conv-a/raw/001.md'),
+      'utf8',
+    )
     assert.match(raw, /（原始记录）/)
     assert.match(raw, /## 执行记录/)
-    /*
-     * ⚠️ D337：这里原来钉"指针里写着 material/quoted/ 与《A 对话》"。指针没了——
-     *   取而代之的是**附件**（`writeAttachment` 的返回值），清单由第 ④ 块渲染。
-     *   那条意图（"要说出引了哪段对话"）由 `attachments.test.ts` 的 quote 用例接着。
-     */
+
+    // ★ D346：`00-README.md` 那份索引不再生成
+    const quotedDir = await readdir(join(workDir, 'attachments/quoted'))
+    assert.deepEqual(quotedDir, ['A-对话-conv-a'], '目录里只有这段对话（没有索引页）')
   })
 
   /**
@@ -278,13 +288,13 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
       { conversationId: 'conv-long' as never, title: '长对话', seqs: [1, 2, 3], mode: 'all' as const },
     ]
     const written = await writeQuotedMaterial({ workDir, refs, store })
-    const readablePath = `attachments/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}.md`
+    const readablePath = `attachments/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}/transcript.md`
     const readable = await readFile(join(workDir, readablePath), 'utf8')
     assert.match(readable, /更早的 2 轮（第 1、2 轮）太长，没放进这一份可读版/, '要写明省略了哪几轮')
     assert.match(readable, /## 第 3 轮/, '最新的那一轮要在（兜底：至少留一轮）')
     assert.equal(/## 第 1 轮/.test(readable), false, '最早那两轮不进可读版')
     assert.ok(readable.length <= MAX_READABLE_CHARS * 1.2, `可读版整体要接近上限（现在 ${String(readable.length)}）`)
-    const rawDir = await readdir(join(workDir, readablePath.replace(/\.md$/, ''), 'raw'))
+    const rawDir = await readdir(join(workDir, readablePath.replace(/\/transcript\.md$/, ''), 'raw'))
     assert.equal(rawDir.length, 3, '★ 原始记录一轮都不许少（证据不截断）')
     assert.equal(written.files.length, 4, '1 份可读版 + 3 份 raw')
   })
@@ -298,9 +308,15 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
     assert.deepEqual(dirs, ['A-对话-conv-a'])
-    // 索引按**盘上实际有什么**重扫：两次引用的轮次都在，不是只写最后一次
-    const index = await readFile(join(workDir, 'attachments/quoted/00-README.md'), 'utf8')
-    assert.match(index, /第 1、2 轮/)
+    /*
+     * ★ D346：索引页删了，所以这里直接看**盘上**——两次引用的轮次都在（不是只写最后一次），
+     *   而目录只有一个。
+     */
+    const raws = (await readdir(join(workDir, 'attachments/quoted/A-对话-conv-a/raw'))).sort()
+    assert.deepEqual(raws, ['001.md', '002.md'])
+    // 只看目录名会被"索引正好合得上"骗过去；这条还要求 transcript 只此一份
+    const inside = (await readdir(join(workDir, 'attachments/quoted/A-对话-conv-a'))).sort()
+    assert.deepEqual(inside, ['raw', 'transcript.md'])
   })
 
   /**
@@ -342,7 +358,13 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
       refs: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
       store,
     })
-    assert.equal(await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a.md'), 'utf8').then(() => true, () => false), true)
+    assert.equal(
+      await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a/transcript.md'), 'utf8').then(
+        () => true,
+        () => false,
+      ),
+      true,
+    )
     assert.equal(await readFile(join(workDir, 'material')).then(() => true, () => false), false, 'material/ 一个字节都不写')
   })
 })

@@ -111,13 +111,19 @@ POST /api/conversations/:id/attachments
 ```
 <工作目录>/attachments/
   quoted/
-    00-README.md                       ← **引用的索引**（它就该在 quoted/ 里）
-    <标题-短id>.md                     ← 可读版（原话 + 回答，工具记录折成一行）
-    <标题-短id>/raw/<轮次>.md          ← 原始记录（证据）
+    <标题-短id>/                        ← **一段对话 = 一个目录**（★ D346）
+      transcript.md                    ← 可读版（原话 + 回答，工具记录折成一行）
+      raw/<轮次>.md                     ← 原始记录（证据）
   files/
     需求.pdf                           ← 单文件
     设计稿/ a.md  b/ c.png             ← 目录（整棵，保留子路径）
 ```
+
+> ★ D346：可读版原来与同名目录**并列**（`quoted/<名>.md` + `quoted/<名>/raw/`），使用者说
+> 「感觉要放目录里面，而不是并列」——一段对话长成两个条目，删/搬也不原子。现在收进目录，
+> 并改名 `transcript.md`（与 `MEMORY_TRANSCRIPT_FILE` 同名同义）。
+> 同时删掉了 `quoted/00-README.md` 索引（「感觉没有必要」）：这一轮带了什么在第 ③ 块、
+> 材料是谁的在每份可读版的文件头、目录里还有什么 `ls` 就有。
 
 根就挂在**工作目录第一层**（使用者 2026-11 定：「不是 `material/attachments/`，改成 `attachments/`」）。
 两个理由：① `material/` 是**平台维护的资料**（`material/skill/`、`material/available.md`，由
