@@ -198,11 +198,11 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
      */
     assert.ok(sent.includes(text), `★ ③ 里有使用者那句话（逐字）：${sent.slice(0, 120)}`)
     assert.ok(
-      sent.indexOf(text) < sent.indexOf('这一轮带的附件'),
+      sent.indexOf(text) < sent.indexOf('以下是这一轮带的材料'),
       '★ D357：那句话在前、附件清单在它之后（附注，不是我说的话的开头）',
     )
     assert.match(sent, /attachments\/files\/需求\.md/, '★ 清单里要有落地路径')
-    assert.match(sent, /这一轮带的附件/, '清单的引导语来自模版（可见、可改）')
+    assert.match(sent, /以下是这一轮带的材料/, '清单的引导语来自模版（可见、可改）')
     // 系统提示里没有附件清单（④ 属于"这一次的材料"，不进 system）
     assert.doesNotMatch(backend.seenSystem.at(-1) ?? '', /需求\.md/, '④ 不进系统提示')
   })
