@@ -57,6 +57,7 @@ import { dirname, join } from 'node:path'
 import type { Store } from '@agentdeck/domain'
 import type { ChatTurn, Conversation, QuotedConversation, WorkspaceId } from '@agentdeck/protocol'
 import { formatRunMessages, type RunMessageView } from './run-text.ts'
+import { resolveWorkDir } from './workdir.ts'
 
 /**
  * 引用素材的目录（相对工作目录的 `attachments/`）。
@@ -261,10 +262,24 @@ export function rawPathOf(ref: QuotedConversation, seq: number): string {
 export async function quotedMaterialPieces(
   store: Store,
   refs: readonly QuotedConversation[],
+  /**
+   * 工作根（`<workRoot>/chat-<对话 id>` 的父目录）。
+   *
+   * ★★ D347（使用者：「或者不用复制，只用告诉在 transcript.md 中标注原 workspace 的路径，如何？」）：
+   * 引用**不复制**原对话工作目录里的文件，只把**那条路径**写进可读版的头部——
+   * 模型读到就知道去哪儿找产物，而平台不搬任何字节（也就没有上限、没有重建、没有清理）。
+   */
+  workRoot: string,
 ): Promise<QuotedPiece[]> {
   const raws: QuotedPiece[] = []
   /** 每段引用：可读版的轮次块（按 seq 升序）+ 它自己的目录名。 */
-  const blocks: Array<{ ref: QuotedConversation; turnBlocks: Array<{ seq: number; text: string }>; omitted: number[] }> = []
+  const blocks: Array<{
+    ref: QuotedConversation
+    turnBlocks: Array<{ seq: number; text: string }>
+    omitted: number[]
+    /** ★ D347：原对话的工作目录（写进可读版头部，不复制任何文件）。 */
+    sourceWorkDir: string
+  }> = []
   // 同一段对话的轮次只查一次库（引用 30 轮 = 1 次 listChatTurns）
   const turnsCache = new Map<string, ChatTurn[]>()
 
@@ -278,6 +293,17 @@ export async function quotedMaterialPieces(
     const bySeq = new Map(turns.map((t) => [t.seq, t]))
     const seen = new Set<number>()
     const turnBlocks: Array<{ seq: number; text: string }> = []
+    /*
+     * ★ D347：原对话的工作目录——自己指定的就是它，没指定就是自动分配的 `chat-<id>`。
+     *   与 `submitChatTurn` 用的是**同一个** `resolveWorkDir`（两处各算一次就会漂）。
+     */
+    const sourceConversation = await store.getConversation(ref.conversationId)
+    const sourceWorkDir = resolveWorkDir({
+      requested: sourceConversation?.workDir ?? null,
+      subject: { type: 'conversation', id: conversationId },
+      fallbackId: conversationId,
+      workRoot,
+    }).path
     for (const seq of [...new Set(ref.seqs)].sort((a, b) => a - b)) {
       if (seen.has(seq)) continue
       seen.add(seq)
@@ -331,7 +357,7 @@ export async function quotedMaterialPieces(
             : renderReadableTurn({ seq, userText: turn.userText, answer, tools, rawRel }),
       })
     }
-    blocks.push({ ref, turnBlocks, omitted: [] })
+    blocks.push({ ref, turnBlocks, omitted: [], sourceWorkDir })
   }
 
   // 可读版总长上限：从最早的轮次开始不放进可读版（raw 照写）
@@ -346,7 +372,7 @@ export async function quotedMaterialPieces(
     total -= dropped.text.length
   }
 
-  const readable: QuotedPiece[] = blocks.map(({ ref, turnBlocks, omitted }) => {
+  const readable: QuotedPiece[] = blocks.map(({ ref, turnBlocks, omitted, sourceWorkDir }) => {
     const head = [
       `# 《${ref.title}》（引用的素材 · 可读版）`,
       '',
@@ -355,6 +381,17 @@ export async function quotedMaterialPieces(
       ref.mode === 'userOnly'
         ? '> 这一份**只带使用者的原话**（回答与执行记录没带）。'
         : '> 工具调用与结果折叠成了每轮末尾那一行；要看证据读 `raw/` 下同轮次的文件。',
+      /*
+       * ★★ D347：**原对话的工作目录**（不复制，只写路径）。
+       *   为什么这样够：引用要的是"那段对话的上下文"，而它的产物（写的文章、生的页面）
+       *   本来就在本机那个目录里，模型需要时自己读即可——搬一份进来只会带来上限、重建、
+       *   清理三个新问题，而源目录一被清理，快照也就不再是"最新"的那个。
+       * ⚠️ 措辞保持中性（"产物如果还在"）：那个目录可能被清理过，也可能压根没产出过东西。
+       * ⚠️ 若那段对话的 workDir 是使用者**指定的仓库**，这里写出的就是那个仓库根——
+       *   照写（模型本来就能读它），但不宣称"它的产物都在那儿"。
+       */
+      `> 原对话的工作目录：\`${sourceWorkDir}\``,
+      '> （它的产物如果还在，就在那儿；目录可能已经被清理——读不到就如实说读不到）',
       omitted.length > 0
         ? `> 更早的 ${omitted.length} 轮（第 ${omitted.join('、')} 轮）太长，没放进这一份可读版——原文在 \`${QUOTED_DIR}/${quotedDirOf(ref)}/${RAW_DIR}/\` 下。`
         : null,
@@ -398,10 +435,12 @@ export async function writeQuotedMaterial(params: {
   workDir: string
   refs: readonly QuotedConversation[]
   store: Store
+  /** ★ D347：算"原对话的工作目录"要它（自动分配那条路是 `<workRoot>/chat-<id>`）。 */
+  workRoot: string
 }): Promise<{ files: string[] }> {
-  const { workDir, refs, store } = params
+  const { workDir, refs, store, workRoot } = params
   if (refs.length === 0) return { files: [] }
-  const pieces = await quotedMaterialPieces(store, refs)
+  const pieces = await quotedMaterialPieces(store, refs, workRoot)
   // 写入是并发的（份数不多：每段引用 1 份可读版 + 每轮 1 份 raw）
   await Promise.all(
     pieces.map(async (piece) => {

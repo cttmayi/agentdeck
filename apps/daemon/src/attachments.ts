@@ -188,6 +188,8 @@ function decodeAll(
 export async function writeAttachment(input: {
   workDir: string
   store: Store
+  /** ★ D347：引用那一路要用它算"原对话的工作目录"（`<workRoot>/chat-<id>`）。 */
+  workRoot: string
   request: AttachmentRequest
 }): Promise<AttachmentResult> {
   const { workDir, request } = input
@@ -197,7 +199,12 @@ export async function writeAttachment(input: {
     if (request.refs.length === 0) {
       return { ok: false, code: 'attach_bad', error: '没有选中任何对话' }
     }
-    const written = await writeQuotedMaterial({ workDir, refs: request.refs, store: input.store })
+    const written = await writeQuotedMaterial({
+      workDir,
+      refs: request.refs,
+      store: input.store,
+      workRoot: input.workRoot,
+    })
     /*
      * 一段引用 = **一个附件**（界面上一个 chip）。它可能落成多份文件（可读版 + 每轮 raw），
      * 清单里第一条是可读版——`renderAttachments` 把其余几份写成"另有 …"。

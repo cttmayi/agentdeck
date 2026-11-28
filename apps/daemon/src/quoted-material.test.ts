@@ -241,7 +241,7 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
   test('★★★ 一段对话 = 一个目录：目录名 → transcript.md + raw/，且不再写索引', async () => {
     const workDir = join(WORK_ROOT, 'chat-1')
     const refs = [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }]
-    const written = await writeQuotedMaterial({ workDir, refs, store })
+    const written = await writeQuotedMaterial({ workDir, refs, store, workRoot: WORK_ROOT })
     assert.deepEqual(written.files, [
       'attachments/quoted/A-对话-conv-a/transcript.md',
       'attachments/quoted/A-对话-conv-a/raw/001.md',
@@ -256,6 +256,17 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
     assert.match(readable, /不是.*你在这个对话里说过的/s, '★ 必须说清"这不是你说的话"')
     assert.match(readable, /执行记录：\d+ 次工具调用/, '工具记录折叠成一行')
     assert.match(readable, /raw\/001\.md/, '折叠的那行要指向原始记录')
+    /*
+     * ★★ D347（使用者：「不用复制，只用告诉在 transcript.md 中标注原 workspace 的路径」）：
+     *   可读版头部要写出**原对话的工作目录**，而且**不复制**里面的任何文件。
+     */
+    assert.match(readable, /原对话的工作目录：`/, '头部要写出原对话的工作目录')
+    assert.match(
+      readable,
+      new RegExp(`原对话的工作目录：\`[^\`]*/chat-conv-a\``),
+      '没指定目录的对话，那条路径就是自动分配的 <workRoot>/chat-<id>',
+    )
+    assert.match(readable, /读不到就如实说读不到/, '要提醒它那个目录可能已被清理')
     assert.equal(
       /\[工具结果\]/.test(readable),
       false,
@@ -273,6 +284,12 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
     // ★ D346：`00-README.md` 那份索引不再生成
     const quotedDir = await readdir(join(workDir, 'attachments/quoted'))
     assert.deepEqual(quotedDir, ['A-对话-conv-a'], '目录里只有这段对话（没有索引页）')
+    /*
+     * ★ D347：**没有复制**原对话工作目录里的任何文件——一段引用的目录里只有
+     *   `transcript.md` 与 `raw/`（产物只给路径，不搬字节）。
+     */
+    const inside = (await readdir(join(workDir, 'attachments/quoted/A-对话-conv-a'))).sort()
+    assert.deepEqual(inside, ['raw', 'transcript.md'], '不复制产物：只有可读版与原始记录')
   })
 
   /**
@@ -287,7 +304,7 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
     const refs = [
       { conversationId: 'conv-long' as never, title: '长对话', seqs: [1, 2, 3], mode: 'all' as const },
     ]
-    const written = await writeQuotedMaterial({ workDir, refs, store })
+    const written = await writeQuotedMaterial({ workDir, refs, store, workRoot: WORK_ROOT })
     const readablePath = `attachments/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}/transcript.md`
     const readable = await readFile(join(workDir, readablePath), 'utf8')
     assert.match(readable, /更早的 2 轮（第 1、2 轮）太长，没放进这一份可读版/, '要写明省略了哪几轮')
@@ -302,8 +319,8 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
   test('★★ 同一段对话两次引用 ⇒ 落在**同一个**目录（不会每引用一次多一个目录）', async () => {
     const workDir = join(WORK_ROOT, 'chat-2')
     const ref = { conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }
-    await writeQuotedMaterial({ workDir, refs: [ref], store })
-    await writeQuotedMaterial({ workDir, refs: [{ ...ref, seqs: [2] }], store })
+    await writeQuotedMaterial({ workDir, refs: [ref], store, workRoot: WORK_ROOT })
+    await writeQuotedMaterial({ workDir, refs: [{ ...ref, seqs: [2] }], store, workRoot: WORK_ROOT })
     const dirs = (await readdir(join(workDir, 'attachments/quoted'), { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
@@ -332,6 +349,7 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
       workDir,
       refs: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
       store,
+      workRoot: WORK_ROOT,
     })
     const top = await readdir(workDir)
     assert.ok(!top.includes('material'), `material/ 不该被建出来：${top.join(',')}`)
@@ -357,6 +375,7 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
       workDir,
       refs: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
       store,
+      workRoot: WORK_ROOT,
     })
     assert.equal(
       await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a/transcript.md'), 'utf8').then(

@@ -32,10 +32,13 @@ import { wsId } from '@agentdeck/domain/testing'
 import type { Store } from '@agentdeck/domain'
 
 let workDir = ''
+/** 工作根（★ D347：引用那一路要它算“原对话的工作目录”；本文件只测 file/dir，给个真目录即可）。 */
+let workRoot = ''
 let store: Store
 
 before(async () => {
   workDir = await makeTempDir('attach')
+  workRoot = await makeTempDir('attach-root')
   store = (await FileStore.open({ dataDir: join(workDir, 'state'), fsync: false })) as unknown as Store
 })
 after(async () => {
@@ -57,6 +60,7 @@ describe('附件落盘：文件（复制）', () => {
     const res = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: {
         kind: 'file',
         files: [
@@ -83,11 +87,13 @@ describe('附件落盘：文件（复制）', () => {
     const first = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'file', files: [{ name: 'dup.md', base64: b64('第一份') }] },
     })
     const second = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'file', files: [{ name: 'dup.md', base64: b64('第二份') }] },
     })
     assert.equal(first.ok && second.ok, true)
@@ -105,6 +111,7 @@ describe('附件落盘：文件（复制）', () => {
     const res = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'file', files: [{ name: '../../../evil.md', base64: b64('x') }] },
     })
     assert.equal(res.ok, true)
@@ -119,6 +126,7 @@ describe('附件落盘：目录（递归复制，保留子路径）', () => {
     const res = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: {
         kind: 'dir',
         files: [
@@ -143,11 +151,13 @@ describe('附件落盘：目录（递归复制，保留子路径）', () => {
     const first = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'dir', files: [{ relPath: '同名/a.md', base64: b64('一') }] },
     })
     const second = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'dir', files: [{ relPath: '同名/a.md', base64: b64('二') }] },
     })
     assert.equal(first.ok && second.ok, true)
@@ -162,6 +172,7 @@ describe('附件落盘：目录（递归复制，保留子路径）', () => {
       const res = await writeAttachment({
         workDir,
         store,
+        workRoot,
         request: { kind: 'dir', files: [{ relPath, base64: b64('x') }] },
       })
       assert.equal(res.ok, false, relPath)
@@ -180,7 +191,7 @@ describe('附件落盘：上限（整单拒，不写半个）', () => {
       name: `f${i}.md`,
       base64: b64('x'),
     }))
-    const res = await writeAttachment({ workDir, store, request: { kind: 'file', files } })
+    const res = await writeAttachment({ workDir, store, workRoot, request: { kind: 'file', files } })
     assert.equal(res.ok, false)
     if (res.ok !== false) return
     assert.equal(res.code, 'upload_too_many')
@@ -192,6 +203,7 @@ describe('附件落盘：上限（整单拒，不写半个）', () => {
     const tooBig = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'file', files: [{ name: 'big.bin', base64: b64(big) }] },
     })
     assert.equal(tooBig.ok, false)
@@ -200,6 +212,7 @@ describe('附件落盘：上限（整单拒，不写半个）', () => {
     const empty = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: { kind: 'file', files: [{ name: 'z.md', base64: b64('') }] },
     })
     assert.equal(empty.ok, false)
@@ -208,6 +221,7 @@ describe('附件落盘：上限（整单拒，不写半个）', () => {
     const mixed = await writeAttachment({
       workDir,
       store,
+      workRoot,
       request: {
         kind: 'file',
         files: [

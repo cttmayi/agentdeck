@@ -6171,7 +6171,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       await mkdir(dir, { recursive: true }).catch(() => {})
-      const written = await writeAttachment({ workDir: dir, store, request })
+      const written = await writeAttachment({ workDir: dir, store, workRoot, request })
       if (written.ok !== true) {
         sendJson(res, 400, { error: written.error, code: written.code })
         return
