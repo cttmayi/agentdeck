@@ -150,11 +150,18 @@ export const chatText = {
   /** 源对话在引用之后被删了：块还留着（素材是证据），但跳不回去。 */
   'chat.quotedSourceGone': { zh: '源对话已删除', en: 'Source chat deleted' },
   'chat.quoteEmpty': { zh: '没有别的对话可引用。', en: 'No other chats to quote.' },
-  'chat.quoteNoneSelected': { zh: '还没选轮次。', en: 'No turns selected yet.' },
-  'chat.quoteConfirm': { zh: '引用这 {n} 轮', en: 'Quote {n} turns' },
-  'chat.quoteAttached': { zh: '已引用 {n} 轮', en: 'Quoting {n} turns' },
+  'chat.quoteNoneSelected': { zh: '还没选对话。', en: 'No chat selected yet.' },
+  'chat.quoteConfirm': { zh: '引用这 {n} 段', en: 'Quote {n} chat(s)' },
+  'chat.quoteAttached': { zh: '已引用 {n} 段', en: 'Quoting {n} chat(s)' },
+  /**
+   * ★ D336：范围（整段 / 最近 10 轮 / 只带原话）。
+   * ⚠️ 这里**不加解释文字**（ui-style.md）：三个选项本身就说清了；要解释的话在文档里。
+   */
+  'chat.quoteScopeLabel': { zh: '范围', en: 'Range' },
+  'chat.quoteScopeAll': { zh: '整段', en: 'Whole chat' },
+  'chat.quoteScopeRecent': { zh: '最近 {n} 轮', en: 'Last {n} turns' },
+  'chat.quoteScopeUserOnly': { zh: '只带原话', en: 'My messages only' },
   'chat.quoteClear': { zh: '不用了', en: 'Clear' },
-  'chat.quoteTurnsLoading': { zh: '正在读轮次…', en: 'Loading turns…' },
   'chat.quoteTurnLine': { zh: '第 {n} 轮', en: 'Turn {n}' },
   'chat.quotedBlock': { zh: '这一轮引用了', en: 'Quoted for this turn' },
 

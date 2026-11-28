@@ -461,24 +461,37 @@
    *    并进去，**别人说的原话**会被核成"你在这个对话里说过的"，然后写进你的记忆。
    *    出处必须是结构化的（`ChatTurn.quotedTurns`），见协议里那段注释。
    */
+  /**
+   * 引用范围（D336）：整段 / 最近 10 轮 / 只带使用者原话。
+   * 与协议里 `QuotedConversation.mode` 同三个值。
+   */
+  type QuoteScope = 'all' | 'recent' | 'userOnly'
+
   /** 弹窗开着没有。 */
   let quoting = false
-  /** 弹窗里正在读轮次（选中一段对话才拉它的轮次，不预取整个库）。 */
-  let quoteBusy = false
   let quoteError = ''
-  /** 选择结果：一段对话一条，`seqs` 至少一轮（选空了就把这条删掉）。 */
-  let quoteSel: QuotedConversation[] = []
-  /** 展开过的对话的轮次缓存（每段只拉一次）。 */
-  let quoteTurns: Record<string, ChatTurnView[]> = {}
+  /**
+   * ★★ D336（使用者："选择对话的时候，不需要那么细，还要挑选轮次"）：**选择回到对话级**。
+   *
+   * 以前是"勾对话 → 展开逐轮勾"。轮次是数据模型的细节、不是人要操心的事，而且
+   * 勾到第几轮才够根本说不清。现在：勾一段对话 = 带上它**此刻的全部轮次**；
+   * 想少一点就换「范围」（整段 / 最近 10 轮 / 只带我的原话）。
+   *
+   * 选择里**不再带 `seqs`**：那一刻的轮次快照由服务端算（它本来就拿着库）。
+   * 界面为了显示"这段有 4 轮"只需要 `turnCount`（列表里已有），不必先把轮次读一遍。
+   */
+  let quoteSel: Array<{ conversationId: string; title: string; mode: QuoteScope }> = []
+  /** 所有选中的对话共用同一个范围（一个一个设是没必要的细）。 */
+  let quoteMode: QuoteScope = 'all'
   /** **下一句**要带上的引用。发送后清空——素材属于那一轮，不属于这条对话。 */
   let quoteAttached: QuotedConversation[] = []
-  $: quoteTotal = quoteSel.reduce((n, ref) => n + ref.seqs.length, 0)
+  $: quoteTotal = quoteSel.length
   /** 能在弹窗里挑的：**别的**对话，且有轮次（空对话勾了也没东西可引用）。 */
   $: quoteCandidates = $conversations.filter(
     (c) => c.id !== $activeConversationId && c.turnCount > 0,
   )
 
-  function selOf(conversationId: string): QuotedConversation | undefined {
+  function selOf(conversationId: string): { conversationId: string } | undefined {
     return quoteSel.find((ref) => ref.conversationId === conversationId)
   }
 
@@ -490,73 +503,39 @@
    *   改成读一个派生变量（它的依赖是 `quoteSel`，编译器认）。
    *   ⚠️ 踩过的坑：D320 那版就是这么写的，探针只量了"行在不在"，所以一直绿着。
    */
-  $: quoteSelById = quoteSel.reduce<Record<string, QuotedConversation>>((map, ref) => {
+  $: quoteSelById = quoteSel.reduce<Record<string, { conversationId: string }>>((map, ref) => {
     map[ref.conversationId] = ref
     return map
   }, {})
 
-  /** 一段对话的轮次（没展开过就去拉一次；拉失败只报错，不挡住别的对话）。 */
-  async function ensureQuoteTurns(conversationId: string): Promise<ChatTurnView[]> {
-    const cached = quoteTurns[conversationId]
-    if (cached !== undefined) return cached
-    quoteBusy = true
-    quoteError = ''
-    try {
-      const out = await api<{ turns: ChatTurnView[] }>(`/api/conversations/${conversationId}`)
-      const turns = out.turns ?? []
-      quoteTurns = { ...quoteTurns, [conversationId]: turns }
-      return turns
-    } catch (err) {
-      quoteError = err instanceof Error ? err.message : String(err)
-      return []
-    } finally {
-      quoteBusy = false
-    }
-  }
-
-  /** 勾一段对话 = 勾它**现在所有轮次**（默认全选；之后可以逐个取消）。 */
-  async function toggleQuoteConversation(c: { id: string; title: string }): Promise<void> {
-    const current = selOf(c.id)
-    if (current !== undefined) {
+  /** 勾/取消一段对话（带上它**此刻的全部轮次**——少带多少由「范围」决定）。 */
+  function toggleQuoteConversation(c: { id: string; title: string }): void {
+    if (selOf(c.id) !== undefined) {
       quoteSel = quoteSel.filter((ref) => ref.conversationId !== c.id)
       return
     }
-    const turns = await ensureQuoteTurns(c.id)
-    if (turns.length === 0) return
-    quoteSel = [
-      ...quoteSel,
-      { conversationId: c.id, title: c.title, seqs: turns.map((t) => t.seq) },
-    ]
+    quoteSel = [...quoteSel, { conversationId: c.id, title: c.title, mode: quoteMode }]
   }
 
-  /** 勾/取消某一轮。取消到一轮不剩 ⇒ 整段对话取消勾选（空引用没有意义）。 */
-  function toggleQuoteSeq(conversationId: string, seq: number): void {
-    const current = selOf(conversationId)
-    if (current === undefined) return
-    const on = current.seqs.includes(seq)
-    const seqs = on ? current.seqs.filter((s) => s !== seq) : [...current.seqs, seq]
-    if (seqs.length === 0) {
-      quoteSel = quoteSel.filter((ref) => ref.conversationId !== conversationId)
-      return
-    }
-    quoteSel = quoteSel.map((ref) =>
-      ref.conversationId === conversationId ? { ...ref, seqs: seqs.slice().sort((a, b) => a - b) } : ref,
-    )
+  /** 换范围：所有已选中的对话一起换（一个一个设是没必要的细）。 */
+  function setQuoteMode(next: QuoteScope): void {
+    quoteMode = next
+    quoteSel = quoteSel.map((ref) => ({ ...ref, mode: next }))
   }
 
   function openQuote(): void {
     quoting = true
     quoteError = ''
-    quoteSel = []
-    for (const ref of quoteAttached) {
-      // 再过一次弹窗时，把上一次还没发出去的引用**原样接上**（不是从空开始）
-      quoteSel = [...quoteSel, { ...ref, seqs: [...ref.seqs] }]
-    }
     /*
-     * ★ D321：接上的那几段要**同时把轮次列表读出来**——否则重开弹窗时它们勾着，
-     *   下面却是一片空白（轮次只在"刚勾上"那一刻才去拉）。
+     * 再过一次弹窗时，把上一次还没发出去的引用**原样接上**（不是从空开始）。
+     * ★ D336：范围也接上——不然人改过的「只带原话」会在重开弹窗时悄悄变回整段。
      */
-    for (const ref of quoteAttached) void ensureQuoteTurns(ref.conversationId)
+    quoteMode = quoteAttached[0]?.mode ?? 'all'
+    quoteSel = quoteAttached.map((ref) => ({
+      conversationId: ref.conversationId,
+      title: ref.title,
+      mode: ref.mode ?? 'all',
+    }))
   }
 
   /*
@@ -577,7 +556,17 @@
   }
 
   function confirmQuote(): void {
-    quoteAttached = quoteSel.map((ref) => ({ ...ref, seqs: ref.seqs.slice() }))
+    /*
+     * ★ D336：挂件里先按「范围」估一个轮数给眼睛看（"整段，4 轮"），**`seqs` 留空**——
+     *   真正是哪几轮由服务端按那一刻的库算（这里算一遍就是第二份真相，而且它算完
+     *   界面就会过期）。发送时这两个字段一起交给服务端。
+     */
+    quoteAttached = quoteSel.map((ref) => ({
+      conversationId: ref.conversationId,
+      title: ref.title,
+      mode: ref.mode,
+      seqs: [],
+    }))
     quoting = false
   }
 
@@ -587,22 +576,45 @@
 
   /**
    * 「第 n 轮」。
-   * ⚠️ 单独一个函数是因为 Svelte 5 **只允许在组件顶层作用域订阅 store**：弹窗里那
-   *    两层 each 的内层直接用 `$t(...)` 会被判成"非顶层订阅"（`store_invalid_scoped_subscription`）。
+   * ⚠️ 单独一个函数是因为 Svelte 5 **只允许在组件顶层作用域订阅 store**：模板里
+   *    内层直接用 `$t(...)` 会被判成"非顶层订阅"（`store_invalid_scoped_subscription`）。
    */
   function quoteTurnText(seq: number): string {
     return $t('chat.quoteTurnLine', { n: String(seq) })
   }
 
-  /** 「第 1、2、3 轮」——块里与挂件都用它（拼法只此一处）。 */
+  /**
+   * 「整段，4 轮」/「第 1、2、3 轮」——连续的就说"整段"（更好读），不连续就列出来。
+   * ★ D336：这是挂件条与历史记录块共用的唯一一处拼法。
+   */
   function quoteSeqsText(seqs: readonly number[]): string {
-    return seqs.map((s) => quoteTurnText(s)).join('、')
+    const sorted = [...seqs].sort((a, b) => a - b)
+    const contiguous = sorted.every((s, i) => i === 0 || s === sorted[i - 1]! + 1)
+    if (contiguous && sorted.length > 1) return `整段，${String(sorted.length)} 轮`
+    return sorted.map((s) => quoteTurnText(s)).join('、')
   }
 
-  /** 「《A》第 1、2、3 轮 · 《B》第 2 轮」——挂件条用这一句。 */
+  /**
+   * 「《A》（整段，4 轮）·《B》（只带原话）」——挂件与历史块共用同一份说法。
+   *
+   * ★ D336：说"整段"还是要数轮次，取决于记录里那份 `seqs`：
+   *   · 连续的若干轮 ⇒ 「整段，N 轮」（"整段"比"第 1–4 轮"更好读）；
+   *   · 不连续（老记录、或指定了几轮）⇒ 老实列出来。
+   * 没有 `seqs` 的（还没发出去的那份挂件）只按「范围」说。
+   */
   function quoteLabel(refs: readonly QuotedConversation[]): string {
     return refs
-      .map((ref) => `《${ref.title}》${quoteSeqsText(ref.seqs)}`)
+      .map((ref) => {
+        const scope =
+          ref.mode === 'userOnly'
+            ? $t('chat.quoteScopeUserOnly')
+            : ref.mode === 'recent'
+              ? $t('chat.quoteScopeRecent', { n: String(ref.seqs.length || 10) })
+              : ref.seqs.length === 0
+                ? $t('chat.quoteScopeAll')
+                : quoteSeqsText(ref.seqs)
+        return `《${ref.title}》${scope}`
+      })
       .join(' · ')
   }
   /*
@@ -2007,7 +2019,9 @@
         <!--
           ★ D321：候选是**全部**对话（`$conversations`），不是左栏那份 `visibleConversations`
           ——那份被搜索框过滤过，聊天列表里打了字，别的对话就从候选里消失了。
-          也没有轮次的空对话不列：勾了它下面一片空白，什么都没发生。
+          没有轮次的空对话不列：勾了它也没东西可带。
+          ★ D336：一行 = 一段对话（勾它就是带上整段），副行给"这段聊的是什么"
+          （`digest`：第一句 + 最后一句），于是**不用点进去看轮次**就能挑。
         -->
         {#if quoteCandidates.length === 0}
           <p class="hint">{$t('chat.quoteEmpty')}</p>
@@ -2018,39 +2032,44 @@
             "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里读派生变量
             `quoteSelById[c.id]`，不套 `{@const}`。
           -->
-          <div class="quote-row" data-quote-row={c.id}>
-            <label class="quote-row-main">
-              <input
-                type="checkbox"
-                checked={quoteSelById[c.id] !== undefined}
-                onchange={() => void toggleQuoteConversation({ id: c.id, title: c.title })}
-              />
-              <span class="quote-row-title ellipsis">{c.title || $t('chat.untitled')}</span>
-              <span class="faint fs-xs">{$t('chat.turnCount', { count: c.turnCount })}</span>
-            </label>
-            {#if quoteSelById[c.id] !== undefined}
-              {#if (quoteTurns[c.id] ?? []).length === 0 && quoteBusy}
-                <p class="hint">{$t('chat.quoteTurnsLoading')}</p>
-              {:else}
-                <div class="quote-turns">
-                  {#each quoteTurns[c.id] ?? [] as t (t.id)}
-                    <label class="quote-turn">
-                      <input
-                        type="checkbox"
-                        checked={(quoteSelById[c.id]?.seqs ?? []).includes(t.seq)}
-                        onchange={() => toggleQuoteSeq(c.id, t.seq)}
-                      />
-                      <span class="faint fs-xs">{quoteTurnText(t.seq)}</span>
-                      <span class="ellipsis fs-xs">{t.userText}</span>
-                    </label>
-                  {/each}
-                </div>
+          <label class="quote-row" data-quote-row={c.id}>
+            <input
+              type="checkbox"
+              checked={quoteSelById[c.id] !== undefined}
+              onchange={() => toggleQuoteConversation({ id: c.id, title: c.title })}
+            />
+            <span class="quote-row-body">
+              <span class="quote-row-head">
+                <span class="quote-row-title ellipsis">{c.title || $t('chat.untitled')}</span>
+                <span class="faint fs-xs">{$t('chat.turnCount', { count: c.turnCount })}</span>
+              </span>
+              {#if (c.digest ?? []).length > 0}
+                <span class="quote-row-digest ellipsis" data-quote-digest>
+                  {(c.digest ?? []).join(' → ')}
+                </span>
               {/if}
-            {/if}
-          </div>
+            </span>
+          </label>
         {/each}
       </div>
       <svelte:fragment slot="foot">
+        <!--
+          ★ D336：「范围」一次管所有选中的对话（一个一个设是没必要的细）。
+          ⚠️ 这是个 `<select>`：界面风格里单行控件就那几样（`ui-style.md` §2），
+            不另开一套 chip 组。
+        -->
+        <label class="quote-scope" data-quote-scope-wrap>
+          <span class="faint fs-xs">{$t('chat.quoteScopeLabel')}</span>
+          <select
+            value={quoteMode}
+            onchange={(e) => setQuoteMode((e.currentTarget as HTMLSelectElement).value as QuoteScope)}
+            data-quote-scope
+          >
+            <option value="all">{$t('chat.quoteScopeAll')}</option>
+            <option value="recent">{$t('chat.quoteScopeRecent', { n: '10' })}</option>
+            <option value="userOnly">{$t('chat.quoteScopeUserOnly')}</option>
+          </select>
+        </label>
         <button type="button" class="btn btn--ghost" onclick={closeQuote}>{$t('common.cancel')}</button>
         <button
           type="button"
@@ -2150,7 +2169,10 @@
   .quoted-note-t {
     min-width: 0;
   }
-  /* 弹窗里的挑选器：一段对话一块，块内是它的轮次（勾选即引用） */
+  /*
+   * 弹窗里的挑选器：**一行一段对话**（勾它 = 带上整段，范围在底栏选）。
+   * ★ D336：原来是"一块 = 一段对话 + 下面展开它的轮次逐轮勾选"，现在没有第二层了。
+   */
   .quote-pick {
     display: flex;
     flex-direction: column;
@@ -2162,8 +2184,10 @@
    */
   .quote-row {
     display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
+    /* ★ D336：勾选框在左、文字在右（D322 那版是上下堆） */
+    flex-direction: row;
+    align-items: flex-start;
+    gap: var(--sp-2);
     padding: var(--sp-1) var(--sp-2);
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
@@ -2176,8 +2200,7 @@
    *   ⚠️ 与 `AgentForm` 的 `.entry-option input { width: auto }` 同一做法：这是**这一行
    *      自己的排布**，不是重新定义控件的长相（后者只在 `app.css`）。
    */
-  .quote-row-main input,
-  .quote-turn input {
+  .quote-row input {
     /* 勾选框的长相已在 `app.css` 归位（D322），这里只管它在**这一行**里别多出上外边距 */
     margin: 0;
   }
@@ -2186,24 +2209,42 @@
    * ⚠️ 这两行是 `label`：全局 `label` 带着 `margin-bottom: var(--sp-3)` 与暗色文字，
    *   不排掉的话每一行底下都空出 12px、标题也比别处暗（使用者："每个 item 为什么那么高"）。
    */
-  .quote-row-main,
-  .quote-turn {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
+  /* `label` 的那条全局 margin 要排掉（每行底下空 12px 的元凶，D322 量过） */
+  .quote-row {
     margin: 0;
     color: var(--text);
     cursor: pointer;
+  }
+  /* 右半边：第一行"标题 + 轮数"，第二行"聊的是什么"（都能省略） */
+  .quote-row-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+  .quote-row-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    min-width: 0;
   }
   .quote-row-title {
     min-width: 0;
     flex: 1;
   }
-  .quote-turns {
+  /* ★ D336：候选行的摘要（第一句 → 最后一句），一行截断 */
+  .quote-row-digest {
+    min-width: 0;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  /* 底栏那个「范围」下拉：与前后的按钮同一行高度 */
+  .quote-scope {
     display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
-    margin-left: var(--sp-4);
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 0 auto 0 0;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */
   .mem-chip {

@@ -795,6 +795,12 @@ export interface Conversation {
   updatedAt: number
   lastTurnAt: number | null
   turnCount: number
+  /**
+   * ★ D336：这一段对话**聊的是什么**——第一句 + 最后一句（各截一小段）。
+   * 引用弹窗一行一段对话，靠它让人不用点进去翻轮次就能挑。
+   * ⚠️ 老 daemon 不返回它 ⇒ `undefined`，读的地方写 `?? []`。
+   */
+  digest?: string[]
 }
 
 /**
@@ -829,8 +835,13 @@ export interface QuotedConversation {
   conversationId: string
   /** 引用那一刻的标题快照（源对话后来改名不追改）。 */
   title: string
-  /** 引用的轮次（**那个对话**内的 seq）。 */
+  /** 引用的轮次（**那个对话**内的 seq，引用那一刻的快照）。 */
   seqs: number[]
+  /**
+   * ★ D336：带多少、带什么——`all` 整段 / `recent` 最近 10 轮 / `userOnly` 只带原话。
+   * 缺省（老记录）= 整段。
+   */
+  mode?: 'all' | 'recent' | 'userOnly'
 }
 
 export interface RunSummary {

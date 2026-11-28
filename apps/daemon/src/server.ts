@@ -5889,7 +5889,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //   而"这一轮不自动审"用的是协议里**本来就有**的三态：`reviewerAgentId: null`
     //   就是"这一次明确不自动审"。
     if (req.method === 'GET' && path === '/api/conversations') {
-      sendJson(res, 200, { items: await store.listConversations(workspaceId) })
+      const conversations = await store.listConversations(workspaceId)
+      /*
+       * ★★ D336（使用者："选择对话的时候，不需要那么细，还要还要挑选轮次"）：
+       *   引用弹窗现在**一行一段对话**，所以每行得能自己说清"这段聊的是什么"——
+       *   否则人还是得点进去、把轮次翻一遍才能挑。
+       *
+       *   `digest` = 第一轮那句话 + 最后一轮那句话（各截一小段）。两头的句子就是
+       *   "为什么开的这段对话"与"最后说到哪儿"，比任何自动摘要都准，而且**零成本**
+       *   （不调模型、不猜）。
+       *
+       *   ⚠️ 放在列表接口里而不是另开一条：弹窗一打开就要全部候选的这一行字，
+       *     开新接口等于多一次往返；而这里本来就在给列表。
+       */
+      const items = await Promise.all(
+        conversations.map(async (c) => {
+          const turns = await store.listChatTurns(c.id)
+          if (turns.length === 0) return c
+          const head = turns[0]!.userText
+          const tail = turns[turns.length - 1]!.userText
+          const cut = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}…` : s)
+          return { ...c, digest: head === tail ? [cut(head)] : [cut(head), cut(tail)] }
+        }),
+      )
+      sendJson(res, 200, { items })
       return
     }
 

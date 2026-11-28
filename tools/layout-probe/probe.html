@@ -12623,7 +12623,6 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              */
             const w = (el) => (el ? Math.round(el.getBoundingClientRect().width) : -1)
             const row0 = picker.querySelector('[data-quote-row]')
-            const label0 = row0 ? row0.querySelector('.quote-row-main') : null
             const name0 = row0 ? row0.querySelector('.quote-row-title') : null
             return {
               rows,
@@ -12650,25 +12649,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               const box = row.querySelector('input[type="checkbox"]')
               const r = row.getBoundingClientRect()
               const b = box ? box.getBoundingClientRect() : null
+              const digest = row.querySelector('[data-quote-digest]')
               return {
                 高: Math.round(r.height),
                 勾选框宽: b ? Math.round(b.width) : -1,
                 勾选框高: b ? Math.round(b.height) : -1,
+                有摘要: digest !== null && (text(digest) ?? '').trim() !== '',
               }
             })
             return {
               rows,
               行数: rows.length,
-              // 对照：左栏那一行是这一页自己的"标准行"，候选不该比它更高
+              // 对照：左栏那一行是这一页自己的"标准行"
               左栏一行高: (() => {
                 const r = d().querySelector('.conv-row')
                 return r ? Math.round(r.getBoundingClientRect().height) : -1
               })(),
+              /*
+               * ★★ D336：一行从"一行字"变成"标题 + 轮数 + 摘要（第一句 → 最后一句）"
+               *   ——摘要是这次改动的重点（不用点进去翻轮次就能挑），所以上限从 32
+               *   放到 **64px**（三行小字 + 内距）。要守的仍然是**勾选框不许被全局
+               *   `input` 样式撑大**（8~20px）——那是 D322 那条红过的根因。
+               */
               每行都紧凑: rows.length > 0 &&
-                rows.every(
-                  // 一行的内容就是一行字（约 21px）+ 上下各 4px 内距 + 1px 边框 ⇒ 31px
-                  (x) => x.高 > 0 && x.高 <= 32 && x.勾选框宽 > 8 && x.勾选框宽 <= 20,
-                ),
+                rows.every((x) => x.高 > 0 && x.高 <= 64 && x.勾选框宽 > 8 && x.勾选框宽 <= 20),
+              每行都有摘要: rows.every((x) => x.有摘要 === true),
             }
           })
 
@@ -12694,21 +12699,21 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             click(box)
             await wait(600)
             const after = d().querySelector('[data-quote-confirm]')
-            // 勾上之后**当场**看看那一行的轮次列表画出来没有
-            const 轮次行 = [...d().querySelectorAll('[data-quote-picker] .quote-turn')].map((row) =>
-              [...row.querySelectorAll('span')].map((sp) => ({
-                字: (text(sp) ?? '').slice(0, 20),
-                宽: Math.round(sp.getBoundingClientRect().width),
-              })),
-            )
+            /*
+             * ★★ D336：**勾一段对话 = 带上整段**，没有第二层"逐轮勾选"了
+             *   （使用者："不需要那么细，还要挑选轮次"）。这里量的是这件事本身：
+             *   勾上之后**没有** `.quote-turn`，而确认键亮了、按钮文字说"这 N 段"。
+             */
+            const 逐轮框数 = d().querySelectorAll('[data-quote-picker] .quote-turn').length
+            const scope = d().querySelector('[data-quote-scope]')
             return {
               没选时禁用,
               勾上了: true,
               勾上后可用: after ? after.disabled !== true : false,
               按钮文字: after ? (text(after) ?? '') : '',
-              轮次行数: 轮次行.length,
-              每行都看得见: 轮次行.length > 0 && 轮次行.every((x) => x.every((y) => y.宽 > 8)),
-              轮次首行: 轮次行[0] ?? [],
+              逐轮框数,
+              没有逐轮勾选: 逐轮框数 === 0,
+              范围下拉: scope ? (text(scope) ?? '') : null,
               报错: d().querySelector('[data-quote-picker] .notice')?.textContent ?? '',
             }
           })()
@@ -12766,10 +12771,22 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const 勾着的 = rows.filter(
               (r) => r.querySelector('input[type="checkbox"]')?.checked === true,
             )
+            /*
+             * ★ D336：以前这里看的是"勾着的行还带着轮次列表"。现在没有轮次列表了
+             *   ⇒ 看**那一行自己还在不在信息完整**：标题非空、摘要还在。
+             */
             return {
               勾着的行数: 勾着的.length,
-              勾着的行还带着轮次: 勾着的.length > 0 &&
-                勾着的.every((r) => r.querySelectorAll('.quote-turn').length > 0),
+              勾着的行还看得见: 勾着的.length > 0 &&
+                勾着的.every((r) => {
+                  const name = r.querySelector('.quote-row-title')
+                  const digest = r.querySelector('[data-quote-digest]')
+                  return (
+                    (text(name) ?? '').trim() !== '' &&
+                    digest !== null &&
+                    (text(digest) ?? '').trim() !== ''
+                  )
+                }),
             }
           })
 

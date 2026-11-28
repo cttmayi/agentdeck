@@ -5,14 +5,15 @@
  * 走的是"素材"这条路而不是"新页面/新 run 类型"——因为沉淀的素材本来就是
  * 把整段对话的 turns 打包，引用进来也以**轮**的形态存在，沉淀那边几乎不用改。
  *
- * 这套判据钉四件事（每条都反着验过，见文件末尾的说明）：
- *   ① 校验说人话：引用自己 / 那段对话不在了 / 轮次不存在 / 超上限——四种都点名；
+ * 这套判据钉五件事（每条都反着验过，见文件末尾的说明）：
+ *   ① 校验说人话：引用自己 / 那段对话不在了 / 轮次不存在 / 范围写错——都点名；
  *      **标题一律取库里那份**（客户端带来的标题不可信、也可能过期）；
- *   ② 落盘形状：`material/quoted/<标题-短id>/001.md`，同一段对话**两次引用落同一个目录**；
- *   ③ 指针只在有引用时出现——**没有引用时投递的 prompt 与使用者那句话逐字相同**
+ *   ② 落盘形状（★ D336 改过）：`material/quoted/<标题-短id>.md` 是**可读版**，
+ *      同名目录下的 `raw/<轮次>.md` 是**原始记录**；同一段对话两次引用落同一处；
+ *   ③ **可读版里只有原话 + 回答**，工具记录折叠成一行（真机上 94% 的素材是工具噪音）；
+ *   ④ 指针只在有引用时出现——**没有引用时投递的 prompt 与使用者那句话逐字相同**
  *      （"逐字"是聊天这个功能的卖点，chat-e2e 里也钉着）；
- *   ④ 沉淀素材按引用记录**从库里重新读**，不读聊天工作目录里那份副本（素材是证据，
- *      而工作目录里的文件 agent 改得到）。
+ *   ⑤ 素材按引用记录**从库里重新读**，不读聊天工作目录里那份副本（素材是证据）。
  */
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +24,7 @@ import { makeAgent, makeRun, wsId } from '@agentdeck/domain/testing'
 import type { Agent, ChatTurn, Conversation, Run, SubmitRunRequest } from '@agentdeck/protocol'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
-  MAX_QUOTED_TURNS,
+  MAX_READABLE_CHARS,
   pointerFor,
   quotedDirOf,
   resolveQuotedTurns,
@@ -71,6 +72,30 @@ async function seedTurn(conversationId: string, seq: number, text: string): Prom
     type: 'text',
     tool: null,
     content: `${text}（它当时的回答）`,
+    input: null,
+    output: null,
+    outputTruncated: false,
+    at: seq,
+  })
+  /*
+   * ★ D336：一轮真实记录里**还有工具调用与结果**（真机上它占 94%）。
+   *   夹具必须有——否则"可读版把工具记录折叠成一行"这条判据什么都没量到。
+   */
+  await store.appendRunMessage(`run-${conversationId}-${seq}` as never, {
+    seq: 2,
+    type: 'tool_use',
+    tool: 'command',
+    content: '',
+    input: { command: 'ls -la' },
+    output: null,
+    outputTruncated: false,
+    at: seq,
+  })
+  await store.appendRunMessage(`run-${conversationId}-${seq}` as never, {
+    seq: 3,
+    type: 'tool_result',
+    tool: 'command',
+    content: 'total 0',
     input: null,
     output: null,
     outputTruncated: false,
@@ -141,24 +166,56 @@ describe('引用素材：校验（把话说清楚，别等落盘才发现）', (
     assert.match(r.ok === false ? r.error : '', /第 9 轮/)
   })
 
-  test('★ 超上限 ⇒ 拒（quote_too_many）：再多就不是"引用"而是搬家', async () => {
-    const n = MAX_QUOTED_TURNS + 1
-    for (let i = 1; i <= n; i += 1) await seedTurn('conv-a', i, `第 ${i} 句`)
+  /**
+   * ★★ D336：**只发 `{ conversationId, mode }` 就能整段引用**，而且不再被轮数挡住。
+   *
+   * 原来有一条"一次最多 30 轮 ⇒ 拒"。整段引用之后它成了拦路石（一段正常的 40 轮
+   * 对话直接引不了），而真正要防的是"可读版大到读不动"——那条改由落盘时的字符上限管
+   * （见下面那组用例）。这里钉：40 轮照样引进来，而且 `seqs` 是**服务端按此刻库里
+   * 算出的快照**（界面不必先读一遍轮次）。
+   */
+  test('★★ 整段引用：只给 mode，40 轮照收；seqs 由服务端算成快照', async () => {
+    for (let i = 1; i <= 40; i += 1) await seedTurn('conv-a', 100 + i, `第 ${100 + i} 句`)
     const r = await resolveQuotedTurns(store, WS, 'conv-self', [
-      { conversationId: 'conv-a', seqs: Array.from({ length: n }, (_, i) => i + 1) },
+      { conversationId: 'conv-a', mode: 'all' },
     ])
-    assert.equal(r.ok === false ? r.code : '', 'quote_too_many')
+    assert.equal(r.ok, true)
+    if (r.ok !== true) return
+    assert.equal(r.refs[0]!.mode, 'all')
+    assert.equal(r.refs[0]!.seqs.length, 41, '库里此刻的全部轮次（含前面用例种的）')
+  })
+
+  test('★ mode = recent ⇒ 只取最近 10 轮；userOnly 也照收', async () => {
+    const r = await resolveQuotedTurns(store, WS, 'conv-self', [
+      { conversationId: 'conv-a', mode: 'recent' },
+    ])
+    assert.equal(r.ok, true)
+    if (r.ok !== true) return
+    assert.equal(r.refs[0]!.seqs.length, 10, '最近 10 轮')
+    assert.equal(r.refs[0]!.seqs.at(-1), 140, '最新那一轮在里面')
+
+    const only = await resolveQuotedTurns(store, WS, 'conv-self', [
+      { conversationId: 'conv-a', mode: 'userOnly' },
+    ])
+    assert.equal(only.ok, true)
+    if (only.ok !== true) return
+    assert.equal(only.refs[0]!.mode, 'userOnly')
+
+    const bad = await resolveQuotedTurns(store, WS, 'conv-self', [
+      { conversationId: 'conv-a', mode: 'everything' },
+    ])
+    assert.equal(bad.ok === false ? bad.code : '', 'quote_bad_mode', '范围写错要点名')
   })
 
   test('★ 标题取**库里那份**，不信任客户端带来的；轮次去重排序', async () => {
     const r = await resolveQuotedTurns(store, WS, 'conv-self', [
-      { conversationId: 'conv-a', title: '客户端瞎写的标题', seqs: [2, 1, 2] },
+      { conversationId: 'conv-a', title: '客户端瞎写的标题', seqs: [102, 101, 102] },
     ])
-    assert.equal(r.ok, true)
+    assert.equal(r.ok, true, r.ok === false ? r.error : '')
     if (r.ok !== true) return
     assert.equal(r.refs.length, 1)
     assert.equal(r.refs[0]!.title, 'A 对话', '标题必须是库里那一个')
-    assert.deepEqual(r.refs[0]!.seqs, [1, 2], '去重且升序')
+    assert.deepEqual(r.refs[0]!.seqs, [101, 102], '去重且升序')
   })
 
   test('不传 ⇒ 没有引用（老客户端/老前端不受影响）', async () => {
@@ -169,16 +226,64 @@ describe('引用素材：校验（把话说清楚，别等落盘才发现）', (
 })
 
 describe('引用素材：落盘（material/quoted/，与平台资料包共存）', () => {
-  test('★ 路径是 material/quoted/<标题-短id>/001.md，头里写着出处', async () => {
+  /**
+   * ★★★ D336 的形状：**可读版一份** + **每轮一份原始记录**。
+   *
+   * 可读版里只能有"原话 + 回答"；工具记录折叠成一行（并指向 raw，证据不丢）。
+   * 这条是这次改动的核心——原来每轮一个文件、每个文件塞满工具日志，真机上
+   * 94% 的内容是噪音。
+   */
+  test('★★★ 可读版在 quoted/<标题-短id>.md，原始记录在它的 raw/ 下', async () => {
     const workDir = join(WORK_ROOT, 'chat-1')
     const refs = [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }]
     const written = await writeQuotedMaterial({ workDir, refs, store })
-    assert.deepEqual(written.files, ['material/quoted/A-对话-conv-a/001.md'])
-    const text = await readFile(join(workDir, 'material/quoted/A-对话-conv-a/001.md'), 'utf8')
-    assert.match(text, /# 《A 对话》· 第 1 轮/, '要有标题与轮次')
-    assert.match(text, /不是.*你在这个对话里说过的/s, '★ 必须说清"这不是你说的话"')
-    assert.match(text, /第一句/, '使用者原话要进来')
+    assert.deepEqual(written.files, [
+      'material/quoted/A-对话-conv-a.md',
+      'material/quoted/A-对话-conv-a/raw/001.md',
+    ])
+    const readable = await readFile(join(workDir, 'material/quoted/A-对话-conv-a.md'), 'utf8')
+    assert.match(readable, /# 《A 对话》（引用的素材 · 可读版）/)
+    assert.match(readable, /## 第 1 轮/)
+    assert.match(readable, /\*\*使用者\*\*：第一句/, '使用者原话要进来')
+    assert.match(readable, /不是.*你在这个对话里说过的/s, '★ 必须说清"这不是你说的话"')
+    assert.match(readable, /执行记录：\d+ 次工具调用/, '工具记录折叠成一行')
+    assert.match(readable, /raw\/001\.md/, '折叠的那行要指向原始记录')
+    assert.equal(
+      /\[工具结果\]/.test(readable),
+      false,
+      '★ 工具结果不许进可读版（这正是那 94% 噪音）',
+    )
+
+    // 原始记录：完整证据还在
+    const raw = await readFile(join(workDir, 'material/quoted/A-对话-conv-a/raw/001.md'), 'utf8')
+    assert.match(raw, /（原始记录）/)
+    assert.match(raw, /## 执行记录/)
     assert.ok(written.pointer !== null && written.pointer.includes('material/quoted/'))
+    assert.match(written.pointer, /《A 对话》/, '指针要说出引了哪段对话')
+  })
+
+  /**
+   * ★★ 可读版有**总长上限**：超了就从最早的轮次开始不放进去，**并如实写一行**
+   *   哪几轮没进（原文仍在 raw/）。不静默截断——"素材少了"和"本来就没有"长得一样。
+   */
+  test('★★ 可读版超长 ⇒ 从最早那轮开始省略，且写明；raw 一轮不少', async () => {
+    const workDir = join(WORK_ROOT, 'chat-long')
+    const per = Math.ceil(MAX_READABLE_CHARS / 2) + 1_000
+    const long = 'x'.repeat(per)
+    for (const seq of [1, 2, 3]) await seedTurn('conv-long', seq, long)
+    const refs = [
+      { conversationId: 'conv-long' as never, title: '长对话', seqs: [1, 2, 3], mode: 'all' as const },
+    ]
+    const written = await writeQuotedMaterial({ workDir, refs, store })
+    const readablePath = `material/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}.md`
+    const readable = await readFile(join(workDir, readablePath), 'utf8')
+    assert.match(readable, /更早的 2 轮（第 1、2 轮）太长，没放进这一份可读版/, '要写明省略了哪几轮')
+    assert.match(readable, /## 第 3 轮/, '最新的那一轮要在（兜底：至少留一轮）')
+    assert.equal(/## 第 1 轮/.test(readable), false, '最早那两轮不进可读版')
+    assert.ok(readable.length <= MAX_READABLE_CHARS * 1.2, `可读版整体要接近上限（现在 ${String(readable.length)}）`)
+    const rawDir = await readdir(join(workDir, readablePath.replace(/\.md$/, ''), 'raw'))
+    assert.equal(rawDir.length, 3, '★ 原始记录一轮都不许少（证据不截断）')
+    assert.equal(written.files.length, 4, '1 份可读版 + 3 份 raw')
   })
 
   test('★★ 同一段对话两次引用 ⇒ 落在**同一个**目录（不会每引用一次多一个目录）', async () => {
@@ -285,10 +390,10 @@ describe('引用素材：进第一句话（chat.ts）', () => {
     assert.ok(out.runId !== null, '这一轮真的建了 run（假 executor 收下了）')
     // 素材真的落到了工作目录里
     const written = await readFile(
-      join(WORK_ROOT, 'chat-conv-loud', 'material/quoted/A-对话-conv-a/001.md'),
+      join(WORK_ROOT, 'chat-conv-loud', 'material/quoted/A-对话-conv-a.md'),
       'utf8',
     )
-    assert.match(written, /# 《A 对话》· 第 1 轮/)
+    assert.match(written, /# 《A 对话》（引用的素材 · 可读版）/)
   })
 
   test('★ 落盘失败（目录不可写）⇒ 指针撤掉，不指着一个不存在的目录说话', async () => {
