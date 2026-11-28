@@ -238,6 +238,38 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     )
   })
 
+  /**
+   * ★★ D327：**聊天里的「候选」卡片（`.cand-*`）也只许 app.css 一份**。
+   *
+   * 同一个形状的缺陷第三次出现：三张候选卡片（智能体 / 编排 / 技能）各写一份
+   * `<style>`，编排与技能只差类名前缀、智能体与它们只差一句注释——而那句注释自己写着
+   * "逐字相同，改动时一起改"。手工同步不算"一处定义"（`ui-style.md` §0.2）。
+   * 使用者问"这个生成的流程是通用化代码吗"，查出来正是这一族，于是收成 `.cand-*`
+   * 并在同一次里把卡片壳抽成 `CandidateCard.svelte`。
+   * 页面里剩下能写的只有**位置**。
+   */
+  test('组件里不许重画聊天里的候选卡片：`.cand-*` 的形状只在 app.css（D327）', async () => {
+    const files = await load()
+    const bad: string[] = []
+    for (const [file, text] of files) {
+      if (file === APP_CSS || !file.endsWith('.svelte')) continue
+      for (const rule of rulesOf(text)) {
+        const base = rule.selector.split(',').map((s) => s.trim())
+        const hits = base.filter((s) => /^\.cand-[a-z-]+$/.test(s))
+        if (hits.length === 0) continue
+        const shape = rule.body.split('\n').filter((l) => SHAPE_PROPS.test(l) && !l.trim().startsWith('*'))
+        if (shape.length > 0) {
+          bad.push(`${file}:${rule.line}  ${rule.selector} → ${(shape[0] ?? '').trim()}`)
+        }
+      }
+    }
+    assert.deepEqual(
+      bad,
+      [],
+      '候选卡片的外壳/头/正文只有 app.css 一份（`.cand-*` 族）；组件里只许调位置',
+    )
+  })
+
   test('不许引用不存在的 CSS 变量（写了也等于没写）', async () => {
     const files = await load()
     const defined = new Set<string>()

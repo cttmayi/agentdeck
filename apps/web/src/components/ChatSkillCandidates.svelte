@@ -18,10 +18,12 @@
    * 要改就打开目录改，或让模型接着聊。
    */
   import { t } from '../lib/i18n.ts'
-  import { ApiError, api, type Skill, type SkillCandidate } from '../lib/api.ts'
+  import { api, type Skill, type SkillCandidate } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { loadSkills } from '../lib/stores.ts'
+  import { adoptCandidate } from '../lib/adopt.ts'
+  import CandidateCard from './CandidateCard.svelte'
 
   export let conversationId = ''
   export let candidates: SkillCandidate[] = []
@@ -32,72 +34,7 @@
   let busyDir = ''
   let errorByDir: Record<string, string> = {}
 
-  const errorsOf = (c: SkillCandidate) => c.problems.filter((p) => p.level === 'error')
-  const warnsOf = (c: SkillCandidate) => c.problems.filter((p) => p.level === 'warn')
-
-  /**
-   * **收进技能库**（D324 的动作，D327 从顶栏搬回卡片，逻辑原样搬过来）。
-   *
-   *   成功 ⇒ 落库 + 重拉技能列表 + 交给页面跳转（一次性意图 `skillReturn`）；
-   *   同名 ⇒ 把服务端的 `409 + { code, existing }` 翻译成**确认框**；
-   *   失败 ⇒ 错误显示在**这张卡片**上。
-   *
-   * ⚠️ 同名的两种情形服务端分得很清（`skill_name_installed` / `skill_name_taken`）：
-   *   前者是"库里那条是从远端/本地装的"，平台**不覆盖外部内容**（改名字再来）；
-   *   后者是"你自己的一条"，问一句即可原地替换。
-   */
-  async function adopt(c: SkillCandidate, overwrite?: { existingId: string }): Promise<void> {
-    if (busyDir !== '') return
-    busyDir = c.dir
-    errorByDir = { ...errorByDir, [c.dir]: '' }
-    try {
-      const out = await api<{ skill: Skill }>(
-        `/api/conversations/${encodeURIComponent(conversationId)}/skill-adopt`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            dir: c.dir,
-            ...(overwrite === undefined ? {} : { overwrite: true, existingId: overwrite.existingId }),
-          }),
-        },
-      )
-      // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
-      await loadSkills()
-      showToast($t('chat.skAdopted', { name: out.skill.name }))
-      onadopted(out.skill)
-    } catch (err) {
-      const body =
-        err instanceof ApiError && err.status === 409
-          ? (err.body as {
-              code?: unknown
-              existing?: { id?: unknown; name?: unknown; source?: unknown }
-            } | null)
-          : null
-      if (body?.code === 'skill_name_installed') {
-        errorByDir = { ...errorByDir, [c.dir]: err instanceof Error ? err.message : String(err) }
-        return
-      }
-      if (body?.code === 'skill_name_taken' && typeof body.existing?.id === 'string') {
-        const existingId = body.existing.id
-        const ok = await askConfirm({
-          title: $t('chat.skOverwriteTitle', { name: c.name }),
-          message: $t('chat.skOverwriteBody', { name: c.name, n: String(c.files.length) }),
-          confirmLabel: $t('chat.skOverwriteConfirm'),
-          danger: true,
-        })
-        if (ok) {
-          busyDir = ''
-          await adopt(c, { existingId })
-          return
-        }
-        return
-      }
-      errorByDir = { ...errorByDir, [c.dir]: err instanceof Error ? err.message : String(err) }
-    } finally {
-      busyDir = ''
-    }
-  }
-
+  /** 打开候选目录（打不开只提示一句，不是"生成失败"）。 */
   async function reveal(absDir: string): Promise<void> {
     try {
       await api('/api/fs/reveal', { method: 'POST', body: JSON.stringify({ path: absDir }) })
@@ -108,134 +45,80 @@
       )
     }
   }
+
+  /**
+   * **收进技能库**（D324 的动作；D327 从顶栏搬回卡片并改用共用的 `adoptCandidate()`）。
+   *
+   *   成功 ⇒ 落库 + 重拉技能列表 + 交给页面跳转（一次性意图 `skillReturn`）；
+   *   同名 ⇒ 分两种（见下），其余失败照原话显示在**这张卡片**上。
+   *
+   * ⚠️ 同名的两种情形服务端分得很清：
+   *   · `skill_name_installed` ⇒ 库里那条是**从远端/本地装的**，平台**不覆盖外部内容**
+   *     （照原话说"改个名字再来"，绝不问"要不要覆盖"——那会把人家的东西换掉）；
+   *   · `skill_name_taken` ⇒ 库里那条是**你自己提炼的**，问一句即可原地替换（换内容不换身份）。
+   */
+  async function adopt(c: SkillCandidate, overwriteId?: string): Promise<void> {
+    if (busyDir !== '') return
+    busyDir = c.dir
+    errorByDir = { ...errorByDir, [c.dir]: '' }
+    const out = await adoptCandidate<{ skill: Skill }>({
+      conversationId,
+      endpoint: 'skill-adopt',
+      dir: c.dir,
+      ...(overwriteId === undefined ? {} : { overwriteId }),
+    })
+    // 先把忙碌态清掉：下面可能弹确认框，那颗按钮得先恢复（D214：位置与语义都不动）
+    busyDir = ''
+    if (!out.ok) {
+      if (out.code === 'skill_name_taken' && out.existingId !== '') {
+        const ok = await askConfirm({
+          title: $t('chat.skOverwriteTitle', { name: c.name }),
+          message: $t('chat.skOverwriteBody', { name: c.name, n: String(c.files.length) }),
+          confirmLabel: $t('chat.skOverwriteConfirm'),
+          danger: true,
+        })
+        if (ok) await adopt(c, out.existingId)
+        return
+      }
+      // `skill_name_installed` 与其余失败都只是"把原话说给人看"
+      errorByDir = { ...errorByDir, [c.dir]: out.message }
+      return
+    }
+    // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
+    await loadSkills()
+    showToast($t('chat.skAdopted', { name: out.body.skill.name }))
+    onadopted(out.body.skill)
+  }
+
 </script>
 
 {#if candidates.length > 0}
-  <div class="sk-candidates" data-sk-candidates>
+  <div class="cand-cards" data-sk-candidates>
     {#each candidates as c (c.dir)}
-      {@const errors = errorsOf(c)}
-      {@const warns = warnsOf(c)}
-      {@const blocked = errors.length > 0}
-      <section class="sk-card" class:blocked data-sk-candidate={c.dir}>
-        <header class="sk-card-head">
-          <span class="sk-card-title ellipsis" data-sk-candidate-name>
-            {blocked
-              ? $t('chat.skBlockedTitle', { name: c.name })
-              : $t('chat.skReadyTitle', { name: c.name })}
-          </span>
-          <span class="spacer"></span>
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            data-sk-open-dir
-            onclick={() => void reveal(c.absDir)}
-          >{$t('chat.skOpenDir')}</button>
-          <!-- ★ D327：动作在这一条候选旁边；校验有**确定错**时置灰，原因写在 `title` 里 -->
-          <button
-            type="button"
-            class="btn btn--primary btn--sm"
-            data-sk-adopt={c.dir}
-            disabled={blocked || busyDir !== ''}
-            title={blocked ? errors[0]?.message ?? '' : ''}
-            onclick={() => void adopt(c)}
-          >{busyDir === c.dir ? $t('common.saving') : $t('chat.skAdopt')}</button>
-        </header>
-        <p class="sk-card-meta" data-sk-candidate-meta>
-          {$t('chat.skMeta', {
-            lines: String(c.bodyLines),
-            n: String(c.files.length),
-            // 支持文件只在真有时才列（`skMeta` 里 `{names}` 前面不留空格）
-            names:
-              c.files.length === 0
-                ? ''
-                : `（${c.files.slice(0, 3).join('、')}${c.files.length > 3 ? '…' : ''}）`,
-          })}
-        </p>
-        {#if c.description !== ''}
-          <p class="sk-card-summary faint fs-xs">{c.description}</p>
-        {/if}
-        {#if errors.length > 0 || warns.length > 0}
-          <ul class="sk-problems" data-sk-problems>
-            {#each errors as p}
-              <li class="sk-problem bad">✗ {p.message}</li>
-            {/each}
-            {#each warns as p}
-              <li class="sk-problem faint">· {p.message}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if (errorByDir[c.dir] ?? '') !== ''}
-          <p class="notice bad" data-sk-adopt-error>{errorByDir[c.dir]}</p>
-        {/if}
-      </section>
+      <CandidateCard
+        kind="sk"
+        dir={c.dir}
+        readyTitle={$t('chat.skReadyTitle', { name: c.name })}
+        blockedTitle={$t('chat.skBlockedTitle', { name: c.name })}
+        meta={$t('chat.skMeta', {
+          lines: String(c.bodyLines),
+          n: String(c.files.length),
+          // 支持文件只在真有时才列（`skMeta` 里 `{names}` 前面不留空格）
+          names:
+            c.files.length === 0
+              ? ''
+              : `（${c.files.slice(0, 3).join('、')}${c.files.length > 3 ? '…' : ''}）`,
+        })}
+        summary={c.description}
+        problems={c.problems}
+        busy={busyDir === c.dir}
+        error={errorByDir[c.dir] ?? ''}
+        openDirLabel={$t('chat.skOpenDir')}
+        adoptLabel={$t('chat.skAdopt')}
+        onopen={() => void reveal(c.absDir)}
+        onadopt={() => void adopt(c)}
+      />
     {/each}
   </div>
 {/if}
 
-<style>
-  /* 卡片就挂在消息流末尾：与工具行同一档（不是 agent 气泡），所以左对齐、无气泡底 */
-  .sk-candidates {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    margin: var(--sp-3) 0;
-  }
-
-  .sk-card {
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    padding: var(--sp-3);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
-    min-width: 0;
-  }
-
-  .sk-card.blocked {
-    border-color: var(--line-strong);
-    background: var(--surface-2);
-  }
-
-  .sk-card-head {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    min-width: 0;
-  }
-
-  .sk-card-head .spacer {
-    flex: 1 1 auto;
-  }
-
-  .sk-card-title {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--text);
-    min-width: 0;
-  }
-
-  .sk-card-meta {
-    margin: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-dim);
-  }
-
-  .sk-card-summary {
-    margin: 0;
-  }
-
-  .sk-problems {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: var(--fs-xs);
-  }
-
-  .sk-problem.bad {
-    color: var(--bad);
-  }
-</style>

@@ -23,10 +23,12 @@
    * 要改 ⇒ 打开目录改，或让模型接着聊。
    */
   import { t } from '../lib/i18n.ts'
-  import { ApiError, api, type Workflow, type WorkflowCandidate } from '../lib/api.ts'
+  import { api, type Workflow, type WorkflowCandidate } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { loadWorkflows } from '../lib/stores.ts'
+  import { adoptCandidate } from '../lib/adopt.ts'
+  import CandidateCard from './CandidateCard.svelte'
 
   export let conversationId = ''
   export let candidates: WorkflowCandidate[] = []
@@ -37,66 +39,7 @@
   let busyDir = ''
   let errorByDir: Record<string, string> = {}
 
-  const errorsOf = (c: WorkflowCandidate) => c.problems.filter((p) => p.level === 'error')
-  const warnsOf = (c: WorkflowCandidate) => c.problems.filter((p) => p.level === 'warn')
-
-  /**
-   * **收进编排库**（D255 的动作，D327 从顶栏搬回卡片，逻辑原样搬过来）。
-   *
-   *   · 成功 ⇒ 直接入库、重拉列表、交给页面跳转（一次性意图 `wfAgentReturn`）；
-   *   · 同名 ⇒ 把服务端的 `409 + { code, existing }` 翻译成**确认框**（写明覆盖会换掉什么）；
-   *   · 失败 ⇒ 错误显示在**这张卡片**上（人一眼看得出是哪条候选、卡在哪）。
-   */
-  async function adopt(c: WorkflowCandidate, overwrite?: { existingId: string }): Promise<void> {
-    if (busyDir !== '') return
-    busyDir = c.dir
-    errorByDir = { ...errorByDir, [c.dir]: '' }
-    try {
-      const out = await api<{ workflow: Workflow }>(
-        `/api/conversations/${encodeURIComponent(conversationId)}/workflow-adopt`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            dir: c.dir,
-            ...(overwrite === undefined ? {} : { overwrite: true, existingId: overwrite.existingId }),
-          }),
-        },
-      )
-      // 写动作成功后界面跟着数据走：先重拉列表，再交给页面跳转
-      await loadWorkflows()
-      showToast($t('chat.wfAdopted', { name: out.workflow.name }))
-      onadopted(out.workflow)
-    } catch (err) {
-      /*
-       * 同名：**先问人**（使用者拍板"如果有同名，要提示是否覆盖"）。
-       * 服务端只回 `409 + { code, existing }`；这里读**结构化的错误体**
-       * （`ApiError.body`），不 parse 错误文案——文案是给人看的，会改。
-       */
-      const body =
-        err instanceof ApiError && err.status === 409
-          ? (err.body as { code?: unknown; existing?: { id?: unknown; name?: unknown } } | null)
-          : null
-      if (body?.code === 'workflow_name_taken' && typeof body.existing?.id === 'string') {
-        const existingId = body.existing.id
-        const ok = await askConfirm({
-          title: $t('chat.wfOverwriteTitle', { name: c.name }),
-          message: $t('chat.wfOverwriteBody', { name: c.name, n: String(c.agents.length) }),
-          confirmLabel: $t('chat.wfOverwriteConfirm'),
-          danger: true,
-        })
-        if (ok) {
-          busyDir = ''
-          await adopt(c, { existingId })
-          return
-        }
-        return
-      }
-      errorByDir = { ...errorByDir, [c.dir]: err instanceof Error ? err.message : String(err) }
-    } finally {
-      busyDir = ''
-    }
-  }
-
+  /** 打开候选目录（打不开只提示一句，不是"生成失败"）。 */
   async function reveal(absDir: string): Promise<void> {
     try {
       await api('/api/fs/reveal', { method: 'POST', body: JSON.stringify({ path: absDir }) })
@@ -106,132 +49,73 @@
     }
   }
 
+  /**
+   * **收进编排库**（D255 的动作；D327 从顶栏搬回卡片并改用共用的 `adoptCandidate()`）。
+   *
+   *   · 成功 ⇒ 直接入库、重拉列表、交给页面跳转（一次性意图 `wfAgentReturn`）；
+   *   · 同名 ⇒ 把服务端的 409 翻译成**确认框**（写明覆盖会换掉什么），确认后带 `existingId` 重发；
+   *   · 其余失败 ⇒ 错误显示在**这张卡片**上（人一眼看得出是哪条候选、卡在哪）。
+   *
+   * ⚠️ 这正是三种候选里**唯一允许覆盖**的一族：编排的代码是"这一条编排本身"，
+   *   覆盖就是换掉这次生成出来的东西（会连带它的内建智能体，所以确认框要念出来）。
+   */
+  async function adopt(c: WorkflowCandidate, overwriteId?: string): Promise<void> {
+    if (busyDir !== '') return
+    busyDir = c.dir
+    errorByDir = { ...errorByDir, [c.dir]: '' }
+    const out = await adoptCandidate<{ workflow: Workflow }>({
+      conversationId,
+      endpoint: 'workflow-adopt',
+      dir: c.dir,
+      ...(overwriteId === undefined ? {} : { overwriteId }),
+    })
+    // 先把忙碌态清掉：下面可能弹确认框，那颗按钮得先恢复（D214：位置与语义都不动）
+    busyDir = ''
+    if (!out.ok) {
+      if (out.code === 'workflow_name_taken' && out.existingId !== '') {
+        const ok = await askConfirm({
+          title: $t('chat.wfOverwriteTitle', { name: c.name }),
+          message: $t('chat.wfOverwriteBody', { name: c.name, n: String(c.agents.length) }),
+          confirmLabel: $t('chat.wfOverwriteConfirm'),
+          danger: true,
+        })
+        if (ok) await adopt(c, out.existingId)
+        return
+      }
+      errorByDir = { ...errorByDir, [c.dir]: out.message }
+      return
+    }
+    // 写动作成功后界面跟着数据走：先重拉列表，再交给页面跳转
+    await loadWorkflows()
+    showToast($t('chat.wfAdopted', { name: out.body.workflow.name }))
+    onadopted(out.body.workflow)
+  }
+
 </script>
 
 {#if candidates.length > 0}
-  <div class="wf-candidates" data-wf-candidates>
+  <div class="cand-cards" data-wf-candidates>
     {#each candidates as c (c.dir)}
-      {@const errors = errorsOf(c)}
-      {@const warns = warnsOf(c)}
-      {@const blocked = errors.length > 0}
-      <section class="wf-card" class:blocked data-wf-candidate={c.dir}>
-        <header class="wf-card-head">
-          <!-- ★ D190：截断走全局 `.ellipsis`（样式里不再写那三条） -->
-          <span class="wf-card-title ellipsis" data-wf-candidate-name>
-            {blocked
-              ? $t('chat.wfBlockedTitle', { name: c.name })
-              : $t('chat.wfReadyTitle', { name: c.name })}
-          </span>
-          <span class="spacer"></span>
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            data-wf-open-dir
-            onclick={() => void reveal(c.absDir)}
-          >{$t('chat.wfOpenDir')}</button>
-          <!-- ★ D327：动作在这一条候选旁边（主语是候选本身）。校验有**确定错**时置灰，
-               原因写在 `title` 里——置灰而不拿掉（D214 同一条规矩）。 -->
-          <button
-            type="button"
-            class="btn btn--primary btn--sm"
-            data-wf-adopt={c.dir}
-            disabled={blocked || busyDir !== ''}
-            title={blocked ? errors[0]?.message ?? '' : ''}
-            onclick={() => void adopt(c)}
-          >{busyDir === c.dir ? $t('common.saving') : $t('chat.wfAdopt')}</button>
-        </header>
-        <p class="wf-card-meta" data-wf-candidate-meta>
-          {$t('chat.wfMeta', {
-            n: String(c.agents.length),
-            names: c.agents.map((a) => a.name).join('、'),
-            lines: String(c.codeLines),
-          })}
-        </p>
-        {#if c.summary !== ''}
-          <p class="wf-card-summary faint fs-xs">{c.summary}</p>
-        {/if}
-        {#if errors.length > 0 || warns.length > 0}
-          <ul class="wf-problems" data-wf-problems>
-            {#each errors as p}
-              <li class="wf-problem bad">✗ {p.message}</li>
-            {/each}
-            {#each warns as p}
-              <li class="wf-problem faint">· {p.message}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if (errorByDir[c.dir] ?? '') !== ''}
-          <p class="notice bad" data-wf-adopt-error>{errorByDir[c.dir]}</p>
-        {/if}
-      </section>
+      <CandidateCard
+        kind="wf"
+        dir={c.dir}
+        readyTitle={$t('chat.wfReadyTitle', { name: c.name })}
+        blockedTitle={$t('chat.wfBlockedTitle', { name: c.name })}
+        meta={$t('chat.wfMeta', {
+          n: String(c.agents.length),
+          names: c.agents.map((a) => a.name).join('、'),
+          lines: String(c.codeLines),
+        })}
+        summary={c.summary}
+        problems={c.problems}
+        busy={busyDir === c.dir}
+        error={errorByDir[c.dir] ?? ''}
+        openDirLabel={$t('chat.wfOpenDir')}
+        adoptLabel={$t('chat.wfAdopt')}
+        onopen={() => void reveal(c.absDir)}
+        onadopt={() => void adopt(c)}
+      />
     {/each}
   </div>
 {/if}
 
-<style>
-  /* 卡片就挂在消息流末尾：与工具行同一档（不是 agent 气泡），所以左对齐、无气泡底 */
-  .wf-candidates {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    margin: var(--sp-3) 0;
-  }
-
-  .wf-card {
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    padding: var(--sp-3);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
-    min-width: 0;
-  }
-
-  .wf-card.blocked {
-    border-color: var(--line-strong);
-    background: var(--surface-2);
-  }
-
-  .wf-card-head {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    min-width: 0;
-  }
-
-  .wf-card-head .spacer {
-    flex: 1 1 auto;
-  }
-
-  .wf-card-title {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--text);
-    min-width: 0;
-  }
-
-  .wf-card-meta {
-    margin: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-dim);
-  }
-
-  .wf-card-summary {
-    margin: 0;
-  }
-
-  .wf-problems {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: var(--fs-xs);
-  }
-
-  .wf-problem.bad {
-    color: var(--bad);
-  }
-</style>

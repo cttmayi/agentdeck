@@ -232,10 +232,19 @@ export interface Workflow {
  * 界面上它就是聊天里那张卡：名字 / 几个人 / 能不能收 / 哪一条不对。
  * ⚠️ 预检只是**省一次往返**——点「收进编排库」时服务端会重新校验（不信任界面）。
  */
-export interface WorkflowCandidateProblem {
+/**
+ * ★★ D327：三种候选的"校验问题"是**同一个形状**（原来三份 interface 各抄一遍：
+ * `WorkflowCandidateProblem` / `SkillCandidateProblem` / `AgentCandidateProblem`）。
+ * 现在只有这一份定义，三个旧名字留作别名——各处的 import 不用改，也不会漂。
+ * 为什么值得收：卡片壳（`CandidateCard.svelte`）要收三种候选的 problems，形状不一致
+ * 就得在壳里再分一遍支。
+ */
+export interface CandidateProblem {
   level: 'error' | 'warn'
   message: string
 }
+
+export type WorkflowCandidateProblem = CandidateProblem
 
 export interface WorkflowCandidateAgent {
   name: string
@@ -250,10 +259,7 @@ export interface WorkflowCandidateAgent {
  *
  * 与候选编排 / 候选智能体同一张图纸：生成者写"存储的形状"，人点「收进技能库」才入库。
  */
-export interface SkillCandidateProblem {
-  level: 'error' | 'warn'
-  message: string
-}
+export type SkillCandidateProblem = CandidateProblem
 
 export interface SkillCandidate {
   /** 子目录名（入库时原样传回）。 */
@@ -272,10 +278,7 @@ export interface SkillCandidate {
 }
 
 /** **候选智能体**（D256）：聊天工作目录 `agent-draft/<岗位名>/` 里的那一份 + 预检结果。 */
-export interface AgentCandidateProblem {
-  level: 'error' | 'warn'
-  message: string
-}
+export type AgentCandidateProblem = CandidateProblem
 
 export interface AgentCandidateSkillView {
   name: string

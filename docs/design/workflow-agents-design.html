@@ -3527,6 +3527,85 @@ a > button { width: 100%; }
     border: 1px solid var(--line);
   }
 
+/* ══════════════ 聊天里的「候选」卡片（`.cand-*`，D327）══════════════
+   ★ 使用者：「这个生成的流程是通用化代码吗？」——查下去发现三张候选卡片
+   （候选智能体 / 候选编排 / 候选技能）的样式**被抄了三遍**：编排那张与技能那张
+   只差类名前缀，智能体那张与它们只差一句注释，而且那句注释自己写着"逐字相同，
+   改动时一起改"。`ui-style.md` §0.2 的规矩是**外观只有一处定义**，手工同步不算。
+   现在收成这一族，类名统一成 `.cand-*`（不再带 wf-/sk- 前缀），三个组件都只引用。
+
+   为什么不是 `.card` 的变体：这族是**消息流里的一段**（左对齐、不是 agent 气泡、
+   有"可收/不能收"两档），与页面卡片 `.card`（一页里的一张）和嵌套卡片 `.tree-card`
+   （卡里还有卡）都不是同一档。三档各管一件事，不合并（与 `.card` 那段的分工说明一致）。
+   ⚠️ 页面里只许调**位置**；形状要改就改这里（`tests/ui-style.test.ts` 钉着）。
+   ⚠️ `--blocked` 那档是"校验有确定错"：描边强一档 + 底换 `--surface-2`，与 `.card--tile`
+   的"透明描边"不是一回事——它说的是"这条现在收不了"，不是"这是个可点的小格"。 */
+
+.cand-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+}
+
+.cand-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.cand-card--blocked {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.cand-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.cand-card-head .spacer {
+  flex: 1 1 auto;
+}
+
+.cand-card-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+
+.cand-card-meta {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+.cand-card-summary {
+  margin: 0;
+}
+
+.cand-problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-xs);
+}
+
+.cand-problem--bad {
+  color: var(--bad);
+}
+
       /* ==== END app.css ==== */
     </style>
     <style>
