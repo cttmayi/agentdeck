@@ -1,22 +1,22 @@
-# 通用附件（Attachment）：引用对话 + 上传文件，一条通道
+# 通用附件（Attachment）：引用对话 + 上传文件/目录，一条通道
 
-> 状态：**设计稿，未实施**（2026-11）。实施时补决策号 **D337**（§16）与判据。
+> 状态：**设计稿 v2，未实施**（2026-11）。实施时补决策号 **D337**（§16）与判据。
 >
-> 这份文档回答四件事：① 现在"引用对话"与"上传文件"为什么是两条各长各的路、坏在哪；
-> ② 统一成一个**附件**模型之后，落盘 / 记录 / 投递各长什么样；
-> ③ **怎么做到"不偷偷改 prompt"**——附件必须在模版里呈现；
-> ④ 落地的分期、代价、以及需要人拍板的几个岔口。
+> 这份文档回答五件事：① 现在"引用对话"与"上传"为什么是两条各长各的路、坏在哪；
+> ② 统一成**一个附件模型 + 一个端点 + 一处落盘**之后长什么样（**分支点只有两处**）；
+> ③ **怎么做到"不偷偷改 prompt"**——附件必须在模版里呈现（第 ④ 块）；
+> ④ 为什么"立刻落盘、只宣告本轮新增"；⑤ 分期、代价、需要拍板的岔口。
 >
-> 相关：`docs/design/chains.md`（行为链）、`docs/design/ui-style.md`（输入条那一族控件）、
+> 相关：`docs/design/chains.md`、`docs/design/ui-style.md`（输入条那一族控件）、
 > `packages/agent-core/src/first-sentence.ts`（三块模版与投递档，本文改的就是它）。
 
 ---
 
 ## 0. 一句话
 
-**附件 = 平台先落盘、再由模版渲染的一块材料。**
+**附件 = 平台在"你选它的那一刻"就落好盘的材料，由模版的第 ④ 块宣告"这一轮新加了什么"。**
 
-用户的字一个字都不改；平台只负责"料在哪儿"，**怎么介绍这些料写在模版里**——设置页看得见、
+用户的字一个字都不改；平台只管"料在哪儿"，**怎么介绍这些料写在模版里**——设置页看得见、
 改得动、判据量得到。
 
 ---
@@ -28,82 +28,110 @@
 > 「我要设计一个通用的上传逻辑，包括引用对话，和上传文件……也包括 CLI 的输入部分
 > （当前的做法不好，**不要偷偷修改 prompt**，一定要呈现在模版中）」
 
-| | 引用对话（D320/D336） | 上传文件（分批 203 批） |
+| | 引用对话（D320/D336） | 上传（分批 203 批） |
 |---|---|---|
+| 什么时候落盘 | **发出去的那一刻**（`submitChatTurn` 里才 `writeQuotedMaterial`） | 选文件的那一刻（`POST /api/conversations/:id/upload`） |
 | 落点 | `material/quoted/…`（可读版 + `raw/`） | `<工作目录>/uploads/` |
-| 谁告诉模型 | **代码把一行指针拼到 prompt 前面**（`apps/daemon/src/chat.ts`：`prompt = pointer + "\n\n" + text`） | **没有任何人**——模型只能靠自己 `ls` 撞见 |
-| 记录 | `ChatTurn.quotedTurns`（结构化：id + 标题快照 + 轮次 + 范围） | **无**（哪一轮带了什么，界面上回看不到） |
-| 上限 / 重名 / 二进制判定 | 一套（在 `quoted-material.ts`） | 另一套（在 `workdir-upload.ts`：5 MiB / 10 份 / 同名 `-2`） |
+| 谁告诉模型 | **代码把一行指针拼到 prompt 前面**（`apps/daemon/src/chat.ts`） | **没有任何人**——模型只能靠自己 `ls` 撞见 |
+| 记录 | `ChatTurn.quotedTurns`（结构化） | **无** |
+| 上限 / 重名 / 二进制 | 一套（`quoted-material.ts`） | 另一套（`workdir-upload.ts`：5 MiB / 10 份 / 同名 `-2`） |
 
-"偷偷改 prompt"的三个坏处，逐条说清：
+"偷偷改 prompt"的三个坏处：
 
-1. **投递内容里有一段不属于模版系统的文字**：设置页看不到、改不了，人只能翻代码才知道
-   模型到底收到了什么。这与 `docs/design/ui-style.md` 那条"界面文案不加解释"不是一回事——
-   这里的问题不是长短，而是**平台替使用者决定了他说什么**。
-2. **"逐字"这个卖点破了**：D49 定的是"聊天投递的就是使用者那句话"（`chat-e2e` 里钉着
-   `sent === text`，多一个字符都红）。有引用时只能退成"以它结尾"，判据被迫放松。
-3. **每来一种附件就要在代码里再拼一次**：引用拼了、上传没拼。第三个类型（图片、目录、
-   任务列表）进来时必然是第三种形状——本仓库最防的正是这个。
+1. **投递内容里有一段不属于模版系统的文字**：设置页看不到、改不了，人只能翻代码才知道模型
+   收到了什么。问题不是长短，而是**平台替使用者决定了他说什么**。
+2. **"逐字"这个卖点破了**：D49 定的是"聊天投递的就是使用者那句话"（`chat-e2e` 钉着
+   `sent === text`）。有引用时只能退成"以它结尾"。
+3. **每来一种附件就要在代码里再拼一次**：引用拼了、上传没拼，`dir` 进来就是第三种形状。
 
-> ⚠️ 顺带一个现成的缺陷：**上传的文件今天没有任何指针**。人传了 `需求.pdf`，模型不 `ls`
-> 就完全不知道有这份料。这不是设计取舍，是漏。
+> ⚠️ 顺便两个现成的缺陷：**上传的文件没有任何指针**（不 `ls` 就不知道有这份料）；
+> **新建对话页没有上传入口**（想"先给料、再开口"做不到）。
 
 ---
 
-## 2. 统一模型
+## 2. 统一模型：一个端点、一个形状、两个分支点
+
+### 2.1 形状
 
 ```ts
-/** 一次 run / 一轮对话**带的材料**。引用对话与上传文件只是两种 kind。 */
+/** 一轮对话**新加的**材料。引用对话、上传文件、上传目录只是三种 kind。 */
 export interface Attachment {
   id: string
-  kind: 'quote' | 'file'            // 将来可加 'image' / 'dir'
-  label: string                     // 界面 chips 与模版清单里显示的名字
-  files: string[]                   // 相对工作目录的落地路径（可多个）
-  bytes?: number                    // 文件才有
+  kind: 'quote' | 'file' | 'dir'
+  label: string                      // 界面 chips 与 ④ 块清单里显示的名字
+  files: string[]                    // 相对工作目录的落地路径（可多个）
+  bytes?: number                     // file / dir 才有
   /** 结构化出处：记录用，不给人看。 */
   source:
     | { kind: 'quote'; conversationId: string; seqs: number[]; mode: 'all' | 'recent' | 'userOnly' }
     | { kind: 'file'; name: string; binary: boolean }
+    | { kind: 'dir'; name: string; fileCount: number }
 }
 ```
 
-三处引用同一份形状（**只有一份定义**，在 `packages/protocol`）：
+### 2.2 一个端点
 
-| 面 | 字段 | 说明 |
+```
+POST /api/conversations/:id/attachments
+  body: { kind: 'quote',  refs: QuotedConversation[] }          // 转换
+      | { kind: 'file',   files: [{ name, relPath?, base64 }] }  // 复制
+      | { kind: 'dir',    files: [{ relPath, base64 }] }         // 递归复制（relPath 带子目录）
+  → 201 { attachments: Attachment[] }
+```
+
+取代今天的 `/upload`（它只返回 `{dir, files, bytes}`，没有附件这个概念）。**一个端点**是
+"流程同一"的落点：界面只有一次调用，服务端只有一条主干。
+
+### 2.3 分支点只有两处（使用者 2026-11：「能想到的分支点是否只包括 传一份对话的转换、
+传一个文件的复制」——**是，就这两处**）
+
+| kind | 准备动作 | 说明 |
 |---|---|---|
-| 请求 | `POST /api/conversations/:id/turns` 的 `attachments` | 取代今天的 `quotedTurns`；**上传仍然独立走 `/upload`**（字节不混进 turn 请求），它返回的 `relPath` 就填进 `files` |
-| 记录 | `ChatTurn.attachments` | 老记录里的 `quotedTurns` **只读兼容**：读出来映射成 `kind:'quote'`（不写回） |
-| 二期 | `Run.attachments` / `Issue.attachments` | 任务与编排走同一个模型，见 §7 Phase 2 |
+| `quote` | **转换** | 按引用记录从库里读那几轮 → 渲染成可读版 + `raw/`（D336 已定形状） |
+| `file` | **复制** | 一个文件按字节写进 `files/`（同名 `-2`，绝不覆盖） |
+| `dir` | **复制（递归）** | 目录按相对路径整棵写进 `files/<目录名>/`（同名 `-2`） |
 
-**为什么上传不放进 turn 请求**：`base64` 一份 5 MiB 的文件就把请求体撑到 6.7 MiB，而 turn
-请求还要带回 run、轮次、候选——两件事的失败模式完全不同（上传失败该就地重试，turn 失败
-该整轮重来）。界面上它们是**一次操作**（选文件 → 上传 → 落到附件列表），协议上分开。
+除了"准备动作"这一格，其余**完全同一**：落盘根 → 生成 `Attachment` → 返回界面 → 随下一轮
+请求带回 → 写 `ChatTurn.attachments` → ④ 块宣告。
+
+### 2.4 三处引用同一份形状（只有一份定义，在 `packages/protocol`）
+
+| 面 | 字段 |
+|---|---|
+| 请求 | `POST /api/conversations/:id/turns` 的 `attachments`（取代 `quotedTurns`；老字段**只读兼容**，映射成 `kind:'quote'`） |
+| 记录 | `ChatTurn.attachments` —— **只记这一轮新加的**（见 §4.2） |
+| 二期 | `Run.attachments` / `Issue.attachments`（任务与编排同一模型，Phase 2） |
 
 ---
 
-## 3. 落盘：一个根
+## 3. 落盘：一个根，索引跟着它的 kind 走
 
 ```
 <工作目录>/material/attachments/
-  00-README.md                       ← 索引：这一次带了什么（人也翻得到）
-  quoted/<标题-短id>.md              ← 引用的**可读版**（D336 的形状不变）
-  quoted/<标题-短id>/raw/<轮次>.md   ← 引用的原始记录（证据）
-  files/<原名>                       ← 上传的文件（同名 `-2`，绝不覆盖）
+  quoted/
+    00-README.md                       ← **引用的索引**（它就该在 quoted/ 里）
+    <标题-短id>.md                     ← 可读版（原话 + 回答，工具记录折成一行）
+    <标题-短id>/raw/<轮次>.md          ← 原始记录（证据）
+  files/
+    需求.pdf                           ← 单文件
+    设计稿/ a.md  b/ c.png             ← 目录（整棵，按相对路径）
 ```
 
-- **老的 `uploads/` 与 `material/quoted/` 不迁**：历史证据不动（迁一次就可能丢一次），
-  索引里如实写一句"更早的上传在 `uploads/`"。
-- 为什么统一到一个根：① 模型只需要知道**一个**地方（现在的 `uploads/` 它压根不知道）；
-  ② 人只需要翻**一个**目录；③ 上限 / 重名 / 二进制判定只有一份实现
-  （`workdir-upload.ts` 扩成"附件的一种 kind"，不再有两套边界）。
-- 为什么落在 `material/` 下而不放工作目录根部：`material/` 已经是"这次带的料"的既有词汇
-  （`material/skill/`、`material/quoted/`、`material/available.md`），而顶层 `material/README.md`
-  **只有一个写者**（`seedMaterial`）——所以附件写自己的子目录 + 自己的 `00-README.md`，
-  两个写者永不碰同一个文件（D336 为引用定下的同一条纪律）。
+- **没有顶层 `attachments/00-README.md`**。理由就是使用者那句：索引是**某个 kind 自己的**
+  事——引用的索引里有"哪几轮、可读版在哪、raw 在哪"，文件没有等价的索引，硬凑一个顶层
+  索引只会变成两种东西的混合物（而且它得同时向两个 kind 的写者负责，谁都能改坏）。
+  `quoted/00-README.md` 沿用 D336 那份（按盘上实际有什么重扫）。
+- `files/` **不设索引**：④ 块本身就是这一轮的清单，另外 `ls` 一目了然；再写一份索引等于
+  第二份清单，迟早和 ④ 说的不一样。
+- 老的 `uploads/` 与 `material/quoted/` **不迁**（历史证据不动）。老的 `uploads/` 里那些
+  文件**已经不是"这一轮新加的"**，所以也不会进 ④——需要的话人重新选一次。
+- 为什么挂在 `material/` 下：那是"这次带的料"的既有词汇（`material/skill/`、`material/quoted/`、
+  `material/available.md`），而且顶层 `material/README.md` **只有一个写者**（`seedMaterial`）——
+  附件写自己的子目录，两个写者永不碰同一个文件（D336 为引用定下的同一条纪律）。
 
 ---
 
-## 4. 投递：第 ④ 块模版（本文的重点）
+## 4. 投递：第 ④ 块模版，且**只宣告本轮新增**
 
 ### 4.1 块表
 
@@ -111,34 +139,42 @@ export interface Attachment {
 DeliveryBlocks { frame, identity, attachments, task }
 TEMPLATE_BLOCKS = ['frame', 'identity', 'attachments', 'task']
 BLOCK_LABELS    = { attachments: '④ 附件' }
-展示顺序（= 投递顺序）：① 框架 → ② 身份 → ④ 附件 → ③ 任务
+投递顺序：① 框架 → ② 身份 → ④ 附件 → ③ 任务
 ```
 
-- 顺序为什么是"附件在任务之前"：材料在前、要求在后，是人写交代的习惯；模型也更容易把
-  "你带了这些"当成这次谈话的**前提**而不是追加。
-- ② 里那块「经验」不动（它本来就在 `{{identity}}` 之后，属于"它是谁"的一部分）。
+材料在前、要求在后（人写交代的习惯），且 ③ 保持在最后 ⇒ "逐字"那条判据的含义不变。
 
-### 4.2 变量
+### 4.2 为什么只宣告**本轮新增**（使用者 2026-11：「不要每次传全部的文件信息，只传本轮新添加的
+文件或者目录」）
+
+- **重复宣告就是每轮付一遍 token**：附件留在盘上，不需要被反复介绍；
+- **上文是延续的**：聊天用 `--resume` 接上一轮，模型在上一轮已经看过那份清单；
+- **"全部"会越滚越大**：一条对话聊三十轮、传十个文件，第 30 轮开头会带一整页老清单，
+  其中 90% 与这一轮无关——这正是"信息在、但看不见"的另一种形状。
+
+所以：`ChatTurn.attachments` 与 ④ 块都只装**这一次新加的**。历史附件仍在盘上、仍可读（路径在
+历史消息里）；要一次性把全部列出来，人可以在附件条上"重挂一份"（等价于重新宣告，见 §5）。
+
+### 4.3 变量与默认文案
 
 ```ts
 {
   name: 'attachments',
   block: 'attachments',
-  kinds: ALL_KINDS,          // 任务与聊天都认——这正是"通用"的落点
+  kinds: ALL_KINDS,          // 任务与聊天都认——"通用"的落点
   multiline: true,
-  requiredFor: [],           // 不是必需：没有附件时整块不发
-  label: '④ 附件整块：这次带的材料清单（平台填；你可以写它前面的话）',
+  requiredFor: [],           // 不是必需：本轮没有新附件就整块不发
+  label: '④ 附件整块：这一轮新加的材料清单（平台填；你可以写它前面的话）',
 }
 ```
 
-### 4.3 平台渲染出来的默认长这样
-
 ```markdown
-# 这次带的附件
+# 这一轮新加的附件
 
 - 《调研 AI 大厂》（整段，12 轮）→ `material/attachments/quoted/调研-AI-大厂-F775Z8.md`
   （完整原始记录在同名目录 `raw/` 下，要证据时才读）
 - `需求.pdf`（2.1 MB，二进制）→ `material/attachments/files/需求.pdf`
+- `设计稿/`（12 个文件）→ `material/attachments/files/设计稿/`
 
 这些**不是**你在这个对话里说过的话；写依据时按每份文件头的出处说。
 ```
@@ -146,51 +182,81 @@ BLOCK_LABELS    = { attachments: '④ 附件' }
 三条硬要求（都会写成判据）：
 
 1. **每个附件必须写出落地路径**。"说了有料、却不给路"比不说更坏——模型会去找，找不到就编。
-2. **空附件 ⇒ 整块不发**（`isBlankBlock`）。所以**没有附件时 `prompt` 与使用者那句话逐字节
-   相同**，D49 那条判据一个字都不用改。
-3. 那句"这些不是你在这个对话里说过的话"**从代码搬进模版**：它是模版默认文案的一部分，
-   设置页能改、能删。平台不再替使用者说话。
+2. **空附件 ⇒ 整块不发**。所以**没有附件的轮次，`prompt` 与使用者那句话逐字节相同**。
+3. 那句"不是你说的话"**从代码搬进模版**：设置页能改、能删。
 
-### 4.4 投递档（A / B）怎么放
+### 4.4 投递档（A / B）
 
 | 档 | ① 框架 | ② 身份 | ④ 附件 | ③ 任务 |
 |---|---|---|---|---|
 | **A**（runtime 声明了 `--append-system-prompt`） | system | system | **user** | user |
 | **B**（其余） | 合成一段，块边界 `===== ④ 附件 =====` | 同左 | 同左 | 同左 |
 
-④ 进 user 而不是 system 的三个理由：① 它是"这一次的材料"，与"这一次要做什么"贴在一起
-才读得对；② system 里塞清单**每轮都带**，而附件是一轮一换；③ 实测过系统提示**活不过
-`--resume`**（D49 那段记录），放 system 里第二轮就没了。
+④ 进 user 的三条理由：它是"这一次的材料"（与"要做什么"贴一起才读得对）；system 里塞清单
+**每轮都带**；实测系统提示**活不过 `--resume`**（D49 的记录）。
 
 ### 4.5 `chat.ts` 那行删掉
 
 ```ts
 // 删掉：prompt: pointer === null ? text.trim() : `${pointer}\n\n${text.trim()}`,
-prompt: text.trim(),               // 一个字都不动
-attachments: [...],                // 交给投递层，由 ④ 块渲染
+prompt: text.trim(),          // 一个字都不动
+attachments: [...],           // 交给投递层，由 ④ 块渲染
 ```
 
-`SubmitRunRequest` 加 `attachments?: Attachment[]`（只做渲染用，不进 prompt 字符串）。
+并且 `submitChatTurn` **不再落盘**（那是 attach 时刻的事，见 §5.1），只做两件事：
+校验路径（不信任客户端：`files` 必须都在本对话工作目录的 `material/attachments/` 下且存在）、
+写 `ChatTurn.attachments`。
 
 ---
 
-## 5. 界面：一个附件条，两种来源
+## 5. 界面与时机：立刻上传，不做懒加载
 
-输入条**上方**一条 chips（不在输入框内：那一行的高度由输入框决定，塞第二行会让栏脚凭空长高
-一行——`ui-style.md` 的老坑）：
+### 5.1 时机：**选的那一刻就落盘**
+
+使用者 2026-11：「不要懒加载，立刻上传，而不是等 CLI 执行的时候」。
 
 ```
-[《调研 AI 大厂》整段 12 轮 ×]  [需求.pdf 2.1 MB ×]        [+ 引用对话] [📎 上传]
+选文件 / 确认引用 ──▶ POST …/attachments ──▶ 已落盘（返回真实路径）──▶ chip 出现
+                                                   │
+                                              发送时只带这些路径
 ```
 
-- 「引用其他对话」弹窗（D336：一行一段对话 + 范围）照旧负责"选哪段、带多少"；确认后**变成
-  附件条里的一个 chip**。
-- 回形针上传 = 上传成功后**变成一个 chip**（不再是"传完弹个 toast 就没了"——今天就是这样，
-  所以人以为没传上）。
-- chip 上有状态：上传中 / 失败（就地报错，不弹窗）；点 × 移除；发送后清空（属于那一轮，
-  不属于这条对话——D321 同一条纪律：切对话也要清空）。
-- 组件：`AttachmentBar.svelte` + 一个 `attachments` store。**任务页二期复用同一个**
-  （`ChatComposer` 已经有两个入口在用同一套 props，形状是对的）。
+三个好处：① 传得大、传得慢，问题在**选的时候**就暴露（而不是等到"点发送"才发现失败）；
+② chip 上可以显示真实大小 / 文件数（因为已经落了盘）；③ 发送这一步不再有任何 IO，快且不会
+因为"写盘失败"把整轮吞掉（今天引用那条路就有这个降级分支：写失败 → 撤指针）。
+
+⚠️ 代价说清：**落了盘又被移除的附件会留在盘上**（移除 chip 不删文件）。这是故意的——删文件
+是不可逆动作，而"多一个没人引用的文件"无害；真要清理，`material/attachments/` 是人能直接看
+能直接删的目录。
+
+### 5.2 附件条：一个条，三种来源
+
+输入条**上方**（不进输入框：那一行的高度由输入框决定，塞第二行会让栏脚凭空长高一行——老坑）：
+
+```
+[《调研 AI 大厂》整段 12 轮 ×]  [需求.pdf 2.1 MB ×]  [设计稿/ 12 个文件 ×]
+                                        [+ 引用对话] [📎 传文件] [📁 传目录]
+```
+
+- 「引用其他对话」弹窗（D336：一行一段对话 + 范围）确认后变成 chip；
+- 「传文件」用现有 `<input type=file multiple>`；「传目录」用 `webkitdirectory` 那个
+  （`relPath` 取 `webkitRelativePath`，服务端仍然剥掉 `..`、拒绝对路径）；
+- chip 状态：上传中 / 失败（就地报错，不弹窗）；点 × 只移除引用，不删文件；
+- 发送后**清空 chip**（属于那一轮）；切对话也清空（D321 同一条纪律）。
+
+### 5.3 新建对话页也要能上传
+
+使用者 2026-11：「在新建对话页面，增加一个可以上传文件的界面」。
+
+难点：起草态**还没有对话**，而落盘要工作目录。两条路：
+
+| 做法 | 怎么走 | 代价 |
+|---|---|---|
+| **A. 第一次 attach 就把这条对话建出来**（建议） | 草稿态点上传/引用 ⇒ 先 `POST /api/conversations`（`text` 空 = D220 的空对话，本来合法）⇒ 拿到 id 与工作目录 ⇒ 正常走 §5.1 | 列表里会出现一条马上就被用的是"未命名对话"；点了又放弃则留下一条空对话（可删） |
+| B. 暂存区再搬 | 先落到 `<workRoot>/_drafts/<draftId>/`，建对话时整棵搬进去 | 多一个"搬"的分支（与"分支点只有两处"相冲），还得管暂存目录的清理与跨目录引用 |
+
+选 **A**：它就是"流程同一"——起草态与已建对话走同一条路，只差"第一条对话由平台顺手建出来"。
+B 会在最不该加分支的地方（落盘）加一个分支。
 
 ---
 
@@ -201,38 +267,40 @@ attachments: [...],                // 交给投递层，由 ④ 块渲染
 | # | 唯一出处 | 谁读它 |
 |---|---|---|
 | 1 | `renderAttachments(list)` —— ④ 块的渲染 | 投递层、界面预览、探针 |
-| 2 | `writeAttachment(workDir, att)` —— 落盘（含上限 / 重名 / 二进制） | 引用、上传、二期任务 |
+| 2 | `writeAttachment()` —— 三种 kind 的落盘（上限 / 重名 / 二进制只有一份） | 引用、文件、目录、二期任务 |
 | 3 | `Attachment`（`packages/protocol`） | 请求 / 记录 / 界面 |
-| 4 | 老的 `quotedTurns` → `attachments` 的**只读映射** | 回看历史那一屏 |
+| 4 | `quotedTurns → attachments` 的**只读映射** | 回看历史那一屏 |
 
-判据（每条都写清"怎么反着验"）：
+判据（每条写清"怎么反着验"）：
 
-| # | 判据 | 反着验（去掉什么会红） |
+| # | 判据 | 反着验 |
 |---|---|---|
-| 1 | 有附件时 `prompt` **以 ③ 结尾**且 ③ 与使用者那句话逐字相同 | 在 `chat.ts` 里再拼一行 ⇒ 红 |
-| 2 | 没有附件时 `prompt === text`（D49 原样） | 让 ④ 块在空列表时也发一个标题 ⇒ 红 |
-| 3 | ④ 里**每个附件都有落地路径**，且路径在盘上真的存在 | 去掉 `files` 那一列 / 让落盘失败仍渲染 ⇒ 红 |
-| 4 | 空附件不发 ④（投递里没有 `④ 附件` 这个块标签） | 恒定发送 ⇒ 红 |
-| 5 | 设置页能改 ④、能恢复默认；改坏只影响那一块（`validateTemplate` 已有） | 把变量表里删掉 `attachments` ⇒ 保存时报错 |
-| 6 | 附件条在输入条**上方**、chip 可移除、发送后清空、切对话清空 | 把 chips 塞进输入框 ⇒ 探针量行高 |
-| 7 | 上传成功后**有 chip**（不是只有一个 toast） | 去掉 chip ⇒ 探针 `chat.uploadKeepsChip` 红 |
-| 8 | 老记录（只有 `quotedTurns`）回看时照常显示"这一轮引用了…" | 删掉映射 ⇒ 红 |
+| 1 | 有附件时 `prompt` **以 ③ 结尾**，且 ③ 与使用者那句话逐字相同 | 在 `chat.ts` 里再拼一行 ⇒ 红 |
+| 2 | 没有附件时 `prompt === text`（D49 原样） | 让 ④ 在空列表时也发标题 ⇒ 红 |
+| 3 | ④ 里**每个附件都有落地路径**，且路径在盘上真的存在 | 去掉路径 / 落盘失败仍渲染 ⇒ 红 |
+| 4 | ④ **只含本轮新增**：上一轮的附件不出现在这一轮的 ④ 里 | 改成"列全部" ⇒ 红 |
+| 5 | **attach 即落盘**：调完端点文件就在盘上（不用等 run） | 把落盘挪回 `submitChatTurn` ⇒ 红 |
+| 6 | 三种 kind 各自落对地方：quote → `quoted/`，file → `files/`，dir → `files/<目录名>/`（递归、保留子路径、同名 `-2`） | 让 dir 拍平成单层 ⇒ 红 |
+| 7 | 落盘**不能逃出** `material/attachments/`（`..`、绝对路径、`.agentdeck/` 一律拒） | 放宽守卫 ⇒ 红 |
+| 8 | 设置页能改 ④、能恢复默认；空串 = 平台默认 | 变量表里删掉 `attachments` ⇒ 保存报错 |
+| 9 | 附件条在输入条**上方**、chip 可移除、发送后清空、切对话清空 | 塞进输入框 ⇒ 探针量行高 |
+| 10 | **新建对话页**也能上传，且第一条消息就带着它 | 起草态不挂附件 ⇒ 红 |
+| 11 | 老记录（只有 `quotedTurns`）回看时照常显示"这一轮引用了…" | 删掉映射 ⇒ 红 |
 
-probe（`probe:layout`）新增/改写的几条：`chat.attachBarAboveComposer`、`chat.attachChipRemovable`、
-`chat.attachClearedOnSend`、`chat.uploadKeepsChip`；`chat.quotedBlock*` 三条照旧（记录形状不变）。
+探针（`probe:layout`）：新增 `chat.attachBarAboveComposer` / `chat.attachChipRemovable` /
+`chat.attachClearedOnSend` / `chat.newConvUpload`；既有的 `chat.quotedBlock*` 三条不动。
 
 ---
 
 ## 7. 分期
 
-| 期 | 内容 | 出来的样子 |
-|---|---|---|
-| **Phase 1**（建议现在做） | 协议 `Attachment` + `ChatTurn.attachments`（`quotedTurns` 只读兼容）；落盘统一到 `material/attachments/`；**第 ④ 块**（含 `TEMPLATE_VARIABLES` / `validateTemplate` / `DEFAULT_TEMPLATES.chat` / `execute` 两侧 + 设置页第 4 个页签 + 工作区两个新字段）；聊天页附件条（引用 + 上传）；判据 8 条 + 探针 4 条 | 引用与上传**同一条通道**；上传终于有指针；prompt 一个字都不被代码改 |
-| **Phase 2** | 任务 / 编排接入：`Issue.attachments` / `Run.attachments`，任务模版里 `{{attachments}}` 生效，新建任务能带文件 | "通用"成立：两种 run 同一套 |
-| **Phase 3**（可选） | 图片内联预览、目录整包上传、按类型给"读法"（pdf → 先转文本） | 都是加 `kind`，不动骨架 |
+| 期 | 内容 |
+|---|---|
+| **Phase 1**（本稿） | `Attachment`（含 **`dir`**）+ `ChatTurn.attachments`（`quotedTurns` 只读兼容）；`POST …/attachments` 一个端点三种 kind；落盘统一到 `material/attachments/{quoted,files}`；**第 ④ 块**（`TEMPLATE_VARIABLES` / `validateTemplate` / `DEFAULT_TEMPLATES` 两份 + 设置页第 4 个块页签 + 工作区两个新字段）；附件条（引用 / 文件 / 目录）；**新建对话页也能传**；判据 11 条 + 探针 4 条 |
+| **Phase 2** | 任务 / 编排接入：`Run.attachments` / `Issue.attachments`，任务模版里 `{{attachments}}` 生效，新建任务能带文件与目录 |
+| **Phase 3**（可选） | 图片内联预览、超大目录的按需部分上传、按类型给"读法"（pdf → 先转文本） |
 
-Phase 1 刻意**不动**任务页：先把一条路做透、判据立住，再照它接第二条（D255→D256→D324
-三次都是这么走的）。
+Phase 1 刻意不动任务页：先把一条路做透、判据立住，再照它接第二条（D255→D256→D324 都是这么走的）。
 
 ---
 
@@ -240,36 +308,46 @@ Phase 1 刻意**不动**任务页：先把一条路做透、判据立住，再�
 
 | 面 | 要动 |
 |---|---|
-| `packages/protocol` | `Attachment` 新形状；`ChatTurn.attachments`；`Workspace` 加 `chatAttachmentsTemplate` / `executeAttachmentsTemplate` 两个键（PATCH 语义：空串 = 回默认） |
-| `packages/agent-core` | `TemplateBlock` / `BlockTemplates` / `TEMPLATE_BLOCKS` / `BLOCK_ORDER` / `BLOCK_LABELS` / `TEMPLATE_VARIABLES`（+`attachments`）/ `validateTemplate` / `DEFAULT_TEMPLATES`（chat + execute 各一份 ④ 默认）/ `buildBlocks` / `renderDelivery` A·B 两侧 / 模版迁移（老模版不写 ④ 也照常渲染） |
-| `apps/daemon` | `quoted-material.ts` → `attachments/` 落盘器；`workdir-upload.ts` 扩成 kind=file；`chat.ts` 删指针拼接、改交 `attachments`；`server.ts`（turn 路由 / upload 路由 / 模版读写）；启动不再需要"迁移老引用"（只读兼容） |
-| `apps/web` | `AttachmentBar.svelte`（新）；`Chat.svelte`（附件条 + 上传后落 chip）；`WorkspaceSettings.svelte`（第 4 个块页签：`BLOCKS` / `BLOCK_TAB_KEY` / 保存语义）；`api.ts` 类型；`i18n` 一组新词条（含 `tpl.settings.tabAttachments`） |
-| 判据 | daemon 一组新用例（落盘 / 投递 / 兼容）+ `chat-e2e` 那条"逐字"原样保留 + **加一条**"有附件时 ③ 仍逐字" |
-| 探针 | 4 条新增 + 3 条既有（`quotedBlock*`）不动 |
-| 文档 | 本文 → 实施后改为已实施；`docs/README.md` 文档地图 + 进行中；`requirements.md` §16 的 D337；`ui-style.md` 输入条那一族 + 附件条；`architecture.md` §模版那一节（三块 → 四块，全文若干处提到"三块"） |
-
-**风险最高的一处是"三块 → 四块"的波及面**：`first-sentence.ts` 里"三块"这个词出现了很多次
-（注释与类型名），`architecture.md`、`ui-style.md`、设置页文案也跟着说"三块"。这一步要做成
-**一次原子改动**（类型、默认、校验、设置页、迁移、文档同一次提交），否则会出现"界面有第四个
-页签、服务端只认三个"的那种半截状态——本仓库被咬过（S6 那个 `review` 页签就是这么来的）。
+| `packages/protocol` | `Attachment`；`ChatTurn.attachments`；`Workspace` 加 `chatAttachmentsTemplate` / `executeAttachmentsTemplate`（PATCH 语义：空串 = 回默认） |
+| `packages/agent-core` | `TemplateBlock` / `BlockTemplates` / `TEMPLATE_BLOCKS` / `BLOCK_ORDER` / `BLOCK_LABELS` / `TEMPLATE_VARIABLES`（+`attachments`）/ `validateTemplate` / `DEFAULT_TEMPLATES`（chat + execute 各一份 ④）/ `buildBlocks` / `renderDelivery` A·B 两侧 / 老模版迁移（不写 ④ 也照常渲染） |
+| `apps/daemon` | 新 `attachments.ts`（三 kind 落盘 + 统一守卫）；`quoted-material.ts` 保留渲染、落盘改用新根；`workdir-upload.ts` 扩成 file/dir；新路由 `POST …/attachments`（取代 `/upload`）；`chat.ts` 删指针拼接、删落盘、改交 `attachments`；`server.ts`（turn 路由 / 模版读写 / 新建对话页那条路） |
+| `apps/web` | `AttachmentBar.svelte`（新，含"传文件 / 传目录"两个入口）；`Chat.svelte`（附件条 + 起草态 attach 触发建对话）；`WorkspaceSettings.svelte`（第 4 个块页签）；`api.ts` 类型；i18n 一组新词条（含 `tpl.settings.tabAttachments`） |
+| 判据 | daemon 一组新用例 + `chat-e2e` 两条"逐字"（有 / 无附件） |
+| 探针 | 4 条新增；既有 `quotedBlock*` 不动 |
+| 文档 | 本文；`README` 地图与进行中；`requirements.md` §16 的 D337；`ui-style.md` 输入条那一族 + 附件条；`architecture.md` 里若干"三块"的说法（**一次原子改动**，否则会出现"界面有第四个页签、服务端只认三个"的半截状态——S6 那个 `review` 页签就是这么来的） |
 
 ---
 
-## 9. 否决的三个备选
+## 9. 否决的备选
 
 | 备选 | 为什么不 |
 |---|---|
-| **把附件清单塞进 ③ 的变量里**（不新增块） | 省一层结构，但"附件"与"这次要做什么"混成一块：使用者改模版时没法单独调，而"逐字"也会重新变成"逐字 + 附件"，判据又要放松 |
-| **保持现状（代码拼 prompt）** | 就是使用者明确不要的：设置页看不见、判据量不准、每加一种附件再拼一遍 |
-| **不打指针、让模型自己 `ls`**（上传今天的做法） | 真机上就是"看不见"——模型不会主动去翻一个没人告诉它的目录。且"料在但没读"与"根本没有料"在结果上分不清 |
+| 把附件清单塞进 ③ 的变量里（不新增块） | 附件与"这次要做什么"混成一块：改模版时没法单独调，"逐字"重新含混 |
+| 保持现状（代码拼 prompt） | 就是使用者明确不要的：设置页看不见、判据量不准、每加一种附件再拼一遍 |
+| 不打指针、让模型自己 `ls`（上传今天的做法） | 真机上就是"看不见"。且"料在但没读"与"根本没有料"在结果上分不清 |
+| 暂存区 + 建对话时搬（新建对话页那条） | 在落盘这一步加分支，与"分支点只有两处"相冲；还要管暂存清理 |
+| 每轮都宣告全部附件 | 每轮付一遍 token；清单越滚越大，而绝大部分与这一轮无关 |
 
 ---
 
-## 10. 需要拍板的四个岔口
+## 10. 需要拍板
 
-| # | 岔口 | 选项 | 我的建议 |
-|---|---|---|---|
-| 1 | ④ 的默认文案**带不带**那句"这些不是你在这个对话里说过的话" | 带（默认就说得清）/ 不带（让使用者自己写） | **带**——它在 D320/D336 里是防"把别人的话当自己的上文"的那道闸，默认应该保护人 |
-| 2 | 上传的文件是否**必须**带指针 | 是（都进 ④）/ 否（"只落盘当资料"另开一档） | **是**——现在这个"传了没人知道"就是缺陷；要"只当资料"可以把 chip 移除，那时它也不该占 ④ |
-| 3 | 老的 `uploads/` 要不要一次性搬进 `material/attachments/files/` | 搬 / 不搬（只在新写入走新根） | **不搬**（历史证据不动；索引里写一句老的在哪） |
-| 4 | Phase 2 现在就一起做，还是先把聊天这条做透 | 一起 / 分开 | **分开**（Phase 1 的收尾干净了再接任务；否则"三块→四块"的波及面会同时压在两条链上） |
+| # | 岔口 | 建议 |
+|---|---|---|
+| 1 | ④ 默认带不带"这些不是你在这个对话里说过的话"那句 | **带**（防"把别人的话当自己的上文"，默认该保护人） |
+| 2 | 新建对话页走 A（attach 时顺手建对话）还是 B（暂存后搬） | **A** |
+| 3 | `dir` 的落点是 `files/<目录名>/…`（保留子路径）还是拍平 | **保留**（拍平会撞名、也丢结构） |
+| 4 | Phase 2（任务/编排）现在一起做吗 | **分开**（先把聊天这条做透） |
+
+---
+
+## 11. 本稿相对 v1 的改动（逐条对使用者 2026-11 的六点反馈）
+
+| 反馈 | 本稿怎么改 |
+|---|---|
+| ① 「`00-README.md` 是做什么的，如果是 for 引用对话的，就要放 `quoted` 目录里面」 | **删掉顶层 `attachments/00-README.md`**；索引只留在 `quoted/00-README.md`（它本来就该在那儿）；`files/` 不设索引，④ 块就是清单 |
+| ② 「流程同一，分支点是否只包括传一份对话的转换、传一个文件的复制」 | **是**：§2.3 明写两个分支点（quote = 转换 / file·dir = 复制），其余全同；API 也收成**一个端点** |
+| ③ 「这次把 dir 类型加上（在上传目录中）」 | Phase 1 就含 `kind:'dir'`（`webkitdirectory`，递归落 `files/<目录名>/`），并进判据 6 |
+| ④ 「新建对话页面增加上传文件的界面」 | §5.3：起草态 attach ⇒ 顺手建出空对话（D220 合法），走同一条落盘路 |
+| ⑤ 「CLI 输入不要每次传全部文件信息，只传本轮新添加的」 | §4.2：`ChatTurn.attachments` 与 ④ 块**只装本轮新增**；历史附件仍在盘上、不重复宣告 |
+| ⑥ 「不要懒加载，立刻上传，而不是等 CLI 执行」 | §5.1：**选的那一刻就落盘**；`submitChatTurn` 不再落盘，只校验路径 + 写记录（连引用那条"写失败撤指针"的降级分支一起消失） |
