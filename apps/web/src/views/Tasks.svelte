@@ -18,7 +18,7 @@ import ListRow from '../components/ListRow.svelte'
     import { agents, identity, issues, loadIssues, loadRuns, loading, loadError, runs, deleteTask, loadSkills } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { leaveCreate } from '../lib/leave-create.ts'
-  import { creating, goCreate, goCrystallize, selectedIssueId, showToast } from '../lib/view.ts'
+  import { creating, goCreate, selectedIssueId, showToast } from '../lib/view.ts'
   import EntityId from '../components/EntityId.svelte'
   import WorkflowRunView from '../components/WorkflowRunView.svelte'
   import { askConfirm } from '../lib/confirm.ts'
@@ -81,7 +81,7 @@ import ListRow from '../components/ListRow.svelte'
    * ⚠️ id 是 ULID（自带时间序），按 id 倒序 = 按创建时间新的在前。
    */
 
-  // run 状态 → 徽标颜色 / 词条：共享在 lib/run-status.ts（沉淀页左栏也用同一份，
+  // run 状态 → 徽标颜色 / 词条：共享在 lib/run-status.ts（
   // 两处各抄一份就会"同一个 run 在两个页面颜色不一样"）。
 
   /** 相对时间的「现在」——每次响应式更新重算一遍。 */
@@ -351,19 +351,15 @@ import ListRow from '../components/ListRow.svelte'
    *
    * 为什么需要：那一栏**只认 `reloadKey`**（`WorkDirTree` 一句 `if (reloadKey !== loadedKey) reset()`），
    * 而任务页传的是 `activeRun.runId`——run id 跑完不变 ⇒ agent 写进目录的产出永远看不到
-   * （使用者："运行完毕没有刷新"）。聊天页与沉淀页早就是这个写法（`filesTick` / `reloadTick`），
+   * （使用者："运行完毕没有刷新"）。聊天页早就是这个写法（`filesTick` / `reloadTick`），
    * 这里补齐：**跑完自动加一**（`RunLog` 的 `onterminal`）+ 栏头一颗「刷新」。
    */
   let filesTick = 0
-  /**
-   * 「沉淀技能」这个按钮什么时候能点：**这条 run 跑完了**。
-   *
-   * ⚠️ D80：这里原来还有一道"置灰门"——要**有用户反馈或者审核过**才许沉淀
-   *   （从 `/api/crystallize/targets` 取 `reviewed` / `hasUserFeedback`）。
-   *   D125 之后两半都没了：审核 run 退场，而"用户反馈"从来没有记录机制。
-   *   于是门槛只剩"跑完了"——**该不该沉淀由人判断**（他点了这个按钮就是判断）。
+  /*
+   * ⚠️ D333：这里原来有一个 `canOptimizeSkill`——任务栏头那颗「沉淀技能」什么时候能点
+   *   （"这条 run 跑完了"）。沉淀退场、那颗按钮也删了 ⇒ 派生值没有读者，一并删；
+   *   任务栏头现在只剩「删除任务」一颗（D327 之后"收进…"都在各自的候选卡片上）。
    */
-  $: canOptimizeSkill = activeIsTerminal
   // ── 最后结果（跑完之后）──
   /** 这次执行的最后一段产出（最后一条 text 消息）。 */
   let finalOutput = ''
@@ -1002,11 +998,8 @@ import ListRow from '../components/ListRow.svelte'
          建任务 / 任务详情 / 没选中 都走同一个壳；栏头（返回+标题+副题）由
          MainArea 的结构化 props 渲染——从此详情栏头固定在上方、不再跟着滚走
          （与聊天的 chat-head 同一形态，这正是统一的意义）。
-         ★ 三轮：沉淀已搬到独立一页（导航列工具之下），任务页只留这一格入口
-         ★ 分批第 39 批：名字改成「沉淀技能&智能体」——分批第 34–38 批之后它也能改
-           智能体的指令，名字只提 skill 等于把那条路从名字上藏起来（使用者原话：
-           「之前的名字以为只有 skill」）
-           入口按钮；这里不再有流程页分支。 -->
+         ⚠️ D333：这一格原来还挂着「沉淀技能」入口按钮（D80 那套"沉淀是独立一页"）。
+           沉淀整条退场 ⇒ 入口删了，任务栏头只剩「删除任务」。 -->
     <MainArea
       empty={!$creating && !selected}
       emptyTitle={$t('tasks.pickOneTitle')}
@@ -1076,26 +1069,15 @@ import ListRow from '../components/ListRow.svelte'
             上面去了"——过去它们在任务页栏头里，而那个栏头**没有标题**（编排任务的标题画在
             运行画面里），于是两颗按钮孤零零地悬在标题上方。现在只有**一个**栏头。
 
-            D80：任务「沉淀技能&智能体」按钮（§4.3）——按钮可用 ⟺ 任务 run 终态
-            且（有用户反馈 或 审核过）。置灰时 title 说明"为什么灰"。
-            ★ 三轮：点按钮**跳到沉淀页**（`#/crystallize/<runId>`），流程在那里进行。
+            ⚠️ D333：这里原来那颗「沉淀技能」按钮随沉淀一起删了（见 `crystallize.title` 的退场注）。
           -->
           <!--
             ★ 分批第 265 批（使用者："任务页也一样，需要有『沉淀技能』和『删除任务』2 个按钮"）：
-            栏头这一排现在两格：沉淀技能&智能体 / 删除任务，与聊天页那排同一种工具条
-            （样式在 `app.css` 的 `.detail-head .detail-actions` 里，一处定义）。
+            栏头这一排当时是两格（沉淀技能&智能体 / 删除任务）；D333 沉淀退场后只剩
+            删除任务这一颗（样式仍在 `app.css` 的 `.detail-head .detail-actions`，一处定义）。
             ⚠️ 「删除任务」原来**只在列表行右侧**有个 ×：选中一个任务之后想删它，得先回列表
               找到那一行。同一个动作现在两处都有，用的是同一个 `removeTask`（含确认框）。
           -->
-          <button
-            type="button"
-            class="btn btn--ghost"
-            disabled={!canOptimizeSkill}
-            title={canOptimizeSkill ? '' : $t('tasks.optimizeNeedsFinishedRun')}
-            onclick={() => goCrystallize(activeRun?.runId ?? '')}
-          >
-            {$t('crystallize.optimize')}
-          </button>
           <button
             type="button"
             class="btn btn--danger"
@@ -1125,15 +1107,6 @@ import ListRow from '../components/ListRow.svelte'
             backToList={{ label: $t('tasks.backToList'), onBack: () => selectedIssueId.set(null) }}
           >
             {#snippet actions()}
-              <button
-                type="button"
-                class="btn btn--ghost"
-                disabled={!canOptimizeSkill}
-                title={canOptimizeSkill ? '' : $t('tasks.optimizeNeedsFinishedRun')}
-                onclick={() => goCrystallize(activeRun?.runId ?? '')}
-              >
-                {$t('crystallize.optimize')}
-              </button>
               <button
                 type="button"
                 class="btn btn--danger"

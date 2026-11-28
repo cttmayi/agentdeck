@@ -4,11 +4,13 @@
  * ══════════════════════════════════════════════════════════════════
  * 为什么有这一份
  * ══════════════════════════════════════════════════════════════════
- * "技能候选"有**两条预检路径**，它们读的是同一种东西（一棵含 `SKILL.md` 的目录树），
- * 却各自写了一遍读器与判据：
+ * "技能候选"当年有**两条预检路径**（D329 收成一份），它们读的是同一种东西（一棵含
+ * `SKILL.md` 的目录树），却各自写了一遍读器与判据：
  *
- *   · `crystallize-artifacts.ts`（沉淀那边的产物预检）：私有 `readTree` + `parseSkillMd`；
- *   · `skill-candidate.ts`（聊天里「候选技能」卡片）：`readSkillDraftTree` + 私有 `frontmatterOf`。
+ *   · 沉淀那边的产物预检（`crystallize-artifacts.ts`，⚠️ **D333 已退场删除**）：私有
+ *     `readTree` + `parseSkillMd`；
+ *   · `skill-candidate.ts`（聊天里「候选技能」卡片，**还在**）：`readSkillDraftTree` +
+ *     私有 `frontmatterOf`。
  *
  * 两份的差不是设计出来的，是抄的时候分叉的：`parseSkillMd` 容忍 BOM 与前导空行，
  * `frontmatterOf` 不容忍；二进制判据一处用可打印字节比例、一处用 UTF-8 往返；

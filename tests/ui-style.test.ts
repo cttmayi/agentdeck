@@ -766,7 +766,12 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     const dark = css.slice(css.indexOf(":root[data-theme='dark']"))
     const KEEP = new Set(['--paper', '--screen', '--on-screen', '--on-accent'])
     const missing: string[] = []
-    for (const name of ['--bg', '--surface', '--panel', '--line', '--text', '--accent', '--good', '--bad', '--diff-add', '--diff-del']) {
+    /*
+     * ⚠️ D333：名单里原来还有 `--diff-add` / `--diff-del`（增删色）。那两个令牌只有沉淀页的
+     *   变更集差异在用，那一页退场后它们连亮色侧也没了 ⇒ 名单一起删（不然这条会一直红，
+     *   而被逼着"为了测试通过把死令牌加回去"正是最糟的修法）。
+     */
+    for (const name of ['--bg', '--surface', '--panel', '--line', '--text', '--accent', '--good', '--bad']) {
       if (!dark.includes(`${name}:`)) missing.push(name)
     }
     assert.deepEqual(missing, [], `暗色主题里缺这些令牌（切主题时它们不会变）：${missing.join(' / ')}`)
@@ -943,18 +948,23 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     const css = files.get('packages/ui/src/styles/app.css') ?? ''
     const noComments = (t: string): string => t.replace(/\/\*[^]*?\*\//g, '')
     const queries = (t: string): string[] => [...noComments(t).matchAll(/@media\s*([^{]*?)\s*\{/g)].map((m) => (m[1] ?? '').trim())
-    /** 四级断点：**每档一块**（同一档出现两次就说明又被拆开了） */
+    /**
+     * 四级断点：**每档一块**（同一档出现两次就说明又被拆开了）。
+     *
+     * ⚠️ D333：**从五块变四块**——`(width >= 74rem)` 那一档唯一的用户是沉淀页的三列布局
+     *   （`.split-layout.with-artifact` 的产物栏），沉淀退场后那两档栅格连带这一档断点
+     *   一起删了（`app.css` 里只剩一条说明）。数字型清单最容易滞后：删档之后回来改这里。
+     */
     const TIERS = [
-      '(width >= 74rem)',
       '(width < 74rem)',
       '(width < 72rem)',
       '(width < 60rem)',
       '(width < 48rem)',
     ]
-    // app.css 自己只许**四块**（其中 `< 74rem` 是"宽档的另一半"，归页面用，见下）
-    const APP_TIERS = ['(width >= 74rem)', '(width < 72rem)', '(width < 60rem)', '(width < 48rem)']
+    // app.css 自己只许**这三块**（`< 74rem` 是"宽档的另一半"，归页面用，见下）
+    const APP_TIERS = ['(width < 72rem)', '(width < 60rem)', '(width < 48rem)']
     const appQ = queries(css)
-    assert.deepEqual([...appQ].sort(), [...APP_TIERS].sort(), `app.css 的断点必须正好是这四块（每档一块，range 语法）：\n实际 ${appQ.join(' / ')}`)
+    assert.deepEqual([...appQ].sort(), [...APP_TIERS].sort(), `app.css 的断点必须正好是这三块（每档一块，range 语法）：\n实际 ${appQ.join(' / ')}`)
     /** 不许再用 `max-width` / `min-width` 写屏幕宽度（那是"含边界"的写法，逼人凑 73.99） */
     const badSyntax: string[] = []
     for (const [rel, text] of files) {

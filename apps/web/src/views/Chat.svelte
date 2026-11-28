@@ -42,7 +42,7 @@
   } from '../lib/chat.ts'
   import { memberLabel } from '../lib/members.ts'
   import { get } from 'svelte/store'
-  import { goCrystallize, pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { pickChatAgentIntent, showToast } from '../lib/view.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
@@ -440,13 +440,11 @@
   $: liveTurn = activeTurns.find((turn) => turn.runId === $chatLiveRunId) ?? null
   $: runningTurn =
     activeTurns.find((turn) => isTurnRunning(turn)) ?? null
-  // ── 沉淀技能&智能体（D80；名字分批第 39 批改的，与任务页那一格同名）──
-  // 设计 §4.1：会话级按钮，**至少有一轮已结束**即可用（素材 = 已落库的部分）。
-  // 源 run = 最后一轮有 runId 的轮次（其 subject 是对话，素材打包会扫全部轮）。
-  // ★ 三轮：点按钮**跳到沉淀页**（`#/crystallize/<runId>`，导航列工具之下的一页）——
-  //   沉淀的整个过程在那里进行，聊天页只留入口。切走再回来 / 刷新都还在。
-  $: crystallizeRunId = [...activeTurns].reverse().find((turn) => turn.runId && !turn.error)?.runId ?? ''
-  $: crystallizeEnabled = activeConversation !== null && activeTurns.some((turn) => turn.runId && !isTurnRunning(turn))
+  /*
+   * ⚠️ D333：这里原来有一对 `crystallizeRunId` / `crystallizeEnabled` 派生值——对话头那颗
+   *   「沉淀技能」按钮的可用条件与源 run。沉淀退场 ⇒ 按钮、派生值、`goCrystallize` 一起删；
+   *   造技能现在只有一条路：技能页「AI 生成…」→ 聊天里跟技能生成者说 → 卡片上「收进技能库」。
+   */
 
   /*
    * ══════════════════════════════════════════════════════════════════
@@ -1533,17 +1531,11 @@
             （动作的主语是"这条候选"），对话头这一排回到"拿这段对话做点什么"
             （整理成记忆 / 沉淀 / 引用 / 删除）。
           -->
-          <!-- D80：会话级「沉淀技能&智能体」——至少有一轮已结束才可用。
-               它与任务页那一格读**同一个词条**（`crystallize.title` / `crystallize.optimize`
-               各一处，但文案一致）：同一个功能在两处叫两个名字是这一族缺陷的老来源。 -->
-          <button
-            class="btn btn--ghost"
-            disabled={!crystallizeEnabled}
-            title={crystallizeEnabled ? '' : $t('chat.crystallizeDisabledHint')}
-            onclick={() => goCrystallize(crystallizeRunId)}
-          >
-            {$t('crystallize.title')}
-          </button>
+          <!--
+            ⚠️ D333：这里原来是会话级「沉淀技能」按钮（D80，`goCrystallize` 跳到沉淀页）。
+            沉淀整条退场 ⇒ 按钮删掉，这一排只剩「整理成记忆 / 引用其他对话 / 删除」三颗
+            （D327 之后"收进编排库 / 收进技能库"已经在各自的候选卡片上）。
+          -->
           <!--
             ★ D320（使用者："在聊天页增加一个加载其他聊天内容的操作"）：
             「引用其他对话」排在这一排的**最后**——与上面几颗同位置同款，它是

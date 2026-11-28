@@ -204,12 +204,18 @@ describe('资料落盘（material）', () => {
     await cleanup(root)
   })
 
-  test('★ 沉淀起草 run 的资料：material/skill 落盘（含 format/checklist/例子）', async () => {
+  /*
+   * ⚠️ D333：这条原来叫「沉淀起草 run 的资料」，走的是 `seedDrafterMaterial` 那个包装函数
+   *   （唯一的调用点是已删除的 `/api/crystallize/draft`）。沉淀退场后包装函数删了，
+   *   这里改成**直接调 `seedMaterial` 发 'skill' 那一包**——量的还是同一件事：
+   *   "技能那包资料真的落盘了（format / checklist / 例子），且不碰素材目录里别人的文件"。
+   */
+  test('★ 技能那包资料落盘：material/skill（含 format/checklist/例子），且不动别人的文件', async () => {
     const root = await makeTempDir('material-drafter')
     const workDir = join(root, 'skill-draft-x')
     await mkdir(join(workDir, 'material'), { recursive: true })
-    const { seedDrafterMaterial } = await import('./material-seed.ts')
-    assert.equal(await seedDrafterMaterial({ workDir }), true)
+    const { seedMaterial: seed } = await import('./material-seed.ts')
+    assert.equal(await seed({ workDir, packs: ['skill'] }), true)
     const base = join(workDir, MATERIAL_DIR, 'skill')
     assert.ok(existsSync(join(base, 'format.md')), 'format.md 要在')
     assert.ok(existsSync(join(base, 'checklist.md')), 'checklist.md 要在')
@@ -219,7 +225,7 @@ describe('资料落盘（material）', () => {
     )
     // 素材目录里的其它文件不受影响（`00-README.md` 是沉淀素材的索引）
     await writeFile(join(workDir, 'material', '00-README.md'), '素材索引', 'utf8')
-    await seedDrafterMaterial({ workDir })
+    await seed({ workDir, packs: ['skill'] })
     assert.equal(await readFile(join(workDir, 'material', '00-README.md'), 'utf8'), '素材索引')
     await cleanup(root)
   })
@@ -234,7 +240,9 @@ describe('资料落盘（material）', () => {
     assert.deepEqual(materialPackForSlot('agent-maker'), ['agent', 'skill'])
     /*
      * ★ D324：技能生成者在**聊天**里造技能，也要读 skill 那包（骨架与入库前定检在里面）。
-     *   沉淀那条链的素材仍归 `crystallize-material.ts` + `seedDrafterMaterial`——两条路不同。
+     *   ⚠️ D333：这句原来还写着"沉淀那条链的素材仍归 `crystallize-material.ts` +
+     *   `seedDrafterMaterial`——两条路不同"。沉淀与那个包装函数都退场了 ⇒ 技能生成者的
+     *   **所有**产物只走聊天这一条路，资料也就只有这一个来源。
      */
     assert.deepEqual(materialPackForSlot('drafter'), ['skill'])
     assert.deepEqual(materialPackForSlot('memory-tidy'), [])

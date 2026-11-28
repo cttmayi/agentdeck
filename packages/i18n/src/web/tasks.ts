@@ -253,14 +253,8 @@ export const tasksText = {
   },
   // 删除任务（列表每项右侧的「×」）——与「放弃」不同：放弃只是改状态，
   // 删除是**连同全部执行记录一起删掉**（连带范围见 daemon 侧 `Store.deleteIssue`）。
-  /*
-   * 「沉淀技能」为什么还不能点：**这条 run 还没跑完**。
-   * （⚠️ D125 之前这里说的是"没有审核结论或用户反馈"，那个门槛已经撤掉。）
-   */
-  'tasks.optimizeNeedsFinishedRun': {
-    zh: '要等这条 run 跑完才能沉淀（沉淀的素材就是它的产出与过程）。',
-    en: 'Wait for this run to finish — what gets crystallized is its output and process.',
-  },
+  // ⚠️ D333：原来还有一条 `tasks.optimizeNeedsFinishedRun`（任务栏头「沉淀技能」置灰时的说明），
+  //   那颗按钮随沉淀退场一起删了。
   'tasks.delete': { zh: '删除任务', en: 'Delete task' },
   'tasks.deleteConfirm': {
     zh: '删除后，这条任务的执行记录（消息、审核结果、产物）会一起删掉，且无法找回。',

@@ -422,12 +422,13 @@ export const agentsText = {
   /*
    * ★ 2026-11（D153）：**平台动作**接入点的名字（`action:<id>`）。
    *
-   * 这五个名字以前只活在服务端判据里，界面上一个字都没有。文案按"人按哪一下"起名
-   * （与动作注册表的 `startFrom` 说同一件事），而不是按内部 id 直译——`action:skill-draft`
+   * 这几个名字以前只活在服务端判据里，界面上一个字都没有。文案按"人按哪一下"起名
+   * （与动作注册表的 `startFrom` 说同一件事），而不是按内部 id 直译——`action:memory-tidy`
    * 那个原始值挂在 `title` 里，要查机器名时鼠标一停就有。
    */
   'agents.entriesActionsLabel': { zh: '平台动作', en: 'Platform actions' },
-  'agents.actionSkillDraft': { zh: '起草技能', en: 'Draft a skill' },
+  // ⚠️ D333：原来还有一条 `agents.actionSkillDraft`（「起草技能」——沉淀起草那条动作的徽标名），
+  //   随 `skill-draft` 动作退场一起删。
   'agents.actionMemoryTidy': { zh: '整理记忆', en: 'Tidy memory' },
   'agents.actionAgentCommit': { zh: '确认生成智能体', en: 'Confirm new agent' },
   'agents.actionWorkflowCommit': { zh: '确认采纳编排', en: 'Confirm workflow' },

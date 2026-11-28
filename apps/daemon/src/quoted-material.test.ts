@@ -29,7 +29,6 @@ import {
   resolveQuotedTurns,
   writeQuotedMaterial,
 } from './quoted-material.ts'
-import { collectMaterial } from './crystallize-material.ts'
 import { submitChatTurn } from './chat.ts'
 import type { RunExecutor } from './executor.ts'
 
@@ -303,33 +302,5 @@ describe('引用素材：进第一句话（chat.ts）', () => {
       quotedTurns: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
     })
     assert.equal(submitted[0]!.prompt, '看图说话', '素材没落成 ⇒ 指针必须撤掉')
-  })
-})
-
-describe('引用素材：跟着进沉淀素材（按记录从库里重读）', () => {
-  test('★★ 引用进素材目录；有人改了工作目录里那份副本，素材仍以库里为准', async () => {
-    // conv-quoted 的第 1 轮引用了 conv-a 的第 1 轮
-    const conv = await seedConversation('conv-quoted', '引用者')
-    await seedTurn('conv-quoted', 1, '拿那两段写份总结')
-    const quotedTurn: ChatTurn = {
-      ...(await store.listChatTurns('conv-quoted' as never))[0]!,
-      quotedTurns: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
-    }
-    await store.insertChatTurn(quotedTurn)
-    const run = makeRun({
-      id: 'run-conv-quoted-1',
-      workspaceId: WS,
-      agentId: 'agent-q',
-      subject: { type: 'conversation', id: 'conv-quoted' as never },
-      status: 'completed',
-    })
-    await store.insertRun(run)
-
-    const collected = await collectMaterial(store, run)
-    const piece = collected.pieces.find((p) => p.relPath.startsWith('quoted/'))
-    assert.ok(piece !== undefined, `素材里要有 quoted/ 片段：${collected.pieces.map((p) => p.relPath).join(',')}`)
-    assert.equal(piece!.relPath, 'quoted/A-对话-conv-a/001.md')
-    assert.match(piece!.text, /不是.*你在这个对话里说过的/s)
-    assert.match(piece!.text, /第一句/, '内容来自库里的原话')
   })
 })

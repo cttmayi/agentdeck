@@ -294,11 +294,12 @@
   /**
    * ★★ D204：**diff 的增删色是主题色**（原来写死在组件里：`#1a7f37` / `#b42318`）。
    * 写死的结果是暗色主题下那两行字还按亮色的绿/红画，对比度掉到看不清。
+   * ⚠️ D333：这两个令牌（以及暗色那一对）原来只有沉淀页的变更集差异在用；那一页退场之后
+   *   没有使用者，「令牌不许空手摆在那里」那条判据当场点名 ⇒ 一并删掉。哪天再做 diff
+   *   视图，把它们加回来（暗色那一对也要一起）。
    * 另外**"纸"与"幕"不随主题**：HTML/图片预览的白底、视频预览的黑底、幕上那行字——
    * 它们说的是"内容自己的底色"，不是界面主题。
    */
-  --diff-add: #1a7f37;
-  --diff-del: #b42318;
   --paper: #fff;
   --screen: #000;
   --on-screen: #ddd;
@@ -355,9 +356,7 @@
   --status-done: var(--good);
   --status-blocked: var(--warn);
 
-  /* D204：暗色下的 diff 增删色 + 不随主题的"纸/幕" */
-  --diff-add: #7ee2a8;
-  --diff-del: #f2908a;
+  /* D204：不随主题的"纸/幕"（diff 那一对随 D333 退场，见上） */
   --paper: #fff;
   --screen: #000;
   --on-screen: #ddd;
@@ -1166,40 +1165,28 @@ hr {
    ⚠️ 顺带好处（都量过）：填充与线**在白底上读数更高**——行间线 1.34 → **1.43**、
    选中底 1.16 → **1.24**、hover 1.13 → **1.22**。它们本来就是照"灰底"调的，
    现在落在白底上，比原来更清楚。
-   ⚠️ `:not(.artifact-pane)`：沉淀页的第三栏（产物 / 预览）也挂着 `detail-pane`，
-   但它是"旁边的一块料"，**留页面底**（灰）才不跟正文那片白抢注意力。
+   ⚠️ 这里原来带 `:not(.artifact-pane)`（沉淀页的第三栏也挂着 `detail-pane`，但它要**留页面底**）。
+   ⚠️ D333：沉淀页退场后没有元素再带 `.artifact-pane` ⇒ 那个 `:not()` 一起删了。
    ⚠️ 栏头吸顶底色本来就是 `--surface`（D156 定的），与新栏底同一个值，滚动时
    不会出现"栏头一块白、正文另一块白"的接缝。 */
 .split-layout .list-pane,
-.split-layout .detail-pane:not(.artifact-pane) {
+.split-layout .detail-pane {
   background: var(--surface);
 }
 
 /**
- * ★ 分批第 92 批：主从布局的**第三列**（沉淀页的产物栏）。
+ * ★ 分批第 92 批：主从布局的**第三列**（沉淀页的产物栏）——⚠️ **D333 已整块退场**。
  *
- * 为什么把产物提成独立一列而不是塞进详情页里（设计 §12.12）：沉淀页的心智是
- * "对话 + 产物"，产物如果埋在详情页的分节里，要点进去、还要在 tab 之间切才能看到
- * "这次产出了什么、体检过没过"——那就又变成"信息在、但看不见"。
- *
- * 宽度固定 20rem：这一栏装的是文件名/体检条目/一段预览，跟列表栏一样属于
- * "阅读宽度固定、剩下的给正文"的那一类。窄屏行为（退化成右侧抽屉）由
- * `CrystallizeArtifactPane.svelte` 自己的 `@media` 负责——**两处断点必须都是 72rem**，
- * 否则会出现"网格还是三列、但第三列已经变抽屉"的错位。
+ * 留这一段是因为它记着一条仍然成立的判断：产物如果埋在详情页的分节里，要点进去、
+ * 还要在 tab 之间切才能看到"这次产出了什么"——那就又变成"信息在、但看不见"。
+ * 将来谁要做三列，先读这句，再去写栅格与窄屏那两档（**两处断点必须一致**，否则会出现
+ * "网格还是三列、但第三列已经变抽屉"的错位，当年正是踩在这里）。
  */
-/* ⚠️ 只有够宽才并排。分批第 155 批把断点从 96rem 降到 **74rem（1184px）**：
-   产物栏现在装的是**编辑器**（§12.53 选项 2：右栏加宽、编辑搬过去），而抽屉形态下
-   编辑区是一块浮层——改字的时候把中间的结论与时间线整片盖住。74rem 起让它成为真列：
-   列表 20–26rem + 详情（≥ 30rem）+ 产物 24–30rem 还放得下；再窄就退回抽屉。 */
-.split-layout.with-artifact {
-  grid-template-columns: var(--list-w, minmax(20rem, 26rem)) var(--grip-w, 0.375rem) minmax(0, 1fr);
-}
-
-@media (width >= 74rem) {
-  .split-layout.with-artifact {
-    grid-template-columns: var(--list-w, minmax(20rem, 26rem)) var(--grip-w, 0.375rem) minmax(0, 1fr) var(--artifact-w, 28rem);
-  }
-}
+/* ⚠️ D333：**`.with-artifact` 那两档栅格已删**——"主从布局的第三列（产物栏）"只有沉淀页
+   一个使用者，那一页退场后全仓没有任何 `split-layout with-artifact` 了（核过）。当初为什么要它
+   （设计 §12.12）：产物埋在详情页的分节里，得点进去、还要在 tab 之间切才看得到"这次产出了
+   什么"——那又变成"信息在、但看不见"。要再做三列布局，把规则加回来时**窄屏那条 `@media` 一起写**
+   （当年两处断点必须一致，否则会出现"网格还是三列、但第三列已经变抽屉"的错位）。 */
 
 .pane {
   display: flex;
@@ -1493,8 +1480,9 @@ hr {
 /**
  * ★ D317：详情栏里那种**栏目头**（`h4` 段内小节名 + 一颗小动作，如「工作目录 / 刷新」）。
  *
- * 为什么要有这一档：任务页、编排运行画面、沉淀页三处都有"一栏文件 + 一颗刷新"，
- * 前两处原来只有一句裸 `<h4>`，没有地方放动作；各自写一段 flex 就是同一件事写三遍
+ * 为什么要有这一档：任务页、编排运行画面、沉淀页三处原来都有"一栏文件 + 一颗刷新"
+ * （⚠️ D333：沉淀页退场后是两处），前两处原来只有一句裸 `<h4>`，没有地方放动作；
+ * 各自写一段 flex 就是同一件事写三遍
  * （`.pane-head` 那一档是**整栏**的头，带下边框与大 padding，用在这里太重）。
  * 标题的样式仍归 §2.9（`h4` 13px/600/dim），这里只负责"标题在左、动作在右"这一行。
  */
@@ -1511,7 +1499,8 @@ hr {
 
 /**
  * ★ 分批第 264 批（使用者："这 3 个按钮的风格改成和『新建对话』『设置』一样的风格"）：
- *   对话头那排（整理记忆 / 沉淀技能&智能体 / 删除对话）原来用的是**普通按钮**
+ *   对话头那排（整理记忆 / 引用其他对话 / 删除对话；⚠️ D333：原来是"整理记忆 / 沉淀技能&智能体 /
+ *   删除对话"）原来用的是**普通按钮**
  *   （`ghost` / `danger`，各自一个带边框的方块），而顶栏那排是一**条**工具条
  *   （`.topbar .page-actions`：底色轨道 + 里面几格、hover 才浮起）。
  *   同一类东西两种长相，使用者一眼就看出来了。这里把那排改成同一种工具条。
@@ -1880,9 +1869,11 @@ fieldset.memory-cell {
  */
 /**
  * ⚠️ 只在**两颗以上**按钮时才画那条轨道（`> button + button`）：只有一个动作的栏头
- *   （沉淀页那颗「确认入库」）保持原来的贴右缘单按钮——那是主操作，套进一条轨道会
- *   让它离栏头右缘 20 多像素，而"确认入库必须在标题右侧、贴着右缘"是使用者连提两次的
- *   一条判据（`crystal.commitRight`）。一颗按钮不存在"和邻居对齐"的问题，不需要轨道。
+ *   保持原来的贴右缘单按钮——那是主操作，套进一条轨道会让它离栏头右缘 20 多像素，
+ *   而"主操作必须贴着右缘"是使用者连提两次的一条判据。一颗按钮不存在"和邻居对齐"的
+ *   问题，不需要轨道。
+ *   ⚠️ D333：当年举的例子是沉淀页那颗「确认入库」（判据名 `crystal.commitRight`），
+ *   那一页退场后这个例子的活样本变成了**任务页的「删除任务」**（它也是单颗、也贴右缘）。
  */
 .detail-head .detail-actions:has(> button + button) {
   height: var(--rail-h);
@@ -2043,11 +2034,12 @@ fieldset.memory-cell {
  *   顶栏动作），中间隔着别的东西——于是"60rem 这一档到底改了什么"要把文件翻两遍。
  * 现在合成一块：条件写一次，里面的规则一眼看全。
  *
- * ⚠️ 条件用 **range 语法**（`width < 60rem` / `width >= 74rem`）而不是 `max-width`：
- *   `max-width: 60rem` 含边界（≤960），`min-width` 也含边界（≥），一对边界要写
- *   `59.99rem` / `73.99rem` 这种凑数才知道谁赢——本文件里真的出现过两个 `73.99rem`
- *   （就为了当 `min-width: 74rem` 的补集）。range 语法里 `width < 74rem` 与
- *   `width >= 74rem` 是**严格互补**，边界上不重叠、也不用凑数。
+ * ⚠️ 条件用 **range 语法**（`width < 60rem`）而不是 `max-width`：`max-width: 60rem` 含边界
+ *   （≤960），`min-width` 也含边界（≥），一对边界要写 `59.99rem` / `73.99rem` 这种凑数才知道
+ *   谁赢——本文件里真的出现过两个 `73.99rem`（就为了当 `min-width: 74rem` 的补集）。
+ *   range 语法里 `width < X` 与 `width >= X` 是**严格互补**，边界上不重叠、也不用凑数。
+ *   ⚠️ D333：`>= 74rem` 那一档唯一的用户是沉淀页的产物第三列，随那一页删了 ⇒ 现在
+ *   `app.css` 里的断点只有 `< 72` / `< 60` / `< 48` 三块（判据 `tests/ui-style.test.ts` 同改）。
  */
 @media (width < 60rem) {
   /* 两列排法（字段对 / 卡片对 / 卡片栅格）在窄栏里塌成一列 */
@@ -2137,7 +2129,7 @@ fieldset.memory-cell {
  *
  * 由来：这条"让省略号真的生效"的四行（`max-width: 100%` + `overflow` +
  *   `text-overflow` + `white-space`）在页面里被**逐字抄了 35 次**，其中 6 份连
- *   `display: block` 与 `font-weight: 600` 都一样（任务/编排/定时/沉淀四个标题 +
+ *   `display: block` 与 `font-weight: 600` 都一样（任务/编排/定时三个标题 +
  *   智能体行标题 + 聊天头标题）。抄到最后一份时没人再看得懂哪一行是必须的：
  *   chat 那条的注释自己写着"`max-width: 100%`，省略号才有盒子可裁"——那是对的，
  *   但它对**每一个**块级标题都成立，所以它不该只写在 chat 里。
@@ -2917,46 +2909,12 @@ tbody tr:last-child td,
    因此不省略、会折行撑高整行。同一件事只有一个出处：这几套是 5 张数据表共用的，
    提到这里，remote 自动获得同样的行为。 */
 
-/* ══════════════ 差异视图（沉淀页） ══════════════ */
-
-/**
- * ★ 304 批：`CrystallizeDraftEditor` 与 `CrystallizeView` 里这三条规则**逐字相同**
- *   （同一个"文件行 / 变更标 / hunk 头"写了两遍）。收到这里，一处定义。
- *
- * ⚠️ 必须带 `.diff-view` 作用域，不能直接写 `.file-row`：`FileViewer` / `WorkDirTree` /
- *    `ActionPicker` 里也有同名类（各自 scoped），全局化会把这三条属性漏过去。
- */
-.diff-view .file-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  width: 100%;
-  padding: var(--sp-2) var(--sp-3);
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.diff-view .change-tag {
-  flex: 0 0 auto;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-2xs);
-  line-height: 1.5;
-  border: 1px solid var(--line);
-}
-
-.diff-view .hunk-head {
-  padding: 2px var(--sp-2);
-  color: var(--text-faint);
-  background: var(--surface-2);
-  border-top: 1px solid var(--line);
-  user-select: none;
-}
+/* ⚠️ D333：**已删除：差异视图的样式族**（`.diff-view .file-row` / `.diff-view .change-tag` /
+   `.diff-view .hunk-head`）。它们只有两个使用者（`CrystallizeView` 与
+   `CrystallizeDraftEditor`，随沉淀整条退场）。删的时候顺便核了一遍：全仓已经
+   没有任何 `.diff-view` 元素。哪天再做"看差异"那种界面，把它们加回来时记得
+   **增删颜色要用主题变量**（`--diff-add` / `--diff-del`，D204 当初就是为这个建的，
+   随 D333 一并删了）——写死的红绿在暗色主题下对比度不够。 */
 
 /* ══════════════ 状态徽标 ══════════════ */
 
@@ -4483,7 +4441,7 @@ a > button { width: 100%; }
           <div class="demo-skeletons">
             <!-- ① 列表页 -->
             <figure class="demo-skeleton" data-skel="list" data-head=".detail-head" data-body=".detail-pane .pane-body">
-              <figcaption><b>① 列表页</b>　聊天 / 任务 / 智能体 / 沉淀 / 定时任务 / 编排</figcaption>
+              <figcaption><b>① 列表页</b>　聊天 / 任务 / 智能体 / 技能 / 定时任务 / 编排</figcaption>
               <div class="demo-skel-box" style="height: 190px">
                 <div class="split-layout" style="height: 100%; grid-template-columns: 180px 6px minmax(0, 1fr)">
                   <aside class="pane list-pane">
@@ -4678,7 +4636,7 @@ a > button { width: 100%; }
                 <tr><td>新建智能体</td><td><code>#/agents</code>（新建态）</td><td>④ 新建视图</td><td>栏头 <code>[data-agent-create]</code></td><td>✅ 一致（D243 从 ⑤ 挪回）</td></tr>
                 <tr><td>技能（列表）</td><td><code>#/skills</code></td><td>② 表格页</td><td>栏头</td><td>✅ 一致</td></tr>
                 <tr><td><b>安装技能</b></td><td><code>#/skills</code>（面板态）</td><td><b>④ 新建视图</b></td><td>栏头 <code>[data-skills-install-submit]</code></td><td>✅ 一致（D244 从 ⑤ 迁过来）</td></tr>
-                <tr><td>沉淀</td><td><code>#/crystallize</code></td><td>① 列表页 + 流程页</td><td>流程页栏头</td><td>✅ 一致</td></tr>
+                <!-- ⚠️ D333：这里原来还有一行「沉淀 | #/crystallize | ① 列表页 + 流程页」——那一页随沉淀整条退场删了，现在只有 8 个视图。 -->
                 <tr><td>定时任务</td><td><code>#/schedules</code></td><td>① 列表页</td><td>栏头（新建态）</td><td>✅ 一致</td></tr>
                 <tr><td>编排</td><td><code>#/workflows</code></td><td>① 列表页</td><td>栏头（选中 / 新建态）</td><td>✅ 一致（D250：编辑态也有「名字」输入框）</td></tr>
                 <tr><td>编排运行画面</td><td><code>#/workflows/run/&lt;id&gt;</code></td><td>④ 新建视图（整页一屏）</td><td>栏头</td><td>✅ 一致</td></tr>

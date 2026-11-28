@@ -74,7 +74,7 @@ describe('内置起草者：启动就有、不能删、不能改坏、能恢复�
       assert.equal(drafter.builtin, undefined, '新记录不写 builtin 标记')
       assert.equal(drafter.owner, 'platform')
       // ★ D324：技能生成者也接了 `chat`（技能页「AI 生成…」进聊天页造技能）
-      assert.deepEqual(drafter.entries, ['chat', 'action:skill-draft'])
+      assert.deepEqual(drafter.entries, ['chat'])
       assert.equal(drafter.name, DRAFTER_NAME)
       assert.equal(drafter.instructions, DRAFTER_INSTRUCTIONS)
       /*

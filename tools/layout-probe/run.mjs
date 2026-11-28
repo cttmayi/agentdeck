@@ -147,7 +147,11 @@ const CHAIN_EXECUTOR = '探针用的三步链执行者'
  * 所以：`LIST_PAGES` 是**要求一致的页**（栏头 / 行高 / 行内标题 / 行盒 / hover /
  * 行容器）。**新增一个列表页就往这里加一行**，否则它就是在自证。
  */
-const LIST_PAGES = ['chat', 'tasks', 'agents', 'schedules', 'workflows', 'crystallize']
+/*
+ * ⚠️ D333：这里原来还有第 6 页 `crystallize`（沉淀页）。那一页整条退场 ⇒ 采样表少一页。
+ * 这张表叫"要求一致的页"，所以**删页必须同时删这一项**，否则跨页对比会去量一个不存在的地址。
+ */
+const LIST_PAGES = ['chat', 'tasks', 'agents', 'schedules', 'workflows']
 
 const CHECKS = [
   // ══════════════════════════════════════════════════════════════════
@@ -1108,16 +1112,23 @@ const CHECKS = [
      * ——"看起来一样"只有浏览器量得出来。
      */
     label:
-      '★★★ 任务页栏头有「沉淀技能&智能体」与「删除任务」两颗，且那一排与顶栏**同一条工具条**' +
-      '（同轨道、同高、每格同高）',
+      '★★★ 任务页栏头有「删除任务」这一颗，压在栏头右缘、与顶栏那种格子**同高**（30px）——' +
+      '⚠️ D333：原来这一排是**两颗**（沉淀技能＆智能体 + 删除任务），那时它套在一条轨道上；' +
+      '沉淀那颗退场后只剩一颗，而轨道按设计**只在两颗以上才画**（`app.css` 的' +
+      ' `.detail-head .detail-actions:has(> button + button)`）⇒ 这一颗贴右缘、不套轨道',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v.present === true &&
-      v.hasCrystallize === true &&
+      // ⚠️ D333：`hasCrystallize` 那一项删了（那颗按钮与沉淀一起退场）。
       v.hasDelete === true &&
-      v.sameTrack === true &&
-      v.sameHeight === true &&
+      /*
+       * ⚠️ 这两个"没有轨道/没有轨道高"是**现在的正确形状**，不是退化：一颗按钮时画轨道反而
+       *   让它离栏头右缘二十多像素（那条判据当年是为"确认入库必须贴右缘"立的）。
+       *   真正要守的是下面 `cellsSame`——那颗按钮的高度仍与顶栏格子同档（30px）。
+       */
+      v.sameTrack === false &&
+      v.sameHeight === false &&
       v.cellsSame === true,
     show: (v) =>
       v === null || typeof v !== 'object'
@@ -2482,10 +2493,12 @@ const CHECKS = [
     //   ⚠️ 这一条是**滞后了**的：原来写六项，加了一项之后一直红。数字型断言最容易
     //   这样——它不是"界面坏了"，而是"我们长了一项但没回来改判据"。改的时候把
     //   **为什么是这一项、为什么排这儿**写进注释，下次加项才找得到该改哪儿。
-    label: '★ 侧边栏是**九项**（聊天最轻、排第一；D58 把「新建任务」并进「任务」、'
-      + 'D75 加了「沉淀」、2026-11 加了「定时任务」「设置」「关于」「编排」「编排任务」；'
-      + 'S3 减掉「智能体组」、D123 减掉「工具」、D132 减掉「编排任务」）',
-    ok: (v) => v === 9,
+    // ⚠️ D333：这一项从九项变八项——「沉淀」随那一页退场删了（见下面 `navItems` 那条的注释）。
+    //   数字型判据最容易滞后：加/删一项就回来改这个数，并把"为什么是这一项"写进注释。
+    label: '★ 侧边栏是**八项**（聊天最轻、排第一；D58 把「新建任务」并进「任务」、'
+      + '2026-11 加了「定时任务」「设置」「关于」「编排」「编排任务」；'
+      + 'S3 减掉「智能体组」、D123 减掉「工具」、D132 减掉「编排任务」、D333 减掉「沉淀」）',
+    ok: (v) => v === 8,
     show: (v) => `${v} 项`,
   },
   {
@@ -2499,7 +2512,7 @@ const CHECKS = [
     view: '外壳',
     key: 'shell.navItems',
     label:
-      '★★ 侧边栏**整串顺序**就是这九项（顺序错、中间少/换一项、多出一项都会红——'
+      '★★ 侧边栏**整串顺序**就是这八项（顺序错、中间少/换一项、多出一项都会红——'
       + '只数个数＋看末项会漏掉中间那几种）',
     ok: (v) =>
       JSON.stringify(v) ===
@@ -2518,7 +2531,10 @@ const CHECKS = [
       // ★ 2026-11（关于页立项）：「关于」排最后——说明页不是天天用的入口。
       // ⚠️ 2026-11：「智能体组」（S3）、「工具」（D123）、「编排任务」（D132）三项
       //   随它们的视图一起删了。
-      JSON.stringify(['聊天', '任务', '智能体', '技能', '沉淀', '定时任务', '编排', '设置', '关于']),
+      // ⚠️ D333：「沉淀」也删了——使用者拍板"去掉沉淀那个功能，直接用生成技能那条流程"，
+      //   那一页（视图名、导航项、九个组件）整条退场。造技能现在只有一条路：
+      //   技能页「AI 生成…」→ 聊天里跟技能生成者说 → 候选卡片上「收进技能库」。
+      JSON.stringify(['聊天', '任务', '智能体', '技能', '定时任务', '编排', '设置', '关于']),
     show: (v) => (Array.isArray(v) ? v.join(' → ') : String(v)),
   },
   {
@@ -3773,33 +3789,6 @@ const CHECKS = [
           `词不换行 ${String(v.termsChipsSingleLine)}`,
   },
   {
-    view: '沉淀',
-    key: 'crystal.committedStaysOnReview',
-    /**
-     * ★ 分批第 239 批（使用者定）："沉淀，确认入库后不删除，依然还可以继续反馈修改。
-     *   并可以持续入库"。
-     *
-     * 判据：真的按一次入库之后 —— ① 出现「已入库」那一行说明；② **仍在审阅屏**；
-     * ③ 「确认入库」还在（再点一次就是更新同一份）；④ 页面上没有「放弃」。
-     * 只量其中一条都会放过半截：例如"没跳走但按钮没了"照样不能用。
-     */
-    label:
-      '★★★ 入库之后**留在审阅屏**：出现「已入库」说明、「确认入库」还在（可以再入库）、没有「放弃」',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      v.noted === true &&
-      v.stillReview === true &&
-      v.stillCommit === true &&
-      v.noAbandon === true,
-    show: (v) =>
-      v === null || typeof v !== 'object'
-        ? 'null'
-        : `说明 ${String(v.noted)}　还在审阅 ${String(v.stillReview)}　还能再入库 ${String(v.stillCommit)}　` +
-          `没有放弃 ${String(v.noAbandon)}　「${String(v.note)}」　` +
-          `诊断 ${JSON.stringify(v.diag ?? null)}`,
-  },
-  {
     view: '聊天',
     key: 'chat.tidyAnalyses',
     /**
@@ -3838,8 +3827,12 @@ const CHECKS = [
       v.layout?.oneLine === true &&
       v.layout?.listWidth >= 480 &&
       v.note === true &&
-      // ★ 第 262 批：它在「沉淀技能」**左边**
-      v.leftOfCrystallize === true &&
+      /*
+       * ★ 第 262 批：它在「沉淀技能」**左边** ⇒ D333 换成**它是那一排的第一颗**。
+       *   意图没变（"这条整段分析的入口排最左"），只是沉淀那一颗退场后，可比的对象换成了
+       *   "排在它前面还有没有别的按钮"。
+       */
+      v.firstInRow === true &&
       // ★ 第 264 批：那一排是**与顶栏同一套工具条**（同轨道、同高、每格同高）
       v.toolbar?.rowPresent === true &&
       v.toolbar?.sameTrack === true &&
@@ -3856,7 +3849,7 @@ const CHECKS = [
           `　正文等宽 ${String(v.layout?.textsAligned)}（${JSON.stringify(v.layout?.textWs ?? [])}）` +
           `　类型列对齐 ${String(v.layout?.kindsAligned)}　行高 ${JSON.stringify(v.layout?.rowHeights ?? [])}` +
           `　列表宽 ${String(v.layout?.listWidth)}　手动勾后 ${String(v.countAfter)}` +
-          `　在沉淀左边 ${String(v.leftOfCrystallize)}` +
+          `　排在第一颗 ${String(v.firstInRow)}` +
           `　同一条工具条 ${String(v.toolbar?.sameTrack)}/${String(v.toolbar?.sameHeight)}/${String(v.toolbar?.cellsSame)}` +
           `（格高 ${JSON.stringify(v.toolbar?.heights ?? [])} vs 顶栏 ${JSON.stringify(v.toolbar?.topHeights ?? [])}）` +
           `　回执 ${String(v.note)}　记忆 ${String(v.before)} → ${String(v.after)}` +
@@ -4029,7 +4022,7 @@ const CHECKS = [
   // ⚠️ 208 批在这里**删掉**了两条判据（`agents.drafterSkillMissing` / `…Installed`）：
   //   它们想用"清空挂载 → 看未装 → 装回 → 看已装"驱动界面，但 `agents` 是**页面级 store**，
   //   只在视图挂载时重拉；改服务端状态后界面不会自己刷新，而整页 reload 会把探针的虚拟时钟搞死
-  //   （实测：探针超时、dump 里没有 done）。那一态改由 `crystallize-e2e` 的 §10.17 钉（删/装
+  //   （实测：探针超时、dump 里没有 done）。那一态改由 daemon 侧判据钉（删/装
   //   distilly ⇒ 起草被拒 / 自动挂上），界面这一侧量"已装"与"装了就不该有安装按钮"。
   {
     view: '智能体',
@@ -4954,8 +4947,8 @@ const CHECKS = [
   {
     view: '顶栏',
     key: 'topbar.pageName',
-    label: '★ 顶栏左边写着**当前这一页**的名字（任务 / 智能体 / 沉淀三轮都对——工具页随 D123 退场，换沉淀页承担同一件事）',
-    ok: (v) => v && v['#/tasks'] === '任务' && v['#/agents'] === '智能体' && v['#/crystallize'] === '沉淀',
+    label: '★ 顶栏左边写着**当前这一页**的名字（任务 / 智能体 / 技能三页都对——工具页随 D123 退场换沉淀页、沉淀页随 D333 退场换技能页，承担同一件事）',
+    ok: (v) => v && v['#/tasks'] === '任务' && v['#/agents'] === '智能体' && v['#/skills'] === '技能',
   },
   {
     view: '顶栏',
@@ -4973,9 +4966,9 @@ const CHECKS = [
       // ★ D324：「AI 生成…」排在设置之后、刷新之前（与编排页、技能页同一个位置）。
       JSON.stringify(v['#/agents']) ===
         JSON.stringify(['新建智能体', '新建平台成员', '设置', 'AI 生成…', '刷新']) &&
-      // ⚠️ 2026-11（S6）：沉淀页的页面动作长这样（新建沉淀 + 设置）——逐个写死，
-      //    与"按钮跟着页换"这条判据同一个立场：不写成"数量 > 0"。
-      JSON.stringify(v['#/crystallize']) === JSON.stringify(['新建沉淀', '设置']),
+      // ⚠️ D333：这一格原来钉的是**沉淀页**的页面动作（新建沉淀 + 设置）。沉淀页退场 ⇒
+      //    换**技能页**（安装技能 / AI 生成… / 刷新），仍然逐个写死，不写成"数量 > 0"。
+      JSON.stringify(v['#/skills']) === JSON.stringify(['安装技能', 'AI 生成…', '刷新']),
   },
   {
     view: '顶栏',
@@ -4991,28 +4984,28 @@ const CHECKS = [
   },
   {
     view: '顶栏',
-    key: 'topbar.sameAsSidebar#/crystallize',
-    label: '页名与侧栏那一项一致（沉淀）',
-    ok: (v) => v === '沉淀',
+    key: 'topbar.sameAsSidebar#/skills',
+    label: '页名与侧栏那一项一致（技能）',
+    ok: (v) => v === '技能',
   },
   {
     view: '顶栏',
     key: 'topbar.oneLine',
     label: '★ 顶栏恒为**一行**（逐页都量）：高度被 `.shell` 的 calc 用着，换行会把整页挤歪',
-    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/crystallize'] === true,
+    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/skills'] === true,
   },
   {
     view: '顶栏',
     key: 'topbar.overflowPx',
     label: '★ 顶栏**不横向溢出**（逐页都量）：窄窗口下动作收进 `⋯`，不靠换行解决',
-    ok: (v) => v && v['#/tasks'] === 0 && v['#/agents'] === 0 && v['#/crystallize'] === 0,
+    ok: (v) => v && v['#/tasks'] === 0 && v['#/agents'] === 0 && v['#/skills'] === 0,
   },
   {
     view: '顶栏',
     key: 'topbar.actionsAtSidebarEdge',
     label:
       '★★ 这一页的动作，**左缘与侧栏右缘对齐**（= 与主区内容共一条竖线）——页名长短不影响它，顶栏与 .shell 共用同一个 grid，结构上就对齐',
-    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/crystallize'] === true,
+    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/skills'] === true,
     show: (v) => JSON.stringify(v),
   },
   {
@@ -5020,7 +5013,7 @@ const CHECKS = [
     key: 'topbar.actionsLeftOfTitleRight',
     label:
       '★★ 这一页的动作在最左边那一组里，而在最右边的是与页面无关的那几个（推到最右时两者隔着一千多像素，看起来是两件不相干的事）',
-    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/crystallize'] === true,
+    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/skills'] === true,
     show: (v) => JSON.stringify(v),
   },
   {
@@ -5032,7 +5025,7 @@ const CHECKS = [
       + '这两组仍是**嵌套**关系（外面那条带子比里面的格子高 4px），但**组内**不齐依旧是"加一个按钮就把这排弄歪"',
     ok: (v) =>
       !!v &&
-      ['#/tasks', '#/agents', '#/crystallize'].every(
+      ['#/tasks', '#/agents', '#/skills'].every(
         (k) =>
           v[k] &&
           JSON.stringify(v[k].cells) === JSON.stringify([30]) &&
@@ -5050,7 +5043,7 @@ const CHECKS = [
     key: 'topbar.trackHeight',
     label:
       '★ 工具条**轨道**与常驻控件同高（34px = 按钮 30 + 上下各 2px）——这一条钉的是"一条带子上的节奏"，也正是上面那个 bug 该被抓住的地方（格子被拉到轨道高时看不出问题，而工具条会变成一条没有呼吸的实心带）',
-    ok: (v) => v && v['#/tasks'] === 34 && v['#/agents'] === 34 && v['#/crystallize'] === 34,
+    ok: (v) => v && v['#/tasks'] === 34 && v['#/agents'] === 34 && v['#/skills'] === 34,
     show: (v) => Object.entries(v ?? {}).map(([k, h]) => `${k}: ${h}px`).join('　'),
   },
   {
@@ -5063,7 +5056,7 @@ const CHECKS = [
     // 「不适用」= 这一页没有模式切换（只有任务页有），那是正常的
     ok: (v) =>
       !!v &&
-      ['#/tasks', '#/agents', '#/crystallize'].every(
+      ['#/tasks', '#/agents', '#/skills'].every(
         (k) => v[k] === true || v[k] === '不适用（这一页没有"当前模式"）',
       ),
     show: (v) => JSON.stringify(v),
@@ -5072,7 +5065,7 @@ const CHECKS = [
     view: '顶栏',
     key: 'topbar.moreHiddenWide',
     label: '★ 宽屏下 `⋯` **不出现**（逐页都量）：收起来只是窄屏的事',
-    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/crystallize'] === true,
+    ok: (v) => v && v['#/tasks'] === true && v['#/agents'] === true && v['#/skills'] === true,
   },
 
   // ── 语言切换（D39）──
@@ -5232,17 +5225,17 @@ const CHECKS = [
     view: '列表栏骨架（D61）',
     key: 'skeleton.subRow',
     label:
-      '★★ 行的第二行（辅助信息）在**声明了它的三页**（定时任务 / 编排 / 沉淀）同字号同字色：'
-      + '沉淀页原来大一号（`--fs-sm`）且没写字色（继承 `--text`），与另外五页不一致',
+      '★★ 行的第二行（辅助信息）在**声明了它的两页**（定时任务 / 编排）同字号同字色：'
+      + '⚠️ D333 之前是"三页"——沉淀页原来大一号（`--fs-sm`）且没写字色（继承 `--text`），'
+      + '这条判据正是它带出来的；那一页退场后只剩这两页，门槛（12px、同字色）不变',
     ok: (v) => {
       const a = v?.schedules
       const b = v?.workflows
-      const c = v?.crystallize
-      if (!a || !b || !c) return false
-      return a.fs === 12 && b.fs === 12 && c.fs === 12 && a.color === b.color && b.color === c.color
+      if (!a || !b) return false
+      return a.fs === 12 && b.fs === 12 && a.color === b.color
     },
     show: (v) =>
-      ['schedules', 'workflows', 'crystallize']
+      ['schedules', 'workflows']
         .map((k) => {
           const x = v?.[k]
           return x ? `${k}: ${x.fs}/${x.color}` : `${k}: 没量到`
@@ -5741,431 +5734,6 @@ const CHECKS = [
     label: '★★★ 而点「放弃」之后**真的回到列表**（上面那条只证明它会问；"问了但走不掉"同样是个坏掉的出口）',
     ok: (v) => v === true,
   },
-  // ══════════════════════════════════════════════════════════════════
-  // 沉淀审阅页排版（D80 四轮重排，设计 §6.1 的三条规矩）
-  // ══════════════════════════════════════════════════════════════════
-  {
-    view: '沉淀',
-    key: 'crystal.attached',
-    label: '夹具：那条已完成草稿真的挂上了（「继续」之后进到审阅态）——不成立的话下面一整组都空过',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.listGripPresent',
-    label: '沉淀页的列表拖动把手在页面上（2026-11）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.belowPaneBlocks',
-    label:
-      '★★★ 主区下面**不再有任何参照信息**（改前：素材折在 y≈842、起草 run 在 y≈1002——纪律"参照信息不抢要动手的位置"没变，实现从"摞在下面"改成"切过去看"）',
-    ok: (v) => Array.isArray(v) && v.length === 0,
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.processOpens',
-    label:
-      '★★ 起草这一轮仍在时间线里（U3b 起在消息流里；分批第 193 批从系统行改成**助手行**，' +
-      'tab 删了它也还在）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.previewFoldGone',
-    label: '★★ 审阅屏**没有**「预览」折叠段了（2026-10-21 使用者："不需要「预览」"）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.previewElementGone',
-    label:
-      '★★ 页面上也没有 `.preview` 元素（与上一条一起判：只判折叠段的话，把预览换个名字/搬个位置照样过）',
-    ok: (v) => v === true,
-  },
-  /**
-   * ★ 分批第 193 批（使用者："目前沉淀还是显示「起草 run run 01M6… 已完成 完整日志」 更像任务，
-   *   不像是对话方式"）：起草那一轮从「抽屉分节 + run 抬头」改成**一条助手消息**。
-   *   下面这两条的**宿主**跟着换了（`[data-draft-turn]`），但它们量的还是同一件事
-   *   ——"时间线里有没有起草这一轮、它挂得住吗"。判据措辞也跟着说实话。
-   */
-  {
-    view: '沉淀',
-    key: 'crystal.processDraftHasRunBlock',
-    label:
-      '★ 时间线里有「起草这一轮」那条消息（`[data-draft-turn]`）——它才是起草过程的内容',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftSectionFound',
-    label:
-      '夹具：找得到起草那一轮的消息（下面几条量的是它的两态：最后结果 / 看过程）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftHeadText',
-    label:
-      '★★★ 起草那一轮的抬头是**一句人话**（写好了 / 这次没写成），不是任务式的「起草 run」抬头',
-    ok: (v) => typeof v === 'string' && v.length > 0 && !v.includes('起草 run'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.requestTurnText',
-    label:
-      '★★★ 时间线第一条是**「你」那一轮**（"新建一份技能…"）——改之前起草一开始，目标屏那串问答就整块消失，' +
-      '中间栏只剩一条 run，读起来像任务建完就没有前因后果',
-    ok: (v) => typeof v === 'string' && v.length > 0,
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.requestTurnIsTask',
-    label:
-      '★★★ 第一条显示的是**这一轮交给它的任务原文**（`GET /api/crystallize/request` 从 run 日志取的 ③ 任务块）' +
-      '——不是「新建一份技能」那句标签（使用者："是否可以把它完整的任务输入写出来"）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.requestTurnRole',
-    label: '★★★ 那一轮是**人说的话**（`data-turn-role="user"`，靠右的气泡——与聊天页同一个组件）',
-    ok: (v) => v === 'user',
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftBubbleShape',
-    label:
-      '★★★ 起草那一轮用的是**聊天页那套形状**（`[data-chat-turn]` + `说的人（who）` + `气泡（bubble）`）' +
-      '——同一份组件，不再有第二套标记',
-    ok: (v) => !!v && v.chatTurn === true && v.bubble === true && v.who === true,
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftRunIdInHead',
-    label:
-      '★★★ 抬头里**没有 run id**（`run 01M6…` 挪进"它怎么做的"展开区）——这一条正是使用者报的原话：' +
-      '抬头写着 run id + 状态徽标，读起来像任务面板',
-    ok: (v) => v === false,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftFinalText',
-    label:
-      '★★★ 起草那一轮默认显示**最后结果**（那条 run 的最后一段正文）——改之前展开全是原始流水，人得自己在里面找最后那段话',
-    ok: (v) => typeof v === 'string' && v.includes('探针夹具的最后结果'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftLogAfterToggle',
-    label:
-      '★★★ 点「它怎么做的」之后**展开过程日志**（同一块位置加内容；分批第 193 批把按钮从 h3 挪到消息末尾）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftBackToFinal',
-    label: '★ 再点一次能切回最后结果（两态都要走得通，不能单程）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.stepBarGone',
-    // ★ 分批第 140 批（U4a，§12.6/§12.7）：**步骤条必须不存在**。
-    //   设计原文：「3 步步骤条 → 删除（对话流里由消息位置表达进度；顶栏只留状态徽标）」。
-    //   ⚠️ 删掉的是"流程控件"本身，不是"进度不可见"——进度改由消息位置与顶栏徽标表达。
-    label: '★★ 步骤条**不在**了（§12.6：对话流里由消息位置表达进度，顶栏只留状态徽标）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.statusBadgeText',
-    label: '★★★ 顶栏有**状态徽标**且说得出"现在到哪了"（提问中 / 起草中 / 待审阅 / 已入库）',
-    ok: (v) =>
-      typeof v === 'string' && ['提问中', '起草中', '待审阅', '已入库', '起草失败', '已停止'].includes(v),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.statsHits',
-    label:
-      '★ 同一份「…次工具调用」在一屏里只出现**一次**（原来副标题一次、素材摘要分节又一次：同一句话写两遍）',
-    ok: (v) => v === 1,
-    show: (v) => `${v} 次`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.legacyBarsGone',
-    label: '★★ 两条老横条的结构都不在了（`.review-bar-block` / `.audit-block`——留着就是两套并存）',
-    ok: (v) => v === true,
-  },
-  // ★ 分批第 143 批（U4d）：`procFinalContentH` / `procFinalGap` 两条删了——
-  //   它们量的是"过程 tab 里草稿过程那一格把格子吃满没有"，而 tab 与格子都删了：
-  //   起草过程现在是**系统消息**（自然高度），"填满格子"不再是一个成立的判据。
-  {
-    view: '沉淀',
-    key: 'crystal.paneTopY',
-    // ★ 分批第 143 批（U4d）：tab 条删了，但时间线里多了一条「起草 run」系统消息
-    //   （过程并入消息流）⇒ 编辑器起点从 363 抬到 ~416。阈值放宽到 430：它仍必须
-    //   在**首屏**（视口 880）且不被折叠段推到第二屏——意图不变，只是参照物多了一条消息。
-    label:
-      '★★★ 编辑窗格起点 y ≤ 430（tab 条删了、但过程中间多了系统消息；意图：编辑器在首屏、不被折叠段推下去。改前：490）',
-    ok: (v) => typeof v === 'number' && v <= 430,
-    show: (v) => `y=${v}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.barNarrowBox',
-    label:
-      '★★ 把窗口收窄到 1000px 再量一次：栏头那排动作（放弃 / 确认入库）**没有被挤出栏头**、' +
-      '按钮也没折行——「开始审核」曾经在 69px 里折成 3 行、条高 54px，而那个条件**只在窄的时候出现**' +
-      '（分批第 195 批：动作从结论条搬到了栏头，量的是它仍在这一行里）',
-    ok: (v) =>
-      v !== null && typeof v === 'object' && v.buttonsInside === true && v.singleLine === true,
-    show: (v) =>
-      v ? `${v.w}×${v.h} 在栏头内=${v.buttonsInside} 单行=${String(v.singleLine)}` : 'null',
-  },
-  // ★ 分批第 196 批：`crystal.reviseToggleButton`（页头那颗「反馈」）**删了**——
-  //   使用者："中栏页头应该不需要「反馈」"。改版走栏脚那句话，判据见
-  //   `crystal.reviseButtonPresent`（反向：页头不许再有它）与 `crystal.composerPlaceholder`
-  //   （栏脚要写得出「这里不对：…」，否则等于把入口删了却没说去哪儿）。
-  // ⚠️ 本批**删掉**了三条同族判据（不是放宽，是它们量的控件不存在了）：
-  //   `crystal.reviseButtonName`（入口叫「反馈」）、`crystal.reviseRowHiddenInitially`（意见框默认不占高）、
-  //   `crystal.reviseRowAppearsOnDemand`（点它才出现）。改版现在只有一条路：栏脚说「这里不对：…」。
-  {
-    view: '沉淀',
-    key: 'crystal.reviseButtonPresent',
-    label:
-      '★★★ 页头**没有**「反馈」钮（使用者："中栏页头应该不需要「反馈」"）——改版在栏脚说一句「这里不对：…」',
-    ok: (v) => v === false,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.composerPlaceholder',
-    label:
-      '★★★ 栏脚本栏的占位文案**写得出**改版那句话（「这里不对：…」）——删掉入口却不说去哪儿，等于把功能藏起来',
-    ok: (v) => typeof v === 'string' && v.includes('这里不对'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.redraftOldButtonsGone',
-    label:
-      '★★★ 同一个动作**只有一个入口**：「按意见重新起草」（点了立刻提交）与「填入审核问题」（要人再点一次才填）两个按钮都撤掉了',
-    ok: (v) => v === true,
-  },
-  // ══════════════════════════════════════════════════════════════════
-  // ★★★ 审核问题清单**填进意见框**，由人点提交（2026-10-21 分批第 12 批）
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // 使用者原话：「审核不过后，是否可以将"审核问题清单"直接填入"按意见重新起草"的框中，
-  // **让用户点反馈**」。改之前那个按钮**填完立刻提交**（人连自己要发出去的话都没看见），
-  // 而且只填 `[严重度] 一句话`（位置与原文都丢了）。这一族判据钉住四件事：
-  //   ① 点它 ⇒ 意见框出现且**已填**；② 填进去的带位置与原文；③ 光标落在框里；
-  //   ④ **没有自己跑起来**（框与提交按钮仍然在，这一屏没切到"起草中"）。
-  // ══════════════ 人改草稿（2026-10-21 分批第 8 批）══════════════
-  {
-    view: '沉淀',
-    key: 'crystal.manualBeforeButtons',
-    label:
-      '★ 刚进审阅屏（没动过编辑器）时**没有**「保存改动」——没有未保存改动就不该挂一个点不动的按钮',
-    ok: (v) => Array.isArray(v) && !v.some((b) => b.includes('保存改动')),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.manualDirtySaveButton',
-    label: '★★ 在编辑器里打字 ⇒ 出现「保存改动」（改动只活在内存里，得有个出口把它落盘）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.manualSaveButtonGone',
-    label: '★ 保存之后「保存改动」自己收起来（没有未保存改动了）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.manualOnDiskHasEdit',
-    label:
-      '★★★ 保存**真的写到了磁盘**：重读 artifacts（它读的就是草稿小屋的 `skill/`）里能看到那句手写的改动',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  // ══════════════ 产物栏（分批第 92 批：第三列 / 窄屏抽屉）══════════════
-  {
-    view: '沉淀',
-    key: 'crystal.narrowEditorInCenter',
-    // ★ 分批第 168 批（回归修复）：编辑器搬进右栏之后，窄于 74rem 的窗口里右栏是**移出视口的
-    //   抽屉** ⇒ 使用者看不到草稿内容、也没法反馈（这条是被真实使用打回来的）。修法是
-    //   "宽时在右栏、窄时回中间"，状态仍然只有一份；这条判据量窄窗口那一路。
-    label:
-      '★★★ 窄窗口（1000px，右栏退化成抽屉）时**抽屉自动推开、里面就是编辑器**——' +
-      '否则草稿藏在一个移出视口的抽屉里，既看不见也改不了（分批第 196 批：中间那条产物消息删了，' +
-      '所以答案从"搬回中间"改成"自动开抽屉"，问的还是同一件事）',
-    ok: (v, f) => v === true && f['crystal.narrowPaneIsDrawer'] === true,
-    show: (v, f) => `中间有编辑器 ${String(v)}　右栏是抽屉 ${String(f['crystal.narrowPaneIsDrawer'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.wideEditorBackInPane',
-    label:
-      '★★★ 宽窗口下编辑器**只在右栏一处**（与上面那条成对：只量窄的一路，宽的那一路多出一份也测不出来）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  // ★ 分批第 207 批删掉了 `crystal.draftSkillSection`（右栏栏头那句"没装沉淀用技能"）。
-  //   技能现在真的挂在**起草者**身上 ⇒ "装没装"该看两处：智能体页起草者那一格
-  //   （`agents.drafterSkillChip`）与「设置」页（沉淀页）；右栏再念一遍是第三处，且只在"没装"时出现。
-  {
-    view: '沉淀',
-    key: 'crystal.artifactResize',
-    label:
-      '★★★ 产物栏宽度**可拖**（使用者："能从中间消息拿宽度，改成可动态调节"）：把把手往左拖 120px ⇒ ' +
-      '右栏真的宽 ~120、编辑器正文也跟着宽（只量"有把手"的话，拖不动也会绿）',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      v.hasHandle === true &&
-      typeof v.before === 'number' &&
-      typeof v.after === 'number' &&
-      v.after >= v.before + 100 &&
-      typeof v.edAfter === 'number' &&
-      typeof v.edBefore === 'number' &&
-      v.edAfter >= v.edBefore + 100,
-    show: (v) =>
-      v === null || v === undefined
-        ? 'null'
-        : `栏 ${String(v.before)} → ${String(v.after)}px　正文 ${String(v.edBefore)} → ${String(v.edAfter)}px`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactPanePresent',
-    label: '★★ 产物栏存在（设计 §12.12：沉淀页 = 对话 + 产物，产物必须一眼能看到；原来它埋在流程页第 ③ 步的 tab 里）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactPaneOffGrid',
-    // ★ 分批第 155 批：语义**翻过来**了。右栏现在装的是编辑器（§12.53 选项 2），抽屉形态下
-    //   改字会把中间的结论与时间线整片盖住；断点因此从 96rem 降到 74rem ⇒ 1280 是**真三列**。
-    //   判据仍是同一条纪律（"产物栏不许把详情挤到横向溢出"），只是现在用"四列且详情 ≥ 30rem"
-    //   来表达：见 `crystal.artifactGridCols === 4`（2026-11 列表宽度可拖，网格又多了把手一列）。
-    label:
-      '★★★ 1280 视口下产物栏是**真第三列**（断点 74rem；右栏里是编辑器，抽屉会盖住中间的时间线）——' +
-      '四列并且详情栏仍有 ≥ 30rem 的宽度',
-    ok: (v, f) => v === false && f['crystal.artifactGridCols'] === 4,
-    show: (v, f) => `离屏 ${String(v)}　网格 ${f['crystal.artifactGridCols']} 列`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactTabVisible',
-    // ★ 分批第 155 批：1280 现在是三列 ⇒ 不该有抽屉小旗（它是"窄屏才出现"的入口）。
-    //   判据翻成"不出现"：如果它还在，说明断点没生效、右栏仍是浮层。
-    label: '★★ 1280 下**没有**「产物」小旗（真三列时它是多余的入口；还在说明断点没生效）',
-    ok: (v) => v === false,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactDrawerOpens',
-    // ★ 分批第 155 批：1280 下没有抽屉可开 ⇒ 这条从"点开要真的打开"翻成"不该有打开的抽屉"。
-    //   抽屉本身（< 74rem）的判据没有对象了：那一路只在很窄的窗口出现，探针只跑 1280/1680 两档，
-    //   与其留一条永远量不到的，不如明确记在这里（§12.55）。
-    label: '★★★ 1280 下抽屉**不该被打开**（`data-open` 恒 false；右栏是真列，不是浮层）',
-    ok: (v) => v === false,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.checksInHeader',
-    label:
-      '★★★ 「机械体检 通过 ✔」在**右栏栏头右侧**（分批第 224 批，使用者："下面有个『机械体检 通过 ✔』，' +
-      '移动到右栏顶的右侧"）——它是页级结论，不该挂在正文里像内容的一部分',
-    ok: (v) => v === true,
-    show: (v, f) => `栏头 ${String(v)}　文案 ${JSON.stringify(f['crystal.artifactChecksText'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.checksNotDuplicatedInBody',
-    label: '★★ 那句话**只说一次**：搬到栏头之后，正文里不再重复一遍（通过时正文那一节整块不画）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.footWorkDirPath',
-    label:
-      '★★★ 栏脚「工作目录的文件」的标题行右侧写着**这一条草稿的工作目录**（分批第 222 批，使用者："沉淀页也增加这个路径"）' +
-      '——与聊天页同一处、同一份实现（`FootFiles` 的 `path`）',
-    ok: (v) => typeof v === 'string' && v.includes('skill-draft-'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactFileCount',
-    label: '★★★ 产物栏列的是**真产物**（`GET /api/crystallize/artifacts` 的文件清单，夹具那条至少 1 个）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 个文件`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactMaterialCount',
-    label:
-      '★★★ 右栏列了**这一版吃进去的材料**（`GET /api/crystallize/material`；设计 §12.14：对话里一行摘要、右栏是正式清单）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 个素材文件`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactPreviewLen',
-    label:
-      '★★★ 编辑框里是**真产物正文**（进来第一个文件 = SKILL.md；阈值 20 字符——空框也能"有 1 个文件"，' +
-      '所以要量正文）。⚠️ 分批第 211 批：它原来在"点第二个文件"之后量，等于在问"第二个文件有多长"',
-    ok: (v) => typeof v === 'number' && v >= 20,
-    show: (v) => `${v} 字符`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.artifactPreviewChanged',
-    label:
-      '★★ 点第二个文件之后预览**换成了它**（只量列表有 N 个文件的话，预览写死第一个也能过）。' +
-      '⚠️ 当前夹具那条草稿只有 1 个文件，这一条量到 `null`（不可测），不算通过也不算失败——' +
-      '真要多文件覆盖，得换一条 ≥ 2 个文件的夹具（见文末「没做的」）',
-    ok: (v, f) => (Number(f['crystal.artifactFileCount']) > 1 ? v === true : v === null),
-    show: (v, f) => `${String(v)}　文件 ${f['crystal.artifactFileCount']} 个`,
-  },
-  // ══════════════ 深链语义（2026-10-21 第 7 批：真机上量出来的缺陷）══════════════
-  {
-    view: '沉淀',
-    key: 'crystal.deepLinkSiblingRows',
-    label:
-      '★★★ 深链 `#/crystallize/<草稿id>` 打开的就是**那一条**草稿（夹具里那条兄妹草稿只有 1 个文件；改前这个 id 被丢掉、一律挂"该来源最新那条"）',
-    ok: (v) => Array.isArray(v) && v.length === 1,
-    show: (v, f) => `${JSON.stringify(v)}　结论条 ${JSON.stringify((f['crystal.deepLinkSiblingBar'] ?? '').slice(0, 40))}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.sourceEntryRows',
-    label:
-      '★★ 从**来源**进来（URL 给的是来源 run）仍然是"最近那条未入库的草稿"（3 个文件）——与上一条配对：修"深链失效"不许把来源入口也改坏',
-    ok: (v) => Array.isArray(v) && v.length === 3,
-    show: (v) => JSON.stringify(v),
-  },
   // ══════════════ 目标态那一屏（2026-10-21 第 5 批）══════════════
   //
   // 它是这一屏的**入口**，却一直是探针的空白（夹具都挂在"已完成草稿"上）。
@@ -6201,886 +5769,6 @@ const CHECKS = [
       ['任务', '技能', '智能体']
         .map((n) => `${n}←${JSON.stringify((f['entry.' + n] ?? {}).from ?? null)}`)
         .join('　'),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.enterStepTarget',
-    label:
-      '★★★ 进入目标组时**确实是 target 那一屏**（状态锚点 = target）——这就是"入口断言"：入口漂了的话下面整组会空过，而空过报的是"没量到这个值"，很容易被误读成选择器坏了',
-    ok: (v) => v === 'target',
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.enterStepReview',
-    label: '★★★ 进入审阅组时**确实是 review 那一屏**（状态锚点 = review）——同上，防入口漂',
-    ok: (v) => v === 'review',
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.editorInArtifactPane',
-    // ★ 分批第 155 批（§12.12 / §12.53 选项 2）：编辑器**搬进右栏产物栏**。
-    //   判据从"在产物消息里"翻成"在右栏、且中间那条消息里没有了"——只量前者的话，
-    //   两处各留一个编辑器也会绿，而这一批要的正是"同一个编辑器只剩一处"。
-    label:
-      '★★★ 草稿编辑器在**右栏产物栏**里、中间那条产物消息里**没有**了（同一份文件不再有' +
-      '"预览一处、编辑一处"两个出处）',
-    ok: (v) => v !== null && typeof v === 'object' && v.inPane === true && v.inCenter === false,
-    show: (v) => (v === null || v === undefined ? 'null' : `右栏 ${String(v.inPane)}　中间 ${String(v.inCenter)}`),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.editorAndDiffSameContainer',
-    label:
-      '★★ 编辑器与差异**在同一个容器里**（现为 true；U3c-2 要把"同位置切换"的语义留住，这条就是它的锚）',
-    ok: (v) => v === true || v === null,
-    show: (v, f) => `${String(v)}　tab 条 ${f['crystal.tabStripButtonCount']} 个`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.legacyBarText',
-    label:
-      '★★★ 老工作区（盘上有历史审核判决）进审阅屏：**只说机械体检**、不再出现审核/判决内容——' +
-      '审核已整条删除（§12.42 第 ③ 步；§12.15 代价 ③：入库不许声称"审过"）。' +
-      '★ 分批第 196 批：结论条删了 ⇒ 这条改量**右栏**（体检结论现在住那儿）',
-    ok: (v, f) =>
-      typeof v === 'string' && v.includes('体检') && f['crystal.legacyNoAuditContent'] === true,
-    show: (v) => String(v).slice(0, 80),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.legacyFindingsGone',
-    label:
-      '★★ 历史审核判决的**问题清单不再渲染**（审核删了，它的控件也该在上屏时消失——旧数据不该在界面上复活一个已删功能）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.composerAnswersIntake',
-    label:
-      '★★★ 栏脚输入条的自由作答**落进当前这一问**（§12.5「还有必答项没答 ⇒ brief 参数」）：' +
-      '打一句作用描述并提交 ⇒ 回执说「当作作用描述记下」、下一问换成材料（不是回"没有落点"）',
-    ok: (v, f) => v === true && /材料/.test(String(f['crystal.afterComposerQuestion'] ?? '')),
-    show: (v, f) =>
-      `${String(v)}　下一问 ${JSON.stringify(String(f['crystal.afterComposerQuestion'] ?? '').slice(0, 20))}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.composerEnabled',
-    label:
-      '★★★ 栏脚输入条**能用**（输入框不是 disabled、且有「发送」）——U3d：它从占位变成真的动作入口',
-    ok: (v) => v === true || v === null,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.appendMaterial',
-    label:
-      '★★★ 输入条里的「追加材料：…」真的写进素材（`POST /api/crystallize/material`）：回执说"已追加为素材"、' +
-      '服务端有一份 `appended/`、正文带着我打进去的标记——三条同时成立才算接上（§12.14）',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      v.receiptOk === true &&
-      Number(v.serverCount) >= 1 &&
-      v.hasMarker === true,
-    show: (v) => (v === null ? 'null' : `${v.receiptOk}　服务端 ${v.serverCount} 份　标记 ${v.hasMarker}`),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.deleteMaterial',
-    label:
-      '★★★ 材料清单能**删掉使用者给的那一份**（§12.14「删掉错的」）：展开 `appended/` 那一层才看得到' +
-      '删除钮、「删掉」→「确认删掉」两步才真的删、删完服务端 `appended/` 归零；' +
-      '**只有 `appended/` 有删除钮**（自动带的轨迹/判决是来源证据，不给"按了会被拒"的按钮）。' +
-      '★ 分批第 198 批：清单换成与聊天页同一棵树 ⇒ 删除钮在展开后的那一层里；' +
-      '★ 第 205 批：删完**不再有那行回执**（使用者："不要加这行字「已删掉 …」"），树少一行即回执',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      v.rowThere === true &&
-      v.onlyAppended === true &&
-      v.confirmShown === true &&
-      Number(v.serverCount) === 0,
-    show: (v) =>
-      v === null
-        ? 'null'
-        : `清单 ${String(v.before)}→${String(v.after)}　确认 ${String(v.confirmShown)}　` +
-          `只剩给过的 ${String(v.onlyAppended)}　服务端 ${String(v.serverCount)} 份`,
-  },
-  // ★ 分批第 202 批删掉了 `crystal.dropMaterial`：拖拽区与「选文件 / 选目录」整块下线
-  //   （使用者："全部去掉「把文本文件拖到这里，或选文件 / 选目录」"），追加材料只剩
-  //   栏脚输入条的「追加材料：…」（那条另有判据 `crystal.appendMaterial`）。
-  {
-    view: '沉淀',
-    key: 'crystal.footRefreshLabel',
-    label:
-      '★★ 沉淀页的「工作目录的文件」标题行也有**「刷新」**（使用者："聊天 中工作目录的文件，有个刷新，' +
-      '但沉淀里面没有，请补上"）——与聊天页同一颗按钮、同一个词条',
-    ok: (v) => v === '刷新',
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.dropHint',
-    label:
-      '★★ 那一栏的标题行写着**「可把文件拖进来」**（拖拽区只在悬停时才有虚线框——不写这一句，' +
-      '使用者根本不知道能拖；用户确实问过"有支持拖动上传吗"）',
-    ok: (v) => typeof v === 'string' && v.includes('拖'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.uploadToWorkDir',
-    label:
-      '★★★ 把文件**拖进「工作目录的文件」那一栏** ⇒ 真的落到 **`uploads/`**（与聊天页同一落点），而且' +
-      '**逐字节等于**上传内容（文本 + 含 NUL 的二进制都验）——只量"树里多一行"的话，' +
-      '把二进制当文本转码写坏的实现照样能绿',
-    ok: (v) => !!v && v.zone === true && v.textOk === true && v.binOk === true,
-    show: (v) =>
-      v === null || v === undefined
-        ? 'null'
-        : `文本 ${String(v.textOk)}　二进制 ${String(v.binOk)}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.actionsInMessages',
-    /**
-     * ★ 分批第 239 批：使用者要求**去掉「放弃」按钮**，所以这条的判据跟着收窄成两件事：
-     *   「确认入库」在栏头、消息区里没有；并且**整页一个「放弃」都没有**。
-     */
-    label:
-      '★★★ 动作在**栏头右侧**、消息区里没有（使用者 2026-11："「入库」的按钮不应该在对话下面，' +
-      '可能放顶上右侧比较合理"）；并且「放弃」按钮整页都没有了（分批第 239 批，使用者定）',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      v.confirmInHeader === true &&
-      v.confirmInMessage === false &&
-      v.abandonAnywhere === false,
-    show: (v) =>
-      v === null
-        ? 'null'
-        : `栏头 确认 ${String(v.confirmInHeader)}　消息里 确认 ${String(v.confirmInMessage)}　` +
-          `整页有「放弃」 ${String(v.abandonAnywhere)}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.stopInMsg',
-    label:
-      '★★ 「停止」在**起草那条消息里**（分批第 193 批：那条消息的角色从系统行改成助手行，' +
-      '抬头也换成一句人话；它和"这次起草跑到哪了"是同一件事——搬进消息却没从页头删的，' +
-      '这条会和上面那条一起红）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.footerOpaque',
-    label:
-      '★★★ 栏脚那块「工作目录的文件」**不透明**、消息区自己滚（使用者："位置是透明的，' +
-      '完全透出下面的文章了"）——底色 alpha=1 且 `.crystal-msg[stream]` 有 overflow-y（内容不溢出）',
-    ok: (v) =>
-      v !== null && typeof v === 'object' && v.opaque === true && v.streamOverflow === 'auto',
-    show: (v) =>
-      v === null
-        ? 'null'
-        : `${String(v.bg)}　消息区 overflow-y=${String(v.streamOverflow)}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revealPresent',
-    label:
-      '★★ 「材料」栏（沉淀页同一份 `FootFiles`）也有**最右侧那颗「打开」**——两页各挂一次组件，' +
-      '只挂一边是这类改动最典型的漏法',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.materialLineMatchesPane',
-    label:
-      '★★★ 右栏材料标题里的「N 项」与**清单条数**是同一份数据现算的（§12.14：两处必须同源，否则必漂）。' +
-      '★ 分批第 196 批：那句话从中栏对话搬到了右栏标题（使用者说对话里那些是冗余信息），判据跟着换宿主',
-    ok: (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      typeof v.lineCount === 'number' &&
-      Number(v.lineCount) === Number(v.paneCount),
-    show: (v) =>
-      v === null || v === undefined
-        ? 'null'
-        : `摘要 ${String(v.lineCount)} 项　右栏 ${String(v.paneCount)} 项　「${String(v.line)}」`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankEntryPresent',
-    label:
-      '★★ 「新建沉淀」的**起点屏**（页面内第一问，不再是浮层）里有「从空白或材料起」（§12.7：起点变成第一问）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.newNoError',
-    /**
-     * ★ 分批第 227 批（真 bug 的回归守卫）：起点屏（`#/crystallize/new`）上**一条错误都不该有**。
-     *
-     * 使用者报的：「新建沉淀」一进去就是「读取沉淀信息失败：run 不存在（new）」。原因是两个
-     * `$:` 模式判断写在使用它们的 `$:` 块后面（legacy `$:` 按源码顺序跑）⇒ 首次渲染时护栏失效，
-     * 哨兵值 `new` 被当成真 run 去查 targets。判据量**屏幕上那句话**，不读组件内部状态——
-     * 这个 bug 之所以活了这么久，正是因为那句话以前根本没地方显示。
-     */
-    label:
-      '★★★ 起点屏上没有任何错误条（「读取沉淀信息失败：run 不存在（new）」那条真 bug 的回归守卫：' +
-      '哨兵值 `new`/`blank` 绝不能被当成真 run 去查接口）',
-    ok: (v) => v === true,
-    show: (v, f) => `${String(v)}　错误条「${String(f['crystal.newErrorText'] ?? '')}」`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankLanded',
-    label:
-      '★★★ 点它真的落到空白起的目标屏（`#/crystallize/blank` 且画出 `.intake`）——' +
-      '能点但没反应是本仓库最防的那类入口（§12.41）',
-    ok: (v, f) => v === true && String(f['crystal.blankRoute'] ?? '').includes('/crystallize/blank'),
-    show: (v, f) => `${String(v)}　${String(f['crystal.blankRoute'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.updateOptionText',
-    /**
-     * ★ 分批第 235 批（使用者："下面有2个选项，说是什么呀"）：「优化已有技能」那一项里
-     * **不许再塞长括注**——那两种来源（你的 / 安装的）的区别在下屏「是哪一份？」里
-     * 只说一次。判据量"那一项的文字很短"，长回来的当场红。
-     *
-     * ⚠️ 「是哪一份？」那一屏本身探针到不了（要一条**加载过技能**的来源 run 走到
-     *    target 态），所以这里钉的是同一个病在探针够得着的那一屏上的样子。
-     */
-    label:
-      '★★ 「优化已有技能」那一项**只有名字 + 一句短提示**（长括注"提炼的=进化；安装的=存为你的版本"已收回，' +
-      '两种来源的区别在下屏只说一次）',
-    ok: (v) => typeof v === 'string' && v.includes('优化已有技能') && v.length <= 24,
-    show: (v) => `「${String(v)}」`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankMultiMaterial',
-    label:
-      '★★★ 空白起那一问的材料**可以给多份**（§12.59，使用者定）：加一份 → 列表一项 → 再加 → 两项 → ' +
-      '删掉一份 → 一项。只量"有输入框"等于没量——这一改的意义就在"能多份、能删错的"',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankTargetQuestion',
-    // ★ 分批第 165 批（§12.58）：空白起的第一问从"作用描述"改成"新建一份技能 / 优化已有技能"
-    //   （使用者定：空白起也要能改一份已有技能）。这条量的是**那一问本身**在不在。
-    label: '★★★ 空白起的第一问是「这次要沉淀成什么？」，并且给了「新建一份技能」「优化已有技能」两个选项' +
-      '（技能库为空时只给新建；库里有一条就必须给"改它"）',
-    ok: (v, f) => {
-      const c = f['crystal.blankTargetChoices'] ?? {}
-      const skills = typeof c.skills === 'number' ? c.skills : 0
-      return (
-        typeof v === 'string' &&
-        v.includes('沉淀成什么') &&
-        c.new === true &&
-        (skills === 0 ? true : c.update === true)
-      )
-    },
-    show: (v, f) => {
-      const c = f['crystal.blankTargetChoices'] ?? {}
-      return `问「${String(v)}」　新建 ${String(c.new)}／优化 ${String(c.update)}　库里 ${String(c.skills)} 份技能`
-    },
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankIntakeQuestion',
-    label:
-      '★★ 空白起的目标屏**直接问作用描述**（起点已在入口选定，不再问"这次要沉淀成什么"），且必答输入框在',
-    ok: (v, f) =>
-      typeof v === 'string' && v.includes('作用') && f['crystal.blankHasPurposeBox'] === true,
-    show: (v, f) => `${String(v)}　输入框 ${String(f['crystal.blankHasPurposeBox'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.blankNoTraceLine',
-    label:
-      '★★ 空白起**不许**出现"轨迹 N 轮"（没有来源 run 就没有轨迹——画一行假的素材统计比不画更坏）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingLogInMsg',
-    label:
-      '★★★ 起草中的日志挂在**一条助手消息**上（分批第 193 批把角色从 `system` 改成 `assistant`：' +
-      '起草这一轮是它在做事，挂在系统行上是任务面板的做法）——它和"起草完成"是同一条时间线上的东西，不是页面上一个抽屉分节',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.chatShellPresent',
-    label:
-      '★★★ 中间栏有消息流外壳，且**旧内容确实在一条消息里**（`.crystal-chat > .crystal-msg .crystal-flow`）——U3a 只加外壳不换内容，这条钉住"外壳真包住了旧流程页"',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.composerAtFoot',
-    label:
-      '★★★ 输入条贴在**栏脚**（是 `.crystal-chat` 的最后一个子元素，且底边与容器底差 ≤ 2px）——放错位置的话它会把中间栏内容挤掉，而"看得见输入框"照样能过松散判据',
-    ok: (v) => v === true,
-    show: (v, f) => `${String(v)}　栏脚高 ${f['crystal.composerH']}px`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.stepMarkerValue',
-    label:
-      '★★★ 详情栏带 `data-crystallize-step`（分批第 96 批：判据按**状态**定位，而不是按"旧表单里有没有某个控件"——后者一换界面形态就整组失效）',
-    ok: (v) => typeof v === 'string' && v.length > 0,
-    show: (v) => JSON.stringify(v),
-  },
-  // ══════════════ "它只说了话、没交 skill"那一屏（分批第 211 批）══════════════
-  //
-  // 起源是真机上撞到的缺陷（第 194 批记下）：一条"没什么可沉淀的"草稿被画成
-  // 「体检发现 1 处问题 · 校验未通过（1）」，看起来像审核没过——而审核早就删了。
-  //
-  // ⚠️ 分批第 211 批把判据的**名字与夹具**换了一遍（行为一条不丢）：那一屏从前靠
-  //    `skill/REFUSED.md` 这个协议文件认出来，现在靠**事实**——`skill/SKILL.md` 不在。
-  //    原因：使用者定「人之间在对话框里看 AI 的回答就好了，应该不需要 REFUSED 的特殊处理」，
-  //    于是"在问"与"不做了"合并成同一个状态（没交 skill），理由就是它自己那句话。
-  //    这里的六条量的是**新口径下的同一批行为**：不说"写好了"、理由只说一次、不画结论条、
-  //    没有审阅抬头、没有确认入库、两个出口都在。
-  {
-    view: '沉淀',
-    key: 'crystal.artifactEntered',
-    label:
-      '夹具（分批第 211 批补的守卫）：产物栏那一组先把**审阅态**挂上再量——它原来接着"停止 ⇒ 回目标态"往下量，' +
-      '于是一整组在**目标态**上问"产物栏列的是真产物"',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputAttached',
-    label: '夹具：只说话没交 skill 的那条草稿挂得上（`skill/` 空，回话在消息流里）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputHeadText',
-    label:
-      '★★★ 那一轮的 `who` 行说的是「这次没交 skill」——不是「写好了」（它确实没交，`skill/` 是空的）',
-    ok: (v) => typeof v === 'string' && v.includes('没交 skill') && !v.includes('写好了'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputReasonHits',
-    label:
-      '★★★ 它说的话在一屏里**只说一次**（理由就在它的气泡里，右栏不再把同一段当"体检问题"列一遍）',
-    ok: (v) => v === 1,
-    show: (v) => `${v} 次`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputNoConclusionBar',
-    label:
-      '★★★ 没交 skill 时**不画结论条**（没有可入库的东西），因此也不再出现「体检发现…问题 / ' +
-      '校验未通过」——那正是使用者以为"还有审核"的来源',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputBubbleText',
-    label:
-      '★★ 理由是**一条消息的正文**（气泡里），而且**不带文件标题**（它自己说的话，不是贴一份文件）',
-    ok: (v) => typeof v === 'string' && v.includes('只有一次性的环境排错') && !v.includes('#'),
-    show: (v) => JSON.stringify((v ?? '').slice(0, 60)),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputNoReviewHeading',
-    label: '★★ 那一屏**没有**「审阅草稿」这种任务式抬头（它只是它在说话）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputNoConfirmButton',
-    label: '★★★ 没交 skill 的草稿**没有「确认入库」**（没有 SKILL.md，入库必然失败——不给按了会被拒的按钮）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.noOutputHasExits',
-    label: '★★ 那一屏的出口在消息里：「重新起草」（「放弃」按钮已按使用者要求整页删掉）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.headActionsBesideTitle',
-    label:
-      '★★★ 「确认入库」在**标题右侧**（使用者连提两次："依然在第 3 行，而不是右侧"）：' +
-      '与标题同一水平带、在标题右边、贴着栏头右缘——三条缺一不算（它在第三行时也"在栏头里"）',
-    ok: (v) => !!v && v.sameBand === true && v.rightOfTitle === true && v.nearRightEdge === true,
-    show: (v) =>
-      v === null
-        ? 'null'
-        : `同一带 ${String(v.sameBand)}　在标题右 ${String(v.rightOfTitle)}　` +
-          `贴右缘 ${String(v.nearRightEdge)}（栏头 ${v.headRight} / 动作 ${v.actsRight}）`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetAttached',
-    label:
-      '夹具：目标态那一屏挂得上（源任务没有草稿 ⇒ 进来就是表单，不用点「继续」）——不成立的话下面一整组都空过',
-    ok: (v) => v === true,
-  },
-  // ★ 分批第 142 批（U4c）：`crystal.targetStepText`（量".intake-title"里是不是"沉淀目标"）
-  //   随「步骤条 + 目标面板」一起删除——目标态现在是**消息里的问答**，没有"第 1 步"这个说法；
-  //   "第一问是什么"仍由 `crystal.targetFirstQuestion` 钉着。
-  {
-    view: '沉淀',
-    key: 'crystal.targetFirstQuestion',
-    label: '★★ 第一问是「这次要沉淀成什么？」（逐个问的起点）',
-    ok: (v) => typeof v === 'string' && v.includes('要沉淀成什么'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetNextDisabledWhenEmpty',
-    label: '★★★ 作用描述空着时「下一步」**禁用**——「作用描述必答」的唯一执行点',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetAdvanced',
-    label: '★★★ 答完一题真的**推进**：确认步出现、上一问的选项消失',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetOldFormCount',
-    label: '★★★ 旧的目标表单**真的没了**（`.radio-row` 数 0）——防"两套入口并存"',
-    ok: (v) => v === 0,
-    show: (v) => `${v} 行 radio`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetTabCount',
-    label:
-      '★★★ 目标态**没有 tab 条**（U4d 之后连审阅态的 tab 也没了：§12.7 删掉 tab 机制）',
-    ok: (v) => v === 0,
-    show: (v) => `tab 条 ${v} 个`,
-  },
-  // ★ 分批第 191 批删掉五条判据，理由写在这（不留空壳、也不静默消失）：
-  //   · `tasks.crystallizeActionLabel`——它钉的是"入口名必须同时提技能与智能体"（分批第 39 批，
-  //     使用者当时说"以为只有 skill"）。第 191 批把「沉淀成 Agent」整条删了，入口名随之改成
-  //     「沉淀技能」⇒ 这条判据会红，但它红的正是**按要求改成的事实**，留着就是钉一条错的口径。
-  //   · `crystal.agentAttached` / `agentFileRows` / `agentBar` / `agentConfirmDisabled` /
-  //     `agentDiffLines`——它们钉的是"智能体草稿在审阅屏上的五个毛病"。智能体草稿这种东西
-  //     已经不存在了（服务端连入库分支都删了），夹具也一起删掉（见上面的 fixture）。
-  {
-    view: '沉淀',
-    key: 'crystal.targetFormRows',
-    label:
-      '★★ 向导第一问给出起点选项（**按文案核对**）：至少「新建」与「优化…」两类',
-    ok: (v, f) => {
-      const labels = Array.isArray(f['crystal.targetFormLabels']) ? f['crystal.targetFormLabels'] : []
-      return (
-        typeof v === 'number' &&
-        v >= 2 &&
-        labels.some((l) => String(l).includes('新建')) &&
-        labels.some((l) => String(l).includes('优化'))
-      )
-    },
-    show: (v, f) => `${v} 行　${JSON.stringify(f['crystal.targetFormLabels'] ?? [])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetMaterialLine',
-    label:
-      '★★★ 素材判据**就一行**（来源是对话还是任务 / 有没有审核结论）——改前它是一个分节（h3 + 外壳白占 87px），而那行字在副标题里已经写过一遍',
-    ok: (v) => typeof v === 'string' && v.includes('轨迹') && v.includes('轮'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetStartButton',
-    label: '★★ 确认步给出「开始提炼」',
-    ok: (v) => typeof v === 'string' && v.length > 0,
-    show: (v, f) => `${JSON.stringify(v)}　title ${JSON.stringify((f['crystal.targetStartButtonTitle'] ?? '').slice(0, 40))}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetFoldCount',
-    label:
-      '★★ 起草**之前**不画素材折叠：那一刻 `material/` 还没落盘（素材是起草请求时写的），画一行"0 个文件"就是一格死 UI',
-    ok: (v) => v === 0,
-    show: (v, f) => `${v} 个${f['crystal.targetFoldHead'] ? `（${f['crystal.targetFoldHead']}）` : ''}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetPageFits',
-    label: '★★ 目标态不整页滚（表单 + 那一行判据都在首屏里）',
-    ok: (v) => v === true,
-    show: (v, f) => `文档 ${f['crystal.targetScrollH']}px / 视口 ${f['crystal.viewportH']}px`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.targetFormInsidePane',
-    label: '★★ 表单**没有越过主区右边界**（布局类缺陷只有量得出来：改前新建智能体的表单就横着盖住过右栏）',
-    ok: (v) => v === true,
-    show: (v, f) => JSON.stringify(f['crystal.targetFormBox']),
-  },
-  // ══════════════ 起草中那一屏（2026-10-21 第 4 批）══════════════
-  //
-  // 这一屏以前**没有任何判据**（夹具都是已完成草稿），所以下面这几条是新地面的第一批桩：
-  // 夹具在 Node 侧真发起一条起草 run（假 `agent-cli`），量的是真 running / 真日志。
-  {
-    view: '沉淀',
-    key: 'crystal.draftingAttached',
-    label:
-      '夹具：起草中那一屏挂得上（点「继续」接到那条真在跑的起草 run 上）——不成立的话下面一整组都空过',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingStatusBadge',
-    // ★ 分批第 140 批：步骤条删掉之后，"起草中"这一屏的状态由顶栏徽标说。
-    label: '★★ 起草中那一屏顶栏徽标说「起草中」（步骤条删了，但"在跑"这一眼要还在）',
-    ok: (v) => typeof v === 'string' && v.includes('起草中'),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingHeadText',
-    label:
-      '★★★ 起草**跑着**的时候抬头也是「正在把素材写成 skill…」这句人话（分批第 193 批：' +
-      '原来那一屏抬头是 `起草 run` + `run 01M6…` + 状态徽标，读起来像任务面板）',
-    ok: (v) => typeof v === 'string' && v.includes('正在把素材写成 skill') && !v.includes('run '),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingPaneMaterialCount',
-    label:
-      '★★ 起草中那一屏，右栏**也列材料**（§12.14：右栏是"它现在手上有什么"的正式清单——' +
-      '改之前整块材料被包在"有产物"的分支里，草案期右栏只有一句"还没有产物"）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v) => `${v} 个素材文件`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingMaterialLocked',
-    label:
-      '★★★ 栏脚那一栏**没有收文件的入口**（拖拽区 / 选文件 / 选目录都删了，分批第 202 批）——' +
-      '追加材料只剩栏脚输入条的「追加材料：…」，而不论起草中还是审阅后，"往里加东西"都不该是' +
-      '树上的一个按钮（§12.41 不放假接口）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingMaterialPack',
-    label:
-      '★ D257：起草 run 的工作目录里有**技能写法资料**（material/skill：format.md + checklist.md）——'
-      + '与编排/智能体同一张图纸（写法以资料形式动态输入，不进提示词）',
-    ok: (v) => !!v && v['在'] === true && ['format.md', 'checklist.md'].every((f) => (v['文件'] ?? []).includes(f)),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingLogLive',
-    label:
-      '★★★ 产出里那行日志是**真的流下来的**（假 CLI 吐的一行，经 daemon 解析再经 SSE 落到页面）——这一条量的是"跑着的时候人看得到东西"',
-    ok: (v) => v === true,
-    show: (v, f) => JSON.stringify((f['crystal.draftingLogText'] ?? '').slice(0, 60)),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingTargetSectionGone',
-    label:
-      '★★ 目标那一块**表单**不再占主区（它进了「依据」tab）——起草中要动手的只有"停止"，剩下地方全归产出',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingPageFits',
-    label: '★★ 起草中那一屏也不整页滚',
-    ok: (v) => v === true,
-    show: (v, f) => `文档 ${f['crystal.draftingScrollH']}px / 视口 ${f['crystal.viewportH']}px`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingEvidenceVisibleWithoutTab',
-    label:
-      '★★★ 起草态的依据**不用点任何 tab 就在页面上**（分批第 115 批删掉起草态 tab：它说的是"这一版照着什么做的"，属于看日志时正想知道的东西）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingEvidenceOpens',
-    label: '★★「依据」tab 里打得开：**目标摘要 + 素材**两块',
-    ok: (v) => v === true,
-    show: (v, f) =>
-      `${JSON.stringify(f['crystal.draftingEvidenceBlocks'])}　目标 ${JSON.stringify(f['crystal.draftingEvidenceTarget'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingEvidenceRows',
-    label: '★「依据」里的素材清单真的列出来（起草者按需读的就是这些）',
-    ok: (v) => Array.isArray(v) && v.length >= 1,
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingEvidenceNoFold',
-    label: '★ 依据里**没有**折叠段：进了 tab 再折一层就是多一次点击',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.stoppedBackToTarget',
-    label:
-      '★★★ 起草中点「停止」⇒ **回到目标态**（表单又在、tab 条不在）——这是真会发生的路：起草跑歪了，停下，回头看看素材',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.stoppedTabCount',
-    label: '★★ 回到目标态之后**没有 tab 条**（与"目标态不做 tab"同一条：这一屏是表单，不是分层浏览）',
-    ok: (v) => v === 0,
-    show: (v) => `${v} 个`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.draftingEvidenceFits',
-    label: '★ 依据那一屏整个落在首屏里',
-    ok: (v) => v === true,
-    show: (v, f) => JSON.stringify(f['crystal.draftingEvidenceBox']),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.pageFitsViewport',
-    label: '★★ 页面**不整页滚**（改前内容 ~2030px：素材与日志把整页撑长，主区反而被挤出首屏）',
-    ok: (v) => v === true,
-    show: (v, f) => `文档 ${f['crystal.scrollH']}px / 视口 ${f['crystal.viewportH']}px`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.paneTreeBodyStacked',
-    label:
-      '★ 主区是**上下两行**（文件清单在上、编辑器在下，左右对齐）——分批第 223 批使用者定：' +
-      '"沉淀页右栏的产出中两列布局，是否可以改成是两行布局"（右栏 448px 时两列只剩 ~250px 正文）',
-    ok: (v) => v === true,
-    show: (v, f) => `树 ${f['crystal.treeW']}px 宽　窗格高 ${f['crystal.paneH']}px（底边差 ${f['crystal.paneBottomGap']}px）`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.paneH',
-    label:
-      '★★ 窗格高度 ≥ 22rem（352px）——保底：窗口再矮也不把编辑器压到只剩几行（分批第 30 批取消了 58vh 与 640px 上限，改由"吃剩余高度"决定）',
-    ok: (v) => typeof v === 'number' && v >= 351,
-    show: (v, f) => `${v}px（视口 ${f['crystal.viewportH']}）`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.paneBottomGap',
-    label:
-      '★★★ 主区底边**贴着视口底**（差 ≤ 1% 视口高）——「沉淀页要自适应高度」：改之前格子按 `58vh` 估，窗口一高就留白（1600 高时差 277px）、窗口一矮就整页滚',
-    // 两档都算过：① 填满了（差 0±1%视口高）；② 窗口太矮、`.pane-body` 真在滚（主区压到 22rem 保底，
-    // 底边被推到视口外是对的——不这么留后手，判据会把"窗口太小时的合理退化"判成缺陷）
-    // ★ 分批第 131 批：同上，减的是栏脚整块高（`crystal.footH`），不是只有输入条。
-    ok: (v, f) =>
-      typeof v === 'number' &&
-      ((v >= 0 && v - Number(f['crystal.footH'] ?? 0) <= Math.max(8, Math.round(Number(f['crystal.viewportH']) * 0.01))) ||
-        (v < 0 && f['crystal.paneBodyScrollable'] === true)),
-    show: (v, f) =>
-      `差 ${v}px（视口 ${f['crystal.viewportH']}${f['crystal.paneBodyScrollable'] ? '，主区在滚' : ''}）`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.treeHasSkillMd',
-    label: '树的每一行是「徽标 + 文件名（+ 行数）」——SKILL.md 在',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.treeTagTexts',
-    label: '★★ 树行的徽标与 `+n −m` **同源**（都来自那一版对比）：改版草稿里没动的 `references/notes.md` 不许标成"新增"',
-    ok: (v) => Array.isArray(v) && v.length >= 2,
-    show: (v) => JSON.stringify(v),
-  },
-  // ★ 分批第 196 批：slug 从审阅屏搬进「确认入库」的确认框（使用者点名）。
-  //   那两条判据（"审阅区只有一个输入框"、"frontmatter 以只读摘要呈现"）**意图不变、宿主换了**：
-  //   ① 审阅屏自己**一个输入框都不要**（中栏只剩对话）；② 那句话与 slug 在确认框里。
-  {
-    view: '沉淀',
-    key: 'crystal.reviewInputCount',
-    label:
-      '★★ 审阅屏**没有**输入框（名字只在「确认入库」的确认框里）——四轮第 ④ 点：SKILL.md 里已经有 ' +
-      'name/description，不该再让人填空；第 196 批再进一步：连接库前那个名字也不常驻',
-    ok: (v) => v === 0,
-    show: (v) => `${v} 个`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.commitDialogOpened',
-    label: '★★★ 点「确认入库」⇒ **弹出确认框**（入库前唯一要人确认的一步不再挂在页面上）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.commitDialogSlugValue',
-    label: '★★★ 确认框里的名字 **预填好**（取 SKILL.md frontmatter 的 name）——空着等人填等于每次入库都要手打',
-    ok: (v) => typeof v === 'string' && v.length > 0,
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.frontmatterLine',
-    label:
-      '★★ 确认框里说清**要存的是什么**：name / description（来自 frontmatter，只读）+ 文件数与体量',
-    ok: (v) => typeof v === 'string' && v.includes('probe-crystal'),
-    show: (v) => JSON.stringify((v ?? '').slice(0, 80)),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.diagSide',
-    label: '诊断（临时）：并排容器 .review-side 的数量（最小实验：三条里哪条查得到，问题就在哪条）',
-    ok: (v, f) => typeof v === 'number' && v === Number(f['crystal.diagCellCls']) / 2,
-    show: (v, f) => `.review-side ${v} / [data-cell] ${f['crystal.diagCellAttr']} / .review-cell ${f['crystal.diagCellCls']}　档 ${JSON.stringify(f['crystal.diagReviewSection'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.editorInContentTab',
-    // ★ 分批第 143 批（U4d）：内容/差异的外层 tab 已删，编辑器现在常驻在产物消息的左格
-    //   （`[data-cell="content"]`）。判据不变（"审阅的第一件事是看字"），只是不再叫"标签"。
-    label: '审阅态**编辑器常驻**（内容/差异并排的左格；tab 机制删了，第一件事仍是看字）',
-    ok: (v) => v === true,
-    show: (v) => String(v),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.diffTabSwapsEditor',
-    label:
-      '★★★ 点「差异」⇒ diff 出现，且**窄屏（探针 1280）下内容格不可见**——宽屏改成并排两块同时可见，'
-      + '所以这条从"让位"改成"窄屏不可见"（§12.37/§12.38）',
-    ok: (v) => v === true,
-    show: (v, f) => `diff 行 ${f['crystal.diffLineCount']}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.viewerAboveDiff',
-    /**
-     * ★ 分批第 238 批（使用者报的，真 bug）：差异浮层开着的时候，从栏脚点开一个**材料文件**，
-     * 那个查看器必须**在最上面**。
-     *
-     * 根因是层叠上下文：栏脚（`.foot-files`）为了盖住消息区溢出的内容而 `z-index:1`，
-     * 于是它内部那个 `position:fixed; z-index:50` 的对话框**整体只以 z=1 参与比较**，
-     * 被差异浮层（z=3）盖住——点开材料文件什么也看不见。
-     *
-     * 判据量**几何事实**：对话框正中间那一点，`elementFromPoint` 拿到的必须落在对话框里。
-     */
-    label:
-      '★★★ **窄屏（< 74rem，产物栏是右侧抽屉）**时，差异浮层开着点开材料文件，查看器仍在最上面' +
-      '（层叠上下文不能把它压在栏脚之下——浮层要挂到 body 上）',
-    ok: (v) => v !== null && typeof v === 'object' && v.inside === true,
-    show: (v) =>
-      v === null || typeof v !== 'object'
-        ? 'null'
-        : `对话框上三点都在最上面 ${String(v.inside)}${v.top === '' ? '' : `　盖住它的是 ${String(v.top)}`}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.diffSamePlaceAsEditor',
-    // ★ 分批第 160 批：差异改成"弹层看"（使用者定）——它现在**盖满右栏**，所以判据从
-    //   "与正文列同一个 x"改成"起点齐平 + 宽度不小于正文列 + 仍压在同一块窗格上"。
-    //   意图没变：diff 必须就在原来那块窗格里（改前在下方 519px 处，改一行要上下滚）。
-    label:
-      '★★★ diff 仍是**那块窗格里的东西**（现在盖满右栏：起点与正文列齐平、宽度不小于正文列），' +
-      '不是跑到编辑器下方 519px 去',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.nonRevisedHasNoBaselineSwitch',
-    label: '★ 基线切换按钮只在**差异**标签下、且只在**改版草稿**上出现——这一条量的是"新建目标的草稿不给一个永远空的切换"',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedAttached',
-    label: '夹具：改版草稿（`revisedFrom`）也挂得上（下面两条量的是它的对比基线）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedApiRevisedFrom',
-    label: '夹具：改版草稿的 `revisedFrom` 从**接口**读得到（页面与接口分开量：读不到就得先查接口，别先怀疑界面）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedEditorHasMarker',
-    label: '★ 换到改版草稿之后编辑器里是**这一版**的字（防止量到上一条草稿的现场——探针在这里踩过一次）',
-    ok: (v) => v === true,
-    show: (v, f) => JSON.stringify(f['crystal.revisedEditorHead']),
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedDefaultBaselineActive',
-    label:
-      '★★★ 改版草稿默认停在**「对比原 skill」**——使用者定稿："skill 差异对比也应该是原 skill 变化"（第 14 批曾定"默认对比上一版"，第 18 批按这句话翻过来）',
-    ok: (v) => v === '对比原 skill',
-    show: (v, f) => `停在 ${JSON.stringify(v)}　按钮 ${JSON.stringify(f['crystal.revisedSwitchButtons'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedHasOriginalSwitch',
-    label: '★★ 「对比原 skill」这条基线常驻（新建 = 第一版；更新 = 任务开始时库里那一份）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedHasBaselineSwitch',
-    label: '★ 改版草稿能切到"对比当前版本"（已经入库的那份才是"当前版本"）',
-    ok: (v) => v === true,
-  },
-  // ⚠️ 分批第 18 批**删掉**了这里的一条旧判据（`crystal.revisedDiffLineCount`：DOM 里 `.diff-line`
-  //    小于 10 行）。不是放宽，是它已经量不动它想量的事了：`.diff-line` 数的是**渲染出来的**行
-  //    （含上下文），夹具里改 2 行也会渲染 10 行 ⇒ 它无法区分"真差"与"整份都算新增"。
-  //    同一件事现在由下面两条精确量（`+N` 等于 2 / 切到上一版后等于 1），量的是结论条上那个数字。
-  {
-    view: '沉淀',
-    key: 'crystal.revisedDiffAdded',
-    label:
-      '★★★ 默认停在原 skill ⇒ 结论条上的 `+N` 是**第一版到现在**的改动（夹具那条链三版，每版差一行 ⇒ 应是 2 行）',
-    ok: (v) => v === 2,
-    show: (v, f) => `+${v}　条上 ${JSON.stringify(f['crystal.revisedBarText'])}`,
-  },
-  {
-    view: '沉淀',
-    key: 'crystal.revisedDiffAddedPrevious',
-    label:
-      '★★★ 切到「对比上一版草稿」之后 `+N` 变成 1——★ 这条与上面那条成对：只量一次的话两条基线的值可能一样，"默认到底是哪条"就测不出来',
-    ok: (v) => v === 1,
-    show: (v, f) => `+${v}`,
   },
   {
     view: '任务',
@@ -7459,23 +6147,17 @@ function writeFakeGenericCli() {
       '    exit 0 ;;',
       'esac',
       /*
-       * ★ 第 4 批加的这一条：**起草中那一屏**。夹具在起 Chrome 之前就发起，所以挂得久一些
-       *   （1800s）——不然跑到沉淀那一节时它已经自己退出了，量到的就是"起草 run 跑完了"，
-       *   而那正是这一批要量的那一屏的**反例**。
+       * ⚠️ D333：这里原来有一条按**工作目录**匹配的分支——沉淀起草 run 的小屋叫
+       *   `skill-draft-<runId>`，它吐一行然后 `sleep 1800`，好让探针量"起草中"那一屏。
+       *   沉淀退场 ⇒ 那种目录不会再被创建，分支删掉。
        *
-       * ⚠️ ★★ D324：这条从 `case "$*"` 里**挪到了 `case "$PWD"`**，判据从"记号"换成
-       *   "工作目录是起草小屋"。为什么：记号 `PROBE-STUB-DRAFT-ONLY` 是探针给内置起草者
-       *   **改过的身份**，而身份会随第一句话投递给**任何**用它的 run——包括 D324 新加的
-       *   "在聊天里造技能"那条（技能生成者就是起草者）。第一版只按 `$*` 匹配，于是那条
-       *   聊天 run 也命中、`sleep 1800`：**整个探针挂到超时，dump 一个字都没写出来**
-       *   （症状离原因隔了三层，查了一轮）。起草小屋的目录名只有沉淀那条链会有
-       *   （`skill-draft-<runId>`），聊天工作目录不会叫这个名字。
+       *   ★ 但那段注释里记着的坑**必须留着**（它是"身份会传给任何 run"这件事的教训）：
+       *   记号 `PROBE-STUB-DRAFT-ONLY` 是探针给内置起草者**改过的身份**，而身份会随第一句话
+       *   投递给**任何**用它的 run——包括 D324 新加的"在聊天里造技能"那条（技能生成者就是
+       *   起草者）。第一版按 `$*` 匹配，于是那条聊天 run 也命中、`sleep 1800`：**整个探针挂到
+       *   超时，dump 一个字都没写出来**（症状离原因隔了三层，查了一轮）。以后给假 CLI 加分支，
+       *   判据要用**工作目录**这种只有一个调用者会命中的东西，不要用身份里的记号。
        */
-      'case "$PWD" in',
-      '  */skill-draft-*)',
-      `    printf '{"type":"text","text":"${PROBE_STUB_DRAFT_LINE}"}\n'`,
-      '    sleep 1800 ;;',
-      'esac',
       'case "$*" in',
       // ★ D256 智能体生成者：带生成者记号 ⇒ 把**候选智能体写成存储的形状**
       //   （`$PWD/agent-draft/<岗位名>/`：agent.json + instructions.md + skills/…），
@@ -7551,13 +6233,11 @@ function writeFakeGenericCli() {
   )
   fs.chmodSync(script, 0o755)
 }
-/**
- * 起草中那一屏的假 CLI 输出行 + 记号。
- *
- * ⚠️ 这两条**必须分开**：只用一个记号的话，量"审阅屏里审核跑着"那一节会连带把起草
- *    那条 run 也点着/或反过来，于是两屏互相污染（夹具之间不许互相消费，这个仓库踩过）。
+/*
+ * ⚠️ D333：这里原来是 `PROBE_STUB_DRAFT_LINE`（起草 run 里假 CLI 吐的那一行）与
+ *   `PROBE_DRAFT_MARKER`（内置起草者身份里的记号）。沉淀退场、那条"挂住 1800s"的分支也删了
+ *   ⇒ 两个常量没有读者，一起删（留着就是硬约束 5 说的死接口）。
  */
-const PROBE_STUB_DRAFT_LINE = '探针夹具：起草 run 正在跑（假 CLI 的一条输出）。'
 /**
  * ★ D263：把聊天流撑长的假回复（一段中文长文，**没有换行**——JSON 里换行要转义，
  * 而这一条只要"够高"就行）。
@@ -7567,7 +6247,6 @@ const PROBE_CHAT_LONG_HEAD =
   '探针夹具：这是一段用来把聊天流撑出滚动条的长回复，重复 ' +
   '一二三四五六七八九十'.repeat(40) +
   ' 结束。'
-const PROBE_DRAFT_MARKER = 'PROBE-STUB-DRAFT-ONLY'
 
 /*
  * ★ D310 起初的设计是"让假 CLI 回来驱动一条真的会超轮的编排"（记号 `PROBE-D310`）。
@@ -7827,7 +6506,7 @@ try {
     log(yellow(`⚠ 造夹具 skill 时出错：${err}`))
   }
 
-  // ★ 再造**一个执行者**（不造 run）：探针要测"换默认智能体"，而首启播种的
+  // ☎ 再造**一个执行者**（不造 run）：探针要测"换默认智能体"，而首启播种的
   //   执行者**已经是默认**——只有一个执行者时，卡片上根本没有「设为默认」可点，
   //   那一组检查会全部空过。
   //
@@ -8099,43 +6778,12 @@ try {
   //    探针日志里那句 ⚠ 就是它）。
   let issueFixtureId = ''
 
-  // ⚠️ `mineDraftRunId` 必须是**独立的一条**：下面 P2 那段会把它**入库**，而入库路由会给
-  //    它打 `crystallized: true` ⇒ `findActiveDraft` 从此跳过它（见 crystallize.ts:181）——
-  //    第一次用 `draftRunId` 去入库，直接把「沉淀」那一族 17 条判据打成红（它要的就是
-  //    "那条未入库的草稿挂得上"）。夹具之间**不许互相消费**。
-  const crystalFixture = {
-    draftRunId: '',
-    revisedRunId: '',
-    sourceRunId: '',
-    mineDraftRunId: '',
-    // ★ 第 4 批：**真跑起来**的起草 run（量"起草中那一屏"）——它不能是写进去的夹具：
-    //   daemon 起的时候 `reconcileInterruptedRuns` 会把非终态 run 收成 failed，
-    //   写进去的"running"夹具量到的是"没跑成"那一屏（这个坑审核那一节踩过一次）。
-    draftingRunId: '',
-    draftingSourceRunId: '',
-    targetSourceRunId: '',
-    // ★ 第 7 批：**同来源**的第二条草稿（"兄妹草稿"）——只给"深链指名哪条就是哪条"那一组用。
-    //   它必须**比 draftRunId 旧**：来源入口取的是"最近那条"，旧了才不会动上面那一大族判据
-    //   （它们量的是 draftRunId 的现场）。queuedAt 由 extra 覆盖（makeDraft 里 `...rest`
-    //   在后面展开，见那段注释）。
-    siblingDraftRunId: '',
-    manualDraftRunId: '',
-    /**
-     * ★ 分批第 211 批（前身是分批第 194 批的 `refusedRunId`）：一条**只说了话、没交 skill**
-     * 的草稿（`skill/` 空着，回话在消息流里）。
-     *
-     * 为什么要有它：使用者真机上撞到的正是这一屏——一条"没什么可沉淀的"草稿，界面上却写着
-     * 「体检发现 1 处问题 · 校验未通过（1）」，读起来像**审核没通过**（而审核早在第 137 批
-     * 就删了）。它是"这一轮没交东西"，不是失败 ⇒ 判据钉住"它不画结论条、不给入库、
-     * 理由只出现一次"。
-     *
-     * ⚠️ 夹具形状变了：从前靠 `skill/REFUSED.md` 让平台认出"它拒绝"，现在**什么都不写**
-     *    （`skill/` 空）+ 一条 run 消息（它说的话）。协议文件删了，判据跟着事实走。
-     */
-    noOutputRunId: '',
-    // ★ 分批第 191 批：`agentId` 删掉了——它只服务「优化智能体指令」那条草稿夹具，
-    //   而那条功能整条下线（服务端连入库分支都删了）。
-  }
+  /*
+   * ⚠️ D333：这里原来是 `crystalFixture`——沉淀那一族夹具的九个 id（草稿 / 改版 / 源 run /
+   *   已入库那份 / 真跑起来的起草 / 目标态源 / 兄妹草稿 / 人工改稿 / 没交产出）。
+   *   沉淀整条退场 ⇒ 这个对象与所有赋值一起删。它上面那条注释里的教训仍然成立：
+   *   **夹具之间不许互相消费**（入库会给 run 打 `crystallized`，下次找"进行中草稿"就跳过它）。
+   */
   try {
     await stopDaemon()
     const { FileStore } = await import(path.join(ROOT, 'packages', 'store-file', 'src', 'index.ts'))
@@ -8150,400 +6798,14 @@ try {
         log(yellow('⚠ 找不到播种的 workspace / 执行者——沉淀那几条会空过'))
       } else {
         const now = Date.now()
-        /**
-         * 造一条**源 run**（起草页拿它算素材与目标）。
-         *
-         * ⚠️ 不派发、不 spawn——只是 store 里的一条记录。
+        /*
+         * ⚠️ D333：这里原来是**沉淀草稿**这一族夹具的全部写法——`makeSource` 造源 run、
+         *   `makeDraft` 往 store 里直写一条起草 run（带 `skill/` 与 `material/`）、四条不同用途的源、
+         *   五条草稿（第一版 / 兄妹 / 改版 / 人工改稿 / 没交产出），以及它们各自的 `appendRunMessage`。
+         *   沉淀整条退场 ⇒ 全删（这一段当时是唯一让审阅页量得到东西的来源）。
+         *   ⚠️ 这个 phase 本身**还活着**：下面「未通过 / 等人确认」两条编排夹具与聊天文件夹具
+         *   仍靠它（停一次 daemon → 写 store → 再起），理由见那两段自己的注释。
          */
-        const makeSource = async (agentOverride) => {
-          const agent = agentOverride ?? executor
-          const id = ulid()
-          await store.insertRun({
-            id,
-            workspaceId,
-            kind: 'execute',
-            status: 'completed',
-            agentId: agent.id,
-            agentName: agent.name,
-            subject: { type: 'issue', id: issueFixtureId },
-            prompt: '探针夹具：沉淀的来源任务',
-            queuedAt: now - 60_000,
-            startedAt: now - 59_000,
-            finishedAt: now - 58_000,
-          })
-          return id
-        }
-        /**
-         * ★★ 两条草稿**各挂一个源 run**（不是共用一个）。
-         *
-         * 为什么：`找进行中的起草`（`findActiveDraft`）按源 run 找**最新那条**未入库
-         * 草稿——两条草稿共用一个源时，**旧的那条永远挂不上**（界面上「继续」一定
-         * 恢复新的那条，这是对的行为）。于是"量第一版草稿"的那一段实际量到的是
-         * 第二版的现场（实测：`revisedFrom` 有值 ⇒ 基线切换按钮在、树行标着"修改"、
-         * 全量都算"新增"的判据全红）。两条各一个源，两条才都挂得上。
-         */
-        const sourceRunId = await makeSource()
-        const revisedSourceRunId = await makeSource()
-        // 第三条源 + 第三条草稿：**只给 P2 的入库夹具用**（它会被 crystallized，见上）
-        const mineSourceRunId = await makeSource()
-
-        /**
-         * ★★ 第四条源：**只给"起草中"那一屏用**（2026-10-21 第 4 批）。
-         *
-         * 它必须满足任务场景的门槛（设计 §4.3：有用户反馈 或 **审核过**）——否则
-         * `POST /api/crystallize/draft` 直接 400 `task_gate`，那一屏的夹具就起不来。
-         * `hasUserFeedback` 当前恒 false，所以门槛 = 该源 run 有一条 **completed 的
-         * review run**（`subject: {type:'run', id: 源run}`，见 `crystallizeTargets`）。
-         *
-         * ⚠️ 为什么不拿一条**对话**当源（那样就没有门槛）：探针那一屏的对话是**探针页
-         *    在浏览器里**造的，Node 侧这一刻数据目录还干净；而我第一版改成"运行时造一条
-         *    对话"之后，聊天那一节**整片红了**——它依赖"列表里就是它自己造的那几条"。
-         *    （那次的症状记在这里，免得下次又图省事去造对话。）
-         */
-        const draftingSourceRunId = await makeSource()
-        crystalFixture.draftingSourceRunId = draftingSourceRunId
-
-        /**
-         * ★ 第五条源：**只给"目标态"那一屏用**（2026-10-21 第 5 批）。
-         *
-         * 为什么另起一条、不共用上面那条：`POST /api/crystallize/draft` 会给源 run
-         * **挂上一条草稿**，挂上之后这一屏就不是"目标态"了（会变成审阅态/继续态）
-         * ——夹具之间不许互相消费（这个仓库的老规矩，见 `findActiveDraft` 那段注释）。
-         * 这一条源**永远不起草**，所以它进页面时停在目标态：表单 + 那一行素材判据。
-         * 同样要过 §4.3 门槛（否则「开始沉淀」按不动、点下去 400），所以也配一条
-         * completed 的 review run。
-         */
-        /**
-         * ★ 分批第 191 批：这一条源 run 改用**挂了技能的**执行者。
-         *
-         * 为什么：目标态那一问的第二项「优化已有技能」只在来源 run 真的加载过技能时才出现
-         * （`targets.loadedSkills` 来自执行者的 `skillIds`）。这条源 run 原来借用那个
-         * 一条技能都没挂的链执行者，之所以还能凑够两行选项，是因为**第三项**「优化智能体
-         * 指令」——第 191 批把它删了之后，这一屏就只剩「新建一份技能」一行，而
-         * `crystal.targetFormRows`（"至少「新建」与「优化」两类"）正是钉这一屏的那条判据。
-         * 与其把判据放宽到"一行也算"，不如让夹具**真的具备**两行的条件——否则"更新技能"
-         * 这个入口在探针里就没有任何覆盖了。
-         */
-        const allSkillsForTargets = await store.listSkills(workspaceId)
-        const fixtureSkillForTargets =
-          allSkillsForTargets.find((sk) => sk.name === 'probe-skill') ?? allSkillsForTargets[0] ?? null
-        const skillOwnedExecutor = {
-          id: ulid(),
-          workspaceId,
-          name: '沉淀夹具执行者（挂了技能）',
-          instructions: '',
-          model: null,
-          builtin: false,
-          runtimeKey: 'generic',
-          workDir: null,
-          // 取一条**真的存在**的技能（探针首启时装的 `probe-skill`）；一条都没有就给空数组
-          // ——那时目标态就只有「新建一份技能」一行，下面那条判据会红，红得对（夹具坏了）。
-          skillIds: fixtureSkillForTargets === null ? [] : [fixtureSkillForTargets.id],
-          env: {},
-          // ⚠️ 2026-11（D127）：协议里没有 `role` 了；老键留着也不认（读时被 strip）。
-          createdAt: now,
-          updatedAt: now,
-        }
-        await store.insertAgent(skillOwnedExecutor)
-        // ⚠️ 传的是**整条 agent**，不是 `id`：`makeSource` 里读 `agent.id`/`agent.name`，
-        //    传 id 进去会得到 `agentId: undefined`（JSON 里那个键直接消失），而症状是
-        //    "loadedSkills 为空"——离真正的原因（传错了类型）非常远。第一次就这么错过。
-        const targetSourceRunId = await makeSource(skillOwnedExecutor)
-        crystalFixture.targetSourceRunId = targetSourceRunId
-        {
-          const gateRunId = ulid()
-          await store.insertRun({
-            id: gateRunId,
-            workspaceId,
-            kind: 'review',
-            status: 'completed',
-            agentId: executor.id,
-            agentName: executor.name,
-            subject: { type: 'run', id: targetSourceRunId },
-            prompt: '探针夹具：为了让"目标态"那一屏的源任务过门槛而写的审核 run',
-            queuedAt: now - 36_000,
-            startedAt: now - 35_000,
-            finishedAt: now - 34_000,
-          })
-        }
-        {
-          const gateRunId = ulid()
-          await store.insertRun({
-            id: gateRunId,
-            workspaceId,
-            kind: 'review',
-            status: 'completed',
-            agentId: executor.id,
-            agentName: executor.name,
-            // ⚠️ `subject.id` 必须是**源执行 run 的 id**、`type` 必须是 `run`
-            //    （`crystallizeTargets` 就按这两个字段判"审核过"）。
-            subject: { type: 'run', id: draftingSourceRunId },
-            prompt: '探针夹具：为了让"起草中"那一屏的源任务过门槛而写的审核 run',
-            queuedAt: now - 40_000,
-            startedAt: now - 39_000,
-            finishedAt: now - 38_000,
-          })
-        }
-
-        /**
-         * 造一条**已完成的起草 run** + 它的产出目录。
-         *
-         * `files` 会真的写到 `<workRoot>/skill-draft-<id>/skill/` 下——审阅页读的是
-         * 磁盘（`readDraftSkillDir`），不是 run 记录。
-         */
-        // ⚠️ `queuedAt` **必须两条不同**：`findActiveDraft`（daemon 侧"恢复进行中的
-        //    起草"）按 `queuedAt` 降序取最新那条，而**相等时排序退化成插入序** ⇒
-        //    界面上的「继续」会挂到**旧的那条**，后面所有"改版草稿"的判据都量到上
-        //    一版的数字（实测踩过：结论条显示"+24 −0 · 对比当前版本"，而那一版根本
-        //    没有 `revisedFrom`）。真机上两条草稿之间隔着一次 LLM 起草，不可能同毫秒；
-        //    夹具里用一个共享的 `now` 就极易撞上，所以这里按序号递增。
-        let draftSeq = 0
-        /** 把一份产出写进某个小屋的 `skill/` 下（分批第 16 批抽出来：改版的那一间是**同一个目录**）。 */
-        const writeSkillInto = (dir, files) => {
-          for (const [rel, text] of Object.entries(files)) {
-            const full = path.join(dir, 'skill', rel)
-            fs.mkdirSync(path.dirname(full), { recursive: true })
-            fs.writeFileSync(full, text)
-          }
-        }
-        const makeDraft = async (id, files, extra = {}) => {
-          const { sourceRunId: draftSourceId = sourceRunId, workDir: draftWorkDir, ...rest } = extra
-          const dir = path.join(workRoot, `skill-draft-${id}`)
-          writeSkillInto(dir, files)
-          // 素材也要有几份：素材折叠行的摘要量与预览量都指着它
-          for (const [rel, text] of [
-            ['00-README.md', '# 素材索引（探针夹具）\n\n先读这份，再按需读下面几份。\n'],
-            ['meta.json', '{ "turns": 1, "toolCalls": 3 }\n'],
-            ['turns/001.md', '# 第一轮\n\n探针夹具的一轮。\n'],
-          ]) {
-            const full = path.join(dir, 'material', rel)
-            fs.mkdirSync(path.dirname(full), { recursive: true })
-            fs.writeFileSync(full, text)
-          }
-          draftSeq += 1
-          await store.insertRun({
-            id,
-            workspaceId,
-            kind: 'execute',
-            status: 'completed',
-            agentId: executor.id,
-            agentName: executor.name,
-            subject: { type: 'skill-draft', id, sourceRunId: draftSourceId },
-            prompt: '探针夹具：起草',
-            queuedAt: now - 30_000 + draftSeq * 1_000,
-            startedAt: now - 29_000,
-            finishedAt: now - 28_000,
-            crystallizeTarget: { kind: 'new' },
-            // 工作目录：默认 = 这一版自己的小屋；分批第 16 批起"改版"那一版要显式指回**任务目录**
-            workDir: draftWorkDir ?? dir,
-            ...rest,
-          })
-          return id
-        }
-
-        const skillMd = (step2) =>
-          '---\n' +
-          'name: probe-crystal\n' +
-          'description: 探针夹具：给沉淀审阅页量排版用。\n' +
-          '---\n\n' +
-          '# 探针提炼流程\n\n' +
-          '## When to Use\n\n- 探针量排版时\n\n' +
-          '## Procedure\n\n' +
-          `1. 第一步\n2. ${step2}\n\n` +
-          '## Verification\n\n- 探针全绿\n'
-
-        // 第一版：三个文件（多文件产出）
-        crystalFixture.sourceRunId = sourceRunId
-        crystalFixture.draftRunId = await makeDraft(ulid(), {
-          'SKILL.md': skillMd('第二步'),
-          'references/notes.md': '# 说明\n\n第一版。\n',
-          'scripts/check.sh': '#!/bin/sh\necho probe\n',
-        })
-        /**
-         * ★★ 第 7 批：**同来源**的第二条草稿（"兄妹草稿"）。
-         *
-         * 为什么需要它：真机上量出一个缺陷——`#/crystallize/<草稿id>` 里那个 id 原来被丢掉，
-         * 一律挂"该来源最新那条"⇒ 同一个来源下几条草稿在「沉淀」列表里是几行、点开却是同一条
-         * （真机上：同一对话来源下 4 条草稿，只有最新那条能看，其余几条**花钱审出来的判决
-         * 在界面上打不开**）。修法是"深链指名的那条优先"。这一对夹具就是为那条判据造的：
-         * 兄妹草稿只有 1 个文件、草稿本体有 3 个 ⇒ 量文件数就能分辨挂上的是哪一条。
-         *
-         * ⚠️ 它必须**旧**（queuedAt 更小）：来源入口取"最近那条"，旧了才不影响上面那一族
-         *    判据（它们量的都是 draftRunId 的现场）。
-         */
-        crystalFixture.siblingDraftRunId = await makeDraft(
-          ulid(),
-          { 'SKILL.md': skillMd('兄妹版') },
-          { sourceRunId: crystalFixture.sourceRunId, queuedAt: now - 90_000 },
-        )
-        // ══════════════════════════════════════════════════════════════════
-        // 第二版：`revisedFrom` 指着第一版（界面据此给「对比上一版」）
-        // ══════════════════════════════════════════════════════════════════
-        //
-        // ⚠️ 夹具的形状**必须**跟着产品走，否则量到的是假的现场。这里踩过两次：
-        //    ① 第 16 批改成"一个任务一个目录"时，夹具还按老形状（第 2 版自己一间小屋）
-        //       ⇒ 改版那一屏量到的是**首版**的字（编辑器里是"第二步"而不是"第二步（已按意见改）"）；
-        //    ② 我一度想"两屏各占一个任务"来绕开审核守卫，结果 `revisedFrom` 跨了任务 ⇒
-        //       解析不到任务目录（`.versions.json` 与快照都不在）⇒ 两屏都量错。
-        //    现在就是真形状：**同一个任务目录**，首版进 `history/<首版>/skill/`，当前内容 = 第 2 版。
-        //    ★ 分批第 137 批：沉淀线的审核整条删除 ⇒ 原来这里还有「审核真跑起来 / 审核未通过 /
-        //    审核卡死」三条夹具与它们的三屏测量，全部连同功能一起删除（§12.42 第 ③ 步）。
-        /**
-         * ★ 第 16/17 批：「改版草稿」那一屏（量基线切换、"编辑器里是这一版的字"）用**任务 B**。
-         *
-         * 为什么另起一个任务：这一屏要的两块内容（首版 3 个文件 vs 改版"已按意见改"）与任务 A
-         * 已经不一样了——一个任务目录只能有一份"当前内容"，两个夹具抢同一个目录就会互相覆盖
-         * （实测踩过：改版那一屏量到的是兄妹那一版的 1 个文件）。
-         * 任务 B 自己一把尺：基线草稿（3 个文件）+ 改版那一版（同目录、差一行）⇒ 版本表两版。
-         */
-        const revisedBaseId = await makeDraft(
-          ulid(),
-          {
-            'SKILL.md': skillMd('第二步'),
-            'references/notes.md': '# 说明\n\n第一版。\n',
-            'scripts/check.sh': '#!/bin/sh\necho probe\n',
-          },
-          { sourceRunId: revisedSourceRunId },
-        )
-        // ★ 分批第 18 批把任务 B 加成**三版**。为什么非加不可：两版链里"第一版"就是"上一版"，
-        //   "对比原 skill"与"对比上一版"量出来的行数一模一样 ⇒ 那条判据分不开两条基线，
-        //   把默认从 previous 改成 original 也照样绿（判据就成了摆设）。
-        //   三版各差一行 ⇒ 相对第一版 2 行、相对上一版 1 行，判据才咬得住。
-        const revisedV2Id = ulid()
-        const revisedId = ulid()
-        const revisedTaskDir = path.join(workRoot, `skill-draft-${revisedBaseId}`)
-        {
-          const put = (rel, text) => {
-            const full = path.join(revisedTaskDir, rel)
-            fs.mkdirSync(path.dirname(full), { recursive: true })
-            fs.writeFileSync(full, text)
-          }
-          const v1Files = {
-            'SKILL.md': skillMd('第二步'),
-            'references/notes.md': '# 说明\n\n第一版。\n',
-            'scripts/check.sh': '#!/bin/sh\necho probe\n',
-          }
-          const v2Files = { ...v1Files, 'SKILL.md': skillMd('第二步（已按意见改）') }
-          // ⚠️ 第三版必须改到**另一行**（第一版 → 第二版改的是 Procedure 第 2 步，这里改 Verification）：
-          //    我第一版让三版都改同一行 ⇒ 相对第一版与相对上一版都量到 "+1 −1"，
-          //    判据就算我把默认基线说反了也照样绿（实测就是这么红的：`+1` vs 期望 `2`）。
-          const v3Skill = v2Files['SKILL.md'].replace('- 探针全绿', '- 探针全绿（已按意见补一条）')
-          // 快照：第一版（"原 skill"读它）、第二版（"上一版"读它）
-          for (const [rel, text] of Object.entries(v1Files)) put(`history/${revisedBaseId}/skill/${rel}`, text)
-          for (const [rel, text] of Object.entries(v2Files)) put(`history/${revisedV2Id}/skill/${rel}`, text)
-          // 当前（第三版）：比第二版又多改一行
-          writeSkillInto(revisedTaskDir, { ...v1Files, 'SKILL.md': v3Skill })
-          put(
-            '.versions.json',
-            `${JSON.stringify(
-              {
-                versions: [
-                  {
-                    runId: revisedBaseId,
-                    at: now - 30_000,
-                    humanEdited: false,
-                    snapshot: `history/${revisedBaseId}`,
-                  },
-                  {
-                    runId: revisedV2Id,
-                    at: now - 25_000,
-                    humanEdited: false,
-                    snapshot: `history/${revisedV2Id}`,
-                  },
-                  { runId: revisedId, at: now - 20_000, humanEdited: false, snapshot: null },
-                ],
-                healedAt: null,
-              },
-              null,
-              2,
-            )}\n`,
-          )
-        }
-        await makeDraft(revisedV2Id, {}, {
-          revisedFrom: revisedBaseId,
-          sourceRunId: revisedSourceRunId,
-          workDir: revisedTaskDir,
-        })
-        crystalFixture.revisedRunId = await makeDraft(
-          revisedId,
-          {},
-          { revisedFrom: revisedV2Id, sourceRunId: revisedSourceRunId, workDir: revisedTaskDir },
-        )
-
-        // 专供 P2：一条**会被入库**的草稿（它自己一个源 run ⇒ 不影响上面两条）
-        crystalFixture.mineDraftRunId = await makeDraft(
-          ulid(),
-          { 'SKILL.md': skillMd('第二步') },
-          { sourceRunId: mineSourceRunId },
-        )
-
-        /**
-         * ★ 分批第 137 批：人工改稿那一屏的专用夹具（原来借用 `crystalAuditFail` 那条
-         * "审核未通过"夹具，而审核已整条删除）。它会被**真的编辑并保存**，所以必须独立——
-         * 改到别的夹具上会把它们量过的现场改掉。
-         */
-        crystalFixture.manualDraftRunId = await makeDraft(
-          ulid(),
-          { 'SKILL.md': skillMd('第三步') },
-          { sourceRunId: await makeSource() },
-        )
-
-        /**
-         * ★ 分批第 211 批：**只说了话、没交 skill** 那条草稿。
-         *
-         * 夹具形状：`skill/` **空着**（`files: {}`），它说的话在 run 的消息里——这正是真机上的
-         * 形状（从前这里写一份 `REFUSED.md`，那个协议已经删了）。
-         * 独立一条源 run，理由与上面那几条一样：夹具之间不许互相消费。
-         */
-        crystalFixture.noOutputRunId = await makeDraft(
-          ulid(),
-          {},
-          { sourceRunId: await makeSource() },
-        )
-        await store.appendRunMessage(crystalFixture.noOutputRunId, {
-          seq: 1,
-          type: 'text',
-          tool: null,
-          content:
-            '# 这次没有可复用的做法\n\n' +
-            '素材里只有一次性的环境排错，没有值得复用的步骤。\n',
-          input: null,
-          output: null,
-          outputTruncated: false,
-          at: now - 27_500,
-        })
-
-        /**
-         * ★ 分批第 212 批：**这一轮交给它的任务原文**（第一句话的 ③ 任务块）。
-         *
-         * 中栏时间线第一条现在显示的是它（`GET /api/crystallize/request` 从 run 日志里取），
-         * 不是「新建一份技能」那一句标签。夹具必须有这一段，否则探针量到的永远是兜底那句。
-         * ⚠️ seq 要排在"最后结果"**前面**：`loadDraftFinalText` 取的是最后一条 text。
-         */
-        await store.appendRunMessage(crystalFixture.draftRunId, {
-          seq: 1,
-          type: 'text',
-          tool: null,
-          content:
-            '===== ③ 任务 =====\n\n' +
-            '探针夹具：交给它的任务原文（素材在 `material/`，产出写到 `skill/`，照装着的那份技能写）。',
-          input: null,
-          output: null,
-          outputTruncated: false,
-          at: now - 27_900,
-        })
-        // ★ 给**第一条草稿**一段文字产出：审阅态那块默认要显示的就是它（"最后结果"）。
-        //   没有这条消息，量到的只会是"这次起草没有留下文字产出"那个空态。
-        await store.appendRunMessage(crystalFixture.draftRunId, {
-          seq: 2,
-          type: 'text',
-          tool: null,
-          content: '探针夹具的最后结果：我把这段做法写成了 skill，产出在 skill/ 目录里。',
-          input: null,
-          output: null,
-          outputTruncated: false,
-          at: now - 27_000,
-        })
       }
       /*
        * ★ D310：**把关循环超轮（未通过）的那条夹具 run**。
@@ -8654,11 +6916,45 @@ try {
         fs.writeFileSync(path.join(gdir, `${fixtureRun}.json`), `${JSON.stringify(runDoc, null, 2)}\n`)
         gateRunId = fixtureRun
       }
+      /**
+       * ☎ ⚠️ D333：**`probe-mine` 这条"我提炼的"技能要在这里写进 store。**
+       *
+       * 它原来是沉淀入库（`POST /api/crystallize/commit`）的产物；那条链退场之后，技能页
+       * 那条判据（"提炼那条的来源行写成 `来源: mine:<名字>`"）就没有夹具可量了——而它量的
+       * 是**技能页**（与沉淀无关，不能跟着删）。
+       *
+       * 为什么在这里写、而不是往 `skills-mine/` 扔一个目录：技能是**store 里的记录**
+       * （正文从 `<mineRoot>/<名字>/SKILL.md` 读回，见 `FileStore#hydrate`），只放目录
+       * 不会被列出来。走 `store.insertSkill` 就与 `skill-adopt.ts` 入库时做的那一下**同构**
+       * （`source: 'mine'` + `sourceRef: mine:<名字>`）。两条路都要：记录 + 磁盘上的正文。
+       */
+      {
+        const name = 'probe-mine'
+        const body =
+          '---\nname: probe-mine\ndescription: 探针夹具：一条"我提炼的"技能\n---\n\n# probe-mine\n\n夹具。'
+        const dir = path.join(skillsMineRoot, name)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'SKILL.md'), body)
+        const nowMs = Date.now()
+        await store.insertSkill({
+          id: ulid(),
+          workspaceId,
+          name,
+          description: '探针夹具：一条"我提炼的"技能',
+          body,
+          verdictSchemaVersion: 1,
+          source: 'mine',
+          sourceRef: `mine:${name}`,
+          version: null,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        })
+      }
     } finally {
       await store.close()
     }
   } catch (err) {
-    log(yellow(`⚠ 造沉淀草稿夹具时出错：${err}`))
+    log(yellow(`⚠ 造 store 级夹具时出错：${err}`))
   }
   daemon = startDaemon()
   if (!(await waitFor(base, 20_000))) {
@@ -8667,35 +6963,27 @@ try {
     throw new DaemonDown()
   }
 
-  // ══════════════════════════════════════════════════════════════════
-  // ★ 起一条**真的在跑**的起草 run（量"起草中那一屏"，2026-10-21 第 4 批）
-  //
-  // ⚠️ 位置有讲究：必须**在第二次起 daemon 之后**。第一版我把这一段写进了上面那段
-  //    HTTP 夹具里，`crystalFixture` 那一刻还不可见 ⇒ `ReferenceError: Cannot access
-  //    'crystalFixture' before initialization`（同一个坑这份文件里早有一条注释记着，
-  //    我还是踩了——所以这次把理由写在这里）。
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // 为什么要真跑：这一屏的判据全是"跑着的时候"的样子（实时日志、产出/依据两个 tab、
-  // 默认停在产出）。写一条 `running` 的夹具 run 会**假绿**——daemon 起的时候
-  // `reconcileInterruptedRuns`（FR-RUNTIME-11）把非终态 run 收成 `failed`，
-  // 于是界面上是"起草没跑成"那一屏，两条判据碰巧都成立（审核那一节踩过同一个坑）。
-  //
-  // 做法与审核那一节完全同构：
-  //   ① 内置起草者的身份里塞记号 + 改挂 `generic`（探针的一次性 daemon 上，用完即删）；
-  //   ② 假 `agent-cli` 认出这个记号就吐一行、然后挂住（不读 prompt、不改文件、不花额度）；
-  //   ③ **用一条已有对话的 run 当素材源**（对话场景没有"审核过才算数"那道门槛，
-  //      见设计 §4.3 的 task_gate：任务场景要审核结论或用户反馈，对话场景不用）。
-  //
-  // ⚠️ 素材源用**夹具对话**（`conversation.jsonl` 里那条，它的 run 因为假 CLI 立刻
-  //    127 而 failed）——起草只读对话的轮次，源 run 成没成功不影响（实测：turns = 1）。
-  /**
-   * ★ 分批第 244 批：**内置「记忆整理者」也要指向假 CLI**。
+  /*
+   * ⚠️ D333：这一段原来起一条**真的在跑**的起草 run（量“起草中”那一屏），外加只服务
+   *   沉淀的三段夹具：改内置**起草者**的身份塞记号（`PROBE_DRAFT_MARKER`）、
+   *   `POST /api/crystallize/draft`、`POST /api/crystallize/commit`（造“已入库那份草稿”）。
+   *   沉淀整条退场 ⇒ 全删。
    *
-   * 它的默认 runtimeKey 是 `'default'`（跟随全局默认），而这个一次性 daemon 的全局默认
-   * 是**真的 claude**——不拦下来的话，「整理成记忆」那条分析 run 会在探针里**真跑一次
-   * 真 CLI**：既花额度（NFR-T-01），也永远跑不完（实测：界面卡在"正在分析…（15 秒）"，
-   * 候选 0 条）。这与起草者那一格是同一件事，所以放在同一段里改。
+   *   ⚠️ 上面那段「记忆整理者改挂假 CLI」**留着**（它是记忆那条链的，与沉淀无关）；
+   *   起草者（技能生成者）本身也还活着——探针“技能生成者”那一节自己会把它改挂到假 CLI，
+   *   不要因为这段被删就在别处再改它一次。
+   *
+   *   ★ 这段注释里记着的坑仍然有效：写一条 `running` 的夹具 run 会**假绿**——daemon 起时
+   *   `reconcileInterruptedRuns`（FR-RUNTIME-11）把非终态 run 收成 `failed`，量到的是另一屏。
+   */
+  /*
+   * ☎ ★ 分批第 244 批（**与沉淀无关，D333 时特意留下**）：**内置「记忆整理者」也要指向假 CLI**。
+   *
+   * 它的默认 runtimeKey 是 `'default'`（跟随全局默认），而这个一次性 daemon 的全局默认是
+   * **真的 claude**——不拦下来的话，「整理成记忆」那条分析 run 会在探针里**真跑一次真 CLI**：
+   * 既花额度（NFR-T-01，实测一次约 0.11 美元），也让那条判据永远量不到候选（界面停在那句
+   * "它没挑出值得长期记住的东西"）。假 CLI 按**工作目录**（`memory-tidy-<id>`）认出它，
+   * 于是只要把 runtime 改成 `generic`（PATH 最前面垫着假 `agent-cli`）就够了。
    */
   try {
     const agentsPage = await (await fetch(`${base}/api/agents`)).json()
@@ -8715,169 +7003,6 @@ try {
   } catch (err) {
     log(yellow(`⚠ 改内置记忆整理者的 runtime 时出错：${String(err)}`))
   }
-
-  try {
-    const agentsPage = await (await fetch(`${base}/api/agents`)).json()
-    const drafter = (agentsPage.items ?? agentsPage.agents ?? []).find((a) => a.slot === 'drafter')
-    if (!drafter) {
-      log(yellow('⚠ 没找到内置起草者——"起草中"那一屏会量不到'))
-    } else {
-      const patchRes = await fetch(`${base}/api/agents/${encodeURIComponent(drafter.id)}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          runtimeKey: 'generic',
-          instructions: `${PROBE_DRAFT_MARKER}\n探针夹具：这条内置起草者的身份在探针的一次性 daemon 上被临时改过。`,
-        }),
-      })
-      if (!patchRes.ok) log(yellow(`⚠ 内置起草者改挂 generic 失败：HTTP ${patchRes.status}`))
-
-      // ── 素材源：夹具阶段造的那条**已审核过**的执行 run（过 §4.3 的任务门槛）──
-      const sourceRun = crystalFixture.draftingSourceRunId
-        ? { runId: crystalFixture.draftingSourceRunId }
-        : null
-      if (!sourceRun) {
-        // 什么都不做：那一节会以"没量到"的形式点名自己（不许静默空过）
-        log(yellow('⚠ 没有"起草中"那一屏的素材源 run——那一节会量不到（见夹具阶段的注释）'))
-      } else {
-        /**
-         * ★ 分批第 207 批：起草 run 的技能集合来自**起草者挂的那条技能**（daemon 按 slug
-         *   `distilly` 自动挂），请求里不再带 `skillIds`。
-         *   所以夹具必须先装一条 **slug = distilly** 的技能，否则门禁（`draft_skill_required`）
-         *   会把这一屏挡在门外——这正是它的职责。
-         */
-        /*
-         * ★ D269/D271：平台替技能生成者维护的是**一组**（distilly + skill-creator），
-         *   所以夹具两份都装——这样"挂着就不摆一键安装按钮"那条判据量的才是"一组都齐了"，
-         *   而不是"只装了第一条所以还缺一条"（后者现在是**该**出现按钮的）。
-         */
-        const allSkills = (await (await fetch(`${base}/api/skills`)).json()).skills ?? []
-        for (const name of ['distilly', 'skill-creator']) {
-          if (allSkills.some((sk) => sk.name === name)) continue
-          const installRes = await fetch(`${base}/api/skills/install`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              source: {
-                kind: 'payload',
-                name,
-                body:
-                  `---\nname: ${name}\ndescription: 探针夹具：沉淀用技能（${name}）\n---\n\n` +
-                  '# 探针的起草规范\n\n## Procedure\n\n1. 先读素材索引。\n',
-                files: {},
-              },
-            }),
-          })
-          if (![200, 201].includes(installRes.status)) {
-            log(
-              yellow(
-                `⚠ 装「沉淀用技能」夹具（${name}）失败：HTTP ${installRes.status} ${await installRes.text().catch(() => '')}——起草那一屏会被门禁挡住`,
-              ),
-            )
-          }
-        }
-        const draftRes = await fetch(`${base}/api/crystallize/draft`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            runId: sourceRun.runId,
-            target: { kind: 'new', purpose: '探针夹具：量起草中那一屏' },
-          }),
-        })
-        const draftBody = await draftRes.json().catch(() => ({}))
-        if (!draftRes.ok || typeof draftBody.draftRunId !== 'string') {
-          log(yellow(`⚠ 发起起草夹具失败：HTTP ${draftRes.status} ${JSON.stringify(draftBody)}`))
-        } else {
-          crystalFixture.draftingRunId = draftBody.draftRunId
-          // ★ 确认它**真的是 running**（不是秒退）：这一屏的判据全指着这一点。
-          //   秒退说明假 CLI 没认出记号（比如 PATCH 没生效 / 记号拼错），
-          //   而那种情况下量到的是"起草没跑成"，不是"起草中"。
-          let status = ''
-          for (let i = 0; i < 40; i += 1) {
-            const one = await (await fetch(`${base}/api/runs/${crystalFixture.draftingRunId}`)).json()
-            status = String(one.status ?? '')
-            if (status !== 'queued' && status !== 'dispatched') break
-            await sleep(50)
-          }
-          if (status !== 'running') {
-            log(
-              yellow(
-                `⚠ 起草夹具 run 不是 running（实测 ${status || '(取不到)'}）——` +
-                  '"起草中"那一屏的判据会红，而且红得有道理（先查假 CLI 记号）',
-              ),
-            )
-          } else {
-            log(`  起草夹具：一条真在跑的起草 run（${crystalFixture.draftingRunId}）`)
-          }
-        }
-      }
-    }
-  } catch (err) {
-    log(yellow(`⚠ 起起草夹具时出错：${err}`))
-  }
-
-  // ⚠️ 这一段必须在这里，不能写在 HTTP 夹具那一段（第一版就是那样，探针日志里报
-  //    `ReferenceError: Cannot access 'crystalFixture' before initialization`）：
-  //    夹具草稿是**上面直写 store** 造的（那时 daemon 停着），`crystalFixture` 到
-  //    这一刻才有值；而入库又只能走 HTTP（git 由 daemon 自己 spawn）。
-  // ══════════════ P2 夹具：一条**真有 git 历史**的 mine 技能 ══════════════
-  //
-  // 「历史（git）」那一节只对 `source: 'mine'` 出现，而且它的内容**真的来自 git**
-  // ——注入一条 `source:'mine'` 的技能只能量到「还没有历史」（那也是一种状态，但
-  // 量不到列表与 diff）。所以这里走**真接口**把它入库：
-  //
-  //   POST /api/crystallize/commit  ⇒ daemon 自己 ensureMineRepo + commitMine
-  //   （skills-mine 落在探针的 scratch 数据目录里，不碰真家目录）
-  //
-  // 用 `crystalFixture.draftRunId` 那份草稿（它的 `crystallizeTarget` 是 `new`，
-  // 而且 `skill/` 里已经有三个文件）——`files` 也照传，正文必须是**能过入库校验**
-  // 的最小合法形状（缺 `## When to Use` / `## Procedure` 会 400，而那条错看起来像
-  // 历史接口坏了）。
-  //
-  // ⚠️ 第二次入库（进化）会多一条 commit，但探针只需要"有一条历史 + 它是首次入库"
-  //    这两件事：一条提交就能把这一节的列表、首次入库标记、全部新增的 diff 都量到。
-  try {
-    const skillMd =
-      '---\n' +
-      'name: probe-mine\n' +
-      'description: 探针夹具：给「历史（git）」那一节量排版用。\n' +
-      '---\n\n' +
-      '# 探针提炼的\n\n' +
-      '## When to Use\n\n- 探针量历史那一节时\n\n' +
-      '## Procedure\n\n1. 第一步\n2. 第二步\n\n' +
-      '## Verification\n\n- 探针全绿\n'
-    const res = await fetch(`${base}/api/crystallize/commit`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        draftRunId: crystalFixture.mineDraftRunId,
-        target: { kind: 'new' },
-        name: 'probe-mine',
-        files: { 'SKILL.md': skillMd, 'references/notes.md': '# 说明\n\n第一版。\n' },
-      }),
-    })
-    if (!res.ok) {
-      // ⚠️ 必须把**响应体**打出来：第一版只打了状态码，看到 400 却不知道是
-      //    `invalid_artifacts`（校验不过）/ `slug_required` / `skill_md_required`…
-      //    而这条路由的 400 有六种理由，白跑一轮探针只为猜一个。
-      log(
-        yellow(
-          `⚠ 造 mine 夹具（真入库）失败（HTTP ${res.status}）：${(await res.text()).slice(0, 300)}`,
-        ),
-      )
-    } else {
-      const body = await res.json()
-      // git 不可用是**正常状态**（§7.3.1）：这一节会显示"版本管理未启用"，
-      // 那几条判据届时是红的——但理由如实打在日志里，不会被读成界面坏了。
-      if (body?.versioning?.enabled === false) {
-        log(yellow(`⚠ 版本管理未启用（${body.versioning.note ?? '没有理由'}）——历史那几条会红`))
-      }
-    }
-  } catch (err) {
-    log(yellow(`⚠ 造 mine 夹具时出错：${err}`))
-  }
-
-
 
   // ══════════════════════════════════════════════════════════════════
   // 造**一条任务**——但绝不造 run
@@ -8990,14 +7115,8 @@ try {
       //   Node 侧造，探针**不许**靠"列表里的第一个"这种脆假设去找它们）。
       `${base}/${PROBE_NAME}?probe=1` +
         `&chainExecutor=${encodeURIComponent(chainFixture.executorId)}` +
-        `&crystalDraft=${encodeURIComponent(crystalFixture.draftRunId)}` +
-        `&crystalDrafting=${encodeURIComponent(crystalFixture.draftingRunId)}` +
-        `&crystalTarget=${encodeURIComponent(crystalFixture.targetSourceRunId)}` +
-        `&crystalSibling=${encodeURIComponent(crystalFixture.siblingDraftRunId)}` +
-        `&crystalManual=${encodeURIComponent(crystalFixture.manualDraftRunId)}` +
-        `&crystalNoOutput=${encodeURIComponent(crystalFixture.noOutputRunId)}` +
-        `&crystalSource=${encodeURIComponent(crystalFixture.sourceRunId)}` +
-        `&crystalRevised=${encodeURIComponent(crystalFixture.revisedRunId)}` +
+        // ⚠️ D333：这里原来还有八个 `&crystal*=` 夹具 id（沉淀审阅页的草稿 / 素材源 /
+        //    兄妹草稿 / 人工改稿 / 没交产出 / 目标态 / 改版），沉淀退场 ⇒ 一起删。
         `&verdictRun=${encodeURIComponent(verdictRunId)}` +
         `&gateRun=${encodeURIComponent(gateRunId)}` +
         `&localSkillsDir=${encodeURIComponent(fixtureLocalSkillsRoot)}` +

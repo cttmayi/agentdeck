@@ -12,13 +12,13 @@ import { CREATE_HASH, VIEWS, hashFor, parseHash } from './route.ts'
  */
 describe('parseHash', () => {
   it('★ `#/tasks/new` 是建任务那一栏的正规地址', () => {
-    assert.deepEqual(parseHash('#/tasks/new'), { view: 'tasks', creating: true, crystallize: null, workflowRun: null, wfAgent: null })
+    assert.deepEqual(parseHash('#/tasks/new'), { view: 'tasks', creating: true, workflowRun: null, wfAgent: null })
   })
 
   it('★★ `#/new` 是老地址，仍然直达同一个状态（书签不作废）', () => {
     // D58 之前「新建任务」是一整页、侧栏一项，`#/new` 被写进了文档与探针。
     // 改地址时把它丢掉的表现是"那条链接落到列表上"，而没有人会收到任何提示。
-    assert.deepEqual(parseHash('#/new'), { view: 'tasks', creating: true, crystallize: null, workflowRun: null, wfAgent: null })
+    assert.deepEqual(parseHash('#/new'), { view: 'tasks', creating: true, workflowRun: null, wfAgent: null })
   })
 
   it('★ 两个地址指向**同一个**状态（不是两个视图）', () => {
@@ -26,49 +26,23 @@ describe('parseHash', () => {
   })
 
   it('`#/tasks` 只是任务页，不带建模式（否则"看"和"建"永远说不清）', () => {
-    assert.deepEqual(parseHash('#/tasks'), { view: 'tasks', creating: false, crystallize: null, workflowRun: null, wfAgent: null })
+    assert.deepEqual(parseHash('#/tasks'), { view: 'tasks', creating: false, workflowRun: null, wfAgent: null })
   })
 
-  it('★ 沉淀页：`#/crystallize/<runId>` 落在沉淀视图、带 runId（三轮的正规地址）', () => {
-    assert.deepEqual(parseHash('#/crystallize/01M57WHC'), {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: '01M57WHC' },
-      workflowRun: null,
-      wfAgent: null,
-    })
-  })
+  /*
+   * ⚠️ D333：这里原来有两条——「`#/crystallize/<runId>` 落在沉淀视图」与「`#/chat/crystallize/<id>`
+   *   解析成同一状态（syncRoute 重定向）」。沉淀页退场之后，三个地址都成了"不认识的地址"，
+   *   判据统一成那条"回落而不是白屏"的（见下面「沉淀的旧地址」那一条）。
+   */
 
-  it('★★ 旧子路由（`#/chat/crystallize/<runId>`）解析成沉淀视图同一状态（syncRoute 会重定向地址）', () => {
-    assert.deepEqual(parseHash('#/chat/crystallize/01M57WHC'), {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: '01M57WHC' },
-      workflowRun: null,
-      wfAgent: null,
-    })
-    assert.deepEqual(parseHash('#/tasks/crystallize/01M57WHC'), {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: '01M57WHC' },
-      workflowRun: null,
-      wfAgent: null,
-    })
-  })
-
-  it('★ `#/crystallize` 只是沉淀页列表，没选中任何一条', () => {
-    assert.deepEqual(parseHash('#/crystallize'), {
-      view: 'crystallize',
-      creating: false,
-      crystallize: null,
-      workflowRun: null,
-      wfAgent: null,
-    })
-  })
+  /*
+   * ⚠️ D333：这里原来是「`#/crystallize` 只是沉淀页列表，没选中任何一条」。沉淀页退场后
+   *   这条地址属于"认不出来"，判据并进了下面那条「沉淀的旧地址一律回落任务」。
+   */
 
   it('★★ 未知地址回落「任务」（D58 改的方向：合并之后任务才是主场）', () => {
     for (const bogus of ['', '#', '#/', '#/nope', '#/newtask', '#/tasks/board']) {
-      assert.deepEqual(parseHash(bogus), { view: 'tasks', creating: false, crystallize: null, workflowRun: null, wfAgent: null }, bogus)
+      assert.deepEqual(parseHash(bogus), { view: 'tasks', creating: false, workflowRun: null, wfAgent: null }, bogus)
     }
   })
 
@@ -85,26 +59,29 @@ describe('hashFor', () => {
   it('★ 与 parseHash 是一对：逐项来回都还原得回来', () => {
     for (const v of VIEWS) {
       const round = parseHash(hashFor(v))
-      assert.deepEqual(round, { view: v, creating: false, crystallize: null, workflowRun: null, wfAgent: null }, v)
+      assert.deepEqual(round, { view: v, creating: false, workflowRun: null, wfAgent: null }, v)
     }
     assert.deepEqual(parseHash(hashFor('tasks', { creating: true })), {
       view: 'tasks',
       creating: true,
-      crystallize: null,
       workflowRun: null,
       wfAgent: null,
     })
   })
 
-  it('★ 沉淀页选中地址与 parseHash 是一对（刷新还在、能分享链接的那一页）', () => {
-    const round = parseHash(hashFor('crystallize', { crystallize: { runId: '01M57WHC' } }))
-    assert.deepEqual(round, {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: '01M57WHC' },
-      workflowRun: null,
-      wfAgent: null,
-    })
+  /*
+   * ⚠️ D333：这里原来有两条"沉淀页选中地址与 parseHash 是一对"的判据。沉淀页整条退场、
+   *   视图名删掉之后，那两个地址形态**必须回落**而不是白屏——所以判据改成这条。
+   */
+  it('★ 沉淀的旧地址（D333 之后）回落「任务」，不制造白屏视图', () => {
+    for (const hash of ['#/crystallize/01M57WHC', '#/chat/crystallize/01M57WHC', '#/tasks/crystallize/01M57WHC']) {
+      assert.deepEqual(parseHash(hash), {
+        view: 'tasks',
+        creating: false,
+        workflowRun: null,
+        wfAgent: null,
+      })
+    }
   })
 
   it('建模式只吐正规那个地址（老地址只进不出）', () => {
@@ -120,7 +97,6 @@ describe('hashFor', () => {
     assert.deepEqual(round, {
       view: 'workflows',
       creating: false,
-      crystallize: null,
       workflowRun: { runId: '01M57WHC' },
       wfAgent: null,
     })
@@ -142,7 +118,6 @@ describe('hashFor', () => {
     assert.deepEqual(r, {
       view: 'workflows',
       creating: false,
-      crystallize: null,
       workflowRun: { runId: '01M57WHC' },
       wfAgent: null,
     })
@@ -156,16 +131,10 @@ describe('hashFor', () => {
     assert.deepEqual(parseHash('#/workflow-runs'), {
       view: 'tasks',
       creating: false,
-      crystallize: null,
       workflowRun: null,
       wfAgent: null,
     })
   })
 
-  it('★ `crystallize` 只对沉淀视图成立（别的视图没有这个状态）', () => {
-    assert.equal(hashFor('agents', { crystallize: { runId: 'X' } }), '#/agents')
-    assert.equal(hashFor('chat', { crystallize: { runId: 'X' } }), '#/chat')
-    assert.equal(hashFor('tasks', { crystallize: { runId: 'X' } }), '#/tasks')
-    assert.equal(hashFor('skills', { crystallize: { runId: 'X' } }), '#/skills')
-  })
+  // ⚠️ D333：原来还有一条"`crystallize` 只对沉淀视图成立"——那个状态和那台视图一起删了。
 })

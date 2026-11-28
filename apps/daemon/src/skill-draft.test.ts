@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { isValidSkillName } from '@agentdeck/skill-source'
 import { checkSkillMd, parseSkillMd, readSkillDirTree } from './skill-draft.ts'
-import { validateArtifactFiles } from './crystallize-artifacts.ts'
+import { readAgentCandidate } from './agent-candidate.ts'
 import { readSkillCandidate } from './skill-candidate.ts'
+import { AGENT_DRAFT_DIR } from './agent-maker.ts'
 import { SKILL_DRAFT_DIR } from './skill-maker.ts'
 
 /**
@@ -147,22 +148,34 @@ describe('读一棵技能草稿目录（含 SKILL.md；跳过的都带原因）'
 /**
  * ★★ 这条钉的是**有意的差**（别"顺手统一"掉）：
  *
- * 同一份 SKILL.md（缺 description）：
- *   · 沉淀的产物预检判它**不 ok**（要发布入库，缺 description 入库那关也会拒）；
- *   · 聊天候选只把它当 **warn**（技能名以目录名为准、description 只是模型挑技能的信号）。
+ * 同一份 SKILL.md（缺 description），两个消费者判得不一样：
+ *   · **智能体候选的配套技能**记 `error`（它要跟着智能体一起入库，入库那关也会拒）；
+ *   · **聊天的技能候选**只把它当 `warn`（技能名以目录名为准、description 只是模型挑技能的信号）。
  *
  * 若哪天真把两处轻重也统一了，这条会红——那时要改的不是测试，而是先想清楚
  * "判成 error 的东西人是没法自己救的"（见 `skill-candidate.ts` 的判据说明）。
+ *
+ * ⚠️ D333：这条原来拿**沉淀的产物预检**（`validateArtifactFiles`）当严格的那一族；沉淀
+ *    整条退场后，严格一族只剩智能体候选（它仍是"一条不对就拦"），所以判据换成了它——
+ *    钉子本身（两族轻重不许被顺手统一）一个字没变。
  */
 describe('两族的轻重差是有意的（D329 收规则、不收轻重）', () => {
-  test('缺 description：沉淀拦，候选只提示', async () => {
+  test('缺 description：智能体的配套技能拦，聊天候选只提示', async () => {
     const skill = '---\nname: no-desc\n---\n正文\n'
-    const strict = validateArtifactFiles({ 'SKILL.md': skill })
-    assert.equal(strict.ok, false, '沉淀那边要拦住')
-    assert.ok(strict.problems.some((p) => p.message.includes('description')))
-
     const dir = await makeTempDir('skill-draft-two-verdicts')
     try {
+      // 严格那一族：智能体候选里挂一份缺 description 的配套技能
+      const agentDir = join(dir, 'work', AGENT_DRAFT_DIR, '探针岗位')
+      await mkdir(join(agentDir, 'skills', 'no-desc'), { recursive: true })
+      await writeFile(join(agentDir, 'instructions.md'), '你是一名探针岗位。\n', 'utf8')
+      await writeFile(join(agentDir, 'skills', 'no-desc', 'SKILL.md'), skill, 'utf8')
+      const agent = await readAgentCandidate(join(dir, 'work'), '探针岗位')
+      assert.ok(
+        agent.problems.some((p) => p.level === 'error' && p.message.includes('description')),
+        '智能体那边要拦住',
+      )
+
+      // 宽松那一族：聊天的技能候选
       const abs = join(dir, 'work', SKILL_DRAFT_DIR, 'no-desc')
       await mkdir(abs, { recursive: true })
       await writeFile(join(abs, 'SKILL.md'), skill, 'utf8')

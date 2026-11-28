@@ -1251,8 +1251,10 @@ export const DRAFTER_INSTRUCTIONS_V2 = [
 //   `SKILL_REVIEWER_NAME` 与六份 `SKILL_REVIEWER_INSTRUCTIONS*`——它们只服务已删除的
 //   `/api/crystallize/review`，留着就是死词条。
 //   ⚠️ 老工作区里那条 `role: 'skill-reviewer'` 的智能体**不自动删**（那是使用者的数据，
-//      平台不悄悄删人的东西）；它只是不再被沉淀线用到——`builtinKindOf` 仍认得出它，
+//      平台不悄悄删人的东西）；它只是不再被任何一条链用到——`builtinKindOf` 仍认得出它，
 //      使用者可以在「智能体」页自己删。
+//   ⚠️ D333：沉淀整条链退场之后，`drafter` 这个槽位**只**服务「生成·技能」那一条路
+//      （技能页「AI 生成…」→ 聊天 → 「收进技能库」），不再有第二个产物形态。
 
 /** 所有内置默认身份的开头（`unknownPlatformIdentity` 的措辞判据）。 */
 const PLATFORM_IDENTITY_PREFIX = '你是平台内置的'

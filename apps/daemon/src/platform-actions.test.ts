@@ -24,14 +24,15 @@ import { ensureBuiltinAgents } from './builtin-drafter.ts'
 const SERVER_SRC = new URL('./server.ts', import.meta.url)
 
 describe('★ 动作注册表：四行，id 唯一，执行者都是平台成员', () => {
-  test('四个动作都在，id 不重复', () => {
+  test('三个动作都在，id 不重复', () => {
     /*
      * ⚠️ 2026-11（D155）：原来是五个——`agent-draft` 删了（**死接口**：没有任何代码产出
      *   那种 run；"写岗位卡"发生在普通聊天 run 里）。删掉它之后，两个生成者都只有
      *   自己的"采纳"一个动作，与「编排生成者」一致。
+     * ⚠️ D333：`skill-draft` 也删了——沉淀起草整条退场，技能生成者只剩聊天入口
+     *   （见 `docs/design/chains.md` §1 第 3 条）。
      */
     assert.deepEqual(PLATFORM_ACTION_IDS, [
-      'skill-draft',
       'memory-tidy',
       'agent-commit',
       'workflow-commit',
@@ -48,7 +49,8 @@ describe('★ 动作注册表：四行，id 唯一，执行者都是平台成员
 
   test('★ 每个动作都在"人按哪一下"里有落点（没有只有接口、没有入口的动作）', () => {
     for (const action of PLATFORM_ACTIONS) {
-      assert.ok(action.startFrom.page === 'chat' || action.startFrom.page === 'crystallize')
+      // D333：沉淀页退场 ⇒ 平台动作的入口只剩聊天页那一处
+      assert.equal(action.startFrom.page, 'chat')
       assert.ok(
         action.startFrom.where.trim() !== '',
         `${action.id} 没说清人从哪里发起——那样的动作会变成"有接口没人能按"`,
@@ -117,7 +119,7 @@ describe('★★★ 表与代码两张皮：每一行声明的路由/路径都�
       /**
        * 参数化路由在代码里是正则（`/^\/api\/conversations\/([^/]+)\/agent-commit$/`），
        * 整串比对不上 ⇒ 比**最后一段**（`agent-commit` 这种名字足够独特）。
-       * 不参数化的（`/api/crystallize/commit`）就整串比。
+       * 不参数化的（`/api/skills/install` 那种）就整串比。
        */
       const needle = route.includes(':') ? route.slice(route.lastIndexOf('/') + 1) : route
       assert.ok(

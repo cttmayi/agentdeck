@@ -134,9 +134,9 @@
   })
 
   function changeLabel(change: FileRow['change']): string {
-    if (change === 'A') return tx('crystallize.changeAdded')
-    if (change === 'D') return tx('crystallize.changeDeleted')
-    return tx('crystallize.changeModified')
+    if (change === 'A') return tx('skills.changeAdded')
+    if (change === 'D') return tx('skills.changeDeleted')
+    return tx('skills.changeModified')
   }
 </script>
 

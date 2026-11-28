@@ -6,27 +6,29 @@
  * ══════════════════════════════════════════════════════════════════
  *
  * 同一件事原来**写了两遍**：列表栏（`lib/list-grip.ts`）与沉淀页的产物栏
- * （`views/Crystallize.svelte` 里内联的 `startResize`）。两处各有一份 clamp、
+ * （`views/Crystallize.svelte` 里内联的 `startResize`；⚠️ D333 沉淀页已整条退场，
+ * 那第二遍的引用只剩历史意义——但"收成一份"这件事本身仍然成立）。两处各有一份 clamp、
  * 各写一遍"挂 window 的 pointermove/pointerup"（和那句踩过坑的注释：把手只有
  * 6–8px，挂在把手上会"拖一下就断"）、各写一遍"存不上不影响用"、各有一份
  * localStorage 键。改一处漏一处，正是本仓库最想避免的那种重复。
  *
  * 两处真正的差别只有三件事，都做成了参数：
- *   ① 把手从哪来：列表是**动作插入**的 `.split-grip`（它是网格里的一列），
- *      产物栏是**模板里就有**的 `.pane-resizer`（绝对定位在网格上）；
- *   ② 鼠标往右拖是变宽还是变窄：产物栏的把手贴在自己左缘，所以是**反的**；
- *   ③ 可拖的范围（列表 240–640，产物栏 320–760）。
+ * 可拖的只有**列表栏**这一种（D333 之后产物栏没了；如果哪天再出一种右栏，
+ * 把"反向 / 范围"这两个参数接回去就行——它们在 `PaneResizeSpec` 里还在）。
  *
- * 存档键统一成 `agentdeck.pane.<name>`（列表是 `list.<视图>`、产物栏是 `artifact`）。
- * ⚠️ 老键**照读**：`agentdeck.listW.<视图>` 与 `agentdeck.crystallize.artifactW`。
+ * 存档键统一成 `agentdeck.pane.<name>`（列表是 `list.<视图>`）。
+ * ⚠️ 老键**照读**：`agentdeck.listW.<视图>`（以及 D333 之前沉淀产物栏的
+ *    `agentdeck.crystallize.artifactW`，留一行只为"读到就搬进新键"）。
  *    读到老键就搬进新键再删掉老键——使用者已经拖好的宽度不能因为一次重构丢掉。
  * ⚠️ 探针原先按老键清理（`tools/layout-probe/probe.html` 里
  *    `removeItem('agentdeck.listW.chat')`），所以那边也一并清两种键。
  *
  * 用法（列表，六个视图都这么写，参数从 `data-list-*` 来）：
  *   <div class="split-layout" data-list-key="chat" data-list-label={$t('shell.resizeList')} use:paneResize>
- * 用法（产物栏，把手在标记里）：
- *   <div class="split-layout with-artifact" use:paneResize={{ name: 'artifact', …, handle: '.pane-resizer' }}>
+ * ⚠️ D333：这里原来还有一段"用法（产物栏，把手在标记里）"——那唯一的使用者是沉淀页的
+ *   产物栏，随那一页退场没了（`.with-artifact` 那两档栅格也从 `app.css` 删了）。
+ *   `ARTIFACT_PANE` 这个**名字**还留着，只为 `resetAllPaneWidths()` 把老键
+ *   （`agentdeck.crystallize.artifactW`）清掉：界面里没有任何一格用它。
  */
 
 /** 列表栏的默认档（六个视图共用；两者都是"阅读宽度"的边界，不是自适应分配） */
@@ -36,7 +38,7 @@ const LIST_VAR = '--list-w'
 
 export const PANE_KEY_PREFIX = 'agentdeck.pane.'
 
-/** 沉淀页产物栏的存档名 */
+/** 沉淀页产物栏的存档名（⚠️ D333：那一页退场后只剩设置页拿它列"曾经的产物栏宽"） */
 export const ARTIFACT_PANE = 'artifact'
 
 /**
@@ -61,7 +63,7 @@ export const LIST_PANES = [
   { name: 'list.agents', labelId: 'shell.navAgents' },
   { name: 'list.workflows', labelId: 'workflows.navTitle' },
   { name: 'list.schedules', labelId: 'schedules.navTitle' },
-  { name: 'list.crystallize', labelId: 'crystallize.navTitle' },
+  // ⚠️ D333：这里原来还有一项 `list.crystallize`（沉淀页的列表栏）；页面退场 ⇒ 删。
 ] as const
 
 export type PaneResizeSpec = {

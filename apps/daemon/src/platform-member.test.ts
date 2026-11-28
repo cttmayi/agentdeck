@@ -84,11 +84,15 @@ describe('接入点 entries：谁能叫它（多选）', () => {
      *   会被 `agent_no_chat` 打回。
      */
     const drafter = member({ name: 'd', builtin: true, builtinKind: 'drafter' })
-    assert.deepEqual(entriesOf(drafter), ['chat', 'action:skill-draft'])
+    /*
+     * ⚠️ D333：这里原来断言 `['chat', 'action:skill-draft']`——沉淀起草那条动作退场之后，
+     *   技能生成者只剩 `chat` 一条入口（造技能是"聊天里说 → 候选目录 → 收进技能库"，
+     *   采纳那一半走 `/api/conversations/:id/skill-adopt`，不是一条独立动作）。
+     */
+    assert.deepEqual(entriesOf(drafter), ['chat'])
     assert.equal(canChat(drafter), true, 'D324：它要在聊天里造技能')
     assert.equal(canBeDispatched(drafter), false, '平台成员默认不接业务任务')
     assert.equal(canBeReferencedByWorkflow(drafter), false, '平台成员默认不进编排候选')
-    assert.equal(canBeCalledByAction(drafter, 'skill-draft'), true)
 
     /*
      * 多选的最小证据：生成者**既是聊天入口**，又有一个动作。
@@ -106,7 +110,7 @@ describe('接入点 entries：谁能叫它（多选）', () => {
   test('★ 显式 entries 覆盖出厂表；值域外的值被丢掉（封闭值域）', () => {
     const custom = member({ name: 'c', owner: 'platform', entries: ['chat', 'action:nope', '乱写'] })
     assert.deepEqual(entriesOf(custom), ['chat'])
-    assert.equal(isMemberEntry('action:skill-draft'), true)
+    assert.equal(isMemberEntry('action:memory-tidy'), true)
     assert.equal(isMemberEntry('action:不存在的'), false)
     assert.equal(isMemberEntry('dispatch'), false)
     for (const id of MEMBER_ACTION_IDS) assert.equal(isMemberEntry(`action:${id}`), true)
@@ -149,7 +153,8 @@ describe('迁移：把推导结果写进数据（幂等、不删老字段、半�
       const legacy = (await store.listAgents(WS)).find((a) => a.name === '老起草者')!
       assert.equal(legacy.owner, 'platform', '老形态按老字段推出归属')
       // ★ D324：技能生成者现在也接 `chat`（接入点由出厂表派生，迁移跟着一起变）
-      assert.deepEqual(legacy.entries, ['chat', 'action:skill-draft'], '并按老字段推出接入点')
+      // ⚠️ D333：沉淀起草那条动作退场 ⇒ 它只剩 `chat` 一条（采纳走 `skill-adopt` 路由）。
+      assert.deepEqual(legacy.entries, ['chat'], '并按老字段推出接入点')
       assert.equal(legacy.builtin, true, '⚠️ 老字段保留（回滚只需发旧版代码）')
       assert.equal(legacy.builtinKind, 'drafter', '同上——迁移只补新字段，不删旧的')
 

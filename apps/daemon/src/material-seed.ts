@@ -148,8 +148,9 @@ async function readVersion(path: string): Promise<string> {
  *     产物是 `skills-draft/<技能名>/`，而做法（骨架、支持文件、入库前定检什么）
  *     全在 `material/skill/format.md` + `checklist.md` 里——不落这两份，它只能凭印象写，
  *     写出来的东西会在入库那一步被定检拦下）。
- *     ⚠️ 这条**只管聊天那条路**：沉淀那条链不走这里（它自己调 `seedDrafterMaterial`
- *     把资料并排落在素材旁边，D257），所以"两种依据"这个担心不成立。
+ *     ⚠️ 这条**只管聊天那条路**：素材（`00-README.md` + 轮次记录 + 来源文件）只有
+ *     `seedMaterial` 一个写者。⚠️ D333：这里原来还说"沉淀那条链走 `seedDrafterMaterial`"，
+ *     那条链退场后那个包装函数也删了——现在**只有这一个写者**，"两种依据"这个担心更不成立。
  *
  * ⚠️ 返回空数组 = 这个 agent 不是生成者，**什么都不写**（普通对话的工作目录不该多出 `material/`）。
  */
@@ -179,15 +180,8 @@ export async function bundledMaterialVersion(pack: MaterialPack): Promise<string
 /**
  * ★ D257：**沉淀起草 run 的资料**——`material/skill/`（`format.md` 与 `checklist.md`）。
  *
- * 为什么单独一个入口：起草 run 的素材是 `crystallize-material.ts` 写进同一个
+ * 为什么单独一个入口：起草 run 的素材是（已退场的）`crystallize-material.ts` 当年写进同一个
  * `material/` 的（`00-README.md` + 轮次记录 + 来源文件），资料包要**并排**落在
  * 它旁边（`material/skill/`），而不是占掉那份素材目录。所以调用点在"素材写完、
  * 起 run 之前"，失败只告警（素材才是这一轮的依据，资料缺了最多写得糙一点）。
  */
-export async function seedDrafterMaterial(opts: { workDir: string; now?: number }): Promise<boolean> {
-  return seedMaterial({
-    workDir: opts.workDir,
-    packs: ['skill'],
-    ...(opts.now === undefined ? {} : { now: opts.now }),
-  })
-}

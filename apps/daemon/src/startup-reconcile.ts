@@ -199,8 +199,8 @@ export type ReconcileDeps = {
   /**
    * ★ D280：要不要把随包 vendor 的技能自动装进库（缺省**要**）。
    *
-   * 关掉它的只有一个场合：**测试夹具自己要用同名技能**（`crystallize-e2e` 的夹具
-   * `distilly` / `skill-creator` 是假的、名字故意与真的相同）。生产路径永远不传它——
+   * 关掉它的只有一个场合：**测试夹具自己要用同名技能**——例子见 `vendor-skills.test.ts`
+   * （夹具里 `distilly` / `skill-creator` 是假的、名字故意与真的相同）。生产路径永远不传它——
    * 这一条与 `skillDirCandidates` 那几个"测试才传"的口子方向相反，所以写在这里点明。
    */
   installVendorSkills?: boolean

@@ -388,16 +388,13 @@ export class RunExecutor {
       //    `debugActions` 抄到 run 上（"这一次允许触发哪些动作"三态语义）。动作能力
       //    退场，run 上不再有这三个字段，三段一并删。
 
-      // ★ D80 起草 run 的沉淀目标（新建 / 更新哪条）：随 run 落库，
-      //   "恢复进行中的起草"按它还原目标（见 `CrystallizeTargetRef`）。
-      ...(req.crystallizeTarget === undefined
-        ? {}
-        : { crystallizeTarget: req.crystallizeTarget as Run['crystallizeTarget'] }),
-      // ★ D80 四轮 P1：这一版是"按意见改一版"来的 ⇒ 记上一版草稿的 run id。
-      //   审阅要"新旧并列对比"，靠它找回上一版的产出；缺字段 = 不是改版草稿。
-      ...(req.revisedFrom === undefined
-        ? {}
-        : { revisedFrom: req.revisedFrom as Run['revisedFrom'] }),
+      /*
+       * ⚠️ D333：这里原来还落两个随沉淀起草走的字段——`crystallizeTarget`（新建 / 更新
+       *   哪条技能，"恢复进行中的起草"按它还原目标）与 `revisedFrom`（"按意见改一版"来的
+       *   上一版 run id，审阅时新旧并列对比靠它）。沉淀这条线退场 ⇒ 没有生产者，
+       *   两段一并删。协议里两个字段**留着**：历史 run 记录里有它们，删字段会让那些
+       *   记录读不出来（与 `CrystallizeTargetRef` 只读兼容同一个理由）。
+       */
       /*
        * ⚠️ 2026-11（D125）：这里原来给审核 run 落两份材料（`materialRefs` 落盘文件 /
        *   `reportBody` 报告正文），供"判决不合规重试"取。审核 run 退场 ⇒ 删。
@@ -1333,9 +1330,12 @@ export class RunExecutor {
         runId,
         req.subject.type === 'conversation'
           ? `这一轮是对话：交给 CLI 的就是使用者那句话（${delivery.user.length} 字符，没套任何模版）｜${modeLabel}`
-          : req.subject.type === 'skill-draft'
-            ? `这一轮是沉淀：跟装着那个技能的智能体说话（与对话**同一份**三块模版，没有沉淀专用的一份）｜${modeLabel}`
-            : `第一句话（${modeLabel}，以下就是交给 CLI 的全部内容）：`,
+          /*
+           * ⚠️ D333：这里原来还有一档 `subject.type === 'skill-draft'`（"这一轮是沉淀"）。
+           *   沉淀退场 ⇒ 没有 run 会带着这个类型产生（协议枚举留着只为读历史记录），
+           *   那一档日志**永远不会打印**，删掉。
+           */
+          : `第一句话（${modeLabel}，以下就是交给 CLI 的全部内容）：`,
       )
       // ★ 三块**分开、带名字**进日志（2026-09 的决定；使用者投诉过"只看到框架和
       //   身份、看不到任务"——A 档 ③ 是一条无标签的单行，夹在状态行里认不出来）。

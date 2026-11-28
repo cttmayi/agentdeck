@@ -93,7 +93,7 @@ describe('★ 编排里的名字解析：唯一才放行', () => {
       id: 'p1',
       name: '起草者',
       owner: 'platform',
-      entries: ['action:skill-draft'],
+      entries: ['action:memory-tidy'],
     })
     const r = resolveWorkflowAgent(lookup([platformOnly], '起草者'), '起草者')
     assert.equal(r.ok, false)
@@ -106,7 +106,7 @@ describe('★ 编排里的名字解析：唯一才放行', () => {
       id: 'p1',
       name: '助手',
       owner: 'platform',
-      entries: ['action:skill-draft'],
+      entries: ['action:memory-tidy'],
     })
     const r = resolveWorkflowAgent(lookup([mine, platformOnly], '助手'), '助手')
     assert.equal(r.ok === false && r.code, 'agent_ambiguous')

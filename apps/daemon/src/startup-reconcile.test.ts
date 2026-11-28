@@ -114,6 +114,15 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
           )
           continue
         }
+        /*
+         * ⚠️ D333：「技能生成者」现在也**没有** `action:` 了——沉淀起草那条动作退场，
+         *   它只剩 `chat`（造技能在聊天里，收进去走 `/api/conversations/:id/skill-adopt`）。
+         *   于是"没有 action"从一个例外变成两个例外，这里按名字点名，其余仍旧必须有。
+         */
+        if (String(a.name) === '技能生成者') {
+          assert.deepEqual([...(a.entries ?? [])].sort(), ['chat'], '技能生成者：只有聊天入口')
+          continue
+        }
         assert.ok(
           (a.entries ?? []).some((e) => e.startsWith('action:')),
           `${String(a.name)} 的接入点里没有它自己的动作`,

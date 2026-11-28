@@ -106,7 +106,7 @@
       : ref !== ''
         ? ref
         : skill.source === 'mine'
-          ? $t('crystallize.mineBadge')
+          ? $t('skills.mineBadge')
           : skill.source === 'local'
             ? $t('skills.sourceLocal')
             : $t('skills.sourceRemote')
@@ -1253,8 +1253,8 @@
               <td colspan="4">
                 <span class="faint fs-xs group-label">
                   {entry.group === 'mine'
-                    ? $t('crystallize.groupMine')
-                    : $t('crystallize.groupInstalled')}
+                    ? $t('skills.groupMine')
+                    : $t('skills.groupInstalled')}
                 </span>
               </td>
             </tr>

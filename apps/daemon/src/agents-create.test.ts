@@ -617,7 +617,7 @@ describe('★ 入口（entries）：不传 = 三项全开，能改，值域封�
 
   test('★ 平台动作入口（action:…）与不认识的值 ⇒ 400，并且说清可用的是什么', async () => {
     await withDaemon(async (url) => {
-      const action = await create(url, { name: '想接平台动作', entries: ['action:skill-draft'] })
+      const action = await create(url, { name: '想接平台动作', entries: ['action:memory-tidy'] })
       assert.equal(action.status, 400)
       assert.match(String(action.body['error']), /平台动作/)
 

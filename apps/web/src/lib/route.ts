@@ -1,5 +1,5 @@
 /**
- * 路由的**判据**：地址 → (视图, 是不是在建任务, 沉淀页选没选)。
+ * 路由的**判据**：地址 → (视图, 是不是在建任务, 编排在跑哪一条 / 在编哪个内建智能体)。
  *
  * ══════════════════════════════════════════════════════════════════
  * 为什么这一层单独一个文件、而且**不碰 `location`
@@ -15,16 +15,18 @@
  */
 
 /**
- * ★ 顺序 = 侧边栏顺序：聊天在最前、沉淀在最后（工具之下）。
+ * ★ 顺序 = 侧边栏顺序：聊天在最前、关于在最后。
  *
  * ⚠️ 2026-10（D58）：「新建任务」**不是**这一个数组里的一项——它是「任务」页右栏
  *    的一个**状态**（`Route.creating`），不是另一个页面。把它留在这里会让"页面
  *     有几个"这件事有两个答案（这个数组说六个、侧栏画五个），而那种分叉最后
  *    一定会在某处漏出来（顶栏页名、探针的项数、文档里的表）。
  *
- * ⚠️ 2026-10（D80 三轮）：`crystallize` 是**第七个视图**（使用者在导航列工具下
- *    加的一页，沉淀的整个过程在此页进行）。它不是聊天/任务的子状态——那版
- *    （`#/chat/crystallize/<runId>`）已经**重定向**到本视图的正规地址。
+ *
+ * ⚠️ D333（使用者："去掉沉淀那个功能，直接用新生成的『生成技能』流程替代"）：这里原来
+ *    还有一项 `'crystallize'`（沉淀页）。那一页整条退场（视图、导航项、路由状态、九个
+ *    组件全删）⇒ 视图名一起删掉，理由与下面 `groups` / `tools` 那两条一样：留着它，
+ *    `#/crystallize/<id>` 会解析成一个没有组件的视图（白屏），而不是回落。
  */
 export const VIEWS = [
   'chat',
@@ -39,11 +41,11 @@ export const VIEWS = [
   // ⚠️ 2026-11（D123）：这里原来有一项 `'tools'`（工具包页）。工具包与动作能力
   //   一起退场，页面删了，视图名也删掉——留着它，`#/tools` 会解析成一个没有任何
   //   组件的视图（白屏），而不是回落。
-  'crystallize',
-  // ★ 定时任务（2026-11，使用者立项）：到点的任务生成器，排沉淀之后。
+  // ⚠️ D333：这里原来还有一项 `'crystallize'`（沉淀页），随沉淀整条退场一起删。
+  // ★ 定时任务（2026-11，使用者立项）：到点的任务生成器。
   'schedules',
   // ★ 编排（2026-11，使用者立项）：代码控制的多智能体编排——定义页在这里；
-  //   它的"运行画面"是子路由（`#/workflows/run/<runId>`，同 crystallize 模式），
+  //   它的"运行画面"是子路由（`#/workflows/run/<runId>`），
   //   不是又一个视图。排定时任务之后（同属"任务生成器"一类）。
   'workflows',
   /*
@@ -80,41 +82,29 @@ export interface Route {
   /** 「任务」页右栏此刻是**建任务**的表单（而不是某条任务的详情）。 */
   creating: boolean
   /**
-   * 沉淀页（`crystallize` 视图）此刻选中了哪条沉淀。
-   *
-   * 非空 = 右主区在**沉淀流程页**（`#/crystallize/<runId>`）；空 = 列表空态。
-   * 与 `creating` 同构：`view` 决定住哪个视图，crystallize 决定右栏画什么。
-   */
-  crystallize: { runId: string } | null
-  /**
    * 编排运行画面（2026-11）：`#/workflows/run/<runId>`——编排视图的主区在画运行画面。
    *
    * ⚠️ 2026-11（D132）：旧地址 `#/workflow-runs/<runId>`（「编排任务」页里点一条）也
    *   解析到**这个**状态，并重写成上面那个正规形态。
-   * 非空 = 主区在运行画面；空 = 定义页。与 crystallize 同构。
+   * 非空 = 主区在运行画面；空 = 定义页。
    */
   workflowRun: { runId: string } | null
   /**
    * 编排内建智能体的编辑页（2026-11，D237）：`#/workflows/agents/<编排id>/<智能体id|new>`。
    *
    * 使用者拍板："编辑的时候，可以类似设置那样，直接跳转过去，然后可以返回回来"。
-   * 所以它是**地址**而不是组件里的开关（与 `workflowRun` / `crystallize` 同构）：
+   * 所以它是**地址**而不是组件里的开关（与 `workflowRun` 同构）：
    * 刷新还在、地址能分享、返回一步回到同一条编排的详情。
    */
   wfAgent: { workflowId: string; agentId: string } | null
 }
 
-/** 沉淀页选中某条的正规地址形态：`crystallize/<runId>`。 */
-const CRYSTALLIZE_RE = /^crystallize\/([0-9A-Za-z]+)$/
-
-/**
- * 二轮（`#/chat/crystallize/<runId>` / `#/tasks/crystallize/<runId>`）的**旧地址**。
- *
- * ★ 继续认得——但只认不吐：`parseHash` 把它们解析成沉淀视图的同一状态，
- *   `view.ts` 的 `syncRoute` 顺手把地址**重定向**到正规形态 `#/crystallize/<runId>`
- *   （书签 / 分享链接不作废，使用者定稿：保留并重定向）。
+/*
+ * ⚠️ D333：这里原来有两串正则——`CRYSTALLIZE_RE`（`crystallize/<runId>`，沉淀页选中某条的
+ *   正规地址）与 `LEGACY_CRYSTALLIZE_RE`（`#/chat/crystallize/<id>` 那种二轮旧地址，由
+ *   `syncRoute` 改写成正规形态）。沉淀页退场 ⇒ 两个地址都没有落脚处，两串正则一起删：
+ *   `#/crystallize/<id>` 现在按"不认识的地址"回落「任务」（旧书签落到任务页，不是白屏）。
  */
-export const LEGACY_CRYSTALLIZE_RE = /^(chat|tasks)\/crystallize\/([0-9A-Za-z]+)$/
 
 /** 编排内建智能体的编辑页：`workflows/agents/<编排id>/<智能体id|new>`。 */
 const WF_AGENT_RE = /^workflows\/agents\/([0-9A-Za-z]+)\/([0-9A-Za-z]+|new)$/
@@ -125,14 +115,12 @@ export const LEGACY_WORKFLOW_RUN_RE = /^workflow-runs\/([0-9A-Za-z]+)$/
 /** 地址 → 路由。认不出来的一律回落「任务」。 */
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
-  // 沉淀页选中某条：先于普通视图匹配（`crystallize/…` 不是 VIEWS 里的一项）。
   // 编排运行画面子路由：先于普通视图匹配（`workflows/run/…` 不是 VIEWS 里的一项）。
   const wfRun = /^workflows\/run\/([0-9A-Za-z]+)$/.exec(raw)
   if (wfRun) {
     return {
       view: 'workflows',
       creating: false,
-      crystallize: null,
       workflowRun: { runId: wfRun[1]! },
       wfAgent: null,
     }
@@ -143,7 +131,6 @@ export function parseHash(hash: string): Route {
     return {
       view: 'workflows',
       creating: false,
-      crystallize: null,
       workflowRun: null,
       wfAgent: { workflowId: wfAgent[1]!, agentId: wfAgent[2]! },
     }
@@ -160,29 +147,7 @@ export function parseHash(hash: string): Route {
     return {
       view: 'workflows',
       creating: false,
-      crystallize: null,
       workflowRun: { runId: wfRunLegacy[1]! },
-      wfAgent: null,
-    }
-  }
-  const crystal = CRYSTALLIZE_RE.exec(raw)
-  if (crystal) {
-    return {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: crystal[1]! },
-      workflowRun: null,
-      wfAgent: null,
-    }
-  }
-  // 旧子路由（聊天/任务右栏的流程页）：同样解析成沉淀视图，地址由 syncRoute 重定向。
-  const legacy = LEGACY_CRYSTALLIZE_RE.exec(raw)
-  if (legacy) {
-    return {
-      view: 'crystallize',
-      creating: false,
-      crystallize: { runId: legacy[2]! },
-      workflowRun: null,
       wfAgent: null,
     }
   }
@@ -190,13 +155,13 @@ export function parseHash(hash: string): Route {
   //    「新建任务」整页的地址（当时它还是侧栏一项）。同义地址写两处会不会分叉？
   //    不会——它们在这里**就是同一行**，而 `hashFor()` 只吐正规那个。
   if (raw === 'tasks/new' || raw === 'new') {
-    return { view: 'tasks', creating: true, crystallize: null, workflowRun: null, wfAgent: null }
+    return { view: 'tasks', creating: true, workflowRun: null, wfAgent: null }
   }
   // 未知地址回落 `tasks`（D58 改的：原来回落到那个表单，而合并之后"任务"才是主场）
   if (!(VIEWS as readonly string[]).includes(raw)) {
-    return { view: 'tasks', creating: false, crystallize: null, workflowRun: null, wfAgent: null }
+    return { view: 'tasks', creating: false, workflowRun: null, wfAgent: null }
   }
-  return { view: raw as ViewName, creating: false, crystallize: null, workflowRun: null, wfAgent: null }
+  return { view: raw as ViewName, creating: false, workflowRun: null, wfAgent: null }
 }
 
 /**
@@ -208,7 +173,6 @@ export function hashFor(
   view: ViewName,
   opts: {
     creating?: boolean
-    crystallize?: { runId: string }
     workflowRun?: { runId: string }
     wfAgent?: { workflowId: string; agentId: string }
   } = {},
@@ -217,13 +181,8 @@ export function hashFor(
   if (opts.wfAgent && view === 'workflows') {
     return `#/workflows/agents/${opts.wfAgent.workflowId}/${opts.wfAgent.agentId}`
   }
-  // ⚠️ `crystallize` 只对沉淀视图成立：别的视图没有这个状态，传进来就当没传
-  //    （与 `creating` 同一个处方，见下）。
   if (opts.workflowRun && view === 'workflows') {
     return `#/workflows/run/${opts.workflowRun.runId}`
-  }
-  if (opts.crystallize && view === 'crystallize') {
-    return `#/crystallize/${opts.crystallize.runId}`
   }
   // ⚠️ `creating` 只对「任务」成立：别的视图没有"建任务"这个状态，传进来就当没传
   //    （不然会造出一个 `#/agents` 之外还带着建模式的地址，而没人认得它）。

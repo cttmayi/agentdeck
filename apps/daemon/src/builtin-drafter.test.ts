@@ -83,7 +83,8 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
      * 接入点是注册表派生的（`PLATFORM_MEMBER_ENTRIES.drafter`），所以这里顺带钉住顺序：
      * 动作在前、非动作在后。
      */
-    assert.deepEqual(drafter.entries, ['chat', 'action:skill-draft'], '它的接入点是注册表派生的')
+    // ⚠️ D333：沉淀起草退场 ⇒ 只剩 `chat`（造技能在聊天里、收进去走 skill-adopt）
+    assert.deepEqual(drafter.entries, ['chat'], '它的接入点是注册表派生的')
     assert.equal(drafter.name, DRAFTER_NAME)
     // ★ 2026-11（D111）：存储的是**组装前**正文（平台守则运行时拼）
     assert.equal(drafter.instructions, DRAFTER_INSTRUCTIONS_BODY)

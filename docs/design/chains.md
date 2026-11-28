@@ -26,27 +26,24 @@
 
 ---
 
-## 1. 同族的四条链：AI 产候选 → 人按下 → 入库 → 落页定位
+## 1. 同族的三条链：AI 产候选 → 人按下 → 入库 → 落页定位
 
 | # | 链 | 入口 | 候选落在哪 | 预检 | 人按下的那一下 | 入库关 | 落地后界面 |
 |---|---|---|---|---|---|---|---|
 | 1 | **生成·编排** | 编排页「AI 生成…」 → 聊天页与「编排生成者」对话 | 对话工作目录 `workflow-draft/<编排名>/`（`workflow.json` + `main.js` + `agents/<名字>/`） | `workflow-candidate.ts`（代码语法、`agent('X')` 只认本候选的人…） | 候选卡片上「收进编排库」 | `resolvePayloadEntry` + 代码静态检查 | 跳编排编辑页并**选中**它；同名先问「覆盖那条吗」 |
 | 2 | **生成·智能体** | 智能体页「AI 生成…」 → 「智能体生成者」 | `agent-draft/<岗位名>/`（`agent.json` + `instructions.md` + `skills/**`） | `agent-candidate.ts`（缺正文、名字不合规、配套技能 frontmatter…） | 「生成智能体」 | 配套技能过 `resolvePayloadEntry` | 跳智能体页并**选中**它；同名**不覆盖**（照原话说） |
 | 3 | **生成·技能** | 技能页「AI 生成…」 → 「技能生成者」 | `skills-draft/<技能名>/`（`SKILL.md` + 支持文件） | `skill-candidate.ts`（只拦"没有正文 / 目录名不合规"） | 「收进技能库」 | 机械定检 + `resolvePayloadEntry` | 跳技能页并**展开**那一行；同名分两种（见 §4） |
-| 4 | **沉淀（crystallize）** | 聊天对话头「沉淀技能&智能体」／沉淀页「新建沉淀」 | 草稿目录 `skill/`（可带子目录，`SKILL.md` 的位置动态认） | `validateArtifactFiles`（路径安全、限额、frontmatter…） | 审阅屏「确认入库」（确认框里填名字） | 机械定检 + `resolvePayloadEntry` | 落 `skills-mine` + git commit，停在审阅屏 |
 
-三链（1–3）**同构**：生成者都是内置平台成员（`workflow-maker` / `agent-maker` / `drafter`），
+三条链**同构**：生成者都是内置平台成员（`workflow-maker` / `agent-maker` / `drafter`），
 都挂进聊天当执行者，产物都写成**存储的形状**（与库里 `workflows/`、`agents/<名字>/`、
 技能目录同构），所以入库那一步只做"校验 + 整齐搬过去"，**没有格式翻译**。
 每轮结束 daemon 预检一次候选，聊天里才出现那张卡片。
 
-链 4 是另一种同族：它不是"跟某个生成者聊天"，而是**把一段已经发生的对话沉淀成技能**——
-产出的形状也是存储的形状（D80 起设计，分批第 191–264 批落地），但入口在对话头、审阅屏在
-沉淀页（这一页的 139 条探针判据是全仓最厚的一块）。
-
-> 与链 1–3 最容易被混起来的一点：**沉淀的"确认入库"不需要人写名字以外的东西**，它读的是
-> 草稿目录里的真文件；而链 1–3 的"收进"读的是**候选目录**。两者入库都走
-> `resolvePayloadEntry`（§3），但**预检的轻重不同**（§4 第 3 条）。
+> ⚠️ **2026-11（D333）：这里原来还有第四条「沉淀（crystallize）」**——把一段已经发生的对话
+> 沉淀成技能，入口在对话头、审阅屏在独立那一页（139 条探针判据）。它和链 3「生成·技能」
+> 的产物是同一个东西（一份 `SKILL.md`），两条路各自长了一遍；使用者拍板「去掉沉淀那个功能，
+> 直接用生成技能那条流程替代」⇒ 整条退场。**造技能现在只有一条路（链 3）**：别再把
+> "从对话里提炼"和"跟生成者聊天造"当成两种形状——后者本来就挂在那条对话上、也读整段对话。
 
 ## 2. 不相邻但有名的三条
 
@@ -63,13 +60,13 @@
 
 ---
 
-## 3. 只有一个出处的东西（改它们就等于改全部四条链）
+## 3. 只有一个出处的东西（改它们就等于改全部三条链）
 
 这一层最容易重复，所以每一个都指名"哪一份说了算"。
 
 | 环节 | 唯一出处 | 管什么 | 谁钉着 |
 |---|---|---|---|
-| 技能入库校验 | `packages/skill-source/src/skill-source.ts` 的 `resolvePayloadEntry` | 规范路径 / 限额 / 二进制 / frontmatter / 名字；安装、沉淀、三条链的技能入库**全走它** | `packages/skill-source/src/skill-source.test.ts` |
+| 技能入库校验 | `packages/skill-source/src/skill-source.ts` 的 `resolvePayloadEntry` | 规范路径 / 限额 / 二进制 / frontmatter / 名字；安装与三条链的技能入库**全走它**（⚠️ D333：沉淀那一档没了） | `packages/skill-source/src/skill-source.test.ts` |
 | 技能名规则 | 同上的 `isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN` | kebab-case、≤63、以字母数字开头（它同时是磁盘目录名） | `skill-draft.test.ts`（判据与 D329 收口） |
 | 技能候选的读与判 | `apps/daemon/src/skill-draft.ts` | 读一棵含 `SKILL.md` 的目录树（带 skip 原因与可选限额）、拆 frontmatter、列出"哪里不对"（`no-frontmatter` / `no-name` / `bad-name` / `no-description`） | `apps/daemon/src/skill-draft.test.ts` |
 | 机械定检 | `apps/daemon/src/skill-exec-check.ts` | 硬事实才 `fail`（frontmatter、脚本语法、被引用的文件在不在）；`## When to Use` / `## Procedure` 只是 `note`（D325） | `skill-exec-check.test.ts` |
@@ -85,7 +82,7 @@
 
 ---
 
-## 4. 四条链里**故意**不一样的地方
+## 4. 三条链里**故意**不一样的地方
 
 写清楚，免得下次有人"顺手统一"。
 
@@ -101,12 +98,15 @@
    - 技能候选（聊天里）：只拦"没有正文 / 目录名不合规"——技能名以**目录名**为准（D236 注
      入侧会改写 frontmatter），所以 frontmatter 缺 name 不算错，缺 description 只是提示；
    - 智能体候选的配套技能：**一条不对就拦**（它要跟着智能体一起入库）；
-   - 沉淀的产物：**全都拦**（它要发布入库，缺 description 在入库那关也会被拒）。
-   `skill-draft.test.ts` 有一条判据钉着这个差（同一份缺 description：沉淀拦、候选只提示）。
+   - ⚠️ D333：这一档原来还有第三种「沉淀的产物：**全都拦**」（它走发布入库那条链，缺
+     description 在入库那一关也会被拒）。沉淀退场后**只剩上面两档**——`skill-candidate.test.ts`
+     钉着"同一份缺 description：候选只提示、不拦"这一半，别再把"全都拦"当成还活着的规矩。
 
 3. **候选存在的方式**
    - 链 1–3：工作目录里的真目录 ⇒ 卡片上有「打开目录」；
-   - 沉淀：草稿目录 + 草稿版本（可回滚、可 diff）⇒ 界面是审阅屏与产物栏；
+   - ⚠️ D333：这里原来还有"沉淀：草稿目录 + 草稿版本（可回滚、可 diff）⇒ 审阅屏与产物栏"。
+     那一套（站内改稿、版本回滚、差异对比）随沉淀一起退场 ⇒ **三条链都只有工作目录里的真目录**。
+     想再要"能改能回滚的候选"是**新需求**，不是把沉淀搬回来。
    - 记忆整理：一条 run 的答案 ⇒ 内联面板，没有文件可打开。
 
 4. **落页定位的语义**（同一条意图 `focusIntent`，三页各自解释）
@@ -142,7 +142,8 @@
 ## 6. 判据在哪（想确认某条链没坏，跑什么）
 
 - **daemon 侧**：`pnpm run test` 里的 `apps/daemon/src/*-candidate.test.ts` / `*-adopt.test.ts` /
-  `crystallize-*.test.ts` / `skill-draft.test.ts` —— 管"库里到底多没多、同名怎么分、谁能收"；
+  `skill-draft.test.ts` —— 管"库里到底多没多、同名怎么分、谁能收"（⚠️ D333：`crystallize-*.test.ts`
+  那一族随沉淀退场删了，含 156 KB 的 e2e）；
 - **界面侧**：`pnpm run probe:layout`（真 Chrome + 真 daemon，约 10–13 分钟）——
   管"卡片长什么样、按钮可不可点、点完落到哪"：
 
@@ -155,7 +156,8 @@
 | `chat.skCandidateBlocked` | **有确定错**的候选：卡片照样画、标题写「还收不了」、按钮置灰、原因在 `title` 上 |
 | `chat.tidyAnalyses` | 记忆整理：开场白 → 分析 run → 候选可改可换类型、标出处、默认勾选 → 点「记下」后**接口上的记忆真的变多** |
 | `skills.local*`（十来个） | 安装：扫目录 → 逐条安装 → **接口上多一条**（`source: local`）→ 回列表看得见 |
-| `crystal.*`（139 条） | 沉淀：目标 → 起草中 → 审阅屏 → 产物栏 → 确认入库 |
+| ~~`crystal.*`（139 条）~~ | ⚠️ **已退场（D333）**：沉淀那条链的整族判据（目标 → 起草中 →
+审阅屏 → 产物栏 → 确认入库）。判据条数因此从 636 降到 497 |
 
 > 一条经验：**判据的条数不等于覆盖率**。`chat.tidyAnalyses` 一条就端到端量了整条记忆链，
 > 而"置灰"这种事要专门摆一条错的候选才量得到（D331）——曾经我以为前者薄、后者缺，

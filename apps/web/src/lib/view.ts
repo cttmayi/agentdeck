@@ -2,7 +2,6 @@ import { writable } from 'svelte/store'
 import type { WebTextId } from '@agentdeck/i18n'
 import {
   CREATE_HASH,
-  LEGACY_CRYSTALLIZE_RE,
   LEGACY_WORKFLOW_RUN_RE,
   VIEWS,
   hashFor,
@@ -65,8 +64,7 @@ export const VIEW_TITLE_KEYS = {
   skills: 'shell.navSkills',
   // ⚠️ 2026-11（D123）：这里原来有一项 `tools`（工具包页的页名），随动作能力退场删。
   //    它同时是一张"页面 → 页名"的表，多一个键就会被 `Record<ViewName, WebTextId>` 拒。
-  // ★ D80 三轮：沉淀是第七个视图（导航列工具之下），词条在 crystallize 的 i18n 里。
-  crystallize: 'crystallize.navTitle',
+  // ⚠️ D333：这里原来有一项 `crystallize`（沉淀页的页名），随沉淀整条退场删。
   // ★ 定时任务（2026-11，使用者立项）：第八个视图，排沉淀之后。
   schedules: 'schedules.navTitle',
   // ★ 编排（2026-11，使用者立项）：第十一个视图，排定时任务之后。
@@ -109,18 +107,9 @@ export const creating = writable<boolean>(parseHash(location.hash).creating)
 export const schedForm = writable<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
 
 /**
- * 沉淀页（`crystallize` 视图）此刻选中了哪条沉淀。
- *
- * ★ 与 `creating` 同构、同一个理由：它是**地址**（`#/crystallize/<runId>`）
- *   而不是组件里的开关——流程页是"切走还能回来、刷新还在、能分享链接"的一页。
- *   放组件里一卸载就丢，使用者反馈过"切到其他页面就回不来了"。
- */
-export const crystallize = writable<{ runId: string } | null>(parseHash(location.hash).crystallize)
-
-/**
  * 编排页此刻开着的运行画面（`#/workflows/run/<runId>`）。
  *
- * ★ 与 crystallize 同构、同一个理由：运行画面是"切走还能回来、刷新还在"的一页
+ * ★ 与 `wfAgent` 同构、同一个理由：运行画面是"切走还能回来、刷新还在"的一页
  *   （执行中切到别处看文件、再切回来，画面还在），地址里才有这个信息。
  */
 export const workflowRun = writable<{ runId: string } | null>(parseHash(location.hash).workflowRun)
@@ -149,18 +138,16 @@ export const pickChatAgentIntent = writable<
   'workflow-maker' | 'drafter' | 'agent-maker' | null
 >(null)
 
-/** 读地址 → 写四个 store。地址是唯一出处，store 只是它的投影。 */
+/** 读地址 → 写 store。地址是唯一出处，store 只是它的投影。 */
 function syncRoute(): void {
-  // 旧子路由重定向（D80 三轮）：`#/chat/crystallize/<runId>` 与 `#/tasks/crystallize/<runId>`
-  // 解析成沉淀视图的同一状态，但地址本身要写回正规形态——地址是唯一出处，不能让
-  // "两个地址同时活着"（迟早有人在别处贴旧链接，而刷新后它又跳回旧样子）。
-  // `location.replace` 只换当前这一格（不污染后退栈），且会再触发一次 hashchange
-  // → syncRoute 读到的是**正规**地址，重定向只发生一次，不会死循环。
+  /*
+   * ⚠️ D333：这里原来还有一段"旧子路由重定向"——`#/chat/crystallize/<runId>` 与
+   *   `#/tasks/crystallize/<runId>` 被改写成 `#/crystallize/<runId>`。沉淀页退场后
+   *   那三个形态都成了"不认识的地址"，由 `parseHash` 一律回落「任务」，所以重写规则
+   *   没有落点，删掉（`location.replace` 那套"只发生一次、不死循环"的处理仍是下面
+   *   `#/workflow-runs/<id>` 那条的写法，可以照抄）。
+   */
   const rawHash = location.hash.replace(/^#\/?/, '')
-  const legacy = LEGACY_CRYSTALLIZE_RE.exec(rawHash)
-  if (legacy) {
-    location.replace(`#/crystallize/${legacy[2]!}`)
-  }
   // 旧地址 `#/workflow-runs/<runId>`（「编排任务」页删掉之前，那一页里点一条的地址）：
   // 意思没变（"打开这一次运行的画面"），重写成编排视图的运行画面正规形态。
   const legacyRun = LEGACY_WORKFLOW_RUN_RE.exec(rawHash)
@@ -170,7 +157,6 @@ function syncRoute(): void {
   const route = parseHash(location.hash)
   view.set(route.view)
   creating.set(route.creating)
-  crystallize.set(route.crystallize)
   workflowRun.set(route.workflowRun)
   wfAgent.set(route.wfAgent)
 }
@@ -213,21 +199,11 @@ export function goSchedEdit(id: string): void {
   schedForm.set({ mode: 'edit', id })
 }
 
-/**
- * 进沉淀页并选中一条（`#/crystallize/<runId>`）。
- *
- * ★ 与 `goCreate()` 同构：选中是"沉淀页右栏的一个位置"，地址读起来也是那样
- *   （`crystallize/<runId>`——视图自己就是沉淀，来源已在列表里，不用再写一层）。
- *   取消选中 = `go('crystallize')`（回列表空态），不必另开一个函数。
- *
- * ⚠️ D80 二轮的旧签名是 `goCrystallize('chat'|'tasks', runId)`——流程页当时住在
- *   聊天/任务右栏。三轮把它挪成独立视图，入口只剩"沉淀页 + runId"；旧地址
- *   （`#/chat/crystallize/<runId>`）由 `syncRoute` 重定向，链接不作废。
+/*
+ * ⚠️ D333：这里原来是 `goCrystallize(runId)`——"进沉淀页并选中一条"（`#/crystallize/<runId>`）。
+ *   沉淀页退场 ⇒ 用一个"跳到一个不存在的页"的函数毫无意义，删掉。聊天页/任务页那两颗
+ *   「沉淀技能」入口也一起删了，它们的替代是技能页的「AI 生成…」（`pickChatAgentIntent`）。
  */
-export function goCrystallize(runId: string): void {
-  location.hash = hashFor('crystallize', { crystallize: { runId } })
-  syncRoute()
-}
 
 /** 任务详情里选中的任务；null = 显示列表/看板。 */
 export const selectedIssueId = writable<string | null>(null)

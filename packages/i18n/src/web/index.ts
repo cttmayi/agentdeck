@@ -3,7 +3,6 @@ import { aboutText } from './about.ts'
 import { agentsText } from './agents.ts'
 import { chatText } from './chat.ts'
 import { commonText } from './common.ts'
-import { crystallizeText } from './crystallize.ts'
 import { dirsText } from './dirs.ts'
 import { errorsText } from './errors.ts'
 import { filesText } from './files.ts'
@@ -42,7 +41,6 @@ export const webText = {
   // ★ 聊天：闭环的旁路（没有判决，因此也没有动作）
   ...chatText,
   // ★ D80：聊天/任务沉淀 skill（沉淀目标面板 + 草稿审阅）。
-  ...crystallizeText,
   // ★ 分批第 229 批：目录选择框（「新建对话 / 新建任务」两处共用一个控件）。
   ...dirsText,
   ...shellText,

@@ -5,11 +5,10 @@
  * 这张表回答什么
  * ══════════════════════════════════════════════════════════════════
  *
- * 平台有五个"自己发起的动作"（不是使用者点「新建任务」那种业务 run）：
+ * 平台有几个"自己发起的动作"（不是使用者点「新建任务」那种业务 run）：
  *
  *   | id（= run 的 subject.type 或采纳路由名） | 谁干（平台成员） | 人按哪一下 |
  *   |---|---|---|
- *   | `skill-draft`     | 沉淀起草者   | 沉淀页「开始起草」           |
  *   | `memory-tidy`     | 记忆整理者   | 聊天页「整理记忆」           |
  *   | `agent-commit`    | 智能体生成者 | 聊天页「生成智能体」         |
  *   | `workflow-commit` | 编排生成者   | 聊天页「收进编排库」         |
@@ -58,10 +57,11 @@ import { WORKFLOW_DRAFT_DIR } from './workflow-maker.ts'
 export const MEMORY_TRANSCRIPT_FILE = 'transcript.md'
 export const MEMORY_EXISTING_MEMORY_FILE = 'existing-memory.md'
 
-/** 起草那一步的素材目录（沉淀页收集的材料都落在这儿）。 */
-export const DRAFT_MATERIAL_DIR = 'material'
-/** 起草那一步的产出目录（`skill/` 下可以有多份文件 + 一份 SKILL.md）。 */
-export const DRAFT_ARTIFACT_DIR = 'skill'
+/*
+ * ⚠️ D333：这里原来还有 `DRAFT_MATERIAL_DIR = 'material'` 与 `DRAFT_ARTIFACT_DIR = 'skill'`
+ *   两个常量（沉淀起草那一步的素材/产出目录）。沉淀退场、`skill-draft` 那一行也删了 ⇒
+ *   两个常量**没有读者**，一并删掉（留着就是"看起来有人用的死常量"）。
+ */
 
 /* ══════════════════════════════════════════════════════════════════
  * 表
@@ -86,7 +86,7 @@ export type PlatformAction = {
    * ⚠️ 不写界面文案：文案在 `packages/i18n`，这里再抄一份就是两个出处。
    *    这里只记录"入口在哪个页面"，够用了。
    */
-  startFrom: { page: 'crystallize' | 'chat'; where: string }
+  startFrom: { page: 'chat'; where: string }
   /**
    * 平台替它准备的素材（相对工作目录；空数组 = 素材在对话里，没有文件）。
    */
@@ -110,7 +110,6 @@ export type PlatformAction = {
 }
 
 export type PlatformActionId =
-  | 'skill-draft'
   | 'memory-tidy'
   | 'agent-commit'
   | 'workflow-commit'
@@ -122,23 +121,14 @@ export type PlatformActionId =
  * （后者由下面 `actionEntriesFor()` 自动派生，不用手工加）。
  */
 export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
-  {
-    id: 'skill-draft',
-    member: 'drafter',
-    startFrom: { page: 'crystallize', where: '「开始起草」' },
-    material: [DRAFT_MATERIAL_DIR],
-    note: '素材 = 使用者在沉淀页收集/追加的反馈，都落在 material/ 下。',
-    produce: { dir: DRAFT_ARTIFACT_DIR },
-    adopt: {
-      route: '/api/crystallize/commit',
-      steps: [
-        '只认产出文件本身（files 由服务端现解析 frontmatter）',
-        'findSkillMd 再认一次 SKILL.md 在哪（不信任客户端）',
-        'validateArtifactFiles + resolvePayloadEntry（与安装同一关）',
-        '落库 + git 版本管理（没有 git 就只落库）',
-      ],
-    },
-  },
+  /*
+   * ⚠️ D333（使用者：「去掉沉淀那个功能，直接用新生成的"生成技能"流程替代」）：这里原来
+   *   有一行 `skill-draft`（起草者 = 沉淀起草者，入口是沉淀页「开始起草」，采纳走
+   *   `/api/crystallize/commit`）。沉淀整条退场 ⇒ 这一行**删掉**，不能只留一半：
+   *   留下它，注册表就会给"技能生成者"派一条 `action:skill-draft` 入口，而后端已经没有
+   *   任何人能接它——那正是本仓库最忌讳的"接口在、没人产出"的死接口。
+   *   技能那件事现在只有一条：**聊天里跟生成者说 → 候选目录 → 「收进技能库」**。
+   */
   {
     id: 'memory-tidy',
     member: 'memory-tidy',

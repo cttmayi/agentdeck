@@ -16,7 +16,7 @@
  *
  * ⚠️ 与**沉淀**那条链的关系：技能生成者（槽位 `drafter`）同时是沉淀 chain 的起草者，
  *   它那边把素材写成 `skill-draft-<runId>/skill/<技能名>/`（另一处落点，见
- *   `crystallize-artifacts.ts`）。两处不许混：聊天这条的候选在 `skills-draft/`，
+ *   ⚠️ 已退场的 `crystallize-artifacts.ts`，D333 删除）。两处不许混：聊天这条的候选在 `skills-draft/`，
  *   沉淀那边在自己的起草小屋；同名也不互相覆盖（入库时才按"同名"规则处理）。
  */
 

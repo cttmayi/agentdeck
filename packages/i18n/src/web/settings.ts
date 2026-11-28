@@ -90,7 +90,7 @@ export const settingsText = {
   'settings.layoutResetAll': { zh: '全部恢复默认', en: 'Reset all' },
   'settings.layoutResetDone': { zh: '已恢复默认宽度', en: 'Widths reset' },
   /** 产物栏那一行的名字（列表栏那六行用侧栏的词条，不重复定义） */
-  'settings.layoutArtifact': { zh: '沉淀 · 产物栏', en: 'Crystallize · artifact pane' },
+  // ⚠️ D333：原来还有一条 `settings.layoutArtifact`（「沉淀 · 产物栏」），随沉淀页退场删。
 
   // ── 成本 ──
   'settings.costs': { zh: '成本', en: 'Costs' },

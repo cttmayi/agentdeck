@@ -120,7 +120,7 @@
 agentdeck/
 ├── apps/
 │   ├── daemon/       本机服务：Web UI 托管 + 全部本地接口 + 调度与执行（执行 / 聊天 /
-│   │                 沉淀起草 / 编排的每个节点 / 定时任务，全部同构）
+│   │                 编排的每个节点 / 定时任务，全部同构；D333 之后没有"沉淀起草"这一类）
 │   ├── web/          Web UI（Svelte 5 + Vite 6）——产物是纯静态文件
 │   ├── remote/       远端服务（账号 / 设定 / 公共**技能**目录 / 统计；不存使用者 payload）
 │   ├── cli/          命令行客户端（daemon 的客户端，见 `../reference/cli.md`）
@@ -1362,8 +1362,8 @@ macOS 上能碰巧读到，Linux 上不行。
 
 > ⚠️ **2026-11 重量之后这张表部分行已过期**（智能体组 / 工具 / 审核标准 / 三步链 / 编队
 > 那些行随 D122–D129 退场，`workflow-runs`（编排任务）随 D132 退场）。**视图以
-> `apps/web/src/lib/route.ts` 的 `VIEWS` 为准，现在 9 项**：聊天 / 任务 / 智能体 / 技能 /
-> 沉淀 / 定时任务 / 编排 / 设置 / 关于。（侧栏比 `VIEWS` 少 2 项：`tasks/new` 与
+> `apps/web/src/lib/route.ts` 的 `VIEWS` 为准，现在 8 项**：聊天 / 任务 / 智能体 / 技能 /
+> 定时任务 / 编排 / 设置 / 关于（⚠️ D333：「沉淀」那一项随它的页面一起删了）。（侧栏比 `VIEWS` 少 2 项：`tasks/new` 与
 > `workflows/run/<id>` 都是子路由，不是独立视图。）
 
 | 视图 | 路由 | 做什么 |
@@ -1373,11 +1373,13 @@ macOS 上能碰巧读到，Linux 上不行。
 | 任务 | `#/tasks` | 列表 / 看板（六列，阶段是推出来的，见 §8.5；「已放弃」由 issue 状态覆盖，见 §8.2）；⚠️ **2026-10（D58）：建任务的入口在这一页**（顶栏那个主操作），而且表单就开在这一页的**右栏**里（见上一行）——这一页因此同时是"看"和"建"两个方向的门。右栏一次只放一件事（某条任务的详情 / 建任务那张表单），两者互斥，切换要过守卫 |
 | 智能体 | `#/agents` | 主从布局。详情里有「由谁审它」、**「指令」（② 身份：判断依据就写在里面，老数据那份老标准也显示在这一栏并带一键并进）**、**挂载的 skill**、**行动权限**编辑器（左选右配，D43/D44）。⚠️ 2026-09 起**没有单独的「审核标准」那一栏了** |
 | 技能 | `#/skills` | 四页签安装（路径 / GitHub、**从本地安装**、远端目录、本地清单）+ 卸载（D38；本地技能目录由"自动对账"改成显式安装，D73） |
-| 工具 | `#/tools` | 安装 / 查看工具包；放行"不支持预演的动作"的开关也在这里 |
+| ~~工具~~ | ~~`#/tools`~~ | ⚠️ **已退场（2026-11，D123）**：工具包与动作能力一起删了，视图名也从 `VIEWS` 里去掉（老地址回落 `#/tasks`） |
 
 **路由是极简的 hash 路由，没有路由库**（`src/lib/route.ts` 是判据、`src/lib/view.ts`
-是它的两个 store）：白名单是 `VIEWS` 里那五个值（`chat` / `tasks` / `agents` /
-`skills` / `tools`），不在白名单里回落 **`#/tasks`**。⚠️ 2026-10（D58）三处：
+是它的两个 store）：白名单是 `VIEWS` 里那**八个**值（`chat` / `tasks` / `agents` /
+`skills` / `schedules` / `workflows` / `settings` / `about`），不在白名单里回落 **`#/tasks`**。
+⚠️ 2026-11（D333）：`crystallize` 从这份白名单里删了——`#/crystallize/<id>` 那种旧地址
+现在按"不认识"回落 `#/tasks`（与 `#/groups`、`#/tools`、`#/workflow-runs` 同一条规矩）。⚠️ 2026-10（D58）三处：
 ① 回落目标从 `#/new` 改成 `#/tasks`——合并之后"任务"才是主场，把人扔到一个表单上
 会显得莫名其妙；② `#/tasks/new` 与老的 `#/new` **都解析成同一个状态**
 （`{ tasks, creating: true }`），老地址继续有效（书签、文档、探针都在用），而
@@ -1607,7 +1609,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | ~~动作执行 / 脚本进程~~ | ⚠️ **已退场（2026-11，D123）**：`apps/daemon/src/actions.ts` / `script-executor.ts` 整份删除。**进程怎么起**现在只在 `packages/agent-core/src/spawn-target.ts`（exec 什么）+ `process-tree.ts`（怎么收）两处 |
 | 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
 | 重启对账 | `apps/daemon/src/reconcile.ts` |
-| **技能草稿的读与判**（一棵含 `SKILL.md` 的目录树；D329） | `apps/daemon/src/skill-draft.ts`：读树（`readSkillDirTree`，跳二进制/超限/太深并**带原因**）、拆 frontmatter（`parseSkillMd`）、列出"哪里不对"（`checkSkillMd`）；**名字规则**只在 `packages/skill-source/src/skill-source.ts`（`isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN`）。**轻重归各流**：沉淀的产物预检 `apps/daemon/src/crystallize-artifacts.ts`（要发布入库 ⇒ 全都拦）、聊天候选 `apps/daemon/src/skill-candidate.ts`（预检 ⇒ 只拦没有正文/名字不合规）、智能体的配套技能 `apps/daemon/src/agent-candidate.ts`（跟着智能体入库 ⇒ 一条不对就拦）。那条差是**有意的**，`apps/daemon/src/skill-draft.test.ts` 钉着 |
+| **技能草稿的读与判**（一棵含 `SKILL.md` 的目录树；D329） | `apps/daemon/src/skill-draft.ts`：读树（`readSkillDirTree`，跳二进制/超限/太深并**带原因**）、拆 frontmatter（`parseSkillMd`）、列出"哪里不对"（`checkSkillMd`）；**名字规则**只在 `packages/skill-source/src/skill-source.ts`（`isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN`）。**轻重归各流**：聊天候选 `apps/daemon/src/skill-candidate.ts`（预检 ⇒ 只拦没有正文/名字不合规）、智能体的配套技能 `apps/daemon/src/agent-candidate.ts`（跟着智能体入库 ⇒ 一条不对就拦）；⚠️ **已退场（D333）**：沉淀那一档"要发布入库 ⇒ 全都拦"的 `~~apps/daemon/src/crystallize-artifacts.ts~~` 随沉淀整条链删除。那条差是**有意的**，`apps/daemon/src/skill-draft.test.ts` 钉着 |
 | 装 skill | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**；工具包那半（`~~apps/daemon/src/tool-source.ts~~`）随 D123 退场）；「从本地安装」扫别的 AI 工具的技能目录：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
 | 第一句话的组装与模版 | `packages/agent-core/src/first-sentence.ts` |
 | runtime 描述表（加 runtime） | `packages/agent-core/src/runtime-table.ts` + `apps/daemon/src/runtime-registry.ts` |
@@ -2093,7 +2095,7 @@ assert.match(text, /把 a\.txt 读完/u, '★ 送出去的**那一段正文**要
 
 | # | 理由 | 代码证据 |
 | --- | --- | --- |
-| 1 | **同一个起草者还干另一件事**：沉淀成 Agent 用的是另一份任务书（判据 = 指令五项 + 6000 上限），写作规范在里面是**完全无关的噪音**，还会跟指令五项抢注意力 | `crystallize.ts` 的 `buildAgentInstructionsPrompt` 与 `buildDraftPrompt` 并存；前者不含规范、后者内联 1731 字 |
+| 1 | ⚠️ **已退场（D333）**：这一条讲的是"同一个起草者还干另一件事"（沉淀成 Agent 用另一份任务书，写作规范在里面是完全无关的噪音）。那件事随 D191/D333 删了，起草者现在**只写技能**；这条理由只剩历史价值 | `~~crystallize.ts~~` 的 `buildAgentInstructionsPrompt` 与 `buildDraftPrompt` 并存；前者不含规范、后者内联 1731 字 |
 | 2 | **单一权威 / 版本一致性**：规范是**随代码走的内置 skill**（`builtin-skills.ts` 的 `writing-skills`），③ 每次取最新；而 `Agent.instructions` 是**每条 agent 的私人副本**（可编辑，升级判据是"存着 === 已知历史"）⇒ 粘进身份就是第二份，规范一改它跟不上——那正是"内置指令停在旧版"这一族缺陷（已为此加过三次历史版本） | `loadBuiltinSkill(WRITING_SKILLS)`；`DRAFTER_INSTRUCTIONS_HISTORY` |
 | 3 | **可编辑性边界**：身份使用者可以删改（第 ⑥ 条），规范是**平台权威**；两者混在一格，手滑改掉规范会让审核判据与入库闸门一处对一处错 | 身份 = `Agent.instructions` 字段，界面可编辑 |
 
@@ -2120,15 +2122,10 @@ assert.match(text, /把 a\.txt 读完/u, '★ 送出去的**那一段正文**要
 
 使用者问：「起草者 是 起草 skill 和起草 agent 通用的吗？」
 
-**是。** 不是"两个内置 agent"，是**同一个**「起草者（内置）」+ 两份任务书：
-
-| | 起草 skill | 起草（改）智能体指令 |
-| --- | --- | --- |
-| 身份 ② | **同一份** `drafter.instructions`（`server.ts` 起 run 时只读一份） | 同左 |
-| 任务书 ③ | `buildDraftPrompt`（素材路径 + **写作规范全文 1731** + 产出契约 SKILL.md） | `buildAgentInstructionsPrompt`（existing-agent.md + **指令五项** + **6000 上限** + instructions.md） |
-| 产出目录 | `skill/` | `agent/` |
-| 审核者 | 「Skill 审核者（内置）」 | **同一个**（分批第 35 批把它的第一句改成"按任务书给的判据判"，两份任务书都喂得进去） |
-| run 类型 | `skill-draft` | `skill-draft`（同一条链，`crystallizeTarget.kind === 'agent'` 区分） |
+> 🛑 **已退场（D191 / D333）**：下面这张"一份身份 + 两份任务书（起草 skill / 起草（改）智能体指令）"
+> 的表是 2026-10 的设计记录。**"起草智能体指令"那一半在分批第 191 批整条下线，沉淀那条链在 D333 也删了**
+> ⇒ 今天的起草者（「技能生成者」）只有一件事：写技能（聊天里造，`skills-draft/` → 「收进技能库」）。
+> 表里那个 `buildAgentInstructionsPrompt` 与"审核者"那一行都**不存在了**，只作考古。
 
 #### 这带来的一个真问题（这一批修的）
 

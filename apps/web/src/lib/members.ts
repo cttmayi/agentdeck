@@ -55,19 +55,17 @@ export const USER_ENTRY_LABEL_KEYS: Record<
  * 「把 entries：Action 显示出来」。
  *
  * ⚠️ 与 `USER_ENTRY_CHOICES` 不同，这几项**不可勾**（平台自己发起），所以界面把它们
- *    渲染成徽标而不是勾选框；`title` 里挂上原始值（`action:skill-draft`），机器名
+ *    渲染成徽标而不是勾选框；`title` 里挂上原始值（`action:memory-tidy`），机器名
  *    仍然查得到。
  * ⚠️ 键是**封闭**的：新增一个动作必须在 `apps/daemon/src/platform-actions.ts` 加一行，
  *    同时在这里加一行文案——少加一处就是类型错误（不会静默显示成空徽标）。
  */
 export const ACTION_ENTRY_LABEL_KEYS: Record<
-  'skill-draft' | 'memory-tidy' | 'agent-commit' | 'workflow-commit',
-  | 'agents.actionSkillDraft'
+  'memory-tidy' | 'agent-commit' | 'workflow-commit',
   | 'agents.actionMemoryTidy'
   | 'agents.actionAgentCommit'
   | 'agents.actionWorkflowCommit'
 > = {
-  'skill-draft': 'agents.actionSkillDraft',
   'memory-tidy': 'agents.actionMemoryTidy',
   'agent-commit': 'agents.actionAgentCommit',
   'workflow-commit': 'agents.actionWorkflowCommit',

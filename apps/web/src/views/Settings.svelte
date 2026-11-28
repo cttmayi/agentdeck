@@ -32,7 +32,6 @@
   import { setThemePref, themePref, type ThemePref } from '@agentdeck/ui'
   import { markdownHtmlMode, setMarkdownHtmlMode } from '../lib/markdown-html.ts'
   import {
-    ARTIFACT_PANE,
     LIST_PANES,
     paneWidth,
     resetAllPaneWidths,
@@ -134,10 +133,12 @@
    * `width === null` 就是"没拖过 = 默认"，这一行是**读存档**得来的，不是猜的。
    */
   type LayoutRow = { name: string; labelId: WebTextId }
-  const LAYOUT_ROWS: readonly LayoutRow[] = [
-    ...LIST_PANES,
-    { name: ARTIFACT_PANE, labelId: 'settings.layoutArtifact' },
-  ]
+  /*
+   * ⚠️ D333：这里原来还多一行 `ARTIFACT_PANE`（沉淀页产物栏）。那一页退场 ⇒ 设置页不再
+   *   列它——列一条"拖不动的位置"正是这个仓库最忌讳的死界面。老键仍然会被读取并迁移
+   *   （`legacyFor('artifact')`），只是没人再从这一页改它。
+   */
+  const LAYOUT_ROWS: readonly LayoutRow[] = [...LIST_PANES]
   function layoutRows(): Array<LayoutRow & { width: number | null }> {
     return LAYOUT_ROWS.map((row) => ({ ...row, width: paneWidth(row.name) }))
   }

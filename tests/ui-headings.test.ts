@@ -107,8 +107,11 @@ test('★★ 字号只在 app.css 一处定义：组件里不许给 h2/h3/h4 写
 test('★★ 段内小节只有一种写法：`h4`（不许再用伪小节的四种方言）', () => {
   // 两个曾用"假小节"的地方，现在标签必须就是 h4
   const mustBeH4: Array<[string, string]> = [
-    ['apps/web/src/components/CrystallizeView.svelte', 'proc-head'],
-    ['apps/web/src/components/CrystallizeArtifactPane.svelte', 'artifact-sub'],
+    /*
+     * ⚠️ D333：这里原来还有沉淀页的两行——`CrystallizeView.svelte` 的 `proc-head` 与
+     *   `CrystallizeArtifactPane.svelte` 的 `artifact-sub`。那些组件随沉淀退场删了，
+     *   判据不能指向不存在的文件（那条"文件必须存在"的断言正是这个用途）。
+     */
   ]
   /** 剥掉注释：讲历史时注释里会提到旧写法（`<h3 class="artifact-sub">`），那不是违规 */
   const stripComments = (text: string) =>
@@ -278,7 +281,11 @@ test('★★★ 编排任务那一屏只有运行画面一个栏头（D286）：
   // 两颗任务动作必须在交给运行画面的 snippet 里，而不是留在任务页栏头里
   const snippet = /\{#snippet actions\(\)\}([\s\S]*?)\{\/snippet\}/.exec(text)?.[1] ?? ''
   assert.match(snippet, /data-task-delete/, '「删除任务」要放进运行画面的 actions 片段')
-  assert.match(snippet, /goCrystallize/, '「沉淀技能」同理')
+  /*
+   * ⚠️ D333：「沉淀技能」那一颗随沉淀退场删了，这一屏的 actions 片段只剩「删除任务」。
+   *   判据从"两颗都在"改成"沉淀那颗**真的没了**"——否则删掉按钮而测试还绿，等于没人管。
+   */
+  assert.ok(!snippet.includes('goCrystallize'), '「沉淀技能」入口必须已随沉淀退场')
 })
 
 test('★★ 填充档不许当边框线：`--surface-2` 只用来填背景（胶囊描边是唯一例外）', () => {

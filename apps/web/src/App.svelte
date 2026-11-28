@@ -9,7 +9,6 @@
   import Tasks from './views/Tasks.svelte'
   import Agents from './views/Agents.svelte'
   import Skills from './views/Skills.svelte'
-  import Crystallize from './views/Crystallize.svelte'
   import Schedules from './views/Schedules.svelte'
   import Workflows from './views/Workflows.svelte'
   import About from './views/About.svelte'
@@ -123,10 +122,8 @@
     <!-- ⚠️ 2026-11（S3）：这里原来是「智能体组」页（D70）。组退场、页面删了。 -->
     {:else if $view === 'skills'}
       <Skills />
-    {:else if $view === 'crystallize'}
-      <!-- ★ D80 三轮：沉淀页（导航列工具之下）——沉淀的整个过程在此页进行，
-           左栏 = 沉淀任务列表，右栏 = 流程页 / 空态。 -->
-      <Crystallize />
+    <!-- ⚠️ D333：这里原来是沉淀页（D80 三轮的独立视图）。沉淀整条退场、视图名一起删，
+         所以这一格不再有分支（未知地址由 `parseHash` 回落「任务」）。 -->
     {:else if $view === 'schedules'}
       <!-- ★ 定时任务（2026-11，使用者立项）：到点的任务生成器。
            左栏 = 定时任务列表，右栏 = 新建表单 / 详情（含触发记录）。 -->

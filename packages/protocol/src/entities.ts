@@ -1138,8 +1138,12 @@ export const SubjectRef = z.object({
    * （重开流程页按它找最近未入库的草稿，§4.1.1）。
    *
    * ⚠️ 只在 `skill-draft` 上带；其他 subject 缺字段。`conversation` 场景一个
-   * 会话有多轮（多条 run）——查找时按会话的所有轮次 runId 匹配（见
-   * `crystallize.ts` 的 `activeDraft` 口径）。
+   * 会话有多轮（多条 run）——查找时按会话的所有轮次 runId 匹配（当年的口径在
+   * `crystallize.ts` 的 `activeDraft`，⚠️ **D333 该模块已删**）。
+   *
+   * ⚠️ D333：`'skill-draft'` 这个 subject 值**已经没有生产者**（沉淀起草那条链退场），
+   * 但它仍是本类型的合法取值——历史 run 记录里躺着它，解析必须读得出来（同下面
+   * `CrystallizeTargetRef` 那条"只读兼容"的先例）。
    */
   sourceRunId: z.string().optional(),
 })
@@ -1165,7 +1169,7 @@ export const CrystallizeTargetRef = z.discriminatedUnion('kind', [
    *
    * 历史草稿的 run 记录里还躺着 `{"kind":"agent","agentId":"…"}`；把它从枚举里删掉会让
    * 那些记录的解析/迁移多一条岔路，而它们本来就要**能读出来再被过滤掉**（不进列表、
-   * 深链不复活，见 `crystallize.ts` 的 `draftInfo`）。新增起草只会写 `new` / `update`。
+   * 深链不复活——当年的口径在 `crystallize.ts` 的 `draftInfo`，⚠️ D333 该模块已删）。
    */
   z.object({ kind: z.literal('agent'), agentId: z.string() }),
 ])

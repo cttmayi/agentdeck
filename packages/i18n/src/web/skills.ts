@@ -16,6 +16,18 @@ import type { TextCatalog } from '../text.ts'
  *    与原来那句一字不差。
  */
 export const skillsText = {
+  /*
+   * ⚠️ D333：这六条原来住在 `crystallize.ts`（沉淀页的词条包）里，但**使用者一直是技能页**
+   *   ——「我提炼的 / 安装的」分组标题、名字下面那行小字、历史栏的「新增 / 修改 / 删除」。
+   *   沉淀退场时不能把它们跟着删掉，所以搬到这里（改名前缀 `crystallize.` → `skills.`）。
+   */
+  'skills.changeAdded': { zh: '新增', en: 'added' },
+  'skills.changeModified': { zh: '修改', en: 'modified' },
+  'skills.changeDeleted': { zh: '删除', en: 'deleted' },
+  'skills.groupMine': { zh: '我提炼的', en: 'Mine' },
+  'skills.groupInstalled': { zh: '安装的', en: 'Installed' },
+  /** D266：这条技能是提炼出来的（名字下面那行小字用；分组标题另有 `groupMine`）。 */
+  'skills.mineBadge': { zh: '我提炼的', en: 'mine' },
   /**
    * ⚠️ 这里**原有一个 `skills.title`**（= 侧栏那一项的写法），2026-09 改版时删了：
    *    页名现在由顶栏显示，而顶栏与侧栏**共用同一个词条**（`shell.navSkills`，
