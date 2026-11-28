@@ -486,12 +486,18 @@
   /** 所有选中的对话共用同一个范围（一个一个设是没必要的细）。 */
   let quoteMode: QuoteScope = 'all'
   /**
-   * **下一句**要带上的附件（引用 / 文件 / 目录）。发送后清空——附件属于那一轮。
+   * **还没发出去的那几项附件**（★ D344）。
    *
-   * ★ D337：它取代了从前的 `quoteAttached`。**选完就已经落盘**（`POST …/attachments`
-   * 立刻返回真实路径），所以这里每一项都是"盘上真有这份东西"。
+   * D337 那版是"选完立刻落盘"；使用者 2026-11 要求改回来：「不应该立刻执行上传，
+   * 还是需要在人发送消息后再执行，不然我无法通过上面的那个显示取消」——
+   * 立刻落盘时 chip 上点 × 只是"这一轮不带了"，盘上那份还在，取消不是真取消。
+   * 现在：选完只进这个数组（**一个字节都不落盘**），点「发送」时才落盘（`commitPending`）。
    */
-  let attachments: Attachment[] = []
+  type QuotePick = { conversationId: string; title: string; mode: QuoteScope }
+  type PendingAttachment =
+    | { id: string; kind: 'quote'; label: string; refs: QuotePick[] }
+    | { id: string; kind: 'file' | 'dir'; label: string; files: File[] }
+  let pending: PendingAttachment[] = []
   /** 正在上传（材料区栏头那三颗入口置灰、传文件那颗改「上传中…」）。 */
   let attaching = false
   /**
@@ -567,7 +573,7 @@
   let quoteOwner = ''
   $: if ($activeConversationId !== quoteOwner) {
     quoteOwner = $activeConversationId ?? ''
-    attachments = []
+    pending = []
     quoteSel = []
   }
 
@@ -582,35 +588,32 @@
    * 客户端只发 `{ conversationId, mode }`：那一刻的轮次快照由服务端按库算，
    * 界面不必先把整段轮次读一遍（D336）。返回的就是带真实路径的附件。
    */
-  async function confirmQuote(): Promise<void> {
-    const id = $activeConversationId
-    if (id === null || quoteSel.length === 0) {
+  function confirmQuote(): void {
+    if (quoteSel.length === 0) {
       quoting = false
       return
     }
-    attaching = true
-    quoteError = ''
-    try {
-      const out = await api<{ attachments: Attachment[] }>(
-        `/api/conversations/${encodeURIComponent(id)}/attachments`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ kind: 'quote', refs: quoteSel }),
-        },
-      )
-      attachments = [...attachments, ...(out.attachments ?? [])]
-      quoting = false
-    } catch (err) {
-      quoteError = err instanceof Error ? err.message : String(err)
-    } finally {
-      attaching = false
-    }
+    const scope = (mode: QuoteScope | undefined): string =>
+      mode === 'userOnly'
+        ? $t('chat.quoteScopeUserOnly')
+        : mode === 'recent'
+          ? $t('chat.quoteScopeRecent', { n: '10' })
+          : $t('chat.quoteScopeAll')
+    pending = [
+      ...pending,
+      {
+        id: `pending-quote-${String(Date.now())}-${String(pending.length)}`,
+        kind: 'quote',
+        label: quoteSel.map((r) => `《${r.title}》${scope(r.mode)}`).join('、'),
+        refs: quoteSel.map((r) => ({ ...r })),
+      },
+    ]
+    quoting = false
   }
 
-  /** 从附件条上移除一个（只移除引用，不删盘上的文件）。 */
+  /** 从待发清单里移除一项 = **取消**（★ D344：什么都没落盘，点一下就是没发生）。 */
   function removeAttachment(id: string): void {
-    attachments = attachments.filter((a) => a.id !== id)
+    pending = pending.filter((a) => a.id !== id)
   }
 
   /**
@@ -619,37 +622,80 @@
    * 目录用 `webkitRelativePath`（`设计稿/sub/a.md`），服务端按"目录名/子路径"整棵落盘
    * （使用者 2026-11：dir 保留子目录，不拍平）。
    */
-  async function attachFiles(files: File[], kind: 'file' | 'dir'): Promise<void> {
-    const id = $activeConversationId
-    if (id === null || files.length === 0) return
+  /**
+   * 选了文件 / 目录 ⇒ 只记住"这一次选了什么"（★ D344：**先不落盘**）。
+   *
+   * 字节留在内存的 `File[]` 上，点「发送」时才读成 base64 交给服务端（`commitPending`）。
+   * 好处正是使用者要的那条：发送之前点 × 取消，一切都没发生过（没有孤儿文件）。
+   */
+  function attachFiles(files: File[], kind: 'file' | 'dir'): void {
+    if (files.length === 0) return
+    const label =
+      kind === 'dir'
+        ? (() => {
+            const top = (files[0]?.webkitRelativePath || files[0]?.name || '目录').split('/')[0] ?? '目录'
+            return `${top}/（${String(files.length)} 个文件）`
+          })()
+        : files.map((f) => f.name).join('、')
+    pending = [
+      ...pending,
+      {
+        id: `pending-${kind}-${String(Date.now())}-${String(pending.length)}`,
+        kind,
+        label,
+        files: [...files],
+      },
+    ]
+  }
+
+  /**
+   * **点「发送」那一刻才落盘**（★ D344）：把待发清单逐项交给
+   * `POST /api/conversations/:id/attachments`（引用=转换、文件/目录=复制），
+   * 拿回带真实路径的 `Attachment[]`，再随这一轮交给服务端。
+   *
+   * ⚠️ 任一项失败就**整轮不发送**（抛出去，输入框会把话还给你）：带上一半比没带上更难查。
+   */
+  async function commitPending(conversationId: string): Promise<Attachment[]> {
+    if (pending.length === 0) return []
+    const toBase64 = async (file: File): Promise<string> =>
+      arrayBufferToBase64(await file.arrayBuffer())
+    const committed: Attachment[] = []
     attaching = true
     try {
-      const payload = await Promise.all(
-        files.map(async (file) => {
-          const base64 = arrayBufferToBase64(await file.arrayBuffer())
-          return kind === 'dir'
-            ? { relPath: file.webkitRelativePath || file.name, base64 }
-            : { name: file.name, base64 }
-        }),
-      )
-      const out = await api<{ attachments: Attachment[] }>(
-        `/api/conversations/${encodeURIComponent(id)}/attachments`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ kind, files: payload }),
-        },
-      )
-      attachments = [...attachments, ...(out.attachments ?? [])]
-      // 目录那一栏立刻重读（"传了但看不到"与"没传"在体感上一模一样）
-      filesTick += 1
-    } catch (err) {
-      showToast(
-        $t('chat.attachFailed', { error: err instanceof Error ? err.message : String(err) }),
-      )
+      for (const item of pending) {
+        const body =
+          item.kind === 'quote'
+            ? { kind: 'quote', refs: item.refs }
+            : item.kind === 'dir'
+              ? {
+                  kind: 'dir',
+                  files: await Promise.all(
+                    item.files.map(async (f) => ({
+                      relPath: f.webkitRelativePath || f.name,
+                      base64: await toBase64(f),
+                    })),
+                  ),
+                }
+              : {
+                  kind: 'file',
+                  files: await Promise.all(
+                    item.files.map(async (f) => ({ name: f.name, base64: await toBase64(f) })),
+                  ),
+                }
+        const out = await api<{ attachments: Attachment[] }>(
+          `/api/conversations/${encodeURIComponent(conversationId)}/attachments`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          },
+        )
+        committed.push(...(out.attachments ?? []))
+      }
     } finally {
       attaching = false
     }
+    return committed
   }
 
   /**
@@ -1045,8 +1091,14 @@
        *   发出去之后清空——附件属于那一轮，不属于这条对话（下一句不该被顺带带上）；
        *   盘上那几份文件不动（删文件是不可逆动作）。
        */
-      const out = await sendChatTurn(id, text, attachments)
-      attachments = []
+      /*
+       * ★★ D344：「发送」做两件事——先把待发的附件**落盘**（`commitPending`），
+       *   再把落好的路径随这一轮交上去。落盘失败就整轮不发（异常往下走、输入框把话还你）。
+       */
+      const committed = await commitPending(id)
+      if (committed.length > 0) filesTick += 1
+      const out = await sendChatTurn(id, text, committed)
+      pending = []
       chatLiveRunId.set(out.runId)
       if (out.runId === null) {
         errorText = out.turn.error ?? $t('chat.turnFailed')
@@ -2061,7 +2113,10 @@
         三种来源同一个条：引用对话 / 传文件 / 传目录，选完**立刻**上传（不懒加载）。
       -->
       {#if activeConversation !== null}
-        <AttachmentChips {attachments} onremove={removeAttachment} />
+        <AttachmentChips
+          items={pending.map((p) => ({ id: p.id, kind: p.kind, label: p.label }))}
+          onremove={removeAttachment}
+        />
       {/if}
         <!--
           ★ D337：回形针撤掉——上传归附件条（那里还能选目录、且选完会变成 chip）。

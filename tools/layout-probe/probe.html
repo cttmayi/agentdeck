@@ -9505,8 +9505,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /**
-         * ★ 分批第 203 批：**聊天页也能把文件拖进「工作目录的文件」**（与沉淀页同一个控件、
-         * 同一份服务端实现），落点是 `uploads/`。同样验**字节**：读回来逐字等于上传内容。
+         * ★ 分批第 203 批：**聊天页也能把文件拖进「工作目录的文件」**。同样验**字节**：
+         * 读回来逐字等于拖进去的内容。
+         *
+         * ★★ D344：落盘时机改了——拖进来只变成**待发 chip**（一个字节都不写盘），
+         *   点「发送」那一刻才落盘。所以这条判据现在量**两步**：
+         *   ① 拖完：chip 出现，且盘上**还没有**这个文件（否则"取消"就是假取消）；
+         *   ② 发一句之后：文件出现在 `attachments/files/`，读回来逐字相等。
          */
         facts['chat.uploadToWorkDir'] = await (async () => {
           if (!(await chatOpenFixtureConversation())) return null
@@ -9524,12 +9529,33 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           panel.dispatchEvent(
             new win.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }),
           )
-          for (let i = 0; i < 20; i += 1) {
-            /*
-             * ★ D337：拖拽落到 `uploads/` 那条路没了——现在拖进来的文件走**附件**，
-             *   落在 `attachments/files/`（并且会变成 chip、进第 ④ 块清单）。
-             *   判据的意图不变：**读回来逐字等于上传内容**。
-             */
+          // ① 拖完先看 chip，并且确认**盘上还没有**（D344：发送之前不落盘）
+          const chipAppeared = await until(
+            () => d().querySelectorAll('[data-attach-chip]').length > 0,
+            80,
+          )
+          const path = `attachments/files/probe-chat-${marker}.md`
+          const before = await win
+            .fetch(
+              `/api/conversations/${encodeURIComponent(conv.id)}/file?path=` +
+                encodeURIComponent(path),
+            )
+            .catch(() => null)
+          const 发送前盘上没有 = before === null || before.ok === false
+          // ② 发一句（发送那一刻才落盘）
+          const box = d().querySelector('.chat-composer textarea')
+          if (box) {
+            const setter = Object.getOwnPropertyDescriptor(
+              win.HTMLTextAreaElement.prototype,
+              'value',
+            ).set
+            setter.call(box, '带着拖进来的文件问一句')
+            box.dispatchEvent(new win.Event('input', { bubbles: true }))
+            await wait(300)
+            const sendBtn = d().querySelector('[data-composer-send]')
+            if (sendBtn) click(sendBtn)
+          }
+          for (let i = 0; i < 40; i += 1) {
             const r = await win
               .fetch(
                 `/api/conversations/${encodeURIComponent(conv.id)}/file?path=` +
@@ -9538,11 +9564,17 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               .catch(() => null)
             if (r && r.ok) {
               const got = new TextDecoder().decode(new Uint8Array(await r.arrayBuffer()))
-              return { panel: true, conversation: true, textOk: got === text }
+              return {
+                panel: true,
+                conversation: true,
+                chipAppeared,
+                发送前盘上没有,
+                textOk: got === text,
+              }
             }
             await win.fetch('/api/identity').catch(() => null)
           }
-          return { panel: true, conversation: true, textOk: false }
+          return { panel: true, conversation: true, chipAppeared, 发送前盘上没有, textOk: false }
         })()
 
         // ── D69.15 标题统一：聊天栏头标题字号必须 fs-lg（与任务/智能体同款）──

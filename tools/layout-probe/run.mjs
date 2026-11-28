@@ -4242,7 +4242,14 @@ const CHECKS = [
     label:
       '★★★ 聊天页**也能把文件拖进「工作目录的文件」**（与沉淀页同一个控件、同一份服务端实现），' +
       '落点是 `uploads/`，读回来**逐字等于**上传内容',
-    ok: (v) => !!v && v.panel === true && v.conversation === true && v.textOk === true,
+    ok: (v) =>
+      !!v &&
+      v.panel === true &&
+      v.conversation === true &&
+      // ★ D344：拖进来只变成待发 chip（发送前盘上没有），发送之后才落盘、才读得到
+      v.chipAppeared === true &&
+      v['发送前盘上没有'] === true &&
+      v.textOk === true,
     show: (v) =>
       v === null || v === undefined
         ? 'null'

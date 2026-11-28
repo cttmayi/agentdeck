@@ -18,26 +18,28 @@
    * 那一行的高度由输入框决定（`docs/design/ui-style.md`）。塞第二行会让栏脚凭空
    * 长高一行——这个坑本仓库踩过（分批第 278 批的语音按钮就为这个走 `extra`）。
    */
-  import type { Attachment } from '../lib/api.ts'
+  interface PendingChip {
+    id: string
+    kind: 'quote' | 'file' | 'dir'
+    label: string
+  }
 
   interface Props {
-    /** 已挂上的附件（服务端返回的那份，带真实路径）。 */
-    attachments: readonly Attachment[]
+    /**
+     * **还没发出去**的那几项（★ D344：此刻一个字节都没落盘，所以没有路径可显示）。
+     * 悬停一律说"还没发送——点 × 取消"。
+     */
+    items: readonly PendingChip[]
     onremove: (id: string) => void
   }
 
-  let { attachments, onremove }: Props = $props()
-
-  /** chip 的悬停提示：落地路径（"它到底放哪儿了"是使用者第一个问题）。 */
-  function hintOf(att: Attachment): string {
-    return att.files.join('\n')
-  }
+  let { items, onremove }: Props = $props()
 </script>
 
-{#if attachments.length > 0}
+{#if items.length > 0}
   <p class="attach-chips" data-attach-chips>
-    {#each attachments as att (att.id)}
-      <span class="attach-chip" data-attach-chip={att.kind} title={hintOf(att)}>
+    {#each items as att (att.id)}
+      <span class="attach-chip" data-attach-chip={att.kind} title="还没发送——点 × 取消">
         <span class="attach-chip-k"
           >{att.kind === 'quote' ? '引用' : att.kind === 'dir' ? '目录' : '文件'}</span
         >

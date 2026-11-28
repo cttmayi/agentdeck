@@ -161,7 +161,6 @@ export const chatText = {
   'chat.quoteScopeRecent': { zh: '最近 {n} 轮', en: 'Last {n} turns' },
   'chat.quoteScopeUserOnly': { zh: '只带原话', en: 'My messages only' },
   /** ★ D337：附件条（引用对话 / 传文件 / 传目录）与上传失败。 */
-  'chat.attachFailed': { zh: '附件没传上去：{error}', en: 'Attachment upload failed: {error}' },
   /** ★ D339：附件入口搬到材料区栏头（「打开」后面）——三颗的字。 */
   'chat.attachQuote': { zh: '引用对话', en: 'Quote chat' },
   'chat.attachFile': { zh: '传文件', en: 'Upload file' },
