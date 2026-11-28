@@ -7269,7 +7269,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           // ★ 2026-11（D147）：多了一颗**置灰的「新建平台成员」**（D145 拍板"相关入口
           //   显示但置灰"）。它排在「新建智能体」之后——两者是"造一个"这个问题的两个
           //   答案，摆一起才读得出"一个能点、一个不能"。
-          ['#/agents', '智能体', ['新建智能体', '新建平台成员', '设置', '刷新']],
+          // ★ D324：「AI 生成…」排在设置之后、刷新之前（与编排页、技能页同一个位置）
+          ['#/agents', '智能体', ['新建智能体', '新建平台成员', '设置', 'AI 生成…', '刷新']],
           // ⚠️ 2026-11（D123）：工具页退场 ⇒ 这一轮换成**沉淀**页（它也有页面动作，
           //    而且"页名 + 这一页能做什么"的判据在它身上同样成立）。
           ['#/crystallize', '沉淀', ['新建沉淀', '设置']],
@@ -13622,6 +13623,59 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
         publish(false)
+        /**
+         * ★★ D324：**三个生成者各有一颗同款入口**（编排页 / 智能体页 / 技能页），
+         *   而且智能体页那颗**真的把人送到聊天页、预选智能体生成者**。
+         *
+         * 为什么值得一条判据：这一页原来只有「新建智能体」（手填）一条路，
+         * 三个生成者里只有它的入口是缺的——这类"少一颗按钮"的缺陷类型检查看不见，
+         * 而"点了没反应"（意图没置 / hash 顺序反了）只有真点一次才量得出来。
+         * ⚠️ 点完必须**离开聊天页**（起草态是页面内状态，离开就没了；留着会让后面
+         *   以为左栏该是对话清单的那几条踩空）。
+         */
+        facts['pages.aiEntry'] = await (async () => {
+          const aiBtnOn = (label) =>
+            [...d().querySelectorAll('.topbar .page-actions button')].find((b) =>
+              (text(b) ?? '').includes(label),
+            ) ?? null
+          const AI = 'AI 生成…'
+          const seen = {}
+          for (const [key, hash] of [
+            ['编排页', '#/workflows'],
+            ['智能体页', '#/agents'],
+            ['技能页', '#/skills'],
+          ]) {
+            f.contentWindow.location.hash = hash
+            await wait(700)
+            seen[key] = aiBtnOn(AI) !== null
+          }
+          // 从**智能体页**点它：先置意图再改 hash，落到聊天页的起草态且执行者已预选
+          f.contentWindow.location.hash = '#/agents'
+          await wait(700)
+          const btn = aiBtnOn(AI)
+          if (btn === null) {
+            errors.push('智能体页顶栏没有「AI 生成…」——那颗入口没登记进去')
+            return { seen, 跳到聊天页: false }
+          }
+          click(btn)
+          const jumped = await until(() => f.contentWindow.location.hash.includes('/chat'), 40)
+          await wait(600)
+          const pick = d().querySelector('#chat-agent')
+          const chosen = pick
+            ? (pick.querySelector('option[value="' + pick.value + '"]') ?? null)
+            : null
+          const out = {
+            seen,
+            跳到聊天页: jumped,
+            起草态: d().querySelector('#chat-agent') !== null,
+            预选的执行者: (text(chosen) ?? '').trim(),
+          }
+          // 收场：离开聊天页（起草态随之丢掉，不会在库里留下任何东西）
+          f.contentWindow.location.hash = '#/agents'
+          await wait(600)
+          return out
+        })()
+
         // ══════════════ 建任务那一栏：至少不崩 ══════════════
         // ⚠️ 2026-10（D58 第二步）：`#/new` 现在落到「任务」页并**在右栏里**开表单，
         //    所以判据从"主区有内容"改成"右栏里那张表单真的画出来了 + 左边清单还在"

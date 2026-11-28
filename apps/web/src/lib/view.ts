@@ -185,7 +185,9 @@ export const skillReturn = writable<string | null>(null)
  * ★ D324：`'drafter'`（技能生成者）与另外两个生成者并列——三条入口都靠**聊天**问清楚再产出，
  * 只是产物不同（岗位卡 / 编排代码 / 技能）。
  */
-export const pickChatAgentIntent = writable<'workflow-maker' | 'drafter' | null>(null)
+export const pickChatAgentIntent = writable<
+  'workflow-maker' | 'drafter' | 'agent-maker' | null
+>(null)
 
 /** 读地址 → 写四个 store。地址是唯一出处，store 只是它的投影。 */
 function syncRoute(): void {

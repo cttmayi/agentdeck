@@ -21,7 +21,7 @@ import ListRow from '../components/ListRow.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { t } from '../lib/i18n.ts'
   import { paneResize } from '../lib/pane-resize.ts'
-  import { agentReturn } from '../lib/view.ts'
+  import { agentReturn, pickChatAgentIntent } from '../lib/view.ts'
 
   /**
    * 智能体视图 = agent 配置 + runtime 状态。
@@ -283,6 +283,27 @@ import ListRow from '../components/ListRow.svelte'
           creating = false
           selectedId = null
         }
+      },
+    },
+    /**
+     * ★★ D324：「AI 生成…」——把人和**智能体生成者**送进聊天页造候选。
+     *
+     * 为什么补这一颗：这一页原来只有「新建智能体」（**手填**）一条路，而编排页与技能页
+     * 都有一颗「AI 生成…」（生成是**聊出来的**，要来回问几次）。三个生成者里只有智能体
+     * 那个"没有自己的入口"，只能在聊天里被聊出来——使用者点出来的正是这处不对称。
+     *
+     * 链路本身早就在了（D256）：聊天里出「候选智能体」卡片 →（对话头）「生成智能体」→
+     * 入库并过机械定检 → `agentReturn` 跳回这一页、选中那一条。这里补的只是**起点**。
+     * ⚠️ 顺序要紧：**先**置意图、**再**改 hash（反过来只有靠"hashchange 异步派发"这个
+     *   平台细节才成立；真被同步派发时聊天页 `onMount` 读到空意图，表现为"点了没反应"）。
+     */
+    {
+      id: 'ai',
+      label: $t('agents.aiDraftAction'),
+      kind: 'ghost',
+      onActivate: () => {
+        pickChatAgentIntent.set('agent-maker')
+        location.hash = '#/chat'
       },
     },
     {
