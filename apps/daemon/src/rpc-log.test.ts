@@ -197,15 +197,21 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
        * 到底是什么给到 codex 的」——结论行是给校对用的，他要的是内容。
        */
       /*
-       * ★★ D368：正文不再套 `=====` 横幅，而是**紧跟在调用行下面**（空行分隔）——
-       *   "调用 + 它的参数值"，与读一个函数调用一致。
+       * ★★ D368/D369：正文不再套 `=====` 横幅，而是**紧跟在调用行下面**。
+       *   `thread/start` 是一个帧（调用行 + 空行 + 正文在同一条消息里）；
+       *   `turn/start` 是**两个帧**（先 headline、后 payload）⇒ 两条相邻消息：
+       *   `→ turn/start（…）` 然后 `把 a.txt 读完`。两种都算"跟着调用行"。
        */
-      assert.match(
-        text,
-        /→ turn\/start（[^\n]*）\n\n把 a\.txt 读完/u,
-        '正文要紧跟在调用行下面（一个空行分隔），而不是套一条横幅',
+      const turnIdx = msgs.messages.findIndex((m) => m.content.startsWith('→ turn/start（'))
+      assert.ok(turnIdx >= 0, `turn/start 的调用行要在：${text.slice(0, 400)}`)
+      const turnMsg = msgs.messages[turnIdx]!.content
+      const nextMsg = msgs.messages[turnIdx + 1]?.content ?? ''
+      assert.ok(
+        turnMsg.includes('把 a.txt 读完') || nextMsg.trim() === '把 a.txt 读完',
+        `正文要紧跟在调用行下面（同一条消息或紧跟的那条）：${turnMsg} || ${nextMsg}`,
       )
       assert.doesNotMatch(text, /===== 已写入 CLI stdin 的原文/u, '不再是横幅式标题（D368）')
+      assert.doesNotMatch(text, /（见正文）/u, '★ D369：调用行已经打过时，正文只打正文')
 
       /*
        * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在输入点上，

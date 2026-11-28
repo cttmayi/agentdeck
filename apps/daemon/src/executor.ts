@@ -1606,10 +1606,20 @@ export class RunExecutor {
               }
               return
             }
-            // 有正文：调用行 + 空行 + 正文，合成**一条**消息（读起来是"调用与它的参数"）
-            const head = pendingCall ?? `→ ${note.method}（见正文）`
-            pendingCall = null
-            void this.#note(runId, `${head}\n\n${body}`)
+            /*
+             * 有正文：调用行 + 空行 + 正文，合成**一条**消息（读起来是"调用与它的参数值"）。
+             *
+             * ★★ D369（使用者："turn/start 同理去改呀"）：`thread/start` 是**一个帧**带
+             *   调用行 + 正文，`turn/start` 是**两个帧**（先 headline、后 payload）。
+             *   所以正文帧到达时 `pendingCall` 可能已经是 null（调用行已经打过了）——
+             *   那一支只打正文，不能再补一行"（见正文）"。
+             */
+            if (pendingCall !== null) {
+              void this.#note(runId, `${pendingCall}\n\n${body}`)
+              pendingCall = null
+            } else {
+              void this.#note(runId, body)
+            }
             const warn = mismatchWarningOf(note)
             if (warn !== null) void this.#note(runId, warn)
             return
