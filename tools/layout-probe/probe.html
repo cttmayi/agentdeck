@@ -9282,6 +9282,30 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             : null
           const 视口宽 = f.contentWindow.innerWidth
           const 视口高 = f.contentWindow.innerHeight
+          /*
+           * ★★★ D353（使用者："感觉还是很小呢，高度大约只有整屏的（50%），你检查一下呢"）：
+           *   **换一个更高的窗口再量一次**。
+           *
+           * 为什么非要在"高窗口"里量：坏的那一版写的是 `min(76vh, 46rem)`——那个 `46rem`
+           *   上限在任何高于 **968px** 的窗口里都先到，于是"窗口越高、弹窗越显得小"
+           *   （1500 高的窗口里只有 ~850px ≈ 55%）。而在探针默认的 880 高窗口里，
+           *   两种写法差不出 20px ⇒ 判据会**假绿**。只有把窗口临时拉高才能露出原形。
+           *   （探针里改 iframe 尺寸是既有做法，见那几处"窄屏"用例；量完必须还原。）
+           */
+          f.style.height = '1500px'
+          await wait(300)
+          const tallModal = d().querySelector('.modal.full') ?? d().querySelector('.modal')
+          const tr = tallModal ? tallModal.getBoundingClientRect() : null
+          const tallBody = d().querySelector('[data-turn-detail-body]')
+          const tallLog = tallBody
+            ? (tallBody.querySelector('.log-wrap') ?? tallBody).getBoundingClientRect()
+            : null
+          const 高窗_视口高 = f.contentWindow.innerHeight
+          const 高窗_弹窗高 = tr ? Math.round(tr.height) : 0
+          const 高窗_日志区高 = tallLog ? Math.round(tallLog.height) : 0
+          f.style.height = ''
+          await wait(300)
+
           // 关掉：弹窗头那颗「关闭」
           const closer = d().querySelector('.modal-head button')
           if (closer) click(closer)
@@ -9303,6 +9327,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             弹窗有full档: modalEl !== null && modalEl.classList.contains('full'),
             日志区高: 日志区 ? Math.round(日志区.height) : 0,
             日志区宽: 日志区 ? Math.round(日志区.width) : 0,
+            高窗_视口高,
+            高窗_弹窗高,
+            高窗_日志区高,
           }
         })()
 
@@ -9313,10 +9340,35 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.turnDetailSize'] = (() => {
           const m = facts['chat.turnDetailModal']
           if (!m || typeof m !== 'object') return null
-          const keys = ['视口宽', '视口高', '弹窗宽', '弹窗高', '弹窗有full档', '日志区宽', '日志区高']
+          const keys = [
+            '视口宽',
+            '视口高',
+            '弹窗宽',
+            '弹窗高',
+            '弹窗有full档',
+            '日志区宽',
+            '日志区高',
+            '高窗_视口高',
+            '高窗_弹窗高',
+            '高窗_日志区高',
+          ]
           const out = {}
           for (const k of keys) out[k] = m[k]
           return out
+        })()
+
+        /*
+         * ★ D353：**高窗口**那一组单独成一条事实（判"跟视口走"与判"默认窗口够大"是两件事）。
+         *   值是上面那条临时把 iframe 拉到 1500 高时量的，量完已还原。
+         */
+        facts['chat.turnDetailGrowsWithWindow'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          return {
+            高窗_视口高: m['高窗_视口高'],
+            高窗_弹窗高: m['高窗_弹窗高'],
+            高窗_日志区高: m['高窗_日志区高'],
+          }
         })()
 
         /**

@@ -38,6 +38,13 @@
    *     一行常常是"调用工具 + 命令 + 一屏输出"，窄一档就全在折行（D352）。
    */
   export let size: 'default' | 'wide' | 'full' = 'default'
+  /**
+   * ★ D353：**正文自己撑满**（正文里有一块要 `flex: 1` 吃满剩余高度、自己内部滚）。
+   *
+   * 不写它，正文里那块就必须自己算一个确定高度（`calc(100vh - …)` 那种魔法数），
+   * 而算高了会溢出、算矮了留白。设了之后 `.modal-body` 变成 flex 列容器。
+   */
+  export let fillBody = false
   export let ariaLabel = ''
   export let closeLabel = ''
   export let onclose: () => void = () => {}
@@ -105,7 +112,7 @@
     <!-- ★ 正文**自己滚**（头与脚固定）：两栏挑选器可以很高，头部的标题和底部的
          「完成」按钮跟着滚走的话，使用者滚到一半就不知道自己在哪、也不知道怎么
          收尾了。`min-height: 0` 在 CSS 里——flex 子项默认不肯缩到内容以下。 -->
-    <div class="modal-body">
+    <div class="modal-body" class:fill-body={fillBody}>
       <slot />
     </div>
 
