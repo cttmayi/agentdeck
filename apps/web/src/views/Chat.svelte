@@ -1713,48 +1713,45 @@
         {#each activeTurns as turn (turn.id)}
           <article class="turn">
             <!--
-              ★ D320：**这一轮引用了什么**必须看得见，否则"它怎么会知道别的对话里的事"
-              在回看时无从对号。
-              ⚠️ D320/D321 当时把它放在气泡**之上**（"是这句的依据"）；★ D342 使用者说
-              「我觉得顺序不对」⇒ 挪到气泡**之下**（与「已记进它的记忆 · 撤销」同一读法）。
+              ★★ D343（使用者：气泡内顶部）：**这一轮带了哪些料**做成气泡里的**引用块**——
+              像微信/Telegram 的引用回复：先"引用了什么"，再是你的原话。
+              ★ D320：它必须看得见，否则"它怎么会知道别的对话里的事"在回看时无从对号。
+              ⚠️ 位置沿革：D320/D321 在气泡之上 → D342 挪到气泡之下 → D343 挪进气泡顶部。
+                三次都是"同一条信息该摆在哪儿"的判断，最后落在"它属于这条消息"。
+              ⚠️ 这一块是**平台写的注脚**：`user-select: none`（不能被拖选复制成"你说的话"）。
             -->
-            <ChatBubble role="user" who={$t('chat.you')} text={turn.userText} />
-            <!--
-              ★★ D342（使用者：「我觉得顺序不对」）：这一块从**气泡之上**挪到了**气泡之下**——
-              先看到你说了什么，再注一句"这一轮带了这些料"，与隔壁那条「已记进它的记忆 · 撤销」
-              （`.mem-note`）**同一种读法**：同一轮的两条旁注都跟在气泡后面。
-              ★ D337：**这一轮带了什么**必须看得见——
-              否则"它怎么会知道别的对话里的事 / 那份文件" 在回看时无从对号。
-              服务端已经把老记录（`quotedTurns`）映射成 `attachments`，所以这里只认一份。
-            -->
-            {#if (turn.attachments ?? []).length > 0}
-              <p class="quoted-note" data-quoted-note>
-                <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
-                <span class="quoted-note-t">
-                  {#each turn.attachments ?? [] as att (att.id)}
-                    {#if att.kind === 'quote' && att.source.conversationId !== undefined}
-                      <!--
-                        ★ D321：出处**点得回去**。源对话被删了就只写「源对话已删除」——
-                        块本身留着（素材是证据），但那条路已经不存在了。
-                      -->
-                      {#if $conversations.some((c) => c.id === att.source.conversationId)}
-                        <button
-                          type="button"
-                          class="btn btn--link btn--quiet"
-                          data-quoted-jump={att.source.conversationId}
-                          onclick={() => void select(att.source.conversationId ?? '')}
-                        >{att.label}</button>
+            <ChatBubble role="user" who={$t('chat.you')} text={turn.userText}>
+              {#snippet head()}
+              {#if (turn.attachments ?? []).length > 0}
+                <p class="quoted-note" data-quoted-note>
+                  <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
+                  <span class="quoted-note-t">
+                    {#each turn.attachments ?? [] as att (att.id)}
+                      {#if att.kind === 'quote' && att.source.conversationId !== undefined}
+                        <!--
+                          ★ D321：出处**点得回去**。源对话被删了就只写「源对话已删除」——
+                          块本身留着（素材是证据），但那条路已经不存在了。
+                        -->
+                        {#if $conversations.some((c) => c.id === att.source.conversationId)}
+                          <button
+                            type="button"
+                            class="btn btn--link btn--quiet"
+                            data-quoted-jump={att.source.conversationId}
+                            onclick={() => void select(att.source.conversationId ?? '')}
+                          >{att.label}</button>
+                        {:else}
+                          <span data-quoted-gone>{att.label}{$t('chat.quotedSourceGone')}</span>
+                        {/if}
                       {:else}
-                        <span data-quoted-gone>{att.label}{$t('chat.quotedSourceGone')}</span>
+                        <!-- 文件 / 目录：只写名字（落地路径在 chips 的 title 上） -->
+                        <span data-attachment-name>{att.label}</span>
                       {/if}
-                    {:else}
-                      <!-- 文件 / 目录：只写名字（落地路径在 chips 的 title 上） -->
-                      <span data-attachment-name>{att.label}</span>
-                    {/if}
-                  {/each}
-                </span>
-              </p>
-            {/if}
+                    {/each}
+                  </span>
+                </p>
+              {/if}
+              {/snippet}
+            </ChatBubble>
             {#if memNotes[turn.id] !== undefined}
               <p class="mem-note" data-mem-note>
                 <span class="mem-note-k">{$t('chat.memorySaved')}</span>
@@ -2259,13 +2256,28 @@
    *   不填色、不加竖线，就是紧跟气泡的一行小字（同位置的两条旁注该长得一样）。
    *   ⚠️ `.quoted-attached` 那半个选择器随 D339 的 chips 一起没了，一并删（死选择器）。
    */
+  /*
+   * ★★ D343（使用者：气泡内顶部）：它是气泡里的**引用块**，形状照微信/Telegram 的引用回复——
+   * 左边一条 2px 的 accent 竖线 + 一行 `--fs-xs` 淡字，然后才是你的原话。
+   *
+   * 三条硬要求（都量过）：
+   *   · **`user-select: none`**：这是平台写的注脚，不能被拖选复制成"你说过的话"
+   *     （`ChatTurn.userText` 是记忆整理核对你原话的依据，D320 的纪律）；
+   *   · **不填底色**：`--accent-dim` 是**实心强调底**（亮色下等于 `--accent`，D341 那次
+   *     就是把它当淡底用、标签和底色同色看不见）；要强调就靠这条左竖线；
+   *   · 颜色在气泡底（`--surface-2`）上实测：`--text-faint` 4.66:1、`--accent` 4.88:1（都过 4.5）。
+   * 分隔靠"竖线 + 下内距"，不画发丝线：`--line` 在气泡底上只有 1.15:1，画上去等于没画。
+   */
   .quoted-note {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    margin: 0 0 var(--sp-1);
+    margin: 0 0 var(--sp-2);
+    padding-left: var(--sp-2);
+    border-left: 2px solid var(--accent);
     font-size: var(--fs-xs);
     color: var(--text-faint);
+    user-select: none;
   }
   .quoted-note-k {
     color: var(--accent);

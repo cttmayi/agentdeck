@@ -50,6 +50,15 @@
      *    聊天页走的是 `html` 那一路（有 `.markdown` 分类），所以只有沉淀页有这毛病。
      */
     markdown = false,
+    /**
+     * ★ D343：**气泡内顶部那一块**（引用块：这一轮带了哪些料）。
+     *
+     * 为什么放在气泡**里面**、且在最上面：使用者定的形状——「这一轮引用了《…》整段，3 轮」
+     * 就该像微信/Telegram 的引用回复那样，是这条消息的一个**块**，然后才是你的原话。
+     * ⚠️ 调用方要给它 `user-select: none`：它是平台写的注脚，**不能被拖选复制**成
+     * "你说过的话"（`ChatTurn.userText` 是记忆整理核对你原话的依据，D320 的纪律）。
+     */
+    head,
     /** 气泡里的自定义内容（有它就不画 `html`/`text`）。 */
     children,
     /** `who` 那一行右侧的动作（比如聊天/沉淀的「停止」——它属于"这一轮"，不属于气泡内容）。 */
@@ -61,6 +70,7 @@
     text?: string
     pending?: boolean
     markdown?: boolean
+    head?: Snippet
     children?: Snippet
     whoExtra?: Snippet
   } = $props()
@@ -74,11 +84,20 @@
     </div>
   {/if}
   {#if children}
-    <div class="bubble {role}" class:markdown class:pending>{@render children()}</div>
+    <div class="bubble {role}" class:markdown class:pending>
+      {#if head}{@render head()}{/if}
+      {@render children()}
+    </div>
   {:else if html !== ''}
-    <article class="bubble {role} markdown" class:pending>{@html html}</article>
+    <article class="bubble {role} markdown" class:pending>
+      {#if head}{@render head()}{/if}
+      {@html html}
+    </article>
   {:else}
-    <div class="bubble {role}" class:pending>{text}</div>
+    <div class="bubble {role}" class:pending>
+      {#if head}{@render head()}{/if}
+      {text}
+    </div>
   {/if}
 </article>
 

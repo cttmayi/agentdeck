@@ -12556,14 +12556,30 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             引用块: noteEl !== null,
             正文: noteEl ? (text(noteEl) ?? '') : '',
             /*
-             * ★ D342（使用者：「我觉得顺序不对」）：旁注从气泡**之上**挪到了**之下**——
-             *   先看到你说了什么，再注一句"这一轮带了这些料"。
+             * ★ D343（使用者：气泡内顶部）：引用块**在气泡里面**、而且是**正文之前**那一块
+             *   （像微信/Telegram 的引用回复）。沿革：D320 气泡之上 → D342 气泡之下 → 现在气泡内顶部。
              */
-            块在气泡之后:
-              noteEl !== null &&
-              bubbleEl !== null &&
-              children.indexOf(noteEl) > -1 &&
-              children.indexOf(noteEl) > children.indexOf(bubbleEl),
+            在气泡之内: noteEl !== null && noteEl.closest('.bubble.user') !== null,
+            /*
+             * ⚠️ `data-chat-turn` 挂在 ChatBubble 最外层那个 `<article class="turn">` 上，
+             *   不是气泡本身——要判"在气泡里、且在正文之前"必须从 **`.bubble.user`** 起算
+             *   （第一版拿它跟 turn 比，恒 false）。
+             */
+            是正文之前: (() => {
+              if (noteEl === null) return false
+              const b = noteEl.closest('.bubble.user')
+              return b !== null && b.firstElementChild === noteEl
+            })(),
+            /*
+             * ★ D343：这一块是**平台写的注脚**，不能被拖选复制成"你说过的话"
+             *   （`ChatTurn.userText` 是记忆整理核对你原话的依据，D320 的纪律）。
+             */
+            不可选中: noteEl !== null && cs(noteEl).userSelect === 'none',
+            /*
+             * 顺带记一条：`--line` 在气泡底上只有 1.15:1，所以这一块**不画发丝线**，
+             *   靠左竖线与下内距分隔（画了等于没画）。
+             */
+            左竖线: noteEl !== null ? cs(noteEl).borderLeftWidth : '',
           }
         })()
 
@@ -12776,9 +12792,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           facts['chat.quotedBlockOnTurn'] = need('引用过的那一轮有一块"这一轮引用了"', () =>
             quoteProbe.引用块 === true,
           )
-          facts['chat.quotedBlockBelowText'] = need('那块在那一句气泡**之下**（D342）', () =>
-            quoteProbe.块在气泡之后 === true,
-          )
+          facts['chat.quotedBlockInBubble'] = {
+            在气泡之内: quoteProbe.在气泡之内 === true,
+            是正文之前: quoteProbe.是正文之前 === true,
+            不可选中: quoteProbe.不可选中 === true,
+            左竖线: quoteProbe.左竖线,
+          }
           facts['chat.quotedBlockNamesSource'] = need('块里写着出处（源对话的标题）', () =>
             quoteProbe.正文.includes('引用素材源'),
           )
