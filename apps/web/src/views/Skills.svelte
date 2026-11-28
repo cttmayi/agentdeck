@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
+  import { get } from 'svelte/store'
   import {
     loadLocalSkillScan,
     loadSkills,
@@ -10,7 +11,7 @@
     uninstallSkill,
   } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
-  import { showToast } from '../lib/view.ts'
+  import { pickChatAgentIntent, showToast, skillReturn } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
@@ -463,6 +464,23 @@
       disabled: panelOpen,
       onActivate: openPanel,
     },
+    /**
+     * ★★ D324：与编排页那颗「AI 生成…」同一个规格（使用者："仿照编排生成者在聊天界面
+     *   生成编排的过程"）：生成是**聊出来的**（要来回问几次），所以入口把你送到聊天页，
+     *   执行者预选成**技能生成者**，由它按自己的套路问。
+     *
+     * ⚠️ 顺序要紧：**先**置意图、**再**改 hash（反过来靠的是 hashchange 异步派发这个
+     *   平台细节；真被同步派发时聊天页读到空意图，表现是"点了没反应"）。
+     */
+    {
+      id: 'ai',
+      label: $t('skills.aiDraftAction'),
+      kind: 'ghost',
+      onActivate: () => {
+        pickChatAgentIntent.set('drafter')
+        location.hash = '#/chat'
+      },
+    },
     {
       id: 'refresh',
       label: $t('common.refresh'),
@@ -483,6 +501,14 @@
    */
   onMount(() => {
     void loadSkills()
+    /*
+     * ★ D324：聊天里「收进技能库」之后跳到这里，并把这个一次性意图清掉——
+     *   **展开那一行**（与 `agentReturn` 在智能体页选中那一条同一条规格：
+     *   新入库的那条在列表里，不展开就"看不出刚才那一下干了什么"）。
+     */
+    const want = get(skillReturn)
+    skillReturn.set(null)
+    if (want !== null) expanded = want
   })
 
   onDestroy(() => clearPageActions('skills'))
@@ -1233,7 +1259,12 @@
               </td>
             </tr>
           {/if}
-          <tr>
+          <!--
+            ★ D324：行上有两个探针钩子（`data-skill-row` = 这一行的技能 id；展开时多一个
+            `data-skill-open`）。聊天里「收进技能库」会带着一次性意图跳过来并**展开那一行**
+            ——"展开了没有"只能靠 DOM 量（布局类缺陷类型检查看不见）。
+          -->
+          <tr data-skill-row={s.id} data-skill-open={expanded === s.id ? '' : undefined}>
             <td>
               <!-- ★ 与工具页同一个做法：展开入口从行尾挪到首格 chevron——
                    行尾那格只留卸载（和"为什么不能卸"的说明）。真按钮：

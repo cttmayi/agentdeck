@@ -245,6 +245,32 @@ export interface WorkflowCandidateAgent {
   skills: string[]
 }
 
+/**
+ * **候选技能**（D324）：聊天工作目录 `skills-draft/<技能名>/` 里的那一份 + 预检结果。
+ *
+ * 与候选编排 / 候选智能体同一张图纸：生成者写"存储的形状"，人点「收进技能库」才入库。
+ */
+export interface SkillCandidateProblem {
+  level: 'error' | 'warn'
+  message: string
+}
+
+export interface SkillCandidate {
+  /** 子目录名（入库时原样传回）。 */
+  dir: string
+  /** 技能名（= 目录名；kebab-case）。 */
+  name: string
+  /** frontmatter 的 `description`（"这技能干什么"；缺省空串）。 */
+  description: string
+  /** 正文行数。 */
+  bodyLines: number
+  /** 除 SKILL.md 之外的支持文件（相对路径）。 */
+  files: string[]
+  problems: SkillCandidateProblem[]
+  /** 绝对路径（"打开目录"用）。 */
+  absDir: string
+}
+
 /** **候选智能体**（D256）：聊天工作目录 `agent-draft/<岗位名>/` 里的那一份 + 预检结果。 */
 export interface AgentCandidateProblem {
   level: 'error' | 'warn'

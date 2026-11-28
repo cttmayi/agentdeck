@@ -172,7 +172,20 @@ export const wfAgentReturn = writable<string | null>(null)
  */
 export const agentReturn = writable<string | null>(null)
 
-export const pickChatAgentIntent = writable<'workflow-maker' | null>(null)
+/**
+ * ★ D324：**一次性意图：切到技能页并展开这一条**。
+ *
+ * 用法：聊天里「收进技能库」落库成功后写它、再 `location.hash = '#/skills'`；
+ * 技能页挂载时读一次并清掉（与 `agentReturn` 同一个规格：**不是持久设置**）。
+ * 为什么需要它：入库那条在列表里，不展开就"看不出刚才那一下干了什么"。
+ */
+export const skillReturn = writable<string | null>(null)
+
+/**
+ * ★ D324：`'drafter'`（技能生成者）与另外两个生成者并列——三条入口都靠**聊天**问清楚再产出，
+ * 只是产物不同（岗位卡 / 编排代码 / 技能）。
+ */
+export const pickChatAgentIntent = writable<'workflow-maker' | 'drafter' | null>(null)
 
 /** 读地址 → 写四个 store。地址是唯一出处，store 只是它的投影。 */
 function syncRoute(): void {

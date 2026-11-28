@@ -548,8 +548,27 @@
         })
       }
 
+      /**
+       * ★★ D324：把"跑到哪了"也打到 **Chrome 的 stderr**（`--enable-logging=stderr`）。
+       *
+       * 为什么要有这条：探针挂住时 dump 是**空的**（`--dump-dom` 只在虚拟预算耗尽时写），
+       * 于是外面只看到"没在超时前给出结果"，一个事实都读不到——而真正的信息（挂在哪一段）
+       * 在页面里。第一版就为这个白跑了两轮 7 分钟。
+       * ⚠️ 打的是**事实键名**，不是事实内容（内容里有中文长串，混进日志不好读）。
+       */
+      function say(step) {
+        try {
+          console.log(`PROBE-STEP ${step}`)
+        } catch {}
+      }
+
       function publish(done) {
         document.getElementById('out').textContent = JSON.stringify({ errors, facts, done }, null, 1)
+        say(
+          `${done ? 'DONE' : '进度'} 共 ${Object.keys(facts).length} 条事实${done ? '' : '（未完）'}` +
+            `　最后几条：${JSON.stringify(Object.keys(facts).slice(-3))}`,
+        )
+
       }
 
       /** 轮询等待条件成立；拿不到就返回 false（调用方自己记一条 error）。 */
@@ -11522,7 +11541,32 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const sameRow = (a, b) => rowOf(a).top < rowOf(b).bottom && rowOf(b).top < rowOf(a).bottom
           const buttons = [...head.querySelectorAll(':scope > button')]
           if (buttons.length < 2 || !sameRow(input, buttons[0]) || !sameRow(input, buttons[1])) {
-            errors.push('改名输入框与「保存/取消」不在同一排（flex-basis 0 没生效）')
+            /*
+             * ★ D324 加「收进技能库」那颗按钮时这条红了：栏头动作多了 1 颗 ⇒ 第 1 列变窄
+             *   ⇒ 改名输入 + 保存/取消 折行。诊断要**量出宽度与位置**，否则只能看到一句
+             *   "不在同一排"（第一轮我就是靠猜的）。
+             */
+            const rect = (el) => {
+              const r = rowOf(el)
+              return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), w: Math.round(r.width) }
+            }
+            errors.push(
+              '改名输入框与「保存/取消」不在同一排（flex-basis 0 没生效）' +
+                JSON.stringify({
+                  输入框: rect(input),
+                  按钮数: buttons.length,
+                  按钮: buttons.map(rect),
+                  栏头文字块: rect(head),
+                  栏头动作: (() => {
+                    const a = d().querySelector('.detail-pane .chat-head .detail-actions')
+                    return a ? rect(a) : null
+                  })(),
+                  栏头: (() => {
+                    const h = d().querySelector('.detail-pane .chat-head')
+                    return h ? rect(h) : null
+                  })(),
+                }),
+            )
             return false
           }
           if (input.getBoundingClientRect().right > head.getBoundingClientRect().right + 1) {
@@ -13360,6 +13404,219 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             同名要确认: sameNameAsked === true,
             同名诊断: sameNameDiag,
             取消后没多一条: extraAfterCancel === 1,
+          }
+        })()
+
+        // ══════════════ 技能生成者（D324）：候选技能卡片 + 收进技能库 ══════════════
+        /**
+         * 使用者（D324）："你先仿照编排生成者在聊天界面生成编排的过程，来实现技能生成者
+         * 和相关流程"——所以这两条判据与上面那两条**同构**：
+         *   ① 技能生成者在聊天工作目录里把候选写成存储的形状（`skills-draft/<技能名>/`）；
+         *   ② 聊天里出现卡片：正文行数 / 支持文件 / 能不能收；
+         *   ③ 顶栏「收进技能库」⇒ 落库 + **跳技能页**（同名先问覆盖）。
+         *
+         * 夹具走真路径：把内置技能生成者改挂 generic（= 探针的假 agent-cli），发一句带记号的
+         * prompt ⇒ 假 CLI 把候选目录写进 `$PWD`（= 这条对话的工作目录）。
+         */
+        const skCard = () => d().querySelector('[data-sk-candidates]')
+        function skAdoptBtn() {
+          return d().querySelector('[data-sk-adopt-action]') ?? null
+        }
+
+        facts['chat.skCandidateCard'] = await (async () => {
+          const agents = (await f.contentWindow.fetch('/api/agents').then((r) => r.json())).agents ?? []
+          const maker = agents.find((a) => a.slot === 'drafter')
+          if (!maker) {
+            errors.push('找不到内置技能生成者（drafter）')
+            return null
+          }
+          // 内置的 runtimeKey 是 'default'（这台 daemon 上是真 claude）⇒ 先改挂 generic
+          const patched = await f.contentWindow.fetch(
+            `/api/agents/${encodeURIComponent(maker.id)}`,
+            {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ runtimeKey: 'generic' }),
+            },
+          )
+          if (!patched.ok) {
+            errors.push(`把技能生成者改挂 generic 失败（HTTP ${patched.status}）`)
+            return null
+          }
+          const newBtn = [...d().querySelectorAll('.topbar .page-actions button')].find((b) =>
+            (text(b) ?? '').includes('新建对话'),
+          )
+          if (!newBtn) {
+            errors.push('聊天页顶栏没有「新对话」——走不了技能生成者那条真实路径')
+            return null
+          }
+          click(newBtn)
+          await wait(300)
+          const sel = d().querySelector('#chat-agent')
+          const opt = sel === null
+            ? null
+            : [...sel.querySelectorAll('option')].find(
+                (o) => o.getAttribute('value') === `agent:${maker.id}`,
+              )
+          if (!sel || !opt) {
+            errors.push('新对话的下拉里没有技能生成者（它必须能当对话执行者）')
+            return null
+          }
+          sel.value = opt.getAttribute('value')
+          sel.dispatchEvent(new Event('change', { bubbles: true }))
+          await wait(250)
+          const input = d().querySelector('.detail-pane [data-composer] .composer-input')
+          const send = d().querySelector('.detail-pane [data-composer-send]')
+          if (!input || !send) {
+            errors.push('选了技能生成者之后没有输入条（ChatComposer 没渲染）')
+            return null
+          }
+          input.value = '探针：造技能\nPROBE-SKILL-DRAFT 帮我做个周报技能'
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          await wait(60)
+          send.click()
+          const deadline = Date.now() + 15000
+          for (;;) {
+            if (skCard() !== null) break
+            if (Date.now() > deadline) {
+              errors.push('技能生成者跑完之后聊天里没出现候选技能卡片')
+              return null
+            }
+            await wait(100)
+          }
+          const card = skCard()
+          const adoptBtn = skAdoptBtn()
+          const convList = (await f.contentWindow.fetch('/api/conversations').then((r) => r.json()))
+            .items ?? []
+          const conv = convList.find((c) => (c.title ?? '').includes('探针：造技能')) ?? null
+          const files = conv === null
+            ? null
+            : await f.contentWindow
+                .fetch(`/api/conversations/${encodeURIComponent(conv.id)}/files`)
+                .then((r) => r.json())
+                .catch(() => null)
+          return {
+            卡片在: card !== null,
+            标题: (text(card?.querySelector('[data-sk-candidate-name]')) ?? '').trim(),
+            元信息: (text(card?.querySelector('[data-sk-candidate-meta]')) ?? '').trim(),
+            摘要: (text(card?.querySelector('.sk-card-summary')) ?? '').trim(),
+            没有报错: card?.querySelectorAll('.sk-problem.bad').length === 0,
+            收进可点: adoptBtn !== null && adoptBtn.disabled === false,
+            有打开目录: !!card?.querySelector('[data-sk-open-dir]'),
+            工作目录顶层: (files?.entries ?? []).map((e) => e.name ?? e.path),
+            // ★ 技能生成者在聊天里也要拿到 skill 那包资料（骨架/支持文件的写法在里面）
+            资料包: await materialPacksOf(conv),
+          }
+        })()
+
+        facts['chat.skAdopt'] = await (async () => {
+          const adoptBtn = skAdoptBtn()
+          if (!adoptBtn) return null
+          click(adoptBtn)
+          const jumped = await until(
+            () => f.contentWindow.location.hash.includes('/skills'),
+            80,
+          )
+          const skillsOf = async () =>
+            (await f.contentWindow.fetch('/api/skills').then((r) => r.json())).skills ?? []
+          let created = null
+          let expandedRow = false
+          for (let i = 0; i < 40 && created === null; i += 1) {
+            const all = await skillsOf()
+            created = all.find((s) => s.name === 'probe-weekly-digest') ?? null
+            if (created === null) await wait(150)
+          }
+          /*
+           * 跳过去之后，那一行要**被展开**（一次性意图 `skillReturn`：不展开就看不出刚做了什么）。
+           * 等它在页面上出现再判——刚切页时列表可能还没渲染完（与上面"回聊天页找那一行"同一个坑）。
+           */
+          let rowDiag = null
+          let rowSeen = false
+          if (created) {
+            for (let i = 0; i < 30; i += 1) {
+              // ⚠️ 技能表格在 `.main-panel-body` 里，**不在** `.detail-pane`（那是安装面板）
+              const row = d().querySelector(`[data-skill-row="${created.id}"]`)
+              if (row !== null) {
+                rowSeen = true
+                expandedRow = row.hasAttribute('data-skill-open')
+                if (expandedRow) break
+              }
+              await wait(150)
+            }
+            if (!expandedRow) {
+              const row = d().querySelector(`[data-skill-row="${created.id}"]`)
+              rowDiag = {
+                行在: row !== null,
+                属性: row === null ? null : row.getAttribute('data-skill-open'),
+                页面上的行: [...d().querySelectorAll('[data-skill-row]')].map((r) =>
+                  (r.getAttribute('data-skill-row') ?? '').slice(-6),
+                ),
+                这一条id: created.id.slice(-6),
+                hash: f.contentWindow.location.hash,
+                页头: (text(d().querySelector('.detail-pane .detail-head h2')) ?? '').trim(),
+              }
+            }
+          }
+          // 同名再收一次 ⇒ 先问人（与编排那条同一要求）
+          let sameNameAsked = null
+          let sameNameDiag = null
+          let countAfterCancel = null
+          if (created) {
+            f.contentWindow.location.hash = '#/chat'
+            await until(() => !!d().querySelector('.list-pane'), 60)
+            let row = null
+            for (let i = 0; i < 20 && row === null; i += 1) {
+              row =
+                [...d().querySelectorAll('.list-pane .list-row-main')].find((b) =>
+                  (text(b) ?? '').includes('探针：造技能'),
+                ) ?? null
+              if (row === null) await wait(150)
+            }
+            if (row === null) {
+              sameNameDiag = { 原因: '回聊天页之后找不到那条对话的行' }
+            }
+            if (row) {
+              click(row)
+              await until(() => skAdoptBtn() !== null, 80)
+              const again = skAdoptBtn()
+              if (again === null) sameNameDiag = { 原因: '回到对话后「收进技能库」没出来' }
+              if (again) {
+                click(again)
+                sameNameAsked = await until(() => !!d().querySelector('.modal'), 60)
+                sameNameDiag = {
+                  按钮禁用: again.disabled,
+                  行内报错: (text(d().querySelector('[data-sk-adopt-error]')) ?? '').trim(),
+                  卡片在: skCard() !== null,
+                }
+                const cancel = [...d().querySelectorAll('.modal button')].find((b) =>
+                  /取消|关闭/.test(text(b) ?? ''),
+                )
+                if (cancel) click(cancel)
+                await wait(300)
+                countAfterCancel = (await skillsOf()).filter(
+                  (s) => s.name === 'probe-weekly-digest',
+                ).length
+              }
+            }
+          }
+          // 收尾：删掉探针造出来的这条技能（别把夹具留在库里）
+          if (created) {
+            await f.contentWindow.fetch(`/api/skills/${encodeURIComponent(created.id)}`, {
+              method: 'DELETE',
+            })
+          }
+          return {
+            跳到技能页: jumped,
+            // ★ 技能页的表格头是 `.main-panel-head h2`（这一页没有 `.detail-head`，那是安装面板）
+            技能页标题: (text(d().querySelector('.main-panel-head h2')) ?? '').trim(),
+            落库: created !== null,
+            来源mine: created?.source === 'mine',
+            行画出来了: rowSeen,
+            展开了那一行: expandedRow,
+            展开诊断: rowDiag,
+            同名要确认: sameNameAsked === true,
+            同名诊断: sameNameDiag,
+            取消后没多一条: countAfterCancel === 1,
           }
         })()
 

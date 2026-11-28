@@ -144,15 +144,20 @@ async function readVersion(path: string): Promise<string> {
  *   · 编排生成者 → `orchestration`（代码与原语）+ `agent`（内建智能体怎么写）+ `skill`
  *     （内建人自带技能的格式）。少后两包，它只能从 api.md 目录树里那两行猜。
  *   · 智能体生成者 → `agent` + `skill`（它写的候选里就有配套技能）。
- *   · 起草者（drafter）→ 空：它的素材与资料都由沉淀那条链写进**起草 run** 的
- *     `material/`（素材 + `material/skill/`，D257），往聊天目录里再塞一份会让
- *     "这次的依据在哪"出现两种答案。
+ *   · 技能生成者（drafter）→ `skill`（★ D324：它现在也会在**聊天**里造技能，
+ *     产物是 `skills-draft/<技能名>/`，而做法（骨架、支持文件、入库前定检什么）
+ *     全在 `material/skill/format.md` + `checklist.md` 里——不落这两份，它只能凭印象写，
+ *     写出来的东西会在入库那一步被定检拦下）。
+ *     ⚠️ 这条**只管聊天那条路**：沉淀那条链不走这里（它自己调 `seedDrafterMaterial`
+ *     把资料并排落在素材旁边，D257），所以"两种依据"这个担心不成立。
  *
  * ⚠️ 返回空数组 = 这个 agent 不是生成者，**什么都不写**（普通对话的工作目录不该多出 `material/`）。
  */
 export function materialPackForSlot(slot: string | null | undefined): MaterialPack[] {
   if (slot === 'workflow-maker') return ['orchestration', 'agent', 'skill']
   if (slot === 'agent-maker') return ['agent', 'skill']
+  // ★ D324：聊天里造技能同样要读 skill 那包资料（骨架与入库前定检都在里面）
+  if (slot === 'drafter') return ['skill']
   return []
 }
 

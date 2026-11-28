@@ -13,6 +13,7 @@ import {
   type QuotedConversation,
   type WorkflowCandidate,
   type AgentCandidate,
+  type SkillCandidate,
   type Issue,
   type LocalSkillDirsState,
   type RunSummary,
@@ -92,6 +93,11 @@ export interface ChatDetail {
    * 与候选编排同一张图纸；点「生成智能体」才入库（建智能体 + 配套技能）。
    */
   agentCandidates?: AgentCandidate[]
+  /**
+   * ★ D324：聊天工作目录里的**候选技能**（`skills-draft/<技能名>/`）＋ 预检结果。
+   * 与候选编排/候选智能体同一张图纸；点「收进技能库」才入库。
+   */
+  skillCandidates?: SkillCandidate[]
 }
 
 /** 全部对话，最近说过话的在前（顺序由服务端定，界面不重排）。 */

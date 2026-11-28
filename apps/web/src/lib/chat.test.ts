@@ -91,10 +91,13 @@ describe('新对话的下拉：skill 是执行者的另一条入口', () => {
   test('挂在**内置岗位**身上的 skill 算"没人挂"——它们不能被选来聊天', () => {
     /*
      * ⚠️ 2026-11（S4，D127）：这条原来叫"挂在审核者身上的 skill 算没人挂"——判据是
-     *   `role === 'reviewer'` 的人不能出现在下拉里。**角色退场**之后，唯一进不来的
-     *   是**平台内置岗位**（起草者 / 记忆整理 / 沉淀审核者）；用户建的 agent 一律能聊。
+     *   `role === 'reviewer'` 的人不能出现在下拉里。**角色退场**之后，进不来的是
+     *   **没有 chat 接入点的平台成员**（记忆整理者 / 沉淀审核者）；用户建的 agent 一律能聊。
+     *
+     * ★ D324：这里原来用**起草者**当例子，现在技能生成者接了 `chat`（技能页「AI 生成…」
+     *   要能进聊天页造技能）⇒ 换成记忆整理者。判据本身没变：**看接入点，不数内置岗位个数**。
      */
-    const withDrafter = [...executors, agent('r1', '起草者', ['s2'], 'drafter')]
+    const withDrafter = [...executors, agent('r1', '记忆整理者', ['s2'], 'memory-tidy')]
     const out = executorChoices(withDrafter, skills, null, true)
     assert.equal(out.some((c) => c.value === 'agent:r1'), false, '内置岗位不能出现在下拉里')
     // s2 仍然没有"能聊的人"挂着 ⇒ 它的选项不带主人，选的时候落到当前那个人身上
@@ -126,10 +129,13 @@ describe('新对话的下拉：skill 是执行者的另一条入口', () => {
     const withWf = [...executors, agent('w1', '编排生成者', [], 'workflow-maker')]
     const out = executorChoices(withWf, skills, null, true)
     assert.equal(out.some((c) => c.value === 'agent:w1'), true, '编排生成者要在下拉里')
-    // 起草者仍然进不来（集合是**只能**往里加的那一份，不是"所有内置")
-    const withDrafter2 = [...executors, agent('d1', '起草者', [], 'drafter')]
+    /*
+     * ★ D324：这里原来断言"起草者仍然进不来"。技能生成者接了 `chat`（技能页「AI 生成…」），
+     *   所以换成**记忆整理者**——判据是"接入点里有 chat"，不是"内置的都不行"。
+     */
+    const withTidy2 = [...executors, agent('d1', '记忆整理者', [], 'memory-tidy')]
     assert.equal(
-      executorChoices(withDrafter2, skills, null, true).some((c) => c.value === 'agent:d1'),
+      executorChoices(withTidy2, skills, null, true).some((c) => c.value === 'agent:d1'),
       false,
     )
   })
@@ -327,12 +333,15 @@ describe('★ 能聊天 = 接入点里有 chat（一处定义，三处都读它�
     assert.equal(executorChoices([taskOnly], [], null, true).length, 0)
   })
 
-  test('★ 老 daemon（没有 entries）按内置岗位名单兜底：生成者能聊，起草者不能', () => {
+  test('★ 老 daemon（没有 entries）按内置岗位名单兜底：三个生成者能聊，记忆整理者不能', () => {
     const maker = { id: 'm1', name: 'm1', skillIds: [], builtin: true, builtinKind: 'agent-maker' } as unknown as Agent
+    // ★ D324：技能生成者也在名单里（技能页「AI 生成…」要在老 daemon 上也能进聊天页造技能）
     const drafter = { id: 'd1', name: 'd1', skillIds: [], builtin: true, builtinKind: 'drafter' } as unknown as Agent
+    const tidy = { id: 't1', name: 't1', skillIds: [], builtin: true, builtinKind: 'memory-tidy' } as unknown as Agent
     const plain = { id: 'p1', name: 'p1', skillIds: [] } as unknown as Agent
     assert.equal(canChatAgent(maker), true)
-    assert.equal(canChatAgent(drafter), false)
+    assert.equal(canChatAgent(drafter), true)
+    assert.equal(canChatAgent(tidy), false, '记忆整理者没有 chat 接入点')
     assert.equal(canChatAgent(plain), true, '用户建的一律能聊')
   })
 

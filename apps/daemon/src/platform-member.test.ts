@@ -78,9 +78,14 @@ describe('接入点 entries：谁能叫它（多选）', () => {
     assert.deepEqual(entriesOf(user), ['chat', 'task', 'workflow'])
     assert.equal(canChat(user) && canBeDispatched(user) && canBeReferencedByWorkflow(user), true)
 
+    /*
+     * ★★ D324：技能生成者也接了 `chat`——技能页「AI 生成…」把人和它一起送到聊天页
+     *   （造技能是"问清楚 → 写候选 → 人点收进技能库"）。从前它是空的，那条入口点下去
+     *   会被 `agent_no_chat` 打回。
+     */
     const drafter = member({ name: 'd', builtin: true, builtinKind: 'drafter' })
-    assert.deepEqual(entriesOf(drafter), ['action:skill-draft'])
-    assert.equal(canChat(drafter), false)
+    assert.deepEqual(entriesOf(drafter), ['chat', 'action:skill-draft'])
+    assert.equal(canChat(drafter), true, 'D324：它要在聊天里造技能')
     assert.equal(canBeDispatched(drafter), false, '平台成员默认不接业务任务')
     assert.equal(canBeReferencedByWorkflow(drafter), false, '平台成员默认不进编排候选')
     assert.equal(canBeCalledByAction(drafter, 'skill-draft'), true)
@@ -143,7 +148,8 @@ describe('迁移：把推导结果写进数据（幂等、不删老字段、半�
 
       const legacy = (await store.listAgents(WS)).find((a) => a.name === '老起草者')!
       assert.equal(legacy.owner, 'platform', '老形态按老字段推出归属')
-      assert.deepEqual(legacy.entries, ['action:skill-draft'], '并按老字段推出接入点')
+      // ★ D324：技能生成者现在也接 `chat`（接入点由出厂表派生，迁移跟着一起变）
+      assert.deepEqual(legacy.entries, ['chat', 'action:skill-draft'], '并按老字段推出接入点')
       assert.equal(legacy.builtin, true, '⚠️ 老字段保留（回滚只需发旧版代码）')
       assert.equal(legacy.builtinKind, 'drafter', '同上——迁移只补新字段，不删旧的')
 

@@ -78,7 +78,12 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
       undefined,
       'D154：记录上不再有 builtin / builtinKind（那是"写坏一半"的来源）',
     )
-    assert.deepEqual(drafter.entries, ['action:skill-draft'], '它的接入点是注册表派生的')
+    /*
+     * ★ D324：技能生成者多了 `chat`（技能页「AI 生成…」把它送进聊天页造技能）。
+     * 接入点是注册表派生的（`PLATFORM_MEMBER_ENTRIES.drafter`），所以这里顺带钉住顺序：
+     * 动作在前、非动作在后。
+     */
+    assert.deepEqual(drafter.entries, ['chat', 'action:skill-draft'], '它的接入点是注册表派生的')
     assert.equal(drafter.name, DRAFTER_NAME)
     // ★ 2026-11（D111）：存储的是**组装前**正文（平台守则运行时拼）
     assert.equal(drafter.instructions, DRAFTER_INSTRUCTIONS_BODY)

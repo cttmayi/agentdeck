@@ -262,7 +262,18 @@ export const DRAFTER_INSTRUCTIONS_BODY =
   '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
   '`checklist.md` 是入库前平台会逐条体检的项——**写法以这两份资料为准**，照着写，别等入库被拒再改。' +
   '\n\n如果这一轮另外**注入了一份技能**（例如 distilly / skill-creator），它可以当参考' +
-  '（流程、写法习惯），但**产物形状与硬要求仍以上面的资料为准**——两者冲突时听资料的。'
+  '（流程、写法习惯），但**产物形状与硬要求仍以上面的资料为准**——两者冲突时听资料的。' +
+  /*
+   * ★★ D324（使用者："你先仿照编排生成者在聊天界面生成编排的过程，来实现技能生成者和
+   *   相关流程"）：它现在**也会在聊天里造技能**（技能页「AI 生成…」那条入口）。
+   *
+   *   身份只加**一句指路**，为什么这么短：`agent-conduct.test.ts` 钉着"身份要短（<600 字符）
+   *   ——规则已经交给资料与任务书"。**怎么写**（骨架、支持文件、名字）在 `material/skill/`
+   *   里（聊天那条路现在也给它落这包资料，`materialPackForSlot`），**写到哪**必须说，
+   *   因为"候选落点"是这一轮的产出契约、资料里没有、任务书也没有（聊天投递的就是
+   *   使用者那句话）。落点在沉淀那条链上是另一处（任务书会给）——所以这里写"聊天里"。
+   */
+  '\n\n聊天里造技能（人从技能页来找你）时：产物落 `skills-draft/<技能名>/`，只写候选、不入库。'
 export const DRAFTER_INSTRUCTIONS = withConduct(DRAFTER_INSTRUCTIONS_BODY)
 /**
  * ★ D257：加"先读 `material/skill/`"之前的默认（分批第 191 批那份）。
@@ -299,6 +310,21 @@ export const DRAFTER_INSTRUCTIONS_INJECTED = withConduct(
     '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
     '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
     '`checklist.md` 是入库前平台会逐条体检的项——照着写，别等入库被拒再改。',
+)
+
+/**
+ * ★ D324：加"两种场合"之前的那一份（D279 之后、D324 之前）。
+ *
+ * 必须逐字登记进 `DRAFTER_INSTRUCTIONS_HISTORY`：老工作区里那条记录的正文就是它，
+ * 不认它的话自愈永远判"不是默认"（D273 那条坑就是这么来的——四个方向都认才算认出来）。
+ */
+export const DRAFTER_INSTRUCTIONS_PRE_D324 = withConduct(
+  '你是平台内置的技能生成者：把素材写成一条可复用的 skill。素材不足以支撑时如实说，不要硬凑。' +
+    '\n\n**动笔之前**先读工作目录里的 `material/skill/README.md`：`format.md` 是这条 skill 的' +
+    '形状（frontmatter 的 `name` 必须是 kebab-case、`description` 必填、支持文件怎么放），' +
+    '`checklist.md` 是入库前平台会逐条体检的项——**写法以这两份资料为准**，照着写，别等入库被拒再改。' +
+    '\n\n如果这一轮另外**注入了一份技能**（例如 distilly / skill-creator），它可以当参考' +
+    '（流程、写法习惯），但**产物形状与硬要求仍以上面的资料为准**——两者冲突时听资料的。',
 )
 
 /** 内置「记忆整理者」的默认名字（与起草者同一套：名字可改，认的是 `builtin` + `role`）。 */
@@ -1467,6 +1493,8 @@ export const DRAFTER_INSTRUCTIONS_HISTORY: readonly string[] = [
   "你是平台内置的起草者：**照着你被注入的那份技能**把素材写成一条可复用的 skill。素材不足以支撑时如实说，不要硬凑。",
   // D279：撤门禁之前那一版（「你是平台内置的技能生成者：照着你被注入的那份技能…」）
   DRAFTER_INSTRUCTIONS_INJECTED,
+  // D324：加"两种场合"（聊天里造技能）之前的那一份
+  DRAFTER_INSTRUCTIONS_PRE_D324,
 ]
 
 /**

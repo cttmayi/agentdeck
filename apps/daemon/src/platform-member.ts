@@ -159,9 +159,17 @@ export function parseUserEntries(
  * 见 `PLATFORM_MEMBER_ENTRIES` 下面那句。
  */
 export const PLATFORM_MEMBER_PLAIN_ENTRIES: Record<BuiltinKind, readonly MemberEntry[]> = {
-  drafter: [],
+  /*
+   * ★ D324：**技能生成者也接了 `chat`**。从前它是空的（它只在沉淀那条链上被平台叫起，
+   *   使用者没有入口找它）；现在技能页「AI 生成…」把人和它一起送到聊天页，
+   *   于是它必须能当对话执行者——否则那条入口点下去会被 `agent_no_chat` 打回。
+   *
+   *   ⚠️ 与「智能体生成者 / 编排生成者」同一档：三个生成者都靠**聊天**问清楚再产出，
+   *      只是产物不同（岗位卡 / 编排代码 / 技能）。记忆整理者仍然没有 chat。
+   */
+  drafter: ['chat'],
   'memory-tidy': [],
-  // 两个生成者要能在聊天里起草，所以有 chat；起草者与整理者各走各的页面按钮。
+  // 两个生成者要能在聊天里起草，所以有 chat；记忆整理者走自己的页面按钮。
   'agent-maker': ['chat'],
   'workflow-maker': ['chat'],
   /*

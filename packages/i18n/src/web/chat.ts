@@ -598,6 +598,33 @@ export const chatText = {
     en: 'There is already a workflow named “{name}”. Replace it? Its code and its {n} inline agents are replaced wholesale (agents missing from this draft are deleted).',
   },
   'chat.wfOverwriteConfirm': { zh: '覆盖它', en: 'Replace' },
+  /*
+   * ★★ D324：候选技能（技能生成者在聊天里写 `skills-draft/<技能名>/`）。
+   * 与上面那几行候选编排同一套话——这两张卡是同一张图纸，文案不该长成两种样子。
+   */
+  /**
+   * ⚠️ 界面文案不加解释（`ui-style.md`）：这里只说"能收 / 不能收 + 名字"。
+   */
+  'chat.skReadyTitle': { zh: '可收的技能「{name}」', en: 'Skill “{name}” ready to add' },
+  'chat.skBlockedTitle': { zh: '还收不了「{name}」', en: '“{name}” can’t be added yet' },
+  'chat.skOpenDir': { zh: '打开目录', en: 'Open folder' },
+  'chat.skOpenDirFailed': { zh: '打不开目录：{error}', en: 'Cannot open the folder: {error}' },
+  'chat.skMeta': {
+    zh: '正文 {lines} 行 · {n} 个支持文件{names}',
+    en: 'Body {lines} lines · {n} support files{names}',
+  },
+  'chat.skAdopt': { zh: '收进技能库', en: 'Add to skills' },
+  'chat.skAdoptDisabledHint': {
+    zh: '技能生成者写出可收的候选技能之后才能收进技能库',
+    en: 'Available once the generator has produced an adoptable skill draft',
+  },
+  'chat.skAdopted': { zh: '已收进技能库「{name}」', en: 'Added “{name}” to skills' },
+  'chat.skOverwriteTitle': { zh: '同名技能已存在', en: 'A skill with that name exists' },
+  'chat.skOverwriteBody': {
+    zh: '库里已经有一条叫「{name}」的技能（你自己提炼的那条）。要用这次的生成覆盖它吗？它的正文与 {n} 个支持文件会被整份替换。',
+    en: 'There is already a skill named “{name}” (the one you distilled). Replace it? Its body and its {n} support files are replaced wholesale.',
+  },
+  'chat.skOverwriteConfirm': { zh: '覆盖它', en: 'Replace' },
   // ── 候选智能体卡片（2026-11，D256）──
   /*
    * 与候选编排卡片（`chat.wf*`）同一张图纸：生成者把候选写成存储形状放进工作目录，

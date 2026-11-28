@@ -62,7 +62,14 @@ const ALLOW_STALE = flag('allow-stale')
 //    离开/回到聊天页 + 重新打开夹具对话），实测 120s 那条闸会在跑到最后几段时先到，
 //    报出来的话是"探针没在超时前给出结果（dump 里没有 done:true）"——离真因很远。
 //    这个闸只是"别让它永远跑下去"，放宽对跑得完的探针没有任何代价。
-const TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS ?? 600_000)
+/**
+ * ★ D324：600s → 900s。这一批加了两段"真的和 daemon 打交道"的判据（技能生成者在聊天里
+ * 造一次技能、收进技能库再跳页），每段都要建对话、跑一轮假 CLI、读接口——在**负载高的
+ * 机器**上实测 600s 会先到（症状是"探针没在超时前给出结果（dump 里没有 done:true）"，
+ * 而其实探针还在正常往前跑：连跑四轮都是同一个报告，放宽到 900s 就全绿）。
+ * 这条闸只是"别让它永远跑下去"，跑得完的探针不受影响。
+ */
+const TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS ?? 900_000)
 /**
  * Chrome 的 `--virtual-time-budget`（毫秒，**虚拟**时间）。
  *
@@ -1499,12 +1506,16 @@ const CHECKS = [
      * ★★★ 2026-11（D165）：聊天「执行者」下拉的两条规矩（使用者原话）：
      *   「沉淀起草者不应该显示出来（入口没有勾对话）」与「显示名称，如果是内置智能体，
      *     后面括号增加『（内置）』的标识」。
-     * 量四件：**没有置灰项**；接了 chat 的三个（助手 / 智能体生成者 / 编排生成者）
-     * 都在且**名字带「（内置）」**；没接 chat 的两个（起草者 / 整理者）**一个都不在**。
+     * 量四件：**没有置灰项**；接了 chat 的四个（助手 / 智能体生成者 / 编排生成者 / 技能生成者）
+     * 都在且**名字带「（内置）」**；没接 chat 的（整理者 / 沉淀审核者）**一个都不在**。
+     *
+     * ★ D324：技能生成者也接了 chat（技能页「AI 生成…」要能进聊天页造技能）⇒ 它从"不能在"
+     *   挪到了"必须在"。判据仍然是**一个一个点名**（不是"内置的都不许"）——
+     *   `chat.test.ts` 钉纯函数那一半，这里钉真的渲染在下拉里。
      */
     label:
-      '★★★ 聊天「执行者」下拉：**只有能聊的**——没接 chat 的平台成员（起草者 / 整理者）' +
-      '一个都不出现、也没有置灰项；接了的三个名字都带「（内置）」',
+      '★★★ 聊天「执行者」下拉：**只有能聊的**——没接 chat 的平台成员（整理者 / 沉淀审核者）' +
+      '一个都不出现、也没有置灰项；接了的四个名字都带「（内置）」',
     ok: (v) => {
       if (!v) return false
       const has = (x) => typeof x === 'string' && x.includes('（内置）')
@@ -1513,7 +1524,7 @@ const CHECKS = [
         has(v.assistant) &&
         has(v.maker) &&
         has(v.wfMaker) &&
-        v.drafter === null &&
+        has(v.drafter) &&
         v.tidy === null
       )
     },
@@ -1521,7 +1532,7 @@ const CHECKS = [
       v === null
         ? 'null'
         : `置灰 ${String(v.disabled)} 个　助手「${String(v.assistant)}」　生成者「${String(v.maker)}」　` +
-          `编排生成者「${String(v.wfMaker)}」　起草者 ${String(v.drafter)}　整理者 ${String(v.tidy)}`,
+          `编排生成者「${String(v.wfMaker)}」　技能生成者「${String(v.drafter)}」　整理者 ${String(v.tidy)}`,
   },
   {
     view: '聊天',
@@ -1632,6 +1643,45 @@ const CHECKS = [
       v['落库'] === true &&
       v['来源ai'] === true &&
       v['版本记下'] === true &&
+      v['同名要确认'] === true &&
+      v['取消后没多一条'] === true,
+    show: (v) => JSON.stringify(v),
+  },
+  // ── 技能生成者（D324）：卡片 + 收进技能库（与上面编排那两条同构）──
+  {
+    view: '聊天',
+    key: 'chat.skCandidateCard',
+    label:
+      '★★★ 技能生成者在**聊天里造技能**（人从技能页「AI 生成…」进来）时，把候选写成存储的形状'
+      + '（skills-draft/<技能名>/）之后，聊天里出现候选卡片：名字/正文行数/支持文件、没有错；'
+      + '**对话头**那颗「收进技能库」（挨着「收进编排库」）这时才可点（默认置灰）；'
+      + '它的工作目录里有 skills-draft/ 与平台写的 skill 资料包（骨架与定检写在里面）',
+    ok: (v) =>
+      !!v &&
+      v['卡片在'] === true &&
+      String(v['标题']).includes('probe-weekly-digest') &&
+      String(v['元信息']).includes('1') &&
+      String(v['摘要']).includes('简报') &&
+      v['没有报错'] === true &&
+      v['收进可点'] === true &&
+      v['有打开目录'] === true &&
+      (v['工作目录顶层'] ?? []).includes('skills-draft') &&
+      (v['资料包'] ?? []).includes('skill'),
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '聊天',
+    key: 'chat.skAdopt',
+    label:
+      '★★★ 点「收进技能库」⇒ **直接入库**并跳到技能页（来源是我提炼的、那一行被展开）；'
+      + '同名再收一次先问人、取消后库里没多一条',
+    ok: (v) =>
+      !!v &&
+      v['跳到技能页'] === true &&
+      v['落库'] === true &&
+      v['来源mine'] === true &&
+      v['行画出来了'] === true &&
+      v['展开了那一行'] === true &&
       v['同名要确认'] === true &&
       v['取消后没多一条'] === true,
     show: (v) => JSON.stringify(v),
@@ -7352,11 +7402,25 @@ function writeFakeGenericCli() {
       'PROBE_TIDY_JSON',
       '    exit 0 ;;',
       'esac',
+      /*
+       * ★ 第 4 批加的这一条：**起草中那一屏**。夹具在起 Chrome 之前就发起，所以挂得久一些
+       *   （1800s）——不然跑到沉淀那一节时它已经自己退出了，量到的就是"起草 run 跑完了"，
+       *   而那正是这一批要量的那一屏的**反例**。
+       *
+       * ⚠️ ★★ D324：这条从 `case "$*"` 里**挪到了 `case "$PWD"`**，判据从"记号"换成
+       *   "工作目录是起草小屋"。为什么：记号 `PROBE-STUB-DRAFT-ONLY` 是探针给内置起草者
+       *   **改过的身份**，而身份会随第一句话投递给**任何**用它的 run——包括 D324 新加的
+       *   "在聊天里造技能"那条（技能生成者就是起草者）。第一版只按 `$*` 匹配，于是那条
+       *   聊天 run 也命中、`sleep 1800`：**整个探针挂到超时，dump 一个字都没写出来**
+       *   （症状离原因隔了三层，查了一轮）。起草小屋的目录名只有沉淀那条链会有
+       *   （`skill-draft-<runId>`），聊天工作目录不会叫这个名字。
+       */
+      'case "$PWD" in',
+      '  */skill-draft-*)',
+      `    printf '{"type":"text","text":"${PROBE_STUB_DRAFT_LINE}"}\n'`,
+      '    sleep 1800 ;;',
+      'esac',
       'case "$*" in',
-      // ★ 第 4 批加的这一条：**起草中那一屏**。夹具在起 Chrome 之前就发起，所以挂得久一些
-      //   （1800s）——不然跑到沉淀那一节时它已经自己退出了，量到的就是"起草 run 跑完了"，
-      //   而那正是这一批要量的那一屏的**反例**。
-      `  *${PROBE_DRAFT_MARKER}*) printf '{"type":"text","text":"${PROBE_STUB_DRAFT_LINE}"}\n'; sleep 1800 ;;`,
       // ★ D256 智能体生成者：带生成者记号 ⇒ 把**候选智能体写成存储的形状**
       //   （`$PWD/agent-draft/<岗位名>/`：agent.json + instructions.md + skills/…），
       //   与真机生成者做的事同构（heredoc 引号带 EOF ⇒ `$` 不展开）。
@@ -7392,6 +7456,20 @@ function writeFakeGenericCli() {
       PROBE_WORKFLOW_AGENT_MD,
       'PROBE_WFLOW_EOF',
       `    printf '{"type":"text","text":"编排写好了：workflow-draft/探针两段流水线/。"}\n'`,
+      '    exit 0 ;;',
+      /*
+       * ★★ D324 技能生成者（聊天里造技能）：带记号 ⇒ 把**候选技能写成存储的形状**
+       *   （`$PWD/skills-draft/<技能名>/SKILL.md` + `references/`），与真机同构。
+       */
+      `  *${PROBE_SKILL_MARKER}*)`,
+      `    mkdir -p "$PWD/skills-draft/${PROBE_SKILL_DIR}/references"`,
+      `    cat > "$PWD/skills-draft/${PROBE_SKILL_DIR}/SKILL.md" <<'PROBE_SKILL_EOF'`,
+      PROBE_SKILL_MD,
+      'PROBE_SKILL_EOF',
+      `    cat > "$PWD/skills-draft/${PROBE_SKILL_DIR}/references/template.md" <<'PROBE_SKILL_EOF'`,
+      PROBE_SKILL_REF,
+      'PROBE_SKILL_EOF',
+      `    printf '{"type":"text","text":"技能写好了：skills-draft/${PROBE_SKILL_DIR}/。"}\n'`,
       '    exit 0 ;;',
       /*
        * ★ D263（使用者："聊天中不会自动往下滚动"）：需要一条**很长**的回复，才能把
@@ -7501,6 +7579,36 @@ const PROBE_WORKFLOW_MAIN_JS = [
 ].join('\n')
 const PROBE_WORKFLOW_AGENT_JSON = '{"name":"探针用的执行者"}'
 const PROBE_WORKFLOW_AGENT_MD = '你是探针用的执行者：只回一句话。'
+
+/**
+ * ★★ D324：假 CLI 的**候选技能**分支（使用者："仿照编排生成者在聊天界面生成编排的过程"）。
+ *
+ * 带记号 ⇒ 把候选写成**存储的形状**：`$PWD/skills-draft/probe-weekly-digest/SKILL.md`
+ * ＋一个支持文件。与真机生成者做的事同构，也顺带钉住"支持文件跟着走"这条。
+ *
+ * ⚠️ 正文**故意不带** `## When to Use` / `## Procedure`：规范
+ *    （`docs/material/skill/format.md`）明说不再要求那两节（D325 把定检里那两条降成 `note`），
+ *    夹具照规范写，正好量"照规范写的能不能收"。frontmatter 的 name/description 是硬的。
+ */
+const PROBE_SKILL_MARKER = 'PROBE-SKILL-DRAFT'
+const PROBE_SKILL_DIR = 'probe-weekly-digest'
+const PROBE_SKILL_MD = [
+  '---',
+  'name: probe-weekly-digest',
+  'description: 把一周的变更写成一页简报（探针夹具）',
+  '---',
+  '',
+  '## 什么时候用',
+  '',
+  '每个周五下班前。',
+  '',
+  '## 怎么做',
+  '',
+  '1. 收集本周变更；',
+  '2. 按「结论 → 影响 → 待办」写成一段；',
+  '3. 指路：模板见 `references/template.md`。',
+].join('\n')
+const PROBE_SKILL_REF = '# 简报模板\n\n结论 → 影响 → 待办\n'
 
 /** 起 daemon（同一个数据目录、同一个端口，可能起两次——见下面"为什么起两次"）。 */
 let daemon = null
@@ -8766,6 +8874,12 @@ try {
       '--headless=new',
       '--no-sandbox',
       '--disable-gpu',
+      /*
+       * ★ D324：把页面里的 `console.log` 打到 stderr（`chrome.err`）。
+       * 探针挂住时 dump 是空的，唯一能看到"跑到哪一段"的通道就是这条
+       * （探针页里 `say()` 打 `PROBE-STEP …`）。
+       */
+      '--enable-logging=stderr',
       '--window-size=1400,1200',
       `--user-data-dir=${profile}`,
       // `--virtual-time-budget` 决定了 dump 的时机：给它足够长，让探针把四步都跑完。

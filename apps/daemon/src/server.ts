@@ -111,6 +111,9 @@ import { readCandidate, readCandidates } from './workflow-candidate.ts'
 import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
+// ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
+import { readSkillCandidate, readSkillCandidates } from './skill-candidate.ts'
+import { adoptSkillCandidate } from './skill-adopt.ts'
 import { bundledMaterialVersion, seedDrafterMaterial } from './material-seed.ts'
 // ★ D278：内置智能体要用的第三方技能**随包 vendor**（不联网现装）
 import { VENDORED_DRAFT_SKILL_NAMES } from './vendor-skills.ts'
@@ -8325,6 +8328,11 @@ async function injectedSkillsOf(
          * ⚠️ 预检只是**省一次往返**：入库那一刻服务端会重新校验（不信任界面）。
          */
         let workflowCandidates: Awaited<ReturnType<typeof readCandidates>> = []
+        /**
+         * ★ D324：**候选技能**（工作目录 `skills-draft/<技能名>/` 里那些，带校验结果）。
+         * 与上面那两份同一套：界面画卡片，入库那一刻服务端重新校验。
+         */
+        let skillCandidates: Awaited<ReturnType<typeof readSkillCandidates>> = []
         {
           const dir = resolveWorkDir({
             requested: conversation.workDir,
@@ -8336,6 +8344,7 @@ async function injectedSkillsOf(
           workflowCandidates = await readCandidates(dir, await workflowReferenceNames()).catch(
             () => [],
           )
+          skillCandidates = await readSkillCandidates(dir).catch(() => [])
         }
         sendJson(res, 200, {
           conversation,
@@ -8343,6 +8352,7 @@ async function injectedSkillsOf(
           workDir: conversation.workDir ?? lastRun?.workDir ?? null,
           agentCandidates,
           workflowCandidates,
+          skillCandidates,
         })
         return
       }
@@ -8649,6 +8659,135 @@ async function injectedSkillsOf(
       else workflows.push(adopted.workflow)
       await saveWorkflow(options.dataDir, adopted.workflow)
       sendJson(res, 201, { workflow: adopted.workflow })
+      return
+    }
+
+    /*
+     * ── 技能生成者：候选技能（D324）──
+     *
+     * 与「候选编排」同一套形状（D255）：生成者把候选写成**存储的形状**（聊天工作目录
+     * `skills-draft/<技能名>/`），人看过之后点一次按钮才入库。
+     *
+     *   GET  …/skill-candidates   预检（界面刷新用；对话详情里也带一份）
+     *   POST …/skill-adopt        { dir, overwrite?, existingId? } —— 校验 + 落库 + git
+     *
+     * ⚠️ 只有「技能生成者」的对话能入库（判据是**槽位表**，与智能体生成者/编排生成者同一条）：
+     *   别的 agent 往工作目录里放一个同名目录不是"生成技能"，这条接口不替它背书。
+     */
+    const skillCandidatesMatch = /^\/api\/conversations\/([^/]+)\/skill-candidates$/.exec(path)
+    if (req.method === 'GET' && skillCandidatesMatch) {
+      const id = skillCandidatesMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      sendJson(res, 200, { candidates: await readSkillCandidates(dir) })
+      return
+    }
+
+    const skillAdoptMatch = /^\/api\/conversations\/([^/]+)\/skill-adopt$/.exec(path)
+    if (req.method === 'POST' && skillAdoptMatch) {
+      const id = skillAdoptMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const skillSlots = await loadSlotTable(store, workspaceId)
+      const makerId = skillSlots['drafter'] ?? null
+      if (makerId === null || (conversation.agentId as string) !== makerId) {
+        sendJson(res, 400, {
+          error: '只有「技能生成者」的对话能收技能（这条对话的执行者不是它）',
+          code: 'skill_adopt_not_maker',
+        })
+        return
+      }
+      const body = (await readJsonBody(req)) as {
+        dir?: unknown
+        overwrite?: unknown
+        existingId?: unknown
+      }
+      const dirName = typeof body?.dir === 'string' ? body.dir : ''
+      if (dirName.trim() === '') {
+        sendJson(res, 400, { error: '需要 dir（候选目录名）', code: 'skill_candidate_required' })
+        return
+      }
+      const workDir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const candidate = await readSkillCandidate(workDir, dirName)
+      // 技能库没有"常驻清单"（列表每次从 store 读），所以同名只在这里查一次
+      const skillsNow = await store.listSkills(workspaceId)
+      const sameName = skillsNow.find(
+        (it) => it.workspaceId === workspaceId && it.name.trim() === candidate.name.trim(),
+      )
+      const overwrite = body.overwrite === true
+      const existingId = typeof body.existingId === 'string' ? body.existingId : undefined
+      /*
+       * 同名分两种，处置不同（都是从 D80 那条"安装的是外部内容、平台不碰"读出来的）：
+       *   · 同名的是一条**安装来的**技能 ⇒ 不许覆盖，请换名字（否则会把外部内容就地改掉）；
+       *   · 同名的是一条**你自己的**技能 ⇒ 先问人，再按 `existingId` 原地替换（换内容不换身份）。
+       */
+      if (sameName !== undefined && sameName.source !== 'mine') {
+        sendJson(res, 409, {
+          error: `库里已有一条同名的技能「${sameName.name}」（${sameName.source === 'local' ? '从本地装的' : '从远端装的'}），平台不覆盖外部内容`,
+          code: 'skill_name_installed',
+          existing: { id: sameName.id, name: sameName.name, source: sameName.source },
+        })
+        return
+      }
+      if (sameName !== undefined && !(overwrite && existingId === (sameName.id as string))) {
+        sendJson(res, 409, {
+          error: `库里已有一条同名技能「${sameName.name}」`,
+          code: 'skill_name_taken',
+          existing: { id: sameName.id, name: sameName.name, source: sameName.source },
+        })
+        return
+      }
+      const adopted = await adoptSkillCandidate({
+        store,
+        dataDir: options.dataDir,
+        workDir,
+        dir: dirName,
+        workspaceId,
+        conversationId: conversation.id,
+        skillsMineRoot,
+        scratchDir: join(options.dataDir, 'tmp'),
+        ...(overwrite && existingId !== undefined ? { existingId } : {}),
+      })
+      if (!adopted.ok) {
+        if (adopted.reason === 'invalid') {
+          sendJson(res, 400, {
+            error: '这条候选还收不了',
+            code: 'skill_candidate_invalid',
+            problems: adopted.candidate.problems,
+            candidate: adopted.candidate,
+          })
+        } else if (adopted.reason === 'exec_check') {
+          sendJson(res, 400, {
+            error:
+              `机械定检没过（${adopted.items.length} 项），这些都是确定性问题，改好再入库：` +
+              adopted.items.map((it) => `${it.target}：${it.detail}`).join('；'),
+            code: 'exec_check_failed',
+            items: adopted.items,
+          })
+        } else {
+          sendJson(res, 400, { error: adopted.message, code: 'invalid_skill' })
+        }
+        return
+      }
+      info(`技能生成者：${adopted.skill.name} 入库（${adopted.checkNote}）`)
+      sendJson(res, 201, { skill: adopted.skill, versioning: adopted.versioning })
       return
     }
 

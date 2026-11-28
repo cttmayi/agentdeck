@@ -83,7 +83,7 @@ export type DraftPick = {
  *
  * ⚠️ 判据是**内置岗位**（2026-11，S4/D127 之前是角色）：用户建的 agent 一律能聊天；
  *    内置的那几个只放行**聊天型岗位**（`CHAT_CAPABLE_BUILTIN_KINDS`：智能体生成者、
- *    编排生成者——它们的全部工作就是"在聊天里问清楚、产出草稿"）。起草者 / 记忆整理 /
+ *    编排生成者、技能生成者——它们的全部工作就是"在聊天里问清楚、产出草稿"）。记忆整理 /
  *    沉淀审核者不放行——它们按素材写文件或整理东西，聊天对它们没有意义。
  *
  *    判据写**等值集合**（`kind === null || CHAT_CAPABLE_BUILTIN_KINDS.includes(kind)`），
@@ -100,11 +100,13 @@ export type DraftPick = {
 /**
  * 能聊天的**内置岗位**（2026-11，D127 / D135）。
  *
- * ⚠️ 与 daemon 的 `CHAT_CAPABLE_BUILTINS`（`apps/daemon/src/server.ts`）是同一份口径，
+ * ★ D324：加 `drafter`（技能生成者）——技能页「AI 生成…」那条入口就是"在聊天里造技能"。
+ *
+ * ⚠️ 与 daemon 的 `PLATFORM_MEMBER_PLAIN_ENTRIES`（`apps/daemon/src/platform-member.ts`）是同一份口径，
  *    必须一起改：那边放行、这边不给选项 ⇒ 界面上"它明明能聊却选不到"；反过来
  *    ⇒ 选得到、发出去被 400 打回。两处都写**等值集合**，不写"不是起草者"这种排除式。
  */
-export const CHAT_CAPABLE_BUILTIN_KINDS = ['agent-maker', 'workflow-maker'] as const
+export const CHAT_CAPABLE_BUILTIN_KINDS = ['agent-maker', 'workflow-maker', 'drafter'] as const
 
 /**
  * ★ 2026-11（D152）：**能不能当对话执行者**——界面侧**唯一**的那句话。

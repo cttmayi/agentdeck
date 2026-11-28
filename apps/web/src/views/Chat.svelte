@@ -18,12 +18,15 @@
   import ChatSettings from '../components/ChatSettings.svelte'
   import ChatAgentCandidates from '../components/ChatAgentCandidates.svelte'
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
+  import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
   import {
     ApiError,
     api,
     type Agent,
     type ChatTurnView,
     type Conversation,
+    type Skill,
+    type SkillCandidate,
     type Workflow,
     type WorkflowCandidate,
   } from '../lib/api.ts'
@@ -49,6 +52,7 @@
     goCrystallize,
     pickChatAgentIntent,
     showToast,
+    skillReturn,
     wfAgentReturn,
   } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -67,6 +71,7 @@
     identity,
     loadConversations,
     loadError,
+    loadSkills,
     loadWorkflows,
     loading,
     openConversation,
@@ -382,6 +387,79 @@
   }
 
   /**
+   * ★★ D324：**收进技能库**——与 `adoptWorkflow()` 同一套三步。
+   *
+   *   成功 ⇒ 落库 + 重拉技能列表 + 跳技能页并选中那一条（一次性意图 `skillReturn`）；
+   *   同名 ⇒ 把服务端的 `409 + { code, existing }` 翻译成**确认框**；
+   *   失败 ⇒ 错误显示在**那张卡片**上（动作在顶栏，人还得能看见是哪条候选、卡在哪）。
+   *
+   * ⚠️ 同名的两种情形服务端分得很清（`skill_name_installed` / `skill_name_taken`）：
+   *   前者是"库里那条是从远端/本地装的"，平台**不覆盖外部内容**（改名字再来）；
+   *   后者是"你自己的一条"，问一句即可原地替换。
+   */
+  async function adoptSkill(
+    candidate: SkillCandidate,
+    overwrite?: { existingId: string },
+  ): Promise<void> {
+    if (skAdopting !== '') return
+    skAdopting = candidate.dir
+    skAdoptErrors = { ...skAdoptErrors, [candidate.dir]: '' }
+    try {
+      const out = await api<{ skill: Skill }>(
+        `/api/conversations/${encodeURIComponent($activeConversationId ?? '')}/skill-adopt`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            dir: candidate.dir,
+            ...(overwrite === undefined ? {} : { overwrite: true, existingId: overwrite.existingId }),
+          }),
+        },
+      )
+      // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
+      await loadSkills()
+      showToast($t('chat.skAdopted', { name: out.skill.name }))
+      skillReturn.set(out.skill.id)
+      location.hash = '#/skills'
+    } catch (err) {
+      const body =
+        err instanceof ApiError && err.status === 409
+          ? (err.body as {
+              code?: unknown
+              existing?: { id?: unknown; name?: unknown; source?: unknown }
+            } | null)
+          : null
+      if (body?.code === 'skill_name_installed') {
+        skAdoptErrors = { ...skAdoptErrors, [candidate.dir]: err instanceof Error ? err.message : String(err) }
+        return
+      }
+      if (body?.code === 'skill_name_taken' && typeof body.existing?.id === 'string') {
+        const existingId = body.existing.id
+        const ok = await askConfirm({
+          title: $t('chat.skOverwriteTitle', { name: candidate.name }),
+          message: $t('chat.skOverwriteBody', {
+            name: candidate.name,
+            n: String(candidate.files.length),
+          }),
+          confirmLabel: $t('chat.skOverwriteConfirm'),
+          danger: true,
+        })
+        if (ok) {
+          skAdopting = ''
+          await adoptSkill(candidate, { existingId })
+          return
+        }
+        return
+      }
+      skAdoptErrors = {
+        ...skAdoptErrors,
+        [candidate.dir]: err instanceof Error ? err.message : String(err),
+      }
+    } finally {
+      skAdopting = ''
+    }
+  }
+
+  /**
    * 打开「整理成记忆」。
    *
    * ★ 分批第 243 批：这一页**不再自己拼候选**。整理的内容由一条分析 run 产出
@@ -419,6 +497,17 @@
    *   · 有候选但体检不过（`error` 级问题）⇒ 同样置灰（收了也会被服务端拒，卡片上写着原因）；
    *   · 可以收 ⇒ 点它 = 收**最新那条**（候选按新到旧排，卡片第一张就是它）。
    */
+  /**
+   * ★★ D324：**候选技能**（技能生成者在聊天里写下的 `skills-draft/<技能名>/`）。
+   * 与候选编排同一套：卡片画"写成了什么"，顶栏那颗按钮才是动作。
+   */
+  $: skCandidates = detail?.skillCandidates ?? []
+  $: skAdoptTarget = (() => {
+    const newest = skCandidates[0]
+    if (newest === undefined) return null
+    return newest.problems.some((p) => p.level === 'error') ? null : newest
+  })()
+
   $: wfCandidates = detail?.workflowCandidates ?? []
   $: wfAdoptTarget = (() => {
     const newest = wfCandidates[0]
@@ -502,6 +591,9 @@
   let wfAdopting = ''
   /** 收失败时那一行错（键 = `dir`，卡片上原样显示）。 */
   let wfAdoptErrors: Record<string, string> = {}
+  /** ★ D324：候选技能的同一对状态（正在收 / 收失败的错）。 */
+  let skAdopting = ''
+  let skAdoptErrors: Record<string, string> = {}
   $: activeTurns = detail?.turns ?? []
   $: activeConversation = detail?.conversation ?? null
   $: liveTurn = activeTurns.find((turn) => turn.runId === $chatLiveRunId) ?? null
@@ -1560,6 +1652,16 @@
             <EntityId id={activeConversation.id} />
           </span>
         </div>
+        <!--
+          ★★ D324：**改名态下这一排整个收起来**。
+          改名时栏头第 1 列要装下「输入框 + 保存 + 取消」，而动作那一列是 `auto`（按内容长）。
+          多出「收进技能库」之后这一列宽了 100 多像素，第 1 列被挤窄 ⇒ 改名输入框与
+          保存/取消**折成两排**（探针 `chat.renameByClickTitle` 当场红了，D324 实测）。
+          收起是符合语义的：改名是这一页的**编辑态**，那一刻唯一有意义的两颗就是保存/取消。
+          ⚠️ 不是"删掉动作"：退出改名它们原样回来（与 D214 那条"置灰别拿掉"不冲突——
+             那条说的是"能不能点"，这条说的是"现在是不是在改名"）。
+        -->
+        {#if !renaming}
         <div class="detail-actions pane-actions">
           <!--
             ★ 分批第 262 批：「整理成记忆…」在「沉淀技能」**左侧**（使用者定的位置）。
@@ -1602,6 +1704,23 @@
           >
             {wfAdopting !== '' ? $t('common.saving') : $t('chat.wfAdopt')}
           </button>
+          <!--
+            ★★ D324：**「收进技能库」**——与「收进编排库」并排（同一层级的动作）。
+            技能生成者在聊天里写下候选（`skills-draft/<技能名>/`），这里才把它落库；
+            没有候选时**在、但置灰**（位置不动、语义明确，D214）；同名覆盖的确认在
+            `adoptSkill()` 里。
+          -->
+          <button
+            class="btn btn--ghost"
+            data-sk-adopt-action
+            disabled={skAdoptTarget === null || skAdopting !== ''}
+            title={skAdoptTarget === null ? $t('chat.skAdoptDisabledHint') : ''}
+            onclick={() => {
+              if (skAdoptTarget !== null) void adoptSkill(skAdoptTarget)
+            }}
+          >
+            {skAdopting !== '' ? $t('common.saving') : $t('chat.skAdopt')}
+          </button>
           <!-- D80：会话级「沉淀技能&智能体」——至少有一轮已结束才可用。
                它与任务页那一格读**同一个词条**（`crystallize.title` / `crystallize.optimize`
                各一处，但文案一致）：同一个功能在两处叫两个名字是这一族缺陷的老来源。 -->
@@ -1633,6 +1752,7 @@
             {$t('chat.delete')}
           </button>
         </div>
+        {/if}
       </div>
 
       <!--
@@ -1868,6 +1988,9 @@
         <!-- ★ D260：卡片只管"它写成了什么"；动作在顶栏（`page-actions` 的 adopt-workflow） -->
         {#if wfCandidates.length > 0}
           <ChatWorkflowCandidates candidates={wfCandidates} errorByDir={wfAdoptErrors} />
+        {/if}
+        {#if skCandidates.length > 0}
+          <ChatSkillCandidates candidates={skCandidates} errorByDir={skAdoptErrors} />
         {/if}
         {/if}
       {/snippet}

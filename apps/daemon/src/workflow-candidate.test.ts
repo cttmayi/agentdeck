@@ -232,8 +232,11 @@ describe('资料落盘（material）', () => {
   test('★★ 哪几类生成者读哪几包：按"它写什么"发（编排生成者三包）', () => {
     assert.deepEqual(materialPackForSlot('workflow-maker'), ['orchestration', 'agent', 'skill'])
     assert.deepEqual(materialPackForSlot('agent-maker'), ['agent', 'skill'])
-    // 起草者的素材归沉淀那条链（`crystallize-material.ts` + `seedDrafterMaterial`），不在这里发
-    assert.deepEqual(materialPackForSlot('drafter'), [])
+    /*
+     * ★ D324：技能生成者在**聊天**里造技能，也要读 skill 那包（骨架与入库前定检在里面）。
+     *   沉淀那条链的素材仍归 `crystallize-material.ts` + `seedDrafterMaterial`——两条路不同。
+     */
+    assert.deepEqual(materialPackForSlot('drafter'), ['skill'])
     assert.deepEqual(materialPackForSlot('memory-tidy'), [])
     assert.deepEqual(materialPackForSlot(null), [])
   })
