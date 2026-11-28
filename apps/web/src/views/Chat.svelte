@@ -20,15 +20,10 @@
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
   import {
-    ApiError,
     api,
     type Agent,
     type ChatTurnView,
     type Conversation,
-    type Skill,
-    type SkillCandidate,
-    type Workflow,
-    type WorkflowCandidate,
   } from '../lib/api.ts'
   import { t } from '../lib/i18n.ts'
   import { renderMarkdown } from '../lib/markdown.ts'
@@ -71,8 +66,6 @@
     identity,
     loadConversations,
     loadError,
-    loadSkills,
-    loadWorkflows,
     loading,
     openConversation,
     renameConversation,
@@ -318,146 +311,11 @@
     }
   }
 
-  /**
-   * **收进编排库**（2026-11 D255 的动作；D260 从卡片搬到顶栏，逻辑原样搬过来）。
-   *
-   * 三条行为不变：
-   *   · 成功 ⇒ 直接入库、重拉列表、跳编排编辑页并选中那一条（一次性意图 `wfAgentReturn`）；
-   *   · 同名 ⇒ 先把服务端的 `409 + { code, existing }` 翻译成**确认框**（写明覆盖会换掉什么）；
-   *   · 失败 ⇒ 错误显示在**那张卡片**上（动作在顶栏，人还得能看见是哪条候选、卡在哪）。
+  /*
+   * ★★ D327：`adoptWorkflow()` / `adoptSkill()` 搬进各自那张卡片
+   * （`ChatWorkflowCandidates.svelte` / `ChatSkillCandidates.svelte`）——按钮长在候选旁边，
+   * 状态也跟着住进组件；页面只决定"落库之后跳哪一页"。
    */
-  async function adoptWorkflow(
-    candidate: WorkflowCandidate,
-    overwrite?: { existingId: string },
-  ): Promise<void> {
-    if (wfAdopting !== '') return
-    wfAdopting = candidate.dir
-    wfAdoptErrors = { ...wfAdoptErrors, [candidate.dir]: '' }
-    try {
-      const out = await api<{ workflow: Workflow }>(
-        `/api/conversations/${encodeURIComponent($activeConversationId ?? '')}/workflow-adopt`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            dir: candidate.dir,
-            ...(overwrite === undefined ? {} : { overwrite: true, existingId: overwrite.existingId }),
-          }),
-        },
-      )
-      // 写动作成功后界面跟着数据走：先重拉列表，再交给页面跳转
-      await loadWorkflows()
-      showToast($t('chat.wfAdopted', { name: out.workflow.name }))
-      wfAgentReturn.set(out.workflow.id)
-      location.hash = '#/workflows'
-    } catch (err) {
-      /*
-       * 同名：**先问人**（用户拍板"如果有同名，要提示是否覆盖"）。
-       * 服务端只回 `409 + { code, existing }`；这里读**结构化的错误体**
-       * （`ApiError.body`），不 parse 错误文案——文案是给人看的，会改。
-       */
-      const body =
-        err instanceof ApiError && err.status === 409
-          ? (err.body as { code?: unknown; existing?: { id?: unknown; name?: unknown } } | null)
-          : null
-      if (body?.code === 'workflow_name_taken' && typeof body.existing?.id === 'string') {
-        const existingId = body.existing.id
-        const ok = await askConfirm({
-          title: $t('chat.wfOverwriteTitle', { name: candidate.name }),
-          message: $t('chat.wfOverwriteBody', {
-            name: candidate.name,
-            n: String(candidate.agents.length),
-          }),
-          confirmLabel: $t('chat.wfOverwriteConfirm'),
-          danger: true,
-        })
-        if (ok) {
-          wfAdopting = ''
-          await adoptWorkflow(candidate, { existingId })
-          return
-        }
-        return
-      }
-      wfAdoptErrors = {
-        ...wfAdoptErrors,
-        [candidate.dir]: err instanceof Error ? err.message : String(err),
-      }
-    } finally {
-      wfAdopting = ''
-    }
-  }
-
-  /**
-   * ★★ D324：**收进技能库**——与 `adoptWorkflow()` 同一套三步。
-   *
-   *   成功 ⇒ 落库 + 重拉技能列表 + 跳技能页并选中那一条（一次性意图 `skillReturn`）；
-   *   同名 ⇒ 把服务端的 `409 + { code, existing }` 翻译成**确认框**；
-   *   失败 ⇒ 错误显示在**那张卡片**上（动作在顶栏，人还得能看见是哪条候选、卡在哪）。
-   *
-   * ⚠️ 同名的两种情形服务端分得很清（`skill_name_installed` / `skill_name_taken`）：
-   *   前者是"库里那条是从远端/本地装的"，平台**不覆盖外部内容**（改名字再来）；
-   *   后者是"你自己的一条"，问一句即可原地替换。
-   */
-  async function adoptSkill(
-    candidate: SkillCandidate,
-    overwrite?: { existingId: string },
-  ): Promise<void> {
-    if (skAdopting !== '') return
-    skAdopting = candidate.dir
-    skAdoptErrors = { ...skAdoptErrors, [candidate.dir]: '' }
-    try {
-      const out = await api<{ skill: Skill }>(
-        `/api/conversations/${encodeURIComponent($activeConversationId ?? '')}/skill-adopt`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            dir: candidate.dir,
-            ...(overwrite === undefined ? {} : { overwrite: true, existingId: overwrite.existingId }),
-          }),
-        },
-      )
-      // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
-      await loadSkills()
-      showToast($t('chat.skAdopted', { name: out.skill.name }))
-      skillReturn.set(out.skill.id)
-      location.hash = '#/skills'
-    } catch (err) {
-      const body =
-        err instanceof ApiError && err.status === 409
-          ? (err.body as {
-              code?: unknown
-              existing?: { id?: unknown; name?: unknown; source?: unknown }
-            } | null)
-          : null
-      if (body?.code === 'skill_name_installed') {
-        skAdoptErrors = { ...skAdoptErrors, [candidate.dir]: err instanceof Error ? err.message : String(err) }
-        return
-      }
-      if (body?.code === 'skill_name_taken' && typeof body.existing?.id === 'string') {
-        const existingId = body.existing.id
-        const ok = await askConfirm({
-          title: $t('chat.skOverwriteTitle', { name: candidate.name }),
-          message: $t('chat.skOverwriteBody', {
-            name: candidate.name,
-            n: String(candidate.files.length),
-          }),
-          confirmLabel: $t('chat.skOverwriteConfirm'),
-          danger: true,
-        })
-        if (ok) {
-          skAdopting = ''
-          await adoptSkill(candidate, { existingId })
-          return
-        }
-        return
-      }
-      skAdoptErrors = {
-        ...skAdoptErrors,
-        [candidate.dir]: err instanceof Error ? err.message : String(err),
-      }
-    } finally {
-      skAdopting = ''
-    }
-  }
 
   /**
    * 打开「整理成记忆」。
@@ -502,18 +360,8 @@
    * 与候选编排同一套：卡片画"写成了什么"，顶栏那颗按钮才是动作。
    */
   $: skCandidates = detail?.skillCandidates ?? []
-  $: skAdoptTarget = (() => {
-    const newest = skCandidates[0]
-    if (newest === undefined) return null
-    return newest.problems.some((p) => p.level === 'error') ? null : newest
-  })()
 
   $: wfCandidates = detail?.workflowCandidates ?? []
-  $: wfAdoptTarget = (() => {
-    const newest = wfCandidates[0]
-    if (newest === undefined) return null
-    return newest.problems.some((p) => p.level === 'error') ? null : newest
-  })()
   /**
    * ★ 2026-11（D263，使用者："聊天中不会自动往下滚动呢（建议如果滚动条在最下面，
    *   有新消息就要自动往下滚动）"）：**贴着底就走，滚上去了就别抢**。
@@ -587,13 +435,12 @@
     stickToBottom = true
   }
 
-  /** 正在收的那条候选（`dir`；空串 = 没有在收）。 */
-  let wfAdopting = ''
-  /** 收失败时那一行错（键 = `dir`，卡片上原样显示）。 */
-  let wfAdoptErrors: Record<string, string> = {}
-  /** ★ D324：候选技能的同一对状态（正在收 / 收失败的错）。 */
-  let skAdopting = ''
-  let skAdoptErrors: Record<string, string> = {}
+  /*
+   * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：`wfAdopting` / `wfAdoptErrors` /
+   * `skAdopting` / `skAdoptErrors` 与 `wfAdoptTarget` / `skAdoptTarget` 一并退场——
+   * 动作与它的状态都住进各自那张卡片（"正在收哪条 / 错在哪条"不该跑两层）。
+   * 页面这边只剩"落库之后跳哪一页"：卡片回调 `onadopted`。
+   */
   $: activeTurns = detail?.turns ?? []
   $: activeConversation = detail?.conversation ?? null
   $: liveTurn = activeTurns.find((turn) => turn.runId === $chatLiveRunId) ?? null
@@ -1687,40 +1534,11 @@
             {$t('chat.tidyAction')}
           </button>
           <!--
-            ★ 2026-11（D260）：**「收进编排库」**——与「整理成记忆」并排（使用者："放在
-            『整理记忆』的旁边"）。它原来长在消息流里的候选卡片上：卡片会被后一轮对话挤上去，
-            而这颗是"拿这段对话做点什么"的动作，与旁边两颗同一层——**不是整页那一排**
-            （整页那排是新建对话 / 设置，说的是"这一页还能做什么"）。
-            默认置灰、有可收的候选才点亮；同名覆盖的确认在 `adoptWorkflow()` 里。
+            ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：这里原来有两颗——
+            「收进编排库」（D260）与「收进技能库」（D324）。现在都长在各自的候选卡片上
+            （动作的主语是"这条候选"），对话头这一排回到"拿这段对话做点什么"
+            （整理成记忆 / 沉淀 / 引用 / 删除）。
           -->
-          <button
-            class="btn btn--ghost"
-            data-wf-adopt-action
-            disabled={wfAdoptTarget === null || wfAdopting !== ''}
-            title={wfAdoptTarget === null ? $t('chat.wfAdoptDisabledHint') : ''}
-            onclick={() => {
-              if (wfAdoptTarget !== null) void adoptWorkflow(wfAdoptTarget)
-            }}
-          >
-            {wfAdopting !== '' ? $t('common.saving') : $t('chat.wfAdopt')}
-          </button>
-          <!--
-            ★★ D324：**「收进技能库」**——与「收进编排库」并排（同一层级的动作）。
-            技能生成者在聊天里写下候选（`skills-draft/<技能名>/`），这里才把它落库；
-            没有候选时**在、但置灰**（位置不动、语义明确，D214）；同名覆盖的确认在
-            `adoptSkill()` 里。
-          -->
-          <button
-            class="btn btn--ghost"
-            data-sk-adopt-action
-            disabled={skAdoptTarget === null || skAdopting !== ''}
-            title={skAdoptTarget === null ? $t('chat.skAdoptDisabledHint') : ''}
-            onclick={() => {
-              if (skAdoptTarget !== null) void adoptSkill(skAdoptTarget)
-            }}
-          >
-            {skAdopting !== '' ? $t('common.saving') : $t('chat.skAdopt')}
-          </button>
           <!-- D80：会话级「沉淀技能&智能体」——至少有一轮已结束才可用。
                它与任务页那一格读**同一个词条**（`crystallize.title` / `crystallize.optimize`
                各一处，但文案一致）：同一个功能在两处叫两个名字是这一族缺陷的老来源。 -->
@@ -1987,10 +1805,26 @@
 
         <!-- ★ D260：卡片只管"它写成了什么"；动作在顶栏（`page-actions` 的 adopt-workflow） -->
         {#if wfCandidates.length > 0}
-          <ChatWorkflowCandidates candidates={wfCandidates} errorByDir={wfAdoptErrors} />
+          <ChatWorkflowCandidates
+            conversationId={$activeConversationId ?? ''}
+            candidates={wfCandidates}
+            onadopted={(w) => {
+              // 一次性意图：编排页挂载时拿它选中刚入库的那条
+              wfAgentReturn.set(w.id)
+              location.hash = '#/workflows'
+            }}
+          />
         {/if}
         {#if skCandidates.length > 0}
-          <ChatSkillCandidates candidates={skCandidates} errorByDir={skAdoptErrors} />
+          <ChatSkillCandidates
+            conversationId={$activeConversationId ?? ''}
+            candidates={skCandidates}
+            onadopted={(sk) => {
+              // 一次性意图：技能页挂载时拿它展开刚入库的那一行
+              skillReturn.set(sk.id)
+              location.hash = '#/skills'
+            }}
+          />
         {/if}
         {/if}
       {/snippet}

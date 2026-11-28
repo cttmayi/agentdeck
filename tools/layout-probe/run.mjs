@@ -1580,7 +1580,8 @@ const CHECKS = [
       (v['工作目录顶层'] ?? []).includes('material') &&
       (v['工作目录顶层'] ?? []).includes('agent-draft') &&
       // ★ D260：这一页只有候选智能体 ⇒ 对话头那颗「收进编排库」在、但置灰
-      v['收进置灰'] === true &&
+      // ★★ D327：动作跟着卡片走——没有候选编排时，那颗动作根本不在
+      v['编排动作随卡片'] === true &&
       // ★ D259：它也写配套技能 ⇒ material/ 下 agent + skill 两包都要在
       (v['资料包'] ?? []).includes('agent') &&
       (v['资料包'] ?? []).includes('skill'),

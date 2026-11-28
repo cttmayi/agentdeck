@@ -586,10 +586,11 @@ export const chatText = {
   },
   'chat.wfOpenDir': { zh: '打开目录', en: 'Open folder' },
   'chat.wfAdopt': { zh: '收进编排库', en: 'Add to workflows' },
-  'chat.wfAdoptDisabledHint': {
-    zh: '生成者写出可收的候选编排之后才能收进编排库',
-    en: 'Available once the generator has produced an adoptable draft',
-  },
+  /*
+   * ★★ D327：`chat.wfAdoptDisabledHint` / `chat.skAdoptDisabledHint` 两条词条**退场**。
+   *   它们说的是"顶栏那颗按钮为什么置灰"，而那颗按钮已经搬进候选卡片——卡片只在候选
+   *   存在时才出现，所以"没候选 ⇒ 置灰"这种状态不再存在，留着就是死词条。
+   */
   'chat.wfAdopted': { zh: '已收进编排库「{name}」', en: 'Added “{name}” to workflows' },
   'chat.wfOpenDirFailed': { zh: '打不开目录：{error}', en: 'Cannot open the folder: {error}' },
   'chat.wfOverwriteTitle': { zh: '同名编排已存在', en: 'A workflow with that name exists' },
@@ -614,10 +615,6 @@ export const chatText = {
     en: 'Body {lines} lines · {n} support files{names}',
   },
   'chat.skAdopt': { zh: '收进技能库', en: 'Add to skills' },
-  'chat.skAdoptDisabledHint': {
-    zh: '技能生成者写出可收的候选技能之后才能收进技能库',
-    en: 'Available once the generator has produced an adoptable skill draft',
-  },
   'chat.skAdopted': { zh: '已收进技能库「{name}」', en: 'Added “{name}” to skills' },
   'chat.skOverwriteTitle': { zh: '同名技能已存在', en: 'A skill with that name exists' },
   'chat.skOverwriteBody': {

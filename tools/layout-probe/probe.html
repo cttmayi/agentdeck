@@ -12578,9 +12578,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                   parseFloat(rowStyle.height) - parseFloat(topStyle.height),
                 ) <= 1,
               // 里面每一格高度：那排自己一致，且与顶栏格子一致
-              // ★ D260：这一排现在有四颗（整理记忆 / 收进编排库 / 沉淀 / 删除）——
-              //   判据的本意是"每格同高、与顶栏同高"，不是"恰好三颗"（数人头会把
-              //   一次正常的加按钮判成回归）。
+              // ★★ D327：这一排又回到四颗（整理记忆 / 沉淀 / 引用其他对话 / 删除）——
+              //   「收进编排库」「收进技能库」搬去了各自的候选卡片。判据的本意是
+              //   "每格同高、与顶栏同高"，不是"恰好几颗"（数人头会把一次正常的
+              //   加/减按钮判成回归）。
               cellsSame:
                 heights.length >= 3 &&
                 heights.every((h) => h === heights[0]) &&
@@ -13111,12 +13112,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             有打开目录: !!card?.querySelector('[data-agent-open-dir]'),
             工作目录顶层: (files?.entries ?? []).map((e) => e.name ?? e.path),
             /*
-             * ★ D260（使用者："「收进编排库」要放在顶栏，**默认置灰**，有检查到生成才可以用"）：
-             * 这个对话里只有候选**智能体**（没有候选编排）⇒ 顶栏那颗必须在、且禁用。
+             * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：动作**跟着卡片走**。
+             * 这个对话里只有候选**智能体**（没有候选编排）⇒ 没有编排卡片、
+             * 也就没有编排的「收进」那颗动作（原来顶栏那颗"在但置灰"的状态一并退场）。
              */
-            收进置灰: (() => {
-              const b = d().querySelector('[data-wf-adopt-action]')
-              return b !== null && b.disabled === true
+            编排动作随卡片: (() => {
+              return d().querySelector('[data-wf-adopt]') === null
             })(),
             /*
              * ★ D259：资料按**它写什么**发。智能体生成者也写配套技能 ⇒
@@ -13209,11 +13210,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         const wfCard = () => d().querySelector('[data-wf-candidates]')
         /*
-         * ★ D260：动作在**顶栏**（`page-actions`），卡片上不再有「收进编排库」。
+         * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：动作在**卡片上**
+         * （`data-wf-adopt`，值是候选目录名），与智能体那张卡同一个位置。
          * 用函数声明（不是 `const` 箭头）：第一个使用点在它定义之前，`const` 会撞 TDZ。
          */
         function wfAdoptBtn() {
-          return d().querySelector('[data-wf-adopt-action]') ?? null
+          return d().querySelector('[data-wf-adopt]') ?? null
         }
 
         facts['chat.wfCandidateCard'] = await (async () => {
@@ -13420,8 +13422,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * prompt ⇒ 假 CLI 把候选目录写进 `$PWD`（= 这条对话的工作目录）。
          */
         const skCard = () => d().querySelector('[data-sk-candidates]')
+        // ★★ D327：动作在卡片上（`data-sk-adopt`，值是候选目录名）
         function skAdoptBtn() {
-          return d().querySelector('[data-sk-adopt-action]') ?? null
+          return d().querySelector('[data-sk-adopt]') ?? null
         }
 
         facts['chat.skCandidateCard'] = await (async () => {
@@ -15589,11 +15592,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         const wfCard = () => d().querySelector('[data-wf-candidates]')
         /*
-         * ★ D260：动作在**顶栏**（`page-actions`），卡片上不再有「收进编排库」。
+         * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：动作在**卡片上**
+         * （`data-wf-adopt`，值是候选目录名），与智能体那张卡同一个位置。
          * 用函数声明（不是 `const` 箭头）：第一个使用点在它定义之前，`const` 会撞 TDZ。
          */
         function wfAdoptBtn() {
-          return d().querySelector('[data-wf-adopt-action]') ?? null
+          return d().querySelector('[data-wf-adopt]') ?? null
         }
 
         facts['chat.wfCandidateCard'] = await (async () => {
