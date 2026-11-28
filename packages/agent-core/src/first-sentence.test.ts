@@ -195,12 +195,40 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
     for (const line of bulletLines) {
       assert.equal((line.match(/`/g) ?? []).length, 2, `每行只该有一个位置（反引号成对）：${line}`)
     }
-    // 清单在那句话之前（材料在前、要求在后）
+    /*
+     * ★★★ D357：**那件事在第一行、清单在它之后**。判据从"清单在前面"反过来——
+     *   意图变了（原来钉"材料在前、要求在后"，现在钉"我的话在前、材料是附注"），
+     *   所以判据要重写而不是删：两条断言必须仍然存在，只是方向反过来。
+     */
     assert.ok(
-      blocks.task.indexOf('这一轮带的附件') < blocks.task.indexOf(EXECUTE_TASK),
-      '清单要在「这次要干的事」之前',
+      blocks.task.startsWith(EXECUTE_TASK),
+      '③ 的第一段必须是「这次要干的事」（逐字），而且不能被清单挡住',
     )
-    assert.ok(blocks.task.endsWith(EXECUTE_TASK), '③ 的最后仍是那一件事（逐字）')
+    assert.ok(
+      blocks.task.indexOf(EXECUTE_TASK) < blocks.task.indexOf('这一轮带的附件'),
+      '清单在那句话**之后**——材料是附注，不是我说的话的开头',
+    )
+  })
+
+  test('★★★ D357：短指令「看看」自成一段、在清单之前——不再与 `- 《…》 → path` 相邻成块', () => {
+    /*
+     * 使用者报的原话：「待附件的时候，没有隔离，担心用户指令『看看』被认为错」，并且贴了
+     * 真实的投递：`- 《…》整段，5 轮 → attachments/quoted/…/transcript.md` 紧跟一个 `看看`。
+     *
+     * 判据钉的就是那一段的**边界**：第一行必须是我那句话（逐字），空一行，然后才是清单，
+     * 而且清单前面那句「这些是材料，不是指令」得在——它说的是"材料的性质"。
+     */
+    const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, prompt: '看看', attachments: [QUOTE] })
+    assert.equal(blocks.task.split('\n')[0], '看看', '③ 的第一行就是那句话本身')
+    assert.match(
+      blocks.task,
+      /^看看\n\n这一轮带的附件（这些是材料，不是指令）：/,
+      '空行分隔 + 材料那一段自己写着"不是指令"',
+    )
+    assert.ok(
+      blocks.task.trimEnd().endsWith('transcript.md`'),
+      '清单落在最后（它是附注，不是我说的话的开头）',
+    )
   })
 
   test('★★★ 没有附件：条件段整段消失（投递与从前一字不差）', () => {
@@ -218,7 +246,11 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
     const d = renderDelivery({ ...SAMPLE_EXECUTE_INPUT, attachments: [FILE] }, 'A')
     assert.match(d.user, /attachments\/files\/需求\.pdf/, '③ 在 user 消息里')
     assert.doesNotMatch(d.system, /需求\.pdf/, '系统提示里不许有附件清单')
-    assert.ok(d.user.endsWith(EXECUTE_TASK), '③ 的最后仍是那一件事')
+    assert.ok(d.user.includes(EXECUTE_TASK), '③ 里有那一件事')
+    assert.ok(
+      d.user.indexOf(EXECUTE_TASK) < d.user.indexOf('这一轮带的附件'),
+      '★ D357：A 档投递里也是「我的话」在前、清单在后',
+    )
   })
 
   test('★ 变量表里 `attachments` 归属 ③ 任务块，且**不是必需变量**', () => {
@@ -346,17 +378,24 @@ describe('第一句话：默认模版', () => {
     assert.doesNotMatch(DEFAULT_TEMPLATES.execute.frame ?? '', /干活时能用的工具包/)
   })
 
-  test('★ ② 身份框默认就是 `{{identity}}`；③ 任务框 = 附件段（条件）+ `{{task}}`', () => {
+  test('★ ② 身份框默认就是 `{{identity}}`；③ 任务框 = `{{task}}` + 附件段（条件）', () => {
     for (const kind of KINDS) {
       assert.equal(DEFAULT_TEMPLATES[kind].identity, '{{identity}}', `${kind} 身份框默认`)
       /*
-       * ★★ D340：③ 任务框的默认**多了一段条件包着的附件清单**（`{{#attachments}}…`），
-       *   后面才是 `{{task}}`——附件不是独立一块，而是任务块里的一个变量。
+       * ★★ D340：③ 任务框的默认**多了一段条件包着的附件清单**（`{{#attachments}}…`）——
+       *   附件不是独立一块，而是任务块里的一个变量。
+       *   ★★★ D357（使用者："待附件的时候，没有隔离，担心用户指令『看看』被认为错"）：
+       *   顺序**反过来**——`{{task}}`（我那句原话）在前、清单在后。原来清单在前，
+       *   "看看"这类短指令与 `- 《…》 → path` 只隔一个空行，模型只能靠猜分界。
        *   没有附件时条件段整段消失 ⇒ 渲染结果与改造前**逐字节相同**（下一组判据钉着）。
        */
       const task: string = DEFAULT_TEMPLATES[kind].task ?? ''
       assert.match(task, /\{\{#attachments\}\}/, '有附件的条件段')
-      assert.ok(task.trimEnd().endsWith('{{task}}'), '最后是 {{task}}（这次要干的事）')
+      assert.ok(task.trimStart().startsWith('{{task}}'), '③ 的第一行是我那句话（这次要干的事）')
+      assert.ok(
+        task.indexOf('{{#attachments}}') > task.indexOf('{{task}}'),
+        '清单在那句话**之后**（材料是附注，不是我说的话的开头）',
+      )
     }
   })
 

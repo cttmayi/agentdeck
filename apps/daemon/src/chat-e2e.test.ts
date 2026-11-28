@@ -191,9 +191,18 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     await waitForTerminal(runId)
 
     const sent = backend.seen.at(-1)!
-    assert.ok(sent.endsWith(text), `★ ③ 仍是使用者那句话（逐字）：${sent.slice(-80)}`)
-    assert.match(sent, /attachments\/files\/需求\.md/, '★ ④ 里要有落地路径')
-    assert.match(sent, /这一轮带的附件/, '④ 的引导语来自模版（可见、可改）')
+    /*
+     * ★★★ D357（使用者："待附件的时候，没有隔离，担心用户指令『看看』被认为错"）：
+     *   **那句话在最前、清单在最后**——原来判的是"投递**以那句话结尾**"，顺序反过来了，
+     *   判据跟着重写（意图变了：钉的是"谁在前"，不是"谁在最后"）。
+     */
+    assert.ok(sent.includes(text), `★ ③ 里有使用者那句话（逐字）：${sent.slice(0, 120)}`)
+    assert.ok(
+      sent.indexOf(text) < sent.indexOf('这一轮带的附件'),
+      '★ D357：那句话在前、附件清单在它之后（附注，不是我说的话的开头）',
+    )
+    assert.match(sent, /attachments\/files\/需求\.md/, '★ 清单里要有落地路径')
+    assert.match(sent, /这一轮带的附件/, '清单的引导语来自模版（可见、可改）')
     // 系统提示里没有附件清单（④ 属于"这一次的材料"，不进 system）
     assert.doesNotMatch(backend.seenSystem.at(-1) ?? '', /需求\.md/, '④ 不进系统提示')
   })
