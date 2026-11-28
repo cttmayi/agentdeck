@@ -3544,6 +3544,25 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.quotedNoteContrast',
+    label:
+      '★★★ 引用旁注「这一轮引用了 …」的**标签与正文都看得清**（对比度 ≥ 4.5，底色取它真正渲染出来的那层）' +
+      '——★ D341：坏的那一版结构全对，但底色用了 `--accent-dim`（亮色下就等于 `--accent`）、' +
+      '标签也用 `--accent` ⇒ 标签与底色同一个色值、直接看不见。这种错只有量颜色才抓得到',
+    ok: (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      typeof v['标签对比度'] === 'number' &&
+      typeof v['正文对比度'] === 'number' &&
+      v['标签对比度'] >= 4.5 &&
+      v['正文对比度'] >= 4.5,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `标签 ${String(v['标签对比度'])}:1　正文 ${String(v['正文对比度'])}:1　底=${String(v['底'])}　旁注自带底=${String(v['旁注自带底色'])}`,
+  },
+  {
+    view: '聊天',
     key: 'chat.quotedBlockOnTurn',
     label: '★★ 引用过的那一轮上面有一块「这一轮引用了」（不是只在库里记着）',
     ok: (v) => v === true,

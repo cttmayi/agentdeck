@@ -2241,21 +2241,26 @@
     min-width: 0;
   }
   /*
-   * ★ D320：引用块与附件条。它们**只做排布**——颜色/字号全走令牌，控件类名全用
-   * `.btn`/`.hint`（`ui-style.md` §2 的现成件）。与 `.mem-note` 同一副形状：
-   * 贴着那一轮/输入条的一行小字，不抢正文。
+   * ★ D320：「这一轮引用了…」那一行旁注。
+   *
+   * ★★ D341（使用者：「颜色有问题」）：原来这里是
+   *   `background: var(--accent-dim)` + `border-left: 2px solid var(--accent)`。
+   *   **那是错的**：`--accent-dim` 在**亮色主题**下就等于 `--accent`（`#2560ba` 实心蓝），
+   *   只配 `--on-accent`（白字）用——`app.css` 里所有正当用法都成对出现（`.btn--primary`、
+   *   页签 active 那一格…）。而这一行写的是 `--text-dim`/`--text-faint` 的小字、
+   *   标签还用了 `--accent` ⇒ **标签和底色是同一个色值，直接看不见**，其余字也糊在蓝底上。
+   *
+   *   现在与隔壁那条「已记进它的记忆 · 撤销」（`.mem-note`）**同一副形状**：
+   *   不填色、不加竖线，就是紧跟气泡的一行小字（同位置的两条旁注该长得一样）。
+   *   ⚠️ `.quoted-attached` 那半个选择器随 D339 的 chips 一起没了，一并删（死选择器）。
    */
-  .quoted-note,
-  .quoted-attached {
+  .quoted-note {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     margin: 0 0 var(--sp-1);
-    padding: var(--sp-1) var(--sp-2);
-    border-left: 2px solid var(--accent);
-    background: var(--accent-dim);
     font-size: var(--fs-xs);
-    color: var(--text-dim);
+    color: var(--text-faint);
   }
   .quoted-note-k {
     color: var(--accent);

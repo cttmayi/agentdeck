@@ -698,6 +698,74 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
    * 现在：`--diff-add` / `--diff-del` / `--paper` / `--screen` / `--on-screen` 都进了两套主题，
    *   组件里**一个裸色都不留**；`var(--tok, #hex)` 这种颜色兜底一律不许（令牌都在，兜底只会掩盖改名）。
    */
+  /**
+   * ★★★ D341：**`background: var(--accent-dim)` 只配 `--on-accent`（白字）**。
+   *
+   * 踩到的坑（使用者在聊天页当场看到的）：「这一轮引用了《…》整段，3 轮」那一行旁注
+   * 写着 `background: var(--accent-dim)` + `color: var(--text-faint)`，而标签用
+   * `color: var(--accent)`。**亮色主题下 `--accent-dim` 就等于 `--accent`**（`#2560ba`
+   * 实心蓝）⇒ 标签与底色是同一个色值，**直接看不见**；其余小字也糊在蓝底上。
+   *
+   * 为什么会漏：结构判据全绿（行在、字在、位置对），这种错**只有量颜色**才抓得到。
+   * 所以这里做成机械判据：任何一条把 `--accent-dim` 当底色用的规则，同一块里必须写
+   * `color: var(--on-accent)`；要"淡一点的底"请用 `color-mix(… var(--accent) 8%, var(--surface))`
+   * （`.mem-chip` / `.quoted-note` 就是那么写的）。
+   */
+  test('★★★ `--accent-dim` 当底色时必须配白字（`--on-accent`）；淡底请用 color-mix', async () => {
+    const files = await load()
+    const bad: string[] = []
+    for (const [rel, text] of files) {
+      if (!rel.endsWith('.svelte') && !rel.endsWith('.css')) continue
+      const at = rel.endsWith('.svelte') ? text.indexOf('<style') : 0
+      if (at < 0) continue
+      const style = text.slice(at).replace(/\/\*[^]*?\*\//g, '')
+      /** 这个文件里的全部规则（选择器 + 声明块）。 */
+      const rules: Array<{ selector: string; block: string }> = []
+      for (const m of style.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        rules.push({ selector: (m[1] ?? '').trim(), block: m[2] ?? '' })
+      }
+      const usesAccentDim = (b: string): boolean =>
+        /background(-color)?\s*:\s*var\(--accent-dim\)/.test(b)
+      const whiteText = (b: string): boolean => /color\s*:\s*var\(--on-accent\)/.test(b)
+      /**
+       * 去掉状态伪类与 `:not(…)` 后的"基础选择器"：
+       * `.a:hover:not(:disabled)` → `.a`（典型写法：`.active` 定白字，`.active:hover` 只换底色）。
+       */
+      const baseOf = (sel: string): string =>
+        sel
+          .replace(/:not\([^()]*\)/g, '')
+          .replace(/:(hover|focus|focus-visible|active)\b/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      const pairedByBase = (sel: string): boolean =>
+        rules.some(
+          (r) =>
+            r.selector === baseOf(sel) &&
+            usesAccentDim(r.block) &&
+            whiteText(r.block),
+        )
+      for (const r of rules) {
+        if (!usesAccentDim(r.block)) continue
+        if (whiteText(r.block)) continue
+        /*
+         * 块里**没写 color** 的情况：允许，但同一元素的基础规则必须已经是
+         * "accent-dim 底 + 白字"（典型：`.active` 定白字，`.active:hover` 只换底色）。
+         * 否则就是"强调底 + 继承来的深色字"——正是这次那个 bug 的形状。
+         */
+        const setsColor = /(^|[;\s])color\s*:/.test(r.block)
+        if (!setsColor && pairedByBase(r.selector)) continue
+        bad.push(`${rel} → ${r.selector.split('\n').pop() ?? ''}`)
+      }
+    }
+    assert.deepEqual(
+      bad,
+      [],
+      '`--accent-dim` 是**实心强调底**（亮色下等于 `--accent`），只能配 `--on-accent` 白字；' +
+        '要淡底请用 `color-mix(in srgb, var(--accent) 8%, var(--surface))`：\n' +
+        bad.join('\n'),
+    )
+  })
+
   test('★★★ 组件里不许有裸色值；var() 不许带颜色兜底；引用的令牌必须声明过', async () => {
     const files = await load()
     const css = files.get('packages/ui/src/styles/app.css') ?? ''

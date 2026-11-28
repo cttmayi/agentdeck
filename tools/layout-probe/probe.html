@@ -12718,6 +12718,57 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             打开了它: quoteProbe.打开了它,
             发送状态: quoteProbe.发送状态,
           }
+          /**
+           * ★★★ D341（使用者：「这一轮引用了《…》整段，3 轮」这行的**颜色有问题**）：
+           *   量那一行旁注的**真实对比度**——标签与正文各自 vs 它背后真正渲染出来的底色。
+           *
+           * 为什么需要这条：坏的那一版结构完全正确（行在、字在、位置对），只是
+           * `background: var(--accent-dim)`（亮色主题下就等于 `--accent` 实心蓝）
+           * 配 `color: var(--accent)` 的标签 ⇒ **标签与底色同一个色值、直接看不见**。
+           * 这种错只有量颜色才抓得到。
+           */
+          facts['chat.quotedNoteContrast'] = need('引用旁注的标签与正文都看得清（对比度 ≥ 4.5）', () => {
+            const note = d().querySelector('[data-quoted-note]')
+            if (!note) return null
+            const parse = (c) => {
+              const m = /rgba?\(([^)]+)\)/.exec(c || '')
+              if (!m) return null
+              const p = m[1].split(',').map((x) => parseFloat(x.trim()))
+              return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }
+            }
+            const lum = (c) => {
+              const f = (v) => {
+                const s = v / 255
+                return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+              }
+              return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+            }
+            const ratio = (a, b) => {
+              const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+              return (hi + 0.05) / (lo + 0.05)
+            }
+            /** 往上找第一个**不透明**的底色（旁注自己没有底色时，背后是页面/气泡那层）。 */
+            const effectiveBg = (el) => {
+              let cur = el
+              while (cur) {
+                const c = parse(cs(cur).backgroundColor)
+                if (c && c.a > 0.01) return c
+                cur = cur.parentElement
+              }
+              return { r: 255, g: 255, b: 255, a: 1 }
+            }
+            const bg = effectiveBg(note)
+            const k = note.querySelector('.quoted-note-k')
+            const kColor = parse(k ? cs(k).color : '')
+            const noteColor = parse(cs(note).color)
+            return {
+              底: `rgba(${bg.r},${bg.g},${bg.b},${bg.a})`,
+              标签对比度: kColor ? Math.round(ratio(kColor, bg) * 100) / 100 : -1,
+              正文对比度: noteColor ? Math.round(ratio(noteColor, bg) * 100) / 100 : -1,
+              旁注自带底色: cs(note).backgroundColor,
+            }
+          })
+
           facts['chat.quotedBlockOnTurn'] = need('引用过的那一轮上面有一块"这一轮引用了"', () =>
             quoteProbe.引用块 === true,
           )
