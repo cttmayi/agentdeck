@@ -174,9 +174,23 @@ describe('第一句话：附件清单在 ③ 任务块里（D340）', () => {
     assert.match(blocks.task, /这一轮带的附件/, '③ 里有清单')
     assert.match(blocks.task, /《调研》整段，4 轮/, '引用的名字要在')
     assert.match(blocks.task, /attachments\/quoted\/调研-F775Z8\.md/, '★ 落地路径必须写出来')
-    assert.match(blocks.task, /2\.1 MB/, '文件大小（人能对上"是不是那份"）')
-    assert.match(blocks.task, /二进制/)
-    assert.match(blocks.task, /12 个文件/, '目录报文件数')
+    /*
+     * ★★ D345（使用者：「我觉得太复杂了，是否可以**只给名字和目录位置**就好了」）：
+     *   清单收成**一行一条、只有名字与位置**——不再带括号解释、不再逐份列 raw。
+     *   这里把"不许回来的东西"钉住。
+     */
+    assert.doesNotMatch(blocks.task, /完整原始记录/, '那句给读的人看的解释不该再出现')
+    assert.doesNotMatch(blocks.task, /raw\/00[1234]\.md/, '不许把每一份 raw 都列出来')
+    assert.doesNotMatch(blocks.task, /另有/, '不许"（另有 …）"')
+    assert.doesNotMatch(blocks.task, /2\.1 MB/, '不再报文件大小')
+    assert.doesNotMatch(blocks.task, /二进制/)
+    assert.doesNotMatch(blocks.task, /12 个文件/, '不再报目录里的文件数')
+    // 每条附件只占一行：三份附件 = 三行（名字 + 一个位置）
+    const bulletLines = blocks.task.split('\n').filter((l) => l.startsWith('- '))
+    assert.equal(bulletLines.length, 3, `清单应当一行一条（现在 ${String(bulletLines.length)} 行）`)
+    for (const line of bulletLines) {
+      assert.equal((line.match(/`/g) ?? []).length, 2, `每行只该有一个位置（反引号成对）：${line}`)
+    }
     // 清单在那句话之前（材料在前、要求在后）
     assert.ok(
       blocks.task.indexOf('这一轮带的附件') < blocks.task.indexOf(EXECUTE_TASK),

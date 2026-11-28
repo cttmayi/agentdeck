@@ -182,10 +182,14 @@ BLOCK_LABELS    = { attachments: '④ 附件' }
 ```markdown
 # 这一轮新加的附件
 
-- 《调研 AI 大厂》（整段，12 轮）→ `attachments/quoted/调研-AI-大厂-F775Z8.md`
-  （完整原始记录在同名目录 `raw/` 下，要证据时才读）
-- `需求.pdf`（2.1 MB，二进制）→ `attachments/files/需求.pdf`
-- `设计稿/`（12 个文件）→ `attachments/files/设计稿/`
+- 《调研 AI 大厂》整段，12 轮 → `attachments/quoted/调研-AI-大厂-F775Z8.md`
+- 需求.pdf → `attachments/files/需求.pdf`
+- 设计稿 → `attachments/files/设计稿`
+
+> ★ D345：清单收成**名字 + 一个位置**、一行一条。原先每条还带括号解释（"完整原始记录在
+> `raw/` 下"）与"（另有 raw/001.md、raw/002.md…）"，使用者看完实际投递说「太复杂了，
+> 是否可以只给名字和目录位置就好了」——那句解释是给**人**看的，模型只需要「料在哪」；
+> 而逐份列 raw 让一条附件占三行。
 ```
 
 三条硬要求（都会写成判据）：

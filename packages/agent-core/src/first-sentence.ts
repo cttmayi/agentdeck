@@ -139,41 +139,29 @@ export interface AttachmentView {
  * 纯函数——放这里，daemon 与测试都只能走这一条路。使用者 2026-11 的原话是
  * 「不要偷偷修改 prompt，一定要呈现在模版中」：清单在这里渲染，位置与措辞由模版定。
  *
- * 每条一行：`- 名字（属性）→ 落地路径`。
- *   · 路径**必须有**（"说了有料却不给路"比不说更坏——模型会去找，找不到就编）；
- *   · 引用那一条额外说明"完整原始记录在同名目录 raw/ 下"，因为只给可读版会让人
- *     以为证据没了。
+ * 每条一行：`- 名字 → 落地路径`（★ D345 简化过：不再带括号解释、不再逐份列 raw，
+ * 见下面那段注释）。**路径必须有**——"说了有料却不给路"比不说更坏：模型会去找，
+ * 找不到就编。
  */
 export function renderAttachments(list: readonly AttachmentView[]): string {
   if (list.length === 0) return ''
-  const lines: string[] = []
-  for (const item of list) {
-    const main = item.files[0] ?? ''
-    const extra = item.files.slice(1).map((p) => `\`${p}\``).join('、')
-    const where = extra === '' ? `\`${main}\`` : `\`${main}\`（另有 ${extra}）`
-    let note = ''
-    if (item.kind === 'quote') {
-      note = '引用的对话；完整原始记录在同名目录 `raw/` 下，要证据时才读'
-    } else if (item.kind === 'dir') {
-      note =
-        item.fileCount === undefined
-          ? '目录（整棵）'
-          : `目录（${String(item.fileCount)} 个文件）`
-    } else {
-      note = item.binary === true ? '二进制' : '文本'
-      if (item.bytes !== undefined) note = `${note}，${formatBytes(item.bytes)}`
-    }
-    lines.push(`- ${item.label}（${note}）→ ${where}`)
-  }
-  return lines.join('\n')
+  /*
+   * ★★ D345（使用者看了实际投递后说：「我觉得太复杂了，是否可以**只给名字和目录位置**就好了，
+   *   原来那一版每条都长这样：
+   *     - 《标题》整段，4 轮（引用的对话；完整原始记录在同名目录 `raw/` 下，要证据时才读）
+   *       → `attachments/quoted/xxx.md`（另有 `…/raw/001.md`、`…/raw/002.md`、…）
+   *   两个问题：① 括号里那句是给**人**的解释，模型不需要（它要的是"料在哪"）；
+   *   ② 把每一份 raw 都列出来，一条附件的路径就占掉三行 —— 一轮带两三个附件，这一块
+   *   比正文还长。
+   *
+   *   现在：**名字 + 一个位置**，一行一条。引用的可读版自己在文件头里写着"完整记录在 raw/ 下"，
+   *   这句不必在这里再说一遍。
+   */
+  return list
+    .map((item) => `- ${item.label} → \`${item.files[0] ?? ''}\``)
+    .join('\n')
 }
 
-/** 人类可读的大小（1.2 MB / 3.4 KB）。只为清单里那一行。 */
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 /**
  * 执行者**干活时能用的工具包**（D40 挂载的落点，D42 接线）。
