@@ -89,6 +89,14 @@ interface CliOptions {
   /** ★ 分批第 190 批：夹具专用（允许改内置 agent；默认关，真实 daemon 不带）。 */
   allowBuiltinEdits: boolean
   /**
+   * **调试视图**：界面上显示短 id（`#XXXXXXXX`，D289）这类只给我和你对话时用的东西。
+   *
+   * 为什么要有这个开关（D349）：短 id 是**为了"跟你说一个东西"**才出现的——日常用一个
+   * 聊天/任务只认名字与时间，多一格子噪声。但删掉它就把"说一个 id 让你去挖"这条路
+   * 断了，所以做成**默认关、带 `--debug` 起 daemon 才显示**。
+   */
+  debug: boolean
+  /**
    * 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON）。
    *
    * 缺省是仓库自带的那份（`apps/daemon/catalog/skills.json`）——见 `skill-list.ts`。
@@ -143,6 +151,8 @@ export const CLI_OPTIONS = {
    * 只有探针/夹具的一次性 daemon 会带它；真实 daemon 永远不带。
    */
   'allow-builtin-edits': { type: 'boolean' },
+  /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
+  debug: { type: 'boolean' },
   'skills-catalog': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -253,6 +263,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     skillListPath: typeof values['skills-catalog'] === 'string' ? values['skills-catalog'] : null,
     /** ★ 分批第 190 批：夹具专用（允许改内置 agent）。真实使用永远不带。 */
     allowBuiltinEdits: values['allow-builtin-edits'] === true,
+    /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
+    debug: values['debug'] === true,
   }
 }
 
@@ -292,6 +304,10 @@ export const HELP = `agentdeck —— 本机 AI 工作台
       --allow-builtin-edits
                         **夹具专用**：允许改内置 agent（默认不许——内置 agent 只读）。
                         只有探针/测试脚手架起的一次性 daemon 才该带它。
+      --debug           调试视图：界面上显示短 id（每个聊天/任务/技能/编排/定时任务/
+                        智能体那一格 #XXXXXXXX，点一下复制完整 id）。
+                        默认**不显示**——日常靠名字与时间认东西，那一格是噪声；
+                        要"说一个 id 让你去挖"时才带这个旗标起 daemon。
       --verify-runtime <key|all>
                         只探测并报告 CLI 的版本验证状态（FR-CLI-07），不起服务。
                         它**不会**替你宣称"已验证"——真实端到端验证要你自己跑。
@@ -532,6 +548,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       ...(options.asrModelBase ? { asrModelBase: options.asrModelBase } : {}),
       ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
       ...(options.allowBuiltinEdits ? { allowBuiltinEdits: true } : {}),
+      ...(options.debug ? { debug: true } : {}),
       ...(options.skillListPath ? { skillListPath: options.skillListPath } : {}),
       onInfo: (m) => {
         process.stdout.write(`${m}\n`)

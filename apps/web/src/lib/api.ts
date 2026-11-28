@@ -113,6 +113,14 @@ export interface Identity {
   deviceName: string
   /** 本地接口协议版本（`/api/identity`）。它回答"daemon 是哪一版"。 */
   protocolVersion?: number
+  /**
+   * ★ D349：调试视图（daemon 带 `--debug` 起来才为 `true`）。
+   *
+   * 短 id（`#XXXXXXXX`，D289）**只在调试模式下显示**——日常靠名字与时间认东西，
+   * 那一格是噪声；而"说一个 id 让你去挖"这条路要留着，所以做成开关而不是删掉。
+   * 老 daemon 不带这个键 ⇒ 按关处理（那是产品默认值）。
+   */
+  debug?: boolean
   currentRuntime?: string
   /** 界面语言（D39）：'zh' | 'en'。页面启动时就要知道，避免先闪一下中文。 */
   locale?: string

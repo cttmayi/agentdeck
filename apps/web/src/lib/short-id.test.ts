@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SHORT_ID_LEN, shortId, shortIdLabel } from './short-id.ts'
+import { SHORT_ID_LEN, shortId, shortIdLabel, shortIdsVisible } from './short-id.ts'
 
 test('★ 取后 8 位（ULID 的随机部分），不是前 8 位（那是时间前缀，同一秒会撞）', () => {
   const id = '01M2BK765DFY6N007DBF6QWDP4'
@@ -28,4 +28,11 @@ test('★ 本来就短的 id 原样返回（别把夹具 / 手造数据截成看
 test('★ 显示带 `#` 前缀（它是 id，不是地址）', () => {
   const id = '01M2BK765DFY6N007DBF6QWDP4'
   assert.equal(shortIdLabel(id), `#${id.slice(-8)}`)
+})
+
+test('★★ 短 id 默认不显示：只有 daemon 的 `--debug` 打开才显示（D349）', () => {
+  // 三个"关"的写法都必须关：没设 / false / 老 daemon 不带这个键（undefined）
+  assert.equal(shortIdsVisible(undefined), false, '老 daemon 不带这个键 ⇒ 按关处理')
+  assert.equal(shortIdsVisible(false), false)
+  assert.equal(shortIdsVisible(true), true)
 })

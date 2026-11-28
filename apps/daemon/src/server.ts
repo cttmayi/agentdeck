@@ -500,6 +500,16 @@ export interface DaemonOptions {
    */
   allowBuiltinEdits?: boolean
   /**
+   * ★ D349：**调试视图**——界面上要不要显示短 id（`#XXXXXXXX`，D289）。
+   *
+   * 缺省关。短 id 存在的理由只是"跟你说一个东西"；日常靠名字与时间认东西，那一格是噪声。
+   * 但删掉就把"说一个 id 让你去挖"这条路断了，所以做成开关：`--debug` 起 daemon 才显示。
+   *
+   * ⚠️ 界面**只认这一个来源**（`/api/identity` 里的 `debug`）——不许页面自己猜端口、猜端口
+   * 之上的什么约定，否则"我以为在调试模式"与"界面真的在调试模式"会分叉。
+   */
+  debug?: boolean
+  /**
    * ★ 分批第 277 批：**语音（离线口述）的落点根**。
    *
    * 缺省由 CLI 给出（`~/.agentdeck/asr`）——那里放词表、设置与模型文件。与 `skillsRoot`
@@ -2419,6 +2429,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         dataDir: options.dataDir,
         skillsDir: options.skillsRoot ?? fallbackSkillsRoot(options.dataDir),
         protocolVersion: LOCAL_PROTOCOL_VERSION,
+        // ★ D349：调试视图开关（默认关）。页面据此决定**显示不显示短 id**——
+        //   这一格只有"跟我说一个东西"时才有用，日常是噪声。
+        debug: options.debug === true,
         deviceId: device?.id ?? 'unknown',
         deviceName: device?.name ?? 'unknown',
         // ★ 界面语言跟着身份一起给：页面启动时就要知道用哪种语言渲染，

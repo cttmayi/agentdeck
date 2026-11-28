@@ -14,9 +14,16 @@
    *   而且**刻意不写成 `<button>`**：列表行里"第几个 button"是探针量「删除按钮位置」的依据
    *   （`skeleton.delInset` 取 `querySelectorAll('button')[1]`），多一颗按钮会把那条判据
    *   指向别的东西。所以它是 `span[role=button]` + Enter/Space，读屏照样认。
+   *
+   * ★ D349：**默认不显示这一格**——它只服务"跟我说一个东西"，日常认东西靠名字与时间，
+   *   多一格小字是噪声。开关只有一处来源（`/api/identity` 的 `debug`，即 daemon 的
+   *   `--debug`），判定也只有一处（`shortIdsVisible`），所以六页不会各显一半。
+   *   ⚠️ 隐藏时**整格不渲染**（不是 `visibility:hidden`）：留一个看不见的可点区域，
+   *   探针的"第几个 button"和读屏都会踩空。
    */
   import { t } from '../lib/i18n.ts'
-  import { shortIdLabel } from '../lib/short-id.ts'
+  import { shortIdLabel, shortIdsVisible } from '../lib/short-id.ts'
+  import { identity } from '../lib/stores.ts'
   import { showToast } from '../lib/view.ts'
 
   /** 完整 id（`title` 与复制都用它）。 */
@@ -32,6 +39,7 @@
   }
 </script>
 
+{#if shortIdsVisible($identity?.debug)}
 <span
   class="btn--link btn--quiet mono fs-xs entity-id"
   role="button"
@@ -46,6 +54,7 @@
     }
   }}
 >{shortIdLabel(id)}</span>
+{/if}
 
 <style>
   /* 只剩可点的字（形状归 `.btn--link`）；这里只把它压回副信息那一行的基线 */

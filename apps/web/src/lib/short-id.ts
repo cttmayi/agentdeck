@@ -10,6 +10,10 @@
  *     字符），所以"你说一个短 id、我去把它挖出来"这条路不需要任何映射表。
  *
  * ⚠️ 截断只影响**显示**：`title` 与"点击复制"给的始终是**完整 id**，要用它调接口时不会错。
+ *
+ * ★ D349：这一格**默认不显示**——它存在的理由只是"跟我说一个东西"（D289），而日常认东西
+ *   靠名字与时间，多一格小字是噪声。要让界面显示它，用 `--debug` 起 daemon
+ *   （`/api/identity` 的 `debug` 就是那个开关的唯一来源）。
  */
 
 /** 短 id 的长度（后 8 位）。 */
@@ -29,4 +33,15 @@ export function shortId(id: string): string {
 /** 界面上显示的那一格（带 `#` 前缀，与 `#/route` 的写法区分得开：它是 id，不是地址）。 */
 export function shortIdLabel(id: string): string {
   return `#${shortId(id)}`
+}
+
+/**
+ * 界面要不要显示短 id（D349）：**只有 daemon 带 `--debug` 起来才显示**。
+ *
+ * 判定只在这一个函数里——`EntityId.svelte` 是唯一的渲染点，六页共用它，
+ * 所以"哪一页显示、哪一页不显示"不可能分叉。
+ * 未知/缺省（老 daemon 不带这个键）一律按**关**：产品默认值是不显示。
+ */
+export function shortIdsVisible(debug: boolean | undefined): boolean {
+  return debug === true
 }
