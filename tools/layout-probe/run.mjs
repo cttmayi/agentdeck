@@ -1698,6 +1698,32 @@ const CHECKS = [
       (v['资料包'] ?? []).includes('skill'),
     show: (v) => JSON.stringify(v),
   },
+  /**
+   * ★★ D331：**有确定错的候选 ⇒ 那颗收进按钮置灰**（不是藏起来）。
+   *
+   * 三张候选卡片共用一条规矩（D214：删界面元素 ≠ 删功能，不能点的东西**置灰**才说得清
+   * "它还在、只是现在不行"），而"确定错才拦"又是 D255/D256/D324 三条链共同的判据口径。
+   * 从前探针夹具里只有**全对**的候选，这颗按钮的置灰态一次都没被量过——这类判据的缺口
+   * 只有摆一条真错的在旁边才补得上。
+   *
+   * 量四件：① 两张卡都在（错的那张没被藏起来）；② 错的那张标题写「还收不了」；
+   * ③ 它的收进按钮真 `disabled`；④ 原因写在按钮 `title` 上（置灰而不说 = 坏了）。
+   */
+  {
+    view: '聊天',
+    key: 'chat.skCandidateBlocked',
+    label:
+      '★★★ 有**确定错**的候选（目录名大写、不合 kebab）：卡片照样画出来，标题写「还收不了」，' +
+      '那颗「收进技能库」**置灰**且原因写在按钮上',
+    ok: (v) =>
+      !!v &&
+      v['两张卡'] === true &&
+      v['收不了那行'] === true &&
+      v['置灰'] === true &&
+      String(v['原因']).includes('不合规') &&
+      v['列了错'] === true,
+    show: (v) => JSON.stringify(v),
+  },
   {
     view: '聊天',
     key: 'chat.skAdopt',
@@ -7499,6 +7525,17 @@ function writeFakeGenericCli() {
       `    cat > "$PWD/skills-draft/${PROBE_SKILL_DIR}/references/template.md" <<'PROBE_SKILL_EOF'`,
       PROBE_SKILL_REF,
       'PROBE_SKILL_EOF',
+      /*
+       * ★★ D331：同时写一条**有确定错**的候选（目录名 `Probe-Bad` 大写 ⇒ 不合 kebab 规则）。
+       *   为什么要它：三张候选卡片都有"确定错就把按钮置灰、原因写在按钮上"这条规矩
+       *   （D214 置灰而不是藏起来），但探针夹具一直是**全对**的候选，那颗按钮从没被量过
+       *   置灰态——只有真跑一次、真摆一条错的在旁边才量得出来。
+       *   frontmatter 写对，让**唯一**的问题就是名字（夹具只许错一处，否则报错的原因说不清）。
+       */
+      `    mkdir -p "$PWD/skills-draft/${PROBE_SKILL_BAD_DIR}"`,
+      `    cat > "$PWD/skills-draft/${PROBE_SKILL_BAD_DIR}/SKILL.md" <<'PROBE_SKILL_EOF'`,
+      PROBE_SKILL_BAD_MD,
+      'PROBE_SKILL_EOF',
       `    printf '{"type":"text","text":"技能写好了：skills-draft/${PROBE_SKILL_DIR}/。"}\n'`,
       '    exit 0 ;;',
       /*
@@ -7639,6 +7676,26 @@ const PROBE_SKILL_MD = [
   '3. 指路：模板见 `references/template.md`。',
 ].join('\n')
 const PROBE_SKILL_REF = '# 简报模板\n\n结论 → 影响 → 待办\n'
+
+/**
+ * ★★ D331：**有确定错的那条候选**的目录名与内容。
+ *
+ * 目录名刻意用大写（`Probe-Bad`）：技能名同时是库里的目录名，不合 kebab 规则 ⇒ 一组
+ * **确定错**（不是"数不清的提示"），卡片据此必须置灰那颗「收进技能库」。
+ * ⚠️ 与 `probe.html` 里的 `SK_BAD_DIR` 是同一个字面量——两份文件没有 import 关系，
+ *    改一处要改两处（那边注释里也写了这句）。
+ */
+const PROBE_SKILL_BAD_DIR = 'Probe-Bad'
+const PROBE_SKILL_BAD_MD = [
+  '---',
+  'name: probe-bad-name',
+  'description: 探针夹具：这条的名字不合规（目录大写），只用来量"确定错 ⇒ 置灰"',
+  '---',
+  '',
+  '## 什么时候用',
+  '',
+  '探针量置灰态时。',
+].join('\n')
 
 /** 起 daemon（同一个数据目录、同一个端口，可能起两次——见下面"为什么起两次"）。 */
 let daemon = null

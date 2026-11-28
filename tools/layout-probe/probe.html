@@ -13421,10 +13421,20 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * 夹具走真路径：把内置技能生成者改挂 generic（= 探针的假 agent-cli），发一句带记号的
          * prompt ⇒ 假 CLI 把候选目录写进 `$PWD`（= 这条对话的工作目录）。
          */
+        /*
+         * ★★ D331：夹具现在有**两张**技能候选卡——一张全对、一张名字不合规（目录名大写）。
+         * 所以取卡一律按目录名定位，别再用容器级 `querySelector`（那会随机拿到错的那张，
+         * 而且"没有报错"这类判据会把旁边那张的 ✗ 数进来）。
+         * ⚠️ 这两个目录名与 `run.mjs` 的 `PROBE_SKILL_DIR` / `PROBE_SKILL_BAD_DIR` 是同一组
+         *    字面量（两份文件没有 import 关系，改一处要改两处）。
+         */
+        const SK_DIR = 'probe-weekly-digest'
+        const SK_BAD_DIR = 'Probe-Bad'
         const skCard = () => d().querySelector('[data-sk-candidates]')
+        const skCardOf = (dir) => d().querySelector(`[data-sk-candidate="${dir}"]`)
         // ★★ D327：动作在卡片上（`data-sk-adopt`，值是候选目录名）
         function skAdoptBtn() {
-          return d().querySelector('[data-sk-adopt]') ?? null
+          return d().querySelector(`[data-sk-adopt="${SK_DIR}"]`) ?? null
         }
 
         facts['chat.skCandidateCard'] = await (async () => {
@@ -13488,7 +13498,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
             await wait(100)
           }
-          const card = skCard()
+          const card = skCardOf(SK_DIR)
           const adoptBtn = skAdoptBtn()
           const convList = (await f.contentWindow.fetch('/api/conversations').then((r) => r.json()))
             .items ?? []
@@ -13510,6 +13520,23 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             工作目录顶层: (files?.entries ?? []).map((e) => e.name ?? e.path),
             // ★ 技能生成者在聊天里也要拿到 skill 那包资料（骨架/支持文件的写法在里面）
             资料包: await materialPacksOf(conv),
+          }
+        })()
+
+        /*
+         * ★★ D331：错的那张卡（D214：置灰而不是藏起来）。量与"能不能收"无关的三件：
+         * 卡片在不在、标题写没写「还收不了」、按钮真 `disabled` 且原因写在 `title` 上。
+         */
+        facts['chat.skCandidateBlocked'] = await (async () => {
+          const bad = skCardOf(SK_BAD_DIR)
+          if (bad === null) return { 两张卡: false, 收不了那行: false, 置灰: false, 原因: '', 列了错: false }
+          const btn = bad.querySelector(`[data-sk-adopt="${SK_BAD_DIR}"]`)
+          return {
+            两张卡: skCardOf(SK_DIR) !== null && skCardOf(SK_BAD_DIR) !== null,
+            收不了那行: (text(bad.querySelector('[data-sk-candidate-name]')) ?? '').includes('还收不了'),
+            置灰: btn !== null && btn.disabled === true,
+            原因: (btn?.getAttribute('title') ?? '').trim(),
+            列了错: bad.querySelectorAll('.cand-problem--bad').length > 0,
           }
         })()
 
