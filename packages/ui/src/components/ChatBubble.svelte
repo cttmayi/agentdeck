@@ -11,7 +11,7 @@
    * 聊天页一条消息长这样（`views/Chat.svelte`）：
    *
    *   <article class="turn">
-   *     <div class="who faint fs-xs">你 / 某个 agent · 用了 3 次工具 · 2 秒</div>
+   *     <div class="who faint fs-xs">你</div>      ← 与气泡**同一行**、贴气泡左边（D350）
    *     <div class="bubble user">…</div>          ← 人说的话，靠右、底色深一档
    *     <article class="bubble agent markdown">…</article>  ← agent 说的，满宽、Markdown
    *   </article>
@@ -33,7 +33,13 @@
   let {
     /** 气泡归属：`user` = 人说的（靠右、深一档）；`agent` = 对方说的（满宽）。 */
     role = 'agent',
-    /** 气泡上方那行小字（说的人 + 这一轮的统计）。空串 = 不画。 */
+    /**
+     * 说的人那行小字（`你` / 某个 agent + 这一轮的统计）。空串 = 不画。
+     *
+     * ★ D350：它现在与气泡**同一行**——贴在气泡左边、与气泡**首行**对齐（原来在气泡上方
+     *   单独占一行，一条短消息就要两行高度）。使用者："聊天页的『你』和气泡高度对齐吧，
+     *   这样紧凑些"。
+     */
     who = '',
     /** 已渲染的 Markdown（**调用方**负责安全：先转义再拼自己的标签）。 */
     html = '',
@@ -102,17 +108,34 @@
 </article>
 
 <style>
+  /**
+   * ★ D350：「谁」与气泡**同一行**（原来是一上一下两行，一条短消息也要两行高度）。
+   *
+   * `align-items: flex-start` + `.who` 自己补上气泡那份 `padding-top` 的等价量，
+   * 让那行小字与气泡的**第一行文字**对齐——长消息时标签停在顶部，不会飘在中间。
+   * 行的方向由角色决定：`user` 靠右（气泡仍是"我说的话别横贯整栏"），其余靠左。
+   */
   .turn {
     display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
+    align-items: flex-start;
+    gap: var(--sp-2);
     min-width: 0;
+  }
+
+  /* user 这一侧的「你」要**贴着气泡左边**，所以整组（标签 + 气泡）靠右 */
+  .turn[data-turn-role='user'] {
+    justify-content: flex-end;
   }
 
   .who {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+    flex: none;
+    white-space: nowrap;
+    /* 与气泡首行文字对齐：气泡的上内边距 + 同样高的行盒（基线才会落在同一条线上） */
+    padding-top: var(--sp-2);
+    line-height: calc(var(--lh-base) * var(--fs-base));
   }
 
   /**
@@ -137,11 +160,13 @@
 
   .bubble.user {
     background: var(--surface-2);
-    align-self: flex-end;
     max-width: 85%;
   }
 
   .bubble.agent {
+    /* ★ D350：`.turn` 改成横排之后，气泡是 flex 项 ⇒ 不写 `flex: 1` 就会缩成内容宽
+       （原来在竖排里"宽度 auto = 整栏"是白拿的）。 */
+    flex: 1;
     background: var(--surface);
     /* ★★ D209：**不再限制 agent 气泡的宽度**（原来跟正文一起被 `--measure` 卡在 640，
        在 958px 的消息流里左边空掉 318px）。现在它跟着消息流走；要断行由原文自己决定。

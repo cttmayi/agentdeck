@@ -9216,6 +9216,41 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /**
+         * ★★★ D350（使用者："聊天页的『你』和气泡高度对齐吧，这样紧凑些"）：
+         *   **说的人那一格与气泡同一行**、贴在气泡**左侧**、与气泡的**首行**对齐
+         *   （原来它在气泡上方单独占一行——一条短消息也要两行高度）。
+         *
+         * 三条都要量，因为"紧凑了"很容易被做坏成两种样子：
+         *   ① 标签还在上方、只是中间少了间距（看起来更挤，但没省高度）；
+         *   ② 标签跑到气泡右边或压在气泡上（`justify-content` 写反 / 忘了给 `.who`
+         *      `flex: none`，flex 会把它压成 0 宽）。
+         * `首行对齐` 是拿**两边各自第一行行盒的中心**比——标签靠 `padding-top` 与
+         * 一个等高的行盒对齐气泡的首行，所以差值应该 ≈ 0（放过 2.5px 的字体度量误差）。
+         * 量的是 `chat.autoScroll` 刚发过的那几轮（那里一定有使用者气泡）。
+         */
+        facts['chat.whoBesideBubble'] = need('「你」与气泡同一行、在左侧、与首行对齐', () => {
+          const turn = [...d().querySelectorAll('[data-turn-role="user"]')].find(
+            (t) => t.querySelector('.who') !== null && t.querySelector('.bubble.user') !== null,
+          )
+          if (!turn) return null
+          const who = turn.querySelector('.who')
+          const bubble = turn.querySelector('.bubble.user')
+          const wr = who.getBoundingClientRect()
+          const br = bubble.getBoundingClientRect()
+          const bcs = cs(bubble)
+          const wcs = cs(who)
+          const 首行中心 = br.top + parseFloat(bcs.paddingTop) + parseFloat(bcs.lineHeight) / 2
+          const 标签行中心 = wr.top + parseFloat(wcs.paddingTop) + parseFloat(wcs.lineHeight) / 2
+          return {
+            标签: text(who) ?? '',
+            同一行: wr.bottom > br.top + 2 && wr.top < br.bottom,
+            在气泡左侧: wr.right <= br.left + 1,
+            与气泡间隔: Math.round((br.left - wr.right) * 10) / 10,
+            首行对齐差: Math.round(Math.abs(标签行中心 - 首行中心) * 10) / 10,
+          }
+        })
+
+        /**
          * ★ 2026-11（使用者：每个列表的宽度要能拖动）：列表与详情之间有一条拖动把手
          *   （`.split-grip`），拖一下列表**真的变宽**。探针拖完**拖回原位**再清掉存档——
          *   夹具的宽度要稳定：不能拖完就留着（下一条、下一趟都按默认宽度量）。
