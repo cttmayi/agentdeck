@@ -91,6 +91,14 @@ export const Workspace = z.object({
    */
   executeIdentityTemplate: z.string().default('').optional(),
   executeTaskTemplate: z.string().default('').optional(),
+  /**
+   * ★ D337：**第 ④ 块（附件）**的模版框。空 = 平台默认（见 `DEFAULT_TEMPLATES`）。
+   *
+   * 为什么要它：使用者 2026-11「不要偷偷修改 prompt，一定要呈现在模版中」——附件清单
+   * 现在由模版渲染，人能在设置页改它前面的那句话，而不是只能读代码才知道模型收到了什么。
+   */
+  executeAttachmentsTemplate: z.string().default('').optional(),
+  chatAttachmentsTemplate: z.string().default('').optional(),
   reviewIdentityTemplate: z.string().default('').optional(),
   reviewTaskTemplate: z.string().default('').optional(),
   chatIdentityTemplate: z.string().default('').optional(),
@@ -1039,6 +1047,51 @@ export const QuotedConversation = z.object({
 export type QuotedConversation = z.infer<typeof QuotedConversation>
 
 /**
+ * 附件（D337）：一次对话**这一轮新加的**材料。三种 kind，两种准备动作。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么引用对话与上传文件是**同一个形状**
+ * ══════════════════════════════════════════════════════════════════
+ * 使用者 2026-11：「我要设计一个通用的上传逻辑，包括引用对话，和上传文件……也包括
+ * CLI 的输入部分（当前的做法不好，**不要偷偷修改 prompt**，一定要呈现在模版中）」。
+ *
+ * 改之前两者完全不同：引用在 `chat.ts` 里**把一行指针拼到 prompt 前面**，上传则
+ * **没有任何指针**（模型只能自己 `ls` 撞见）、也没有记录。三件事收成一件之后：
+ *   · 落盘一处（`<工作目录>/attachments/`）；
+ *   · 端点一处（`POST /api/conversations/:id/attachments`，按 kind 分支）；
+ *   · 宣告一处（模版的**第 ④ 块** `{{attachments}}`，见 `first-sentence.ts`）。
+ * **分支点只有两个**：`quote` = 转换（从库里读那几轮、渲染成可读版 + raw）、
+ * `file` / `dir` = 复制（按字节写，目录递归、保留子路径）。
+ *
+ * ⚠️ 落地路径是**相对工作目录**的（`attachments/quoted/…`、`attachments/files/…`）：
+ *   服务端在写记录前会校验每一条都真的在 `attachments/` 下且存在（不信任客户端）。
+ */
+export const AttachmentSource = z.object({
+  kind: z.enum(['quote', 'file', 'dir']),
+  /** `quote` 才有：哪一段对话、哪几轮、带多少。 */
+  conversationId: ConversationId.optional(),
+  seqs: z.array(z.number().int().positive()).optional(),
+  mode: z.enum(['all', 'recent', 'userOnly']).optional(),
+  /** `file` / `dir` 才有：原始名字与它的性质。 */
+  name: z.string().optional(),
+  binary: z.boolean().optional(),
+  fileCount: z.number().int().nonnegative().optional(),
+})
+
+export const Attachment = z.object({
+  id: z.string(),
+  kind: z.enum(['quote', 'file', 'dir']),
+  /** 界面 chips 与 ④ 块清单里显示的名字（引用 = 《标题》整段；文件/目录 = 原名）。 */
+  label: z.string(),
+  /** 相对**工作目录**的落地路径（可多个：引用 = 可读版 + raw）。 */
+  files: z.array(z.string()).min(1),
+  bytes: z.number().int().nonnegative().optional(),
+  source: AttachmentSource,
+})
+export type Attachment = z.infer<typeof Attachment>
+export type AttachmentSource = z.infer<typeof AttachmentSource>
+
+/**
  * ChatTurn：对话里的**一回合**——使用者说的一句话 + 它换来的那条 run。
  *
  * ══════════════════════════════════════════════════════════════════
@@ -1071,8 +1124,19 @@ export const ChatTurn = z.object({
   /** 建 run 失败时的原因原文（成功则 null）。 */
   error: z.string().nullable(),
   /**
-   * 这一轮**引用的素材**（D320）：别的对话里的若干轮，落成工作目录里的
-   * `material/quoted/`。没引用就没有这个键（老记录读出来也一样）。
+   * 这一轮**新加的附件**（★ D337）。取代 `quotedTurns`——引用对话现在只是
+   * `kind: 'quote'` 的一种附件，与上传的文件 / 目录走同一条通道。
+   *
+   * 只有这一轮新加的那些（使用者 2026-11：「不要每次传全部的文件信息，只传本轮
+   * 新添加的」）：历史附件留在盘上、路径活在历史消息里，不重复宣告。
+   */
+  attachments: z.array(Attachment).optional(),
+  /**
+   * ⚠️ **只读兼容**（D337 之前的老记录）：这一轮引用的素材。
+   *
+   * 现在**不再写**这个字段，但**必须还能读**——老对话回看时那一块「这一轮引用了…」
+   * 得照样显示。读的地方见 `apps/daemon/src/attachments.ts` 的 `attachmentsOf()`：
+   * 有 `attachments` 就用它，没有就把 `quotedTurns` 映射成 `kind:'quote'` 的附件。
    */
   quotedTurns: z.array(QuotedConversation).optional(),
 })

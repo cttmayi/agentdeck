@@ -9514,10 +9514,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             new win.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }),
           )
           for (let i = 0; i < 20; i += 1) {
+            /*
+             * ★ D337：拖拽落到 `uploads/` 那条路没了——现在拖进来的文件走**附件**，
+             *   落在 `attachments/files/`（并且会变成 chip、进第 ④ 块清单）。
+             *   判据的意图不变：**读回来逐字等于上传内容**。
+             */
             const r = await win
               .fetch(
                 `/api/conversations/${encodeURIComponent(conv.id)}/file?path=` +
-                  encodeURIComponent(`uploads/probe-chat-${marker}.md`),
+                  encodeURIComponent(`attachments/files/probe-chat-${marker}.md`),
               )
               .catch(() => null)
             if (r && r.ok) {
@@ -12485,10 +12490,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             createdIds.push(made.id)
           }
           const [srcId, hostId] = createdIds
-          // 第二句才带引用（这是功能的主用法：聊到一半把别的对话拉进来）
+          /*
+           * ★★ D337：引用现在是**附件的一种 kind**，而且是**两步**：
+           *   ① 先 POST /attachments 把它落盘（立刻，不懒加载）——返回带真实路径的附件；
+           *   ② 再把**这份附件**随这一轮带上（只带路径，内容不再进 prompt）。
+           * 这正是界面走的路（`confirmQuote()` → `sendChatTurn(...attachments)`）。
+           */
+          const attached = await postJson(`/api/conversations/${hostId}/attachments`, {
+            kind: 'quote',
+            refs: [{ conversationId: srcId, mode: 'all' }],
+          })
           const sent = await postJson(`/api/conversations/${hostId}/turns`, {
             text: '综合一下那几段，写份总结',
-            quotedTurns: [{ conversationId: srcId, seqs: [1] }],
+            ...(attached.ok ? { attachments: attached.body.attachments } : {}),
           })
           /*
            * 点它那一行（再点一次会让页面重取这条对话 ⇒ 刚才用接口发的那一轮才画出来）。
@@ -12535,6 +12549,114 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         if (!quoteProbe.skip) {
+          /**
+           * ★★★ D337：**附件条**（引用对话 / 传文件 / 传目录，三种来源同一个条）。
+           *
+           * 四条事实，逐条对应设计稿 §6 的判据 9 与 10：
+           *   · `chat.attachBarAboveComposer` —— 条在输入条**上方**（塞进输入框会让栏脚长高）；
+           *   · `chat.attachChipRemovable` —— chip 上的 × 真的能移除（只移引用，不删文件）；
+           *   · `chat.attachClearedOnSend` —— 发送之后 chips 清空（属于那一轮，不属于这条对话）；
+           *   · `chat.attachBarAbsentOnDraft` —— **起草态（新建对话页）没有附件条**（本次刻意不支持）。
+           */
+          facts['chat.attachBarAboveComposer'] = need('附件条在输入条上方，且三个入口都在', () => {
+            const bar = d().querySelector('[data-attach-bar]')
+            const composer = d().querySelector('.chat-composer')
+            if (!bar || !composer) return null
+            const b = bar.getBoundingClientRect()
+            const c = composer.getBoundingClientRect()
+            const buttons = ['data-attach-quote', 'data-attach-file', 'data-attach-dir'].map(
+              (k) => d().querySelector(`[${k}]`) !== null,
+            )
+            return {
+              在输入条上方: b.bottom <= c.top + 1,
+              三个入口: buttons.every(Boolean),
+              有chips: d().querySelectorAll('[data-attach-chip]').length,
+            }
+          })
+
+          /*
+           * chip 可移除：从界面上加一段引用（点条上的「引用对话」→ 勾源对话 → 确认），
+           * 等 chip 出现，点它的 ×，看它没了。
+           */
+          facts['chat.attachChipRemovable'] = await (async () => {
+            const openBtn = d().querySelector('[data-attach-quote]')
+            if (!openBtn) return null
+            click(openBtn)
+            await until(() => !!d().querySelector('[data-quote-picker]'), 60)
+            const pickRow = d().querySelector(
+              `[data-quote-picker] [data-quote-row="${quoteProbe.源对话id}"] input[type="checkbox"]`,
+            )
+            if (!pickRow) return { 添加了: false, 点得掉: false }
+            click(pickRow)
+            await wait(400)
+            const confirm = d().querySelector('[data-quote-confirm]')
+            if (!confirm) return { 添加了: false, 点得掉: false }
+            click(confirm)
+            const appeared = await until(() => d().querySelectorAll('[data-attach-chip]').length > 0, 80)
+            const before = d().querySelectorAll('[data-attach-chip]').length
+            const x = d().querySelector('[data-attach-remove]')
+            if (x) click(x)
+            await wait(300)
+            const after = d().querySelectorAll('[data-attach-chip]').length
+            // 收尾：把状态清干净（下面的发送那条要自己造 chips）
+            for (const btn of [...d().querySelectorAll('[data-attach-remove]')]) click(btn)
+            await wait(200)
+            return { 添加了: appeared, 移除前: before, 移除后: after, 点得掉: appeared && after < before }
+          })()
+
+          /*
+           * 发送后清空：再挂一段引用 ⇒ 输入条里打一句 ⇒ 发送 ⇒ chips 归零。
+           */
+          facts['chat.attachClearedOnSend'] = await (async () => {
+            const openBtn = d().querySelector('[data-attach-quote]')
+            if (!openBtn) return null
+            click(openBtn)
+            await until(() => !!d().querySelector('[data-quote-picker]'), 60)
+            const pickRow = d().querySelector(
+              `[data-quote-picker] [data-quote-row="${quoteProbe.源对话id}"] input[type="checkbox"]`,
+            )
+            if (!pickRow) return null
+            click(pickRow)
+            await wait(400)
+            const confirm = d().querySelector('[data-quote-confirm]')
+            if (confirm) click(confirm)
+            await until(() => d().querySelectorAll('[data-attach-chip]').length > 0, 80)
+            const before = d().querySelectorAll('[data-attach-chip]').length
+            const box = d().querySelector('.pane-foot textarea')
+            if (!box) return { 发送前: before, 发送后: -1 }
+            const setter = Object.getOwnPropertyDescriptor(
+              f.contentWindow.HTMLTextAreaElement.prototype,
+              'value',
+            ).set
+            setter.call(box, '带着附件再问一句')
+            box.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+            await wait(300)
+            const sendBtn = d().querySelector('[data-composer-send]')
+            if (sendBtn) click(sendBtn)
+            await until(() => d().querySelectorAll('[data-attach-chip]').length === 0, 80)
+            return { 发送前: before, 发送后: d().querySelectorAll('[data-attach-chip]').length }
+          })()
+
+          /*
+           * 起草态（新建对话页）**不该**有附件条：使用者定的是"新建对话先不可加文件"。
+           */
+          facts['chat.attachBarAbsentOnDraft'] = await (async () => {
+            const neu = [...d().querySelectorAll('.topbar .page-actions button')].find((b) =>
+              (text(b) ?? '').includes('新建对话'),
+            )
+            if (!neu) return null
+            click(neu)
+            await until(() => !!d().querySelector('#chat-agent'), 60)
+            const 起草态有条 = d().querySelector('[data-attach-bar]') !== null
+            // 收尾：回到已有的那条对话（后面的判据还要用它）
+            const rowBack = [...d().querySelectorAll('.conv-row')].find((li) =>
+              text(li).includes('被引用者'),
+            )
+            if (rowBack) click(rowBack.querySelector('.list-row-main'))
+            await wait(500)
+            return { 起草态有条 }
+          })()
+
           facts['chat.quoteActionInToolbar'] = need('「引用对话」在对话头那排工具条里', () => {
             const actions = d().querySelector('.detail-head .pane-actions')
             const btn = actions ? actions.querySelector('[data-quote-action]') : null
@@ -12801,8 +12923,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               return null
             }
             click(confirm)
-            await until(() => !!d().querySelector('[data-quoted-attached]'), 40)
-            const 挂件出现了 = d().querySelector('[data-quoted-attached]') !== null
+            /*
+             * ★ D337：老那条"已引用"挂件（`[data-quoted-attached]`）换成了**附件条的 chips**
+             *   ——意图没变：附件属于**这一条对话的下一句**，切走就该清掉。
+             */
+            await until(() => d().querySelectorAll('[data-attach-chip]').length > 0, 60)
+            const 挂件出现了 = d().querySelectorAll('[data-attach-chip]').length > 0
             const srcRow = [...d().querySelectorAll('.conv-row')].find((li) =>
               text(li).includes('引用素材源'),
             )
@@ -12815,7 +12941,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return {
               挂件出现了,
               切过去了: (text(d().querySelector('.detail-head h2')) ?? '').includes('引用素材源'),
-              切走之后挂件没了: d().querySelector('[data-quoted-attached]') === null,
+              切走之后挂件没了: d().querySelectorAll('[data-attach-chip]').length === 0,
             }
           })()
 

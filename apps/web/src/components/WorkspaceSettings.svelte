@@ -47,8 +47,9 @@
    *    「任务」——之后它没有宿主了，唯一的"档"就是 `execute` 与 `chat`。
    */
   let drafts: Record<FirstSentenceKind, BlockTemplates> = {
-    execute: { frame: '', identity: '', task: '' },
-    chat: { frame: '', identity: '', task: '' },
+    // ★ D337：第 ④ 块（附件清单）也有一份草稿——空串 = 平台默认
+    execute: { frame: '', identity: '', attachments: '', task: '' },
+    chat: { frame: '', identity: '', attachments: '', task: '' },
   }
   /**
    * 初始值**每次打开取一次**（不是"一辈子取一次"）。
@@ -106,7 +107,9 @@
    *   如果留着，`!open` 恒为真 ⇒ 会不停地清空正在编辑的草稿。
    */
 
-  $: current = drafts[tab][block]
+  // ★ D337：`attachments` 在 `BlockTemplates` 上是**可选**（老形状兼容），这里兜成空串——
+  //   "没写"与"空串"在语义上都是"用平台默认"。
+  $: current = drafts[tab][block] ?? ''
   /**
    * ★ 当前这一页签（链路 × 块）的模版，平台替你调整过什么。
    *
@@ -126,7 +129,8 @@
       drafts[kind].task.trim() !== ''
     )
   }
-  const BLOCKS: TemplateBlock[] = ['frame', 'identity', 'task']
+  // ★ D337：四个块（① 框架 / ② 身份 / ④ 附件 / ③ 任务）
+  const BLOCKS: TemplateBlock[] = ['frame', 'identity', 'attachments', 'task']
   /**
    * 块页签的标签键。⚠️ 不能拼字符串再传给 `$t`：它的参数是**字面量联合**
    *   （`WebTextId`），拼出来的 `string` 过不了类型——字典加键时这里必须同步。
@@ -134,6 +138,7 @@
   const BLOCK_TAB_KEY: Record<TemplateBlock, WebTextId> = {
     frame: 'tpl.settings.tabFrame',
     identity: 'tpl.settings.tabIdentity',
+    attachments: 'tpl.settings.tabAttachments',
     task: 'tpl.settings.tabTask',
   }
 

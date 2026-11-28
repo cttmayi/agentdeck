@@ -3473,6 +3473,53 @@ const CHECKS = [
    * 引用素材是**素材**不是"把别人的话搬进这个对话"：界面上要看得见"这一轮引用了什么"，
    * 而且那几段的出处要写出来（不然回看时不知道它凭什么知道别的事）。
    */
+  /*
+   * ★★★ D337：附件条（引用对话 / 传文件 / 传目录，三种来源同一个条）。
+   *   与它配套的三条见下面 `chat.attachChipRemovable` / `chat.attachClearedOnSend` /
+   *   `chat.attachBarAbsentOnDraft`。
+   */
+  {
+    view: '聊天',
+    key: 'chat.attachBarAboveComposer',
+    label:
+      '★★★ 附件条在输入条**上方**、三个入口（引用对话 / 传文件 / 传目录）都在——' +
+      '★ D337：三种来源同一个条；塞进输入条会让栏脚凭空长高一行（老坑）',
+    ok: (v) => !!v && typeof v === 'object' && v['在输入条上方'] === true && v['三个入口'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `上方=${String(v['在输入条上方'])}　入口齐=${String(v['三个入口'])}　chips=${String(v['有chips'])}`,
+  },
+  {
+    view: '聊天',
+    key: 'chat.attachChipRemovable',
+    label:
+      '★★★ 加一段引用之后出现 chip，点它的 × **真的移得掉**（只移引用、不删盘上的文件）' +
+      '——★ D337：选完就落盘，所以 chip 上带的是真实路径；移除只是"这一轮不带了"',
+    ok: (v) => !!v && typeof v === 'object' && v['点得掉'] === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? String(v)
+        : `添加=${String(v['添加了'])}　${String(v['移除前'])} → ${String(v['移除后'])}`,
+  },
+  {
+    view: '聊天',
+    key: 'chat.attachClearedOnSend',
+    label:
+      '★★ 发送之后 chips 清空（附件属于那一轮，不属于这条对话）——不发出去就一直挂着，' +
+      '发出去就归零',
+    ok: (v) => !!v && typeof v === 'object' && v['发送前'] > 0 && v['发送后'] === 0,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `${String(v['发送前'])} → ${String(v['发送后'])}`),
+  },
+  {
+    view: '聊天',
+    key: 'chat.attachBarAbsentOnDraft',
+    label:
+      '★★ **起草态（新建对话页）没有附件条**——★ D337：使用者定了"新建对话先不可加文件"，' +
+      '界面也不许暗示支持（免得人以为能传、点了没反应）',
+    ok: (v) => !!v && typeof v === 'object' && v['起草态有条'] === false,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : `起草态有条=${String(v['起草态有条'])}`),
+  },
   {
     view: '聊天',
     key: 'chat.quoteActionInToolbar',
@@ -4714,9 +4761,15 @@ const CHECKS = [
     view: '新建表单 / 设置',
     key: 'settings.blockTabLabels',
     label:
-      '★★ 每条链路下面有**块**页签：① 框架 / ② 身份 / ③ 任务（2026-10 三框改造——不是合并成一篇）',
+      '★★ 每条链路下面有**块**页签：① 框架 / ② 身份 / ④ 附件 / ③ 任务——2026-10 的三框改造' +
+      '（不是合并成一篇）；★ D337 加了第 ④ 块（附件清单，使用者：「不要偷偷修改 prompt，一定要呈现在模版中」）',
     ok: (v) =>
-      Array.isArray(v) && v.length === 3 && v[0] === '① 框架' && v[1] === '② 身份' && v[2] === '③ 任务',
+      Array.isArray(v) &&
+      v.length === 4 &&
+      v[0] === '① 框架' &&
+      v[1] === '② 身份' &&
+      v[2] === '④ 附件' &&
+      v[3] === '③ 任务',
     show: (v) => (Array.isArray(v) ? v.join(' | ') : String(v)),
   },
   { view: '新建表单 / 设置', key: 'settings.activeTab', label: '默认停在「任务」（原来的「执行」档，D131 改名）', ok: (v) => v === '任务' },

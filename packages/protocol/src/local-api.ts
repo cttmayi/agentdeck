@@ -5,7 +5,7 @@ import { ActionRefType, RunFailureReason, RunKind, RunStatus, TERMINAL_RUN_STATU
  *   用的就是它。审核 run 与判决一起退场，那份投影字段删了。
  */
 import { AgentId, BlobRef, RunId, SkillId, Ulid, VerdictId } from './ids.ts'
-import { EpochMs, Issue, CrystallizeTargetRef, SkillRef, SubjectRef, TokenUsage } from './entities.ts'
+import { Attachment, EpochMs, Issue, CrystallizeTargetRef, SkillRef, SubjectRef, TokenUsage } from './entities.ts'
 
 /**
  * 本地接口契约（daemon ↔ 同源页面）。
@@ -108,6 +108,13 @@ export const SubmitRunRequest = z.object({
   skills: z.array(SkillPayload).optional(),
   subject: SubjectRef,
   prompt: z.string(),
+  /**
+   * ★ D337：这一轮**新加的附件**（引用对话 / 上传的文件、目录）。
+   *
+   * ⚠️ 它**不进 `prompt`**：投递时由模版的第 ④ 块（`{{attachments}}`）渲染成一段清单。
+   *   这与 D49「聊天投递的就是使用者那句话」是同一条纪律——平台不往正文里塞字。
+   */
+  attachments: z.array(Attachment).optional(),
   /**
    * 工作目录（D27）。
    *

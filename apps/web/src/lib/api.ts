@@ -601,7 +601,8 @@ export type FirstSentenceKind = 'execute' | 'chat'
  * 三块各自的模版框（2026-10 三框改造）：① 框架 / ② 身份 / ③ 任务。
  * 与 `BLOCK_LABELS` 一一对应。
  */
-export type TemplateBlock = 'frame' | 'identity' | 'task'
+/** ★ D337：第 ④ 块（附件清单）加进来——四块各一个模版框。 */
+export type TemplateBlock = 'frame' | 'identity' | 'attachments' | 'task'
 
 /** `GET /api/first-sentence/templates`：变量对照表 + 默认模版（按 kind × block）。 */
 export interface TemplateVariable {
@@ -626,6 +627,8 @@ export interface TemplateVariable {
 export interface BlockTemplates {
   frame: string
   identity: string
+  /** ★ D337：第 ④ 块（附件清单）。空串 = 平台默认。 */
+  attachments?: string
   task: string
 }
 
@@ -819,15 +822,41 @@ export interface ChatTurnView {
   createdAt: number
   error: string | null
   /**
-   * 这一轮**引用的素材**（D320）：别的对话里的若干轮。没有引用就没有这个键。
-   * 界面上要在这一轮上方画一块"引用了什么"，否则人会以为 agent 凭空知道了别的事。
+   * 这一轮**新加的附件**（★ D337：引用对话 / 文件 / 目录，一条通道）。
+   * 服务端已经把老记录里的 `quotedTurns` 映射成 `kind:'quote'` 的附件，所以界面只认这一份。
    */
+  attachments?: Attachment[]
+  /** ⚠️ 只读兼容：D337 之前的老记录字段（现在由服务端映射成 `attachments`）。 */
   quotedTurns?: QuotedConversation[]
   /** 那一轮的最后一段正文（取最后一条 text，与任务详情页同一规则）。 */
   output: string | null
   status: string | null
   toolCount: number
   durationMs: number | null
+}
+
+/**
+ * 一个附件（★ D337，与 `@agentdeck/protocol` 的 `Attachment` 同形）。
+ *
+ * 引用对话 / 上传文件 / 上传目录只是三种 `kind`；`files` 是**相对工作目录的落地路径**
+ * （服务端在 attach 那一刻就写好了，所以这里每一条都是真的在盘上）。
+ */
+export interface Attachment {
+  id: string
+  kind: 'quote' | 'file' | 'dir'
+  /** 界面 chips 与 ④ 块清单里显示的名字。 */
+  label: string
+  files: string[]
+  bytes?: number
+  source: {
+    kind: 'quote' | 'file' | 'dir'
+    conversationId?: string
+    seqs?: number[]
+    mode?: 'all' | 'recent' | 'userOnly'
+    name?: string
+    binary?: boolean
+    fileCount?: number
+  }
 }
 
 /** 引用的一段素材（D320，与 `@agentdeck/protocol` 的 `QuotedConversation` 同形）。 */

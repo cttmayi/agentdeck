@@ -11,6 +11,7 @@ import {
   type Identity,
   type InboxItem,
   type QuotedConversation,
+  type Attachment,
   type WorkflowCandidate,
   type AgentCandidate,
   type SkillCandidate,
@@ -398,10 +399,10 @@ export async function startConversation(input: {
 export async function sendChatTurn(
   conversationId: string,
   text: string,
-  quotedTurns?: readonly QuotedConversation[],
+  attachments?: readonly Attachment[],
 ): Promise<{ turn: ChatTurnView; runId: string | null }> {
   const body: Record<string, unknown> = { text }
-  if (quotedTurns !== undefined && quotedTurns.length > 0) body['quotedTurns'] = quotedTurns
+  if (attachments !== undefined && attachments.length > 0) body['attachments'] = attachments
   const out = await api<{ turn: ChatTurnView; runId: string | null }>(
     `/api/conversations/${conversationId}/turns`,
     { method: 'POST', body: JSON.stringify(body) },

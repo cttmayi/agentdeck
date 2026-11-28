@@ -25,11 +25,11 @@ import type { Agent, ChatTurn, Conversation, Run, SubmitRunRequest } from '@agen
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   MAX_READABLE_CHARS,
-  pointerFor,
   quotedDirOf,
   resolveQuotedTurns,
   writeQuotedMaterial,
 } from './quoted-material.ts'
+import { attachmentsOf, writeAttachment } from './attachments.ts'
 import { submitChatTurn } from './chat.ts'
 import type { RunExecutor } from './executor.ts'
 
@@ -225,7 +225,7 @@ describe('引用素材：校验（把话说清楚，别等落盘才发现）', (
   })
 })
 
-describe('引用素材：落盘（material/quoted/，与平台资料包共存）', () => {
+describe('引用素材：落盘（attachments/quoted/，D337 起不再占 material/）', () => {
   /**
    * ★★★ D336 的形状：**可读版一份** + **每轮一份原始记录**。
    *
@@ -238,10 +238,10 @@ describe('引用素材：落盘（material/quoted/，与平台资料包共存）
     const refs = [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }]
     const written = await writeQuotedMaterial({ workDir, refs, store })
     assert.deepEqual(written.files, [
-      'material/quoted/A-对话-conv-a.md',
-      'material/quoted/A-对话-conv-a/raw/001.md',
+      'attachments/quoted/A-对话-conv-a.md',
+      'attachments/quoted/A-对话-conv-a/raw/001.md',
     ])
-    const readable = await readFile(join(workDir, 'material/quoted/A-对话-conv-a.md'), 'utf8')
+    const readable = await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a.md'), 'utf8')
     assert.match(readable, /# 《A 对话》（引用的素材 · 可读版）/)
     assert.match(readable, /## 第 1 轮/)
     assert.match(readable, /\*\*使用者\*\*：第一句/, '使用者原话要进来')
@@ -255,11 +255,14 @@ describe('引用素材：落盘（material/quoted/，与平台资料包共存）
     )
 
     // 原始记录：完整证据还在
-    const raw = await readFile(join(workDir, 'material/quoted/A-对话-conv-a/raw/001.md'), 'utf8')
+    const raw = await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a/raw/001.md'), 'utf8')
     assert.match(raw, /（原始记录）/)
     assert.match(raw, /## 执行记录/)
-    assert.ok(written.pointer !== null && written.pointer.includes('material/quoted/'))
-    assert.match(written.pointer, /《A 对话》/, '指针要说出引了哪段对话')
+    /*
+     * ⚠️ D337：这里原来钉"指针里写着 material/quoted/ 与《A 对话》"。指针没了——
+     *   取而代之的是**附件**（`writeAttachment` 的返回值），清单由第 ④ 块渲染。
+     *   那条意图（"要说出引了哪段对话"）由 `attachments.test.ts` 的 quote 用例接着。
+     */
   })
 
   /**
@@ -275,7 +278,7 @@ describe('引用素材：落盘（material/quoted/，与平台资料包共存）
       { conversationId: 'conv-long' as never, title: '长对话', seqs: [1, 2, 3], mode: 'all' as const },
     ]
     const written = await writeQuotedMaterial({ workDir, refs, store })
-    const readablePath = `material/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}.md`
+    const readablePath = `attachments/quoted/${quotedDirOf({ conversationId: 'conv-long' as never, title: '长对话', seqs: [1] })}.md`
     const readable = await readFile(join(workDir, readablePath), 'utf8')
     assert.match(readable, /更早的 2 轮（第 1、2 轮）太长，没放进这一份可读版/, '要写明省略了哪几轮')
     assert.match(readable, /## 第 3 轮/, '最新的那一轮要在（兜底：至少留一轮）')
@@ -291,24 +294,32 @@ describe('引用素材：落盘（material/quoted/，与平台资料包共存）
     const ref = { conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }
     await writeQuotedMaterial({ workDir, refs: [ref], store })
     await writeQuotedMaterial({ workDir, refs: [{ ...ref, seqs: [2] }], store })
-    const dirs = (await readdir(join(workDir, 'material/quoted'), { withFileTypes: true }))
+    const dirs = (await readdir(join(workDir, 'attachments/quoted'), { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
     assert.deepEqual(dirs, ['A-对话-conv-a'])
     // 索引按**盘上实际有什么**重扫：两次引用的轮次都在，不是只写最后一次
-    const index = await readFile(join(workDir, 'material/quoted/00-README.md'), 'utf8')
+    const index = await readFile(join(workDir, 'attachments/quoted/00-README.md'), 'utf8')
     assert.match(index, /第 1、2 轮/)
   })
 
-  test('★ 顶层 material/README.md **不写**：那份只有 seedMaterial 一个写者', async () => {
+  /**
+   * ★★ D337：**`material/` 一个字节都不写**。
+   *
+   * 改之前引用落在 `material/quoted/`（D336），理由是"material 是既有词汇"。使用者
+   * 2026-11 定了新根（`attachments/`）：`material/` 是**平台维护的资料**，附件是
+   * **这一次的输入**，两者不该长在一起。这条判据钉的就是"别再把附件写回 material/"。
+   */
+  test('★★ 引用素材只写 attachments/：material/ 连目录都不建', async () => {
     const workDir = join(WORK_ROOT, 'chat-3')
     await writeQuotedMaterial({
       workDir,
       refs: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
       store,
     })
-    const top = await readdir(join(workDir, 'material'))
-    assert.ok(!top.includes('README.md'), `material/ 顶层不该被写：${top.join(',')}`)
+    const top = await readdir(workDir)
+    assert.ok(!top.includes('material'), `material/ 不该被建出来：${top.join(',')}`)
+    assert.ok(top.includes('attachments'), '附件根要在')
   })
 
   test('★ 目录名只由 (标题, 对话 id) 决定——同名对话也不会撞', () => {
@@ -318,8 +329,21 @@ describe('引用素材：落盘（material/quoted/，与平台资料包共存）
     assert.equal(a, quotedDirOf({ conversationId: 'conv-aaaaaa' as never, title: '调研', seqs: [3] }), '标题快照与轮次无关')
   })
 
-  test('没有引用 ⇒ 指针是 null（调用方据此不加那一行）', () => {
-    assert.equal(pointerFor([]), null)
+  /*
+   * ⚠️ D337：这里原来钉的是「没有引用 ⇒ 指针是 null」。**指针这个概念没了**——
+   *   附件清单改由模版的第 ④ 块渲染（`renderAttachments`），没有附件就整块不发。
+   *   那条意图由 `attachments.test.ts` 的"没传 ⇒ 空数组"与第一句话那边的
+   *   "空附件不发 ④"共同接着。
+   */
+  test('★ D337：引用素材落在 attachments/quoted/（不再占 material/）', async () => {
+    const workDir = join(WORK_ROOT, 'chat-moved')
+    await writeQuotedMaterial({
+      workDir,
+      refs: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
+      store,
+    })
+    assert.equal(await readFile(join(workDir, 'attachments/quoted/A-对话-conv-a.md'), 'utf8').then(() => true, () => false), true)
+    assert.equal(await readFile(join(workDir, 'material')).then(() => true, () => false), false, 'material/ 一个字节都不写')
   })
 })
 
@@ -364,10 +388,24 @@ describe('引用素材：进第一句话（chat.ts）', () => {
     assert.equal(turns[0]!.quotedTurns, undefined, '没引用就不该有这个键')
   })
 
-  test('★★ 有引用时：指针在前、原话在后**逐字**，且这一轮记下了引用', async () => {
+  /**
+   * ★★★ D337：**附件不再改 prompt**——投递的 `prompt` 与使用者那句话逐字相同，
+   *   附件走 `attachments`（由第 ④ 块渲染清单）。
+   *
+   * 改之前这条判据盯的是"指针在前、原话在后"：指针是 `chat.ts` 拼进 prompt 的。
+   * 使用者 2026-11：「不要偷偷修改 prompt，一定要呈现在模版中」⇒ 那条意图整体翻转。
+   */
+  test('★★★ 带附件的这一轮：prompt 仍**逐字**，附件走 attachments（不改正文）', async () => {
     const submitted: SubmitRunRequest[] = []
     const agent = await seedChatAgent()
     const conversation = await seedConversation('conv-loud', '引用过的对话')
+    const attachment = {
+      id: 'att-1',
+      kind: 'quote' as const,
+      label: '《A 对话》整段，1 轮',
+      files: ['attachments/quoted/A-对话-conv-a.md'],
+      source: { kind: 'quote' as const, conversationId: 'conv-a' as never, seqs: [1] },
+    }
     const out = await submitChatTurn(
       store,
       makeExecutor(submitted),
@@ -376,36 +414,45 @@ describe('引用素材：进第一句话（chat.ts）', () => {
       '综合一下那几段，写份总结',
       2,
       WORK_ROOT,
-      { quotedTurns: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }] },
+      { attachments: [attachment] },
     )
-    const prompt = submitted[0]!.prompt
-    assert.ok(prompt.startsWith('（这次引用了别的对话的素材'), `指针要在最前面：${prompt.slice(0, 40)}`)
-    assert.ok(prompt.endsWith('综合一下那几段，写份总结'), '原话要在后面，且逐字')
+    const request = submitted[0]!
+    assert.equal(request.prompt, '综合一下那几段，写份总结', '★ prompt 一个字都不许被改（D49 复归）')
+    assert.deepEqual(request.attachments, [attachment], '附件交给投递层（④ 块渲染清单）')
+
     const turns = await store.listChatTurns(conversation.id)
-    // seq 由平台算（这条对话的第一轮就是 1），所以按内容找更稳
     const mine = turns.find((t) => t.userText === '综合一下那几段，写份总结')
-    assert.deepEqual(mine?.quotedTurns, [
-      { conversationId: 'conv-a', title: 'A 对话', seqs: [1] },
-    ])
+    assert.deepEqual(mine?.attachments, [attachment], '这一轮记下了它带的附件')
+    assert.equal(mine?.quotedTurns, undefined, '新记录不再写老字段')
     assert.ok(out.runId !== null, '这一轮真的建了 run（假 executor 收下了）')
-    // 素材真的落到了工作目录里
-    const written = await readFile(
-      join(WORK_ROOT, 'chat-conv-loud', 'material/quoted/A-对话-conv-a.md'),
-      'utf8',
-    )
-    assert.match(written, /# 《A 对话》（引用的素材 · 可读版）/)
   })
 
-  test('★ 落盘失败（目录不可写）⇒ 指针撤掉，不指着一个不存在的目录说话', async () => {
+  /**
+   * ⚠️ D337：这条原来钉的是"落盘失败 ⇒ 指针撤掉"——那时落盘发生在 `submitChatTurn` 里。
+   *   现在落盘在 **attach 那一刻**（`POST …/attachments`），`submitChatTurn` 只接收路径，
+   *   所以"落盘失败"这个分支整条消失了；"不许指着不存在的目录说话"改由**路由的
+   *   `verifyAttachments`** 兜住（见 `attachments.test.ts`：路径不在 attachments/ 下、
+   *   或没落盘就发上来，一律 400）。
+   */
+  test('★★ D337：submitChatTurn 不再落盘——它只收已落好的路径', async () => {
     const submitted: SubmitRunRequest[] = []
     const agent = await seedChatAgent()
     const conversation = await seedConversation('conv-broken', '坏目录对话')
-    // workDir 指向一个**文件**：mkdir 必失败（模拟落盘失败）
+    // workDir 指向一个**文件**：以前 mkdir 会失败、指针被撤；现在整条路不碰盘
     const blocked = join(WORK_ROOT, 'blocked-file')
     await writeFile(blocked, 'x')
     await submitChatTurn(store, makeExecutor(submitted), conversation, agent, '看图说话', 3, blocked, {
-      quotedTurns: [{ conversationId: 'conv-a' as never, title: 'A 对话', seqs: [1] }],
+      attachments: [
+        {
+          id: 'att-x',
+          kind: 'file',
+          label: 'x.md',
+          files: ['attachments/files/x.md'],
+          source: { kind: 'file', name: 'x.md', binary: false },
+        },
+      ],
     })
-    assert.equal(submitted[0]!.prompt, '看图说话', '素材没落成 ⇒ 指针必须撤掉')
+    assert.equal(submitted[0]!.prompt, '看图说话', 'prompt 依旧逐字（不因附件而变）')
+    assert.equal(submitted[0]!.attachments?.length, 1, '附件照旧交给投递层')
   })
 })

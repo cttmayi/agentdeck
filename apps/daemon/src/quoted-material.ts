@@ -28,20 +28,21 @@
  * 已退场的沉淀（D333）当年为同一件事定过规矩（原 `crystallize-material.ts` 头注的三条理由：
  * 长对话撑爆 prompt / 不能回查 / 人看不见）。这里照抄那个形状：
  *
- *   · **第一句话只给指针**（`pointerFor()` 那一行）；
- *   · 正文落成 `material/quoted/<标题-短id>/<轮次>.md`，agent 用工具按需读；
+ *   · **第一句话只给指针**（⚠️ D337 起指针没了：清单由模版的第 ④ 块渲染）；
+ *   · 正文落成 `attachments/quoted/<标题-短id>.md`（可读版）与 `…/raw/<轮次>.md`（证据），
+ *     agent 用工具按需读；
  *   · 人也能在界面上翻到同一份文件。
  *
  * ══════════════════════════════════════════════════════════════════
- * 为什么目录挂在 `material/` 下、但必须放在它不碰的子目录里
+ * 为什么目录是 `attachments/quoted/`（★ D337 从 `material/quoted/` 搬过来）
  * ══════════════════════════════════════════════════════════════════
  *
- * `material/` 已经有一个写者：`material-seed.ts` 的 `seedMaterial`——生成者对话
- * 每次起 run 前会 `rm`+`cp` **具体的资料包目录**并重写顶层 `material/README.md`。
- * 所以：
- *   · 引用落在 `material/quoted/`（它不碰这个名字），将来两边互不影响；
- *   · **顶层 `material/README.md` 只留那一个写者**——两个写者写同一份文件迟早分叉
- *     （本仓库最怕这个）。所以引用目录自带一份 `material/quoted/00-README.md`。
+ * `material/` 是**平台自己维护的资料**（`material/skill/` 等，由 `seedMaterial` 覆盖写、
+ * 顶层 `material/README.md` 只有一个写者）。附件是**这一次的输入**（引用、上传的文件与
+ * 目录），与它们不是一类东西——混在一起会让"平台给的知识"与"人给的料"长得一样。
+ * 使用者 2026-11：「不是 `material/attachments/`，改成 `attachments/`」。
+ * 所以现在：引用落在 `attachments/quoted/`，文件落在 `attachments/files/`，
+ * 各写各的子目录；引用的索引 `quoted/00-README.md` 由本报与 `attachments.ts` 一起维护。
  *
  * ══════════════════════════════════════════════════════════════════
  * 为什么沉淀打包时**重读库里**，不读工作目录里这份副本
@@ -57,8 +58,18 @@ import type { Store } from '@agentdeck/domain'
 import type { ChatTurn, Conversation, QuotedConversation, WorkspaceId } from '@agentdeck/protocol'
 import { formatRunMessages, type RunMessageView } from './run-text.ts'
 
-/** 引用素材的目录（相对工作目录的 `material/`）。 */
+/**
+ * 引用素材的目录（相对工作目录的 `attachments/`）。
+ *
+ * ★ D337：从 `material/quoted/` 搬到 `attachments/quoted/`——附件统一到工作目录下的
+ *   `attachments/` 一个根（使用者 2026-11：「不是 material/attachments/，改成 attachments/」）。
+ *   `material/` 留给平台自己维护的资料（`material/skill/` 等），两者不是一类东西。
+ * ⚠️ 老对话里那些 `material/quoted/…` **不迁**：历史证据不动，那几份路径只活在历史消息里。
+ */
 export const QUOTED_DIR = 'quoted'
+
+/** 附件的根（相对工作目录）。与 `attachments.ts` 的 `ATTACHMENTS_DIR` 同一个值。 */
+const ATTACHMENTS_ROOT = 'attachments'
 
 /**
  * 原始记录的子目录（`material/quoted/<目录>/raw/`）。★ D336：可读版是
@@ -213,12 +224,12 @@ export interface QuotedPiece {
 
 /** 可读版的文件名（`quoted/<目录>.md`）。原始记录在同名目录的 `raw/` 下。 */
 export function readablePathOf(ref: QuotedConversation): string {
-  return `${QUOTED_DIR}/${quotedDirOf(ref)}.md`
+  return `${ATTACHMENTS_ROOT}/${QUOTED_DIR}/${quotedDirOf(ref)}.md`
 }
 
 /** 原始记录里某一轮的文件名（`quoted/<目录>/raw/<轮次三位>.md`）。 */
 export function rawPathOf(ref: QuotedConversation, seq: number): string {
-  return `${QUOTED_DIR}/${quotedDirOf(ref)}/${RAW_DIR}/${String(seq).padStart(3, '0')}.md`
+  return `${ATTACHMENTS_ROOT}/${QUOTED_DIR}/${quotedDirOf(ref)}/${RAW_DIR}/${String(seq).padStart(3, '0')}.md`
 }
 
 /**
@@ -349,18 +360,14 @@ export async function quotedMaterialPieces(
   return [...readable, ...raws]
 }
 
-/** 指针那一行（进第一句话）。没有引用 ⇒ `null`（调用方据此决定加不加）。 */
-export function pointerFor(refs: readonly QuotedConversation[]): string | null {
-  if (refs.length === 0) return null
-  const 谁 = refs.map((r) => `《${r.title}》（${quoteScopeText(r)}）`).join('；')
-  return (
-    `（这次引用了别的对话的素材：${谁}。它们的**可读版**在 \`material/${QUOTED_DIR}/\` 下` +
-    `（同名目录里的 \`${RAW_DIR}/\` 是完整原始记录，要证据时才读）。` +
-    `它们**不是你在这个对话里说过的话**；要写依据时先读可读版。）`
-  )
-}
+/*
+ * ⚠️ D337：这里原来有 `pointerFor()`——把"这次引用了什么"拼成**一行指针**，由
+ *   `chat.ts` 拼在 `prompt` 前面。使用者 2026-11 明确否掉：「不要偷偷修改 prompt，
+ *   一定要呈现在模版中」。现在引用只是 `kind:'quote'` 的一种附件，由模版的**第 ④ 块**
+ *   （`{{attachments}}`）宣告；`quoteScopeText()` 仍然保留，界面与附件清单共用同一份说法。
+ */
 
-/** 「整段 / 最近 10 轮 / 第 3、5 轮 / 只带原话」——界面上与指针里共用同一份说法。 */
+/** 「整段，N 轮 / 最近 N 轮 / 第 3、5 轮 / 只带原话」——界面与附件清单共用同一份说法。 */
 export function quoteScopeText(ref: QuotedConversation): string {
   if (ref.mode === 'userOnly') return `只带原话，${String(ref.seqs.length)} 轮`
   if (ref.mode === 'recent') return `最近 ${String(ref.seqs.length)} 轮`
@@ -381,21 +388,26 @@ export async function writeQuotedMaterial(params: {
   workDir: string
   refs: readonly QuotedConversation[]
   store: Store
-}): Promise<{ pointer: string | null; files: string[] }> {
+}): Promise<{ files: string[] }> {
   const { workDir, refs, store } = params
-  if (refs.length === 0) return { pointer: null, files: [] }
-  const root = join(workDir, 'material', QUOTED_DIR)
+  if (refs.length === 0) return { files: [] }
+  const root = join(workDir, ATTACHMENTS_ROOT, QUOTED_DIR)
   const pieces = await quotedMaterialPieces(store, refs)
   // 写入是并发的（份数不多：每段引用 1 份可读版 + 每轮 1 份 raw）
   await Promise.all(
     pieces.map(async (piece) => {
-      const abs = join(workDir, 'material', piece.relPath)
+      // ★ D337：`piece.relPath` 已经带 `attachments/` 前缀（见 `readablePathOf`）
+      const abs = join(workDir, piece.relPath)
       await mkdir(dirname(abs), { recursive: true })
       await writeFile(abs, piece.text, 'utf8')
     }),
   )
   await writeFile(join(root, '00-README.md'), await renderIndex(root), 'utf8')
-  return { pointer: pointerFor(refs), files: pieces.map((p) => `material/${p.relPath}`) }
+  /*
+   * ⚠️ D337：这里原来还返回 `pointer`（拼进 prompt 的那一行）。现在**没有指针**了——
+   *   附件清单由模版第 ④ 块渲染（`renderAttachments`），`chat.ts` 一个字都不拼。
+   */
+  return { files: pieces.map((p) => p.relPath) }
 }
 
 /** 扫一遍 `material/quoted/` 生成索引（一段对话一行：可读版 + 原始记录在哪）。 */

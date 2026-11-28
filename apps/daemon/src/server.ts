@@ -161,6 +161,12 @@ import type { SessionLimits } from './voice/session.ts'
 import type { TranscriberLoader } from './voice/transcriber.ts'
 import { submitChatTurn, titleFromText } from './chat.ts'
 import { resolveQuotedTurns } from './quoted-material.ts'
+import {
+  attachmentsOf,
+  verifyAttachments,
+  writeAttachment,
+  type AttachmentRequest,
+} from './attachments.ts'
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { diffFileSets } from './text-diff.ts'
 import {
@@ -193,7 +199,6 @@ import {
   DRAFTER_SKILL_SLUGS,
 } from './builtin-drafter.ts'
 // ★ 分批第 203 批：上传文件到工作目录（沉淀页与聊天页共用一份实现，见该模块头注释）
-import { writeWorkDirUpload } from './workdir-upload.ts'
 // ★ 分批第 136 批（§12.42 第 ② 步）：自动返工循环已删，`rework-guard.ts` 随之删除
 //   （它只服务那条循环的"收敛闸门"）。
 // ⚠️ 2026-11（D124）：任务线的审核返工（D45）也退场了——平台不再派生任何返工 run
@@ -926,6 +931,9 @@ async function readWorkspaceSettings(
   reviewTaskTemplate: string
   chatIdentityTemplate: string
   chatTaskTemplate: string
+  /** ★ D337：第 ④ 块（附件清单）——两条链路各一份。 */
+  executeAttachmentsTemplate: string
+  chatAttachmentsTemplate: string
   defaultAgentId: string | null
   locale: Locale
   /** D77：claude 的 WebSearch/WebFetch 开关。老数据没有这个键 ⇒ 默认开。 */
@@ -953,6 +961,9 @@ async function readWorkspaceSettings(
     reviewTaskTemplate: workspace?.reviewTaskTemplate ?? '',
     chatIdentityTemplate: workspace?.chatIdentityTemplate ?? '',
     chatTaskTemplate: workspace?.chatTaskTemplate ?? '',
+    // ★ D337：第 ④ 块（附件清单）——老 workspace 没有 ⇒ 空 = 平台默认
+    executeAttachmentsTemplate: workspace?.executeAttachmentsTemplate ?? '',
+    chatAttachmentsTemplate: workspace?.chatAttachmentsTemplate ?? '',
     /*
      * ⚠️ 2026-11（D131）：`workflowTemplate` / `workflowIdentityTemplate` /
      *   `workflowTaskTemplate` 三个键并进 execute，这里**不再读**（老库里存过的
@@ -3065,10 +3076,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * `adjustments` 按 kind × block 把"调了什么"如实带出去，界面据此告诉他
        * "平台替你调整过，内容一个字没丢"。**不静默**。
        */
-      const flat: Record<FirstSentenceKind, { frame: string; identity: string; task: string }> = {
+      const flat: Record<
+        FirstSentenceKind,
+        { frame: string; identity: string; attachments: string; task: string }
+      > = {
         execute: {
           frame: stored.executeTemplate,
           identity: stored.executeIdentityTemplate,
+          // ★ D337：第 ④ 块（附件清单）
+          attachments: stored.executeAttachmentsTemplate ?? '',
           task: stored.executeTaskTemplate,
         },
         /*
@@ -3080,6 +3096,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         chat: {
           frame: stored.chatTemplate,
           identity: stored.chatIdentityTemplate,
+          // ★ D337：第 ④ 块（附件清单）
+          attachments: stored.chatAttachmentsTemplate ?? '',
           task: stored.chatTaskTemplate,
         },
       }
@@ -3089,19 +3107,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * 老数据里没有）；但接口按 kind × block 给形状，界面据此逐块显示。
        */
       const migrateKind = (
-        t: { frame: string; identity: string; task: string },
+        t: { frame: string; identity: string; attachments: string; task: string },
       ): {
         next: BlockTemplates
         perBlock: Record<TemplateBlock, { removed: string[]; orphanLines: string[] }>
       } => {
         const frame = migrateTemplate(t.frame)
         const identity = migrateTemplate(t.identity)
+        // ★ D337：第 ④ 块也过同一道迁移（老模版里不会有它，空串 = 平台默认）
+        const attachments = migrateTemplate(t.attachments)
         const task = migrateTemplate(t.task)
         return {
-          next: { frame: frame.next, identity: identity.next, task: task.next },
+          next: {
+            frame: frame.next,
+            identity: identity.next,
+            attachments: attachments.next,
+            task: task.next,
+          },
           perBlock: {
             frame: { removed: frame.removed, orphanLines: frame.orphanLines },
             identity: { removed: identity.removed, orphanLines: identity.orphanLines },
+            attachments: {
+              removed: attachments.removed,
+              orphanLines: attachments.orphanLines,
+            },
             task: { removed: task.removed, orphanLines: task.orphanLines },
           },
         }
@@ -3142,6 +3171,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         execute: {
           frame: 'executeTemplate',
           identity: 'executeIdentityTemplate',
+          // ★ D337：第 ④ 块（附件清单）自己的模版框
+          attachments: 'executeAttachmentsTemplate',
           task: 'executeTaskTemplate',
         },
         /*
@@ -3152,6 +3183,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         chat: {
           frame: 'chatTemplate',
           identity: 'chatIdentityTemplate',
+          // ★ D337：第 ④ 块（附件清单）自己的模版框
+          attachments: 'chatAttachmentsTemplate',
           task: 'chatTaskTemplate',
         },
       }
@@ -6097,16 +6130,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     /**
-     * ── 上传文件到**这段对话的工作目录**（分批第 203 批）────────────────────
+     * ── **加附件**到这段对话（★ D337：引用 / 文件 / 目录，一条通道）─────────────
      *
-     * 与沉淀那条**同一份实现**（`writeWorkDirUpload`）：只差落点——聊天落在 `uploads/`
-     * （它没有 `material/` 这一层；agent 在自己的工作目录里 `ls` 就能看到）。
-     * 两个目录名不同是刻意的：沉淀那边是"起草者读的依据"（要登记进素材索引），
-     * 这边是"这一轮干活的附件"（谁用谁读，不需要索引）。
+     * 使用者 2026-11：「我要设计一个通用的上传逻辑，包括引用对话，和上传文件」，
+     * 并且「不要懒加载，立刻上传，而不是等 CLI 执行的时候」——所以**这个端点一返回，
+     * 文件就已经在盘上了**（`attachments/…`）。发送那一轮时客户端只把路径带回来。
+     *
+     * 三种 kind，**两种准备动作**（其余完全一样）：
+     *   · `quote` = **转换**：按引用记录从库里读那几轮 → 可读版 + raw（`quoted-material.ts`）；
+     *   · `file` / `dir` = **复制**：按字节写进 `attachments/files/`（目录递归、保留子路径）。
+     *
+     * ⚠️ 客户端不决定落点：落点由服务端算（`attachments.ts`），路径守卫也在那儿。
      */
-    const chatUploadMatch = /^\/api\/conversations\/([^/]+)\/upload$/.exec(path)
-    if (req.method === 'POST' && chatUploadMatch) {
-      const id = decodeURIComponent(chatUploadMatch[1]!) as ConversationId
+    const attachMatch = /^\/api\/conversations\/([^/]+)\/attachments$/.exec(path)
+    if (req.method === 'POST' && attachMatch) {
+      const id = decodeURIComponent(attachMatch[1]!) as ConversationId
       const conversation = await store.getConversation(id)
       if (!conversation || conversation.workspaceId !== workspaceId) {
         sendJson(res, 404, { error: '对话不存在' })
@@ -6118,25 +6156,59 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const raw = (await readJsonBody(req)) as { files?: unknown }
-      const files = Array.isArray(raw?.files)
-        ? raw.files
+      const raw = (await readJsonBody(req)) as Record<string, unknown>
+      const kind = raw['kind']
+      let request: AttachmentRequest
+      if (kind === 'quote') {
+        /*
+         * 引用的校验仍然走 `resolveQuotedTurns`（引用自己 / 对话不在 / 轮次缺 / 范围写错
+         * 都点名）——它吐出来的 `refs` 才是"哪几轮"的事实。
+         */
+        const resolved = await resolveQuotedTurns(store, workspaceId, conversation.id, raw['refs'])
+        if (!resolved.ok) {
+          sendJson(res, 400, { error: resolved.error, code: resolved.code })
+          return
+        }
+        request = { kind: 'quote', refs: resolved.refs }
+      } else if (kind === 'file') {
+        const files = Array.isArray(raw['files']) ? raw['files'] : []
+        request = {
+          kind: 'file',
+          files: files
             .map((f) => f as { name?: unknown; base64?: unknown })
             .filter((f) => typeof f?.base64 === 'string')
             .map((f) => ({
               name: typeof f.name === 'string' ? f.name : 'file',
               base64: f.base64 as string,
-            }))
-        : []
-      // 目录还不存在（这段对话还没跑过任何一轮）⇒ 先建出来，否则上传必然失败
-      await mkdir(dir, { recursive: true }).catch(() => {})
-      const up = await writeWorkDirUpload(dir, 'uploads', files)
-      if (!up.ok) {
-        sendJson(res, 400, { error: up.error, code: up.code })
+            })),
+        }
+      } else if (kind === 'dir') {
+        const files = Array.isArray(raw['files']) ? raw['files'] : []
+        request = {
+          kind: 'dir',
+          files: files
+            .map((f) => f as { relPath?: unknown; base64?: unknown })
+            .filter((f) => typeof f?.base64 === 'string')
+            .map((f) => ({
+              relPath: typeof f.relPath === 'string' ? f.relPath : '',
+              base64: f.base64 as string,
+            })),
+        }
+      } else {
+        sendJson(res, 400, { error: '附件 kind 只能是 quote / file / dir', code: 'attach_bad' })
         return
       }
-      info(`上传附件（对话 ${conversation.id.slice(-8)}）：${up.files.length} 个文件 ${up.bytes} 字节`)
-      sendJson(res, 200, { dir: 'uploads', files: up.files, bytes: up.bytes })
+      await mkdir(dir, { recursive: true }).catch(() => {})
+      const written = await writeAttachment({ workDir: dir, store, request })
+      if (written.ok !== true) {
+        sendJson(res, 400, { error: written.error, code: written.code })
+        return
+      }
+      info(
+        `加附件（对话 ${conversation.id.slice(-8)}，${request.kind}）：` +
+          written.attachments.map((a) => a.label).join('、'),
+      )
+      sendJson(res, 201, { attachments: written.attachments })
       return
     }
 
@@ -6174,8 +6246,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const turns = await store.listChatTurns(id)
         const view = []
         for (const turn of turns) {
+          /*
+           * ★ D337：**读兼容**放在这里一处——有 `attachments` 就用它；老记录只有
+           *   `quotedTurns` 的，映射成 `kind:'quote'` 的附件（回看时那一块
+           *   「这一轮引用了…」必须照样显示）。界面只认 `attachments`。
+           */
+          const attachments = attachmentsOf(turn)
           if (!turn.runId) {
-            view.push({ ...turn, output: null, status: null, toolCount: 0, durationMs: null })
+            view.push({
+              ...turn,
+              attachments,
+              output: null,
+              status: null,
+              toolCount: 0,
+              durationMs: null,
+            })
             continue
           }
           const run = await store.getRun(turn.runId)
@@ -6193,6 +6278,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           }
           view.push({
             ...turn,
+            attachments,
             output,
             status: run?.status ?? null,
             toolCount,
@@ -6699,20 +6785,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
-      const body = (await readJsonBody(req)) as { text?: unknown; quotedTurns?: unknown }
+      const body = (await readJsonBody(req)) as { text?: unknown; attachments?: unknown }
       const text = typeof body?.text === 'string' ? body.text.trim() : ''
       if (text === '') {
         sendJson(res, 400, { error: '缺少 text', code: 'text_required' })
         return
       }
       /*
-       * ★ D320：这一轮**引用的素材**（别的对话里的若干轮）。校验在这里一次做足：
-       *   对话要在、轮次要在、不许引用自己、数量有上限——每一种都点名说清是哪一条
-       *   （"引用的素材没带上"这种含糊的错，界面上没法处理）。
+       * ★★ D337：这一轮**新加的附件**（引用对话 / 文件 / 目录）。
+       *
+       * 内容早就在 attach 那一刻落好了（`POST …/attachments`），这里只收**路径**并校验：
+       *   ① 形状（kind / files）；② **每一条都真的在 `attachments/` 下且在盘上存在**。
+       *
+       * 为什么必须校验：不校验的话客户端能写任意路径进记录，而第 ④ 块会把它当成
+       * "这一轮带的料"交给模型——那等于开了一个"让模型去读任意文件"的口子。
        */
-      const quoted = await resolveQuotedTurns(store, workspaceId, conversation.id, body?.quotedTurns)
-      if (!quoted.ok) {
-        sendJson(res, 400, { error: quoted.error, code: quoted.code })
+      const turnDir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const attached = await verifyAttachments(turnDir, body?.attachments)
+      if (attached.ok !== true) {
+        sendJson(res, 400, { error: attached.error, code: attached.code })
         return
       }
       // 执行者可能在这中间被删掉了。**这时候要说清是哪一步坏了**，而不是
@@ -6735,8 +6831,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         Date.now(),
         workRoot,
         {
-          // ★ D320：引用的素材（已在上面的 `resolveQuotedTurns` 校验过）
-          quotedTurns: quoted.refs,
+          // ★ D337：这一轮的附件（已在上面的 `verifyAttachments` 校验过）
+          attachments: attached.attachments,
           // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
           log: { info: (m) => info(m), warn: (m) => warn(m) },
         },

@@ -19,9 +19,11 @@
   import ChatAgentCandidates from '../components/ChatAgentCandidates.svelte'
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
+  import AttachmentBar from '../components/AttachmentBar.svelte'
   import {
     api,
     type Agent,
+    type Attachment,
     type ChatTurnView,
     type Conversation,
   } from '../lib/api.ts'
@@ -483,8 +485,15 @@
   let quoteSel: Array<{ conversationId: string; title: string; mode: QuoteScope }> = []
   /** 所有选中的对话共用同一个范围（一个一个设是没必要的细）。 */
   let quoteMode: QuoteScope = 'all'
-  /** **下一句**要带上的引用。发送后清空——素材属于那一轮，不属于这条对话。 */
-  let quoteAttached: QuotedConversation[] = []
+  /**
+   * **下一句**要带上的附件（引用 / 文件 / 目录）。发送后清空——附件属于那一轮。
+   *
+   * ★ D337：它取代了从前的 `quoteAttached`。**选完就已经落盘**（`POST …/attachments`
+   * 立刻返回真实路径），所以这里每一项都是"盘上真有这份东西"。
+   */
+  let attachments: Attachment[] = []
+  /** 正在上传（附件条上的按钮置灰、文字改「上传中…」）。 */
+  let attaching = false
   $: quoteTotal = quoteSel.length
   /** 能在弹窗里挑的：**别的**对话，且有轮次（空对话勾了也没东西可引用）。 */
   $: quoteCandidates = $conversations.filter(
@@ -527,51 +536,104 @@
     quoting = true
     quoteError = ''
     /*
-     * 再过一次弹窗时，把上一次还没发出去的引用**原样接上**（不是从空开始）。
-     * ★ D336：范围也接上——不然人改过的「只带原话」会在重开弹窗时悄悄变回整段。
+     * 再加一段引用时从**空的**开始：已经加进去的那些已经是附件（chips 里看得见），
+     * 这里再勾一遍只会加出重复的一份。
      */
-    quoteMode = quoteAttached[0]?.mode ?? 'all'
-    quoteSel = quoteAttached.map((ref) => ({
-      conversationId: ref.conversationId,
-      title: ref.title,
-      mode: ref.mode ?? 'all',
-    }))
+    quoteMode = 'all'
+    quoteSel = []
   }
 
   /*
-   * ★★ D321：**挂件跟着对话跑**。引用是"这一条对话的下一句要带的材料"，切到另一条
-   * 对话时它必须清掉——留着就会被误挂到那条对话的消息上（引用记录里的标题与
-   * 对话 id 都是另一条的，服务端还会因为"引用的对话不在同一 workspace 之外"照收）。
+   * ★★ D321：**附件跟着对话跑**。它是"这一条对话的下一句要带的材料"，切到另一条
+   * 对话时必须清掉——留着就会被误挂到那条对话的消息上。
+   * ⚠️ 清的是**界面上的那几项**，盘上那几份文件不动（删文件是不可逆动作，见 D337）。
    */
   let quoteOwner = ''
   $: if ($activeConversationId !== quoteOwner) {
     quoteOwner = $activeConversationId ?? ''
-    quoteAttached = []
+    attachments = []
     quoteSel = []
   }
 
-  /** 关掉弹窗 = 取消这次挑选（已挂上的那份不动：它属于下一条消息）。 */
+  /** 关掉弹窗 = 取消这次挑选（已加进去的附件不动：它们属于下一条消息）。 */
   function closeQuote(): void {
     quoting = false
   }
 
-  function confirmQuote(): void {
-    /*
-     * ★ D336：挂件里先按「范围」估一个轮数给眼睛看（"整段，4 轮"），**`seqs` 留空**——
-     *   真正是哪几轮由服务端按那一刻的库算（这里算一遍就是第二份真相，而且它算完
-     *   界面就会过期）。发送时这两个字段一起交给服务端。
-     */
-    quoteAttached = quoteSel.map((ref) => ({
-      conversationId: ref.conversationId,
-      title: ref.title,
-      mode: ref.mode,
-      seqs: [],
-    }))
-    quoting = false
+  /**
+   * 确认引用 ⇒ **立刻**交给服务端落盘（D337：「不要懒加载，立刻上传」）。
+   *
+   * 客户端只发 `{ conversationId, mode }`：那一刻的轮次快照由服务端按库算，
+   * 界面不必先把整段轮次读一遍（D336）。返回的就是带真实路径的附件。
+   */
+  async function confirmQuote(): Promise<void> {
+    const id = $activeConversationId
+    if (id === null || quoteSel.length === 0) {
+      quoting = false
+      return
+    }
+    attaching = true
+    quoteError = ''
+    try {
+      const out = await api<{ attachments: Attachment[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/attachments`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'quote', refs: quoteSel }),
+        },
+      )
+      attachments = [...attachments, ...(out.attachments ?? [])]
+      quoting = false
+    } catch (err) {
+      quoteError = err instanceof Error ? err.message : String(err)
+    } finally {
+      attaching = false
+    }
   }
 
-  function clearQuote(): void {
-    quoteAttached = []
+  /** 从附件条上移除一个（只移除引用，不删盘上的文件）。 */
+  function removeAttachment(id: string): void {
+    attachments = attachments.filter((a) => a.id !== id)
+  }
+
+  /**
+   * 选了文件 / 目录 ⇒ **立刻**上传（同一个端点、按 kind 分支）。
+   *
+   * 目录用 `webkitRelativePath`（`设计稿/sub/a.md`），服务端按"目录名/子路径"整棵落盘
+   * （使用者 2026-11：dir 保留子目录，不拍平）。
+   */
+  async function attachFiles(files: File[], kind: 'file' | 'dir'): Promise<void> {
+    const id = $activeConversationId
+    if (id === null || files.length === 0) return
+    attaching = true
+    try {
+      const payload = await Promise.all(
+        files.map(async (file) => {
+          const base64 = arrayBufferToBase64(await file.arrayBuffer())
+          return kind === 'dir'
+            ? { relPath: file.webkitRelativePath || file.name, base64 }
+            : { name: file.name, base64 }
+        }),
+      )
+      const out = await api<{ attachments: Attachment[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/attachments`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind, files: payload }),
+        },
+      )
+      attachments = [...attachments, ...(out.attachments ?? [])]
+      // 目录那一栏立刻重读（"传了但看不到"与"没传"在体感上一模一样）
+      filesTick += 1
+    } catch (err) {
+      showToast(
+        $t('chat.attachFailed', { error: err instanceof Error ? err.message : String(err) }),
+      )
+    } finally {
+      attaching = false
+    }
   }
 
   /**
@@ -963,11 +1025,12 @@
     pendingText = text
     try {
       /*
-       * ★ D320：把**这一轮**的引用交给服务端（它校验、落盘、并在第一句话里加指针）。
-       *   发出去之后清空——素材属于那一轮，不属于这条对话（下一句不该被顺带引用）。
+       * ★ D337：这一轮的**附件**交给服务端（它们早就落好盘了，这里只带路径）。
+       *   发出去之后清空——附件属于那一轮，不属于这条对话（下一句不该被顺带带上）；
+       *   盘上那几份文件不动（删文件是不可逆动作）。
        */
-      const out = await sendChatTurn(id, text, quoteAttached)
-      quoteAttached = []
+      const out = await sendChatTurn(id, text, attachments)
+      attachments = []
       chatLiveRunId.set(out.runId)
       if (out.runId === null) {
         errorText = out.turn.error ?? $t('chat.turnFailed')
@@ -1155,16 +1218,11 @@
     })
   }
 
-  /** 上传进行中（防连点；回执借提示区一行小字） */
-  let uploading = false
-
-  /**
-   * ★ 分批第 203 批：**上传文件到这段对话的工作目录**（`uploads/`）。
-   *
-   * 与沉淀页那颗「📎」是**同一个控件**（`ChatComposer` 的 `onupload`）、同一套拖拽
-   * （`FootFiles` 的 `ondropfiles`）；服务端也是同一份实现（`workdir-upload.ts`）——
-   * 差别只有落点：这边是"这一轮干活的附件"（`uploads/`，agent 在自己的 cwd 里 `ls` 就到），
-   * 沉淀那边是"起草者读的依据"（`material/appended/`，还要登记进素材索引）。
+  /*
+   * ⚠️ D337：这里原来有一个 `uploading` 状态与一段"上传到 `uploads/`"的说明。
+   *   上传现在只是**附件的一种 kind**，走 `attachments` 那一条（见上面 `attachFiles`）：
+   *   落点是 `attachments/files/`，并且**有清单**（第 ④ 块会告诉模型这一轮新加了什么）。
+   *   `uploads/` 是 D337 之前的落点，老对话里那些文件不迁、也不再被宣告。
    */
   /**
    * ★ 分批第 234 批：「工作目录的文件」栏头那颗「打开」——把这一栏指向的目录交给
@@ -1187,33 +1245,6 @@
     }
   }
 
-  async function uploadFiles(files: File[]): Promise<void> {
-    if (uploading || files.length === 0 || activeConversation === null) return
-    uploading = true
-    try {
-      const payload = await Promise.all(
-        files.map(async (file) => ({
-          name: file.name,
-          base64: arrayBufferToBase64(await file.arrayBuffer()),
-        })),
-      )
-      const res = await api<{ files: Array<{ relPath: string; name: string }> }>(
-        `/api/conversations/${encodeURIComponent(activeConversation.id)}/upload`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ files: payload }),
-        },
-      )
-      showToast($t('chat.uploadDone', { n: String(res.files.length) }))
-      // 目录那一栏立刻重读（"传了但看不到"与"没传"在体感上一模一样）
-      filesTick += 1
-    } catch (err) {
-      showToast($t('chat.uploadFailed', { error: err instanceof Error ? err.message : String(err) }))
-    } finally {
-      uploading = false
-    }
-  }
 
   /** `ArrayBuffer` → base64（浏览器里没有 Buffer）。 */
   function arrayBufferToBase64(buf: ArrayBuffer): string {
@@ -1675,26 +1706,34 @@
               ★ D320：**这一轮引用了什么**必须看得见，而且在使用者那句话上面——
               否则"它怎么会知道别的对话里的事"这件事在回看时无从对号。
             -->
-            {#if (turn.quotedTurns ?? []).length > 0}
+            <!--
+              ★ D337：**这一轮带了什么**必须看得见，而且在使用者那句话上面——
+              否则"它怎么会知道别的对话里的事 / 那份文件" 在回看时无从对号。
+              服务端已经把老记录（`quotedTurns`）映射成 `attachments`，所以这里只认一份。
+            -->
+            {#if (turn.attachments ?? []).length > 0}
               <p class="quoted-note" data-quoted-note>
                 <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
                 <span class="quoted-note-t">
-                  {#each turn.quotedTurns ?? [] as ref (ref.conversationId)}
-                    <!--
-                      ★ D321：出处**点得回去**（当初定的是"标出处 + 能跳回源对话"）。
-                      跳过去就走左栏那一项的同一条路（`select()`），落地是那条对话。
-                      ⚠️ 源对话被删了就只写「源对话已删除」——块本身留着（素材是证据，
-                         `material/quoted/` 里那份也还在），但那条路已经不存在了。
-                    -->
-                    {#if $conversations.some((c) => c.id === ref.conversationId)}
-                      <button
-                        type="button"
-                        class="btn btn--link btn--quiet"
-                        data-quoted-jump={ref.conversationId}
-                        onclick={() => void select(ref.conversationId)}
-                      >《{ref.title}》{quoteSeqsText(ref.seqs)}</button>
+                  {#each turn.attachments ?? [] as att (att.id)}
+                    {#if att.kind === 'quote' && att.source.conversationId !== undefined}
+                      <!--
+                        ★ D321：出处**点得回去**。源对话被删了就只写「源对话已删除」——
+                        块本身留着（素材是证据），但那条路已经不存在了。
+                      -->
+                      {#if $conversations.some((c) => c.id === att.source.conversationId)}
+                        <button
+                          type="button"
+                          class="btn btn--link btn--quiet"
+                          data-quoted-jump={att.source.conversationId}
+                          onclick={() => void select(att.source.conversationId ?? '')}
+                        >{att.label}</button>
+                      {:else}
+                        <span data-quoted-gone>{att.label}{$t('chat.quotedSourceGone')}</span>
+                      {/if}
                     {:else}
-                      <span data-quoted-gone>《{ref.title}》{$t('chat.quotedSourceGone')}</span>
+                      <!-- 文件 / 目录：只写名字（落地路径在 chips 的 title 上） -->
+                      <span data-attachment-name>{att.label}</span>
                     {/if}
                   {/each}
                 </span>
@@ -1835,7 +1874,7 @@
           count={filesCount > 0 ? $t('chat.filesCount', { count: filesCount }) : ''}
           path={actualWorkDir ?? $t('chat.notRunYet')}
           bind:open={filesOpen}
-          ondropfiles={(files) => void uploadFiles(files)}
+          ondropfiles={(files) => void attachFiles(files, 'file')}
           dropHint={$t('common.dropFilesHint')}
           onreveal={actualWorkDir ? () => void revealWorkDir(actualWorkDir) : undefined}
           revealLabel={$t('dirs.reveal')}
@@ -1960,23 +1999,31 @@
         放在输入条之外而不是塞进它的 extra：那一条的高度由输入框决定（见下面那段
         关于"一行只放单行控件"的规矩）。
       -->
-      {#if quoteAttached.length > 0}
-        <p class="quoted-attached" data-quoted-attached>
-          <span class="quoted-note-k">{$t('chat.quoteAttached', { n: String(quoteAttached.reduce((n, r) => n + r.seqs.length, 0)) })}</span>
-          <span class="quoted-note-t ellipsis">{quoteLabel(quoteAttached)}</span>
-          <button type="button" class="btn btn--link btn--quiet" data-quote-clear onclick={clearQuote}>
-            {$t('chat.quoteClear')}
-          </button>
-        </p>
+      <!--
+        ★ D337：附件条。**只在已建对话时出现**——起草态（新建对话页）本次刻意不支持
+          附件（使用者 2026-11：「算了，新建对话先不可加文件了」），要带料就先「创建对话」。
+        三种来源同一个条：引用对话 / 传文件 / 传目录，选完**立刻**上传（不懒加载）。
+      -->
+      {#if activeConversation !== null}
+        <AttachmentBar
+          {attachments}
+          busy={attaching}
+          onquote={openQuote}
+          onfiles={(files, kind) => void attachFiles(files, kind)}
+          onremove={removeAttachment}
+          onerror={(message) => showToast(message)}
+        />
       {/if}
+        <!--
+          ★ D337：回形针撤掉——上传归附件条（那里还能选目录、且选完会变成 chip）。
+          留两个入口会出现"这里传了看不到 chip"的分叉。
+        -->
       <ChatComposer
         bind:value={input}
         placeholder={$t('chat.placeholder')}
         disabled={runningTurn !== null}
         sendLabel={$t('chat.send')}
         sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}
-        attachLabel={$t('common.attachFile')}
-        onupload={(files) => void uploadFiles(files)}
         onsend={() => void send()}
       >
         <!--
@@ -2001,8 +2048,9 @@
     </MainArea>
 
     <!--
-      ★ D320：「引用其他对话」对话框。选中的轮次**不在这一页落库**——它们跟着下一条
-      消息一起交给服务端（校验 + 落成 material/quoted/ + 在第一句话里给指针）。
+      ★ D320：「引用其他对话」对话框。★ D337：确认之后**立刻**交给服务端落盘
+      （`POST …/attachments`），返回值变成附件条上的一个 chip——不再是"挂在输入条上
+      等发送"（那时落盘 = 懒加载，使用者明确不要）。
     -->
     <Modal
       bind:open={quoting}

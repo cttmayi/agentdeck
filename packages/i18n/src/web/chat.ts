@@ -161,7 +161,8 @@ export const chatText = {
   'chat.quoteScopeAll': { zh: '整段', en: 'Whole chat' },
   'chat.quoteScopeRecent': { zh: '最近 {n} 轮', en: 'Last {n} turns' },
   'chat.quoteScopeUserOnly': { zh: '只带原话', en: 'My messages only' },
-  'chat.quoteClear': { zh: '不用了', en: 'Clear' },
+  /** ★ D337：附件条（引用对话 / 传文件 / 传目录）与上传失败。 */
+  'chat.attachFailed': { zh: '附件没传上去：{error}', en: 'Attachment upload failed: {error}' },
   'chat.quoteTurnLine': { zh: '第 {n} 轮', en: 'Turn {n}' },
   'chat.quotedBlock': { zh: '这一轮引用了', en: 'Quoted for this turn' },
 
@@ -552,8 +553,6 @@ export const chatText = {
    * ★ 分批第 203 批：上传文件到这段对话的工作目录（`uploads/`）。与沉淀页同一个控件
    * （`ChatComposer` 的 📎 / `FootFiles` 的拖拽），落点不同。
    */
-  'chat.uploadDone': { zh: '上传了 {n} 个文件到 uploads/', en: 'Uploaded {n} file(s) to uploads/' },
-  'chat.uploadFailed': { zh: '上传失败：{error}', en: 'Upload failed: {error}' },
   'chat.sendNotReady': {
     zh: '先输入内容；这一轮跑完之前不能再发',
     en: 'Type something first; you cannot send again until this turn finishes',

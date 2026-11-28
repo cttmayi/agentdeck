@@ -3,7 +3,7 @@ import type {
   Agent,
   ChatTurn,
   Conversation,
-  QuotedConversation,
+  Attachment,
   RunId,
   SkillPayload,
   SubmitRunRequest,
@@ -21,7 +21,7 @@ import {
   writeAvailabilityMaterial,
 } from './material-available.ts'
 import { loadSlotTable, slotOfAgent } from './platform-slots.ts'
-import { writeQuotedMaterial } from './quoted-material.ts'
+
 
 /**
  * 聊天那一轮的服务端逻辑。
@@ -158,13 +158,17 @@ export async function submitChatTurn(
   workRoot: string,
   /**
    * 可选的一揽子：
-   *   · `quotedTurns`——这一轮**引用的素材**（别的对话里的若干轮，D320）。校验在
-   *     路由里做（`resolveQuotedTurns`），这里只负责落盘 + 在第一句话里给指针；
+   *   · `attachments`——这一轮新加的附件（D337）。**落盘已经在 attach 时刻做完**，
+   *     这里只把它们带进投递层（由模版第 ④ 块渲染清单）；
    *   · `log`——日志出口：资料/现场清单/引用素材**写失败**要说出来（"没写"与
    *     "写了但空"在界面上长得一样，而这个仓库最防的就是静默失败）。不传 = 不记。
    */
   opts?: {
-    quotedTurns?: readonly QuotedConversation[]
+    /**
+     * ★ D337：这一轮**新加的附件**（引用对话 / 文件 / 目录）。**已经落好盘**——
+     * 落盘发生在 attach 那一刻（`POST …/attachments`），这里只把路径带到投递层。
+     */
+    attachments?: readonly Attachment[]
     log?: { info?: (message: string) => void; warn?: (message: string) => void }
   },
 ): Promise<ChatTurnOutcome> {
@@ -215,24 +219,19 @@ export async function submitChatTurn(
 
   const seq = maxSeq(await store.listChatTurns(conversation.id)) + 1
   /*
-   * ★ D320：**引用的素材落盘**（`material/quoted/…`），并把"这次引用了什么"记进这一轮。
+   * ★ D337：**附件在这里不再落盘**。
    *
-   * 顺序刻意与上面的资料注入一致：**先落盘，再建 run**。落盘失败只降级不抛（素材
-   * 是辅助，对话必须照常能说），但**第一句话里的指针要跟着撤掉**——指着一个不存在
-   * 的目录说话，比不说更坏。
+   * 使用者 2026-11：「不要懒加载，立刻上传，而不是等 CLI 执行的时候」——落盘发生在
+   * 人选它的那一刻（`POST /api/conversations/:id/attachments`），路由已经校验过每一条
+   * 路径都真的在 `attachments/` 下且存在。所以这一轮只做两件事：
+   *   ① 把它们记进这一轮（`attachments`，**只有这一轮新加的**）；
+   *   ② 交给投递层，由模版的**第 ④ 块**渲染清单。
+   *
+   * ⚠️ 这也是 D49「聊天投递的就是使用者那句话」的复归：`prompt` 一个字都不再被这里改。
    */
-  const quotedRefs = opts?.quotedTurns ?? []
-  let pointer: string | null = null
-  if (quotedRefs.length > 0) {
-    try {
-      const written = await writeQuotedMaterial({ workDir: dir, refs: quotedRefs, store })
-      pointer = written.pointer
-      log?.info?.(`引用的素材落盘：${written.files.join('、')}`)
-    } catch (err: unknown) {
-      log?.warn?.(
-        `引用的素材没写出来（这一轮不告诉它素材在哪）：${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
+  const attachments = opts?.attachments ?? []
+  if (attachments.length > 0) {
+    log?.info?.(`这一轮带 ${String(attachments.length)} 个附件：${attachments.map((a) => a.label).join('、')}`)
   }
   const turn: ChatTurn = {
     id: ulid() as ChatTurn['id'],
@@ -243,7 +242,7 @@ export async function submitChatTurn(
     runId: null,
     createdAt: now,
     error: null,
-    ...(quotedRefs.length > 0 ? { quotedTurns: [...quotedRefs] } : {}),
+    ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
   }
   await store.insertChatTurn(turn)
 
@@ -278,11 +277,17 @@ export async function submitChatTurn(
     //      场景写的（"先理解任务，再动手""报告要写清楚结论"），套进聊天正好把
     //      要去掉的那套语气带回来。选智能体在聊天里仍然决定 runtime 与技能。
     //
-    //   ★ D320：**引用了素材的那一轮**才在前面多一行指针（`material/quoted/`）。
-    //     没有引用时这一段与 `text.trim()` **逐字相同**——"逐字"是这个功能的卖点，
-    //     也有测试钉着（chat-e2e）。指针不是模版，它只说明"素材在哪、那是不是
-    //     你在这个对话里说过的"。
-    prompt: pointer === null ? text.trim() : `${pointer}\n\n${text.trim()}`,
+    /*
+     * ★★ D337：**这一段永远只是使用者那句话**，逐字，一个字符都不加。
+     *
+     * 在此之前，引用了素材的那一轮会在前面拼一行指针（`pointer + "\n\n" + text`）。
+     * 使用者 2026-11 明确否掉：「不要偷偷修改 prompt，一定要呈现在模版中」——附件清单
+     * 现在由模版的**第 ④ 块**（`{{attachments}}`）渲染：位置、措辞都在模版里，设置页
+     * 看得见、改得动。所以"逐字"这条卖点重新成立，不再有"有引用时以它结尾"那种退让。
+     */
+    prompt: text.trim(),
+    // 附件交给投递层（不进 prompt）：④ 块按这里的清单渲染成"料在哪"
+    ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
     workDir: dir,
     limits: { maxTurns: null, timeoutMs: null },
     /*
