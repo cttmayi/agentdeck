@@ -610,7 +610,7 @@ interface AgentSession {
 | `promptDelivery` | `stdin-ndjson` 还是 `argv`（cli-only） |
 | `baseArgs` / `blockedArgs` | 协议基础参数（使用者不可覆盖）+ 禁改表；**service 形状没有 run 级 argv，`baseArgs` 就是启动参数** |
 | `managedFlags` | `{model, maxTurns, resume}`（cli-only，**cli 形状必填**） |
-| `systemPrompt` | `{ flag }` 或 `null`——**有它就是 A 档的判据**（`--append-system-prompt`）；没有则 B 档（四块合成一段） |
+| `systemPrompt` | `{ flag }` 或 `null`——**有它就是 A 档的判据**（`--append-system-prompt`）；没有则 B 档（三块合成一段） |
 
 两条硬规则（按 `kind` 分叉，缺了在加载时就**抛**，**不会**替你猜 claude 的拼写）：
 
@@ -658,37 +658,36 @@ interface AgentSession {
 （**`.ps1` 不再出现在候选里**——它一度在，表现是"预检说可用、真跑必炸"）。
 理由、取舍与实测边界见 `docs/reference/windows-compat.md`。
 
-### 6.3 第一句话：四块组装与两个投递档（D29 / 2026-09；★ D337 加第 ④ 块）
+### 6.3 第一句话：三块组装与两个投递档（D29 / 2026-09）
 
-交给 CLI 的东西是**四块**，由 `packages/agent-core/src/first-sentence.ts` 组装：
+交给 CLI 的东西是**三块**，由 `packages/agent-core/src/first-sentence.ts` 组装：
 
 ```
-① 框架（工作区级模版渲染，每轮都发） → ② 身份（agent 的「指令」+ 记忆）
-   → ④ 附件（这一轮新加的材料清单，D337；没有新附件就整块不发） → ③ 任务（这次的正文）
+① 框架（工作区级模版渲染，每轮都发） → ② 身份（agent 的「指令」+ 记忆） → ③ 任务（这次的正文）
 ```
 
-★ D337 为什么加第 ④ 块：附件清单原来是**代码拼在使用者那句话前面的**（`chat.ts` 里
-`prompt = pointer + "\n\n" + text`）——设置页看不见、D49「聊天投递的就是使用者那句话」
-只好退成"以它结尾"。现在它是一块**模版**（`{{attachments}}`，设置页第 4 个页签），
-③ 回到逐字。④ **排在 ③ 之前**（材料在前、要求在后）；A 档里 ④ 跟着 ③ 进**用户消息**，
-不进系统提示（它是"这一次的材料"，而且系统提示活不过 `--resume`）。
+★ 附件清单（引用对话 / 上传的文件与目录）**在 ③ 任务块里**，是它的第二个变量
+`{{attachments}}`——D337 曾把它做成独立的"第 ④ 块"，使用者看过后否掉（D340）：
+「不对我，我以为你直接添加到『任务』即可了」。清单仍由**平台渲染**
+（`renderAttachments`），但那句引导语、位置、要不要带它都在**任务模版框**里，代码不碰
+`prompt`；没有附件时条件段整段消失，投递与从前一字不差。
 
 - **怎么送**是另一件事，两个档（`deliveryModeFor(runtime)` 决定，**记在 `Run.deliveryMode` 上**）：
-  **A** = ①② 与 ③④ **分开投递**（①② 走"系统级"通道），③④ 是用户消息；
-  **B** = 四块合成一段、块边界显式（两条通道都没有的 runtime 走这里）。
+  **A** = ①② 与 ③ **分开投递**（①② 走"系统级"通道），③ 是用户消息；
+  **B** = 三块合成一段、块边界显式（两条通道都没有的 runtime 走这里）。
   ★ A 档的"系统级通道"有**两条**（2026-10，分批第 74 批）：
   - **命令行旗标**（claude：`--append-system-prompt`）——**每轮都要重发**，因为系统提示
     **活不过 `--resume`**（实测 2.0.14）；
   - **线程级指令**（codex：`thread/start.developerInstructions`）——**建线程时发一次**，恢复后
     线程带着它（实测 0.157.1，用暗号验过），所以每轮只发 ③。详见 §4.3.32。
-  ★ 另有一条实测：每条 stdin 用户消息各换来一个模型回合 ⇒"四块拆成四条消息"被否掉。
+  ★ 另有一条实测：每条 stdin 用户消息各换来一个模型回合 ⇒"三块拆成三条消息"被否掉。
 - 顺序与位置都有理由：**判决契约在 ① 框架的最末**（长跑里上下文会被压缩，最后读到的最不容易被摘要掉）（它是"输出要求"，离生成位置最近）；
   材料**必须留在 ③**——它是第三方内容，进系统提示那一层就是提示注入的靶子。
 - ~~同一份文本另存一份副本 `<workDir>/.agentdeck/context/<runId>.md`（带注释说明哪块走哪个
   通道）~~ —— **已撤（2026-09）**：执行/审核都不再写副本文件（"回看它被交代了什么"看 run 日志，
   ①②③ 分开带标签、不截断）。它从来**不是第二个投递通道**。
-- 使用者可以在界面上替换这四块（D32 + **2026-10 三框改造** + ★ **D337 第 ④ 块**）：**两档**（**任务 / 聊天**，D131；
-  更早的"审核"随 D125 退场、"编排"并进"任务"）每档**四个独立的模版框**（① 框架 / ② 身份 / ④ 附件 / ③ 任务），
+- 使用者可以在界面上替换这三块（D32 + **2026-10 三框改造**）：**两档**（**任务 / 聊天**，D131；
+  更早的"审核"随 D125 退场、"编排"并进"任务"）每档**三个独立的模版框**（① 框架 / ② 身份 / ③ 任务），
   **全局生效**。② 由**身份框**用 `{{identity}}` 摆放、③ 由**任务框**用 `{{task}}` 摆放
   （默认框 = 这两行，与改造前逐字节相同）；内容仍由平台组装（安全件不交给模版）。所以
   `{{instructions}}` / `{{prompt}}` / `{{standards}}` / `{{tools}}` / `{{material}}` /
@@ -1104,7 +1103,7 @@ POST /api/runs
         └─ transitionRun(dispatched → running)
               ├─ ensureWorkDir()
               ├─ syncInjectedSkills()
-              ├─ renderDelivery()（四块：A ⇒ ①② 进 systemPrompt、③④ 进 prompt；B ⇒ 合成一段）
+              ├─ renderDelivery()（三块：A ⇒ ①② 进 systemPrompt、③ 进 prompt；B ⇒ 合成一段）
               ├─ backend.execute({prompt: ③, systemPrompt: ①②（A 档）, workDir, model, maxTurns, sandbox, …})
               │     ├─ 流式消息 ⇒ registry + appendRunMessage（带 seq）⇒ SSE
               │     └─ onCommandLine ⇒ redactArgv ⇒ AuditRecord
@@ -1711,7 +1710,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | **审核标准** | 2026-09 起它**并入「指令」**（② 身份）——界面上没有单独的「审核标准」了。老数据仍可能有 `Agent.reviewStandard`（一段正文），投递时与「指令」合成 ②；没写「指令」的审核者拿不到审核任务 |
 | ~~智能体组~~ | ⚠️ **已退场（2026-11，D126）**。它当年是「谁审谁」与「判完允许动什么」的唯一权威；审核与动作各自退场之后，组只剩一组 agent id，没有任何别处回答不了的答案 |
 | **行动权限** | 写在**智能体组**上（`AgentGroup.allowedActions`）：判完之后**允许触发哪些动作**。⚠️ 它曾经落在 skill 上、后来又落在审核者 agent 上（`Agent.allowedActions`）——两次都撤了（D40 / 2026-10），现在 agent 上传这些字段是**不认识的字段 400** |
-| **第一句话** | 交给 CLI 的四块（① 框架 / ② 身份 / ④ 附件 / ③ 任务，`first-sentence.ts`），整套合起来进 run 日志；投递档记在 `Run.deliveryMode` 上 |
+| **第一句话** | 交给 CLI 的三块（① 框架 / ② 身份 / ③ 任务；附件的清单在 ③ 里，`first-sentence.ts`），整套合起来进 run 日志；投递档记在 `Run.deliveryMode` 上 |
 | **工作目录** | `~/agentdeck-workspace/<类型>-<id>/`，agent 的真实产出所在。刻意放在家目录下、不隐藏 |
 | **数据目录** | `~/.agentdeck/data`，程序内部状态（SQLite/JSONL、锁、blob 日志）。刻意隐藏 |
 | **invalid** | 判决**没按格式输出**（≠ 执行失败）。有独立的三条出口：retry / 降级 / 升级 |

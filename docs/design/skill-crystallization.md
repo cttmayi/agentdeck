@@ -5944,12 +5944,12 @@ skillId），所以从深链恢复的草稿上这一条只说「新建一份技�
 | --- | --- | --- |
 | 输入条 | `ChatComposer` 新增可选 `onupload` → 一颗「📎」（不传就不画） | 沉淀页栏脚、聊天页栏脚 |
 | 目录栏 | `FootFiles` 新增可选 `ondropfiles` → 接拖拽（悬停有虚线框） | 两个页面的「工作目录的文件」 |
-| 服务端 | `apps/daemon/src/workdir-upload.ts`（`writeWorkDirUpload`） | `POST /api/crystallize/drafts/<id>/upload`（落 `material/appended/`）、`POST /api/conversations/<id>/upload`（落 `uploads/`） |
+| 服务端 | ~~`apps/daemon/src/workdir-upload.ts`~~（`writeWorkDirUpload`；⚠️ **D337 起被 `attachments.ts` 取代，模块已删**） | `POST /api/crystallize/drafts/<id>/upload`（落 `material/appended/`）、`POST /api/conversations/<id>/upload`（落 `uploads/`） |
 
 **落点由服务端写死**（客户端不能指定目录）：一旦能指定，就要为"能不能写进 `skill/`、`.agentdeck/`"
 再写一套判据——那正是本仓库最容易长出第二份规则的地方。所以两条路由各给一个固定子目录。
 
-**写死的边界**（`workdir-upload.ts` 头注释里逐条给了理由）：只收文件名（`../../x` → `x`）、
+**写死的边界**（~~`workdir-upload.ts`~~ 头注释里逐条给了理由；那几条规矩搬进了 `apps/daemon/src/attachments.ts`）：只收文件名（`../../x` → `x`）、
 绝不覆盖（重名 `-2`）、单份 5 MiB / 一次 10 份、落点必须在工作目录之内、`..`/绝对路径/反斜杠整单拒。
 
 **二进制怎么办**：允许传（图片/PDF/压缩包都能上），但沉淀侧会在素材索引 `00-README.md` 里写一行
