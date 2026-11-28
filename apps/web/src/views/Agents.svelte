@@ -345,6 +345,13 @@ import ListRow from '../components/ListRow.svelte'
     规则：栏标题 ≠ 页名才放标题）。D66：整栏（栏头带 + 五态壳）收进标准
     控件 ListPane，这一页只给内容 snippet。
   -->
+  <!--
+    ★ 2026-11（D156）：`emptyFiltered` 按 §2.6 的写法给全——`items.length > 0 && visible.length === 0`。
+    原来只给后半句（"一条都没搜出来"），靠 `empty` 先命中才没出错；把条件写全，
+    下一个改这段的人不必再去读 `ListPane` 的分支顺序。
+    ⚠️ 这条注释原来是写在 `<ListPane>` 的**属性之间**的块注释——那属于"写在文本位置"的
+    注释，Svelte 会当文本渲染（D364 事故的同款写法），所以挪到元素上方。
+  -->
   <ListPane
     countLabel={$t('agents.listCount', { count: visibleAgents.length })}
     searchPlaceholder={$t('agents.search')}
@@ -355,11 +362,6 @@ import ListRow from '../components/ListRow.svelte'
     empty={$agents.length === 0}
     emptyTitle={$t('agents.emptyTitle')}
     emptyHint={$t('agents.emptyHint')}
-    /*
-     * ★ 2026-11（D156）：按 §2.6 的写法给全——`items.length > 0 && visible.length === 0`。
-     *   原来只给后半句（"一条都没搜出来"），靠 `empty` 先命中才没出错；把条件写全，
-     *   下一个改这段的人不必再去读 `ListPane` 的分支顺序。
-     */
     emptyFiltered={$agents.length > 0 && visibleAgents.length === 0}
     emptyFilteredTitle={$t('agents.emptyFiltered')}
     emptyFilteredHint={$t('agents.emptyFilteredHint')}

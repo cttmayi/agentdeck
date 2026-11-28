@@ -597,11 +597,13 @@
       {@const detail = row.kind === 'tool_use' ? formatInput(row.input) : row.kind === 'tool_result' ? row.text : ''}
       {@const flat = row.kind === 'tool_use' ? oneLine(summarizeInput(row.input)) : oneLine(detail)}
       {@const canExpand = detail.trim() !== '' && (detail.length > SUMMARY_CHARS || detail.includes('\n'))}
-      /*
-       * ★ D364：正文（`text`）行也可能是几屏长的——折叠它，并给一个展开按钮。
-       * 与 tool_use / tool_result 的 `canExpand` 是两件事（那两个是"输入/输出"），
-       * 所以状态也分开记（同一个 index 不会同时是两种行）。
-       */
+      <!--
+        ⚠️ ★ D364：这里**必须是 HTML 注释**（`<!-- -->`）。我第一版写成了 JS 的
+        `/* … */`——Svelte 把它当**文本**原样渲染，于是每一行前面都多出一段乱码
+        （使用者报的"莫名奇妙出了一堆乱乱的文字"就是它）。
+        正文（`text`）行也可能是几屏长的，所以折叠它并给一个展开按钮；
+        与 tool_use / tool_result 的 `canExpand` 是两件事（那两个是输入/输出）。
+      -->
       {@const textFold =
         row.kind === 'text' &&
         (row.text.length > TEXT_FOLD_CHARS || row.text.split('\n').length > TEXT_FOLD_LINES)}

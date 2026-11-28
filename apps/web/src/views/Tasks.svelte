@@ -1000,12 +1000,13 @@ import ListRow from '../components/ListRow.svelte'
          （与聊天的 chat-head 同一形态，这正是统一的意义）。
          ⚠️ D333：这一格原来还挂着「沉淀技能」入口按钮（D80 那套"沉淀是独立一页"）。
            沉淀整条退场 ⇒ 入口删了，任务栏头只剩「删除任务」。 -->
+    <!-- ★ D286：编排任务这一屏**整块不画外层栏头**（标题/状态/动作都在运行画面里）
+         ⚠️ 这条原来写在 `<MainArea>` 的**属性之间**（块注释在文本位置 → 会被当文本渲染，D364 同款）。 -->
     <MainArea
       empty={!$creating && !selected}
       emptyTitle={$t('tasks.pickOneTitle')}
       emptyHint={$t('tasks.pickOneHint')}
       headClass={$creating ? 'detail-head create-head' : 'detail-head'}
-      /* ★ D286：编排任务这一屏**整块不画外层栏头**（标题/状态/动作都在运行画面里） */
       headless={wfRunForSelected !== null}
       backLabel={selected && !wfRunForSelected ? $t('tasks.backToList') : undefined}
       onBack={() => selectedIssueId.set(null)}

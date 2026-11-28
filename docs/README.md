@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **修：过程弹窗每行前面多出乱码（D365）**（2026-11，✅ 已实施） | 你报「莫名奇妙出了一堆乱乱的文字」——我上一轮在 `{#each}` 里写了**JS 块注释**，它不在 `<script>` 里 ⇒ Svelte 当**文本**逐行渲染。改成 HTML 注释；并加机器判据（模板区里、花括号表达式之外，不许出现行首块注释），一上来抓到存量两处（`Agents` / `Tasks` 把说明写在属性之间） | [`./design/ui-style.md`](./design/ui-style.md) §7 |
 | **按行瘦身（D364）**（2026-11，✅ 已实施） | 你贴了一条真 run 并逐行点名：删「工作目录」「投递档」两行（cli 形状除外）、RPC 一出站一回执合成一行、比对结论并进原文标题、正文超 600 字默认折叠（可展开） | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **日志瘦身收口（D363）**（2026-11，✅ 已实施） | 你说「A 留第二遍，开头那个也不需要；B 按你建议」。A：块原文只留**输入点**那一遍（cli 形状的 runtime 除外——它们的输入点不回显），顺手把 `taskBlock` 从「从日志反推」改成「直接传 `delivery.blocks.task`」（D281 的教训）。B：三处重复说明合并（stdin 帧说明 / 比对尾巴 / 进程结束+用量） | [`./design/architecture.md`](./design/architecture.md) §6.3 |
 | **平台记录瘦身（D362）**（2026-11，✅ 已实施） | 你说「我想去掉冗余信息，你先列给我」。量了真机 60 条 run（1815 条 status / 829 KB）后按你选的做：**环境注记合成一行**（异常才详说）、**删掉收尾那条「已移除注入的 skill」**、**stderr 只留 error/warn 这类**（其余计数）。没做的两条：开头块与输入点原文二选一（A）、合并 stdin 帧说明/比对尾巴/进程结束+用量（B） | [`./design/architecture.md`](./design/architecture.md) §8.1 |

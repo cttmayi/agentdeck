@@ -305,6 +305,62 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     )
   })
 
+  test('★★★ 模板区里不许写 JS 注释（`/* */`）——Svelte 会把它当**文本**渲染出来', async () => {
+    /*
+     * 真实事故（D364）：在 `{#each}` 里给一个 `{@const}` 加说明时，顺手写成了 JS 的
+     * 块注释（斜杠星号那种）。它不在 `<script>` 里，Svelte 就把它当**普通文本**原样渲染 ——
+     * 于是过程弹窗的每一行前面都多出一段几十字的"乱乱的文字"。
+     *
+     * 这类错误类型检查看不见（模板里的文本节点完全合法），只有真跑才看得见。
+     * 所以这里机器扫一遍：`</script>` 与 `<style>` 之间**不许出现**块注释符号
+     * （先摘掉 HTML 注释再扫——那里写 glob 图案是合法的）。
+     * （HTML 注释 `<!-- -->` 不受影响；`<style>` 之后的 CSS 注释当然也不受影响。）
+     */
+    const bad: string[] = []
+    for (const rel of await walk('apps/web/src')) {
+      if (!rel.endsWith('.svelte')) continue
+      const text = await readFile(join(REPO_ROOT, rel), 'utf8')
+      const scriptEnd = text.indexOf('</script>')
+      if (scriptEnd === -1) continue
+      const styleStart = text.indexOf('<style', scriptEnd)
+      const markup = text.slice(scriptEnd, styleStart === -1 ? text.length : styleStart)
+      const firstLine = text.slice(0, scriptEnd).split('\n').length - 1
+      /*
+       * 逐行扫，并且**跳过 HTML 注释里的行**：
+       *   · HTML 注释里写块注释符号是合法的（glob 图案、文档说明都可能有）；
+       *   · 跨行拼出来的 `/*`（上一行结尾是 `*`、下一行开头是 `/`）也不是错误——
+       *     第一版用正则全文扫，被这两类假阳性淹了。
+       */
+      /*
+       * 逐行扫，两条排除规则（都是第一版踩出来的假阳性）：
+       *   ① **HTML 注释里的行**跳过（glob 图案、文档说明会含块注释符号）；
+       *   ② **花括号表达式里**（`{…}`，深度 > 0）的注释跳过——那是真 JS，
+       *      例如 `columns={[...]}` 里塞一段 JS 注释完全合法。
+       * 剩下"深度 0、行首就是块注释"的，才是"写在文本位置"的那种错。
+       */
+      let inHtml = false
+      let depth = 0
+      markup.split('\n').forEach((line, i) => {
+        if (!inHtml && line.includes('<!--')) {
+          inHtml = true
+          if (line.includes('-->')) inHtml = false
+          return
+        }
+        if (inHtml) {
+          if (line.includes('-->')) inHtml = false
+          return
+        }
+        const atDepthZero = depth === 0
+        if (atDepthZero && /^\s*\/\*/.test(line)) bad.push(`${rel}:${String(firstLine + i + 1)}`)
+        for (const ch of line) {
+          if (ch === '{') depth += 1
+          else if (ch === '}') depth = Math.max(0, depth - 1)
+        }
+      })
+    }
+    assert.deepEqual(bad, [], `模板区里的 JS 注释会被当文本渲染：${bad.join('、')}`)
+  })
+
   test('★★ 行容器只有一处定义：用 ListRow 的页面 `<ul>` 必须带 `list-stack`，且不许自己再写一份 reset', async () => {
     /*
      * ★ 2026-11（D136）：这条判据是"编排列表整列右移 40px"那次的产物。
