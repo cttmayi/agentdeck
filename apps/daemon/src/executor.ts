@@ -1484,49 +1484,52 @@ export class RunExecutor {
        *   `flushPendingRpc` 在收尾兜底——回执没来（进程死了 / 超时）也必须把
        *   "发出去了什么"留在日志里，那是排查时最要紧的一行。
        */
-      let pendingRpc: string | null = null
-      /** ★ D367：这一帧的**正文块**（`===== 原文 =====` + 内容），攒到回执之后再打。 */
-      let pendingPayload: string | null = null
-      const flushPendingRpc = async (): Promise<void> => {
-        if (pendingRpc !== null) {
-          await this.#note(runId, `${pendingRpc} · ⚠️ 没有收到回执`)
-          pendingRpc = null
-        }
-        if (pendingPayload !== null) {
-          await this.#note(runId, pendingPayload)
-          pendingPayload = null
-        }
-      }
       /**
-       * ★ D367：把一帧的正文做成"要打的那一块"（标题里带上逐字比对结论）。
-       *
-       * 两种帧：`sentSystemText`（`thread/start` 挂上去的 ① 设定）与 `sentText`
-       * （`turn/start` 的 ② 任务）。标题里那句 `✓ 与上面「第一句话」的 … 逐字相同`
-       * 就是"日志里读到的"与"CLI 真收到的"钉在一起的那颗钉子。
+       * ★ D368：**这一次调用的那一行**（`→ thread/start（…）`）。正文帧到达时才打——
+       *   `turn/start` 的调用行与它的正文是**两个帧**（先 headline、后 payload），
+       *   攒着才能打成一整块"调用 + 参数值"。
        */
-      const payloadNoteOf = (note: {
-        method: string
+      let pendingCall: string | null = null
+      /** 有没有"已出站、还没回执"的调用（收尾时用它补一句"没收到回执"）。 */
+      let pendingCallSeen = false
+
+      /**
+       * ★ D368：把一帧的正文取出来（没有正文 ⇒ null）。
+       *
+       * 两种：`sentSystemText`（`thread/start` 的 `baseInstructions`，也就是 ① 设定）与
+       * `sentText`（`turn/start` 的 `input[0].text`，也就是 ② 任务）。
+       * 正文**原样**打，不加 `=====` 横幅——横幅是"丑"的主要来源（使用者原话）。
+       */
+      const payloadBodyOf = (note: {
         sentText?: string
         sentSystemText?: string
-        sentBytes?: number
       }): string | null => {
-        if (note.sentSystemText !== undefined) {
-          const verdict = verifySentText(delivery.system, note.sentSystemText, 'system')
-          return (
-            `===== 已挂到线程上的指令原文（${note.method}，${String(note.sentSystemText.length)} 字符 · ${verdict.headline}）=====\n\n` +
-            note.sentSystemText
-          )
-        }
-        if (note.sentText !== undefined) {
-          const verdict = verifySentText(delivery.user, note.sentText)
-          return (
-            `===== 已写入 CLI stdin 的原文（${note.method}，${String(note.sentText.length)} 字符` +
-            (note.sentBytes === undefined ? '' : `／整帧 ${String(note.sentBytes)} 字节`) +
-            ` · ${verdict.headline}）=====\n\n` +
-            note.sentText
-          )
-        }
+        if (note.sentSystemText !== undefined) return note.sentSystemText
+        if (note.sentText !== undefined) return note.sentText
         return null
+      }
+
+      /**
+       * ★ D368：正文与投递的那一份**不一致**时才给一行警告（一致是常态，不必每轮念）。
+       */
+      const mismatchWarningOf = (note: {
+        sentText?: string
+        sentSystemText?: string
+      }): string | null => {
+        const part = note.sentSystemText !== undefined ? 'system' : 'user'
+        const declared = part === 'system' ? delivery.system : delivery.user
+        const sent = note.sentSystemText ?? note.sentText ?? ''
+        const verdict = verifySentText(declared, sent, part)
+        return verdict.identical ? null : verdict.headline
+      }
+
+      /** 收尾兜底：出站了但没收到回执 ⇒ 说一句（"发出去了什么"不能消失）。 */
+      const flushPendingRpc = async (): Promise<void> => {
+        if (!pendingCallSeen) return
+        const method = pendingCall === null ? '最后一次调用' : pendingCall
+        await this.#note(runId, `${method} · ⚠️ 没有收到回执`)
+        pendingCall = null
+        pendingCallSeen = false
       }
       const session = await runtime.backend.execute({
         // ★ 发的是**组装好的第一句话**，不是原始的 req.prompt：身份、材料、
@@ -1572,43 +1575,51 @@ export class RunExecutor {
          */
         onRpcFrame: (note) => {
           /*
-           * ★★★ D367（使用者对着一条真 run 说："→ thread/start 方式呢 / → turn/start 输入内容
-           *   不见了 / turn/start 成功也单独显示吧，或者一定成功也不用显示了"）：
-           *   帧日志的三条规矩。
+           * ★★★ D368（使用者给了目标形状："thread/start 变成一行，就像一个函数调用一样；
+           *   时间或许不重要也可以不要了"）：
            *
-           *   ① **一出站一回执合成一行**：`→ method（参数摘要） · method 成功（72ms）`。
-           *   ② **带正文的帧，正文在回执之后打**（`===== 原文 =====` + 内容）。D364 的写法是
-           *      "出站帧带正文就不攒"——于是 `→ thread/start（…）` 那行**整条丢了**，
-           *      而回执变成孤零零一条 `← thread/start 成功（135ms）`（使用者第 1 条问的就是它）。
-           *   ③ **`quiet` 只压 headline，不压正文**。D363 给 `turn/start` 的正文帧打了 `quiet`
-           *      （免得与 `→ turn/start（…）` 重复），而 D364 加了 `if (quiet) return` 的早退，
-           *      顺手把**正文一起吞了**——使用者的第 2 条"输入内容不见了"就是它。
+           * ```
+           * → thread/start（cwd=…，model=（CLI 默认），approvalPolicy=never）
            *
-           * ⚠️ 回执一直不来（进程死了 / 超时）时，收尾把攒着的东西都打出来——
-           *    "发出去了但没回"是最重要的现场（见 `flushPendingRpc`）。
+           * <正文：就是这次调用带的那个参数>
+           * ```
+           *
+           * 三条规矩：
+           *   ① **一次调用 = 一行**（`method（参数, 参数）`），正文**紧跟在它下面**，
+           *      中间一个空行——"调用 + 它的参数值"，与读一个函数调用一致。
+           *   ② **成功不打回执**（成功是常态）；**失败单独一行** `← method 失败（Nms）：…`
+           *      ——失败时才需要耗时与原因。
+           *   ③ 正文与投递的那一份**不一致**时才补一行警告（一致是常态，不必每轮念一遍）。
+           *
+           * ⚠️ 回执一直不来（进程死了 / 超时）时，收尾补一句"没有收到回执"——
+           *    "发出去了但没回"是最要紧的现场（见 `flushPendingRpc`）。
            */
           if (note.direction === 'out') {
-            if (note.quiet !== true && note.headline !== '') pendingRpc = note.headline
-            /*
-             * 正文先攒着，等回执到了再打：这样顺序是
-             *   `→ thread/start（…） · thread/start 成功（135ms）`
-             *   `===== 已挂到线程上的指令原文 … =====` + 内容
-             * 而不是"正文夹在请求与回执之间"（那样一行请求会被内容劈成两半）。
-             */
-            pendingPayload = payloadNoteOf(note)
-          } else {
-            if (pendingRpc !== null) {
-              void this.#note(runId, `${pendingRpc} · ${note.headline.replace(/^←\s*/u, '')}`)
-              pendingRpc = null
-            } else if (note.headline !== '') {
-              // 没有攒着出站行（比如重连后只看到回执）⇒ 回执自己成行
-              void this.#note(runId, note.headline)
+            if (note.quiet !== true && note.headline !== '') pendingCall = `→ ${note.headline}`
+            pendingCallSeen = true
+            const body = payloadBodyOf(note)
+            if (body === null) {
+              // 没有正文：调用行立刻打（参数本身就是全部信息）
+              if (note.quiet !== true && note.headline !== '') {
+                void this.#note(runId, `→ ${note.headline}`)
+                pendingCall = null
+              }
+              return
             }
-            if (pendingPayload !== null) {
-              void this.#note(runId, pendingPayload)
-              pendingPayload = null
-            }
+            // 有正文：调用行 + 空行 + 正文，合成**一条**消息（读起来是"调用与它的参数"）
+            const head = pendingCall ?? `→ ${note.method}（见正文）`
+            pendingCall = null
+            void this.#note(runId, `${head}\n\n${body}`)
+            const warn = mismatchWarningOf(note)
+            if (warn !== null) void this.#note(runId, warn)
+            return
           }
+          // 回执：成功不打；失败单独一行（耗时与原因只有这时才有用）
+          if (note.headline.startsWith('失败')) {
+            void this.#note(runId, `← ${note.method} ${note.headline}`)
+          }
+          pendingCall = null
+          pendingCallSeen = false
         },
         onCommandLine: ({ argv, sandboxDescription }) => {
           actualArgv = argv

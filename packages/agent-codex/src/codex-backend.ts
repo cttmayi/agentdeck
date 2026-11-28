@@ -336,7 +336,9 @@ export class CodexBackend extends ServiceBackendBase {
       return (
         `cwd=${opts.workDir}，model=${opts.model ?? '（CLI 默认）'}，` +
         `approvalPolicy=${CODEX_SERVER_FACTS.approvalPolicy}` +
-        (n > 0 ? `，线程级指令 ${n} 字符` : '，没有线程级指令')
+        // ★ D368：参数名用**协议里的那个**（`baseInstructions` 是这一帧的字段名），
+        //   而不是"线程级指令"这种描述——"函数 + 参数"读起来才对得上
+        (n > 0 ? `，baseInstructions=${String(n)} 字符` : '，baseInstructions=无')
       )
     }
 
@@ -381,7 +383,8 @@ export class CodexBackend extends ServiceBackendBase {
         opts.onRpcFrame?.({
           direction: 'in',
           method,
-          headline: `← ${method} 成功（${String(Date.now() - startedAt)}ms）`,
+          // ★★ D368：只报状态与耗时；`→ method(…)` 那半截由执行器拼（合成一行时不重复方法名）
+          headline: `成功（${String(Date.now() - startedAt)}ms）`,
         })
         return res
       } catch (err) {
@@ -389,7 +392,7 @@ export class CodexBackend extends ServiceBackendBase {
         opts.onRpcFrame?.({
           direction: 'in',
           method,
-          headline: `← ${method} 失败（${String(Date.now() - startedAt)}ms）：${msg}`,
+          headline: `失败（${String(Date.now() - startedAt)}ms）：${msg}`,
         })
         throw err
       }
@@ -399,7 +402,9 @@ export class CodexBackend extends ServiceBackendBase {
       await rpc(
         'initialize',
         { clientInfo: { name: CODEX_SERVER_FACTS.clientName, title: 'agentdeck', version: '0.0.0' } },
-        `→ initialize（clientInfo.name=${CODEX_SERVER_FACTS.clientName}，version=0.0.0）`,
+        // ★★ D368（使用者："把 thread/start 当做函数，其他都是参数"）：
+        //   一次调用 = 一行 `method(参数, 参数)`，与调用栈/日志的常见读法一致
+        `initialize（clientInfo.name=${CODEX_SERVER_FACTS.clientName}，version=0.0.0）`,
       )
       transport.notify('initialized')
 
@@ -411,7 +416,7 @@ export class CodexBackend extends ServiceBackendBase {
           const res = await rpc<Record<string, unknown>>(
             'thread/resume',
             { threadId: opts.resumeSessionId },
-            `→ thread/resume（threadId=${opts.resumeSessionId}）`,
+            `thread/resume（threadId=${opts.resumeSessionId}）`,
           )
           threadId = asString(asRecord(asRecord(res)?.['thread'])?.['id']) ?? opts.resumeSessionId
           activeModel = asString(asRecord(res)?.['model']) ?? null
@@ -446,7 +451,7 @@ export class CodexBackend extends ServiceBackendBase {
           const res = await rpc<Record<string, unknown>>(
             'thread/start',
             threadStartParams(opts),
-            `→ thread/start（重新建线程：${threadStartNote(opts)}）`,
+            `thread/start（${threadStartNote(opts)}，重新建线程）`,
             { ...(threadInstructionsOf(opts) === null ? {} : { sentSystemText: threadInstructionsOf(opts)! }) },
           )
           const t = asRecord(res)
@@ -461,7 +466,7 @@ export class CodexBackend extends ServiceBackendBase {
         const res = await rpc<Record<string, unknown>>(
           'thread/start',
           threadStartParams(opts),
-          `→ thread/start（${threadStartNote(opts)}）`,
+          `thread/start（${threadStartNote(opts)}）`,
           { ...(threadInstructionsOf(opts) === null ? {} : { sentSystemText: threadInstructionsOf(opts)! }) },
         )
         const t = asRecord(res)
@@ -492,8 +497,8 @@ export class CodexBackend extends ServiceBackendBase {
           // prompt 已是 B 档三段合成的一段（deliveryModeFor 在 daemon 侧判定）
           input: [{ type: 'text', text: opts.prompt }],
         },
-        `→ turn/start（threadId=${threadId}，input 1 项 / ${String(opts.prompt.length)} 字符，` +
-          `cwd=${opts.workDir}）`,
+        // ★ D368：正文就紧跟在下面，所以这一行只给"参数"本身（不再报字符数）
+        `turn/start（threadId=${threadId}，input 1 项，cwd=${opts.workDir}）`,
       )
 
       const turnObj = asRecord(asRecord(turnRes)?.['turn'])

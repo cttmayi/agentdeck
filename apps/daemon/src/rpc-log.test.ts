@@ -29,8 +29,12 @@ class RpcShapedBackend implements AgentBackend {
   }
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
-    opts.onRpcFrame?.({ direction: 'out', method: 'initialize', headline: '→ initialize（clientInfo）' })
-    opts.onRpcFrame?.({ direction: 'in', method: 'initialize', headline: '← initialize 成功（3ms）' })
+    /*
+     * ★ D368：出站 headline **不带箭头**（箭头由执行器加），回执只报状态与耗时——
+     * 与真实适配器同一套约定（`codex-backend.ts` 的 `rpc()`）。
+     */
+    opts.onRpcFrame?.({ direction: 'out', method: 'initialize', headline: 'initialize（clientInfo）' })
+    opts.onRpcFrame?.({ direction: 'in', method: 'initialize', headline: '成功（3ms）' })
     /*
      * ★★ D361：`thread/start` 那一帧带上**挂到线程上的指令原文**（① 设定）。
      *   真实 codex 适配器就是这么报的（`sentSystemText`）；这里按同样的形状报，
@@ -39,11 +43,11 @@ class RpcShapedBackend implements AgentBackend {
     opts.onRpcFrame?.({
       direction: 'out',
       method: 'thread/start',
-      headline: '→ thread/start（线程级指令 42 字符）',
+      headline: 'thread/start（baseInstructions=42 字符）',
       ...(opts.systemPrompt === undefined ? {} : { sentSystemText: opts.systemPrompt }),
     })
-    opts.onRpcFrame?.({ direction: 'in', method: 'thread/start', headline: '← thread/start 成功（12ms）' })
-    opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: '→ turn/start（input 1 项）' })
+    opts.onRpcFrame?.({ direction: 'in', method: 'thread/start', headline: '成功（12ms）' })
+    opts.onRpcFrame?.({ direction: 'out', method: 'turn/start', headline: 'turn/start（input 1 项）' })
     /*
      * ★ D367：正文那一帧与真实适配器一样标 `quiet`（它的 headline 不进日志，
      * 只承载 `sentText`）。不标的话它会覆盖掉 `→ turn/start（…）` 那行。
@@ -56,7 +60,7 @@ class RpcShapedBackend implements AgentBackend {
       sentText: opts.prompt,
       sentBytes: 231,
     })
-    opts.onRpcFrame?.({ direction: 'in', method: 'turn/start', headline: '← turn/start 成功（24ms）' })
+    opts.onRpcFrame?.({ direction: 'in', method: 'turn/start', headline: '成功（24ms）' })
     const queue = new AsyncQueue<AgentMessage>()
     queue.push({ type: 'text', content: '读完了。' })
     queue.close()
@@ -172,29 +176,36 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
       }
       const text = msgs.messages.map((m) => m.content).join('\n---\n')
       /*
-       * ★ D364：**出站与回执合成一行**（`→ initialize（…） · initialize 成功（3ms）`），
-       *   所以判据从"两行都在"改成"一行里两件事都在"。
+       * ★★ D368（使用者："thread/start 变成一行，就像一个函数调用一样；时间或许不重要也可以不要了"）：
+       *   一次调用 = 一行 `method（参数, 参数）`；**成功不打回执**（成功是常态），
+       *   **失败才单独一行**。所以这里判"调用行在"，不再判"回执那一行"。
        */
-      assert.match(text, /→ initialize/u, `日志里要有出站帧摘要：${text.slice(0, 400)}`)
-      assert.match(text, /→ initialize[^\n]*成功/u, '回执要跟在同一行里（分得清"没回"与"回了错"）')
+      assert.match(text, /→ initialize（clientInfo/u, `日志里要有调用行：${text.slice(0, 400)}`)
+      assert.doesNotMatch(text, /成功（\d+ms）/u, '★ 成功不再念一遍（D368）')
       assert.match(text, /→ turn\/start/u, 'turn/start 这一帧最关键：它是"内容真的发出去了"的证据')
-      assert.match(
-        text,
-        /逐字相同/u,
-        '★ 必须有一行把"日志里的第一句话"与"线上真的发出去的"钉在一起',
-      )
+      /*
+       * ★★ D368：那句"逐字相同"**不再每轮念**（一致是常态）。判据改成**反向**：
+       *   日志里不许出现"不一致"的警告——一旦真的不一致，`mismatchWarningOf` 会打一行
+       *   `⚠️ 发给 CLI 的内容与上面「第一句话」的 … 不一致`，那时这条会红。
+       *   "钉在一起"这件事仍然有机器判据：`verifySentText` 的单测 + 这条反向断言。
+       */
+      assert.doesNotMatch(text, /不一致/u, '一致的时候不该有警告；出现警告说明真的不一致了')
       /**
        * ★ 分批第 45 批：**原文本身**必须进日志。
        *
        * 上一批只打了"逐字相同"这一行结论，使用者当场说「我还是没有看到第一个命令
        * 到底是什么给到 codex 的」——结论行是给校对用的，他要的是内容。
        */
+      /*
+       * ★★ D368：正文不再套 `=====` 横幅，而是**紧跟在调用行下面**（空行分隔）——
+       *   "调用 + 它的参数值"，与读一个函数调用一致。
+       */
       assert.match(
         text,
-        /===== 已写入 CLI stdin 的原文（turn\/start，/u,
-        '原文要带标题打出来，而且标题要说明**它是从写进 stdin 的那一行里抠出来的**',
+        /→ turn\/start（[^\n]*）\n\n把 a\.txt 读完/u,
+        '正文要紧跟在调用行下面（一个空行分隔），而不是套一条横幅',
       )
-      assert.match(text, /把 a\.txt 读完/u, '★ 送出去的**那一段正文**要真的在日志里')
+      assert.doesNotMatch(text, /===== 已写入 CLI stdin 的原文/u, '不再是横幅式标题（D368）')
 
       /*
        * ★★★ D361（使用者："「设定」在输入 codex CLI 的时候是怎么输入的，建议在输入点上，
@@ -204,25 +215,21 @@ describe('★ 分批第 44 批：帧摘要真的进了运行日志（不是死�
        */
       assert.match(
         text,
-        /===== 已挂到线程上的指令原文（thread\/start，/u,
-        '★ 输入点那一帧要打原文（和 turn/start 那条一样），不是只给字符数',
+        /→ thread\/start（[^\n]*）\n\n# 任务/u,
+        '★ 设定也要在它被输入的那一帧里看得到原文（D368：挂在调用行下面）',
       )
       /*
        * 设定块的内容随 fixture 而定（这个夹具的 agent 没写指令 ⇒ 设定里只有框架那几行），
        * 所以判据认的是**只有设定里才有的那几行**：run 头与语言行。
+       * ★★ D368：正文挂在 `→ thread/start（…）` 那一行下面，所以按"这条消息以调用行开头"找。
        */
       const settingNote = msgs.messages
         .map((m) => m.content)
-        .find((c) => c.startsWith('===== 已挂到线程上的指令原文'))
+        .find((c) => c.startsWith('→ thread/start（'))
       assert.ok(settingNote !== undefined, '输入点那一帧的原文要在日志里')
-      assert.match(settingNote!, /- run：/u, '★ 设定正文（run 头）要真的在那一行里')
+      assert.match(settingNote!, /- run：/u, '★ 设定正文（run 头）要真的在那一行下面')
       assert.match(settingNote!, /请用简体中文回答/u, '★ 语言那句也在（它就是设定块的内容）')
       assert.ok(settingNote!.includes(runId), '这次 run 的 id 要在里面（证明不是别处的旧文本）')
-      assert.match(
-        text,
-        /✓ 与上面「第一句话」的 ① 设定 逐字相同/u,
-        '★ 一行逐字比对，且要说清比的是**设定**那一半（不是笼统的"user 部分"）',
-      )
     } finally {
       await daemon.close()
       await cleanup(dataDir)
