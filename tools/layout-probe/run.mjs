@@ -4112,11 +4112,15 @@ const CHECKS = [
     view: '智能体',
     key: 'agents.builtinSkillsText',
     label:
-      '★★★ 起草者那一格**真的挂着「沉淀用技能」这一组**（agents.builtinSkillsText 里看得到 distilly 与 skill-creator）——' +
-      '分批第 207 批：技能集合改由 `Agent.skillIds` 决定（与任务 run 同一条通道），' +
-      '内置 agent 只读 ⇒ 挂载由平台装/卸时对齐；★ D269/D271：一组（distilly + skill-creator）',
+      '★★★ 起草者那一格**真的挂着它的参考技能与问法**（agents.builtinSkillsText 里看得到 distilly、' +
+      'skill-creator 与 grilling）——分批第 207 批：技能集合改由 `Agent.skillIds` 决定（与任务 run ' +
+      '同一条通道），内置 agent 只读 ⇒ 挂载由平台装/卸时对齐；★ D334：起草者补上 grilling' +
+      '（在此之前它只挂两份写法参考，没有问法）',
     ok: (v) =>
-      typeof v === 'string' && v.includes('distilly') && v.includes('skill-creator'),
+      typeof v === 'string' &&
+      v.includes('distilly') &&
+      v.includes('skill-creator') &&
+      v.includes('grilling'),
     show: (v) => JSON.stringify((v ?? '').slice(0, 80)),
   },
   {

@@ -52,8 +52,22 @@ export type VendoredSkill = (typeof VENDORED_SKILLS)[number]
  *   · 加一份技能 = 往 `pins.json` 加一条 + 这里加一行 + `pnpm run sync:vendor`。
  */
 export const BUILTIN_EXCLUSIVE_SKILLS: Record<BuiltinKind, readonly string[]> = {
-  /** 起草：这两份是它写 skill 的参考（D269/D288）。 */
-  drafter: ['distilly', 'skill-creator'],
+  /**
+   * 起草：`distilly` + `skill-creator` 是它写 skill 的参考（D269/D288），
+   * `grilling` 是把要求问清楚的那一份（★ D334）。
+   *
+   * ★ D334（使用者："技能生成者还缺了一个 grilling，另外需要些说明，沉淀的时候用 distilly，
+   *   新生成用 skill-creator"）：起草者**漏了这一份**。D291 把"怎么问"整套交给 `grilling`
+   *   时只改了两个生成者（智能体 / 编排），造技能的这三条路上偏偏漏了最常用的那条——
+   *   于是技能生成者仍然照旧"上来就写文件"，而另外两个都是"先分轮问清楚、人点头再写"。
+   *   一次对话里问错方向的代价比那两个更大：技能是**给人复用**的，写歪了要么没人用、
+   *   要么教坏下一轮。
+   *
+   * ⚠️ 与 D291 同一条纪律：**挂技能与改资料必须同时做**。只挂 `grilling` 不改身份/资料，
+   *   等于在旧规则上再叠一套（冲突时以谁为准说不清）；只改资料不挂，则"听你挂着的
+   *   `grilling`"是空指路（D255 的"两处权威、其中一处是空的"）。两处都在 D334 里同步改。
+   */
+  drafter: ['distilly', 'skill-creator', 'grilling'],
   /**
    * 助手（聊天里默认干活的那个）：`grilling`——把计划/设计/想法按"设计树 + 分轮 frontier"
    * 逼问清楚，每题带推荐答案。

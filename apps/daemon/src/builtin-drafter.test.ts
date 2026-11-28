@@ -124,9 +124,18 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
       after.instructions.includes('material/skill/') && after.instructions.includes('写法以这两份资料为准'),
       '当前默认必须点出"写法以 material/skill/ 为准"（技能可能一份都没安装）',
     )
+    /*
+     * ★ D334：这一句原来是"装了技能也要说明它可以当参考"（D279 的措辞）。现在不止"当参考"：
+     *   要**先问清楚**（听 `grilling`）、还要说清两份参考**各管一种来路**——否则那三份装了
+     *   等于白装，或者被拿错一份去套错场景（拿 distilly 的"从经验里提"去造全新的技能）。
+     */
     assert.ok(
-      after.instructions.includes('注入了一份技能'),
-      '装了技能时也要说明它可以当参考（否则那两份装了等于白装）',
+      after.instructions.includes('grilling'),
+      '装了 grilling 就要说明"怎么问听它的"（否则挂了等于白挂）',
+    )
+    assert.ok(
+      after.instructions.includes('distilly') && after.instructions.includes('skill-creator'),
+      '两份参考各管一种来路（沉淀 / 新造）都要点名',
     )
   })
 

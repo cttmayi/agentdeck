@@ -18,13 +18,16 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { access, readdir } from 'node:fs/promises'
+import { access, readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { resolveLocalPath } from '@agentdeck/skill-source'
 import { agentSkillOwner } from '@agentdeck/domain'
 import type { Agent, Skill } from '@agentdeck/protocol'
 import { loadInjectableSkills } from './agent-injectable-skills.ts'
 import { platformMemberOf } from './platform-slots.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
+import { DRAFTER_INSTRUCTIONS } from './builtin-drafter.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   BUILTIN_EXCLUSIVE_SKILLS,
@@ -130,7 +133,16 @@ describe('D288：启动对账把它们写成技能生成者的独有技能', () 
   test('★★★ 全新工作区：两份都在独有技能里（含支持文件），技能库里一条都没有', async () => {
     const d = await openDaemon()
     try {
-      assert.deepEqual(await exclusiveNames(d.daemon.store), [...VENDORED_DRAFT_SKILL_NAMES].sort())
+      /*
+       * ⚠️ D334：这里原来比的是 `VENDORED_DRAFT_SKILL_NAMES`（"曾经作为库技能装过的那两份"）——
+       *   那是**退役名单**，只是因为当时"挂上去的恰好等于那份名单"才凑巧成立。起草者多了
+       *   `grilling` 之后两者不再相等 ⇒ 拿真正的唯一来源（`BUILTIN_EXCLUSIVE_SKILLS.drafter`）
+       *   去比，别再让一条退役名单兼职当"它现在挂什么"。
+       */
+      assert.deepEqual(
+        await exclusiveNames(d.daemon.store),
+        [...BUILTIN_EXCLUSIVE_SKILLS.drafter].sort(),
+      )
       const owner = agentSkillOwner(await drafterIdOf(d.daemon.store))
       const distilly = (await d.daemon.store.listExclusiveSkills(owner)).find(
         (s) => s.name === 'distilly',
@@ -167,7 +179,11 @@ describe('D288：启动对账把它们写成技能生成者的独有技能', () 
       onInfo: (m) => infos.push(m),
     })
     try {
-      assert.deepEqual(await exclusiveNames(second.store), [...VENDORED_DRAFT_SKILL_NAMES].sort())
+      // ⚠️ D334：同上——比唯一来源，不比退役名单
+      assert.deepEqual(
+        await exclusiveNames(second.store),
+        [...BUILTIN_EXCLUSIVE_SKILLS.drafter].sort(),
+      )
       assert.ok(
         !infos.some((m) => m.includes('独有技能已对齐')),
         `内容没变就不该重写（实际日志：${infos.join(' | ')}）`,
@@ -307,7 +323,7 @@ test('★★ 独有技能真的落在磁盘上（人能打开看）', async () =
 })
 
 describe('D290：每个内置成员挂各自的随包技能（名单只有一份）', () => {
-  test('★★★ 起草者有 distilly + skill-creator；**助手与两个生成者都有 grilling**', async () => {
+  test('★★★ 起草者有 distilly + skill-creator + grilling；**助手与两个生成者都有 grilling**', async () => {
     const d = await openDaemon()
     try {
       const ws = await workspaceOf(d.daemon.store)
@@ -319,7 +335,15 @@ describe('D290：每个内置成员挂各自的随包技能（名单只有一份
         )
         return list.map((s) => s.name).sort()
       }
-      assert.deepEqual(await namesOf('drafter'), ['distilly', 'skill-creator'])
+      /*
+       * ★★ D334（使用者："技能生成者还缺了一个 grilling，另外需要些说明，沉淀的时候用
+       *   distilly，新生成用 skill-creator"）：起草者原来只有两份参考技能、**没有问法**
+       *   ——于是三条造东西的路里最常用的那条反而"上来就写文件"。另外两个生成者都是
+       *   "先分轮问清楚、人点头再写"（D291），这里补齐。
+       *
+       * ⚠️ 挂技能与改身份/资料是**一件事**（D291 的纪律）：这条判据红了，说明只做了一半。
+       */
+      assert.deepEqual(await namesOf('drafter'), ['distilly', 'grilling', 'skill-creator'])
       assert.deepEqual(await namesOf('assistant'), ['grilling'], '助手挂 grilling（把计划问清楚）')
       /*
        * ★ D291：两个生成者也挂——但它们**自己的访谈细则已经删掉/改成指路**（身份与
@@ -331,9 +355,49 @@ describe('D290：每个内置成员挂各自的随包技能（名单只有一份
       // 名单本身（`BUILTIN_EXCLUSIVE_SKILLS`）是唯一来源
       assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.assistant], ['grilling'])
       assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS['agent-maker']], ['grilling'])
+      assert.deepEqual(
+        [...BUILTIN_EXCLUSIVE_SKILLS.drafter],
+        ['distilly', 'skill-creator', 'grilling'],
+        'D334：起草者三份（两份写法参考 + 一份问法）',
+      )
     } finally {
       await closeDaemon(d)
     }
+  })
+
+  /**
+   * ★★ D334：**挂上 `grilling` 只是一半**——身份与资料两处得同时指路。
+   *
+   * D291 的教训（那次改了两个生成者）：只挂技能不改身份/资料 = 在旧规则上再叠一套
+   * （冲突时以谁为准说不清）；只改资料不挂 = "听你挂着的 `grilling`"是空指路
+   * （D255 的"两处权威、其中一处是空的"）。所以这条判据把三件事钉在一起：
+   *   ① 技能真的挂着（`BUILTIN_EXCLUSIVE_SKILLS.drafter` 里第三份是 grilling）；
+   *   ② 身份里点出了它 + 两种来路各听哪份；
+   *   ③ 资料包里同样写着怎么问与两种来路（模型读的是那一份）。
+   *
+   * 变异验证过：把身份里那句"怎么问听你挂着的 `grilling`"删掉 ⇒ 本条当场红。
+   */
+  test('★★★ 起草者：挂上 grilling 的同时，身份与 material/skill 都指了路', async () => {
+    assert.ok(
+      [...BUILTIN_EXCLUSIVE_SKILLS.drafter].includes('grilling'),
+      '起草者要挂 grilling（问法归它）',
+    )
+    assert.ok(
+      DRAFTER_INSTRUCTIONS.includes('grilling'),
+      '身份里要点出"怎么问听你挂着的 grilling"——不点，挂着的技能就是摆设',
+    )
+    assert.ok(
+      DRAFTER_INSTRUCTIONS.includes('distilly') && DRAFTER_INSTRUCTIONS.includes('skill-creator'),
+      '身份里要说出两份参考各管一种来路（沉淀 / 新造）',
+    )
+
+    const MATERIAL_ROOT = fileURLToPath(new URL('../catalog/material/', import.meta.url))
+    const readme = await readFile(join(MATERIAL_ROOT, 'skill', 'README.md'), 'utf8')
+    assert.ok(readme.includes('grilling'), '资料包也要写"怎么问不在这一份里"')
+    assert.ok(
+      readme.includes('distilly') && readme.includes('skill-creator'),
+      '资料包要写清两种来路各听哪份（沉淀听 distilly、新造听 skill-creator）',
+    )
   })
 
   test('★★ grilling 的内容与支持文件：SKILL.md + 仓库根的 LICENSE（MIT）', async () => {

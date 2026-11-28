@@ -404,7 +404,8 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
       /*
        * ★ D290：**不止技能生成者**了——`BUILTIN_EXCLUSIVE_SKILLS` 说清"谁挂哪几份"
-       *   （现在：起草者 distilly + skill-creator，助手 grilling）。名单只有那一份。
+       *   （现在：起草者 distilly + skill-creator + grilling、助手 grilling、两个生成者
+       *   grilling；★ D334 起草者补上 grilling）。名单只有那一份，别在日志里另写一遍。
        */
       for (const [kind, names] of Object.entries(BUILTIN_EXCLUSIVE_SKILLS) as Array<
         [BuiltinKind, readonly string[]]
