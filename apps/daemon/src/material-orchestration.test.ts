@@ -229,4 +229,32 @@ describe('资料里的技能例子：目录名与 name 都是 kebab-case 且一�
       assert.equal(name, dirName, `${dirName}：目录名与 name 要一致`)
     }
   })
+
+  /**
+   * ★★ D333：**技能资料里写的落点必须与代码里读的那一个目录相同**。
+   *
+   * 踩到的坑（D333 收尾时抓到的）：`docs/material/skill/format.md` 的"落点"那一行还写着
+   * `skill/<技能名>/`——那是**已退场的**「沉淀」那条链的落点。这份资料**每次对话都覆盖写进
+   * 工作目录**，模型照着它写，候选就会落在 `skill/` 里；而读候选的是
+   * `skill-candidate.ts`（只认 `SKILL_DRAFT_DIR = 'skills-draft'`）⇒ 卡片永远不出现，
+   * 界面上看起来像"生成者没产出"。同一件事在两处各写一遍，一处改了另一处不改就是这个下场。
+   *
+   * 所以这里不做"文案检查"，而是**拿代码里的常量去比对资料**：`SKILL_DRAFT_DIR` 写在哪，
+   * format.md 就必须指向哪；而且那份资料里不许再出现那个已经退场的 `skill/` 落点。
+   */
+  test('★★ 技能资料的落点 = 代码里的 SKILL_DRAFT_DIR（不许再写已退场的 skill/）', async () => {
+    const { SKILL_DRAFT_DIR } = await import('./skill-maker.ts')
+    const md = await readFile(join(SKILLS_ROOT, 'format.md'), 'utf8')
+    assert.ok(
+      md.includes(`${SKILL_DRAFT_DIR}/<技能名>/`),
+      `format.md 必须把落点写成 \`${SKILL_DRAFT_DIR}/<技能名>/\`（模型照它写，写错目录候选就不出现）`,
+    )
+    /*
+     * 反向断言：那行"沉淀的旧落点"必须再也别当**当前**落点出现。
+     * ⚠️ 不能直接禁 `skill/` 三个字：`agents/<名字>/skills/` 与 `skills-draft/` 都含它。
+     *   所以禁的是**裸落点**那种写法（行首 `- **…：`skill/<技能名>/`）。
+     */
+    const staleLine = /`skill\/\s*<技能名>\/`/u.test(md)
+    assert.equal(staleLine, false, 'format.md 里还留着已退场的 `skill/<技能名>/` 落点（D333）')
+  })
 })

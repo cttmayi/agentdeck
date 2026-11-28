@@ -62,6 +62,8 @@ interface FakeOptions {
   agentSkillIds?: string[]
   /** 对话自己带的 skill id。`null` = 老记录，键根本不存在。 */
   conversationSkillIds?: string[] | null
+  /** ★ D220：对话的标题。`''` = 空对话（「创建对话」造的那种，还没命名）。 */
+  conversationTitle?: string
 }
 
 /** 只实现这条路径真正用到的那几个方法——不是为了模拟存储，是为了钉住调用顺序。 */
@@ -80,6 +82,7 @@ function makeFakes(opts: FakeOptions = {}) {
   const conversation = makeConversation({
     id: 'c1',
     agentId: agent.id,
+    ...(opts.conversationTitle === undefined ? {} : { title: opts.conversationTitle }),
     workDir: opts.conversationWorkDir ?? null,
     ...(opts.conversationSkillIds ? { skillIds: opts.conversationSkillIds.map((id) => skillId(id)) } : {}),
   })
@@ -224,6 +227,35 @@ describe('说一轮：一轮 = 一条 run', () => {
     // 说话这件事仍然要计入"最近说过话"——否则它在列表里会被当成没动过的对话
     assert.equal(f.patches.at(-1)!.lastTurnAt, 5)
     assert.equal(f.patches.at(-1)!.turnCount, 1)
+  })
+
+  /**
+   * ★★ D220：**空标题 = 还没命名，由第一句话来命名；改过名的永不再被覆盖。**
+   *
+   * 这条不变量原来只在 `submitChatTurn` 的注释里写着，没有判据钉它（D333 收尾时发现的）——
+   * 而它有两半，只测一半会放过更糟的那种坏法：
+   *   ① 空对话（「创建对话」造出来的那种 item）说过第一句话之后**必须**有名字，
+   *      否则列表里永远是一排「未命名对话」，人只能靠点进去认；
+   *   ② **改过名的对话**不许被随后的发言覆盖（当年就是栽在这里："我改了名，一发言就没了"）。
+   */
+  test('★★ 空标题（还没命名）由第一句话命名；改过名的永不再被覆盖', async () => {
+    const empty = makeFakes({ conversationTitle: '' })
+    await submitChatTurn(
+      empty.store, empty.executor, empty.conversation, empty.agent, '帮我看看 build 为什么挂了', 5, WORK_ROOT,
+    )
+    /*
+     * 命名是随"最近说过话"那一次 patch 一起写的（同一条记录只改一次）——
+     * 所以断言要看 patch 里的 `title`，不是看 conversation 对象（它只是内存里那份）。
+     */
+    assert.equal(empty.patches.at(-1)!.title, '帮我看看 build 为什么挂了')
+
+    const named = makeFakes({ conversationTitle: '我的对话' })
+    await submitChatTurn(named.store, named.executor, named.conversation, named.agent, '第二句话', 5, WORK_ROOT)
+    assert.equal(
+      'title' in named.patches.at(-1)!,
+      false,
+      '已经有标题的对话：patch 里连 `title` 这个键都不该出现（出现了就是覆盖）',
+    )
   })
 
   test('执行器直接抛错也要落成一条看得见的轮次，不能让异常吃掉它', async () => {
