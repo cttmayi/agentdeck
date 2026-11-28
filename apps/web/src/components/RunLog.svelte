@@ -105,13 +105,34 @@
   }
 
   /**
-   * 折叠阈值。
+   * 一行摘要的长度上限（★ D355）。
    *
-   * 工具的输入/输出可能是几 KB 的内容（读一个文件、跑一条长命令）。
-   * 全部铺开会把日志冲掉，而**被冲掉的日志等于没有日志**——所以默认折叠、
-   * 只给一行预览，需要时再展开。
+   * 原来这里是 `PREVIEW_CHARS = 160`，而且预览是塞进 `<pre>` 里的——`pre` 会**换行**，
+   * 160 字在窄栏里就是 2–3 行；而真机上量到：工具调用 257 条（命令首行**中位 145 字**、
+   * 最长 709 字）、工具输出 261 条（平均 3.5 KB、占全部日志字节的 **49%**）。
+   * 于是"过程"里绝大部分高度花在这两类上，而它们恰恰是"要点开才看"的那部分。
+   *
+   * 现在：**一次工具调用 = 一行**（工具名 + 命令首行前 60 字），要全文再展开。
+   * 60 是按"一行里放得下工具名 + 一句命令首行"定的，不是随手取的。
    */
-  const PREVIEW_CHARS = 160
+  const SUMMARY_CHARS = 60
+
+  /**
+   * 把多行内容压成一行摘要：取**第一个非空行**、把连续空白压成一个空格、超长截断。
+   *
+   * 为什么不直接 `slice(0, 60)`：命令与输出常常以换行/缩进开头（heredoc、缩进脚本），
+   * 直接切会得到一行"什么都没有"的空白摘要——那比不显示更糟。
+   */
+  function oneLine(value: string, limit = SUMMARY_CHARS): string {
+    if (!value) return ''
+    const first =
+      value
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l !== '') ?? ''
+    const flat = first.replace(/\s+/g, ' ')
+    return flat.length > limit ? `${flat.slice(0, limit)}…` : flat
+  }
 
   /**
    * 是否显示模型的**思考过程**（`thinking` 消息）。
@@ -143,8 +164,33 @@
     localStorage.setItem(THINKING_KEY, showThinking ? '1' : '0')
   }
 
+  /**
+   * ★★ D355（使用者："你帮忙审视一下，当前哪些过程显示是必要的，我想尝试精简一些"）：
+   * **平台记录默认收起**（`status` 那一类）。
+   *
+   * 为什么要它：真机上量到 39 轮聊天共 1787 行，其中 **1160 行是 `status`（65%）**——
+   * 而且每一轮都重复同样几条：工作目录、宿主级技能（3 条）、codex 平台配置、命令行、
+   * 沙箱、`initialize`、超时上限，还有 5% 是**把「第一句话」三块（框架/身份/任务）原样
+   * 回显进日志**。这些是"平台对 CLI 说了什么"，不是"这一轮发生了什么"。
+   *
+   * 但它不是废数据：查"为什么它这么说"（第一句话）、"环境是不是配错了"（平台注记）时
+   * 就要看它。所以**默认收起 + 一个开关**，与上面「显示思考过程」同一套做法（本地记住）。
+   */
+  const PLATFORM_KEY = 'agentdeck.show-platform'
+  let showPlatform = localStorage.getItem(PLATFORM_KEY) === '1'
+
+  function togglePlatform(): void {
+    showPlatform = !showPlatform
+    localStorage.setItem(PLATFORM_KEY, showPlatform ? '1' : '0')
+  }
+
   $: thinkingCount = rows.filter((r) => r.kind === 'thinking').length
-  $: visibleRows = showThinking ? rows : rows.filter((r) => r.kind !== 'thinking')
+  $: statusCount = rows.filter((r) => r.kind === 'status').length
+  $: visibleRows = rows.filter(
+    (r) => (showThinking || r.kind !== 'thinking') && (showPlatform || r.kind !== 'status'),
+  )
+  /** 有几条是被开关收起来的（空态时要说出来，否则一个空日志看着像坏了）。 */
+  $: hiddenCount = rows.length - visibleRows.length
   /**
    * 日志容器。
    *
@@ -405,14 +451,25 @@
 </script>
 
 <div class="log-wrap" class:fill={fill}>
-  {#if thinkingCount > 0}
+  {#if thinkingCount > 0 || statusCount > 0}
     <div class="log-toolbar">
-      <button type="button" class="btn btn--ghost btn--sm" onclick={toggleThinking}>
-        {$t(showThinking ? 'runs.hideThinking' : 'runs.showThinking', { count: thinkingCount })}
-      </button>
-      <span class="faint fs-xs">
-        {$t('runs.thinkingNote')}
-      </span>
+      <!--
+        ★ D355：两个开关并排——**平台记录**（默认收起，占行数 65%）与**思考过程**
+        （默认收起，本来就有）。都是"要查才打开"的东西，也都本地记住选择。
+      -->
+      {#if statusCount > 0}
+        <button type="button" class="btn btn--ghost btn--sm" onclick={togglePlatform}>
+          {$t(showPlatform ? 'runs.hidePlatform' : 'runs.showPlatform', { count: statusCount })}
+        </button>
+      {/if}
+      {#if thinkingCount > 0}
+        <button type="button" class="btn btn--ghost btn--sm" onclick={toggleThinking}>
+          {$t(showThinking ? 'runs.hideThinking' : 'runs.showThinking', { count: thinkingCount })}
+        </button>
+        <span class="faint fs-xs">
+          {$t('runs.thinkingNote')}
+        </span>
+      {/if}
     </div>
   {/if}
 
@@ -428,54 +485,67 @@
                所以这个区分不需要调用方传任何东西。
           -->
           {$t(
-            thinkingCount > 0
-              ? 'runs.thinkingOnlyHidden'
+            hiddenCount > 0
+              ? 'runs.hiddenByToggles'
               : live
                 ? 'runs.waitingOutput'
-                : 'runs.logGone'
+                : 'runs.logGone',
+            { count: hiddenCount },
           )}
         </span>
       </div>
     {/if}
     {#each visibleRows as row, i (i)}
-      {@const payload = row.kind === 'tool_use' ? formatInput(row.input) : (row.output ?? '')}
-      {@const isLong = payload.length > PREVIEW_CHARS}
       {@const open = expanded.has(i)}
+      <!--
+        ★★ D355（使用者："哪些过程显示是必要的，我想尝试精简一些"）：
+          **一次工具调用 = 一行**（工具名 + 命令首行前 60 字）、**一条工具输出 = 一行**
+          （首行摘要），要全文点「展开全部」。
+        为什么必须这么改（真机 39 轮聊天量出来的）：
+          · `tool_result` 占全部日志字节的 **49%**（平均 3.5 KB/条），而 `content` 与
+            `output` 是**同一段文本** ⇒ 旧写法把每条输出显示了**两遍**（正文全文 + pre 预览）；
+          · `tool_use` 占 26.7%（命令首行中位 145 字、最长 709 字），预览塞在会换行的 `pre` 里
+            ⇒ 一条调用 2–4 行；
+          · 真正要读的 `text`（agent 中途说的话）只占 4.6%。
+      -->
+      {@const detail = row.kind === 'tool_use' ? formatInput(row.input) : row.kind === 'tool_result' ? row.text : ''}
+      {@const flat = oneLine(detail)}
+      {@const canExpand = detail.trim() !== '' && (detail.length > SUMMARY_CHARS || detail.includes('\n'))}
       <div class="log-row">
         <span class="log-seq">{row.seq ?? '·'}</span>
         <div class="log-body">
           <span class="log-text {row.kind}">
             {#if row.kind === 'thinking'}<span class="thinking-tag">{$t('runs.thinkingTag')}</span>{/if}
-            {row.text}
-            {#if row.kind === 'tool_use' && row.tool}
-              <span class="tool-name">{row.tool}</span>
+            {#if row.kind === 'tool_use'}
+              <span class="tool-name">{row.tool ?? ''}</span>
+              {#if !open && flat}<span class="tool-arg">{flat}</span>{/if}
+            {:else if row.kind === 'tool_result' && !open}
+              {flat}
+            {:else}
+              {row.text}
             {/if}
           </span>
 
+          <!-- 展开之后才铺全文（`pre` 会保留换行；默认收起时**一个字都不多占**） -->
+          {#if row.kind === 'tool_use' && open && detail.trim()}
+            <pre class="payload">{detail}</pre>
+          {/if}
+
           <!--
-            ★ 工具的**输入**与**输出**。
-              它们一直在数据里（解析器抓了、执行器落库了、接口也发了），
-              只有界面从来没用过——于是日志里只有"调用工具 Bash"，
-              看不到它到底跑了什么命令。
+            ★ 2026-10（紧凑性）：折叠按钮与"输出已被截断"提示原来各占一行
+              ——合并进同一行（按钮左、提示右，中间留 gap）。
           -->
-          {#if payload.trim()}
-            <pre class="payload">{open || !isLong ? payload : payload.slice(0, PREVIEW_CHARS) + '…'}</pre>
-            <!--
-              ★ 2026-10（紧凑性）：折叠按钮与"输出已被截断"提示原来各占一行
-                ——合并进同一行（按钮左、提示右，中间留 gap）。
-            -->
-            {#if isLong || row.outputTruncated}
-              <span class="payload-meta">
-                {#if isLong}
-                  <button type="button" class="btn btn--ghost btn--sm tiny" onclick={() => toggleRow(i)}>
-                    {$t(open ? 'runs.collapsePayload' : 'runs.expandPayload', { count: payload.length })}
-                  </button>
-                {/if}
-                {#if row.outputTruncated}
-                  <span class="faint fs-xs">{$t('runs.outputTruncated')}</span>
-                {/if}
-              </span>
-            {/if}
+          {#if canExpand || row.outputTruncated}
+            <span class="payload-meta">
+              {#if canExpand}
+                <button type="button" class="btn btn--ghost btn--sm tiny" onclick={() => toggleRow(i)}>
+                  {$t(open ? 'runs.collapsePayload' : 'runs.expandPayload', { count: detail.length })}
+                </button>
+              {/if}
+              {#if row.outputTruncated}
+                <span class="faint fs-xs">{$t('runs.outputTruncated')}</span>
+              {/if}
+            </span>
           {/if}
         </div>
       </div>
@@ -553,9 +623,30 @@
     user-select: none;
   }
 
+  /**
+   * ★★ D355：正文这一格改成**横排**：一行摘要 + 右侧那颗「展开全部」挤在**同一行**里。
+   *
+   * 原来按钮是块级的、自己占一行 ⇒ 每条工具调用/输出实际占**两行**（摘要一行、按钮一行），
+   * 一屏能看见的条数直接少一半——这与"精简"正好相反。展开之后铺全文的 `pre` 用
+   * `flex-basis: 100%` 换到下一行，所以"展开"仍然是一整块。
+   */
   .log-body {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+
+  .log-body > .log-text {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+
+  /* 展开之后的全文（多行 pre）独占一整行 */
+  .log-body > .payload {
+    flex: 1 1 100%;
   }
 
   .log-text {
@@ -613,11 +704,22 @@
     display: flex;
     align-items: center;
     gap: var(--sp-3);
-    margin-top: var(--sp-1);
+    flex: none;
   }
 
   /* 用颜色区分消息类型，但**克制**：只有真正需要区分的才上色 */
   .log-text.text { color: var(--text); }
+
+  /**
+   * ★ D355：工具调用的**命令摘要**（工具名后面那一截）。等宽 + 副信息色：
+   * 它和命令本身同一族，但**不是**要读的正文（正文是 `text` 那几段）。
+   */
+  .tool-arg {
+    margin-left: var(--sp-2);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+  }
 
   /**
    * ★ 思考过程必须**看得出来是思考**。

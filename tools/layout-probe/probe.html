@@ -9266,6 +9266,42 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const 行数 = body ? body.querySelectorAll('.log-text').length : 0
           const 工具行 = body ? body.querySelectorAll('.log-text.tool_use').length : 0
           const 文字行 = body ? body.querySelectorAll('.log-text.text').length : 0
+          /*
+           * ★★★ D355（使用者："哪些过程显示是必要的，我想尝试精简一些"）：
+           *   量"一次工具调用 / 一条工具输出**各占一行**"——这才是精简的实际效果。
+           *   ⚠️ 为什么量**行高**而不是"文本长度"：文本长度只能证明截断了，证明不了
+           *     "没有换行铺开"。一行的高度 ≈ 20px（`.log` 的 `--fs-xs` + 1.55），
+           *     折成两行就是 40px 上下——阈值 30px 正好卡在两者之间。
+           */
+          const rowEl = (sel) => (body ? body.querySelector(sel) ?? null : null)
+          const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : 0)
+          const 工具行高 = h(rowEl('.log-text.tool_use'))
+          const 输出行高 = h(rowEl('.log-text.tool_result'))
+          const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '') : ''
+          const 输出摘要 = body
+            ? (body.querySelector('.log-text.tool_result')?.textContent ?? '')
+            : ''
+          /*
+           * 平台记录**默认收起**：工具条上那颗「显示平台记录（N 条）」就是证据
+           * （没有它说明压根没有 status 行，说明夹具没跑到；有它说明默认没显示）。
+           */
+          const toolbarBtns = [...d().querySelectorAll('.log-toolbar button')].map(
+            (b) => (b.textContent ?? '').trim(),
+          )
+          const 平台按钮 = toolbarBtns.find((t) => t.includes('平台记录')) ?? ''
+          const 收起时行数 = 行数
+          let 展开后行数 = 0
+          if (平台按钮 !== '') {
+            const btn = [...d().querySelectorAll('.log-toolbar button')].find((b) =>
+              (b.textContent ?? '').includes('平台记录'),
+            )
+            if (btn) click(btn)
+            await until(() => (body ? body.querySelectorAll('.log-text').length : 0) > 收起时行数, 80)
+            展开后行数 = body ? body.querySelectorAll('.log-text').length : 0
+            // 再点一次收起：后面的判据要量的是**默认状态**
+            if (btn) click(btn)
+            await wait(120)
+          }
           // 终态那一行 = 历史真的**补到了末尾**（夹具的假 CLI 不产生工具调用，
           // 所以"有没有工具行"在这里量不出差别，用它才说明补发是完整的）
           const 结束行 = body ? body.querySelectorAll('.log-text.terminal').length : 0
@@ -9316,6 +9352,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             打开了: opened,
             行数,
             工具行,
+            工具行高,
+            输出行高,
+            工具摘要,
+            输出摘要,
+            平台按钮,
+            收起时行数,
+            展开后行数,
             文字行,
             结束行,
             空态,
@@ -9369,6 +9412,27 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             高窗_弹窗高: m['高窗_弹窗高'],
             高窗_日志区高: m['高窗_日志区高'],
           }
+        })()
+
+        /*
+         * ★ D355：**精简的效果**单独成一条事实（判"够大" / "有历史" / "够紧凑" 是三件事）。
+         */
+        facts['chat.turnDetailCompact'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          const keys = [
+            '工具行',
+            '工具行高',
+            '输出行高',
+            '工具摘要',
+            '输出摘要',
+            '平台按钮',
+            '收起时行数',
+            '展开后行数',
+          ]
+          const out = {}
+          for (const k of keys) out[k] = m[k]
+          return out
         })()
 
         /**

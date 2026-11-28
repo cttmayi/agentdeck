@@ -27,9 +27,15 @@ export const runsText = {
     en: "Thinking is the model's internal reasoning, not its answer to you — the two are styled differently below.",
   },
   'runs.thinkingTag': { zh: '思考', en: 'Thinking' },
-  'runs.thinkingOnlyHidden': {
-    zh: '（当前只隐藏了思考过程，没有别的输出）',
-    en: '(only thinking is hidden right now; there is no other output)',
+  // ★ D355：平台记录（工作目录 / 平台配置 / CLI 起法 / 第一句话回显）默认收起——
+  //   真机上一轮聊天 65% 的行都是它，而事后回看基本不需要。要查时打开。
+  'runs.showPlatform': { zh: '显示平台记录（{count} 条）', en: 'Show platform notes ({count})' },
+  'runs.hidePlatform': { zh: '隐藏平台记录', en: 'Hide platform notes' },
+  // ★ D355：这条原来只说"只隐藏了思考过程"。现在**平台记录**也会默认收起，
+  //   所以换成一条能覆盖两者的（否则要么说谎，要么再写一条几乎一样的）。
+  'runs.hiddenByToggles': {
+    zh: '（{count} 条被开关收起了：平台记录 / 思考过程）',
+    en: '({count} lines hidden: platform notes / thinking)',
   },
   'runs.waitingOutput': { zh: '等待输出…', en: 'Waiting for output…' },
   // ★ D351：**已经结束却一条记录都没有**——如实说，而不是继续显示「等待输出…」。
