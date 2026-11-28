@@ -2194,7 +2194,7 @@
     <Modal
       open={detailRunId !== ''}
       title={$t('chat.turnDetailTitle')}
-      size="wide"
+      size="full"
       closeLabel={$t('common.close')}
       ariaLabel={$t('chat.turnDetailTitle')}
       onclose={() => (detailRunId = '')}
@@ -2656,7 +2656,12 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    height: min(64vh, 34rem);
+    /* ★ D352（使用者："框小了，宽高有要放大，要有利于阅读"）：原来 64vh/34rem —— 一屏
+       只看得到十几行，而夹具量到的一轮就有 14 行、真机上更长的有过百行。现在跟
+       `Modal size="full"`（98vw/94vh）配套：这一层吃满弹窗正文的可用高度。
+       ⚠️ 别超过 `94vh` 减去头/脚/内边距的那点余量，否则 `modal-body` 自己也会滚
+       ——弹窗里两个滚动条（D69.12 那个坑）。 */
+    height: min(76vh, 46rem);
   }
 
 

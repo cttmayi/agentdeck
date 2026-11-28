@@ -31,11 +31,13 @@
   /** 头部的第二行说明——一句话讲清"这里挑的东西作用范围多大"。 */
   export let subtitle = ''
   /**
-   * 宽度，按内容选（`app.css` 里有这两档的出处）：
+   * 宽度，按内容选（`app.css` 里有这三档的出处）：
    *   · `default` 42rem：装一栏内容（表格、清单）；
-   *   · `wide` 74rem：装**两栏**（左挑右配，比如行动权限）。
+   *   · `wide` 74rem：装**两栏**（左挑右配，比如行动权限）；
+   *   · `full` 94rem/98vw：**要读的东西**（聊天里"这一轮的过程"那种长流水）——
+   *     一行常常是"调用工具 + 命令 + 一屏输出"，窄一档就全在折行（D352）。
    */
-  export let size: 'default' | 'wide' = 'default'
+  export let size: 'default' | 'wide' | 'full' = 'default'
   export let ariaLabel = ''
   export let closeLabel = ''
   export let onclose: () => void = () => {}
@@ -80,6 +82,7 @@
   <div
     class="modal"
     class:wide={size === 'wide'}
+    class:full={size === 'full'}
     role="dialog"
     aria-modal="true"
     aria-label={ariaLabel || title}

@@ -9270,6 +9270,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           // 所以"有没有工具行"在这里量不出差别，用它才说明补发是完整的）
           const 结束行 = body ? body.querySelectorAll('.log-text.terminal').length : 0
           const 空态 = body ? body.querySelector('[data-log-empty]') !== null : false
+          /*
+           * ★ D352（使用者："框小了，宽高有要放大，要有利于阅读"）：量弹窗与日志区
+           *   **真实的像素框**。判"够大"只能量比值（视口百分比），因为探针窗口是
+           *   1280×880、真机窗口会不一样——写成绝对像素的判据在别的窗口上就是假绿。
+           */
+          const modalEl = d().querySelector('.modal.full') ?? d().querySelector('.modal')
+          const mr = modalEl ? modalEl.getBoundingClientRect() : null
+          const 日志区 = body
+            ? (body.querySelector('.log-wrap') ?? body).getBoundingClientRect()
+            : null
+          const 视口宽 = f.contentWindow.innerWidth
+          const 视口高 = f.contentWindow.innerHeight
           // 关掉：弹窗头那颗「关闭」
           const closer = d().querySelector('.modal-head button')
           if (closer) click(closer)
@@ -9284,7 +9296,27 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             结束行,
             空态,
             关掉了: closed,
+            视口宽,
+            视口高,
+            弹窗宽: mr ? Math.round(mr.width) : 0,
+            弹窗高: mr ? Math.round(mr.height) : 0,
+            弹窗有full档: modalEl !== null && modalEl.classList.contains('full'),
+            日志区高: 日志区 ? Math.round(日志区.height) : 0,
+            日志区宽: 日志区 ? Math.round(日志区.width) : 0,
           }
+        })()
+
+        /*
+         * ★ D352：上面那条把**框的真实像素**一起量回来了，这里单独成一条事实——
+         *   判"够大"与判"有历史"是两件事，混在一条判据里失败时分不清是哪一个坏了。
+         */
+        facts['chat.turnDetailSize'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          const keys = ['视口宽', '视口高', '弹窗宽', '弹窗高', '弹窗有full档', '日志区宽', '日志区高']
+          const out = {}
+          for (const k of keys) out[k] = m[k]
+          return out
         })()
 
         /**
