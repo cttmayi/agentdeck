@@ -12,6 +12,21 @@
  *      看"跑得完跑不完"——代码自己抛错、`agent()` 构造了却没 await（那一步等于不存在）、
  *      `await` 型死循环（超过步数上限就中断）。
  *
+ * ## 预演怎么"模拟 agent 的返回"（D399）
+ *
+ * 假 agent 不是只有一种回复——同一份代码在不同回复下会走不同的路（返工轮、失败分支、
+ * 按回复内容分支）。所以预演默认跑**两个情景**：
+ *   · **通过情景**：每个 agent 都回"结论：通过"（一把过）；
+ *   · **打回情景**：把关者回"不通过"（撞满 maxRounds）——看**失败那条路**有没有落点
+ *     （原则 3：要么有人把"未通过"写成文件，要么 throw 让整条 failed）。
+ *
+ * 还可以在候选目录里放一份 `mock.json` 自己控制（相当于给这条编排写的测试夹具）：
+ *
+ *   { "replies": { "审校员": ["不通过：第 1 轮的打回意见", "结论：通过"] } }
+ *
+ * 每个名字给一串回复，按调用顺序取；用完了就重复最后一个。这样返工后通过、
+ * 某一步产出特定文本才走的分支，都能真的被走到。
+ *
  * 退出码：0 = 没发现 ❌；1 = 有 ❌（改完再跑）；2 = 用法/读文件错误。
  *
  * ⚠️ 预演**不验证真实产出**（假回复不写文件）：工作目录里有没有文件，要真跑一次才知道。
@@ -233,8 +248,9 @@ async function staticCheck(absDir) {
 /* ────────────────────────── 预演（假原语） ────────────────────────── */
 
 /** 造一副假的可执行单元：构造不执行（与引擎同一套惰性语义），await / run 才执行。 */
-function makeFakes(record) {
+function makeFakes(record, replies) {
   const executed = []
+  const used = new Map()
   const makeHandle = (label, run) => {
     const handle = {
       label,
@@ -248,13 +264,22 @@ function makeFakes(record) {
     }
     return handle
   }
+  /** 这个 agent 这一次的回复：mock 里有就按下标取（用完重复最后一个），否则用默认。 */
+  const replyOf = (name) => {
+    const list = replies?.[name]
+    if (!Array.isArray(list) || list.length === 0) return CANNED
+    const n = used.get(name) ?? 0
+    used.set(name, n + 1)
+    return String(list[Math.min(n, list.length - 1)])
+  }
   const agent = (name, parser) =>
     makeHandle(`执行·${name}`, async () => {
+      const text = replyOf(name)
       if (typeof parser === 'function') {
-        const verdict = parser(CANNED)
-        return typeof verdict === 'string' ? { result: 'pass', message: verdict } : (verdict ?? { result: 'done', message: CANNED })
+        const verdict = parser(text)
+        return typeof verdict === 'string' ? { result: 'pass', message: verdict } : (verdict ?? { result: 'done', message: text })
       }
-      return { result: 'done', message: CANNED }
+      return { result: 'done', message: text }
     })
   const gate = (text) =>
     makeHandle(`等人确认·${String(text).slice(0, 20)}`, async () => {
@@ -317,10 +342,15 @@ function makeFakes(record) {
   return { agent, gate, flow, parallel, loop, route, executed }
 }
 
-async function rehearse(code) {
-  const record = { steps: 0, gates: 0, loopVerdicts: [], neverRan: [] }
+/**
+ * 跑一遍（`replies` = 每个 agent 的回复序列；不给就用默认的"通过"文本）。
+ *
+ * 返回 `{ steps, gates, loopVerdicts, neverRan, error }`——`error` 只在"跑不完"时有值。
+ */
+async function rehearse(code, replies) {
+  const record = { steps: 0, gates: 0, loopVerdicts: [], executed: [], error: null }
   if (code.trim() === '') return record
-  const fakes = makeFakes(record)
+  const fakes = makeFakes(record, replies)
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   let fn
   try {
@@ -328,6 +358,7 @@ async function rehearse(code) {
   } catch (err) {
     // 语法错在静态检查里已经报过一条；预演这里只说"跑不了"，不重复报同一件事
     record.syntaxError = err instanceof Error ? err.message : String(err)
+    record.error = record.syntaxError
     return record
   }
   let timer = null
@@ -340,48 +371,123 @@ async function rehearse(code) {
       timeout,
     ])
     if (outcome === 'timeout') {
-      addError(`预演超时（${TIMEOUT_MS}ms）没跑完：多半是死循环或某一步永远在等。检查 while / loop 的出口。`)
+      record.error = `预演超时（${TIMEOUT_MS}ms）没跑完：多半是死循环或某一步永远在等。检查 while / loop 的出口。`
     }
   } catch (err) {
-    addError(`预演跑不完：${err instanceof Error ? err.message : String(err)}`)
+    record.error = `预演跑不完：${err instanceof Error ? err.message : String(err)}`
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
-  // `agent('X')` 构造了却没 await / 没 run ⇒ 那一步等于不存在
-  for (const m of code.matchAll(/agent\s*\(\s*(['"])([^'"]*)\1/g)) {
-    const nm = (m[2] ?? '').trim()
-    if (nm === '') continue
-    if (!record.neverRan.includes(nm) && !fakes.executed.includes(`执行·${nm}`)) record.neverRan.push(nm)
-  }
+  // 哪些人真的跑过（后面按**所有情景的并集**判断"出现了但一次都没跑"）
+  record.executed = fakes.executed.map((label) => label.replace(/^执行·/, ''))
   return record
 }
 
 /* ────────────────────────── 主流程 ────────────────────────── */
 
+/**
+ * 读候选目录里的 `mock.json`（可选）：`{ "replies": { "<agent 名>": ["回复1", "回复2"] } }`。
+ *
+ * 这是生成者自己写的"测试夹具"——预演据此模拟 agent 的返回，好走到返工轮 / 失败分支 /
+ * 按回复内容分支的路。**写坏了不算错**：忽略并提示一句（预演是辅助，不该因为它停）。
+ */
+async function readMock(absDir) {
+  const raw = await readText(join(absDir, 'mock.json'))
+  if (raw === null) return { replies: undefined, problem: null }
+  try {
+    const json = JSON.parse(raw)
+    const replies = json?.replies
+    if (replies === undefined || typeof replies !== 'object' || replies === null || Array.isArray(replies)) {
+      return { replies: undefined, problem: 'mock.json 里要有一个 `replies` 对象（{ "审校员": ["不通过", "通过"] }），已忽略' }
+    }
+    const clean = {}
+    for (const [name, list] of Object.entries(replies)) {
+      if (Array.isArray(list)) clean[name] = list.map((x) => String(x))
+      else if (typeof list === 'string') clean[name] = [list]
+      else return { replies: undefined, problem: `mock.json 里「${name}」的值要是字符串或字符串数组，已忽略` }
+    }
+    return { replies: clean, problem: null }
+  } catch (err) {
+    return { replies: undefined, problem: `mock.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}，已忽略` }
+  }
+}
+
+/** 打回情景的回复：把关者一律回「不通过」（非把关者不受影响，它们只看自己的 mock）。 */
+function failRepliesOf(agentNames) {
+  const out = {}
+  for (const n of agentNames) out[n] = ['不通过：预演模拟打回']
+  return out
+}
+
 async function checkOne(absDir, label) {
   out.errors = []
   out.warns = []
   out.notes = []
-  const before = out.errors.length
   const parsed = await staticCheck(absDir)
-  const record = await rehearse(parsed.code)
-  if (record.syntaxError !== undefined) {
-    addWarn(`预演跑不了：${record.syntaxError}（语法错在 ❌ 里已经说过）`)
+  const mock = await readMock(absDir)
+  if (mock.problem !== null) addWarn(mock.problem)
+
+  // ① 通过情景（**纯默认回复**，不受 mock 影响）——这一条才是"跑得完跑不完"的结论
+  const passRun = await rehearse(parsed.code, undefined)
+  if (passRun.syntaxError !== undefined) {
+    addWarn(`预演跑不了：${passRun.syntaxError}（语法错在 ❌ 里已经说过）`)
   }
-  for (const nm of record.neverRan) {
+  if (passRun.error !== null) addError(passRun.error)
+  out.notes.push(
+    `预演（通过情景）：跑了 ${passRun.steps} 步${passRun.gates > 0 ? `，等人确认 ${passRun.gates} 次` : ''}` +
+      (passRun.loopVerdicts.length > 0
+        ? `；把关循环 ${passRun.loopVerdicts.filter((v) => v === 'pass').length}/${passRun.loopVerdicts.length} 通过`
+        : ''),
+  )
+
+  // ② 打回情景：把把关者一律弄成「不通过」，看失败那条路有没有落点（原则 3）
+  let failRun
+  if (parsed.code.trim() !== '' && passRun.error === null) {
+    failRun = await rehearse(parsed.code, failRepliesOf(parsed.known))
+    if (failRun.error !== null) {
+      out.notes.push(
+        `预演（打回情景）：最终抛错——如果这是有意的（让整条 failed、运行画面看得见）就没问题；` +
+          `否则让失败分支落到某一步（原则 3）。原话：${failRun.error}`,
+      )
+    } else {
+      const failed = failRun.loopVerdicts.filter((v) => v === 'fail').length
+      out.notes.push(
+        `预演（打回情景）：跑完了，${failRun.steps} 步，把关循环 ${failed} 个没通过` +
+          (failRun.steps > 0 ? '（确认"未通过 + 意见"真的有人写出来或交给人看，原则 3）' : ''),
+      )
+    }
+  }
+
+  // ③ 自定义 mock：有就再跑一遍（这是生成者自己定义的路）
+  let customRun
+  if (mock.replies !== undefined && parsed.code.trim() !== '' && passRun.error === null) {
+    customRun = await rehearse(parsed.code, mock.replies)
+    if (customRun.error !== null) {
+      out.notes.push(`预演（mock.json 情景）：跑不完——${customRun.error}`)
+    } else {
+      out.notes.push(
+        `预演（mock.json 情景）：跑完了，${customRun.steps} 步` +
+          (customRun.loopVerdicts.length > 0
+            ? `；把关循环 ${customRun.loopVerdicts.filter((v) => v === 'pass').length}/${customRun.loopVerdicts.length} 通过`
+            : ''),
+      )
+    }
+  }
+
+  /*
+   * "出现了但一次都没跑"按**所有情景的并集**判断：只在失败分支/某个 mock 分支里跑的人
+   * 是正常的（第一版只看"通过情景"，把收尾员误判成死代码——那样会教坏生成者）。
+   */
+  const ran = new Set([...passRun.executed, ...(typeof failRun !== 'undefined' ? failRun.executed : []), ...(typeof customRun !== 'undefined' ? customRun.executed : [])])
+  for (const nm of parsed.known) {
+    if (ran.has(nm)) continue
     addWarn(
-      `\`agent('${nm}')\` 在代码里出现过，但预演里**一次都没被执行**——句柄是惰性的：` +
+      `\`agent('${nm}')\` 在代码里出现过，但**所有情景的预演里一次都没被执行**——句柄是惰性的：` +
         '单次要 `await agent(...)` 或 `.run(...)`；放进 `flow` / `parallel` / `loop` 里时，' +
         '**那个容器本身要被 await**（`await parallel(...)` 才会跑所有分支；`parallel(...)` 不 await 就一个都不跑）。',
     )
   }
-  out.notes.push(`预演：跑了 ${record.steps} 步${record.gates > 0 ? `，等人确认 ${record.gates} 次` : ''}`)
-  if (record.loopVerdicts.length > 0) {
-    const pass = record.loopVerdicts.filter((v) => v === 'pass').length
-    out.notes.push(`把关循环：${pass} 个通过 / ${record.loopVerdicts.length - pass} 个没通过（预演回复是固定文本，没通过不一定是写错）`)
-  }
   out.notes.push('预演不验证真实产出（假回复不写文件）；工作目录里有没有文件，要真跑一次才知道。')
-  return before
 }
 
 const args = process.argv.slice(2)

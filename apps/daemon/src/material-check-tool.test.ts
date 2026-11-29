@@ -157,6 +157,65 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
     }
   })
 
+  test('★★ 预演默认跑两个情景：通过 + 打回（后者看失败那条路有没有落点）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'loop', {
+        mainJs:
+          "const 写作 = agent('写作员')\nconst 审校 = agent('审校员', (意见) => (String(意见).includes('不通过') ? { result: 'fail', message: String(意见) } : { result: 'pass', message: String(意见) }))\nconst 结果 = await loop(写作, 审校, '{{task}}', { maxRounds: 2 })\nif (结果.result === 'fail') {\n  const 收尾 = agent('收尾员')\n  await 收尾.run('把未通过写进 未通过.md')\n}\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n', 审校员: '审。\n', 收尾员: '收尾。\n' },
+      })
+      const r = runTool(root, ['workflow-draft/loop'])
+      assert.equal(r.code, 0, r.out)
+      assert.ok(r.out.includes('通过情景'), r.out)
+      assert.ok(r.out.includes('打回情景'), r.out)
+      // 收尾员只在"打回"那条路上跑 ⇒ 不能被判成死代码（这是第一版真踩的）
+      assert.equal(r.out.includes("agent('收尾员')"), false, `只走失败分支的人不是死代码：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ mock.json：生成者自己定 agent 的回复序列，工具按它模拟（相当于测试夹具）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      const dir = join(root, 'workflow-draft', 'mocked')
+      await makeDraft(root, 'mocked', {
+        mainJs:
+          "const 写作 = agent('写作员')\nconst 审校 = agent('审校员', (意见) => (String(意见).includes('不通过') ? { result: 'fail', message: String(意见) } : { result: 'pass', message: String(意见) }))\nawait loop(写作, 审校, '{{task}}', { maxRounds: 3 })\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n', 审校员: '审。\n' },
+      })
+      // 第 1 轮打回、第 2 轮通过 ⇒ mock 情景应当是"跑了 2 轮执行"
+      await writeFile(
+        join(dir, 'mock.json'),
+        JSON.stringify({ replies: { 审校员: ['不通过：第一轮要改', '结论：通过'] } }),
+        'utf8',
+      )
+      const r = runTool(root, ['workflow-draft/mocked'])
+      assert.ok(r.out.includes('mock.json 情景'), r.out)
+      assert.ok(r.out.includes('把关循环 1/1 通过'), `返工后应当通过：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★ mock.json 写坏了 ⇒ 忽略并提示，不让工具崩', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      const dir = join(root, 'workflow-draft', 'badmock')
+      await makeDraft(root, 'badmock', {
+        mainJs: "const 写作 = agent('写作员')\nawait flow([写作], 'x')\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n' },
+      })
+      await writeFile(join(dir, 'mock.json'), '[1, 2]', 'utf8')
+      const r = runTool(root, ['workflow-draft/badmock'])
+      assert.equal(r.code, 0, r.out)
+      assert.ok(r.out.includes('mock.json'), r.out)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
   test('★ 列表形式的 `- 落盘：x.md` 也算写明了交付物（真实生成结果就是这种形状）', async () => {
     const root = await makeTempDir('check-tool')
     try {
