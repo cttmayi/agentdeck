@@ -6832,6 +6832,18 @@ function startDaemon() {
       //   探针恰恰要量那一格（六页各一条判据：位置、可点、两处同一条），所以这里必须打开。
       //   顺带这也是"旗标真的通到界面"的端到端证据之一（接口在 `debug-view.test.ts`）。
       '--debug',
+      /*
+       * ★★ D382：**这个一次性 daemon 的全局默认 runtime 指向假 CLI**。
+       *
+       * 不写这一条时它落到 `options.runtimeKey ?? 'claude'` = **真的 claude**：
+       * 任何 `runtimeKey: 'default'` 的智能体（夹具、内置那些）一旦起 run 就会真调
+       * Claude Code。D377 已经把夹具智能体钉成 `generic` 了，但那靠的是"每个夹具都
+       * 记得钉"——这一条从**根上**断掉：默认就是 `generic`（PATH 最前面垫着假 `agent-cli`）。
+       * 于是即便将来有人写了一条用 `default` 夹具的判据，也只会落到假 CLI 上；
+       * 真跑了真 CLI 的话，`probe.realCliRuns` 那条判据照样会红（双保险）。
+       */
+      '--runtime-key',
+      'generic',
     ],
     {
       cwd: ROOT,

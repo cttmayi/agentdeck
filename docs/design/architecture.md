@@ -1795,7 +1795,9 @@ daemon 主体里新增两个函数，与执行器同口径：
 > 曾经有三个夹具没钉 ⇒ 每个探针真调 4 次 Claude Code（每次 ~22k prompt token），而它的配置隔离
 > 目录落在 `.cache/layout-probe/data/` 里、**每次探针都重造** ⇒ 事后完全查不到痕迹；使用者是在
 > 自己网关的监控里发现 `claude_code` 流量的。现在 `probe.realCliRuns` 读 daemon 的审计流水，
-> 任何一条 run 的 runtime 不是 `generic` 就红。
+> 任何一条 run 的 runtime 不是 `generic` 就红。★ D382 再从根上断一次：探针起 daemon 时带
+> `--runtime-key generic`，于是**全局默认**也是假 CLI——任何 `runtimeKey: 'default'` 的智能体
+> （含内置那几个）起 run 都只会落到假 `agent-cli` 上。
 
 两件事在我这台 macOS 上都复现不了；而本仓库的自动化测试**禁止调用真实 CLI**
 （NFR-T-01：会花使用者的额度、还可能让 agent 改文件）。两条约束叠起来只有一个结论：
