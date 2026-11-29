@@ -8124,11 +8124,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               disabled: all.filter((o) => o.disabled).map((o) => text(o)),
             }
           })()
-          facts['newtask.agentSelectApplied'] = ntPickOptionByValue(ntSelect(), ntExecutorId)
+          /*
+           * ★★ D384：「交给谁」的下拉里现在**人也连同编排一起列**，选项值是复合串
+           *   （`a:<智能体 id>` / `w:<编排 id>`）——所以这里要按 `a:` 前缀选。
+           *   ⚠️ 不跟着改的话下面那条选择断言会红成"选不上"，而界面其实是对的。
+           * ▲ 这条事实钉"复合值真的进了 DOM"：任何人把前缀去掉（或只给编排加前缀），
+           * 下面那条选择断言会红，而根因在这一层看得最清楚。
+           */
+          facts['newtask.optionValueShape'] = (() => {
+            const sel = ntSelect()
+            if (!sel) return null
+            const values = [...sel.querySelectorAll('option')].map((o) => o.getAttribute('value') ?? '')
+            return {
+              a: values.filter((v) => v.startsWith('a:')).length,
+              w: values.filter((v) => v.startsWith('w:')).length,
+              bad: values.filter((v) => !v.startsWith('a:') && !v.startsWith('w:')),
+            }
+          })()
+          facts['newtask.agentSelectApplied'] = ntPickOptionByValue(ntSelect(), `a:${ntExecutorId}`)
           await wait(400)
           facts['newtask.executorSelectApplied'] = (() => {
             const sel = ntSelect()
-            return !!sel && sel.value === ntExecutorId
+            return !!sel && sel.value === `a:${ntExecutorId}`
           })()
           facts['newtask.agentSummaryShown'] = !!ntSummary()
           facts['newtask.agentSummaryTitle'] = need('摘要标题', () =>

@@ -54,6 +54,17 @@ export const newtaskText = {
   'newtask.summaryTitleAgent': { zh: '智能体摘要', en: 'Agent summary' },
   'newtask.summaryExecutor': { zh: '执行者', en: 'Executor' },
   /*
+   * ★★ D384：**编排也能当"交给谁"**（使用者的要求："先在任务和定时任务加上编排"）。
+   * 四条：分组名、摘要里那一行的叫法、以及"你写的那段会变成 `{{task}}`"这一句提示。
+   * ⚠️ 那句提示不是装饰：不写的话，人分不清自己写的是"交给 agent 的话"还是"流程的输入"。
+   */
+  'newtask.workflowGroup': { zh: '编排', en: 'Workflows' },
+  'newtask.summaryWorkflow': { zh: '编排', en: 'Workflow' },
+  'newtask.workflowTaskNote': {
+    zh: '任务描述会作为 {{task}} 交给这条编排',
+    en: 'The task text is passed to the workflow as {{task}}',
+  },
+  /*
    * ⚠️ 2026-11（D125）：这里原来还有「审核者」那一行的四条词条——
    *   `newtask.summaryReviewer`、`newtask.summaryReviewerGone`（组里那个审核者
    *   已不存在）、`newtask.summaryReviewerAgentPath`（选单个智能体就不会被审）、

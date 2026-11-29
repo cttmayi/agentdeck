@@ -1043,7 +1043,8 @@ export interface WorkDirListing {
  *   还写着 `'group'`，它要能读出来——读不懂的会被当成"找不到那个执行者"并在
  *   触发时记一条 failed 说明要改选）。
  */
-export type ScheduleExecutorType = 'agent'
+// ★ D384：执行者也可以是一条**编排**（触发时起一次编排运行）
+export type ScheduleExecutorType = 'agent' | 'workflow'
 
 export interface ScheduleView {
   id: string

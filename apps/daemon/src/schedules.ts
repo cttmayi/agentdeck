@@ -62,8 +62,13 @@ export interface Schedule {
    *   **组退场** ⇒ 新记录只会是 `'agent'`；但**老记录里还写着 `'group'`**，所以类型
    *   保留那个值——读到它时在触发分支里报"组已退场，请改选具体智能体"，而不是
    *   把一条跑不起来的定时任务静默跳过。
+   *
+   * ★★ D384：加了 `'workflow'`——**定时任务可以直接触发一条编排**（"每天生成文章"
+   *   这种要"写作 → 查重 → 归档"多步的活，一个 agent 干不了）。`executorId` 这时
+   *   是编排的 id；触发时建一条任务 + 起一次编排运行（与 `POST /api/workflows/:id/run`
+   *   同一个动作，只是任务是由定时任务建的、来源记成 `schedule`）。
    */
-  executorType: 'agent' | 'group'
+  executorType: 'agent' | 'group' | 'workflow'
   executorId: string
   /**
    * 「要做什么」模板（第一行当标题，与「新建任务」同一个框同一套规则）。

@@ -2058,6 +2058,41 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           }
         }
 
+        /**
+         * ★★ D384：**用一条既有任务起一次编排运行**（"任务 → 编排"的两个入口共用：
+         * `POST /api/workflows/:id/run` 新建任务后用它，`POST /api/issues/:id/run-workflow`
+         * 则拿一条已经存在的任务用它）。
+         *
+         * 为什么必须收成一处：编排运行的身份是 `issueId`——`{{task}}`、节点 run 的
+         * subject、运行画面按任务反查，全都指着它。两处各拼一次，迟早在"任务从哪来"
+         * 这件事上分叉（一处建 issue、一处不建，或者 subject 挂错）。
+         */
+        async function startWorkflowRunForIssue(
+          wf: Workflow,
+          issue: Issue,
+          workDir: string | null,
+        ): Promise<WorkflowRun> {
+          const nowMs = Date.now()
+          const run: WorkflowRun = {
+            id: ulid() as WorkflowRun['id'],
+            issueId: issue.id as string,
+            workflowId: wf.id,
+            workDir,
+            status: 'queued',
+            steps: [],
+            gateFeedback: null,
+            taskAppend: null,
+            error: null,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+          }
+          workflowRuns.push(run)
+          await persistWorkflowRun(run)
+          // 后台执行（不 await——请求立即返回；前端轮询 run 状态看进度）
+          void launchWorkflowRun(run)
+          return run
+        }
+
         async function launchWorkflowRun(run: WorkflowRun): Promise<void> {
           const wf = workflowById(run.workflowId)
           if (!wf) {
@@ -2076,7 +2111,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           //   具体任务每次运行传入——模板/代码里写 `{{task}}`，运行时就变成
           //   这次填的内容（使用者拍板："流程写死、任务动态传入"）。
           const taskIssue = await store.getIssue(run.issueId as Issue['id'])
-          const taskPrompt = taskIssue?.description ?? ''
+          /*
+           * ★★ D384：任务可能**只写了标题**（`description` 为空）——「新建任务」里
+           * 一句话会被 `splitRequest` 拆成标题 + 描述，短句子描述就是空的。
+           * 编排里的 `{{task}}` 若拿到空串，agent 收到的就是"任务是：（空）"，
+           * 而界面上一点异常都没有（静默的错）。所以空描述回落成标题。
+           */
+          const taskPrompt =
+            (taskIssue?.description ?? '').trim() !== ''
+              ? (taskIssue?.description ?? '')
+              : (taskIssue?.title ?? '')
 
           // 每步的 submit：解析节点 → 提交一次"组跑"（或内嵌智能体纯执行）。
           const submitStep: NonNullable<EngineHooks['submit']> = async (step, prompt, opts) => {
@@ -5072,9 +5116,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: '要做什么必填', code: 'schedule_task_missing' })
         return
       }
-      const executorType = body.executorType === 'agent' || body.executorType === 'group' ? body.executorType : null
+      const executorType =
+        body.executorType === 'agent' ||
+        body.executorType === 'group' ||
+        body.executorType === 'workflow'
+          ? body.executorType
+          : null
       if (!executorType) {
-        sendJson(res, 400, { error: '执行者类型必须是 agent 或 group', code: 'schedule_executor_type_invalid' })
+        sendJson(res, 400, {
+          error: '执行者类型必须是 agent、group 或 workflow',
+          code: 'schedule_executor_type_invalid',
+        })
         return
       }
       const executorId = typeof body.executorId === 'string' ? body.executorId : ''
@@ -5087,13 +5139,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: '执行智能体不存在', code: 'schedule_agent_not_found' })
         return
       }
+      // ★ D384：执行者也可以是**一条编排**（触发时起一次编排运行）
+      if (executorType === 'workflow' && !workflowById(executorId)) {
+        sendJson(res, 400, { error: '执行编排不存在', code: 'schedule_workflow_not_found' })
+        return
+      }
       /*
        * ⚠️ 2026-11（S3）：这里原来还接受 `executorType === 'group'`（定时任务挂一个组）。
-       *   组退场 ⇒ 只接受一个具体的 agent。
+       *   组退场 ⇒ 只接受具体的 agent 或 workflow。
        */
-      if (executorType !== 'agent') {
+      if (executorType !== 'agent' && executorType !== 'workflow') {
         sendJson(res, 400, {
-          error: '定时任务的执行者必须是一个具体智能体（智能体组已退场）',
+          error: '定时任务的执行者必须是一个具体智能体或一条编排（智能体组已退场）',
           code: 'schedule_executor_type_invalid',
         })
         return
@@ -5169,15 +5226,24 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         s.taskText = taskText
       }
       if (body.executorType !== undefined || body.executorId !== undefined) {
-        const executorType = body.executorType === 'group' || body.executorType === 'agent' ? body.executorType : s.executorType
+        const executorType =
+          body.executorType === 'group' ||
+          body.executorType === 'agent' ||
+          body.executorType === 'workflow'
+            ? body.executorType
+            : s.executorType
         const executorId = typeof body.executorId === 'string' && body.executorId !== '' ? body.executorId : s.executorId
         if (executorType === 'agent' && !(await store.getAgentById(executorId as AgentId))) {
           sendJson(res, 400, { error: '执行智能体不存在', code: 'schedule_agent_not_found' })
           return
         }
-        if (executorType !== 'agent') {
+        if (executorType === 'workflow' && !workflowById(executorId)) {
+          sendJson(res, 400, { error: '执行编排不存在', code: 'schedule_workflow_not_found' })
+          return
+        }
+        if (executorType !== 'agent' && executorType !== 'workflow') {
           sendJson(res, 400, {
-            error: '定时任务的执行者必须是一个具体智能体（智能体组已退场）',
+            error: '定时任务的执行者必须是一个具体智能体或一条编排（智能体组已退场）',
             code: 'schedule_executor_type_invalid',
           })
           return
@@ -5546,23 +5612,73 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         source: { kind: 'workflow', workflowId: wf.id, workflowName: wf.name },
       }
       await store.insertIssue(issue)
-      const run: WorkflowRun = {
-        id: ulid() as WorkflowRun['id'],
-        issueId: issue.id,
-        workflowId: wf.id,
-        workDir: typeof body.workDir === 'string' ? body.workDir : null,
-        status: 'queued',
-        steps: [],
-        gateFeedback: null,
-        taskAppend: null,
-        error: null,
-        createdAt: now,
-        updatedAt: now,
+      const run = await startWorkflowRunForIssue(
+        wf,
+        issue,
+        typeof body.workDir === 'string' && body.workDir.trim() !== '' ? body.workDir.trim() : null,
+      )
+      sendJson(res, 201, { run, issueId: issue.id })
+      return
+    }
+
+    /**
+     * ★★ D384：**用编排跑一条既有任务**（「新建任务」里选"用编排"就走这条）。
+     *
+     * 与 `POST /api/workflows/:id/run` 的差别只有一处：那边**新建**一条任务，
+     * 这边用**已有**的那条（任务里写的就是这次要做什么，`{{task}}` 拿它）。
+     * 其余（运行实例形状、节点 run 的 subject、后台执行、任务收口）完全一样——
+     * 所以两条路由共用 `startWorkflowRunForIssue`。
+     *
+     * ⚠️ 编排里写了 `{{task}}` 而任务一个字都没有 ⇒ 400：那会让 agent 收到空任务，
+     *   界面上却像成功（`/api/workflows/:id/run` 同一条判据）。任务标题本身恒非空，
+     *   所以实际触发它的只会是"接口侧硬塞的空任务"。
+     */
+    const issueRunWorkflow = /^\/api\/issues\/([^/]+)\/run-workflow$/.exec(path)
+    if (req.method === 'POST' && issueRunWorkflow) {
+      const issueId = decodeURIComponent(issueRunWorkflow[1]!) as IssueId
+      const issue = await store.getIssue(issueId)
+      if (!issue || issue.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '任务不存在' })
+        return
       }
-      workflowRuns.push(run)
-      await persistWorkflowRun(run)
-      // 后台执行（不 await——请求立即返回；前端轮询 run 状态看进度）
-      void launchWorkflowRun(run)
+      const body = (await readJsonBody(req)) as { workflowId?: unknown; workDir?: unknown }
+      const wfId = typeof body.workflowId === 'string' ? body.workflowId.trim() : ''
+      if (wfId === '') {
+        sendJson(res, 400, { error: '要指定用哪条编排（workflowId）', code: 'workflow_required' })
+        return
+      }
+      const wf = workflowById(wfId)
+      if (!wf) {
+        sendJson(res, 404, { error: '编排不存在', code: 'workflow_not_found' })
+        return
+      }
+      /*
+       * `{{task}}` 的内容：任务描述优先、空描述回落标题（`launchWorkflowRun` 同一套）。
+       * 这里只做**空**的拦截——"任务 id 在、但一个字都没有"等于给 agent 一句空任务。
+       */
+      const taskText = (issue.description ?? '').trim() !== '' ? issue.description : issue.title
+      if (resolveTaskInput(wf).mode === 'required' && (taskText ?? '').trim() === '') {
+        sendJson(res, 400, {
+          error: `这条编排需要「任务描述」（代码里用了 \`{{task}}\`）——这条任务里什么都没有`,
+          code: 'task_required',
+        })
+        return
+      }
+      /*
+       * 任务的来源：还是空的时候记成"来自编排"（任务列表按它分组、任务卡显示编排徽标）。
+       * ⚠️ 已经有来源（比如来自定时任务）**不覆盖**——"这条任务是哪个定时任务建的"
+       * 是一条比"它后来被谁跑过"更长久的事实，覆盖掉就再也查不到了。
+       */
+      if (issue.source === null) {
+        await store.insertIssue({
+          ...issue,
+          source: { kind: 'workflow', workflowId: wf.id, workflowName: wf.name },
+          updatedAt: Date.now(),
+        })
+      }
+      const workDir =
+        typeof body.workDir === 'string' && body.workDir.trim() !== '' ? body.workDir.trim() : null
+      const run = await startWorkflowRunForIssue(wf, issue, workDir)
       sendJson(res, 201, { run, issueId: issue.id })
       return
     }
@@ -7714,6 +7830,79 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     )
 
     try {
+      /*
+       * ★★ D384：**执行者可以直接是一条编排**。
+       *
+       * 与下面 agent 那条的差别只有"触发后做什么"：这边建一条任务 + 起一次编排运行
+       * （`startWorkflowRunForIssue`），agent 那条建任务 + 提交一条 execute run。
+       * 任务标题、来源、触发记录的形状两边一致——任务列表里看是同一种"定时任务造的任务"。
+       *
+       * ⚠️ 两个刻意的取舍：
+       *   · **`resumeMode` 对编排没有意义**（编排每次都是新会话、由代码决定跑几步），
+       *     所以这条分支不看它；工作目录仍然认 `s.workDir`（留空 = 平台按任务分配）。
+       *   · **`lastRunId` 记 null**：编排一次运行会派生多条 run，"上一次那条 run"
+       *     没有单一答案；要查上一次排到了哪，看触发记录里的 `issueId` 反查运行实例。
+       *     连带影响 `{{lastRunId}}` 变量在编排模式下渲染成空（模板里它本来就可空）。
+       */
+      if (s.executorType === 'workflow') {
+        const wf = workflowById(s.executorId)
+        if (!wf) {
+          pushScheduleRecord(s, {
+            triggeredAt: now, runId: null, issueId: null, status: 'failed',
+            note: '这条定时任务指向的编排不存在或已被删除',
+          })
+          s.updatedAt = now
+          await saveSchedule(options.dataDir, s)
+          return
+        }
+        /*
+         * 上次那次编排运行还没跑完 ⇒ 跳过。agent 那条用的是 `lastRunId`，
+         * 编排没有单一 run id，所以按"上一次触发的任务（records[0].issueId）"反查
+         * 那批运行实例里有没有还在跑的——无人值守的定时任务，两条同时跑会烧双份
+         * 额度、还会在同一个工作目录里互相踩。
+         */
+        const lastIssueId = s.records[0]?.issueId ?? null
+        const busyRun = lastIssueId
+          ? workflowRuns.find(
+              (r) => r.issueId === lastIssueId && !['done', 'failed'].includes(r.status),
+            )
+          : undefined
+        if (busyRun) {
+          pushScheduleRecord(s, {
+            triggeredAt: now, runId: null, issueId: lastIssueId, status: 'skipped',
+            note: '上次触发的编排运行还在进行，本次跳过',
+          })
+          s.updatedAt = now
+          await saveSchedule(options.dataDir, s)
+          return
+        }
+        const issue: Issue = {
+          id: ulid() as Issue['id'],
+          workspaceId,
+          title: `${s.name} - ${s.triggerCount + 1}`,
+          description: prompt,
+          status: 'todo',
+          priority: 'none',
+          assignee: null,
+          labels: [],
+          createdAt: now,
+          updatedAt: now,
+          source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+        }
+        await store.insertIssue(issue)
+        await startWorkflowRunForIssue(wf, issue, s.workDir)
+        pushScheduleRecord(s, {
+          triggeredAt: now, runId: null, issueId: issue.id, status: 'triggered',
+          note: `编排「${wf.name}」`,
+        })
+        s.triggerCount += 1
+        s.lastRunId = null
+        s.lastTriggerAt = now
+        s.updatedAt = now
+        await saveSchedule(options.dataDir, s)
+        return
+      }
+
       /*
        * 执行者：**只能是一个具体的 agent**。
        *

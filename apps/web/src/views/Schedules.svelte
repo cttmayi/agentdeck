@@ -9,6 +9,7 @@ import ListRow from '../components/ListRow.svelte'
   import {
     api,
     type ScheduleCreateInput,
+    type ScheduleExecutorType,
     type SchedulePreview,
     type ScheduleRecordView,
     type ScheduleResumeMode,
@@ -16,7 +17,7 @@ import ListRow from '../components/ListRow.svelte'
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
 import type { WebTextId } from '@agentdeck/i18n'
-  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns } from '../lib/stores.ts'
+  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns, workflows } from '../lib/stores.ts'
   import { go, goSchedCreate, goSchedEdit, schedForm, selectedIssueId, showToast } from '../lib/view.ts'
   import { executorCandidates } from '../lib/newtask-chain.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -71,6 +72,9 @@ import type { WebTextId } from '@agentdeck/i18n'
   let form: ScheduleForm = defaultScheduleForm()
   let formTaskText = ''
   let formAgentId = ''
+  /** ★ D384：由 `formAgentId`（复合串）派生——真正发给接口的是这两个。 */
+  let formExecutorType: ScheduleExecutorType = 'agent'
+  let formExecutorId = ''
   let formError = ''
   let busy = false
   // 2026-11：工作目录（可选，与「新建任务」同款控件）+ 触发方式（fresh/resume）
@@ -128,8 +132,22 @@ import type { WebTextId } from '@agentdeck/i18n'
    *   `formGroupId` + `groupExecutor`）。组退场 ⇒ 定时任务只能选一个具体 agent。
    */
   $: executorAgents = executorCandidates($agents)
-  $: executor = executorAgents.find((a) => a.id === formAgentId) ?? null
+  /*
+   * ★★ D384：执行者也可以是**一条编排**（触发时起一次编排运行）。
+   *
+   * `formAgentId` 这个变量名没改（改它会牵动 isFormDirty / savedSignature / 打开编辑
+   * 的每一处），但值现在是**复合串**：`a:<智能体 id>` / `w:<编排 id>`。
+   * 派生出的两个值才是真正要发出去的（`executorType` + `executorId`）。
+   */
+  $: formExecutorType = (formAgentId.startsWith('w:') ? 'workflow' : 'agent') satisfies ScheduleExecutorType
+  $: formExecutorId = formAgentId.startsWith('a:') || formAgentId.startsWith('w:') ? formAgentId.slice(2) : formAgentId
+  $: executor =
+    formExecutorType === 'workflow'
+      ? ($workflows.find((w) => w.id === formExecutorId) ?? null)
+      : (executorAgents.find((a) => a.id === formExecutorId) ?? null)
   $: executorName = executor?.name ?? null
+  /** 摘要那一行说"执行者"还是"编排"（两件事的下一步不一样：编排里还有几步）。 */
+  $: executorIsWorkflow = executor !== null && formExecutorType === 'workflow'
   $: enabledCount = list.filter((s) => s.enabled).length
 
   /*
@@ -226,7 +244,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.name,
       scheduleCronToForm(s.cron),
       s.taskText,
-      s.executorId,
+      `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`,
       s.resumeMode,
       s.workDir ?? '',
     ])
@@ -267,7 +285,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formName = ''
     form = defaultScheduleForm()
     formTaskText = ''
-    formAgentId = $effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''
+    formAgentId = `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`
     formWorkDir = ''
     formResume = 'fresh'
     formError = ''
@@ -276,7 +294,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formName = s.name
     form = scheduleCronToForm(s.cron)
     formTaskText = s.taskText
-    formAgentId = s.executorId
+    formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
     formResume = s.resumeMode
   }
@@ -310,11 +328,12 @@ import type { WebTextId } from '@agentdeck/i18n'
       formError = tx('schedules.taskLabel') + '…' + tx('schedules.required')
       return
     }
-    if (!formAgentId) {
+    if (!formExecutorId) {
       formError = tx('schedules.executorLabel') + '…' + tx('schedules.required')
       return
     }
-    const executorId = formAgentId
+    const executorType = formExecutorType
+    const executorId = formExecutorId
     // 2026-11：工作目录留空 = null（daemon 自动分配）；触发方式 fresh/resume
     const workDir = formWorkDir.trim() === '' ? null : formWorkDir.trim()
     const resumeMode: ScheduleResumeMode = formResume
@@ -327,7 +346,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             name: formName.trim(),
             cron: scheduleFormToCron(form),
             taskText: formTaskText.trim(),
-            executorType: 'agent',
+            executorType,
             executorId,
             workDir,
             resumeMode,
@@ -351,7 +370,7 @@ import type { WebTextId } from '@agentdeck/i18n'
         const input: ScheduleCreateInput = {
           name: formName.trim(),
           cron: scheduleFormToCron(form),
-          executorType: 'agent',
+          executorType,
           executorId,
           taskText: formTaskText.trim(),
           workDir,
@@ -882,13 +901,24 @@ import type { WebTextId } from '@agentdeck/i18n'
             <label>{$t('schedules.executorLabel')}</label>
             <select bind:value={formAgentId}>
               {#each executorAgents as a (a.id)}
-                <option value={a.id}>{a.name}</option>
+                <option value={`a:${a.id}`}>{a.name}</option>
               {/each}
+              {#if $workflows.length > 0}
+                <optgroup label={$t('schedules.executorWorkflowGroup')}>
+                  {#each $workflows as w (w.id)}
+                    <option value={`w:${w.id}`}>{w.name}</option>
+                  {/each}
+                </optgroup>
+              {/if}
             </select>
             {#if executorName}
               <!-- ⚠️ 2026-11（D125）：这里原来还报"谁审"（`schedules.summary` 的
                    `reviewer` 插值）。审核 run 退场 ⇒ 定时任务也只说执行者。 -->
-              <p class="hint summary-line">{$t('schedules.summaryExecutor', { executor: executorName })}</p>
+              <p class="hint summary-line">
+                {executorIsWorkflow
+                  ? $t('schedules.summaryWorkflow', { workflow: executorName })
+                  : $t('schedules.summaryExecutor', { executor: executorName })}
+              </p>
             {/if}
           </div>
 
@@ -969,7 +999,11 @@ import type { WebTextId } from '@agentdeck/i18n'
             <!-- ⚠️ 2026-11（S3）：这里原来还分"组 / 单个智能体"两档取名字。组退场 ⇒
                  只剩 agent（老记录里 `executorType === 'group'` 的会显示那个组 id 原文，
                  并在触发时记一条 failed 说明要改选）。 -->
-            {$agents.find((a) => a.id === s.executorId)?.name ?? s.executorId}
+            {s.executorType === 'workflow'
+              ? ($t('schedules.summaryWorkflow', {
+                  workflow: $workflows.find((w) => w.id === s.executorId)?.name ?? s.executorId,
+                }))
+              : ($agents.find((a) => a.id === s.executorId)?.name ?? s.executorId)}
           </p>
           <!-- 启动方式 + 工作目录（有值才说；与表单同一句话） -->
           <p class="hint">

@@ -87,6 +87,12 @@ export const schedulesText = {
    *   审核 run 退场 ⇒ 定时任务也只报执行者，键名与文案一起改。
    */
   'schedules.summaryExecutor': { zh: '执行者 {executor}', en: 'Runs {executor}' },
+  /*
+   * ★★ D384：定时任务的执行者也可以是一条**编排**（触发时起一次编排运行）。
+   * 下拉里分组显示；被选中时摘要那一行换成「编排 {name}」。
+   */
+  'schedules.executorWorkflowGroup': { zh: '编排', en: 'Workflows' },
+  'schedules.summaryWorkflow': { zh: '编排 {workflow}', en: 'Workflow {workflow}' },
   'schedules.save': { zh: '保存', en: 'Save' },
   'schedules.saveNothing': { zh: '没有改动', en: 'Nothing to save' },
   'schedules.dirHint': {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { api, newRunId, type Issue } from '../lib/api.ts'
-  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns } from '../lib/stores.ts'
+  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns, workflows } from '../lib/stores.ts'
   import { executorCandidates } from '../lib/newtask-chain.ts'
   import { memberLabel } from '../lib/members.ts'
   import PromptField from './PromptField.svelte'
@@ -40,8 +40,22 @@
   let workDir = ''
   /** 「浏览…」那颗按钮开的目录选择框（分批第 229 批；与输入框共享一个值）。 */
   let dirPickerOpen = false
-  /** 交给谁：一个执行者。 */
-  let agentId = ''
+  /**
+   * 交给谁：一个执行者，**或者一条编排**。
+   *
+   * ★★ D384（使用者："先在任务和定时任务加上编排"）：值用 `a:<id>` / `w:<id>`
+   * 复合串——**同一个下拉**里既能选人也能选编排（两个下拉就是两种"交给谁"，
+   * 必然分叉，这是 `newtask.agentSelectCount` 那条判据盯着的）。
+   * 选编排 ⇒ 建任务之后**用那条编排跑**（`POST /api/issues/:id/run-workflow`），
+   * 任务描述就是编排里的 `{{task}}`。
+   */
+  let pick = ''
+  $: pickAgent = pick.startsWith('a:')
+    ? (executorCandidates($agents).find((a) => a.id === pick.slice(2)) ?? null)
+    : null
+  $: pickWorkflow = pick.startsWith('w:')
+    ? ($workflows.find((w) => w.id === pick.slice(2)) ?? null)
+    : null
   let busy = false
   let error = ''
   /**
@@ -76,12 +90,14 @@
    *   不再有 disabled 选项。
    */
   // 没选过执行者时，初值 = 生效中的默认（没有就用列表第一个）。
-  $: if (!agentId && executorAgents.length > 0) {
-    agentId = $effectiveDefaultAgentId ?? executorAgents[0]!.id
+  $: if (!pick && executorAgents.length > 0) {
+    pick = `a:${$effectiveDefaultAgentId ?? executorAgents[0]!.id}`
   }
-  $: executor = executorAgents.find((a) => a.id === agentId) ?? null
+  $: executor = pickAgent
   /** 摘要要显示的执行者名字；`null` = 还没选好（没有执行者）。 */
-  $: executorName = executor?.name ?? null
+  $: executorName = pickAgent?.name ?? pickWorkflow?.name ?? null
+  /** 这一单是"用编排跑"吗（决定摘要那一行的叫法、以及提交走哪条接口）。 */
+  $: usesWorkflow = pickWorkflow !== null
 
   /*
    * ⚠️ 2026-11（D125）：这里原来还有一整块「谁审」的推导——`groupReviewerId`、
@@ -115,7 +131,7 @@
   $: createDirty.set(
     title.trim() !== '' ||
       workDir.trim() !== '' ||
-      agentId !== ($effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''),
+      pick !== `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`,
   )
 
   // 离开这一栏（提交成功、或者被切走）时把标记放掉：它是**这一张表单**的状态，
@@ -129,8 +145,9 @@
     if (!trimmed) return
     const { issueTitle, issueDescription } = splitRequest(trimmed)
 
-    const agent = executor
-    if (!agent) {
+    const agent = pickAgent
+    const workflow = pickWorkflow
+    if (!agent && !workflow) {
       error = tx('newtask.noAgents')
       return
     }
@@ -142,12 +159,40 @@
         body: JSON.stringify({
           title: issueTitle,
           description: issueDescription,
-          assignee: { type: 'agent', id: agent.id },
+          // 用编排跑时任务没有"执行者"（编排里的节点各自有人）——不派 assignee
+          assignee: agent ? { type: 'agent', id: agent.id } : null,
         }),
       })
 
-      // 建完立刻派一次执行——"建任务"的意图本来就是"让 agent 去做"，
-      // 再让使用者点一次"跑一次"是多余的一步。
+      /*
+       * 建完立刻派一次——"建任务"的意图本来就是"让它去做"，
+       * 再让使用者点一次"跑一次"是多余的一步。
+       *
+       * ★★ D384：选的是**编排**就起一次编排运行（任务描述 = 编排里的 `{{task}}`）；
+       *   选的是人就照旧提交一条执行 run。
+       */
+      if (workflow) {
+        await api(`/api/issues/${encodeURIComponent(issue.id)}/run-workflow`, {
+          method: 'POST',
+          body: JSON.stringify({
+            workflowId: workflow.id,
+            ...(workDir.trim() ? { workDir: workDir.trim() } : {}),
+          }),
+        })
+        title = ''
+        await Promise.all([loadIssues(), loadRuns()])
+        selectedIssueId.set(issue.id)
+        go('tasks')
+        showToast(tx('newtask.createdToast'))
+        return
+      }
+
+      // ⚠️ 走到这里一定是"选了人"（编排那条路上面已经 return）——写显式的兜底，
+      //   不让类型收敛依赖"两个 if 的顺序"这种推理。
+      if (!agent) {
+        error = tx('newtask.noAgents')
+        return
+      }
       const runId = newRunId()
       await api('/api/runs', {
         method: 'POST',
@@ -267,20 +312,36 @@
             {$t('newtask.createExecutorAfter2')}
           </span>
         {:else}
-          <select bind:value={agentId}>
+          <select bind:value={pick}>
             {#each executorAgents as a (a.id)}
               <!--
                 ★ 2026-11（D165）：内置成员的名字后面补「（内置）」（使用者："显示名称，
                   如果是内置智能体，后面括号增加『（内置）』的标识"）；默认那个再补「（默认）」。
               -->
-              <option value={a.id}>
+              <option value={`a:${a.id}`}>
                 {memberLabel(a, $t('agents.builtinNameSuffix'))}{a.id === $effectiveDefaultAgentId
                   ? $t('newtask.defaultSuffix')
                   : ''}
               </option>
             {/each}
+            <!--
+              ★★ D384：**编排也在同一个下拉里**（分组显示）。选编排 ⇒ 建完任务就用它跑，
+              任务描述 = 编排里的 `{{task}}`。没有编排时不画这一组（不留一个空分组）。
+            -->
+            {#if $workflows.length > 0}
+              <optgroup label={$t('newtask.workflowGroup')}>
+                {#each $workflows as w (w.id)}
+                  <option value={`w:${w.id}`}>{w.name}</option>
+                {/each}
+              </optgroup>
+            {/if}
             <!-- ★ 2026-11（D165）：置灰选项整段删掉——没有 task 入口的平台成员**不出现**。 -->
           </select>
+          {#if usesWorkflow}
+            <!-- 选了编排要说清"你写的那段会变成什么"：它会作为 `{{task}}` 进流程。
+                 不解释的话，人不知道自己写的是"交给 agent 的话"还是"流程的输入"。 -->
+            <span class="hint">{$t('newtask.workflowTaskNote')}</span>
+          {/if}
           <span class="hint">
             {$t('newtask.defaultHint')}
           </span>
@@ -306,7 +367,7 @@
     <section class="summary-card">
       <span class="summary-title">{$t('newtask.summaryTitleAgent')}</span>
       <dl class="summary-grid">
-        <dt>{$t('newtask.summaryExecutor')}</dt>
+        <dt>{usesWorkflow ? $t('newtask.summaryWorkflow') : $t('newtask.summaryExecutor')}</dt>
         <dd>{executorName}</dd>
 
         <!-- ⚠️ 2026-11（D125）：这里原来是「审核者」那一行（谁审 / 人没了 /

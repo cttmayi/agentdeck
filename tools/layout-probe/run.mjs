@@ -390,6 +390,15 @@ const CHECKS = [
   },
   {
     view: '新建任务',
+    key: 'newtask.optionValueShape',
+    label:
+      '★★ 「交给谁」的选项值**都是复合值**（`a:<智能体 id>` / `w:<编排 id>`）——D384 之后同一个下拉里既有又有，前缀是"选的是人还是编排"的唯一区分',
+    ok: (v) => !!v && v.bad.length === 0 && v.a >= 2,
+    show: (v) =>
+      v ? `人 ${String(v.a)} · 编排 ${String(v.w)} · 没前缀的 ${JSON.stringify(v.bad)}` : '没量到',
+  },
+  {
+    view: '新建任务',
     key: 'newtask.fixtureExecutorId',
     label:
       '前提：夹具执行者造出来了、id 也经 URL 到位了（不成立的话下面几条全部是"没量到"，' +
