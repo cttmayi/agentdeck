@@ -26,6 +26,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MATERIAL_DIR } from './material-seed.ts'
+import { readCandidateCode, rehearseWorkflowCode, type RehearsalResult } from './workflow-rehearsal.ts'
 import type { WorkflowCandidate } from './workflow-candidate.ts'
 
 /** 自检报告的文件名（ASCII：模型会用 shell/Read 去读它，D391 同一条理由）。 */
@@ -34,8 +35,16 @@ export const SELFCHECK_FILE = 'selfcheck.md'
 /** 报告落在哪个包下面（现在是编排；智能体/技能以后各一份）。 */
 export const SELFCHECK_PACK = 'orchestration'
 
-/** 报告的内容（纯函数：不读盘、不写盘，测试直接断言文本）。 */
-export function renderWorkflowSelfCheck(candidates: readonly WorkflowCandidate[]): string {
+/**
+ * 报告的内容（纯函数：不读盘、不写盘，测试直接断言文本）。
+ *
+ * `rehearsals` 是"预演"结果（`rehearseWorkflowCode` 给的，键 = 候选目录名）；
+ * 不给就不写预演那一段（纯渲染测试用）。
+ */
+export function renderWorkflowSelfCheck(
+  candidates: readonly WorkflowCandidate[],
+  rehearsals?: ReadonlyMap<string, RehearsalResult>,
+): string {
   const lines: string[] = [
     '# 自检（平台生成，每次起跑前重算）',
     '',
@@ -71,9 +80,52 @@ export function renderWorkflowSelfCheck(candidates: readonly WorkflowCandidate[]
     } else {
       for (const p of c.problems) lines.push(`- ${p.level === 'error' ? '❌' : '⚠️'} ${p.message}`)
     }
+    const rehearsal = rehearsals?.get(c.dir)
+    if (rehearsal !== undefined && rehearsal.status !== 'no-code') {
+      lines.push('')
+      lines.push('### 预演（真引擎 + 假回复，不碰 CLI）')
+      lines.push(...rehearsalLines(rehearsal))
+    }
     lines.push('')
   }
   return lines.join('\n')
+}
+
+/** 预演结果的几行（与渲染分开，好单测）。 */
+export function rehearsalLines(r: RehearsalResult): string[] {
+  if (r.status === 'no-code') return []
+  const out: string[] = []
+  if (r.status === 'ok') {
+    const parts = [`跑了 ${r.stepCount} 步`]
+    if (r.gates > 0) parts.push(`等人确认 ${r.gates} 次（预演一律放行）`)
+    if (r.loopVerdicts.length > 0) {
+      const passed = r.loopVerdicts.filter((v) => v === 'pass').length
+      const failed = r.loopVerdicts.length - passed
+      parts.push(
+        failed === 0
+          ? `把关循环 ${passed} 个都通过了`
+          : `把关循环 ${failed} 个没通过（可能只是预演回复匹配不上你的判定函数，不一定写错）`,
+      )
+    }
+    out.push(`- ✅ 跑完了：${parts.join('；')}`)
+  } else if (r.status === 'timeout') {
+    out.push(
+      '- ⏱ 预演超时没跑完：多半是死循环或某一步永远在等。检查 `while` / `loop` 的出口，' +
+        '以及有没有漏掉的 `await`（纯同步死循环预演也拦不住——与真跑暴露面相同）。',
+    )
+  } else {
+    out.push(`- ❌ 跑不完：${r.error ?? '未知原因'}`)
+  }
+  for (const name of r.neverRan) {
+    out.push(
+      `- ⚠️ \`agent('${name}')\` 在代码里出现过，但**一次都没被执行**——` +
+        '构造一个句柄不等于跑它（要 `await` 它或调 `.run(...)`），这一整步现在等于不存在。',
+    )
+  }
+  out.push(
+    '- （预演用固定回复，**不验证真实产出**：工作目录里有没有文件，要真跑一次才知道）',
+  )
+  return out
 }
 
 /** 写报告。返回 `true` = 写下去了；失败不抛（调用方只记一条告警）。 */
@@ -84,7 +136,18 @@ export async function writeWorkflowSelfCheck(input: {
   const dir = join(input.workDir, MATERIAL_DIR, SELFCHECK_PACK)
   try {
     await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, SELFCHECK_FILE), renderWorkflowSelfCheck(input.candidates), 'utf8')
+    // ★ D396：先把每条候选**预演**一遍（真引擎 + 假 hooks，不碰 CLI），再一起写报告。
+    //   单个候选预演炸了不影响别的（各自 catch）——预演是提示，不是拦截。
+    const rehearsals = new Map<string, RehearsalResult>()
+    for (const c of input.candidates) {
+      const code = await readCandidateCode(c.absDir)
+      rehearsals.set(c.dir, await rehearseWorkflowCode(code))
+    }
+    await writeFile(
+      join(dir, SELFCHECK_FILE),
+      renderWorkflowSelfCheck(input.candidates, rehearsals),
+      'utf8',
+    )
     return true
   } catch {
     return false
