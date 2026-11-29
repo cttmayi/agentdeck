@@ -64,15 +64,17 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
    * 配套技能：与安装/沉淀**同一关**（`resolvePayloadEntry`）。质量关放在写之前——
    * 一条不合格就整条不落库（不留"建了人、技能少一份"的半成品）。
    */
-  const validated: Array<{ name: string; body: string }> = []
+  const validated: Array<{ name: string; body: string; files: Record<string, string> }> = []
   for (const s of candidate.skills) {
     try {
       const entry = resolvePayloadEntry({
         name: s.name,
         body: s.body,
+        // ★★ D393：支持文件（脚本等）也要过同一关——路径不许跑出技能目录、限额照旧
+        files: s.files,
         sourceRef: `exclusive:${s.name}`,
       })
-      validated.push({ name: entry.name, body: entry.body })
+      validated.push({ name: entry.name, body: entry.body, files: entry.files })
     } catch (err) {
       const c2: AgentCandidate = {
         ...candidate,
@@ -118,7 +120,8 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
   const exclusiveNames: string[] = []
   for (const s of validated) {
     try {
-      await opts.store.writeExclusiveSkill(agentSkillOwner(created.id), s.name, s.body)
+      // ★★ D393：支持文件一起落（以前只写 body ⇒ 智能体的配套技能带不了脚本）
+      await opts.store.writeExclusiveSkill(agentSkillOwner(created.id), s.name, s.body, s.files)
       exclusiveNames.push(s.name)
     } catch (err) {
       /*

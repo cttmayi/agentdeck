@@ -21,7 +21,7 @@ async function makeCandidate(mutate: {
   dir?: string
   agentJson?: string | null
   instructions?: string | null
-  skills?: Array<{ name: string; body: string | null }>
+  skills?: Array<{ name: string; body: string | null; files?: Record<string, string> }>
 } = {}): Promise<{ root: string; workDir: string; dir: string }> {
   const root = await makeTempDir('agent-candidate')
   const workDir = join(root, 'chat-x')
@@ -35,6 +35,10 @@ async function makeCandidate(mutate: {
   for (const s of mutate.skills ?? []) {
     await mkdir(join(base, 'skills', s.name), { recursive: true })
     if (s.body !== null) await writeFile(join(base, 'skills', s.name, 'SKILL.md'), s.body, 'utf8')
+    for (const [rel, text] of Object.entries(s.files ?? {})) {
+      await mkdir(join(base, 'skills', s.name, rel, '..'), { recursive: true })
+      await writeFile(join(base, 'skills', s.name, rel), text, 'utf8')
+    }
   }
   return { root, workDir, dir }
 }
@@ -49,6 +53,50 @@ const GOOD_SKILL = [
   '',
   '结论 → 待办 → 未决。',
 ].join('\n')
+
+/**
+ * ★★ D393：**智能体的配套技能也能带脚本**。
+ *
+ * 以前这里只读 `SKILL.md` 的正文——生成者在 `skills/<名>/scripts/` 下写的脚本，
+ * 预检看不见、入库也写不下去（`writeExclusiveSkill` 只收了 body）。而库技能与
+ * 编排内建智能体的技能一直都能带（D288 整目录搬），差得没有理由。
+ * 这条判据红了，说明"智能体放不了脚本"又回来了。
+ */
+describe('★★ D393：配套技能的支持文件（脚本）要一起收进来', () => {
+  test('脚本落进 files（预检看得见，入库才写得了）', async () => {
+    const { workDir, dir } = await makeCandidate({
+      skills: [
+        {
+          name: 'meeting-notes-format',
+          body: GOOD_SKILL,
+          files: {
+            'scripts/pick.mjs': 'console.log("pick")\n',
+            'references/notes.md': '# 参考\n',
+          },
+        },
+      ],
+    })
+    const out = await readAgentCandidate(workDir, dir)
+    assert.equal(out.skills.length, 1)
+    assert.deepEqual(Object.keys(out.skills[0]!.files).sort(), ['references/notes.md', 'scripts/pick.mjs'])
+    assert.equal(out.skills[0]!.files['scripts/pick.mjs'], 'console.log("pick")\n')
+    assert.equal(out.problems.filter((p) => p.level === 'error').length, 0)
+  })
+
+  test('★ 带不上的文件（二进制）要提示，不静默吞掉', async () => {
+    const { workDir, dir } = await makeCandidate({
+      skills: [
+        { name: 'meeting-notes-format', body: GOOD_SKILL, files: { 'logo.png': '\u0000\u0001binary' } },
+      ],
+    })
+    const out = await readAgentCandidate(workDir, dir)
+    assert.equal(out.skills[0]!.files['logo.png'], undefined, '二进制不进文本树')
+    assert.ok(
+      out.problems.some((p) => p.level === 'warn' && p.message.includes('logo.png')),
+      '没带上要让人看见（否则生成者以为脚本跟着走了）',
+    )
+  })
+})
 
 describe('候选智能体预检（agent-candidate）', () => {
   test('★ 正常形态：没有 agent.json 也可以（名字 = 目录名），没有配套技能也可以', async () => {

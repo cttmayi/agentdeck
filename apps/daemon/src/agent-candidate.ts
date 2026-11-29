@@ -19,10 +19,15 @@
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises'
+import { readSkillDirTree } from './skill-draft.ts'
 import { join } from 'node:path'
 // ★★ D329：判据与拆 frontmatter 收进 `skill-draft.ts`（沉淀 / 聊天候选 / 这里三处共用一份）
 import { checkSkillMd } from './skill-draft.ts'
 import { AGENT_DRAFT_DIR } from './agent-maker.ts'
+
+/** 与技能生成者那一族同一组限额（候选是生成者随手写的，一条坏候选不该把磁盘走穿）。 */
+const SKILL_TREE_MAX_DEPTH = 4
+const SKILL_SUPPORT_MAX_BYTES = 64 * 1024
 
 /** 一条候选里带的配套技能。 */
 export interface AgentCandidateSkill {
@@ -30,6 +35,15 @@ export interface AgentCandidateSkill {
   /** `SKILL.md` 原文（落库时与安装同一关再验一遍）。 */
   body: string
   description: string
+  /**
+   * 支持文件：相对路径 → UTF-8 文本（`scripts/pick.mjs`、`references/x.md` …）。
+   *
+   * ★★ D393：以前这里只有正文，于是**智能体的配套技能带不了脚本**——生成者写了
+   * `skills/<名>/scripts/x.mjs`，预检读不到、入库也写不下去（`writeExclusiveSkill`
+   * 只收了 body）。而库技能与编排内建智能体的技能**一直都能带**（D288：adopt 是整目录搬），
+   * 差得没有理由。现在按同一份读器（`readSkillDirTree`）把整棵树收进来。
+   */
+  files: Record<string, string>
 }
 
 export interface AgentCandidateProblem {
@@ -147,10 +161,21 @@ export async function readAgentCandidate(workDir: string, dir: string): Promise<
       } catch {
         continue
       }
-      let body = ''
+      // ★★ D393：整棵树一起读（正文 + 支持文件），与技能生成者/沉淀那边同一个读器
+      const tree = await readSkillDirTree(base, {
+        maxDepth: SKILL_TREE_MAX_DEPTH,
+        maxFileBytes: SKILL_SUPPORT_MAX_BYTES,
+      })
+      const body = tree.files['SKILL.md'] ?? ''
+      // 文件在不在要单独判：`readSkillDirTree` 会把"二进制 / 太大"的 SKILL.md 也跳过，
+      // 那时说"没有 SKILL.md"是假话（它明明在，只是内容不对）
+      let hasSkillMd = true
       try {
-        body = await readFile(join(base, 'SKILL.md'), 'utf8')
+        await stat(join(base, 'SKILL.md'))
       } catch {
+        hasSkillMd = false
+      }
+      if (!hasSkillMd) {
         problems.push({
           level: 'error',
           message: `技能目录 \`skills/${s}/\` 里没有 SKILL.md`,
@@ -180,7 +205,17 @@ export async function readAgentCandidate(workDir: string, dir: string): Promise<
         problems.push({ level: 'error', message: `技能 \`${s}\` 是空的` })
         continue
       }
-      skills.push({ name: parsed.name, body, description: parsed.description })
+      const files: Record<string, string> = {}
+      for (const [rel, text] of Object.entries(tree.files)) {
+        if (rel === 'SKILL.md') continue // 正文单独给（下面拆出来的是同一份）
+        files[rel] = text
+      }
+      for (const [rel, why] of Object.entries(tree.skipped)) {
+        // 二进制 / 太大 / 太深：**没带上**是事实，不是失败（技能只收文本），
+        // 但必须让生成者看得见——否则它会以为脚本已经跟着走了
+        problems.push({ level: 'warn', message: `技能 \`${s}\` 的 ${rel} 没带上（${why}）` })
+      }
+      skills.push({ name: parsed.name, body, description: parsed.description, files })
     }
   } catch {
     // 没有 skills/ = 配套技能 0 条，合法（使用者：不值得抽就 0 条）

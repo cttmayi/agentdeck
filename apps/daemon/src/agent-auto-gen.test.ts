@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, constants as fsConstants, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { startDaemon } from './server.ts'
@@ -29,6 +29,18 @@ async function writeCandidate(workDir: string, dirName: string): Promise<void> {
   await writeFile(
     join(base, 'instructions.md'),
     '你是会议纪要助理。\n\n## 边界（不能碰）\n- 只在工作目录里读写文件。\n',
+    'utf8',
+  )
+  // ★ D393：配套技能带一份脚本（支持文件以前会被丢掉）
+  await mkdir(join(base, 'skills', 'meeting-notes-format', 'scripts'), { recursive: true })
+  await writeFile(
+    join(base, 'skills', 'meeting-notes-format', 'scripts', 'pick.mjs'),
+    'console.log("pick")\n',
+    'utf8',
+  )
+  await writeFile(
+    join(base, 'skills', 'meeting-notes-format', 'scripts', 'run.sh'),
+    '#!/bin/sh\necho hi\n',
     'utf8',
   )
   await writeFile(
@@ -145,6 +157,38 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
         ['meeting-notes-format'],
         '独有技能读得回来',
       )
+      /*
+       * ★★ D393：脚本真的落到了磁盘上（`agents/<名字>/skills/<技能名>/scripts/…`）。
+       * 以前 `writeExclusiveSkill` 只写 body ⇒ 生成者写了脚本也白写，而且没人报错。
+       */
+      // 平台成员也在 agents/ 里 ⇒ 按 agent.json 的 id 找那一条（目录名是名字的 slug）
+      const agentDirs = await readdir(join(dataDir, 'agents'))
+      let adoptedDir: string | null = null
+      for (const d of agentDirs) {
+        try {
+          const rec = JSON.parse(await readFile(join(dataDir, 'agents', d, 'agent.json'), 'utf8')) as {
+            id?: string
+          }
+          if (rec.id === adopted.agent.id) adoptedDir = d
+        } catch {
+          continue
+        }
+      }
+      assert.ok(adoptedDir !== null, `刚建的智能体目录要在 agents/ 里（现有：${agentDirs.join('、')}）`)
+      const skillDirOnDisk = join(
+        dataDir,
+        'agents',
+        adoptedDir,
+        'skills',
+        'meeting-notes-format',
+      )
+      assert.equal(
+        await readFile(join(skillDirOnDisk, 'scripts', 'pick.mjs'), 'utf8'),
+        'console.log("pick")\n',
+        '★ 配套技能里的脚本要跟着入库（智能体放得了脚本）',
+      )
+      // .sh 还要带可执行位（D388 的那条规则在这里同样生效）
+      await access(join(skillDirOnDisk, 'scripts', 'run.sh'), fsConstants.X_OK)
 
       // ④ 同名：409（不覆盖已有的智能体）
       const again = await fetch(`${daemon.url}/api/conversations/${convId}/agent-adopt`, {

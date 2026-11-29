@@ -58,3 +58,8 @@
 
 任何一个"不是"就不写——**0 条是正常答案**，凑数的技能只会让将来更难维护。
 技能的形状见 `shape.md`；名字必须 kebab-case。
+
+配套技能**可以带支持文件**（`references/`、`templates/`、`scripts/`）：它们跟着这个岗位一起入库
+（落成它的独有技能），跑的时候随技能一起交给模型。要"按 id 去重 / 过滤 / 排序"这类确定性的事，
+把脚本写进 `skills/<技能名>/scripts/`、在 `SKILL.md` 正文里写清调用方式（`node scripts/xxx.mjs`），
+别让模型每次现编——细节见 `material/skill/format.md` 的「支持文件」。
