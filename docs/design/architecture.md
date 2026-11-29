@@ -3177,7 +3177,7 @@ NFR-T-01）。真机一条 codex run：技能写在 `<CODEX_HOME>/skills`、工�
 + 幂等）、`e2e.test.ts`（受管 `settings.json` 里有 `hooks` 且脚本在受管目录、
 工作目录里没有 `.claude/settings.json` / `.agentdeck/hooks`）。**真机一条 claude run**：
 让它依次跑 `ls ..` 与 `cat /etc/hosts`，两条都被 deny（`PreToolUse:Bash hook error: 越界…`），
-模型如实复述拒绝理由；工作目录里只剩 `.agentdeck/rounds/`（审核材料，按设计必须留）与
+模型如实复述拒绝理由；工作目录里只剩 `attachments/`（这一轮递进来的材料）与
 claude 自己建的**空** `.claude/`。
 
 **下一步（未做，已记在案）**：把 claude 的 `CLAUDE_CONFIG_DIR` 改成**按工作目录分**

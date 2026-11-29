@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **停写 `.agentdeck/rounds/`（D372）**（2026-11，✅ 已实施） | 你问「聊天过程中 `.agentdeck/` 下的东西有哪些作用，特别是 rounds」。查实：**没有读者**（原读者是审核，已退场）、对聊天**与 db 完全重复**、且「多轮不覆盖」从未生效（聊天每轮恒 `1-*.md`、每轮覆盖）——真机 152 个目录 / 2.2 MB。按你选的 A+B 整块停写，判据换成反向的 `no-workdir-side-files.test.ts`；存量文件先不删 | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **「展开 / 收起」按钮位置不动（D371）**（2026-11，✅ 已实施） | 你报展开后收起按钮跑到左下。根因：正文 `pre` 是 `flex-basis:100%` 且排在按钮**前面** ⇒ 按钮被挤到下一行行首。把按钮块移到正文之前，两态都停在右上（实测 靠右 0 / 离顶 4） | [`./design/ui-style.md`](./design/ui-style.md) §2.9 |
 | **过程弹窗的序号重新算（D370）**（2026-11，✅ 已实施） | 你说「隐藏平台显示记录后，行数重新计算」。左列原来是消息流的 `seq`，隐藏平台记录后留下空洞（0、1、2、7…）；现在按**当前显示顺序**从 1 连续编号，原始 seq 挪到 `title` 上（要对照磁盘 jsonl 时还在） | [`./design/ui-style.md`](./design/ui-style.md) §2.9 |
 | **修：`turn/start` 多出一行「（见正文）」（D369）**（2026-11，✅ 已实施） | 你说「turn/start 同理去改呀」。`turn/start` 是**两个帧**（先 headline、后 payload），正文帧到达时调用行已经打过 ⇒ 我那条 fallback 多打了一行「（见正文）」。现在正文帧只在调用行还没打时才合并，否则只打正文 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |

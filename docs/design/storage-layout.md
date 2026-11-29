@@ -569,13 +569,17 @@ logs/daemon/daemon-2026-11-25.log   每行 [ISO 时间] 消息，按天切，留
 ```
 ~/agentdeck-workspace/<类型>-<id>/            类型 = chat / issue / crystal …；id = 对应实体的 ULID
 ├── <agent 写的东西>                          ← 真实产出，人直接看这个
-├── .agentdeck/rounds/<轮次>-task.md          ← 这一轮收到的任务（原文）
-├── .agentdeck/rounds/<轮次>-result.md        ← 这一轮的产出（多轮不覆盖）
+├── ~~.agentdeck/rounds/<轮次>-{task,result}.md~~  ← ★ D372 **停写**（见下）
 └── <skills.dir>/<技能名>/SKILL.md            ← 本次注入的技能（跑完只删平台自己放的）
 ```
 
-- 轮次 = `chainDepth + 1`（首轮 1）。落盘在**清理之后**：目录已收拾干净，而这两份是我们自己的文件。
-  它是"上次那一版到底写了什么"的出处，落盘失败不拦执行，但要记 warn。
+- ★★ **D372：`rounds/` 整个停写**（`<轮次>-{task,result}.md`）。三条查实的事实：
+  ① **没有读者**——grep 全仓库没有代码读它们，唯一的读者曾是**审核 run**（拿文件引用当材料），
+  审核随 D122–D129 退场；② 对聊天**完全重复**（内容就是 db 里的 `userText` / `turn.output`）；
+  ③ "多轮不覆盖"从未生效（轮次 = `chainDepth + 1`，聊天每轮恒 1 ⇒ **每轮覆盖**），
+  真机 152 个工作目录全是 `1-task.md` / `1-result.md`（约 2.2 MB）。
+  存量文件**不删**（使用者："先不动"），但新 run 不再造。
+- 于是**工作目录里不再有平台自己写的文件**（`attachments/` 除外——那是这一轮递进来的材料）。
 - **第一句话的副本已经不再落盘**（2026-09 撤）：看 run 日志就够（①②③ 分开带标签、不截断）。
 - 不隐藏是刻意的：藏在 `~/.agentdeck/data/work/` 里等于找不到。
 

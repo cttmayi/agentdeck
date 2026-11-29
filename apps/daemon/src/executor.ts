@@ -1,4 +1,3 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 // ★ 分批第 22 批：返工额度按**链**数（原来按"同一来源"，在真机上被邻链撑爆 ⇒ 自动返工从没触发）
 import type { Workspace } from '@agentdeck/protocol'
@@ -1815,36 +1814,24 @@ export class RunExecutor {
       await cleanup()
 
       /*
-       * ══════════════════════════════════════════════════════════════════
-       * ★ §3.3b（2026-09）：执行任务与执行结果**按轮次落盘**（多轮不覆盖）
-       * ══════════════════════════════════════════════════════════════════
+       * ★★★ D372（使用者查完之后的决定："A：聊天不再写 .agentdeck/rounds + B：任务侧一起停掉"）：
        *
-       * 轮次 = `chainDepth + 1`（首轮 1）。写在清理之后：目录此刻已收拾干净，
-       * 而这两份是**我们的**文件（在 `.agentdeck/` 下），清理不动它们。
+       * **`<工作目录>/.agentdeck/rounds/` 整个停写。** 原来这里在 run 正常跑完后落两份文件
+       * （`<轮次>-task.md` = 这一轮收到的任务、`<轮次>-result.md` = 这一轮的产出），理由是
+       * "人要看上次那一版写了什么、编排要读上一轮的产出"。查下来**这两个理由都不成立**：
        *
-       * 落盘失败**不拦执行**，但要说出口——它不是可有可无的装饰：人要看"上次那一版
-       * 到底写了什么"，编排读上一轮的产出也靠它。
+       *   · **没有读者**：`grep` 全仓库没有任何代码读它们；唯一的读者曾是**审核 run**
+       *     （用文件引用当材料代替内联），而审核随 D122–D129 退场了。
+       *   · **对聊天完全重复**：那两份内容就是 db 里的 `ChatTurn.userText` 与
+       *     `turn.output`（气泡、结果摘要用的都是 db 那份）。
+       *   · **"多轮不覆盖"从未生效**：轮次 = `chainDepth + 1`，而聊天每轮 `chainDepth` 恒 0
+       *     ⇒ 永远写 `1-task.md` / `1-result.md`，**每轮覆盖**。真机上 152 个工作目录
+       *     全是这两个文件（合计 ~2.2 MB）。
        *
-       * ⚠️ 2026-11（D125）：这一段原来还兼任"审核 run 的材料来源"（`materialRefs`
-       *   交给自动串接的审核 run，用文件引用代替截断的内联材料）。审核 run 退场
-       *   ⇒ 材料不再往外送，但**留档本身照做**——它跟审核无关。
+       * ⚠️ 存量文件**不删**（使用者选"先不动"）：那是磁盘上的历史，删它要单独点头。
+       *    工作目录里从此**不再有平台自己写的文件**（`attachments/` 除外——那是这一轮
+       *    递进来的材料，见 attachments.ts）。
        */
-      if (req.kind === 'execute' && result.status === 'completed') {
-        const workDir = run.workDir
-        if (workDir) {
-          const roundsDir = join(workDir, '.agentdeck', 'rounds')
-          const round = run.chainDepth + 1
-          const taskPath = join(roundsDir, `${round}-task.md`)
-          const resultPath = join(roundsDir, `${round}-result.md`)
-          try {
-            await mkdir(roundsDir, { recursive: true })
-            await writeFile(taskPath, req.prompt, 'utf8')
-            await writeFile(resultPath, result.output || collected, 'utf8')
-          } catch (err) {
-            this.#deps.onWarn?.(`执行任务/结果落盘失败（这一轮没能留档）：${String(err)}`)
-          }
-        }
-      }
 
       // ══════════════════════════════════════════════════════════════
       // ★ 被使用者取消的 run 不能记成 infra_error
