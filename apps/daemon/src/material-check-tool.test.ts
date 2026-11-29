@@ -157,7 +157,7 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
     }
   })
 
-  test('★★ 预演默认跑两个情景：通过 + 打回（后者看失败那条路有没有落点）', async () => {
+  test('★★ 预演默认跑四个情景（通过 / 打回 / 空产出 / 执行失败），且覆盖 agent 异常态', async () => {
     const root = await makeTempDir('check-tool')
     try {
       await makeDraft(root, 'loop', {
@@ -167,10 +167,41 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
       })
       const r = runTool(root, ['workflow-draft/loop'])
       assert.equal(r.code, 0, r.out)
-      assert.ok(r.out.includes('通过情景'), r.out)
-      assert.ok(r.out.includes('打回情景'), r.out)
+      for (const name of ['通过', '打回', '空产出', '执行失败']) {
+        assert.ok(r.out.includes(`预演（${name}）`), `缺「${name}」情景：\n${r.out}`)
+      }
+      assert.ok(r.out.includes('空文本'), '空产出情景要说出引擎的硬闸')
       // 收尾员只在"打回"那条路上跑 ⇒ 不能被判成死代码（这是第一版真踩的）
       assert.equal(r.out.includes("agent('收尾员')"), false, `只走失败分支的人不是死代码：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ mock.json 可以写**多个**具名情景，含异常态回复', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      const dir = join(root, 'workflow-draft', 'mocked')
+      await makeDraft(root, 'mocked', {
+        mainJs:
+          "const 写作 = agent('写作员')\nconst 审校 = agent('审校员', (意见) => (String(意见).includes('不通过') ? { result: 'fail', message: String(意见) } : { result: 'pass', message: String(意见) }))\nawait loop(写作, 审校, '{{task}}', { maxRounds: 3 })\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n', 审校员: '审。\n' },
+      })
+      await writeFile(
+        join(dir, 'mock.json'),
+        JSON.stringify({
+          scenarios: {
+            返工后通过: { 审校员: ['不通过：第一轮要改', '结论：通过'] },
+            执行失败: { 写作员: [{ ok: false, error: '模拟这一步挂了' }] },
+          },
+        }),
+        'utf8',
+      )
+      const r = runTool(root, ['workflow-draft/mocked'])
+      assert.ok(r.out.includes('预演（返工后通过）'), r.out)
+      assert.ok(r.out.includes('把关循环 1/1 通过'), `返工后应当通过：\n${r.out}`)
+      assert.ok(r.out.includes('预演（执行失败）'), r.out)
+      assert.ok(r.out.includes('模拟这一步挂了'), `异常态要原样带出来：\n${r.out}`)
     } finally {
       await cleanup(root)
     }
@@ -192,7 +223,7 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
         'utf8',
       )
       const r = runTool(root, ['workflow-draft/mocked'])
-      assert.ok(r.out.includes('mock.json 情景'), r.out)
+      assert.ok(r.out.includes('预演（mock.json）'), r.out)
       assert.ok(r.out.includes('把关循环 1/1 通过'), `返工后应当通过：\n${r.out}`)
     } finally {
       await cleanup(root)

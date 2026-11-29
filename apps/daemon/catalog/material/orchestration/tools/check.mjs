@@ -12,20 +12,30 @@
  *      看"跑得完跑不完"——代码自己抛错、`agent()` 构造了却没 await（那一步等于不存在）、
  *      `await` 型死循环（超过步数上限就中断）。
  *
- * ## 预演怎么"模拟 agent 的返回"（D399）
+ * ## 预演怎么"模拟 agent 的返回"（D399 / D400）
  *
- * 假 agent 不是只有一种回复——同一份代码在不同回复下会走不同的路（返工轮、失败分支、
- * 按回复内容分支）。所以预演默认跑**两个情景**：
- *   · **通过情景**：每个 agent 都回"结论：通过"（一把过）；
- *   · **打回情景**：把关者回"不通过"（撞满 maxRounds）——看**失败那条路**有没有落点
- *     （原则 3：要么有人把"未通过"写成文件，要么 throw 让整条 failed）。
+ * 假 agent 不是只有一种回复——同一份代码在不同回复下会走不同的路。预演默认跑**四个情景**：
  *
- * 还可以在候选目录里放一份 `mock.json` 自己控制（相当于给这条编排写的测试夹具）：
+ *   · **通过**：每个 agent 都回「结论：通过」（一把过，这是基准）；
+ *   · **打回**：把关者一律回「不通过」（撞满 `maxRounds`）——看失败那条路有没有落点；
+ *   · **空产出**：每个 agent 回空文本——引擎的硬闸是「执行者这一轮没有产出（空文本），
+ *     不提交审核」，看你的代码把这件事接住了还是就此抛错；
+ *   · **执行失败**：每个 agent 都返回"执行失败"——引擎会抛「执行失败：…」，
+ *     看失败是让整条 failed（看得见）还是被吞掉（原则 3）。
  *
- *   { "replies": { "审校员": ["不通过：第 1 轮的打回意见", "结论：通过"] } }
+ * 除了这四个，还可以在候选目录里放一份 `mock.json`，**自己定义多个具名情景**——
+ * 这就是给这条编排写的测试夹具：
  *
- * 每个名字给一串回复，按调用顺序取；用完了就重复最后一个。这样返工后通过、
- * 某一步产出特定文本才走的分支，都能真的被走到。
+ *   {
+ *     "scenarios": {
+ *       "返工后通过": { "审校员": ["不通过：第 1 轮的意见", "结论：通过"] },
+ *       "第一步空产出": { "写作员": [""] },
+ *       "第一步执行失败": { "写作员": [{ "ok": false, "error": "预演模拟的执行失败" }] }
+ *     }
+ *   }
+ *
+ * 每个名字给一串回复，按调用顺序取；用完了重复最后一个。回复可以是字符串（正常产出），
+ * 也可以是 `{ "ok": false, "error": "…" }`（模拟那一步执行失败）或 `""`（空产出）。
  *
  * 退出码：0 = 没发现 ❌；1 = 有 ❌（改完再跑）；2 = 用法/读文件错误。
  *
@@ -270,11 +280,16 @@ function makeFakes(record, replies) {
     if (!Array.isArray(list) || list.length === 0) return CANNED
     const n = used.get(name) ?? 0
     used.set(name, n + 1)
-    return String(list[Math.min(n, list.length - 1)])
+    return list[Math.min(n, list.length - 1)]
   }
   const agent = (name, parser) =>
     makeHandle(`执行·${name}`, async () => {
-      const text = replyOf(name)
+      const entry = replyOf(name)
+      // ★ 异常态：`{ ok: false, error }` = 这一步执行失败（与引擎同一条路：抛错，整条 run failed）
+      if (entry !== null && typeof entry === 'object' && entry.ok === false) {
+        throw new Error(`执行失败：${String(entry.error ?? '未知原因')}`)
+      }
+      const text = entry !== null && typeof entry === 'object' ? String(entry.output ?? '') : String(entry)
       if (typeof parser === 'function') {
         const verdict = parser(text)
         return typeof verdict === 'string' ? { result: 'pass', message: verdict } : (verdict ?? { result: 'done', message: text })
@@ -318,6 +333,10 @@ function makeFakes(record, replies) {
       let attempt = 0
       for (;;) {
         const exec = await executor.run(String(input ?? ''))
+        // ★ 与引擎同一条硬闸：执行者这一轮没有产出（空文本）就不提交审核
+        if (String(exec.message ?? '').trim() === '') {
+          throw new Error('执行者这一轮没有产出（空文本），不提交审核')
+        }
         const verdict = await guard.run(exec.message)
         if (verdict.result === 'pass') {
           record.loopVerdicts.push('pass')
@@ -374,7 +393,7 @@ async function rehearse(code, replies) {
       record.error = `预演超时（${TIMEOUT_MS}ms）没跑完：多半是死循环或某一步永远在等。检查 while / loop 的出口。`
     }
   } catch (err) {
-    record.error = `预演跑不完：${err instanceof Error ? err.message : String(err)}`
+    record.error = err instanceof Error ? err.message : String(err)
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
@@ -386,36 +405,59 @@ async function rehearse(code, replies) {
 /* ────────────────────────── 主流程 ────────────────────────── */
 
 /**
- * 读候选目录里的 `mock.json`（可选）：`{ "replies": { "<agent 名>": ["回复1", "回复2"] } }`。
+ * 读候选目录里的 `mock.json`（可选）——生成者自己写的**测试夹具**，可以定义多个具名情景：
  *
- * 这是生成者自己写的"测试夹具"——预演据此模拟 agent 的返回，好走到返工轮 / 失败分支 /
- * 按回复内容分支的路。**写坏了不算错**：忽略并提示一句（预演是辅助，不该因为它停）。
+ *   { "scenarios": { "<情景名>": { "<agent 名>": [回复, …] } } }
+ *
+ * 也认老的 `{ "replies": { … } }`（当成一个叫「mock.json」的情景）。
+ * 回复可以是字符串（正常产出）、`{ "ok": false, "error": "…" }`（执行失败）、`""`（空产出）。
+ * **写坏了不算错**：忽略并提示一句（预演是辅助，不该因为它停）。
  */
 async function readMock(absDir) {
   const raw = await readText(join(absDir, 'mock.json'))
-  if (raw === null) return { replies: undefined, problem: null }
+  if (raw === null) return { scenarios: [], problem: null }
+  let json
   try {
-    const json = JSON.parse(raw)
-    const replies = json?.replies
-    if (replies === undefined || typeof replies !== 'object' || replies === null || Array.isArray(replies)) {
-      return { replies: undefined, problem: 'mock.json 里要有一个 `replies` 对象（{ "审校员": ["不通过", "通过"] }），已忽略' }
-    }
-    const clean = {}
-    for (const [name, list] of Object.entries(replies)) {
-      if (Array.isArray(list)) clean[name] = list.map((x) => String(x))
-      else if (typeof list === 'string') clean[name] = [list]
-      else return { replies: undefined, problem: `mock.json 里「${name}」的值要是字符串或字符串数组，已忽略` }
-    }
-    return { replies: clean, problem: null }
+    json = JSON.parse(raw)
   } catch (err) {
-    return { replies: undefined, problem: `mock.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}，已忽略` }
+    return { scenarios: [], problem: `mock.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}，已忽略` }
   }
+  const normalize = (replies) => {
+    const clean = {}
+    for (const [name, list] of Object.entries(replies ?? {})) {
+      if (typeof list === 'string' || (list !== null && typeof list === 'object' && list.ok === false)) {
+        clean[name] = [list]
+      } else if (Array.isArray(list)) {
+        clean[name] = list
+      } else {
+        return { error: `mock.json 里「${name}」的值要是字符串 / { ok:false, error } / 它们的数组，已忽略` }
+      }
+    }
+    return { clean }
+  }
+
+  const scenarios = []
+  if (json?.scenarios !== undefined && json.scenarios !== null && typeof json.scenarios === 'object' && !Array.isArray(json.scenarios)) {
+    for (const [name, replies] of Object.entries(json.scenarios)) {
+      const n = normalize(replies)
+      if (n.error !== undefined) return { scenarios: [], problem: n.error }
+      scenarios.push({ name, replies: n.clean })
+    }
+  } else if (json?.replies !== undefined) {
+    // 老形状（一份回复）：当成一个情景
+    const n = normalize(json.replies)
+    if (n.error !== undefined) return { scenarios: [], problem: n.error }
+    scenarios.push({ name: 'mock.json', replies: n.clean })
+  } else {
+    return { scenarios: [], problem: 'mock.json 里要有 `scenarios`（{ "<情景名>": { "<agent 名>": [回复…] } }），已忽略' }
+  }
+  return { scenarios, problem: null }
 }
 
-/** 打回情景的回复：把关者一律回「不通过」（非把关者不受影响，它们只看自己的 mock）。 */
-function failRepliesOf(agentNames) {
+/** 给每个 agent 造一份相同形状的回复（内置情景用）。 */
+function repliesForAll(agentNames, reply) {
   const out = {}
-  for (const n of agentNames) out[n] = ['不通过：预演模拟打回']
+  for (const n of agentNames) out[n] = [reply]
   return out
 }
 
@@ -427,50 +469,36 @@ async function checkOne(absDir, label) {
   const mock = await readMock(absDir)
   if (mock.problem !== null) addWarn(mock.problem)
 
-  // ① 通过情景（**纯默认回复**，不受 mock 影响）——这一条才是"跑得完跑不完"的结论
-  const passRun = await rehearse(parsed.code, undefined)
-  if (passRun.syntaxError !== undefined) {
-    addWarn(`预演跑不了：${passRun.syntaxError}（语法错在 ❌ 里已经说过）`)
-  }
-  if (passRun.error !== null) addError(passRun.error)
-  out.notes.push(
-    `预演（通过情景）：跑了 ${passRun.steps} 步${passRun.gates > 0 ? `，等人确认 ${passRun.gates} 次` : ''}` +
-      (passRun.loopVerdicts.length > 0
-        ? `；把关循环 ${passRun.loopVerdicts.filter((v) => v === 'pass').length}/${passRun.loopVerdicts.length} 通过`
-        : ''),
-  )
+  /*
+   * 情景表（D399/D400）：
+   *   · **通过**是基准——它的错误算 ❌（这条必须能跑通）；后面几个是"异常态"，只看结果、不判错；
+   *   · 内置的四个异常态覆盖 agent 最常见的三种故障：打回、空产出、执行失败；
+   *   · 生成者的 mock.json 可以再补多个具名情景（返工、特定分支……）。
+   */
+  const scenarios = [
+    { name: '通过', replies: repliesForAll(parsed.known, CANNED), baseline: true },
+    { name: '打回', replies: repliesForAll(parsed.known, '不通过：预演模拟打回') },
+    { name: '空产出', replies: repliesForAll(parsed.known, '') },
+    { name: '执行失败', replies: repliesForAll(parsed.known, { ok: false, error: '预演模拟的执行失败' }) },
+    ...mock.scenarios,
+  ]
 
-  // ② 打回情景：把把关者一律弄成「不通过」，看失败那条路有没有落点（原则 3）
-  let failRun
-  if (parsed.code.trim() !== '' && passRun.error === null) {
-    failRun = await rehearse(parsed.code, failRepliesOf(parsed.known))
-    if (failRun.error !== null) {
-      out.notes.push(
-        `预演（打回情景）：最终抛错——如果这是有意的（让整条 failed、运行画面看得见）就没问题；` +
-          `否则让失败分支落到某一步（原则 3）。原话：${failRun.error}`,
-      )
+  const ran = new Set()
+  for (const sc of scenarios) {
+    const r = await rehearse(parsed.code, sc.replies)
+    for (const nm of r.executed) ran.add(nm)
+    const where = r.loopVerdicts.length > 0
+      ? `；把关循环 ${r.loopVerdicts.filter((v) => v === 'pass').length}/${r.loopVerdicts.length} 通过`
+      : ''
+    if (r.error !== null) {
+      // 基准情景（通过）跑不完 = ❌；异常态情景跑不完是**预期内的**，只说明
+      if (sc.baseline === true) addError(`预演跑不完：${r.error}`)
+      else out.notes.push(`预演（${sc.name}）：没跑完——${r.error}`)
     } else {
-      const failed = failRun.loopVerdicts.filter((v) => v === 'fail').length
-      out.notes.push(
-        `预演（打回情景）：跑完了，${failRun.steps} 步，把关循环 ${failed} 个没通过` +
-          (failRun.steps > 0 ? '（确认"未通过 + 意见"真的有人写出来或交给人看，原则 3）' : ''),
-      )
+      out.notes.push(`预演（${sc.name}）：跑了 ${r.steps} 步${r.gates > 0 ? `，等人确认 ${r.gates} 次` : ''}${where}`)
     }
-  }
-
-  // ③ 自定义 mock：有就再跑一遍（这是生成者自己定义的路）
-  let customRun
-  if (mock.replies !== undefined && parsed.code.trim() !== '' && passRun.error === null) {
-    customRun = await rehearse(parsed.code, mock.replies)
-    if (customRun.error !== null) {
-      out.notes.push(`预演（mock.json 情景）：跑不完——${customRun.error}`)
-    } else {
-      out.notes.push(
-        `预演（mock.json 情景）：跑完了，${customRun.steps} 步` +
-          (customRun.loopVerdicts.length > 0
-            ? `；把关循环 ${customRun.loopVerdicts.filter((v) => v === 'pass').length}/${customRun.loopVerdicts.length} 通过`
-            : ''),
-      )
+    if (r.syntaxError !== undefined && sc.baseline === true) {
+      addWarn(`预演跑不了：${r.syntaxError}（语法错在 ❌ 里已经说过）`)
     }
   }
 
@@ -478,7 +506,6 @@ async function checkOne(absDir, label) {
    * "出现了但一次都没跑"按**所有情景的并集**判断：只在失败分支/某个 mock 分支里跑的人
    * 是正常的（第一版只看"通过情景"，把收尾员误判成死代码——那样会教坏生成者）。
    */
-  const ran = new Set([...passRun.executed, ...(typeof failRun !== 'undefined' ? failRun.executed : []), ...(typeof customRun !== 'undefined' ? customRun.executed : [])])
   for (const nm of parsed.known) {
     if (ran.has(nm)) continue
     addWarn(
