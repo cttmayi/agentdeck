@@ -51,6 +51,7 @@
   import type { WebTextId } from '@agentdeck/i18n'
   import type { QuotedConversation } from '../lib/api.ts'
   import { deleteConfirmMessage, type DeletePreview } from '../lib/chat-delete-confirm.ts'
+  import { workDirUsageNote, type WorkDirUser } from '../lib/workdir-usage.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
@@ -159,6 +160,39 @@
   let draftWorkDir = ''
   /** 「浏览…」那颗按钮开的目录选择框（分批第 229 批；与输入框共享一个值，见模板）。 */
   let dirPickerOpen = false
+  /**
+   * ★★ D381：**这个目录已经是谁的工作目录**（填的时候就说，不等删的时候才发现）。
+   *
+   * 使用者昨天把它填成了另一个对话的目录，界面一个字都没说。现在输入框一变就去问
+   * `/api/workdirs/usage`（防抖 300ms，只认最后一次输入：中途的响应回来晚了要丢掉，
+   * 否则会把旧目录的占用说到新目录头上）。
+   * ⚠️ 只是**提示**，不拦 —— 共用目录有时是有意的。
+   */
+  let workDirUsage: WorkDirUser[] = []
+  let workDirUsageSeq = 0
+  let workDirUsageTimer: ReturnType<typeof setTimeout> | null = null
+  function refreshWorkDirUsage(path: string): void {
+    if (workDirUsageTimer !== null) clearTimeout(workDirUsageTimer)
+    const trimmed = path.trim()
+    if (trimmed === '') {
+      workDirUsage = []
+      return
+    }
+    workDirUsageTimer = setTimeout(() => {
+      const seq = ++workDirUsageSeq
+      void api<{ users: WorkDirUser[] }>(
+        `/api/workdirs/usage?path=${encodeURIComponent(trimmed)}`,
+      )
+        .then((out) => {
+          // 只认最后一次：见上面那条注释
+          if (seq === workDirUsageSeq) workDirUsage = out.users ?? []
+        })
+        .catch(() => {
+          if (seq === workDirUsageSeq) workDirUsage = []
+        })
+    }, 300)
+  }
+  $: refreshWorkDirUsage(draftWorkDir)
 
   /**
    * ★ 分批第 240 批：**记忆**（聊天里的两个写入口）。
@@ -1771,6 +1805,9 @@
         </div>
         <DirPicker bind:open={dirPickerOpen} bind:value={draftWorkDir} />
         <p class="hint">{$t('chat.workDirAutoHint')}</p>
+        {#each workDirUsage as user (user.kind + user.id)}
+          <p class="hint bad" data-workdir-used>{workDirUsageNote($t, user)}</p>
+        {/each}
         <p class="hint">{$t('chat.workDirWarning')}</p>
         {#if draftSkill !== null}
           <p class="hint" data-skill-owner>

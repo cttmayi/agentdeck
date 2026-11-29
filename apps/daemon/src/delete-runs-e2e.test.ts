@@ -1,4 +1,6 @@
 import { after, before, describe, test } from 'node:test'
+import { access, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import {
   AsyncQueue,
@@ -10,6 +12,7 @@ import {
 import type { Artifact, Conversation, Run } from '@agentdeck/protocol'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+import { ulid } from '@agentdeck/protocol'
 
 /**
  * DELETE /api/runs/:id（任务列表每项右侧的「删除」按钮）端到端。
@@ -323,12 +326,103 @@ describe('DELETE /api/issues/:id', () => {
 
     const res = await del('/api/issues/i-del')
     assert.equal(res.status, 200)
-    assert.deepEqual(res.body, { ok: true })
+    // ★ D380：响应多了 `workDirCleanup`（删任务时清平台残留的账），`ok` 照旧
+    assert.equal(res.body.ok, true)
 
     assert.equal(await daemon.store.getIssue('i-del' as never), null)
     assert.deepEqual(await daemon.store.listComments('i-del' as never), [])
     assert.equal(await daemon.store.getRun('r-iexec' as Run['id']), null)
     assert.equal(await daemon.store.getRun('r-ireview' as Run['id']), null)
+  })
+
+  test('★★ D381：`/api/workdirs/usage` 说得出这个目录是谁的家（对话 / 任务都认）', async () => {
+    const convDir = join(dataDir, 'work', `chat-${ulid()}`)
+    const convId = ulid()
+    await daemon.store.insertConversation({
+      id: convId as never,
+      workspaceId: WS,
+      agentId: 'agent-x' as never,
+      skillIds: [],
+      title: '占着目录的对话',
+      workDir: convDir,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      lastTurnAt: null,
+      turnCount: 0,
+    })
+    const issueId = ulid()
+    await daemon.store.insertIssue({
+      id: issueId as never,
+      workspaceId: WS,
+      title: '占着目录的任务',
+      description: '',
+      status: 'todo',
+      assignee: null,
+      labels: [],
+      priority: 'none',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      source: null,
+    })
+
+    const get = async (path: string): Promise<{ users: Array<{ kind: string; title: string }> }> =>
+      (await (await fetch(`${daemon.url}/api/workdirs/usage?path=${encodeURIComponent(path)}`)).json()) as never
+
+    const forConv = await get(convDir)
+    assert.deepEqual(
+      forConv.users.map((u) => `${u.kind}:${u.title}`),
+      ['conversation:占着目录的对话'],
+    )
+    const forIssue = await get(join(dataDir, 'work', `issue-${issueId}`))
+    assert.deepEqual(
+      forIssue.users.map((u) => `${u.kind}:${u.title}`),
+      ['issue:占着目录的任务'],
+    )
+    // 没人用的目录 ⇒ 空清单（界面据此不提示）
+    assert.deepEqual((await get(join(dataDir, 'work', 'nobody'))).users, [])
+    // 空 path ⇒ 400（不是"没有占用"，那是另一件事）
+    const bad = await fetch(`${daemon.url}/api/workdirs/usage`)
+    assert.equal(bad.status, 400)
+  })
+
+  test('★★★ D380：删任务也清平台残留——有产出留目录，没产出连目录一起删', async () => {
+    // 目录 = 平台分配的 `issue-<id>`（这个 daemon 没指定 workRoot ⇒ 落在 dataDir/work）
+    const workRoot = join(dataDir, 'work')
+    /*
+     * ⚠️ id 必须是 ULID：`isPlatformAllocatedWorkDir` 只认 `<chat|issue>-<ULID>` 形状，
+     *    手搓的 `i-with-output` 会被判成"使用者指定的目录"⇒ 一个字节都不动（那是对的）。
+     */
+    const withOutput = ulid()
+    const empty = ulid()
+    for (const id of [withOutput, empty]) {
+      await daemon.store.insertIssue({
+        id: id as never,
+        workspaceId: WS,
+        title: `目录夹具 ${id}`,
+        description: '',
+        status: 'todo',
+        assignee: null,
+        labels: [],
+        priority: 'none',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        source: null,
+      })
+    }
+    const outDir = join(workRoot, `issue-${withOutput}`)
+    const emptyDir = join(workRoot, `issue-${empty}`)
+    await mkdir(join(outDir, '.agentdeck'), { recursive: true })
+    await mkdir(join(outDir, 'material', 'agent-maker'), { recursive: true })
+    await writeFile(join(outDir, '.agentdeck', 'x.md'), 'x', 'utf8')
+    await writeFile(join(outDir, 'material', 'agent-maker', 'api.md'), 'x', 'utf8')
+    await writeFile(join(outDir, 'report.html'), '<html></html>', 'utf8')
+    await mkdir(join(emptyDir, '.agentdeck'), { recursive: true })
+    await writeFile(join(emptyDir, '.agentdeck', 'x.md'), 'x', 'utf8')
+
+    assert.equal((await del(`/api/issues/${withOutput}`)).status, 200)
+    assert.deepEqual(await readdir(outDir), ['report.html'], '平台写的东西清掉、产出留下')
+    assert.equal((await del(`/api/issues/${empty}`)).status, 200)
+    await assert.rejects(() => access(emptyDir), '没有产出 ⇒ 目录整个删掉')
   })
 
   test('★ 别的 workspace 的任务一律当"不存在"（404）', async () => {

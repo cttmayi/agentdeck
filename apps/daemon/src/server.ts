@@ -2443,6 +2443,59 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       })
       return
     }
+    /**
+     * ★★ D379：**清掉孤儿消息流**（`logs/…/runs/<runId>.jsonl` 里 run 记录已经不在的那些）。
+     *
+     * 只回收字节：**run 记录、成本统计、审计链一个都不动**（D373 对使用者的承诺是
+     * "执行记录会留着"；而"那一轮的流水"在 run 记录都没了之后没有任何界面会去读）。
+     * 带 `?dryRun=1` 就只数不删（界面先报"能省多少"）。
+     */
+    if (req.method === 'POST' && path === '/api/maintenance/prune-streams') {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const dryRun = url.searchParams.get('dryRun') === '1'
+      const out = await store.pruneOrphanMessageLogs({ dryRun })
+      sendJson(res, 200, { ok: true, ...out })
+      return
+    }
+
+    /**
+     * ★★ D381：**这个目录已经是谁的工作目录**（新建对话时填目录的即时提示）。
+     *
+     * 使用者昨天正是这样撞上的：把 A 的目录填进了 B（B 的 `workDir` 非 null 指向
+     * `chat-<A id>`）。当时界面一个字都没说，直到删 A 的时候才发现那间屋是 B 的家。
+     * 这条只读接口把"谁在用"如实列出来；界面在输入框下面提示一句，**不拦**。
+     *
+     * 判据与"删对话/删任务"那两处同一个函数（`resolveWorkDir`），所以"界面说的"
+     * 与"真删时认的"不会分叉。任务那一侧没有 `workDir` 字段——它的目录是
+     * `<workRoot>/issue-<id>`（判据同 `isPlatformAllocatedWorkDir`）。
+     */
+    if (req.method === 'GET' && path === '/api/workdirs/usage') {
+      const usageUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const raw = (usageUrl.searchParams.get('path') ?? '').trim()
+      if (raw === '') {
+        sendJson(res, 400, { error: '需要 path（绝对路径）' })
+        return
+      }
+      const target = resolve(raw)
+      const users: Array<{ kind: 'conversation' | 'issue'; id: string; title: string }> = []
+      for (const other of await store.listConversations(workspaceId).catch(() => [])) {
+        const dir = resolveWorkDir({
+          requested: other.workDir,
+          subject: { type: 'conversation', id: other.id },
+          fallbackId: other.id,
+          workRoot,
+        }).path
+        if (resolve(dir) === target) users.push({ kind: 'conversation', id: other.id, title: other.title })
+      }
+      const issuesPage = await store.listIssues({ workspaceId, limit: 200 }).catch(() => null)
+      for (const issue of issuesPage?.items ?? []) {
+        if (resolve(join(workRoot, `issue-${issue.id}`)) === target) {
+          users.push({ kind: 'issue', id: issue.id as string, title: issue.title })
+        }
+      }
+      sendJson(res, 200, { path: target, users })
+      return
+    }
 
     if (req.method === 'GET' && path === '/api/identity') {
       const device = await store.getDevice()
@@ -4694,9 +4747,64 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       issueWorkDirs.add(
         resolveWorkDir({ subject: { type: 'issue', id: issueId }, fallbackId: issueId, workRoot }).path,
       )
+      /**
+       * ★★ D380：**删任务也清平台自己写的**（与对话侧 D374/D376 同一套规则）。
+       *
+       * 对话侧做这套时只覆盖了对话；任务侧一直只清受管 home，于是 `issue-<id>` 目录里
+       * 的 `.agentdeck/`、`material/`、注入物留着，而"没有产出"的空目录也不会被删。
+       * 判据与对话同一个函数（`planWorkDirCleanup` + `isPlatformAllocatedWorkDir`），
+       * 差别只有一处：这个目录的**所有者是任务**，所以还要把"别的对话/任务在用它"
+       * 算进 `sharedWith`（`issue-<id>` 的目录被某个对话当 workDir 用过就会这样）。
+       */
+      const plans = []
+      {
+        const agent0 = issue.assignee?.type === 'agent' ? await store.getAgentById(issue.assignee.id as never).catch(() => null) : null
+        const managed = await managedPathsOf(agent0)
+        const conversations = await store.listConversations(workspaceId).catch(() => [])
+        for (const dir of issueWorkDirs) {
+          const sharedWith: WorkDirUser[] = []
+          for (const other of conversations) {
+            const otherDir = resolveWorkDir({
+              requested: other.workDir,
+              subject: { type: 'conversation', id: other.id },
+              fallbackId: other.id,
+              workRoot,
+            }).path
+            if (resolve(otherDir) === resolve(dir)) {
+              sharedWith.push({ id: other.id, title: other.title })
+            }
+          }
+          plans.push(
+            await planWorkDirCleanup({
+              workDir: dir,
+              managed,
+              auto: isPlatformAllocatedWorkDir(dir, workRoot),
+              sharedWith,
+            }),
+          )
+        }
+      }
       await store.deleteIssue(issueId)
       for (const dir of issueWorkDirs) await forgetRuntimeConfig(dir)
-      sendJson(res, 200, { ok: true })
+      const cleaned: Array<{ workDir: string; dirRemoved: boolean; removed: string[]; kept: number; skipped: string | null }> = []
+      for (const plan of plans) {
+        const result = await applyWorkDirCleanup(plan)
+        if (result.removed.length > 0 || result.dirRemoved) {
+          info(
+            `删任务 ${issueId} 时清了它的工作目录：` +
+              `删掉 ${result.removed.join('、') || '（无）'}` +
+              (result.dirRemoved ? '，目录整个删掉了' : `，留着 ${String(result.kept.length)} 项产出`),
+          )
+        }
+        cleaned.push({
+          workDir: result.workDir,
+          dirRemoved: result.dirRemoved,
+          removed: result.removed,
+          kept: result.kept.length,
+          skipped: result.skipped,
+        })
+      }
+      sendJson(res, 200, { ok: true, workDirCleanup: { dirs: cleaned } })
       return
     }
 

@@ -572,6 +572,19 @@ export const chatText = {
     zh: '它的工作目录 {name} 目前不存在。',
     en: 'Its work directory {name} does not exist right now.',
   },
+  /*
+   * ★ D381：新建对话填工作目录时的**占用提示**（只提示、不拦）。
+   * 三句：目录已经是谁的家（对话 / 任务），以及"未命名"的退路。
+   */
+  'chat.workDirUsedByConversation': {
+    zh: '这个目录已经是对话「{title}」的工作目录。',
+    en: 'This directory is already the work directory of the conversation “{title}”.',
+  },
+  'chat.workDirUsedByIssue': {
+    zh: '这个目录已经是任务「{title}」的工作目录。',
+    en: 'This directory is already the work directory of the task “{title}”.',
+  },
+  'chat.workDirUsedUntitled': { zh: '未命名', en: 'Untitled' },
   'chat.deleteWorkDirUnknown': {
     zh: '工作目录里平台自己写的文件会被清掉，你的产出保留。',
     en: 'Platform-written files in the work directory are cleaned up; your outputs stay.',
