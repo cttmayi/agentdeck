@@ -1,5 +1,7 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { ATTACHMENTS_DIR } from './attachments.ts'
+import { MATERIAL_DIR } from './material-seed.ts'
 
 /**
  * 工作目录的文件浏览（任务详情右边那一栏，以及 Markdown 里引用的图片）。
@@ -134,6 +136,19 @@ export function managedPathsFor(descriptor: {
   // 我们自己的上下文副本（每次 run 一份，见 D29）。
   // ⚠️ 它**不是** CLI 的项目记忆文件——名字是我们自己起的，CLI 不认识它。
   dirs.push(CONTEXT_DIR)
+  /**
+   * ★★ D374：**`attachments/` 与 `material/` 也是平台写的**，不是 agent 的产出。
+   *
+   * 这两个**不在**描述表里（不是某个 CLI 的约定，而是平台自己对每个 runtime 都这么做）：
+   *   · `attachments/`（D337）：这一轮递进来的材料，平台复制 / 转换出来的；
+   *   · `material/`（D255）：给生成者读的写法资料，平台从自带包里铺进去的。
+   *
+   * 之前它们没被算进来，于是文件栏把这两样当成"agent 做了什么"显示（使用者报的
+   * 原话是"attachments/ 显示得像 agent 的产出"）——而它们恰恰是**不是**它写的
+   * 那部分。素材收集（`collectSourceWorkdirFiles`）同样会用这份清单判断"哪些不是
+   * agent 的东西"。
+   */
+  dirs.push(ATTACHMENTS_DIR, MATERIAL_DIR)
   return { dirs: [...new Set(dirs)], files: [] }
 }
 

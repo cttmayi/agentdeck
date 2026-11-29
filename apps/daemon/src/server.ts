@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   ALL_KINDS,
   BLOCK_LABELS,
@@ -172,6 +172,7 @@ import {
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { diffFileSets } from './text-diff.ts'
 import { removeWorkDirOrphans, scanWorkDirOrphans } from './workdir-orphans.ts'
+import { cleanWorkDirForDelete } from './workdir-cleanup.ts'
 import {
   commitMine,
   compareMineRevisions,
@@ -6421,6 +6422,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * ★ 分批第 61 批：删之前**先把工作目录算出来**（对话记录里可能没存 workDir，
          * 走与出 run 时同一个 `resolveWorkDir`），删完再顺手清掉它那份 CODEX_HOME
          * ——那份目录里有 auth.json 的真实 key 副本，实体删了不该留着。
+         *
+         * ★★ D374：删完之后再清**平台自己写进工作目录的东西**（`.agentdeck/`、
+         *   `attachments/`、`material/`、注入物），agent 的产出一个不动；清了之后
+         *   如果什么都不剩，那个目录是平台分配的 ⇒ 整个删掉（否则它一定变成 D373
+         *   那张孤儿清单里的一行，多一个人工步骤）。
+         *   ⚠️ 使用者自己指定的工作目录（`workDir` 非 null 且不等于默认路径）**原样不动**：
+         *      那种目录里 `attachments/`、`.claude/` 可能是他自己的东西。
          */
         const chatDir = resolveWorkDir({
           requested: conversation.workDir,
@@ -6429,10 +6437,59 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           workRoot,
         }).path
         const done = await store.deleteConversation(id)
-        if (done) await forgetRuntimeConfig(chatDir)
+        // 目录与其形状的先算出来 —— 它们要喂给下面的清理
+        const autoDir = join(workRoot, `chat-${conversation.id}`)
+        const explicitDir = conversation.workDir?.trim() ?? null
+        const isAutoDir =
+          explicitDir === null || resolve(explicitDir) === resolve(autoDir)
+        const cleanupDirs = new Set<string>([chatDir])
+        /*
+         * 历史 root：`workRoot` 换过（升级 / 换机器）时，同一个对话的老目录在别处。
+         * 只认**名字形状与这个对话对得上**的那种（`chat-<对话 id>`）——那是平台起的名字，
+         * 换成别的一律不碰。
+         */
+        if (isAutoDir) {
+          const lastTurn = await store.lastChatTurnWithRun(conversation.id).catch(() => null)
+          const lastRun = lastTurn?.runId ? await store.getRun(lastTurn.runId).catch(() => null) : null
+          const ranDir = lastRun?.workDir
+          if (ranDir && basename(ranDir) === `chat-${conversation.id}`) cleanupDirs.add(ranDir)
+        }
+        const cleanups: Array<{ workDir: string; dirRemoved: boolean; removed: string[]; kept: number; skipped: string | null }> = []
+        if (done) {
+          for (const dir of cleanupDirs) await forgetRuntimeConfig(dir)
+          /*
+           * 受管注入物按**这个对话的执行者**的 runtime 算（与列文件那几处同一口径）。
+           * 拿不到 agent 就退化成"按本机侦测到的 runtime"（`managedPathsOf(null)` 自己会兜底）。
+           */
+          const agent = await store.getAgentById(conversation.agentId).catch(() => null)
+          const managed = await managedPathsOf(agent)
+          for (const dir of cleanupDirs) {
+            const result = await cleanWorkDirForDelete({ workDir: dir, managed, auto: isAutoDir })
+            if (result.removed.length > 0 || result.dirRemoved) {
+              info(
+                `删对话 ${conversation.id} 时清了它的工作目录：` +
+                  `删掉 ${result.removed.join('、') || '（无）'}` +
+                  (result.dirRemoved ? '，目录整个删掉了' : `，留着 ${String(result.kept.length)} 项产出`),
+              )
+            }
+            cleanups.push({
+              workDir: result.workDir,
+              dirRemoved: result.dirRemoved,
+              removed: result.removed,
+              kept: result.kept.length,
+              skipped: result.skipped,
+            })
+          }
+        }
         // ★ 说清"本来就没有"，而不是回 200 假装删成功：界面据此刷新列表，
         //   而一个静默成功的空操作会让人以为刚才那次点击没生效。
-        sendJson(res, done ? 200 : 404, done ? { ok: true } : { error: '对话不存在' })
+        sendJson(
+          res,
+          done ? 200 : 404,
+          done
+            ? { ok: true, workDirCleanup: { auto: isAutoDir, dirs: cleanups } }
+            : { error: '对话不存在' },
+        )
         return
       }
 

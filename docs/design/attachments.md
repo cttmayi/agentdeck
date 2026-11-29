@@ -250,7 +250,23 @@ POST /api/conversations/:id/attachments
 探针（`probe:layout`）：`chat.attachEntryBesideReveal` / `chat.quoteActionNotInToolbar` /
 `chat.attachChipsAboveComposer` / `chat.attachChipRemovable` / `chat.attachClearedOnSend` /
 `chat.attachBarAbsentOnDraft` / `chat.quotedBlockInBubble` / `chat.quotedNoteContrast` /
-`chat.uploadToWorkDir`。
+`chat.uploadToWorkDir` / `chat.filesPlatformMaterialManaged`。
+
+---
+
+## 7.1 `attachments/` 的归属：平台写的，不是 agent 的产出（D374）
+
+`attachments/` 是**平台**在"发送"那一刻复制 / 转换出来的（§2.3），所以它在两个地方都被算成
+**平台注入物**，而不是 agent 的产出：
+
+- **文件栏**（`managedPathsFor()`）：带 `.managed` ⇒ 弱化显示、排在产出后面。之前漏了它
+  （使用者原话：「attachments/ 显示得像 agent 的产出」）。同一处补上的还有 `material/`
+  （D255 给生成者读的写法资料），两者都**不在** runtime 描述表里——它们不是某个 CLI 的约定，
+  而是平台对每个 runtime 都这么写，所以这份清单里只能单独列。
+- **删对话**（D374）：平台分配的目录里，删对话时 `.agentdeck/`、`attachments/`、`material/`
+  与注入物一起清掉，agent 的产出一个不动；清了什么都不剩就连目录一起删。**使用者自己指定过的
+  目录一个字节都不动**（那里 `attachments/` 可能是他自己仓库的同名目录）。
+  详见 [`./storage-layout.md`](./storage-layout.md) §12。
 
 ---
 

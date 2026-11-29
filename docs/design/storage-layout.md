@@ -590,7 +590,19 @@ logs/daemon/daemon-2026-11-25.log   每行 [ISO 时间] 消息，按天切，留
   `POST /api/workspace/workdir-orphans/delete`）：列出**对应记录已删**的
   `chat-<ULID>` / `issue-<ULID>` 与各自大小，使用者勾中才**递归删除**。服务端每道闸都独立生效
   （名字形状 / 必须是真目录、软链接拒 / **删前再问一次实体在不在**），拒掉的连同原因一起返回。
-  删对话/删任务的确认框里也补了一句"工作目录和里面的产出不会被删"。
+  删对话的确认框里也补了一句：平台写的东西会清、agent 的产出保留。
+- ★★ **D374：删对话时清掉「平台自己写的」，不清 agent 的产出**。
+  工作目录里有两类东西：agent 写出来的产出（`index.html`、`doc/`…）与**平台自己写进去的**
+  （`.agentdeck/`、`attachments/`、`material/`、`descriptor.stateDir` / `skills.dir`）。
+  后者在记录删掉之后就是没人认领的残留，所以删对话时清掉它们；清了之后**什么都不剩**
+  （`.DS_Store` 不算）就把目录一起删——否则它一定变成上面那张孤儿清单里的一行。
+  ⚠️ 只对**平台自己分配的目录**这么干（`workDir` 为 null 或等于 `chat-<对话 id>`，含最后一条
+  run 记录里同名形状的历史目录）。**使用者自己指定过的目录一个字节都不动**：那里
+  `attachments/`、`.claude/` 完全可能是他仓库自己的东西，按名字猜着删就是在别人的仓库里动刀。
+  ⚠️ 任务侧（`DELETE /api/issues/:id`）**未做**，仍只清受管 home。
+- ★ D374 的另一半：`managedPathsFor()` 里补上 `attachments/` 与 `material/`——它们不在
+  runtime 描述表里（不是某个 CLI 的约定，而是平台对每个 runtime 都这么写），但**是平台写的**，
+  文件栏原来把它们显示成 agent 的产出（使用者报的）。
 
 ---
 

@@ -4494,6 +4494,15 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.filesPlatformMaterialManaged',
+    label:
+      '★★ `attachments/` 与 `material/` 在文件栏里被标成**平台注入物**（D374：它们是平台自己写进去的材料，不是 agent 的产出——使用者原话"attachments/ 显示得像 agent 的产出"）',
+    ok: (v) => !!v && v.attachments === true && v.material === true,
+    show: (v) =>
+      `attachments ${v?.attachments === null ? '没列出来' : String(v?.attachments)}　material ${v?.material === null ? '没列出来' : String(v?.material)}`,
+  },
+  {
+    view: '聊天',
     key: 'chat.filesOneLevelThenExpand',
     label:
       '★★ 一次只列一层：没点开 notes/ 之前看不到里面的 deep.txt，点开之后才出现（递归列整棵树会把真正的产出淹掉）',
@@ -7026,6 +7035,13 @@ try {
     put('notes/deep.txt', 'deep\n')
     put('.claude/skills/probe-fixture/SKILL.md', '# 注入物\n')
     put('.agentdeck/context/probe.md', '上下文\n')
+    /*
+     * ★ D374：**这两样也是平台写的**，文件栏必须把它们标成注入物（弱化 + 排在产出后面），
+     *   而不是显示成 "agent 做了什么"。使用者的原话是「attachments/ 显示得像 agent 的产出」。
+     *   夹具里必须真的存在——只断言"清单里有这个名字"是空过的写法。
+     */
+    put('attachments/上一轮带的材料.md', '材料\n')
+    put('material/agent-maker/api.md', '# 写法资料\n')
     // 查看器那几条要的东西：
     //   · 一个**真的会跑脚本**的 html（用来验 iframe 的 sandbox：脚本要能跑，
     //     而父页面**读不到**它的 document——那正是不透明源的意思）；

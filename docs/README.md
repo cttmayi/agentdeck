@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **`attachments/` 归平台注入物 + 删对话只清平台自己写的（D374）**（2026-11，✅ 已实施） | 你点①`attachments/` 不在 `managedPathsFor()` 里（文件栏显示得像 agent 的产出）②删对话只清平台写的、保留产出、没有产出就连目录删。①`attachments/`+`material/` 现在都算注入物；②只对**平台分配的**目录动手（`.agentdeck/`、`attachments/`、`material/`、注入物），清空即删目录，**自己指定过的目录一个字节都不动**。判据：`workdir-cleanup.test.ts` + 探针 `chat.filesPlatformMaterialManaged`。任务侧未做 | [`./design/attachments.md`](./design/attachments.md) §7、[`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **删对话不删工作目录：说明 + 孤儿清理（D373）**（2026-11，✅ 已实施） | 你问「删对话，工作目录会删吗」，按你建议选了 A+D。查实：删记录只删 db 那几行，目录原样留着（有意的）；真机 50 个孤儿目录 / 424 MB 而界面从不提。A：删对话/删任务的确认框补一句「工作目录和里面的产出不会被删」；D：设置页「工作目录」卡列出 `chat-<ULID>`/`issue-<ULID>` 里**实体已删**的目录与大小，勾中才递归删（服务端四道闸 + 删前复审），判据 = 夹具里行数必须等于接口条数 | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **停写 `.agentdeck/rounds/`（D372）**（2026-11，✅ 已实施） | 你问「聊天过程中 `.agentdeck/` 下的东西有哪些作用，特别是 rounds」。查实：**没有读者**（原读者是审核，已退场）、对聊天**与 db 完全重复**、且「多轮不覆盖」从未生效（聊天每轮恒 `1-*.md`、每轮覆盖）——真机 152 个目录 / 2.2 MB。按你选的 A+B 整块停写，判据换成反向的 `no-workdir-side-files.test.ts`；存量文件先不删 | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **「展开 / 收起」按钮位置不动（D371）**（2026-11，✅ 已实施） | 你报展开后收起按钮跑到左下。根因：正文 `pre` 是 `flex-basis:100%` 且排在按钮**前面** ⇒ 按钮被挤到下一行行首。把按钮块移到正文之前，两态都停在右上（实测 靠右 0 / 离顶 4） | [`./design/ui-style.md`](./design/ui-style.md) §2.9 |

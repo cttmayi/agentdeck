@@ -418,6 +418,10 @@ export async function renameConversation(id: string, title: string): Promise<voi
 
 /**
  * 删对话。**run 留着**（审计与成本统计还认得它），所以这里只重取对话列表。
+ *
+ * ★ D374：daemon 那边还会清掉**平台自己写进工作目录的东西**（`.agentdeck/`、
+ *   `attachments/`、注入物），agent 的产出保留——清完什么都不剩时连目录一起删。
+ *   那是服务端的事，界面不用跟着做，也没有要刷新的东西（目录不在这份 store 里）。
  */
 export async function deleteConversation(id: string): Promise<void> {
   await api(`/api/conversations/${id}`, { method: 'DELETE' })

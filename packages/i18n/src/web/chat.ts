@@ -553,10 +553,12 @@ export const chatText = {
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），
   //   那颗按钮随沉淀退场一起删了，词条也删（留着就是死词条，判据会红）。
   'chat.deleteConfirm': {
-    // ★ D373：补一句工作目录的去留——删对话**不动工作目录**（那里的产出可能是
-    //   人要的），但之前界面不说，使用者会以为一起没了，或者在删完之后才发现东西还在。
-    zh: '这个对话和它的全部轮次会被删掉。执行记录会留着（审计与成本统计还认得它）。工作目录（~/agentdeck-workspace/chat-<对话 id>/）和里面的产出不会被删。',
-    en: 'This conversation and all its turns will be deleted. The run records stay (audit and cost still know about them). Its work directory (~/agentdeck-workspace/chat-<id>/) and the outputs in it are NOT deleted.',
+    // ★ D373：补一句工作目录的去留——删对话**不动 agent 的产出**（那可能是人要的）。
+    // ★ D374：平台自己写进去的东西（`.agentdeck/`、`attachments/`）**会**清掉，
+    //   清完什么都不剩就把目录一起删掉；使用者自己指定过的目录一个字节都不动。
+    //   三句话是一件事的三个结果，缺任何一句，人就不知道删完之后磁盘上还剩什么。
+    zh: '这个对话和它的全部轮次会被删掉，执行记录会留着（审计与成本统计还认得它）。平台分配的工作目录里，平台自己写的东西（.agentdeck/、attachments/）会清掉、agent 的产出保留，没有产出就把目录一起删掉。你自己指定过的目录不动。',
+    en: 'This conversation and all its turns will be deleted; the run records stay (audit and cost still know about them). In the platform-allocated work directory, platform-written files (.agentdeck/, attachments/) are removed and agent outputs are kept — if nothing is left, the directory goes too. A work directory you specified yourself is left untouched.',
   },
   /**
    * ★ 分批第 203 批：上传文件到这段对话的工作目录（`uploads/`）。与沉淀页同一个控件

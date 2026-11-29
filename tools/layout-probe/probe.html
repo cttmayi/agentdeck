@@ -10159,6 +10159,24 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return rows.some((r) => r.managed)
         })()
 
+        /*
+         * ★★ D374：**`attachments/` 与 `material/` 也算平台注入物**。
+         *
+         * 它们不在 runtime 描述表里（不是某个 CLI 的约定），而是平台自己对每个 runtime
+         * 都写的东西，所以判据只能在这里量：夹具目录里真造了这两个目录，列出来时它们
+         * 必须带 `.managed`（弱化显示 + 排在产出后面）。少了这一条，将来谁把
+         * `managedPathsFor()` 里那两行删掉，界面就会把"平台自己铺进去的材料"说成
+         * agent 的产出——而人是拿这个判断"它做了什么"的。
+         */
+        facts['chat.filesPlatformMaterialManaged'] = (() => {
+          const rows = chatFilesRows()
+          const find = (name) => rows.find((r) => r.text.includes(name))
+          return {
+            attachments: find('attachments')?.managed ?? null,
+            material: find('material')?.managed ?? null,
+          }
+        })()
+
         facts['chat.filesOneLevelThenExpand'] = await (async () => {
           const panel = chatFilesPanel()
           if (!panel) return false
