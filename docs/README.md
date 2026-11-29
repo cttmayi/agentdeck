@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **把「去重」写进生成者资料（D387）**（2026-11，✅ 已实施） | 你说「让智能体生成者和编排生成者知道如何去重就可以了」。`principles.md` 原则 4 从"三选一存哪儿"改成五条：**先定去重单位 → 能按 id 比就别让模型判（给 grep 命令）→ 状态落固定目录 + 一行一期索引 → 四条防腐坏 → 能脚本化就脚本化**；新增 `examples/跨期去重.js`。这一节**刻意不提"文章"**（换形态也成立）。判据：`material-orchestration.test.ts` 新增两条（关键词齐全 + 该段禁词） | [`./material/orchestration/principles.md`](./material/orchestration/principles.md) 原则 4 |
 | **隔离 hook 不该挡技能脚本（D386）**（2026-11，✅ 已实施） | 你指出「是 claude code hook 本身的问题，不应该挡 SKILL 的工具执行」。查实：技能在受管配置目录的 `skills/`（工作目录之外），而 hook 只认工作目录 ⇒ 技能自带的脚本在 claude 下被判「越界」拒掉；codex 没有这套 hook，所以同一编排在 codex 上好好的。现在放行受管 `skills/`（其它受管文件与外部路径照旧拒）；判据在 `pre-tool-use.test.ts`；平台差异写进 `platform-compat.md` §10 | [`./design/platform-compat.md`](./design/platform-compat.md) §10 |
 | **编排模式下「启动方式」真的生效（D385）**（2026-11，✅ 已实施） | 你说「选择『新启动 · 原目录』不就解决了吗」——查出 D384 的编排分支**忽略 resumeMode**：界面能点、点了没反应（每次新屋）。现在三档与 agent 那条一致：`fresh` 新屋 / `fresh-same-dir`·`resume` 沿用上次那间屋 / 显式目录永远优先；编排无会话可续，界面补一句说明。判据：`workflow-from-task.test.ts` 新增（`fresh` 必须换目录、后两档必须同一间屋） | [`./design/chains.md`](./design/chains.md) |
 | **任务与定时任务都能用编排跑（D384）**（2026-11，✅ 已实施） | 你的要求：「先在任务和定时任务加上编排」。打通了反向的两个入口：`POST /api/issues/:id/run-workflow`（新建任务里选"用编排"，`{{task}}` = 任务描述/标题）+ 定时任务 `executorType: 'workflow'`（触发建任务 + 起编排）。两次入口共用一个 `startWorkflowRunForIssue`；并发守卫改为"上次那个任务还有没跑完的运行"。判据：`workflow-from-task.test.ts` 7 条 + 探针 `newtask.optionValueShape` | [`./design/chains.md`](./design/chains.md) |

@@ -197,6 +197,49 @@ describe('生成编排的原则（principles.md）', () => {
   })
 })
 
+
+/**
+ * ★★ D387：**跨期去重那一节必须与内容形态无关**。
+ *
+ * 使用者的要求原话：「选一篇文章，基于此发散写，不要选中同一篇」；问过一次
+ * 「未来是不是文章都不一定，写太死不好吧」。
+ *
+ * 所以这一节教的是**去重单位 + 代码判定 + 固定目录 + 防腐坏**，而不是"怎么去重一篇文章"：
+ *   · 必须出现「去重单位」「固定工作目录」「证据」「幂等」——这四样缺一不可；
+ *   · **不许在原则 4 那一段里出现「文章」**（写了就说明它又被写成了某个具体形态）。
+ *
+ * ⚠️ 只对"原则 4"那一段做这个检查：资料别处用「文章」举例子是正常的（原则 6 就在讲
+ *   交付物里的过程说明），全文件禁词会误伤。
+ */
+describe('★★ D387：跨期去重那一条与内容形态无关', () => {
+  const PRINCIPLES_PATH = fileURLToPath(
+    new URL('../../../docs/material/orchestration/principles.md', import.meta.url),
+  )
+  test('原则 4 里必须同时有"去重单位 / 固定工作目录 / 证据 / 幂等"，且不出现具体内容形态', async () => {
+    const md = await readFile(PRINCIPLES_PATH, 'utf8')
+    const start = md.indexOf('## 原则 4｜')
+    assert.ok(start >= 0, '找不到原则 4')
+    const next = md.indexOf('\n## 原则 5｜', start)
+    const section = md.slice(start, next < 0 ? undefined : next)
+    for (const kw of ['去重单位', '固定工作目录', '证据', '幂等']) {
+      assert.ok(section.includes(kw), `原则 4 里要谈到「${kw}」（否则生成者只会写"存个清单"）`)
+    }
+    // 教的是机制，不是某个内容形态：写死"文章/周报/视频"就会在换形态时失效
+    for (const word of ['文章', '周报', '视频']) {
+      assert.ok(
+        !section.includes(word),
+        `原则 4 里不该出现「${word}」——这条规则要跨内容形态成立（D387）`,
+      )
+    }
+  })
+
+  test('自检第 4 问要问到"去重单位"与"落在哪个固定目录"', async () => {
+    const md = await readFile(PRINCIPLES_PATH, 'utf8')
+    assert.match(md, /去重单位/, '自检里要问去重单位')
+    assert.match(md, /固定工作目录/, '自检里要问状态落在哪个固定目录')
+  })
+})
+
 describe('资料里的技能例子：目录名与 name 都是 kebab-case 且一致', () => {
   const AGENT_ROOT = fileURLToPath(new URL('../../../docs/material/agent/', import.meta.url))
   const SKILLS_ROOT = fileURLToPath(new URL('../../../docs/material/skill/', import.meta.url))
