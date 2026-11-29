@@ -1790,6 +1790,13 @@ daemon 主体里新增两个函数，与执行器同口径：
 
 #### 为什么必须是"命令"而不是"测试"
 
+> ★★ D377：**探针也在这条纪律之内**。`pnpm run probe:layout` 起的是**真的 daemon**（没有
+> 测试进程那道 `real-cli-guard`），所以夹具智能体一律钉 `runtimeKey: 'generic'`（假 `agent-cli`）。
+> 曾经有三个夹具没钉 ⇒ 每个探针真调 4 次 Claude Code（每次 ~22k prompt token），而它的配置隔离
+> 目录落在 `.cache/layout-probe/data/` 里、**每次探针都重造** ⇒ 事后完全查不到痕迹；使用者是在
+> 自己网关的监控里发现 `claude_code` 流量的。现在 `probe.realCliRuns` 读 daemon 的审计流水，
+> 任何一条 run 的 runtime 不是 `generic` 就红。
+
 两件事在我这台 macOS 上都复现不了；而本仓库的自动化测试**禁止调用真实 CLI**
 （NFR-T-01：会花使用者的额度、还可能让 agent 改文件）。两条约束叠起来只有一个结论：
 这件事需要一个**人工入口**——只读、免费、能整段复制粘贴回来。

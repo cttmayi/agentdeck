@@ -65,6 +65,11 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 ## 改代码前必须知道的硬约束
 
 1. **测试里绝不调用真实 CLI**（NFR-T-01）。会烧真实额度、可能让 agent 改文件。注入假的 `AgentBackend`（`DaemonOptions.backend`），GitHub 相关的注入 `fetchImpl`。
+   **探针（`pnpm run probe:layout`）同理**：它起的是一个**真的 daemon**（没有测试进程那道护栏），
+   所以夹具智能体必须钉 `runtimeKey: 'generic'`（**假 CLI**）——不钉就跟随那个一次性 daemon 的
+   全局默认，而那是**真的 claude**（D377：实测每个探针 4 条 run × ~22k prompt token，配置隔离
+   目录每次重造 ⇒ 事后查不到，使用者是在自己网关的监控里发现的）。判据 `probe.realCliRuns`
+   机器检查着：审计流水里任何一条 run 的 runtime 不是 generic 就红。
    ⚠️ **2026-11（D304）起这有机器护栏**：测试进程里适配器一旦要跑真 CLI 就当场抛错（`packages/agent-core/src/real-cli-guard.ts`）——给 `executablePath`（测试自己造的假 CLI，`makeFakeCli`）一律放行。另外 `/api/identity` 会报**每个已验证 runtime** 的可用性，夹具 daemon（注入了 `backend`）**不再探测**它们；要断言别的 runtime 可用，显式注入 `DaemonOptions.backends[key]`（桩在 `apps/daemon/src/testing/stub-runtime.ts`）。
 2. **测试临时目录建在仓库内 `.cache/test-tmp`**，不用系统 tmp。有一条自动检查（`tests/test-safety.test.ts`）：测试文件里**不许出现 `tmpdir()`**，也不许对危险目录做递归删除——来自一次真实事故。
 3. **注释与测试名写"为什么"，用中文**，包括踩过的坑（哪一版错了、错在哪、怎么发现的）。这是本仓库最主要的防复发手段——只写结论的注释留不住教训。

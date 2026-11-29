@@ -4493,6 +4493,26 @@ const CHECKS = [
     ok: (v) => v === true,
   },
   {
+    view: '探针',
+    key: 'probe.realCliRuns',
+    /**
+     * ★★★ D377：**探针里一次真 CLI 都不许跑**（NFR-T-01）。
+     *
+     * 使用者发现他那台机器的网关上有 `claude_code` 流量，追下去是**这个探针**每次
+     * 运行都真调了 Claude Code（夹具智能体没钉 runtimeKey ⇒ 跟随 daemon 的全局默认
+     * = 真的 claude）。这条判据读 daemon 的审计流水，任何一条非 generic 的 run 都红。
+     */
+    label:
+      '★★★ 探针里一次真 CLI 都不许跑（审计流水里每条 run 的 runtime 都必须是 generic）——夹具智能体没钉 runtimeKey 时，daemon 的全局默认是真 claude',
+    ok: (v) => !!v && v.counted > 0 && Array.isArray(v.runs) && v.runs.length === 0,
+    show: (v) =>
+      !v
+        ? '没量到'
+        : v.counted === null
+          ? `读不到审计流水：${String(v.reason ?? '')}`
+          : `${String(v.counted)} 条 run，非 generic 的：${v.runs.length === 0 ? '无' : v.runs.map((r) => `${String(r.runId)}(${String(r.runtime)})`).join(' ')}`,
+  },
+  {
     view: '聊天',
     key: 'chat.filesPlatformMaterialManaged',
     label:
@@ -6927,7 +6947,12 @@ try {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       // ⚠️ 2026-11（D127）：`role` 字段已从协议里删掉，传了会被 400 拒（夹具静默造不出来）。
-      body: JSON.stringify({ name: '探针用的执行者' }),
+      // ★★ D377：**`runtimeKey` 必须钉成 `generic`**（假 CLI）。不钉的话它跟随
+      //   这个一次性 daemon 的全局默认 = **真的 claude**：探针每跑一次就真调一次
+      //   Claude Code（实测 4 次、每次 ~22k prompt token），而且因为配置隔离落在
+      //   `.cache/layout-probe/data/claude-config/`（每次探针都重造）里，事后一点痕迹
+      //   都查不到。使用者是在自己的网关监控里发现这批流量的。
+      body: JSON.stringify({ name: '探针用的执行者', runtimeKey: 'generic' }),
     })
     if (!res.ok) log(yellow(`⚠ 造夹具 agent 失败（HTTP ${res.status}）——换默认那几条会空过`))
   } catch (err) {
@@ -6966,7 +6991,9 @@ try {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           // ⚠️ 2026-11（D127）：`role` 已删（见上）。
+          // ★★ D377：同「探针用的执行者」——不钉 runtimeKey 就会真调 claude。
           name: '探针用的技能执行者',
+          runtimeKey: 'generic',
           skillIds: [owned.id],
         }),
       })
@@ -7459,7 +7486,19 @@ try {
       const res = await fetch(`${base}/api/agents`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, instructions: '由 tools/layout-probe 造的夹具。' }),
+        /*
+         * ★★ D377：夹具智能体钉假 CLI（它们只用来量列表行高，不该起任何 run；
+         *   钉上之后即便将来某条判据真的发了一句话，也不会调到真 CLI）。
+         * ⚠️ 但**「短名」要留 `default`**：`agents.runtimeOptionsNoDefault` 那条判据
+         *   就是选它来量"runtime 选择器的选项与身份接口一致"——它若挂一个不在身份接口
+         *   里的 runtime（`generic`），界面会按"当前值"多画一个选项（界面是对的），
+         *   那条判据就红。它同样只被列出/被打开，不发任何一句话。
+         */
+        body: JSON.stringify({
+          name,
+          instructions: '由 tools/layout-probe 造的夹具。',
+          runtimeKey: name === '短名' ? 'default' : 'generic',
+        }),
       })
       if (!res.ok) {
         log(yellow(`⚠ 造夹具智能体失败（HTTP ${res.status}）——智能体页那两条长名字检查会空过`))
@@ -7568,6 +7607,51 @@ try {
     exitCode = 1
   } else {
     const { facts, errors } = parsed
+    /*
+     * ★★ D377：**探针里一次真 CLI 都不许跑**（NFR-T-01）。
+     *
+     * 原来这条纪律只靠"夹具智能体记得把 runtimeKey 改成 generic"来维持，而
+     * `探针用的执行者` / `探针用的技能执行者` 都没钉 ⇒ 它们跟随这个一次性 daemon 的
+     * 全局默认（**真的 claude**）⇒ 每次 `pnpm run probe:layout` 都会真调 Claude Code
+     * 4 次左右（每次 ~22k prompt token），而且配置隔离落在 `.cache/layout-probe/data/` 里、
+     * 下一次探针就被整个重造，**事后查不到任何痕迹**。使用者是在自己网关的监控里
+     * 发现这批 `claude_code` 流量的（2026-11-29）。
+     *
+     * 所以这里不靠"记得"：跑完之后**读 daemon 的审计流水**，只要有一条 run 的
+     * `runtimeDescriptorKey` 不是 `generic`，这条就红，并且把 runId 点出来。
+     */
+    facts['probe.realCliRuns'] = (() => {
+      const out = { counted: 0, runs: [] }
+      const auditDir = path.join(dataDir, 'logs', 'workspaces')
+      let workspaces = []
+      try {
+        workspaces = fs.readdirSync(auditDir)
+      } catch {
+        return { counted: null, runs: [], reason: '读不到 audir 目录' }
+      }
+      for (const ws of workspaces) {
+        const file = path.join(auditDir, ws, 'audit', 'audit.jsonl')
+        if (!fs.existsSync(file)) continue
+        const latest = new Map()
+        for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+          if (line.trim() === '') continue
+          let row
+          try {
+            row = JSON.parse(line)
+          } catch {
+            continue
+          }
+          if (row.op === 'put') latest.set(row.id, row.value)
+        }
+        for (const v of latest.values()) {
+          out.counted += 1
+          if (v.runtimeDescriptorKey !== 'generic') {
+            out.runs.push({ runId: v.runId, runtime: v.runtimeDescriptorKey })
+          }
+        }
+      }
+      return out
+    })()
     const failures = []
 
     for (const e of errors ?? []) failures.push({ view: '探针', label: e, got: null })
