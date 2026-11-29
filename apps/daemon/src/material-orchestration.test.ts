@@ -233,6 +233,36 @@ describe('★★ D387：跨期去重那一条与内容形态无关', () => {
     }
   })
 
+  test('★ D389：缺文件那一步不能省（grep -f 不存在的文件会静默当"没有材料"）', async () => {
+    const md = await readFile(PRINCIPLES_PATH, 'utf8')
+    const start = md.indexOf('## 原则 4｜')
+    const next = md.indexOf('\n## 原则 5｜', start)
+    const section = md.slice(start, next < 0 ? undefined : next)
+    /*
+     * 实测（`grep -vxF -f 不存在的文件 candidates.txt`）：报错、退出码 2、输出为空。
+     * 于是 `$new` 为空 ⇒ 看起来像"没有可选的"，与 4.4.4「没有新材料就如实说」撞在一起
+     * ——第一次运行就"什么都没做"，而且不报错。所以资料里必须同时给出**建文件**与
+     * **这条命令为什么会骗人**，否则生成者只会照抄那两行、然后在第一次运行就静默空转。
+     */
+    // ⚠️ 必须检查**那段命令本身**（代码块），不是整节：4.3 的说明里也提到了同一个
+    //    `touch`，只查 section 的话，把 4.2 命令里那一行删掉照样绿——这一条是我
+    //    第一版写漏的，实测（删行不红）才发现。
+    const codeBlock = /```bash\n([\s\S]*?)```/.exec(section)?.[1] ?? ''
+    assert.ok(
+      codeBlock.includes('touch _seen/seen.txt'),
+      '4.2 的命令里要有 `touch _seen/seen.txt`——缺文件时 grep 会静默返回空，看起来像"没有新材料"',
+    )
+    assert.ok(
+      codeBlock.includes('grep -vxF -f _seen/seen.txt'),
+      '4.2 的命令仍是那两行（取候选 + 幂等追加）',
+    )
+    assert.ok(/退出码\s*2|exit\s*2/.test(section), '要写清缺文件时是"退出码 2"，不是"没有材料"')
+    assert.ok(
+      section.includes('wc -l') && /产出文件数/.test(section),
+      '4.4.3 自检一致要给量法（`wc -l` 与产出文件数各数一遍），不能只说"要核对"',
+    )
+  })
+
   test('自检第 4 问要问到"去重单位"与"落在哪个固定目录"', async () => {
     const md = await readFile(PRINCIPLES_PATH, 'utf8')
     assert.match(md, /去重单位/, '自检里要问去重单位')
