@@ -257,8 +257,9 @@ export const tasksText = {
   //   那颗按钮随沉淀退场一起删了。
   'tasks.delete': { zh: '删除任务', en: 'Delete task' },
   'tasks.deleteConfirm': {
-    zh: '删除后，这条任务的执行记录（消息、审核结果、产物）会一起删掉，且无法找回。',
-    en: 'Deleting this task also removes all of its runs (messages, verdicts, artifacts), and it cannot be recovered.',
+    // ★ D373：与对话删除同一个口径——工作目录留着，界面要说出来。
+    zh: '删除后，这条任务的执行记录（消息、审核结果、产物）会一起删掉，且无法找回。工作目录（~/agentdeck-workspace/issue-<任务 id>/）和里面的产出不会被删。',
+    en: 'Deleting this task also removes all of its runs (messages, verdicts, artifacts), and it cannot be recovered. Its work directory (~/agentdeck-workspace/issue-<id>/) and the outputs in it are NOT deleted.',
   },
   'tasks.deleted': { zh: '任务已删除', en: 'Task deleted' },
 } as const satisfies TextCatalog

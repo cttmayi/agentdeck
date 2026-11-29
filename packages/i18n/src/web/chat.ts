@@ -553,8 +553,10 @@ export const chatText = {
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），
   //   那颗按钮随沉淀退场一起删了，词条也删（留着就是死词条，判据会红）。
   'chat.deleteConfirm': {
-    zh: '这个对话和它的全部轮次会被删掉。执行记录会留着（审计与成本统计还认得它）。',
-    en: 'This conversation and all its turns will be deleted. The run records stay (audit and cost still know about them).',
+    // ★ D373：补一句工作目录的去留——删对话**不动工作目录**（那里的产出可能是
+    //   人要的），但之前界面不说，使用者会以为一起没了，或者在删完之后才发现东西还在。
+    zh: '这个对话和它的全部轮次会被删掉。执行记录会留着（审计与成本统计还认得它）。工作目录（~/agentdeck-workspace/chat-<对话 id>/）和里面的产出不会被删。',
+    en: 'This conversation and all its turns will be deleted. The run records stay (audit and cost still know about them). Its work directory (~/agentdeck-workspace/chat-<id>/) and the outputs in it are NOT deleted.',
   },
   /**
    * ★ 分批第 203 批：上传文件到这段对话的工作目录（`uploads/`）。与沉淀页同一个控件

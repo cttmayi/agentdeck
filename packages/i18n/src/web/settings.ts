@@ -113,6 +113,35 @@ export const settingsText = {
   },
   'settings.compacted': { zh: '已压缩，省下 {size}', en: 'Compacted — freed {size}' },
   'settings.compactNothing': { zh: '没有需要压缩的日志', en: 'Nothing to compact' },
+  /*
+   * ★ D373：孤儿工作目录清理。
+   *
+   * 为什么给这张卡：删对话/删任务**不动工作目录**（那里是 agent 写出来的产出），
+   * 代价是 `~/agentdeck-workspace` 下会攒下没有入口的目录。清单一行说清"多少个、多大"，
+   * 删不删由人勾——平台不替人删文件。
+   * ⚠️ 不写解释段落（使用者口径）：清单本身 + 一句"这些目录的对话已删"就够了。
+   */
+  'settings.workdirHeading': { zh: '工作目录', en: 'Work directories' },
+  'settings.workdirOrphans': {
+    zh: '对应记录已删、目录还在：{count} 个 · {size}',
+    en: 'Records gone, directories still here: {count} · {size}',
+  },
+  'settings.workdirNone': { zh: '没有要去清理的目录', en: 'Nothing to clean up' },
+  'settings.workdirClean': { zh: '删除选中', en: 'Delete selected' },
+  'settings.workdirPickAll': { zh: '全选', en: 'Select all' },
+  'settings.workdirColDir': { zh: '目录', en: 'Directory' },
+  'settings.workdirColSize': { zh: '大小', en: 'Size' },
+  'settings.workdirTruncated': { zh: '（只列了一部分）', en: ' (partial list)' },
+  'settings.workdirConfirm': {
+    zh: '删除这 {count} 个目录（{size}）？里面的文件会一起消失，无法找回。',
+    en: 'Delete these {count} directories ({size})? The files inside will be gone for good.',
+  },
+  'settings.workdirCleaned': { zh: '已删 {count} 个目录，腾出 {size}', en: 'Deleted {count} directories — freed {size}' },
+  'settings.workdirRefused': { zh: '{name}：{why}', en: '{name}: {why}' },
+  'settings.workdirHint': {
+    zh: '这些目录的对话或任务已经删了，平台不会再用到它们。删除前请确认里面没有要留的产出。',
+    en: 'The conversations or tasks behind these are deleted and the platform will not use them again. Check for outputs you want before deleting.',
+  },
   'settings.costsTotalBefore': { zh: '总计 ', en: 'Total ' },
   'settings.runsCount': { zh: '{count} 次执行', en: '{count} run(s)' },
   'settings.runsWithoutUsage': {

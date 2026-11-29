@@ -27,6 +27,7 @@
   import { readSyncSettings, writeReportingEnabled } from '../lib/sync.ts'
   import { remote } from '../lib/remote.ts'
   import { showToast } from '../lib/view.ts'
+  import { askConfirm } from '../lib/confirm.ts'
   import { LOCALES, LOCALE_LABEL, isLocale, type Locale, type WebTextId } from '@agentdeck/i18n'
   import { locale, setLocale, t, tx } from '../lib/i18n.ts'
   import { setThemePref, themePref, type ThemePref } from '@agentdeck/ui'
@@ -123,6 +124,105 @@
     }
   }
 
+  /*
+   * **工作目录清理**（D373）。
+   *
+   * 删对话 / 删任务不动工作目录（那间屋里是 agent 写出来的产出）。代价是磁盘上
+   * 会攒下没有入口的 `chat-<id>` / `issue-<id>`。这里只做两件事：如实列出
+   * "对应记录已经删了"的目录 + 它多大，以及把使用者勾中的删掉。
+   *
+   * ★ 删是递归的 ⇒ 走平台自己的确认框（带数量与总大小），不静默执行；
+   * ★ 删完**立刻重拉**清单（CLAUDE.md 硬约束 10：写动作成功后界面跟着数据走）；
+   * ★ 被拒的那些（服务端每道闸都可能拒）连原因一起显示，不静默吞。
+   */
+  interface WorkDirOrphan {
+    name: string
+    path: string
+    kind: 'chat' | 'issue'
+    id: string
+    bytes: number
+    files: number
+    mtimeMs: number
+  }
+  interface WorkDirOrphanScan {
+    workRoot: string
+    items: WorkDirOrphan[]
+    totalBytes: number
+    truncated: boolean
+  }
+  let orphanScan: WorkDirOrphanScan | null = null
+  let orphanPicked: string[] = []
+  let orphanRefused: Array<{ name: string; why: string }> = []
+  let cleaningWorkdirs = false
+
+  async function loadOrphans(): Promise<void> {
+    try {
+      orphanScan = await api<WorkDirOrphanScan>('/api/workspace/workdir-orphans')
+      // 已经不在清单里的勾选要丢掉，否则删完之后旧的勾还挂着
+      const names = new Set(orphanScan.items.map((i) => i.name))
+      orphanPicked = orphanPicked.filter((n) => names.has(n))
+    } catch {
+      // 拿不到就不显示这一张（与日志占用同一个容错口径：不打扰别的设置）
+      orphanScan = null
+    }
+  }
+
+  function toggleOrphan(name: string): void {
+    orphanPicked = orphanPicked.includes(name)
+      ? orphanPicked.filter((n) => n !== name)
+      : [...orphanPicked, name]
+  }
+
+  function toggleAllOrphans(): void {
+    if (!orphanScan) return
+    orphanPicked =
+      orphanPicked.length === orphanScan.items.length ? [] : orphanScan.items.map((i) => i.name)
+  }
+
+  async function cleanOrphans(): Promise<void> {
+    if (!orphanScan || orphanPicked.length === 0) return
+    const pickedBytes = orphanScan.items
+      .filter((i) => orphanPicked.includes(i.name))
+      .reduce((sum, i) => sum + i.bytes, 0)
+    const ok = await askConfirm({
+      title: $t('settings.workdirClean'),
+      message: $t('settings.workdirConfirm', {
+        count: orphanPicked.length,
+        size: humanSize(pickedBytes),
+      }),
+      confirmLabel: $t('settings.workdirClean'),
+      danger: true,
+    })
+    if (!ok) return
+    cleaningWorkdirs = true
+    orphanRefused = []
+    try {
+      const out = await api<{
+        deleted: string[]
+        refused: Array<{ name: string; why: string }>
+        freedBytes: number
+      }>('/api/workspace/workdir-orphans/delete', {
+        method: 'POST',
+        body: JSON.stringify({ names: orphanPicked }),
+      })
+      orphanPicked = []
+      orphanRefused = out.refused
+      await loadOrphans() // ★ 界面跟着数据走
+      if (out.deleted.length > 0) {
+        showToast(
+          tx('settings.workdirCleaned', {
+            count: out.deleted.length,
+            size: humanSize(out.freedBytes),
+          }),
+        )
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      cleaningWorkdirs = false
+    }
+  }
+
   let email = ''
   let password = ''
 
@@ -163,6 +263,7 @@
       costsError = err instanceof Error ? err.message : String(err)
     }
     await loadLogStorage()
+    await loadOrphans()
     await refreshRemote()
     await loadReporting()
   })
@@ -413,6 +514,82 @@
     <p class="hint">
       {$t('settings.exportHintBefore')}<strong>{$t('settings.exportHintStrong')}</strong>{$t('settings.exportHintAfter')}
     </p>
+    </div>
+  </section>
+
+  <!-- ══════════ 工作目录 ══════════ -->
+  <!--
+    ★ D373：删对话 / 删任务**不动工作目录**（那间屋里是 agent 写出来的产出，可能是
+      人要的），代价是磁盘上会攒下没有入口的目录——界面不列、日志不写，只有 `ls` 才看得见。
+      这张卡把"记录已删、目录还在"的清单如实列出来，删不删由使用者勾：平台不替人删文件。
+  -->
+  <section class="main-panel" data-set-workdirs>
+    <header class="main-panel-head">
+      <h2>{$t('settings.workdirHeading')}</h2>
+    </header>
+    <div class="main-panel-body">
+      {#if !orphanScan}
+        <div class="skeleton"></div>
+      {:else if orphanScan.items.length === 0}
+        <p class="hint" data-workdir-none>{$t('settings.workdirNone')}</p>
+      {:else}
+        <p class="hint" data-workdir-total
+          >{$t('settings.workdirOrphans', {
+            count: orphanScan.items.length,
+            size: humanSize(orphanScan.totalBytes),
+          })}{orphanScan.truncated ? $t('settings.workdirTruncated') : ''}</p
+        >
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label={$t('settings.workdirPickAll')}
+                    checked={orphanPicked.length === orphanScan.items.length}
+                    onchange={() => toggleAllOrphans()}
+                  />
+                </th>
+                <th>{$t('settings.workdirColDir')}</th>
+                <th>{$t('settings.workdirColSize')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each orphanScan.items as item (item.name)}
+                <tr>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={item.name}
+                      checked={orphanPicked.includes(item.name)}
+                      onchange={() => toggleOrphan(item.name)}
+                    />
+                  </td>
+                  <td class="mono fs-xs" title={item.path}>{item.name}</td>
+                  <td class="fs-xs faint">{humanSize(item.bytes)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <!-- ★ 删除是**这张卡的动作**，不进栏头（设置页栏头只放 ghost 工具动作），也不做底栏 -->
+        <div class="field-row">
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={cleaningWorkdirs || orphanPicked.length === 0}
+            onclick={cleanOrphans}
+            >{cleaningWorkdirs ? $t('settings.compacting') : $t('settings.workdirClean')}</button
+          >
+        </div>
+        {#if orphanRefused.length > 0}
+          {#each orphanRefused as r (r.name)}
+            <p class="hint bad">{$t('settings.workdirRefused', { name: r.name, why: r.why })}</p>
+          {/each}
+        {/if}
+        <p class="hint">{$t('settings.workdirHint')}</p>
+      {/if}
     </div>
   </section>
 

@@ -4900,6 +4900,21 @@ const CHECKS = [
   },
   {
     view: '设置（2026-11）',
+    key: 'settings.workdirCard',
+    label:
+      '★ 「工作目录」卡在（D373：删对话/删任务**不动**工作目录 ⇒ 没有入口的目录必须有个看得见的地方）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '设置（2026-11）',
+    key: 'settings.workdirRows',
+    label:
+      '★★ 孤儿目录清单**行数 = 接口给的条数**（夹具造了 1 个；"卡片在但永远空着"会被这条抓住）',
+    ok: (v, f) => f['settings.workdirApiCount'] >= 1 && v === f['settings.workdirApiCount'],
+    show: (v, f) => `表里 ${v} 行　接口 ${f['settings.workdirApiCount']} 条`,
+  },
+  {
+    view: '设置（2026-11）',
     key: 'settings.reportingNeedsLogin',
     label: '★ 未登录时**没有**「上报给远端」开关（这份设定存在远端账号上，没登录就没有可写的对象——D306）',
     ok: (v) => v === true,
@@ -6356,6 +6371,19 @@ const dataDir = path.join(SCRATCH, 'data')
 const workRoot = path.join(SCRATCH, 'work')
 const profile = path.join(SCRATCH, 'chrome-profile')
 for (const d of [dataDir, workRoot, profile]) fs.mkdirSync(d, { recursive: true })
+
+/*
+ * ★ D373：设置页「工作目录」卡要量"记录已删、目录还在"的清单 ⇒ 夹具造一个孤儿目录。
+ *   名字必须过 daemon 侧的形状判定（`chat-<ULID>`，且那个 id 在库里不存在），
+ *   大小 > 0 才能证明它真的被统计了。
+ */
+{
+  // 26 位 Crockford base32，库里**不存在**这个对话 ⇒ 它一定是孤儿（这里不能调 `ulid()`：
+  // 那个 import 在下面几百行之后才发生）
+  const orphanWorkDir = path.join(workRoot, 'chat-01J00000000000000000000000')
+  fs.mkdirSync(orphanWorkDir, { recursive: true })
+  fs.writeFileSync(path.join(orphanWorkDir, 'out.md'), 'x'.repeat(2048))
+}
 
 const probeSrc = path.join(HERE, 'probe.html')
 const probeDst = path.join(WEB_DIST, PROBE_NAME)

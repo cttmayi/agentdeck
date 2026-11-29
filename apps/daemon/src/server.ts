@@ -171,6 +171,7 @@ import {
 } from './attachments.ts'
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { diffFileSets } from './text-diff.ts'
+import { removeWorkDirOrphans, scanWorkDirOrphans } from './workdir-orphans.ts'
 import {
   commitMine,
   compareMineRevisions,
@@ -2931,6 +2932,34 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       await store.insertWorkspace({ ...workspace, defaultRuntimeKey: trimmed, updatedAt: Date.now() })
       sendJson(res, 200, { runtimeKey: trimmed, detected: runtimeKey })
+      return
+    }
+
+    /**
+     * ★ D373：**孤儿工作目录**（对话/任务已删、目录还在磁盘上）。
+     *
+     * 删对话 / 删任务**不动工作目录**是刻意的（那里是 agent 写出来的产出），
+     * 代价是 `~/agentdeck-workspace` 下会攒下一批没有入口的目录。这里把
+     * "哪些是孤儿 + 多大"如实报出来，删不删由使用者勾——平台不替人删文件。
+     *
+     * `POST` 是递归删除，所以 daemon 侧会**再问一次实体在不在**（清单可能是
+     * 几秒前扫的），并把拒掉的名字连原因一起返回，不静默吞。
+     */
+    if (req.method === 'GET' && path === '/api/workspace/workdir-orphans') {
+      sendJson(res, 200, await scanWorkDirOrphans({ workRoot, store }))
+      return
+    }
+
+    if (req.method === 'POST' && path === '/api/workspace/workdir-orphans/delete') {
+      const body = (await readJsonBody(req)) as { names?: unknown }
+      if (!Array.isArray(body.names)) {
+        sendJson(res, 400, {
+          error: '需要 names（目录名字符串数组）',
+          code: 'names_required',
+        })
+        return
+      }
+      sendJson(res, 200, await removeWorkDirOrphans({ workRoot, names: body.names, store }))
       return
     }
 

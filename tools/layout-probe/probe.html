@@ -190,9 +190,15 @@
       ]
       /** 容器类：高度跟着内容/容器走（列表行、导航行、拖拽条、分组头），不是控件 */
       const CONTAINER = ['.list-row-main', '.nav-item', '.split-grip', '.list-group-head']
+      /*
+       * ★ D373：**勾选框 / 单选框不算"控件档"**——D322 已经把它们的宽高内距边框全部
+       *   交回浏览器原生渲染（`app.css` 里那条 `input[type=checkbox]`），它们没有
+       *   平台的档位可言。收进来只会把"三种来源"这条判据变成噪声（实测 13px 落进
+       *   `unexpected`）。文本框（30）照旧算。
+       */
       const clickable = [
         ...doc.querySelectorAll(
-          'button, a[href], select, input:not([type=hidden]), label[for], summary, [role=button]',
+          'button, a[href], select, input:not([type=hidden]):not([type=checkbox]):not([type=radio]), label[for], summary, [role=button]',
         ),
       ].filter((el) => {
         const r = el.getBoundingClientRect()
@@ -7132,6 +7138,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['settings.defaultRuntimeFirstIsAuto'] = drSelect
               ? drSelect.options[0]?.value === '' && /自动侦测/.test(drSelect.options[0].textContent)
               : null
+            /*
+             * ★ D373：**「工作目录」卡**——列出"记录已删、目录还在"的目录。
+             *
+             * 量的是**界面与接口一致**：夹具在 workRoot 里造了一个孤儿目录，接口报
+             * 1 条，表里就必须有 1 行。只量"卡片在"是不够的——空卡片（永远显示
+             * "没有要去清理的目录"）也能过，而那正是这个功能最容易退化成的东西。
+             */
+            const wdCard = d().querySelector('[data-set-workdirs]')
+            facts['settings.workdirCard'] = !!wdCard
+            let wdApiCount = 0
+            try {
+              const wdRes = await fetch('/api/workspace/workdir-orphans')
+              const wdJson = await wdRes.json()
+              wdApiCount = Array.isArray(wdJson.items) ? wdJson.items.length : 0
+            } catch {
+              wdApiCount = -1
+            }
+            await until(
+              () => d().querySelectorAll('[data-set-workdirs] tbody tr').length > 0,
+              60,
+            )
+            facts['settings.workdirApiCount'] = wdApiCount
+            facts['settings.workdirRows'] = wdCard
+              ? wdCard.querySelectorAll('tbody tr').length
+              : -1
             f.contentWindow.location.hash = '#/agents'
             await until(() => !!d().querySelector('.agent-row'), 60)
           }
