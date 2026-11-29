@@ -8115,14 +8115,40 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *   （使用者拍板："显示出来，只是置灰。保证界面一致性"）。
            *   所以这里分开给：可选的（enabled）与置灰的（disabled）。
            */
+          /*
+           * ★★ D384 修正：**下拉里现在是两组**（智能体 / 编排），所以这条事实只取
+           * `a:` 开头的那组——它量的就是"能接任务的人"（判据里"内置「助手」在"、
+           * "没接 task 的平台成员不在"说的都是人那一组）。混进编排的名字会让这条
+           * 判据的名义与内容对不上。
+           */
           facts['newtask.agentOptions'] = (() => {
             const sel = ntSelect()
             if (!sel) return null
             const all = [...sel.querySelectorAll('option')]
+            const agents = all.filter((o) => (o.getAttribute('value') ?? '').startsWith('a:'))
             return {
-              enabled: all.filter((o) => !o.disabled).map((o) => text(o)),
+              enabled: agents.filter((o) => !o.disabled).map((o) => text(o)),
               disabled: all.filter((o) => o.disabled).map((o) => text(o)),
             }
+          })()
+          /*
+           * ★★ D384 修正（使用者："在选择框里面，你给编排加了小字区分，没有给智能体加，
+           *   看起来不合理"）：**每个选项都得待在一个有名字的分组里**——只给其中一组加
+           *   分组名，读起来像"另一组是默认、这组是特例"，而它们是平级的两种"交给谁"。
+           *   `a`/`w` 是各分组里按值前缀数出来的条数，不依赖分组名被翻译成什么。
+           */
+          facts['newtask.executorGroups'] = (() => {
+            const sel = ntSelect()
+            if (!sel) return null
+            const dir = (o) => (o.getAttribute('value') ?? '').startsWith('a:') ? 'a' : 'w'
+            return [...sel.querySelectorAll('optgroup')].map((g) => {
+              const opts = [...g.querySelectorAll('option')]
+              return {
+                label: (g.getAttribute('label') ?? '').trim(),
+                a: opts.filter((o) => dir(o) === 'a').length,
+                w: opts.filter((o) => dir(o) === 'w').length,
+              }
+            })
           })()
           /*
            * ★★ D384：「交给谁」的下拉里现在**人也连同编排一起列**，选项值是复合串

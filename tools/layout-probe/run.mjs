@@ -390,6 +390,23 @@ const CHECKS = [
   },
   {
     view: '新建任务',
+    key: 'newtask.executorGroups',
+    label:
+      '★★ 「交给谁」里**每个选项都待在有名字的分组里**（智能体 / 编排两组平级；只给其中一组加分组名会被这条抓住）',
+    ok: (v) =>
+      Array.isArray(v) &&
+      v.length >= 1 &&
+      v.every((g) => typeof g.label === 'string' && g.label !== '') &&
+      v.some((g) => g.a >= 2) &&
+      // 有编排就得有"编排那一组"（没有编排时不强求）
+      (v.every((g) => g.w === 0) || v.some((g) => g.w > 0)),
+    show: (v) =>
+      Array.isArray(v)
+        ? v.map((g) => `${g.label}(人${String(g.a)}/编排${String(g.w)})`).join('　')
+        : String(v),
+  },
+  {
+    view: '新建任务',
     key: 'newtask.optionValueShape',
     label:
       '★★ 「交给谁」的选项值**都是复合值**（`a:<智能体 id>` / `w:<编排 id>`）——D384 之后同一个下拉里既有又有，前缀是"选的是人还是编排"的唯一区分',
