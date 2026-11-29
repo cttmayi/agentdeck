@@ -607,6 +607,13 @@ logs/daemon/daemon-2026-11-25.log   每行 [ISO 时间] 消息，按天切，留
   连"清平台残留"都不做——那间屋里的 `.agentdeck/`、`attachments/` 也可能是 B 的。
   同一份清单也喂给上面的孤儿目录：`usedDirs` 里的目录**不列出来、也拒删**
   （A 删掉之后它的名字形状与孤儿一模一样，不排掉就会劝人删掉 B 的家）。
+- ★★★ **D376："平台分配的目录"按名字判，不按 `workDir` 是否为空判**。D375 的 `auto` 是
+  "`workDir` 为 null，或等于**这个对话**的默认路径"——于是"B 把 `workDir` 手填成 A 的自动目录"
+  那种情形（`workDir` 非 null）被当成"使用者指定"：A、B 都删完，那间**空屋**还留着，还得人
+  再去孤儿清单里删一遍。现在 `auto` = **`workRoot` 的直接子目录 + 名字是 `chat-<ULID>` /
+  `issue-<ULID>`**（`workdir.ts` 的 `isPlatformAllocatedWorkDir`）。只认这两种前缀：
+  `run-` / `skill-draft-` / `memory-*` 目录的所有者可能是**还活着**的 run / 草稿。
+  **反向防线**：`issue-<ULID>` 目录若那个任务还在，算进 `sharedWith`（点名），一个字节都不动。
 - ★★ **D375：确认框不再念条件句**。原来那句"没有产出就把目录一起删掉"在真要删的
   那一刻等于什么都没说（使用者原话：「我点删除对话，为什么提示我会删除」）。
   现在界面先问 `GET /api/conversations/:id/delete-preview`（只读），按**四种真实结果**

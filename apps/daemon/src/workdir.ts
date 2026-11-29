@@ -1,6 +1,6 @@
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { Run, SubjectRef } from '@agentdeck/protocol'
 
 /**
@@ -81,6 +81,35 @@ const SUBJECT_PREFIX: Record<SubjectRef['type'], string> = {
  * （导入的历史数据、第三方写入的引用），一个没被过滤的 `../` 就会让工作目录
  * 跑到别的地方去。防御性检查写在这里的成本近乎为零，出事的成本是路径穿越。
  */
+/**
+ * ★★ D376：一个路径是不是**平台自己分配**的工作目录（`<workRoot>/chat-<ULID>`、
+ * `<workRoot>/issue-<ULID>`）。
+ *
+ * 为什么不能拿"等于我这个对话的默认路径"当作判据——使用者的原话：
+ * 「我先删除A，再删除B的时候，提示『工作目录 chat-… 是你自己指定的，不会被删』，
+ * 不合理，这是A自动生成的，应该要删除」。
+ *
+ * 那种情形里 B 的 `workDir` 是**非 null**（他把路径填成了 A 的自动目录），于是按
+ * "workDir 非 null = 使用者指定"判，B 删完那间空屋就永远留在磁盘上，还得等人去
+ * 孤儿清单里再删一遍——而它其实**从头到尾都是平台起的名字**。
+ *
+ * 判据只认两件事，都是可验证的事实：
+ *   ① 它是 `workRoot` 的**直接子目录**（再深的、或根本不在 workRoot 下的，一律不算）；
+ *   ② 名字是 `<前缀>-<ULID>`，且前缀是**由实体决定的那两种**（`chat` / `issue`）。
+ *      其它前缀（`run-` / `skill-draft-` / `memory-*`）不算：那些目录的所有者
+ *      可能是仍然活着的 run / 草稿，删了就等于删别人的家（它们的归属另行处理）。
+ */
+export const PLATFORM_WORK_DIR_RE = /^(chat|issue)-[0-9A-HJKMNP-TV-Z]{26}$/i
+
+export function isPlatformAllocatedWorkDir(path: string, workRoot: string): boolean {
+  const root = resolve(workRoot)
+  const rel = relative(root, resolve(path))
+  // `..` / 绝对路径（不同盘符时 `relative` 会回绝对路径）/ 多一层 ⇒ 不是我们分配的
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false
+  if (rel.includes('/') || rel.includes('\\')) return false
+  return PLATFORM_WORK_DIR_RE.test(rel)
+}
+
 export function sanitizeIdPart(id: string): string {
   const cleaned = id.replace(/[^A-Za-z0-9_-]/g, '_')
   // 全是非法字符时不能返回空串——空串会让 `join(root, '')` 变成根本身，

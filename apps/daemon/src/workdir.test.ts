@@ -10,6 +10,7 @@ import {
   defaultWorkRoot,
   ensureWorkDir,
   fallbackWorkRoot,
+  isPlatformAllocatedWorkDir,
   migrateLegacyWorkRoot,
   resolveWorkDir,
   sanitizeIdPart,
@@ -468,5 +469,40 @@ describe('★ 旧工作目录的一次性迁移', () => {
       await cleanup(dataDir)
       await cleanup(homeDir)
     }
+  })
+})
+
+/**
+ * ★★ D376：**"这个路径是不是平台自己分配的"**。
+ *
+ * 使用者报的那件事：A 是自动目录，B 的 `workDir` 被填成了 A 的目录（非 null）。
+ * 按"workDir 非 null = 使用者指定"判，A、B 都删完之后那间**空屋**会永远留着——
+ * 而它的名字从头到尾都是平台起的。所以判据换成"名字形状 + 在 workRoot 下一层"。
+ *
+ * 反向也要钉住：**别把使用者的目录认成我们的**（那会被当成"可以删的家"）。
+ */
+describe('★★ D376：是不是平台分配的目录', () => {
+  const root = join('/tmp', 'ws-root')
+  const ulid1 = '01M8K2GYJ6X50YP9H4Q1RRZEC2'
+
+  test('平台起的那两种名字（chat / issue）且就在 workRoot 下一层 ⇒ 是', () => {
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${ulid1}`), root), true)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `issue-${ulid1}`), root), true)
+    // 大小写不敏感（ULID 的 Crockford 字母小写也算）
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${ulid1.toLowerCase()}`), root), true)
+  })
+
+  test('★★★ 使用者的目录一律不算：别的名字 / 多一层 / 不在 workRoot 下', () => {
+    assert.equal(isPlatformAllocatedWorkDir(join(root, 'my-project'), root), false)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-not-a-ulid`), root), false)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, 'src', `chat-${ulid1}`), root), false)
+    assert.equal(isPlatformAllocatedWorkDir('/Users/someone/repo', root), false)
+    // 不是由实体决定的前缀：那些目录的所有者可能是还活着的 run / 草稿
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `run-${ulid1}`), root), false)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `skill-draft-${ulid1}`), root), false)
+    // workRoot 本身也不是
+    assert.equal(isPlatformAllocatedWorkDir(root, root), false)
+    // `..` 出去的不算
+    assert.equal(isPlatformAllocatedWorkDir(join(root, '..', `chat-${ulid1}`), root), false)
   })
 })

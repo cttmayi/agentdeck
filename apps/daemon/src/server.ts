@@ -239,7 +239,7 @@ import {
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
-import { resolveWorkDir } from './workdir.ts'
+import { isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { listDir } from './fs-browse.ts'
 import { memoryRootFor, syncMemoryMirror } from './memory-files.ts'
 import {
@@ -1467,24 +1467,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    */
   const chatWorkDirsOf = async (
     conversation: Conversation,
-  ): Promise<{ dirs: string[]; auto: boolean }> => {
+  ): Promise<Array<{ dir: string; auto: boolean }>> => {
     const dir = resolveWorkDir({
       requested: conversation.workDir,
       subject: { type: 'conversation', id: conversation.id },
       fallbackId: conversation.id,
       workRoot,
     }).path
-    const autoDir = join(workRoot, `chat-${conversation.id}`)
-    const explicitDir = conversation.workDir?.trim() ?? null
-    const auto = explicitDir === null || resolve(explicitDir) === resolve(autoDir)
-    const dirs = new Set<string>([dir])
-    if (auto) {
+    /*
+     * ★ D376：`auto` 判的**不是**"等不等于我这个对话的默认路径"，而是
+     * "这个路径是不是平台自己起的名字"（`<workRoot>/chat-<ULID>` / `issue-<ULID>`）。
+     * 反例（使用者实测）：B 的 workDir 非 null，但填的是 A 的自动目录 ⇒ 按"非 null
+     * = 你指定的"判，A、B 都删完之后那间空屋会永远留着，还得人再去清单里删一遍。
+     */
+    const out = [{ dir, auto: isPlatformAllocatedWorkDir(dir, workRoot) }]
+    if (conversation.workDir === null || out[0]!.auto) {
       const lastTurn = await store.lastChatTurnWithRun(conversation.id).catch(() => null)
       const lastRun = lastTurn?.runId ? await store.getRun(lastTurn.runId).catch(() => null) : null
       const ranDir = lastRun?.workDir
-      if (ranDir && basename(ranDir) === `chat-${conversation.id}`) dirs.add(ranDir)
+      // 历史 root：只认名字形状与这个对话对得上的那种（换过 work-root 时才会出现）
+      if (ranDir && basename(ranDir) === `chat-${conversation.id}` && ranDir !== dir) {
+        out.push({ dir: ranDir, auto: isPlatformAllocatedWorkDir(ranDir, workRoot) })
+      }
     }
-    return { dirs: [...dirs], auto }
+    return out
   }
 
   /**
@@ -1522,14 +1528,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const cleanupPlansOf = async (
     conversation: Conversation,
   ): Promise<{ auto: boolean; plans: WorkDirPlan[] }> => {
-    const { dirs, auto } = await chatWorkDirsOf(conversation)
+    const dirs = await chatWorkDirsOf(conversation)
     const agent = await store.getAgentById(conversation.agentId).catch(() => null)
     const managed = await managedPathsOf(agent)
     const others = (await store.listConversations(workspaceId).catch(() => [])).filter(
       (other) => other.id !== conversation.id,
     )
     const plans: WorkDirPlan[] = []
-    for (const dir of dirs) {
+    for (const { dir, auto } of dirs) {
       const sharedWith: WorkDirUser[] = []
       for (const other of others) {
         const otherDir = resolveWorkDir({
@@ -1540,9 +1546,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }).path
         if (resolve(otherDir) === resolve(dir)) sharedWith.push({ id: other.id, title: other.title })
       }
+      /*
+       * 同一个目录也可能是**一个任务的**家（`issue-<ULID>`）：那种情形下它当然不算孤儿，
+       * 也不该被清——`issue` 记录还在用一个空目录，和"没人用了"是两件事。
+       */
+      const issueId = /^issue-([0-9A-HJKMNP-TV-Z]{26})$/i.exec(basename(dir))?.[1]
+      if (issueId) {
+        const issue = await store.getIssue(issueId as Issue['id']).catch(() => null)
+        if (issue && issue.workspaceId === workspaceId) {
+          sharedWith.push({ id: issue.id as string, title: issue.title })
+        }
+      }
       plans.push(await planWorkDirCleanup({ workDir: dir, managed, auto, sharedWith }))
     }
-    return { auto, plans }
+    return { auto: plans.length > 0 ? plans[0]!.auto : false, plans }
   }
 
   /**
