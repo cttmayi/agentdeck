@@ -258,9 +258,13 @@ export const tasksText = {
   'tasks.delete': { zh: '删除任务', en: 'Delete task' },
   'tasks.deleteConfirm': {
     // ★ D373：与对话删除同一个口径——agent 的产出不会被删。
-    // ★ D380：任务侧也补上了"平台自己写的会清掉、没有产出就连目录删"（与对话 D374 同规则）。
-    zh: '删除后，这条任务的执行记录（消息、审核结果、产物）会一起删掉，且无法找回。平台分配的工作目录（~/agentdeck-workspace/issue-<任务 id>/）里，平台自己写的东西会清掉、agent 的产出保留；没有产出就把目录一起删掉。你自己指定过的目录不动。',
-    en: 'Deleting this task also removes all of its runs (messages, verdicts, artifacts), and it cannot be recovered. In the platform-allocated work directory (~/agentdeck-workspace/issue-<id>/), platform-written files are removed and agent outputs are kept — if nothing is left, the directory goes too. A work directory you specified yourself is left untouched.',
+    // ★ D380：任务侧也补上了"平台自己写的会清掉、没有产出就连目录删"。
+    // ★★ D383：**工作目录那一句不再写死在这里**——使用者报的那条任务，它的目录其实是
+    //   另一个任务的（还被另外 7 条 run 共用），写死"issue-<任务 id>"等于说错。
+    //   现在由 `GET /api/issues/:id/delete-preview` 算出来、按真实结果补一句
+    //   （与删对话共用 `workDirSentence`，见 `apps/web/src/lib/delete-preview.ts`）。
+    zh: '删除后，这条任务的执行记录（消息、审核结果、产物）会一起删掉，且无法找回。',
+    en: 'Deleting this task also removes all of its runs (messages, verdicts, artifacts), and it cannot be recovered.',
   },
   'tasks.deleted': { zh: '任务已删除', en: 'Task deleted' },
 } as const satisfies TextCatalog

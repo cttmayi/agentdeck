@@ -22,6 +22,8 @@ import ListRow from '../components/ListRow.svelte'
   import EntityId from '../components/EntityId.svelte'
   import WorkflowRunView from '../components/WorkflowRunView.svelte'
   import { askConfirm } from '../lib/confirm.ts'
+  import { taskDeleteConfirmMessage } from '../lib/task-delete-confirm.ts'
+  import type { DeletePreview } from '../lib/delete-preview.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import { isTerminalRunStatus, runStatusClass, runStatusKey } from '../lib/run-status.ts'
   import { finalResultText } from '../lib/final-output.ts'
@@ -597,11 +599,24 @@ import ListRow from '../components/ListRow.svelte'
    * "无法找回"，这里也只做一件事：调接口 + 重取两份列表。
    */
   async function removeTask(id: string): Promise<void> {
+    /*
+     * ★★★ D383：先问服务端"删这条任务会动到什么"，再让确认框按**真实结果**说话。
+     *
+     * 写死的那句文案说的是"平台分配的工作目录（issue-<任务 id>/）"——而使用者那条
+     * 任务的目录其实是**另一个任务的**（还被另外 7 条 run 共用）。那种情况下平台什么
+     * 都不动，文案却让人以为"这是它的家、删了没事"。拿不到预告就退化成不承诺的那句。
+     */
+    let preview: DeletePreview | null = null
+    try {
+      preview = await api<DeletePreview>(`/api/issues/${encodeURIComponent(id)}/delete-preview`)
+    } catch {
+      preview = null
+    }
     // ★ 平台自己的确认框（居中），不是 `window.confirm`——理由见 `lib/confirm.ts`
     if (
       !(await askConfirm({
         title: $t('tasks.delete'),
-        message: $t('tasks.deleteConfirm'),
+        message: taskDeleteConfirmMessage((key, params) => $t(key, params), preview),
         confirmLabel: $t('tasks.delete'),
         danger: true,
       }))

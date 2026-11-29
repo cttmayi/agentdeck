@@ -425,6 +425,87 @@ describe('DELETE /api/issues/:id', () => {
     await assert.rejects(() => access(emptyDir), '没有产出 ⇒ 目录整个删掉')
   })
 
+  test('★★★ D383：任务用着**别人的**目录（别的任务还在用）⇒ 预告点名、真删一个字节都不动', async () => {
+    /*
+     * 使用者报的现场（真库）：任务「LLM 应用与 Agentic 系统 - 19」唯一一条 run 的
+     * workDir 是 `issue-01M7B0CA…`——**另一个任务的自动目录**，而那间屋还被另外 7 条
+     * run（任务 13–18）用着。按"只看对话"的占用判定，这里会被当成"平台分配、没别人用"
+     * ⇒ 清残留、甚至把目录整个删掉，把别人的家连锅端。
+     */
+    const workRoot = join(dataDir, 'work')
+    const ownerIssue = ulid()
+    const borrowerIssue = ulid()
+    for (const [id, title] of [
+      [ownerIssue, '目录的主人'],
+      [borrowerIssue, '借别人目录的任务'],
+    ] as const) {
+      await daemon.store.insertIssue({
+        id: id as never,
+        workspaceId: WS,
+        title,
+        description: '',
+        status: 'todo',
+        assignee: null,
+        labels: [],
+        priority: 'none',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        source: null,
+      })
+    }
+    const sharedDir = join(workRoot, `issue-${ownerIssue}`)
+    await mkdir(join(sharedDir, '.agentdeck'), { recursive: true })
+    await writeFile(join(sharedDir, '.agentdeck', 'x.md'), 'x', 'utf8')
+    await writeFile(join(sharedDir, 'report.html'), 'x', 'utf8')
+
+    // 两条 run：主人一条、借的人一条，**同一个工作目录**
+    const now = Date.now()
+    for (const [runId, issueId] of [
+      ['r-owner' as string, ownerIssue],
+      ['r-borrow' as string, borrowerIssue],
+    ] as const) {
+      await daemon.store.insertRun({
+        id: runId as Run['id'],
+        workspaceId: WS,
+        kind: 'execute',
+        status: 'completed',
+        agentId: 'agent-x' as Run['agentId'],
+        subject: { type: 'issue', id: issueId },
+        trigger: 'assignment',
+        derivedFrom: null,
+        chainDepth: 0,
+        skillRefs: [],
+        workDir: sharedDir,
+        waitReason: null,
+        sessionId: null,
+        attempt: 1,
+        maxAttempts: 2,
+        failureReason: null,
+        usage: null,
+        queuedAt: now,
+        dispatchedAt: now,
+        startedAt: now,
+        finishedAt: now,
+      } as never)
+    }
+
+    const preview = (await (
+      await fetch(`${daemon.url}/api/issues/${borrowerIssue}/delete-preview`)
+    ).json()) as { plans: Array<{ workDir: string; willRemoveDir: boolean; skipped: string | null; sharedWith: Array<{ title: string }> }> }
+    const plan = preview.plans.find((p) => p.workDir === sharedDir)
+    assert.ok(plan, `预告里要出现共用目录（实际：${JSON.stringify(preview.plans.map((p) => p.workDir))}）`)
+    assert.equal(plan.willRemoveDir, false, '★ 别人的目录不许判成"可以删"')
+    assert.deepEqual(
+      plan.sharedWith.map((u) => u.title),
+      ['目录的主人'],
+      '要点名是谁在用它（不能只说"有人在用"）',
+    )
+
+    assert.equal((await del(`/api/issues/${borrowerIssue}`)).status, 200)
+    // 连"清平台残留"都不做：`.agentdeck/` 与产物原样在（那是别人的家）
+    assert.deepEqual((await readdir(sharedDir)).sort(), ['.agentdeck', 'report.html'])
+  })
+
   test('★ 别的 workspace 的任务一律当"不存在"（404）', async () => {
     await daemon.store.insertIssue({
       id: 'i-other' as never,

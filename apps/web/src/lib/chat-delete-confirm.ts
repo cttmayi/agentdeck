@@ -1,4 +1,5 @@
 import type { TextParams, WebTextId } from '@agentdeck/i18n'
+import { workDirSentence, type DeletePreview } from './delete-preview.ts'
 
 /**
  * **删对话的确认框该说什么**（D375）。
@@ -26,29 +27,15 @@ import type { TextParams, WebTextId } from '@agentdeck/i18n'
  * ⚠️ 拿不到预告时退化成一句不承诺的话——**不要**在这时候猜"可能会删/可能不删"：
  *    猜错的那一半会让人以为自己的产出保住了。
  */
-export interface WorkDirPlanView {
-  workDir: string
-  exists: boolean
-  auto: boolean
-  sharedWith: Array<{ id: string; title: string }>
-  platformPaths: string[]
-  outputs: string[]
-  willRemoveDir: boolean
-  skipped: string | null
-}
-
-export interface DeletePreview {
-  auto: boolean
-  plans: WorkDirPlanView[]
-}
+/*
+ * ★ D383：类型与"工作目录那一句"搬到了 `delete-preview.ts`——任务删除（`task-delete-confirm.ts`）
+ * 用的是**同一套话术**（它也可能是"目录被别的任务用着"），两份各写一份迟早就漂。
+ * 这里 re-export 一次，老的 import 不用改。
+ */
+export type { DeletePreview, WorkDirPlanView } from './delete-preview.ts'
+export { shortDir, workDirSentence } from './delete-preview.ts'
 
 type Translate = (key: WebTextId, params?: TextParams) => string
-
-/** 一句话里只说目录名（完整路径太长，把对话框挤满；人认得出自己的目录名）。 */
-function shortDir(path: string): string {
-  const parts = path.split(/[/\\]/).filter((p) => p !== '')
-  return parts[parts.length - 1] ?? path
-}
 
 /**
  * 拼出确认框的正文。
@@ -56,36 +43,5 @@ function shortDir(path: string): string {
  * `preview === null` = 拿不到预告（服务端挂了 / 老版本 daemon）⇒ 只说不承诺的那句。
  */
 export function deleteConfirmMessage(t: Translate, preview: DeletePreview | null): string {
-  const base = t('chat.deleteConfirm')
-  if (preview === null || preview.plans.length === 0) {
-    return `${base} ${t('chat.deleteWorkDirUnknown')}`
-  }
-  const plans = preview.plans
-  const main = plans[0] as WorkDirPlanView
-  /**
-   * 优先级是有意的（同一件事只能落一个结局）：
-   * 别人在用 > 没有产出（会删） > 有产出（会留） > 自己指定 > 不存在。
-   * 最后那条理论上与"自己指定"互斥（自己指定的目录也报目录不存在），
-   * 但两者说的是不同的事，所以按 skipped 的具体原因分开说。
-   */
-  const shared = plans.find((plan) => plan.sharedWith.length > 0)
-  if (shared) {
-    return `${base} ${t('chat.deleteWorkDirShared', {
-      name: shortDir(shared.workDir),
-      title: shared.sharedWith.map((user) => user.title || user.id).join('、'),
-    })}`
-  }
-  const explicit = plans.find((plan) => plan.skipped === '使用者指定的工作目录，原样不动')
-  if (explicit) {
-    return `${base} ${t('chat.deleteWorkDirExplicit', { name: shortDir(explicit.workDir) })}`
-  }
-  if (!plans.some((plan) => plan.exists)) {
-    return `${base} ${t('chat.deleteWorkDirMissing', { name: shortDir(main.workDir) })}`
-  }
-  const removing = plans.find((plan) => plan.willRemoveDir)
-  if (removing) {
-    return `${base} ${t('chat.deleteWorkDirRemoved', { name: shortDir(removing.workDir) })}`
-  }
-  const count = plans.reduce((sum, plan) => sum + plan.outputs.length, 0)
-  return `${base} ${t('chat.deleteWorkDirKept', { name: shortDir(main.workDir), count })}`
+  return `${t('chat.deleteConfirm')} ${workDirSentence(t, preview)}`
 }

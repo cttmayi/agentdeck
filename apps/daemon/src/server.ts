@@ -1517,6 +1517,134 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   }
 
   /**
+   * 这个任务**实际用到**哪些目录（D380/D383）：默认的 `issue-<id>` + 它名下每条 run 的
+   * `workDir`（**可能不是它自己的目录**——使用者那个任务唯一那条 run 就落在另一个任务的
+   * 自动目录里；这就是"目录被别的任务复用"的来源）。
+   */
+  const issueWorkDirsOf = async (issue: Issue): Promise<string[]> => {
+    const dirs = new Set<string>()
+    dirs.add(
+      resolveWorkDir({ subject: { type: 'issue', id: issue.id }, fallbackId: issue.id as string, workRoot })
+        .path,
+    )
+    const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
+    for (const run of page?.items ?? []) {
+      if (run.workDir === null || run.workDir === undefined) continue
+      if (await runBelongsToIssue(store, run, issue.id)) dirs.add(run.workDir)
+    }
+    return [...dirs]
+  }
+
+  /**
+   * ★★ D380/D383：删这个任务时，它的目录**会变成什么样**（只看，不动手）。
+   *
+   * `dirs` 由调用方给（DELETE 那边在删 run 之前就把 run.workDir 收集好了；
+   * 预告那边自己算一遍）。返回的 plans 与对话侧同一个形状，界面按同一套话术说。
+   */
+  const issueCleanupPlansOf = async (
+    issue: Issue,
+    dirs: Iterable<string>,
+  ): Promise<WorkDirPlan[]> => {
+    const agent =
+      issue.assignee?.type === 'agent'
+        ? await store.getAgentById(issue.assignee.id as Agent['id']).catch(() => null)
+        : null
+    const managed = await managedPathsOf(agent)
+    const plans: WorkDirPlan[] = []
+    for (const dir of new Set(dirs)) {
+      plans.push(
+        await planWorkDirCleanup({
+          workDir: dir,
+          managed,
+          auto: isPlatformAllocatedWorkDir(dir, workRoot),
+          sharedWith: await workDirUsersOf(dir, { issueId: issue.id as string }),
+        }),
+      )
+    }
+    return plans
+  }
+
+  /**
+   * ★★★ D383：**一个目录被谁用着**——对话的 `workDir` 指着它，或者**别的 run** 用过它。
+   *
+   * 为什么必须有第二类：使用者报的那个任务（「LLM 应用与 Agentic 系统 - 19」）唯一那条 run
+   * 的 `workDir` 是 `issue-01M7B0CA…`——**另一个任务的自动目录**，而那间屋还被另外 7 条
+   * run（任务 13–18）用着。只看对话的话，这里会判成"平台分配的、没别人用" ⇒ 清残留、
+   * 甚至把整个目录删掉，把另外 7 个任务的家连锅端。
+   *
+   * `exclude` = 正在被删的那个对象（它自己的 run / 它自己的 workDir 不算"别人在用"）。
+   */
+  const workDirUsersOf = async (
+    dir: string,
+    exclude: { conversationId?: string; issueId?: string },
+  ): Promise<WorkDirUser[]> => {
+    const users: WorkDirUser[] = []
+    const seen = new Set<string>()
+    const push = (id: string, title: string, kind: string): void => {
+      const key = `${kind}:${id}`
+      if (seen.has(key)) return
+      seen.add(key)
+      users.push({ id, title })
+    }
+    for (const other of await store.listConversations(workspaceId).catch(() => [])) {
+      if (other.id === exclude.conversationId) continue
+      const otherDir = resolveWorkDir({
+        requested: other.workDir,
+        subject: { type: 'conversation', id: other.id },
+        fallbackId: other.id,
+        workRoot,
+      }).path
+      if (resolve(otherDir) === resolve(dir)) push(other.id, other.title, 'conversation')
+    }
+    const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
+    for (const run of page?.items ?? []) {
+      if (run.workDir === null || run.workDir === undefined) continue
+      if (resolve(run.workDir) !== resolve(dir)) continue
+      const owner = await runOwnerOf(run)
+      if (owner === null) continue
+      if (owner.kind === 'issue' && owner.id === exclude.issueId) continue
+      if (owner.kind === 'conversation' && owner.id === exclude.conversationId) continue
+      push(owner.id, owner.title, owner.kind)
+    }
+    /*
+     * ⚠️ 名字形状本身就是答案的那一类：`issue-<ULID>` 是**那个任务**的家。
+     * 只靠 run 找不够——一条 run 都还没跑过的任务也有自己的目录（`ensureWorkDir`
+     * 在受理时就建了），它照样算"有人在用"。
+     */
+    const issueIdOf = /^issue-([0-9A-HJKMNP-TV-Z]{26})$/i.exec(basename(dir))?.[1]
+    if (issueIdOf && issueIdOf !== exclude.issueId) {
+      const issue = await store.getIssue(issueIdOf as Issue['id']).catch(() => null)
+      if (issue && issue.workspaceId === workspaceId) push(issue.id as string, issue.title, 'issue')
+    }
+    return users
+  }
+
+  /**
+   * 一条 run 的**所有者**（顺着 `derivedFrom` 链找到那个任务/对话的标题）。
+   *
+   * 审核/返工那条链上的 run，subject 是上一条 run 的 id——按"文件名/目录名"看它像
+   * 独立的东西，其实是同一条任务的一部分。D383 的占用判定要按**所有者**算，否则
+   * "同一条任务自己的一串 run"会被当成"别人在用"。
+   */
+  const runOwnerOf = async (run: Run): Promise<{ kind: 'issue' | 'conversation'; id: string; title: string } | null> => {
+    let cursor: Run | null = run
+    for (let depth = 0; depth < 3 && cursor; depth += 1) {
+      const subject: Run['subject'] = cursor.subject
+      if (subject.type === 'issue') {
+        const issue = await store.getIssue(subject.id as Issue['id']).catch(() => null)
+        return issue ? { kind: 'issue', id: issue.id as string, title: issue.title } : null
+      }
+      if (subject.type === 'conversation') {
+        const conv = await store.getConversation(subject.id as ConversationId).catch(() => null)
+        return conv ? { kind: 'conversation', id: conv.id as string, title: conv.title } : null
+      }
+      if (subject.type !== 'run') return null
+      cursor = await store.getRun(subject.id as Run['id']).catch(() => null)
+    }
+    return null
+  }
+
+  /**
    * ★★ D375：删这个对话时，那些目录**会变成什么样**（只看，不动手）。
    *
    * 为什么要先算：确认框要把真实结果说出来——"里面还有 3 项产出，会留着" /
@@ -1531,32 +1659,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const dirs = await chatWorkDirsOf(conversation)
     const agent = await store.getAgentById(conversation.agentId).catch(() => null)
     const managed = await managedPathsOf(agent)
-    const others = (await store.listConversations(workspaceId).catch(() => [])).filter(
-      (other) => other.id !== conversation.id,
-    )
     const plans: WorkDirPlan[] = []
     for (const { dir, auto } of dirs) {
-      const sharedWith: WorkDirUser[] = []
-      for (const other of others) {
-        const otherDir = resolveWorkDir({
-          requested: other.workDir,
-          subject: { type: 'conversation', id: other.id },
-          fallbackId: other.id,
-          workRoot,
-        }).path
-        if (resolve(otherDir) === resolve(dir)) sharedWith.push({ id: other.id, title: other.title })
-      }
-      /*
-       * 同一个目录也可能是**一个任务的**家（`issue-<ULID>`）：那种情形下它当然不算孤儿，
-       * 也不该被清——`issue` 记录还在用一个空目录，和"没人用了"是两件事。
-       */
-      const issueId = /^issue-([0-9A-HJKMNP-TV-Z]{26})$/i.exec(basename(dir))?.[1]
-      if (issueId) {
-        const issue = await store.getIssue(issueId as Issue['id']).catch(() => null)
-        if (issue && issue.workspaceId === workspaceId) {
-          sharedWith.push({ id: issue.id as string, title: issue.title })
-        }
-      }
+      // ★ D383：占用判定统一走 `workDirUsersOf`（对话的 workDir + 别的 run 的所有者）
+      const sharedWith = await workDirUsersOf(dir, { conversationId: conversation.id })
       plans.push(await planWorkDirCleanup({ workDir: dir, managed, auto, sharedWith }))
     }
     return { auto: plans.length > 0 ? plans[0]!.auto : false, plans }
@@ -4725,6 +4831,28 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 不删）。与 run 的删除不同，这里**没有"运行中不能删"的闸**：任务删除
     // 先把还在跑的 run 取消掉（与「放弃」同一处副作用），再删——否则一条
     // 正在烧 token 的任务会在删除的瞬间变成"看不见的正在跑"。
+    /**
+     * ★★★ D383：**删这条任务会动到什么**（确认框用）。
+     *
+     * 原来任务侧的确认文案是**写死的**：「平台分配的工作目录（~/agentdeck-workspace/
+     * issue-<任务 id>/）…」——使用者那条任务的 run 实际落在**另一个任务的**目录里
+     * （`issue-01M7B0CA…`，还被另外 7 条 run 共用），这句话把他说懵了，而且按那句话
+     * 去理解会以为"这是它的家、删了没事"。现在与对话侧同一个做法：先算预告，
+     * 界面按**真实结果**说话（谁的目录、有没有别人在用、会不会连目录删）。
+     */
+    const issuePreviewMatch = /^\/api\/issues\/([^/]+)\/delete-preview$/.exec(path)
+    if (req.method === 'GET' && issuePreviewMatch) {
+      const previewId = decodeURIComponent(issuePreviewMatch[1]!) as IssueId
+      const previewIssue = await store.getIssue(previewId)
+      if (!previewIssue || previewIssue.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '任务不存在' })
+        return
+      }
+      const dirs = await issueWorkDirsOf(previewIssue)
+      sendJson(res, 200, { plans: await issueCleanupPlansOf(previewIssue, dirs) })
+      return
+    }
+
     const issueDeleteMatch = /^\/api\/issues\/([^/]+)$/.exec(path)
     if (issueDeleteMatch && req.method === 'DELETE') {
       const issueId = issueDeleteMatch[1] as IssueId
@@ -4734,56 +4862,24 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       // ★ 先取消还在跑的 run，再删（与 abandon 同一处副作用、同一句解释）。
-      const page = await store.listRuns({ workspaceId, limit: 10_000 })
-      const issueWorkDirs = new Set<string>()
-      for (const run of page.items) {
-        if (!(await runBelongsToIssue(store, run, issueId))) continue
-        // ★ 分批第 61 批：删之前把这条任务用到的目录都记下来（删完 run 就查不到了）
-        if (run.workDir !== null && run.workDir !== undefined) issueWorkDirs.add(run.workDir)
+      for (const run of (await store.listRuns({ workspaceId, limit: 10_000 })).items) {
         if (isTerminalRunStatus(run.status)) continue
+        if (!(await runBelongsToIssue(store, run, issueId))) continue
         await executor.cancel(run.id)
       }
-      // 一条 run 都没跑过时目录也可能已经建出来了（`ensureWorkDir` 在受理时就建）
-      issueWorkDirs.add(
-        resolveWorkDir({ subject: { type: 'issue', id: issueId }, fallbackId: issueId, workRoot }).path,
-      )
+      /*
+       * ★ 分批第 61 批：删之前把这条任务用到的目录都记下来（删完 run 就查不到了）。
+       * 一条 run 都没跑过时目录也可能已经建出来了（`ensureWorkDir` 在受理时就建），
+       * 所以默认的 `issue-<id>` 也一并算上。
+       */
+      const issueWorkDirs = await issueWorkDirsOf(issue)
       /**
        * ★★ D380：**删任务也清平台自己写的**（与对话侧 D374/D376 同一套规则）。
-       *
-       * 对话侧做这套时只覆盖了对话；任务侧一直只清受管 home，于是 `issue-<id>` 目录里
-       * 的 `.agentdeck/`、`material/`、注入物留着，而"没有产出"的空目录也不会被删。
-       * 判据与对话同一个函数（`planWorkDirCleanup` + `isPlatformAllocatedWorkDir`），
-       * 差别只有一处：这个目录的**所有者是任务**，所以还要把"别的对话/任务在用它"
-       * 算进 `sharedWith`（`issue-<id>` 的目录被某个对话当 workDir 用过就会这样）。
+       * ★★★ D383：占用判定走 `workDirUsersOf`——使用者的任务唯一那条 run 的 workDir
+       *   是**另一个任务的**目录（那间屋还被另外 7 条 run 用着），只看对话会把它当
+       *   "平台分配、没别人用"⇒ 连锅端。
        */
-      const plans = []
-      {
-        const agent0 = issue.assignee?.type === 'agent' ? await store.getAgentById(issue.assignee.id as never).catch(() => null) : null
-        const managed = await managedPathsOf(agent0)
-        const conversations = await store.listConversations(workspaceId).catch(() => [])
-        for (const dir of issueWorkDirs) {
-          const sharedWith: WorkDirUser[] = []
-          for (const other of conversations) {
-            const otherDir = resolveWorkDir({
-              requested: other.workDir,
-              subject: { type: 'conversation', id: other.id },
-              fallbackId: other.id,
-              workRoot,
-            }).path
-            if (resolve(otherDir) === resolve(dir)) {
-              sharedWith.push({ id: other.id, title: other.title })
-            }
-          }
-          plans.push(
-            await planWorkDirCleanup({
-              workDir: dir,
-              managed,
-              auto: isPlatformAllocatedWorkDir(dir, workRoot),
-              sharedWith,
-            }),
-          )
-        }
-      }
+      const plans = await issueCleanupPlansOf(issue, issueWorkDirs)
       await store.deleteIssue(issueId)
       for (const dir of issueWorkDirs) await forgetRuntimeConfig(dir)
       const cleaned: Array<{ workDir: string; dirRemoved: boolean; removed: string[]; kept: number; skipped: string | null }> = []

@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **删任务的工作目录判定与文案（D383）**（2026-11，✅ 已实施） | 你的任务 01M8JDEJPD…（「LLM 应用与 Agentic 系统 - 19」）用的其实是**另一个任务的**目录（还被另外 7 条 run 共用），而 D380 只查对话 ⇒ 会连锅端。改法：`workDirUsersOf` 把"别的 run 用过它"也算占用（按 derivedFrom 找到 run 的所有者再点名）；任务侧也做 `delete-preview`，工作目录那句话抽成 `workDirSentence()` 由删对话/删任务共用。真库实测正文点名 6 个任务并承诺"删完不会动它" | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **删任务也清平台残留（D380）**（2026-11，✅ 已实施） | 任务侧与对话侧同一套规则：清 `.agentdeck/`/`material/`/注入物、留产出、空目录连目录删、自己指定的目录不动、被别人用则不动 | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **填目录时提示已被占用（D381）**（2026-11，✅ 已实施） | `GET /api/workdirs/usage` + 输入框下方实时提示「这个目录已经是对话「X」的工作目录」（只提示不拦） | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |
 | **探针默认 runtime 也指向假 CLI（D382）**（2026-11，✅ 已实施） | D377 是"夹具记得钉 generic"，这条是从根上断：daemon 起时带 `--runtime-key generic`。实测 15 条 run 全 generic、网关 claude_code 计数零增长 | [`./design/architecture.md`](./design/architecture.md) §4.3.3 |

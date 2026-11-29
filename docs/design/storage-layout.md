@@ -619,6 +619,14 @@ logs/daemon/daemon-2026-11-25.log   每行 [ISO 时间] 消息，按天切，留
   `planWorkDirCleanup`（清 `.agentdeck/`、`material/`、注入物；留产出；空目录连目录删；
   自己指定的目录、被别人当工作目录用的目录一个字节都不动）。任务是唯一能造出
   `issue-<id>` 目录的那一方，这一侧补齐之后"删任务不清理"的口子就关了。
+- ★★★ **D383：占用判定要算"别的 run 用过它"，任务侧也做预告**。使用者的任务
+  （「LLM 应用与 Agentic 系统 - 19」）唯一一条 run 的 `workDir` 是**另一个任务的**自动目录，
+  而那间屋还被另外 7 条 run 用着——D380 的 `sharedWith` 只查对话，判成"没别人用"就会
+  连锅端。现在 `workDirUsersOf(dir, exclude)` 把两类都算进来（对话的 `workDir` 指着它；
+  别的 run 用过它——按 `derivedFrom` 链找到 run 的**所有者**再点名，同一条任务自己的一串
+  run 不算"别人"），删对话与删任务共用。任务侧也加了 `GET /api/issues/:id/delete-preview`，
+  确认框按真实结果说话；「工作目录那一句」抽到 `apps/web/src/lib/delete-preview.ts` 的
+  `workDirSentence()`，两个删除入口共用一份（各写一份迟早就漂）。
 - ★★ **D381：填工作目录时提示占用**：`GET /api/workdirs/usage?path=` 说出"这个目录已经是
   对话「X」/任务「Y」的工作目录"，新建对话的输入框下面实时提示（防抖 300ms，只认最后一次
   输入）。**只提示、不拦**（共用目录有时是有意的）。判据与删那两个侧同一个 `resolveWorkDir`，
