@@ -137,13 +137,13 @@ await 汇总.run(`把这些来源的调研合成一份：\n\n${各.map((r) => r.
 ### 4.2 能按 id 比，就不要让模型判
 
 - **有 id**（URL / GUID / 编号）⇒ 用**脚本**做集合运算，判定是"字符串相等"。
-  资料里带了一份现成实现（`examples/按id去重.mjs`，无依赖、node 直接跑，接口就两个动作）：
+  资料里带了一份现成实现（`examples/dedupe.mjs`，无依赖、node 直接跑，接口就两个动作）：
 
   ```bash
-  node 按id去重.mjs pick --candidates candidates.txt --seen _seen/seen.txt
+  node dedupe.mjs pick --candidates candidates.txt --seen _seen/seen.txt
   #   → 打印第一条不在已处理里的 id；没有可选的 ⇒ **退出码 1** + 一行说明
 
-  node 按id去重.mjs add --seen _seen/seen.txt --id "<刚交付的那条>"
+  node dedupe.mjs add --seen _seen/seen.txt --id "<刚交付的那条>"
   #   → 幂等追加（已有就不写）
   ```
 
@@ -162,8 +162,10 @@ await 汇总.run(`把这些来源的调研合成一份：\n\n${各.map((r) => r.
   3. **`add` 幂等**：同一个 id 写第二次不多一行（4.4.2）。
 
   脚本**放固定工作目录**里（和状态同一个地方）。做法：让第一步的执行者
-  「`去重.mjs` 不存在时才照 `examples/按id去重.mjs` 写一份（或照上面三条约定自己写）」，
-  之后每期直接 `node 去重.mjs …`——**别每期重写**：重写会让同一份逻辑随期漂。
+  「`dedupe.mjs` 不存在时才照 `examples/dedupe.mjs` 写一份（或照上面三条约定自己写）」，
+  之后每期直接 `node dedupe.mjs …`——**别每期重写**：重写会让同一份逻辑随期漂。
+  **脚本文件名用 ASCII**：它要被 shell 调用，中文名在编码 / 转义 / Windows 上都容易出问题，
+  而症状只会是"脚本跑不起来"。
 - **没有 id** ⇒ 才轮到相似度或模型判定，而且**必须给证据**：与哪一期、哪个 id、
   相似度/交集是多少。**给不出证据的"重复"不算判过**（否则它随时可以用"重复"省一次活）。
 
@@ -194,7 +196,7 @@ await 汇总.run(`把这些来源的调研合成一份：\n\n${各.map((r) => r.
 ### 4.5 能脚本化的尽量脚本化
 
 抓取、过滤、排序、幂等写入都可以是脚本（技能可以带脚本，claude 与 codex 都能跑；
-去重那份现成实现见 `examples/按id去重.mjs`）；模型只保留"判断是否相关 / 怎么发散 /
+去重那份现成实现见 `examples/dedupe.mjs`）；模型只保留"判断是否相关 / 怎么发散 /
 怎么下笔"这类**必须判断**的事。
 
 **边界**：凡是能用"相等/包含/排序/计数"说清的，交给代码；凡是需要理解语义的，交给模型

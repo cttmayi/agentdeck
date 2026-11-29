@@ -235,7 +235,7 @@ describe('★★ D387：跨期去重那一条与内容形态无关', () => {
     }
   })
 
-  test('★★ D390：去重教的是**脚本**（`按id去重.mjs`），不是一行 shell', async () => {
+  test('★★ D390：去重教的是**脚本**（`dedupe.mjs`），不是一行 shell', async () => {
     const md = await readFile(PRINCIPLES_PATH, 'utf8')
     const start = md.indexOf('## 原则 4｜')
     const next = md.indexOf('\n## 原则 5｜', start)
@@ -248,10 +248,10 @@ describe('★★ D387：跨期去重那一条与内容形态无关', () => {
      */
     // 只看 4.2 那张 bash 代码块：资料别处再提脚本不算数
     const codeBlock = /```bash\n([\s\S]*?)```/.exec(section)?.[1] ?? ''
-    assert.ok(codeBlock.includes('按id去重.mjs pick'), '4.2 要有 `按id去重.mjs pick` 的调用')
-    assert.ok(codeBlock.includes('按id去重.mjs add'), '4.2 要有 `按id去重.mjs add` 的调用')
+    assert.ok(codeBlock.includes('dedupe.mjs pick'), '4.2 要有 `dedupe.mjs pick` 的调用')
+    assert.ok(codeBlock.includes('dedupe.mjs add'), '4.2 要有 `dedupe.mjs add` 的调用')
     assert.ok(
-      section.includes('examples/按id去重.mjs'),
+      section.includes('examples/dedupe.mjs'),
       '4.2 要指向仓库里那份现成实现（生成本身读者是编排生成者，只在 examples/ 里有）',
     )
     for (const kw of ['空集合', '退出码', '幂等']) {
@@ -263,9 +263,33 @@ describe('★★ D387：跨期去重那一条与内容形态无关', () => {
     )
   })
 
+  test('★ D391：资料里能"被 shell 调用"的脚本必须是 ASCII 文件名', async () => {
+    /*
+     * 使用者：「脚本不用中文名，避免兼容等问题」——脚本要在 shell 里被调用，
+     * 中文名在编码 / 转义 / Windows 上都容易出问题，而症状只会是"脚本跑不起来"。
+     * 这条判据盯着 `examples/*.mjs`（可执行脚本那类）；`examples/*.js` 是编排代码骨架，
+     * 由 CLI 读、不由 shell 调，不在此列。
+     */
+    const dir = join(MATERIAL_ROOT, 'examples')
+    const names = (await readdir(dir)).filter((n) => n.endsWith('.mjs'))
+    assert.ok(names.length >= 1, '至少有一份 .mjs（去重那份）')
+    for (const name of names) {
+      assert.match(
+        name,
+        /^[A-Za-z0-9][A-Za-z0-9._-]*\.mjs$/,
+        `examples/${name}：脚本文件名必须是 ASCII（字母/数字/._-），不要用中文名`,
+      )
+    }
+    // 4.2 里引用的名字也得是那份真文件——改名了却忘了改资料，模型会跑一个不存在的脚本
+    const md = await readFile(PRINCIPLES_PATH, 'utf8')
+    for (const ref of md.matchAll(/examples\/([A-Za-z0-9._-]+\.mjs)/g)) {
+      assert.ok(names.includes(ref[1]!), `4.2 引用的 examples/${ref[1]} 不存在（改名后资料没跟着改？）`)
+    }
+  })
+
   test('★★ 那份去重脚本真的能用：pick / add / 退出码 / 幂等（拿真 node 跑）', async () => {
     const script = fileURLToPath(
-      new URL('../../../docs/material/orchestration/examples/按id去重.mjs', import.meta.url),
+      new URL('../../../docs/material/orchestration/examples/dedupe.mjs', import.meta.url),
     )
     const dir = await makeTempDir('dedupe-script')
     const run = (args: string[]): { out: string; code: number } => {

@@ -26,10 +26,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 const USAGE = `用法：
-  node 按id去重.mjs pick --candidates <候选文件> --seen <已处理文件>
+  node dedupe.mjs pick --candidates <候选文件> --seen <已处理文件>
       打印第一条不在已处理里的 id（退出码 0）；
       没有可选的 ⇒ 退出码 1 + 一行说明（**不是错误**）
-  node 按id去重.mjs add --seen <已处理文件> --id <id>
+  node dedupe.mjs add --seen <已处理文件> --id <id>
       幂等追加：已有就不写，打印 exists；新写入打印 added
 
 退出码：0 成功 · 1 没有可选的 · 2 用法 / 文件错误`
