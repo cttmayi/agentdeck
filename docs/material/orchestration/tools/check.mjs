@@ -62,6 +62,50 @@ function findAbsolutePaths(text) {
   return hits
 }
 
+/**
+ * 数"顶层 return"：不在嵌套函数（箭头 / function）里的那些。
+ *
+ * ⚠️ 与 `apps/daemon/src/workflow-candidate.ts` 的 `countTopLevelReturns` **同一套算法**
+ * （那份是 D261 定的口径：判定函数里的 return 是它自己的返回值，不能算编排的死代码）。
+ * 改一处就要改另一处——`material-check-tool.test.ts` 有"两边不许漂"那条判据盯着。
+ */
+function countTopLevelReturns(cleaned) {
+  const fnDepth = []
+  let count = 0
+  let pendingArrow = false
+  let pendingFunction = false
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i]
+    const prev = cleaned[i - 1] ?? ''
+    if (ch === '=' && cleaned[i + 1] === '>') {
+      pendingArrow = true
+      i += 1
+      continue
+    }
+    if (ch === '{') {
+      fnDepth.push(pendingArrow || pendingFunction)
+      pendingArrow = false
+      pendingFunction = false
+      continue
+    }
+    if (ch === '}') {
+      fnDepth.pop()
+      continue
+    }
+    if (/[\w$]/.test(prev)) continue
+    if (ch === 'r' && /^return\b/.test(cleaned.slice(i, i + 6))) {
+      if (!fnDepth.some(Boolean)) count += 1
+      i += 5
+      continue
+    }
+    if (ch === 'f' && /^function\b/.test(cleaned.slice(i, i + 8))) {
+      pendingFunction = true
+      i += 7
+    }
+  }
+  return count
+}
+
 async function readText(path) {
   try {
     return await readFile(path, 'utf8')
@@ -137,11 +181,14 @@ async function staticCheck(absDir) {
       addError(`\`${nm}(…)\` 不是编排原语（只有：agent / gate / flow / parallel / loop / route）`)
     }
     // ③ 顶层 return（死代码：返回值没人用）
-    const returns = [...cleaned.matchAll(/\breturn\b/g)].length
-    if (returns > 0) {
+    //    ⚠️ 只数**不在嵌套函数里**的 return——判定函数体 `(意见) => { return … }` 是正常的，
+    //    不能误伤（与平台 `workflow-candidate.ts` 的 `countTopLevelReturns` 同一条口径）。
+    const topReturns = countTopLevelReturns(cleaned)
+    if (topReturns > 0) {
       addWarn(
-        `代码里有 ${returns} 处 \`return\`：返回值不会出现在任何地方（平台执行完就丢掉）。` +
-          '要用就把结论写成某一步的产出（让一个人写到文件里），而不是 return。',
+        `代码里有 ${topReturns} 处**顶层** \`return\`：返回值不会出现在任何地方（平台执行完就丢）。` +
+          '要么删掉那段拼出来的字，要么让结论成为某一步的产出（写文件）。' +
+          '（判定函数体里的 return 是正常的，不算。）',
       )
     }
   } else {

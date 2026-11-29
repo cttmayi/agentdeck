@@ -127,6 +127,36 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
     }
   })
 
+  test('★★ 顶层 return 提示、**判定函数里的 return 不提示**（D261 的口径，别误伤）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      // 判定函数体里的 return 是它自己的返回值——正常写法
+      await makeDraft(root, 'guard-return', {
+        mainJs:
+          "const 审校 = agent('审校员', (意见) => { return { result: 'pass', message: String(意见) } })\nconst 写作 = agent('写作员')\nawait loop(写作, 审校, '{{task}}', { maxRounds: 2 })\n",
+        agents: { 审校员: '审。\n落盘：a.md\n', 写作员: '写。\n' },
+      })
+      const ok = runTool(root, ['workflow-draft/guard-return'])
+      assert.equal(ok.code, 0, ok.out)
+      // ⚠️ 别用 `out.includes('return')`：目录名 `guard-return` 本身就带这个词（第一版就这么红的）
+      assert.equal(
+        ok.out.includes('返回值不会出现在任何地方'),
+        false,
+        `判定函数里的 return 不该被提示：\n${ok.out}`,
+      )
+
+      // 顶层的 return：死代码（返回值没人看），要提示
+      await makeDraft(root, 'top-return', {
+        mainJs: "const 写作 = agent('写作员')\nconst r = await flow([写作], 'x')\nreturn r.message\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n' },
+      })
+      const bad = runTool(root, ['workflow-draft/top-return'])
+      assert.ok(bad.out.includes('顶层'), `顶层 return 要提示：\n${bad.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
   test('★ 列表形式的 `- 落盘：x.md` 也算写明了交付物（真实生成结果就是这种形状）', async () => {
     const root = await makeTempDir('check-tool')
     try {
