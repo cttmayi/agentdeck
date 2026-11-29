@@ -42,12 +42,13 @@
  * ⚠️ 预演**不验证真实产出**（假回复不写文件）：工作目录里有没有文件，要真跑一次才知道。
  * ⚠️ 纯同步死循环（`while(true){}`，中间没有 await）预演也拦不住——与真跑时的暴露面相同。
  */
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const USAGE = `用法：
   node material/orchestration/tools/check.mjs <候选目录>      # 例如 workflow-draft/周报流水线
   node material/orchestration/tools/check.mjs --all           # 默认 workflow-draft/ 下所有候选
+  node material/orchestration/tools/check.mjs --scaffold <候选目录>  # 生成 mock.json 骨架（列出每个 agent）
 
 退出码：0 没发现 ❌ · 1 有 ❌（改完再跑）· 2 用法或读文件错误`
 
@@ -461,6 +462,18 @@ function repliesForAll(agentNames, reply) {
   return out
 }
 
+/**
+ * 一个情景"写全了没有"：`agents/` 里每个名字都得在这个情景里出现。
+ *
+ * 为什么必须有这条（使用者的要求：「不是应该每个 agent 都要描述如何输出吗」）：
+ * 只写一个 agent 的情景，其余 agent 会**静默退回默认回复**——跑出来的是"默认那条路"，
+ * 而不是你以为的那条，而且它还会显示"跑通了"。测试夹具缺人 = 结论不可信，必须点名。
+ */
+function missingAgentsOf(scenario, agentNames) {
+  const covered = scenario.replies ?? {}
+  return agentNames.filter((n) => !Object.prototype.hasOwnProperty.call(covered, n))
+}
+
 async function checkOne(absDir, label) {
   out.errors = []
   out.warns = []
@@ -482,6 +495,17 @@ async function checkOne(absDir, label) {
     { name: '执行失败', replies: repliesForAll(parsed.known, { ok: false, error: '预演模拟的执行失败' }) },
     ...mock.scenarios,
   ]
+
+  // ★ 每个情景都得把**每个 agent** 描述清楚（缺人 ⇒ 那个情景不完整，跑出来的不是你写的那条路）
+  for (const sc of scenarios) {
+    const missing = missingAgentsOf(sc, parsed.known)
+    if (missing.length === 0) continue
+    addWarn(
+      `情景「${sc.name}」里没写 ${missing.map((n) => `「${n}」`).join('、')} 的回复——` +
+        '它们会静默退回默认「结论：通过」，这个情景跑出来的**不是你以为的那条路**。' +
+        `要么补齐（每个 agent 都要说明怎么输出），要么删掉这个情景。`,
+    )
+  }
 
   const ran = new Set()
   for (const sc of scenarios) {
@@ -523,7 +547,44 @@ if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
   process.exit(args.length === 0 ? 2 : 0)
 }
 
+/** `--scaffold <候选目录>`：把候选里**每个 agent** 都列进 mock 骨架，等你逐个填。 */
+async function scaffold(absDir) {
+  const parsed = await staticCheck(absDir)
+  const skillsHint = parsed.known.length === 0 ? '（这个候选没有内建人）' : ''
+  const skeleton = {
+    scenarios: {
+      正常: Object.fromEntries(parsed.known.map((n) => [n, [`（${n} 的产出——改成它真实的输出形状）`]])),
+    },
+  }
+  const path = join(absDir, 'mock.json')
+  try {
+    await stat(path)
+    console.error(`${path} 已经存在，不覆盖（先删掉或改名再来）`)
+    process.exit(2)
+  } catch {
+    // 不存在 ⇒ 写
+  }
+  await writeFile(path, `${JSON.stringify(skeleton, null, 2)}\n`, 'utf8')
+  console.log(`已写出 ${path}：${parsed.known.length} 个 agent ${skillsHint}`)
+  console.log('每个 agent 都要写它的输出；想模拟异常态就写 ""（空产出）或 { "ok": false, "error": "…" }（执行失败）。')
+}
+
 const targets = []
+if (args[0] === '--scaffold') {
+  const dir = args[1]
+  if (dir === undefined) {
+    console.error(`用法：node check.mjs --scaffold workflow-draft/<编排名>\n\n${USAGE}`)
+    process.exit(2)
+  }
+  try {
+    await stat(dir)
+  } catch {
+    console.error(`候选目录不存在：${dir}`)
+    process.exit(2)
+  }
+  await scaffold(dir)
+  process.exit(0)
+}
 if (args[0] === '--all') {
   let names = []
   try {

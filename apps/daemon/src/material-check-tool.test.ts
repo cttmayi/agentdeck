@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -225,6 +225,44 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
       const r = runTool(root, ['workflow-draft/mocked'])
       assert.ok(r.out.includes('预演（mock.json）'), r.out)
       assert.ok(r.out.includes('把关循环 1/1 通过'), `返工后应当通过：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ 情景缺 agent ⇒ 点名提示（夹具写不全，结论不可信）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      const dir = join(root, 'workflow-draft', 'incomplete')
+      await makeDraft(root, 'incomplete', {
+        mainJs: "const 甲 = agent('甲')\nconst 乙 = agent('乙')\nawait flow([甲, 乙], '{{task}}')\n",
+        agents: { 甲: '甲。\n落盘：a.md\n', 乙: '乙。\n' },
+      })
+      // 只写一个人的回复：另一个会静默退回默认 ⇒ 必须点名
+      await writeFile(join(dir, 'mock.json'), JSON.stringify({ scenarios: { 一半: { 甲: ['甲的输出'] } } }), 'utf8')
+      const r = runTool(root, ['workflow-draft/incomplete'])
+      assert.ok(r.out.includes('情景「一半」'), r.out)
+      assert.ok(r.out.includes('「乙」'), `缺的那个人要点名：\n${r.out}`)
+      assert.ok(r.out.includes('不是你以为的那条路'), `要说清后果：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ `--scaffold` 把每个 agent 都列出来（先列全，再逐个填）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'scaffold', {
+        mainJs: "const 甲 = agent('甲')\nconst 乙 = agent('乙')\nawait flow([甲, 乙], '{{task}}')\n",
+        agents: { 甲: '甲。\n落盘：a.md\n', 乙: '乙。\n' },
+      })
+      const r = runTool(root, ['--scaffold', 'workflow-draft/scaffold'])
+      assert.ok(r.out.includes('2 个 agent'), r.out)
+      const written = JSON.parse(
+        await readFile(join(root, 'workflow-draft', 'scaffold', 'mock.json'), 'utf8'),
+      ) as { scenarios: Record<string, Record<string, string[]>> }
+      const names = Object.keys(written.scenarios['正常'] ?? {}).sort()
+      assert.deepEqual(names, ['乙', '甲'], '骨架里每个 agent 都要有一行')
     } finally {
       await cleanup(root)
     }
