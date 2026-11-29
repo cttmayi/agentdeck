@@ -12,19 +12,16 @@
  *      看"跑得完跑不完"——代码自己抛错、`agent()` 构造了却没 await（那一步等于不存在）、
  *      `await` 型死循环（超过步数上限就中断）。
  *
- * ## 预演怎么"模拟 agent 的返回"（D399 / D400）
+ * ## 预演怎么"模拟 agent 的返回"（D399 / D400 / D402）
  *
- * 假 agent 不是只有一种回复——同一份代码在不同回复下会走不同的路。预演默认跑**四个情景**：
+ * 假 agent 的回复**全部来自候选目录里的 `mock.json`**——工具里没有任何内置情景
+ * （每条编排的 agent 分工都不一样，内置一套"通用情景"只会用假前提冒充模拟）。
+ * 想预演，就先写 `mock.json`（`--scaffold` 能帮你把每个 agent 列成骨架）：
  *
- *   · **通过**：每个 agent 都回「结论：通过」（一把过，这是基准）；
- *   · **打回**：把关者一律回「不通过」（撞满 `maxRounds`）——看失败那条路有没有落点；
- *   · **空产出**：每个 agent 回空文本——引擎的硬闸是「执行者这一轮没有产出（空文本），
- *     不提交审核」，看你的代码把这件事接住了还是就此抛错；
- *   · **执行失败**：每个 agent 都返回"执行失败"——引擎会抛「执行失败：…」，
- *     看失败是让整条 failed（看得见）还是被吞掉（原则 3）。
+ *   { "scenarios": { "<情景名>": { "<agent 名>": [回复, …] } } }
  *
- * 除了这四个，还可以在候选目录里放一份 `mock.json`，**自己定义多个具名情景**——
- * 这就是给这条编排写的测试夹具：
+ * 每个情景就是一条"路"（顺利通过 / 返工后通过 / 某一步空产出 / 某一步执行失败 …），
+ * 各跑一遍、各报一行：
  *
  *   {
  *     "scenarios": {
@@ -455,13 +452,6 @@ async function readMock(absDir) {
   return { scenarios, problem: null }
 }
 
-/** 给每个 agent 造一份相同形状的回复（内置情景用）。 */
-function repliesForAll(agentNames, reply) {
-  const out = {}
-  for (const n of agentNames) out[n] = [reply]
-  return out
-}
-
 /**
  * 一个情景"写全了没有"：`agents/` 里每个名字都得在这个情景里出现。
  *
@@ -483,18 +473,11 @@ async function checkOne(absDir, label) {
   if (mock.problem !== null) addWarn(mock.problem)
 
   /*
-   * 情景表（D399/D400）：
-   *   · **通过**是基准——它的错误算 ❌（这条必须能跑通）；后面几个是"异常态"，只看结果、不判错；
-   *   · 内置的四个异常态覆盖 agent 最常见的三种故障：打回、空产出、执行失败；
-   *   · 生成者的 mock.json 可以再补多个具名情景（返工、特定分支……）。
+   * 情景**全部来自 mock.json**（D402：使用者要求"工具里面不要有任何场景，全部都放 mock json 去写"）——
+   * 每条编排的 agent 分工都不一样，内置一套"通用情景"只会用假前提冒充模拟。
+   * 没有 mock.json（或里面没有情景）⇒ 跳过预演，并明说要先写一份。
    */
-  const scenarios = [
-    { name: '通过', replies: repliesForAll(parsed.known, CANNED), baseline: true },
-    { name: '打回', replies: repliesForAll(parsed.known, '不通过：预演模拟打回') },
-    { name: '空产出', replies: repliesForAll(parsed.known, '') },
-    { name: '执行失败', replies: repliesForAll(parsed.known, { ok: false, error: '预演模拟的执行失败' }) },
-    ...mock.scenarios,
-  ]
+  const scenarios = [...mock.scenarios]
 
   // ★ 每个情景都得把**每个 agent** 描述清楚（缺人 ⇒ 那个情景不完整，跑出来的不是你写的那条路）
   for (const sc of scenarios) {
@@ -507,6 +490,13 @@ async function checkOne(absDir, label) {
     )
   }
 
+  if (scenarios.length === 0) {
+    out.notes.push(
+      '没有 mock.json（或里面没有情景）：**跳过预演**——想看每条路跑不跑得完，先跑 ' +
+        '`node material/orchestration/tools/check.mjs --scaffold <候选目录>` 生成骨架、把每个 agent 的输出填上。',
+    )
+  }
+
   const ran = new Set()
   for (const sc of scenarios) {
     const r = await rehearse(parsed.code, sc.replies)
@@ -515,13 +505,12 @@ async function checkOne(absDir, label) {
       ? `；把关循环 ${r.loopVerdicts.filter((v) => v === 'pass').length}/${r.loopVerdicts.length} 通过`
       : ''
     if (r.error !== null) {
-      // 基准情景（通过）跑不完 = ❌；异常态情景跑不完是**预期内的**，只说明
-      if (sc.baseline === true) addError(`预演跑不完：${r.error}`)
-      else out.notes.push(`预演（${sc.name}）：没跑完——${r.error}`)
+      // 情景是你自己写的：它跑不完说明"这条路上会抛"——如实说出，不替你判对错
+      out.notes.push(`预演（${sc.name}）：没跑完——${r.error}`)
     } else {
       out.notes.push(`预演（${sc.name}）：跑了 ${r.steps} 步${r.gates > 0 ? `，等人确认 ${r.gates} 次` : ''}${where}`)
     }
-    if (r.syntaxError !== undefined && sc.baseline === true) {
+    if (r.syntaxError !== undefined && scenarios.indexOf(sc) === 0) {
       addWarn(`预演跑不了：${r.syntaxError}（语法错在 ❌ 里已经说过）`)
     }
   }
@@ -530,15 +519,18 @@ async function checkOne(absDir, label) {
    * "出现了但一次都没跑"按**所有情景的并集**判断：只在失败分支/某个 mock 分支里跑的人
    * 是正常的（第一版只看"通过情景"，把收尾员误判成死代码——那样会教坏生成者）。
    */
-  for (const nm of parsed.known) {
-    if (ran.has(nm)) continue
-    addWarn(
-      `\`agent('${nm}')\` 在代码里出现过，但**所有情景的预演里一次都没被执行**——句柄是惰性的：` +
-        '单次要 `await agent(...)` 或 `.run(...)`；放进 `flow` / `parallel` / `loop` 里时，' +
-        '**那个容器本身要被 await**（`await parallel(...)` 才会跑所有分支；`parallel(...)` 不 await 就一个都不跑）。',
-    )
+  // 只有真的预演过才谈得上"没被执行"（没有 mock 时根本没跑，别拿它当证据）
+  if (scenarios.length > 0) {
+    for (const nm of parsed.known) {
+      if (ran.has(nm)) continue
+      addWarn(
+        `\`agent('${nm}')\` 在代码里出现过，但**所有情景的预演里一次都没被执行**——句柄是惰性的：` +
+          '单次要 `await agent(...)` 或 `.run(...)`；放进 `flow` / `parallel` / `loop` 里时，' +
+          '**那个容器本身要被 await**（`await parallel(...)` 才会跑所有分支；`parallel(...)` 不 await 就一个都不跑）。',
+      )
+    }
+    out.notes.push('预演不验证真实产出（假回复不写文件）；工作目录里有没有文件，要真跑一次才知道。')
   }
-  out.notes.push('预演不验证真实产出（假回复不写文件）；工作目录里有没有文件，要真跑一次才知道。')
 }
 
 const args = process.argv.slice(2)

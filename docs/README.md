@@ -154,6 +154,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
 | **技能脚本的可执行位不再丢（D388）**（2026-11，✅ 已实施） | 你说「先修复」——真机实测（真 claude / 真 codex）里 `./scripts/probe.sh` 两边都 `permission denied`，只能改写 `sh x.sh`；根因是 `writeFile` 默认 644 而 `files` 装不下 mode。现在装技能 stat 源文件 → `Skill.executable` → 落盘/注入按名单 chmod，说不清就按 `.sh`/`.bash`/`.command` 兜底；判据在 `skill-exec.test.ts` 等 4 个测试文件 | [`./design/platform-compat.md`](./design/platform-compat.md) §10 |
+| **工具里不留内置情景（D402）**（2026-11，✅ 已实施） | 你说"工具里面不要有任何场景，全部都放 mock json 去写"。删掉四个内置情景；没有 mock 就跳过预演并提示 `--scaffold`；情景跑不完不再判 ❌（只如实说），❌ 只留给静态错误 | [`./material/orchestration/tools/check.mjs`](./material/orchestration/tools/check.mjs) |
 | **mock 情景必须写全 + `--scaffold`（D401）**（2026-11，✅ 已实施） | 你说"每个场景 mock 都写得不全"。现在缺 agent 会点名（否则静默用默认值、结论不可信），并给了 `--scaffold` 先把每个 agent 列成骨架再填 | [`./material/orchestration/tools/check.mjs`](./material/orchestration/tools/check.mjs) |
 | **预演多情景 + Agent 异常态（D400）**（2026-11，✅ 已实施） | 你说"一个 mock 场景不够，还要涵盖 agent 的异常状态"。内置四情景：**通过 / 打回 / 空产出 / 执行失败**；`mock.json` 可写**多个**具名情景（含 `{ok:false,error}` 与空串），每个情景各报一行；死代码判定按所有情景并集 | [`./material/orchestration/tools/check.mjs`](./material/orchestration/tools/check.mjs) |
 | **预演能模拟 agent 的返回（D399）**（2026-11，✅ 已实施） | 你问"生成者不需要写 test 吗"。预演默认跑**通过**与**打回**两情景；生成者可在候选目录写 `mock.json`（每个 agent 的回复序列）当测试夹具，工具再跑一个"mock 情景"；死代码判定改成所有情景的并集（只在失败分支跑的人不算死代码） | [`./material/orchestration/tools/check.mjs`](./material/orchestration/tools/check.mjs) |

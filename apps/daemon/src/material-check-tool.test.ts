@@ -98,11 +98,15 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
   test('★★ `agent()` 构造了没 await ⇒ 提示"等于不存在"（惰性语义）', async () => {
     const root = await makeTempDir('check-tool')
     try {
+      const lazyDir = join(root, 'workflow-draft', 'lazy')
       await makeDraft(root, 'lazy', {
         mainJs:
           "const 写作 = agent('写作员')\nconst 孤零零 = agent('孤儿')\nawait flow([写作], '{{task}}')\n",
         agents: { 写作员: '写。\n落盘：终稿.md\n', 孤儿: '没人用的那个人。' },
       })
+      // 没有内置情景了 ⇒ 想预演就得自己写 mock；缺一个 agent 会另报"情景不完整"
+      await mkdir(lazyDir, { recursive: true })
+      await writeFile(join(lazyDir, 'mock.json'), JSON.stringify({ scenarios: { 顺利: { 写作员: ['写好了'], 孤儿: ['孤儿的产出'] } } }), 'utf8')
       const r = runTool(root, ['workflow-draft/lazy'])
       assert.ok(r.out.includes("agent('孤儿')"), r.out)
       assert.ok(r.out.includes('一次都没被执行'), r.out)
@@ -114,11 +118,14 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
   test('★★ `parallel(...)` 没 await ⇒ 一支都没跑（引擎的 parallel 是 thenable 数组）', async () => {
     const root = await makeTempDir('check-tool')
     try {
+      const pd = join(root, 'workflow-draft', 'parallel-no-await')
       await makeDraft(root, 'parallel-no-await', {
         mainJs:
           "const 采集 = agent('采集员')\nparallel(采集, ['一个', '两个'])\nawait flow([], '{{task}}')\n",
         agents: { 采集员: '采集。\n落盘：raw.md\n' },
       })
+      await mkdir(pd, { recursive: true })
+      await writeFile(join(pd, 'mock.json'), JSON.stringify({ scenarios: { 顺利: { 采集员: ['采集好了'] } } }), 'utf8')
       const r = runTool(root, ['workflow-draft/parallel-no-await'])
       assert.ok(r.out.includes("agent('采集员')"), r.out)
       assert.ok(r.out.includes('一次都没被执行') || r.out.includes('一次都没'), r.out)
@@ -157,22 +164,18 @@ describe('★★ D397：编排自查工具（生成者自己跑的那个命令�
     }
   })
 
-  test('★★ 预演默认跑四个情景（通过 / 打回 / 空产出 / 执行失败），且覆盖 agent 异常态', async () => {
+  test('★★ 工具里**没有内置情景**：没有 mock.json 就跳过预演（静态照做）', async () => {
     const root = await makeTempDir('check-tool')
     try {
-      await makeDraft(root, 'loop', {
-        mainJs:
-          "const 写作 = agent('写作员')\nconst 审校 = agent('审校员', (意见) => (String(意见).includes('不通过') ? { result: 'fail', message: String(意见) } : { result: 'pass', message: String(意见) }))\nconst 结果 = await loop(写作, 审校, '{{task}}', { maxRounds: 2 })\nif (结果.result === 'fail') {\n  const 收尾 = agent('收尾员')\n  await 收尾.run('把未通过写进 未通过.md')\n}\n",
-        agents: { 写作员: '写。\n落盘：终稿.md\n', 审校员: '审。\n', 收尾员: '收尾。\n' },
+      await makeDraft(root, 'nomock', {
+        mainJs: "const 写作 = agent('写作员')\nawait flow([写作], '{{task}}')\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n' },
       })
-      const r = runTool(root, ['workflow-draft/loop'])
+      const r = runTool(root, ['workflow-draft/nomock'])
       assert.equal(r.code, 0, r.out)
-      for (const name of ['通过', '打回', '空产出', '执行失败']) {
-        assert.ok(r.out.includes(`预演（${name}）`), `缺「${name}」情景：\n${r.out}`)
-      }
-      assert.ok(r.out.includes('空文本'), '空产出情景要说出引擎的硬闸')
-      // 收尾员只在"打回"那条路上跑 ⇒ 不能被判成死代码（这是第一版真踩的）
-      assert.equal(r.out.includes("agent('收尾员')"), false, `只走失败分支的人不是死代码：\n${r.out}`)
+      assert.ok(r.out.includes('跳过预演'), `要说清"没有 mock 就没预演"：\n${r.out}`)
+      assert.equal(r.out.includes('预演（通过）'), false, '不该再有内置情景')
+      assert.equal(r.out.includes('一次都没被执行'), false, '没预演就别拿"没被执行"当结论')
     } finally {
       await cleanup(root)
     }
