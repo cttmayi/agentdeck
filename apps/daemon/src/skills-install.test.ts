@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, constants as fsConstants, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -82,7 +82,7 @@ async function install(url: string, body: unknown) {
 async function listSkills(url: string) {
   const res = await fetch(`${url}/api/skills`)
   return ((await res.json()) as {
-    skills: Array<{ name: string; source: string; id: string; body: string }>
+    skills: Array<{ name: string; source: string; id: string; body: string; executable?: string[] }>
   }).skills
 }
 
@@ -1186,6 +1186,39 @@ describe('★ 技能内容落盘：正文与支持文件是真文件（2026-10�
         const name = String((res.body['installed'] as Array<Record<string, unknown>>)[0]?.['name'])
         assert.equal(await readFile(join(skillsRoot, name, 'SKILL.md'), 'utf8'), '# 我的标准')
         assert.equal(await readFile(join(skillsRoot, name, 'extra.md'), 'utf8'), '补充材料')
+      })
+    } finally {
+      await cleanup(src)
+    }
+  })
+
+  test('★★ 脚本的可执行位装进来不丢（真机实测踩过：两套 runtime 都 permission denied）', async () => {
+    const src = await makeSkillDir({
+      'SKILL.md': '# 带脚本的技能',
+      'scripts/probe.sh': 'echo hi',
+      'reference.md': 'x',
+    })
+    try {
+      // 作者在自己机器上 chmod +x 过（这是最常见的真实情况）
+      await chmod(join(src, 'scripts', 'probe.sh'), 0o755)
+      await withDaemon(async (url, { skillsRoot }) => {
+        const res = await installFromSource(url, { source: { kind: 'path', path: src } })
+        assert.equal(res.status, 201, JSON.stringify(res.body))
+        const installed = (res.body['installed'] as Array<Record<string, unknown>>)[0]!
+        assert.deepEqual(
+          installed['executable'],
+          ['scripts/probe.sh'],
+          '★ 装进来的记录要如实带上"哪些是脚本"',
+        )
+
+        // 磁盘副本（权威落点）也要可执行——不然读回磁盘时那个信号又没了
+        const script = join(skillsRoot, String(installed['name']), 'scripts', 'probe.sh')
+        await access(script, fsConstants.X_OK)
+        assert.equal((await stat(join(skillsRoot, String(installed['name']), 'reference.md'))).mode & 0o111, 0)
+
+        // 列表接口带回去（注入侧就是从这里拿的）
+        const listed = await listSkills(url)
+        assert.deepEqual(listed.find((s) => s.name === installed['name'])?.executable, ['scripts/probe.sh'])
       })
     } finally {
       await cleanup(src)

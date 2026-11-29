@@ -250,20 +250,22 @@ export async function migrateExclusiveSkillsDirCase(dataDir: string): Promise<{
 /** 列出这个目录下的独有技能（名字 + 正文 + 支持文件）。目录由调用方按来源解析（D228）。 */
 export async function listExclusiveSkillBodiesIn(
   skillsDirectory: string,
-): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
+): Promise<Array<{ name: string; body: string; files: Record<string, string>; executable: string[] }>> {
   let names: string[]
   try {
     names = await readdir(skillsDirectory)
   } catch {
     return []
   }
-  const out: Array<{ name: string; body: string; files: Record<string, string> }> = []
+  const out: Array<{ name: string; body: string; files: Record<string, string>; executable: string[] }> = []
   for (const name of names) {
     if (name.startsWith('.')) continue
     // ★ D288：正文 + 支持文件一起读（与库技能用同一份 `readSkillContent`，磁盘为准）
     const content = await readSkillContent(skillsDirectory, name)
     if (content === null) continue // SKILL.md 缺失 ⇒ 跳过（缺一个不该让整个列表失败）
-    out.push({ name, body: content.body, files: content.files })
+    // ★ 可执行位跟着一起出来（见 `SkillContent.executable`）：独有技能的脚本
+    //   （技能生成者现写的 `.sh`、或使用者自己 `chmod +x` 的）注入时同样要补上。
+    out.push({ name, body: content.body, files: content.files, executable: content.executable })
   }
   return out
 }

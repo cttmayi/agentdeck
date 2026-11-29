@@ -65,6 +65,9 @@ export async function installSkillPayloads(input: {
         name,
         body: typeof payload.body === 'string' ? payload.body : '',
         files: payload.files ?? null,
+        // ★ 来源（本地目录）已经 stat 出来的可执行位要让"这确实是脚本"这条信息
+        //   跟着落库；不给时 `resolvePayloadEntry` 按扩展名兜底。
+        executable: Array.isArray(payload.executable) ? payload.executable : null,
         sourceRef: payload.sourceRef ?? `remote:${name}`,
       })
     } catch (err) {
@@ -103,6 +106,11 @@ export async function installSkillPayloads(input: {
       // 支持文件要落库，否则"装进来了但注入时只有 SKILL.md"——
       // 那种技能是坏的，而且坏得很安静
       ...(Object.keys(validated.files).length > 0 ? { files: validated.files } : {}),
+      // ★ 可执行位名单（见 `Skill.executable`）：装进来时从源文件 stat 到的 +
+      //   扩展名兜底。少了它，作者 `chmod +x` 过的脚本注入后变回 644。
+      ...(validated.executable && validated.executable.length > 0
+        ? { executable: validated.executable }
+        : {}),
       verdictSchemaVersion: 1,
       // ⚠️ 这里原来写 `allowedActions`（默认 `['comment.create']`）。D40 收口之后
       //    **skill 没有这个字段了**——动作权限一度搬到智能体组，2026-11（D123）又

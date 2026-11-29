@@ -6286,6 +6286,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               description: extractSkillMeta(resolved.body).description ?? null,
               body: resolved.body,
               files: resolved.files,
+              // ★ 可执行位随安装一起落库（见 `Skill.executable`）：`resolveSkillSource`
+              //   已经算好（本地目录 stat 到的 + 扩展名兜底），这里只是传下去。
+              ...(resolved.executable && resolved.executable.length > 0
+                ? { executable: resolved.executable }
+                : {}),
               source: source.spec.kind === 'payload' ? 'remote' : 'local',
               sourceRef: resolved.sourceRef,
               version: source.spec.kind === 'payload' ? source.spec.version : null,

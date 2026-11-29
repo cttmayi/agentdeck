@@ -211,6 +211,9 @@ importers:
       '@agentdeck/agent-core':
         specifier: workspace:*
         version: link:../agent-core
+      '@agentdeck/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/store-file:
     dependencies:

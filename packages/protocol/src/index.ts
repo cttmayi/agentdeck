@@ -18,5 +18,6 @@ export * from './ids.ts'
  *   审核 run 与判决一起退场，那份文件删了。
  */
 export * from './entities.ts'
+export * from './skill-exec.ts'
 export * from './agent-legacy.ts'
 export * from './local-api.ts'

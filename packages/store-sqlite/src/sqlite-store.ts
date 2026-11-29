@@ -1079,7 +1079,9 @@ export class SqliteStore implements Store {
   //    假装能存更诚实——真接线时（SQLite 管文件路径？）再重新设计。
   async listExclusiveSkills(
     _owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
+  ): Promise<
+    Array<{ name: string; body: string; files: Record<string, string>; executable: string[] }>
+  > {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }
 

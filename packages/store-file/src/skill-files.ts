@@ -1,7 +1,7 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
-import type { Skill } from '@agentdeck/protocol'
-import { ensureDir, removeQuietly, writeFile } from './fs-utils.ts'
+import { isExecutableSkillFile, type Skill } from '@agentdeck/protocol'
+import { chmodExecutable, ensureDir, removeQuietly, writeFile } from './fs-utils.ts'
 
 /**
  * 技能内容的**磁盘落点**：`<skillsRoot>/<name>/`。
@@ -30,6 +30,15 @@ export interface SkillContent {
   body: string
   /** 支持文件：相对路径（POSIX 风格）→ 内容。**不含** `SKILL.md`。 */
   files: Record<string, string>
+  /**
+   * 支持文件里**磁盘上带可执行位**的那些（相对路径）。
+   *
+   * ★ 为什么要读回来：可执行位是**磁盘上的事实**（`writeSkillFiles` 写的时候补的，
+   *   或者使用者自己 `chmod +x` 的），而 `files` 只有文本、装不下 mode。少了这一项，
+   *   注入到工作目录时脚本又变回 `-rw-r--r--`——实测里模型因此在两套 runtime 上
+   *   都只能改写成 `sh x.sh`。
+   */
+  executable: string[]
 }
 
 /** 一个技能的目录：`<root>/<name>`。name 已由取包规则收敛成安全的目录名。 */
@@ -72,6 +81,10 @@ export async function writeSkillFiles(root: string, skill: Skill): Promise<void>
     const target = join(dir, rel)
     await ensureDir(dirname(target))
     await writeFile(target, content, 'utf8')
+    // ★ 脚本要给可执行位（见 `Skill.executable`）：`writeFile` 默认 644，装进来的
+    //   `.sh` 就不可执行。名单来源两处：记录里的 `executable`（本地目录装时
+    //   stat 到的），与扩展名兜底（GitHub 不保留 mode、生成者现写的脚本）。
+    if (isExecutableSkillFile(rel, skill.executable)) await chmodExecutable(target)
   }
 }
 
@@ -90,14 +103,16 @@ export async function readSkillContent(root: string, name: string): Promise<Skil
     return null
   }
   const files: Record<string, string> = {}
-  await collectFiles(dir, dir, files)
-  return { body, files }
+  const executable: string[] = []
+  await collectFiles(dir, dir, files, executable)
+  return { body, files, executable }
 }
 
 async function collectFiles(
   dir: string,
   base: string,
   out: Record<string, string>,
+  executable: string[],
 ): Promise<void> {
   let entries
   try {
@@ -108,13 +123,20 @@ async function collectFiles(
   for (const entry of entries) {
     const full = join(dir, entry.name)
     if (entry.isDirectory()) {
-      await collectFiles(full, base, out)
+      await collectFiles(full, base, out, executable)
       continue
     }
     if (!entry.isFile()) continue
     const rel = relative(base, full).split(sep).join('/')
     if (rel === 'SKILL.md') continue
     out[rel] = await readFile(full, 'utf8')
+    // 读回可执行位：这是**磁盘上的事实**，不是按扩展名猜的（见 `SkillContent.executable`）。
+    // stat 失败与"不可执行"同处理：那一项没有信号，不是错误。
+    try {
+      if (((await stat(full)).mode & 0o111) !== 0) executable.push(rel)
+    } catch {
+      // 文件在读完的瞬间没了 ⇒ 不记，不抛（下一次注入会按清单重写）
+    }
   }
 }
 

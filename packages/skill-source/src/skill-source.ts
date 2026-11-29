@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { MAX_SKILL_BYTES } from '@agentdeck/agent-core'
+import { isExecutableSkillFile } from '@agentdeck/protocol'
 
 // 转出去，好让"安装"这条链路的其它地方（接口、测试）也从这里取同一个数，
 // 而不是各自 import 一次 agent-core——两处都是同一个值，但只有一处是"来源"
@@ -312,6 +313,14 @@ export interface ResolvedSkillSource {
   body: string
   /** 支持文件：相对路径 → UTF-8 文本。 */
   files: Record<string, string>
+  /**
+   * 支持文件里**该带可执行位**的相对路径（含 `files` 里的键）。
+   *
+   * 两张来源的答案合在一处：本地目录 stat 到的 `+x`，与 `isExecutableSkillFile`
+   * 的扩展名兜底（GitHub 不保留 mode，只能按名字认）。写盘与注入都照这份名单
+   * chmod——没有它，作者 `chmod +x` 过的脚本到了工作目录就是不可执行的。
+   */
+  executable?: string[]
   /** 写进 `Skill.sourceRef` 的来源标识。 */
   sourceRef: string
   /** 人可读：来源解析到了哪里。 */
@@ -576,6 +585,14 @@ interface CollectedFile {
   relPath: string
   bytes: number
   text: string
+  /**
+   * 源文件是否带可执行位（只有**本地目录**这类来源说得清；GitHub 不保留 mode）。
+   *
+   * 少了它，作者 `chmod +x` 过的脚本装进来会变成 `-rw-r--r--`——实测（真 claude /
+   * 真 codex）里模型 `./x.sh` 直接 `permission denied`，只能改写成 `sh x.sh`。
+   * 收货侧的兜底规则只有一处：`isExecutableSkillFile`（protocol）。
+   */
+  executable?: boolean
 }
 
 /** 校验 SKILL.md 本身。空文件也是"没有 SKILL.md"——它同样不会生效。 */
@@ -632,11 +649,21 @@ function assemble(input: {
   const files: Record<string, string> = {}
   for (const file of input.others) files[file.relPath] = file.text
 
+  /*
+   * ★ 哪些支持文件该带可执行位：来源说得清的（本地目录 stat 到 `+x`）算数，
+   *   说不清的按扩展名兜底（见 `isExecutableSkillFile` 的说明）。**在这里一次算完**，
+   *   后面（写磁盘、注入工作目录）都是照这份名单 chmod——两处各算一次必然漂。
+   */
+  const executable = input.others
+    .filter((f) => f.executable === true || isExecutableSkillFile(f.relPath, null))
+    .map((f) => f.relPath)
+
   const excluded = input.excluded ?? []
   return {
     name: input.name,
     body: input.skillMd,
     files,
+    ...(executable.length > 0 ? { executable } : {}),
     sourceRef: input.sourceRef,
     resolvedFrom: input.resolvedFrom,
     included: [
@@ -796,7 +823,17 @@ async function collectLocal(root: string): Promise<Collected> {
       }
       const text = buf.toString('utf8')
       if (rel === 'SKILL.md') skillMd = text
-      else others.push({ relPath: rel, bytes: buf.length, text })
+      else {
+        // ★ stat 失败（文件在读的瞬间被删）按"不可执行"处理：不是装坏了，
+        //   只是那一项没有信号——扩展名兜底仍然在（见 `isExecutableSkillFile`）。
+        let executable = false
+        try {
+          executable = ((await stat(full)).mode & 0o111) !== 0
+        } catch {
+          executable = false
+        }
+        others.push({ relPath: rel, bytes: buf.length, text, executable })
+      }
     }
   }
 
@@ -1364,6 +1401,12 @@ export function resolvePayloadEntry(input: {
   name: string
   body: string
   files?: Record<string, string> | null
+  /**
+   * 调用方已经知道的"这些支持文件该带可执行位"（例如安装入口从本地目录
+   * stat 出来、随条目一起传下来的）。只认 `files` 里真有的路径——指向不存在
+   * 的文件的名字会被静默丢掉（那是调用方的笔误，不是装进来的东西）。
+   */
+  executable?: readonly string[] | null
   sourceRef: string
   nameOverride?: string | null
 }): ResolvedSkillSource {
@@ -1381,6 +1424,7 @@ export function resolvePayloadEntry(input: {
   }
 
   const others: CollectedFile[] = []
+  const declaredExec = new Set(input.executable ?? [])
   for (const [relPath, text] of Object.entries(filesIn)) {
     // 远端内容是外部输入：不许用 `..` 或绝对路径跑到技能目录外面去
     if (relPath.includes('..') || relPath.startsWith('/')) {
@@ -1390,7 +1434,12 @@ export function resolvePayloadEntry(input: {
         '支持文件必须待在技能目录里面。',
       )
     }
-    others.push({ relPath, bytes: Buffer.byteLength(text, 'utf8'), text })
+    others.push({
+      relPath,
+      bytes: Buffer.byteLength(text, 'utf8'),
+      text,
+      ...(declaredExec.has(relPath) ? { executable: true } : {}),
+    })
   }
 
   const name = input.nameOverride ?? toSkillName(input.name)

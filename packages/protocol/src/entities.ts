@@ -336,6 +336,20 @@ export const Skill = z.object({
    * 所以宁可当场说清楚。
    */
   files: z.record(z.string(), z.string()).optional(),
+  /**
+   * 支持文件里**应当带可执行位**的相对路径（脚本）。
+   *
+   * 为什么必须有它：`files` 只装文本，装不下 mode。实测（真 claude / 真 codex）
+   * 里，作者 `chmod +x` 过的 `scripts/probe.sh` 装进来变成 `-rw-r--r--`，模型
+   * `./scripts/probe.sh` 直接 `permission denied`——得改成 `/bin/bash x.sh` 才能跑。
+   * 判据与兜底规则只有一处：`skill-exec.ts` 的 `isExecutableSkillFile`。
+   *
+   * 权威仍是磁盘：`<skillsRoot>/<name>/` 下的真文件带着 mode，读回时 stat 出来
+   * 就算数；这个字段是"装进来时从源文件查到的样子"，也是"从 GitHub 装"
+   * （那边不保留 mode）唯一可能的信号。可选、缺省即"按扩展名兜底"，
+   * 老记录不需要迁移。
+   */
+  executable: z.array(z.string()).optional(),
   verdictSchemaVersion: z.number().int().positive(),
   /**
    * ⚠️ **这里原来有一个 `allowedActions`，已经搬走了**（D40 收口）。

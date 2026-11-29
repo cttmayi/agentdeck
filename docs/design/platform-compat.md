@@ -113,6 +113,16 @@
   受管目录其它部分与外部路径照旧拒"）。
 - **写法建议**：要在两个运行时上都稳的东西（状态、脚本），**放工作目录**；技能只承载"读得到的说明"。
   这不是因为"技能里的东西不能跑"（codex 上能），而是因为**只有放工作目录，两个运行时才都成立**。
+- **2026-11（D388）实测补正**：在真机（真 claude / 真 codex）上跑过一遍，"技能里的脚本跑不了"
+  **不是寻址问题**——claude 在技能加载时把技能目录当 **base directory** 交给模型，codex 在技能清单里
+  给绝对路径，两边都能直接执行技能目录里的脚本（D386 的放行在真机上生效，claude 上没再判越界）。
+  剩下的真问题是**平台写文件丢了可执行位**：`writeFile` 默认 644，而 `Skill.files` 只是
+  "路径 → 文本"，mode 无处可存 ⇒ `./scripts/x.sh` 报 `permission denied`，两个运行时的模型都只能
+  改写成 `/bin/bash scripts/x.sh`。现在安装时 stat 源文件、把带 `+x` 的路径记进 `Skill.executable`，
+  写盘（`writeSkillFiles`）与注入（`writeSkill`）按名单 chmod，来源说不清时按扩展名兜底
+  （`.sh` / `.bash` / `.command`；`node x.mjs` / `python x.py` 本来不需要执行位，刻意不覆盖）。
+  判据：`skill-exec.test.ts` / `skill-source.test.ts` / `skill-injection.test.ts` / `skills-install.test.ts`。
+  **状态仍然建议放固定工作目录**（技能目录会被对账/卸载清掉），但那与"脚本能不能跑"是两件事。
 
 ## 怎么新增一个平台分支
 

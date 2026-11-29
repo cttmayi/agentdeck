@@ -33,6 +33,9 @@ function libraryToPayload(s: Skill): SkillPayload {
     body: s.body,
     ...(s.description ? { description: s.description } : {}),
     files: s.files ?? {},
+    // ★ 可执行位名单跟着走（见 `Skill.executable`）：不传的话注入侧只能按扩展名猜，
+    //   作者 `chmod +x` 过的自定义脚本名就猜不到——脚本到了工作目录不可执行。
+    ...(s.executable && s.executable.length > 0 ? { executable: s.executable } : {}),
   }
 }
 
@@ -40,6 +43,7 @@ function exclusiveToPayload(
   name: string,
   body: string,
   files: Record<string, string> = {},
+  executable: readonly string[] = [],
 ): SkillPayload {
   const meta = extractSkillMeta(body)
   return {
@@ -50,6 +54,8 @@ function exclusiveToPayload(
     // ★ D288：支持文件跟着注入下去——独有技能与库技能**同一套形状**（在此之前
     //   这里恒为 `{}`，于是"带工具的技能"搬进独有目录之后就只剩一个 SKILL.md）。
     files,
+    // ★ 可执行位同理（见 `Skill.executable`）：独有技能里的脚本也要能直接跑。
+    ...(executable.length > 0 ? { executable: [...executable] } : {}),
   }
 }
 
@@ -116,5 +122,8 @@ export async function loadInjectableSkills(
   const exclusive = await store.listExclusiveSkills(sources.exclusive)
   const exclusiveNames = new Set(exclusive.map((e) => e.name))
   const shared = libraryPayloads.filter((p) => !exclusiveNames.has(p.ref.name))
-  return [...shared, ...exclusive.map((e) => exclusiveToPayload(e.name, e.body, e.files ?? {}))]
+  return [
+    ...shared,
+    ...exclusive.map((e) => exclusiveToPayload(e.name, e.body, e.files ?? {}, e.executable)),
+  ]
 }

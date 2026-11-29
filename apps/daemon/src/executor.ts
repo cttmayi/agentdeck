@@ -978,6 +978,11 @@ export class RunExecutor {
             // 参考文档在运行时根本不存在——技能"装上了"却干不了活，而且
             // 从日志上看不出为什么（CLI 只会说找不到文件）。
             ...(skill.files && Object.keys(skill.files).length > 0 ? { files: skill.files } : {}),
+            // ★ 脚本的可执行位（见 `Skill.executable`）：payload 里带了就照它 chmod，
+            //   没带时注入侧按扩展名兜底（`.sh` / `.bash` / `.command`）。
+            ...(skill.executable && skill.executable.length > 0
+              ? { executable: skill.executable }
+              : {}),
           })),
         )
         injectedSkills = skillSync.written

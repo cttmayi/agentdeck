@@ -1504,6 +1504,9 @@ export class FileStore implements Store {
       ...rec,
       body: content.body,
       ...(Object.keys(content.files).length > 0 ? { files: content.files } : {}),
+      // ★ 磁盘上的可执行位读回来（见 `SkillContent.executable`）：不带上它，
+      //   `chmod +x` 过的脚本注入到工作目录又会变回 644。
+      ...(content.executable.length > 0 ? { executable: content.executable } : {}),
     }
   }
 
@@ -1802,7 +1805,7 @@ export class FileStore implements Store {
   /** 列出这个来源的独有技能（名字 + 正文）。 */
   async listExclusiveSkills(
     owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>> {
+  ): Promise<Array<{ name: string; body: string; files: Record<string, string>; executable: string[] }>> {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     if (dir === null) return [] // 智能体不存在 ⇒ 没有独有技能（读不该抛）
     return listExclusiveSkillBodiesIn(dir)

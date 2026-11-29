@@ -278,7 +278,7 @@ export interface Store {
    */
   listExclusiveSkills(
     owner: ExclusiveSkillOwner,
-  ): Promise<Array<{ name: string; body: string; files: Record<string, string> }>>
+  ): Promise<Array<{ name: string; body: string; files: Record<string, string>; executable: string[] }>>
   /**
    * 只要**名字**（不读正文与支持文件）。
    *

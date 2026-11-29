@@ -1,6 +1,19 @@
-import { mkdir, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { isExecutableSkillFile } from '@agentdeck/protocol'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+
+/**
+ * 给注入下去的脚本补可执行位。**失败不吞**——吞掉就回到"文件在、但跑不了"
+ * 那个静默缺陷（实测：两套 runtime 上模型 `./x.sh` 都 `permission denied`）。
+ */
+async function chmodExecutable(target: string): Promise<void> {
+  try {
+    await chmod(target, 0o755)
+  } catch (err) {
+    throw new Error(`无法把 ${target} 设为可执行（技能里的脚本会跑不了）：${String(err)}`)
+  }
+}
 
 /**
  * 技能注入（FR-CLI-18~25）。
@@ -42,6 +55,11 @@ export interface SkillFileInput {
   description?: string
   /** 支持文件：相对路径 → 内容。 */
   files?: Record<string, string>
+  /**
+   * 这些支持文件该带可执行位（见 `Skill.executable` 与 protocol 的
+   * `isExecutableSkillFile`）。不给时按扩展名兜底。
+   */
+  executable?: readonly string[]
 }
 
 export interface NormalizedSkill {
@@ -248,6 +266,9 @@ export async function writeSkill(
     const target = join(targetDir, relative)
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, content, 'utf8')
+    // ★ `writeFile` 默认 644 ⇒ 装进来的 `.sh` 不可执行（实测踩过：见上面
+    //   `chmodExecutable` 的说明）。名单来自 payload 的 `executable`，没有就按扩展名。
+    if (isExecutableSkillFile(relative, skill.executable)) await chmodExecutable(target)
   }
 
   return normalized

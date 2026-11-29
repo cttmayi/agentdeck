@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
@@ -204,6 +204,42 @@ describe('来源：本地目录', () => {
       )
       assert.equal(r.name.startsWith('skill-src-'), true, 'name 由目录名派生')
       assert.equal(r.included.length, 3)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 作者 chmod +x 过的脚本：装进来时 executable 名单里有它（真机实测踩过）', async () => {
+    const dir = await makeSkillDir({
+      'SKILL.md': '# 带脚本的技能',
+      'scripts/probe.sh': 'echo hi',
+      'notes.txt': '这不是脚本',
+    })
+    try {
+      await chmod(join(dir, 'scripts/probe.sh'), 0o755)
+      const r = await resolveLocalPath(dir)
+      assert.deepEqual(
+        r.executable,
+        ['scripts/probe.sh'],
+        '★ 源文件带 +x ⇒ 名单里必须有它——否则注入到工作目录后变回 644，' +
+          '模型 `./scripts/probe.sh` 会 permission denied（真 claude / 真 codex 都这样）',
+      )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 来源说不清可执行位时按扩展名兜底（GitHub 不保留 mode）', async () => {
+    const dir = await makeSkillDir({
+      'SKILL.md': '# 带脚本的技能',
+      'scripts/pick.mjs': 'console.log(1)',
+      'scripts/run.sh': 'echo ok',
+      'reference.md': 'x',
+    })
+    try {
+      // 三个文件都不是 +x：只有 .sh 被兜底拉进名单
+      const r = await resolveLocalPath(dir)
+      assert.deepEqual(r.executable, ['scripts/run.sh'])
     } finally {
       await cleanup(dir)
     }

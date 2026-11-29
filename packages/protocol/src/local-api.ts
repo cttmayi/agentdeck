@@ -62,6 +62,14 @@ export const SkillPayload = z.object({
 
   /** 支持文件的相对路径 → 内容（UTF-8 文本）。可为空——只支持文本，见 `Skill.files`。 */
   files: z.record(z.string(), z.string()),
+  /**
+   * 这些支持文件该带可执行位（`files` 里那些脚本）。
+   *
+   * 为什么得跟着 payload 走一遍：`files` 只是文本，mode 装不进去。少了它，
+   * 作者 `chmod +x` 过的脚本到了工作目录就是 `-rw-r--r--`（实测两套 runtime
+   * 都是这样，模型得改写成 `sh x.sh`）。可选：老客户端不给时按扩展名兜底。
+   */
+  executable: z.array(z.string()).optional(),
 })
 export type SkillPayload = z.infer<typeof SkillPayload>
 

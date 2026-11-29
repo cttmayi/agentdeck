@@ -1,10 +1,29 @@
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile, type FileHandle } from 'node:fs/promises'
+import { chmod, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** 目录创建（幂等）。 */
 export async function ensureDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
+}
+
+/**
+ * 给文件补可执行位（技能里的脚本靠它）。
+ *
+ * ★ 2026-11：实测（真 claude / 真 codex）里，作者 `chmod +x` 过的
+ *   `scripts/x.sh` 注入到工作目录后是 `-rw-r--r--`，模型 `./x.sh` 直接
+ *   `permission denied`。根因是 `writeFile` 默认 644——mode 不在
+ *   `Skill.files`（那只是"路径 → 文本"）。所以"写脚本"必须多这一步。
+ *
+ * **失败不吞**：吞掉就等于回到"文件在、但跑不了"的静默缺陷，而症状
+ * 会在很远的地方出现（模型报找不到命令）。信息里带上路径，才能修。
+ */
+export async function chmodExecutable(path: string): Promise<void> {
+  try {
+    await chmod(path, 0o755)
+  } catch (err) {
+    throw new Error(`无法把 ${path} 设为可执行（技能里的脚本会跑不了）：${String(err)}`)
+  }
 }
 
 /** 读取 JSON，不存在或解析失败返回 null。 */

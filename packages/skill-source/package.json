@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@agentdeck/agent-core": "workspace:*"
+    "@agentdeck/agent-core": "workspace:*",
+    "@agentdeck/protocol": "workspace:*"
   }
 }
