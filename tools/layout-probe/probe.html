@@ -9284,6 +9284,34 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const 输出行高 = h(rowEl('.log-text.tool_result'))
           const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '').trim() : ''
           /*
+           * ★★ D371（使用者："展开按钮在右侧，展开后收起按钮跑到左侧最下…位置要保持
+           *   在右侧最上的位置"）：量**同一个按钮**在收起/展开两态下的位置——
+           *   它的左边缘必须贴在正文区的右侧、上边缘必须在这一行的顶部（不往下掉）。
+           */
+          const 展开按钮 = body
+            ? [...body.querySelectorAll('.log-body > .payload-meta button')][0] ?? null
+            : null
+          const 按钮位 = (btn) => {
+            if (!btn) return null
+            const r = btn.getBoundingClientRect()
+            const row = (btn.closest('.log-row') ?? btn).getBoundingClientRect()
+            return {
+              靠右: Math.round(row.right - r.right),
+              离顶: Math.round(r.top - row.top),
+            }
+          }
+          const 收起时按钮 = 按钮位(展开按钮)
+          let 展开后按钮 = 收起时按钮
+          if (展开按钮) {
+            const 标记 = (展开按钮.textContent ?? '').trim()
+            click(展开按钮)
+            await wait(150)
+            // 展开后按钮文案变成「收起」，但仍是同一个节点位置
+            展开后按钮 = 按钮位(展开按钮)
+            if ((展开按钮.textContent ?? '').trim() !== 标记) click(展开按钮)
+            await wait(120)
+          }
+          /*
            * ★★ D370（使用者："隐藏平台显示记录后，行数重新计算"）：左列序号 = **当前显示的第几行**
            *   （1 起、连续）。隐藏平台记录后仍用原始 seq 会留下空洞（0、1、2、7…）。
            */
@@ -9395,6 +9423,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             输出行高,
             工具摘要,
             输出摘要,
+            收起时按钮,
+            展开后按钮,
             序号连续,
             原始序号在title,
             有正文折叠: 正文折叠按钮 !== null,
@@ -9477,6 +9507,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         /*
          * ★ D370：左列序号（1 起、连续）单独成一条事实。
          */
+        /*
+         * ★ D371：「展开/收起」按钮在收起与展开两态下的位置（同一行右上，不许跑到左下）。
+         */
+        facts['chat.turnDetailButtonPlace'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          return { 收起时按钮: m['收起时按钮'], 展开后按钮: m['展开后按钮'] }
+        })()
+
         facts['chat.turnDetailRowNumbers'] = (() => {
           const m = facts['chat.turnDetailModal']
           if (!m || typeof m !== 'object') return null

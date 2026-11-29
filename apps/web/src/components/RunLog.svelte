@@ -637,12 +637,14 @@
             {/if}
           </span>
 
-          <!-- 展开之后才铺全文（`pre` 会保留换行；默认收起时**一个字都不多占**） -->
-          {#if row.kind === 'tool_use' && open && detail.trim()}
-            <pre class="payload">{detail}</pre>
-          {/if}
-
           <!--
+            ★★ D371（使用者："展开按钮在右侧，展开后收起按钮跑到左侧最下，不合理；
+               位置要保持在右侧最上的位置，方便用户操作"）：
+            **按钮块必须排在正文块之前**。`.log-body` 是 flex-wrap：
+            正文 `pre` 是 `flex-basis: 100%`（独占一整行），排在按钮**前面**时按钮会被挤到
+            下一行的行首（= 左下）；排在**前面**时按钮留在第一行右侧，正文在它下面。
+            ⚠️ 展开与收起是同一个按钮（只是文案变），位置不动。
+
             ★ 2026-10（紧凑性）：折叠按钮与"输出已被截断"提示原来各占一行
               ——合并进同一行（按钮左、提示右，中间留 gap）。
           -->
@@ -661,6 +663,11 @@
                 <span class="faint fs-xs">{$t('runs.outputTruncated')}</span>
               {/if}
             </span>
+          {/if}
+
+          <!-- 展开之后才铺全文（`pre` 会保留换行；默认收起时**一个字都不多占**） -->
+          {#if row.kind === 'tool_use' && open && detail.trim()}
+            <pre class="payload">{detail}</pre>
           {/if}
         </div>
       </div>
