@@ -612,7 +612,16 @@
         (row.text.length > TEXT_FOLD_CHARS || row.text.split('\n').length > TEXT_FOLD_LINES)}
       {@const textOpen = !textFold || expanded.has(i)}
       <div class="log-row">
-        <span class="log-seq">{row.seq ?? '·'}</span>
+        <!--
+          ★★ D370（使用者："隐藏平台显示记录后，行数重新计算"）：
+          左列的数字现在是**当前显示的行的序号**（1 起、连续），不是消息流里的 `seq`。
+          隐藏平台记录/思考之后，用原始 seq 会留下一串空洞（0、1、2、7、8、12…），
+          而人在"过程"里说的"第几行"指的是**眼前这个列表**的第几行。
+          ⚠️ 原始 seq 仍留在 `title` 上：要与磁盘上那份 jsonl 对照时还找得到。
+        -->
+        <span class="log-seq" title={row.seq === null ? '' : `原始序号 ${String(row.seq)}`}
+          >{i + 1}</span
+        >
         <div class="log-body">
           <span class="log-text {row.kind}">
             {#if row.kind === 'thinking'}<span class="thinking-tag">{$t('runs.thinkingTag')}</span>{/if}

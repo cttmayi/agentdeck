@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **过程弹窗的序号重新算（D370）**（2026-11，✅ 已实施） | 你说「隐藏平台显示记录后，行数重新计算」。左列原来是消息流的 `seq`，隐藏平台记录后留下空洞（0、1、2、7…）；现在按**当前显示顺序**从 1 连续编号，原始 seq 挪到 `title` 上（要对照磁盘 jsonl 时还在） | [`./design/ui-style.md`](./design/ui-style.md) §2.9 |
 | **修：`turn/start` 多出一行「（见正文）」（D369）**（2026-11，✅ 已实施） | 你说「turn/start 同理去改呀」。`turn/start` 是**两个帧**（先 headline、后 payload），正文帧到达时调用行已经打过 ⇒ 我那条 fallback 多打了一行「（见正文）」。现在正文帧只在调用行还没打时才合并，否则只打正文 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **帧日志改成「函数调用」形状（D368）**（2026-11，✅ 已实施） | 你给了目标形状：一次调用一行、正文挂在它下面、时间可以不要。现在：`→ thread/start（cwd=…，model=…，approvalPolicy=never，baseInstructions=177 字符）` + 空行 + 正文；成功不念回执（失败才一行）、不一致才警告、横幅与「逐字相同」那行都去掉 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |
 | **修：`→ thread/start` 丢行、`turn/start` 正文被吞（D367）**（2026-11，✅ 已实施） | 你提三条：`→ thread/start` 那行不见了、`→ turn/start` 的输入内容不见了、回执要跟在请求同一行。前两条都是 D364 引入的真 bug（「带正文就不攒」 + `quiet` 早退把正文吞了）。现在：出站一律攒、回执合成一行、正文攒到回执之后打、`quiet` 只压 headline。桩后端也改成与真实适配器同序 | [`./reference/first-sentence-template.md`](./reference/first-sentence-template.md) §7 |

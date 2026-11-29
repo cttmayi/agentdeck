@@ -9284,6 +9284,20 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const 输出行高 = h(rowEl('.log-text.tool_result'))
           const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '').trim() : ''
           /*
+           * ★★ D370（使用者："隐藏平台显示记录后，行数重新计算"）：左列序号 = **当前显示的第几行**
+           *   （1 起、连续）。隐藏平台记录后仍用原始 seq 会留下空洞（0、1、2、7…）。
+           */
+          const 序号列 = body
+            ? [...body.querySelectorAll('.log-seq')].map((el) => (el.textContent ?? '').trim())
+            : []
+          const 序号连续 = 序号列.every((t, i) => t === String(i + 1))
+          const 原始序号在title = body
+            ? [...body.querySelectorAll('.log-seq')].every(
+                (el) => !(el.getAttribute('title') ?? '').startsWith('原始序号'),
+              ) === false ||
+              (body.querySelectorAll('.log-seq')?.length ?? 0) === 0
+            : false
+          /*
            * ★★ D364（使用者："18 行 可以增加展开功能吗"）：**正文行**（agent 的回复）
            *   太长时默认折叠、带一个展开按钮。夹具那条回复是几百字，正好落在阈值之外，
            *   所以这里量"有没有折叠按钮 + 点了之后文字变长"。
@@ -9381,6 +9395,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             输出行高,
             工具摘要,
             输出摘要,
+            序号连续,
+            原始序号在title,
             有正文折叠: 正文折叠按钮 !== null,
             折叠时正文长,
             展开后正文长,
@@ -9456,6 +9472,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             折叠时正文长: m['折叠时正文长'],
             展开后正文长: m['展开后正文长'],
           }
+        })()
+
+        /*
+         * ★ D370：左列序号（1 起、连续）单独成一条事实。
+         */
+        facts['chat.turnDetailRowNumbers'] = (() => {
+          const m = facts['chat.turnDetailModal']
+          if (!m || typeof m !== 'object') return null
+          return { 序号连续: m['序号连续'], 原始序号在title: m['原始序号在title'] }
         })()
 
         facts['chat.turnDetailCompact'] = (() => {
