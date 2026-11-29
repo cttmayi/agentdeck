@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { access, readFile, readdir, rm } from 'node:fs/promises'
+import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AsyncQueue } from '@agentdeck/agent-core'
 import { startDaemon, type DaemonHandle } from './server.ts'
@@ -188,6 +188,86 @@ test('★★★ 一条 run 跑完：结果进 db/、流水进 logs/，删掉 log
     const mine = runs.runs.find((r) => r.runId === runId)
     assert.ok(mine, `run 记录（功能数据）还在（回答：${JSON.stringify(runs).slice(0, 200)}）`)
     assert.equal(mine.status, 'completed', 'run 的状态也要还在（集合在 db/）')
+  } finally {
+    if (daemon !== null) await daemon.close()
+    await cleanup(dataDir)
+    await cleanup(workRoot)
+  }
+})
+
+/**
+ * ★★ D379：**孤儿消息流**可以清掉——只回收字节，run 记录与审计不动。
+ *
+ * 真机实测：`logs/…/runs/` 下有 377 个文件 / 103.7 MB 对应不上任何 run 记录
+ * （来自更早的删除路径），而「压缩」只压集合日志、不碰这些文件。这条判据钉：
+ * ①`/api/maintenance/storage` 报得出来（`orphanStreams`）；②`?dryRun=1` 只数不删；
+ * ③真删只删那些文件，**run 记录一条不少**。
+ */
+test('★★ D379：孤儿消息流能报出来、也能清掉（run 记录不动）', async () => {
+  const dataDir = await makeTempDir('streams')
+  const workRoot = await makeTempDir('streams-work')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: textBackend('好') as never,
+      installVendorSkills: false,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    // 先跑一条真 run（让集合与消息流都出现），再删掉它的 run 记录造出"孤儿"
+    const started = await fetch(`${daemon.url}/api/task`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: '来一句', wait: 30 }),
+    })
+    const payload = (await started.json()) as { runId?: string }
+    const runId = String(payload['runId'] ?? '')
+    assert.notEqual(runId, '', '要跑出一条 run')
+    const wsId = (await readdir(join(dataDir, 'db', 'workspaces')))[0]!
+    const runsDir = join(dataDir, 'logs', 'workspaces', wsId, 'runs')
+    assert.ok(await exists(join(runsDir, `${runId}.jsonl`)), '先有消息流')
+
+    /*
+     * 手工造出"孤儿"：把那批文件复制一份成没有 run 记录的名字（不删真 run 的流——
+     * 真删要经过 store，而这屏判的是**清理接口**，不是删除路径）。
+     */
+    const orphanId = '01M8GONE0000000000000000AA'
+    await writeFile(join(runsDir, `${orphanId}.jsonl`), '{"seq":0}\n', 'utf8')
+
+    const storage = await (await fetch(`${daemon.url}/api/maintenance/storage`)).json() as {
+      orphanStreams?: { files: number; bytes: number }
+    }
+    const orphanBytes = 10 // '{"seq":0}' + '\n'
+    assert.deepEqual(
+      storage.orphanStreams,
+      { files: 1, bytes: orphanBytes },
+      '要报得出孤儿流（1 个 / 该文件字节数）',
+    )
+
+    const dry = (await (
+      await fetch(`${daemon.url}/api/maintenance/prune-streams?dryRun=1`, { method: 'POST' })
+    ).json()) as { files: number; bytes: number }
+    assert.equal(dry.files, 1)
+    assert.ok(await exists(join(runsDir, `${orphanId}.jsonl`)), 'dryRun 只数不删')
+
+    const out = (await (
+      await fetch(`${daemon.url}/api/maintenance/prune-streams`, { method: 'POST' })
+    ).json()) as { files: number; bytes: number }
+    assert.deepEqual(out, { ok: true, files: 1, bytes: orphanBytes })
+    assert.equal(await exists(join(runsDir, `${orphanId}.jsonl`)), false, '孤儿流删掉了')
+    assert.ok(await exists(join(runsDir, `${runId}.jsonl`)), '记录在的 run 的流一个都不许动')
+    const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ runId: string }>
+    }
+    assert.ok(
+      runs.runs.some((r) => r.runId === runId),
+      '★ run 记录不许动（成本与审计还要用）',
+    )
   } finally {
     if (daemon !== null) await daemon.close()
     await cleanup(dataDir)

@@ -18,13 +18,27 @@
  * 列出"对应的对话/任务已经不存在"的目录和大小，让使用者决定删不删。
  *
  * ══════════════════════════════════════════════════════════════════
- * 只认两种前缀，其余一律不列、不删
+ * 认哪些前缀：四种，各有**一个明确的"所有者"**
  * ══════════════════════════════════════════════════════════════════
  *
- * 目录是 `workRoot` 下一层（不递归找）：`chat-<对话 id>` / `issue-<任务 id>`。
- * 其余 `workdir.ts` 里的前缀（`run-` / `report-` / `skill-draft-` / `memory-*`）
- * **不处理**——那几类 subject 要么已退场、要么一个目录被多条 run 共用，
- * "对象还在不在"没有干净的答案。列一堆判不准的目录，比不列更糟。
+ * 目录是 `workRoot` 下一层（不递归找）。判"是不是孤儿"就是判**它的所有者还在不在**：
+ *
+ * | 目录 | 所有者 | 判据 |
+ * |---|---|---|
+ * | `chat-<对话 id>` | 对话 | `getConversation` |
+ * | `issue-<任务 id>` | 任务 | `getIssue` |
+ * | `skill-draft-<run id>` | 那条起草 run | `getRun` |
+ * | `memory-tidy-<对话 id>` | 那段对话 | `getConversation` |
+ *
+ * ★ D378 补了后面两类（真机上 37 个 / 31 MB + 6 个 / 0 MB，原来都看不见）：
+ *   `skill-draft-<run id>` 是**起草 run 的小屋**（`workdir.ts` 的 `draftRoot()`），
+ *   `memory-tidy-<对话 id>` 是"一间小屋一段对话"（整理记忆那条分析 run 的事务所）。
+ *   两者都有确定的所有者，判得准，所以该列——不列的话它们只能靠 `ls` 发现。
+ *
+ * 反过来，**仍不认** `run-` / `report-` / `agent-draft-` 这些前缀：`run-<id>` 目录
+ * 的所有者是 run，而"这条 run 还在、但它的目录已经没人用了"与"孤儿"是两件事；
+ * `report-` / `agent-draft-` 是退场或占位的 subject，真机上 0 个。列一堆判不准的
+ * 目录，比不列更糟。
  *
  * id 必须是 ULID 形状：目录名是拼进文件系统的，删动作又是递归的，
  * 所以这里宁可窄——手搓的 `chat-我的草稿` 不会被当成"可以删的孤儿"。
@@ -36,14 +50,17 @@ import { basename, join, relative, resolve } from 'node:path'
 const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
 
 /**
- * 前缀 → 实体。只认这两种（理由见文件头）。
- * `check` 拿到的是 id，返回"这个实体还在不在"。
+ * 前缀 → 所有者（理由见文件头）。`owner` 决定用哪个查询判"还在不在"。
+ * 键按**长度从长到短**排（下面 `splitName` 靠这个：`skill-draft-` 必须先于 `skill` 试）。
  */
 const KINDS = {
-  chat: { label: '对话', type: 'conversation' },
-  issue: { label: '任务', type: 'issue' },
+  'skill-draft': { label: '起草 run', owner: 'run' },
+  'memory-tidy': { label: '记忆整理', owner: 'conversation' },
+  chat: { label: '对话', owner: 'conversation' },
+  issue: { label: '任务', owner: 'issue' },
 } as const
 type Kind = keyof typeof KINDS
+const KINDS_BY_LENGTH = (Object.keys(KINDS) as Kind[]).sort((a, b) => b.length - a.length)
 
 export interface WorkDirOrphan {
   /** 目录名（就是 `ls` 看到的那串） */
@@ -75,6 +92,8 @@ export interface WorkDirOrphanScan {
 export interface WorkDirOrphanStore {
   getConversation(id: string): Promise<unknown | null>
   getIssue(id: string): Promise<unknown | null>
+  /** ★ D378：`skill-draft-<run id>` 的所有者是那条起草 run。 */
+  getRun(id: string): Promise<unknown | null>
 }
 
 /** 目录上限：`~/agentdeck-workspace` 正常是几十个，几百个已经说明很久没清过。 */
@@ -82,18 +101,32 @@ const MAX_DIRS = 500
 /** 单个目录里的文件上限：统计大小是给"要不要删"按个大概，不值得为它遍历十万个文件。 */
 const MAX_FILES = 20_000
 
+/**
+ * 把目录名拆成「前缀 + id」。
+ *
+ * ⚠️ 不能按**第一个** `-` 拆：`skill-draft-<id>` 会被拆成 `skill` + `draft-<id>`，
+ *   而 `skill` 不是我们认的前缀 ⇒ 那批目录会**静默地一个都不列**（D378 之前正是
+ *   这么漏掉的）。所以按**已知前缀**逐个试，长的先试。
+ */
 function splitName(name: string): { kind: Kind; id: string } | null {
-  const dash = name.indexOf('-')
-  if (dash <= 0) return null
-  const prefix = name.slice(0, dash)
-  if (!(prefix in KINDS)) return null
-  const id = name.slice(dash + 1)
-  if (!ULID_RE.test(id)) return null
-  return { kind: prefix as Kind, id }
+  for (const prefix of KINDS_BY_LENGTH) {
+    const head = `${prefix}-`
+    if (!name.startsWith(head)) continue
+    const id = name.slice(head.length)
+    if (!ULID_RE.test(id)) continue
+    return { kind: prefix, id }
+  }
+  return null
 }
 
 async function entityExists(store: WorkDirOrphanStore, kind: Kind, id: string): Promise<boolean> {
-  const row = kind === 'chat' ? await store.getConversation(id) : await store.getIssue(id)
+  const owner = KINDS[kind].owner
+  const row =
+    owner === 'run'
+      ? await store.getRun(id)
+      : owner === 'issue'
+        ? await store.getIssue(id)
+        : await store.getConversation(id)
   return row !== null && row !== undefined
 }
 

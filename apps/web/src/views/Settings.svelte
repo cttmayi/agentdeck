@@ -79,6 +79,8 @@
    * 界面自己不猜大小：**压完必须重新拉一次**（写动作成功后界面要跟着数据走）。
    */
   interface LogStorage {
+    /** ★ D379：`logs/…/runs/*.jsonl` 里 run 记录已经不在的那些（老 daemon 没有这个字段）。 */
+    orphanStreams?: { files: number; bytes: number }
     collections: Array<{
       workspaceId: string
       name: string
@@ -95,6 +97,7 @@
   }
   let logStorage: LogStorage | null = null
   let compacting = false
+  let pruningStreams = false
 
   async function loadLogStorage(): Promise<void> {
     try {
@@ -102,6 +105,35 @@
     } catch {
       // 拿不到就不显示这一行（不打扰：成本与审计导出照常）
       logStorage = null
+    }
+  }
+
+  /**
+   * ★★ D379：**清掉孤儿消息流**（只回收字节）。
+   *
+   * 为什么单列一个按钮、而不并进「压缩」：压缩是"把追加日志折成快照"（不丢日志语义），
+   * 这一步是"删掉 run 记录都已经不在了的那些消息流文件"。两件事的后果不同，
+   * 人该能分别按。删完**立刻重新拉 storage**（写动作成功后界面跟着数据走）。
+   */
+  async function pruneStreams(): Promise<void> {
+    pruningStreams = true
+    try {
+      const out = await api<{ files: number; bytes: number }>('/api/maintenance/prune-streams', {
+        method: 'POST',
+      })
+      await loadLogStorage()
+      showToast(
+        out.files === 0
+          ? tx('settings.pruneStreamsNothing')
+          : tx('settings.pruneStreamsDone', {
+              count: out.files,
+              size: humanSize(out.bytes),
+            }),
+      )
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      pruningStreams = false
     }
   }
 
@@ -505,6 +537,24 @@
           >{compacting ? $t('settings.compacting') : $t('settings.compactLogs')}</button
         >
       </div>
+      {#if (logStorage.orphanStreams?.files ?? 0) > 0}
+        <div class="field-row" data-set-orphan-streams>
+          <span class="faint fs-xs" data-orphan-streams-size
+            >{$t('settings.orphanStreams', {
+              count: logStorage.orphanStreams?.files ?? 0,
+              size: humanSize(logStorage.orphanStreams?.bytes ?? 0),
+            })}</span
+          >
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={pruningStreams}
+            title={$t('settings.pruneStreamsHint')}
+            onclick={pruneStreams}
+            >{pruningStreams ? $t('settings.pruningStreams') : $t('settings.pruneStreams')}</button
+          >
+        </div>
+      {/if}
     {/if}
 
     <!-- 审计导出是**下载**，不是页面内渲染——用链接让浏览器走原生下载语义 -->

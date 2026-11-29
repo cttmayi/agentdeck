@@ -114,6 +114,28 @@ export const settingsText = {
   'settings.compacted': { zh: '已压缩，省下 {size}', en: 'Compacted — freed {size}' },
   'settings.compactNothing': { zh: '没有需要压缩的日志', en: 'Nothing to compact' },
   /*
+   * ★ D379：**孤儿消息流**（`logs/…/runs/*.jsonl` 里 run 记录已经不在的那些）。
+   * 一句话说清"多少、多大"，按钮说清"删什么"——删的只是那一轮的流水，记录还在。
+   */
+  'settings.orphanStreams': {
+    zh: '没人认领的消息流 {count} 个 · {size}',
+    en: 'Orphaned message streams: {count} · {size}',
+  },
+  'settings.pruneStreams': { zh: '清理', en: 'Clean up' },
+  'settings.pruningStreams': { zh: '清理中…', en: 'Cleaning…' },
+  'settings.pruneStreamsHint': {
+    zh: '删掉对应执行记录已经不在了的消息流（执行记录、成本与审计都不动）',
+    en: 'Delete message streams whose run records are gone (run records, cost and audit stay)',
+  },
+  'settings.pruneStreamsDone': {
+    zh: '已清 {count} 个消息流，腾出 {size}',
+    en: 'Cleaned {count} message streams — freed {size}',
+  },
+  'settings.pruneStreamsNothing': {
+    zh: '没有没人认领的消息流',
+    en: 'No orphaned message streams',
+  },
+  /*
    * ★ D373：孤儿工作目录清理。
    *
    * 为什么给这张卡：删对话/删任务**不动工作目录**（那里是 agent 写出来的产出），

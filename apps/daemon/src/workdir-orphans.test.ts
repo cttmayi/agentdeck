@@ -117,6 +117,43 @@ describe('扫描：只列孤儿', () => {
     assert.equal(scan.truncated, false)
   })
 
+  test('★★ D378：`skill-draft-<run id>` 与 `memory-tidy-<对话 id>` 也要列（各有明确的所有者）', async () => {
+    const draftRunId = ulid()
+    const orphanDraftRunId = ulid()
+    const tidyConv = await makeConversation()
+    const orphanTidy = ulid()
+    // 一条**还在的**起草 run：它的目录不是孤儿
+    await store.insertRun({
+      id: draftRunId as never,
+      workspaceId: WORKSPACE,
+      kind: 'execute',
+      subject: { type: 'skill-draft', id: draftRunId },
+      status: 'done',
+      agentId: 'agt-1' as never,
+      workDir: join(workRoot, `skill-draft-${draftRunId}`),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+    } as never)
+
+    await makeDir(`skill-draft-${draftRunId}`, { 'a.md': 5 })
+    await makeDir(`skill-draft-${orphanDraftRunId}`, { 'b.md': 7 })
+    await makeDir(`memory-tidy-${tidyConv}`, { 'transcript.md': 9 })
+    await makeDir(`memory-tidy-${orphanTidy}`, { 'c.md': 11 })
+
+    const scan = await scanWorkDirOrphans({ workRoot, store })
+    const names = scan.items.map((i) => i.name)
+    assert.ok(!names.includes(`skill-draft-${draftRunId}`), '起草 run 还在 ⇒ 不是孤儿')
+    assert.ok(names.includes(`skill-draft-${orphanDraftRunId}`), '起草 run 已删 ⇒ 是孤儿')
+    assert.ok(!names.includes(`memory-tidy-${tidyConv}`), '对话还在 ⇒ 不是孤儿')
+    assert.ok(names.includes(`memory-tidy-${orphanTidy}`), '对话已删 ⇒ 是孤儿')
+    // 前缀按已知的那些试、不按第一个 `-` 拆（否则 `skill` + `draft-<id>` ⇒ 一个都不列）
+    const byName = new Map(scan.items.map((i) => [i.name, i]))
+    assert.equal(byName.get(`skill-draft-${orphanDraftRunId}`)?.kind, 'skill-draft')
+    assert.equal(byName.get(`memory-tidy-${orphanTidy}`)?.kind, 'memory-tidy')
+  })
+
   test('★★★ 别的对话把它当工作目录 ⇒ 既不列出来、也不许删（D375）', async () => {
     const id = ulid()
     const dirName = `chat-${id}`

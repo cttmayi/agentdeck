@@ -58,6 +58,58 @@ after(async () => {
   await cleanup(dir)
 })
 
+/**
+ * ★★ D379：**孤儿消息流**（`logs/…/runs/<runId>.jsonl` 里 run 记录已经不在的那些）。
+ *
+ * 为什么会有这种东西：删 run 时会连带删掉它的消息流（`#deleteRunUnlocked` ④），
+ * 但真机上仍然攒出了 **377 个文件 / 103.7 MB** 对不上任何 run 记录的文件——它们
+ * 来自更早的删除路径（那会儿还没有这一步）。消息流是"看那一轮发生了什么"的流水，
+ * run 记录都没了就没有任何界面会去读它，所以这里补一个**只回收字节**的入口。
+ *
+ * 判据钉三件事：
+ *   ① 记录在的 run 的消息流**一个都不许删**（正在跑的更不许）；
+ *   ② run 记录**不许动**（成本统计与审计还要用）；
+ *   ③ `dryRun` 只数不删（界面先报"能省多少"）。
+ */
+describe('★★ D379：孤儿消息流', () => {
+  test('★★★ 只删 run 记录已经不在的消息流；记录在的一条都不动，dryRun 只数不删', async () => {
+    const alive = makeRun({ id: 'r-alive', workspaceId: WS, agentId: 'a1' })
+    await store.insertRun(alive)
+    await store.appendRunMessage(alive.id, {
+      seq: 0,
+      at: Date.now(),
+      type: 'status',
+      tool: null,
+      content: 'ok',
+    } as never)
+
+    // 造两个"历史孤儿"：有文件、没有 run 记录（模拟更早的删除路径留下的）
+    for (const name of ['r-gone-1', 'r-gone-2']) {
+      const path = runLogPath(dir, String(WS), name)
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, '{"seq":0}\n', 'utf8')
+    }
+
+    const dry = await store.pruneOrphanMessageLogs({ dryRun: true })
+    assert.equal(dry.files, 2)
+    assert.ok(dry.bytes > 0)
+    await access(runLogPath(dir, String(WS), 'r-gone-1')) // dryRun 不删
+
+    const out = await store.pruneOrphanMessageLogs()
+    assert.equal(out.files, 2)
+    assert.equal(out.bytes, dry.bytes)
+    // ① 记录在的 run 的消息流还在
+    await access(runLogPath(dir, String(WS), String(alive.id)))
+    // ② run 记录一条没动
+    assert.ok(await store.getRun(alive.id))
+    // 孤儿文件真的没了
+    await assert.rejects(() => access(runLogPath(dir, String(WS), 'r-gone-1')))
+    await assert.rejects(() => access(runLogPath(dir, String(WS), 'r-gone-2')))
+    // ③ 再扫一遍：0 个
+    assert.equal((await store.pruneOrphanMessageLogs({ dryRun: true })).files, 0)
+  })
+})
+
 describe('基本 CRUD 与持久化', () => {
   test('写入 agent / skill / issue 后可读回', async () => {
     const agent = makeAgent({ id: 'a1', workspaceId: WS, skillIds: [makeSkill({ id: 's1' }).id] })

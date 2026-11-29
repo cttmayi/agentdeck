@@ -292,6 +292,13 @@ export interface LogStorageReport {
    * 人得先知道哪一边是可以删的。
    */
   treeBytes: { data: number; logs: number }
+  /**
+   * ★ D379：**孤儿消息流**（`logs/…/runs/<runId>.jsonl` 里 run 记录已经不在的那些）。
+   *
+   * 界面拿它说"其中 X 个文件 / Y 能清掉"。单独列出来的理由：它藏在
+   * `treeBytes.logs` 这个总数里，没人知道"那 100 多 MB 里有多少是真正没人认领的"。
+   */
+  orphanStreams?: { files: number; bytes: number }
 }
 
 /** 一次压缩的结果（`POST /api/maintenance/compact` 的返回体，也是启动日志的来源）。 */
@@ -1236,13 +1243,74 @@ export class FileStore implements Store {
       else logsTree += bytes
     }
     logsTree += await this.#messageLogsBytes()
+    /*
+     * ★ D379：孤儿消息流单列一项。它已经在 `treeBytes.logs` 里了（那是一个总数），
+     * 这里多给一份"其中多少是没人认领的"——界面据此说"清理能省 X"。
+     */
+    const orphanStreams = await this.pruneOrphanMessageLogs({ dryRun: true })
     return {
       collections,
       logBytes,
       snapshotBytes,
       totalBytes: logBytes + snapshotBytes,
       treeBytes: { data: dataTree, logs: logsTree },
+      orphanStreams,
     }
+  }
+
+  /**
+   * ★★ D379：**孤儿消息流**——`logs/…/runs/<runId>.jsonl` 里，run 记录已经不在的那些。
+   *
+   * 为什么会攒出来：删对话 / 删任务会连带删 run 记录，但消息流是**每个 run 一个文件**
+   * 的日志（D281），删除路径只管它自己那条——被"连带"删掉的 run 的那份文件就留下来了。
+   * 真机实测：**377 个文件 / 103.7 MB** 对应的 run 记录早就不在了，而现有的「压缩」按钮
+   * 只压集合日志（`.jsonl` 追加日志折成快照），**根本不碰这些文件**。
+   *
+   * 为什么"只删文件、不删 run 记录"：run 记录是**成本统计与审计**用的（D373 对你承诺过
+   * "执行记录会留着"），而消息流是"看那一轮发生了什么"的流水——run 记录都没了，
+   * 就没有任何界面会去读它。所以这一步只回收字节，不动任何记录。
+   *
+   * `dryRun` = 只数不删（界面先报"能省多少"，再由人按一下）。
+   */
+  async pruneOrphanMessageLogs(options?: { dryRun?: boolean }): Promise<{
+    files: number
+    bytes: number
+  }> {
+    const dryRun = options?.dryRun === true
+    let files = 0
+    let bytes = 0
+    const root = join(this.#logsRoot(), 'workspaces')
+    const wsIds = await readdir(root).catch(() => [] as string[])
+    for (const wsId of wsIds) {
+      const runsDir = join(root, wsId, 'runs')
+      const names = await readdir(runsDir).catch(() => [] as string[])
+      const store = this.#stores.get(wsId as WorkspaceId)
+      // 没有这个工作区的 store（别的 dataDir 留下的目录）⇒ 判不出所有者，一律不动
+      if (!store) continue
+      for (const name of names) {
+        if (!name.endsWith('.jsonl')) continue
+        const runId = name.slice(0, -'.jsonl'.length)
+        if (store.logs.run.get(runId) !== undefined) continue
+        const path = join(runsDir, name)
+        const size = await stat(path)
+          .then((st) => st.size)
+          .catch(() => 0)
+        files += 1
+        bytes += size
+        if (dryRun) continue
+        /*
+         * ⚠️ 删前把句柄关掉（Windows 上删开着的文件会失败；`#messages` 里可能还留着
+         *   某次读消息流时打开的句柄）。走到这里的都是"run 记录都不在了"的文件，
+         *   可那条 run 的消息流句柄理论上不会有——仍然按最保守的顺序处理。
+         */
+        await store.closeMessageLog(runId as RunId).catch(() => {})
+        await removeQuietly(path)
+      }
+    }
+    if (!dryRun && files > 0) {
+      this.#onInfo(`已清掉孤儿消息流：${String(files)} 个文件，腾出 ${fmtBytes(bytes)}`)
+    }
+    return { files, bytes }
   }
 
   /**
