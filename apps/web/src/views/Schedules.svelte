@@ -957,6 +957,14 @@ import type { WebTextId } from '@agentdeck/i18n'
                 {$t('schedules.resumeLast')}
               </button>
             </div>
+            <!--
+              ★★ D385：编排**没有会话**可续——所以「接续 · 原目录」在编排下与
+              「新启动 · 原目录」等价（都只是"保持上次目录"）。不加这一句的话，
+              人选了「接续」会以为会话接上了，而实际看起来"什么都没发生"。
+            -->
+            {#if executorIsWorkflow}
+              <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
+            {/if}
           </div>
 
           <!-- 高级：工作目录。与「新建任务」同一个控件（DirPicker）、同一句判据

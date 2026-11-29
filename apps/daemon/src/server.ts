@@ -7837,12 +7837,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * （`startWorkflowRunForIssue`），agent 那条建任务 + 提交一条 execute run。
        * 任务标题、来源、触发记录的形状两边一致——任务列表里看是同一种"定时任务造的任务"。
        *
-       * ⚠️ 两个刻意的取舍：
-       *   · **`resumeMode` 对编排没有意义**（编排每次都是新会话、由代码决定跑几步），
-       *     所以这条分支不看它；工作目录仍然认 `s.workDir`（留空 = 平台按任务分配）。
-       *   · **`lastRunId` 记 null**：编排一次运行会派生多条 run，"上一次那条 run"
-       *     没有单一答案；要查上一次排到了哪，看触发记录里的 `issueId` 反查运行实例。
-       *     连带影响 `{{lastRunId}}` 变量在编排模式下渲染成空（模板里它本来就可空）。
+       * ★★ D385（修正 D384 的洞）：**「启动方式」在编排模式下也必须生效**。
+       *
+       *   D384 的第一版这里只写了 `s.workDir`，而界面上「启动方式」那一栏照旧显示可点
+       *   ⇒ 选了「新启动 · 原目录」什么都不会发生（每次还是一间新屋）。使用者一句
+       *   「选择『新启动 · 原目录』不就解决了吗」把这条死界面点了出来。现在的语义与
+       *   agent 那条**一致**：
+       *     'fresh'                         → 每次新目录（自动分配）
+       *     'fresh-same-dir' / 'resume'     → 沿用**上一次触发那间屋子**
+       *     `s.workDir` 显式给了               → 永远用它（优先于上面两档）
+       *   ⚠️ 编排**没有会话**可续：所以 'resume' 与 'fresh-same-dir' 在编排模式下等价
+       *     （都是"新会话 + 原目录"）——这一点界面上那一行说明里写着。
+       *
+       * ⚠️ **`lastRunId` 仍记 null**：编排一次运行会派生多条 run，"上一次那条 run"
+       *   没有单一答案；要查上一次排到了哪，看触发记录里的 `issueId` 反查运行实例。
+       *   连带影响 `{{lastRunId}}` 变量在编排模式下渲染成空（模板里它本来就可空）。
        */
       if (s.executorType === 'workflow') {
         const wf = workflowById(s.executorId)
@@ -7876,6 +7885,26 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           await saveSchedule(options.dataDir, s)
           return
         }
+        /*
+         * 工作目录的三档（与 agent 那条同一套）：`s.workDir` 显式优先；否则非 fresh
+         * 的档**沿用上一次触发那间屋子**。上一次那间屋子的来源有两条——
+         * ① 那次编排运行自己记着 `workDir`（显式设过）⇒ 直接用；
+         * ② 它是自动分配（`workDir` 为 null）⇒ 取那次任务名下任一 run 的 `workDir`，
+         *    也就是 `issue-<上次那条任务>`——那正是那次编排实际干活的地方。
+         */
+        let inherited = s.workDir
+        if (inherited === null && s.resumeMode !== 'fresh' && lastIssueId) {
+          const lastRun = [...workflowRuns].reverse().find((r) => r.issueId === lastIssueId)
+          if (lastRun?.workDir) {
+            inherited = lastRun.workDir
+          } else {
+            const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
+            inherited =
+              page?.items.find(
+                (r) => r.subject.type === 'issue' && r.subject.id === lastIssueId,
+              )?.workDir ?? null
+          }
+        }
         const issue: Issue = {
           id: ulid() as Issue['id'],
           workspaceId,
@@ -7890,7 +7919,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
         }
         await store.insertIssue(issue)
-        await startWorkflowRunForIssue(wf, issue, s.workDir)
+        await startWorkflowRunForIssue(wf, issue, inherited)
         pushScheduleRecord(s, {
           triggeredAt: now, runId: null, issueId: issue.id, status: 'triggered',
           note: `编排「${wf.name}」`,

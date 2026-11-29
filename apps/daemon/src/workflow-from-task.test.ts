@@ -267,6 +267,64 @@ describe('★★★ D384：定时任务挂编排', () => {
     )
   })
 
+  test('★★★ D385：「新启动 · 原目录」在编排模式下真的生效（两次触发落同一间屋）', async () => {
+    const { workflowId } = await makeWorkflow('原目录编排')
+    /**
+     * 这一次触发里，节点 run 实际用的工作目录。
+     *
+     * ⚠️ 不能"取 run 列表最后一条"：那个接口的排序不是提交顺序，而且别的用例的
+     *   run 也在里面（实测踩到：两次触发读到同一条，于是"新启动"那条假红）。
+     *   按**这次的 issueId** 反查编排运行的步骤链，才指得准。
+     */
+    const firedDir = async (issueId: string): Promise<string> => {
+      const runs = (await json('/api/workflow-runs')).body as {
+        items: Array<{ issueId: string; steps: Array<{ runIds: string[] }> }>
+      }
+      const run = runs.items.find((r) => r.issueId === issueId)
+      const runId = run?.steps.flatMap((st) => st.runIds)[0]
+      assert.ok(runId, `这次触发要有节点 run（issue ${issueId}）`)
+      const detail = (await json(`/api/runs/${runId}`)).body as { workDir: string | null }
+      assert.ok(detail.workDir, '节点 run 要有工作目录')
+      return detail.workDir
+    }
+    const triggerTwice = async (resumeMode: 'fresh' | 'fresh-same-dir' | 'resume'): Promise<[string, string]> => {
+      const created = await postJson('/api/schedules', {
+        name: `编排-${resumeMode}`,
+        cron: '0 9 * * *',
+        executorType: 'workflow',
+        executorId: workflowId,
+        taskText: '写一篇',
+        resumeMode,
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      const scheduleId = created.body.id as string
+      const dirs: string[] = []
+      for (let i = 0; i < 2; i += 1) {
+        const t = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
+        assert.equal(t.status, 200, JSON.stringify(t.body))
+        const record = (t.body.records[0] as { status: string; issueId: string | null })
+        assert.equal(record.status, 'triggered', JSON.stringify(t.body.records[0]))
+        // 等这次编排跑完，再取目录（不然拿到的是上一条 run）
+        await until(
+          async () => (await json('/api/workflow-runs')).body as { items: Array<{ issueId: string; status: string }> },
+          (page) => page.items.some((r) => r.issueId === record.issueId && r.status === 'done'),
+        )
+        dirs.push(await firedDir(record.issueId as string))
+      }
+      return [dirs[0]!, dirs[1]!]
+    }
+
+    // ① 新启动 ⇒ 每次新目录
+    const [fresh1, fresh2] = await triggerTwice('fresh')
+    assert.notEqual(fresh1, fresh2, '「新启动」必须每次新目录')
+    // ② 新启动 · 原目录 ⇒ 同一间屋（D384 的洞：这里以前会是两间新屋）
+    const [same1, same2] = await triggerTwice('fresh-same-dir')
+    assert.equal(same2, same1, '「新启动 · 原目录」两次触发必须落在同一间屋')
+    // ③ 接续 · 原目录 ⇒ 编排没有会话可续，但目录同样要连续
+    const [resume1, resume2] = await triggerTwice('resume')
+    assert.equal(resume2, resume1, '「接续 · 原目录」在编排下也只是"保持上次目录"，目录必须连续')
+  })
+
   test('★★ 执行者编排不存在 ⇒ 创建定时任务就 400（不等到触发才静默失败）', async () => {
     const bad = await postJson('/api/schedules', {
       name: '坏编排',

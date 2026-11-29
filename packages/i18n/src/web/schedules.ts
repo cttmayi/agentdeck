@@ -94,6 +94,14 @@ export const schedulesText = {
   'schedules.executorAgentGroup': { zh: '智能体', en: 'Agents' },
   'schedules.executorWorkflowGroup': { zh: '编排', en: 'Workflows' },
   'schedules.summaryWorkflow': { zh: '编排 {workflow}', en: 'Workflow {workflow}' },
+  /*
+   * ★★ D385：编排没有会话可续 ⇒ 「接续·原目录」与「新启动·原目录」在编排下一回事。
+   * 这句话只在执行者是编排时出现（见 Schedules.svelte）。
+   */
+  'schedules.resumeWorkflowNote': {
+    zh: '编排每次都是新会话：后两档在编排下都只是「保持上次目录」。',
+    en: 'Workflow runs always start a fresh session — the last two modes only differ by keeping the previous directory.',
+  },
   'schedules.save': { zh: '保存', en: 'Save' },
   'schedules.saveNothing': { zh: '没有改动', en: 'Nothing to save' },
   'schedules.dirHint': {
