@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { readFile, readdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
  * **「编排写法」资料与引擎一致**（2026-11，D255）。
@@ -233,34 +235,79 @@ describe('★★ D387：跨期去重那一条与内容形态无关', () => {
     }
   })
 
-  test('★ D389：缺文件那一步不能省（grep -f 不存在的文件会静默当"没有材料"）', async () => {
+  test('★★ D390：去重教的是**脚本**（`按id去重.mjs`），不是一行 shell', async () => {
     const md = await readFile(PRINCIPLES_PATH, 'utf8')
     const start = md.indexOf('## 原则 4｜')
     const next = md.indexOf('\n## 原则 5｜', start)
     const section = md.slice(start, next < 0 ? undefined : next)
     /*
-     * 实测（`grep -vxF -f 不存在的文件 candidates.txt`）：报错、退出码 2、输出为空。
-     * 于是 `$new` 为空 ⇒ 看起来像"没有可选的"，与 4.4.4「没有新材料就如实说」撞在一起
-     * ——第一次运行就"什么都没做"，而且不报错。所以资料里必须同时给出**建文件**与
-     * **这条命令为什么会骗人**，否则生成者只会照抄那两行、然后在第一次运行就静默空转。
+     * 使用者：「不期待用 grep 替代，就想用 mjs 脚本去解决去重」。
+     * 所以 4.2 必须把**脚本的两个动作**（pick / add）写进去，并指向仓库里那份实现；
+     * 三条约定（缺文件当空集合 / 没有可选的用退出码说 / add 幂等）一条都不能少——
+     * 少了任何一条，生成者写出来的脚本就会在第一次运行或重跑时静默出错。
      */
-    // ⚠️ 必须检查**那段命令本身**（代码块），不是整节：4.3 的说明里也提到了同一个
-    //    `touch`，只查 section 的话，把 4.2 命令里那一行删掉照样绿——这一条是我
-    //    第一版写漏的，实测（删行不红）才发现。
+    // 只看 4.2 那张 bash 代码块：资料别处再提脚本不算数
     const codeBlock = /```bash\n([\s\S]*?)```/.exec(section)?.[1] ?? ''
+    assert.ok(codeBlock.includes('按id去重.mjs pick'), '4.2 要有 `按id去重.mjs pick` 的调用')
+    assert.ok(codeBlock.includes('按id去重.mjs add'), '4.2 要有 `按id去重.mjs add` 的调用')
     assert.ok(
-      codeBlock.includes('touch _seen/seen.txt'),
-      '4.2 的命令里要有 `touch _seen/seen.txt`——缺文件时 grep 会静默返回空，看起来像"没有新材料"',
+      section.includes('examples/按id去重.mjs'),
+      '4.2 要指向仓库里那份现成实现（生成本身读者是编排生成者，只在 examples/ 里有）',
     )
-    assert.ok(
-      codeBlock.includes('grep -vxF -f _seen/seen.txt'),
-      '4.2 的命令仍是那两行（取候选 + 幂等追加）',
-    )
-    assert.ok(/退出码\s*2|exit\s*2/.test(section), '要写清缺文件时是"退出码 2"，不是"没有材料"')
+    for (const kw of ['空集合', '退出码', '幂等']) {
+      assert.ok(section.includes(kw), `4.2 的三条约定里要有「${kw}」`)
+    }
     assert.ok(
       section.includes('wc -l') && /产出文件数/.test(section),
       '4.4.3 自检一致要给量法（`wc -l` 与产出文件数各数一遍），不能只说"要核对"',
     )
+  })
+
+  test('★★ 那份去重脚本真的能用：pick / add / 退出码 / 幂等（拿真 node 跑）', async () => {
+    const script = fileURLToPath(
+      new URL('../../../docs/material/orchestration/examples/按id去重.mjs', import.meta.url),
+    )
+    const dir = await makeTempDir('dedupe-script')
+    const run = (args: string[]): { out: string; code: number } => {
+      try {
+        const out = execFileSync(process.execPath, [script, ...args], {
+          cwd: dir,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        return { out: out.trim(), code: 0 }
+      } catch (err) {
+        const e = err as { status?: number; stdout?: string }
+        return { out: String(e.stdout ?? '').trim(), code: e.status ?? -1 }
+      }
+    }
+    try {
+      await writeFile(join(dir, 'candidates.txt'), 'u1\nu2\n', 'utf8')
+      // ① 已处理文件还**不存在**：应当像"空集合"一样工作（不是报错，也不是"没有可选的"）
+      assert.deepEqual(run(['pick', '--candidates', 'candidates.txt', '--seen', '_seen/seen.txt']), {
+        out: 'u1',
+        code: 0,
+      })
+      assert.equal(run(['add', '--seen', '_seen/seen.txt', '--id', 'u1']).out, 'added')
+      // ② 下一次就轮到 u2；同一个 id 再 add 一次不多一行（幂等）
+      assert.equal(run(['pick', '--candidates', 'candidates.txt', '--seen', '_seen/seen.txt']).out, 'u2')
+      assert.equal(run(['add', '--seen', '_seen/seen.txt', '--id', 'u1']).out, 'exists')
+      assert.equal(run(['add', '--seen', '_seen/seen.txt', '--id', 'u2']).out, 'added')
+      // ③ 全做完了：退出码 1（不是 0 + 空输出——那和"读不到文件"长得一样）
+      assert.deepEqual(run(['pick', '--candidates', 'candidates.txt', '--seen', '_seen/seen.txt']), {
+        out: '',
+        code: 1,
+      })
+      // ④ 候选文件不在 = 上游没干活 ⇒ 退出码 2（不是 1）
+      assert.equal(run(['pick', '--candidates', 'nope.txt', '--seen', '_seen/seen.txt']).code, 2)
+      assert.equal(
+        (await readFile(join(dir, '_seen', 'seen.txt'), 'utf8')).trim().split('\n').length,
+        2,
+        '★ 幂等：u1 加了两次，文件里也只有两行',
+      )
+    } finally {
+      await cleanup(dir)
+    }
   })
 
   test('自检第 4 问要问到"去重单位"与"落在哪个固定目录"', async () => {
