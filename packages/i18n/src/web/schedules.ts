@@ -91,6 +91,7 @@ export const schedulesText = {
    * ★★ D384：定时任务的执行者也可以是一条**编排**（触发时起一次编排运行）。
    * 下拉里分组显示；被选中时摘要那一行换成「编排 {name}」。
    */
+  'schedules.executorAgentGroup': { zh: '智能体', en: 'Agents' },
   'schedules.executorWorkflowGroup': { zh: '编排', en: 'Workflows' },
   'schedules.summaryWorkflow': { zh: '编排 {workflow}', en: 'Workflow {workflow}' },
   'schedules.save': { zh: '保存', en: 'Save' },

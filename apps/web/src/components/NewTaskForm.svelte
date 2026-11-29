@@ -313,21 +313,24 @@
           </span>
         {:else}
           <select bind:value={pick}>
-            {#each executorAgents as a (a.id)}
-              <!--
-                ★ 2026-11（D165）：内置成员的名字后面补「（内置）」（使用者："显示名称，
-                  如果是内置智能体，后面括号增加『（内置）』的标识"）；默认那个再补「（默认）」。
-              -->
-              <option value={`a:${a.id}`}>
-                {memberLabel(a, $t('agents.builtinNameSuffix'))}{a.id === $effectiveDefaultAgentId
-                  ? $t('newtask.defaultSuffix')
-                  : ''}
-              </option>
-            {/each}
             <!--
-              ★★ D384：**编排也在同一个下拉里**（分组显示）。选编排 ⇒ 建完任务就用它跑，
-              任务描述 = 编排里的 `{{task}}`。没有编排时不画这一组（不留一个空分组）。
+              ★★ D384 修正（使用者："在选择框里面，你给编排加了小字区分，没有给智能体加，
+              看起来不合理"）：**两组都要有分组名**——只给编排加，读起来像"人那一组是
+              默认的、编排是特例"，而它们在这里是**平级**的两种"交给谁"。
             -->
+            <optgroup label={$t('newtask.agentGroup')}>
+              {#each executorAgents as a (a.id)}
+                <!--
+                  ★ 2026-11（D165）：内置成员的名字后面补「（内置）」（使用者："显示名称，
+                    如果是内置智能体，后面括号增加『（内置）』的标识"）；默认那个再补「（默认）」。
+                -->
+                <option value={`a:${a.id}`}>
+                  {memberLabel(a, $t('agents.builtinNameSuffix'))}{a.id === $effectiveDefaultAgentId
+                    ? $t('newtask.defaultSuffix')
+                    : ''}
+                </option>
+              {/each}
+            </optgroup>
             {#if $workflows.length > 0}
               <optgroup label={$t('newtask.workflowGroup')}>
                 {#each $workflows as w (w.id)}

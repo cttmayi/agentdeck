@@ -58,6 +58,7 @@ export const newtaskText = {
    * 四条：分组名、摘要里那一行的叫法、以及"你写的那段会变成 `{{task}}`"这一句提示。
    * ⚠️ 那句提示不是装饰：不写的话，人分不清自己写的是"交给 agent 的话"还是"流程的输入"。
    */
+  'newtask.agentGroup': { zh: '智能体', en: 'Agents' },
   'newtask.workflowGroup': { zh: '编排', en: 'Workflows' },
   'newtask.summaryWorkflow': { zh: '编排', en: 'Workflow' },
   'newtask.workflowTaskNote': {

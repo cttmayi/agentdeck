@@ -900,9 +900,13 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="field">
             <label>{$t('schedules.executorLabel')}</label>
             <select bind:value={formAgentId}>
-              {#each executorAgents as a (a.id)}
-                <option value={`a:${a.id}`}>{a.name}</option>
-              {/each}
+              <!-- ★★ D384 修正：两组都有分组名——只给编排加小字，读起来像"人是默认、编排是特例"，
+                   而它们是平级的两种"交给谁"。 -->
+              <optgroup label={$t('schedules.executorAgentGroup')}>
+                {#each executorAgents as a (a.id)}
+                  <option value={`a:${a.id}`}>{a.name}</option>
+                {/each}
+              </optgroup>
               {#if $workflows.length > 0}
                 <optgroup label={$t('schedules.executorWorkflowGroup')}>
                   {#each $workflows as w (w.id)}
