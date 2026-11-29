@@ -55,6 +55,122 @@ interface Json {
   [k: string]: unknown
 }
 
+/**
+ * ★★ D395：**生成者看得见的自检**——每次起跑前把 `workflow-draft/` 的静态检查
+ * 结果写进 `material/orchestration/selfcheck.md`（与 D273 的 `available.md` 同一位置、
+ * 同一时机；不往聊天首句里塞——那会给聊天开特殊路径）。
+ *
+ * 这条判据钉三件事：① 报告真的落盘；② 里面的问题就是平台查出来的那一条
+ * （绝对路径）；③ 索引里指路了（不然它读资料时根本不知道有这个文件）；
+ * ④ **普通对话不写**（只对生成者算，别多算也别造成误解）。
+ */
+describe('★★ D395：起跑前把候选自检写进 material/orchestration/（生成者可见）', () => {
+  test('★ 第二轮起跑前：selfcheck.md 带着上一版候选的 ❌；普通对话没有', async () => {
+    const dataDir = await makeTempDir('wf-selfcheck')
+    const workRoot = await makeTempDir('wf-selfcheck-work')
+    const daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      runtimeKey: 'generic',
+      workRoot,
+      backend: {
+        key: 'generic',
+        protocol: 'stream-json',
+        rejectDetectable: false,
+        async probe() {
+          return { available: true, command: 'fake', cliVersion: '0.0.0-fake' }
+        },
+        async execute() {
+          return { async *[Symbol.asyncIterator]() {}, sessionId: null, exitCode: 0 }
+        },
+      } as never,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    try {
+      const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+        agents: Array<{ id: string; name: string }>
+      }
+      const maker = agents.agents.find((a) => a.name === '编排生成者')
+      assert.ok(maker, '启动对账应当建出「编排生成者」')
+      const created = (await (
+        await fetch(`${daemon.url}/api/conversations`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ agentId: maker.id, text: '' }),
+        })
+      ).json()) as { conversation: { id: string } }
+      const convId = created.conversation.id
+      const turn = await fetch(`${daemon.url}/api/conversations/${convId}/turns`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: '帮我做一条周报流程' }),
+      })
+      assert.equal(turn.status, 202)
+
+      // 第一轮起跑后：还没有候选 ⇒ 报告也在，且明说"还没有候选"
+      const workDir = join(workRoot, `chat-${convId}`)
+      const selfcheck = join(workDir, 'material', 'orchestration', 'selfcheck.md')
+      assert.ok(existsSync(selfcheck), '第一轮起跑就该有 selfcheck.md（没有候选时也要有一句）')
+      assert.ok((await readFile(selfcheck, 'utf8')).includes('还没有候选'))
+
+      // 铺一个**带绝对路径**的候选（必然坏的那类），再起一轮
+      const draft = join(workDir, 'workflow-draft', '周报流水线')
+      await mkdir(join(draft, 'agents', '写作员'), { recursive: true })
+      await writeFile(
+        join(draft, 'workflow.json'),
+        JSON.stringify({ name: '周报流水线', summary: 'x' }),
+        'utf8',
+      )
+      await writeFile(
+        join(draft, 'main.js'),
+        "const 写作 = agent('写作员')\nawait 写作.run('写到 /Users/ling/agentdeck-workspace/wf/report.md')\n",
+        'utf8',
+      )
+      await writeFile(
+        join(draft, 'agents', '写作员', 'instructions.md'),
+        '你是写作员。\n\n落盘：终稿-2026-11-23.md\n',
+        'utf8',
+      )
+      const second = await fetch(`${daemon.url}/api/conversations/${convId}/turns`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: '继续' }),
+      })
+      assert.equal(second.status, 202)
+
+      const report = await readFile(selfcheck, 'utf8')
+      assert.ok(report.includes('`workflow-draft/周报流水线/`'), report)
+      assert.ok(report.includes('/Users/ling/agentdeck-workspace/wf/report.md'), report)
+      assert.ok(report.includes('❌'), '绝对路径是 error 级（会挡收进）')
+      const index = await readFile(join(workDir, 'material', 'README.md'), 'utf8')
+      assert.ok(index.includes('自检'), '索引里要指路（不然它读资料时不知道有这份）')
+
+      // ④ 普通对话：不写（只对生成者算）
+      const other = agents.agents.find((a) => a.name !== '编排生成者')
+      assert.ok(other)
+      const plain = (await (
+        await fetch(`${daemon.url}/api/conversations`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ agentId: other.id, text: '你好' }),
+        })
+      ).json()) as { conversation: { id: string } }
+      const plainDir = join(workRoot, `chat-${plain.conversation.id}`)
+      assert.equal(
+        existsSync(join(plainDir, 'material', 'orchestration', 'selfcheck.md')),
+        false,
+        '普通对话没有资料包，也不该有自检报告',
+      )
+    } finally {
+      await daemon.close()
+      await cleanup(dataDir)
+      await cleanup(workRoot)
+    }
+  })
+})
+
 describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到端）', () => {
   test('★★ 一条链走通：资料在、候选在、入库成、同名 409、覆盖同 id、非生成者 400', async () => {
     const dataDir = await makeTempDir('wf-autogen')

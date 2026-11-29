@@ -209,6 +209,8 @@ export async function readCandidate(
    * 恰是这次翻车的根（文章只活在 run 日志里）。
    */
   let hasDeliverable = false
+  /** 每个内建人的指令原文（静态规范检查要用；四个轮次各读一遍不值当） */
+  const instructionsOf: Array<{ name: string; text: string }> = []
   for (const agentDir of agentDirs) {
     const base = join(absDir, 'agents', agentDir)
     try {
@@ -270,6 +272,7 @@ export async function readCandidate(
       .filter((l) => l !== '')
       .slice(0, 2)
       .join(' / ')
+    instructionsOf.push({ name: agentDir, text: instructions })
     agents.push({ name: agentDir, instructionsPreview: preview, skills })
   }
 
@@ -346,6 +349,11 @@ export async function readCandidate(
     }
   }
 
+  // ── ⑤ 静态规范（D395）：绝对路径 / 跨期承诺没落地 / 交付名对不上 ──
+  for (const problem of checkStaticConventions({ code, agents: instructionsOf })) {
+    problems.push(problem)
+  }
+
   return {
     dir,
     name: name === '' ? dir : name,
@@ -356,6 +364,128 @@ export async function readCandidate(
     absDir,
     codeLines: code === '' ? 0 : code.split('\n').length,
   }
+}
+
+/*
+ * ══════════════════════════════════════════════════════════════════
+ * 静态规范检查（D395）：三条"必然坏"的写法
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 与上面 ④ 那批（语法 / 人名 / 原语）同属"静态"，但查的是**规范**而不是结构。
+ * 它们全部来自真实翻车：
+ *
+ *   ① **绝对路径**——编排代码/指令里写 `/Users/…/某目录`：隔离生效时工作目录之外
+ *      读写一律被拒（D392 那次就是这么崩的：生成者给了固定目录、发现写不进去、
+ *      又改口"放这个对话的工作区"）。工作目录由**定时任务/运行参数**给，代码只能相对路径。
+ *   ② **承诺跨期却没落地**——指令里写"每次不重复/去重/跨期"，但候选里没有任何状态文件
+ *      （`_seen/…` 之类）。结果是"每天安静地重复"，而且不报错（原则 4.3 最后一条）。
+ *   ③ **交付名对不上**——多个人各写一个不同的 `落盘：X`，或者那个名字除了那一行之外
+ *      再没人提过。人打开工作目录找不到东西 = 等于没交付（原则 1）。
+ *
+ * 分级纪律照旧（见文件头）：**只有确定错的才 error**（① 会挡收进，因为它必坏），
+ * ②③ 只 warn——纯研究的编排可能真的不需要文件、也可能真的不需要跨期去重。
+ *
+ * ⚠️ 这些判据是**文本层**的：它回答"写错了没有"，回答不了"跑得完跑不完"（那是执行检查）。
+ */
+export interface StaticConventionsInput {
+  /** `main.js` 原文。 */
+  code: string
+  /** 每个内建人的名字与指令原文。 */
+  agents: ReadonlyArray<{ name: string; text: string }>
+}
+
+/** 绝对路径的三种形状（POSIX 系统根 / Windows 盘符 / `~/`）。 */
+const ABSOLUTE_PATH_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:^|[^\w:/])(\/(?:Users|home|root|Volumes|mnt|opt|var|private|tmp)\/[^\s'"`)\]]*)/g,
+  /(?:^|[^\w])[A-Za-z]:\\[^\s'"`)]+/g,
+  /(?:^|[^A-Za-z0-9_.])~\/[^\s'"`)]+/g,
+]
+
+/** 在一段文本里找绝对路径（先去掉 URL，避免把 `https://` 当成路径）。 */
+export function findAbsolutePaths(text: string): string[] {
+  const withoutUrls = text.replace(/https?:\/\/[^\s'"`)]+/g, '')
+  const hits: string[] = []
+  for (const re of ABSOLUTE_PATH_PATTERNS) {
+    re.lastIndex = 0
+    for (const m of withoutUrls.matchAll(re)) {
+      const hit = (m[1] ?? m[0]).trim()
+      if (hit !== '' && !hits.includes(hit)) hits.push(hit)
+    }
+  }
+  return hits
+}
+
+/** 承诺了"跨次不重复"的那些字眼。 */
+const CROSS_RUN_PROMISE = /不重复|去重|查重|跨期/
+/** 状态的痕迹（有它才说明"跨期"真的落地了）。 */
+const CROSS_RUN_STATE = /(_seen\/|seen\.(?:txt|jsonl|md)|已处理|已用|processed)/i
+
+/** `落盘：<文件名>` 那一行里的名字（允许带 `reports/x.md` 这种子路径）。 */
+const DELIVERABLE_LINE = /^\s*落盘[:：]\s*(\S+)/gm
+
+export function checkStaticConventions(input: StaticConventionsInput): WorkflowCandidateProblem[] {
+  const out: WorkflowCandidateProblem[] = []
+  const texts: Array<{ where: string; text: string }> = [
+    ...(input.code.trim() === '' ? [] : [{ where: '`main.js`', text: input.code }]),
+    ...input.agents.map((a) => ({ where: `「${a.name}」的 instructions.md`, text: a.text })),
+  ]
+
+  // ── ① 绝对路径 ──
+  for (const { where, text } of texts) {
+    const hits = findAbsolutePaths(text)
+    if (hits.length === 0) continue
+    out.push({
+      level: 'error',
+      message:
+        `${where} 里出现了绝对路径 ${hits.map((h) => `\`${h}\``).join('、')}。` +
+        '每次运行的工作目录由定时任务（或手动运行的参数）给，**代码只能写相对路径**' +
+        '（`_seen/seen.txt`、`reports/…`）；隔离生效时工作目录以外读写一律被拒，' +
+        '这条路径在真跑的时候会直接失败。改成相对路径，或删掉这条路径（原则 4.3）。',
+    })
+  }
+
+  // ── ② 承诺跨期却没落地 ──
+  const allText = texts.map((t) => t.text).join('\n')
+  if (CROSS_RUN_PROMISE.test(allText) && !CROSS_RUN_STATE.test(allText)) {
+    out.push({
+      level: 'warn',
+      message:
+        '指令里说了"每次不重复 / 去重 / 跨期"，但候选里**看不到任何状态文件**（`_seen/…` 之类）。' +
+        '没有状态就记不住上次做过什么，跨天去重会静默失效、而且不报错。' +
+        '要么把状态落到固定工作目录（`_seen/seen.txt` + `dedupe.mjs`，见原则 4.2/4.3），' +
+        '要么别在身份里写"每次不重复"——那是"每天安静地重复"。',
+    })
+  }
+
+  // ── ③ 交付名对不上 ──
+  const deliverableNames: Array<{ name: string; who: string }> = []
+  for (const { where, text } of texts) {
+    if (where.startsWith('`main.js`')) continue
+    DELIVERABLE_LINE.lastIndex = 0
+    for (const m of text.matchAll(DELIVERABLE_LINE)) {
+      const name = (m[1] ?? '').replace(/[`，。；,;]+$/u, '')
+      if (name !== '' && !deliverableNames.some((d) => d.name === name)) {
+        deliverableNames.push({ name, who: where })
+      }
+    }
+  }
+  if (deliverableNames.length > 1) {
+    out.push({
+      level: 'warn',
+      message:
+        `有 ${deliverableNames.length} 个人各自写了不同的交付物：` +
+        deliverableNames.map((d) => `${d.who} → \`${d.name}\``).join('；') +
+        '。先确认到底哪份是"最终交付物"——两份都写，人打开工作目录会不知道该拿哪个。',
+    })
+  }
+  /*
+   * ⚠️ 这里原来还有一条"这个交付名除了 `落盘：` 那行之外再没人提过 ⇒ warn"。删掉了：
+   *   交付名**本来就只出现在交付那一个人的指令里**（别人的指令里不写"你要产出 X"是正常的），
+   *   所以它会把一多半干净的编排判成"可疑"——真机会话里那条"周报流水线"夹具就正好撞上。
+   *   宁可少校验，也不要把好好的东西标黄（文件头那条纪律）。
+   */
+
+  return out
 }
 
 /** `readCandidate` 的批量版（按目录名排）。 */

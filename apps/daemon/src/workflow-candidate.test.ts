@@ -5,7 +5,14 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { MATERIAL_DIR, materialPackForSlot, seedMaterial } from './material-seed.ts'
-import { checkCandidateCode, readCandidate, readCandidates, AGENT_SOFT_LIMIT } from './workflow-candidate.ts'
+import {
+  checkCandidateCode,
+  checkStaticConventions,
+  findAbsolutePaths,
+  readCandidate,
+  readCandidates,
+  AGENT_SOFT_LIMIT,
+} from './workflow-candidate.ts'
 
 /**
  * **资料落盘 + 候选编排预检**（2026-11，D255）。
@@ -305,6 +312,95 @@ async function makeCandidate(
   }
   return { root, workDir }
 }
+
+/**
+ * ★★ D395：静态规范三条（绝对路径 / 跨期承诺没落地 / 交付名对不上）。
+ *
+ * 全部来自真实翻车：
+ *   · 会话 `01M8KTR8…`：生成者给了 `/Users/ling/agentdeck-workspace/llm-application-intel`
+ *     让使用者去用，撞了隔离又改口"放对话工作区"——编排里写绝对路径**必然坏**；
+ *   · 承诺"每次不重复"却没有状态文件 ⇒ 每天安静地重复，且不报错（原则 4.3）；
+ *   · 交付名各写各的 / 那个名字除了 `落盘：` 那行再没人提过 ⇒ 人找不到产出（原则 1）。
+ */
+describe('★★ D395：静态规范（绝对路径 / 跨期承诺 / 交付名）', () => {
+  test('★ findAbsolutePaths：认 POSIX 系统根 / Windows 盘符 / ~，不把 URL 当路径', () => {
+    assert.deepEqual(findAbsolutePaths('写进 /Users/ling/agentdeck-workspace/x 里'), [
+      '/Users/ling/agentdeck-workspace/x',
+    ])
+    assert.deepEqual(findAbsolutePaths('参考 C:\\data\\in.txt'), ['C:\\data\\in.txt'])
+    assert.deepEqual(findAbsolutePaths('读 ~/notes.md'), ['~/notes.md'])
+    assert.deepEqual(findAbsolutePaths('见 https://api.github.com/repos/x/y'), [])
+    assert.deepEqual(findAbsolutePaths('只在当前工作目录读写，相对路径 _seen/seen.txt'), [])
+  })
+
+  test('★★ 绝对路径 ⇒ error（会挡收进，且要告诉它怎么改）', async () => {
+    const { root, workDir } = await makeCandidate({
+      mainJs: "const 写作 = agent('写作员')\nawait 写作.run('把结果写进 /Users/ling/agentdeck-workspace/llm-application-intel/reports/x.md')\n",
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    const err = out.problems.find((p) => p.level === 'error' && p.message.includes('/Users/ling/'))
+    assert.ok(err, JSON.stringify(out.problems))
+    assert.ok(err!.message.includes('相对路径'), '要给出改法（相对路径），不是只说"错了"')
+    await cleanup(root)
+  })
+
+  test('★ 指令里写绝对路径也算（人名之后是路径，不只在代码里）', async () => {
+    const { root, workDir } = await makeCandidate({
+      agents: [{ name: '写作员', instructions: '把终稿写到 /home/me/work/out.md。' }],
+    })
+    const out = await readCandidate(workDir, '周报流水线')
+    assert.ok(
+      out.problems.some((p) => p.level === 'error' && p.message.includes('/home/me/work/out.md')),
+      JSON.stringify(out.problems),
+    )
+    await cleanup(root)
+  })
+
+  test('★ 承诺跨期却没状态 ⇒ warn；写了 _seen/seen.txt 就不提示', () => {
+    const promised = checkStaticConventions({
+      code: "const 写作 = agent('写作员')\nawait 写作.run('写')\n",
+      agents: [{ name: '选材员', text: '每期选一篇不重复的，状态记在 _seen/seen.txt。' }],
+    })
+    assert.equal(
+      promised.filter((p) => p.level === 'warn' && p.message.includes('不重复')).length,
+      0,
+      '有状态文件就不该提示',
+    )
+
+    const noState = checkStaticConventions({
+      code: "const 写作 = agent('写作员')\nawait 写作.run('写')\n",
+      agents: [{ name: '选材员', text: '每期选一篇不重复的。' }],
+    })
+    const warn = noState.find((p) => p.level === 'warn' && p.message.includes('不重复'))
+    assert.ok(warn, '承诺了跨期但没有状态文件 ⇒ 必须提示（否则"每天安静地重复"）')
+    assert.ok(warn!.message.includes('_seen'), '要给出落地方式（_seen/seen.txt）')
+  })
+
+  test('★ 交付名：两个不同的落盘名 ⇒ warn；只有一个 ⇒ 不提示（别人的指令里本来就不会写它）', () => {
+    const twoNames = checkStaticConventions({
+      code: '',
+      agents: [
+        { name: '写作员', text: '落盘：终稿-2026-11-23.md' },
+        { name: '交付员', text: '落盘：日报-2026-11-23.md' },
+      ],
+    })
+    assert.ok(
+      twoNames.some((p) => p.level === 'warn' && p.message.includes('交付物')),
+      '两个人各写一个不同的交付名，人打开工作目录不知道该拿哪个',
+    )
+
+    /*
+     * ⚠️ 一个交付名、别人不提它 —— **正常**（真机那条"周报流水线"夹具就是这样）。
+     *   第一版这里会报 warn，把干净的编排标黄；已经删掉那条子判据（见 checkStaticConventions
+     *   末尾的注释）。
+     */
+    const single = checkStaticConventions({
+      code: '',
+      agents: [{ name: '写作员', text: '写周报。落盘：终稿-2026-11-23.md' }],
+    })
+    assert.equal(single.length, 0, JSON.stringify(single))
+  })
+})
 
 describe('候选编排预检（workflow-candidate）', () => {
   test('★ 正常的候选：名字 / 人 / 没有 error', async () => {

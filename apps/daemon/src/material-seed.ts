@@ -61,6 +61,12 @@ export interface SeedMaterialOptions {
    * 但文件缺失会由 `available.md` 自己的缺失体现，不至于骗人）。
    */
   availability?: boolean
+  /**
+   * ★ D395：这次是否也写了一份**自检报告**（`orchestration/selfcheck.md`，由
+   * `candidate-inspection.ts` 写在 seed **之后**）。只影响索引里那一行——文件本身
+   * 不在这里写（这步会先 `rm -rf` 再复制整包，写早了会被删）。
+   */
+  selfcheck?: boolean
 }
 
 /**
@@ -115,6 +121,12 @@ export async function seedMaterial(opts: SeedMaterialOptions): Promise<boolean> 
       ? [
           '- **现场清单**：`available.md`（这次库里有谁、有哪些技能——由平台按此刻的库生成，',
           '  不是手写资料；先读它再决定"用现成的还是自己造"）',
+        ]
+      : []),
+    ...(opts.selfcheck === true
+      ? [
+          '- **自检**：`orchestration/selfcheck.md`（平台按你**上一版候选**生成的确定性检查结果；',
+          '  有 ❌ 就先改——不改的话收不进，真跑也会坏）',
         ]
       : []),
     `- 落盘时间：${stamp}`,
