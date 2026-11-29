@@ -95,6 +95,25 @@
 - 关联：run 工作目录的锁等待要**超时并如实报**（executor 里 `infra_error` 的
   锁超时路径），Windows 上锁的语义更紧，别假设"马上就能拿到"。
 
+## 10. 运行时的"沙箱/钩子"也算平台差异：技能里的脚本在 claude 下跑不了（D386）
+
+这一条不是 OS 差异，而是**运行时差异**，但它的后果和 Windows 那条同一类：换个运行时，同一份编排就坏。
+
+- **事实**：技能由平台写到**受管配置目录**的 `skills/`（隔离生效时，工作目录之外；
+  `runtime-table.ts` 里 claude / codex 都是 `runtimeHomeSubdir: 'skills'`）。而 Claude Code 的技能
+  本身就是「`SKILL.md` + 自带脚本」，模型按说明跑 `<技能目录>/scripts/x.mjs` 是**正常用法**
+  （`executor.ts` 的 `skill.files` 就是为此把支持文件一起写下去的）。
+- **原来的坑**：claude 的任务隔离 hook（`run-hooks/pre-tool-use.py`）只认工作目录，那条命令被判
+  「越界：绝对路径 …」⇒ **技能里带脚本在 claude 上直接坏掉**；而同一个编排在 codex 上好好的
+  （codex 是 service 形状，没有这套 hook，只有它的 `workspace-write` 沙箱，读/执行外部路径不拦）。
+  使用者报的现象正是"同一个技能、换运行时行为不一样"。
+- **现在**：hook 放行两个根——工作目录，以及**它自己所在受管配置目录下的 `skills/`**（从
+  `__file__` 推，`CLAUDE_CONFIG_DIR` 兜底）；受管目录的其它部分（`settings.json` / `auth.json` /
+  `agentdeck-hooks/`）**照旧拒**。判据在 `run-hooks/pre-tool-use.test.ts`（"受管 skills/ 下的脚本能跑、
+  受管目录其它部分与外部路径照旧拒"）。
+- **写法建议**：要在两个运行时上都稳的东西（状态、脚本），**放工作目录**；技能只承载"读得到的说明"。
+  这不是因为"技能里的东西不能跑"（codex 上能），而是因为**只有放工作目录，两个运行时才都成立**。
+
 ## 怎么新增一个平台分支
 
 1. **先问**：这个分支能不能靠注入参数表达（像 `spawn-target.ts` 的

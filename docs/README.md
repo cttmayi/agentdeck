@@ -153,6 +153,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | 线索 | 状态 | 去哪看 |
 |---|---|---|
+| **隔离 hook 不该挡技能脚本（D386）**（2026-11，✅ 已实施） | 你指出「是 claude code hook 本身的问题，不应该挡 SKILL 的工具执行」。查实：技能在受管配置目录的 `skills/`（工作目录之外），而 hook 只认工作目录 ⇒ 技能自带的脚本在 claude 下被判「越界」拒掉；codex 没有这套 hook，所以同一编排在 codex 上好好的。现在放行受管 `skills/`（其它受管文件与外部路径照旧拒）；判据在 `pre-tool-use.test.ts`；平台差异写进 `platform-compat.md` §10 | [`./design/platform-compat.md`](./design/platform-compat.md) §10 |
 | **编排模式下「启动方式」真的生效（D385）**（2026-11，✅ 已实施） | 你说「选择『新启动 · 原目录』不就解决了吗」——查出 D384 的编排分支**忽略 resumeMode**：界面能点、点了没反应（每次新屋）。现在三档与 agent 那条一致：`fresh` 新屋 / `fresh-same-dir`·`resume` 沿用上次那间屋 / 显式目录永远优先；编排无会话可续，界面补一句说明。判据：`workflow-from-task.test.ts` 新增（`fresh` 必须换目录、后两档必须同一间屋） | [`./design/chains.md`](./design/chains.md) |
 | **任务与定时任务都能用编排跑（D384）**（2026-11，✅ 已实施） | 你的要求：「先在任务和定时任务加上编排」。打通了反向的两个入口：`POST /api/issues/:id/run-workflow`（新建任务里选"用编排"，`{{task}}` = 任务描述/标题）+ 定时任务 `executorType: 'workflow'`（触发建任务 + 起编排）。两次入口共用一个 `startWorkflowRunForIssue`；并发守卫改为"上次那个任务还有没跑完的运行"。判据：`workflow-from-task.test.ts` 7 条 + 探针 `newtask.optionValueShape` | [`./design/chains.md`](./design/chains.md) |
 | **删任务的工作目录判定与文案（D383）**（2026-11，✅ 已实施） | 你的任务 01M8JDEJPD…（「LLM 应用与 Agentic 系统 - 19」）用的其实是**另一个任务的**目录（还被另外 7 条 run 共用），而 D380 只查对话 ⇒ 会连锅端。改法：`workDirUsersOf` 把"别的 run 用过它"也算占用（按 derivedFrom 找到 run 的所有者再点名）；任务侧也做 `delete-preview`，工作目录那句话抽成 `workDirSentence()` 由删对话/删任务共用。真库实测正文点名 6 个任务并承诺"删完不会动它" | [`./design/storage-layout.md`](./design/storage-layout.md) §12 |

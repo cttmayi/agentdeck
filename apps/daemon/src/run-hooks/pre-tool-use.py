@@ -15,6 +15,17 @@ AgentDeck PreToolUse hook：把工具的访问限制在工作目录内（任务�
 **明确越界**的信号（结构化路径在工作目录外、Bash 里的 `..` / `~` / 工作目录外
 的绝对路径），不试图理解命令语义。deny 之后模型会换一种写法（一般改成相对
 路径或拆两步），run 不会因此失败。
+
+★★ D386：**平台注入的技能目录要放行**。技能由平台写到受管配置目录的
+`skills/`（隔离生效时，工作目录之外），而 Claude Code 的技能就是"SKILL.md +
+自带脚本"——模型按说明去跑 `<技能目录>/scripts/x.mjs` 是完全正常的用法。
+原来这里只认工作目录 ⇒ 那条命令被 deny（"越界：绝对路径 …"），于是**技能里
+带脚本的写法在 claude 上直接坏掉，而同一个编排在 codex 上却好好的**
+（codex 没有这套 hook）——这正是"D386 之前只有 codex 能跑技能脚本"的原因。
+现在放行两个根：工作目录，以及**本 hook 自己所在受管配置目录下的 `skills/`**
+（从 `__file__` 推出来，不额外传参；`CLAUDE_CONFIG_DIR` 也给一份兜底）。
+⚠️ 只放行 `skills/`，不放行受管目录的其它部分（`settings.json` / `auth.json` /
+   `agentdeck-hooks/` 仍然在工作目录之外、照旧 deny）。
 """
 
 import json
@@ -43,9 +54,32 @@ def main() -> None:
     root = os.path.realpath(cwd)
     ti = inp.get("tool_input") or {}
 
+    def extra_roots() -> list[str]:
+        """**平台注入的技能目录**（D386）：`<受管配置目录>/skills`。
+
+        从本脚本自己的位置推：`<配置目录>/agentdeck-hooks/pre-tool-use.py`。
+        另外认 `CLAUDE_CONFIG_DIR`（hook 被复制到别处时的兜底）。
+        ⚠️ 只收**真实存在**的目录：不存在就不参与判定（不影响"工作目录之外一律拒"）。
+        """
+        roots: list[str] = []
+        try:
+            config_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+            roots.append(os.path.join(config_dir, "skills"))
+        except Exception:
+            pass
+        env_config = os.environ.get("CLAUDE_CONFIG_DIR")
+        if env_config:
+            roots.append(os.path.join(env_config, "skills"))
+        return [os.path.realpath(r) for r in roots if os.path.isdir(r)]
+
+    allowed_roots = extra_roots()
+
     def inside(path: str) -> bool:
         p = os.path.realpath(os.path.join(root, path) if not os.path.isabs(path) else path)
-        return p == root or p.startswith(root + os.sep)
+        if p == root or p.startswith(root + os.sep):
+            return True
+        # ★ D386：平台注入的技能目录（里面的脚本、参考文件都算"自己的东西"）
+        return any(p == r or p.startswith(r + os.sep) for r in allowed_roots)
 
     # 结构化路径工具：直接校验目标路径
     structured = {"Read": "file_path", "Edit": "file_path", "Write": "file_path"}

@@ -953,9 +953,9 @@ export class RunExecutor {
         //    覆盖它等于改写使用者的文件，所以宁可这次 run 失败并说清楚。
         // ★ 分批第 75 批：技能落点 = 隔离生效时的**受管 home**，否则退回工作目录。
         //
-        //   `runtimeHomeSubdir` 是描述表声明的（目前只有 codex 有：`<CODEX_HOME>/skills`
-        //   实测会被当成技能根）。不声明它的 runtime（claude：全局一份配置目录，
-        //   多工作目录会互相顶掉）继续写工作目录。
+        //   `runtimeHomeSubdir` 是描述表声明的（claude 与 codex 都有：`<受管 home>/skills`
+        //   实测都会被当成技能根——claude 那一行是分批第 77 批在 2.1.302 上实测后补的）。
+        //   不声明它的 runtime（如 generic 声明"没有技能发现机制"）才退回工作目录。
         //
         //   ⚠️ 为什么不能无条件写受管 home：隔离**没生效**时根本没有受管 home
         //   （复制失败 ⇒ 自动退回，`managedRuntimeHome` 保持 null），那时若硬写

@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { delimiter } from 'node:path'
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { cleanup, makeTempDir } from '../testing/tmp.ts'
@@ -60,9 +60,11 @@ function decide(
   toolName: string,
   toolInput: Record<string, unknown>,
   cwd: string,
+  /** ★ D386：允许跑**受管目录里那份**（放行判定要用它自己的位置推技能目录）。 */
+  scriptPath = hookScript,
 ): Promise<{ decision: string; reason: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(pythonPath, [hookScript])
+    const child = spawn(pythonPath, [scriptPath])
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
@@ -149,6 +151,69 @@ test('hook 决策矩阵：Bash 只拦明显越界', async () => {
     }
   } finally {
     // 决策矩阵不涉及落点：临时目录由 cleanup 在外面删
+  }
+})
+
+/**
+ * ★★ D386：**平台注入的技能目录要放行**。
+ *
+ * 技能落在受管配置目录的 `skills/`（隔离生效时，工作目录之外），而 Claude Code 的
+ * 技能本来就是「SKILL.md + 自带脚本」——模型照说明跑 `<技能目录>/scripts/x.mjs`
+ * 是正常用法。原先只认工作目录 ⇒ 那条命令被 deny，于是"技能里带脚本"在 claude 上
+ * 直接坏掉，而同一个编排在 codex 上（没有这套 hook）却好好的（使用者报的正是这个）。
+ *
+ * 这条判据钉：① 受管 `skills/` 下的**脚本与参考文件**放行（Read 与 Bash 都要）；
+ * ② 受管目录的**其它部分仍然拒**（settings.json / auth.json / agentdeck-hooks）；
+ * ③ 工作目录之外的**别的**路径照旧拒（别把"放行技能"放宽成"放行一切"）。
+ */
+test('★★★ D386：受管 skills/ 下的脚本能跑，受管目录其它部分与外部路径照旧拒', async () => {
+  const configDir = await makeTempDir('run-hooks-managed-roots')
+  const workDir = await makeTempDir('run-hooks-managed-work')
+  try {
+    const hook = await installManagedRunHook(configDir)
+    const skillDir = join(configDir, 'skills', 'article-dedupe')
+    const skillScript = join(skillDir, 'scripts', 'pick.mjs')
+    const skillDoc = join(skillDir, 'SKILL.md')
+    await mkdir(join(skillDir, 'scripts'), { recursive: true })
+    await writeFile(skillScript, 'console.log("pick")\n', 'utf8')
+    await writeFile(skillDoc, '# article-dedupe\n', 'utf8')
+
+    // ① 技能里自己的东西：Read 与 Bash 都放行
+    assert.equal(
+      (await decide('Read', { file_path: skillDoc }, workDir, hook.scriptPath)).decision,
+      'allow',
+      '★ 技能自己的 SKILL.md 要读得到',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `node ${skillScript}` }, workDir, hook.scriptPath))
+        .decision,
+      'allow',
+      '★★ 技能自带的脚本要能跑（D386 之前这里是被拒的）',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `ls ${join(skillDir, 'scripts')}` }, workDir, hook.scriptPath))
+        .decision,
+      'allow',
+    )
+
+    // ② 受管目录的其它部分仍然拒（那是 key 与平台配置，不是技能）
+    for (const p of [join(configDir, 'settings.json'), join(configDir, 'agentdeck-hooks')]) {
+      assert.equal(
+        (await decide('Read', { file_path: p }, workDir, hook.scriptPath)).decision,
+        'deny',
+        `${p} 不属于技能，仍然要拒`,
+      )
+    }
+
+    // ③ 别的外部路径照旧拒——放行技能不等于放行一切
+    assert.equal(
+      (await decide('Bash', { command: 'ls /Users/other/task' }, workDir, hook.scriptPath))
+        .decision,
+      'deny',
+    )
+  } finally {
+    await cleanup(configDir)
+    await cleanup(workDir)
   }
 })
 
