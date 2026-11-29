@@ -50,6 +50,7 @@
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import type { WebTextId } from '@agentdeck/i18n'
   import type { QuotedConversation } from '../lib/api.ts'
+  import { deleteConfirmMessage, type DeletePreview } from '../lib/chat-delete-confirm.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
@@ -1401,11 +1402,26 @@
 
   async function remove(id: string): Promise<void> {
     if (!id) return
+    /*
+     * ★★ D375：先问服务端"删这个对话会动到什么"，再让确认框按**真实结果**说话
+     * （目录里还有几项产出 / 会不会连目录删 / 有没有别的对话在用）。
+     * 原来这里是一句静态的条件句，使用者当场被它吓到过（他的原话：
+     * 「我点删除对话，为什么提示我会删除。我明明在另外一个对话中引用了此目录」）。
+     * 拿不到预告就退化成不承诺的那句——那是 lib 里的事，这里只管传进去。
+     */
+    let preview: DeletePreview | null = null
+    try {
+      preview = await api<DeletePreview>(
+        `/api/conversations/${encodeURIComponent(id)}/delete-preview`,
+      )
+    } catch {
+      preview = null
+    }
     // ★ 平台自己的确认框（居中），不是 `window.confirm`——理由见 `lib/confirm.ts`
     if (
       !(await askConfirm({
         title: $t('chat.delete'),
-        message: $t('chat.deleteConfirm'),
+        message: deleteConfirmMessage((key, params) => $t(key, params), preview),
         confirmLabel: $t('chat.deleteConfirmYes'),
         danger: true,
       }))

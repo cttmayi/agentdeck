@@ -117,6 +117,26 @@ describe('扫描：只列孤儿', () => {
     assert.equal(scan.truncated, false)
   })
 
+  test('★★★ 别的对话把它当工作目录 ⇒ 既不列出来、也不许删（D375）', async () => {
+    const id = ulid()
+    const dirName = `chat-${id}`
+    await makeDir(dirName, { 'keep.md': 3 })
+
+    // 没有 usedDirs：它看起来就是"孤儿"（对话记录真的不在了）
+    const before = await scanWorkDirOrphans({ workRoot, store })
+    assert.ok(before.items.some((i) => i.name === dirName))
+
+    // 有人在用：清单里就该没有它
+    const usedDirs = [join(workRoot, dirName)]
+    const after = await scanWorkDirOrphans({ workRoot, store, usedDirs })
+    assert.ok(!after.items.some((i) => i.name === dirName))
+
+    const out = await removeWorkDirOrphans({ workRoot, names: [dirName], store, usedDirs })
+    assert.deepEqual(out.deleted, [])
+    assert.ok(out.refused.some((r) => r.why.includes('还有对话')))
+    assert.ok((await readdir(workRoot)).includes(dirName))
+  })
+
   test('★ workRoot 不存在 ⇒ 空清单，不抛错（设置页的一块不该整页报错）', async () => {
     const scan = await scanWorkDirOrphans({ workRoot: join(base, 'nope'), store })
     assert.deepEqual(scan.items, [])

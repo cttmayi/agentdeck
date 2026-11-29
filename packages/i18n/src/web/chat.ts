@@ -546,6 +546,36 @@ export const chatText = {
   //   一页一页看过去才会发现不一致。
   'chat.deleteConfirmYes': { zh: '删除对话', en: 'Delete' },
   'chat.deleted': { zh: '对话已删除', en: 'Conversation deleted' },
+  /*
+   * ★ D375：删对话时**工作目录会变成什么样**——四句话对应四种真实结果，
+   * 由 `lib/chat-delete-confirm.ts` 按服务端预告选中其中一句。
+   * 每句都点名**哪个目录**（只说目录名）：同一个人可能有几十个工作目录，
+   * 说"工作目录"而不说是哪一个，等于没说。
+   */
+  'chat.deleteWorkDirRemoved': {
+    zh: '它的工作目录 {name} 里没有任何产出，删完这个目录也一起删掉。',
+    en: 'Its work directory {name} has no outputs in it, so the directory goes too.',
+  },
+  'chat.deleteWorkDirKept': {
+    zh: '它的工作目录 {name} 里平台写的东西会清掉，{count} 项产出保留，目录留着。',
+    en: 'Platform-written files in its work directory {name} are cleaned up; your {count} outputs stay and so does the directory.',
+  },
+  'chat.deleteWorkDirShared': {
+    zh: '它的工作目录 {name} 还被「{title}」用作工作目录，删完不会动它。',
+    en: 'Its work directory {name} is also the work directory of “{title}”, so it is left untouched.',
+  },
+  'chat.deleteWorkDirExplicit': {
+    zh: '工作目录 {name} 是你自己指定的，不会被删。',
+    en: 'The work directory {name} is one you specified yourself; it is not deleted.',
+  },
+  'chat.deleteWorkDirMissing': {
+    zh: '它的工作目录 {name} 目前不存在。',
+    en: 'Its work directory {name} does not exist right now.',
+  },
+  'chat.deleteWorkDirUnknown': {
+    zh: '工作目录里平台自己写的文件会被清掉，你的产出保留。',
+    en: 'Platform-written files in the work directory are cleaned up; your outputs stay.',
+  },
   // ⚠️ 这四条是**误删后从构建产物里恢复的**（2026-10）：我用正则批量删 bridge 词条时，
   //    非贪婪匹配吃到了这几条。教训写在 D57 里：删词条要**按模块解析**，不要用正则扫文本。
   'chat.renameCancel': { zh: '取消', en: 'Cancel' },
@@ -553,12 +583,14 @@ export const chatText = {
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），
   //   那颗按钮随沉淀退场一起删了，词条也删（留着就是死词条，判据会红）。
   'chat.deleteConfirm': {
-    // ★ D373：补一句工作目录的去留——删对话**不动 agent 的产出**（那可能是人要的）。
-    // ★ D374：平台自己写进去的东西（`.agentdeck/`、`attachments/`）**会**清掉，
-    //   清完什么都不剩就把目录一起删掉；使用者自己指定过的目录一个字节都不动。
-    //   三句话是一件事的三个结果，缺任何一句，人就不知道删完之后磁盘上还剩什么。
-    zh: '这个对话和它的全部轮次会被删掉，执行记录会留着（审计与成本统计还认得它）。平台分配的工作目录里，平台自己写的东西（.agentdeck/、attachments/）会清掉、agent 的产出保留，没有产出就把目录一起删掉。你自己指定过的目录不动。',
-    en: 'This conversation and all its turns will be deleted; the run records stay (audit and cost still know about them). In the platform-allocated work directory, platform-written files (.agentdeck/, attachments/) are removed and agent outputs are kept — if nothing is left, the directory goes too. A work directory you specified yourself is left untouched.',
+    // ★ D373：删对话**不动 agent 的产出**（那可能是人要的）。
+    // ★ D374：平台自己写进去的东西（`.agentdeck/`、`attachments/`）会清掉，清完
+    //   什么都不剩就把目录一起删掉；使用者自己指定过的目录一个字节都不动。
+    // ★ D375：工作目录那一句**不再是条件句**——界面先问服务端"这一个对话删下去会动到
+    //   什么"（`GET …/delete-preview`），再按真实结果补一句（`chat.deleteWorkDir*`）。
+    //   使用者就是被那句含糊的条件句吓到的（原话：「为什么提示我会删除」）。
+    zh: '这个对话和它的全部轮次会被删掉，执行记录会留着（审计与成本统计还认得它）。',
+    en: 'This conversation and all its turns will be deleted; the run records stay (audit and cost still know about them).',
   },
   /**
    * ★ 分批第 203 批：上传文件到这段对话的工作目录（`uploads/`）。与沉淀页同一个控件

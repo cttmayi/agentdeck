@@ -1,11 +1,13 @@
 /**
- * **删对话时清掉平台自己写进工作目录的东西**（D374）。
+ * **删对话时清掉平台自己写进工作目录的东西**（D374 / D375）。
  *
- * 这一组判据钉四件事（每条都反着验过）：
+ * 这一组判据钉五件事（每条都反着验过）：
  *   ① **agent 的产出一个不动**——这是唯一的红线；
  *   ② 平台写的（`.agentdeck/`、`attachments/`、`material/`、注入物）清干净；
  *   ③ **没有产出 ⇒ 整间屋删掉**（只在"平台自己分配的目录"上这么做）；
- *   ④ **使用者指定的目录原样不动**——那里 `attachments/`、`.claude/` 可能是他自己的。
+ *   ④ **使用者指定的目录原样不动**——那里 `attachments/`、`.claude/` 可能是他自己的；
+ *   ⑤ ★ D375 **别的对话把它当 workDir ⇒ 一个字节都不动**（使用者报的正是这种：
+ *      被删的那个对话是"自动分配"的，但那间屋其实是另一个对话的）。
  *
  * 另外钉住 D374 的另一半：`managedPathsFor()` 必须把 `attachments/` 与 `material/`
  * 算成平台注入物（否则文件栏会把它们当成 agent 的产出显示）。
@@ -17,7 +19,7 @@ import assert from 'node:assert/strict'
 import { lstat, mkdir, readdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
-import { cleanWorkDirForDelete, platformPathsIn } from './workdir-cleanup.ts'
+import { applyWorkDirCleanup, planWorkDirCleanup, platformPathsIn } from './workdir-cleanup.ts'
 import { managedPathsFor } from './workdir-files.ts'
 import { getRuntimeDescriptor } from '@agentdeck/agent-core'
 import { startDaemon } from './server.ts'
@@ -34,13 +36,12 @@ after(async () => {
 
 async function makeWorkDir(name: string, files: readonly string[]): Promise<string> {
   const dir = join(base, name)
+  await mkdir(dir, { recursive: true })
   for (const rel of files) {
     const p = join(dir, rel)
-    await mkdir(join(p, '..'), { recursive: true }).catch(() => {})
     await mkdir(dirnameOf(p), { recursive: true })
     await writeFile(p, 'x', 'utf8')
   }
-  await mkdir(dir, { recursive: true })
   return dir
 }
 
@@ -63,9 +64,9 @@ describe('managedPathsFor：平台写的路径清单', () => {
   })
 })
 
-describe('清理一个工作目录', () => {
-  test('★★ 平台写的清掉、agent 的产出一动没动', async () => {
-    const dir = await makeWorkDir('with-output', [
+describe('计划（只看）', () => {
+  test('★★ 有产出 ⇒ 只清平台残留；计划里就写明"目录留着"', async () => {
+    const dir = await makeWorkDir('plan-with-output', [
       '.agentdeck/rounds/1-task.md',
       'attachments/报告.md',
       'material/agent-maker/api.md',
@@ -74,7 +75,73 @@ describe('清理一个工作目录', () => {
       'index.html',
       'src/main.js',
     ])
-    const out = await cleanWorkDirForDelete({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    const plan = await planWorkDirCleanup({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    assert.equal(plan.exists, true)
+    assert.equal(plan.skipped, null)
+    assert.equal(plan.willRemoveDir, false)
+    assert.deepEqual(plan.outputs, ['index.html', 'src'], '.DS_Store 不算产出')
+    assert.deepEqual(
+      [...plan.platformPaths].sort(),
+      ['.agentdeck', '.claude', '.claude/skills', 'attachments', 'material'].sort(),
+    )
+  })
+
+  test('★★ 没有产出 ⇒ 计划里就写明"连目录一起删"', async () => {
+    const dir = await makeWorkDir('plan-only-platform', ['.agentdeck/rounds/1-result.md', '.DS_Store'])
+    const plan = await planWorkDirCleanup({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    assert.equal(plan.outputs.length, 0)
+    assert.equal(plan.willRemoveDir, true)
+  })
+
+  test('★★★ 别的对话在用 ⇒ 计划里就说清是谁，且一个字节都不动', async () => {
+    const dir = await makeWorkDir('plan-shared', ['.agentdeck/rounds/1-task.md', 'a.md'])
+    const plan = await planWorkDirCleanup({
+      workDir: dir,
+      managed: CLAUDE_MANAGED,
+      auto: true,
+      sharedWith: [{ id: 'conv-b', title: '另一个对话' }],
+    })
+    assert.equal(plan.exists, true, '目录是在的——"存在"与"不动"是两件事')
+    assert.ok(plan.skipped?.includes('另一个对话'))
+    assert.equal(plan.willRemoveDir, false)
+    assert.deepEqual(plan.platformPaths, [])
+    const result = await applyWorkDirCleanup(plan)
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.dirRemoved, false)
+    assert.equal(await exists(join(dir, '.agentdeck', 'rounds', '1-task.md')), true)
+    assert.equal(await exists(join(dir, 'a.md')), true)
+  })
+
+  test('★ 目录不存在 / 不是普通目录 ⇒ 说清原因（exists 照实报）', async () => {
+    const missing = await planWorkDirCleanup({
+      workDir: join(base, 'nope'),
+      managed: CLAUDE_MANAGED,
+      auto: true,
+    })
+    assert.equal(missing.exists, false)
+    assert.equal(missing.skipped, '目录不存在')
+
+    const target = await makeWorkDir('link-target', ['a.txt'])
+    const link = join(base, 'link-dir')
+    await symlink(target, link)
+    const linked = await planWorkDirCleanup({ workDir: link, managed: CLAUDE_MANAGED, auto: true })
+    assert.equal(linked.skipped, '不是普通目录')
+  })
+})
+
+describe('执行', () => {
+  test('★★ 平台写的清掉、agent 的产出一动没动', async () => {
+    const dir = await makeWorkDir('apply-with-output', [
+      '.agentdeck/rounds/1-task.md',
+      'attachments/报告.md',
+      'material/agent-maker/api.md',
+      '.claude/skills/probe/SKILL.md',
+      '.DS_Store',
+      'index.html',
+      'src/main.js',
+    ])
+    const plan = await planWorkDirCleanup({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    const out = await applyWorkDirCleanup(plan)
     assert.equal(out.dirRemoved, false)
     assert.deepEqual(out.kept, ['index.html', 'src'], '剩下的就是 agent 的产出')
     for (const gone of ['.agentdeck', 'attachments', 'material', '.claude']) {
@@ -90,8 +157,12 @@ describe('清理一个工作目录', () => {
   })
 
   test('★★ 没有 agent 产出（只剩平台的东西 / .DS_Store）⇒ 整间屋删掉', async () => {
-    const dir = await makeWorkDir('only-platform', ['.agentdeck/rounds/1-result.md', '.DS_Store'])
-    const out = await cleanWorkDirForDelete({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    const dir = await makeWorkDir('apply-only-platform', [
+      '.agentdeck/rounds/1-result.md',
+      '.DS_Store',
+    ])
+    const plan = await planWorkDirCleanup({ workDir: dir, managed: CLAUDE_MANAGED, auto: true })
+    const out = await applyWorkDirCleanup(plan)
     assert.equal(out.dirRemoved, true)
     assert.equal(await exists(dir), false)
   })
@@ -102,7 +173,8 @@ describe('清理一个工作目录', () => {
       '.agentdeck/rounds/1-task.md',
       '.claude/skills/我自己的技能/SKILL.md',
     ])
-    const out = await cleanWorkDirForDelete({ workDir: dir, managed: CLAUDE_MANAGED, auto: false })
+    const plan = await planWorkDirCleanup({ workDir: dir, managed: CLAUDE_MANAGED, auto: false })
+    const out = await applyWorkDirCleanup(plan)
     assert.deepEqual(out.removed, [])
     assert.equal(out.dirRemoved, false)
     assert.ok(out.skipped && out.skipped.includes('原样不动'))
@@ -110,38 +182,23 @@ describe('清理一个工作目录', () => {
     assert.equal(await exists(join(dir, '.claude', 'skills', '我自己的技能', 'SKILL.md')), true)
   })
 
-  test('目录不存在 / 不是普通目录 ⇒ 说清原因，不抛', async () => {
-    const missing = await cleanWorkDirForDelete({
-      workDir: join(base, 'nope'),
-      managed: CLAUDE_MANAGED,
-      auto: true,
-    })
-    assert.equal(missing.skipped, '目录不存在')
-
-    const target = await makeWorkDir('link-target', ['a.txt'])
-    const link = join(base, 'link-dir')
-    await symlink(target, link)
-    const linked = await cleanWorkDirForDelete({ workDir: link, managed: CLAUDE_MANAGED, auto: true })
-    assert.equal(linked.skipped, '不是普通目录')
-    assert.equal(await exists(join(target, 'a.txt')), true, '软链接指向的目录不许被删')
-  })
-
   test('★★ 描述表里出现越界路径（`../` / 绝对路径）⇒ 不删（纵深防御）', async () => {
     const dir = await makeWorkDir('hostile', ['keep.txt'])
     await writeFile(join(base, 'outside.txt'), 'x', 'utf8')
-    const out = await cleanWorkDirForDelete({
+    const plan = await planWorkDirCleanup({
       workDir: dir,
       managed: { dirs: ['../outside.txt', '/etc/hosts', '..'], files: [] },
       auto: true,
     })
+    const out = await applyWorkDirCleanup(plan)
     assert.deepEqual(out.removed, [])
     assert.equal(await exists(join(base, 'outside.txt')), true)
     assert.deepEqual(out.kept, ['keep.txt'])
   })
 })
 
-describe('HTTP：删对话 = 清平台残留（不是删使用者的产出）', () => {
-  /** 起一个夹具 daemon（同一个 helper 与其它路由用例一致）。 */
+describe('HTTP：预告 + 真删', () => {
+  /** 起一个夹具 daemon（与其它路由用例同一个 helper）。 */
   async function withDaemon(
     fn: (ctx: { url: string; workRoot: string }) => Promise<void>,
   ): Promise<void> {
@@ -174,7 +231,11 @@ describe('HTTP：删对话 = 清平台残留（不是删使用者的产出）', 
     }
   }
 
-  async function createConversation(url: string, workDir: string | null): Promise<string> {
+  async function createConversation(
+    url: string,
+    workDir: string | null,
+    title = '清理用例',
+  ): Promise<string> {
     const agents = (await (await fetch(`${url}/api/agents`)).json()) as {
       agents: Array<{ id: string; name: string }>
     }
@@ -185,7 +246,7 @@ describe('HTTP：删对话 = 清平台残留（不是删使用者的产出）', 
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         // `text: ''` ⇒ 只建记录、不起 run（D220）
-        body: JSON.stringify({ agentId: agent.id, text: '', title: '清理用例', workDir }),
+        body: JSON.stringify({ agentId: agent.id, text: '', title, workDir }),
       })
     ).json()) as { conversation?: { id: string } }
     const id = res.conversation?.id
@@ -193,47 +254,82 @@ describe('HTTP：删对话 = 清平台残留（不是删使用者的产出）', 
     return id
   }
 
-  test('★★ 平台分配 + 有产出：只清平台残留，目录留着', async () => {
+  type PlanView = {
+    workDir: string
+    exists: boolean
+    willRemoveDir: boolean
+    outputs: string[]
+    skipped: string | null
+    sharedWith: Array<{ id: string; title: string }>
+  }
+
+  test('★★ 预告说的是真话：有产出 ⇒ 目录留着；没产出 ⇒ 连目录删', async () => {
     await withDaemon(async ({ url, workRoot }) => {
-      const id = await createConversation(url, null)
-      const dir = join(workRoot, `chat-${id}`)
-      await mkdir(join(dir, 'attachments'), { recursive: true })
-      await mkdir(join(dir, '.agentdeck', 'rounds'), { recursive: true })
-      await writeFile(join(dir, 'attachments', 'a.md'), 'x', 'utf8')
-      await writeFile(join(dir, '.agentdeck', 'rounds', '1-task.md'), 'x', 'utf8')
-      await writeFile(join(dir, 'report.html'), '<html></html>', 'utf8')
+      const withOutput = await createConversation(url, null, '有产出')
+      const outDir = join(workRoot, `chat-${withOutput}`)
+      await mkdir(join(outDir, 'attachments'), { recursive: true })
+      await writeFile(join(outDir, 'attachments', 'a.md'), 'x', 'utf8')
+      await writeFile(join(outDir, 'report.html'), 'x', 'utf8')
+      const preview1 = (await (
+        await fetch(`${url}/api/conversations/${withOutput}/delete-preview`)
+      ).json()) as { auto: boolean; plans: PlanView[] }
+      assert.equal(preview1.auto, true)
+      assert.deepEqual(preview1.plans[0]?.outputs, ['report.html'])
+      assert.equal(preview1.plans[0]?.willRemoveDir, false)
 
-      const res = (await (
-        await fetch(`${url}/api/conversations/${id}`, { method: 'DELETE' })
-      ).json()) as {
-        ok: boolean
-        workDirCleanup: { auto: boolean; dirs: Array<{ dirRemoved: boolean; kept: number }> }
-      }
-      assert.equal(res.ok, true)
-      assert.equal(res.workDirCleanup.auto, true)
-      assert.equal(res.workDirCleanup.dirs[0]?.dirRemoved, false)
-      assert.equal(res.workDirCleanup.dirs[0]?.kept, 1)
-      assert.deepEqual(await readdir(dir), ['report.html'])
-    })
-  })
+      const empty = await createConversation(url, null, '没产出')
+      const emptyDir = join(workRoot, `chat-${empty}`)
+      await mkdir(join(emptyDir, '.agentdeck'), { recursive: true })
+      await writeFile(join(emptyDir, '.agentdeck', 'x.md'), 'x', 'utf8')
+      const preview2 = (await (
+        await fetch(`${url}/api/conversations/${empty}/delete-preview`)
+      ).json()) as { plans: PlanView[] }
+      assert.equal(preview2.plans[0]?.willRemoveDir, true)
 
-  test('★★ 平台分配 + 没有产出：整间屋删掉（不留孤儿目录）', async () => {
-    await withDaemon(async ({ url, workRoot }) => {
-      const id = await createConversation(url, null)
-      const dir = join(workRoot, `chat-${id}`)
-      await mkdir(join(dir, '.agentdeck', 'rounds'), { recursive: true })
-      await writeFile(join(dir, '.agentdeck', 'rounds', '1-task.md'), 'x', 'utf8')
-      await writeFile(join(dir, '.DS_Store'), 'x', 'utf8')
-
-      const res = (await (
-        await fetch(`${url}/api/conversations/${id}`, { method: 'DELETE' })
+      // 真删：按预告的结局收场
+      const del = (await (
+        await fetch(`${url}/api/conversations/${empty}`, { method: 'DELETE' })
       ).json()) as { workDirCleanup: { dirs: Array<{ dirRemoved: boolean }> } }
-      assert.equal(res.workDirCleanup.dirs[0]?.dirRemoved, true)
-      assert.equal(await exists(dir), false)
+      assert.equal(del.workDirCleanup.dirs[0]?.dirRemoved, true)
+      assert.equal(await exists(emptyDir), false)
     })
   })
 
-  test('★★★ 使用者指定的目录：删对话之后一个字节都没动', async () => {
+  test('★★★ 另一个对话把它当 workDir ⇒ 预告点名 + 真删时一个字节都不动', async () => {
+    await withDaemon(async ({ url, workRoot }) => {
+      const owner = await createConversation(url, null, '被删的')
+      const ownerDir = join(workRoot, `chat-${owner}`)
+      // 使用者报的那种情形：B 把 workDir 填成了 A 的自动目录
+      const user = await createConversation(url, ownerDir, '引用它的')
+      await mkdir(join(ownerDir, '.agentdeck'), { recursive: true })
+      await writeFile(join(ownerDir, '.agentdeck', 'x.md'), 'x', 'utf8')
+      await writeFile(join(ownerDir, 'a.md'), 'x', 'utf8')
+
+      const preview = (await (
+        await fetch(`${url}/api/conversations/${owner}/delete-preview`)
+      ).json()) as { plans: PlanView[] }
+      assert.equal(preview.plans[0]?.exists, true)
+      assert.deepEqual(
+        preview.plans[0]?.sharedWith.map((u) => u.id),
+        [user],
+      )
+      assert.ok(preview.plans[0]?.skipped?.includes('引用它的'))
+
+      const del = (await (
+        await fetch(`${url}/api/conversations/${owner}`, { method: 'DELETE' })
+      ).json()) as {
+        workDirCleanup: {
+          dirs: Array<{ dirRemoved: boolean; removed: string[]; skipped: string | null }>
+        }
+      }
+      assert.deepEqual(del.workDirCleanup.dirs[0]?.removed, [])
+      assert.equal(del.workDirCleanup.dirs[0]?.dirRemoved, false)
+      // 连"清平台残留"都没做：`.agentdeck/` 原样在（那是另一个对话的家）
+      assert.deepEqual((await readdir(ownerDir)).sort(), ['.agentdeck', 'a.md'])
+    })
+  })
+
+  test('★★ 使用者指定的目录：删对话之后一个字节都没动', async () => {
     const userRepo = await makeTempDir('workdir-cleanup-repo')
     await mkdir(join(userRepo, 'attachments'), { recursive: true })
     await writeFile(join(userRepo, 'attachments', '我的附件.md'), 'x', 'utf8')

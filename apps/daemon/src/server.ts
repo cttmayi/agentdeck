@@ -172,7 +172,12 @@ import {
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { diffFileSets } from './text-diff.ts'
 import { removeWorkDirOrphans, scanWorkDirOrphans } from './workdir-orphans.ts'
-import { cleanWorkDirForDelete } from './workdir-cleanup.ts'
+import {
+  applyWorkDirCleanup,
+  planWorkDirCleanup,
+  type WorkDirPlan,
+  type WorkDirUser,
+} from './workdir-cleanup.ts'
 import {
   commitMine,
   compareMineRevisions,
@@ -1444,7 +1449,100 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (plan?.perWorkDir !== true) continue
       if (await forgetRuntimeConfigHome(runtimeKey, root, workDir)) cleared.push(runtimeKey)
     }
+
     if (cleared.length > 0) info(`已清掉 ${cleared.join('、')} 的受管配置目录（对应的实体被删了）`)
+  }
+
+  /**
+   * 一个对话**实际会用到**哪些工作目录（D374 / D375）。
+   *
+   * 两个来源：
+   *   · 现在算出来的那个（`resolveWorkDir`，与出 run 时同一个函数）；
+   *   · 历史 root：`workRoot` 换过（升级 / 换机器）时老目录在别处，最后一条 run 记录里记着它。
+   *     只认**名字形状与这个对话对得上**的（`chat-<对话 id>`）——那是平台起的名字，
+   *     换成别的一律不碰。
+   *
+   * `auto` = 这个目录是**平台自己分配**的（`workDir` 为 null，或恰好等于默认路径）。
+   * 只有这种目录才允许"清空即删"。
+   */
+  const chatWorkDirsOf = async (
+    conversation: Conversation,
+  ): Promise<{ dirs: string[]; auto: boolean }> => {
+    const dir = resolveWorkDir({
+      requested: conversation.workDir,
+      subject: { type: 'conversation', id: conversation.id },
+      fallbackId: conversation.id,
+      workRoot,
+    }).path
+    const autoDir = join(workRoot, `chat-${conversation.id}`)
+    const explicitDir = conversation.workDir?.trim() ?? null
+    const auto = explicitDir === null || resolve(explicitDir) === resolve(autoDir)
+    const dirs = new Set<string>([dir])
+    if (auto) {
+      const lastTurn = await store.lastChatTurnWithRun(conversation.id).catch(() => null)
+      const lastRun = lastTurn?.runId ? await store.getRun(lastTurn.runId).catch(() => null) : null
+      const ranDir = lastRun?.workDir
+      if (ranDir && basename(ranDir) === `chat-${conversation.id}`) dirs.add(ranDir)
+    }
+    return { dirs: [...dirs], auto }
+  }
+
+  /**
+   * 所有对话此刻**实际在用**的工作目录（绝对路径，去重）。
+   *
+   * ★ D375：两个地方要它——孤儿目录清单（别把别人的家列成孤儿）、
+   *   以及删孤儿时的守卫（别把别人的家删掉）。
+   */
+  const conversationUsedWorkDirs = async (): Promise<string[]> => {
+    const set = new Set<string>()
+    for (const other of await store.listConversations(workspaceId).catch(() => [])) {
+      set.add(
+        resolve(
+          resolveWorkDir({
+            requested: other.workDir,
+            subject: { type: 'conversation', id: other.id },
+            fallbackId: other.id,
+            workRoot,
+          }).path,
+        ),
+      )
+    }
+    return [...set]
+  }
+
+  /**
+   * ★★ D375：删这个对话时，那些目录**会变成什么样**（只看，不动手）。
+   *
+   * 为什么要先算：确认框要把真实结果说出来——"里面还有 3 项产出，会留着" /
+   * "没有产出，连目录一起删" / "另一个对话还在用它，原样不动"。念一句条件句
+   * （"没有产出就删掉"）在真要删的那一刻等于什么都没说，而使用者恰好就是被
+   * 那句话吓到的（他的原话：「我点删除对话，为什么提示我会删除」——那个目录其实
+   * 是另一个对话的 workDir）。
+   */
+  const cleanupPlansOf = async (
+    conversation: Conversation,
+  ): Promise<{ auto: boolean; plans: WorkDirPlan[] }> => {
+    const { dirs, auto } = await chatWorkDirsOf(conversation)
+    const agent = await store.getAgentById(conversation.agentId).catch(() => null)
+    const managed = await managedPathsOf(agent)
+    const others = (await store.listConversations(workspaceId).catch(() => [])).filter(
+      (other) => other.id !== conversation.id,
+    )
+    const plans: WorkDirPlan[] = []
+    for (const dir of dirs) {
+      const sharedWith: WorkDirUser[] = []
+      for (const other of others) {
+        const otherDir = resolveWorkDir({
+          requested: other.workDir,
+          subject: { type: 'conversation', id: other.id },
+          fallbackId: other.id,
+          workRoot,
+        }).path
+        if (resolve(otherDir) === resolve(dir)) sharedWith.push({ id: other.id, title: other.title })
+      }
+      plans.push(await planWorkDirCleanup({ workDir: dir, managed, auto, sharedWith }))
+    }
+    return { auto, plans }
   }
 
   /**
@@ -2947,7 +3045,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 几秒前扫的），并把拒掉的名字连原因一起返回，不静默吞。
      */
     if (req.method === 'GET' && path === '/api/workspace/workdir-orphans') {
-      sendJson(res, 200, await scanWorkDirOrphans({ workRoot, store }))
+      sendJson(
+        res,
+        200,
+        await scanWorkDirOrphans({
+          workRoot,
+          store,
+          usedDirs: await conversationUsedWorkDirs(),
+        }),
+      )
       return
     }
 
@@ -2960,7 +3066,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
-      sendJson(res, 200, await removeWorkDirOrphans({ workRoot, names: body.names, store }))
+      sendJson(
+        res,
+        200,
+        await removeWorkDirOrphans({
+          workRoot,
+          names: body.names,
+          store,
+          usedDirs: await conversationUsedWorkDirs(),
+        }),
+      )
       return
     }
 
@@ -6249,6 +6364,29 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    /**
+     * ★★ D375：**删这个对话会动到什么**（确认框用）。
+     *
+     * 只读：把"哪些目录、里面有多少产出、会不会连目录一起删、有没有别的对话在用"
+     * 如实报出来。界面据此在确认框里说真话，而不是念一句"可能会删"。
+     *
+     * ⚠️ 它只是**预告**：真正的决定在 `DELETE` 那一侧重算一次（两次之间使用者可能
+     *    又建了一个对话 / 又往目录里写了东西），所以预告与执行允许不一致，
+     *    但执行那一侧永远以当时的真实状态为准。
+     */
+    const deletePreviewMatch = /^\/api\/conversations\/([^/]+)\/delete-preview$/.exec(path)
+    if (req.method === 'GET' && deletePreviewMatch) {
+      const previewId = decodeURIComponent(deletePreviewMatch[1]!) as ConversationId
+      const previewConversation = await store.getConversation(previewId)
+      if (!previewConversation || previewConversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const { auto, plans } = await cleanupPlansOf(previewConversation)
+      sendJson(res, 200, { auto, plans })
+      return
+    }
+
     // ── 一个对话：读 / 改名改目录 / 删 ──
     const conversationMatch = /^\/api\/conversations\/([^/]+)$/.exec(path)
     if (conversationMatch) {
@@ -6427,52 +6565,39 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          *   `attachments/`、`material/`、注入物），agent 的产出一个不动；清了之后
          *   如果什么都不剩，那个目录是平台分配的 ⇒ 整个删掉（否则它一定变成 D373
          *   那张孤儿清单里的一行，多一个人工步骤）。
-         *   ⚠️ 使用者自己指定的工作目录（`workDir` 非 null 且不等于默认路径）**原样不动**：
-         *      那种目录里 `attachments/`、`.claude/` 可能是他自己的东西。
+         *
+         * ★★ D375：**先算计划、再删、最后照计划清理**——
+         *   · 别的对话把这个目录当 workDir ⇒ 一个字节都不动（使用者报的正是这种：
+         *     被删的那个对话是"自动分配"的，但那间屋其实是另一个对话的）；
+         *   · 使用者自己指定的目录 ⇒ 同样不动。
          */
-        const chatDir = resolveWorkDir({
-          requested: conversation.workDir,
-          subject: { type: 'conversation', id: conversation.id },
-          fallbackId: conversation.id,
-          workRoot,
-        }).path
+        const preview = await cleanupPlansOf(conversation)
         const done = await store.deleteConversation(id)
-        // 目录与其形状的先算出来 —— 它们要喂给下面的清理
-        const autoDir = join(workRoot, `chat-${conversation.id}`)
-        const explicitDir = conversation.workDir?.trim() ?? null
-        const isAutoDir =
-          explicitDir === null || resolve(explicitDir) === resolve(autoDir)
-        const cleanupDirs = new Set<string>([chatDir])
-        /*
-         * 历史 root：`workRoot` 换过（升级 / 换机器）时，同一个对话的老目录在别处。
-         * 只认**名字形状与这个对话对得上**的那种（`chat-<对话 id>`）——那是平台起的名字，
-         * 换成别的一律不碰。
-         */
-        if (isAutoDir) {
-          const lastTurn = await store.lastChatTurnWithRun(conversation.id).catch(() => null)
-          const lastRun = lastTurn?.runId ? await store.getRun(lastTurn.runId).catch(() => null) : null
-          const ranDir = lastRun?.workDir
-          if (ranDir && basename(ranDir) === `chat-${conversation.id}`) cleanupDirs.add(ranDir)
-        }
-        const cleanups: Array<{ workDir: string; dirRemoved: boolean; removed: string[]; kept: number; skipped: string | null }> = []
+        let cleanup: {
+          auto: boolean
+          dirs: Array<{
+            workDir: string
+            dirRemoved: boolean
+            removed: string[]
+            kept: number
+            skipped: string | null
+          }>
+        } = { auto: preview.auto, dirs: [] }
         if (done) {
-          for (const dir of cleanupDirs) await forgetRuntimeConfig(dir)
-          /*
-           * 受管注入物按**这个对话的执行者**的 runtime 算（与列文件那几处同一口径）。
-           * 拿不到 agent 就退化成"按本机侦测到的 runtime"（`managedPathsOf(null)` 自己会兜底）。
-           */
-          const agent = await store.getAgentById(conversation.agentId).catch(() => null)
-          const managed = await managedPathsOf(agent)
-          for (const dir of cleanupDirs) {
-            const result = await cleanWorkDirForDelete({ workDir: dir, managed, auto: isAutoDir })
+          for (const plan of preview.plans) await forgetRuntimeConfig(plan.workDir)
+          const dirs = []
+          for (const plan of preview.plans) {
+            const result = await applyWorkDirCleanup(plan)
             if (result.removed.length > 0 || result.dirRemoved) {
               info(
                 `删对话 ${conversation.id} 时清了它的工作目录：` +
                   `删掉 ${result.removed.join('、') || '（无）'}` +
-                  (result.dirRemoved ? '，目录整个删掉了' : `，留着 ${String(result.kept.length)} 项产出`),
+                  (result.dirRemoved
+                    ? '，目录整个删掉了'
+                    : `，留着 ${String(result.kept.length)} 项产出`),
               )
             }
-            cleanups.push({
+            dirs.push({
               workDir: result.workDir,
               dirRemoved: result.dirRemoved,
               removed: result.removed,
@@ -6480,16 +6605,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               skipped: result.skipped,
             })
           }
+          cleanup = { auto: preview.auto, dirs }
         }
         // ★ 说清"本来就没有"，而不是回 200 假装删成功：界面据此刷新列表，
         //   而一个静默成功的空操作会让人以为刚才那次点击没生效。
-        sendJson(
-          res,
-          done ? 200 : 404,
-          done
-            ? { ok: true, workDirCleanup: { auto: isAutoDir, dirs: cleanups } }
-            : { error: '对话不存在' },
-        )
+        sendJson(res, done ? 200 : 404, done ? { ok: true, workDirCleanup: cleanup } : { error: '对话不存在' })
         return
       }
 

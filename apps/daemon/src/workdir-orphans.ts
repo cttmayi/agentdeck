@@ -147,6 +147,14 @@ async function dirSize(dir: string): Promise<DirSize> {
 export async function scanWorkDirOrphans(args: {
   workRoot: string
   store: WorkDirOrphanStore
+  /**
+   * ★ D375：**还有活着的对话把它当自己的工作目录**的那些目录（绝对路径）。
+   *
+   * 为什么必须传进来：使用者的真实情形——对话 A 是"自动分配"的目录，而对话 B
+   * 把 workDir 填成了 A 的 `chat-<A id>`。A 删掉之后，这间屋**还在用**，可它的名字
+   * 形状与"孤儿"一模一样。不排掉的话，这张清单会劝人删掉另一个对话的家。
+   */
+  usedDirs?: readonly string[]
 }): Promise<WorkDirOrphanScan> {
   const workRoot = resolve(args.workRoot)
   const empty: WorkDirOrphanScan = { workRoot, items: [], totalBytes: 0, truncated: false }
@@ -164,6 +172,7 @@ export async function scanWorkDirOrphans(args: {
     truncated = true
   }
 
+  const used = new Set((args.usedDirs ?? []).map((dir) => resolve(dir)))
   const items: WorkDirOrphan[] = []
   let totalBytes = 0
   for (const name of dirNames) {
@@ -171,6 +180,8 @@ export async function scanWorkDirOrphans(args: {
     if (!parsed) continue
     // 实体还在 ⇒ 它是那个对话/任务的工作目录，不是孤儿
     if (await entityExists(args.store, parsed.kind, parsed.id)) continue
+    // ★ D375：别的对话把它当工作目录 ⇒ 也不是孤儿
+    if (used.has(resolve(join(workRoot, name)))) continue
     const path = join(workRoot, name)
     const size = await dirSize(path)
     if (size.truncated) truncated = true
@@ -214,8 +225,11 @@ export async function removeWorkDirOrphans(args: {
   workRoot: string
   names: readonly unknown[]
   store: WorkDirOrphanStore
+  /** 与扫描同一份：还有对话在用的目录不许删（见上） */
+  usedDirs?: readonly string[]
 }): Promise<RemoveOrphanResult> {
   const workRoot = resolve(args.workRoot)
+  const used = new Set((args.usedDirs ?? []).map((dir) => resolve(dir)))
   const out: RemoveOrphanResult = { deleted: [], refused: [], freedBytes: 0 }
   for (const raw of args.names) {
     if (typeof raw !== 'string' || raw === '') {
@@ -253,6 +267,10 @@ export async function removeWorkDirOrphans(args: {
     }
     if (await entityExists(args.store, parsed.kind, parsed.id)) {
       out.refused.push({ name: raw, why: `${KINDS[parsed.kind].label}还在，不是孤儿` })
+      continue
+    }
+    if (used.has(path)) {
+      out.refused.push({ name: raw, why: '还有对话把它当自己的工作目录' })
       continue
     }
     const size = await dirSize(path)
