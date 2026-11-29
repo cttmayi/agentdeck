@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+import { checkStaticConventions } from './workflow-candidate.ts'
+
+/**
+ * ★★ D397：**生成者自己调的自查工具**（`material/orchestration/tools/check.mjs`）。
+ *
+ * 使用者的要求：「编排生成者自己去调用静态检查工具和动态模拟执行来检查错误，然后直接修复」
+ * ——所以它不是"平台生成一份报告"，而是随资料注入到工作目录里的一个命令，模型自己跑。
+ *
+ * 这一组判据钉两件事：
+ *   ① **工具真的能跑**（拿真 node 跑夹具目录）：干净 ⇒ 退出码 0；绝对路径 ⇒ 退出码 1
+ *      且点名那条路径；`agent()` 构造了没 await ⇒ 提示"等于不存在"；语法错 ⇒ 不算崩溃；
+ *   ② **它与平台那套静态判据不许漂**：同一份夹具上，工具的发现要和
+ *      `checkStaticConventions` 的发现对得上（两处实现，必须由判据盯着——这是本仓库
+ *      最恨的"两处权威"）。
+ */
+const TOOL = fileURLToPath(
+  new URL('../../../docs/material/orchestration/tools/check.mjs', import.meta.url),
+)
+
+interface RunResult {
+  code: number
+  out: string
+}
+
+/** 在工作目录里铺一个候选（不建 workflow.json：工具只认 main.js + agents/）。 */
+async function makeDraft(
+  workDir: string,
+  dir: string,
+  files: { mainJs?: string; agents?: Record<string, string>; withAgentJson?: boolean },
+): Promise<void> {
+  const base = join(workDir, 'workflow-draft', dir)
+  await mkdir(base, { recursive: true })
+  if (files.mainJs !== undefined) await writeFile(join(base, 'main.js'), files.mainJs, 'utf8')
+  for (const [name, instructions] of Object.entries(files.agents ?? {})) {
+    await mkdir(join(base, 'agents', name), { recursive: true })
+    await writeFile(join(base, 'agents', name, 'instructions.md'), instructions, 'utf8')
+    if (files.withAgentJson === true) {
+      await writeFile(join(base, 'agents', name, 'agent.json'), JSON.stringify({ name }), 'utf8')
+    }
+  }
+}
+
+function runTool(cwd: string, args: string[]): RunResult {
+  try {
+    const out = execFileSync(process.execPath, [TOOL, ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    return { code: 0, out }
+  } catch (err) {
+    const e = err as { status?: number; stdout?: string }
+    return { code: e.status ?? -1, out: String(e.stdout ?? '') }
+  }
+}
+
+describe('★★ D397：编排自查工具（生成者自己跑的那个命令）', () => {
+  test('干净的候选 ⇒ 退出码 0，并说明预演跑了', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'clean', {
+        mainJs:
+          "const 写作 = agent('写作员')\nawait flow([写作], '{{task}}')\n",
+        agents: { 写作员: '你是写作员。\n\n落盘：终稿-2026-11-23.md\n' },
+      })
+      const r = runTool(root, ['workflow-draft/clean'])
+      assert.equal(r.code, 0, r.out)
+      assert.ok(r.out.includes('预演'), r.out)
+      assert.ok(r.out.includes('没查出问题'), r.out)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ 绝对路径 ⇒ 退出码 1 并点名那条路径（最贵的一类错）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'abs', {
+        mainJs: "const 写作 = agent('写作员')\nawait 写作.run('写到 /Users/ling/agentdeck-workspace/wf/a.md')\n",
+        agents: { 写作员: '你是写作员。\n\n落盘：终稿.md\n' },
+      })
+      const r = runTool(root, ['workflow-draft/abs'])
+      assert.equal(r.code, 1, r.out)
+      assert.ok(r.out.includes('/Users/ling/agentdeck-workspace/wf/a.md'), r.out)
+      assert.ok(r.out.includes('相对路径'), '要给出改法' )
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ `agent()` 构造了没 await ⇒ 提示"等于不存在"（惰性语义）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'lazy', {
+        mainJs:
+          "const 写作 = agent('写作员')\nconst 孤零零 = agent('孤儿')\nawait flow([写作], '{{task}}')\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n', 孤儿: '没人用的那个人。' },
+      })
+      const r = runTool(root, ['workflow-draft/lazy'])
+      assert.ok(r.out.includes("agent('孤儿')"), r.out)
+      assert.ok(r.out.includes('一次都没被执行'), r.out)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ `parallel(...)` 没 await ⇒ 一支都没跑（引擎的 parallel 是 thenable 数组）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'parallel-no-await', {
+        mainJs:
+          "const 采集 = agent('采集员')\nparallel(采集, ['一个', '两个'])\nawait flow([], '{{task}}')\n",
+        agents: { 采集员: '采集。\n落盘：raw.md\n' },
+      })
+      const r = runTool(root, ['workflow-draft/parallel-no-await'])
+      assert.ok(r.out.includes("agent('采集员')"), r.out)
+      assert.ok(r.out.includes('一次都没被执行') || r.out.includes('一次都没'), r.out)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★ 列表形式的 `- 落盘：x.md` 也算写明了交付物（真实生成结果就是这种形状）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'bullet', {
+        mainJs: "const 写作 = agent('写作员')\nawait flow([写作], '{{task}}')\n",
+        agents: { 写作员: '步骤：\n- 写周报\n- 落盘：终稿-2026-11-23.md\n' },
+      })
+      const r = runTool(root, ['workflow-draft/bullet'])
+      assert.equal(r.code, 0, r.out)
+      assert.equal(r.out.includes('没有任何人写'), false, `列表形式应当算写明：\n${r.out}`)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('语法错 ⇒ 报 ❌ 且工具自己别崩（退出码 1）', async () => {
+    const root = await makeTempDir('check-tool')
+    try {
+      await makeDraft(root, 'broken', { mainJs: 'await flow([' })
+      const r = runTool(root, ['workflow-draft/broken'])
+      assert.equal(r.code, 1, r.out)
+      assert.ok(r.out.includes('语法错误'), r.out)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★ 与平台判据不许漂：同一份夹具，两边的发现对得上', async () => {
+    const cases: Array<{ dir: string; mainJs: string; agents: Record<string, string> }> = [
+      {
+        dir: 'abs',
+        mainJs: "await agent('写作员').run('写到 /home/me/x.md')\n",
+        agents: { 写作员: '写。\n落盘：终稿.md\n' },
+      },
+      {
+        dir: 'promise',
+        mainJs: "await agent('选材').run('选')\n",
+        agents: { 选材: '每期选一篇不重复的。\n落盘：选题.md\n' },
+      },
+      {
+        dir: 'two-deliverables',
+        mainJs: "await agent('甲').run('x')\n",
+        agents: { 甲: '落盘：a.md\n', 乙: '落盘：b.md\n' },
+      },
+    ]
+    for (const c of cases) {
+      const root = await makeTempDir('check-tool-drift')
+      try {
+        await makeDraft(root, c.dir, { mainJs: c.mainJs, agents: c.agents })
+        const tool = runTool(root, [`workflow-draft/${c.dir}`])
+        const platform = checkStaticConventions({
+          code: c.mainJs,
+          agents: Object.entries(c.agents).map(([name, text]) => ({ name, text })),
+        })
+        const platformHasError = platform.some((p) => p.level === 'error')
+        const platformHasWarn = platform.some((p) => p.level === 'warn')
+        assert.equal(tool.code === 1, platformHasError, `${c.dir}：工具退出码与平台 error 判级要一致\n${tool.out}`)
+        if (platformHasWarn) {
+          assert.ok(tool.out.includes('⚠️'), `${c.dir}：平台有 warn，工具也该提\n${tool.out}`)
+        }
+      } finally {
+        await cleanup(root)
+      }
+    }
+  })
+})

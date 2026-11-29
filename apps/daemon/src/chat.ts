@@ -14,9 +14,6 @@ import { resolveWorkDir } from './workdir.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
 import { effectiveInstructions } from './builtin-drafter.ts'
 import { materialPackForSlot, seedMaterial } from './material-seed.ts'
-import { writeWorkflowSelfCheck } from './candidate-inspection.ts'
-import { readCandidates } from './workflow-candidate.ts'
-import { workflowReferenceableNames } from './platform-member.ts'
 // ★ D273：现场清单（库里此刻有哪些人 / 哪些技能）——生成者对话起 run 前覆盖写
 import {
   summarizeAvailable,
@@ -202,35 +199,8 @@ export async function submitChatTurn(
   // ★ D259：一个生成者可能读**几包**（编排生成者也自己写内建智能体与技能）
   const packs = materialPackForSlot(slot)
   const wantsAvailable = wantsAvailability(slot)
-  /*
-   * ★ D395：生成者**每次起跑前**重算一次「候选自检」，写进 `material/orchestration/selfcheck.md`。
-   *
-   * 为什么在 seed **之后**写：`seedMaterial` 会先 `rm -rf material/<包>` 再整包复制，
-   * 写早了会被它删掉。为什么写进 material：这就是它本来就会读的资料通道（与 D273 的
-   * `available.md` 同一位置、同一时机），不需要给聊天 run 开特殊路径。
-   * 为什么失败只告警：自检是辅助——写不出来最多这轮少一条提醒，对话必须照常能说。
-   */
-  const wantsSelfCheck = packs.includes('orchestration')
   if (packs.length > 0) {
-    await seedMaterial({
-      workDir: dir,
-      packs,
-      now,
-      availability: wantsAvailable,
-      selfcheck: wantsSelfCheck,
-    }).catch(() => false)
-  }
-  if (wantsSelfCheck) {
-    await readCandidates(dir, workflowReferenceableNames(await store.listAgents(conversation.workspaceId)))
-      .then((candidates) => writeWorkflowSelfCheck({ workDir: dir, candidates }))
-      .then((written) => {
-        if (!written) log?.warn?.('候选自检写不进去（这轮它看不到检查结果，对话照常）')
-      })
-      .catch((err: unknown) => {
-        log?.warn?.(
-          `候选自检没算出来（这轮它看不到检查结果）：${err instanceof Error ? err.message : String(err)}`,
-        )
-      })
+    await seedMaterial({ workDir: dir, packs, now, availability: wantsAvailable }).catch(() => false)
   }
   /*
    * ★ D273（使用者："还是在 material 的某个地方告诉它有哪些 Agent 和 Skill 吧…"）：

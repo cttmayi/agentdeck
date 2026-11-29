@@ -221,7 +221,8 @@ export async function readCandidate(
     let instructions = ''
     try {
       instructions = await readFile(join(base, 'instructions.md'), 'utf8')
-      if (/^\s*落盘[:：]\s*\S/m.test(instructions)) hasDeliverable = true
+      // 允许列表符号（`- 落盘：x.md`）——生成结果里最常见的就是这个形状
+      if (/^\s*(?:[-*+]|\d+\.)?\s*落盘[:：]\s*\S/m.test(instructions)) hasDeliverable = true
     } catch {
       problems.push({ level: 'error', message: `内建智能体「${agentDir}」缺 instructions.md` })
     }
@@ -420,8 +421,8 @@ const CROSS_RUN_PROMISE = /不重复|去重|查重|跨期/
 /** 状态的痕迹（有它才说明"跨期"真的落地了）。 */
 const CROSS_RUN_STATE = /(_seen\/|seen\.(?:txt|jsonl|md)|已处理|已用|processed)/i
 
-/** `落盘：<文件名>` 那一行里的名字（允许带 `reports/x.md` 这种子路径）。 */
-const DELIVERABLE_LINE = /^\s*落盘[:：]\s*(\S+)/gm
+/** `落盘：<文件名>` 那一行里的名字（允许带 `reports/x.md` 子路径、允许列表符号）。 */
+const DELIVERABLE_LINE = /^\s*(?:[-*+]|\d+\.)?\s*落盘[:：]\s*(\S+)/gm
 
 export function checkStaticConventions(input: StaticConventionsInput): WorkflowCandidateProblem[] {
   const out: WorkflowCandidateProblem[] = []
