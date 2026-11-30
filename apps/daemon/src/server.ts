@@ -2259,7 +2259,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               // 编排任务的工作目录：发起时设定（与「新建任务」同款：null = daemon 自动分配）
               ...(run.workDir ? { workDir: run.workDir } : {}),
               // ★ D404：编排声明"允许同目录并行"时，节点 run 也带这个标记
-              ...(opts?.shareDir === true ? { shareDir: true } : {}),
+              // ★ D405：编排节点 run 带上"这次编排运行"的 id ⇒ 同一任务的并行分支共享锁
+              taskId: run.id,
               limits: { maxTurns: null, timeoutMs: null },
             })
             const ok = out.status >= 200 && out.status < 300
@@ -8170,7 +8171,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
     if (req.method === 'POST' && path === '/api/runs') {
       const body = (await readJsonBody(req)) as SubmitRunRequest
-      const submitted = await submitRunRequest(body)
+      /*
+       * ★ D405：`taskId` 是 **daemon 内部字段**，HTTP 入口一律丢掉。
+       *   留着它等于让外部客户自己填一个相同的值 ⇒ 两条不同任务"共享"一把锁 ⇒
+       *   绕过"同一目录不同任务串行"这条保证（而它防的正是两个任务同时写同一批文件）。
+       */
+      const { taskId: _ignoredTaskId, ...safeBody } = body
+      void _ignoredTaskId
+      const submitted = await submitRunRequest(safeBody)
       for (const [name, value] of submitted.headers) res.setHeader(name, value)
       sendJson(res, submitted.status, submitted.body)
       return

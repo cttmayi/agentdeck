@@ -214,14 +214,15 @@ export const SubmitRunRequest = z.object({
    */
   resumeFromRunId: z.string().min(1).nullable().optional(),
   /**
-   * ★ D404：**允许与同目录的其他 run 并行**（编排里 `parallel(..., { shareDir: true })` 会带上它）。
+   * ★ D405：这条 run 属于哪个**"任务执行"**——决定它和同目录的其他 run 共享锁还是排队。
    *
-   * 平台只保证**自己的东西**不打架（受管 home 已按 run 分：技能/设置/凭据/CLI 会话状态）；
-   * **工作目录里的文件**（同名覆盖、共享状态）由编排自己保证——这是使用者明确的边界。
+   *   · 编排里的节点 run ⇒ 这次**编排运行**的 id（同一任务内并行、互不排队）；
+   *   · 聊天 / 任务 / 手动提交的 run ⇒ **不给**（daemon 按 run 自己的 id 算，各自算一个任务）。
    *
-   * 只有在运行时配置隔离可用时才允许；否则 run 会失败并说明原因（不静默降级）。
+   * ⚠️ **daemon 内部字段**：HTTP 入口（`POST /api/runs`）会把它丢掉——外部客户自己填
+   *   一个相同的值就等于绕过"同一目录不同任务串行"这条保证。
    */
-  shareDir: z.boolean().optional(),
+  taskId: z.string().min(1).optional(),
   /**
    * D80（2026-10-19）：`skill-draft` 起草 run 的**沉淀目标**（新建 / 更新哪条）。
    *

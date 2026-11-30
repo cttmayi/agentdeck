@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { isAllowedHost } from './server.ts'
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { Semaphore } from './semaphore.ts'
-import { WorkDirLocks } from './workdir-locks.ts'
+import { WorkDirLocks, lockKeyFor } from './workdir-locks.ts'
 import { parseCliArgs, DEFAULT_PORT } from './cli.ts'
 import type { RunId, RunMessage } from '@agentdeck/protocol'
 
@@ -172,82 +172,119 @@ describe('并发槽位（FR-RUNTIME-04 —— 先占槽再执行）', () => {
   })
 })
 
-describe('工作目录锁（D20 —— 同目录串行化）', () => {
+describe('工作目录锁（D20 → D405：按任务共享）', () => {
   const a = 'run-a' as RunId
   const b = 'run-b' as RunId
+  const c = 'run-c' as RunId
 
   test('无人占用时立刻拿到', () => {
     const l = new WorkDirLocks()
-    assert.equal(l.acquire('/repo', a).acquired, true)
-    assert.equal(l.holderOf('/repo'), a)
+    assert.equal(l.acquire('/repo', 'task-1', a).acquired, true)
+    assert.deepEqual(l.holderTasks('/repo'), ['task-1'])
   })
 
-  test('★ 已占用时排队而不是失败', () => {
+  test('★★ 同一个任务的两条 run **共享**这把锁（并行分支不排队）', () => {
     const l = new WorkDirLocks()
-    l.acquire('/repo', a)
-    const second = l.acquire('/repo', b)
+    assert.equal(l.acquire('/repo', 'task-1', a).acquired, true)
+    assert.equal(l.acquire('/repo', 'task-1', b).acquired, true, '同任务 ⇒ 直接放行')
+    assert.deepEqual(l.holderTasks('/repo'), ['task-1'])
+    assert.equal(l.waitingCount('/repo'), 0, '同任务不该进队列')
+  })
+
+  test('★ 不同任务 ⇒ 排队而不是失败', () => {
+    const l = new WorkDirLocks()
+    l.acquire('/repo', 'task-1', a)
+    const second = l.acquire('/repo', 'task-2', b)
     assert.equal(second.acquired, false, '应排队')
     assert.notEqual(second.waiting, undefined)
     assert.equal(l.waitingCount('/repo'), 1)
   })
 
-  test('★ 释放时直接移交给队首（不留空窗）', async () => {
+  test('★ 同一任务的**所有** run 都释放之后，才放行别的任务', async () => {
     const l = new WorkDirLocks()
-    l.acquire('/repo', a)
-    const second = l.acquire('/repo', b)
+    l.acquire('/repo', 'task-1', a)
+    l.acquire('/repo', 'task-1', b)
+    const other = l.acquire('/repo', 'task-2', c)
+    assert.equal(other.acquired, false)
 
-    l.release('/repo', a)
-    await second.waiting
+    l.release('/repo', 'task-1', a)
+    assert.deepEqual(l.holderTasks('/repo'), ['task-1'], '还有一条同任务的 run 在跑 ⇒ 仍持有')
+    assert.equal(l.waitingCount('/repo'), 1)
 
-    assert.equal(l.holderOf('/repo'), b, '应移交给排队者，而不是变成空闲')
+    l.release('/repo', 'task-1', b)
+    await other.waiting
+    assert.deepEqual(l.holderTasks('/repo'), ['task-2'], '目录空了才移交给排队任务')
     assert.equal(l.waitingCount('/repo'), 0)
   })
 
-  test('FIFO：多个排队者按顺序拿到', async () => {
+  test('FIFO：不同任务按排队顺序拿到', async () => {
     const l = new WorkDirLocks()
-    const c = 'run-c' as RunId
-    l.acquire('/repo', a)
-    const second = l.acquire('/repo', b)
-    const third = l.acquire('/repo', c)
+    l.acquire('/repo', 'task-1', a)
+    const second = l.acquire('/repo', 'task-2', b)
+    const third = l.acquire('/repo', 'task-3', c)
 
-    l.release('/repo', a)
+    l.release('/repo', 'task-1', a)
     await second.waiting
-    assert.equal(l.holderOf('/repo'), b)
+    assert.deepEqual(l.holderTasks('/repo'), ['task-2'])
 
-    l.release('/repo', b)
+    l.release('/repo', 'task-2', b)
     await third.waiting
-    assert.equal(l.holderOf('/repo'), c)
+    assert.deepEqual(l.holderTasks('/repo'), ['task-3'])
+  })
+
+  test('同一个任务排队的几条 run 会被**一起**放行', async () => {
+    const l = new WorkDirLocks()
+    l.acquire('/repo', 'task-1', a)
+    const w1 = l.acquire('/repo', 'task-2', b)
+    const w2 = l.acquire('/repo', 'task-2', c)
+    l.release('/repo', 'task-1', a)
+    await Promise.all([w1.waiting, w2.waiting])
+    assert.deepEqual(l.holderTasks('/repo'), ['task-2'])
   })
 
   test('取消排队者后不再被移交', () => {
     const l = new WorkDirLocks()
-    l.acquire('/repo', a)
-    l.acquire('/repo', b)
+    l.acquire('/repo', 'task-1', a)
+    l.acquire('/repo', 'task-2', b)
     assert.equal(l.cancelWaiting('/repo', b), true)
     assert.equal(l.waitingCount('/repo'), 0)
 
-    l.release('/repo', a)
-    assert.equal(l.holderOf('/repo'), undefined)
+    l.release('/repo', 'task-1', a)
+    assert.deepEqual(l.holderTasks('/repo'), [], '没人排队 ⇒ 直接空闲')
   })
 
-  test('非持有者释放无效（不能让无关的 run 解锁）', () => {
+  test('非同任务的释放无效（不能让无关的 run 解锁）', () => {
     const l = new WorkDirLocks()
-    l.acquire('/repo', a)
-    l.release('/repo', b)
-    assert.equal(l.holderOf('/repo'), a)
+    l.acquire('/repo', 'task-1', a)
+    l.release('/repo', 'task-2', b)
+    assert.deepEqual(l.holderTasks('/repo'), ['task-1'])
   })
 
   test('重复获取是幂等的，不会把自己排到队里', () => {
     const l = new WorkDirLocks()
-    l.acquire('/repo', a)
-    assert.equal(l.acquire('/repo', a).acquired, true)
+    l.acquire('/repo', 'task-1', a)
+    assert.equal(l.acquire('/repo', 'task-1', a).acquired, true)
     assert.equal(l.waitingCount('/repo'), 0)
+    // 一次释放就该把这条 run 摘掉（不能因为 acquire 了两次而少释放一次）
+    l.release('/repo', 'task-1', a)
+    assert.deepEqual(l.holderTasks('/repo'), [])
   })
 
-  test('不同目录互不影响', () => {
+  test('★★ 锁键规范化：尾斜杠 / 相对写法 / 大小写（macOS 默认卷）落到同一把锁', () => {
     const l = new WorkDirLocks()
-    assert.equal(l.acquire('/repo1', a).acquired, true)
-    assert.equal(l.acquire('/repo2', b).acquired, true)
+    assert.equal(l.acquire('/repo', 'task-1', a).acquired, true)
+    // 尾斜杠与 `./`
+    assert.equal(l.acquire('/repo/', 'task-2', b).acquired, false, '尾斜杠不能绕开锁')
+    assert.equal(l.acquire('/repo/./', 'task-3', c).acquired, false, '`./` 不能绕开锁')
+    assert.equal(l.waitingCount('/repo'), 2)
+  })
+
+  test('★ 大小写：darwin / win32 上 /Repo 与 /repo 是同一把锁（POSIX 上不同）', () => {
+    // ⚠️ 这里直接量 `lockKeyFor`（类内部用的是同一个函数）——`/repo` 在测试机上不存在，
+    //    realpath 会退 resolve，所以行为可预测
+    assert.equal(lockKeyFor('/repo', 'darwin'), lockKeyFor('/Repo', 'darwin'))
+    assert.equal(lockKeyFor('/repo', 'win32'), lockKeyFor('/Repo', 'win32'))
+    assert.notEqual(lockKeyFor('/repo', 'linux'), lockKeyFor('/Repo', 'linux'))
   })
 })
 

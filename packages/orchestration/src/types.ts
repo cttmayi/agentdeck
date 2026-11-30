@@ -45,12 +45,6 @@ export interface Reply {
  *   内部 Handle 不再读共享字段——并发分支各拿各的，不会串。
  */
 export interface RunContext {
-  /**
-   * ★ D404：这一支**允许与同目录的其他 run 并行**（`parallel(..., { shareDir: true })` 会带上）。
-   * 与 `independent` 的区别：`independent` 说的是"扇出分支不续会话"，`shareDir`
-   * 说的是"允许跳过目录独占"——两件事，别混。
-   */
-  shareDir?: boolean
   /** 这一步所属的步骤（容器传下来；叶子原语不再自己登记步骤）。 */
   owner?: WorkflowStep
   /**
@@ -163,12 +157,6 @@ export interface StepSubmitOptions {
    * 实现方（daemon 的 `submitStep`）必须在**创建 run 之后、等它跑完之前**调用。
    */
   onSubmitted?: (runId: RunId) => void
-  /**
-   * ★ D404：这条 run **允许与同目录的其他 run 并行**（`parallel(..., { shareDir: true })`
-   * 会给每个分支带上）。实现方据此跳过"目录独占"（daemon 的 `shareDir` 语义），
-   * 但平台只保证自己的注入物不打架——工作目录里的文件由编排负责。
-   */
-  shareDir?: boolean
 }
 
 /** 提交一步的结果（server → 引擎）。 */

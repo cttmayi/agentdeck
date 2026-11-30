@@ -684,7 +684,7 @@ export class RunExecutor {
    * 读一次上一条 run 是必要的：键要落在这个 run 的记录上（将来 resume 它的人还要用）。
    */
   /**
-   * 这次 run 的运行时配置隔离**可用**吗（D404：`shareDir` 的前提）。
+   * 这次 run 的运行时配置隔离**可用**吗（D405：任务内并行的前提——没有它就得降级成串行）。
    *
    * 判据问 profile 与装配时给的受管根，不问"这次复制成功没有"——复制失败会自动退回，
    * 那属于"这次没有隔离"，由 `managedRuntimeHome === null` 那条路照旧处理。
@@ -727,39 +727,38 @@ export class RunExecutor {
     const runId = run.id
 
     /*
-     * ★★ D404（使用者："2 个智能体需要可以在同一个目录下同时跑……平台只保证平台的东西不相互干扰"）：
+     * ★★ D405（使用者："还是应该 run 的时候去持锁，记录一个任务 ID，如果有相同 ID 的 run
+     *   进来 ⇒ 持锁 +1，但可以通行"）：锁改成**按任务共享**。
      *
-     * `shareDir` = 这条 run 声明"允许与同目录的其他 run 并行"⇒ **不占目录锁**。
-     * 前提是**运行时配置隔离可用**——受管 home 已按 run 分，技能/settings/凭据/会话状态
-     * 各归各的；没有隔离时那套东西会退回工作目录/使用者真实配置，并发必然互相踩，
-     * 所以那种情况下**直接失败并说清**，不静默降级。
+     *   · 同一个目录、**不同的任务** ⇒ 排队（等目录）——这条保证不变，它防的是两个任务
+     *     同时写同一批文件；
+     *   · 同一个目录、**同一个任务的几条 run**（编排的并行分支 / 串行步骤 / 返工轮）⇒
+     *     共享这把锁，直接放行。平台侧该分开的东西已经按 run 分开了（D404 的受管 home），
+     *     工作目录里的文件冲突由编排作者负责——所以不再有 `shareDir` 那个显式开关。
+     *
+     * `taskId` 由调用方给（编排节点 = 这次编排运行的 id）；没给就是这条 run 自己
+     * （各自算一个任务：两次手动重跑、同一目录的两个对话、定时任务两次触发都会排队）。
+     *
+     * ⚠️ **隔离不可用时降级成 run id**：那时技能会退回 `<工作目录>/.claude/skills`、
+     *   配置也不再是每 run 一份，任务内并行会互相踩 ⇒ 强制串行（自动降级，不是开关）。
      */
-    if (req.shareDir === true && !(await this.#isolationAvailable(run, runtime))) {
-      await this.#finish(runId, 'failed', null, {
-        reason: 'infra_error',
-        message:
-          '这条 run 声明了"允许同目录并行"（shareDir），但这次**运行时配置隔离不可用**' +
-          '（受管配置目录没配好 / 这个 runtime 没有隔离）。没有隔离时，技能与 CLI 配置' +
-          '会退回工作目录/使用者真实配置，并行会互相踩，所以不跑。' +
-          '要么修好隔离，要么去掉 shareDir 串行跑。',
-      })
-      semaphore.release()
-      return
+    const isolationOn = await this.#isolationAvailable(run, runtime)
+    const taskId = isolationOn ? (req.taskId ?? (runId as string)) : (runId as string)
+    if (!isolationOn && req.taskId !== undefined) {
+      await this.#note(
+        runId,
+        '这次没有运行时配置隔离 ⇒ 本任务的并行分支改为串行（技能/配置会共用到工作目录）',
+      )
     }
-    const shareDir = req.shareDir === true
-    if (shareDir) {
-      await this.#note(runId, `同目录并行（shareDir）：这条 run 不占目录锁——文件冲突由编排负责`)
-    }
-    const lock = shareDir
-      ? { acquired: true as const, waiting: undefined }
-      : locks.acquire(run.workDir!, runId)
+    const lock = locks.acquire(run.workDir!, taskId, runId)
     const waitedFrom = this.#now()
     if (!lock.acquired) {
       // ★ 排队也要说一声。原来这条路径**完全静默**（只有状态变了）：
       //   使用者看到 run 卡在那儿不动，日志里却一句话都没有。
       await this.#note(
         runId,
-        `工作目录被占用，排队等待（最多 ${Math.round(this.#workDirWaitMs / 1000)} 秒）：${run.workDir}`,
+        `工作目录被**别的任务**占用，排队等待（最多 ${Math.round(this.#workDirWaitMs / 1000)} 秒）：${run.workDir}` +
+          '（同一个任务的并行分支不排队）',
       )
       await store.transitionRun(runId, 'queued', 'dispatched', { dispatchedAt: this.#now() })
       await store.transitionRun(runId, 'dispatched', 'waiting_local_directory', {
@@ -2019,7 +2018,7 @@ export class RunExecutor {
       // 兜底：失败路径同样不能在使用者目录里留下痕迹（FR-CLI-27/29）
       await cleanup()
       this.#running.delete(runId)
-      locks.release(run.workDir!, runId)
+      locks.release(run.workDir!, taskId, runId)
       semaphore.release()
     }
   }

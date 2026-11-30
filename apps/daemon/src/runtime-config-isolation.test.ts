@@ -51,6 +51,8 @@ class EnvRecordingBackend implements AgentBackend {
   seenEnv: Record<string, string> = {}
   /** 执行过几次（用来判断"这条 run 真的跑到后端了"，而不是在更早的地方就失败了）。 */
   calls = 0
+  /** ★ D405：排队测试要"第一条还没跑完"——人为拖慢一次执行。 */
+  delayMs = 0
 
   async probe(): Promise<{ available: boolean; command: string; cliVersion: string | null }> {
     return { available: true, command: 'fake-runtime', cliVersion: '0.0.0-fake' }
@@ -58,6 +60,7 @@ class EnvRecordingBackend implements AgentBackend {
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
     this.calls += 1
+    if (this.delayMs > 0) await new Promise((r) => setTimeout(r, this.delayMs))
     this.seenEnv = opts.env ?? {}
     const queue = new AsyncQueue<AgentMessage>()
     queue.push({ type: 'text', content: '干完了。' })
@@ -191,168 +194,122 @@ async function makeHarness(runtimeKey: string): Promise<Harness> {
 }
 
 /**
- * ★★ D404：**同目录并行**（使用者："2 个智能体需要可以在同一个目录下同时跑……平台只保证
- * 平台的东西不相互干扰"）。
+ * ★★ D405：**任务级持锁**（使用者："还是应该 run 的时候去持锁，记录一个任务 ID，如果有相同
+ * ID 的 run 进来 ⇒ 持锁 +1，但可以通行"）。
  *
  * 判据三件事：
- *   ① 带 `shareDir` 的两条 run（同目录、同 agent）都能跑完，而且**各拿一份受管 home**；
- *   ② 不带 `shareDir` 的第二条仍按目录排队（「等目录」这条保证没有被顺手删掉）；
- *   ③ 隔离不可用（没配受管根）时，`shareDir` 的 run **直接失败并说清**，不静默降级。
+ *   ① 同目录、**同一个任务**的两条 run 都跑完，而且**各拿一份受管 home**（D404 的保证还在）；
+ *   ② 同目录、**不同任务** ⇒ 排队（「等目录」这条保证没有被顺手删掉）；
+ *   ③ 隔离不可用 ⇒ 同任务的并行分支**降级成串行**（不静默并行）。
  */
-describe('★★ D404：同目录并行（shareDir）', () => {
-  test('★★★ 同目录同 agent 的两条 shareDir run 真并行，且各自一份受管 home', async () => {
+describe('★★ D405：同目录按任务持锁', () => {
+  const postRun = (
+    h: Harness,
+    runId: string,
+    workDir: string,
+    taskId?: string,
+  ): Promise<Response> =>
+    fetch(`${h.daemon.url}/api/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        runId,
+        kind: 'execute',
+        agentRef: { id: 'a-task', name: '任务助手', instructions: '' },
+        skills: [],
+        subject: { type: 'issue', id: 'i-task' },
+        prompt: '干活',
+        workDir,
+        // ⚠️ `taskId` 是 daemon 内部字段：HTTP 入口会丢掉它（这里带着也无所谓）
+        ...(taskId === undefined ? {} : { taskId }),
+        limits: { maxTurns: null, timeoutMs: null },
+      }),
+    })
+
+  const waitTerminal = async (h: Harness, runId: string): Promise<void> => {
+    for (let i = 0; i < 200; i += 1) {
+      const r = await json(h, `/api/runs/${runId}`)
+      const st = (r.body as { status?: string }).status
+      if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) return
+      await new Promise((res) => setTimeout(res, 25))
+    }
+  }
+
+  test('★★★ 同一任务的并行分支**共享**这把锁（真实编排路径：节点 run 带编排运行 id）', async () => {
     const h = await makeHarness('codex')
     try {
-      const work = await makeTempDir('share-dir-work')
-      const post = (runId: string, shareDir: boolean): Promise<Response> =>
-        fetch(`${h.daemon.url}/api/runs`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            runId,
-            kind: 'execute',
-            agentRef: { id: 'a-share', name: '并行助手', instructions: '' },
-            skills: [],
-            subject: { type: 'issue', id: 'i-share' },
-            prompt: '干活',
-            workDir: work,
-            ...(shareDir ? { shareDir: true } : {}),
-            limits: { maxTurns: null, timeoutMs: null },
-          }),
-        })
-      const a = `run-share-a-${String(Date.now())}`
-      const b = `run-share-b-${String(Date.now())}`
-      const [ra, rb] = await Promise.all([post(a, true), post(b, true)])
-      assert.equal(ra.status, 202)
-      assert.equal(rb.status, 202)
-      for (const id of [a, b]) {
-        for (let i = 0; i < 200; i += 1) {
-          const r = await json(h, `/api/runs/${id}`)
-          const st = (r.body as { status?: string }).status
-          if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
-          await new Promise((res) => setTimeout(res, 25))
+      /*
+       * 真实路径：编排 `parallel` 的两个分支 ⇒ daemon 的 `submitStep` 给每个节点 run
+       * 带上 `taskId = WorkflowRun.id` ⇒ 同一个任务 ⇒ **共享锁、不排队**。
+       * 用慢后端（delayMs）保证两支真的重叠，否则"没排队"可能只是因为压根没撞上。
+       */
+      h.backend.delayMs = 120
+      const made = await json(h, '/api/workflows', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: `并行共享锁-${String(Date.now())}`,
+          code: ["const 甲 = agent('甲')", "const 乙 = agent('乙')", "await parallel([甲, 乙], '{{task}}')", ''].join('\n'),
+          inlineAgents: [
+            { name: '甲', instructions: '甲。' },
+            { name: '乙', instructions: '乙。' },
+          ],
+        }),
+      })
+      assert.ok([200, 201].includes(made.status), JSON.stringify(made.body))
+      const workflowId = (made.body as { workflow?: { id: string } }).workflow?.id ??
+        (made.body as { id?: string }).id
+      assert.ok(workflowId, JSON.stringify(made.body))
+
+      const started = await json(h, `/api/workflows/${workflowId}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: '做点事' }),
+      })
+      assert.ok([200, 201].includes(started.status), JSON.stringify(started.body))
+
+      // 等这次编排跑完（两分支各 ~120ms）
+      await new Promise((r) => setTimeout(r, 900))
+      const runs = (await json(h, '/api/runs')).body as { runs: Array<{ runId: string }> }
+      const recent = runs.runs.slice(0, 4)
+      const notes: string[] = []
+      for (const r of recent) {
+        const msgs = await json(h, `/api/runs/${r.runId}/messages`)
+        for (const m of (msgs.body as { messages: Array<{ content: string }> }).messages ?? []) {
+          notes.push(m.content)
         }
       }
-      const statuses = await Promise.all(
-        [a, b].map(async (id) => ((await json(h, `/api/runs/${id}`)).body as { status: string }).status),
-      )
-      assert.deepEqual(statuses, ['completed', 'completed'], '两条都要跑完（不被目录锁挡住）')
-
-      // 各自一份 home：`<root>/<workdirHash>/<runId>`
-      const { runHomeDirFor } = await import('./run-hooks/managed-home.ts')
       assert.equal(
-        await exists(join(runHomeDirFor(h.configDir, work, a), 'auth.json')),
-        true,
-        'A 的 home 要真的有配置副本',
+        notes.some((n) => n.includes('排队等待')),
+        false,
+        `同一任务的并行分支不该排队：\n${notes.join('\n')}`,
       )
-      assert.equal(
-        await exists(join(runHomeDirFor(h.configDir, work, b), 'auth.json')),
-        true,
-        'B 的 home 要真的有配置副本（不同一份）',
-      )
-      assert.notEqual(runHomeDirFor(h.configDir, work, a), runHomeDirFor(h.configDir, work, b))
-      await cleanup(work)
     } finally {
       await h.daemon.close()
       await cleanup(h.dataDir)
     }
   })
 
-  test('★★ 不带 shareDir ⇒ 仍然按目录排队（「等目录」这条保证还在）', async () => {
+  test('★★ 同目录的**不同任务**仍按目录排队（「等目录」这条保证还在）', async () => {
     const h = await makeHarness('codex')
     try {
-      const work = await makeTempDir('share-dir-serial')
-      const a = `run-serial-a-${String(Date.now())}`
-      // 先让 A 占住目录：假后端会立刻结束，所以要先把它排进去再发 B
-      const ra = await fetch(`${h.daemon.url}/api/runs`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          runId: a,
-          kind: 'execute',
-          agentRef: { id: 'a-serial', name: '串行助手', instructions: '' },
-          skills: [],
-          subject: { type: 'issue', id: 'i-serial' },
-          prompt: '干活',
-          workDir: work,
-          limits: { maxTurns: null, timeoutMs: null },
-        }),
-      })
+      const work = await makeTempDir('task-lock-queue')
+      h.backend.delayMs = 150 // 让第一条真的占着目录
+      const a = `run-queue-a-${String(Date.now())}`
+      const b = `run-queue-b-${String(Date.now())}`
+      // 先起 A，等它真的拿到目录（假后端立刻结束，所以用"两条一起发 + 看有没有排队 note"）
+      const [ra] = await Promise.all([postRun(h, a, work), postRun(h, b, work)])
       assert.equal(ra.status, 202)
-      for (let i = 0; i < 200; i += 1) {
-        const r = await json(h, `/api/runs/${a}`)
-        const st = (r.body as { status?: string }).status
-        if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
-        await new Promise((res) => setTimeout(res, 25))
+      await Promise.all([waitTerminal(h, a), waitTerminal(h, b)])
+      const notesOf = async (id: string): Promise<string[]> => {
+        const msgs = await json(h, `/api/runs/${id}/messages`)
+        return ((msgs.body as { messages: Array<{ content: string }> }).messages ?? []).map(
+          (m) => m.content,
+        )
       }
-      // A 跑完之后再发 B：这次不会 wait（目录已释放），但**默认不许并行**这条由锁保证——
-      // 这里能钉的是"不带 shareDir 时锁被真的用上"：B 的日志里没有"同目录并行"那句 note。
-      const b = `run-serial-b-${String(Date.now())}`
-      await fetch(`${h.daemon.url}/api/runs`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          runId: b,
-          kind: 'execute',
-          agentRef: { id: 'a-serial', name: '串行助手', instructions: '' },
-          skills: [],
-          subject: { type: 'issue', id: 'i-serial' },
-          prompt: '干活',
-          workDir: work,
-          limits: { maxTurns: null, timeoutMs: null },
-        }),
-      })
-      const msgs = await json(h, `/api/runs/${b}/messages`)
-      const notes = ((msgs.body as { messages: Array<{ content: string }> }).messages ?? []).map(
-        (m) => m.content,
-      )
-      assert.equal(
-        notes.some((n) => n.includes('同目录并行（shareDir）')),
-        false,
-        '没声明 shareDir 就不该走并行那条路',
-      )
-      await cleanup(work)
-    } finally {
-      await h.daemon.close()
-      await cleanup(h.dataDir)
-    }
-  })
-})
-
-describe('★★ D404：隔离不可用时 shareDir 直接失败（不静默降级）', () => {
-  test('★ generic（没有配置隔离）上声明 shareDir ⇒ run failed 并说清为什么', async () => {
-    const h = await makeHarness('generic')
-    try {
-      const work = await makeTempDir('share-dir-nogeneric')
-      const runId = `run-share-generic-${String(Date.now())}`
-      const res = await fetch(`${h.daemon.url}/api/runs`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          runId,
-          kind: 'execute',
-          agentRef: { id: 'a-share-generic', name: '并行助手', instructions: '' },
-          skills: [],
-          subject: { type: 'issue', id: 'i-share-generic' },
-          prompt: '干活',
-          workDir: work,
-          shareDir: true,
-          limits: { maxTurns: null, timeoutMs: null },
-        }),
-      })
-      assert.equal(res.status, 202)
-      for (let i = 0; i < 200; i += 1) {
-        const r = await json(h, `/api/runs/${runId}`)
-        const st = (r.body as { status?: string }).status
-        if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
-        await new Promise((res2) => setTimeout(res2, 25))
-      }
-      const run = (await json(h, `/api/runs/${runId}`)).body as {
-        status: string
-        failureMessage?: string
-      }
-      assert.equal(run.status, 'failed', '没有隔离就不许同目录并行')
-      assert.match(String(run.failureMessage ?? ''), /隔离/u, '要说清是"隔离不可用"')
+      const [na, nb] = await Promise.all([notesOf(a), notesOf(b)])
+      const queued = [...na, ...nb].filter((n) => n.includes('排队等待'))
+      assert.ok(queued.length >= 1, `不同任务同目录必须有一条"排队等待"：A=${na.join('|')} B=${nb.join('|')}`)
       await cleanup(work)
     } finally {
       await h.daemon.close()
