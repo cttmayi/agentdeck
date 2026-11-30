@@ -21,6 +21,7 @@
    *
    * ⚠️ Tab 插入**两个空格**而不是焦点跳走：代码里 Tab 就是缩进，跳走等于把这一行写歪。
    */
+  import { onDestroy, onMount } from 'svelte'
   import { highlightJs } from '../lib/code-highlight.ts'
 
   /** 正文（`bind:value`）。 */
@@ -36,17 +37,56 @@
 
   let ta: HTMLTextAreaElement | null = null
   let pre: HTMLElement | null = null
+  let hl: HTMLElement | null = null
 
   /** 行号：按换行数算，至少 1 行。 */
   $: lines = value === '' ? 1 : value.split('\n').length
   $: highlighted = highlightJs(value)
 
-  /** 滚动同步：textarea 是滚动权威，`<pre>` 跟着走。 */
+  /** 两层的位置（滚动权威是 textarea；高亮层只跟着平移）。 */
+  let offsetX = 0
+  let offsetY = 0
+
+  /**
+   * 滚动同步：textarea 是滚动权威，高亮层**平移**过去。
+   *
+   * ★★ 为什么不是"让 `<pre>` 自己也 `overflow: auto`、同步 scrollTop/Left"（原来那样）：
+   *   出现滚动条之后两层的**可视区不一样大**——
+   *   · textarea 的滚动条吃掉它自己的 `clientWidth/clientHeight`（横竖各一条时两个方向都少）；
+   *   · 而 `<pre>` 是 `position: absolute; inset: 0`，铺满整个 `.code`，**不会因为 textarea
+   *     的滚动条而变窄/变矮**。
+   *   于是代码一长（出现滚动条）彩色代码与可点区域就错开——使用者看到的是
+   *   「鼠标选择的位置和文字对不上」。现在：高亮层的盒子 == textarea 的**内容盒**
+   *   （`syncMetrics` 按 clientWidth/clientHeight 设宽高），它自己**不滚动**，
+   *   内容整体平移（`transform`），于是两层永远逐字对齐。
+   */
   function syncScroll(): void {
-    if (!ta || !pre) return
-    pre.scrollTop = ta.scrollTop
-    pre.scrollLeft = ta.scrollLeft
+    if (!ta) return
+    offsetX = ta.scrollLeft
+    offsetY = ta.scrollTop
+    // 内容变了（滚动条出现/消失会改 clientWidth/clientHeight）⇒ 顺手重量一次
+    syncMetrics()
   }
+
+  /** 让高亮层的盒子与 textarea 的**内容盒**一致（滚动条一出现就变，所以要跟着量）。 */
+  function syncMetrics(): void {
+    if (!ta || !hl) return
+    hl.style.width = `${ta.clientWidth}px`
+    hl.style.height = `${ta.clientHeight}px`
+  }
+
+  /** 挂载后：量一次尺寸，并在 textarea / 窗口变化时重算（滚动条出现/消失都会变）。 */
+  function mount(): void {
+    syncMetrics()
+    if (ta === null) return
+    const ro = new ResizeObserver(() => syncMetrics())
+    ro.observe(ta)
+    cleanupResize = () => ro.disconnect()
+  }
+  let cleanupResize: (() => void) | null = null
+
+  onDestroy(() => cleanupResize?.())
+  onMount(mount)
 
   /** Tab = 插入两个空格（不跳焦点），并保持光标位置。 */
   function onKeydown(event: KeyboardEvent): void {
@@ -72,8 +112,16 @@
     {#each Array(lines) as _, i (i)}<span>{i + 1}</span>{/each}
   </div>
   <div class="code">
-    <!-- 高亮层：不参与交互（pointer-events: none），只负责上色 -->
-    <pre class="hl" bind:this={pre} aria-hidden="true">{@html highlighted}</pre>
+    <!--
+      高亮层：不参与交互（pointer-events: none），只负责上色。
+      `.hl` 是**裁剪框**（盒子 = textarea 的内容盒），里面的 `<pre>` 负责平移。
+    -->
+    <div class="hl" bind:this={hl} aria-hidden="true">
+      <pre
+        class="hl-pre"
+        bind:this={pre}
+        style:transform={`translate(${-offsetX}px, ${-offsetY}px)`}>{@html highlighted}</pre>
+    </div>
     <textarea
       bind:this={ta}
       id={id === '' ? undefined : id}
@@ -86,6 +134,7 @@
       autocapitalize="off"
       wrap="off"
       bind:value
+      oninput={() => requestAnimationFrame(syncMetrics)}
       onscroll={syncScroll}
       onkeydown={onKeydown}
     ></textarea>
@@ -134,22 +183,35 @@
     flex: 1;
     min-width: 0;
   }
-  /* 两层共用的度量：padding / 字体 / 不折行——任何一处不同都会让颜色错位 */
+  /*
+   * ★ 两层的度量必须**逐项相同**：字体 / 行高 / 不折行。
+   *   padding 单独给（`.hl-pre` 与 `.input` 都是 `var(--sp-3)`）——`.hl` 自己**没有**
+   *   padding，它是裁剪框（盒子 = textarea 的内容盒，见 `syncMetrics`）。
+   */
   .hl,
+  .hl-pre,
   .input {
     margin: 0;
-    padding: var(--sp-3);
     font: inherit;
     line-height: inherit;
     white-space: pre;
-    overflow: auto;
     tab-size: 2;
   }
   .hl {
     position: absolute;
-    inset: 0;
+    left: 0;
+    top: 0;
+    overflow: hidden;
     pointer-events: none;
     color: var(--text-dim);
+  }
+  .hl-pre {
+    padding: var(--sp-3);
+    will-change: transform;
+  }
+  .input {
+    padding: var(--sp-3);
+    overflow: auto;
   }
   .input {
     position: relative;

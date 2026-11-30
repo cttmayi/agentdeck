@@ -5437,19 +5437,63 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (!ok) return { 编辑器: false }
           const ed = d().querySelector('.detail-pane .editor')
           const hl = ed.querySelector('.hl')
+          const preEl = ed.querySelector('.hl-pre')
           const ta = ed.querySelector('textarea')
           const gutter = ed.querySelector('.gutter')
+          // 行高/字体/不折行：高亮层现在量 `.hl-pre`（`.hl` 只是裁剪框）
+          const preForMetrics = preEl ?? hl
+          /*
+           * ★★ D408：**出现滚动条之后两层还对不齐**（使用者："代码区多了滚动条，
+           *   有滚动条后，鼠标选择出现位置偏离"）。
+           *   这一段专门把滚动条逼出来：塞一行很长的代码 ⇒ textarea 出现横向（可能还有
+           *   纵向）滚动条 ⇒ 它的 `clientWidth/clientHeight` 缩小，而高亮层必须跟着缩小
+           *   （盒子 = textarea 的内容盒）；再滚一下，看高亮层是不是**平移**了同样多。
+           */
+          const setVal = (el, v) => {
+            const setter = Object.getOwnPropertyDescriptor(
+              Object.getPrototypeOf(el),
+              'value',
+            )?.set
+            if (setter) setter.call(el, v)
+            else el.value = v
+            el.dispatchEvent(new Event('input', { bubbles: true }))
+          }
+          setVal(ta, `const 很长 = '${'x'.repeat(220)}'\n` + ta.value)
+          /*
+           * ⚠️ 顺序很重要：**先滚一下**（组件在 `onscroll` 里重量尺寸 + 平移），
+           *   再量盒子——不然量到的是滚动条出现**之前**的盒子（第一版就这么红的）。
+           */
+          ta.scrollLeft = 40
+          ta.scrollTop = 30
+          ta.dispatchEvent(new Event('scroll', { bubbles: true }))
+          await wait(120)
+          const box = () => hl?.getBoundingClientRect()
+          const sameBox = (() => {
+            const b = box()
+            if (!b) return false
+            return Math.abs(b.width - ta.clientWidth) <= 1 && Math.abs(b.height - ta.clientHeight) <= 1
+          })()
+          const shifted = (() => {
+            const tr = preEl ? getComputedStyle(preEl).transform : 'none'
+            const m = /matrix\(1, 0, 0, 1, (-?[\d.]+), (-?[\d.]+)\)/.exec(tr)
+            return m ? { x: Math.round(Number(m[1])), y: Math.round(Number(m[2])) } : null
+          })()
           return {
             编辑器: true,
             行号: gutter ? gutter.querySelectorAll('span').length : 0,
             原语着色: ed.querySelectorAll('.hl .tok-primitive').length,
             关键字着色: ed.querySelectorAll('.hl .tok-keyword').length,
             字符串着色: ed.querySelectorAll('.hl .tok-string').length,
-            行高一致: hl && ta ? getComputedStyle(hl).lineHeight === getComputedStyle(ta).lineHeight : false,
-            字体一致: hl && ta ? getComputedStyle(hl).fontFamily === getComputedStyle(ta).fontFamily : false,
-            不折行: hl && ta
-              ? getComputedStyle(hl).whiteSpace === 'pre' && getComputedStyle(ta).whiteSpace === 'pre'
+            行高一致: preForMetrics && ta ? getComputedStyle(preForMetrics).lineHeight === getComputedStyle(ta).lineHeight : false,
+            字体一致: preForMetrics && ta ? getComputedStyle(preForMetrics).fontFamily === getComputedStyle(ta).fontFamily : false,
+            不折行: preForMetrics && ta
+              ? getComputedStyle(preForMetrics).whiteSpace === 'pre' && getComputedStyle(ta).whiteSpace === 'pre'
               : false,
+            高亮层不滚动: hl ? getComputedStyle(hl).overflow === 'hidden' : false,
+            有滚动条: ta.scrollHeight > ta.clientHeight || ta.scrollWidth > ta.clientWidth,
+            滚动条下两层同盒: sameBox,
+            滚动同步: shifted !== null && shifted.x === -ta.scrollLeft && shifted.y === -ta.scrollTop,
+            偏移: shifted,
           }
         })()
 
