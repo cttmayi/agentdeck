@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile, constants as fsConstants } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile, constants as fsConstants } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
@@ -177,6 +177,45 @@ function countKeys(content: string, key: string): number {
 describe('技能路径', () => {
   test('落在 CLI 原生目录下（靠摆对目录被发现，不靠喂提示词）', () => {
     assert.equal(skillPath('.claude/skills', 'sec-vuln'), '.claude/skills/sec-vuln/SKILL.md')
+  })
+})
+
+describe('★★ D412：并发共用一份 home 时，技能同步不能互删', () => {
+  test('prune: false ⇒ 只增不删（另一条 run 正在用的技能不许被剪掉）', async () => {
+    const dir = await makeTempDir('skill-noprune')
+    try {
+      // 先放两个技能（模拟"上一次同步"留下的状态）
+      await syncInjectedSkills(dir, '.claude/skills', [
+        { name: 'a', content: '# A' },
+        { name: 'b', content: '# B' },
+      ])
+      // 这次只要 a，但**并发中有别的 run 用着 b** ⇒ 不剪
+      const result = await syncInjectedSkills(dir, '.claude/skills', [{ name: 'a', content: '# A' }], {
+        prune: false,
+      })
+      assert.deepEqual(result.pruned, [], 'prune:false 时不许删任何东西')
+      // 注入时会给正文补 frontmatter（`name:`），所以只断言"这一份还在、内容没被清空"
+      const kept = await readFile(join(dir, '.claude', 'skills', 'b', 'SKILL.md'), 'utf8')
+      assert.match(kept, /# B/, 'b 必须还在（并发的那条 run 正在用它）')
+      // 对照：默认（prune: true）会把 b 剪掉
+      const pruned = await syncInjectedSkills(dir, '.claude/skills', [{ name: 'a', content: '# A' }])
+      assert.deepEqual(pruned.pruned, ['b'], '没有并发时照旧剪掉不需要的')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('内容相同的技能文件不重写（mtime 不变）——并发 run 共用 home 时互相是 no-op', async () => {
+    const dir = await makeTempDir('skill-skip')
+    try {
+      await syncInjectedSkills(dir, '.claude/skills', [{ name: 'a', content: '# A' }])
+      const file = join(dir, '.claude', 'skills', 'a', 'SKILL.md')
+      const before = (await stat(file)).mtimeMs
+      await syncInjectedSkills(dir, '.claude/skills', [{ name: 'a', content: '# A' }])
+      assert.equal((await stat(file)).mtimeMs, before, '内容没变 ⇒ 不该重写（mtime 不变）')
+    } finally {
+      await cleanup(dir)
+    }
   })
 })
 

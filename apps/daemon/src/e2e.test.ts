@@ -1452,7 +1452,7 @@ describe('★ claude 个人配置隔离（D78）：CLAUDE_CONFIG_DIR 传下去�
        *   **每个 run 一份**（同目录同 agent 并发时，技能/hook/凭据/会话状态各归各的）。
        */
       const { runHomeDirFor } = await import('./run-hooks/managed-home.ts')
-      const claudeHome = runHomeDirFor(configDir, work, runId)
+      const claudeHome = runHomeDirFor(configDir, work, 'a-ccd')
       assert.equal(
         b.seenEnv['CLAUDE_CONFIG_DIR'],
         claudeHome,
@@ -1550,7 +1550,7 @@ describe('★ claude 个人配置隔离（D78）：CLAUDE_CONFIG_DIR 传下去�
       const { runHomeDirFor } = await import('./run-hooks/managed-home.ts')
       assert.equal(
         b.seenEnv['CLAUDE_CONFIG_DIR'],
-        runHomeDirFor(configDir, work, runId),
+        runHomeDirFor(configDir, work, created.id),
         '★ 平台注入的 CLAUDE_CONFIG_DIR 必须覆盖 agent 自定义的同名 env——隔离是平台强制的',
       )
     } finally {
@@ -2374,12 +2374,12 @@ describe('★ 失败原因码要说对人该去哪儿查', () => {
       //   daemon 没给 claudeConfigDir 时默认是 `<dataDir>/claude-config`，home 名是
       //   工作目录路径的哈希 ⇒ 测试可以自己算出来并先放一份"别人的"技能。
       /*
-       * ★ D404：受管 home 按 run 分（`<root>/<workdirHash>/<runId>`）——run id 是
-       *   测试自己生成的，所以撞车用的那份"别人的技能"要放进**这个 run 的 home**。
+       * ★ D412：受管 home 按 **（工作目录, agent）** 分——撞车用的那份"别人的技能"要放进
+       *   **这个 agent 在这间屋子里的 home**（下面那条 run 的 agentRef.id 是 'a'）。
        */
       const runIdForHome = ulid() as RunId
       const { runHomeDirFor } = await import('./run-hooks/managed-home.ts')
-      const managedHome = runHomeDirFor(join(dataDir, 'claude-config'), dir, runIdForHome)
+      const managedHome = runHomeDirFor(join(dataDir, 'claude-config'), dir, 'a')
       await mkdir(join(managedHome, 'skills', 'mine'), { recursive: true })
       await writeFile(join(managedHome, 'skills', 'mine', 'SKILL.md'), '我的标准', 'utf8')
 

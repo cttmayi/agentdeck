@@ -118,7 +118,7 @@ async function runOnce(
   h: Harness,
   workDir: string,
   skills: Array<Record<string, unknown>> = [],
-  extra: { resumeFromRunId?: string } = {},
+  extra: { resumeFromRunId?: string; agentId?: string } = {},
 ): Promise<{ runId: string; notes: string[] }> {
   const runId = `run-iso-${String(Date.now())}-${String(Math.floor(Math.random() * 1e6))}`
   const created = await json(h, '/api/runs', {
@@ -128,7 +128,8 @@ async function runOnce(
       runId,
       kind: 'execute',
       // runtimeKey 留空 ⇒ 新 agent 的默认值 'default' ⇒ 三级解析落到 daemon 侦测的那个
-      agentRef: { id: `a-iso-${runId}`, name: '助手', instructions: '' },
+      // ★ D412：受管 home 按 (工作目录, agent) 分 ⇒ 需要"同一个 agent"时就传同一个 id
+      agentRef: { id: extra.agentId ?? `a-iso-${runId}`, name: '助手', instructions: '' },
       skills,
       subject: { type: 'issue', id: `i-iso-${runId}` },
       prompt: '干活',
@@ -394,13 +395,14 @@ describe('★ 分批第 75 批：隔离生效时照旧复制 + 重定向（默�
       const work = await makeTempDir('iso-claude-on-work')
       const hand = await runOnce(h, work)
       const { notes } = hand
+      const agentId = `a-iso-${hand.runId}`
       /*
        * ★★ D404：受管目录现在是 `<root>/<sha256(workDir)[0..16]>/<homeKey>`——
        *   每个 run 一份（同一个 agent、同一个目录的两条 run 并发也不再共用一份）。
        *   `homeKey` 缺省 = run 自己的 id。
        */
       const { workDirHomeFor, runHomeDirFor } = await import('./run-hooks/managed-home.ts')
-      const expected = runHomeDirFor(h.configDir, work, hand.runId)
+      const expected = runHomeDirFor(h.configDir, work, agentId)
       const subtree = workDirHomeFor(h.configDir, work)
       const home = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
       assert.ok(home.startsWith(`${subtree}/`), `★ 受管 home 必须在工作目录那棵子树下：${home}`)
@@ -544,38 +546,43 @@ describe('★ 分批第 75 批：复制不成 ⇒ **自动退回**（开关删�
 })
 
 describe('★ 分批第 77 批：claude 也按工作目录分（技能与 hook 都住那份 home 里）', () => {
-  test('★★★ D404：每个 run 一份 home（同目录同 agent 也不共用）；resume 沿用被续那条的', async () => {
+  test('★★★ D412：同一 agent 在**同一目录**永远共用一份 home；不同目录分开；resume 用的是同一份', async () => {
     const h = await makeHarness('claude')
     try {
       const { workDirHomeFor, runHomeDirFor } = await import('./run-hooks/managed-home.ts')
       const a = await makeTempDir('claude-home-a')
       const b = await makeTempDir('claude-home-b')
+      const agentId = 'a-same-agent'
 
-      // ① 不同工作目录 ⇒ 不同子树
-      const one = await runOnce(h, a)
-      const homeA = h.backend.seenEnv['CLAUDE_CONFIG_DIR']
-      const two = await runOnce(h, b)
-      const homeB = h.backend.seenEnv['CLAUDE_CONFIG_DIR']
-      assert.equal(homeA, runHomeDirFor(h.configDir, a, one.runId), 'home 键 = run id')
-      assert.equal(homeB, runHomeDirFor(h.configDir, b, two.runId))
-      assert.notEqual(homeA, homeB, '两个工作目录必须分开')
-
-      /*
-       * ② 同一个工作目录、同一个 agent 再跑一条 ⇒ **另一份 home**
-       *    （D404 的全部意义：同目录同 agent 并发时，技能/设置/凭据/会话状态各归各的）
-       */
-      const again = await runOnce(h, a)
-      const homeA2 = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
-      assert.notEqual(homeA2, homeA, '★ 同一目录的两条 run 不能共用一份 home')
-      assert.ok(homeA2.startsWith(`${workDirHomeFor(h.configDir, a)}/`), '但要落在同一棵工作目录子树下')
-
-      // ③ resume：沿用**被续那条**的 home（CLI 的会话状态在它里面，换一份就续不上）
-      await runOnce(h, a, [], { resumeFromRunId: again.runId })
+      // ① 同一个 agent、同一个目录 → 同一份 home（定时任务反复触发也不会多出一份）
+      const one = await runOnce(h, a, [], { agentId })
+      const homeA = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
+      assert.equal(homeA, runHomeDirFor(h.configDir, a, agentId), 'home 键 = agent id')
+      const two = await runOnce(h, a, [], { agentId })
       assert.equal(
         h.backend.seenEnv['CLAUDE_CONFIG_DIR'],
-        homeA2,
-        '★ resume 必须复用被续那条 run 的 home',
+        homeA,
+        '★ 同一个 agent 在同一个目录必须共用一份 home（不然定时任务会越跑越多）',
       )
+
+      // ② 另一个目录 → 另一个 home（隔离按工作目录分这一层不变）
+      await runOnce(h, b, [], { agentId })
+      const homeB = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
+      assert.notEqual(homeB, homeA, '两个工作目录必须分开')
+      assert.ok(homeB.startsWith(`${workDirHomeFor(h.configDir, b)}/`))
+
+      // ③ 不同 agent、同一个目录 → 两份 home（它们的技能/设置不同）
+      await runOnce(h, a, [], { agentId: 'a-other-agent' })
+      assert.notEqual(
+        h.backend.seenEnv['CLAUDE_CONFIG_DIR'],
+        homeA,
+        '不同 agent 不共用同一份 home',
+      )
+
+      // ④ resume：同一个 agent 的 run 本来就用同一份 home（会话状态在里面）
+      await runOnce(h, a, [], { agentId, resumeFromRunId: two.runId })
+      assert.equal(h.backend.seenEnv['CLAUDE_CONFIG_DIR'], homeA, '★ resume 用同一份 home')
+      void one
       await cleanup(a)
       await cleanup(b)
     } finally {

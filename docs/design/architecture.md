@@ -465,8 +465,8 @@ proposed ──┬──▶ auto_approved ──▶ executing ──┬──▶
 ├── workflow-runs/<runId>.json  编排运行记录（一条运行一个文件）
 ├── schedules/<scheduleId>/ ★ 一条定时任务 = 一个目录（D225）：schedule.json（配置）+ task.md（任务正文）
 │                           + records.jsonl（触发记录，一行一条）
-├── claude-config/          claude 的受管配置目录（D78：`CLAUDE_CONFIG_DIR` 指过来）
-├── codex-config/           codex 的受管 `CODEX_HOME`
+├── claude-config/<工作目录哈希>/<agent id>/   claude 的受管配置目录（D78；D412 起按「工作目录 + agent」分）
+├── codex-config/<工作目录哈希>/<agent id>/    codex 的受管 `CODEX_HOME`（同上；同一 agent 在同一目录共用一份）
 ├── tool-tmp/               脚本动作的临时目录（每次执行一个子目录，跑完即删）
 └── workspaces/<workspaceId>/
     ├── blobs/<前两位>/<sha256>            内容寻址 blob

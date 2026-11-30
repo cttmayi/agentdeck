@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isExecutableSkillFile } from '@agentdeck/protocol'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -7,6 +7,29 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
  * 给注入下去的脚本补可执行位。**失败不吞**——吞掉就回到"文件在、但跑不了"
  * 那个静默缺陷（实测：两套 runtime 上模型 `./x.sh` 都 `permission denied`）。
  */
+/**
+ * **内容相同就不写** + **原子写**（D412）：技能文件走这条。
+ *
+ * 同一个 agent 在同一个工作目录上，每轮同步出来的技能文件一模一样；并发 run 共用
+ * 一份受管 home 时，谁也别在对方（或它刚拉起的 CLI）读文件的那一刻把它截断。
+ */
+async function writeIfChanged(target: string, content: string): Promise<boolean> {
+  try {
+    if ((await readFile(target, 'utf8')) === content) return false
+  } catch {
+    // 不存在 ⇒ 照常写
+  }
+  const tmp = `${target}.tmp-${process.pid}-${Date.now().toString(36)}`
+  await writeFile(tmp, content, 'utf8')
+  try {
+    await rename(tmp, target)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw err
+  }
+  return true
+}
+
 async function chmodExecutable(target: string): Promise<void> {
   try {
     await chmod(target, 0o755)
@@ -256,7 +279,8 @@ export async function writeSkill(
   const targetDir = join(workDir, skillDir, normalized.name)
 
   await mkdir(targetDir, { recursive: true })
-  await writeFile(join(targetDir, 'SKILL.md'), normalized.content, 'utf8')
+  // ★ D412：内容相同就不写（并发 run 共用一份受管 home 时互相是 no-op）
+  await writeIfChanged(join(targetDir, 'SKILL.md'), normalized.content)
 
   for (const [relative, content] of Object.entries(skill.files ?? {})) {
     // 防目录穿越：支持文件的相对路径不能跑出技能目录
@@ -265,10 +289,9 @@ export async function writeSkill(
     }
     const target = join(targetDir, relative)
     await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, content, 'utf8')
-    // ★ `writeFile` 默认 644 ⇒ 装进来的 `.sh` 不可执行（实测踩过：见上面
-    //   `chmodExecutable` 的说明）。名单来自 payload 的 `executable`，没有就按扩展名。
-    if (isExecutableSkillFile(relative, skill.executable)) await chmodExecutable(target)
+    const wrote = await writeIfChanged(target, content)
+    // ★ 只在**真写了**之后补可执行位：内容没变就不碰（并发 run 共用 home 时尤其重要）
+    if (wrote && isExecutableSkillFile(relative, skill.executable)) await chmodExecutable(target)
   }
 
   return normalized
@@ -403,6 +426,13 @@ export async function syncInjectedSkills(
   workDir: string,
   skillDir: string,
   skills: readonly SkillFileInput[],
+  /**
+   * ★ D412：`prune: false` = **不剪**（只增不删）。
+   *   同一个 agent 的并发 run 共用一份受管 home 时，剪枝会把"这次不需要、但另一条
+   *   run 正在用"的技能删掉——那条 run 就用着半套技能在跑，而且看不出为什么。
+   *   调用方（executor）按"这个 home 上现在有几条活跃 run"决定。
+   */
+  options: { prune?: boolean } = {},
 ): Promise<SyncSkillsResult> {
   const dir = join(workDir, skillDir)
   const owned = new Set(await readManifest(dir))
@@ -412,8 +442,9 @@ export async function syncInjectedSkills(
   const pruned: string[] = []
   const notes: Array<{ name: string; note: string }> = []
 
-  // ① 先对账：我们以前放的、这次不需要的，删掉
-  for (const name of owned) {
+  // ① 先对账：我们以前放的、这次不需要的，删掉（并发共用 home 时由调用方关掉）
+  const allowPrune = options.prune !== false
+  for (const name of allowPrune ? owned : []) {
     if (wanted.includes(name)) continue
     if (name.includes('/') || name.includes('..')) continue
     await rm(join(dir, name), { recursive: true, force: true })
@@ -438,7 +469,13 @@ export async function syncInjectedSkills(
   //     - 先写文件：残留是"盘上有、清单里没有" ⇒ 下一次同步会把它当成
   //       **使用者的东西**，于是抛 SkillCollisionError 让 run 失败，而且
   //       永久如此（没人会去手动清一个看起来像自己放的目录）。
-  await writeManifest(dir, [...new Set(wanted)].sort())
+  /*
+   * ★ D412：`prune: false` 时清单要写成 **并集**（owned ∪ wanted）——否则这次"没剪"会把
+   *   别的 run 正在用的技能从清单里**弄丢**，下一次（空闲时）的剪枝就再也认不出它是我们
+   *   放的，于是永远剪不掉（它会被当成使用者的文件）。
+   */
+  const manifest = allowPrune ? wanted : [...new Set([...owned, ...wanted])]
+  await writeManifest(dir, [...new Set(manifest)].sort())
 
   // ④ 写下去
   for (const skill of skills) {

@@ -18,7 +18,7 @@
  *    使用者的原文件一个字节都不动——这条边界在整个仓库里是一致的（D29）。
  */
 
-import { copyFile, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 
 /** 读到的编码形态。`utf8` = 原样就是 UTF-8（无 BOM）。 */
 export type ConfigEncoding = 'utf8' | 'utf8-bom' | 'utf16le' | 'utf16be'
@@ -73,6 +73,34 @@ export async function writeConfigTextUtf8(path: string, text: string): Promise<v
   await writeFile(path, text, 'utf8')
 }
 
+/**
+ * **内容相同就不写** + **原子写**（D412）。
+ *
+ * 为什么两件都要：
+ *   · 同一个 agent 在同一个工作目录上，每轮同步出来的内容一模一样——不比对就会每轮重写一遍，
+ *     而**另一条并发 run（或它刚拉起的 CLI）**可能正好在那一刻读这个文件；
+ *   · 普通 `writeFile` 是"截断再写"，读者能读到半个文件（`settings.json` 解析失败 ⇒
+ *     看起来像"配置坏了"、`CODEX_HOME` 的 auth.json 解析失败 ⇒ 认证失败）。
+ *   所以：先比内容（相同 ⇒ 直接返回），不同才 **tmp + rename** 原子替换。
+ */
+export async function writeIfChanged(path: string, text: string): Promise<boolean> {
+  try {
+    const current = await readFile(path, 'utf8')
+    if (current === text) return false
+  } catch {
+    // 不存在 / 读不了 ⇒ 照常写
+  }
+  const tmp = `${path}.tmp-${process.pid}-${Date.now().toString(36)}`
+  await writeFile(tmp, text, 'utf8')
+  try {
+    await rename(tmp, path)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw err
+  }
+  return true
+}
+
 export interface CopyRetryDeps {
   /** 注入平台（默认 `process.platform`）——注入是为了能在 macOS 上测 Windows 那条。 */
   platform?: NodeJS.Platform
@@ -92,6 +120,40 @@ const TRANSIENT_COPY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
  * 「占用」在 Windows 上是**常态**（杀软在扫、另一个句柄没释放），试一次就放弃
  * 等于把一次"毫秒级的偶然"当成"真的不能用"；而无限重试会把卡住的现场变成挂死。
  */
+/**
+ * **内容相同就不拷** + 原子拷贝（D412）：auth.json / config.toml 走这条。
+ *
+ * 和 `writeIfChanged` 同一个理由（并发 run 共用一份 home）；区别是"源"是二进制/字节流
+ * （也可能被 CLI 占着 ⇒ 保留 Windows 的占用重试）。
+ */
+export async function copyIfChanged(
+  source: string,
+  target: string,
+  deps: CopyRetryDeps = {},
+): Promise<boolean> {
+  let sourceBytes: Buffer
+  try {
+    sourceBytes = await readFile(source)
+  } catch {
+    throw new Error(`源文件读不到：${source}`)
+  }
+  try {
+    const targetBytes = await readFile(target)
+    if (targetBytes.equals(sourceBytes)) return false
+  } catch {
+    // 目标不存在 ⇒ 照常拷
+  }
+  const tmp = `${target}.tmp-${process.pid}-${Date.now().toString(36)}`
+  await copyWithRetry(source, tmp, deps)
+  try {
+    await rename(tmp, target)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw err
+  }
+  return true
+}
+
 export async function copyWithRetry(
   source: string,
   target: string,

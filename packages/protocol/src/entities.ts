@@ -1399,16 +1399,6 @@ export const Run = z.object({
    *   后一轮不覆盖前一轮"（§3.3b），那是给人看的、也是给编排读的，与审核无关。
    */
   sessionId: z.string().nullable(),
-  /**
-   * 这个 run 用的**受管运行时 home**的键（D404）；缺省 = 它自己的 id。
-   *
-   * 受管 home 从"按工作目录一份"改成"**每个 run 一份**"（目录 = `<root>/<workdirHash>/<homeKey>/`），
-   * 于是同一个 agent、同一个工作目录的两条 run 也能并发跑：技能/设置/凭据/CLI 会话状态
-   * 各归各的。`resume` 的 run 沿用**被续那条**的键（会话状态在它的 home 里）。
-   *
-   * 老记录没有这个键 ⇒ 按"它自己的 id"算（那时本来就没有 per-run home）。
-   */
-  homeKey: z.string().nullable().optional(),
   attempt: z.number().int().positive(),
   maxAttempts: z.number().int().positive(),
   failureReason: RunFailureReason.nullable(),

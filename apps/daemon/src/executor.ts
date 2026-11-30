@@ -41,7 +41,6 @@ import { syncClaudeConfigDir } from './run-hooks/claude-config.ts'
 import {
   hostSkillsFor,
   isIsolatedRuntime,
-  prunePerRunHomes,
   pruneRuntimeConfigHomes,
   syncRuntimeConfig,
 } from './run-hooks/runtime-config.ts'
@@ -340,6 +339,10 @@ export class RunExecutor {
   #closing = false
   readonly #workDirWaitMs: number
   readonly #workDirHeartbeatMs: number
+  /** ★ D412：每个受管 home 上活跃的 run 数（>0 ⇒ 新来的 run 不重新同步）。 */
+  readonly #homeActive = new Map<string, number>()
+  /** ★ D412：进入 home 的短串行锁（只覆盖"计数判定 + 自增"）。 */
+  readonly #homeChain = new Map<string, Promise<void>>()
   /*
    * ⚠️ 2026-11（D125）：这里原来是 `#invalidAttempts`——"判决不合规重试过几次"
    *   （按 subject 记，避免无限重试）。判决退场 ⇒ 没有重试计数，字段删。
@@ -442,8 +445,6 @@ export class RunExecutor {
       workDir: resolved.path,
       waitReason: null,
       sessionId: null,
-      // ★ D404：每个 run 一份受管 home；resume 沿用被续那条的（会话状态在它的 home 里）
-      homeKey: await this.#homeKeyFor(req),
       attempt: 1,
       maxAttempts: 2,
       failureReason: null,
@@ -689,19 +690,16 @@ export class RunExecutor {
   }
 
   /**
-   * 这个 run 的受管 home 键（D404）。
+   * 进入一个受管 home（D412）：同一份 home 上"谁先到，谁负责同步"。
    *
-   * - 新 run ⇒ 它自己的 id（每个 run 一份空 home，并发也不打架）；
-   * - `resumeFromRunId` ⇒ **被续那条 run 的键**——CLI 的会话状态存在那份 home 里，
-   *   换了 home 就续不上（`--resume <sessionId>` 会失败）。
+   * 返回 `true` = 这条 run 是**第一个**（该 home 之前没有活跃 run）⇒ 它负责同步；
+   * 返回 `false` = 已有 run 在跑 ⇒ **不重新同步**（`resume` 与并发都靠这条）。
    *
-   * 读一次上一条 run 是必要的：键要落在这个 run 的记录上（将来 resume 它的人还要用）。
+   * 用一把**很短的**串行锁：只覆盖"读计数 → 决定 → 计数 +1"这一段，不覆盖 run。
+   * 进程内就够——一个数据目录只允许一个 daemon（NFR-D-05）。
    */
   /**
    * 这次 run 的运行时配置隔离**可用**吗（D405：任务内并行的前提——没有它就得降级成串行）。
-   *
-   * 判据问 profile 与装配时给的受管根，不问"这次复制成功没有"——复制失败会自动退回，
-   * 那属于"这次没有隔离"，由 `managedRuntimeHome === null` 那条路照旧处理。
    */
   async #isolationAvailable(run: Run, runtime: { descriptor: { key: string } }): Promise<boolean> {
     const key = runtime.descriptor.key
@@ -715,10 +713,16 @@ export class RunExecutor {
     return root !== null
   }
 
-  async #homeKeyFor(req: SubmitRunRequest): Promise<string> {
-    if (!req.resumeFromRunId) return req.runId as string
-    const previous = await this.#deps.store.getRun(req.resumeFromRunId as RunId)
-    return (previous?.homeKey ?? req.resumeFromRunId) as string
+  /** ★ D412：这个 home 上现在有几条活跃 run（技能剪枝要靠它避让）。 */
+  #activeOnHome(homeKey: string): number {
+    return this.#homeActive.get(homeKey) ?? 0
+  }
+
+  /** ★ D412：离开这个 home（并发计数 -1）。 */
+  #leaveHome(homeKey: string): void {
+    const count = this.#homeActive.get(homeKey) ?? 0
+    if (count <= 1) this.#homeActive.delete(homeKey)
+    else this.#homeActive.set(homeKey, count - 1)
   }
 
   async #defaultWorkspaceId(): Promise<Run['workspaceId']> {
@@ -1024,12 +1028,22 @@ export class RunExecutor {
            * （codex 扫、claude 实测不读），`hostSkillsFor()` 只是执行那个决定。
            */
           const hostSkills = await hostSkillsFor(runtimeKey, deps.hostSkillRoots)
+          /*
+           * ★★ D412（使用者："同一个 agent 共有配置""任务开始后不管中间变化"）：
+           *   home 键 = **（工作目录, agent）**——同一个 agent 在同一个目录永远共用一份
+           *   （定时任务反复触发也不会多出一份）；`resume` 也就稳了（会话状态就在这份里）。
+           *
+           *   每次 run 都会走同步，但**内容相同就不写**（`writeIfChanged` / `copyIfChanged`，
+           *   都是 tmp+rename 原子替换）：同一个 agent 的并发 run 因此互相是 no-op，
+           *   既不会重写正在被读的文件，也不会把"改过的配置"冲掉。
+           */
+          const homeKey = run.agentId as string
+          this.#homeActive.set(homeKey, (this.#homeActive.get(homeKey) ?? 0) + 1)
           const sync = await syncRuntimeConfig({
             runtimeKey,
             rootDir,
             workDir: run.workDir ?? null,
-            // ★ D404：每个 run 一份 home（resume 用被续那条的键）
-            homeKey: run.homeKey ?? run.id,
+            homeKey,
             sourcePath,
             hostSkills,
           })
@@ -1049,8 +1063,6 @@ export class RunExecutor {
           await this.#note(runId, `环境：${sync.summary} · ${idleFact}`)
           // 顺手清理太旧的受管目录（只有"按工作目录分"的策略才有意义）
           await pruneRuntimeConfigHomes(runtimeKey, rootDir, sync.home).catch(() => [])
-          // ★ D404：同一工作目录下旧 run 的 home 也要剪（每 run 一份之后会随 run 数增长）
-          await prunePerRunHomes(runtimeKey, rootDir, run.workDir ?? '', sync.home, 3).catch(() => [])
         }
       }
 
@@ -1114,6 +1126,8 @@ export class RunExecutor {
               ? { executable: skill.executable }
               : {}),
           })),
+          // ★ D412：同一个 home 上还有别的 run 在跑 ⇒ **不剪**（只增不删）
+          { prune: this.#activeOnHome(run.agentId as string) <= 1 },
         )
         injectedSkills = skillSync.written
         // 对账结果要进日志：被摘掉的技能消失了、以及规范化改了什么，

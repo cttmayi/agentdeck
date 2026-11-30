@@ -30,7 +30,7 @@
 import type { Agent } from '@agentdeck/protocol'
 import { profileFor } from './runtime-profile.ts'
 import type { HostSkill } from './codex-config.ts'
-import { pruneRunHomes, runHomeDirFor, workDirHomeFor } from './managed-home.ts'
+import { runHomeDirFor, workDirHomeFor } from './managed-home.ts'
 
 /**
  * 支持"配置隔离"的 runtime（其它 runtime 没有这个概念）。
@@ -147,23 +147,6 @@ export async function forgetRuntimeConfigHome(
 }
 
 /** 顺手清理太旧的受管目录（只有 perWorkDir 的策略才有意义）。 */
-/**
- * 剪掉这个工作目录下旧 **run** 的受管 home（D404）。
- *
- * 只对"按工作目录分"的 runtime 有意义；不给 perWorkDir 的（generic）没有 per-run home。
- */
-export async function prunePerRunHomes(
-  runtimeKey: IsolatedRuntimeKey,
-  rootDir: string,
-  workDir: string,
-  keepDir: string | null,
-  keep = 3,
-): Promise<string[]> {
-  const profile = profileFor(runtimeKey)
-  if (profile === null || !profile.isolationPerWorkDir()) return []
-  return await pruneRunHomes(rootDir, workDir, keepDir, keep)
-}
-
 export async function pruneRuntimeConfigHomes(
   runtimeKey: IsolatedRuntimeKey,
   rootDir: string,

@@ -40,7 +40,7 @@
 
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readConfigText } from './config-file.ts'
+import { readConfigText, writeIfChanged } from './config-file.ts'
 import { installManagedRunHook } from './inject.ts'
 
 /** 受管配置目录里的 claude settings 落点（claude 读它）。 */
@@ -142,7 +142,7 @@ export async function syncClaudeConfigDir(
    *   "同一份文件有多个写者"必踩的坑，所以这里只留一个写点。
    */
   const hook = await installManagedRunHook(configDir)
-  await writeFile(
+  await writeIfChanged(
     settingsPath,
     JSON.stringify(
       {
@@ -153,7 +153,6 @@ export async function syncClaudeConfigDir(
       null,
       2,
     ) + '\n',
-    'utf8',
   )
   // ★ settings.json 里有真实 key（ANTHROPIC_AUTH_TOKEN 等），只给属主读。
   await chmod(settingsPath, 0o600)

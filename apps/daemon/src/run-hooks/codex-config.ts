@@ -40,7 +40,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { copyWithRetry, readConfigText, writeConfigTextUtf8 } from './config-file.ts'
+import { copyIfChanged, copyWithRetry, readConfigText, writeConfigTextUtf8 } from './config-file.ts'
 
 /** 受管配置目录里 codex 读的文件（相对 configDir）。 */
 export const CODEX_CONFIG_FILES = ['auth.json', 'config.toml'] as const
@@ -394,7 +394,8 @@ export async function syncCodexConfigDir(
     const source = join(sourceHomeDir, name)
     const target = join(configDir, name)
     try {
-      await copyWithRetry(source, target)
+      // ★ D412：内容相同就不拷（同一个 agent 的并发 run 共用一份 home）
+      await copyIfChanged(source, target)
       // ★ 两个文件里都有真实 key（auth.json 的 OPENAI_API_KEY、config.toml
       //   的 model_providers api_key），只给属主读。
       await chmod(target, 0o600)
