@@ -38,6 +38,7 @@
   let ta: HTMLTextAreaElement | null = null
   let pre: HTMLElement | null = null
   let hl: HTMLElement | null = null
+  let gutter: HTMLElement | null = null
 
   /** 行号：按换行数算，至少 1 行。 */
   $: lines = value === '' ? 1 : value.split('\n').length
@@ -64,6 +65,9 @@
     if (!ta) return
     offsetX = ta.scrollLeft
     offsetY = ta.scrollTop
+    // ★ D409：有了高度上限之后行号列也会被裁掉 ⇒ 它必须跟 textarea 一起滚
+    //   （`overflow: hidden` 的元素照样能程序化设置 scrollTop）
+    if (gutter !== null) gutter.scrollTop = ta.scrollTop
     // 内容变了（滚动条出现/消失会改 clientWidth/clientHeight）⇒ 顺手重量一次
     syncMetrics()
   }
@@ -108,7 +112,7 @@
 
 <div class="editor" style="--rows:{rows}">
   <!-- 行号列：与正文同一套行高，滚到哪儿都对齐 -->
-  <div class="gutter" aria-hidden="true">
+  <div class="gutter" bind:this={gutter} aria-hidden="true">
     {#each Array(lines) as _, i (i)}<span>{i + 1}</span>{/each}
   </div>
   <div class="code">
@@ -151,6 +155,15 @@
     overflow: hidden;
     /* 最小高度 = 行数 × 行高 + 上下内距（`--rows` 由调用方给） */
     min-height: calc(var(--rows) * 1.5em + var(--sp-3) * 2);
+    /*
+     * ★★ D409（使用者："加一个高度限制，最好适配浏览器当前高度的值"）：
+     *   上限跟着**浏览器可视高度**走（`dvh` = 动态视口高度，移动端地址栏收放时也准；
+     *   老浏览器退回 `vh`）。72% 是留出顶栏 + 表单 + 动作栏之后 "代码区还能占多少"。
+     *   ⚠️ 到顶之后**内部滚动**：textarea 是滚动权威，高亮层与行号列都跟着它走
+     *     （`syncScroll` 里三者一起动）。
+     */
+    max-height: 72vh;
+    max-height: 72dvh;
     font-family: var(--font-mono);
     font-size: var(--fs-sm);
     line-height: 1.5;

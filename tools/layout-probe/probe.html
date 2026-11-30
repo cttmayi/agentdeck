@@ -5440,6 +5440,30 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const preEl = ed.querySelector('.hl-pre')
           const ta = ed.querySelector('textarea')
           const gutter = ed.querySelector('.gutter')
+          /*
+           * ★ D408（补量）：使用者问"为什么会突然出现滚动条、高度还没有被限制（当前限制是多少）"。
+           *   把**原始状态**（还没塞长代码）的量放在这里：编辑器多高、谁在限制它、
+           *   textarea 的 client/scroll 尺寸、以及它现在有没有滚动条。
+           */
+          const pane = ed.closest('.detail-pane')
+          const paneCs = pane ? getComputedStyle(pane) : null
+          const edCs = getComputedStyle(ed)
+          const 原始 = {
+            编辑器高: Math.round(ed.getBoundingClientRect().height),
+            编辑器最小高: edCs.minHeight,
+            编辑器最大高: edCs.maxHeight,
+            编辑器溢出: edCs.overflow,
+            行数: gutter ? gutter.querySelectorAll('span').length : 0,
+            textarea文档高: ta.scrollHeight,
+            textarea可视高: ta.clientHeight,
+            textarea文档宽: ta.scrollWidth,
+            textarea可视宽: ta.clientWidth,
+            textarea有竖滚: ta.scrollHeight > ta.clientHeight + 1,
+            textarea有横滚: ta.scrollWidth > ta.clientWidth + 1,
+            外层可滚: pane ? pane.scrollHeight > pane.clientHeight + 1 : null,
+            外层高: pane ? Math.round(pane.getBoundingClientRect().height) : null,
+            外层溢出: paneCs ? paneCs.overflow : null,
+          }
           // 行高/字体/不折行：高亮层现在量 `.hl-pre`（`.hl` 只是裁剪框）
           const preForMetrics = preEl ?? hl
           /*
@@ -5458,7 +5482,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             else el.value = v
             el.dispatchEvent(new Event('input', { bubbles: true }))
           }
-          setVal(ta, `const 很长 = '${'x'.repeat(220)}'\n` + ta.value)
+          /*
+           * ★ D409（使用者："加一个高度限制，最好适配浏览器当前高度的值"）：
+           *   先量"上限"本身：`max-height` 不能是 none，且实际高度不得超过视口高度的 ~3/4。
+           *   再塞一大段代码（100 行）逼出**竖向**内部滚动，量行号列有没有跟着滚。
+           */
+          const 高度上限 = (() => {
+            const cs = getComputedStyle(ed)
+            return {
+              有上限: cs.maxHeight !== 'none' && cs.maxHeight !== '',
+              上限值: cs.maxHeight,
+              视口高: window.innerHeight,
+              编辑器高: Math.round(ed.getBoundingClientRect().height),
+              不超过视口四分之三:
+                ed.getBoundingClientRect().height <= window.innerHeight * 0.75 + 1,
+            }
+          })()
+          setVal(
+            ta,
+            Array.from({ length: 100 }, (_, i) => `const 第${i}行 = '${'x'.repeat(40)}'`).join('\n') +
+              '\n' +
+              ta.value,
+          )
           /*
            * ⚠️ 顺序很重要：**先滚一下**（组件在 `onscroll` 里重量尺寸 + 平移），
            *   再量盒子——不然量到的是滚动条出现**之前**的盒子（第一版就这么红的）。
@@ -5473,6 +5518,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (!b) return false
             return Math.abs(b.width - ta.clientWidth) <= 1 && Math.abs(b.height - ta.clientHeight) <= 1
           })()
+          // ★ D409：长代码 ⇒ 竖向内部滚动；行号列要跟着 textarea 一起滚（否则行号对不上）
+          const 行号列与正文同步滚 = (() => {
+            const g = gutter
+            if (!g) return false
+            return g.scrollTop === ta.scrollTop
+          })()
+          const 竖向内部滚动 = ta.scrollHeight > ta.clientHeight + 1
           const shifted = (() => {
             const tr = preEl ? getComputedStyle(preEl).transform : 'none'
             const m = /matrix\(1, 0, 0, 1, (-?[\d.]+), (-?[\d.]+)\)/.exec(tr)
@@ -5491,9 +5543,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               : false,
             高亮层不滚动: hl ? getComputedStyle(hl).overflow === 'hidden' : false,
             有滚动条: ta.scrollHeight > ta.clientHeight || ta.scrollWidth > ta.clientWidth,
+            高度上限,
+            竖向内部滚动,
+            行号列与正文同步滚,
             滚动条下两层同盒: sameBox,
             滚动同步: shifted !== null && shifted.x === -ta.scrollLeft && shifted.y === -ta.scrollTop,
             偏移: shifted,
+            原始,
           }
         })()
 
