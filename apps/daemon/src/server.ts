@@ -464,6 +464,12 @@ export interface DaemonOptions {
    */
   workRoot?: string
   /**
+   * ★ D406：排队等同一工作目录的上限（毫秒）。**缺省 0 = 不限**；只给测试/部署调。
+   */
+  workDirWaitMs?: number
+  /** ★ D406：排队心跳间隔（毫秒）。缺省 5 分钟；测试可调小。 */
+  workDirHeartbeatMs?: number
+  /**
    * 技能内容的落点根（2026-10）。
    *
    * 缺省是**数据目录之内的 `skills/`**（`fallbackSkillsRoot`）——与 `workRoot`
@@ -1753,9 +1759,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    *   这个依赖（连"跑完接审核"这一步都没有了，见 `executor.ts` 的说明）。
    */
 
-  const executor = new RunExecutor({
-    store,
-    workRoot,
+  const executor = new RunExecutor(
+    {
+      store,
+      workRoot,
     // ★ D78：claude 个人配置的受管目录（CLAUDE_CONFIG_DIR 指向它）。
     //   缺省放数据目录下（agent 不可见）——绝不放任务工作目录，key 会漏。
     //   `claudeSettingsSource` 只由测试注入（NFR-T-01：测试不读真实配置）。
@@ -1827,8 +1834,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       ? { sandbox: { mode: options.sandboxMode } }
       : {}),
     onWarn: warn,
-  })
-
+    },
+    {
+      ...(options.workDirWaitMs === undefined ? {} : { workDirWaitMs: options.workDirWaitMs }),
+      ...(options.workDirHeartbeatMs === undefined
+        ? {}
+        : { workDirHeartbeatMs: options.workDirHeartbeatMs }),
+    },
+  )
   /**
    * S1 的自动串接：执行完成后找一个**不同的** agent 来审。
    *

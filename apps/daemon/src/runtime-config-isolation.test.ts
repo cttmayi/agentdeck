@@ -152,13 +152,47 @@ async function runOnce(
   return { runId, notes }
 }
 
+/**
+ * 起一条 execute run（D405/D406 的排队测试用）。`taskId` 是 daemon 内部字段，
+ * HTTP 入口会丢掉它——这里带着只是为了覆盖"外部乱填"那条路。
+ */
+const postRun = (h: Harness, runId: string, workDir: string, taskId?: string): Promise<Response> =>
+  fetch(`${h.daemon.url}/api/runs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      runId,
+      kind: 'execute',
+      agentRef: { id: 'a-task', name: '任务助手', instructions: '' },
+      skills: [],
+      subject: { type: 'issue', id: 'i-task' },
+      prompt: '干活',
+      workDir,
+      ...(taskId === undefined ? {} : { taskId }),
+      limits: { maxTurns: null, timeoutMs: null },
+    }),
+  })
+
+/** 等一条 run 到终态（只看状态，不看内容）。 */
+const waitTerminal = async (h: Harness, runId: string): Promise<void> => {
+  for (let i = 0; i < 200; i += 1) {
+    const r = await json(h, `/api/runs/${runId}`)
+    const st = (r.body as { status?: string }).status
+    if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) return
+    await new Promise((res) => setTimeout(res, 25))
+  }
+}
+
 const exists = (p: string): Promise<boolean> =>
   stat(p).then(
     () => true,
     () => false,
   )
 
-async function makeHarness(runtimeKey: string): Promise<Harness> {
+async function makeHarness(
+  runtimeKey: string,
+  executorOptions: { workDirWaitMs?: number; workDirHeartbeatMs?: number } = {},
+): Promise<Harness> {
   const dataDir = await makeTempDir(`iso-${runtimeKey}-data`)
   const configDir = join(dataDir, 'managed-config')
   const backend = new EnvRecordingBackend()
@@ -170,6 +204,7 @@ async function makeHarness(runtimeKey: string): Promise<Harness> {
     backend,
     // ★ daemon 级 runtime 就是被测的那个：注入的假后端因此对它生效（真 CLI 一次都不起）
     runtimeKey,
+    ...executorOptions,
     // 受管目录与"用户的原始配置目录"都钉在临时目录里——测试绝不读使用者真实配置
     ...(runtimeKey === 'codex'
       ? { codexConfigDir: configDir, codexConfigSource: join(dataDir, 'user-codex') }
@@ -203,37 +238,6 @@ async function makeHarness(runtimeKey: string): Promise<Harness> {
  *   ③ 隔离不可用 ⇒ 同任务的并行分支**降级成串行**（不静默并行）。
  */
 describe('★★ D405：同目录按任务持锁', () => {
-  const postRun = (
-    h: Harness,
-    runId: string,
-    workDir: string,
-    taskId?: string,
-  ): Promise<Response> =>
-    fetch(`${h.daemon.url}/api/runs`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        runId,
-        kind: 'execute',
-        agentRef: { id: 'a-task', name: '任务助手', instructions: '' },
-        skills: [],
-        subject: { type: 'issue', id: 'i-task' },
-        prompt: '干活',
-        workDir,
-        // ⚠️ `taskId` 是 daemon 内部字段：HTTP 入口会丢掉它（这里带着也无所谓）
-        ...(taskId === undefined ? {} : { taskId }),
-        limits: { maxTurns: null, timeoutMs: null },
-      }),
-    })
-
-  const waitTerminal = async (h: Harness, runId: string): Promise<void> => {
-    for (let i = 0; i < 200; i += 1) {
-      const r = await json(h, `/api/runs/${runId}`)
-      const st = (r.body as { status?: string }).status
-      if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) return
-      await new Promise((res) => setTimeout(res, 25))
-    }
-  }
 
   test('★★★ 同一任务的并行分支**共享**这把锁（真实编排路径：节点 run 带编排运行 id）', async () => {
     const h = await makeHarness('codex')
@@ -311,6 +315,71 @@ describe('★★ D405：同目录按任务持锁', () => {
       const queued = [...na, ...nb].filter((n) => n.includes('排队等待'))
       assert.ok(queued.length >= 1, `不同任务同目录必须有一条"排队等待"：A=${na.join('|')} B=${nb.join('|')}`)
       await cleanup(work)
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+})
+
+describe('★★ D406：排队默认不限 + 心跳（不再 10 分钟就失败）', () => {
+  test('★★ 缺省不设上限：第二条会一直等到第一条跑完（而不是 10 分钟/配置时间就 failed）', async () => {
+    const h = await makeHarness('codex')
+    h.backend.delayMs = 600 // 第一条占着目录 0.6s
+    try {
+      const work = await makeTempDir('wait-unlimited')
+      const a = `run-wait-a-${String(Date.now())}`
+      const b = `run-wait-b-${String(Date.now())}`
+      await Promise.all([postRun(h, a, work), postRun(h, b, work)])
+      // 两条都必须完成（无限等待 ⇒ 第二条等到第一条释放后继续）
+      for (const id of [a, b]) {
+        for (let i = 0; i < 200; i += 1) {
+          const r = await json(h, `/api/runs/${id}`)
+          const st = (r.body as { status?: string }).status
+          if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
+          await new Promise((res) => setTimeout(res, 25))
+        }
+      }
+      const statuses = await Promise.all(
+        [a, b].map(async (id) => ((await json(h, `/api/runs/${id}`)).body as { status: string }).status),
+      )
+      assert.deepEqual(statuses, ['completed', 'completed'], '排队的那条要等到目录释放后继续，而不是失败')
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+
+  test('★★ 排队时定期心跳，说清"还在等谁、等了多久"', async () => {
+    // 心跳间隔调成 150ms（缺省 5 分钟，测试等不起）
+    const h = await makeHarness('codex', { workDirHeartbeatMs: 150 })
+    h.backend.delayMs = 1500
+    try {
+      const work = await makeTempDir('wait-heartbeat')
+      const a = `run-beat-a-${String(Date.now())}`
+      const b = `run-beat-b-${String(Date.now())}`
+      await Promise.all([postRun(h, a, work), postRun(h, b, work)])
+      // 等到"有人排在后面"并且心跳跑过至少一次
+      await new Promise((res) => setTimeout(res, 1200))
+      const notesOf = async (id: string): Promise<string[]> => {
+        const msgs = await json(h, `/api/runs/${id}/messages`)
+        return ((msgs.body as { messages: Array<{ content: string }> }).messages ?? []).map(
+          (m) => m.content,
+        )
+      }
+      const [na, nb] = await Promise.all([notesOf(a), notesOf(b)])
+      const all = [...na, ...nb]
+      // ⚠️ 谁先拿到锁取决于提交顺序（异步），所以两条都看——排队的那条才有这些 note
+      assert.ok(
+        all.some((n) => n.includes('排队等待')),
+        `要有一条"排队等待"：${all.join(' | ')}`,
+      )
+      assert.ok(
+        all.some((n) => n.includes('仍在排队') && n.includes('占用者')),
+        `心跳要说清"还在等谁、等了多久"：${all.join(' | ')}`,
+      )
+      // 等两条都收口再关 daemon：否则心跳会在关闭之后继续打（测试里会变成 unhandledRejection）
+      await Promise.all([waitTerminal(h, a), waitTerminal(h, b)])
     } finally {
       await h.daemon.close()
       await cleanup(h.dataDir)

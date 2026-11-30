@@ -85,6 +85,17 @@ export class WorkDirLocks {
     return [...(this.#holders.get(lockKeyFor(workDir))?.keys() ?? [])]
   }
 
+  /**
+   * 谁在占着这个目录（排队时的心跳 note 用）：任务 id 与它正在跑的那几条 run。
+   *
+   * 排队的人最想知道的是"还要等谁"——只报"被占用"会让人以为卡死了。
+   */
+  holdersOf(workDir: string): Array<{ taskId: string; runIds: string[] }> {
+    const holders = this.#holders.get(lockKeyFor(workDir))
+    if (holders === undefined) return []
+    return [...holders.entries()].map(([taskId, runIds]) => ({ taskId, runIds: [...runIds] }))
+  }
+
   isLocked(workDir: string): boolean {
     const holders = this.#holders.get(lockKeyFor(workDir))
     return holders !== undefined && holders.size > 0

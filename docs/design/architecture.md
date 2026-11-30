@@ -1068,7 +1068,7 @@ MCP/CLI 源码里不出现 `/api/task`）。
 | 机制 | 文件 | 作用 |
 |---|---|---|
 | `Semaphore` | `semaphore.ts` | 全局并发上限（默认 20）。**先占槽再执行、不排队**——"已接受却排不上"比直接说"忙"更难理解；满则返回 `{kind:'rejected', reason:'no_capacity', retryAfterMs}`（HTTP 429） |
-| `WorkDirLocks` | `workdir-locks.ts` | 同一工作目录串行化（D20）：占用时**不失败**，停放为 `waiting_local_directory` 并携带 `waitReason`——占用是**可恢复**的。FIFO；`release` 把持有权**直接交给队首**（不留空窗）；等待上限 `workDirWaitMs`（默认 10 分钟） |
+| `WorkDirLocks` | `workdir-locks.ts` | 同一工作目录按**任务**共享（D20 → D405）：`目录 → 任务 → run 集合`；同任务共享（并行分支不排队），不同任务停放为 `waiting_local_directory` 并携带 `waitReason`。**缺省不设等待上限**（D406：排队不损坏任何东西，持有者可以合法地跑很久），排队时每 5 分钟一条心跳说清"还在等谁"；要硬上限就显式配 `workDirWaitMs`。锁键经 `lockKeyFor` 归一（realpath + darwin/win32 小写） |
 | CAS 转移 | `ports/store.ts` 的 `transition*` | 状态变更带 `expect`，不符则 `false`，调用方重读重试 |
 | 单实例锁 | `store-file/src/lock.ts` | 防止两个 daemon 同时写同一个数据目录（`LockHeldError{heldBy}`；用 `process.kill(pid, 0)` 判存活，陈旧锁可接管） |
 | `RunRegistry` | `registry.ts` | 内存中的流式消息注册表 + **seq 分配** + SSE 订阅；`replayMessagesSince` 补齐 |

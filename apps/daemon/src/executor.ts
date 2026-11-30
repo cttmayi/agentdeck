@@ -236,11 +236,23 @@ function shortHash(hash: string | null): string {
 }
 
 export interface RunExecutorOptions {
-  /** 排队时最多等多久才放弃（毫秒）。 */
+  /**
+   * 排队时最多等多久才放弃（毫秒）。**0 / 缺省 = 不限**（D406）。
+   *
+   * 为什么默认不限：排队本身不损坏任何东西，而**持有者可以合法地跑很久**——
+   * 空闲看门狗管的是"30 分钟没输出"，不是总时长；一次 20–40 分钟的编排很常见。
+   * 以前默认 10 分钟，等于在"固定工作目录 + 长任务"这个用法上埋了一个必炸的雷
+   * （定时任务上一次还没跑完，下一次触发等 10 分钟就 failed，原因还写成"环境坏了"）。
+   */
   workDirWaitMs?: number
+  /** 排队心跳：每这么久写一条"还在等谁"（毫秒）。缺省 5 分钟。 */
+  workDirHeartbeatMs?: number
 }
 
-const DEFAULT_WORKDIR_WAIT_MS = 10 * 60 * 1000
+/** 缺省：**不限**（0）。要硬上限就显式传 `workDirWaitMs`。 */
+const DEFAULT_WORKDIR_WAIT_MS = 0
+/** 排队时每 5 分钟一条心跳。 */
+const DEFAULT_WORKDIR_HEARTBEAT_MS = 5 * 60 * 1000
 
 /**
  * 调用方没给 `limits.timeoutMs` 时的**平台默认空闲上限**。
@@ -327,6 +339,7 @@ export class RunExecutor {
   /** 关闭中：不再受理新的 run。 */
   #closing = false
   readonly #workDirWaitMs: number
+  readonly #workDirHeartbeatMs: number
   /*
    * ⚠️ 2026-11（D125）：这里原来是 `#invalidAttempts`——"判决不合规重试过几次"
    *   （按 subject 记，避免无限重试）。判决退场 ⇒ 没有重试计数，字段删。
@@ -336,6 +349,7 @@ export class RunExecutor {
     this.#deps = deps
     this.#now = deps.now ?? (() => Date.now())
     this.#workDirWaitMs = options.workDirWaitMs ?? DEFAULT_WORKDIR_WAIT_MS
+    this.#workDirHeartbeatMs = options.workDirHeartbeatMs ?? DEFAULT_WORKDIR_HEARTBEAT_MS
   }
 
   get activeCount(): number {
@@ -753,11 +767,21 @@ export class RunExecutor {
     const lock = locks.acquire(run.workDir!, taskId, runId)
     const waitedFrom = this.#now()
     if (!lock.acquired) {
-      // ★ 排队也要说一声。原来这条路径**完全静默**（只有状态变了）：
-      //   使用者看到 run 卡在那儿不动，日志里却一句话都没有。
+      /*
+       * ★ 排队也要说一声。原来这条路径**完全静默**（只有状态变了）：
+       *   使用者看到 run 卡在那儿不动，日志里却一句话都没有。
+       *
+       * ★★ D406：默认**不会**因为等太久而失败（`workDirWaitMs` 缺省 0 = 不限）——
+       *   排队不损坏任何东西，而持有者可以合法地跑很久；改成**心跳**：每 5 分钟一条
+       *   "还在等谁（哪个任务、哪几条 run、等了多久）"，人能看到进度，想放弃就取消。
+       */
+      const waitCapText =
+        this.#workDirWaitMs > 0
+          ? `最多等 ${Math.round(this.#workDirWaitMs / 1000)} 秒`
+          : '不设上限'
       await this.#note(
         runId,
-        `工作目录被**别的任务**占用，排队等待（最多 ${Math.round(this.#workDirWaitMs / 1000)} 秒）：${run.workDir}` +
+        `工作目录被**别的任务**占用，排队等待（${waitCapText}）：${run.workDir}` +
           '（同一个任务的并行分支不排队）',
       )
       await store.transitionRun(runId, 'queued', 'dispatched', { dispatchedAt: this.#now() })
@@ -766,17 +790,52 @@ export class RunExecutor {
       })
       registry.emit(runId, { t: 'status', status: 'waiting_local_directory', at: this.#now() })
 
-      const timeout = new Promise<'timeout'>((resolve) => {
-        const t = setTimeout(() => resolve('timeout'), this.#workDirWaitMs)
-        t.unref?.()
-      })
-      const outcome = await Promise.race([lock.waiting!.then(() => 'acquired' as const), timeout])
+      const describeWaiters = (): string => {
+        const holders = locks.holdersOf(run.workDir!)
+        if (holders.length === 0) return '（目录马上空出来）'
+        const parts = holders.map((h) => {
+          const runs = h.runIds.slice(0, 2).join('、')
+          return `${h.runIds.length} 条 run（${runs}${h.runIds.length > 2 ? '…' : ''}）`
+        })
+        return parts.join('；')
+      }
+      const beat = setInterval(() => {
+        // ⚠️ 心跳不能把异常漏成 unhandledRejection：daemon 关闭 / run 被删的瞬间，
+        //    `appendRunMessage` 会抛"找不到 run"——那不是使用者的错，也不该让进程响。
+        void this.#note(
+          runId,
+          `仍在排队（已等 ${Math.round((this.#now() - waitedFrom) / 1000)} 秒）：占用者 ${describeWaiters()}` +
+            '。不想等就取消这条 run。',
+        ).catch(() => undefined)
+      }, this.#workDirHeartbeatMs)
+      beat.unref?.()
+
+      const acquiredPromise = lock.waiting!.then(() => 'acquired' as const)
+      let outcome: 'acquired' | 'timeout'
+      try {
+        outcome =
+          this.#workDirWaitMs > 0
+            ? await Promise.race([
+                acquiredPromise,
+                new Promise<'timeout'>((resolve) => {
+                  const t = setTimeout(() => resolve('timeout'), this.#workDirWaitMs)
+                  t.unref?.()
+                }),
+              ])
+            : await acquiredPromise
+      } finally {
+        // 正常拿到、超时、或者抛错（daemon 关闭）⇒ 心跳都要停，否则会在关闭之后继续打日志
+        clearInterval(beat)
+      }
 
       if (outcome === 'timeout') {
         locks.cancelWaiting(run.workDir!, runId)
         await this.#finish(runId, 'failed', null, {
           reason: 'infra_error',
-          message: `等待工作目录释放超过 ${Math.round(this.#workDirWaitMs / 1000)} 秒`,
+          message:
+            `等待同一工作目录超过 ${Math.round(this.#workDirWaitMs / 1000)} 秒（占用者仍在跑：` +
+            `${describeWaiters()}）。这个上限是**配置出来的**（缺省不限）——可稍后重试，` +
+            '或者取消排队中的这条 run。',
         })
         semaphore.release()
         return

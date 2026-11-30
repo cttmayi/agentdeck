@@ -1125,7 +1125,7 @@ stageOf(issue, runs)                    ← issue 是整条，不是 id
 | `DEFAULT_MAX_INVALID_RETRIES` | **1** | `packages/domain/src/review/pipeline.ts` | 判决不合规时**真正生效**的重试次数（`decideReview` 用的就是它） |
 | `maxAttempts` | 2 | 落盘的 run 记录（`apps/daemon/src/executor.ts`） | ⚠️ **宣告性字段，没人读**：`decideReview` 不查它，真正的上限是上面那个常量。这是"接口在、就是没接线"的又一个残留（见 §9.2 第 16 条） |
 | `MAX_STDERR_LOG_LINES` | 200 | `apps/daemon/src/executor.ts` | stderr 进日志的行数上限（超出时**明说**还剩多少行） |
-| `DEFAULT_WORKDIR_WAIT_MS` | 10 分钟 | 同上 | 等同一个工作目录释放的最长时间 |
+| `DEFAULT_WORKDIR_WAIT_MS` | **0 = 不限**（D406） | 同上 | 等同一个工作目录释放的最长时间；缺省不失败，排队时每 5 分钟一条心跳 |
 | 材料截断 | 20000 字 | `apps/daemon/src/server.ts` | 被审 run 的产出进「待审核的内容」时的长度上限 |
 | 判决问题的显示上限 | 6 条 | `packages/protocol/src/verdict.ts` | 中文错误提示最多列几条（超出只说"另有 N 处"） |
 | 技能正文上限 | 256 KB（`MAX_SKILL_BYTES`） | `packages/agent-core/src/skill-injection.ts` | 安装与注入共用一个上限 |
