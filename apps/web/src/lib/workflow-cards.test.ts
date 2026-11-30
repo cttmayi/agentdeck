@@ -96,6 +96,43 @@ describe('编排运行画面：每个 run 一张卡片', () => {
     assert.equal(stepSummaryRunId({ kind: 'gate', runIds: [] }), null)
   })
 
+  test('★★ D403：并行是**一张卡**（容器），分支的 run 是卡里的子卡', () => {
+    /*
+     * 使用者 2026-11：「parallel 卡片没有显示出来，直接就是多个 Agent 显示在第一层」。
+     * 引擎改成"整块并行一个容器步、分支 run 挂在它下面"之后，这里要钉住：
+     * 一个 `parallel` 步骤 ⇒ **一张** StepCard，里面是它自己的 N 张 run 子卡。
+     */
+    const look = {
+      statusOf: () => 'completed',
+      outputOf: (id: string) => `out-${id}`,
+      nameOf: (id: string) => `agent-${id}`,
+      text: {
+        stepWorking: '跑着', noOutput: '没产出', loopReviewing: '把关中',
+        stepWaitingHuman: '等你确认',
+        roundTitle: (n: number) => `第${n}轮`,
+        execMeta: (n: number) => `E${n}`, guardMeta: (n: number) => `G${n}`,
+        stageMeta: (i: number, t: number) => `${i}/${t}`,
+        execLabel: '执行者', guardLabel: '把关者',
+      },
+    }
+    const card = buildCards(
+      {
+        seq: 0,
+        kind: 'parallel',
+        label: '并行 · 采集员 × 3',
+        status: 'done',
+        gateText: null,
+        runIds: ['r1', 'r2', 'r3'],
+      },
+      look,
+    )
+    assert.equal(card.kind, 'step')
+    assert.equal(card.kind === 'step' ? card.title : '', '并行 · 采集员 × 3')
+    const kids = card.kind === 'step' ? card.children : []
+    assert.equal(kids.length, 3, '三个分支的 run 都在这一张卡里')
+    assert.ok(kids.every((k) => k.kind === 'run'), '子卡是 run 卡')
+  })
+
   test('★★ 收起态卡头预览**多行、可换行**（不是第一行 + 省略号）', () => {
     const out = [
       '# 周报（第 2 版）',

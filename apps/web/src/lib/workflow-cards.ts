@@ -112,10 +112,10 @@ export function runCardBody(
  *   · `loop`：runIds 是 `[执行1, 把关1, 执行2, 把关2, …]`，引擎 `return` 出去的是
  *     执行者的产物 ⇒ 取**最后一个偶数位**（最后一次执行）；
  *   · `gate`：这一步不产生 run（人确认）⇒ `null`，调用方改显示等确认的那句文案；
- *   · 其它（flow / route / 单 agent / parallel 分支）：取**最后一条**（流水线最后一级）。
+ *   · 其它（flow / route / 单 agent / parallel）：取**最后一条**（流水线最后一级）。
  *
- * ⚠️ `parallel` 每个分支**各自一步**（引擎在每个分支里 `nextStep`），所以它自己的
- *    步骤里只有一条 run ⇒ 走"最后一条"那一支，天然正确。
+ * ⚠️ `parallel` 是**一个容器步**（D403：各分支的 run 挂在容器的 `runIds` 上，N 条），
+ *    所以它走"最后一条"那一支 = 最后完成的那支，代表"这块并行的最后产出"。
  */
 export function stepSummaryRunId(step: {
   kind: string

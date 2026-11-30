@@ -445,34 +445,60 @@ export function makePrimitives(env: Env): Primitives {
       )
     }
 
-    // 每个分支 → 一个惰性 Handle（返回 Reply——引擎 await 时执行）
-    //   每个分支**自己登记自己的步骤**，并把 step 作为 `owner` 传给内部 agent——
-    //   并发分支之间不共享任何可变上下文（否则会互相踩，见 RunContext 的注释）。
-    const handles = pairs.map(({ agent: a, prompt: p }) => {
-      const exec = async (input: string): Promise<Reply> => {
-        const step = await env.nextStep(
-          'parallel',
-          `并行 · ${a.label ?? '?'}`,
-          null,
-          taskOf(input, p),
-          null,
-        )
-        await beginStep(env, step)
-        // ★ D311：扇出的每一支都是独立的（不续会话——见 `RunContext.independent`）
-        const reply = await a.run(taskOf(input, p), { owner: step, independent: true })
-        finishStep(step)
-        return reply
-      }
-      return makeHandle(exec, a.label ?? '并行')
-    })
-    // thenable 数组：`await parallel(...)` → 并行执行所有分支 → Reply[]；
-    // 不 await = Handle[]（惰性——可作嵌套参数）。
+    /*
+     * ★★ D403（使用者："parallel 卡片没有显示出来，直接就是多个 Agent 显示在第一层"）：
+     *
+     *   **整块并行只登记一个步骤**（容器），各分支的 run 挂到这个容器的 `runIds` 上。
+     *   原来是"每个分支各自 nextStep 一步"：三支并行 ⇒ 运行画面里三张同名卡片、
+     *   而且没有那张「并行」卡——数据里根本没有容器。老引擎（v2/v3）留下的记录就是这个
+     *   容器形状（`并行 · 文章写作组 + 助手` + 两条 run），卡片层也一直是按"一步一张卡、
+     *   卡里是它自己的 run"画的，所以这一改不需要动界面。
+     *
+     *   标签：不同人 ⇒ `并行 · 甲 + 乙`；同一人扇出 N 支 ⇒ `并行 · 甲 × N`。
+     */
+    const uniqueNames: string[] = []
+    for (const { agent } of pairs) {
+      const n = agent.label ?? '?'
+      if (!uniqueNames.includes(n)) uniqueNames.push(n)
+    }
+    const label =
+      pairs.length > 1 && uniqueNames.length === 1
+        ? `并行 · ${uniqueNames[0]!} × ${pairs.length}`
+        : `并行 · ${uniqueNames.join(' + ')}`
+    const firstPrompt = promptList.length > 0 ? promptList[0]! : '{{task}}'
+
+    /*
+     * 容器执行：登记步骤 → 按上限跑各分支（**每一支都不续会话**，见 RunContext.independent）
+     * → 收口。`owner` 用容器步骤，于是各分支的 runId 都落在它下面。
+     */
+    const runContainer = async (): Promise<Reply[]> => {
+      const task = taskOf('', firstPrompt)
+      const step = await env.nextStep('parallel', label, null, task, null)
+      await beginStep(env, step)
+      const replies = await runWithLimit(pairs, concurrency, ({ agent, prompt }) =>
+        agent.run(taskOf('', prompt), { owner: step, independent: true }),
+      )
+      finishStep(step)
+      return replies as Reply[]
+    }
+
+    // 每个分支一个惰性 Handle（单独 await 某一支时它自己就是一次执行）
+    const handles = pairs.map(({ agent: a, prompt: p }) =>
+      makeHandle(
+        (input: string) => a.run(taskOf(input, p), { independent: true }),
+        `并行 · ${a.label ?? '?'}`,
+      ),
+    )
+    /*
+     * thenable 数组：`await parallel(...)` → 走**容器**（一个步骤、N 条 run）→ Reply[]；
+     * 不 await = Handle[]（惰性——可作嵌套参数，各支单独执行时各自一步）。
+     */
     const thenable = handles as unknown as Handle[] & {
       then?: (resolve: (replies: Reply[]) => void, reject?: (err: unknown) => void) => void
     }
     thenable.then = (resolve, reject) => {
-      runWithLimit(handles, concurrency, (h) => h.run('')).then(
-        (replies) => resolve(replies as Reply[]),
+      runContainer().then(
+        (replies) => resolve(replies),
         reject ?? ((e) => { throw e }),
       )
     }

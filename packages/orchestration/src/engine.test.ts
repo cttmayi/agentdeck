@@ -280,29 +280,43 @@ test('★ parallel 广播（1×N）：同一任务给所有 agent', async () => 
   assert.equal(submitted.length, 2)
   assert.equal(submitted[0]!.prompt, '共同任务')
   assert.equal(submitted[1]!.prompt, '共同任务')
-  assert.equal(r.steps.length, 2, '每分支一步')
+  /*
+   * ★★ D403（使用者："parallel 卡片没有显示出来，直接就是多个 Agent 显示在第一层"）：
+   *   整块并行登记**一个容器步骤**，两条 run 挂在它下面——所以运行画面是一张
+   *   「并行 · A + B」卡，里面两张 run 子卡。原来是每分支一步：三支就三张同名卡、没有容器。
+   */
+  assert.equal(r.steps.length, 1, '整块并行只登记一个步骤（容器）')
+  assert.equal(r.steps[0]!.kind, 'parallel')
+  assert.equal(r.steps[0]!.label, '并行 · A + B')
+  assert.equal(r.steps[0]!.runIds.length, 2, '两条 run 都挂在容器下面')
 })
 
 test('★ parallel 派发（N×N）：一一配对', async () => {
   const { hooks, submitted } = makeHooks()
-  await run(
+  const r = await run(
     `await parallel([agent('A'), agent('B')], ['任务1', '任务2'])`,
     hooks,
   )
   assert.equal(submitted.length, 2)
   assert.equal(submitted[0]!.prompt, '任务1')
   assert.equal(submitted[1]!.prompt, '任务2')
+  // D403：同一副容器形状（一个步骤、两条 run）
+  assert.equal(r.steps.length, 1)
+  assert.equal(r.steps[0]!.runIds.length, 2)
 })
 
-test('★ parallel 多任务（N×1）：同一 agent 跑不同任务', async () => {
+test('★ parallel 多任务（N×1）：同一 agent 跑不同任务；标签写成「名字 × N」', async () => {
   const { hooks, submitted } = makeHooks()
-  await run(
+  const r = await run(
     `await parallel(agent('写作员'), ['任务1', '任务2'])`,
     hooks,
   )
   assert.equal(submitted.length, 2)
   assert.equal(submitted[0]!.prompt, '任务1')
   assert.equal(submitted[1]!.prompt, '任务2')
+  assert.equal(r.steps.length, 1, '一个容器步')
+  assert.equal(r.steps[0]!.label, '并行 · 写作员 × 2', '同一人扇出：标签带上支数（不然一排同名卡片）')
+  assert.equal(r.steps[0]!.runIds.length, 2)
 })
 
 /*
@@ -542,7 +556,13 @@ await agent('戊').run('任务5')`,
     hooks,
   )
   assert.equal(r.status, 'done')
-  assert.ok(r.steps.length >= 5, `步骤要登记齐（实际 ${String(r.steps.length)}）`)
+  // ★ D403：`parallel` 现在是**一个容器步**（两条 run 挂在它下面），所以这里从 5 步变成 4 步
+  assert.ok(r.steps.length >= 4, `步骤要登记齐（实际 ${String(r.steps.length)}）`)
+  assert.equal(
+    r.steps.filter((s) => s.kind === 'parallel').length,
+    1,
+    '并行只登记一个容器步（不是每分支一步）',
+  )
   for (const s of r.steps) {
     assert.equal(s.status, 'done', `步骤「${s.label}」没收口（status=${s.status}）`)
     assert.ok(s.startedAt !== null, `步骤「${s.label}」没有开始时间`)
