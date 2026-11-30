@@ -41,6 +41,7 @@ import { syncClaudeConfigDir } from './run-hooks/claude-config.ts'
 import {
   hostSkillsFor,
   isIsolatedRuntime,
+  prunePerRunHomes,
   pruneRuntimeConfigHomes,
   syncRuntimeConfig,
 } from './run-hooks/runtime-config.ts'
@@ -427,6 +428,8 @@ export class RunExecutor {
       workDir: resolved.path,
       waitReason: null,
       sessionId: null,
+      // ★ D404：每个 run 一份受管 home；resume 沿用被续那条的（会话状态在它的 home 里）
+      homeKey: await this.#homeKeyFor(req),
       attempt: 1,
       maxAttempts: 2,
       failureReason: null,
@@ -671,6 +674,39 @@ export class RunExecutor {
     return reviewed?.workDir ?? null
   }
 
+  /**
+   * 这个 run 的受管 home 键（D404）。
+   *
+   * - 新 run ⇒ 它自己的 id（每个 run 一份空 home，并发也不打架）；
+   * - `resumeFromRunId` ⇒ **被续那条 run 的键**——CLI 的会话状态存在那份 home 里，
+   *   换了 home 就续不上（`--resume <sessionId>` 会失败）。
+   *
+   * 读一次上一条 run 是必要的：键要落在这个 run 的记录上（将来 resume 它的人还要用）。
+   */
+  /**
+   * 这次 run 的运行时配置隔离**可用**吗（D404：`shareDir` 的前提）。
+   *
+   * 判据问 profile 与装配时给的受管根，不问"这次复制成功没有"——复制失败会自动退回，
+   * 那属于"这次没有隔离"，由 `managedRuntimeHome === null` 那条路照旧处理。
+   */
+  async #isolationAvailable(run: Run, runtime: { descriptor: { key: string } }): Promise<boolean> {
+    const key = runtime.descriptor.key
+    if (!isIsolatedRuntime(key)) return false
+    const root =
+      key === 'claude'
+        ? (this.#deps.claudeConfigDir ?? null)
+        : key === 'codex'
+          ? (this.#deps.codexConfigDir ?? null)
+          : null
+    return root !== null
+  }
+
+  async #homeKeyFor(req: SubmitRunRequest): Promise<string> {
+    if (!req.resumeFromRunId) return req.runId as string
+    const previous = await this.#deps.store.getRun(req.resumeFromRunId as RunId)
+    return (previous?.homeKey ?? req.resumeFromRunId) as string
+  }
+
   async #defaultWorkspaceId(): Promise<Run['workspaceId']> {
     const ids = await this.#deps.store.listWorkspaceIds()
     const first = ids[0]
@@ -690,7 +726,33 @@ export class RunExecutor {
     const { store, registry, locks, semaphore } = this.#deps
     const runId = run.id
 
-    const lock = locks.acquire(run.workDir!, runId)
+    /*
+     * ★★ D404（使用者："2 个智能体需要可以在同一个目录下同时跑……平台只保证平台的东西不相互干扰"）：
+     *
+     * `shareDir` = 这条 run 声明"允许与同目录的其他 run 并行"⇒ **不占目录锁**。
+     * 前提是**运行时配置隔离可用**——受管 home 已按 run 分，技能/settings/凭据/会话状态
+     * 各归各的；没有隔离时那套东西会退回工作目录/使用者真实配置，并发必然互相踩，
+     * 所以那种情况下**直接失败并说清**，不静默降级。
+     */
+    if (req.shareDir === true && !(await this.#isolationAvailable(run, runtime))) {
+      await this.#finish(runId, 'failed', null, {
+        reason: 'infra_error',
+        message:
+          '这条 run 声明了"允许同目录并行"（shareDir），但这次**运行时配置隔离不可用**' +
+          '（受管配置目录没配好 / 这个 runtime 没有隔离）。没有隔离时，技能与 CLI 配置' +
+          '会退回工作目录/使用者真实配置，并行会互相踩，所以不跑。' +
+          '要么修好隔离，要么去掉 shareDir 串行跑。',
+      })
+      semaphore.release()
+      return
+    }
+    const shareDir = req.shareDir === true
+    if (shareDir) {
+      await this.#note(runId, `同目录并行（shareDir）：这条 run 不占目录锁——文件冲突由编排负责`)
+    }
+    const lock = shareDir
+      ? { acquired: true as const, waiting: undefined }
+      : locks.acquire(run.workDir!, runId)
     const waitedFrom = this.#now()
     if (!lock.acquired) {
       // ★ 排队也要说一声。原来这条路径**完全静默**（只有状态变了）：
@@ -904,7 +966,15 @@ export class RunExecutor {
            * （codex 扫、claude 实测不读），`hostSkillsFor()` 只是执行那个决定。
            */
           const hostSkills = await hostSkillsFor(runtimeKey, deps.hostSkillRoots)
-          const sync = await syncRuntimeConfig({ runtimeKey, rootDir, workDir: run.workDir ?? null, sourcePath, hostSkills })
+          const sync = await syncRuntimeConfig({
+            runtimeKey,
+            rootDir,
+            workDir: run.workDir ?? null,
+            // ★ D404：每个 run 一份 home（resume 用被续那条的键）
+            homeKey: run.homeKey ?? run.id,
+            sourcePath,
+            hostSkills,
+          })
           runtimeConfigEnv = sync.env
           // ★ 分批第 75 批：隔离成功时记下受管 home——**技能要写到它下面**
           //   （`<CODEX_HOME>/skills`，见 `skillTargetOf`）。失败时保持 null ⇒
@@ -921,6 +991,8 @@ export class RunExecutor {
           await this.#note(runId, `环境：${sync.summary} · ${idleFact}`)
           // 顺手清理太旧的受管目录（只有"按工作目录分"的策略才有意义）
           await pruneRuntimeConfigHomes(runtimeKey, rootDir, sync.home).catch(() => [])
+          // ★ D404：同一工作目录下旧 run 的 home 也要剪（每 run 一份之后会随 run 数增长）
+          await prunePerRunHomes(runtimeKey, rootDir, run.workDir ?? '', sync.home, 3).catch(() => [])
         }
       }
 

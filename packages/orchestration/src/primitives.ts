@@ -114,6 +114,8 @@ async function runExecute(
   resumeFromRunId: string | null,
   /** ★ D282：run 一创建就回调（卡片要"一提交就出现"，不等跑完） */
   onSubmitted?: (runId: RunId) => void,
+  /** ★ D404：这条 run 允许与同目录其他 run 并行（编排声明） */
+  shareDir?: boolean,
 ): Promise<{ ok: boolean; runId: string | null; output: string; error?: string }> {
   /*
    * ⚠️ 2026-11（D125）：这里原来还有一个 `review` 参数——把关者位提交一条**审核
@@ -130,6 +132,7 @@ async function runExecute(
     ...(resumeFromRunId ? { resumeFromRunId: resumeFromRunId as never } : {}),
     // ★ D282：runId 一到手就报（调用方据此把卡片挂出来），不等这条 run 跑完
     ...(onSubmitted === undefined ? {} : { onSubmitted }),
+    ...(shareDir === true ? { shareDir: true } : {}),
   })
   if (out.ok && out.runId) {
     if (!step.runIds.includes(out.runId)) step.runIds.push(out.runId)
@@ -146,7 +149,11 @@ export interface Primitives {
   agent: (name: string, run?: (input: string) => unknown, opts?: { resume?: boolean }) => Handle
   gate: (text: string) => Handle
   flow: (agents: Handle[], prompt?: string, opts?: { returnIndex?: number }) => Handle
-  parallel: (agents: Handle | Handle[], prompts?: string | string[], opts?: { concurrency?: number }) => Handle[]
+  parallel: (
+    agents: Handle | Handle[],
+    prompts?: string | string[],
+    opts?: { concurrency?: number; shareDir?: boolean },
+  ) => Handle[]
   /**
    * 把关循环。
    *
@@ -299,6 +306,8 @@ export function makePrimitives(env: Env): Primitives {
         chains ? lastRunId : null,
         // ★ D282：把"一提交就报"透传下去（loop 用它把卡片挂出来）
         ctx?.onSubmitted,
+        // ★ D404：扇出分支可以声明"允许同目录并行"
+        ctx?.shareDir === true ? true : undefined,
       )
       /**
        * ★ 2026-11（使用者报的真机缺陷，第一批硬闸）：**执行 run 没跑成，不能当产出**。
@@ -428,6 +437,8 @@ export function makePrimitives(env: Env): Primitives {
      *   `0`（缺省）= 不限（与 D311 之前的行为一致，老编排不受影响）。
      */
     const concurrency = opts?.concurrency ?? 0
+    // ★ D404：整块并行声明"允许同目录并行"（平台跳目录独占；工作目录里的文件由编排负责）
+    const shareDir = opts?.shareDir === true
 
     // 归一化：1×N 广播 / N×N 派发 / N×1 多任务 / 不匹配报错
     let pairs: Array<{ agent: Handle; prompt: string }>
@@ -476,7 +487,7 @@ export function makePrimitives(env: Env): Primitives {
       const step = await env.nextStep('parallel', label, null, task, null)
       await beginStep(env, step)
       const replies = await runWithLimit(pairs, concurrency, ({ agent, prompt }) =>
-        agent.run(taskOf('', prompt), { owner: step, independent: true }),
+        agent.run(taskOf('', prompt), { owner: step, independent: true, ...(shareDir ? { shareDir: true } : {}) }),
       )
       finishStep(step)
       return replies as Reply[]
@@ -485,7 +496,7 @@ export function makePrimitives(env: Env): Primitives {
     // 每个分支一个惰性 Handle（单独 await 某一支时它自己就是一次执行）
     const handles = pairs.map(({ agent: a, prompt: p }) =>
       makeHandle(
-        (input: string) => a.run(taskOf(input, p), { independent: true }),
+        (input: string) => a.run(taskOf(input, p), { independent: true, ...(shareDir ? { shareDir: true } : {}) }),
         `并行 · ${a.label ?? '?'}`,
       ),
     )

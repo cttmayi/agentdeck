@@ -367,6 +367,38 @@ test('★★ parallel 并发上限：同时在跑的不超过 limit，且扇出�
   // 所以单独量 `runWithLimit` 本身（见下面那条 `★ 结果按输入顺序`）。
 })
 
+test('★★ D404：`parallel(..., { shareDir: true })` ⇒ 每个分支的 submit 都带 shareDir', async () => {
+  const seen: Array<boolean | undefined> = []
+  const hooks: EngineHooks = {
+    submit: async (step, prompt, opts) => {
+      seen.push(opts?.shareDir)
+      return { ok: true, runId: `r-${seen.length}` as never, output: `产出：${prompt}` }
+    },
+    waitForGateConfirm: async () => ({ kind: 'passed' as const }),
+    persist: async () => {},
+    waitIfPaused: async () => {},
+  }
+  await run(
+    `await parallel([agent('A'), agent('B')], '任务', { shareDir: true })`,
+    hooks,
+  )
+  assert.deepEqual(seen, [true, true], 'shareDir 要透传到每一条分支 run')
+
+  // 不声明 ⇒ 一个都不带（默认串行那条路不变）
+  const plain: Array<boolean | undefined> = []
+  const hooks2: EngineHooks = {
+    submit: async (step, prompt, opts) => {
+      plain.push(opts?.shareDir)
+      return { ok: true, runId: `r2-${plain.length}` as never, output: 'x' }
+    },
+    waitForGateConfirm: async () => ({ kind: 'passed' as const }),
+    persist: async () => {},
+    waitIfPaused: async () => {},
+  }
+  await run(`await parallel([agent('A'), agent('B')], '任务')`, hooks2)
+  assert.deepEqual(plain, [undefined, undefined], '没声明就不带（老行为不变）')
+})
+
 test('★ 结果按输入顺序放回（不是完成顺序）——`runWithLimit` 的直接判据', async () => {
   /*
    * 为什么要单独量：`const [甲, 乙] = await parallel(...)` 靠的就是"按输入顺序"，

@@ -30,7 +30,7 @@
 import type { Agent } from '@agentdeck/protocol'
 import { profileFor } from './runtime-profile.ts'
 import type { HostSkill } from './codex-config.ts'
-import { workDirHomeFor } from './managed-home.ts'
+import { pruneRunHomes, runHomeDirFor, workDirHomeFor } from './managed-home.ts'
 
 /**
  * 支持"配置隔离"的 runtime（其它 runtime 没有这个概念）。
@@ -40,16 +40,24 @@ import { workDirHomeFor } from './managed-home.ts'
  */
 export type IsolatedRuntimeKey = 'claude' | 'codex'
 
-/** 这个 runtime 的受管目录（按 profile 决定要不要按工作目录分）。 */
+/**
+ * 这个 runtime 的受管目录（按 profile 决定要不要按工作目录分；给了 `homeKey` 就再按 run 分）。
+ *
+ * ★ D404：`homeKey` 是"这个 run 的 home 键"（缺省 = run 自己的 id，resume 用被续那条的）。
+ *   于是同一个 agent、同一个工作目录的两条 run 各拿一份 home——技能、设置、
+ *   凭据、CLI 会话状态互不干扰。不给 `homeKey` 时退回"每工作目录一份"（老行为）。
+ */
 export function managedHomeFor(
   runtimeKey: IsolatedRuntimeKey,
   rootDir: string,
   workDir: string | null,
+  homeKey?: string | null,
 ): string {
   const profile = profileFor(runtimeKey)
   if (profile === null || !profile.isolationPerWorkDir()) return rootDir
   // ★ 分批第 77 批：命名规则只有一份（`managed-home.ts`）——claude 现在也按工作目录分
-  return workDirHomeFor(rootDir, workDir ?? rootDir)
+  const dir = workDirHomeFor(rootDir, workDir ?? rootDir)
+  return homeKey === undefined || homeKey === null ? dir : runHomeDirFor(rootDir, workDir ?? rootDir, homeKey)
 }
 
 export interface RuntimeConfigSyncInput {
@@ -58,6 +66,8 @@ export interface RuntimeConfigSyncInput {
   rootDir: string
   /** 本次 run 的工作目录（claude 不用它，codex 拿它算 trust 段与目录名）。 */
   workDir: string | null
+  /** ★ D404：这个 run 的 home 键（缺省 = 每工作目录一份，老行为）。 */
+  homeKey?: string | null
   /** 源：claude 是 `~/.claude/settings.json` 的路径；codex 是 `~/.codex` 目录。 */
   sourcePath: string
   /** codex 用：宿主级技能（`$HOME/.agents/skills` 下扫出来的），claude 没有这个概念。 */
@@ -101,7 +111,7 @@ export async function syncRuntimeConfig(
       summary: `没有配置隔离（runtime ${input.runtimeKey} 没有配置档）`,
     }
   }
-  const home = managedHomeFor(input.runtimeKey, input.rootDir, input.workDir)
+  const home = managedHomeFor(input.runtimeKey, input.rootDir, input.workDir, input.homeKey)
   const outcome = await profile.syncIsolation({
     home,
     sourcePath: input.sourcePath,
@@ -137,6 +147,23 @@ export async function forgetRuntimeConfigHome(
 }
 
 /** 顺手清理太旧的受管目录（只有 perWorkDir 的策略才有意义）。 */
+/**
+ * 剪掉这个工作目录下旧 **run** 的受管 home（D404）。
+ *
+ * 只对"按工作目录分"的 runtime 有意义；不给 perWorkDir 的（generic）没有 per-run home。
+ */
+export async function prunePerRunHomes(
+  runtimeKey: IsolatedRuntimeKey,
+  rootDir: string,
+  workDir: string,
+  keepDir: string | null,
+  keep = 3,
+): Promise<string[]> {
+  const profile = profileFor(runtimeKey)
+  if (profile === null || !profile.isolationPerWorkDir()) return []
+  return await pruneRunHomes(rootDir, workDir, keepDir, keep)
+}
+
 export async function pruneRuntimeConfigHomes(
   runtimeKey: IsolatedRuntimeKey,
   rootDir: string,

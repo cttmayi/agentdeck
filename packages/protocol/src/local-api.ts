@@ -214,6 +214,15 @@ export const SubmitRunRequest = z.object({
    */
   resumeFromRunId: z.string().min(1).nullable().optional(),
   /**
+   * ★ D404：**允许与同目录的其他 run 并行**（编排里 `parallel(..., { shareDir: true })` 会带上它）。
+   *
+   * 平台只保证**自己的东西**不打架（受管 home 已按 run 分：技能/设置/凭据/CLI 会话状态）；
+   * **工作目录里的文件**（同名覆盖、共享状态）由编排自己保证——这是使用者明确的边界。
+   *
+   * 只有在运行时配置隔离可用时才允许；否则 run 会失败并说明原因（不静默降级）。
+   */
+  shareDir: z.boolean().optional(),
+  /**
    * D80（2026-10-19）：`skill-draft` 起草 run 的**沉淀目标**（新建 / 更新哪条）。
    *
    * 只在起草 run 上带；随 run 落库（`Run.crystallizeTarget`），供"恢复进行中

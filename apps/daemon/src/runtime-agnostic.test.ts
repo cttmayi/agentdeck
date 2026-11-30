@@ -563,7 +563,8 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
       // ★ 分批第 75 批：隔离生效时技能**不写工作目录**（这正是使用者要的那件事）
       assert.match(
         backend.skillsTargetAtExecute,
-        /codex-config\/[0-9a-f]{16}\/skills$/u,
+        // ★ D404：受管 home = `<root>/<工作目录哈希16>/<run 键>`，技能在它下面的 skills/
+        /codex-config\/[0-9a-f]{16}\/[A-Za-z0-9_-]+\/skills$/u,
         `★ 技能该写进受管 CODEX_HOME：${backend.skillsTargetAtExecute}`,
       )
       assert.deepEqual(

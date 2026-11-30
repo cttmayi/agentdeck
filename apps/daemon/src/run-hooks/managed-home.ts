@@ -35,6 +35,59 @@ export function workDirHomeFor(rootDir: string, workDir: string): string {
 }
 
 /**
+ * 这个 **run** 的受管 home：`<root>/<sha256(workDir) 前 16 位>/<homeKey>`（D404）。
+ *
+ * 为什么还要再分一层：同目录、**同一个 agent** 的两条 run 并发跑时，若共用一份 home，
+ * 打架的不是"配置"（同 agent 同目录写进去的字节一样），而是 home 里那些**每 run 都变**的
+ * 东西——CLI 自己的会话状态（codex 的 sqlite / sessions、claude 的 projects）、以及
+ * 凭据刷新（`auth.json` 会被 CLI 回写）。两个进程同时写这些，轻则报锁冲突、重则一份凭据
+ * 被另一份覆盖。所以每个 run 一份空 home（平台只往里复制两个几 KB 的小文件），
+ * 会话状态自然隔离。
+ *
+ * `homeKey` 只允许 `[A-Za-z0-9_-]`（run id 是 ULID，天然符合）；不合规的键会被拒绝，
+ * 因为它是**目录名**——拼进路径的东西必须白名单。
+ */
+export function runHomeDirFor(rootDir: string, workDir: string, homeKey: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(homeKey)) {
+    throw new Error(`受管 home 的键不合法（只能是字母/数字/下划线/连字符）：${homeKey}`)
+  }
+  return join(workDirHomeFor(rootDir, workDir), homeKey)
+}
+
+/**
+ * 剪掉这个工作目录下**旧 run 的 home**（保留最近 `keep` 份 + 当前这一份）。
+ *
+ * 为什么要剪：每 run 一份 home 之后，`sessions/`、sqlite、凭据副本都会随 run 数增长；
+ * 不剪就是一个只在"跑了很多次"之后才发作的磁盘问题。
+ */
+export async function pruneRunHomes(
+  rootDir: string,
+  workDir: string,
+  keepDir: string | null,
+  keep = 3,
+): Promise<string[]> {
+  const parent = workDirHomeFor(rootDir, workDir)
+  const entries = await readdir(parent, { withFileTypes: true }).catch(() => null)
+  if (entries === null) return []
+  const ours: Array<{ path: string; at: number }> = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const path = join(parent, entry.name)
+    if (keepDir !== null && path === keepDir) continue
+    const info = await stat(path).catch(() => null)
+    ours.push({ path, at: info?.mtimeMs ?? 0 })
+  }
+  ours.sort((a, b) => b.at - a.at)
+  const removed: string[] = []
+  for (const stale of ours.slice(Math.max(0, keep - 1))) {
+    if (await rm(stale.path, { recursive: true, force: true }).then(() => true, () => false)) {
+      removed.push(stale.path)
+    }
+  }
+  return removed
+}
+
+/**
  * 清掉太旧的 per-workdir home。
  *
  * 为什么要清：两个 CLI 都会在 home 里生成会话状态（codex 的 `sessions/` / sqlite /

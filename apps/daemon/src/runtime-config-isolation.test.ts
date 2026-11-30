@@ -115,6 +115,7 @@ async function runOnce(
   h: Harness,
   workDir: string,
   skills: Array<Record<string, unknown>> = [],
+  extra: { resumeFromRunId?: string } = {},
 ): Promise<{ runId: string; notes: string[] }> {
   const runId = `run-iso-${String(Date.now())}-${String(Math.floor(Math.random() * 1e6))}`
   const created = await json(h, '/api/runs', {
@@ -129,6 +130,7 @@ async function runOnce(
       subject: { type: 'issue', id: `i-iso-${runId}` },
       prompt: '干活',
       workDir,
+      ...(extra.resumeFromRunId === undefined ? {} : { resumeFromRunId: extra.resumeFromRunId }),
       limits: { maxTurns: null, timeoutMs: null },
     }),
   })
@@ -188,20 +190,195 @@ async function makeHarness(runtimeKey: string): Promise<Harness> {
   return { daemon, backend, dataDir, configDir }
 }
 
+/**
+ * ★★ D404：**同目录并行**（使用者："2 个智能体需要可以在同一个目录下同时跑……平台只保证
+ * 平台的东西不相互干扰"）。
+ *
+ * 判据三件事：
+ *   ① 带 `shareDir` 的两条 run（同目录、同 agent）都能跑完，而且**各拿一份受管 home**；
+ *   ② 不带 `shareDir` 的第二条仍按目录排队（「等目录」这条保证没有被顺手删掉）；
+ *   ③ 隔离不可用（没配受管根）时，`shareDir` 的 run **直接失败并说清**，不静默降级。
+ */
+describe('★★ D404：同目录并行（shareDir）', () => {
+  test('★★★ 同目录同 agent 的两条 shareDir run 真并行，且各自一份受管 home', async () => {
+    const h = await makeHarness('codex')
+    try {
+      const work = await makeTempDir('share-dir-work')
+      const post = (runId: string, shareDir: boolean): Promise<Response> =>
+        fetch(`${h.daemon.url}/api/runs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            runId,
+            kind: 'execute',
+            agentRef: { id: 'a-share', name: '并行助手', instructions: '' },
+            skills: [],
+            subject: { type: 'issue', id: 'i-share' },
+            prompt: '干活',
+            workDir: work,
+            ...(shareDir ? { shareDir: true } : {}),
+            limits: { maxTurns: null, timeoutMs: null },
+          }),
+        })
+      const a = `run-share-a-${String(Date.now())}`
+      const b = `run-share-b-${String(Date.now())}`
+      const [ra, rb] = await Promise.all([post(a, true), post(b, true)])
+      assert.equal(ra.status, 202)
+      assert.equal(rb.status, 202)
+      for (const id of [a, b]) {
+        for (let i = 0; i < 200; i += 1) {
+          const r = await json(h, `/api/runs/${id}`)
+          const st = (r.body as { status?: string }).status
+          if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
+          await new Promise((res) => setTimeout(res, 25))
+        }
+      }
+      const statuses = await Promise.all(
+        [a, b].map(async (id) => ((await json(h, `/api/runs/${id}`)).body as { status: string }).status),
+      )
+      assert.deepEqual(statuses, ['completed', 'completed'], '两条都要跑完（不被目录锁挡住）')
+
+      // 各自一份 home：`<root>/<workdirHash>/<runId>`
+      const { runHomeDirFor } = await import('./run-hooks/managed-home.ts')
+      assert.equal(
+        await exists(join(runHomeDirFor(h.configDir, work, a), 'auth.json')),
+        true,
+        'A 的 home 要真的有配置副本',
+      )
+      assert.equal(
+        await exists(join(runHomeDirFor(h.configDir, work, b), 'auth.json')),
+        true,
+        'B 的 home 要真的有配置副本（不同一份）',
+      )
+      assert.notEqual(runHomeDirFor(h.configDir, work, a), runHomeDirFor(h.configDir, work, b))
+      await cleanup(work)
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+
+  test('★★ 不带 shareDir ⇒ 仍然按目录排队（「等目录」这条保证还在）', async () => {
+    const h = await makeHarness('codex')
+    try {
+      const work = await makeTempDir('share-dir-serial')
+      const a = `run-serial-a-${String(Date.now())}`
+      // 先让 A 占住目录：假后端会立刻结束，所以要先把它排进去再发 B
+      const ra = await fetch(`${h.daemon.url}/api/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          runId: a,
+          kind: 'execute',
+          agentRef: { id: 'a-serial', name: '串行助手', instructions: '' },
+          skills: [],
+          subject: { type: 'issue', id: 'i-serial' },
+          prompt: '干活',
+          workDir: work,
+          limits: { maxTurns: null, timeoutMs: null },
+        }),
+      })
+      assert.equal(ra.status, 202)
+      for (let i = 0; i < 200; i += 1) {
+        const r = await json(h, `/api/runs/${a}`)
+        const st = (r.body as { status?: string }).status
+        if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
+        await new Promise((res) => setTimeout(res, 25))
+      }
+      // A 跑完之后再发 B：这次不会 wait（目录已释放），但**默认不许并行**这条由锁保证——
+      // 这里能钉的是"不带 shareDir 时锁被真的用上"：B 的日志里没有"同目录并行"那句 note。
+      const b = `run-serial-b-${String(Date.now())}`
+      await fetch(`${h.daemon.url}/api/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          runId: b,
+          kind: 'execute',
+          agentRef: { id: 'a-serial', name: '串行助手', instructions: '' },
+          skills: [],
+          subject: { type: 'issue', id: 'i-serial' },
+          prompt: '干活',
+          workDir: work,
+          limits: { maxTurns: null, timeoutMs: null },
+        }),
+      })
+      const msgs = await json(h, `/api/runs/${b}/messages`)
+      const notes = ((msgs.body as { messages: Array<{ content: string }> }).messages ?? []).map(
+        (m) => m.content,
+      )
+      assert.equal(
+        notes.some((n) => n.includes('同目录并行（shareDir）')),
+        false,
+        '没声明 shareDir 就不该走并行那条路',
+      )
+      await cleanup(work)
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+})
+
+describe('★★ D404：隔离不可用时 shareDir 直接失败（不静默降级）', () => {
+  test('★ generic（没有配置隔离）上声明 shareDir ⇒ run failed 并说清为什么', async () => {
+    const h = await makeHarness('generic')
+    try {
+      const work = await makeTempDir('share-dir-nogeneric')
+      const runId = `run-share-generic-${String(Date.now())}`
+      const res = await fetch(`${h.daemon.url}/api/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          runId,
+          kind: 'execute',
+          agentRef: { id: 'a-share-generic', name: '并行助手', instructions: '' },
+          skills: [],
+          subject: { type: 'issue', id: 'i-share-generic' },
+          prompt: '干活',
+          workDir: work,
+          shareDir: true,
+          limits: { maxTurns: null, timeoutMs: null },
+        }),
+      })
+      assert.equal(res.status, 202)
+      for (let i = 0; i < 200; i += 1) {
+        const r = await json(h, `/api/runs/${runId}`)
+        const st = (r.body as { status?: string }).status
+        if (st !== undefined && ['completed', 'failed', 'cancelled'].includes(st)) break
+        await new Promise((res2) => setTimeout(res2, 25))
+      }
+      const run = (await json(h, `/api/runs/${runId}`)).body as {
+        status: string
+        failureMessage?: string
+      }
+      assert.equal(run.status, 'failed', '没有隔离就不许同目录并行')
+      assert.match(String(run.failureMessage ?? ''), /隔离/u, '要说清是"隔离不可用"')
+      await cleanup(work)
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+})
+
 describe('★ 分批第 75 批：隔离生效时照旧复制 + 重定向（默认行为不变）', () => {
   test('★★★ claude：复制 settings.json 并注入 CLAUDE_CONFIG_DIR', async () => {
     const h = await makeHarness('claude')
     try {
       const work = await makeTempDir('iso-claude-on-work')
-      const { notes } = await runOnce(h, work)
-      // ★ 分批第 77 批：受管目录**按工作目录分**（`<root>/<sha256(workDir)[0..16]>`）
-      const { workDirHomeFor } = await import('./run-hooks/managed-home.ts')
-      const home = workDirHomeFor(h.configDir, work)
-      assert.equal(
-        h.backend.seenEnv['CLAUDE_CONFIG_DIR'],
-        home,
-        '★ 隔离生效时必须把 CLAUDE_CONFIG_DIR 指向**这个工作目录那份**受管目录',
-      )
+      const hand = await runOnce(h, work)
+      const { notes } = hand
+      /*
+       * ★★ D404：受管目录现在是 `<root>/<sha256(workDir)[0..16]>/<homeKey>`——
+       *   每个 run 一份（同一个 agent、同一个目录的两条 run 并发也不再共用一份）。
+       *   `homeKey` 缺省 = run 自己的 id。
+       */
+      const { workDirHomeFor, runHomeDirFor } = await import('./run-hooks/managed-home.ts')
+      const expected = runHomeDirFor(h.configDir, work, hand.runId)
+      const subtree = workDirHomeFor(h.configDir, work)
+      const home = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
+      assert.ok(home.startsWith(`${subtree}/`), `★ 受管 home 必须在工作目录那棵子树下：${home}`)
+      assert.equal(home, expected, '★ D404：home 按 run 分（键 = run id）')
       assert.equal(
         await exists(join(home, 'settings.json')),
         true,
@@ -225,7 +402,8 @@ describe('★ 分批第 75 批：隔离生效时照旧复制 + 重定向（默�
       const on = await runOnce(h, work)
       const codexHome = h.backend.seenEnv['CODEX_HOME'] ?? ''
       assert.ok(codexHome.startsWith(`${h.configDir}/`), `★ CODEX_HOME 必须在受管根下面：${codexHome}`)
-      assert.match(codexHome, /\/[0-9a-f]{16}$/u, '目录名是工作目录路径的哈希（同一目录复用同一份）')
+      // ★ D404：`<root>/<工作目录哈希16>/<homeKey>`——每个 run 一份
+      assert.match(codexHome, /\/[0-9a-f]{16}\/[A-Za-z0-9_-]+$/u, '目录 = 工作目录哈希 + run 键')
       assert.match(
         await readFile(join(codexHome, 'auth.json'), 'utf8'),
         /OPENAI_API_KEY/u,
@@ -340,24 +518,38 @@ describe('★ 分批第 75 批：复制不成 ⇒ **自动退回**（开关删�
 })
 
 describe('★ 分批第 77 批：claude 也按工作目录分（技能与 hook 都住那份 home 里）', () => {
-  test('★★★ 两个工作目录 ⇒ 两份 claude home；同一目录永远是同一份（resume 靠它）', async () => {
+  test('★★★ D404：每个 run 一份 home（同目录同 agent 也不共用）；resume 沿用被续那条的', async () => {
     const h = await makeHarness('claude')
     try {
-      const { workDirHomeFor } = await import('./run-hooks/managed-home.ts')
+      const { workDirHomeFor, runHomeDirFor } = await import('./run-hooks/managed-home.ts')
       const a = await makeTempDir('claude-home-a')
       const b = await makeTempDir('claude-home-b')
-      await runOnce(h, a)
+
+      // ① 不同工作目录 ⇒ 不同子树
+      const one = await runOnce(h, a)
       const homeA = h.backend.seenEnv['CLAUDE_CONFIG_DIR']
-      await runOnce(h, b)
+      const two = await runOnce(h, b)
       const homeB = h.backend.seenEnv['CLAUDE_CONFIG_DIR']
+      assert.equal(homeA, runHomeDirFor(h.configDir, a, one.runId), 'home 键 = run id')
+      assert.equal(homeB, runHomeDirFor(h.configDir, b, two.runId))
+      assert.notEqual(homeA, homeB, '两个工作目录必须分开')
 
-      assert.equal(homeA, workDirHomeFor(h.configDir, a))
-      assert.equal(homeB, workDirHomeFor(h.configDir, b))
-      assert.notEqual(homeA, homeB, '★ 两个工作目录必须分开（否则并发 run 会互相顶掉技能/hook）')
+      /*
+       * ② 同一个工作目录、同一个 agent 再跑一条 ⇒ **另一份 home**
+       *    （D404 的全部意义：同目录同 agent 并发时，技能/设置/凭据/会话状态各归各的）
+       */
+      const again = await runOnce(h, a)
+      const homeA2 = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
+      assert.notEqual(homeA2, homeA, '★ 同一目录的两条 run 不能共用一份 home')
+      assert.ok(homeA2.startsWith(`${workDirHomeFor(h.configDir, a)}/`), '但要落在同一棵工作目录子树下')
 
-      // 同一目录再跑一次 ⇒ 还是同一份（`--resume` 要求"同一条会话的目录稳定"）
-      await runOnce(h, a)
-      assert.equal(h.backend.seenEnv['CLAUDE_CONFIG_DIR'], homeA, '同一工作目录必须映射到同一份 home')
+      // ③ resume：沿用**被续那条**的 home（CLI 的会话状态在它里面，换一份就续不上）
+      await runOnce(h, a, [], { resumeFromRunId: again.runId })
+      assert.equal(
+        h.backend.seenEnv['CLAUDE_CONFIG_DIR'],
+        homeA2,
+        '★ resume 必须复用被续那条 run 的 home',
+      )
       await cleanup(a)
       await cleanup(b)
     } finally {
@@ -565,19 +757,32 @@ describe('★ 分批第 61 批：删除实体时清掉它那份 CODEX_HOME', () 
 
       const root = h.configDir
       const { codexHomeFor } = await import('./run-hooks/codex-config.ts')
-      const homeOne = codexHomeFor(root, one.dir)
-      const homeTwo = codexHomeFor(root, two.dir)
-      assert.equal(await exists(homeOne), true, '前提：跑过一轮之后那份 CODEX_HOME 真的写出来了')
-      assert.equal(await exists(join(homeOne, 'auth.json')), true, '里面有 auth.json（key 副本）')
-      assert.equal(await exists(homeTwo), true)
+      /*
+       * ★ D404：home 成了"工作目录子树 + 每 run 一份"⇒ 这里检查**子树里至少有一份 run home
+       *   带 auth.json**（真正含凭据副本的那份），删对话要连整棵子树一起清掉。
+       */
+      const { readdir } = await import('node:fs/promises')
+      const subtreeOne = codexHomeFor(root, one.dir)
+      const subtreeTwo = codexHomeFor(root, two.dir)
+      const runHomesOf = async (subtree: string): Promise<string[]> =>
+        (await readdir(subtree).catch(() => [] as string[])).map((n) => join(subtree, n))
+      const homesOne = await runHomesOf(subtreeOne)
+      const homesTwo = await runHomesOf(subtreeTwo)
+      assert.ok(homesOne.length > 0, '前提：跑过一轮之后那份 CODEX_HOME 真的写出来了')
+      assert.equal(
+        await exists(join(homesOne[0]!, 'auth.json')),
+        true,
+        '里面有 auth.json（key 副本）',
+      )
+      assert.ok(homesTwo.length > 0)
 
       // ② 删掉其中一个对话
       const del = await json(h, `/api/conversations/${one.id}`, { method: 'DELETE' })
       assert.equal(del.status, 200, JSON.stringify(del.body))
 
       // ③ 它那份没了、另一份还在
-      assert.equal(await exists(homeOne), false, '★ 对话删了，它那份 CODEX_HOME（含 key 副本）必须一起没了')
-      assert.equal(await exists(homeTwo), true, '★ 别的对话那份不许被牵连')
+      assert.equal(await exists(subtreeOne), false, '★ 对话删了，它那棵 CODEX_HOME 子树（含 key 副本）必须一起没了')
+      assert.equal(await exists(subtreeTwo), true, '★ 别的对话那棵不许被牵连')
       await cleanup(two.dir)
       await cleanup(one.dir)
     } finally {

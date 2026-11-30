@@ -2258,6 +2258,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               ...(opts?.resumeFromRunId ? { resumeFromRunId: opts.resumeFromRunId } : {}),
               // 编排任务的工作目录：发起时设定（与「新建任务」同款：null = daemon 自动分配）
               ...(run.workDir ? { workDir: run.workDir } : {}),
+              // ★ D404：编排声明"允许同目录并行"时，节点 run 也带这个标记
+              ...(opts?.shareDir === true ? { shareDir: true } : {}),
               limits: { maxTurns: null, timeoutMs: null },
             })
             const ok = out.status >= 200 && out.status < 300
