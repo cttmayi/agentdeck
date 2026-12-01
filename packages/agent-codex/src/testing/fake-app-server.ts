@@ -26,7 +26,7 @@
  * cwd；turn/start 的 input 文本），而不是断言我们对协议的猜测。
  */
 
-import { writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const SCENARIO = process.env['FAKE_SCENARIO'] ?? 'ok'
@@ -48,6 +48,22 @@ const RESUME_CWD = process.env['FAKE_RESUME_CWD'] ?? ''
  */
 const RESUME_HISTORY_TEXT = process.env['FAKE_RESUME_HISTORY_TEXT'] ?? ''
 const echoFile = process.env['FAKE_RPC_ECHO_FILE']
+/**
+ * 时间线文件（D414）：本进程**启动**与**回 initialize** 各追加一行
+ * `{"pid":…,"tag":"start"|"initialize","at":…}`。
+ *
+ * 为什么要它：D414 的判据是"同一份受管 home 下，第二支的启动必须晚于第一支的
+ * `initialize` 回话"——那是**跨进程的时间先后**，进程内任何断言都量不到。
+ * 真机现场见 `codex-backend.ts` 的 `initGates` 说明。
+ */
+const timelineFile = process.env['FAKE_TIMELINE_FILE']
+/** `initialize` 回话前故意等一会儿（让"串行窗口"宽到能量出来）。 */
+const INIT_DELAY_MS = Number(process.env['FAKE_INIT_DELAY_MS'] ?? 0)
+
+function appendTimeline(tag: string): void {
+  if (!timelineFile) return
+  appendFileSync(timelineFile, `${JSON.stringify({ pid: process.pid, tag, at: Date.now() })}\n`, 'utf8')
+}
 
 // 版本探测（`probe()` 会调 detectVersion）必须**早返回**：否则剧本的帧会
 // 和版本号混在一起，`detectVersion` 取第一行就会拿到剧本的第一帧。
@@ -55,6 +71,8 @@ if (process.argv.includes('--version')) {
   process.stdout.write('codex 0.0.0-fake\n')
   process.exit(0)
 }
+
+appendTimeline('start')
 
 const send = (frame: unknown): void => {
   process.stdout.write(`${JSON.stringify(frame)}\n`)
@@ -399,6 +417,29 @@ rl.on('line', (line) => {
     recordRequest(id, method, params)
     switch (method) {
       case 'initialize':
+        // ★ D414 的两个夹具：
+        //   ① `init-crash` —— 真机那支死掉的样子：还没回话就写 stderr 然后退出
+        //      （真 codex 在 CODEX_HOME 里首次并发建 sqlite 库时就是这样死的；
+        //      平台若只靠超时兜底，要白等满 60 秒才报"没响应"）。
+        //   ② `FAKE_TIMELINE_FILE` + `FAKE_INIT_DELAY_MS` —— 让"回话"这个时刻
+        //      可观测、可控，用来量"第二支是不是等到第一支回话之后才启动"。
+        if (SCENARIO === 'init-crash') {
+          process.stderr.write(
+            `Error: failed to initialize sqlite state runtime under ${process.env['CODEX_HOME'] ?? '<home>'}: ` +
+              `failed to initialize state runtime at ${process.env['CODEX_HOME'] ?? '<home>'}\n`,
+          )
+          process.exitCode = 1
+          setTimeout(() => process.exit(1), 30)
+          break
+        }
+        if (INIT_DELAY_MS > 0) {
+          setTimeout(() => {
+            appendTimeline('initialize')
+            respond(id, { userAgent: 'codex/0.0.0-fake' })
+          }, INIT_DELAY_MS)
+          break
+        }
+        appendTimeline('initialize')
         respond(id, { userAgent: 'codex/0.0.0-fake' })
         break
       case 'thread/start':

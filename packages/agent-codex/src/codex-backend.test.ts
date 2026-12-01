@@ -1,5 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentMessage, ExecOptions } from '@agentdeck/agent-core'
 import { CodexBackend } from './codex-backend.ts'
@@ -696,5 +697,122 @@ describe('CodexBackend（codex app-server 适配器，假 server 上整链跑通
     assert.equal(codexDescriptor().evidence, 'verified')
     assert.equal(codexDescriptor().versions?.verifiedWith?.[0], '0.144.0-alpha.4')
     assert.ok(unverifiedFields().length >= 1, '残余未验证项清单不能消失')
+  })
+})
+
+/**
+ * ★★★ D414：同一份受管 home 的「首次建库」不能并发。
+ *
+ * 真机现场（`01M8S29HNHNCVD2WGN1YF7E3NS` / `01M8S2P6EHACTXYMBTZFJ1GHSA`）：编排第一段是
+ * 「同一个调查员并行两支」，D412 之后两支共用一份受管 home（`CODEX_HOME`），而 codex 的
+ * sqlite 状态库是它自己在那个目录里建的——首次建库两个进程同时干，谁慢谁死：
+ *
+ *   Error: failed to initialize sqlite state runtime under <home>: …
+ *
+ * 并且当时进程 250ms 就退出了，平台却白等满 60 秒超时、只报「没响应」，真原因被埋掉。
+ *
+ * 这里的两条判据都落在**跨进程的时间先后**上（假 app-server 把"启动"与"回 initialize"
+ * 各记一行时间戳到同一个文件）：
+ *   · 同一个 home 的两支 ⇒ 第二支的启动**不早于**第一支的 initialize 回话；
+ *   · 不同 home 的两支 ⇒ 仍然并行（第二支的启动早于第一支的回话）——这条防的是
+ *     "为了省事做成全局串行"，那会把所有 codex run 排成队。
+ */
+describe('★★★ D414：同一受管 home 的启动要串行（首次建库不能并发）', () => {
+  interface TimelineLine {
+    pid: number
+    tag: string
+    at: number
+  }
+
+  async function readTimeline(path: string): Promise<TimelineLine[]> {
+    const text = await readFile(path, 'utf8')
+    return text
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as TimelineLine)
+  }
+
+  /**
+   * 起两支并发 run，返回第一支（启动更早那个进程）的"启动/回话"与第二支的"启动"。
+   *
+   * 假 app-server 每起一个进程写一行 `start`、回 initialize 时写一行 `initialize`；
+   * 两行用同一个 `pid` 串起来。
+   */
+  async function twoRunsTimeline(sameHome: boolean) {
+    const homeA = await makeTempDir('codex-gate-home-a')
+    const homeB = sameHome ? homeA : await makeTempDir('codex-gate-home-b')
+    const timelineFile = join(fake.dataDir, `timeline-${Math.random().toString(36).slice(2)}.jsonl`)
+    const workDirA = await makeTempDir('codex-gate-work-a')
+    const workDirB = await makeTempDir('codex-gate-work-b')
+    try {
+      const { backend, env } = makeBackend({
+        scenario: 'ok',
+        // 缩短不必要，但要保证"回话"晚于"启动"到能量出来
+        extraEnv: { FAKE_TIMELINE_FILE: timelineFile, FAKE_INIT_DELAY_MS: '250' },
+      })
+      const optsA = execOpts({ workDir: workDirA, env: { ...env, CODEX_HOME: homeA } })
+      const optsB = execOpts({ workDir: workDirB, env: { ...env, CODEX_HOME: homeB } })
+      const [, runB] = await Promise.all([run(backend, optsA), run(backend, optsB)])
+      assert.equal(runB.result.status, 'completed', '两支都该跑完（串行只影响启动先后）')
+      const lines = await readTimeline(timelineFile)
+      const starts = lines.filter((l) => l.tag === 'start').sort((x, y) => x.at - y.at)
+      const inits = lines.filter((l) => l.tag === 'initialize')
+      assert.equal(starts.length, 2, `该有两个进程启动：${JSON.stringify(lines)}`)
+      const first = starts[0]!
+      const second = starts[1]!
+      const firstInit = inits.find((l) => l.pid === first.pid)
+      assert.ok(firstInit !== undefined, '第一支该回过 initialize')
+      return { firstStart: first.at, firstInit: firstInit.at, secondStart: second.at }
+    } finally {
+      await cleanup(workDirA)
+      await cleanup(workDirB)
+      await cleanup(homeA)
+      if (!sameHome) await cleanup(homeB)
+    }
+  }
+
+  test('★★ 同一个 CODEX_HOME：第二支要等第一支 initialize 回话之后才启动', async () => {
+    const t = await twoRunsTimeline(true)
+    assert.ok(
+      t.secondStart >= t.firstInit,
+      `第二支起得太早了（第二支启动 ${String(t.secondStart)}，第一支回话 ${String(t.firstInit)}）：` +
+        '两支同时建库正是真机上那支死掉的原因',
+    )
+  })
+
+  test('★★ 不同的 CODEX_HOME：仍然并行（锁按 home 分，不是全局串行）', async () => {
+    const t = await twoRunsTimeline(false)
+    assert.ok(
+      t.secondStart < t.firstInit,
+      `两份不同的 home 不该互相等（第二支启动 ${String(t.secondStart)}，第一支回话 ${String(t.firstInit)}）：` +
+        '全局串行会把所有 codex run 排成队',
+    )
+  })
+
+  /**
+   * ★★ 进程在握手期间就退出 ⇒ 立刻失败并带出真原因。
+   *
+   * 真机上那支 250 毫秒就死了，平台却等满 60 秒超时、只报「服务端没有响应」，
+   * 交付员把"超时"原样写进了未通过文件——误导的正是最该看清的那一行。
+   */
+  test('★★ 握手期间进程退出 ⇒ 立刻失败，报错里要有 stderr 的真原因（不是"超时"）', async () => {
+    const { backend, env } = makeBackend({ scenario: 'init-crash' })
+    const workDir = await makeTempDir('codex-init-crash')
+    try {
+      const startedAt = Date.now()
+      const { result } = await run(backend, execOpts({ workDir, env }))
+      const elapsed = Date.now() - startedAt
+      assert.equal(result.status, 'failed')
+      const text = JSON.stringify(result)
+      assert.match(
+        text,
+        /failed to initialize sqlite state runtime/,
+        `真原因要在结果里（真机日志里那句）：${text.slice(0, 400)}`,
+      )
+      assert.doesNotMatch(text, /超时/, '进程都已经退出了，不该再说"超时/没有响应"')
+      assert.ok(elapsed < 3000, `该立刻失败，实际等了 ${String(elapsed)}ms（原来要等满 60 秒超时）`)
+    } finally {
+      await cleanup(workDir)
+    }
   })
 })

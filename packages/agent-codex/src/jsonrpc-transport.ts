@@ -184,6 +184,32 @@ export class JsonRpcTransport {
     })
   }
 
+  /**
+   * ★ D414：子进程没了 ⇒ 在途请求**立刻**失败（而不是等超时）。
+   *
+   * 现场（真机 `01M8S29HNHNCVD2WGN1YF7E3NS`）：codex 起不来时进程 250ms 就退出，
+   * 而本层只在**超时**时拒绝 ⇒ 那条 `initialize` 白等满 60 秒，使用者看到的是
+   * 「超时——服务端没有响应」，真原因（stderr 里那句 `failed to initialize sqlite
+   * state runtime`）被降级成一行状态，交付员还把"超时"原样写进了未通过文件。
+   * 进程退出是**确定性的失败**，不该按"没回应"处理：退出码与 stderr 由调用方拼进
+   * 错误消息，这里只负责把在途请求一律收掉。
+   *
+   * 幂等：没有在途请求时是空操作（正常收尾时进程也会退出，那时不该报警）。
+   */
+  rejectAll(error: Error): void {
+    const pending = [...this.#pending.values()]
+    this.#pending.clear()
+    for (const p of pending) {
+      clearTimeout(p.timer)
+      p.reject(error)
+    }
+  }
+
+  /** 在途请求数（判据用：进程退出时该被收干净）。 */
+  get pendingCount(): number {
+    return this.#pending.size
+  }
+
   /** 发通知（无 id，不需要响应）。 */
   notify(method: string, params?: unknown): void {
     this.#write({ method, ...(params !== undefined ? { params } : {}) })

@@ -467,6 +467,8 @@ proposed ──┬──▶ auto_approved ──▶ executing ──┬──▶
 │                           + records.jsonl（触发记录，一行一条）
 ├── claude-config/<工作目录哈希>/<agent id>/   claude 的受管配置目录（D78；D412 起按「工作目录 + agent」分）
 ├── codex-config/<工作目录哈希>/<agent id>/    codex 的受管 `CODEX_HOME`（同上；同一 agent 在同一目录共用一份）
+│                                               ⚠️ 同一份 home 的「进程启动 → initialize 回话」由 codex 适配器
+│                                               **串行**（D414：它的 sqlite 状态库首次建库不能并发）
 ├── tool-tmp/               脚本动作的临时目录（每次执行一个子目录，跑完即删）
 └── workspaces/<workspaceId>/
     ├── blobs/<前两位>/<sha256>            内容寻址 blob

@@ -57,6 +57,68 @@ export interface CodexBackendOptions {
 /** interrupt 后等 `turn/completed(interrupted)` 到达的宽限时间。 */
 const INTERRUPT_GRACE_MS = 2000
 
+/**
+ * ★ D414：同一份受管 home 下，「进程启动 → `initialize` 回话」这一段必须**串行**。
+ *
+ * 现场（真机 `01M8S29HNHNCVD2WGN1YF7E3NS` / `01M8S2P6EHACTXYMBTZFJ1GHSA`）：编排的
+ * 第一段是「同一个调查员并行两支」，D412 之后两支共用一份受管 home（`CODEX_HOME`），
+ * 而 codex 的 sqlite 状态库（`state_5` / `logs_2` / `thread_history_1` …）是它**自己**
+ * 在这个目录里建的——**首次建库不能两个进程同时干**：谁先抢到谁活，另一个直接
+ *
+ *   Error: failed to initialize sqlite state runtime under <home>: …
+ *
+ * 然后退出。实测（真 codex 0.157.1，绕开 AgentDeck 直接起 app-server）：
+ *   · 空 home + 两支同时起 ⇒ 8 轮里 5 轮有一支死；三支同时起 ⇒ 一次死两支；
+ *   · 空 home + 把第二支的启动挪到第一支 `initialize` 回话之后 ⇒ 5/5 全绿；
+ *   · 已建过库的 home + 两支同时起 ⇒ 8/8 全绿。
+ * 所以毛病只在**首次建库那一下**，而且它发生在"进程启动到第一次 `initialize` 回复"
+ * 之间（失败那支的 stderr 是启动后 250ms 出来的，不是我们发 RPC 的时候）——临界区
+ * 因此是 `spawnProcessTree` 之前拿锁、`initialize` 回来立刻放，**不是**整个 run。
+ *
+ * 为什么锁在适配器里而不是 daemon 里：这是 codex 进程自己的毛病（claude 没有这个
+ * 东西），平台不该知道；键也就是它自己的 `CODEX_HOME`。
+ *
+ * 覆盖范围：同一个 daemon 进程内的并发 run。受管 home 建在 daemon 的数据目录下，
+ * 同一个 home 只可能被同一个 daemon 用，所以不需要跨进程锁。
+ */
+const initGates = new Map<string, Promise<unknown>>()
+
+/**
+ * 拿这一格 home 的"启动锁"：**等到轮到自己**，再交回一个"放行下一位"的函数。
+ *
+ * 与 `withInitGate` 是同一套排队，只是把 `await` 拆成两半——因为临界区中间夹着
+ * `spawnProcessTree`（同步起进程）与后面的 `initialize`（另一次 await），
+ * 用回调包不住。**调用方必须在所有出口调用交回来的函数**，否则这份 home 后面的
+ * run 会一直排队。
+ */
+async function acquireInitGate(home: string): Promise<() => void> {
+  const prev = initGates.get(home) ?? Promise.resolve()
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  initGates.set(
+    home,
+    prev.then(
+      () => held,
+      () => held,
+    ),
+  )
+  return prev.then(
+    () => release,
+    () => release,
+  )
+}
+
+/**
+ * 这一格 home 的键：`CODEX_HOME` 的真实路径；没注入（关掉隔离）时所有人共用
+ * `~/.codex`，同样要串行——不能因为"没有显式 home"就不加锁。
+ */
+function initGateKeyOf(env: Record<string, string> | undefined): string {
+  const home = env?.['CODEX_HOME']
+  return typeof home === 'string' && home !== '' ? home : '<default-codex-home>'
+}
+
 /** JSON-RPC 帧的防御性字段读取（载荷形状 [未验证]，拿不到就降级不抛）。 */
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
@@ -261,6 +323,17 @@ export class CodexBackend extends ServiceBackendBase {
       },
     )
 
+    // ★ D414：先排到这一格 home 的队首，再起进程——**首次建 sqlite 库不能并发**
+    //   （见文件头 `initGates` 的说明）。临界区到此为止只到 `initialize` 回话，
+    //   之后（thread/start、turn/start、整个 turn）两支照旧并行。
+    const releaseInitGate = await acquireInitGate(initGateKeyOf(opts.env))
+    let initGateReleased = false
+    const releaseGateOnce = (): void => {
+      if (initGateReleased) return
+      initGateReleased = true
+      releaseInitGate()
+    }
+
     try {
       // 如实的**最终**命令行与**沙箱状态**（脱敏逻辑只能有一份，见 ExecOptions）
       opts.onCommandLine?.({
@@ -284,9 +357,30 @@ export class CodexBackend extends ServiceBackendBase {
       handle.process.once('error', (err: Error) => {
         spawnError = err
       })
+      /**
+       * ★ D414：进程没了 ⇒ 在途请求**立刻**失败，别等 60 秒超时。
+       *
+       * 与上面那条串行锁是同一件事的两半：真机上那支死掉时进程 250ms 就退了，
+       * 而传输层只在超时才拒绝 ⇒ 白等满 60 秒，报「超时——服务端没有响应」，
+       * 真原因（stderr 那句 `failed to initialize sqlite state runtime`）被埋掉。
+       * 退出码与 stderr 尾巴在这里拼进错误消息，于是 run 日志、界面、交付员写下的
+       * 未通过文件里都是真原因。
+       *
+       * 正常收尾时这里也会触发一次，但那时没有在途请求 ⇒ 空操作（不会误报）。
+       */
+      void handle.exited.then((exit) => {
+        const lastStderrLine = stderrTail.trim().split('\n').filter(Boolean).at(-1) ?? ''
+        transport.rejectAll(
+          new Error(
+            `codex 服务进程提前退出（exitCode=${String(exit.code ?? 'null')}）：` +
+              `${lastStderrLine === '' ? 'stderr 一个字都没有' : lastStderrLine}`,
+          ),
+        )
+      })
     } catch (err) {
       // 起进程这一步必须翻译成可读错误并抛出（= "run 根本没开始"，daemon 按
       // infra 错误处理）。与 generic 同一套理由（见 generic-backend 的注释）。
+      releaseGateOnce()
       queue.close()
       throw new Error(describeSpawnError(err, this.#descriptor.command, executablePath))
     }
@@ -406,6 +500,8 @@ export class CodexBackend extends ServiceBackendBase {
         //   一次调用 = 一行 `method(参数, 参数)`，与调用栈/日志的常见读法一致
         `initialize（clientInfo.name=${CODEX_SERVER_FACTS.clientName}，version=0.0.0）`,
       )
+      // ★ D414：`initialize` 回来了 ⇒ 库已经建好/打开完毕，后面的人可以进来了
+      releaseGateOnce()
       transport.notify('initialized')
 
       if (opts.resumeSessionId) {
@@ -508,6 +604,9 @@ export class CodexBackend extends ServiceBackendBase {
       }
       turnId = tId
     } catch (err) {
+      // ★ D414：握手失败（含"进程退了没回话"）也要放锁——否则这份 home 后面的
+      //   run 会永远排队（一次失败不该把别人一起卡死）。
+      releaseGateOnce()
       const msg =
         err instanceof JsonRpcServerError
           ? `codex 服务端拒绝了请求：${err.message}（code=${err.code}）`

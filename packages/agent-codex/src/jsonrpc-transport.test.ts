@@ -163,4 +163,31 @@ describe('JsonRpcTransport（JSON-RPC 2.0 帧层）', () => {
     assert.equal(h.sent.length, 0)
     await new Promise((r) => setTimeout(r, 10))
   })
+
+  /**
+   * ★ D414：进程没了 ⇒ 在途请求立刻失败，别等超时。
+   *
+   * 真机现场（`01M8S29HNHNCVD2WGN1YF7E3NS`）：codex 起不来时进程 250ms 就退出，
+   * 而本层原来只在**超时**时拒绝 ⇒ 那条 initialize 白等满 60 秒，日志里写的是
+   * 「超时——服务端没有响应」，真原因（stderr 那句 sqlite 初始化失败）被埋成一行状态。
+   * 这条判据同时钉住"立刻失败"（超时设 30 秒，1 秒内必须已经失败）与"幂等"。
+   */
+  test('★★ D414：进程退出时在途请求立刻失败（不等超时），且可重复调用', async () => {
+    const h = makeHarness()
+    const p = h.transport.request('initialize', {}, { timeoutMs: 30_000 })
+    assert.equal(h.transport.pendingCount, 1, '前提：确实有一条在途请求')
+    const startedAt = Date.now()
+    h.transport.rejectAll(new Error('codex 服务进程提前退出（exitCode=1）：sqlite 初始化失败'))
+    await assert.rejects(p, (err: unknown) => {
+      assert.ok(err instanceof Error && !(err instanceof JsonRpcServerError))
+      assert.match(err.message, /提前退出/)
+      assert.match(err.message, /sqlite 初始化失败/, '真原因要带出来，不能只说"没响应"')
+      return true
+    })
+    assert.ok(Date.now() - startedAt < 1000, '必须是立刻失败，不是等 30 秒超时')
+    assert.equal(h.transport.pendingCount, 0, '在途请求要被收干净')
+    // 再叫一次（正常收尾时进程也会退出）不该抛、也不该有残留
+    h.transport.rejectAll(new Error('又一次'))
+    assert.equal(h.transport.pendingCount, 0)
+  })
 })
