@@ -366,7 +366,7 @@
         </button>
       {:else if run?.status === 'failed'}
         <button type="button" class="btn btn--primary" disabled={busy} onclick={() => void control('retry-step')}>
-          {$t('workflows.retryStep')}
+          {$t('workflows.continueRun')}
         </button>
       {/if}
     </div>

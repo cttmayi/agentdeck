@@ -258,7 +258,10 @@ export const workflowsText = {
   'workflows.runStatusWaitingHuman': { zh: '等你确认', en: 'Waiting for you' },
   'workflows.runStatusDone': { zh: '完成', en: 'Done' },
   'workflows.runStatusFailed': { zh: '失败', en: 'Failed' },
-  'workflows.retryStep': { zh: '重试此步', en: 'Retry step' },
+  // ★ D418（使用者：「那个按钮改成叫「继续」」）：这个词条原来叫 `retryStep`（重试此步）。
+  //   D417 之后那个动作的语义是**整条重跑**（不是接着失败那步跑），按钮上写「继续」更贴人话
+  //   ——键名跟着改，免得"键叫 retry、文案写继续"这种自相矛盾的配对又被后来的人当真。
+  'workflows.continueRun': { zh: '继续', en: 'Continue' },
   'workflows.workDirTitle': { zh: '工作目录', en: 'Work directory' },
   'workflows.noRunYet': { zh: '还没开始跑', en: 'Not started yet' },
   'workflows.parallelRunning': { zh: '并行子步进行中', en: 'Parallel steps running' },
