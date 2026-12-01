@@ -5817,17 +5817,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       if (action === 'retry-step') {
-        // 重试失败步骤：把 failed 步骤重置成 pending，重跑代码
-        // （幂等：done 步骤跳过；重试的这步从 pending 重新提交）
+        /*
+         * 重试：**重新执行整段编排代码**。
+         *
+         * ★ D417（使用者："代码停了一定要重新跑"）：这里原来还要把 `failed` 步骤重置成
+         *   `pending`——因为引擎会"按 seq 复用 done 步骤、只重跑没 done 的那一步"。那个
+         *   "跳过"层已经删掉（它让重跑看起来像接续，而且复用出来的产出是空串），现在
+         *   `executeWorkflow()` 自己在开始处清空步骤链、每一步真跑。所以这里只做两件事：
+         *   确认它是失败状态（活着的运行不许被重试顶掉）、把状态拨回 running 再起引擎。
+         *
+         *   ⚠️ 代价要说清：重试 = 整条重跑（之前的 run 仍留在历史里，但这条运行记录
+         *   只描述这一次执行）。所以它**不是**"从这里接着跑"的按钮。
+         */
         if (run.status !== 'failed') {
           sendJson(res, 400, { error: '只有失败的编排能重试步骤', code: 'workflow_run_not_failed' })
           return
-        }
-        for (const st of run.steps) {
-          if (st.status === 'failed') {
-            st.status = 'pending'
-            st.finishedAt = null
-          }
         }
         run.status = 'running'
         run.error = null

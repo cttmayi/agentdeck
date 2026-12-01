@@ -51,15 +51,6 @@ export interface Env {
 
 const now = (): number => Date.now()
 
-const lastTextOf = (output: string | null | undefined): string => {
-  if (!output) return ''
-  const t = output.trimEnd()
-  let cut = t.lastIndexOf('\n')
-  if (cut >= 0 && t.length - cut < 300) cut = t.lastIndexOf('\n', cut - 1)
-  if (cut > 32000) cut = 32000
-  return (cut > 0 ? t.slice(0, cut) : t).trimEnd()
-}
-
 /** 把一段文本附加到输入后（重写轮的"打回意见"）。 */
 const appendFeedback = (input: string, feedback: string | undefined): string => {
   const f = (feedback ?? '').trim()
@@ -287,9 +278,14 @@ export function makePrimitives(env: Env): Primitives {
          * （界面按它把旧数据的 `flow` 归一成 `agent`，判据钉着这个格式）。
          */
         (await env.nextStep('agent', `执行 · ${name}`, `inline:${name}`, input, null))
-      if (step.status === 'done' && step.runIds.length > 0) {
-        return { result: 'done', message: lastTextOf(await stepOutputCached(step)) }
-      }
+      /*
+       * ★ D417（使用者："代码停了一定要重新跑"）：**这里原来有一句"done 就跳过"**——
+       *   `if (step.status === 'done' && step.runIds.length > 0) return 缓存产出`。
+       *   它让"重跑"看起来像接续（其实引擎没有续跑能力），而且那条路的"缓存产出"
+       *   一直是**空串**（见已删的 `stepOutputCached`）⇒ 跳过等于"拿空产出去继续"，
+       *   真机会撞 loop 的硬闸「执行者这一轮没有产出（空文本），不提交审核」。
+       *   现在一律真执行：重跑就是重跑。
+       */
       await beginStep(env, step)
       const out = await runExecute(
         env,
@@ -694,11 +690,4 @@ export function makePrimitives(env: Env): Primitives {
   }
 
   return { agent, gate, flow, parallel, loop, route }
-}
-
-/** 读一个已完成步骤最后 run 的产出文本（幂等续跑用——缓存为空时返回空）。 */
-async function stepOutputCached(step: WorkflowStep): Promise<string> {
-  // v2 的续跑语义：done 步骤跳过——输出从 run 详情读（由调用方传入缓存）。
-  // 当前实现：done 步骤直接返回空（兜底：重新提交会拿到 output）。
-  return ''
 }

@@ -4,7 +4,7 @@
  * 覆盖：惰性（不 await 不执行）/ await 执行 / Reply 分离 / flow 内部接力 /
  * flow returnIndex（负数）/ parallel 三种形态（广播/派发/多任务/不匹配报错）/
  * loop（pass 出、fail 重写带意见、超轮兜底不挂 run）/ 嵌套（loop 作执行者、
- * 惰性嵌套、内层整体重跑）/ reset 递归 / 幂等续跑（done 步骤跳过）。
+ * 惰性嵌套、内层整体重跑）/ reset 递归 / **重跑 = 真重跑（D417：没有跳过层）**。
  *
  * 测试里绝不调真实 CLI（NFR-T-01）——submit 是假函数。
  */
@@ -671,16 +671,28 @@ test('★ 嵌套：内层 loop 作外层执行者——外层 fail → 内层整
 })
 
 /* ══════════════════════════════════════════════════════════════════
- * 幂等续跑：done 步骤跳过
+ * 重跑 = 真重跑（D417：没有"跳过已完成步骤"这一层）
  * ══════════════════════════════════════════════════════════════════ */
 
-test('★ 幂等续跑：已有 done 步骤（seq 0）——重跑复用不重新提交', async () => {
+/**
+ * ★★★ D417（使用者："没有断点续传，代码停了一定要重新跑"）。
+ *
+ * 原来这里有一条"幂等续跑：已有 done 步骤（seq 0）——重跑复用不重新提交"。那条路
+ * 有两个毛病，所以整层删掉：
+ *   ① 它让"重跑"看起来像接续（引擎其实没有续跑能力：进程内 async 调用，进程一没就完了）；
+ *   ② 复用出来的"缓存产出"一直是**空串**（`stepOutputCached` 恒返回 `''`）⇒ 跳过 =
+ *      "拿空产出继续跑"，真机会撞 loop 的硬闸「执行者这一轮没有产出（空文本）」。
+ *
+ * 现在：一次执行 = 一条干净的步骤链，**每一步都真跑**。这条判据钉两件事：
+ * 旧步骤被清掉（不留"看起来跑过"的残影）、以及那次 run 真的又被提交了一遍。
+ */
+test('★★★ D417：重跑一条运行 = 旧步骤清掉 + 每一步重新提交（不跳过 done 步骤）', async () => {
   const { hooks, submitted } = makeHooks()
   const run1 = freshRun()
   run1.steps.push({
     seq: 0,
     kind: 'flow',
-    label: '已完成步骤',
+    label: '上一次执行留下的步骤',
     nodeId: null,
     prompt: '任务',
     gateText: null,
@@ -690,7 +702,11 @@ test('★ 幂等续跑：已有 done 步骤（seq 0）——重跑复用不重�
     finishedAt: 1,
   })
   await executeWorkflow(run1, `await agent('写作员')`, hooks)
-  assert.equal(submitted.length, 0, 'done 步骤跳过——没有新提交')
+  assert.equal(submitted.length, 1, '每一步都要真跑：不许因为"上次 done"就跳过')
+  assert.equal(run1.steps.length, 1, '旧步骤链要被清掉（这一次执行只有一条步骤）')
+  assert.equal(run1.steps[0]!.label, '执行 · 写作员', '留下的是这一次真正跑的那一步')
+  assert.equal(run1.steps[0]!.status, 'done')
+  assert.equal(run1.steps[0]!.runIds.length, 1, '这一次的 runId 记在它下面')
 })
 
 /* ══════════════════════════════════════════════════════════════════

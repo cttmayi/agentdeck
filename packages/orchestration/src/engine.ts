@@ -36,11 +36,6 @@ function makeStep(
   }
 }
 
-/** 从已有步骤链恢复（续跑：按 seq 复用已完成步骤）。 */
-function findDoneStep(run: WorkflowRun, seq: number): WorkflowStep | undefined {
-  return run.steps.find((s) => s.seq === seq)
-}
-
 /**
  * 执行一段编排代码。
  *
@@ -59,15 +54,23 @@ export async function executeWorkflow(
   const env: Env = {
     run,
     hooks,
-    // 登记步骤（幂等：同 seq 已 done → 复用并跳过——续跑）
+    /**
+     * 登记步骤：**每次执行都新登记一条**（`seq` 在本次执行内递增）。
+     *
+     * ★ D417（使用者："没有断点续传，代码停了一定要重新跑"之后的第二刀）：
+     *   原来这里按 `seq` 找回**上一次执行**留下的步骤，`done` 的直接复用并跳过
+     *   （"幂等续跑"）。两件事让它必须去掉：
+     *   ① 它让"重跑"看起来像接续——而引擎根本没有续跑能力（进程内 async 调用，
+     *      重启即消失），见 `docs/reference/orchestration-api.md` §3.8；
+     *   ② 复用那条路的产出其实是**空串**（`stepOutputCached` 一直返回 `''`），
+     *      于是"跳过"的语义是"拿空产出继续跑"——真机上会撞 loop 的硬闸
+     *      「执行者这一轮没有产出（空文本），不提交审核」，比不跳过更糟。
+     *   现在：一次执行 = 一条干净的步骤链（`run.steps` 在开始处清空），
+     *   每一步真的重跑。历史不进这条记录——那些 run 自己还在（`Run` 记录不删）。
+     */
     nextStep: async (kind, label, nodeId, prompt, gateText) => {
-      const seq = nextSeq++
-      const existing = findDoneStep(run, seq)
-      if (existing && existing.status === 'done') {
-        return existing
-      }
-      const step = existing ?? makeStep(seq, kind, label, nodeId, prompt, gateText)
-      if (!existing) run.steps.push(step)
+      const step = makeStep(nextSeq++, kind, label, nodeId, prompt, gateText)
+      run.steps.push(step)
       return step
     },
     atBoundary: async () => {
@@ -77,6 +80,15 @@ export async function executeWorkflow(
 
   const primitives = makePrimitives(env)
 
+  /*
+   * ★ D417：**这是一个新的执行**——把上一次留下的步骤链清掉。
+   *
+   * 为什么不是"接着上次的步骤链"：引擎没有续跑能力（见上面 `nextStep` 的说明），
+   * 保留旧步骤只会让"这次到底跑了什么"变得要猜（旧 `runIds` 混在新一轮里、
+   * 卡片上看起来像同一步跑了两遍）。清空之后这条记录只描述**这一次**执行；
+   * 上一次那些 run 本身还在，历史不会丢。
+   */
+  run.steps = []
   run.status = 'running'
   run.error = null
   await hooks.persist(run)

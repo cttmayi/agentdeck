@@ -224,41 +224,37 @@ await loop(loop(写作, 审查), gate('请过目'))
 "这一步跑哪个智能体"由 `StepSubmitOptions.agentName` 显式带上。以前把关循环跑过执行者与
 审查员之后，这一步在画面上显示成"审查员在干"。
 
-### 3.8 重跑语义：没有断点续传，只有"已完成步骤跳过"（D415/D416）
+### 3.8 重跑就是重跑：没有断点续传，也没有"跳过已完成步骤"（D415/D416/D417）
 
-> 这一节是为了防止一种很自然的误读——"运行能续跑"听起来像断点续传。
+> 这一节是为了堵住一种很自然的误读——"运行能续跑"听起来像断点续传。
 
-**代码永远是**从头**跑到尾的**。`executeWorkflow(run, code, hooks)` 把编排代码整段交给
+**代码永远是从头跑到尾的**。`executeWorkflow(run, code, hooks)` 把编排代码整段交给
 `AsyncFunction` 执行；代码停在哪、为什么停，重跑时都不记得——不存在"从第 5 行继续"。
 
-让它**看起来**像接续的只有一件事：步骤幂等。
+**也没有"跳过已完成步骤"这一层**（D417 删掉了）。原来 `nextStep` 会按 `seq` 找回上一次
+执行留下的步骤、`done` 的直接复用并返回"缓存产出"，看起来像续跑。删掉它的两个理由：
 
-| 阶段 | 实现 | 重跑时代码走到这里会怎样 |
-|---|---|---|
-| 登记 | `env.nextStep(kind, label, …)` 按 **`seq`** 找回**原有**那一步（`engine.ts`） | 复用原步骤对象，不新建 |
-| 开始 | `beginStep` **只在 `pending` 时**改成 `running`（`primitives.ts`） | 已 `done` 的步骤状态不被改回 |
-| 跳过 | 叶子原语：`if (step.status === 'done' && step.runIds.length > 0)` ⇒ 直接返回**缓存产出** | **不提交新 run**（不花额度、不重做） |
-| 重做 | 状态不是 `done`（`pending` / `failed` / `waiting-human`） | 真的重跑这一步 |
+1. 引擎本来就没有续跑能力——等 gate（`gateWaiters`）与等暂停放行（`resumeWaiters`）都是
+   `server.ts` 里的内存 Map，进程一没就没了；"跳过"只是**幻觉**，会让人以为能接续；
+2. 那条复用路径的"缓存产出"一直是**空串**（`stepOutputCached` 恒返回 `''`）⇒ 跳过 =
+   "拿空产出继续跑"，真机会撞 loop 的硬闸「执行者这一轮没有产出（空文本），不提交审核」。
 
-实测（真引擎 + 假 hooks，2026-12）过"重跑一遍代码"到底提交了几条新 run：
+现在的语义（`engine.ts`）：**一次执行 = 一条干净的步骤链**。
 
-| 情形 | 提交的新 run |
+| 动作 | 行为 |
 |---|---|
-| 已 `done` 的顶层 `agent(...)` | 0 |
-| 已 `done` 的 `flow` / `parallel` / `loop` 整块 | 0（容器步 `done` ⇒ 内部各 agent 拿缓存产出） |
-| 卡在**独立 `gate`**（`await gate('…')`） | 只补跑它**后面**的步骤 |
-| 卡在**把关循环里的 gate** | **1 条新的执行者 run**——容器步没 `done`，`loop` 的轮次结构活在闭包里，会**从第 1 轮重来** |
+| 引擎开始执行 | `run.steps` 清空、状态 `running`、落盘 |
+| `nextStep` | 每次登记都新建步骤（`seq` 在本次执行内递增），**不找回、不复用** |
+| 每一步 | 一律真跑（`agent` / `flow` / `parallel` / `loop` / `route` / `gate` 都一样） |
+| 上一次的 run | 仍然在 `Run` 记录里（历史不删），但**不再挂在这条运行记录的步骤上** |
 
-**由此得到两条硬结论**：
+**daemon 重启之后没有任何"接着跑"的路径**：启动时对账把 `running` / `paused` /
+`waiting-human` 一律标成 `failed`（`workflows.ts` 的 `reconcileInterruptedWorkflowRun`），
+理由写明「这次运行到此为止，要接着做请重新发起一次编排」——**不引导用「重试步骤」**
+（它的语义是"整条重跑"，代价写在按钮上看不出来）。
 
-1. `flow` / `parallel` / `loop` / `route` 这些**容器**没有细粒度跳过：容器步没完成
-   ⇒ 容器内部从头执行（`loop` 是整轮重来）。所以"跳过"只发生在**步骤**这一层。
-2. **daemon 重启（或进程异常退出）之后不存在任何"接着跑"的路径**：等 gate 的那一下
-   ／暂停放行的那一下都是 `server.ts` 里的内存 Map（`gateWaiters` / `resumeWaiters`），
-   随进程消失。所以启动时对账把 `running` / `paused` / `waiting-human` 一律标成
-   `failed`（`workflows.ts` 的 `reconcileInterruptedWorkflowRun`），理由写明
-   「这次运行到此为止，要接着做请重新发起一次编排」——**不引导用「重试步骤」**
-   （那个按钮在容器里会重跑一大块，代价写在按钮上看不出来）。
+**`POST /api/workflow-runs/:id/retry-step`**：只认 `failed`，做的是"状态拨回 running +
+重新执行整段代码"（不再重置步骤状态——引擎自己会清）。**它是"整条重跑"，不是"从失败那步接着跑"。**
 
 ## 4. 与主流编排对比（摘要）
 
