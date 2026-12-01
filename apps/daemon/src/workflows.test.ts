@@ -459,7 +459,10 @@ describe('★★★ D415：重启打断的运行要对账', () => {
       assert.equal(run.status, 'failed', `${status} 该变成 failed`)
       assert.equal(run.updatedAt, 999)
       assert.match(String(run.error), /daemon 重启时/, `理由要说是重启干的：${String(run.error)}`)
-      assert.match(String(run.error), /重试步骤/, '要指明下一步怎么办（唯一出口是重试）')
+      // ★ D416：**不点名让人去点「重试步骤」**——那个动作对把关循环里的 gate 会
+      //   从第 1 轮重来（重新写一遍、花额度），按钮上写不出这个差别。
+      assert.doesNotMatch(String(run.error), /重试步骤/, '不许引导人去点重试（D416）')
+      assert.match(String(run.error), /重新发起一次编排/, '要说清唯一的正路：重新发起')
       // 停在半路的步骤也要收口——否则卡片还画着"进行中/等你确认"
       assert.equal(run.steps[0]!.status, 'failed', `${status} 那次停住的步骤该一起标失败`)
       assert.equal(run.steps[0]!.finishedAt, 999)

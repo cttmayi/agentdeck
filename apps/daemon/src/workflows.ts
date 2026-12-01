@@ -547,10 +547,17 @@ export async function saveWorkflowRun(dir: string, run: WorkflowRun): Promise<vo
  * 矛盾的状态里（使用者 2026-12-01 撞到：23:33 进 gate → 23:37 重启 → 23:38 点了否决，
  * 记录变成 `running` + `gateFeedback: NO`，之后一步都没动）。
  *
- * 处置：状态改 `failed`、写清"为什么不能继续 + 下一步按重试"，并把停在中途的步骤
- * （`running` / `waiting-human`）一起标 `failed`——那样运行画面会显示失败原因，而
- * 「重试步骤」这条既有路径（`retry-step` 只认 failed，会把 failed 步骤重置成 pending
- * 再重新起引擎）正好成为唯一的恢复正常出口。
+ * 处置：状态改 `failed`、把停在中途的步骤（`running` / `waiting-human`）一起标
+ * `failed`，理由里只说清"这次运行到此为止，要接着做就重新发起一次编排"。
+ *
+ * ★ D416（使用者："就当做「失败」，不用「重试此步」"）：**不引导人去点「重试步骤」。**
+ *   那个动作并没有"接着等"的能力——它是把编排代码重跑一遍、靠步骤 `seq` 跳过已完成
+ *   的（实测：顶层 `agent(...)` 与已完成的容器都不重跑，0 提交）：
+ *     · 卡住的是**独立 gate** ⇒ 前面的步骤跳过、gate 重新等，确实等于接着往下走；
+ *     · 卡住的是**把关循环里的 gate**（真机上那条就是）⇒ 轮次状态活在 loop 的闭包里，
+ *       会**从第 1 轮重来**：执行者重新写一遍（新 run、花真实额度）。
+ *   同一个按钮在两种情况下代价差一个数量级，而按钮上写不出这个差别 ⇒ 与其教人去点它，
+ *   不如把被打断的运行当**失败**收口：想接着做就重新发起一次编排（决定权在人手上）。
  *
  * 是**纯函数式改写**（只改传进来的这一条，落盘由调用方决定顺序），这样判据可以
  * 直接量、不必起 daemon。
@@ -562,15 +569,15 @@ export function reconcileInterruptedWorkflowRun(run: WorkflowRun, now: number): 
     const waiting = run.steps.find((s) => s.status === 'waiting-human')
     reason =
       `daemon 重启时这条编排正停在「等人确认」${waiting ? `（${waiting.label}）` : ''}——` +
-      `那次等待只存在于上一个进程里，已经不可能被放行。按「重试步骤」重新跑。`
+      `那次等待只存在于上一个进程里，已经不可能被放行。这次运行到此为止，要接着做请重新发起一次编排。`
   } else if (status === 'paused') {
     reason =
       'daemon 重启时这条编排处于暂停状态——继续下去的那一环只存在于上一个进程里。' +
-      '按「重试步骤」重新跑。'
+      '这次运行到此为止，要接着做请重新发起一次编排。'
   } else if (status === 'running') {
     reason =
       'daemon 重启时这条编排还在跑——执行它的引擎随上一个进程一起没了，它不会自己继续。' +
-      '按「重试步骤」重新跑。'
+      '这次运行到此为止，要接着做请重新发起一次编排。'
   }
   if (reason === null) return false
 
