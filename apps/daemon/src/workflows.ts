@@ -535,6 +535,57 @@ export async function saveWorkflowRun(dir: string, run: WorkflowRun): Promise<vo
   await writeWorkflowRunFile(dir, run)
 }
 
+/**
+ * ★ D415：daemon 启动、把运行记录读出来之后，**先把"上个进程留下的还活着"的运行标成
+ * 失败**（`running` / `paused` / `waiting-human`），返回被改的那几条与理由。
+ *
+ * 为什么必须这么做（真机现场）：引擎 `executeWorkflow()` 是**进程内**的 async 调用，
+ * 等人在 gate 上确认的那一下靠 `server.ts` 里的 `gateWaiters`（一个内存 Map）——
+ * 两者都随进程一起消失。而启动时原来只是把 `workflow-runs/*.json` **原样读回来**、
+ * 一个字都不对账 ⇒ 运行画面照旧显示「等你确认」并给出通过/否决按钮，点了接口还回
+ * 200、把记录改成"已通过 / 运行中"，实际谁也不会被唤醒：那条编排永远停在一个自相
+ * 矛盾的状态里（使用者 2026-12-01 撞到：23:33 进 gate → 23:37 重启 → 23:38 点了否决，
+ * 记录变成 `running` + `gateFeedback: NO`，之后一步都没动）。
+ *
+ * 处置：状态改 `failed`、写清"为什么不能继续 + 下一步按重试"，并把停在中途的步骤
+ * （`running` / `waiting-human`）一起标 `failed`——那样运行画面会显示失败原因，而
+ * 「重试步骤」这条既有路径（`retry-step` 只认 failed，会把 failed 步骤重置成 pending
+ * 再重新起引擎）正好成为唯一的恢复正常出口。
+ *
+ * 是**纯函数式改写**（只改传进来的这一条，落盘由调用方决定顺序），这样判据可以
+ * 直接量、不必起 daemon。
+ */
+export function reconcileInterruptedWorkflowRun(run: WorkflowRun, now: number): boolean {
+  const status = run.status as string
+  let reason: string | null = null
+  if (status === 'waiting-human') {
+    const waiting = run.steps.find((s) => s.status === 'waiting-human')
+    reason =
+      `daemon 重启时这条编排正停在「等人确认」${waiting ? `（${waiting.label}）` : ''}——` +
+      `那次等待只存在于上一个进程里，已经不可能被放行。按「重试步骤」重新跑。`
+  } else if (status === 'paused') {
+    reason =
+      'daemon 重启时这条编排处于暂停状态——继续下去的那一环只存在于上一个进程里。' +
+      '按「重试步骤」重新跑。'
+  } else if (status === 'running') {
+    reason =
+      'daemon 重启时这条编排还在跑——执行它的引擎随上一个进程一起没了，它不会自己继续。' +
+      '按「重试步骤」重新跑。'
+  }
+  if (reason === null) return false
+
+  for (const step of run.steps) {
+    if (step.status === 'running' || step.status === 'waiting-human') {
+      step.status = 'failed'
+      step.finishedAt = now
+    }
+  }
+  run.status = 'failed'
+  run.error = reason
+  run.updatedAt = now
+  return true
+}
+
 /** 落盘路径（给启动日志与测试用；别在别处自己拼路径）。 */
 export {
   legacyWorkflowsPath,

@@ -12,6 +12,7 @@ import {
   loadWorkflowRuns,
   loadWorkflows,
   parseWorkflowInput,
+  reconcileInterruptedWorkflowRun,
   removeWorkflow,
   resolveTaskInput,
   saveWorkflow,
@@ -433,5 +434,71 @@ describe('D293：parseWorkflowInput（接口侧的严格解析）', () => {
     })
     assert.equal(resolved.mode, 'optional')
     assert.equal(resolved.hint, '写成周报')
+  })
+})
+
+/**
+ * ★★★ D415：daemon 重启后，上个进程留下的"还活着"的运行要被标成失败。
+ *
+ * 使用者 2026-12-01 的现场：编排停在 gate 等人确认，重启 daemon，再点「否决」——
+ * 接口回 200、记录被改成 `running` + `gateFeedback: NO`，然后一步都没动：引擎与
+ * `gateWaiters`（内存 Map）随旧进程一起没了，而启动时原来只是把运行记录**原样读回**。
+ * 于是运行画面永远显示「等你确认」，点按钮假成功。
+ *
+ * 这条判据钉的是**改写本身**（纯函数，好量）：状态、步骤、理由、幂等。
+ */
+describe('★★★ D415：重启打断的运行要对账', () => {
+  test('★★ running / paused / waiting-human 三种都标成 failed，并说清为什么不能继续 + 下一步', () => {
+    for (const status of ['running', 'paused', 'waiting-human'] as const) {
+      const run = freshRun()
+      run.status = status
+      run.steps = [
+        { seq: 0, kind: 'gate', label: '确认 · 文章已完成', nodeId: null, prompt: null, gateText: '文章已完成，请过目', runIds: [], status: 'waiting-human', startedAt: 1, finishedAt: null },
+      ]
+      assert.equal(reconcileInterruptedWorkflowRun(run, 999), true, `${status} 该被对账`)
+      assert.equal(run.status, 'failed', `${status} 该变成 failed`)
+      assert.equal(run.updatedAt, 999)
+      assert.match(String(run.error), /daemon 重启时/, `理由要说是重启干的：${String(run.error)}`)
+      assert.match(String(run.error), /重试步骤/, '要指明下一步怎么办（唯一出口是重试）')
+      // 停在半路的步骤也要收口——否则卡片还画着"进行中/等你确认"
+      assert.equal(run.steps[0]!.status, 'failed', `${status} 那次停住的步骤该一起标失败`)
+      assert.equal(run.steps[0]!.finishedAt, 999)
+    }
+  })
+
+  test('★★ 等人确认那条要把"在等什么"写进理由（使用者一眼知道卡在哪一步）', () => {
+    const run = freshRun()
+    run.status = 'waiting-human'
+    run.steps = [
+      { seq: 0, kind: 'gate', label: '确认 · 选题表', nodeId: null, prompt: null, gateText: '选题表对不对', runIds: [], status: 'waiting-human', startedAt: 1, finishedAt: null },
+    ]
+    reconcileInterruptedWorkflowRun(run, 999)
+    assert.match(String(run.error), /等人确认/)
+    assert.match(String(run.error), /确认 · 选题表/)
+  })
+
+  test('★ 已经收口的运行一个字都不动（done / failed 不该被重启改写）', () => {
+    for (const status of ['done', 'failed'] as const) {
+      const run = freshRun()
+      run.status = status
+      run.updatedAt = 2
+      run.error = status === 'failed' ? '原本的失败原因' : null
+      run.steps = [
+        { seq: 0, kind: 'agent', label: '执行 · 甲', nodeId: 'a', prompt: 'p', gateText: null, runIds: [], status: 'done', startedAt: 1, finishedAt: 2 },
+      ]
+      assert.equal(reconcileInterruptedWorkflowRun(run, 999), false, `${status} 不该被动`)
+      assert.equal(run.status, status)
+      assert.equal(run.error, status === 'failed' ? '原本的失败原因' : null)
+      assert.equal(run.updatedAt, 2)
+    }
+  })
+
+  test('★ 幂等：对账过一遍再对一遍什么都不改（重启两次也只说一次）', () => {
+    const run = freshRun()
+    run.status = 'running'
+    assert.equal(reconcileInterruptedWorkflowRun(run, 999), true)
+    const snapshot = structuredClone(run)
+    assert.equal(reconcileInterruptedWorkflowRun(run, 1000), false)
+    assert.deepEqual(run, snapshot)
   })
 })

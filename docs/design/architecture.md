@@ -463,6 +463,9 @@ proposed ──┬──▶ auto_approved ──▶ executing ──┬──▶
 ├── workflows/<workflowId>/ ★ 一条编排 = 一个目录（D224）：workflow.json（不含代码）+ main.js
 │                           + agents/<名字>/（**编排内建智能体**，D234；与 agents/<名字>/ 同形）
 ├── workflow-runs/<runId>.json  编排运行记录（一条运行一个文件）
+│                               ⚠️ 启动时**对账**（D415）：上个进程留下的 `running` /
+│                               `paused` / `waiting-human` 一律标成 `failed` 并写清理由
+│                               ——引擎与等 gate 的等待器都在进程内存里，重启后已经没了
 ├── schedules/<scheduleId>/ ★ 一条定时任务 = 一个目录（D225）：schedule.json（配置）+ task.md（任务正文）
 │                           + records.jsonl（触发记录，一行一条）
 ├── claude-config/<工作目录哈希>/<agent id>/   claude 的受管配置目录（D78；D412 起按「工作目录 + agent」分）

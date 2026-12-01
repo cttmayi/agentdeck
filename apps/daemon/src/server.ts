@@ -93,6 +93,7 @@ import {
   executeWorkflow,
   loadWorkflowRuns,
   loadWorkflows,
+  reconcileInterruptedWorkflowRun,
   resolveTaskInput,
   removeWorkflow,
   saveWorkflow,
@@ -1373,6 +1374,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   }
   for (const e of wfLoaded.errors) warn(`编排读取：${e}`)
   for (const e of wrLoaded.errors) warn(`运行记录读取：${e}`)
+
+  /**
+   * ★ D415：**先把上个进程留下的"还活着"的运行标成失败**（`running` / `paused` /
+   *   `waiting-human`）——引擎与 gate 等待器都是进程内的，重启后它们已经没了。
+   *
+   * 不对账的后果（使用者 2026-12-01 撞到）：运行画面照旧显示「等你确认」，点了接口
+   * 还回 200、把记录改成"已通过 / 运行中"，而谁也不会被唤醒——那条编排永远停在
+   * 自相矛盾的状态里。理由与判据见 `workflows.ts` 的 `reconcileInterruptedWorkflowRun`。
+   */
+  const interruptedRuns: WorkflowRun[] = []
+  for (const r of workflowRuns) {
+    if (reconcileInterruptedWorkflowRun(r, Date.now())) interruptedRuns.push(r)
+  }
+  for (const r of interruptedRuns) {
+    await saveWorkflowRun(options.dataDir, r)
+    warn(`编排运行 ${r.id} 被 daemon 重启打断，已标成失败：${String(r.error)}`)
+  }
 
   /** 落盘一条运行记录（引擎每步会调它——只写这一条的那个文件）。 */
   async function persistWorkflowRun(run: WorkflowRun): Promise<void> {
