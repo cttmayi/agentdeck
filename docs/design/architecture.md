@@ -1717,6 +1717,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | ~~`invalidAttempts` 计数器~~ | ⚠️ **已退场（2026-11，D125）**：它数的是"判决不合规重试过几次"，判决退场后连同计数器一起删了 | — |
 | `Run.attempt` / `maxAttempts` | 落了库，但**没有消费方** | 重试是**新建 run**，不是 attempt+1；这两个字段目前是纯记录 |
 | `ManagedPaths.files` | 恒为空数组（只有 `dirs` 有生产者） | runtime 描述表要声明"平台注入的单个文件"时这条路径还没接通 |
+| **编排运行不能跨重启续跑**（D415/D416） | 引擎 `executeWorkflow()` 是**进程内**的 async 调用，等 gate（`gateWaiters`）与等暂停放行（`resumeWaiters`）都是内存 Map——进程一没，那条运行**没有任何"接着跑"的路径**（"续跑"在实现上只是**已完成步骤跳过**，不是断点续传，见 `reference/orchestration-api.md` §3.8）。启动时把 `running`/`paused`/`waiting-human` 一律标 `failed` 并写清理由 | 明确的范围决定，**不是待办**：被打断的运行只当失败，要接着做就**重新发起一次编排**。⚠️ 同一条编排在**容器**里（`flow`/`parallel`/`loop`）没有细粒度跳过——容器步没完成时内部从头执行，`loop` 从第 1 轮重来（重试会真花额度） |
 | 远端 `/api/records` | **只存内存**（裁剪到 5000 条） | 重启即丢，`/api/stats` 是进程内统计。刻意的：它只是统计 |
 | 远端若干端点 | `/api/third-party/query`、`/api/stats`、`/api/plugins/{name}/secrets` 无 Web 消费者 | 预留的接口面 |
 | `ref/` 参考材料 | 对上游（Multica，自定义许可）行为的描述 | 本项目 **clean-room**，**不得复制其源码** |

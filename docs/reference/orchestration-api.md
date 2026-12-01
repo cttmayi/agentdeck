@@ -224,6 +224,42 @@ await loop(loop(写作, 审查), gate('请过目'))
 "这一步跑哪个智能体"由 `StepSubmitOptions.agentName` 显式带上。以前把关循环跑过执行者与
 审查员之后，这一步在画面上显示成"审查员在干"。
 
+### 3.8 重跑语义：没有断点续传，只有"已完成步骤跳过"（D415/D416）
+
+> 这一节是为了防止一种很自然的误读——"运行能续跑"听起来像断点续传。
+
+**代码永远是**从头**跑到尾的**。`executeWorkflow(run, code, hooks)` 把编排代码整段交给
+`AsyncFunction` 执行；代码停在哪、为什么停，重跑时都不记得——不存在"从第 5 行继续"。
+
+让它**看起来**像接续的只有一件事：步骤幂等。
+
+| 阶段 | 实现 | 重跑时代码走到这里会怎样 |
+|---|---|---|
+| 登记 | `env.nextStep(kind, label, …)` 按 **`seq`** 找回**原有**那一步（`engine.ts`） | 复用原步骤对象，不新建 |
+| 开始 | `beginStep` **只在 `pending` 时**改成 `running`（`primitives.ts`） | 已 `done` 的步骤状态不被改回 |
+| 跳过 | 叶子原语：`if (step.status === 'done' && step.runIds.length > 0)` ⇒ 直接返回**缓存产出** | **不提交新 run**（不花额度、不重做） |
+| 重做 | 状态不是 `done`（`pending` / `failed` / `waiting-human`） | 真的重跑这一步 |
+
+实测（真引擎 + 假 hooks，2026-12）过"重跑一遍代码"到底提交了几条新 run：
+
+| 情形 | 提交的新 run |
+|---|---|
+| 已 `done` 的顶层 `agent(...)` | 0 |
+| 已 `done` 的 `flow` / `parallel` / `loop` 整块 | 0（容器步 `done` ⇒ 内部各 agent 拿缓存产出） |
+| 卡在**独立 `gate`**（`await gate('…')`） | 只补跑它**后面**的步骤 |
+| 卡在**把关循环里的 gate** | **1 条新的执行者 run**——容器步没 `done`，`loop` 的轮次结构活在闭包里，会**从第 1 轮重来** |
+
+**由此得到两条硬结论**：
+
+1. `flow` / `parallel` / `loop` / `route` 这些**容器**没有细粒度跳过：容器步没完成
+   ⇒ 容器内部从头执行（`loop` 是整轮重来）。所以"跳过"只发生在**步骤**这一层。
+2. **daemon 重启（或进程异常退出）之后不存在任何"接着跑"的路径**：等 gate 的那一下
+   ／暂停放行的那一下都是 `server.ts` 里的内存 Map（`gateWaiters` / `resumeWaiters`），
+   随进程消失。所以启动时对账把 `running` / `paused` / `waiting-human` 一律标成
+   `failed`（`workflows.ts` 的 `reconcileInterruptedWorkflowRun`），理由写明
+   「这次运行到此为止，要接着做请重新发起一次编排」——**不引导用「重试步骤」**
+   （那个按钮在容器里会重跑一大块，代价写在按钮上看不出来）。
+
 ## 4. 与主流编排对比（摘要）
 
 | 主流模式 | AgentDeck 实现 |
