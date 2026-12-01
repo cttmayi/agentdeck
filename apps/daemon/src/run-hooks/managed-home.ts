@@ -57,6 +57,22 @@ export function runHomeDirFor(rootDir: string, workDir: string, homeKey: string)
 }
 
 /**
+ * **agent id → 受管 home 的键**（D413）。
+ *
+ * 普通账号智能体的 id 是 ULID，直接能用；但**编排内建智能体**的 id 是
+ * `inline:<编排id>/<id>`——里面有 `:` 和 `/`，直接当目录名会被 `runHomeDirFor` 拒绝，
+ * 整条 run 当场失败（真机：`受管 home 的键不合法（只能是字母/数字/下划线/连字符）`）。
+ *
+ * 所以：合规就原样用；不合规就 **`inl-` + sha256 前 16 位**——稳定（同一个内建智能体
+ * 永远同一个键 ⇒ 同一份 home）、安全（只含字母数字和连字符）、也不至于长得像 ULID。
+ */
+export function homeKeyForAgent(agentRefId: string): string {
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(agentRefId)) return agentRefId
+  const hash = createHash('sha256').update(agentRefId).digest('hex').slice(0, 16)
+  return `inl-${hash}`
+}
+
+/**
  * 清掉太旧的 per-workdir home。
  *
  * 为什么要清：两个 CLI 都会在 home 里生成会话状态（codex 的 `sessions/` / sqlite /

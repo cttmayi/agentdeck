@@ -238,6 +238,65 @@ async function makeHarness(
  *   ② 同目录、**不同任务** ⇒ 排队（「等目录」这条保证没有被顺手删掉）；
  *   ③ 隔离不可用 ⇒ 同任务的并行分支**降级成串行**（不静默并行）。
  */
+describe('★★ D413：编排内建智能体（`inline:<编排id>/<id>`）的受管 home 键必须安全', () => {
+  test('★ 内建智能体的 id 不能直接当目录名 ⇒ 哈希成 inl-<16>，且稳定', async () => {
+    const { homeKeyForAgent, runHomeDirFor } = await import('./run-hooks/managed-home.ts')
+    const inlineId = 'inline:01M8M79MS951BKXX8GSPHHRSZJ/01M8M79MSBRWGSD0CS66C2WP9X'
+    const key = homeKeyForAgent(inlineId)
+    assert.match(key, /^inl-[0-9a-f]{16}$/u, `不安全的 id 要哈希：${key}`)
+    assert.equal(homeKeyForAgent(inlineId), key, '同一个内建智能体必须永远同一个键（才能共用 home）')
+    assert.doesNotThrow(() => runHomeDirFor('/root', '/ws/a', key))
+    // 原本会抛（`:` 与 `/` 都在键里）
+    assert.throws(() => runHomeDirFor('/root', '/ws/a', inlineId), /不合法/)
+    // 普通 ULID 原样使用
+    assert.equal(homeKeyForAgent('01M8PJ49Z5W4Q1W6RZ6XW8YJYJ'), '01M8PJ49Z5W4Q1W6RZ6XW8YJYJ')
+  })
+
+  test('★★ 走真实编排路径：内建智能体的 run 能跑完（不再因 home 键失败）', async () => {
+    const h = await makeHarness('codex')
+    try {
+      const made = await json(h, '/api/workflows', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: `内建人 home 键-${String(Date.now())}`,
+          code: ["await flow([agent('写作员')], '{{task}}')", ''].join('\n'),
+          inlineAgents: [{ name: '写作员', instructions: '写。' }],
+        }),
+      })
+      assert.ok([200, 201].includes(made.status), JSON.stringify(made.body))
+      const workflowId =
+        (made.body as { workflow?: { id: string } }).workflow?.id ??
+        (made.body as { id?: string }).id
+      assert.ok(workflowId, JSON.stringify(made.body))
+      const started = await json(h, `/api/workflows/${workflowId}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: '做点事' }),
+      })
+      assert.ok([200, 201].includes(started.status), JSON.stringify(started.body))
+      // 等编排跑完（假后端）
+      for (let i = 0; i < 200; i += 1) {
+        const runs = (await json(h, '/api/runs')).body as { runs: Array<{ status: string }> }
+        if (runs.runs.length > 0 && runs.runs.every((r) => ['completed', 'failed', 'cancelled'].includes(r.status))) break
+        await new Promise((res) => setTimeout(res, 25))
+      }
+      const runs = (await json(h, '/api/runs')).body as {
+        runs: Array<{ status: string; failureMessage?: string }>
+      }
+      const failed = runs.runs.filter((r) => r.status === 'failed')
+      assert.equal(
+        failed.length,
+        0,
+        `内建智能体的 run 不该失败：${failed.map((r) => r.failureMessage ?? '').join(' | ')}`,
+      )
+    } finally {
+      await h.daemon.close()
+      await cleanup(h.dataDir)
+    }
+  })
+})
+
 describe('★★ D405：同目录按任务持锁', () => {
 
   test('★★★ 同一任务的并行分支**共享**这把锁（真实编排路径：节点 run 带编排运行 id）', async () => {

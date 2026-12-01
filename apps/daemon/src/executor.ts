@@ -45,6 +45,7 @@ import {
   syncRuntimeConfig,
 } from './run-hooks/runtime-config.ts'
 import { defaultIsolationDeps, isolationRootFor, profileFor } from './run-hooks/runtime-profile.ts'
+import { homeKeyForAgent } from './run-hooks/managed-home.ts'
 import { DEFAULT_LOCALE } from '@agentdeck/i18n'
 
 /**
@@ -1037,7 +1038,9 @@ export class RunExecutor {
            *   都是 tmp+rename 原子替换）：同一个 agent 的并发 run 因此互相是 no-op，
            *   既不会重写正在被读的文件，也不会把"改过的配置"冲掉。
            */
-          const homeKey = run.agentId as string
+          // ★ D413：编排内建智能体的 id 是 `inline:<编排id>/<id>`（含 `:` 与 `/`），
+          //   不能直接当目录名——`homeKeyForAgent` 会把它哈希成 `inl-<16位>`。
+          const homeKey = homeKeyForAgent(run.agentId as string)
           this.#homeActive.set(homeKey, (this.#homeActive.get(homeKey) ?? 0) + 1)
           const sync = await syncRuntimeConfig({
             runtimeKey,
@@ -1127,7 +1130,7 @@ export class RunExecutor {
               : {}),
           })),
           // ★ D412：同一个 home 上还有别的 run 在跑 ⇒ **不剪**（只增不删）
-          { prune: this.#activeOnHome(run.agentId as string) <= 1 },
+          { prune: this.#activeOnHome(homeKeyForAgent(run.agentId as string)) <= 1 },
         )
         injectedSkills = skillSync.written
         // 对账结果要进日志：被摘掉的技能消失了、以及规范化改了什么，
