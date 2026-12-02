@@ -15,7 +15,8 @@
 2. **实时**：边说边出字（不是说完才出一段）。
 3. **中文识别要强**。
 4. **中英混说**（"昨天是 Monday，today is 礼拜二"这种）要能直接通吃。
-5. 专有名词矫正：确定性替换表（可回显"纠正了几处"）。
+5. ~~专有名词矫正：确定性替换表~~ ⇒ **2026-12 撤回**（使用者："那就都不要了，替换没用"）。
+   理由记在 §13，别再加回来。
 6. 输出：识别文本，供上层调用；**保存 / 发送 / 建链接都由上层决定**。
 7. 第三方的现成方案优于自己造（引擎用社区包，本仓库只做流水线）。
 
@@ -75,13 +76,12 @@
 
 ```
 apps/daemon/src/voice/
-  paths.ts        落点约定（vocab.json / settings.json / models/<id>/ / models.lock.json）
+  paths.ts        落点约定（settings.json / models/<id>/ / models.lock.json）
   models.ts       两个模型包：.tar.bz2 下载、解包、字节数+词表哈希锁定
   transcriber.ts  引擎端口 + sherpa-onx 实现（流式 / 离线两路，懒加载）
   capture.ts      采集端口 + decibri 实现（Silero VAD）
   session.ts      会话状态机（预览 + 逐句定稿 + 三条闸）
-  text.ts         排版收拾与句间拼接（**不改词**）
-  vocab.ts        词典：确定性替换（区间不重叠、可回显）——**唯一的矫正层**
+  text.ts         排版收拾与句间拼接（**不改词**；全流程唯一会碰字的一步）
   settings.ts     灵敏度 / denoise / 输出方式
   capability.ts   能力探测与**逐环归因**
   service.ts      装配点（单例会话、引擎缓存）——**不认识 store / skill / run**
@@ -97,7 +97,6 @@ apps/daemon/src/voice/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/voice/capability` | 能不能用、为什么不能、**两个包**在不在、目录在哪 |
-| GET/PATCH | `/api/voice/vocab` | 词表（只剩 `rules`），连同 `problems` 一起回 |
 | GET/PATCH | `/api/voice/settings` | 灵敏度 / denoise / 输出方式 |
 | GET | `/api/voice/models` | 两个包各自的体积与"在不在"（**没有"选档"**） |
 | POST | `/api/voice/models/ensure` | 一次把**两个包**都备齐 ⇒ `{models:[{modelId,dir,bytes,downloaded,source}]}`；失败 502 + 人话 |
@@ -152,12 +151,14 @@ idle ──start──▶ recording:waiting-speech ──首个 speech──▶ 
 
 ---
 
-## 7. 矫正：只剩一层，也只剩它该干的事
+## 7. 矫正：整条退场了（2026-12，使用者："替换没用"）
 
-旧实现是两层：① whisper 的 `initialPrompt`（软提示）；② 这里的确定性替换。
-**① 没有了**：X-ASR 的 decoder 不接受提示词。
+这条决定要连起来读：
 
-想过用**解码期热词**（hotwords / contextual biasing）代替它，**实测不通**（2026-12）：
+旧实现是两层：① whisper 的 `initialPrompt`（软提示）；② 本地的确定性替换表。
+**① 早就没有了**：X-ASR 的 decoder 不接受提示词。
+
+想过用**解码期热词**（hotwords / contextual biasing）代替它，**实测不通**：
 
 - sherpa 的 BPE 热词需要模型包里带 **`bpe.vocab`** 才能把词映射成 token 序列；X-ASR 包里只有
   `bpe.model`，没有 `bpe.vocab`；
@@ -166,17 +167,20 @@ idle ──start──▶ recording:waiting-speech ──首个 speech──▶ 
 - 要真用上得跑上游的 `export_bpe_vocab.py`（Python）——为一个"可能有用"的偏置把 Python 变成
   运行时依赖，不值。
 
-所以只剩替换表，纪律三条（每条都对应一种会咬人的错法）：
+于是只剩替换表。它守着三条纪律（每条都对应一种会咬人的错法）：只许字面串不给正则、区间不重叠
+长串优先、英文按词边界中文按整串。但真用起来是**第四条**把这条路判死的：
 
-1. **只许字面串，不提供正则**（配置里给正则 = 把误伤变成使用者自己埋的雷）。
-2. **命中区间不重叠、长串优先**：`wiki capture` 不会被 `capture` 先吃掉；改完的结果不会被
-   下一条规则再改一遍（链式改写会改出谁都没预期过的词）。
-3. **英文按词边界、中文按整串**：`deck` 不该把 `deckhand` 改成 `AgentDeckhand`。
+- **它不提高听辨能力**。它能做的只是"引擎认错成的那个形态恰好被你预言中了，就改回来"。换一套
+  说法还是错（同一个词在句中/句首/带口音时错法不一样）⇒ 规则得一条条追着错法跑，而人会以为
+  "加进去它就学会了"。
+- **它治不了一开始就该做的事**。使用者补词时真正想要的是"让模型听对"（热词/提示词），而不是
+  事后改字；前者这条路根本没有（见上面三条）。
+- **它还要一层界面**（加/删规则、坏条目提示、"改了几处"回显、一键加词的 chip）。收益抵不上这层
+  成本 ⇒ 整层删除。
 
-误伤反例（测试钉着）：`我家的 deck` 不许变成 `我家的 AgentDeck`；`captured` 不许被 `capture` 咬掉。
-
-⚠️ 老词表里的 `promptTerms` **不再生效**，但**不静默丢掉**：读词表时报一条 `problems`
-（"promptTerms 已停用，那 N 条请改写进 rules"）——悄悄消失等于"我加的词突然不管用了"。
+所以**现在的口径**：识别文本 = 引擎输出 + 排版收拾（`text.ts`，只动空格与全半角，**不改词**）。
+没有词典、没有替换表、没有「专有名词」那一节、没有 `vocab.json`、没有 `/api/voice/vocab`。
+想让某个词认得准，唯一的办法是**换更好的模型**（这条写在这里，免得有人再从"加个替换表"开始）。
 
 ---
 
@@ -184,7 +188,7 @@ idle ──start──▶ recording:waiting-speech ──首个 speech──▶ 
 
 | 项 | 值 |
 |---|---|
-| 落点 | `~/.agentdeck/asr/`（`--asr-root` 可覆盖）：`vocab.json` / `settings.json` / `models/<id>/` / `models.lock.json` |
+| 落点 | `~/.agentdeck/asr/`（`--asr-root` 可覆盖）：`settings.json` / `models/<id>/` / `models.lock.json` |
 | 包里是什么 | `encoder` + `decoder` + `joiner` + `tokens.txt`（transducer 四件套），上游发 `.tar.bz2` |
 | 校验 | 解包成功时记下**每个文件的精确字节数** + `tokens.txt` 的 sha256；之后逐项比 |
 | 上游 | **代理优先**（`gh-proxy.org`）→ **官方 GitHub release** 兜底；`--asr-model-base` 给了就**只用它、不回落** |
@@ -226,7 +230,6 @@ rename**，中途失败不会留下一个"看起来在、其实少两个文件"�
 - `voice-models.test.ts`：**真** `.tar.bz2` 夹具（`voice/testdata/`，414 字节）过一遍解包；
   HTML 错误页、缺 Content-Length、回退链、截断的 encoder、被换掉的词表
 - `voice-capability.test.ts`：七个平台、四环归因、两个包分别缺时说的是谁
-- `voice-vocab.test.ts`：替换规则误伤反例、长串优先、区间不重叠、`promptTerms` 停用提示、排版
 - `voice-session.test.ts`：预览/定稿/积压补喂/单句上限/空闲收工/三条闸/取消/去重
 - `voice-api.test.ts`：路由、单例 409、结束后仍可查、取消不留文本、两个包一起下
 
@@ -258,7 +261,8 @@ rename**，中途失败不会留下一个"看起来在、其实少两个文件"�
 - **两个包的状态表**（名字 + 一句话说明 + 体积 + 已就绪/未下载）——**没有下拉**，不再让人选档
 - 缺包时一颗「下载引擎（两个包，约 258 MiB）」+ 进度条 + `x / y MiB`；有包时换「试录 3 秒」
 - 灵敏度 `稳 / 中 / 快`；降噪开关（默认关：它会削掉轻声）；输出方式（只放输入框 / 先替你发一条）
-- 「专有名词」降为**子块**：只剩替换规则列表（加/删）；被跳过的坏条目（`problems`）原样显示
+- ~~「专有名词」子块~~：**整节已删**（理由见 §7）——那一节里唯一还剩的东西就是替换规则，
+  而替换表整层都不要了
 
 ---
 
@@ -271,6 +275,9 @@ rename**，中途失败不会留下一个"看起来在、其实少两个文件"�
 | `vocab.promptTerms`、`buildPrompt`、`PROMPT_CHAR_BUDGET` | 同上（**热词**那条替代路实测不通） |
 | `models` 目录里的 `small-q5_1` / `small` / `base-q5_1` | 换成 X-ASR 的两个包 |
 | 「选模型」下拉、`current` / `default` 字段 | 不再有可选档 |
+| **替换表整层**：`vocab.ts`、`vocab.json`、`GET/PATCH /api/voice/vocab`、`applyVocabRules`、快照里的 `raw` / `corrections`、「编辑了几处」回执 | **2026-12 使用者决定**（"那就都不要了，替换没用"）——理由四条见 §7：不提高听辨、只追着错法跑、治不了"让模型听对"这件事、还得配一层界面 |
+| 「专有名词」子块（规则列表/加删/坏条目提示） | 同上；那一节里唯一还剩的东西就是替换表 |
+| 识别完手动改字 →「这是你改的，记进词典」chip（`lib/dictation.ts` + `suggestRule`） | 同上：它存在的唯一目的就是往替换表里加一条 |
 
 ⚠️ 顺带修掉了一个**真缺陷**：旧设置里 `model: "small"` 而磁盘上只有 `small-q5_1.bin` 时，
 `/api/voice/capability` 报 `available:false`——麦克风按钮一直是灰的，原因却写着"还没有语音
@@ -318,6 +325,14 @@ rename**，中途失败不会留下一个"看起来在、其实少两个文件"�
 
 结论：**抽"标识符"有用，塞整段上下文没用**（后者只是噪声）。可惜换成 X-ASR 之后连"软提示"
 这条路都没有了（§7），所以这一整块（含 `context-terms.ts`）已经删掉。
+
+### 13.4 替换表那一代（也退场了）
+
+它活到了 X-ASR 换代之后，是"软提示没了、热词不通"之后**唯一剩下的矫正手段**。它自己的纪律
+（字面串、区间不重叠、英文词边界、中文整串）是对的，测试也确实钉住了误伤反例（`我家的 deck`
+不许变成 `我家的 AgentDeck`、`captured` 不许被 `capture` 咬掉）。但那是"少出错"的纪律，不是
+"认得更准"的能力——2026-12 使用者一句话判了它："那就都不要了，替换没用"。整层删除的完整理由
+见 §7。
 
 ### 13.4 那一代的模型档实测（为什么删掉了 `base`）
 

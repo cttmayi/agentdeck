@@ -43,7 +43,7 @@
 | 数据目录 | `~/.agentdeck/data` | store 记录、run 日志、blob、智能体目录、编排、定时任务、运行时受管配置 | 程序内部状态，刻意隐藏（`cli.ts` 的 `DEFAULT_DATA_DIR`） |
 | 技能（安装的） | `~/.agentdeck/skills` | 每个技能的 `SKILL.md` + 支持文件 | 使用者会想打开看、想改 |
 | 技能（提炼的） | `~/.agentdeck/skills-mine` | `source: 'mine'` 的技能正文，**同时是一个 git 仓库** | 提炼的和安装的**物理分离**（D80："不应该混在一起"），且要能回退 |
-| 语音 | `~/.agentdeck/asr` | `vocab.json`、`settings.json`、`models/`、`models.lock.json` | 词表是个人习惯、模型几百 MiB，人要看得见（第 277 批） |
+| 语音 | `~/.agentdeck/asr` | `settings.json`、`models/`、`models.lock.json` | 模型几百 MiB、设置是人会去调的东西，人要看得见（第 277 批；~~`vocab.json`~~ 随替换表整层退场，见 voice-dictation §7） |
 | 远端服务 | `~/.agentdeck/remote` | `remote.json`、`catalog-skills/`、`catalog-skills-local/` | 远端服务的库（账号/设定/公共目录），**不存使用者 payload** |
 | 工作目录 | `~/agentdeck-workspace/<类型>-<id>/` | agent 的真实产出 | 刻意**不隐藏**：agent 写的东西要能在 Finder 里直接翻（§12） |
 

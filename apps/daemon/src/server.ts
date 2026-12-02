@@ -2877,30 +2877,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
-    if (path === '/api/voice/vocab') {
-      if (req.method === 'GET') {
-        const [loaded, settings] = await Promise.all([voice.vocab(), voice.settings()])
-        // ⚠️ 摊平成 `{rules, problems, settings}`：`problems` 与词表**一起**发出去，
-        //   界面才能说"有 2 条格式不对，已跳过"——只发词表的话，人改坏了一条规则会
-        //   看到"保存成功"而那一行悄悄不见了。
-        sendJson(res, 200, {
-          rules: loaded.vocab.rules,
-          problems: loaded.problems,
-          settings,
-        })
-        return
-      }
-      if (req.method === 'PATCH') {
-        const body = await readJsonBody(req)
-        const saved = await voice.updateVocab(body)
-        sendJson(res, 200, {
-          rules: saved.vocab.rules,
-          problems: saved.problems,
-        })
-        return
-      }
-    }
-
     if (path === '/api/voice/settings') {
       if (req.method === 'GET') {
         sendJson(res, 200, await voice.settings())

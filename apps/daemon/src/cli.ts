@@ -516,8 +516,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     /**
      * ★ 分批第 277 批：语音（离线口述）的落点。
      *
-     * 与 skills 同一层次的判断：词表（`vocab.json`）是人会去加词的东西，模型文件是
-     * 人会想看到"下到哪儿了"的东西——都该在**看得见**的地方，而不是数据目录里。
+     * 与 skills 同一层次的判断：模型文件（`models/`）是人会想去看"下到哪儿了"的东西，
+     * 设置（`settings.json`）是人会想去调的东西——都该在**看得见**的地方，而不是数据目录里。
      * 核心层的兜底是 `<dataDir>/asr`（自洽、不碰家目录，测试与嵌入式调用用它）。
      */
     const asrRoot = options.asrRoot ?? defaultAsrRoot()

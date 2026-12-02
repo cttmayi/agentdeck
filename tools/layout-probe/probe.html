@@ -11431,31 +11431,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              *   · 一颗**「下载模型」**按钮（而不是"试录 3 秒"——没模型时那个按钮按了必失败）。
              */
             /**
-             * ★ 280 批：词典那一节的可编辑面。
+             * ⚠️ 这里原有 `chat.voiceVocab`（量「专有名词」那一节的编辑入口）。
              *
-             * ⚠️ 换引擎之后**只剩替换规则这一层**（引擎不接受提示词、热词实测不通，见
-             *   `voice/vocab.ts` 文件头）。所以判据也从"两层都在"反过来了：规则那层的
-             *   入口要在，而**词表那层不该再出现**（一个设了不起作用的输入框，比没有更糟）。
-             * ⚠️ 不量"真的加进去了"——那会改到探针 daemon 的临时词表；加/删的往返由
-             *   `voice-api.test.ts` 的接口测试钉着。
+             * ★ 2026-12 整层退场（使用者："那就都不要了，替换没用"）：确定性替换实测
+             *   帮不上忙——引擎认错的形态换了一套写法也照样认错，而它又不能提高听辨能力。
+             *   所以语音那一节里**不该再有**这一块（`data-voice-vocab`），连接口
+             *   `/api/voice/vocab` 一起删了。
+             *   判据随之删掉：**留一条量一个按产品决定删掉的东西的断言，比没有断言更坏**
+             *   （它会把"这一节又长回来了"当成正常）。反向证据由
+             *   `voice-api.test.ts` 的"词表接口已退场 ⇒ 404"那条钉着。
              */
-            const vocabSec = d().querySelector('[data-voice-vocab]')
-            facts['chat.voiceVocab'] = (() => {
-              if (vocabSec === null || vocabSec === undefined) return { present: false }
-              return {
-                present: true,
-                rules: vocabSec.querySelectorAll('[data-voice-rules] .voice-rule').length,
-                ruleFrom: vocabSec.querySelector('[data-voice-rule-from]') !== null,
-                ruleTo: vocabSec.querySelector('[data-voice-rule-to]') !== null,
-                ruleAdd: vocabSec.querySelector('[data-voice-rule-add]') !== null,
-                /** 老那一层还在不在（**应该是不在**）。 */
-                promptTermInput: vocabSec.querySelector('[data-voice-term-input]') !== null,
-                labels: [...vocabSec.querySelectorAll('.voice-label')].map((n) =>
-                  (text(n) ?? '').trim(),
-                ),
-              }
-            })()
-
             const voiceSec = d().querySelector('[data-voice-settings]')
             const optionValues = (sel) =>
               sel === null ? null : [...sel.querySelectorAll('option')].map((o) => o.value)

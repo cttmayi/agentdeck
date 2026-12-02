@@ -68,12 +68,6 @@
     bytes: number
   }
 
-  /** 词典：只剩替换规则（唯一的自动矫正层）。 */
-  let vocab: { rules: Array<{ from: string; to: string }> } = { rules: [] }
-  let vocabProblems: string[] = []
-  let ruleFrom = ''
-  let ruleTo = ''
-
   /**
    * ⚠️ 分批第 284 批：能力状态**与输入条那颗按钮共用一份**（`lib/voice.ts`）。
    *   原来这里各存一份，于是"设置里说下载好了、按钮还说没有模型"——两处判断必然漂。
@@ -111,71 +105,12 @@
     await refreshVoiceCapability()
   }
 
-  /** 读词表（与设置同一次请求拿回来，见下面 `loadSettings` 的注释）。 */
-  function applyVocab(res: {
-    rules?: Array<{ from: string; to: string }>
-    problems?: string[]
-  }): void {
-    vocab = { rules: res.rules ?? [] }
-    vocabProblems = res.problems ?? []
-  }
-
-  /**
-   * 写词表：**整份替换**（服务端就是这么收的）。
-   *
-   * ⚠️ 失败时**不吞**：说清原因（人在改配置，静默失败会让他以为加上了）。
-   */
-  async function saveVocab(patch: {
-    rules?: Array<{ from: string; to: string }>
-  }): Promise<void> {
-    error = ''
-    try {
-      const res = await api<{
-        rules: Array<{ from: string; to: string }>
-        problems?: string[]
-      }>('/api/voice/vocab', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rules: patch.rules ?? vocab.rules }),
-      })
-      applyVocab(res)
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
-    }
-  }
-
-  async function addRule(): Promise<void> {
-    const from = ruleFrom.trim()
-    const to = ruleTo.trim()
-    if (from === '' || to === '' || from === to) return
-    const exists = vocab.rules.some((r) => r.from === from && r.to === to)
-    if (!exists) await saveVocab({ rules: [...vocab.rules, { from, to }] })
-    ruleFrom = ''
-    ruleTo = ''
-  }
-
-  async function loadSettings(): Promise<void> {
-    try {
-      // 词表接口顺带带回 settings（一个请求拿两样东西）
-      const res = await api<{
-        settings: VoiceSettings
-        rules: Array<{ from: string; to: string }>
-        problems?: string[]
-      }>('/api/voice/vocab')
-      settings = res.settings
-      applyVocab(res)
-      const catalog = await api<{ models: VoiceModelSpec[] }>('/api/voice/models').catch(() => null)
-      models = catalog?.models ?? []
-    } catch {
-      settings = null
-    }
-  }
-
-  /** 从 `<select>` 的 change 事件里取值（这个仓库的习惯写法，见 Chat.svelte 的 `onchange`）。 */
+  /** 下拉里读一个值（`change` 的写法全站一致：就地取 `currentTarget`）。 */
   function pick(event: Event): string {
     return (event.currentTarget as HTMLSelectElement).value
   }
 
+  /** 存设置（整份写回：服务端按 schema 归一，缺的字段补默认）。 */
   async function saveSettings(patch: Partial<VoiceSettings>): Promise<void> {
     error = ''
     try {
@@ -185,6 +120,20 @@
         body: JSON.stringify({ ...settings, ...patch }),
       })
       await loadCapability()
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  /** 读设置（灵敏度 / 降噪 / 输出方式）与两个包的状态。 */
+  async function loadSettings(): Promise<void> {
+    try {
+      const [setRes, modelRes] = await Promise.all([
+        api<VoiceSettings>('/api/voice/settings'),
+        api<{ models: VoiceModelSpec[] }>('/api/voice/models'),
+      ])
+      settings = setRes
+      models = modelRes.models
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
@@ -516,67 +465,6 @@
       <p class="hint bad" data-voice-error>{error}</p>
     {/if}
 
-    <!--
-      ★ 分批第 295 批（使用者："我就认为专有名词是为语音输入的，不应该是并列放置"）：
-      「专有名词」**降为语音输入的子块**。它只作用于识别（initialPrompt + 替换规则），
-      与"打字/记忆"无关——并列会让人以为它还有别的用处。
-    -->
-      <div class="sub-block" data-voice-vocab>
-      <h4>{$t('chat.voiceVocabHeading')}</h4>
-      <p class="hint">{$t('chat.voiceVocabHint')}</p>
-
-      <!-- 唯一一层：替换规则（"常被听成的样子" → "正确写法"） -->
-      <!-- ⚠️ 上面那一层（词表/initialPrompt）随引擎一起退场了：X-ASR 不接受提示词，
-           热词那条路又实测不通，留着"词表"就是让人往里加不起作用的词。 -->
-      <p class="voice-label">{$t('chat.voiceVocabRuleLabel')}</p>
-      <div class="voice-rules" data-voice-rules>
-        {#each vocab.rules as rule, i (rule.from + rule.to)}
-          <span class="voice-rule ellipsis">
-            <span class="mono">{rule.from}</span>
-            <span class="faint">→</span>
-            <span class="mono">{rule.to}</span>
-            <button
-              type="button"
-              class="prefix-x"
-              data-voice-rule-remove
-              aria-label={$t('chat.settingsMemoryRemove', { word: rule.from })}
-              onclick={() => void saveVocab({ rules: vocab.rules.filter((_, k) => k !== i) })}>×</button
-            >
-          </span>
-        {/each}
-        {#if vocab.rules.length === 0}
-          <span class="faint fs-xs">{$t('chat.voiceVocabEmpty')}</span>
-        {/if}
-      </div>
-      <div class="prefix-add">
-        <input
-          bind:value={ruleFrom}
-          placeholder={$t('chat.voiceVocabFromPlaceholder')}
-          data-voice-rule-from
-        />
-        <span class="faint">→</span>
-        <input
-          bind:value={ruleTo}
-          placeholder={$t('chat.voiceVocabToPlaceholder')}
-          data-voice-rule-to
-          onkeydown={(e) => {
-            if (e.key === 'Enter') void addRule()
-          }}
-        />
-        <button
-          type="button"
-          class="btn btn--secondary btn--icon"
-          data-voice-rule-add
-          title={$t('chat.settingsMemoryAdd')}
-          aria-label={$t('chat.settingsMemoryAdd')}
-          onclick={() => void addRule()}>+</button
-        >
-      </div>
-      {#if vocabProblems.length > 0}
-        <p class="hint bad" data-voice-vocab-problems>{vocabProblems.join('；')}</p>
-      {/if}
-
-    </div>
   </section>
 
   <section class="drawer-section" data-memory-prefixes>
@@ -633,21 +521,8 @@
    * 触发词的 chip 列表。样式原本住在 `SettingsDrawer.svelte`（第 240 批），
    * 第 242 批跟着这一节搬到聊天页——留在那边就是一段没人用的 CSS。
    */
-  /**
-   * ★ 295 批：「专有名词」是**语音输入的子块**（使用者："我就认为专有名词是为语音输入的，
-   *   不应该是并列放置"）——用左侧一条竖线 + 缩进表达层级，而不是另起一个同级小节。
-   *   它只作用于识别（`initialPrompt` + 替换规则），与打字/记忆无关。
-   */
-  .sub-block {
-    margin-top: var(--sp-3);
-    padding-left: var(--sp-3);
-    border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--line));
-  }
-
-  /* ★ D179：字号已由全局 `h4`（段内小节档）给，这里只剩间距 */
-  .sub-block h4 {
-    margin: 0 0 var(--sp-1);
-  }
+  /* ⚠️ `.sub-block` 随「专有名词」那一节一起删了：那个子块本来是给它专用的层级样式，
+     现在语音这一节里没有子块了（留着就是死样式）。 */
 
   .prefix-chips {
     display: flex;
@@ -742,24 +617,11 @@
     font-size: var(--fs-xs);
     white-space: nowrap;
   }
+  /* 引擎那一组的小标题（"引擎"三个字） */
   .voice-label {
     font-size: var(--fs-xs);
     color: var(--text-faint);
     margin: var(--sp-2) 0 var(--sp-1);
-  }
-  /* 规则列表：一条一行（`from → to` + 删），不折行 */
-  .voice-rules {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin-bottom: var(--sp-2);
-  }
-  .voice-rule {
-  /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    font-size: var(--fs-xs);
   }
   /* 下载进度条：与按钮同一行，吃掉剩下的宽度 */
   .voice-progress {

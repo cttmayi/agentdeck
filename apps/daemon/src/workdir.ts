@@ -321,7 +321,6 @@ export function defaultSkillsMineRoot(): string {
  * 语音（离线口述）的**可见默认根**：`~/.agentdeck/asr`（分批第 277 批）。
  *
  * 与 `defaultSkillsRoot()` 同一层次、同一个理由：那里放的是
- *   · `vocab.json`   —— 人会去加词、去改规则的词表；
  *   · `settings.json`—— 灵敏度 / 降噪 / 输出方式的选择；
  *   · `models/`      —— 两个模型包（合计约 258 MiB，人会想看"下到哪儿了"）。
  * 藏进数据目录里等于让人翻不到。要换用 `--asr-root`；核心层的兜底是数据目录内的

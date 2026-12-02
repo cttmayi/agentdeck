@@ -20,7 +20,6 @@ import type { Capture, CaptureEvents, CaptureOptions } from '../src/voice/captur
 import { VoiceSession, DEFAULT_LIMITS, toFloat32 } from '../src/voice/session.ts'
 import { DEFAULT_SETTINGS } from '../src/voice/settings.ts'
 import type { StreamingHandle, VoiceEngine } from '../src/voice/transcriber.ts'
-import { EMPTY_VOCAB, type VocabRule } from '../src/voice/vocab.ts'
 
 /** 一帧"有声音"的 PCM（16k 单声道 Int16）。 */
 function loudFrame(samples = 1600): Int16Array {
@@ -139,7 +138,6 @@ interface Harness {
 function makeSession(
   options: {
     engine?: FakeEngine
-    vocab?: { version: number; rules: VocabRule[] }
     settings?: typeof DEFAULT_SETTINGS
     limits?: Partial<typeof DEFAULT_LIMITS>
     /** 引擎**延后**就绪（验证"就绪前的帧不能丢"）。 */
@@ -172,7 +170,6 @@ function makeSession(
   const session = new VoiceSession({
     id: 's1',
     settings: options.settings ?? { ...DEFAULT_SETTINGS },
-    vocab: options.vocab ?? EMPTY_VOCAB,
     captureFactory: capture.factory,
     getEngine: () =>
       options.deferEngine === true && deferred !== null
@@ -349,23 +346,6 @@ describe('定稿（离线引擎）', () => {
     assert.equal(snap.text, undefined)
   })
 
-  test('★ 词典替换命中 ⇒ text 是替换后的，原始文本与 corrections 一起回显', async () => {
-    const h = makeSession({
-      engine: fakeEngine(['我们要讨论 whisper 的集成']),
-      vocab: { version: 1, rules: [{ from: 'whisper', to: 'Whisper' }] },
-    })
-    await h.session.start()
-    await h.settle()
-    h.capture.events?.speech()
-    for (let i = 0; i < 4; i += 1) h.capture.events?.data(loudFrame())
-    h.capture.events?.silence()
-    await h.settle()
-    const snap = h.session.snapshot()
-    assert.equal(snap.text, '我们要讨论 Whisper 的集成')
-    assert.equal(snap.raw, '我们要讨论 whisper 的集成')
-    assert.deepEqual(snap.corrections, [{ from: 'whisper', to: 'Whisper', count: 1 }])
-  })
-
   test('★ 离线解码抛错 ⇒ 会话失败，错误原样说明原因（不吞）', async () => {
     const engine = fakeEngine(['x'])
     engine.throwOnTranscribe = 'CUDA 初始化失败'
@@ -513,7 +493,6 @@ describe('三条闸', () => {
     const session = new VoiceSession({
       id: 's1',
       settings: { ...DEFAULT_SETTINGS },
-      vocab: EMPTY_VOCAB,
       captureFactory: capture.factory,
       getEngine: async () => {
         throw new Error('装不上 sherpa-onnx-node（没有这个平台的预编译包）')

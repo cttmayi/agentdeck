@@ -201,36 +201,23 @@ describe('能力接口', () => {
   })
 })
 
-describe('词表与设置', () => {
-  test('★★ 词表只有替换规则；坏条目跳过并如实报 problems（手改坏不报错）', async () => {
+describe('设置', () => {
+  /**
+   * ★ 使用者："那就都不要了，替换没用" ⇒ **词表/替换规则整层退场**。
+   *   这一条钉的不是"某条规则改对了"，而是**接口真的不在了**：与 210 行那条
+   *   `/api/voice/context-terms` 同一类判据——一个还在响应 200 的旧接口，会让后来的人
+   *   以为那条路还活着（硬约束 5：不留死接口）。
+   */
+  test('★★ 词表接口已退场：`/api/voice/vocab` 返回 404（GET / PATCH 都不认）', async () => {
     await withDaemon(async ({ url }) => {
-      const saved = await json(`${url}/api/voice/vocab`, {
+      const get = await json(`${url}/api/voice/vocab`)
+      assert.equal(get.status, 404, 'GET /api/voice/vocab 不该还活着')
+      const patch = await json(`${url}/api/voice/vocab`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          rules: [
-            { from: '微思普', to: 'Whisper' },
-            { from: '嗯', to: '嗯' }, // from === to ⇒ 空转，该被跳过
-            { from: '', to: 'x' }, // 缺字段，该被跳过
-          ],
-          // 老字段：引擎不再接受提示词 ⇒ 要报一条，别让它悄悄消失
-          promptTerms: ['AgentDeck', 'Whisper'],
-        }),
+        body: JSON.stringify({ rules: [{ from: '微思普', to: 'Whisper' }] }),
       })
-      assert.equal(saved.status, 200)
-      const body = saved.body
-      assert.deepEqual(body['rules'], [{ from: '微思普', to: 'Whisper' }])
-      assert.equal(body['promptTerms'], undefined, '老字段不该出现在响应里了')
-      const problems = body['problems'] as string[]
-      assert.equal(problems.length, 3, `老字段 1 条 + 坏规则 2 条：${problems.join(' / ')}`)
-      assert.ok(
-        problems.some((p) => p.includes('promptTerms 已停用')),
-        `老字段要如实报出来：${problems.join(' / ')}`,
-      )
-
-      const read = await json(`${url}/api/voice/vocab`)
-      assert.deepEqual(read.body['rules'], [{ from: '微思普', to: 'Whisper' }])
-      assert.equal((read.body['settings'] as Record<string, unknown>)['sensitivity'], 'normal')
+      assert.equal(patch.status, 404, 'PATCH /api/voice/vocab 不该还活着')
     })
   })
 

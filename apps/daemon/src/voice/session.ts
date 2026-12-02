@@ -2,7 +2,6 @@ import type { Capture, CaptureFactory, CaptureOptions } from './capture.ts'
 import { SENSITIVITY, type VoiceSettings } from './settings.ts'
 import type { StreamingHandle, VoiceEngine } from './transcriber.ts'
 import { hasSpeechContent, joinSentences, normalizeText } from './text.ts'
-import { applyVocabRules, type Correction, type VoiceVocab } from './vocab.ts'
 
 /**
  * 一次口述会话：**按下按钮 → 边说边出字 → 停顿即定稿一句 → 再按一下收工**。
@@ -61,10 +60,6 @@ export interface SessionSnapshot {
   text?: string
   /** 当前这句的**预览**（流式引擎的中间结果，还没定稿）。 */
   partial?: string
-  /** 未经词典替换的原始识别文本（对照用）。 */
-  raw?: string
-  /** 词典改了几处、改的是什么（回显；界面显示"纠正 N 处"）。 */
-  corrections?: Correction[]
   /** 触发结束的原因（诊断用）。 */
   endedBy?: 'silence' | 'manual' | 'max-duration' | 'max-segment' | 'no-speech'
   /** 是否因为超过最长时长被截断。 */
@@ -102,7 +97,6 @@ const PARTIAL_MIN_INTERVAL_MS = 80
 export interface SessionDeps {
   id: string
   settings: VoiceSettings
-  vocab: VoiceVocab
   captureFactory: CaptureFactory
   /** 引擎（懒加载：模型包可能还没下 ⇒ 这里抛错就变成一次 failed）。 */
   getEngine: () => Promise<VoiceEngine>
@@ -152,10 +146,8 @@ export class VoiceSession {
   private plumbing: StreamingHandle | null = null
   private engineLoading = false
   private committed = ''
-  private rawParts: string[] = []
-  private partial = ''
+    private partial = ''
   private lastPartialAt = 0
-  private corrections: Correction[] = []
   private level = 0
   private sawSignal = false
   private endedAt: number | null = null
@@ -195,8 +187,6 @@ export class VoiceSession {
       ...(this.truncated ? { truncated: true } : {}),
       ...(this.committed === '' ? {} : { text: this.committed }),
       ...(this.partial === '' ? {} : { partial: this.partial }),
-      ...(this.rawParts.length === 0 ? {} : { raw: this.rawParts.join('') }),
-      ...(this.corrections.length === 0 ? {} : { corrections: [...this.corrections] }),
       ...(this.error === undefined ? {} : { error: this.error }),
     }
     return base
@@ -439,22 +429,13 @@ export class VoiceSession {
         this.emit()
         return
       }
-      const applied = applyVocabRules(spoken, this.deps.vocab.rules)
-      this.rawParts.push(spoken)
-      this.committed = joinSentences(this.committed, normalizeText(applied.text))
-      for (const c of applied.corrections) this.mergeCorrection(c)
-      this.emit()
+                  this.committed = joinSentences(this.committed, spoken)
+            this.emit()
     } catch (err) {
       await this.fail(`定稿失败：${messageOf(err)}`)
     } finally {
       this.committing = false
     }
-  }
-
-  private mergeCorrection(next: Correction): void {
-    const existing = this.corrections.find((c) => c.from === next.from && c.to === next.to)
-    if (existing === undefined) this.corrections.push({ ...next })
-    else existing.count += next.count
   }
 
   /** 结束录音并把最后一句定稿。多个触发源（静音/手动/超长）可能同时到，用 `finishing` 去重。 */
@@ -472,7 +453,7 @@ export class VoiceSession {
     await this.commitSegment(true)
     this.plumbing = null
 
-    if (this.committed === '' && this.rawParts.length === 0) {
+    if (this.committed === '') {
       await this.fail('没听清：这几秒里没有识别出词，靠近麦克风再说一遍')
       return
     }

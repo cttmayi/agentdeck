@@ -13,7 +13,6 @@ import { readSettings, writeSettings, type VoiceSettings } from './settings.ts'
 import type { CaptureFactory } from './capture.ts'
 import { VoiceSession, type SessionLimits, type SessionSnapshot } from './session.ts'
 import type { VoiceEngine, VoiceEngineLoader, VoiceModelPaths } from './transcriber.ts'
-import { readVocab, writeVocab, type VoiceVocab } from './vocab.ts'
 
 /**
  * 语音这一块的**装配点**：能力、设置、词表、模型、会话，全在这里收口。
@@ -93,14 +92,6 @@ export class VoiceService {
 
   async updateSettings(input: unknown): Promise<VoiceSettings> {
     return writeSettings(this.asrRoot, input)
-  }
-
-  async vocab(): Promise<{ vocab: VoiceVocab; problems: string[] }> {
-    return readVocab(this.asrRoot)
-  }
-
-  async updateVocab(input: unknown): Promise<{ vocab: VoiceVocab; problems: string[] }> {
-    return writeVocab(this.asrRoot, input)
   }
 
   /**
@@ -215,12 +206,11 @@ export class VoiceService {
     if (!capability.available) {
       throw new Error(capability.reason)
     }
-    const [settings, { vocab }] = await Promise.all([this.settings(), this.vocab()])
+    const settings = await this.settings()
     this.counter += 1
     const session = new VoiceSession({
       id: `voice-${this.counter.toString(36)}-${Date.now().toString(36)}`,
       settings,
-      vocab,
       captureFactory: this.deps.captureFactory ?? defaultCaptureFactory,
       getEngine: () => this.getEngine(),
       ...(this.deps.limits === undefined ? {} : { limits: this.deps.limits }),

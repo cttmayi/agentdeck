@@ -26,7 +26,6 @@ import { dirname, join } from 'node:path'
  * 语音功能自己的根（缺省 `~/.agentdeck/asr`，由 `cli.ts` 给出）。
  *
  * 目录内容：
- *   `vocab.json`       词典（只剩替换规则），人可读可改
  *   `settings.json`    语音的选项（灵敏度 / 降噪 / 输出方式）
  *   `models/<id>/`     两个模型包解开后的四件套（`encoder` / `decoder` / `joiner` /
  *                      `tokens.txt`；合计约 258 MiB）——**一个包一个目录**，因为流式包与
@@ -53,9 +52,9 @@ export function modelsDirOf(asrRoot: string): string {
 /**
  * 写一份 JSON（缩进 2、结尾换行）。
  *
- * ⚠️ 为什么统一走这里：词表与设置**都是人能直接打开改**的文件，所以格式要稳定
- *   （两处各写一份 `JSON.stringify` 早晚会出现一处缩进 2、一处不缩进，diff 一片红）。
- *   先写临时文件再 rename，避免"写到一半断电 ⇒ 词表成了半截 JSON"。
+ * ⚠️ 为什么统一走这里：`settings.json` 是**人能直接打开改**的文件，所以格式要稳定
+ *   （每处各写一份 `JSON.stringify` 早晚会出现一处缩进 2、一处不缩进，diff 一片红）。
+ *   先写临时文件再 rename，避免"写到一半断电 ⇒ 设置成了半截 JSON"。
  */
 export async function writeJsonFile(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
@@ -67,9 +66,9 @@ export async function writeJsonFile(path: string, value: unknown): Promise<void>
 /**
  * 读一份 JSON；文件不在 / 读不动 / 不是对象 ⇒ 返回 null。
  *
- * ⚠️ 读不动时**不抛**：词表文件被手改坏了不该让整个语音功能不可用。调用方拿到
- *   null 之后用默认值继续，并在 capability 里如实报 `vocab: 'broken'`——"坏了但
- *   还能录"比"一进页面就红"好。
+ * ⚠️ 读不动时**不抛**：设置文件被手改坏了不该让整个语音功能不可用。调用方拿到
+ *   null 之后用默认值继续，并在 `problems` 里如实说出哪几处无效——"坏了但还能录"
+ *   比"一进页面就红"好。
  */
 export async function readJsonFile(path: string): Promise<unknown | null> {
   try {

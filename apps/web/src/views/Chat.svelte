@@ -9,7 +9,6 @@
   // ★ 分批第 197 批：栏脚的折叠清单与输入条也抽成共享组件（沉淀页用同一份）
   import { ChatBubble, ChatComposer, FootFiles } from '@agentdeck/ui/components'
   import VoiceButton from '../components/VoiceButton.svelte'
-  import { suggestRule } from '../lib/dictation.ts'
   import { AUTO_SEND_SECONDS, shouldAutoSend, type VoiceOutputMode } from '../lib/auto-send.ts'
   import { paneResize } from '../lib/pane-resize.ts'
   import WorkDirTree from '../components/WorkDirTree.svelte'
@@ -1194,14 +1193,13 @@
    *   是无谓的一步（与"识别完就该能继续编辑"这件事直接相关）。
    */
   /**
-   * 上一次口述**识别出来的原样**（分批第 280 批）。
+   * 上一次口述识别出来的文本（只用来判断"人后来改了没有"）。
    *
-   * 用途只有一个：人如果手动改了这段字，就用"改前/改后"提一条词典规则
-   * （"微思普" → "Whisper"）。改的痕迹本来就是现成的，不该让他再描述一遍。
+   * ⚠️ 它原来还兼着"改前/改后提一条词典规则"那条路（`suggestRule`）——词典整层退场之后
+   *   （使用者："替换没用"）那条路一起删了，所以这个变量现在只剩一个用处：`insertDictation`
+   *   之后的自动发送要判断"这一句还是不是原样"。
    */
   let dictatedText = ''
-  let ruleAsk: { from: string; to: string } | null = null
-  let ruleAsked = false
 
   /**
    * ★ 分批第 281 批：`via-skill` 模式下的**自动发送**（识别完替你按回车）。
@@ -1216,47 +1214,6 @@
   let voiceMode: VoiceOutputMode = 'input'
   let pendingVoiceSend: { text: string } | null = null
   let pendingVoiceTimer: ReturnType<typeof setTimeout> | null = null
-
-  /**
-   * 人改完那段话之后，看看值不值得提一条规则。
-   *
-   * ⚠️ 只在"这次口述还没问过"时问一次：连着改三处时界面已经被他的操作占满了，
-   *   再弹一条建议只会添乱（那种情况他可以去设置里自己加）。
-   */
-  $: if (dictatedText !== '' && input !== dictatedText && !ruleAsked) {
-    const found = suggestRule(dictatedText, input)
-    if (found !== null) {
-      ruleAsk = found
-      ruleAsked = true
-    }
-  }
-
-  /**
-   * 把这条建议写进词典（规则表是整个替换掉的：读回来 + 追加 + 写回）。
-   *
-   * ⚠️ 只写 `rules`：老那层 `promptTerms` 随引擎退场了（X-ASR 不接受提示词，见
-   *   `voice/vocab.ts` 文件头），所以**不再把它原样带上**——带上等于每次保存都让
-   *   daemon 报一条"promptTerms 已停用"。
-   */
-  async function rememberRule(): Promise<void> {
-    if (ruleAsk === null) return
-    const rule = ruleAsk
-    ruleAsk = null
-    try {
-      const current = await api<{ rules: Array<{ from: string; to: string }> }>('/api/voice/vocab')
-      const exists = current.rules.some((r) => r.from === rule.from && r.to === rule.to)
-      if (!exists) {
-        await api('/api/voice/vocab', {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ rules: [...current.rules, { from: rule.from, to: rule.to }] }),
-        })
-      }
-      showToast($t('chat.voiceRuleSaved', { from: rule.from, to: rule.to }))
-    } catch (err) {
-      showToast($t('chat.voiceRuleFailed', { error: err instanceof Error ? err.message : String(err) }))
-    }
-  }
 
   /** 清掉待发送的定时器（撤销 / 改字 / 卸载都走它，免得两颗定时器同时到点）。 */
   function cancelPendingVoiceSend(): void {
@@ -1351,8 +1308,6 @@
     input = base === '' ? addition : `${base} ${addition}`
     // 记下"这次填入的是什么"：之后人一改，就拿它当"改前"的基准
     dictatedText = input
-    ruleAsk = null
-    ruleAsked = false
     /**
      * ★ 281 批：`via-skill` 模式下安排一次自动发送（3 秒后，可撤销）。
      *   判断本身在 `lib/auto-send.ts`（有四条自我保护，带单测）。
@@ -2177,23 +2132,6 @@
             class="btn btn--ghost btn--sm"
             data-voice-autosend-undo
             onclick={undoPendingVoiceSend}>{$t('chat.voiceAutoSendUndo')}</button
-          >
-        </div>
-      {/if}
-      {#if ruleAsk !== null}
-        <div class="mem-chip" data-voice-rule-chip>
-          <span class="mem-chip-k">{$t('chat.voiceRuleLabel')}</span>
-          <span class="mem-chip-t ellipsis" data-voice-rule-pair
-            >「{ruleAsk.from}」→「{ruleAsk.to}」</span
-          >
-          <button type="button" class="btn btn--ghost btn--sm" data-voice-rule-save onclick={() => void rememberRule()}
-            >{$t('chat.voiceRuleSave')}</button
-          >
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            data-voice-rule-skip
-            onclick={() => (ruleAsk = null)}>{$t('chat.voiceRuleSkip')}</button
           >
         </div>
       {/if}

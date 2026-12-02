@@ -421,11 +421,6 @@ export const chatText = {
   'chat.voiceSensitivityStable': { zh: '稳（不容易被打断，收尾慢一点）', en: 'Steady (harder to cut off, stops a bit later)' },
   'chat.voiceSensitivityNormal': { zh: '中（默认）', en: 'Normal (default)' },
   'chat.voiceSensitivityQuick': { zh: '快（收尾干脆，句中的停顿可能被当句尾）', en: 'Quick (stops sooner; mid-sentence pauses may end it)' },
-  /** 识别完成的一句回执（286 批；只在真的用上了对话词/纠正过词时才出现）。 */
-  'chat.voiceDoneSummary': {
-    zh: '识别完成：按你的替换规则纠正了 {fixed} 处',
-    en: 'Done: {fixed} fix(es) applied by your rewrite rules',
-  },
   'chat.voiceSettingsDenoise': { zh: '降噪', en: 'Noise reduction' },
   'chat.voiceSettingsDenoiseHint': {
     zh: '默认关：它会让轻声变小甚至消失。房间安静就别开。',
@@ -453,16 +448,6 @@ export const chatText = {
    * ★ 分批第 280 批：**词典那一节**（两层矫正的可编辑面）+ 从手改里提规则的 chip。
    *   两张表是一句话的两半：上面那行说"这是干什么的"，下面那些说"分两层"。
    */
-  'chat.voiceVocabHeading': { zh: '专有名词', en: 'Proper nouns' },
-  'chat.voiceVocabHint': {
-    zh: '把识别常错的那个形态改成正确写法（改了几处会在识别后提示）。这一步是确定性的字面替换，不改别的字。',
-    en: 'Map a routinely misheard form to the right spelling. It is a literal replacement — nothing else in the text is touched — and you are told how many fixes were applied.',
-  },
-  'chat.voiceVocabRuleLabel': { zh: '替换规则（听错的样子 → 正确写法）', en: 'Rewrite rules (misheard → correct)' },
-  'chat.voiceVocabEmpty': { zh: '还没加', en: 'Nothing yet' },
-  'chat.voiceVocabFromPlaceholder': { zh: '听成的样子，如 微思普', en: 'As heard, e.g. "agent deck"' },
-  'chat.voiceVocabToPlaceholder': { zh: '正确写法，如 Whisper', en: 'Correct, e.g. "AgentDeck"' },
-  // 从"人手动改过的那一处"提规则（`lib/dictation.ts`）
   /**
    * ★ 分批第 281 批：`via-skill` 输出方式（3 秒倒计时 + 撤销）。
    *   数字在文案里是写死的 3——改 `AUTO_SEND_SECONDS` 要一起改（两处都有注释）。
@@ -481,11 +466,6 @@ export const chatText = {
     zh: '这一轮还在跑，所以没自动发：字留在输入框里了',
     en: 'A turn is still running, so nothing was sent — the text is in the box',
   },
-  'chat.voiceRuleLabel': { zh: '这是你改的：', en: 'You changed this:' },
-  'chat.voiceRuleSave': { zh: '记进词典', en: 'Add to dictionary' },
-  'chat.voiceRuleSkip': { zh: '不用', en: 'Not now' },
-  'chat.voiceRuleSaved': { zh: '已记进词典：「{from}」→「{to}」', en: 'Saved: "{from}" → "{to}"' },
-  'chat.voiceRuleFailed': { zh: '没记上：{error}', en: 'Could not save: {error}' },
   'chat.noOutput': { zh: '这一轮没有文字产出。', en: 'This turn produced no text.' },
   'chat.turnFailed': { zh: '这一轮没跑起来', en: "This turn didn't start" },
   'chat.duration': { zh: '用时 {seconds} 秒', en: '{seconds}s' },

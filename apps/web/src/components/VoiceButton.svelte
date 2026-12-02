@@ -43,7 +43,7 @@
   import { refreshVoiceCapability, voiceCapability } from '../lib/voice.ts'
 
   let {
-    /** 识别出的文本（**替换过专有名词的**那份）。 */
+    /** 识别出的文本（引擎输出 + 排版收拾；没有替换层了，见 voice-dictation §7）。 */
     ontext,
     /**
      * 录音过程中实时状态：`{committed, partial}` = 已定稿部分 + 当前这句的预览。
@@ -53,7 +53,7 @@
     /** 录音状态（页面可据此禁用输入框之类）。 */
     onstate,
   }: {
-    ontext: (text: string, meta: { raw: string; corrections: number }) => void
+    ontext: (text: string) => void
     onlive?: (live: { committed: string; partial: string } | null) => void
     onstate?: (state: VoiceState) => void
   } = $props()
@@ -70,8 +70,6 @@
     text?: string
     /** 当前这句的预览。 */
     partial?: string
-    raw?: string
-    corrections?: Array<{ from: string; to: string; count: number }>
     endedBy?: string
     truncated?: boolean
     error?: string
@@ -151,18 +149,7 @@
             level = 0
             onlive?.(null)
             if (snap.state === 'done' && snap.text !== undefined) {
-              ontext(snap.text, {
-                raw: snap.raw ?? snap.text,
-                corrections: snap.corrections?.length ?? 0,
-              })
-              /**
-               * ★ 纠正过就回显一次（"它凭什么这么认得"要能回答）。toast 一闪而过、
-               *   不占栏脚高度。
-               */
-              const fixed = snap.corrections?.length ?? 0
-              if (fixed > 0) {
-                showToast($t('chat.voiceDoneSummary', { fixed: String(fixed) }))
-              }
+              ontext(snap.text)
             } else if (snap.state === 'failed') {
               showToast(snap.error ?? $t('chat.voiceFailedNoReason'))
             }
