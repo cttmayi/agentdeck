@@ -2,18 +2,28 @@ import { join } from 'node:path'
 import { readJsonFile, writeJsonFile } from './paths.ts'
 
 /**
- * 词典：专有名词矫正的**第二层**（第一层是 whisper 的 initialPrompt）。
+ * 词典：专有名词矫正的**最后一道**，也是现在**唯一**一道自动矫正。
  *
  * ══════════════════════════════════════════════════════════════════
- * 两层为什么要分开，各自管什么
+ * 为什么从"两层"变成"一层"（换引擎的连带后果，必须写在代码里）
  * ══════════════════════════════════════════════════════════════════
  *
- * · **第一层 prompt**：告诉模型"这些话里可能出现这些词"。它影响的是模型**选词**
- *   的概率——说"AgentDeck"时不容易听成"agent deck"。但它是**软**的：塞不进去的
- *   词就是没有，模型也可能照错不误。
- * · **第二层替换**：确定性的字符串改写，把**已经错成的固定形态**掰回来（"微思普"
- *   → "Whisper"）。它不猜、不模糊匹配——因为这一层是"最后一道"，它一旦改错，人看
- *   到的就是一句没说过的话。
+ * 旧实现有两层：① whisper 的 `initialPrompt`（软提示"这些话里可能出现这些词"）；
+ * ② 这里的确定性替换。换了引擎（sherpa-onx / X-ASR）之后 ① 没有了——X-ASR 的
+ * decoder **不接受提示词**，它不是一个可以喂上下文的 LLM。
+ *
+ * 想过用解码期热词（hotwords / contextual biasing）替代它，**实测不通**（2026-12）：
+ *   · X-ASR 是 BPE 词表（`tokens.txt` 里有 `▁` 词头，5000 词），而 sherpa 的 BPE 热词
+ *     需要模型包里带 **`bpe.vocab`** 才能把词映射成 token 序列——X-ASR 包里只有
+ *     `bpe.model`，没有 `bpe.vocab`；
+ *   · 拿 `tokens.txt` 当 `bpeVocab` 试过：配置被接受、解码正常，但热词**完全不生效**
+ *     （同一段音频「频繁」照样被认成「平凡」，score 2.0 / 3.0 都一样）。
+ *   要真正用上它，得跑上游的 `export_bpe_vocab.py`（Python）预生成一份 vocab 文件——
+ *   为了一个"可能有用"的偏置，把 Python 变成运行时依赖，不值。
+ *
+ * 所以现在只剩替换这一层。它的局限要认：**它改不了"听错"**，只能把**已经固定错成
+ * 的那个形态**掰回来（"微思普" → "Whisper"）。中英混说的识别本身由模型负责——X-ASR
+ * 在这一点上明显比 whisper 强（实测 `昨天是 Monday, today is 礼拜二` 一字不差）。
  *
  * ★ 分批第 277 批（使用者："可以"，指这一层要）：判别标准是**能不能回显**。每次
  *   替换都记进 `corrections`，界面上显示"纠正 2 处"、点开能看原样。静默改写是最
@@ -40,11 +50,10 @@ export const VOCAB_VERSION = 1
 /**
  * 上限。
  *
- * ⚠️ 为什么要有：whisper 的 initialPrompt 有 token 上限（约 224），塞不进去的部分
- *   会被**静默截断**；而"我以为词典生效了其实没有"是最难查的一类问题。所以词表本身
- *   就该有个小上限（宁可让人删几条，也不要让人以为 500 个词都在起作用）。
+ * ⚠️ 为什么要有：几百条规则排进一次扫描里，长串优先的那套匹配会慢下来（每条规则都要
+ *   在原文上找一遍），而"我以为词典生效了其实没有"是最难查的一类问题——所以宁可让人
+ *   删几条，也不要让人以为 500 个词都在起作用。
  */
-export const PROMPT_TERM_LIMIT = 120
 export const VOCAB_RULE_LIMIT = 300
 /** 单条规则的字段上限（`from` / `to`）——它是一次替换，不是一句话。 */
 export const VOCAB_FIELD_MAX = 60
@@ -60,13 +69,11 @@ export interface VocabRule {
 
 export interface VoiceVocab {
   version: number
-  /** 进 initialPrompt 的词（**正确写法**，不是替换规则）。 */
-  promptTerms: string[]
   /** 确定性替换规则。 */
   rules: VocabRule[]
 }
 
-export const EMPTY_VOCAB: VoiceVocab = { version: VOCAB_VERSION, promptTerms: [], rules: [] }
+export const EMPTY_VOCAB: VoiceVocab = { version: VOCAB_VERSION, rules: [] }
 
 export function vocabPathOf(asrRoot: string): string {
   return join(asrRoot, 'vocab.json')
@@ -85,28 +92,19 @@ export function normalizeVocab(raw: unknown): { vocab: VoiceVocab; problems: str
     return { vocab: { ...EMPTY_VOCAB }, problems: ['词表不是 JSON 对象，已按空词表处理'] }
   }
   const obj = raw as Record<string, unknown>
-  const rawTerms = Array.isArray(obj['promptTerms']) ? obj['promptTerms'] : []
-  const terms: string[] = []
-  const seen = new Set<string>()
-  for (const item of rawTerms) {
-    if (typeof item !== 'string') {
-      problems.push('promptTerms 里有一条不是字符串，已跳过')
-      continue
-    }
-    const term = item.trim()
-    if (term === '' || term.length > VOCAB_FIELD_MAX) {
-      problems.push(`promptTerms 里的「${item.slice(0, 12)}」长度不合适，已跳过`)
-      continue
-    }
-    // 去重按**小写**：`Whisper` 与 `whisper` 是同一个词，进 prompt 两次只会白占 token
-    const key = term.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    terms.push(term)
-  }
-  if (terms.length > PROMPT_TERM_LIMIT) {
-    problems.push(`promptTerms 超过 ${PROMPT_TERM_LIMIT} 条，只保留前 ${PROMPT_TERM_LIMIT} 条`)
-    terms.length = PROMPT_TERM_LIMIT
+  /**
+   * ⚠️ 老字段 `promptTerms` 停用了（引擎不再接受提示词，见文件头）。
+   *
+   * 这里**不静默丢掉**：那份清单是使用者一条条敲进去的，悄悄消失等于"我加的词突然不管
+   * 用了"而没有任何解释。所以报一条 `problems`，把它指到 `rules` 去——那才是现在唯一
+   * 生效的写法。
+   */
+  const legacyTerms = Array.isArray(obj['promptTerms']) ? obj['promptTerms'] : []
+  if (legacyTerms.length > 0) {
+    problems.push(
+      `promptTerms 已停用（离线引擎不再接受提示词）：那 ${legacyTerms.length} 条请改写进 rules` +
+        `（左边写"常被听成的样子"、右边写正确写法）`,
+    )
   }
 
   const rawRules = Array.isArray(obj['rules']) ? obj['rules'] : []
@@ -139,7 +137,7 @@ export function normalizeVocab(raw: unknown): { vocab: VoiceVocab; problems: str
     problems.push(`rules 超过 ${VOCAB_RULE_LIMIT} 条，只保留前 ${VOCAB_RULE_LIMIT} 条`)
     rules.length = VOCAB_RULE_LIMIT
   }
-  return { vocab: { version: VOCAB_VERSION, promptTerms: terms, rules }, problems }
+  return { vocab: { version: VOCAB_VERSION, rules }, problems }
 }
 
 /** 读词表：文件不在就是空词表（**不是错误**——第一次用的人本来就还没有词表）。 */
@@ -157,67 +155,6 @@ export async function writeVocab(
   const normalized = normalizeVocab(input)
   await writeJsonFile(vocabPathOf(asrRoot), normalized.vocab)
   return normalized
-}
-
-/**
- * prompt 的**字符预算**。
- *
- * ⚠️ 为什么按字符而不是按 token：token 数只有 whisper 的 tokenizer 知道，而我们不想
- *   为了量一个数字把分词器也搬进来。中文大约 1 字 ≈ 1–2 token、英文 1 词 ≈ 1.3 token，
- *   取"180 字"这个偏保守的数：既能装下几十个专有名词，又不会顶到 224 token 的天花板
- *   而被静默截断（截断的后果见上面那段：以为生效了，其实没生效）。
- */
-export const PROMPT_CHAR_BUDGET = 180
-
-/**
- * 组装 initialPrompt。
- *
- * ★ 用一句**自然话**把词串起来，而不是直接丢一串逗号分隔的词：whisper 的 prompt 是
- *   "上一段文本"的模拟，模型看到一句像人话的引导，比看到一堆裸词更稳（裸词表会让它
- *   倾向于把整段听成词表里的词）。
- *
- * ⚠️ 语言与引导语要一致：给中文模型塞一句英文引导语，会让它倾向于输出英文。
- */
-export function buildPrompt(
-  vocab: VoiceVocab,
-  language: 'zh' | 'en' | 'auto',
-  /**
-   * 从**当前对话**里抽出来的词（分批第 286 批）。
-   *
-   * ⚠️ 顺序有意义：**手动词表先占预算**，自动词只填剩下的——"我自己加的词"永远
-   *   不会被自动抽出来的词挤掉，后者只是补你想不到的标识符。
-   * ⚠️ 与手动词重复的（按小写比）跳过：同一个词进 prompt 两次只会白占 token
-   *   （prompt 顶到上限会被 whisper 静默截断）。
-   */
-  contextTerms: readonly string[] = [],
-): string {
-  const manual = vocab.promptTerms.filter((t) => t !== '')
-  const taken = new Set(manual.map((t) => t.toLowerCase()))
-  const extra: string[] = []
-  for (const term of contextTerms) {
-    const key = term.trim().toLowerCase()
-    if (key === '' || taken.has(key)) continue
-    taken.add(key)
-    extra.push(term)
-  }
-  const terms = [...manual, ...extra]
-  if (terms.length === 0) return ''
-  const head =
-    language === 'en'
-      ? 'Dictated notes about this project. Proper nouns that may come up: '
-      : '以下是关于这个项目的口述笔记。可能出现的专有名词：'
-  const tail = language === 'en' ? '.' : '。'
-  let body = ''
-  let used = head.length + tail.length
-  for (const term of terms) {
-    const piece = `${term}${language === 'en' ? ', ' : '、'}`
-    if (used + piece.length > PROMPT_CHAR_BUDGET) break
-    body += piece
-    used += piece.length
-  }
-  if (body === '') return ''
-  // 收尾的那个分隔符换成句号（`a、b、` → `a、b。`）
-  return `${head}${body.replace(/[、,]\s*$/, '')}${tail}`
 }
 
 /** 一处替换（回显用）：哪一串被换成了什么、换了几次。 */

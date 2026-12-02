@@ -1,352 +1,334 @@
 # 离线语音口述（voice dictation）
 
-> **状态**：后端已落地（分批第 277 批）；**界面还没做**（批 278 起）。
-> 现在可以用 curl 跑通整条链：开录音 → 说话 → 自动/手动结束 → 拿回文本。
+> **状态**：已落地。引擎是 **sherpa-onx + X-ASR**（换过一代，见 §2 与 §12），
+> 会话是**边说边出字**（流式预览 + 逐句定稿）。
+> 旧引擎（whisper.cpp / `whisper-cpp-node`）的实现与实测记录见 §13。
 
-目标：**离线把话说成字**，按钮触发，说完自动停，文本交给上层（`wiki-capture` 之类的
-SKILL）决定怎么用。平台**只产出文本**——不写库、不建链接、不做检索、不自动记忆。
+目标：**离线把话说成字**，按钮触发，说完自动停，文本交给上层决定怎么用。
+平台**只产出文本**——不写库、不建链接、不做检索、不自动记忆。
 
 ---
 
 ## 1. 约束（使用者定）
 
-1. 全程离线 ASR；采集用 `decibri`、识别用 `whisper-cpp-node`。
-2. 只有点按钮才录；VAD 静音自动结束，也支持手动停。
-3. 专有名词矫正两层：whisper `initialPrompt` + 词典替换表。
-4. 不做向量检索、不自动记忆、不自动建链接；保存 / 链接由上层 SKILL 控制。
-5. 输出：识别文本，供上层调用。
+1. 全程离线 ASR。
+2. **实时**：边说边出字（不是说完才出一段）。
+3. **中文识别要强**。
+4. **中英混说**（"昨天是 Monday，today is 礼拜二"这种）要能直接通吃。
+5. 专有名词矫正：确定性替换表（可回显"纠正了几处"）。
+6. 输出：识别文本，供上层调用；**保存 / 发送 / 建链接都由上层决定**。
+7. 第三方的现成方案优于自己造（引擎用社区包，本仓库只做流水线）。
 
 ---
 
-## 2. 为什么采集放在 daemon 侧（方案 A）
+## 2. 为什么是"两个引擎"而不是一个
+
+第 2 条（实时）与第 3 条（中文强）**在模型层面互相拉扯**：
+
+- 中文最强的几档（SenseVoice、Qwen3-ASR、Fun-ASR-Nano、Paraformer）都是"整句编码 → 一次
+  解码"的**非流式**架构，天生给不出"说到一半的结果"；
+- 能流式的中文模型（zipformer transducer）会**低一档**。
+
+所以流水线用**同一个模型家族的两个档**（X-ASR，Apache-2.0，0.16B，中英联合）：
+
+| 档 | 干什么 | 何时加载 | 实测 |
+|---|---|---|---|
+| **流式 480ms punct int8**（`x-asr-480ms`，127.7 MiB 包） | 出**预览**：录音期间一直喂帧，随时给"这句到现在为止的样子" | 会话开始（~1.7 s） | RTF 0.10–0.17 |
+| **离线 punct int8**（`x-asr-offline`，130.1 MiB 包） | 出**定稿**：一句话停顿之后，把那一句整段重解一遍 | **首次定稿时才加载**（~2.4 s） | RTF **0.03**（33 倍实时） |
+
+**为什么值得两套**（不是"保险"）：同一段音频（官方 `test_wavs/2.wav`），流式把
+**「频繁」**认成**「平凡」**，离线认对。预览只要"看懂个大概"，定稿必须准——两档的差距
+正好用在这两处。
+
+实测（M1 / macOS 15.6 / Node 24 / sherpa-onx-node 2.0.3，官方 `test_wavs` 全中文混英文）：
+
+```
+0.wav 10.05s → 292 ms  「昨天是 Monday, today is 礼拜二， the day after tomorrow 是星期三。」
+1.wav  5.10s → 146 ms  「这是第一种， 第二种叫呃与 always， always 什么意思啊？」
+2.wav  4.69s → 135 ms  「这个是频繁的啊， 不认识记下来， frequently 频繁的。」
+3.wav  8.83s → 245 ms  「第一句是个什么时态？ 加了 yes 是一般现代时态， 我们把它时态写上。」
+```
+
+标点、英文大小写、中英混说**都是模型自己给的**——平台不做标点后处理（补错比不补更糟）。
+
+---
+
+## 3. 为什么采集在 daemon 侧
 
 一开始选的是"页面采集（decibri 的浏览器 entry）+ daemon 只做识别"。核包之后改了，理由是
-**浏览器版 decibri 缺三样东西**（`src/browser/decibri-browser.js` 里写死的）：
+**浏览器版 decibri 缺三样东西**：
 
 | | daemon 侧（Node 版） | 页面侧（浏览器版） |
 |---|---|---|
-| 静音自动结束 | **Silero VAD**，模型 2.2 MiB 随包内置、离线 | 只有 `energy`（RMS 阈值）：要开场标定 + 灵敏度档，噪声环境仍误判 |
-| 音频前处理 | `highpass` / `denoise`(fastenhancer，模型 124 KiB 内置) / `agc` / `limiter` / `aec` | **全部不支持**（`UNSUPPORTED_OPTIONS` 直接抛），只能自己写高通 |
-| 音频边界 | 不出进程 | WAV 编解码 + 上传 + 体积上限 |
-| 麦克风权限 | daemon 进程的（macOS TCC 跟着"谁拉起 daemon"） | 浏览器的（更友好） |
-| daemon 跑容器/远程时 | 没有麦克风 ⇒ 不可用 | 可用 |
+| 静音自动结束 | **Silero VAD**，模型 2.2 MiB 随包内置、离线 | 只有 `energy`（RMS 阈值）：要开场标定，噪声环境仍误判 |
+| 音频前处理 | `highpass` / `denoise`(fastenhancer) / `agc` / `limiter` / `aec` | **全部不支持** |
+| 音频边界 | 不出进程（帧直接进引擎） | WAV 编解码 + 上传 + 体积上限 |
 
-最后一条是页面采集**唯一**的真收益，而当前用法是"本机桌面工作台"，用不上；而前面三条
-（真 VAD、整套前处理、少一层音频边界）全都能吃到。所以按 A 落地。
+最后一条现在是**决定性的**：流式引擎要"一直喂帧"，页面上采集等于给每一帧加一次上传。
 
-⚠️ 采集仍然是一层**端口**（`CapturePort`）：将来真要"页面采集 + 音频传到 daemon"，
-只换实现，会话与转写一行不用动。
+⚠️ 采集仍然是一层端口（`CaptureFactory`）：将来真要"页面采集 + 音频传到 daemon"，
+只换实现，会话与引擎一行不用动。`capture.ts` 出的就是 **16 kHz 单声道 Int16 帧**。
 
 ---
 
-## 3. 模块
+## 4. 模块
 
 ```
 apps/daemon/src/voice/
-  paths.ts        落点约定（vocab.json / settings.json / models/ / models.lock.json）
-  vocab.ts        两层矫正：prompt 组装 + 确定性替换（区间不重叠、可回显）
-  text.ts         分段拼接与排版收拾（不改词）
-  models.ts       模型目录、下载、魔数/哈希校验、锁定文件
-  transcriber.ts  转写端口 + whisper-cpp-node 实现（懒加载、常驻上下文）
+  paths.ts        落点约定（vocab.json / settings.json / models/<id>/ / models.lock.json）
+  models.ts       两个模型包：.tar.bz2 下载、解包、字节数+词表哈希锁定
+  transcriber.ts  引擎端口 + sherpa-onx 实现（流式 / 离线两路，懒加载）
   capture.ts      采集端口 + decibri 实现（Silero VAD）
-  session.ts      会话状态机（三条闸 + 转写流水线）
+  session.ts      会话状态机（预览 + 逐句定稿 + 三条闸）
+  text.ts         排版收拾与句间拼接（**不改词**）
+  vocab.ts        词典：确定性替换（区间不重叠、可回显）——**唯一的矫正层**
+  settings.ts     灵敏度 / denoise / 输出方式
   capability.ts   能力探测与**逐环归因**
-  settings.ts     模型 / 语言 / 灵敏度 / 输出方式
-  service.ts      装配点（单例会话、模型上下文缓存）——**不认识 store / skill / run**
+  service.ts      装配点（单例会话、引擎缓存）——**不认识 store / skill / run**
   defaults.ts     真实实现的默认值（避免循环引用）
 ```
 
-**一条硬纪律**：`voice/` 里没有任何写库、建 run、调 skill 的路径。约束 4 与 5 在代码里就是
-这句话，不是靠自觉。
+**一条硬纪律**：`voice/` 里没有任何写库、建 run、调 skill 的路径。约束 6 在代码里就是这句话。
 
 ---
 
-## 4. 接口
+## 5. 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/voice/capability` | 能不能用、为什么不能、模型在不在、目录在哪 |
-| GET/PATCH | `/api/voice/vocab` | 词表（`promptTerms` + `rules`），连同 `problems` 一起回 |
-| GET/PATCH | `/api/voice/settings` | 模型 / 语言 / 灵敏度 / 输出方式 |
-| POST | `/api/voice/models/ensure` | 首次下载模型（之后全离线）；失败 502 + 人话 |
+| GET | `/api/voice/capability` | 能不能用、为什么不能、**两个包**在不在、目录在哪 |
+| GET/PATCH | `/api/voice/vocab` | 词表（只剩 `rules`），连同 `problems` 一起回 |
+| GET/PATCH | `/api/voice/settings` | 灵敏度 / denoise / 输出方式 |
+| GET | `/api/voice/models` | 两个包各自的体积与"在不在"（**没有"选档"**） |
+| POST | `/api/voice/models/ensure` | 一次把**两个包**都备齐 ⇒ `{models:[{modelId,dir,bytes,downloaded,source}]}`；失败 502 + 人话 |
+| GET | `/api/voice/models/progress` | 下载进度（没有在下载 ⇒ `null`） |
 | POST | `/api/voice/sessions` | 开录音 ⇒ 201 + `{id, state}`；已在录 ⇒ **409** |
-| GET | `/api/voice/sessions/{id}` | 轮询状态（`recording` / `transcribing` / `done` / `failed` / `cancelled`） |
-| POST | `/api/voice/sessions/{id}/stop` | 手动结束 ⇒ 202，转写在后台跑 |
-| POST | `/api/voice/sessions/{id}/cancel` | 丢弃这段音频（不转写） |
+| GET | `/api/voice/sessions/{id}` | 轮询：`recording` / `transcribing` / `done` / `failed` / `cancelled` |
+| POST | `/api/voice/sessions/{id}/stop` | 手动结束 ⇒ 202（最后一句在后台定稿） |
+| POST | `/api/voice/sessions/{id}/cancel` | 丢弃这段音频（不定稿） |
 
-能力标志：`/api/identity` 的 `capabilities` 里有 `voice-dictation`（旧 daemon 没有这条路径，
-界面靠它决定画不画按钮）。
+能力标志：`/api/identity` 的 `capabilities` 里有 `voice-dictation`。
 
-`done` 的快照带 `{ text, raw, corrections[], ms }`：`text` 是替换后的结果，`raw` 是原始识别，
-`corrections` 是"改了哪几处、几遍"——**静默改写是最危险的一种失败**，所以必须能回显。
+**快照的形状**（与旧实现的差别是本文件最要紧的一处）：
+
+```ts
+{ id, state, elapsedMs, level, phase,
+  text?: string,       // ★ 已定稿部分：录音中就会增长（每停顿一次追加一句）
+  partial?: string,    // ★ 当前这句的预览（流式引擎的中间结果）
+  raw?: string,        // 未经替换的原始文本
+  corrections?: [{from, to, count}],
+  endedBy?, truncated?, error? }
+```
+
+⚠️ `text` 的语义**变了**：旧的是"全部录完才有的结果"，现在它在录音中就在长。
 
 ---
 
-## 5. 状态机与三条闸
+## 6. 状态机
 
 ```
 idle ──start──▶ recording:waiting-speech ──首个 speech──▶ recording:speaking
-                    │                                        ├─ silence ≥ holdoff ⇒ 转写
-                    │                                        ├─ 手动 stop ────────⇒ 转写
-                    └─ 8s 没开口 ⇒ failed("没听到声音")        └─ > 120s ⇒ 转写（truncated）
+                    │                                       ├─ silence ⇒ **定稿这一句**（仍在录）
+                    │                                       ├─ 某句 > 15s ⇒ 强制切段定稿
+                    │                                       ├─ 停顿后 8s 没再开口 ⇒ done
+                    │                                       ├─ 手动 stop ⇒ transcribing ⇒ done
+                    │                                       └─ > 120s ⇒ done（truncated）
+                    └─ 8s 没开口 ⇒ failed("没听到声音")
 ```
 
+四颗闸，每颗都对着一种真实的错法：
+
 - **静音计时只在"说过话之后"启动**：一按按钮就开始计时是"点一下就没"的根因。
-- **没开口超时 8s**：防"点了按钮就走开"把麦克风一直占着。
-- **最长录音 120s**：到点**转写**（不是丢弃）并标 `truncated`。
+- **没开口超时 8s**：防"点了按钮就走开"把麦克风占着。
+- **说完一句之后 8s 没再开口 ⇒ 自动收工**（`idleEndMs`）：停顿现在只定稿一句、**不再结束
+  会话**，所以必须有这颗闸，否则"说一句就去开会"会把麦克风占到 120 秒上限。
+- **最长录音 120s**：到点**定稿**（不是丢弃）并标 `truncated`。
 - **没声音兜底**：2 秒内一帧非零都没有 ⇒ 失败并叫人检查麦克风（比"录完什么都没发生"好）。
-- **转写超时 120s**：超时只放弃等待，不取消底层调用（whisper 无法中断）。
+- **单句上限 15s**（`maxSegmentMs`）：离线解码是**同步阻塞**的（sherpa 的 `decode` 是同步 C
+  调用），一句 15 s ≈ 450 ms；不切段就会在一次定稿里把事件循环按住。
+
+引擎在会话开始后**异步加载**，这期间到达的帧先积压、就绪后一次补喂——否则人说的第一句话
+开头几个字会丢（而且只在"本次 daemon 的第一次录音"发生，最难查的那种）。
 
 ---
 
-## 6. 两层矫正
+## 7. 矫正：只剩一层，也只剩它该干的事
 
-1. **initialPrompt**（软）：把词表拼成一句自然话，按 **180 字字符预算**截断
-   （whisper 的 prompt 上限约 224 token，超了会**静默截断**——所以要自己先截）。
-2. **替换表**（硬，确定性）：只允许字面串（不给正则），`from` **长串优先**、命中区间
-   **不重叠**（杜绝链式改写），英文按词边界、中文按整串，命中**计数并回显**。
+旧实现是两层：① whisper 的 `initialPrompt`（软提示）；② 这里的确定性替换。
+**① 没有了**：X-ASR 的 decoder 不接受提示词。
 
-误伤反例（测试钉着）：`我家的 deck` 不许变成 `我家的 AgentDeck`；`captured` 不许被
-`capture` 规则咬掉。
+想过用**解码期热词**（hotwords / contextual biasing）代替它，**实测不通**（2026-12）：
+
+- sherpa 的 BPE 热词需要模型包里带 **`bpe.vocab`** 才能把词映射成 token 序列；X-ASR 包里只有
+  `bpe.model`，没有 `bpe.vocab`；
+- 拿 `tokens.txt` 当 `bpeVocab` 试过：配置被接受、解码正常，但热词**完全不生效**（同一段音频
+  里「频繁」照样被认成「平凡」，`hotwordsScore` 2.0 / 3.0 都一样）；
+- 要真用上得跑上游的 `export_bpe_vocab.py`（Python）——为一个"可能有用"的偏置把 Python 变成
+  运行时依赖，不值。
+
+所以只剩替换表，纪律三条（每条都对应一种会咬人的错法）：
+
+1. **只许字面串，不提供正则**（配置里给正则 = 把误伤变成使用者自己埋的雷）。
+2. **命中区间不重叠、长串优先**：`wiki capture` 不会被 `capture` 先吃掉；改完的结果不会被
+   下一条规则再改一遍（链式改写会改出谁都没预期过的词）。
+3. **英文按词边界、中文按整串**：`deck` 不该把 `deckhand` 改成 `AgentDeckhand`。
+
+误伤反例（测试钉着）：`我家的 deck` 不许变成 `我家的 AgentDeck`；`captured` 不许被 `capture` 咬掉。
+
+⚠️ 老词表里的 `promptTerms` **不再生效**，但**不静默丢掉**：读词表时报一条 `problems`
+（"promptTerms 已停用，那 N 条请改写进 rules"）——悄悄消失等于"我加的词突然不管用了"。
 
 ---
 
-## 7. 平台与落点
+## 8. 模型包与落点
 
 | 项 | 值 |
 |---|---|
-| 支持平台 | **macOS（Apple Silicon，13.3+）**、**Windows（x64）**——`whisper-cpp-node` 只发这两个预编译包 |
-| Intel Mac / Windows ARM / Linux | 能力探测判不可用，界面不画按钮（不是运行时崩） |
-| 落点 | `~/.agentdeck/asr/`（`--asr-root` 可覆盖）：`vocab.json` / `settings.json` / `models/` / `models.lock.json` |
-| 模型目录 | 只剩**两档**：`small-q5_1`（181 MiB，**默认**）与 `small`（466 MiB，最准最慢）。<br>`base-q5_1` 已在 294 批**从目录删除**（使用者："去掉 base 的选项，我感觉它基本不可用"）——实测它会把 `pnpm`/`VAD` 这类缩写整个毁掉（§7.7）。老 `settings.json` 里存过 `base-q5_1` 的人会自动回落到默认档 |
-| 上游基址 | **回退链**：先 huggingface.co，不通就自动换 hf-mirror.com（两者内容一致）；`--asr-model-base` 给了就**只用它、不回落**。结果里带 `source`，界面会说清"来自哪个 host" |
-| 语言 | 默认 `zh`，可选 `en` / `auto`（口径见下面 §7.7：中英混说 `zh` 与 `auto` **一样好**；`zh` 的坑是**整段英文会被翻成中文**） |
-| 灵敏度 | 三档 `stable`(0.6/1200ms) / `normal`(0.5/800ms) / `quick`(0.4/500ms) |
+| 落点 | `~/.agentdeck/asr/`（`--asr-root` 可覆盖）：`vocab.json` / `settings.json` / `models/<id>/` / `models.lock.json` |
+| 包里是什么 | `encoder` + `decoder` + `joiner` + `tokens.txt`（transducer 四件套），上游发 `.tar.bz2` |
+| 校验 | 解包成功时记下**每个文件的精确字节数** + `tokens.txt` 的 sha256；之后逐项比 |
+| 上游 | **代理优先**（`gh-proxy.org`）→ **官方 GitHub release** 兜底；`--asr-model-base` 给了就**只用它、不回落** |
+| 平台 | macOS（Apple Silicon / Intel）、Linux（x64 / arm64）、Windows（x64 / arm64 / ia32）——sherpa 的预编译覆盖这些 |
+| 总量 | 两个包合计约 **258 MiB**（首次下载一次，之后全离线） |
+
+**为什么顺序是"代理优先"**（与旧实现相反，实测换来的）：
+
+- 本机直连 `github.com` 的 release 资源只有 **~14 KB/s**（163 MiB 要爬三个多小时）；
+- 同一个包走 `gh-proxy` 有 **~1 MB/s**（两分半）；
+- ⚠️ 关键：慢**不会报错**，它只是一直慢慢爬 ⇒ "等它自己失败再回落"永远等不到。
+  所以慢源必须排在后面，而不是当作首选。
+
+**为什么用精确字节数而不是 sha256**：encoder 有 155 MiB，每次开机算一遍哈希是几百毫秒的
+纯浪费；而精确字节数能抓住"截断 / 半途覆盖"。`tokens.txt` 只有 58 KB，它的哈希照算——词表换
+过是最难查的一类（声学模型对、词表不对 ⇒ 每个字都错得很有规律）。
+
+**bz2 不是 gzip**：Node 的 zlib 只认 gzip/br，所以解包靠 `unbzip2-stream` + `tar-stream`
+（两个纯 JS 包）。只写四件套，`test_wavs/`、`README.md` 一律丢掉；**先落在 `<id>.part/` 再
+rename**，中途失败不会留下一个"看起来在、其实少两个文件"的目录。
 
 ---
 
-## 7.5 用对话里的词辅助识别（批 286）
+## 9. 能力探测：逐环归因
 
-使用者问："有没有可能用对话的上下文来优化录音识别率？"——可以，但**不是把对话原文塞进去**。
-真模型实测（base-q5_1 + TTS，三句含标识符的话）：
+四环：平台 → 采集模块 → 引擎模块 → **两个模型包**（各自存在/完整/哈希）。第一个不成立的
+就是 `reason`——只说一个，因为修法只有一条路。
+
+⚠️ **探测不许有副作用**：绝不 `Microphone.open()`（那会在 macOS 上弹系统授权窗，而"我只是
+打开设置页看看"不该触发权限申请）。所以 `mic` 永远是 `unknown`；麦克风的真实状态只能由
+使用者按「试录」来确定（那时才有 user gesture）。
+
+---
+
+## 10. 测试（在 `pnpm run check` 里）
+
+不碰真麦克风、不加载真模型、不联网——采集 / 引擎 / fetch / 平台 / 时钟全部注入：
+
+- `voice-models.test.ts`：**真** `.tar.bz2` 夹具（`voice/testdata/`，414 字节）过一遍解包；
+  HTML 错误页、缺 Content-Length、回退链、截断的 encoder、被换掉的词表
+- `voice-capability.test.ts`：七个平台、四环归因、两个包分别缺时说的是谁
+- `voice-vocab.test.ts`：替换规则误伤反例、长串优先、区间不重叠、`promptTerms` 停用提示、排版
+- `voice-session.test.ts`：预览/定稿/积压补喂/单句上限/空闲收工/三条闸/取消/去重
+- `voice-api.test.ts`：路由、单例 409、结束后仍可查、取消不留文本、两个包一起下
+
+⚠️ `voice-api.test.ts` 必须注入 `voiceProbeNative` / `voiceModelStateOf` / `voiceEngineLoader`
+——否则同一份测试在 macOS 上会走完会话流程、在别处"提前 return"，绿得毫无意义。
+
+---
+
+## 11. 界面
+
+**麦克风按钮**（`apps/web/src/components/VoiceButton.svelte`，走 `ChatComposer` 的 `extra` 槽位，
+与「发送」同高）：
+
+- 四态：`idle` / `recording`（红点按电平脉动 + 已录秒数）/ `transcribing` / 不可用（虚线 + 灰）
+- 再点一下 = 提前结束；`Esc` = 取消这一次（不产出文本）
+- **实时预览**：录音中每 200 ms 轮询，把 `{committed, partial}` 交给页面，输入框**跟着长字**
+- 识别完**只回填输入框**（接在已写的字后面），复焦，**不发送**
+- 失败/不可用的原因一律走 **toast**（`position: fixed`，不占栏脚高度——批 285 定下的口径）
+- 只有 daemon 报出 `voice-dictation` 能力时才渲染
+
+**预览的接法**（`apps/web/src/views/Chat.svelte`，三条纪律）：
+① 预览期只是**渲染**，`voiceBase` 记着这次开始前输入框原样；定稿时整段换成结果，**不二次追加**；
+② 人中途动过笔（`input !== voiceRendered`）就不覆盖，定稿改走"追加"；
+③ 预览是**整段重写**（`committed + partial` 每次都可能变），不做差量拼接。
+
+**设置面板**（聊天页「设置」里的「语音输入」一节）：
+
+- 状态行说实话：能用 / 不能用的**原因**
+- **两个包的状态表**（名字 + 一句话说明 + 体积 + 已就绪/未下载）——**没有下拉**，不再让人选档
+- 缺包时一颗「下载引擎（两个包，约 258 MiB）」+ 进度条 + `x / y MiB`；有包时换「试录 3 秒」
+- 灵敏度 `稳 / 中 / 快`；降噪开关（默认关：它会削掉轻声）；输出方式（只放输入框 / 先替你发一条）
+- 「专有名词」降为**子块**：只剩替换规则列表（加/删）；被跳过的坏条目（`problems`）原样显示
+
+---
+
+## 12. 换引擎换掉了什么（写在这里免得有人加回来）
+
+| 删掉的东西 | 为什么 |
+|---|---|
+| `settings.model` / `settings.language` | 两个包固定搭配，没有"选一个"；X-ASR 是中英联合模型，没有语言开关 |
+| `settings.useContextTerms`、`context-terms.ts`、`POST /api/voice/context-terms`、"取词 N"面板 | 它们存在的唯一用途是往 `initialPrompt` 里塞词，而引擎不接受提示词（§7） |
+| `vocab.promptTerms`、`buildPrompt`、`PROMPT_CHAR_BUDGET` | 同上（**热词**那条替代路实测不通） |
+| `models` 目录里的 `small-q5_1` / `small` / `base-q5_1` | 换成 X-ASR 的两个包 |
+| 「选模型」下拉、`current` / `default` 字段 | 不再有可选档 |
+
+⚠️ 顺带修掉了一个**真缺陷**：旧设置里 `model: "small"` 而磁盘上只有 `small-q5_1.bin` 时，
+`/api/voice/capability` 报 `available:false`——麦克风按钮一直是灰的，原因却写着"还没有语音
+模型"。"选了一个没下载的档"这个类别现在**不存在**了（没有可选的档）。
+
+---
+
+## 13. 历史：whisper.cpp 那一代（已退场）
+
+### 13.1 旧引擎怎么跑的
+
+`whisper-cpp-node`（`ggml-small-q5_1.bin` 181 MiB，默认）——整段音频一次转写，**非流式**：
+`recording → transcribing → done`，人说完才看到字。实测 4.96 s 音频 0.78 s（约 6 倍实时），
+比 X-ASR 的 33 倍慢一个数量级；混说能勉强用，中文错字明显（`离线与音识别` = "语音"差一字）。
+
+### 13.2 那一代踩过的坑（仍然值得记住的）
+
+0. **ggml 魔数是按小端整数写的**：文件头是 `6c 6d 67 67`（读出来 "lmgg"），不是 ASCII 的
+   `ggml`。第一版拿 `Buffer.from('ggml')` 去比 ⇒ **每个真模型都被判成"不是模型"**，下载永远
+   失败在最后一步，报错还说"可能返回了错误页"（指向完全错误的方向）。
+   ⚠️ 换 ONNX 之后这条判据没了：ONNX 没有可认的魔数，所以失败点前移到"bz2 解不解得开"——
+   那正是我们想要的：早失败、报得清。
+1. **`import('whisper-cpp-node')` 是坏的**（0.2.12）：`exports.import` 指向不存在的
+   `dist/index.mjs`。必须 `createRequire(...)` 拿 CJS 入口。——这条结论**继续适用**（sherpa
+   同样用 `createRequire`，理由见 `transcriber.ts` 文件头）。
+2. **`new Microphone()` 会阻塞 event loop**（同步做 Silero 模型加载）⇒ 一律 `Microphone.open()`。
+   daemon 里还挂着 SSE 长连接，一次录音会把整页卡住。
+3. **`Buffer` 的 `byteOffset` 不保证偶数** ⇒ 直接 `new Int16Array(buf.buffer, …)` 会抛
+   `RangeError`；拷贝一份再当 Int16 看。
+4. **浏览器版 decibri 关不掉 `echoCancellation`/`noiseSuppression`** ——它对 ASR 有害。
+5. **模型的"下了一半"是最常见的失败**：反代/镜像返回 200 + HTML。
+6. **会话取消时的空指针**：`cancel()` 会同步触发 `onChange` → `retire()` 把 `active` 置空，
+   之后再 `this.active.snapshot()` 就是 500（实测踩到）。
+
+### 13.3 那一代的"用对话里的词"实测（结论：整段上下文没用）
+
+用 `base-q5_1` + TTS 实测三句含标识符的话：
 
 | 条件 | `wiki capture 那条链路` | `distilly 技能` | `agent deck 昨天的任务` | 命中 |
 |---|---|---|---|---|
 | 不带 prompt | `Wiki Capture` | `Distly` | `Agent Deck` | 0/3 |
-| 只放 3 个标识符 | `capturne`（这句崩了） | **`distilly` ✓** | **`AgentDeck` ✓** | 2/3 |
+| 只放 3 个标识符 | `capturne` | **`distilly` ✓** | **`AgentDeck` ✓** | 2/3 |
 | 3 个 + 20 个无关词 | `toucher` | `distilly` ✓ | `AgentDeck` ✓ | 2/3 |
 | **上一轮整句话**当 prompt | `Wiki Capture` | `Distley` | `Agent Deck` | **0/3** |
 
-结论：**抽"标识符"有用，塞整段上下文没用**（后者只是噪声）。
+结论：**抽"标识符"有用，塞整段上下文没用**（后者只是噪声）。可惜换成 X-ASR 之后连"软提示"
+这条路都没有了（§7），所以这一整块（含 `context-terms.ts`）已经删掉。
 
-实现（`voice/context-terms.ts`，正则 + 词频，**不用 LLM**）：
-- 抽：带分隔符（`whisper.cpp`/`wiki-capture`/`SKILL.md`）、camelCase（`openConversation`）、
-  PascalCase（`AgentDeck`）、缩写（`VAD`）；外加"全小写但不在常见词表里、≥4 字母"的
-  自造词（`distilly`/`whisper`）
-- 不抽：纯中文（没有分词器时最容易误伤）、纯数字、长 hash、常见英文词（一张 300+ 词的
-  白名单反面，`model/test/commit/fine/please` 都在里面）
-- 上限：取最后 20 条消息、最多 12 个词；**手动词表先占 180 字预算**，自动词只填剩下的
-- 接口：`POST /api/voice/sessions { context: { conversationId } }`——只传 id，读库是 daemon 的事；
-  只读 `ChatTurn.userText`（**你说的话**），不读 agent 输出（路径与代码片段会把偏见拉偏）
-- 回显：快照里带 `contextTerms`，识别完成后 toast 说「用了 N 个对话里的词，纠正 M 处」
-- 开关：设置里「用对话里的词」（默认开）。抽词失败**不影响录音**（少一层帮助而已）
+### 13.4 那一代的模型档实测（为什么删掉了 `base`）
 
-两个风险都实测过：**静音 + prompt 会幻觉**（吐"这些人都在这儿。"）——被已有的"2 秒全零
-⇒ 判没声音"那道闸挡住；**prompt 会诱导**（杂词让 `我下午把` 变 `我下无法规及`）——
-所以只放标识符、控预算、可关闭。
-
-## 7.6 抽词的完整规则（批 286–287）
-
-素材来自**当前对话**的两个来源，**两套门槛**（使用者定："≥2 次只用在用户语句上，
-大模型的答复不需要，因为只有用户会输出错误"）：
-
-| 来源 | 取什么 | 准入门槛 |
-|---|---|---|
-| **你说的话** | 最近 20 轮 `ChatTurn.userText` | 强形状 1 次即可；**全小写自造词要 ≥2 次** |
-| **模型的回复** | 每轮 run 的**最后一条文本**（`lastTextOf`） | **只收强形状**，且排除路径（`/`）、引用（`:`）、文件名（`.md`/`.png`）、超 24 字符；**最多补 3 个** |
-
-**强形状** = 带分隔符（`whisper.cpp`/`wiki-capture`/`base-q5_1`）｜camelCase（`openConversation`）｜
-PascalCase（`AgentDeck`）｜缩写（`VAD`、`ARC`、`STE100`）｜含大写字母。
-
-一律不收：纯中文（没有分词器时最容易误伤）、纯数字、长 hash、表达式（`N=1`）、
-图尺寸（`1800×1306`）、`COMMON_ENGLISH`（约 500 词：常见英文词 + 开发通用词 +
-缩写形态的通用词 `LLM/API/SVG/PNG/Git`…）。
-
-其它细节：
-- **URL 取最后一段路径**（`…/ar9av/obsidian-wiki` → `obsidian-wiki`）
-- 排序：你说过的词永远在前（次数 → 新鲜度），模型的补充词排后面；总数上限 12
-- **模型的名额 = `min(6, 12 − 你说的话占的名额)`**（288 批调过）：
-  你说得少，模型可以补到 6 个；你说了很多，它自然被挤到后面。原来写死 3 个
-  ——实测「调查 Memento 3」里模型能补出 `STE100/RHAE/RSI`，正好顶到 3 就没位置了
-- **取词**（288 批做、289 批搬家并改名）：不是设置里的"预览"，而是**麦克风按钮下面那行小字**
-  「取词 6」——点它在按钮上方弹出这一句识别会带上的专有名词 + 素材条数
-  （你说的话 N 条 / 它的回复 M 段），关着/没对话/抽不到时各给一句话。
-  ⚠️ 名字不叫"预览"：它不预览"将要发生的事"，它就是"这一句会带上的词"。
-  ⚠️ 它走的**和真正录音同一条路**（同一个抽词器 + 同一份手动词表 + 同一套预算），
-  所以"看到的"就是"录的时候会用的"。`POST /api/voice/context-terms { conversationId }`
-  ⚠️ 浮层是 `position: absolute`（不占栏脚高度）；探针量的"语音那一格"包含按钮与这行小字，
-  与输入框同高。
-- 进 prompt 时**手动词表先占 180 字预算**，自动词只填剩下的
-- 回显：快照带 `contextTerms`；识别完成 toast 说「用了 N 个对话里的词，纠正 M 处」
-- 开关：设置里「用对话里的词」（默认开）；抽词失败不影响录音
-
-真数据验收（本机 store 里的两个真实对话）：
-
-```
-「调查 Memento 3」(5 轮)  → ASD-STE100 · arXiv · Memento · STE100 · RHAE · RSI
-「obsidian-wiki」(2 轮)   → wiki-skills · obsidian-wiki
-```
-
-⚠️ 不加"模型来源限定"时的对照（说明为什么要有那三条过滤）：模型那一侧会灌进
-`SVG/PNG/Git/Agentic/Workflow/recap/unittest/1800×1306/doc/image/…-flow.svg`——
-"写下来的字"不等于"会说出口的名字"。
-
-## 7.7 语言档与模型档：small-q5_1 实测（批 292）
-
-使用者问："当前我语音识别默认是中文，是否合理，我们确实有可能在中文中说一下英语单词，
-比如 Agent、LLM 等"。
-
-用 **small-q5_1** + TTS 合成语音实测（5 段 × 3 档）：
-
-| 素材 | `zh` | `auto` | `en` |
-|---|---|---|---|
-| 这个 Agent 跑在 LLM 上，我们用 AgentDeck 试一下 | `这个 Agent 好在 LLM 上,我们用 AgentDeck 试一下。` | **与 zh 相同** | 整段翻成英文（不能用） |
-| 我们今天讨论 Memento 3 的 RSI 机制，它用的是 frozen LLM | `Memento3 的 RSI 机制,它用的是 Frozen、LLM,不是微条。` | **与 zh 相同** | 翻成英文 |
-| 用 pnpm 装一下 distilly，然后跑 VAD 测试 | **`用 pnpm 装一下 distilly,然后跑 VAD 测试。`（全对）** | **与 zh 相同** | 翻成英文 |
-| 今天我们讨论一下离线语音识别的方案 | `离线与音识别`（与音 = 语音，差一字） | 与 zh 相同 | 翻成英文 |
-| **整段英文**：Let us ship the AgentDeck VAD fix today | **`当我们发行的 AgentDeck…评论给你。`（整段翻成中文幻觉）** | **判成英文，输出英文** | 英文（仍不准） |
-| 短句「好的，继续」/「试一下这个」 | 正确 | **同样正确**（短句没判错） | — |
-
-**结论**：
-1. **默认 `zh` 合理**——你说的"中英混说"这一档，`zh` 与 `auto` 结果**完全一样**，
-   英文术语（`Agent`/`LLM`/`AgentDeck`/`distilly`）都被保留。原来设置里那句
-   "中英混说容易判错"是不准的，已按实测改写。
-2. **`zh` 唯一的坑是整段说英文**：它会把整段**翻译成中文**（上表最后一行）。
-   那种情况用 `auto`（或 `en`）。`en` 反过来会把中文翻成英文，所以不能当默认。
-3. **模型档的差距比语言档大得多**：`small-q5_1` 上表第 3 行**全对**，而 `base-q5_1`
-   同一句是 `用 pm、tm、装衣下 distilly,然后跑达的测试。`——`pnpm`、`VAD` 全毁。
-   速度：small ≈ 0.13×（约 8 倍实时）、base ≈ 0.06×（约 17 倍实时）。**default 已改成 small**
-   （293 批）：`DEFAULT_ASR_MODEL` 与 `DEFAULT_SETTINGS.model` 都换了，模型目录里
-   small 排第一；首次下载因此从 57 MiB 变成 181 MiB（一次性）。
-   ⚠️ 已经存过 `settings.json` 的人**不会被悄悄换掉**——那是他自己选过的。
-4. **`base` 那一档直接删掉**（294 批）：一个"每个缩写都可能被毁"的档，留着只会让人
-   踩一次坑。磁盘上那份 `ggml-base-q5_1.bin` 不再被引用（留着也不影响，删掉省 57 MiB）。
-
-## 8. 踩过的坑（写在这里免得再踩）
-
-**真机验证（2026-11，真模型 + 真 whisper + `say` 合成语音）抓到的两个真缺陷**——它们
-在全部单测与探针都绿的条件下存在，正是"夹具跟着错代码一起错"的典型：
-
-0. **ggml 魔数是按小端整数写的**：文件头是 `6c 6d 67 67`（读出来 "lmgg"），不是 ASCII
-   的 `ggml`。第一版拿 `Buffer.from('ggml')` 去比 ⇒ **每个真模型都被判成"不是模型"**，
-   下载永远失败在最后一步，而报错还说"可能返回了错误页"（指向完全错误的方向）。
-   修法：按 `readUInt32LE(0) === 0x67676d6c` 比，并顺带认 `ggmf` 与 `GGUF`。
-0b. **`whisper-cpp-node` 返回的分段是对象**（`{start,end,text}`），而它的 README 写的是
-   三元组 ⇒ 第一版 `seg[2]` 全是 `undefined`，整段文本变空、界面显示"没听清"，而模型
-   其实认得好好的。修法：按对象定义，`joinSegments` 两种形状都认。
-0c. 替换规则把词改短/改长之后，**中英文交界会缺空格**（`Whisp 古来` → `Whisper来`）⇒
-   替换之后再跑一遍 `normalizeText`（只动排版、不动词）。
-
-验证结果（`base-q5_1`，Apple Silicon，GPU）：模型加载 ~10s（一次性、常驻），**4.96s 音频
-转写 0.78s（约 6x 实时）**；`initialPrompt` 确实起了作用（不加 prompt 时 "AgentDeck"
-被认成 "AgentStack"），替换规则命中并回显 `corrections`。
-
-1. **`import('whisper-cpp-node')` 是坏的**（0.2.12）：`exports.import` 指向不存在的
-   `dist/index.mjs`。必须 `createRequire(...)` 拿 CJS 入口。
-2. **`new Microphone()` 会阻塞 event loop**（同步做 Silero 模型加载）⇒ 一律
-   `Microphone.open()`。daemon 里还挂着 SSE 长连接，一次录音会把整页卡住。
-3. **`Buffer` 的 `byteOffset` 不保证偶数** ⇒ 直接 `new Int16Array(buf.buffer, …)` 会抛
-   `RangeError`；拷贝一份再当 Int16 看。
-4. **浏览器版 decibri 关不掉 `echoCancellation`/`noiseSuppression` 的默认值以外的东西**
-   ——它对 ASR 有害（NS 削气声、AEC 门限化），Node 版要显式 `false`。
-5. **模型的"下了一半"是最常见的失败**：反代/镜像返回 200 + HTML。所以校验三层：
-   `ggml` 魔数、Content-Length 对齐、锁定哈希（`models.lock.json`）。
-6. **会话取消时的空指针**：`cancel()` 会同步触发 `onChange` → `retire()` 把 `active`
-   置空，之后再 `this.active.snapshot()` 就是 500（实测踩到）。
+`small-q5_1` 与 `base-q5_1` 同一句话（用 pnpm 装一下 distilly，然后跑 VAD 测试）：
+小档**全对**，base 档是 `用 pm、tm、装衣下 distilly,然后跑达的测试。`——`pnpm`、`VAD` 全毁。
+速度小档约 8 倍实时、base 约 17 倍实时。所以 294 批把 base 从目录里删了。
 
 ---
 
-## 9. 测试（`pnpm run check` 里）
+## 14. 还没做
 
-不碰真麦克风、不加载真模型、不联网——采集/转写/fetch/平台/时钟全都注入：
-
-- `voice-vocab.test.ts`：替换规则的误伤反例、长串优先、区间不重叠、prompt 预算、坏词表降级
-- `voice-models.test.ts`：HTML 错误页、缺 Content-Length、传输中断、哈希不符、镜像地址
-- `voice-capability.test.ts`：平台判定、逐环归因、**探测不弹权限窗**
-- `voice-session.test.ts`：三条闸、自动/手动结束、取消、转写失败、词典在会话里生效
-- `voice-api.test.ts`：路由、单例 409、结束后仍可查、取消不留文本、模型缺失时说人话
-
-**注**：`voice-api.test.ts` 必须注入 `voiceProbeNative` / `voiceModelStateOf`——否则同一份测试
-在 macOS 上会走完会话流程、在 Linux 上"提前 return"，绿得毫无意义。
-
----
-
-## 10. 界面（批 278 已做一半）
-
-**已做**：聊天输入条的麦克风按钮（`apps/web/src/components/VoiceButton.svelte`）
-- 走 `ChatComposer` 的 `extra` 槽位——与回形针、「发送」同一组，**同高**（探针钉着）
-- 四态：`idle` / `recording`（红点按电平脉动 + 已录秒数）/ `transcribing` / 失败原因
-- 再点一下 = 提前结束；`Esc` = 取消这一次（不产出文本）
-- 识别完**只回填输入框**（接在已写的字后面，补一个空格），复焦给输入框，**不发送**
-- 只有 daemon 报出 `voice-dictation` 能力时才渲染（旧 daemon 上不画按钮）
-- 挂载时探一次 `/api/voice/capability`（**无副作用**，不弹权限窗）；不可用时点一下当场说明原因
-
-**设置面板（批 279；295 批从抽屉搬进主区）**：聊天页「设置」→ 右栏整块换成面板，其中一节是「语音输入」
-- 状态行说实话：能用 / 不能用的**原因**（没模型、平台不支持、装不上原生模块）
-- 模型三档下拉 + 缺模型时一颗「下载模型（约 57 MiB）」；有模型时换「试录 3 秒」自检
-- 语言 `zh` / `en` / `auto`；灵敏度 `稳 / 中 / 快`；降噪开关（默认关）
-- 「试录 3 秒」一次验完三件事：麦克风权限、模型、写入口径（听到什么就回显什么）
-- 新增 `GET /api/voice/models`（三档 + 每档在本地的状态），走 `VoiceService.modelCatalog()`
-  以便测试注入
-
-**词典那一节（批 280）**：同一个抽屉里的「专有名词」，两层都能编
-- 词表 chips（加/删）——只放正确写法；替换规则列表（`听错的样子 → 正确写法`，加/删）
-- 服务端整份替换写回；**被跳过的坏条目**（`problems`）原样显示，不假装保存成功
-- 「一键加词」：识别完人如果**手动改了**，就用改动前后提一条规则（`apps/web/src/lib/dictation.ts`），
-  聊天页弹一枚 chip「这是你改的：「微思普」→「Whisper」」+「记进词典」
-  ⚠️ 只在**一处、像词、不跨标点、不只有大小写差别**时才提（词级 LCS；第一版用逐字符
-  前后缀，`agent deck → AgentDeck` 会提出半截规则 `agent d → AgentD`，测试当场抓到）
-
-**`via-skill` 输出方式（批 281）**：识别完替你按回车
-- 设置里「识别完」两档：`只放进输入框`（默认）/ `先发一条消息`（交给那个对话里的
-  skill，比如 wiki-capture）
-- **3 秒倒计时 + 一枚「撤销」**：一次识别错误不该直接进对话（更不该被 skill 记进 wiki）；
-  撤销之后**一个字都不丢**（字仍在输入框里，人改完自己发）
-- 四条自我保护（`apps/web/src/lib/auto-send.ts`，6 条单测）：只有 `via-skill` 才发、
-  输入框原本有字不发（那份字是人写的）、这一轮还在跑不发（硬发会被静默丢）、识别为空不发
-- 人一动笔就撤销自动发送（他开始改字 = 这一句还没准备好发出去）
-
-**下载源回退（批 283）**：使用者实测报的 `模型下载失败（连不上 huggingface.co…）：fetch failed`
-- 默认按 **huggingface.co → hf-mirror.com** 顺序试；连不上、非 200、缺 Content-Length、
-  传输中断、下完发现不是模型——**任何一次失败都换下一个源**（这些都不该把整次下载判死）
-- 全都失败时把**每一个源的失败原因**一起报出来，并给出下一步（`--asr-model-base`）
-- 结果里带 `source`，界面显示"来自哪个 host"——"这文件哪来的"不该是个谜
-
-**下载进度（批 282）**
-- `GET /api/voice/models/progress` 轮询（不用 SSE：一次下载几十秒，轮询不怕丢首帧、
-  也不给 daemon 多条长连接）；设置里显示百分比 + 进度条 + `x / y MiB`
-- 为什么值得做：一次 57 MiB 在慢网络下能跑几十秒，只有"正在下载…"的话，人分不出
-  "在动"和"卡死"（实测慢网 400 秒）
-
-**失败原因改走 toast（批 285）**：使用者："我也不想占高度，或许 Toast 的提示就可以了"
-- 原来原因是一句话塞在**动作条里、紧贴麦克风按钮右边**，还截断成 24 字 ⇒ 动作条被挤窄、
-  句子变成半截、而且和按钮同高看着像控件。三条都不对。
-- 现在：原因一律走 **toast**（`.toast` 是 `position: fixed` 的浮层，**一点栏脚高度都不占**）；
-  按钮本身**一个字都不显示**——可用 / 录音中（红点+秒数）/ 不可用（**虚线 + 灰**）。
-- "可用不可用"仍然一眼看得出（那是形状，不是文字），点一下就把完整原因浮出来。
-- 探针 `chat.voiceButton` 改成等 `.toast` 出现，并顺手量栏脚高度（浮层不许把它撑高）。
-
-**能力状态不再各存一份（批 284）**：使用者报的"small 已经下载好了，录制时还提示『还没有语音
-模型 small』，重新刷新后正常"
-- 根因是**两处各自缓存**：设置里下载完只刷新了它自己那份，输入条那颗按钮还拿着页面挂载时的
-  旧结论
-- 修法两条：① 能力收成一份共享 store（`apps/web/src/lib/voice.ts`），设置与按钮都读它；
-  ② **点的时候现查一次**（能力会变：刚下完模型、刚删了文件、刚插麦克风）
-- 探针 `chat.voiceRechecksOnClick` 钉着②：点一下按钮，`/api/voice/capability` 必须被请求
-
-**还没做**：
 - 任务输入条的麦克风按钮（`VoiceButton` 不认识聊天，直接接即可）
-- `outputMode: 'via-skill'`：识别后**自动发送一条聊天消息** + 3 秒可撤销（平台不自己调 skill）
-- 词典编辑与「一键加词」（从 `raw` 与改后文本的差异生成规则）
-- 任务输入框的麦克风按钮（使用者：先做聊天，做好兼容——`VoiceButton` 不认识聊天，直接接就行）
-- 模型下载进度（现在是"下完才回"，没有中间进度）
+- `via-skill` 输出方式的**边界**：现在只发一条聊天消息 + 3 秒可撤销；平台不自己调 skill
+- 单句 15 s 上限是写死的：说长句的人会觉得被切得早（可考虑跟灵敏度联动）

@@ -33,7 +33,7 @@
 | 端到端走查与边界情况 | [`./reference/scenarios.md`](./reference/scenarios.md) |
 | ~~**智能体组是怎么工作的**~~ 🛑 **已退场（D126，2026-11）**：智能体组整条删掉，那份手册只剩历史查询价值 | [`./reference/agent-group-workflow.md`](./reference/agent-group-workflow.md) |
 | **要装到 Windows 上跑 / 有人报"Windows 上跑不起来"** | [`./reference/windows-compat.md`](./reference/windows-compat.md)（先看「现在的状态」，再看「下一步」与「最小验收清单」） |
-| **离线语音口述**（按一下说话、说完自动停、出文本给 SKILL） | [`./reference/voice-dictation.md`](./reference/voice-dictation.md)（为什么采集在 daemon、状态机、两层矫正、平台限制与坑） |
+| **离线语音口述**（按一下说话、说完自动停、边说边出字、文本交给上层） | [`./reference/voice-dictation.md`](./reference/voice-dictation.md)（为什么是两个引擎（流式预览 + 离线定稿）、为什么采集在 daemon、状态机、矫正只剩一层、模型包与上游、平台限制与坑） |
 
 **读代码的路线**：`./runtime/pipeline.md` 是按"一次 run 的生命周期"写的，每一节都标了对应文件——
 从它进比从目录树进快得多。改哪一段去哪找，见那份文档最后的「代码索引」，
@@ -443,7 +443,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 
 | **Windows 兼容性**（2026-10） | A / B / D 三级**已修完**（`pnpm run test` 1855/0、`typecheck` 0 错）；**剩"在真 Windows 上量一次"**——那几条 `[判断]` 还没变成 `[量到]` | [`./reference/windows-compat.md`](./reference/windows-compat.md) 的「现在的状态」+「下一步（新对话从这里接）」 |
 | 展示页面支持音视频 | 已做完（daemon 认 `video/*`/`audio/*` + 支持 `Range`；查看器就地播放） | `./design/design.md` §15.58 |
-| **离线语音口述**（2026-11，分批做） | **后端已做完**（第 277 批：能力探测 / 模型管理 / 两层矫正 / 录音会话 / 8 条路由）；**聊天输入条的麦克风按钮已做**（第 278 批：四态 + 电平 + Esc 取消 + 只回填不发送）。**还差**：设置面板（模型下载进度 / 语言 / 灵敏度 / `via-skill` 档）、`via-skill` 自动发送 + 3 秒撤销、词典编辑与「一键加词」、任务输入条接同一颗按钮 | [`./reference/voice-dictation.md`](./reference/voice-dictation.md)（§10 是"还没做"） |
+| **离线语音口述**（2026-11 起，✅ 引擎已换代 = D419） | **整条链已落地**：引擎换成 sherpa-onx / X-ASR（**流式 480ms 出预览 + 离线逐句出定稿**），采集在 daemon（Silero VAD），输入框**边录边长字**，识别完只回填、不发送。设置里只剩灵敏度 / 降噪 / 输出方式 + 两个模型包的状态与下载，词典只剩替换规则（`promptTerms` 那条随引擎退场）。**探针两条旧红已修**（D420）：GateCard 夹具被自己的重启对账杀掉（现在夹具 daemon 带 `--keep-interrupted-workflows`）、编辑器行号列与值同拍变化时丢同步。**还差**：任务输入条接同一颗按钮 | [`./reference/voice-dictation.md`](./reference/voice-dictation.md)（§12 是"换引擎换掉了什么"、§14 是"还没做"） |
 | 远端管理页（技能目录） | 已做完（含常驻探针 `pnpm run probe:remote`，21 项） | `./srs/requirements.md` §16 的 D51–D55 |
 | **界面风格统一**（2026-11，分批 297–315，✅ 收口） | 297 只读审计 → 298 按钮族收口 + 167 个 `<button>` 迁移 → 299 裸字号/圆角→令牌 → 300 修 20 个未定义 CSS 变量 + 文案 → 301 静态护栏 `tests/ui-style.test.ts` → 302/304 裸内距三屏收敛 + 差异视图抽 `.diff-view` 族 → 303 跨页一致性判据（探针 615→618）→ 305 `.badge--outline` → 306 `em`/`5px` 清零 → 307 表格 `.table` 入口 → 308 混排行底对齐 + 追加动作用 `+` → 309 同类复查 → 310/311/312 列表与栏头一律「标题一行 + 辅助信息一行」→ 313 聊天栏头并入 `.detail-head` 骨架 → 314/315 标题与副标题字色显式钉死。**规则文档** [`./design/ui-style.md`](./design/ui-style.md)；**体检与逐条账** [`./design/style-audit.md`](./design/style-audit.md)。判据：`check` 2469 / `probe:layout` 618 / `probe:remote` 27 | 见两份文档 |
 | **文档对账**（2026-10） | 已做完（只改文档、没动代码）：把「链路深度上限与环检测」被说成硬不变量的两处 README 改回实情；给 `architecture.md` 的「完整路由表」补上**整段漏掉的 `/api/agent-groups` 5 条**并修掉 `POST /api/agents` 的过时字段；术语表的「行动权限」落点从 agent 改到**智能体组**；§14 补上本轮新查到的几处开口 | `./design/architecture.md` §4.3 / §7.2 / §13 / §14；本文件下面那节「架构与不变量」 |

@@ -58,7 +58,8 @@
 | `--skills-root <路径>` | `~/.agentdeck/skills` | 技能正文与支持文件的落点（真文件、**改文件就生效**） |
 | `--skills-mine-root <路径>` | `~/.agentdeck/skills-mine` | 你**提炼**的技能。与安装根物理分离，且这个根是 git 仓库（平台自动 commit，可回退） |
 | `--asr-root <路径>` | `~/.agentdeck/asr` | 语音（离线口述）的落点：词表 / 设置 / 模型 |
-| `--asr-model-base <URL>` | HuggingFace | 语音模型的上游基址（直连不通时换镜像） |
+| `--asr-model-base <URL>` | 内建回退链（`gh-proxy.org` → 官方 GitHub release） | 语音模型的上游基址。**给了就只用它、不回落**（内网镜像 / 离线包用这个） |
+| `--keep-interrupted-workflows` | 关 | **夹具专用**：启动时不对账上个进程留下的编排运行（默认照 D415 一律标成 `failed` 并写清理由）。布局探针要用它——它先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败 |
 | `--github-proxy [地址]` | 直连 | 从 GitHub 装 skill 时走加速器。**第三方**：能看也能改转发内容 ⇒ 默认不用；凭证**不交给它**。裸写 = `https://gh-proxy.org`；`--github-proxy off` = 这次直连。写法错 ⇒ 启动即报错 |
 | `--skills-catalog <路径>` | 仓库自带的 `apps/daemon/catalog/skills.json` | 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON） |
 | `--allow-builtin-edits` | 不带 | **夹具专用**：允许改内置 agent（真实使用永远不带） |
@@ -89,7 +90,7 @@
 | 工作目录根 | `~/agentdeck-workspace` | agent 的产出。删了不影响平台运行，但那次的产出没了 |
 | 技能正文 | `~/.agentdeck/skills` | 装来的技能。删了技能就没了（索引在 `db/` 里会指向不存在的目录） |
 | 提炼技能 | `~/.agentdeck/skills-mine` | 你提炼的技能（git 仓库）。**别整个删**——想回退用 `git` |
-| 语音 | `~/.agentdeck/asr` | 词表 / 设置 / 模型。删了要重下模型 |
+| 语音 | `~/.agentdeck/asr` | 词表 / 设置 / **两个模型包（约 258 MiB）**。删了要重下模型 |
 
 数据目录里**按"删了会不会降级"分了层**（D281）：`db/` 是真数据，`logs/` 只为排查
 （`logs/daemon/daemon-YYYY-MM-DD.log` 按天切、留 7 天，run 的消息流与审计在

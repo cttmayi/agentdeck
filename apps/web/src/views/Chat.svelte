@@ -1231,26 +1231,25 @@
     }
   }
 
-  /** 把这条建议写进词典（词表是整个替换掉的：读回来 + 追加 + 写回）。 */
+  /**
+   * 把这条建议写进词典（规则表是整个替换掉的：读回来 + 追加 + 写回）。
+   *
+   * ⚠️ 只写 `rules`：老那层 `promptTerms` 随引擎退场了（X-ASR 不接受提示词，见
+   *   `voice/vocab.ts` 文件头），所以**不再把它原样带上**——带上等于每次保存都让
+   *   daemon 报一条"promptTerms 已停用"。
+   */
   async function rememberRule(): Promise<void> {
     if (ruleAsk === null) return
     const rule = ruleAsk
     ruleAsk = null
     try {
-      const current = await api<{ promptTerms: string[]; rules: Array<{ from: string; to: string }> }>(
-        '/api/voice/vocab',
-      )
-      const exists = current.rules.some(
-        (r) => r.from === rule.from && r.to === rule.to,
-      )
+      const current = await api<{ rules: Array<{ from: string; to: string }> }>('/api/voice/vocab')
+      const exists = current.rules.some((r) => r.from === rule.from && r.to === rule.to)
       if (!exists) {
         await api('/api/voice/vocab', {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            promptTerms: current.promptTerms,
-            rules: [...current.rules, { from: rule.from, to: rule.to }],
-          }),
+          body: JSON.stringify({ rules: [...current.rules, { from: rule.from, to: rule.to }] }),
         })
       }
       showToast($t('chat.voiceRuleSaved', { from: rule.from, to: rule.to }))
@@ -1299,6 +1298,48 @@
   $: if (pendingVoiceSend !== null && input !== pendingVoiceSend.text) {
     cancelPendingVoiceSend()
     pendingVoiceSend = null
+  }
+
+  /**
+   * ══════════════ 语音：边录边把字长进输入框 ══════════════
+   *
+   * ★ 换引擎之后 daemon 能在录音期间就给出文本（流式的"当前这句" + 离线的"已定稿"，
+   *   见 `apps/daemon/src/voice/session.ts`）。所以输入框可以**跟着说**长字——这是
+   *   使用者要"实时"的全部意义：说错了一眼就能看出来，不必等整段结束。
+   *
+   * ⚠️ 三条纪律（每条都对着一种会让人骂人的错法）：
+   *   ① **预览期间不写"真实草稿"的语义**——只是渲染，`voiceBase` 记着这次开始之前输入
+   *      框原本是什么；定稿时把预览整段换成结果，绝不二次追加（否则同一句话出现两遍）。
+   *   ② **人中途动过笔就不覆盖**：录音中他若自己改了输入框（`input !== voiceRendered`），
+   *      定稿时改走"追加"这条路——他改了的东西不能被我们悄悄撤掉。
+   *   ③ 预览是**整段重写**的：`committed + partial` 每次都可能不同（流式会改后半句），
+   *      只把变化的那一段拼上去是拼不准的。
+   */
+  let voiceBase = ''
+  let voiceRendered = ''
+  let voiceLiveActive = false
+
+  /** 录音中：把 `base + 已定稿 + 当前这句` 渲染进输入框（幂等，可反复调用）。 */
+  function applyVoiceLive(live: { committed: string; partial: string }): void {
+    if (!voiceLiveActive) {
+      voiceLiveActive = true
+      // 记下"这次开始之前输入框长什么样"：预览要叠在它上面
+      voiceBase = input.replace(/[ \t]+$/, '')
+    }
+    const tail = `${live.committed}${live.partial}`
+    const rendered = tail === '' ? voiceBase : voiceBase === '' ? tail : `${voiceBase} ${tail}`
+    if (rendered === input) return
+    input = rendered
+    voiceRendered = rendered
+  }
+
+  /** 预览结束（结束/取消/连接断）：把预览撤掉，交给 `insertDictation` 走定稿那条路。 */
+  function clearVoiceLive(): void {
+    if (!voiceLiveActive) return
+    voiceLiveActive = false
+    // 只在**预览还是我们最后写的那份**时才回滚；人改过就原样留着
+    if (input === voiceRendered) input = voiceBase
+    voiceRendered = ''
   }
 
   function insertDictation(text: string): void {
@@ -2221,9 +2262,13 @@
             `/api/voice/*` 是 404，画出来就是一颗点了没反应的按钮）。
         -->
         {#snippet extra()}
-          <!-- ★ 286 批：把"当前是哪个对话"交给它，daemon 会从这个对话里抽标识符补进 prompt -->
+          <!--
+            ★ 换引擎之后**不再传 conversationId**：那条"从对话里抽词喂识别提示"的路随
+              `initialPrompt` 一起退场了（引擎不接受提示词，见 `voice/vocab.ts` 文件头）。
+            ★ onlive：录音期间把"已定稿 + 当前这句"实时交给输入框（边录边长字）。
+          -->
           <VoiceButton
-            conversationId={activeConversation?.id ?? ''}
+            onlive={(live) => (live === null ? clearVoiceLive() : applyVoiceLive(live))}
             ontext={(text) => insertDictation(text)}
           />
         {/snippet}

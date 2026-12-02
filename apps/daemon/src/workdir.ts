@@ -322,8 +322,8 @@ export function defaultSkillsMineRoot(): string {
  *
  * 与 `defaultSkillsRoot()` 同一层次、同一个理由：那里放的是
  *   · `vocab.json`   —— 人会去加词、去改规则的词表；
- *   · `settings.json`—— 模型 / 语言 / 灵敏度的选择；
- *   · `models/`      —— 几十到几百 MiB 的 whisper 模型（人会想看"下到哪儿了"）。
+ *   · `settings.json`—— 灵敏度 / 降噪 / 输出方式的选择；
+ *   · `models/`      —— 两个模型包（合计约 258 MiB，人会想看"下到哪儿了"）。
  * 藏进数据目录里等于让人翻不到。要换用 `--asr-root`；核心层的兜底是数据目录内的
  * `asr/`（见 `startDaemon`）。
  */

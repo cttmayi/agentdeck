@@ -25,13 +25,16 @@ import { createRequire } from 'node:module'
  */
 
 export interface CaptureOptions {
-  /** 采样率恒为 16000：whisper 只吃这个（再采样是另一份风险）。 */
+  /**
+   * 采样率恒为 16000：X-ASR 的 encoder 就是这么训的（喂别的采样率等于让它听变调的声音），
+   * 而重采样是另一份风险（自己去重采样就要自己担混叠）。所以整条链只在**一处**定死它。
+   */
   sampleRate: 16000
   channels: 1
   /** Silero 阈值与"静音多久算说完"（来自设置的灵敏度档）。 */
   vad: { threshold: number; holdoffMs: number }
   /**
-   * 高通滤波（Hz）。默认 80：笔记本麦克风的低频隆隆声会让 whisper "听成"词，
+   * 高通滤波（Hz）。默认 80：笔记本麦克风的低频隆隆声会被引擎 "听成"词，
    * 去掉它比换更大模型便宜得多。
    */
   highpass: 80 | 100

@@ -1,164 +1,185 @@
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { open, rename, rm, stat } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { posix } from 'node:path'
 import { join } from 'node:path'
-import { mkdir } from 'node:fs/promises'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { extract as tarExtract } from 'tar-stream'
+import unbzip2 from 'unbzip2-stream'
 import { modelsDirOf, readJsonFile, writeJsonFile } from './paths.ts'
 
 /**
- * Whisper 模型的管理（下载、校验、定位）。
+ * 语音引擎的**模型包**管理（下载、解包、校验、定位）。
  *
  * ══════════════════════════════════════════════════════════════════
- * 为什么模型要由平台管，而不是"让人自己去下"
+ * 为什么从"一个 .bin 文件"变成了"一个包"
  * ══════════════════════════════════════════════════════════════════
  *
- * 约束是"**离线**口述"——但模型文件不可能进仓库（几十到几百 MiB）。所以真实的形态
- * 是："第一次用要下一次（需要网络），之后全程离线"。这句话必须由平台说出来、也由
- * 平台做掉，否则使用者看到的是一个"点了没反应"的麦克风按钮。
+ * 换了引擎（whisper.cpp → sherpa-onx/X-ASR）之后，一个模型不再是单文件：
+ * transducer 需要 `encoder` + `decoder` + `joiner` + `tokens.txt` 四件套，上游只发
+ * **`.tar.bz2` 压缩包**（GitHub release `asr-models`）。所以这里做的事情多了一步
+ * "解开"，而"在不在"的判据也从"一个文件"变成"四个文件都在、且字节数对得上"。
+ *
+ * ⚠️ **bz2 不是 gzip**：Node 的 zlib 不支持 bzip2（只有 gzip/br），所以解包要靠
+ *   `unbzip2-stream`（纯 JS）+ `tar-stream`。这两个包都不能省：自己解析 tar 是在重造
+ *   轮的另一种写法（长文件名、PAX 头这些边角迟早咬人）。
  *
  * ══════════════════════════════════════════════════════════════════
- * 校验为什么是"魔数 + 大小 + 锁定哈希"，而不是只比 sha256
+ * 校验：为什么是"四件套都在 + 精确字节数 + tokens.txt 的哈希"
  * ══════════════════════════════════════════════════════════════════
  *
- * ① **魔数**：ggml 模型文件的头 4 字节是 `ggml`。有了它，"下了一半的 HTML 错误页"
- *    与"真的模型"当场分得开——这是最常见的失败（反代 / 镜像返回 200 + 一页 HTML）。
- * ② **大小**：只做下限判断（> 1 MiB），**不钉死字节数**：上游重新量化过之后字节数
- *    会变，钉死会让老用户永远"校验失败"，而那种红是**假**的（文件其实好使）。
- * ③ **锁定哈希**（`models.lock.json`）：下载时算一次、之后每次加载都比。它守的不是
- *    "上游有没有被换"，而是"**我这份有没有被改坏**"（截断、磁盘错误、半途覆盖）。
- *
- * ⚠️ 上游真实性（TOFU 的另一半）：`spec.sha256` 是**可选**的钉，写了就以它为准；
- *   没写就按"第一次下载时的哈希"锁住（首次信任）。这不是完美方案，但比"什么都不校验"
- *   强得多，也比"编一个假哈希"诚实——假哈希会让所有下载都失败。
+ * ① **逐文件字节数**：解包成功时把四个文件的字节数记进 `models.lock.json`，之后每次
+ *    都按**精确值**比。这比"比 sha256"便宜（encoder 有 155 MiB，每次开机算一遍哈希
+ *    是几百毫秒的纯浪费），又比"只做下限判断"严格——截断、半途覆盖当场就露馅。
+ * ② **`tokens.txt` 的 sha256**：58 KB，算一次忽略不计，用来钉住"这是哪一版词汇表"。
+ *    词表不对而声学模型对，表现是"每个字都错得很有规律"，最难查。
+ * ③ ⚠️ 旧实现用的是 ggml 魔数。ONNX 文件没有可认的魔数（protobuf 头），所以**不能**
+ *    再靠"头 4 字节"判真伪——上传反代返回的 HTML 错误页会在解包阶段就炸掉（bz2 解不
+ *    开），那正是我们想要的失败点：**早失败、报得清**。
  */
 
+/** 一个模型包里必须齐全的四件套（相对 `<asrRoot>/models/<id>/`）。 */
+export interface AsrModelFiles {
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+}
+
 export interface AsrModelSpec {
-  /** 稳定 id（设置里存它，不存文件名）。 */
+  /** 稳定 id（设置与日志里存它，不存文件名）。 */
   id: string
-  /** 界面上的名字。 */
+  /** 这一档在流水线里的角色：流式的出"预览"，离线的出"定稿"。 */
+  role: 'streaming' | 'offline'
   label: string
-  /** 落盘文件名（ggml 的命名习惯）。 */
-  file: string
-  /** 大致体积（只用于界面提示"首次需下载约 xx MiB"）。 */
+  /** 上游压缩包名（GitHub release `asr-models` 里的 asset 名）。 */
+  archive: string
+  /** 解开之后要用的四个文件。 */
+  files: AsrModelFiles
+  /** 压缩包体积（只用于界面提示"首次需下载约 xx MiB"）。 */
   approxMb: number
-  /** 一句话说明它是什么档（快 / 准 / 最准）。 */
+  /** 一句话说明它是什么档。 */
   note: string
-  /** 可选的上游哈希钉（写了就必须一致）。 */
-  sha256?: string
 }
 
 /**
- * 目录里可选的两档。
+ * 两个档，**固定搭配、不让使用者选**。
  *
- * ★ **没有 `base` 了**（分批第 294 批，使用者："去掉 base 的选项，我感觉它基本不可用"）。
- *   实测同一句「用 pnpm 装一下 distilly，然后跑 VAD 测试」：
- *     · `small-q5_1` → `用 pnpm 装一下 distilly,然后跑 VAD 测试。`（全对）
- *     · `base-q5_1`  → `用 pm、tm、装衣下 distilly,然后跑达的测试。`（`pnpm`/`VAD` 全毁）
- *   一个"每个缩写都可能被毁"的档，留着只会让人踩一次坑——所以从目录里删掉。
- *   ⚠️ 老 `settings.json` 里存过 `base-q5_1` 的人，`normalizeSettings` 会因为"不在
- *     已知档里"自动回落到默认档（不会因为找不到模型而卡住）。
+ * ★ 为什么取消"选模型"这件事：旧目录有两档（`small-q5_1` / `small`），于是有了一个
+ *   真实发生过的缺陷——使用者在设置里选了 `small`（466 MiB），而那个文件**从来没下
+ *   载成功过**（国内直连 GitHub 只有 ~14 KB/s），于是麦克风按钮一直是灰的，报的原因
+ *   却是"还没有语音模型"。现在的流水线**两个包都要**（一个出预览、一个出定稿），
+ *   "选一个"这件事本身就不成立了，那个缺陷类别也就不存在了。
+ *
+ * 实测（M1 / Node 24，官方 `test_wavs`，详见 `docs/reference/voice-dictation.md`）：
+ *   · 流式 480ms 档：RTF 0.10–0.17，边说边出字；
+ *   · 离线档：RTF 0.03（33 倍实时），10 秒音频 292 ms 出定稿；
+ *   · 中英混说直接通吃（`昨天是 Monday, today is 礼拜二`），带标点与英文大小写；
+ *   · 同一段音频流式把「频繁」认成「平凡」、离线认对 —— 这就是**要两个档的理由**。
  */
 export const ASR_MODELS: readonly AsrModelSpec[] = [
   {
-    id: 'small-q5_1',
-    label: 'small（量化 q5_1）',
-    file: 'ggml-small-q5_1.bin',
-    approxMb: 181,
-    /**
-     * ★ 分批第 293 批（使用者："你用 small q5_1，我感觉 base 太差了"）：**默认改 small**。
-     *
-     * 实测（同一句「用 pnpm 装一下 distilly，然后跑 VAD 测试」）：
-     *   · small → `用 pnpm 装一下 distilly,然后跑 VAD 测试。`（**全对**）
-     *   · base  → `用 pm、tm、装衣下 distilly,然后跑达的测试。`（pnpm / VAD 全毁）
-     * 速度：small ≈ 0.13× 实时（约 8 倍实时）、base ≈ 0.06×（约 17 倍）。
-     * 口述是"说完就要看到字"，8 倍实时完全够用——而 `pnpm`、`VAD` 这种缩写被毁掉时，
-     * 后面要靠替换规则一条条补，补不完。
-     *
-     * ⚠️ 代价：首次下载从 57 MiB 变成 181 MiB（一次性）。
-     */
-    note: '默认：中文与中英混说都明显更准（首次下载约 181 MiB）',
+    id: 'x-asr-480ms',
+    role: 'streaming',
+    label: 'X-ASR 流式（480ms，带标点）',
+    archive: 'sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2',
+    files: {
+      encoder: 'encoder.int8.onnx',
+      decoder: 'decoder.onnx',
+      joiner: 'joiner.int8.onnx',
+      tokens: 'tokens.txt',
+    },
+    approxMb: 128,
+    note: '录音时边说边出字（预览）。500 ms 左右延迟，中英混说',
   },
   {
-    id: 'small',
-    label: 'small（f16）',
-    file: 'ggml-small.bin',
-    approxMb: 466,
-    note: '最准的一档，最慢；网络差时别选',
+    id: 'x-asr-offline',
+    role: 'offline',
+    label: 'X-ASR 离线（带标点）',
+    archive: 'sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2',
+    files: {
+      encoder: 'encoder-epoch-99-avg-1.int8.onnx',
+      decoder: 'decoder-epoch-99-avg-1.onnx',
+      joiner: 'joiner-epoch-99-avg-1.int8.onnx',
+      tokens: 'tokens.txt',
+    },
+    approxMb: 130,
+    note: '每句话停顿之后重解一遍，出**定稿**（比预览准）',
   },
 ]
 
-export const DEFAULT_ASR_MODEL = 'small-q5_1'
-
-/**
- * 上游地址：**按顺序试**。
- *
- * ⚠️ 国内直连 huggingface 经常不通（本机实测 HEAD 都拿不到），而"装不上模型"会表现成
- *   "麦克风按钮点了没反应"。使用者第一次点「下载模型」就撞上 `fetch failed` 之后，
- *   他得到的建议不该是"去改一行代码"——所以这里直接给一条**回退链**：
- *
- *     ① huggingface.co（官方）
- *     ② hf-mirror.com（国内镜像，内容一致、由第三方加速）
- *
- * 第一个不可用就换第二个，并**在结果里说清用的是哪一个**（`source`）——"我下的东西
- * 到底来自哪儿"不该是个谜。
- *
- * ★ 可整体覆盖（`--asr-model-base`）：给了就只用给的那一个，**不回落**
- *   （想钉死某个内网镜像的人，不该被偷偷换回公网）。
- */
-export const DEFAULT_MODEL_BASE_URLS: readonly string[] = [
-  'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/',
-  'https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/',
-]
-
-/** 老名字（单值）：给"只想要官方地址"的调用方用；等价于取回退链的第一个。 */
-export const DEFAULT_MODEL_BASE_URL = DEFAULT_MODEL_BASE_URLS[0] as string
+export const STREAMING_MODEL_ID = 'x-asr-480ms'
+export const OFFLINE_MODEL_ID = 'x-asr-offline'
 
 export function findModelSpec(id: string): AsrModelSpec | null {
   return ASR_MODELS.find((m) => m.id === id) ?? null
 }
 
-export function modelPathOf(asrRoot: string, spec: AsrModelSpec): string {
-  return join(modelsDirOf(asrRoot), spec.file)
+/** 按角色取档（流水线就是这么用的：流式一档、离线一档）。 */
+export function findModelByRole(role: AsrModelSpec['role']): AsrModelSpec {
+  const found = ASR_MODELS.find((m) => m.role === role)
+  if (found === undefined) throw new Error(`模型目录里没有 ${role} 那一档`)
+  return found
 }
 
 /**
- * 模型文件头的魔数。
+ * 上游地址：**按顺序试**。
  *
- * ⚠️⚠️ **这里踩过一个真缺陷**（排查记录，别改回去）：ggml 的魔数是**按小端整数**写的
- *   `0x67676d6c`，落成字节是 `6c 6d 67 67`（读出来是 "lmgg"，**不是** "ggml"）。
- *   第一版拿 `Buffer.from('ggml')` 去比 ⇒ 每个真模型都被判成"不是 ggml 模型"，
- *   于是下载永远失败在最后一步（而且报错还说"可能返回了错误页"，指向完全错误的方向）。
- *   测试没抓到是因为夹具也用了同一段错误代码当"真模型"。
+ * ⚠️ 顺序与原 whisper 时代**反过来了**，这是实测换来的：
+ *   · 本机直连 `github.com` 的 release 资源只有 **~14 KB/s**（163 MiB 的包要三个多小时，
+ *     而且它不会报错——只会一直慢慢爬，所以"等它自己回落"永远等不到）；
+ *   · 同一个包走 `gh-proxy` 有 **~1 MB/s**（两分半）。
+ *   所以默认**先走代理**、官方兜底。代理不可用时才有理由慢。
  *
- * 真实文件的前 16 字节（`ggml-base-q5_1.bin`）：
- *   `6c6d 6767 99ca 0000 dc05 0000 0002 0000`
+ * ⚠️ 与 `packages/skill-source` 用的是同一个代理约定（`<代理>/<原始 github url>`），
+ *   不是第二套规矩——那群人已经把它写进文档了，这里只是复用它。
  */
-const GGML_MAGIC_LE = 0x67676d6c
-/** 老版本 whisper.cpp 用过的另一个魔数（同样是按小端整数写的 "ggmf"）。 */
-const GGM_F_MAGIC_LE = 0x666d6767
+export const DEFAULT_GITHUB_PROXY = 'https://gh-proxy.org'
+const GITHUB_RELEASE_BASE =
+  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
+
+export const DEFAULT_MODEL_BASE_URLS: readonly string[] = [
+  `${DEFAULT_GITHUB_PROXY}/${GITHUB_RELEASE_BASE}/`,
+  `${GITHUB_RELEASE_BASE}/`,
+]
+
 /**
- * GGUF 是新容器格式（文件头就是 ASCII 的 `GGUF`）。
- * 现在这些 whisper 模型都还是 ggml，但以后可能换成 GGUF——两种都认，免得那一天又
- * 变成"下完了却说文件无效"。
+ * 每个文件至少要有内容（0 字节必然是坏的）。
+ *
+ * ⚠️ 为什么不再用"encoder 至少 20 MiB"这种下限：解包成功时我们**记下了每个文件的精确
+ *   字节数**（`models.lock.json`），之后按精确值比——那比任何下限都硬（截断、半途覆盖
+ *   当场露馅）。下限只对"人手拷进来的包"有意义，而那种包本来也没有锁文件可比；用一个
+ *   编出来的数字当判据，只会让人手拷了一份小模型时被莫名其妙判成"不完整"。
  */
-const GGUF_MAGIC = Buffer.from('GGUF', 'ascii')
-/** 小于这个数的一定不是模型（真实的量化模型最小也有几十 MiB）。 */
-const MIN_MODEL_BYTES = 1 << 20
+const MIN_FILE_BYTES = 1
+
+/** 多久一个字节都没收到就判这条源卡死（换下一条）。 */
+const STALL_MS = 20_000
+
+export function modelDirOf(asrRoot: string, spec: AsrModelSpec): string {
+  return join(modelsDirOf(asrRoot), spec.id)
+}
 
 export interface ModelState {
   id: string
-  path: string
+  /** 解包后的目录。 */
+  dir: string
   present: boolean
-  /** 文件看起来是个真模型（魔数对、体积够）。`present` 但没有它就说明文件坏了。 */
+  /** 四个文件都在、体积都够。`present` 但没有它就说明包坏了（解包到一半）。 */
   looksValid: boolean
+  /** 四个文件的字节合计。 */
   bytes: number
-  /** 与锁定的哈希一致。null = 还没锁定（第一次下载前）或没校验。 */
+  /** `tokens.txt` 的哈希与锁定值一致。null = 还没锁定（第一次解包前）或没校验。 */
   hashOk: boolean | null
 }
 
 interface ModelsLock {
   version: number
-  models: Record<string, { sha256: string; bytes: number; at: string }>
+  models: Record<
+    string,
+    { files: Partial<Record<keyof AsrModelFiles, number>>; tokensSha256: string; at: string }
+  >
 }
 
 function lockPathOf(asrRoot: string): string {
@@ -170,7 +191,7 @@ async function readLock(asrRoot: string): Promise<ModelsLock> {
   const obj = (raw ?? {}) as Record<string, unknown>
   const models = (typeof obj['models'] === 'object' && obj['models'] !== null
     ? obj['models']
-    : {}) as Record<string, { sha256: string; bytes: number; at: string }>
+    : {}) as ModelsLock['models']
   return { version: 1, models }
 }
 
@@ -178,69 +199,57 @@ async function writeLock(asrRoot: string, lock: ModelsLock): Promise<void> {
   await writeJsonFile(lockPathOf(asrRoot), lock)
 }
 
-/**
- * 读文件头，判断"这是不是一个 ggml / GGUF 模型"。
- *
- * 魔数按**小端整数**比（见上面 `GGML_MAGIC_LE` 那段：字节序搞反过一次，整个下载
- * 因此永远失败）。
- */
-export async function looksLikeGgml(path: string): Promise<boolean> {
+async function fileBytes(path: string): Promise<number | null> {
   try {
-    const handle = await open(path, 'r')
-    try {
-      const buf = Buffer.alloc(8)
-      const { bytesRead } = await handle.read(buf, 0, 8, 0)
-      if (bytesRead < 4) return false
-      if (buf.subarray(0, 4).equals(GGUF_MAGIC)) return true
-      const magic = buf.readUInt32LE(0)
-      return magic === GGML_MAGIC_LE || magic === GGM_F_MAGIC_LE
-    } finally {
-      await handle.close()
-    }
+    const st = await stat(path)
+    return st.isFile() ? st.size : null
   } catch {
-    return false
+    return null
   }
 }
 
-/** 算一个文件的 sha256（流式，几十 MiB 也不会把内存吃掉）。 */
 export async function sha256OfFile(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', reject)
-    stream.on('end', () => resolve())
-  })
-  return hash.digest('hex')
+  const buf = await readFile(path)
+  return createHash('sha256').update(buf).digest('hex')
 }
 
 /**
- * 查一个模型的当前状态（**只读**，不下载、不改任何东西）。
+ * 查一个模型包的状态（**只读**，不下载、不改任何东西）。
  *
  * capability 与设置页都用它：界面要知道"在不在、要不要下一次"。
  */
 export async function modelState(asrRoot: string, spec: AsrModelSpec): Promise<ModelState> {
-  const path = modelPathOf(asrRoot, spec)
+  const dir = modelDirOf(asrRoot, spec)
+  const roles = Object.keys(spec.files) as Array<keyof AsrModelFiles>
+  const sizes: Partial<Record<keyof AsrModelFiles, number>> = {}
   let bytes = 0
-  let exists = false
-  try {
-    const st = await stat(path)
-    exists = st.isFile()
-    bytes = st.size
-  } catch {
-    exists = false
+  let present = true
+  let looksValid = true
+  for (const role of roles) {
+    const n = await fileBytes(join(dir, spec.files[role]))
+    if (n === null) {
+      present = false
+      looksValid = false
+      continue
+    }
+    sizes[role] = n
+    bytes += n
+    if (n < MIN_FILE_BYTES) looksValid = false
   }
-  if (!exists) {
-    return { id: spec.id, path, present: false, looksValid: false, bytes: 0, hashOk: null }
+  if (!present) {
+    return { id: spec.id, dir, present: false, looksValid: false, bytes: 0, hashOk: null }
   }
-  const looksValid = bytes >= MIN_MODEL_BYTES && (await looksLikeGgml(path))
   const lock = await readLock(asrRoot)
-  const pinned = spec.sha256 ?? lock.models[spec.id]?.sha256
+  const pinned = lock.models[spec.id]
   let hashOk: boolean | null = null
   if (looksValid && pinned !== undefined) {
-    hashOk = (await sha256OfFile(path)) === pinned
+    // 字节数先比（便宜、能抓到截断），再比词表哈希（钉住是哪一版词汇表）
+    for (const role of roles) {
+      if (pinned.files[role] !== undefined && pinned.files[role] !== sizes[role]) looksValid = false
+    }
+    hashOk = (await sha256OfFile(join(dir, spec.files.tokens))) === pinned.tokensSha256
   }
-  return { id: spec.id, path, present: true, looksValid, bytes, hashOk }
+  return { id: spec.id, dir, present: true, looksValid, bytes, hashOk }
 }
 
 export interface EnsureModelDeps {
@@ -255,28 +264,24 @@ export interface EnsureModelDeps {
   baseUrls?: readonly string[]
   /** 注入 fetch（测试用它给假响应，绝不真的联网）。 */
   fetchImpl?: typeof fetch
-  /** 进度回调（已写字节 / 总字节；总字节来自 Content-Length）。 */
+  /** 进度回调（已收字节 / 压缩包总字节；总字节来自 Content-Length）。 */
   onProgress?: (done: number, total: number) => void
 }
 
 export interface EnsureModelResult extends ModelState {
-  /** 这次真的下载了（false = 本来就有一份好的）。 */
+  /** 这次真的下载并解包了（false = 本来就有一份好的）。 */
   downloaded: boolean
-  /**
-   * 这次用的是哪条上游地址（回退链里第几个成功的就是它）。
-   * ⚠️ 必须回给界面："我下的东西到底来自哪儿"不该是个谜。
-   */
+  /** 这次用的是哪条上游地址（回退链里第几个成功的就是它）。 */
   source?: string
 }
 
 /**
- * 确保本地有一份可用的模型：有就验、没有就下。
+ * 确保本地有一个能用的模型包：有就验、没有就下 + 解开。
  *
- * ⚠️ 只有三种失败，且都要说人话：
+ * ⚠️ 失败都要说人话，且**每一种失败都清掉半成品**：
  *   · 网络不通 / 非 200 ⇒ 「模型下载失败：<原因>」——使用者能据此换镜像；
- *   · 没有 Content-Length ⇒ 拒绝（**没法确认完整性**，下完也不敢用）；
- *   · 哈希/魔数不对 ⇒ 删掉半成品并报错（绝不留一个"看起来在"的坏文件：
- *     下次加载会崩在 whisper 里，那个报错完全指不到模型）。
+ *   · 没有 Content-Length ⇒ 拒绝（没法确认完整性，下完也不敢用）；
+ *   · 解包失败 ⇒ 删掉半成品目录并报错（bz2 解不开通常意味着这个源返回了错误页）。
  */
 export async function ensureModel(deps: EnsureModelDeps): Promise<EnsureModelResult> {
   const { asrRoot, spec } = deps
@@ -286,48 +291,45 @@ export async function ensureModel(deps: EnsureModelDeps): Promise<EnsureModelRes
   }
 
   const sources =
-    deps.baseUrl !== undefined
-      ? [deps.baseUrl]
-      : (deps.baseUrls ?? DEFAULT_MODEL_BASE_URLS)
+    deps.baseUrl !== undefined ? [deps.baseUrl] : (deps.baseUrls ?? DEFAULT_MODEL_BASE_URLS)
 
   /**
-   * ★ 按顺序试（分批第 283 批，使用者实测报的："模型下载失败（连不上
-   *   huggingface.co…）：fetch failed"）。国内直连 HF 不通是常态，而让使用者自己
-   *   去找镜像等于"这功能在我这儿不能用"。
-   *
-   * ⚠️ 回退的判据是**任何一次失败**：连不上、非 200、缺 Content-Length、传输中断、
-   *   下完发现不是模型——这些都不该把整次下载判死，换下一个源往往就好了。
-   *   每一次的失败原因都留着，最后一起报（否则"全都失败了"等于什么都没说）。
+   * 回退的判据是**任何一次失败**：连不上、非 200、缺 Content-Length、传输中断、
+   * 解包失败。每一次的失败原因都留着，最后一起报（否则"全都失败了"等于什么都没说）。
    */
   const failures: Array<{ url: string; reason: string }> = []
   for (const base of sources) {
-    const url = `${base.replace(/\/$/, '')}/${spec.file}`
+    const url = `${base.replace(/\/$/, '')}/${spec.archive}`
     try {
-      const result = await downloadFrom(deps, url)
+      const result = await downloadAndExtract(deps, url)
       return { ...result, downloaded: true, source: url }
     } catch (err) {
       failures.push({ url, reason: messageOf(err) })
     }
   }
 
-  const detail = failures
-    .map((f) => `· ${f.url}\n    ${f.reason}`)
-    .join('\n')
+  const detail = failures.map((f) => `· ${f.url}\n    ${f.reason}`).join('\n')
   throw new Error(
     `模型下载失败：试过的 ${failures.length} 个来源都不可用。\n${detail}\n` +
       `可以换一个可用的镜像：启动 daemon 时加 --asr-model-base <镜像根地址>（结尾带斜杠），` +
-      `或把 ${spec.file} 手动放进 ${modelPathOf(asrRoot, spec)}。`,
+      `或把 ${spec.archive} 解开后手动放进 ${modelDirOf(asrRoot, spec)}。`,
   )
 }
 
-/** 从**一条**上游地址下载并校验。失败一律抛错（由调用方决定要不要换下一个源）。 */
-async function downloadFrom(deps: EnsureModelDeps, url: string): Promise<ModelState> {
+/**
+ * 从**一条**上游地址下载并解开。失败一律抛错（由调用方决定要不要换下一个源）。
+ *
+ * ⚠️ 先落在 `<id>.part/` 再 rename 成 `<id>/`：中途失败不会留下一个"看起来在、其实
+ *   少两个文件"的目录——那种状态最难查（capability 说 present、加载时才炸）。
+ */
+async function downloadAndExtract(deps: EnsureModelDeps, url: string): Promise<ModelState> {
   const { asrRoot, spec } = deps
   const doFetch = deps.fetchImpl ?? fetch
-  const dir = modelsDirOf(asrRoot)
-  await mkdir(dir, { recursive: true })
-  const target = modelPathOf(asrRoot, spec)
-  const partial = `${target}.part`
+  const finalDir = modelDirOf(asrRoot, spec)
+  const partDir = `${finalDir}.part`
+  await mkdir(modelsDirOf(asrRoot), { recursive: true })
+  await rm(partDir, { recursive: true, force: true })
+  await mkdir(partDir, { recursive: true })
 
   let response: Response
   try {
@@ -350,49 +352,80 @@ async function downloadFrom(deps: EnsureModelDeps, url: string): Promise<ModelSt
     throw new Error('没有响应体')
   }
 
-  const hash = createHash('sha256')
-  let done = 0
-  const handle = await open(partial, 'w')
-  try {
-    // 边读边写边算哈希：57 MiB 一次读进内存也能行，但 466 MiB 那档就不行了
-    const reader = response.body.getReader()
-    for (;;) {
-      const { done: finished, value } = await reader.read()
-      if (finished) break
-      if (value) {
-        hash.update(value)
-        await handle.write(value)
-        done += value.length
-        deps.onProgress?.(done, total)
-      }
-    }
-  } catch (err) {
-    await handle.close()
-    await rm(partial, { force: true })
-    throw new Error(`传输中断（${messageOf(err)}），已删除半截文件`)
+  /** 只写这四个文件，别的一律丢掉（tar 里还有 `test_wavs/`，我们不需要）。 */
+  const wanted = new Map<string, keyof AsrModelFiles>()
+  for (const role of Object.keys(spec.files) as Array<keyof AsrModelFiles>) {
+    wanted.set(spec.files[role], role)
   }
-  await handle.close()
+  const written: Partial<Record<keyof AsrModelFiles, number>> = {}
 
-  if (done !== total) {
-    await rm(partial, { force: true })
-    throw new Error(`下载不完整（收到 ${done} 字节，应为 ${total} 字节），已删除`)
+  let done = 0
+  let lastChunkAt = Date.now()
+  const controller = new AbortController()
+  const stall = setInterval(() => {
+    if (Date.now() - lastChunkAt > STALL_MS) controller.abort()
+  }, 1000)
+
+  try {
+    const counter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        done += chunk.length
+        lastChunkAt = Date.now()
+        deps.onProgress?.(done, total)
+        cb(null, chunk)
+      },
+    })
+    const untar = tarExtract()
+    untar.on('entry', (header, stream, next) => {
+      const base = posix.basename(header.name)
+      const role = wanted.get(base)
+      if (role === undefined) {
+        stream.resume()
+        stream.on('end', next)
+        return
+      }
+      const out = createWriteStream(join(partDir, base))
+      let n = 0
+      stream.on('data', (chunk: Buffer) => {
+        n += chunk.length
+      })
+      out.on('finish', () => {
+        written[role] = n
+        next()
+      })
+      out.on('error', next)
+      stream.pipe(out)
+    })
+
+    // fetch 的 body 是 web ReadableStream：转成 node 流之后才有 pipe/pipeline。
+    const body = Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream)
+    await pipeline(body, counter, unbzip2(), untar)
+  } catch (err) {
+    await rm(partDir, { recursive: true, force: true })
+    throw new Error(`传输或解包中断（${messageOf(err)}），已删除半成品`)
+  } finally {
+    clearInterval(stall)
   }
-  const digest = hash.digest('hex')
-  if (spec.sha256 !== undefined && digest !== spec.sha256) {
-    await rm(partial, { force: true })
-    throw new Error(`sha256 与预期不符（拿到 ${digest.slice(0, 12)}…），上游可能已更新`)
+
+  const roles = Object.keys(spec.files) as Array<keyof AsrModelFiles>
+  const missing = roles.filter((role) => written[role] === undefined)
+  if (missing.length > 0) {
+    await rm(partDir, { recursive: true, force: true })
+    throw new Error(`压缩包里缺少这些文件：${missing.join('、')}（这个源可能返回了错误页）`)
   }
-  await rename(partial, target)
+
+  const tokensSha256 = await sha256OfFile(join(partDir, spec.files.tokens))
+  await rm(finalDir, { recursive: true, force: true })
+  await rename(partDir, finalDir)
 
   const lock = await readLock(asrRoot)
-  lock.models[spec.id] = { sha256: digest, bytes: done, at: new Date().toISOString() }
+  lock.models[spec.id] = { files: written, tokensSha256, at: new Date().toISOString() }
   await writeLock(asrRoot, lock)
 
-  // 落盘之后按"真实文件"再确认一遍（魔数检查在这里才有意义：这是刚下下来的东西）
   const after = await modelState(asrRoot, spec)
-  if (!after.looksValid) {
-    await rm(target, { force: true })
-    throw new Error('下载到的文件不是有效的 ggml 模型（这个源可能返回了错误页或反代页面）')
+  if (!after.looksValid || after.hashOk === false) {
+    await rm(finalDir, { recursive: true, force: true })
+    throw new Error('解开之后的文件不完整（体积与词表哈希都对不上），已删除')
   }
   return after
 }

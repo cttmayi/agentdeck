@@ -21,7 +21,7 @@
    *
    * ⚠️ Tab 插入**两个空格**而不是焦点跳走：代码里 Tab 就是缩进，跳走等于把这一行写歪。
    */
-  import { onDestroy, onMount } from 'svelte'
+  import { afterUpdate, onDestroy, onMount } from 'svelte'
   import { highlightJs } from '../lib/code-highlight.ts'
 
   /** 正文（`bind:value`）。 */
@@ -88,6 +88,26 @@
     cleanupResize = () => ro.disconnect()
   }
   let cleanupResize: (() => void) | null = null
+
+  /**
+   * 每次更新之后补一遍「行号列跟着滚 + 高亮层盒子对齐」。
+   *
+   * ★ 为什么要有这一下（一个真缺陷，探针量出来的）：
+   *   行号列的内容高度**随行数变**，而滚动位置只在 `onscroll` 里搬一次。于是"值变了
+   *   和滚动同时发生"的那一拍会丢同步：`onscroll` 跑的时候行号列**还是旧的高度**
+   *   （Svelte 还没刷 DOM），`gutter.scrollTop = ta.scrollTop` 被夹回 0；等新行号渲染
+   *   出来，没有人再搬第二次 ⇒ 行号列停在顶部、正文停在 30px 处，**行号与代码整体错开**
+   *   直到人再滚一下。同一拍里 `syncMetrics()` 量到的也是"滚动条出现之前"的盒子，
+   *   于是高亮层比 textarea 宽/高一截（选择位置再次对不上，就是 D408 那个观感）。
+   *   实测形状：往编辑器里塞 100 行、同时设滚动位置 ⇒ 行号列 `scrollTop` 停在 0。
+   *   ⚠️ `afterUpdate` 在 DOM 刷新**之后**跑，所以这一拍搬得动。
+   */
+  afterUpdate(() => {
+    syncMetrics()
+    if (ta !== null && gutter !== null && gutter.scrollTop !== ta.scrollTop) {
+      gutter.scrollTop = ta.scrollTop
+    }
+  })
 
   onDestroy(() => cleanupResize?.())
   onMount(mount)

@@ -1,5 +1,5 @@
 import { createDecibriCapture, type CaptureFactory } from './capture.ts'
-import { loadWhisperTranscriber, type TranscriberLoader } from './transcriber.ts'
+import { loadSherpaEngine, type VoiceEngineLoader } from './transcriber.ts'
 
 /**
  * 真实实现的**默认值**（单独一个文件，避免循环引用）。
@@ -14,4 +14,4 @@ import { loadWhisperTranscriber, type TranscriberLoader } from './transcriber.ts
  */
 
 export const defaultCaptureFactory: CaptureFactory = createDecibriCapture
-export const DEFAULT_TRANSCRIBER_LOADER: TranscriberLoader = loadWhisperTranscriber
+export const DEFAULT_ENGINE_LOADER: VoiceEngineLoader = loadSherpaEngine

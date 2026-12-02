@@ -1,21 +1,19 @@
-import { defaultCaptureFactory, DEFAULT_TRANSCRIBER_LOADER } from './defaults.ts'
+import { defaultCaptureFactory, DEFAULT_ENGINE_LOADER } from './defaults.ts'
 import { probeVoiceCapability, type CapabilityDeps, type VoiceCapability } from './capability.ts'
 import {
   ASR_MODELS,
-  DEFAULT_ASR_MODEL,
   DEFAULT_MODEL_BASE_URLS,
   ensureModel,
-  findModelSpec,
+  findModelByRole,
+  modelDirOf,
   modelState,
-  type AsrModelSpec,
   type EnsureModelResult,
 } from './models.ts'
 import { readSettings, writeSettings, type VoiceSettings } from './settings.ts'
 import type { CaptureFactory } from './capture.ts'
 import { VoiceSession, type SessionLimits, type SessionSnapshot } from './session.ts'
-import type { Transcriber, TranscriberLoader } from './transcriber.ts'
-import { buildPrompt, readVocab, writeVocab, type VoiceVocab } from './vocab.ts'
-import { extractContextTerms } from './context-terms.ts'
+import type { VoiceEngine, VoiceEngineLoader, VoiceModelPaths } from './transcriber.ts'
+import { readVocab, writeVocab, type VoiceVocab } from './vocab.ts'
 
 /**
  * 语音这一块的**装配点**：能力、设置、词表、模型、会话，全在这里收口。
@@ -27,25 +25,24 @@ import { extractContextTerms } from './context-terms.ts'
  * ① **会话是单例**：同时只开一个麦克风。这条纪律需要一个"谁持有它"的地方，
  *    散在路由里就会变成"两个请求各自 new 一个会话"（症状：第二个麦克风打不开，
  *    而错因看起来像权限问题）。
- * ② **模型上下文是常驻的**：`createWhisperContext` 要读几十到几百 MiB。这里缓存它，
- *    换模型时才 dispose 那个旧的。写在路由里的话，每个请求都会重新加载一遍——表现
- *    是"每说一句等三秒"。
- * ③ **测试要能注入**：假采集、假转写、假 fetch、假平台。都从这个构造函数的参数进。
+ * ② **引擎上下文是常驻的**：两个模型包加起来 258 MiB，加载要几秒。这里缓存它。
+ *    写在路由里的话，每次会话都会重新加载一遍——表现是"每说一句等三秒"。
+ * ③ **测试要能注入**：假采集、假引擎、假 fetch、假平台。都从这个构造函数的参数进。
  *
  * ★ 这一层**不认识**聊天、任务、skill、store。它只知道"麦克风 → 文本"。
  *   约束（不做向量检索、不自动记忆、不自动建链接、保存由上层 SKILL 控制）在代码里
  *   就是这一句：**这里没有任何一条写库的路径**。
  */
 
-export interface VoiceServiceDeps extends Omit<CapabilityDeps, 'modelId'> {
+export interface VoiceServiceDeps extends CapabilityDeps {
   /** 上游模型地址（可换镜像）。 */
   modelBaseUrl?: string
   /** 注入 fetch（模型下载；测试绝不联网）。 */
   fetchImpl?: typeof fetch
   /** 注入采集（默认 decibri）。 */
   captureFactory?: CaptureFactory
-  /** 注入转写加载器（默认 whisper-cpp-node）。 */
-  transcriberLoader?: TranscriberLoader
+  /** 注入引擎加载器（默认 sherpa-onx）。 */
+  engineLoader?: VoiceEngineLoader
   /** 会话的几条闸（测试把它调小，别真的等 8 秒）。 */
   limits?: Partial<SessionLimits>
   now?: () => number
@@ -53,36 +50,31 @@ export interface VoiceServiceDeps extends Omit<CapabilityDeps, 'modelId'> {
   clearTimeoutImpl?: typeof clearTimeout
   /** 会话状态变化（SSE / 轮询都靠它；这里只上报，不关心谁听）。 */
   onChange?: (snapshot: SessionSnapshot) => void
-  /**
-   * ★ 分批第 286 批：**从对话里抽词**的那一步由外面注入。
-   *
-   * ⚠️ 为什么不在这里直接读 store：这一层的纪律是"**不认识** store / skill / run"
-   *   （见文件头）——它只知道"麦克风 → 文本"。识字的活儿交给 server 注入进来，
-   *   边界就不动。将来任务页要接，也只需要在这里再开一个入口。
-   */
-  contextProvider?: (conversationId: string) => Promise<{
-    userTexts: readonly string[]
-    agentTexts?: readonly string[]
-  }>
 }
 
 /** 结束的会话留几条结果给页面轮询（留太久会让内存慢慢长，全丢又会让"刚好在这次轮询
  *  之前结束"的那一次拿不到结果）。 */
 const KEEP_FINISHED_SESSIONS = 5
 
+/** CPU 线程数：留一个核给 daemon 自己（SSE、文件接口、另一个 run 都要用）。 */
+function defaultThreads(): number {
+  const cores = globalThis.navigator?.hardwareConcurrency ?? 4
+  return Math.max(1, Math.min(4, cores - 1))
+}
+
 export class VoiceService {
   private readonly deps: VoiceServiceDeps
   private readonly asrRoot: string
   private active: VoiceSession | null = null
   private readonly finished: SessionSnapshot[] = []
-  private transcriber: Transcriber | null = null
-  private transcriberKey = ''
-  private modelEnsuring: Promise<EnsureModelResult> | null = null
+  private engine: VoiceEngine | null = null
+  private engineKey = ''
+  private modelEnsuring: Promise<Array<EnsureModelResult & { modelId: string }>> | null = null
   /**
-   * 正在进行的下载进度（分批第 282 批）。
+   * 正在进行的下载进度。
    *
-   * ★ 为什么要单独记一份：`ensureModel` 是"下完才 resolve"的，而一次 57 MiB 的下载
-   *   在慢网络下能跑几十秒——界面若只能显示"正在下载…"，人分不出"在动"和"卡死"。
+   * ★ 为什么要单独记一份：`ensureModel` 是"下完才 resolve"的，而一个 128 MiB 的包在
+   *   慢网络下能跑几分钟——界面若只能显示"正在下载…"，人分不出"在动"和"卡死"。
    *   进度由 `onProgress` 写进来，界面轮询 `GET /api/voice/models/progress` 读它。
    * ⚠️ 只在内存里：daemon 重启就没了（那也正是"这次下载没在继续"的事实）。
    */
@@ -96,14 +88,11 @@ export class VoiceService {
 
   /** 当前设置（每次读盘：设置是人会手改的文件，缓存一份就等于把它变成只读）。 */
   async settings(): Promise<VoiceSettings> {
-    return readSettings(this.asrRoot, ASR_MODELS.map((m) => m.id))
+    return readSettings(this.asrRoot)
   }
 
   async updateSettings(input: unknown): Promise<VoiceSettings> {
-    const next = await writeSettings(this.asrRoot, input, ASR_MODELS.map((m) => m.id))
-    // 换模型⇒把旧的常驻上下文放掉（下次转写才会按新模型重新加载）
-    await this.closeTranscriberIfModelChanged(next)
-    return next
+    return writeSettings(this.asrRoot, input)
   }
 
   async vocab(): Promise<{ vocab: VoiceVocab; problems: string[] }> {
@@ -117,57 +106,11 @@ export class VoiceService {
   /**
    * 能力探测。
    *
-   * ⚠️ 每次都重新读盘（模型文件可能刚被下好、也可能被人手删）⇒ 用进程内缓存会得到
+   * ⚠️ 每次都重新读盘（模型包可能刚被下好、也可能被人手删）⇒ 用进程内缓存会得到
    *   一个"卡在旧状态"的界面（实测过的经典报错："我刚下了模型，它还说没有"）。
    */
-  async capability(modelId?: string): Promise<VoiceCapability> {
-    const settings = await this.settings()
-    return probeVoiceCapability({ ...this.deps, modelId: modelId ?? settings.model })
-  }
-
-  /**
-   * ★ 分批第 288 批：**预览**——这次口述会用上哪些"对话词"。
-   *
-   * ★ 为什么要它：抽词是**隐式**的（进 prompt，人看不见）。看不见的东西一旦抽错，
-   *   表现是"识别突然变差"，而没人能想到是那几个词干的。预览把它摊开：
-   *   同一份 `extractContextTerms`、同一份手动词表、同一套预算 ⇒ **预览到的是什么，
-   *   录的时候就是什么**（两处若各写一份，预览就会变成一句谎话）。
-   */
-  async previewContextTerms(conversationId: string | undefined): Promise<{
-    terms: string[]
-    prompt: string
-    auto: boolean
-    /** 素材条数（让人知道"为什么是空的"）。 */
-    userTurns: number
-    agentReplies: number
-  }> {
-    const [settings, { vocab }] = await Promise.all([this.settings(), this.vocab()])
-    let terms: string[] = []
-    let userTurns = 0
-    let agentReplies = 0
-    if (
-      settings.useContextTerms &&
-      this.deps.contextProvider !== undefined &&
-      conversationId !== undefined &&
-      conversationId !== ''
-    ) {
-      try {
-        const sources = await this.deps.contextProvider(conversationId)
-        userTurns = sources.userTexts.length
-        agentReplies = sources.agentTexts?.length ?? 0
-        terms = extractContextTerms(sources)
-      } catch {
-        terms = []
-      }
-    }
-    return {
-      terms,
-      // 与真正开录音时同一个函数、同一份词表（含手动词表优先与预算截断）
-      prompt: buildPrompt(vocab, settings.language, terms),
-      auto: settings.useContextTerms,
-      userTurns,
-      agentReplies,
-    }
+  async capability(): Promise<VoiceCapability> {
+    return probeVoiceCapability(this.deps)
   }
 
   /**
@@ -184,16 +127,17 @@ export class VoiceService {
   }
 
   /**
-   * 模型目录 + 每一档在本地的状态（设置页那个下拉读它）。
+   * 模型目录 + 每个包在本地的状态（设置页那一块读它）。
    *
    * ⚠️ 走 `deps.modelStateOf` 那条注入（与 capability 同一个口径）：测试不落盘也能量
-   *   "哪几档在"，探针用的真 daemon 则读真实文件。
+   *   "哪几个包在"，探针用的真 daemon 则读真实文件。
    */
   async modelCatalog(): Promise<
     Array<{
       id: string
+      role: 'streaming' | 'offline'
       label: string
-      file: string
+      dir: string
       approxMb: number
       note: string
       present: boolean
@@ -208,8 +152,9 @@ export class VoiceService {
             : await modelState(this.asrRoot, spec)
         return {
           id: spec.id,
+          role: spec.role,
           label: spec.label,
-          file: spec.file,
+          dir: state?.dir ?? modelDirOf(this.asrRoot, spec),
           approxMb: spec.approxMb,
           note: spec.note,
           present: state !== null && state.present && state.looksValid,
@@ -220,35 +165,36 @@ export class VoiceService {
   }
 
   /**
-   * 确保某一档模型在本地。
+   * 确保两个模型包都在（流式先、离线后：先用得上的先下）。
    *
-   * ★ 同一时刻只允许一次下载（`modelEnsuring`）：两次并发下载会往同一个文件写，
+   * ★ 同一时刻只允许一次下载（`modelEnsuring`）：两次并发下载会往同一个目录写，
    *   两边都"成功"而结果是一份坏文件。
    */
-  async ensureModel(modelId?: string): Promise<EnsureModelResult & { modelId: string }> {
-    const settings = await this.settings()
-    const id = modelId ?? settings.model
-    const spec: AsrModelSpec = findModelSpec(id) ?? (findModelSpec(DEFAULT_ASR_MODEL) as AsrModelSpec)
-    if (this.modelEnsuring !== null) {
-      const running = await this.modelEnsuring
-      return { ...running, modelId: id }
-    }
-    const promise = ensureModel({
-      asrRoot: this.asrRoot,
-      spec,
-      // 给了 `--asr-model-base` 就只用它（钉死）；否则走默认的回退链（官方 → 镜像）
-      ...(this.deps.modelBaseUrl === undefined
-        ? { baseUrls: DEFAULT_MODEL_BASE_URLS }
-        : { baseUrl: this.deps.modelBaseUrl }),
-      ...(this.deps.fetchImpl === undefined ? {} : { fetchImpl: this.deps.fetchImpl }),
-      onProgress: (done, total) => {
-        this.modelProgress = { modelId: id, done, total }
-      },
-    })
+  async ensureModels(): Promise<Array<EnsureModelResult & { modelId: string }>> {
+    if (this.modelEnsuring !== null) return this.modelEnsuring
+    const promise = (async () => {
+      // 两个包**串行**备齐：并行会互相抢带宽，进度条也说不清是谁的
+      const results: Array<EnsureModelResult & { modelId: string }> = []
+      for (const spec of ASR_MODELS) {
+        const result = await ensureModel({
+          asrRoot: this.asrRoot,
+          spec,
+          // 给了 `--asr-model-base` 就只用它（钉死）；否则走默认的回退链（代理 → 官方）
+          ...(this.deps.modelBaseUrl === undefined
+            ? { baseUrls: DEFAULT_MODEL_BASE_URLS }
+            : { baseUrl: this.deps.modelBaseUrl }),
+          ...(this.deps.fetchImpl === undefined ? {} : { fetchImpl: this.deps.fetchImpl }),
+          onProgress: (done, total) => {
+            this.modelProgress = { modelId: spec.id, done, total }
+          },
+        })
+        results.push({ ...result, modelId: spec.id })
+      }
+      return results
+    })()
     this.modelEnsuring = promise
     try {
-      const result = await promise
-      return { ...result, modelId: id }
+      return await promise
     } finally {
       this.modelEnsuring = null
       this.modelProgress = null
@@ -261,7 +207,7 @@ export class VoiceService {
    * ⚠️ 已经有一个在录 ⇒ **抛错**（路由翻译成 409）。不覆盖、不复用：覆盖会让第一次
    *   录音的音频留在半路（人以为还在录，其实麦克风已经换主人了）。
    */
-  async startSession(input: { conversationId?: string } = {}): Promise<SessionSnapshot> {
+  async startSession(): Promise<SessionSnapshot> {
     if (this.active !== null) {
       throw new Error('已经有一次录音在进行。先停下或取消它，再开新的。')
     }
@@ -270,40 +216,13 @@ export class VoiceService {
       throw new Error(capability.reason)
     }
     const [settings, { vocab }] = await Promise.all([this.settings(), this.vocab()])
-    /**
-     * ★ 286 批：抽"对话里的标识符"塞进 initialPrompt。
-     *
-     * 为什么值得：实测"只放 3 个标识符"时 `AgentDeck`/`distilly` 都听对了（不放则全错）。
-     * 抽不到词（新对话、没有 provider、开关关了）就当没有——**不许因此让录音失败**：
-     * 它只是锦上添花的一层。
-     */
-    let contextTerms: string[] = []
-    if (
-      settings.useContextTerms &&
-      this.deps.contextProvider !== undefined &&
-      input.conversationId !== undefined &&
-      input.conversationId !== ''
-    ) {
-      try {
-        /**
-         * ★ 287 批：两个来源——**你说的话** + **模型在这个对话里的回复**。
-         *   前者的全小写词要出现 ≥2 次（人会打错字），后者出现一次就够
-         *   （模型已经整理过）。打分与准入门槛都在 `context-terms.ts` 里，这里只管取素材。
-         */
-        contextTerms = extractContextTerms(await this.deps.contextProvider(input.conversationId))
-      } catch {
-        // 抽词失败不影响录音：那只是"少一层帮助"
-        contextTerms = []
-      }
-    }
     this.counter += 1
     const session = new VoiceSession({
       id: `voice-${this.counter.toString(36)}-${Date.now().toString(36)}`,
       settings,
       vocab,
-      contextTerms,
       captureFactory: this.deps.captureFactory ?? defaultCaptureFactory,
-      getTranscriber: () => this.getTranscriber(settings),
+      getEngine: () => this.getEngine(),
       ...(this.deps.limits === undefined ? {} : { limits: this.deps.limits }),
       ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
       ...(this.deps.setTimeoutImpl === undefined ? {} : { setTimeoutImpl: this.deps.setTimeoutImpl }),
@@ -336,7 +255,7 @@ export class VoiceService {
   /** 手动结束（没开口就按取消处理，见 `VoiceSession.stop`）。 */
   async stopSession(id: string): Promise<SessionSnapshot | null> {
     if (this.active === null || this.active.id !== id) return this.getSession(id)
-    // 不 await：`stop()` 里接着跑转写，路由要立刻回 202，页面才来得及显示"转写中"
+    // 不 await：`stop()` 里接着跑最后一句的定稿，路由要立刻回 202，页面才来得及显示"定稿中"
     void this.active.stop()
     return this.active.snapshot()
   }
@@ -356,13 +275,13 @@ export class VoiceService {
     return snapshot
   }
 
-  /** 关掉 daemon 时调用：释放麦克风与模型（不这么做，模型那几十 MiB 要等进程退出才还）。 */
+  /** 关掉 daemon 时调用：释放麦克风与引擎（不这么做，那 258 MiB 要等进程退出才还）。 */
   dispose(): void {
     this.active?.cancel()
     this.active = null
-    this.transcriber?.dispose()
-    this.transcriber = null
-    this.transcriberKey = ''
+    this.engine?.dispose()
+    this.engine = null
+    this.engineKey = ''
   }
 
   private retire(snapshot: SessionSnapshot): void {
@@ -374,32 +293,35 @@ export class VoiceService {
     this.finished.length = Math.min(this.finished.length, KEEP_FINISHED_SESSIONS)
   }
 
-  private async getTranscriber(settings: VoiceSettings): Promise<Transcriber> {
-    const capability = await this.capability(settings.model)
+  /**
+   * 拿引擎（两个模型包都用得上，所以一起交给加载器）。
+   *
+   * ⚠️ 键用**两个目录的路径**：模型包被删掉重下之后路径不变，但内容变了——那种情况
+   *   靠 `modelState` 的哈希校验挡住（capability 在会话开始前已经验过一遍）。
+   */
+  private async getEngine(): Promise<VoiceEngine> {
+    const capability = await this.capability()
     if (!capability.available) throw new Error(capability.reason)
-    const key = `${capability.model.path}`
-    if (this.transcriber !== null && this.transcriberKey === key) return this.transcriber
-    this.transcriber?.dispose()
-    this.transcriber = null
-    const loader = this.deps.transcriberLoader ?? DEFAULT_TRANSCRIBER_LOADER
-    const loaded = await loader({
-      modelPath: capability.model.path,
-      // 留一个核给 daemon 自己（SSE、文件接口、另一个 run 都要用）
-      threads: Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1)),
-      useGpu: true,
+    const streaming = findModelByRole('streaming')
+    const offline = findModelByRole('offline')
+    const paths = (spec: typeof streaming): VoiceModelPaths => ({
+      encoder: `${modelDirOf(this.asrRoot, spec)}/${spec.files.encoder}`,
+      decoder: `${modelDirOf(this.asrRoot, spec)}/${spec.files.decoder}`,
+      joiner: `${modelDirOf(this.asrRoot, spec)}/${spec.files.joiner}`,
+      tokens: `${modelDirOf(this.asrRoot, spec)}/${spec.files.tokens}`,
     })
-    this.transcriber = loaded
-    this.transcriberKey = key
+    const key = `${paths(streaming).encoder}|${paths(offline).encoder}`
+    if (this.engine !== null && this.engineKey === key) return this.engine
+    this.engine?.dispose()
+    this.engine = null
+    const loader = this.deps.engineLoader ?? DEFAULT_ENGINE_LOADER
+    const loaded = await loader({
+      streaming: paths(streaming),
+      offline: paths(offline),
+      threads: defaultThreads(),
+    })
+    this.engine = loaded
+    this.engineKey = key
     return loaded
-  }
-
-  private async closeTranscriberIfModelChanged(next: VoiceSettings): Promise<void> {
-    if (this.transcriber === null) return
-    const spec = findModelSpec(next.model)
-    if (spec === null) return
-    if (this.transcriberKey === `${this.asrRoot}/models/${spec.file}`) return
-    this.transcriber.dispose()
-    this.transcriber = null
-    this.transcriberKey = ''
   }
 }

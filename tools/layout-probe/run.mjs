@@ -4019,24 +4019,24 @@ const CHECKS = [
      * 两个问题的（让模型听对 vs 把它已经听错的固定形态改回来）。
      */
     label:
-      '★★ 聊天设置里有「专有名词」一节：**词表**（chips + 加词）与**替换规则**（列表 + from→to 两个框）两层都在，且两层各有小标题',
+      '★★ 聊天设置里有「专有名词」一节：**替换规则**（列表 + from→to 两个框 + 加）能编；' +
+      '而**词表**那一层不该再出现（引擎不接受提示词，留一个设了不起作用的框比没有更糟）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v.present === true &&
-      v.termInput === true &&
-      v.termAdd === true &&
       v.ruleFrom === true &&
       v.ruleTo === true &&
       v.ruleAdd === true &&
+      // ⚠️ 反向判据：老那一层（词表 chips / 加词框）必须**已经不在**
+      v.promptTermInput === false &&
       Array.isArray(v.labels) &&
-      v.labels.length === 2,
+      v.labels.length === 1,
     show: (v) =>
       v === null || typeof v !== 'object'
         ? 'null'
-        : `在 ${String(v.present)}　词 ${String(v.termChips)} 个（输入 ${String(v.termInput)}/加 ${String(v.termAdd)}）　` +
-          `规则 ${String(v.rules)} 条（${String(v.ruleFrom)}→${String(v.ruleTo)}/加 ${String(v.ruleAdd)}）　` +
-          `小标题 ${JSON.stringify(v.labels ?? [])}`,
+        : `在 ${String(v.present)}　规则 ${String(v.rules)} 条（${String(v.ruleFrom)}→${String(v.ruleTo)}/加 ${String(v.ruleAdd)}）　` +
+          `词表入口还在 ${String(v.promptTermInput)}　小标题 ${JSON.stringify(v.labels ?? [])}`,
   },
   {
     view: '聊天',
@@ -4053,35 +4053,38 @@ const CHECKS = [
      *      一颗注定向人报错的按钮不如不画）。
      */
     label:
-      '★★★ 聊天设置里有「语音输入」一节：模型/语言/灵敏度三组选项齐全、有降噪开关、' +
-      '状态行说实话（没模型就直说），且没模型时给「下载模型」而不是「试录」',
+      '★★★ 聊天设置里有「语音输入」一节：**两个引擎包的状态行都在**、灵敏度/输出方式齐全、' +
+      '有降噪开关、状态行说实话（缺包就直说），且缺包时给「下载引擎」而不是「试录」；' +
+      '「选模型/选语言」两个下拉**已经不在**（引擎固定搭配、中英混说自动）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v.present === true &&
-      Array.isArray(v.models) &&
-      // ★ 294 批：`base` 已从目录删除 ⇒ 只剩两档（small-q5_1 / small）
-      v.models.length === 2 &&
-      Array.isArray(v.languages) &&
-      ['zh', 'en', 'auto'].every((x) => v.languages.includes(x)) &&
+      // 两个包各一行，顺序固定：流式（出预览）→ 离线（出定稿）
+      Array.isArray(v.engines) &&
+      v.engines.length === 2 &&
+      v.engines[0] === 'streaming' &&
+      v.engines[1] === 'offline' &&
+      Array.isArray(v.enginesPresent) &&
+      v.enginesPresent.length === 2 &&
       Array.isArray(v.sensitivities) &&
       ['stable', 'normal', 'quick'].every((x) => v.sensitivities.includes(x)) &&
       v.denoise === true &&
-      // 286 批：'用对话里的词'在，而且**默认就是开的**（它是提高识别率的那一半）
-      v.useContext === true &&
-      v.useContextChecked === true &&
       // ★ 281 批：输出方式两档都在（"只回填"必须是默认值，见 `auto-send.ts`）
       Array.isArray(v.outputs) &&
       ['input', 'via-skill'].every((x) => v.outputs.includes(x)) &&
-      /语音模型|预编译包|装不上/.test(String(v.status)) &&
+      // ⚠️ 反向判据：不该再有"选模型/选语言"
+      v.hasModelSelect === false &&
+      v.hasLanguageSelect === false &&
+      /语音模型包|预编译包|装不上|模型包/.test(String(v.status)) &&
       v.hasDownload === true &&
       v.hasSelftest === false,
     show: (v) =>
       v === null || typeof v !== 'object'
         ? 'null'
-        : `在 ${String(v.present)}　模型 ${JSON.stringify(v.models)}　语言 ${JSON.stringify(v.languages)}　` +
+        : `在 ${String(v.present)}　包 ${JSON.stringify(v.engines)}（在 ${JSON.stringify(v.enginesPresent)}）　` +
           `灵敏度 ${JSON.stringify(v.sensitivities)}　输出 ${JSON.stringify(v.outputs)}　降噪 ${String(v.denoise)}　` +
-          `用对话词 ${String(v.useContext)}（默认开 ${String(v.useContextChecked)}）　` +
+          `模型下拉 ${String(v.hasModelSelect)}　语言下拉 ${String(v.hasLanguageSelect)}　` +
           `状态「${String(v.status)}」　下载按钮 ${String(v.hasDownload)}　试录按钮 ${String(v.hasSelftest)}　` +
           `目录 ${String(v.path)}`,
   },
@@ -4115,8 +4118,8 @@ const CHECKS = [
      * 的）。会话状态机由 `voice-session.test.ts` 钉着（15 条）。
      */
     label:
-      '★★ 聊天输入条里有**麦克风按钮**（带无障碍标签）与它下面的**「取词」**：点按钮有反应' +
-      '（没模型时 toast 说清原因、虚线表示不可用），点「取词」会列出这一句识别会带上的专有名词',
+      '★★ 聊天输入条里有**麦克风按钮**（带无障碍标签）：点一下有明显反应（缺包时用 toast 说清' +
+      '原因、按钮用虚线表达不可用），而且它不占栏脚高度',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
@@ -4126,29 +4129,13 @@ const CHECKS = [
       v.reacts === true &&
       // 285 批：原因是 toast（浮层），而且按钮用"虚线"表达不可用（不靠文字、不占高度）
       (typeof v.reason === 'string' ? v.reason.length > 0 : true) &&
-      v.unavailable === true &&
-      // ★ 289 批：按钮下面有「取词」，点开要给出这一句识别会带上的词（或"没有可用标识符"）
-      typeof v.termsLabel === 'string' &&
-      v.termsLabel.length > 0 &&
-      typeof v.termsPop === 'string' &&
-      v.termsPop.length > 0 &&
-      // ⚠️ 存在 ≠ 看得见：浮层必须真的在视口里、且没被别的东西盖住
-      //    （第一次实现时它按更远的祖先定位，跑到了屏幕外——DOM 里有、人看不到）
-      v.termsVisible === true &&
-      // ⚠️ 看得见 ≠ 好看：**太窄**时一个词就被折成两行（使用者一眼就看出来了）。
-      //    判据：浮层至少 14rem 宽，且每个词 chip 只占一行。
-      typeof v.termsWidth === 'number' &&
-      v.termsWidth >= 200 &&
-      v.termsChipsSingleLine === true,
+      v.unavailable === true,
     show: (v) =>
       v === null || typeof v !== 'object'
         ? 'null'
         : `在 ${String(v.present)}　标签「${String(v.label)}」　起始态 ${String(v.stateBefore)}　` +
           `点击有反应 ${String(v.reacts)}　toast「${String(v.reason)}」　虚线态 ${String(v.unavailable)}　` +
-          `栏脚高 ${String(v.composerH)}px　取词「${String(v.termsLabel)}」→「${String(
-            (v.termsPop ?? '').slice(0, 40),
-          )}」　浮层可见 ${String(v.termsVisible)}　宽 ${String(v.termsWidth)}px　` +
-          `词不换行 ${String(v.termsChipsSingleLine)}`,
+          `栏脚高 ${String(v.composerH)}px`,
   },
   {
     view: '聊天',
@@ -6870,6 +6857,14 @@ function startDaemon() {
       //   夹具要把内置起草者指向假 CLI（否则"起草中"那一屏根本跑不起来）⇒ 显式打开
       //   那个只给测试用的口子。真实 daemon 永远不带这个旗标。
       '--allow-builtin-edits',
+      /*
+       * ★ 探针要先往 `workflow-runs/` 落一条 `waiting-human` 的夹具、再重启 daemon 让它
+       *   读进来（`tasks.wfRunGateCard`）。而 D415 的启动对账会在那一刻把每条
+       *   `waiting-human` 标成失败——夹具被**自己的重启**杀掉，那条判据自 D415 起就是红的
+       *   （夹具文件里写着对账的理由："daemon 重启时这条编排正停在「等人确认」…"）。
+       *   这个口子只给夹具 daemon：真实 daemon 不带，重启打断的运行照旧当失败收口。
+       */
+      '--keep-interrupted-workflows',
       // ★ D349：短 id（`#XXXXXXXX`）现在**默认不显示**，`--debug` 起 daemon 才显示。
       //   探针恰恰要量那一格（六页各一条判据：位置、可点、两处同一条），所以这里必须打开。
       //   顺带这也是"旗标真的通到界面"的端到端证据之一（接口在 `debug-view.test.ts`）。

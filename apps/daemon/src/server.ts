@@ -157,11 +157,10 @@ import { runAgentLegacyCleanupOnce } from './agent-legacy-cleanup.ts'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '@agentdeck/i18n'
 import { NOT_BUILT_HINT, isWebBuilt, loadStatic, webBuildId } from '@agentdeck/web'
 import { VoiceService } from './voice/service.ts'
-import { DEFAULT_ASR_MODEL } from './voice/models.ts'
-import { CONTEXT_MESSAGE_LIMIT } from './voice/context-terms.ts'
+import type { ModelState } from './voice/models.ts'
 import type { CaptureFactory } from './voice/capture.ts'
 import type { SessionLimits } from './voice/session.ts'
-import type { TranscriberLoader } from './voice/transcriber.ts'
+import type { VoiceEngineLoader } from './voice/transcriber.ts'
 import { submitChatTurn, titleFromText } from './chat.ts'
 import { resolveQuotedTurns } from './quoted-material.ts'
 import {
@@ -425,6 +424,18 @@ export interface DaemonOptions {
   /** 覆盖可执行文件路径（测试用）。 */
   executablePath?: string
   /**
+   * **夹具专用**：启动时**不对账**上个进程留下的编排运行（`running` / `paused` /
+   * `waiting-human` 原样留着）。默认关 = 照 D415 全部标成失败。
+   *
+   * ⚠️ 为什么需要这个口子（一条真实的红判据）：布局探针要量「等人确认」那一帧的
+   *   GateCard，而它只能**先往 `workflow-runs/` 写一条 `waiting-human` 的记录、再重启
+   *   daemon 让它读进来**——而 D415 的启动对账正是在那一刻把这条记录标成失败（理由还
+   *   写着"daemon 重启时这条编排正停在等人确认"），于是 `tasks.wfRunGateCard` 从 D415
+   *   落地起就一直红：夹具被自己的重启杀掉。
+   *   真实 daemon 永远不带它：那些记录本来就只可能存在于上一个进程里，标失败是对的。
+   */
+  keepInterruptedWorkflows?: boolean
+  /**
    * 选哪个 runtime 跑任务（FR-CLI-47）。
    *
    * ★ 加这一项的直接后果：daemon 从"只能跑 claude"变成"能跑表里的任何一个"。
@@ -539,17 +550,12 @@ export interface DaemonOptions {
   asrModelBase?: string
   /** 注入采集（测试用假采集，绝不开真实麦克风）。 */
   voiceCaptureFactory?: CaptureFactory
-  /** 注入转写加载器（测试用假转写，绝不加载真实模型）。 */
-  voiceTranscriberLoader?: TranscriberLoader
+  /** 注入引擎加载器（测试用假引擎，绝不加载真实模型）。 */
+  voiceEngineLoader?: VoiceEngineLoader
   /** 注入模型下载用的 fetch（测试绝不联网）。 */
   voiceFetchImpl?: typeof fetch
   /** 会话的几条闸（测试调小，别真的等 8 秒）。 */
   voiceLimits?: Partial<SessionLimits>
-  /** 注入"从对话取素材"（测试不建真对话也能量到这段管线）。 */
-  voiceContextProvider?: (conversationId: string) => Promise<{
-    userTexts: readonly string[]
-    agentTexts?: readonly string[]
-  }>
   /**
    * 注入"原生模块能不能加载"与"模型状态"（测试用）。
    *
@@ -560,16 +566,9 @@ export interface DaemonOptions {
    */
   voiceProbeNative?: () => {
     capture: { ok: boolean; detail: string }
-    transcribe: { ok: boolean; detail: string }
+    engine: { ok: boolean; detail: string }
   }
-  voiceModelStateOf?: (asrRoot: string, modelId: string) => Promise<{
-    id: string
-    path: string
-    present: boolean
-    looksValid: boolean
-    bytes: number
-    hashOk: boolean | null
-  } | null>
+  voiceModelStateOf?: (asrRoot: string, modelId: string) => Promise<ModelState | null>
   /**
    * 「本地安装清单」的路径（技能页「从本地清单安装」读的那份 JSON）。
    *
@@ -1237,42 +1236,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return lastTextOf(await store.listRunMessages(runId))
   }
 
-  const voiceContextProvider = async (
-    conversationId: string,
-  ): Promise<{ userTexts: string[]; agentTexts: string[] }> => {
-    const turns = await store.listChatTurns(conversationId as ConversationId)
-    const recent = turns.slice(-CONTEXT_MESSAGE_LIMIT)
-    const userTexts = recent.map((t) => t.userText)
-    /**
-     * ★ 287 批（使用者："只有用户会输出错误"）：除了**你说的话**，也读**模型的回复**——
-     *   模型已经整理过，所以它出现的全小写词一次就算（你说的话要 ≥2 次）。
-     * ⚠️ 只取每轮 run 的**最后一条文本**（`lastTextOf`）：那是它的结论，不是中间过程。
-     * ⚠️ 读不到就跳过（那一轮可能没跑起来，或者用户删了 run）——抽词不该因此失败。
-     */
-    const agentTexts: string[] = []
-    for (const turn of recent) {
-      if (turn.runId === null) continue
-      try {
-        const last = await finalTextOf(turn.runId)
-        if (last !== null && last !== '') agentTexts.push(last)
-      } catch {
-        // 这一轮的输出读不出来就算了
-      }
-    }
-    return { userTexts, agentTexts }
-  }
   const voice = new VoiceService({
     asrRoot: voiceRoot,
-    ...(options.voiceContextProvider === undefined
-      ? { contextProvider: voiceContextProvider }
-      : { contextProvider: options.voiceContextProvider }),
     ...(options.asrModelBase === undefined ? {} : { modelBaseUrl: options.asrModelBase }),
     ...(options.voiceCaptureFactory === undefined
       ? {}
       : { captureFactory: options.voiceCaptureFactory }),
-    ...(options.voiceTranscriberLoader === undefined
-      ? {}
-      : { transcriberLoader: options.voiceTranscriberLoader }),
+    ...(options.voiceEngineLoader === undefined ? {} : { engineLoader: options.voiceEngineLoader }),
     ...(options.voiceFetchImpl === undefined ? {} : { fetchImpl: options.voiceFetchImpl }),
     ...(options.voiceLimits === undefined ? {} : { limits: options.voiceLimits }),
     ...(options.voiceProbeNative === undefined ? {} : { probeNative: options.voiceProbeNative }),
@@ -1384,8 +1354,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 自相矛盾的状态里。理由与判据见 `workflows.ts` 的 `reconcileInterruptedWorkflowRun`。
    */
   const interruptedRuns: WorkflowRun[] = []
-  for (const r of workflowRuns) {
-    if (reconcileInterruptedWorkflowRun(r, Date.now())) interruptedRuns.push(r)
+  if (options.keepInterruptedWorkflows === true) {
+    // 夹具/演示 daemon：这些记录不是"被重启打断的"，它们本来就没活着过（见选项的注释）
+    warn('启动对账已跳过（--keep-interrupted-workflows）：留着上个进程留下的编排运行')
+  } else {
+    for (const r of workflowRuns) {
+      if (reconcileInterruptedWorkflowRun(r, Date.now())) interruptedRuns.push(r)
+    }
   }
   for (const r of interruptedRuns) {
     await saveWorkflowRun(options.dataDir, r)
@@ -2905,11 +2880,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (path === '/api/voice/vocab') {
       if (req.method === 'GET') {
         const [loaded, settings] = await Promise.all([voice.vocab(), voice.settings()])
-        // ⚠️ 摊平成 `{promptTerms, rules, problems, settings}`：`problems` 与词表**一起**
-        //   发出去，界面才能说"有 2 条格式不对，已跳过"——只发词表的话，人改坏了一条
-        //   规则会看到"保存成功"而那一行悄悄不见了。
+        // ⚠️ 摊平成 `{rules, problems, settings}`：`problems` 与词表**一起**发出去，
+        //   界面才能说"有 2 条格式不对，已跳过"——只发词表的话，人改坏了一条规则会
+        //   看到"保存成功"而那一行悄悄不见了。
         sendJson(res, 200, {
-          promptTerms: loaded.vocab.promptTerms,
           rules: loaded.vocab.rules,
           problems: loaded.problems,
           settings,
@@ -2920,7 +2894,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const body = await readJsonBody(req)
         const saved = await voice.updateVocab(body)
         sendJson(res, 200, {
-          promptTerms: saved.vocab.promptTerms,
           rules: saved.vocab.rules,
           problems: saved.problems,
         })
@@ -2940,35 +2913,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     /**
-     * 模型目录 + 每一档在本地的状态。
+     * 两个模型包各自在本地的状态。
      *
-     * ★ 为什么单独一条（而不是塞进 capability）：设置页要**列出三档**让人选，而
-     *   capability 只回答"当前那一档能不能用"。两件事分开，界面才不必为了画一个下拉
-     *   去猜有哪些档。
+     * ★ 为什么单独一条（而不是塞进 capability）：设置页要**列出两个包**（各自多大、
+     *   在不在、目录在哪），而 capability 只回答"整条链能不能用"。两件事分开，界面
+     *   才不必为了画一行"缺哪个包"去猜。
+     *
+     * ⚠️ 换引擎之后**没有 `current` / `default`** 了：不再让使用者选档（流式出预览、
+     *   离线出定稿，两个都必须有）。旧接口那两个字段随之删掉——留着就是死字段。
      */
     if (path === '/api/voice/models' && req.method === 'GET') {
-      const settings = await voice.settings()
-      sendJson(res, 200, {
-        models: await voice.modelCatalog(),
-        current: settings.model,
-        default: DEFAULT_ASR_MODEL,
-      })
-      return
-    }
-
-    /**
-     * ★ 分批第 288 批：「专有名词」设置里那颗**预览**按钮。
-     *
-     * 它跑的是**和真正录音同一条路**（同一个抽词器、同一份手动词表、同一套预算），
-     * 只是不碰麦克风、不转写。所以"预览看到的"就是"录的时候会用的"。
-     */
-    if (path === '/api/voice/context-terms' && req.method === 'POST') {
-      const body = (await readJsonBody(req)) as { conversationId?: unknown } | null
-      const conversationId =
-        typeof body?.conversationId === 'string' && body.conversationId !== ''
-          ? body.conversationId
-          : undefined
-      sendJson(res, 200, await voice.previewContextTerms(conversationId))
+      sendJson(res, 200, { models: await voice.modelCatalog() })
       return
     }
 
@@ -2983,19 +2938,27 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    /**
+     * 下载两个模型包（首次使用那一次）。
+     *
+     * ⚠️ 请求体**不再有 `model`**：两个包都要（见 `/api/voice/models` 那段）。一次请求
+     *   把两个都备齐，界面只需一个"下载"按钮。
+     * ⚠️ 返回数组（每个包一条），因为进度与来源要**分包**说清：一个包走代理下成了、
+     *   另一个回落官方，使用者才知道下次该改哪个镜像。
+     */
     if (path === '/api/voice/models/ensure' && req.method === 'POST') {
-      const body = (await readJsonBody(req)) as { model?: unknown } | null
-      const modelId = typeof body?.model === 'string' ? body.model : undefined
       try {
-        const result = await voice.ensureModel(modelId)
+        const results = await voice.ensureModels()
         sendJson(res, 200, {
-          modelId: result.modelId,
-          path: result.path,
-          bytes: result.bytes,
-          downloaded: result.downloaded,
-          hashOk: result.hashOk,
-          // 用的是哪条上游（回退到镜像时界面要说出来，别让人以为下的是官方的）
-          ...(result.source === undefined ? {} : { source: result.source }),
+          models: results.map((result) => ({
+            modelId: result.modelId,
+            dir: result.dir,
+            bytes: result.bytes,
+            downloaded: result.downloaded,
+            hashOk: result.hashOk,
+            // 用的是哪条上游（回退到镜像时界面要说出来，别让人以为下的是官方的）
+            ...(result.source === undefined ? {} : { source: result.source }),
+          })),
         })
       } catch (err) {
         // 下载失败是**使用者能修的问题**（换镜像 / 网络），不是 500
@@ -3007,18 +2970,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (path === '/api/voice/sessions' && req.method === 'POST') {
       try {
         /**
-         * ★ 286 批：请求体可以带 `context.conversationId`——"这次口述是在哪个对话里说的"。
-         *   给了才从那个对话里抽词；不给就是"没有上下文"，录音照常。
-         * ⚠️ 这个字段**不是**"把这段对话发给我"，只是让 daemon 去读它自己的库。
+         * ⚠️ 请求体**不再有 `context.conversationId`**（286 批那个字段随 `initialPrompt`
+         *   一起退场：引擎不接受提示词，抽出来的词无处可去，见 `voice/vocab.ts` 文件头）。
+         *   页面仍旧只关心"开一次录音"。
          */
-        const body = (await readJsonBody(req)) as { context?: { conversationId?: unknown } } | null
-        const conversationId =
-          typeof body?.context?.conversationId === 'string' ? body.context.conversationId : undefined
-        sendJson(
-          res,
-          201,
-          await voice.startSession(conversationId === undefined ? {} : { conversationId }),
-        )
+        sendJson(res, 201, await voice.startSession())
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         // 已经在录 ⇒ 409：这是"状态冲突"，不是参数错
@@ -5774,16 +5730,32 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 400, { error: '没有在等待确认的 gate', code: 'workflow_gate_not_waiting' })
           return
         }
+        /**
+         * ★ **有人等着才算数**：光有 `waiting-human` 的步骤不等于这条 gate 还在等。
+         *   D415 的现场正是"记录还挂着、等待器随进程没了"——那时把记录改成
+         *   `running` + 步骤 `done` 再回 200，就是**假成功**：界面说通过了，实际上
+         *   一步都不会动（引擎没被唤醒）。启动对账把这种记录标成 `failed` 是第一道闸；
+         *   这里是第二道：**没有等待器就当场拒绝**，一个字段都不改。
+         *   （夹具 daemon 带 `--keep-interrupted-workflows` 时记录会活着——正是靠这一条，
+         *   点「通过」才会如实被拒，而不是假成功。）
+         */
+        const release = gateWaiters.get(run.id)
+        if (!release) {
+          sendJson(res, 400, {
+            error:
+              '这条 gate 没有在等这个进程（重启或夹具留下的记录），点「通过」也不会让谁继续。' +
+              '要接着做请重新发起一次编排。',
+            code: 'workflow_gate_not_waiting',
+          })
+          return
+        }
         gateStep.status = 'done'
         gateStep.finishedAt = Date.now()
         run.status = 'running'
         run.updatedAt = Date.now()
         await persistWorkflowRun(run)
-        const release = gateWaiters.get(run.id)
-        if (release) {
-          gateWaiters.delete(run.id)
-          release({ kind: 'passed' })
-        }
+        gateWaiters.delete(run.id)
+        release({ kind: 'passed' })
         sendJson(res, 200, { ok: true, run })
         return
       }
@@ -5804,15 +5776,26 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 400, { error: '没有在等待确认的 gate', code: 'workflow_gate_not_waiting' })
           return
         }
+        /**
+         * ★ 与 `confirm` 同一个闸：**没有等待器就没有"打回"这回事**（见上面那段注释）。
+         *   否则记录会被改成 `running` + 写下 `gateFeedback`，而引擎谁也没被唤醒。
+         */
+        const release = gateWaiters.get(run.id)
+        if (!release) {
+          sendJson(res, 400, {
+            error:
+              '这条 gate 没有在等这个进程（重启或夹具留下的记录），打回也不会重跑任何东西。' +
+              '要接着做请重新发起一次编排。',
+            code: 'workflow_gate_not_waiting',
+          })
+          return
+        }
         run.gateFeedback = feedback
         run.status = 'running'
         run.updatedAt = Date.now()
         await persistWorkflowRun(run)
-        const release = gateWaiters.get(run.id)
-        if (release) {
-          gateWaiters.delete(run.id)
-          release({ kind: 'rejected', feedback })
-        }
+        gateWaiters.delete(run.id)
+        release({ kind: 'rejected', feedback })
         sendJson(res, 200, { ok: true, run })
         return
       }
@@ -8959,9 +8942,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   或者更糟：进程退出时留下一个"看起来在执行"的 run。
       await executor.shutdown()
 
-      // ★ 分批第 277 批：把麦克风与 whisper 模型一起放掉。模型那几十到几百 MiB
-      //   不等进程退出才还——daemon 是"随时可停可起"的东西，留着它们等于每次都
-      //   要等一遍 GC/退出才释放（也让"再起一次"立刻吃满内存）。
+      // ★ 分批第 277 批：把麦克风与两个语音引擎（流式 + 离线）一起放掉——sherpa 的识别器
+      //   与它映射进来的 ONNX 权重合计两百多 MiB，不等进程退出才还：daemon 是"随时可停
+      //   可起"的东西，留着它们等于每次都要等一遍退出才释放（也让"再起一次"立刻吃满内存）。
       voice.dispose()
 
       await store.close()

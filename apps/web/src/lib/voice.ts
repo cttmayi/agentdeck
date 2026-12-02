@@ -22,11 +22,22 @@ import { writable } from 'svelte/store'
  *   （刚下完模型、刚删了文件、刚插了麦克风），而"点一下"正是最该拿最新事实的时刻。
  */
 
+/**
+ * 一个**模型包**在本机的状态。
+ *
+ * ⚠️ 换引擎之后这不再是"一个模型文件"：transducer 要 encoder + decoder + joiner +
+ *   tokens.txt 四件套，上游发的是 `.tar.bz2`，解开落在 `dir` 里。而且**有两个包**
+ *   （流式出预览、离线出定稿）——谁缺了都得说清是谁缺，不然人下一个包之后还是不可用。
+ */
 export interface VoiceModelState {
   id: string
-  path: string
+  role: 'streaming' | 'offline'
+  label: string
+  /** 解包目录（诊断用：模型文件该放哪儿）。 */
+  dir: string
   present: boolean
   looksValid: boolean
+  hashOk: boolean | null
   approxMb: number
 }
 
@@ -34,7 +45,12 @@ export interface VoiceCapabilityView {
   available: boolean
   reason: string
   platformLabel: string | null
-  model: VoiceModelState
+  /** 两个包，顺序固定：先流式（出预览）再离线（出定稿）。 */
+  models: VoiceModelState[]
+  native: {
+    capture: { ok: boolean; detail: string }
+    engine: { ok: boolean; detail: string }
+  }
   mic: 'unknown' | 'ok' | 'denied' | 'error'
   paths: { asrRoot: string; models: string }
 }

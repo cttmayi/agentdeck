@@ -82,12 +82,19 @@ interface CliOptions {
    * 模型是人会想看到"下到哪儿了"的东西，都不该藏进数据目录。
    */
   asrRoot: string | null
-  /** 语音模型的上游基址（直连 HuggingFace 不通时换镜像）。 */
+  /**
+   * 语音模型的上游基址。
+   *
+   * ⚠️ 不给的时候走**内建的回退链**（代理优先 → 官方 release 兜底，见
+   *   `voice/models.ts` 的 `DEFAULT_MODEL_BASE_URLS`）：上游直连实测只有 ~14 KB/s 而
+   *   代理有 ~1 MB/s，且**慢不会报错**，所以慢源必须排在后面。
+   */
   asrModelBase: string | null
   /** GitHub 加速器（第三方，默认 null = 直连；见 server.ts 的 `DaemonOptions.githubProxy`）。 */
   githubProxy: string | null
   /** ★ 分批第 190 批：夹具专用（允许改内置 agent；默认关，真实 daemon 不带）。 */
   allowBuiltinEdits: boolean
+  keepInterruptedWorkflows: boolean
   /**
    * **调试视图**：界面上显示短 id（`#XXXXXXXX`，D289）这类只给我和你对话时用的东西。
    *
@@ -141,7 +148,7 @@ export const CLI_OPTIONS = {
   /**
    * ★ 分批第 277 批：语音（离线口述）的落点与模型来源。
    * `--asr-root` 与 `--skills-root` 同一层次（可见、可预期的家目录），
-   * `--asr-model-base` 是"直连 HuggingFace 不通时换镜像"的那条路。
+   * `--asr-model-base` 是"钉死一个上游、不要内建回退链"的那条路（内网镜像、离线包）。
    */
   'asr-root': { type: 'string' },
   'asr-model-base': { type: 'string' },
@@ -151,6 +158,12 @@ export const CLI_OPTIONS = {
    * 只有探针/夹具的一次性 daemon 会带它；真实 daemon 永远不带。
    */
   'allow-builtin-edits': { type: 'boolean' },
+  /**
+   * ★ **夹具专用**：启动时不对账上个进程留下的编排运行（D415 的反面）。
+   * 只有探针那种一次性 daemon 会带它——它要先落一条 `waiting-human` 的夹具再重启 daemon
+   * 让新进程读进来，而对账会在那一刻把夹具标成失败（`tasks.wfRunGateCard` 因此一直红）。
+   */
+  'keep-interrupted-workflows': { type: 'boolean' },
   /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
   debug: { type: 'boolean' },
   'skills-catalog': { type: 'string' },
@@ -263,6 +276,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     skillListPath: typeof values['skills-catalog'] === 'string' ? values['skills-catalog'] : null,
     /** ★ 分批第 190 批：夹具专用（允许改内置 agent）。真实使用永远不带。 */
     allowBuiltinEdits: values['allow-builtin-edits'] === true,
+    keepInterruptedWorkflows: values['keep-interrupted-workflows'] === true,
     /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
     debug: values['debug'] === true,
   }
@@ -290,7 +304,7 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         技能正文与支持文件存成真文件放在这里，**改文件就生效**。
       --skills-mine-root <路径> 提炼技能的落点（默认 ~/.agentdeck/skills-mine，D80）。
       --asr-root <路径>    语音（离线口述）的落点（默认 ~/.agentdeck/asr：词表/设置/模型）。
-      --asr-model-base <URL> 语音模型的上游基址（默认 HuggingFace；直连不通时换镜像）。
+      --asr-model-base <URL> 语音模型的上游基址（默认走内建回退链：代理 → 官方 release；给了就只用它）。
                         与安装根物理分离，平台自动 git commit（可回退）。
       --skills-catalog <路径>  换一份「本地安装清单」（技能页「从本地清单安装」读的
                         那份 JSON）。默认用仓库自带的那份（apps/daemon/catalog/skills.json）。
@@ -304,6 +318,11 @@ export const HELP = `agentdeck —— 本机 AI 工作台
       --allow-builtin-edits
                         **夹具专用**：允许改内置 agent（默认不许——内置 agent 只读）。
                         只有探针/测试脚手架起的一次性 daemon 才该带它。
+      --keep-interrupted-workflows
+                        **夹具专用**：启动时**不对账**上个进程留下的编排运行
+                        （默认照 D415 一律标成失败 + 写清理由）。带它是因为夹具要先
+                        落一条「等人确认」的记录再重启 daemon 让它读进来——对账会在
+                        那一刻把夹具自己标成失败。真实 daemon 永远不带。
       --debug           调试视图：界面上显示短 id（每个聊天/任务/技能/编排/定时任务/
                         智能体那一格 #XXXXXXXX，点一下复制完整 id）。
                         默认**不显示**——日常靠名字与时间认东西，那一格是噪声；
@@ -548,6 +567,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       ...(options.asrModelBase ? { asrModelBase: options.asrModelBase } : {}),
       ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
       ...(options.allowBuiltinEdits ? { allowBuiltinEdits: true } : {}),
+      ...(options.keepInterruptedWorkflows ? { keepInterruptedWorkflows: true } : {}),
       ...(options.debug ? { debug: true } : {}),
       ...(options.skillListPath ? { skillListPath: options.skillListPath } : {}),
       onInfo: (m) => {

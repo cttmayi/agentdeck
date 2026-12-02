@@ -26,10 +26,20 @@ import { dirname, join } from 'node:path'
  * 语音功能自己的根（缺省 `~/.agentdeck/asr`，由 `cli.ts` 给出）。
  *
  * 目录内容：
- *   `vocab.json`       词典（prompt 词 + 替换规则），人可读可改
- *   `settings.json`    语音的选项（模型 / 语言 / 灵敏度 / 输出方式）
- *   `models/`          模型文件（`ggml-small-q5_1.bin` 等，几十到几百 MiB）
- *   `models.lock.json` 模型的 sha256 记录（下载时算、之后每次加载都核对）
+ *   `vocab.json`       词典（只剩替换规则），人可读可改
+ *   `settings.json`    语音的选项（灵敏度 / 降噪 / 输出方式）
+ *   `models/<id>/`     两个模型包解开后的四件套（`encoder` / `decoder` / `joiner` /
+ *                      `tokens.txt`；合计约 258 MiB）——**一个包一个目录**，因为流式包与
+ *                      离线包会先后被加载，混在一层里谁覆盖谁说不清
+ *   `models.lock.json` 每个包"已解开"的记录：每个文件的**精确字节数** + `tokens.txt` 的
+ *                      sha256（下载时算，之后每次加载都核对）
+ */
+
+/**
+ * ⚠️ 为什么锁文件记的是**字节数**而不是每个大文件的 sha256：encoder 有 155 MiB，
+ *   每次开机都算一遍哈希是几百毫秒的纯浪费，而"截断 / 半途覆盖"用精确字节数就抓得住。
+ *   词表（`tokens.txt`，58 KB）照算 sha256——词表换过是最难查的一类坏法：声学模型对、
+ *   词表不对 ⇒ 每个字都错得很有规律。
  */
 export function asrRootJoin(root: string, ...parts: string[]): string {
   return join(root, ...parts)

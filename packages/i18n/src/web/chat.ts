@@ -405,47 +405,34 @@ export const chatText = {
     en: 'Stops on silence (or click again to stop early). The text only goes into the input box; sending is up to you.',
   },
   'chat.voiceSettingsChecking': { zh: '正在检查…', en: 'Checking…' },
-  'chat.voiceSettingsReady': { zh: '可以用（麦克风与模型都就绪）', en: 'Ready (microphone and model are in place)' },
-  'chat.voiceSettingsModel': { zh: '模型', en: 'Model' },
-  'chat.voiceSettingsLanguage': { zh: '语言', en: 'Language' },
-  /**
-   * ★ 分批第 292 批（用 small-q5_1 实测后改的口径）：
-   *   · 中英混说：`zh` 与 `auto` **结果一样**（英文术语都保留），原来那句
-   *     "中英混说容易判错"是不准的；
-   *   · 真正的坑是**整段说英文**：`zh` 会把整段**翻译成中文**（实测："Let us ship the
-   *     AgentDeck VAD fix today" → "当我们发行的 AgentDeck…评论给你"），而 `auto` 会判成英文。
-   *   ⇒ 说明改成"说整段英文时用它"，这才是它存在的理由。
-   */
-  'chat.voiceLanguageZh': { zh: '中文（中英混说够用；整段英文会被翻成中文）', en: 'Chinese (fine for mixed speech; English-only gets translated)' },
-  'chat.voiceLanguageEn': { zh: '英文（中文会被翻成英文，别选错）', en: 'English (Chinese gets translated — pick deliberately)' },
-  'chat.voiceLanguageAuto': {
-    zh: '自动判断（整段说英文时用它；短句可能判成英文）',
-    en: 'Auto-detect (use for English-only speech; short clips may be judged as English)',
+  'chat.voiceSettingsReady': {
+    zh: '可以用（麦克风与两个模型包都就绪）',
+    en: 'Ready (microphone and both model packages are in place)',
   },
+  /**
+   * ★ 换引擎之后这一节**没有下拉**了：两个包（流式出预览、离线出定稿）固定搭配，
+   *   不再让人选档；语言也没有开关（X-ASR 是中英联合模型，混说由它自己处理）。
+   *   所以下面是"引擎"标题 + 两个包各在不在。
+   */
+  'chat.voiceSettingsModel': { zh: '引擎', en: 'Engines' },
+  'chat.voicePackageReady': { zh: '已就绪', en: 'ready' },
+  'chat.voicePackageMissing': { zh: '未下载', en: 'not downloaded' },
   'chat.voiceSettingsSensitivity': { zh: '灵敏度', en: 'Sensitivity' },
   'chat.voiceSensitivityStable': { zh: '稳（不容易被打断，收尾慢一点）', en: 'Steady (harder to cut off, stops a bit later)' },
   'chat.voiceSensitivityNormal': { zh: '中（默认）', en: 'Normal (default)' },
   'chat.voiceSensitivityQuick': { zh: '快（收尾干脆，句中的停顿可能被当句尾）', en: 'Quick (stops sooner; mid-sentence pauses may end it)' },
-  /**
-   * ★ 分批第 286 批：用**当前对话里的标识符**辅助识别（默认开）。
-   *   说清"它只往 prompt 里补词、不改写任何文本"，否则容易被当成又一个改写层。
-   */
-  'chat.voiceSettingsContext': { zh: '用对话里的词', en: 'Use terms from the chat' },
-  'chat.voiceSettingsContextHint': {
-    zh: '从当前对话里挑出像标识符的词（AgentDeck、whisper.cpp、wiki-capture…）塞进识别提示，让它更容易听对。只补词、不改写文本；手动词表优先。',
-    en: 'Picks identifier-looking words from the current chat (AgentDeck, whisper.cpp, …) into the recognition prompt so they are heard correctly. It only adds hints — it never rewrites your text, and your own term list comes first.',
-  },
   /** 识别完成的一句回执（286 批；只在真的用上了对话词/纠正过词时才出现）。 */
   'chat.voiceDoneSummary': {
-    zh: '识别完成：用了 {ctx} 个对话里的词，纠正 {fixed} 处',
-    en: 'Done: {ctx} term(s) from the chat, {fixed} fix(es) applied',
+    zh: '识别完成：按你的替换规则纠正了 {fixed} 处',
+    en: 'Done: {fixed} fix(es) applied by your rewrite rules',
   },
   'chat.voiceSettingsDenoise': { zh: '降噪', en: 'Noise reduction' },
   'chat.voiceSettingsDenoiseHint': {
     zh: '默认关：它会让轻声变小甚至消失。房间安静就别开。',
     en: 'Off by default: it can swallow soft speech. Leave it off in a quiet room.',
   },
-  'chat.voiceSettingsDownload': { zh: '下载模型（约 {mb} MiB）', en: 'Download model (~{mb} MiB)' },
+  /** ⚠️ 一次下两个包（流式 + 离线，合计约这个数），不是"选一个下"。 */
+  'chat.voiceSettingsDownload': { zh: '下载引擎（两个包，约 {mb} MiB）', en: 'Download engine (2 packages, ~{mb} MiB)' },
   'chat.voiceSettingsDownloading': { zh: '正在下载…', en: 'Downloading…' },
   'chat.voiceSettingsDownloadPercent': { zh: '正在下载… {pct}%', en: 'Downloading… {pct}%' },
   /** ★ 283 批：直连官方不通时 daemon 会自动换镜像——用的是哪条要说出来。 */
@@ -468,39 +455,11 @@ export const chatText = {
    */
   'chat.voiceVocabHeading': { zh: '专有名词', en: 'Proper nouns' },
   'chat.voiceVocabHint': {
-    zh: '两层：词表让模型更容易听对；替换规则把它已经固定下来的错形态改回来（改了几处会在识别后提示）。',
-    en: 'Two layers: the term list helps the model hear it correctly; rules rewrite the errors it still makes (you will see how many were fixed).',
+    zh: '把识别常错的那个形态改成正确写法（改了几处会在识别后提示）。这一步是确定性的字面替换，不改别的字。',
+    en: 'Map a routinely misheard form to the right spelling. It is a literal replacement — nothing else in the text is touched — and you are told how many fixes were applied.',
   },
-  'chat.voiceVocabPromptLabel': { zh: '词表（正确写法）', en: 'Term list (correct spelling)' },
   'chat.voiceVocabRuleLabel': { zh: '替换规则（听错的样子 → 正确写法）', en: 'Rewrite rules (misheard → correct)' },
-  /**
-   * ★ 289 批（使用者："预览改一个位置，可以放在录制按钮的下面，名字可能要改一下，
-   *   不应该还叫预览。它就可以预览当前对话的取词"）：
-   *   **不再叫"预览"**——它不是"预览某件将要发生的事"，而是"这一句识别会带上哪些词"。
-   *   位置也搬到麦克风按钮**下面**，名字就叫**取词**。
-   */
-  'chat.voiceTermsLabel': { zh: '取词', en: 'terms' },
-  'chat.voiceTermsLabelN': { zh: '取词 {n}', en: 'terms {n}' },
-  'chat.voiceTermsTitle': {
-    zh: '这一句识别会带上的专有名词（从当前对话抽出来的标识符）——点一下看是哪些',
-    en: 'Proper nouns this dictation will hint at (identifiers picked from this chat) — click to see them',
-  },
-  'chat.voiceTermsBusy': { zh: '正在取…', en: 'Collecting…' },
-  'chat.voiceTermsOff': { zh: '「用对话里的词」是关着的，所以不带。', en: '"Use terms from the chat" is off.' },
-  'chat.voiceTermsNone': {
-    zh: '这个对话里没有可用的标识符（只取 AgentDeck、whisper.cpp 这类词；普通中文与常见英文词不收）。',
-    en: 'No usable identifiers here (only things like AgentDeck / whisper.cpp; plain Chinese and common English words are skipped).',
-  },
-  'chat.voiceTermsSource': {
-    zh: '素材：{u} 条你说的话 + {a} 段它的回复',
-    en: 'Sources: {u} message(s) from you + {a} repl(y/ies) from it',
-  },
-  'chat.voiceTermsNoConv': { zh: '（先打开一个对话才有取词）', en: '(open a chat to get terms)' },
-  /** 取词失败也要说出来（否则浮层一直"正在取…"，和"点了没反应"一样糟）。 */
-  'chat.voiceTermsFailed': { zh: '取词失败（HTTP {code}）', en: 'Could not collect terms (HTTP {code})' },
-  'chat.voiceTermsFailedDetail': { zh: '取词失败：{error}', en: 'Could not collect terms: {error}' },
   'chat.voiceVocabEmpty': { zh: '还没加', en: 'Nothing yet' },
-  'chat.voiceVocabTermPlaceholder': { zh: '例如：AgentDeck', en: 'e.g. AgentDeck' },
   'chat.voiceVocabFromPlaceholder': { zh: '听成的样子，如 微思普', en: 'As heard, e.g. "agent deck"' },
   'chat.voiceVocabToPlaceholder': { zh: '正确写法，如 Whisper', en: 'Correct, e.g. "AgentDeck"' },
   // 从"人手动改过的那一处"提规则（`lib/dictation.ts`）

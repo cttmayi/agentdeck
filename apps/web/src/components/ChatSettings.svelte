@@ -45,28 +45,32 @@
    * ⚠️ 配置本身是**全局一份**（`~/.agentdeck/asr/settings.json`）：口述是个人习惯，
    *   换个对话就要重配一遍说不通。
    */
+  /**
+   * ⚠️ 换引擎之后这份设置**少了三样**：`model`（两个包固定搭配，不再让人选）、
+   *   `language`（X-ASR 是中英联合模型，没有语言开关）、`useContextTerms`（它当年是往
+   *   whisper 的 initialPrompt 里塞词的开关，引擎不接受提示词之后它后面没有任何东西）。
+   *   留着任一一个，都会变成"设了但不起作用"的假控件。
+   */
   interface VoiceSettings {
-    model: string
-    language: 'zh' | 'en' | 'auto'
     sensitivity: 'stable' | 'normal' | 'quick'
     denoise: boolean
-    /** ★ 286 批：用对话里的标识符辅助识别（默认开）。 */
-    useContextTerms?: boolean
     outputMode: 'input' | 'via-skill'
   }
+  /** 一个模型包在本机的状态（流式出预览、离线出定稿，两个都必须有）。 */
   interface VoiceModelSpec {
     id: string
+    role: 'streaming' | 'offline'
     label: string
+    dir: string
     approxMb: number
+    note: string
+    present: boolean
+    bytes: number
   }
 
-  /** 词典（两层：prompt 词 + 替换规则）。 */
-  let vocab: { promptTerms: string[]; rules: Array<{ from: string; to: string }> } = {
-    promptTerms: [],
-    rules: [],
-  }
+  /** 词典：只剩替换规则（唯一的自动矫正层）。 */
+  let vocab: { rules: Array<{ from: string; to: string }> } = { rules: [] }
   let vocabProblems: string[] = []
-  let termInput = ''
   let ruleFrom = ''
   let ruleTo = ''
 
@@ -109,11 +113,10 @@
 
   /** 读词表（与设置同一次请求拿回来，见下面 `loadSettings` 的注释）。 */
   function applyVocab(res: {
-    promptTerms?: string[]
     rules?: Array<{ from: string; to: string }>
     problems?: string[]
   }): void {
-    vocab = { promptTerms: res.promptTerms ?? [], rules: res.rules ?? [] }
+    vocab = { rules: res.rules ?? [] }
     vocabProblems = res.problems ?? []
   }
 
@@ -123,36 +126,22 @@
    * ⚠️ 失败时**不吞**：说清原因（人在改配置，静默失败会让他以为加上了）。
    */
   async function saveVocab(patch: {
-    promptTerms?: string[]
     rules?: Array<{ from: string; to: string }>
   }): Promise<void> {
     error = ''
     try {
       const res = await api<{
-        promptTerms: string[]
         rules: Array<{ from: string; to: string }>
         problems?: string[]
       }>('/api/voice/vocab', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          promptTerms: patch.promptTerms ?? vocab.promptTerms,
-          rules: patch.rules ?? vocab.rules,
-        }),
+        body: JSON.stringify({ rules: patch.rules ?? vocab.rules }),
       })
       applyVocab(res)
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
-  }
-
-  async function addTerm(): Promise<void> {
-    const value = termInput.trim()
-    if (value === '') return
-    if (!vocab.promptTerms.includes(value)) {
-      await saveVocab({ promptTerms: [...vocab.promptTerms, value] })
-    }
-    termInput = ''
   }
 
   async function addRule(): Promise<void> {
@@ -170,7 +159,6 @@
       // 词表接口顺带带回 settings（一个请求拿两样东西）
       const res = await api<{
         settings: VoiceSettings
-        promptTerms: string[]
         rules: Array<{ from: string; to: string }>
         problems?: string[]
       }>('/api/voice/vocab')
@@ -242,26 +230,30 @@
     error = ''
     startProgressPolling()
     try {
-      const res = await api<{ downloaded: boolean; bytes: number; source?: string }>(
-        '/api/voice/models/ensure',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: settings?.model }),
-        },
-      )
+      /**
+       * ⚠️ 请求体里**不再有 `model`**：流式包与离线包都要（一个出预览、一个出定稿），
+       *   一次请求把两个都备齐。回来的是**数组**——两个包的体积与来源要分开说清。
+       */
+      const res = await api<{
+        models: Array<{ modelId: string; bytes: number; downloaded: boolean; source?: string }>
+      }>('/api/voice/models/ensure', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
       /**
        * ★ 分批第 283 批：把**用的是哪条上游**说出来。直连官方不通时 daemon 会自动换
        *   镜像——不说的话，人会以为下的是官方的（下一次别人问"这文件哪来的"就没人答得上）。
        */
-      const host = res.source === undefined ? '' : new URL(res.source).hostname
-      downloadNote =
-        host === ''
-          ? $t('chat.voiceSettingsDownloaded', { mb: String(Math.round(res.bytes / 1048576)) })
-          : $t('chat.voiceSettingsDownloadedFrom', {
-              mb: String(Math.round(res.bytes / 1048576)),
-              host,
-            })
+      downloadNote = res.models
+        .map((m) => {
+          const host = m.source === undefined ? '' : new URL(m.source).hostname
+          const mb = String(Math.round(m.bytes / 1048576))
+          return host === ''
+            ? $t('chat.voiceSettingsDownloaded', { mb })
+            : $t('chat.voiceSettingsDownloadedFrom', { mb, host })
+        })
+        .join('；')
       await loadCapability()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -407,31 +399,24 @@
       {/if}
     </p>
 
-    <div class="field-row">
-      <div class="field field--compact">
-        <label for="set-voice-model">{$t('chat.voiceSettingsModel')}</label>
-        <select id="set-voice-model" data-voice-model onchange={(e) => void saveSettings({ model: pick(e) })}>
-          {#each models as m (m.id)}
-            <option value={m.id} selected={settings?.model === m.id}>
-              {m.label} · {m.approxMb} MiB
-            </option>
-          {/each}
-        </select>
-      </div>
-      <div class="field field--compact">
-        <label for="set-voice-language">{$t('chat.voiceSettingsLanguage')}</label>
-        <select
-          id="set-voice-language"
-          data-voice-language
-          onchange={(e) => void saveSettings({ language: pick(e) as VoiceSettings['language'] })}
-        >
-          <option value="zh" selected={settings?.language === 'zh'}>{$t('chat.voiceLanguageZh')}</option>
-          <option value="en" selected={settings?.language === 'en'}>{$t('chat.voiceLanguageEn')}</option>
-          <option value="auto" selected={settings?.language === 'auto'}
-            >{$t('chat.voiceLanguageAuto')}</option
+    <!--
+      ★ 换引擎之后这里**不再有下拉**：引擎是两个包固定搭配（流式出预览、离线出定稿），
+        不再让人选；语言也没有开关（X-ASR 是中英联合模型，混说由它自己处理）。
+        所以这一块只剩"两个包各在不在"——它是状态，不是选项。
+    -->
+    <div class="voice-engines" data-voice-engines>
+      <p class="voice-label">{$t('chat.voiceSettingsModel')}</p>
+      {#each models as m (m.id)}
+        <span class="voice-engine" data-voice-engine={m.role} title={m.dir}>
+          <span class="mono">{m.label}</span>
+          <span class="faint fs-xs">{m.note} · {m.approxMb} MiB</span>
+          <span class={m.present ? 'ok-dot' : 'bad-dot'} data-voice-engine-present={String(m.present)}
+            >{m.present
+              ? $t('chat.voicePackageReady')
+              : $t('chat.voicePackageMissing')}</span
           >
-        </select>
-      </div>
+        </span>
+      {/each}
     </div>
 
     <div class="field-row">
@@ -454,17 +439,6 @@
           >
         </select>
       </div>
-      <!-- ★ 286 批：用对话里的标识符辅助识别（默认开；关掉之后手动词表照旧生效） -->
-      <label class="voice-check" title={$t('chat.voiceSettingsContextHint')}>
-        <input
-          type="checkbox"
-          data-voice-context
-          checked={settings?.useContextTerms !== false}
-          onchange={(e) =>
-            void saveSettings({ useContextTerms: (e.currentTarget as HTMLInputElement).checked })}
-        />
-        <span>{$t('chat.voiceSettingsContext')}</span>
-      </label>
       <label class="voice-check" title={$t('chat.voiceSettingsDenoiseHint')}>
         <input
           type="checkbox"
@@ -495,7 +469,7 @@
 
     <!-- 模型没下时给一颗按钮；下的时候说"在下"（进度条是后面的事，现在只有一个状态） -->
     <div class="field-row">
-      {#if capability !== null && !capability.model.present}
+      {#if capability !== null && capability.models.some((m) => !m.present)}
         <button
           type="button"
           class="btn btn--secondary"
@@ -506,7 +480,9 @@
             ? downloadPercent === null
               ? $t('chat.voiceSettingsDownloading')
               : $t('chat.voiceSettingsDownloadPercent', { pct: String(downloadPercent) })
-            : $t('chat.voiceSettingsDownload', { mb: String(capability.model.approxMb) })}</button>
+            : $t('chat.voiceSettingsDownload', {
+                mb: String(capability.models.reduce((sum, m) => sum + m.approxMb, 0)),
+              })}</button>
         <!-- ★ 282 批：进度条（"在动"与"卡死"必须分得开——一次 57 MiB 在慢网络下能跑几十秒） -->
         {#if downloading && downloadPercent !== null}
           <span class="voice-progress" data-voice-progress>
@@ -549,48 +525,9 @@
       <h4>{$t('chat.voiceVocabHeading')}</h4>
       <p class="hint">{$t('chat.voiceVocabHint')}</p>
 
-      <!-- 第一层：进 initialPrompt 的词（只放"正确写法"） -->
-      <p class="voice-label">{$t('chat.voiceVocabPromptLabel')}</p>
-      <div class="prefix-chips" data-voice-term-chips>
-        {#each vocab.promptTerms as term, i (term)}
-          <span class="prefix-chip">
-            <span class="mono">{term}</span>
-            <button
-              type="button"
-              class="prefix-x"
-              data-voice-term-remove
-              aria-label={$t('chat.settingsMemoryRemove', { word: term })}
-              onclick={() => void saveVocab({ promptTerms: vocab.promptTerms.filter((_, k) => k !== i) })}>×</button
-            >
-          </span>
-        {/each}
-        {#if vocab.promptTerms.length === 0}
-          <span class="faint fs-xs">{$t('chat.voiceVocabEmpty')}</span>
-        {/if}
-      </div>
-      <div class="prefix-add">
-        <input
-          bind:value={termInput}
-          placeholder={$t('chat.voiceVocabTermPlaceholder')}
-          data-voice-term-input
-          onkeydown={(e) => {
-            if (e.key === 'Enter') void addTerm()
-          }}
-        />
-        <!-- ★ 308 批（使用者：「这里用中文就很奇怪，还不如 +」）：新增这类"往列表里
-             追加一条"的动作一律用符号 `+`，语义由 title/aria-label 说；
-             中文动词留给"真的在做一件事"的按钮（保存/删除/开始）。 -->
-        <button
-          type="button"
-          class="btn btn--secondary btn--icon"
-          data-voice-term-add
-          title={$t('chat.settingsMemoryAdd')}
-          aria-label={$t('chat.settingsMemoryAdd')}
-          onclick={() => void addTerm()}>+</button
-        >
-      </div>
-
-      <!-- 第二层：替换规则（"常被听成的样子" → "正确写法"） -->
+      <!-- 唯一一层：替换规则（"常被听成的样子" → "正确写法"） -->
+      <!-- ⚠️ 上面那一层（词表/initialPrompt）随引擎一起退场了：X-ASR 不接受提示词，
+           热词那条路又实测不通，留着"词表"就是让人往里加不起作用的词。 -->
       <p class="voice-label">{$t('chat.voiceVocabRuleLabel')}</p>
       <div class="voice-rules" data-voice-rules>
         {#each vocab.rules as rule, i (rule.from + rule.to)}
@@ -791,13 +728,18 @@
   /* ★ D174：`.voice-row` / `.voice-field` 两套自写样式已删——行改用全局 `.field-row`
      （底对齐的理由写在 app.css 那一条里，批 308 的注释随定义一起搬过去了），
      字段改用全局 `.field.field--compact`（`.field > select { width: 100% }` 也在那里）。 */
-  .voice-check {
+  /* 两个引擎包：一行一个（名字 + 说明 + 在不在）。没有下拉——不再有可选的档。 */
+  .voice-engines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-bottom: var(--sp-2);
+  }
+  .voice-engine {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--sp-2);
     font-size: var(--fs-xs);
-    color: var(--text-dim);
-    margin: 0;
     white-space: nowrap;
   }
   .voice-label {

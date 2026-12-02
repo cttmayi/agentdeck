@@ -5505,9 +5505,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               ta.value,
           )
           /*
-           * ⚠️ 顺序很重要：**先滚一下**（组件在 `onscroll` 里重量尺寸 + 平移），
-           *   再量盒子——不然量到的是滚动条出现**之前**的盒子（第一版就这么红的）。
+           * ⚠️ 顺序是**三拍**，少一拍就量到中间态（这条判据间歇性红过一次，原因就在这儿）：
+           *   ① 先把 100 行塞进去，**等行号列真的渲染出 100 个格子**；
+           *   ② 再设滚动位置（此时行号列的内容高度才够，`scrollTop` 搬得动）；
+           *   ③ 再等一拍让高亮层按新尺寸（滚动条出现之后的盒子）重量。
+           *
+           * 第 ① 拍不能省：值和滚动在同一个 tick 里改时，组件的 `onscroll` 跑在
+           * Svelte 刷 DOM **之前**——那一拍行号列还是 1 格，`gutter.scrollTop = 30`
+           * 被夹回 0，而之后再没人搬第二次（直到人再滚一下）。
+           * 组件侧已经补了一次"更新后重搬"（`CodeEditor` 的 `afterUpdate`），但**判据不能
+           * 靠被测代码兜底**：先等它渲染完，量到的才是"滚一下之后对不对"。
            */
+          await until(() => (gutter?.querySelectorAll('span').length ?? 0) >= 100, 60)
           ta.scrollLeft = 40
           ta.scrollTop = 30
           ta.dispatchEvent(new Event('scroll', { bubbles: true }))
@@ -8660,8 +8669,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const input = d().querySelector('.detail-pane [data-composer] .composer-input')
           const send = d().querySelector('.detail-pane [data-composer-send]')
           const attach = d().querySelector('.detail-pane [data-composer-attach]')
-          // ★ 分批第 278/289 批：语音那一格（按钮 + 下面「取词 N」）也在这一组里，必须**同高**
-          const voice = d().querySelector('.detail-pane [data-composer] [data-voice-cell]')
+          // ★ 分批第 278 批：麦克风按钮（`extra` 槽位）也在这一组里，必须**同高**。
+          //   ⚠️ 289 批那层 `.voice-cell`（按钮 + 下面一行「取词」）已经拆掉——那行小字随
+          //   "从对话里抽词"一起退场（引擎不接受提示词），所以现在量的是按钮本身。
+          const voice = d().querySelector('.detail-pane [data-composer] [data-voice-button]')
           if (!input || !send) return null
           const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null)
           return { input: h(input), send: h(send), attach: h(attach), voice: h(voice) }
@@ -8735,96 +8746,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             click(d().querySelector('.detail-pane [data-composer] [data-voice-button]'))
             await wait(200)
           }
-          /**
-           * ★ 289 批（使用者："预览改一个位置，可以放在录制按钮的下面，名字可能要改一下"）：
-           *   按钮下面那行小字叫**取词**，点它弹出"本对话会带上哪些词"。
-           * ⚠️ 探针的对话没有可抽的标识符 ⇒ 弹出的是"没有可用的标识符"那句话，
-           *   那也是**有反应**（不是点了没动静）——判据要按这个量。
-           */
-          const termsBtn = d().querySelector('.detail-pane [data-composer] [data-voice-terms]')
-          const termsLabel = (text(termsBtn) ?? '').trim()
-          /**
-           * ★ 290 批：临时把「取词」那个接口换成一份假词表——探针的对话里没有可抽的
-           *   标识符，而这里要量的是**浮层的排版**（宽度够不够、词会不会被折断）。
-           *   量完立刻还原（`finally`），不留副作用。
-           */
-          const realFetchForTerms = f.contentWindow.fetch
-          f.contentWindow.fetch = function (input, init) {
-            const url = typeof input === 'string' ? input : input && input.url ? input.url : ''
-            if (!String(url).includes('/api/voice/context-terms')) {
-              return realFetchForTerms.call(f.contentWindow, input, init)
-            }
-            return Promise.resolve(
-              new Response(
-                JSON.stringify({
-                  terms: ['ASD-STE100', 'whisper-cpp-node', 'obsidian-wiki', 'AgentDeck'],
-                  prompt: '',
-                  auto: true,
-                  userTurns: 5,
-                  agentReplies: 5,
-                }),
-                { status: 200, headers: { 'content-type': 'application/json' } },
-              ),
-            )
-          }
-          let termsPop = null
-          /** 浮层**真的看得见**吗（存在 ≠ 看得见，这里踩过一次）。 */
-          let termsVisible = null
-          /** 浮层宽度（太窄 ⇒ 一个词都换行；290 批）。 */
-          let termsWidth = null
-          /** 每个词 chip 是不是只占一行。 */
-          let termsChipsSingleLine = null
-          if (termsBtn !== null) {
-            click(termsBtn)
-            await wait(500)
-            const pop = d().querySelector('.detail-pane [data-voice-terms-pop]')
-            termsPop = pop === null ? null : (text(pop) ?? '').trim()
-            if (pop !== null) {
-              const r = pop.getBoundingClientRect()
-              const st = cs(pop)
-              const cx = Math.round(r.left + r.width / 2)
-              const cy = Math.round(r.top + r.height / 2)
-              const at = d().elementFromPoint(cx, cy)
-              termsVisible =
-                r.width > 0 &&
-                r.height > 0 &&
-                r.top >= 0 &&
-                r.left >= 0 &&
-                r.bottom <= f.contentWindow.innerHeight &&
-                st.visibility !== 'hidden' &&
-                Number(st.opacity) > 0 &&
-                at !== null &&
-                pop.contains(at)
-              /**
-               * ★ 290 批（使用者："太丑了，主要原因还是太窄了，一个词都换行了"）：
-               *   量两件——① 浮层至少 14rem 宽；② 每个词 chip **只占一行**
-               *   （chip 高度不超过它的行高太多，就是没有被折断）。
-               */
-              termsWidth = Math.round(r.width)
-              const chips = [...pop.querySelectorAll('.terms-chip')]
-              termsChipsSingleLine =
-                chips.length > 0 &&
-                chips.every((chip) => {
-                  const cr = chip.getBoundingClientRect()
-                  const fs = parseFloat(cs(chip).fontSize || '12')
-                  return cr.height <= fs * 2.2
-                })
-            }
-            click(termsBtn)
-          }
-          // 还原 fetch（这一段只是量排版，不该影响后面的判据）
-          f.contentWindow.fetch = realFetchForTerms
           return {
             present: true,
             label,
             title,
             stateBefore,
             reacts: spoke,
-            termsLabel,
-            termsPop,
-            termsVisible,
-            termsWidth,
-            termsChipsSingleLine,
             reason: reasonEl === null ? null : (text(reasonEl) ?? '').trim(),
             // toast 出现时栏脚高度（与上面那次量的比，用来确认"浮层没撑高"）
             composerH,
@@ -11504,10 +11431,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              *   · 一颗**「下载模型」**按钮（而不是"试录 3 秒"——没模型时那个按钮按了必失败）。
              */
             /**
-             * ★ 分批第 280 批：词典那一节（两层矫正的可编辑面）。
-             *   量"两层的编辑入口都在"：词 chips + 加词框、规则列表 + 加规则的两个框。
-             *   ⚠️ 不量"真的加进去了"——那会改到探针 daemon 的临时词表，而下一条判据
-             *   （`chat.voiceSettings`）读的是同一块地方；加词/删词的往返由
+             * ★ 280 批：词典那一节的可编辑面。
+             *
+             * ⚠️ 换引擎之后**只剩替换规则这一层**（引擎不接受提示词、热词实测不通，见
+             *   `voice/vocab.ts` 文件头）。所以判据也从"两层都在"反过来了：规则那层的
+             *   入口要在，而**词表那层不该再出现**（一个设了不起作用的输入框，比没有更糟）。
+             * ⚠️ 不量"真的加进去了"——那会改到探针 daemon 的临时词表；加/删的往返由
              *   `voice-api.test.ts` 的接口测试钉着。
              */
             const vocabSec = d().querySelector('[data-voice-vocab]')
@@ -11515,13 +11444,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               if (vocabSec === null || vocabSec === undefined) return { present: false }
               return {
                 present: true,
-                termChips: vocabSec.querySelectorAll('[data-voice-term-chips] .prefix-chip').length,
-                termInput: vocabSec.querySelector('[data-voice-term-input]') !== null,
-                termAdd: vocabSec.querySelector('[data-voice-term-add]') !== null,
                 rules: vocabSec.querySelectorAll('[data-voice-rules] .voice-rule').length,
                 ruleFrom: vocabSec.querySelector('[data-voice-rule-from]') !== null,
                 ruleTo: vocabSec.querySelector('[data-voice-rule-to]') !== null,
                 ruleAdd: vocabSec.querySelector('[data-voice-rule-add]') !== null,
+                /** 老那一层还在不在（**应该是不在**）。 */
+                promptTermInput: vocabSec.querySelector('[data-voice-term-input]') !== null,
                 labels: [...vocabSec.querySelectorAll('.voice-label')].map((n) =>
                   (text(n) ?? '').trim(),
                 ),
@@ -11533,23 +11461,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               sel === null ? null : [...sel.querySelectorAll('option')].map((o) => o.value)
             facts['chat.voiceSettings'] = (() => {
               if (voiceSec === null || voiceSec === undefined) return { present: false }
-              const modelSel = voiceSec.querySelector('[data-voice-model]')
-              const langSel = voiceSec.querySelector('[data-voice-language]')
               const sensSel = voiceSec.querySelector('[data-voice-sensitivity]')
-              const status = (text(voiceSec.querySelector('[data-voice-status]')) ?? '').trim()
               const outputSel = voiceSec.querySelector('[data-voice-output]')
+              const status = (text(voiceSec.querySelector('[data-voice-status]')) ?? '').trim()
+              const engineRows = [...voiceSec.querySelectorAll('[data-voice-engine]')]
               return {
                 present: true,
-                models: optionValues(modelSel),
-                languages: optionValues(langSel),
+                /**
+                 * ★ 换引擎之后**没有下拉**了：两个包（流式出预览、离线出定稿）固定搭配，
+                 *   不再让人选档；语言也没有开关（X-ASR 是中英联合模型）。
+                 *   所以这里量的是"两个包的状态行各在不在"，以及"老那两个下拉确实没了"。
+                 */
+                engines: engineRows.map((n) => n.getAttribute('data-voice-engine')),
+                enginesPresent: engineRows.map(
+                  (n) => n.getAttribute('data-voice-engine-present') === 'true',
+                ),
+                hasModelSelect: voiceSec.querySelector('[data-voice-model]') !== null,
+                hasLanguageSelect: voiceSec.querySelector('[data-voice-language]') !== null,
                 sensitivities: optionValues(sensSel),
-                // ★ 分批第 281 批：识别完之后走哪条路（只回填 / 先发一条消息）
                 outputs: optionValues(outputSel),
                 denoise: voiceSec.querySelector('[data-voice-denoise]') !== null,
-                // ★ 286 批：用对话里的标识符辅助识别（默认开）
-                useContext: voiceSec.querySelector('[data-voice-context]') !== null,
-                useContextChecked:
-                  voiceSec.querySelector('[data-voice-context]')?.checked === true,
                 status,
                 hasDownload: voiceSec.querySelector('[data-voice-download]') !== null,
                 hasSelftest: voiceSec.querySelector('[data-voice-selftest]') !== null,

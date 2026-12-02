@@ -1,52 +1,26 @@
 /**
- * 识别文本的整理（第一层之后、词典替换之前）。
+ * 识别文本的整理（引擎出文本之后、词典替换之前）。
  *
  * ══════════════════════════════════════════════════════════════════
- * 为什么需要一个独立的小模块
+ * 为什么这套排版规则还留着（引擎换了，问题还在）
  * ══════════════════════════════════════════════════════════════════
  *
- * whisper 的输出是**分段时间戳 + 每段自带前导空格**的片段（`["00:00:00,000",
- * "00:00:02,500", " 我们来讨论一下"]`）。直接把它们拼起来会得到：
+ * whisper 时代的问题是"分段时间戳 + 每段自带前导空格"；换成 X-ASR 之后问题换了一副
+ * 面孔，但同一类：
  *
- *   "  我们来讨论一下 。 语音方案"
+ *   · 中文里被插了空格（"你 好"、"昨 天"）；
+ *   · 中文标点前后带空格（"你好 ， 世界"）；
+ *   · 中英文交界处空格**应该有**（"用 pnpm 跑测试"），但引擎给的时有时无；
+ *   · 句首句尾残留空格。
  *
- * ——句首多空格、中文标点前多一个空格、句子被时间戳切成两截。这些不是"美观问题"：
- * 它是**要送进聊天输入框**的文本，人多半会直接发出去；而 `wiki-capture` 之类上层
- * skill 也会按标点与空格切分内容。所以这一步必须在**替换规则之前**做完：先给规则
- * 一个干净的输入，规则才好写（否则每条规则都得考虑"前后可能有个空格"）。
+ * 这些不是"美观问题"：它是要送进聊天输入框的文本，人多半会直接发出去；上层 skill 也
+ * 会按标点与空格切分内容。所以这一步必须在**替换规则之前**做完：先给规则一个干净的
+ * 输入，规则才好写（否则每条规则都得考虑"前后可能有个空格"）。
  *
- * ⚠️ 纪律：这一步只做**可逆的排版**（空格、全半角边角），**不改词**。任何一个
- *   改动词的规则都必须住在词典层，因为那一层会回显（`corrections`）——把改写藏进
- *   "排版"里，就等于绕过回显。
+ * ⚠️ 纪律：这一步只做**可逆的排版**（空格、全半角边角），**不改词**。任何一个改动词
+ *   的规则都必须住在词典层，因为那一层会回显（`corrections`）——把改写藏进"排版"里，
+ *   就等于绕过回显。
  */
-
-/**
- * 把 whisper 的分段拼成一段文字。
- *
- * 每段自带前导空格（英文需要它，中文不需要），所以先按段拼、再统一收拾。
- *
- * ⚠️ 两种形状都认：包 0.2.12 实际返回 `{start, end, text}`，而它的 README 写的是
- *   三元组 `[start, end, text]`。第一版只按 README 取 `seg[2]` ⇒ 真机上拿到
- *   `undefined`、整段变空（直接调包能看到正确文本，所以这个缺陷藏得很深）。
- *   现在对象优先、三元组兜底——**文档与实现不一致时，两种都接受**比猜一边安全。
- */
-export function joinSegments(
-  segments: readonly (TranscriptSegment | readonly [string, string, string])[],
-): string {
-  return segments
-    .map((seg) => {
-      if (Array.isArray(seg)) return (seg[2] as string | undefined) ?? ''
-      return (seg as TranscriptSegment).text ?? ''
-    })
-    .join('')
-}
-
-/** 分段（与 `transcriber.ts` 的 `TranscriptSegment` 同一件事；这里不 import 以免循环）。 */
-interface TranscriptSegment {
-  start: string
-  end: string
-  text: string
-}
 
 /** 中文/中文标点：用来判断"这个空格该不该留"。 */
 const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/
@@ -79,6 +53,22 @@ export function normalizeText(input: string): string {
 /** 这段文本里有没有"真的说话"（全空白 / 全是标点 ⇒ 没有）。 */
 export function hasSpeechContent(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text)
+}
+
+/**
+ * 把两句定稿拼起来（上一句 + 这一句）。
+ *
+ * ⚠️ 为什么不是简单 `a + b`：中文句子之间不该有空格，而英文句子之间必须有。判据是
+ *   "前一句以中文结尾、后一句以中文开头 ⇒ 直接贴；否则补一个空格"。混说场景下这一条
+ *   决定了成品读起来像不像人写的（"……是星期三。第一句……" vs "……是星期三。 First……"）。
+ */
+export function joinSentences(previous: string, next: string): string {
+  if (previous === '') return next
+  if (next === '') return previous
+  const last = previous.slice(-1)
+  const first = next.slice(0, 1)
+  if (CJK.test(last) && CJK.test(first)) return `${previous}${next}`
+  return `${previous} ${next}`
 }
 
 /** 判断一个字符是不是中日韩文字（导出给调用方做"英文/中文"提示用）。 */
