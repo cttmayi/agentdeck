@@ -181,6 +181,13 @@
       "summary": "把素材编排成有作者性的作品（整仓库安装）"
     },
     {
+      "name": "按对方的水平重讲一遍（ELI5）",
+      "url": "https://github.com/DreambigOu/ELI5/tree/main/skills/eli5",
+      "category": "writing",
+      "origin": "community",
+      "summary": "把任何东西讲给指定的人听：按年龄 / 年级 / 岗位 / 家里人换措辞与类比（「讲给我妈听」也算）"
+    },
+    {
       "name": "代码审查（Sentry）",
       "url": "https://github.com/getsentry/skills/tree/main/skills/code-review",
       "category": "security",
