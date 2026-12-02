@@ -1,6 +1,7 @@
 import type { Capture, CaptureFactory, CaptureOptions } from './capture.ts'
 import { SENSITIVITY, type VoiceSettings } from './settings.ts'
 import type { StreamingHandle, VoiceEngine } from './transcriber.ts'
+import { tidyRecognized } from './normalize/index.ts'
 import { hasSpeechContent, joinSentences, normalizeText } from './text.ts'
 
 /**
@@ -429,8 +430,8 @@ export class VoiceSession {
         this.emit()
         return
       }
-                  this.committed = joinSentences(this.committed, spoken)
-            this.emit()
+      this.committed = joinSentences(this.committed, spoken)
+      this.emit()
     } catch (err) {
       await this.fail(`定稿失败：${messageOf(err)}`)
     } finally {
@@ -452,6 +453,18 @@ export class VoiceSession {
 
     await this.commitSegment(true)
     this.plumbing = null
+
+    /**
+     * ★ D422：稿面整理只在**收尾**做一次，而且是对**整段**做。
+     *
+     * 为什么不放在每句定稿里：分段边界可能正好落在一个数字中间（`百分之四十` | `六点三`），
+     * 逐段整理会把前半段单独转成 `40%`——那就再也拼不回来了（实测见
+     * `voice/normalize/index.ts` 里 `tidyRecognized` 那段的说明）。
+     *
+     * 代价是人在录音过程中看到的是**未整理**的文本（`百分之四十五`、`Q 四`），停止之后
+     * 才变成 `45%`、`Q4`。中间态不做整理也谈不上不一致：那本来就是"还没说完"的样子。
+     */
+    this.committed = tidyRecognized(this.committed)
 
     if (this.committed === '') {
       await this.fail('没听清：这几秒里没有识别出词，靠近麦克风再说一遍')

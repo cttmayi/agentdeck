@@ -390,6 +390,30 @@ describe('收工的几条路', () => {
     assert.equal(h.session.snapshot().state, 'recording', '又说话了，不该收工')
   })
 
+  test('★ D422：稿面整理只在收尾做——录音中留着中文读法，停止后才是 `45%`/`Q4`', async () => {
+    const h = makeSession({
+      engine: fakeEngine(['Q 四的毛利率降到百分之四十五，贡献二十五亿美元。']),
+    })
+    await h.session.start()
+    await h.settle()
+    h.capture.events?.speech()
+    for (let i = 0; i < 4; i += 1) h.capture.events?.data(loudFrame())
+    h.capture.events?.silence()
+    await h.settle()
+    assert.equal(
+      h.session.snapshot().text,
+      'Q 四的毛利率降到百分之四十五，贡献二十五亿美元。',
+      '录音中是人还没说完的样子，不做整理（分段边界可能落在数字中间，逐段整理会把 `百分之四十` 单转成 40%）',
+    )
+    await h.session.stop()
+    assert.equal(h.session.snapshot().state, 'done')
+    assert.equal(
+      h.session.snapshot().text,
+      'Q4的毛利率降到45%，贡献25亿美元。',
+      '收尾时整段过一遍：形态归一，改的是字面不是内容',
+    )
+  })
+
   test('★ 手动 stop ⇒ 最后一句也定稿，然后 done', async () => {
     const h = makeSession({ engine: fakeEngine(['最后一句。']) })
     await h.session.start()

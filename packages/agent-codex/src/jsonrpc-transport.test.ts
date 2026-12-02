@@ -49,6 +49,20 @@ function firstId(h: Harness): number {
   return frame.id as number
 }
 
+/**
+ * 轮询等到条件成立（最多 1 秒）。
+ *
+ * 为什么要它：重发/收尾这类"等对方动手"的环节**不该用固定睡眠**——整机满负荷时那几毫秒
+ * 完全不够，断言就会假红（见下面 -32001 那条的注释）。
+ */
+async function until(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 1000
+  while (!predicate()) {
+    if (Date.now() > deadline) return
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+}
+
 describe('JsonRpcTransport（JSON-RPC 2.0 帧层）', () => {
   test('★ 请求 → 响应按 id 匹配并 resolve', async () => {
     const h = makeHarness()
@@ -114,7 +128,12 @@ describe('JsonRpcTransport（JSON-RPC 2.0 帧层）', () => {
     h.transport.push(JSON.stringify({ id, error: { code: OVERLOAD_ERROR_CODE, message: 'Server overloaded; retry later.' } }))
     calls++
     // 等服务端重发（第二次请求会落到 sent 里）
-    await new Promise((r) => setTimeout(r, 10))
+    //
+    // ⚠️ 等**条件**，不是等一个固定时长：原来这里写 `await new Promise(r => setTimeout(r, 10))`，
+    //   整机满负荷跑全量测试时那 10 ms 会把重发那一步挤后面去 ⇒ 断言拿到 `h.sent.length === 1`
+    //   而红（2026-12 D422 那批全量跑撞到过一次，单独跑 11/11 全绿）。判据不能靠"10 毫秒够用"这种
+    //   对负载的假设（同一条纪律在 D420 的探针判据里写过）。
+    await until(() => h.sent.length === 2)
     assert.equal(h.sent.length, 2, '第一次失败后应重发一次')
     const id2 = (h.sent[1] as { id: number }).id
     h.transport.push(JSON.stringify({ id: id2, result: { turn: { id: 'turn_1' } } }))
