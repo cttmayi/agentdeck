@@ -183,7 +183,6 @@ import {
   compareMineRevisions,
   ensureMineRepo,
   listMineHistory,
-  probeGit,
   readMineRevision,
 } from './run-hooks/skill-mine.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
@@ -241,7 +240,6 @@ import {
 } from './workdir-files.ts'
 import { isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { listDir } from './fs-browse.ts'
-import { memoryRootFor, syncMemoryMirror } from './memory-files.ts'
 import {
   buildConsolidatePrompt,
   buildTidyPrompt,
@@ -497,11 +495,6 @@ export interface DaemonOptions {
    *   测试可覆盖（指向临时目录，NFR-T-01 的同类理由）。
    */
   skillsMineRoot?: string
-  /**
-   * ★ 分批第 241 批：**记忆镜像**的落点根（人可读的 `MEMORY.md` + git 历史）。
-   * 缺省 = 数据目录内的 `memory/`（测试必须显式传，否则会往真实数据目录里写）。
-   */
-  memoryRoot?: string
   /**
    * 可选沙箱（M4）。缺省 `'none'`——见 `docs/design/design.md` §14.1 与 NG7：
    * 首版 run 以 daemon 用户的完整权限执行，这一点必须如实披露。
@@ -1195,8 +1188,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   // 使用者提炼技能（D80）的落点：与安装根**物理分离**（`skills-mine`），
   // 且这个根是 git 仓库（平台自动 commit）。兜底同样在数据目录之内。
   const skillsMineRoot = options.skillsMineRoot ?? join(options.dataDir, 'skills-mine')
-  /** 记忆镜像根：`<dataDir>/memory/<agentId>/MEMORY.md`（权威仍是 store，这是给人看的）。 */
-  const memoryRoot = memoryRootFor(options.dataDir, options.memoryRoot)
 
   /**
    * ★ 分批第 277 批：离线口述（语音）。
@@ -3912,33 +3903,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      */
 
 
-    /**
-     * 记忆的磁盘镜像同步（分批第 241 批）：三个写入口共用，三件事一起做完。
-     *
-     * ① **失败不打断保存**：记忆已经落到 store 了，镜像只是给人看的附带产物——
-     *    让它把"记忆写进去了"变成"保存报错了"是更坏的交换。
-     * ② **降级要说出来**（`versioning.enabled === false`）：结果里的 note 必须有人读，
-     *    否则"没有历史可回退"这件事永远只存在于一个没人看的字段里（本仓库的老毛病：
-     *    字段在、路径不在）。所以这里 warn 一次，运维日志里能看见。
-     * ③ 版本管理关着是**正常状态**（机器没装 git），用 warn 而不是 error。
-     */
-    const syncMemoryMirrorFor = async (agentId: Agent['id'], agentName: string): Promise<void> => {
-      try {
-        const result = await syncMemoryMirror({
-          store,
-          workspaceId,
-          agentId,
-          agentName,
-          root: memoryRoot,
-        })
-        if (!result.versioning.enabled) {
-          warn(`记忆镜像已写但无历史回退：${result.versioning.note ?? ''}（文件：${result.path}）`)
-        }
-      } catch (err: unknown) {
-        warn(`记忆镜像没写成功（不影响保存）：${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-
     // ── 智能体的独有技能（D111：`agents/<id>/skills/<name>/SKILL.md` 文件资产）──
     //
     // 两类技能的分界（设计定稿 `docs/design/agent-directory.md` §4）：
@@ -4432,15 +4396,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
         const updated: Agent = { ...current, ...patch, updatedAt: Date.now() }
         await store.insertAgent(updated)
-        /**
-         * ★ 分批第 241 批：记忆变了就同步磁盘上那份**人可读的镜像**
-         *   （`<memoryRoot>/<agentId>/MEMORY.md`）+ git 提交。
-         *   权威仍是 store；镜像只是给人看/能 grep 的副本，写失败**不打断保存**——
-         *   否则"记忆写进去了、但保存整份 agent 报错"会让界面以为记忆也丢了。
-         */
-        if (body['memory'] !== undefined) {
-          await syncMemoryMirrorFor(agentId, updated.name)
-        }
         // 保存的返回值带上**最新**的记忆：这样"这期间聊天里又记了一条"也能一起画出来
         const memory = await listActiveMemory(store, workspaceId, agentId)
         // ★ 分批第 250 批：因为"已经有了"而没加的那些，如实带回去（界面要说一句）
@@ -4774,8 +4729,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           })
           if (gone.ok) removedIds.push(id)
         }
-        // 镜像同理（见 PATCH agent 处的说明）：聊天的两个写入口也要让它跟上
-        await syncMemoryMirrorFor(targetAgentId, target.name)
         sendJson(res, 201, {
           entries: added,
           skipped,
@@ -4794,7 +4747,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 404, { error: result.error, code: result.code })
           return
         }
-        await syncMemoryMirrorFor(targetAgentId, target.name)
         sendJson(res, 200, { ok: true, alreadyRemoved: result.alreadyRemoved })
         return
       }

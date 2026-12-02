@@ -459,7 +459,6 @@ proposed ──┬──▶ auto_approved ──▶ executing ──┬──▶
 ├── workspaces.json         workspace 记录（普通 JSON 数组，不是日志——D226）
 ├── agents/<名字>/          ★ 一个智能体 = 一个目录（D111）：agent.json（不含指令）+ instructions.md
 │                           + memory.jsonl + skills/<名字>/SKILL.md（它**独有**的技能）
-├── memory/<agentId>/MEMORY.md  记忆的**人可读镜像**（`memory/` 整个根是 git 仓库；权威仍是 store）
 ├── workflows/<workflowId>/ ★ 一条编排 = 一个目录（D224）：workflow.json（不含代码）+ main.js
 │                           + agents/<名字>/（**编排内建智能体**，D234；与 agents/<名字>/ 同形）
 ├── workflow-runs/<runId>.json  编排运行记录（一条运行一个文件）
@@ -1654,7 +1653,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | CLI 适配器 | `packages/agent-claude/` / `packages/agent-generic/` / `packages/agent-codex/` |
 | ~~智能体组~~ | ⚠️ **已退场（2026-11，D126）**：`groups/shape.ts`、`AgentGroup`、`/api/agent-groups` 那 5 条、`POST /api/runs` 的组展开、`views/Groups.svelte` + `MemberSlotForm.svelte` 全部删除。设计缘由见 `docs/design/agent-groups.md`（已过期） |
 | **内置「记忆整理者」**（分批第 244 批） | 角色 `role: 'memory-tidy'`，默认身份 = 挑记忆的全部规矩（可在「智能体」页查看与编辑、可「恢复成默认值」）；对账在 `apps/daemon/src/builtin-drafter.ts` 的 `ensureBuiltinMemoryTidy`（幂等 / 自愈 / 不覆盖使用者改动，与起草者同一套）。设计缘由见 §4.3.38 |
-| **智能体记忆**（攒下的经验） | 形状与三条硬规则：`packages/protocol/src/entities.ts` 的 `MemoryEntry`；注入排序与预算：`packages/agent-core/src/memory.ts`（`rankMemory` / `memoryBlockText`，纯函数）；读写与上限：`apps/daemon/src/memory.ts`；**磁盘镜像 + git**：`apps/daemon/src/memory-files.ts`；**「整理成记忆」的分析 run**：`apps/daemon/src/memory-tidy.ts`（对话正文渲染 / 平台任务 / 输出解析，纯函数）；界面：`apps/web/src/components/AgentForm.svelte`（智能体编辑页的「记忆」开关，`AgentDetail.svelte` 已删）+ `ChatMemoryTidy.svelte`（分析 → 候选 → 确认）+ `ChatSettings.svelte`（触发词）。设计缘由见 §4.3.38 |
+| **智能体记忆**（攒下的经验） | 形状与三条硬规则：`packages/protocol/src/entities.ts` 的 `MemoryEntry`；注入排序与预算：`packages/agent-core/src/memory.ts`（`rankMemory` / `memoryBlockText`，纯函数）；读写与上限：`apps/daemon/src/memory.ts`（磁盘镜像 + git 那层整层已删，D423：`~~apps/daemon/src/memory-files.ts~~`）；**「整理成记忆」的分析 run**：`apps/daemon/src/memory-tidy.ts`（对话正文渲染 / 平台任务 / 输出解析，纯函数）；界面：`apps/web/src/components/AgentForm.svelte`（智能体编辑页的「记忆」开关，`AgentDetail.svelte` 已删）+ `ChatMemoryTidy.svelte`（分析 → 候选 → 确认）+ `ChatSettings.svelte`（触发词）。设计缘由见 §4.3.38 |
 | **语音口述（离线 ASR）**（D419 换代之后） | `apps/daemon/src/voice/`：落点 `paths.ts`；**两个模型包**（下载/解包/锁定比字节数与词表哈希）`models.ts`；**引擎端口 + sherpa-onx 实现**（流式 480ms 出预览、离线逐句定稿，懒加载）`transcriber.ts`；采集 `capture.ts`（decibri + Silero VAD，16 kHz Int16 帧）；会话状态机 `session.ts`（预览 + 逐句定稿 + 单句 15 s 上限 + 空闲 8 s 收工）；排版与句间拼接 `text.ts`（**不改词**，只动空格与全半角）；**稿面整理** `normalize/`（D422：`numerals.ts` 中文数字解析器 + `index.ts` 规则注册表 `RULES`，把 `百分之四十五`→`45%`、`Q 四`→`Q4`、`二十五亿美元`→`25亿美元`、`A I`→`AI`；**只动形态不改词**，收尾时整段一遍，契约见文件头与手册 §7.1）；选项 `settings.ts`（~~`vocab.ts` 替换表~~ 整层退场：2026-12 使用者"替换没用"，理由见 voice-dictation §7）；能力探测 `capability.ts`（四环归因、不弹权限窗）；装配 `service.ts`。界面 `apps/web/src/components/{VoiceButton,ChatSettings}.svelte` + 直播预览接线 `apps/web/src/views/Chat.svelte`。**手册** `docs/reference/voice-dictation.md` |
 | 界面视图 / 组件 | `apps/web/src/views/` / `components/` |
 | 界面文案（中/英） | `packages/i18n/src/web/` |
@@ -3491,16 +3490,13 @@ Agent PATCH 的差量都拒 `memory_disabled`）；③ 没有「整理成记忆�
 悬停看全文与出处；「预览第一句话」抽屉（**只读**）显示服务端按**已保存的**指令 + 记忆渲染
 出来的 ②——预览与投递同一个来源，才谈得上"逐字一致"。
 
-**磁盘镜像 + 版本管理**（分批第 241 批补，`apps/daemon/src/memory-files.ts`）：记忆另外落一份
-**人可读的** `<memoryRoot>/<agentId>/MEMORY.md`（缺省 `<dataDir>/memory/`，`DaemonOptions.memoryRoot`
-可覆盖），按类型分小节、★ 标置顶、带用量与出处；目录用 **agentId** 而不是名字——改名不搬家，
-名字只出现在标题里。可用时复用 skill-mine 那一套 git（`probeGit`/`ensureMineRepo`/`commitMine`）
-自动提交，不可用就**降级并在结果里说清原因**，镜像照写。三条硬约束：① **权威仍是 store**，
-文件头第一句就写着"改这个文件不会生效"——一个看起来能改、改了却没用的文件比没有更糟；
-② 顺序与**注入顺序**一致（两边都走 `sortMemoryForInjection`），人翻文件看到的第一条就是预算
-不够时最后被裁掉的；③ 同步失败**不打断保存**（记忆已经在 store 里了，镜像只是附带产物）。
-三个写入口（`POST /api/agents/{id}/memory`、`DELETE .../{entryId}`、`PATCH /api/agents/{id}` 的
-记忆差量）之后都会同步一次。
+**~~磁盘镜像 + 版本管理~~：整层已删（2026-12，D423）**。曾经记忆另外落一份人可读的
+`<dataDir>/memory/<agentId>/MEMORY.md`，并在有 git 时自动提交（分批第 241 批）。删的理由是**它
+对功能无用**：注入与读取全部走 store（`memory.ts`，没有一处读那个文件）、没有任何接口或界面
+暴露它的路径与历史，而且三个写入口里**置顶切换根本没同步过**它——一份"看起来能被使用、
+实际没人用也没有路径触发"的产物，正是硬约束 5 要清掉的那种。要人可读的记忆视图，做法是
+界面（记忆在详情页本来就是一目了然的条目列表），而不是往数据目录里写第二份。**保留**：
+`agents/<名字>/memory.jsonl` 是唯一落盘（权威），记忆跟着智能体走（D112）。
 
 **刻意不做的**：① 平台**自动从判决里摘教训**（假设平台能算出正确因果，实际常常是错的，
 而且会长期污染它的行为）；② **agent 自己提议记忆**（分不清"这次做了什么"与"下次该注意

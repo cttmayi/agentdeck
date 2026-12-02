@@ -11249,10 +11249,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             // 等写库完成：对话框那一片收起、对话末尾出现可撤销的回执
             await untilNet(() => !d().querySelector('[data-tidy-list]'), 200)
             /**
-             * ⚠️ 这里的等待要比别处**宽**：点「记下」之后平台还要落库、写磁盘镜像
-             *    （`MEMORY.md`）并 git 提交，那几件事加起来可能是几百毫秒；而
-             *    `untilNet` 的第二个参数是**轮数**不是毫秒——给少了会"没等到"就判失败
-             *    （实测正是这样：接口上记忆已经从 3 变 5，回执却被判成没有）。
+             * ⚠️ 这里的等待要比别处**宽**：点「记下」之后平台还要落库再回执，那几件事加起来
+             *    可能是几百毫秒；而 `untilNet` 的第二个参数是**轮数**不是毫秒——给少了会
+             *    "没等到"就判失败（实测正是这样：接口上记忆已经从 3 变 5，回执却被判成没有）。
+             *
+             * ⚠️ 2026-12（D423）：这条宽等待原来还含"写 `<dataDir>/memory/<id>/MEMORY.md`
+             *    并 git 提交"那一步（那层已整层删除）。**轮数照旧给宽**——判据不因为实现变
+             *    快就往紧里改：紧的那一版会因为一次慢磁盘假红，而"多等几轮"没有任何代价。
              */
             const note = await untilNet(() => !!d().querySelector('[data-mem-note-tidy]'), 600)
             const noteText = note ? (text(d().querySelector('[data-mem-note-tidy]')) ?? '') : ''
