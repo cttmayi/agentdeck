@@ -2498,6 +2498,40 @@ const CHECKS = [
   },
   {
     view: '技能',
+    key: 'skills.rowLines',
+    /**
+     * ★★★ D425（使用者："技能页，标签（比如 01M6KJ2JE0YETQ0WFNWYKWGVNX）导致栏位变成了 3 行"）。
+     *
+     * 意图：技能行第一格**恒为两行**——名字一行，名字下面一行（来源 + 短 id）。
+     * 改之前来源与短 id 各是一个 `<div>`，daemon 带 `--debug`（D349：短 id 才显示）时
+     * 第一格就是三行，且那一行的第二行与别的页（`.list-row-sub` 基线对齐）不再一致。
+     *
+     * 量的是"这一格里有几种不同的行顶线"（直接子块的矩形 top 去重）与"短 id 与来源是否
+     * 在同一行"——量**意图**，不量类名：类名可以改，这两件事不能丢。
+     * ⚠️ 短 id 只在 `--debug` 时才画，探针那台 daemon 正是带 `--debug` 起的；
+     *   若哪天短 id 整层退场（也不再带宽度的行），这条会红——那时该连同这条判据一起删。
+     */
+    label:
+      '★★★ 技能行第一格恒为**两行**（名字 + 一行副信息：来源与短 id 并在一起），' +
+      '短 id 不再单独占一行',
+    ok: (v) =>
+      !!v &&
+      Array.isArray(v['行数']) &&
+      v['行数'].length >= 1 &&
+      v['行数'].every((n) => typeof n === 'number' && n <= 2) &&
+      typeof v['带id的行'] === 'number' &&
+      v['带id的行'] >= 1 &&
+      Array.isArray(v['id与来源同一行']) &&
+      v['id与来源同一行'].every((b) => b === true),
+    show: (v) =>
+      v === null || v === undefined
+        ? 'null'
+        : `每格行数 [${(v['行数'] ?? []).join(', ')}]　短 id 与来源同一行 ${
+            (v['id与来源同一行'] ?? []).filter(Boolean).length
+          }/${String(v['带id的行'])}`,
+  },
+  {
+    view: '技能',
     key: 'skills.dirsSkipNote',
     label: '★ 看到了却没当成技能的东西「一直挂着说清理由」（没有 SKILL.md / 太深 / 解析不了…）'
       + '——否则就是"少了一个"，还会让人去查权限、查扫描是不是坏了',

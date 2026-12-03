@@ -1286,16 +1286,26 @@
                 内容与删掉那一列等价：我提炼的 / 来自 <目录> / 本机 / 远端，
                 有 `sourceRef`（`github:…` 之类）就接在后面；全文在 `title` 里。
               -->
-              {#if sourceLineOf(s).text !== ''}
-                <div
-                  class="faint fs-xs ellipsis skill-source"
-                  title={sourceLineOf(s).title}
-                  data-skill-source>{sourceLineOf(s).text}</div
-                >
-              {/if}
-              <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排/定时任务同一格，
-                   这样"说一条技能"也能直接说 id（不然只能靠名字，而名字是可以重复的） -->
-              <div><EntityId id={s.id} /></div>
+              <!--
+                ★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）：
+                来源与短 id **同在一行**（`.list-row-sub`：基线对齐、单行、子项可收缩）——
+                与任务 / 聊天 / 编排 / 定时任务那一格是同一个形状。
+                改之前它们各是一个 `<div>`：daemon 带 `--debug` 起来（短 id 才显示，D349）时
+                第一格就成了**三行**，与别的页第二行的基线也不再一致。
+                ⚠️ `data-skill-source` 只挂在**来源**那一段上，不挂整行：探针按它的
+                   textContent 判"来源写成 `来源: mine:<名字>`""以技能自己的目录结尾"，
+                   把短 id 也框进去会把那几条判据一并改歪。
+              -->
+              <div class="list-row-sub skill-sub">
+                {#if sourceLineOf(s).text !== ''}
+                  <span class="ellipsis" title={sourceLineOf(s).title} data-skill-source
+                    >{sourceLineOf(s).text}</span
+                  >
+                {/if}
+                <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排/定时任务同一格，
+                     这样"说一条技能"也能直接说 id（不然只能靠名字，而名字是可以重复的） -->
+                <EntityId id={s.id} />
+              </div>
             </td>
             <!--
               ★ D264：描述**单独一列**（原来贴在名字下面那一格里）。
@@ -1450,10 +1460,20 @@
   /*
    * ★ D266：名字下面那行「来源」（淡色小字、无徽标）。单行省略——来源串可能是
    *   一长条路径（`localdir:/Users/…`），换行会把这一行撑高。
+   * ★ D425：那一行现在同时放**短 id**（此前短 id 自己一个 `<div>` 一行，见 markup 注释）。
+   *   形状取自全局 `.list-row-sub`（基线对齐 / 单行 / 子项 `min-width: 0`），
+   *   这里只补两件：离开名字 2px，以及"来源可以让位、短 id 一个字都不许被压掉"。
    */
-  .skill-source {
+  .skill-sub {
     margin-top: 2px;
-    max-width: 100%;
+  }
+
+  .skill-sub > .ellipsis {
+    flex: 1 1 auto;
+  }
+
+  .skill-sub > :global(.entity-id) {
+    flex: 0 0 auto;
   }
 
   /*

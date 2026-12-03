@@ -4303,6 +4303,56 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['skills.dirEmptyGroupCount'] = emptyGroupResults.length
             facts['skills.dirEmptyReported'] =
               emptyGroupResults.length === 0 ? null : emptyGroupResults.every(Boolean)
+            /**
+             * ★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）：
+             *   技能行第一格恒为 **两行**——名字一行、名字下面一行（来源 + 短 id）。
+             *
+             *   量的是"这一格里有几种不同的**行顶线**"（直接子块的矩形 top 去重），
+             *   不是量某个类名：类名会改，意图（"一行名字 + 一行副信息"）不会。
+             *   顺带量"短 id 与来源在同一条线上"——id 单独占一行正是这次要修的形状。
+             *   ⚠️ 短 id 只在 daemon 带 `--debug` 时才画（D349），探针这台 daemon 正是
+             *      带 `--debug` 起的，所以这里量得到；没有 id 的行（不该有）如实记 null。
+             */
+            facts['skills.rowLines'] = (() => {
+              // 只看**技能行**：组头行（一组一行）与展开行（目录树，`colspan` 跨满）都不是
+              // "一条技能那一格"，把它们算进来会量到 1 行/别的形状。
+              const rows = [...d().querySelectorAll('.main table tbody tr')].filter((r) => {
+                if (r.classList.contains('group-head')) return false
+                const cell = r.querySelector('td')
+                return !!cell && cell.colSpan <= 1
+              })
+              const cells = rows.map((r) => r.querySelector('td'))
+              const lines = []
+              const idOnSourceLine = []
+              for (const cell of cells) {
+                if (!cell) continue
+                const tops = new Set()
+                for (const child of cell.children) {
+                  tops.add(Math.round(child.getBoundingClientRect().top))
+                }
+                lines.push(tops.size)
+                const id = cell.querySelector('[data-entity-id]')
+                const src = cell.querySelector('[data-skill-source]')
+                if (!id) continue
+                if (!src) {
+                  // 没有来源行却仍有 id ⇒ 这一行只有两行里的一行，也算"没并到副信息行"
+                  idOnSourceLine.push(false)
+                  continue
+                }
+                const dTop = Math.abs(
+                  id.getBoundingClientRect().top - src.getBoundingClientRect().top,
+                )
+                idOnSourceLine.push(dTop <= 4)
+              }
+              return {
+                行数: lines,
+                带id的行: idOnSourceLine.length,
+                id与来源同一行: idOnSourceLine,
+                表头: [...(d().querySelectorAll('.main table thead th') ?? [])].map((th) =>
+                  (text(th) ?? '').trim(),
+                ),
+              }
+            })()
           }
         }
 
