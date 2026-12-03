@@ -155,6 +155,20 @@ export const Workspace = z.object({
    */
   githubProxy: z.string().default('').optional(),
 
+  /**
+   * ★ D426（使用者："技能列表可以看到 ~/.agents/skills 下的 skill，而且可以设定可以看到
+   *   哪些目录"）：技能页那一段「本机目录里的技能」**不看**哪几个别的 AI 工具的目录。
+   *
+   * 记"藏起来"而不是"看哪些"，因为**空 = 全看**是必须能表达的默认（老工作区没有这个
+   * 键，行为要与 D426 之前完全一致）；反过来用"看哪些"表达时，空数组就意味着"一个都不看"，
+   * 两者在数据上分不开。
+   *
+   * 值是候选目录的 id（`claude` / `codex` / `agents`，见 `localSkillDirCandidates()`）。
+   * ⚠️ 它只影响**扫描与显示**：已装的技能照旧、注入照旧（挂载永远指库里的 id，正文永远
+   *   从库里读）。要改"某条技能是从哪来的"，看那条记录的 `sourceRef`（`localdir:<目录>`）。
+   */
+  hiddenSkillDirs: z.array(z.string()).default([]).optional(),
+
   /*
    * ⚠️ ★ D288：这里原来是 `declinedVendorSkills`（D280 的"我卸过，别装回来"）。
    *   distilly / skill-creator 改成技能生成者的**独有技能**之后，它们不在技能库里、

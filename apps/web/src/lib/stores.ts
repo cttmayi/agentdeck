@@ -286,13 +286,15 @@ export const loadSkills = (): Promise<void> =>
   load('skills', async () => (await api<{ skills: Skill[] }>('/api/skills')).skills ?? [], skills)
 
 /**
- * 「从本地安装」（Skills 页页签）：扫内置技能目录得到的一份**只读清单**。
+ * 「本机目录里的技能」（技能页主列表下方那一段，D426）：那几个目录里**可装**的清单。
  *
  * ★ 它跟技能列表是**两件事**：列表是"库里有什么"，这里是"那几个目录里有什么"。
- *   所以是两个 store、两个加载点——打开页签时才扫，不跟着列表的刷新节奏走。
- *   扫完不写库；装哪条由使用者点，装的动作走 `POST /api/skills/install`。
+ *   两个 store、两个加载点。
+ * ★ D426 起它不再挂在某个页签上——技能页一打开就拉（列表下方那一段与目录开关都在
+ *   同一屏），所以它与 `loadSkills()` 同一个节奏。扫完不写库；装哪条由使用者点
+ *   （或由智能体的勾选在保存时触发），装的动作走 `POST /api/skills/install`。
  */
-export const localSkillScan = writable<LocalSkillDirsState>({ dirs: [] })
+export const localSkillScan = writable<LocalSkillDirsState>({ dirs: [], skills: [], skipped: [] })
 
 export const loadLocalSkillScan = (): Promise<void> =>
   load(

@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openDaemonLog } from './daemon-log.ts'
@@ -17,6 +17,7 @@ import {
 } from './workdir.ts'
 import type { SandboxMode } from '@agentdeck/agent-core'
 import { DEFAULT_GITHUB_PROXY, resolveGithubProxy } from '@agentdeck/skill-source'
+import type { LocalSkillDirCandidate } from './local-skill-dirs.ts'
 
 /**
  * CLI 入口。
@@ -92,6 +93,17 @@ interface CliOptions {
   asrModelBase: string | null
   /** GitHub 加速器（第三方，默认 null = 直连；见 server.ts 的 `DaemonOptions.githubProxy`）。 */
   githubProxy: string | null
+  /**
+   * ★ D426：**夹具专用**——把「本机目录里的技能」扫的那几个目录指到别处。
+   *
+   * 为什么必须有一个口子：那段数据是从**使用者的家目录**扫出来的（`~/.claude/skills`
+   * 这种），而探针要断言"列出来了 / 装进来了 / 同名取最近修改的那份"，就必须自己造
+   * 夹具目录。没有这个口子，判据只能依赖跑探针那台机器上恰好装了什么——那种判据迟早
+   * 在别人机器上红，而且红的原因与被测的东西无关。
+   *
+   * 真实 daemon 永远不带（与 `--allow-builtin-edits` 同一类）。
+   */
+  skillScanDirs: LocalSkillDirCandidate[] | null
   /** ★ 分批第 190 批：夹具专用（允许改内置 agent；默认关，真实 daemon 不带）。 */
   allowBuiltinEdits: boolean
   keepInterruptedWorkflows: boolean
@@ -157,6 +169,11 @@ export const CLI_OPTIONS = {
    * ★ 分批第 190 批：**夹具专用**——允许改内置 agent（默认不许）。
    * 只有探针/夹具的一次性 daemon 会带它；真实 daemon 永远不带。
    */
+  /**
+   * ★ D426：**夹具专用**——「本机目录里的技能」扫哪几个目录。
+   * 形如 `claude=/tmp/a,codex=/tmp/b`（id=绝对路径，逗号分隔）。
+   */
+  'skill-scan-dirs': { type: 'string' },
   'allow-builtin-edits': { type: 'boolean' },
   /**
    * ★ **夹具专用**：启动时不对账上个进程留下的编排运行（D415 的反面）。
@@ -169,6 +186,32 @@ export const CLI_OPTIONS = {
   'skills-catalog': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const
+
+/**
+ * ★ D426：解析 `--skill-scan-dirs`（`claude=/tmp/a,agents=/tmp/b`）。
+ *
+ * ⚠️ 格式错就**报错退出**（与 `--sandbox` / `--github-proxy` 同一口径）：一个拼错的
+ *   夹具路径静默变成"空扫描表"时，探针会红，而红的原因看起来与被测的界面毫无关系。
+ */
+function parseSkillScanDirs(raw: unknown): LocalSkillDirCandidate[] | null {
+  if (typeof raw !== 'string') return null
+  const out: LocalSkillDirCandidate[] = []
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim()
+    if (trimmed === '') continue
+    const eq = trimmed.indexOf('=')
+    const id = eq === -1 ? '' : trimmed.slice(0, eq).trim()
+    const value = eq === -1 ? '' : trimmed.slice(eq + 1).trim()
+    if (id === '' || value === '') {
+      throw new Error(`--skill-scan-dirs 格式不对：${trimmed}（形如 claude=/tmp/fixture-claude）`)
+    }
+    if (!isAbsolute(value)) {
+      throw new Error(`--skill-scan-dirs 的路径必须是绝对路径：${trimmed}`)
+    }
+    out.push({ id, path: value })
+  }
+  return out.length === 0 ? null : out
+}
 
 /**
  * `--github-proxy` 的值是**可选**的（裸写 = 用默认加速器），而 `node:util` 的
@@ -275,6 +318,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     ),
     skillListPath: typeof values['skills-catalog'] === 'string' ? values['skills-catalog'] : null,
     /** ★ 分批第 190 批：夹具专用（允许改内置 agent）。真实使用永远不带。 */
+    skillScanDirs: parseSkillScanDirs(values['skill-scan-dirs']),
     allowBuiltinEdits: values['allow-builtin-edits'] === true,
     keepInterruptedWorkflows: values['keep-interrupted-workflows'] === true,
     /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
@@ -315,6 +359,11 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         例：--github-proxy            （= gh-proxy.org）
                             --github-proxy https://别的加速器
                             --github-proxy off        （这次直连）
+      --skill-scan-dirs <id=路径,...>
+                        **夹具专用**：技能页「本机目录里的技能」扫哪几个目录
+                        （默认 ~/.claude/skills、~/.codex/skills、~/.agents/skills）。
+                        形如 claude=/tmp/fixture/claude,agents=/tmp/fixture/agents。
+                        只有探针/测试脚手架起的一次性 daemon 才该带它。
       --allow-builtin-edits
                         **夹具专用**：允许改内置 agent（默认不许——内置 agent 只读）。
                         只有探针/测试脚手架起的一次性 daemon 才该带它。
@@ -570,6 +619,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       ...(options.keepInterruptedWorkflows ? { keepInterruptedWorkflows: true } : {}),
       ...(options.debug ? { debug: true } : {}),
       ...(options.skillListPath ? { skillListPath: options.skillListPath } : {}),
+      // ★ D426：夹具把「本机目录里的技能」指到临时目录（真实 daemon 不传这个值）
+      ...(options.skillScanDirs
+        ? { skillDirCandidates: () => options.skillScanDirs as LocalSkillDirCandidate[] }
+        : {}),
       onInfo: (m) => {
         process.stdout.write(`${m}\n`)
         daemonLog.info(m)

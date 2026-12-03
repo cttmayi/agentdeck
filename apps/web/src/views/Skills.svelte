@@ -33,7 +33,8 @@
     type InstallMessage,
     type InstallResult,
   } from '../lib/skill-install.ts'
-  import type { LocalSkillCandidate, LocalSkillScanDir, Skill } from '../lib/api.ts'
+  import { api } from '../lib/api.ts'
+  import type { LocalSkillCandidate, Skill } from '../lib/api.ts'
 
   /**
    * Skills。
@@ -140,7 +141,11 @@
    * 来源逐条列出来），返回列表时它已经刷新过。
    */
   let panelOpen = false
-  let tab: 'path' | 'dirs' | 'remote' | 'list' = 'path'
+  /**
+   * ⚠️ D426：类型里原来还有 `'dirs'`（「从本地安装」页签）。那个页签整条删掉了——
+   *   那一段现在在**主列表下方**（同一屏，见下面 `<section class="local-section">`）。
+   */
+  let tab: 'path' | 'remote' | 'list' = 'path'
   let sourceInput = ''
   let nameInput = ''
   /**
@@ -502,6 +507,8 @@
    */
   onMount(() => {
     void loadSkills()
+    // ★ D426：「本机目录里的技能」那一段现在就在同一屏（列表下方），所以跟着一起拉
+    void loadLocalSkillScan()
     /*
      * ★ D324：聊天里「收进技能库」之后跳到这里，并把这个一次性意图清掉——
      *   **展开那一行**（与智能体页选中那一条同一条规格（D330 收成 `focusIntent`）：
@@ -513,34 +520,31 @@
 
   onDestroy(() => clearPageActions('skills'))
 
-  // ── 「从本地安装」页签 ──
+  // ── 「本机目录里的技能」（列表下方那一段，D426）──
   /**
    * ══════════════════════════════════════════════════════════════════
-   * 这个页签解决的是"我别的工具里已经有一堆 skill 了"
+   * 这一段解决的是"我别的工具里已经有一堆 skill 了"
    * ══════════════════════════════════════════════════════════════════
    *
-   * Claude Code、Codex、Cursor 各自把 skill 放在自己的目录里。切到这个页签，
-   * daemon 现扫那几个目录、把里面的技能列出来，**逐条安装**才进库。
+   * Claude Code、Codex、AGENTS 各自把 skill 放在自己的目录里。daemon 现扫那几个目录，
+   * 把里面**库里还没有的**列出来，逐条「装进来」才进库。
    *
    * ★ 2026-10 之前它是"勾上目录 ⇒ 一直跟着磁盘读进来"（自动对账）。那套撤掉了：
    *   装进来之后就是一条**普通技能**（正文落在 `~/.agentdeck/skills/<name>/`），
-   *   与其它来源完全一致。所以这个页签**没有勾选框、没有"导入"按钮**——只有
-   *   「安装」，一条一条点。
-   */
-  /** 正在装哪一条（按钮转圈用）；null = 没有在装。 */
-  let installingDir: string | null = null
-
-  /**
-   * 「从本地安装」哪几个**目录**组是展开的——**默认全折叠**，与「本地清单」的类别组
-   * 同一套做法。
+   *   与其它来源完全一致。
    *
-   * ⚠️ 与 `openCats` 一样：这一页是 legacy 反应式，改这个对象要**整体重新赋值**
-   *    （就地改属性不触发重渲染）。键是目录的绝对路径（`dir.path`，组里唯一）。
+   * ★★ D426（使用者："技能列表可以看到 ~/.agents/skills 下的 skill，可以设定可以
+   *   看到哪些目录；智能体选中之后自动复制到 .agentdeck 目录中（防止被删除）"）：
+   *   · 原来是安装面板里的一个**页签**，现在挪到主列表**下方单独一段**——使用者
+   *     的原话是"技能列表可以看到"，那就该在同一屏里，不该再进一层面板；
+   *   · 库里已有同名的那条 daemon 就不返回了（所以这一段里不会出现"已安装/禁用"
+   *     这种半状态：装完那一条直接消失）；
+   *   · 同名在两个目录里各有一份时，daemon 合成一条、装**最近改过**的那一份
+   *     （`alsoIn` 是其余目录，行上写"另有 N 个目录里也有"）；
+   *   · 目录开关在段头（候选目录里挑），勾掉一个目录 ⇒ daemon 不扫它。
    */
-  let openDirs: Record<string, boolean> = {}
-  function toggleDirGroup(path: string): void {
-    openDirs = { ...openDirs, [path]: !openDirs[path] }
-  }
+  /** 正在装哪一条（按钮转圈用）；null = 没有在装。键是那个技能目录（唯一）。 */
+  let installingLocal: string | null = null
 
   /**
    * 这个候选目录的显示名。
@@ -548,11 +552,13 @@
    * ★ daemon 只给 id 与路径，**中文名在词表里**——把显示名写在 daemon 那边等于
    *   让这个功能只有一种语言。认不出的 id（daemon 比界面新，加了新候选）就直接
    *   显示 id：显示一个英文 id 好过显示一片空白。
+   *
+   * ⚠️ D426：候选表只剩 3 个（`.claude` / `.codex` / `.agents`，使用者定），
+   *   所以这里也去掉了 `cursor` 那一档。
    */
   const DIR_TOOL_KEYS = {
     claude: 'skills.dirsToolClaude',
     codex: 'skills.dirsToolCodex',
-    cursor: 'skills.dirsToolCursor',
     agents: 'skills.dirsToolAgents',
   } as const
 
@@ -562,35 +568,54 @@
   }
 
   /**
-   * 从「从本地安装」页签装一条。
+   * 把这一段里的一条**装进来**（收编一份副本）。
    *
    * ★ 走的是**与手填路径同一条路**（`installFromPathOrUrl`）——`path` 指向那个技能
-   *   目录，额外带上 `sourceRef: localdir:<这个技能的目录>`（来源标记）。daemon 那边
-   *   解析、校验、落库都是同一套，所以 name 规则只有一处。
+   *   目录，`sourceRef: localdir:<那个技能自己的目录>`（D266：只记根目录时"来源"
+   *   一行只到目录、看不出是其中哪一条）。daemon 那边解析、校验、落库都是同一套，
+   *   所以 name 规则只有一处。
    *
-   * ⚠️ 2026-11（D266 追加，使用者指着真机上那行说："路径不全呢，少了名字"）：
-   *   `sourceRef` 原来记的是**扫描的那一级根目录**（`localdir:~/.claude/skills`），于是
-   *   来源行只到目录、看不出是其中哪一条。现在记 `candidate.dir`（= 那个技能自己的
-   *   目录，`~/.claude/skills/technical-writing-style` 或 `~/.codex/skills/.system/foo`）
-   *   ——它本来就在手里，而且比"根 + 名字"更准（`.system/` 那种分组目录补不出来）。
+   * ★ 装完两件事都要跟着数据走（这个仓库的硬规矩）：库里多了一条 ⇒ 重拉技能列表；
+   *   那一条从"可装"里消失 ⇒ 重扫这一段。
    */
-  async function installFromDir(dir: LocalSkillScanDir, candidate: LocalSkillCandidate): Promise<void> {
-    installingDir = candidate.dir
+  async function installLocal(entry: LocalSkillCandidate): Promise<void> {
+    installingLocal = entry.dir
     try {
-      // `runInstall` 自己吞错误（写进 errorMessage），所以这里不会抛
       await runInstall(() =>
         installFromPathOrUrl({
           kind: 'path',
-          value: candidate.dir,
-          name: candidate.name,
-          sourceRef: `localdir:${candidate.dir}`,
+          value: entry.dir,
+          name: entry.name,
+          sourceRef: entry.sourceRef,
           ...(overwrite ? { overwrite: true } : {}),
         }),
       )
-      // 装完重扫：那条要立刻变成「已安装」（`runInstall` 里已经刷过技能列表了）
       await loadLocalSkillScan()
     } finally {
-      installingDir = null
+      installingLocal = null
+    }
+  }
+
+  /**
+   * 勾掉/勾上**一个候选目录**：写进工作区设置，然后立刻重扫。
+   *
+   * ★ 写的是"藏起来"的那几个（`hidden`）——空数组 = 全看，这是老工作区的默认行为。
+   *   反过来存"看哪些"时，空数组到底是"全看"还是"全不看"在数据上分不清。
+   */
+  async function setDirVisible(id: string, visible: boolean): Promise<void> {
+    const current = $localSkillScan.dirs.filter((d) => !d.visible).map((d) => d.id)
+    const hidden = visible
+      ? current.filter((one) => one !== id)
+      : [...current.filter((one) => one !== id), id]
+    try {
+      await api('/api/workspace/skill-dirs', {
+        method: 'PUT',
+        body: JSON.stringify({ hidden }),
+      })
+      await loadLocalSkillScan()
+    } catch (err) {
+      // 服务端的原话照给（不认识的 id 那句由它说，界面不自己编）
+      errorMessage = err instanceof Error ? err.message : String(err)
     }
   }
 
@@ -706,18 +731,6 @@
       </button>
       <button
         type="button"
-        class={tab === 'dirs' ? 'tab active' : 'tab'}
-        onclick={() => {
-          tab = 'dirs'
-          resetFeedback()
-          // 每次切过来都重扫：那几个目录里现在有什么，是这一刻的事实
-          void loadLocalSkillScan()
-        }}
-      >
-        {$t('skills.tabDirs')}
-      </button>
-      <button
-        type="button"
         class={tab === 'remote' ? 'tab active' : 'tab'}
         onclick={() => {
           tab = 'remote'
@@ -758,128 +771,6 @@
       <div class="field">
         <label for="skill-name">{$t('skills.nameLabel')}</label>
         <input id="skill-name" bind:value={nameInput} placeholder="my-skill" />
-      </div>
-    {:else if tab === 'dirs'}
-      <!--
-        从本地安装：扫别的 AI 工具的技能目录，列出里面的技能，逐条装。
-
-        ★ 与「本地清单」**用同一个表格壳、同一组列**（技能 / 来源 / 说明 / 本地 /
-          操作），也按目录分组、点标题折叠——两个页签是同一件事的两个来源，长得该像
-          （2026-10 使用者："这两个列表差异太大，请调整"）。
-        ★ 这里**没有勾选框**：装完就是一条普通技能（正文落在 `~/.agentdeck/skills/`
-          下），与其它来源一致。所以每行只有「安装」这一个动作。
-      -->
-      <div class="field">
-        {#if $loadError['localSkillScan']}
-          <!-- ★ 读不到就说读不到（与其它页签同一原则）：静默给一张空表会让人以为
-               "这几个目录里没有 skill"，而其实是这一趟没扫到。 -->
-          <div class="notice bad">{$loadError['localSkillScan']}</div>
-        {:else if $loading['localSkillScan'] && $localSkillScan.dirs.length === 0}
-          <div class="skeleton"></div>
-        {:else}
-          <Table
-            columns={[
-              { label: $t('skills.colName') },
-              { label: $t('skills.colSource') },
-              { label: $t('skills.colSummary') },
-              { label: $t('skills.colLocal') },
-              { label: '', ariaLabel: $t('skills.colActions') },
-            ]}
-          >
-            {#snippet rows()}
-              {#each $localSkillScan.dirs as dir (dir.path)}
-                <tr class="cat-row">
-                  <td colspan="5">
-                    <!-- 整行一个真按钮（与「本地清单」的类别行同一做法）：点哪儿都能折叠。 -->
-                    <button
-                      type="button"
-                      class="cat-toggle"
-                      aria-expanded={openDirs[dir.path] ?? false}
-                      onclick={() => toggleDirGroup(dir.path)}
-                    >
-                      <span class="chevron" aria-hidden="true">{openDirs[dir.path] ? '▾' : '▸'}</span>
-                      <span class="cat-label">{dirToolLabel(dir.id)}</span>
-                      <span class="faint fs-xs cat-count">{dir.skills.length}</span>
-                      <span class="faint fs-xs dir-group-path ellipsis" title={dir.path}>{dir.path}</span>
-                    </button>
-                  </td>
-                </tr>
-                {#if openDirs[dir.path]}
-                  {#each dir.skills as s (s.dir)}
-                    <tr>
-                      <td>
-                        <code>{s.name}</code>
-                        <!-- 目录名派生的 name 常常与 name 相同，重复一行没有信息量。 -->
-                        {#if s.name && s.name !== s.name}
-                          <div class="faint fs-xs">{s.name}</div>
-                        {/if}
-                      </td>
-                      <!-- ★ 「来源」在这一列是**技能在目录里的相对位置**：目录本身已经
-                           在组标题里了，逐条再写一遍那串路径只是重复。 -->
-                      <td class="faint fs-xs">
-                        <span class="list-source ellipsis" title={s.rel}>{s.rel}</span>
-                      </td>
-                      <td class="faint fs-xs">
-                        {#if s.description}
-                          <div class="desc-clamp" title={s.description}>{s.description}</div>
-                        {/if}
-                      </td>
-                      <td class="faint fs-xs">
-                        {#if s.installed}{$t('skills.installedNoVersion')}{:else}—{/if}
-                      </td>
-                      <td>
-                        {#if s.installed}
-                          <!-- 目录装进来的没有版本号，只能如实说「已安装」并禁用。 -->
-                          <button type="button" class="btn btn--secondary btn--sm" disabled>
-                            {$t('skills.dirInstalled')}
-                          </button>
-                        {:else}
-                          <button
-                            type="button"
-                            class="btn btn--secondary btn--sm"
-                            disabled={busy || installingDir === s.dir}
-                            onclick={() => void installFromDir(dir, s)}
-                          >
-                            {installingDir === s.dir ? $t('skills.installing') : $t('skills.dirInstall')}
-                          </button>
-                        {/if}
-                      </td>
-                    </tr>
-                  {/each}
-                {/if}
-                {#if dir.error}
-                  <!-- ★ 目录读不了就说读不了，而且**不藏在折叠里**：折叠住的错误等于没报
-                       （"读不到就说读不到"是这一页的一贯原则）。 -->
-                  <tr>
-                    <td colspan="5">
-                      <div class="notice warn fs-xs">{$t('skills.dirReadError', { error: dir.error })}</div>
-                    </td>
-                  </tr>
-                {:else}
-                  {#if dir.skills.length === 0}
-                    <tr>
-                      <td colspan="5"><p class="faint fs-xs" style="margin:0">{$t('skills.dirsNoSkill')}</p></td>
-                    </tr>
-                  {/if}
-                  {#if dir.skipped.length > 0}
-                    <!-- ★ 一直挂在这儿：看到了却没列出来的东西，理由必须当场说清
-                         （没有 SKILL.md、太深、解析不了…）——否则就是"少了一个"，
-                         而且它会让人去查权限、查扫描是不是坏了。 -->
-                    <tr>
-                      <td colspan="5">
-                        <div class="faint fs-xs dir-skip">
-                          {$t('skills.dirsSkipped', {
-                            list: dir.skipped.map((k) => `${k.rel}（${k.reason}）`).join('、'),
-                          })}
-                        </div>
-                      </td>
-                    </tr>
-                  {/if}
-                {/if}
-              {/each}
-            {/snippet}
-          </Table>
-        {/if}
       </div>
     {:else if tab === 'remote'}
       <div class="field">
@@ -1128,8 +1019,6 @@
 
     {#if tab === 'path'}
       <p class="faint fs-xs" style="margin:0">{$t('skills.pathFootHint')}</p>
-    {:else if tab === 'dirs'}
-      <p class="faint fs-xs" style="margin:0">{$t('skills.dirsFootHint')}</p>
     {:else if tab === 'remote'}
       <p class="faint fs-xs" style="margin:0">{$t('skills.remoteFootHint')}</p>
     {:else}
@@ -1182,9 +1071,7 @@
     -->
     {#if tab !== 'path'}
       <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-        {#if tab === 'dirs'}
-          {$t('skills.dirsFootNote')}
-        {:else if tab === 'remote'}
+        {#if tab === 'remote'}
           {$t('skills.remoteFootNote')}
         {:else}
           {$t('skills.listFootNote')}
@@ -1365,6 +1252,132 @@
     {/snippet}
   </Table>
 {/if}
+
+    <!--
+      ══════════ 本机目录里的技能（D426）══════════
+      ★★ 使用者的原话（定这一段的形状）：
+        · 「技能列表可以看到 ~/.agents/skills 下的 skill」——所以要**在同一屏**，
+          不是再进一层安装面板（原来那是一个页签，那条整条删了）；
+        · 「可以设定可以看到哪些目录」——段头那几个勾就是这件事
+          （写进 `Workspace.hiddenSkillDirs`，空 = 全看）；
+        · 「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中
+          （这样可以防止被删除）」——行上的「安装」就是这个动作；智能体页那边
+          勾选后在**保存**时也走同一件事（见 `AgentForm.svelte`）。
+
+      ★ 口径（都是 daemon 那边算好的，界面不再自己判一遍）：
+        · 库里已有同名的不出现在这里（使用者定："agentdeck 下有同名，就不用显示
+          其他目录下的内容了"）⇒ 于是没有"已安装/禁用"这种半状态，装完那一条**消失**；
+        · 同名在两个目录里各一份 ⇒ 合成一条，装的是**最近改过**的那一份，
+          行上一行小字写"另有 N 个目录里也有"（全文在 title 里）；
+        · 被跳过的（没有 SKILL.md、符号链接…）照样列出来并写原因——"我这儿明明有，
+          怎么没出现"必须能当场追到原因。
+    -->
+    <section class="local-section" data-local-skills>
+      <header class="local-section-head">
+        <div class="local-section-title">
+          <strong>{$t('skills.localSectionTitle')}</strong>
+          {#if $localSkillScan.skills.length > 0}
+            <span class="faint fs-xs">· {$t('skills.localSectionCount', { n: $localSkillScan.skills.length })}</span>
+          {/if}
+        </div>
+        <!--
+          ★ 目录开关：勾掉 = 这一段不看那个目录（`hidden` 写进工作区设置）。
+          ⚠️ 只在**这个目录存在**时才画（daemon 说它 `exists:false` 就不必给一个点了
+            没反应的框）；不可见的目录仍然在 `dirs` 里——否则关掉之后连开关都消失，
+            就再也打不开。
+        -->
+        <div class="local-dir-switches" data-local-dir-switches>
+          {#each $localSkillScan.dirs as dir (dir.id)}
+            {#if dir.exists}
+              <label class="action-chip" title={dir.path}>
+                <input
+                  type="checkbox"
+                  checked={dir.visible}
+                  data-local-dir={dir.id}
+                  onchange={(e) => void setDirVisible(dir.id, e.currentTarget.checked)}
+                />
+                {dirToolLabel(dir.id)}
+              </label>
+            {/if}
+          {/each}
+        </div>
+      </header>
+      {#if $loadError['localSkillScan']}
+        <!-- ★ 读不到就说读不到：静默给一张空表会让人以为"那几个目录里没有技能" -->
+        <div class="notice bad">{$loadError['localSkillScan']}</div>
+      {:else if $loading['localSkillScan'] && $localSkillScan.skills.length === 0}
+        <div class="skeleton"></div>
+      {:else}
+        <!-- ★ 目录读不了也要说（而且不藏在别处）：开关点了没反应，原因就在这儿 -->
+        {#each $localSkillScan.dirs.filter((d) => d.error !== null && d.visible) as dir (dir.id)}
+          <div class="notice warn fs-xs">{$t('skills.dirReadError', { error: `${dir.path}（${dir.error}）` })}</div>
+        {/each}
+        <Table
+          columns={[
+            { label: $t('skills.colName') },
+            { label: $t('skills.colSummary') },
+            { label: $t('skills.colLocalDir') },
+            { label: $t('skills.colUpdated') },
+            { label: '', ariaLabel: $t('skills.colActions') },
+          ]}
+        >
+          {#snippet rows()}
+            {#if $localSkillScan.skills.length === 0}
+              <tr>
+                <td colspan="5"><p class="faint fs-xs" style="margin:0">{$t('skills.localSectionEmpty')}</p></td>
+              </tr>
+            {/if}
+            {#each $localSkillScan.skills as entry (entry.name)}
+              <tr data-local-skill={entry.name}>
+                <td>
+                  <code>{entry.name}</code>
+                  {#if entry.alsoIn.length > 0}
+                    <!-- 同名在别处也有一份：装的是**最近改过**的那一份（来源列写清是哪一份），
+                         其余目录放在 title 里。 -->
+                    <div
+                      class="faint fs-xs"
+                      title={entry.alsoIn.map((o) => o.dir).join('\n')}
+                      data-local-also-in
+                    >{$t('skills.localAlsoIn', { count: entry.alsoIn.length })}</div>
+                  {/if}
+                </td>
+                <td class="faint fs-xs desc-cell">
+                  {#if entry.description}
+                    <div class="desc-clamp" title={entry.description}>{entry.description}</div>
+                  {/if}
+                </td>
+                <td class="faint fs-xs">
+                  <span class="list-source ellipsis" title={entry.dir} data-local-dir-path>{entry.dir}</span>
+                </td>
+                <td class="faint fs-xs" title={absoluteTime(entry.updatedAt)}>{relativeTime(entry.updatedAt, now)}</td>
+                <td>
+                  <div class="row-actions">
+                    <button
+                      type="button"
+                      class="btn btn--secondary btn--sm"
+                      disabled={busy || installingLocal === entry.dir}
+                      title={$t('skills.localInstallTitle', { dir: entry.dir })}
+                      onclick={() => void installLocal(entry)}
+                    >{installingLocal === entry.dir ? $t('skills.installing') : $t('skills.dirInstall')}</button>
+                  </div>
+                </td>
+              </tr>
+            {/each}
+            {#if $localSkillScan.skipped.length > 0}
+              <tr>
+                <td colspan="5">
+                  <div class="faint fs-xs dir-skip" data-local-skipped>
+                    {$t('skills.dirsSkipped', {
+                      list: $localSkillScan.skipped.map((k) => `${k.rel}（${k.reason}）`).join('、'),
+                    })}
+                  </div>
+                </td>
+              </tr>
+            {/if}
+          {/snippet}
+        </Table>
+      {/if}
+    </section>
   </div>
 </section>
 
@@ -1445,7 +1458,41 @@
     border-top: 1px solid var(--line);
   }
 
-  /* ── 「从本地安装」页签 ── */
+  /* ── 「本机目录里的技能」（D426：列表下方那一段）── */
+  /*
+   * ★ 与上面的已安装表分开：它俩是不同的东西（"库里有什么" vs "本机目录里还能收编
+   *   什么"），一条横线 + 一段间距即可，不加标题徽标、不套第二层面板——
+   *   这一页只有一个面板（`.main-panel`），这一段是面板体里的下一块。
+   */
+  .local-section {
+    margin-top: var(--sp-4);
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--line);
+  }
+
+  /* 段头：左边"本机目录里的技能 · N"，右边几个目录开关。窄屏时换行也不挤。 */
+  .local-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+  }
+
+  .local-section-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-1);
+  }
+
+  .local-dir-switches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
   /* 目录组标题里的路径（与「本地清单」的类别标题行是同一套 `.cat-toggle`）：靠右、
      单行省略，全文在 `title` 里——工具名就在旁边，扫描时看名字即可。 */
   .dir-group-path {

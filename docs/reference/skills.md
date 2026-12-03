@@ -150,13 +150,13 @@ my-skill/
 | **本机目录** | `source.kind = 'path'`，绝对路径（`~` 会展开） | `path:<绝对路径>` | daemon 直接读盘 |
 | **GitHub 链接** | `source.kind = 'url'` | `github:<owner>/<repo>@<ref>:<dir>` | daemon 自己下载 |
 | **远端目录** | `source.kind = 'payload'`（页面取好交过来） | **原始 GitHub 来源**（`github:…`，见下） | 页面 → daemon 再校验 |
-| **本地技能目录**（§6） | 装的时候走的也是**本机目录**那条路（`source.kind = 'path'` + 一个来源标记），只是由「从本地安装」页签**扫到后逐条装** | `localdir:<绝对路径>` | daemon 直接读盘 |
+| **本地技能目录**（§6） | 装的时候走的也是**本机目录**那条路（`source.kind = 'path'` + 一个来源标记），只是由技能页下方「本机目录里的技能」那一段**扫到后逐条装/由智能体勾选收编** | `localdir:<绝对路径>` | daemon 直接读盘 |
 
 界面上「安装」面板（主区就地面板，2026-10 起不再是抽屉）里有**四个页签**：
 
 1. **路径 / GitHub** = 前两条（输入框**自动判断**是路径还是链接：`/` 或 `~` 开头是路径，
    含 `://` 是链接）；
-2. **从本地安装**（2026-10）= 第四条（扫别的 AI 工具的技能目录，逐条装，见 §6）；
+2. **从本地安装**（2026-10，D426 起在技能页列表下方）= 第四条（扫别的 AI 工具的技能目录，逐条装/收编，见 §6）；
 3. **远端目录** = 第三条（推荐清单，见下）；
 4. **本地清单**（2026-10）= 一份**仓库自带**的 JSON（`apps/daemon/catalog/skills.json`），
    每条写一个**安装方法**（GitHub 链接或本地路径）。界面把它**按类别分组、默认折叠**
@@ -207,7 +207,7 @@ my-skill/
   那时界面有一句空态（与"远端不可用""未登录"分开说）。
 
 于是 skill 的来源**种类**还是三个：**本机目录 / GitHub 链接 / 推荐清单（远端目录）**。
-界面上另外两个页签——「本地清单」与「从本地安装」——是**入口**而不是新的种类：它们点/装的
+界面上的「本地清单」页签、以及列表下方「本机目录里的技能」那一段——是**入口**而不是新的种类：它们点/装的
 每一条都落进第一条路（本机目录）；「从本地安装」额外给装进来的记录带上一个
 `localdir:<根目录>` 的来源标记（装完仍是普通技能，见 §6）。
 
@@ -303,13 +303,15 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 这一节解决的是：**你已经在 Claude Code / Codex / Cursor 里攒了一堆 skill，
 不想再复制一份。** 答案不是"让 AgentDeck 一直盯着那几个目录"，而是**扫出来、逐条装**。
 
-界面：技能页 →「安装」→ 页签「从本地安装」。它现扫那几个目录（**不持久化**"我关注哪几个
-目录"这件事），把里面的技能列成一行行，每条一个「安装」按钮。装一条走的就是**本机目录**那条路
-（§3），只是额外带一个 `localdir:<根目录>` 的来源标记。
+界面（D426 之后）：**技能页主列表下方**那一段「本机目录里的技能」——不再藏在「安装」面板里
+（你不用打开面板就能看见那几个目录里有什么）。一行一条技能，每行一个「安装」按钮；
+段头有几个目录一个的开关（**看哪些目录**，关掉就不再列它里面的东西）。
 
-★ 它和「本地清单」（§3）**是同一张表**：同样的列（技能 / 来源 / 说明 / 本地 / 操作）、
-按来源分组（这边按**目录**、那边按**类别**）、点组标题折叠——两个页签是同一件事的两个来源
-（2026-10 使用者要求统一，见 D74 的后续）。
+装一条走的就是**本机目录**那条路（§3），只是额外带一个 `localdir:<技能自己的目录>` 的来源标记。
+
+`GET /api/skills/local-dirs` 只**扫**不写库；`PUT /api/workspace/skill-dirs { hidden: [...] }`
+记的是**藏起来**的那几个目录（空数组 = 全看，这是老工作区的行为；反过来存"看哪些"时，
+空数组到底是"全看"还是"全不看"说不清），存在工作区上（`hiddenSkillDirs`）。
 
 **装完就是一条普通技能**：正文落到 `~/.agentdeck/skills/<名字>/`，与其它来源完全一致
 （§2）。列表里它显示「来自本地技能目录：`<根目录>`」——那只是一条**来源标记**，不是
@@ -321,30 +323,53 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 | "在那边删了技能，这边也没了" | ❌ 库里那条照旧可用（它已经是一条独立技能） |
 | "卸载后会被扫描带回来" | ❌ 卸载就是卸载。它现在是一条普通技能，不会被自动重扫回来 |
 
+### 智能体页勾选 ⇒ 保存时「收编」
+
+智能体卡片里那份技能选择器，除了库里的技能，**还列出本机目录里还没进库的那几条**（隔一条
+横线，与「独有技能」同一做法）。勾它们**只是草稿**：整张表单点「保存」时才逐条
+`POST /api/skills/install` 收编进库，再把新 id 挂到这个智能体上（使用者定："保存整张表单时
+才收编"，这样取消表单不会在库里留垃圾副本）。
+
+- 一条装不进来 ⇒ **整张表单不保存**，正文里说清是哪条、哪个目录、服务端那句话；
+- 只有勾选也算"有改动"（否则「保存」一直是灰的：勾了、点了、什么都没发生——探针
+  `agents.localSkillPickRegisters` 把这件事钉住）；
+- 收编进来的就是普通库技能 ⇒ 立刻从那一段消失，重扫之后也不会再出现。
+
 ⚠️ **2026-10 之前这里是自动对账**（勾选目录 ⇒ 每次读列表把内容读进库）。那套撤掉了（D73）：
 它带来一串特例（`localdir:` 的记录不落盘、`ReconcileReport`、"来源目录还勾着且文件还在"
 才算可选……），而使用者要的只是"像装别的 skill 那样装一下"。
 
-### 内置候选与规则
+### 三个目录、同名合并、跳过都有原因
 
 | 候选 | 路径 | 形状 |
 |---|---|---|
 | Claude Code | `~/.claude/skills` | 扁平：`<名字>/SKILL.md` |
 | Codex | `~/.codex/skills` | **多一层**：实测是 `.system/<名字>/SKILL.md` |
-| Cursor | `~/.cursor/skills` | 扁平 |
 | AGENTS 约定目录 | `~/.agents/skills` | 扁平 |
 
-候选表是内置的（`localSkillDirCandidates()`）；**不再持久化自定义目录**——要装任意路径的技能，
-用「路径 / GitHub」页签（那条路本来就在）。
+★ D426 使用者定的口径（"只保留 .claude / .codex / .agents"）：候选就是**这三个**，
+`.cursor/skills` 那一档撤了（`localSkillDirCandidates()` 里留着怎么恢复的注释）。
+候选表是内置的，**不再持久化自定义目录**——要装任意路径的技能，用面板里「路径 / GitHub」页签。
+
+两条按名字来的规则（都是使用者定的，见 D426）：
+
+- **同名跨目录 ⇒ 合成一行**，装的是**最近改过的那一份**（`SKILL.md` 的 mtime，读不到退到技能
+  目录本身的 mtime）。另一份不会被丢掉不提：行上写着"另有 N 个目录里也有"（悬停/展开能看到
+  是哪些目录），因为"我这台机器上明明有两份"这件事必须给个交代。
+- **库里已经有同名的那条 ⇒ 整条不列**（"agentdeck 下有同名，就不用显示其他目录下的内容了"）。
+  所以**没有"已安装"这种半状态**，也没有"替换"按钮——收编进来的技能立刻从这一段消失，
+  想再装一次就去库里卸载它。
 
 - 扫描深度 **2 层**（所以 Codex 的 `.system/` 那一层能认出来）、最多 **200 个** skill；
 - 跳过 `.git`、`node_modules`、`.github`、`__pycache__`、`.venv`、`venv`；
 - **符号链接不跟随**（与 `skill-source.ts` 同一条规矩：既可能指到技能目录外面，也可能成环）
   ——但**会如实报出来**（"跳过：`<名字>`（符号链接，未跟随）"）。静默跳过会让界面上的
   "里面 1 个" 与 Finder 里的 2 个对不上，而使用者只能去猜；
-- 扫到却没有 `SKILL.md` 的目录、读不进来的技能，都进该目录的「跳过」列表并**带上原因**；
-- 目录不存在 / 读不了：`error` 字段如实说（**不是**"里面没有技能"）；
-- ⚠️ 列表里的「已安装」标记 = 库里有没有同名（同名 = 同一条技能）的技能（现算，不缓存）。
+- 扫到却没有 `SKILL.md` 的目录、读不进来的技能，都在这一段末尾的「跳过」里**带上原因**
+  （以及是**哪个目录**的）；
+- 目录不存在 / 读不了：`error` 字段如实说（**不是**"里面没有技能"），开关旁边会说读不了；
+- ⚠️ 这一段每次现扫（服务端有 5 秒缓存，**装/卸之后立刻失效**）——所以"刚装完还在这儿列着"
+  这种事不会发生。
 
 ---
 
@@ -355,7 +380,7 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 | "目录里明明有东西，界面说没有 skill" | 那个目录里没有 `SKILL.md`。**没有它就不是技能**（空目录、只有 README 的目录都算） |
 | "它说找不到 SKILL.md，可我看着就是 `SKILL.md`" | 大小写。macOS 文件系统默认不分大小写，`skill.md` 能被碰巧读到——平台会明确点出"你那个是 `skill.md`，要求的是大写 `SKILL.md`" |
 | "我删了源目录的文件，库里还在" | 正常。**所有**来源装进来时都会**把内容复制到 `~/.agentdeck/skills/<名字>/`**，源目录后来变了不影响库里（要改就改库里那份，或重装）。**没有例外**（`localdir:` 也一样，见 §6） |
-| "从本地安装后，在源目录里改了它，注入的还是旧的" | 装完那份是**我们自己的副本**。改 `~/.agentdeck/skills/<名字>/`（磁盘为准），或回「从本地安装」页签**再装一次**（见 §6） |
+| "从本地安装后，在源目录里改了它，注入的还是旧的" | 装完那份是**我们自己的副本**（收编是**快照**，不跟着源目录变）。改 `~/.agentdeck/skills/<名字>/`（磁盘为准），或先卸载再回来装一次（见 §6） |
 | "注入时报『技能「X」的正文是空的，拒绝注入』" | 你手删了 `~/.agentdeck/skills/<名字>/`（或里面的 `SKILL.md`）。索引记录还在、内容没了——平台**拒绝**用一个空技能，而不是静默注入一个空的。重新安装这个技能即可 |
 | "卸载按钮点不动 / 点了被拒" | 还有智能体挂着它。提示里会点名是谁；若挂着的是"判断依据还来自这条 skill"的审核者，先在它详情页按「把这份判断依据并进「指令」」 |
 | "装 GitHub 的私有仓库失败" | 设 `AGENTDECK_GITHUB_TOKEN`；另外**只支持那三个 GitHub 主机**，别的域名会被拒 |
@@ -371,7 +396,7 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 | 实体与字段 | `packages/protocol/src/entities.ts`（`Skill`、`Agent.skillIds`、`Agent.reviewStandard`、`AgentGroup.allowedActions`） |
 | 从路径 / GitHub 解析与限额 | `packages/skill-source/src/skill-source.ts` |
 | 本地安装清单：读、校验、算名字 | `apps/daemon/src/skill-list.ts`（自带清单在 `apps/daemon/catalog/skills.json`） |
-| 从本地安装：候选、扫描（**只读**，无对账） | `apps/daemon/src/local-skill-dirs.ts` |
+| 从本地安装：三个候选目录、扫描（**只读**，无对账）、同名合并取最近改过的那份 | `apps/daemon/src/local-skill-dirs.ts` + `apps/daemon/src/server.ts`（`GET /api/skills/local-dirs`、`PUT /api/workspace/skill-dirs`） |
 | 注入（写文件、归属清单、冲突、清理） | `packages/agent-core/src/skill-injection.ts` |
 | frontmatter 归一化 | 同上（`normalizeSkillFrontmatter`） |
 | 工作目录怎么算出来的 | `apps/daemon/src/workdir.ts`（`defaultWorkRoot`、`resolveWorkDir`） |
@@ -379,4 +404,4 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 | 落在磁盘上的布局 | `packages/store-file/src/file-store.ts`（文件头有完整目录树） |
 | 技能内容落盘 / 回读 / 删目录 | `packages/store-file/src/skill-files.ts`（`<skillsRoot>/<名字>/`）；`FileStore.open` 里的 `#migrateSkillsToDisk` 负责老记录一次性迁移 |
 | 运行时怎么投递技能 | `packages/agent-core/src/runtime-table.ts`（每个 runtime 的 `skills` 字段） |
-| 测试 | `packages/skill-source/src/skill-source.test.ts`、`packages/store-file/src/file-store.test.ts`（落盘/回读/卸载/迁移，含老 `localdir:` 记录迁移落盘）、`apps/daemon/src/skills-install.test.ts`（装进来的文件真落在 skillsRoot 下、磁盘为准、`path` 来源带 `sourceRef`）、`apps/daemon/src/local-skill-dirs.test.ts`（扫描）、`apps/daemon/src/skills-local-dirs-api.test.ts`（扫描 → 安装 → 落盘 → 挂给智能体）、`apps/daemon/src/skill-list.test.ts`、`apps/daemon/src/skills-install-list-api.test.ts`、`packages/agent-core/src/skill-injection.test.ts`（空正文守卫） |
+| 测试 | `packages/skill-source/src/skill-source.test.ts`、`packages/store-file/src/file-store.test.ts`（落盘/回读/卸载/迁移，含老 `localdir:` 记录迁移落盘）、`apps/daemon/src/skills-install.test.ts`（装进来的文件真落在 skillsRoot 下、磁盘为准、`path` 来源带 `sourceRef`）、`apps/daemon/src/local-skill-dirs.test.ts`（扫描）、`apps/daemon/src/skills-local-dirs-api.test.ts`（扫描 → 安装 → 落盘 → 挂给智能体；同名合并取最近改过的、藏起来就不列、装完不再列）、`apps/daemon/src/skill-list.test.ts`、`apps/daemon/src/skills-install-list-api.test.ts`、`packages/agent-core/src/skill-injection.test.ts`（空正文守卫） |

@@ -37,6 +37,12 @@ import type { Skill } from '@agentdeck/protocol'
  *    这里不另立一套；
  * 2. **扫描一律只读**：这里不写库、不落盘。装是 `POST /api/skills/install`
  *    那条路的事（它复用 `resolveLocalPath`，所以"是不是一个技能"只有一处判据）。
+ *
+ * ★ D426（使用者："技能列表可以看到 ~/.agents/skills 下的 skill，智能体选中之后自动
+ *   复制到 .agentdeck 目录中（这样可以防止被删除）"）：规矩没变，变的是**入口**——
+ *   这些技能现在直接列在技能页主列表下方（不再有单独的「从本地安装」页签），
+ *   而且**同名合成一条、装"最近改过的那一份"**（见 `ScannedSkillDir.updatedAt`）。
+ *   仍然是"点一下才装"：智能体那边勾上一条磁盘技能时，界面先装再存（一次保存 = 一次收编）。
  */
 
 /**
@@ -89,7 +95,14 @@ export function localSkillDirCandidates(home: string = homedir()): LocalSkillDir
   return [
     { id: 'claude', path: join(home, '.claude', 'skills') },
     { id: 'codex', path: join(home, '.codex', 'skills') },
-    { id: 'cursor', path: join(home, '.cursor', 'skills') },
+    /*
+     * ⚠️ ★ D426（使用者定："现在支持这 3 个目录（.claude / .codex / .agents）"）：
+     *   这里原有一行 `{ id: 'cursor', path: ~/.cursor/skills }`，**整条删掉**。
+     *   删的是"扫它、列它"这件事，不是能力：`.cursor/skills` 里那两份（实测
+     *   `browser-use` 已在库里、`research` 本来就被跳过）在库里/在别处都还在。
+     *   将来要恢复，把下面这一行加回来即可（其余代码不用动——候选表就是唯一出处）：
+     *     { id: 'cursor', path: join(home, '.cursor', 'skills') },
+     */
     { id: 'agents', path: join(home, '.agents', 'skills') },
   ]
 }
@@ -104,6 +117,16 @@ export interface ScannedSkillDir {
   rel: string
   /** 往下第几层（0 = 根目录的直接子目录）。 */
   depth: number
+  /**
+   * ★ D426：这一份**最近被改动的时间**（毫秒），`SKILL.md` 的 mtime（读不到就退到
+   * 技能目录本身的 mtime，再读不到就是 0）。
+   *
+   * 为什么要它：同一个名字可能在两个目录里各有一份（实测
+   * `reverse-engineer-anything` 在 `~/.agents/skills` 与 `~/.claude/skills`），
+   * 而界面把同名合成一行、**装"最近改过的那一份"**（使用者定）。判据必须在扫描时
+   * 就摆在手里，不能等界面再 stat 一遍——那是第二处规则。
+   */
+  updatedAt: number
 }
 
 export interface ScanResult {
@@ -112,13 +135,31 @@ export interface ScanResult {
   /**
    * 看到但**没当成技能**的目录：没有 SKILL.md，或者太深。
    *
-   * ★ 必须如实报出来。使用者打开「从本地安装」，那里有一个 `baoyu-markdown-to-html/`
+   * ★ 必须如实报出来。使用者打开技能页那一段时，那里有一个 `baoyu-markdown-to-html/`
    *   空目录（实测）——不说的话，他会以为"目录里明明有，怎么少了一个"，然后去
    *   查是不是权限问题。
    */
   skipped: Array<{ rel: string; reason: string }>
   /** 根目录本身读不了（不存在 / 没权限）。null = 读到了。 */
   error: string | null
+}
+
+/**
+ * 一份技能"最近改过"的时间：**优先 `SKILL.md`**，读不到退到技能目录本身，再读不到就 0。
+ *
+ * 为什么不直接用技能目录的 mtime：目录的 mtime 只在**增删条目**时变——改正文不动它。
+ * 而"最近修改的那一份"要回答的是"哪份内容更新"，只有 `SKILL.md` 说得准。
+ */
+async function mtimeOf(dir: string): Promise<number> {
+  try {
+    return (await stat(join(dir, 'SKILL.md'))).mtimeMs
+  } catch {
+    try {
+      return (await stat(dir)).mtimeMs
+    } catch {
+      return 0
+    }
+  }
 }
 
 /**
@@ -159,7 +200,13 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
     // `references/`、`scripts/` 里再出现 SKILL.md 也不该被当成第二个技能）
     const hasSkillMd = entries.some((e) => e.isFile() && e.name === 'SKILL.md')
     if (hasSkillMd && depth >= 1) {
-      found.push({ dir, name: rel.split('/').pop() ?? rel, rel, depth })
+      found.push({
+        dir,
+        name: rel.split('/').pop() ?? rel,
+        rel,
+        depth,
+        updatedAt: await mtimeOf(dir),
+      })
       return
     }
 
@@ -215,3 +262,75 @@ export function sourceDirOf(skill: Skill): string | null {
   const ref = skill.sourceRef ?? ''
   return ref.startsWith(LOCAL_DIR_SOURCE_PREFIX) ? ref.slice(LOCAL_DIR_SOURCE_PREFIX.length) : null
 }
+
+/**
+ * ══════════════════════════════════════════════════════════════════
+ * `GET /api/skills/local-dirs` 的回应形状（D426 之后）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 为什么要改形状（不是"顺手重构"）：D426 之前这份数据是**按目录分组**给页签用的
+ * （`dirs[].skills[]`）；现在它是主列表下方的一段，而且**同名要合成一条、
+ * 跨目录比较"哪份最近改过"**——跨目录的东西装在"某个目录"的格子里根本放不下
+ * （首选那份在 A、次选在 B，分组视图只能把它归给一个目录，另一个就得藏起来）。
+ * 所以改成：目录元数据一张平表 + 技能一张平表 + 跳过清单一张平表，三者的关系靠
+ * `dir` / `sourceRef` 字段对上。
+ */
+export interface LocalSkillScanDirState {
+  /** 稳定 id（`claude` / `codex` / `agents`），显示名在界面词表里。 */
+  id: string
+  /** 绝对路径。 */
+  path: string
+  /**
+   * 这个目录**现在显示不显示**（`Workspace.visibleSkillDirs`；空 = 全显示）。
+   *
+   * ★ 开关本该跟"显示"一起给：界面要能画出三个勾选框，而"看不见的目录"仍然要
+   *   出现在这张表里（否则关掉之后连开关本身都消失了，就再也打不开了）。
+   */
+  visible: boolean
+  /** 这个目录现在存在吗（不存在 = 那个工具没装，或没建过技能目录）。 */
+  exists: boolean
+  /** 目录本身读不了的原因（不存在 / 没权限）；`null` = 读到了。 */
+  error: string | null
+}
+
+/** 别处还有同名一份（进不了"首选"，但界面要能说清"另有 N 个目录里也有"）。 */
+export interface LocalSkillScanAlsoIn {
+  dir: string
+  rel: string
+  sourceRef: string
+  updatedAt: number
+}
+
+/** 本机某个目录里发现的一个技能（同名已合成一条）。 */
+export interface LocalSkillScanEntry {
+  /** 装到库里时的 name（走与安装同一条解析规则得出）。 */
+  name: string
+  /** `SKILL.md` frontmatter 里的用途说明。 */
+  description: string | null
+  /** **首选**那一份的目录 = 最近改过的那个（装的时候就是它）。 */
+  dir: string
+  /** 首选那一份在根目录里的相对路径（`.system/skill-creator` 这种）。 */
+  rel: string
+  /** 装的时候原样传回：`localdir:<dir>`。 */
+  sourceRef: string
+  /** 首选那一份的 `SKILL.md` mtime（毫秒）。 */
+  updatedAt: number
+  /** 别的目录里也有同名——按 `updatedAt` 从新到旧。 */
+  alsoIn: LocalSkillScanAlsoIn[]
+}
+
+export interface LocalSkillScanPayload {
+  /** **所有**候选目录（可见的与不可见的都在，界面靠 `visible` 画开关）。 */
+  dirs: LocalSkillScanDirState[]
+  /**
+   * 可装的那些。
+   *
+   * ⚠️ **库里已有同名的条目不会出现在这里**——D426 使用者定："如果 agentdeck 下有同名，
+   *   就不用显示其他目录下的内容了"。所以界面上这一段只可能是"库里还没有的技能"，
+   *   装完那一条就整条消失（不需要"已安装/禁用"那种半状态）。
+   */
+  skills: LocalSkillScanEntry[]
+  /** 看到但没当成技能的东西（带上是哪个目录）。 */
+  skipped: Array<{ dir: string; rel: string; reason: string }>
+}
+

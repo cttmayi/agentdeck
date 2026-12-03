@@ -369,6 +369,22 @@ export const agentsText = {
    *   现在压成一行，**细节进 `title`**（要查的人悬停就有，不用查的人不占版面）。
    */
   'agents.noSkillsOption': { zh: '（还没有技能）', en: '(No skills yet)' },
+  /**
+   * ★ D426（使用者："智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中，
+   *   这样可以防止被删除"）：勾选的是**本机目录里还没进库的那一条**，保存时才收编。
+   *
+   * 这句只说**失败为什么失败**（哪条、哪个目录、服务端那句话）——不解释"什么叫收编"，
+   * 那属于界面这块区域的常驻说明，而这一格按纪律不该多说话。
+   */
+  /** 那几个目录读不了——这一格会看起来"库里就这些"，所以要说一句（不是灰字）。 */
+  'agents.localSkillScanFailed': {
+    zh: '读不到本机技能目录：{error}（这一格这次只列库里已有的技能）',
+    en: 'Could not read the local tool skill folders: {error} (this cell only lists library skills this time)',
+  },
+  'agents.localSkillCopyFailed': {
+    zh: '「{name}」没能收编进技能库（{dir}）：{reason}，这张表单没有保存。',
+    en: '“{name}” could not be copied into the skill library ({dir}): {reason} — this form was not saved.',
+  },
   /*
    * ⚠️ 2026-11（S4，D127）：这里原来是两条"审核者的技能提示"（`reviewerSkillsHint*`，
    *   只在选了审核角色时出现）。**角色退场** ⇒ 合并成一条通用说法 `executorSkillsHint`。

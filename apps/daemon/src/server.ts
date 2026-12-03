@@ -42,6 +42,8 @@ import {
   scanSkillDir,
   sourceDirOf,
   type LocalSkillDirCandidate,
+  type LocalSkillScanEntry,
+  type LocalSkillScanPayload,
 } from './local-skill-dirs.ts'
 import {
   LOCAL_PROTOCOL_VERSION,
@@ -2025,6 +2027,29 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       else res.end()
     })
   })
+
+  /**
+   * ★ D426：「本机目录里的技能」扫描结果的短缓存。
+   *
+   * 为什么需要：这个一进来就要扫 3 个目录的地方从"页签切过来才扫"变成了**技能页
+   * 一打开就扫**（列表下方那一段与目录开关都在同一屏）。扫描本身是只读浅扫（最多
+   * 两层、上限 200 条），但它在网络盘/挂载目录上会真的慢，而这一页每次挂载都会读一遍。
+   *
+   * 三条规矩：
+   *   · 键 = workspace + 可见目录集合 + 候选表路径 —— 三者任一变了就是另一份数据；
+   *   · 活 5 秒 —— 使用者在 Finder 里放了新技能，最多等这一下；
+   *   · **装/卸载技能立刻失效** —— 装完那一条本来要立刻从这一段消失，等 5 秒会被
+   *     当成"装了没生效"（这个仓库最怕的那种"界面不跟数据走"）。
+   *
+   * ⚠️ 变量在 daemon 工厂里而不是模块级：同一个测试进程里会起好几个 daemon
+   *   （不同数据目录/不同夹具目录），模块级缓存会让它们互相喂对方的数据。
+   */
+  let localSkillScanCache: {
+    key: string
+    at: number
+    payload: LocalSkillScanPayload
+  } | null = null
+  const LOCAL_SKILL_SCAN_TTL_MS = 5_000
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
         /**
@@ -5858,67 +5883,175 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
-    // ── 「从本地安装」（技能页页签）──
+    // ── 「本机目录里的技能」（技能页主列表下方那一段）──
     //
-    // 扫内置的候选目录（claude / codex / cursor / agents），把里面发现的技能列出来，
-    // 由使用者**逐条显式安装**（走 `POST /api/skills/install`）。
+    // 扫内置的候选目录（claude / codex / agents），把里面发现的技能列出来，由使用者
+    // **逐条显式安装**（走 `POST /api/skills/install`）。智能体那边勾一条磁盘技能时走的
+    // 也是这条安装路（保存时先装、再挂，见 `AgentForm.svelte` 的 `installPendingLocal()`）。
     //
-    // ★ 这条接口**只读、无副作用**。2026-10 之前它是"勾上目录 ⇒ 每次读列表自动把
-    //   里面的技能对账读进库"；那套已撤，见 D73。装不装由使用者点，扫只负责"看
-    //   现在有什么"——所以它不写库、不改工作区，扫完就返回。
+    // ★ 这条接口**只读、无副作用**（除了那张 5 秒扫描缓存）。2026-10 之前它是"勾上
+    //   目录 ⇒ 每次读列表自动把里面的技能对账读进库"；那套已撤，见 D73。装不装由使用者
+    //   点（或由智能体的勾选触发），扫只负责"现在有什么"。
     //
-    // 候选目录是**内置表**，只给路径与 id：显示名在界面词表里（`skills.dirTool*`）
+    // ★★ D426 改了它的**形状与口径**（使用者："技能列表中看见这些目录里的 skill，而且
+    //   可以设定可以看到哪些目录；智能体选中之后自动复制到 .agentdeck 目录中"）：
+    //   · 按 `Workspace.hiddenSkillDirs` 过滤（空 = 全看），但**目录表永远是全的**——
+    //     否则关掉一个目录之后，连那个开关都从界面上消失，再也打不开；
+    //   · **库里已有同名的整条不列**（使用者定："agentdeck 下有同名，就不用显示其他
+    //     目录下的内容了"）。于是这一段只包含"库里还没有的"，装完那一条就消失
+    //     （不需要"已安装/禁用"那种半状态）；
+    //   · **同名跨目录合成一条**，装的是**最近改过的那一份**（`updatedAt` = `SKILL.md`
+    //     的 mtime），其余目录写进 `alsoIn`。为什么合成：同名两条在界面上就是两个长得
+    //     一样、点哪个都不知道差别在哪的行，而使用者真正要的是"就装它"。
+    //
+    // 候选目录是**内置表**，只给路径与 id：显示名在界面词表里（`skills.dirsTool*`）
     // ——daemon 的字符串不翻译，把中文写在这里等于让这个功能只有一种语言。
     if (req.method === 'GET' && path === '/api/skills/local-dirs') {
-      const installed = new Set((await store.listSkills(workspaceId)).map((s) => s.name))
       const candidates = (options.skillDirCandidates ?? localSkillDirCandidates)()
-      const dirs = []
+      const workspace = await store.getWorkspace(workspaceId)
+      const hiddenIds = new Set(workspace?.hiddenSkillDirs ?? [])
+      const cacheKey = [
+        workspaceId as string,
+        [...hiddenIds].sort().join(','),
+        candidates.map((c) => `${c.id}=${c.path}`).join(','),
+      ].join('|')
+      const scannedAt = Date.now()
+      const cached = localSkillScanCache
+      if (cached && cached.key === cacheKey && scannedAt - cached.at < LOCAL_SKILL_SCAN_TTL_MS) {
+        sendJson(res, 200, cached.payload)
+        return
+      }
+
+      const installed = new Set((await store.listSkills(workspaceId)).map((s) => s.name))
+      const dirs: LocalSkillScanPayload['dirs'] = []
+      /**
+       * 同名候选先攒在一起，**全部目录扫完再定"首选那一份"**。
+       *
+       * ⚠️ 不能边扫边定：首选是跨目录比较 mtime 得出的，第 2 个目录里可能有更新的一份，
+       *   而第 1 个目录先扫到。
+       */
+      const byName = new Map<string, LocalSkillScanEntry[]>()
+      const skipped: LocalSkillScanPayload['skipped'] = []
+
       for (const candidate of candidates) {
+        const visible = !hiddenIds.has(candidate.id)
         const scan = await scanSkillDir(candidate.path)
-        const skills = []
+        dirs.push({
+          id: candidate.id,
+          path: candidate.path,
+          // ★ 不可见的目录也要列出来（界面靠这个字段画开关），只是不扫它里面的东西。
+          visible,
+          exists: scan.error === null,
+          // 目录本身读不了（不存在 / 没权限）⇒ 说清是哪个目录、为什么
+          error: scan.error,
+        })
+        if (!visible) continue
         // ★ 「看到但没当成技能」的东西要跟着走，而且**要一直跟着**：实测
         //   `~/.claude/skills` 里有一个没有 SKILL.md 的空目录，界面上要是只说
         //   "这里 1 个技能"，使用者打开 Finder 数出两个，就会去查权限、查扫描是不是
         //   坏了——真正的原因（"那个没有 SKILL.md，所以它不是技能"）一个字都没说。
-        const skipped = [...scan.skipped]
+        //   ★ D426：现在它带着**是哪个目录**（列表不再按目录分组，没有那一层可依赖）。
+        for (const s of scan.skipped) {
+          skipped.push({ dir: candidate.path, rel: s.rel, reason: s.reason })
+        }
         for (const found of scan.found) {
           // ★ 每个发现的技能都走**安装同一条解析**（`resolveLocalPath`）来拿 name 与
           //   description——不能在这儿自己算一遍 name：那样"扫描显示的 name"和
           //   "装进来后的 name"就各有一处规则，迟早分叉（界面显示装 A，库里出现 B）。
           try {
             const resolved = await resolveLocalPath(found.dir)
-            skills.push({
+            const group = byName.get(resolved.name) ?? []
+            group.push({
               name: resolved.name,
-              // 相对根目录的路径（`.system/skill-creator` 这种）——界面按它分组
-              rel: found.rel,
-              dir: found.dir,
               description: extractSkillMeta(resolved.body).description ?? null,
-              // 库里已经有同 name 的 ⇒ 界面显示「已安装」并禁用按钮
-              installed: installed.has(resolved.name),
+              dir: found.dir,
+              rel: found.rel,
+              sourceRef: `${LOCAL_DIR_SOURCE_PREFIX}${found.dir}`,
+              updatedAt: found.updatedAt,
+              alsoIn: [],
             })
+            byName.set(resolved.name, group)
           } catch (err) {
             // 解析不了 ⇒ 如实说出来（"看到了但装不了"），不静默略过
             skipped.push({
+              dir: candidate.path,
               rel: found.rel,
               reason: err instanceof SkillSourceError ? err.message : String(err),
             })
           }
         }
-        dirs.push({
-          id: candidate.id,
-          path: candidate.path,
-          // 装的时候原样带回：`source:{kind:'path', path:<技能目录>, sourceRef:<这里>}`
-          sourceRef: `${LOCAL_DIR_SOURCE_PREFIX}${candidate.path}`,
-          exists: scan.error === null,
-          // 目录本身读不了（不存在 / 没权限）⇒ 说清是哪个目录、为什么
-          error: scan.error,
-          skills,
-          skipped,
-        })
       }
-      sendJson(res, 200, { dirs })
+
+      const skills: LocalSkillScanEntry[] = []
+      for (const [name, group] of byName) {
+        // 库里已有同名 ⇒ 整条不列（D426，使用者定）
+        if (installed.has(name)) continue
+        /**
+         * 「最近改过的那一份」：`updatedAt` 大者优先；**同一时刻**（夹具里常见，因为
+         * 文件是一次写出来的）就用目录路径排序兜底——这条规则的全部价值是**确定性**，
+         * 不能变成"谁的 readdir 先回来就选谁"。
+         */
+        const byRecency = [...group].sort(
+          (a, b) => b.updatedAt - a.updatedAt || a.dir.localeCompare(b.dir),
+        )
+        const chosen = byRecency[0]!
+        const alsoIn = byRecency
+          .slice(1)
+          .map((one) => ({
+            dir: one.dir,
+            rel: one.rel,
+            sourceRef: one.sourceRef,
+            updatedAt: one.updatedAt,
+          }))
+        skills.push({ ...chosen, alsoIn })
+      }
+      skills.sort((a, b) => a.name.localeCompare(b.name))
+
+      const payload: LocalSkillScanPayload = { dirs, skills, skipped }
+      localSkillScanCache = { key: cacheKey, at: scannedAt, payload }
+      sendJson(res, 200, payload)
       return
     }
+
+    // ── 可见目录设置（D426）──
+    //
+    // `PUT /api/workspace/skill-dirs { hidden: string[] }` —— 技能页那一段「本机目录里的
+    // 技能」不看哪几个目录。
+    //
+    // ★ 写**藏起来**的而不是"看哪些"：空数组 = 全看（老工作区的行为），"一个都不看" =
+    //   三个 id 全在里面。反过来存"看哪些"时，空数组到底是"全看"还是"全不看"说不清。
+    //
+    // ⚠️ 校验严格（与 `--sandbox` / `PUT /api/workspace/github-proxy` 同一口径）：不认识的
+    //   id 一律 400 并把认识的列出来——一个拼错的 id 静默存进去，等于"关了却照样显示"。
+    if (req.method === 'PUT' && path === '/api/workspace/skill-dirs') {
+      const body = (await readJsonBody(req)) as Record<string, unknown>
+      const raw = body['hidden']
+      if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string')) {
+        sendJson(res, 400, { error: `hidden 必须是字符串数组（收到 ${JSON.stringify(raw)}）` })
+        return
+      }
+      const candidates = (options.skillDirCandidates ?? localSkillDirCandidates)()
+      const known = new Set(candidates.map((c) => c.id))
+      const hidden = [...new Set((raw as string[]).map((v) => v.trim()).filter((v) => v !== ''))]
+      const unknown = hidden.find((id) => !known.has(id))
+      if (unknown !== undefined) {
+        sendJson(res, 400, {
+          error: `不认识的目录 id：${unknown}（可用的：${[...known].join(', ')}）`,
+        })
+        return
+      }
+      const workspace = await store.getWorkspace(workspaceId)
+      if (!workspace) {
+        sendJson(res, 404, { error: `workspace 不存在：${workspaceId}` })
+        return
+      }
+      await store.insertWorkspace({ ...workspace, hiddenSkillDirs: hidden, updatedAt: Date.now() })
+      // 目录集合变了 ⇒ 刚才那份扫描结果不再是这一屏的数据（别让 5 秒缓存撑着旧口径）
+      localSkillScanCache = null
+      sendJson(res, 200, { hidden })
+      return
+    }
+
     // ── 安装 skill（FR-AGENT-09/10/11）──
     //
     // ══════════════════════════════════════════════════════════════════
@@ -5959,6 +6092,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         now: Date.now(),
       })
       // ★ D288：技能生成者的那两份是**独有技能** ⇒ 装/卸库技能不再影响它，无需对齐。
+      // ★ D426：装进来的技能若本来列在「本机目录里的技能」那一段，它必须**立刻**从
+      //   那一段消失（缓存不失效就会撑着旧口径，看起来像"点了装但没生效"）。
+      localSkillScanCache = null
       sendJson(res, 201, outcome)
       return
     }
@@ -6155,6 +6291,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const removed = await store.deleteSkill(skillId)
+      // ★ D426：卸掉之后那条若还躺在某个本机目录里，它要重新出现在「本机目录里的技能」
+      //   那一段（同样不能等缓存自然过期）。
+      localSkillScanCache = null
       sendJson(res, 200, { removed, name: skill.name })
       return
     }
@@ -6270,6 +6409,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
 
       // ★ D288：同上一处——装/卸库技能不再影响技能生成者（它的是独有技能）。
+      // ★ D426：装/卸之后「本机目录里的技能」那一段要立刻跟着变（见另一处同名字的那行）。
+      localSkillScanCache = null
       sendJson(res, outcome.installed.length > 0 ? 201 : 200, {
         ...outcome,
         // 来源解析的**过程与结果**要如实回报：使用者得知道

@@ -1670,13 +1670,19 @@
            *   量两件：同一列相邻两项的**竖直间隙**、以及每个选项的实际高度（被拉开就会很高）。
            */
           const opts = [...card.querySelectorAll('.skill-picker .skill-option')]
-          const optRects = opts.map((el) => csOf(el))
+          const optRects = opts.map((el) => ({ el, ...csOf(el) }))
           // 两列网格：**按左边缘分列**再比同一列里相邻两项的竖直间隙
           //（第一版拿"下标相邻的两项"比，而它们在左右两列里交替 ⇒ 一个间隙都没比到，
           //  判据于是靠"项高 ≤40"兜底，而项高跟"行被拉伸"不是一回事）
+          //
+          // ⚠️ D426：选择器里现在有**两组**技能——库里的（`.skill-picker` 直接子项）与
+          //   本机目录里还没进库的（`.local-skill-options` 里的，隔一条横线）。
+          //   分列时把"哪一组"一起算进 key，否则两组的交界处会被当成"被行拉伸"
+          //   （那里本来就该有一段距离，是横线，不是空白）。
           const columns = new Map()
           for (const r of optRects) {
-            const key = Math.round(r.left)
+            const group = r.el.closest('.local-skill-options') ? 'local' : 'shared'
+            const key = `${group}@${Math.round(r.left)}`
             const list = columns.get(key) ?? []
             list.push(r)
             columns.set(key, list)
@@ -3661,6 +3667,21 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * 量三件：`.main` 的纵向是不是可滚（不是 hidden）、内容比视口高时能不能滚到底、
          * 滚到底之后最后一行**真的在可见区里**（"看不到下面的内容"说的就是最后这件）。
          */
+        /**
+         * ★★ D426：技能页现在有**两张表**——主列表（技能库）+ 列表下方「本机目录里的技能」
+         *   那一段（`[data-local-skills]` 里也有一张 `<Table>`）。
+         *
+         *   原来这里所有判据都写 `.main table`：两张表一起数 ⇒ 「列集合 = 技能/说明/更新于/操作」
+         *   量成 7 列（第二张表把自己的表头也算进来了）、「行数」多出几条、`rowOfSlug('probe-skill')`
+         *   仍然找得到但「最后一行」成了本机那一段的最后一行。所以先钉住"主列表那张表"。
+         *
+         *   判据认哪个表：`.main` 里**不在** `[data-local-skills]` 里的第一张表。不按"第一张/
+         *   最后一张"：本机那一段的位置以后还可能挪（挪到上面去就全错位了）。
+         */
+        const mainSkillTable = () => {
+          const localTable = d().querySelector('[data-local-skills] table')
+          return [...d().querySelectorAll('.main table')].find((t) => t !== localTable) ?? null
+        }
         facts['skills.pageScroll'] = (() => {
           const main = d().querySelector('main.main')
           if (main === null) return null
@@ -3675,8 +3696,21 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const canOverflow = main.scrollHeight - main.clientHeight
           main.scrollTop = main.scrollHeight
           const reachedBottom = main.scrollTop
-          const rows = [...d().querySelectorAll('.main table tbody tr')]
-          const last = rows.at(-1) ?? null
+          /*
+           * ★ D426：技能页最底下现在是「本机目录里的技能」那一段（**另一张表**），所以
+           *   "滚到底之后最后一行的内容看得见"要量**整页最后一张表的最后一行**——那才是
+           *   使用者滚到底想看的东西。原来这里量的是"主列表最后一行"，那一段加上来之后
+           *   它滚到底时早已不在视口里（判据因此红，而界面其实是对的）。
+           *   行数仍然只数**主列表**（那格数是另一件事）。
+           */
+          const tables = [...d().querySelectorAll('.main table')]
+          const lastTable = tables.at(-1) ?? null
+          // ⚠️ `NodeList` **没有** `.at()`（那是 Array 的）——第一版这么写的，探针当场
+          //   抛 `lastTable?.querySelectorAll(...).at is not a function`，后半程一个字都
+          //   没量到（而外层只看到"探针自身异常"）。老老实实取最后一个下标。
+          const lastRows = lastTable?.querySelectorAll('tbody tr') ?? []
+          const last = lastRows.length > 0 ? lastRows[lastRows.length - 1] : null
+          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])]
           const lastRect = last === null ? null : last.getBoundingClientRect()
           const mainRect = main.getBoundingClientRect()
           const lastVisible =
@@ -3696,7 +3730,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
         })()
         facts['skills.noLegacyDrawerBeforeOpen'] = !d().querySelector('.drawer')
-        const skillRows = () => d().querySelectorAll('.main table tbody tr').length
+        const skillRows = () => mainSkillTable()?.querySelectorAll('tbody tr').length ?? 0
         /**
          * ★★ D184：**行级密度两档的第二档**——表格是紧凑档：数据行 `td` 上下各 12
          * （`--pad-cell`）、表头 `th` 上下各 8（`--pad-cell-head`）。表头比数据行紧一档
@@ -3728,7 +3762,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          *   表列的是"还没装的东西"，它们没有 id（还没有实体）。
          */
         facts['ids.skillsShortId'] = (() => {
-          const rows = [...d().querySelectorAll('.main table tbody tr')].filter((r) =>
+          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].filter((r) =>
             r.querySelector('code.skill-name'),
           )
           const ids = rows.map((r) => r.querySelector('[data-entity-id]')).filter(Boolean)
@@ -3756,11 +3790,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //    先匹到的是**别人**，那条没有说明 ⇒ 这条断言一直红，而界面其实是对的
         //    （诊断实测：匹到的那行原文是「chat-probe-skill聊天夹具技能 本机 …」）。
         const rowOfSlug = (slug) =>
-          [...d().querySelectorAll('.main table tbody tr')].find((r) =>
+          [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].find((r) =>
             [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === slug),
           ) ?? null
         facts['skills.descriptionDiag'] = (() => {
-          const rows = [...d().querySelectorAll('.main table tbody tr')]
+          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])]
           const row = rowOfSlug('probe-skill')
           return {
             面板开着: !!d().querySelector('.main-panel'),
@@ -3784,7 +3818,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
         })()
         // 卸载入口：README 里"没有卸载"那个缺口补上了
-        facts['skills.uninstallButtonFound'] = [...d().querySelectorAll('.main table tbody button')].some(
+        facts['skills.uninstallButtonFound'] = [...(mainSkillTable()?.querySelectorAll('tbody button') ?? [])].some(
           (b) => b.textContent.trim() === '卸载',
         )
         /**
@@ -3792,18 +3826,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * 列集合就是 **技能 / 说明 / 来源 / 更新于 / 操作**——不多不少，
          * 尤其不许再有「版本」「文件」两列。
          */
-        facts['skills.columns'] = [...d().querySelectorAll('.main table thead th')].map((th) =>
-          (text(th) ?? '').trim(),
+        // ⚠️ D426：两张表之后，列集合只许量**主列表**那张（否则第二张表的表头会被算进来）
+        facts['skills.columns'] = [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])].map(
+          (th) => (text(th) ?? '').trim(),
         )
         // ★ D69.7：技能表首列叫「技能」（不是「标识」）
         facts['skills.slugHeader'] = (() => {
-          const ths = [...d().querySelectorAll('.main table thead th')]
+          const ths = [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])]
           return ths[0] ? text(ths[0]) : null
         })()
         // ★ D69.8：首格 `▸ slug` 由 flex（.row-title）撑住、flex-wrap 必须 nowrap
         //   ——列一窄内联元素会折行，flex 不会（这就是"▸ xxx 被换行"的一劳永逸修法）
         facts['skills.slugCellFlexWrap'] = (() => {
-          const row = [...d().querySelectorAll('.main table tbody tr')].find((r) =>
+          const row = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].find((r) =>
             text(r).includes('probe-skill'),
           )
           const el = row?.querySelector('.row-title')
@@ -4033,298 +4068,131 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
         publish(false)
-        // ══════════════ 从本地安装：扫描已知目录 ⇒ 逐条装 ⇒ 能挂给智能体 ══════════════
+        // ══════════════ 本机目录里的技能：列表下方那一段（D426）══════════════
         //
         // ══════════════════════════════════════════════════════════════════
-        // 这一段原来量的是**抽屉 + 勾目录**那一套（2026-10 之前）
+        // 这一段量什么、为什么换成现在这样
         // ══════════════════════════════════════════════════════════════════
-        // 原来是：Skills 页顶栏「设置」按钮 → `.drawer` → 四个候选目录（每个一个勾选框）
-        // → 还能自己填一个路径加进去 → 勾上之后"每次读列表自动对账读进库"，然后量
-        // "本地目录来的那条技能在表里、徽标里带路径、卸载按钮置灰"。
+        // 原来量的是"安装面板里那个「从本地安装」页签"（扫目录 ⇒ 按目录分组折叠 ⇒ 逐条装）。
         //
-        // ⚠️ **那一套已经撤了（D73）**：现在扫只负责"看现在有什么"（`GET
-        //    /api/skills/local-dirs`，只读、不写库），**装不装由使用者逐条点**；也没有
-        //    "自己加一个目录"——候选目录是**内置表**（Claude Code / Codex / Cursor /
-        //    AGENTS 约定目录），显示名在界面词表里。于是：
-        //      · 顶栏没有「设置」按钮了（原来这里会因为"找不到它"而 21 条断言全空过）；
-        //      · 那一栏也不是抽屉，而是 Skills 页的**一个页签**「从本地安装」；
-        //      · 目录行上**没有勾选框**（这条现在是**要钉住**的判据，不再是缺点了）；
-        //      · 夹具那个"自己填进去的目录"根本不会被扫到（候选表是内置的），
-        //        所以"表里有 probe-local-a/b"这条断言**没法再量**——改成量真的那条路：
-        //        扫到的目录里**挑一条真的技能装进来**，再看它是不是真的落库、能不能挂。
+        // ★★ D426 使用者三句话把形状换了：
+        //   · 「技能列表可以看到 ~/.agents/skills 下的 skill」⇒ 那一段从**页签**挪到
+        //     主列表**下方**（同一屏，不再进一层面板）；
+        //   · 「可以设定可以看到哪些目录」⇒ 段头几个目录勾（写进 `hiddenSkillDirs`）；
+        //   · 「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中」⇒
+        //     逐条「安装」；智能体页那边勾选后**保存时**收编。
+        //   顺带的两个口径变化（都来自使用者的原话）：
+        //     · 库里已有同名的**不列**（"agentdeck 下有同名，就不用显示其他目录下的内容了"）；
+        //     · 同名跨目录**合成一条**，装**最近改过的那一份**。
         //
-        // ⚠️ 探针的 daemon 用 `--skills-root` 指向 `.cache/layout-probe/`，所以这次安装
-        //    只写进**临时库**（不碰 `~/.agentdeck`）；候选目录读的是本机家目录，**只读**。
-        //    机器上那几个目录里一个技能都没有时，如实上报（不许把"没东西可装"说成通过）。
+        // ⚠️ 所以这一段的宿主变了：不再是 `[data-skills-install]` 里的页签，而是
+        //    `[data-local-skills]` 那一段。**判据跟着意图走**（意图是"看得见 + 能收编"），
+        //    所以这里保留下来的意图逐条重新量了一遍，右移了宿主、没有减少。
+        //
+        // ⚠️ 夹具目录由 `--skill-scan-dirs` 指过来（见 run.mjs 的 `fixtureSkillDirs`）：
+        //    探针**不许**依赖跑探针那台机器上恰好装了什么，也不许往真实家目录写字节。
         {
           f.contentWindow.location.hash = '#/skills'
           await until(() => text(d().querySelector('.page-name')) === '技能', 60)
-          await wait(300)
-          // ⚠️ 「从本地安装」这几个页签住在**安装面板里**（`[data-skills-install] .tabs`），不是
-          //    技能页列表上的页签——要先把面板打开（顶栏主操作「安装技能」）。第一版
-          //    直接找 `.tabs .tab`，量到 0 个，整段空过（教训：选择器要照着界面上
-          //    的真实结构写，别照着自己想象的页面结构写）。
-          const localInstallBtn = [
+          await wait(400)
+
+          // 前提：顶栏那颗「安装技能」还在（安装面板是另一件事，别把它的消失当成这一段的消失）
+          facts['skills.localPanelButtonFound'] = [
             ...d().querySelectorAll('.topbar .page-actions button'),
-          ].find((b) => (text(b) ?? '').includes('安装技能'))
-          facts['skills.localPanelButtonFound'] = !!localInstallBtn
-          if (localInstallBtn) {
-            click(localInstallBtn)
-            await until(() => !!d().querySelector('[data-skills-install]'), 40)
-            await wait(300)
-          }
-          facts['skills.tabTexts'] = [...d().querySelectorAll('[data-skills-install] .tabs .tab')].map(
-            (b) => text(b),
-          )
-          // ⚠️ 用 **includes** 比，不用等号：页签里除了词条还可能带计数/角标，等号比
-          //    会在"文字对了但多一个角标"时判成"没找到"（第一版就是这么空过的）。
-          const localTab = [...d().querySelectorAll('[data-skills-install] .tabs .tab')].find((b) =>
-            (text(b) ?? '').includes('从本地安装'),
-          )
-          facts['skills.localTabFound'] = !!localTab
-          if (!localTab) {
-            errors.push('Skills 页没有「从本地安装」页签（这一段全空过）')
+          ].some((b) => (text(b) ?? '').includes('安装技能'))
+
+          const localSection = () => d().querySelector('[data-local-skills]')
+          facts['skills.localSectionFound'] = !!localSection()
+          if (!localSection()) {
+            errors.push('技能页没有「本机目录里的技能」那一段（D426 那几条全空过）')
           } else {
-            click(localTab)
-            facts['skills.localTabActive'] = await until(
-              () =>
-                [...d().querySelectorAll('[data-skills-install] .tabs .tab')].some(
-                  (b) => (text(b) ?? '').includes('从本地安装') && b.classList.contains('active'),
-                ),
-              40,
-            )
-            // 扫的是**本机**目录，要等接口回来（`$localSkillScan`）
-            await until(
-              () => d().querySelectorAll('[data-skills-install] table tr.cat-row').length > 0,
-              60,
-            )
-            await wait(300)
-            const localGroups = () => [...d().querySelectorAll('[data-skills-install] table tr.cat-row')]
-            facts['skills.localGroupCount'] = localGroups().length
-            facts['skills.localGroupLabels'] = localGroups().map(
-              (r) => text(r.querySelector('.cat-label')),
-            )
-            // ★ 每个目录都要把**路径**说清（"哪个目录"是这一页唯一的上下文）
-            facts['skills.localGroupsAllHavePath'] = localGroups().every(
-              (r) => (text(r.querySelector('.dir-group-path')) ?? '').length > 1,
-            )
-            facts['skills.localGroupPaths'] = localGroups().map((r) =>
-              text(r.querySelector('.dir-group-path')),
-            )
-            // ★★ D73 之后这里**一个勾选框都不该有**：装不装是逐条点的事，不再"勾目录
-            //    ⇒ 后台自动对账"。勾选框回来了就说明那条被撤的路又接上了。
-            // ⚠️ 只数**表里**的勾选框：面板里那颗「覆盖已存在的技能」是另一件事
-            //    （它管"同名要不要覆盖"，与"勾上目录就自动对账"无关）。第一版数了整
-            //    个面板 ⇒ 把覆盖开关也算进来 ⇒ 判据变红，而红的理由与 D73 无关。
-            facts['skills.localTabNoCheckbox'] =
-              d().querySelectorAll('[data-skills-install] table input[type=checkbox]').length === 0
-            facts['skills.localTabNoCheckboxCount'] =
-              d().querySelectorAll('[data-skills-install] table input[type=checkbox]').length
-            facts['skills.localPanelCheckboxCount'] =
-              d().querySelectorAll('[data-skills-install] input[type=checkbox]').length
-            // ★ 目录行上要有「安装」/「已安装」的分寸：折叠着的时候先说"里面几个"，
-            //   展开之后逐条给按钮（不是整目录一键装——那会把使用者没看过的也装进来）
-            facts['skills.localGroupCounts'] = localGroups().map((r) =>
-              text(r.querySelector('.cat-count')),
-            )
-            const openFirstGroup = async (row) => {
-              click(row.querySelector('.cat-toggle'))
-              return until(
-                () => !!(row.nextElementSibling && row.nextElementSibling.querySelector('code')),
-                40,
-              )
-            }
-            let expanded = null
-            for (const row of localGroups()) {
-              if (await openFirstGroup(row)) {
-                expanded = row
-                break
-              }
-            }
-            facts['skills.localGroupExpands'] = !!expanded
-            const localSkillRows = () =>
-              [...d().querySelectorAll('[data-skills-install] table tbody tr')].filter(
-                (r) =>
-                  !!r.querySelector('code') &&
-                  !!r.querySelector('button') &&
-                  !r.classList.contains('cat-row'),
-              )
-            facts['skills.localRowCount'] = localSkillRows().length
-            facts['skills.localRowsAllHaveInstallButton'] = localSkillRows().every((r) =>
-              [...r.querySelectorAll('button')].some((b) =>
-                ['安装', '已安装', '正在检查并安装…'].includes(text(b)),
-              ),
-            )
-            // ★ 真的装一条：挑第一条**还没装**的技能（已经装过的按钮是禁用的）
-            const firstInstall = [...d().querySelectorAll('[data-skills-install] table tbody tr')]
-              .filter((r) => !!r.querySelector('code'))
-              .map((r) => ({
-                slug: text(r.querySelector('code')),
-                btn: [...r.querySelectorAll('button')].find((b) => text(b) === '安装'),
-              }))
-              .find((x) => x.btn)
-            facts['skills.localInstallCandidate'] = firstInstall ? firstInstall.slug : null
-            if (firstInstall && firstInstall.btn) {
-              const installedBefore = await f.contentWindow
-                .fetch('/api/skills')
+            const apiOf = async () =>
+              await f.contentWindow
+                .fetch('/api/skills/local-dirs')
                 .then((r) => r.json())
-                .then((p) => (p.skills ?? []).map((s) => s.name))
                 .catch(() => null)
-              click(firstInstall.btn)
-              // ★ 等的是**接口上真的有了**（不是等按钮变灰——那可能只是本地状态）
-              let after = null
-              for (let i = 0; i < 60; i++) {
-                after = await f.contentWindow
-                  .fetch('/api/skills')
-                  .then((r) => r.json())
-                  .then((p) => (p.skills ?? []).map((s) => s.name))
-                  .catch(() => null)
-                if (after && after.includes(firstInstall.slug)) break
-                await wait(200)
-              }
-              facts['skills.localInstallLandedOnServer'] = !!(
-                after && after.includes(firstInstall.slug)
+            let api = await apiOf()
+            const apiSkills = () => api?.skills ?? []
+            facts['skills.localApiNames'] = apiSkills().map((x) => x.name)
+            facts['skills.localApiCount'] = apiSkills().length
+
+            const rowEls = () => [...localSection().querySelectorAll('tbody tr[data-local-skill]')]
+            const rowNames = () => rowEls().map((r) => r.getAttribute('data-local-skill'))
+            facts['skills.localRowNames'] = rowNames()
+            facts['skills.localRowCount'] = rowEls().length
+            // 每一条都有自己的「安装」（不是整目录一键装——那会把还没看过的也一起装进来）
+            facts['skills.localRowsAllHaveInstallButton'] =
+              rowEls().length > 0 &&
+              rowEls().every((r) =>
+                [...r.querySelectorAll('button')].some((b) => (text(b) ?? '').includes('安装')),
               )
-              facts['skills.localInstalledSlug'] = firstInstall.slug
-              facts['skills.localSlugWasNew'] = !!(
-                installedBefore && !installedBefore.includes(firstInstall.slug)
-              )
-              // ★ 那一条的来源徽标：本地目录来的要指回**它的来源目录**（不是一句
-              //   含糊的"本地"）——装进来的东西正文已经落在我们自己的 skills 目录下，
-              //   徽标是使用者唯一能追回去的线索。
-              const installedSkill = await f.contentWindow
-                .fetch('/api/skills')
-                .then((r) => r.json())
-                .then((p) => (p.skills ?? []).find((s) => s.name === firstInstall.slug) ?? null)
-                .catch(() => null)
-              facts['skills.localInstallSourceKind'] = installedSkill
-                ? installedSkill.source
-                : null
-              // ⚠️ 界面那枚徽标认的是 **`localDir`**（不是 `source.path`——那个字段
-              //    在库里是 null，来源目录落在 `localDir` 上）。第一版读 `source.path`：
-              //    量到 null ⇒ 下面那条永远红，而界面其实是对的。
-              facts['skills.localInstallSourcePath'] = installedSkill
-                ? (installedSkill.localDir ?? null)
-                : null
-              // ★ 关掉面板回到列表，再看那一条：装进来的东西**必须在那张表里出现**，
-              //   而且来源徽标要带着**它的来源目录**（不是笼统的「本机自建」）。
-              const backToList = d().querySelector('[data-skills-install] .panel-back')
-              if (backToList) {
-                click(backToList)
-              } else {
-                f.contentWindow.dispatchEvent(
-                  new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-                )
-              }
-              const listBack = await until(
-                () => !d().querySelector('[data-skills-install]') && !!d().querySelector('.main table'),
-                40,
-              )
-              facts['skills.listBackAfterLocalInstall'] = listBack
-              const localRow = [...d().querySelectorAll('.main table tbody tr')].find((r) =>
-                (text(r) ?? '').includes(firstInstall.slug),
-              )
-              facts['skills.localRowInList'] = !!localRow
-              /**
-               * ★ D265（使用者："来源的标识（我提炼的，本地，来自， …）很丑，去掉"）：
-               * 徽标全删了。这一条改成量**两件事**：那条本地装进来的技能仍在列表里（功能
-               * 没跟着删），以及主表里**一枚徽标都没有**了（来源列真的没了）。
-               */
-              facts['skills.sourceUnderName'] = (() => {
-                const main = d().querySelector('.main table')
-                const sourceLines = [...(main?.querySelectorAll('[data-skill-source]') ?? [])]
-                const localLine = localRow?.querySelector('[data-skill-source]') ?? null
-                // 提炼的那条（夹具 `probe-mine`）：来源行应当**只有** `mine:…`，不再拼「我提炼的」
-                const mineRow = [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
-                  [...r.querySelectorAll('code, .skill-slug')].some(
-                    (c) => text(c) === 'probe-mine',
-                  ),
-                )
-                const mineLine = mineRow?.querySelector('[data-skill-source]') ?? null
-                return {
-                  本地装进来的那行还在: !!localRow,
-                  主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
-                  有来源行的技能数: sourceLines.length,
-                  来源在名字下面:
-                    localRow === null
-                      ? null
-                      : localRow.children[0]?.contains(localLine ?? ({})) === true,
-                  /*
-                   * ★ D266 追加（使用者："路径不全呢，少了名字"）：来源行要指到**那一条技能**
-                   *   自己的目录（以它的名字结尾），不是扫描的根目录。
-                   */
-                  本地那行带着目录: (text(localLine) ?? '').includes(
-                    installedSkill?.localDir ?? '@@',
-                  ),
-                  本地那行以技能名结尾: (text(localLine) ?? '')
-                    .trim()
-                    .endsWith(`/${installedSkill?.name ?? '@@'}`),
-                  提炼那条写成来源标识: (() => {
-                    const t2 = (text(mineLine) ?? '').trim()
-                    return (
-                      t2.startsWith('来源: mine:') &&
-                      !t2.includes('我提炼的') &&
-                      !t2.includes('·')
-                    )
-                  })(),
-                  提炼那条的来源行: (text(mineLine) ?? '').trim(),
-                  表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
-                    (text(th) ?? '').trim(),
-                  ),
-                }
-              })()
-            } else {
-              facts['skills.localInstallCandidate'] = null
-              errors.push(
-                '「从本地安装」里没有一条**可装**的技能（本机那几个目录是空的？）——' +
-                  '"装进来 ⇒ 能挂给智能体"这条链这次量不到',
-              )
+            // 每条都把**它自己的目录**写出来（"哪个目录"是这一段唯一的上下文）
+            facts['skills.localRowDirs'] = rowEls().map((r) =>
+              (text(r.querySelector('[data-local-dir-path]')) ?? '').trim(),
+            )
+            // 判据要的是"界面 == 接口"这个组合形状（名字逐条、顺序一致）
+            facts['skills.localSectionRows'] = {
+              界面: rowNames(),
+              接口: apiSkills().map((x) => x.name),
+              目录: facts['skills.localRowDirs'],
             }
-            // ★ 跳过的东西要说清理由（没有 SKILL.md / 太深 / 解析不了…）——一直挂在
-            //   组里，不藏在折叠里。机器上没有被跳过的东西时如实记 null。
-            facts['skills.dirsSkipNote'] = need('「跳过」那一行', () => {
-              const note = d().querySelector('[data-skills-install] .dir-skip')
-              return note ? (text(note) ?? '').includes('跳过') : null
-            })
-            // ★ 目录读不了要说读不了（不是一张空表）
-            facts['skills.dirReadErrorShown'] = !!d().querySelector('[data-skills-install] .notice.warn')
-            // ★ 空目录要**如实说**「里面没有技能」（不是一行空白，也不是干脆不列这个目录）。
-            //   ⚠️ 这条得**展开每一组**才看得到，所以是异步的（`need()` 是同步的，量不了）。
-            const emptyGroupResults = []
-            for (const row of localGroups()) {
-              const count = Number((text(row.querySelector('.cat-count')) ?? '0').trim())
-              if (count !== 0) continue
-              const ok = await openFirstGroup(row)
-              const next = row.nextElementSibling
-              emptyGroupResults.push(
-                ok && !!next && (text(next) ?? '').includes('里面没有技能'),
-              )
+
+            // ── 目录开关 ──
+            const dirBoxes = () => [
+              ...localSection().querySelectorAll('[data-local-dir-switches] input[data-local-dir]'),
+            ]
+            facts['skills.localDirSwitches'] = {
+              开关: dirBoxes().map((i) => i.getAttribute('data-local-dir')),
+              勾着: dirBoxes().map((i) => i.checked),
             }
-            facts['skills.dirEmptyGroupCount'] = emptyGroupResults.length
-            facts['skills.dirEmptyReported'] =
-              emptyGroupResults.length === 0 ? null : emptyGroupResults.every(Boolean)
+
+            // ── 同名合并 + 取最近改过的那一份 ──
+            const dupName = 'probe-dup-skill'
+            const dupRow = rowEls().find((r) => r.getAttribute('data-local-skill') === dupName) ?? null
+            facts['skills.localMergeRowCount'] = rowNames().filter((n) => n === dupName).length
+            facts['skills.localMergeDirShown'] = dupRow
+              ? (text(dupRow.querySelector('[data-local-dir-path]')) ?? '').trim()
+              : null
+            facts['skills.localMergeDirExpected'] =
+              apiSkills().find((x) => x.name === dupName)?.dir ?? null
+            facts['skills.localMergeAlsoIn'] = dupRow
+              ? (text(dupRow.querySelector('[data-local-also-in]')) ?? '').trim()
+              : null
+            facts['skills.localMergeNewest'] = {
+              同名行数: rowNames().filter((n) => n === dupName).length,
+              界面指的目录: facts['skills.localMergeDirShown'],
+              接口首选: facts['skills.localMergeDirExpected'],
+              另有提示: facts['skills.localMergeAlsoIn'],
+            }
+
+            // ── 跳过的东西要带原因（"我这儿有，怎么没列出来"） ──
+            const skipNote = localSection().querySelector('[data-local-skipped]')
+            facts['skills.localSkipNote'] = skipNote ? (text(skipNote) ?? '').trim() : null
+
             /**
-             * ★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）：
-             *   技能行第一格恒为 **两行**——名字一行、名字下面一行（来源 + 短 id）。
+             * ★★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）。
              *
-             *   量的是"这一格里有几种不同的**行顶线**"（直接子块的矩形 top 去重），
-             *   不是量某个类名：类名会改，意图（"一行名字 + 一行副信息"）不会。
-             *   顺带量"短 id 与来源在同一条线上"——id 单独占一行正是这次要修的形状。
-             *   ⚠️ 短 id 只在 daemon 带 `--debug` 时才画（D349），探针这台 daemon 正是
-             *      带 `--debug` 起的，所以这里量得到；没有 id 的行（不该有）如实记 null。
+             * ⚠️ 这一条原来住在「从本地安装」那一段里（页签删掉时跟着一起没了，判据就
+             *   一直"没量到这个值"）——D426 把它接回**主列表**这张表上，意图一个字没变：
+             *   技能行第一格恒为两行（名字 + 一行副信息：来源与短 id 并在一起）。
+             *
+             * 量的是"这一格里有几种不同的**行顶线**"（直接子块的矩形 top 去重），
+             * 不是量某个类名：类名会改，意图（"一行名字 + 一行副信息"）不会。
+             * 顺带量"短 id 与来源在同一条线上"——id 单独占一行正是这次要修的形状。
+             * ⚠️ 短 id 只在 daemon 带 `--debug` 时才画（D349），探针这台 daemon 正是
+             *    带 `--debug` 起的；没有 id 的行（不该有）如实记 null。
              */
             facts['skills.rowLines'] = (() => {
-              // 只看**技能行**：组头行（一组一行）与展开行（目录树，`colspan` 跨满）都不是
-              // "一条技能那一格"，把它们算进来会量到 1 行/别的形状。
-              const rows = [...d().querySelectorAll('.main table tbody tr')].filter((r) => {
+              // 只看**主列表的技能行**：本机目录那一段也有行（而且它本来就一列不同），
+              // 一起数会把"两行"量成别的形状。
+              const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].filter((r) => {
                 if (r.classList.contains('group-head')) return false
                 const cell = r.querySelector('td')
                 return !!cell && cell.colSpan <= 1
               })
-              const cells = rows.map((r) => r.querySelector('td'))
               const lines = []
               const idOnSourceLine = []
-              for (const cell of cells) {
+              for (const cell of rows.map((r) => r.querySelector('td'))) {
                 if (!cell) continue
                 const tops = new Set()
                 for (const child of cell.children) {
@@ -4348,21 +4216,147 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 行数: lines,
                 带id的行: idOnSourceLine.length,
                 id与来源同一行: idOnSourceLine,
-                表头: [...(d().querySelectorAll('.main table thead th') ?? [])].map((th) =>
+                表头: [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])].map((th) =>
                   (text(th) ?? '').trim(),
                 ),
               }
             })()
+
+            // ── 目录开关**真的生效**：取消 codex ⇒ 它的技能不列、同名那条改指 claude ──
+            const codexBox = dirBoxes().find((i) => i.getAttribute('data-local-dir') === 'codex')
+            if (codexBox && codexBox.checked) {
+              click(codexBox)
+              await wait(700)
+              api = await apiOf()
+              facts['skills.localHideCodexVisible'] =
+                (api?.dirs ?? []).find((x) => x.id === 'codex')?.visible ?? null
+              facts['skills.localHideRowNames'] = [
+                ...localSection().querySelectorAll('tbody tr[data-local-skill]'),
+              ].map((r) => r.getAttribute('data-local-skill'))
+              const dupAfter = [...localSection().querySelectorAll('tbody tr[data-local-skill]')].find(
+                (r) => r.getAttribute('data-local-skill') === dupName,
+              )
+              facts['skills.localHideMergeDir'] = dupAfter
+                ? (text(dupAfter.querySelector('[data-local-dir-path]')) ?? '').trim()
+                : null
+              // 恢复（后面几条判据还要用完整的目录集合）
+              const backBox = dirBoxes().find((i) => i.getAttribute('data-local-dir') === 'codex')
+              if (backBox && !backBox.checked) {
+                click(backBox)
+                await wait(700)
+              }
+              api = await apiOf()
+              facts['skills.localRestoreCodexVisible'] =
+                (api?.dirs ?? []).find((x) => x.id === 'codex')?.visible ?? null
+              facts['skills.localToggleHides'] = {
+                接口可见: facts['skills.localHideCodexVisible'],
+                界面上还有的: facts['skills.localHideRowNames'],
+                同名改指: facts['skills.localHideMergeDir'],
+              }
+              facts['skills.localToggleRestored'] = facts['skills.localRestoreCodexVisible'] === true
+            } else {
+              errors.push('段头没有 codex 那个目录开关（"可以设定看到哪些目录"量不到）')
+            }
+
+            // ── 装一条：就是「收编一份副本」那个动作 ──
+            const targetName = 'probe-claude-skill'
+            const targetRow =
+              rowEls().find((r) => r.getAttribute('data-local-skill') === targetName) ??
+              rowEls()[0] ??
+              null
+            facts['skills.localInstallCandidate'] = targetRow
+              ? targetRow.getAttribute('data-local-skill')
+              : null
+            if (!targetRow) {
+              errors.push('那一段里一条可装的都没有（本机目录夹具没被扫到？）——收编这条链量不到')
+            } else {
+              const wantName = facts['skills.localInstallCandidate']
+              const readSkills = async () =>
+                await f.contentWindow
+                  .fetch('/api/skills')
+                  .then((r) => r.json())
+                  .then((p) => p.skills ?? [])
+                  .catch(() => [])
+              const before = await readSkills()
+              facts['skills.localSlugWasNew'] = !before.some((s) => s.name === wantName)
+              const btn = [...targetRow.querySelectorAll('button')].find((b) =>
+                (text(b) ?? '').includes('安装'),
+              )
+              click(btn)
+              // 接口轮询：装成功之后 `/api/skills` 真的多一条（页面状态不算数）
+              let after = before
+              for (let i = 0; i < 40; i++) {
+                after = await readSkills()
+                if (after.some((s) => s.name === wantName)) break
+                await wait(200)
+              }
+              const installedSkill = after.find((s) => s.name === wantName) ?? null
+              facts['skills.localInstallLandedOnServer'] = !!installedSkill
+              facts['skills.localInstalledSlug'] = installedSkill ? wantName : null
+              facts['skills.localInstallCopies'] = {
+                装之前没有: facts['skills.localSlugWasNew'],
+                装完接口里有: !!installedSkill,
+                技能: wantName,
+              }
+              facts['skills.localInstallSourceKind'] = installedSkill?.source ?? null
+              facts['skills.localInstallSourcePath'] = installedSkill?.localDir ?? null
+              /*
+               * ★ 装完那一条必须**立刻从这一段消失**（库里已有同名 ⇒ daemon 不再返回它）。
+               *   这正是"没有半状态"的判据：不该留一行灰着的"已安装"。
+               */
+              await wait(400)
+              facts['skills.localInstalledRowGone'] = ![
+                ...localSection().querySelectorAll('tbody tr[data-local-skill]'),
+              ].some((r) => r.getAttribute('data-local-skill') === wantName)
+              // 主列表那张表里看得见（两处渲染，中间断了就表现成"装完看不见"）
+              // ⚠️ 主列表那张表（不是本机目录那一段）：`mainSkillTable()` 在技能页那一节
+              //    开头就定义了，这一段与它同一个作用域。
+              const main = mainSkillTable()
+              const mainRow = [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
+                [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === wantName),
+              )
+              facts['skills.localRowInList'] = !!mainRow
+              /*
+               * ★ D266/D425：装进来的那条「来源」要指到**它自己的目录**（以技能名结尾），
+               *   而不是扫描的根目录；同时主表里一枚徽标都没有（来源列早就不在列里了）。
+               */
+              const localLine = mainRow?.querySelector('[data-skill-source]') ?? null
+              const mineRow = [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
+                [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === 'probe-mine'),
+              )
+              const mineLine = mineRow?.querySelector('[data-skill-source]') ?? null
+              facts['skills.sourceUnderName'] = {
+                本地装进来的那行还在: !!mainRow,
+                主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
+                有来源行的技能数: [...(main?.querySelectorAll('[data-skill-source]') ?? [])].length,
+                来源在名字下面:
+                  mainRow === null
+                    ? null
+                    : mainRow.children[0]?.contains(localLine ?? {}) === true,
+                本地那行带着目录: (text(localLine) ?? '').includes(
+                  String(installedSkill?.localDir ?? '@@'),
+                ),
+                本地那行以技能名结尾: (text(localLine) ?? '')
+                  .trim()
+                  .endsWith(`/${String(installedSkill?.name ?? '@@')}`),
+                提炼那条写成来源标识: (() => {
+                  const t2 = (text(mineLine) ?? '').trim()
+                  return t2.startsWith('来源: mine:') && !t2.includes('我提炼的') && !t2.includes('·')
+                })(),
+                提炼那条的来源行: (text(mineLine) ?? '').trim(),
+                表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
+                  (text(th) ?? '').trim(),
+                ),
+              }
+            }
           }
         }
 
-          // ── 能挂给智能体：去智能体页点开一个执行者，看选择器里有没有它 ──
-          //
-          //   ★ 这一环是那条链的**终点**：装进来的本地技能必须能被挂到执行者身上
-          //     （"装进来"与"用得上"是两件事，中间断了是最容易漏的）。
-          //   ⚠️ 选择器里要出现的是**刚刚真的装进来的那个 slug**
-          //     （`facts['skills.localInstalledSlug']`）——原来钉的是夹具那两个名字
-          //     （`probe-local-a/b`），而那两个现在扫不到（候选目录是内置表）。
+        // ── 能挂给智能体：库里的那条（D73 起的终点）──────────
+        //
+        //   ★ 这一环是那条链的**终点**：装进来的技能必须能被挂到执行者身上
+        //     （"装进来"与"用得上"是两件事，中间断了是最容易漏的）。
+        {
           f.contentWindow.location.hash = '#/agents'
           await until(() => d().querySelectorAll('.agent-row').length > 0, 60)
           await wait(400)
@@ -4380,11 +4374,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             // 单态卡片：技能那一栏直接在卡片里（没有「编辑」这一步了）
             const ldsPicker = d().querySelector('.skill-picker')
             facts['skills.pickerFound'] = !!ldsPicker
-            const ldsOptions = [...d().querySelectorAll('.skill-picker input')].map(
-              (i) => i.value,
-            )
-            // ⚠️ 选择器的取值是**技能 id**，不是 slug（第一版拿 slug 比，永远 false）。
-            //    这里把 id 翻成 slug 一起记下来——判据要能读懂，也得能追到是哪一个。
+            const ldsOptions = [...d().querySelectorAll('.skill-picker input')].map((i) => i.value)
             const allSkills = await f.contentWindow
               .fetch('/api/skills')
               .then((r) => r.json())
@@ -4406,8 +4396,6 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               click(ldsBox)
               await wait(200)
               // ⚠️ 选择器是 `bind:group` 的**草稿**（只改本地状态）——落库要点保存。
-              //    第一版勾完就等接口：接口永远不动，于是"勾不上"变红，而其实只是少点
-              //    了一下保存（使用者走的正是"勾 ⇒ 保存"这条路）。
               const pickerSave = [...d().querySelectorAll('.detail-pane button')].find((b) =>
                 (text(b) ?? '').startsWith('保存'),
               )
@@ -4444,6 +4432,109 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           } else {
             errors.push('智能体页找不到执行者卡片，挂载那一环量不了')
           }
+        }
+
+        // ── 本机目录里的技能：智能体勾选 ⇒ **保存时自动收编**（D426 的核心承诺）──
+        //
+        //   ★★ 使用者的原话：「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck
+        //      目录中（这样可以防止被删除）」。所以要量的是**两件事一起发生**：
+        //        ① 选择器里真的出现"本机目录里还没进库的那一条"；
+        //        ② 勾上并保存之后，它**同时在**库里（`/api/skills`）和这个智能体身上
+        //           （`/api/agents` 的 `skillIds`）——只有一边就说明"收编"没发生
+        //           （或者发生了但没挂上）。
+        //   ⚠️ 这一条走的是与上面"库里的那条"完全不同的路径：那条是保存时把**已有 id**
+        //      挂上去；这一条是保存时先 `POST /api/skills/install` 收编、再把新 id 挂上去。
+        {
+          f.contentWindow.location.hash = '#/agents'
+          await until(() => d().querySelectorAll('.agent-row').length > 0, 60)
+          await wait(400)
+          const execItem = [...d().querySelectorAll('.list-row-main')].find((el) =>
+            (el.textContent ?? '').includes('探针用的执行者'),
+          )
+          const localWant = 'probe-codex-skill'
+          if (execItem) {
+            click(execItem)
+            await until(
+              () => String(text(d().querySelector('[data-agent-head-name]')) ?? '') === '探针用的执行者',
+              60,
+            )
+            await wait(300)
+            const localGroup = d().querySelector('[data-local-skill-options]')
+            const localLabels = [...(localGroup?.querySelectorAll('.skill-option') ?? [])].map((el) =>
+              (text(el) ?? '').trim(),
+            )
+            facts['agents.localSkillOptionNames'] = localLabels
+            facts['agents.localSkillOptionFound'] = localLabels.some((n) => n === localWant)
+            const wantBox = [...(localGroup?.querySelectorAll('label') ?? [])].find(
+              (el) => (text(el.querySelector('span')) ?? '').trim() === localWant,
+            )
+            const boxInput = wantBox?.querySelector('input') ?? null
+            if (boxInput) {
+              const skillsBefore = await f.contentWindow
+                .fetch('/api/skills')
+                .then((r) => r.json())
+                .then((p) => p.skills ?? [])
+                .catch(() => [])
+              facts['agents.localSkillWasNew'] = !skillsBefore.some((s) => s.name === localWant)
+              click(boxInput)
+              await wait(200)
+              // 诊断：点完之后那个勾选框**自己**是不是 checked（不是"我以为点了")
+              facts['agents.localSkillBoxChecked'] = boxInput.checked
+              const saveBtn = [...d().querySelectorAll('.detail-pane button')].find((b) =>
+                (text(b) ?? '').startsWith('保存'),
+              )
+              facts['agents.localSkillSaveButtonFound'] = !!saveBtn
+              if (saveBtn) click(saveBtn)
+              await wait(400)
+              // 诊断：表单有没有报错（收编失败会把整张表单拦住，错误就在正文里）
+              facts['agents.localSkillSaveError'] =
+                (text(d().querySelector('.detail-pane .notice.warn, .detail-pane .notice.bad')) ??
+                  '').trim() || null
+              // 保存 = 先收编（装进库）再 PATCH ⇒ 两边都要等到
+              let adopted = null
+              let agentIds = null
+              for (let i = 0; i < 40; i++) {
+                const skillsAfter = await f.contentWindow
+                  .fetch('/api/skills')
+                  .then((r) => r.json())
+                  .then((p) => p.skills ?? [])
+                  .catch(() => [])
+                adopted = skillsAfter.find((s) => s.name === localWant) ?? null
+                agentIds = await f.contentWindow
+                  .fetch('/api/agents')
+                  .then((r) => r.json())
+                  .then(
+                    (p) =>
+                      (p.agents ?? []).find((a) => a.name === '探针用的执行者')?.skillIds ?? null,
+                  )
+                  .catch(() => null)
+                if (adopted && agentIds && agentIds.includes(String(adopted.id))) break
+                await wait(200)
+              }
+              // 诊断：收编之后那一段里还列不列它（列着说明它没进库）
+              facts['agents.localSkillStillLocal'] = [
+                ...(d().querySelector('[data-local-skill-options]')?.querySelectorAll('.skill-option') ??
+                  []),
+              ].some((el) => (text(el.querySelector('span')) ?? '').trim() === localWant)
+              facts['agents.localSkillCopiedToLibrary'] = !!adopted
+              facts['agents.localSkillCopiedSourceKind'] = adopted?.source ?? null
+              facts['agents.localSkillMountIds'] = agentIds
+              facts['agents.localSkillAdoptLanded'] =
+                !!adopted && !!agentIds && agentIds.includes(String(adopted.id))
+              facts['agents.localSkillAdopt'] = {
+                装之前没有: facts['agents.localSkillWasNew'],
+                收编进了库: !!adopted,
+                那条来源是本地: adopted?.source ?? null,
+                挂到了智能体: !!agentIds && !!adopted && agentIds.includes(String(adopted.id)),
+              }
+            } else {
+              errors.push('选择器里没有那条本机技能（"勾选后自动收编"量不到）')
+            }
+          } else {
+            errors.push('智能体页找不到执行者卡片，"勾选后自动收编"量不到')
+          }
+        }
+
         f.contentWindow.location.hash = '#/skills'
         await until(() => text(d().querySelector('.page-name')) === '技能', 60)
 

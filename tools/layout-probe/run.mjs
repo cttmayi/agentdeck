@@ -2369,132 +2369,150 @@ const CHECKS = [
     show: (v) => `${v} 次`,
   },
 
-  // ── Skills：安装面板在抽屉里 ──
+  // ── Skills：本机目录里的技能（D426）──
   // ══════════════════════════════════════════════════════════════════
-  // 「从本地安装」：D73 之后的形状（扫已知目录 ⇒ 逐条点装 ⇒ 能挂给智能体）
+  // 「列表下方那一段」：看得见 ⇒ 可以设定看哪些目录 ⇒ 能收编进库 ⇒ 能挂给智能体
   // ══════════════════════════════════════════════════════════════════
   //
-  // ⚠️ 原来这一族量的是**顶栏「设置」抽屉 + 勾目录**（那套 2026-10 撤了，见 probe.html
-  //    那一段开头的说明）：抽屉、勾选框、「自己填一个路径」、以及「表里出现夹具那两个
-  //    skill」。撤掉之后那些断言在界面上**没有宿主**（一直红），所以换成下面这些——
-  //    它们钉的是**现在的**形状，而且把"不再勾目录"这件事本身变成判据。
+  // ★★ D426 使用者三句话定了这一段（原来是安装面板里的「从本地安装」页签，那条整条删了）：
+  //    · 「技能列表可以看到 ~/.agents/skills 下的 skill」⇒ 那一段在**主列表下方**，
+  //      所以判据的宿主是 `[data-local-skills]`，不再是安装面板里的页签；
+  //    · 「可以设定可以看到哪些目录」⇒ 段头那几个目录勾（写进 `hiddenSkillDirs`）；
+  //    · 「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中
+  //      （这样可以防止被删除）」⇒ 逐条「安装」；智能体页勾选后**保存时**收编。
+  //
+  // ⚠️ 旧的那一族（页签在场 / 按目录折叠 / 组里带路径 / 组里没有勾选框 / 空目录说
+  //    "里面没有技能" / 目录读不了要报）宿主全没了（页签与分组一起删的），所以整族删掉。
+  //    其中**意图仍然成立**的两条重新落在新宿主上：路径要写得出来（改成逐行写自己的
+  //    目录）、跳过的东西要带原因（`skills.localSkipNote`）。这是"判据跟着意图走"，
+  //    不是把判据减了。
+  //
+  // ⚠️ 夹具目录由 `--skill-scan-dirs` 指到 `.cache/layout-probe/fixture-skill-dirs`
+  //    （见 run.mjs）：探针**不许**依赖跑探针那台机器上恰好装了什么，也不许写真实家目录。
   {
     view: '技能',
     key: 'skills.localPanelButtonFound',
-    label: '前提：Skills 页顶栏那颗「安装技能」在（「从本地安装」是**安装面板里的**一个页签，'
-      + '不是列表上的页签）',
+    label: '前提：Skills 页顶栏那颗「安装技能」在（安装面板是另一件事——它还在；'
+      + '「从本地安装」不再是它里面的页签了）',
     ok: (v) => v === true,
   },
   {
     view: '技能',
-    key: 'skills.localTabFound',
-    label: '★★★ 「从本地安装」页签在（D73 之后本地安装就住在这儿；找不到它这一段全空过）',
-    ok: (v) => v === true,
-    show: (v, f) => `${v}　四个页签：${JSON.stringify(f['skills.tabTexts'] ?? null)}`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localTabActive',
-    label: '★ 点得动：点它之后它自己变成选中的那个页签',
+    key: 'skills.localSectionFound',
+    label: '★★★ 列表下方有「本机目录里的技能」那一段（D426 起它是这些技能的唯一入口；'
+      + '找不到它，下面这一族全空过）',
     ok: (v) => v === true,
   },
   {
     view: '技能',
-    key: 'skills.localGroupCount',
-    label: '★★ 扫到的那几个目录**各自成组**（内置候选表：Claude Code / Codex / Cursor / '
-      + 'AGENTS 约定目录——一个都没扫到就说明这条链根本没通）',
-    ok: (v) => typeof v === 'number' && v >= 1,
-    show: (v, f) => `${v} 组：${JSON.stringify(f['skills.localGroupLabels'] ?? null)}`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localGroupsAllHavePath',
-    label: '★★★ 每个目录都把**路径**写出来（"哪个目录"是这一页唯一的上下文；只说'
-      + '「Claude Code 里 3 个」等于让使用者自己去猜是哪个文件夹）',
-    ok: (v) => v === true,
-    show: (v, f) => `${v}　实测：${JSON.stringify(f['skills.localGroupPaths'] ?? null)}`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localTabNoCheckbox',
-    label: '★★★ D73 之后**目录那一栏里**一个勾选框都没有（只数表里的）：装不装是逐条点的事，'
-      + '不再"勾上目录 ⇒ 后台自动对账读进库"。⚠️ 面板里那颗「覆盖已存在的技能」是另一件事，'
-      + '不该被算进来',
-    ok: (v) => v === true,
-    show: (v, f) => `${v}　表里勾选框 ${f['skills.localTabNoCheckboxCount'] ?? '?'} 个`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localGroupCounts',
-    label: '★ 每个目录先说清里面**几个**技能（折叠着也要能给个数——不然使用者不知道要不要展开）',
-    ok: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length > 0),
-    show: (v) => JSON.stringify(v),
-  },
-  {
-    view: '技能',
-    key: 'skills.localGroupExpands',
-    label: '★★ 点目录那一行能**展开**（整行一个真按钮：点哪儿都能折）；展开之后露出里面的技能行',
-    ok: (v) => v === true,
+    key: 'skills.localSectionRows',
+    /**
+     * 意图：这一段列出来的就是**接口说能装的那些**，一条不多一条不少。
+     * 为什么按名字逐条比而不是只比个数：个数对上而名字错位（比如把"删除"按钮挂错行）
+     * 时个数一样绿；名字 + 它自己那格的目录一起比才看得出"行与数据对不对得上"。
+     */
+    label: '★★★ 段里的行 = 接口给的条目（名字逐条对上），且**每一行都写出它自己的目录**',
+    ok: (v, f) =>
+      !!v &&
+      Array.isArray(v['界面']) &&
+      Array.isArray(v['接口']) &&
+      v['界面'].length === v['接口'].length &&
+      v['界面'].every((n, i) => n === v['接口'][i]) &&
+      Array.isArray(v['目录']) &&
+      v['目录'].length === v['界面'].length &&
+      v['目录'].every((d) => typeof d === 'string' && d.length > 0),
+    show: (v, f) =>
+      v === null || v === undefined
+        ? 'null'
+        : `界面 ${JSON.stringify(v['界面'])}　接口 ${JSON.stringify(v['接口'])}　目录 ${
+            JSON.stringify(v['目录'])
+          }`,
   },
   {
     view: '技能',
     key: 'skills.localRowsAllHaveInstallButton',
-    label: '★★★ 展开后**每一条**都有自己的「安装」（不是整目录一键装——那会把使用者还没'
-      + '看过的也一起装进来）',
+    label: '★★★ **每一条**都有自己的「安装」（不是整目录一键装——那会把使用者还没看过的也一起装进来）',
     ok: (v) => v === true,
   },
   {
     view: '技能',
-    key: 'skills.localSlugWasNew',
-    label: '前提：挑中的那条**此前没装过**（否则"装上去了"是假的）',
-    ok: (v) => v === true,
+    key: 'skills.localDirSwitches',
+    /**
+     * 意图（使用者原话「可以设定可以看到哪些目录」）：候选目录**各有一个开关**，
+     * 默认全开（= 老行为）。
+     * ⚠️ 量与开关一起住的那三个 id（`claude` / `codex` / `agents`）——名字在词表里，
+     *    所以判据看的是 id（标题会跟着语言变，id 不会）。
+     */
+    label: '★★★ 段头有**每个候选目录一个开关**（claude / codex / agents），且默认全勾着',
+    ok: (v, f) =>
+      !!v &&
+      Array.isArray(v['开关']) &&
+      ['claude', 'codex', 'agents'].every((id) => v['开关'].includes(id)) &&
+      Array.isArray(v['勾着']) &&
+      v['勾着'].every((b) => b === true),
+    show: (v, f) => (v === null || v === undefined ? 'null' : `开关 ${JSON.stringify(v['开关'])}　勾着 ${JSON.stringify(v['勾着'])}`),
   },
   {
     view: '技能',
-    key: 'skills.localInstallLandedOnServer',
-    label: '★★★ 点「安装」之后，**接口上**真的多出那条技能（`GET /api/skills`；不是只把'
-      + '按钮变灰——那是本地状态）',
-    ok: (v) => v === true,
-    show: (v, f) => `${v}　实测装的是：${String(f['skills.localInstalledSlug'] ?? '')}`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localInstallSourceKind',
-    // ⚠️ 从本地目录装进来的那条，库里的 `source` 是 **`local`**（不是 `path`——`path`
-    //    是**扫描**时那个 spec 的 kind），来源目录落在 `localDir` 上。第一版按 `path`
-    //    写：量到 `local` ⇒ 红，而界面其实是对的（判据写错了，不是界面错了）。
-    label: '★ 装进来的那条来源是**本地**（`source === "local"`，且 `localDir` 就是那个来源目录）'
-      + '——列表那枚徽标靠它才能指回来源目录',
-    ok: (v, f) => v === 'local' && typeof f['skills.localInstallSourcePath'] === 'string',
-    show: (v, f) => `${JSON.stringify(v)}　来源目录：${String(f['skills.localInstallSourcePath'] ?? '')}`,
-  },
-  {
-    view: '技能',
-    key: 'skills.localRowInList',
-    label: '★★★ 关掉面板回到列表，装进来的那条**真的在那张表里**（列表与面板是两份渲染，'
-      + '中间断了就表现成"装完看不见"）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.sourceUnderName',
-    label:
-      '★★★ 「来源」不在列里、也不带徽标：它是**技能名下面那行淡色小字**（D266），'
-      + '写成 `来源: <来源标识>`（提炼的那条就是 `来源: mine:<名字>`，不再拼「我提炼的 ·」）；'
-      + '本地装进来的那条**指到它自己的目录**（以技能名为结尾，不是扫描的根目录）；'
-      + '主表里一枚 `.badge` 都没有',
+    key: 'skills.localMergeNewest',
+    /**
+     * ★★★ 使用者定："同名在两处 ⇒ 合成一行，**装最近改过的那一份**"。
+     *
+     * 量三件：只有一行；那一行写的目录 = 接口算出来的首选（`skills[].dir`，即 mtime 最新的）；
+     * 另一份仍然被说出来（"另有 N 个目录里也有"）——不然使用者以为只有一份。
+     * ⚠️ 期望值从**接口**取，不从夹具的路径硬编码：`preferred` 的规则只有 daemon 一处，
+     *    探针这儿再算一遍就等于第二处规则。
+     */
+    label: '★★★ 同名跨目录 ⇒ **合成一行**，且装的是**最近改过的那一份**（另一端写在"另有 N 个目录里也有"）',
     ok: (v) =>
       !!v &&
-      v['本地装进来的那行还在'] === true &&
-      v['主表里还有徽标'] === 0 &&
-      v['有来源行的技能数'] >= 1 &&
-      v['来源在名字下面'] === true &&
-      v['本地那行带着目录'] === true &&
-      v['本地那行以技能名结尾'] === true &&
-      v['提炼那条写成来源标识'] === true &&
-      Array.isArray(v['表头']) &&
-      !v['表头'].includes('来源'),
-    show: (v) => JSON.stringify(v),
+      v['同名行数'] === 1 &&
+      typeof v['界面指的目录'] === 'string' &&
+      v['界面指的目录'] === v['接口首选'] &&
+      typeof v['另有提示'] === 'string' &&
+      v['另有提示'].includes('另有'),
+    show: (v) =>
+      v === null || v === undefined
+        ? 'null'
+        : `同名行数 ${String(v['同名行数'])}　界面 ${String(v['界面指的目录'])}　接口首选 ${String(v['接口首选'])}　另有：${String(v['另有提示'])}`,
+  },
+  {
+    view: '技能',
+    key: 'skills.localSkipNote',
+    label: '★ 看到了却没当成技能的东西要**带原因**说出来（没有 SKILL.md / 符号链接…）'
+      + '——否则就是"少了一个"，还会让人去查权限、查扫描是不是坏了',
+    ok: (v) => typeof v === 'string' && v.length > 0 && v.includes('跳过'),
+    show: (v) => `${String(v)}`,
+  },
+  {
+    view: '技能',
+    key: 'skills.localToggleHides',
+    /**
+     * ★★★ 使用者原话「可以设定可以看到哪些目录」——所以要量它**真的生效**：
+     * 取消勾选 codex 之后 ① 设置真的写了（接口 `dirs[codex].visible === false`）、
+     * ② 只有 codex 里才有的那条不再列、③ 同名那条改指 claude（因为 codex 那份被藏了）。
+     * ③ 是这条判据的重点：它证明"合并 + 首选"是按**当前可见集合**算的，不是缓存下来的。
+     */
+    label: '★★★ 取消勾一个目录 ⇒ 设置真的写进去（接口 visible=false）、那个目录里的技能不再列、'
+      + '同名那条改指剩下的那一份',
+    ok: (v) =>
+      !!v &&
+      v['接口可见'] === false &&
+      Array.isArray(v['界面上还有的']) &&
+      !v['界面上还有的'].includes('probe-codex-skill') &&
+      typeof v['同名改指'] === 'string' &&
+      String(v['同名改指']).includes('/claude/'),
+    show: (v) =>
+      v === null || v === undefined
+        ? 'null'
+        : `接口可见 ${String(v['接口可见'])}　界面上还有的 ${JSON.stringify(v['界面上还有的'])}　同名改指 ${String(v['同名改指'])}`,
+  },
+  {
+    view: '技能',
+    key: 'skills.localToggleRestored',
+    label: '★ 再勾回来 ⇒ 接口立刻回到 `visible: true`（设置是双向的，不是只关不开）',
+    ok: (v) => v === true,
+    show: (v) => `${String(v)}`,
   },
   {
     view: '技能',
@@ -2532,27 +2550,108 @@ const CHECKS = [
   },
   {
     view: '技能',
-    key: 'skills.dirsSkipNote',
-    label: '★ 看到了却没当成技能的东西「一直挂着说清理由」（没有 SKILL.md / 太深 / 解析不了…）'
-      + '——否则就是"少了一个"，还会让人去查权限、查扫描是不是坏了',
-    ok: (v) => v === true || v === null,
-    show: (v, f) =>
-      `${v}（本机没有被跳过的条目时如实记 null；实测 ${JSON.stringify(v)}）`,
+    key: 'skills.localInstallCopies',
+    /**
+     * ★★★ 使用者："智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中
+     *   （这样可以防止被删除）"——手点「安装」就是同一个动作。
+     * 量两件：装之前库里**没有**它（否则"装上去了"是假的）；装之后**接口上真的多一条**
+     * （不是只把按钮变灰——那是本地状态）。
+     */
+    label: '★★★ 点「安装」⇒ 接口上真的多出那条技能（`GET /api/skills` 里真有一条），'
+      + '不是只变个按钮状态',
+    ok: (v) =>
+      !!v && v['装之前没有'] === true && v['装完接口里有'] === true,
+    show: (v) =>
+      v === null || v === undefined
+        ? 'null'
+        : `装之前没有 ${String(v['装之前没有'])}　装完接口里有 ${String(v['装完接口里有'])}　装的是 ${String(v['技能'])}`,
   },
   {
     view: '技能',
-    key: 'skills.dirEmptyReported',
-    label: '★★ 空目录要**如实说**「里面没有技能」（不是一行空白，也不是干脆不列这个目录）',
-    ok: (v) => v === true || v === null,
-    show: (v, f) => `${v}（本机 ${f['skills.dirEmptyGroupCount'] ?? '?'} 个空目录）`,
+    key: 'skills.localInstallSourceKind',
+    // ⚠️ 从本地目录收编进来的那条，库里的 `source` 是 **`local`**（不是 `path`——`path`
+    //    是**扫描**时那个 spec 的 kind），来源目录落在 `localDir` 上。第一版按 `path`
+    //    写：量到 `local` ⇒ 红，而界面其实是对的（判据写错了）。
+    label: '★ 收编进来的那条来源是**本地**（`source === "local"`，且 `localDir` 就是它自己的目录）',
+    ok: (v, f) => v === 'local' && typeof f['skills.localInstallSourcePath'] === 'string',
+    show: (v, f) => `${JSON.stringify(v)}　来源目录：${String(f['skills.localInstallSourcePath'] ?? '')}`,
   },
   {
     view: '技能',
-    key: 'skills.dirReadErrorShown',
-    label: '★ 目录读不了时说读不了（`notice.warn`，不是一张空表）——这一档要有"读不了的'
-      + '目录"才量得到，没造出来时如实记 false',
-    ok: (v) => typeof v === 'boolean',
-    show: (v) => `${v}（如实报，不假装通过）`,
+    key: 'skills.localInstalledRowGone',
+    /**
+     * ★★★ 使用者定："如果 agentdeck 下有同名，就不用显示其他目录下的内容了"。
+     * 所以收编之后那一条要**整条消失**——不许留一行灰着的"已安装"（那是半状态）。
+     */
+    label: '★★ 收编进库之后，那一条**立刻从这一段消失**（库里已有同名 ⇒ 不再列，没有"已安装"半状态）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '技能',
+    key: 'skills.localRowInList',
+    label: '★★★ 装进来的那条**真的在主列表那张表里**（两处渲染，中间断了就表现成"装完看不见"）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '智能体',
+    key: 'agents.localSkillOptionFound',
+    /**
+     * ★★★ D426 的新承诺：**智能体页的技能选择器里**要出现"本机目录里还没进库的那一条"
+     *   ——不然"让智能体选择到这些目录的 skill"就没有入口。
+     * ⚠️ 夹具是 `probe-codex-skill`（故意不是上面手装的那条：这条要证明的是"还没进库的
+     *    也能被选到"，用一条已经进库的就量不出区别）。
+     */
+    label: '★★★ 智能体的技能选择器里出现**本机目录里还没进库的那一条**（勾它 = 收编入口）',
+    ok: (v, f) => v === true && Array.isArray(f['agents.localSkillOptionNames']),
+    show: (v, f) => `${String(v)}　选择器里的本机条目：${JSON.stringify(f['agents.localSkillOptionNames'] ?? null)}`,
+  },
+  {
+    view: '智能体',
+    key: 'agents.localSkillAdopt',
+    label: '★★★ 勾上并**保存** ⇒ 两件事一起发生：它进了技能库（`/api/skills` 里多一条），'
+      + '**并且**挂到了这个智能体身上（`/api/agents` 的 `skillIds` 里有它的 id）——'
+      + '只有一边就说明"收编"没发生或收编了没挂上',
+    ok: (v) =>
+      !!v &&
+      v['装之前没有'] === true &&
+      v['收编进了库'] === true &&
+      v['那条来源是本地'] === 'local' &&
+      v['挂到了智能体'] === true,
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '智能体',
+    // ⚠️ 判据的 `key` 必须是**事实的键**（探针按事实键取值）。第一版这里写成
+    //    `agents.localSkillPickRegisters`——名字起得像判据、却没有生产者 ⇒ 量到的是
+    //    "没量到这个值"，而它要钉的那件事其实全是绿的。
+    key: 'agents.localSkillBoxChecked',
+    /**
+     * ★★★ 这条是**实测抓到的 bug 的判据**（不是补的说明）：勾上那条本机技能之后，
+     *   `localPicks` 变了，但「保存」按钮仍然 `disabled`（`dirty` 只看草稿字段）⇒
+     *   点击被吞掉，界面一声不响。探针当初量到的是 `checkedAfter=true` 而
+     *   `skillsHas=false`、`agentSkillIds=[]`、没有报错——所以这里把"勾选框真的勾上了"
+     *   与"保存按钮是能按的"分开钉住，再往下才是"点下去真的收编了"。
+     */
+    label: '★★★ 勾上那一刻，勾选框**自己**真的 `checked`，且「保存」按钮**能按**'
+      + '（不再是灰的——只有勾选也算改动）',
+    ok: (v, f) => v === true && f['agents.localSkillBoxChecked'] === true,
+    show: (v, f) => `${String(v)}　勾选框 checked ${String(f['agents.localSkillBoxChecked'])}` +
+      `　保存按钮在 ${String(f['agents.localSkillSaveButtonFound'])}`,
+  },
+  {
+    view: '智能体',
+    key: 'agents.localSkillStillLocal',
+    /**
+     * ★★ 收编这一下要么两边都成，要么**把表单拦住并说清为什么**（`adoptLocalPicks()` 的
+     *    失败路径会把原因写进正文的 `.notice`）。所以这里钉两件：保存后正文里**没有**
+     *    报错、以及那一条**从这一段消失**（进了库就不再属于"本机目录里可装的"）。
+     *    ⚠️ 与 `skills.localInstalledRowGone` 是两个位置：那条钉技能页那一段，这条钉
+     *      智能体页选择器里的同一件事。
+     */
+    label: '★★ 收编之后正文里**没有**报错，且那一条**从选择器这一段消失**（进库了）',
+    // 事实是"那一段里还列着它吗"⇒ 期望 false（进了库就不再列）
+    ok: (v, f) => v === false && f['agents.localSkillSaveError'] === null,
+    show: (v, f) => `那一段里还列着它 ${String(v)}　保存后正文报错 ${String(f['agents.localSkillSaveError'])}`,
   },
   { view: '技能', key: 'skills.title', label: '技能页渲染（中文页名）', ok: (v) => v === '技能' },
   { view: '技能', key: 'skills.noPageIntro', label: '技能页没有页头导语（D222：那段讲的是已退场的审核者/智能体组）', ok: (v) => v === true },
@@ -2704,10 +2803,13 @@ const CHECKS = [
     view: '技能',
     key: 'skills.tabCount',
     // ⚠️ 原来是 3（路径/GitHub · 远端目录 · 本地清单）——D73 之后多了「从本地安装」
-    //    那一档（勾目录那套撤了，改成一个页签）。**数目要跟着改，而不是把断言放宽成
-    //    ">=3"**：数目正是"有没有人多塞一个页签/少一个"的判据。
-    label: '四个来源页签都在（路径/GitHub · **从本地安装** · 远端目录 · 本地清单）',
-    ok: (v) => v === 4,
+    //    那一档（勾目录那套撤了，改成一个页签），一时是 4。
+    // ★ D426：使用者定的"技能列表可以看到这些目录里的技能"⇒ 那一档从**面板页签**
+    //    挪到**主列表下方**，页签回到 3 个。**数目要跟着改**，而不是把断言放宽成
+    //    ">=3"：数目正是"有没有人多塞一个页签/少一个"的判据。
+    label: '三个来源页签都在（路径/GitHub · 远端目录 · 本地清单）——「从本地安装」已经'
+      + '不在面板里了（D426：它在主列表下方）',
+    ok: (v) => v === 3,
     show: (v, f) => `${v} 个：${JSON.stringify(f['skills.tabTexts'] ?? null)}`,
   },
   { view: '技能', key: 'skills.duplicateCloseInTabs', label: '页签条里没有与抽屉头重复的「关闭」', ok: (v) => v === false },
@@ -6860,6 +6962,14 @@ function startDaemon() {
       // ★ 分批第 190 批（内置 agent 只读）：这个 daemon 是**一次性的测试脚手架**，
       //   夹具要把内置起草者指向假 CLI（否则"起草中"那一屏根本跑不起来）⇒ 显式打开
       //   那个只给测试用的口子。真实 daemon 永远不带这个旗标。
+      /*
+       * ★ D426：本机目录里的技能扫哪几个目录——夹具指到 SCRATCH（见上面那一组夹具）。
+       *   真实 daemon 没有这个旗标，它看的是 `~/.claude/skills` 这些。
+       */
+      '--skill-scan-dirs',
+      Object.entries(fixtureSkillDirs)
+        .map(([id, dir]) => `${id}=${dir}`)
+        .join(','),
       '--allow-builtin-edits',
       /*
        * ★ 探针要先往 `workflow-runs/` 落一条 `waiting-human` 的夹具、再重启 daemon 让它
@@ -6900,6 +7010,20 @@ function startDaemon() {
 }
 
 writeFakeGenericCli()
+
+/*
+ * ⚠️ 这三个路径必须**声明在 `startDaemon()` 之前**：`--skill-scan-dirs` 是在
+ *    `startDaemon()` 里拼的，而 `const` 的暂时性死区会让"先调用、后声明"当场抛
+ *    `ReferenceError: fixtureSkillDirs is not defined`（第一版就是这么炸的——
+ *    与这个文件里 `issueFixtureId` 那次同一个坑）。目录**造**得晚一点没关系
+ *    （探针页第一次扫目录远在 Chrome 起来之后），声明不能晚。
+ */
+const fixtureSkillDirRoot = path.join(SCRATCH, 'fixture-skill-dirs')
+const fixtureSkillDirs = {
+  claude: path.join(fixtureSkillDirRoot, 'claude'),
+  codex: path.join(fixtureSkillDirRoot, 'codex'),
+  agents: path.join(fixtureSkillDirRoot, 'agents'),
+}
 daemon = startDaemon()
 
 /**
@@ -7232,23 +7356,54 @@ try {
   //
   // ⚠️ 目录写在 SCRATCH 里（`.cache/layout-probe/`），仓库外一个字节都不写。
   // ⚠️ 路径要传给探针页：抽屉里那次勾选是"真的往输入框里打字"驱动的。
-  const fixtureLocalSkillsRoot = path.join(SCRATCH, 'fixture-local-skills')
+  /*
+   * ══════════════════════════════════════════════════════════════════
+   * 本机目录里的技能（D426）
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * ★ 使用者定的事（这一组夹具就是为它造的）：
+   *   「技能列表可以看到 ~/.agents/skills 下的 skill」、
+   *   「可以设定可以看到哪些目录」、
+   *   「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中」。
+   *
+   * 所以这里造**三个**目录（claude / codex / agents），每份夹具管一件判据：
+   *
+   *   ① `claude/probe-claude-skill`   —— 「装进来」要量的就是它（装完要落进库）；
+   *   ② `codex/probe-codex-skill`   —— 智能体页勾选它、保存时**自动收编**要量的就是它；
+   *   ③ `probe-dup-skill` **两个目录各一份**（claude 那份更旧、codex 那份更新）
+   *      —— 同名合并成一行、装「最近改过的那一份」要量的就是它；
+   *   ④ `agents/probe-no-skillmd/` —— 没有 SKILL.md 的空目录（"看到了但没列出来"要
+   *      带原因说出来）。
+   *
+   * ⚠️ 目录写在 SCRATCH 里（`.cache/layout-probe/`），仓库外一个字节都不写；
+   *   而它们**不是**真实家目录——daemon 由 `--skill-scan-dirs` 指过来（否则这一段
+   *   只能依赖跑探针那台机器上恰好装了什么，那种判据迟早红，而且红得跟被测的东西无关）。
+   */
   try {
-    for (const [slug, summary] of [
-      ['probe-local-a', '探针夹具：本地目录里的第一个技能。'],
-      ['probe-local-b', '探针夹具：本地目录里的第二个技能。'],
-    ]) {
-      const dir = path.join(fixtureLocalSkillsRoot, slug)
-      fs.mkdirSync(dir, { recursive: true })
+    const writeSkill = (dir, slug, summary, mtimeIso = null) => {
+      const target = path.join(dir, slug)
+      fs.mkdirSync(target, { recursive: true })
       fs.writeFileSync(
-        path.join(dir, 'SKILL.md'),
+        path.join(target, 'SKILL.md'),
         `---\nname: ${slug}\ndescription: ${summary}\n---\n\n# ${slug}\n\n${summary}\n`,
       )
+      // ★ 判"装最近改过的那一份"必须让两个副本的 mtime **真的不同**——一次写出来的
+      //   文件 mtime 可能同一毫秒，那时规则退化成按路径排序（确定性有了，"最近"没量到）。
+      if (mtimeIso !== null) {
+        const at = new Date(mtimeIso)
+        fs.utimesSync(path.join(target, 'SKILL.md'), at, at)
+      }
     }
-    // 没有 SKILL.md 的目录：要出现在"跳过"那句话说的地方
-    fs.mkdirSync(path.join(fixtureLocalSkillsRoot, 'probe-empty-dir'), { recursive: true })
+    for (const dir of Object.values(fixtureSkillDirs)) fs.mkdirSync(dir, { recursive: true })
+    writeSkill(fixtureSkillDirs.claude, 'probe-claude-skill', '探针夹具：本机目录里能收编的那一条。')
+    writeSkill(fixtureSkillDirs.codex, 'probe-codex-skill', '探针夹具：要在智能体页勾选并自动收编的那一条。')
+    // 同名两份：claude 那份更旧、codex 那份更新 ⇒ 界面该指 codex、装 codex 那份
+    writeSkill(fixtureSkillDirs.claude, 'probe-dup-skill', '探针夹具：同名两份（旧的那份）。', '2024-01-01T00:00:00Z')
+    writeSkill(fixtureSkillDirs.codex, 'probe-dup-skill', '探针夹具：同名两份（新的那份）。', '2025-06-01T00:00:00Z')
+    // 没有 SKILL.md 的空目录：要出现在"跳过"那句话说的地方
+    fs.mkdirSync(path.join(fixtureSkillDirs.agents, 'probe-no-skillmd'), { recursive: true })
   } catch (err) {
-    log(yellow(`⚠ 造本地技能目录夹具时出错：${err}`))
+    log(yellow(`⚠ 造本机技法目录夹具时出错：${err}`))
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -7626,7 +7781,8 @@ try {
         //    兄妹草稿 / 人工改稿 / 没交产出 / 目标态 / 改版），沉淀退场 ⇒ 一起删。
         `&verdictRun=${encodeURIComponent(verdictRunId)}` +
         `&gateRun=${encodeURIComponent(gateRunId)}` +
-        `&localSkillsDir=${encodeURIComponent(fixtureLocalSkillsRoot)}` +
+        // ★ D426：本机目录夹具的根（探针在 URL 上收到它，才可能说出"是不是那三个目录里的"）
+        `&localSkillsRoot=${encodeURIComponent(fixtureSkillDirRoot)}` +
         (chatFilesWorkDir ? `&chatFilesWorkDir=${encodeURIComponent(chatFilesWorkDir)}` : '') +
         // 分批第 30 批：`PROBE_IFRAME_H` 换 iframe 高度，用来量"窗口高/矮时界面是否自适应"。
         // ⚠️ `--window-size` 在这里**没有用**（探针量的是 iframe 视口）；第一版改的是它，

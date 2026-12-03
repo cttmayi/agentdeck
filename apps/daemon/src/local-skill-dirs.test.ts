@@ -184,11 +184,19 @@ describe('★ 扫描：认得出真实存在的两种形状', () => {
 })
 
 describe('★ 内置候选目录', () => {
+  /**
+   * ★★ D426（使用者："只保留 .claude / .codex / .agents"）：`cursor` 那一档撤了。
+   *
+   * 为什么撤：使用者把"能被智能体选到"的范围定成了这三处（`.claude` / `.codex` /
+   * `.agents` 三个工具各自认的目录）；`.cursor/skills` 既不是这三处之一，也没有
+   * 任何一条路径会让它被收编——留在候选表里只会让技能页多列一列"只能看、用不上"的东西。
+   * ⚠️ 想恢复就把它加回 `localSkillDirCandidates()`（那里留着怎么改的注释）。
+   */
   test('绝对路径，且 id 稳定', () => {
     const list = localSkillDirCandidates('/home/tester')
     assert.deepEqual(
       list.map((c) => c.id),
-      ['claude', 'codex', 'cursor', 'agents'],
+      ['claude', 'codex', 'agents'],
     )
     for (const c of list) {
       assert.ok(c.path.startsWith('/home/tester/'), `${c.id} 应当是绝对路径`)

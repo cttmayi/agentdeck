@@ -727,47 +727,58 @@ export interface Skill {
   localDir?: string | null
 }
 
-/** 「从本地安装」页签里，某个目录中**发现的一个技能**。 */
+/**
+ * 「本机目录里的技能」里的一个条目（D426 之后的形状）。
+ *
+ * ⚠️ 名字沿用旧的 `LocalSkillCandidate`（调用方只关心"一条可装的技能"），但字段
+ *    已经换成平表那套：`rel` 是首选那份的相对路径，`alsoIn` 是**别的目录里也有同名**。
+ */
 export interface LocalSkillCandidate {
   /** 装到库里时的 name（走与安装同一条解析规则得出）。 */
   name: string
-  /** 相对被扫的那个根目录的路径（`.system/skill-creator` 这种）。 */
-  rel: string
-  /** 技能目录的绝对路径——装的时候原样传回 `POST /api/skills/install`。 */
-  dir: string
-  /** SKILL.md frontmatter 里作者写的用途说明。 */
+  /** `SKILL.md` frontmatter 里作者写的用途说明。 */
   description: string | null
-  /** 库里已经有同 name 的了 ⇒ 显示「已安装」并禁用按钮。 */
-  installed: boolean
+  /** **首选**那一份的目录 = 最近改过的那个（装的时候就是它）。 */
+  dir: string
+  /** 首选那一份在根目录里的相对路径（`.system/skill-creator` 这种）。 */
+  rel: string
+  /** 装的时候原样传回：`localdir:<dir>`。 */
+  sourceRef: string
+  /** 首选那一份的 `SKILL.md` 修改时间（毫秒）。 */
+  updatedAt: number
+  /** 别的目录里也有同名——按修改时间从新到旧。 */
+  alsoIn: Array<{ dir: string; rel: string; sourceRef: string; updatedAt: number }>
 }
 
-/** 「从本地安装」页签里被扫的一个目录（daemon 内置表给的）。 */
+/** 被扫的一个目录（daemon 内置表给的；**不可见的目录也在表里**，界面靠它画开关）。 */
 export interface LocalSkillScanDir {
-  /** 稳定 id（`claude` / `codex` / `cursor` / `agents`），显示名在词表里。 */
+  /** 稳定 id（`claude` / `codex` / `agents`），显示名在词表里。 */
   id: string
   /** 绝对路径。 */
   path: string
-  /** 装的时候带回去当来源标记：`localdir:<path>`。 */
-  sourceRef: string
+  /** 现在显示不显示（`Workspace.hiddenSkillDirs` 的反面；空设置 = 全显示）。 */
+  visible: boolean
   /** 这个目录现在存在吗（不存在 = 那个工具没装，或没建过技能目录）。 */
   exists: boolean
   /** 目录本身读不了的原因（不存在 / 没权限）；`null` = 读到了。 */
   error: string | null
-  /** 里面发现的技能。 */
-  skills: LocalSkillCandidate[]
-  /**
-   * 看到但**没当成技能**的东西（没有 SKILL.md、太深、版本库目录、解析不了…）。
-   *
-   * ★ 必须一直跟着目录走：实测 `~/.claude/skills` 里有一个没有 SKILL.md 的空目录，
-   *   使用者打开这一屏看到"少了一个"时，解释必须就在这儿——不然他会去查权限、
-   *   查扫描是不是坏了。
-   */
-  skipped: Array<{ rel: string; reason: string }>
 }
 
-/** `GET /api/skills/local-dirs` 的回应（只读扫描，不写库）。 */
+/**
+ * `GET /api/skills/local-dirs` 的回应（只读扫描，不写库）。
+ *
+ * ★ D426：三张平表（目录 / 可装的技能 / 被跳过的东西），关系靠 `dir` 字段对上。
+ *   原来那种"按目录分组"放不下"同名首选在 A、另一份在 B"。
+ */
 export interface LocalSkillDirsState {
   dirs: LocalSkillScanDir[]
+  /**
+   * 可装的技能。**库里已有同名的不会出现在这里**（使用者定："agentdeck 下有同名，
+   * 就不用显示其他目录下的内容了"）——所以它只包含"装了就会多一条"的那些。
+   */
+  skills: LocalSkillCandidate[]
+  /** 看到但没当成技能的东西（带上是哪个目录、为什么）。 */
+  skipped: Array<{ dir: string; rel: string; reason: string }>
 }
 
 /*

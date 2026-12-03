@@ -305,7 +305,7 @@ append-only 日志。真机上量到的样子：**一个**工作区、**87 行**
 
 | 文件 | 角色 |
 |---|---|
-| `workspaces.json` | workspace 记录（`locale` / `defaultAgentId` / `defaultRuntimeKey` / 三档模板 / `memoryPrefixes` / `localSkillDirs` / `runtimeConfigIsolation` / **`platformSlots`** 槽位表 / 时间），整文件原子写 |
+| `workspaces.json` | workspace 记录（`locale` / `defaultAgentId` / `defaultRuntimeKey` / 三档模板 / `memoryPrefixes` / `localSkillDirs` / `runtimeConfigIsolation` / **`hiddenSkillDirs`**（D426：技能页「本机目录里的技能」不看哪几个目录，空 = 全看）/ **`platformSlots`** 槽位表 / 时间），整文件原子写 |
 | ~~`workspaces.jsonl.migrated`~~ | D226 时是留档；**D227 起迁移核对通过就删掉**（启动时还会扫一遍数据目录根，清掉历史遗留的 `.migrated`） |
 
 为什么日志对 workspace 没有用（逐条对照 `log.ts` 头注释里那三个理由）：

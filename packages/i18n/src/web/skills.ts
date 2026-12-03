@@ -234,34 +234,45 @@ export const skillsText = {
   //   再写一份就有两个出处（改一处漏一处）。只有这句带说明的标题是本区域独有的。
   // ⚠️ D264：`skills.supportFiles`（附件列表的标题）已删——附件在目录树里，正文也在 SKILL.md 上。
 
-  // ── 「从本地安装」页签（把别的 AI 工具那儿的 skill 装进来）──
+  // ── 「本机目录里的技能」（D426：列表下方那一段，把别的 AI 工具那儿的 skill 收编进来）──
   /**
-   * ★ 这一页签**不做自动同步**（2026-10 改的）：它扫那几个目录、列出里面的技能，
-   *   逐条装。装完就是一条普通技能（正文落在 `~/.agentdeck/skills/` 下），与其它
-   *   来源一致——所以这里没有勾选框、没有"导入"，只有「安装」。
+   * ★★ D426 使用者三句话定了这一段（原来是安装面板里的一个页签，那条整条删了）：
+   *   · 「技能列表可以看到 ~/.agents/skills 下的 skill」⇒ 挪到主列表下方，同一屏；
+   *   · 「可以设定可以看到哪些目录」⇒ 段头那几个目录勾；
+   *   · 「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中
+   *     （这样可以防止被删除）」⇒ 行上的「安装」；智能体页勾选后在保存时做同一件事。
+   *
+   * ⚠️ 库中已有同名的不列（使用者："agentdeck 下有同名，就不用显示其他目录下的内容了"）
+   *   ⇒ 所以这里没有「已安装」那种半状态词条了（`skills.dirInstalled` 随之删掉）。
    */
-  'skills.tabDirs': { zh: '从本地安装', en: 'Install from local dirs' },
+  'skills.localSectionTitle': { zh: '本机目录里的技能', en: 'Skills in local tool folders' },
+  /** 段头右侧的计数（与已安装表头那个 `· N 条` 同一句式）。 */
+  'skills.localSectionCount': { zh: '{n} 个可装', en: '{n} installable' },
+  /** 这几个目录里没有可装的（也包含"都装过了"——那一条已经进库、于是不在这儿）。 */
+  'skills.localSectionEmpty': {
+    zh: '这几个目录里没有可装的技能',
+    en: 'No installable skills in these directories',
+  },
+  /** 同名在别的目录里也有一份：装的是**最近改过**的那一份，其余目录在悬停里。 */
+  'skills.localAlsoIn': { zh: '另有 {count} 个目录里也有', en: 'Also in {count} other folder(s)' },
+  /** 按钮上的悬停说明：装的是哪一份、会复制到我们自己的目录。 */
+  'skills.localInstallTitle': {
+    zh: '装进来：把 {dir} 复制到 AgentDeck 自己的技能目录（之后源目录删了也不影响）',
+    en: 'Install: copy {dir} into AgentDeck’s own skills folder (later removal of the source does not affect it)',
+  },
+  /** 这一段表里"目录"那一列的列头（已安装表那几列没有"目录"这一列）。 */
+  'skills.colLocalDir': { zh: '目录', en: 'Folder' },
+  /** 这一段表里"修改时间"那一列的列头（已安装表用的是 `skills.colUpdatedAt`）。 */
+  'skills.colUpdated': { zh: '修改于', en: 'Modified' },
   'skills.dirsToolClaude': { zh: 'Claude Code', en: 'Claude Code' },
   'skills.dirsToolCodex': { zh: 'Codex', en: 'Codex' },
-  'skills.dirsToolCursor': { zh: 'Cursor', en: 'Cursor' },
   'skills.dirsToolAgents': { zh: 'AGENTS 约定目录', en: 'AGENTS convention' },
-  'skills.dirsNoSkill': { zh: '里面没有技能', en: 'No skills inside' },
   /** 目录本身读不了（不存在 / 没权限）——说清是哪个目录、为什么。 */
   'skills.dirReadError': { zh: '这个目录读不了：{error}', en: 'This directory could not be read: {error}' },
   /** 一条待安装技能的按钮。 */
   'skills.dirInstall': { zh: '安装', en: 'Install' },
-  /** 库里已经有同 slug 的了。 */
-  'skills.dirInstalled': { zh: '已安装', en: 'Installed' },
   /** 看到却没列出来的东西（没有 SKILL.md、太深、解析不了…），带原因。 */
   'skills.dirsSkipped': { zh: '跳过：{list}', en: 'Skipped: {list}' },
-  'skills.dirsFootHint': {
-    zh: '这些是别的 AI 工具（Claude Code / Codex / Cursor / AGENTS）放技能的目录。装进来的技能正文会落在 AgentDeck 自己的 skills 目录下，之后就是一条普通技能——想在那边改了也生效，就再装一次，或直接改我们这份。',
-    en: 'These are the directories where other AI tools (Claude Code / Codex / Cursor / AGENTS) keep their skills. Installed skills are copied into AgentDeck’s own skills directory and then behave like any other skill — to pick up later edits over there, install again or edit our copy.',
-  },
-  'skills.dirsFootNote': {
-    zh: '逐个安装：装完就是一条普通技能，不再跟着源目录走。',
-    en: 'Install one by one: once installed it behaves like any other skill and no longer follows the source directory.',
-  },
 
   // ── 列表里"这条是从本地目录来的" ──
   // ── 历史（git 版本管理，P2）────────────────────────────────────────

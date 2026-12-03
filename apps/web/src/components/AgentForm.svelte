@@ -1,11 +1,18 @@
 <script lang="ts">
-  import type { Agent, AgentExclusiveSkill, MemoryEntryView } from '../lib/api.ts'
+  import type {
+    Agent,
+    AgentExclusiveSkill,
+    LocalSkillCandidate,
+    MemoryEntryView,
+  } from '../lib/api.ts'
   import {
     agents,
     effectiveDefaultAgentId,
     identity,
     loadError,
     loading,
+    localSkillScan,
+    loadLocalSkillScan,
     skills,
     deleteAgent,
     deleteExclusiveSkill,
@@ -18,6 +25,7 @@
     updateAgent,
   } from '../lib/stores.ts'
   import { askConfirm } from '../lib/confirm.ts'
+  import { installFromPathOrUrl } from '../lib/skill-install.ts'
   import { t, tx } from '../lib/i18n.ts'
   // ★ D280：**这一页不再装技能**（安装入口只剩「沉淀设置」里那个"装回"）——随包那两份
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
@@ -139,6 +147,25 @@
 
   let busy = false
   let error = ''
+
+  /**
+   * ★★ D426：这张表单里**勾上的「本机目录里的技能」**（还没进库的那些）。
+   *
+   * 勾选只改这一份草稿状态；**保存时**才逐条 `POST /api/skills/install` 收编进库
+   * （见 `adoptLocalPicks()`）——使用者定："保存整张表单时才收编"，这样取消表单
+   * 不会在库里留下垃圾副本。
+   */
+  let localPicks: LocalSkillCandidate[] = []
+
+  /**
+   * 拉一次「本机目录里的技能」（`GET /api/skills/local-dirs`）。
+   *
+   * ★ 为什么在这一页也要拉：使用者要的是"智能体选择到这 3 个目录的 skill"——
+   *   那些技能还没进库，所以它们不在 `$skills` 里，只能从这条接口拿。
+   * ⚠️ 失败**不挡保存**：这一段只是"多给几个可选项"，拉不到就退化成只有库里的技能
+   *   （与 D426 之前一样），不该让整张表单变成红字。
+   */
+  void loadLocalSkillScan()
 
   // ── 独有技能（2026-11，D111）──
   // 只属于这个智能体的技能文件（agents/<id>/skills/<name>/SKILL.md）。与上面那格
@@ -675,7 +702,17 @@
    *   「保存」永远置灰、点了毫无反应（探针 273 批量到：保存之后老提示还在、
    *   `reviewStandard` 还是 `still-there`、勾了技能也不落库——三处说的都是这件事）。
    */
-  $: dirty = isDirty(draft, agent, memRows)
+  /**
+   * ★★ D426：`localPicks` 也算"有改动"——**否则勾了本机技能，保存按钮一直是灰的**。
+   *
+   *   实测：勾上一条本机技能、点保存，什么都不会发生（按钮 `disabled`，点击被吞掉），
+   *   而界面上没有任何解释。这条判据在探针里叫 `agents.localSkillAdopt`：那一版
+   *   勾选框 `checkedAfter=true`、`skillsHas=false`、`agentSkillIds=[]`、也没有报错。
+   *
+   *   ⚠️ `localPicks` 必须**出现在这一句里**：本组件是 legacy 反应式，编译器靠语句里
+   *      静态出现的变量名判断依赖（上面那段注释记的就是同一个坑）。
+   */
+  $: dirty = isDirty(draft, agent, memRows, localPicks)
 
   function cancelEdit(): void {
     // ★ 2026-10：没有查看态了（选中即编辑，与组页同款）——「取消」= 放弃草稿、
@@ -683,9 +720,14 @@
     onclose()
   }
 
-  /** 草稿有没有改动（`dirty` 的判据，参数化是为了让 legacy 反应式看得见依赖）。 */
-  function isDirty(dr: Draft, ag: Agent, mr: MemRow[]): boolean {
-    return Object.keys(buildPatch(dr, ag, mr)).length > 0
+  /**
+   * 草稿有没有改动（`dirty` 的判据，参数化是为了让 legacy 反应式看得见依赖）。
+   *
+   * ★ D426：`picks`（本机目录里勾上的、还没进库的那几条）也算改动——保存那一下会先把
+   *   它们收编进库再把新 id 挂上去，所以"只有勾选、别的都没改"仍然是一次真的要保存的改动。
+   */
+  function isDirty(dr: Draft, ag: Agent, mr: MemRow[], picks: LocalSkillCandidate[]): boolean {
+    return picks.length > 0 || Object.keys(buildPatch(dr, ag, mr)).length > 0
   }
 
   /** 只把**真的变了**的字段放进 patch。 */
@@ -750,7 +792,71 @@
    * ★ 2026-10：保存按钮与组页同款，就写「保存」——不做「保存(有改动)」的计数。
    *    （`changedCount` 那一套是给"查看/编辑两态"用的，两态没了它就没意义了。）
    */
+  /**
+   * ★★ D426：**保存这一下先把"本机目录里勾的那几条"收编进库**。
+   *
+   * 使用者的决定（讨论时定的）：勾选只是草稿，**整张表单保存时才复制**——
+   * 这样取消表单不会在库里留垃圾副本；代价是"装失败"要到点保存这一刻才报，
+   * 所以这里的失败要说得足够具体（哪条、哪个目录、为什么）。
+   *
+   * 为什么是"先装再 PATCH"而不是让服务端在 PATCH 里顺手装：
+   *   `PATCH /api/agents` 的白名单与校验是一处很老的契约，往里塞"装技能"这种副作用
+   *   等于让一个字段的写入变成两件事；而"装"本身已经有唯一的一条路
+   *   （`POST /api/skills/install`），界面照原样打它就行。
+   *
+   * 返回 `true` = 可以继续保存（要么没有待收编的，要么都装好了）。
+   */
+  async function adoptLocalPicks(): Promise<boolean> {
+    if (localPicks.length === 0) return true
+    busy = true
+    error = ''
+    try {
+      const ids: string[] = []
+      for (const pick of localPicks) {
+        // `runInstall` 那一套在这里不适用（它写的是安装面板的反馈块）；这里要的是
+        // 一句能直接摆在这张表单上的错误。
+        const result = await installFromPathOrUrl({
+          kind: 'path',
+          value: pick.dir,
+          name: pick.name,
+          sourceRef: pick.sourceRef,
+        })
+        const hit = result.installed.find((one) => one.name === pick.name) ?? result.installed[0]
+        if (!hit) {
+          const why =
+            result.skipped.find((one) => one.name === pick.name)?.reason ??
+            result.ignored[0]?.reason ??
+            ''
+          error = $t('agents.localSkillCopyFailed', { name: pick.name, dir: pick.dir, reason: why })
+          return false
+        }
+        ids.push(hit.id)
+      }
+      // 收编成功 ⇒ 它们现在就是普通库技能（草稿里的引用换成库里的 id）
+      const merged = [...draft.skillIds, ...ids.filter((id) => !draft.skillIds.includes(id))]
+      draft = { ...draft, skillIds: merged }
+      localPicks = []
+      // ★ 写动作成功后界面跟着数据走：库里多了几条 ⇒ 重拉技能列表；那几条也不再
+      //   属于"可收编"，重扫那一段。
+      await loadSkills()
+      await loadLocalSkillScan()
+      return true
+    } catch (err) {
+      // 服务端 / 网络的原话照给（装不进来那句由它说）
+      error = err instanceof Error ? err.message : String(err)
+      return false
+    } finally {
+      busy = false
+    }
+  }
+
   async function save(): Promise<void> {
+    if (busy) return
+    if (!(await adoptLocalPicks())) return
+    await saveCore()
+  }
+
+  async function saveCore(): Promise<void> {
     /*
      * ★ D249：**新建**（`mode='create'`）走 POST——与编辑同一条表单、同一张卡，
      *   只差落库地址与"要不要算 patch"。
@@ -1095,6 +1201,34 @@
    *   就是一条普通技能，没有这回事了。
    */
   $: pickableSkills = $skills
+
+  /**
+   * ★★ D426：这一段里**可勾的本机技能**（还没进库的那些）。
+   *
+   * · 只读智能体（平台成员）不显示这一段——它们的挂载由平台维护，勾了也存不进去
+   *   （服务端 400），和上面那份 `locked` 勾选框是同一个道理；
+   * · daemon 已经把"库里已有同名"的剔除了（使用者定），所以这里与 `pickableSkills`
+   *   天然不重叠，不会出现"两条一样的东西"。
+   * ⚠️ 拉不到时它自然是空的 ⇒ 退回 D426 之前的样子（只有库里的技能），**不挡保存**；
+   *   但"拉不到"这件事要在那一格里说出来（见 picker 下面的 notice）——静默变成空，
+   *   使用者会以为"我的技能这儿根本没有"。
+   */
+  $: localPickable = readOnly ? [] : $localSkillScan.skills
+
+  /**
+   * 勾上/取消一条"本机目录里的技能"（只改草稿；保存时才收编，见 `adoptLocalPicks()`）。
+   *
+   * ⚠️ **不读事件的 `checked`**，按当前状态翻面就行：`onchange` 走的是 Svelte 5 的
+   *    事件委托，`event.currentTarget` 在委托时**不是那个勾选框**（拿到的是挂监听的根），
+   *    于是 `currentTarget.checked` 是 `undefined` ⇒ 勾上被当成"取消"，一次都收编不了
+   *    （探针 `agents.localSkillAdopt` 就是这么量出来的：勾了、保存了，库里什么都没有）。
+   */
+  function toggleLocalPick(entry: LocalSkillCandidate): void {
+    // ⚠️ 整份赋值（本组件是 legacy 模式，就地改数组不触发重渲染）
+    localPicks = localPicks.some((pick) => pick.dir === entry.dir)
+      ? localPicks.filter((pick) => pick.dir !== entry.dir)
+      : [...localPicks, entry]
+  }
   /*
    * ⚠️ 2026-11（S4，D127）：这里原来判 `role === 'reviewer'`（只对审核者显示那一段）。
    *   **角色退场** ⇒ 没有"谁是审核者"；那一段改成按"它身上有没有老标准正文"决定
@@ -1564,7 +1698,7 @@
               两处都能装，就会有两处判据，也就迟早出现"这里说没装、那里说装了"。
             -->
           {:else}
-            {#if pickableSkills.length === 0}
+            {#if pickableSkills.length === 0 && localPickable.length === 0}
               <!-- ★ D249：技能库还空着时说出来（新建页原来有这句；合并后编辑页也适用
                    ——那时这一格是空框，不说一句会让人以为是加载失败）。 -->
               <p class="hint">{$t('agents.noSkillsOption')}</p>
@@ -1590,6 +1724,41 @@
                   </span>
                 </label>
               {/each}
+              <!--
+                ══════════ 本机目录里的技能（D426）══════════
+                ★★ 使用者："智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck
+                  目录中（这样可以防止被删除）"。所以这些**还没进库**的技能也列在这里
+                  （它们不在 `$skills` 里），勾上只是草稿；**保存这张表单时**才逐条装进库
+                  （`adoptLocalPicks()`）——于是库里只会有"真被用到"的东西。
+                ★ 与库里的技能**同一套控件**（同一个 `.skill-picker`、同一个 `.skill-option`
+                  、勾选框不变形），只隔一条横线——和「独有技能」那一段同一做法（D111）。
+                  不加标题文字：使用者对"独有技能"那一段说过"不需要这些文字"。
+                ★ 库里已有同名的不在这儿（daemon 就不返回），所以不会出现"两条一样的东西"。
+                ⚠️ `title` 给的是目录（与上面库里那条给 `localDir` 同一做法）——名字相同、
+               来源不同的情形真的存在，需要分辨时鼠标一停就够。
+              -->
+              <!-- ★ 读失败要说出来（不是灰字、也不是静默变空）：拉不到那几个目录时，
+                   这一格看起来与"我的技能库里就这些"一模一样。 -->
+              {#if $loadError['localSkillScan']}
+                {@const scanErr = $loadError}
+                <div class="notice warn fs-xs" data-local-skill-scan-error>
+                  {$t('agents.localSkillScanFailed', { error: scanErr['localSkillScan'] ?? '' })}
+                </div>
+              {/if}
+              {#if localPickable.length > 0}
+                <div class="local-skill-options" data-local-skill-options>
+                  {#each localPickable as s (s.dir)}
+                    <label class="skill-option">
+                      <input
+                        type="checkbox"
+                        checked={localPicks.some((pick) => pick.dir === s.dir)}
+                        onchange={() => toggleLocalPick(s)}
+                      />
+                      <span title={s.dir}>{s.name}</span>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
             </div>
             {/if}
           {/if}
@@ -2392,6 +2561,21 @@
     gap: var(--sp-1) var(--sp-2);
     max-height: 11rem;
     overflow-y: auto;
+  }
+
+  /*
+   * ★ D426：本机目录里那几条（还没进库的）接在库技能后面，**横线隔开、不留标题**——
+   *   与「独有技能」那一段同一做法（D111：使用者说过"不需要这些文字"）。
+   *   `grid-column: 1 / -1` 让它自己占整行（里面再排两列），否则它会被塞进两列网格的
+   *   半格里、横线只画一半。
+   */
+  .local-skill-options {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-1) var(--sp-2);
+    padding-top: var(--sp-2);
+    border-top: 1px solid var(--line);
   }
 
 

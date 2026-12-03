@@ -1334,7 +1334,8 @@ my-tool/
 | GitHub 链接 | **daemon** | 见下 |
 | 远端公共目录 | 页面 | 远端只列内容、**不经手安装**，装由本机做并再校验一遍 |
 
-⚠️ 界面上的「从本地安装」页签（扫 `~/.claude/skills` 那类目录）**不是第四种来源**：
+⚠️ 技能页列表下方那一段「本机目录里的技能」（扫 `~/.claude` / `~/.codex` / `~/.agents` 那三个目录，
+D426 之前是安装面板里的一个页签）**不是第四种来源**：
 它扫出来后走的就是**本地目录路径**那条路（装完落盘、`sourceRef` 带 `localdir:` 标记，D73）。
 所以出网边界没有变化。
 
@@ -1397,7 +1398,7 @@ macOS 上能碰巧读到，Linux 上不行。
 | 建任务（不是视图） | `#/tasks/new`（老地址 `#/new` 一样直达） | ⚠️ **2026-10（D58）：「新建任务」不再是一项导航，也不再是一个视图**——侧栏只剩五项，那张表单**住在「任务」页右栏里**：顶栏那个主操作（`kind: 'primary'`）只是把右栏切成它（`goCreate()` → `#/tasks/new`）。⚠️ **它不是第 6 个视图**：`VIEWS` 里没有 `new`，路由解析出来的是一对 `{ view: 'tasks', creating: true }`（`apps/web/src/lib/route.ts`，纯函数、有单测）。⚠️ 三个具体后果：① **`with-detail` 必须把"正在建"也算进去**——窄屏那条 `.split-layout:not(.with-detail) .detail-pane { display:none }` 会把它整栏藏掉（"点新建任务什么都不出现"，宽屏上看不出来）；② **进建任务要把模式拨回列表**（右栏只在列表那一档存在；模式存在 `localStorage` 里，"上次用看板"的人点进来会屏幕上什么都没有）；③ 填过东西再切走要先问一句（`lib/create-draft.ts` 那个 store + `lib/leave-create.ts` 那个守卫 + `askConfirm`）——⚠️ 那一栏上面**没有**返回按钮（2026-10 按要求去掉），出口是**顶栏的「列表 / 看板」**与**侧栏的「任务」那一项**，而这两处都要过同一个守卫（各写一遍的后果不是重复而是**漏**——漏掉的那条正是静默丢草稿的那条）；顶栏的「列表」在建任务时不能是空操作（`mode === next` 也要放行）。**浏览器后退拦不住**（地址是路由的唯一出处，拦一次后退要么"改地址再改回来"、要么上 History API——这个应用刻意不用），真正的解法是把草稿留在 store 里，见 §15.36。三步链：**执行 → 审核 → 行动**（D42）。默认值从长期配置推导，②③**只为这一次**可改，三处都提前说清后果。⚠️ 页面形状：任务内容只有**一个多行框**（没有"标题 + 补充说明"两个字段——切分在 `apps/web/src/lib/request-text.ts`：第一行当标题、其余进说明，全文进 `prompt`；**默认 3 行、随输入长高、15 行封顶**）；三步是**两列**（左列 ① 执行拉满两行，右列 ② 审核在上、③ 行动在下）；③ 的行动选择器住在一个**居中对话框**里（`components/Modal.svelte`），页面上只剩「选择动作…」+ 计数，允许的动作以胶囊列在 ③ **卡片里面**（契约值 + **已固定 `name=value`（与契约值同一行）** + `summary`——只列钉死的值，不列"由模型填 / 平台注入"，那两行使用者没法据它做决定）；提交栏**吸底**（`position: sticky`），滚动时始终可点，错误提示也在那一栏里 |
 | 任务 | `#/tasks` | 列表 / 看板（六列，阶段是推出来的，见 §8.5；「已放弃」由 issue 状态覆盖，见 §8.2）；⚠️ **2026-10（D58）：建任务的入口在这一页**（顶栏那个主操作），而且表单就开在这一页的**右栏**里（见上一行）——这一页因此同时是"看"和"建"两个方向的门。右栏一次只放一件事（某条任务的详情 / 建任务那张表单），两者互斥，切换要过守卫 |
 | 智能体 | `#/agents` | 主从布局。详情里有「由谁审它」、**「指令」（② 身份：判断依据就写在里面，老数据那份老标准也显示在这一栏并带一键并进）**、**挂载的 skill**、**行动权限**编辑器（左选右配，D43/D44）。⚠️ 2026-09 起**没有单独的「审核标准」那一栏了** |
-| 技能 | `#/skills` | 四页签安装（路径 / GitHub、**从本地安装**、远端目录、本地清单）+ 卸载（D38；本地技能目录由"自动对账"改成显式安装，D73） |
+| 技能 | `#/skills` | 三页签安装（路径 / GitHub、远端目录、本地清单）+ 列表下方「本机目录里的技能」那一段（逐条装 / 智能体勾选收编，D426）+ 卸载（D38；本地技能目录由"自动对账"改成显式安装，D73） |
 | ~~工具~~ | ~~`#/tools`~~ | ⚠️ **已退场（2026-11，D123）**：工具包与动作能力一起删了，视图名也从 `VIEWS` 里去掉（老地址回落 `#/tasks`） |
 
 **路由是极简的 hash 路由，没有路由库**（`src/lib/route.ts` 是判据、`src/lib/view.ts`
@@ -1637,7 +1638,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
 | 重启对账 | run 那一层 `apps/daemon/src/reconcile.ts`；**编排运行那一层**在 `apps/daemon/src/workflows.ts` 的 `reconcileInterruptedWorkflowRun`（D415：`running` / `paused` / `waiting-human` 一律标 `failed` 并写清理由）。★ D420：**夹具专用**开关 `--keep-interrupted-workflows`（`DaemonOptions.keepInterruptedWorkflows`）跳过这一步——探针要先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败；真实 daemon 永远不带。第二道闸在同一处：`confirm` / `reject` 路由**先看 `gateWaiters` 有没有人等着**，没有就 400 一个字段都不改（否则就是 D415 那个假成功） |
 | **技能草稿的读与判**（一棵含 `SKILL.md` 的目录树；D329） | `apps/daemon/src/skill-draft.ts`：读树（`readSkillDirTree`，跳二进制/超限/太深并**带原因**）、拆 frontmatter（`parseSkillMd`）、列出"哪里不对"（`checkSkillMd`）；**名字规则**只在 `packages/skill-source/src/skill-source.ts`（`isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN`）。**轻重归各流**：聊天候选 `apps/daemon/src/skill-candidate.ts`（预检 ⇒ 只拦没有正文/名字不合规）、智能体的配套技能 `apps/daemon/src/agent-candidate.ts`（跟着智能体入库 ⇒ 一条不对就拦）；⚠️ **已退场（D333）**：沉淀那一档"要发布入库 ⇒ 全都拦"的 `~~apps/daemon/src/crystallize-artifacts.ts~~` 随沉淀整条链删除。那条差是**有意的**，`apps/daemon/src/skill-draft.test.ts` 钉着 |
-| 装 skill | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**；工具包那半（`~~apps/daemon/src/tool-source.ts~~`）随 D123 退场）；「从本地安装」扫别的 AI 工具的技能目录：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
+| 装 skill | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**；工具包那半（`~~apps/daemon/src/tool-source.ts~~`）随 D123 退场）；「本机目录里的技能」扫别的 AI 工具的三个技能目录（`.claude` / `.codex` / `.agents`，同名合并取最近改过的那份）：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）+ `server.ts` 的 `GET /api/skills/local-dirs` / `PUT /api/workspace/skill-dirs`（看哪些目录，存在工作区的 `hiddenSkillDirs` 上）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
 | 第一句话的组装与模版 | `packages/agent-core/src/first-sentence.ts` |
 | runtime 描述表（加 runtime） | `packages/agent-core/src/runtime-table.ts` + `apps/daemon/src/runtime-registry.ts` |
 | 技能 / 工具注入与清理 | `packages/agent-core/src/skill-injection.ts` |
