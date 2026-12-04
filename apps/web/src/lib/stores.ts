@@ -276,6 +276,38 @@ export async function uninstallSkill(id: string): Promise<void> {
 }
 
 /**
+ * 「从来源再取一次」（D429）。
+ *
+ * 服务端**自己**决定要不要写盘：取回来逐文件比，一样就返回 `changed: false`
+ * （界面据此说"已是最新"），不一样才覆盖。所以这里是一次调用、两种结果，
+ * 前端不需要"先查再问再写"三步。
+ *
+ * ⚠️ 覆盖是**直接**的（使用者定："直接覆盖，用 toast 说一句"）：使用者在展开行里
+ *    点文件名改过的 `SKILL.md` 会被来源那份盖掉（`local`/`remote` 没有 git 历史可回）。
+ *    这是定过的口径，不是遗漏——所以不弹确认框。
+ *
+ * ★ 写完必须重拉列表（仓库纪律：写动作成功后界面跟着数据走）——更新改的是正文、
+ *   支持文件与时间，全在列表里看得到。
+ */
+export interface SkillUpdateResult {
+  changed: boolean
+  applied: boolean
+  resolvedFrom: string
+  sourceRef: string
+  added: string[]
+  modified: string[]
+  removed: string[]
+}
+
+export async function updateSkill(id: string): Promise<SkillUpdateResult> {
+  const result = await api<SkillUpdateResult>(`/api/skills/${encodeURIComponent(id)}/update`, {
+    method: 'POST',
+  })
+  if (result.applied) await loadSkills()
+  return result
+}
+
+/**
  * 读技能列表。
  *
  * ★ 服务端**在这一次读里就对账**（磁盘为准）：勾过的本地目录里改了什么、加了

@@ -1432,6 +1432,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | `newtask-chain.ts` | 431 | 新建任务三步链的默认值与覆盖语义（`follow` ⇒ 请求体里**不出现该键**） |
 | `markdown.ts` | 287 | 自写 Markdown 渲染器（顺序是硬规则，见 §7.3） |
 | `tool-install.ts` / `skill-install.ts` | 258 / 249 | 安装流程 + 错误码 → 建议文案键 |
+| `skill-update.ts` | 301 | **D429**：安装来的技能「从来源再取一次」（`sourceRef` → 来源规格 → 逐文件比 → 覆盖；`mine:` 没有来源） |
 | `sync.ts` | 242 | 上报队列 + 拉 `pending` 的轮询循环（**失败不抛异常，只落状态**） |
 | `remote.ts` / `remote-store.ts` | 198 / 100 | 远端跨源客户端（凭证放 localStorage + `Authorization: Bearer`，**不用 cookie**——页面跑在明文 http）/ 远端账号状态单一来源 |
 | `agent-actions.ts` | 217 | 行动权限展示（含老数据从 `reviewStandard.allowedActions` 的只读回退） |
@@ -1638,6 +1639,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
 | 重启对账 | run 那一层 `apps/daemon/src/reconcile.ts`；**编排运行那一层**在 `apps/daemon/src/workflows.ts` 的 `reconcileInterruptedWorkflowRun`（D415：`running` / `paused` / `waiting-human` 一律标 `failed` 并写清理由）。★ D420：**夹具专用**开关 `--keep-interrupted-workflows`（`DaemonOptions.keepInterruptedWorkflows`）跳过这一步——探针要先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败；真实 daemon 永远不带。第二道闸在同一处：`confirm` / `reject` 路由**先看 `gateWaiters` 有没有人等着**，没有就 400 一个字段都不改（否则就是 D415 那个假成功） |
 | **技能草稿的读与判**（一棵含 `SKILL.md` 的目录树；D329） | `apps/daemon/src/skill-draft.ts`：读树（`readSkillDirTree`，跳二进制/超限/太深并**带原因**）、拆 frontmatter（`parseSkillMd`）、列出"哪里不对"（`checkSkillMd`）；**名字规则**只在 `packages/skill-source/src/skill-source.ts`（`isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN`）。**轻重归各流**：聊天候选 `apps/daemon/src/skill-candidate.ts`（预检 ⇒ 只拦没有正文/名字不合规）、智能体的配套技能 `apps/daemon/src/agent-candidate.ts`（跟着智能体入库 ⇒ 一条不对就拦）；⚠️ **已退场（D333）**：沉淀那一档"要发布入库 ⇒ 全都拦"的 `~~apps/daemon/src/crystallize-artifacts.ts~~` 随沉淀整条链删除。那条差是**有意的**，`apps/daemon/src/skill-draft.test.ts` 钉着 |
+| 更新 skill（D429） | `apps/daemon/src/skill-update.ts`（`sourceRef` → 来源规格 → `resolveSkillSource` 再取一次 → 逐文件比 → 不一样就覆盖）+ `server.ts` 的 `POST /api/skills/:id/update`（`/api/skills` 的 `updatable` 也由它算）+ 界面 `Skills.svelte` 的 `data-skill-update` 那颗按钮 |
 | 装 skill | `packages/skill-source/src/skill-source.ts`（daemon 与 remote **共用**；工具包那半（`~~apps/daemon/src/tool-source.ts~~`）随 D123 退场）；「本机目录里的技能」扫别的 AI 工具的三个技能目录（`.claude` / `.codex` / `.agents`，同名合并取最近改过的那份）：`apps/daemon/src/local-skill-dirs.ts`（只读扫描，无对账）+ `server.ts` 的 `GET /api/skills/local-dirs` / `PUT /api/workspace/skill-dirs`（看哪些目录，存在工作区的 `hiddenSkillDirs` 上）；**本地安装清单**（一份仓库自带的 JSON，列出可点的安装方法）：`apps/daemon/src/skill-list.ts`（自带清单 `apps/daemon/catalog/skills.json`，`--skills-catalog` 可换） |
 | 第一句话的组装与模版 | `packages/agent-core/src/first-sentence.ts` |
 | runtime 描述表（加 runtime） | `packages/agent-core/src/runtime-table.ts` + `apps/daemon/src/runtime-registry.ts` |

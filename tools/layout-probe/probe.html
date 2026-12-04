@@ -4350,6 +4350,116 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               }
             }
           }
+
+          /*
+           * ── D429：「更新」那颗按钮（使用者："技能页，安装的技能缺少一个更新按钮，
+           *     目前只有卸载"）──────────────────────────────────────────────────
+           *
+           * 意图有四条，一条都不能少：
+           *   ① 有来源的行**有**「更新」（否则使用者提的那个要求没落地）；
+           *   ② `mine:`（自己提炼的）那行**没有**（使用者定："不画按钮"——
+           *      界面上不许出现点不动的按钮）；
+           *   ③ 点一下**真的有反应**：没变化 ⇒ 说"已是最新"，而且**不写盘**；
+           *   ④ 库里的正文被改过 ⇒ 说"已更新（N 个文件）"，正文真的回到来源那份。
+           *
+           * ⚠️ ④ 的关键是"库里的正文被改过"这件事要在探针里**真的造成**：走
+           *    `PUT /api/fs/skill:<名字>/file`（就是展开行里点文件名、改、保存那条路），
+           *    而不是假设夹具与库里天然不同。没有这一步，判据只能证明"按钮会说话"，
+           *    证明不了"更新真的把内容换回来了"。
+           */
+          {
+            const readSkills = async () =>
+              await f.contentWindow
+                .fetch('/api/skills')
+                .then((r) => r.json())
+                .then((p) => p.skills ?? [])
+                .catch(() => [])
+            const main = mainSkillTable()
+            const rowOf = async (name) =>
+              [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
+                [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === name),
+              ) ?? null
+            const updateBtnOf = (row) =>
+              row === null ? null : row.querySelector('[data-skill-update]') ?? null
+
+            const localName = facts['skills.localInstalledSlug'] ?? null
+            const localRow = localName === null ? null : await rowOf(localName)
+            const mineRow = await rowOf('probe-mine')
+            const labelsOf = (row) =>
+              row === null
+                ? null
+                : [...row.querySelectorAll('button')].map((b) => (text(b) ?? '').trim())
+            facts['skills.updateButtons'] = {
+              本地装进来的那行有更新: updateBtnOf(localRow) !== null,
+              提炼那行有更新: updateBtnOf(mineRow) !== null,
+              提炼那行的按钮: labelsOf(mineRow),
+            }
+
+            if (localRow !== null && localName !== null && updateBtnOf(localRow) !== null) {
+              /*
+               * ③ 先点一次：此刻库里与来源一致（刚装完）⇒ 必须是"已是最新"。
+               *   ⚠️ 顺带钉住"没变化就不写盘"——用 `updatedAt` 比：写盘一定会改它。
+               */
+              const before = (await readSkills()).find((sk) => sk.name === localName) ?? null
+              click(updateBtnOf(localRow))
+              const note1 = await untilNet(() => !!d().querySelector('[data-toast]'), 600)
+              const note1Text = note1 ? (text(d().querySelector('[data-toast]')) ?? '') : ''
+              const afterSame = (await readSkills()).find((sk) => sk.name === localName) ?? null
+              facts['skills.updateSaysCurrent'] = {
+                提示: note1Text.trim(),
+                说了已经最新: note1Text.includes('已是最新'),
+                时间戳没变: before !== null && afterSame !== null && before['updatedAt'] === afterSame['updatedAt'],
+              }
+
+              /*
+               * ④ 现在真的改一下库里的正文（展开行里那条"点文件名就能改"的路），
+               *   再点更新：必须说"已更新"，并且正文回到来源那份。
+               */
+              const sourceBody = String(before?.['body'] ?? '')
+              const putRes = await f.contentWindow.fetch(
+                `/api/fs/skill:${localName}/file`,
+                {
+                  method: 'PUT',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    path: 'SKILL.md',
+                    text: sourceBody + '\n\n探针改过的一行。\n',
+                  }),
+                },
+              )
+              if (putRes.status !== 200) {
+                errors.push(`探针改不动库里的 SKILL.md（PUT 返回 ${putRes.status}）——这条判据的前提不成立`)
+              }
+              await wait(300)
+              const editedSkill = (await readSkills()).find((sk) => sk.name === localName) ?? null
+              if (!String(editedSkill?.['body'] ?? '').includes('探针改过的一行')) {
+                errors.push('改完的正文没有出现在 /api/skills 里——"更新"要盖掉的那份内容其实没被改过')
+              }
+
+              // ⚠️ 上一条 toast 还挂着（默认 4 秒），直接读会读到**它**——第一版就是这样，
+              //    判据因此红成"第二次也说是最新"，而其实正文已经换回来了（那是假红）。
+              for (let i = 0; i < 40 && d().querySelector('[data-toast]'); i++) await wait(200)
+              const rowAgain = await rowOf(localName)
+              const btnAgain = updateBtnOf(rowAgain)
+              if (btnAgain !== null) click(btnAgain)
+              const note2 = await untilNet(() => !!d().querySelector('[data-toast]'), 600)
+              const note2Text = note2 ? (text(d().querySelector('[data-toast]')) ?? '') : ''
+              let restored = null
+              for (let i = 0; i < 40; i++) {
+                restored = (await readSkills()).find((sk) => sk.name === localName) ?? null
+                if (!String(restored?.['body'] ?? '').includes('探针改过的一行')) break
+                await wait(200)
+              }
+              facts['skills.updateApplies'] = {
+                提示: note2Text.trim(),
+                说了已更新: note2Text.includes('已更新'),
+                正文回到来源那份: !String(restored?.['body'] ?? '').includes('探针改过的一行'),
+                改过的正文还在: String(restored?.['body'] ?? '').includes('探针改过的一行'),
+              }
+            } else {
+              errors.push('安装来的那行没有「更新」按钮——D429 那条要求没落地')
+            }
+          }
         }
 
         // ── 能挂给智能体：库里的那条（D73 起的终点）──────────

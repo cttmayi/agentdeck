@@ -235,6 +235,24 @@ export const skillsText = {
   },
   // ★ 「卸载」/「卸载中…」不放这儿：`common.uninstall` / `common.uninstalling` 就是这两句，
   //   再写一份就有两个出处（改一处漏一处）。只有这句带说明的标题是本区域独有的。
+
+  /*
+   * ★ D429（使用者："技能页，安装的技能缺少一个更新按钮，目前只有卸载"）：
+   *   「更新」= 照这条技能记录的来源再取一次，不一样就覆盖。
+   *   ⚠️ 覆盖**不弹确认**（使用者定的："直接覆盖，用 toast 说一句"）——所以覆盖的
+   *     代价只能写在按钮的 `title` 里（他手改过的那份会被来源那份盖掉，安装来的技能
+   *     没有 git 历史可回）。这不是解释文字，是**后果**：D428 定的留字标准第一条。
+   *   ⚠️ 两条回执都很短：一个说"已经是最新"，一个说"更新了 N 个文件"——数字是使用者
+   *     唯一想核实的事（更新到底动了什么）。
+   */
+  'skills.update': { zh: '更新', en: 'Update' },
+  'skills.updating': { zh: '更新中…', en: 'Updating…' },
+  'skills.updateTitle': {
+    zh: '从来源再取一次：来源那份会覆盖这里的（含你手改过的地方）',
+    en: 'Fetch from source again: the source copy overwrites this one (including your edits)',
+  },
+  'skills.updateUpToDate': { zh: '「{slug}」已是最新', en: '"{slug}" is already up to date' },
+  'skills.updated': { zh: '「{slug}」已更新（{n} 个文件）', en: '"{slug}" updated ({n} files)' },
   // ⚠️ D264：`skills.supportFiles`（附件列表的标题）已删——附件在目录树里，正文也在 SKILL.md 上。
 
   // ── 「本机目录里的技能」（D426：列表下方那一段，把别的 AI 工具那儿的 skill 收编进来）──

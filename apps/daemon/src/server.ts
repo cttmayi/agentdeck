@@ -37,6 +37,11 @@ import {
 } from '@agentdeck/domain'
 import { installSkillPayloads } from './skill-install.ts'
 import {
+  canUpdateSkill,
+  SkillUpdateError,
+  updateSkillFromSource,
+} from './skill-update.ts'
+import {
   LOCAL_DIR_SOURCE_PREFIX,
   localSkillDirCandidates,
   scanSkillDir,
@@ -936,6 +941,19 @@ async function duplicateNameOf(
   const hit = all.find((a) => (a.name as string) === wanted && (a.id as string) !== selfId)
   if (hit === undefined) return null
   return `${ownerOf(hit) === 'platform' ? '平台成员' : '你自己的'}（${hit.id as string}）`
+}
+
+/**
+ * GitHub 加速器：**先取设置里的值**（空串 = 显式直连，会盖掉启动参数）；
+ * 没设过（`undefined`）才退回 daemon 启动参数。
+ *
+ * ★ D429：这段逻辑原来只写在「安装」那条路由里。加了「更新」那条路（从记录的来源
+ *   再取一次）之后就有**两个调用点**了——两处各写一遍，迟早在"设置里关掉加速器"
+ *   这件事上分叉（安装尊重设置、更新偷偷走启动参数）。抽在这里，只有这一份。
+ */
+async function githubProxySettingOf(store: Store, workspaceId: WorkspaceId): Promise<string | null> {
+  const value = (await store.getWorkspace(workspaceId))?.githubProxy
+  return value === undefined || value === '' ? null : value
 }
 
 async function readWorkspaceSettings(
@@ -5861,6 +5879,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           // ★ D266：新记录的值 = **那条技能自己的目录**；老记录是扫描的根目录
           //   （界面会补上 `/<名字>`，见 `Skills.svelte` 的 `sourceLineOf`）。
           localDir: sourceDirOf(skill),
+          /**
+           * ★ D429（使用者："技能页，安装的技能缺少一个更新按钮，目前只有卸载"）：
+           *   这一行能不能「更新」——**由这里算，界面不自己按 `sourceRef` 前缀猜**。
+           *   猜错的后果很具体：界面画了一颗按钮、点下去却是 400（"没有可更新的来源"），
+           *   或者反过来——能更新的技能没有按钮。
+           *   `mine:`（自己提炼/平台生成）没有外部来源 ⇒ false ⇒ 界面上不画按钮
+           *   （使用者定："不画按钮"）。
+           */
+          updatable: canUpdateSkill(skill),
         }
       })
       sendJson(res, 200, { skills })
@@ -6072,8 +6099,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //   - 同名一律**拒绝写入**，并在 `skipped` 里说清与谁冲突、对方是哪来的；
     //   - 想换掉必须显式传 `overwrite: true`——那是一个明确的动作，
     //     而不是"下载顺手覆盖了你的东西"；
-    //   - 与 FR-REG-03 一致：**不做版本管理、不检查更新、不比较新旧**，
-    //     所以远端 skill 之间也不存在"升级"。
+    //   - 与 FR-REG-03 一致：**不做版本管理、不回滚、不记内容指纹**。
+    //     ⚠️ D429 起"不检查更新"这一句只对**这条接口**成立：技能页主列表每行有
+    //     「更新」（`POST /api/skills/:id/update`），它照 `sourceRef` 再取一次、
+    //     逐文件比内容——比的是"来源此刻"与"库里此刻"，不落哈希、也不写版本号。
     if (req.method === 'POST' && path === '/api/skills') {
       const raw = (await readJsonBody(req)) as {
         skills?: unknown
@@ -6335,13 +6364,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   一开始只想给 `resolveSkillSource` 挂 catch，结果"动作表里有不认识的动作"
       //   是**参数不对**（该 400），却因为抛在 catch 外面而以 500 + 内部错误原文
       //   返回——那会让使用者以为服务坏了，而其实是他自己填错了。
-      /**
-       * ★ 分批第 187 批：加速器优先取**设置里的值**（空串 = 显式直连，会盖掉启动参数）；
-       * 没设过（`undefined`）才退回 daemon 启动参数。这样"设置里关掉"能真的关掉。
-       */
-      const workspaceProxy = (await store.getWorkspace(workspaceId))?.githubProxy
-      const githubProxyFromWorkspace: string | null =
-        workspaceProxy === undefined || workspaceProxy === '' ? null : workspaceProxy
+      // ★ 分批第 187 批：加速器优先取**设置里的值**（"设置里关掉"能真的关掉）。
+      //   D429 起这段只有一处定义，见 `githubProxySettingOf`。
+      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
 
       let resolved: ResolvedSkillSource
       let outcome: Awaited<ReturnType<typeof installSkillPayloads>>
@@ -6422,6 +6447,77 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         ignored: resolved.ignored,
       })
       return
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // 技能「更新」（D429）
+    // ══════════════════════════════════════════════════════════════════
+    //
+    // 使用者的原话："技能页，安装的技能缺少一个更新按钮，目前只有卸载"。
+    //
+    // 语义只有一条：**照这条技能记录的 `sourceRef` 再取一次，不一样就覆盖**。
+    // 所以这个接口是 POST（它写盘），没有确认框（使用者定："直接覆盖，用 toast 说一句"）。
+    //
+    // ⚠️ 它复用的正是"安装"那条解析链（`resolveSkillSource`）——不是另写一套取包规则。
+    //   差别只在**来源是算出来的**（从 `sourceRef` 反推，见 `skill-update.ts`），
+    //   而不是页面交进来的。
+    //
+    // ⚠️ 没来源的（`mine:` 自己提炼的）不走这里：界面上根本没有那颗按钮（
+    //   `/api/skills` 的 `updatable` 为 false）。真被 curl 调到时给 400 + 原因，
+    //   而不是 500——那是"这东西没有来源"，不是"服务坏了"。
+    const skillUpdateMatch = /^\/api\/skills\/([^/]+)\/update$/.exec(path)
+    if (skillUpdateMatch && req.method === 'POST') {
+      const skillId = decodeURIComponent(skillUpdateMatch[1]!)
+      const skill = (await store.listSkills(workspaceId)).find(
+        (sk) => (sk.id as string) === skillId,
+      )
+      if (!skill) {
+        sendJson(res, 404, { error: `技能不存在：${skillId}`, code: 'skill_not_found' })
+        return
+      }
+      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
+      try {
+        const outcome = await updateSkillFromSource({
+          store,
+          workspaceId,
+          skill,
+          apply: true,
+          now: Date.now(),
+          deps: {
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+            ...(githubProxyFromWorkspace !== null
+              ? { githubProxy: githubProxyFromWorkspace }
+              : options.githubProxy
+                ? { githubProxy: options.githubProxy }
+                : {}),
+            // ★ 与安装同一句：顶层非标准目录"SKILL.md 提到才下载"。更新必须与安装
+            //   **收同一个集合**，否则更新会把安装时没收的目录补上、或者把有的删掉
+            //   ——"更新完内容变多了"是最难解释的一种差异。
+            onlyMentionedTopDirs: true,
+          },
+        })
+        // ★ 更新之后「本机目录里的技能」那一段要立刻跟着变（与装/卸同一句）：
+        //   库里那份的内容/时间变了，扫描缓存不能还拿旧的。
+        localSkillScanCache = null
+        sendJson(res, 200, outcome)
+      } catch (err) {
+        // 两种错分开：`SkillUpdateError` = 这条技能没有来源 / 来源没了（400）；
+        // `SkillSourceError` = 取包那一关的规矩（也是 400，带 code 与 detail）。
+        if (err instanceof SkillUpdateError) {
+          sendJson(res, 400, { error: err.message, code: err.code })
+          return
+        }
+        if (err instanceof SkillSourceError) {
+          sendJson(res, 400, {
+            error: err.message,
+            code: err.code,
+            detail: err.detail ?? null,
+          })
+          return
+        }
+        throw err
+      }
     }
 
     // ══════════════════════════════════════════════════════════════════

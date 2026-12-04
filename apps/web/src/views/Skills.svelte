@@ -9,6 +9,7 @@
     localSkillScan,
     skills,
     uninstallSkill,
+    updateSkill,
   } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { pickChatAgentIntent, showToast } from '../lib/view.ts'
@@ -161,6 +162,8 @@
   let skillListError = ''
   /** 正在卸载哪一条（按钮转圈用）；null = 没有在卸。 */
   let removing: string | null = null
+  /** 正在「更新」的那一条（D429）。与 `removing` 分开：两个动作各自有自己的回执。 */
+  let updating: string | null = null
   /**
    * 允许替换同名 skill。
    *
@@ -423,6 +426,35 @@
       pageError = err instanceof Error ? err.message : String(err)
     } finally {
       removing = null
+    }
+  }
+
+  /**
+   * 更新一条安装来的技能（D429）。
+   *
+   * 服务端取回来逐文件比：一样就 `changed: false` ⇒ 说"已是最新"、不写盘；
+   * 不一样就直接覆盖（**不弹确认**——使用者定："直接覆盖，用 toast 说一句"），
+   * 并把"动了几个文件"写进回执。
+   *
+   * ⚠️ 没有可更新来源的那些（`mine:` 自己提炼的）**不画这颗按钮**（`updatable === false`，
+   *    服务端算的）——所以这里不需要再判一次，也不会有"点了才知道不能更新"。
+   */
+  async function updateOne(id: string, name: string): Promise<void> {
+    updating = id
+    pageError = ''
+    try {
+      const result = await updateSkill(id)
+      const n = result.added.length + result.modified.length + result.removed.length
+      showToast(
+        result.changed
+          ? tx('skills.updated', { slug: name, n })
+          : tx('skills.updateUpToDate', { slug: name }),
+      )
+    } catch (err) {
+      // 与卸载同一口径：从行上触发的动作，错误写在列表上方（页面级）
+      pageError = err instanceof Error ? err.message : String(err)
+    } finally {
+      updating = null
     }
   }
 
@@ -1211,6 +1243,25 @@
             <!-- ⚠️ 与工具页同一做法：flex 放在**内层 div** 上，不放 td 上 -->
             <td>
               <div class="row-actions">
+                <!--
+                  ★ D429（使用者："技能页，安装的技能缺少一个更新按钮，目前只有卸载"）：
+                  有来源的才画（`updatable` 由服务端算：`github:` / `localdir:` / `path:`）。
+                  `mine:` 自己提炼的那种**不画**——使用者定："不画按钮"（界面上不出现
+                  点不动的按钮）。
+                  ⚠️ 覆盖的代价写在 `title` 里（不弹确认）：他手改过的正文会被来源那份盖掉。
+                -->
+                {#if s.updatable}
+                  <button
+                    type="button"
+                    class="btn btn--secondary btn--sm"
+                    data-skill-update
+                    disabled={updating === s.id}
+                    title={$t('skills.updateTitle')}
+                    onclick={() => void updateOne(s.id, s.name)}
+                  >
+                    {updating === s.id ? $t('skills.updating') : $t('skills.update')}
+                  </button>
+                {/if}
                 <!-- 卸载（D38）：README 里挂着的"没有卸载，要删只有改库"到这里补上。
                    ★ 2026-10：从本地技能目录装进来的**也能卸**了——它现在是一条普通
                      技能（正文落在我们自己的 skills/ 下），卸掉就是卸掉，不会"自己

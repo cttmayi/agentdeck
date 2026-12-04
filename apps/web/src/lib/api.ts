@@ -704,6 +704,15 @@ export interface Skill {
   body: string
   /** 支持文件：相对路径 → 内容。缺失表示只有 SKILL.md。 */
   files?: Record<string, string>
+  /**
+   * ★ D429：这一行能不能「更新」——**服务端算好的**（`canUpdateSkill`：来源是
+   * `github:` / `localdir:` / `path:` 才为 true）。
+   *
+   * ⚠️ 界面**不自己按 `sourceRef` 前缀猜**：猜错的表现是"画了按钮、点下去 400"
+   *   或者"能更新的技能没有按钮"，而两种都只有点过的人才会发现。
+   *   老 daemon 不返回这个字段 ⇒ `undefined`，按"不能更新"处理（不画按钮）。
+   */
+  updatable?: boolean
   /*
    * ⚠️ 2026-11（D123）：这里原来还有一个 `allowedActions` 的说明——它先挂在 skill
    *   上（"判完之后允许触发什么"不是资料包的属性），后来搬到组，现在**整个没有**了：
