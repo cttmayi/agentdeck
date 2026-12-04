@@ -3761,27 +3761,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          *   只认**已装技能那张表**（`code.skill-name` 那一格所在的行）：目录/远端那两张
          *   表列的是"还没装的东西"，它们没有 id（还没有实体）。
          */
-        facts['ids.skillsShortId'] = (() => {
-          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].filter((r) =>
-            r.querySelector('code.skill-name'),
-          )
-          const ids = rows.map((r) => r.querySelector('[data-entity-id]')).filter(Boolean)
-          const sample = ids[0] ?? null
-          const full = sample?.getAttribute('data-entity-id') ?? ''
-          const shown = sample ? text(sample) : ''
-          return {
-            行数: rows.length,
-            有id的行: ids.length,
-            显示: shown,
-            /** 显示的是**后 8 位**（带 `#`）——前 8 位是时间前缀，同一秒建的东西会撞 */
-            isTail: full !== '' && shown === `#${full.slice(-8)}`,
-            /** `title` 是**完整 id**（鼠标一停就能核对；点一下复制的也是它） */
-            titleIsFull: sample !== null && sample.getAttribute('title') === full,
-          }
-        })()
-        // ★ 2026-10：「说明」列要真的显示出来。夹具的 SKILL.md frontmatter 里写着
-        //   `description: 探针夹具的说明`——它必须出现在**名称列**（那一格是
-        //   名称 + 说明两行），否则这一列就是永远空着的装饰。
+        /*
+         * ⚠️ D430（使用者："技能不需要短码"）：这里原来量的是"每一行都有短 id（后 8 位、
+         *   `title` 是完整 id）"——D296 立的规矩。使用者把技能页的短码**整块删掉**了，
+         *   所以事实与判据（`ids.skillsShortId`）一起删。**不是漏掉**：那条对它自己的
+         *   时代是对的，现在那条界面元素不存在了，留着判据只会永远红。
+         *   替代它的判据是 `skills.rowLines`（里面量"整张主表里一个 `[data-entity-id]`
+         *   都没有"）——同一个意图（"短码不在列表里了"）由它正面钉住。
+         */
+        // ⚠️ D430：说明**不再占一列**了（它挂在名字的 `title` 上，见 `skills.descInNameTitle`）。
+        //   这一段只剩**诊断**用（哪一行、原文长什么样、面板开着没有），不再是判据的依据。
         // ⚠️ 这条一直红，所以补两个诊断（**不是**放宽断言）：那一行到底在不在、原文
         //    长什么样、当时面板开着没有（`.main` 里既有技能列表、也有面板里那些表格，
         //    量错地方会把"面板里那张表"当成技能列表）。
@@ -3803,18 +3792,41 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
         })()
         /**
-         * ★ D264（使用者："技能名和技能描述要分开，不要放同一列"）：说明在**自己那一格**
-         * （第 2 列），名字那一格里除了名字什么都没有。
+         * ★★ D430（使用者："移除技能的说明列，将说明变成鼠标悬停在技能名上进行显示"）：
+         *   说明**不再占一列**，它现在是技能名那个 `<code>` 的 `title`。
+         *
+         * 量三件，缺一条都不算做到：
+         *   ① 名字元素上真有 `title`，且**就是**那条技能的说明全文；
+         *   ② 说明**不在**这一行的可见文字里（挪进 title 就是为了让列表能扫）；
+         *   ③ 没有说明的技能**不给空 title**（空 tooltip 比没有更奇怪）。
          */
-        facts['skills.descriptionShown'] = (() => {
+        facts['skills.descInNameTitle'] = await (async () => {
           const row = rowOfSlug('probe-skill')
           if (row === null) return null
-          const descCell = row.children[1] ?? null
-          const nameCell = row.children[0] ?? null
+          const nameEl = row.querySelector('[data-skill-name]')
+          const nameTitle = nameEl?.getAttribute('title') ?? null
+          const rowText = text(row) ?? ''
+          /*
+           * ⚠️ "没有说明的不给空 title"这一条**不能用夹具里随便哪一行去量**：`probe-mine`
+           *   也有说明（`探针夹具：一条"我提炼的"技能`），拿它当"没说明的那条"是错的
+           *   （第一版就是这么写的，量出来 false 而界面其实是对的）。
+           *   所以去 `/api/skills` 里找**真的** `description === null` 的那条，再按名字
+           *   找它的行——一条都没有时如实记 null（判据会说"没量到"，那是真话）。
+           */
+          const all = await f.contentWindow
+            .fetch('/api/skills')
+            .then((r) => r.json())
+            .then((p) => p.skills ?? [])
+            .catch(() => [])
+          const bare = all.find((sk) => sk.description === null) ?? null
+          const bareRow = bare === null ? null : rowOfSlug(String(bare.name))
+          const bareName = bareRow?.querySelector('[data-skill-name]') ?? null
           return {
-            说明格里有说明: (text(descCell) ?? '').includes('探针夹具的说明'),
-            名字格里没有说明: !(text(nameCell) ?? '').includes('探针夹具的说明'),
-            描述单独有格: descCell !== null && !!descCell.querySelector('[data-skill-desc]'),
+            名字上有title: nameTitle,
+            标题里是整句说明: (nameTitle ?? '').includes('探针夹具的说明'),
+            行里看得见说明: rowText.includes('探针夹具的说明'),
+            无说明的那条: bare === null ? null : String(bare.name),
+            无说明那条给了title: bareName === null ? null : bareName.getAttribute('title'),
           }
         })()
         // 卸载入口：README 里"没有卸载"那个缺口补上了
@@ -3822,9 +3834,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           (b) => b.textContent.trim() === '卸载',
         )
         /**
-         * ★ D264（使用者："去掉版本列，文件列；技能名和技能描述要分开"）：
-         * 列集合就是 **技能 / 说明 / 来源 / 更新于 / 操作**——不多不少，
-         * 尤其不许再有「版本」「文件」两列。
+         * ★★ D430（使用者三句话）：列集合就是 **技能 / 来源 / 更新于 / 操作**。
+         *   与 D264 那会儿相比："说明"那一列没了（说明进了名字的悬停），"来源"回来了
+         *   （它原来在名字下面那行小字里，那行现在整行都没了）。版本 / 文件仍然不许有。
          */
         // ⚠️ D426：两张表之后，列集合只许量**主列表**那张（否则第二张表的表头会被算进来）
         facts['skills.columns'] = [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])].map(
@@ -4130,6 +4142,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['skills.localRowDirs'] = rowEls().map((r) =>
               (text(r.querySelector('[data-local-dir-path]')) ?? '').trim(),
             )
+            /**
+             * ★★ D430：这一张表同样去掉「说明」列（使用者定了"两处都改"），说明挂到
+             *   **技能名**的 `title` 上；「本机目录」那列留着（它就是这一段"从哪儿来"）。
+             */
+            facts['skills.localColumns'] = {
+              表头: [...(localSection().querySelector('thead')?.querySelectorAll('th') ?? [])].map(
+                (th) => (text(th) ?? '').trim(),
+              ),
+              名字上有title:
+                rowEls()[0]?.querySelector('[data-local-skill-name]')?.getAttribute('title') ?? null,
+              行里看得见说明: (text(localSection()) ?? '').includes('探针夹具的说明'),
+            }
+
             // 判据要的是"界面 == 接口"这个组合形状（名字逐条、顺序一致）
             facts['skills.localSectionRows'] = {
               界面: rowNames(),
@@ -4170,28 +4195,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['skills.localSkipNote'] = skipNote ? (text(skipNote) ?? '').trim() : null
 
             /**
-             * ★★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）。
+             * ★★ D430（使用者："技能不需要短码"）。
              *
-             * ⚠️ 这一条原来住在「从本地安装」那一段里（页签删掉时跟着一起没了，判据就
-             *   一直"没量到这个值"）——D426 把它接回**主列表**这张表上，意图一个字没变：
-             *   技能行第一格恒为两行（名字 + 一行副信息：来源与短 id 并在一起）。
+             * 这条是 D425 那条的**反转**，而反转的理由是使用者亲手定的：D425 时期第一格
+             * 里放两行（名字 + 副信息：来源与短码并在一行），因为两台东西都得看得见；
+             * D430 把**两样都搬走**了（来源进自己的列、短码删掉）⇒ 第一格又回到**一行**。
              *
-             * 量的是"这一格里有几种不同的**行顶线**"（直接子块的矩形 top 去重），
-             * 不是量某个类名：类名会改，意图（"一行名字 + 一行副信息"）不会。
-             * 顺带量"短 id 与来源在同一条线上"——id 单独占一行正是这次要修的形状。
-             * ⚠️ 短 id 只在 daemon 带 `--debug` 时才画（D349），探针这台 daemon 正是
-             *    带 `--debug` 起的；没有 id 的行（不该有）如实记 null。
+             * 量两件：
+             *   ① 每个技能行的第一格只有**一种行顶线**（名字那一行）；
+             *   ② 整张主表里 `[data-entity-id]` 一个都没有——⚠️ 探针这台 daemon 是带
+             *      `--debug` 起的（短码只在 `--debug` 下才画，D349），所以"没有"是真没有，
+             *      不是"没开 debug 所以量不到"。
              */
             facts['skills.rowLines'] = (() => {
-              // 只看**主列表的技能行**：本机目录那一段也有行（而且它本来就一列不同），
-              // 一起数会把"两行"量成别的形状。
+              // 只看**主列表的技能行**：本机目录那一段也有行（列也不同），一起数会串。
               const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].filter((r) => {
                 if (r.classList.contains('group-head')) return false
                 const cell = r.querySelector('td')
                 return !!cell && cell.colSpan <= 1
               })
               const lines = []
-              const idOnSourceLine = []
               for (const cell of rows.map((r) => r.querySelector('td'))) {
                 if (!cell) continue
                 const tops = new Set()
@@ -4199,23 +4222,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                   tops.add(Math.round(child.getBoundingClientRect().top))
                 }
                 lines.push(tops.size)
-                const id = cell.querySelector('[data-entity-id]')
-                const src = cell.querySelector('[data-skill-source]')
-                if (!id) continue
-                if (!src) {
-                  // 没有来源行却仍有 id ⇒ 这一行只有两行里的一行，也算"没并到副信息行"
-                  idOnSourceLine.push(false)
-                  continue
-                }
-                const dTop = Math.abs(
-                  id.getBoundingClientRect().top - src.getBoundingClientRect().top,
-                )
-                idOnSourceLine.push(dTop <= 4)
               }
               return {
                 行数: lines,
-                带id的行: idOnSourceLine.length,
-                id与来源同一行: idOnSourceLine,
+                短码个数: (mainSkillTable()?.querySelectorAll('[data-entity-id]') ?? []).length,
                 表头: [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])].map((th) =>
                   (text(th) ?? '').trim(),
                 ),
@@ -4317,22 +4327,32 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               )
               facts['skills.localRowInList'] = !!mainRow
               /*
-               * ★ D266/D425：装进来的那条「来源」要指到**它自己的目录**（以技能名结尾），
-               *   而不是扫描的根目录；同时主表里一枚徽标都没有（来源列早就不在列里了）。
+               * ★★ D430（使用者："技能的来源，新建一列来显示"）：来源现在**自己占一列**
+               *   （第 2 格），不再是名字下面那行小字。
+               *
+               * 值本身的口径没变（D266 定的，D430 不动它）：本地装进来的那条要指到**它自己的
+               * 目录**（以技能名结尾）、提炼那条写 `mine:<名字>`（不带"我提炼的"、不带 `·`）。
+               * ⚠️ 但"来源: "那个前缀随列一起删了——表头就是「来源」，值里再说一遍就是
+               *   同一件事说两遍（判据原来钉的那个前缀现在是**错的**，跟着改）。
                */
               const localLine = mainRow?.querySelector('[data-skill-source]') ?? null
               const mineRow = [...(main?.querySelectorAll('tbody tr') ?? [])].find((r) =>
                 [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === 'probe-mine'),
               )
               const mineLine = mineRow?.querySelector('[data-skill-source]') ?? null
-              facts['skills.sourceUnderName'] = {
+              const cellIndexOf = (row) =>
+                row === null || localLine === null
+                  ? -1
+                  : [...row.children].indexOf(localLine.closest('td') ?? localLine)
+              facts['skills.sourceColumn'] = {
                 本地装进来的那行还在: !!mainRow,
                 主表里还有徽标: main ? main.querySelectorAll('.badge').length : -1,
-                有来源行的技能数: [...(main?.querySelectorAll('[data-skill-source]') ?? [])].length,
-                来源在名字下面:
-                  mainRow === null
+                有来源的行数: [...(main?.querySelectorAll('[data-skill-source]') ?? [])].length,
+                来源在第几格: cellIndexOf(mainRow),
+                来源不在名字那一格:
+                  mainRow === null || localLine === null
                     ? null
-                    : mainRow.children[0]?.contains(localLine ?? {}) === true,
+                    : !mainRow.children[0]?.contains(localLine),
                 本地那行带着目录: (text(localLine) ?? '').includes(
                   String(installedSkill?.localDir ?? '@@'),
                 ),
@@ -4341,9 +4361,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                   .endsWith(`/${String(installedSkill?.name ?? '@@')}`),
                 提炼那条写成来源标识: (() => {
                   const t2 = (text(mineLine) ?? '').trim()
-                  return t2.startsWith('来源: mine:') && !t2.includes('我提炼的') && !t2.includes('·')
+                  return t2.startsWith('mine:') && !t2.includes('我提炼的') && !t2.includes('·')
                 })(),
-                提炼那条的来源行: (text(mineLine) ?? '').trim(),
+                提炼那条的来源格: (text(mineLine) ?? '').trim(),
                 表头: [...(main?.querySelectorAll('thead th') ?? [])].map((th) =>
                   (text(th) ?? '').trim(),
                 ),

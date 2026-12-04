@@ -321,7 +321,10 @@ export const skillsText = {
    * 名字下面那一行的格式（D266）：**`来源: <值>`**，值是来源标识（`mine:…` / `github:…` /
    * 本地目录路径），没有标识时退回「本机 / 远端 / 我提炼的」。
    */
-  'skills.sourceLine': { zh: '来源: {value}', en: 'Source: {value}' },
+  /*
+   * ⚠️ D430：原来这里有一条 `skills.sourceLine`（`来源: {value}`）——"来源"现在是表格的
+   *   一列（表头写着「来源」），值里再拼一遍那两个字就是同一件事说两遍。删。
+   */
 
   // ── 命令式文案：toast / confirm / 就地错误（事件回调里用 `tx`）──
   'skills.errEmptySource': {

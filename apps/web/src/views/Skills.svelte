@@ -23,7 +23,6 @@
   import { t, tx } from '../lib/i18n.ts'
   import { Table, SourceRef, ExpandToggle } from '@agentdeck/ui/components'
   import WorkDirTree from '../components/WorkDirTree.svelte'
-  import EntityId from '../components/EntityId.svelte'
   import {
     InstallError,
     describeInstallMessages,
@@ -87,14 +86,12 @@
   function sourceLineOf(skill: Skill): { text: string; title: string } {
     const ref = (skill.sourceRef ?? '').trim()
     /*
-     * ★ 2026-11（D266，使用者两次定稿）：名字下面那一行写成 **`来源: <值>`**，
-     *   值优先给**来源标识**（`mine:<名字>`、`github:owner/repo`、本地目录路径）——
+     * ★ 值优先给**来源标识**（`mine:<名字>`、`github:owner/repo`、本地目录路径）——
      *   那才是能对上的信息；没有标识时才退回「本机 / 远端 / 我提炼的」。
      *
-     *   原话两版：
-     *     · 「"我提炼的 · mine:technical-writing-style" 改成 "mine:technical-writing-style"」
-     *     · 「"我提炼的 · mine:technical-writing-style" 改成 "来源: mine:technical-writing-style"」
-     *   所以这一页已经按 `我提炼的 / 安装的` 分组了，名字下面不必再说一遍"我提炼的"。
+     * ⚠️ D430：值里**不再拼「来源: 」前缀**——它现在是表格的一列，表头写着「来源」。
+     *   （D266 时期它是名字下面一行小字，那时前缀是必要的：一行字不说明它是什么，
+     *     读的人不知道 `mine:x` 是什么意思。）
      */
     const localDir = (skill.localDir ?? '').trim()
     const localPath =
@@ -112,7 +109,7 @@
           : skill.source === 'local'
             ? $t('skills.sourceLocal')
             : $t('skills.sourceRemote')
-    return { text: $t('skills.sourceLine', { value }), title: value }
+    return { text: value, title: value }
   }
 
   // ── 安装面板 ──
@@ -1147,21 +1144,22 @@
   <Table
     columns={[
       /*
-       * ★ 2026-11（D264，使用者三句话）：把「名字」与「描述」拆成两列、去掉「版本」「文件」
-       *   两列。
-       *   · 名字一列只放 **名字**（它是目录名、也是引用键，一个标识）；描述单独一列——
-       *     两者挤在同一格里时，描述一长就把那一行撑成两行，扫列时对不齐；
-       *   · 版本（`v1.2.3`）与文件（`SKILL.md +2`）对"要不要用这条技能"没有帮助：
-       *     版本只有提炼版才有、装来的永远写「无版本」，文件数则完全可以从展开后的
-       *     目录里看到（展开就是目录树，D264 起）。
+       * ★★ D430（使用者三句话："技能不需要短码……技能的来源，新建一列来显示……
+       *   移除技能的说明列，将说明变成鼠标悬停在技能名上进行显示"）：
+       *   列集合从 **技能 / 说明 / 更新于 / 操作** 变成 **技能 / 来源 / 更新于 / 操作**。
        *
-       * ★ 2026-11（D265 → D266）：D265 先把「来源」整列删掉（徽标又丑又扎眼），
-       *   D266 按使用者"来源放技能名下面、不要带徽标"把它**降一行**：不进列，
-       *   只作为名字下面一行淡色小字（`sourceLineOf()`）。「被你的版本遮蔽」那枚徽标
-       *   仍然没有位置（行为没变），见 D265/D266 的待定项。
+       *   · 「说明」不再占一列：它现在挂在**技能名**的 `title` 上（悬停才看）——
+       *     列表是用来扫的，说明有 400+ 字符的（实测），占一列只会把行撑高、把列挤窄；
+       *   · 「来源」重新成为一列：D265 曾把它整列删掉（徽标又丑又扎眼），D266 又按
+       *     "放技能名下面一行淡色小字"降了行——**那条副信息行现在整行都没了**（短码也删），
+       *     所以来源必须回到列里，否则界面上就没有来源了；
+       *   · 短码（`01M6KJ…`）整块删掉（使用者："技能不需要短码"）——它是给"说一条技能"
+       *     用的，而技能名本身已经能说清（名字=目录名=引用键，D236）。
+       *
+       *   ⚠️ 版本 / 文件两列仍然不在（D264），理由没变：装了也看不到版本、文件数展开目录就有。
        */
       { label: $t('skills.colName') },
-      { label: $t('skills.colSummary') },
+      { label: $t('skills.colSource') },
       { label: $t('skills.colUpdatedAt') },
       { label: '', ariaLabel: $t('skills.colActions') },
     ]}
@@ -1200,44 +1198,30 @@
                   labelCollapse={$t('skills.collapseStandard')}
                   onclick={() => (expanded = expanded === s.id ? null : s.id)}
                 />
-                <code class="skill-name">{s.name}</code>
-              </div>
-              <!--
-                ★ 2026-11（D266，使用者："来源 放 技能名 下面，不要带徽标"）：
-                来源回到列表里，但**只作为名字下面一行淡色小字**——不画徽标、不单独占一列。
-                内容与删掉那一列等价：我提炼的 / 来自 <目录> / 本机 / 远端，
-                有 `sourceRef`（`github:…` 之类）就接在后面；全文在 `title` 里。
-              -->
-              <!--
-                ★ D425（使用者："技能页，标签（比如 01M6KJ…）导致栏位变成了 3 行"）：
-                来源与短 id **同在一行**（`.list-row-sub`：基线对齐、单行、子项可收缩）——
-                与任务 / 聊天 / 编排 / 定时任务那一格是同一个形状。
-                改之前它们各是一个 `<div>`：daemon 带 `--debug` 起来（短 id 才显示，D349）时
-                第一格就成了**三行**，与别的页第二行的基线也不再一致。
-                ⚠️ `data-skill-source` 只挂在**来源**那一段上，不挂整行：探针按它的
-                   textContent 判"来源写成 `来源: mine:<名字>`""以技能自己的目录结尾"，
-                   把短 id 也框进去会把那几条判据一并改歪。
-              -->
-              <div class="list-row-sub skill-sub">
-                {#if sourceLineOf(s).text !== ''}
-                  <span class="ellipsis" title={sourceLineOf(s).title} data-skill-source
-                    >{sourceLineOf(s).text}</span
-                  >
-                {/if}
-                <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排/定时任务同一格，
-                     这样"说一条技能"也能直接说 id（不然只能靠名字，而名字是可以重复的） -->
-                <EntityId id={s.id} />
+                <!--
+                  ★★ D430：说明挂在这里（悬停看），不再单独占一列；短码（`EntityId`）删掉。
+                  ⚠️ 名字本身**不改字**：`<code>` 里只有 `s.name`（探针按它取名字，界面也靠
+                     "名字=目录名=引用键" 说清一条技能，D236）。
+                  ⚠️ 没有说明时**不给空 title**（空 tooltip 比没有更奇怪）。
+                -->
+                <code class="skill-name" title={s.description ?? undefined} data-skill-name
+                  >{s.name}</code
+                >
               </div>
             </td>
             <!--
-              ★ D264：描述**单独一列**（原来贴在名字下面那一格里）。
-              ⚠️ 描述可能很长（实测有 400+ 字符的），所以最多两行截断、全文在 `title` 里
-                 ——列表是用来扫的，一行被撑成十行就扫不动了。空描述就留空（不写"无"）。
+              ★★ D430：来源**重新成为一列**（使用者："技能的来源，新建一列来显示"）。
+              D266 时它是名字下面一行淡色小字（那一行此刻整行都没了）；现在值一个字都不改
+              （`sourceLineOf()`：有 `localDir` 就给那个目录、有 `sourceRef` 就给标识、
+              都没有才退回「本机 / 远端 / 我提炼的」），只是**从副信息行搬进自己的格子**。
+              ⚠️ 表头已经写着「来源」，所以值里不再重复"来源:"那两个字。
+              ⚠️ `data-skill-source` 只挂在这一格上：探针按它的 textContent 判"来源以技能
+                 自己的目录结尾""提炼那条写成 `mine:<名字>`"。
             -->
-            <td class="faint fs-xs desc-cell">
-              {#if s.description}
-                <div class="desc-clamp" title={s.description} data-skill-desc>{s.description}</div>
-              {/if}
+            <td class="faint fs-xs">
+              <span class="ellipsis" title={sourceLineOf(s).title} data-skill-source
+                >{sourceLineOf(s).text}</span
+              >
             </td>
             <td class="faint fs-xs" title={absoluteTime(s.updatedAt)}>{relativeTime(s.updatedAt, now)}</td>
             <!-- ⚠️ 与工具页同一做法：flex 放在**内层 div** 上，不放 td 上 -->
@@ -1280,7 +1264,7 @@
           </tr>
           {#if expanded === s.id}
             <tr>
-              <!-- 4 列：名字 / 说明 / 更新于 / 操作（D265 把「来源」整列删了） -->
+              <!-- 4 列：名字 / 来源 / 更新于 / 操作（D430 之后；D264 的「说明」列已并入名字的悬停） -->
               <td colspan="4">
                 <!--
                   ★ D264（使用者："每条技能展开**直接显示目录**，其他都不要"）：
@@ -1366,10 +1350,14 @@
         {#each $localSkillScan.dirs.filter((d) => d.error !== null && d.visible) as dir (dir.id)}
           <div class="notice warn fs-xs">{$t('skills.dirReadError', { error: `${dir.path}（${dir.error}）` })}</div>
         {/each}
+        <!--
+          ★★ D430：这一张表同样去掉「说明」列（使用者定了"两处都改"），说明改挂在
+          **技能名**的 `title` 上。**不加「来源」列**：这一段的「本机目录」那列
+          （`data-local-dir-path`）本来就是"它从哪儿来"，再加一列是说两遍同一件事。
+        -->
         <Table
           columns={[
             { label: $t('skills.colName') },
-            { label: $t('skills.colSummary') },
             { label: $t('skills.colLocalDir') },
             { label: $t('skills.colUpdated') },
             { label: '', ariaLabel: $t('skills.colActions') },
@@ -1378,13 +1366,14 @@
           {#snippet rows()}
             {#if $localSkillScan.skills.length === 0}
               <tr>
-                <td colspan="5"><p class="faint fs-xs" style="margin:0">{$t('skills.localSectionEmpty')}</p></td>
+                <td colspan="4"><p class="faint fs-xs" style="margin:0">{$t('skills.localSectionEmpty')}</p></td>
               </tr>
             {/if}
             {#each $localSkillScan.skills as entry (entry.name)}
               <tr data-local-skill={entry.name}>
                 <td>
-                  <code>{entry.name}</code>
+                  <!-- ★ D430：作者的用途说明挂在名字上（悬停看），不再单独占一列 -->
+                  <code title={entry.description ?? undefined} data-local-skill-name>{entry.name}</code>
                   {#if entry.alsoIn.length > 0}
                     <!-- 同名在别处也有一份：装的是**最近改过**的那一份（来源列写清是哪一份），
                          其余目录放在 title 里。 -->
@@ -1395,11 +1384,7 @@
                     >{$t('skills.localAlsoIn', { count: entry.alsoIn.length })}</div>
                   {/if}
                 </td>
-                <td class="faint fs-xs desc-cell">
-                  {#if entry.description}
-                    <div class="desc-clamp" title={entry.description}>{entry.description}</div>
-                  {/if}
-                </td>
+                <!-- ⚠️ D430：说明那一格删了（说明挂在名字的 title 上，见上）。 -->
                 <td class="faint fs-xs">
                   <span class="list-source ellipsis" title={entry.dir} data-local-dir-path>{entry.dir}</span>
                 </td>
@@ -1559,32 +1544,14 @@
   .dir-skip { padding-left: var(--sp-3); padding-bottom: var(--sp-2); }
 
   /*
-   * ★ D266：名字下面那行「来源」（淡色小字、无徽标）。单行省略——来源串可能是
-   *   一长条路径（`localdir:/Users/…`），换行会把这一行撑高。
-   * ★ D425：那一行现在同时放**短 id**（此前短 id 自己一个 `<div>` 一行，见 markup 注释）。
-   *   形状取自全局 `.list-row-sub`（基线对齐 / 单行 / 子项 `min-width: 0`），
-   *   这里只补两件：离开名字 2px，以及"来源可以让位、短 id 一个字都不许被压掉"。
+   * ⚠️ D430：这里原来有三段样式（`.skill-sub` ×3：名字下面那行"来源 + 短码"）
+   *   与 `.desc-cell`（说明那一列的限宽）。两样都随列集合的改动消失了：
+   *   · 副信息行整行删（来源进了自己的列、短码删了）⇒ `.skill-sub` 三道规则成了死样式；
+   *   · 说明格删（说明挂名字的 `title`）⇒ `.desc-cell` 也没人用了。
+   *   死样式比死接口更难发现（界面上看不出差别，只是没人用），所以一起删。
+   *   ⚠️ 全局的 `.desc-clamp`（`packages/ui/src/styles/app.css`）**留着**：远端管理页的
+   *      工具列表还在用它。
    */
-  .skill-sub {
-    margin-top: 2px;
-  }
-
-  .skill-sub > .ellipsis {
-    flex: 1 1 auto;
-  }
-
-  .skill-sub > :global(.entity-id) {
-    flex: 0 0 auto;
-  }
-
-  /*
-   * ★ D264：描述单独一列。限宽是为了"再长的说明也只占这一列的宽"，两行截断由全局
-   *   `.desc-clamp` 负责（`packages/ui/src/styles/app.css`）。
-   */
-  .desc-cell {
-    max-width: 34rem;
-    min-width: 12rem;
-  }
 
   /*
    * 展开行：**只有这一条技能的目录树**（D264）。给一点内距，让树与上面那一行的
