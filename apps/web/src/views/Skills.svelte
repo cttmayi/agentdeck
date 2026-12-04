@@ -71,6 +71,17 @@
       .map((s) => ({ skill: s, group: 'installed' as const })),
   ]
   /**
+   * ★★ D433：本机目录那段「跳过」那一行里**要说**的条目。
+   *
+   * 符号链接那一种滤掉（使用者：「如下这样的错误不需要显示」——"我不跟链接"是我们的规矩，
+   * 不是使用者的目录坏了）。其余三种照旧说：没有 SKILL.md / `.git`、`node_modules` /
+   * 目录读不了——那才是"我这儿明明有，怎么少了一个"的真原因。
+   *
+   * ⚠️ 筛 `kind`，不筛 `reason` 的中文：文案一改，按字符串匹的逻辑就静默失效。
+   * ⚠️ 数据照旧在（接口 `skipped` 里带着），滤的只是**这一处显示**。
+   */
+  $: visibleSkipped = $localSkillScan.skipped.filter((k) => k.kind !== 'symlink')
+  /**
    * 一条技能的「来源」那一行（D266）：名字下面那行淡色小字。
    *
    * 有 `localDir`（从本地技能目录装进来的）就写**那个目录**——能追回自己点的那个目录；
@@ -1415,12 +1426,24 @@
                 </td>
               </tr>
             {/each}
-            {#if $localSkillScan.skipped.length > 0}
+            <!--
+              ★★ D433（使用者："如下这样的错误不需要显示 / 跳过：baoyu-markdown-to-html（符号链接，
+              未跟随）"）：**符号链接那一种不显示**。
+              · 为什么不显示："不跟符号链接"是**我们**的规矩（它可能指到技能目录外面、可能成环），
+                不是使用者的目录坏了——报成"跳过"只会让人去查权限、查扫描是不是坏了；
+              · **仍然上报**（接口里 `skipped` 带着 `kind`），只是界面不说：CLI / 以后想说实话时
+                信息还在；
+              · 其余的**照旧说出来**（没有 SKILL.md、`.git`/`node_modules`、目录读不了）——
+                那几种才是"我这儿明明有，怎么少了一个"的真原因。
+              ⚠️ 筛的是 `kind`，**不是** `reason` 的中文：文案一改，按字符串匹的逻辑就静默失效。
+              ⚠️ `colspan` 跟着列数走（D430 之后这张表是 4 列，原来这里还写着 5）。
+            -->
+            {#if visibleSkipped.length > 0}
               <tr>
-                <td colspan="5">
+                <td colspan="4">
                   <div class="faint fs-xs dir-skip" data-local-skipped>
                     {$t('skills.dirsSkipped', {
-                      list: $localSkillScan.skipped.map((k) => `${k.rel}（${k.reason}）`).join('、'),
+                      list: visibleSkipped.map((k) => `${k.rel}（${k.reason}）`).join('、'),
                     })}
                   </div>
                 </td>

@@ -2465,10 +2465,42 @@ const CHECKS = [
   {
     view: '技能',
     key: 'skills.localSkipNote',
-    label: '★ 看到了却没当成技能的东西要**带原因**说出来（没有 SKILL.md / 符号链接…）'
+    /**
+     * ★ 看到了却没当成技能的东西要**带原因**说出来——否则就是"少了一个"，
+     *   还会让人去查权限、查扫描是不是坏了。
+     * ★★ D433：但**符号链接那一种不说**（使用者："如下这样的错误不需要显示"）：
+     *   "不跟符号链接"是我们的规矩，不是使用者的目录坏了。这一条由下面的
+     *   `skills.localSkipFilter` 正面量（这里只要求"还有话说"）。
+     */
+    label: '★ 看到了却没当成技能的东西要**带原因**说出来（没有 SKILL.md / 版本库目录…）'
       + '——否则就是"少了一个"，还会让人去查权限、查扫描是不是坏了',
     ok: (v) => typeof v === 'string' && v.length > 0 && v.includes('跳过'),
     show: (v) => `${String(v)}`,
+  },
+  {
+    view: '技能',
+    key: 'skills.localSkipFilter',
+    /**
+     * ★★★ D433（使用者："如下这样的错误不需要显示 / 跳过：baoyu-markdown-to-html
+     *   （符号链接，未跟随）"）。
+     *
+     * 量的是**"接口里有、界面上没有"这个组合**（只看界面会漏掉"接口其实也没报"）：
+     *   ① 接口的 `skipped` 里**有** `kind: 'symlink'` 那一条（数据没丢，CLI / 以后的界面
+     *      想说实话时还在）；
+     *   ② 界面上那一行里**不提**"符号链接"；
+     *   ③ 同一行里**照样说**"没有 SKILL.md"那一条——滤掉的只是符号链接，不是把所有
+     *      "跳过"都抹了（那会把真问题一起藏掉）。
+     * ⚠️ 夹具里那个链接是指向 `claude/probe-claude-skill` 的（真实用法："两个工具共用一份"），
+     *   与使用者机器上那条同形。
+     */
+    label:
+      '★★★ 符号链接那一条：**接口里报、界面上不显示**；同一行里"没有 SKILL.md"那条照旧说',
+    ok: (v) =>
+      !!v &&
+      v.接口里有符号链接 === true &&
+      v.界面上说了符号链接 === false &&
+      v.界面上说了没SKILLmd === true,
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
@@ -7601,6 +7633,22 @@ try {
     writeSkill(fixtureSkillDirs.codex, 'probe-dup-skill', '探针夹具：同名两份（新的那份）。', '2025-06-01T00:00:00Z')
     // 没有 SKILL.md 的空目录：要出现在"跳过"那句话说的地方
     fs.mkdirSync(path.join(fixtureSkillDirs.agents, 'probe-no-skillmd'), { recursive: true })
+    /*
+     * ★★ D433（使用者："如下这样的错误不需要显示"）：**符号链接那一种界面上不显示**。
+     * 所以夹具里要真的有一个链接——不然这条判据是在量空气（"没有链接 ⇒ 没显示"永远成立）。
+     * 指向 claude 那份（`probe-claude-skill`）：这正是真实的用法（"两个工具共用一份"），
+     * 也正是使用者机器上那条 `baoyu-markdown-to-html` 的形状。
+     */
+    try {
+      fs.symlinkSync(
+        path.join(fixtureSkillDirs.claude, 'probe-claude-skill'),
+        path.join(fixtureSkillDirs.agents, 'probe-symlink-skill'),
+        'dir',
+      )
+    } catch (err) {
+      // Windows 无权限时造不出链接：如实说一句，那两族判据会说"没量到"（不假绿）
+      log(yellow(`⚠ 造符号链接夹具失败（${String(err)}）——符号链接那两条判据会量不到`))
+    }
   } catch (err) {
     log(yellow(`⚠ 造本机技法目录夹具时出错：${err}`))
   }

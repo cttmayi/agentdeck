@@ -115,6 +115,8 @@ describe('★ 扫描：认得出真实存在的两种形状', () => {
       assert.equal(scan.skipped.length, 1, '★ 那个空目录要说出来')
       assert.match(scan.skipped[0]!.rel, /baoyu-markdown-to-html/)
       assert.match(scan.skipped[0]!.reason, /SKILL\.md/, '理由必须说清是"这里没有 SKILL.md"')
+      // ★ D433：这一种**要显示**（与符号链接那种不同），所以 kind 必须是 `not-skill`
+      assert.equal(scan.skipped[0]!.kind, 'not-skill')
     } finally {
       await cleanup(root)
     }
@@ -164,7 +166,11 @@ describe('★ 扫描：认得出真实存在的两种形状', () => {
         ['dangling', 'linked-skill'],
         '★ 但两个链接都要说出来——静默跳过会让"里面 1 个"与 Finder 里的两个对不上',
       )
-      for (const k of scan.skipped) assert.match(k.reason, /符号链接/)
+      for (const k of scan.skipped) {
+        assert.match(k.reason, /符号链接/)
+        // ★ D433：`kind` 是界面筛的依据（符号链接那一种界面不显示）；接口仍然要如实报。
+        assert.equal(k.kind, 'symlink', '★ 符号链接这一种要带 kind，界面靠它决定"说不说"')
+      }
     } finally {
       await cleanup(root)
       await cleanup(outside)

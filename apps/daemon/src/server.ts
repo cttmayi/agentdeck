@@ -5979,7 +5979,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         //   坏了——真正的原因（"那个没有 SKILL.md，所以它不是技能"）一个字都没说。
         //   ★ D426：现在它带着**是哪个目录**（列表不再按目录分组，没有那一层可依赖）。
         for (const s of scan.skipped) {
-          skipped.push({ dir: candidate.path, rel: s.rel, reason: s.reason })
+          // ★ D433：`kind` 一路带到界面上（界面按种类筛，不按中文文案筛）
+          skipped.push({ dir: candidate.path, rel: s.rel, reason: s.reason, kind: s.kind })
         }
         for (const found of scan.found) {
           // ★ 每个发现的技能都走**安装同一条解析**（`resolveLocalPath`）来拿 name 与
@@ -6004,6 +6005,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               dir: candidate.path,
               rel: found.rel,
               reason: err instanceof SkillSourceError ? err.message : String(err),
+              // ★ D433："看到了但解析不了"是**真问题**（读不了、不是普通文件…），
+              //   界面必须显示 ⇒ 归到 `unreadable`。
+              kind: 'unreadable',
             })
           }
         }

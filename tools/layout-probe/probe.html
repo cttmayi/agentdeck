@@ -4303,6 +4303,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             // ── 跳过的东西要带原因（"我这儿有，怎么没列出来"） ──
             const skipNote = localSection().querySelector('[data-local-skipped]')
             facts['skills.localSkipNote'] = skipNote ? (text(skipNote) ?? '').trim() : null
+            /*
+             * ★★ D433（使用者："如下这样的错误不需要显示 / 跳过：baoyu-markdown-to-html
+             *   （符号链接，未跟随）"）：**符号链接那一种界面上不说**，其余照旧说。
+             * 量的是"接口里有、界面上没有"这个组合——只看界面会漏掉"接口其实也没报"
+             * （那样就成了两处都没说话，理由各不相同）。所以把接口的 skipped 一起记下来。
+             */
+            facts['skills.localSkipFilter'] = await (async () => {
+              const api = await f.contentWindow
+                .fetch('/api/skills/local-dirs')
+                .then((r) => r.json())
+                .catch(() => null)
+              const apiSkipped = (api?.skipped ?? []).map((k) => ({
+                名字: String(k.rel ?? '').split('/').pop() ?? '',
+                kind: k.kind ?? null,
+              }))
+              const note = localSection().querySelector('[data-local-skipped]')
+              const noteText = note ? (text(note) ?? '').trim() : ''
+              return {
+                接口里的跳过: apiSkipped,
+                界面上的那行: noteText,
+                接口里有符号链接: apiSkipped.some((k) => k.kind === 'symlink'),
+                界面上说了符号链接: noteText.includes('符号链接'),
+                界面上说了没SKILLmd: noteText.includes('SKILL.md'),
+              }
+            })()
 
             /**
              * ★★ D430（使用者："技能不需要短码"）。

@@ -129,6 +129,18 @@ export interface ScannedSkillDir {
   updatedAt: number
 }
 
+/**
+ * "看到却没当成技能"的**种类**（D433）。
+ *
+ *   · `symlink`：符号链接，不跟（可能指到技能目录外面，也可能成环）；
+ *   · `repo-dir`：`.git` / `node_modules` 这类不属于技能内容的目录；
+ *   · `not-skill`：这一层没有 `SKILL.md`，所以它不是技能；
+ *   · `unreadable`：目录读不了（权限或别的原因）——这一种**必须**让使用者看见。
+ *
+ * 界面按它筛（`symlink` 不显示），不按 `reason` 的中文文案。
+ */
+export type SkipKind = 'symlink' | 'repo-dir' | 'not-skill' | 'unreadable'
+
 export interface ScanResult {
   /** 找到的技能目录。 */
   found: ScannedSkillDir[]
@@ -138,8 +150,15 @@ export interface ScanResult {
    * ★ 必须如实报出来。使用者打开技能页那一段时，那里有一个 `baoyu-markdown-to-html/`
    *   空目录（实测）——不说的话，他会以为"目录里明明有，怎么少了一个"，然后去
    *   查是不是权限问题。
+   *
+   * ★★ D433（使用者："如下这样的错误不需要显示 / 跳过：baoyu-markdown-to-html（符号链接，
+   *   未跟随）"）：每条都带 **`kind`**。为什么要有这个字段：界面现在**不显示**符号链接那一种
+   *   （"我不跟链接"是我们自己的规矩，不是使用者的目录有问题——把它当"跳过"报出去只会让
+   *   人去查权限）。界面要能按**种类**筛，而不是按 `reason` 的中文去匹字符串：文案一改，
+   *   匹配就静默失效（这类"靠文案做逻辑"的坑这个仓库踩过不止一次）。
+   *   ⚠️ **数据照旧上报**（`kind` 只是多一列）：CLI / MCP / 以后的界面想说实话时，信息还在。
    */
-  skipped: Array<{ rel: string; reason: string }>
+  skipped: Array<{ rel: string; reason: string; kind: SkipKind }>
   /** 根目录本身读不了（不存在 / 没权限）。null = 读到了。 */
   error: string | null
 }
@@ -192,7 +211,7 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
     try {
       entries = await readdir(dir, { withFileTypes: true })
     } catch {
-      skipped.push({ rel: rel === '' ? '.' : rel, reason: '目录读不了（权限？）' })
+      skipped.push({ rel: rel === '' ? '.' : rel, reason: '目录读不了（权限？）', kind: 'unreadable' })
       return
     }
 
@@ -227,12 +246,14 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
       //      `if (!entry.isDirectory()) continue` 会先把链接吃掉，后面那句
       //      `isSymbolicLink()` 是**永远到不了的死代码**。
       if (entry.isSymbolicLink()) {
-        skipped.push({ rel: childRel, reason: '符号链接，未跟随' })
+        // ★ D433：这一条**界面上不显示**（使用者："如下这样的错误不需要显示"）——
+        //   为了让人看得懂代码，`kind` 写在这里、筛的地方在界面那边。
+        skipped.push({ rel: childRel, reason: '符号链接，未跟随', kind: 'symlink' })
         continue
       }
       if (!entry.isDirectory()) continue
       if (SKIP_DIRS.has(entry.name)) {
-        skipped.push({ rel: childRel, reason: '版本库/依赖目录，不属于技能内容' })
+        skipped.push({ rel: childRel, reason: '版本库/依赖目录，不属于技能内容', kind: 'repo-dir' })
         continue
       }
       const before = found.length
@@ -247,7 +268,7 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
       //   只报**第 1 层**：更深的目录里没技能是常态（`references/`、`scripts/`），
       //   全报出来会把真正要看的那几条淹掉。
       if (depth === 0 && found.length === before) {
-        skipped.push({ rel: childRel, reason: '这里没有 SKILL.md，所以它不是技能' })
+        skipped.push({ rel: childRel, reason: '这里没有 SKILL.md，所以它不是技能', kind: 'not-skill' })
       }
     }
   }
@@ -330,7 +351,7 @@ export interface LocalSkillScanPayload {
    *   装完那一条就整条消失（不需要"已安装/禁用"那种半状态）。
    */
   skills: LocalSkillScanEntry[]
-  /** 看到但没当成技能的东西（带上是哪个目录）。 */
-  skipped: Array<{ dir: string; rel: string; reason: string }>
+  /** 看到但没当成技能的东西（带上是哪个目录；`kind` 见 `SkipKind`，界面按它筛）。 */
+  skipped: Array<{ dir: string; rel: string; reason: string; kind: SkipKind }>
 }
 

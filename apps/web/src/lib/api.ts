@@ -787,7 +787,16 @@ export interface LocalSkillDirsState {
    */
   skills: LocalSkillCandidate[]
   /** 看到但没当成技能的东西（带上是哪个目录、为什么）。 */
-  skipped: Array<{ dir: string; rel: string; reason: string }>
+  /**
+   * 看到却没当成技能的东西。`kind` 决定界面**说还是不说**（D433）：`symlink` 不显示
+   * ——"我不跟符号链接"是我们自己的规矩，不是使用者的目录坏了；其余三种照旧说出来。
+   */
+  skipped: Array<{
+    dir: string
+    rel: string
+    reason: string
+    kind: 'symlink' | 'repo-dir' | 'not-skill' | 'unreadable'
+  }>
 }
 
 /*
