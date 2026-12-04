@@ -1163,6 +1163,7 @@
       { label: $t('skills.colUpdatedAt') },
       { label: '', ariaLabel: $t('skills.colActions') },
     ]}
+    tableClass="table--tight"
   >
     {#snippet rows()}
       {#each groupedSkills as entry, i (entry.skill.id)}
@@ -1356,6 +1357,7 @@
           （`data-local-dir-path`）本来就是"它从哪儿来"，再加一列是说两遍同一件事。
         -->
         <Table
+          tableClass="table--tight"
           columns={[
             { label: $t('skills.colName') },
             { label: $t('skills.colLocalDir') },
@@ -1374,19 +1376,26 @@
                 <td>
                   <!-- ★ D430：作者的用途说明挂在名字上（悬停看），不再单独占一列 -->
                   <code title={entry.description ?? undefined} data-local-skill-name>{entry.name}</code>
-                  {#if entry.alsoIn.length > 0}
-                    <!-- 同名在别处也有一份：装的是**最近改过**的那一份（来源列写清是哪一份），
-                         其余目录放在 title 里。 -->
-                    <div
-                      class="faint fs-xs"
-                      title={entry.alsoIn.map((o) => o.dir).join('\n')}
-                      data-local-also-in
-                    >{$t('skills.localAlsoIn', { count: entry.alsoIn.length })}</div>
-                  {/if}
                 </td>
                 <!-- ⚠️ D430：说明那一格删了（说明挂在名字的 title 上，见上）。 -->
+                <!--
+                  ★★ D431（使用者："检查一下每行的高度呢，现在只需要一行就够了"）：
+                  "同名在别处也有 N 份"那句原来在名字下面**另起一行**，于是别的行 55px、
+                  这一行 66px（同一段里就它高出一截）。现在它收进**这一格**的悬停里：
+                  "这一份是哪个目录的、还有哪些"本来就是同一件事，挂在目录上正好。
+                  ⚠️ `data-local-also-in` 留在 span 上（探针按它的 `title` 判"另一份仍然被
+                    说出来"——信息一条没少，只是从看得见变成悬停）。
+                -->
                 <td class="faint fs-xs">
-                  <span class="list-source ellipsis" title={entry.dir} data-local-dir-path>{entry.dir}</span>
+                  <span
+                    class="list-source ellipsis"
+                    title={entry.alsoIn.length > 0
+                      ? `${entry.dir}\n${$t('skills.localAlsoIn', { count: entry.alsoIn.length })}：${entry.alsoIn.map((o) => o.dir).join('、')}`
+                      : entry.dir}
+                    data-local-dir-path
+                    data-local-also-in={entry.alsoIn.length > 0 ? '' : undefined}
+                    >{entry.dir}</span
+                  >
                 </td>
                 <td class="faint fs-xs" title={absoluteTime(entry.updatedAt)}>{relativeTime(entry.updatedAt, now)}</td>
                 <td>

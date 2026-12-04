@@ -2652,6 +2652,27 @@ tbody tr:hover,
 tbody tr:last-child td,
 .table tbody tr:last-child td { border-bottom: 0; }
 
+/*
+ * ★★ D431（使用者："检查一下每行的高度呢，现在只需要一行就够了"）。
+ *
+ * 表格行的上下内距是 `--pad-cell`（12px）。技能页那张表在 D430 之后**每行只剩一行
+ *  文字**了，可高度还是 55px——其中 24px 是内距、30px 是动作按钮（全站按钮就一个高度）、
+ *  文字自己只有 20.8px。内距按"两行内容"给的就显得空。
+ * 所以给表格加一个**紧凑变体**（`--sp-2` = 8px ⇒ 行高 47px）：
+ *
+ *   · 它是**变体**，定义只在这一处（不写在组件的 scoped 样式里——"控件长什么样只有
+ *     一处定义"，见 `docs/design/ui-style.md`）；
+ *   · 只有技能页那两张表用了它（`.table--tight` 由页面的 `tableClass` 传进来）；别的
+ *     表（工具、设置、远端管理页那些）内距照旧 12px——它们行里往往有两行内容；
+ *   · **只动 `td`**：表头那一条本来就是 `--sp-2 --sp-3`（8px），跟紧凑行是同一个数，
+ *     视觉上表头与行才接得上。
+ * ⚠️ 选择器必须带 `.table--tight`（`tbody td` 是**全站**规则，直接改它等于把所有
+ *   表格一起压扁——那是另一个决定，不是这一条）。
+ */
+.table--tight tbody td {
+  padding: var(--sp-2) var(--sp-3);
+}
+
 .table-wrap {
   border: 1px solid var(--line);
   border-radius: var(--radius);

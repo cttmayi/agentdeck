@@ -3732,9 +3732,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['skills.noLegacyDrawerBeforeOpen'] = !d().querySelector('.drawer')
         const skillRows = () => mainSkillTable()?.querySelectorAll('tbody tr').length ?? 0
         /**
-         * ★★ D184：**行级密度两档的第二档**——表格是紧凑档：数据行 `td` 上下各 12
-         * （`--pad-cell`）、表头 `th` 上下各 8（`--pad-cell-head`）。表头比数据行紧一档
-         * ——它是一行标签，不是内容。技能页的本地清单是界面里最典型的表格。
+         * ★★ D184：**行级密度两档的第二档**——表格比列表栏紧。
+         * ★★ D431（使用者："检查一下每行的高度呢，现在只需要一行就够了"）：技能页这两张表
+         *   还用了**紧凑变体**（`.table--tight`，数据行 `td` 上下各 8 = 表头那一档）。
+         *   D184 的"表头比数据行紧一档"在紧凑档里没有了更紧的一档可退——两者同值 8px，
+         *   表头靠字色/字号去区分（那条不变量本身没变：紧凑，不是松散的 16/24）。
          */
         facts['density.cell'] = (() => {
           // ⚠️ 技能表的第一行是**分组标题行**（`.group-head td`，12/4——它是"贴着它管的
@@ -3769,6 +3771,43 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          *   替代它的判据是 `skills.rowLines`（里面量"整张主表里一个 `[data-entity-id]`
          *   都没有"）——同一个意图（"短码不在列表里了"）由它正面钉住。
          */
+        /**
+         * ★★ D430 追问（使用者："检查一下每行的高度呢，现在只需要一行就够了"）。
+         *
+         * 量**主表每条技能行**的高度、以及"这一行为什么这么高"的三个组成：
+         *   ① 首格上下内距（`--pad-cell`，全局令牌，页面不许自己改）；
+         *   ② 首格内容高（`.row-title`：chevron + 名字）；
+         *   ③ 名字自己的行高（`line-height`）。
+         * 顺带量本机目录那一段的行高（同一页两张表，好对照）。
+         * ⚠️ 量的是 `getBoundingClientRect().height`（**真盒子**），不是某个类名的
+         *   有没有；也不量 `min-height` 令牌——那一条由 `skeleton.*` 那族管着。
+         */
+        facts['skills.rowHeight'] = (() => {
+          const px = (n) => Math.round(n * 10) / 10
+          const num = (el, prop) => (el ? px(parseFloat(getComputedStyle(el).getPropertyValue(prop))) : null)
+          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr[data-skill-row]') ?? [])]
+          const heights = rows.map((r) => px(r.getBoundingClientRect().height))
+          const firstCell = rows[0]?.children[0] ?? null
+          const title = firstCell?.querySelector('.row-title') ?? null
+          const nameEl = firstCell?.querySelector('[data-skill-name]') ?? null
+          // ⚠️ 不能用 `localSection()`：那个 helper 定义在**后面**（同一块里的 `const`），
+          //    在这里用会撞暂时性死区（第一版就这么踩的：整段事实全没产出）。
+          const localBox = d().querySelector('[data-local-skills]')
+          const localRows = [...(localBox?.querySelectorAll('tbody tr[data-local-skill]') ?? [])]
+          return {
+            每行: heights,
+            最低: heights.length ? Math.min(...heights) : null,
+            最高: heights.length ? Math.max(...heights) : null,
+            首格上下内距: [num(firstCell, 'padding-top'), num(firstCell, 'padding-bottom')],
+            首格内容高: title ? px(title.getBoundingClientRect().height) : null,
+            名字行高: nameEl ? px(nameEl.getBoundingClientRect().height) : null,
+            名字lineHeight: nameEl ? getComputedStyle(nameEl).lineHeight : null,
+            名字字号: nameEl ? getComputedStyle(nameEl).fontSize : null,
+            本机段行高: localRows.map((r) => px(r.getBoundingClientRect().height)),
+            令牌padCell: getComputedStyle(d().documentElement).getPropertyValue('--pad-cell').trim(),
+          }
+        })()
+
         // ⚠️ D430：说明**不再占一列**了（它挂在名字的 `title` 上，见 `skills.descInNameTitle`）。
         //   这一段只剩**诊断**用（哪一行、原文长什么样、面板开着没有），不再是判据的依据。
         // ⚠️ 这条一直红，所以补两个诊断（**不是**放宽断言）：那一行到底在不在、原文
@@ -4180,8 +4219,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               : null
             facts['skills.localMergeDirExpected'] =
               apiSkills().find((x) => x.name === dupName)?.dir ?? null
+            /*
+             * ★★ D431：那句"另有 N 个目录里也有"从**可见的第二行**挪进了目录格的 `title`
+             *   （一行高对不齐的根源）。所以这里读 `title`、不读 textContent——**判的意图
+             *   没变**（"另一份仍然被说出来"），变的是它在哪儿说。
+             */
             facts['skills.localMergeAlsoIn'] = dupRow
-              ? (text(dupRow.querySelector('[data-local-also-in]')) ?? '').trim()
+              ? (dupRow.querySelector('[data-local-also-in]')?.getAttribute('title') ?? null)
               : null
             facts['skills.localMergeNewest'] = {
               同名行数: rowNames().filter((n) => n === dupName).length,
