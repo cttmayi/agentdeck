@@ -3821,6 +3821,42 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].find((r) =>
             [...r.querySelectorAll('code, .skill-slug')].some((c) => text(c) === slug),
           ) ?? null
+        /**
+         * ★★ D432（使用者："字体也检查一下，感觉太小了"）。
+         *
+         * 量三件（都是**计算值**，不是类名）：
+         *   ① 技能名按**标题档**排：字号 = `--fs-base`（14px）、字重 600——与任务 / 智能体 /
+         *      聊天列表的标题同档（那几页量过：14px / 600）；
+         *   ② 名字**不是灰色小块**：`<code>` 的全局样式（底色 `--surface-2` + 内距）必须已经
+         *      摘掉——目录名是标识，不是正文里的行内代码；
+         *   ③ 元信息（来源 / 更新于）仍在 `--fs-xs`（12px）那一档：全站元信息就是这一档，
+         *      不跟着名字一起变大（层级不能被"感觉小"抹平）。
+         */
+        facts['skills.typography'] = (() => {
+          const row = [...(mainSkillTable()?.querySelectorAll('tbody tr[data-skill-row]') ?? [])][0] ?? null
+          if (row === null) return null
+          // ⚠️ 直接读 `body` 的**计算值**（14px）：令牌里是 `0.875rem`，写死换算等于
+          //    第二处规则（第一版就是 parseFloat 之后拼了个 'px'，量到 0.875px）。
+          const base = () => parseFloat(getComputedStyle(d().body).fontSize)
+          const nameEl = row.querySelector('[data-skill-name]')
+          const srcEl = row.querySelector('[data-skill-source]')
+          const timeEl = [...row.children][2]?.querySelector('*') ?? [...row.children][2] ?? null
+          const nameCs = nameEl ? getComputedStyle(nameEl) : null
+          return {
+            名字字号: nameCs?.fontSize ?? null,
+            名字字重: nameCs?.fontWeight ?? null,
+            名字底色: nameCs?.backgroundColor ?? null,
+            名字内距: nameCs ? `${nameCs.paddingTop}/${nameCs.paddingLeft}` : null,
+            正文档: `${base()}px`,
+            来源字号: srcEl ? getComputedStyle(srcEl).fontSize : null,
+            时间字号: timeEl ? getComputedStyle(timeEl).fontSize : null,
+            表头字号: (() => {
+              const th = mainSkillTable()?.querySelector('thead th')
+              return th ? getComputedStyle(th).fontSize : null
+            })(),
+          }
+        })()
+
         facts['skills.descriptionDiag'] = (() => {
           const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])]
           const row = rowOfSlug('probe-skill')
@@ -3868,6 +3904,36 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             无说明那条给了title: bareName === null ? null : bareName.getAttribute('title'),
           }
         })()
+
+        /**
+         * ★★ D432（使用者："还是有些没有居中的问题"）。
+         *
+         * 量"**内容中线**是否与行中线重合"——不是量某个类名有没有挂 `middle`：
+         *   · 每格算两件事：`td` 的 `vertical-align`（结构）与格子内容块的中心偏移（结果）；
+         *   · 四格（名字 / 来源 / 更新于 / 操作）都要 ≤1px。
+         * D431 之前顶对齐（全站表格默认），实测名字低 3.3px、来源低 5.5px，而按钮因为
+         * "8 + 30/2 ≈ 47/2"正好居中——三样东西各在一个高度上，就是使用者说的"没居中"。
+         */
+        facts['skills.cellAlign'] = (() => {
+          const row = [...(mainSkillTable()?.querySelectorAll('tbody tr[data-skill-row]') ?? [])][0] ?? null
+          if (row === null) return null
+          const rr = row.getBoundingClientRect()
+          const mid = rr.top + rr.height / 2
+          const offsets = []
+          const aligns = []
+          for (const [i, td] of [...row.children].entries()) {
+            const box =
+              td.querySelector('.row-title') ??
+              td.querySelector('[data-skill-source]') ??
+              td.querySelector('.row-actions') ??
+              td
+            const q = box.getBoundingClientRect()
+            offsets.push({ 格: i, 偏移: Math.round((q.top + q.height / 2 - mid) * 10) / 10 })
+            aligns.push(getComputedStyle(td).verticalAlign)
+          }
+          return { 行高: Math.round(rr.height * 10) / 10, 格子对齐: aligns, 每格偏移: offsets }
+        })()
+
         // 卸载入口：README 里"没有卸载"那个缺口补上了
         facts['skills.uninstallButtonFound'] = [...(mainSkillTable()?.querySelectorAll('tbody button') ?? [])].some(
           (b) => b.textContent.trim() === '卸载',

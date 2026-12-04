@@ -1375,7 +1375,11 @@
               <tr data-local-skill={entry.name}>
                 <td>
                   <!-- ★ D430：作者的用途说明挂在名字上（悬停看），不再单独占一列 -->
-                  <code title={entry.description ?? undefined} data-local-skill-name>{entry.name}</code>
+                  <code
+                    class="skill-name"
+                    title={entry.description ?? undefined}
+                    data-local-skill-name>{entry.name}</code
+                  >
                 </td>
                 <!-- ⚠️ D430：说明那一格删了（说明挂在名字的 title 上，见上）。 -->
                 <!--
@@ -1551,6 +1555,29 @@
   }
   /* "跳过了什么"缩进一行：它是对上面那个目录的补充，不是另一个目录 */
   .dir-skip { padding-left: var(--sp-3); padding-bottom: var(--sp-2); }
+
+  /**
+   * ★★ D432（使用者："字体也检查一下，感觉太小了"）。
+   *
+   * 技能名是这一行的**主标识**——按同类算：任务 / 智能体 / 聊天列表的标题是
+   * `--fs-base`（14px）+ 字重 600；这张表里的名字却是 `code` 的全局样式给的
+   * `--fs-sm`（13px）+ 字重 400，小一档。
+   *
+   * 而且 `code` 那套是给**正文里的行内代码**用的（灰底、`0.1em/0.35em` 内距、圆角）——
+   * 一个目录名不是代码片段，套进那种"小方块"里，视觉上又小又糊。所以这里把名字按
+   * **标题**来排：字号/字重取标题档，底色与内距去掉，等宽字体**留着**（名字 = 目录名
+   * = 引用键，等宽才看得出哪个字符是哪个，D236）。
+   *
+   * ⚠️ 只改**看起来**：`<code>` 元素本身不改（探针按 `code, .skill-slug` 找名字、
+   *    `data-skill-name` 也在它上面）。
+   */
+  .skill-name {
+    background: none;
+    padding: 0;
+    font-size: var(--fs-base);
+    font-weight: 600;
+    color: var(--text);
+  }
 
   /*
    * ⚠️ D430：这里原来有三段样式（`.skill-sub` ×3：名字下面那行"来源 + 短码"）
