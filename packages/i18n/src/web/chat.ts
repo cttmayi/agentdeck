@@ -119,7 +119,17 @@ export const chatText = {
   'chat.memoryChipEdit': { zh: '改', en: 'Edit' },
   'chat.memoryChipSkip': { zh: '不记', en: 'Skip' },
   'chat.memoryChipEditTitle': { zh: '改成"下次也成立"的说法', en: 'Reword it so it stays true next time' },
-  'chat.memorySaved': { zh: '已记进它的记忆', en: 'Remembered' },
+  /**
+   * ★★ D427（使用者："「已记进它的记忆 已记进它的记忆 1 条 撤销」这句话不需要，去掉"）：
+   *
+   *   那一行原来是**两个 span 拼的**——标签 `chat.memorySaved`（"已记进它的记忆"）+
+   *   正文 `chat.memorySavedMany`（"已记进它的记忆 {n} 条"），后者自带前缀 ⇒ 界面上
+   *   同一句话说了两遍。现在写记忆的回执只剩**一句 toast**（5 秒后消失），
+   *   所以标签那条（`chat.memorySaved`）删掉，两种情形各自是一句完整的话：
+   *   · 单条：`memorySavedOne`（把**写了什么**原样引出来，比"1 条"有用）；
+   *   · 一批（整理记忆）：`memorySavedMany`（条数）。
+   */
+  'chat.memorySavedOne': { zh: '已记进它的记忆「{text}」', en: 'Remembered “{text}”' },
   'chat.memoryUndo': { zh: '撤销', en: 'Undo' },
   'chat.memorySavedMany': { zh: '已记进它的记忆 {n} 条', en: '{n} entries remembered' },
   /**

@@ -219,12 +219,48 @@ export const selectedIssueId = writable<string | null>(null)
 //   'settings'/'remote' 两个值撤掉（登录也进设置页，见 Topbar）。
 export const openDrawer = writable<'inbox' | null>(null)
 
-/** 一闪而过的提示（操作成功/失败的一句话反馈）。 */
-export const toast = writable<string | null>(null)
+/**
+ * 一闪而过的提示（操作成功/失败的一句话反馈）。
+ *
+ * ★ D427（使用者："去掉整句，可以弹一个 toast，5秒消失即可"）：写记忆的那条回执
+ *   原来常驻在对话里（`已记进它的记忆 · 撤销`），现在改成**浮层**——它本来就是
+ *   "刚发生了什么"的一句话，看完就该走，不该一直占着对话的那一行。
+ *
+ *   `action` 是**可选的第二件事**（现在只有"撤销"用它）：toast 会自己消失，所以
+ *   能撤的时间窗就是它活着的那几秒。这不是"删功能"——撤销入口还在，只是从"一直挂在
+ *   对话里"变成"刚写完那几秒里摆在你手边"。**没有它，`DELETE …/memory/:id` 那条路由
+ *   就只剩一个没有界面的调用口**（本仓库最不能留的就是那种东西，硬约束 5）。
+ */
+export interface ToastAction {
+  /** 按钮上那个词（"撤销"）。 */
+  label: string
+  run: () => void
+}
+
+export interface ToastState {
+  text: string
+  action: ToastAction | null
+}
+
+/** 提示在屏幕上待多久（毫秒）。写记忆那条要 5 秒（撤销得有时间点）。 */
+const TOAST_MS = 4_000
+
+export const toast = writable<ToastState | null>(null)
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-export function showToast(message: string): void {
-  toast.set(message)
+
+export function showToast(
+  message: string,
+  options: { action?: ToastAction; ms?: number } = {},
+): void {
+  toast.set({ text: message, action: options.action ?? null })
   if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => toast.set(null), 4000)
+  toastTimer = setTimeout(() => toast.set(null), options.ms ?? TOAST_MS)
+}
+
+/** 立刻收起（点过 action 之后就不该还留在屏幕上）。 */
+export function dismissToast(): void {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = null
+  toast.set(null)
 }

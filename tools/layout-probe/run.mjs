@@ -4313,6 +4313,27 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.memoryToastUndo',
+    /**
+     * ★★ D427：写记忆的回执是 **toast**，而且带着「撤销」。
+     *
+     * 为什么"撤销"必须量：使用者要的是"那句话去掉"，而那句话里唯一有功能的是**撤销**。
+     * 整句删干净、撤销也跟着没了的话，`DELETE /api/agents/:id/memory/:id` 就变成一条
+     * 没有界面的路由（硬约束 5）。所以撤销搬进 toast 的动作位——它跟着这 5 秒一起走。
+     */
+    label: '★★ 写记忆的回执是 toast，且 toast 里带着「撤销」（撤销搬进浮层，没跟着那句一起消失）',
+    ok: (v) => v === true,
+    show: (v, f) => `${String(v)}　回执原文 ${JSON.stringify(f['chat.tidyAnalyses']?.noteText ?? null)}`,
+  },
+  {
+    view: '聊天',
+    key: 'chat.memoryNoResidentNote',
+    label: '★★★ 对话里**没有**那条常驻的「已记进它的记忆 · 撤销」（D427：整句去掉，改成 toast）',
+    ok: (v) => v === true,
+    show: (v) => `${String(v)}`,
+  },
+  {
+    view: '聊天',
     key: 'chat.memoryOffDisablesTidy',
     /**
      * ★ 分批第 245 批：记忆关着时，聊天里**没有「整理成记忆」、也没有前缀 chip**。

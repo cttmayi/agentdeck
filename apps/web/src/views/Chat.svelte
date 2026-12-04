@@ -26,7 +26,7 @@
     type ChatTurnView,
     type Conversation,
   } from '../lib/api.ts'
-  import { t } from '../lib/i18n.ts'
+  import { t, tx } from '../lib/i18n.ts'
   import { renderMarkdown } from '../lib/markdown.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -242,8 +242,12 @@
     memLastInput = input
     memSkip = ''
   }
-  /** 已经写进库里、等人在界面上看到的那些（turnId → 一条或几条 + 文案）。 */
-  let memNotes: Record<string, { ids: string[]; text: string }> = {}
+  /**
+   * ⚠️ D427（使用者："「已记进它的记忆 已记进它的记忆 1 条 撤销」这句话不需要，去掉"）：
+   *   这里原来有 `memNotes`（turnId → 刚写进去的那几条 + 文案），用来在对话里挂一行
+   *   常驻的「已记进它的记忆 · 撤销」。那一行现在换成 **toast**（5 秒后自己消失），
+   *   "撤销"跟着搬进 toast 里——所以这一页不再需要记住"哪一轮写了什么"。
+   */
   let tidyOpen = false
   /**
    * ★ 2026-11 设计定稿（§3.6）：「确认生成智能体」面板。
@@ -258,14 +262,11 @@
    * ——配置找不着就等于没有（配置本身仍是全局一份，见 `ChatSettings.svelte` 头注释）。
    */
   let chatSettingsOpen = false
-  /**
-   * ★ 整理成记忆的回执（与"前缀触发"那一行分开存）。
-   *
-   * ⚠️ 第一版把它的 key 写成了 `tidy-<时间戳>`，而回执是按 **turn.id** 查的 ⇒
-   *    永远查不到、界面上什么都不出现（记上了但人看不到，等于没记）。整理出来的
-   *    那几条不挂在某一轮上，所以它需要自己的一行：对话末尾。
+  /*
+   * ★ 这里原来还有 `tidyNote`（整理记忆那一批的回执，挂在对话末尾那一行）。
+   *   D427 起整理的回执也走 toast —— 与单轮那条是**同一句话、同一个去处**，
+   *   两种"记进去了"的回执不该长得像两样东西。
    */
-  let tidyNote: { ids: string[]; count: number } | null = null
   /** 正在聊的那个智能体（记忆写进谁）。 */
   $: memAgentId = drafting ? draftPick.agentId : (activeConversation?.agentId ?? '')
   /**
@@ -289,10 +290,8 @@
       replaces?: string[]
       source?: string
     }>,
-    noteKey: string,
-    noteText: string,
-  ): Promise<string[] | null> {
-    if (agentId === '' || entries.length === 0) return null
+  ): Promise<void> {
+    if (agentId === '' || entries.length === 0) return
     try {
       const res = await api<{ entries: Array<{ id: string }> }>(
         `/api/agents/${encodeURIComponent(agentId)}/memory`,
@@ -303,39 +302,39 @@
         },
       )
       const ids = res.entries.map((e) => e.id)
-      // `noteKey === ''` = 这一批不挂在某一轮上（由调用方自己显示回执）
-      if (noteKey !== '') memNotes = { ...memNotes, [noteKey]: { ids, text: noteText } }
-      return ids
+      /**
+       * ★★ D427：回执是 **toast**，5 秒后自己消失（使用者定的）。
+       *
+       *   · 一句话说清**记了什么**：一条就是那句原话，一批就是条数；
+       *   · 「撤销」放进 toast 里——它是这句话的第二件事，而"能撤的那几秒"正好就是这个
+       *     toast 活着的那几秒（撤 = 把刚写的那几条删掉，软删，记录留在日志里）。
+       *     ⚠️ 撤销**不能**跟着那一行一起删掉：`DELETE /api/agents/:id/memory/:id`
+       *        会变成一个没有界面可点的路由（硬约束 5）。
+       *   ⚠️ 时长给 5 秒（不是别的 toast 的 4 秒）：这一条**带一个动作**，得给人反应时间。
+       */
+      showToast(
+        entries.length === 1
+          ? tx('chat.memorySavedOne', { text: entries[0]?.text ?? '' })
+          : tx('chat.memorySavedMany', { n: String(entries.length) }),
+        {
+          ms: 5_000,
+          action: {
+            label: tx('chat.memoryUndo'),
+            run: () => void deleteMemories(agentId, ids),
+          },
+        },
+      )
     } catch (err) {
       // 记不上就说清原因（超上限 / 太长），但**不挡这一轮对话**
       showToast(err instanceof Error ? err.message : String(err))
-      return null
     }
   }
 
-  /** 撤销整理那一次记下的那一批。 */
-  async function undoTidy(): Promise<void> {
-    if (tidyNote === null || memAgentId === '') return
-    const ids = tidyNote.ids
-    tidyNote = null
+  /** 撤销那一次写入：把那几条删掉（软删——记录留在日志里）。 */
+  async function deleteMemories(agentId: string, ids: string[]): Promise<void> {
     for (const id of ids) {
       await api(
-        `/api/agents/${encodeURIComponent(memAgentId)}/memory/${encodeURIComponent(id)}`,
-        { method: 'DELETE' },
-      ).catch(() => {})
-    }
-  }
-
-  /** 撤销：把刚记下的那几条删掉（软删——记录留在日志里）。 */
-  async function undoMemory(noteKey: string): Promise<void> {
-    const note = memNotes[noteKey]
-    if (note === undefined || memAgentId === '') return
-    const rest = { ...memNotes }
-    delete rest[noteKey]
-    memNotes = rest
-    for (const id of note.ids) {
-      await api(
-        `/api/agents/${encodeURIComponent(memAgentId)}/memory/${encodeURIComponent(id)}`,
+        `/api/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(id)}`,
         { method: 'DELETE' },
       ).catch(() => {})
     }
@@ -1115,8 +1114,6 @@
                 ...(out.runId === null ? {} : { evidence: out.runId }),
               },
             ],
-            out.turn.id,
-            memoryToSave.text,
           )
         }
       } catch (err) {
@@ -1162,8 +1159,6 @@
               ...(out.runId === null ? {} : { evidence: out.runId }),
             },
           ],
-          out.turn.id,
-          memoryToSave.text,
         )
       }
       await refresh()
@@ -1867,19 +1862,6 @@
               {/if}
               {/snippet}
             </ChatBubble>
-            {#if memNotes[turn.id] !== undefined}
-              <p class="mem-note" data-mem-note>
-                <span class="mem-note-k">{$t('chat.memorySaved')}</span>
-                {#if memNotes[turn.id]!.text !== ''}
-                  <span class="mem-note-t ellipsis">「{memNotes[turn.id]!.text}」</span>
-                {:else}
-                  <span class="mem-note-t ellipsis">{$t('chat.memorySavedMany', { n: String(memNotes[turn.id]!.ids.length) })}</span>
-                {/if}
-                <button type="button" class="btn btn--link btn--quiet" data-mem-undo onclick={() => void undoMemory(turn.id)}>
-                  {$t('chat.memoryUndo')}
-                </button>
-              </p>
-            {/if}
 
             {#if turn.error !== null}
               <p class="notice warn">
@@ -1943,15 +1925,6 @@
             {/if}
           </article>
         {/each}
-        {#if tidyNote !== null}
-          <p class="mem-note" data-mem-note-tidy>
-            <span class="mem-note-k">{$t('chat.memorySaved')}</span>
-            <span class="mem-note-t ellipsis">{$t('chat.memorySavedMany', { n: String(tidyNote.count) })}</span>
-            <button type="button" class="btn btn--link btn--quiet" data-mem-undo-tidy onclick={() => void undoTidy()}>
-              {$t('chat.memoryUndo')}
-            </button>
-          </p>
-        {/if}
 
         {#if pendingText !== ''}
           <article class="turn">
@@ -2342,7 +2315,7 @@
               body: JSON.stringify({ forget }),
             }).catch(() => {})
           }
-          const added = await captureMemory(
+          await captureMemory(
             memAgentId,
             items.map((it) => ({
               text: it.text,
@@ -2353,11 +2326,7 @@
               // ★ 分批第 252 批：这条的**来源原话**（下次整理按它查重，不看措辞）
               ...(it.source === undefined ? {} : { source: it.source }),
             })),
-            // 空 key：这一批不挂在某一轮上（用下面那条 `tidyNote` 显示）
-            '',
-            '',
           )
-          if (added !== null) tidyNote = { ids: added, count: items.length }
         })()
       }}
       oncancel={() => {}}
@@ -2368,22 +2337,8 @@
 </div>
 
 <style>
-  /* 那一行"已记进它的记忆 · 撤销"（极淡，不抢对话） */
-  .mem-note {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    margin: 0 0 0 var(--sp-3);
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-  }
-  .mem-note-k {
-    color: var(--accent);
-  }
-  .mem-note-t {
-  /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    min-width: 0;
-  }
+  /* ⚠️ D427：`.mem-note` / `.mem-note-k` / `.mem-note-t` 三条随那条常驻回执一起删了
+     （"已记进它的记忆 · 撤销"现在是一层 toast，不再是对话里的一行）。 */
   /*
    * ★ D320：「这一轮引用了…」那一行旁注。
    *
@@ -2394,8 +2349,9 @@
    *   页签 active 那一格…）。而这一行写的是 `--text-dim`/`--text-faint` 的小字、
    *   标签还用了 `--accent` ⇒ **标签和底色是同一个色值，直接看不见**，其余字也糊在蓝底上。
    *
-   *   现在与隔壁那条「已记进它的记忆 · 撤销」（`.mem-note`）**同一副形状**：
-   *   不填色、不加竖线，就是紧跟气泡的一行小字（同位置的两条旁注该长得一样）。
+   *   现在是一条不填色、不加竖线的小字旁注（紧跟气泡，同位置的两条旁注该长得一样）。
+   *   ⚠️ D427：原来这里写着"与隔壁那条「已记进它的记忆 · 撤销」（`.mem-note`）同一副形状"
+   *      ——那个隔壁已经搬进 toast 了，这句话只留作历史依据。
    *   ⚠️ `.quoted-attached` 那半个选择器随 D339 的 chips 一起没了，一并删（死选择器）。
    */
   /*

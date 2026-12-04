@@ -46,7 +46,7 @@
     loadWorkflows,
     loadWorkflowRuns,
   } from '../lib/stores.ts'
-  import { pickChatAgentIntent, wfAgent, workflowRun, toast } from '../lib/view.ts'
+  import { pickChatAgentIntent, showToast, wfAgent, workflowRun } from '../lib/view.ts'
   import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -327,7 +327,7 @@
        *   「不显示」改回「必填」，对话框里那一栏**还是不出现**——典型"写完界面没跟数据走"。
        */
       await loadWorkflows()
-      toast.set(tx('workflows.saved'))
+      showToast(tx('workflows.saved'))
     } catch (err) {
       formError = err instanceof Error ? err.message : String(err)
     } finally {

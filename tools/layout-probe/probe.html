@@ -11387,19 +11387,39 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
             const countAfter = checkedCount()
             if (confirmBtn) click(confirmBtn)
-            // 等写库完成：对话框那一片收起、对话末尾出现可撤销的回执
-            await untilNet(() => !d().querySelector('[data-tidy-list]'), 200)
             /**
-             * ⚠️ 这里的等待要比别处**宽**：点「记下」之后平台还要落库再回执，那几件事加起来
-             *    可能是几百毫秒；而 `untilNet` 的第二个参数是**轮数**不是毫秒——给少了会
-             *    "没等到"就判失败（实测正是这样：接口上记忆已经从 3 变 5，回执却被判成没有）。
+             * ★★ D427（使用者："「已记进它的记忆 已记进它的记忆 1 条 撤销」这句话不需要，
+             *   去掉……可以弹一个 toast，5秒消失即可"）：回执从**对话里的一行**变成了
+             *   **toast**（`[data-toast]`，5 秒后自己消失）。
              *
+             *   ⚠️ 所以顺序**必须反过来**：先等 toast（它只活 5 秒，等晚了就没了），
+             *      再去等对话框收起。原来先等收起、再等回执——那一版对"常驻的一行"没问题，
+             *      对会消失的 toast 就可能整条量空（而"没回执"是个假红）。
+             *
+             * ⚠️ 等待给宽：点「记下」之后平台还要落库再弹 toast，那几件事加起来可能是几百毫秒；
+             *   而 `untilNet` 的第二个参数是**轮数**不是毫秒——给少了会"没等到"就判失败
+             *   （实测正是这样：接口上记忆已经多了，回执却被判成没有）。
              * ⚠️ 2026-12（D423）：这条宽等待原来还含"写 `<dataDir>/memory/<id>/MEMORY.md`
-             *    并 git 提交"那一步（那层已整层删除）。**轮数照旧给宽**——判据不因为实现变
-             *    快就往紧里改：紧的那一版会因为一次慢磁盘假红，而"多等几轮"没有任何代价。
+             *   并 git 提交"那一步（那层已整层删除）。**轮数照旧给宽**——判据不因为实现变
+             *   快就往紧里改：紧的那一版会因为一次慢磁盘假红，而"多等几轮"没有任何代价。
              */
-            const note = await untilNet(() => !!d().querySelector('[data-mem-note-tidy]'), 600)
-            const noteText = note ? (text(d().querySelector('[data-mem-note-tidy]')) ?? '') : ''
+            const note = await untilNet(() => !!d().querySelector('[data-toast]'), 600)
+            const noteText = note ? (text(d().querySelector('[data-toast]')) ?? '') : ''
+            // toast 里那颗「撤销」还在不在（它是"记忆删得掉"的唯一界面入口）
+            facts['chat.memoryToastUndo'] = note
+              ? !!d().querySelector('[data-toast] [data-toast-action]')
+              : null
+            /**
+             * ★★★ 使用者要的就是"那条常驻的行没了"（"这句话不需要，去掉"）——
+             *   所以除了"toast 在"之外，还要**反向**量一句：对话里再没有那两行
+             *   （单轮那条 `data-mem-note`、整理那条 `data-mem-note-tidy`）。
+             *   只量"toast 出现了"的话，回执加到 toast 上、常驻行留着没删，照样绿。
+             */
+            facts['chat.memoryNoResidentNote'] = !d().querySelector(
+              '[data-mem-note], [data-mem-note-tidy]',
+            )
+            // 等写库完成：对话框那一片收起
+            await untilNet(() => !d().querySelector('[data-tidy-list]'), 200)
             // 量产不到时，把现场记下来（不然"没有回执"这三个字没有下一步）
             const tail = note ? '' : (d().body?.textContent ?? '').replace(/\s+/g, ' ').slice(-260)
             const after = await memTotal()

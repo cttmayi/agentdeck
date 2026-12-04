@@ -13,7 +13,7 @@
   import Workflows from './views/Workflows.svelte'
   import About from './views/About.svelte'
   import Settings from './views/Settings.svelte'
-  import { openDrawer, toast, view } from './lib/view.ts'
+  import { dismissToast, openDrawer, toast, view } from './lib/view.ts'
   import {
     loadAgents,
     loadIdentity,
@@ -163,8 +163,25 @@
 {#if $toast}
   <!-- ★ 用 `.toast`，不再借 `.drawer`（理由见 `app.css` 里那一段：一个会过期的提示
        不该被当成抽屉，"每个抽屉都得有 drawer-head"那条判据会被它误伤）。 -->
-  <div class="toast">
-    <div style="padding:var(--sp-3) var(--sp-4)">{$toast}</div>
+  <!--
+    ★ D427：toast 里除了那句话，还可能有**一件事**（现在只有"撤销"用它，写记忆那条）。
+      点它 = 做完并收起浮层；浮层自己到时会消失，所以那件事的可操作窗口就是它活着的那几秒。
+  -->
+  <div class="toast" data-toast>
+    <div class="toast-row">
+      <span>{$toast.text}</span>
+      {#if $toast.action}
+        <button
+          type="button"
+          class="btn btn--link"
+          data-toast-action
+          onclick={() => {
+            $toast?.action?.run()
+            dismissToast()
+          }}>{$toast.action.label}</button
+        >
+      {/if}
+    </div>
   </div>
 {/if}
 

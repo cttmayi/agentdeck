@@ -3116,6 +3116,22 @@ tbody tr:last-child td,
   z-index: 50;
 }
 
+/**
+ * ★ D427：toast 的内容行——那句话与**可选的第二件事**（"撤销"）并排。
+ *   单行、不换行（提示是要一眼看完的）；那句长话自己收缩（`min-width: 0` 让省略号生效）。
+ *   内距从前写在 `App.svelte` 的 inline style 里，搬到这里：控件长什么样只有一处定义。
+ */
+.toast-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.toast-row > span {
+  min-width: 0;
+}
+
 /* 内容宽的抽屉（比如「安装 skill」里那张远端目录表）。
    34rem 是给"读一段设置"定的宽度，塞一张五列表格就只剩横向滚动条了。 */
 .drawer.wide {
