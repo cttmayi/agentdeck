@@ -44,9 +44,10 @@ export const chatText = {
   'chat.neverUsed': { zh: '还没说过话', en: 'Nothing said yet' },
 
   'chat.agentLabel': { zh: '执行者', en: 'Executor' },
+  /* ★ D428：删掉"上文的延续是那个 CLI 的会话，换人接不上"——那是解释，留着的是结论。 */
   'chat.agentHint': {
-    zh: '对话绑定一个执行者，中途不换——上文的延续是那个 CLI 的会话，换人接不上。要换就新建对话。',
-    en: "A conversation is bound to one executor and it can't be switched mid-way: the context lives in that CLI's session. Start a new conversation to switch.",
+    zh: '中途不能换执行者——要换请新建对话。',
+    en: "Can't switch executor mid-way — start a new conversation to switch.",
   },
   'chat.agentGroup': { zh: '执行者', en: 'Executors' },
   'chat.skillGroup': {
@@ -99,8 +100,8 @@ export const chatText = {
   'chat.draftWorkDirLabel': { zh: '工作目录（可选）', en: 'Working directory (optional)' },
   'chat.workDirAuto': { zh: '自动分配', en: 'Chosen automatically' },
   'chat.workDirAutoHint': {
-    zh: '留空 = 平台给这个对话分配一个专属目录。填路径 = 把它接进你的仓库，那个目录里的东西它会读、会改。',
-    en: 'Empty = the platform gives this conversation its own directory. A path = point it at your repo, where it can read and write.',
+    zh: '留空 = 专属目录；填路径 = 接进你的仓库（它会读、会改）。',
+    en: 'Empty = its own directory; a path = your repo, where it reads and writes.',
   },
   /**
    * ⚠️ 这段是**风险披露**，信息量一个字都不能少：它要回答的是"我填了这个目录
@@ -199,23 +200,29 @@ export const chatText = {
    *   跟着说清"它会读整段对话、挑出下次还用得上的判断，不会记这次做了什么"。
    */
   'chat.tidyHint': {
-    zh: '它会读整段对话，挑出下次还用得上的判断（怎么对你、环境事实、踩过的坑、答应过的约定）——不是这次做了什么。挑完你可以改、可以否掉，确认才写进去。',
-    en: 'It reads the whole conversation and picks out judgements worth keeping (how to treat you, environment facts, lessons, promises) — not what happened this time. You can reword or drop any of them; nothing is saved until you confirm.',
+    zh: '会读整段对话，挑出下次还用得上的判断；挑完可以改、可以否掉，确认才写进去。',
+    en: 'Reads the whole conversation and picks out judgements worth keeping; you can reword or drop any of them, and nothing is saved until you confirm.',
   },
-  'chat.tidyExplain': {
-    zh: '整理会给这个智能体起一轮分析（要花掉一次调用，几十秒到几分钟）。它会读整段对话，把值得长期记住的判断挑出来给你看。',
-    en: 'Tidying starts one analysis run for this agent (it costs one call and takes from tens of seconds to a few minutes). It reads the whole conversation and shows you the judgements worth keeping.',
-  },
+  /*
+   * ⚠️ D428：这里原来还有 `chat.tidyExplain`（对话框正文里再说一遍"会给这个智能体起一轮
+   *   分析（要花掉一次调用…）它会读整段对话…"）——那句话与副标题里的 `chat.tidyHint`
+   *   说的是同一件事，对话框里连着两遍。删掉：说明留在副标题一处，正文只放按钮。
+   */
   'chat.tidyStart': { zh: '开始分析', en: 'Start analysis' },
   'chat.tidyRunning': { zh: '正在分析这段对话…（{s} 秒）', en: 'Analysing this conversation… ({s}s)' },
+  /**
+   * ⚠️ D428：原来那句是"它要把整段对话读一遍，慢一点是正常的。可以关掉这个框——分析会在
+   *   后台跑完，再打开还能看结果"。前半句是解释（跑得慢是正常的），删；**后半句留着**：
+   *   它决定人敢不敢关掉这个框，是真信息。
+   */
   'chat.tidyRunningHint': {
-    zh: '它要把整段对话读一遍，慢一点是正常的。可以关掉这个框——分析会在后台跑完，再打开还能看结果。',
-    en: 'It has to read the whole conversation, so this can take a while. You can close this box — the analysis keeps running and the result is still here when you reopen it.',
+    zh: '可以关掉这个框，分析会在后台跑完。',
+    en: 'You can close this box — the analysis keeps running in the background.',
   },
   'chat.tidyRetry': { zh: '再分析一次', en: 'Analyse again' },
   'chat.tidyNone': {
-    zh: '它没挑出值得长期记住的东西。这段对话可能都是这次的具体事情——那本来就该留在记录里，不该进记忆。',
-    en: 'It found nothing worth keeping long-term. This conversation may be all about the task at hand — that belongs in the record, not in memory.',
+    zh: '它没挑出值得长期记住的东西。',
+    en: 'It found nothing worth keeping long-term.',
   },
   'chat.tidyUnparsed': {
     zh: '它没有按要求的格式输出（界面上拿不到候选）。可以再分析一次；如果一直这样，是那条 CLI 的产出格式问题。',
@@ -292,10 +299,10 @@ export const chatText = {
     zh: '它会把在说同一件事的几条并成一条更完整的说法，把明显过时的标成"忘掉"。合并出来的那一条由你确认，旧的那几条才会删。',
     en: 'It merges entries that say the same thing into one fuller statement and marks clearly stale ones as "forget". Nothing changes until you confirm.',
   },
-  'chat.consolidateExplain': {
-    zh: '这会读它现有的全部记忆（要花一次调用）。没有可合并的就什么都不提——那也是正常结果。',
-    en: 'This reads all of its current memory (one call). If nothing can be merged it proposes nothing — that is a normal result.',
-  },
+  /*
+   * ⚠️ D428：`chat.consolidateExplain` 与 `tidyExplain` 同理——对话框正文再说一遍副标题
+   *   已经说过的事（"要花一次调用""没有可合并的就什么都不提"）。删。
+   */
   'chat.consolidateStart': { zh: '开始合并', en: 'Start merging' },
   'chat.tidyForget': { zh: '忘掉：「{old}」', en: 'Forget: "{old}"' },
   'chat.tidyReplaces': {
@@ -340,10 +347,11 @@ export const chatText = {
     en: 'These apply to every conversation, not just the one you have open.',
   },
   'chat.settingsMemoryHeading': { zh: '记忆触发词', en: 'Memory triggers' },
-  'chat.settingsMemoryHint': {
-    zh: '聊天里以这些词开头的句子，会被记进正在聊的那个智能体的记忆。只认开头，不做语义猜测；前缀本身不写进记忆。改完立刻生效。',
-    en: 'A chat message starting with one of these words is remembered by the agent you are chatting with. Only the beginning is matched — no guessing — and the prefix itself is not stored. Changes take effect immediately.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一整段解释（"聊天里以这些词开头的句子会被记进…只认开头，不做语义
+   *   猜测；前缀本身不写进记忆。改完立刻生效"）。它是**机制说明**：这一节自己就叫「记忆
+   *   触发词」，下面就是可增删的词条，再解释一遍等于把界面当手册。删。
+   */
   'chat.settingsMemoryAdd': { zh: '加', en: 'Add' },
   'chat.settingsMemoryAddPlaceholder': {
     zh: '加一个开头，例如「记得」',
@@ -410,10 +418,11 @@ export const chatText = {
    *   模型 / 语言 / 灵敏度 / 降噪 / 试录自检——每一档都要有词，否则下拉里是空白。
    */
   'chat.voiceSettingsHeading': { zh: '语音输入', en: 'Voice input' },
-  'chat.voiceSettingsHint': {
-    zh: '说完自动结束（也可以再点一下提前结束）。识别结果只放进输入框，发不发由你决定。',
-    en: 'Stops on silence (or click again to stop early). The text only goes into the input box; sending is up to you.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `voiceSettingsHint`（"说完自动结束（也可以再点一下提前结束）。
+   *   识别结果只放进输入框，发不发由你决定"）——解释这套语音输入怎么工作。删：按钮与
+   *   状态行本身就说清了"能不能用、点了会怎样"，这一节不需要开场白。
+   */
   'chat.voiceSettingsChecking': { zh: '正在检查…', en: 'Checking…' },
   'chat.voiceSettingsReady': {
     zh: '可以用（麦克风与两个模型包都就绪）',

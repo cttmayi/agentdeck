@@ -537,8 +537,10 @@ import ListRow from '../components/ListRow.svelte'
       <div class="empty">
         <strong>{$t('agents.pickOneTitle')}</strong>
         <p>{$t('agents.pickOneHint')}</p>
+        <!-- ⚠️ D428：这里原来还有半句「**审核者**按它自己那份判断依据给判决」——执行/审核
+             角色 2026-11 已退场（D122–D129），空态不该教人建一个不存在的角色。 -->
         <p>
-          {$t('agents.pickOneRoleBefore')}<strong>{$t('agents.pickOneRoleExecutor')}</strong>{$t('agents.pickOneRoleMid')}<strong>{$t('agents.pickOneRoleReviewer')}</strong>{$t('agents.pickOneRoleAfter')}
+          {$t('agents.pickOneRoleBefore')}<strong>{$t('agents.pickOneRoleExecutor')}</strong>{$t('agents.pickOneRoleMid')}{$t('agents.pickOneRoleAfter')}
         </p>
       </div>
     {/snippet}

@@ -39,10 +39,11 @@ export const newtaskText = {
   'newtask.createExecutorAfter1': { zh: '角色，再回来建任务。只有', en: 'role, then come back. Only ' },
   'newtask.createExecutorAfter2': { zh: '不接任务。', en: 'takes tasks.' },
   'newtask.defaultSuffix': { zh: '（默认）', en: ' (default)' },
-  'newtask.defaultHint': {
-    zh: '默认执行者是「智能体」页里设为默认的那个；没设过就用列表里第一个。',
-    en: 'The default executor is the one set as default under Agents; otherwise the first in the list.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `defaultHint`（"默认执行者是「智能体」页里设为默认的那个；没设
+   *   过就用列表里第一个"）挂在下拉下面。下拉里第一项本来就写着"默认（= 某个智能体）"，
+   *   选中之后摘要行也会把名字说出来——这句解释是多余的。删。
+   */
 
   /*
    * ⚠️ 2026-11（S3）：这里原来是「智能体组」那一档的四条词条（`groupLabel` /
@@ -88,19 +89,22 @@ export const newtaskText = {
   'newtask.advancedSummary': { zh: '高级选项', en: 'Advanced' },
   'newtask.workDirLabel': { zh: '工作目录', en: 'Work directory' },
   'newtask.workDirPlaceholder': { zh: '留空即自动分配', en: 'Leave empty to auto-assign' },
-  'newtask.workDirHintBefore': { zh: '留空时', en: 'Leave it empty and ' },
+  /*
+   * ★★ D428：这一句原来是 **5 段拼起来的**（"留空时" + "每个任务会自动获得一个独立目录" +
+   *   "，不需要你操心。" + "填这里只在你要让智能体直接在你的仓库里干活时才有意义——填了之后，"
+   *   + "同一个目录同时只跑一个任务，其余排队。"）。拼出来的句子长、拐弯，而且"不需要你操心"
+   *   "只在…才有意义"都是解释。收成三段：留空 = 自动独立目录（保留强调）/ 填 = 在它自己的
+   *   仓库里干活（**后果**：同一目录同时只跑一个任务，其余排队——这条是信息，留着）。
+   *   `After1`/`After2`/`After3` 三个碎片键一起删掉（新建任务页与定时任务页都用这一套）。
+   */
+  'newtask.workDirHintBefore': { zh: '留空 = ', en: 'Empty = ' },
   'newtask.workDirHintStrong': {
-    zh: '每个任务会自动获得一个独立目录',
-    en: 'every task gets its own directory automatically',
+    zh: '每个任务一个独立目录',
+    en: 'its own directory per task',
   },
-  'newtask.workDirHintAfter1': { zh: '，不需要你操心。', en: ', with nothing for you to manage.' },
-  'newtask.workDirHintAfter2': {
-    zh: '填这里只在你要让智能体直接在你的仓库里干活时才有意义——填了之后，',
-    en: 'Filling this in only makes sense when you want the agent to work directly in your own repository — once set,',
-  },
-  'newtask.workDirHintAfter3': {
-    zh: '同一个目录同时只跑一个任务，其余排队。',
-    en: 'only one task runs in that directory at a time; the rest queue.',
+  'newtask.workDirHintAfter': {
+    zh: '。填这里 = 直接在它的仓库里干活（同一目录同时只跑一个任务，其余排队）。',
+    en: '. A path = work directly in that repo (one task at a time in that directory; the rest queue).',
   },
 
   // ── 底部 ──

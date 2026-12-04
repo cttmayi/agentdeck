@@ -177,7 +177,7 @@
     </header>
     <div class="main-panel-body">
       <details>
-        <summary class="hint" style="cursor:pointer">{$t('about.diagnosticsNote')}</summary>
+        <summary class="hint" style="cursor:pointer">{$t('about.diagnosticsSummary')}</summary>
         <div class="ab-row" style="margin-top:var(--sp-2)">
           <span class="ab-k">{$t('about.webBuildLabel')}</span>
           <span class="ab-v"><code data-web-build>{id.webBuild ?? tx('about.unknown')}</code></span>

@@ -34,10 +34,11 @@ export const settingsText = {
   // ── 界面语言（D39）──
   'settings.language': { zh: '界面语言', en: 'Interface language' },
   'settings.languageLabel': { zh: '语言', en: 'Language' },
-  'settings.languageHint': {
-    zh: '只切换界面文字。交给模型的那段话仍是中文，另外会加一条「请用 X 回答」的指令，让它用你选的语言答复。',
-    en: 'Switches interface text only. The prompt handed to the model stays in Chinese, plus an "answer in X" instruction so it replies in the language you pick.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `languageHint`（"只切换界面文字。交给模型的那段话仍是中文，
+   *   另外会加一条「请用 X 回答」的指令…"）——它讲的是平台**怎么实现**切换语言（改哪一段
+   *   提示词），人只需要知道"选哪种语言"。删。
+   */
 
   // ── claude 的 WebSearch / WebFetch 开关（D77）──
   // ★ 2026-10（定稿第 ⑦ 条）：全局 runtime 默认值。文案要说清"自动侦测"是一个**能选的
@@ -45,28 +46,32 @@ export const settingsText = {
   'settings.defaultRuntime': { zh: 'Agent CLI（runtime）', en: 'Agent CLI (runtime)' },
   'settings.defaultRuntimeLabel': { zh: '默认用哪个', en: 'Default CLI' },
   'settings.defaultRuntimeAuto': { zh: '自动侦测（当前 {key}）', en: 'Auto-detect (now {key})' },
-  'settings.defaultRuntimeHint': {
-    zh: '新建的智能体默认「跟随全局默认」，所以这里改一次就处处生效；某个智能体要例外，在它的编辑页里单独选。',
-    en: 'New agents follow this global default, so one change applies everywhere; pick per agent when one needs an exception.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `defaultRuntimeHint`（"新建的智能体默认「跟随全局默认」，所以
+   *   这里改一次就处处生效；某个智能体要例外，在它的编辑页里单独选"）。这一节的标题就是
+   *   「全局默认」，下拉里第一项写着"自动（现在=某 key）"——改一次处处生效是**默认行为**，
+   *   不需要再用一句话承诺。删。
+   */
 
   // ── 界面主题（亮 / 暗 / 跟随系统）──
   'settings.theme': { zh: '界面主题', en: 'Theme' },
   'settings.themeLight': { zh: '亮色', en: 'Light' },
   'settings.themeDark': { zh: '暗色', en: 'Dark' },
   'settings.themeSystem': { zh: '跟随系统', en: 'System' },
-  'settings.themeHint': {
-    zh: '「跟随系统」就是跟着操作系统的亮暗切换走；手动选亮 / 暗会定死，系统怎么换都不影响。',
-    en: '"System" follows the OS light/dark switch; picking Light or Dark pins it, no matter what the OS does.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `themeHint`（"「跟随系统」就是跟着操作系统的亮暗切换走；手动选
+   *   亮 / 暗会定死…"）。三个档名字（跟随系统 / 亮 / 暗）已经把行为说全了。删。
+   */
   'settings.markdownHtml': { zh: 'Markdown 里的 HTML', en: 'HTML in Markdown' },
   'settings.markdownHtmlOff': { zh: '不支持', en: 'Off' },
   'settings.markdownHtmlAllowlist': { zh: '白名单', en: 'Allowlist' },
   'settings.markdownHtmlRaw': { zh: '原始', en: 'Raw' },
-  'settings.markdownHtmlHint': {
-    zh: '大模型常在 markdown 里写 br、b 这类 HTML 标签（标准本来就允许）。白名单档把它们翻译成等价效果（换行、粗体等），危险标签仍全部转义；原始档完全放行。',
-    en: 'LLMs often write tags like br and b in markdown (the standard allows them). Allowlist translates safe tags into their equivalent effects (line break, bold, etc.); Raw passes everything through.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一段 `markdownHtmlHint`（"大模型常在 markdown 里写 br、b 这类
+   *   HTML 标签（标准本来就允许）。白名单档把它们翻译成等价效果…原始档完全放行"）。
+   *   三个档的名字自己就说明了取舍；真正需要说的是**原始档的风险**——那条
+   *   （`markdownHtmlRawWarn`）照旧留着、只在选中原始档时出现。删。
+   */
   'settings.markdownHtmlRawWarn': {
     zh: '原始档会放行 agent 产出的全部 HTML——脚本、事件属性可以直接调用本机接口（跑任务、读日志）。只在完全信任内容来源时用。',
     en: 'Raw passes ALL HTML from agent output through — scripts and event attributes can call local APIs. Use only when you fully trust the source.',
@@ -79,9 +84,14 @@ export const settingsText = {
   // ★ 使用者选的那件事：拖宽原来只有"拖过才知道能拖"，拖坏了也没有回去的路。
   //   这一节把**全部可拖的位置**列出来（名字与侧栏同一批词条），并给"恢复默认"。
   'settings.layoutHeading': { zh: '布局', en: 'Layout' },
+  /**
+   * ★★ D428：这句原来还写着「沉淀页右侧产物栏」——那一页 2026-11 已整页退场
+   *   （D333，`Settings.svelte` 里 `LAYOUT_ROWS` 只剩 `LIST_PANES`），表格里也早没有那一行；
+   *   文案跟着收成现在成立的一件事。
+   */
   'settings.layoutHint': {
-    zh: '每个列表的宽度、沉淀页右侧产物栏的宽度都能拖，拖过会记住。恢复默认就是把这个位置退回初始宽度。',
-    en: 'Every list pane and the crystallize artifact pane can be dragged, and the width is remembered. Reset returns that spot to its starting width.',
+    zh: '每个列表的宽度都能拖，拖过会记住；恢复默认就是退回初始宽度。',
+    en: 'Every list pane can be dragged and its width is remembered; reset returns it to the starting width.',
   },
   'settings.layoutColWhere': { zh: '位置', en: 'Where' },
   'settings.layoutColWidth': { zh: '当前宽度', en: 'Width' },

@@ -345,9 +345,7 @@
                  不解释的话，人不知道自己写的是"交给 agent 的话"还是"流程的输入"。 -->
             <span class="hint">{$t('newtask.workflowTaskNote')}</span>
           {/if}
-          <span class="hint">
-            {$t('newtask.defaultHint')}
-          </span>
+          <!-- ⚠️ D428：这里原来有一行 `newtask.defaultHint`（默认执行者是谁），删。 -->
         {/if}
       </label>
     {/if}
@@ -412,9 +410,7 @@
     </div>
     <DirPicker bind:open={dirPickerOpen} bind:value={workDir} />
     <p class="hint">
-      {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter1')}
-      {$t('newtask.workDirHintAfter2')}
-      {$t('newtask.workDirHintAfter3')}
+      {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter')}
     </p>
   </details>
 

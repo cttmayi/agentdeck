@@ -394,7 +394,6 @@
           </button>
         {/each}
       </div>
-      <p class="hint">{$t('settings.themeHint')}</p>
     </section>
 
     <!-- Markdown 里 HTML 的三档（默认关，可开白名单/原始） -->
@@ -413,7 +412,8 @@
           </button>
         {/each}
       </div>
-      <p class="hint">{$t('settings.markdownHtmlHint')}</p>
+      <!-- ⚠️ D428：这里原来有一段 `markdownHtmlHint` 说明三档怎么工作，删；下面那条原始档
+           的风险提示留着（它是唯一"删了会踩坑"的一句）。 -->
       {#if $markdownHtmlMode === 'raw'}
         <p class="hint warn">{$t('settings.markdownHtmlRawWarn')}</p>
       {/if}
@@ -437,7 +437,6 @@
           {/each}
         </select>
       </div>
-      <p class="hint">{$t('settings.languageHint')}</p>
     </section>
 
     <!-- 全局 runtime 默认值（agent 记 'default' 时用它；三级解析） -->
@@ -466,7 +465,6 @@
           {/each}
         </select>
       </div>
-      <p class="hint">{$t('settings.defaultRuntimeHint')}</p>
     </section>
     </div>
   </section>

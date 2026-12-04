@@ -1415,11 +1415,8 @@
           >
         {/if}
       </h2>
-    <p
-      class="detail-sub"
-      data-agent-head-sub
-      title={draft.runtimeKey === 'default' ? $t('agents.runtimeFollowDefaultHint') : ''}
-    >
+    <!-- ⚠️ D428：这里原来挂着一个解释 `default` 三级解析的 `title`，随词条一起删。 -->
+    <p class="detail-sub" data-agent-head-sub>
       {#if isNew}
         {#if scope.kind === 'workflow'}
           <span class="faint">{$t('workflows.agentsOfWorkflow', { name: scope.workflowName ?? '' })}</span>
@@ -1597,9 +1594,7 @@
             <!-- ★ `default` = 跟随全局默认（2026-10 第 ⑦ 条）。它在最上面：新建的
                  agent 记的就是它，不给这一项的话下拉会落到第一个具体 runtime ——
                  那等于"打开编辑页什么都没做，保存就把它的默认改掉了"。 -->
-            <option value="default" title={$t('agents.runtimeFollowDefaultHint')}
-              >{$t('agents.runtimeFollowDefault')}</option
-            >
+            <option value="default">{$t('agents.runtimeFollowDefault')}</option>
             {#each runtimeOptions as key (key)}
               {@const r = $identity?.runtimes.find((x) => x.key === key)}
               <!-- ★ D249：未核对的 runtime 在选项上就标出来（新建页原来的做法；
@@ -1854,9 +1849,9 @@
             </div>
           {/if}
           </section>
-          <!-- ★ D249：框底那句"挂上会随它一起送过去"（新建页原来的文案）——它是这一格
-               的说明，落在框内侧底部，与左边指令格的说明位置对称。 -->
-          <span class="hint">{$t('agents.executorSkillsHint')}</span>
+          <!-- ⚠️ D428：这里原来有一行「挂上就会随它一起送过去——技能是干活时的参考与支持
+               文件。」（`agents.executorSkillsHint`，D249 挪到框底的那句）。使用者点名删掉
+               的就是它：上面就是技能名与它们自己的说明，框底不需要再解释一遍技能是什么。 -->
           </div>
         </div>
 

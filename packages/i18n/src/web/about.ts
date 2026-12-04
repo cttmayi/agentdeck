@@ -59,9 +59,13 @@ export const aboutText = {
 
   // ── ④ 安全边界（三行要点，原文在根 README「安全边界」）──
   'about.security': { zh: '安全边界', en: 'Security boundaries' },
+  /**
+   * ★★ D428：这半句"任务审过才触发有界的动作"讲的是 2026-11 已退场的
+   *   "审核 → 有界动作"链（D122–D129）。前半句（不做沙箱、全权限）照旧——它是范围决定。
+   */
   'about.securityLead': {
-    zh: 'AgentDeck 不做沙箱隔离——这是明确的范围决定：run 以你启动 daemon 的 OS 用户完整权限执行，任务审过才触发有界的动作。',
-    en: 'AgentDeck is not sandboxed—by explicit scope decision: runs execute with your full OS-user permissions, and bounded actions only fire after review passes.',
+    zh: 'AgentDeck 不做沙箱隔离——这是明确的范围决定：run 以你启动 daemon 的 OS 用户完整权限执行。',
+    en: 'AgentDeck is not sandboxed—by explicit scope decision: runs execute with your full OS-user permissions.',
   },
   'about.securityFiles': { zh: '文件权限', en: 'File access' },
   'about.securityFilesValue': { zh: 'agent 可读写工作目录（读不受限）', en: 'agent can read/write the work directory (reads are unrestricted)' },
@@ -71,17 +75,23 @@ export const aboutText = {
     en: 'execution runs get a task-boundary guard and out-of-workdir paths are denied (isolation, not sandbox)',
   },
   'about.securityVerdict': { zh: '内容去向', en: 'Content goes where' },
+  /**
+   * ★★ D428：「判决」是退场词汇（D122–D129），这一行说的是"哪些东西会离开本机"，
+   *   把 agent 的产出统一说成"产出 / 报告"。
+   */
   'about.securityVerdictValue': {
-    zh: '工作目录不出本机；agent 写进报告 / 判决的内容会回到远端（只上报摘要）',
-    en: 'the work directory stays local; what agents write into reports/verdicts reaches remote (summaries only)',
+    zh: '工作目录不出本机；agent 写进产出 / 报告的内容会回到远端（只上报摘要）',
+    en: 'the work directory stays local; what agents write into outputs/reports reaches remote (summaries only)',
   },
 
   // ── ⑤ 诊断（默认折叠：排查"两边都不报错"的版本错位用）──
   'about.diagnostics': { zh: '诊断', en: 'Diagnostics' },
-  'about.diagnosticsNote': {
-    zh: '界面与 daemon 是两份产物——这两条回答"你现在跑的是哪一版"，排查"标签页没刷新"一类两边都不报错的问题。',
-    en: 'The UI and daemon are two artifacts—these answer "which version are you on", for mismatches where neither side errors.',
-  },
+  /*
+   * ⚠️ D428：这条 `diagnosticsNote` 原来是折叠块的 `summary`（"界面与 daemon 是两份产物——
+   *   这两条回答…"）。它解释的是**为什么值得展开看**，而这一块本身在"诊断"标题下面、默认
+   *   折叠；展开就看见两个版本号。删：折叠标题改成一句中性的"版本与构建"。
+   */
+  'about.diagnosticsSummary': { zh: '版本与构建', en: 'Version and build' },
   'about.webBuildLabel': { zh: '这一版界面：', en: 'This UI build: ' },
   'about.capabilitiesLabel': { zh: '能力标志', en: 'Capabilities' },
 

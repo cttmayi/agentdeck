@@ -246,9 +246,15 @@ export const agentsText = {
   },
   'agents.envIssuesTitle': { zh: '环境问题', en: 'Environment issues' },
   'agents.emptyTitle': { zh: '还没有智能体', en: 'No agents yet' },
+  /**
+   * ★★ D428（使用者："『一些解释的话 我想去掉』"）：这条空态原来在教人**建一个审核者**
+   *   、把两者放进**同一个智能体组** —— 那套"执行 / 审核 / 组"2026-11 已整条退场
+   *   （D122–D129）。空态是新人第一屏，说已经不存在的功能不只是话多，是**说错**。
+   *   现在只讲现在成立的事：先有人，再建任务；要多人分工就用编排。
+   */
   'agents.emptyHint': {
-    zh: '先建一个执行者，再建一个审核者并给它挂上技能。要执行产出被自动审核，把它们放进同一个智能体组——审核者由组决定（2026-10 起执行者不再单独配「由谁来审它」）。',
-    en: 'Create an executor first, then a reviewer with a skill attached. To have executor output reviewed automatically, put both in the same agent group — the group decides the reviewer (since 2026-10 executors no longer pick one themselves).',
+    zh: '先建一个执行者（claude / codex），再回来建任务；要多人分工就用编排。',
+    en: 'Create an executor first (claude / codex), then come back and create a task; for multi-agent work, use a workflow.',
   },
   /*
    * ⚠️ 2026-11（S4）：`agents.reviewsOthers`（行内"它审别人"那一句）随角色退场删。
@@ -293,15 +299,22 @@ export const agentsText = {
    * 搬过来并改名）。`<strong>` 只给两个角色名——整段都在强调等于没强调。
    */
   'agents.pickOneRoleBefore': {
-    zh: '每个智能体独立配置指令、技能子集与角色：',
-    en: 'Each agent configures its own instructions, skill subset and role: ',
+    zh: '每个智能体独立配置指令、技能子集与入口：',
+    en: 'Each agent configures its own instructions, skill subset and entries: ',
   },
   'agents.pickOneRoleExecutor': { zh: '执行者', en: 'executors' },
-  'agents.pickOneRoleMid': { zh: '接到任务动手干活，', en: ' take on tasks and do the work, while ' },
-  'agents.pickOneRoleReviewer': { zh: '审核者', en: 'reviewers' },
+  'agents.pickOneRoleMid': {
+    zh: '接到任务动手干活；',
+    en: ' take on tasks and do the work; ',
+  },
+  /*
+   * ⚠️ D428：这里原来还有 `pickOneRoleReviewer`（"审核者"）与半句"按它自己那份判断依据给
+   *   判决——所以换一个审核智能体就等于换一套判断依据"——**执行/审核角色 2026-11 已退场**
+   *   （D122–D129），这一屏却还在教人建一个不存在的角色。现在空态只讲现在成立的事。
+   */
   'agents.pickOneRoleAfter': {
-    zh: '按它自己那份判断依据给判决——所以换一个审核智能体就等于换一套判断依据。',
-    en: ' give verdicts against their own judging criteria — so swapping the reviewer agent means swapping the whole set of criteria.',
+    zh: '换一个执行者，就等于换一套判断依据。',
+    en: ' swap one executor for another and you swap the whole set of criteria.',
   },
 
   /**
@@ -386,13 +399,12 @@ export const agentsText = {
     en: '“{name}” could not be copied into the skill library ({dir}): {reason} — this form was not saved.',
   },
   /*
-   * ⚠️ 2026-11（S4，D127）：这里原来是两条"审核者的技能提示"（`reviewerSkillsHint*`，
-   *   只在选了审核角色时出现）。**角色退场** ⇒ 合并成一条通用说法 `executorSkillsHint`。
+   * ⚠️ D428（使用者："『一些解释的话 我想去掉』"，并举了这一句当例子）：这里原来有一条
+   *   `executorSkillsHint`（"挂上就会随它一起送过去——技能是干活时的参考与支持文件。"）
+   *   挂在技能框底部。它解释的是**技能是什么**，而这一格问的是**选哪几条**——框里就是
+   *   技能名与说明，看一眼就知道；再说一遍等于把界面当说明书。**整条删掉**：
+   *   输入框/表格本身已经把事情说清，格子底下不需要常驻说明。
    */
-  'agents.executorSkillsHint': {
-    zh: '挂上就会随它一起送过去——技能是干活时的参考与支持文件。',
-    en: 'Attached skills go into its context — they are reference and support files for the work.',
-  },
   /*
    * ★ 2026-11（D146）：**入口**（接入点）。使用者原话：「我新建智能体，怎么没看到选项呢」
    *   ——`chat` / `task` / `workflow` 这三个名字以前只活在服务端判据里。
@@ -452,8 +464,9 @@ export const agentsText = {
   'agents.entryWorkflow': { zh: '编排', en: 'Workflows' },
   /** 一个都不勾时的提示（这是**拒绝**的理由，不是说明文字——所以它跟着校验走）。 */
   'agents.entriesEmpty': {
-    zh: '至少要留一个入口：一个都没有的智能体，哪个入口都叫不动它。',
-    en: 'Keep at least one entry point — with none, nothing can reach this agent.',
+    zh: '至少要留一个入口。',
+    en: 'Keep at least one entry point.',
+    /* ★ D428：后半句"一个都没有的智能体，哪个入口都叫不动它"是解释，删掉。 */
   },
   'agents.runtimeFieldLabel': { zh: '用哪个 CLI', en: 'Which CLI' },
   'agents.runtimeUnverified': {
@@ -560,10 +573,12 @@ export const agentsText = {
    * 现在统一显示 `default`；**含义**放进 `title`（悬停可见），既不丢解释也不再有两个名字。
    */
   'agents.runtimeFollowDefault': { zh: 'default', en: 'default' },
-  'agents.runtimeFollowDefaultHint': {
-    zh: 'default = 跟随全局默认（agent 没指定 → 全局设定 → 启动时侦测到的那个）',
-    en: 'default = follow the global default (agent → global setting → whatever was detected at startup)',
-  },
+  /*
+   * ⚠️ D428：这里原来还有一条 `runtimeFollowDefaultHint`（"default = 跟随全局默认（agent
+   *   没指定 → 全局设定 → 启动时侦测到的那个）"），用作下拉项与标题的 `title`。
+   *   那条是**解释**（三级解析链是平台实现细节，人只需要知道"选 default 就跟着全局走"），
+   *   而且它只在悬停时才出现——删掉之后 `default` 这个名字本身已经够用。
+   */
   'agents.deleteButton': { zh: '删除', en: 'Delete' },
   'agents.confirmDeleteTitle': { zh: '删除智能体', en: 'Delete agent' },
   'agents.confirmDeleteBody': {

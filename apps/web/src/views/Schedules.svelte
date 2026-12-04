@@ -991,9 +991,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
             <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
             <p class="hint">
-              {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter1')}
-              {$t('newtask.workDirHintAfter2')}
-              {$t('newtask.workDirHintAfter3')}
+              {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter')}
             </p>
           </details>
 

@@ -15,8 +15,8 @@ export const dirsText = {
   'dirs.browse': { zh: '浏览…', en: 'Browse…' },
   'dirs.title': { zh: '选择一个目录', en: 'Pick a directory' },
   'dirs.subtitle': {
-    zh: '列的是这台机器上的真实目录。选中之后，那个绝对路径会填进「工作目录」——它读、它写，都在那一处。',
-    en: 'These are real directories on this machine. The absolute path you confirm goes into the working directory — that is where it reads and writes.',
+    zh: '选中后，绝对路径会填进「工作目录」。',
+    en: 'Confirming a directory fills its absolute path into the working directory.',
   },
   'dirs.pathLabel': { zh: '路径', en: 'Path' },
   'dirs.up': { zh: '上一级', en: 'Up one level' },
@@ -35,10 +35,11 @@ export const dirsText = {
   'dirs.refresh': { zh: '刷新', en: 'Refresh' },
   'dirs.pick': { zh: '选这个目录', en: 'Use this directory' },
   /** 目录在前、文件在后：文件只是"这里确实是那个仓库"的佐证，不能选。 */
-  'dirs.filesPreview': {
-    zh: '文件列出来只为了让你确认「是不是这个目录」，不能选。',
-    en: 'Files are listed only to confirm this is the right directory; they cannot be picked.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `dirs.filesPreview`（"文件列出来只为了让你确认「是不是这个
+   *   目录」，不能选"）——解释"下面的文件为什么点不了"。删：文件在那里本来就不可选
+   *   （点不进下一层），一整句说明只是替界面辩解。
+   */
   'dirs.count': {
     zh: '{dirs} 个目录 · {files} 个文件',
     en: '{dirs} directories · {files} files',

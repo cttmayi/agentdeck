@@ -800,8 +800,9 @@
         {#if $remoteCatalog && $remoteCatalog.skills.length > 0}
           <!-- ★ 目录里是**精选推荐**（2026-10）：来源由维护者在远端核过，每条都
                带着**原始 GitHub 来源**（下面那一格），装的时候落库记录也指回上游。
-               所以这一页签不是"谁都能往里投稿的目录"，是"平台挑过的几条"。 -->
-          <p class="faint fs-xs" style="margin:0 0 var(--sp-2)">{$t('skills.remotePickedNote')}</p>
+               所以这一页签不是"谁都能往里投稿的目录"，是"平台挑过的几条"。
+               ⚠️ D428：原来这里还有一行 `skills.remotePickedNote` 把这句再说给使用者听，
+                 删——表格里本来就有「来源」那一列。 -->
           <Table
             columns={[
               { label: $t('skills.colName') },
@@ -1022,7 +1023,8 @@
     {:else if tab === 'remote'}
       <p class="faint fs-xs" style="margin:0">{$t('skills.remoteFootHint')}</p>
     {:else}
-      <p class="faint fs-xs" style="margin:0">{$t('skills.listFootHint')}</p>
+      <!-- ⚠️ D428：这一页签原来还有一行 `skills.listFootHint`（怎么展开分组、按钮在哪、
+           装的时候现去 GitHub 取），删。 -->
     {/if}
 
     {#if errorMessage}
@@ -1106,7 +1108,8 @@
   <div class="empty">
     <strong>{$t('skills.emptyTitle')}</strong>
     {$t('skills.emptyHint')}
-    <strong>{$t('skills.emptyAuditStrong')}</strong>{$t('skills.emptyAuditAfter')}
+    <!-- ⚠️ D428：这里原来还拼着"判断依据不在这里——它写在审核者的「指令」里"，删（审核者
+         已退场）。 -->
   </div>
 {:else}
   <Table

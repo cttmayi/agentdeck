@@ -1079,7 +1079,7 @@ D179 归位的两件：
       <input id="xxx-dir" type="text" bind:value={formWorkDir} />
       <button type="button" class="btn btn--secondary" onclick={browse}>{$t('dirs.browse')}</button>
     </div>
-    <p class="hint">{$t('newtask.workDirHintAfter1')}</p>
+    <p class="hint">{$t('newtask.workDirHintAfter')}</p>
   </div>
 
   <!-- 折叠块：标题一行 + 右侧一句摘要，展开才是内容 -->

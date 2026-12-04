@@ -92,11 +92,12 @@ export const tasksText = {
    * ⚠️ 措辞**不指向"下面那张卡片"**：判决没落库时那张卡片根本不渲染，而空态
    *    必须是**任何情况下都成立**的话（"由平台按项列出"说的是一般事实）。
    */
-  'tasks.verdictOnly': { zh: '这次审核没有写解释文字，只给出了判决', en: 'This review wrote no explanation — it only gave a verdict' },
-  'tasks.verdictOnlyHint': {
-    zh: '判决本体是机器读的（结论、理由码、证据、行动），平台会按项列出；完整过程在「完整日志」里。',
-    en: 'The verdict itself is machine-read (conclusion, reason code, evidence, action) and is listed by the platform item by item; the full process is in “Full log”.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一对 `verdictOnly` / `verdictOnlyHint`——正文里"只剩判决块"时那个
+   *   空态（"这次审核没有写解释文字，只给出了判决" + "判决本体是机器读的（结论、理由码、
+   *   证据、行动）"）。**审核 / 判决 / 行动** 2026-11 整条退场（D122–D129），这条路径
+   *   已经不可能发生 ⇒ 连同 Tasks.svelte 里那个分支一起删（死文案养着就会有人以为它还活）。
+   */
   /** 放弃任务前的确认（它**会顺手取消正在跑的 run**，那一步不可逆）。 */
   'tasks.confirmAbandonTitle': { zh: '放弃这条任务', en: 'Drop this task' },
   'tasks.confirmAbandonBody': {
@@ -125,9 +126,10 @@ export const tasksText = {
    *    "切到看板"的入口在顶栏——所以写"上方的「看板」"，不是"这一栏的某个开关"。
    */
   'tasks.pickOneTitle': { zh: '选一个任务看它的执行与产出', en: 'Pick a task to see its runs and output' },
+  /* ★★ D428：去掉「以及判决」（退场词汇），其余收成一句。 */
   'tasks.pickOneHint': {
-    zh: '点左边一条看它的执行记录与产出——这一栏会显示它做成了什么、工作目录里的文件、以及判决。需要看整体堆在哪一步时，切到上方的「看板」。',
-    en: 'Open a row on the left to see its runs and output — this pane shows what it produced, the files in the work directory, and the verdict. Switch to Board above to see where everything is piling up.',
+    zh: '点左边一条看它的执行记录与产出；看整体进度切到上方「看板」。',
+    en: 'Open a row on the left to see its runs and output; switch to Board above for the overall picture.',
   },
   'tasks.unassigned': { zh: '未指派', en: 'Unassigned' },
   'tasks.agentGone': { zh: '这条执行用的智能体已经不在了，无法继续。请新建任务并指定一个智能体。', en: 'The agent for this run no longer exists, so it cannot continue. Create a task and pick an agent.' },

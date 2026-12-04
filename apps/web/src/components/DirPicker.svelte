@@ -211,7 +211,11 @@
       {/each}
     </div>
 
-    <p class="hint">{busy ? $t('dirs.loading') : ''}{busy ? ' ' : ''}{$t('dirs.filesPreview')}</p>
+    <!-- ⚠️ D428：这里原来还拼着半句 `dirs.filesPreview`（"文件列出来只为了让你确认…不能选"），
+         随词条一起删；只剩读取中那一行。 -->
+    {#if busy}
+      <p class="hint">{$t('dirs.loading')}</p>
+    {/if}
     {#if listing?.truncated}
       <p class="hint" data-dir-picker-truncated>
         {$t('dirs.truncated', { n: String(listing.entries.length) })}

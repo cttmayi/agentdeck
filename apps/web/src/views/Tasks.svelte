@@ -1244,13 +1244,15 @@ import ListRow from '../components/ListRow.svelte'
             {#if renderedResult}
               <article class="markdown">{@html renderedResult}</article>
             {:else if finalOutputFor === activeRun.runId && finalOutput !== '' && resultText === ''}
-              <!-- ★ 正文里**只有**判决块（审核那条路很常见）：剥完之后一个字都不剩。
-                   这时**不能**沿用下面那个空态——"这次执行没有留下文字产出 / 它可能
-                   只改了文件、或者中途失败了"在这里是**说错话**：它明明产出了判决，
-                   只是那一段是机器读的。说错话比空着更糟。 -->
+              <!--
+                ⚠️ D428：这个分支原来给"正文剥完只剩判决块"那种情形单独说一句话
+                  （`tasks.verdictOnly` / `verdictOnlyHint`）。审核 / 判决 2026-11 已整条
+                  退场（D122–D129）⇒ 这条路不可能再发生，分支与两个词条一起删。万一真剥空了，
+                  落到下面那个"没有留下文字产出"的空态（它对现在这套 run 是**准确**的）。
+              -->
               <div class="empty">
-                <strong>{$t('tasks.verdictOnly')}</strong>
-                {$t('tasks.verdictOnlyHint')}
+                <strong>{$t('tasks.noTextOutput')}</strong>
+                {$t('tasks.noTextOutputHint')}
               </div>
             {:else if finalOutputFor === activeRun.runId && finalOutput === ''}
               <div class="empty">

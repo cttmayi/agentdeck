@@ -137,10 +137,12 @@ export const skillsText = {
   },
 
   // ── 本地清单（第三个页签）──
-  'skills.listFootHint': {
-    zh: '清单按类别分组。点一下类别把它展开，再选一条、点它右侧的按钮装进来——装的时候会现去 GitHub（或你写的那条路径）取。',
-    en: 'The list is grouped by category. Click a category to expand it, then pick an entry and click the button on its right to install it — it is fetched on the spot from GitHub (or the path you wrote).',
-  },
+  /*
+   * ⚠️ D428：安装面板底部这三条页脚提示（`pathFootHint` / `remoteFootHint` / `listFootHint`）
+   *   里的 `listFootHint` 是一条**操作说明写成句子**的典型：分组怎么展开、按钮在右边、
+   *   装的时候现去 GitHub 取。删它——同族的另外两条（`pathFootHint`/`remoteFootHint`）
+   *   留着，因为它们说的是各自的输入框要填什么。
+   */
   /**
    * 类别名（分组折叠区的标题）。
    *
@@ -199,11 +201,12 @@ export const skillsText = {
     zh: '技能是执行者干活时参考的资料包（可安装、带版本、可带支持文件）。',
     en: 'A skill is a reference pack the executor consults while working (installable, versioned, optionally with support files).',
   },
-  'skills.emptyAuditStrong': { zh: '判断依据不在这里', en: 'Judging criteria are not here' },
-  'skills.emptyAuditAfter': {
-    zh: '——它写在审核者的「指令」里（智能体页 → 点开那个审核者）。',
-    en: ' — they live in the reviewer’s Instructions (Agents page → open that reviewer).',
-  },
+  /*
+   * ⚠️ D428：这里原来有两段拼成的一句空态文案（`emptyAuditStrong`「判断依据不在这里」+
+   *   `emptyAuditAfter`「——它写在**审核者**的「指令」里（智能体页 → 点开那个审核者）」）。
+   *   审核者 2026-11 已退场（D122–D129）：这不只是话多，是把新用户指去看一个不存在的角色。
+   *   两段一起删，空态只留「还没有技能 + 技能是什么」。
+   */
 
   // ⚠️ 列头「技能」那条在文件更上面（`skills.colName`，D236 前叫 `colSlug`）。
   'skills.colSource': { zh: '来源', en: 'Source' },
@@ -282,9 +285,10 @@ export const skillsText = {
   // 必须分开的话：合成一句会让使用者去装 git，而他的技能其实只是还没沉淀过。
   'skills.historyTitle': { zh: '历史（git）', en: 'History (git)' },
   'skills.historyLoading': { zh: '正在读历史…', en: 'Reading history…' },
+  /* ★★ D428：原来写"每次沉淀/进化都会记一条"——沉淀 2026-11 已整条退场（D333）。 */
   'skills.historyEmpty': {
-    zh: '还没有历史——这条技能入库之后，每次沉淀/进化都会记一条',
-    en: 'No history yet — each crystallize/evolve records a commit',
+    zh: '还没有历史——这条技能入库之后，每次改动会记一条',
+    en: 'No history yet — every change after install records one entry',
   },
   'skills.historyOff': { zh: '版本管理未启用：{reason}', en: 'Versioning off: {reason}' },
   'skills.historyPickHint': {
@@ -308,10 +312,11 @@ export const skillsText = {
   },
   'skills.errNoRemoteEntry': { zh: '远端目录里没有 {slug}', en: 'No {slug} in the remote catalog' },
   /** 目录里是精选推荐（2026-10：推荐清单），不是投稿目录。 */
-  'skills.remotePickedNote': {
-    zh: '目录里是维护者核过来源的推荐项；每条都写着它的原始 GitHub 来源，装的时候也按那个来源记档。',
-    en: 'The catalog holds picks whose sources were checked by the maintainer; each row shows its original GitHub source, which is also recorded when you install it.',
-  },
+  /*
+   * ⚠️ D428：这里原来有一条 `remotePickedNote`（"目录里是维护者核过来源的推荐项；每条都
+   *   写着它的原始 GitHub 来源…"）。它是**解释这个页签是什么**的一句话，而表格里本来就有
+   *   「来源」那一列。删。
+   */
   /**
    * 目录里现在没有条目。
    * ⚠️ 与"远端不可用""未登录"**必须分开**：那是"没拉到 / 没问到"，这是

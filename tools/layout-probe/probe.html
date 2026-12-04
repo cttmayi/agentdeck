@@ -11318,7 +11318,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const intro = await untilNet(() => !!d().querySelector('[data-tidy-intro]'), 40)
             const startBtn = d().querySelector('[data-tidy-start]')
             if (!intro || !startBtn) return { opened: false, reason: '对话框没有开场白与「开始分析」' }
-            const introText = text(d().querySelector('[data-tidy-intro]')) ?? ''
+            /**
+             * ⚠️ D428：这条判据要量的是「**开场白说清它会读整段对话**」。那句话原来在
+             *    `[data-tidy-intro]` 那块正文里，现在搬到了对话框**副标题**（`chat.tidyHint`，
+             *    D428 把正文那段重复的说明删了）⇒ 量整张对话框的文字，而不是只量正文那块。
+             *    只量正文的话，判据会从"说过整段对话"变成"没说过"，而那句话其实还在。
+             */
+            const introText = text(d().querySelector('.modal-head')) ?? ''
             click(startBtn)
             const listed = await untilNet(() => !!d().querySelector('[data-tidy-list]'), 900)
             const rows = listed ? [...d().querySelectorAll('[data-tidy-list] .tidy-row')] : []

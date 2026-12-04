@@ -303,9 +303,11 @@
 >
   {#if phase === 'idle'}
     <div class="tidy-intro" data-tidy-intro>
-      <p class="hint">
-        {mode === 'consolidate' ? $t('chat.consolidateExplain') : $t('chat.tidyExplain')}
-      </p>
+      <!--
+        ⚠️ D428：这里原来还有一段正文说明（`tidyExplain` / `consolidateExplain`："会给这个
+          智能体起一轮分析（要花掉一次调用…）"）。对话框副标题已经说过同一件事，正文再讲一遍
+          是重复；现在正文只有那颗「开始分析」。
+      -->
       <button
         type="button"
         class="btn btn--primary"
@@ -322,6 +324,7 @@
     <div class="tidy-running" data-tidy-running>
       <p class="hint">{$t('chat.tidyRunning', { s: String(elapsed) })}</p>
       <p class="hint faint">{$t('chat.tidyRunningHint')}</p>
+      <!-- ⚠️ D428：上面这句只剩"可以关掉这个框"那半条真信息（"跑得慢是正常的"是解释）。 -->
     </div>
   {:else if phase === 'error'}
     <p class="notice bad" data-tidy-error>{errorText}</p>

@@ -331,7 +331,7 @@
   {#snippet body()}
   <section class="drawer-section" data-voice-settings>
     <h3>{$t('chat.voiceSettingsHeading')}</h3>
-    <p class="hint">{$t('chat.voiceSettingsHint')}</p>
+    <!-- ⚠️ D428：这里原来有一行解释（`chat.voiceSettingsHint`），删。 -->
 
     <!--
       ★ 分批第 279 批：状态行先说清"现在能不能用"。
@@ -469,7 +469,7 @@
 
   <section class="drawer-section" data-memory-prefixes>
     <h3>{$t('chat.settingsMemoryHeading')}</h3>
-    <p class="hint">{$t('chat.settingsMemoryHint')}</p>
+    <!-- ⚠️ D428：这里原来有一整段机制说明（`chat.settingsMemoryHint`），删。 -->
     <div class="prefix-chips" data-prefix-chips>
       {#each draft as p, i (p)}
         <span class="prefix-chip">
