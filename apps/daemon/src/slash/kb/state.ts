@@ -96,6 +96,28 @@ export interface KbState {
    */
   extensions: string[] | null
   files: Record<string, KbFileRecord>
+  /** 上一趟的报告（D441）。旧账本里没有这一项 ⇒ 省略，`list.mjs` 会如实说读不到。 */
+  lastRun?: KbLastRun
+}
+
+/** 这一趟是建库还是更新（判据在 `index.ts` 的 `kbPhaseOf`）。 */
+export type KbPhase = 'build' | 'update'
+
+/**
+ * 上一趟跑出来的**报告**（D441）：相位、后缀、四档差集、跳过、是否走完。
+ *
+ * ★ 为什么连报告一起记：清单不再塞进那段话（398 份 = 16,024 字符，而那是**数据**不是
+ *   口径），改成由 `platform/list.mjs` 按需输出——它没有别的来源可读，只能读这本账。
+ *   顺带的好处：下一趟排查"为什么说没变化"时，上一趟的差集还在。
+ */
+export interface KbLastRun {
+  /** 拍这份报告的本地时间（`YYYY-MM-DDTHH:mm:ss`）。 */
+  at: string
+  phase: KbPhase
+  extensions: string[]
+  diff: KbDiff
+  skipped: KbScanSkip[]
+  truncated: boolean
 }
 
 export interface KbDiff {
@@ -251,11 +273,16 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
     const extensions = Array.isArray(parsed.extensions)
       ? parsed.extensions.filter((item): item is string => typeof item === 'string')
       : null
+    const lastRun =
+      parsed.lastRun !== undefined && typeof parsed.lastRun === 'object' && parsed.lastRun !== null
+        ? parsed.lastRun
+        : undefined
     return {
       version: 1,
       generatedAt: String(parsed.generatedAt ?? ''),
       extensions: extensions !== null && extensions.length > 0 ? extensions : null,
       files: parsed.files,
+      ...(lastRun === undefined ? {} : { lastRun }),
     }
   } catch {
     return null
@@ -272,6 +299,8 @@ export async function writeKbState(
   workDir: string,
   scan: KbScan,
   extensions: readonly string[],
+  /** 这一趟的报告（`platform/list.mjs` 要读它；不传就只记磁盘与后缀）。 */
+  lastRun?: Omit<KbLastRun, 'at'>,
 ): Promise<void> {
   const root = workDir.trim()
   if (root === '') return
@@ -281,6 +310,7 @@ export async function writeKbState(
     generatedAt: formatLocalTime(new Date()),
     extensions: [...extensions],
     files: scan.files,
+    ...(lastRun === undefined ? {} : { lastRun: { at: formatLocalTime(new Date()), ...lastRun } }),
   }
   try {
     // ⚠️ 目录可能还不存在（第一趟真正干活的是智能体，它会晚一步创建知识库目录）——

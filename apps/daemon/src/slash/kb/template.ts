@@ -76,7 +76,13 @@
  *   什么、清单与安全阀、有后缀、五条硬规矩、**没有绝对路径**），改口径就改这里。
  */
 
-import { KB_SCAN_LIMITS, type KbDiff, type KbFileRecord, type KbScanSkip } from './state.ts'
+import {
+  KB_SCAN_LIMITS,
+  type KbDiff,
+  type KbFileRecord,
+  type KbPhase,
+  type KbScanSkip,
+} from './state.ts'
 
 /** 默认只收 markdown：绝大多数资料目录的主体就是它。 */
 export const KB_DEFAULT_EXTENSIONS = ['md'] as const
@@ -135,13 +141,17 @@ export const KB_CHECK_FILE = `${KB_PLATFORM_DIR}/check.mjs`
 /** 指纹盖章脚本（相对知识库目录）：按平台账本把 `Witnessed` 填进页头（见 D439）。 */
 export const KB_STAMP_FILE = `${KB_PLATFORM_DIR}/stamp.mjs`
 
+/** 清单脚本（相对知识库目录）：从账本里把这趟的文件清单打出来（见 D441）。 */
+export const KB_LIST_FILE = `${KB_PLATFORM_DIR}/list.mjs`
+
 /**
  * 这一次是建库还是更新。
  *
  * ⚠️ `build` 在这里是名词（"建库"那一趟），与 `SlashCommand.build()` 那个动词同名，
  *   读的时候别混。
  */
-export type KbPhase = 'build' | 'update'
+/* 相位类型只在 `state.ts` 定义一处（状态里要记"这一趟是什么相位"），这里只是转出去用。 */
+export type { KbPhase }
 
 export interface KbPromptInput {
   /** 由代码判出来的相位（见 `kb/index.ts` 的 `kbPhaseOf`）。 */
@@ -174,6 +184,24 @@ export interface KbPromptInput {
  * "算指纹"这道算术，不是"目录里有什么"的唯一来源。
  */
 const MAX_LISTED = 400
+
+/**
+ * 那段话里最多逐条列多少行（D441）。
+ *
+ * 起因：使用者 398 份的库，建库那一轮那段话 17,176 字符里 **16,024 是清单**，而那段话
+ * 同时是**聊天里显示的那条消息**。清单是数据、不是口径 ⇒ 超过这个数就只说数量，
+ * 让智能体自己去 `platform/list.mjs` 取（那是只读的纯格式化，数据来自平台这本账）。
+ * ⚠️ 清单一定还在**某个**能取到的地方——不许出现"说了有 398 份、却拿不到清单"。
+ */
+const MAX_INLINE_ROWS = 40
+
+/** 超过 `MAX_INLINE_ROWS` 时替换掉逐条清单的那一句。 */
+function tooLong(count: number, section: string): string[] {
+  return [
+    `    （${count} 份，太长没逐条列）要清单就跑：`,
+    `    \`node ${KB_DIR}/${KB_LIST_FILE} --${section}\``,
+  ]
+}
 
 /** `    - 201903/xx.md  (2025-03-14T10:22:31 · 1a2b3c4d)` */
 function fileRows(
@@ -221,8 +249,12 @@ export function renderKbPrompt(input: KbPromptInput): string {
       `平台已经走了一遍目录：口径内共 **${total} 份**（下面只给路径，**指纹不用你抄**）。`,
       `指纹由收尾时的 \`${KB_DIR}/${KB_STAMP_FILE}\` 按平台的账盖进页头 \`Witnessed\`——`,
       '你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。',
-      '    · 口径内的文件：',
-      ...fileRows(input.files, Object.keys(input.files).sort(), false),
+      ...(total > MAX_INLINE_ROWS
+        ? [
+            `清单太长（${total} 份），没在这段话里逐条列。**先把它取出来**：`,
+            `\`node ${KB_DIR}/${KB_LIST_FILE} --files\`（只读，按平台这本账列全部路径）。`,
+          ]
+        : ['    · 口径内的文件：', ...fileRows(input.files, Object.keys(input.files).sort(), false)]),
     )
   } else if (changeCount === 0) {
     phaseBlock.push(
@@ -251,19 +283,27 @@ export function renderKbPrompt(input: KbPromptInput): string {
       phaseBlock.push(
         '',
         '  · 新增（这些是新的，要读、要建页；指纹不用你抄，收尾的 stamp 会盖）：',
-        ...fileRows(input.files, diff.added, false),
+        ...(diff.added.length > MAX_INLINE_ROWS
+          ? tooLong(diff.added.length, 'added')
+          : fileRows(input.files, diff.added, false)),
       )
     }
     if (diff.changed.length > 0) {
-      phaseBlock.push('', '  · 变更（这些要重读、更新对应的页）：', ...fileRows(input.files, diff.changed))
+      phaseBlock.push(
+        '',
+        '  · 变更（这些要重读、更新对应的页）：',
+        ...(diff.changed.length > MAX_INLINE_ROWS
+          ? tooLong(diff.changed.length, 'changed')
+          : fileRows(input.files, diff.changed)),
+      )
     }
     if (diff.deleted.length > 0) {
       phaseBlock.push(
         '',
         `  · 删除（这些在磁盘上没了：对应的页标 \`Status: Outdated\`，页面不删）：`,
-        ...diff.deleted
-          .slice(0, MAX_LISTED)
-          .map((rel) => `    - ${rel}`),
+        ...(diff.deleted.length > MAX_INLINE_ROWS
+          ? tooLong(diff.deleted.length, 'deleted')
+          : diff.deleted.map((rel) => `    - ${rel}`)),
       )
     }
     if (outOfScope.length > 0) {
@@ -276,7 +316,9 @@ export function renderKbPrompt(input: KbPromptInput): string {
         '',
         `  · 范围外（${outOfScope.length} 份在盘上、但不在这次的后缀里：`,
         '    **不要读它们、不要动它们对应的页、更不要标 Outdated**；在收尾自报里说一句就够）：',
-        ...outOfScope.slice(0, MAX_LISTED).map((rel) => `    - ${rel}`),
+        ...(outOfScope.length > MAX_INLINE_ROWS
+          ? tooLong(outOfScope.length, 'out-of-scope')
+          : outOfScope.map((rel) => `    - ${rel}`)),
       )
     }
     phaseBlock.push(
@@ -407,9 +449,12 @@ export function renderKbGuide(): string {
     '    ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。',
     `  · 索引只有 ${KB_DIR}/${KB_INDEX_FILE} 这一份：**不要**另开别的索引，也**不要**在 ${KB_DIR}/ 根下再放一个。`,
     '',
-    '五、收尾的两个脚本（先盖章，再自检）',
+    '五、三个脚本（盖章 / 取清单 / 自检）',
     `  · \`node ${KB_DIR}/${KB_STAMP_FILE}\`：按平台账本把每个页面的 \`Witnessed\` 盖成与 \`Sources\` 一一对应的指纹；`,
     '    只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。',
+    `  · \`node ${KB_DIR}/${KB_LIST_FILE}\`：清单（只读，数据来自平台这本账）。那段话只给数量时，`,
+    '    用它取全量：`--files`（口径内全部）/ `--added` / `--changed` / `--out-of-scope` / `--skipped`，',
+    '    `--limit N` 截断。它不扫盘、不改盘。',
     `  · \`node ${KB_DIR}/${KB_CHECK_FILE}\`：结构自检（下面这段就是它的口径）。`,
     '  · 它**只读**、不改盘；报告分四档：「必须修」「建议修」「还没进库」「需你判断」。',
     '  · 「必须修」：盘上有页但索引缺行、索引里有但盘上没有（`[MISSING]`，**别删那一行**，先确认）、',
@@ -424,6 +469,6 @@ export function renderKbGuide(): string {
     '',
     '六、写法底线',
     '  · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。',
-    '  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
+    '  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`、`list.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
   ].join('\n')
 }

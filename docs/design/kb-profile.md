@@ -17,6 +17,7 @@
 | **说明书** | `template.ts` → `renderKbGuide()` → 落盘 `platform/guide.md` | 索引怎么写、知识页怎么组织、处置判断、页头五行、日志、自检怎么用、写法底线 | 软（但**读得到**：就在工作目录里） |
 | **自检** | `check-script.ts` → 落盘 `platform/check.mjs` | 索引 ↔ 实际页、页头五行、更新于、死链、Sources | **硬**（脚本，确定性、只读） |
 | **盖章** | `stamp-script.ts` → 落盘 `platform/stamp.mjs` | 按平台账本把 `Witnessed` 填进页头（与 `Sources` 一一对应） | **硬**（脚本，D439） |
+| **清单** | `list-script.ts` → 落盘 `platform/list.mjs` | 把平台这趟算好的四档清单打出来（只读、纯格式化） | **硬**（脚本，D441） |
 | **投递层** | `packages/agent-core/src/first-sentence.ts` → 聊天 ① 的 `{{#knowledgeBase}}` | 库在哪、怎么用（先索引 → 含同义词全文搜 → 优先讲库里的说法）、那不是资料 | 软 |
 
 判相位的**规则**不在任何一段话里（那两段话只说结论）：它在 `kb/index.ts` 的 `kbPhaseOf` / `resolveExtensions`。
@@ -30,7 +31,8 @@
 | 口径内有哪些文件、各自的指纹 | `scanKbTree`（跳过 `.agentdeck`、点目录、`node_modules`/`vendor`/`dist`/`build`/`target`；不跟符号链接；上限 `KB_SCAN_LIMITS`：深 12 / 单文件 8MB / 5,000 份 / 共 64MB） | 清单行 |
 | 这一次谁变了 | `diffKbFiles` 与 `state.json` 比：**新增 / 变更 / 删除 / 范围外**四档；`outOfScope` = 盘上有、但不在这次后缀范围（**绝不能**当成删除） | 差集段 |
 | 哪些没算指纹、为什么 | 扫描时的 `skips`（二进制、符号链接、读不了、太大…），原因只映射错误码、**不含绝对路径** | 跳过段 |
-| 说明书 + 两个脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
+| 说明书 + 三个脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
+| 上一次的报告 | `writeKbState(…, lastRun)` 连同相位 / 后缀 / 四档 / 跳过一起记进账本；`list.mjs` 读它 | `.agentdeck/kb/state.json` 的 `lastRun` |
 
 ## 三、建库那一轮（空目录上第一次 `/kb`）
 
@@ -185,9 +187,12 @@
     ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。
   · 索引只有 .agentdeck/kb/wiki/index.md 这一份：**不要**另开别的索引，也**不要**在 .agentdeck/kb/ 根下再放一个。
 
-五、收尾的两个脚本（先盖章，再自检）
+五、三个脚本（盖章 / 取清单 / 自检）
   · `node .agentdeck/kb/platform/stamp.mjs`：按平台账本把每个页面的 `Witnessed` 盖成与 `Sources` 一一对应的指纹；
     只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。
+  · `node .agentdeck/kb/platform/list.mjs`：清单（只读，数据来自平台这本账）。那段话只给数量时，
+    用它取全量：`--files`（口径内全部）/ `--added` / `--changed` / `--out-of-scope` / `--skipped`，
+    `--limit N` 截断。它不扫盘、不改盘。
   · `node .agentdeck/kb/platform/check.mjs`：结构自检（下面这段就是它的口径）。
   · 它**只读**、不改盘；报告分四档：「必须修」「建议修」「还没进库」「需你判断」。
   · 「必须修」：盘上有页但索引缺行、索引里有但盘上没有（`[MISSING]`，**别删那一行**，先确认）、
@@ -202,7 +207,7 @@
 
 六、写法底线
   · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。
-  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`）**不要改**：每次 `/kb` 会被覆盖。
+  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`、`list.mjs`）**不要改**：每次 `/kb` 会被覆盖。
 ```
 <!-- /kb:block -->
 
@@ -232,7 +237,7 @@
 ```
 <!-- /kb:block -->
 
-## 七、两个脚本管什么
+## 七、三个脚本管什么
 
 ### 7.1 盖指纹（`platform/stamp.mjs`，D439）
 
@@ -241,7 +246,16 @@
 `.agentdeck/kb/state.json`（平台写的机器文件，不是智能体写的自然语言）把 `Witnessed` **逐字**盖上去。
 `Sources` 里有对不上账的路径 ⇒ **整页跳过并报出来**，绝不盖一个残缺的"一一对应"。
 
-### 7.2 结构自检 + 覆盖对账（`platform/check.mjs`）
+### 7.2 取清单（`platform/list.mjs`，D441）
+
+那段话**只给数量**，清单按需取：`--files`（口径内全部）/ `--added` / `--changed` / `--out-of-scope` /
+`--skipped`，`--limit N` 截断并如实说还剩多少。它是**纯格式化 + 只读**：数据全来自账本的 `lastRun`，
+既不扫盘也不写盘。为什么清单搬走而**算术不搬**：扫目录/算指纹/算差集/记账是"省钱的依据"，
+它必须**每趟都算、不可能被跳过**；清单只是数据，而那段话同时是聊天里显示的那条消息
+（398 份 ⇒ 16,024 字符，占整段 93%）。⚠️ 清单一定还在某个能取到的地方——不许出现"说了有 398 份、
+却拿不到清单"。
+
+### 7.3 结构自检 + 覆盖对账（`platform/check.mjs`）
 
 四档，三档能确定、一档要判断：
 

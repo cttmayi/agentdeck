@@ -75,7 +75,7 @@ describe('口径文档：和真发出去的那段话逐字相同', () => {
   test('★ 块外的解释性文字是手写的，生成不会把它冲掉', () => {
     /* 挑几句只有人手写、生成器不可能产出的句子 */
     const doc = readDoc()
-    for (const phrase of ['四层分工', '有意不抄的', 'sync:kb-profile', '别把口径搬进一个可编辑的', '两个脚本管什么', '盖指纹']) {
+    for (const phrase of ['四层分工', '有意不抄的', 'sync:kb-profile', '别把口径搬进一个可编辑的', '三个脚本管什么', '盖指纹']) {
       assert.ok(doc.includes(phrase), `文档里的手写段落被冲掉了：${phrase}`)
     }
   })

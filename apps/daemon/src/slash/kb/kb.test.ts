@@ -277,11 +277,34 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.match(noChanges, /仍按\*\*新增\*\*处理/)
   })
 
+  /*
+   * ★★ D441：清单是**数据**，不是口径 ⇒ 长了就只说数量（那段话同时是聊天里显示的那条消息）。
+   *   398 份真实规模：17,176 字符里 16,024 是清单。
+   */
+  test('★★ 大库（超过 40 份）不再逐条列清单，改成指路到 list.mjs', () => {
+    const many: KbFacts['files'] = {}
+    for (let i = 0; i < 398; i++) many[`2019${String(i % 100).padStart(2, '0')}/第${i}篇.md`] = { size: 1, fp: 'x' }
+    const text = renderKbPrompt(facts({ files: many }))
+    assert.ok(text.length < 1_600, `建库那段话还是太长：${text.length}`)
+    assert.match(text, /口径内共 \*\*398 份\*\*/)
+    assert.match(text, /清单太长（398 份）/)
+    assert.match(text, /platform\/list\.mjs --files/)
+    assert.ok(!text.includes('    - 201900/第0篇.md'), '不该逐条列')
+  })
+
+  test('★★ 小库（≤ 40 份）照旧逐条列（不为省字把信息丢掉）', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /    - 201903\/a\.md/)
+    assert.ok(!text.includes('清单太长'))
+  })
+
   test('撞到上限要如实说，不假装列全了', () => {
     const many: KbFacts['files'] = {}
     for (let i = 0; i < 500; i++) many[`f/${i}.md`] = { size: 1, fp: '2025-01-01T00:00:00 · aaaaaaaa' }
     const text = renderKbPrompt(facts({ files: many, truncated: true }))
-    assert.match(text, /还有 100 份没有列出/)
+    /* D441：500 份 > MAX_INLINE_ROWS ⇒ 不逐条列，改成指路（清单还得拿得到） */
+    assert.match(text, /清单太长（500 份）/)
+    assert.match(text, /list\.mjs --files/)
     assert.match(text, /没走完/)
     assert.match(text, /5000 份/)
   })
@@ -446,7 +469,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.ok(text.includes(`${KB_DIR}/${KB_PLATFORM_DIR}/`), '那段话要点名 platform/ 是平台的')
     assert.match(text, /只看、不写、不删/)
     assert.match(text, /state\.json 是平台的/)
-    assert.match(guide(), /说明书与脚本（`platform\/guide\.md`、`check\.mjs`、`stamp\.mjs`）\*\*不要改\*\*/)
+    assert.match(guide(), /说明书与脚本（`platform\/guide\.md`、`check\.mjs`、`stamp\.mjs`、`list\.mjs`）\*\*不要改\*\*/)
   })
 
   test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局（说明书里）', () => {
@@ -470,7 +493,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    */
   test('★★ 说明书写清怎么用自检脚本（四档口径，含覆盖对账）', () => {
     const text = guide()
-    assert.match(text, /收尾的两个脚本（先盖章，再自检）/)
+    assert.match(text, /三个脚本（盖章 \/ 取清单 \/ 自检）/)
     assert.ok(text.includes('platform/stamp.mjs'), '说明书要提到盖章脚本')
     assert.match(text, /「必须修」「建议修」「还没进库」「需你判断」/)
     assert.ok(text.includes('[MISSING]'), '说明书要提到 [MISSING]')

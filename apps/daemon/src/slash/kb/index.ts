@@ -174,8 +174,14 @@ export async function collectKbFacts(workDir: string, args: string): Promise<KbF
     const added = Object.keys(scan.files).sort()
     diff = { added, changed: [], deleted: [], outOfScope: [] }
   }
-  // ④ 最后记账（写的是"这次看到的磁盘"与"这次的口径"）
-  await writeKbState(workDir, scan, extensions)
+  // ④ 最后记账（写的是"这次看到的磁盘"、"这次的口径"与"这次的报告"）
+  await writeKbState(workDir, scan, extensions, {
+    phase,
+    extensions: [...extensions],
+    diff,
+    skipped: scan.skipped,
+    truncated: scan.truncated,
+  })
   return {
     phase,
     extensions: [...extensions],

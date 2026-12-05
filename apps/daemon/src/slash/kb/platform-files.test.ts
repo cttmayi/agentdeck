@@ -5,8 +5,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { makeTempDir, cleanup } from '../../testing/tmp.ts'
-import { KB_CHECK_REL, KB_GUIDE_REL, KB_STAMP_REL, ensureKbPlatformFiles, kbPlatformFileText } from './platform-files.ts'
+import { KB_CHECK_REL, KB_GUIDE_REL, KB_LIST_REL, KB_STAMP_REL, ensureKbPlatformFiles, kbPlatformFileText } from './platform-files.ts'
 import { KB_CHECK_SCRIPT } from './check-script.ts'
+import { KB_LIST_SCRIPT } from './list-script.ts'
 import { KB_STAMP_SCRIPT } from './stamp-script.ts'
 import { scanKbTree, writeKbState } from './state.ts'
 import { renderKbGuide } from './template.ts'
@@ -92,9 +93,11 @@ describe('平台文件落盘', () => {
     assert.equal(await readFile(join(root, KB_GUIDE_REL), 'utf8'), expected.guide)
     assert.equal(await readFile(join(root, KB_CHECK_REL), 'utf8'), expected.check)
     assert.equal(await readFile(join(root, KB_STAMP_REL), 'utf8'), expected.stamp)
+    assert.equal(await readFile(join(root, KB_LIST_REL), 'utf8'), expected.list)
     assert.equal(expected.guide, renderKbGuide())
     assert.equal(expected.check, KB_CHECK_SCRIPT)
     assert.equal(expected.stamp, KB_STAMP_SCRIPT)
+    assert.equal(expected.list, KB_LIST_SCRIPT)
   })
 
   test('★ 内容没变 ⇒ 不重写（mtime 不动）；内容变了 ⇒ 覆盖成新版', async () => {
@@ -351,5 +354,80 @@ describe('覆盖对账：资料有没有进库（D440）', () => {
     ensureKbPlatformFiles(root)
     const out = runCheck(root)
     assert.match(out, /还没进库：查不了/)
+  })
+})
+
+/*
+ * ★★ D441：清单脚本——**纯格式化 + 只读**。数据全来自平台写的 `state.json`，
+ *   它既不扫盘、也不写盘，所以它挂了也伤不到知识库。判据全都"真跑脚本、看真输出"。
+ */
+describe('清单脚本（真跑）', () => {
+  async function seedRun(root: string): Promise<void> {
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    await writeFile(join(root, 'notes/b.md'), '# b\n', 'utf8')
+    await writeFile(join(root, 'notes/c.txt'), '# 不在后缀范围\n', 'utf8')
+    const scan = await scanKbTree(root, ['md'])
+    await writeKbState(root, scan, ['md'], {
+      phase: 'update',
+      extensions: ['md'],
+      diff: { added: ['notes/b.md'], changed: ['notes/a.md'], deleted: [], outOfScope: ['notes/c.txt'] },
+      skipped: [{ rel: 'notes/图.png', reason: '后缀不在范围内' }],
+      truncated: false,
+    })
+  }
+
+  function runList(root: string, ...args: string[]): string {
+    return execFileSync(process.execPath, [join(root, KB_LIST_REL), ...args], { encoding: 'utf8' })
+  }
+
+  test('★★ 默认打出这一趟的报告：相位 + 后缀 + 四档 + 跳过', async () => {
+    const root = await workdir('kb-list-default')
+    await seedRun(root)
+    const before = await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8')
+    const out = runList(root)
+    assert.match(out, /相位 update · 后缀 \.md · 口径内 2 份/)
+    assert.match(out, /变化：新增 1 \/ 变更 1 \/ 删除 0/)
+    assert.match(out, /新增（要读、要建页）（1）\n  notes\/b\.md/)
+    assert.match(out, /变更（要重读，页面要更）（1）\n  notes\/a\.md  \(\d{4}-\d{2}-\d{2}T[\d:]+ · [0-9a-f]{8}\)/)
+    assert.match(out, /范围外（在盘上、但不在这次后缀里/)
+    assert.match(out, /跳过（没算指纹，1 份）\n  notes\/图\.png/)
+    /* 只读：跑完之后账本一个字节都没变 */
+    assert.equal(await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8'), before)
+  })
+
+  test('★★ `--files` 给口径内的全部文件（建库那一轮要的就是它）', async () => {
+    const root = await workdir('kb-list-files')
+    await seedRun(root)
+    const out = runList(root, '--files')
+    assert.match(out, /口径内的全部文件（2）/)
+    assert.match(out, /  notes\/a\.md/)
+  })
+
+  test('★ 只看一档 + `--limit` 截断并如实说还剩多少', async () => {
+    const root = await workdir('kb-list-one')
+    await seedRun(root)
+    const one = runList(root, '--added')
+    assert.match(one, /新增（要读、要建页）（1）/)
+    assert.ok(!one.includes('变更（要重读'), '只看一档时别的档不该出现')
+    const limited = runList(root, '--files', '--limit', '1')
+    assert.match(limited, /…还有 1 份没有列出/, '截断了就要如实说还剩多少')
+  })
+
+  test('★ 旧账本（没有 lastRun）⇒ 明说读不到报告，只给全部文件', async () => {
+    const root = await workdir('kb-list-legacy')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    const scan = await scanKbTree(root, ['md'])
+    await writeKbState(root, scan, ['md'])
+    const out = runList(root)
+    assert.match(out, /账本里没有上一趟的报告/)
+    assert.match(out, /口径内的文件（1）/)
+  })
+
+  test('★ 清单脚本自包含：只 import node 内置模块', () => {
+    const imports = [...KB_LIST_SCRIPT.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '')
+    for (const spec of imports) assert.ok(spec.startsWith('node:'), `清单脚本 import 了非内置模块：${spec}`)
+    assert.ok(!KB_LIST_SCRIPT.includes('@agentdeck'), '清单脚本不许引用本仓库的包')
   })
 })
