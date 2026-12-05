@@ -190,18 +190,23 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   })
 
   /*
-   * ★★ 安全阀：`state.json` 只是加速器，`INDEX.md` 才是"做过没做过"的记录。
-   *   上一轮被打断时平台账上已经记了那批文件 ⇒ 差集是空的，可表里根本没有那些行。
-   *   这两句要是被删掉，"被打断一次"就会变成"那批资料永远不进库"。
+   * ★★ 安全阀：`state.json` 只是平台的账，**"做过没做过"以页头 `Sources` / `Witnessed` 为准**。
+   *   上一轮被打断时平台账上已经记了那批文件 ⇒ 差集是空的，可页里根本没有提到它们。
+   *   这几句要是被删掉，"被打断一次"就会变成"那批资料永远不进库"。
    */
-  test('安全阀：表里没有行 / 指纹对不上 ⇒ 仍按新增、变更处理', () => {
+  test('安全阀：没被任何页提到 / Witnessed 对不上 ⇒ 仍按新增、变更处理', () => {
     const withChanges = renderKbPrompt(
-      facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] } }),
+      facts({
+        phase: 'update',
+        diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] },
+      }),
     )
-    assert.match(withChanges, /「新增」里的：表里\*\*已经有行\*\*的就不要重读/)
-    assert.match(withChanges, /「变更」里的：表里那一行的指纹\*\*已经等于\*\*/)
-    const noChanges = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } }))
-    assert.match(noChanges, /根本没有行/)
+    assert.match(withChanges, /已经出现在某一页 `Sources` 里\*\*的就不要重读/)
+    assert.match(withChanges, /某页 `Witnessed` \*\*已经等于\*\*/)
+    const noChanges = renderKbPrompt(
+      facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } }),
+    )
+    assert.match(noChanges, /没有被任何一页的 `Sources` 提到/)
     assert.match(noChanges, /仍按\*\*新增\*\*处理/)
   })
 
@@ -250,11 +255,17 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.ok(two.includes('.md、.txt'))
   })
 
-  test('指纹格式与 INDEX.md 的规定写在文案里（两边必须是同一串）', () => {
+  /*
+   * ★ 指纹**只去页头 `Witnessed`**（使用者 2026-12：索引不承担"是否变化"）：
+   *   索引里再抄一份，就是让平台和智能体各记一份"变化的依据"，早晚分叉。
+   */
+  test('指纹只进页头 Witnessed，索引里不记指纹', () => {
     for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.match(text, /sha256 前 8 位/)
       assert.ok(text.includes('·'))
-      assert.match(text, /这一列以上面平台给的为准，逐字照抄/)
+      assert.match(text, /> Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>/)
+      assert.match(text, /不要自己另算一套/)
+      assert.match(text, /不要在索引里再抄一份/)
     }
   })
 
@@ -287,6 +298,22 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   })
 
   /* 知识库目录是使用者的地盘：智能体不许删；账本是平台的地盘：智能体不许改 */
+  /*
+   * ★★ 索引的形状（同一条按功能切的修订）：目录结构 + 页表 + 跳过，**没有**逐文件表。
+   *   判据要盯两头：该有的在（页表四列、跳过段），不该有的不在（大小/修改时间/指纹列）。
+   */
+  test('★★ 索引只有目录结构/页表/跳过，且明确不记指纹与大小时间', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /这个库的\*\*索引\*\*（目录，不是账）/)
+    assert.ok(text.includes('页（相对 `wiki/`） | 主题 | 一句话 | 更新于'), '索引的页表要是这四列')
+    assert.match(text, /第三段「跳过」/)
+    assert.ok(!text.includes('| 大小 |'), '索引里不该有「大小」列')
+    assert.ok(!text.includes('| 修改时间 |'), '索引里不该有「修改时间」列')
+    assert.match(text, /不记指纹、不记大小\/修改时间/)
+    /* 两个都叫 index 是混乱之源：明说不要再写 wiki/index.md */
+    assert.match(text, /索引只有 `INDEX\.md` 这一份（\*\*不要\*\*再写 `wiki\/index\.md`/)
+  })
+
   test('两个"不许动"都写着：知识库目录不许删、state.json 不许写', () => {
     for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.ok(text.includes(`你不要删 ${KB_DIR}/`))
