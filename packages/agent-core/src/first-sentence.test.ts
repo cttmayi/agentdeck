@@ -124,6 +124,13 @@ describe('第一句话：两块的内容归属', () => {
     assert.match(withKb.setting, /\.agentdeck\/kb\/wiki\/index\.md/)
     assert.match(withKb.setting, /先读索引/)
     assert.match(withKb.setting, /不是资料/)
+    /*
+     * ★ D437：只"先读索引"不够——索引只有一句话，翻不到细节；不搜全文就判断不出
+     *   "库里真的没有"，那时模型会拿自己的训练知识当库内容，人还以为那是库里的。
+     */
+    assert.match(withKb.setting, /同义词/)
+    assert.match(withKb.setting, /全文搜/)
+    assert.match(withKb.setting, /优先讲库里的说法/)
     // 只进 ①：任务块仍然逐字是使用者那句话
     assert.equal(withKb.task, '用这些资料写份报告')
 

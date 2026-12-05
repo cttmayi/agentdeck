@@ -380,6 +380,37 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     }
   })
 
+  /*
+   * ★★ D437（抄自上游 `karpathy-llm-wiki` 的三样东西）：处置判断、日志的处置行、收尾自检。
+   *   使用者看完成上游差异表之后选了 ②③④。判据逐条钉住"这三样真的在文案里"——
+   *   上游那三节都有明确的 non-negotiables（"不要为薄资料硬造一页"、"不许只依赖 index"、
+   *   "无新知识也要留痕"），光写"归纳整理"这种话是钉不住的。
+   */
+  test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /处置判断/)
+    assert.match(text, /全文搜一遍 `wiki\/`/)
+    assert.match(text, /没带来新知识\*\* ⇒ 保留资料、\*\*只记运行日志、不建页/)
+    assert.match(text, /do not force an article out of a thin source/)
+  })
+
+  test('★★ 日志结构：处置要落盘（「无新知识」那几份是唯一痕迹）', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /只追加/)
+    assert.match(text, /- 处置：/)
+    assert.match(text, /「无新知识」那几份\*\*必须\*\*记在这里/)
+  })
+
+  test('★★ 收尾自检：四条能确定的就修，其余只报告', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /收尾自检/)
+    assert.match(text, /\[MISSING\]/)
+    assert.match(text, /\(no summary\)/)
+    assert.match(text, /以页头为准/)
+    assert.match(text, /恰好一处\*\*就改对路径/)
+    assert.match(text, /其余一律\*\*只报告、不要自己改\*\*/)
+  })
+
   test('收尾自报那一节在两个相位都在', () => {
     for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.match(text, /收尾必须自报/)
