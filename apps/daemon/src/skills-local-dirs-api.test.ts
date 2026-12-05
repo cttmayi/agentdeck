@@ -229,13 +229,20 @@ describe('★ 本机目录里的技能：扫描', () => {
     }
   })
 
-  test('目录不存在 ⇒ 200，但 `error` + `exists:false` 如实说（不是"里面没有技能"）', async () => {
+  /**
+   * ★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）：
+   *   候选是**内置**三处，一台机器只有其中一两处才是常态 ⇒ **不存在不是错误**：
+   *   `exists: false`、`error: null`（界面靠 `error` 决定说不说，所以它必须是 null）。
+   *   这条原来断言的是"不存在要带 `error`"——那正是使用者指出的问题（界面上会弹一条
+   *   关不掉的「这个目录读不了」）。
+   */
+  test('目录不存在 ⇒ 200、`exists:false`、**`error` 是 null**（D434：不存在不是错误）', async () => {
     await withDaemon(
       async ({ url }) => {
         const scan = await scanLocal(url)
         const claude = scan.dirs[0]!
-        assert.equal(claude.exists, false)
-        assert.match(claude.error ?? '', /不存在|读不了/)
+        assert.equal(claude.exists, false, '★ 不存在的目录拿不到开关（界面靠 exists 画）')
+        assert.equal(claude.error, null, '★ 不存在 ≠ 读不了：不能变成要显示的警告')
         assert.deepEqual(scan.skills, [])
       },
       { dirs: [{ id: 'claude', path: '/绝对不存在的技能目录-xyz' }] },

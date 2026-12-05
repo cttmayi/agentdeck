@@ -177,12 +177,33 @@ describe('★ 扫描：认得出真实存在的两种形状', () => {
     }
   })
 
-  test('目录不存在 ⇒ 如实报错，不是"里面没有技能"', async () => {
+  /**
+   * ★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）：
+   *   候选目录是我们内置的三处，一台机器上只有一两处才是常态 ⇒ **不存在不是错误**
+   *   （静默），**读不了 / 不是目录**才是。这条原来断言的是"不存在要报错"——那正是
+   *   使用者指出的问题（不存在的目录会在界面上弹一条关不掉的警告）。
+   */
+  test('目录不存在 ⇒ `missing`，**不是**错误（D434）', async () => {
     const root = await makeTempDir('scandir-missing')
     try {
       const scan = await scanSkillDir(join(root, '没有这个目录'))
-      assert.match(scan.error ?? '', /不存在|读不了/)
+      assert.equal(scan.missing, true, '★ 不存在要说成"没有这个目录"，不是"读不了"')
+      assert.equal(scan.error, null, '★ 不存在不该变成错误码——界面靠这个字段决定说不说')
       assert.deepEqual(scan.found, [])
+      assert.deepEqual(scan.skipped, [])
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('路径**在**但不是目录 ⇒ 这是错误（有但不对，与"不存在"不同）', async () => {
+    const root = await makeTempDir('scandir-notdir')
+    try {
+      const at = join(root, 'skills')
+      await writeFile(at, 'not a directory', 'utf8')
+      const scan = await scanSkillDir(at)
+      assert.equal(scan.missing, false, '★ 路径在 ⇒ 不是 missing')
+      assert.match(scan.error ?? '', /不是目录/, '★ 要说清是"不是目录"')
     } finally {
       await cleanup(root)
     }

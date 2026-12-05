@@ -4271,10 +4271,44 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const dirBoxes = () => [
               ...localSection().querySelectorAll('[data-local-dir-switches] input[data-local-dir]'),
             ]
-            facts['skills.localDirSwitches'] = {
-              开关: dirBoxes().map((i) => i.getAttribute('data-local-dir')),
-              勾着: dirBoxes().map((i) => i.checked),
-            }
+            /**
+             * ★★ D434：开关只给**存在**的候选画（`exists` 由接口给：不存在 ⇒ false）。
+             * 所以事实里同时带上接口的 `exists`，判据量的是"界面上的开关 == 接口里存在的那些"。
+             */
+            facts['skills.localDirSwitches'] = await (async () => {
+              const api = await f.contentWindow
+                .fetch('/api/skills/local-dirs')
+                .then((r) => r.json())
+                .catch(() => null)
+              return {
+                开关: dirBoxes().map((i) => i.getAttribute('data-local-dir')),
+                勾着: dirBoxes().map((i) => i.checked),
+                接口存在: (api?.dirs ?? []).filter((x) => x.exists === true).map((x) => x.id),
+                接口不存在: (api?.dirs ?? []).filter((x) => x.exists !== true).map((x) => x.id),
+                不存在的候选报错了吗: (api?.dirs ?? [])
+                  .filter((x) => x.exists !== true)
+                  .map((x) => x.error ?? null),
+                界面上的警告条数: localSection().querySelectorAll('.notice').length,
+                界面警告: [...localSection().querySelectorAll('.notice')].map((n) =>
+                  (text(n) ?? '').trim().slice(0, 120),
+                ),
+              }
+            })()
+            /*
+             * ★★ D434 那一族的判据只关心"不存在的候选"这一半。**投影**上一个事实，不另抓一次
+             * 接口（同一个载荷再取一遍 = 第二处读取，还可能撞上 5 秒缓存之外的另一份数据）。
+             */
+            facts['skills.localMissingDir'] = (() => {
+              const sw = facts['skills.localDirSwitches']
+              if (!sw || typeof sw !== 'object') return null
+              return {
+                接口不存在: sw['接口不存在'],
+                不存在的候选报错了吗: sw['不存在的候选报错了吗'],
+                开关: sw['开关'],
+                界面上的警告条数: sw['界面上的警告条数'],
+                界面警告: sw['界面警告'],
+              }
+            })()
 
             // ── 同名合并 + 取最近改过的那一份 ──
             const dupName = 'probe-dup-skill'

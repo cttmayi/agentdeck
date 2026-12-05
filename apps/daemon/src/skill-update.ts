@@ -156,6 +156,11 @@ async function resolveSourceDir(dirRef: string, name: string): Promise<string> {
   if (basename(dirRef) === name || toSkillName(basename(dirRef)) === name) return dirRef
 
   const scan = await scanSkillDir(dirRef)
+  // ★ D434：`missing`（整条盘上都没有）与 `error`（有但读不了）是两件事，分开说——
+  //   "盘挂了 / 换机器了"和"权限没了"要做的处置不同。
+  if (scan.missing) {
+    throw new SkillUpdateError('source_missing', `来源目录不存在了：${dirRef}`)
+  }
   if (scan.error !== null) {
     throw new SkillUpdateError('source_missing', `来源目录读不了：${dirRef}（${scan.error}）`)
   }

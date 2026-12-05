@@ -5968,8 +5968,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           path: candidate.path,
           // ★ 不可见的目录也要列出来（界面靠这个字段画开关），只是不扫它里面的东西。
           visible,
-          exists: scan.error === null,
-          // 目录本身读不了（不存在 / 没权限）⇒ 说清是哪个目录、为什么
+          // ★ D434：`exists` 只表示"这个目录在、而且能扫"——不存在的候选它给 false，
+          //   界面靠它**不画开关**。（原来这里写 `error === null`，而"不存在"那时被当成
+          //   错误 ⇒ 不存在的目录既没有开关、又弹一条"读不了"的警告。）
+          exists: !scan.missing && scan.error === null,
+          // 真读不了（权限 / 不是目录）⇒ 说清是哪个目录、为什么；**不存在**时是 null
           error: scan.error,
         })
         if (!visible) continue

@@ -159,7 +159,22 @@ export interface ScanResult {
    *   ⚠️ **数据照旧上报**（`kind` 只是多一列）：CLI / MCP / 以后的界面想说实话时，信息还在。
    */
   skipped: Array<{ rel: string; reason: string; kind: SkipKind }>
-  /** 根目录本身读不了（不存在 / 没权限）。null = 读到了。 */
+  /**
+   * 根目录**不存在**（`ENOENT`）。
+   *
+   * ★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）：
+   *   **不存在不是错误**。候选目录是我们内置的三处（`.claude` / `.codex` / `.agents`，
+   *   D426），一台机器上只有其中一两处才是常态——只用 Claude 的机器没有 `.codex/skills`，
+   *   不用 AGENTS 约定的机器没有 `.agents/skills`。把它当成"读不了"报出去，界面上就会
+   *   连着弹几条警告，而且**连个能关掉的开关都没有**（开关只给存在的目录画）——唯一的
+   *   "解法"是让使用者去 `mkdir` 一个空目录，这显然不是设计。
+   *   所以：不存在 ⇒ 静默（`missing = true`、`error = null`）；真读不了才报错。
+   */
+  missing: boolean
+  /**
+   * 根目录**在**、但读不了（权限之类），或者那个路径**不是目录**。null = 读到了。
+   * ⚠️ 与 `missing` 是两件事：一个"这台机器本来就没有"，一个"有但进不去"。
+   */
   error: string | null
 }
 
@@ -193,9 +208,13 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
 
   try {
     const info = await stat(root)
-    if (!info.isDirectory()) return { found, skipped, error: `不是目录：${root}` }
-  } catch {
-    return { found, skipped, error: `目录不存在或读不了：${root}` }
+    if (!info.isDirectory()) return { found, skipped, missing: false, error: `不是目录：${root}` }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code ?? null
+    // ★ D434：`ENOENT` = 这个目录压根没有（正常情况，静默）；其余（EACCES / EPERM…）
+    //   才是"有但进不去"，必须说，而且把 errno 带上——只说"读不了"没法查。
+    if (code === 'ENOENT') return { found, skipped, missing: true, error: null }
+    return { found, skipped, missing: false, error: `目录读不了（${code ?? '未知原因'}）：${root}` }
   }
 
   /**
@@ -275,7 +294,7 @@ export async function scanSkillDir(root: string, maxDepth = MAX_DEPTH): Promise<
 
   await walk(root, '', 0)
   found.sort((a, b) => a.rel.localeCompare(b.rel))
-  return { found: found.slice(0, MAX_SKILLS), skipped, error: null }
+  return { found: found.slice(0, MAX_SKILLS), skipped, missing: false, error: null }
 }
 
 /** 一条记录的来源目录（`localdir:<path>`）；不是这么来的就返回 null。 */
@@ -341,7 +360,10 @@ export interface LocalSkillScanEntry {
 }
 
 export interface LocalSkillScanPayload {
-  /** **所有**候选目录（可见的与不可见的都在，界面靠 `visible` 画开关）。 */
+  /**
+   * **所有**候选目录（可见的与不可见的都在，界面靠 `visible` 画开关）。
+   * ⚠️ 不存在的候选也在（`exists: false`）：界面靠它决定**不画开关、也不弹警告**（D434）。
+   */
   dirs: LocalSkillScanDirState[]
   /**
    * 可装的那些。

@@ -2422,19 +2422,59 @@ const CHECKS = [
     view: '技能',
     key: 'skills.localDirSwitches',
     /**
-     * 意图（使用者原话「可以设定可以看到哪些目录」）：候选目录**各有一个开关**，
+     * 意图（使用者原话「可以设定可以看到哪些目录」）：**存在的**候选目录各有一个开关，
      * 默认全开（= 老行为）。
-     * ⚠️ 量与开关一起住的那三个 id（`claude` / `codex` / `agents`）——名字在词表里，
-     *    所以判据看的是 id（标题会跟着语言变，id 不会）。
+     * ★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）：
+     *   **不存在的候选不给开关**（没有东西可看，开关也没意义；它哪天出现了，下一次扫描
+     *   就把开关带回来）。所以判据从"三个 id 都在"改成"界面上的开关 == 接口里存在的那些"
+     *   ——夹具里 `agents` 故意不存在，正好把这一条量实。
+     * ⚠️ 看的是 id（标题会跟着语言变，id 不会）。
      */
-    label: '★★★ 段头有**每个候选目录一个开关**（claude / codex / agents），且默认全勾着',
-    ok: (v, f) =>
+    label:
+      '★★★ 段头有**每个存在的候选目录一个开关**（夹具里 claude / codex；不存在的那个没有开关），且默认全勾着',
+    ok: (v) =>
       !!v &&
       Array.isArray(v['开关']) &&
-      ['claude', 'codex', 'agents'].every((id) => v['开关'].includes(id)) &&
+      Array.isArray(v['接口存在']) &&
+      // 界面上的开关与接口里"存在"的那批**逐项一致**（不多、不少）
+      v['开关'].length === v['接口存在'].length &&
+      v['接口存在'].every((id) => v['开关'].includes(id)) &&
       Array.isArray(v['勾着']) &&
       v['勾着'].every((b) => b === true),
-    show: (v, f) => (v === null || v === undefined ? 'null' : `开关 ${JSON.stringify(v['开关'])}　勾着 ${JSON.stringify(v['勾着'])}`),
+    show: (v, f) =>
+      v === null || v === undefined
+        ? 'null'
+        : `开关 ${JSON.stringify(v['开关'])}　接口存在 ${JSON.stringify(v['接口存在'])}　勾着 ${JSON.stringify(v['勾着'])}`,
+  },
+  {
+    view: '技能',
+    key: 'skills.localMissingDir',
+    /**
+     * ★★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）。
+     *
+     * 夹具里第三个候选（`agents`）**故意不存在**——这正是"一台只用 Claude / Codex 的
+     * 机器"的形状。量四件：
+     *   ① 接口里它 `exists: false`；
+     *   ② 接口里它 **`error: null`**（"不存在"不是错误——这是这次改的核心）；
+     *   ③ 界面上**没有它的开关**（开关只给存在的目录画）；
+     *   ④ 整个本机目录那一段**一条警告都没有**（原来这一条会弹
+     *      「这个目录读不了：…（目录不存在或读不了：…）」，而且没有开关能关掉它）。
+     * ⚠️ 2 与 4 是同一个病的两面：①③ 是"看不见"，②④ 是"不喊"。只量 ①③ 会漏掉
+     *    "接口其实还在把它当错误报"（那同样错，只是错法不同）。
+     */
+    label:
+      '★★★ 不存在的候选目录：接口 `exists:false` / **`error:null`**、界面**没有开关**、' +
+      '那一段**一条警告都没有**（D434：不存在不是错误）',
+    ok: (v) =>
+      !!v &&
+      Array.isArray(v['接口不存在']) &&
+      v['接口不存在'].includes('agents') &&
+      Array.isArray(v['不存在的候选报错了吗']) &&
+      v['不存在的候选报错了吗'].every((e) => e === null) &&
+      Array.isArray(v['开关']) &&
+      !v['开关'].includes('agents') &&
+      v['界面上的警告条数'] === 0,
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能',
@@ -7253,8 +7293,16 @@ const fixtureSkillDirRoot = path.join(SCRATCH, 'fixture-skill-dirs')
 const fixtureSkillDirs = {
   claude: path.join(fixtureSkillDirRoot, 'claude'),
   codex: path.join(fixtureSkillDirRoot, 'codex'),
+  /*
+   * ★★ D434（使用者："觉得如果没有 ~/.agents/skills 也会有错误提示，是这样的吗"）：
+   *   **这个目录故意不建**——它就是"一台机器上没有第三个候选目录"的那种情况
+   *   （只用 Claude / Codex 的人常见）。判据要能看到：界面上**没有它的开关**、
+   *   **也没有任何"读不了"的警告**，而接口里它 `exists: false`、`error: null`。
+   */
   agents: path.join(fixtureSkillDirRoot, 'agents'),
 }
+/** 夹具里**故意不存在**的候选（`agents`）：谁要造东西进去就是在毁这条判据。 */
+const MISSING_SKILL_DIR_ID = 'agents'
 daemon = startDaemon()
 
 /**
@@ -7597,14 +7645,18 @@ try {
    *   「可以设定可以看到哪些目录」、
    *   「智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck 目录中」。
    *
-   * 所以这里造**三个**目录（claude / codex / agents），每份夹具管一件判据：
+   * 所以这里造**两个**目录（claude / codex），每份夹具管一件判据：
    *
    *   ① `claude/probe-claude-skill`   —— 「装进来」要量的就是它（装完要落进库）；
    *   ② `codex/probe-codex-skill`   —— 智能体页勾选它、保存时**自动收编**要量的就是它；
    *   ③ `probe-dup-skill` **两个目录各一份**（claude 那份更旧、codex 那份更新）
    *      —— 同名合并成一行、装「最近改过的那一份」要量的就是它；
-   *   ④ `agents/probe-no-skillmd/` —— 没有 SKILL.md 的空目录（"看到了但没列出来"要
-   *      带原因说出来）。
+   *   ④ `claude/probe-no-skillmd/` —— 没有 SKILL.md 的空目录（"看到了但没列出来"要
+   *      带原因说出来）；
+   *   ⑤ `claude/probe-symlink-skill` —— 一条**符号链接**（不跟随、但接口要报，界面不说）。
+   *
+   * ★★ D434：第三个候选（`agents`）**故意不建**——"这台机器上没有 ~/.agents/skills"
+   *   正是使用者问的那种情况：它不该画开关、也不该弹"读不了"。
    *
    * ⚠️ 目录写在 SCRATCH 里（`.cache/layout-probe/`），仓库外一个字节都不写；
    *   而它们**不是**真实家目录——daemon 由 `--skill-scan-dirs` 指过来（否则这一段
@@ -7625,14 +7677,19 @@ try {
         fs.utimesSync(path.join(target, 'SKILL.md'), at, at)
       }
     }
-    for (const dir of Object.values(fixtureSkillDirs)) fs.mkdirSync(dir, { recursive: true })
+    for (const [id, dir] of Object.entries(fixtureSkillDirs)) {
+      // ⚠️ D434：`agents` 是**故意不存在**的那个候选，不建它（建了这条判据就白量了）
+      if (id === MISSING_SKILL_DIR_ID) continue
+      fs.mkdirSync(dir, { recursive: true })
+    }
     writeSkill(fixtureSkillDirs.claude, 'probe-claude-skill', '探针夹具：本机目录里能收编的那一条。')
     writeSkill(fixtureSkillDirs.codex, 'probe-codex-skill', '探针夹具：要在智能体页勾选并自动收编的那一条。')
     // 同名两份：claude 那份更旧、codex 那份更新 ⇒ 界面该指 codex、装 codex 那份
     writeSkill(fixtureSkillDirs.claude, 'probe-dup-skill', '探针夹具：同名两份（旧的那份）。', '2024-01-01T00:00:00Z')
     writeSkill(fixtureSkillDirs.codex, 'probe-dup-skill', '探针夹具：同名两份（新的那份）。', '2025-06-01T00:00:00Z')
     // 没有 SKILL.md 的空目录：要出现在"跳过"那句话说的地方
-    fs.mkdirSync(path.join(fixtureSkillDirs.agents, 'probe-no-skillmd'), { recursive: true })
+    // ⚠️ D434：原来挂在 `agents` 下，现在那个候选**故意不存在**了 ⇒ 搬到 `claude`
+    fs.mkdirSync(path.join(fixtureSkillDirs.claude, 'probe-no-skillmd'), { recursive: true })
     /*
      * ★★ D433（使用者："如下这样的错误不需要显示"）：**符号链接那一种界面上不显示**。
      * 所以夹具里要真的有一个链接——不然这条判据是在量空气（"没有链接 ⇒ 没显示"永远成立）。
@@ -7640,9 +7697,10 @@ try {
      * 也正是使用者机器上那条 `baoyu-markdown-to-html` 的形状。
      */
     try {
+      // ⚠️ D434：同上——`agents` 不存在了，链接放在 `claude` 里（指向同一目录里的另一条技能）
       fs.symlinkSync(
         path.join(fixtureSkillDirs.claude, 'probe-claude-skill'),
-        path.join(fixtureSkillDirs.agents, 'probe-symlink-skill'),
+        path.join(fixtureSkillDirs.claude, 'probe-symlink-skill'),
         'dir',
       )
     } catch (err) {
