@@ -3,7 +3,7 @@ import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
-import { kbCommand, kbPhaseOf, parseExtensions, type KbFacts } from './index.ts'
+import { kbCommand, kbPhaseOf, parseExtensions, resolveExtensions, type KbFacts } from './index.ts'
 import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, renderKbPrompt } from './template.ts'
 
 /*
@@ -23,7 +23,7 @@ function facts(overrides: Partial<KbFacts> = {}): KbFacts {
       '201903/a.md': { size: 10, fp: '2025-03-14T10:22:31 · 1a2b3c4d' },
       '201904/b.md': { size: 20, fp: '2025-03-15T11:33:44 · deadbeef' },
     },
-    diff: { added: ['201903/a.md', '201904/b.md'], changed: [], deleted: [] },
+    diff: { added: ['201903/a.md', '201904/b.md'], changed: [], deleted: [], outOfScope: [] },
     skipped: [],
     truncated: false,
     ...overrides,
@@ -31,9 +31,19 @@ function facts(overrides: Partial<KbFacts> = {}): KbFacts {
 }
 
 describe('parseExtensions：后缀参数怎么解析', () => {
-  test('不给参数 ⇒ 默认 md', () => {
-    assert.deepEqual(parseExtensions(''), [...KB_DEFAULT_EXTENSIONS])
-    assert.deepEqual(parseExtensions('   '), [...KB_DEFAULT_EXTENSIONS])
+  /*
+   * ★ 空参数**不在这里给默认值**：空只代表"这一次没说要看哪些"。默认值/沿用上一次
+   *   的判断在 `resolveExtensions`（下面那一组），因为那件事要看账本。
+   */
+  test('不给参数 ⇒ 空数组（"没说要哪些"，不是"要 md"）', () => {
+    assert.deepEqual(parseExtensions(''), [])
+    assert.deepEqual(parseExtensions('   '), [])
+  })
+
+  /* 句末顺手打个句号：`txt.` 就是 `txt` */
+  test('尾随点也剔掉（`txt.` ≡ `txt`）', () => {
+    assert.deepEqual(parseExtensions('txt.'), ['txt'])
+    assert.deepEqual(parseExtensions('md, txt.'), ['md', 'txt'])
   })
 
   test('逗号、空格、换行都是分隔符', () => {
@@ -55,15 +65,41 @@ describe('parseExtensions：后缀参数怎么解析', () => {
    * ★ 清理后为空的项要丢掉，全空才退回默认。
    *   反例（这条挡的就是它）：`/kb ,txt` 被当成"md + 空"或把逗号当成后缀。
    */
-  test('垃圾项丢掉；全垃圾才退回默认', () => {
+  test('垃圾项丢掉；全是垃圾 ⇒ 空数组（交给 resolveExtensions 决定）', () => {
     assert.deepEqual(parseExtensions(',txt'), ['txt'])
-    assert.deepEqual(parseExtensions(',,,, '), [...KB_DEFAULT_EXTENSIONS])
+    assert.deepEqual(parseExtensions(',,,, '), [])
   })
 
   /* 后缀会拼进那段话（随后还要用它筛文件），不许带着路径/引号这类字符过去 */
   test('只留字母数字：斜杠、点点、引号一律剔掉', () => {
     assert.deepEqual(parseExtensions('../../etc/passwd'), ['etcpasswd'])
     assert.deepEqual(parseExtensions('"md"'), ['md'])
+  })
+})
+
+describe('resolveExtensions：空参数要"粘"住上一次的口径（使用者 2026-12 那个问题）', () => {
+  /*
+   * ★★ 场景原话：`/kb txt.` 之后再来一句 `/kb ,` ——「我期待第二次是保持 txt 的」。
+   *   反例（这条挡的就是它）：空参数直接回默认 `md` ⇒ 口径静默换掉，整个 md 树变"新增"、
+   *   上次那批 txt 变"删除"（页会被标过时）。
+   */
+  test('带了参数 ⇒ 就是它', () => {
+    assert.deepEqual(resolveExtensions('txt', null), ['txt'])
+    assert.deepEqual(resolveExtensions('txt.', null), ['txt'])
+    assert.deepEqual(resolveExtensions('MD, txt', ['csv']), ['md', 'txt'], '明说的口径覆盖上一次')
+  })
+
+  test('没带（或全是逗号）⇒ 沿用上一次', () => {
+    assert.deepEqual(resolveExtensions('', ['txt']), ['txt'])
+    assert.deepEqual(resolveExtensions(',', ['txt']), ['txt'])
+    assert.deepEqual(resolveExtensions('   ', ['txt']), ['txt'])
+    assert.deepEqual(resolveExtensions(',,,,', ['md', 'txt']), ['md', 'txt'])
+  })
+
+  test('从来没记过（第一次用 / 账本被删）⇒ 默认 md', () => {
+    assert.deepEqual(resolveExtensions('', null), [...KB_DEFAULT_EXTENSIONS])
+    assert.deepEqual(resolveExtensions(',', null), [...KB_DEFAULT_EXTENSIONS])
+    assert.deepEqual(resolveExtensions('', []), [...KB_DEFAULT_EXTENSIONS])
   })
 })
 
@@ -128,7 +164,12 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     const text = renderKbPrompt(
       facts({
         phase: 'update',
-        diff: { added: ['201904/b.md'], changed: ['201903/a.md'], deleted: ['201905/c.md'] },
+        diff: {
+          added: ['201904/b.md'],
+          changed: ['201903/a.md'],
+          deleted: ['201905/c.md'],
+          outOfScope: [],
+        },
       }),
     )
     assert.match(text, /这次是\*\*更新\*\*/)
@@ -142,7 +183,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   })
 
   test('更新但没有变化那份：直说没变化，别为了有产出去动东西', () => {
-    const text = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } }))
+    const text = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } }))
     assert.match(text, /本轮没有文件变化/)
     assert.match(text, /新增 0 \/ 变更 0 \/ 删除 0/)
     assert.ok(!text.includes('新增（这些是新的'), '没有变化就别列清单')
@@ -155,11 +196,11 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    */
   test('安全阀：表里没有行 / 指纹对不上 ⇒ 仍按新增、变更处理', () => {
     const withChanges = renderKbPrompt(
-      facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [] } }),
+      facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] } }),
     )
     assert.match(withChanges, /「新增」里的：表里\*\*已经有行\*\*的就不要重读/)
     assert.match(withChanges, /「变更」里的：表里那一行的指纹\*\*已经等于\*\*/)
-    const noChanges = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } }))
+    const noChanges = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } }))
     assert.match(noChanges, /根本没有行/)
     assert.match(noChanges, /仍按\*\*新增\*\*处理/)
   })
@@ -188,8 +229,13 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   test('全部路径写相对形式：没有绝对路径、都以 .agentdeck/kb 起头', () => {
     const texts = [
       renderKbPrompt(facts()),
-      renderKbPrompt(facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [] } })),
-      renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } })),
+      renderKbPrompt(
+        facts({
+          phase: 'update',
+          diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] },
+        }),
+      ),
+      renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } })),
     ]
     for (const text of texts) {
       assert.ok(!/(^|[\s`（])\/(Users|Volumes|home|tmp|var|private|opt|mnt|root)\//.test(text), '出现了绝对路径')
@@ -327,11 +373,53 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
   test('后缀参数真的会筛文件（而不是只写进文案）', async () => {
     const dir = await workspace('kb-command-ext')
     await writeFile(join(dir, '201903/a.txt'), 'txt\n', 'utf8')
-    const md = await kbCommand.build('', { workDir: dir })
+    const md = await kbCommand.build('md', { workDir: dir })
+    assert.match(md, /只看这些后缀的文件：\.md/)
     assert.match(md, /口径内共 \*\*1 份\*\*/)
     const txt = await kbCommand.build('txt', { workDir: dir })
+    assert.match(txt, /只看这些后缀的文件：\.txt/)
     assert.match(txt, /口径内共 \*\*1 份\*\*/)
     const both = await kbCommand.build('md,txt', { workDir: dir })
+    assert.match(both, /只看这些后缀的文件：\.md、\.txt/)
     assert.match(both, /口径内共 \*\*2 份\*\*/)
+  })
+
+  /*
+   * ★★ 使用者 2026-12 的原场景：`/kb txt.` 然后 `/kb ,`
+   *
+   *   他的期待是"第二次继续保持 txt"。这一条把整条链钉住：
+   *     ① `/kb txt.` ⇒ 只看 txt（句末那个点不算后缀的一部分）；
+   *     ② 智能体做完（写出 INDEX.md）之后，`/kb ,` ⇒ **口径还是 txt**：
+   *        既不把 md 说成新增，也不把 txt 说成删除，而且"本轮没有文件变化"。
+   *     ③ 明说 `/kb md` ⇒ 才是换口径：md 那份变新增，txt 那份是**范围外**（不是删除）。
+   */
+  test('★★ `/kb txt.` 之后 `/kb ,` ⇒ 口径仍粘在 txt；只有明说才会换', async () => {
+    const dir = await workspace('kb-command-sticky')
+    await writeFile(join(dir, '201903/a.txt'), 'txt\n', 'utf8')
+    await writeFile(join(dir, '201903/b.md'), '# b\n', 'utf8')
+
+    // ① 显式点名 txt（句末那个点只是句号）
+    const first = await kbCommand.build('txt.', { workDir: dir })
+    assert.match(first, /只看这些后缀的文件：\.txt/)
+    assert.match(first, /口径内共 \*\*1 份\*\*/)
+
+    // 智能体做完：写出 INDEX.md（内容平台不看）
+    await markBuilt(dir)
+
+    // ② 换成一句"什么都没带"的 `/kb ,` ⇒ 沿用 txt
+    const second = await kbCommand.build(',', { workDir: dir })
+    assert.match(second, /只看这些后缀的文件：\.txt/, '第二次必须仍是 txt')
+    assert.match(second, /本轮没有文件变化/)
+    assert.ok(!second.includes('b.md'), 'md 那份不该出现在清单里')
+    assert.ok(!second.includes('a.txt'), 'txt 那份更不该被说成删除')
+
+    // ③ 明说换口径才会换：md 那两份算新增（`workspace()` 自带 a.md，加上 b.md），
+    //    txt 那份算"范围外"
+    const third = await kbCommand.build('md', { workDir: dir })
+    assert.match(third, /只看这些后缀的文件：\.md/)
+    assert.match(third, /新增 2 \/ 变更 0 \/ 删除 0/)
+    assert.match(third, /范围外（1 份在盘上、但不在这次的后缀里/)
+    assert.ok(third.includes('a.txt'), '范围外要列出来（说明它没被算成删除）')
+    assert.ok(!third.includes('删除（这些在磁盘上没了'), '它还在盘上，不是删除')
   })
 })

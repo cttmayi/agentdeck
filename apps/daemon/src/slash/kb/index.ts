@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SlashCommand } from '../index.ts'
-import { diffKbFiles, readKbState, scanKbTree, writeKbState } from './state.ts'
+import { diffKbFiles, filesStillOnDisk, readKbState, scanKbTree, writeKbState } from './state.ts'
 import {
   renderKbPrompt,
   KB_DEFAULT_EXTENSIONS,
@@ -33,23 +33,47 @@ import {
  *   ① 逗号、空格、换行都算分隔符（`/kb md,txt` 与 `/kb .md .txt` 是同一件事）；
  *   ② 前导点可有可无、大小写不分（`.MD` = `md`）——都是"这种文件"的意思；
  *   ③ 只留字母数字：后缀要拼进那段话（以及随后的筛选）里，让它带着 `/`、`..`、引号
- *      之类的字符过去没有任何好处；**清理之后为空的项直接丢掉**（`/kb ,,,` 不是
- *      "什么都不收"）。
+ *      之类的字符过去没有任何好处；**清理之后为空的项直接丢掉**。
+ *   ④ 尾随点也剔掉（`txt.` 与 `txt` 是同一件事）：句末顺手打个句号太常见了。
  *
- * 全空（或全是垃圾）⇒ 退回默认 `md`：使用者敲了个 `/kb` 却什么都收不到，那不是他想要
- * 的；默认值就在这里生效一次。
+ * ⚠️ 全空 ⇒ 返回**空数组**（不是默认值）：空的意思是"这一次没说要看哪些"，怎么解释是
+ *   `resolveExtensions` 的事（沿用上一次 / 首次才用 `md`）。把默认值塞在这里，会让
+ *   "粘口径"那件事没有立足之地。
  */
 export function parseExtensions(args: string): string[] {
   const out: string[] = []
   for (const raw of args.split(/[,\s]+/)) {
     const cleaned = raw
+      // 前导点（`.md`）与**尾随点**（`txt.`，句末顺手打的）都只是"这种文件"的意思
       .replace(/^\.+/, '')
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '')
     if (cleaned === '' || out.includes(cleaned)) continue
     out.push(cleaned)
   }
-  return out.length > 0 ? out : [...KB_DEFAULT_EXTENSIONS]
+  // ⚠️ 这里**不给默认值**：空 = "没说要哪些"，由 `resolveExtensions` 决定（见下）。
+  return out
+}
+
+/**
+ * 这次到底看哪些后缀——**空=沿用上一次**，从来才是默认 `md`。
+ *
+ * ★ 使用者 2026-12 提的那个场景逼出来的（`/kb txt.` 然后 `/kb ,`）：
+ *
+ *   · 第一版：空参数 ⇒ 直接回默认 `md`。于是第二次那条命令**静默换了口径**，
+ *     后果是双重的——整个 md 树变成"新增 N"，上次那批 txt 变成"删除 M"（页会被
+ *     标成过时）。使用者原话「我期待第二次是保持 txt 的」。
+ *   · 现在：空参数 ⇒ **沿用 `state.json` 里记着的上一次范围**；只有从来没记录过（第一次
+ *     用、或账本被删了）才回默认 `md`。
+ *
+ * 为什么"粘"是对的：那条命令的语义是"按老规矩再跑一遍"，换口径是**明确的动作**
+ * （`/kb md` / `/kb md,txt`），不该由"少打几个字"来表达——打字少从来不是意图表达。
+ */
+export function resolveExtensions(args: string, prev: readonly string[] | null): string[] {
+  const parsed = parseExtensions(args)
+  if (parsed.length > 0) return parsed
+  if (prev !== null && prev.length > 0) return [...prev]
+  return [...KB_DEFAULT_EXTENSIONS]
 }
 
 /**
@@ -86,7 +110,7 @@ export interface KbFacts {
   phase: KbPhase
   extensions: string[]
   files: Record<string, { size: number; fp: string }>
-  diff: { added: string[]; changed: string[]; deleted: string[] }
+  diff: { added: string[]; changed: string[]; deleted: string[]; outOfScope: string[] }
   skipped: { rel: string; reason: string }[]
   truncated: boolean
 }
@@ -101,12 +125,26 @@ export interface KbFacts {
  *   ④ **最后写账本**——写的是"这次看到的磁盘"。所以下面这些步骤一失败，账本就不动，
  *     下一次的差集只会**变大**（多读几份），不会变小（漏读）。
  */
-export async function collectKbFacts(workDir: string, extensions: readonly string[]): Promise<KbFacts> {
+export async function collectKbFacts(workDir: string, args: string): Promise<KbFacts> {
+  // ① 先读账本：它不但给差集，还记着"上次看的是哪些后缀"（粘口径要靠它）
+  const prev = await readKbState(workDir)
+  const extensions = resolveExtensions(args, prev?.extensions ?? null)
   const phase = kbPhaseOf(workDir)
+  // ② 再扫目录
   const scan = await scanKbTree(workDir, extensions)
-  const prev = phase === 'update' ? await readKbState(workDir) : null
-  const diff = diffKbFiles(prev, scan)
-  await writeKbState(workDir, scan)
+  // ③ 更新相位算差集；建库相位不看差集（全部按新增）
+  let diff: { added: string[]; changed: string[]; deleted: string[]; outOfScope: string[] }
+  if (phase === 'update') {
+    // "上次在册、这次没扫到"的那些要先分清：盘上还在 = 只是不在这次后缀范围里
+    const gone = Object.keys(prev?.files ?? {}).filter((rel) => scan.files[rel] === undefined)
+    const still = await filesStillOnDisk(workDir, gone)
+    diff = diffKbFiles(prev, scan, still)
+  } else {
+    const added = Object.keys(scan.files).sort()
+    diff = { added, changed: [], deleted: [], outOfScope: [] }
+  }
+  // ④ 最后记账（写的是"这次看到的磁盘"与"这次的口径"）
+  await writeKbState(workDir, scan, extensions)
   return {
     phase,
     extensions: [...extensions],
@@ -131,7 +169,7 @@ export const kbCommand: SlashCommand = {
      *   （不变量），要么是一遍遍历 + 哈希比对（算术，没有判断余地）；后者是取舍。
      *   界线就是这一句：**算术归代码，取舍归智能体**。
      */
-    const facts = await collectKbFacts(ctx.workDir, parseExtensions(args))
+    const facts = await collectKbFacts(ctx.workDir, args)
     return renderKbPrompt(facts)
   },
 }

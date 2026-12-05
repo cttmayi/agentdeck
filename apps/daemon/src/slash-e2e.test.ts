@@ -205,6 +205,31 @@ describe('POST /api/slash/expand：展开', () => {
   })
 
   /*
+   * ★★ 空参数要"粘"住上一次的后缀（使用者 2026-12：`/kb txt.` 然后 `/kb ,`
+   *   「我期待第二次是保持 txt 的」）。这一条走的是**真 HTTP 接口**，
+   *   验的是"界面上少打几个字，不会静默换口径"这件事在整条链上都成立。
+   */
+  test('★★ `/kb txt` 之后 `/kb`（空参数）⇒ 口径仍粘在 txt', async () => {
+    await writeFile(join(notesDir, '空白.md'), '# 空白\n', 'utf8')
+    await writeFile(join(notesDir, '笔记.txt'), 'txt\n', 'utf8')
+
+    const first = await expand('/kb txt')
+    const firstPrompt = (first.body as { prompt: string }).prompt
+    assert.match(firstPrompt, /只看这些后缀的文件：\.txt/)
+    assert.ok(firstPrompt.includes('笔记.txt'))
+    assert.ok(!firstPrompt.includes('空白.md'))
+
+    const second = await expand('/kb')
+    const secondPrompt = (second.body as { prompt: string }).prompt
+    assert.match(secondPrompt, /只看这些后缀的文件：\.txt/, '第二次必须仍是 txt，不许掉回 md')
+    assert.ok(!secondPrompt.includes('空白.md'), '掉回 md 就会把整个 md 树说成新增')
+
+    // 收尾：把资料与账本都清掉，后面的用例看到的仍是一间空目录
+    for (const name of ['空白.md', '笔记.txt']) await rm(join(notesDir, name), { force: true })
+    await rm(join(notesDir, '.agentdeck'), { recursive: true, force: true })
+  })
+
+  /*
    * ★★ 相位的分界（同一条修订）：`INDEX.md` 不存在时说"建库"，存在之后说"更新"。
    *   这一条要的是**同一台 daemon、同一个对话、同一句 `/kb`，只因为盘上多了一个文件
    *   就换了说法**——那正是"由代码判"的全部意义（模型不用猜、也不会猜错）。

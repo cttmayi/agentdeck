@@ -118,8 +118,9 @@ function skipRows(skipped: readonly KbScanSkip[]): string[] {
 export function renderKbPrompt(input: KbPromptInput): string {
   const extList = input.extensions.map((e) => `.${e}`).join('、')
   const total = Object.keys(input.files).length
-  const diff = input.diff ?? { added: [], changed: [], deleted: [] }
+  const diff = input.diff ?? { added: [], changed: [], deleted: [], outOfScope: [] }
   const changeCount = diff.added.length + diff.changed.length + diff.deleted.length
+  const outOfScope = diff.outOfScope ?? []
 
   // ── 一、这一趟该怎么做 ────────────────────────────────────────────
   const phaseBlock: string[] = []
@@ -138,6 +139,13 @@ export function renderKbPrompt(input: KbPromptInput): string {
     phaseBlock.push(
       `这次是**更新**：${KB_DIR}/${KB_INDEX_FILE} 已经在了（平台已经查过）。`,
       `平台走了一遍目录、算过指纹：**本轮没有文件变化**（新增 0 / 变更 0 / 删除 0，口径内共 ${total} 份）。`,
+    )
+    if (outOfScope.length > 0) {
+      phaseBlock.push(
+        `另有 ${outOfScope.length} 份在盘上、但不在这次的后缀范围里（没算它们，也没算成删除）。`,
+      )
+    }
+    phaseBlock.push(
       '',
       `⚠️ 但"做过没做过"以 ${KB_DIR}/${KB_INDEX_FILE} 为准：口径内的文件如果在表里**根本没有行**`,
       '（上一轮被打断过就会这样），那一份仍按**新增**处理。核对之后确实没活，',
@@ -162,6 +170,19 @@ export function renderKbPrompt(input: KbPromptInput): string {
         ...diff.deleted
           .slice(0, MAX_LISTED)
           .map((rel) => `    - ${rel}`),
+      )
+    }
+    if (outOfScope.length > 0) {
+      /*
+       * ★★ 这一档**不是删除**（使用者 2026-12 的那个问题逼出来的）：它还在盘上，只是这次
+       *   的后缀没包含它。算成"删除"会让智能体把好页标成过时——而硬规矩写的是
+       *   "范围缩小 ⇒ 旧行保留、不静默删"。平台自己判对，那句规矩才站得住。
+       */
+      phaseBlock.push(
+        '',
+        `  · 范围外（${outOfScope.length} 份在盘上、但不在这次的后缀里：`,
+        '    **不要读它们、不要动它们对应的页、更不要标 Outdated**；表里的旧行保留）：',
+        ...outOfScope.slice(0, MAX_LISTED).map((rel) => `    - ${rel}`),
       )
     }
     phaseBlock.push(

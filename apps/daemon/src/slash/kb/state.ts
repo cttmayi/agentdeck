@@ -86,13 +86,31 @@ export interface KbState {
   version: 1
   /** 这份状态是什么时候拍的（ISO）。 */
   generatedAt: string
+  /**
+   * 上一次看的是哪些后缀。
+   *
+   * ★ 记这个是为了**粘住口径**（使用者 2026-12）：`/kb txt` 之后再来一句 `/kb`（不带
+   *   参数、或者参数是一堆逗号），**应当继续看 txt**，而不是静默掉回默认的 `md`——
+   *   掉回 md 会同时做两件错事：把整个 md 树说成"新增"，把上次的 txt 说成"删除"。
+   *   旧版状态里没有这一项 ⇒ `null`，调用方回落到默认后缀。
+   */
+  extensions: string[] | null
   files: Record<string, KbFileRecord>
 }
 
 export interface KbDiff {
   added: string[]
   changed: string[]
+  /** 真的从磁盘上没了（页要标 `Outdated`）。 */
   deleted: string[]
+  /**
+   * 还在盘上、只是**不在这次后缀范围**里（旧行保留、页面不动）。
+   *
+   * ★ 两者必须分开（使用者 2026-12 那个问题逼出来的）：`/kb txt` 之后再来一句只看 md
+   *   的 `/kb`，如果把那些 `.txt` 算成"删除"，智能体就会把好页标成过时——而硬规矩里
+   *   明明写着"范围缩小 ⇒ 旧行保留、不静默删"。平台自己算错，那句规矩就被架空。
+   */
+  outOfScope: string[]
 }
 
 /**
@@ -230,7 +248,15 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
     const parsed = JSON.parse(raw) as Partial<KbState>
     if (parsed.version !== 1) return null
     if (typeof parsed.files !== 'object' || parsed.files === null) return null
-    return { version: 1, generatedAt: String(parsed.generatedAt ?? ''), files: parsed.files }
+    const extensions = Array.isArray(parsed.extensions)
+      ? parsed.extensions.filter((item): item is string => typeof item === 'string')
+      : null
+    return {
+      version: 1,
+      generatedAt: String(parsed.generatedAt ?? ''),
+      extensions: extensions !== null && extensions.length > 0 ? extensions : null,
+      files: parsed.files,
+    }
   } catch {
     return null
   }
@@ -242,13 +268,18 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
  * ⚠️ **失败不抛**：状态只是加速器，写不进去最多让下一次的差集变大（多读几份）；
  *   而"命令展开失败"会让使用者那句话发不出去。两害相权，这里吞掉。
  */
-export async function writeKbState(workDir: string, scan: KbScan): Promise<void> {
+export async function writeKbState(
+  workDir: string,
+  scan: KbScan,
+  extensions: readonly string[],
+): Promise<void> {
   const root = workDir.trim()
   if (root === '') return
   const state: KbState = {
     version: 1,
     // 与指纹里的时间同一口径：本地时间，人能对着看
     generatedAt: formatLocalTime(new Date()),
+    extensions: [...extensions],
     files: scan.files,
   }
   try {
@@ -271,24 +302,56 @@ export async function writeKbState(workDir: string, scan: KbScan): Promise<void>
  *
  * ⚠️ 顺序有讲究：按路径排序，两次跑出来的清单可以直接用眼比。
  */
-export function diffKbFiles(prev: KbState | null, next: KbScan): KbDiff {
+export function diffKbFiles(
+  prev: KbState | null,
+  next: KbScan,
+  /** 上一次在册、这一次没扫到的那些里，**盘上还有没有**（区分"删了"与"范围外"）。 */
+  stillOnDisk: ReadonlySet<string> = new Set(),
+): KbDiff {
   const prevFiles = prev?.files ?? {}
   const added: string[] = []
   const changed: string[] = []
   const deleted: string[] = []
+  const outOfScope: string[] = []
   for (const [rel, record] of Object.entries(next.files)) {
     const before = prevFiles[rel]
     if (before === undefined) added.push(rel)
     else if (before.fp !== record.fp) changed.push(rel)
   }
   for (const rel of Object.keys(prevFiles)) {
-    if (next.files[rel] === undefined) deleted.push(rel)
+    if (next.files[rel] !== undefined) continue
+    if (stillOnDisk.has(rel)) outOfScope.push(rel)
+    else deleted.push(rel)
   }
   return {
     added: added.sort(),
     changed: changed.sort(),
     deleted: deleted.sort(),
+    outOfScope: outOfScope.sort(),
   }
+}
+
+/**
+ * 上一次在册、这一次没扫到的路径里，哪些**其实还在盘上**。
+ *
+ * 只做一次 `stat`（不算哈希、不读内容）：这些文件没被这次的后缀范围收进来，不是被删了。
+ */
+export async function filesStillOnDisk(
+  workDir: string,
+  rels: readonly string[],
+): Promise<Set<string>> {
+  const root = workDir.trim()
+  const found = new Set<string>()
+  if (root === '') return found
+  for (const rel of rels) {
+    try {
+      const info = await stat(join(root, ...rel.split('/')))
+      if (info.isFile()) found.add(rel)
+    } catch {
+      // 不在了（或读不了）⇒ 按"删除"处理；这一档宁可说"删了"也不许沉默
+    }
+  }
+  return found
 }
 
 /**

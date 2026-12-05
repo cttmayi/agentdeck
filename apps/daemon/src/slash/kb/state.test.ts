@@ -6,6 +6,7 @@ import { cleanup, makeTempDir } from '../../testing/tmp.ts'
 import {
   KB_STATE_FILE,
   diffKbFiles,
+  filesStillOnDisk,
   formatFingerprint,
   formatLocalTime,
   readKbState,
@@ -146,25 +147,49 @@ describe('diffKbFiles：三类变化', () => {
 
   test('第一次（没有账本）⇒ 全是新增', () => {
     const diff = diffKbFiles(null, scan({ 'a.md': 'f1', 'b.md': 'f2' }))
-    assert.deepEqual(diff, { added: ['a.md', 'b.md'], changed: [], deleted: [] })
+    assert.deepEqual(diff, { added: ['a.md', 'b.md'], changed: [], deleted: [], outOfScope: [] })
   })
 
   test('指纹变了算变更、不见了算删除、多出来算新增', () => {
-    const prev = { version: 1 as const, generatedAt: '', files: scan({ 'a.md': 'f1', 'b.md': 'f2' }).files }
+    const prev = {
+      version: 1 as const,
+      generatedAt: '',
+      extensions: ['md'],
+      files: scan({ 'a.md': 'f1', 'b.md': 'f2' }).files,
+    }
     const diff = diffKbFiles(prev, scan({ 'a.md': 'f1', 'b.md': 'f2-NEW', 'c.md': 'f3' }))
-    assert.deepEqual(diff, { added: ['c.md'], changed: ['b.md'], deleted: [] })
+    assert.deepEqual(diff, { added: ['c.md'], changed: ['b.md'], deleted: [], outOfScope: [] })
 
     const removed = diffKbFiles(prev, scan({ 'a.md': 'f1' }))
-    assert.deepEqual(removed, { added: [], changed: [], deleted: ['b.md'] })
+    assert.deepEqual(removed, { added: [], changed: [], deleted: ['b.md'], outOfScope: [] })
+  })
+
+  /*
+   * ★★ "删了"与"范围外"必须分成两档（使用者 2026-12：`/kb txt.` 然后 `/kb ,`）。
+   *   上一次在册、这一次没扫到的路径，**盘上还在**的属于范围外；算成删除会让智能体
+   *   把好页标成 Outdated，而硬规矩写的是"范围缩小 ⇒ 旧行保留"。
+   */
+  test('★★ 上次在册、这次没扫到：盘上还在 ⇒ 范围外（不是删除）', () => {
+    const prev = {
+      version: 1 as const,
+      generatedAt: '',
+      extensions: ['txt'],
+      files: scan({ 'a.txt': 'f1', 'b.txt': 'f2' }).files,
+    }
+    const diff = diffKbFiles(prev, scan({ 'x.md': 'f9' }), new Set(['a.txt']))
+    assert.deepEqual(diff.deleted, ['b.txt'], '盘上没了的才叫删除')
+    assert.deepEqual(diff.outOfScope, ['a.txt'], '盘上还在、只是这次没看它')
+    assert.deepEqual(diff.added, ['x.md'])
   })
 
   test('一模一样 ⇒ 三类都空（"本轮没有文件变化"就是靠它）', () => {
     const files = scan({ 'a.md': 'f1' }).files
-    const prev = { version: 1 as const, generatedAt: '', files }
+    const prev = { version: 1 as const, generatedAt: '', extensions: ['md'], files }
     assert.deepEqual(diffKbFiles(prev, scan({ 'a.md': 'f1' })), {
       added: [],
       changed: [],
       deleted: [],
+      outOfScope: [],
     })
   })
 
@@ -174,17 +199,40 @@ describe('diffKbFiles：三类变化', () => {
   })
 })
 
+describe('filesStillOnDisk：还在不在盘上（区分"删了"与"范围外"）', () => {
+  test('在的、不在的、以及路径带子目录的', async () => {
+    const root = await tmp('kb-on-disk')
+    await put(root, 'a.txt', 'a\n')
+    await put(root, 'sub/b.txt', 'b\n')
+    const found = await filesStillOnDisk(root, ['a.txt', 'sub/b.txt', 'gone.txt'])
+    assert.deepEqual([...found].sort(), ['a.txt', 'sub/b.txt'])
+    assert.equal(await filesStillOnDisk('', ['a.txt']).then((s) => s.size), 0)
+  })
+})
+
 describe('state.json：那本账', () => {
-  test('写一次、读回来是同一份（键是相对路径）', async () => {
+  test('写一次、读回来是同一份（键是相对路径，口径也记着）', async () => {
     const root = await tmp('kb-state-roundtrip')
     await put(root, 'a.md', '# a\n')
-    await mkdir(join(root, KB_DIR), { recursive: true })
     const scan = await scanKbTree(root, ['md'])
-    await writeKbState(root, scan)
+    await writeKbState(root, scan, ['md'])
     const state = await readKbState(root)
     assert.equal(state?.version, 1)
     assert.deepEqual(Object.keys(state?.files ?? {}), ['a.md'])
+    assert.deepEqual(state?.extensions, ['md'], '口径要记进来（下次不带参数就沿用它）')
     assert.match(state?.generatedAt ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/)
+  })
+
+  /* 旧版账本没有 extensions 这一项 ⇒ null（调用方回落到默认后缀），不当成"空口径" */
+  test('账本里没有 extensions ⇒ null', async () => {
+    const root = await tmp('kb-state-no-ext')
+    await mkdir(join(root, KB_DIR), { recursive: true })
+    await writeFile(
+      join(root, KB_DIR, KB_STATE_FILE),
+      JSON.stringify({ version: 1, generatedAt: '', files: {} }),
+      'utf8',
+    )
+    assert.equal((await readKbState(root))?.extensions, null)
   })
 
   test('没写过 / 写坏了 ⇒ null（不是抛错、也不是猜一份）', async () => {
@@ -207,7 +255,7 @@ describe('state.json：那本账', () => {
     // 把知识库目录变成一个**普通文件**：往它里面写 state.json 必然失败
     await put(root, KB_DIR, 'not a dir\n')
     const scan = await scanKbTree(root, ['md'])
-    await writeKbState(root, scan)
+    await writeKbState(root, scan, ['md'])
     assert.equal(await readKbState(root), null)
   })
 })
