@@ -201,7 +201,7 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
   })
 })
 
-describe('renderKbPrompt：那段话只说任务、相位、命令与三条底线', () => {
+describe('renderKbPrompt：那段话只是一句任务描述', () => {
   /*
    * ★★ D444：那段话瘦到 500 字符出头（D443 时 1,287，D438 之前 3,000+）。
    *   它能瘦，是因为细节本来就全在 `guide.md` 里——那段话里剩下的只是**副本**，
@@ -209,14 +209,27 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
    *   判据因此变成两组：**必须在**的（命令 / 说明书入口 / 三条守不住会改错的底线）
    *   与**不许在**的（细则副本）。
    */
-  test('★★ 必须在的三样：取清单那一步、说明书入口、三条底线', () => {
+  test('★★ 必须在的三样：取清单那一步、说明书入口、看得见的口径', () => {
     const text = renderKbPrompt(facts({ phase: 'update' }))
     assert.match(text, /第一步不是读资料，是\*\*取清单\*\*/)
     assert.ok(text.includes('`.agentdeck/kb/platform/guide.md`'), '说明书入口不能丢（它是全部口径）')
     assert.match(text, /先读它，再动手/)
-    assert.match(text, /只写 \.agentdeck\/kb\/wiki\/；/)
-    assert.match(text, /不在这次后缀里的 ⇒ 不读、不动它的页、不标 Outdated/)
-    assert.ok(text.includes('mark.mjs --run'), '记账那一行是"漏了就白花钱"的唯一提示')
+    assert.match(text, /只看这些后缀：\.md/, '口径要看得见（粘口径的反馈）')
+  })
+
+  /*
+   * ★★ D446：连三条底线也搬进说明书了——那段话现在**只是一句任务描述**。
+   *   为什么先前"必须留在投递里"的判据站不住：D445 已经把命令退回说明书第五节，
+   *   于是"没读说明书"不是局部状态，而是"一件活也干不成"。入口都押上了，再留三行副本
+   *   就只是两处各写一份。搬走之前先给机器补了网：`check.mjs` 反查"标了 Outdated 但来源
+   *   都还在盘上"（从前这类错没人抓得回来）。
+   */
+  test('★★ 三条底线也不在那段话里（全库只有说明书那一份）', () => {
+    const text = renderKbPrompt(facts({ phase: 'build' }))
+    for (const line of ['不标 Outdated', '只看、不写、不删', 'mark.mjs --run', 'Status: Outdated']) {
+      assert.ok(!text.includes(line), `底线该在说明书第六节，不该在这段话里：${line}`)
+    }
+    /* 但说明书里必须有它们（下面「说明书」那一组钉着） */
   })
 
   test('★★ 建库 / 更新：一句话说清这一趟是什么，不讲细则', () => {
@@ -247,10 +260,10 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
     /* 但说明书里必须有它们（下面那一组钉着） */
   })
 
-  test('★★ 长度 ≤ 520 字符（防回升的栅栏：实测 build 485 / update 499）', () => {
+  test('★★ 长度 ≤ 300 字符（防回升的栅栏：实测 build 259 / update 273）', () => {
     for (const phase of ['build', 'update'] as const) {
       const text = renderKbPrompt(facts({ phase }))
-      assert.ok(text.length <= 520, `${phase} 那段话 ${text.length} 字符，超了`)
+      assert.ok(text.length <= 300, `${phase} 那段话 ${text.length} 字符，超了`)
     }
   })
 
@@ -264,7 +277,7 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
   test('★ 全部路径写相对形式：没有绝对路径、都以 .agentdeck/kb 起头', () => {
     const text = renderKbPrompt(facts({ phase: 'update' }))
     const at = [...text.matchAll(/\.agentdeck\/kb\/[^\s`）);]+/g)].map((m) => m[0] ?? '')
-    assert.ok(at.length >= 4, '要真的提到平台文件')
+    assert.ok(at.length >= 2, '要真的提到索引与说明书')
     for (const one of at) assert.ok(one.startsWith('.agentdeck/kb/'), one)
   })
 

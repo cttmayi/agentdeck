@@ -194,6 +194,34 @@ for (const page of pages) {
   }
 }
 
+/* ③b 反查「标了 Outdated、但来源都还在盘上」
+ *
+ * ★ D446：这条是**把一条规矩从投递里搬进说明书**的代价与条件。三段式投递（那段话）里
+ *   原先有一条硬底线「盘上有、但不在这次后缀里的旧文件 ⇒ 不许标 Outdated」——它守不住会
+ *   **改错**（把好页标成过时，而且这种错没人抓得回来）。既然要把它搬进说明书，就得先给
+ *   机器补一张网：**页标了过时、而它列出的每一份 Sources 都还在盘上** ⇒ 报出来问一句。
+ *   ⚠️ 会有"真过时"的合法情形（说法被别的页取代了）：那是并页或改 Sources 的事，不是
+ *   撤标记——所以这一档放在「建议修」，由你判断，脚本不替你决定。
+ */
+for (const page of pages) {
+  const text = pageText.get(page) || ''
+  if (!/Status\\s*:\\s*Outdated/i.test(text)) continue
+  const sources = (headFields(text).Sources || '')
+    .split(/[，,;；、]/)
+    .map((one) => one.trim())
+    .filter((one) => one.length > 0)
+  if (sources.length === 0) continue
+  const allPresent = sources.every((one) => existsSync(resolve(join(ROOT, one))))
+  if (allPresent) {
+    suggest.push(
+      '标了 Outdated、但它引用的资料都还在盘上（是不是把"这次没看"当成了"过时"？真要过时就改写 Sources / 并页，别留着错的标记）：' +
+        toRel(page) +
+        ' → ' +
+        sources.join('、'),
+    )
+  }
+}
+
 /* ④ 资料 ↔ 页的覆盖对账（安全阀的机器版）
  *
  * 「上一轮被打断」那一次，平台账本会记上、而页头 Sources 不会提——提示词要求智能体

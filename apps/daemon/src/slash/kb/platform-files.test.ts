@@ -200,6 +200,40 @@ describe('自检脚本（真跑）', () => {
     assert.match(out, /Sources 指的文件不在了（相对资料根目录）：wiki\/health\/running\.md → notes-but-gone\.md/)
   })
 
+  /*
+   * ★★ D446：反查「标了 Outdated、但来源都还在盘上」——这条机器网是把"不许标错过时"
+   *   那条底线从投递里搬进说明书的**前提**：从这类错没人抓得回来，现在有人报了。
+   */
+  test('★★ 标了 Outdated 而来源还在盘上 ⇒ 报出来（搬走那条底线的前提）', async () => {
+    const root = await workdir('kb-check-outdated')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    const wiki = join(root, '.agentdeck/kb/wiki')
+    await writeFile(
+      join(wiki, 'health', 'still-here.md'),
+      ['> Topic: health', '> Summary: 跑步', '> Sources: notes/a.md', '> Updated: 2026-12-05', '', '> **Status: Outdated**（2026-12-05）', '', '# 跑步', ''].join('\n'),
+      'utf8',
+    )
+    const out = runCheck(root)
+    assert.match(out, /标了 Outdated、但它引用的资料都还在盘上/)
+    assert.match(out, /wiki\/health\/still-here\.md → notes\/a\.md/)
+  })
+
+  test('★ 来源真的从盘上没了 ⇒ 不报 Outdated 那一条（那是守规矩的标记）', async () => {
+    const root = await workdir('kb-check-outdated-gone')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    const wiki = join(root, '.agentdeck/kb/wiki')
+    await writeFile(
+      join(wiki, 'health', 'gone.md'),
+      ['> Topic: health', '> Summary: 跑步', '> Sources: notes/deleted.md', '> Updated: 2026-12-05', '', '> **Status: Outdated**（2026-12-05）', '', '# 跑步', ''].join('\n'),
+      'utf8',
+    )
+    const out = runCheck(root)
+    assert.ok(!out.includes('标了 Outdated、但它引用的资料都还在盘上'))
+    assert.match(out, /Sources 指的文件不在了/, '来源没了只该报那一条')
+  })
+
   test('★★ 空库 / 只有索引没页 ⇒ 不崩、给人话（脚本永远不拦人）', async () => {
     const root = await workdir('kb-check-empty')
     ensureKbPlatformFiles(root)

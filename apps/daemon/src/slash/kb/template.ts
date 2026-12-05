@@ -213,11 +213,6 @@ export function renderKbPrompt(input: KbPromptInput): string {
     '第一步不是读资料，是**取清单**：说明书第五节那支脚本（扫描脚本）的报告就是这一趟要干的活。',
     '',
     ...guideLines(input.guideWritten !== false),
-    '',
-    '三条底线（不读说明书也必须守）：',
-    `  · 只写 ${KB_DIR}/${KB_WIKI_DIR}/；${KB_DIR}/${KB_PLATFORM_DIR}/ 和 ${KB_DIR}/state.json 是平台的，只看、不写、不删；`,
-    '  · 盘上有、但不在这次后缀里的 ⇒ 不读、不动它的页、不标 Outdated；',
-    `  · 干完把读进去的记上账（\`${KB_DIR}/${KB_MARK_FILE} --run\`）——漏了下一趟会把做过的再读一遍。`,
     ...(input.guideWritten === false ? fallbackGuideLines() : []),
   ].join('\n')
 }
