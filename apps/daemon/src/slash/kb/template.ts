@@ -279,7 +279,7 @@ export function renderKbPrompt(input: KbPromptInput): string {
   } else {
     phaseBlock.push(
       `这次是**更新**：${KB_DIR}/${KB_INDEX_FILE} 已经在了（平台已经查过）。`,
-      `平台走了一遍目录、算过指纹，相对它上一次看到的磁盘，变化是：新增 ${diff.added.length} / 变更 ${diff.changed.length} / 删除 ${diff.deleted.length}（口径内共 ${total} 份）。`,
+      `平台走了一遍目录、算过指纹，相对账本里的\"已进库\"，变化是：新增 ${diff.added.length} / 变更 ${diff.changed.length} / 删除 ${diff.deleted.length}（口径内共 ${total} 份）。`,
       '**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。',
     )
     if (diff.added.length > 0) {
