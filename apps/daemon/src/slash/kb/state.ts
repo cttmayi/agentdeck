@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { KB_DIR } from './template.ts'
 
 /**
@@ -184,119 +182,46 @@ export function formatLocalTime(time: Date): string {
   )
 }
 
-export function formatFingerprint(mtime: Date, sha8: string): string {
-  return `${formatLocalTime(mtime)} · ${sha8}`
-}
-
-/** 路径一律用 `/`：状态文件是跨平台的，别让 `\` 混进来。 */
-function toRel(root: string, abs: string): string {
-  return relative(root, abs).split(sep).join('/')
-}
-
-function hasExtension(name: string, extensions: readonly string[]): boolean {
-  const lower = name.toLowerCase()
-  return extensions.some((ext) => lower.endsWith(`.${ext}`))
-}
-
-/** `sha256` 前 8 位。流式读：上限之内也不整份进内存。 */
-async function sha8Of(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', reject)
-    stream.on('end', () => resolve())
-  })
-  return hash.digest('hex').slice(0, 8)
-}
-
 /**
- * 走一遍目录，算出口径内每一份文件的指纹。
+ * 把这次的口径记进账本——**只动 `extensions` 那一格**。
  *
- * 三条固定规则（都是"不该由模型来判断"的那一类）：
- *   ① 只看后缀在清单里的普通文件；**符号链接不跟随**（可能指向目录外、也可能成环）；
- *   ② 不进去的目录：`.agentdeck`（平台自己的产出）、任何 `.` 开头的目录（`.git` /
- *      `.venv` / `.cache` 这类工具目录），以及 `node_modules` 一类依赖目录；
- *   ③ 超过 8MB 的不算指纹（登记为"太大"），走不完 5000 份就停下并如实说。
+ * ★ 为什么平台还要写账本（D443 之后账本是脚本写的，这条是唯一的例外）：
+ *   使用者 2026-12 原话「`/kb txt.` 之后 `/kb ,` 我期待第二次是保持 txt 的」。粘口径要读
+ *   **上一次的口径**，而那是**平台自己的决定**（不是智能体的工作、也不是磁盘事实）。
+ *   若指望"上一轮智能体跑过 scan.mjs 才记得住"，一次漏跑就会静默掉回 md——把整个 md 树
+ *   说成新增、上次那批 txt 说成删除（页会被标过时），正是那条抱怨本身。
  *
- * ⚠️ 这里**不读内容做任何判断**——只算哈希。哪些算知识、要不要合并成页，仍归智能体。
+ * 于是账本不是"一个写者"，而是**一格一个主**（每次写都是读-改-写、只碰自己那一格）：
+ *   `extensions` → 平台（口径）· `files` / `lastRun` → `scan.mjs`（磁盘事实）
+ *   · `ingested` / `skipped` → 智能体（做过没有）。
+ *
+ * ⚠️ 失败不抛：这只是"记住口径"，写不进去最多让下一次的 `/kb` 掉回默认后缀；
+ *   而抛出会让使用者那句话发不出去。
  */
-export async function scanKbTree(
-  workDir: string,
-  extensions: readonly string[],
-): Promise<KbScan> {
+export async function writeKbExtensions(workDir: string, extensions: readonly string[]): Promise<void> {
   const root = workDir.trim()
-  const scan: KbScan = { files: {}, skipped: [], truncated: false }
-  if (root === '') return scan
-  let hashedBytes = 0
-
-  const walk = async (dir: string, depth: number): Promise<void> => {
-    if (scan.truncated) return
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch (err) {
-      scan.skipped.push({ rel: toRel(root, dir) || '.', reason: `读不了这个目录（${shortReason(err)}）` })
-      return
-    }
-    // 稳定顺序：同一份目录两次扫出来的清单要能直接 diff
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    for (const entry of entries) {
-      if (scan.truncated) return
-      const abs = join(dir, entry.name)
-      const rel = toRel(root, abs)
-      if (entry.isSymbolicLink()) {
-        // 只报"口径内"的那种链接：目录里混着大量别的链接时，别把话说满
-        if (hasExtension(entry.name, extensions)) {
-          scan.skipped.push({ rel, reason: '符号链接，没有跟随（可能指向这个目录之外）' })
-        }
-        continue
-      }
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith('.') || SKIP_DIR_NAMES.has(entry.name)) continue
-        if (depth >= MAX_DEPTH) {
-          scan.skipped.push({ rel, reason: `目录太深（超过 ${MAX_DEPTH} 层），没有再往下走` })
-          continue
-        }
-        await walk(abs, depth + 1)
-        continue
-      }
-      if (!entry.isFile()) continue
-      if (!hasExtension(entry.name, extensions)) continue
-      if (Object.keys(scan.files).length >= MAX_FILES) {
-        scan.truncated = true
-        return
-      }
-      try {
-        const info = await stat(abs)
-        if (info.size > MAX_HASH_BYTES) {
-          scan.skipped.push({ rel, reason: `太大（${Math.round(info.size / 1024)} KB），没有算指纹` })
-          continue
-        }
-        if (hashedBytes + info.size > MAX_TOTAL_HASH_BYTES) {
-          // 额度用完了：**如实停下**，别让一次 `/kb` 把发送卡上几分钟
-          scan.truncated = true
-          scan.skipped.push({
-            rel,
-            reason: `这一趟的扫描额度（${Math.round(MAX_TOTAL_HASH_BYTES / 1024 / 1024)} MB）用完了，没有算指纹`,
-          })
-          continue
-        }
-        hashedBytes += info.size
-        const sha8 = await sha8Of(abs)
-        scan.files[rel] = { size: info.size, fp: formatFingerprint(info.mtime, sha8) }
-      } catch (err) {
-        scan.skipped.push({ rel, reason: `读不了（${shortReason(err)}）` })
-      }
-    }
+  if (root === '' || extensions.length === 0) return
+  const at = join(root, KB_DIR, KB_STATE_FILE)
+  let raw: Record<string, unknown> = {}
+  try {
+    const text = await readFile(at, 'utf8')
+    const parsed = JSON.parse(text) as unknown
+    if (isPlainRecord(parsed)) raw = parsed
+  } catch {
+    /* 没有账本就现造一份：`version` 与 `files` 是 `readKbState` 认它所需的最小骨架 */
+    raw = { version: 1, generatedAt: '', files: {}, ingested: {}, skipped: {} }
   }
-
-  await walk(root, 0)
-  return scan
+  raw.version = 1
+  raw.extensions = [...extensions]
+  try {
+    await mkdir(join(root, KB_DIR), { recursive: true })
+    await writeFile(at, JSON.stringify(raw, null, 2) + '\n', 'utf8')
+  } catch {
+    /* 见上：吞掉 */
+  }
 }
 
-/** 读上一次的状态。读不出来（没写过 / 写坏了）⇒ `null`：调用方按"没有基线"处理。 */
-function isPlainRecord(value: unknown): value is Record<string, never> {
+function isPlainRecord<T>(value: unknown): value is Record<string, T> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -317,8 +242,8 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
         : undefined
     /* 旧账本（D442 之前）没有这两本账 ⇒ 空：**不做自动迁移**。那 398 条记的是"看到过"，
        不是"进过库"；把它们当成已进库，正好会把真正没进库的那 266 份藏起来。 */
-    const ingested = isPlainRecord(parsed.ingested) ? parsed.ingested : {}
-    const skipped = isPlainRecord(parsed.skipped) ? parsed.skipped : {}
+    const ingested = isPlainRecord<KbIngestedRecord>(parsed.ingested) ? parsed.ingested : {}
+    const skipped = isPlainRecord<KbSkippedRecord>(parsed.skipped) ? parsed.skipped : {}
     return {
       version: 1,
       generatedAt: String(parsed.generatedAt ?? ''),
@@ -331,135 +256,4 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
   } catch {
     return null
   }
-}
-
-/**
- * 把这一次看到的磁盘写进状态。
- *
- * ⚠️ **失败不抛**：状态只是加速器，写不进去最多让下一次的差集变大（多读几份）；
- *   而"命令展开失败"会让使用者那句话发不出去。两害相权，这里吞掉。
- */
-export async function writeKbState(
-  workDir: string,
-  scan: KbScan,
-  extensions: readonly string[],
-  /** 这一趟的报告（`platform/list.mjs` 要读它；不传就只记磁盘与后缀）。 */
-  lastRun?: Omit<KbLastRun, 'at'>,
-): Promise<void> {
-  const root = workDir.trim()
-  if (root === '') return
-  const previous = (await readKbState(root)) ?? { ingested: {}, skipped: {} }
-  const state: KbState = {
-    version: 1,
-    // 与指纹里的时间同一口径：本地时间，人能对着看
-    generatedAt: formatLocalTime(new Date()),
-    extensions: [...extensions],
-    files: scan.files,
-    /*
-     * ★ 这两本是**智能体的账**（`mark.mjs` 写的）：平台每趟只更新 `files`（磁盘快照），
-     *   绝不动它们——否则"做完了没有"又变成平台替智能体猜。
-     */
-    ingested: previous.ingested,
-    skipped: previous.skipped,
-    ...(lastRun === undefined ? {} : { lastRun: { at: formatLocalTime(new Date()), ...lastRun } }),
-  }
-  try {
-    // ⚠️ 目录可能还不存在（第一趟真正干活的是智能体，它会晚一步创建知识库目录）——
-    //    这里自己建：**账本该由平台自己保住**。少了这一步，第一次建库那趟就记不上账，
-    //    第二次又会说"398 份全是新增"（白读一遍整个目录）。
-    const dir = join(root, KB_DIR)
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, 'utf8')
-  } catch {
-    // 见上：加速器写不进去就算了（差集只会变大，不会漏读）
-  }
-}
-
-/**
- * 与上一次比对，得出三类变化。
- *
- * ★ 判"变了"的**唯一依据是 `fp`**（`mtime · sha256 前 8 位`）：只 `touch` 过也算一次
- *   "动过"（指纹里带着 mtime，那正是要的）；内容与时间都没变的文件绝不会进清单。
- *
- * ⚠️ 顺序有讲究：按路径排序，两次跑出来的清单可以直接用眼比。
- */
-export function diffKbFiles(
-  prev: KbState | null,
-  next: KbScan,
-  /** 账本里那些这次没扫到的，**盘上还有没有**（区分"删了"与"范围外"）。 */
-  stillOnDisk: ReadonlySet<string> = new Set(),
-): KbDiff {
-  /*
-   * ★★ D442：基线是 **`ingested` ∪ `skipped`**（智能体的账），不是 `prev.files`（平台的旧快照）。
-   *   `prev.files` 只说明"上一次扫描时盘上有什么"，拿它比就永远修不掉"账本说做过、其实没做"
-   *   这个老毛病。拿"已进库"比，语义才对：**没进库的（含上一趟被打断没记上的）都还是新增**。
-   *   被 `--skip` 过的按路径粘住：除非它被显式 `--unskip`，否则不再回到"待处理"（它就是
-   *   智能体判断过"不入库"的那些）。
-   */
-  const ingested = prev?.ingested ?? {}
-  const skippedRegistry = prev?.skipped ?? {}
-  const added: string[] = []
-  const changed: string[] = []
-  const deleted: string[] = []
-  const outOfScope: string[] = []
-  for (const [rel, record] of Object.entries(next.files)) {
-    if (Object.hasOwn(skippedRegistry, rel)) continue
-    const before = ingested[rel]
-    if (before === undefined) added.push(rel)
-    else if (before.fp !== record.fp) changed.push(rel)
-  }
-  for (const rel of Object.keys(ingested)) {
-    if (next.files[rel] !== undefined) continue
-    if (stillOnDisk.has(rel)) outOfScope.push(rel)
-    else deleted.push(rel)
-  }
-  return {
-    added: added.sort(),
-    changed: changed.sort(),
-    deleted: deleted.sort(),
-    outOfScope: outOfScope.sort(),
-  }
-}
-
-/**
- * 上一次在册、这一次没扫到的路径里，哪些**其实还在盘上**。
- *
- * 只做一次 `stat`（不算哈希、不读内容）：这些文件没被这次的后缀范围收进来，不是被删了。
- */
-export async function filesStillOnDisk(
-  workDir: string,
-  rels: readonly string[],
-): Promise<Set<string>> {
-  const root = workDir.trim()
-  const found = new Set<string>()
-  if (root === '') return found
-  for (const rel of rels) {
-    try {
-      const info = await stat(join(root, ...rel.split('/')))
-      if (info.isFile()) found.add(rel)
-    } catch {
-      // 不在了（或读不了）⇒ 按"删除"处理；这一档宁可说"删了"也不许沉默
-    }
-  }
-  return found
-}
-
-/**
- * 把异常压成一句**不带路径**的话。
- *
- * ★ 这里不抄 `err.message`：Node 的错误信息里带着**绝对路径**
- *   （`ENOENT: no such file or directory, scandir '/Users/x/notes'`），而这些句子会
- *   原样进那段话、进聊天记录——那正好是这段文案立过的规矩"不写绝对路径"。所以只认
- *   错误码，再配一句人话。
- */
-function shortReason(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code ?? '')
-      : ''
-  if (code === 'ENOENT') return '不存在'
-  if (code === 'EACCES' || code === 'EPERM') return '没有权限'
-  if (code === 'EISDIR') return '这是个目录'
-  if (code === 'ELOOP') return '符号链接成环'
-  return code === '' ? '读不了' : code
 }

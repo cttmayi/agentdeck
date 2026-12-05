@@ -217,13 +217,18 @@ describe('POST /api/slash/expand：展开', () => {
     const first = await expand('/kb txt')
     const firstPrompt = (first.body as { prompt: string }).prompt
     assert.match(firstPrompt, /只看这些后缀的文件：\.txt/)
-    assert.ok(firstPrompt.includes('笔记.txt'))
-    assert.ok(!firstPrompt.includes('空白.md'))
+    assert.ok(firstPrompt.includes('scan.mjs --ext txt'), '命令行要带上这次的口径')
 
     const second = await expand('/kb')
     const secondPrompt = (second.body as { prompt: string }).prompt
     assert.match(secondPrompt, /只看这些后缀的文件：\.txt/, '第二次必须仍是 txt，不许掉回 md')
-    assert.ok(!secondPrompt.includes('空白.md'), '掉回 md 就会把整个 md 树说成新增')
+    assert.ok(secondPrompt.includes('scan.mjs --ext txt'), '兜底那条命令也要粘住口径')
+    /* ★ D443：清单归脚本——真跑那条命令，md 那份照样不会被收进来 */
+    const scanAt = join(notesDir, '.agentdeck/kb/platform/scan.mjs')
+    const report = execFileSync(process.execPath, [scanAt, '--ext', 'txt'], { encoding: 'utf8' })
+    assert.match(report, /后缀 \.txt/)
+    assert.ok(report.includes('笔记.txt'))
+    assert.ok(!report.includes('空白.md'), '拴住的好处：md 树不会被当成新增')
 
     // 收尾：把资料与账本都清掉，后面的用例看到的仍是一间空目录
     for (const name of ['空白.md', '笔记.txt']) await rm(join(notesDir, name), { force: true })
@@ -242,9 +247,10 @@ describe('POST /api/slash/expand：展开', () => {
     const before = await expand('/kb')
     const beforePrompt = (before.body as { prompt: string }).prompt
     assert.match(beforePrompt, /这次是\*\*建库\*\*/)
-    assert.match(beforePrompt, /口径内共 \*\*1 份\*\*/)
-    assert.ok(beforePrompt.includes('第一篇.md'), '建库那份要列出这一份')
-    assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
+    /* ★ D443：份额与清单归脚本（那段话只给相位、后缀与那条命令） */
+    assert.ok(!beforePrompt.includes('口径内共'), '份额是脚本报的')
+    assert.ok(!beforePrompt.includes('第一篇.md'), '逐条清单也是脚本报的')
+    assert.ok(beforePrompt.includes('scan.mjs --ext md'))
 
     /*
      * ★★ D438：建库那一趟，平台文件**已经落进工作目录**了（说明书 + 自检脚本）。
@@ -260,33 +266,35 @@ describe('POST /api/slash/expand：展开', () => {
     await mkdir(join(notesDir, '.agentdeck/kb/wiki'), { recursive: true })
     await writeFile(join(notesDir, '.agentdeck/kb/wiki/index.md'), '# 知识库索引\n', 'utf8')
 
-    /*
-     * ★★ D442：账本记的是**已进库**，而记账是智能体的活（`platform/mark.mjs`）。
-     *   所以建库那一趟之后 —— **还没记账** —— 这一趟仍然会说"新增 1"。
-     *   这不是 bug，正是 D442 想要的真相：平台看到过 ≠ 进库过。
-     */
+    /* 索引在了 ⇒ 同一句 `/kb` 换成"更新"，并给出同一条命令 */
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt
     assert.match(afterPrompt, /这次是\*\*更新\*\*/)
-    assert.match(afterPrompt, /新增 1 \/ 变更 0 \/ 删除 0/, '没记账 ⇒ 仍算新增')
-    assert.match(afterPrompt, /差集比的是\*\*账本里的"已进库"\*\*/)
+    assert.match(afterPrompt, /只读"新增"和"变更"的那几份/)
+    assert.ok(afterPrompt.includes('scan.mjs --ext md'))
 
-    /* 智能体真去记账（真跑那支笔）⇒ 这一趟就没有变化了 */
+    /*
+     * ★★ D442：账本记的是**已进库**，记账是智能体的活（`platform/mark.mjs`）。
+     *   所以**还没记账**的时候，脚本会把这批全部报成"新增"——这不是 bug，是想要的真相：
+     *   看见过 ≠ 做完过。（D443：份额与差集在脚本的报告里，不在那段话里。）
+     */
+    const scanPath = join(notesDir, '.agentdeck/kb/platform/scan.mjs')
+    assert.ok(await stat(scanPath).then(() => true, () => false), '扫目录脚本也要落在 .agentdeck/kb/platform/')
+    const scan = (): string => execFileSync(process.execPath, [scanPath, '--ext', 'md'], { encoding: 'utf8' })
+    assert.match(scan(), /新增 1 \/ 变更 0 \/ 删除 0/, '没记账 ⇒ 仍算新增')
+    assert.match(scan(), /相位 update/)
+
+    /* 智能体真去记账（真跑那支笔）⇒ 再扫就没有变化了 */
     const markPath = join(notesDir, '.agentdeck/kb/platform/mark.mjs')
-    assert.ok(await stat(markPath).then(() => true, () => false), '记账脚本也要落在 .agentdeck/kb/platform/')
     execFileSync(process.execPath, [markPath, '--files', '第一篇.md'], { encoding: 'utf8' })
+    assert.match(scan(), /新增 0 \/ 变更 0 \/ 删除 0/)
+    assert.match(scan(), /本轮没有文件变化/)
 
-    const marked = await expand('/kb')
-    const markedPrompt = (marked.body as { prompt: string }).prompt
-    assert.match(markedPrompt, /本轮没有文件变化/)
-    assert.match(markedPrompt, /记了假账/)
-
-    /* 再改一份 ⇒ 差集里就出现它（这时才是"只读新增和变更"那份文案） */
+    /* 再改一份 ⇒ 差集里就出现它（这一趟才真的要读） */
     await writeFile(join(notesDir, '第一篇.md'), '# 第一篇（改过）\n', 'utf8')
-    const changed = await expand('/kb')
-    const changedPrompt = (changed.body as { prompt: string }).prompt
-    assert.match(changedPrompt, /变更 1/)
-    assert.match(changedPrompt, /只读"新增"和"变更"/)
+    const changed = scan()
+    assert.match(changed, /变更 1/)
+    assert.match(changed, /按上面的清单干/)
 
     // 收尾：把这条对话的"库"和那份资料都删掉，后面的用例看到的仍是一间空目录
     // （一条用例不许把状态留给下一条，否则判据之间会长出看不见的依赖）

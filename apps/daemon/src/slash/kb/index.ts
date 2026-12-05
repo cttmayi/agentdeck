@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SlashCommand } from '../index.ts'
-import { diffKbFiles, filesStillOnDisk, readKbState, scanKbTree, writeKbState } from './state.ts'
+import { readKbState, writeKbExtensions } from './state.ts'
 import { ensureKbPlatformFiles } from './platform-files.ts'
 import {
   renderKbPrompt,
@@ -140,10 +140,6 @@ export function kbPhaseOf(workDir: string): KbPhase {
 export interface KbFacts {
   phase: KbPhase
   extensions: string[]
-  files: Record<string, { size: number; fp: string }>
-  diff: { added: string[]; changed: string[]; deleted: string[]; outOfScope: string[] }
-  skipped: { rel: string; reason: string }[]
-  truncated: boolean
 }
 
 /**
@@ -157,39 +153,19 @@ export interface KbFacts {
  *     下一次的差集只会**变大**（多读几份），不会变小（漏读）。
  */
 export async function collectKbFacts(workDir: string, args: string): Promise<KbFacts> {
-  // ① 先读账本：它不但给差集，还记着"上次看的是哪些后缀"（粘口径要靠它）
+  /*
+   * ★★ D443：这里从前还扫目录、算指纹、算差集、写账本——全都搬进 `platform/scan.mjs` 了。
+   *   留下的两件事都便宜且必须由平台做：
+   *     · 定后缀：粘口径要读账本（一个小 JSON），而且那段话里的命令行必须与它**逐字一致**；
+   *     · 判相位：一次 `stat`（+ 一次 `readdir` 兜底），让那段话能说清"这次是建库还是更新"。
+   *   ⚠️ 为什么要搬：那套算术在仓库里只有一个消费者（拼这段字），而 `/kb` 的展开是**同步**
+   *   挡在发送前面的——一个被误指到依赖目录的"资料目录"有几千份文件，会让界面像卡死。
+   */
   const prev = await readKbState(workDir)
   const extensions = resolveExtensions(args, prev?.extensions ?? null)
-  const phase = kbPhaseOf(workDir)
-  // ② 再扫目录
-  const scan = await scanKbTree(workDir, extensions)
-  // ③ 更新相位算差集；建库相位不看差集（全部按新增）
-  let diff: { added: string[]; changed: string[]; deleted: string[]; outOfScope: string[] }
-  if (phase === 'update') {
-    // 账本里"已进库"、这次却没扫到：盘上还在 = 只是不在这次后缀范围里（D442 起基线是 ingested）
-    const gone = Object.keys(prev?.ingested ?? {}).filter((rel) => scan.files[rel] === undefined)
-    const still = await filesStillOnDisk(workDir, gone)
-    diff = diffKbFiles(prev, scan, still)
-  } else {
-    const added = Object.keys(scan.files).sort()
-    diff = { added, changed: [], deleted: [], outOfScope: [] }
-  }
-  // ④ 最后记账（写的是"这次看到的磁盘"、"这次的口径"与"这次的报告"）
-  await writeKbState(workDir, scan, extensions, {
-    phase,
-    extensions: [...extensions],
-    diff,
-    skipped: scan.skipped,
-    truncated: scan.truncated,
-  })
-  return {
-    phase,
-    extensions: [...extensions],
-    files: scan.files,
-    diff,
-    skipped: scan.skipped,
-    truncated: scan.truncated,
-  }
+  /* ★ 口径是**平台自己的决定**，由平台记（粘口径不许指望智能体跑过脚本，见 D443） */
+  await writeKbExtensions(workDir, extensions)
+  return { phase: kbPhaseOf(workDir), extensions }
 }
 
 export const kbCommand: SlashCommand = {

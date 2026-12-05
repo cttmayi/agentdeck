@@ -147,6 +147,9 @@ export const KB_LIST_FILE = `${KB_PLATFORM_DIR}/list.mjs`
 /** 记账脚本（相对知识库目录）：智能体用它把"哪些已经进库"记进账本（见 D442）。 */
 export const KB_MARK_FILE = `${KB_PLATFORM_DIR}/mark.mjs`
 
+/** 扫目录脚本（相对知识库目录）：走目录 / 算指纹 / 算差集 / 写快照（见 D443）。 */
+export const KB_SCAN_FILE = `${KB_PLATFORM_DIR}/scan.mjs`
+
 /**
  * 这一次是建库还是更新。
  *
@@ -159,16 +162,8 @@ export type { KbPhase }
 export interface KbPromptInput {
   /** 由代码判出来的相位（见 `kb/index.ts` 的 `kbPhaseOf`）。 */
   phase: KbPhase
-  /** 这次只看这些后缀（小写、不带点）。 */
+  /** 这次只看这些后缀（小写、不带点）。平台把它拼进那段话里的命令行。 */
   extensions: readonly string[]
-  /** 口径内文件的指纹表（平台算好的，整份给）。 */
-  files: Readonly<Record<string, KbFileRecord>>
-  /** 更新相位的三类变化（建库相位不看它）。 */
-  diff?: KbDiff
-  /** 平台没算指纹的那些（跳过原因会原样进文案）。 */
-  skipped: readonly KbScanSkip[]
-  /** 撞到文件数上限了：还有没看过的。 */
-  truncated: boolean
   /**
    * 说明书有没有真的落到盘上（见 `platform-files.ts`）。
    *
@@ -179,202 +174,62 @@ export interface KbPromptInput {
   guideWritten?: boolean
 }
 
-/**
- * 一次最多列多少行指纹表。
- *
- * 超过就只列前面这些并说清"还有 N 份没列出"——**不假装列全了**：智能体仍然要按后缀
- * 自己扫一遍目录结构（它本来就得走目录才能写「目录结构」那段），清单是给它省掉
- * "算指纹"这道算术，不是"目录里有什么"的唯一来源。
- */
-const MAX_LISTED = 400
-
-/**
- * 那段话里最多逐条列多少行（D441）。
- *
- * 起因：使用者 398 份的库，建库那一轮那段话 17,176 字符里 **16,024 是清单**，而那段话
- * 同时是**聊天里显示的那条消息**。清单是数据、不是口径 ⇒ 超过这个数就只说数量，
- * 让智能体自己去 `platform/list.mjs` 取（那是只读的纯格式化，数据来自平台这本账）。
- * ⚠️ 清单一定还在**某个**能取到的地方——不许出现"说了有 398 份、却拿不到清单"。
- */
-const MAX_INLINE_ROWS = 40
-
-/** 超过 `MAX_INLINE_ROWS` 时替换掉逐条清单的那一句。 */
-function tooLong(count: number, section: string): string[] {
-  return [
-    `    （${count} 份，太长没逐条列）要清单就跑：`,
-    `    \`node ${KB_DIR}/${KB_LIST_FILE} --${section}\``,
-  ]
-}
-
-/** `    - 201903/xx.md  (2025-03-14T10:22:31 · 1a2b3c4d)` */
-function fileRows(
-  files: Readonly<Record<string, KbFileRecord>>,
-  rels: readonly string[],
-  withFp = true,
-): string[] {
-  const lines = rels
-    .slice(0, MAX_LISTED)
-    .map((rel) => (withFp ? `    - ${rel}  (${files[rel]?.fp ?? '—'})` : `    - ${rel}`))
-  if (rels.length > MAX_LISTED) {
-    lines.push(`    …还有 ${rels.length - MAX_LISTED} 份没有列出（太多）；目录里到底有什么，你自己扫一遍。`)
-  }
-  return lines
-}
-
-/** 平台没算指纹的那些：一句一条，最多报 20 条（再多就不是给人看的了）。 */
-function skipRows(skipped: readonly KbScanSkip[]): string[] {
-  if (skipped.length === 0) return []
-  const lines = skipped.slice(0, 20).map((item) => `    - ${item.rel}：${item.reason}`)
-  if (skipped.length > 20) lines.push(`    …还有 ${skipped.length - 20} 份同样的原因，没有逐条列出。`)
-  return ['  平台没算指纹的：', ...lines]
-}
-
-/**
- * 拼出 `/kb` 的那段话。
- *
- * 纯字符串拼接（不碰文件系统、不收工作目录）：命令展开必须**永远能返回一段话**。
- * 走目录/算指纹/判相位在 `kb/index.ts` 与 `state.ts`（那里才有 fs）。
- */
 export function renderKbPrompt(input: KbPromptInput): string {
   const extList = input.extensions.map((e) => `.${e}`).join('、')
-  const total = Object.keys(input.files).length
-  const diff = input.diff ?? { added: [], changed: [], deleted: [], outOfScope: [] }
-  const changeCount = diff.added.length + diff.changed.length + diff.deleted.length
-  const outOfScope = diff.outOfScope ?? []
+  const extArgs = input.extensions.join(',')
 
-  // ── 一、这一趟该怎么做 ────────────────────────────────────────────
-  const phaseBlock: string[] = []
-  if (input.phase === 'build') {
-    phaseBlock.push(
-      `这次是**建库**：${KB_DIR}/${KB_INDEX_FILE} 现在还不存在（平台已经查过），`,
-      '所以这次扫到的每一份都按**新增**处理：逐个读正文、按主题建页。',
-      '',
-      `平台已经走了一遍目录：口径内共 **${total} 份**（指纹不用你抄）。`,
-      `指纹由收尾时的 \`${KB_DIR}/${KB_STAMP_FILE}\` 按平台的账盖进页头 \`Witnessed\`——`,
-      '你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。',
-      ...(total > MAX_INLINE_ROWS
-        ? [
-            `清单太长（${total} 份），没在这段话里逐条列。**先把它取出来**：`,
-            `\`node ${KB_DIR}/${KB_LIST_FILE} --files\`（只读，按平台这本账列全部路径）。`,
-          ]
-        : ['    · 口径内的文件：', ...fileRows(input.files, Object.keys(input.files).sort(), false)]),
-    )
-  } else if (changeCount === 0) {
-    phaseBlock.push(
-      `这次是**更新**：${KB_DIR}/${KB_INDEX_FILE} 已经在了（平台已经查过）。`,
-      `平台走了一遍目录、算过指纹：**本轮没有文件变化**（新增 0 / 变更 0 / 删除 0，口径内共 ${total} 份）。`,
-    )
-    if (outOfScope.length > 0) {
-      phaseBlock.push(
-        `另有 ${outOfScope.length} 份在盘上、但不在这次的后缀范围里（没算它们，也没算成删除）。`,
-      )
-    }
-    phaseBlock.push(
-      '',
-      '⚠️ 这个"没变化"是相对**账本里的"已进库"**算的。所以还有两种可能，别漏：',
-      `  · 某份资料**没有任何一页的 \`Sources\` 提到**、账本里却记着"已进库" ⇒ 那只是记了假账，`,
-      `    你跑 \`node ${KB_DIR}/${KB_CHECK_FILE}\` 会看到「记了假账」一档，照它补；`,
-      '  · 核对之后确实没活，就只回一句"本轮没有文件变化"，不要为了有产出去动东西。',
-    )
-  } else {
-    phaseBlock.push(
-      `这次是**更新**：${KB_DIR}/${KB_INDEX_FILE} 已经在了（平台已经查过）。`,
-      `平台走了一遍目录、算过指纹，相对账本里的\"已进库\"，变化是：新增 ${diff.added.length} / 变更 ${diff.changed.length} / 删除 ${diff.deleted.length}（口径内共 ${total} 份）。`,
-      '**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。',
-    )
-    if (diff.added.length > 0) {
-      phaseBlock.push(
-        '',
-        '  · 新增（这些是新的，要读、要建页；指纹不用你抄，收尾的 stamp 会盖）：',
-        ...(diff.added.length > MAX_INLINE_ROWS
-          ? tooLong(diff.added.length, 'added')
-          : fileRows(input.files, diff.added, false)),
-      )
-    }
-    if (diff.changed.length > 0) {
-      phaseBlock.push(
-        '',
-        '  · 变更（这些要重读、更新对应的页）：',
-        ...(diff.changed.length > MAX_INLINE_ROWS
-          ? tooLong(diff.changed.length, 'changed')
-          : fileRows(input.files, diff.changed)),
-      )
-    }
-    if (diff.deleted.length > 0) {
-      phaseBlock.push(
-        '',
-        `  · 删除（这些在磁盘上没了：对应的页标 \`Status: Outdated\`，页面不删）：`,
-        ...(diff.deleted.length > MAX_INLINE_ROWS
-          ? tooLong(diff.deleted.length, 'deleted')
-          : diff.deleted.map((rel) => `    - ${rel}`)),
-      )
-    }
-    if (outOfScope.length > 0) {
-      /*
-       * ★★ 这一档**不是删除**（使用者 2026-12 的那个问题逼出来的）：它还在盘上，只是这次
-       *   的后缀没包含它。算成"删除"会让智能体把好页标成过时——而硬规矩写的是
-       *   "范围缩小 ⇒ 旧行保留、不静默删"。平台自己判对，那句规矩才站得住。
-       */
-      phaseBlock.push(
-        '',
-        `  · 范围外（${outOfScope.length} 份在盘上、但不在这次的后缀里：`,
-        '    **不要读它们、不要动它们对应的页、更不要标 Outdated**；在收尾自报里说一句就够）：',
-        ...(outOfScope.length > MAX_INLINE_ROWS
-          ? tooLong(outOfScope.length, 'out-of-scope')
-          : outOfScope.map((rel) => `    - ${rel}`)),
-      )
-    }
-    /*
-     * ★★ D442：差集的基线是**账本里的"已进库"**，不是平台上一次的磁盘快照。所以这一段的
-     *   含义变了：从前是"平台账本可能超前，你按页去推理"；现在是"账本可能落后（比如上一趟
-     *   漏跑了记账），你按页去**把账补上**"。后者是具体动作，不是让模型自己推理。
-     */
-    phaseBlock.push(
-      '',
-      '⚠️ 差集比的是**账本里的"已进库"**（不是上一次扫描）。所以清单可能把做过的又列出来——',
-      '  · 「新增」里如果这一份**已经出现在某一页 `Sources` 里**：别重读，用收尾的 `mark.mjs --files` 把它记上账；',
-      '  · 「变更」里如果某页 `Witnessed` **已经等于**上面给的新指纹：也别重读，同样用 `--files` 记账。',
-      '  · 都没做过才读。账本落后不会让你漏东西，但会让你白读一遍——顺手把账补上就行。',
-    )
-  }
-  if (input.truncated) {
-    phaseBlock.push(
-      '',
-      `⚠️ 这次**没走完**（撞到平台的扫描上限：${KB_SCAN_LIMITS.maxFiles} 份 / ${Math.round(KB_SCAN_LIMITS.maxTotalHashBytes / 1024 / 1024)} MB）：`,
-      '清单可能不全。没算到的那些，按"没被任何页提到就算新增"处理；或者把后缀说窄一点再跑一次。',
-    )
-  }
-  phaseBlock.push(...skipRows(input.skipped).map((line) => (line === '' ? '' : line)))
+  /*
+   * ★★ D443：扫描/差集/写快照全搬进 `platform/scan.mjs` 了。那段话因此只说三件事：
+   *   这一趟的相位（平台一次 stat 就够）、后缀、以及**确切的那条命令行**。
+   *
+   *   为什么把命令行写成一行现成的：`--ext` 必须和平台判出来的口径**逐字一致**（粘口径
+   *   那套逻辑只有 `index.ts` 一处实现），让它自己记参数早晚会分叉。使用者看到的也是
+   *   "这条命令"，不是"你自己想想看要传什么"。
+   */
+  const phaseLines =
+    input.phase === 'build'
+      ? [
+          `这次是**建库**：${KB_DIR}/${KB_INDEX_FILE} 现在还不存在（平台已经查过）。`,
+          '库还是空的 ⇒ 它报出来的清单会全部算成"新增"：逐个读正文、按主题建页。',
+        ]
+      : [
+          `这次是**更新**：${KB_DIR}/${KB_INDEX_FILE} 已经在了（平台已经查过）。`,
+          '按它报的清单干——**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。',
+        ]
 
   return [
     '维护当前工作目录的知识库。这个对话的工作目录就是资料根目录，',
     `下面所有路径都相对它（写成 \`${KB_DIR}/…\` 那种，不要写绝对路径）。`,
     `只看这些后缀的文件：${extList}。`,
     '',
-    ...phaseBlock,
+    '**第一件事**：跑这条命令（平台已经把口径算好并写进去了）：',
+    `\`node ${KB_DIR}/${KB_SCAN_FILE} --ext ${extArgs}\``,
+    '它走一遍目录、算指纹、跟账本里的"已进库"算差集、把这趟的快照记进账本，',
+    '然后把**清单与四档**（新增 / 变更 / 删除 / 范围外）报出来。照那份清单干活。',
+    '',
+    ...phaseLines,
     '',
     ...guideLines(input.guideWritten !== false),
     '',
     '底线（这几条不翻说明书也必须守）：',
     `  · 产出只写在 ${KB_DIR}/${KB_WIKI_DIR}/ 下；${KB_DIR}/${KB_PLATFORM_DIR}/ 和 ${KB_DIR}/state.json 是平台的，**只看、不写、不删**；`,
     '  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，',
-    `    \`Sources\` 写对就行——收尾的 \`${KB_DIR}/${KB_STAMP_FILE}\` 会按平台的账把指纹盖上去；`,
+    `    \`Sources\` 写对就行——收尾的 \`${KB_DIR}/${KB_STAMP_FILE}\` 会按账盖上去；`,
     '  · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；',
     '  · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；',
     '  · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。',
     '',
-    `收尾：① 先跑 \`node ${KB_DIR}/${KB_STAMP_FILE}\`（按平台的账把指纹盖进页头 \`Witnessed\`，只改那一行）；`,
+    `收尾：① \`node ${KB_DIR}/${KB_STAMP_FILE}\`（按账把指纹盖进页头 \`Witnessed\`，只改那一行）；`,
     `② 再跑 \`node ${KB_DIR}/${KB_MARK_FILE} --run\`（**把这次读进去的记上账**；判过"不入库"的用 \`--skip\`）——`,
-    `   这是下一趟"只读变化过的那几份"的依据，漏跑会让下一趟把做过的又当新增（白读一遍）；`,
+    '   这是下一趟"只读变化过的那几份"的依据，漏跑会让下一趟把做过的又当新增（白读一遍）；',
     `③ 最后跑 \`node ${KB_DIR}/${KB_CHECK_FILE}\`（结构自检：只读、不改盘）——`,
     '  按它报的「必须修」改，「建议修」看情况，「还没进库」的读进去（或说清为什么不读），「需你判断」的自己拿主意。',
     '  然后自报一段：这轮做了什么、建或改了哪几页、跳过了什么（二进制 / 符号链接 / 读不了的 /',
     '  不在后缀范围内的，只在自报里说，不要写进索引）。',
-    ...(input.guideWritten === false ? ['', ...fallbackGuideLines()] : []),
+    ...(input.guideWritten === false ? fallbackGuideLines() : []),
   ].join('\n')
 }
 
-/** 「去哪儿读口径」那两句；`written === false` 时换成一句如实说明。 */
 function guideLines(written: boolean): string[] {
   if (!written) {
     return [
@@ -458,10 +313,14 @@ export function renderKbGuide(): string {
     '    ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。',
     `  · 索引只有 ${KB_DIR}/${KB_INDEX_FILE} 这一份：**不要**另开别的索引，也**不要**在 ${KB_DIR}/ 根下再放一个。`,
     '',
-    '五、四个脚本（盖章 / 记账 / 取清单 / 自检）',
+    '五、五个脚本（扫目录 / 盖章 / 记账 / 取清单 / 自检）',
+    `  · \`node ${KB_DIR}/${KB_SCAN_FILE} --ext <后缀>\`：**第一件事**（那段话会给你确切的命令行）。`,
+    '    它走目录、算指纹、跟账本里的"已进库"算差集、把这趟的快照与报告记进账本，',
+    '    然后把清单与四档（新增 / 变更 / 删除 / 范围外）报出来。它**只读资料、只写账本**，',
+    '    不判断"这算不算知识"。同一句 `/kb` 只跑一次就够（多跑几次结果一样，不会多花钱）。',
     `  · \`node ${KB_DIR}/${KB_STAMP_FILE}\`：按平台账本把每个页面的 \`Witnessed\` 盖成与 \`Sources\` 一一对应的指纹；`,
     '    只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。',
-    `  · \`node ${KB_DIR}/${KB_MARK_FILE}\`：**记账**（这是唯一会改 \`state.json\` 的动作，也是你的活）。`,
+    `  · \`node ${KB_DIR}/${KB_MARK_FILE}\`：**记账**（它会改账本里的 \`ingested\` / \`skipped\` 那两格——这是你的活；`,
     '    `--run` 把上一趟报告里的新增+变更全记上；`--files <路径…>` 只记指定的；`--skip <路径> --reason "…"`',
     '    标"看过、不入库"（以后不再提它）；`--from-pages` 按页头 `Sources` 补账（旧库用一次）；',
     '    `--status` 只看账。记的是**快照里那份指纹**（就是你被告诉的那个），不会重新算。',
@@ -475,14 +334,15 @@ export function renderKbGuide(): string {
     '    页头五行缺行。照报告改。',
     '  · 「建议修」：索引的「更新于」与页头 `Updated` 不一致（**以页头为准**）、死链（在 `wiki/` 里',
     '    搜同名文件：恰好一处就改对路径，零处或多处先放着）、`Sources` 指的文件不在了。',
-    '  · 「还没进库」：平台账本里有、但**没有任何一页的 `Sources` 提到它**——这些按新增处理（读进去建页，',
-    '    或者这一轮确实不该进库就在自报里说清为什么）。上一轮被打断过、或者刚补进一批资料，都会长这样。',
+    '  · 「还没进库」：这次扫描看到、账上既没进库也没跳过——这些按新增处理（读进去建页，',
+    '    或者 mark.mjs --skip 标掉）。上一轮被打断过、或者刚补进一批资料，都会长这样。',
+    '  · 「记了假账」：账上写了"已进库"、却没有任何一页的 `Sources` 提到——要么补页，要么从账上撤掉。',
     '  · 「需你判断」：跨页说法冲突、该标 Status 却没标、没有任何页链到它的孤儿页、明显该连的交叉引用——',
     '    它只提醒、不给答案；你改完写进自报。',
     '  · 改完**再跑一次**，直到「必须修」和「还没进库」都清空（或剩下的都在自报里解释过）。',
     '',
     '六、写法底线',
     '  · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。',
-    '  · 说明书与脚本（`guide.md`、`stamp.mjs`、`mark.mjs`、`list.mjs`、`check.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
+    '  · 说明书与脚本（`guide.md`、`scan.mjs`、`stamp.mjs`、`mark.mjs`、`list.mjs`、`check.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
   ].join('\n')
 }

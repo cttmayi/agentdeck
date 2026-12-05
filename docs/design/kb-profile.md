@@ -19,6 +19,7 @@
 | **盖章** | `stamp-script.ts` → 落盘 `platform/stamp.mjs` | 按平台账本把 `Witnessed` 填进页头（与 `Sources` 一一对应） | **硬**（脚本，D439） |
 | **清单** | `list-script.ts` → 落盘 `platform/list.mjs` | 把平台这趟算好的四档清单打出来（只读、纯格式化） | **硬**（脚本，D441） |
 | **记账** | `mark-script.ts` → 落盘 `platform/mark.mjs` | 智能体唯一的笔：写账本的 `ingested`（已进库）与 `skipped`（看过不入库） | **硬**（脚本，D442） |
+| **扫目录** | `scan-script.ts` → 落盘 `platform/scan.mjs` | 走目录、算指纹、跟"已进库"算四档差集、写快照与报告（D443 从平台搬进工作目录） | **硬**（脚本，D443） |
 | **投递层** | `packages/agent-core/src/first-sentence.ts` → 聊天 ① 的 `{{#knowledgeBase}}` | 库在哪、怎么用（先索引 → 含同义词全文搜 → 优先讲库里的说法）、那不是资料 | 软 |
 
 判相位的**规则**不在任何一段话里（那两段话只说结论）：它在 `kb/index.ts` 的 `kbPhaseOf` / `resolveExtensions`。
@@ -32,9 +33,10 @@
 | 口径内有哪些文件、各自的指纹 | `scanKbTree`（跳过 `.agentdeck`、点目录、`node_modules`/`vendor`/`dist`/`build`/`target`；不跟符号链接；上限 `KB_SCAN_LIMITS`：深 12 / 单文件 8MB / 5,000 份 / 共 64MB） | 清单行 |
 | 这一次谁变了 | `diffKbFiles` 与 `state.json` 比：**新增 / 变更 / 删除 / 范围外**四档；`outOfScope` = 盘上有、但不在这次后缀范围（**绝不能**当成删除） | 差集段 |
 | 哪些没算指纹、为什么 | 扫描时的 `skips`（二进制、符号链接、读不了、太大…），原因只映射错误码、**不含绝对路径** | 跳过段 |
-| 说明书 + 四个脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
-| **磁盘快照**（`files`） | 平台每趟扫描后自己写（纯算术，不可能被跳过） | `.agentdeck/kb/state.json` |
+| 说明书 + 五个脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
+| **磁盘快照**（`files`）+ 报告（`lastRun`） | 智能体跑 `scan.mjs` 时由它写（纯算术；`/kb` 展开不再遍历目录） | `.agentdeck/kb/state.json` |
 | **已进库 / 跳过**（`ingested` / `skipped`） | **智能体**用 `mark.mjs` 写——它就是知道"做完了"的那一方；差集拿它当基线（D442） | `.agentdeck/kb/state.json` |
+| **口径**（`extensions`） | **平台**自己写（口径是它的决定：粘上一次的，免得一句空参数静默换口径） | `.agentdeck/kb/state.json` |
 | 上一次的报告 | `writeKbState(…, lastRun)` 连同相位 / 后缀 / 四档 / 跳过一起记进账本；`list.mjs` 读它 | `.agentdeck/kb/state.json` 的 `lastRun` |
 
 ## 三、建库那一轮（空目录上第一次 `/kb`）
@@ -49,14 +51,13 @@
 下面所有路径都相对它（写成 `.agentdeck/kb/…` 那种，不要写绝对路径）。
 只看这些后缀的文件：.md。
 
-这次是**建库**：.agentdeck/kb/wiki/index.md 现在还不存在（平台已经查过），
-所以这次扫到的每一份都按**新增**处理：逐个读正文、按主题建页。
+**第一件事**：跑这条命令（平台已经把口径算好并写进去了）：
+`node .agentdeck/kb/platform/scan.mjs --ext md`
+它走一遍目录、算指纹、跟账本里的"已进库"算差集、把这趟的快照记进账本，
+然后把**清单与四档**（新增 / 变更 / 删除 / 范围外）报出来。照那份清单干活。
 
-平台已经走了一遍目录：口径内共 **1 份**（指纹不用你抄）。
-指纹由收尾时的 `.agentdeck/kb/platform/stamp.mjs` 按平台的账盖进页头 `Witnessed`——
-你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。
-    · 口径内的文件：
-    - notes/跑步入门.md
+这次是**建库**：.agentdeck/kb/wiki/index.md 现在还不存在（平台已经查过）。
+库还是空的 ⇒ 它报出来的清单会全部算成"新增"：逐个读正文、按主题建页。
 
 **先读 `.agentdeck/kb/platform/guide.md`（平台刚写进目录的说明书，约两屏）**：那里是全部口径——
 索引怎么写、知识页怎么组织、页头五行、日志、自检怎么用。照着做，不要跳过。
@@ -64,12 +65,12 @@
 底线（这几条不翻说明书也必须守）：
   · 产出只写在 .agentdeck/kb/wiki/ 下；.agentdeck/kb/platform/ 和 .agentdeck/kb/state.json 是平台的，**只看、不写、不删**；
   · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，
-    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按平台的账把指纹盖上去；
+    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按账盖上去；
   · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；
   · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；
   · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。
 
-收尾：① 先跑 `node .agentdeck/kb/platform/stamp.mjs`（按平台的账把指纹盖进页头 `Witnessed`，只改那一行）；
+收尾：① `node .agentdeck/kb/platform/stamp.mjs`（按账把指纹盖进页头 `Witnessed`，只改那一行）；
 ② 再跑 `node .agentdeck/kb/platform/mark.mjs --run`（**把这次读进去的记上账**；判过"不入库"的用 `--skip`）——
    这是下一趟"只读变化过的那几份"的依据，漏跑会让下一趟把做过的又当新增（白读一遍）；
 ③ 最后跑 `node .agentdeck/kb/platform/check.mjs`（结构自检：只读、不改盘）——
@@ -89,31 +90,15 @@
 ```
 维护当前工作目录的知识库。这个对话的工作目录就是资料根目录，
 下面所有路径都相对它（写成 `.agentdeck/kb/…` 那种，不要写绝对路径）。
-只看这些后缀的文件：.md。
+只看这些后缀的文件：.md、.txt。
+
+**第一件事**：跑这条命令（平台已经把口径算好并写进去了）：
+`node .agentdeck/kb/platform/scan.mjs --ext md,txt`
+它走一遍目录、算指纹、跟账本里的"已进库"算差集、把这趟的快照记进账本，
+然后把**清单与四档**（新增 / 变更 / 删除 / 范围外）报出来。照那份清单干活。
 
 这次是**更新**：.agentdeck/kb/wiki/index.md 已经在了（平台已经查过）。
-平台走了一遍目录、算过指纹，相对账本里的"已进库"，变化是：新增 1 / 变更 1 / 删除 1（口径内共 2 份）。
-**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。
-
-  · 新增（这些是新的，要读、要建页；指纹不用你抄，收尾的 stamp 会盖）：
-    - notes/力量训练.md
-
-  · 变更（这些要重读、更新对应的页）：
-    - notes/跑步入门.md  (2025-03-14T10:22:31 · 1a2b3c4d)
-
-  · 删除（这些在磁盘上没了：对应的页标 `Status: Outdated`，页面不删）：
-    - notes/饮食.md
-
-  · 范围外（1 份在盘上、但不在这次的后缀里：
-    **不要读它们、不要动它们对应的页、更不要标 Outdated**；在收尾自报里说一句就够）：
-    - notes/体检报告.txt
-
-⚠️ 差集比的是**账本里的"已进库"**（不是上一次扫描）。所以清单可能把做过的又列出来——
-  · 「新增」里如果这一份**已经出现在某一页 `Sources` 里**：别重读，用收尾的 `mark.mjs --files` 把它记上账；
-  · 「变更」里如果某页 `Witnessed` **已经等于**上面给的新指纹：也别重读，同样用 `--files` 记账。
-  · 都没做过才读。账本落后不会让你漏东西，但会让你白读一遍——顺手把账补上就行。
-  平台没算指纹的：
-    - notes/图.png：后缀不在这次的范围（.png）
+按它报的清单干——**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。
 
 **先读 `.agentdeck/kb/platform/guide.md`（平台刚写进目录的说明书，约两屏）**：那里是全部口径——
 索引怎么写、知识页怎么组织、页头五行、日志、自检怎么用。照着做，不要跳过。
@@ -121,12 +106,12 @@
 底线（这几条不翻说明书也必须守）：
   · 产出只写在 .agentdeck/kb/wiki/ 下；.agentdeck/kb/platform/ 和 .agentdeck/kb/state.json 是平台的，**只看、不写、不删**；
   · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，
-    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按平台的账把指纹盖上去；
+    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按账盖上去；
   · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；
   · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；
   · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。
 
-收尾：① 先跑 `node .agentdeck/kb/platform/stamp.mjs`（按平台的账把指纹盖进页头 `Witnessed`，只改那一行）；
+收尾：① `node .agentdeck/kb/platform/stamp.mjs`（按账把指纹盖进页头 `Witnessed`，只改那一行）；
 ② 再跑 `node .agentdeck/kb/platform/mark.mjs --run`（**把这次读进去的记上账**；判过"不入库"的用 `--skip`）——
    这是下一趟"只读变化过的那几份"的依据，漏跑会让下一趟把做过的又当新增（白读一遍）；
 ③ 最后跑 `node .agentdeck/kb/platform/check.mjs`（结构自检：只读、不改盘）——
@@ -193,10 +178,14 @@
     ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。
   · 索引只有 .agentdeck/kb/wiki/index.md 这一份：**不要**另开别的索引，也**不要**在 .agentdeck/kb/ 根下再放一个。
 
-五、四个脚本（盖章 / 记账 / 取清单 / 自检）
+五、五个脚本（扫目录 / 盖章 / 记账 / 取清单 / 自检）
+  · `node .agentdeck/kb/platform/scan.mjs --ext <后缀>`：**第一件事**（那段话会给你确切的命令行）。
+    它走目录、算指纹、跟账本里的"已进库"算差集、把这趟的快照与报告记进账本，
+    然后把清单与四档（新增 / 变更 / 删除 / 范围外）报出来。它**只读资料、只写账本**，
+    不判断"这算不算知识"。同一句 `/kb` 只跑一次就够（多跑几次结果一样，不会多花钱）。
   · `node .agentdeck/kb/platform/stamp.mjs`：按平台账本把每个页面的 `Witnessed` 盖成与 `Sources` 一一对应的指纹；
     只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。
-  · `node .agentdeck/kb/platform/mark.mjs`：**记账**（这是唯一会改 `state.json` 的动作，也是你的活）。
+  · `node .agentdeck/kb/platform/mark.mjs`：**记账**（它会改账本里的 `ingested` / `skipped` 那两格——这是你的活；
     `--run` 把上一趟报告里的新增+变更全记上；`--files <路径…>` 只记指定的；`--skip <路径> --reason "…"`
     标"看过、不入库"（以后不再提它）；`--from-pages` 按页头 `Sources` 补账（旧库用一次）；
     `--status` 只看账。记的是**快照里那份指纹**（就是你被告诉的那个），不会重新算。
@@ -210,15 +199,16 @@
     页头五行缺行。照报告改。
   · 「建议修」：索引的「更新于」与页头 `Updated` 不一致（**以页头为准**）、死链（在 `wiki/` 里
     搜同名文件：恰好一处就改对路径，零处或多处先放着）、`Sources` 指的文件不在了。
-  · 「还没进库」：平台账本里有、但**没有任何一页的 `Sources` 提到它**——这些按新增处理（读进去建页，
-    或者这一轮确实不该进库就在自报里说清为什么）。上一轮被打断过、或者刚补进一批资料，都会长这样。
+  · 「还没进库」：这次扫描看到、账上既没进库也没跳过——这些按新增处理（读进去建页，
+    或者 mark.mjs --skip 标掉）。上一轮被打断过、或者刚补进一批资料，都会长这样。
+  · 「记了假账」：账上写了"已进库"、却没有任何一页的 `Sources` 提到——要么补页，要么从账上撤掉。
   · 「需你判断」：跨页说法冲突、该标 Status 却没标、没有任何页链到它的孤儿页、明显该连的交叉引用——
     它只提醒、不给答案；你改完写进自报。
   · 改完**再跑一次**，直到「必须修」和「还没进库」都清空（或剩下的都在自报里解释过）。
 
 六、写法底线
   · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。
-  · 说明书与脚本（`guide.md`、`stamp.mjs`、`mark.mjs`、`list.mjs`、`check.mjs`）**不要改**：每次 `/kb` 会被覆盖。
+  · 说明书与脚本（`guide.md`、`scan.mjs`、`stamp.mjs`、`mark.mjs`、`list.mjs`、`check.mjs`）**不要改**：每次 `/kb` 会被覆盖。
 ```
 <!-- /kb:block -->
 
@@ -248,7 +238,7 @@
 ```
 <!-- /kb:block -->
 
-## 七、四个脚本管什么
+## 七、五个脚本管什么
 
 ### 7.1 盖指纹（`platform/stamp.mjs`，D439）
 
@@ -266,7 +256,16 @@
 （398 份 ⇒ 16,024 字符，占整段 93%）。⚠️ 清单一定还在某个能取到的地方——不许出现"说了有 398 份、
 却拿不到清单"。
 
-### 7.3 记账（`platform/mark.mjs`，D442）
+### 7.3 扫目录（`platform/scan.mjs`，D443）
+
+**第一件事**。走目录、算指纹（`修改时间 · sha256 前 8 位`）、跟账本里的"已进库"算四档差集、把
+`files`（磁盘快照）与 `lastRun`（这一趟的报告）写进账本，然后把清单与四档报出来。自包含（只 import
+node 内置），上限（深 12 层 / 单份 8MB / 5,000 份 / 本次 64MB）由 `KB_SCAN_LIMITS` 在生成时注入。
+
+为什么它不在 daemon 里了：那套算术在仓库里只有一个消费者（拼那段话），而 `/kb` 的展开**同步挡在
+发送前面**——几千份文件会让界面像卡死。更细的理由与代价写在 `scan-script.ts` 的文件头。
+
+### 7.4 记账（`platform/mark.mjs`，D442）
 
 `--run`（把上一趟报告里的新增+变更全记上）/ `--files <路径…>` / `--skip <路径> --reason "…"` /
 `--unskip` / `--from-pages`（旧库按页头 `Sources` 补账，只补页里真提到的那些）/ `--status`（只看账）。
@@ -278,7 +277,7 @@
 **但不会漏内容**），且 `check.mjs` 会报成「记了假账」。指纹取的是快照里那份（就是它被告诉的那个），
 不重新算——重算会把"读完又改了"那种变化悄悄吃掉。
 
-### 7.4 结构自检 + 双向核对（`platform/check.mjs`）
+### 7.5 结构自检 + 双向核对（`platform/check.mjs`）
 
 四档，三档能确定、一档要判断：
 

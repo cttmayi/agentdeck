@@ -33,40 +33,17 @@ export interface ProfileBlock {
   text: string
 }
 
-const SAMPLE_FP = '2025-03-14T10:22:31 · 1a2b3c4d'
-const SAMPLE_FP2 = '2026-02-01T08:00:00 · 9f03f239'
-
 /**
- * 三个金样块。**输入全部写死**（同一条路径、同一串指纹、同一份差集），
- * 否则文档每次生成都会飘——那这份镜像就没人信了。
+ * 金样块。**输入全部写死**（同一条路径、同一份口径），否则文档每次生成都会飘——那这份
+ * 镜像就没人信了。
+ *
+ * ⚠️ D443 之后那段话里不再有清单与差集（它们搬进了 `platform/scan.mjs` 的报告），
+ *   所以这里只需要相位与后缀。
  */
 export function profileDocBlocks(): ProfileBlock[] {
-  const build = renderKbPrompt({
-    phase: 'build',
-    extensions: ['md'],
-    files: { 'notes/跑步入门.md': { size: 2_000, fp: SAMPLE_FP } },
-    diff: { added: ['notes/跑步入门.md'], changed: [], deleted: [], outOfScope: [] },
-    skipped: [],
-    truncated: false,
-  })
-
-  /* 一轮里四档都出现：新增 / 变更 / 删除 / 范围外——把分支一次看全 */
-  const update = renderKbPrompt({
-    phase: 'update',
-    extensions: ['md'],
-    files: {
-      'notes/跑步入门.md': { size: 2_000, fp: SAMPLE_FP },
-      'notes/力量训练.md': { size: 3_000, fp: SAMPLE_FP2 },
-    },
-    diff: {
-      added: ['notes/力量训练.md'],
-      changed: ['notes/跑步入门.md'],
-      deleted: ['notes/饮食.md'],
-      outOfScope: ['notes/体检报告.txt'],
-    },
-    skipped: [{ rel: 'notes/图.png', reason: '后缀不在这次的范围（.png）' }],
-    truncated: false,
-  })
+  const build = renderKbPrompt({ phase: 'build', extensions: ['md'] })
+  const update = renderKbPrompt({ phase: 'update', extensions: ['md', 'txt'] })
+  const guide = renderKbGuide()
 
   /*
    * 聊天 ① 里有库的那三句（D436 / D437）：这段不是 `/kb` 展开的，而是**每一轮聊天**的设定块。
@@ -85,10 +62,10 @@ export function profileDocBlocks(): ProfileBlock[] {
     { name: 'kb-build', title: '建库那一轮（空目录上第一次 `/kb`）', text: build },
     {
       name: 'kb-update',
-      title: '更新那一轮（四档一次看全：新增 / 变更 / 删除 / 范围外）',
+      title: '更新那一轮（同一句话，只是相位变了；清单在 `scan.mjs` 的报告里）',
       text: update,
     },
-    { name: 'kb-guide', title: '说明书全文（落进 `.agentdeck/kb/platform/guide.md`）', text: renderKbGuide() },
+    { name: 'kb-guide', title: '说明书全文（落进 `.agentdeck/kb/platform/guide.md`）', text: guide },
     { name: 'chat-setting', title: '聊天 ① 里那三句（有库才出现）', text: chat },
   ]
 }
