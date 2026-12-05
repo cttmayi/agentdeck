@@ -1,0 +1,312 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
+import { KB_DIR } from './template.ts'
+
+/**
+ * 机器真相：`<资料根>/.agentdeck/kb/state.json`
+ *
+ * 使用者 2026-12 拍板（"乙"）：**"哪些变了"由代码算，状态存进一个机器可读的文件**，
+ * `INDEX.md` 退回"给人看的表"。
+ *
+ * 为什么不能只靠 `INDEX.md`：那张表是**智能体用自然语言写出来的**。要拿它当状态，
+ * 平台就得解析一张散文表格（指纹列怎么写、顺序怎么排、少一行怎么办），而解析一失败
+ * 就是"静默地算错变化"。换成 JSON：读不懂就是读不懂，不会假装懂。
+ *
+ * ── 两个文件的分工（这份实现的核心界线）────────────────────────────
+ *
+ *   · `state.json` —— **平台**写、"平台上一次看到的磁盘长什么样"。界面不显示它，
+ *                    也没有任何代码校验它的内容，它只是个**加速器**；
+ *   · `INDEX.md`   —— **智能体**写、"做过没做过"的记录（给人看的那份）。
+ *
+ * ★ 因此**两者冲突时以 `INDEX.md` 为准**（这条规则写在发给智能体的那段话里）：
+ *   某一轮被打断（CLI 报错、人点了停止）时，`state.json` 已经记下了那批文件，
+ *   下一次的差集就会是"没有变化"——而 `INDEX.md` 里根本没有那些行。所以文案里明说
+ *   "表里没有的行、指纹对不上的行，一律照新增/变更处理"。这一句把"平台不知道它做
+ *   没做完"换成了"智能体照着表自己核一遍"，代价是零（那一趟它本来就要读表）。
+ *
+ * ⚠️ 平台在这里**只做三次机械动作**：走目录、算 `sha256` 前 8 位、读写这一个 JSON。
+ *   它不看文件内容、不判断"这算不算知识"、不写任何页。
+ */
+
+/** 状态文件名（相对知识库目录）。 */
+export const KB_STATE_FILE = 'state.json'
+
+/** 走目录时**一律不进去**的依赖目录名（`.` 开头的目录也一律不进去）。 */
+const SKIP_DIR_NAMES = new Set(['node_modules', 'vendor', 'dist', 'build', 'target'])
+
+/**
+ * 一次扫描的硬上限（**导出的**：文案里要如实报出这些数字，不能含糊说"太多了"）。
+ *
+ * 为什么要有上限：`/kb` 的展开是**同步挡在发送前面**的（它没返回，使用者那句话就发不
+ * 出去）。一个被人误指到依赖目录的"资料目录"可能有几万份文件、几个 GB——不封顶的话
+ * 界面会像卡死。封顶之后实现是"少看一点、并且**如实说没走完**"，而不是无限等。
+ */
+export const KB_SCAN_LIMITS = {
+  /** 深过这么多层就不再往下走（防止资料目录里躺着一棵依赖树）。 */
+  maxDepth: 12,
+  /** 单份超过这个字节数就不算指纹（登记为"太大"）。 */
+  maxHashBytes: 8 * 1024 * 1024,
+  /** 一次最多算这么多份。 */
+  maxFiles: 5000,
+  /** 一次最多算这么多字节的哈希（约 1～2 秒的量）。 */
+  maxTotalHashBytes: 64 * 1024 * 1024,
+} as const
+
+const MAX_DEPTH = KB_SCAN_LIMITS.maxDepth
+const MAX_HASH_BYTES = KB_SCAN_LIMITS.maxHashBytes
+const MAX_FILES = KB_SCAN_LIMITS.maxFiles
+const MAX_TOTAL_HASH_BYTES = KB_SCAN_LIMITS.maxTotalHashBytes
+
+export interface KbFileRecord {
+  /** 字节数。 */
+  size: number
+  /** `修改时间 · sha256 前 8 位`——与 `INDEX.md` 里要的那一串**逐字相同**。 */
+  fp: string
+}
+
+export interface KbScanSkip {
+  /** 相对资料根目录的路径。 */
+  rel: string
+  /** 为什么没算它（这句话会原样进那段话，所以必须能给人看）。 */
+  reason: string
+}
+
+export interface KbScan {
+  /** 键 = 相对资料根目录的路径（永远用 `/` 分隔，换平台也一致）。 */
+  files: Record<string, KbFileRecord>
+  skipped: KbScanSkip[]
+  /** 撞到 `MAX_FILES` 了：还有文件没看（文案里要说清）。 */
+  truncated: boolean
+}
+
+export interface KbState {
+  /** 只认 1；将来形状变了靠它判断，而不是猜。 */
+  version: 1
+  /** 这份状态是什么时候拍的（ISO）。 */
+  generatedAt: string
+  files: Record<string, KbFileRecord>
+}
+
+export interface KbDiff {
+  added: string[]
+  changed: string[]
+  deleted: string[]
+}
+
+/**
+ * `2025-03-14T10:22:31 · 1a2b3c4d`——时间在前、指纹在后。
+ *
+ * ⚠️ 时间用**本地时区**、不带 `Z`：这段字符串智能体会原样抄进 `INDEX.md`，
+ *   用 UTC 会让人对着 `ls -l` 的输出怀疑自己。
+ */
+/** `2025-03-14T10:22:31`（本地时间，不带 `Z`）。 */
+export function formatLocalTime(time: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${time.getFullYear()}-${p(time.getMonth() + 1)}-${p(time.getDate())}` +
+    `T${p(time.getHours())}:${p(time.getMinutes())}:${p(time.getSeconds())}`
+  )
+}
+
+export function formatFingerprint(mtime: Date, sha8: string): string {
+  return `${formatLocalTime(mtime)} · ${sha8}`
+}
+
+/** 路径一律用 `/`：状态文件是跨平台的，别让 `\` 混进来。 */
+function toRel(root: string, abs: string): string {
+  return relative(root, abs).split(sep).join('/')
+}
+
+function hasExtension(name: string, extensions: readonly string[]): boolean {
+  const lower = name.toLowerCase()
+  return extensions.some((ext) => lower.endsWith(`.${ext}`))
+}
+
+/** `sha256` 前 8 位。流式读：上限之内也不整份进内存。 */
+async function sha8Of(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('error', reject)
+    stream.on('end', () => resolve())
+  })
+  return hash.digest('hex').slice(0, 8)
+}
+
+/**
+ * 走一遍目录，算出口径内每一份文件的指纹。
+ *
+ * 三条固定规则（都是"不该由模型来判断"的那一类）：
+ *   ① 只看后缀在清单里的普通文件；**符号链接不跟随**（可能指向目录外、也可能成环）；
+ *   ② 不进去的目录：`.agentdeck`（平台自己的产出）、任何 `.` 开头的目录（`.git` /
+ *      `.venv` / `.cache` 这类工具目录），以及 `node_modules` 一类依赖目录；
+ *   ③ 超过 8MB 的不算指纹（登记为"太大"），走不完 5000 份就停下并如实说。
+ *
+ * ⚠️ 这里**不读内容做任何判断**——只算哈希。哪些算知识、要不要合并成页，仍归智能体。
+ */
+export async function scanKbTree(
+  workDir: string,
+  extensions: readonly string[],
+): Promise<KbScan> {
+  const root = workDir.trim()
+  const scan: KbScan = { files: {}, skipped: [], truncated: false }
+  if (root === '') return scan
+  let hashedBytes = 0
+
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (scan.truncated) return
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch (err) {
+      scan.skipped.push({ rel: toRel(root, dir) || '.', reason: `读不了这个目录（${shortReason(err)}）` })
+      return
+    }
+    // 稳定顺序：同一份目录两次扫出来的清单要能直接 diff
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    for (const entry of entries) {
+      if (scan.truncated) return
+      const abs = join(dir, entry.name)
+      const rel = toRel(root, abs)
+      if (entry.isSymbolicLink()) {
+        // 只报"口径内"的那种链接：目录里混着大量别的链接时，别把话说满
+        if (hasExtension(entry.name, extensions)) {
+          scan.skipped.push({ rel, reason: '符号链接，没有跟随（可能指向这个目录之外）' })
+        }
+        continue
+      }
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.') || SKIP_DIR_NAMES.has(entry.name)) continue
+        if (depth >= MAX_DEPTH) {
+          scan.skipped.push({ rel, reason: `目录太深（超过 ${MAX_DEPTH} 层），没有再往下走` })
+          continue
+        }
+        await walk(abs, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (!hasExtension(entry.name, extensions)) continue
+      if (Object.keys(scan.files).length >= MAX_FILES) {
+        scan.truncated = true
+        return
+      }
+      try {
+        const info = await stat(abs)
+        if (info.size > MAX_HASH_BYTES) {
+          scan.skipped.push({ rel, reason: `太大（${Math.round(info.size / 1024)} KB），没有算指纹` })
+          continue
+        }
+        if (hashedBytes + info.size > MAX_TOTAL_HASH_BYTES) {
+          // 额度用完了：**如实停下**，别让一次 `/kb` 把发送卡上几分钟
+          scan.truncated = true
+          scan.skipped.push({
+            rel,
+            reason: `这一趟的扫描额度（${Math.round(MAX_TOTAL_HASH_BYTES / 1024 / 1024)} MB）用完了，没有算指纹`,
+          })
+          continue
+        }
+        hashedBytes += info.size
+        const sha8 = await sha8Of(abs)
+        scan.files[rel] = { size: info.size, fp: formatFingerprint(info.mtime, sha8) }
+      } catch (err) {
+        scan.skipped.push({ rel, reason: `读不了（${shortReason(err)}）` })
+      }
+    }
+  }
+
+  await walk(root, 0)
+  return scan
+}
+
+/** 读上一次的状态。读不出来（没写过 / 写坏了）⇒ `null`：调用方按"没有基线"处理。 */
+export async function readKbState(workDir: string): Promise<KbState | null> {
+  const root = workDir.trim()
+  if (root === '') return null
+  try {
+    const raw = await readFile(join(root, KB_DIR, KB_STATE_FILE), 'utf8')
+    const parsed = JSON.parse(raw) as Partial<KbState>
+    if (parsed.version !== 1) return null
+    if (typeof parsed.files !== 'object' || parsed.files === null) return null
+    return { version: 1, generatedAt: String(parsed.generatedAt ?? ''), files: parsed.files }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 把这一次看到的磁盘写进状态。
+ *
+ * ⚠️ **失败不抛**：状态只是加速器，写不进去最多让下一次的差集变大（多读几份）；
+ *   而"命令展开失败"会让使用者那句话发不出去。两害相权，这里吞掉。
+ */
+export async function writeKbState(workDir: string, scan: KbScan): Promise<void> {
+  const root = workDir.trim()
+  if (root === '') return
+  const state: KbState = {
+    version: 1,
+    // 与指纹里的时间同一口径：本地时间，人能对着看
+    generatedAt: formatLocalTime(new Date()),
+    files: scan.files,
+  }
+  try {
+    // ⚠️ 目录可能还不存在（第一趟真正干活的是智能体，它会晚一步创建知识库目录）——
+    //    这里自己建：**账本该由平台自己保住**。少了这一步，第一次建库那趟就记不上账，
+    //    第二次又会说"398 份全是新增"（白读一遍整个目录）。
+    const dir = join(root, KB_DIR)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  } catch {
+    // 见上：加速器写不进去就算了（差集只会变大，不会漏读）
+  }
+}
+
+/**
+ * 与上一次比对，得出三类变化。
+ *
+ * ★ 判"变了"的**唯一依据是 `fp`**（`mtime · sha256 前 8 位`）：只 `touch` 过也算一次
+ *   "动过"（指纹里带着 mtime，那正是要的）；内容与时间都没变的文件绝不会进清单。
+ *
+ * ⚠️ 顺序有讲究：按路径排序，两次跑出来的清单可以直接用眼比。
+ */
+export function diffKbFiles(prev: KbState | null, next: KbScan): KbDiff {
+  const prevFiles = prev?.files ?? {}
+  const added: string[] = []
+  const changed: string[] = []
+  const deleted: string[] = []
+  for (const [rel, record] of Object.entries(next.files)) {
+    const before = prevFiles[rel]
+    if (before === undefined) added.push(rel)
+    else if (before.fp !== record.fp) changed.push(rel)
+  }
+  for (const rel of Object.keys(prevFiles)) {
+    if (next.files[rel] === undefined) deleted.push(rel)
+  }
+  return {
+    added: added.sort(),
+    changed: changed.sort(),
+    deleted: deleted.sort(),
+  }
+}
+
+/**
+ * 把异常压成一句**不带路径**的话。
+ *
+ * ★ 这里不抄 `err.message`：Node 的错误信息里带着**绝对路径**
+ *   （`ENOENT: no such file or directory, scandir '/Users/x/notes'`），而这些句子会
+ *   原样进那段话、进聊天记录——那正好是这段文案立过的规矩"不写绝对路径"。所以只认
+ *   错误码，再配一句人话。
+ */
+function shortReason(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : ''
+  if (code === 'ENOENT') return '不存在'
+  if (code === 'EACCES' || code === 'EPERM') return '没有权限'
+  if (code === 'EISDIR') return '这是个目录'
+  if (code === 'ELOOP') return '符号链接成环'
+  return code === '' ? '读不了' : code
+}

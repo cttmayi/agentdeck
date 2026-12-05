@@ -1,21 +1,34 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
-import { kbCommand, kbPhaseOf, parseExtensions } from './index.ts'
+import { kbCommand, kbPhaseOf, parseExtensions, type KbFacts } from './index.ts'
 import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, renderKbPrompt } from './template.ts'
 
 /*
- * `/kb` 的三件事：后缀怎么解析、**相位怎么判**（代码判，2026-12 修订）、
- * 以及那段话里必须有什么 / 不许有什么。
+ * `/kb` 的四件事：后缀怎么解析、**相位怎么判**（代码判）、**那句文案里必须有什么 /
+ * 不许有什么**、以及"建库→更新→再更新"这一串在盘上真的换说法。
  *
- * ⚠️ 相位判断是真的碰盘（一次 `stat`），所以这里用仓库内的临时目录夹具
- *   （`testing/tmp.ts`，落点 `.cache/test-tmp`；测试里不许用系统 tmp）。
+ * ⚠️ 相位与差集是真的碰盘（`existsSync` + 走目录 + 算 `sha256`），所以这里用仓库内的
+ *   临时目录夹具（`testing/tmp.ts`，落点 `.cache/test-tmp`；测试里不许用系统 tmp）。
  */
 
-const BUILD = renderKbPrompt({ phase: 'build', extensions: ['md'] })
-const UPDATE = renderKbPrompt({ phase: 'update', extensions: ['md'] })
+/** 一份最小的事实集合（模板测试不该为了看一句话而去造一整个目录）。 */
+function facts(overrides: Partial<KbFacts> = {}): KbFacts {
+  return {
+    phase: 'build',
+    extensions: ['md'],
+    files: {
+      '201903/a.md': { size: 10, fp: '2025-03-14T10:22:31 · 1a2b3c4d' },
+      '201904/b.md': { size: 20, fp: '2025-03-15T11:33:44 · deadbeef' },
+    },
+    diff: { added: ['201903/a.md', '201904/b.md'], changed: [], deleted: [] },
+    skipped: [],
+    truncated: false,
+    ...overrides,
+  }
+}
 
 describe('parseExtensions：后缀参数怎么解析', () => {
   test('不给参数 ⇒ 默认 md', () => {
@@ -40,15 +53,14 @@ describe('parseExtensions：后缀参数怎么解析', () => {
 
   /*
    * ★ 清理后为空的项要丢掉，全空才退回默认。
-   *   反例（这条测试挡的就是它）：`/kb ,,,` 被当成"一个后缀都没给"⇒ 退回 md；
-   *   而 `/kb ,txt` 应该只收 txt，不该把逗号当成"md"。
+   *   反例（这条挡的就是它）：`/kb ,txt` 被当成"md + 空"或把逗号当成后缀。
    */
   test('垃圾项丢掉；全垃圾才退回默认', () => {
     assert.deepEqual(parseExtensions(',txt'), ['txt'])
     assert.deepEqual(parseExtensions(',,,, '), [...KB_DEFAULT_EXTENSIONS])
   })
 
-  /* 后缀会拼进那段话（随后还要筛文件），不许带着路径/引号这类字符过去 */
+  /* 后缀会拼进那段话（随后还要用它筛文件），不许带着路径/引号这类字符过去 */
   test('只留字母数字：斜杠、点点、引号一律剔掉', () => {
     assert.deepEqual(parseExtensions('../../etc/passwd'), ['etcpasswd'])
     assert.deepEqual(parseExtensions('"md"'), ['md'])
@@ -67,8 +79,7 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
   }
 
   test('还没有 INDEX.md ⇒ 建库', async () => {
-    const dir = await tmp('kb-phase-empty')
-    assert.equal(kbPhaseOf(dir), 'build')
+    assert.equal(kbPhaseOf(await tmp('kb-phase-empty')), 'build')
   })
 
   /* 只有目录、没有那份文件 ⇒ 仍然算"没有库"（不许把空目录当成库） */
@@ -86,8 +97,8 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
   })
 
   /*
-   * ⚠️ 判相位**不读内容**：一个空文件、一个写坏了的表都算"有库"。
-   *   内容对不对是智能体的事（平台不校验产出）；这里只回答"这一趟该建还是该更"。
+   * ⚠️ 判相位**不读内容**：空文件、写坏了的表都算"有库"。内容对不对是智能体的事
+   *   （平台不校验产出）；这里只回答"这一趟该建还是该更"。
    */
   test('INDEX.md 内容是什么都不影响判定（平台不校验产出）', async () => {
     const dir = await tmp('kb-phase-garbage')
@@ -103,31 +114,84 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
   })
 })
 
-describe('renderKbPrompt：两个相位各说各的', () => {
+describe('renderKbPrompt：三个相位各说各的', () => {
+  /* ★ 发出去的那一份**只讲这一轮该怎么做**，不写另一支的做法 */
+  test('建库那份：说建库、给全量清单与指纹，不讲更新相位', () => {
+    const text = renderKbPrompt(facts())
+    assert.match(text, /这次是\*\*建库\*\*/)
+    assert.match(text, /口径内共 \*\*2 份\*\*/)
+    assert.ok(text.includes('201903/a.md  (2025-03-14T10:22:31 · 1a2b3c4d)'), '清单里要带指纹')
+    assert.ok(!text.includes('「变更」里的'), '建库那份不该带更新相位的做法')
+  })
+
+  test('更新且有变化那份：三类清单 + 指纹', () => {
+    const text = renderKbPrompt(
+      facts({
+        phase: 'update',
+        diff: { added: ['201904/b.md'], changed: ['201903/a.md'], deleted: ['201905/c.md'] },
+      }),
+    )
+    assert.match(text, /这次是\*\*更新\*\*/)
+    assert.match(text, /新增 1 \/ 变更 1 \/ 删除 1/)
+    assert.ok(text.includes('新增（这些是新的，要读、要建页）'))
+    assert.ok(text.includes('变更（这些要重读、更新对应的页）'))
+    assert.ok(text.includes('删除（这些在磁盘上没了'))
+    assert.ok(text.includes('201905/c.md'))
+    assert.ok(text.includes('201903/a.md  (2025-03-14T10:22:31 · 1a2b3c4d)'))
+    assert.match(text, /只读"新增"和"变更"的那几份/)
+  })
+
+  test('更新但没有变化那份：直说没变化，别为了有产出去动东西', () => {
+    const text = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } }))
+    assert.match(text, /本轮没有文件变化/)
+    assert.match(text, /新增 0 \/ 变更 0 \/ 删除 0/)
+    assert.ok(!text.includes('新增（这些是新的'), '没有变化就别列清单')
+  })
+
   /*
-   * ★ 2026-12 修订的核心：**发出去的那一份只讲这一轮该怎么做**。
-   *   反例（第一版就这样）：两段都写着，模型每轮都要先判一次"我在哪一段"，
-   *   而且它必然读了用不到的那一半。
+   * ★★ 安全阀：`state.json` 只是加速器，`INDEX.md` 才是"做过没做过"的记录。
+   *   上一轮被打断时平台账上已经记了那批文件 ⇒ 差集是空的，可表里根本没有那些行。
+   *   这两句要是被删掉，"被打断一次"就会变成"那批资料永远不进库"。
    */
-  test('建库那份只讲建库', () => {
-    assert.match(BUILD, /这次是\*\*建库\*\*/)
-    assert.match(BUILD, /全部按"新增"/)
-    assert.ok(!BUILD.includes('只读"新增"和"变更"'), '建库那份不该带更新相位的做法')
+  test('安全阀：表里没有行 / 指纹对不上 ⇒ 仍按新增、变更处理', () => {
+    const withChanges = renderKbPrompt(
+      facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [] } }),
+    )
+    assert.match(withChanges, /「新增」里的：表里\*\*已经有行\*\*的就不要重读/)
+    assert.match(withChanges, /「变更」里的：表里那一行的指纹\*\*已经等于\*\*/)
+    const noChanges = renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } }))
+    assert.match(noChanges, /根本没有行/)
+    assert.match(noChanges, /仍按\*\*新增\*\*处理/)
   })
 
-  test('更新那份只讲更新（只读变化的那几份）', () => {
-    assert.match(UPDATE, /这次是\*\*更新\*\*/)
-    assert.match(UPDATE, /只读"新增"和"变更"/)
-    assert.ok(!UPDATE.includes('全部按"新增"'), '更新那份不该带建库相位的做法')
+  test('撞到上限要如实说，不假装列全了', () => {
+    const many: KbFacts['files'] = {}
+    for (let i = 0; i < 500; i++) many[`f/${i}.md`] = { size: 1, fp: '2025-01-01T00:00:00 · aaaaaaaa' }
+    const text = renderKbPrompt(facts({ files: many, truncated: true }))
+    assert.match(text, /还有 100 份没有列出/)
+    assert.match(text, /没走完/)
+    assert.match(text, /5000 份/)
+  })
+
+  test('跳过的逐条给原因（最多 20 条，超过了也说清）', () => {
+    const skipped = Array.from({ length: 25 }, (_, i) => ({ rel: `x${i}.md`, reason: '太大（9000 KB），没有算指纹' }))
+    const text = renderKbPrompt(facts({ skipped }))
+    assert.match(text, /平台没算指纹的/)
+    assert.ok(text.includes('x0.md：太大'))
+    assert.match(text, /还有 5 份同样的原因/)
   })
 
   /*
-   * ★ 使用者同一条修订的另一半：「尽量用相对逻辑而不是绝对路径」。
-   *   这条判据盯的是**它真的能做到**——文案里不出现任何绝对路径，
-   *   而一切路径都以 `.agentdeck/kb` 起头（执行这一轮的进程 cwd 就是资料根目录）。
+   * ★ 使用者那条修订的另一半：「尽量用相对逻辑而不是绝对路径」。
+   *   这条判据盯的是**它真的做到了**——文案里没有绝对路径，一切路径都从 `.agentdeck/kb` 起头。
    */
   test('全部路径写相对形式：没有绝对路径、都以 .agentdeck/kb 起头', () => {
-    for (const text of [BUILD, UPDATE]) {
+    const texts = [
+      renderKbPrompt(facts()),
+      renderKbPrompt(facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [] } })),
+      renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [] } })),
+    ]
+    for (const text of texts) {
       assert.ok(!/(^|[\s`（])\/(Users|Volumes|home|tmp|var|private|opt|mnt|root)\//.test(text), '出现了绝对路径')
       assert.ok(!/[A-Z]:\\/.test(text), '出现了 Windows 绝对路径')
       assert.ok(text.includes(KB_DIR), '知识库目录要写成相对形式')
@@ -135,32 +199,34 @@ describe('renderKbPrompt：两个相位各说各的', () => {
   })
 
   test('后缀进文案（默认 .md，多份用顿号连）', () => {
-    assert.match(BUILD, /\.md。/)
-    const two = renderKbPrompt({ phase: 'update', extensions: ['md', 'txt'] })
+    assert.match(renderKbPrompt(facts()), /\.md。/)
+    const two = renderKbPrompt(facts({ extensions: ['md', 'txt'] }))
     assert.ok(two.includes('.md、.txt'))
   })
 
-  test('指纹的格式写在文案里（否则"变了"这件事没法算）', () => {
-    for (const text of [BUILD, UPDATE]) {
+  test('指纹格式与 INDEX.md 的规定写在文案里（两边必须是同一串）', () => {
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.match(text, /sha256 前 8 位/)
       assert.ok(text.includes('·'))
+      assert.match(text, /这一列以上面平台给的为准，逐字照抄/)
     }
   })
 
   /* 五条页头是硬要求，缺一行这页就不能算合格 */
   test('页头五行齐全', () => {
-    for (const field of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Updated:']) {
-      assert.ok(BUILD.includes(`> ${field}`), `页头缺少 ${field}`)
-      assert.ok(UPDATE.includes(`> ${field}`), `页头缺少 ${field}`)
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
+      for (const field of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Updated:']) {
+        assert.ok(text.includes(`> ${field}`), `页头缺少 ${field}`)
+      }
     }
   })
 
   /*
-   * ⚠️ 这几条是那次实验（86/132 篇照抄）之后写进去的硬规矩，属于本功能存在
-   *   理由的一部分：没有它们，产出就是一份"原文的副本 + 一份假索引"。
+   * ⚠️ 这几条是那次实验（86/132 篇照抄）之后写进去的硬规矩，属于本功能存在理由的一
+   *   部分：没有它们，产出就是"原文的副本 + 一份假索引"。
    */
   test('反照抄的三条硬规矩在文案里', () => {
-    for (const text of [BUILD, UPDATE]) {
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.match(text, /不是一份资料一页/)
       assert.match(text, /不许抄原文的首句/)
       assert.match(text, /不许把原文整段搬进来/)
@@ -168,59 +234,104 @@ describe('renderKbPrompt：两个相位各说各的', () => {
   })
 
   test('出处写相对资料根目录、不许越界', () => {
-    for (const text of [BUILD, UPDATE]) {
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.match(text, /相对资料根目录/)
       assert.ok(text.includes('不写 `../`'))
     }
   })
 
-  test('没有变化时要说出来（不许为了有产出而动东西）', () => {
-    assert.match(UPDATE, /本轮没有文件变化/)
-  })
-
-  /* 知识库目录是使用者的地盘：智能体不许删 */
-  test('明确不许删知识库目录（重建是使用者的决定）', () => {
-    for (const text of [BUILD, UPDATE]) {
+  /* 知识库目录是使用者的地盘：智能体不许删；账本是平台的地盘：智能体不许改 */
+  test('两个"不许动"都写着：知识库目录不许删、state.json 不许写', () => {
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
       assert.ok(text.includes(`你不要删 ${KB_DIR}/`))
+      assert.ok(text.includes(`${KB_DIR}/state.json 是**平台自己维护的账本**`))
     }
   })
 
   test('收尾自报那一节在两个相位都在', () => {
-    for (const text of [BUILD, UPDATE]) assert.match(text, /收尾必须自报/)
+    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
+      assert.match(text, /收尾必须自报/)
+    }
   })
 })
 
-describe('kbCommand：命令本体', () => {
+describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
+  const dirs: string[] = []
+  after(async () => {
+    for (const dir of dirs) await cleanup(dir)
+  })
+  async function workspace(name: string): Promise<string> {
+    const dir = await makeTempDir(name)
+    dirs.push(dir)
+    await mkdir(join(dir, '201903'), { recursive: true })
+    await writeFile(join(dir, '201903/a.md'), '# a\n', 'utf8')
+    return dir
+  }
+  async function markBuilt(root: string): Promise<void> {
+    await mkdir(join(root, KB_DIR), { recursive: true })
+    await writeFile(join(root, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
+  }
+
   test('命令词与用法', () => {
     assert.equal(kbCommand.name, 'kb')
     assert.equal(kbCommand.usage, '/kb [后缀]')
   })
 
-  const dirs: string[] = []
-  after(async () => {
-    for (const dir of dirs) await cleanup(dir)
-  })
-
   /*
-   * ★ 端到端的那一跳到这儿收尾：命令自己把相位判出来（不是"要求智能体去判"），
-   *   而且**文案里不出现这个绝对路径**。
+   * ★ 端到端的第一跳：空目录 ⇒ 拿到"建库"那份、清单里有那一份的指纹，
+   *   而且**文案里不出现这个绝对路径**（工作目录不进文案）。
    */
-  test('空目录 ⇒ 拿到"建库"那份，且不泄露绝对路径', async () => {
-    const dir = await makeTempDir('kb-command-build')
-    dirs.push(dir)
+  test('空目录 ⇒ 建库那份 + 指纹入清单，且不泄露绝对路径', async () => {
+    const dir = await workspace('kb-command-build')
     const text = await kbCommand.build('', { workDir: dir })
     assert.match(text, /这次是\*\*建库\*\*/)
+    assert.match(text, /口径内共 \*\*1 份\*\*/)
+    assert.match(text, /201903\/a\.md  \(.+ · [0-9a-f]{8}\)/)
     assert.ok(!text.includes(dir), '文案里不该有绝对路径')
   })
 
-  test('已建过库 ⇒ 拿到"更新"那份', async () => {
-    const dir = await makeTempDir('kb-command-update')
-    dirs.push(dir)
-    await mkdir(join(dir, KB_DIR), { recursive: true })
-    await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
-    const text = await kbCommand.build('md,txt', { workDir: dir })
-    assert.match(text, /这次是\*\*更新\*\*/)
-    assert.ok(text.includes('.md、.txt'))
-    assert.ok(!text.includes(dir))
+  /*
+   * ★★ 这一条是整件事的关键：**同一句 `/kb`、只因为盘上多了/改了文件，说法就变**。
+   *   建库那一趟之后（智能体写出了 INDEX.md，平台也记下了账），再跑一次应该是
+   *   "没有变化"；改一份是"变更 1"；删一份是"删除 1"。中间全部由代码算出来。
+   */
+  test('★★ 建库 → 没有变化 → 变更 → 删除（差集一次一次落到位）', async () => {
+    const dir = await workspace('kb-command-diff')
+
+    // ① 建库（这时平台把账本记下：1 份）
+    const first = await kbCommand.build('', { workDir: dir })
+    assert.match(first, /这次是\*\*建库\*\*/)
+
+    // 智能体"做完"了：写出 INDEX.md（这里只造一个文件，内容平台不看）
+    await markBuilt(dir)
+
+    // ② 什么都没动 ⇒ 本轮没有文件变化
+    const second = await kbCommand.build('', { workDir: dir })
+    assert.match(second, /这次是\*\*更新\*\*/)
+    assert.match(second, /本轮没有文件变化/)
+
+    // ③ 改一份 ⇒ 变更 1（时间与内容一起变，指纹才变）
+    await writeFile(join(dir, '201903/a.md'), '# a（改过）\n', 'utf8')
+    await utimes(join(dir, '201903/a.md'), new Date(), new Date())
+    const third = await kbCommand.build('', { workDir: dir })
+    assert.match(third, /新增 0 \/ 变更 1 \/ 删除 0/)
+    assert.ok(third.includes('变更（这些要重读'))
+
+    // ④ 删一份 ⇒ 删除 1
+    await rm(join(dir, '201903/a.md'))
+    const fourth = await kbCommand.build('', { workDir: dir })
+    assert.match(fourth, /新增 0 \/ 变更 0 \/ 删除 1/)
+    assert.ok(fourth.includes('201903/a.md'))
+  })
+
+  test('后缀参数真的会筛文件（而不是只写进文案）', async () => {
+    const dir = await workspace('kb-command-ext')
+    await writeFile(join(dir, '201903/a.txt'), 'txt\n', 'utf8')
+    const md = await kbCommand.build('', { workDir: dir })
+    assert.match(md, /口径内共 \*\*1 份\*\*/)
+    const txt = await kbCommand.build('txt', { workDir: dir })
+    assert.match(txt, /口径内共 \*\*1 份\*\*/)
+    const both = await kbCommand.build('md,txt', { workDir: dir })
+    assert.match(both, /口径内共 \*\*2 份\*\*/)
   })
 })

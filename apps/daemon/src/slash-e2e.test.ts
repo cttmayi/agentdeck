@@ -210,9 +210,14 @@ describe('POST /api/slash/expand：展开', () => {
    *   就换了说法**——那正是"由代码判"的全部意义（模型不用猜、也不会猜错）。
    */
   test('★★ 盘上有没有 INDEX.md ⇒ 建库 / 更新（同一句命令，两种说法）', async () => {
+    // 目录里先放一份资料：这样"更新"那份才有清单可列（空目录只会说"没有变化"）
+    await writeFile(join(notesDir, '第一篇.md'), '# 第一篇\n', 'utf8')
+
     const before = await expand('/kb')
     const beforePrompt = (before.body as { prompt: string }).prompt
     assert.match(beforePrompt, /这次是\*\*建库\*\*/)
+    assert.match(beforePrompt, /口径内共 \*\*1 份\*\*/)
+    assert.ok(beforePrompt.includes('第一篇.md'), '建库那份要列出这一份')
     assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
 
     await mkdir(join(notesDir, '.agentdeck/kb'), { recursive: true })
@@ -221,11 +226,21 @@ describe('POST /api/slash/expand：展开', () => {
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt
     assert.match(afterPrompt, /这次是\*\*更新\*\*/)
-    assert.match(afterPrompt, /只读"新增"和"变更"/)
+    /* 建库那一趟平台已经把账记上了 ⇒ 这一趟没有变化；但安全阀那句仍然在 */
+    assert.match(afterPrompt, /本轮没有文件变化/)
+    assert.match(afterPrompt, /仍按\*\*新增\*\*处理/)
 
-    // 收尾：把这条对话的"库"删掉，后面的用例看到的仍然是一间空目录
+    /* 再改一份 ⇒ 差集里就出现它（这时才是"只读新增和变更"那份文案） */
+    await writeFile(join(notesDir, '第一篇.md'), '# 第一篇（改过）\n', 'utf8')
+    const changed = await expand('/kb')
+    const changedPrompt = (changed.body as { prompt: string }).prompt
+    assert.match(changedPrompt, /变更 1/)
+    assert.match(changedPrompt, /只读"新增"和"变更"/)
+
+    // 收尾：把这条对话的"库"和那份资料都删掉，后面的用例看到的仍是一间空目录
     // （一条用例不许把状态留给下一条，否则判据之间会长出看不见的依赖）
     await rm(join(notesDir, '.agentdeck'), { recursive: true, force: true })
+    await rm(join(notesDir, '第一篇.md'), { force: true })
   })
 
   test('命令词大小写不分（与界面同一口径）', async () => {
