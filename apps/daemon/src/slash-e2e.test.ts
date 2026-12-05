@@ -7,6 +7,7 @@ import {
   type AgentSession,
   type ExecOptions,
 } from '@agentdeck/agent-core'
+import { execFileSync } from 'node:child_process'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
@@ -259,12 +260,26 @@ describe('POST /api/slash/expand：展开', () => {
     await mkdir(join(notesDir, '.agentdeck/kb/wiki'), { recursive: true })
     await writeFile(join(notesDir, '.agentdeck/kb/wiki/index.md'), '# 知识库索引\n', 'utf8')
 
+    /*
+     * ★★ D442：账本记的是**已进库**，而记账是智能体的活（`platform/mark.mjs`）。
+     *   所以建库那一趟之后 —— **还没记账** —— 这一趟仍然会说"新增 1"。
+     *   这不是 bug，正是 D442 想要的真相：平台看到过 ≠ 进库过。
+     */
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt
     assert.match(afterPrompt, /这次是\*\*更新\*\*/)
-    /* 建库那一趟平台已经把账记上了 ⇒ 这一趟没有变化；但安全阀那句仍然在 */
-    assert.match(afterPrompt, /本轮没有文件变化/)
-    assert.match(afterPrompt, /仍按\*\*新增\*\*处理/)
+    assert.match(afterPrompt, /新增 1 \/ 变更 0 \/ 删除 0/, '没记账 ⇒ 仍算新增')
+    assert.match(afterPrompt, /差集比的是\*\*账本里的"已进库"\*\*/)
+
+    /* 智能体真去记账（真跑那支笔）⇒ 这一趟就没有变化了 */
+    const markPath = join(notesDir, '.agentdeck/kb/platform/mark.mjs')
+    assert.ok(await stat(markPath).then(() => true, () => false), '记账脚本也要落在 .agentdeck/kb/platform/')
+    execFileSync(process.execPath, [markPath, '--files', '第一篇.md'], { encoding: 'utf8' })
+
+    const marked = await expand('/kb')
+    const markedPrompt = (marked.body as { prompt: string }).prompt
+    assert.match(markedPrompt, /本轮没有文件变化/)
+    assert.match(markedPrompt, /记了假账/)
 
     /* 再改一份 ⇒ 差集里就出现它（这时才是"只读新增和变更"那份文案） */
     await writeFile(join(notesDir, '第一篇.md'), '# 第一篇（改过）\n', 'utf8')

@@ -5,10 +5,20 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { makeTempDir, cleanup } from '../../testing/tmp.ts'
-import { KB_CHECK_REL, KB_GUIDE_REL, KB_LIST_REL, KB_STAMP_REL, ensureKbPlatformFiles, kbPlatformFileText } from './platform-files.ts'
+import {
+  KB_CHECK_REL,
+  KB_GUIDE_REL,
+  KB_LIST_REL,
+  KB_MARK_REL,
+  KB_STAMP_REL,
+  ensureKbPlatformFiles,
+  kbPlatformFileText,
+} from './platform-files.ts'
 import { KB_CHECK_SCRIPT } from './check-script.ts'
 import { KB_LIST_SCRIPT } from './list-script.ts'
+import { KB_MARK_SCRIPT } from './mark-script.ts'
 import { KB_STAMP_SCRIPT } from './stamp-script.ts'
+import { collectKbFacts } from './index.ts'
 import { scanKbTree, writeKbState } from './state.ts'
 import { renderKbGuide } from './template.ts'
 
@@ -94,10 +104,12 @@ describe('平台文件落盘', () => {
     assert.equal(await readFile(join(root, KB_CHECK_REL), 'utf8'), expected.check)
     assert.equal(await readFile(join(root, KB_STAMP_REL), 'utf8'), expected.stamp)
     assert.equal(await readFile(join(root, KB_LIST_REL), 'utf8'), expected.list)
+    assert.equal(await readFile(join(root, KB_MARK_REL), 'utf8'), expected.mark)
     assert.equal(expected.guide, renderKbGuide())
     assert.equal(expected.check, KB_CHECK_SCRIPT)
     assert.equal(expected.stamp, KB_STAMP_SCRIPT)
     assert.equal(expected.list, KB_LIST_SCRIPT)
+    assert.equal(expected.mark, KB_MARK_SCRIPT)
   })
 
   test('★ 内容没变 ⇒ 不重写（mtime 不动）；内容变了 ⇒ 覆盖成新版', async () => {
@@ -309,8 +321,13 @@ describe('指纹盖章脚本（真跑）', () => {
  *   `Sources` 只提到 132 份 ⇒ **266 份从没进过库**，而当时的 `check.mjs` 只查"索引 ↔ 页"，
  *   一句话都不会说。提示词里那条安全阀（"没被任何页提到 ⇒ 按新增处理"）因此没有机器证据。
  */
-describe('覆盖对账：资料有没有进库（D440）', () => {
-  async function seedWithLedger(root: string, extra: readonly string[]): Promise<void> {
+describe('覆盖对账：资料有没有进库（D440 / D442 双向核对）', () => {
+  /** 写账本 + 按需把若干份标成"已进库"（指纹取快照里那份，与 `mark.mjs` 同一口径）。 */
+  async function seedWithLedger(
+    root: string,
+    extra: readonly string[],
+    ingestedRels: readonly string[] = [],
+  ): Promise<void> {
     await seedKb(root)
     ensureKbPlatformFiles(root)
     for (const rel of extra) {
@@ -319,23 +336,47 @@ describe('覆盖对账：资料有没有进库（D440）', () => {
     }
     const scan = await scanKbTree(root, ['md'])
     await writeKbState(root, scan, ['md'])
+    if (ingestedRels.length > 0) {
+      const statePath = join(root, '.agentdeck/kb/state.json')
+      const state = JSON.parse(await readFile(statePath, 'utf8')) as {
+        files: Record<string, { fp: string }>
+        ingested?: Record<string, { fp: string; at: string }>
+      }
+      state.ingested = state.ingested ?? {}
+      for (const rel of ingestedRels) {
+        const fp = state.files[rel]?.fp ?? ''
+        if (fp.length > 0) state.ingested[rel] = { fp, at: '2026-01-01T00:00:00' }
+      }
+      await writeFile(statePath, JSON.stringify(state, null, 2), 'utf8')
+    }
   }
 
-  test('★★ 账本里有、但没有任何页提到 ⇒ 报出来（缺口不能是静默的）', async () => {
+  test('★★ 扫描看到、账上没记 ⇒ 「还没进库」点名（缺口不能是静默的）', async () => {
     const root = await workdir('kb-cover-missing')
     await seedWithLedger(root, ['notes/b.md', 'notes/c.md'])
     const out = runCheck(root)
-    assert.match(out, /还没进库（账本里有、但没有任何一页的 Sources 提到 ⇒ 按新增处理）：2/)
+    assert.match(out, /还没进库（这次扫描看到、账上既没进库也没跳过 ⇒ 按新增处理）：3/)
     assert.match(out, /notes\/b\.md/)
     assert.match(out, /notes\/c\.md/)
-    assert.match(out, /要么这一轮读进去，要么在自报里说清为什么还没进/)
+    assert.match(out, /完了用 mark\.mjs 记账/)
   })
 
-  test('★★ 全都进过库 ⇒ 这一档是「无」', async () => {
+  test('★★ 账上记了进库、却没有任何页提到 ⇒ 「记了假账」（这是 D442 双向核对的价值）', async () => {
+    const root = await workdir('kb-cover-falseclaim')
+    /* notes/a.md 被页头 Sources 提到 ⇒ 可以记账；notes/b.md 没有任何页提到 ⇒ 记了就是假账 */
+    await seedWithLedger(root, ['notes/b.md', 'notes/c.md'], ['notes/a.md', 'notes/b.md'])
+    const out = runCheck(root)
+    assert.match(out, /记了假账（账上写了"已进库"、但没有任何一页的 Sources 提到）：1/)
+    assert.match(out, /notes\/b\.md/)
+    assert.ok(!out.includes('· notes/a.md') || out.indexOf('· notes/a.md') > out.indexOf('记了假账'), 'a.md 有页，不该算假账')
+  })
+
+  test('★★ 全都进过库 ⇒ 还没进库与假账都是「无」', async () => {
     const root = await workdir('kb-cover-full')
-    await seedWithLedger(root, [])
+    await seedWithLedger(root, [], ['notes/a.md'])
     const out = runCheck(root)
     assert.match(out, /还没进库（.*）：无/)
+    assert.match(out, /记了假账（.*）：无/)
   })
 
   test('★ Sources 里写了账本没有的路径 ⇒ 建议修里点名（多半是路径写错或不在后缀范围）', async () => {
@@ -429,5 +470,105 @@ describe('清单脚本（真跑）', () => {
     const imports = [...KB_LIST_SCRIPT.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '')
     for (const spec of imports) assert.ok(spec.startsWith('node:'), `清单脚本 import 了非内置模块：${spec}`)
     assert.ok(!KB_LIST_SCRIPT.includes('@agentdeck'), '清单脚本不许引用本仓库的包')
+  })
+})
+
+/*
+ * ★★ D442：记账脚本——**智能体唯一的笔**。它写账本的 `ingested` / `skipped`，
+ *   这两本就是下一趟"只读变化过的那几份"的基线。判据全都真跑脚本、看真账。
+ */
+describe('记账脚本（真跑）', () => {
+  async function seed(root: string, files: readonly string[]): Promise<void> {
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    for (const rel of files) {
+      await mkdir(join(root, rel, '..'), { recursive: true })
+      await writeFile(join(root, rel), '# 资料\n', 'utf8')
+    }
+    const scan = await scanKbTree(root, ['md'])
+    await writeKbState(root, scan, ['md'])
+  }
+
+  function runMark(root: string, ...args: string[]): string {
+    return execFileSync(process.execPath, [join(root, KB_MARK_REL), ...args], { encoding: 'utf8' })
+  }
+
+  async function ledgerOf(root: string): Promise<{
+    files: Record<string, { fp: string }>
+    ingested?: Record<string, { fp: string; at: string }>
+    skipped?: Record<string, { reason: string; at: string }>
+  }> {
+    return JSON.parse(await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8'))
+  }
+
+  test('★★ `--files` 记账：指纹取的是快照里那份（不重新算），并在下一趟差集里生效', async () => {
+    const root = await workdir('kb-mark-files')
+    await seed(root, ['notes/b.md'])
+    const before = await ledgerOf(root)
+    const out = runMark(root, '--files', 'notes/a.md', 'notes/b.md')
+    assert.match(out, /这次记上 2 条/)
+    const after = await ledgerOf(root)
+    assert.equal(after.ingested?.['notes/a.md']?.fp, before.files['notes/a.md']?.fp, '指纹要照抄快照')
+    assert.match(after.ingested?.['notes/a.md']?.at ?? '', /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
+
+    /* ★ 记完之后、等索引也在 ⇒ 更新相位的差集就没有"新增"了（这是整件事的收益） */
+    await writeFile(join(root, '.agentdeck/kb/wiki/index.md'), '# 知识库索引\n', 'utf8')
+    const again = await collectKbFacts(root, '')
+    assert.equal(again.phase, 'update')
+    assert.deepEqual(again.diff.added, [], '记过账的不该再算新增')
+  })
+
+  test('★★ `--skip` 记账：以后不再回到待处理；`--unskip` 撤回来', async () => {
+    const root = await workdir('kb-mark-skip')
+    await seed(root, [])
+    await writeFile(join(root, 'notes/旧闻.md'), '# 旧闻\n', 'utf8')
+    /* 快照里先要有它 */
+    await collectKbFacts(root, '')
+    const out = runMark(root, '--skip', 'notes/旧闻.md', '--reason', '时事，不入库')
+    assert.match(out, /这次记上 1 条/)
+    assert.match((await ledgerOf(root)).skipped?.['notes/旧闻.md']?.reason ?? '', /时事，不入库/)
+
+    const facts = await collectKbFacts(root, '')
+    assert.ok(!facts.diff.added.includes('notes/旧闻.md'), '跳过的不该再回到新增')
+
+    runMark(root, '--unskip', 'notes/旧闻.md')
+    const back = await collectKbFacts(root, '')
+    assert.ok(back.diff.added.includes('notes/旧闻.md'), '撤回来之后就还是待处理')
+  })
+
+  test('★★ 不在快照里的路径 ⇒ 拒绝并报出来（不许往账上写不认识的东西）', async () => {
+    const root = await workdir('kb-mark-unknown')
+    await seed(root, [])
+    const out = runMark(root, '--files', 'notes/不存在.md')
+    assert.match(out, /没记的（只报不写，你自己看）/)
+    assert.match(out, /不在这次的快照里/)
+    assert.equal(Object.keys((await ledgerOf(root)).ingested ?? {}).length, 0)
+  })
+
+  test('★★ `--from-pages`：旧库按页头 Sources 补账（那 266 份没进库的仍然照旧显示）', async () => {
+    const root = await workdir('kb-mark-frompages')
+    await seed(root, ['notes/b.md', 'notes/c.md'])
+    /* 只有 notes/a.md 在页头 Sources 里（seedKb 造的那一页） */
+    const out = runMark(root, '--from-pages')
+    assert.match(out, /这次记上 1 条/)
+    const ingested = Object.keys((await ledgerOf(root)).ingested ?? {})
+    assert.deepEqual(ingested, ['notes/a.md'], '只按页里真提到的那些补账')
+  })
+
+  test('★ `--status` 只看账，不改盘', async () => {
+    const root = await workdir('kb-mark-status')
+    await seed(root, ['notes/b.md'])
+    const before = await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8')
+    const out = runMark(root, '--status')
+    assert.match(out, /快照（这次扫描看到）  2 份/)
+    assert.match(out, /已进库                0 份/)
+    assert.match(out, /待处理（还没进库）    2 份/)
+    assert.equal(await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8'), before)
+  })
+
+  test('★ 记账脚本自包含：只 import node 内置模块', () => {
+    const imports = [...KB_MARK_SCRIPT.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '')
+    for (const spec of imports) assert.ok(spec.startsWith('node:'), `记账脚本 import 了非内置模块：${spec}`)
+    assert.ok(!KB_MARK_SCRIPT.includes('@agentdeck'), '记账脚本不许引用本仓库的包')
   })
 })

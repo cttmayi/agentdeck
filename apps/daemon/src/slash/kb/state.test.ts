@@ -144,19 +144,44 @@ describe('diffKbFiles：三类变化', () => {
     for (const [rel, fp] of Object.entries(files)) out[rel] = { size: 1, fp }
     return { files: out, skipped: [], truncated: false }
   }
+  /*
+   * ★★ D442：基线是**已进库**（`ingested` + `skipped`），不是上一次的磁盘快照。
+   *   夹具因此造的是"哪些进过库"——这和旧夹具（拿 files 当基线）不是一回事：
+   *   平台看到过 ≠ 智能体做完过。
+   */
+  const ledger = (ingested: Record<string, string>, skipped: Record<string, string> = {}) => ({
+    version: 1 as const,
+    generatedAt: '',
+    extensions: ['md'],
+    files: scan(ingested).files,
+    ingested: Object.fromEntries(Object.entries(ingested).map(([rel, fp]) => [rel, { fp, at: '2026-01-01T00:00:00' }])),
+    skipped: Object.fromEntries(Object.entries(skipped).map(([rel]) => [rel, { reason: '看过、不入库', at: '2026-01-01T00:00:00' }])),
+  })
 
   test('第一次（没有账本）⇒ 全是新增', () => {
     const diff = diffKbFiles(null, scan({ 'a.md': 'f1', 'b.md': 'f2' }))
     assert.deepEqual(diff, { added: ['a.md', 'b.md'], changed: [], deleted: [], outOfScope: [] })
   })
 
+  /*
+   * ★★ 这一条是 D442 的核心：**平台看到过、但智能体没记账 ⇒ 仍然算新增**。
+   *   旧实现（拿 `prev.files` 当基线）在这里会说"没有变化"——上一趟被打断就永远补不回来了。
+   */
+  test('★★ 平台快照里有、但账本里没记 ⇒ 仍是新增（这是"账本说做过≠真做过"的解药）', () => {
+    const prev = { ...ledger({}), files: scan({ 'a.md': 'f1' }).files }
+    const diff = diffKbFiles(prev, scan({ 'a.md': 'f1' }))
+    assert.deepEqual(diff.added, ['a.md'], '看到过不等于做完过')
+  })
+
+  test('★ `--skip` 过的按路径粘住：不再回到待处理', () => {
+    const prev = ledger({}, { 'n.md': 'f1' })
+    const diff = diffKbFiles(prev, scan({ 'a.md': 'f1', 'n.md': 'f1' }))
+    assert.deepEqual(diff.added, ['a.md'])
+    assert.ok(!diff.added.includes('n.md'), '跳过过的别再提')
+  })
+
   test('指纹变了算变更、不见了算删除、多出来算新增', () => {
-    const prev = {
-      version: 1 as const,
-      generatedAt: '',
-      extensions: ['md'],
-      files: scan({ 'a.md': 'f1', 'b.md': 'f2' }).files,
-    }
+    const prev = ledger({ 'a.md': 'f1', 'b.md': 'f2' })
     const diff = diffKbFiles(prev, scan({ 'a.md': 'f1', 'b.md': 'f2-NEW', 'c.md': 'f3' }))
     assert.deepEqual(diff, { added: ['c.md'], changed: ['b.md'], deleted: [], outOfScope: [] })
 
@@ -170,12 +195,7 @@ describe('diffKbFiles：三类变化', () => {
    *   把好页标成 Outdated，而硬规矩写的是"范围缩小 ⇒ 旧行保留"。
    */
   test('★★ 上次在册、这次没扫到：盘上还在 ⇒ 范围外（不是删除）', () => {
-    const prev = {
-      version: 1 as const,
-      generatedAt: '',
-      extensions: ['txt'],
-      files: scan({ 'a.txt': 'f1', 'b.txt': 'f2' }).files,
-    }
+    const prev = { ...ledger({ 'a.txt': 'f1', 'b.txt': 'f2' }), extensions: ['txt'] }
     const diff = diffKbFiles(prev, scan({ 'x.md': 'f9' }), new Set(['a.txt']))
     assert.deepEqual(diff.deleted, ['b.txt'], '盘上没了的才叫删除')
     assert.deepEqual(diff.outOfScope, ['a.txt'], '盘上还在、只是这次没看它')
@@ -184,7 +204,7 @@ describe('diffKbFiles：三类变化', () => {
 
   test('一模一样 ⇒ 三类都空（"本轮没有文件变化"就是靠它）', () => {
     const files = scan({ 'a.md': 'f1' }).files
-    const prev = { version: 1 as const, generatedAt: '', extensions: ['md'], files }
+    const prev = ledger({ 'a.md': 'f1' })
     assert.deepEqual(diffKbFiles(prev, scan({ 'a.md': 'f1' })), {
       added: [],
       changed: [],

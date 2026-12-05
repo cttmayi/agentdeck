@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
@@ -261,20 +261,27 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    *   上一轮被打断时平台账上已经记了那批文件 ⇒ 差集是空的，可页里根本没有提到它们。
    *   这几句要是被删掉，"被打断一次"就会变成"那批资料永远不进库"。
    */
-  test('安全阀：没被任何页提到 / Witnessed 对不上 ⇒ 仍按新增、变更处理', () => {
+  /*
+   * ★★ D442：账本基线从"上次扫描"改成"已进库"，这条安全阀的含义也随之变了——
+   *   从前是"平台账本可能超前，你按页推理"；现在是"账本可能**落后**（漏跑记账），
+   *   你按页把账补上"。后者是个具体动作（`mark.mjs --files`），不是让模型自己推理。
+   */
+  test('安全阀：做过的别再重读，但要把它记上账（mark --files）', () => {
     const withChanges = renderKbPrompt(
       facts({
         phase: 'update',
         diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] },
       }),
     )
-    assert.match(withChanges, /已经出现在某一页 `Sources` 里\*\*的就不要重读/)
+    assert.match(withChanges, /差集比的是\*\*账本里的"已进库"\*\*/)
+    assert.match(withChanges, /已经出现在某一页 `Sources` 里\*\*：别重读/)
+    assert.ok(withChanges.includes('mark.mjs --files'), '要把"补账"这条动作说清')
     assert.match(withChanges, /某页 `Witnessed` \*\*已经等于\*\*/)
     const noChanges = renderKbPrompt(
       facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } }),
     )
-    assert.match(noChanges, /没有被任何一页的 `Sources` 提到/)
-    assert.match(noChanges, /仍按\*\*新增\*\*处理/)
+    assert.match(noChanges, /账本里的"已进库"\*\*算的/)
+    assert.match(noChanges, /记了假账/)
   })
 
   /*
@@ -469,7 +476,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.ok(text.includes(`${KB_DIR}/${KB_PLATFORM_DIR}/`), '那段话要点名 platform/ 是平台的')
     assert.match(text, /只看、不写、不删/)
     assert.match(text, /state\.json 是平台的/)
-    assert.match(guide(), /说明书与脚本（`platform\/guide\.md`、`check\.mjs`、`stamp\.mjs`、`list\.mjs`）\*\*不要改\*\*/)
+    assert.match(guide(), /说明书与脚本（`guide\.md`、`stamp\.mjs`、`mark\.mjs`、`list\.mjs`、`check\.mjs`）\*\*不要改\*\*/)
   })
 
   test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局（说明书里）', () => {
@@ -493,7 +500,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    */
   test('★★ 说明书写清怎么用自检脚本（四档口径，含覆盖对账）', () => {
     const text = guide()
-    assert.match(text, /三个脚本（盖章 \/ 取清单 \/ 自检）/)
+    assert.match(text, /四个脚本（盖章 \/ 记账 \/ 取清单 \/ 自检）/)
     assert.ok(text.includes('platform/stamp.mjs'), '说明书要提到盖章脚本')
     assert.match(text, /「必须修」「建议修」「还没进库」「需你判断」/)
     assert.ok(text.includes('[MISSING]'), '说明书要提到 [MISSING]')
@@ -530,6 +537,24 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     await writeFile(join(root, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
   }
 
+  /**
+   * 模拟智能体干完活记账（D442）：把 `ingested` 按**当前快照的指纹**记上。
+   * 真身是 `platform/mark.mjs`（那边有真跑它的判据）；这里只测"记了账之后差集怎么变"。
+   */
+  async function markIngested(root: string, rels: readonly string[]): Promise<void> {
+    const statePath = join(root, '.agentdeck/kb/state.json')
+    const state = JSON.parse(await readFile(statePath, 'utf8')) as {
+      files: Record<string, { fp: string }>
+      ingested?: Record<string, { fp: string; at: string }>
+    }
+    state.ingested = state.ingested ?? {}
+    for (const rel of rels) {
+      const fp = state.files[rel]?.fp ?? ''
+      if (fp.length > 0) state.ingested[rel] = { fp, at: '2026-01-01T00:00:00' }
+    }
+    await writeFile(statePath, JSON.stringify(state, null, 2), 'utf8')
+  }
+
   test('命令词与用法', () => {
     assert.equal(kbCommand.name, 'kb')
     assert.equal(kbCommand.usage, '/kb [后缀]')
@@ -560,10 +585,17 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     const first = await kbCommand.build('', { workDir: dir })
     assert.match(first, /这次是\*\*建库\*\*/)
 
-    // 智能体"做完"了：写出 index.md（这里只造一个文件，内容平台不看）
+    /*
+     * 智能体"做完"了：写出 index.md（这里只造一个文件，内容平台不看）**并用 mark.mjs 记账**。
+     * ★ D442：不记账 ⇒ 下一趟还会说"新增 1"（平台看到过 ≠ 进库过）。这一条先钉住那个真相，
+     *   再钉住"记了账之后就没变化"。
+     */
     await markBuilt(dir)
+    const unmarked = await kbCommand.build('', { workDir: dir })
+    assert.match(unmarked, /新增 1 \/ 变更 0 \/ 删除 0/, '没记账 ⇒ 仍算新增（账本落后只会多花，不会漏）')
+    await markIngested(dir, ['201903/a.md'])
 
-    // ② 什么都没动 ⇒ 本轮没有文件变化
+    // ② 记过账、什么都没动 ⇒ 本轮没有文件变化
     const second = await kbCommand.build('', { workDir: dir })
     assert.match(second, /这次是\*\*更新\*\*/)
     assert.match(second, /本轮没有文件变化/)
@@ -615,8 +647,9 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     assert.match(first, /只看这些后缀的文件：\.txt/)
     assert.match(first, /口径内共 \*\*1 份\*\*/)
 
-    // 智能体做完：写出 index.md（内容平台不看）
+    // 智能体做完：写出 index.md（内容平台不看）并记账
     await markBuilt(dir)
+    await markIngested(dir, ['201903/a.txt'])
 
     // ② 换成一句"什么都没带"的 `/kb ,` ⇒ 沿用 txt
     const second = await kbCommand.build(',', { workDir: dir })

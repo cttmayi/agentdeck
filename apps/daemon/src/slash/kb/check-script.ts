@@ -113,13 +113,19 @@ for (const page of pages) pageText.set(page, readText(page) || '')
 
 /* 平台账本：它是**平台写的机器文件**（不是智能体写的自然语言），所以可以放心解析 */
 let ledger = null
+let ledgerState = {}
 try {
   const parsed = JSON.parse(readFileSync(join(KB, 'state.json'), 'utf8'))
   if (parsed && typeof parsed === 'object' && parsed.files && typeof parsed.files === 'object') {
     ledger = Object.keys(parsed.files)
+    ledgerState = parsed
   }
 } catch {
   ledger = null
+}
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 const indexText = readText(join(WIKI, 'index.md'))
@@ -207,19 +213,39 @@ for (const page of pages) {
     if (one.length > 0) covered.add(one)
   }
 }
+/*
+ * ★★ D442：账本分两本——files（平台这趟扫描的快照）与 ingested（智能体记的"已进库"）。
+ *   于是这一档能做**双向核对**，这才是它真正的价值：
+ *     · 快照里有、账上既没进库也没跳过 ⇒ **还没进库**（对照 list.mjs 的待处理）；
+ *     · 账上记了进库、却没有任何一页的 Sources 提到 ⇒ **记了假账**（要人去对）；
+ *     · 页里提到、账上却没记 ⇒ **有页没记账**（跑 mark.mjs 补上）。
+ */
 const uncovered = []
 const bogus = []
+const falseClaim = []
+const unbooked = []
 if (ledger !== null) {
+  const ingested = isRecord(ledgerState.ingested) ? ledgerState.ingested : {}
+  const skippedRegistry = isRecord(ledgerState.skipped) ? ledgerState.skipped : {}
   for (const rel of ledger) {
-    if (!covered.has(rel)) uncovered.push(rel)
+    if (!Object.hasOwn(ingested, rel) && !Object.hasOwn(skippedRegistry, rel)) uncovered.push(rel)
   }
   const known = new Set(ledger)
   for (const one of covered) {
     if (!known.has(one)) bogus.push(one)
   }
+  for (const rel of Object.keys(ingested)) {
+    if (!covered.has(rel)) falseClaim.push(rel)
+  }
+  for (const one of covered) {
+    if (known.has(one) && !Object.hasOwn(ingested, one) && !Object.hasOwn(skippedRegistry, one)) unbooked.push(one)
+  }
 }
 for (const one of bogus) {
   suggest.push('Sources 里写了、但平台账本里没有（不在这次后缀范围？路径写错？）：' + one)
+}
+for (const one of unbooked) {
+  suggest.push('页里提到了、但账上没记"已进库"（跑 mark.mjs --files <它> 补上）：' + one)
 }
 
 /* ⑤ 报告 */
@@ -238,10 +264,17 @@ if (ledger === null) {
   console.log('还没进库：查不了（读不到平台的账本 ' + toRel(join(KB, 'state.json')) + '）')
 } else {
   const more = uncovered.length > 40 ? '（只列前 40 份，还有 ' + (uncovered.length - 40) + ' 份）' : ''
-  console.log('还没进库（账本里有、但没有任何一页的 Sources 提到 ⇒ 按新增处理）：' + title(uncovered.length) + more)
+  console.log('还没进库（这次扫描看到、账上既没进库也没跳过 ⇒ 按新增处理）：' + title(uncovered.length) + more)
   for (const one of uncovered.slice(0, 40)) console.log('  · ' + one)
   if (uncovered.length > 0) {
-    console.log('  ⇒ 这些要么这一轮读进去，要么在自报里说清为什么还没进。')
+    console.log('  ⇒ 这些要么这一轮读进去（完了用 mark.mjs 记账），要么 mark.mjs --skip 标掉。')
+  }
+  const claimMore = falseClaim.length > 40 ? '（只列前 40 条，还有 ' + (falseClaim.length - 40) + ' 条）' : ''
+  console.log('')
+  console.log('记了假账（账上写了"已进库"、但没有任何一页的 Sources 提到）：' + title(falseClaim.length) + claimMore)
+  for (const one of falseClaim.slice(0, 40)) console.log('  · ' + one)
+  if (falseClaim.length > 0) {
+    console.log('  ⇒ 要么补页（并把路径写进 Sources），要么把它从账上撤掉（mark.mjs --skip 或重跑）——别留着假账。')
   }
 }
 console.log('')

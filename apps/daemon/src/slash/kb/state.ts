@@ -95,9 +95,42 @@ export interface KbState {
    *   旧版状态里没有这一项 ⇒ `null`，调用方回落到默认后缀。
    */
   extensions: string[] | null
+  /**
+   * **这次扫描看到的磁盘**（平台每趟都在展开 `/kb` 时写）。
+   *
+   * ⚠️ 它**不是**"做过没有"的依据（D442 起的语义划分）：它只说明"这一刻盘上有这些、
+   *   指纹是这个"。做过没有看 `ingested` / `skipped`。
+   */
   files: Record<string, KbFileRecord>
+  /**
+   * **已经进库**的那些（智能体用 `platform/mark.mjs` 写，D442）。
+   *
+   * ★ 为什么这个账本要由智能体写、而不是平台在展开 `/kb` 时替它写（使用者三次推到这里）：
+   *   平台在**干活之前**记账，记的只能是"我看到过"，而不是"做完了"——于是"账本说做过、
+   *   实际没做"这个不一致永远得靠页头去补（D440 的「还没进库」就是那条补丁）。
+   *   把写的时机挪到**干完之后**，账本就是真账：被打断 / 漏做 / 半途放弃，下一趟自动
+   *   重新算成"还没进库"，不需要任何推理。
+   *   ⚠️ 代价写在明处：智能体漏跑 `mark.mjs` ⇒ 账本停在旧基线 ⇒ 下一轮把做过的又当新增
+   *   （重读一遍、白花钱，但**不会漏内容**，而且 `check.mjs` 会把它报成"记了假账"）。
+   */
+  ingested: Record<string, KbIngestedRecord>
+  /** 智能体判定"看过、但不入库"的（用 `mark.mjs --skip` 记；按路径粘住，除非显式 `--unskip`）。 */
+  skipped: Record<string, KbSkippedRecord>
   /** 上一趟的报告（D441）。旧账本里没有这一项 ⇒ 省略，`list.mjs` 会如实说读不到。 */
   lastRun?: KbLastRun
+}
+
+/** 一份资料"已进库"的记录（指纹取的是**它被告诉的那个**，不是记账那一刻新算的）。 */
+export interface KbIngestedRecord {
+  fp: string
+  /** 记账的本地时间。 */
+  at: string
+}
+
+/** 一份"看过但不入库"的记录。 */
+export interface KbSkippedRecord {
+  reason: string
+  at: string
 }
 
 /** 这一趟是建库还是更新（判据在 `index.ts` 的 `kbPhaseOf`）。 */
@@ -262,6 +295,10 @@ export async function scanKbTree(
 }
 
 /** 读上一次的状态。读不出来（没写过 / 写坏了）⇒ `null`：调用方按"没有基线"处理。 */
+function isPlainRecord(value: unknown): value is Record<string, never> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export async function readKbState(workDir: string): Promise<KbState | null> {
   const root = workDir.trim()
   if (root === '') return null
@@ -277,11 +314,17 @@ export async function readKbState(workDir: string): Promise<KbState | null> {
       parsed.lastRun !== undefined && typeof parsed.lastRun === 'object' && parsed.lastRun !== null
         ? parsed.lastRun
         : undefined
+    /* 旧账本（D442 之前）没有这两本账 ⇒ 空：**不做自动迁移**。那 398 条记的是"看到过"，
+       不是"进过库"；把它们当成已进库，正好会把真正没进库的那 266 份藏起来。 */
+    const ingested = isPlainRecord(parsed.ingested) ? parsed.ingested : {}
+    const skipped = isPlainRecord(parsed.skipped) ? parsed.skipped : {}
     return {
       version: 1,
       generatedAt: String(parsed.generatedAt ?? ''),
       extensions: extensions !== null && extensions.length > 0 ? extensions : null,
       files: parsed.files,
+      ingested,
+      skipped,
       ...(lastRun === undefined ? {} : { lastRun }),
     }
   } catch {
@@ -304,12 +347,19 @@ export async function writeKbState(
 ): Promise<void> {
   const root = workDir.trim()
   if (root === '') return
+  const previous = (await readKbState(root)) ?? { ingested: {}, skipped: {} }
   const state: KbState = {
     version: 1,
     // 与指纹里的时间同一口径：本地时间，人能对着看
     generatedAt: formatLocalTime(new Date()),
     extensions: [...extensions],
     files: scan.files,
+    /*
+     * ★ 这两本是**智能体的账**（`mark.mjs` 写的）：平台每趟只更新 `files`（磁盘快照），
+     *   绝不动它们——否则"做完了没有"又变成平台替智能体猜。
+     */
+    ingested: previous.ingested,
+    skipped: previous.skipped,
     ...(lastRun === undefined ? {} : { lastRun: { at: formatLocalTime(new Date()), ...lastRun } }),
   }
   try {
@@ -335,20 +385,29 @@ export async function writeKbState(
 export function diffKbFiles(
   prev: KbState | null,
   next: KbScan,
-  /** 上一次在册、这一次没扫到的那些里，**盘上还有没有**（区分"删了"与"范围外"）。 */
+  /** 账本里那些这次没扫到的，**盘上还有没有**（区分"删了"与"范围外"）。 */
   stillOnDisk: ReadonlySet<string> = new Set(),
 ): KbDiff {
-  const prevFiles = prev?.files ?? {}
+  /*
+   * ★★ D442：基线是 **`ingested` ∪ `skipped`**（智能体的账），不是 `prev.files`（平台的旧快照）。
+   *   `prev.files` 只说明"上一次扫描时盘上有什么"，拿它比就永远修不掉"账本说做过、其实没做"
+   *   这个老毛病。拿"已进库"比，语义才对：**没进库的（含上一趟被打断没记上的）都还是新增**。
+   *   被 `--skip` 过的按路径粘住：除非它被显式 `--unskip`，否则不再回到"待处理"（它就是
+   *   智能体判断过"不入库"的那些）。
+   */
+  const ingested = prev?.ingested ?? {}
+  const skippedRegistry = prev?.skipped ?? {}
   const added: string[] = []
   const changed: string[] = []
   const deleted: string[] = []
   const outOfScope: string[] = []
   for (const [rel, record] of Object.entries(next.files)) {
-    const before = prevFiles[rel]
+    if (Object.hasOwn(skippedRegistry, rel)) continue
+    const before = ingested[rel]
     if (before === undefined) added.push(rel)
     else if (before.fp !== record.fp) changed.push(rel)
   }
-  for (const rel of Object.keys(prevFiles)) {
+  for (const rel of Object.keys(ingested)) {
     if (next.files[rel] !== undefined) continue
     if (stillOnDisk.has(rel)) outOfScope.push(rel)
     else deleted.push(rel)

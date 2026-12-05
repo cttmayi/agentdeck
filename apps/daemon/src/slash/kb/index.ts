@@ -166,8 +166,8 @@ export async function collectKbFacts(workDir: string, args: string): Promise<KbF
   // ③ 更新相位算差集；建库相位不看差集（全部按新增）
   let diff: { added: string[]; changed: string[]; deleted: string[]; outOfScope: string[] }
   if (phase === 'update') {
-    // "上次在册、这次没扫到"的那些要先分清：盘上还在 = 只是不在这次后缀范围里
-    const gone = Object.keys(prev?.files ?? {}).filter((rel) => scan.files[rel] === undefined)
+    // 账本里"已进库"、这次却没扫到：盘上还在 = 只是不在这次后缀范围里（D442 起基线是 ingested）
+    const gone = Object.keys(prev?.ingested ?? {}).filter((rel) => scan.files[rel] === undefined)
     const still = await filesStillOnDisk(workDir, gone)
     diff = diffKbFiles(prev, scan, still)
   } else {
