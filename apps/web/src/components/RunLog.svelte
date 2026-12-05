@@ -105,7 +105,16 @@
   }
 
   /**
-   * 一行摘要的长度上限（★ D355）。
+   * 「还有没有更多内容」的判据（★ D355 定，★ D447 改了含义）。
+   *
+   * ⚠️ D447（使用者："过程描述很容易被截断，明明还有很多空间"）：这个数字**不再**用来
+   *   截显示文本——可用宽度是运行时才知道的（侧栏窄、过程弹窗宽，同一个组件两种宽度），
+   *   在 JS 里按字数截必然在宽处浪费。现在摘要原样进 DOM，由 CSS
+   *   （`white-space: nowrap` + `text-overflow: ellipsis`）按**真实宽度**截。
+   *   这个数字只剩一个用途：判断"提示词/输出是不是比一行可能装下的更多"，以决定要不要
+   *   给那颗「展开」按钮——比一行短的多半装得下，不给按钮免得噪声。
+   *
+   * 原本的理由（留着，因为它解释了为什么是"一行"而不是"几行"）：
    *
    * 原来这里是 `PREVIEW_CHARS = 160`，而且预览是塞进 `<pre>` 里的——`pre` 会**换行**，
    * 160 字在窄栏里就是 2–3 行；而真机上量到：工具调用 257 条（命令首行**中位 145 字**、
@@ -145,13 +154,14 @@
    *      格式化之后，第一行永远是一个 `{`，摘要就成了一个花括号；
    *   ③ 超长才截断（截在字数上，不是切成一行空白）。
    */
-  function oneLine(value: string, limit = SUMMARY_CHARS): string {
+  function oneLine(value: string, limit = Number.POSITIVE_INFINITY): string {
     if (!value) return ''
     for (const raw of value.split('\n')) {
       const line = raw.trim().replace(/\s+/g, ' ')
       if (line === '') continue
       // 纯结构符号（`{` `[` `}` `]` 以及它们的组合）不带任何信息
       if (line.length < 4 && /^[{}[\]]+$/.test(line)) continue
+      // D447：默认不截——显示长度由 CSS 按真实宽度决定（见 SUMMARY_CHARS 的注释）
       return line.length > limit ? `${line.slice(0, limit)}…` : line
     }
     return ''
@@ -627,9 +637,10 @@
             {#if row.kind === 'thinking'}<span class="thinking-tag">{$t('runs.thinkingTag')}</span>{/if}
             {#if row.kind === 'tool_use'}
               <span class="tool-name">{row.tool ?? ''}</span>
-              {#if !open && flat}<span class="tool-arg">{flat}</span>{/if}
+              {#if !open && flat}<span class="tool-arg ellipsis">{flat}</span>{/if}
             {:else if row.kind === 'tool_result' && !open}
-              {flat}
+              <!-- ★ D447：一行由 CSS 按宽度截（原来在 JS 里按 60 字截，宽处浪费） -->
+              <span class="ellipsis">{flat}</span>
             {:else if textFold && !textOpen}
               {(row.text.split('\n').slice(0, TEXT_FOLD_HEAD_LINES).join('\n').slice(0, TEXT_FOLD_HEAD) + '…')}
             {:else}
@@ -841,6 +852,45 @@
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
     color: var(--text-faint);
+  }
+
+  /**
+   * ★★ D447（使用者："过程描述很容易被截断，明明还有很多空间"）：
+   *   折叠预览**不再在 JS 里按字数截**，改成"占满这一行、超出才省略号"。
+   *
+   * 为什么必须这么改：可用宽度是**运行时**才知道的——同一个组件在侧栏是窄的、在过程
+   * 弹窗里是全宽的，而原来固定 60 字，于是宽处一大片空白、窄处正好。
+   * 高度仍然是**一行**（D355 的意图：一次工具调用不许多占行），只是这一行用满了。
+   *
+   * 实现细节（踩过的坑）：
+   *   · `text-overflow` 只对**受宽度约束**的盒子生效 ⇒ tool_use 那一行先变成 flex
+   *     （`.log-text.tool_use`），摘要 `flex: 1 1 auto`；三件套（nowrap / hidden / ellipsis）
+   *     与 `min-width: 0` **一律走全局 `.ellipsis`**（D190 的纪律：截断只有一种写法，
+   *     组件样式里只留自己的 flex/布局）。
+   *   · tool_result 的折叠预览是纯文本，直接挂 `.ellipsis`（包一层 span 才有盒子可裁）。
+   */
+  .log-text.tool_use {
+    display: flex;
+    align-items: baseline;
+  }
+
+  .tool-name {
+    flex: 0 0 auto;
+  }
+
+  /* 摘要吃掉这一行剩下的宽度（`min-width: 0` 由全局 `.ellipsis` 给） */
+  .tool-arg {
+    flex: 1 1 auto;
+  }
+
+  /**
+   * ⚠️ `.ellipsis` 那几行写的是 `max-width` / `overflow`——**行内非置换元素上它们不生效**
+   *   （没有盒子可裁）。tool_use 的摘要本来就在 flex 行里（会被 blockify），但 tool_result
+   *   的折叠预览是纯行内 span，得显式块级化，否则 `nowrap` 会让它横向溢出日志栏。
+   *   三件套仍归全局那一条规则，这里只补 `display`。
+   */
+  .log-text.tool_result > .ellipsis {
+    display: block;
   }
 
   /**
