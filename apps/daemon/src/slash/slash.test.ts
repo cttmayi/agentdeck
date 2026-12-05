@@ -84,10 +84,15 @@ describe('expandSlash：展开的结果', () => {
     assert.deepEqual(await expandSlash('/nope', ctx), { name: null, prompt: '' })
   })
 
-  test('是命令 ⇒ 带上命令词与那段话', async () => {
+  /*
+   * ★ 2026-12：那段话里**不带绝对路径**（相位由代码判，路径一律相对工作目录）——
+   *   所以这里断言的是"它给了话、且没有把 workDir 抄进去"。
+   */
+  test('是命令 ⇒ 带上命令词与那段话（且不泄露工作目录的绝对路径）', async () => {
     const out = await expandSlash('/kb', ctx)
     assert.equal(out.name, 'kb')
-    assert.ok(out.prompt.includes('/Users/x/notes'))
+    assert.ok(out.prompt.length > 0)
+    assert.ok(!out.prompt.includes('/Users/x/notes'))
   })
 })
 

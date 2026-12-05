@@ -1,5 +1,13 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { SlashCommand } from '../index.ts'
-import { renderKbPrompt, KB_DEFAULT_EXTENSIONS } from './template.ts'
+import {
+  renderKbPrompt,
+  KB_DEFAULT_EXTENSIONS,
+  KB_DIR,
+  KB_INDEX_FILE,
+  type KbPhase,
+} from './template.ts'
 
 /**
  * `/kb`——把当前工作目录的资料维护成一份知识库。
@@ -43,21 +51,44 @@ export function parseExtensions(args: string): string[] {
   return out.length > 0 ? out : [...KB_DEFAULT_EXTENSIONS]
 }
 
+/**
+ * 这一次是建库还是更新——**由代码判**（一次 `existsSync`）。
+ *
+ * ★ 2026-12（使用者修订："判断 INDEX.md 是否存在，我考虑用代码来做，有些固定行为
+ *   建议用代码比较合理"）：这件事是**不变量**、成本近乎零，而交给模型是"每一轮都
+ *   可能判错一次"，且要它先判再看两支文案（多读一半它不需要的东西）。所以判断归
+ *   这里，文案归 `template.ts`（按相位各写一份）。
+ *
+ * ⚠️ 只判"在不在"，**不读它的内容**：内容正确与否（表全不全、指纹格式对不对）仍然
+ *   由智能体自己负责——平台不校验它的产出（NG7 之外的那个边界：平台不改写、也不
+ *   替它判断）。判到"在"就说更新，判到"不在"（含目录不存在、没权限、路径为空）就说
+ *   建库：这两个里更安全的是"建库"——它至少不会漏读文件。
+ */
+export function kbPhaseOf(workDir: string): KbPhase {
+  const root = workDir.trim()
+  if (root === '') return 'build'
+  try {
+    return existsSync(join(root, KB_DIR, KB_INDEX_FILE)) ? 'update' : 'build'
+  } catch {
+    // `existsSync` 正常不会抛（没权限也返回 false），但"判相位"这一步绝不许
+    // 把命令展开拦下来 ⇒ 兜底按建库
+    return 'build'
+  }
+}
+
 export const kbCommand: SlashCommand = {
   name: 'kb',
   /** 界面上那一行：`/kb [后缀]`——它回答"要不要带参数、带什么"。 */
   usage: '/kb [后缀]',
   async build(args, ctx): Promise<string> {
     /*
-     * ★ 这里**不读任何文件**：`.agentdeck/kb/INDEX.md` 在不在、有哪些文件变了，
-     *   全由智能体自己去看（那是它的活，也是唯一真相）。
+     * ★ 除了这一次 `stat`，**不读任何文件**：目录里有哪些文件、哪些变了、跳过哪些，
+     *   全由智能体自己去看（那是它的活）。
      *
-     *   为什么不在这里顺手读一眼、再把结果写进文案（那样文案确实会更准）：
-     *     ① 使用者定的是"活归智能体"；平台一旦开始算这些，就会长出第二份判断，
-     *        两份判断一分叉，就是"表里说变了 3 份、它却读了 5 份"这种没人认账的错；
-     *     ② 这里多一次目录遍历，每敲一次 `/kb` 就多一次 IO；而智能体无论如何都要
-     *        把目录走一遍——同一份工作做两遍不会让结果更好。
+     *   为什么"有没有库"可以归代码、而"有哪些变化"不归：前者是一次 `stat`、没有判断
+     *   余地（不变量）；后者要遍历 + 算指纹 + 比对，一旦平台也算，就会长出第二份判断，
+     *   两份一分叉，就是"表里说变了 3 份、它却读了 5 份"这种没人认账的错。
      */
-    return renderKbPrompt({ workDir: ctx.workDir, extensions: parseExtensions(args) })
+    return renderKbPrompt({ phase: kbPhaseOf(ctx.workDir), extensions: parseExtensions(args) })
   },
 }

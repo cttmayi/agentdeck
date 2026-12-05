@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { kbCommand, parseExtensions } from './index.ts'
-import { KB_DEFAULT_EXTENSIONS, renderKbPrompt } from './template.ts'
-
-const CTX = { workDir: '/Users/x/notes' }
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { cleanup, makeTempDir } from '../../testing/tmp.ts'
+import { kbCommand, kbPhaseOf, parseExtensions } from './index.ts'
+import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, renderKbPrompt } from './template.ts'
 
 /*
- * `/kb` 这个命令的两件事：后缀怎么解析、那段话里必须有什么。
+ * `/kb` 的三件事：后缀怎么解析、**相位怎么判**（代码判，2026-12 修订）、
+ * 以及那段话里必须有什么 / 不许有什么。
  *
- * ⚠️ 这里**不碰文件系统**：命令展开是纯拼字符串（理由见 `index.ts` 里那段）。
- *   所以测试也不需要临时目录，只要断言文本。
+ * ⚠️ 相位判断是真的碰盘（一次 `stat`），所以这里用仓库内的临时目录夹具
+ *   （`testing/tmp.ts`，落点 `.cache/test-tmp`；测试里不许用系统 tmp）。
  */
+
+const BUILD = renderKbPrompt({ phase: 'build', extensions: ['md'] })
+const UPDATE = renderKbPrompt({ phase: 'update', extensions: ['md'] })
 
 describe('parseExtensions：后缀参数怎么解析', () => {
   test('不给参数 ⇒ 默认 md', () => {
@@ -50,33 +55,103 @@ describe('parseExtensions：后缀参数怎么解析', () => {
   })
 })
 
-describe('renderKbPrompt：那段话的内容', () => {
-  const text = renderKbPrompt({ workDir: '/Users/x/notes', extensions: ['md', 'txt'] })
+describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
+  const dirs: string[] = []
+  after(async () => {
+    for (const dir of dirs) await cleanup(dir)
+  })
+  const tmp = async (name: string): Promise<string> => {
+    const dir = await makeTempDir(name)
+    dirs.push(dir)
+    return dir
+  }
 
-  test('带上目标目录与后缀（智能体靠这两样才知道去哪、看什么）', () => {
-    assert.match(text, /\/Users\/x\/notes/)
-    assert.match(text, /\.md、\.txt/)
+  test('还没有 INDEX.md ⇒ 建库', async () => {
+    const dir = await tmp('kb-phase-empty')
+    assert.equal(kbPhaseOf(dir), 'build')
+  })
+
+  /* 只有目录、没有那份文件 ⇒ 仍然算"没有库"（不许把空目录当成库） */
+  test('有 .agentdeck/kb 目录但没有 INDEX.md ⇒ 仍然建库', async () => {
+    const dir = await tmp('kb-phase-dir-only')
+    await mkdir(join(dir, KB_DIR), { recursive: true })
+    assert.equal(kbPhaseOf(dir), 'build')
+  })
+
+  test('有了 INDEX.md ⇒ 更新', async () => {
+    const dir = await tmp('kb-phase-has-index')
+    await mkdir(join(dir, KB_DIR), { recursive: true })
+    await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
+    assert.equal(kbPhaseOf(dir), 'update')
   })
 
   /*
-   * ★ 三条相位判据必须**字面**在文案里：智能体只能按文字做决定，
-   *   而这三条决定它是"读全部"还是"只读变化"（后者才是省钱的全部机制）。
+   * ⚠️ 判相位**不读内容**：一个空文件、一个写坏了的表都算"有库"。
+   *   内容对不对是智能体的事（平台不校验产出）；这里只回答"这一趟该建还是该更"。
    */
-  test('两种相位都写清：没有索引就建库、有索引就只读变化', () => {
-    assert.match(text, /\.agentdeck\/kb\/INDEX\.md/)
-    assert.match(text, /建库/)
-    assert.match(text, /只读"新增"和"变更"/)
+  test('INDEX.md 内容是什么都不影响判定（平台不校验产出）', async () => {
+    const dir = await tmp('kb-phase-garbage')
+    await mkdir(join(dir, KB_DIR), { recursive: true })
+    await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '这不是一张表\n', 'utf8')
+    assert.equal(kbPhaseOf(dir), 'update')
+  })
+
+  test('目录根本不存在 / 路径为空 ⇒ 建库（判相位绝不许把展开拦下来）', async () => {
+    assert.equal(kbPhaseOf('/definitely/not/here/kb-test'), 'build')
+    assert.equal(kbPhaseOf(''), 'build')
+    assert.equal(kbPhaseOf('   '), 'build')
+  })
+})
+
+describe('renderKbPrompt：两个相位各说各的', () => {
+  /*
+   * ★ 2026-12 修订的核心：**发出去的那一份只讲这一轮该怎么做**。
+   *   反例（第一版就这样）：两段都写着，模型每轮都要先判一次"我在哪一段"，
+   *   而且它必然读了用不到的那一半。
+   */
+  test('建库那份只讲建库', () => {
+    assert.match(BUILD, /这次是\*\*建库\*\*/)
+    assert.match(BUILD, /全部按"新增"/)
+    assert.ok(!BUILD.includes('只读"新增"和"变更"'), '建库那份不该带更新相位的做法')
+  })
+
+  test('更新那份只讲更新（只读变化的那几份）', () => {
+    assert.match(UPDATE, /这次是\*\*更新\*\*/)
+    assert.match(UPDATE, /只读"新增"和"变更"/)
+    assert.ok(!UPDATE.includes('全部按"新增"'), '更新那份不该带建库相位的做法')
+  })
+
+  /*
+   * ★ 使用者同一条修订的另一半：「尽量用相对逻辑而不是绝对路径」。
+   *   这条判据盯的是**它真的能做到**——文案里不出现任何绝对路径，
+   *   而一切路径都以 `.agentdeck/kb` 起头（执行这一轮的进程 cwd 就是资料根目录）。
+   */
+  test('全部路径写相对形式：没有绝对路径、都以 .agentdeck/kb 起头', () => {
+    for (const text of [BUILD, UPDATE]) {
+      assert.ok(!/(^|[\s`（])\/(Users|Volumes|home|tmp|var|private|opt|mnt|root)\//.test(text), '出现了绝对路径')
+      assert.ok(!/[A-Z]:\\/.test(text), '出现了 Windows 绝对路径')
+      assert.ok(text.includes(KB_DIR), '知识库目录要写成相对形式')
+    }
+  })
+
+  test('后缀进文案（默认 .md，多份用顿号连）', () => {
+    assert.match(BUILD, /\.md。/)
+    const two = renderKbPrompt({ phase: 'update', extensions: ['md', 'txt'] })
+    assert.ok(two.includes('.md、.txt'))
   })
 
   test('指纹的格式写在文案里（否则"变了"这件事没法算）', () => {
-    assert.match(text, /sha256 前 8 位/)
-    assert.match(text, /·/)
+    for (const text of [BUILD, UPDATE]) {
+      assert.match(text, /sha256 前 8 位/)
+      assert.ok(text.includes('·'))
+    }
   })
 
   /* 五条页头是硬要求，缺一行这页就不能算合格 */
   test('页头五行齐全', () => {
     for (const field of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Updated:']) {
-      assert.ok(text.includes(`> ${field}`), `页头缺少 ${field}`)
+      assert.ok(BUILD.includes(`> ${field}`), `页头缺少 ${field}`)
+      assert.ok(UPDATE.includes(`> ${field}`), `页头缺少 ${field}`)
     }
   })
 
@@ -85,23 +160,33 @@ describe('renderKbPrompt：那段话的内容', () => {
    *   理由的一部分：没有它们，产出就是一份"原文的副本 + 一份假索引"。
    */
   test('反照抄的三条硬规矩在文案里', () => {
-    assert.match(text, /不是一份资料一页/)
-    assert.match(text, /不许抄原文的首句/)
-    assert.match(text, /不许把原文整段搬进来/)
+    for (const text of [BUILD, UPDATE]) {
+      assert.match(text, /不是一份资料一页/)
+      assert.match(text, /不许抄原文的首句/)
+      assert.match(text, /不许把原文整段搬进来/)
+    }
   })
 
-  test('出处写相对目标目录、不许越界', () => {
-    assert.match(text, /相对目标目录/)
-    assert.match(text, /不写 `\.\.\/`/)
+  test('出处写相对资料根目录、不许越界', () => {
+    for (const text of [BUILD, UPDATE]) {
+      assert.match(text, /相对资料根目录/)
+      assert.ok(text.includes('不写 `../`'))
+    }
   })
 
   test('没有变化时要说出来（不许为了有产出而动东西）', () => {
-    assert.match(text, /本轮没有文件变化/)
+    assert.match(UPDATE, /本轮没有文件变化/)
   })
 
   /* 知识库目录是使用者的地盘：智能体不许删 */
   test('明确不许删知识库目录（重建是使用者的决定）', () => {
-    assert.match(text, /你不要删 \.agentdeck\/kb\//)
+    for (const text of [BUILD, UPDATE]) {
+      assert.ok(text.includes(`你不要删 ${KB_DIR}/`))
+    }
+  })
+
+  test('收尾自报那一节在两个相位都在', () => {
+    for (const text of [BUILD, UPDATE]) assert.match(text, /收尾必须自报/)
   })
 })
 
@@ -111,23 +196,31 @@ describe('kbCommand：命令本体', () => {
     assert.equal(kbCommand.usage, '/kb [后缀]')
   })
 
-  test('不带参数时按默认后缀展开', async () => {
-    const text = await kbCommand.build('', CTX)
-    assert.ok(text.includes('/Users/x/notes'))
-    assert.match(text, /\.md。/)
-  })
-
-  test('带参数时按参数展开', async () => {
-    const text = await kbCommand.build('md,txt', CTX)
-    assert.match(text, /\.md、\.txt/)
+  const dirs: string[] = []
+  after(async () => {
+    for (const dir of dirs) await cleanup(dir)
   })
 
   /*
-   * ★ 命令展开永不抛错：它返回一段话，剩下的事（目录不存在、没权限）由智能体
-   *   在工作过程中如实报出来——展开失败不能让"发送"被拦住。
+   * ★ 端到端的那一跳到这儿收尾：命令自己把相位判出来（不是"要求智能体去判"），
+   *   而且**文案里不出现这个绝对路径**。
    */
-  test('空目录也照样返回一段可发送的话', async () => {
-    const text = await kbCommand.build('', { workDir: '' })
-    assert.ok(text.length > 0)
+  test('空目录 ⇒ 拿到"建库"那份，且不泄露绝对路径', async () => {
+    const dir = await makeTempDir('kb-command-build')
+    dirs.push(dir)
+    const text = await kbCommand.build('', { workDir: dir })
+    assert.match(text, /这次是\*\*建库\*\*/)
+    assert.ok(!text.includes(dir), '文案里不该有绝对路径')
+  })
+
+  test('已建过库 ⇒ 拿到"更新"那份', async () => {
+    const dir = await makeTempDir('kb-command-update')
+    dirs.push(dir)
+    await mkdir(join(dir, KB_DIR), { recursive: true })
+    await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
+    const text = await kbCommand.build('md,txt', { workDir: dir })
+    assert.match(text, /这次是\*\*更新\*\*/)
+    assert.ok(text.includes('.md、.txt'))
+    assert.ok(!text.includes(dir))
   })
 })

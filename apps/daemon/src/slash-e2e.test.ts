@@ -7,6 +7,8 @@ import {
   type AgentSession,
   type ExecOptions,
 } from '@agentdeck/agent-core'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -150,14 +152,21 @@ describe('POST /api/slash/expand：展开', () => {
   const expand = (text: string, id = conversationId): Promise<{ status: number; body: unknown }> =>
     postJson('/api/slash/expand', { conversationId: id, text })
 
-  test('`/kb` ⇒ 那段话里有**这个对话的工作目录**与默认后缀', async () => {
+  /*
+   * ★ 2026-12（使用者修订）：**"有没有库"由代码判**（一次 `stat`），文案里**不带
+   *   绝对路径**——执行那一轮的进程 cwd 就是工作目录，相对写法足够。
+   *
+   * ⚠️ 判据是"文案里**没有**这个绝对路径"：反过来（"有那句绝对路径"）曾经是这一条
+   *   断言，现在它变成了一条反面判据——绝对路径跨设备失效、也把家目录抄进聊天记录。
+   */
+  test('`/kb` ⇒ 主题是工作目录里的库、相位由代码判、文案里没有绝对路径', async () => {
     const { status, body } = await expand('/kb')
     assert.equal(status, 200)
     const out = body as { name: string | null; prompt: string }
     assert.equal(out.name, 'kb')
-    assert.ok(out.prompt.includes(notesDir), `文案里的目录要就是这个对话的目录：${out.prompt.slice(0, 80)}`)
-    assert.ok(out.prompt.includes('.md'), '默认后缀是 md')
     assert.ok(out.prompt.includes('.agentdeck/kb/INDEX.md'), '相位判据要写在文案里')
+    assert.ok(out.prompt.includes('.md'), '默认后缀是 md')
+    assert.ok(!out.prompt.includes(notesDir), '文案里不该出现工作目录的绝对路径')
   })
 
   test('`/kb md,txt` ⇒ 两个后缀都进文案', async () => {
@@ -193,6 +202,30 @@ describe('POST /api/slash/expand：展开', () => {
   test('是命令但对话不存在 ⇒ 404（不拿一个凭空猜的目录去展开）', async () => {
     const { status } = await expand('/kb', 'no-such-conversation')
     assert.equal(status, 404)
+  })
+
+  /*
+   * ★★ 相位的分界（同一条修订）：`INDEX.md` 不存在时说"建库"，存在之后说"更新"。
+   *   这一条要的是**同一台 daemon、同一个对话、同一句 `/kb`，只因为盘上多了一个文件
+   *   就换了说法**——那正是"由代码判"的全部意义（模型不用猜、也不会猜错）。
+   */
+  test('★★ 盘上有没有 INDEX.md ⇒ 建库 / 更新（同一句命令，两种说法）', async () => {
+    const before = await expand('/kb')
+    const beforePrompt = (before.body as { prompt: string }).prompt
+    assert.match(beforePrompt, /这次是\*\*建库\*\*/)
+    assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
+
+    await mkdir(join(notesDir, '.agentdeck/kb'), { recursive: true })
+    await writeFile(join(notesDir, '.agentdeck/kb/INDEX.md'), '# 知识库\n', 'utf8')
+
+    const after = await expand('/kb')
+    const afterPrompt = (after.body as { prompt: string }).prompt
+    assert.match(afterPrompt, /这次是\*\*更新\*\*/)
+    assert.match(afterPrompt, /只读"新增"和"变更"/)
+
+    // 收尾：把这条对话的"库"删掉，后面的用例看到的仍然是一间空目录
+    // （一条用例不许把状态留给下一条，否则判据之间会长出看不见的依赖）
+    await rm(join(notesDir, '.agentdeck'), { recursive: true, force: true })
   })
 
   test('命令词大小写不分（与界面同一口径）', async () => {
