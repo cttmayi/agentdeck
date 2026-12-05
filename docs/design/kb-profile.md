@@ -16,6 +16,7 @@
 | **那段话** | `template.ts` → `renderKbPrompt()` | 抬头、相位块（事实清单）、**底线六条**、收尾怎么跑自检 | 软（提示词） |
 | **说明书** | `template.ts` → `renderKbGuide()` → 落盘 `platform/guide.md` | 索引怎么写、知识页怎么组织、处置判断、页头五行、日志、自检怎么用、写法底线 | 软（但**读得到**：就在工作目录里） |
 | **自检** | `check-script.ts` → 落盘 `platform/check.mjs` | 索引 ↔ 实际页、页头五行、更新于、死链、Sources | **硬**（脚本，确定性、只读） |
+| **盖章** | `stamp-script.ts` → 落盘 `platform/stamp.mjs` | 按平台账本把 `Witnessed` 填进页头（与 `Sources` 一一对应） | **硬**（脚本，D439） |
 | **投递层** | `packages/agent-core/src/first-sentence.ts` → 聊天 ① 的 `{{#knowledgeBase}}` | 库在哪、怎么用（先索引 → 含同义词全文搜 → 优先讲库里的说法）、那不是资料 | 软 |
 
 判相位的**规则**不在任何一段话里（那两段话只说结论）：它在 `kb/index.ts` 的 `kbPhaseOf` / `resolveExtensions`。
@@ -29,7 +30,7 @@
 | 口径内有哪些文件、各自的指纹 | `scanKbTree`（跳过 `.agentdeck`、点目录、`node_modules`/`vendor`/`dist`/`build`/`target`；不跟符号链接；上限 `KB_SCAN_LIMITS`：深 12 / 单文件 8MB / 5,000 份 / 共 64MB） | 清单行 |
 | 这一次谁变了 | `diffKbFiles` 与 `state.json` 比：**新增 / 变更 / 删除 / 范围外**四档；`outOfScope` = 盘上有、但不在这次后缀范围（**绝不能**当成删除） | 差集段 |
 | 哪些没算指纹、为什么 | 扫描时的 `skips`（二进制、符号链接、读不了、太大…），原因只映射错误码、**不含绝对路径** | 跳过段 |
-| 说明书 + 自检脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
+| 说明书 + 两个脚本 | `platform-files.ts` 每次 `/kb` **写进工作目录**（内容变了才写；写不进去 ⇒ 说明书全文贴进那段话兜底） | `.agentdeck/kb/platform/` |
 
 ## 三、建库那一轮（空目录上第一次 `/kb`）
 
@@ -46,23 +47,25 @@
 这次是**建库**：.agentdeck/kb/wiki/index.md 现在还不存在（平台已经查过），
 所以下面清单里的每一份都按**新增**处理：逐个读正文、按主题建页。
 
-平台已经走了一遍目录：口径内共 **1 份**，指纹也算好了（下面括号里那串）。
-那串指纹只用在**页头 `Witnessed`**：照抄它，不要自己另算一套——下一轮判"这页该不该更"
-就是要拿它比。
+平台已经走了一遍目录：口径内共 **1 份**（下面只给路径，**指纹不用你抄**）。
+指纹由收尾时的 `.agentdeck/kb/platform/stamp.mjs` 按平台的账盖进页头 `Witnessed`——
+你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。
     · 口径内的文件：
-    - notes/跑步入门.md  (2025-03-14T10:22:31 · 1a2b3c4d)
+    - notes/跑步入门.md
 
 **先读 `.agentdeck/kb/platform/guide.md`（平台刚写进目录的说明书，约两屏）**：那里是全部口径——
 索引怎么写、知识页怎么组织、页头五行、日志、自检怎么用。照着做，不要跳过。
 
 底线（这几条不翻说明书也必须守）：
   · 产出只写在 .agentdeck/kb/wiki/ 下；.agentdeck/kb/platform/ 和 .agentdeck/kb/state.json 是平台的，**只看、不写、不删**；
-  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`），`Witnessed` 照抄上面给的指纹；
+  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，
+    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按平台的账把指纹盖上去；
   · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；
   · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；
   · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。
 
-收尾：先跑 `node .agentdeck/kb/platform/check.mjs`（平台写的自检脚本，只读、不改盘）——
+收尾：① 先跑 `node .agentdeck/kb/platform/stamp.mjs`（按平台的账把指纹盖进页头 `Witnessed`，只改那一行）；
+② 再跑 `node .agentdeck/kb/platform/check.mjs`（结构自检：只读、不改盘）——
   按它报的「必须修」改，「建议修」看情况，「需你判断」的自己拿主意。
   然后自报一段：这轮做了什么、建或改了哪几页、跳过了什么（二进制 / 符号链接 / 读不了的 /
   不在后缀范围内的，只在自报里说，不要写进索引）。
@@ -85,8 +88,8 @@
 平台走了一遍目录、算过指纹，相对它上一次看到的磁盘，变化是：新增 1 / 变更 1 / 删除 1（口径内共 2 份）。
 **只读"新增"和"变更"的那几份**；没变的一个字节都不要读。
 
-  · 新增（这些是新的，要读、要建页）：
-    - notes/力量训练.md  (2026-02-01T08:00:00 · 9f03f239)
+  · 新增（这些是新的，要读、要建页；指纹不用你抄，收尾的 stamp 会盖）：
+    - notes/力量训练.md
 
   · 变更（这些要重读、更新对应的页）：
     - notes/跑步入门.md  (2025-03-14T10:22:31 · 1a2b3c4d)
@@ -111,12 +114,14 @@
 
 底线（这几条不翻说明书也必须守）：
   · 产出只写在 .agentdeck/kb/wiki/ 下；.agentdeck/kb/platform/ 和 .agentdeck/kb/state.json 是平台的，**只看、不写、不删**；
-  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`），`Witnessed` 照抄上面给的指纹；
+  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，
+    `Sources` 写对就行——收尾的 `.agentdeck/kb/platform/stamp.mjs` 会按平台的账把指纹盖上去；
   · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；
   · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；
   · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。
 
-收尾：先跑 `node .agentdeck/kb/platform/check.mjs`（平台写的自检脚本，只读、不改盘）——
+收尾：① 先跑 `node .agentdeck/kb/platform/stamp.mjs`（按平台的账把指纹盖进页头 `Witnessed`，只改那一行）；
+② 再跑 `node .agentdeck/kb/platform/check.mjs`（结构自检：只读、不改盘）——
   按它报的「必须修」改，「建议修」看情况，「需你判断」的自己拿主意。
   然后自报一段：这轮做了什么、建或改了哪几页、跳过了什么（二进制 / 符号链接 / 读不了的 /
   不在后缀范围内的，只在自报里说，不要写进索引）。
@@ -150,7 +155,7 @@
   · **一页一主题，不是一份资料一页**：同一主题的多份资料合成一页；页名按概念起，不按来源文件名起。
   · `wiki/` 只许**一层**主题目录（不许 `wiki/a/b/c.md` 这种深嵌套）。
   · 每份**新增**资料先做一次处置判断：拿它的主题词与同义词**全文搜一遍 `wiki/`**，然后落成四选一——
-    ① 新概念 ⇒ 建一页；② 同一论点 ⇒ 并进已有的那一页（并把来源与指纹加进页头）；
+    ① 新概念 ⇒ 建一页；② 同一论点 ⇒ 并进已有的那一页（把来源加进 `Sources`；指纹由 stamp 补）；
     ③ 与现有说法冲突 ⇒ 并进去，并在**冲突的那一句下面**标 `Status: Disputed`；
     ④ **没带来新知识** ⇒ 保留资料、**只记运行日志、不建页**。
     ⚠️ ④ 是**正经结局**（上游那份技能的原话是 "do not force an article out of a thin source"）：
@@ -159,10 +164,11 @@
       > Topic: <主题，与所在目录同名>
       > Summary: <一句话，说清这页讲什么>
       > Sources: <来源文件，相对资料根目录的路径；多份用逗号分隔>
-      > Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>
+      > Witnessed: <来源指纹，与 Sources 一一对应；**由 platform/stamp.mjs 按平台账本盖上去，你别自己写**>
       > Updated: <YYYY-MM-DD>
-    指纹的写法是 `修改时间 · sha256 前 8 位`，形如 `2025-03-14T10:22:31 · 1a2b3c4d`——
-    **不要自己另算一套**：下一轮就是拿页头上这一串与平台的账比对，格式不同就等于全变了。
+    指纹的写法是 `修改时间 · sha256 前 8 位`，形如 `2025-03-14T10:22:31 · 1a2b3c4d`。
+    ⚠️ 这一行**不要自己算、也不要自己编**：收尾跑 `platform/stamp.mjs`，它按平台的账本逐字盖上去；
+    你写错了格式，下一轮就会把整库判成"全变了"。
   · `Sources` + `Witnessed` 就是"这份资料进库了没有、进的是哪一版"——这是全库**唯一**的
     覆盖记录：你更新一页时，这两行必须跟着改，否则下一轮会把那页判成该更。
   · **Summary 不许抄原文的首句**；正文也不许把原文整段搬进来——原文留在原文件里，
@@ -179,7 +185,10 @@
     ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。
   · 索引只有 .agentdeck/kb/wiki/index.md 这一份：**不要**另开别的索引，也**不要**在 .agentdeck/kb/ 根下再放一个。
 
-五、自检（收尾时跑 `node .agentdeck/kb/platform/check.mjs`）
+五、收尾的两个脚本（先盖章，再自检）
+  · `node .agentdeck/kb/platform/stamp.mjs`：按平台账本把每个页面的 `Witnessed` 盖成与 `Sources` 一一对应的指纹；
+    只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。
+  · `node .agentdeck/kb/platform/check.mjs`：结构自检（下面这段就是它的口径）。
   · 它**只读**、不改盘；报告分三档：「必须修」「建议修」「需你判断」。
   · 「必须修」：盘上有页但索引缺行、索引里有但盘上没有（`[MISSING]`，**别删那一行**，先确认）、
     页头五行缺行。照报告改。
@@ -191,7 +200,7 @@
 
 六、写法底线
   · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。
-  · 说明书本身（`platform/guide.md`）与脚本（`platform/check.mjs`）**不要改**：每次 `/kb` 会被覆盖。
+  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`）**不要改**：每次 `/kb` 会被覆盖。
 ```
 <!-- /kb:block -->
 
@@ -221,7 +230,16 @@
 ```
 <!-- /kb:block -->
 
-## 七、自检脚本管什么（`platform/check.mjs`）
+## 七、两个脚本管什么
+
+### 7.1 盖指纹（`platform/stamp.mjs`，D439）
+
+建库那一轮曾经要在那段话里列**每份资料的指纹**（56 字符/行，使用者 398 份 ⇒ 22,180 字符）。
+现在改成：清单**只给路径**（28 字符/行），智能体只写 `Sources`，收尾跑这个脚本，它按
+`.agentdeck/kb/state.json`（平台写的机器文件，不是智能体写的自然语言）把 `Witnessed` **逐字**盖上去。
+`Sources` 里有对不上账的路径 ⇒ **整页跳过并报出来**，绝不盖一个残缺的"一一对应"。
+
+### 7.2 结构自检（`platform/check.mjs`）
 
 写的是三档，两档能确定、一档要判断：
 

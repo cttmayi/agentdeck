@@ -5,8 +5,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { makeTempDir, cleanup } from '../../testing/tmp.ts'
-import { KB_CHECK_REL, KB_GUIDE_REL, ensureKbPlatformFiles, kbPlatformFileText } from './platform-files.ts'
+import { KB_CHECK_REL, KB_GUIDE_REL, KB_STAMP_REL, ensureKbPlatformFiles, kbPlatformFileText } from './platform-files.ts'
 import { KB_CHECK_SCRIPT } from './check-script.ts'
+import { KB_STAMP_SCRIPT } from './stamp-script.ts'
+import { scanKbTree, writeKbState } from './state.ts'
 import { renderKbGuide } from './template.ts'
 
 /**
@@ -89,8 +91,10 @@ describe('平台文件落盘', () => {
     const expected = kbPlatformFileText()
     assert.equal(await readFile(join(root, KB_GUIDE_REL), 'utf8'), expected.guide)
     assert.equal(await readFile(join(root, KB_CHECK_REL), 'utf8'), expected.check)
+    assert.equal(await readFile(join(root, KB_STAMP_REL), 'utf8'), expected.stamp)
     assert.equal(expected.guide, renderKbGuide())
     assert.equal(expected.check, KB_CHECK_SCRIPT)
+    assert.equal(expected.stamp, KB_STAMP_SCRIPT)
   })
 
   test('★ 内容没变 ⇒ 不重写（mtime 不动）；内容变了 ⇒ 覆盖成新版', async () => {
@@ -195,5 +199,103 @@ describe('自检脚本（真跑）', () => {
     /* 也不能依赖本仓库的 TS：它到你目录里时，没有类型擦除这一层 */
     assert.ok(!KB_CHECK_SCRIPT.includes('.ts'), '自检脚本里不许出现 .ts 引用')
     assert.equal(existsSync(join('.cache', 'test-tmp')), true, '临时目录仍在仓库内（NFR）')
+  })
+})
+
+/** 跑盖章脚本。 */
+function runStamp(root: string): string {
+  return execFileSync(process.execPath, [join(root, KB_STAMP_REL)], { encoding: 'utf8' })
+}
+
+/** 让平台真的记一份账（与 `/kb` 展开时同一段代码）。 */
+async function ledgerFor(root: string): Promise<void> {
+  const scan = await scanKbTree(root, ['md'])
+  await writeKbState(root, scan, ['md'])
+}
+
+/** 账本里那份资料的真指纹（`scanKbTree` 算的是真哈希，不是夹具里写死的那串）。 */
+async function ledgerFp(root: string, rel: string): Promise<string> {
+  const state = JSON.parse(await readFile(join(root, '.agentdeck/kb/state.json'), 'utf8')) as {
+    files: Record<string, { fp: string }>
+  }
+  const fp = state.files[rel]?.fp ?? ''
+  assert.ok(fp.length > 0, `账本里没有 ${rel}`)
+  return fp
+}
+
+describe('指纹盖章脚本（真跑）', () => {
+  test('★★ 页头没有 Witnessed ⇒ 跟在 Sources 后面插一行，指纹逐字来自账本', async () => {
+    const root = await workdir('kb-stamp-insert')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    await ledgerFor(root)
+    /* 把测试造的页头 Witnessed 拿掉：这正是"智能体只写了 Sources"的样子 */
+    const pagePath = join(root, '.agentdeck/kb/wiki/health/running.md')
+    const text = (await readFile(pagePath, 'utf8'))
+      .split('\n')
+      .filter((line) => !line.startsWith('> Witnessed:'))
+      .join('\n')
+    await writeFile(pagePath, text, 'utf8')
+
+    const expected = await ledgerFp(root, 'notes/a.md')
+    const out = runStamp(root)
+    assert.match(out, /这次盖了 1 页/)
+    const after = await readFile(pagePath, 'utf8').then((t) => t.split('\n'))
+    const sourcesAt = after.findIndex((line) => line.startsWith('> Sources:'))
+    const stampedAt = after.findIndex((line) => line.startsWith('> Witnessed:'))
+    assert.equal(stampedAt, sourcesAt + 1, 'Witnessed 要跟在 Sources 后面（页头顺序不变）')
+    assert.equal(after[stampedAt] ?? '', `> Witnessed: ${expected}`, '指纹要逐字照抄账本')
+    /* 别的行一个字不动 */
+    assert.equal(after.filter((l) => l.startsWith('> Updated:')).length, 1)
+  })
+
+  test('★★ 已有的 Witnessed 写错了 ⇒ 按账本覆盖；第二次跑一个字不改', async () => {
+    const root = await workdir('kb-stamp-fix')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    await ledgerFor(root)
+    const pagePath = join(root, '.agentdeck/kb/wiki/health/running.md')
+    await writeFile(pagePath, (await readFile(pagePath, 'utf8')).replace('> Witnessed:', '> Witnessed: deadbeef'), 'utf8')
+
+    const expected = await ledgerFp(root, 'notes/a.md')
+    const first = runStamp(root)
+    assert.match(first, /这次盖了 1 页/)
+    assert.ok((await readFile(pagePath, 'utf8')).includes(`\n> Witnessed: ${expected}\n`), '写错的要覆盖回账本那串')
+
+    const mtime = (await import('node:fs')).statSync(pagePath, { bigint: true }).mtimeNs
+    await new Promise((r) => setTimeout(r, 60))
+    const second = runStamp(root)
+    assert.match(second, /本来就没问题 1 页/)
+    const mtime2 = (await import('node:fs')).statSync(pagePath, { bigint: true }).mtimeNs
+    assert.equal(mtime2, mtime, '盖过了就不许再写（不然每一轮都在改盘）')
+  })
+
+  test('★★ Sources 里有对不上账的路径 ⇒ 整页跳过并报出来（不许盖残缺的一一对应）', async () => {
+    const root = await workdir('kb-stamp-missing')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    await ledgerFor(root)
+    const pagePath = join(root, '.agentdeck/kb/wiki/health/running.md')
+    await writeFile(pagePath, (await readFile(pagePath, 'utf8')).replace('notes/a.md', 'notes/a.md, notes/不存在.md, 体检.txt'), 'utf8')
+    const before = await readFile(pagePath, 'utf8')
+
+    const out = runStamp(root)
+    assert.match(out, /没盖的（只报不改，你自己看）/)
+    assert.match(out, /这些来源不在平台的账本里.*notes\/不存在\.md、体检\.txt/)
+    assert.equal(await readFile(pagePath, 'utf8'), before, '一页有问题就整页不动')
+  })
+
+  test('★ 没有账本 ⇒ 说一句就退出（不崩、不改盘）', async () => {
+    const root = await workdir('kb-stamp-noleger')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    const out = runStamp(root)
+    assert.match(out, /读不到平台的账本/)
+  })
+
+  test('★ 盖章脚本自包含：只 import node 内置模块', () => {
+    const imports = [...KB_STAMP_SCRIPT.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '')
+    for (const spec of imports) assert.ok(spec.startsWith('node:'), `盖章脚本 import 了非内置模块：${spec}`)
+    assert.ok(!KB_STAMP_SCRIPT.includes('@agentdeck'), '盖章脚本不许引用本仓库的包')
   })
 })

@@ -7,6 +7,7 @@
  *
  *   `guide.md`   ← `renderKbGuide()` 的全文（全部口径细节）
  *   `check.mjs`  ← `KB_CHECK_SCRIPT`（自检脚本，只读）
+ *   `stamp.mjs`  ← `KB_STAMP_SCRIPT`（指纹盖章：按账本填页头 `Witnessed`）
  *
  * 这跟 D255（`material-seed.ts`：把生成资料复制进工作目录）是同一条路，使用者当初的话
  * 这次也适用于 `/kb`：「可以复制一下文件到工作目录中…让返回 prompt 变得简单」。
@@ -23,11 +24,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { KB_CHECK_SCRIPT } from './check-script.ts'
-import { KB_DIR, KB_GUIDE_FILE, KB_CHECK_FILE, renderKbGuide } from './template.ts'
+import { KB_STAMP_SCRIPT } from './stamp-script.ts'
+import { KB_DIR, KB_GUIDE_FILE, KB_CHECK_FILE, KB_STAMP_FILE, renderKbGuide } from './template.ts'
 
 /** 平台文件在磁盘上的相对路径（相对工作目录）。 */
 export const KB_GUIDE_REL = `${KB_DIR}/${KB_GUIDE_FILE}`
 export const KB_CHECK_REL = `${KB_DIR}/${KB_CHECK_FILE}`
+export const KB_STAMP_REL = `${KB_DIR}/${KB_STAMP_FILE}`
 
 /** 一份平台文件的落盘结果（给判据用：`written` 说这次到底动没动盘）。 */
 export interface KbPlatformWrite {
@@ -59,6 +62,7 @@ export function ensureKbPlatformFiles(workDir: string): KbPlatformWrite {
     mkdirSync(dir, { recursive: true })
     writeIfChanged(join(workDir, KB_GUIDE_REL), renderKbGuide(), written)
     writeIfChanged(join(workDir, KB_CHECK_REL), KB_CHECK_SCRIPT, written)
+    writeIfChanged(join(workDir, KB_STAMP_REL), KB_STAMP_SCRIPT, written)
     return { ok: true, written }
   } catch {
     return { ok: false, written: [] }
@@ -66,6 +70,6 @@ export function ensureKbPlatformFiles(workDir: string): KbPlatformWrite {
 }
 
 /** 只为判据/诊断：这两个文件该有的内容。 */
-export function kbPlatformFileText(): { guide: string; check: string } {
-  return { guide: renderKbGuide(), check: KB_CHECK_SCRIPT }
+export function kbPlatformFileText(): { guide: string; check: string; stamp: string } {
+  return { guide: renderKbGuide(), check: KB_CHECK_SCRIPT, stamp: KB_STAMP_SCRIPT }
 }

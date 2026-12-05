@@ -208,11 +208,18 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
 
 describe('renderKbPrompt：三个相位各说各的', () => {
   /* ★ 发出去的那一份**只讲这一轮该怎么做**，不写另一支的做法 */
-  test('建库那份：说建库、给全量清单与指纹，不讲更新相位', () => {
+  /*
+   * ★★ D439：建库那一轮的清单**只给路径**。按使用者 398 份的真实规模算过：带指纹是 56
+   *   字符/行（22,180），不带是 28 字符/行（≈11,200）——指纹由 `stamp.mjs` 按账本盖上去，
+   *   所以智能体不再需要照抄它（那也正是它最容易抄错的一件事）。
+   */
+  test('★★ 建库那份：说建库、给全量清单（只给路径、不给指纹），不讲更新相位', () => {
     const text = renderKbPrompt(facts())
     assert.match(text, /这次是\*\*建库\*\*/)
     assert.match(text, /口径内共 \*\*2 份\*\*/)
-    assert.ok(text.includes('201903/a.md  (2025-03-14T10:22:31 · 1a2b3c4d)'), '清单里要带指纹')
+    assert.match(text, /201903\/a\.md/, '清单要有这一份')
+    assert.ok(!text.includes('1a2b3c4d'), '建库那份**不该**再列指纹（收尾的 stamp 会盖）')
+    assert.match(text, /指纹不用你抄/)
     assert.ok(!text.includes('「变更」里的'), '建库那份不该带更新相位的做法')
   })
 
@@ -230,8 +237,12 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     )
     assert.match(text, /这次是\*\*更新\*\*/)
     assert.match(text, /新增 1 \/ 变更 1 \/ 删除 1/)
-    assert.ok(text.includes('新增（这些是新的，要读、要建页）'))
+    assert.ok(text.includes('新增（这些是新的，要读、要建页'))
     assert.ok(text.includes('变更（这些要重读、更新对应的页）'))
+    /* 变更那份仍然带指纹：判断"这页是不是更过了"要用它 */
+    assert.match(text, /201903\/a\.md  \(2025-03-14T10:22:31 · 1a2b3c4d\)/)
+    /* 新增那份不带（交给 stamp） */
+    assert.ok(!/201904\/b\.md  \(/.test(text), '新增清单不该带指纹')
     assert.ok(text.includes('删除（这些在磁盘上没了'))
     assert.ok(text.includes('201905/c.md'))
     assert.ok(text.includes('201903/a.md  (2025-03-14T10:22:31 · 1a2b3c4d)'))
@@ -381,8 +392,8 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     const text = guide()
     assert.match(text, /sha256 前 8 位/)
     assert.ok(text.includes('·'))
-    assert.match(text, /> Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>/)
-    assert.match(text, /不要自己另算一套/)
+    assert.ok(text.includes('由 platform/stamp.mjs 按平台账本盖上去，你别自己写'), '说明书要说明 Witnessed 由脚本盖')
+    assert.match(text, /不要自己算、也不要自己编/, '说明书要说清指纹别自己写')
     /* ★ 索引（`wiki/index.md`）连"原始资料"都不列：指纹只活在页头 */
     assert.match(text, /也不列原始资料/)
     assert.ok(text.includes('根下再放一个'), '只准有一份索引（不许在库根下再放一个）')
@@ -435,7 +446,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.ok(text.includes(`${KB_DIR}/${KB_PLATFORM_DIR}/`), '那段话要点名 platform/ 是平台的')
     assert.match(text, /只看、不写、不删/)
     assert.match(text, /state\.json 是平台的/)
-    assert.match(guide(), /说明书本身（`platform\/guide\.md`）与脚本（`platform\/check\.mjs`）\*\*不要改\*\*/)
+    assert.match(guide(), /说明书与脚本（`platform\/guide\.md`、`check\.mjs`、`stamp\.mjs`）\*\*不要改\*\*/)
   })
 
   test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局（说明书里）', () => {
@@ -459,7 +470,8 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    */
   test('★★ 说明书写清怎么用自检脚本（三档口径）', () => {
     const text = guide()
-    assert.match(text, /自检（收尾时跑/)
+    assert.match(text, /收尾的两个脚本（先盖章，再自检）/)
+    assert.ok(text.includes('platform/stamp.mjs'), '说明书要提到盖章脚本')
     assert.match(text, /「必须修」「建议修」「需你判断」/)
     assert.ok(text.includes('[MISSING]'), '说明书要提到 [MISSING]')
     assert.ok(text.includes('别删那一行'), '索引里缺文件的那一行不许删')
@@ -472,7 +484,8 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   test('收尾自报在两个相位都在', () => {
     assert.match(guide(), /知识库说明书/)
     for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.match(text, /收尾：先跑/)
+      assert.match(text, /收尾：① 先跑/)
+      assert.ok(text.includes('stamp.mjs'), '收尾要先盖章')
     }
   })
 })
@@ -500,15 +513,15 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
   })
 
   /*
-   * ★ 端到端的第一跳：空目录 ⇒ 拿到"建库"那份、清单里有那一份的指纹，
+   * ★ 端到端的第一跳：空目录 ⇒ 拿到"建库"那份、清单里有那一份（**只给路径**，D439），
    *   而且**文案里不出现这个绝对路径**（工作目录不进文案）。
    */
-  test('空目录 ⇒ 建库那份 + 指纹入清单，且不泄露绝对路径', async () => {
+  test('空目录 ⇒ 建库那份 + 清单里有那一份（路径，不带指纹），且不泄露绝对路径', async () => {
     const dir = await workspace('kb-command-build')
     const text = await kbCommand.build('', { workDir: dir })
     assert.match(text, /这次是\*\*建库\*\*/)
     assert.match(text, /口径内共 \*\*1 份\*\*/)
-    assert.match(text, /201903\/a\.md  \(.+ · [0-9a-f]{8}\)/)
+    assert.match(text, /201903\/a\.md/)
     assert.ok(!text.includes(dir), '文案里不该有绝对路径')
   })
 

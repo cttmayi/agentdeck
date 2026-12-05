@@ -190,4 +190,7 @@ console.log('建议修（' + title(suggest.length) + '）')
 for (const item of suggest) console.log('  · ' + item)
 console.log('')
 console.log('需你判断（脚本管不了，自己看）：跨页说法冲突 / 该标 Status 却没标 / 孤儿页 / 明显该连的交叉引用。')
+if (must.some((one) => one.indexOf('页头缺 Witnessed') === 0)) {
+  console.log('提示：页头缺 Witnessed 的，先跑一遍 platform/stamp.mjs（它按平台的账把指纹盖上去）。')
+}
 `

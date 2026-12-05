@@ -119,6 +119,7 @@ export const KB_LOG_FILE = `${KB_WIKI_DIR}/log.md`
  *
  *   `platform/guide.md`   ← 全部口径（说明书；每次 `/kb` 覆盖写，见 `platform-files.ts`）
  *   `platform/check.mjs`  ← 自检脚本（只读、确定性；智能体收尾时跑它）
+ *   `platform/stamp.mjs`  ← 指纹盖章脚本（按账本填页头 `Witnessed`；D439 起那段话不再列指纹）
  *
  * ⚠️ 和 `wiki/` 分开是有意的：`wiki/` 是**产出**（智能体写），`platform/` 是**平台的东西**
  *   （智能体只读）。混在一处，早晚有人把说明书当资料、或者把说明书当产出删掉。
@@ -130,6 +131,9 @@ export const KB_GUIDE_FILE = `${KB_PLATFORM_DIR}/guide.md`
 
 /** 自检脚本（相对知识库目录）。 */
 export const KB_CHECK_FILE = `${KB_PLATFORM_DIR}/check.mjs`
+
+/** 指纹盖章脚本（相对知识库目录）：按平台账本把 `Witnessed` 填进页头（见 D439）。 */
+export const KB_STAMP_FILE = `${KB_PLATFORM_DIR}/stamp.mjs`
 
 /**
  * 这一次是建库还是更新。
@@ -172,8 +176,14 @@ export interface KbPromptInput {
 const MAX_LISTED = 400
 
 /** `    - 201903/xx.md  (2025-03-14T10:22:31 · 1a2b3c4d)` */
-function fileRows(files: Readonly<Record<string, KbFileRecord>>, rels: readonly string[]): string[] {
-  const lines = rels.slice(0, MAX_LISTED).map((rel) => `    - ${rel}  (${files[rel]?.fp ?? '—'})`)
+function fileRows(
+  files: Readonly<Record<string, KbFileRecord>>,
+  rels: readonly string[],
+  withFp = true,
+): string[] {
+  const lines = rels
+    .slice(0, MAX_LISTED)
+    .map((rel) => (withFp ? `    - ${rel}  (${files[rel]?.fp ?? '—'})` : `    - ${rel}`))
   if (rels.length > MAX_LISTED) {
     lines.push(`    …还有 ${rels.length - MAX_LISTED} 份没有列出（太多）；目录里到底有什么，你自己扫一遍。`)
   }
@@ -208,11 +218,11 @@ export function renderKbPrompt(input: KbPromptInput): string {
       `这次是**建库**：${KB_DIR}/${KB_INDEX_FILE} 现在还不存在（平台已经查过），`,
       `所以下面清单里的每一份都按**新增**处理：逐个读正文、按主题建页。`,
       '',
-      `平台已经走了一遍目录：口径内共 **${total} 份**，指纹也算好了（下面括号里那串）。`,
-      '那串指纹只用在**页头 `Witnessed`**：照抄它，不要自己另算一套——下一轮判"这页该不该更"',
-      '就是要拿它比。',
+      `平台已经走了一遍目录：口径内共 **${total} 份**（下面只给路径，**指纹不用你抄**）。`,
+      `指纹由收尾时的 \`${KB_DIR}/${KB_STAMP_FILE}\` 按平台的账盖进页头 \`Witnessed\`——`,
+      '你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。',
       '    · 口径内的文件：',
-      ...fileRows(input.files, Object.keys(input.files).sort()),
+      ...fileRows(input.files, Object.keys(input.files).sort(), false),
     )
   } else if (changeCount === 0) {
     phaseBlock.push(
@@ -238,7 +248,11 @@ export function renderKbPrompt(input: KbPromptInput): string {
       '**只读"新增"和"变更"的那几份**；没变的一个字节都不要读。',
     )
     if (diff.added.length > 0) {
-      phaseBlock.push('', '  · 新增（这些是新的，要读、要建页）：', ...fileRows(input.files, diff.added))
+      phaseBlock.push(
+        '',
+        '  · 新增（这些是新的，要读、要建页；指纹不用你抄，收尾的 stamp 会盖）：',
+        ...fileRows(input.files, diff.added, false),
+      )
     }
     if (diff.changed.length > 0) {
       phaseBlock.push('', '  · 变更（这些要重读、更新对应的页）：', ...fileRows(input.files, diff.changed))
@@ -294,12 +308,14 @@ export function renderKbPrompt(input: KbPromptInput): string {
     '',
     '底线（这几条不翻说明书也必须守）：',
     `  · 产出只写在 ${KB_DIR}/${KB_WIKI_DIR}/ 下；${KB_DIR}/${KB_PLATFORM_DIR}/ 和 ${KB_DIR}/state.json 是平台的，**只看、不写、不删**；`,
-    '  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`），`Witnessed` 照抄上面给的指纹；',
+    '  · 每页页头五行必须齐（`Topic` / `Summary` / `Sources` / `Witnessed` / `Updated`）；`Witnessed` 那一行**别自己写**，',
+    `    \`Sources\` 写对就行——收尾的 \`${KB_DIR}/${KB_STAMP_FILE}\` 会按平台的账把指纹盖上去；`,
     '  · 文件被删 ⇒ 对应页标 `Status: Outdated`，页面不删；',
     '  · 盘上有、但不在这次后缀里的旧文件 ⇒ 不进索引、不读；对应的页原样留着（**不许**标 Outdated）；',
     '  · 三类变化一个都没有 ⇒ 只回一句"本轮没有文件变化"，不要为了有产出去动东西。',
     '',
-    `收尾：先跑 \`node ${KB_DIR}/${KB_CHECK_FILE}\`（平台写的自检脚本，只读、不改盘）——`,
+    `收尾：① 先跑 \`node ${KB_DIR}/${KB_STAMP_FILE}\`（按平台的账把指纹盖进页头 \`Witnessed\`，只改那一行）；`,
+    `② 再跑 \`node ${KB_DIR}/${KB_CHECK_FILE}\`（结构自检：只读、不改盘）——`,
     '  按它报的「必须修」改，「建议修」看情况，「需你判断」的自己拿主意。',
     '  然后自报一段：这轮做了什么、建或改了哪几页、跳过了什么（二进制 / 符号链接 / 读不了的 /',
     '  不在后缀范围内的，只在自报里说，不要写进索引）。',
@@ -361,7 +377,7 @@ export function renderKbGuide(): string {
     '  · **一页一主题，不是一份资料一页**：同一主题的多份资料合成一页；页名按概念起，不按来源文件名起。',
     '  · `wiki/` 只许**一层**主题目录（不许 `wiki/a/b/c.md` 这种深嵌套）。',
     '  · 每份**新增**资料先做一次处置判断：拿它的主题词与同义词**全文搜一遍 `wiki/`**，然后落成四选一——',
-    '    ① 新概念 ⇒ 建一页；② 同一论点 ⇒ 并进已有的那一页（并把来源与指纹加进页头）；',
+    '    ① 新概念 ⇒ 建一页；② 同一论点 ⇒ 并进已有的那一页（把来源加进 `Sources`；指纹由 stamp 补）；',
     '    ③ 与现有说法冲突 ⇒ 并进去，并在**冲突的那一句下面**标 `Status: Disputed`；',
     '    ④ **没带来新知识** ⇒ 保留资料、**只记运行日志、不建页**。',
     '    ⚠️ ④ 是**正经结局**（上游那份技能的原话是 "do not force an article out of a thin source"）：',
@@ -370,10 +386,11 @@ export function renderKbGuide(): string {
     '      > Topic: <主题，与所在目录同名>',
     '      > Summary: <一句话，说清这页讲什么>',
     '      > Sources: <来源文件，相对资料根目录的路径；多份用逗号分隔>',
-    '      > Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>',
+    '      > Witnessed: <来源指纹，与 Sources 一一对应；**由 platform/stamp.mjs 按平台账本盖上去，你别自己写**>',
     '      > Updated: <YYYY-MM-DD>',
-    '    指纹的写法是 `修改时间 · sha256 前 8 位`，形如 `2025-03-14T10:22:31 · 1a2b3c4d`——',
-    '    **不要自己另算一套**：下一轮就是拿页头上这一串与平台的账比对，格式不同就等于全变了。',
+    '    指纹的写法是 `修改时间 · sha256 前 8 位`，形如 `2025-03-14T10:22:31 · 1a2b3c4d`。',
+    '    ⚠️ 这一行**不要自己算、也不要自己编**：收尾跑 `platform/stamp.mjs`，它按平台的账本逐字盖上去；',
+    '    你写错了格式，下一轮就会把整库判成"全变了"。',
     '  · `Sources` + `Witnessed` 就是"这份资料进库了没有、进的是哪一版"——这是全库**唯一**的',
     '    覆盖记录：你更新一页时，这两行必须跟着改，否则下一轮会把那页判成该更。',
     '  · **Summary 不许抄原文的首句**；正文也不许把原文整段搬进来——原文留在原文件里，',
@@ -390,7 +407,10 @@ export function renderKbGuide(): string {
     '    ⚠️ 「无新知识」那几份**必须**记在这里——它是这一档唯一的落盘痕迹（下一轮看日志就知道不用再碰）。',
     `  · 索引只有 ${KB_DIR}/${KB_INDEX_FILE} 这一份：**不要**另开别的索引，也**不要**在 ${KB_DIR}/ 根下再放一个。`,
     '',
-    `五、自检（收尾时跑 \`node ${KB_DIR}/${KB_CHECK_FILE}\`）`,
+    '五、收尾的两个脚本（先盖章，再自检）',
+    `  · \`node ${KB_DIR}/${KB_STAMP_FILE}\`：按平台账本把每个页面的 \`Witnessed\` 盖成与 \`Sources\` 一一对应的指纹；`,
+    '    只改那一行，别的字不动。`Sources` 里有对不上账的路径 ⇒ 它**跳过那一页并报出来**，你去看那条路径。',
+    `  · \`node ${KB_DIR}/${KB_CHECK_FILE}\`：结构自检（下面这段就是它的口径）。`,
     '  · 它**只读**、不改盘；报告分三档：「必须修」「建议修」「需你判断」。',
     '  · 「必须修」：盘上有页但索引缺行、索引里有但盘上没有（`[MISSING]`，**别删那一行**，先确认）、',
     '    页头五行缺行。照报告改。',
@@ -402,6 +422,6 @@ export function renderKbGuide(): string {
     '',
     '六、写法底线',
     '  · 一切路径写相对形式，不写绝对路径（这一条平台会拦）。',
-    '  · 说明书本身（`platform/guide.md`）与脚本（`platform/check.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
+    '  · 说明书与脚本（`platform/guide.md`、`check.mjs`、`stamp.mjs`）**不要改**：每次 `/kb` 会被覆盖。',
   ].join('\n')
 }
