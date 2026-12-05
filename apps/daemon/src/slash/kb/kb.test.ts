@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
 import { hasKnowledgeBase, kbCommand, kbPhaseOf, parseExtensions, resolveExtensions, type KbFacts } from './index.ts'
-import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, renderKbPrompt } from './template.ts'
+import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, KB_WIKI_DIR, renderKbPrompt } from './template.ts'
 
 /*
  * `/kb` 的四件事：后缀怎么解析、**相位怎么判**（代码判）、**那句文案里必须有什么 /
@@ -130,18 +130,19 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
     assert.equal(hasKnowledgeBase(dir), false, '空目录 ⇒ 没有库')
     await mkdir(join(dir, '.agentdeck/kb'), { recursive: true })
     assert.equal(hasKnowledgeBase(dir), false, '只有目录、没有索引 ⇒ 还不算有库')
-    await writeFile(join(dir, '.agentdeck/kb/index.md'), '# 知识库索引\n', 'utf8')
+    await mkdir(join(dir, KB_DIR, KB_WIKI_DIR), { recursive: true })
+    await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库索引\n', 'utf8')
     assert.equal(hasKnowledgeBase(dir), true, '索引在 ⇒ 有库')
     /*
      * ⚠️ 大小写有个反直觉的事实（写下来免得以后有人"修"这一条）：macOS / Windows 的默认
-     *   文件系统**不分大小写**，盘上那个 `INDEX.md` 会被 `index.md` 这几次 `existsSync`
+     *   文件系统**不分大小写**，盘上的 `INDEX.md` 会被 `index.md` 这几次 `existsSync`
      *   直接命中——旧库在 macOS 上其实**照旧可用**，只是名字看着还是大写。只有**区分大小写**
      *   的文件系统（Linux）才会把它判成"没建过库"。
      *   所以这里不写死"旧名字一定不算数"：判据只有一个名字，命中与否交给文件系统。
      */
-    await rm(join(dir, '.agentdeck/kb/index.md'))
-    await writeFile(join(dir, '.agentdeck/kb/INDEX.md'), '# 旧名字\n', 'utf8')
-    const caseInsensitive = existsSync(join(dir, '.agentdeck/kb/index.md'))
+    await rm(join(dir, KB_DIR, KB_INDEX_FILE))
+    await writeFile(join(dir, KB_DIR, KB_WIKI_DIR, 'INDEX.md'), '# 旧名字\n', 'utf8')
+    const caseInsensitive = existsSync(join(dir, KB_DIR, KB_INDEX_FILE))
     assert.equal(hasKnowledgeBase(dir), caseInsensitive)
   })
 
@@ -151,11 +152,31 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
     assert.equal(kbPhaseOf(dir), 'build')
   })
 
-  test('有了 index.md ⇒ 更新', async () => {
+  test('有了 wiki/index.md ⇒ 更新', async () => {
     const dir = await tmp('kb-phase-has-index')
-    await mkdir(join(dir, KB_DIR), { recursive: true })
+    await mkdir(join(dir, KB_DIR, KB_WIKI_DIR), { recursive: true })
     await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
     assert.equal(kbPhaseOf(dir), 'update')
+  })
+
+  /*
+   * ★★ 使用者 2026-12：「有 2 个 index，外面那个是不是就没有用了、以前是用来检查的」——
+   *   **对**。索引搬进 `wiki/` 之后，相位判据也跟着放宽：**索引漏写、但页已经在** ⇒ 仍然算
+   *   "有库"（判 update，这一轮先把索引补出来）。
+   *
+   *   ⚠️ 这一条赔的是真金白银：少了它，一个 39 页的库（页都在、只是没有 `wiki/index.md`）
+   *   会被判成"没建过" ⇒ 整库重写一遍。
+   */
+  test('★★ 没有 wiki/index.md、但 wiki/ 下已经有页 ⇒ 仍然算更新（不重建）', async () => {
+    const dir = await tmp('kb-phase-pages-no-index')
+    await mkdir(join(dir, KB_DIR, KB_WIKI_DIR, 'health-fitness'), { recursive: true })
+    await writeFile(join(dir, KB_DIR, KB_WIKI_DIR, 'health-fitness', 'running.md'), '# 跑步\n', 'utf8')
+    assert.equal(kbPhaseOf(dir), 'update')
+    /* 空 wiki 目录（只有 .keep 之类不算页）⇒ 还是建库 */
+    const empty = await tmp('kb-phase-wiki-empty')
+    await mkdir(join(empty, KB_DIR, KB_WIKI_DIR), { recursive: true })
+    await writeFile(join(empty, KB_DIR, KB_WIKI_DIR, 'log.md'), '# 日志\n', 'utf8')
+    assert.equal(kbPhaseOf(empty), 'build', '只有日志不算有库')
   })
 
   /*
@@ -164,7 +185,7 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
    */
   test('index.md 内容是什么都不影响判定（平台不校验产出）', async () => {
     const dir = await tmp('kb-phase-garbage')
-    await mkdir(join(dir, KB_DIR), { recursive: true })
+    await mkdir(join(dir, KB_DIR, KB_WIKI_DIR), { recursive: true })
     await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '这不是一张表\n', 'utf8')
     assert.equal(kbPhaseOf(dir), 'update')
   })
@@ -291,7 +312,9 @@ describe('renderKbPrompt：三个相位各说各的', () => {
       assert.ok(text.includes('·'))
       assert.match(text, /> Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>/)
       assert.match(text, /不要自己另算一套/)
-      assert.match(text, /不要在索引里再抄一份/)
+      /* ★ 索引（`wiki/index.md`）连"原始资料"都不列：指纹只活在页头 */
+      assert.match(text, /也不列原始资料/)
+      assert.ok(text.includes('根下再放一个'), '只准有一份索引（不许在库根下再放一个）')
     }
   })
 
@@ -325,19 +348,29 @@ describe('renderKbPrompt：三个相位各说各的', () => {
 
   /* 知识库目录是使用者的地盘：智能体不许删；账本是平台的地盘：智能体不许改 */
   /*
-   * ★★ 索引的形状（同一条按功能切的修订）：目录结构 + 页表 + 跳过，**没有**逐文件表。
-   *   判据要盯两头：该有的在（页表四列、跳过段），不该有的不在（大小/修改时间/指纹列）。
+   * ★★★ 索引的形状：**照上游 LLM wiki**——索引住在 `wiki/` 里、按主题分组、一行一篇页
+   *   （`Article | Summary | Updated`）、链接相对 `wiki/`。
+   *
+   *   使用者 2026-12 两次把方向拧回来：「LLM WIKI 里面的 index 是 wiki 目录的，但我们现在
+   *   index 不是这样的」「有 2 个 index，外面那个是不是就没有用了、以前是用来检查的」。
+   *   所以判据要盯两头：**该有的在**（wiki 路径、按主题分组、链接、一句话、更新于），
+   *   **不该有的不在**（库根的 index、目录结构段、逐文件表、大小/时间/指纹列）。
    */
-  test('★★ 索引只有目录结构/页表/跳过，且明确不记指纹与大小时间', () => {
+  test('★★★ 索引在 wiki/ 里、按主题分组、一行一篇页（照上游）', () => {
     const text = renderKbPrompt(facts())
-    assert.match(text, /这个库的\*\*索引\*\*（目录，不是账）/)
-    assert.ok(text.includes('页（相对 `wiki/`） | 主题 | 一句话 | 更新于'), '索引的页表要是这四列')
-    assert.match(text, /第三段「跳过」/)
+    assert.ok(text.includes(`${KB_DIR}/${KB_INDEX_FILE} —— 库的`), '索引要写成 wiki 里的那个路径')
+    assert.match(text, /\*\*按主题分组\*\*/)
+    assert.ok(text.includes('页 | 一句话 | 更新于'), '页表就是上游那三列')
+    assert.match(text, /相对 `wiki\/` 的链接/)
+    assert.ok(!text.includes('「目录结构」'), '上游的索引里没有"目录结构"这一段')
+    assert.ok(!text.includes('第三段「跳过」'), '"跳过"不落盘（只在收尾自报里说）')
     assert.ok(!text.includes('| 大小 |'), '索引里不该有「大小」列')
     assert.ok(!text.includes('| 修改时间 |'), '索引里不该有「修改时间」列')
-    assert.match(text, /不记指纹、不记大小\/修改时间/)
-    /* 两个都叫 index 是混乱之源：明说不要再写 wiki/index.md */
-    assert.match(text, /索引只有 `index\.md` 这一份（\*\*不要\*\*再写 `wiki\/index\.md`/)
+    assert.match(text, /不记指纹、不记大小\/修改时间、也不列原始资料/)
+    /* 只准有一份索引：库根下不许再放一个 */
+    assert.match(text, /不要\*\*在 \.agentdeck\/kb\/ 根下再放一个/)
+    /* 没进库的东西只进收尾自报 */
+    assert.match(renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } })), /跳过了什么/)
   })
 
   test('两个"不许动"都写着：知识库目录不许删、state.json 不许写', () => {
@@ -367,7 +400,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     return dir
   }
   async function markBuilt(root: string): Promise<void> {
-    await mkdir(join(root, KB_DIR), { recursive: true })
+    await mkdir(join(root, KB_DIR, KB_WIKI_DIR), { recursive: true })
     await writeFile(join(root, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
   }
 

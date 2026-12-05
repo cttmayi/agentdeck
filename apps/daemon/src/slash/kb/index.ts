@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SlashCommand } from '../index.ts'
 import { diffKbFiles, filesStillOnDisk, readKbState, scanKbTree, writeKbState } from './state.ts'
@@ -7,6 +7,7 @@ import {
   KB_DEFAULT_EXTENSIONS,
   KB_DIR,
   KB_INDEX_FILE,
+  KB_WIKI_DIR,
   type KbPhase,
 } from './template.ts'
 
@@ -100,11 +101,29 @@ export function hasKnowledgeBase(workDir: string): boolean {
   return kbPhaseOf(workDir) === 'update'
 }
 
+/** `wiki/` 下有没有知识页（不算索引与日志本身）。 */
+function wikiHasPages(kbDir: string): boolean {
+  try {
+    const entries = readdirSync(join(kbDir, KB_WIKI_DIR), { recursive: true, withFileTypes: true })
+    return entries.some((e) => e.isFile() && e.name.endsWith('.md') && e.name !== 'index.md' && e.name !== 'log.md')
+  } catch {
+    return false
+  }
+}
+
 export function kbPhaseOf(workDir: string): KbPhase {
   const root = workDir.trim()
   if (root === '') return 'build'
   try {
-    return existsSync(join(root, KB_DIR, KB_INDEX_FILE)) ? 'update' : 'build'
+    const kbDir = join(root, KB_DIR)
+    if (existsSync(join(kbDir, KB_INDEX_FILE))) return 'update'
+    /*
+     * ★ 索引没写、但页已经在 ⇒ 也是"有库"（判 `update`，这一轮先把索引补出来）。
+     *   两种情形都会这样：**上一轮被打断**（页写了、索引没写），以及**从两索引那一版
+     *   迁过来**（那版没有 `wiki/index.md`）。少了这一条，一个 39 页的库会被判成
+     *   "没建过"、整库重建——白花钱，且把好页重写一遍。
+     */
+    return wikiHasPages(kbDir) ? 'update' : 'build'
   } catch {
     // `existsSync` 正常不会抛（没权限也返回 false），但"判相位"这一步绝不许把命令
     // 展开拦下来 ⇒ 兜底按建库

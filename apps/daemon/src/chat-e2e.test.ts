@@ -259,18 +259,19 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     const first = (created.body as { turn: { runId: string } }).turn
     await waitForTerminal(first.runId)
     const dir = backend.seenWorkDirs.at(-1)!
-    assert.ok(!(backend.seenSystem.at(-1) ?? '').includes('.agentdeck/kb/index.md'), '还没有库时不该提它')
+    assert.ok(!(backend.seenSystem.at(-1) ?? '').includes('.agentdeck/kb/wiki/index.md'), '还没有库时不该提它')
 
     // 现在这个目录里"建过库"（真实走的是 `/kb`，这里只落那个判据文件）
-    await mkdir(join(dir, '.agentdeck/kb'), { recursive: true })
-    await writeFile(join(dir, '.agentdeck/kb/index.md'), '# 知识库索引\n', 'utf8')
+    /* 真实建库时它就是长这样：索引在 wiki/ 里（上游形状） */
+    await mkdir(join(dir, '.agentdeck/kb/wiki'), { recursive: true })
+    await writeFile(join(dir, '.agentdeck/kb/wiki/index.md'), '# 知识库索引\n', 'utf8')
 
     const second = await postJson(`/api/conversations/${conversationId}/turns`, { text: '用库里的资料写份报告' })
     assert.equal(second.status, 202, JSON.stringify(second.body))
     await waitForTerminal((second.body as { runId: string }).runId)
 
     const system = backend.seenSystem.at(-1) ?? ''
-    assert.match(system, /\.agentdeck\/kb\/index\.md/, '① 要说清索引在哪')
+    assert.match(system, /\.agentdeck\/kb\/wiki\/index\.md/, '① 要说清索引在哪')
     assert.match(system, /先读索引/)
     assert.match(system, /不是资料/, '★ 还得说清那下面的文件不是资料（不然 find 会把库读成来源）')
     // 投递的正文（③）仍然是使用者那句话，多加的一个字都没有

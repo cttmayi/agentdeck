@@ -164,7 +164,7 @@ describe('POST /api/slash/expand：展开', () => {
     assert.equal(status, 200)
     const out = body as { name: string | null; prompt: string }
     assert.equal(out.name, 'kb')
-    assert.ok(out.prompt.includes('.agentdeck/kb/index.md'), '相位判据要写在文案里')
+    assert.ok(out.prompt.includes('.agentdeck/kb/wiki/index.md'), '相位判据要写在文案里')
     assert.ok(out.prompt.includes('.md'), '默认后缀是 md')
     assert.ok(!out.prompt.includes(notesDir), '文案里不该出现工作目录的绝对路径')
   })
@@ -245,8 +245,9 @@ describe('POST /api/slash/expand：展开', () => {
     assert.ok(beforePrompt.includes('第一篇.md'), '建库那份要列出这一份')
     assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
 
-    await mkdir(join(notesDir, '.agentdeck/kb'), { recursive: true })
-    await writeFile(join(notesDir, '.agentdeck/kb/index.md'), '# 知识库\n', 'utf8')
+    /* 索引住在 wiki/ 里（上游形状）：建库那一趟之后它就长这样 */
+    await mkdir(join(notesDir, '.agentdeck/kb/wiki'), { recursive: true })
+    await writeFile(join(notesDir, '.agentdeck/kb/wiki/index.md'), '# 知识库索引\n', 'utf8')
 
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt

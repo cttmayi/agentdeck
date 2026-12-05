@@ -121,7 +121,7 @@ describe('第一句话：两块的内容归属', () => {
       prompt: '用这些资料写份报告',
       knowledgeBase: true,
     } as never)
-    assert.match(withKb.setting, /\.agentdeck\/kb\/index\.md/)
+    assert.match(withKb.setting, /\.agentdeck\/kb\/wiki\/index\.md/)
     assert.match(withKb.setting, /先读索引/)
     assert.match(withKb.setting, /不是资料/)
     // 只进 ①：任务块仍然逐字是使用者那句话

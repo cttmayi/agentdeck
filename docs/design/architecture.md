@@ -696,7 +696,7 @@ D357 又把**顺序**反过来（`{{task}}` 在前、清单在后）：清单在
   ★ 另有一条实测：每条 stdin 用户消息各换来一个模型回合 ⇒"每块拆成一条消息"被否掉。
 - ★★ **D436：知识库这件事进 ① 只进"有库"的那些轮**。`ChatFirstSentenceInput.knowledgeBase`
   由 daemon 量一次（判据与 `/kb` 相位同一条：`.agentdeck/kb/index.md` 在不在，`hasKnowledgeBase()`），
-  渲染成 `{{#knowledgeBase}}` 条件段：`.agentdeck/kb/index.md` 是索引、先读它、**那下面的文件不是资料**。
+  渲染成 `{{#knowledgeBase}}` 条件段：`.agentdeck/kb/wiki/index.md` 是索引、先读它、**那下面的文件不是资料**。
   为什么需要：库是**智能体自己**在某个目录里建的，平台不维护"哪些目录有库"的清单——换一个聊天页
   就是新会话（没有 `--resume` 上下文），**没有代码路径让"这个目录已有库"这件事传过去**。两句为什么
   一起给：只说"先读索引"它不知道库在哪；只说"别当资料"它干脆不碰库。只在聊天那条路（`CHAT_ONLY`），
