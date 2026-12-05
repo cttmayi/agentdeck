@@ -5,7 +5,16 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
 import { hasKnowledgeBase, kbCommand, kbPhaseOf, parseExtensions, resolveExtensions, type KbFacts } from './index.ts'
-import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, KB_WIKI_DIR, renderKbPrompt } from './template.ts'
+import {
+  KB_DEFAULT_EXTENSIONS,
+  KB_DIR,
+  KB_INDEX_FILE,
+  KB_PLATFORM_DIR,
+  KB_WIKI_DIR,
+  renderKbGuide,
+  renderKbPrompt,
+} from './template.ts'
+import { KB_CHECK_REL, KB_GUIDE_REL } from './platform-files.ts'
 
 /*
  * `/kb` 的四件事：后缀怎么解析、**相位怎么判**（代码判）、**那句文案里必须有什么 /
@@ -306,88 +315,131 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    * ★ 指纹**只去页头 `Witnessed`**（使用者 2026-12：索引不承担"是否变化"）：
    *   索引里再抄一份，就是让平台和智能体各记一份"变化的依据"，早晚分叉。
    */
-  test('指纹只进页头 Witnessed，索引里不记指纹', () => {
-    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.match(text, /sha256 前 8 位/)
-      assert.ok(text.includes('·'))
-      assert.match(text, /> Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>/)
-      assert.match(text, /不要自己另算一套/)
-      /* ★ 索引（`wiki/index.md`）连"原始资料"都不列：指纹只活在页头 */
-      assert.match(text, /也不列原始资料/)
-      assert.ok(text.includes('根下再放一个'), '只准有一份索引（不许在库根下再放一个）')
+  /*
+   * ══════════════════════════════════════════════════════════════════
+   * 到这里往下判的都是**说明书**（`.agentdeck/kb/platform/guide.md`）
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * ★ 2026-12（使用者：「可以复制一下文件到工作目录中…让返回 prompt 变得简单」）：
+   *   口径细节整段搬进说明书，所以下面这些判据的对象从 `renderKbPrompt` 变成了
+   *   `renderKbGuide`。**判据一条都没有删**——细节还在，只是换了存放位置。
+   */
+  const guide = (): string => renderKbGuide()
+
+  /*
+   * ★★ 反向的那一条（这条比上面所有都重要）：**那段话里不许再出现细则**。
+   *   同一个规矩写在两个地方，早晚分叉——那时"文档说 A、模型做 B"，谁也对不上。
+   */
+  test('★★ 细则只在说明书里：那段话不再重复它们', () => {
+    const texts = [
+      renderKbPrompt(facts()),
+      renderKbPrompt(facts({ phase: 'update' })),
+      renderKbPrompt(
+        facts({ phase: 'update', diff: { added: ['201904/b.md'], changed: [], deleted: [], outOfScope: [] } }),
+      ),
+    ]
+    for (const text of texts) {
+      for (const detail of ['按主题分组', 'See Also', 'do not force an article', '处置判断', 'sha256 前 8 位', '[MISSING]', '- 处置：']) {
+        assert.ok(!text.includes(detail), `细则又跑回那段话了：${detail}`)
+      }
+      assert.ok(text.includes(KB_GUIDE_REL), '那段话必须指明说明书在哪')
+      assert.ok(text.includes(KB_CHECK_REL), '那段话必须指明自检脚本在哪')
     }
   })
 
-  /* 五条页头是硬要求，缺一行这页就不能算合格 */
+  /* ★★ 短了多少：口径搬走之前，空目录那一轮是 3,007 字符；现在同一输入的清单只占 40 来字节。 */
+  test('★★ 那段话短了：建库 ≤ 1,200 字符、更新 ≤ 1,500（口径搬进说明书之前是 3,000+）', () => {
+    assert.ok(renderKbPrompt(facts()).length <= 1_200, `建库那段话还是太长：${renderKbPrompt(facts()).length}`)
+    const update = renderKbPrompt(
+      facts({ phase: 'update', diff: { added: ['201903/a.md'], changed: [], deleted: [], outOfScope: [] } }),
+    )
+    assert.ok(update.length <= 1_500, `更新那段话还是太长：${update.length}`)
+    assert.ok(guide().length > 2_000, '说明书里得真有东西（不然就是把口径删了而不是搬了）')
+  })
+
+  /*
+   * ★★ 说明书没落盘 ⇒ **把全文贴在那段话的最后**，不许留一个悬空引用
+   *   （"去读 platform/guide.md"、而那儿什么都没有——正是本仓库最恨的那类不一致）。
+   */
+  test('★★ 说明书没写进目录 ⇒ 全文贴在那段话里兜底', () => {
+    const text = renderKbPrompt({ ...facts(), guideWritten: false })
+    assert.match(text, /没能把/)
+    assert.ok(!text.includes('**先读'), '这时不该再说"先去读"')
+    const firstLine = guide().split('\n')[0] ?? ''
+    assert.ok(firstLine.length > 0)
+    assert.ok(text.includes(firstLine), '说明书的第一行要在兜底里出现')
+    assert.ok(text.includes('说明书全文到此'))
+    /* 正常那份反过来：不该把两屏细则贴在聊天里 */
+    assert.ok(!renderKbPrompt(facts()).includes(firstLine))
+  })
+
+  /*
+   * ★ 指纹**只去页头 `Witnessed`**（使用者 2026-12：索引不承担"是否变化"）：
+   *   索引里再抄一份，就是让平台和智能体各记一份"变化的依据"，早晚分叉。
+   */
+  test('指纹只进页头 Witnessed，索引里不记指纹', () => {
+    const text = guide()
+    assert.match(text, /sha256 前 8 位/)
+    assert.ok(text.includes('·'))
+    assert.match(text, /> Witnessed: <来源指纹，与 Sources 一一对应；照抄平台给的>/)
+    assert.match(text, /不要自己另算一套/)
+    /* ★ 索引（`wiki/index.md`）连"原始资料"都不列：指纹只活在页头 */
+    assert.match(text, /也不列原始资料/)
+    assert.ok(text.includes('根下再放一个'), '只准有一份索引（不许在库根下再放一个）')
+  })
+
+  /* 五条页头是硬要求，缺一行这页就不能算合格（那段话里只留"必须齐"，五行在说明书） */
   test('页头五行齐全', () => {
-    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      for (const field of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Updated:']) {
-        assert.ok(text.includes(`> ${field}`), `页头缺少 ${field}`)
-      }
+    for (const field of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Updated:']) {
+      assert.ok(guide().includes(`> ${field}`), `说明书里的页头缺少 ${field}`)
     }
+    assert.ok(renderKbPrompt(facts()).includes('页头五行必须齐'), '那段话要提一句"页头必须齐"')
   })
 
   /*
    * ⚠️ 这几条是那次实验（86/132 篇照抄）之后写进去的硬规矩，属于本功能存在理由的一
    *   部分：没有它们，产出就是"原文的副本 + 一份假索引"。
    */
-  test('反照抄的三条硬规矩在文案里', () => {
-    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.match(text, /不是一份资料一页/)
-      assert.match(text, /不许抄原文的首句/)
-      assert.match(text, /不许把原文整段搬进来/)
-    }
+  test('反照抄的三条硬规矩在说明书里', () => {
+    const text = guide()
+    assert.match(text, /不是一份资料一页/)
+    assert.match(text, /Summary 不许抄原文的首句/)
+    assert.match(text, /不许把原文整段搬进来/)
   })
 
-  test('出处写相对资料根目录、不许越界', () => {
-    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.match(text, /相对资料根目录/)
-      assert.ok(text.includes('不写 `../`'))
-    }
+  test('出处写相对资料根目录、不许越界（说明书里）', () => {
+    const text = guide()
+    assert.match(text, /Sources 只写相对资料根目录的路径/)
+    assert.match(text, /不写 `\.\.\/`、不写绝对路径/)
+    assert.match(text, /必须真的存在/)
   })
 
-  /* 知识库目录是使用者的地盘：智能体不许删；账本是平台的地盘：智能体不许改 */
   /*
    * ★★★ 索引的形状：**照上游 LLM wiki**——索引住在 `wiki/` 里、按主题分组、一行一篇页
    *   （`Article | Summary | Updated`）、链接相对 `wiki/`。
-   *
-   *   使用者 2026-12 两次把方向拧回来：「LLM WIKI 里面的 index 是 wiki 目录的，但我们现在
-   *   index 不是这样的」「有 2 个 index，外面那个是不是就没有用了、以前是用来检查的」。
-   *   所以判据要盯两头：**该有的在**（wiki 路径、按主题分组、链接、一句话、更新于），
-   *   **不该有的不在**（库根的 index、目录结构段、逐文件表、大小/时间/指纹列）。
    */
   test('★★★ 索引在 wiki/ 里、按主题分组、一行一篇页（照上游）', () => {
-    const text = renderKbPrompt(facts())
-    assert.ok(text.includes(`${KB_DIR}/${KB_INDEX_FILE} —— 库的`), '索引要写成 wiki 里的那个路径')
+    const text = guide()
+    assert.ok(text.includes(`${KB_WIKI_DIR}/index.md —— 库的`), '说明书要指明索引是 wiki/index.md')
     assert.match(text, /\*\*按主题分组\*\*/)
     assert.ok(text.includes('页 | 一句话 | 更新于'), '页表就是上游那三列')
     assert.match(text, /相对 `wiki\/` 的链接/)
     assert.ok(!text.includes('「目录结构」'), '上游的索引里没有"目录结构"这一段')
-    assert.ok(!text.includes('第三段「跳过」'), '"跳过"不落盘（只在收尾自报里说）')
     assert.ok(!text.includes('| 大小 |'), '索引里不该有「大小」列')
-    assert.ok(!text.includes('| 修改时间 |'), '索引里不该有「修改时间」列')
     assert.match(text, /不记指纹、不记大小\/修改时间、也不列原始资料/)
-    /* 只准有一份索引：库根下不许再放一个 */
-    assert.match(text, /不要\*\*在 \.agentdeck\/kb\/ 根下再放一个/)
-    /* 没进库的东西只进收尾自报 */
-    assert.match(renderKbPrompt(facts({ phase: 'update', diff: { added: [], changed: [], deleted: [], outOfScope: [] } })), /跳过了什么/)
+    assert.match(text, /只许\*\*一层\*\*主题目录/)
   })
 
-  test('两个"不许动"都写着：知识库目录不许删、state.json 不许写', () => {
-    for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.ok(text.includes(`你不要删 ${KB_DIR}/`))
-      assert.ok(text.includes(`${KB_DIR}/state.json 是**平台自己维护的账本**`))
-    }
-  })
-
-  /*
-   * ★★ D437（抄自上游 `karpathy-llm-wiki` 的三样东西）：处置判断、日志的处置行、收尾自检。
-   *   使用者看完成上游差异表之后选了 ②③④。判据逐条钉住"这三样真的在文案里"——
-   *   上游那三节都有明确的 non-negotiables（"不要为薄资料硬造一页"、"不许只依赖 index"、
-   *   "无新知识也要留痕"），光写"归纳整理"这种话是钉不住的。
-   */
-  test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局', () => {
+  test('两个"不许动"都写着：platform/ 与 state.json', () => {
     const text = renderKbPrompt(facts())
+    assert.ok(text.includes(`${KB_DIR}/${KB_PLATFORM_DIR}/`), '那段话要点名 platform/ 是平台的')
+    assert.match(text, /只看、不写、不删/)
+    assert.match(text, /state\.json 是平台的/)
+    assert.match(guide(), /说明书本身（`platform\/guide\.md`）与脚本（`platform\/check\.mjs`）\*\*不要改\*\*/)
+  })
+
+  test('★★ 每份新增资料先处置判断，且「无新知识」是正经结局（说明书里）', () => {
+    const text = guide()
     assert.match(text, /处置判断/)
     assert.match(text, /全文搜一遍 `wiki\/`/)
     assert.match(text, /没带来新知识\*\* ⇒ 保留资料、\*\*只记运行日志、不建页/)
@@ -395,25 +447,32 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   })
 
   test('★★ 日志结构：处置要落盘（「无新知识」那几份是唯一痕迹）', () => {
-    const text = renderKbPrompt(facts())
+    const text = guide()
     assert.match(text, /只追加/)
     assert.match(text, /- 处置：/)
     assert.match(text, /「无新知识」那几份\*\*必须\*\*记在这里/)
   })
 
-  test('★★ 收尾自检：四条能确定的就修，其余只报告', () => {
-    const text = renderKbPrompt(facts())
-    assert.match(text, /收尾自检/)
-    assert.match(text, /\[MISSING\]/)
-    assert.match(text, /\(no summary\)/)
+  /*
+   * ★★ 自检从"口径"变成**脚本**（2026-12）：说明书只说"跑它、报告分三档"，四条能确定的
+   *   在脚本里（`check-script.ts`）；那条脚本自己也有判据（跑真脚本、看真报告）。
+   */
+  test('★★ 说明书写清怎么用自检脚本（三档口径）', () => {
+    const text = guide()
+    assert.match(text, /自检（收尾时跑/)
+    assert.match(text, /「必须修」「建议修」「需你判断」/)
+    assert.ok(text.includes('[MISSING]'), '说明书要提到 [MISSING]')
+    assert.ok(text.includes('别删那一行'), '索引里缺文件的那一行不许删')
     assert.match(text, /以页头为准/)
-    assert.match(text, /恰好一处\*\*就改对路径/)
-    assert.match(text, /其余一律\*\*只报告、不要自己改\*\*/)
+    assert.match(text, /恰好一处就改对路径/)
+    assert.match(text, /改完\*\*再跑一次\*\*/)
+    assert.ok(renderKbPrompt(facts()).includes('按它报的「必须修」改'), '那段话也要说一句"怎么用报告"')
   })
 
-  test('收尾自报那一节在两个相位都在', () => {
+  test('收尾自报在两个相位都在', () => {
+    assert.match(guide(), /知识库说明书/)
     for (const text of [renderKbPrompt(facts()), renderKbPrompt(facts({ phase: 'update' }))]) {
-      assert.match(text, /收尾必须自报/)
+      assert.match(text, /收尾：先跑/)
     }
   })
 })

@@ -7,7 +7,7 @@ import {
   type AgentSession,
   type ExecOptions,
 } from '@agentdeck/agent-core'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -244,6 +244,16 @@ describe('POST /api/slash/expand：展开', () => {
     assert.match(beforePrompt, /口径内共 \*\*1 份\*\*/)
     assert.ok(beforePrompt.includes('第一篇.md'), '建库那份要列出这一份')
     assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
+
+    /*
+     * ★★ D438：建库那一趟，平台文件**已经落进工作目录**了（说明书 + 自检脚本）。
+     *   这一段是那段话"去读 guide.md"那句话的凭据：文件不在，那句话就是悬空引用。
+     */
+    const guidePath = join(notesDir, '.agentdeck/kb/platform/guide.md')
+    const checkPath = join(notesDir, '.agentdeck/kb/platform/check.mjs')
+    assert.ok(await stat(guidePath).then(() => true, () => false), '说明书要落在 .agentdeck/kb/platform/')
+    assert.ok(await stat(checkPath).then(() => true, () => false), '自检脚本要落在 .agentdeck/kb/platform/')
+    assert.ok(beforePrompt.includes('.agentdeck/kb/platform/guide.md'), '那段话要指明说明书在哪')
 
     /* 索引住在 wiki/ 里（上游形状）：建库那一趟之后它就长这样 */
     await mkdir(join(notesDir, '.agentdeck/kb/wiki'), { recursive: true })

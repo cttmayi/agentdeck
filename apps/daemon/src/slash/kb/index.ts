@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SlashCommand } from '../index.ts'
 import { diffKbFiles, filesStillOnDisk, readKbState, scanKbTree, writeKbState } from './state.ts'
+import { ensureKbPlatformFiles } from './platform-files.ts'
 import {
   renderKbPrompt,
   KB_DEFAULT_EXTENSIONS,
@@ -200,6 +201,12 @@ export const kbCommand: SlashCommand = {
      *   界线就是这一句：**算术归代码，取舍归智能体**。
      */
     const facts = await collectKbFacts(ctx.workDir, args)
-    return renderKbPrompt(facts)
+    /*
+     * ★ 再把两个平台文件落进工作目录（说明书 + 自检脚本，见 `platform-files.ts`）：
+     *   那段话因此只需要说"事实 + 底线 + 去读说明书"，不用再贴两屏细节。
+     *   ⚠️ 写不进去也不拦命令：`guideWritten: false` 会让那段话把说明书全文贴出来兜底。
+     */
+    const platform = ensureKbPlatformFiles(ctx.workDir)
+    return renderKbPrompt({ ...facts, guideWritten: platform.ok })
   },
 }

@@ -21,7 +21,7 @@
  */
 
 import { buildBlocks } from '@agentdeck/agent-core'
-import { renderKbPrompt, KB_DIR } from './template.ts'
+import { renderKbGuide, renderKbPrompt, KB_DIR } from './template.ts'
 
 /** 文档里一个生成块：`<!-- kb:block name -->` 与 `<!-- /kb:block -->` 之间。 */
 export interface ProfileBlock {
@@ -88,6 +88,7 @@ export function profileDocBlocks(): ProfileBlock[] {
       title: '更新那一轮（四档一次看全：新增 / 变更 / 删除 / 范围外）',
       text: update,
     },
+    { name: 'kb-guide', title: '说明书全文（落进 `.agentdeck/kb/platform/guide.md`）', text: renderKbGuide() },
     { name: 'chat-setting', title: '聊天 ① 里那三句（有库才出现）', text: chat },
   ]
 }

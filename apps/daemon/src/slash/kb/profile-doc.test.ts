@@ -44,7 +44,7 @@ function blockBody(doc: string, name: string): string {
 describe('口径文档：和真发出去的那段话逐字相同', () => {
   const blocks = profileDocBlocks()
 
-  test('★★ 三个块的内容都等于现渲染的结果（改了文案就跑 sync:kb-profile）', () => {
+  test('★★ 四个块的内容都等于现渲染的结果（改了文案就跑 sync:kb-profile）', () => {
     const doc = readDoc()
     for (const block of blocks) {
       const actual = blockBody(doc, block.name)
@@ -57,13 +57,13 @@ describe('口径文档：和真发出去的那段话逐字相同', () => {
     }
   })
 
-  test('★ 三个块都在：建库 / 更新（四档）/ 聊天 ① 那几句', () => {
+  test('★ 四个块都在：建库 / 更新（四档）/ 说明书 / 聊天 ① 那几句', () => {
     const doc = readDoc()
     for (const block of blocks) assert.ok(doc.includes(blockOpen(block.name)), `缺少 ${block.name}`)
     /* 顺序也算进去：人读的顺序是"先建库、再更新、最后投递层" */
     assert.deepEqual(
       blocks.map((b) => b.name),
-      ['kb-build', 'kb-update', 'chat-setting'],
+      ['kb-build', 'kb-update', 'kb-guide', 'chat-setting'],
     )
   })
 
@@ -75,7 +75,7 @@ describe('口径文档：和真发出去的那段话逐字相同', () => {
   test('★ 块外的解释性文字是手写的，生成不会把它冲掉', () => {
     /* 挑几句只有人手写、生成器不可能产出的句子 */
     const doc = readDoc()
-    for (const phrase of ['三层分工', '有意不抄的', 'sync:kb-profile', '别把口径搬进一个可编辑的']) {
+    for (const phrase of ['四层分工', '有意不抄的', 'sync:kb-profile', '别把口径搬进一个可编辑的', '自检脚本管什么']) {
       assert.ok(doc.includes(phrase), `文档里的手写段落被冲掉了：${phrase}`)
     }
   })

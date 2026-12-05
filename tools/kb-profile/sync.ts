@@ -21,5 +21,5 @@ if (after === before) {
   console.log('已经是新的了，一个字都没动。')
 } else {
   writeFileSync(DOC, after, 'utf8')
-  console.log('已更新 docs/design/kb-profile.md 里的三个块。')
+  console.log('已更新 docs/design/kb-profile.md 里生成的块。')
 }
