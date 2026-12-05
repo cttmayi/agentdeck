@@ -1,0 +1,110 @@
+import { kbCommand } from './kb/index.ts'
+
+/**
+ * 内置斜杠命令的注册表。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 斜杠命令是什么：**一句话的展开器**，不是新的执行入口
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 聊天那一轮的第一句话 = 使用者打的那句话（D29 唯一投递通道）。斜杠命令的全部
+ * 工作就是**把开头那个词换成一段固定的文本**，然后照常发出去——不另起 run、
+ * 不改投递、不碰日志、不绕开工作目录规则。所以这里只有"拼字符串"这一件事，
+ * 它和 `first-sentence.ts` 是两条互不相干的逻辑（后者组装的是平台那两块）。
+ *
+ * 每条命令**一个目录**（`slash/<name>/`）：命令本体、它那段文案、它的测试放在
+ * 一起。加一条命令 = 新建一个目录 + 在下面的数组里加一行（与 `runtime-table`
+ * 那个套路一致：表只有一份，各实现各自成家）。
+ *
+ * ⚠️ **这些命令是平台自己的内置代码**，不是使用者可写的脚本目录。平台从不执行
+ *   使用者写的代码（NG7 的明确范围决定），把这里做成"可插放的脚本"会直接越过
+ *   那条线。
+ *
+ * ⚠️ **失败不许拦住发送**：调用方（聊天页）拿不到结果时一律按"没命中"处理，
+ *   把使用者原句发出去。命令展开是锦上添花，它不能变成"消息发不出去"。
+ */
+
+/** 一次展开的上下文。 */
+export interface SlashContext {
+  /**
+   * 当前对话的工作目录（**绝对路径**，由 daemon 按会话解析）。
+   *
+   * 为什么只给目录、不给别的：命令目前只做"在这个目录里干活"这一类事，
+   * 目录就是它需要的全部环境。多给一份"对话历史"之类的入口，等于开一个
+   * 现在没人用的口子（本仓库最忌讳那种"在接口里但不生效"的东西）。
+   */
+  workDir: string
+}
+
+export interface SlashCommand {
+  /**
+   * 命令词（**不带斜杠**）。只认整词相等：`/kb` 命中，`/kbx` / `/kb2` 都不命中。
+   *
+   * 不分大小写——命令是几个固定短词，大小写不同只是输入习惯。
+   */
+  name: string
+  /** 界面上给的一行说明（要带什么参数）。不是解释性文案。 */
+  usage: string
+  /**
+   * 吃参数、返回**要发给智能体的那段话**。
+   *
+   * 返回空串 = **这件事不用智能体做**：界面这时什么都不发，只显示一句
+   * "已执行 /<命令>"。为什么要留这一档：有些命令自己在本机把事做完就结束了
+   * （比如"清一下某处的临时文件"），为它再跑一轮模型是纯浪费。
+   *
+   * ⚠️ 返回空串**不是错误**，也不许拿它当"没匹配"的表示——"没匹配"由
+   *   `matchSlashCommand` 返回 null 表达，两者在界面上完全不同
+   *   （一个什么都不发，一个原样发）。
+   */
+  build(args: string, ctx: SlashContext): Promise<string>
+}
+
+export const SLASH_COMMANDS: readonly SlashCommand[] = [kbCommand]
+
+/** 命令清单（`GET /api/slash` 用；界面靠它弹提示）。 */
+export function slashCommandList(): Array<{ name: string; usage: string }> {
+  return SLASH_COMMANDS.map((c) => ({ name: c.name, usage: c.usage }))
+}
+
+export interface SlashMatch {
+  command: SlashCommand
+  /** `/kb` 之后剩下的原文（已 `trim`，**不切引号、不切词**）。 */
+  args: string
+}
+
+/**
+ * 这句话是不是一条命令。**只认句首**，也只认整词。
+ *
+ * 三条都由这一处决定，别处分叉就会出"弹得出、发不了"这类组合：
+ *   ① 句首（`trimStart()` 之后）-——"我记住：/kb"不算命令；
+ *   ② 命令词到第一个空白为止，且必须**整词相等**——否则 `/kb` 会误吞 `/kbx`、
+ *      `/usr/bin/env` 这种普通文本；
+ *   ③ 参数是剩下的**原文**：路径里带空格、带逗号都原样交给命令自己解析
+ *      （切词在这里做，命令就得再猜一遍使用者的意思）。
+ */
+export function matchSlashCommand(text: string): SlashMatch | null {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith('/')) return null
+  const rest = trimmed.slice(1)
+  const m = /^([^\s]+)([\s\S]*)$/.exec(rest)
+  if (m === null) return null
+  const name = m[1] ?? ''
+  const args = (m[2] ?? '').trim()
+  const command = SLASH_COMMANDS.find((c) => c.name.toLowerCase() === name.toLowerCase())
+  return command === undefined ? null : { command, args }
+}
+
+/**
+ * 展开一句话。**没有命中就返回原句**（`name: null`），调用方据此照原样发送。
+ *
+ * 返回值里带上 `name` 是给界面用的：发了空串时它要显示"已执行 /kb"，而那句话
+ * 里得有命令词；`prompt` 为空且 `name` 也有值时，界面就知道"什么都别发"。
+ */
+export async function expandSlash(
+  text: string,
+  ctx: SlashContext,
+): Promise<{ name: string | null; prompt: string }> {
+  const match = matchSlashCommand(text)
+  if (match === null) return { name: null, prompt: '' }
+  return { name: match.command.name, prompt: await match.command.build(match.args, ctx) }
+}

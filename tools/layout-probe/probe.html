@@ -10256,6 +10256,63 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /**
+         * ★ 2026-12：斜杠命令的"/ 提示"（第一条是 `/kb`，见 `apps/daemon/src/slash/`）。
+         *
+         * 量的三件事都是**布局与纪律**，不是"有个弹层"：
+         *   ① 敲 `/` ⇒ 弹层出现，且**底边在输入条上边沿之上**——输入条长在栏脚
+         *      （页面最下边），往下弹会掉到屏幕外，而这件事类型检查看不见；
+         *   ② 敲完整 `/kb` ⇒ 弹层**收起**（Enter 要回到"发送"，不是先插入一个空格、
+         *      要人再按一次）；
+         *   ③ 敲 `/zzz` ⇒ **什么都不画**（不写"没有匹配的命令"这种话——那行字只能挡在
+         *      输入框上）。
+         *
+         * ⚠️ 弹层里的字必须是 daemon 给的**用法行**（`/kb [后缀]`），不是前端写死的
+         *   命令名：加一条命令只改 daemon 一个目录，界面一个字都不该动。
+         */
+        facts['chat.slashMenu'] = await (async () => {
+          if (!(await chatOpenFixtureConversation())) return null
+          const area = d().querySelector('.detail-pane textarea.composer-input')
+          const composer = d().querySelector('.detail-pane [data-composer]')
+          if (!area || !composer) {
+            errors.push('聊天页找不到输入条（`.composer-input` / 输入条根）')
+            return null
+          }
+          const menu = () => d().querySelector('[data-slash-menu]')
+          const type = async (value) => {
+            area.value = value
+            area.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+            await wait(220)
+          }
+          await type('/')
+          const el = menu()
+          const menuBox = el === null ? null : el.getBoundingClientRect()
+          const composerTop = Math.round(composer.getBoundingClientRect().top)
+          const opens = el !== null
+          const above = menuBox !== null && Math.round(menuBox.bottom) <= composerTop + 1
+          const label = el === null ? '' : text(el).replace(/\s+/g, ' ').trim()
+          await type('/kb')
+          const closedWhenComplete = menu() === null
+          await type('/zzz')
+          const hiddenWhenNoMatch = menu() === null
+          // 这一句不该跟着流到后面的判据里
+          area.value = ''
+          area.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+          await wait(120)
+          if (!opens) errors.push('敲 `/` 没有弹出命令提示（清单为空？daemon 没有 `/api/slash`？）')
+          if (!above) errors.push('命令提示弹到了输入条下方（会掉到屏幕外）')
+          if (!label.includes('/kb')) errors.push(`弹层里没有 daemon 给的用法行：${label}`)
+          if (!closedWhenComplete) errors.push('已经把命令词敲完整了，弹层还开着')
+          if (!hiddenWhenNoMatch) errors.push('没有匹配的命令，弹层却还画着')
+          return {
+            opens,
+            above,
+            label: label.slice(0, 40),
+            closedWhenComplete,
+            hiddenWhenNoMatch,
+          }
+        })()
+
+        /**
          * ★ 2026-11（使用者报"聊天页跑着一个 CLI，新建对话，发送点不动"）：
          *   起草态不该继承上一个对话的"正在跑"。量法：把当前对话的轮次伪装成
          *   `running`（同 `chat.composerWhileRunning` 的手法）→ 点顶栏「新建对话」

@@ -3997,6 +3997,37 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.slashMenu',
+    /**
+     * ★ 2026-12：斜杠命令的"/ 提示"（第一条 `/kb`）。
+     *
+     * 判据量的是**位置与开合**，不是"有个弹层"：
+     *   ① 敲 `/` 弹出来、且底边在输入条上边沿之上（输入条在栏脚，往下弹会掉到屏幕外）；
+     *   ② 命令词敲完整（`/kb`）就收起——Enter 要回到"发送"，不是先插入空格再要人按第二次；
+     *   ③ 没有匹配（`/zzz`）就**什么都不画**（不写"没有匹配的命令"那种话）。
+     *
+     * ⚠️ 行里的字是 daemon 给的用法行（`/kb [后缀]`）——前端**不硬编码命令名**，
+     *   加一条命令只改 daemon 一个目录。
+     */
+    label:
+      '★★ 敲 `/` 弹出命令提示、**长在输入条上方**（`/kb` 敲完整就收起、没有匹配时什么都不画），' +
+      '行里写的是 daemon 给的用法行',
+    ok: (v) =>
+      v !== null &&
+      typeof v === 'object' &&
+      v.opens === true &&
+      v.above === true &&
+      String(v.label).includes('/kb') &&
+      v.closedWhenComplete === true &&
+      v.hiddenWhenNoMatch === true,
+    show: (v) =>
+      v === null || typeof v !== 'object'
+        ? 'null'
+        : `弹出 ${String(v.opens)}　在输入条上方 ${String(v.above)}　敲完整收起 ${String(v.closedWhenComplete)}　` +
+          `无匹配不画 ${String(v.hiddenWhenNoMatch)}　行「${String(v.label)}」`,
+  },
+  {
+    view: '聊天',
     key: 'chat.memoryEntries',
     /**
      * ★ 分批第 240 批：聊天里的**两条记忆写入口**。

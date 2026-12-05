@@ -540,6 +540,17 @@ export const Capability = {
    *   那段说明）。
    */
   VoiceDictation: 'voice-dictation',
+
+  /**
+   * `GET /api/slash` 与 `POST /api/slash/expand` 存在（内置斜杠命令，2026-12）。
+   *
+   * ★ 为什么需要它：界面上的"/ 弹出提示"要靠命令清单，而**旧 daemon 上这两个
+   *   路径是 404**。没有这条标志，界面就只能"撞一次 404 再自己吞掉"，而那种
+   *   "失败了但看起来一切正常"的形状正是这些标志要消灭的（见上面 `ConversationFiles`
+   *   那段踩过的坑）。有了它：旧 daemon 上**不弹提示、也不发那个请求**，发送一条
+   *   普通消息的行为与本功能不存在时**完全一致**。
+   */
+  SlashCommands: 'slash-commands',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

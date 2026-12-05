@@ -368,6 +368,14 @@ export const chatText = {
   },
   'chat.placeholder': { zh: '说点什么…（Enter 发送，Shift+Enter 换行）', en: 'Say something… (Enter to send, Shift+Enter for a new line)' },
   'chat.send': { zh: '发送', en: 'Send' },
+  /*
+   * ★ 2026-12：内置斜杠命令（`/kb` 这类）。
+   *   两条文案都**不解释这个功能是什么**（界面文案默认不加说明，要加先问"必要吗"）：
+   *   `slashMenuLabel` 是弹层的无障碍名（读屏用）；`slashExecuted` 是"命令自己把事做完、
+   *   这一轮不叫智能体"时那一句——它必须出现，否则界面看着像按钮坏了。
+   */
+  'chat.slashMenuLabel': { zh: '命令', en: 'Commands' },
+  'chat.slashExecuted': { zh: '已执行 /{name}', en: 'Ran /{name}' },
   // ★ 分批第 232 批：`chat.enterHint`（输入框下面那行"Enter 发送 · Shift+Enter 换行"）
   //   删了——使用者要求那一行不要（太占高度），而这句约定本来就在 `chat.placeholder` 里。
   'chat.sending': { zh: '发送中…', en: 'Sending…' },

@@ -246,6 +246,8 @@ import {
   managedPathsFor,
 } from './workdir-files.ts'
 import { isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
+// ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
+import { expandSlash, matchSlashCommand, slashCommandList } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
 import {
   buildConsolidatePrompt,
@@ -2882,6 +2884,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           // ★ 分批第 277 批：离线口述（`/api/voice/*`）。旧 daemon 上这条路径 404，
           //   而麦克风按钮"点了没反应"是最难解释的一种失败 ⇒ 界面只在标志在时才画它。
           Capability.VoiceDictation,
+          // ★ 2026-12：内置斜杠命令（`/api/slash*`）。界面靠它决定弹不弹"/ 提示"——
+          //   旧 daemon 上这两个路径是 404，没有标志的话界面只能撞一次再自己吞掉，
+          //   那正是"失败了却看起来一切正常"的形状（见 `Capability.ConversationFiles`）。
+          Capability.SlashCommands,
         ],
       })
       return
@@ -6608,6 +6614,61 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //   全部白拿。上下文靠 `resumeFromRunId` 接（底层是 `--resume <sessionId>`），
     //   而"这一轮不自动审"用的是协议里**本来就有**的三态：`reviewerAgentId: null`
     //   就是"这一次明确不自动审"。
+    /**
+     * ══════════════════════════════════════════════════════════════════
+     * 内置斜杠命令（`/kb` 这类，2026-12）
+     * ══════════════════════════════════════════════════════════════════
+     *
+     * 两个接口，都只干一件小事：**把一句话换成另一句话**。
+     *
+     *   · `GET  /api/slash`         —— 命令清单（界面靠它弹"/ 提示"）
+     *   · `POST /api/slash/expand`  —— 展开：命中就给那段话，不命中原样返回
+     *
+     * ⚠️ 这里**不扫目录、不读写工作目录里的任何文件**：命令只拼文本，真正的活
+     *   （扫、建索引、写知识页）归智能体（使用者 2026-12 定："不要收归平台，
+     *   交给 agent 来做"）。想在这里顺手读一眼 `.agentdeck/kb/INDEX.md` 是很有
+     *   诱惑力的，但那就是第二份判断的起点。
+     *
+     * ⚠️ 不命中**不是错误**：返回 `{ name: null, prompt: '' }`，前端照原句发出去。
+     *   聊天框里 `/usr/bin/env` 这种文本一点都不少见，把它当 400 会让"发一句普通
+     *   消息"变成一次失败——而它本来跟这个功能毫无关系。
+     */
+    if (req.method === 'GET' && path === '/api/slash') {
+      sendJson(res, 200, { items: slashCommandList() })
+      return
+    }
+    if (req.method === 'POST' && path === '/api/slash/expand') {
+      const body = (await readJsonBody(req)) as { text?: unknown; conversationId?: unknown }
+      const text = typeof body?.text === 'string' ? body.text : ''
+      /*
+       * 先用纯函数判"是不是命令"：不是就直接返回，**不必读会话**。
+       * 绝大多数消息都不是命令，这条早退让它们只多一次极轻的往返、不碰任何存储。
+       */
+      if (matchSlashCommand(text) === null) {
+        sendJson(res, 200, { name: null, prompt: '' })
+        return
+      }
+      const conversationId = typeof body?.conversationId === 'string' ? body.conversationId : ''
+      const conversation = await store.getConversation(conversationId as ConversationId)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      /*
+       * 工作目录用**与出 run 时同一个函数**（`resolveWorkDir`）：界面显示的那个目录、
+       * 这一轮真正干活的目录、命令文案里写的那个目录，必须是同一个路径。
+       * 三处各算一次迟早分叉，而分叉的表现是"知识库建在了别的地方"。
+       */
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      sendJson(res, 200, await expandSlash(text, { workDir: dir }))
+      return
+    }
+
     if (req.method === 'GET' && path === '/api/conversations') {
       const conversations = await store.listConversations(workspaceId)
       /*

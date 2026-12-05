@@ -42,6 +42,17 @@
     type DraftPick,
   } from '../lib/chat.ts'
   import { memberLabel } from '../lib/members.ts'
+  /*
+   * ★ 2026-12：内置斜杠命令（`/kb` 这类）的**界面侧纯逻辑**。
+   *   前端只管"弹不弹 / 选中谁 / Enter 算发送还是选中"；那句话怎么展开由 daemon 决定
+   *   （`apps/daemon/src/slash/`），界面**不硬编码命令名**——清单走 `GET /api/slash`。
+   */
+  import {
+    insertSlashCommand,
+    slashSuggestions,
+    slashWordComplete,
+    type SlashCommandInfo,
+  } from '../lib/slash.ts'
   import { get } from 'svelte/store'
   import { pickChatAgentIntent, showToast } from '../lib/view.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
@@ -60,9 +71,12 @@
     conversations,
     deleteConversation,
     effectiveDefaultAgentId,
+    // ★ 2026-12：斜杠命令的清单与展开（两个请求各自 fail-open，见 `stores.ts`）
+    expandSlashTurn,
     identity,
     loadConversations,
     loadError,
+    loadSlashCommands,
     loading,
     openConversation,
     renameConversation,
@@ -140,6 +154,87 @@
   let filesCount = 0
   let input = ''
   let sending = false
+
+  /**
+   * ── 内置斜杠命令（`/kb` 这类，2026-12）──
+   *
+   * 三条约定，全部写在这里而不是散在模板里（这个仓库的界面判断只有一处出处）：
+   *   · 命令清单来自 daemon（`GET /api/slash`），**前端不硬编码命令名**；
+   *   · 弹层只在**已建对话**时出现：命令展开要拿这个对话的工作目录，起草态还没有；
+   *   · 弹层可见性**由输入框内容算出来**（不是开关状态）——输入一变它就自己开合，
+   *     不会出现"状态说开着、字已经删了"这种两边不一致的场面。
+   */
+  let slashCommands: SlashCommandInfo[] = []
+  /** 弹层里高亮第几行（↑↓ 改它）。 */
+  let slashIndex = 0
+  /**
+   * 按 Esc 关掉的那一次：记下"当时的输入"。
+   *
+   * 可见性是算出来的，所以要挡住它只能记一个"这一份输入我不弹"的标记；输入一变
+   * （人继续打字）标记就对不上，弹层照常回来。
+   */
+  let slashDismissed = ''
+
+  /** 这个 daemon 有没有斜杠命令接口（旧 daemon 上没有 ⇒ 不弹、也不发那个请求）。 */
+  $: slashSupported = ($identity?.capabilities ?? []).includes('slash-commands')
+  /** 现在该弹哪几行。 */
+  $: slashItems =
+    slashSupported && activeConversation !== null ? slashSuggestions(input, slashCommands) : []
+  /**
+   * 弹层开不开。**名字敲完整就收起来**（`/kb` 之后按 Enter 应该直接发送，
+   * 而不是先插入一个空格再要人按第二次）。
+   */
+  $: slashOpen =
+    slashItems.length > 0 && !slashWordComplete(input, slashCommands) && input !== slashDismissed
+  $: slashActiveIndex = Math.min(slashIndex, Math.max(slashItems.length - 1, 0))
+
+  /**
+   * 弹层打开时接管键盘：↑↓ 换行、Enter/Tab 选中、Esc 收起。
+   *
+   * ⚠️ 必须挂在**捕获阶段**（外层 `onkeydowncapture`）：`ChatComposer` 自己的
+   *   "Enter 发送"挂在 textarea 上，冒泡到外面时**那一轮已经发出去了**。
+   * ⚠️ 输入法组合期间一律不抢（中文输入时回车是"上屏"，不是"选中/发送"）——
+   *   与 `ChatComposer` 里那条 `isComposing` 是同一个理由。
+   */
+  function onSlashKeydown(event: KeyboardEvent): void {
+    if (!slashOpen) return
+    if (event.isComposing) return
+    const items = slashItems
+    if (items.length === 0) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      event.stopPropagation()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      slashIndex = (slashActiveIndex + step + items.length) % items.length
+      return
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      const picked = items[slashActiveIndex]
+      if (picked === undefined) return
+      event.preventDefault()
+      event.stopPropagation()
+      input = insertSlashCommand(input, picked.name)
+      slashIndex = 0
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      slashDismissed = input
+    }
+  }
+
+  /**
+   * 拿命令清单。**只在能力标志在时**发这个请求（旧 daemon 上这个路径是 404，
+   * 而"撞一次 404 再自己吞掉"正是本仓库最讨厌的那种"看起来正常"）。
+   */
+  onMount(() => {
+    if (!($identity?.capabilities ?? []).includes('slash-commands')) return
+    void (async () => {
+      slashCommands = await loadSlashCommands()
+    })()
+  })
+
   /**
    * 刚发出去、服务端还没确认的那一句。
    *
@@ -1057,7 +1152,7 @@
      *   `memSkip` 是「不记」那一下——它只对**这一个候选**有效。
      *   ⚠️ 要在清空输入框**之前**算：发送之后 `input` 就没了。
      */
-    const memoryToSave =
+    const memoryPick =
       memCandidate !== null && memSkip !== memCandidate.text && memAgentId !== ''
         ? memCandidate
         : null
@@ -1065,7 +1160,7 @@
      * 这一句的**原文**（含触发词）——记忆的 `source` 记它。
      * ⚠️ 要在 `input = ''` 之前取；它同时也是"同一句话被反复记"的查重键。
      */
-    const memCandidateRaw = memoryToSave === null ? '' : input.trim()
+    const memCandidateRaw = memoryPick === null ? '' : input.trim()
     // 手动模式只管这一句：发出去（或下面 return 掉）就复位，免得下一句被顺带记住
     memForced = false
     /**
@@ -1082,11 +1177,22 @@
         errorText = $t('chat.noExecutor')
         return
       }
+      /**
+       * ★ 2026-12：起草态里也可能敲出斜杠命令——而 `/kb` 往往**就是新对话的第一句**
+       *   （使用者的流程是"选一个日常目录进聊天页，然后敲一条命令"）。
+       *
+       * 这时**先把对话建出来、再展开**，而不是就拿 `draftWorkDir` 去展开：那段话里
+       * 写的是"这个对话的工作目录"，而对话还没建——工作目录留空时由平台分配
+       * `<workRoot>/chat-<对话 id>`，**建好之前算不出来**。文案里写一个错的目录，
+       * 比多一次往返贵得多（人会照着那句话去一个空目录里找知识库）。
+       */
+      const isCommand = slashSupported && text.startsWith('/')
       sending = true
       try {
         const out = await startConversation({
           agentId: draftPick.agentId,
-          text,
+          // 命令这一句先不投递：它要等对话建好、展开成那段话之后，作为第一句再发出去
+          ...(isCommand ? {} : { text }),
           skillIds: draftPick.skillId === '' ? [] : [draftPick.skillId],
           // 空 = 平台自动分配：**不传** `workDir`（`exactOptionalPropertyTypes`
           // 下显式传 undefined 是非法的；省略才是"没设"）。
@@ -1094,6 +1200,26 @@
         })
         drafting = false
         input = ''
+        if (isCommand) {
+          const expanded = await expandSlashTurn(out.conversation.id, text)
+          if (expanded.name !== null && expanded.prompt === '') {
+            /*
+             * 命令自己把事做完（不需要智能体）：这条对话留着、但没有第一句——
+             * 与"没敲"一样安静。⚠️ 这句 toast 不能省：静默成功会被当成没生效。
+             */
+            showToast($t('chat.slashExecuted', { name: expanded.name }))
+            return
+          }
+          /*
+           * 展开失败/不是命令（`/usr/bin/env` 这种）⇒ `name` 为 null，那句话本来就是
+           * 第一句，原样发。命令那一句**不进记忆**（是平台文案，不是使用者的判断句）。
+           */
+          const body = expanded.name === null ? text : expanded.prompt
+          const turn = await sendChatTurn(out.conversation.id, body)
+          chatLiveRunId.set(turn.runId)
+          if (turn.runId === null) errorText = turn.turn.error ?? $t('chat.turnFailed')
+          return
+        }
         chatLiveRunId.set(out.runId)
         /**
          * ★ D220：`startConversation` 的 `turn` 现在可能是 `null`（只建 item、不发第一句）。
@@ -1102,12 +1228,12 @@
          *   就别去碰记忆"这条语义。
          */
         if (out.runId === null) errorText = out.turn?.error ?? ''
-        if (memoryToSave !== null && out.turn !== null) {
+        if (memoryPick !== null && out.turn !== null) {
           await captureMemory(
             out.conversation.agentId,
             [
               {
-                text: memoryToSave.text,
+                text: memoryPick.text,
                 kind: 'fact',
                 // ★ 分批第 252 批：来源原话 = 人打的那一整句（含触发词）——下次按它查重
                 source: memCandidateRaw,
@@ -1126,10 +1252,61 @@
 
     const id = $activeConversationId
     if (!id) return
+
+    /**
+     * ── ★ 2026-12：这句话是一条斜杠命令吗 ──
+     *
+     * 三个变量各自的作用，**别合并**（合并过一次，结果是把"展开失败"与"命令执行完了"
+     * 当成了同一件事，那句话就被吞了）：
+     *   · `typed`     = 使用者打的**原文**——展开失败或发送失败时还给输入框的就是它；
+     *   · `toSend`    = 真正要投递的那句话（命令展开后是那段长文案，否则就是原文）；
+     *   · `slashName` = 命中的命令词；null 就说明这句话跟命令无关。
+     *
+     * ⚠️ 展开失败**一律按"不是命令"处理**（`expandSlashTurn` 内部吞掉异常返回
+     *   `name: null`）：网络抖一下、daemon 恰好没有这条路由，都不该让使用者的那句话
+     *   消失——命令是锦上添花，不能变成"发不出去"的理由。
+     */
+    const typed = text
+    let toSend = typed
+    let slashName: string | null = null
+    if (slashSupported && typed.startsWith('/')) {
+      // 展开也是一次往返：先挡住重复发送（`sending` 是这一页唯一的那道门）
+      sending = true
+      try {
+        const expanded = await expandSlashTurn(id, typed)
+        slashName = expanded.name
+        if (slashName !== null && expanded.prompt === '') {
+          /*
+           * ★ 命令自己在本机把事做完、不需要智能体：这一轮**不建 run、什么都不发**。
+           *   但界面必须说一句"已执行"——静默成功会让人以为没生效、再去点第二次
+           *   （本仓库为这种"看起来没反应"反复付过代价）。
+           */
+          input = ''
+          showToast($t('chat.slashExecuted', { name: slashName }))
+          return
+        }
+        if (slashName !== null) toSend = expanded.prompt
+      } finally {
+        sending = false
+      }
+    }
+    /*
+     * 命令展开出来的那段话**不进记忆**：它是平台的固定文案，不是使用者的判断句。
+     * （前缀触发那套看的是人打的字，命令这一句显然不是。）
+     */
+    const memoryToSave = slashName === null ? memoryPick : null
+
+    /*
+     * 走到这里 `toSend` 一定非空：空串是"这一轮没有任务"，不该被当成"发一句空话"。
+     */
+    if (toSend === '') return
+
     sending = true
     input = ''
     // 乐观插入：这一句立刻出现在屏幕上（见 `pendingText` 的说明）。
-    pendingText = text
+    // ⚠️ 插的是 `toSend`（真正投递的那句话），不是 `typed`——屏幕上的气泡必须与
+    //   投递内容逐字相同，否则人看到的是一句、发出去的是另一段。
+    pendingText = toSend
     try {
       /*
        * ★ D337：这一轮的**附件**交给服务端（它们早就落好盘了，这里只带路径）。
@@ -1142,7 +1319,7 @@
        */
       const committed = await commitPending(id)
       if (committed.length > 0) filesTick += 1
-      const out = await sendChatTurn(id, text, committed)
+      const out = await sendChatTurn(id, toSend, committed)
       pending = []
       chatLiveRunId.set(out.runId)
       if (out.runId === null) {
@@ -1166,7 +1343,9 @@
       errorText = err instanceof Error ? err.message : String(err)
       // 失败时**把那句话还给输入框**：它是使用者打的字，而屏幕上那条占位
       // 马上会被清掉——不还回去的话，他得重新打一遍。
-      input = text
+      // ⚠️ 还的是 `typed`（原文），不是展开后的那段长文案：人打的是 `/kb`，
+      //   他改一个字符再发，重打的代价才可控。
+      input = typed
       await refresh()
     } finally {
       pendingText = ''
@@ -2156,34 +2335,68 @@
           ★ D337：回形针撤掉——上传归附件条（那里还能选目录、且选完会变成 chip）。
           留两个入口会出现"这里传了看不到 chip"的分叉。
         -->
-      <ChatComposer
-        bind:value={input}
-        placeholder={$t('chat.placeholder')}
-        disabled={runningTurn !== null}
-        sendLabel={$t('chat.send')}
-        sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}
-        onsend={() => void send()}
-      >
-        <!--
-          ★ 分批第 278 批：**语音按钮**走输入条的 `extra`（右边那一组里，紧挨着回形针
-          与「发送」）。用 `extra` 而不是另开一行：一行只放单行控件那条规矩（见
-          `tools/layout-probe/README.md` 的坑清单）——输入条的高度由输入框决定，
-          塞第二行会让栏脚凭空长高一行。
-          ⚠️ 只有 daemon 报出 `voice-dictation` 能力时才画它（旧 daemon 上
-            `/api/voice/*` 是 404，画出来就是一颗点了没反应的按钮）。
-        -->
-        {#snippet extra()}
+      <!--
+        ★ 2026-12：斜杠命令（`/kb` 这类）的弹层贴在输入条**上方**。
+        · 外面这一圈只干两件事：给弹层当定位锚（`position: relative`）、以及在**捕获
+          阶段**先拿到回车——`ChatComposer` 自己的"Enter 发送"挂在 textarea 上，等它
+          冒泡到外面，那一轮已经发出去了。
+        · 弹层的内容与可见性都由 `slashItems` / `slashOpen` 算出来（见上面那段状态
+          说明），模板里不写第二份判断。
+      -->
+      <div class="composer-slash-wrap" onkeydowncapture={onSlashKeydown}>
+        {#if slashOpen}
+          <div
+            class="page-menu page-menu--up"
+            data-slash-menu
+            role="listbox"
+            aria-label={$t('chat.slashMenuLabel')}
+          >
+            {#each slashItems as c, i (c.name)}
+              <button
+                type="button"
+                class:active={i === slashActiveIndex}
+                role="option"
+                aria-selected={i === slashActiveIndex}
+                title={c.usage}
+                onmousedown={(e) => e.preventDefault()}
+                onmouseenter={() => (slashIndex = i)}
+                onclick={() => {
+                  input = insertSlashCommand(input, c.name)
+                  slashIndex = 0
+                }}>{c.usage}</button
+              >
+            {/each}
+          </div>
+        {/if}
+          <ChatComposer
+            bind:value={input}
+            placeholder={$t('chat.placeholder')}
+            disabled={runningTurn !== null}
+            sendLabel={$t('chat.send')}
+            sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}
+            onsend={() => void send()}
+          >
           <!--
-            ★ 换引擎之后**不再传 conversationId**：那条"从对话里抽词喂识别提示"的路随
-              `initialPrompt` 一起退场了（引擎不接受提示词，见 `voice/vocab.ts` 文件头）。
-            ★ onlive：录音期间把"已定稿 + 当前这句"实时交给输入框（边录边长字）。
+            ★ 分批第 278 批：**语音按钮**走输入条的 `extra`（右边那一组里，紧挨着回形针
+            与「发送」）。用 `extra` 而不是另开一行：一行只放单行控件那条规矩（见
+            `tools/layout-probe/README.md` 的坑清单）——输入条的高度由输入框决定，
+            塞第二行会让栏脚凭空长高一行。
+            ⚠️ 只有 daemon 报出 `voice-dictation` 能力时才画它（旧 daemon 上
+              `/api/voice/*` 是 404，画出来就是一颗点了没反应的按钮）。
           -->
-          <VoiceButton
-            onlive={(live) => (live === null ? clearVoiceLive() : applyVoiceLive(live))}
-            ontext={(text) => insertDictation(text)}
-          />
-        {/snippet}
-      </ChatComposer>
+          {#snippet extra()}
+            <!--
+              ★ 换引擎之后**不再传 conversationId**：那条"从对话里抽词喂识别提示"的路随
+                `initialPrompt` 一起退场了（引擎不接受提示词，见 `voice/vocab.ts` 文件头）。
+              ★ onlive：录音期间把"已定稿 + 当前这句"实时交给输入框（边录边长字）。
+            -->
+            <VoiceButton
+              onlive={(live) => (live === null ? clearVoiceLive() : applyVoiceLive(live))}
+              ontext={(text) => insertDictation(text)}
+            />
+          {/snippet}
+          </ChatComposer>
+      </div>
         {/if}
         {/if}
       {/snippet}
@@ -2462,6 +2675,20 @@
     margin: 0 auto 0 0;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */
+  /*
+   * ★ 2026-12：斜杠命令弹层的位置锚。
+   *
+   * 它只做两件事：给上面的 `.page-menu` 当定位锚（`position: relative`）、以及
+   * **捕获阶段**先拿到键盘（说明见 `onSlashKeydown`）。
+   * ⚠️ 自己不画边框 / 底色 / 内距——输入条的 `.pane-foot` 仍由它自己画，外面这一层
+   *   看不出来，所以栏脚的高度与留白与以前逐像素相同（改过布局要跑 `probe:layout`）。
+   *   弹层的形状（圆角、边框、行高）全部来自全局的 `.page-menu`（`app.css` 一处定义）。
+   */
+  .composer-slash-wrap {
+    position: relative;
+    flex-shrink: 0;
+  }
+
   .mem-chip {
     display: flex;
     align-items: center;

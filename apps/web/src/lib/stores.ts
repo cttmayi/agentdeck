@@ -28,6 +28,8 @@ import {
 import type { SyncStatus } from './sync.ts'
 import { setLocaleFromIdentity } from './i18n.ts'
 import { hasEntry } from './members.ts'
+// ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
+import type { SlashCommandInfo } from './slash.ts'
 
 /**
  * 全局状态。
@@ -442,6 +444,52 @@ export async function sendChatTurn(
     { method: 'POST', body: JSON.stringify(body) },
   )
   return out
+}
+
+/**
+ * 内置斜杠命令的清单（`GET /api/slash`）。
+ *
+ * ★ 前端**不硬编码任何命令名**：清单由 daemon 给，加一条命令只改 daemon 一个目录。
+ *
+ * ⚠️ 拿不到就返回空数组（不抛错）：命令是本功能的一部分，而"取不到清单"的正确
+ *   表现是**不弹提示**，不是让聊天页报一行红字——发送本身不受影响。
+ *   旧 daemon 上没有这个路径（由 `Capability.SlashCommands` 判定，调用方也不会来问）。
+ */
+export async function loadSlashCommands(): Promise<SlashCommandInfo[]> {
+  try {
+    const out = await api<{ items?: SlashCommandInfo[] }>('/api/slash')
+    return out.items ?? []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 展开一条斜杠命令：`/kb md,txt` ⇒ 要发给智能体的那段话。
+ *
+ * 三种结果（调用方按 `name` 与 `prompt` 区分）：
+ *   · `{ name: null }`               —— 不是命令 ⇒ **原样发送**使用者那句话；
+ *   · `{ name: 'kb', prompt: '…' }`  —— 发送 `prompt`；
+ *   · `{ name: 'kb', prompt: '' }`   —— 命令自己干完了 ⇒ **什么都不发**，界面只说一句已执行。
+ *
+ * ⚠️ **失败一律按"不是命令"处理**（返回 `name: null`）：命令展开是锦上添花，
+ *   它绝不能变成"消息发不出去"的理由——网络抖一下、daemon 恰好没有这条路由，
+ *   都不该让使用者的那句话消失。
+ */
+export async function expandSlashTurn(
+  conversationId: string,
+  text: string,
+): Promise<{ name: string | null; prompt: string }> {
+  try {
+    const out = await api<{ name?: string | null; prompt?: string }>('/api/slash/expand', {
+      method: 'POST',
+      body: JSON.stringify({ conversationId, text }),
+    })
+    const name = typeof out.name === 'string' && out.name !== '' ? out.name : null
+    return { name, prompt: name === null ? '' : (out.prompt ?? '') }
+  } catch {
+    return { name: null, prompt: '' }
+  }
 }
 
 export async function renameConversation(id: string, title: string): Promise<void> {

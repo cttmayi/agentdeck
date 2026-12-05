@@ -1,0 +1,236 @@
+import { after, before, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  AsyncQueue,
+  type AgentBackend,
+  type AgentMessage,
+  type AgentSession,
+  type ExecOptions,
+} from '@agentdeck/agent-core'
+import { startDaemon, type DaemonHandle } from './server.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+/**
+ * ══════════════════════════════════════════════════════════════════
+ * 斜杠命令（`/kb` 这类）端到端
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 两条链路，缺一条这份就不成立：
+ *   ① `GET /api/slash` / `POST /api/slash/expand` 本身（清单与展开）；
+ *   ② **展开出来的那段话真的被投递出去**，而且**逐字相同**——这是本功能唯一的
+ *      交付物。少这一条的话，一个"展开得挺好、但发送还是发原句"的实现会全绿，
+ *      而使用者看到的是一句 `/kb` 被智能体当成聊天话题（本仓库最熟悉的形状：
+ *      每一步都成功，只有结果不对）。
+ *
+ * 还有一份**对照组**：同一台 daemon、同一条发送链路，一句普通中文文本**逐字**
+ * 到达 CLI。没有它，"把一切都当命令展开"的实现过得了上面每一条。
+ *
+ * ⚠️ 这里不用真 CLI（NFR-T-01）：注入假 `AgentBackend`，它只记录"这次被交代了什么"。
+ */
+
+class RecordingBackend implements AgentBackend {
+  readonly key = 'claude'
+  readonly protocol = 'stream-json' as const
+  readonly rejectDetectable = true
+  /** 每次 run 投递出去的那段文本（= CLI 收到的全部内容）。 */
+  seen: string[] = []
+
+  async probe(): Promise<{ available: boolean; command: string; cliVersion: string | null }> {
+    return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
+  }
+
+  async execute(opts: ExecOptions): Promise<AgentSession> {
+    this.seen.push(opts.prompt)
+    const queue = new AsyncQueue<AgentMessage>()
+    queue.push({ type: 'text', content: '好。' })
+    queue.close()
+    return {
+      messages: queue,
+      result: Promise.resolve({
+        status: 'completed',
+        output: '好。',
+        durationMs: 2,
+        sessionId: 'slash-session',
+        usage: { inputTokens: 10, outputTokens: 5, costUsdMicros: 100, costSource: 'provider' },
+        exitCode: 0,
+      }),
+      async cancel() {
+        queue.close()
+      },
+      lastActivityAt: () => Date.now(),
+    }
+  }
+}
+
+let dataDir: string
+let notesDir: string
+let daemon: DaemonHandle
+let backend: RecordingBackend
+let agentId: string
+let conversationId: string
+
+const json = async (path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> => {
+  const res = await fetch(`${daemon.url}${path}`, init)
+  return { status: res.status, body: await res.json().catch(() => null) }
+}
+
+const postJson = (path: string, body: unknown): Promise<{ status: number; body: unknown }> =>
+  json(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+async function waitForTerminal(runId: string, timeoutMs = 8000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const { body } = await json(`/api/runs/${runId}`)
+    const status = (body as { status?: string } | null)?.status
+    if (status !== undefined && ['completed', 'failed', 'cancelled'].includes(status)) return
+    if (Date.now() > deadline) throw new Error(`run ${runId} 一直没到终态`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+before(async () => {
+  dataDir = await makeTempDir('slash-e2e-data')
+  // 命令文案里写的是**这个对话的工作目录** ⇒ 夹具给它一个确定的目录，
+  // 断言才对得上"文案里那个路径就是这个对话真正干活的路径"。
+  notesDir = await makeTempDir('slash-e2e-notes')
+  backend = new RecordingBackend()
+  daemon = await startDaemon({
+    dataDir,
+    port: 0,
+    fsync: false,
+    backend,
+    onWarn: () => {},
+    onInfo: () => {},
+  })
+  const agents = await json('/api/agents')
+  const list = (agents.body as { agents: Array<{ id: string; builtin?: boolean }> }).agents
+  const first = list[0]
+  assert.ok(first !== undefined, '夹具：至少要有一个可选执行者')
+  if (first.builtin === true) {
+    const created = await postJson('/api/agents', { name: '斜杠夹具执行者', instructions: '' })
+    assert.equal(created.status, 201, '夹具：要能建一条执行者')
+    agentId = (created.body as { id: string }).id
+  } else {
+    agentId = first.id
+  }
+  const conv = await postJson('/api/conversations', { agentId, text: '', workDir: notesDir })
+  assert.equal(conv.status, 201, JSON.stringify(conv.body))
+  conversationId = (conv.body as { conversation: { id: string } }).conversation.id
+})
+
+after(async () => {
+  await daemon.close()
+  await cleanup(dataDir)
+  await cleanup(notesDir)
+})
+
+describe('能力标志：界面靠它决定弹不弹提示', () => {
+  test('`/api/identity` 报出 slash-commands', async () => {
+    const { status, body } = await json('/api/identity')
+    assert.equal(status, 200)
+    const caps = (body as { capabilities?: string[] }).capabilities ?? []
+    assert.ok(caps.includes('slash-commands'), `能力的清单里要有它：${caps.join(',')}`)
+  })
+})
+
+describe('GET /api/slash：清单', () => {
+  test('给出命令词与一行用法（界面不硬编码任何命令名）', async () => {
+    const { status, body } = await json('/api/slash')
+    assert.equal(status, 200)
+    const items = (body as { items?: Array<{ name: string; usage: string }> }).items ?? []
+    assert.deepEqual(items, [{ name: 'kb', usage: '/kb [后缀]' }])
+  })
+})
+
+describe('POST /api/slash/expand：展开', () => {
+  const expand = (text: string, id = conversationId): Promise<{ status: number; body: unknown }> =>
+    postJson('/api/slash/expand', { conversationId: id, text })
+
+  test('`/kb` ⇒ 那段话里有**这个对话的工作目录**与默认后缀', async () => {
+    const { status, body } = await expand('/kb')
+    assert.equal(status, 200)
+    const out = body as { name: string | null; prompt: string }
+    assert.equal(out.name, 'kb')
+    assert.ok(out.prompt.includes(notesDir), `文案里的目录要就是这个对话的目录：${out.prompt.slice(0, 80)}`)
+    assert.ok(out.prompt.includes('.md'), '默认后缀是 md')
+    assert.ok(out.prompt.includes('.agentdeck/kb/INDEX.md'), '相位判据要写在文案里')
+  })
+
+  test('`/kb md,txt` ⇒ 两个后缀都进文案', async () => {
+    const { body } = await expand('/kb md,txt')
+    const prompt = (body as { prompt: string }).prompt
+    assert.ok(prompt.includes('.md、.txt'), prompt.slice(0, 120))
+  })
+
+  /*
+   * ★ 不是命令 ⇒ `name: null` + 空串，**不是 404/400**。
+   *   聊天框里 `/usr/bin/env` 这种文本一点都不少见；把它当错误，等于让"发一句
+   *   普通消息"变成一次失败。
+   */
+  test('不命中的文本 ⇒ name 为 null（前端据此原样发送）', async () => {
+    for (const text of ['普通一句话', '/usr/bin/env', '/kbx', '/']) {
+      const { status, body } = await expand(text)
+      assert.equal(status, 200, `${text} 不该是错误`)
+      assert.deepEqual(body, { name: null, prompt: '' }, text)
+    }
+  })
+
+  /*
+   * ★ 不是命令时**连会话都不看**（早退）：所以随便给个 id 也照样 200。
+   *   这一条同时钉住"普通消息发出去时不额外依赖会话是否存在"。
+   */
+  test('不是命令 ⇒ 不需要会话存在（早退，不读存储）', async () => {
+    const { status, body } = await expand('普通一句话', 'no-such-conversation')
+    assert.equal(status, 200)
+    assert.deepEqual(body, { name: null, prompt: '' })
+  })
+
+  /* 是命令 ⇒ 必须先认证这个对话（展开要用它的工作目录） */
+  test('是命令但对话不存在 ⇒ 404（不拿一个凭空猜的目录去展开）', async () => {
+    const { status } = await expand('/kb', 'no-such-conversation')
+    assert.equal(status, 404)
+  })
+
+  test('命令词大小写不分（与界面同一口径）', async () => {
+    const { body } = await expand('/KB')
+    assert.equal((body as { name: string | null }).name, 'kb')
+  })
+})
+
+describe('★★ 展开的那段话就是投递出去的那段话', () => {
+  /*
+   * 这是本功能唯一的交付物：`/kb` 的价值全在"智能体真的收到了那段口径"。
+   * ⚠️ 判据是**逐字相同**（不是 `includes`）：包含式断言放得过"展开了一遍又包
+   *   了一层"的实现，而那正是要防的。
+   */
+  test('展开 ⇒ 原样发出去 ⇒ 假 CLI 收到的逐字就是它', async () => {
+    const expanded = await postJson('/api/slash/expand', {
+      conversationId,
+      text: '/kb',
+    })
+    assert.equal(expanded.status, 200)
+    const prompt = (expanded.body as { prompt: string }).prompt
+    assert.ok(prompt.length > 0)
+
+    const turn = await postJson(`/api/conversations/${conversationId}/turns`, { text: prompt })
+    assert.equal(turn.status, 202, JSON.stringify(turn.body))
+    await waitForTerminal((turn.body as { runId: string }).runId)
+
+    const sent = backend.seen.at(-1)
+    assert.equal(sent, prompt, '★ 投递必须与展开结果逐字相同')
+    assert.ok(!sent?.startsWith('/kb'), '★ 到达 CLI 的不该还是那三个字符的命令词')
+  })
+
+  /* 对照组：普通文本一个字都不该被改（防止"把一切都当命令"的实现蒙混过关） */
+  test('普通文本 ⇒ 逐字到达（不展开、不包装）', async () => {
+    const text = '帮我看下这个目录里都有什么'
+    const turn = await postJson(`/api/conversations/${conversationId}/turns`, { text })
+    assert.equal(turn.status, 202, JSON.stringify(turn.body))
+    await waitForTerminal((turn.body as { runId: string }).runId)
+    assert.equal(backend.seen.at(-1), text)
+  })
+})
