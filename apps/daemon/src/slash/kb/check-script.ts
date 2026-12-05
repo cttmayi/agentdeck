@@ -111,6 +111,17 @@ const pages = walk(WIKI)
 const pageText = new Map()
 for (const page of pages) pageText.set(page, readText(page) || '')
 
+/* 平台账本：它是**平台写的机器文件**（不是智能体写的自然语言），所以可以放心解析 */
+let ledger = null
+try {
+  const parsed = JSON.parse(readFileSync(join(KB, 'state.json'), 'utf8'))
+  if (parsed && typeof parsed === 'object' && parsed.files && typeof parsed.files === 'object') {
+    ledger = Object.keys(parsed.files)
+  }
+} catch {
+  ledger = null
+}
+
 const indexText = readText(join(WIKI, 'index.md'))
 const entries = []
 if (indexText !== null) {
@@ -126,7 +137,7 @@ if (indexText !== null) {
   }
 }
 
-if (pages.length === 0 && indexText === null) {
+if (pages.length === 0 && indexText === null && ledger === null) {
   console.log('知识库自检：' + toRel(WIKI) + ' 里还没有任何页，也没有索引——先建库。')
   process.exit(0)
 }
@@ -177,7 +188,41 @@ for (const page of pages) {
   }
 }
 
-/* ④ 报告 */
+/* ④ 资料 ↔ 页的覆盖对账（安全阀的机器版）
+ *
+ * 「上一轮被打断」那一次，平台账本会记上、而页头 Sources 不会提——提示词要求智能体
+ * 把这些"没被任何页提到"的仍按新增处理。这一档就是那句话的**证据**：没有它，
+ * 一个 266/398 的库只能靠智能体自己读 39 页去发现。
+ */
+const covered = new Set()
+for (const page of pages) {
+  const sources = headFields(pageText.get(page) || '').Sources || ''
+  for (const raw of sources.split(/[，,;；、]/)) {
+    let one = raw.trim()
+    if (one.length === 0) continue
+    /* 允许写成链接形式：\`[名字](相对路径)\` ⇒ 取路径 */
+    const link = /\[[^\]]*\]\(([^)\s]+)\)/.exec(one)
+    if (link) one = (link[1] || '').trim()
+    one = one.replace(/^\`+|\`+$/g, '').trim()
+    if (one.length > 0) covered.add(one)
+  }
+}
+const uncovered = []
+const bogus = []
+if (ledger !== null) {
+  for (const rel of ledger) {
+    if (!covered.has(rel)) uncovered.push(rel)
+  }
+  const known = new Set(ledger)
+  for (const one of covered) {
+    if (!known.has(one)) bogus.push(one)
+  }
+}
+for (const one of bogus) {
+  suggest.push('Sources 里写了、但平台账本里没有（不在这次后缀范围？路径写错？）：' + one)
+}
+
+/* ⑤ 报告 */
 const title = (n) => (n === 0 ? '无' : String(n))
 console.log('知识库自检（只读）：' + ROOT)
 console.log('  页 ' + pages.length + ' · 索引行 ' + entries.length)
@@ -188,6 +233,17 @@ if (must.length > 0) console.log('  ⇒ 改完再跑一次，直到这一档为�
 console.log('')
 console.log('建议修（' + title(suggest.length) + '）')
 for (const item of suggest) console.log('  · ' + item)
+console.log('')
+if (ledger === null) {
+  console.log('还没进库：查不了（读不到平台的账本 ' + toRel(join(KB, 'state.json')) + '）')
+} else {
+  const more = uncovered.length > 40 ? '（只列前 40 份，还有 ' + (uncovered.length - 40) + ' 份）' : ''
+  console.log('还没进库（账本里有、但没有任何一页的 Sources 提到 ⇒ 按新增处理）：' + title(uncovered.length) + more)
+  for (const one of uncovered.slice(0, 40)) console.log('  · ' + one)
+  if (uncovered.length > 0) {
+    console.log('  ⇒ 这些要么这一轮读进去，要么在自报里说清为什么还没进。')
+  }
+}
 console.log('')
 console.log('需你判断（脚本管不了，自己看）：跨页说法冲突 / 该标 Status 却没标 / 孤儿页 / 明显该连的交叉引用。')
 if (must.some((one) => one.indexOf('页头缺 Witnessed') === 0)) {

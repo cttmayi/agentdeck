@@ -299,3 +299,57 @@ describe('指纹盖章脚本（真跑）', () => {
     assert.ok(!KB_STAMP_SCRIPT.includes('@agentdeck'), '盖章脚本不许引用本仓库的包')
   })
 })
+
+/*
+ * ★★ D440：资料 → 页 的覆盖对账。
+ *   起因是一句真实的发现：使用者那个库 `state.json` 记着 398 份资料，但 39 页的页头
+ *   `Sources` 只提到 132 份 ⇒ **266 份从没进过库**，而当时的 `check.mjs` 只查"索引 ↔ 页"，
+ *   一句话都不会说。提示词里那条安全阀（"没被任何页提到 ⇒ 按新增处理"）因此没有机器证据。
+ */
+describe('覆盖对账：资料有没有进库（D440）', () => {
+  async function seedWithLedger(root: string, extra: readonly string[]): Promise<void> {
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    for (const rel of extra) {
+      await mkdir(join(root, rel, '..'), { recursive: true })
+      await writeFile(join(root, rel), '# 另一份\n', 'utf8')
+    }
+    const scan = await scanKbTree(root, ['md'])
+    await writeKbState(root, scan, ['md'])
+  }
+
+  test('★★ 账本里有、但没有任何页提到 ⇒ 报出来（缺口不能是静默的）', async () => {
+    const root = await workdir('kb-cover-missing')
+    await seedWithLedger(root, ['notes/b.md', 'notes/c.md'])
+    const out = runCheck(root)
+    assert.match(out, /还没进库（账本里有、但没有任何一页的 Sources 提到 ⇒ 按新增处理）：2/)
+    assert.match(out, /notes\/b\.md/)
+    assert.match(out, /notes\/c\.md/)
+    assert.match(out, /要么这一轮读进去，要么在自报里说清为什么还没进/)
+  })
+
+  test('★★ 全都进过库 ⇒ 这一档是「无」', async () => {
+    const root = await workdir('kb-cover-full')
+    await seedWithLedger(root, [])
+    const out = runCheck(root)
+    assert.match(out, /还没进库（.*）：无/)
+  })
+
+  test('★ Sources 里写了账本没有的路径 ⇒ 建议修里点名（多半是路径写错或不在后缀范围）', async () => {
+    const root = await workdir('kb-cover-bogus')
+    await seedWithLedger(root, [])
+    const pagePath = join(root, '.agentdeck/kb/wiki/health/running.md')
+    await writeFile(pagePath, (await readFile(pagePath, 'utf8')).replace('notes/a.md', 'notes/a.md, notes/写错了.md'), 'utf8')
+    const out = runCheck(root)
+    assert.match(out, /Sources 里写了、但平台账本里没有/)
+    assert.match(out, /notes\/写错了\.md/)
+  })
+
+  test('★ 没有账本 ⇒ 这一档直说查不了（而不是假装没问题）', async () => {
+    const root = await workdir('kb-cover-noLedger')
+    await seedKb(root)
+    ensureKbPlatformFiles(root)
+    const out = runCheck(root)
+    assert.match(out, /还没进库：查不了/)
+  })
+})

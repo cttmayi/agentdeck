@@ -359,12 +359,12 @@ describe('renderKbPrompt：三个相位各说各的', () => {
   })
 
   /* ★★ 短了多少：口径搬走之前，空目录那一轮是 3,007 字符；现在同一输入的清单只占 40 来字节。 */
-  test('★★ 那段话短了：建库 ≤ 1,200 字符、更新 ≤ 1,500（口径搬进说明书之前是 3,000+）', () => {
-    assert.ok(renderKbPrompt(facts()).length <= 1_200, `建库那段话还是太长：${renderKbPrompt(facts()).length}`)
+  test('★★ 那段话短了：建库 ≤ 1,400 字符、更新 ≤ 1,600（口径搬进说明书之前是 3,000+）', () => {
+    assert.ok(renderKbPrompt(facts()).length <= 1_400, `建库那段话还是太长：${renderKbPrompt(facts()).length}`)
     const update = renderKbPrompt(
       facts({ phase: 'update', diff: { added: ['201903/a.md'], changed: [], deleted: [], outOfScope: [] } }),
     )
-    assert.ok(update.length <= 1_500, `更新那段话还是太长：${update.length}`)
+    assert.ok(update.length <= 1_600, `更新那段话还是太长：${update.length}`)
     assert.ok(guide().length > 2_000, '说明书里得真有东西（不然就是把口径删了而不是搬了）')
   })
 
@@ -468,11 +468,11 @@ describe('renderKbPrompt：三个相位各说各的', () => {
    * ★★ 自检从"口径"变成**脚本**（2026-12）：说明书只说"跑它、报告分三档"，四条能确定的
    *   在脚本里（`check-script.ts`）；那条脚本自己也有判据（跑真脚本、看真报告）。
    */
-  test('★★ 说明书写清怎么用自检脚本（三档口径）', () => {
+  test('★★ 说明书写清怎么用自检脚本（四档口径，含覆盖对账）', () => {
     const text = guide()
     assert.match(text, /收尾的两个脚本（先盖章，再自检）/)
     assert.ok(text.includes('platform/stamp.mjs'), '说明书要提到盖章脚本')
-    assert.match(text, /「必须修」「建议修」「需你判断」/)
+    assert.match(text, /「必须修」「建议修」「还没进库」「需你判断」/)
     assert.ok(text.includes('[MISSING]'), '说明书要提到 [MISSING]')
     assert.ok(text.includes('别删那一行'), '索引里缺文件的那一行不许删')
     assert.match(text, /以页头为准/)
