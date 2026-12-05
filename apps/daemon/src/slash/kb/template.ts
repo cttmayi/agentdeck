@@ -244,9 +244,9 @@ export function renderKbPrompt(input: KbPromptInput): string {
   if (input.phase === 'build') {
     phaseBlock.push(
       `这次是**建库**：${KB_DIR}/${KB_INDEX_FILE} 现在还不存在（平台已经查过），`,
-      `所以下面清单里的每一份都按**新增**处理：逐个读正文、按主题建页。`,
+      '所以这次扫到的每一份都按**新增**处理：逐个读正文、按主题建页。',
       '',
-      `平台已经走了一遍目录：口径内共 **${total} 份**（下面只给路径，**指纹不用你抄**）。`,
+      `平台已经走了一遍目录：口径内共 **${total} 份**（指纹不用你抄）。`,
       `指纹由收尾时的 \`${KB_DIR}/${KB_STAMP_FILE}\` 按平台的账盖进页头 \`Witnessed\`——`,
       '你只要把每页的 `Sources` 写对（下一轮判"这页该不该更"就是拿盖上去的那串比）。',
       ...(total > MAX_INLINE_ROWS
