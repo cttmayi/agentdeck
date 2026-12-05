@@ -1203,6 +1203,36 @@
   $: pickableSkills = $skills
 
   /**
+   * ★★ D448（使用者："内置智能体 和 自建智能体，挂载的技能的显示不一样呢，不共代码？"）：
+   *   **这一格原来写着两段 markup**（`{#if readOnly}` 一份、`{:else}` 一份），于是
+   *   "同一套控件、只是锁住"这个目标只落在了 `disabled` 上，其余三处已经分叉：
+   *   只读那段没有"技能库还空着"的提示、没有「本机目录里的技能」、类名也不带 `locked`。
+   *
+   * 现在只有一段：**同一个 `{#each}`、同一套 `.skill-option`**，两处差异全部收进三个算子里：
+   *   · `shownSkills`  —— 显示哪些（只读 = 它真挂着的，可写 = 库里的全部候选）；
+   *   · `isMounted`    —— 勾没勾（只读读 `agent.skillIds`，可写读 `draft.skillIds`）；
+   *   · `disabled`     —— 能不能点（= `readOnly`）。
+   *
+   * ⚠️ 只读态为什么只列"已挂的"：内置智能体的技能走的是**独有技能**（`agents/<id>/skills/`），
+   *   `skillIds` 是空的——照旧列"库里全部候选"会画出一列**一个都没勾**的勾选框，
+   *   而那一格问的其实是"它挂了什么"。候选清单只对**能勾的人**有意义。
+   */
+  $: shownSkills = readOnly ? pickableSkills.filter((s) => agent.skillIds.includes(s.id)) : pickableSkills
+
+  /** 这一条在不在"已挂载"里（只读态的事实 = `agent.skillIds`，可写态 = 草稿）。 */
+  function isMounted(id: string): boolean {
+    return (readOnly ? agent.skillIds : draft.skillIds).includes(id)
+  }
+
+  /** 勾上/取消一条库技能（只改草稿；只读态根本点不动）。 */
+  function toggleSkill(id: string): void {
+    if (readOnly) return
+    draft.skillIds = isMounted(id)
+      ? draft.skillIds.filter((one) => one !== id)
+      : [...draft.skillIds, id]
+  }
+
+  /**
    * ★★ D426：这一段里**可勾的本机技能**（还没进库的那些）。
    *
    * · 只读智能体（平台成员）不显示这一段——它们的挂载由平台维护，勾了也存不进去
@@ -1668,94 +1698,47 @@
               现在**用同一个 `.skill-picker`**、同一套选项，只是勾选框 `disabled`：
               勾着的就是平台替它挂的。骨架对齐 + "它挂了什么"仍然一眼看得见。
           -->
-          {#if readOnly}
-            {#if pickableSkills.length > 0}
-              <div class="skill-picker locked" data-skill-picker-locked>
-                {#each pickableSkills as s (s.id)}
-                  <label class="skill-option">
-                    <input
-                      type="checkbox"
-                      checked={agent.skillIds.includes(s.id)}
-                      disabled
-                    />
-                    <span title={s.localDir ?? s.name}
-                      >{s.name}</span
-                    >
-                  </label>
-                {/each}
-              </div>
-            {/if}
-            <!--
-              ★ D280（使用者："技能生成者怎么没有发现有挂内置SKILL呢，而且还是有一键安装的按钮"）：
-              **这里不再有「一键安装」**——随包那两份技能（`distilly` / `skill-creator`）由
-              启动对账自动装好并挂上，上面那一列勾选框就是"它身上挂着什么"的事实。
-              重新装回的入口只有一个（「沉淀设置」，且只在被卸过之后才出现）——
-              两处都能装，就会有两处判据，也就迟早出现"这里说没装、那里说装了"。
-            -->
-          {:else}
-            {#if pickableSkills.length === 0 && localPickable.length === 0}
-              <!-- ★ D249：技能库还空着时说出来（新建页原来有这句；合并后编辑页也适用
-                   ——那时这一格是空框，不说一句会让人以为是加载失败）。 -->
-              <p class="hint">{$t('agents.noSkillsOption')}</p>
-            {:else}
-            <div class="skill-picker">
-              {#each pickableSkills as s (s.id)}
+          {#if shownSkills.length > 0}
+            <div class="skill-picker" class:locked={readOnly} data-skill-picker-locked={readOnly}>
+              {#each shownSkills as s (s.id)}
                 <label class="skill-option">
-                  <input type="checkbox" value={s.id} bind:group={draft.skillIds} />
-                  <!--
-                    ★ 分批第 209 批（使用者："挂载的技能显示「browser-use（来自
-                    /Users/ling/.claude/skills）」，不需要显示这个，信息不重要"）：
-                    **不再把来源目录印在选项上**——一长串绝对路径占了半行，而它几乎从不是
-                    选择时要看的判断依据（要挂哪条技能，看的是名字与说明）。
-                    ⚠️ 信息来源没有丢：仍挂在 `title` 里（悬停能看到），因为"同名两条、各自
-                    来自不同目录"这件事真的存在——真到需要分辨的那一次，鼠标一停就够。
-                  -->
-                  <span title={s.localDir ?? s.name}>
-                    <!-- ★ 2026-10：技能以**名字**为主显示（与组里「新建私有」同款）。
-                         已安装技能的名字常常就是 name（如 `fireworks-tech-graph`），
-                         之前同时印 name + name 会重复成两个一模一样的东西。name 只在
-                         和名字不同时才作为机器名补充——名字相同的场合它纯属噪音。 -->
-                    {s.name}
-                  </span>
+                  <input
+                    type="checkbox"
+                    checked={isMounted(s.id)}
+                    disabled={readOnly}
+                    onchange={() => toggleSkill(s.id)}
+                  />
+                  <span title={s.localDir ?? s.name}>{s.name}</span>
                 </label>
               {/each}
-              <!--
-                ══════════ 本机目录里的技能（D426）══════════
-                ★★ 使用者："智能体选择到这 3 个目录的 skill 后，自动复制到 .agentdeck
-                  目录中（这样可以防止被删除）"。所以这些**还没进库**的技能也列在这里
-                  （它们不在 `$skills` 里），勾上只是草稿；**保存这张表单时**才逐条装进库
-                  （`adoptLocalPicks()`）——于是库里只会有"真被用到"的东西。
-                ★ 与库里的技能**同一套控件**（同一个 `.skill-picker`、同一个 `.skill-option`
-                  、勾选框不变形），只隔一条横线——和「独有技能」那一段同一做法（D111）。
-                  不加标题文字：使用者对"独有技能"那一段说过"不需要这些文字"。
-                ★ 库里已有同名的不在这儿（daemon 就不返回），所以不会出现"两条一样的东西"。
-                ⚠️ `title` 给的是目录（与上面库里那条给 `localDir` 同一做法）——名字相同、
-               来源不同的情形真的存在，需要分辨时鼠标一停就够。
-              -->
-              <!-- ★ 读失败要说出来（不是灰字、也不是静默变空）：拉不到那几个目录时，
-                   这一格看起来与"我的技能库里就这些"一模一样。 -->
-              {#if $loadError['localSkillScan']}
-                {@const scanErr = $loadError}
-                <div class="notice warn fs-xs" data-local-skill-scan-error>
-                  {$t('agents.localSkillScanFailed', { error: scanErr['localSkillScan'] ?? '' })}
-                </div>
-              {/if}
-              {#if localPickable.length > 0}
-                <div class="local-skill-options" data-local-skill-options>
-                  {#each localPickable as s (s.dir)}
-                    <label class="skill-option">
-                      <input
-                        type="checkbox"
-                        checked={localPicks.some((pick) => pick.dir === s.dir)}
-                        onchange={() => toggleLocalPick(s)}
-                      />
-                      <span title={s.dir}>{s.name}</span>
-                    </label>
-                  {/each}
-                </div>
+              {#if !readOnly}
+                <!-- 「本机目录里的技能」（D426）只对能勾的人有意义：只读态的挂载由平台维护。 -->
+                {#if $loadError['localSkillScan']}
+                  {@const scanErr = $loadError}
+                  <div class="notice warn fs-xs" data-local-skill-scan-error>
+                    {$t('agents.localSkillScanFailed', { error: scanErr['localSkillScan'] ?? '' })}
+                  </div>
+                {/if}
+                {#if localPickable.length > 0}
+                  <div class="local-skill-options" data-local-skill-options>
+                    {#each localPickable as s (s.dir)}
+                      <label class="skill-option">
+                        <input
+                          type="checkbox"
+                          checked={localPicks.some((pick) => pick.dir === s.dir)}
+                          onchange={() => toggleLocalPick(s)}
+                        />
+                        <span title={s.dir}>{s.name}</span>
+                      </label>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </div>
-            {/if}
+          {:else if !readOnly}
+            <!-- ★ D249：技能库还空着时说出来（只读态不说：那是"它没挂共享技能"，
+                 不是"你的库里没有技能"——一句话两种情况，会把人指错方向）。 -->
+            <p class="hint">{$t('agents.noSkillsOption')}</p>
           {/if}
 
           <!--
