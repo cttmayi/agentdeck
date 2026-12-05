@@ -216,12 +216,12 @@ describe('POST /api/slash/expand：展开', () => {
 
     const first = await expand('/kb txt')
     const firstPrompt = (first.body as { prompt: string }).prompt
-    assert.match(firstPrompt, /只看这些后缀的文件：\.txt/)
+    assert.match(firstPrompt, /只看这些后缀：\.txt/)
     assert.ok(firstPrompt.includes('scan.mjs --ext txt'), '命令行要带上这次的口径')
 
     const second = await expand('/kb')
     const secondPrompt = (second.body as { prompt: string }).prompt
-    assert.match(secondPrompt, /只看这些后缀的文件：\.txt/, '第二次必须仍是 txt，不许掉回 md')
+    assert.match(secondPrompt, /只看这些后缀：\.txt/, '第二次必须仍是 txt，不许掉回 md')
     assert.ok(secondPrompt.includes('scan.mjs --ext txt'), '兜底那条命令也要粘住口径')
     /* ★ D443：清单归脚本——真跑那条命令，md 那份照样不会被收进来 */
     const scanAt = join(notesDir, '.agentdeck/kb/platform/scan.mjs')
@@ -270,7 +270,7 @@ describe('POST /api/slash/expand：展开', () => {
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt
     assert.match(afterPrompt, /这次是\*\*更新\*\*/)
-    assert.match(afterPrompt, /只读"新增"和"变更"的那几份/)
+    assert.match(afterPrompt, /只读报告里的"新增"和"变更"/)
     assert.ok(afterPrompt.includes('scan.mjs --ext md'))
 
     /*
