@@ -60,6 +60,7 @@ const LANGUAGE_NAME: Record<'zh' | 'en', string> = {
 }
 import { checkEnvironment } from './environment.ts'
 import { attachmentViewsOf } from './attachments.ts'
+import { hasKnowledgeBase } from './slash/kb/index.ts'
 import { lastTextOf } from './run-text.ts'
 import { ensureWorkDir, resolveWorkDir } from './workdir.ts'
 import {
@@ -1461,6 +1462,17 @@ export class RunExecutor {
                *   而模型拿到的第一句话里一个字都没有（最坏的那种静默失败）。
                */
               attachments: attachmentViewsOf(req.attachments),
+              /*
+               * ★ D436：这个工作目录里有没有知识库 ⇒ 聊天 ① 里多两句（有才出现）。
+               *   ⚠️ 必须有这一行：`knowledgeBase` 是一个"只有传了才生效"的字段，
+               *   忘了传就是"模版里写着条件段、永远不渲染"——那个失败形状正是本仓库
+               *   最常见的缺陷（字段/接口都在，就是没有代码路径让它发生）。
+               *   代价是一次 `existsSync`（`kbPhaseOf` 同一条判据）。
+               */
+              knowledgeBase:
+                run.workDir !== null &&
+                run.workDir !== undefined &&
+                hasKnowledgeBase(run.workDir),
               template: migrated.chat,
             }, mode)
           : renderDelivery({

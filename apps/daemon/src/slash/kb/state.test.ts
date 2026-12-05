@@ -68,13 +68,13 @@ describe('scanKbTree：走目录的固定规则', () => {
 
   /*
    * ★ 这条是这套实现的底线：**平台自己的产出不能算资料**。
-   *   反例：把 `.agentdeck/kb/INDEX.md` 与 `wiki/*.md` 当成口径内的文件 ⇒ 下一轮
+   *   反例：把 `.agentdeck/kb/index.md` 与 `wiki/*.md` 当成口径内的文件 ⇒ 下一轮
    *   差集里全是"平台自己昨天写的文件变了"，而且会把知识库喂给知识库。
    */
   test('.agentdeck 与点开头的目录一律不进去（平台自己的账也不算资料）', async () => {
     const root = await tmp('kb-scan-dot')
     await put(root, 'a.md', '# a\n')
-    await put(root, `${KB_DIR}/INDEX.md`, '# 索引\n')
+    await put(root, `${KB_DIR}/index.md`, '# 索引\n')
     await put(root, `${KB_DIR}/wiki/x/y.md`, '# y\n')
     await put(root, '.git/config.md', 'not really\n')
     await put(root, 'node_modules/pkg/readme.md', '# dep\n')

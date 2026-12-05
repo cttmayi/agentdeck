@@ -8,6 +8,8 @@ import {
   type ExecOptions,
 } from '@agentdeck/agent-core'
 import { ulid } from '@agentdeck/protocol'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -240,6 +242,39 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     const dir = backend.seenWorkDirs.at(-1)
     assert.ok(dir !== undefined && dir.includes('chat-'), `目录要真的传下去，实际：${String(dir)}`)
     assert.ok(!backend.seen.at(-1)!.includes(dir!), '正文里不该写目录——它在 cwd 上')
+  })
+
+  /*
+   * ★★ D436：使用者的原话——「在目录 A 建立了 kb，目录 A 在另外的聊天页使用，那 CLI 会
+   *   知道这个目录 A 有 kb 索引吗？」答案是"不会，除非有人告诉它"：换了聊天页就是新会话，
+   *   没有 `--resume` 的上下文，而 `first-sentence` 里本来一个字都不提知识库。
+   *
+   *   这条钉的是**整条链真的接通了**：`knowledgeBase` 这个字段只在 executor 里传一次，
+   *   忘了传就是"模版里写着条件段、永远不渲染"——那种失败在单元测试里是绿的。
+   */
+  test('★★ D436：目录里出现了知识库 ⇒ 下一轮的 ① 里就有那句话（另一个聊天页也知道）', async () => {
+    const created = await postJson('/api/conversations', { agentId, text: '这个目录里有什么' })
+    assert.equal(created.status, 201)
+    const conversationId = (created.body as { conversation: { id: string } }).conversation.id
+    const first = (created.body as { turn: { runId: string } }).turn
+    await waitForTerminal(first.runId)
+    const dir = backend.seenWorkDirs.at(-1)!
+    assert.ok(!(backend.seenSystem.at(-1) ?? '').includes('.agentdeck/kb/index.md'), '还没有库时不该提它')
+
+    // 现在这个目录里"建过库"（真实走的是 `/kb`，这里只落那个判据文件）
+    await mkdir(join(dir, '.agentdeck/kb'), { recursive: true })
+    await writeFile(join(dir, '.agentdeck/kb/index.md'), '# 知识库索引\n', 'utf8')
+
+    const second = await postJson(`/api/conversations/${conversationId}/turns`, { text: '用库里的资料写份报告' })
+    assert.equal(second.status, 202, JSON.stringify(second.body))
+    await waitForTerminal((second.body as { runId: string }).runId)
+
+    const system = backend.seenSystem.at(-1) ?? ''
+    assert.match(system, /\.agentdeck\/kb\/index\.md/, '① 要说清索引在哪')
+    assert.match(system, /先读索引/)
+    assert.match(system, /不是资料/, '★ 还得说清那下面的文件不是资料（不然 find 会把库读成来源）')
+    // 投递的正文（③）仍然是使用者那句话，多加的一个字都没有
+    assert.ok((backend.seen.at(-1) ?? '').includes('用库里的资料写份报告'))
   })
 
   test('★ 日志里如实说明这是对话（不是"第一句话"），字符数也不说谎', async () => {

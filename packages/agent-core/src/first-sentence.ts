@@ -428,6 +428,21 @@ export interface ChatFirstSentenceInput {
   instructions?: string | null
   /** ★ 分批第 240 批：这个 agent 的记忆（同 `ExecuteFirstSentenceInput.memory`）。 */
   memory?: readonly MemoryItem[] | null
+  /**
+   * ★ D436：这个工作目录里**有没有知识库**（`/kb` 建的那种，判据 = `.agentdeck/kb/index.md`
+   * 在不在，由 daemon 量）。
+   *
+   * 为什么要有它：知识库是**智能体自己**在某个目录里建的，平台不维护"哪些目录有库"的
+   * 清单——所以换了另一个聊天页（新会话，没有 `--resume` 的上下文）就**没有人告诉它**
+   * 这个目录里已经有库了。使用者 2026-12 的原话：「在目录 A 建立了 kb，目录 A 在另外的
+   * 聊天页使用，那 CLI 会知道这个目录 A 有 kb 索引吗？」——答案是"不会，除非有人告诉它"。
+   *
+   * ⚠️ 两句一起给才成立：**先读索引**（不然它不知道库在哪）＋**那下面的文件不是资料**
+   * （不然 `find . -name '*.md'` 会把索引与知识页读成来源，把库喂给库）。
+   *
+   * 只对聊天有：`/kb` 是聊天里的命令，任务那条路的工作目录通常不是资料目录。
+   */
+  knowledgeBase?: boolean
   /** 聊天自己的 ①（空 / null = `DEFAULT_TEMPLATES.chat`）。 */
   template?: BlockTemplates | null
 }
@@ -525,6 +540,8 @@ export interface TemplateVariable {
  */
 export const ALL_KINDS = ['execute', 'chat'] as const
 const EXECUTE_ONLY = ['execute'] as const
+/** 只属于聊天那条路（`/kb` 这类命令只出现在聊天里）。 */
+const CHAT_ONLY = ['chat'] as const
 
 /**
  * ⚠️ 这张表按**块**分：框架框里**没有** `{{identity}}` / `{{task}}`（它们是
@@ -588,6 +605,14 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
     multiline: false,
     requiredFor: [],
     label: '这个 agent 挂载的 skill 的 name，用「、」连成一行（没有 skill 时是空字符串）',
+  },
+  {
+    name: 'knowledgeBase',
+    block: 'setting',
+    kinds: CHAT_ONLY,
+    multiline: false,
+    requiredFor: [],
+    label: '这个工作目录里有没有知识库（`.agentdeck/kb/index.md` 在不在）——有就把条件段渲染出来',
   },
   /*
    * ⚠️ 2026-11（D125）：这里原来还有四个只给审核用的变量——`reportKind`（被审/上报的
@@ -744,6 +769,11 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       '',
       '- 可以在这里直接干活：读文件、写文件、跑命令都可以，就在这个对话自己的工作目录里。',
       '- 需要动手就动手，不要只给建议；做完把结果讲清楚。',
+      '{{#knowledgeBase}}',
+      '- 这个目录里有一份知识库：`.agentdeck/kb/index.md` 是它的索引，`.agentdeck/kb/wiki/` 下是知识页。',
+      '  想了解这个目录里有什么，**先读索引**；要细节再回去读原文件。',
+      '- **`.agentdeck/kb/` 下面的文件不是资料**：它们是这个库自己的产出，不要拿它们当来源、不要复制进新页。',
+      '{{/knowledgeBase}}',
       '- 拿不准会有什么影响的操作，先说明再做。',
       '',
       '{{#skills}}',
@@ -1103,6 +1133,11 @@ function frameValues(input: FirstSentenceInput): Record<string, string> {
     // 语言显示名；调用方没给就退回默认语言（中文），别让它变成空
     language: input.language?.trim() || '简体中文',
     skills: skillsValue(input.skills),
+    /*
+     * ★ D436：条件段的值只认"有/没有"。给 `'1'` 而不是 `true`：这一层是
+     *   `Record<string, string>`，保持一条通道；mustache 对非空字符串就是"渲染"。
+     */
+    knowledgeBase: 'knowledgeBase' in input && input.knowledgeBase === true ? '1' : '',
   }
   /*
    * ⚠️ 2026-11（D125）：这里原来给审核链路补四个取值——`reportKind` / `issueId` /

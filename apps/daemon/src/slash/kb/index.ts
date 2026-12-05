@@ -79,16 +79,27 @@ export function resolveExtensions(args: string, prev: readonly string[] | null):
 /**
  * 这一次是建库还是更新——**由代码判**（一次 `existsSync`）。
  *
- * ★ 2026-12（使用者："判断 INDEX.md 是否存在，我考虑用代码来做，有些固定行为建议用
+ * ★ 2026-12（使用者："判断 index.md 是否存在，我考虑用代码来做，有些固定行为建议用
  *   代码比较合理"）：这件事是**不变量**、成本近乎零，交给模型则是"每一轮都可能判错
  *   一次"，且要它先判再看两支文案（多读一半用不到的东西）。
  *
- * ⚠️ 判据是 **`INDEX.md`（智能体的账）**，不是 `state.json`（平台的账，见下 `build`）：
+ * ⚠️ 判据是 **`index.md`（智能体的账）**，不是 `state.json`（平台的账，见下 `build`）：
  *   "建过库没有"这件事只有写页的那一方说了算；平台手上只有"我上次看到了什么"。
  *
  * ⚠️ 只判"在不在"，**不读它的内容**：内容正确与否（表全不全、指纹格式对不对）仍然由
  *   智能体负责——平台不校验它的产出。
  */
+/**
+ * ★ D436：这个工作目录里**有没有知识库**——给投递层用（`executor.ts` 把结论交给
+ * `firstSentence` 的 `knowledgeBase`）。
+ *
+ * 判据与 `/kb` 的相位**同一条**（索引文件在不在）：两处各写一份就会出现"命令认为
+ * 有库、投递层认为没有"这种自相矛盾的说法。所以这里直接借 `kbPhaseOf`。
+ */
+export function hasKnowledgeBase(workDir: string): boolean {
+  return kbPhaseOf(workDir) === 'update'
+}
+
 export function kbPhaseOf(workDir: string): KbPhase {
   const root = workDir.trim()
   if (root === '') return 'build'
@@ -119,7 +130,7 @@ export interface KbFacts {
  * 扫一遍、比一次、把这一次看到的磁盘记进账本。
  *
  * 顺序有讲究：
- *   ① 先判相位（`INDEX.md` 在不在——判据是智能体那份账）；
+ *   ① 先判相位（`index.md` 在不在——判据是智能体那份账）；
  *   ② 再扫目录（口径内文件的指纹）；
  *   ③ 更新相位才读 `state.json` 算差集（建库相位不看差集：全部按新增）；
  *   ④ **最后写账本**——写的是"这次看到的磁盘"。所以下面这些步骤一失败，账本就不动，

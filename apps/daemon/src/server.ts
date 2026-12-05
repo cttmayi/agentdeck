@@ -6626,7 +6626,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      *
      * ⚠️ 这里**不扫目录、不读写工作目录里的任何文件**：命令只拼文本，真正的活
      *   （扫、建索引、写知识页）归智能体（使用者 2026-12 定："不要收归平台，
-     *   交给 agent 来做"）。想在这里顺手读一眼 `.agentdeck/kb/INDEX.md` 是很有
+     *   交给 agent 来做"）。想在这里顺手读一眼 `.agentdeck/kb/index.md` 是很有
      *   诱惑力的，但那就是第二份判断的起点。
      *
      * ⚠️ 不命中**不是错误**：返回 `{ name: null, prompt: '' }`，前端照原句发出去。

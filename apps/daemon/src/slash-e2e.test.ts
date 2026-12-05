@@ -164,7 +164,7 @@ describe('POST /api/slash/expand：展开', () => {
     assert.equal(status, 200)
     const out = body as { name: string | null; prompt: string }
     assert.equal(out.name, 'kb')
-    assert.ok(out.prompt.includes('.agentdeck/kb/INDEX.md'), '相位判据要写在文案里')
+    assert.ok(out.prompt.includes('.agentdeck/kb/index.md'), '相位判据要写在文案里')
     assert.ok(out.prompt.includes('.md'), '默认后缀是 md')
     assert.ok(!out.prompt.includes(notesDir), '文案里不该出现工作目录的绝对路径')
   })
@@ -230,11 +230,11 @@ describe('POST /api/slash/expand：展开', () => {
   })
 
   /*
-   * ★★ 相位的分界（同一条修订）：`INDEX.md` 不存在时说"建库"，存在之后说"更新"。
+   * ★★ 相位的分界（同一条修订）：`index.md` 不存在时说"建库"，存在之后说"更新"。
    *   这一条要的是**同一台 daemon、同一个对话、同一句 `/kb`，只因为盘上多了一个文件
    *   就换了说法**——那正是"由代码判"的全部意义（模型不用猜、也不会猜错）。
    */
-  test('★★ 盘上有没有 INDEX.md ⇒ 建库 / 更新（同一句命令，两种说法）', async () => {
+  test('★★ 盘上有没有 index.md ⇒ 建库 / 更新（同一句命令，两种说法）', async () => {
     // 目录里先放一份资料：这样"更新"那份才有清单可列（空目录只会说"没有变化"）
     await writeFile(join(notesDir, '第一篇.md'), '# 第一篇\n', 'utf8')
 
@@ -246,7 +246,7 @@ describe('POST /api/slash/expand：展开', () => {
     assert.ok(!beforePrompt.includes('只读"新增"和"变更"'))
 
     await mkdir(join(notesDir, '.agentdeck/kb'), { recursive: true })
-    await writeFile(join(notesDir, '.agentdeck/kb/INDEX.md'), '# 知识库\n', 'utf8')
+    await writeFile(join(notesDir, '.agentdeck/kb/index.md'), '# 知识库\n', 'utf8')
 
     const after = await expand('/kb')
     const afterPrompt = (after.body as { prompt: string }).prompt

@@ -106,6 +106,42 @@ describe('第一句话：两块的内容归属', () => {
   })
 
   /*
+   * ★★ D436：另一个聊天页用同一个目录时，"这个目录里已经有知识库"这件事**只有磁盘知道**
+   *   （平台不维护"哪些目录有库"的清单），所以由 daemon 量一次、以 `knowledgeBase` 交给
+   *   投递层。使用者 2026-12 的原话：「在目录 A 建立了 kb，目录 A 在另外的聊天页使用，
+   *   那 CLI 会知道这个目录 A 有 kb 索引吗？」
+   *
+   *   ⚠️ 两句必须一起出现：只说"先读索引"会让它不知道库在哪；只说"不要当资料"会让它
+   *   干脆不碰库。少了任一句这条用例就红。
+   */
+  test('★★ 有知识库 ⇒ ① 里多两句；没有 ⇒ 一个字都不多', () => {
+    const withKb = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      kind: 'chat',
+      prompt: '用这些资料写份报告',
+      knowledgeBase: true,
+    } as never)
+    assert.match(withKb.setting, /\.agentdeck\/kb\/index\.md/)
+    assert.match(withKb.setting, /先读索引/)
+    assert.match(withKb.setting, /不是资料/)
+    // 只进 ①：任务块仍然逐字是使用者那句话
+    assert.equal(withKb.task, '用这些资料写份报告')
+
+    const without = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      kind: 'chat',
+      prompt: '用这些资料写份报告',
+      knowledgeBase: false,
+    } as never)
+    assert.doesNotMatch(without.setting, /\.agentdeck\/kb/)
+    /* 条件段渲染掉了，但它不能留下空行或空壳把 ① 撑开 */
+    assert.doesNotMatch(without.setting, /\n\n\n/)
+    /* 任务那边**没有**这个变量：写进执行模版该被当场拒 */
+    const check = validateTemplate('execute', 'setting', '{{#knowledgeBase}}x{{/knowledgeBase}}')
+    assert.equal(check.ok, false, '任务那条路没有知识库这个概念')
+  })
+
+  /*
    * ⚠️ 2026-11（D125）：这里原来是「材料与标记**只在 ③**，绝不进 ①（系统提示）」——
    *   平台往上下文里塞第三方报告时的那道防线（材料进系统提示 = 摆在"规则"的位置，
    *   那正是提示注入想要的）。报告摄取退场 ⇒ 平台不再塞第三方原文，用例删。
@@ -618,12 +654,14 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         'subjectId',
         'language',
         'skills',
+        // ★ D436：这个目录里有没有知识库（只有聊天那一档用得上）
+        'knowledgeBase',
         'identity',
         // ★ D340：附件清单是 ③ 任务块的第二个变量（D337 时短暂当过"第 ④ 块"）
         'attachments',
         'task',
       ],
-      '① 的框架五条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 八条（★ D360 起只有两块）',
+      '① 的框架六条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 九条（★ D360 起只有两块）',
     )
     // 每条声明都属于一个块（两块）
     for (const v of TEMPLATE_VARIABLES) {

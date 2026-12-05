@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../../testing/tmp.ts'
-import { kbCommand, kbPhaseOf, parseExtensions, resolveExtensions, type KbFacts } from './index.ts'
+import { hasKnowledgeBase, kbCommand, kbPhaseOf, parseExtensions, resolveExtensions, type KbFacts } from './index.ts'
 import { KB_DEFAULT_EXTENSIONS, KB_DIR, KB_INDEX_FILE, renderKbPrompt } from './template.ts'
 
 /*
@@ -114,18 +115,43 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
     return dir
   }
 
-  test('还没有 INDEX.md ⇒ 建库', async () => {
+  test('还没有 index.md ⇒ 建库', async () => {
     assert.equal(kbPhaseOf(await tmp('kb-phase-empty')), 'build')
   })
 
   /* 只有目录、没有那份文件 ⇒ 仍然算"没有库"（不许把空目录当成库） */
-  test('有 .agentdeck/kb 目录但没有 INDEX.md ⇒ 仍然建库', async () => {
+  /*
+   * ★ D436：投递层问"这个目录有没有库"用的就是这一条——判据与相位**同一条**，
+   *   两处各写一份就会出现"命令认为有库、投递层认为没有"。
+   */
+  test('★ D436：hasKnowledgeBase 与相位同一条判据', async () => {
+    const dir = await makeTempDir('kb-has')
+    dirs.push(dir)
+    assert.equal(hasKnowledgeBase(dir), false, '空目录 ⇒ 没有库')
+    await mkdir(join(dir, '.agentdeck/kb'), { recursive: true })
+    assert.equal(hasKnowledgeBase(dir), false, '只有目录、没有索引 ⇒ 还不算有库')
+    await writeFile(join(dir, '.agentdeck/kb/index.md'), '# 知识库索引\n', 'utf8')
+    assert.equal(hasKnowledgeBase(dir), true, '索引在 ⇒ 有库')
+    /*
+     * ⚠️ 大小写有个反直觉的事实（写下来免得以后有人"修"这一条）：macOS / Windows 的默认
+     *   文件系统**不分大小写**，盘上那个 `INDEX.md` 会被 `index.md` 这几次 `existsSync`
+     *   直接命中——旧库在 macOS 上其实**照旧可用**，只是名字看着还是大写。只有**区分大小写**
+     *   的文件系统（Linux）才会把它判成"没建过库"。
+     *   所以这里不写死"旧名字一定不算数"：判据只有一个名字，命中与否交给文件系统。
+     */
+    await rm(join(dir, '.agentdeck/kb/index.md'))
+    await writeFile(join(dir, '.agentdeck/kb/INDEX.md'), '# 旧名字\n', 'utf8')
+    const caseInsensitive = existsSync(join(dir, '.agentdeck/kb/index.md'))
+    assert.equal(hasKnowledgeBase(dir), caseInsensitive)
+  })
+
+  test('有 .agentdeck/kb 目录但没有 index.md ⇒ 仍然建库', async () => {
     const dir = await tmp('kb-phase-dir-only')
     await mkdir(join(dir, KB_DIR), { recursive: true })
     assert.equal(kbPhaseOf(dir), 'build')
   })
 
-  test('有了 INDEX.md ⇒ 更新', async () => {
+  test('有了 index.md ⇒ 更新', async () => {
     const dir = await tmp('kb-phase-has-index')
     await mkdir(join(dir, KB_DIR), { recursive: true })
     await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '# 知识库\n', 'utf8')
@@ -136,7 +162,7 @@ describe('kbPhaseOf：建库还是更新（代码判，不看模型）', () => {
    * ⚠️ 判相位**不读内容**：空文件、写坏了的表都算"有库"。内容对不对是智能体的事
    *   （平台不校验产出）；这里只回答"这一趟该建还是该更"。
    */
-  test('INDEX.md 内容是什么都不影响判定（平台不校验产出）', async () => {
+  test('index.md 内容是什么都不影响判定（平台不校验产出）', async () => {
     const dir = await tmp('kb-phase-garbage')
     await mkdir(join(dir, KB_DIR), { recursive: true })
     await writeFile(join(dir, KB_DIR, KB_INDEX_FILE), '这不是一张表\n', 'utf8')
@@ -311,7 +337,7 @@ describe('renderKbPrompt：三个相位各说各的', () => {
     assert.ok(!text.includes('| 修改时间 |'), '索引里不该有「修改时间」列')
     assert.match(text, /不记指纹、不记大小\/修改时间/)
     /* 两个都叫 index 是混乱之源：明说不要再写 wiki/index.md */
-    assert.match(text, /索引只有 `INDEX\.md` 这一份（\*\*不要\*\*再写 `wiki\/index\.md`/)
+    assert.match(text, /索引只有 `index\.md` 这一份（\*\*不要\*\*再写 `wiki\/index\.md`/)
   })
 
   test('两个"不许动"都写着：知识库目录不许删、state.json 不许写', () => {
@@ -365,7 +391,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
 
   /*
    * ★★ 这一条是整件事的关键：**同一句 `/kb`、只因为盘上多了/改了文件，说法就变**。
-   *   建库那一趟之后（智能体写出了 INDEX.md，平台也记下了账），再跑一次应该是
+   *   建库那一趟之后（智能体写出了 index.md，平台也记下了账），再跑一次应该是
    *   "没有变化"；改一份是"变更 1"；删一份是"删除 1"。中间全部由代码算出来。
    */
   test('★★ 建库 → 没有变化 → 变更 → 删除（差集一次一次落到位）', async () => {
@@ -375,7 +401,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     const first = await kbCommand.build('', { workDir: dir })
     assert.match(first, /这次是\*\*建库\*\*/)
 
-    // 智能体"做完"了：写出 INDEX.md（这里只造一个文件，内容平台不看）
+    // 智能体"做完"了：写出 index.md（这里只造一个文件，内容平台不看）
     await markBuilt(dir)
 
     // ② 什么都没动 ⇒ 本轮没有文件变化
@@ -416,7 +442,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
    *
    *   他的期待是"第二次继续保持 txt"。这一条把整条链钉住：
    *     ① `/kb txt.` ⇒ 只看 txt（句末那个点不算后缀的一部分）；
-   *     ② 智能体做完（写出 INDEX.md）之后，`/kb ,` ⇒ **口径还是 txt**：
+   *     ② 智能体做完（写出 index.md）之后，`/kb ,` ⇒ **口径还是 txt**：
    *        既不把 md 说成新增，也不把 txt 说成删除，而且"本轮没有文件变化"。
    *     ③ 明说 `/kb md` ⇒ 才是换口径：md 那份变新增，txt 那份是**范围外**（不是删除）。
    */
@@ -430,7 +456,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     assert.match(first, /只看这些后缀的文件：\.txt/)
     assert.match(first, /口径内共 \*\*1 份\*\*/)
 
-    // 智能体做完：写出 INDEX.md（内容平台不看）
+    // 智能体做完：写出 index.md（内容平台不看）
     await markBuilt(dir)
 
     // ② 换成一句"什么都没带"的 `/kb ,` ⇒ 沿用 txt
