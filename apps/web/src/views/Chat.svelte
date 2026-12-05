@@ -224,16 +224,25 @@
     }
   }
 
+  /** 清单只取一次（取到之后不再问）。 */
+  let slashCommandsLoaded = false
   /**
    * 拿命令清单。**只在能力标志在时**发这个请求（旧 daemon 上这个路径是 404，
-   * 而"撞一次 404 再自己吞掉"正是本仓库最讨厌的那种"看起来正常"）。
+   * "撞一次 404 再自己吞掉"正是本仓库最讨厌的那种"看起来正常"）。
+   *
+   * ⚠️ 必须**跟随** `slashSupported`，不能写成 `onMount` 里只判一次：首屏那批请求
+   *   （`App.svelte` 里 `loadIdentity()` 与它并行发）到得比本组件挂载晚，挂载那一刻
+   *   `$identity` 还是 null ⇒ 一次性判断当场返回，而且**再也不会回来**。
+   *   实测（真 daemon + 真浏览器）：开着聊天页首次加载，敲 `/` 什么都不弹；
+   *   去任务页再回聊天页就好了——正是本仓库最熟悉的那类缺陷："弹层在，但没有代码
+   *   路径让它出现"。
    */
-  onMount(() => {
-    if (!($identity?.capabilities ?? []).includes('slash-commands')) return
+  $: if (slashSupported && !slashCommandsLoaded) {
+    slashCommandsLoaded = true
     void (async () => {
       slashCommands = await loadSlashCommands()
     })()
-  })
+  }
 
   /**
    * 刚发出去、服务端还没确认的那一句。
