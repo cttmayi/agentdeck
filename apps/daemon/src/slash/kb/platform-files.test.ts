@@ -733,11 +733,39 @@ describe('扫目录脚本（真跑）', () => {
     ledgerFor(root, 'md')
     const after = await ledgerOf(root)
     assert.deepEqual(Object.keys(after.files).sort(), ['notes/a.md', 'notes/b.md'])
-    assert.deepEqual(after.extensions, ['md'])
+    assert.equal(after.extensions, undefined, '口径那一格是平台的，脚本不许写（D445）')
     assert.equal(after.lastRun?.phase, 'build')
     assert.equal(after.lastRun?.truncated, false)
     assert.deepEqual(after.ingested, before.ingested, 'ingested 是智能体的账，平台不许动')
     assert.deepEqual(after.skipped, before.skipped, 'skipped 同上')
+  })
+
+  /*
+   * ★★ D445：不带 `--ext` ⇒ **沿用平台记在账本里的口径**（`state.json.extensions`）。
+   *   这条是"命令可以退回说明书"的全部前提：命令行不必每趟现算，脚本自己知道该看什么。
+   */
+  test('★★ 不带 --ext ⇒ 用账本里平台记的口径；--ext 只影响这一趟，不改账本', async () => {
+    const root = await workdir('kb-scan-ledger-ext')
+    await seed(root, [['notes/a.md', '# a\n'], ['notes/b.txt', 'txt\n']])
+    /* 平台在展开 /kb 时会写这一格；这里照着它写 */
+    await writeLedger(root, { extensions: ['txt'], files: {} })
+    const bare = runScan(root)
+    assert.match(bare, /后缀 \.txt/, '账本说 txt 就看 txt')
+    assert.match(bare, /口径内 1 份/)
+    assert.match(bare, /notes\/b\.txt/)
+    /* 临时换范围：只看这一趟 */
+    const forced = runScan(root, '--ext', 'md')
+    assert.match(forced, /后缀 \.md/)
+    const state = await ledgerOf(root)
+    assert.deepEqual(state.extensions, ['txt'], '--ext 不许改账本里的口径（那是平台那一格）')
+  })
+
+  test('★ 账本里没有口径、也没传参 ⇒ 回落到 md（兜底不许空转）', async () => {
+    const root = await workdir('kb-scan-default-ext')
+    await seed(root, [['notes/a.md', '# a\n'], ['notes/b.txt', 'txt\n']])
+    const bare = runScan(root)
+    assert.match(bare, /后缀 \.md/)
+    assert.match(bare, /口径内 1 份/)
   })
 
   test('★ 目录不存在也不崩：报 0 份，脚本退出码 0', async () => {

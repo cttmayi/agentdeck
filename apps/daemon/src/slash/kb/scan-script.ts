@@ -39,9 +39,9 @@ export const KB_SCAN_SCRIPT = `#!/usr/bin/env node
  *   ③ 把 **磁盘快照**（files）与**这一趟的报告**（lastRun）写进 .agentdeck/kb/state.json；
  *   ④ 打印清单与四档。
  *
- * 用法（平台会在 /kb 那段话里给出确切的行）：
- *   node .agentdeck/kb/platform/scan.mjs --ext md
- *   node .agentdeck/kb/platform/scan.mjs --ext md,txt
+ * 用法：
+ *   node .agentdeck/kb/platform/scan.mjs              # 沿用平台记在账本里的口径（一般就用这个）
+ *   node .agentdeck/kb/platform/scan.mjs --ext md,txt # 临时换一个范围（不影响账本里的口径）
  *
  * 它**不读文件内容**（只读字节算哈希），也不判断"这算不算知识"。
  * 上限：深 ${KB_SCAN_LIMITS.maxDepth} 层 / 单份 ${KB_SCAN_LIMITS.maxHashBytes / 1024 / 1024} MB / ${KB_SCAN_LIMITS.maxFiles} 份 / 本次共 ${KB_SCAN_LIMITS.maxTotalHashBytes / 1024 / 1024} MB——撞上就在报告里如实说"没走完"。
@@ -82,8 +82,6 @@ for (let i = 2; i < process.argv.length; i++) {
     }
   }
 }
-if (extensions.length === 0) extensions = ['md']
-
 /* ── 账本（平台写的机器文件，老账本可能没有 ingested/skipped）──────── */
 let state = {}
 try {
@@ -93,6 +91,20 @@ try {
 }
 if (typeof state !== 'object' || Array.isArray(state)) state = {}
 if (!state.files || typeof state.files !== 'object') state.files = {}
+
+/*
+ * ★ D445：不带 --ext ⇒ **沿用平台记在账本里的口径**。
+ *
+ *   平台在展开 /kb 那一刻就把口径算好并写进 state.json 的 extensions 那一格（一格一个主：
+ *   口径是它自己的决定）。所以这支脚本不必再被喂参数——而"不带参数也扫对"这件事
+ *   是有价值的：那段话因此不必再塞一条"每次都现算"的命令行，命令可以退回说明书里。
+ *   顺序：--ext（人想临时换个范围）> 账本里平台记的 > md（账本都没有时的兜底）。
+ */
+if (extensions.length === 0) {
+  const recorded = Array.isArray(state.extensions) ? state.extensions : []
+  extensions = recorded.filter((one) => typeof one === 'string' && one.length > 0)
+  if (extensions.length === 0) extensions = ['md']
+}
 const ingested = state.ingested && typeof state.ingested === 'object' ? state.ingested : {}
 const skippedRegistry = state.skipped && typeof state.skipped === 'object' ? state.skipped : {}
 state.ingested = ingested
@@ -213,7 +225,11 @@ sortRels(changed)
 sortRels(deleted)
 sortRels(outOfScope)
 
-/* ── ③ 写快照 + 报告（这一份账由脚本写；mark.mjs 写另外两本）────────── */
+/* ── ③ 写快照 + 报告 ─────────────────────────────────────────────────
+ * ⚠️ 只写 files（磁盘快照）与 lastRun（这一趟的报告）。**不动** extensions：那一格是
+ *   平台的（/kb 的口径是它的决定，见 D443/D445）——手动 --ext 只是个临时覆盖，
+ *   若由脚本写回去，一次临时换范围就会改掉下一次 /kb 粘的那个口径。
+ */
 const indexAt = join(WIKI, 'index.md')
 const isFile = (path) => {
   try {
@@ -238,7 +254,6 @@ else {
 const nowIso = localTime(new Date())
 state.version = 1
 state.generatedAt = nowIso
-state.extensions = extensions.slice()
 state.files = files
 state.lastRun = {
   at: nowIso,

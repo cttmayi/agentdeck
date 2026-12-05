@@ -217,15 +217,16 @@ describe('POST /api/slash/expand：展开', () => {
     const first = await expand('/kb txt')
     const firstPrompt = (first.body as { prompt: string }).prompt
     assert.match(firstPrompt, /只看这些后缀：\.txt/)
-    assert.ok(firstPrompt.includes('scan.mjs --ext txt'), '命令行要带上这次的口径')
+    assert.ok(!firstPrompt.includes('--ext'), '命令归说明书（D445）')
 
     const second = await expand('/kb')
     const secondPrompt = (second.body as { prompt: string }).prompt
     assert.match(secondPrompt, /只看这些后缀：\.txt/, '第二次必须仍是 txt，不许掉回 md')
-    assert.ok(secondPrompt.includes('scan.mjs --ext txt'), '兜底那条命令也要粘住口径')
+    assert.match(secondPrompt, /只看这些后缀：\.txt/)
     /* ★ D443：清单归脚本——真跑那条命令，md 那份照样不会被收进来 */
     const scanAt = join(notesDir, '.agentdeck/kb/platform/scan.mjs')
-    const report = execFileSync(process.execPath, [scanAt, '--ext', 'txt'], { encoding: 'utf8' })
+    /* ★ D445：不带参数 —— 脚本沿用平台记在账本里的口径（txt） */
+    const report = execFileSync(process.execPath, [scanAt], { encoding: 'utf8' })
     assert.match(report, /后缀 \.txt/)
     assert.ok(report.includes('笔记.txt'))
     assert.ok(!report.includes('空白.md'), '拴住的好处：md 树不会被当成新增')
@@ -250,7 +251,7 @@ describe('POST /api/slash/expand：展开', () => {
     /* ★ D443：份额与清单归脚本（那段话只给相位、后缀与那条命令） */
     assert.ok(!beforePrompt.includes('口径内共'), '份额是脚本报的')
     assert.ok(!beforePrompt.includes('第一篇.md'), '逐条清单也是脚本报的')
-    assert.ok(beforePrompt.includes('scan.mjs --ext md'))
+    assert.ok(!beforePrompt.includes('scan.mjs'), '命令归说明书')
 
     /*
      * ★★ D438：建库那一趟，平台文件**已经落进工作目录**了（说明书 + 自检脚本）。
@@ -271,7 +272,7 @@ describe('POST /api/slash/expand：展开', () => {
     const afterPrompt = (after.body as { prompt: string }).prompt
     assert.match(afterPrompt, /这次是\*\*更新\*\*/)
     assert.match(afterPrompt, /只读报告里的"新增"和"变更"/)
-    assert.ok(afterPrompt.includes('scan.mjs --ext md'))
+    assert.match(afterPrompt, /第一步不是读资料，是\*\*取清单\*\*/)
 
     /*
      * ★★ D442：账本记的是**已进库**，记账是智能体的活（`platform/mark.mjs`）。
@@ -280,7 +281,7 @@ describe('POST /api/slash/expand：展开', () => {
      */
     const scanPath = join(notesDir, '.agentdeck/kb/platform/scan.mjs')
     assert.ok(await stat(scanPath).then(() => true, () => false), '扫目录脚本也要落在 .agentdeck/kb/platform/')
-    const scan = (): string => execFileSync(process.execPath, [scanPath, '--ext', 'md'], { encoding: 'utf8' })
+    const scan = (): string => execFileSync(process.execPath, [scanPath], { encoding: 'utf8' })
     assert.match(scan(), /新增 1 \/ 变更 0 \/ 删除 0/, '没记账 ⇒ 仍算新增')
     assert.match(scan(), /相位 update/)
 

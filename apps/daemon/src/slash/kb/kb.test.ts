@@ -209,9 +209,9 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
    *   判据因此变成两组：**必须在**的（命令 / 说明书入口 / 三条守不住会改错的底线）
    *   与**不许在**的（细则副本）。
    */
-  test('★★ 必须在的三样：那条命令、说明书入口、三条底线', () => {
+  test('★★ 必须在的三样：取清单那一步、说明书入口、三条底线', () => {
     const text = renderKbPrompt(facts({ phase: 'update' }))
-    assert.ok(text.includes('node .agentdeck/kb/platform/scan.mjs --ext md'), '命令行要逐字给出')
+    assert.match(text, /第一步不是读资料，是\*\*取清单\*\*/)
     assert.ok(text.includes('`.agentdeck/kb/platform/guide.md`'), '说明书入口不能丢（它是全部口径）')
     assert.match(text, /先读它，再动手/)
     assert.match(text, /只写 \.agentdeck\/kb\/wiki\/；/)
@@ -229,18 +229,28 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
     assert.ok(!update.includes('这次是**建库**'), '两种相位不许互相串')
   })
 
-  test('★★ 细则不许在：页头五行 / 处置四选一 / 收尾命令清单 / check 五档都归说明书', () => {
+  test('★★ 细则不许在：命令 / 页头五行 / 处置四选一 / 收尾命令清单 / check 五档都归说明书', () => {
     const text = renderKbPrompt(facts({ phase: 'update' }))
-    for (const detail of ['Topic:', 'Summary:', 'Sources:', 'Witnessed:', 'Status: Outdated', 'stamp.mjs', 'check.mjs']) {
+    for (const detail of [
+      'scan.mjs',
+      '--ext',
+      'Topic:',
+      'Summary:',
+      'Sources:',
+      'Witnessed:',
+      'Status: Outdated',
+      'stamp.mjs',
+      'check.mjs',
+    ]) {
       assert.ok(!text.includes(detail), `细则该在说明书里，不该在这段话里：${detail}`)
     }
     /* 但说明书里必须有它们（下面那一组钉着） */
   })
 
-  test('★★ 长度 ≤ 550 字符（防回升的栅栏：实测 build 503 / update 517）', () => {
+  test('★★ 长度 ≤ 520 字符（防回升的栅栏：实测 build 485 / update 499）', () => {
     for (const phase of ['build', 'update'] as const) {
       const text = renderKbPrompt(facts({ phase }))
-      assert.ok(text.length <= 550, `${phase} 那段话 ${text.length} 字符，超了`)
+      assert.ok(text.length <= 520, `${phase} 那段话 ${text.length} 字符，超了`)
     }
   })
 
@@ -258,10 +268,10 @@ describe('renderKbPrompt：那段话只说任务、相位、命令与三条底�
     for (const one of at) assert.ok(one.startsWith('.agentdeck/kb/'), one)
   })
 
-  test('★★ 多份后缀进命令行：与平台的口径逐字一致（逗号分隔、不带点）', () => {
+  test('★★ 口径在开头那行看得见（这是粘口径的反馈，也是脚本读账本的依据）', () => {
     const text = renderKbPrompt(facts({ extensions: ['md', 'txt'] }))
-    assert.ok(text.includes('scan.mjs --ext md,txt'))
     assert.match(text, /只看这些后缀：\.md、\.txt/)
+    assert.ok(!text.includes('--ext'), '命令行归说明书（脚本不带参数就沿用账本里的口径）')
   })
 })
 
@@ -313,13 +323,10 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     const dir = await workspace('kb-command-build')
     const text = await kbCommand.build('', { workDir: dir })
     assert.match(text, /这次是\*\*建库\*\*/)
-    assert.ok(text.includes('node .agentdeck/kb/platform/scan.mjs --ext md'), '要给确切的命令行')
-    assert.ok(!text.includes(dir), '文案里不该有绝对路径')
-    /* D443：清单归脚本（真跑一次看它报出那一份） */
     assert.ok(existsSync(join(dir, '.agentdeck/kb/platform/scan.mjs')), '扫目录脚本要落进目录')
-    const out = execFileSync(process.execPath, [join(dir, '.agentdeck/kb/platform/scan.mjs'), '--ext', 'md'], {
-      encoding: 'utf8',
-    })
+    assert.ok(!text.includes(dir), '文案里不该有绝对路径')
+    /* D443/D445：清单归脚本——**不带参数**真跑一次，它沿用账本里平台记的口径 */
+    const out = execFileSync(process.execPath, [join(dir, '.agentdeck/kb/platform/scan.mjs')], { encoding: 'utf8' })
     assert.match(out, /新增 1 \/ 变更 0 \/ 删除 0/)
     assert.ok(out.includes('201903/a.md'))
   })
@@ -350,15 +357,15 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     await writeFile(join(dir, '201903/b.md'), '# b\n', 'utf8')
     const md = await kbCommand.build('md', { workDir: dir })
     assert.match(md, /只看这些后缀：\.md/)
-    assert.ok(md.includes('scan.mjs --ext md'))
     const txt = await kbCommand.build('txt', { workDir: dir })
-    assert.ok(txt.includes('scan.mjs --ext txt'))
+    assert.match(txt, /只看这些后缀：\.txt/)
     const both = await kbCommand.build('md,txt', { workDir: dir })
-    assert.ok(both.includes('scan.mjs --ext md,txt'))
-    /* 真跑那条命令：它只收口径内的那些 */
+    assert.match(both, /只看这些后缀：\.md、\.txt/)
+    /* ★ D445：真跑脚本**不带参数**——它读的是账本里平台刚记下的那个口径（md,txt） */
     const scanAt = join(dir, '.agentdeck/kb/platform/scan.mjs')
-    const out = execFileSync(process.execPath, [scanAt, '--ext', 'md'], { encoding: 'utf8' })
-    assert.match(out, /口径内 2 份/, 'workspace 自带 a.md，加上刚写的 b.md')
+    const out = execFileSync(process.execPath, [scanAt], { encoding: 'utf8' })
+    assert.match(out, /后缀 \.md、\.txt/)
+    assert.match(out, /口径内 3 份/, 'workspace 的 a.md + 刚写的 b.md + a.txt')
   })
 
   /*
@@ -375,10 +382,11 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     await writeFile(join(dir, '201903/a.txt'), 'txt\n', 'utf8')
     await writeFile(join(dir, '201903/b.md'), '# b\n', 'utf8')
 
-    // ① 显式点名 txt（句末那个点只是句号）⇒ 命令行里就是 --ext txt
+    // ① 显式点名 txt（句末那个点只是句号）⇒ 那行看得见 txt，账本里也记下 txt
     const first = await kbCommand.build('txt.', { workDir: dir })
     assert.match(first, /只看这些后缀：\.txt/)
-    assert.ok(first.includes('scan.mjs --ext txt'))
+    const scanOf = (): string => execFileSync(process.execPath, [join(dir, '.agentdeck/kb/platform/scan.mjs')], { encoding: 'utf8' })
+    assert.match(scanOf(), /后缀 \.txt/, '平台记的口径被脚本沿用（D445：不带参数也扫对）')
 
     /*
      * 智能体做完：写出 index.md（内容平台不看）→ **真跑扫目录脚本**（D443 起由它写账本，
@@ -392,7 +400,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     // ② 换成一句"什么都没带"的 `/kb ,` ⇒ 沿用 txt
     const second = await kbCommand.build(',', { workDir: dir })
     assert.match(second, /只看这些后缀：\.txt/, '第二次必须仍是 txt')
-    assert.ok(second.includes('scan.mjs --ext txt'), '命令行也要跟着粘住')
+    assert.match(scanOf(), /后缀 \.txt/, '命令行一带参数都不用给，脚本每趟都读账本')
     const sticky = execFileSync(process.execPath, [scanAt, '--ext', 'txt'], { encoding: 'utf8' })
     assert.match(sticky, /新增 0 \/ 变更 0 \/ 删除 0/, '记过账的 txt 不该再算新增')
     assert.ok(!sticky.includes('b.md'), 'md 那份不该出现')
@@ -400,8 +408,7 @@ describe('kbCommand：命令本体（真的碰盘的那一串）', () => {
     // ③ 明说换口径才会换 ⇒ 命令行变成 md；真跑一遍看它怎么分（md 新增 / txt 范围外）
     const third = await kbCommand.build('md', { workDir: dir })
     assert.match(third, /只看这些后缀：\.md/)
-    assert.ok(third.includes('scan.mjs --ext md'))
-    const switched = execFileSync(process.execPath, [scanAt, '--ext', 'md'], { encoding: 'utf8' })
+    const switched = scanOf()
     assert.match(switched, /新增 2 \/ 变更 0 \/ 删除 0/, 'md 两份都没进过库')
     assert.match(switched, /范围外（1 份在盘上、但不在这次的后缀里/)
     assert.ok(switched.includes('a.txt'), '范围外要列出来（说明它没被算成删除）')

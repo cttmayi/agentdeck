@@ -176,7 +176,6 @@ export interface KbPromptInput {
 
 export function renderKbPrompt(input: KbPromptInput): string {
   const extList = input.extensions.map((e) => `.${e}`).join('、')
-  const extArgs = input.extensions.join(',')
 
   /*
    * ★★ D444：那段话瘦到"任务 + 相位 + 那条命令 + 三条守不住的底线"。
@@ -204,8 +203,14 @@ export function renderKbPrompt(input: KbPromptInput): string {
     '维护当前工作目录的知识库（路径都相对工作目录，不要写绝对路径）。只看这些后缀：' + extList + '。',
     phaseLine,
     '',
-    '第一件事：跑这条命令，它的报告就是这一趟要干的活：',
-    `\`node ${KB_DIR}/${KB_SCAN_FILE} --ext ${extArgs}\``,
+    /*
+     * ★★ D445：那条命令退回说明书了。为什么能退：平台在展开 `/kb` 时已经把口径记进账本
+     *   （`state.json.extensions`），`scan.mjs` 不带参数就沿用它——所以命令行是**静态的**，
+     *   不必每趟现算，也就不必占着投递里的位置。
+     * ⚠️ 但"第一步是取清单"这个**动作**留在投递里：它是最容易被跳过的一步，跳过就等于
+     *   没活干（要么白读全库、要么什么都没做）。
+     */
+    '第一步不是读资料，是**取清单**：说明书第五节那支脚本（扫描脚本）的报告就是这一趟要干的活。',
     '',
     ...guideLines(input.guideWritten !== false),
     '',
