@@ -114,31 +114,15 @@ function splitLineSuffix(text: string): { path: string; suffix: string; line: nu
   return { path: m[1] ?? '', suffix: m[2] ?? '', line: digits === null ? null : Number(digits[0]) }
 }
 
-/** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
-const FILE_PATH_MAX = 200
-
-/** 路径本体（**不含**边界断言）：`a/b.md`、`x/y/z.jsonl`。 */
-const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
 /**
- * 判"**整段**是不是一条路径"（带 `^…$`）。
- *
- * ⚠️ 必须是整段匹配：第一版用"搜索"式的 `.test()`，于是 `\nvault/a.md\n` 这种
- * 夹着换行的片段也过了（正则从中间找到一段路径就算命中）——代码块里那些被 ``` 包住的
- * 行因此被当成候选路径（D466 收候选时暴露的）。
- */
-const FILE_PATH_RE = new RegExp(`^(?:${FILE_PATH_BODY})$`)
-/** 扫一段文字用（前后不许接 `[\w/.-]`，所以 `https://…` 里的路径不会被咬出来）。 */
-const FILE_PATH_SCAN = new RegExp(`(?<![\\w/.\\-])(?:${FILE_PATH_BODY})(?![\\w/.\\-])`, 'g')
-
-/**
- * 一条"文件链接"的 HTML（D463 / D466）。
+ * 一条"文件链接"的 HTML（D463 / D466 / D467）。
  *
  * 两种形态：
  *   · **存在**（或还没校验过）：`<a>` 可点，点了交给页面（`data-file-path`）；
  *   · **确认不存在**：`<span class="file-link is-missing">`，**不可点**、淡化、带 title。
  *     "看着能点、点了才知道没有"是使用者报的那个体验，所以这里让它当场看得出。
  *
- * `visible` 与 `path` 分开：带行号的写法（`…/SKILL.md:1`）显示原文、打开用去后缀的路径。
+ * `visible` 与 `path` 分开：带行号的写法（`…/SKILL.md:129`）显示原文、打开用去后缀的路径。
  */
 function fileLinkHtml(
   path: string,
@@ -160,6 +144,43 @@ function fileLinkHtml(
     `${innerHtml}</a>`
   )
 }
+
+/** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
+const FILE_PATH_MAX = 200
+
+/**
+ * ★★ D468（使用者："在目录第一层的文件没有办法做到跳转到 FileViewer"）：
+ * 路径**可以没有目录部分**——`SKILL.md`、`AGENTS.md`、`index.md` 就是工作目录第一层的
+ * 文件。原来那条规则要求"至少一个 `/`"，于是第一层的文件一律不被识别成路径。
+ *
+ * 但"裸文件名"比"带目录的路径"更容易误伤：正文里的 `Node.js` / `vue.js` 也是一个
+ * "名字 + 已知扩展名"。所以两处**分开判**：
+ *   · **行内代码里**：允许全部扩展名（反引号已经把"这是个词条"说清楚了，模型写文件名
+ *     十有八九也这么写）；
+ *   · **正文文字里**：只允许**文档类**扩展名（下面那张表）——`Node.js` 这类就不至于
+ *     被做成一个"找不到的文件"链接。
+ */
+const DOC_EXTS = 'md|markdown|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|sh|pdf|png|jpe?g|gif|svg|webp'
+
+/** 路径本体（**带目录**）：`a/b.md`、`x/y/z.jsonl`。 */
+const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
+/** 裸文件名（第一层）：`SKILL.md`。 */
+const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
+/** 正文里认的裸文件名：只要文档类扩展名。 */
+const FILE_PATH_BARE_DOC_BODY = `[\\w.\\-]+\\.(?:${DOC_EXTS})`
+/**
+ * 判"**整段**是不是一条路径"（带 `^…$`）。
+ *
+ * ⚠️ 必须是整段匹配：第一版用"搜索"式的 `.test()`，于是 `\nvault/a.md\n` 这种
+ * 夹着换行的片段也过了（正则从中间找到一段路径就算命中）——代码块里那些被 ``` 包住的
+ * 行因此被当成候选路径（D466 收候选时暴露的）。
+ */
+const FILE_PATH_RE = new RegExp(`^(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_BODY})$`, 'i')
+/** 正文文字里扫（带目录的全认 + 裸名只看文档类）。 */
+const FILE_PATH_SCAN = new RegExp(
+  `(?<![\\w/.\\-])(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_DOC_BODY})(?![\\w/.\\-])`,
+  'gi',
+)
 
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
 function isRelativeFilePath(token: string): boolean {

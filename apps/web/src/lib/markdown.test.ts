@@ -490,3 +490,34 @@ describe('★★ D467：行号随链接一起交给页面（FileViewer 靠它跳
   })
 })
 
+describe('★★ D468：工作目录第一层的文件（路径没有目录部分）也要可点', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('行内代码里的裸文件名可点（`SKILL.md` / `AGENTS.md`）', () => {
+    /**
+     * 使用者："在目录第一层的文件没有办法做到跳转到 FileViewer"。
+     * 根因：路径规则要求"至少一个 `/`"，而 `SKILL.md`、`AGENTS.md`、`index.md` 正是
+     * 工作目录根上的文件——它们从来没被识别成路径。
+     */
+    for (const name of ['SKILL.md', 'AGENTS.md', 'index.md']) {
+      const out = renderMarkdown(`看 \`${name}\``, opts)
+      assert.match(out, new RegExp(`data-file-path="${name}"`), `${name} 应当可点`)
+    }
+  })
+
+  test('裸文件名带行号：`SKILL.md:129` ⇒ 路径 `SKILL.md` + 行号 129', () => {
+    const out = renderMarkdown('`SKILL.md:129`', opts)
+    assert.match(out, /data-file-path="SKILL\.md"/)
+    assert.match(out, /data-file-line="129"/)
+  })
+
+  test('★ 正文里只认文档类扩展名：`index.md` 可点，`Node.js` 不点（防误伤）', () => {
+    assert.match(renderMarkdown('看 index.md 这个文件', opts), /data-file-path="index\.md"/)
+    assert.doesNotMatch(renderMarkdown('用 Node.js 写的', opts), /file-link/)
+  })
+
+  test('候选收集也包含裸文件名（否则它们的"存不存在"永远不查）', () => {
+    assert.deepEqual(candidateFilePaths('看 `SKILL.md:129` 与 index.md'), ['SKILL.md', 'index.md'])
+  })
+})
+
