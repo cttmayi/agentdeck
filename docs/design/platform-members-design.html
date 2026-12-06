@@ -3579,6 +3579,99 @@ a > button { width: 100%; }
     padding: 0;
   }
 
+/**
+ * ★★ D472：代码块上色（highlight.js 的 `.hljs-*` 类）与 ```mermaid 图。
+ *
+ * 高亮只换颜色、不动字号/间距——所以这里只给 token 上色，**不给 `pre` 加任何盒子**
+ * （盒子仍是上面那条 `.markdown pre`）。配色一律走令牌，暗色下自动跟随。
+ */
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag,
+.hljs-name {
+  color: var(--accent);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: var(--good);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--warn);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-type {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params,
+.hljs-property,
+.hljs-attr {
+  color: var(--text-dim);
+}
+
+.hljs-built_in,
+.hljs-builtin-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/**
+ * ★★ D471/D472：```mermaid 画出来的图。
+ *
+ * 与代码块同一套盒子（底色 + 描边 + 圆角 + 内边距），只是内容换成了 SVG；
+ * 宽度能撑满、超出横向滚（宽图不能被裁——裁切是"根本没有"，滚动只是"动一下"）。
+ */
+.mermaid-figure {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--sp-3);
+  overflow-x: auto;
+  margin: 0 0 var(--sp-3);
+}
+
+.mermaid-figure svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+/**
+ * 画不出来的那种（护栏③）：**原文代码块还在**，这句只加在它下面。
+ * 用 `warn` 色：这是"图没画出来"，不是代码有问题。
+ */
+.mermaid-error {
+  margin: calc(var(--sp-2) * -1) 0 var(--sp-3);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+}
+
 .markdown blockquote {
     margin: 0 0 var(--sp-3);
     padding-left: var(--sp-3);

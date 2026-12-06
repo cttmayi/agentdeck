@@ -45,6 +45,8 @@
    * 套属性**——就地看只是省一次跳转，安全边界一个字不动。
    */
   import { tick } from 'svelte'
+  import { highlightCode } from '../lib/highlight.ts'
+  import { enhanceMarkdownAction } from '../lib/markdown-enhance.ts'
   import { Modal } from '@agentdeck/ui/components'
   import { t } from '../lib/i18n.ts'
   import { renderMarkdown, stripFrontmatter } from '../lib/markdown.ts'
@@ -325,47 +327,12 @@
     void diagnoseMedia(target)
   }
 
-  // ── highlight.js：按需注册 + 动态 import（不进主包）──
-  //
-  // ⚠️ 只注册用得上的十种语言：全量包几百 KB，而这一栏要看的基本就是这几类。
-  // ⚠️ 认不出来的后缀**不着色**（`languageOf` 返回 null）：硬塞给 highlightAuto
-  //    会挑一个"最像"的语法，于是界面用一套**错的**配色讲一件看起来很权威的事。
-  const LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
-    python: () => import('highlight.js/lib/languages/python'),
-    javascript: () => import('highlight.js/lib/languages/javascript'),
-    typescript: () => import('highlight.js/lib/languages/typescript'),
-    json: () => import('highlight.js/lib/languages/json'),
-    bash: () => import('highlight.js/lib/languages/bash'),
-    yaml: () => import('highlight.js/lib/languages/yaml'),
-    xml: () => import('highlight.js/lib/languages/xml'),
-    css: () => import('highlight.js/lib/languages/css'),
-    markdown: () => import('highlight.js/lib/languages/markdown'),
-    plaintext: () => import('highlight.js/lib/languages/plaintext'),
-  }
-  let core: { registerLanguage: (n: string, l: unknown) => void; highlight: (c: string, o: unknown) => { value: string } } | null = null
-  const registered = new Set<string>()
-
-  async function highlight(code: string, lang: string): Promise<string | null> {
-    try {
-      if (core === null) {
-        const mod = (await import('highlight.js/lib/core')) as unknown as {
-          default: typeof core
-        }
-        core = mod.default
-      }
-      if (core === null) return null
-      if (!registered.has(lang)) {
-        const load = LOADERS[lang]
-        if (!load) return null
-        const mod = (await load()) as { default: unknown }
-        core.registerLanguage(lang, mod.default)
-        registered.add(lang)
-      }
-      return core.highlight(code, { language: lang, ignoreIllegals: true }).value
-    } catch {
-      return null
-    }
-  }
+  /*
+   * ★ D472：高亮那段**搬去 `lib/highlight.ts` 了**（唯一一份）。
+   * 理由：聊天里的 Markdown 代码块此前完全没有高亮，而这里已经有一套完整实现——
+   * 两处各写一份就会漂。这里只保留调用。
+   */
+  const highlight = (code: string, lang: string): Promise<string | null> => highlightCode(code, lang)
 
   // ── Markdown 里的相对图片 ──
   //
@@ -573,7 +540,8 @@
         {@render linedText('data-raw-text')}
       {/if}
     {:else if kind === 'markdown'}
-      <article class="fv-md markdown">{@html renderedMarkdown}</article>
+      <!-- ★ D472：预览面里的代码块也上色，```mermaid 也画成图（与聊天同一套） -->
+      <article class="fv-md markdown" use:enhanceMarkdownAction>{@html renderedMarkdown}</article>
     {:else if kind === 'html' || kind === 'pdf'}
       <!--
         ★ sandbox="allow-scripts"、**没有** allow-same-origin：与"在新标签页

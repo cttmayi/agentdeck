@@ -87,6 +87,14 @@ export const filesText = {
     zh: '这个 daemon 还是旧的那份（它还不支持视频流）。重启 daemon 之后就能就地播放；现在可以先「新标签页打开」。',
     en: 'This daemon is an older build (no media streaming yet). Restart it to play here — for now use Open in new tab.',
   },
+  /**
+   * ★★ D472：```mermaid 画不出来时那句提示（护栏③：原文留着、话说清）。
+   * 带 `{error}`：mermaid 自己的报错里通常就有行号，照抄比我们二次概括准。
+   */
+  'markdown.mermaidFailed': {
+    zh: '这段 Mermaid 画不出来：{error}',
+    en: 'Could not draw this Mermaid diagram: {error}',
+  },
   'files.jsonBroken': {
     zh: '这份 JSON 解析不了，按原文显示——不替它猜一个结构出来。',
     en: 'This JSON does not parse, so it is shown raw rather than guessing a structure.',

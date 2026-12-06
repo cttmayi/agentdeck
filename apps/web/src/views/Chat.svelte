@@ -30,6 +30,7 @@
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { candidateFilePaths, renderMarkdown } from '../lib/markdown.ts'
+  import { enhanceMarkdownAction } from '../lib/markdown-enhance.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import {
@@ -2223,7 +2224,11 @@
                 </div>
                 {#if turn.output}
                   <!-- ★ D463：正文里的文件路径可点（事件委托；`display: contents` 不改变排版） -->
-                  <div class="bubble-link-host" onclick={onBubbleClick}>
+                  <div
+                    class="bubble-link-host"
+                    use:enhanceMarkdownAction={pathVerifyTick}
+                    onclick={onBubbleClick}
+                  >
                     <ChatBubble role="agent" html={renderedFor(turn, pathVerifyTick)} />
                   </div>
                 {:else if turn.status !== null && turn.status !== 'completed'}
