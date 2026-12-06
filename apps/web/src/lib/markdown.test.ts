@@ -710,3 +710,43 @@ describe('★★ D484：模型写**全路径**时也能点（Windows 上这是�
   })
 })
 
+describe('★★ D485：路径里有空格（Windows 上 `CR Robot - Auto_Verfiy.pptx` 这种）', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('CommonMark 尖括号形态 `[PPT](<E:/u/CR Robot - Auto_Verfiy.pptx>)` ⇒ 整条可点', () => {
+    /**
+     * 使用者："我测试了，还是有问题，看到如下 `更新PPT: [PPT](<E:/u/CR Robot - Auto_Verfiy.pptx>)`，
+     * 或不会是空格的问题"——**就是空格**（外加 CommonMark 的 `<>` 包法）。
+     * 原来的链接正则 `[^)\s]+` 一遇空格整条不匹配，于是不仅链接没了，后面那段文字还会被
+     * "正文文字识别"咬掉一截：实测 `…- Auto_Verfiy.pptx>` 会变成一个指向
+     * `Auto_Verfiy.pptx` 的**错误**链接。
+     */
+    const out = renderMarkdown('更新PPT: [PPT](<E:/u/CR Robot - Auto_Verfiy.pptx>)', opts)
+    assert.match(out, /data-file-path="E:\/u\/CR Robot - Auto_Verfiy\.pptx"/)
+    assert.match(out, />PPT</, '标签文字仍是 PPT')
+  })
+
+  test('行内代码里的空格路径也可点（有定界符 ⇒ 允许空格）', () => {
+    assert.match(
+      renderMarkdown('见 `E:/u/CR Robot - Auto_Verfiy.pptx`', opts),
+      /data-file-path="E:\/u\/CR Robot - Auto_Verfiy\.pptx"/,
+    )
+  })
+
+  test('★ 正文文字里**不**做空格识别（一句普通英文不该被吞成链接）', () => {
+    assert.doesNotMatch(renderMarkdown('这句 ordinary english words here', opts), /file-link/)
+  })
+
+  test('中文文件名也认（`\\w` 只有 ASCII，`演讲的本质是输出.md` 原来一律不识别）', () => {
+    assert.match(renderMarkdown('见 `演讲的本质是输出.md`', opts), /data-file-path="演讲的本质是输出\.md"/)
+    assert.match(renderMarkdown('见 vault/演讲的本质是输出.md', opts), /data-file-path="vault\/演讲的本质是输出\.md"/)
+  })
+
+  test('候选收集从**链接目标**取（不先扫链接会被咬成半截路径）', () => {
+    assert.deepEqual(candidateFilePaths('[PPT](<E:/u/CR Robot - Auto_Verfiy.pptx>) 与 `演讲的本质是输出.md`'), [
+      'E:/u/CR Robot - Auto_Verfiy.pptx',
+      '演讲的本质是输出.md',
+    ])
+  })
+})
+

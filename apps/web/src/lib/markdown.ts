@@ -194,11 +194,50 @@ const SEP = '[\\\\/]'
  * ★★ D484：模型（尤其 Windows 上）常常直接写全路径，只认相对路径的话它们一律不可点。
  */
 const ABS_PREFIX = `(?:[A-Za-z]:)?${SEP}{1,2}`
-const FILE_PATH_BODY = `(?:${ABS_PREFIX})?(?:[\\w.\\-]+${SEP})+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
+/**
+ * 段名字符：**不能用 `\w`**——它只含 ASCII，而中文文件名（`演讲的本质是输出.md`）是常态。
+ * 这里排除"文件名里不可能出现的东西"：空白、两种分隔符、以及 Windows 的保留字符。
+ */
+/**
+ * 段名里**不该出现**的字符：空白、两种分隔符、Windows 保留字符，以及**中英文标点**。
+ *
+ * ⚠️ 标点必须排除：段名用"否定类"是为了认中文文件名（`\w` 只有 ASCII），但一旦把
+ * 标点也放进来，`来源：raw/clips/a.md` 会被整段吞成一条路径（`来源：` 里的全角冒号
+ * 不在原来的排除表里）——实测就是这么坏的。
+ */
+const SEG_EXCLUDE = `\\s/\\\\:*?"<>|,;'!?：，。；！？、「」『』（）【】《》“”‘’`
+const SEG_NAME = `[^${SEG_EXCLUDE}]+`
+const FILE_PATH_BODY = `(?:${ABS_PREFIX})?(?:${SEG_NAME}${SEP})+${SEG_NAME}\\.[A-Za-z0-9]{1,12}`
 /** 裸文件名（第一层）：`SKILL.md`——扩展名要有出处（列表），否则 `Node.js` 会变链接。 */
-const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${MEDIA_DOC_EXTS})`
+const FILE_PATH_BARE_BODY = `${SEG_NAME}\\.(?:${MEDIA_DOC_EXTS})`
 /** 正文里认的裸文件名：只要文档类扩展名。 */
-const FILE_PATH_BARE_DOC_BODY = `[\\w.\\-]+\\.(?:${DOC_EXTS})`
+const FILE_PATH_BARE_DOC_BODY = `${SEG_NAME}\\.(?:${DOC_EXTS})`
+
+/**
+ * ★★ D485（使用者："不会是空格的问题"）：**带定界符**的场合（行内代码、markdown 链接）
+ * 允许路径里有空格——Windows 上 `E:/u/CR Robot - Auto_Verfiy.pptx` 这种名字是常态。
+ *
+ * 只在这一档放宽：正文文字里的"看起来像路径"不做空格识别（一句普通英文里有空格，
+ * 放宽会把整句吞成链接）。
+ */
+/** 带定界符那一档要**允许空格**，所以排除表里去掉 `\s`。 */
+const SEG_EXCLUDE_SP = SEG_EXCLUDE.replace('\\s', '')
+const SEG_NAME_SP = `[^${SEG_EXCLUDE_SP}]+`
+const FILE_PATH_SPACED_BODY = `(?:${ABS_PREFIX})?(?:${SEG_NAME_SP}${SEP})+${SEG_NAME_SP}\\.[A-Za-z0-9]{1,12}`
+const FILE_PATH_SPACED_RE = new RegExp(
+  `^(?:${FILE_PATH_SPACED_BODY}|${SEG_NAME_SP}\\.(?:${MEDIA_DOC_EXTS}))$`,
+  'i',
+)
+
+/**
+ * ★ D485：markdown 链接的目标。
+ *
+ * 支持 CommonMark 的尖括号形式 `[说明](<带 空格的 路径>)`——这是**写带空格路径的
+ * 正确姿势**；原来的正则 `[^)\s]+` 一遇空格就整条不匹配，于是不仅链接没了，后面
+ * 那段文字还会被"正文文字识别"咬掉一截（实测：`…- Auto_Verfiy.pptx>` 变成一个
+ * 指向 `Auto_Verfiy.pptx` 的**错误**链接）。
+ */
+const MD_LINK_RE = /\[([^\]]+)\]\(\s*(<[^<>\n]*>|[^)\s]+)\s*\)/g
 /**
  * 判"**整段**是不是一条路径"（带 `^…$`）。
  *
@@ -224,9 +263,11 @@ function normalizeSeparators(path: string): string {
 }
 
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
-function isRelativeFilePath(token: string): boolean {
-  if (token === '' || token.length > FILE_PATH_MAX) return false
-  if (token.includes('\u0000') || token.includes(' ')) return false
+function isRelativeFilePath(token: string, allowSpaces = false): boolean {
+  const trimmed = token.trim()
+  if (trimmed === '' || trimmed.length > FILE_PATH_MAX) return false
+  if (trimmed.includes('\u0000')) return false
+  if (!allowSpaces && trimmed.includes(' ')) return false
   /*
    * ★★ D484（使用者："在 windows 上，模型输出了全路径而不是相对路径"）：
    * **绝对路径也认**（`/abs/a.md`、`C:\dir\a.md`、`\\server\share\a.md`）。
@@ -235,10 +276,10 @@ function isRelativeFilePath(token: string): boolean {
    * `realpath` 后再比一次）；界面上"认不出来、点不开"才是更糟的那种"看起来没这个功能"。
    * `..` 只对**相对**路径判越界——绝对路径里的 `..` 是合法的，同样由 daemon 兜。
    */
-  const normalized = normalizeSeparators(token)
+  const normalized = normalizeSeparators(trimmed)
   const absolute = normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)
   if (!absolute && normalized.split('/').includes('..')) return false
-  return FILE_PATH_RE.test(token)
+  return (allowSpaces ? FILE_PATH_SPACED_RE : FILE_PATH_RE).test(trimmed)
 }
 
 
@@ -362,7 +403,8 @@ function renderInline(text: string, options: MarkdownOptions): string {
     if (options.filePaths) {
       // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
       const { path, line } = splitLineSuffix(code)
-      if (isRelativeFilePath(path)) {
+      // ★ D485：行内代码是**有定界符**的，路径里可以有空格
+      if (isRelativeFilePath(path, true)) {
         // ★ D482：地址/候选一律 `/`，**显示保留原文**（Windows 上看到的还是 `\`）
         return stash(
           fileLinkHtml(normalizeSeparators(path), `<code>${escapeHtml(code)}</code>`, options.filePaths, line),
@@ -384,7 +426,9 @@ function renderInline(text: string, options: MarkdownOptions): string {
   })
 
   // ③ 链接
-  work = work.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, href: string) => {
+  work = work.replace(MD_LINK_RE, (_m, label: string, rawHref: string) => {
+    // ★ D485：`<…>` 是 CommonMark 里"目标带空格"的写法，解包后再判
+    const href = rawHref.startsWith('<') && rawHref.endsWith('>') ? rawHref.slice(1, -1) : rawHref
     const safe = safeHref(href)
     if (safe === null) return stash(escapeHtml(label)) // `javascript:` 之类：只留文字
     /**
@@ -401,7 +445,8 @@ function renderInline(text: string, options: MarkdownOptions): string {
     const external = URL_SCHEMES.test(safe)
     if (options.filePaths && !external && !safe.startsWith('#')) {
       const { path, line } = splitLineSuffix(safe)
-      if (isRelativeFilePath(path)) {
+      // ★ D485：链接的目标是有定界符的，路径里可以有空格
+      if (isRelativeFilePath(path, true)) {
         // `href` 保留成"真能打开的地址"：作者写的那条（含行号）在 `/file` 上是 404，
         // 所以改用去掉行号的地址 + 页面接管点击跳行。
         // ★ D482：`\` 归一成 `/`（作者在 Windows 上写的 `vault\a.md` 也要能打开）
@@ -634,10 +679,10 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
  */
 export function candidateFilePaths(text: string): string[] {
   const hits: Array<{ at: number; path: string }> = []
-  const push = (raw: string, at: number): void => {
+  const push = (raw: string, at: number, allowSpaces = false): void => {
     const { path } = splitLineSuffix(raw)
     // ★ D482：候选与渲染同一套口径（`\` 归一成 `/`），否则同一条路径会被查两次、或查错
-    if (isRelativeFilePath(path)) hits.push({ at, path: normalizeSeparators(path) })
+    if (isRelativeFilePath(path, allowSpaces)) hits.push({ at, path: normalizeSeparators(path.trim()) })
   }
   /*
    * ★★ D478（使用者报的："为什么 `aggregate_benchmark.py` 被加链接了，但点进去却说没找到"）：
@@ -650,12 +695,28 @@ export function candidateFilePaths(text: string): string[] {
    * "正文里是链接、但存在性检查从来没查过它"——它就一直保持可点，点了才 404。
    */
   const withoutFences = stripFencedBlocks(text)
-  for (const m of withoutFences.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0)
+  /*
+   * ★ D485：**markdown 链接的目标优先**（`[说明](<带 空格的 路径>)` 这种）。
+   *
+   * 不先扫链接的话，`[PPT](<E:/u/CR Robot - Auto_Verfiy.pptx>)` 会被"普通文字"那一遍
+   * 咬成 `Auto_Verfiy.pptx`——候选就变成一个**错的**路径（存在性查的是别的东西），
+   * 而渲染出来的是正确的那条。两边口径不一致，界面就会出现"这个明明有，却说没有"。
+   * 扫完把整条链接抹掉，免得下面的普通文字再咬一遍。
+   */
+  let rest = withoutFences
+  for (const m of withoutFences.matchAll(MD_LINK_RE)) {
+    const raw = m[2] ?? ''
+    const href = raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw
+    push(href, m.index ?? 0, true)
+    rest = rest.slice(0, m.index ?? 0) + ' '.repeat(m[0].length) + rest.slice((m.index ?? 0) + m[0].length)
+  }
+  // 行内代码：有定界符 ⇒ 允许空格（D485）
+  for (const m of rest.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0, true)
   /*
    * 普通文字（与渲染器 step ③.5 同一判据）：把行内代码也抹掉再扫——那部分上面已经
    * 按"行内代码"处理过了，不抹会重复。
    */
-  const stripped = withoutFences.replace(/`[^`]+`/g, (m) => ' '.repeat(m.length))
+  const stripped = rest.replace(/`[^`]+`/g, (m) => ' '.repeat(m.length))
   for (const m of stripped.matchAll(FILE_PATH_SCAN)) push(m[0] ?? '', m.index ?? 0)
   // 按出现位置排序（同一处出现两次只留一次）
   hits.sort((a, b) => a.at - b.at)
