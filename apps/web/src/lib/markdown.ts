@@ -131,6 +131,11 @@ function fileLinkHtml(
   filePaths: NonNullable<MarkdownOptions['filePaths']>,
   /** ★ D467：`…/SKILL.md:129` 里的 129——页面据此在 `FileViewer` 里跳到那一行。 */
   line: number | null = null,
+  /**
+   * ★ D469：`href` 可以另给（markdown 链接那条路已经算好了一个地址）。
+   * 不给就用 `filePaths.href(path)`。
+   */
+  hrefOverride: string | null = null,
 ): string {
   const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
   if (filePaths.missing?.(path) === true) {
@@ -139,8 +144,10 @@ function fileLinkHtml(
       `${innerHtml}</span>`
     )
   }
+  // ⚠️ 仍然带 `target="_blank"`：`href` 是**兜底**（中键 / 复制链接 / 脚本未就绪），
+  //    左键由页面的点击委托接管（`event.preventDefault()`）。
   return (
-    `<a class="file-link" href="${escapeHtml(filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr}>` +
+    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr} target="_blank" rel="noreferrer noopener">` +
     `${innerHtml}</a>`
   )
 }
@@ -222,14 +229,25 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;')
 }
 
+/**
+ * 这个地址是不是"外部协议"（`http:` / `mailto:` …）。
+ *
+ * ★★ D469：**不能用 `^[a-z][a-z0-9+.-]*:` 一刀切**——`SKILL.md:5` 这种"文件名 + 行号"
+ * 也满足那个形状（大小写不敏感时 `SKILL.md` 就是个"字母 + 点"的串），于是它被当成
+ * 一个不认识的协议、整条链接被丢掉（实测：`[说明](SKILL.md:5)` 渲染成纯文字）。
+ * 所以改成：只认**白名单**里的协议为外部；黑名单里的明确拒；其余一律当相对路径。
+ */
+const URL_SCHEMES = /^(https?:|mailto:|tel:)/i
+/** 明确危险的协议：绝不进 `href`（白名单之外还要单独拦，防将来放宽时漏）。 */
+const DANGEROUS_SCHEMES = /^(javascript|data|vbscript|file|blob|about):/i
+
 /** 只允许这几种协议——`javascript:` 之类直接判不合法。 */
 function safeHref(href: string): string | null {
   const trimmed = href.trim()
   if (trimmed === '') return null
-  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed
-  // 相对路径交给调用方决定（工作目录里的文件）
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null // 其它协议：拒
-  return trimmed
+  if (URL_SCHEMES.test(trimmed)) return trimmed
+  if (DANGEROUS_SCHEMES.test(trimmed)) return null // 危险协议：拒
+  return trimmed // 相对路径（含 `a.md:12` 这种"名字里带冒号"的）交给调用方
 }
 
 /** 换行占位：`<br>` 翻译成它，最后一步由渲染器自己替换成 `<br>` 标签（安全：
@@ -322,11 +340,33 @@ function renderInline(text: string, options: MarkdownOptions): string {
   work = work.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, href: string) => {
     const safe = safeHref(href)
     if (safe === null) return stash(escapeHtml(label)) // `javascript:` 之类：只留文字
-    const resolved = /^[a-z][a-z0-9+.-]*:/i.test(safe)
-      ? safe
-      : options.resolveAsset
-        ? options.resolveAsset(safe)
-        : null
+    /**
+     * ★★ D469（使用者："如果 md 里本来就有链接路径，当前是怎么处理的"）：把**相对路径**的
+     * markdown 链接并入"自动识别路径"那一套——否则同一个文件有**两种去处**：
+     * 链接开新标签页看原文、自动识别的路径在应用内 `FileViewer` 里看（还带行号跳转）。
+     *
+     * 三条边界：
+     *   · `#anchor` / 外部 `http(s)` 一律不动（锚点是本页跳转，外链是别人的站点）；
+     *   · **`href` 照旧保留**：中键、右键"复制链接"、或脚本没跑起来时仍然可用——免费的双保险；
+     *   · 行号后缀（`…:129`）与自动识别那条走同一个 `splitLineSuffix`。
+     */
+    // ★ D469：用白名单判"外部协议"（不能用宽松的 `字母+点+冒号` 那条：`SKILL.md:5` 也满足）
+    const external = URL_SCHEMES.test(safe)
+    if (options.filePaths && !external && !safe.startsWith('#')) {
+      const { path, line } = splitLineSuffix(safe)
+      if (isRelativeFilePath(path)) {
+        // `href` 保留成"真能打开的地址"：作者写的那条（含行号）在 `/file` 上是 404，
+        // 所以改用去掉行号的地址 + 页面接管点击跳行。
+        const href = options.resolveAsset ? options.resolveAsset(path) : null
+        return stash(fileLinkHtml(path, escapeHtml(label), options.filePaths, line, href))
+      }
+    }
+    // ★ D469：`#anchor` 是**本页跳转**——不再被映射成 `/file?path=#…`（那是 404），
+    //    也不该带 `target="_blank"`（新标签页里跳不到本页的锚点）。
+    if (safe.startsWith('#')) {
+      return stash(`<a href="${escapeHtml(safe)}">${escapeHtml(label)}</a>`)
+    }
+    const resolved = external ? safe : options.resolveAsset ? options.resolveAsset(safe) : null
     if (resolved === null) return stash(escapeHtml(label))
     return stash(
       `<a href="${escapeHtml(resolved)}" target="_blank" rel="noreferrer noopener">` +

@@ -521,3 +521,54 @@ describe('★★ D468：工作目录第一层的文件（路径没有目录部�
   })
 })
 
+describe('★★ D469：markdown 链接里的相对路径并入同一套（应用内打开 + 跳行 + 存在性）', () => {
+  const hrefOf = (h: string): string => (/^https?:/i.test(h) ? h : `/api/runs/R/file?path=${encodeURIComponent(h)}`)
+  const opts = (missing: (rel: string) => boolean = () => false): Parameters<typeof renderMarkdown>[1] => ({
+    html: 'off',
+    resolveAsset: hrefOf,
+    filePaths: { href: hrefOf, missing },
+  })
+
+  test('[说明](vault/AGENTS.md) ⇒ 带 data-file-path（页面接管点击），href 仍是能打开的地址', () => {
+    const out = renderMarkdown('[说明](vault/AGENTS.md)', opts())
+    assert.match(out, /data-file-path="vault\/AGENTS\.md"/)
+    assert.match(out, /href="\/api\/runs\/R\/file\?path=vault%2FAGENTS\.md"/, 'href 保留（中键/复制链接仍可用）')
+    assert.ok(!out.includes('AGENTS.md%3A'), '地址里不该带行号')
+  })
+
+  test('[说明](vault/AGENTS.md:12) ⇒ 地址去掉行号、行号进 data-file-line', () => {
+    const out = renderMarkdown('[说明](vault/AGENTS.md:12)', opts())
+    assert.match(out, /data-file-line="12"/)
+    assert.match(out, /path=vault%2FAGENTS\.md"/)
+  })
+
+  test('[说明](SKILL.md:5) 也要认——**不能被当成协议**（`字母+点+冒号` 那条老判据会误杀）', () => {
+    /**
+     * 这条是这次挖出来的真 bug：`safeHref` 原来用 `^[a-z][a-z0-9+.-]*:` 判协议，
+     * 大小写不敏感时 `SKILL.md:5` 也满足——于是整条链接被当成"不认识的协议"丢掉。
+     */
+    const out = renderMarkdown('[说明](SKILL.md:5)', opts())
+    assert.match(out, /data-file-path="SKILL\.md"/)
+    assert.match(out, /data-file-line="5"/)
+  })
+
+  test('不存在的目标 ⇒ 与自动识别一样淡化、不可点', () => {
+    const out = renderMarkdown('[说明](nope.md)', opts((rel) => rel === 'nope.md'))
+    assert.match(out, /class="file-link is-missing"/)
+    assert.doesNotMatch(out, /data-file-path/)
+  })
+
+  test('`#anchor` 恢复成本页跳转（不再被映射成 /file?path=#…），外链照旧', () => {
+    const anchor = renderMarkdown('[跳转](#section)', opts())
+    assert.match(anchor, /<a href="#section">/)
+    assert.doesNotMatch(anchor, /file\?path=/)
+    const ext = renderMarkdown('[本站](https://example.com)', opts())
+    assert.match(ext, /<a href="https:\/\/example\.com" target="_blank"/)
+  })
+
+  test('`javascript:` 仍然被拦住（白名单 + 黑名单两道）', () => {
+    const out = renderMarkdown('[坏](javascript:alert(1))', opts())
+    assert.doesNotMatch(out, /javascript:/i)
+  })
+})
+
