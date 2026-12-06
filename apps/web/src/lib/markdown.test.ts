@@ -341,3 +341,51 @@ describe('★ 代码块：换行', () => {
     assert.equal(body, '    indented\n\tTAB')
   })
 })
+
+describe('★★ D463：正文里的文件路径可点', () => {
+  const opts = (seen: string[]): Parameters<typeof renderMarkdown>[1] => ({
+    html: 'off',
+    filePaths: {
+      href: (rel) => {
+        seen.push(rel)
+        return `/api/runs/x/file?path=${encodeURIComponent(rel)}`
+      },
+    },
+  })
+
+  test('行内代码里的相对路径 ⇒ 可点（外面仍是 <code>，看着还是路径）', () => {
+    const seen: string[] = []
+    const out = renderMarkdown('看 `vault/raw/clips/a.md` 这份', opts(seen))
+    assert.match(out, /<a class="file-link" [^>]*data-file-path="vault\/raw\/clips\/a\.md"[^>]*><code>vault\/raw\/clips\/a\.md<\/code><\/a>/)
+    assert.deepEqual(seen, ['vault/raw/clips/a.md'])
+  })
+
+  test('普通文字里的相对路径也可点（agent 不写反引号时仍然能点）', () => {
+    const seen: string[] = []
+    const out = renderMarkdown('来源：raw/clips/a.md', opts(seen))
+    assert.match(out, /data-file-path="raw\/clips\/a\.md"/)
+    assert.deepEqual(seen, ['raw/clips/a.md'])
+  })
+
+  test('不给 filePaths 时**一个字都不变**（别的页面不受影响）', () => {
+    const out = renderMarkdown('看 `vault/raw/clips/a.md` 这份', { html: 'off' })
+    assert.doesNotMatch(out, /file-link/)
+    assert.match(out, /<code>vault\/raw\/clips\/a\.md<\/code>/)
+  })
+
+  test('★ 三条保守规则：代码块不认、`..` 与绝对路径不认、URL 不认', () => {
+    const seen: string[] = []
+    // 代码块里的路径是**示例**，改成链接会把代码改坏——不认
+    const fenced = renderMarkdown('```\nvault/raw/a.md\n```', opts(seen))
+    assert.doesNotMatch(fenced, /file-link/)
+    // 往工作目录外面跑 / 绝对路径：不认（点了也打不开，做成链接只会误导）
+    for (const bad of ['../etc/passwd.md', '/abs/path.md']) {
+      const out = renderMarkdown(`看 ${bad}`, opts(seen))
+      assert.doesNotMatch(out, /file-link/, `${bad} 不该被做成链接`)
+    }
+    // URL 里的路径是 URL 的一部分，不是工作目录里的文件
+    const url = renderMarkdown('见 https://github.com/a/b/c.md', opts(seen))
+    assert.doesNotMatch(url, /file-link/)
+    assert.deepEqual(seen, [], '这几种都不该调用 href')
+  })
+})

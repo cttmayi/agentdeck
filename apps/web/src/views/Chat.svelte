@@ -12,6 +12,7 @@
   import { AUTO_SEND_SECONDS, shouldAutoSend, type VoiceOutputMode } from '../lib/auto-send.ts'
   import { paneResize } from '../lib/pane-resize.ts'
   import WorkDirTree from '../components/WorkDirTree.svelte'
+  import FileViewer from '../components/FileViewer.svelte'
   import DirPicker from '../components/DirPicker.svelte'
   import ChatMemoryTidy from '../components/ChatMemoryTidy.svelte'
   import ChatSettings from '../components/ChatSettings.svelte'
@@ -25,6 +26,7 @@
     type Attachment,
     type ChatTurnView,
     type Conversation,
+    type WorkDirFile,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { renderMarkdown } from '../lib/markdown.ts'
@@ -152,6 +154,18 @@
   let filesTick = 0
   /** 顶层有几项——由 `WorkDirTree` 报上来（列表住在它那里）。 */
   let filesCount = 0
+  /**
+   * ★★ D463（使用者："里面有很多路径……只显示路径，不能点击打开，有点不方便"）：
+   * 正文里点一个文件路径 ⇒ 用**应用内的** `FileViewer` 打开它（不是浏览器新标签页）。
+   *
+   * 为什么不用新标签页：markdown 链接那条老路已经能点（`/api/runs/:id/file?path=`），
+   * 但那是"把原文当网页发出去"，看得到、改不了、也回不来。文件树点文件名进的是
+   * `FileViewer`（能看能改能存），正文里的路径应当是同一个去处。
+   *
+   * `null` = 关着。`base` 用 `actualWorkDir`：路径永远是**相对工作目录**的
+   * （markdown 里那份约定，与后端 `resolveWorkFilePath()` 的校验一致）。
+   */
+  let pathViewer: WorkDirFile | null = null
   let input = ''
   let sending = false
 
@@ -1575,11 +1589,44 @@
 
   function renderedFor(turn: ChatTurnView): string {
     if (!turn.output) return ''
+    /**
+     * 相对路径一律指到 `/api/runs/:id/file?path=`（老行为），但**点击由页面接管**
+     * （`onBubbleClick` 拦下来，改用 `FileViewer` 打开）——所以这里的 `href` 只是
+     * 一个"看起来像真链接"的兜底（右键复制、或 JS 没跑起来时仍然有意义）。
+     */
+    const hrefOf = (href: string): string =>
+      /^https?:/i.test(href) ? href : `/api/runs/${turn.runId}/file?path=${encodeURIComponent(href)}`
     return renderMarkdown(turn.output, {
       html: $markdownHtmlMode,
-      resolveAsset: (href: string) =>
-        /^https?:/i.test(href) ? href : `/api/runs/${turn.runId}/file?path=${encodeURIComponent(href)}`,
+      resolveAsset: hrefOf,
+      // ★ D463：正文里的文件路径（行内代码 + 普通文字）也做成可点
+      filePaths: { href: hrefOf },
     })
+  }
+
+  /**
+   * 气泡里点了文件链接 ⇒ 开 `FileViewer`（D463）。
+   *
+   * 事件委托而不是给每个链接挂监听：气泡内容是 `{@html}` 渲染的字符串，
+   * 没有组件边界可挂。只认 `[data-file-path]`（渲染器打的标记），
+   * `http(s)` 外链照旧走浏览器。
+   */
+  function onBubbleClick(event: MouseEvent): void {
+    const target = event.target as Element | null
+    const link = target?.closest('[data-file-path]') as HTMLElement | null
+    if (link === null) return
+    const rel = link.dataset['filePath'] ?? ''
+    if (rel === '' || actualWorkDir === null) return
+    event.preventDefault()
+    pathViewer = {
+      path: rel,
+      name: rel.split('/').pop() ?? rel,
+      kind: 'file',
+      sizeBytes: 0,
+      modifiedAt: 0,
+      hasChildren: false,
+      managed: false,
+    }
   }
 
   /** ★ 2026-11（使用者报的）：改名入口从「改名」按钮改成**点标题**——按钮在长标题下
@@ -2098,7 +2145,10 @@
                   >{$t('chat.turnDetail')}</button>
                 </div>
                 {#if turn.output}
-                  <ChatBubble role="agent" html={renderedFor(turn)} />
+                  <!-- ★ D463：正文里的文件路径可点（事件委托；`display: contents` 不改变排版） -->
+                  <div class="bubble-link-host" onclick={onBubbleClick}>
+                    <ChatBubble role="agent" html={renderedFor(turn)} />
+                  </div>
                 {:else if turn.status !== null && turn.status !== 'completed'}
                   <!-- ★ 状态走词表（`term.runStatus.*`），**不摊协议英文值**：
                        原来这里直接显示 `failed` / `cancelled`，中文界面上
@@ -2263,6 +2313,10 @@
             </div>
           {/if}
         </FootFiles>
+        {/if}
+        <!-- ★ D463：正文里点开的文件（与文件树点文件名同一个去处） -->
+        {#if pathViewer !== null && actualWorkDir !== null}
+          <FileViewer base={actualWorkDir} entry={pathViewer} onclose={() => (pathViewer = null)} />
         {/if}
         {#if drafting || activeConversation !== null}
       {#if errorText !== ''}
@@ -2559,6 +2613,16 @@
 </div>
 
 <style>
+  /**
+   * ★ D463：气泡外面那层**只为事件委托**的容器。
+   * `display: contents` = 它自己不生成盒子，排版与"直接放只 ChatBubble"完全一致
+   * （否则多一层 div 会跟着父级的 gap/尺寸变）。
+   */
+  .bubble-link-host {
+    display: contents;
+  }
+
+
   /* ⚠️ D427：`.mem-note` / `.mem-note-k` / `.mem-note-t` 三条随那条常驻回执一起删了
      （"已记进它的记忆 · 撤销"现在是一层 toast，不再是对话里的一行）。 */
   /*

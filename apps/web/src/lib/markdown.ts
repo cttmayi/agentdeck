@@ -59,6 +59,47 @@ export interface MarkdownOptions {
   /** HTML 处理档位，默认 `allowlist`（2026-11 使用者："默认改成白名单"——白名单档
    * 危险 HTML 仍全转义，安全底线不变，所以可以默认开）。 */
   html?: MarkdownHtmlMode
+  /**
+   * ★★ D463（使用者："里面有很多路径……只显示路径，不能点击打开，有点不方便"）：
+   * 把正文里**形如相对路径的片段**渲染成可点（点了由页面决定怎么打开——聊天页用
+   * 应用内的 `FileViewer`，不是浏览器新标签页）。
+   *
+   * 只在调用方**显式**给这个回调时生效（缺省不识别），因为"什么算路径"是页面
+   * 语义：技能页/文档预览里那段文字可能只是普通词句。
+   *
+   * 三条保守规则（写在 `pathTokenAt` 那边，一起看）：
+   *   · **代码块里不认**——示例代码里的路径被改成链接会把代码改坏；
+   *   · 只认**相对路径**（不含 `..`、不以 `/` 开头、无空格、≤200 字）；
+   *   · 这里**不碰文件系统**：形状对了就渲染成链接，存不存在由点击后的那条路去答
+   *     （渲染期 stat 会让长回答卡住，而且"看起来能点却打不开"并不比"点了说找不到"好）。
+   */
+  filePaths?: { href: (relPath: string) => string }
+}
+
+/**
+ * 一条"像工作目录里的相对路径"的片段。
+ *
+ * 为什么这么窄：这是一条**猜**的规则，猜错就会把普通词句变成链接（还会吃掉用户的
+ * 点击）。所以只认"带已知扩展名、且不在开头带 `/`"的那些；`..` 一律不认
+ * （那是往工作目录外面跑）。代码块与行内代码里的匹配走另一条路（见 `renderMarkdown`）：
+ * 行内代码认（那是大家写路径最常见的姿势），代码块不认。
+ */
+const FILE_PATH_EXT =
+  'md|markdown|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|ts|tsx|js|jsx|mjs|cjs|svelte|py|rb|go|rs|java|kt|sql|sh|bash|zsh|css|scss|html?|svg|png|jpe?g|gif|webp|pdf|zip'
+const FILE_PATH_SOURCE = `(?<![\\w/.\\-])((?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT}))(?![\\w/.\\-])`
+/** 判一个片段用（**不带 `g`**：带 `g` 的 `.test()` 会记 `lastIndex`，第二次就错）。 */
+const FILE_PATH_RE = new RegExp(FILE_PATH_SOURCE)
+/** 扫一段文字用。 */
+const FILE_PATH_SCAN = new RegExp(FILE_PATH_SOURCE, 'g')
+const FILE_PATH_MAX = 200
+
+/** 这个片段是不是"看起来像工作目录里的相对路径"。 */
+function isRelativeFilePath(token: string): boolean {
+  if (token === '' || token.length > FILE_PATH_MAX) return false
+  if (token.startsWith('/') || token.startsWith('\\')) return false
+  if (token.includes('\u0000') || token.includes(' ')) return false
+  if (token.split('/').includes('..')) return false
+  return FILE_PATH_RE.test(token)
 }
 
 /**
@@ -162,9 +203,20 @@ function renderInline(text: string, options: MarkdownOptions): string {
   }
 
   // ① 行内代码：内容按"文本节点"转义
-  work = work.replace(/`([^`]+)`/g, (_m, code: string) =>
-    stash(`<code>${escapeHtml(code)}</code>`),
-  )
+  work = work.replace(/`([^`]+)`/g, (_m, code: string) => {
+    /**
+     * ★★ D463：行内代码里若是**相对路径**，外面包一层链接（样式仍是 `<code>`）。
+     * 这是"路径可点"覆盖面最大的一处——agent 写路径十有八九用反引号括起来。
+     */
+    if (options.filePaths && isRelativeFilePath(code)) {
+      const href = options.filePaths.href(code)
+      return stash(
+        `<a class="file-link" href="${escapeHtml(href)}" data-file-path="${escapeHtml(code)}">` +
+          `<code>${escapeHtml(code)}</code></a>`,
+      )
+    }
+    return stash(`<code>${escapeHtml(code)}</code>`)
+  })
 
   // ② 图片：必须在链接之前（否则 `!` 会被留下）
   work = work.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt: string, src: string) => {
@@ -192,6 +244,22 @@ function renderInline(text: string, options: MarkdownOptions): string {
         `${escapeHtml(label)}</a>`,
     )
   })
+
+  /*
+   * ③.5 普通文本里的路径（D463）：此刻代码块、行内代码、图片与链接都已经换成占位符，
+   *     所以这一遍只扫"真正的正文文字"。占位符是 `\u0000<数字>\u0000`，不含 `/`，
+   *     路径正则不会咬进去；URL（`https://…`）前面的 `/` 被 lookbehind 挡住。
+   */
+  if (options.filePaths) {
+    const linkify = options.filePaths
+    work = work.replace(FILE_PATH_SCAN, (whole: string) => {
+      if (!isRelativeFilePath(whole)) return whole
+      return stash(
+        `<a class="file-link" href="${escapeHtml(linkify.href(whole))}" data-file-path="${escapeHtml(whole)}">` +
+          `${escapeHtml(whole)}</a>`,
+      )
+    })
+  }
 
   // ④ 剩下的**文字**整体转义（此刻文本里只剩普通字符与占位符）。
   //    `raw` 档（使用者明示的信任档）：跳过转义，输入里的 HTML 原样进页面。
