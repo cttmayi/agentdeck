@@ -7,7 +7,7 @@
       "url": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
       "category": "software",
       "origin": "official",
-      "summary": "前端界面设计：给出有主张的视觉方案，避免「一眼 AI 生成」的中庸样式"
+      "summary": "前端界面设计：给出有主张的视觉方案，避免「一眼 AI 生成」的中庸样式。与「Web 界面设计准则」分工：这条管**审美方向**，那条是**可执行的检查清单**"
     },
     {
       "name": "Redis 核心用法",
@@ -57,20 +57,6 @@
       "category": "docs",
       "origin": "official",
       "summary": "读写 PDF：抽取文本 / 表格，生成、合并与拆分"
-    },
-    {
-      "name": "PDF 处理（MiniMax）",
-      "url": "https://github.com/MiniMax-AI/skills/tree/main/skills/minimax-pdf",
-      "category": "docs",
-      "origin": "community",
-      "summary": "MiniMax 出品的 PDF 处理技能（合集之一）"
-    },
-    {
-      "name": "Excel 处理（MiniMax）",
-      "url": "https://github.com/MiniMax-AI/skills/tree/main/skills/minimax-xlsx",
-      "category": "docs",
-      "origin": "community",
-      "summary": "MiniMax 出品的 .xlsx 处理技能（合集之一）"
     },
     {
       "name": "PPT 读写（Anthropic 官方）",
@@ -131,19 +117,11 @@
       "summary": "把竞品拆成可对比的几栏"
     },
     {
-      "name": "深度调研（带引用长报告）",
-      "url": "https://github.com/firecrawl/firecrawl-workflows/tree/main/skills/firecrawl-deep-research",
-      "category": "research",
-      "origin": "community",
-      "summary": "带引用的长报告",
-      "needs": "需要自己准备 Firecrawl API key（装进来也跑不了）"
-    },
-    {
       "name": "计划先行（先出实施计划再动手）",
       "url": "https://github.com/Optim-Agent/optim-plans/tree/main/skills/create-a-plan",
       "category": "planning",
       "origin": "community",
-      "summary": "动手前先把计划写出来（optim-plans 合集之一）"
+      "summary": "动手前先把计划写出来（optim-plans 合集之一）。与「头脑风暴」分工：那条产出**选项与边界**，这条产出**计划文档**，之后交给「按计划执行」"
     },
     {
       "name": "访谈式摸底（逼出「你不知道你不知道」）",
@@ -202,13 +180,6 @@
       "summary": "安全审查（getsentry/skills 合集之一）"
     },
     {
-      "name": "找缺陷（Sentry）",
-      "url": "https://github.com/getsentry/skills/tree/main/skills/find-bugs",
-      "category": "security",
-      "origin": "community",
-      "summary": "主动找 bug（getsentry/skills 合集之一）"
-    },
-    {
       "name": "系统化调试（Superpowers）",
       "url": "https://github.com/obra/superpowers/tree/main/skills/systematic-debugging",
       "category": "software",
@@ -265,7 +236,7 @@
       "url": "https://github.com/obra/superpowers/tree/main/skills/brainstorming",
       "category": "planning",
       "origin": "community",
-      "summary": "动手前先把选项摊开：逼出被忽略的方案与边界，再挑一条——写代码、办活动、装修都适用"
+      "summary": "动手前先把选项摊开：逼出被忽略的方案与边界，再挑一条——写代码、办活动、装修都适用。与「计划先行」分工：这条产出**选项与边界**，那条产出**计划文档**"
     },
     {
       "name": "按计划执行（Superpowers）",
