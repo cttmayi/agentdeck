@@ -106,11 +106,12 @@ const FILE_PATH_EXT =
  */
 const LINE_SUFFIX_RE = /^([\s\S]*?)((?::\d+(?::\d+)?)|(?:#L\d+(?:-L?\d+)?))$/
 
-/** 把 `path:12` 拆成 `['path', ':12']`；没有行号后缀就原样返回。 */
-function splitLineSuffix(text: string): { path: string; suffix: string } {
+/** 把 `path:12` 拆成路径、后缀与**行号**（没有行号时 `line` 为 `null`）。 */
+function splitLineSuffix(text: string): { path: string; suffix: string; line: number | null } {
   const m = LINE_SUFFIX_RE.exec(text)
-  if (m === null) return { path: text, suffix: '' }
-  return { path: m[1] ?? '', suffix: m[2] ?? '' }
+  if (m === null) return { path: text, suffix: '', line: null }
+  const digits = /\d+/.exec(m[2] ?? '')
+  return { path: m[1] ?? '', suffix: m[2] ?? '', line: digits === null ? null : Number(digits[0]) }
 }
 
 /** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
@@ -144,7 +145,10 @@ function fileLinkHtml(
   /** **已经转义好的**标签内容（行内代码那份带 `<code>`，普通文字那份就是文字）。 */
   innerHtml: string,
   filePaths: NonNullable<MarkdownOptions['filePaths']>,
+  /** ★ D467：`…/SKILL.md:129` 里的 129——页面据此在 `FileViewer` 里跳到那一行。 */
+  line: number | null = null,
 ): string {
+  const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
   if (filePaths.missing?.(path) === true) {
     return (
       `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
@@ -152,7 +156,7 @@ function fileLinkHtml(
     )
   }
   return (
-    `<a class="file-link" href="${escapeHtml(filePaths.href(path))}" data-file-path="${escapeHtml(path)}">` +
+    `<a class="file-link" href="${escapeHtml(filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr}>` +
     `${innerHtml}</a>`
   )
 }
@@ -274,9 +278,9 @@ function renderInline(text: string, options: MarkdownOptions): string {
      */
     if (options.filePaths) {
       // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
-      const { path } = splitLineSuffix(code)
+      const { path, line } = splitLineSuffix(code)
       if (isRelativeFilePath(path)) {
-        return stash(fileLinkHtml(path, `<code>${escapeHtml(code)}</code>`, options.filePaths))
+        return stash(fileLinkHtml(path, `<code>${escapeHtml(code)}</code>`, options.filePaths, line))
       }
     }
     return stash(`<code>${escapeHtml(code)}</code>`)
@@ -316,9 +320,14 @@ function renderInline(text: string, options: MarkdownOptions): string {
    */
   if (options.filePaths) {
     const linkify = options.filePaths
-    work = work.replace(FILE_PATH_SCAN, (whole: string) => {
+    work = work.replace(FILE_PATH_SCAN, (whole: string, at: number) => {
       if (!isRelativeFilePath(whole)) return whole
-      return stash(fileLinkHtml(whole, escapeHtml(whole), linkify))
+      /*
+       * ★ D467：普通文字里紧跟的 `:129` 也是行号（与行内代码那条同一套后缀规则）。
+       * 它**不进链接文字**（链接照旧只包路径），只随 `data-file-line` 交给页面。
+       */
+      const after = /^:(\d+)/.exec(work.slice(at + whole.length))
+      return stash(fileLinkHtml(whole, escapeHtml(whole), linkify, after === null ? null : Number(after[1])))
     })
   }
 

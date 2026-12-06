@@ -44,6 +44,7 @@
    * 但它落在不透明源里，读不到 daemon 的任何接口。这与"在新标签页打开"是**同一
    * 套属性**——就地看只是省一次跳转，安全边界一个字不动。
    */
+  import { tick } from 'svelte'
   import { Modal } from '@agentdeck/ui/components'
   import { t } from '../lib/i18n.ts'
   import { renderMarkdown, stripFrontmatter } from '../lib/markdown.ts'
@@ -74,6 +75,14 @@
 
   /** 接口前缀：`/api/runs/<id>` 或 `/api/conversations/<id>`。 */
   export let base: string
+  /**
+   * ★★ D467（使用者："FileViewer 增加行号，对 `…/SKILL.md:129`，可以跳转到 129 的位置"）：
+   * 从正文点进来时带的行号（`null` = 不跳）。
+   *
+   * 两件事都靠它：**开面就切到"原文"**（渲染后的 Markdown 没有行号概念，跳不过去），
+   * 以及滚到那一行并高亮。
+   */
+  export let focusLine: number | null = null
   /** 要看的那个文件；`null` = 关着。 */
   export let entry: WorkDirFile | null = null
   export let onclose: () => void = () => {}
@@ -125,6 +134,21 @@
   let mediaReason: 'unsupportedByDaemon' | 'unsupportedByBrowser' = 'unsupportedByBrowser'
 
   $: parts = entry === null ? { dir: '', name: '' } : splitPath(entry.path)
+  /** 原文按行拆开——行号槽、逐行高亮都用它（`text` 是解码后的文本）。 */
+  $: lines = text === '' ? [] : text.split('\n')
+
+  /**
+   * 跳到 `focusLine`：高亮那一行（`data-fv-line`）并滚到视野中间。
+   *
+   * `scrollIntoView` 而不是算 scrollTop：行号槽与正文是**同高的两列**，把槽里那一行
+   * 滚到中间，正文里同一行也就落在中间（两侧 line-height 相同）——比按行高做乘法稳。
+   */
+  async function jumpToFocusLine(): Promise<void> {
+    if (focusLine === null) return
+    await tick()
+    const el = document.querySelector(`[data-fv-line="${focusLine}"]`)
+    el?.scrollIntoView({ block: 'center' })
+  }
   /**
    * 这一份文件**按哪一类渲染**。
    *
@@ -229,7 +253,14 @@
       edited = text
       saveError = ''
       face = defaultFace(kind)
+      /*
+       * ★★ D467：带行号进来 ⇒ **直接开原文面**。渲染后的 Markdown 没有"第 129 行"
+       * 这个概念（渲染把行打散了），要跳到那一行就只能看原文。
+       * 纯文本/代码本来就默认原文/代码面，这里只对 Markdown 等渲染类生效。
+       */
+      if (focusLine !== null && canSwitchFace) face = 'raw'
       await prepare(kind, target.path)
+      void jumpToFocusLine()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
@@ -413,6 +444,27 @@
   ⚠️ 用 `wide`（74rem）：这一面要装 80 列以上的代码、表格、以及一个能被浏览器
      画出来的 HTML 页面——42rem 那一档会把这些都挤成需要横向滚动的东西。
 -->
+<!--
+  ★ D467：**带行号的文本块**——原文面与纯文本面共用一份（两处各写一遍就会漂）。
+  `data-fv-line` 挂在行号槽的每一行上：`jumpToFocusLine()` 用它 scrollIntoView，
+  槽与正文同高，所以把槽滚到中间，正文那一行也在中间。
+-->
+{#snippet linedText(attr: 'data-raw-text' | 'data-plain-text')}
+  <div class="fv-code">
+    <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
+          class="fv-gutter-line"
+          class:is-focus={focusLine === i + 1}
+          data-fv-line={i + 1}
+          >{i + 1}</span
+        >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
+    <pre class="fv-pre fv-code-body" {...{ [attr]: '' }}>{#each lines as line, i (i)}<span
+          class="fv-line"
+          class:is-focus={focusLine === i + 1}
+          >{line}</span
+        >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
+  </div>
+{/snippet}
+
 <Modal
   open={entry !== null}
   size="wide"
@@ -499,8 +551,12 @@
       <p class="faint fs-xs">{$t('files.hexPeek', { bytes: String(HEX_PEEK_BYTES) })}</p>
     {:else if face === 'raw'}
       <!--
-        原文：解出来的文本原样显示。不加行号、不着色、不重排——这一面存在的
-        全部意义就是"没有任何平台加工"。
+        原文：解出来的文本原样显示。不着色、不重排——这一面存在的全部意义就是
+        "没有任何平台加工"。
+        ★★ D467（使用者："FileViewer 增加行号，对 `…/SKILL.md:129`，可以跳转到 129 的位置"）：
+        **行号加上了**（左边一列），并且从正文点进来的行号会高亮、滚到视野中间。
+        原来那句"不加行号"的理由（"原文面没有任何加工"）让位给"能不能定位到具体一行"——
+        带行号不算加工，它只是把行标出来。
       -->
       {#if canEdit}
         <!-- ★ D245：原文面**直接可编辑**（没有"编辑态"），保存走 `PUT ${base}/file` -->
@@ -514,7 +570,7 @@
           <div class="notice bad" data-fv-save-error>{saveError}</div>
         {/if}
       {:else}
-        <pre class="fv-pre" data-raw-text>{text}</pre>
+        {@render linedText('data-raw-text')}
       {/if}
     {:else if kind === 'markdown'}
       <article class="fv-md markdown">{@html renderedMarkdown}</article>
@@ -619,10 +675,13 @@
       <!-- 代码与纯文本 -->
       {#if highlighted !== ''}
         <div class="fv-code">
-          <pre class="fv-gutter" aria-hidden="true">{Array.from(
-              { length: text.split('\n').length },
-              (_, i) => i + 1,
-            ).join('\n')}</pre>
+          <!-- ★ D467：行号槽逐行一个 span，为的是能把 focusLine 那一行标出来并滚动它 -->
+          <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
+                class="fv-gutter-line"
+                class:is-focus={focusLine === i + 1}
+                data-fv-line={i + 1}
+                >{i + 1}</span
+              >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
           <pre class="fv-pre fv-code-body">{@html highlighted}</pre>
         </div>
       {:else}
@@ -633,7 +692,7 @@
               : $t('files.noHighlightUnknown')}
           </div>
         {/if}
-        <pre class="fv-pre" data-plain-text>{text}</pre>
+        {@render linedText('data-plain-text')}
       {/if}
     {/if}
   {/if}
@@ -737,6 +796,21 @@
   .fv-code-body {
     flex: 1;
     min-width: 0;
+  }
+
+  /**
+   * ★ D467：行号槽里的一行；`is-focus` = 从正文点进来时那一行（滚到这里、标出来）。
+   * 用背景色而不是加粗/换色：行号本来就该安静，只有"你点的那一行"需要跳出来。
+   */
+  .fv-gutter-line.is-focus,
+  .fv-line.is-focus {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-radius: var(--radius-sm);
+  }
+
+  .fv-line {
+    display: inline;
+    white-space: pre;
   }
 
   .fv-frame {

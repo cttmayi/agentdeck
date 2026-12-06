@@ -166,6 +166,8 @@
    * （markdown 里那份约定，与后端 `resolveWorkFilePath()` 的校验一致）。
    */
   let pathViewer: WorkDirFile | null = null
+  /** ★ D467：这次点进来的路径带的行号（`null` = 不跳）。 */
+  let pathViewerLine: number | null = null
   /**
    * ★★ D466：正文里那些路径**到底在不在工作目录里**。
    *
@@ -1689,6 +1691,10 @@
     //    不用 actualWorkDir——第一版拿它当守卫，草稿态/目录还没回来时就点不动。
     if (rel === '' || activeConversation === null) return
     event.preventDefault()
+    // ★ D467：`…/SKILL.md:129` 里的 129（渲染器给的 `data-file-line`）
+    const lineRaw = link.dataset['fileLine']
+    const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
+    pathViewerLine = Number.isInteger(line) && line !== null && line > 0 ? line : null
     pathViewer = {
       path: rel,
       name: rel.split('/').pop() ?? rel,
@@ -2396,7 +2402,11 @@
           <FileViewer
             base={`/api/conversations/${activeConversation.id}`}
             entry={pathViewer}
-            onclose={() => (pathViewer = null)}
+            focusLine={pathViewerLine}
+            onclose={() => {
+              pathViewer = null
+              pathViewerLine = null
+            }}
           />
         {/if}
         {#if drafting || activeConversation !== null}

@@ -468,3 +468,25 @@ describe('★★ D466：候选路径收集（页面据此批量问一次存在�
   })
 })
 
+describe('★★ D467：行号随链接一起交给页面（FileViewer 靠它跳行）', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('`…/SKILL.md:129` ⇒ data-file-line="129"，路径本身不带行号', () => {
+    const out = renderMarkdown('`skills-draft/x/SKILL.md:129`', opts)
+    assert.match(out, /data-file-path="skills-draft\/x\/SKILL\.md"/)
+    assert.match(out, /data-file-line="129"/)
+    assert.match(out, /<code>skills-draft\/x\/SKILL\.md:129<\/code>/, '显示原文')
+  })
+
+  test('`#L12-L20` 取起始行；没有行号就**不写**这个属性（而不是写 0）', () => {
+    assert.match(renderMarkdown('`a/b.md#L12-L20`', opts), /data-file-line="12"/)
+    assert.doesNotMatch(renderMarkdown('`a/b.md`', opts), /data-file-line/)
+  })
+
+  test('普通文字里的 `path:7` 也带行号（链接只包路径，`:7` 留在外面）', () => {
+    const out = renderMarkdown('见 raw/a.md:7', opts)
+    assert.match(out, /data-file-line="7"/)
+    assert.match(out, /<\/a>:7/)
+  })
+})
+
