@@ -963,12 +963,12 @@
            ★ 与远端目录不同，这里**不需要**远端服务 / 同步工具 / 登录。 -->
       <div class="field">
         <!--
-          ★★ D460：这一行两颗东西是配套的——左边说"清单从哪来"，右边那颗「刷新」是
-          **唯一**的重取入口（切页签不取；daemon 侧一个进程只取一次，除非刷新）。
-          取失败时它照样在，所以它同时是"重试"的入口。
+          ★★ D460：这颗「刷新」是**唯一**的重取入口（切页签不取；daemon 侧一个进程
+          只取一次，除非刷新）。取失败时它照样在，所以它同时是"重试"的入口。
+          ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……
+          这些说明文字"）：那一句**删掉了**——清单从哪来不是使用者要读的信息。
         -->
         <div class="field-row list-toolbar">
-          <span class="faint fs-xs">{$t('skills.listSourceHint')}</span>
           <button
             type="button"
             class="btn btn--ghost btn--sm"
@@ -1099,9 +1099,9 @@
         <input type="checkbox" bind:checked={overwrite} />
         {$t('skills.overwriteLabel')}
       </label>
-      <p class="faint fs-xs">
-        {$t('skills.overwriteHint')}
-      </p>
+      <!-- ⚠️ D461：这里原来有一段 `skills.overwriteHint`（"默认不勾：同名一律拒绝写入……
+           确实要用新版本顶掉旧的才勾上"），按使用者要求删——勾选项自己的名字
+           （「允许替换同名的技能（会覆盖已有那个的内容）」）已经把后果说完了。 -->
     </div>
 
     {#if tab === 'path'}
@@ -1551,7 +1551,7 @@
    * 只是摆放：按钮与文字都是全局控件，`space-between` 让刷新贴右缘。
    */
   .list-toolbar {
-    justify-content: space-between;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--sp-3);
     margin-bottom: var(--sp-2);

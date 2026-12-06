@@ -108,14 +108,10 @@ export const skillsText = {
     en: 'The catalog is public, but it is fetched with your account only once you sign in. Sign in under "Remote" in the top bar; or just use "Install from a path / GitHub".',
   },
   /**
-   * ★★ D460：清单来自 GitHub 上本仓库的 `data/catalog/skills.json`（数据已从主代码分离），
-   * 所以这一页签有两件事要说：那句"从哪儿来"（一句话，不解释原理）+ 那颗「刷新」
-   * （切页签不重取，只有它重取）。
+   * ★★ D460：那颗「刷新」是安装清单**唯一**的重取入口（进页取一次，切页签不取）。
+   * ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……这些说明文字"）：
+   *   与它配套的那句"清单从哪来"删掉了——清单从哪儿取不是使用者要读的信息。
    */
-  'skills.listSourceHint': {
-    zh: '清单来自仓库的 data/catalog/skills.json',
-    en: 'Loaded from data/catalog/skills.json in the repo',
-  },
   'skills.listRefresh': { zh: '刷新', en: 'Refresh' },
   'skills.listRefreshing': { zh: '刷新中…', en: 'Refreshing…' },
   'skills.colVersion': { zh: '版本', en: 'Version' },
@@ -136,10 +132,6 @@ export const skillsText = {
   'skills.overwriteLabel': {
     zh: '允许替换同名的技能（会覆盖已有那个的内容）',
     en: 'Allow replacing a skill with the same name (this overwrites the existing one)',
-  },
-  'skills.overwriteHint': {
-    zh: '默认不勾：同名一律拒绝写入，避免「下载顺手覆盖了你自己的东西」。确实要用新版本顶掉旧的（比如你自己改过一版、现在想换回目录里那一版）才勾上。',
-    en: 'Off by default: the same name is always refused, so a download cannot quietly overwrite your own work. Tick it only when you really want the new version to replace the old one (say you edited your copy and now want the catalog version back).',
   },
   'skills.pathFootHint': {
     zh: '填好上面的来源，点右下角「检查并安装」。',
