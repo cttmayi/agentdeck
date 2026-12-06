@@ -29,8 +29,18 @@ export async function findExecutable(
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const dirs = (env['PATH'] ?? '').split(delimiter).filter((d) => d !== '')
+  /**
+   * ★★ D483（使用者："在 windows 我点目录的打开，提示『找不到用来打开目录的命令』"）：
+   * **命令自己已经带扩展名时，不再补 PATHEXT**。
+   *
+   * 原来的写法无条件按 PATHEXT 逐档补：`explorer.exe` 会被找成
+   * `explorer.exe.EXE` / `explorer.exe.CMD` / …——一个也不存在，于是明明装了资源管理器
+   * 却报"找不到命令"。Windows 上 `explorer.exe` 是**带扩展名的全名**，
+   * 这条分支从写下来那天就没被执行过（测试只覆盖了裸名 `codex` 找 `codex.cmd`）。
+   */
+  const hasExtension = /\.[^./\\]+$/.test(command)
   const suffixes =
-    platform === 'win32'
+    platform === 'win32' && !hasExtension
       ? (env['PATHEXT'] ?? '.EXE;.CMD;.BAT').split(';').filter((s) => s !== '')
       : ['']
 

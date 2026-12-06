@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 // ⚠️ 2026-11（D123）：这个查找函数原来住在 `script-executor.ts`（工具包脚本执行器，
 //   随动作能力一起删掉）。它在这里的用途与工具包无关——是"这台机器上到底有没有
 //   那个打开目录的命令"，所以搬进了 `executable.ts`。
@@ -88,7 +88,23 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
 
   const { command, args } = revealCommandFor(platform, real)
   const find = input.find ?? findExecutable
-  if ((await find(command, env, platform)) === null) {
+  /**
+   * ★★ D483：**Windows 上 explorer.exe 不一定在 PATH 里**。
+   *
+   * 它是系统自带的，永远住在 `%SystemRoot%`（通常 `C:\Windows`），但某些环境（服务、
+   * 精简过 PATH 的终端、被清洗过的子进程环境）里 PATH 可能没有它——那时按 PATH 找就是
+   * "找不到用来打开目录的命令"。所以 PATH 找不到时再按**系统根**兜一次。
+   */
+  let resolved = await find(command, env, platform)
+  if (resolved === null && platform === 'win32' && command.toLowerCase() === 'explorer.exe') {
+    const systemRoot = env['SystemRoot'] ?? env['windir'] ?? 'C:\\Windows'
+    // ⚠️ 用 `join()` 而**不是**手拼 `\\explorer.exe`：手拼在 POSIX 上是一个带反斜杠的
+    //    文件名（`platform-compat.md` §4 那条纪律；也正因为如此，这一条判据能在 macOS 上跑）
+    const direct = join(systemRoot, 'explorer.exe')
+    const info = await stat(direct).catch(() => null)
+    if (info !== null && info.isFile()) resolved = direct
+  }
+  if (resolved === null) {
     return {
       ok: false,
       code: 'no_opener',
@@ -102,7 +118,7 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
   const doSpawn = input.spawnImpl ?? spawn
   try {
     // detached + ignore + unref：文件管理器是**独立进程**，daemon 不该等它、也不该跟着它退。
-    const child = doSpawn(command, args, {
+    const child = doSpawn(resolved, args, {
       stdio: 'ignore',
       detached: true,
       windowsHide: true,

@@ -66,7 +66,8 @@ describe('「打开」：真的去起进程', () => {
     const fake = fakeSpawn()
     const r = await revealInFileManager({ path: odd, platform: 'darwin', spawnImpl: fake.spawn, find: noFind })
     assert.equal(r.ok, true)
-    assert.deepEqual(fake.calls, [{ command: 'open', args: [odd] }])
+    // ★ D483：起的是**找到的那条绝对路径**（路径本身不参与拼接，仍在 argv 里原样）
+    assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: [odd] }])
     await cleanup(dir)
   })
 
@@ -81,7 +82,7 @@ describe('「打开」：真的去起进程', () => {
     const r = await revealInFileManager({ path: link, platform: 'linux', spawnImpl: fake.spawn, find: noFind })
     assert.equal(r.ok, true)
     if (r.ok) assert.equal(r.path, real)
-    assert.deepEqual(fake.calls, [{ command: 'xdg-open', args: [real] }])
+    assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: [real] }])
     await cleanup(dir)
   })
 })
@@ -145,3 +146,37 @@ describe('「打开」：失败要说清是哪一种', () => {
     await cleanup(dir)
   })
 })
+
+test('★★★ D483：Windows 上 PATH 里没有 explorer.exe 时，按 `%SystemRoot%` 兜一次', async () => {
+  const dir = await makeTempDir('reveal-win-sysroot')
+  try {
+    // 造一个假系统根：里面的 explorer.exe 就是"系统自带的那个"
+    await writeFile(join(dir, 'explorer.exe'), 'fake', 'utf8')
+    const target = await makeTempDir('reveal-win-dir')
+    await mkdir(target, { recursive: true })
+
+    /**
+     * 使用者报的 Windows 缺陷：点"打开目录"提示「找不到用来打开目录的命令」。
+     * 两条成因都修在这条判据里：① 查找时把 `explorer.exe` 拼成了 `explorer.exe.EXE`（D483 的另一半）；
+     * ② 即便名字对，PATH 被清洗过的环境里也没有它 ⇒ 按 `SystemRoot` 兜底。
+     */
+    const fake = fakeSpawn()
+    const r = await revealInFileManager({
+      path: target,
+      platform: 'win32',
+      env: { PATH: dir, SystemRoot: dir },
+      spawnImpl: fake.spawn,
+      find: async () => null, // 模拟"PATH 里找不到"
+    })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(fake.calls.length, 1)
+    assert.ok(
+      (fake.calls[0]?.command ?? '').toLowerCase().endsWith('explorer.exe'),
+      `起的应当是 explorer.exe，实得 ${fake.calls[0]?.command}`,
+    )
+    await cleanup(target)
+  } finally {
+    await cleanup(dir)
+  }
+})
+

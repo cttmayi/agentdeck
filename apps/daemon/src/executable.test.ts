@@ -57,3 +57,28 @@ test('★★ findExecutable：Windows 上按 PATHEXT 逐扩展名找（裸名找
     await cleanup(dir)
   }
 })
+
+test('★★★ D483：命令**自己带扩展名**时不再补 PATHEXT（`explorer.exe` 那条）', async () => {
+  const dir = await makeTempDir('executable-path-win-ext')
+  try {
+    await writeFile(join(dir, 'explorer.exe'), 'fake', 'utf8')
+    const same = (got: string | null, want: string): boolean =>
+      got !== null && got.toLowerCase() === want.toLowerCase()
+
+    /**
+     * 使用者报的 Windows 缺陷：点"打开目录"提示「找不到用来打开目录的命令」。
+     * 根因是查找时无条件按 PATHEXT 补扩展名——`explorer.exe` 被找成了
+     * `explorer.exe.EXE`。这条判据钉住"带扩展名的命令按原名找"。
+     */
+    assert.ok(
+      same(await findExecutable('explorer.exe', { PATH: dir, PATHEXT: '.COM;.EXE;.BAT' }, 'win32'), join(dir, 'explorer.exe')),
+      'explorer.exe 应当按原名命中（不能拼成 explorer.exe.EXE）',
+    )
+    // 裸名那条老分支不能因此坏掉
+    await writeFile(join(dir, 'codex.cmd'), '@echo off\n', 'utf8')
+    assert.ok(same(await findExecutable('codex', { PATH: dir, PATHEXT: '.CMD' }, 'win32'), join(dir, 'codex.cmd')))
+  } finally {
+    await cleanup(dir)
+  }
+})
+
