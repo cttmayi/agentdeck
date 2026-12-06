@@ -170,6 +170,19 @@
     loadedPath = target.path
     loading = true
     error = ''
+    /*
+     * ★★ D464（使用者报的"文件打不开"）：**`base` 必须是接口基址**，不是磁盘路径。
+     *
+     * `fileUrl()` 直接拼 `${base}/file?path=…`，所以传一个 `/Users/…/chat-<id>` 进来时，
+     * 请求会打到 `/api/Users/…/file` ⇒ 404 ⇒ 界面上是一句"HTTP 404"，而使用者读成
+     * "这个文件打不开"。那种错只有真去点一次才看得见（类型检查完全看不出来），
+     * 所以这里当场截住并把话说白：错的是**调用方传的 base**，不是文件。
+     */
+    if (!base.startsWith('/api/')) {
+      error = `FileViewer 的 base 必须是接口基址（形如 /api/…），拿到的是「${base}」`
+      loading = false
+      return
+    }
     bytes = 0
     text = ''
     highlighted = ''

@@ -1616,7 +1616,9 @@
     const link = target?.closest('[data-file-path]') as HTMLElement | null
     if (link === null) return
     const rel = link.dataset['filePath'] ?? ''
-    if (rel === '' || actualWorkDir === null) return
+    // ⚠️ 守卫用 activeConversation（打开靠 `/api/conversations/<id>/file`），
+    //    不用 actualWorkDir——第一版拿它当守卫，草稿态/目录还没回来时就点不动。
+    if (rel === '' || activeConversation === null) return
     event.preventDefault()
     pathViewer = {
       path: rel,
@@ -2314,9 +2316,19 @@
           {/if}
         </FootFiles>
         {/if}
-        <!-- ★ D463：正文里点开的文件（与文件树点文件名同一个去处） -->
-        {#if pathViewer !== null && actualWorkDir !== null}
-          <FileViewer base={actualWorkDir} entry={pathViewer} onclose={() => (pathViewer = null)} />
+        <!--
+          ★ D463：正文里点开的文件（与文件树点文件名同一个去处）。
+          ⚠️ **`base` 必须是接口基址，不是磁盘路径**——`FileViewer` 直接拼 `${base}/file?path=`。
+             第一版写的是 `actualWorkDir`（`/Users/…/chat-<id>`），于是请求打到
+             `/api/Users/…/file` ⇒ 404 ⇒ "点了打不开"（使用者当场报的）。
+             这里用与文件树**同一个**基址（`/api/conversations/<id>`）。
+        -->
+        {#if pathViewer !== null && activeConversation !== null}
+          <FileViewer
+            base={`/api/conversations/${activeConversation.id}`}
+            entry={pathViewer}
+            onclose={() => (pathViewer = null)}
+          />
         {/if}
         {#if drafting || activeConversation !== null}
       {#if errorText !== ''}

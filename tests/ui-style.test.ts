@@ -1432,3 +1432,40 @@ async function load(): Promise<Map<string, string>> {
   }
   return files
 }
+
+test('★★ `FileViewer` 的 base 必须是接口基址（D464：传磁盘路径会 404，界面上看着像"文件打不开"）', async () => {
+  /**
+   * `FileViewer` 把 `base` 直接拼成 `${base}/file?path=…`。第一版在聊天页传了
+   * `actualWorkDir`（`/Users/…/chat-<id>`）⇒ 请求打到 `/api/Users/…/file` ⇒ 404，
+   * 而界面只说"HTTP 404"——使用者读成"文件打不开"，查了半天才发现是 base 传错。
+   * 类型检查完全看不出这种错（两边都是 string），所以只能扫源码。
+   *
+   * 三种写法都要照顾到（第一版只认带引号的，于是漏掉了**真的那个 bug**：
+   * `base={actualWorkDir}` 没有引号）：
+   *   · `{base}` 简写 = 调用方给（`WorkDirTree` 那种转发），这里不判——由调用方自己钉；
+   *   · `base={表达式}` ⇒ 表达式里必须出现 `/api/`；
+   *   · `base="字面量"` ⇒ 字面量里必须出现 `/api/`。
+   */
+  const files = await load()
+  const bad: string[] = []
+  for (const [file, text] of files) {
+    if (!file.endsWith('.svelte')) continue
+    const code = text.replace(/<!--[\s\S]*?-->/g, '')
+    for (const m of code.matchAll(/<FileViewer\b([\s\S]*?)\/?>/g)) {
+      const attrs = m[1] ?? ''
+      // 简写 `{base}`：转发形态，不判
+      if (/(^|\s)\{base\}/.test(attrs)) continue
+      const expr = /base=\{([^}]*)\}/.exec(attrs)
+      if (expr !== null) {
+        const inner = expr[1] ?? ''
+        if (!inner.includes('/api/')) bad.push(`${file}：base={${inner.trim()}}`)
+        continue
+      }
+      const literal = /base=(["'])(.*?)\1/.exec(attrs)
+      if (literal !== null && !(literal[2] ?? '').includes('/api/')) {
+        bad.push(`${file}：base="${literal[2]}"`)
+      }
+    }
+  }
+  assert.deepEqual(bad, [], '传的不是接口基址：' + bad.join(' | '))
+})
