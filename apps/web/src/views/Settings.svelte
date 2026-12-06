@@ -10,7 +10,7 @@
    *    导出照常工作。
    */
   import { onMount } from 'svelte'
-  import { api, type CostReport } from '../lib/api.ts'
+  import { api } from '../lib/api.ts'
   import { getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
   import {
     doLogin,
@@ -68,8 +68,6 @@
     { value: 'raw', labelId: 'settings.markdownHtmlRaw' },
   ] as const satisfies ReadonlyArray<{ value: MarkdownHtmlMode; labelId: string }>
 
-  let costs: CostReport | null = null
-  let costsError = ''
 
   /*
    * **日志占用 + 压缩**（D227，2026-11 使用者："设置页按钮 + CLI 子命令，都做吧"）。
@@ -289,11 +287,6 @@
   }
 
   onMount(async () => {
-    try {
-      costs = await api<CostReport>('/api/costs')
-    } catch (err) {
-      costsError = err instanceof Error ? err.message : String(err)
-    }
     await loadLogStorage()
     await loadOrphans()
     await refreshRemote()
@@ -469,51 +462,23 @@
     </div>
   </section>
 
-  <!-- ══════════ 成本 ══════════ -->
-  <section class="main-panel" data-set-costs>
+  <!-- ══════════ 日志与导出 ══════════ -->
+  <!--
+    ★★ D449（使用者："去掉设置中的「成本」页"）：这一卡原来叫「成本」，里面装着四样东西
+      （成本报告 / 日志占用+压缩 / 孤儿消息流清理 / 审计导出）。成本报告整段删掉了，
+      剩下三样**都只有这一个界面入口**，所以卡片留着、改名为「日志与导出」。
+    ⚠️ `/api/costs` 没有变成死接口：`apps/cli` 与 `apps/mcp` 各有一个消费者；
+      每次 run 的「用量：输入/输出/成本」那一行也还在 run 明细里。
+  -->
+  <section class="main-panel" data-set-logs>
     <header class="main-panel-head">
-      <h2>{$t('settings.costs')}</h2>
+      <h2>{$t('settings.logsHeading')}</h2>
     </header>
     <div class="main-panel-body">
-    {#if costsError}
-      <div class="notice bad">{costsError}</div>
-    {:else if !costs}
-      <div class="skeleton"></div>
-    {:else}
-      <p>
-        {$t('settings.costsTotalBefore')}<strong>${(costs.total.costUsdMicros / 1e6).toFixed(4)}</strong>
-        <span class="faint">· {$t('settings.runsCount', { count: costs.total.runs })}</span>
-        {#if costs.runsWithoutUsage > 0}
-          <span class="bad">· {$t('settings.runsWithoutUsage', { count: costs.runsWithoutUsage })}</span>
-        {/if}
-      </p>
-      {#if costs.byKind.length > 0}
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>{$t('settings.colKind')}</th><th>{$t('settings.colRuns')}</th><th>{$t('settings.colCost')}</th><th>{$t('settings.colNote')}</th></tr></thead>
-            <tbody>
-              {#each costs.byKind as b (b.key)}
-                <tr>
-                  <td>{b.key}</td>
-                  <td>{b.runs}</td>
-                  <td>{(b.costUsdMicros / 1e6).toFixed(4)}</td>
-                  <td class="faint fs-xs">{b.estimatedRuns > 0 ? $t('settings.estimatedRuns', { count: b.estimatedRuns }) : '—'}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-      {#if costs.runsWithoutUsage > 0}
-        <p class="hint">
-          {$t('settings.usageHintBefore')}<strong>{$t('settings.usageHintStrong')}</strong>{$t('settings.usageHintAfter')}
-        </p>
-      {/if}
-    {/if}
-
     <!--
       ══════════ 日志占用 + 压缩（D227）══════════
-      ★ 放「成本」卡里：与上面那行是同一类问题（这台机器在为什么花钱 / 占地）。
+      ★ 这张卡现在叫「日志与导出」（D449：成本报告那一段删掉之后，剩下的三样都只有
+        这个界面入口）。
       ★ 一行 = 「日志占用 X」+ 一颗次级按钮（`.field-row`：label + 控件 + 按钮的标准行）。
         刻意用 `btn--secondary`：这不是这一页的主操作。
       ★ 压完的反馈走 toast + **重新拉 storage**——两件事都要有，否则"我按了没反应"。

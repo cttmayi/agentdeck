@@ -102,8 +102,14 @@ export const settingsText = {
   /** 产物栏那一行的名字（列表栏那六行用侧栏的词条，不重复定义） */
   // ⚠️ D333：原来还有一条 `settings.layoutArtifact`（「沉淀 · 产物栏」），随沉淀页退场删。
 
-  // ── 成本 ──
-  'settings.costs': { zh: '成本', en: 'Costs' },
+  // ── 日志与导出 ──
+  /*
+   * ★★ D449：这里原来叫「成本」（`settings.costs`），整段成本报告随使用者要求删掉
+   *   （"去掉设置中的「成本」页"）。卡片留下是因为它还装着日志占用/压缩、孤儿消息流
+   *   清理、审计导出——那三样**只有这一个界面入口**。成本本身没有消失：
+   *   `apps/cli` / `apps/mcp` 仍读 `/api/costs`，每次 run 的「用量…成本」那行也还在。
+   */
+  'settings.logsHeading': { zh: '日志与导出', en: 'Logs & export' },
   /*
    * 日志占用 + 压缩（D227）。四个词条：占用（带一个大小参数）、按钮、按钮的
    * "为什么"，以及按完之后的两句话（压了 / 没什么可压的）。
@@ -174,24 +180,7 @@ export const settingsText = {
     zh: '这些目录的对话或任务已经删了，平台不会再用到它们。删除前请确认里面没有要留的产出。',
     en: 'The conversations or tasks behind these are deleted and the platform will not use them again. Check for outputs you want before deleting.',
   },
-  'settings.costsTotalBefore': { zh: '总计 ', en: 'Total ' },
-  'settings.runsCount': { zh: '{count} 次执行', en: '{count} run(s)' },
-  'settings.runsWithoutUsage': {
-    zh: '其中 {count} 次没有上报用量',
-    en: 'of which {count} reported no usage',
-  },
-  'settings.colKind': { zh: '类型', en: 'Kind' },
-  'settings.colRuns': { zh: '次数', en: 'Runs' },
-  'settings.colCost': { zh: '成本 (USD)', en: 'Cost (USD)' },
-  'settings.colNote': { zh: '备注', en: 'Note' },
-  'settings.estimatedRuns': { zh: '{count} 条为估算', en: '{count} estimated' },
-  'settings.usageHintBefore': { zh: '⚠️ 没有上报用量的执行', en: '⚠️ Runs that report no usage ' },
-  'settings.usageHintStrong': { zh: '不计入', en: 'do not count toward' },
-  'settings.usageHintAfter': {
-    zh: '成本。把缺失当零会让「总成本」变成一个误导性的数字。',
-    en: ' cost. Treating the gap as zero would turn "total cost" into a misleading number.',
-  },
-  'settings.exportAudit': { zh: '导出审计链（JSON）', en: 'Export audit chain (JSON)' },
+                        'settings.exportAudit': { zh: '导出审计链（JSON）', en: 'Export audit chain (JSON)' },
   /**
    * ⚠️ 这段原来写着 `argv 已脱敏` 与 `skill 记录不含指纹`（2026-09 改写）：
    *    两句都是说给自己听的，读界面的人拿不到任何东西。改写成"抹掉的是什么、
