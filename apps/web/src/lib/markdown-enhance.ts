@@ -33,8 +33,22 @@ import { highlightCode } from './highlight.ts'
 import { get } from 'svelte/store'
 import { t } from './locale.ts'
 
-/** 已经加工过的代码块标记（幂等）。 */
-const DONE = 'data-enhanced'
+/**
+ * 已经加工过的代码块标记（幂等）。
+ *
+ * ⚠️ 用 `getAttribute`/`setAttribute` 而**不是** `dataset`：`dataset` 的键是"去掉
+ * `data-` 前缀的驼峰名"，写 `dataset['data-enhanced']` 会得到属性 `data-data-enhanced`
+ * ——于是"加工过没有"这道判据**永远不命中**，同一块会被反复加工（D472 实测发现）。
+ */
+const DONE_ATTR = 'data-enhanced'
+
+function isDone(el: HTMLElement): boolean {
+  return el.getAttribute(DONE_ATTR) === '1'
+}
+
+function markDone(el: HTMLElement): void {
+  el.setAttribute(DONE_ATTR, '1')
+}
 
 /**
  * 从 mermaid 的 SVG 里**剔掉**不该进 DOM 的东西（护栏①的第二道）。
@@ -111,22 +125,33 @@ async function mermaidFor(): Promise<MermaidApi> {
  */
 export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
   if (root === null) return
+  /*
+   * ★ D472：**主题换了要重画**。图一旦画成 SVG，配色就固化在里面了；不重画的话
+   * 切到暗色主题后会是"深色背景上的深色字"。判据是令牌签名（`themeSignature()`）。
+   * 原文一直在（`pre[hidden]`），所以重画不需要重新解析 Markdown。
+   */
+  const signature = themeSignature()
+  if (root.dataset['mermaidTheme'] === undefined) root.dataset['mermaidTheme'] = signature
+  else if (root.dataset['mermaidTheme'] !== signature) {
+    root.dataset['mermaidTheme'] = signature
+    await rerenderFigures(root)
+  }
   const blocks = [...root.querySelectorAll<HTMLElement>('pre > code')]
   for (const code of blocks) {
-    if (code.dataset[DONE] === '1') continue
+    if (isDone(code)) continue
     const pre = code.parentElement
     if (pre === null) continue
     const lang = /(?:^|\s)lang-([\w-]*)/.exec(code.className)?.[1] ?? ''
     // ② mermaid：画成图（画不出来就保持原样 + 一句说明）
     if (lang.toLowerCase() === 'mermaid') {
-      code.dataset[DONE] = '1'
+      markDone(code)
       await renderMermaid(pre, code.textContent ?? '')
       continue
     }
     // ① 其余语言：上色（认不出就保持原样，那一块本来就该是纯文本）
     const html = await highlightCode(code.textContent ?? '', lang.toLowerCase())
     if (html !== null) code.innerHTML = html
-    code.dataset[DONE] = '1'
+    markDone(code)
   }
 }
 
@@ -144,7 +169,12 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     seq += 1
     const { svg } = await api.render(`mermaid-${String(seq)}`, source)
     host.innerHTML = sanitizeMermaidSvg(svg)
-    pre.replaceWith(host)
+    /*
+     * ⚠️ 原文**不删**，只是藏起来（`hidden`）：主题切换要重画，重画得从原文来；
+     * 删了就只能刷新页面。它不占布局、也不影响阅读（`hidden` 就是 `display:none`）。
+     */
+    pre.setAttribute('hidden', '')
+    pre.after(host)
   } catch (err) {
     // 护栏③：原文留着，再补一句"画不出来、在哪一行"
     const note = document.createElement('div')
@@ -157,19 +187,75 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
 }
 
 /**
- * Svelte action：挂在 Markdown 容器上，参数变化时重新加工。
+ * 主题变了：把已经画出来的图**按原文重画一遍**（原文在 `pre[hidden]` 里）。
  *
- * 参数用"渲染版本号"（聊天页在重渲染/主题切换时 +1）：加工是幂等的，
- * 所以频繁调用只是多扫一遍 DOM，不会把已画好的图再画一次。
+ * 只动 `.mermaid-figure` 的内容，不动原文与标记——所以这一步也是幂等的。
  */
-export function enhanceMarkdownAction(node: HTMLElement, _version = 0): { update: () => void } {
-  // `_version` 只用来**触发**重新扫描（Svelte 的 action 在参数变化时调 `update`）；
-  // 加工本身幂等，所以多扫一遍只是多走一次 DOM 查询。
-  void _version
-  void enhanceMarkdown(node)
+async function rerenderFigures(root: HTMLElement): Promise<void> {
+  const pre = [...root.querySelectorAll<HTMLElement>('pre[hidden] > code.lang-mermaid')]
+  for (const code of pre) {
+    const host = code.parentElement?.nextElementSibling
+    if (!(host instanceof HTMLElement) || !host.classList.contains('mermaid-figure')) continue
+    try {
+      const api = await mermaidFor()
+      seq += 1
+      const { svg } = await api.render(`mermaid-${String(seq)}`, code.textContent ?? '')
+      host.innerHTML = sanitizeMermaidSvg(svg)
+    } catch {
+      // 重画失败就保留原来那张图（比换成一条错误提示好）
+    }
+  }
+}
+
+/**
+ * Svelte action：挂在 Markdown 容器上，内容一出现就加工。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么还要 MutationObserver（不只是 `update`）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * `{@html}` 的内容**晚于** action 的首次调用到达（子组件的 mount 在父元素 action
+ * 之后；实测：首发调用时那一格里 `pre > code` 一个都没有，只有后续 update 才看到）。
+ * 只靠 `update` 的话，只有当"渲染版本号"变化时才补一次——于是聊天里那些**内容不变**
+ * 的气泡永远等不到加工（D472 实测：页面上 `data-enhanced` 一个都没有、代码块仍是
+ * 纯文本）。
+ *
+ * 所以这里两手都做：
+ *   · 首次调用后**排一次微任务**（同一 tick 里子组件就挂完了）；
+ *   · 再挂一个 `MutationObserver` 盯子树变化（换对话、流式输出、切主题都会动 DOM）——
+ *     内容变了就再扫一遍。加工是**幂等**的（`data-enhanced`），重复扫只多一次查询。
+ *
+ * 参数 `version` 只用来触发 `update`（Svelte 在参数变化时调它），不参与判断。
+ */
+export function enhanceMarkdownAction(
+  node: HTMLElement,
+  version = 0,
+): { update: () => void; destroy: () => void } {
+  let alive = true
+  let queued = false
+
+  const run = (): void => {
+    if (!alive || queued) return
+    queued = true
+    // 微任务里跑：让同一次渲染里的子组件先挂完（`{@html}` 的内容就在那里）
+    queueMicrotask(() => {
+      queued = false
+      if (alive) void enhanceMarkdown(node)
+    })
+  }
+
+  const observer = new MutationObserver(() => run())
+  observer.observe(node, { childList: true, subtree: true, characterData: true })
+  run()
+  void version
+
   return {
     update() {
-      void enhanceMarkdown(node)
+      run()
+    },
+    destroy() {
+      alive = false
+      observer.disconnect()
     },
   }
 }
