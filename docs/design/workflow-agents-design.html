@@ -3688,8 +3688,14 @@ a > button { width: 100%; }
   border-radius: var(--radius);
   padding: var(--sp-3);
   overflow: auto;
-  /* 一屏之内看完结构，不许一张图把整条对话撑开（`dvh` 兼容不了就用 `vh` 兜底） */
-  max-height: 65vh;
+  /*
+   * 一屏之内看完结构，不许一张图把整条对话撑开。
+   * ★ D476（使用者："改成 45vh 看看呢"）：65vh → **45vh**（更收敛一点：900px 窗口下
+   * 从 585px 收到 405px）。这个值同时是"自动"档的判据——图放不进这块框就会被判为
+   * "要滚"，于是更多竖图会被横过来。`vh` = 视口高度，与大屏上的绝对高度不挂钩
+   * （要叠绝对上限可以写成 `min(45vh, 40rem)`，目前没叠）。
+   */
+  max-height: 45vh;
 }
 
 .mermaid-canvas svg {
