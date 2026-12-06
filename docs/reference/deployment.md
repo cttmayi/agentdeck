@@ -39,7 +39,7 @@
 
 ---
 
-## 3. daemon 的参数表（19 个旗标 + 一个位置子命令）
+## 3. daemon 的参数表（20 个旗标 + 一个位置子命令）
 
 `agentdeck [daemon start] [选项]`——`daemon start` 是可写可不写的（省略等同）。
 
@@ -61,14 +61,54 @@
 | `--asr-model-base <URL>` | 内建回退链（`gh-proxy.org` → 官方 GitHub release） | 语音模型的上游基址。**给了就只用它、不回落**（内网镜像 / 离线包用这个） |
 | `--keep-interrupted-workflows` | 关 | **夹具专用**：启动时不对账上个进程留下的编排运行（默认照 D415 一律标成 `failed` 并写清理由）。布局探针要用它——它先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败 |
 | `--github-proxy [地址]` | 直连 | 从 GitHub 装 skill 时走加速器。**第三方**：能看也能改转发内容 ⇒ 默认不用；凭证**不交给它**。裸写 = `https://gh-proxy.org`；`--github-proxy off` = 这次直连。写法错 ⇒ 启动即报错 |
+| `--settings <路径>` | `~/.agentdeck/settings.json` | 这台机器的**设置文件**（见 §3.1）。探针/测试指到临时目录 |
 | `--skills-catalog <url\|path>` | 本仓库 GitHub 上的 `data/catalog/skills.json` | 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON）；给本地路径则不联网 |
 | `--skill-scan-dirs <id=路径,...>` | `~/.claude/skills`、`~/.codex/skills`、`~/.agents/skills` | **夹具专用**：技能页「本机目录里的技能」扫哪几个目录（`claude=/tmp/a,codex=/tmp/b`）。探针靠它把这一段指到 `.cache/layout-probe/` 的夹具——否则判据会依赖跑探针那台机器上恰好装了什么。真实使用永远不带 |
 | `--allow-builtin-edits` | 不带 | **夹具专用**：允许改内置 agent（真实使用永远不带） |
 | `--debug` | 不带 | **调试视图**：界面上显示短 id（每个聊天/任务/技能/编排定义/定时任务/智能体那一格 `#XXXXXXXX`，点一下复制完整 id，D289）。默认**不显示**——那一格只为「跟你说一个东西」存在；要它就用这个旗标起 daemon（`/api/identity` 的 `debug` 是界面唯一的来源）。⚠️ 隐藏时**整格不渲染**，所以开着它的界面与默认界面在「副信息那一行有几个东西」上是**不一样**的（探针量的是带 `--debug` 的那一种） |
 | `-h`, `--help` | — | 显示帮助 |
 
-**环境变量不参与 daemon 的配置**（唯一例外是同步工具那份清单的 GitHub 代理）。守护进程的配置
-写在命令行上，不靠 shell 里恰好 export 了什么——`--github-proxy` 的注释把这条写死了。
+**环境变量基本不参与 daemon 的配置**（唯一两个例外：`AGENTDECK_GITHUB_TOKEN`，以及同步工具那份
+清单的 GitHub 代理）。守护进程的配置写在命令行上或下面的设置文件里，不靠 shell 里恰好 export
+了什么——`--github-proxy` 的注释把这条写死了。
+
+### 3.1 设置文件 `~/.agentdeck/settings.json`
+
+> ★★ D462（使用者："本应用有没有 Settings 文件，我想把源配置到这个文件"）。
+
+**只放"这台机器的源与路径"**——七项，都是原来只能从命令行给、界面里没有入口的：
+
+```json
+{
+  "skillsCatalogUrl": "https://raw.githubusercontent.com/cttmayi/agentdeck/main/data/catalog/skills.json",
+  "githubToken": "ghp_…",
+  "asrModelBase": "https://…",
+  "dataDir": "~/.agentdeck/data",
+  "workRoot": "~/agentdeck-workspace",
+  "skillsRoot": "~/.agentdeck/skills",
+  "skillsMineRoot": "~/.agentdeck/skills-mine"
+}
+```
+
+| 键 | 等价旗标 | 环境变量 |
+|---|---|---|
+| `skillsCatalogUrl` | `--skills-catalog` | — |
+| `githubToken` | （**没有旗标**：token 不该进 shell 历史与 `ps`） | `AGENTDECK_GITHUB_TOKEN`（**优先于文件**） |
+| `asrModelBase` | `--asr-model-base` | — |
+| `dataDir` / `workRoot` / `skillsRoot` / `skillsMineRoot` | 同名旗标 | — |
+
+**优先级只有一处**（`apps/daemon/src/cli.ts`）：**旗标 > 环境变量 > 这个文件 > 内置默认**。
+
+三条读法：
+
+- 文件**不存在** ⇒ 一切走默认（常态，大多数人不写它）；
+- JSON 坏 / 类型不对 ⇒ **启动失败**并说清哪个键——"我配了没生效"比"起不来"难查；
+- 出现**不认识的键** ⇒ 启动时**警告**（列出可用的键）但不拦——拼错要看得见，但不必失败。
+
+**不进这个文件的**：所有界面偏好（主题 / 语言 / 面板宽度，在浏览器 `localStorage`）、
+按工作区不同的东西（默认 runtime、本机技能目录、模板、`platformSlots`，在
+`workspaces.json` 且已有界面入口）、`--github-proxy`（设置页有入口，两处都能改就会有两处判据）、
+以及夹具专用旗标（`--skill-scan-dirs` / `--allow-builtin-edits` / `--keep-interrupted-workflows`）。
 
 ### remote 的参数面（6 个，其余一律拒绝）
 

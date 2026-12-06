@@ -7334,6 +7334,13 @@ function startDaemon() {
        */
       '--skills-catalog',
       path.join(ROOT, 'data', 'catalog', 'skills.json'),
+      /*
+       * ★★ D462：设置文件**必须指到临时目录**。缺省它在 `~/.agentdeck/settings.json`
+       *   ——那是使用者的真实文件：探针读它会受"使用者配了什么"影响（判据飘），
+       *   更糟的是有人会在那个文件里放 token。这条与 `--skill-scan-dirs` 同一个纪律。
+       */
+      '--settings',
+      path.join(dataDir, 'settings.json'),
       '--allow-builtin-edits',
       /*
        * ★ 探针要先往 `workflow-runs/` 落一条 `waiting-human` 的夹具、再重启 daemon 让它

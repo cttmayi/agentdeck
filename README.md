@@ -128,6 +128,7 @@ pnpm run cli status
 - **`--` 是个坑**：不要写成 `pnpm run daemon -- --port …`——pnpm 会把那个 `--` 一并传给程序，后面所有选项都会被当成位置参数而**全部失效**。所以 daemon 与 CLI 遇到 `--` 都会**直接报错**，而不是静默回落。⚠️ **曾经最阴的一条（2026-10 修掉）**：抓取原来是远端的**子命令**，而 `pnpm run remote -- sync-skills` 里的 `--` 会被 pnpm 原样传进来，于是 `argv[0]` 不是 `sync-skills`、子命令匹配不上——它就**若无其事地把服务起起来**：你要的是同步技能，发生的是跑服务，没有一行说自己理解错了。现在抓取是**独立工具**（`pnpm run sync-skills`，见下面第 3 条），它和 `remote` 各有一道同样的拒绝。
 - **顺带把"看不懂的参数"也变成硬错误**：`pnpm run remote` 不做子命令分派，任何它没看懂的 token 从前都会让它继续往下走、最后"服务起来了"——看起来像成功。所以现在两个命令都会**点名拒绝**不认识的参数，并在认得出旧写法时给出新命令：老写法 `pnpm run remote sync-skills` 会被告知改用 `pnpm run sync-skills`（这条命令从前真的会去起服务，实测挂了 300 秒才被外部杀掉，全程没有一行说自己理解错了）。
 - **端口是固定的**（4517 / 4518）。被占用时 daemon **大声失败**，不会静默换端口——随机端口意味着「重启后地址变了」，而地址会被写进书签与配置里。
+- **改"这台机器的源与路径"不用动命令行**：`~/.agentdeck/settings.json`（D462）放七项——`skillsCatalogUrl`（技能清单从哪取）、`githubToken`、`asrModelBase`、`dataDir`、`workRoot`、`skillsRoot`、`skillsMineRoot`。优先级是**旗标 > 环境变量 > 这个文件 > 内置默认**；文件不存在就全走默认，写坏 JSON 会**启动失败**并指出哪个键，写了不认识的键只警告。界面偏好（主题/语言/面板宽度）不在这里，它在浏览器里。
 - **几个目录各司其职**：数据目录默认 `~/.agentdeck/data`（可用 `--data-dir` 覆盖），存程序内部状态（SQLite、锁、blob 日志、技能**索引**），所以是隐藏的；任务**工作目录**默认在 `~/agentdeck-workspace/`（可用 `--work-root` 覆盖），是 agent 真正的产出；技能**正文**默认在 `~/.agentdeck/skills/`（可用 `--skills-root` 覆盖）。后两者是你要去翻、去改的东西，所以放在家目录下、不隐藏，方便你 `cd` 进去。刻意不放在数据目录里面——「产出放在找不到的地方等于没有产出」。
 - 常用命令与 CLI 退出码：`pnpm run cli` 默认输出 JSON，退出码 **0** 成功 / **1** 业务失败 / **2** 用法错误 / **3** 连不上 daemon。全部命令、参数、每个命令打哪个接口，见 [`docs/reference/cli.md`](docs/reference/cli.md)。
 

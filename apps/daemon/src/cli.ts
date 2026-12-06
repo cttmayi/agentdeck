@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openDaemonLog } from './daemon-log.ts'
+import { DEFAULT_SETTINGS_FILE, readSettingsFile } from './settings-file.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import {
   defaultSkillsRoot,
@@ -123,6 +124,15 @@ interface CliOptions {
    * 给了就用给的，**不回落**：清单路径写错时界面会明确报错，而不是悄悄用默认那份。
    */
   skillListPath: string | null
+  /** 设置文件的路径（默认 `~/.agentdeck/settings.json`；测试/探针指到临时目录）。 */
+  settingsPath: string
+  /**
+   * 调 GitHub 用的 token：**环境变量 > 设置文件**。
+   *
+   * ⚠️ 没有对应旗标：token 写在命令行上会进 shell 历史与 `ps`。仓库里另一处
+   *    `AGENTDECK_GITHUB_TOKEN` 的读法也统一到这里（`server.ts` 只在没传时兜底）。
+   */
+  githubToken: string | null
 }
 
 const SANDBOX_MODES: readonly SandboxMode[] = ['none', 'workdir-write']
@@ -185,6 +195,7 @@ export const CLI_OPTIONS = {
   /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
   debug: { type: 'boolean' },
   'skills-catalog': { type: 'string' },
+  'settings': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const
 
@@ -276,6 +287,16 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     throw new Error(`端口不合法：${String(portRaw)}`)
   }
 
+  /*
+   * ★★ D462：`~/.agentdeck/settings.json`（"这台机器的源与路径"）。
+   *
+   * 优先级**只在这里写一次**：**旗标 > 环境变量 > 设置文件 > 内置默认**。
+   * 读失败会抛（坏 JSON / 类型不对），由外层打印；"不认识的键"只警告不拦启动。
+   */
+  const settingsPath =
+    typeof values['settings'] === 'string' ? values['settings'] : DEFAULT_SETTINGS_FILE
+  const fileSettings = readSettingsFile(settingsPath, (message) => process.stderr.write(`[警告] ${message}\n`))
+
   const dataDirRaw = values['data-dir']
 
   // 沙箱模式**严格校验**：写错了就报错退出，而不是悄悄退回 none。
@@ -292,7 +313,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   return {
     port,
-    dataDir: typeof dataDirRaw === 'string' ? dataDirRaw : DEFAULT_DATA_DIR,
+    dataDir:
+      typeof dataDirRaw === 'string' ? dataDirRaw : (fileSettings.dataDir ?? DEFAULT_DATA_DIR),
     open: values['no-open'] !== true,
     serveOnly: values['serve-only'] === true,
     sandboxMode,
@@ -300,12 +322,21 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     doctor: typeof values['doctor'] === 'string' ? values['doctor'] : null,
     executablePath: typeof values['executable'] === 'string' ? values['executable'] : null,
     runtimeKey: typeof values['runtime-key'] === 'string' ? values['runtime-key'] : null,
-    workRoot: typeof values['work-root'] === 'string' ? values['work-root'] : null,
-    skillsRoot: typeof values['skills-root'] === 'string' ? values['skills-root'] : null,
+    workRoot:
+      typeof values['work-root'] === 'string' ? values['work-root'] : (fileSettings.workRoot ?? null),
+    skillsRoot:
+      typeof values['skills-root'] === 'string'
+        ? values['skills-root']
+        : (fileSettings.skillsRoot ?? null),
     asrRoot: typeof values['asr-root'] === 'string' ? values['asr-root'] : null,
-    asrModelBase: typeof values['asr-model-base'] === 'string' ? values['asr-model-base'] : null,
+    asrModelBase:
+      typeof values['asr-model-base'] === 'string'
+        ? values['asr-model-base']
+        : (fileSettings.asrModelBase ?? null),
     skillsMineRoot:
-      typeof values['skills-mine-root'] === 'string' ? values['skills-mine-root'] : null,
+      typeof values['skills-mine-root'] === 'string'
+        ? values['skills-mine-root']
+        : (fileSettings.skillsMineRoot ?? null),
     // ⚠️ 校验**严格**（与 --sandbox 同一个口径）：写错了就报错退出，而不是
     //    悄悄直连——"我以为走了加速器"与"我以为沙箱开着"是同一类假安全感。
     //    裸写旗标 ⇒ `DEFAULT_GITHUB_PROXY`（`fillOptionalValueFlag` 已经补好值）；
@@ -317,13 +348,22 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         ? { flagValue: values['github-proxy'] }
         : {},
     ),
-    skillListPath: typeof values['skills-catalog'] === 'string' ? values['skills-catalog'] : null,
+    skillListPath:
+      typeof values['skills-catalog'] === 'string'
+        ? values['skills-catalog']
+        : (fileSettings.skillsCatalogUrl ?? null),
     /** ★ 分批第 190 批：夹具专用（允许改内置 agent）。真实使用永远不带。 */
     skillScanDirs: parseSkillScanDirs(values['skill-scan-dirs']),
     allowBuiltinEdits: values['allow-builtin-edits'] === true,
     keepInterruptedWorkflows: values['keep-interrupted-workflows'] === true,
     /** ★ D349：调试视图（界面上显示短 id 等）。默认关。 */
     debug: values['debug'] === true,
+    /*
+     * GitHub token 的优先级：**环境变量 > 设置文件**（这里没有旗标——token 不该出现在
+     * 命令行里，`ps` 与 shell 历史都会记下来）。两处都没有就 null。
+     */
+    githubToken: process.env['AGENTDECK_GITHUB_TOKEN'] ?? fileSettings.githubToken ?? null,
+    settingsPath,
   }
 }
 
@@ -351,6 +391,10 @@ export const HELP = `agentdeck —— 本机 AI 工作台
       --asr-root <路径>    语音（离线口述）的落点（默认 ~/.agentdeck/asr：词表/设置/模型）。
       --asr-model-base <URL> 语音模型的上游基址（默认走内建回退链：代理 → 官方 release；给了就只用它）。
                         与安装根物理分离，平台自动 git commit（可回退）。
+      --settings <路径>  这台机器的设置文件（默认 ${DEFAULT_SETTINGS_FILE}）。
+                        里面放「源与路径」：skillsCatalogUrl / githubToken /
+                        asrModelBase / dataDir / workRoot / skillsRoot /
+                        skillsMineRoot。优先级：旗标 > 环境变量 > 该文件 > 默认值。
       --skills-catalog <url|path>  「本地安装清单」从哪儿取（技能页「从本地清单安装」
                         读的那份 JSON）。默认取本仓库 GitHub 上的
                         data/catalog/skills.json（raw 地址，**跟随 --github-proxy**）；
@@ -619,6 +663,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       asrRoot,
       ...(options.asrModelBase ? { asrModelBase: options.asrModelBase } : {}),
       ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
+      // ★ D462：token 来自环境变量或设置文件（命令行上不出现 token）
+      ...(options.githubToken ? { githubToken: options.githubToken } : {}),
       ...(options.allowBuiltinEdits ? { allowBuiltinEdits: true } : {}),
       ...(options.keepInterruptedWorkflows ? { keepInterruptedWorkflows: true } : {}),
       ...(options.debug ? { debug: true } : {}),
