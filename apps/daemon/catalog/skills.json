@@ -207,6 +207,108 @@
       "category": "security",
       "origin": "community",
       "summary": "主动找 bug（getsentry/skills 合集之一）"
+    },
+    {
+      "name": "系统化调试（Superpowers）",
+      "url": "https://github.com/obra/superpowers/tree/main/skills/systematic-debugging",
+      "category": "software",
+      "origin": "community",
+      "summary": "遇到 bug / 测试失败先走固定流程：复现 → 二分缩小 → 立假设 → 验证，不许直接猜着改"
+    },
+    {
+      "name": "测试先行（Superpowers）",
+      "url": "https://github.com/obra/superpowers/tree/main/skills/test-driven-development",
+      "category": "software",
+      "origin": "community",
+      "summary": "先写一个会失败的测试，再写实现（红 → 绿 → 重构）——把「我觉得改对了」换成「有测试证明改对了」"
+    },
+    {
+      "name": "收尾自检：先验证再宣布完成（Superpowers）",
+      "url": "https://github.com/obra/superpowers/tree/main/skills/verification-before-completion",
+      "category": "software",
+      "origin": "community",
+      "summary": "说「做完了 / 修好了」之前必须先跑验证命令并贴出输出——证据优先于断言（专治 AI 自我汇报"
+    },
+    {
+      "name": "浏览器实测 Web 应用（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/webapp-testing",
+      "category": "software",
+      "origin": "official",
+      "summary": "用 Playwright 真开浏览器操作页面：验证交互、截屏、读控制台报错——比看代码猜强",
+      "needs": "需要本机有 Node 与 Playwright（技能自带脚本，首次运行会下载浏览器）"
+    },
+    {
+      "name": "搭 MCP 服务器（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/mcp-builder",
+      "category": "software",
+      "origin": "official",
+      "summary": "把一个外部 API 包成 MCP 工具的完整套路：工具怎么切、错误怎么报、鉴权放哪",
+      "needs": "需要 Python（FastMCP）或 Node（MCP SDK）其中一套"
+    },
+    {
+      "name": "React 组合模式（Vercel）",
+      "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/composition-patterns",
+      "category": "software",
+      "origin": "community",
+      "summary": "用组合替代一堆 boolean props：复合组件、插槽、受控与非受控——给「组件越改越丑」止血"
+    },
+    {
+      "name": "多组件 Web 产物（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/web-artifacts-builder",
+      "category": "software",
+      "origin": "official",
+      "summary": "用 React + Tailwind + shadcn/ui 拼复杂前端产物（要状态、路由的那种），不是单文件 HTML",
+      "needs": "需要 Node 与 npm；首次会安装依赖"
+    },
+    {
+      "name": "头脑风暴（Superpowers）",
+      "url": "https://github.com/obra/superpowers/tree/main/skills/brainstorming",
+      "category": "planning",
+      "origin": "community",
+      "summary": "动手前先把选项摊开：逼出被忽略的方案与边界，再挑一条——写代码、办活动、装修都适用"
+    },
+    {
+      "name": "按计划执行（Superpowers）",
+      "url": "https://github.com/obra/superpowers/tree/main/skills/executing-plans",
+      "category": "planning",
+      "origin": "community",
+      "summary": "拿着已经写好的实施计划一步步做，并记清「改了什么、验证了什么」——与「计划先行」配对"
+    },
+    {
+      "name": "画布设计：海报 / 封面 / 信息图（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/canvas-design",
+      "category": "writing",
+      "origin": "official",
+      "summary": "产出 .png / .pdf 的静态视觉稿：先立一套「设计哲学」再画，不是套模板拼盒子"
+    },
+    {
+      "name": "品牌规范（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/brand-guidelines",
+      "category": "writing",
+      "origin": "official",
+      "summary": "把一套品牌配色与字体规范套到产物上，做出来「像一家的东西」",
+      "needs": "内置的是 Anthropic 自己的规范；换成自家品牌要改这份文件"
+    },
+    {
+      "name": "写作准则审稿（Vercel）",
+      "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/writing-guidelines",
+      "category": "writing",
+      "origin": "community",
+      "summary": "拿一份成文的写作准则逐条查稿子（语气、术语、句式），而不是「读起来还行」这种主观意见"
+    },
+    {
+      "name": "内部沟通文案（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/internal-comms",
+      "category": "writing",
+      "origin": "official",
+      "summary": "状态更新 / 事故报告 / 周报 / FAQ / 公司通知这类「对内说的话」，按固定格式写"
+    },
+    {
+      "name": "主题工厂：配色与字体主题（Anthropic 官方）",
+      "url": "https://github.com/anthropics/skills/tree/main/skills/theme-factory",
+      "category": "slides",
+      "origin": "official",
+      "summary": "10 套现成的配色/字体主题，套到幻灯片、文档、落地页上；也能当场生成一套新的"
     }
   ]
 }
