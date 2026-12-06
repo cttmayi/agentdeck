@@ -47,6 +47,20 @@ const ManifestItem = z.object({
   url: z.string().min(1).optional(),
   path: z.string().min(1).optional(),
   summary: z.string().optional(),
+  /**
+   * ★★ D456：**一条清单条目可以属于多个分组**（`categories` 数组）。
+   *
+   * 起因（使用者："一个 SKILL 可以在多个类里"）：分类的轴本来就不止一条——`pptx`
+   * 在**格式**上是 Office 四件套之一（该跟 docx/xlsx/pdf 一组），在**用途**上是
+   * 拿来讲的产物（该跟网页 / 图片式 deck 一组）；`canvas-design` / `brand-guidelines`
+   * / `theme-factory` 三条都是"给产物套视觉规范"，却因为产物不同分在三处。
+   * 硬要"一条只许一个组"就只能二选一，把另一半事实丢掉。
+   *
+   * `category`（单个字符串）仍然认——老的、使用者自己改过的清单不用动；
+   * 两个都给时以 `categories` 为准（下面 `categoriesOf()` 一处归一）。
+   */
+  categories: z.array(z.string().min(1)).optional(),
+  /** 旧写法，等于 `categories: [category]`。 */
   category: z.string().optional(),
   origin: z.enum(['official', 'community']).optional(),
   /** 装之前要说清的"还得自己准备什么"（如某个 API key）。 */
@@ -68,7 +82,12 @@ export interface SkillListEntry {
   /** 由取包规则算出（见文件头）——界面据此判断"装没装过"；也就是技能名（D236）。 */
   name: string
   summary: string
-  category: string
+  /**
+   * 它属于哪几个分组（至少一个）。★ D456：由 `category` 升级成数组——同一个技能
+   * 出现在多个组里是**事实**，不是重复：界面按它把同一条列进多个可折叠分组，
+   * 并在条目上标出"也属于哪些组"（否则使用者会以为要装两份）。
+   */
+  categories: string[]
   origin: 'official' | 'community'
   needs: string | null
   source: SkillListSource
@@ -110,6 +129,25 @@ function nameForPath(path: string): string {
   return toSkillName(base === 'SKILL.md' ? basename(dirname(path)) : base)
 }
 
+/**
+ * 一条清单条目的分组：`categories`（可多个）优先，旧写法 `category`（单个）兜底。
+ *
+ * ⚠️ 去重 + 空数组回落 `other` 都在这里做一次：界面按它分组，重复的 id 会让同一条
+ *   在**同一个组里出现两次**（看着像清单写重了），而空数组会让这条从界面上彻底消失。
+ */
+function categoriesOf(item: {
+  categories?: string[] | undefined
+  category?: string | undefined
+}): string[] {
+  const raw = item.categories ?? (item.category === undefined ? [] : [item.category])
+  const seen: string[] = []
+  for (const c of raw) {
+    const id = c.trim()
+    if (id !== '' && !seen.includes(id)) seen.push(id)
+  }
+  return seen.length > 0 ? seen : ['other']
+}
+
 /** 把清单里的一条变成 entry；坏条目返回原因（不抛整份——一条坏不该拖垮整张表）。 */
 function toEntry(item: unknown, index: number): SkillListEntry | { reason: string; path: string } {
   const parsed = ManifestItem.safeParse(item)
@@ -117,7 +155,7 @@ function toEntry(item: unknown, index: number): SkillListEntry | { reason: strin
     const issues = parsed.error.issues.map((i) => `${i.path.map(String).join('.') || '(根)'}：${i.message}`)
     return { path: `#${index + 1}`, reason: `条目格式不对（${issues.join('；')}）` }
   }
-  const { name, url, path, summary, category, origin, needs } = parsed.data
+  const { name, url, path, summary, categories, origin, needs } = parsed.data
   const label = name
   if ((url === undefined) === (path === undefined)) {
     return { path: label, reason: '条目要**恰好**有一个 url 或 path' }
@@ -128,7 +166,7 @@ function toEntry(item: unknown, index: number): SkillListEntry | { reason: strin
     return {
       name,
       summary: summary ?? '',
-      category: category ?? 'other',
+      categories: categoriesOf(parsed.data),
       origin: origin ?? 'community',
       needs: needs ?? null,
       source: url !== undefined ? { kind: 'url', value: url } : { kind: 'path', value: path! },

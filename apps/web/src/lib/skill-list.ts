@@ -42,14 +42,18 @@ export interface SkillListEntry {
   name: string
   summary: string
   /**
-   * 分组用的**机器值**（英文 id，如 `software` / `docs`）。
+   * 分组用的**机器值**（英文 id，如 `software` / `docs`），**可以多个**。
    *
    * ★ 界面按它把清单分成可折叠的几组。**显示名不在这里**——它是词表里的
    *   `skills.cat*`（D39：机器值一个字都不翻，翻译只加在为它配的标签上）；
    *   认不出的 id（清单比界面新）排到最后并原样显示那个 id。
-   *   daemon 侧缺省是 `other`（见 `skill-list.ts`），所以这里不会是空串。
+   *   daemon 侧保证至少一个（缺省 `['other']`，见 `skill-list.ts` 的 `categoriesOf`）。
+   *
+   * ★★ D456：从 `category: string` 升级成数组——一个技能属于多个组是**事实**
+   *   （`pptx` 既是 Office 格式、又是"拿来讲的产物"）。界面把同一条列进多个组，
+   *   并在条目上标出"也属于哪些组"，免得看成"要装两份"。
    */
-  category: string
+  categories: string[]
   /** 装之前还得自己准备什么（如某个 API key）；没有就是 null。 */
   needs: string | null
   source: SkillListSource

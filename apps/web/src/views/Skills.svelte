@@ -351,6 +351,14 @@
     'software',
     'docs',
     'slides',
+    /**
+     * ★★ D456（使用者："一个 SKILL 可以在多个类里……你可以根据此特性重新考虑分类"）：
+     *   **视觉与品牌**单独成组。原来 `canvas-design`（海报/封面/信息图）与
+     *   `brand-guidelines`（品牌规范）挤在「写作、创意 & 媒体」里，`theme-factory`
+     *   （配色主题）挤在「幻灯片」里——三条都是"给产物套视觉规范"，却因为产物不同
+     *   分在三处。**有了多组归属**之后它们可以同时出现在自己真正的归属和产物组里。
+     */
+    'visual',
     'research',
     'planning',
     'persona',
@@ -364,6 +372,7 @@
     software: 'skills.catSoftware',
     docs: 'skills.catDocs',
     slides: 'skills.catSlides',
+    visual: 'skills.catVisual',
     research: 'skills.catResearch',
     planning: 'skills.catPlanning',
     persona: 'skills.catPersona',
@@ -381,13 +390,35 @@
     entries: SkillListEntry[]
   }
 
-  /** 把清单条目按 category 分组，按 `CATEGORY_ORDER` 排、未知的垫底。 */
+  /**
+   * 这条条目**除了 `current` 这一组**还属于哪些组（显示成"也在 …"）。
+   *
+   * ★★ D456：一条属于多个组时，它在每个组里都会整行出现（含「安装」按钮）——
+   *   不标一句，使用者会以为"两个不同的东西都要装"。标出来之后读作：
+   *   「这条也在「文档 / 表格 / PDF」里」= 同一个技能，两处都能找到。
+   */
+  function alsoIn(entry: SkillListEntry, current: string): string[] {
+    return entry.categories.filter((c) => c !== current).map((c) => catLabel(c))
+  }
+
+  /**
+   * 把清单条目按 `categories` 分组，按 `CATEGORY_ORDER` 排、未知的垫底。
+   *
+   * ★★ D456：一条条目**可以进多个组**（`pptx` 既是 Office 格式、又是演示产物）。
+   *   同一条在几个组里就出现几次——这是事实，不是重复；条目上会标出"也属于哪些组"
+   *   （`alsoIn()`），否则使用者看到同一行两处都有「安装」会以为要装两份。
+   *
+   * ⚠️ 组内顺序 = 清单里的顺序（`entries` 是原数组），所以"某条在每组里排第几"
+   *   由清单自己决定，不在这里排序。
+   */
   function groupSkillList(entries: SkillListEntry[]): SkillGroup[] {
     const byCat = new Map<string, SkillListEntry[]>()
     for (const e of entries) {
-      const list = byCat.get(e.category)
-      if (list) list.push(e)
-      else byCat.set(e.category, [e])
+      for (const cat of e.categories) {
+        const list = byCat.get(cat)
+        if (list) list.push(e)
+        else byCat.set(cat, [e])
+      }
     }
     const known = CATEGORY_ORDER.filter((c) => byCat.has(c))
     const unknown = [...byCat.keys()].filter((c) => !CATEGORY_ORDER.includes(c)).sort()
@@ -970,6 +1001,8 @@
                     {#each group.entries as e (e.name)}
                       {@const local = $skills.find((x) => x.name === e.name)}
                       {@const state = catalogEntryState(local, { name: e.name, version: null })}
+                      <!-- ★ D456：这条还在别的哪些组里（同一条会在多个组各出现一次） -->
+                      {@const also = alsoIn(e, group.id)}
                       <tr>
                         <td>
                           <!--
@@ -983,6 +1016,9 @@
                               所以这里没有"本该显示什么"可补——要显示中文标题属于另一个决定。
                           -->
                           <code>{e.name}</code>
+                          {#if also.length > 0}
+                            <div class="faint fs-xs" data-also-in>{$t('skills.alsoIn', { list: also.join('、') })}</div>
+                          {/if}
                         </td>
                         <td>
                           <!-- ★ 来源是**安装方法**本身（GitHub 链接或本地路径），原样显示：

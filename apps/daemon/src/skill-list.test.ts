@@ -100,7 +100,7 @@ describe('★ 本地安装清单：name 与取包规则逐字相同', () => {
       assert.equal(e.summary, '')
       assert.equal(e.needs, null)
       assert.equal(e.origin, 'community')
-      assert.equal(e.category, 'other')
+      assert.deepEqual(e.categories, ['other'], '没有分类时回落 other（D456 起是数组）')
     } finally {
       await cleanup(dir)
     }
@@ -199,6 +199,50 @@ describe('★ 本地安装清单：坏条目进 skipped，整份文件坏掉才�
       await withManifest(dir, { schema: SKILL_LIST_SCHEMA, items: 'nope' }, async (path) => {
         await assert.rejects(() => loadSkillList(path), (err: Error) => /清单格式不对/.test(err.message))
       })
+    } finally {
+      await cleanup(dir)
+    }
+  })
+})
+
+describe('★★ D456：一条条目可以属于多个分组', () => {
+  /**
+   * 使用者："一个 SKILL 可以在多个类里……你可以根据此特性重新考虑分类"。
+   * 分类的轴本来就不止一条：`pptx` 在**格式**上属于 Office（该跟 docx/xlsx/pdf 一组），
+   * 在**用途**上是拿来讲的产物（该跟网页/图片 deck 一组）。硬要一条一个组就只能二选一。
+   */
+  test('`categories` 数组原样进 entry；重名去重；空数组回落 other', async () => {
+    const dir = await makeTempDir('skill-list-multi-category')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([
+          { name: 'ppt', url: 'https://github.com/o/r/tree/main/skills/pptx', categories: ['docs', 'slides'] },
+          { name: 'dup', url: 'https://github.com/o/r/tree/main/skills/dup', categories: ['slides', 'slides'] },
+          { name: 'empty', url: 'https://github.com/o/r/tree/main/skills/empty', categories: [] },
+        ]),
+        (path) => loadSkillList(path),
+      )
+      const byName = new Map(result.entries.map((e) => [e.name, e]))
+      assert.deepEqual(byName.get('pptx')?.categories, ['docs', 'slides'])
+      /* 同一个 id 写两遍不该让它在同一个组里出现两次（那看着像清单写重了） */
+      assert.deepEqual(byName.get('dup')?.categories, ['slides'])
+      /* 空数组会让这条从界面上彻底消失 ⇒ 回落 other，进「其它」组 */
+      assert.deepEqual(byName.get('empty')?.categories, ['other'])
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('旧写法 `category`（单个字符串）仍然认——使用者自己改过的清单不用动', async () => {
+    const dir = await makeTempDir('skill-list-legacy-category')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([{ name: 'old', url: 'https://github.com/o/r/tree/main/skills/old', category: 'docs' }]),
+        (path) => loadSkillList(path),
+      )
+      assert.deepEqual(result.entries[0]?.categories, ['docs'])
     } finally {
       await cleanup(dir)
     }

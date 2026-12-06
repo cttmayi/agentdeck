@@ -107,6 +107,11 @@ export const skillsText = {
     zh: '目录是公开的，但登录后才会用你的账号去取。可以在顶栏的「远端」里登录；或者直接用「从路径 / GitHub 安装」。',
     en: 'The catalog is public, but it is fetched with your account only once you sign in. Sign in under "Remote" in the top bar; or just use "Install from a path / GitHub".',
   },
+  /**
+   * ★★ D456：一条技能属于多个分组时，在条目上标出"也在哪几组"。
+   * 不标的话，同一个名字在两个组里各带一颗「安装」按钮，会被读成"要装两份"。
+   */
+  'skills.alsoIn': { zh: '也在：{list}', en: 'Also in: {list}' },
   'skills.colVersion': { zh: '版本', en: 'Version' },
   'skills.colSummary': { zh: '说明', en: 'Summary' },
   /*
@@ -155,13 +160,21 @@ export const skillsText = {
    * ★ emoji 与文字一起放在值里（两种语言同一份）：它只是个视觉锚点，不翻译。
    */
   'skills.catSoftware': { zh: '🧑💻 软件开发 & 工程', en: '🧑💻 Software & engineering' },
-  'skills.catDocs': { zh: '📄 文档 & 数据处理', en: '📄 Documents & data' },
+  /*
+   * ★★ D456：`docs` 的组名从「文档 & 数据处理」收紧成「文档 / 表格 / PDF」——
+   *   既然一条技能可以属于多个组（`pptx` 同时在 `docs` 与 `slides`），组名就该
+   *   说清"这一组是按**文件格式**列的"，而不是笼统的"文档类"。这样 `pptx` 出现在
+   *   两个组里读起来才不矛盾：一组是"它是 Office 格式"，一组是"它是拿来讲的"。
+   */
+  'skills.catDocs': { zh: '📄 文档 / 表格 / PDF', en: '📄 Docs / sheets / PDF' },
   'skills.catSlides': { zh: '🎞️ 幻灯片 & 演示', en: '🎞️ Slides & decks' },
   'skills.catResearch': { zh: '🔍 调研 & 分析', en: '🔍 Research & analysis' },
   'skills.catPlanning': { zh: '📊 项目管理 & 规划', en: '📊 Planning & project management' },
   'skills.catPersona': { zh: '🧑 角色蒸馏 & 人格模拟', en: '🧑 Persona & role-play' },
   'skills.catWriting': { zh: '✍️ 写作、创意 & 媒体', en: '✍️ Writing, creative & media' },
   'skills.catSecurity': { zh: '🛡️ 安全 & 运维', en: '🛡️ Security & ops' },
+  /** ★★ D456：视觉与品牌单独成组（画布设计 / 品牌规范 / 主题工厂）。 */
+  'skills.catVisual': { zh: '🎨 视觉与品牌', en: '🎨 Visual & brand' },
   'skills.catOther': { zh: '📦 其它', en: '📦 Other' },
   'skills.listEmpty': { zh: '本地清单里没有条目', en: 'The local list has no entries' },
   'skills.listEmptyHint': {
