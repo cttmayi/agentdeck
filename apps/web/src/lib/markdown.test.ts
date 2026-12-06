@@ -572,3 +572,36 @@ describe('★★ D469：markdown 链接里的相对路径并入同一套（应�
   })
 })
 
+describe('★★ D470：扩展名不再靠手写白名单（`.srt` / `.mp4` / `.xlsx` …）', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('带目录的路径：扩展名任意（使用者报的 `…/out/captions.srt`）', () => {
+    /**
+     * 使用者："为什么 `videos/skill-explainer/out/captions.srt` 没有被识别出来"。
+     * 根因：扩展名是一张**手写白名单**，`.srt`（还有 `.mp4` / `.xlsx` / `.woff2` …）不在里面，
+     * 于是整条路径根本不算路径。白名单永远追不上真实文件类型 ⇒ 改成"带目录的路径扩展名任意"。
+     */
+    for (const p of [
+      'videos/skill-explainer/out/captions.srt',
+      'out/video.mp4',
+      'dir/report.xlsx',
+      'assets/font.woff2',
+    ]) {
+      const out = renderMarkdown('看 `' + p + '`', opts)
+      assert.match(out, new RegExp(`data-file-path="${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), `${p} 应当可点`)
+    }
+  })
+
+  test('裸文件名仍按列表认（防 `Node.js` / `v1.2` 这类误伤），但补上了字幕与媒体类型', () => {
+    // 正文里：文档类裸名可点，代码类裸名不点
+    assert.match(renderMarkdown('看 captions.srt', opts), /data-file-path="captions\.srt"/)
+    assert.doesNotMatch(renderMarkdown('用 Node.js', opts), /file-link/)
+    // 行内代码里：`captions.srt` 这种媒体/字幕类型也认
+    assert.match(renderMarkdown('`out.mp4`', opts), /data-file-path="out\.mp4"/)
+  })
+
+  test('候选收集与渲染同一口径（否则 `.srt` 的"存不存在"永远不查）', () => {
+    assert.deepEqual(candidateFilePaths('`videos/x/out/captions.srt`'), ['videos/x/out/captions.srt'])
+  })
+})
+

@@ -94,8 +94,70 @@ export interface MarkdownOptions {
  * （那是往工作目录外面跑）。代码块与行内代码里的匹配走另一条路（见 `renderMarkdown`）：
  * 行内代码认（那是大家写路径最常见的姿势），代码块不认。
  */
-const FILE_PATH_EXT =
-  'md|markdown|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|ts|tsx|js|jsx|mjs|cjs|svelte|py|rb|go|rs|java|kt|sql|sh|bash|zsh|css|scss|html?|svg|png|jpe?g|gif|webp|pdf|zip'
+/**
+ * ★★ D470（使用者："为什么 `videos/skill-explainer/out/captions.srt` 没有被识别出来"）：
+ * 原来这里是一张**手写扩展名白名单**——`.srt`、`.mp4`、`.xlsx`、`.woff2` 之类没写进去的
+ * 一律不认。白名单永远追不上真实世界的文件类型，所以改成**两条不同的判据**：
+ *
+ *   · **带目录的路径**（`dir/…/name.ext`）：扩展名**任意**（1–12 位字母数字）。
+ *     路径里有 `/` 已经是很强的证据，再要求扩展名在白名单里得不偿失。
+ *   · **裸文件名**（第一层的 `SKILL.md`，D468）：仍然用列表，因为它太容易撞上普通词
+ *     （`Node.js`、`v1.2`）。行内代码里用得宽一些（同一条路径的证据更强），正文里只用文档类。
+ */
+const MEDIA_DOC_EXTS = [
+  // 文档 / 数据 / 代码
+  'md', 'markdown', 'mdx', 'txt', 'json', 'jsonl', 'ya?ml', 'toml', 'ini', 'log', 'csv', 'tsv',
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'svelte', 'vue', 'py', 'rb', 'go', 'rs', 'java', 'kt',
+  'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'lua', 'pl', 'r', 'jl', 'swift', 'scala', 'sql', 'sh',
+  'bash', 'zsh', 'fish', 'bat', 'ps1', 'css', 'scss', 'less', 'html?', 'svg', 'vue',
+  // 办公
+  'docx?', 'xlsx?', 'pptx?', 'key', 'numbers', 'pages', 'pdf', 'rtf', 'epub',
+  // 字幕 / 音视频（`.srt` 就是这一类——原来漏了）
+  'srt', 'vtt', 'ass', 'ssa', 'sub', 'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'gifv',
+  'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aiff',
+  // 图片 / 字体 / 压缩包
+  'png', 'jpe?g', 'gif', 'webp', 'bmp', 'tiff?', 'heic', 'avif', 'ico',
+  'woff2?', 'ttf', 'otf', 'eot', 'zip', 'tar', 'gz', 'tgz', '7z', 'rar',
+].join('|')
+
+/** 正文文字里认的**裸文件名**：只用文档/数据这一类（`Node.js` 那种不该变链接）。 */
+const DOC_EXTS = 'md|markdown|mdx|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|docx?|xlsx?|pptx?|pdf|srt|vtt|png|jpe?g|gif|svg|webp|sh'
+
+/**
+ * 一条"文件链接"的 HTML（D463 / D466 / D467 / D469）。
+ *
+ * 两种形态：
+ *   · **存在**（或还没校验过）：`<a>` 可点，点了交给页面（`data-file-path`）；
+ *   · **确认不存在**：`<span class="file-link is-missing">`，**不可点**、淡化、带 title。
+ *
+ * `href` 仍然保留（`target="_blank"`）：中键、右键"复制链接"、脚本未就绪时都能用。
+ */
+function fileLinkHtml(
+  path: string,
+  /** **已经转义好的**标签内容（行内代码那份带 `<code>`，普通文字那份就是文字）。 */
+  innerHtml: string,
+  filePaths: NonNullable<MarkdownOptions['filePaths']>,
+  /** ★ D467：`…/SKILL.md:129` 里的 129——页面据此在 `FileViewer` 里跳到那一行。 */
+  line: number | null = null,
+  /** ★ D469：`href` 可以另给（markdown 链接那条路已经算好了一个地址）。 */
+  hrefOverride: string | null = null,
+): string {
+  const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
+  if (filePaths.missing?.(path) === true) {
+    return (
+      `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
+      `${innerHtml}</span>`
+    )
+  }
+  return (
+    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr} target="_blank" rel="noreferrer noopener">` +
+    `${innerHtml}</a>`
+  )
+}
+
+/** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
+const FILE_PATH_MAX = 200
+
 /**
  * 路径后面的**行号后缀**：`path:12`、`path:12:5`、`path#L12`、`path#L12-L20`。
  *
@@ -114,65 +176,10 @@ function splitLineSuffix(text: string): { path: string; suffix: string; line: nu
   return { path: m[1] ?? '', suffix: m[2] ?? '', line: digits === null ? null : Number(digits[0]) }
 }
 
-/**
- * 一条"文件链接"的 HTML（D463 / D466 / D467）。
- *
- * 两种形态：
- *   · **存在**（或还没校验过）：`<a>` 可点，点了交给页面（`data-file-path`）；
- *   · **确认不存在**：`<span class="file-link is-missing">`，**不可点**、淡化、带 title。
- *     "看着能点、点了才知道没有"是使用者报的那个体验，所以这里让它当场看得出。
- *
- * `visible` 与 `path` 分开：带行号的写法（`…/SKILL.md:129`）显示原文、打开用去后缀的路径。
- */
-function fileLinkHtml(
-  path: string,
-  /** **已经转义好的**标签内容（行内代码那份带 `<code>`，普通文字那份就是文字）。 */
-  innerHtml: string,
-  filePaths: NonNullable<MarkdownOptions['filePaths']>,
-  /** ★ D467：`…/SKILL.md:129` 里的 129——页面据此在 `FileViewer` 里跳到那一行。 */
-  line: number | null = null,
-  /**
-   * ★ D469：`href` 可以另给（markdown 链接那条路已经算好了一个地址）。
-   * 不给就用 `filePaths.href(path)`。
-   */
-  hrefOverride: string | null = null,
-): string {
-  const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
-  if (filePaths.missing?.(path) === true) {
-    return (
-      `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
-      `${innerHtml}</span>`
-    )
-  }
-  // ⚠️ 仍然带 `target="_blank"`：`href` 是**兜底**（中键 / 复制链接 / 脚本未就绪），
-  //    左键由页面的点击委托接管（`event.preventDefault()`）。
-  return (
-    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr} target="_blank" rel="noreferrer noopener">` +
-    `${innerHtml}</a>`
-  )
-}
-
-/** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
-const FILE_PATH_MAX = 200
-
-/**
- * ★★ D468（使用者："在目录第一层的文件没有办法做到跳转到 FileViewer"）：
- * 路径**可以没有目录部分**——`SKILL.md`、`AGENTS.md`、`index.md` 就是工作目录第一层的
- * 文件。原来那条规则要求"至少一个 `/`"，于是第一层的文件一律不被识别成路径。
- *
- * 但"裸文件名"比"带目录的路径"更容易误伤：正文里的 `Node.js` / `vue.js` 也是一个
- * "名字 + 已知扩展名"。所以两处**分开判**：
- *   · **行内代码里**：允许全部扩展名（反引号已经把"这是个词条"说清楚了，模型写文件名
- *     十有八九也这么写）；
- *   · **正文文字里**：只允许**文档类**扩展名（下面那张表）——`Node.js` 这类就不至于
- *     被做成一个"找不到的文件"链接。
- */
-const DOC_EXTS = 'md|markdown|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|sh|pdf|png|jpe?g|gif|svg|webp'
-
-/** 路径本体（**带目录**）：`a/b.md`、`x/y/z.jsonl`。 */
-const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
-/** 裸文件名（第一层）：`SKILL.md`。 */
-const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
+/** 路径本体（**带目录**）：`a/b.md`、`videos/x/out/captions.srt`——扩展名任意。 */
+const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
+/** 裸文件名（第一层）：`SKILL.md`——扩展名要有出处（列表），否则 `Node.js` 会变链接。 */
+const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${MEDIA_DOC_EXTS})`
 /** 正文里认的裸文件名：只要文档类扩展名。 */
 const FILE_PATH_BARE_DOC_BODY = `[\\w.\\-]+\\.(?:${DOC_EXTS})`
 /**
@@ -183,7 +190,7 @@ const FILE_PATH_BARE_DOC_BODY = `[\\w.\\-]+\\.(?:${DOC_EXTS})`
  * 行因此被当成候选路径（D466 收候选时暴露的）。
  */
 const FILE_PATH_RE = new RegExp(`^(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_BODY})$`, 'i')
-/** 正文文字里扫（带目录的全认 + 裸名只看文档类）。 */
+/** 正文文字里扫（带目录的扩展名任意 + 裸名只看文档类）。 */
 const FILE_PATH_SCAN = new RegExp(
   `(?<![\\w/.\\-])(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_DOC_BODY})(?![\\w/.\\-])`,
   'gi',
