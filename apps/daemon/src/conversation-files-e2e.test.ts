@@ -281,6 +281,38 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     assert.equal(listing.exists, true)
   })
 
+  /**
+   * ★★ D466（使用者："路径的显示，你会真实判断文件是否存在吗"）：界面渲染路径时
+   * **不碰文件系统**（只判形状），所以存在性是**事后批量问一次**。这条接口就是那一次。
+   *
+   * 判据必须与 `…/file` **同一条路**——"这里说存在、点开却 404"是这个功能最容易的坏法，
+   * 所以这里两边都问一遍，要求答案一致。
+   */
+  test('★★ 批量存在的判断与 `…/file` 一致：在的答 true、不在的答 false', async () => {
+    const conv = await makeConversation()
+    await writeFile(join(conv.dir, '在.md'), '# 在\n')
+    await mkdir(join(conv.dir, 'sub'), { recursive: true })
+    await writeFile(join(conv.dir, 'sub', '也在.md'), '# 也在\n')
+
+    const qs = ['在.md', 'sub/也在.md', '不在.md', '../外面.md']
+      .map((p2) => `path=${encodeURIComponent(p2)}`)
+      .join('&')
+    const { status, body } = await json(`/api/conversations/${conv.id}/exists?${qs}`)
+    assert.equal(status, 200, JSON.stringify(body))
+    const answer = (body as { paths: Record<string, boolean> }).paths
+    assert.deepEqual(answer, {
+      '在.md': true,
+      'sub/也在.md': true,
+      '不在.md': false,
+      '../外面.md': false,
+    })
+    // 与真正打开那条路对一遍：说 true 的必须真能读到 200
+    const ok = await fetch(`${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('在.md')}`)
+    assert.equal(ok.status, 200, '回答 true 的路径，`…/file` 也该是 200')
+    const bad = await fetch(`${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('不在.md')}`)
+    assert.notEqual(bad.status, 200, '回答 false 的路径，`…/file` 不该是 200')
+  })
+
   test('★ 平台注入的（`.claude/**`、`.agentdeck/**`）被标出来', async () => {
     const conv = await makeConversation()
     await mkdir(join(conv.dir, '.claude/skills/x'), { recursive: true })

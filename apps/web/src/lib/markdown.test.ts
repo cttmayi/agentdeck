@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { escapeHtml, renderMarkdown, stripFrontmatter } from './markdown.ts'
+import { candidateFilePaths, escapeHtml, renderMarkdown, stripFrontmatter } from './markdown.ts'
 
 /**
  * Markdown 渲染。
@@ -427,3 +427,44 @@ describe('★★ D465：路径带行号后缀时只打开文件本身', () => {
     assert.match(out, /<\/a>:1/)
   })
 })
+
+describe('★★ D466：确认不存在的路径淡化、不可点', () => {
+  test('missing 说没这个文件 ⇒ 渲染成 <span>（不可点），文案仍在', () => {
+    const out = renderMarkdown('看 `vault/raw/a.md` 这份', {
+      html: 'off',
+      filePaths: { href: (r) => `#${r}`, missing: (r) => r === 'vault/raw/a.md' },
+    })
+    assert.doesNotMatch(out, /data-file-path/, '不该再有可点的标记')
+    assert.match(out, /class="file-link is-missing"/)
+    assert.match(out, /title="工作目录里没有这个文件"/)
+    assert.match(out, /vault\/raw\/a\.md/, '路径本身还要显示（能复制）')
+  })
+
+  test('没查过（missing 没给 / 返回 false）⇒ 照旧可点', () => {
+    const noCheck = renderMarkdown('看 `vault/raw/a.md`', {
+      html: 'off',
+      filePaths: { href: (r) => `#${r}` },
+    })
+    assert.match(noCheck, /data-file-path="vault\/raw\/a\.md"/)
+    const checked = renderMarkdown('看 `vault/raw/a.md`', {
+      html: 'off',
+      filePaths: { href: (r) => `#${r}`, missing: () => false },
+    })
+    assert.match(checked, /data-file-path="vault\/raw\/a\.md"/)
+  })
+})
+
+describe('★★ D466：候选路径收集（页面据此批量问一次存在性）', () => {
+  test('收行内代码与普通文字里的路径，去掉行号后缀、去重、按出现顺序', () => {
+    const text = '`a/b/SKILL.md:1` 与 a/b/SKILL.md 以及 raw/clips/x.md'
+    assert.deepEqual(candidateFilePaths(text), ['a/b/SKILL.md', 'raw/clips/x.md'])
+  })
+
+  test('代码块、URL、`..` 与绝对路径都不算候选（与渲染侧同一口径）', () => {
+    const text = '```\nvault/raw/b.md\n```\n见 https://github.com/a/b/c.md\n还有 ../x.md 与 /abs/y.md'
+    assert.deepEqual(candidateFilePaths(text), [])
+    // 没闭合的代码块：到末尾都算代码（渲染侧也一样）
+    assert.deepEqual(candidateFilePaths('```\nvault/raw/c.md'), [])
+  })
+})
+

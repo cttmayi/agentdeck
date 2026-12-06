@@ -73,7 +73,17 @@ export interface MarkdownOptions {
    *   · 这里**不碰文件系统**：形状对了就渲染成链接，存不存在由点击后的那条路去答
    *     （渲染期 stat 会让长回答卡住，而且"看起来能点却打不开"并不比"点了说找不到"好）。
    */
-  filePaths?: { href: (relPath: string) => string }
+  filePaths?: {
+    href: (relPath: string) => string
+    /**
+     * ★★ D466：这条路径**在工作目录里不存在**吗？
+     *
+     * 渲染期只做形状判断（不碰文件系统），所以"存在性"由调用方**事后批量**问一次，
+     * 再用这个回调告诉渲染器。说了不存在的那条：**淡化、不可点**（`<span>` 而不是
+     * `<a>`）——省得使用者点了才发现"没有这个文件"。
+     */
+    missing?: (relPath: string) => boolean
+  }
 }
 
 /**
@@ -86,13 +96,6 @@ export interface MarkdownOptions {
  */
 const FILE_PATH_EXT =
   'md|markdown|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|ts|tsx|js|jsx|mjs|cjs|svelte|py|rb|go|rs|java|kt|sql|sh|bash|zsh|css|scss|html?|svg|png|jpe?g|gif|webp|pdf|zip'
-const FILE_PATH_SOURCE = `(?<![\\w/.\\-])((?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT}))(?![\\w/.\\-])`
-/** 判一个片段用（**不带 `g`**：带 `g` 的 `.test()` 会记 `lastIndex`，第二次就错）。 */
-const FILE_PATH_RE = new RegExp(FILE_PATH_SOURCE)
-/** 扫一段文字用。 */
-const FILE_PATH_SCAN = new RegExp(FILE_PATH_SOURCE, 'g')
-const FILE_PATH_MAX = 200
-
 /**
  * 路径后面的**行号后缀**：`path:12`、`path:12:5`、`path#L12`、`path#L12-L20`。
  *
@@ -108,6 +111,50 @@ function splitLineSuffix(text: string): { path: string; suffix: string } {
   const m = LINE_SUFFIX_RE.exec(text)
   if (m === null) return { path: text, suffix: '' }
   return { path: m[1] ?? '', suffix: m[2] ?? '' }
+}
+
+/** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
+const FILE_PATH_MAX = 200
+
+/** 路径本体（**不含**边界断言）：`a/b.md`、`x/y/z.jsonl`。 */
+const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.(?:${FILE_PATH_EXT})`
+/**
+ * 判"**整段**是不是一条路径"（带 `^…$`）。
+ *
+ * ⚠️ 必须是整段匹配：第一版用"搜索"式的 `.test()`，于是 `\nvault/a.md\n` 这种
+ * 夹着换行的片段也过了（正则从中间找到一段路径就算命中）——代码块里那些被 ``` 包住的
+ * 行因此被当成候选路径（D466 收候选时暴露的）。
+ */
+const FILE_PATH_RE = new RegExp(`^(?:${FILE_PATH_BODY})$`)
+/** 扫一段文字用（前后不许接 `[\w/.-]`，所以 `https://…` 里的路径不会被咬出来）。 */
+const FILE_PATH_SCAN = new RegExp(`(?<![\\w/.\\-])(?:${FILE_PATH_BODY})(?![\\w/.\\-])`, 'g')
+
+/**
+ * 一条"文件链接"的 HTML（D463 / D466）。
+ *
+ * 两种形态：
+ *   · **存在**（或还没校验过）：`<a>` 可点，点了交给页面（`data-file-path`）；
+ *   · **确认不存在**：`<span class="file-link is-missing">`，**不可点**、淡化、带 title。
+ *     "看着能点、点了才知道没有"是使用者报的那个体验，所以这里让它当场看得出。
+ *
+ * `visible` 与 `path` 分开：带行号的写法（`…/SKILL.md:1`）显示原文、打开用去后缀的路径。
+ */
+function fileLinkHtml(
+  path: string,
+  /** **已经转义好的**标签内容（行内代码那份带 `<code>`，普通文字那份就是文字）。 */
+  innerHtml: string,
+  filePaths: NonNullable<MarkdownOptions['filePaths']>,
+): string {
+  if (filePaths.missing?.(path) === true) {
+    return (
+      `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
+      `${innerHtml}</span>`
+    )
+  }
+  return (
+    `<a class="file-link" href="${escapeHtml(filePaths.href(path))}" data-file-path="${escapeHtml(path)}">` +
+    `${innerHtml}</a>`
+  )
 }
 
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
@@ -229,10 +276,7 @@ function renderInline(text: string, options: MarkdownOptions): string {
       // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
       const { path } = splitLineSuffix(code)
       if (isRelativeFilePath(path)) {
-        return stash(
-          `<a class="file-link" href="${escapeHtml(options.filePaths.href(path))}" data-file-path="${escapeHtml(path)}">` +
-            `<code>${escapeHtml(code)}</code></a>`,
-        )
+        return stash(fileLinkHtml(path, `<code>${escapeHtml(code)}</code>`, options.filePaths))
       }
     }
     return stash(`<code>${escapeHtml(code)}</code>`)
@@ -274,10 +318,7 @@ function renderInline(text: string, options: MarkdownOptions): string {
     const linkify = options.filePaths
     work = work.replace(FILE_PATH_SCAN, (whole: string) => {
       if (!isRelativeFilePath(whole)) return whole
-      return stash(
-        `<a class="file-link" href="${escapeHtml(linkify.href(whole))}" data-file-path="${escapeHtml(whole)}">` +
-          `${escapeHtml(whole)}</a>`,
-      )
+      return stash(fileLinkHtml(whole, escapeHtml(whole), linkify))
     })
   }
 
@@ -453,4 +494,38 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
   // 白名单档的 `<br>` 占位在这里换成渲染器自己的 `<br>`（页面里的 `<br>` 只
   // 可能是渲染器生成的——占位符在转义之后才出现，输入里的 `<br>` 早已是文字）
   return html.join('\n').split(BR_PLACEHOLDER).join('<br>')
+}
+
+/**
+ * 正文里**可能**会被渲染成文件链接的那些路径（D466）。
+ *
+ * 用途：聊天页要把"这一条消息里的候选路径"批量问一次后端（存在性），而**不该为了
+ * 收集它们先渲染一遍**（渲染要跑完整个 Markdown 流程，而收集只需要两条正则）。
+ * 所以把识别规则放在这里共用——渲染与收集**同一处规则**，不会出现"收集到的和渲染出的
+ * 不是一个集合"。
+ *
+ * 只返回路径（去掉了行号后缀），不返回出现位置；顺序按出现顺序去重。
+ */
+export function candidateFilePaths(text: string): string[] {
+  const hits: Array<{ at: number; path: string }> = []
+  const push = (raw: string, at: number): void => {
+    const { path } = splitLineSuffix(raw)
+    if (isRelativeFilePath(path)) hits.push({ at, path })
+  }
+  // 行内代码（与渲染器 step ① 同一判据）
+  for (const m of text.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0)
+  /*
+   * 普通文字（与渲染器 step ③.5 同一判据）。代码块与行内代码先抹掉——与渲染侧一致
+   * （渲染时它们早已换成了占位符，不会被当成路径）。
+   */
+  const stripped = text
+    .replace(/^[ \t]*```[\s\S]*?^[ \t]*```/gm, (m) => ' '.repeat(m.length))
+    .replace(/```[\s\S]*$/, (m) => ' '.repeat(m.length)) // 没闭合的代码块：到末尾都算代码
+    .replace(/`[^`]+`/g, (m) => ' '.repeat(m.length))
+  for (const m of stripped.matchAll(FILE_PATH_SCAN)) push(m[0] ?? '', m.index ?? 0)
+  // 按出现位置排序（同一处出现两次只留一次）
+  hits.sort((a, b) => a.at - b.at)
+  const out: string[] = []
+  for (const hit of hits) if (!out.includes(hit.path)) out.push(hit.path)
+  return out
 }

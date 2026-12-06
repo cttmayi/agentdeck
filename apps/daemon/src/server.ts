@@ -242,6 +242,7 @@ import {
   listWorkDir,
   openWorkFile,
   parseByteRange,
+  resolveWorkFilePath,
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
@@ -6907,6 +6908,51 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '')
+      return
+    }
+
+    /**
+     * ── 这一批路径在工作目录里**存在吗**（★ D466）────────────────────────────
+     *
+     * 为什么要它：界面上"看起来像路径"的文字会被渲染成可点（D463），但那只是**形状
+     * 判断**——渲染期不碰文件系统（长回答里几十个路径 × 每次重渲染 = 几十次 stat）。
+     * 于是"存在性"只能事后问一次：这一条消息里的路径**批量**发过来，一次答完，
+     * 界面据此把不存在的那些淡化、变成不可点——"看着能点、点了才知道没有"正是
+     * 使用者报的那个体验。
+     *
+     * 判据与 `…/file` 那条**同一条路**（`resolveWorkFilePath`）：存在 ⇔ 那个端点会 200。
+     * 用同一个函数是刻意的——两处各写一套判断，迟早出现"这里说存在、点开却 404"。
+     *
+     * 上限 200 条：一次请求对应一条消息，正常远远用不到；给了上限是为了不让这个
+     * 端点成为一个"随便 stat 任意多路径"的入口。
+     */
+    const existsMatch = /^\/api\/conversations\/([^/]+)\/exists$/.exec(path)
+    if (req.method === 'GET' && existsMatch) {
+      const id = existsMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const raw = url.searchParams.getAll('path')
+      if (raw.length > 200) {
+        sendJson(res, 400, { error: '一次最多查 200 条路径' })
+        return
+      }
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const answer: Record<string, boolean> = {}
+      for (const one of raw) {
+        // 只收**相对路径**（与渲染侧同一套形状规则）；绝对路径/越界一律答"不存在"
+        answer[one] = await resolveWorkFilePath(dir, one)
+          .then(() => true)
+          .catch(() => false)
+      }
+      sendJson(res, 200, { paths: answer })
       return
     }
 

@@ -29,7 +29,7 @@
     type WorkDirFile,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
-  import { renderMarkdown } from '../lib/markdown.ts'
+  import { candidateFilePaths, renderMarkdown } from '../lib/markdown.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import {
@@ -166,6 +166,71 @@
    * （markdown 里那份约定，与后端 `resolveWorkFilePath()` 的校验一致）。
    */
   let pathViewer: WorkDirFile | null = null
+  /**
+   * ★★ D466：正文里那些路径**到底在不在工作目录里**。
+   *
+   * 渲染期只做形状判断（不碰文件系统）。存在性由这里**事后批量问一次**：
+   * 一条消息里的候选路径攒成一个请求（去抖 400ms，流式输出时不会每帧都发），
+   * 回来之后不存在的那些在正文里**淡化、变成不可点**——省得"看着能点、点了才知道没有"。
+   *
+   * 键 = `对话 id | 相对路径`（换对话不会串），值 = 存在与否。
+   * `pathVerifyTick` 只用来**触发重渲染**（渲染是纯函数，结果变了得让它重跑）。
+   */
+  const pathExists = new Map<string, boolean>()
+  let pathVerifyTick = 0
+  let pathVerifyTimer: ReturnType<typeof setTimeout> | null = null
+  let pathVerifyPending = false
+
+  /** 这些路径里，哪个已知**不存在**（只答"确认没有"的那种；没查过的照旧可点）。 */
+  function isMissingPath(rel: string): boolean {
+    // 让模板/渲染对 `pathVerifyTick` 产生依赖（legacy 反应式看不见 Map 的变化）
+    void pathVerifyTick
+    if (activeConversation === null) return false
+    return pathExists.get(`${activeConversation.id}|${rel}`) === false
+  }
+
+  /**
+   * 攒一攒再问：把所有轮次正文里**还没查过**的路径合成一次请求。
+   *
+   * ⚠️ 不能每条路径各发一次：一条长回答能有几十个路径（使用者那个 vault 对话就是），
+   * 几十个请求会把"只是看一眼回答"变成一串网络往返。
+   */
+  function schedulePathVerify(): void {
+    if (activeConversation === null) return
+    if (pathVerifyTimer !== null) clearTimeout(pathVerifyTimer)
+    pathVerifyTimer = setTimeout(() => {
+      pathVerifyTimer = null
+      void runPathVerify()
+    }, 400)
+  }
+
+  async function runPathVerify(): Promise<void> {
+    const conversation = activeConversation
+    if (conversation === null || pathVerifyPending) return
+    const wanted: string[] = []
+    for (const turn of activeTurns) {
+      if (!turn.output) continue
+      for (const rel of candidateFilePaths(turn.output)) {
+        if (!pathExists.has(`${conversation.id}|${rel}`)) wanted.push(rel)
+      }
+    }
+    if (wanted.length === 0) return
+    pathVerifyPending = true
+    try {
+      const qs = wanted.map((rel) => `path=${encodeURIComponent(rel)}`).join('&')
+      const answer = await api<{ paths: Record<string, boolean> }>(
+        `/api/conversations/${conversation.id}/exists?${qs}`,
+      )
+      for (const [rel, ok] of Object.entries(answer.paths)) {
+        pathExists.set(`${conversation.id}|${rel}`, ok)
+      }
+      pathVerifyTick += 1
+    } catch {
+      // 查不到就当"没查过"（路径照旧可点）——这条只是锦上添花，不该因此报错打断阅读
+    } finally {
+      pathVerifyPending = false
+    }
+  }
   let input = ''
   let sending = false
 
@@ -993,6 +1058,8 @@
   /** 相对时间的「现在」——每次响应式更新重算一遍（列表刷新时跟着走）。 */
   $: now = Date.now()
   $: actualWorkDir = detail?.workDir ?? null
+  // ★ D466：正文一变（流式输出/重新拉取）就排一次"这些路径存在吗"
+  $: if (activeTurns.length > 0) schedulePathVerify()
   /** 右栏有没有"可以说话的地方"：草稿态（还没说第一句）也算。 */
   $: activeOrDrafting = drafting || activeConversation !== null
 
@@ -1587,7 +1654,8 @@
     await refresh()
   }
 
-  function renderedFor(turn: ChatTurnView): string {
+  function renderedFor(turn: ChatTurnView, verifyTick = 0): string {
+    void verifyTick // 存在性查完要重渲染（legacy 反应式看不见函数体内的 Map）
     if (!turn.output) return ''
     /**
      * 相对路径一律指到 `/api/runs/:id/file?path=`（老行为），但**点击由页面接管**
@@ -1600,7 +1668,8 @@
       html: $markdownHtmlMode,
       resolveAsset: hrefOf,
       // ★ D463：正文里的文件路径（行内代码 + 普通文字）也做成可点
-      filePaths: { href: hrefOf },
+      // ★ D466：查过且确认为否的，渲染成不可点的淡化样式
+      filePaths: { href: hrefOf, missing: isMissingPath },
     })
   }
 
@@ -2149,7 +2218,7 @@
                 {#if turn.output}
                   <!-- ★ D463：正文里的文件路径可点（事件委托；`display: contents` 不改变排版） -->
                   <div class="bubble-link-host" onclick={onBubbleClick}>
-                    <ChatBubble role="agent" html={renderedFor(turn)} />
+                    <ChatBubble role="agent" html={renderedFor(turn, pathVerifyTick)} />
                   </div>
                 {:else if turn.status !== null && turn.status !== 'completed'}
                   <!-- ★ 状态走词表（`term.runStatus.*`），**不摊协议英文值**：

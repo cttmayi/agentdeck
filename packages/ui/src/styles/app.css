@@ -3499,6 +3499,30 @@ a > button { width: 100%; }
 
 .markdown p { margin: 0 0 var(--sp-3); }
 
+/**
+ * ★★ D463 / D466：正文里被识别成"文件路径"的那些片段。
+ *
+ * 两种：
+ *   · `.file-link`（`<a>`）—— 工作目录里**有**这个文件，可点（点了由页面用
+ *     `FileViewer` 打开，不是浏览器跳转）；
+ *   · `.file-link.is-missing`（`<span>`）—— 确认**没有**：淡化 + 虚线下划线 + 不可点。
+ *     写法仍在，方便复制；但不再假装能点开。
+ *
+ * 注意这里**不加** `text-overflow` 之类：路径本身就该完整显示（那正是使用者的诉求）。
+ */
+.file-link {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.file-link.is-missing {
+  color: var(--text-faint);
+  text-decoration-style: dashed;
+  cursor: default;
+}
+
 .markdown ul,
 .markdown ol {
     margin: 0 0 var(--sp-3);
