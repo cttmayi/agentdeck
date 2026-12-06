@@ -462,6 +462,52 @@
     </div>
   </section>
 
+  <!-- ══════════ 布局 ══════════ -->
+  <!-- ★ D176（使用者选的那件事）：宽度原来只有"拖过才知道能拖"，拖坏了也没有回去的路。
+       这一节把**全部可拖的位置**列出来，并给"恢复默认"（删存档，不是写一个新数字进去）。 -->
+  <section class="main-panel" data-set-layout>
+    <header class="main-panel-head">
+      <h2>{$t('settings.layoutHeading')}</h2>
+      {#if layout.some((row) => row.width !== null)}
+        <button type="button" class="btn btn--ghost btn--sm" onclick={resetAllLayout}
+          >{$t('settings.layoutResetAll')}</button
+        >
+      {/if}
+    </header>
+    <div class="main-panel-body">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>{$t('settings.layoutColWhere')}</th>
+              <th>{$t('settings.layoutColWidth')}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each layout as row (row.name)}
+              <tr>
+                <td>{$t(row.labelId)}</td>
+                <td class="fs-xs faint">
+                  {row.width === null ? $t('settings.layoutDefault') : `${row.width}px`}
+                </td>
+                <td class="layout-action">
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    disabled={row.width === null}
+                    onclick={() => resetLayout(row.name)}>{$t('settings.layoutReset')}</button
+                  >
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">{$t('settings.layoutHint')}</p>
+    </div>
+  </section>
+
   <!-- ══════════ 日志与导出 ══════════ -->
   <!--
     ★★ D449（使用者："去掉设置中的「成本」页"）：这一卡原来叫「成本」，里面装着四样东西
@@ -606,52 +652,6 @@
     </div>
   </section>
 
-  <!-- ══════════ 布局 ══════════ -->
-  <!-- ★ D176（使用者选的那件事）：宽度原来只有"拖过才知道能拖"，拖坏了也没有回去的路。
-       这一节把**全部可拖的位置**列出来，并给"恢复默认"（删存档，不是写一个新数字进去）。 -->
-  <section class="main-panel" data-set-layout>
-    <header class="main-panel-head">
-      <h2>{$t('settings.layoutHeading')}</h2>
-      {#if layout.some((row) => row.width !== null)}
-        <button type="button" class="btn btn--ghost btn--sm" onclick={resetAllLayout}
-          >{$t('settings.layoutResetAll')}</button
-        >
-      {/if}
-    </header>
-    <div class="main-panel-body">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>{$t('settings.layoutColWhere')}</th>
-              <th>{$t('settings.layoutColWidth')}</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each layout as row (row.name)}
-              <tr>
-                <td>{$t(row.labelId)}</td>
-                <td class="fs-xs faint">
-                  {row.width === null ? $t('settings.layoutDefault') : `${row.width}px`}
-                </td>
-                <td class="layout-action">
-                  <button
-                    type="button"
-                    class="btn btn--ghost btn--sm"
-                    disabled={row.width === null}
-                    onclick={() => resetLayout(row.name)}>{$t('settings.layoutReset')}</button
-                  >
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-      <p class="hint">{$t('settings.layoutHint')}</p>
-    </div>
-  </section>
-
   <!-- ══════════ 远端能力 ══════════ -->
   <section class="main-panel" data-set-remote>
     <header class="main-panel-head">
@@ -746,18 +746,17 @@
 </div>
 
 <style>
-  /* 设置页布局（页面专属；控件样式在 app.css，见 ui-style.md §2） */
-  /* ★ 2026-11（使用者拍板"分左右 2 列"）：固定两列——三卡排法为
-     通用 | 成本 第一行，远端能力（登录表单 + 同步说明，内容最多）跨满整行。 */
-  /* ★ D174：`.set-card` / `.set-block` 两套页面私有的样式已删——卡片改用全局 `.main-panel`
-     （与三个设置面板同一个壳），分段改用全局 `.drawer-section`（面板里那 9 段同一个定义）。
-     ★ D179：`.set-grid` 也删了——两列网格是全局 `.card-grid`（关于页那份逐字相同，两份并成一份）。
-     这里只剩**页面自己的摆放**（哪张卡跨行），符合"页面只决定放什么、放在哪"。 */
+  /* 设置页布局（页面专属；控件样式在 app.css，见 ui-style.md §2）。
+     ★ 2026-11（使用者拍板"分左右 2 列"）：固定两列。
+     ★★ D451（使用者："整个设置的布局你重新调整一下"）：原来排成
+        「通用 | 日志与导出」/「工作目录 |（空）」/「布局」（跨满整行）/「远端能力」（跨满整行）。
+        那个**空右半**是"布局跨满行"造成的，而布局只是一张三列小表；`.card-grid` 又是
+        `align-items: start`（卡片各按自己的内容高、不互相拉平），所以**高矮相近的两张该配一对**：
+          · 第一行 通用 | 布局        —— 都在说"这台机器怎么表现"，都是短卡；
+          · 第二行 日志与导出 | 工作目录 —— 都在说"盘上攒下的东西怎么清"，也相近；
+          · 第三行 远端能力（跨满整行） —— 唯一的大表单 + 长说明。
+     页面只负责**这个摆放**；卡片壳与网格分别来自 `.main-panel` / `.card-grid`（D174 / D179）。 */
   [data-set-remote] {
-    grid-column: 1 / -1;
-  }
-  /* 布局那一节是一张"位置 / 宽度 / 动作"的表，短——跨满整行，别在右边留一个空格子 */
-  [data-set-layout] {
     grid-column: 1 / -1;
   }
   /* 最后一列（恢复默认）贴右缘：每行的按钮竖着对齐，不跟着位置名长短跑 */

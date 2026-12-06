@@ -1698,12 +1698,13 @@
               现在**用同一个 `.skill-picker`**、同一套选项，只是勾选框 `disabled`：
               勾着的就是平台替它挂的。骨架对齐 + "它挂了什么"仍然一眼看得见。
           -->
-          {#if shownSkills.length > 0}
+          {#if shownSkills.length > 0 || localPickable.length > 0}
             <div class="skill-picker" class:locked={readOnly} data-skill-picker-locked={readOnly}>
               {#each shownSkills as s (s.id)}
                 <label class="skill-option">
                   <input
                     type="checkbox"
+                    value={s.id}
                     checked={isMounted(s.id)}
                     disabled={readOnly}
                     onchange={() => toggleSkill(s.id)}

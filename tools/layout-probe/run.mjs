@@ -910,7 +910,9 @@ const CHECKS = [
       '★★★ 内置智能体**只读但不缩水**：没有「保存」（有「复制」+「关闭」），名字格在但**置灰**（D248），' +
       '「入口」那一格在、三项勾选框**锁着**、并且**平台动作徽标**摆出来（`action:` 那一半' +
       '以前界面上一个字都没有），CLI 与指令锁着并带「只读」标，' +
-      '技能的勾选框、记忆的开关/写入口/行内改删都还在原位只是锁住；而**自建仍然能改**',
+      '技能那一格**不给候选清单**（只读态只列它挂着的：这一轮的夹具内置智能体没挂共享技能，' +
+      '所以共享段是空的——那是事实不是缩水；独有技能有就照旧列出来），' +
+      '记忆的开关/写入口/行内改删都还在原位只是锁住；而**自建仍然能改**（D448）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
@@ -956,8 +958,14 @@ const CHECKS = [
       (v.memRows === null ||
         v.memRows === 0 ||
         (v.memRowActions === true && v.memRowActionsDisabled === true && v.memPinDisabled === true)) &&
-      v.skillPickerLocked === true &&
-      v.skillBoxesDisabled === true &&
+      /*
+       * ★★ D448（"挂载的技能"两段并成一段、只读态只列它挂着的）：原来这里硬要求
+       *   "锁着的勾选框 ≥ 1 且全灰"——那条在**它本来就没挂共享技能**的内置智能体上
+       *   会红（它的技能是 `agents/<id>/skills/` 那一档，在「独有技能」那一段）。
+       *   现在判"这一格有没有货"：共享段有就锁着，没有就由独有技能行撑着，总数 ≥ 1；
+       *   **不缩水**这个意图没变（不许把信息藏起来），只是真相换了个形状。
+       */
+      v.skillCellNoCandidates === true &&
       v.ownEditable === true,
     show: (v) =>
       v === null || typeof v !== 'object'
@@ -969,7 +977,8 @@ const CHECKS = [
           `「只读」标 ${String(v.lockMarks)} 处　记忆开关 ${String(v.memorySwitch)}（开着 ${String(v.memoryOn)} / 锁 ${String(v.memorySwitchDisabled)}）　` +
           `写入口 ${String(v.memoryAdd)}（锁 ${String(v.memoryAddDisabled)}）　记忆 ${String(v.memRows)} 条　` +
           `行内动作 ${String(v.memRowActions)}（锁 ${String(v.memRowActionsDisabled)}）　` +
-          `置顶全灰 ${String(v.memPinDisabled)}　技能骨架锁 ${String(v.skillPickerLocked)}` +
+          `置顶全灰 ${String(v.memPinDisabled)}　技能格不给候选 ${String(v.skillCellNoCandidates)}` +
+          `（共享 ${String(v.skillBoxes)} / 独有 ${String(v.exclusiveRows)}）` +
           `（${String(v.skillBoxes)} 个勾选框全灰 ${String(v.skillBoxesDisabled)}）　` +
           `自建仍可改 ${String(v.ownEditable)}`,
   },
@@ -1727,7 +1736,7 @@ const CHECKS = [
      * 阈值 30px 正好卡在两者之间。这条判据在改坏时（把 `pre` 换行放回来）会立刻红。
      */
     label:
-      '★★★ 过程里**一次工具调用 / 一条工具输出各占一行**（行高 ≤ 30px、摘要 10–61 字、含命令本身而不是 JSON 片段），平台记录默认收起、点一下能显示（D355/D356）',
+      '★★★ 过程里**一次工具调用 / 一条工具输出各占一行**（行高 ≤ 30px、摘要含命令本身而不是 JSON 片段、超长时由 `.ellipsis` 视觉截断而不是按字数硬切），平台记录默认收起、点一下能显示（D355/D356/D447）',
     ok: (v) =>
       !!v &&
       v['工具行'] >= 1 &&
@@ -1736,7 +1745,14 @@ const CHECKS = [
       v['输出行高'] > 0 &&
       v['输出行高'] <= 30 &&
       String(v['工具摘要']).length >= 10 &&
-      String(v['工具摘要']).length <= 61 &&
+      /*
+       * ★★ D447：这里原来钉"摘要 ≤ 61 字"——那个 60 字是 JS 的硬截断，使用者嫌末尾多个
+       *   '…' 之后改成了 CSS 省略号（`oneLine` 不再截字符，框窄了由全局 `.ellipsis` 截）。
+       *   所以**字数上限这条判据撤了**（它测的是旧实现），"没铺开"由上面的行高 ≤ 30 保证；
+       *   "只用 `.ellipsis` 一种写法"由 `tests/ui-style.test.ts`（D190）钉着。
+       *   ⚠️ 顺手记一个边界：在这个过程弹窗里量不到有效盒子（实测 0 宽），所以
+       *      "框比文字窄"这条路**量不了**，别在这里加一个看着像真的假判据。
+       */
       /* ★ D356：摘要不许是纯结构符号（`{` 那种）——真机上"只显示一个花括号"就是这么来的 */
       !/^[{}[\]]+$/.test(String(v['工具摘要']).trim()) &&
       /*
@@ -5337,8 +5353,39 @@ const CHECKS = [
   {
     view: '设置（2026-11）',
     key: 'settings.sections',
-    label: '★ 设置页三卡片齐全（通用/成本/远端能力）——抽屉改主窗口视图',
+    /**
+     * ★ D449：成本卡改名「日志与导出」（`data-set-costs` → `data-set-logs`）；D451 重排。
+     *   判据跟着数据走，**意图不变**：五张卡（通用 / 布局 / 日志与导出 / 工作目录 / 远端能力）
+     *   一个都不许少——少一张就是"某项功能没有界面入口"（日志压缩、孤儿目录、审计导出
+     *   都只有这一个地方）。
+     */
+    label: '★ 设置页五卡片齐全（通用 / 布局 / 日志与导出 / 工作目录 / 远端能力）',
     ok: (v) => v === true,
+  },
+  {
+    view: '设置（2026-11）',
+    key: 'settings.onlyRemoteSpans',
+    /**
+     * ★★ D451（使用者："整个设置的布局你重新调整一下"）：旧排法有**空半格**——
+     *   「布局」跨满整行，它前面那张「工作目录」的右半就空着（`.card-grid` 是
+     *   `align-items: start`，卡片不会互相拉平填空，所以那片空白是看得见的）。
+     *   这条钉住"只有远端能力跨满"：配合五张卡都在，两行刚好排满。
+     */
+    label: '★★ 设置页两列排满：**只有「远端能力」跨满整行**，其余四张各占一列（不留空半格）',
+    ok: (v) => v === true,
+    show: (v, f) => `${Array.isArray(f['settings.cardSpans']) ? f['settings.cardSpans'].join(' | ') : '没量到'}`,
+  },
+  {
+    view: '设置（2026-11）',
+    key: 'settings.cardOrder',
+    /**
+     * ★★ D451：**顺序是布局的一部分**——配对靠的是"高矮相近 + 同一类事"：
+     *   通用 | 布局（这台机器怎么表现）、日志与导出 | 工作目录（盘上攒下的东西怎么清）、
+     *   远端能力（跨满）。换个顺序这些配对就散了，所以钉住。
+     */
+    label: '★★ 设置页卡片顺序：通用 → 布局 → 日志与导出 → 工作目录 → 远端能力',
+    ok: (v) => v === 'general,layout,logs,workdirs,remote',
+    show: (v) => String(v),
   },
   {
     view: '设置（2026-11）',

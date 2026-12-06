@@ -1333,6 +1333,15 @@
           const ta = d().querySelector('#agent-instructions')
           const memRows = [...d().querySelectorAll('[data-mem-row]')]
           const skillBoxes = [...d().querySelectorAll('.card.agent-card .skill-picker input')]
+          /*
+           * ★★ D448（使用者："内置智能体 和 自建智能体，挂载的技能的显示不一样呢，不共代码？"）：
+           *   **只读态现在只列它真挂着的共享技能**（候选清单只给能勾的人）。所以"内置这一格
+           *   锁着几个勾选框"这件事**可能一个都没有**——那不是缩水，是事实（它的技能走
+           *   `agents/<id>/skills/` 那一档，在「独有技能」那一段里）。
+           *   判据因此换成 `skillCellNotShrunk`：**这一格至少要有货**——共享段（有就锁着）
+           *   或者独有技能行，两样加起来 ≥ 1。
+           */
+          const exclusiveRows = d().querySelectorAll('[data-exclusive-list] [data-exclusive-row]').length
           const out = {
             found: true,
             headLabels: labels,
@@ -1402,6 +1411,15 @@
             skillPickerLocked: d().querySelector('[data-skill-picker-locked]') !== null,
             skillBoxes: skillBoxes.length,
             skillBoxesDisabled: skillBoxes.length > 0 && skillBoxes.every((b) => b.disabled === true),
+            exclusiveRows,
+            /*
+             * ★★ D448 的核心断言：**只读态不给候选清单**。
+             *   旧渲染把"库里全部技能"摆成一列，没挂的一个都不勾（这份夹具的内置智能体
+             *   正是这种情况）——那一格当时问的是"你可以挂什么"，而它根本不能挂。
+             *   现在只列它真挂着的：锁着的勾选框**必须全是勾上的**（未勾 = 又变成候选清单了）。
+             */
+            skillCellNoCandidates:
+              skillBoxes.length === 0 || skillBoxes.every((b) => b.checked === true),
             // ⑦ 另一半：自建 agent 必须还是能改的（用「助手」，它一定不是内置）
             ownEditable: false,
           }
@@ -7643,12 +7661,44 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           } else {
             click(settingsIcon)
             const opened = await until(() => !!d().querySelector('[data-set-general]'), 60)
-            // ★ 2026-11：设置页三卡片（通用/成本/远端能力）都在、第一条就是卡片、
-            //    没有遮罩（主窗口视图不是浮层）
-            facts['settings.sections'] =
-              !!d().querySelector('[data-set-general]') &&
-              !!d().querySelector('[data-set-costs]') &&
-              !!d().querySelector('[data-set-remote]')
+            /*
+             * ★ 2026-11：设置页卡片都在、第一条就是卡片、没有遮罩（主窗口视图不是浮层）。
+             * ★★ D449 改名（成本卡 → 日志与导出卡，`data-set-costs` → `data-set-logs`）、
+             *    D451 重排 ⇒ 判据跟着数据走，但**意图不变**：这五张卡一个都不许少。
+             * ⚠️ 只检查"在不在"，顺序另有一条（`settings.cardOrder`）——两件事分开量，
+             *   出问题才看得出是"少了一张"还是"排错了"。
+             */
+            const SET_CARD_SEL = {
+              general: '[data-set-general]',
+              layout: '[data-set-layout]',
+              logs: '[data-set-logs]',
+              workdirs: '[data-set-workdirs]',
+              remote: '[data-set-remote]',
+            }
+            facts['settings.sections'] = Object.values(SET_CARD_SEL).every(
+              (sel) => d().querySelector(sel) !== null,
+            )
+            /*
+             * ★★ D451：**两列排法不许留空半格**。
+             *
+             * 旧排法里「布局」卡跨满整行，于是它前面那张「工作目录」右半是空的——
+             * 使用者看到的是一片空白（`.card-grid` 是 `align-items: start`，卡片不会
+             * 被拉平填空）。现在只有「远端能力」跨满，其余四张各占一列，两行刚好排满。
+             * 判据：卡的总数 vs "跨行卡" 的个数 —— 两列网格里，行数 = ceil((总数-跨行)/2) + 跨行；
+             * 这里直接钉住**只有一张跨行**，配合"五张卡都在"就等于两行排满。
+             */
+            const setCards = [...d().querySelectorAll('.card-grid .main-panel')]
+            facts['settings.cardSpans'] = setCards.map((c) => cs(c).gridColumn)
+            facts['settings.onlyRemoteSpans'] =
+              setCards.length === Object.keys(SET_CARD_SEL).length &&
+              setCards.filter((c) => cs(c).gridColumn !== 'auto').length === 1 &&
+              cs(d().querySelector('[data-set-remote]')).gridColumn === '1 / -1'
+            facts['settings.cardOrder'] = setCards
+              .map((c) => {
+                const hit = Object.entries(SET_CARD_SEL).find(([, sel]) => c.matches(sel))
+                return hit ? hit[0] : '?'
+              })
+              .join(',')
             // ★ 2026-11（使用者拍板"分左右 2 列"）：三卡两列——远端卡跨满整行
             const setGrid = d().querySelector('.card-grid')
             facts['settings.twoColumns'] = !!(
@@ -9824,6 +9874,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const 工具行高 = h(rowEl('.log-text.tool_use'))
           const 输出行高 = h(rowEl('.log-text.tool_result'))
           const 工具摘要 = body ? (body.querySelector('.tool-arg')?.textContent ?? '').trim() : ''
+          /*
+           * ★★ D447（使用者："我指的一行后面的 '…'"）：摘要原来由 JS 按 60 字硬截断，
+           *   现在**不截字符**，交给全局 `.ellipsis` 压成一行（宽处用满、窄处截）。
+           *
+           * ⚠️ 这一条**不再量"框比文字窄"**：实测在这个过程弹窗里量到的盒子宽度是 0
+           *   （`scrollWidth 0 / clientWidth 0`，`textOverflow` 读到空串），即"没有任何
+           *   有效盒子"——这种测量只会产出假事实（看着像"没被截断"）。宁可**不量**，
+           *   也不留一个可被误读的事实。截断这件事由两处钉着：
+           *     · `tests/ui-style.test.ts`（D190）：**截断的长文字只有 `.ellipsis` 一个写法**，
+           *       组件里写第二套 `text-overflow` 会红；
+           *     · 下面那两条**行高 ≤ 30px**：它证明的是"这一行没有折行铺开"（真正的意图）。
+           */
           /*
            * ★★ D371（使用者："展开按钮在右侧，展开后收起按钮跑到左侧最下…位置要保持
            *   在右侧最上的位置"）：量**同一个按钮**在收起/展开两态下的位置——

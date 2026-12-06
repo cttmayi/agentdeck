@@ -884,13 +884,27 @@
   }
 
   /**
-   * ⚠️ `.ellipsis` 那几行写的是 `max-width` / `overflow`——**行内非置换元素上它们不生效**
-   *   （没有盒子可裁）。tool_use 的摘要本来就在 flex 行里（会被 blockify），但 tool_result
-   *   的折叠预览是纯行内 span，得显式块级化，否则 `nowrap` 会让它横向溢出日志栏。
-   *   三件套仍归全局那一条规则，这里只补 `display`。
+   * tool_result 的折叠预览：**与 tool_use 同一套排法**（这一行也要能容下右边的展开按钮）。
+   *
+   * ⚠️ 两处都不是"随手加的"：
+   *   · `.ellipsis` 的三件套（nowrap / hidden / ellipsis）在**行内非置换元素上不生效**
+   *     （没有盒子可裁），所以预览要块级化——作为 flex 子项已经会被 blockify，这里
+   *     显式写出来是为了不依赖"父元素恰好是 flex"这个巧合；
+   *   · ★ 探针实测踩到的（`chat.turnDetailCompact` 的「输出行高」从 22 变 37）：预览
+   *     不截字符之后它的 max-content 有整段输出那么宽，`.log-text.tool_result` 作为
+   *     `.log-body`（flex-wrap）的子项就会被撑到**整行宽**，右边那颗「展开」被挤到下一行
+   *     ——一次工具输出变成两行高。所以这一格自己也要能**跟着让位**：容器 `flex: 1 1 auto`
+   *     + `min-width: 0`，预览再 `flex: 1 1 auto`，截断交给全局 `.ellipsis`。
    */
+  .log-text.tool_result {
+    display: flex;
+    align-items: baseline;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   .log-text.tool_result > .ellipsis {
-    display: block;
+    flex: 1 1 auto;
   }
 
   /**
