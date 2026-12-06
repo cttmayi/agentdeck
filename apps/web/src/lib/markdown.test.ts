@@ -633,3 +633,48 @@ describe('★★ D478：围栏代码之后的行内代码路径也要进候选�
   })
 })
 
+describe('★★ D482：Windows 的反斜杠路径也能点（识别时两种都收，地址一律 `/`）', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('行内代码 `scripts\\tts.py` ⇒ 可点，地址是 `scripts/tts.py`，**显示保留原文**', () => {
+    /**
+     * 使用者："FileViewer 显示是否无法和 windows 兼容"。查证：树/打开那条链路早就用 `/`
+     * （daemon 的对外契约），但"正文里认路径"这一层只认 `/`——于是 Windows 上 agent 写的
+     * `scripts\tts.py`（这是常态）一律不可点，连存在性都不查。
+     */
+    const out = renderMarkdown('见 `scripts\\tts.py`', opts)
+    assert.match(out, /data-file-path="scripts\/tts\.py"/, '地址里必须是 `/`')
+    assert.match(out, /<code>scripts\\tts\.py<\/code>/, '显示保留作者写的反斜杠')
+  })
+
+  test('反斜杠 + 行号：`vault\\raw\\a.md:12` ⇒ 地址 `vault/raw/a.md`、行号 12', () => {
+    const out = renderMarkdown('见 `vault\\raw\\a.md:12`', opts)
+    assert.match(out, /data-file-path="vault\/raw\/a\.md"/)
+    assert.match(out, /data-file-line="12"/)
+  })
+
+  test('正文文字里的反斜杠路径也可点（不只是行内代码）', () => {
+    assert.match(renderMarkdown('见 scripts\\tts.py', opts), /data-file-path="scripts\/tts\.py"/)
+  })
+
+  test('markdown 链接里的反斜杠同样归一（作者在 Windows 上写的那种）', () => {
+    const out = renderMarkdown('[说明](vault\\raw\\a.md)', opts)
+    assert.match(out, /data-file-path="vault\/raw\/a\.md"/)
+  })
+
+  test('★ 绝对路径一律不认：`C:\\Users\\…` 与 `\\..` 穿越都不做成链接', () => {
+    // 绝对路径指到工作目录外面，"打开文件"根本到不了那儿
+    assert.doesNotMatch(renderMarkdown('见 `C:\\Users\\ling\\a.md`', opts), /file-link/)
+    assert.doesNotMatch(renderMarkdown('见 `\\\\server\\share\\a.md`', opts), /file-link/)
+    // `..\..` 也是往工作目录外面跑（两种分隔符都要拦）
+    assert.doesNotMatch(renderMarkdown('见 `..\\..\\x.md`', opts), /file-link/)
+  })
+
+  test('候选收集与渲染同一口径：反斜杠归一后再去重', () => {
+    assert.deepEqual(candidateFilePaths('`scripts\\tts.py` 与 `vault\\raw\\a.md`'), [
+      'scripts/tts.py',
+      'vault/raw/a.md',
+    ])
+  })
+})
+

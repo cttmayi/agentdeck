@@ -176,8 +176,19 @@ function splitLineSuffix(text: string): { path: string; suffix: string; line: nu
   return { path: m[1] ?? '', suffix: m[2] ?? '', line: digits === null ? null : Number(digits[0]) }
 }
 
-/** 路径本体（**带目录**）：`a/b.md`、`videos/x/out/captions.srt`——扩展名任意。 */
-const FILE_PATH_BODY = `(?:[\\w.\\-]+/)+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
+/**
+ * ★★ D482（使用者："之前开发的 FileViewer 显示是否无法和 windows 兼容"）：
+ * **分隔符两种都认**（`/` 与 `\`）。
+ *
+ * 为什么：Windows 上的 agent 写路径就是 `scripts\tts.py` 这个样子，而识别只用 `/`
+ * 的话它们**一律不可点**（实测：连候选都收不到，存在性也就从来不查）。
+ * 约定：**认的时候两种都收，往下走之前统一成 `/`**（`normalizeSeparators()`）——
+ * daemon 的对外契约本来就是 `/`（`platform-compat.md` §4），所以 `href`、
+ * `data-file-path`、候选、`exists` 请求里都只出现 `/`。
+ */
+const SEP = '[\\\\/]'
+/** 路径本体（**带目录**）：`a/b.md`、`videos\x\out\captions.srt`——扩展名任意。 */
+const FILE_PATH_BODY = `(?:[\\w.\\-]+${SEP})+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
 /** 裸文件名（第一层）：`SKILL.md`——扩展名要有出处（列表），否则 `Node.js` 会变链接。 */
 const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${MEDIA_DOC_EXTS})`
 /** 正文里认的裸文件名：只要文档类扩展名。 */
@@ -190,18 +201,32 @@ const FILE_PATH_BARE_DOC_BODY = `[\\w.\\-]+\\.(?:${DOC_EXTS})`
  * 行因此被当成候选路径（D466 收候选时暴露的）。
  */
 const FILE_PATH_RE = new RegExp(`^(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_BODY})$`, 'i')
-/** 正文文字里扫（带目录的扩展名任意 + 裸名只看文档类）。 */
+/**
+ * 正文文字里扫（带目录的扩展名任意 + 裸名只看文档类）。
+ *
+ * ⚠️ lookbehind/lookahead 里也带上 `:`：不然 `C:\Users\a.md` 会被从 `Users\a.md`
+ * 处咬下一段（前面那个 `:` 不算"粘着字符"），当成一条相对路径。
+ */
 const FILE_PATH_SCAN = new RegExp(
-  `(?<![\\w/.\\-])(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_DOC_BODY})(?![\\w/.\\-])`,
+  `(?<![\\w/.\\-:])(?:${FILE_PATH_BODY}|${FILE_PATH_BARE_DOC_BODY})(?![\\w/.\\-])`,
   'gi',
 )
+
+/** 把 `\` 统一成 `/`（对外契约只有一种分隔符，见上面 `SEP` 的注释）。 */
+function normalizeSeparators(path: string): string {
+  return path.replace(/\\/g, '/')
+}
 
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
 function isRelativeFilePath(token: string): boolean {
   if (token === '' || token.length > FILE_PATH_MAX) return false
-  if (token.startsWith('/') || token.startsWith('\\')) return false
+  // 绝对路径（`/`、`\`、`C:\`、`\\server\share`）一律不认：它们指到工作目录外面，
+  // 界面上的"打开文件"根本到不了那儿
+  if (/^[/\\]/.test(token)) return false
+  if (/^[A-Za-z]:/.test(token)) return false
   if (token.includes('\u0000') || token.includes(' ')) return false
-  if (token.split('/').includes('..')) return false
+  // `..` 两种分隔符都要看：`..\..\x` 也是往工作目录外面跑
+  if (normalizeSeparators(token).split('/').includes('..')) return false
   return FILE_PATH_RE.test(token)
 }
 
@@ -326,7 +351,10 @@ function renderInline(text: string, options: MarkdownOptions): string {
       // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
       const { path, line } = splitLineSuffix(code)
       if (isRelativeFilePath(path)) {
-        return stash(fileLinkHtml(path, `<code>${escapeHtml(code)}</code>`, options.filePaths, line))
+        // ★ D482：地址/候选一律 `/`，**显示保留原文**（Windows 上看到的还是 `\`）
+        return stash(
+          fileLinkHtml(normalizeSeparators(path), `<code>${escapeHtml(code)}</code>`, options.filePaths, line),
+        )
       }
     }
     return stash(`<code>${escapeHtml(code)}</code>`)
@@ -364,8 +392,10 @@ function renderInline(text: string, options: MarkdownOptions): string {
       if (isRelativeFilePath(path)) {
         // `href` 保留成"真能打开的地址"：作者写的那条（含行号）在 `/file` 上是 404，
         // 所以改用去掉行号的地址 + 页面接管点击跳行。
-        const href = options.resolveAsset ? options.resolveAsset(path) : null
-        return stash(fileLinkHtml(path, escapeHtml(label), options.filePaths, line, href))
+        // ★ D482：`\` 归一成 `/`（作者在 Windows 上写的 `vault\a.md` 也要能打开）
+        const normalized = normalizeSeparators(path)
+        const href = options.resolveAsset ? options.resolveAsset(normalized) : null
+        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, line, href))
       }
     }
     // ★ D469：`#anchor` 是**本页跳转**——不再被映射成 `/file?path=#…`（那是 404），
@@ -395,7 +425,14 @@ function renderInline(text: string, options: MarkdownOptions): string {
        * 它**不进链接文字**（链接照旧只包路径），只随 `data-file-line` 交给页面。
        */
       const after = /^:(\d+)/.exec(work.slice(at + whole.length))
-      return stash(fileLinkHtml(whole, escapeHtml(whole), linkify, after === null ? null : Number(after[1])))
+      return stash(
+        fileLinkHtml(
+          normalizeSeparators(whole),
+          escapeHtml(whole),
+          linkify,
+          after === null ? null : Number(after[1]),
+        ),
+      )
     })
   }
 
@@ -587,7 +624,8 @@ export function candidateFilePaths(text: string): string[] {
   const hits: Array<{ at: number; path: string }> = []
   const push = (raw: string, at: number): void => {
     const { path } = splitLineSuffix(raw)
-    if (isRelativeFilePath(path)) hits.push({ at, path })
+    // ★ D482：候选与渲染同一套口径（`\` 归一成 `/`），否则同一条路径会被查两次、或查错
+    if (isRelativeFilePath(path)) hits.push({ at, path: normalizeSeparators(path) })
   }
   /*
    * ★★ D478（使用者报的："为什么 `aggregate_benchmark.py` 被加链接了，但点进去却说没找到"）：
