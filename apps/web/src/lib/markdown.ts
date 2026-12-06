@@ -188,7 +188,13 @@ function splitLineSuffix(text: string): { path: string; suffix: string; line: nu
  */
 const SEP = '[\\\\/]'
 /** 路径本体（**带目录**）：`a/b.md`、`videos\x\out\captions.srt`——扩展名任意。 */
-const FILE_PATH_BODY = `(?:[\\w.\\-]+${SEP})+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
+/**
+ * 绝对路径的前缀：`/`（POSIX）、`C:\`（Windows 盘符）、`\\server`（UNC）。
+ *
+ * ★★ D484：模型（尤其 Windows 上）常常直接写全路径，只认相对路径的话它们一律不可点。
+ */
+const ABS_PREFIX = `(?:[A-Za-z]:)?${SEP}{1,2}`
+const FILE_PATH_BODY = `(?:${ABS_PREFIX})?(?:[\\w.\\-]+${SEP})+[\\w.\\-]+\\.[A-Za-z0-9]{1,12}`
 /** 裸文件名（第一层）：`SKILL.md`——扩展名要有出处（列表），否则 `Node.js` 会变链接。 */
 const FILE_PATH_BARE_BODY = `[\\w.\\-]+\\.(?:${MEDIA_DOC_EXTS})`
 /** 正文里认的裸文件名：只要文档类扩展名。 */
@@ -220,15 +226,21 @@ function normalizeSeparators(path: string): string {
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
 function isRelativeFilePath(token: string): boolean {
   if (token === '' || token.length > FILE_PATH_MAX) return false
-  // 绝对路径（`/`、`\`、`C:\`、`\\server\share`）一律不认：它们指到工作目录外面，
-  // 界面上的"打开文件"根本到不了那儿
-  if (/^[/\\]/.test(token)) return false
-  if (/^[A-Za-z]:/.test(token)) return false
   if (token.includes('\u0000') || token.includes(' ')) return false
-  // `..` 两种分隔符都要看：`..\..\x` 也是往工作目录外面跑
-  if (normalizeSeparators(token).split('/').includes('..')) return false
+  /*
+   * ★★ D484（使用者："在 windows 上，模型输出了全路径而不是相对路径"）：
+   * **绝对路径也认**（`/abs/a.md`、`C:\dir\a.md`、`\\server\share\a.md`）。
+   *
+   * 能不能打开由 daemon 判（`resolveWorkFilePath` 的两道闸：`resolve` 后按 `sep` 比前缀、
+   * `realpath` 后再比一次）；界面上"认不出来、点不开"才是更糟的那种"看起来没这个功能"。
+   * `..` 只对**相对**路径判越界——绝对路径里的 `..` 是合法的，同样由 daemon 兜。
+   */
+  const normalized = normalizeSeparators(token)
+  const absolute = normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)
+  if (!absolute && normalized.split('/').includes('..')) return false
   return FILE_PATH_RE.test(token)
 }
+
 
 /**
  * 剥离 YAML frontmatter 头块（`---\n…\n---`，只在文件开头）。

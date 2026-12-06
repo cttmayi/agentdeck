@@ -64,11 +64,28 @@ describe('★ 路径不许跑出工作目录', () => {
     }
   })
 
-  test('★ 绝对路径被拒（不静默当成相对的）', async () => {
+  test('★★ 绝对路径：**在工作目录之内就收**（D484），越界一律拒', async () => {
+    /**
+     * 使用者："在 windows 上，模型输出了全路径而不是相对路径，这看起来会导致无法进入
+     * FileViewer"。这条守卫原来**一律拒绝绝对路径**，于是全路径点开就是 400/404。
+     *
+     * 安全边界没有放宽：真正的两道闸是 `resolve` 后按 `sep` 比前缀 + `realpath` 后比一次；
+     * `isAbsolute` 只是一道"早点拦住"的便利检查，现在改成"按内容判"。
+     */
     const dir = await makeWorkDir()
     try {
+      const file = join(dir, 'a.md')
+      await writeFile(file, '# a\n')
+      // 工作目录内的绝对路径 ⇒ 收（返回真实路径）
+      assert.equal(await resolveWorkFilePath(dir, file), file)
+      // 工作目录外 ⇒ 拒
       await assert.rejects(
         () => resolveWorkFilePath(dir, '/etc/passwd'),
+        (err: unknown) => err instanceof UnsafePathError,
+      )
+      // 绝对路径里带 `..` 想跑出去：同样拒
+      await assert.rejects(
+        () => resolveWorkFilePath(dir, join(dir, '..', '..', 'etc', 'passwd')),
         (err: unknown) => err instanceof UnsafePathError,
       )
     } finally {

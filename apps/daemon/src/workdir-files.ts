@@ -273,26 +273,38 @@ export async function resolveWorkFilePath(workDir: string, relPath: string): Pro
   if (relPath === '') throw new UnsafePathError('缺少 path 参数')
   if (relPath.includes('\0')) throw new UnsafePathError('路径里有非法字符')
 
-  // 绝对路径直接拒绝，而不是"把它当相对的"——静默纠正会让调用方以为自己对了。
-  // ⚠️ 判据用 `isAbsolute` 而不是 `startsWith('/')`：Windows 上绝对路径还有
-  //    `C:\…`、`\\server\share\…`、`\x` 三种形态，都不以 `/` 开头（2026-10
-  //    Windows 兼容性审计）。用 `startsWith('/')` 时它们会落到下面那道"跑出了
-  //    工作目录"——**拦住是拦住了**（真正管用的是下面 `resolve` + `sep` 比前缀那道），
-  //    但报出来的原因是错的。
-  if (isAbsolute(relPath)) throw new UnsafePathError('path 必须是相对工作目录的路径')
-
+  /*
+   * ★★ D484（使用者："在 windows 上，模型输出了全路径而不是相对路径，这看起来会导致
+   * 无法进入 FileViewer"）：**绝对路径也收**，但只有落在工作目录之内才收。
+   *
+   * 为什么改：Windows 上的 agent 常常直接写 `C:\Users\…\a.md`，而这条守卫原来
+   * 一律拒绝绝对路径 ⇒ 点开 400/404。安全边界没有放宽——真正的两道闸一直是下面那两条
+   * （`resolve` 后按 `sep` 比前缀 + `realpath` 后比一次），`isAbsolute` 只是一道
+   * "早点拦住"的便利检查。
+   * ⚠️ 保留判据本身的意义：`isAbsolute` 仍用 `isAbsolute()` 而不是 `startsWith('/')`
+   * （Windows 上还有 `C:\…`、`\\server\share\…`、`\x` 三种形态，2026-10 审计）。
+   */
   const root = await realpath(workDir).catch(() => resolve(workDir))
   const target = resolve(root, relPath)
 
   // ★ 必须按分隔符比较，不能用 startsWith(root)：否则 /work-other 会被
   //   当成 /work 的子路径
-  if (target !== root && !target.startsWith(root + sep)) {
+  // ★ D484：Windows 的路径**大小写不敏感** ⇒ 比前缀时两边都降一下，否则
+  //    `c:\users\…` 与 `C:\Users\…` 会被判成"跑出了工作目录"
+  const samePath = (a: string, b: string): boolean =>
+    process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  const withinRoot = (candidate: string): boolean =>
+    samePath(candidate, root) ||
+    (process.platform === 'win32'
+      ? candidate.toLowerCase().startsWith((root + sep).toLowerCase())
+      : candidate.startsWith(root + sep))
+  if (!withinRoot(target)) {
     throw new UnsafePathError('path 跑出了工作目录')
   }
 
   const real = await realpath(target).catch(() => null)
   if (real === null) throw new UnsafePathError(`文件不存在：${relPath}`)
-  if (real !== root && !real.startsWith(root + sep)) {
+  if (!withinRoot(real)) {
     // 走到这里说明中间有软链指向了工作目录之外
     throw new UnsafePathError('这个文件通过符号链接指向了工作目录之外，拒绝读取')
   }

@@ -373,13 +373,13 @@ describe('★★ D463：正文里的文件路径可点', () => {
     assert.match(out, /<code>vault\/raw\/clips\/a\.md<\/code>/)
   })
 
-  test('★ 三条保守规则：代码块不认、`..` 与绝对路径不认、URL 不认', () => {
+  test('★ 三条保守规则：代码块不认、相对路径里的 `..` 不认、URL 不认（绝对路径 D484 起认）', () => {
     const seen: string[] = []
     // 代码块里的路径是**示例**，改成链接会把代码改坏——不认
     const fenced = renderMarkdown('```\nvault/raw/a.md\n```', opts(seen))
     assert.doesNotMatch(fenced, /file-link/)
-    // 往工作目录外面跑 / 绝对路径：不认（点了也打不开，做成链接只会误导）
-    for (const bad of ['../etc/passwd.md', '/abs/path.md']) {
+    // 相对路径里的 `..`：往工作目录外面跑 ⇒ 不认（绝对路径 D484 起改由 daemon 判越界）
+    for (const bad of ['../etc/passwd.md']) {
       const out = renderMarkdown(`看 ${bad}`, opts(seen))
       assert.doesNotMatch(out, /file-link/, `${bad} 不该被做成链接`)
     }
@@ -460,8 +460,8 @@ describe('★★ D466：候选路径收集（页面据此批量问一次存在�
     assert.deepEqual(candidateFilePaths(text), ['a/b/SKILL.md', 'raw/clips/x.md'])
   })
 
-  test('代码块、URL、`..` 与绝对路径都不算候选（与渲染侧同一口径）', () => {
-    const text = '```\nvault/raw/b.md\n```\n见 https://github.com/a/b/c.md\n还有 ../x.md 与 /abs/y.md'
+  test('代码块、URL 与相对路径里的 `..` 不算候选（与渲染侧同一口径；绝对路径 D484 起算）', () => {
+    const text = '```\nvault/raw/b.md\n```\n见 https://github.com/a/b/c.md\n还有 ../x.md'
     assert.deepEqual(candidateFilePaths(text), [])
     // 没闭合的代码块：到末尾都算代码（渲染侧也一样）
     assert.deepEqual(candidateFilePaths('```\nvault/raw/c.md'), [])
@@ -662,12 +662,9 @@ describe('★★ D482：Windows 的反斜杠路径也能点（识别时两种都
     assert.match(out, /data-file-path="vault\/raw\/a\.md"/)
   })
 
-  test('★ 绝对路径一律不认：`C:\\Users\\…` 与 `\\..` 穿越都不做成链接', () => {
-    // 绝对路径指到工作目录外面，"打开文件"根本到不了那儿
-    assert.doesNotMatch(renderMarkdown('见 `C:\\Users\\ling\\a.md`', opts), /file-link/)
-    assert.doesNotMatch(renderMarkdown('见 `\\\\server\\share\\a.md`', opts), /file-link/)
-    // `..\..` 也是往工作目录外面跑（两种分隔符都要拦）
+  test('★ 相对路径里的 `..` 穿越仍不认（绝对路径 D484 起改由 daemon 判越界）', () => {
     assert.doesNotMatch(renderMarkdown('见 `..\\..\\x.md`', opts), /file-link/)
+    assert.doesNotMatch(renderMarkdown('见 `../x.md`', opts), /file-link/)
   })
 
   test('候选收集与渲染同一口径：反斜杠归一后再去重', () => {
@@ -675,6 +672,41 @@ describe('★★ D482：Windows 的反斜杠路径也能点（识别时两种都
       'scripts/tts.py',
       'vault/raw/a.md',
     ])
+  })
+})
+
+describe('★★ D484：模型写**全路径**时也能点（Windows 上这是常态）', () => {
+  const opts = { html: 'off' as const, filePaths: { href: (r: string) => `#${r}` } }
+
+  test('Windows 全路径 `C:\…` ⇒ 可点，地址归一成 `C:/…`，显示保留原文', () => {
+    /**
+     * 使用者："在 windows 上，模型输出了全路径而不是相对路径，这看起来会导致无法进入
+     * FileViewer"。识别只认相对路径时，全路径一律不可点（连候选都收不到）。
+     * 现在收下，由 daemon 判"在不在工作目录之内"（越界一律拒）。
+     */
+    const out = renderMarkdown('见 `C:\\Users\\ling\\ws\\a.md`', opts)
+    assert.match(out, /data-file-path="C:\/Users\/ling\/ws\/a\.md"/)
+    assert.match(out, /<code>C:\\Users\\ling\\ws\\a\.md<\/code>/, '显示保留原文')
+  })
+
+  test('POSIX 全路径与 UNC 路径同样认', () => {
+    assert.match(renderMarkdown('见 /Users/ling/ws/a.md', opts), /data-file-path="\/Users\/ling\/ws\/a\.md"/)
+    assert.match(renderMarkdown('见 `\\\\server\\share\\a.md`', opts), /data-file-path="\/\/server\/share\/a\.md"/)
+  })
+
+  test('全路径 + 行号：地址不带行号、行号进 `data-file-line`', () => {
+    const out = renderMarkdown('见 `C:\\ws\\a.md:12`', opts)
+    assert.match(out, /data-file-path="C:\/ws\/a\.md"/)
+    assert.match(out, /data-file-line="12"/)
+  })
+
+  test('★ 越界的两类仍然不认：相对路径里的 `..`；URL 里的路径不算路径', () => {
+    assert.doesNotMatch(renderMarkdown('见 `..\\..\\x.md`', opts), /file-link/)
+    assert.doesNotMatch(renderMarkdown('见 https://example.com/a/b.md', opts), /file-link/)
+  })
+
+  test('候选收集也包含全路径（否则它们的"在不在工作目录里"永远不查）', () => {
+    assert.deepEqual(candidateFilePaths('`C:\\ws\\a.md` 与 /abs/b.md'), ['C:/ws/a.md', '/abs/b.md'])
   })
 })
 
