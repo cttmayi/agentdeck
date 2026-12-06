@@ -309,8 +309,18 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
   const wrap = document.createElement('div')
   wrap.className = 'mermaid-block'
   try {
+    /*
+     * ★★ D481（使用者："这几个按钮在框外面，放里面去，不占高度位置；另外自动和原版是一组、
+     * 其他是一组，现在界面看不出来"）：工具栏**浮在图框的右上角**（绝对定位，不占布局高度），
+     * 并按语义分成**三组**、组间一条竖线：
+     *   · 面切换：图 / 源码
+     *   · 方向策略：自动 / 原版
+     *   · 强制方向：横 / 纵
+     */
     const bar = document.createElement('div')
     bar.className = 'mermaid-bar'
+    const faceGroup = document.createElement('span')
+    faceGroup.className = 'mermaid-group'
     const diagramBtn = document.createElement('button')
     diagramBtn.type = 'button'
     diagramBtn.className = 'btn btn--ghost btn--sm'
@@ -321,7 +331,8 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     sourceBtn.className = 'btn btn--ghost btn--sm'
     sourceBtn.dataset['mermaidFace'] = 'source'
     sourceBtn.textContent = get(t)('markdown.mermaidSource')
-    bar.append(diagramBtn, sourceBtn)
+    faceGroup.append(diagramBtn, sourceBtn)
+    bar.append(faceGroup)
 
     const canvas = document.createElement('div')
     canvas.className = 'mermaid-canvas'
@@ -351,6 +362,10 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
         { dir: 'horizontal', label: get(t)('markdown.mermaidForceH') },
         { dir: 'vertical', label: get(t)('markdown.mermaidForceV') },
       ]
+      const strategyGroup = document.createElement('span')
+      strategyGroup.className = 'mermaid-group'
+      const forceGroup = document.createElement('span')
+      forceGroup.className = 'mermaid-group'
       const buttons = choices.map(({ dir, label }) => {
         const btn = document.createElement('button')
         btn.type = 'button'
@@ -362,9 +377,12 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
           paintDir()
           void repaint()
         })
-        bar.append(btn)
+        // 「自动 / 原版」= 让平台或作者决定；「横 / 纵」= 人强制指定
+        if (dir === 'auto' || dir === 'original') strategyGroup.append(btn)
+        else forceGroup.append(btn)
         return btn
       })
+      bar.append(strategyGroup, forceGroup)
       const paintDir = (): void => {
         for (const [i, btn] of buttons.entries()) {
           const active = choices[i]?.dir === mode
@@ -389,6 +407,8 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     sourceBtn.addEventListener('click', () => showFace('source'))
 
     wrap.append(bar, canvas)
+    // 源码面也在这块里显示，同一个浮动工具栏会盖住第一行 ⇒ 给它让位（见 app.css）
+    pre.classList.add('mermaid-source')
     pre.setAttribute('hidden', '')
     pre.after(wrap)
     wrap.after(pre)
@@ -417,6 +437,13 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
         window.removeEventListener('resize', debounced)
       })
     }
+
+    /*
+     * ★ D481：让位高度**量出来**再交给 CSS——工具栏里有几颗按钮、文案多长都会影响它的
+     * 高度，写死一个数就会在某些语言/字数下盖住图的第一行（或白留一大块空白）。
+     * 用自定义属性传下去，画布与源码面共用同一个值。
+     */
+    wrap.style.setProperty('--mermaid-bar-h', `${String(bar.offsetHeight + 8)}px`)
 
     /*
      * 首次绘制：画布必须**已经在文档里**才能量出 `clientHeight`（宽度决定换行、

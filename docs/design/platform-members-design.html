@@ -60,6 +60,15 @@
  */
 
 :root {
+  /**
+   * ★★ D481：Mermaid 浮动工具栏的**高度**（图与源码面的顶部留白要让它）。
+   *
+   * 默认值只是为了"引用得到"（`var()` 引一个没声明的变量会让整条声明失效）；
+   * 真实值由 `markdown-enhance.ts` 渲染后**量出来**写到 `.mermaid-block` 上
+   * （工具栏里有几颗按钮、文案多长都影响它，写死一个数在某些语言下会盖住第一行）。
+   */
+  --mermaid-bar-h: var(--sp-6);
+
   /* 间距：4 的倍数 */
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
@@ -3652,16 +3661,45 @@ a > button { width: 100%; }
  *
  * 滚动条只在真的超出时出现（`overflow: auto`），矮图与以前一样。
  */
+/**
+ * ★★ D481（使用者："这几个按钮在框外面，放里面去，不占高度位置"）：
+ * 工具栏**浮在图框右上角**——`position: absolute`，不占任何布局高度；图与源码面
+ * 各自留出顶部空间（`padding-top`）让它盖不到内容。
+ */
 .mermaid-block {
+  position: relative;
   margin: 0 0 var(--sp-3);
 }
 
 .mermaid-bar {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--sp-1);
-  margin-bottom: var(--sp-1);
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  /* 半透明底：图在它下面也能透出一点，同时保证按钮永远读得清 */
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+/**
+ * ★★ D481：「自动 / 原版」是一组（让平台或作者决定方向），「横 / 纵」是另一组
+ * （人强制指定）；「图 / 源码」是第三组（换面）。组间一条竖线，界面上才看得出分组。
+ */
+.mermaid-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.mermaid-group + .mermaid-group {
+  padding-left: var(--sp-2);
+  margin-left: var(--sp-1);
+  border-left: 1px solid var(--line);
 }
 
 .mermaid-bar .btn.active {
@@ -3673,7 +3711,12 @@ a > button { width: 100%; }
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: var(--sp-3);
+  /*
+   * 顶上那点留白是给浮动工具栏的（它不占布局，所以要靠内边距让开）。
+   * 高度由 `markdown-enhance.ts` **量出来**写进 `--mermaid-bar-h`——按钮数、文案长短
+   * 都会影响它，写死一个数在某些语言下会盖住图的第一行。
+   */
+  padding: calc(var(--sp-3) + var(--mermaid-bar-h, var(--sp-4))) var(--sp-3) var(--sp-3);
   overflow: auto;
   /*
    * 一屏之内看完结构，不许一张图把整条对话撑开。
@@ -3696,6 +3739,13 @@ a > button { width: 100%; }
  * 画不出来的那种（护栏③）：**原文代码块还在**，这句只加在它下面。
  * 用 `warn` 色：这是"图没画出来"，不是代码有问题。
  */
+/**
+ * ★ D481：源码面（`pre`）与图面在同一个框里，浮动工具栏会盖住第一行 ⇒ 也让它让位。
+ */
+.markdown pre.mermaid-source {
+  padding-top: calc(var(--sp-3) + var(--mermaid-bar-h, var(--sp-4)));
+}
+
 .mermaid-error {
   margin: calc(var(--sp-2) * -1) 0 var(--sp-3);
   color: var(--warn);
