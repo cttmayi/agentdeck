@@ -107,11 +107,6 @@ export const skillsText = {
     zh: '目录是公开的，但登录后才会用你的账号去取。可以在顶栏的「远端」里登录；或者直接用「从路径 / GitHub 安装」。',
     en: 'The catalog is public, but it is fetched with your account only once you sign in. Sign in under "Remote" in the top bar; or just use "Install from a path / GitHub".',
   },
-  /**
-   * ★★ D456：一条技能属于多个分组时，在条目上标出"也在哪几组"。
-   * 不标的话，同一个名字在两个组里各带一颗「安装」按钮，会被读成"要装两份"。
-   */
-  'skills.alsoIn': { zh: '也在：{list}', en: 'Also in: {list}' },
   'skills.colVersion': { zh: '版本', en: 'Version' },
   'skills.colSummary': { zh: '说明', en: 'Summary' },
   /*
