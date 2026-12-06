@@ -109,9 +109,12 @@ export const skillsText = {
   },
   'skills.colVersion': { zh: '版本', en: 'Version' },
   'skills.colSummary': { zh: '说明', en: 'Summary' },
-  'skills.colLocal': { zh: '本地', en: 'Local' },
-  'skills.installedVersion': { zh: '已装 {version}', en: 'Installed {version}' },
-  'skills.installedNoVersion': { zh: '已装（无版本）', en: 'Installed (no version)' },
+  /*
+   * ★★ D452（使用者："去掉「本地」列"）：这里原来有三条只服务那一列的词条
+   *   （`colLocal` / `installedVersion` / `installedNoVersion`），随列一起删。
+   *   "装没装、要不要更新"由动作按钮那一列说（`catalogEntryState` 给键：
+   *   安装 / 替换 / 更新 / 已是最新）——两处各说一遍，迟早对着同一行说不同的话。
+   */
 
   /**
    * ⚠️ 这里原来有三条只服务那一块"允许这个 skill 触发的动作"的词条

@@ -844,12 +844,12 @@
                ⚠️ D428：原来这里还有一行 `skills.remotePickedNote` 把这句再说给使用者听，
                  删——表格里本来就有「来源」那一列。 -->
           <Table
+            tableClass="table--tight"
             columns={[
               { label: $t('skills.colName') },
               { label: $t('skills.colSource') },
               { label: $t('skills.colVersion') },
               { label: $t('skills.colSummary') },
-              { label: $t('skills.colLocal') },
               { label: '', ariaLabel: $t('skills.colActions') },
             ]}
           >
@@ -890,18 +890,9 @@
                         <div class="warn fs-xs">{s.needs}</div>
                       {/if}
                     </td>
-                    <td class="faint fs-xs">
-                      {#if local}
-                        {local.version
-                          ? $t('skills.installedVersion', { version: local.version })
-                          : $t('skills.installedNoVersion')}
-                      {:else}
-                        —
-                      {/if}
-                    </td>
                     <td>
-                      <!-- 按钮上的字与那句说明都由 `catalogEntryState` 给**键**，
-                           所以这里必须用 `$t` 渲染：切语言时这一列要跟着变。 -->
+                      <!-- ★★ D452：与「本地清单」那张表同一处置——「本地」版本列删掉，
+                           要不要装/更新只由 `catalogEntryState` 这一处说。 -->
                       <button
                         type="button"
                         class={state.action === 'update' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
@@ -947,11 +938,11 @@
         {:else if skillList}
           {#if skillList.entries.length > 0}
             <Table
+              tableClass="table--tight"
               columns={[
                 { label: $t('skills.colName') },
                 { label: $t('skills.colSource') },
                 { label: $t('skills.colSummary') },
-                { label: $t('skills.colLocal') },
                 { label: '', ariaLabel: $t('skills.colActions') },
               ]}
             >
@@ -960,7 +951,7 @@
                      是 `$:` 响应式的，`null` 不收窄也没关系（它不是 null）。 -->
                 {#each skillGroups as group (group.id)}
                   <tr class="cat-row">
-                    <td colspan="5">
+                    <td colspan="4">
                       <!-- 整行一个**真按钮**：tab 能到、读屏器能读、`aria-expanded`
                            报折叠状态——与表格的 `ExpandToggle`、`FoldSection` 同一纪律。 -->
                       <button
@@ -981,10 +972,17 @@
                       {@const state = catalogEntryState(local, { name: e.name, version: null })}
                       <tr>
                         <td>
+                          <!--
+                            ★★ D452（使用者："名字重复，比如 frontend-design 下面还有一个
+                               frontend-design"）：这里原来有两行——`<code>{e.name}</code>`
+                               加一行 `<div>{e.name}</div>`。它是 D236 那次改名的**残留**：
+                               改名之前第一行是 `e.slug`（机器名）、第二行是 `e.name`（中文标题），
+                               两次合并成同一个 `name` 之后，两行就成了同一个值印两遍。
+                            删掉第二行，不拿别的字段顶上：清单里那条中文标题**根本到不了界面**
+                              （`skill-list.ts` 的 `toEntry` 只把 URL/path 推出来的机器名交给前端），
+                              所以这里没有"本该显示什么"可补——要显示中文标题属于另一个决定。
+                          -->
                           <code>{e.name}</code>
-                          {#if e.name}
-                            <div class="faint fs-xs">{e.name}</div>
-                          {/if}
                         </td>
                         <td>
                           <!-- ★ 来源是**安装方法**本身（GitHub 链接或本地路径），原样显示：
@@ -999,18 +997,13 @@
                             <div class="warn fs-xs">{e.needs}</div>
                           {/if}
                         </td>
-                        <td class="faint fs-xs">
-                          {#if local}
-                            {local.version
-                              ? $t('skills.installedVersion', { version: local.version })
-                              : $t('skills.installedNoVersion')}
-                          {:else}
-                            —
-                          {/if}
-                        </td>
                         <td>
                           <!-- 按钮上的字与那句说明都由 `catalogEntryState` 给**键**，
-                               所以这里必须用 `$t` 渲染：切语言时这一列要跟着变。 -->
+                               所以这里必须用 `$t` 渲染：切语言时这一列要跟着变。
+                               ★★ D452：这一列的「本地」版本列删了（使用者："去掉「本地」列"）。
+                               它和按钮说的是同一件事的两半：`catalogEntryState` 已经按
+                               "装没装 / 版本一样不一样"给出 安装 / 替换 / 更新 / 已是最新
+                               ——再单摆一列"已装 v1.2"，两处迟早会对着同一行说不同的话。 -->
                           <button
                             type="button"
                             class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
