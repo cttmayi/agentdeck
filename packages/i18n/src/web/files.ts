@@ -97,6 +97,12 @@ export const filesText = {
    */
   'markdown.mermaidDiagram': { zh: '图', en: 'Diagram' },
   'markdown.mermaidSource': { zh: '源码', en: 'Source' },
+  /**
+   * ★★ D474：流程图的**方向切换**（使用者："流程图有可能横向放吗？"）。标签说的是
+   * "点了会变成什么"：现在是竖的就写「横向」，现在是横的就写「纵向」。
+   */
+  'markdown.mermaidHorizontal': { zh: '横向', en: 'Horizontal' },
+  'markdown.mermaidVertical': { zh: '纵向', en: 'Vertical' },
   'markdown.mermaidFailed': {
     zh: '这段 Mermaid 画不出来：{error}',
     en: 'Could not draw this Mermaid diagram: {error}',

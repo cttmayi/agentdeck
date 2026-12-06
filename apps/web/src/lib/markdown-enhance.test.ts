@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { sanitizeMermaidSvg } from './markdown-enhance.ts'
+import {
+  hasFlowDirection,
+  readFlowDirection,
+  sanitizeMermaidSvg,
+  toHorizontal,
+} from './markdown-enhance.ts'
 
 /**
  * Mermaid 的 SVG 在进 DOM 之前要**再清洗一遍**（D471 护栏①）。
@@ -44,3 +49,32 @@ describe('★★ sanitizeMermaidSvg：脚本、事件属性、javascript: 与外
     assert.equal(sanitizeMermaidSvg(ok), ok)
   })
 })
+
+describe('★★ D474：横向开关只改**声明行**的方向', () => {
+  test('`flowchart TD` ⇒ `flowchart LR`，其余行一个字不动', () => {
+    const src = 'flowchart TD\n  A[开始] --> B{判断}\n  B -- 是 --> C[结束]'
+    assert.equal(toHorizontal(src), 'flowchart LR\n  A[开始] --> B{判断}\n  B -- 是 --> C[结束]')
+  })
+
+  test('缩进与 `graph` 变体也认（`  graph BT` ⇒ `  graph LR`）', () => {
+    assert.equal(toHorizontal('  graph BT\n  A --> B'), '  graph LR\n  A --> B')
+  })
+
+  test('★ 不动正文里的 `TD`（图里可能有叫 TD 的节点）', () => {
+    const src = 'flowchart TD\n  A[TD 是节点名] --> B'
+    assert.equal(toHorizontal(src), 'flowchart LR\n  A[TD 是节点名] --> B')
+  })
+
+  test('没有方向概念的图（时序图）不给这一档：`hasFlowDirection` 为 false', () => {
+    const seq = 'sequenceDiagram\n  A->>B: hi'
+    assert.equal(hasFlowDirection(seq), false)
+    assert.equal(readFlowDirection(seq), null)
+    assert.equal(toHorizontal(seq), seq, '改不动，也不该改')
+  })
+
+  test('已经是横向的再点一次等于没变（幂等）', () => {
+    const src = 'flowchart LR\n  A --> B'
+    assert.equal(toHorizontal(toHorizontal(src)), 'flowchart LR\n  A --> B')
+  })
+})
+

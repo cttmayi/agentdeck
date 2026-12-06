@@ -69,6 +69,34 @@ export function sanitizeMermaidSvg(svg: string): string {
     .replace(/<a\b[\s\S]*?<\/a\s*>/gi, (m) => m.replace(/<\/?a\b[^>]*>/gi, ''))
 }
 
+/**
+ * 流程图的方向声明那一行：`flowchart TD` / `graph LR` / `flowchart BT` …
+ *
+ * ⚠️ 只认**行首**且紧跟方向的形态（`m` 标志）。不能全文替换 `TD`——图里可能真有
+ * 一个叫 `TD` 的节点（`A[TD] --> B`），全文替换会把它也改了。
+ */
+const DIRECTION_LINE = /^(\s*)(flowchart|graph)(\s+)(TD|TB|BT|LR|RL)\b/m
+
+/** 这段源码有没有可切换的方向（只有流程图类有；时序图/饼图没有这个概念）。 */
+export function hasFlowDirection(source: string): boolean {
+  return DIRECTION_LINE.test(source)
+}
+
+/** 读出声明的方向（`TD` / `LR` …）；没有就 `null`。 */
+export function readFlowDirection(source: string): string | null {
+  return DIRECTION_LINE.exec(source)?.[4] ?? null
+}
+
+/**
+ * ★★ D474（使用者："流程图有可能横向放吗？" → 选乙）：把**声明行**的方向换成 `LR`。
+ *
+ * 只是**显示**上的重排：原文一个字不动（切回「源码」看到的还是作者写的 `TD`），
+ * 所以这条按钮可以随便点，不会改坏内容。
+ */
+export function toHorizontal(source: string): string {
+  return source.replace(DIRECTION_LINE, (_m, indent: string, kind: string, gap: string) => `${indent}${kind}${gap}LR`)
+}
+
 /** 一次渲染的 id 前缀（mermaid 要求页面内唯一）。 */
 let seq = 0
 
@@ -206,9 +234,51 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     sourceBtn.textContent = get(t)('markdown.mermaidSource')
     bar.append(diagramBtn, sourceBtn)
 
+    /*
+     * ★★ D474：**横向 / 纵向**（只有流程图类有方向这个概念）。
+     * 点一下把源码**声明行**的方向换成 `LR` 重画；再点回到作者写的方向。
+     * 原文一个字不动（切「源码」看到的还是 `TD`），所以这一颗可以随便点。
+     */
+    let horizontal = false
+    if (hasFlowDirection(source)) {
+      const flipBtn = document.createElement('button')
+      flipBtn.type = 'button'
+      flipBtn.className = 'btn btn--ghost btn--sm'
+      flipBtn.dataset['mermaidFlip'] = '1'
+      const paintFlip = (): void => {
+        // 标签说的是"点了会变成什么"，`aria-pressed` 说的是"现在是不是横的"
+        flipBtn.textContent = get(t)(horizontal ? 'markdown.mermaidVertical' : 'markdown.mermaidHorizontal')
+        flipBtn.classList.toggle('active', horizontal)
+        flipBtn.setAttribute('aria-pressed', String(horizontal))
+        wrap.dataset['mermaidFlip'] = horizontal ? '1' : ''
+      }
+      flipBtn.addEventListener('click', () => {
+        horizontal = !horizontal
+        paintFlip()
+        void repaint()
+      })
+      bar.append(flipBtn)
+      paintFlip()
+    }
+
     const canvas = document.createElement('div')
     canvas.className = 'mermaid-canvas'
     canvas.innerHTML = sanitizeMermaidSvg(svg)
+
+    /** 按当前方向重画一张（把画布内容换掉，DOM 位置不动）。 */
+    const repaint = async (): Promise<void> => {
+      try {
+        const api2 = await mermaidFor()
+        seq += 1
+        const { svg: next } = await api2.render(
+          `mermaid-${String(seq)}`,
+          horizontal ? toHorizontal(source) : source,
+        )
+        canvas.innerHTML = sanitizeMermaidSvg(next)
+      } catch {
+        // 重画失败就保留当前那张图（比换成一条错误提示好）
+      }
+    }
 
     // 默认看图；点「源码」把原文放出来、图收起来（两面对齐同一处空间，不跳动）
     const showFace = (face: 'diagram' | 'source'): void => {
@@ -246,12 +316,17 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
 async function rerenderFigures(root: HTMLElement): Promise<void> {
   const codes = [...root.querySelectorAll<HTMLElement>('pre[hidden] > code.lang-mermaid')]
   for (const code of codes) {
-    const canvas = code.parentElement?.previousElementSibling?.querySelector<HTMLElement>('.mermaid-canvas')
-    if (canvas === null || canvas === undefined) continue
+    const block = code.parentElement?.previousElementSibling
+    if (!(block instanceof HTMLElement)) continue
+    const canvas = block.querySelector<HTMLElement>('.mermaid-canvas')
+    if (canvas === null) continue
+    // ★ D474：用户手动切过「横向」的，重画时也要保持横向（否则一切主题就打回原样）
+    const source = code.textContent ?? ''
+    const text = block.dataset['mermaidFlip'] === '1' ? toHorizontal(source) : source
     try {
       const api = await mermaidFor()
       seq += 1
-      const { svg } = await api.render(`mermaid-${String(seq)}`, code.textContent ?? '')
+      const { svg } = await api.render(`mermaid-${String(seq)}`, text)
       canvas.innerHTML = sanitizeMermaidSvg(svg)
     } catch {
       // 重画失败就保留原来那张图（比换成一条错误提示好）
