@@ -25,11 +25,15 @@ const noFind = async (): Promise<string> => '/usr/bin/fake-opener'
  */
 function fakeSpawn(options: { fail?: string } = {}): {
   calls: Array<{ command: string; args: string[] }>
+  /** 每次 spawn 的选项（用来钉"Windows 上不许带 detached/windowsHide"）。 */
+  spawnOptions: Array<Record<string, unknown>>
   spawn: typeof import('node:child_process').spawn
 } {
   const calls: Array<{ command: string; args: string[] }> = []
-  const spawn = ((command: string, args: readonly string[]) => {
+  const spawnOptions: Array<Record<string, unknown>> = []
+  const spawn = ((command: string, args: readonly string[], opts?: Record<string, unknown>) => {
     calls.push({ command, args: [...args] })
+    spawnOptions.push(opts ?? {})
     const handlers = new Map<string, (arg?: unknown) => void>()
     const child = {
       once: (event: string, cb: (arg?: unknown) => void) => {
@@ -49,7 +53,7 @@ function fakeSpawn(options: { fail?: string } = {}): {
     })
     return child
   }) as unknown as typeof import('node:child_process').spawn
-  return { calls, spawn }
+  return { calls, spawnOptions, spawn }
 }
 
 describe('「打开」：三个平台起什么命令', () => {
@@ -266,6 +270,34 @@ test('★★★ D487：**异步**启动失败要说得出口（原来被空 erro
       assert.equal(r.code, 'no_opener')
       assert.match(r.error, /spawn EACCES/, '要把系统的原话带回去')
     }
+  } finally {
+    await cleanup(dir)
+  }
+})
+
+test('★★★ D488：Windows 上起进程**不许带** `detached` / `windowsHide`（explorer.exe 在 DETACHED_PROCESS 下不弹窗）', async () => {
+  const dir = await makeTempDir('reveal-win-flags')
+  const target = join(dir, 'x')
+  await mkdir(target, { recursive: true })
+  try {
+    /**
+     * 使用者："在 macOS 打开正常，在 windows 上无法打开，依然没有任何提示"——
+     * 进程起得来（收到 `spawn` 事件、界面无提示），但 explorer.exe 与桌面外壳的通信
+     * 在 DETACHED_PROCESS / CREATE_NO_WINDOW 下不成。这条判据把"平台专属的开关"钉住：
+     * Windows 只传 `stdio`，POSIX 才带 detached。
+     */
+    const win = fakeSpawn()
+    await revealInFileManager({
+      path: target,
+      platform: 'win32',
+      spawnImpl: win.spawn,
+      find: async () => 'C:/Windows/explorer.exe',
+    })
+    assert.deepEqual(win.spawnOptions, [{ stdio: 'ignore' }], 'Windows 上不许带 detached/windowsHide')
+
+    const mac = fakeSpawn()
+    await revealInFileManager({ path: target, platform: 'darwin', spawnImpl: mac.spawn, find: noFind })
+    assert.deepEqual(mac.spawnOptions, [{ stdio: 'ignore', detached: true, windowsHide: true }])
   } finally {
     await cleanup(dir)
   }

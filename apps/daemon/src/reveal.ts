@@ -22,12 +22,27 @@ async function launchDetached(
   doSpawn: typeof spawn,
   command: string,
   args: string[],
+  platform: NodeJS.Platform,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return await new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
-      // detached + ignore + unref：文件管理器/默认程序是**独立进程**，daemon 不该等它、也不该跟着它退。
-      child = doSpawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true })
+      /*
+       * ★★ D488（使用者："在 macOS 打开正常，在 windows 上无法打开，依然没有任何提示"）：
+       * **Windows 上不要 `detached` / `windowsHide`**。
+       *
+       * 那两个开关在 Windows 上会给子进程加上 `DETACHED_PROCESS` / `CREATE_NO_WINDOW`——
+       * 对控制台程序正合适，但 `explorer.exe` 是**和桌面外壳通信**的 GUI 程序：进程起得来
+       * （所以我们收到了 `spawn` 事件、界面上"没有提示"），却不会真的把窗口交出去。
+       * POSIX 上 `detached` 的作用是"父进程退出后子进程继续活着"，仍然保留。
+       */
+      child = doSpawn(
+        command,
+        args,
+        platform === 'win32'
+          ? { stdio: 'ignore' }
+          : { stdio: 'ignore', detached: true, windowsHide: true },
+      )
     } catch (err) {
       resolve({ ok: false, error: `没能启动 ${command}：${err instanceof Error ? err.message : String(err)}` })
       return
@@ -165,7 +180,7 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
   }
 
   // ★ D487：等 `spawn` 事件——异步启动失败必须说得出口（原来被空 error 处理器吞掉了）
-  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args)
+  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args, platform)
   if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: real }
 }
@@ -249,7 +264,7 @@ export async function openWithDefaultApp(input: RevealInput): Promise<RevealResu
     return { ok: false, code: 'no_opener', error: `找不到用来打开文件的命令（${command}）` }
   }
 
-  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args)
+  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args, platform)
   if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: asked }
 }
