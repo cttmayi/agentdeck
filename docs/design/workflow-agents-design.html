@@ -3654,21 +3654,45 @@ a > button { width: 100%; }
 .hljs-strong { font-weight: 600; }
 
 /**
- * ★★ D471/D472：```mermaid 画出来的图。
+ * ★★ D471/D472/D473：```mermaid 画出来的图。
  *
- * 与代码块同一套盒子（底色 + 描边 + 圆角 + 内边距），只是内容换成了 SVG；
- * 宽度能撑满、超出横向滚（宽图不能被裁——裁切是"根本没有"，滚动只是"动一下"）。
+ * 与代码块同一套盒子（底色 + 描边 + 圆角 + 内边距），只是内容换成了 SVG。
+ *
+ * ★ D473（使用者："感觉有点高，是否有更好的布局"）：画布是**限高可滚**的。
+ * 一张竖排 10 个节点的流程图有 1000px 高，会把整段对话顶得很长；而它多数时候只是
+ * "扫一眼结构"。限高之后图**保持原尺寸、在图内部滚动**——比"整体缩小到看不清"
+ * 好（缩小会连带字号一起变小）。
+ *
+ * 滚动条只在真的超出时出现（`overflow: auto`），矮图与以前一样。
  */
-.mermaid-figure {
+.mermaid-block {
+  margin: 0 0 var(--sp-3);
+}
+
+.mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-1);
+}
+
+.mermaid-bar .btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.mermaid-canvas {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: var(--sp-3);
-  overflow-x: auto;
-  margin: 0 0 var(--sp-3);
+  overflow: auto;
+  /* 一屏之内看完结构，不许一张图把整条对话撑开（`dvh` 兼容不了就用 `vh` 兜底） */
+  max-height: 65vh;
 }
 
-.mermaid-figure svg {
+.mermaid-canvas svg {
   max-width: 100%;
   height: auto;
   display: block;

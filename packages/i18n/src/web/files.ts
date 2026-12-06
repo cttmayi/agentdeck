@@ -91,6 +91,12 @@ export const filesText = {
    * ★★ D472：```mermaid 画不出来时那句提示（护栏③：原文留着、话说清）。
    * 带 `{error}`：mermaid 自己的报错里通常就有行号，照抄比我们二次概括准。
    */
+  /**
+   * ★★ D473：```mermaid 块的**图 / 源码**切换（使用者："缺少原文和渲染的切换方法"）。
+   * 与文件查看器的「渲染 / 原文」同一件事、同一种形状——所以措辞也用同一套。
+   */
+  'markdown.mermaidDiagram': { zh: '图', en: 'Diagram' },
+  'markdown.mermaidSource': { zh: '源码', en: 'Source' },
   'markdown.mermaidFailed': {
     zh: '这段 Mermaid 画不出来：{error}',
     en: 'Could not draw this Mermaid diagram: {error}',

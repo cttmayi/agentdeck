@@ -161,20 +161,72 @@ export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
  * 失败时调用方（`enhanceMarkdown`）保留原 `<pre>`——这里只追加一句说明，
  * 说明里带**行号**（护栏③：语法错要指出位置，否则使用者只能盯着源码猜）。
  */
+/**
+ * 一块 ```mermaid：画成图，并给它一个**图 / 源码**切换条（D473）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么要有切换条（使用者："缺少原文和渲染的切换方法"）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 图能看但改不了、也复制不了源码；而"这段到底写了什么"在排查与复用的时候同样重要。
+ * 这与 `FileViewer` 的「渲染 / 原文」是同一件事，所以做成同一种形状（两颗小按钮、
+ * 默认显示"成品"那一面）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么图放在一个**限高可滚**的框里（使用者："感觉有点高"）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 一张竖排 10 个节点的流程图有 1000px 高——它会把整段对话顶得很长，而它多数时候
+ * 只是"扫一眼结构"。所以给画布**限高**（`--mermaid-max-h`，见 app.css），超出就
+ * **在图内部纵向滚动**：文字保持原尺寸（比"整体缩小到看不清"好），消息也不再被一张
+ * 图撑开。
+ *
+ * 原文**不删、只 `hidden`**：① 切换条要能切回去；② 主题变化要按原文重画
+ * （见 `rerenderFigures`）。删了就只能刷新页面。
+ */
 async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
-  const host = document.createElement('div')
-  host.className = 'mermaid-figure'
+  const wrap = document.createElement('div')
+  wrap.className = 'mermaid-block'
   try {
     const api = await mermaidFor()
     seq += 1
     const { svg } = await api.render(`mermaid-${String(seq)}`, source)
-    host.innerHTML = sanitizeMermaidSvg(svg)
-    /*
-     * ⚠️ 原文**不删**，只是藏起来（`hidden`）：主题切换要重画，重画得从原文来；
-     * 删了就只能刷新页面。它不占布局、也不影响阅读（`hidden` 就是 `display:none`）。
-     */
+
+    const bar = document.createElement('div')
+    bar.className = 'mermaid-bar'
+    const diagramBtn = document.createElement('button')
+    diagramBtn.type = 'button'
+    diagramBtn.className = 'btn btn--ghost btn--sm'
+    diagramBtn.dataset['mermaidFace'] = 'diagram'
+    diagramBtn.textContent = get(t)('markdown.mermaidDiagram')
+    const sourceBtn = document.createElement('button')
+    sourceBtn.type = 'button'
+    sourceBtn.className = 'btn btn--ghost btn--sm'
+    sourceBtn.dataset['mermaidFace'] = 'source'
+    sourceBtn.textContent = get(t)('markdown.mermaidSource')
+    bar.append(diagramBtn, sourceBtn)
+
+    const canvas = document.createElement('div')
+    canvas.className = 'mermaid-canvas'
+    canvas.innerHTML = sanitizeMermaidSvg(svg)
+
+    // 默认看图；点「源码」把原文放出来、图收起来（两面对齐同一处空间，不跳动）
+    const showFace = (face: 'diagram' | 'source'): void => {
+      canvas.hidden = face !== 'diagram'
+      pre.hidden = face !== 'source'
+      diagramBtn.classList.toggle('active', face === 'diagram')
+      sourceBtn.classList.toggle('active', face === 'source')
+      diagramBtn.setAttribute('aria-pressed', String(face === 'diagram'))
+      sourceBtn.setAttribute('aria-pressed', String(face === 'source'))
+    }
+    diagramBtn.addEventListener('click', () => showFace('diagram'))
+    sourceBtn.addEventListener('click', () => showFace('source'))
+
+    wrap.append(bar, canvas)
     pre.setAttribute('hidden', '')
-    pre.after(host)
+    pre.after(wrap)
+    wrap.after(pre)
+    showFace('diagram')
   } catch (err) {
     // 护栏③：原文留着，再补一句"画不出来、在哪一行"
     const note = document.createElement('div')
@@ -192,15 +244,15 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
  * 只动 `.mermaid-figure` 的内容，不动原文与标记——所以这一步也是幂等的。
  */
 async function rerenderFigures(root: HTMLElement): Promise<void> {
-  const pre = [...root.querySelectorAll<HTMLElement>('pre[hidden] > code.lang-mermaid')]
-  for (const code of pre) {
-    const host = code.parentElement?.nextElementSibling
-    if (!(host instanceof HTMLElement) || !host.classList.contains('mermaid-figure')) continue
+  const codes = [...root.querySelectorAll<HTMLElement>('pre[hidden] > code.lang-mermaid')]
+  for (const code of codes) {
+    const canvas = code.parentElement?.previousElementSibling?.querySelector<HTMLElement>('.mermaid-canvas')
+    if (canvas === null || canvas === undefined) continue
     try {
       const api = await mermaidFor()
       seq += 1
       const { svg } = await api.render(`mermaid-${String(seq)}`, code.textContent ?? '')
-      host.innerHTML = sanitizeMermaidSvg(svg)
+      canvas.innerHTML = sanitizeMermaidSvg(svg)
     } catch {
       // 重画失败就保留原来那张图（比换成一条错误提示好）
     }
