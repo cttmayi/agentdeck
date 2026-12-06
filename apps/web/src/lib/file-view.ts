@@ -473,3 +473,23 @@ export function parseCsv(source: string): { rows: string[][]; truncated: boolean
   }
   return { rows: out, truncated }
 }
+
+/**
+ * ★★ D486（使用者："对于这样 PPTX 的问题，我期待**直接打开**，而不是 FileViewer"）：
+ * 这个扩展名该**交给系统默认程序**（双击的效果），而不是塞进 `FileViewer` 看十六进制。
+ *
+ * 白名单与 daemon 侧（`apps/daemon/src/reveal.ts` 的 `OPEN_EXTERNALLY_EXTS`）**必须一致**：
+ * 界面说"能直接打开"而服务端拒，就是一条走不通的按钮。两处各写一份，改的时候一起改
+ *（`opensExternally` 的判据在 daemon 侧是权威——真正起进程的是它）。
+ */
+const OPEN_EXTERNALLY = new Set([
+  'pptx', 'ppt', 'ppsx', 'pps', 'docx', 'doc', 'xlsx', 'xls', 'key', 'numbers', 'pages',
+  'psd', 'ai', 'sketch', 'fig', 'indd',
+  'epub', 'mobi', 'azw3',
+])
+
+/** 这条路径是否该"用系统默认程序打开"。 */
+export function opensExternally(path: string): boolean {
+  const ext = /\.([A-Za-z0-9]{1,12})$/.exec(path)?.[1]?.toLowerCase() ?? ''
+  return OPEN_EXTERNALLY.has(ext)
+}

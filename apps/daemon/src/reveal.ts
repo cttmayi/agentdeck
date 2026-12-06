@@ -132,3 +132,93 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
   }
   return { ok: true, path: real }
 }
+
+/**
+ * ★★ D486（使用者："对于这样 PPTX 的问题，我期待**直接打开**，而不是 FileViewer"）：
+ * 用**系统默认程序**打开一个文件（双击的效果）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么要有它
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * `FileViewer` 能看的是文本/图片/音视频/PDF 那一类；`.pptx` / `.docx` / `.key` 这类
+ * 二进制文档进去只有十六进制——"要么给我看内容，要么用能看它的程序打开它"，
+ * 十六进制两样都不是。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 安全：**只允许这一张表里的扩展名**
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * "用默认程序打开任意文件"等价于"在这台机器上双击任意文件"——`.exe` / `.bat` /
+ * `.command` / `.sh`（macOS 上 `.command` 真的会在终端里跑起来）都是执行。所以这里
+ * 只放**办公/设计文档**这一档（它们都是数据文件，不是可执行载体），其余一律拒。
+ * 路径本身另有 containment（调用方用 `resolveWorkFilePath` 校验过才传进来）。
+ */
+const OPEN_EXTERNALLY_EXTS = new Set([
+  // Office
+  'pptx', 'ppt', 'ppsx', 'pps', 'docx', 'doc', 'xlsx', 'xls', 'key', 'numbers', 'pages',
+  // 设计/排版
+  'psd', 'ai', 'sketch', 'fig', 'indd',
+  // 电子书
+  'epub', 'mobi', 'azw3',
+])
+
+/** 这个扩展名是否"该用系统默认程序打开"（而不是塞进 FileViewer 看十六进制）。 */
+export function opensExternally(file: string): boolean {
+  const m = /\.([A-Za-z0-9]{1,12})$/.exec(file)
+  const ext = (m?.[1] ?? '').toLowerCase()
+  return OPEN_EXTERNALLY_EXTS.has(ext)
+}
+
+/** 平台 → "用默认程序打开这个文件"的命令与参数。**纯函数**。 */
+export function openCommandFor(
+  platform: NodeJS.Platform,
+  file: string,
+): { command: string; args: string[] } {
+  if (platform === 'darwin') return { command: 'open', args: [file] }
+  // Windows：`rundll32 url.dll,FileProtocolHandler <文件>` 等价于双击，且**不经过 shell**
+  // （`start` 是 cmd 的内建命令，走它就得拼命令行——路径里的 `&`、引号都是注入面）
+  if (platform === 'win32') return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', file] }
+  return { command: 'xdg-open', args: [file] }
+}
+
+/**
+ * 用系统默认程序打开一个**在工作目录内、且扩展名在允许表里**的文件。
+ *
+ * 成功只代表"已经把它交给系统了"（与 `revealInFileManager` 同一口径）。
+ */
+export async function openWithDefaultApp(input: RevealInput): Promise<RevealResult> {
+  const platform = input.platform ?? process.platform
+  const env = input.env ?? process.env
+  const asked = input.path.trim()
+  if (!isAbsolute(asked)) {
+    return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
+  }
+  if (!opensExternally(asked)) {
+    return {
+      ok: false,
+      code: 'no_opener',
+      error: `这个类型不该用系统程序打开（只允许办公/设计文档）：${asked}`,
+    }
+  }
+  const info = await stat(asked).catch(() => null)
+  if (info === null) return { ok: false, code: 'not_found', error: `这个文件不存在：${asked}` }
+  if (!info.isFile()) return { ok: false, code: 'not_a_dir', error: `这不是一个文件：${asked}` }
+
+  const { command, args } = openCommandFor(platform, asked)
+  const find = input.find ?? findExecutable
+  const resolved = await find(command, env, platform)
+  if (resolved === null) {
+    return { ok: false, code: 'no_opener', error: `找不到用来打开文件的命令（${command}）` }
+  }
+
+  const doSpawn = input.spawnImpl ?? spawn
+  try {
+    const child = doSpawn(resolved, args, { stdio: 'ignore', detached: true, windowsHide: true })
+    child.on('error', () => {})
+    child.unref()
+  } catch {
+    return { ok: false, code: 'no_opener', error: `没能启动 ${command}` }
+  }
+  return { ok: true, path: asked }
+}

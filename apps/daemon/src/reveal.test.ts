@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
-import { revealCommandFor, revealInFileManager } from './reveal.ts'
+import { openCommandFor, openWithDefaultApp, opensExternally, revealCommandFor, revealInFileManager } from './reveal.ts'
 
 /**
  * 「打开」按钮的后端：在系统文件管理器里打开一个目录。
@@ -178,5 +178,52 @@ test('★★★ D483：Windows 上 PATH 里没有 explorer.exe 时，按 `%Syste
   } finally {
     await cleanup(dir)
   }
+})
+
+describe('★★ D486：办公文档"用默认程序打开"（而不是 FileViewer 的十六进制）', () => {
+  test('平台命令：macOS `open`、Windows `rundll32 url.dll,FileProtocolHandler`（**不经过 shell**）、Linux `xdg-open`', () => {
+    assert.deepEqual(openCommandFor('darwin', '/u/a.pptx'), { command: 'open', args: ['/u/a.pptx'] })
+    assert.deepEqual(openCommandFor('win32', 'E:/u/a.pptx'), {
+      command: 'rundll32.exe',
+      args: ['url.dll,FileProtocolHandler', 'E:/u/a.pptx'],
+    })
+    assert.deepEqual(openCommandFor('linux', '/u/a.pptx'), { command: 'xdg-open', args: ['/u/a.pptx'] })
+  })
+
+  test('★ 只允许办公/设计文档；`.exe` / `.bat` / `.command` 一律拒（用默认程序打开 = 执行）', () => {
+    for (const ok of ['a.pptx', 'a.DOCX', 'b.key', 'c.psd', 'd.epub']) assert.equal(opensExternally(ok), true, ok)
+    for (const no of ['a.exe', 'a.bat', 'a.command', 'a.sh', 'a.md', 'a.zip', 'noext']) {
+      assert.equal(opensExternally(no), false, no)
+    }
+  })
+
+  test('真起进程：PPTX 用系统程序打开；非白名单类型直接拒、且**不 spawn**', async () => {
+    const dir = await makeTempDir('open-external')
+    try {
+      const pptx = join(dir, 'CR Robot - Auto_Verfiy.pptx')
+      await writeFile(pptx, 'fake', 'utf8')
+      const fake = fakeSpawn()
+      const ok = await openWithDefaultApp({
+        path: pptx,
+        platform: 'win32',
+        spawnImpl: fake.spawn,
+        find: async () => 'C:/Windows/rundll32.exe',
+      })
+      assert.equal(ok.ok, true, JSON.stringify(ok))
+      assert.deepEqual(fake.calls, [
+        { command: 'C:/Windows/rundll32.exe', args: ['url.dll,FileProtocolHandler', pptx] },
+      ])
+
+      // 可执行文件：拒，并且一个进程都不该起
+      const exe = join(dir, 'x.exe')
+      await writeFile(exe, 'fake', 'utf8')
+      const fake2 = fakeSpawn()
+      const no = await openWithDefaultApp({ path: exe, platform: 'win32', spawnImpl: fake2.spawn, find: async () => 'x' })
+      assert.equal(no.ok, false)
+      assert.deepEqual(fake2.calls, [])
+    } finally {
+      await cleanup(dir)
+    }
+  })
 })
 

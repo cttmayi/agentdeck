@@ -271,7 +271,7 @@ import {
   removeMemoryEntry,
   setMemoryPinned,
 } from './memory.ts'
-import { revealInFileManager } from './reveal.ts'
+import { openWithDefaultApp, revealInFileManager } from './reveal.ts'
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
@@ -2624,6 +2624,49 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       sendJson(res, 405, { error: '不支持的方法' })
+      return
+    }
+
+    /**
+     * ★★ D486：把工作目录里的一个**办公/设计文档**交给系统默认程序打开（"直接打开"）。
+     *
+     * 与 `/file` 同一个 containment（`resolveWorkFilePath`）——所以它只可能打开这个
+     * 对话工作目录里的文件；扩展名另有一张白名单（见 `reveal.ts` 的注释：`.exe` 那类
+     * 用默认程序打开等于执行）。
+     */
+    const openMatch = /^\/api\/conversations\/([^/]+)\/open$/.exec(path)
+    if (req.method === 'POST' && openMatch) {
+      const id = openMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const raw = (await readJsonBody(req)) as { path?: unknown }
+      const asked = typeof raw?.path === 'string' ? raw.path.trim() : ''
+      if (asked === '') {
+        sendJson(res, 400, { error: '需要 path', code: 'path_required' })
+        return
+      }
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      let inside: string
+      try {
+        inside = await resolveWorkFilePath(dir, asked)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err), code: 'outside' })
+        return
+      }
+      const result = await openWithDefaultApp({ path: inside })
+      if (!result.ok) {
+        sendJson(res, result.code === 'not_found' ? 404 : 400, { error: result.error, code: result.code })
+        return
+      }
+      sendJson(res, 200, { ok: true, path: result.path })
       return
     }
 

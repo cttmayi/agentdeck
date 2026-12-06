@@ -30,6 +30,7 @@
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { candidateFilePaths, renderMarkdown } from '../lib/markdown.ts'
+  import { opensExternally } from '../lib/file-view.ts'
   import { enhanceMarkdownAction } from '../lib/markdown-enhance.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -1692,6 +1693,19 @@
     //    不用 actualWorkDir——第一版拿它当守卫，草稿态/目录还没回来时就点不动。
     if (rel === '' || activeConversation === null) return
     event.preventDefault()
+    /*
+     * ★★ D486（使用者："对于这样 PPTX 的问题，我期待**直接打开**，而不是 FileViewer"）：
+     * 办公/设计文档交给**系统默认程序**（双击的效果）；`FileViewer` 看这类只有十六进制，
+     * 什么都答不了。其余类型照旧在应用内打开。
+     */
+    if (opensExternally(rel)) {
+      void api(`/api/conversations/${activeConversation.id}/open`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: rel }),
+      }).catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+      return
+    }
     // ★ D467：`…/SKILL.md:129` 里的 129（渲染器给的 `data-file-line`）
     const lineRaw = link.dataset['fileLine']
     const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
