@@ -6,6 +6,55 @@ import { isAbsolute, join } from 'node:path'
 //   那个打开目录的命令"，所以搬进了 `executable.ts`。
 import { findExecutable } from './executable.ts'
 
+
+/**
+ * ★★ D487（使用者："windows 上点打开，目录还是没有打开，这次**没有提示**了"）：
+ * **等 `spawn` 事件真的发生**再报成功。
+ *
+ * 原来起完就 `return { ok: true }`，`child.on('error')` 里是空函数——于是**异步**的启动
+ * 失败（命令找不到、权限、路径有问题）全被吞掉：界面既没有窗口、也没有提示，正是
+ * "这次没有提示了"这个现象。现在两种结果各占一边：
+ *   · `spawn` 事件 ⇒ 真的起来了（返回 ok）；
+ *   · `error` 事件 ⇒ 把**系统给的原话**带回去（界面照原样显示）。
+ * 超时（1.5s）按成功算——有些系统上 `spawn` 事件来得晚，但进程其实已经起来。
+ */
+async function launchDetached(
+  doSpawn: typeof spawn,
+  command: string,
+  args: string[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return await new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>
+    try {
+      // detached + ignore + unref：文件管理器/默认程序是**独立进程**，daemon 不该等它、也不该跟着它退。
+      child = doSpawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true })
+    } catch (err) {
+      resolve({ ok: false, error: `没能启动 ${command}：${err instanceof Error ? err.message : String(err)}` })
+      return
+    }
+    let settled = false
+    const done = (result: { ok: true } | { ok: false; error: string }): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    child.once('spawn', () => {
+      child.unref()
+      done({ ok: true })
+    })
+    child.once('error', (err: Error) => {
+      done({ ok: false, error: `没能启动 ${command}：${err.message}` })
+    })
+    // 兜底：既没 error 也没 spawn（旧 Node / 平台怪癖）⇒ 别把界面挂在那里
+    setTimeout(() => {
+      if (!settled) {
+        child.unref()
+        done({ ok: true })
+      }
+    }, 1500)
+  })
+}
+
 /**
  * 在**系统文件管理器**里打开一个目录（Finder / 资源管理器 / xdg 那边）。
  *
@@ -115,21 +164,9 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
     }
   }
 
-  const doSpawn = input.spawnImpl ?? spawn
-  try {
-    // detached + ignore + unref：文件管理器是**独立进程**，daemon 不该等它、也不该跟着它退。
-    const child = doSpawn(resolved, args, {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    })
-    child.on('error', () => {
-      /* 起不来就算了：调用方已经收到"交出去了"，人能自己开；错误进不了界面也不必说谎 */
-    })
-    child.unref()
-  } catch {
-    return { ok: false, code: 'no_opener', error: `没能启动 ${command}` }
-  }
+  // ★ D487：等 `spawn` 事件——异步启动失败必须说得出口（原来被空 error 处理器吞掉了）
+  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args)
+  if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: real }
 }
 
@@ -212,13 +249,7 @@ export async function openWithDefaultApp(input: RevealInput): Promise<RevealResu
     return { ok: false, code: 'no_opener', error: `找不到用来打开文件的命令（${command}）` }
   }
 
-  const doSpawn = input.spawnImpl ?? spawn
-  try {
-    const child = doSpawn(resolved, args, { stdio: 'ignore', detached: true, windowsHide: true })
-    child.on('error', () => {})
-    child.unref()
-  } catch {
-    return { ok: false, code: 'no_opener', error: `没能启动 ${command}` }
-  }
+  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args)
+  if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: asked }
 }

@@ -18,19 +18,36 @@ import { openCommandFor, openWithDefaultApp, opensExternally, revealCommandFor, 
 
 const noFind = async (): Promise<string> => '/usr/bin/fake-opener'
 
-/** 假 spawn：记下 argv，返回一个带 `on`/`unref` 的空壳。 */
-function fakeSpawn(): { calls: Array<{ command: string; args: string[] }>; spawn: typeof import('node:child_process').spawn } {
+/**
+ * 假 spawn：记下 argv，并**异步触发 `spawn` 事件**（D487 起要等它才算成功）。
+ *
+ * `fail` 给定则改为触发 `error`——用来钉"异步启动失败必须说得出口"这条。
+ */
+function fakeSpawn(options: { fail?: string } = {}): {
+  calls: Array<{ command: string; args: string[] }>
+  spawn: typeof import('node:child_process').spawn
+} {
   const calls: Array<{ command: string; args: string[] }> = []
   const spawn = ((command: string, args: readonly string[]) => {
     calls.push({ command, args: [...args] })
-    const listeners: Array<(err: unknown) => void> = []
-    return {
-      on: (event: string, cb: (err: unknown) => void) => {
-        if (event === 'error') listeners.push(cb)
-        return undefined
+    const handlers = new Map<string, (arg?: unknown) => void>()
+    const child = {
+      once: (event: string, cb: (arg?: unknown) => void) => {
+        handlers.set(event, cb)
+        return child
+      },
+      on: (event: string, cb: (arg?: unknown) => void) => {
+        handlers.set(event, cb)
+        return child
       },
       unref: () => undefined,
     }
+    // 事件是**异步**来的（真 spawn 就是这样），所以用 queueMicrotask
+    queueMicrotask(() => {
+      if (options.fail !== undefined) handlers.get('error')?.(new Error(options.fail))
+      else handlers.get('spawn')?.()
+    })
+    return child
   }) as unknown as typeof import('node:child_process').spawn
   return { calls, spawn }
 }
@@ -225,5 +242,32 @@ describe('★★ D486：办公文档"用默认程序打开"（而不是 FileView
       await cleanup(dir)
     }
   })
+})
+
+test('★★★ D487：**异步**启动失败要说得出口（原来被空 error 处理器吞掉 ⇒ 界面既没窗口也没提示）', async () => {
+  const dir = await makeTempDir('reveal-spawn-error')
+  await mkdir(join(dir, 'x'), { recursive: true })
+  const target = join(dir, 'x')
+  try {
+    /**
+     * 使用者："windows 上点打开，目录还是没有打开，这次**没有提示**了"——因为起进程是异步的，
+     * `child.on('error')` 原来是个空函数，于是"命令起不来"与"窗口已经弹出来"在界面上长得一样。
+     * 现在 `spawn` 事件才算成功、`error` 事件把系统原话带回去。
+     */
+    const r = await revealInFileManager({
+      path: target,
+      platform: 'win32',
+      env: { PATH: '', SystemRoot: '/nonexistent' },
+      spawnImpl: fakeSpawn({ fail: 'spawn EACCES' }).spawn,
+      find: async () => 'C:/Windows/explorer.exe',
+    })
+    assert.equal(r.ok, false)
+    if (!r.ok) {
+      assert.equal(r.code, 'no_opener')
+      assert.match(r.error, /spawn EACCES/, '要把系统的原话带回去')
+    }
+  } finally {
+    await cleanup(dir)
+  }
 })
 
