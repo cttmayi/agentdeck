@@ -589,20 +589,43 @@ export function candidateFilePaths(text: string): string[] {
     const { path } = splitLineSuffix(raw)
     if (isRelativeFilePath(path)) hits.push({ at, path })
   }
-  // 行内代码（与渲染器 step ① 同一判据）
-  for (const m of text.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0)
   /*
-   * 普通文字（与渲染器 step ③.5 同一判据）。代码块与行内代码先抹掉——与渲染侧一致
-   * （渲染时它们早已换成了占位符，不会被当成路径）。
+   * ★★ D478（使用者报的："为什么 `aggregate_benchmark.py` 被加链接了，但点进去却说没找到"）：
+   * **先整块抹掉围栏代码**，再扫行内代码。
+   *
+   * 为什么：围栏的 ``` 与行内代码的 ` 是同一个字符。整段文本直接跑 ``/`([^`]+)`/`` 时，
+   * 一次匹配会从围栏的某个反引号一路吞到后面的反引号——于是**围栏之后**那些行内代码
+   * （表格里的 `aggregate_benchmark.py` 就是）被整段跳过。
+   * 渲染那边不受影响（`renderInline` 是**逐段**跑的、fence 早已被摘走），于是出现
+   * "正文里是链接、但存在性检查从来没查过它"——它就一直保持可点，点了才 404。
    */
-  const stripped = text
-    .replace(/^[ \t]*```[\s\S]*?^[ \t]*```/gm, (m) => ' '.repeat(m.length))
-    .replace(/```[\s\S]*$/, (m) => ' '.repeat(m.length)) // 没闭合的代码块：到末尾都算代码
-    .replace(/`[^`]+`/g, (m) => ' '.repeat(m.length))
+  const withoutFences = stripFencedBlocks(text)
+  for (const m of withoutFences.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0)
+  /*
+   * 普通文字（与渲染器 step ③.5 同一判据）：把行内代码也抹掉再扫——那部分上面已经
+   * 按"行内代码"处理过了，不抹会重复。
+   */
+  const stripped = withoutFences.replace(/`[^`]+`/g, (m) => ' '.repeat(m.length))
   for (const m of stripped.matchAll(FILE_PATH_SCAN)) push(m[0] ?? '', m.index ?? 0)
   // 按出现位置排序（同一处出现两次只留一次）
   hits.sort((a, b) => a.at - b.at)
   const out: string[] = []
   for (const hit of hits) if (!out.includes(hit.path)) out.push(hit.path)
   return out
+}
+
+/**
+ * 把围栏代码块（``` / ~~~）整块换成等长空白（**保留换行与长度**，让"位置"不变）。
+ *
+ * 未闭合的围栏：从它开始到文本末尾都算代码（与渲染器一致）。
+ */
+function stripFencedBlocks(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:```|~~~)[\s\S]*?^[ \t]*(?:```|~~~)[^\n]*$/gm, (m) => blank(m))
+    .replace(/^[ \t]*(?:```|~~~)[\s\S]*$/m, (m) => blank(m))
+}
+
+/** 等长空白（保留换行，位置不乱）。 */
+function blank(text: string): string {
+  return text.replace(/[^\n]/g, ' ')
 }

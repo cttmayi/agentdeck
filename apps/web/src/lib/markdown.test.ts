@@ -605,3 +605,31 @@ describe('★★ D470：扩展名不再靠手写白名单（`.srt` / `.mp4` / `.
   })
 })
 
+describe('★★ D478：围栏代码之后的行内代码路径也要进候选（否则存在性永远不查）', () => {
+  test('围栏后面的表格行内路径不被吞掉（使用者报的 `aggregate_benchmark.py`）', () => {
+    /**
+     * 为什么原来会漏：围栏的 ``` 与行内代码的 ` 是同一个字符，整段跑行内代码正则时
+     * 一次匹配能从围栏吞到后面，**围栏之后**的行内代码整段被跳过；而渲染是逐段跑的，
+     * 于是"正文里有链接、但存在性从没查过"——它就一直可点、点了才 404。
+     */
+    const text = [
+      '```mermaid',
+      'flowchart TD',
+      '  A[1] --> B[2]',
+      '```',
+      '',
+      '| 5 打分汇总 | 结果 | `aggregate_benchmark.py` 统计 |',
+    ].join('\n')
+    assert.deepEqual(candidateFilePaths(text), ['aggregate_benchmark.py'])
+  })
+
+  test('围栏内的路径仍然不算候选（与渲染侧一致）', () => {
+    const text = '```bash\npython -m scripts.aggregate_benchmark\n```'
+    assert.deepEqual(candidateFilePaths(text), [])
+  })
+
+  test('未闭合的围栏：到末尾都算代码', () => {
+    assert.deepEqual(candidateFilePaths('```\nvault/raw/a.md'), [])
+  })
+})
+
