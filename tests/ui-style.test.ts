@@ -1318,6 +1318,10 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       //   `.chip-row`（"可选格子"一族）——白名单里换成它。
       'chip-row', 'prefix-x', 'prompt-expand', 'switch',
       'terms-label', 'wd-dir', 'wd-file', 'wf-tpl', 'cat-toggle',
+      // ★ D458：任务列表**组内二级**那张卡（"更早的 N 个任务"）——它是一条分界/折叠头，
+      //   不是"要做一件事的按钮"：形状由 `.older-toggle` 自己画（虚线描边 + 左侧箭头），
+      //   与 `list-group-head` / `cat-toggle` 同一族（整行可点、`aria-expanded` 报折叠态）。
+      'older-toggle',
       'pane-tabs', 'fv-toggle', 'page-menu',
     ]
     /**

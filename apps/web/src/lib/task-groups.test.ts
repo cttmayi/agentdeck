@@ -9,7 +9,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { groupTasks, MANUAL_GROUP_KEY } from './task-groups.ts'
+import { groupTasks, MANUAL_GROUP_KEY, RECENT_WINDOW_MS, splitByAge } from './task-groups.ts'
 import type { Issue } from '../lib/api.ts'
 
 function item(
@@ -84,4 +84,42 @@ describe('task-groups', () => {
   it('空列表 → 空组', () => {
     assert.deepEqual(groupTasks([], '手动创建'), [])
   })
+})
+
+it('★★ splitByAge：组内按 3 天切成"一级（最近）/ 二级（更早）"，边界含 3 天整', () => {
+  /**
+   * D458（使用者："3 天内有任务在第一级展开中，超过 3 天的在第二级展开中"）。
+   * 这条纯函数是两级展开的全部判据——界面只负责"一级摊开、二级收在卡片里"。
+   */
+  const now = 1_700_000_000_000
+  const mk = (id: string, agoMs: number) => ({
+    issue: { id, createdAt: now - agoMs },
+  })
+  const items = [
+    mk('a', 0),                     // 刚刚
+    mk('b', RECENT_WINDOW_MS),      // 恰好 3 天整 —— 一级（边界含）
+    mk('c', RECENT_WINDOW_MS + 1),  // 3 天多 1ms —— 二级
+    mk('d', 30 * 24 * 3600_000),    // 30 天前
+  ]
+  const { recent, older } = splitByAge(items, now)
+  assert.deepEqual(
+    recent.map((x) => x.issue.id),
+    ['a', 'b'],
+    '3 天内（含恰好 3 天）算一级',
+  )
+  assert.deepEqual(
+    older.map((x) => x.issue.id),
+    ['c', 'd'],
+    '超过 3 天算二级',
+  )
+  // 组内顺序不变（调用方已按时间倒序排好，这里不许重排）
+  assert.deepEqual([...recent, ...older].map((x) => x.issue.id), ['a', 'b', 'c', 'd'])
+})
+
+it('★ splitByAge：全部是新的 ⇒ 二级为空；全部是旧的 ⇒ 一级为空（不外泄假行）', () => {
+  const now = 1_700_000_000_000
+  const fresh = [{ issue: { createdAt: now - 1000 } }, { issue: { createdAt: now } }]
+  const stale = [{ issue: { createdAt: now - 90 * 24 * 3600_000 } }]
+  assert.equal(splitByAge(fresh, now).older.length, 0)
+  assert.equal(splitByAge(stale, now).recent.length, 0)
 })

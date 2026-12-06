@@ -63,3 +63,41 @@ export function groupTasks<I extends { issue: Pick<Issue, 'source' | 'createdAt'
     a.latest < b.latest ? 1 : a.latest > b.latest ? -1 : 0,
   )
 }
+
+/**
+ * 组内的**两级展开**（D458，使用者："展开分 2 级……3 天内有任务在第一级展开中，
+ * 超过 3 天的在第二级展开中"）。
+ *
+ * 为什么切在这条线上：分组视图一进页面就把每个来源组**整组摊开**，一个跑了几周的
+ * 定时任务能摊出几十行，"最近在做什么"反而看不见。于是组内按创建时间切成两段：
+ *   · 一级（3 天内）——默认展开，这是"最近"；
+ *   · 二级（更早）——收在组底那张卡片里，点开才出来。
+ *
+ * 边界（都写死在这里，方便单测）：
+ *   · 恰好 3 天前算**一级**（`<=`）——"3 天内"这句话在中文里含边界，别让人为了
+ *     一条几秒之差的任务去点开二级；
+ *   · 组内顺序**不变**（调用方已按时间倒序排好），两段各自保持原序。
+ */
+export const RECENT_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
+
+export interface TaskGroupSplit<I> {
+  /** 3 天内的（一级，默认展开）。 */
+  recent: I[]
+  /** 更早的（二级，收在组底那张卡片里）。 */
+  older: I[]
+}
+
+export function splitByAge<I extends { issue: Pick<Issue, 'createdAt'> }>(
+  items: readonly I[],
+  now: number,
+  windowMs: number = RECENT_WINDOW_MS,
+): TaskGroupSplit<I> {
+  const recent: I[] = []
+  const older: I[] = []
+  for (const item of items) {
+    // 未来的时间（时钟漂移）也按一级算——它"在 3 天内"这件事成立
+    if (now - item.issue.createdAt <= windowMs) recent.push(item)
+    else older.push(item)
+  }
+  return { recent, older }
+}

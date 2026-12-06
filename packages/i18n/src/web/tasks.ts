@@ -32,6 +32,11 @@ export const tasksText = {
   'tasks.filterAll': { zh: '全部', en: 'All' },
   'tasks.manualGroup': { zh: '手动创建', en: 'Manually created' },
   'tasks.groupCount': { zh: '{n} 个任务', en: '{n} tasks' },
+  /**
+   * ★★ D458：组内二级（超过 3 天的任务）那张卡片的标题。
+   * 说清"更早的"和条数就够——为什么切在 3 天这类解释属于设计文档，界面不写。
+   */
+  'tasks.olderTasks': { zh: '更早的 {n} 个任务（3 天前）', en: '{n} older tasks (before 3 days)' },
   'tasks.emptyFiltered': { zh: '没有匹配的任务', en: 'No matching tasks' },
   'tasks.empty': { zh: '还没有任务', en: 'No tasks yet' },
   // ★ 2026-11：状态筛选出的空态——"还没有任务"在筛选时是假话（任务都在，

@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import ListGroupHead from '../components/ListGroupHead.svelte'
+  import { RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
 import ListRow from '../components/ListRow.svelte'
   import MainArea from '../components/MainArea.svelte'
   import {
@@ -124,6 +125,29 @@ import ListRow from '../components/ListRow.svelte'
   //   普通 Set 的 add/delete 也不触发重渲染（探针实测 aria-expanded 不翻转），
   //   所以 toggle 时**换一个新 Set 实例赋值**——legacy 的赋值依赖照常工作。
   let collapsedGroups = new Set<string>()
+  /**
+   * 组内**第二级**（超过 3 天的任务）展开了哪几组（D458）。
+   *
+   * 使用者："展开分 2 级，点击头展开一级，最下面有一个卡片，点击展开第二级"——
+   * 组头管一级（3 天内），组底那张卡片管二级（更早），两级互不影响：
+   * 收起组头不该把二级的展开状态也清掉，否则再展开要重新点一次卡片。
+   * 与 `collapsedGroups` 同一个纪律：换新 Set 实例赋值，改属性不触发重渲染。
+   */
+  let openedOlder = new Set<string>()
+  function toggleOlder(key: string): void {
+    const next = new Set(openedOlder)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    openedOlder = next
+  }
+  /**
+   * 判断"3 天内"用的当前时间。
+   *
+   * 取一次就够：这一页是 legacy 反应式，`Date.now()` 进 `$:` 只会在依赖变化时重算。
+   * 页面开着不动的场景下，"恰好跨过 3 天边界"那一条留在原处是可以接受的
+   *（下一次任何交互/刷新都会重算）；换个定时器反而引入无谓的重渲染。
+   */
+  $: nowMs = Date.now()
   function toggleGroup(key: string): void {
     const next = new Set(collapsedGroups)
     if (next.has(key)) next.delete(key)
@@ -986,9 +1010,41 @@ import ListRow from '../components/ListRow.svelte'
                 groupKey={g.key}
               />
               {#if !collapsedGroups.has(g.key)}
-                {#each g.items as { issue, info } (issue.id)}
+                <!--
+                  ★★ D458（使用者："展开分 2 级，点击头展开一级，最下面有一个卡片，点击展开第二级"）：
+                  组内按创建时间切成两段——**一级 = 3 天内**（默认摊开），
+                  **二级 = 更早的**（收在组底那张卡片里，点一下才出来）。
+                  切法在 `splitByAge()`（纯函数，单测钉着边界含 3 天整）；这里只负责摆。
+                -->
+                {@const split = splitByAge(g.items, nowMs, RECENT_WINDOW_MS)}
+                {#each split.recent as { issue, info } (issue.id)}
                   {@render row(issue, info)}
                 {/each}
+                {#if split.older.length > 0}
+                  <!--
+                    二级的"卡片"：整行一个真按钮（与组头同一个纪律：tab 能到、读屏器能报
+                    折叠态），放在这一组的末尾。它只影响**这一组**的更早任务。
+                  -->
+                  <li class="older-row">
+                    <button
+                      type="button"
+                      class="older-toggle"
+                      aria-expanded={openedOlder.has(g.key)}
+                      data-older-toggle={g.key}
+                      onclick={() => toggleOlder(g.key)}
+                    >
+                      <span class="chevron" aria-hidden="true">{openedOlder.has(g.key) ? '▾' : '▸'}</span>
+                      <span class="older-label"
+                        >{$t('tasks.olderTasks', { n: split.older.length })}</span
+                      >
+                    </button>
+                  </li>
+                  {#if openedOlder.has(g.key)}
+                    {#each split.older as { issue, info } (issue.id)}
+                      {@render row(issue, info)}
+                    {/each}
+                  {/if}
+                {/if}
               {/if}
             {/each}
           </ul>
@@ -1592,6 +1648,39 @@ import ListRow from '../components/ListRow.svelte'
    *   现在组头是标准控件 `ListGroupHead`、样式在 `app.css` 的 `.list-group-head` 一族，
    *   页面里一个字都不写。
    */
+
+  /**
+   * ★★ D458：组内二级那张卡片。
+   *
+   * 它是**一条分界**，不是一条任务：与任务行同一套骨架（整行可点、左箭头 + 文字），
+   * 但用虚线描边 + 居中偏左的文字，扫列表时不会把它当成"又一条任务"。
+   * 圆角/字号/间距全用令牌，控件本身仍是全站按钮族之外的自绘按钮（与 `ListGroupHead`
+   * 同款做法：它在 `.list-group-head` 里也自己画了 chevron）。
+   */
+  .older-row {
+    list-style: none;
+  }
+
+  .older-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    margin: var(--sp-2) 0;
+    padding: var(--sp-2) var(--sp-3);
+    background: none;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .older-toggle:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
 
   /* 跑完之后：左边结论、右边产出文件（D69.9.1 从折叠区挪回——文件是高频项） */
   .result-grid {
