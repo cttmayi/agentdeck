@@ -93,6 +93,23 @@ const FILE_PATH_RE = new RegExp(FILE_PATH_SOURCE)
 const FILE_PATH_SCAN = new RegExp(FILE_PATH_SOURCE, 'g')
 const FILE_PATH_MAX = 200
 
+/**
+ * 路径后面的**行号后缀**：`path:12`、`path:12:5`、`path#L12`、`path#L12-L20`。
+ *
+ * ★★ D465（使用者："`skills-draft/llm-explainer-video/SKILL.md:1` 这个路径打不开"）：
+ * 行内代码是把**整段**当路径用的，所以 `…/SKILL.md:1` 连 `:1` 一起进了请求
+ * ⇒ 后端答"文件不存在：…SKILL.md:1"。行号是**给人看的定位**，不是文件名的一部分，
+ * 打开时要去掉、显示时留着。
+ */
+const LINE_SUFFIX_RE = /^([\s\S]*?)((?::\d+(?::\d+)?)|(?:#L\d+(?:-L?\d+)?))$/
+
+/** 把 `path:12` 拆成 `['path', ':12']`；没有行号后缀就原样返回。 */
+function splitLineSuffix(text: string): { path: string; suffix: string } {
+  const m = LINE_SUFFIX_RE.exec(text)
+  if (m === null) return { path: text, suffix: '' }
+  return { path: m[1] ?? '', suffix: m[2] ?? '' }
+}
+
 /** 这个片段是不是"看起来像工作目录里的相对路径"。 */
 function isRelativeFilePath(token: string): boolean {
   if (token === '' || token.length > FILE_PATH_MAX) return false
@@ -208,12 +225,15 @@ function renderInline(text: string, options: MarkdownOptions): string {
      * ★★ D463：行内代码里若是**相对路径**，外面包一层链接（样式仍是 `<code>`）。
      * 这是"路径可点"覆盖面最大的一处——agent 写路径十有八九用反引号括起来。
      */
-    if (options.filePaths && isRelativeFilePath(code)) {
-      const href = options.filePaths.href(code)
-      return stash(
-        `<a class="file-link" href="${escapeHtml(href)}" data-file-path="${escapeHtml(code)}">` +
-          `<code>${escapeHtml(code)}</code></a>`,
-      )
+    if (options.filePaths) {
+      // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
+      const { path } = splitLineSuffix(code)
+      if (isRelativeFilePath(path)) {
+        return stash(
+          `<a class="file-link" href="${escapeHtml(options.filePaths.href(path))}" data-file-path="${escapeHtml(path)}">` +
+            `<code>${escapeHtml(code)}</code></a>`,
+        )
+      }
     }
     return stash(`<code>${escapeHtml(code)}</code>`)
   })

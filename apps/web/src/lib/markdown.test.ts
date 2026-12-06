@@ -389,3 +389,41 @@ describe('★★ D463：正文里的文件路径可点', () => {
     assert.deepEqual(seen, [], '这几种都不该调用 href')
   })
 })
+
+describe('★★ D465：路径带行号后缀时只打开文件本身', () => {
+  const opts = (seen: string[]): Parameters<typeof renderMarkdown>[1] => ({
+    html: 'off',
+    filePaths: {
+      href: (rel) => {
+        seen.push(rel)
+        return `#f=${rel}`
+      },
+    },
+  })
+
+  test('行内代码 `…/SKILL.md:1` ⇒ 打开的是 `…/SKILL.md`（显示仍带 `:1`）', () => {
+    /**
+     * 使用者："`skills-draft/llm-explainer-video/SKILL.md:1` 这个路径打不开"。
+     * 行内代码是整段当路径用的，所以 `:1` 一起进了请求 ⇒ 后端答"文件不存在：
+     * …SKILL.md:1"（实测：带 `:1` 400，不带 200）。
+     */
+    const seen: string[] = []
+    const out = renderMarkdown('主技能：`skills-draft/llm-explainer-video/SKILL.md:1`', opts(seen))
+    assert.deepEqual(seen, ['skills-draft/llm-explainer-video/SKILL.md'], '地址里不许带行号')
+    assert.match(out, /data-file-path="skills-draft\/llm-explainer-video\/SKILL\.md"/)
+    assert.match(out, /<code>skills-draft\/llm-explainer-video\/SKILL\.md:1<\/code>/, '显示仍带行号')
+  })
+
+  test('`path:12:5` 与 `path#L12-L20` 同样只取文件本身', () => {
+    const seen: string[] = []
+    renderMarkdown('`a/b.md:12:5` 与 `a/b.md#L12-L20`', opts(seen))
+    assert.deepEqual(seen, ['a/b.md', 'a/b.md'])
+  })
+
+  test('普通文字里的 `path:1`：链接只包住路径，行号留在外面（本来就不会进地址）', () => {
+    const seen: string[] = []
+    const out = renderMarkdown('主技能：skills-draft/x/SKILL.md:1', opts(seen))
+    assert.deepEqual(seen, ['skills-draft/x/SKILL.md'])
+    assert.match(out, /<\/a>:1/)
+  })
+})
