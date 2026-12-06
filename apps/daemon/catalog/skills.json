@@ -73,13 +73,6 @@
       "summary": "生成单文件 HTML 的横滑网页 PPT，带演讲者视图与讲稿备注"
     },
     {
-      "name": "HTML PPT 工厂（24 主题 / 31 布局）",
-      "url": "https://github.com/lewislulu/html-ppt-skill",
-      "category": "slides",
-      "origin": "community",
-      "summary": "24 主题、31 布局、20+ 动画的 HTML PPT 生成"
-    },
-    {
       "name": "图片式 slide（AI 出图）",
       "url": "https://github.com/jimliu/baoyu-skills/tree/main/skills/baoyu-slide-deck",
       "category": "slides",
