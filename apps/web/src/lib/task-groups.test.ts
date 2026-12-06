@@ -9,7 +9,13 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { groupTasks, MANUAL_GROUP_KEY, RECENT_WINDOW_MS, splitByAge } from './task-groups.ts'
+import {
+  defaultGroupOpen,
+  groupTasks,
+  MANUAL_GROUP_KEY,
+  RECENT_WINDOW_MS,
+  splitByAge,
+} from './task-groups.ts'
 import type { Issue } from '../lib/api.ts'
 
 function item(
@@ -122,4 +128,20 @@ it('★ splitByAge：全部是新的 ⇒ 二级为空；全部是旧的 ⇒ 一�
   const stale = [{ issue: { createdAt: now - 90 * 24 * 3600_000 } }]
   assert.equal(splitByAge(fresh, now).older.length, 0)
   assert.equal(splitByAge(stale, now).recent.length, 0)
+})
+
+it('★★ defaultGroupOpen：一级有内容才默认展开（D459，全是老任务的组默认收拢）', () => {
+  /**
+   * 使用者："默认进入页面展开第一级，但如果第一级没有内容，默认不展开"。
+   * 这条是那条规则的**唯一判据**——界面只拿它当"用户没点过时的初始态"。
+   */
+  const now = 1_700_000_000_000
+  const old = { issue: { createdAt: now - 10 * 24 * 3600_000 } }
+  const fresh = { issue: { createdAt: now - 3600_000 } }
+  // 混合（哪怕只有一条新的）⇒ 展开
+  assert.equal(defaultGroupOpen([old, fresh], now), true)
+  // 全是新的 ⇒ 展开
+  assert.equal(defaultGroupOpen([fresh], now), true)
+  // 全是老的 ⇒ 收拢（展开会是一整片空，接着才是组底那张卡片）
+  assert.equal(defaultGroupOpen([old], now), false)
 })

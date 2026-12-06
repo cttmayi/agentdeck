@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import ListGroupHead from '../components/ListGroupHead.svelte'
-  import { RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
+  import { defaultGroupOpen, RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
 import ListRow from '../components/ListRow.svelte'
   import MainArea from '../components/MainArea.svelte'
   import {
@@ -124,14 +124,22 @@ import ListRow from '../components/ListRow.svelte'
   //   （一用整文件切 runes 模式，所有 legacy `$:` 当场报错）。
   //   普通 Set 的 add/delete 也不触发重渲染（探针实测 aria-expanded 不翻转），
   //   所以 toggle 时**换一个新 Set 实例赋值**——legacy 的赋值依赖照常工作。
-  let collapsedGroups = new Set<string>()
+  /**
+   * 用户**点过组头**的那几组（D459：只记"被点过"，不记"当前开着没开着"）。
+   *
+   * 为什么不是"记折叠集合"：默认态现在是**按数据算出来的**——一级（3 天内）有内容才默认展开，
+   * 一个只有老任务的组默认收拢（否则展开后是一整片空，接着才是组底那张卡片）。
+   * 于是初始态 = `defaultGroupOpen(组内条目)`，用户点一下才写进这张表覆盖它：
+   * `true` = 用户点开了（哪怕默认是收的），`false` = 用户点收了。
+   */
+  let groupOpenOverride = new Map<string, boolean>()
   /**
    * 组内**第二级**（超过 3 天的任务）展开了哪几组（D458）。
    *
    * 使用者："展开分 2 级，点击头展开一级，最下面有一个卡片，点击展开第二级"——
    * 组头管一级（3 天内），组底那张卡片管二级（更早），两级互不影响：
    * 收起组头不该把二级的展开状态也清掉，否则再展开要重新点一次卡片。
-   * 与 `collapsedGroups` 同一个纪律：换新 Set 实例赋值，改属性不触发重渲染。
+   * 与 `groupOpenOverride` 同一个纪律：换新 Set/Map 实例赋值，改属性不触发重渲染。
    */
   let openedOlder = new Set<string>()
   function toggleOlder(key: string): void {
@@ -148,11 +156,10 @@ import ListRow from '../components/ListRow.svelte'
    *（下一次任何交互/刷新都会重算）；换个定时器反而引入无谓的重渲染。
    */
   $: nowMs = Date.now()
-  function toggleGroup(key: string): void {
-    const next = new Set(collapsedGroups)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    collapsedGroups = next
+  function toggleGroup(key: string, current: boolean): void {
+    const next = new Map(groupOpenOverride)
+    next.set(key, !current)
+    groupOpenOverride = next
   }
   function setViewMode(next: 'group' | 'flat'): void {
     viewMode = next
@@ -1001,22 +1008,26 @@ import ListRow from '../components/ListRow.svelte'
                   改之前是 `<li class="task-group">` 里套 `<li class="list-row">`（结构不合法，
                   浏览器能忍），而且组头样式与智能体页那套各写一份、还长得不一样。
                   `data-task-group` 仍挂在组头上——探针按它认组（键没变，判据不用改）。
+                ★★ D459（使用者："默认进入页面展开第一级，但如果第一级没有内容，默认不展开"）：
+                  初始态**按数据算**：一级有内容才展开（`defaultGroupOpen()`）；
+                  用户点过之后以 `groupOpenOverride` 为准（点开过就保持开着）。
               -->
+              {@const split = splitByAge(g.items, nowMs, RECENT_WINDOW_MS)}
+              {@const open = groupOpenOverride.get(g.key) ?? defaultGroupOpen(g.items, nowMs)}
               <ListGroupHead
                 label={g.name}
                 count={$t('tasks.groupCount', { n: g.items.length })}
-                open={!collapsedGroups.has(g.key)}
-                ontoggle={() => toggleGroup(g.key)}
+                {open}
+                ontoggle={() => toggleGroup(g.key, open)}
                 groupKey={g.key}
               />
-              {#if !collapsedGroups.has(g.key)}
+              {#if open}
                 <!--
                   ★★ D458（使用者："展开分 2 级，点击头展开一级，最下面有一个卡片，点击展开第二级"）：
                   组内按创建时间切成两段——**一级 = 3 天内**（默认摊开），
                   **二级 = 更早的**（收在组底那张卡片里，点一下才出来）。
                   切法在 `splitByAge()`（纯函数，单测钉着边界含 3 天整）；这里只负责摆。
                 -->
-                {@const split = splitByAge(g.items, nowMs, RECENT_WINDOW_MS)}
                 {#each split.recent as { issue, info } (issue.id)}
                   {@render row(issue, info)}
                 {/each}

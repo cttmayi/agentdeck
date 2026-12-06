@@ -101,3 +101,19 @@ export function splitByAge<I extends { issue: Pick<Issue, 'createdAt'> }>(
   }
   return { recent, older }
 }
+
+/**
+ * 这个分组**默认展开吗**（D459，使用者："默认进入页面展开第一级，但如果第一级没有内容，
+ * 默认不展开"）。
+ *
+ * 规则只有一句：**一级（3 天内）有内容才默认展开**。
+ * 为什么不是"总是展开"：一个只有老任务的组（比如一周前停掉的定时任务）展开后是一整片空，
+ * 接着才是组底那张卡片——看起来像"这一组坏了"。
+ */
+export function defaultGroupOpen<I extends { issue: Pick<Issue, 'createdAt'> }>(
+  items: readonly I[],
+  now: number,
+  windowMs: number = RECENT_WINDOW_MS,
+): boolean {
+  return splitByAge(items, now, windowMs).recent.length > 0
+}

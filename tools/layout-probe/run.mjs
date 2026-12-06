@@ -1346,7 +1346,14 @@ const CHECKS = [
   {
     view: '任务',
     key: 'tasks.groupCollapseToggle',
-    label: '★ 组头点击折叠（aria-expanded true→false，默认展开）',
+    /**
+     * ★ D459（使用者："默认进入页面展开第一级，但如果第一级没有内容，默认不展开"）：
+     *   默认态现在是**按数据算**的（一级有内容才展开），而夹具的任务都是刚刚创建的
+     *   ⇒ 这一组的默认态仍然是展开，这条判据照旧量"点一下会折叠"（意图没变）。
+     *   "一级为空则默认收拢"那条在探针里造不出数据（要 3 天前的任务），由纯函数单测
+     *   `defaultGroupOpen` 钉着。
+     */
+    label: '★ 组头点击折叠（aria-expanded true→false；夹具任务都在 3 天内 ⇒ 默认展开——D459）',
     ok: (v) => v === true,
   },
   {
