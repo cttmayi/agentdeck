@@ -308,16 +308,24 @@
           智能体起一轮分析（要花掉一次调用…）"）。对话框副标题已经说过同一件事，正文再讲一遍
           是重复；现在正文只有那颗「开始分析」。
       -->
+      <!--
+        ★★ D479（使用者："有个合并同类，我点击进去后，发现开始合并的按钮不能点"）：
+        **按模式看不同的前置条件**。原来这里只判 `conversationId === ''`——那是「整理成记忆」
+        那一档的条件；「合并同类」读的是**智能体的全部记忆**，根本不需要对话，于是它永远
+        灰着（`start()` 里的判据本来就是分开的，只有按钮这一处没跟上）。
+      -->
       <button
         type="button"
         class="btn btn--primary"
         data-tidy-start
-        disabled={conversationId === ''}
+        disabled={mode === 'consolidate' ? agentId === '' : conversationId === ''}
         onclick={() => void start()}
       >{mode === 'consolidate' ? $t('chat.consolidateStart') : $t('chat.tidyStart')}</button
       >
-      {#if conversationId === ''}
-        <span class="hint">{$t('chat.tidyNoConversation')}</span>
+      {#if mode === 'consolidate' ? agentId === '' : conversationId === ''}
+        <span class="hint"
+          >{mode === 'consolidate' ? $t('chat.consolidateNoAgent') : $t('chat.tidyNoConversation')}</span
+        >
       {/if}
     </div>
   {:else if phase === 'running'}

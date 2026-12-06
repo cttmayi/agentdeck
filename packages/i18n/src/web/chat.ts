@@ -303,6 +303,14 @@ export const chatText = {
    * ⚠️ D428：`chat.consolidateExplain` 与 `tidyExplain` 同理——对话框正文再说一遍副标题
    *   已经说过的事（"要花一次调用""没有可合并的就什么都不提"）。删。
    */
+  /**
+   * ★★ D479：「合并同类」在**智能体**上做（读它的全部记忆），所以要拦的是"没有智能体"，
+   * 而不是 D260 起直接沿用「整理成记忆」那句"先打开一条对话"——两句不是一回事。
+   */
+  'chat.consolidateNoAgent': {
+    zh: '还没读到这个智能体的记忆，稍后再试',
+    en: 'This agent\'s memories are not loaded yet — try again in a moment',
+  },
   'chat.consolidateStart': { zh: '开始合并', en: 'Start merging' },
   'chat.tidyForget': { zh: '忘掉：「{old}」', en: 'Forget: "{old}"' },
   'chat.tidyReplaces': {
