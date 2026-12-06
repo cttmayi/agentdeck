@@ -275,7 +275,7 @@ import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
 import { WorkDirLocks } from './workdir-locks.ts'
-import { defaultSkillListPath, loadSkillList } from './skill-list.ts'
+import { DEFAULT_SKILL_LIST_URL, fetchSkillList, loadSkillList } from './skill-list.ts'
 import {
   SkillSourceError,
   describeSource,
@@ -572,12 +572,21 @@ export interface DaemonOptions {
   }
   voiceModelStateOf?: (asrRoot: string, modelId: string) => Promise<ModelState | null>
   /**
-   * 「本地安装清单」的路径（技能页「从本地清单安装」读的那份 JSON）。
+   * 「本地安装清单」在哪：**url 或本地路径**（技能页「从本地清单安装」读的那份 JSON）。
    *
-   * 缺省用仓库自带的那份（`skill-list.ts` 的 `defaultSkillListPath()`）。给了就用
-   * 给的——**不回落**：路径写错时接口明确报错，而不是悄悄改用默认那份。
+   * ★★ D460：缺省是**仓库根 `data/catalog/skills.json` 的 GitHub raw 地址**
+   * （`DEFAULT_SKILL_LIST_URL`）——数据从主代码里分离出去了，daemon 不再从包内读它。
+   * 给了就用给的、**不回落**：地址写错时接口明确报错，而不是悄悄改用默认那份。
+   * 开发/测试传一个本地路径即可（**不联网**，见 NFR-T-01）。
    */
   skillListPath?: string
+  /**
+   * 取清单用的 `fetch`（D460 注入点）。
+   *
+   * 为什么要有它：清单现在默认从网络取，而**测试绝不许真连网**（NFR-T-01）。
+   * 不给 = 用全局 `fetch`。
+   */
+  skillListFetch?: typeof fetch
   /**
    * 「从本地安装」页签扫的那几个目录（内置表：claude / codex / cursor / agents）。
    *
@@ -1743,9 +1752,31 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   // 见 `fallbackWorkRoot` 的注释。
   const workRoot = options.workRoot ?? fallbackWorkRoot(options.dataDir)
 
-  // 「本地安装清单」的路径：给了 `--skills-catalog` 就用给的，否则用仓库自带那份。
-  // 每次请求现读现算（清单是使用者会手改的文件，缓存它只会让改动看不见）。
-  const skillListPath = options.skillListPath ?? defaultSkillListPath()
+  /*
+   * 「本地安装清单」的来源：给了 `--skills-catalog` 就用给的，否则用**仓库那份的
+   * GitHub raw 地址**（D460：数据不在包里了）。
+   *
+   * ★ 取一次就够（使用者："切换到页面只去远端拿一次……多一个刷新按钮，用户点了才刷新"）：
+   *   这里缓存第一次的结果，`?refresh=1` 才重取。缓存放在进程内而不是磁盘上——
+   *   "不做本地兜底"是同一条决定的另一半。
+   * ⚠️ 本地路径（开发/测试）**不缓存**：清单是使用者会手改的文件，缓存它只会让改动看不见。
+   */
+  const skillListSource: string = options.skillListPath ?? DEFAULT_SKILL_LIST_URL
+  const skillListIsUrl = /^https?:\/\//i.test(skillListSource)
+  let skillListCached: Awaited<ReturnType<typeof loadSkillList>> | null = null
+  async function readSkillList(refresh: boolean): Promise<Awaited<ReturnType<typeof loadSkillList>>> {
+    if (skillListIsUrl) {
+      if (!refresh && skillListCached !== null) return skillListCached
+      const fetched = await fetchSkillList({
+        url: skillListSource,
+        githubProxy: options.githubProxy ?? null,
+        ...(options.skillListFetch ? { fetchImpl: options.skillListFetch } : {}),
+      })
+      skillListCached = fetched
+      return fetched
+    }
+    return loadSkillList(skillListSource)
+  }
 
   const registry = new RunRegistry()
   const locks = new WorkDirLocks()
@@ -5912,7 +5943,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // ⚠️ 清单本身坏掉时**明确报错**（抛 ⇒ 全局 500），而不是回一张空表——"我以为
     //   清单是空的"与"清单读不了"是两件事，悄悄给空表正是这个仓库最防的那种失败。
     if (req.method === 'GET' && path === '/api/skills/install-list') {
-      sendJson(res, 200, await loadSkillList(skillListPath))
+      // `?refresh=1` = 使用者点了表头那颗「刷新」（其余情况走进程内缓存，只取一次）
+      const refreshParam = new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh')
+      sendJson(res, 200, await readSkillList(refreshParam === '1'))
       return
     }
 

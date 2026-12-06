@@ -1,8 +1,14 @@
 import { readFile } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { assertValidSkillName, parseGithubUrl, toSkillName } from '@agentdeck/skill-source'
+import {
+  assertValidSkillName,
+  githubRequestTarget,
+  parseGithubUrl,
+  toSkillName,
+} from '@agentdeck/skill-source'
 
 /**
  * 「本地安装清单」——一份仓库自带的 JSON，列出可安装技能的**安装方法**。
@@ -105,10 +111,70 @@ export interface SkillListResult {
   skipped: SkillListSkipped[]
 }
 
-/** 仓库自带的默认清单（与 `apps/remote/catalog/tools/` 同一个"仓库内目录"惯例）。 */
+/**
+ * 清单的**唯一一份数据**：仓库根的 `data/catalog/skills.json`。
+ *
+ * ★★ D460（使用者："我想把数据从代码中分离出来，不放在主代码中，比如从本地清单安装
+ *   技能等，让主程序到本仓库的某位置去拿信息"）：它原来住在 `apps/daemon/catalog/`
+ *   ——也就是**主程序的包目录里**，于是"数据"与"代码"在磁盘上分不开，改一条技能清单
+ *   跟改一行源码是同一件事。现在挪到仓库根的 `data/`（同目录有 `README.md` 讲怎么加
+ *   条目），daemon 不再从包内读它。
+ *
+ * 数据在哪里、怎么读：
+ *   · **使用者的 daemon**：从 GitHub 取这份文件的 raw 地址（`DEFAULT_SKILL_LIST_URL`），
+ *     跟随 `--github-proxy`（国内直连 GitHub 经常失败）；
+ *   · **开发/测试**：`--skills-catalog <本地路径>` 直接读盘——测试里也不许真连网（NFR-T-01）。
+ *
+ * ⚠️ 这里**只算路径**，不读盘也不联网：`loadSkillList`（读盘）与 `fetchSkillList`（取远端）
+ *   各管一条，调用方（`server.ts`）按 `--skills-catalog` 给的是 path 还是 url 选一条。
+ */
 export function defaultSkillListPath(): string {
-  return fileURLToPath(new URL('../catalog/skills.json', import.meta.url))
+  return repoFile('data', 'catalog', 'skills.json')
 }
+
+/**
+ * 仓库根 + 若干段路径。
+ *
+ * 定位方式是**向上找 `pnpm-workspace.yaml`**（本仓库的 monorepo 标记），而不是写死
+ * 相对本文件的 `../..`：后者在打包/移动目录之后会指到别处，而且指错了不会报错。
+ * 找不到（例如只把 daemon 目录拷出去部署）就退回**本文件所在包**——那时
+ * `loadSkillList` 会因为文件不在而抛出"清单不在了：<路径>"，前端显示一行说明，
+ * **不会**静默给出空表（"读不到"与"是空的"必须是两件能分开的事）。
+ */
+function repoFile(...segments: string[]): string {
+  const here = dirname(fileURLToPath(import.meta.url))
+  let dir = here
+  for (let i = 0; i < 6; i++) {
+    try {
+      // 存在即仓库根（只 stat 一次，不起同步 IO 循环）
+      // eslint-disable-next-line no-restricted-syntax
+      if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return join(dir, ...segments)
+    } catch {
+      // 探测失败不致命：继续往上
+    }
+    const up = dirname(dir)
+    if (up === dir) break
+    dir = up
+  }
+  return join(here, '..', '..', ...segments)
+}
+
+/**
+ * 缺省从哪儿取清单：**本仓库 `main` 分支上的那份 raw 文件**。
+ *
+ * 为什么默认走网络而不是读本地那份文件：使用者要的是"数据不跟主程序一起发布"
+ * （换一份清单不该需要发版），所以取包地址是**数据的位置**，而不是安装包里的副本。
+ * 拿不到就不显示（同一句话的另一半）：那条路上**不做本地兜底**——兜底副本会带来
+ * "两份谁是真的"，而这正是这次要消掉的东西。
+ *
+ * 仓库地址取的是本仓库自己（`cttmayi/agentdeck`）。要换数据源用
+ * `--skills-catalog <url|path>`，不必改这里。
+ */
+export const DEFAULT_SKILL_LIST_URL =
+  'https://raw.githubusercontent.com/cttmayi/agentdeck/main/data/catalog/skills.json'
+
+/** 取清单的超时（与 `@agentdeck/skill-source` 的下载超时同一个量级）。 */
+const FETCH_TIMEOUT_MS = 15_000
 
 /**
  * url → name。**与 `resolveGithubUrl` 里的算法逐字相同**（那边是 `dir === '' ?
@@ -184,19 +250,68 @@ function toEntry(item: unknown, index: number): SkillListEntry | { reason: strin
  *   其余照常列出——一条手滑不该让整份清单不可用。
  */
 export async function loadSkillList(filePath: string): Promise<SkillListResult> {
-  const text = await readFile(filePath, 'utf8')
+  let text: string
+  try {
+    text = await readFile(filePath, 'utf8')
+  } catch (err) {
+    // ★ 文件不在就**说出来它在哪**：这句话是"那一页签为什么是空的"的全部答案
+    throw new Error(
+      `清单不在了（${filePath}）：${err instanceof Error ? err.message : String(err)}` +
+        '。换一份用 --skills-catalog <url|path>。',
+    )
+  }
+  return parseSkillList(text, filePath)
+}
 
+/**
+ * 从**网络**取清单（D460）。
+ *
+ * 三件事在这里定死：
+ *   ① **跟随 `--github-proxy`**：地址经 `githubRequestTarget()` 改写成
+ *      `<加速器>/<原地址>`，且**不带 token**（加速器自己有凭证；token 是秘密，
+ *      不交给第三方。规矩同在 `@agentdeck/skill-source`）。
+ *   ② **失败要带地址与原因**：那一页签只会显示一行说明，"取不到"和"是空的"必须分得开。
+ *   ③ **不做本地兜底**：拿不到就是拿不到（使用者的定调："如果无法联网，就不显示了，
+ *      不需要本地备份显示"）——兜底副本会带来"两份谁是真的"。
+ */
+export async function fetchSkillList(input: {
+  url: string
+  /** `null` = 直连。非空时形如 `https://gh-proxy.com`（见 `parseGithubProxy`）。 */
+  githubProxy: string | null
+  /** 注入点：测试里给一个假的，**绝不允许**真连网（NFR-T-01）。 */
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+}): Promise<SkillListResult> {
+  const target = githubRequestTarget(input.url, input.githubProxy)
+  const doFetch = input.fetchImpl ?? fetch
+  let res: Response
+  try {
+    res = await doFetch(target.url, {
+      headers: { accept: 'application/json', 'user-agent': 'agentdeck' },
+      signal: AbortSignal.timeout(input.timeoutMs ?? FETCH_TIMEOUT_MS),
+    })
+  } catch (err) {
+    throw new Error(`清单取不到（${input.url}）：${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (!res.ok) {
+    throw new Error(`清单取不到（${input.url}）：HTTP ${String(res.status)}`)
+  }
+  return parseSkillList(await res.text(), input.url)
+}
+
+/** 把一段清单文本解析成 entries/skipped；两种来源（读盘 / 取网络）共用这一处校验。 */
+function parseSkillList(text: string, where: string): SkillListResult {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch (err) {
-    throw new Error(`清单不是合法 JSON（${filePath}）：${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`清单不是合法 JSON（${where}）：${err instanceof Error ? err.message : String(err)}`)
   }
 
   const parsed = ManifestFile.safeParse(raw)
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.map(String).join('.') || '(根)'}：${i.message}`)
-    throw new Error(`清单格式不对（${filePath}）：${issues.join('；')}`)
+    throw new Error(`清单格式不对（${where}）：${issues.join('；')}`)
   }
 
   const entries: SkillListEntry[] = []

@@ -118,7 +118,8 @@ interface CliOptions {
   /**
    * 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON）。
    *
-   * 缺省是仓库自带的那份（`apps/daemon/catalog/skills.json`）——见 `skill-list.ts`。
+   * 缺省是仓库根 `data/catalog/skills.json` 的 GitHub raw 地址（D460：数据与主程序分离，
+   * 跟随 `--github-proxy`）；给本地路径则直接读盘、不联网——见 `skill-list.ts`。
    * 给了就用给的，**不回落**：清单路径写错时界面会明确报错，而不是悄悄用默认那份。
    */
   skillListPath: string | null
@@ -350,9 +351,12 @@ export const HELP = `agentdeck —— 本机 AI 工作台
       --asr-root <路径>    语音（离线口述）的落点（默认 ~/.agentdeck/asr：词表/设置/模型）。
       --asr-model-base <URL> 语音模型的上游基址（默认走内建回退链：代理 → 官方 release；给了就只用它）。
                         与安装根物理分离，平台自动 git commit（可回退）。
-      --skills-catalog <路径>  换一份「本地安装清单」（技能页「从本地清单安装」读的
-                        那份 JSON）。默认用仓库自带的那份（apps/daemon/catalog/skills.json）。
-      --github-proxy [地址] 从 GitHub 装 skill 时走**加速器**（默认直连）。
+      --skills-catalog <url|path>  「本地安装清单」从哪儿取（技能页「从本地清单安装」
+                        读的那份 JSON）。默认取本仓库 GitHub 上的
+                        data/catalog/skills.json（raw 地址，**跟随 --github-proxy**）；
+                        给本地路径则直接读盘、不联网（开发/测试用这个）。
+      --github-proxy [地址] 从 GitHub 装 skill、以及取上面那份清单时走**加速器**
+                        （默认直连）。
                         ⚠️ 它是**第三方**：能看也能改转发过来的内容，所以默认不用、
                         只在显式指定时启用；凭证**不会**交给它。
                         **不带地址就用 https://gh-proxy.org**（裸写这个旗标即可）。

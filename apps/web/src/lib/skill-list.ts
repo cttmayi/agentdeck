@@ -12,7 +12,7 @@ import { api } from './api.ts'
  * 「路径 / GitHub」那条老路（`installFromPathOrUrl`），由 daemon 现去取。
  *
  * ★ 所以这条路的三个前提都不需要：**不用远端起起来、不用同步工具、不用登录**。
- *   清单是一份仓库自带的 JSON（daemon 侧 `apps/daemon/catalog/skills.json`）。
+ *   清单是**数据**：仓库根 `data/catalog/skills.json`（D460 起与主程序分离，daemon 运行时从 GitHub 取）。
  *
  * ⚠️ 这里**不写中文**（D39）：`name` / `summary` / `needs` 是清单作者写的原文，
  *    原样显示；界面自己那几句话用 `skills.*` 词条，由组件按当前语言渲染。
@@ -76,7 +76,14 @@ export interface SkillListResult {
   skipped: SkillListSkipped[]
 }
 
-/** 取本地安装清单。清单**本身**坏掉时 daemon 返回非 2xx，`api()` 会抛出。 */
-export function fetchSkillList(): Promise<SkillListResult> {
-  return api<SkillListResult>('/api/skills/install-list')
+/**
+ * 取安装清单。清单**本身**取不到（网络 / 格式 / 地址不对）时 daemon 返回非 2xx，`api()` 会抛出。
+ *
+ * ★★ D460：清单默认来自**本仓库 GitHub 上的那份数据文件**，所以这里有两条规矩：
+ *   · `refresh: false`（缺省）—— daemon 给进程内缓存，一个 daemon 只取一次；
+ *   · `refresh: true` —— 使用者点了表头那颗「刷新」才重取（会真的走一次网络）。
+ */
+export function fetchSkillList(options: { refresh?: boolean } = {}): Promise<SkillListResult> {
+  const qs = options.refresh === true ? '?refresh=1' : ''
+  return api<SkillListResult>(`/api/skills/install-list${qs}`)
 }

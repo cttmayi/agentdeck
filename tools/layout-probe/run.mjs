@@ -7326,6 +7326,14 @@ function startDaemon() {
       Object.entries(fixtureSkillDirs)
         .map(([id, dir]) => `${id}=${dir}`)
         .join(','),
+      /*
+       * ★★ D460：安装清单现在**缺省从 GitHub 取**（数据与主程序分离）。探针的 daemon
+       *   是离线的一次性脚手架，让它去连网等于给整份检查加一个外部依赖（网络一抖
+       *   这一页就红，而红的不是布局）。所以显式指到**仓库里那份真数据**：判据量到的
+       *   仍是真清单，只是不走网络。
+       */
+      '--skills-catalog',
+      path.join(ROOT, 'data', 'catalog', 'skills.json'),
       '--allow-builtin-edits',
       /*
        * ★ 探针要先往 `workflow-runs/` 落一条 `waiting-human` 的夹具、再重启 daemon 让它

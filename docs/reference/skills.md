@@ -158,7 +158,7 @@ my-skill/
    含 `://` 是链接）；
 2. **从本地安装**（2026-10，D426 起在技能页列表下方）= 第四条（扫别的 AI 工具的技能目录，逐条装/收编，见 §6）；
 3. **远端目录** = 第三条（推荐清单，见下）；
-4. **本地清单**（2026-10）= 一份**仓库自带**的 JSON（`apps/daemon/catalog/skills.json`），
+4. **本地清单**（2026-10）= 一份**仓库里的数据**（`data/catalog/skills.json`，D460 起与主程序分离），
    每条写一个**安装方法**（GitHub 链接或本地路径）。界面把它**按类别分组、默认折叠**
    列出来（点类别标题展开那一组，再点某条右侧的按钮装），点一下就装。
    - 每条可带一个 `category`——它是**机器值**（英文 id，如 `software` / `docs`），
@@ -461,7 +461,7 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 |---|---|
 | 实体与字段 | `packages/protocol/src/entities.ts`（`Skill`、`Agent.skillIds`、`Agent.reviewStandard`、`AgentGroup.allowedActions`） |
 | 从路径 / GitHub 解析与限额 | `packages/skill-source/src/skill-source.ts` |
-| 本地安装清单：读、校验、算名字 | `apps/daemon/src/skill-list.ts`（自带清单在 `apps/daemon/catalog/skills.json`） |
+| 本地安装清单：取（本地/远端）、校验、算名字 | `apps/daemon/src/skill-list.ts`（数据在 `data/catalog/skills.json`，D460） |
 | 从本地安装：三个候选目录、扫描（**只读**，无对账）、同名合并取最近改过的那份 | `apps/daemon/src/local-skill-dirs.ts` + `apps/daemon/src/server.ts`（`GET /api/skills/local-dirs`、`PUT /api/workspace/skill-dirs`） |
 | 注入（写文件、归属清单、冲突、清理） | `packages/agent-core/src/skill-injection.ts` |
 | frontmatter 归一化 | 同上（`normalizeSkillFrontmatter`） |

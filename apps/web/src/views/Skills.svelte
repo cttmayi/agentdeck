@@ -134,7 +134,8 @@
    * 以及**本地清单**（一份仓库自带的 JSON，列出可点的安装方法）。
    *
    * ★ 第三个页签**不需要**远端服务、同步工具或登录：它读的是 daemon 自带的一份
-   *   安装方法清单（`apps/daemon/catalog/skills.json`），点一下由 daemon 现去取。
+   *   安装方法清单（**数据**：仓库根 `data/catalog/skills.json`，D460 起与主程序分离，
+   *   daemon 运行时从 GitHub 取），点一下由 daemon 现去取。
    *
    * ══════════════════════════════════════════════════════════════════
    * ⚠️ 2026-10：它**不再是右侧抽屉**，而是主区里的就地面板
@@ -322,15 +323,25 @@
     )
   }
 
-  /** 取一次本地清单（切到那个页签、或清单取失败后重试时调）。 */
-  async function refreshSkillList(): Promise<void> {
+  /**
+   * 取安装清单。
+   *
+   * ★★ D460（使用者定调）：「切换到页面只去远端拿一次……多一个刷新按钮，用户点了才刷新」。
+   *   · 进技能页时取**一次**（`onMount`），页签之间来回切**不再取**；
+   *   · 表头那颗「刷新」是唯一的重取入口（`refresh: true` ⇒ daemon 绕过缓存再取一次）。
+   * 为什么不能"每次切页签都取"：清单现在来自 GitHub，一次请求就是一次网络往返——
+   * 页签是“看”的动作，不该顺带发请求。
+   *
+   * ⚠️ 取失败时**不渲染表**，只显示一行说明（`skillListError`），并保留「刷新」让人重试：
+   *   "读不到"与"清单是空的"必须是两件能分开的事。
+   */
+  async function loadSkillListOnce(options: { refresh?: boolean } = {}): Promise<void> {
     skillListLoading = true
     skillListError = ''
     try {
-      skillList = await fetchSkillList()
+      skillList = await fetchSkillList(options)
     } catch (err) {
-      // 清单坏掉（读不了 / 不是 JSON / 顶层格式不对）时 daemon 返回非 2xx——
-      // 原文带回来显示，不在前端改写。
+      // 取不到（网络 / 地址 / 格式）时 daemon 返回非 2xx——原文带回来显示，不在前端改写。
       skillListError = err instanceof Error ? err.message : String(err)
     } finally {
       skillListLoading = false
@@ -569,6 +580,8 @@
    */
   onMount(() => {
     void loadSkills()
+    // ★ D460：安装清单进页取一次（daemon 侧有进程内缓存；切页签不再取）
+    void loadSkillListOnce()
     // ★ D426：「本机目录里的技能」那一段现在就在同一屏（列表下方），所以跟着一起拉
     void loadLocalSkillScan()
     /*
@@ -808,8 +821,9 @@
         onclick={() => {
           tab = 'list'
           resetFeedback()
-          // 每次切过来都重取：清单是可编辑的（改文件即可增删），看到的不该是上一次的
-          void refreshSkillList()
+          // ★ D460：切页签**不取**（进页时已经取过一次，daemon 侧也有缓存）；
+          //   要新的内容点表头那颗「刷新」。
+
         }}
       >
         {$t('skills.tabList')}
@@ -948,6 +962,23 @@
       <!-- 本地清单：读的是 daemon 自带的一份「安装方法」JSON（可编辑）。
            ★ 与远端目录不同，这里**不需要**远端服务 / 同步工具 / 登录。 -->
       <div class="field">
+        <!--
+          ★★ D460：这一行两颗东西是配套的——左边说"清单从哪来"，右边那颗「刷新」是
+          **唯一**的重取入口（切页签不取；daemon 侧一个进程只取一次，除非刷新）。
+          取失败时它照样在，所以它同时是"重试"的入口。
+        -->
+        <div class="field-row list-toolbar">
+          <span class="faint fs-xs">{$t('skills.listSourceHint')}</span>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm"
+            disabled={skillListLoading}
+            data-refresh-list
+            onclick={() => void loadSkillListOnce({ refresh: true })}
+          >
+            {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
+          </button>
+        </div>
         {#if skillListError}
           <!-- ★ 清单**本身**坏掉（读不了 / 不是 JSON / 顶层格式不对）时 daemon 返回
                非 2xx。那是一处配置错误，必须把原文显示出来，而不是给一张空表——
@@ -1515,6 +1546,17 @@
 
   /* 本地清单的「来源」列：一条 GitHub 链接或本地路径可能很长。单行省略、全文在
      title 里——列表是用来扫的，一行被撑成十行就扫不动了。 */
+  /**
+   * ★★ D460：清单表头那一行（左边"从哪来"，右边「刷新」）。
+   * 只是摆放：按钮与文字都是全局控件，`space-between` 让刷新贴右缘。
+   */
+  .list-toolbar {
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-2);
+  }
+
   .list-source {
   /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
     display: inline-block;

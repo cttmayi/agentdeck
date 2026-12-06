@@ -61,7 +61,7 @@
 | `--asr-model-base <URL>` | 内建回退链（`gh-proxy.org` → 官方 GitHub release） | 语音模型的上游基址。**给了就只用它、不回落**（内网镜像 / 离线包用这个） |
 | `--keep-interrupted-workflows` | 关 | **夹具专用**：启动时不对账上个进程留下的编排运行（默认照 D415 一律标成 `failed` 并写清理由）。布局探针要用它——它先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败 |
 | `--github-proxy [地址]` | 直连 | 从 GitHub 装 skill 时走加速器。**第三方**：能看也能改转发内容 ⇒ 默认不用；凭证**不交给它**。裸写 = `https://gh-proxy.org`；`--github-proxy off` = 这次直连。写法错 ⇒ 启动即报错 |
-| `--skills-catalog <路径>` | 仓库自带的 `apps/daemon/catalog/skills.json` | 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON） |
+| `--skills-catalog <url\|path>` | 本仓库 GitHub 上的 `data/catalog/skills.json` | 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON）；给本地路径则不联网 |
 | `--skill-scan-dirs <id=路径,...>` | `~/.claude/skills`、`~/.codex/skills`、`~/.agents/skills` | **夹具专用**：技能页「本机目录里的技能」扫哪几个目录（`claude=/tmp/a,codex=/tmp/b`）。探针靠它把这一段指到 `.cache/layout-probe/` 的夹具——否则判据会依赖跑探针那台机器上恰好装了什么。真实使用永远不带 |
 | `--allow-builtin-edits` | 不带 | **夹具专用**：允许改内置 agent（真实使用永远不带） |
 | `--debug` | 不带 | **调试视图**：界面上显示短 id（每个聊天/任务/技能/编排定义/定时任务/智能体那一格 `#XXXXXXXX`，点一下复制完整 id，D289）。默认**不显示**——那一格只为「跟你说一个东西」存在；要它就用这个旗标起 daemon（`/api/identity` 的 `debug` 是界面唯一的来源）。⚠️ 隐藏时**整格不渲染**，所以开着它的界面与默认界面在「副信息那一行有几个东西」上是**不一样**的（探针量的是带 `--debug` 的那一种） |

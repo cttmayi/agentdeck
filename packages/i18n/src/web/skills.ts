@@ -107,6 +107,17 @@ export const skillsText = {
     zh: '目录是公开的，但登录后才会用你的账号去取。可以在顶栏的「远端」里登录；或者直接用「从路径 / GitHub 安装」。',
     en: 'The catalog is public, but it is fetched with your account only once you sign in. Sign in under "Remote" in the top bar; or just use "Install from a path / GitHub".',
   },
+  /**
+   * ★★ D460：清单来自 GitHub 上本仓库的 `data/catalog/skills.json`（数据已从主代码分离），
+   * 所以这一页签有两件事要说：那句"从哪儿来"（一句话，不解释原理）+ 那颗「刷新」
+   * （切页签不重取，只有它重取）。
+   */
+  'skills.listSourceHint': {
+    zh: '清单来自仓库的 data/catalog/skills.json',
+    en: 'Loaded from data/catalog/skills.json in the repo',
+  },
+  'skills.listRefresh': { zh: '刷新', en: 'Refresh' },
+  'skills.listRefreshing': { zh: '刷新中…', en: 'Refreshing…' },
   'skills.colVersion': { zh: '版本', en: 'Version' },
   'skills.colSummary': { zh: '说明', en: 'Summary' },
   /*
