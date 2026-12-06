@@ -212,14 +212,78 @@ export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
  * 原文**不删、只 `hidden`**：① 切换条要能切回去；② 主题变化要按原文重画
  * （见 `rerenderFigures`）。删了就只能刷新页面。
  */
+/** 方向的两档：`auto` = 平台按高度决定；`original` = 作者写的方向。 */
+type MermaidDir = 'auto' | 'original'
+
+/** 把一段源码画进画布，并量出"放不放得下"（放不下 = 它会滚、也会把回复顶长）。 */
+async function paintInto(
+  canvas: HTMLElement,
+  source: string,
+): Promise<{ height: number; overflow: boolean }> {
+  const api = await mermaidFor()
+  seq += 1
+  const { svg } = await api.render(`mermaid-${String(seq)}`, source)
+  canvas.innerHTML = sanitizeMermaidSvg(svg)
+  // 读 scrollHeight/clientHeight 会强制一次同步布局；一次切换最多量两次，可接受
+  const height = canvas.scrollHeight
+  return { height, overflow: height > canvas.clientHeight + 8 }
+}
+
+/**
+ * 按档位把图画好（D475 的算法就在这里）。
+ *
+ * **自动**：先按作者方向画；放得下就完事（多数图走到这里，不会多画一次）。
+ * 放不下且是流程图 ⇒ 再画一次横向：**横着放得下就换**；两边都要滚就留更矮的。
+ * 于是"自动"永远不会比"原版"更差——它要么不动，要么换成更矮的那个。
+ */
+async function layoutCanvas(canvas: HTMLElement, source: string, dir: MermaidDir): Promise<void> {
+  /*
+   * ⚠️ 重入保护：这一趟会连画 1–2 张图（每次都是 `await`），期间可能又被触发一次
+   * （窗口缩放、主题切换）。两趟并发会互相覆写画布，实测能把内容画没。
+   * 所以同一块画布上"正在排"时不重复进入——正在排的那一趟结束时的结果就是最新的。
+   */
+  if (canvas.dataset['layoutBusy'] === '1') return
+  canvas.dataset['layoutBusy'] = '1'
+  try {
+    await layoutCanvasOnce(canvas, source, dir)
+  } finally {
+    canvas.dataset['layoutBusy'] = ''
+  }
+}
+
+async function layoutCanvasOnce(canvas: HTMLElement, source: string, dir: MermaidDir): Promise<void> {
+  const authored = await paintInto(canvas, source)
+  if (dir === 'original' || !authored.overflow || !hasFlowDirection(source)) return
+  const horizontal = await paintInto(canvas, toHorizontal(source))
+  if (!horizontal.overflow || horizontal.height < authored.height) return
+  await paintInto(canvas, source) // 横着并不更好 ⇒ 老老实实竖着
+}
+
+
+/**
+ * 一块 ```mermaid：画成图，并给它「图 / 源码」「自动 / 原版」两组开关。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么要有「自动 / 原版」（使用者："加一个算法，自动判断横放纵放，原则是
+ * 不要让高度影响其他文字的阅读；UI 上 2 个选择：自动、原版"）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 竖排的流程图（`flowchart TD`）常常上千像素高：即便画布限高可滚，它仍然把回复
+ * 顶得很长，翻页时"图比正文还长"。而**同一张图横过来往往矮得多**——所以默认走
+ * 「自动」：竖着放进画布需要滚动、而横着不用滚时，就横过来。
+ *
+ * 判据（`pickDirection`）只用**量出来的真实高度**，不猜节点数：
+ *   ① 先按作者写的方向画一次，量画布要不要滚（`scrollHeight > clientHeight`）；
+ *   ② 不用滚 ⇒ 就竖着（多数图都在这条路上，不会多画一次）；
+ *   ③ 要滚 ⇒ 再画一次横向，**横着不滚才换**；横着也要滚就跑一遍更矮的那个。
+ * 这样"自动"永远不会比"原版"更差：它要么不动，要么换成更矮的那个。
+ *
+ * 「原版」= 就用作者写的方向。原文一个字不动（切「源码」看到的还是 `TD`）。
+ */
 async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
   const wrap = document.createElement('div')
   wrap.className = 'mermaid-block'
   try {
-    const api = await mermaidFor()
-    seq += 1
-    const { svg } = await api.render(`mermaid-${String(seq)}`, source)
-
     const bar = document.createElement('div')
     bar.className = 'mermaid-bar'
     const diagramBtn = document.createElement('button')
@@ -234,50 +298,52 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     sourceBtn.textContent = get(t)('markdown.mermaidSource')
     bar.append(diagramBtn, sourceBtn)
 
-    /*
-     * ★★ D474：**横向 / 纵向**（只有流程图类有方向这个概念）。
-     * 点一下把源码**声明行**的方向换成 `LR` 重画；再点回到作者写的方向。
-     * 原文一个字不动（切「源码」看到的还是 `TD`），所以这一颗可以随便点。
-     */
-    let horizontal = false
-    if (hasFlowDirection(source)) {
-      const flipBtn = document.createElement('button')
-      flipBtn.type = 'button'
-      flipBtn.className = 'btn btn--ghost btn--sm'
-      flipBtn.dataset['mermaidFlip'] = '1'
-      const paintFlip = (): void => {
-        // 标签说的是"点了会变成什么"，`aria-pressed` 说的是"现在是不是横的"
-        flipBtn.textContent = get(t)(horizontal ? 'markdown.mermaidVertical' : 'markdown.mermaidHorizontal')
-        flipBtn.classList.toggle('active', horizontal)
-        flipBtn.setAttribute('aria-pressed', String(horizontal))
-        wrap.dataset['mermaidFlip'] = horizontal ? '1' : ''
-      }
-      flipBtn.addEventListener('click', () => {
-        horizontal = !horizontal
-        paintFlip()
-        void repaint()
-      })
-      bar.append(flipBtn)
-      paintFlip()
-    }
-
     const canvas = document.createElement('div')
     canvas.className = 'mermaid-canvas'
-    canvas.innerHTML = sanitizeMermaidSvg(svg)
 
-    /** 按当前方向重画一张（把画布内容换掉，DOM 位置不动）。 */
+
+    /*
+     * 「自动 / 原版」——只有流程图类才有方向这个概念（时序图给这两颗没有意义）。
+     * 标签说"这一档是什么"，`aria-pressed` 说"现在选的是哪一档"。
+     */
+    let mode: MermaidDir = 'auto'
     const repaint = async (): Promise<void> => {
       try {
-        const api2 = await mermaidFor()
-        seq += 1
-        const { svg: next } = await api2.render(
-          `mermaid-${String(seq)}`,
-          horizontal ? toHorizontal(source) : source,
-        )
-        canvas.innerHTML = sanitizeMermaidSvg(next)
+        await layoutCanvas(canvas, source, mode)
       } catch {
         // 重画失败就保留当前那张图（比换成一条错误提示好）
       }
+    }
+    if (hasFlowDirection(source)) {
+      const autoBtn = document.createElement('button')
+      autoBtn.type = 'button'
+      autoBtn.className = 'btn btn--ghost btn--sm'
+      autoBtn.dataset['mermaidDir'] = 'auto'
+      autoBtn.textContent = get(t)('markdown.mermaidAuto')
+      const originalBtn = document.createElement('button')
+      originalBtn.type = 'button'
+      originalBtn.className = 'btn btn--ghost btn--sm'
+      originalBtn.dataset['mermaidDir'] = 'original'
+      originalBtn.textContent = get(t)('markdown.mermaidOriginal')
+      const paintDir = (): void => {
+        autoBtn.classList.toggle('active', mode === 'auto')
+        originalBtn.classList.toggle('active', mode === 'original')
+        autoBtn.setAttribute('aria-pressed', String(mode === 'auto'))
+        originalBtn.setAttribute('aria-pressed', String(mode === 'original'))
+        wrap.dataset['mermaidDir'] = mode
+      }
+      autoBtn.addEventListener('click', () => {
+        mode = 'auto'
+        paintDir()
+        void repaint()
+      })
+      originalBtn.addEventListener('click', () => {
+        mode = 'original'
+        paintDir()
+        void repaint()
+      })
+      bar.append(autoBtn, originalBtn)
+      paintDir()
     }
 
     // 默认看图；点「源码」把原文放出来、图收起来（两面对齐同一处空间，不跳动）
@@ -297,6 +363,43 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     pre.after(wrap)
     wrap.after(pre)
     showFace('diagram')
+
+    /*
+     * ★ D475：**只在窗口尺寸变化时**重新判断，而不是观察画布自己。
+     *
+     * 为什么不能用 `ResizeObserver` 盯画布：换方向会改变画布要不要出滚动条，
+     * 滚动条一出现 `clientWidth` 就少十几像素 ⇒ 又触发一次 ⇒ 再换方向……实测
+     * 会来回抖 200 多次（把内容都抖没了）。窗口尺寸是外部事件，不会自我反馈。
+     */
+    const onResize = (): void => {
+      if (mode !== 'auto' || canvas.hidden) return
+      void repaint()
+    }
+    if (hasFlowDirection(source)) {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const debounced = (): void => {
+        if (timer !== null) clearTimeout(timer)
+        timer = setTimeout(onResize, 250)
+      }
+      window.addEventListener('resize', debounced)
+      // 节点被移出文档时解绑（换对话、切页签都会发生）
+      wrap.addEventListener('DOMNodeRemovedFromDocument' as never, () => {
+        window.removeEventListener('resize', debounced)
+      })
+    }
+
+    /*
+     * 首次绘制：画布必须**已经在文档里**才能量出 `clientHeight`（宽度决定换行、
+     * 也决定"要不要横过来"），所以放在插入之后。
+     * ⚠️ 失败时把原文放回来（`pre.hidden` 撤掉）——护栏③：画不出来也不能把内容吃掉。
+     */
+    try {
+      await layoutCanvas(canvas, source, mode)
+    } catch (err) {
+      pre.removeAttribute('hidden')
+      canvas.remove()
+      throw err
+    }
   } catch (err) {
     // 护栏③：原文留着，再补一句"画不出来、在哪一行"
     const note = document.createElement('div')
@@ -320,14 +423,13 @@ async function rerenderFigures(root: HTMLElement): Promise<void> {
     if (!(block instanceof HTMLElement)) continue
     const canvas = block.querySelector<HTMLElement>('.mermaid-canvas')
     if (canvas === null) continue
-    // ★ D474：用户手动切过「横向」的，重画时也要保持横向（否则一切主题就打回原样）
-    const source = code.textContent ?? ''
-    const text = block.dataset['mermaidFlip'] === '1' ? toHorizontal(source) : source
+    /*
+     * ★ D475：主题重画要**沿用用户当前那一档**——「原版」就按作者方向、重画一次；
+     * 「自动」则重跑一遍判断（换主题不改变结论，但重新量一次最稳，且能吃到新配色）。
+     */
+    const dir: MermaidDir = block.dataset['mermaidDir'] === 'original' ? 'original' : 'auto'
     try {
-      const api = await mermaidFor()
-      seq += 1
-      const { svg } = await api.render(`mermaid-${String(seq)}`, text)
-      canvas.innerHTML = sanitizeMermaidSvg(svg)
+      await layoutCanvas(canvas, code.textContent ?? '', dir)
     } catch {
       // 重画失败就保留原来那张图（比换成一条错误提示好）
     }

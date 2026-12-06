@@ -98,11 +98,17 @@ export const filesText = {
   'markdown.mermaidDiagram': { zh: '图', en: 'Diagram' },
   'markdown.mermaidSource': { zh: '源码', en: 'Source' },
   /**
-   * ★★ D474：流程图的**方向切换**（使用者："流程图有可能横向放吗？"）。标签说的是
-   * "点了会变成什么"：现在是竖的就写「横向」，现在是横的就写「纵向」。
+   * ★★ D475（使用者："加一个算法，自动判断横放纵放，原则是不要让高度影响其他文字的
+   * 阅读；UI 上 2 个选择：自动、原版"）：方向的两档。
+   *
+   * · 「自动」= 平台按**量出来的高度**决定（竖着要滚、横着不滚就横过来）；
+   * · 「原版」= 就用作者写的方向。
+   *
+   * D474 那两颗「横向 / 纵向」（手动切）随之退场：使用者要的是"平台判断 + 一条后路"，
+   * 而不是让人每张图手动掰。
    */
-  'markdown.mermaidHorizontal': { zh: '横向', en: 'Horizontal' },
-  'markdown.mermaidVertical': { zh: '纵向', en: 'Vertical' },
+  'markdown.mermaidAuto': { zh: '自动', en: 'Auto' },
+  'markdown.mermaidOriginal': { zh: '原版', en: 'Original' },
   'markdown.mermaidFailed': {
     zh: '这段 Mermaid 画不出来：{error}',
     en: 'Could not draw this Mermaid diagram: {error}',

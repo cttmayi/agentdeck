@@ -50,7 +50,7 @@ describe('★★ sanitizeMermaidSvg：脚本、事件属性、javascript: 与外
   })
 })
 
-describe('★★ D474：横向开关只改**声明行**的方向', () => {
+describe('★★ D474/D475：横过来时只改**声明行**的方向（自动判断用的就是它）', () => {
   test('`flowchart TD` ⇒ `flowchart LR`，其余行一个字不动', () => {
     const src = 'flowchart TD\n  A[开始] --> B{判断}\n  B -- 是 --> C[结束]'
     assert.equal(toHorizontal(src), 'flowchart LR\n  A[开始] --> B{判断}\n  B -- 是 --> C[结束]')
