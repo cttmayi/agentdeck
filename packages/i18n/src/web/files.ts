@@ -109,6 +109,12 @@ export const filesText = {
    */
   'markdown.mermaidAuto': { zh: '自动', en: 'Auto' },
   'markdown.mermaidOriginal': { zh: '原版', en: 'Original' },
+  /**
+   * ★★ D477（使用者："增加 2 个，横、纵，表示强制横或者纵"）：强制档。
+   * 用单字，是为了四颗按钮挤在一行时不把工具栏撑开。
+   */
+  'markdown.mermaidForceH': { zh: '横', en: 'H' },
+  'markdown.mermaidForceV': { zh: '纵', en: 'V' },
   'markdown.mermaidFailed': {
     zh: '这段 Mermaid 画不出来：{error}',
     en: 'Could not draw this Mermaid diagram: {error}',

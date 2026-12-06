@@ -5,6 +5,7 @@ import {
   readFlowDirection,
   sanitizeMermaidSvg,
   toHorizontal,
+  toVertical,
 } from './markdown-enhance.ts'
 
 /**
@@ -75,6 +76,22 @@ describe('★★ D474/D475：横过来时只改**声明行**的方向（自动�
   test('已经是横向的再点一次等于没变（幂等）', () => {
     const src = 'flowchart LR\n  A --> B'
     assert.equal(toHorizontal(toHorizontal(src)), 'flowchart LR\n  A --> B')
+  })
+})
+
+describe('★★ D477：强制纵向（`横 / 纵` 两档里的"纵"）', () => {
+  test('`flowchart LR` ⇒ `flowchart TD`（作者的横向被强制改成纵向）', () => {
+    assert.equal(toVertical('flowchart LR\n  A --> B'), 'flowchart TD\n  A --> B')
+  })
+
+  test('与 `toHorizontal` 对称：只动声明行、正文里的 `LR` 不动', () => {
+    const src = 'flowchart LR\n  A[LR 是节点名] --> B'
+    assert.equal(toVertical(src), 'flowchart TD\n  A[LR 是节点名] --> B')
+  })
+
+  test('时序图没有方向概念：两个强制档都不该出现（`hasFlowDirection` 为 false）', () => {
+    assert.equal(hasFlowDirection('sequenceDiagram\n  A->>B: hi'), false)
+    assert.equal(toVertical('sequenceDiagram'), 'sequenceDiagram')
   })
 })
 

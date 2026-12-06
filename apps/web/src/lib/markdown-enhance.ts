@@ -97,6 +97,16 @@ export function toHorizontal(source: string): string {
   return source.replace(DIRECTION_LINE, (_m, indent: string, kind: string, gap: string) => `${indent}${kind}${gap}LR`)
 }
 
+/**
+ * ★★ D477（使用者："增加 2 个，横、纵，表示强制横或者纵"）：把声明行换成**纵向**。
+ *
+ * 为什么需要它：作者可能本来就写的 `LR`（横向），而你想看竖直排版时「原版」帮不上忙。
+ * 与 `toHorizontal` 对称：同样只动声明行、原文不动。
+ */
+export function toVertical(source: string): string {
+  return source.replace(DIRECTION_LINE, (_m, indent: string, kind: string, gap: string) => `${indent}${kind}${gap}TD`)
+}
+
 /** 一次渲染的 id 前缀（mermaid 要求页面内唯一）。 */
 let seq = 0
 
@@ -212,8 +222,14 @@ export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
  * 原文**不删、只 `hidden`**：① 切换条要能切回去；② 主题变化要按原文重画
  * （见 `rerenderFigures`）。删了就只能刷新页面。
  */
-/** 方向的两档：`auto` = 平台按高度决定；`original` = 作者写的方向。 */
-type MermaidDir = 'auto' | 'original'
+/**
+ * 方向的四档：`auto` = 平台按高度决定；`original` = 作者写的方向；
+ * `horizontal` / `vertical` = **强制**横 / 纵（D477）。
+ *
+ * 为什么"原版"与"强制"都要有：作者的声明可能是 `LR`，那时"原版"就是横的，
+ * 想看竖直排版只能靠"强制纵"；反过来也一样。
+ */
+type MermaidDir = 'auto' | 'original' | 'horizontal' | 'vertical'
 
 /** 把一段源码画进画布，并量出"放不放得下"（放不下 = 它会滚、也会把回复顶长）。 */
 async function paintInto(
@@ -252,6 +268,15 @@ async function layoutCanvas(canvas: HTMLElement, source: string, dir: MermaidDir
 }
 
 async function layoutCanvasOnce(canvas: HTMLElement, source: string, dir: MermaidDir): Promise<void> {
+  // ★ D477：强制档直接画，不measure、不比较——"我就要横的/纵的"
+  if (dir === 'horizontal') {
+    await paintInto(canvas, toHorizontal(source))
+    return
+  }
+  if (dir === 'vertical') {
+    await paintInto(canvas, toVertical(source))
+    return
+  }
   const authored = await paintInto(canvas, source)
   if (dir === 'original' || !authored.overflow || !hasFlowDirection(source)) return
   const horizontal = await paintInto(canvas, toHorizontal(source))
@@ -315,34 +340,39 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
       }
     }
     if (hasFlowDirection(source)) {
-      const autoBtn = document.createElement('button')
-      autoBtn.type = 'button'
-      autoBtn.className = 'btn btn--ghost btn--sm'
-      autoBtn.dataset['mermaidDir'] = 'auto'
-      autoBtn.textContent = get(t)('markdown.mermaidAuto')
-      const originalBtn = document.createElement('button')
-      originalBtn.type = 'button'
-      originalBtn.className = 'btn btn--ghost btn--sm'
-      originalBtn.dataset['mermaidDir'] = 'original'
-      originalBtn.textContent = get(t)('markdown.mermaidOriginal')
+      /*
+       * ★★ D477：四档互斥——自动 / 原版 / 横 / 纵。
+       * 「自动」按高度决定；「原版」用作者写的方向；「横 / 纵」是**强制**（不再量高度）。
+       * 四档都只影响**显示**：切「源码」看到的永远是作者写的原文。
+       */
+      const choices: Array<{ dir: MermaidDir; label: string }> = [
+        { dir: 'auto', label: get(t)('markdown.mermaidAuto') },
+        { dir: 'original', label: get(t)('markdown.mermaidOriginal') },
+        { dir: 'horizontal', label: get(t)('markdown.mermaidForceH') },
+        { dir: 'vertical', label: get(t)('markdown.mermaidForceV') },
+      ]
+      const buttons = choices.map(({ dir, label }) => {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'btn btn--ghost btn--sm'
+        btn.dataset['mermaidDir'] = dir
+        btn.textContent = label
+        btn.addEventListener('click', () => {
+          mode = dir
+          paintDir()
+          void repaint()
+        })
+        bar.append(btn)
+        return btn
+      })
       const paintDir = (): void => {
-        autoBtn.classList.toggle('active', mode === 'auto')
-        originalBtn.classList.toggle('active', mode === 'original')
-        autoBtn.setAttribute('aria-pressed', String(mode === 'auto'))
-        originalBtn.setAttribute('aria-pressed', String(mode === 'original'))
+        for (const [i, btn] of buttons.entries()) {
+          const active = choices[i]?.dir === mode
+          btn.classList.toggle('active', active)
+          btn.setAttribute('aria-pressed', String(active))
+        }
         wrap.dataset['mermaidDir'] = mode
       }
-      autoBtn.addEventListener('click', () => {
-        mode = 'auto'
-        paintDir()
-        void repaint()
-      })
-      originalBtn.addEventListener('click', () => {
-        mode = 'original'
-        paintDir()
-        void repaint()
-      })
-      bar.append(autoBtn, originalBtn)
       paintDir()
     }
 
