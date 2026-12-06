@@ -345,7 +345,12 @@
     </div>
   {:else if phase === 'empty'}
     <div data-tidy-empty>
-      <p class="hint">{$t('chat.tidyNone')}</p>
+      <!--
+        ★★ D480（使用者："可以点了，不过提示『它没挑出值得长期记住的东西。』有点奇怪"）：
+        这句是**「整理成记忆」那一档**的措辞（"值不值得长期记住"）。「合并同类」问的是
+        "有没有该合并 / 该忘掉的"，没有可合并的本来就是好结果，不该说成"挑不出来"。
+      -->
+      <p class="hint">{$t(mode === 'consolidate' ? 'chat.consolidateNone' : 'chat.tidyNone')}</p>
       {#if droppedNote}<p class="hint faint">{droppedNote}</p>{/if}
       {#if errorText !== ''}<p class="hint faint">{errorText}</p>{/if}
     </div>

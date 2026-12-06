@@ -224,6 +224,16 @@ export const chatText = {
     zh: '它没挑出值得长期记住的东西。',
     en: 'It found nothing worth keeping long-term.',
   },
+  /**
+   * ★★ D480：「合并同类」跑完**没有候选**时说的话。
+   *
+   * 它不是"没挑出值得记的"（那是「整理成记忆」那一档）——合并这一档里"没有可合并的"
+   * 本来就是个好结果（说明记忆之间不重复、也没有过时的），措辞要如实。
+   */
+  'chat.consolidateNone': {
+    zh: '这几条之间没有需要合并的，也没有过时的。',
+    en: 'Nothing to merge here — no duplicates and nothing stale.',
+  },
   'chat.tidyUnparsed': {
     zh: '它没有按要求的格式输出（界面上拿不到候选）。可以再分析一次；如果一直这样，是那条 CLI 的产出格式问题。',
     en: "It did not answer in the required format, so there are no candidates to show. Try again; if it keeps happening, that CLI's output format is the problem.",
