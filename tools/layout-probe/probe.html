@@ -853,9 +853,7 @@
            */
           // ★ 分批第 137 批：内置 skill 审核者已下线（沉淀线不再评审）⇒ 启动时只播种起草者。
           //   "那一行在不在 / 徽标说什么"的测量连同内置审核者一起删除（功能没了，判据也该没了）。
-          facts['agents.skillAuditorRowFound'] = null
-          facts['agents.skillAuditorRowBadge'] = null
-          /**
+                              /**
            * ★ 分批第 244 批：内置「记忆整理者」也在这一页（使用者：「要和沉淀技能一样，
            *   也有一个智能体显示在智能体页面列表中，方便我查看其 prompt」）。
            *   量两件：那一行在、徽标写的是「整理记忆」（不是「执行」——它永远不接活）。
@@ -971,7 +969,7 @@
         // ★ 这三条钉的就是"没有查看/编辑两态"这个决定：右栏没有 hero 头、
         //   页面上没有「编辑」按钮、卡片里就是能改的控件。
         facts['agents.detailNoHero'] = need('没有 hero 头', () =>
-          !d().querySelector('.detail-pane .hero'),
+          !d().querySelector('.detail-pane .hero'), // probe-allow-retired：断言"智能体页已经没有 hero"（退场的东西不许长回来）
         )
         facts['agents.detailNoEditButton'] = need('没有「编辑」按钮', () =>
           ![...d().querySelectorAll('.detail-pane button')].some(
@@ -1900,7 +1898,13 @@
           const labelRect = label === null ? null : label.getBoundingClientRect()
           const btn = head.querySelector('[data-memory-preview]')
           const btnRect = btn === null ? null : btn.getBoundingClientRect()
-          const hint = d().querySelector('[data-agent-memory] .mem-hint')
+          /*
+           * ⚠️ 2026-12（lint `probe-selector` 抓到的）：类名早改成 `.row-hint`（D269 起那句说明
+           *   多数情况已收进 title）——旧选择器查的是一个**已经不存在的类**，所以
+           *   `hintPresent` 恒为 false，这条判据一直在"说明不在这一行"上白跑。现在换成
+           *   现在的类名：真有人把说明放回这一行，`hintBelow` 立刻开始管事。
+           */
+          const hint = d().querySelector('[data-agent-memory] .row-hint')
           const hintRect = hint === null ? null : hint.getBoundingClientRect()
           return {
             present: true,
@@ -2001,21 +2005,18 @@
             stats,
           }
         })()
-        facts['agents.detailHeading'] = need('右栏标题（单态卡片里就是名字输入框的值）', () =>
-          String(text(d().querySelector('.detail-pane [data-agent-head-name]')) ?? ''),
-        )
-        // ── D69.15 标题统一（**只对还有栏头 hero 的页面成立**）：智能体页
+                // ── D69.15 标题统一（**只对还有栏头 hero 的页面成立**）：智能体页
         //    2026-10 起没有预览页头了，这条在智能体页退化成"没有 hero"这一事实
         //    （栏头标题的统一由任务/聊天那两条继续钉着）。
         facts['heads.agentsHeadTitleFs'] = need('智能体栏头标题字号 fs-lg', () => {
-          const h2 = d().querySelector('.detail-pane .hero h2')
+          const h2 = d().querySelector('.detail-pane .hero h2') // probe-allow-retired：hero 已退场，事实值按 NO-HERO 走
           return h2 ? cs(h2).fontSize === '17px' : 'NO-HERO'
         })
         // ── D69.15.2 风格一致：hero 必须**通栏**（hero 在 pane-body 里，负边距
         //    抵消留白——分隔线横贯整栏、与任务/聊天栏头同位置；否则缩在 24px
         //    留白里窄 48px）。
         facts['heads.agentsHeroFullBleed'] = need('智能体 hero 通栏', () => {
-          const hero = d().querySelector('.detail-pane .hero')
+          const hero = d().querySelector('.detail-pane .hero') // probe-allow-retired：同上（hero 通栏那条已退化）
           const pane = d().querySelector('.detail-pane')
           if (!hero || !pane) return 'NO-HERO'
           const a = hero.getBoundingClientRect()
@@ -2025,7 +2026,7 @@
         // ── D69.15.2 风格一致：角色提示小字 14px（曾用 `small` 12px，比任务/
         //    聊天的副题元信息小一圈）
         facts['heads.agentsRoleHintFs'] = need('智能体角色提示字号 14px', () => {
-          const hint = d().querySelector('.detail-pane .hero .role-line .faint')
+          const hint = d().querySelector('.detail-pane .hero .role-line .faint') // probe-allow-retired：同上（角色提示小字随 hero 一起退场）
           return hint ? cs(hint).fontSize === '14px' : 'NO-HINT'
         })
         // ── runtime 选择器：选项必须来自身份接口，不是写死两项 ──
@@ -2037,8 +2038,7 @@
         //    没有两态了 ⇒ 选择器直接在卡片里，不需要任何前置点击（点了也点不到，
         //    「编辑」按钮已经不存在——那正是上面 `detailNoEditButton` 量的事）。
         const editBtn = null
-        facts['agents.editButtonFound'] = !!editBtn
-        /**
+                /**
          * ★ 第 268 批：分组之后"当前选中的是谁"取决于折叠状态，不再稳定；而这一段比较的是
          *   **选择器的选项集合**——被选中那条的 runtime 若不是身份接口里的那几个，界面会多出
          *   一个"(当前)"选项（正确行为），比较就红。
@@ -2168,10 +2168,7 @@
           click(navAgentsBtn)
           await wait(500)
         }
-        facts['agents.sidebarNavNoOpWhenSelected'] = need('点侧边栏「智能体」是不是空操作', () =>
-          layout()?.className.includes('with-detail') === true,
-        )
-        /*
+                /*
          * ★ 2026-11（D161）：窄屏出口优先用**规范的返回按钮**（`.back-to-list`，D156 补的）；
          *   没有的话再退到动作里那颗（自建是「取消」、平台成员是「关闭」）——
          *   因为探针可能停在任意一条上，而"出口"这件事对两者都该成立。
@@ -2183,8 +2180,7 @@
             ['取消', '关闭'].includes((text(b) ?? '').trim()),
           )
         facts['agents.narrowExitFound'] = !!cancelBtn
-        facts['agents.narrowExitIsBackToList'] = !!backBtn
-        if (cancelBtn) {
+                if (cancelBtn) {
           click(cancelBtn)
           await until(() => !layout()?.className.includes('with-detail'), 60)
         }
@@ -2450,8 +2446,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           }
         })()
 
-        facts['tasks.rowCount'] = rows.length
-        // 从没跑过的任务：标签「执行中」+ 额外信息「还没开始执行」。
+                // 从没跑过的任务：标签「执行中」+ 额外信息「还没开始执行」。
         // 这一行同时钉住了"标签之外的信息该不该显示"这条规则。
         facts['tasks.firstRowStageCell'] = need('第一行元信息', () =>
           text(rows[0]?.querySelector('.task-meta')),
@@ -2462,10 +2457,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
         sweepRadius('任务页')
         sweepFocus('任务页')
         sweepIcons('任务页')
-        facts['tasks.rowHeights'] = need('各行高度', () =>
-          rows.map((r) => Math.round(r.getBoundingClientRect().height)),
-        )
-        facts['tasks.maxRowHeight'] = need('最高的一行', () =>
+                facts['tasks.maxRowHeight'] = need('最高的一行', () =>
           Math.max(...rows.map((r) => Math.round(r.getBoundingClientRect().height))),
         )
         // ★ 行高与标题长度无关：拿"长标题那行"和"短标题那行"对比。
@@ -2694,7 +2686,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
            * ★ D283（使用者："把卡片左边的『步骤』也拿掉吧，看卡片就够了"）：
            *   那一栏删掉了 ⇒ 这里量的不只是"它在不在容器内"，还要量"它**不在**"。
            */
-          const stepsEl = d().querySelector('.wf-steps')
+          const stepsEl = d().querySelector('.wf-steps') // probe-allow-retired：D283 起这一栏被删掉了，这条断言的是"它不在"
           const workdirEl = d().querySelector('.wf-workdir')
           if (!mainEl || !logEl) return { error: '运行画面没渲染出三栏' }
           const R = (el) => (el ? el.getBoundingClientRect() : null)
@@ -3027,13 +3019,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             facts['tasks.viewSwitchFlat'] = null
             // 调试：找不到平铺按钮时把现场记下来
             const tools = d().querySelector('.list-pane .list-tools')
-            facts['tasks.viewSwitchDebug'] = {
-              toolsPresent: !!tools,
-              toolsHtml: tools ? (tools.textContent ?? '').replace(/\s+/g, ' ').slice(0, 200) : null,
-              rowsNow: d().querySelectorAll('.list-pane .task-row').length,
-              emptyNow: !!d().querySelector('.list-pane .empty'),
-            }
-          }
+                      }
           if (groupBtn) click(groupBtn)
           await wait(120)
         }
@@ -3675,7 +3661,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //     现在是主区里的 `.main-panel`（下面那一段量它的形状）。
         //   两条反向断言一起守着"没有悄悄退回任何一版旧结构"。
         facts['skills.oldInlinePanel'] = need('正文里还有 .install-panel 吗', () =>
-          !!d().querySelector('.install-panel'),
+          !!d().querySelector('.install-panel'), // probe-allow-retired：老结构 .install-panel 不许退回，查不到才正常
         )
         /**
          * ★★ D263（使用者："技能页，没有滚动条，看不到下面的内容"）：
@@ -3875,16 +3861,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
         })()
 
-        facts['skills.descriptionDiag'] = (() => {
-          const rows = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])]
-          const row = rowOfSlug('probe-skill')
-          return {
-            面板开着: !!d().querySelector('.main-panel'),
-            行数: rows.length,
-            那行原文: row ? (text(row) ?? '').slice(0, 140) : null,
-          }
-        })()
-        /**
+                /**
          * ★★ D430（使用者："移除技能的说明列，将说明变成鼠标悬停在技能名上进行显示"）：
          *   说明**不再占一列**，它现在是技能名那个 `<code>` 的 `title`。
          *
@@ -3966,11 +3943,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           (th) => (text(th) ?? '').trim(),
         )
         // ★ D69.7：技能表首列叫「技能」（不是「标识」）
-        facts['skills.slugHeader'] = (() => {
-          const ths = [...(mainSkillTable()?.querySelectorAll('thead th') ?? [])]
-          return ths[0] ? text(ths[0]) : null
-        })()
-        // ★ D69.8：首格 `▸ slug` 由 flex（.row-title）撑住、flex-wrap 必须 nowrap
+                // ★ D69.8：首格 `▸ slug` 由 flex（.row-title）撑住、flex-wrap 必须 nowrap
         //   ——列一窄内联元素会折行，flex 不会（这就是"▸ xxx 被换行"的一劳永逸修法）
         facts['skills.slugCellFlexWrap'] = (() => {
           const row = [...(mainSkillTable()?.querySelectorAll('tbody tr') ?? [])].find((r) =>
@@ -4024,8 +3997,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return {
             目录树有文件: cell.querySelectorAll('.wd li').length > 0,
             文件条数: cell.querySelectorAll('.wd li').length,
-            有正文块: cell.querySelector('pre.skill-body') !== null,
-            有附件列表: cell.querySelector('details.support') !== null,
+            有正文块: cell.querySelector('pre.skill-body') !== null, // probe-allow-retired：断言展开格里**没有**正文块（只剩目录树）
+            有附件列表: cell.querySelector('details.support') !== null, // probe-allow-retired：同上（没有附件列表）
             有历史入口: [...cell.querySelectorAll('button, summary')].some((b) =>
               (text(b) ?? '').includes('历史（git）'),
             ),
@@ -4107,7 +4080,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           facts['skills.tabCount'] = panel.querySelectorAll('.tab').length
           // 页签条里那个和面板头重复的「关闭」应当已经删掉
-          facts['skills.duplicateCloseInTabs'] = !!panel.querySelector('.tabs .close')
+          facts['skills.duplicateCloseInTabs'] = !!panel.querySelector('.tabs .close') // probe-allow-retired：这是"重复的关闭键"缺陷断言，查不到才正常
 
           // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
           publish(false)
@@ -4248,14 +4221,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 .catch(() => null)
             let api = await apiOf()
             const apiSkills = () => api?.skills ?? []
-            facts['skills.localApiNames'] = apiSkills().map((x) => x.name)
-            facts['skills.localApiCount'] = apiSkills().length
-
+                        
             const rowEls = () => [...localSection().querySelectorAll('tbody tr[data-local-skill]')]
             const rowNames = () => rowEls().map((r) => r.getAttribute('data-local-skill'))
-            facts['skills.localRowNames'] = rowNames()
-            facts['skills.localRowCount'] = rowEls().length
-            // 每一条都有自己的「安装」（不是整目录一键装——那会把还没看过的也一起装进来）
+                                    // 每一条都有自己的「安装」（不是整目录一键装——那会把还没看过的也一起装进来）
             facts['skills.localRowsAllHaveInstallButton'] =
               rowEls().length > 0 &&
               rowEls().every((r) =>
@@ -4331,8 +4300,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             // ── 同名合并 + 取最近改过的那一份 ──
             const dupName = 'probe-dup-skill'
             const dupRow = rowEls().find((r) => r.getAttribute('data-local-skill') === dupName) ?? null
-            facts['skills.localMergeRowCount'] = rowNames().filter((n) => n === dupName).length
-            facts['skills.localMergeDirShown'] = dupRow
+                        facts['skills.localMergeDirShown'] = dupRow
               ? (text(dupRow.querySelector('[data-local-dir-path]')) ?? '').trim()
               : null
             facts['skills.localMergeDirExpected'] =
@@ -4488,8 +4456,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 await wait(200)
               }
               const installedSkill = after.find((s) => s.name === wantName) ?? null
-              facts['skills.localInstallLandedOnServer'] = !!installedSkill
-              facts['skills.localInstalledSlug'] = installedSkill ? wantName : null
+                            facts['skills.localInstalledSlug'] = installedSkill ? wantName : null
               facts['skills.localInstallCopies'] = {
                 装之前没有: facts['skills.localSlugWasNew'],
                 装完接口里有: !!installedSkill,
@@ -4690,21 +4657,17 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             await wait(300)
             // 单态卡片：技能那一栏直接在卡片里（没有「编辑」这一步了）
             const ldsPicker = d().querySelector('.skill-picker')
-            facts['skills.pickerFound'] = !!ldsPicker
-            const ldsOptions = [...d().querySelectorAll('.skill-picker input')].map((i) => i.value)
+                        const ldsOptions = [...d().querySelectorAll('.skill-picker input')].map((i) => i.value)
             const allSkills = await f.contentWindow
               .fetch('/api/skills')
               .then((r) => r.json())
               .then((p) => p.skills ?? [])
               .catch(() => [])
             const nameOf = new Map(allSkills.map((sk) => [String(sk.id), sk.name]))
-            facts['skills.pickerOptions'] = ldsOptions
-            facts['skills.pickerOptionNames'] = ldsOptions.map((v) => nameOf.get(v) ?? `?${v}`)
-            const wantId = wantName
+                                    const wantId = wantName
               ? String((allSkills.find((sk) => sk.name === wantName) ?? {}).id ?? '')
               : ''
-            facts['skills.pickerWantId'] = wantId || null
-            facts['skills.pickerHasLocalSkill'] = !!wantId && ldsOptions.includes(wantId)
+                        facts['skills.pickerHasLocalSkill'] = !!wantId && ldsOptions.includes(wantId)
             // ★ 真的能勾上（不是"只有一行字"）：勾之后服务端那份要跟着变
             const ldsBox = wantId
               ? [...d().querySelectorAll('.skill-picker input')].find((i) => i.value === wantId)
@@ -4716,8 +4679,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               const pickerSave = [...d().querySelectorAll('.detail-pane button')].find((b) =>
                 (text(b) ?? '').startsWith('保存'),
               )
-              facts['skills.pickerSaveButtonFound'] = !!pickerSave
-              if (pickerSave) {
+                            if (pickerSave) {
                 click(pickerSave)
                 await wait(400)
               }
@@ -4738,7 +4700,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             } else if (ldsBox) {
               facts['skills.pickerCheckboxTook'] = true
             }
-            facts['skills.pickerSkillIdsAfter'] = await f.contentWindow
+            await f.contentWindow
               .fetch('/api/agents')
               .then((r) => r.json())
               .then(
@@ -4833,12 +4795,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 ...(d().querySelector('[data-local-skill-options]')?.querySelectorAll('.skill-option') ??
                   []),
               ].some((el) => (text(el.querySelector('span')) ?? '').trim() === localWant)
-              facts['agents.localSkillCopiedToLibrary'] = !!adopted
-              facts['agents.localSkillCopiedSourceKind'] = adopted?.source ?? null
-              facts['agents.localSkillMountIds'] = agentIds
-              facts['agents.localSkillAdoptLanded'] =
-                !!adopted && !!agentIds && agentIds.includes(String(adopted.id))
-              facts['agents.localSkillAdopt'] = {
+                                                                      facts['agents.localSkillAdopt'] = {
                 装之前没有: facts['agents.localSkillWasNew'],
                 收编进了库: !!adopted,
                 那条来源是本地: adopted?.source ?? null,
@@ -5176,7 +5133,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // 2026-11（使用者报"没点取消切到其他页面，切回来新建任务消失了"）：
         // 表单是地址的一部分（#/schedules/new），切走切回必须还在——回归守卫
-        facts['schedules.formSurvivesNav'] = await (async () => {
+        await (async () => {
           const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
           if (!newBtn) {
             errors.push('formSurvivesNav：找不到「新建定时任务」')
@@ -5524,7 +5481,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // 2026-11（使用者要求"保存后立刻测试"，两态都有）：新建表单栏头就要有
         // 「保存并立即触发」；再真建一条 → 点行进详情 → 点编辑 → 编辑态也有。
-        facts['schedules.editHasTrigger'] = await (async () => {
+        await (async () => {
           const execId = new URLSearchParams(location.search).get('chainExecutor') ?? ''
           if (!execId) {
             errors.push('editHasTrigger：拿不到夹具执行者 id')
@@ -6864,9 +6821,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return { x: r.x, y: r.y, w: r.width, h: r.height }
         }
         const paneBox = box(paneEl)
-        facts['template.paneWidthPx'] = paneBox ? Math.round(paneBox.w) : null
-        facts['template.viewportWidth'] = f.contentWindow.innerWidth
-
+                
         /**
          * ★ 抽屉是**浮层**：打开它不该动主区里任何东西的几何。
          *
@@ -6951,8 +6906,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const form = ntForm()
           // ★★★ 新建**不是抽屉**（也不该有浮层/遮罩）：它与编辑态住在同一个位置，
           //   否则同一件事有两种形态，改一边忘一边。
-          facts['template.formIsNotDrawer'] = !d().querySelector('.drawer')
-          facts['template.formHasBackdrop'] = !!d().querySelector('.drawer-backdrop')
+                    facts['template.formHasBackdrop'] = !!d().querySelector('.drawer-backdrop')
           // ⚠️ `paneEl`（`.pane` 的第一个）是**左栏清单**——右栏是 `.detail-pane`。
           //    第一版拿左栏判"表单在不在右栏里"：当然不在 ⇒ 红，而界面是对的。
           const mainPane = () =>
@@ -6981,8 +6935,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               卡片宽: Math.round(card.getBoundingClientRect().width),
             }
           })()
-          facts['template.listStaysVisible'] = !!d().querySelector('.list-row-main')
-          // 宽度：右栏正文是"填满栏"的，不是某个固定抽屉宽度（416 / 480 那种）
+                    // 宽度：右栏正文是"填满栏"的，不是某个固定抽屉宽度（416 / 480 那种）
           const formBox = form ? box(form) : null
           facts['template.formWidthPx'] = formBox ? Math.round(formBox.w) : null
           // ★ 与**编辑态同一个宽度**：填满右栏正文（不是某个固定抽屉宽度 416/480）
@@ -7003,18 +6956,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
           facts['template.formOverflowX'] = form ? form.scrollWidth - form.clientWidth : null
           // ★ 第一件事是**选角色**（执行者 / 审核者）——新建表单的核心问题
-          facts['template.formRoleCards'] = form
-            ? [...form.querySelectorAll('.role-picker .role-card')].map((b) => text(b))
-            : null
-          // ★★★ 表单里**没有**行动权限选择器（2026-10 搬到**智能体组**了）：
+                    // ★★★ 表单里**没有**行动权限选择器（2026-10 搬到**智能体组**了）：
           //   这里留着它的话就有两个入口，而"判完允许动什么"的权威只有一个。
-          facts['template.formActionPickerCount'] = form
-            ? form.querySelectorAll('.action-perms').length
-            : null
-          facts['template.formMentionsMovedToGroup'] = form
-            ? (text(form) ?? '').includes('智能体组')
-            : null
-          // ★ 底部主操作：是「创建」，而且**常驻视口内**（表单长也不用先滚到底）
+                              // ★ 底部主操作：是「创建」，而且**常驻视口内**（表单长也不用先滚到底）
           /**
            * ★★ D214（使用者：「新建智能体 就没有行头」）：**这一页现在是有栏头的面板**。
            *   骨架 = 共享外壳 `SettingsPanel`（`.main-panel` + 头 + 体 + 底栏），
@@ -7042,11 +6986,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const btn = d().querySelector('.detail-pane .detail-head .detail-actions .btn--primary')
             return text(btn)
           })()
-          facts['template.footSecondaryLabel'] = (() => {
-            const btn = d().querySelector('.detail-pane .detail-head .detail-actions .btn--ghost')
-            return text(btn)
-          })()
-          facts['template.footVisible'] = (() => {
+                    facts['template.footVisible'] = (() => {
             const btn = d().querySelector('.detail-pane .detail-head .detail-actions .btn--primary')
             if (!btn) return false
             const r = btn.getBoundingClientRect()
@@ -7063,11 +7003,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            * ★ 2026-11（D214）：这一页**原来没有栏头**（只有顶栏页名）；现在它是 `.main-panel`，
            *   所以这条改量面板头——记 null 等于"没量到"，判据会红，正好挡住回退。
            */
-          facts['template.detailHeadHeight'] = (() => {
-            const head = d().querySelector('.detail-pane .detail-head')
-            return head ? Math.round(box(head).h) : null
-          })()
-
+          
           /**
            * ★ 2026-11（D146）：**「入口」那一格**（对话 / 任务 / 编排）。
            *
@@ -7157,10 +7093,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           facts['agents.builtinBadgeTitle'] = badge ? (badge.getAttribute('title') ?? '') : null
           const detailBtns = [...d().querySelectorAll('.detail-actions button')].map((b) => text(b))
           facts['agents.builtinDetailButtons'] = detailBtns
-          facts['agents.builtinHasRestore'] = detailBtns.some((t) => t.includes('恢复成默认值'))
-          // ⚠️ 判据是"**没有**删除按钮"：留一个点了会被服务端拒的按钮，比没有按钮更坏
-          facts['agents.builtinHasDelete'] = detailBtns.some((t) => t.includes('删除'))
-          /**
+                    // ⚠️ 判据是"**没有**删除按钮"：留一个点了会被服务端拒的按钮，比没有按钮更坏
+                    /**
            * ★ 2026-11（D150）：**「改为普通智能体」那条正规出口**。
            *
            * 这一条量三件事（都是"点了之后会不会吓人一跳"的边界）：
@@ -7221,7 +7155,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               })(),
             }
             const cancel = form
-              ? [...form.querySelectorAll('.form-actions button')].find((b) => b.type === 'button')
+              /*
+               * ⚠️ 2026-12（lint `probe-selector` 抓到的）：动作行的类名早就是 `.detail-actions`
+               *   （`.form-actions` 不存在）⇒ 这里一直取到 null，`click(cancel)` 从来没发生过，
+               *   而下面那行 `await until(() => !#new-agent-form)` 仍然会过（表单还在，只是没关）。
+               *   也就是说"点取消之后列表条数不变"这条判据**一直是空转的**。
+               */
+              ? [...form.querySelectorAll('.detail-actions button')].find((b) => b.type === 'button')
               : null
             if (cancel) click(cancel)
             await until(() => !d().querySelector('#new-agent-form'), 60)
@@ -7252,8 +7192,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
 
           const skillsCell = d().querySelector('.skills-cell')
-          facts['agents.builtinSkillsLocked'] = !!(skillsCell && skillsCell.className.includes('locked'))
-          facts['agents.builtinSkillsText'] = skillsCell ? text(skillsCell) : null
+                    facts['agents.builtinSkillsText'] = skillsCell ? text(skillsCell) : null
           /**
            * ★★★ D335（使用者："技能生成者有 BUG，提示 2 个技能，怀疑之前第 3 方的 skill 还没有删除"）：
            *   列表那行小字里的**数字**必须等于详情里真的挂着的那几条
@@ -7363,8 +7302,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            */
           const rightPane = d().querySelector('.detail-pane')
           const paneBox = rightPane ? rightPane.getBoundingClientRect() : null
-          facts['settings.paneWidthPx'] = paneBox ? Math.round(paneBox.width) : null
-          // 右栏有左右内距（各 var(--sp-5)=24px）⇒ 面板比右栏窄 ~48px 是正常的
+                    // 右栏有左右内距（各 var(--sp-5)=24px）⇒ 面板比右栏窄 ~48px 是正常的
           facts['settings.isWide'] = !!(
             panelBox &&
             paneBox &&
@@ -7406,8 +7344,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            */
           const CHAT_MARK = '这是探针写的聊天框架'
           const CHAT_TPL = `## 聊天框架\n\n- 语言：{{language}}\n\n${CHAT_MARK}`
-          facts['settings.tabCount'] = kindTabs.length
-          facts['settings.tabLabels'] = kindTabs.map((t) => text(t).replace('●', '').trim())
+                    facts['settings.tabLabels'] = kindTabs.map((t) => text(t).replace('●', '').trim())
           facts['settings.blockTabLabels'] = blockTabs.map((t) => text(t).replace('●', '').trim())
           facts['settings.activeTab'] = need('当前页签', () =>
             text(kindTabs.find((t) => t.className.includes('active'))).replace('●', '').trim(),
@@ -7422,10 +7359,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           // 抽屉够宽：模版输入框应当明显宽于原来那个 416px 的左栏
           const ta = panel && panel.querySelector('.tpl-text')
           facts['settings.tplFieldWidthPx'] = ta ? Math.round(ta.getBoundingClientRect().width) : null
-          facts['settings.listPaneWidthPx'] = d().querySelector('.list-pane')
-            ? Math.round(d().querySelector('.list-pane').getBoundingClientRect().width)
-            : null
-          // ★ 输入框高度：使用者点名"太小了，不利用看内容"。空的模版也必须有
+                    // ★ 输入框高度：使用者点名"太小了，不利用看内容"。空的模版也必须有
           //   一个像样的下限；填入默认那段之后要**跟着内容长高**。
           facts['settings.tplFieldHeightEmptyPx'] = ta
             ? Math.round(ta.getBoundingClientRect().height)
@@ -7551,8 +7485,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *    （`# 审核任务` / 示例材料），切到聊天页签之后它们就不成立了。
            */
           const chatTab = kindTabs.find((t) => text(t).includes('聊天'))
-          facts['settings.chatTabFound'] = !!chatTab
-          if (chatTab) {
+                    if (chatTab) {
             click(chatTab)
             await wait(250)
             // ★ 2026-10：块页签跨链路**保持**。聊天这份要写的是它的 ① 设定
@@ -7731,10 +7664,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const drSection = d().querySelector('[data-set-general] [data-default-runtime]')
             facts['settings.defaultRuntimePresent'] = !!drSection
             const drSelect = drSection ? drSection.querySelector('select') : null
-            facts['settings.defaultRuntimeOptions'] = drSelect
-              ? [...drSelect.options].map((o) => ({ value: o.value, label: o.textContent.trim() }))
-              : null
-            facts['settings.defaultRuntimeFirstIsAuto'] = drSelect
+                        facts['settings.defaultRuntimeFirstIsAuto'] = drSelect
               ? drSelect.options[0]?.value === '' && /自动侦测/.test(drSelect.options[0].textContent)
               : null
             /*
@@ -7826,7 +7756,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['defaultAgent.badgeCount'] = d().querySelectorAll('.agent-list .default-badge').length
         facts['defaultAgent.noCancelButton'] = cancelBtns().length === 0
         // ★ 2026-11（D159）：**行内不再有**这颗按钮（严格按范例：行 = 标题 + 副行 + 可选 ×）
-        facts['defaultAgent.rowHasNoToggle'] = d().querySelectorAll('.agent-row .default-toggle').length === 0
+        facts['defaultAgent.rowHasNoToggle'] = d().querySelectorAll('.agent-row .default-toggle').length === 0 // probe-allow-retired：断言智能体行里**没有**默认开关
 
         /*
          * 找一个"不是默认的执行者"：按接口说的（有 `task` 且不是 defaultAgentId），
@@ -7863,8 +7793,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (btn) {
               const previous = defaultInfo.isDefault?.name ?? null
               facts['defaultAgent.targetName'] = String(defaultInfo.notDefault.name)
-              facts['defaultAgent.previousName'] = previous
-
+              
               click(btn)
               const marked = await until(
                 () =>
@@ -8222,14 +8151,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           await until(() => !!d().querySelector('.card.agent-card'), 60)
           await wait(300)
           // 先记一个"详情真的渲染出来了"的基数（否则下面那条会空过）
-          facts['lang.detailRowsInEn'] = d().querySelectorAll('.card.agent-card .cell').length
-          facts['lang.contractValuesUntranslated'] = (() => {
-            const detail = d().querySelector('.card.agent-card')
-            if (!detail) return false
-            const codes = [...detail.querySelectorAll('.field-row code')].map((c) => text(c))
-            return codes.includes('probe-tool.append-note')
-          })()
-
+                    
           // ── 阶段文案也跟着语言走（列头 / 短标签 / 行内提示） ──
           //   ★ 这一块是对"**推导层只给文案键**"的端到端验收：`stageOf` 返回的是
           //     `noteId`/`warningId`，列定义给的是 `titleId`/`hintId`，句子的中英
@@ -8255,10 +8177,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const toListFirst = [...d().querySelectorAll('button')].find(
             (b) => b.textContent.trim() === 'List',
           )
-          facts['lang.modeBeforeInEn'] = need('进任务视图时的模式', () =>
-            d().querySelector('.board') ? 'board' : 'list',
-          )
-          if (toListFirst) {
+                    if (toListFirst) {
             click(toListFirst)
             await wait(50)
           }
@@ -8266,8 +8185,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             () => d().querySelectorAll('.list-pane .task-row').length > 0,
             60,
           )
-          facts['lang.taskRowsInEn'] = gotRowsEn
-          if (gotRowsEn) {
+                    if (gotRowsEn) {
             facts['lang.stageShort'] = need('英文界面下的阶段短标签', () =>
               text(d().querySelector('.list-pane .task-row .stage-tag')),
             )
@@ -8278,8 +8196,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const toBoardEn = [...d().querySelectorAll('button')].find(
             (b) => b.textContent.trim() === 'Board',
           )
-          facts['lang.boardButtonInEn'] = !!toBoardEn
-          if (toBoardEn) {
+                    if (toBoardEn) {
             click(toBoardEn)
             await until(() => d().querySelectorAll('.column').length > 0, 40)
             // `h4` 里是「标题 + 计数 + 说明」三段，只取**标题**那一段：读整个 `h4`
@@ -8697,9 +8614,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (!main) return null
             return {
               两档切换: main.querySelectorAll('.source-toggle').length,
-              三步链: main.querySelectorAll('.chain-step, .step-exec, .step-review, .step-act')
+              三步链: main.querySelectorAll('.chain-step, .step-exec, .step-review, .step-act') // probe-allow-retired：退场 UI 的负向判据（三步链必须为 0）
                 .length,
-              动作选择器: main.querySelectorAll('.action-picker, .action-perms').length,
+              动作选择器: main.querySelectorAll('.action-picker, .action-perms').length, // probe-allow-retired：退场 UI 的负向判据（动作选择器必须为 0）
               勾选框: main.querySelectorAll('input[type=checkbox]').length,
             }
           })()
@@ -8708,8 +8625,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           facts['newtask.agentSelectCount'] = ntPickCard()
             ? ntPickCard().querySelectorAll('select').length
             : null
-          facts['newtask.agentSelectFound'] = !!ntSelect()
-          /*
+                    /*
            * ★ 2026-11（D145）：判据从"平台成员**一个都不出现**"改成"**出现但都置灰**"
            *   （使用者拍板："显示出来，只是置灰。保证界面一致性"）。
            *   所以这里分开给：可选的（enabled）与置灰的（disabled）。
@@ -8768,15 +8684,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
           facts['newtask.agentSelectApplied'] = ntPickOptionByValue(ntSelect(), `a:${ntExecutorId}`)
           await wait(400)
-          facts['newtask.executorSelectApplied'] = (() => {
-            const sel = ntSelect()
-            return !!sel && sel.value === `a:${ntExecutorId}`
-          })()
-          facts['newtask.agentSummaryShown'] = !!ntSummary()
-          facts['newtask.agentSummaryTitle'] = need('摘要标题', () =>
-            text(ntSummary()?.querySelector('.summary-title')),
-          )
-          facts['newtask.agentSummaryRows'] = (() => {
+                    facts['newtask.agentSummaryShown'] = !!ntSummary()
+                    facts['newtask.agentSummaryRows'] = (() => {
             const grid = ntSummary()?.querySelector('.summary-grid')
             if (!grid) return null
             const kids = [...grid.children]
@@ -8784,8 +8693,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             for (let i = 0; i < kids.length; i += 2) out.push([text(kids[i]), text(kids[i + 1])])
             return out
           })()
-          facts['newtask.agentFootSummary'] = need('提交栏那一行', () => text(ntFoot()))
-          // ★★★ 这一页**只读**：摘要里没有控件（改配置去智能体页）。
+                    // ★★★ 这一页**只读**：摘要里没有控件（改配置去智能体页）。
           facts['newtask.summaryControlCount'] = ntSummary()
             ? ntSummary().querySelectorAll('input, select, textarea, button').length
             : null
@@ -8830,11 +8738,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             ntTitleBox.dispatchEvent(new Event('input', { bubbles: true }))
           }
           await wait(200)
-          facts['newtask.agentSubmitEnabled'] = ntSubmit() ? !ntSubmit().disabled : null
-          const ntBefore = await ntSnapshotRunIds()
+                    const ntBefore = await ntSnapshotRunIds()
           if (ntSubmit() && !ntSubmit().disabled) {
             click(ntSubmit())
-            facts['newtask.agentSubmitLeftForm'] = await ntSubmitSettled()
+            await ntSubmitSettled()
             const run = await ntNewRun(ntBefore)
             facts['newtask.agentSubmitReachedTasks'] = !!run
             // ⚠️ 完整记录上执行者叫 **`agentId`**（`agentRef` 是**请求体**里的字段名，
@@ -8859,9 +8766,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             facts['newtask.agentSubmitReachedTasks'] = false
             facts['newtask.agentRunRecordRead'] = false
           }
-          facts['newtask.agentSubmitChecked'] = true
-          facts['newtask.publishAtEnd'] = true
-        }
+                            }
         /* ══════════════════════════════════════════════════════════════
          * 任务详情右边那一栏（与聊天那一栏**同一个组件**）
          * ══════════════════════════════════════════════════════════════
@@ -10385,7 +10290,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          * 修法：`startDrafting()` 把 `chatDetail` / `chatLiveRunId` 清掉——
          *   "对话由第一句话诞生"，起草那一刻就没有当前对话。
          */
-        facts['chat.draftingNotLockedByPrevRun'] = await (async () => {
+        await (async () => {
           const real = f.contentWindow.fetch
           f.contentWindow.fetch = function (input, init) {
             const url = typeof input === 'string' ? input : input && input.url ? input.url : ''
@@ -10737,8 +10642,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
           const text = (el.textContent ?? '').trim()
-          facts['chat.workDirPathText'] = text
-          if (text === '') {
+                    if (text === '') {
             errors.push('工作目录路径是空的')
             return false
           }
@@ -13820,13 +13724,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return { 起草态有条 }
           })()
 
-          facts['chat.quotedTurnOpened'] = {
-            列表出现了: quoteProbe.列表出现了,
-            找到那一行: quoteProbe.找到那一行,
-            打开了它: quoteProbe.打开了它,
-            发送状态: quoteProbe.发送状态,
-          }
-          /**
+                    /**
            * ★★★ D341（使用者：「这一轮引用了《…》整段，3 轮」这行的**颜色有问题**）：
            *   量那一行旁注的**真实对比度**——标签与正文各自 vs 它背后真正渲染出来的底色。
            *
@@ -14041,7 +13939,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              *   （使用者："不需要那么细，还要挑选轮次"）。这里量的是这件事本身：
              *   勾上之后**没有** `.quote-turn`，而确认键亮了、按钮文字说"这 N 段"。
              */
-            const 逐轮框数 = d().querySelectorAll('[data-quote-picker] .quote-turn').length
+            const 逐轮框数 = d().querySelectorAll('[data-quote-picker] .quote-turn').length // probe-allow-retired：D336 起没有逐轮勾选，数量必须为 0
             const scope = d().querySelector('[data-quote-scope]')
             return {
               没选时禁用,

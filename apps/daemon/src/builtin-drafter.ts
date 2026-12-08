@@ -467,7 +467,6 @@ export const WORKFLOW_MAKER_INSTRUCTIONS_BODY = [
   '',
   '素材不足以支撑时如实说，不要硬凑。',
 ].join('\n')
-export const WORKFLOW_MAKER_INSTRUCTIONS = withConduct(WORKFLOW_MAKER_INSTRUCTIONS_BODY)
 
 /**
  * 已知的历史默认（逐字比对用）。
@@ -759,7 +758,6 @@ export const AGENT_MAKER_INSTRUCTIONS_BODY = [
   '- 用户中途改了主意，重写对应的节，不要追加"补充说明"式的旧节；',
   '- 你的产出落进工作目录文件，不是只在回复里贴一段文字。',
 ].join('\n')
-export const AGENT_MAKER_INSTRUCTIONS = withConduct(AGENT_MAKER_INSTRUCTIONS_BODY)
 
 /** 已知的历史默认（逐字比对用）。新内置第一个版本没有旧默认；每改一次默认指令，把被替换掉的那份加进来。 */
 export const AGENT_MAKER_INSTRUCTIONS_HISTORY: readonly string[] = [

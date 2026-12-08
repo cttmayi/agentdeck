@@ -10,6 +10,8 @@
  * 口径不变（与任务详情页一致）：产出 = **最后一条**非空 text 消息，不拼接。
  */
 
+import { bannerFor } from '@agentdeck/agent-core'
+
 export interface RunMessageView {
   seq: number
   type: string
@@ -86,7 +88,11 @@ export function taskBlockOf(
    */
   label: string = '② 任务',
 ): string | null {
-  const marker = `===== ${label} =====`
+  /*
+   * 横幅的形状与 B 档投递、执行器日志**同一处定义**（`blockBanner`）——这里只负责
+   * 在标记前补上 label，因为回读时调用方可能显式传了别的块名。
+   */
+  const marker = bannerFor(label)
   let block: string | null = null
   for (const m of messages) {
     const content = m.content ?? ''

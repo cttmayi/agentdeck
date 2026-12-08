@@ -204,3 +204,57 @@ describe('入库：候选 → skills-mine/<名字>/', () => {
     }
   })
 })
+
+/**
+ * ★★ D492：**扫描来的候选**也能收，且库名取 frontmatter 的 `name`（不看目录名）。
+ *
+ * 这条钉的是"新功能没有把老路改掉"的另一半：老路（`dir` + `skills-draft/`）那几条判据
+ * 在这个文件上半部分仍在把关；这一族只测**新入口**的两件事——
+ *   ① 目录名叫什么都行，入库目录名 = frontmatter 的 name；
+ *   ② `evals/`、`benchmark/` **不入库**（它们是我们没有的那套评测机制的产物）。
+ */
+describe('★★ D492：扫描来的候选（库名取 frontmatter，evals 不入库）', () => {
+  test('★★ 目录名跟库名无关：`Build with spaces/x` 也能收成 `weekly-digest`', async () => {
+    const root = await makeTempDir('sk-adopt-scan')
+    try {
+      const workDir = join(root, 'chat-x')
+      const dataDir = join(root, 'data')
+      const dir = join(workDir, 'Build with spaces', 'x')
+      await mkdir(join(dir, 'scripts'), { recursive: true })
+      await writeFile(join(dir, 'SKILL.md'), GOOD_SKILL, 'utf8')
+      await writeFile(join(dir, 'scripts', 'render.sh'), '#!/bin/sh\necho hi\n', 'utf8')
+      // 评测产物：入我们的库没有意义（这套平台没有那套机制）
+      await mkdir(join(dir, 'evals'), { recursive: true })
+      await writeFile(join(dir, 'evals', 'evals.json'), '{"cases":[]}', 'utf8')
+      await mkdir(dataDir, { recursive: true })
+      const store = await FileStore.open({ dataDir, fsync: false })
+
+      const out = await adoptSkillCandidate({
+        store,
+        dataDir,
+        workDir,
+        path: 'Build with spaces/x',
+        via: 'scan',
+        workspaceId: WS,
+        conversationId: 'conv-scan',
+        skillsMineRoot: join(dataDir, 'skills-mine'),
+        scratchDir: join(dataDir, 'tmp'),
+        now: 1_700_000_000_000,
+      })
+      assert.equal(out.ok, true, JSON.stringify(out))
+      if (!out.ok) return
+
+      assert.equal(out.skill.name, 'weekly-digest', '★ 库名必须来自 frontmatter 的 name')
+      const onDisk = join(dataDir, 'skills-mine', 'weekly-digest')
+      assert.equal(existsSync(join(onDisk, 'SKILL.md')), true)
+      assert.equal(
+        existsSync(join(onDisk, 'evals')),
+        false,
+        '★★ evals/ 不许入库：那套评测机制我们没有，收进来只会让每次注入都多背一份',
+      )
+      assert.equal(existsSync(join(onDisk, 'scripts', 'render.sh')), true, '真支持文件要跟着进')
+    } finally {
+      await cleanup(root)
+    }
+  })
+})

@@ -12,7 +12,7 @@ import {
   settingOf,
   firstSentenceKindFor,
   isBlankBlock,
-  BLOCK_LABELS,
+  blockBanner,
   BLOCK_ORDER,
   type Delivery,
   SkillCollisionError,
@@ -1592,7 +1592,7 @@ export class RunExecutor {
         for (const key of BLOCK_ORDER) {
           const block = delivery.blocks[key]
           if (isBlankBlock(block)) continue
-          await this.#note(runId, `===== ${BLOCK_LABELS[key]} =====\n\n${block}`)
+          await this.#note(runId, `${blockBanner(key)}\n\n${block}`)
         }
       }
 
@@ -2016,10 +2016,28 @@ export class RunExecutor {
         //    而紧挨着的注释却写着"原因 `cancelled_by_user`"——注释与实现对不上。
         //    状态 `cancelled` 已经表达了大部分意思，但原因码是给程序看的
         //    （分级、统计），空着等于让下游去猜。
-        await this.#finish(runId, 'cancelled', null, {
-          reason: 'cancelled_by_user',
-          message: '使用者取消了这次执行',
-        })
+        /*
+         * ★★ D491（使用者报的那条：**暂停之后忘了之前的沟通**）：
+         *   这里原来**不传 sessionId**，于是被取消的 run 记录里 `sessionId` 恒为 null。
+         *   而下一条 run 靠 `resumeFromRunId` → 上一条的 `sessionId` 接上文 ⇒
+         *   一次暂停就把整个对话的上文永久切断：日志只说"上一次 run 没有留下
+         *   sessionId，无从恢复"，看起来像 CLI 的问题，其实是平台丢了一个**它早就知道**
+         *   的 id（这一轮要么是恢复别人、要么 CLI 已经报过 thread/start 的回执）。
+         *
+         *   `result.sessionId ?? resume.sessionId`：优先用 CLI 这次报的（可能是新会话），
+         *   没有就用这次**本来就在恢复**的那个——取消不改变"这次对话在哪个会话里"。
+         */
+        await this.#finish(
+          runId,
+          'cancelled',
+          null,
+          {
+            reason: 'cancelled_by_user',
+            message: '使用者取消了这次执行',
+          },
+          result.usage ?? undefined,
+          result.sessionId ?? resume.sessionId ?? undefined,
+        )
         return
       }
 

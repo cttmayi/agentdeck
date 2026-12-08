@@ -22,10 +22,12 @@
   import AttachmentChips from '../components/AttachmentChips.svelte'
   import {
     api,
+    scanSkillCandidates,
     type Agent,
     type Attachment,
     type ChatTurnView,
     type Conversation,
+    type SkillCandidate,
     type WorkDirFile,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
@@ -59,6 +61,7 @@
   } from '../lib/slash.ts'
   import { get } from 'svelte/store'
   import { pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { DRAFT_NEW, clearDraft, readDraft, writeDraft } from '../lib/chat-draft.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
@@ -237,6 +240,39 @@
   }
   let input = ''
   let sending = false
+  /**
+   * ★★ D493（使用者："输入框是每个对话共享的，这样不合理，我没有办法切换了"）：
+   * 草稿按**对话**分开存——切走时存、切回来时取回。
+   *
+   * 原来这里是**整页一个 `input`**，而 `select()` 切对话时清了别的状态、唯独没清它。
+   * 后果第二条是正确性问题：在 A 打的字，在 B 里按回车就**发给了 B**，而界面上没有任何
+   * 东西提示"这是 A 的草稿"。
+   *
+   * `inputOwner` = 这一框文字属于谁（对话 id，或起草态的 `new`）。它跟着
+   * `drafting` / `$activeConversationId` 变；一变就先存旧的、再取新的。
+   */
+  let inputOwner = ''
+  let draftTimer: ReturnType<typeof setTimeout> | null = null
+
+  $: nextOwner = drafting ? DRAFT_NEW : ($activeConversationId ?? '')
+  $: if (nextOwner !== inputOwner) {
+    // 先把**上一份**存起来（空串会自动删键），再把新的取出来
+    writeDraft(inputOwner, input)
+    inputOwner = nextOwner
+    input = nextOwner === '' ? '' : readDraft(nextOwner)
+    // 弹层可见性是由内容算出来的，换框时"上次按 Esc 关掉"那个标记不该跟过来
+    slashDismissed = ''
+    slashIndex = 0
+  }
+  /** 打字时顺手存（防抖 300ms：每敲一个字都写一次 localStorage 太吵）。 */
+  $: if (inputOwner !== '') {
+    const owner = inputOwner
+    const text = input
+    if (draftTimer !== null) clearTimeout(draftTimer)
+    draftTimer = setTimeout(() => {
+      writeDraft(owner, text)
+    }, 300)
+  }
 
   /**
    * ── 内置斜杠命令（`/kb` 这类，2026-12）──
@@ -576,6 +612,60 @@
    * 与候选编排同一套：卡片画"写成了什么"，顶栏那颗按钮才是动作。
    */
   $: skCandidates = detail?.skillCandidates ?? []
+
+  /**
+   * ★★ D492：**扫描出来的候选**（人点「扫描技能」才有）。
+   *
+   * 与上面那份 `skCandidates` 是两种来源，**故意分开**：
+   *   · `skCandidates` = `skills-draft/`（生成者的产物，每轮自动出现，只有生成者能收）；
+   *   · `skScanned` = 任意位置（判据是"目录里有 SKILL.md"，谁都能收）。
+   * 分开的好处是老路一个字都不用改；界面仍是同一张候选卡片。
+   */
+  let skScanned: SkillCandidate[] = []
+  let skScanBusy = false
+
+  /** 扫描当前工作目录（只读；只报"扫到几个 / 撞没撞上限"，不解析文案）。 */
+  async function scanSkills(): Promise<void> {
+    if (skScanBusy) return
+    const id = $activeConversationId ?? ''
+    if (id === '') return
+    skScanBusy = true
+    try {
+      const out = await scanSkillCandidates(id)
+      skScanned = out.candidates
+      /*
+       * ★★ D492（使用者："不需要提示『这个目录里没有 SKILL.md（扫了 0 个目录）』在聊天页，
+       *   用 toast 的方式比较好"）：扫描结果**只用 toast 说**，不在消息流里留一行。
+       *
+       * 为什么 toast：那一行是**一次动作的回执**，不是内容——留在流里会跟真正的消息混在
+       * 一起，还得跟着滚动走；而它的信息量只有"扫到几个"。卡片本身已经把"扫到了什么"
+       * 说清了，所以"几个 / 空 / 撞上限"三件事都塞进 toast。
+       */
+      const okCount = out.candidates.filter((c) => !c.problems.some((p) => p.level === 'error')).length
+      const base =
+        out.candidates.length === 0
+          ? $t('chat.skScanEmpty', { n: String(out.scanned.dirs) })
+          : $t('chat.skScanResult', { n: String(out.candidates.length), ok: String(okCount) })
+      const limit =
+        out.scanned.hitLimit === null
+          ? ''
+          : $t('chat.skScanLimit', {
+              limit: $t(`chat.skScanLimit.${out.scanned.hitLimit}` as 'chat.skScanLimit.depth'),
+            })
+      showToast(`${base}${limit}`)
+    } catch (err) {
+      // 扫描失败 ≠ 没有技能：如实说一句（否则那颗按钮看起来像坏了）
+      skScanned = []
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      skScanBusy = false
+    }
+  }
+
+  /** 换对话就把扫描结果清掉（它是"那一个目录"的派生视图，跟着对话走）。 */
+  $: if ($activeConversationId !== undefined) {
+    skScanned = []
+  }
 
   $: wfCandidates = detail?.workflowCandidates ?? []
   /**
@@ -1133,7 +1223,12 @@
   function startDrafting(): void {
     drafting = true
     errorText = ''
-    input = ''
+    /*
+     * ⚠️ D493：这里原来有一句 `input = ''`。草稿改成按对话存之后它必须**删掉**——
+     *   顺序是"先把上一份存进旧对话、再取起草态那份"，而这句话会先把 `input` 清空，
+     *   于是"存进旧对话"的变成空串（= 删键），使用者在旧对话里打了一半的字就没了。
+     *   现在交给下面那个 `$: nextOwner !== inputOwner` 的切换块统一处理。
+     */
     pendingText = ''
     draftWorkDir = ''
     // ★ 2026-11（使用者报"跑着一个 CLI 时新建聊天，发送点不动"）：起草态是**没有当前
@@ -1782,6 +1877,8 @@
     try {
       await deleteConversation(id)
       showToast($t('chat.deleted'))
+      // ★ D493：对话没了，它的草稿也不该留着（否则 localStorage 会攒一堆孤儿条目）
+      clearDraft(id)
       // 删的是当前正在看的对话：落到列表第一个，或直接开始新对话
       if (id === $activeConversationId) {
         if ($conversations.length > 0) await openConversation($conversations[0]!.id)
@@ -1951,11 +2048,12 @@
               里面就是当前标题，此时「改名保存」点了也不会有事发生，那是假按钮）。
             -->
             <button
+              type="button"
               class="btn btn--primary"
               disabled={renameValue.trim() === '' || renameValue.trim() === (activeConversation.title ?? '')}
               onclick={() => void saveTitle()}
             >{$t('chat.renameSave')}</button>
-            <button class="btn btn--ghost" onclick={() => (renaming = false)}>{$t('chat.renameCancel')}</button>
+            <button type="button" class="btn btn--ghost" onclick={() => (renaming = false)}>{$t('chat.renameCancel')}</button>
           {:else}
             <!-- ★ 2026-11（使用者报的）：标题太长会把「改名」按钮挤到第二行 ⇒ 栏头整体 3 行。
                  干脆删掉按钮：标题本身可点（悬浮提示 + 光标变化），点一下就地进改名。 -->
@@ -2006,6 +2104,7 @@
             告诉你它为什么不在，而"关掉记忆"这件事本身是使用者的配置，不是故障。
           -->
           <button
+            type="button"
             class="btn btn--ghost"
             data-chat-tidy
             disabled={!memEnabled || activeTurns.length === 0}
@@ -2036,10 +2135,26 @@
             ⚠️ 撤的是**位置**不是功能：动作还在，只是不再站在"拿这段对话做点什么"那一排里。
           -->
           <!--
+            ★★ D492：**扫描当前工作目录里的技能**（只读；结果用同一张候选卡片渲染）。
+            位置：对话头这一排（「拿这段对话做点什么」），**排在「整理成记忆」之后**——
+            ① 它跟"文件树列不列得出来"无关，而放在栏脚那颗会被 `filesState === 'hidden'`
+               整块吞掉（那是我上一版的缺陷，不是用户的错觉）；
+            ② 它产出的是**候选技能卡片**（出现在消息流里），与「打开/引用/传文件」那种
+               "给这一轮带材料"不是一级；
+            ③ 必须排在「整理成记忆」**之后**：探针钉着那颗是这一排的第一颗（D262）。
+          -->
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-skill-scan
+            disabled={skScanBusy || $activeConversationId === null}
+            onclick={() => void scanSkills()}
+          >{skScanBusy ? $t('chat.skScanBusy') : $t('chat.skScan')}</button>
+          <!--
             ★ 2026-11（D135）：编排生成者写完草稿（`workflow-draft/workflow-draft.md`）
             才出现「确认采纳编排」——与上面那颗同一模式：**按条件出现**，不置灰。
           -->
-          <button class="btn btn--danger" onclick={() => void remove($activeConversationId ?? '')}>
+          <button type="button" class="btn btn--danger" onclick={() => void remove($activeConversationId ?? '')}>
             {$t('chat.delete')}
           </button>
         </div>
@@ -2201,7 +2316,7 @@
               {#if isTurnRunning(turn)}
                 <div class="who faint fs-xs">
                   {agentOfActive?.name ?? '—'} · {$t('chat.running')}
-                  <button class="btn btn--ghost stop" onclick={() => void stop(turn.runId!)}>
+                  <button type="button" class="btn btn--ghost stop" onclick={() => void stop(turn.runId!)}>
                     {$t('chat.stop')}
                   </button>
                 </div>
@@ -2307,6 +2422,21 @@
             candidates={skCandidates}
             onadopted={(sk) => {
               // 一次性意图：技能页挂载时拿它展开刚入库的那一行
+              setFocusIntent('skills', sk.id)
+              location.hash = '#/skills'
+            }}
+          />
+        {/if}
+        <!--
+          ★★ D492：扫描出来的候选（`via="scan"` ⇒ 入库传 path、库名取 frontmatter）。
+          ⚠️ 只在**扫到了东西**时挂：空结果 / 撞上限的回执走 toast，不在消息流里留一行。
+        -->
+        {#if skScanned.length > 0}
+          <ChatSkillCandidates
+            conversationId={$activeConversationId ?? ''}
+            candidates={skScanned}
+            via="scan"
+            onadopted={(sk) => {
               setFocusIntent('skills', sk.id)
               location.hash = '#/skills'
             }}

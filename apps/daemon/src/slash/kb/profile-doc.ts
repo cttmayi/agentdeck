@@ -49,7 +49,7 @@ export function profileDocBlocks(): ProfileBlock[] {
    * 聊天 ① 里有库的那三句（D436 / D437）：这段不是 `/kb` 展开的，而是**每一轮聊天**的设定块。
    * 用 `buildBlocks` 而不是 `renderDelivery`：只要 ① 那段文本，不要投递档的包装。
    */
-  const chat = buildBlocks({
+  const chat = buildBlocks({ // first-sentence-allow: 只取 ① 那段文本写进部署文档，不投递
     kind: 'chat',
     runId: 'run-sample',
     subject: { type: 'conversation', id: 'chat-sample' },
@@ -103,5 +103,3 @@ export function renderProfileDoc(text: string, blocks: ProfileBlock[] = profileD
 export function expectedBlockText(block: ProfileBlock): string {
   return `\n\n\`\`\`\n${block.text}\n\`\`\`\n`
 }
-
-export { KB_DIR as PROFILE_KB_DIR }

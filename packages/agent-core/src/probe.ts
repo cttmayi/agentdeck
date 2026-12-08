@@ -155,11 +155,6 @@ export async function probeCommand(
   return result
 }
 
-/** 清空探测缓存——CLI 刚装好或刚登录后调用（`daemon restart` 路径）。 */
-export function clearProbeCache(): void {
-  probeCache.clear()
-}
-
 /**
  * 取 CLI 版本。
  *

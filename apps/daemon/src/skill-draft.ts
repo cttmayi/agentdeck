@@ -51,12 +51,6 @@ export interface SkillMd {
   raw: string
 }
 
-/** 文件首行的摘要（报错时引出来，使用者一眼知道该删哪一行）。 */
-export function firstLineOf(text: string): string {
-  const line = text.replace(/^\uFEFF/, '').split('\n').find((l) => l.trim() !== '') ?? ''
-  return line.trim().slice(0, 60)
-}
-
 /**
  * 极简 frontmatter 拆解：`---` 头块里的 `name:` / `description:`。
  *
@@ -114,6 +108,18 @@ export function checkSkillMd(text: string): SkillMdCheck {
   return { parsed, issues }
 }
 
+/**
+ * **永远不读**的目录名：构建/缓存产物，不是技能内容。
+ *
+ * 为什么要静默跳过（连 `skipped` 都不记）：它们是**工具留下的垃圾**，列出来只会把
+ * 卡片刷成一屏"这个没带上、那个没带上"——使用者看到的是噪音，而真该看的
+ * （"某某引用的文件不存在"）被埋在里面。（实测：一份带 Python 脚本的技能把
+ * `scripts/__pycache__/*.pyc` 与 `manim/__pycache__` 全列了出来，七条警告全是废话。）
+ *
+ * `node_modules` 同理：真有人把它放进技能目录，读它会走穿整棵树。
+ */
+const ALWAYS_SKIP_DIRS = new Set(['__pycache__', 'node_modules', '.claude', '.git', 'dist', 'coverage'])
+
 /** 读出来的一棵树：相对路径 → 文本（**含 `SKILL.md`**，位置由调用方自己认）。 */
 export interface SkillDirTree {
   files: Record<string, string>
@@ -126,6 +132,15 @@ export interface ReadSkillDirOptions {
   maxFileBytes?: number
   /** 目录层数上限。不给 = 不设限。 */
   maxDepth?: number
+  /**
+   * 哪些**子目录整棵跳过**（不给 = 只跳隐藏目录与 `.claude`）。
+   *
+   * 加它是为了 D492 的扫描路：任意目录里的技能可能带 `evals/`、`benchmark/` 这类
+   * **我们这套平台没有的评测机制**的产物——那些东西一旦当支持文件读进来，就会跟着
+   * 技能被注入到每一次执行里（白占体积），而扫描时它们可能还很大（几千行 json）。
+   * 所以扫描路**连读都不读**它们，并如实列成"没有入库"。
+   */
+  skipDir?: (name: string) => boolean
 }
 
 /**
@@ -151,6 +166,13 @@ export async function readSkillDirTree(
     for (const name of names) {
       // `.claude` / `.git` 这类不是产出（注入的技能也不该被读成候选内容）
       if (name.startsWith('.')) continue
+      // 构建/缓存产物：**静默**跳过（理由见 `ALWAYS_SKIP_DIRS`）
+      if (ALWAYS_SKIP_DIRS.has(name)) continue
+      if (opts.skipDir?.(name) === true) {
+        // 整棵跳过（调用方点名不要的东西，例如扫描路里的 `evals/`）
+        skipped[rel === '' ? name : `${rel}/${name}`] = '按规则不带上'
+        continue
+      }
       const relPath = rel === '' ? name : `${rel}/${name}`
       const abs = join(absDir, relPath)
       let info

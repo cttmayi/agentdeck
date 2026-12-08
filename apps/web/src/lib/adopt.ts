@@ -30,8 +30,14 @@ export type AdoptRequest = (
 export interface AdoptArgs {
   conversationId: string
   endpoint: AdoptEndpoint
-  /** 候选目录名。 */
-  dir: string
+  /** 候选目录名（`draft` 入口用；不给就按 `path` 走）。 */
+  dir?: string
+  /**
+   * ★★ D492：扫描入口用**相对工作目录的路径**（任意位置），配 `via: 'scan'`。
+   * 不传 `path`/`via` ⇒ 与改动前逐字相同（`{ dir }`）。
+   */
+  path?: string
+  via?: 'draft' | 'scan'
   /** 覆盖时带的那一条（同名候选已经由调用方确认过）。 */
   overwriteId?: string
   /** 测试注入点。 */
@@ -60,10 +66,14 @@ export async function adoptCandidate<T = unknown>(args: AdoptArgs): Promise<Adop
   const request: AdoptRequest =
     args.request ??
     ((path, init) => realApi<unknown>(path, init) as Promise<unknown>)
+  /*
+   * ★★ D492：扫描入口把 `dir` 换成 `path` + `via: 'scan'`（服务端据此不查「生成者」门槛）。
+   * 其余（覆盖时带 `overwrite` + `existingId`）两条路一样。
+   */
+  const base =
+    args.via === 'scan' ? { path: args.path ?? '', via: 'scan' } : { dir: args.dir ?? '' }
   const body =
-    args.overwriteId === undefined
-      ? { dir: args.dir }
-      : { dir: args.dir, overwrite: true, existingId: args.overwriteId }
+    args.overwriteId === undefined ? base : { ...base, overwrite: true, existingId: args.overwriteId }
   try {
     const out = await request(
       `/api/conversations/${encodeURIComponent(args.conversationId)}/${args.endpoint}`,

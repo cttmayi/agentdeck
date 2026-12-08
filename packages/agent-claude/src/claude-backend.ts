@@ -124,6 +124,3 @@ export class ClaudeBackend extends LineStreamBackendBase<ClaudeStreamParser> {
     }
   }
 }
-
-/** 让 `ClaudeStreamParser` 的形状被基类的约束"看见"（编译期即可发现漂移）。 */
-export type _ClaudeParserCheck = LineStreamParserLike

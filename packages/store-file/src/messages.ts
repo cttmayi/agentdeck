@@ -75,7 +75,3 @@ export class MessageLog {
 export function messageLogPath(runsDir: string, runId: RunId): string {
   return join(runsDir, runId, 'messages.jsonl')
 }
-
-export async function ensureRunDir(runsDir: string, runId: RunId): Promise<void> {
-  await ensureDir(join(runsDir, runId))
-}

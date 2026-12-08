@@ -72,14 +72,6 @@ export interface KbScanSkip {
   reason: string
 }
 
-export interface KbScan {
-  /** 键 = 相对资料根目录的路径（永远用 `/` 分隔，换平台也一致）。 */
-  files: Record<string, KbFileRecord>
-  skipped: KbScanSkip[]
-  /** 撞到 `MAX_FILES` 了：还有文件没看（文案里要说清）。 */
-  truncated: boolean
-}
-
 export interface KbState {
   /** 只认 1；将来形状变了靠它判断，而不是猜。 */
   version: 1
@@ -173,14 +165,6 @@ export interface KbDiff {
  * ⚠️ 时间用**本地时区**、不带 `Z`：这段字符串智能体会原样抄进 `index.md`，
  *   用 UTC 会让人对着 `ls -l` 的输出怀疑自己。
  */
-/** `2025-03-14T10:22:31`（本地时间，不带 `Z`）。 */
-export function formatLocalTime(time: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0')
-  return (
-    `${time.getFullYear()}-${p(time.getMonth() + 1)}-${p(time.getDate())}` +
-    `T${p(time.getHours())}:${p(time.getMinutes())}:${p(time.getSeconds())}`
-  )
-}
 
 /**
  * 把这次的口径记进账本——**只动 `extensions` 那一格**。

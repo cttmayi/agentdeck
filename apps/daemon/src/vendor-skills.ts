@@ -41,8 +41,6 @@ export const VENDORED_SKILLS = [
   { name: 'grilling', dir: 'grilling' },
 ] as const
 
-export type VendoredSkill = (typeof VENDORED_SKILLS)[number]
-
 /**
  * **哪个内置成员挂哪几份**（D288 起"随包技能 = 它的独有技能"；D290 起不止技能生成者）。
  *
@@ -91,9 +89,6 @@ export const BUILTIN_EXCLUSIVE_SKILLS: Record<BuiltinKind, readonly string[]> = 
 
 /** 曾经作为**库技能**装过的那两份（D288 退役；删除路由拿它兜底认老条目）。 */
 export const VENDORED_DRAFT_SKILL_NAMES: readonly string[] = ['distilly', 'skill-creator']
-
-/** 全部随包技能的名字（测试与日志用）。 */
-export const VENDORED_SKILL_NAMES: readonly string[] = VENDORED_SKILLS.map((s) => s.name)
 
 /** 某份 vendor 技能的本地目录（绝对路径）；不认识的名字 → `null`。 */
 export function vendorSkillDir(name: string): string | null {

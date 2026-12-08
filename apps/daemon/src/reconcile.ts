@@ -67,6 +67,27 @@ const NON_TERMINAL_RUN_STATUSES = [
   'running',
 ] as const satisfies readonly Run['status'][]
 
+/**
+ * 收口前的**自检**：只应收口**非终态** run。
+ *
+ * 为什么值得留一个"永远不该触发"的断言：收口的判据是上面那份
+ * `NON_TERMINAL_RUN_STATUSES` 清单——它是一份**手写的**枚举。某天有人加了一个新状态
+ * 却忘了加进来（或者存储实现忽略了 status 过滤），收口就会去动一条**已经结束**的 run：
+ * 把 `completed` 改成 `failed/daemon_restarted`，于是"跑完的"变成"被中断的"——
+ * 数据被改坏、而界面上一切正常。
+ *
+ * 违反时**抛**：调用方（`server.ts` 启动段）已经把它包在 `try/catch` 里并 warn，
+ * 所以它是"看得见的告警"，不是让 daemon 起不来（收口失败不该阻止启动）。
+ */
+export function assertReconcileTransition(from: Run['status']): void {
+  if (!(NON_TERMINAL_RUN_STATUSES as readonly string[]).includes(from)) {
+    throw new DomainError(
+      DomainErrorCode.IllegalTransition,
+      `只应收口非终态 run，收到 ${from}`,
+    )
+  }
+}
+
 export interface ReconcileResult {
   /** 被标记为中断的 run。 */
   interrupted: Array<{ runId: RunId; previousStatus: Run['status'] }>
@@ -102,6 +123,12 @@ export async function reconcileInterruptedRuns(
     if (stuck.length === 0) continue
 
     for (const run of stuck) {
+      /*
+       * 自检（D490 之后接回来的守卫）：拿到的必须是非终态 run。
+       * 这一句用的是**从存储里读回来的** `run.status`，不是上面那份清单——
+       * 所以它检的是"清单与实际数据是否还对得上"，而不是自说自话。
+       */
+      assertReconcileTransition(run.status)
       // CAS 转移：万一期间有人动过它（不可能，但数据是持久的、别假设）
       // 转移失败就跳过——**不要**无条件覆盖。
       const ok = await store.transitionRun(run.id, run.status, 'failed', {
@@ -155,25 +182,5 @@ function noticeFor(
     runId: null,
     read: false,
     createdAt: now,
-  }
-}
-
-/**
- * 供调用方判断"这个失败原因是不是重启造成的"。
- *
- * 单独一个函数是为了让页面不必硬编码字符串比较——那种比较在枚举改名时
- * 会**静默失效**（页面只是不再显示那条提示，不会报错）。
- */
-export function isInterruptedByRestart(reason: Run['failureReason']): boolean {
-  return reason === 'daemon_restarted'
-}
-
-/** 转移非法时抛出——用于自检，不该在正常运行中出现。 */
-export function assertReconcileTransition(from: Run['status']): void {
-  if (!(NON_TERMINAL_RUN_STATUSES as readonly string[]).includes(from)) {
-    throw new DomainError(
-      DomainErrorCode.IllegalTransition,
-      `只应收口非终态 run，收到 ${from}`,
-    )
   }
 }

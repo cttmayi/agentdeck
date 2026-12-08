@@ -70,8 +70,3 @@ export function joinSentences(previous: string, next: string): string {
   if (CJK.test(last) && CJK.test(first)) return `${previous}${next}`
   return `${previous} ${next}`
 }
-
-/** 判断一个字符是不是中日韩文字（导出给调用方做"英文/中文"提示用）。 */
-export function isCjk(char: string): boolean {
-  return CJK.test(char)
-}

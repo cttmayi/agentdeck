@@ -10,7 +10,6 @@
 export const schedulesText = {
   'schedules.navTitle': { zh: '定时任务', en: 'Schedules' },
   'schedules.navHint': { zh: '到点自动跑', en: 'Run on a schedule' },
-  'schedules.title': { zh: '定时任务', en: 'Schedules' },
   'schedules.titleHint': { zh: '触发的任务在「任务」页查看', en: 'Triggered tasks show up in Tasks' },
   // ⚠️ 2026-11（D136）：`schedules.listTitle`（「所有定时任务」）删了——栏头带
   // 按 D61~D66 **不带标题**（页名已经在顶栏，栏标题与它一字不差时就是噪音）。
@@ -45,6 +44,12 @@ export const schedulesText = {
   'schedules.workdaysQuick': { zh: '工作日（周一至周五）', en: 'Weekdays (Mon–Fri)' },
   'schedules.everyMonthDay': { zh: '每月', en: 'Monthly on day' },
   'schedules.lastDay': { zh: '最后一天（L）', en: 'Last day (L)' },
+  /**
+   * ★★ D490（lint `svelte-text-cjk` 抓到的）：月内日期的选择框原来写的是
+   *   `<option>{day} 日</option>`——那个「日」是硬编码的中文，英文界面下会变成
+   *   "5 日"。单位后缀必须进词表（英文里什么都不用加）。
+   */
+  'schedules.dayOfMonth': { zh: '{d} 日', en: '{d}' },
   'schedules.everyInterval': { zh: '每', en: 'Every' },
   'schedules.minutes': { zh: '分钟', en: 'minutes' },
   // 2026-11（使用者："时间显示里'分'不见了"）：时间行两段输入的单位字

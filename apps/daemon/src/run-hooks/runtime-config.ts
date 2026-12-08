@@ -182,6 +182,3 @@ export async function hostSkillsFor(
 export function isIsolatedRuntime(key: string): key is IsolatedRuntimeKey {
   return profileFor(key)?.isolated === true
 }
-
-/** 未使用的类型导出（保持与 Agent 的关联，便于将来按 agent 定制策略）。 */
-export type _AgentRef = Agent

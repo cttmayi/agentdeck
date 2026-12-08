@@ -148,18 +148,6 @@ export function claimSlot(table: SlotTable, slot: PlatformSlot, agentId: string)
 }
 
 /**
- * 让出一个槽位（detach 用：把这条记录从平台的引用里摘掉）。
- *
- * ⚠️ 只摘 id，**不动记录**——"它变成你的"那三件事（`owner` / `entries` / 老字段）
- *    由 `member-detach.ts` 一次写完。
- */
-export function releaseSlot(table: SlotTable, agentId: string): PlatformSlot | null {
-  const slot = slotOfAgent(table, agentId)
-  if (slot !== null) delete table[slot]
-  return slot
-}
-
-/**
  * ★ 2026-11（D155）：把**平台成员的接入点对齐到注册表**（平台声明，不是使用者配置）。
  *
  * 为什么需要：`entries` 在数据里存了一份，而它其实是**注册表派生的**（哪条动作归谁）。
@@ -231,9 +219,4 @@ export const SLOT_LABELS: Record<PlatformSlot, string> = {
   'memory-tidy': '记忆整理者',
   'agent-maker': '智能体生成者',
   'workflow-maker': '编排生成者',
-}
-
-/** `BuiltinKind` → `PlatformSlot` 收窄（退役的 `skill-reviewer` 没有槽位）。 */
-export function asPlatformSlot(kind: BuiltinKind): PlatformSlot | null {
-  return isPlatformSlot(kind) ? kind : null
 }

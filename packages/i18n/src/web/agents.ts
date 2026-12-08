@@ -24,7 +24,6 @@ export const agentsText = {
    * ★ 分批第 269 批：详情页补**标题栏**（与任务页 / 聊天页同一套）。
    *   名字从卡片里移到标题，改名就地改（只改草稿，点「保存」才写库）。
    */
-  'agents.rename': { zh: '改名', en: 'Rename' },
   /** 没有改动时「保存」置灰（点了也不会有事发生，那是假按钮）。 */
   'agents.saveNothing': { zh: '没有改动', en: 'Nothing to save' },
   /** 内置 agent 整张卡片只读——说清能做什么（只有「恢复成默认值」）。 */

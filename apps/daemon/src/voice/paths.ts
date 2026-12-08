@@ -34,16 +34,6 @@ import { dirname, join } from 'node:path'
  *                      sha256（下载时算，之后每次加载都核对）
  */
 
-/**
- * ⚠️ 为什么锁文件记的是**字节数**而不是每个大文件的 sha256：encoder 有 155 MiB，
- *   每次开机都算一遍哈希是几百毫秒的纯浪费，而"截断 / 半途覆盖"用精确字节数就抓得住。
- *   词表（`tokens.txt`，58 KB）照算 sha256——词表换过是最难查的一类坏法：声学模型对、
- *   词表不对 ⇒ 每个字都错得很有规律。
- */
-export function asrRootJoin(root: string, ...parts: string[]): string {
-  return join(root, ...parts)
-}
-
 /** `<root>/models`（模型文件）——单独一层，因为那里的文件大且不该被当作配置读。 */
 export function modelsDirOf(asrRoot: string): string {
   return join(asrRoot, 'models')

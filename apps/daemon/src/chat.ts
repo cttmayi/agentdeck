@@ -3,7 +3,9 @@ import type {
   Agent,
   ChatTurn,
   Conversation,
+  ConversationId,
   Attachment,
+  Run,
   RunId,
   SkillPayload,
   SubmitRunRequest,
@@ -118,6 +120,37 @@ async function loadTurnSkills(
   return loadInjectableSkills(store, skillSourcesOfAgent(agent, conversationSkillIds))
 }
 
+
+/**
+ * 往回找**最近一条带 sessionId 的 run**（D491）。
+ *
+ * 为什么需要它：`resumeFromRunId` 只认"上一条 run 的 sessionId"，而上一条可能
+ * 压根没留下 id（被取消、或在 CLI 报出会话之前就结束）。停在它身上等于**丢掉整段
+ * 上文**——症状正是使用者说的"暂停之后就忘了之前的沟通"。
+ *
+ * 从 `startRunId` 那一轮往回找（最多 20 轮，够覆盖一连串被取消的尝试）；一条都
+ * 没有就返回 `startRunId` 对应的那条（让上游照旧给出"没有留下 sessionId"那句解释
+ * ——**不要**把"没找到"伪装成"从零开始本来就是对的"）。
+ */
+async function lastResumableRun(
+  store: Store,
+  conversationId: ConversationId,
+  startRunId: string | null,
+): Promise<Run | null> {
+  if (startRunId === null) return null
+  const turns = await store.listChatTurns(conversationId)
+  const ordered = [...turns].reverse() // 新的在前
+  const startIndex = ordered.findIndex((turn) => turn.runId === startRunId)
+  const from = startIndex === -1 ? 0 : startIndex
+  const first = startIndex === -1 ? null : await store.getRun(startRunId as RunId)
+  for (const turn of ordered.slice(from, from + 20)) {
+    if (turn.runId === null || turn.runId === '') continue
+    const run = await store.getRun(turn.runId as RunId)
+    if (run !== null && (run.sessionId ?? '') !== '') return run
+  }
+  return first
+}
+
 /**
  * 追加一轮对话，并把它换成一条 run。
  *
@@ -173,11 +206,20 @@ export async function submitChatTurn(
   },
 ): Promise<ChatTurnOutcome> {
   const log = opts?.log
-  // ★ 上文的延续：拿**最近一条带 run 的**轮次去 resume。最后那一轮可能因为
-  //   没抢到并发位而没有 run（见上面的顺序），此时要往回找一条——否则一次
-  //   失败会把整个对话的上文切断。
+  /*
+   * ★ 上文的延续：拿**最近一条带 run 的**轮次去 resume。最后那一轮可能因为
+   *   没抢到并发位而没有 run（见上面的顺序），此时要往回找一条——否则一次
+   *   失败会把整个对话的上文切断。
+   *
+   * ★★ D491（使用者报的："暂停之后忘了之前的沟通"）：只回溯到"有 run"还不够，
+   *   要回溯到"**这条 run 有 sessionId**"。被取消的那一轮（以及任何在 CLI 报出
+   *   会话 id 之前就结束的 run）记不下 id，若停在它身上，下一轮就是"全新开始"
+   *   ——一次暂停把整段上文永久切断，而日志只会说"上一次 run 没有留下 sessionId"。
+   *   执行器那边已经补上"取消也落 sessionId"（从根上堵住），这里再兜一层：
+   *   往回找**最近一条真的接过上文的** run。
+   */
   const previous = await store.lastChatTurnWithRun(conversation.id)
-  const previousRun = previous?.runId ? await store.getRun(previous.runId) : null
+  const previousRun = await lastResumableRun(store, conversation.id, previous?.runId ?? null)
 
   const dir = resolveWorkDir({
     requested: conversation.workDir,

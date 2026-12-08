@@ -162,7 +162,6 @@ export const chatText = {
   'chat.quoteEmpty': { zh: '没有别的对话可引用。', en: 'No other chats to quote.' },
   'chat.quoteNoneSelected': { zh: '还没选对话。', en: 'No chat selected yet.' },
   'chat.quoteConfirm': { zh: '引用这 {n} 段', en: 'Quote {n} chat(s)' },
-  'chat.quoteAttached': { zh: '已引用 {n} 段', en: 'Quoting {n} chat(s)' },
   /**
    * ★ D336：范围（整段 / 最近 10 轮 / 只带原话）。
    * ⚠️ 这里**不加解释文字**（ui-style.md）：三个选项本身就说清了；要解释的话在文档里。
@@ -658,6 +657,28 @@ export const chatText = {
     en: 'Body {lines} lines · {n} support files{names}',
   },
   'chat.skAdopt': { zh: '收进技能库', en: 'Add to skills' },
+  /**
+   * ★★ D492（使用者："或许可以有一个按钮，可以扫描当前目录下的 skill"）：扫描入口。
+   *
+   * 与上面那几条（生成者在 `skills-draft/` 写东西、每轮自动出现）是**两种来源**：
+   * 这条是"我自己目录里有什么技能，扫一下"——所以按钮与摘要都只在扫描结果上出现。
+   */
+  'chat.skScan': { zh: '扫描技能', en: 'Scan for skills' },
+  'chat.skScanBusy': { zh: '扫描中…', en: 'Scanning…' },
+  'chat.skScanResult': { zh: '扫到 {n} 个：{ok} 个能收', en: 'Found {n}: {ok} ready' },
+  'chat.skScanEmpty': {
+    zh: '这个目录里没有 SKILL.md（扫了 {n} 个目录）',
+    en: 'No SKILL.md in this directory ({n} folders scanned)',
+  },
+  // 三条上限各自说清是哪一条——"可能还有没扫到的"必须说出来，静默截断最坏
+  'chat.skScanLimit': {
+    zh: '（扫到上限了：{limit}，可能还有没扫到的）',
+    en: ' (hit the limit: {limit} — there may be more)',
+  },
+  // 撞上的是哪一条上限：键名用**命名空间**（`chat.skScanLimit.*`），调用点写模板串拼出来
+  'chat.skScanLimit.depth': { zh: '深度', en: 'depth' },
+  'chat.skScanLimit.dirs': { zh: '目录数', en: 'folder count' },
+  'chat.skScanLimit.hits': { zh: '命中数', en: 'match count' },
   'chat.skAdopted': { zh: '已收进技能库「{name}」', en: 'Added “{name}” to skills' },
   'chat.skOverwriteTitle': { zh: '同名技能已存在', en: 'A skill with that name exists' },
   'chat.skOverwriteBody': {

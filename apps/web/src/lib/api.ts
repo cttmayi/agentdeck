@@ -270,9 +270,16 @@ export interface WorkflowCandidateAgent {
 export type SkillCandidateProblem = CandidateProblem
 
 export interface SkillCandidate {
-  /** 子目录名（入库时原样传回）。 */
+  /** 子目录名（`draft` 模式入库时传回；`scan` 模式只用于显示）。 */
   dir: string
-  /** 技能名（= 目录名；kebab-case）。 */
+  /**
+   * 相对工作目录的路径（D492）。**扫描可能在不同目录里找到同名技能**，靠它区分；
+   * `draft` 模式是 `skills-draft/<dir>`。
+   */
+  path: string
+  /**
+   * 技能名（= 入库目录名）。`draft` 模式取目录名；`scan` 模式取 **frontmatter 的 name**。
+   */
   name: string
   /** frontmatter 的 `description`（"这技能干什么"；缺省空串）。 */
   description: string
@@ -283,10 +290,28 @@ export interface SkillCandidate {
   problems: SkillCandidateProblem[]
   /** 绝对路径（"打开目录"用）。 */
   absDir: string
+  /** `scan` 模式：读到了但按规则不入库的东西（`evals/` 这类评测产物）。 */
+  excluded?: string[]
+}
+
+/** 一次扫描的结果：命中的候选 + 扫了多少（撞上限时如实带回，界面要说清）。 */
+export interface SkillScanResult {
+  candidates: SkillCandidate[]
+  scanned: { dirs: number; hitLimit: 'depth' | 'dirs' | 'hits' | null }
 }
 
 /** **候选智能体**（D256）：聊天工作目录 `agent-draft/<岗位名>/` 里的那一份 + 预检结果。 */
 export type AgentCandidateProblem = CandidateProblem
+
+/**
+ * ★★ D492：**扫描当前工作目录里的技能**（人点按钮才走这条）。
+ *
+ * 与对话详情里带下来的 `skillCandidates` 是两件事：那条只读 `skills-draft/`（生成者的
+ * 产物），这条读**任意位置**——判据是"目录里有 `SKILL.md`"。只读，不写盘。
+ */
+export async function scanSkillCandidates(conversationId: string): Promise<SkillScanResult> {
+  return api<SkillScanResult>(`/api/conversations/${encodeURIComponent(conversationId)}/skill-scan`)
+}
 
 export interface AgentCandidateSkillView {
   name: string
@@ -937,8 +962,6 @@ export interface RunSummary {
    *   动作能力退场 ⇒ daemon 不再发这一栏，类型随之删。
    */
 }
-
-export type RunDetail = RunSummary
 
 export interface RunMessage {
   seq: number

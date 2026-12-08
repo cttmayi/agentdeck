@@ -24,7 +24,8 @@ pnpm run mcp              # 对外 MCP server（可选，stdio）
 pnpm run cli status       # CLI（可选，daemon 的客户端，daemon 要在跑）
 pnpm run sync-skills      # 推荐技能目录同步工具（可选，跑一次就退出）
 
-pnpm run check            # typecheck + 全量测试（提交前跑这个）
+pnpm run lint             # 规则判据（秒级；ESLint 9 + 自写规则 + 棘轮，见 docs/design/lint-rules.md）
+pnpm run check            # lint + typecheck + 全量测试（提交前跑这个）
 pnpm run typecheck        # 只类型检查（含 svelte-check）
 pnpm run test             # 只跑测试
 pnpm run test:watch       # 监听模式

@@ -6816,7 +6816,9 @@ async function waitFor(url, ms) {
     try {
       const res = await fetch(url)
       if (res.ok) return true
-    } catch {}
+    } catch {
+      // 还没起来（连接被拒）：继续等，判据是循环末尾那个布尔值，不是这里
+    }
     await new Promise((r) => setTimeout(r, 200))
   }
   return false
@@ -6835,14 +6837,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function killChrome(profile, child) {
   try {
     child.kill('SIGKILL')
-  } catch {}
+  } catch {
+    // 进程可能已经自己退了：杀不到不算失败（下面按 profile 再补一刀）
+  }
   try {
     if (process.platform === 'win32') {
       if (typeof child.pid === 'number') execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
     } else {
       execFileSync('pkill', ['-f', profile], { stdio: 'ignore' })
     }
-  } catch {}
+  } catch {
+    // 没有可杀的进程时 `pkill` / `taskkill` 会以非 0 退出：这里只要"杀过了"
+  }
 }
 
 function parseFacts(html) {
@@ -7434,7 +7440,9 @@ async function stopDaemon() {
 function killFakeCli() {
   try {
     spawnSync('pkill', ['-f', path.join(stubBinDir, 'agent-cli')], { stdio: 'ignore' })
-  } catch {}
+  } catch {
+    // 没有残留进程时 `pkill` 返回 1：这不是失败
+  }
 }
 
 let chromeChild = null
@@ -8331,7 +8339,9 @@ try {
     await sleep(600)
     try {
       daemon?.kill('SIGKILL')
-    } catch {}
+    } catch {
+      // SIGTERM 之后它通常已经退了：打不到的 SIGKILL 不算失败
+    }
   }
   // dist 是构建产物，探针页不该留在那儿（下次 build 也会清掉，但别指望它）
   fs.rmSync(probeDst, { force: true })

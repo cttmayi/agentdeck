@@ -832,7 +832,7 @@ import type { WebTextId } from '@agentdeck/i18n'
                 <select bind:value={form.monthDay}>
                   <option value="L">{$t('schedules.lastDay')}</option>
                   {#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}
-                    <option value={day}>{day} 日</option>
+                    <option value={day}>{$t('schedules.dayOfMonth', { d: String(day) })}</option>
                   {/each}
                 </select>
               </div>

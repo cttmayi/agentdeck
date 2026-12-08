@@ -122,7 +122,12 @@ import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
-import { readSkillCandidate, readSkillCandidates } from './skill-candidate.ts'
+import {
+  readSkillCandidate,
+  readSkillCandidateAtPath,
+  readSkillCandidates,
+  scanSkillCandidates,
+} from './skill-candidate.ts'
 import { adoptSkillCandidate } from './skill-adopt.ts'
 // ⚠️ D333：这里原来还 import 了 `seedDrafterMaterial`——它唯一的调用点是已删除的
 //   `/api/crystallize/draft`（沉淀起草 run 起之前并排落资料）。调用点没了、只剩测试在用
@@ -3742,7 +3747,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const previewRank =
         previewMemory === null ? null : rankMemory(previewMemory)
       // ★ 只渲染被预览的那一块（其它两块走平台默认，与真实投递一致）
-      const rendered = buildBlocks({
+      const rendered = buildBlocks({ // first-sentence-allow: 只渲染给「第一句话预览」看，不投递
         ...sample,
         ...(previewAgent === null ? {} : { instructions: previewAgent.instructions }),
         ...(previewMemory === null ? {} : { memory: previewMemory }),
@@ -7586,6 +7591,38 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * ⚠️ 只有「技能生成者」的对话能入库（判据是**槽位表**，与智能体生成者/编排生成者同一条）：
      *   别的 agent 往工作目录里放一个同名目录不是"生成技能"，这条接口不替它背书。
      */
+    /**
+     * ★★ D492：**扫描当前工作目录里的技能**（人点按钮才走这条）。
+     *
+     * 与上面的 `skill-candidates` 是两件事，**故意分开**：
+     *   · 上面那条只读 `skills-draft/`（生成者的产物，每轮自动出现）；
+     *   · 这条读**任意位置**（第三方 skill 爱写哪写哪），判据是"目录里有 `SKILL.md`"。
+     *
+     * 只读：扫描与预检都不写盘。上限撞上了如实带回（`scanned.hitLimit`），
+     * 由界面说清"可能还有没扫到的"。
+     */
+    const skillScanMatch = /^\/api\/conversations\/([^/]+)\/skill-scan$/.exec(path)
+    if (req.method === 'GET' && skillScanMatch) {
+      const id = skillScanMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const scanned = await scanSkillCandidates(dir).catch(() => ({
+        candidates: [],
+        scanned: { dirs: 0, hitLimit: null },
+      }))
+      sendJson(res, 200, scanned)
+      return
+    }
+
     const skillCandidatesMatch = /^\/api\/conversations\/([^/]+)\/skill-candidates$/.exec(path)
     if (req.method === 'GET' && skillCandidatesMatch) {
       const id = skillCandidatesMatch[1] as ConversationId
@@ -7612,22 +7649,42 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
-      const skillSlots = await loadSlotTable(store, workspaceId)
-      const makerId = skillSlots['drafter'] ?? null
-      if (makerId === null || (conversation.agentId as string) !== makerId) {
-        sendJson(res, 400, {
-          error: '只有「技能生成者」的对话能收技能（这条对话的执行者不是它）',
-          code: 'skill_adopt_not_maker',
-        })
-        return
-      }
       const body = (await readJsonBody(req)) as {
         dir?: unknown
+        path?: unknown
+        via?: unknown
         overwrite?: unknown
         existingId?: unknown
       }
+      /*
+       * ★★ D492：两条来源，**门槛不同是有理由的**：
+       *   · `draft`（`skills-draft/`，生成者的产物）：仍然只认「技能生成者」的对话——
+       *     平台不替 agent 背书；
+       *   · `scan`（人点「扫描当前目录」发现的）：**不查 drafter**——扫描与收进都是
+       *     **使用者的动作**，理由不成立；校验与机械定检照旧全跑。
+       */
+      const via: 'draft' | 'scan' = body?.via === 'scan' ? 'scan' : 'draft'
+      if (via === 'draft') {
+        const skillSlots = await loadSlotTable(store, workspaceId)
+        const makerId = skillSlots['drafter'] ?? null
+        if (makerId === null || (conversation.agentId as string) !== makerId) {
+          sendJson(res, 400, {
+            error: '只有「技能生成者」的对话能收技能（这条对话的执行者不是它）',
+            code: 'skill_adopt_not_maker',
+          })
+          return
+        }
+      }
       const dirName = typeof body?.dir === 'string' ? body.dir : ''
-      if (dirName.trim() === '') {
+      const pathName = typeof body?.path === 'string' ? body.path : ''
+      if (via === 'scan' && pathName.trim() === '') {
+        sendJson(res, 400, {
+          error: '需要 path（扫描到的技能目录，相对工作目录）',
+          code: 'skill_candidate_required',
+        })
+        return
+      }
+      if (via === 'draft' && dirName.trim() === '') {
         sendJson(res, 400, { error: '需要 dir（候选目录名）', code: 'skill_candidate_required' })
         return
       }
@@ -7637,7 +7694,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const candidate = await readSkillCandidate(workDir, dirName)
+      const candidate =
+        via === 'scan'
+          ? await readSkillCandidateAtPath(workDir, pathName)
+          : await readSkillCandidate(workDir, dirName)
       // 技能库没有"常驻清单"（列表每次从 store 读），所以同名只在这里查一次
       const skillsNow = await store.listSkills(workspaceId)
       const sameName = skillsNow.find(
@@ -7670,7 +7730,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         store,
         dataDir: options.dataDir,
         workDir,
-        dir: dirName,
+        ...(via === 'scan' ? { path: pathName, via: 'scan' as const } : { dir: dirName }),
         workspaceId,
         conversationId: conversation.id,
         skillsMineRoot,

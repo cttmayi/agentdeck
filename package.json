@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.test.json && tsc --noEmit -p apps/web/tsconfig.test.json && tsc --noEmit -p apps/remote/web/tsconfig.test.json && pnpm --filter @agentdeck/web run check && pnpm --filter @agentdeck/remote-web run check",
     "test": "node scripts/node-entry.mjs --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"apps/*/web/src/**/*.test.ts\" \"apps/web/server/**/*.test.ts\" \"tools/*/src/**/*.test.ts\" \"tests/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "test:watch": "node scripts/node-entry.mjs --test --watch \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"apps/*/web/src/**/*.test.ts\" \"tools/*/src/**/*.test.ts\" \"tests/**/*.test.ts\"",
-    "check": "pnpm run typecheck && pnpm run test",
+    "lint": "node tools/lint/run.mjs",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "daemon": "node scripts/node-entry.mjs apps/daemon/src/cli.ts",
     "remote": "node scripts/node-entry.mjs apps/remote/src/cli.ts",
     "mcp": "node scripts/node-entry.mjs apps/mcp/src/cli.ts",
@@ -28,7 +29,10 @@
     "probe:remote": "node tools/remote-ui-probe/run.mjs"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "@types/node": "^24.0.0"
+    "@types/node": "^24.0.0",
+    "@typescript-eslint/parser": "8.75.0",
+    "eslint": "9.39.5",
+    "svelte-eslint-parser": "1.13.0",
+    "typescript": "^5.9.3"
   }
 }

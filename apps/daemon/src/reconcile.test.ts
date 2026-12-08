@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { FileStore } from '@agentdeck/store-file'
 import { ulid, type Run } from '@agentdeck/protocol'
-import { reconcileInterruptedRuns } from './reconcile.ts'
+import { assertReconcileTransition, reconcileInterruptedRuns } from './reconcile.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -225,5 +225,31 @@ describe('★ 收口上次遗留的非终态 run', () => {
 
     await s.close()
     await cleanup(d)
+  })
+})
+
+/**
+ * ★★ D490：收口前的自检（`assertReconcileTransition`）——**它现在有真实调用方**。
+ *
+ * 这条守卫从基线提交起就写在 `reconcile.ts` 里、但**没有任何人调用**（lint 的
+ * `dead-export` 把它抓了出来）。删掉可惜：收口的判据是一份**手写的**状态清单，
+ * 清单漏了新状态时，收口会去动一条已经结束的 run（`completed` ⇒ `failed/daemon_restarted`），
+ * 数据被改坏而界面一切正常。所以现在每次转移前都断言一次。
+ */
+describe('★★ D490：只应收口非终态 run（守卫接在真实调用点上）', () => {
+  test('非终态一律放行', () => {
+    for (const status of ['deferred', 'queued', 'dispatched', 'waiting_local_directory', 'running']) {
+      assert.doesNotThrow(() => assertReconcileTransition(status as never), `${status} 该放行`)
+    }
+  })
+
+  test('★ 终态一律抛——它们的失败原因不该被改写成 daemon_restarted', () => {
+    for (const status of ['completed', 'failed', 'cancelled']) {
+      assert.throws(
+        () => assertReconcileTransition(status as never),
+        /只应收口非终态 run/,
+        `${status} 是终态，收口去碰它就是改坏数据`,
+      )
+    }
   })
 })

@@ -98,8 +98,3 @@ export function buildArgv(input: BuildArgvInput): BuildArgvResult {
 
   return { argv, dropped, hadDropped: dropped.length > 0 }
 }
-
-/** 完整命令行（含可执行文件）——用于审计记录与日志。 */
-export function buildCommandLine(executablePath: string, argv: readonly string[]): string[] {
-  return [executablePath, ...argv]
-}

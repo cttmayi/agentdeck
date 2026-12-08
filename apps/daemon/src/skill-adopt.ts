@@ -33,8 +33,8 @@ import { extractSkillMeta } from '@agentdeck/agent-core'
 import { resolvePayloadEntry } from '@agentdeck/skill-source'
 import { ulid, type Skill, type SkillId, type WorkspaceId } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
-import { SKILL_DRAFT_DIR } from './skill-maker.ts'
-import { readSkillCandidate, readSkillDraftTree, type SkillCandidate } from './skill-candidate.ts'
+import { readSkillCandidate, readSkillCandidateAtPath, readSkillDraftTree, type SkillCandidate } from './skill-candidate.ts'
+import { resolveWorkFilePath } from './workdir-files.ts'
 import { commitMine, ensureMineRepo } from './run-hooks/skill-mine.ts'
 import { execCheckFailures, runSkillExecCheckOnFiles, type ExecCheckItem } from './skill-exec-check.ts'
 
@@ -43,7 +43,15 @@ export interface AdoptSkillOptions {
   dataDir: string
   /** 聊天工作目录（候选在这里）。 */
   workDir: string
-  dir: string
+  /** `draft` 模式：`skills-draft/` 下的子目录名（老入口，行为不变）。 */
+  dir?: string
+  /** `scan` 模式：相对工作目录的路径（扫描出来的任意位置，D492）。 */
+  path?: string
+  /**
+   * 来源（D492）。缺省 `'draft'` ⇒ **老行为逐字不变**（名字取目录名、只校验 draft 那三条）。
+   * `'scan'` ⇒ 名字取 frontmatter 的 `name`、跳过 `evals/` 这类评测产物。
+   */
+  via?: 'draft' | 'scan'
   workspaceId: WorkspaceId
   conversationId: string
   /** 覆盖时复用这条的 id 与 createdAt（换内容不换身份）。 */
@@ -79,13 +87,28 @@ function assertSafeDir(dir: string): string {
 }
 
 export async function adoptSkillCandidate(opts: AdoptSkillOptions): Promise<AdoptSkillResult> {
-  const dir = assertSafeDir(opts.dir)
-  const candidate = await readSkillCandidate(opts.workDir, dir)
+  const via = opts.via ?? 'draft'
+  /*
+   * 两条入口共用下面**全部**内容（重校验 → 规范化 → 机械定检 → 落库 → git），
+   * 差别只有"候选怎么定位"与"库名从哪来"：
+   *   · `draft`：`skills-draft/<目录名>/`，库名 = 目录名（D324/D236，一字不改）；
+   *   · `scan` ：工作目录里任意路径，库名 = frontmatter 的 `name`（D492）。
+   */
+  const candidate =
+    via === 'scan'
+      ? await (async () => {
+          const relPath = (opts.path ?? '').trim()
+          if (relPath === '') throw new Error('需要 path（相对工作目录的技能目录）')
+          // ★ 安全边界复用 `workdir-files.ts` 那一份（拒绝 `..`、绝对路径出界、软链逃逸）
+          await resolveWorkFilePath(opts.workDir, relPath)
+          return readSkillCandidateAtPath(opts.workDir, relPath)
+        })()
+      : await readSkillCandidate(opts.workDir, assertSafeDir(opts.dir ?? ''))
   const errors = candidate.problems.filter((p) => p.level === 'error')
   if (errors.length > 0) return { ok: false, reason: 'invalid', candidate }
 
-  const absDir = join(opts.workDir, SKILL_DRAFT_DIR, dir)
-  const tree = await readSkillDraftTree(absDir)
+  const absDir = candidate.absDir
+  const tree = await readSkillDraftTree(absDir, via)
 
   /*
    * 校验与规范化走安装那条路同一关（`resolvePayloadEntry`）：它管"SKILL.md 非空、

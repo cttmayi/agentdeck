@@ -1,0 +1,336 @@
+# lint 规则（写规则 / 加规则 / 豁免之前先读这一份）
+
+> 一句话总纲：**规则全是我们自己写的**（通用框架 ESLint 只负责解析与报告），
+> 判据来自本仓库自己的表（决策编号、词表、探针钩子、路由表）；
+> **存量棘轮**只报新增，基线只许变短。
+
+跑法（`check` 的第一段，秒级）：
+
+```bash
+pnpm run lint                                  # 只报新增
+pnpm run lint --rule agentdeck/silent-catch    # 只看一条规则的存量
+pnpm run lint --json                           # 给脚本/编辑器用
+pnpm run lint --update-baseline                # 把当前全部违规记成基线（只该在收存量时跑）
+```
+
+---
+
+## 1. 为什么是「ESLint + 自写规则」，不是「自己写一个 lint」
+
+判据必须自己写——没有哪套通用规则集知道"本仓库的决策编号必须存在于 `requirements.md`"
+或者"探针读的 `data-*` 钩子不能悄悄消失"。但框架提供的是**标准件**：编辑器里点红、
+`--fix`、`--format`、`// eslint-disable-next-line`、`--cache` 增量。这些自己实现要一两百行，
+而且永远比不上别人维护的那份。
+
+两条边界：
+
+- **钉 eslint 9**（配置见 `eslint.config.js`）。eslint 10 要求 `node ^22.13`，而仓库对外承诺
+  `node >= 22.6`——为了一个 lint 工具去动那条承诺不值（`package.json` 的 `engines`、
+  `CLAUDE.md` 的"≥ 22.6"、`scripts/node-entry.mjs` 的守卫文案是三处要一起改的东西）。
+- **不开 `eslint:recommended`**。里面值得要的那部分（未使用变量、不可达代码、重复键）
+  `tsc` 已经在管（`strict` + `noUncheckedIndexedAccess` + `verbatimModuleSyntax`）；
+  重复报一遍只会让"红"变成噪音，而噪音一出现，下一条真信号就没人看了。
+
+### 1.1 缓存的一个坑（已修，别再踩）
+
+ESLint 的 `--cache` 只按"文件内容 + 配置（规则**名**与选项）"判要不要重扫。而我们改的是
+**规则实现**（名字没变）——于是"把规则写严一点，再跑一遍"会拿到上一次的结果：新增的违规
+**一条都不出现**，看起来像"规则根本没生效"（实测踩到：给 `d-number` 补上模板注释扫描后，
+`.svelte` 那几个文件连扫都没重扫）。
+
+现在 `tools/lint/run.mjs` 在缓存键里掺一份**规则目录 + `eslint.config.js` 的指纹**
+（`.cache/eslint-cache-key`），规则一改缓存整个丢掉。
+
+## 2. 棘轮：为什么必须有它
+
+仓库里已经躺着一批"符合当时判断、但按新规则要报"的存量。要求一次清完等于这条规则
+永远上不了线；而不清又会让规则从第一天就红——红久了就没人看。
+
+所以 `tools/lint/baseline.json` 记存量，**只报新增**：
+
+- 键是 `规则|文件|片段指纹`（片段 = 报错那一行的源码），**不是行号**：行号会因任何一处
+  无关改动全体漂移，那样每次编辑都冒"新增"，规则当天就废了；
+- 值记**次数**：同一个文件里两处同样的写法共享一个键，所以"修掉一处、又在别处新增一处"
+  仍然会被抓住（`tests/ui-style.test.ts` 那套"只许少不许多"是同一个约定）；
+- 修掉之后跑一次 `--update-baseline` 把账收平，**基线只该变短**。
+
+⚠️ **不要用 `--update-baseline` 把新写的违规记成存量**。它只用来收历史账。
+
+## 3. 现有规则
+
+### `agentdeck/silent-catch` —— 空的 `catch` 块
+
+**拦的是什么**：`catch {}` / `catch (e) {}` 里既没有语句也没有注释。错误被吞掉，
+**调用方分不清"没事"和"出事了"**，而界面上这两件事长得一模一样。
+
+这是本仓库第一条 lint 规则，因为这类失败反复出现，而且症状与成功同形：
+
+- **D487**（Windows 上点「打开」既没窗口也没提示）：`child.on('error', () => {})` 是空函数
+  ⇒ "命令根本起不来"和"窗口已经弹出来"在界面上完全一样；
+- D479 / D480 那一类"点了没反应、也没有原因"，追下去多半也是某处 `catch` 把原因咽掉了；
+- 2500 条判据覆盖不到它：**吞掉错误不改变返回值**，只要不抛，测试就绿。
+
+**合法豁免**：在块里写一句为什么可以吞。
+
+```ts
+try {
+  child.kill('SIGKILL')
+} catch {
+  // 进程可能已经自己退了：杀不到不算失败
+}
+```
+
+**为什么只判"空"**：仓库里大量 `catch { return false }` / `catch { continue }` 是**有意的**
+（探测存在性、跳过读不出来的那一条），拦它们就得给几十处写理由，规则会变成没人看的名单。
+而**空的** `catch` 没有第二种解释——它连"我打算吞掉"都没写。
+
+### `agentdeck/dataset-data-prefix` —— `dataset` 的键不许带 `data-` 前缀
+
+**拦的是什么**：`el.dataset['data-enhanced']` / `el.dataset.dataFoo`。
+`dataset` 会**自动**补 `data-` 并把中划线转驼峰，所以上面两种写法实际摸到的是
+`data-data-enhanced` / `data-data-foo`——**判据永远不命中，读到恒为 undefined**。
+
+**真实事故（D472）**：`markdown-enhance.ts` 里写的是 `code.dataset['data-enhanced'] = '1'`，
+于是"加工过没有"这道判据永远不命中 ⇒ 同一块代码被反复加工。症状是"渲染慢/闪烁"，
+**看不出**是属性名多了一层——而且不抛错、不改变返回值，2500 条判据全抓不到。
+
+**合法写法**（规则只盯 `dataset` 的属性访问，别的写法一律不受影响）：
+
+```ts
+el.dataset.enhanced = '1'                  // ✅ 等价 data-enhanced
+el.setAttribute('data-enhanced', '1')      // ✅
+el.dataset['data-enhanced']                // ❌ 实际是 data-data-enhanced
+```
+
+### `agentdeck/d-number` —— 注释里的 `D###` 必须真的存在于决策记录
+
+**拦的是什么**：注释引用了 `docs/srs/requirements.md` §16 里**没有**的编号。
+读者按编号去翻文档扑空，只会以为自己找错了地方——和 `tests/doc-code-index.test.ts`
+抓的"代码索引指向不存在的文件"是同一个病。
+
+**现状：3872 处引用、0 违规**，所以这条规则的成本是"以后再也不会坏"。落地当天它还顺手
+抓到了我自己在两分钟前写下的一个例子编号（`D4755`）——这条规则连作者都不放过。
+
+口径（都写在规则文件头）：
+
+- 只认**注释**（`//`、`/* */`，以及 `.svelte` 的模板注释 `<!-- -->` ——后者
+  `svelte-eslint-parser` **不**交给 `getAllComments()`，所以规则自己读文件扫一遍，
+  不补这一半就等于有一半的引用没人看）；
+- 子修订取基数（`D69.12` ⇒ 查 `D69`）；
+- 紧跟 `.字母` 的**不认**（`D3.js`、`D3.py` 是库名/文件名）。
+
+### `agentdeck/platform-read` —— 平台是参数，不是现读
+
+两条判据（对应 `CLAUDE.md` 硬约束 9，此前只有 `tests/platform-compat.test.ts` 在管）：
+
+1. **适配器包**（`packages/agent-claude|codex|generic`）不许读 `process.platform`——平台由
+   调用方注入（`platform: 'win32'`）。当前**零违规**，规则是防回归。
+2. **`taskkill` 只许在 `packages/agent-core/src/process-tree.ts` 里 spawn**——收进程树只该有
+   一处实现（Windows 上 `kill(pid)` 杀不掉子进程，散开写就会出现"某条路径忘了 `/T`，
+   子进程活下来把目录锁住"）。
+
+**为什么不做"全仓 `process.platform` 白名单"**：全仓有 19 个文件、45 处（命令行组装、reveal、
+原子写、探针……），每处都"有理由"——那份白名单会变成 19 行，而**清单长到没人读，规则就死了**
+（`ui-style.md` 那条"白名单只会变长"）。所以只钉纪律明说的那一块，其余留给 review。
+`tools/` 不受第 2 条约束（探针在 Windows 上要自己收 Chrome），它不是产品代码。
+
+### `agentdeck/probe-selector` —— 探针用到的类名必须在产品里存在（**附加检查**）
+
+**它不是 ESLint 规则**：选择器写在 `tools/layout-probe/probe.html` 里，那是 HTML，ESLint 不解析。
+但它挡的缺陷和 lint 是同一类——**跨文件的命名对不上**：探针 `querySelector('.conv-row')`
+去量一个产品里早已改名的类 ⇒ **量不到**，而"量不到"与"不满足"在报告里长得一样
+（判据还在，但它已经不管事了）。
+
+做法：从 `probe.html` 取 `querySelector*` 的**静态字面量**实参 → 抽类名（`.xxx`）→ 与产品语料
+比对（语料 = `app.css` + 每个 `.svelte` 的 `<style>` + 标记的 `class="…"` / `class:xxx` /
+`class={…}` + `rowClass="conv-row"` 这类**经 prop 传进来的类名**）。结果与 ESLint 的消息走
+**同一份**棘轮与输出（`--update-baseline` / `--rule` 一样管用）。
+
+两处刻意的"不看"：
+
+- **带 `${…}` 的模板选择器整条跳过**：`[data-skill-row="${created.id}"]` 里的 `.id` 是代码不是类名。
+  第一次落地就是栽在它上面（把 `.getAttribute`、`.id` 当成了类名）。
+- **不看 `[data-*]` 属性**：本仓库的属性名常常是拼出来的（`CandidateCard.svelte` 里
+  `data-${kind}-candidate-name` 的 spread），静态扫不到；而且探针会自己注入夹具页面，
+  夹具属性也不属于产品。只钉类名这一条干净信号。
+
+⚠️ **落地当天整轮清完：21 处 → 0 处**（基线现在是空的）。三类处置：
+
+**① 真改了名的（改选择器，语义不变或更严）**
+
+| 位置 | 旧 | 新 | 说明 |
+|---|---|---|---|
+| 行 1903 | `[data-agent-memory] .mem-hint` | `.row-hint` | 旧选择器查的是一个**已不存在的类** ⇒ `hintPresent` 恒为 false，这条判据一直在"说明不在这一行"上白跑。换成现在的类名之后，真有人把说明放回这一行，`hintBelow` 立刻开始管事 |
+| 行 7224 | `.form-actions button` | `.detail-actions button` | **逮到一条空转的判据**：`click(cancel)` 从来没发生过（取到 null），而下一行 `await until(() => !#new-agent-form)` 仍然会过（表单还在，只是没关）——"点取消之后列表条数不变"这条**一直是空转的**。改完实测 `rowsBefore: 11 / rowsAfter: 11`，取消真的发生了 |
+
+**② 反向断言（14 处，行尾 `probe-allow-retired` + 理由）**——探针里有一批判据是"**退场的东西不许以别的名字
+长回来**"，选择器本来就该查不到东西。规则不给这个出口，就等于逼人把判据撤了：
+
+`newtask.retiredUi`（`.chain-step` / `.step-*` / `.action-picker` / `.action-perms` 必须为 0）、
+`defaultAgent.rowHasNoToggle`（`.default-toggle`）、`skills.oldInlinePanel`（`.install-panel`）、
+智能体页 hero（`.hero` / `.role-line`，事实值走 `NO-HERO`）、D283 的 `.wf-steps`、D336 的 `.quote-turn`、
+`skills.duplicateCloseInTabs`、`template.formActionPickerCount`、
+`skills.expandedShowsDirOnly`（`pre.skill-body` / `details.support` 必须都不存在——展开格里只剩目录树）。
+
+**③ 已经清掉的产品侧死代码**：见下面 `dead-export` 那节（21 个，当天删完）。
+
+```
+### `agentdeck/dead-export` —— 导出之后没有任何人引用（**附加检查**）
+
+`CLAUDE.md` 硬约束 5 点名的头号缺陷："字段/接口/界面都在，就是没有代码路径让它发生。
+留一处死接口，早晚有人以为它生效了。" 两次真实事故：**D261**（编排资料里 `main.js` 的
+`return` 是死代码）、**D384/D385**（编排模式下的「启动方式」是死界面：按钮在、点了没用）。
+
+`tsc` 抓不到（导出一个没人用的函数完全合法），测试也抓不到（没有代码路径经过它）。
+
+**为什么不是 ESLint 规则**：它要**全局引用图**，而 ESLint 的一条规则只看自己那个文件。
+
+口径（保守：宁可漏，不许冤枉）：
+
+- 名字出现在**别的文件**里就算活着（导入、使用、甚至字符串里提到都算——动态拼出来的用法判不出来）；
+- 名字在本文件里出现 ≥2 次也算活着（本文件自己用了）；
+- 某个文件 `export * from './x'` ⇒ `x` 的导出全部算活（星号再导出之后，真正的使用者从索引进来）；
+- 不参与判定：`*.test.ts` 的导出、`main.ts` / `cli.ts` / `index.ts` 这类**入口**；
+- **`.svelte` 只贡献"使用"，不贡献"定义"**——界面里 `use:enhanceMarkdownAction`、
+  `setMarkdownHtmlMode(...)` 都是真实使用点，只扫 `.ts` 会误报二十多个（第一版就踩了）。
+
+⚠️ **首次落地：21 个真的死导出**（不是误报，逐个 grep 过），记进基线作为待清理清单：
+
+| 文件 | 死导出 |
+|---|---|
+| `apps/daemon/src/builtin-drafter.ts` | `WORKFLOW_MAKER_INSTRUCTIONS`、`AGENT_MAKER_INSTRUCTIONS` |
+| `apps/daemon/src/platform-slots.ts` | `releaseSlot`、`asPlatformSlot` |
+| `apps/daemon/src/reconcile.ts` | `isInterruptedByRestart`、`assertReconcileTransition` |
+| `apps/daemon/src/run-hooks/runtime-config.ts` | `_AgentRef`（类型） |
+| `apps/daemon/src/skill-draft.ts` | `firstLineOf` |
+| `apps/daemon/src/slash/kb/profile-doc.ts` | `PROFILE_KB_DIR` |
+| `apps/daemon/src/slash/kb/state.ts` | `KbScan`（类型）、`formatLocalTime` |
+| `apps/daemon/src/testing/fixture-daemon.ts` | `FixtureDaemon`（类型） |
+| `apps/daemon/src/vendor-skills.ts` | `VendoredSkill`（类型）、`VENDORED_SKILL_NAMES` |
+| `apps/daemon/src/voice/paths.ts` / `voice/text.ts` | `asrRootJoin`、`isCjk` |
+| `apps/web/src/lib/api.ts` | `RunDetail`（类型） |
+| `packages/agent-claude/src/claude-backend.ts` | `_ClaudeParserCheck`（类型） |
+| `packages/agent-core/src/argv.ts` / `probe.ts` | `buildCommandLine`、`clearProbeCache` |
+| `packages/store-file/src/messages.ts` | `ensureRunDir` |
+
+### `agentdeck/dep-direction` —— 依赖方向单向无环
+
+`CLAUDE.md` 的架构大图写着 `protocol ← domain ←（store-* / agent-core ← agent-*）`，apps 在最上层——
+但**此前一条机器判据都没有**。这类腐坏的症状特别隐蔽：误加一条 import 之后 `tsc` 照样绿（包都在
+workspace 里）、测试照样绿（测试就是这么跑的），只有"以后想单独拿走某个包"或"想换存储实现"时才会
+发现已经拆不开了。而 `domain` 不认识任何存储实现那条（存储是端口
+`packages/domain/src/ports/store.ts`）一旦被破，**换实现**这件事就永远做不成了。
+
+两条判据：
+
+1. **包级方向**：每个单元能 import 哪些内部包，表就在规则文件里的 `ALLOWED`（唯一出处：
+   `CLAUDE.md` 那句话 + 落地时的实测图）。加一条边要写清为什么；`'*'` 只给 `apps/daemon`（唯一装配点）。
+2. **不许跨单元用相对路径**：`import '../../daemon/src/x.ts'` 绕过包名、绕过 `exports`，
+   也绕过这条规则的演化——跨单元一律走 `@agentdeck/xxx`。
+
+`import type`、`export … from`、`import()`、`require()` 都算（类型依赖同样会把两个包焊死）。
+
+**唯一出口**：行尾 `dep-allow: <理由>`。当前只有一处——`packages/store-sqlite/src/port-thinness.test.ts`
+要同时持有两个存储适配器才能做"差分契约"（同一串操作在两边各跑一遍、逐项对比），而它**只在测试里**，
+注释里也写明了"这份耦合到此为止"。
+
+### `agentdeck/first-sentence` —— 交给 CLI 的只有「第一句话」，且只在一处组装（D29）
+
+`CLAUDE.md` 硬约束 6：第一句话由 `first-sentence.ts` **一处组装**，要加东西就加在那一个函数里——
+**不要另开投递通道**。历史上破过两次，代价都是静默的：
+
+- 更早的"两处投递"（stdin 一句话 + 写进使用者 `CLAUDE.md` 的受管块）：判决 schema 与围栏走在
+  **唯一没被验证过**的通道上，而那条通道是我们改不了的文件；
+- **D337** 的附件清单：字段、界面、盘上都在，**就是没进第一句话**——模型拿不到材料，任务照跑、
+  结果看着正常。
+
+三条判据（只钉形状，不猜意图）：
+
+1. **投递组装只有一个装配点**：`renderDelivery()` / `buildBlocks()` 只许在 `first-sentence.ts`
+   定义、在 `apps/daemon/src/executor.ts` 调用（+ 测试）。别处调 = 第二个投递通道。
+2. **块横幅只有一处定义**：`===== ② 任务 =====` 只许由 `blockBanner()` / `bannerFor()` 生成。
+   三处各写一份的后果很具体：B 档投递、run 日志、日志回读**改一处忘两处** ⇒ 重试时材料捞不回来，
+   而"捞不回来"看起来只是"这次没有材料"。落地时顺手把这三处收成了 `blockBanner()`。
+3. **投递字节的口径只有一处**：`system + NUL + user` 只许出现在 `deliveredBytes()`。
+   ⚠️ 这一条卡得很紧（要求两边的操作数都是 `…system` / `…user`）——因为 `${a}\u0000${b}` 也是
+   "哈希分隔符"的通用写法（`taskRunIdFromKey` 就用它拼 `workspaceId` 与 `key`），只按形状判会冤枉它。
+
+**出口**：行尾 `first-sentence-allow: <理由>`。目前两个合法用途都是**只读**——`server.ts` 的
+「第一句话预览」接口、`slash/kb/profile-doc.ts` 生成部署文档时要 ① 的那段文本；两者都不投递给任何 CLI。
+
+### 第七批：四条 ESLint 规则（界面与可用性）
+
+| 规则 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/button-type` | `<button>` 必须显式写 `type` | **修掉 5 处**（全在 `Chat.svelte`）。默认值是 `submit`，而新建智能体/任务是一整页 `<form>`——漏一个 `type="button"` 就是"点一下表单刷新、可能多出一条记录"，`svelte-check` 与探针都看不见 |
+| `agentdeck/svelte-text-cjk` | 模板**文本节点**里的中文必须走 `$t` | 只认汉字（不认全角标点），修掉 1 处（`{day} 日` → 新词条 `schedules.dayOfMonth`） |
+| `agentdeck/icon-button-label` | 只有图标的按钮必须有 `aria-label`/`title` | 0 存量（既有写法都有） |
+| `agentdeck/interval-cleanup` | 组件里 `setInterval` 必须有 `clearInterval` | 0 存量 |
+| `agentdeck/store-unsubscribe` | 函数里的手动 `.subscribe(` 必须能取消 | 0 存量（**模块顶层**的订阅放行——那是"活到进程结束"的有意写法，如 `theme.ts` 的 `effectiveTheme.subscribe(apply)`） |
+
+`svelte-text-cjk` 的两个刻度值得记下来（都是实测调出来的）：
+
+- **只认 `SvelteText` 节点**。用正则扫整个文件得到 909 处"违规"，几乎全是属性值、注释与 `<style>`；而 `<style>`/`<script>` 里的文字**也是** `SvelteText` 节点，第一版没排除祖先，40 多个文件整片误报。
+- **只认汉字，不认全角标点**。剩下的 12 处全是排版胶水（`「{text}」`、`（{n}）`）；它们在英文界面下确实也该换，但改它要动一打模板与文案，混在这条规则里会让它一出生就带 11 条存量——汉字不行：一句中文摆在那里，英文界面上是**看不懂**，不是"样式不对"。
+
+### 第八批：三个附加检查（文档与词表）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/probe-fact-unused` | 探针量了但没有任何判据引用的事实 | **80 条 → 0**（58 条纯测量直接删、5 条"带副作用"的去掉 `facts[...] =` 只留语句、其余折进合成事实的算在用）。`run.mjs` 自己记过这个教训（D150："三个事实在探针里躺了很久，没有任何判据读它们"），而**那三个至今仍然没人读**。⚠️ **不能机械删除**：第一版把 63 条整句删掉，结果 `probe:layout` 的"窄屏两态"当场变红——因为其中 5 条是**探针步骤机的一部分**（`facts['schedules.formSurvivesNav'] = await (async () => { click(newBtn); …; if (cancel) click(cancel) })()`：量一次"开表单再取消"，副作用是它把界面留回了干净状态）。删掉赋值就删掉了那几步 ⇒ 后面的判据看到的是另一个界面。所以判据是 **RHS 里有没有 `await`/`click`/`until`/`fetch`/`focus`**：有就只去掉赋值、保留语句；⚠️ 口径还要认"折进合成事实里"的用法（`agents.localSkillAdopt = { 装之前没有: facts['agents.localSkillWasNew'] }`），否则大半是误报 |
+| `agentdeck/d-number-unique` | §16 里同一个编号定义两次 | 0 存量（485 个定义）。撞号的后果是"按编号查文档会查到另一件事"，而代码里的引用会静默指向错的那条——与 `d-number`（引用必须存在）配成一对 |
+| `agentdeck/docs-relative-link` | 文档里的相对链接必须存在 | **修掉 1 处**（`docs/README.md` → `./architecture.md`，实际在 `./design/`）。⚠️ 必须跳过**围栏代码块与行内代码**：文档里大量出现 `` `[名字](相对路径)` `` 这种"示范写法"，第一版 5 条里有 4 条是误报 |
+| `agentdeck/i18n-dead-key` | 词表里定了但没人用的词条 | **删掉 3 条**（`agents.rename` / `chat.quoteAttached` / `schedules.title`，最后一条与 `schedules.navTitle` 同文重复）。⚠️ 必须认**动态拼接**：`$t(\`tpl.settings.hint.${block}.before\`)` 与 `` `term.runStatus.${status}` `` 这类写法让 17 条"死词条"里的 14 条其实是活的 |
+
+### 第九批：三条收口规则
+
+| 规则 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/i18n-params` | 词条要求的占位符必须在**调用点**传全 | 0 存量。`i18n.test.ts` 只钉表（zh/en 占位符对齐），**钉不到调用点**：`$t('chat.quoteConfirm')` 少传 `{n}` ⇒ 界面原样显示"引用这 {n} 段"，不抛错、不影响布局。⚠️ 两条口径：`{{task}}` 是**字面展示**不是占位符（渲染器"没传就原样留着"），第一版把里面 `{task}` 当必传，三条全误报；`{ n }` **简写属性**也算传了 |
+| `agentdeck/lint-disable-reason` | `eslint-disable` / `svelte-ignore` 必须写清为什么 | 0 存量（4 处都合规）。这条保护的是**整套 lint 自己的豁免纪律**：`probe-allow-retired` / `dep-allow` / `first-sentence-allow` 都强制写理由，唯独 ESLint 自带的禁用注释可以什么都不说——而**不写理由的禁用注释三个月后就没人敢删**。合规判据两条：指令后还有说明文字，**或**上一行是注释（含注释块的结尾 `-->` / `*/`） |
+| `agentdeck/docs-d-number` | 文档里引用的 `D###` / `FR-XXX-N` / `INV-N` 必须存在 | 0 存量。`d-number` 只扫**代码注释**，文档之间互相引用更密（`见 D435`、`按 FR-RUN-12`），改号之后读者翻过去扑空——而文档没人跑测试。同样跳过围栏与行内代码（反例式写法很常见） |
+
+### 顺带修掉的一处扫描范围问题
+
+`apps/daemon/catalog/{material,vendor}` 是 `docs/material` / `vendor` 的**逐字节副本**
+（`node tools/material/sync.mjs` 生成，`tests/material-sync.test.ts` 钉着"两边必须一样"）。
+它们原来在 lint 的扫描范围里——扫它们只会让人去"修"副本，而改副本就破同步判据。
+现在整目录进 `eslint.config.js` 的 ignores，理由写在那一行旁边。
+
+## 4. 加一条新规则的清单
+
+1. 在 `tools/lint/rules/<kebab-case>.mjs` 写规则，**文件头用中文写清"拦的是什么缺陷、
+   哪个真实事故让它存在"**（本仓库的注释纪律：写为什么，见 `CLAUDE.md` 硬约束 3）；
+2. 在 `tools/lint/rules/index.mjs` 登记；
+3. 在 `eslint.config.js` 的 `AGENTDECK_RULES` 里按需打开（默认对 `.ts` / `.mjs` / `.svelte` 都开）；
+4. 在本文件 §3 加一节：**它拦什么、怎么合法豁免**；
+5. `pnpm run lint --update-baseline` 收存量（如果存量多到不现实），然后把基线写进提交里说明；
+6. 决策写进 `docs/srs/requirements.md` §16（带编号）。
+
+判据的报错文本要写成**能照做的一句话**：`空 catch 吞掉了错误 → 要么处理它，要么写一句为什么可以吞`。
+只写"禁止空 catch"的报错会让人去搜文档——那一步就是规则的死亡开始。
+
+## 5. 明确不做的
+
+| 不做 | 为什么 |
+|---|---|
+| 复杂度 / 函数长度 / 命名 / import 排序 | 与本仓库的缺陷史无关；只会逼人写 `eslint-disable`，而 disable 注释是**静默失效**的温床 |
+| 禁 `any` / 禁 `as unknown as` | 存量 100+ 处，多数是类型擦除与 Svelte 边界的必要写法。真要管就做**数量棘轮**，不做规则 |
+| `eslint-plugin-svelte` 的模板规则 | 模板层归 `svelte-check`（`pnpm run check` 已含）与 Svelte 自己的 `svelte-ignore`。所以源码里那些 `// eslint-disable-next-line svelte/xxx` 在 ESLint 里是"未知规则"——`tools/lint/run.mjs` 对 `svelte/` 前缀的这类报错放行，**别的未知规则名照报**（那才是拼错） |
+| 只在 CI 加一个独立 job | `pnpm run check` 的第一段就是它；CI 已经有 4 平台 × 25 分钟预算，别再加慢步骤 |
+| pre-commit 钩子（husky 之类） | 仓库现在没有任何 git 钩子；为一条 lint 引入运行时依赖不划算 |
+
+## 6. 落在哪、跑了多久
+
+| | |
+|---|---|
+| 配置 | `eslint.config.js`（flat config；`.ts` 走 `@typescript-eslint/parser`，`.svelte` 走 `svelte-eslint-parser` + 内层 TS parser） |
+| 规则 | `tools/lint/rules/` |
+| 入口 | `tools/lint/run.mjs`（全仓汇总 + 棘轮 + 退出码） |
+| 基线 | `tools/lint/baseline.json` |
+| 缓存 | `.cache/eslint-cache`（gitignore；CI 上没有，所以 CI 是冷跑） |
+| 耗时 | 冷 ~5.4–6.3s / 热 ~0.45s（603 个文件） |
+| 扫的范围 | `apps/` `packages/` `tools/` `tests/` `scripts/` + `eslint.config.js`；`dist/` `.cache/` `ref/` `docs/` 在 ignores 里 |
+
+⚠️ `docs/` 不扫：`docs/design/*.html` 里的 `<style>` 是 `app.css` 的**逐字副本**（`sync-demo` 生成），
+改它等于改副本；那条一致性由 `tests/ui-style.test.ts` 判，不在这里重复。

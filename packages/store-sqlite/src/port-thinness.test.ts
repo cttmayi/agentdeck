@@ -20,7 +20,7 @@ import type {
   VerdictId,
   WorkspaceId,
 } from '@agentdeck/protocol'
-import { FileStore } from '../../store-file/src/file-store.ts'
+import { FileStore } from '../../store-file/src/file-store.ts' // dep-allow: 差分契约要同时持有两个适配器（只在测试里）
 import { SqliteStore } from './sqlite-store.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { loosePatch } from './testing/patches.ts'

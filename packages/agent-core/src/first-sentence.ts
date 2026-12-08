@@ -1343,6 +1343,26 @@ export type BlockKey = keyof typeof BLOCK_LABELS
 export const BLOCK_ORDER: readonly BlockKey[] = ['setting', 'task'] as const
 
 /**
+ * 一块在**人读的地方**（B 档投递、run 日志、日志回读）出现的横幅：`===== ② 任务 =====`。
+ *
+ * ⚠️ 这个形状**只有这一处定义**：B 档合成一段时用它、执行器打日志时用它、
+ *   `run-text.ts` 从日志里把材料原样捞回来时也用它。三处各写一份的后果是
+ *   **改一处忘两处**：横幅变了而回读没变，重试时材料就再也捞不回来——
+ *   而"捞不回来"看起来只是"这次没有材料"，不会报错（D29 那条硬约束的防腐层）。
+ */
+export function blockBanner(key: BlockKey): string {
+  return bannerFor(BLOCK_LABELS[key])
+}
+
+/**
+ * 同一个形状，但接受**块名文本**——`run-text.ts` 从日志里回读时手上是 `label` 字符串
+ * （调用方可能显式传别的名字），拿不到 `BlockKey`。两个入口同一个实现，形状仍只有一处。
+ */
+export function bannerFor(label: string): string {
+  return `===== ${label} =====`
+}
+
+/**
  * 一次投递**真正送出去的字节**——输入哈希与"它被交代了什么"都按这一份算。
  *
  * 两块之间用一个不会出现在文本里的分隔符（`\u0000`）：不这样的话
@@ -1374,7 +1394,7 @@ export function renderDelivery(
     const block = blocks[key]
     if (isBlankBlock(block)) continue
     // ⚠️ 标签与内容之间只留**一个空行**：把标签与内容当两个元素再按空行 join，会多出一组空行
-    parts.push(`===== ${BLOCK_LABELS[key]} =====\n\n${block}`)
+    parts.push(`${blockBanner(key)}\n\n${block}`)
   }
   return { mode, system: '', user: parts.join('\n\n'), blocks }
 }

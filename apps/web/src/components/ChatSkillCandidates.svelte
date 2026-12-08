@@ -27,6 +27,16 @@
 
   export let conversationId = ''
   export let candidates: SkillCandidate[] = []
+  /**
+   * ★★ D492：这一批候选**从哪来**——决定入库时传什么、以及卡片上要不要标路径。
+   *
+   * ⚠️ 扫描的**回执**（扫到几个 / 空 / 撞上限）不在这里：那是"一次动作的回执"，
+   *   走 toast（在 `Chat.svelte` 里），不在消息流里占一行——留着会跟真正的消息混在一起。
+   *   · `draft`（缺省）：`skills-draft/` 里的生成产物，入库传 `dir`（D324 老路，行为不变）；
+   *   · `scan`：人点「扫描当前目录」扫出来的，入库传 `path` + `via: 'scan'`，
+   *     库名取 frontmatter 的 name。
+   */
+  export let via: 'draft' | 'scan' = 'draft'
   /** 落库之后（页面负责跳转到技能页并展开那一条）。 */
   export let onadopted: (skill: Skill) => void = () => {}
 
@@ -59,12 +69,13 @@
    */
   async function adopt(c: SkillCandidate, overwriteId?: string): Promise<void> {
     if (busyDir !== '') return
-    busyDir = c.dir
-    errorByDir = { ...errorByDir, [c.dir]: '' }
+    // 键用 `path`：扫描可能在不同目录里找到同名技能，光靠 `dir` 会互相覆盖忙碌态
+    busyDir = c.path
+    errorByDir = { ...errorByDir, [c.path]: '' }
     const out = await adoptCandidate<{ skill: Skill }>({
       conversationId,
       endpoint: 'skill-adopt',
-      dir: c.dir,
+      ...(via === 'scan' ? { path: c.path, via: 'scan' as const } : { dir: c.dir }),
       ...(overwriteId === undefined ? {} : { overwriteId }),
     })
     // 先把忙碌态清掉：下面可能弹确认框，那颗按钮得先恢复（D214：位置与语义都不动）
@@ -81,7 +92,7 @@
         return
       }
       // `skill_name_installed` 与其余失败都只是"把原话说给人看"
-      errorByDir = { ...errorByDir, [c.dir]: out.message }
+      errorByDir = { ...errorByDir, [c.path]: out.message }
       return
     }
     // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
@@ -94,13 +105,13 @@
 
 {#if candidates.length > 0}
   <div class="cand-cards" data-sk-candidates>
-    {#each candidates as c (c.dir)}
+    {#each candidates as c (c.path)}
       <CandidateCard
         kind="sk"
         dir={c.dir}
         readyTitle={$t('chat.skReadyTitle', { name: c.name })}
         blockedTitle={$t('chat.skBlockedTitle', { name: c.name })}
-        meta={$t('chat.skMeta', {
+        meta={(via === 'scan' ? `\`${c.path}\` · ` : '') + $t('chat.skMeta', {
           lines: String(c.bodyLines),
           n: String(c.files.length),
           // 支持文件只在真有时才列（`skMeta` 里 `{names}` 前面不留空格）
@@ -111,8 +122,8 @@
         })}
         summary={c.description}
         problems={c.problems}
-        busy={busyDir === c.dir}
-        error={errorByDir[c.dir] ?? ''}
+        busy={busyDir === c.path}
+        error={errorByDir[c.path] ?? ''}
         openDirLabel={$t('chat.skOpenDir')}
         adoptLabel={$t('chat.skAdopt')}
         onopen={() => void reveal(c.absDir)}
