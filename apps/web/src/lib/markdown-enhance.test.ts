@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   hasFlowDirection,
+  preferOtherDirection,
   readFlowDirection,
   sanitizeMermaidSvg,
   toHorizontal,
   toVertical,
+  type FigureMeasure,
 } from './markdown-enhance.ts'
 
 /**
@@ -95,3 +97,61 @@ describe('★★ D477：强制纵向（`横 / 纵` 两档里的"纵"）', () => 
   })
 })
 
+
+/**
+ * ★★ D489：自动档**不许把图换成"更矮但糊"的那一个**。
+ *
+ * 真实事故（使用者："我新生成了一个更多步的流程图，自动现在它被改成横向，但这样被
+ * 压缩很小"）：一张 25 个节点的流程图，实测两个方向是
+ *
+ *     竖版 TD  557 × 3206（缩放 1.00 ⇒ 16px 字，画布要滚 7.9 屏）
+ *     横版 LR 4722 ×  440（缩放 0.18 ⇒ **2.9px 字**，画布不用滚）
+ *
+ * D475 的判据只看"画布要不要滚"，于是选了后者。使用者看到的就是一条 80px 高的细带。
+ */
+describe('★★ D489：自动换方向时先看"还认不认得出字"，再看"矮不矮"', () => {
+  /** 那张 25 步流程图的两个方向（尺寸是实测的，见上） */
+  const tall: FigureMeasure = { overflow: true, height: 3206, scale: 1 }
+  const squeezed: FigureMeasure = { overflow: false, height: 80, scale: 0.182 }
+
+  test('★★ 横过来会被压到 2.9px 字：**不换**（这条就是这次修的缺陷）', () => {
+    assert.equal(
+      preferOtherDirection(tall, squeezed),
+      false,
+      '矮 3000px 也不换——那 80px 的高度是靠把字压成 2.9px 换来的',
+    )
+  })
+
+  test('反过来（作者写的就是被压小的横图，竖版是原尺寸）：换', () => {
+    assert.equal(preferOtherDirection(squeezed, tall), true, '更清楚优先，哪怕长得多')
+  })
+
+  test('两个方向一样清楚 ⇒ 谁矮用谁（D475 的老行为要保住）', () => {
+    const tallSame: FigureMeasure = { overflow: true, height: 1200, scale: 1 }
+    const shortSame: FigureMeasure = { overflow: false, height: 300, scale: 1 }
+    assert.equal(preferOtherDirection(tallSame, shortSame), true, '一样清楚时换矮的')
+    assert.equal(
+      preferOtherDirection(shortSame, { overflow: true, height: 1400, scale: 1 }),
+      false,
+      '一样清楚时另一个更高 ⇒ 不换',
+    )
+  })
+
+  test('缩放比的差别在噪声内（1% 以内）时按高度判——测量抖动不该左右方向', () => {
+    const tooNoisy: FigureMeasure = { overflow: true, height: 1200, scale: 0.9 }
+    const barelyDarker: FigureMeasure = { overflow: false, height: 200, scale: 0.895 }
+    assert.equal(preferOtherDirection(tooNoisy, barelyDarker), true, '0.5% 的差别当噪声，谁矮用谁')
+  })
+
+  test('两个都要滚、但另一个明显更清楚 ⇒ 换（清楚比省高度值钱）', () => {
+    const dim: FigureMeasure = { overflow: true, height: 900, scale: 0.4 }
+    const crisp: FigureMeasure = { overflow: true, height: 2600, scale: 1 }
+    assert.equal(preferOtherDirection(dim, crisp), true)
+  })
+
+  test('只明显更清楚一点（≥10%）就够，1% 不算（不然为了看不见的差别换掉整段排版）', () => {
+    const base: FigureMeasure = { overflow: true, height: 1000, scale: 0.6 }
+    assert.equal(preferOtherDirection(base, { overflow: true, height: 1800, scale: 0.61 }), false)
+    assert.equal(preferOtherDirection(base, { overflow: true, height: 1800, scale: 0.72 }), true)
+  })
+})

@@ -30,6 +30,7 @@
  */
 
 import { highlightCode } from './highlight.ts'
+import { openMermaidZoom } from './mermaid-zoom.ts'
 import { get } from 'svelte/store'
 import { t } from './locale.ts'
 
@@ -231,26 +232,106 @@ export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
  */
 type MermaidDir = 'auto' | 'original' | 'horizontal' | 'vertical'
 
-/** 把一段源码画进画布，并量出"放不放得下"（放不下 = 它会滚、也会把回复顶长）。 */
-async function paintInto(
-  canvas: HTMLElement,
-  source: string,
-): Promise<{ height: number; overflow: boolean }> {
+/**
+ * 画完一张图之后**量出来的两件事**（D489）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么必须量 `scale`，不能只量 `overflow`
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 画布里的 `svg` 写的是 `max-width: 100%`，而 mermaid 给的根元素是 `width: 100%`
+ * ⇒ **宽了就被等比压小**：自然宽 4722px 的横图塞进 860px 的画布，缩放比 0.18，
+ * 16px 的字变成 **2.9px**。
+ *
+ * D475 的自动判据只看 `overflow`（画布要不要纵向滚），于是这种"又矮又糊"的横图
+ * 被判成"放得下 ⇒ 更好"——使用者看到的正是那一版：「自动现在它被改成横向，但这样
+ * 被压缩很小」。尺寸是同一张 25 步流程图实测的：
+ *
+ *     竖版 TD  557 × 3206，缩放 1.00 ⇒ 16px 字，画布要滚 7.9 屏
+ *     横版 LR 4722 ×  440，缩放 0.18 ⇒ **2.9px 字**，画布不用滚
+ *
+ * 所以"高度"只回答了一半的问题：**看得清吗**要靠 `scale` 回答。
+ */
+export type FigureMeasure = {
+  /** 画布要不要纵向滚（= 它会把整段对话顶长） */
+  overflow: boolean
+  /** 图在画布里**实际**占的高度（缩放后，px） */
+  height: number
+  /** 实际缩放比（1 = 原尺寸；< 1 = 被压小了，越小越看不清字） */
+  scale: number
+}
+
+/**
+ * 「更清楚」的判据（D489）：缩放比至少好这么多才算**明显**更清楚。
+ *
+ * 为什么不是"好一点点就换"：0.95 → 0.97 这种 2% 的差别肉眼看不出来，但一张图换个
+ * 方向可能长出几千像素——为了看不见的 2% 换掉整段排版不值得。
+ */
+const LEGIBLE_GAIN = 0.1
+
+/**
+ * 缩放比的容差：两次测量的噪声（滚动条宽度、亚像素取整）不许被当成"谁更清楚"。
+ */
+const SCALE_NOISE = 0.01
+
+/**
+ * 自动档"要不要换成另一个方向"（D489 修的判据）。
+ *
+ * 三种情形，按优先级：
+ *   ① 另一个方向**明显更清楚**（缩放比 ≥ 原版 + 10%）⇒ 换，哪怕更长。图看不清时，
+ *      "矮"没有任何价值——画布本来就能滚。
+ *   ② 两个方向的缩放比**差不多**（差在 1% 噪声内）⇒ 谁矮用谁（这是 D475 的原意）。
+ *   ③ 另一个方向**更糊** ⇒ 不换。这一条就是这次修掉的东西：它把 2.9px 那一版挡掉。
+ */
+export function preferOtherDirection(authored: FigureMeasure, other: FigureMeasure): boolean {
+  const gain = other.scale - authored.scale
+  if (gain >= LEGIBLE_GAIN) return true
+  if (gain < -SCALE_NOISE) return false
+  return !other.overflow || other.height < authored.height
+}
+
+/** 把一段源码画进画布，并量出"放不放得下 + 被压到多小"。 */
+async function paintInto(canvas: HTMLElement, source: string): Promise<FigureMeasure> {
   const api = await mermaidFor()
   seq += 1
   const { svg } = await api.render(`mermaid-${String(seq)}`, source)
   canvas.innerHTML = sanitizeMermaidSvg(svg)
   // 读 scrollHeight/clientHeight 会强制一次同步布局；一次切换最多量两次，可接受
   const height = canvas.scrollHeight
-  return { height, overflow: height > canvas.clientHeight + 8 }
+  const figure = canvas.querySelector('svg')
+  let drawn = 1
+  let figureHeight = height
+  if (figure !== null) {
+    figureHeight = figure.getBoundingClientRect().height
+    /*
+     * 自然宽取自 `viewBox`（mermaid 根元素上的 `max-width` 正是它），实际宽取自
+     * 渲染后的矩形——两者之比就是"字被缩到多少"。少数图表类型没有 `viewBox`，
+     * 那时拿不到自然尺寸 ⇒ 记 1（当成没被缩），宁可不动也不乱判。
+     */
+    const box = figure.viewBox.baseVal
+    const shown = figure.getBoundingClientRect().width
+    if (box.width > 0 && shown > 0) drawn = shown / box.width
+  }
+  return { overflow: height > canvas.clientHeight + 8, height: figureHeight, scale: drawn }
 }
 
 /**
- * 按档位把图画好（D475 的算法就在这里）。
+ * 作者的声明方向是横的（`LR` / `RL`）时，"另一个方向"是**竖**的。
  *
- * **自动**：先按作者方向画；放得下就完事（多数图走到这里，不会多画一次）。
- * 放不下且是流程图 ⇒ 再画一次横向：**横着放得下就换**；两边都要滚就留更矮的。
- * 于是"自动"永远不会比"原版"更差——它要么不动，要么换成更矮的那个。
+ * 为什么要有这一半：D475 之前只会 `TD ⇒ LR`。可作者完全可能本来就写 `LR`，
+ * 那时 `toHorizontal` 等于没改（同一张图白画一次），而真正该比较的是竖版。
+ */
+function otherDirection(source: string): string {
+  const declared = readFlowDirection(source)
+  return declared === 'LR' || declared === 'RL' ? toVertical(source) : toHorizontal(source)
+}
+
+/**
+ * 按档位把图画好（D475 的算法就在这里，判据由 D489 修过）。
+ *
+ * **自动**：先按作者方向画；**既不用滚、又没被压小**就完事（多数图走到这里，不会多画一次）。
+ * 否则再画一次另一个方向：明显更清楚、或差不多清楚但更省高度就换（见 `preferOtherDirection`）。
+ * 于是"自动"永远不会比"原版"更差——它要么不动，要么换成**不更糊且更矮**的那个。
  */
 async function layoutCanvas(canvas: HTMLElement, source: string, dir: MermaidDir): Promise<void> {
   /*
@@ -278,10 +359,17 @@ async function layoutCanvasOnce(canvas: HTMLElement, source: string, dir: Mermai
     return
   }
   const authored = await paintInto(canvas, source)
-  if (dir === 'original' || !authored.overflow || !hasFlowDirection(source)) return
-  const horizontal = await paintInto(canvas, toHorizontal(source))
-  if (!horizontal.overflow || horizontal.height < authored.height) return
-  await paintInto(canvas, source) // 横着并不更好 ⇒ 老老实实竖着
+  if (dir === 'original' || !hasFlowDirection(source)) return
+  const other = otherDirection(source)
+  if (other === source) return
+  /*
+   * ★★ D489：**没有改进空间就不画第二张**。原来的条件是"不用滚就不看别的"，
+   * 现在要加上"也没被压小"——否则"又矮又糊"的横图会被判成更好（见 `FigureMeasure`）。
+   */
+  if (!authored.overflow && authored.scale >= 1 - SCALE_NOISE) return
+  const flipped = await paintInto(canvas, other)
+  if (preferOtherDirection(authored, flipped)) return
+  await paintInto(canvas, source) // 另一个方向并不更好 ⇒ 老老实实按作者写的方向
 }
 
 
@@ -297,11 +385,16 @@ async function layoutCanvasOnce(canvas: HTMLElement, source: string, dir: Mermai
  * 顶得很长，翻页时"图比正文还长"。而**同一张图横过来往往矮得多**——所以默认走
  * 「自动」：竖着放进画布需要滚动、而横着不用滚时，就横过来。
  *
- * 判据（`pickDirection`）只用**量出来的真实高度**，不猜节点数：
- *   ① 先按作者写的方向画一次，量画布要不要滚（`scrollHeight > clientHeight`）；
- *   ② 不用滚 ⇒ 就竖着（多数图都在这条路上，不会多画一次）；
- *   ③ 要滚 ⇒ 再画一次横向，**横着不滚才换**；横着也要滚就跑一遍更矮的那个。
- * 这样"自动"永远不会比"原版"更差：它要么不动，要么换成更矮的那个。
+ * 判据只用**量出来的真实尺寸**，不猜节点数（D475 定的骨架，D489 修了量什么）：
+ *   ① 先按作者写的方向画一次，量两件事：画布要不要滚、**图被压到多小**；
+ *   ② 既不用滚、也没被压小 ⇒ 就按作者的来（多数图都在这条路上，不会多画一次）；
+ *   ③ 否则再画一次另一个方向，按 `preferOtherDirection` 决定要不要换成它：
+ *      **明显更清楚就换（哪怕更长），更糊就绝不换**，差不多清楚时谁矮用谁。
+ * 这样"自动"永远不会比「原版」更差：它要么不动，要么换成不更糊且更矮的那个。
+ *
+ * ⚠️ D489 之前 ③ 只看高度。一张 25 步的流程图横过来"放得下"（高 80px），但那是因为
+ *   它被从 4722px 压到了 860px：**16px 的字变成了 2.9px**（实测）。矮，但没法看。
+ *   放大看的那条后路是「点击图 ⇒ 浮层里按原尺寸拖动看」（`mermaid-zoom.ts`）。
  *
  * 「原版」= 就用作者写的方向。原文一个字不动（切「源码」看到的还是 `TD`）。
  */
@@ -413,6 +506,41 @@ async function renderMermaid(pre: HTMLElement, source: string): Promise<void> {
     pre.after(wrap)
     wrap.after(pre)
     showFace('diagram')
+
+    /*
+     * ★★ D489（乙）：**点图看大图**。
+     *
+     * 为什么必须有这条后路：正文宽度定死后，比画布宽的图只能被等比压小（25 个节点的
+     * 流程图横过来压成 0.18 倍 = 字剩 2.9px），而竖过来又高得要滚 8 屏。这是算术，
+     * 排版算法救不回来，只能给一个"要看就放大"的出口（见 `mermaid-zoom.ts`）。
+     *
+     * 键盘也要能开：画布本身可聚焦（`role="button"` + Enter/Space），否则"点开"这件事
+     * 只有鼠标使用者够得着。
+     */
+    const openZoom = (): void => {
+      if (canvas.hidden) return
+      const figure = canvas.querySelector('svg')
+      if (figure instanceof SVGSVGElement) openMermaidZoom(figure)
+    }
+    canvas.classList.add('is-zoomable')
+    canvas.tabIndex = 0
+    canvas.setAttribute('role', 'button')
+    canvas.setAttribute('aria-label', get(t)('markdown.mermaidZoomOpen'))
+    canvas.addEventListener('click', (event) => {
+      /*
+       * 点在**滚动条**上不算要放大——那张 3206px 高的竖图正需要拖它看
+       * （`clientWidth/Height` 不含滚动条，所以"落在右下这条带子里"就是滚动条）。
+       */
+      const rect = canvas.getBoundingClientRect()
+      if (event.clientX - rect.left > canvas.clientWidth) return
+      if (event.clientY - rect.top > canvas.clientHeight) return
+      openZoom()
+    })
+    canvas.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      openZoom()
+    })
 
     /*
      * ★ D475：**只在窗口尺寸变化时**重新判断，而不是观察画布自己。

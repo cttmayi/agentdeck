@@ -115,6 +115,16 @@ export const filesText = {
    */
   'markdown.mermaidForceH': { zh: '横', en: 'H' },
   'markdown.mermaidForceV': { zh: '纵', en: 'V' },
+  /**
+   * ★★ D489（乙）：点图看大图的浮层。
+   *
+   * 「看大图」是画布的无障碍标签（画布可聚焦，Enter/Space 打开）——所以工具栏里不再
+   * 多一颗按钮：光标是 `zoom-in`，点一下就开。浮层里那两颗是**缩放档位**（与
+   * 「横 / 纵」同一种"选一档"的形状），所以用短词、不写句子。
+   */
+  'markdown.mermaidZoomOpen': { zh: '看大图', en: 'View full size' },
+  'markdown.mermaidZoomFit': { zh: '适应屏幕', en: 'Fit' },
+  'markdown.mermaidZoomActual': { zh: '原尺寸', en: '100%' },
   'markdown.mermaidFailed': {
     zh: '这段 Mermaid 画不出来：{error}',
     en: 'Could not draw this Mermaid diagram: {error}',
