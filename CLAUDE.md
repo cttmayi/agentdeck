@@ -33,6 +33,9 @@ pnpm run dev:web          # 界面开发模式：Vite(5173) 把 /api 代理到 d
 
 pnpm run probe:layout     # daemon 界面布局检查（真 Chrome + 真 daemon，改布局后跑，不在 check 里）
 pnpm run probe:remote     # 远端管理页布局检查（不在 check 里）
+
+pnpm run release patch    # 发一版：改 18 个 package.json 的版本号 + 写 CHANGELOG + 提交 + 打 tag vX.Y.Z（D497）
+                          # 不跑测试——发版前自己跑 pnpm run check；--dry-run / --no-git 可选
 ```
 
 **跑单个测试**：`node scripts/node-entry.mjs --test packages/domain/src/state/state.test.ts`（测试用 `node:test`，文件 glob 见 `package.json` 的 `test` 脚本；也可传多个路径/glob）。直接 `node --test …` 只在默认开类型擦除的 node（≥22.18 / ≥23.6 / 24）上等价。

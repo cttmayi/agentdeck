@@ -65,6 +65,18 @@
     </header>
     <div class="main-panel-body">
       <div class="ab-row"><span class="ab-k">{$t('about.appName')}</span></div>
+      <!-- ★ D497：产品版本（根 `package.json`）。老 daemon 不带这个键 ⇒ 整行不画，
+           而不是画一个 `vundefined`。 -->
+      {#if id.version}
+        <div class="ab-row" data-ab-version>
+          <span class="ab-k">{$t('about.appVersionLabel')}</span>
+          <span class="ab-v"
+            ><code>v{id.version}</code>{#if id.commit}
+              <span class="faint fs-xs">{tx('settings.versionCommit', { commit: id.commit })}</span>
+            {/if}</span
+          >
+        </div>
+      {/if}
       <div class="ab-row">
         <span class="ab-k">{$t('about.protocolVersion')}</span>
         <span class="ab-v"><code>v{id.protocolVersion ?? tx('about.unknown')}</code></span>
@@ -185,7 +197,13 @@
     <div class="main-panel-body">
       <details>
         <summary class="hint" style="cursor:pointer">{$t('about.diagnosticsSummary')}</summary>
-        <div class="ab-row" style="margin-top:var(--sp-2)">
+        {#if id.version}
+          <div class="ab-row" style="margin-top:var(--sp-2)">
+            <span class="ab-k">{$t('about.appVersionLabel')}</span>
+            <span class="ab-v"><code>v{id.version}</code></span>
+          </div>
+        {/if}
+        <div class="ab-row" style={id.version ? '' : 'margin-top:var(--sp-2)'}>
           <span class="ab-k">{$t('about.webBuildLabel')}</span>
           <span class="ab-v"><code data-web-build>{id.webBuild ?? tx('about.unknown')}</code></span>
         </div>

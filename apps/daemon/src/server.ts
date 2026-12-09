@@ -253,6 +253,7 @@ import {
   managedPathsFor,
 } from './workdir-files.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
+import { readVersionInfo } from './version-info.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
 import { expandSlash, matchSlashCommand, slashCommandList } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
@@ -3022,6 +3023,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 这类"两边都不报错"的错位只能靠一句话回答："你现在跑的是哪一版前端"。
          */
         webBuild: await webBuildId(),
+        /**
+         * ★★ D497：**这一版软件是什么版本**（使用者："增加版本号管理，并在设置中显示"）。
+         *
+         * 与上面两条的分工写清楚，免得三个"版本"混成一个：
+         *   · `protocolVersion` = **接口协议**的版本（客户端与 daemon 的约定）；
+         *   · `webBuild`       = **这一版界面**（构建产物名，回答"你刷新过没有"）；
+         *   · `version`        = **这个产品**的版本（根 `package.json`，由 `pnpm run release` 维护）。
+         * `commit` 是它的补充（当前检出的提交，前 7 位）；整包分发没有 `.git` 时是 `null`，
+         * 那时界面**不显示那一截**——而不是写"未知"（没有提交号不是缺陷）。
+         */
+        ...(await readVersionInfo()),
         runtimes,
         capabilities: [
           Capability.SseResume,

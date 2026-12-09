@@ -7655,6 +7655,29 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             })()
             facts['settings.noBackdropWhenOpen'] = !d().querySelector('.drawer-backdrop')
             /*
+             * ★★ D497：**「通用」卡里那一行版本号**（使用者："增加版本号管理，并在设置中显示"）。
+             *
+             * 量两件事，都只与"值有没有到位"有关，**不钉具体版本号**（钉死它每次发版都要改
+             * 判据，那种判据一周后就会被改成永远通过）：
+             *   ① 那一行确实渲染出 `vX.Y.Z` 形状（不是空、不是 `vundefined`）；
+             *   ② 它与接口 `/api/identity` 给的 `version` **是同一个值**——界面自己算一个
+             *      版本号出来，是本仓库最防的那种"两处各算一次"。
+             */
+            facts['settings.versionRow'] = await (async () => {
+              const line = d().querySelector('[data-version]')
+              const shown = line ? text(line).trim() : ''
+              const id = await fetch('api/identity')
+                .then((r) => r.json())
+                .catch(() => null)
+              const fromApi = id && typeof id.version === 'string' ? id.version : null
+              return {
+                显示: shown,
+                形状对: /^v\d+\.\d+\.\d+/.test(shown),
+                接口给的: fromApi,
+                与接口一致: fromApi !== null && shown === `v${fromApi}`,
+              }
+            })()
+            /*
              * ★ D306：**「关掉上报」那个开关只在登录后出现**。
              *   这份设定存在远端账号上（`PUT /api/settings`），没登录就没有可写的对象——
              *   所以未登录时它**不该**在页面上。这条判据钉的就是这个缺席：

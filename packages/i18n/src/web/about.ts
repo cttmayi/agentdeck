@@ -92,6 +92,14 @@ export const aboutText = {
    *   折叠；展开就看见两个版本号。删：折叠标题改成一句中性的"版本与构建"。
    */
   'about.diagnosticsSummary': { zh: '版本与构建', en: 'Version and build' },
+  /*
+   * ★★ D497：这一块里现在有**三个**版本，名字必须各自说清是什么（混成一个就是
+   * "两个版本号对不上，但不知道对不上的是哪一个"）：
+   *   · `about.appVersionLabel` —— **这个产品**的版本（根 `package.json`）；
+   *   · `about.webBuildLabel`   —— 这一版**界面**（构建产物名，回答"你刷新过没有"）；
+   *   · `about.protocolVersion` —— **接口协议**（客户端与 daemon 的约定）。
+   */
+  'about.appVersionLabel': { zh: '版本：', en: 'Version: ' },
   'about.webBuildLabel': { zh: '这一版界面：', en: 'This UI build: ' },
   'about.capabilitiesLabel': { zh: '能力标志', en: 'Capabilities' },
 

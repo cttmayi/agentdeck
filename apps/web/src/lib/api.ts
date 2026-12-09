@@ -161,6 +161,17 @@ export interface Identity {
    * `null` = daemon 读不到构建产物（界面没构建）。
    */
   webBuild?: string | null
+  /**
+   * ★★ D497：**这个产品的版本号**（根 `package.json`，由 `pnpm run release` 维护）。
+   *
+   * 别与上面两个混：`protocolVersion` 是接口的约定版本，`webBuild` 是前端构建产物名
+   * （回答"你刷新过没有"），这个才是"我装的是几点几"。
+   * ⚠️ 老 daemon 不带这个键 ⇒ `undefined`，界面按"没有版本号"处理（隐藏那一行），
+   *   而不是显示 `vundefined`。
+   */
+  version?: string | null
+  /** 当前检出的提交（前 7 位）。整包分发没有 `.git` ⇒ `null`，那一截不显示。 */
+  commit?: string | null
   /** 运行环境预检结果（例如 CLI 自己的状态目录写不进去）。 */
   environment?: { ok: boolean; issues: EnvironmentIssue[] }
   /**

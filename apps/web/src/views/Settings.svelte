@@ -490,6 +490,32 @@
         </select>
       </div>
     </section>
+
+    <!--
+      ★★ D497（使用者："增加版本号管理，并在设置中显示"）：**只读一行**。
+
+      为什么是一行而不是一张卡：设置页的布局判据钉着**五张卡 + 固定顺序 + 只有「远端
+      能力」跨行**（`settings.cardSpans` / `settings.cardOrder`），多一张卡就是另一张页。
+      而版本号本来也不是"设置项"——它没有可改的东西，放在「通用」卡的最后一行刚好
+      （要排查"界面与 daemon 是不是同一版"的人，第一站就是设置页）。
+
+      ⚠️ 三个"版本"别混：这一行是**产品版本**（根 `package.json`）；接口协议版本与
+        前端构建产物名在「关于 → 版本与构建」里（那是排障细节，不是日常要看的东西）。
+      ⚠️ `commit` 可能为空（整包分发没有 `.git`）⇒ 那一截不画，而不是写"未知"。
+    -->
+    <section class="drawer-section" data-set-version>
+      <h3>{$t('settings.version')}</h3>
+      <p class="field-row" data-version-line>
+        <code data-version
+          >{$identity?.version ? `v${$identity.version}` : $t('settings.versionUnknown')}</code
+        >
+        {#if $identity?.commit}
+          <span class="faint fs-xs" data-version-commit
+            >{$t('settings.versionCommit', { commit: $identity.commit })}</span
+          >
+        {/if}
+      </p>
+    </section>
     </div>
   </section>
 

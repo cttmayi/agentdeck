@@ -1,6 +1,6 @@
 {
   "name": "agentdeck",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,7 @@
     "test": "node scripts/node-entry.mjs --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"apps/*/web/src/**/*.test.ts\" \"apps/web/server/**/*.test.ts\" \"tools/*/src/**/*.test.ts\" \"tests/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "test:watch": "node scripts/node-entry.mjs --test --watch \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"apps/*/web/src/**/*.test.ts\" \"tools/*/src/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "lint": "node tools/lint/run.mjs",
+    "release": "node scripts/release.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "daemon": "node scripts/node-entry.mjs apps/daemon/src/cli.ts",
     "remote": "node scripts/node-entry.mjs apps/remote/src/cli.ts",

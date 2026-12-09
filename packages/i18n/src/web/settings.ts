@@ -74,6 +74,15 @@ export const settingsText = {
   'settings.paletteConverge': { zh: '经典·收敛', en: 'Classic · Converge' },
   'settings.paletteWarm': { zh: '暖灰', en: 'Warm gray' },
   'settings.paletteIndigo': { zh: '靛蓝', en: 'Indigo' },
+  /*
+   * ── 版本（D497）──
+   * 使用者："增加版本号管理，并在设置中显示"。这里只显示**产品版本号**；
+   * 接口协议版本与前端构建名在「关于 → 版本与构建」里（那是排障用的细节）。
+   * ★ 不加解释句：`v0.1.0 · 提交 a1b2c3d` 自己说得清。
+   */
+  'settings.version': { zh: '版本', en: 'Version' },
+  'settings.versionCommit': { zh: '提交 {commit}', en: 'commit {commit}' },
+  'settings.versionUnknown': { zh: '未知', en: 'unknown' },
   'settings.markdownHtml': { zh: 'Markdown 里的 HTML', en: 'HTML in Markdown' },
   'settings.markdownHtmlOff': { zh: '不支持', en: 'Off' },
   'settings.markdownHtmlAllowlist': { zh: '白名单', en: 'Allowlist' },

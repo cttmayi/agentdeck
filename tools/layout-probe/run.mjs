@@ -5384,6 +5384,17 @@ const CHECKS = [
   },
   {
     view: '设置（2026-11）',
+    key: 'settings.versionRow',
+    /**
+     * ★★ D497：「通用」卡里有一行**只读的版本号**，而且它与 `/api/identity` 给的是同一个值。
+     *   **不钉具体号**（钉死它每次发版都要改判据，而那种判据很快会被改成永远通过）。
+     */
+    label: '★★ 设置「通用」卡里有版本行（`vX.Y.Z` 形状），且与接口 `/api/identity` 的值一致',
+    ok: (v) => !!v && v['形状对'] === true && v['与接口一致'] === true,
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '设置（2026-11）',
     key: 'settings.cardOrder',
     /**
      * ★★ D451：**顺序是布局的一部分**——配对靠的是"高矮相近 + 同一类事"：
