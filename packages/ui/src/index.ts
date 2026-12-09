@@ -43,6 +43,14 @@ export {
   type ThemePref,
 } from './theme.ts'
 
+export {
+  normalizePalette,
+  PALETTE_IDS,
+  palettePref,
+  setPalettePref,
+  type PalettePref,
+} from './palette.ts'
+
 export { askConfirm, pendingConfirm, settleConfirm, type ConfirmRequest } from './lib/confirm.ts'
 export {
   createLocaleKit,

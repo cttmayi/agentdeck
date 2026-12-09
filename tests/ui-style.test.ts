@@ -676,24 +676,57 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
   test('★★★ 对比度：正文与 dim 必须 ≥4.5；faint 与状态色的 AA 缺口带数值棘轮', async () => {
     const files = await load()
     const css = files.get('packages/ui/src/styles/app.css') ?? ''
-    // ⚠️ 别用 `indexOf` 找暗色块：文件头注释里就提到过 `:root[data-theme='dark']` 这个字符串，
-    //    于是 `indexOf` 会把"亮色块"切成空的（踩过）。只认**行首的规则**。
-    const darkAt = css.search(/\n:root\[data-theme='dark'\]\s*\{/)
-    assert.ok(darkAt > 0, "app.css 里找不到暗色主题块（`:root[data-theme='dark'] {`）")
-    const lightBlock = css.slice(0, darkAt)
-    const darkBlock = css.slice(darkAt)
     /**
-     * 取令牌值：先在本主题块里找，找不到再回落到全文件（暗色块只"覆盖"它要改的那些，
-     * `--on-accent` 这类两套主题同值的只写在 `:root` 里）。
+     * ★ D495：**配色预设也要量**。原来只量 `classic` 的亮/暗两块——加了三个预设之后，
+     * 那块"其它配色"就成了对比度的法外之地（暖灰把中性底整体挪了色相，红/琥珀当文字
+     * 用的对比度会跟着变）。所以先把规则体取出来，再按「预设 × 主题」逐个量。
+     *
+     * ⚠️ 别用 `indexOf` 找块：文件头注释里就提到过 `:root[data-theme='dark']` 这个字符串，
+     *    于是 `indexOf` 会把"亮色块"切成空的（踩过）。而且现在多了六块预设（亮/暗各三），
+     *    "切一刀分两半"根本分不开它们。只认**行首的选择器**，按花括号配平取规则体。
+     * ⚠️ 先整体剥注释再找：注释里会写"改前 `--text-faint: #8a93a2`"这种句子（D207 踩过，
+     *    报"亮 faint / surface 3.1"其实读的是注释）；注释里的花括号也会干扰配平。
      */
-    const tok = (block: string, name: string): string => {
+    const bare = css.replace(/\/\*[^]*?\*\//g, '')
+    const ruleBody = (selector: string): string | null => {
+      const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const m = new RegExp(`\\n${esc}\\s*\\{`).exec(bare)
+      if (m === null) return null
+      const start = m.index + m[0].length
+      let depth = 1
+      let i = start
+      while (i < bare.length && depth > 0) {
+        if (bare[i] === '{') depth += 1
+        else if (bare[i] === '}') depth -= 1
+        i += 1
+      }
+      return bare.slice(start, i - 1)
+    }
+    const lightBlock = ruleBody(':root')
+    const darkBlock = ruleBody(":root[data-theme='dark']")
+    assert.ok(lightBlock !== null, "app.css 里找不到 `:root {` 那块（基础令牌）")
+    assert.ok(darkBlock !== null, "app.css 里找不到暗色主题块（`:root[data-theme='dark'] {`）")
+
+    /** 配色 → [亮色块, 暗色块]；`classic` 没有自己的块（就是 `:root` / 暗色块本身）。 */
+    const PALETTES: Array<[string, string | null, string | null]> = [
+      ['经典', null, null],
+      ['经典·收敛', ruleBody(":root[data-palette='converge']"), ruleBody(":root[data-palette='converge'][data-theme='dark']")],
+      ['暖灰', ruleBody(":root[data-palette='warm']"), ruleBody(":root[data-palette='warm'][data-theme='dark']")],
+      ['靛蓝', ruleBody(":root[data-palette='indigo']"), ruleBody(":root[data-palette='indigo'][data-theme='dark']")],
+    ]
+    /**
+     * 取令牌值，**按 CSS 的层叠顺序**找：预设块 → 主题块 → 基础 `:root`。
+     * 预设只"覆盖"它要改的那些（靛蓝只有两个 accent 值），其余必须落到经典的头上。
+     * 找不到就是真缺陷（说明这个预设少了一个令牌），直接红，不许"跳过这一项"。
+     */
+    const tokIn = (blocks: Array<string | null>, name: string): string => {
       const re = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{3,8})`)
-      // ⚠️ 必须先剥注释：注释里会写"改前 `--text-faint: #8a93a2`"这种句子，
-      //    不剥就会读到注释里的旧值（D207 踩过，报"亮 faint / surface 3.1"其实读的是注释）。
-      const stripped = (t: string): string => t.replace(/\/\*[^]*?\*\//g, '')
-      const m = stripped(block).match(re) ?? stripped(css).match(re)
-      assert.ok(m, `app.css 里没有 ${name}`)
-      return String(m[1])
+      for (const block of blocks) {
+        if (block === null) continue
+        const m = block.match(re)
+        if (m !== null) return String(m[1])
+      }
+      throw new Error(`app.css 的配色块里没有 ${name}`)
     }
     const chan = (v: number): number => {
       const c = v / 255
@@ -712,26 +745,36 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
     }
 
-    // ① 必须达标的一组（主题名, 前景, 背景）
+    // ① 必须达标的一组（预设 + 主题名, 前景, 背景）
     const MUST: Array<[string, string, string, number]> = []
-    for (const [theme, block] of [['亮', lightBlock], ['暗', darkBlock]] as const) {
-      MUST.push(
-        [`${theme} 正文 / surface`, tok(block, '--text'), tok(block, '--surface'), 4.5],
-        [`${theme} 正文 / bg`, tok(block, '--text'), tok(block, '--bg'), 4.5],
-        [`${theme} dim / surface`, tok(block, '--text-dim'), tok(block, '--surface'), 4.5],
-        [`${theme} dim / rail`, tok(block, '--text-dim'), tok(block, '--rail'), 4.5],
-        [`${theme} on-accent / accent-dim`, tok(block, '--on-accent'), tok(block, '--accent-dim'), 4.5],
-        // ★ D207：faint 已经提到 AA（使用者拍板"就 AA 吧"）⇒ 它从"登记缺口"升进"必须达标"
-        [`${theme} faint / surface`, tok(block, '--text-faint'), tok(block, '--surface'), 4.5],
-        [`${theme} faint / bg`, tok(block, '--text-faint'), tok(block, '--bg'), 4.5],
-        [`${theme} faint / panel`, tok(block, '--text-faint'), tok(block, '--panel'), 4.5],
-        [`${theme} faint / surface-2`, tok(block, '--text-faint'), tok(block, '--surface-2'), 4.5],
-        // ★ D208：状态色与品牌色当文字用时也一律 ≥4.5（"同一化"：一套标准，没有"登记缺口"了）
-        [`${theme} accent 当文字 / surface-2`, tok(block, '--accent'), tok(block, '--surface-2'), 4.5],
-        [`${theme} good 当文字 / surface-2`, tok(block, '--good'), tok(block, '--surface-2'), 4.5],
-        [`${theme} warn 当文字 / surface-2`, tok(block, '--warn'), tok(block, '--surface-2'), 4.5],
-        [`${theme} bad 当文字 / surface-2`, tok(block, '--bad'), tok(block, '--surface-2'), 4.5],
-      )
+    for (const [palette, pLight, pDark] of PALETTES) {
+      for (const [theme, own, fallbacks] of [
+        ['亮', pLight, [lightBlock]],
+        ['暗', pDark, [darkBlock, lightBlock]],
+      ] as const) {
+        // 层叠顺序：这个预设自己的块 → 暗色块（只有暗色走这一层）→ 基础 `:root`
+        const tok = (name: string): string => tokIn([own, ...fallbacks], name)
+        const where = `${palette}${theme}`
+        MUST.push(
+          [`${where} 正文 / surface`, tok('--text'), tok('--surface'), 4.5],
+          [`${where} 正文 / bg`, tok('--text'), tok('--bg'), 4.5],
+          [`${where} dim / surface`, tok('--text-dim'), tok('--surface'), 4.5],
+          [`${where} dim / rail`, tok('--text-dim'), tok('--rail'), 4.5],
+          [`${where} on-accent / accent-dim`, tok('--on-accent'), tok('--accent-dim'), 4.5],
+          // ★ D207：faint 已经提到 AA（使用者拍板"就 AA 吧"）⇒ 它从"登记缺口"升进"必须达标"
+          [`${where} faint / surface`, tok('--text-faint'), tok('--surface'), 4.5],
+          [`${where} faint / bg`, tok('--text-faint'), tok('--bg'), 4.5],
+          [`${where} faint / panel`, tok('--text-faint'), tok('--panel'), 4.5],
+          [`${where} faint / surface-2`, tok('--text-faint'), tok('--surface-2'), 4.5],
+          // ★ D208：状态色与品牌色当文字用时也一律 ≥4.5（"同一化"：一套标准，没有"登记缺口"了）
+          [`${where} accent 当文字 / surface-2`, tok('--accent'), tok('--surface-2'), 4.5],
+          [`${where} good 当文字 / surface-2`, tok('--good'), tok('--surface-2'), 4.5],
+          [`${where} warn 当文字 / surface-2`, tok('--warn'), tok('--surface-2'), 4.5],
+          [`${where} bad 当文字 / surface-2`, tok('--bad'), tok('--surface-2'), 4.5],
+          // ★ D495：「审核中」那一色当文字用（经典是紫、收敛是青、暖灰的紫更亮）
+          [`${where} review 当文字 / surface-2`, tok('--status-review'), tok('--surface-2'), 4.5],
+        )
+      }
     }
     const broken = MUST.filter(([, fg, bg, need]) => ratio(fg, bg) < need).map(
       ([name, fg, bg, need]) => `${name}：${String(Math.round(ratio(fg, bg) * 100) / 100)}:1（需 ${String(need)}）`,
@@ -755,6 +798,7 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       ['--status-todo', '--text-faint'],
     ]
     const copied: string[] = []
+    // ⚠️ 这几对只在**基础块与暗色块**里判（预设块只覆盖自己的那几个值，不该抄状态色）
     for (const [theme, block] of [['亮', lightBlock], ['暗', darkBlock]] as const) {
       const stripped = block.replace(/\/\*[^]*?\*\//g, '')
       for (const [status, base] of UNIFIED) {

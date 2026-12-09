@@ -62,6 +62,18 @@ export const settingsText = {
    * ⚠️ D428：这里原来有一条 `themeHint`（"「跟随系统」就是跟着操作系统的亮暗切换走；手动选
    *   亮 / 暗会定死…"）。三个档名字（跟随系统 / 亮 / 暗）已经把行为说全了。删。
    */
+  /*
+   * ── 配色预设（D495）──
+   * 与上面「界面主题」是**两个维度**：主题管亮/暗，配色管"这一套颜色长什么样"，
+   * 每个配色都有亮/暗两份（`app.css` 里 `:root[data-palette='x']` 那几块）。
+   * ★ 不加解释句（`operations-discipline.md` §8：「暖灰」「靛蓝」看一眼就懂，写成
+   *   "中性色相从 215 挪到 40"反而是开发口径）。
+   */
+  'settings.palette': { zh: '配色', en: 'Palette' },
+  'settings.paletteClassic': { zh: '经典', en: 'Classic' },
+  'settings.paletteConverge': { zh: '经典·收敛', en: 'Classic · Converge' },
+  'settings.paletteWarm': { zh: '暖灰', en: 'Warm gray' },
+  'settings.paletteIndigo': { zh: '靛蓝', en: 'Indigo' },
   'settings.markdownHtml': { zh: 'Markdown 里的 HTML', en: 'HTML in Markdown' },
   'settings.markdownHtmlOff': { zh: '不支持', en: 'Off' },
   'settings.markdownHtmlAllowlist': { zh: '白名单', en: 'Allowlist' },

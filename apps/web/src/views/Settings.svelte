@@ -31,6 +31,7 @@
   import { LOCALES, LOCALE_LABEL, isLocale, type Locale, type WebTextId } from '@agentdeck/i18n'
   import { locale, setLocale, t, tx } from '../lib/i18n.ts'
   import { setThemePref, themePref, type ThemePref } from '@agentdeck/ui'
+  import { palettePref, setPalettePref, type PalettePref } from '@agentdeck/ui'
   import { markdownHtmlMode, setMarkdownHtmlMode } from '../lib/markdown-html.ts'
   import {
     LIST_PANES,
@@ -55,6 +56,17 @@
     { value: 'dark', labelId: 'settings.themeDark' },
     { value: 'system', labelId: 'settings.themeSystem' },
   ] as const satisfies ReadonlyArray<{ value: ThemePref; labelId: string }>
+
+  /**
+   * 配色预设（D495）：与主题正交——主题管亮/暗，配色管"这一套颜色长什么样"。
+   * 顺序 = `PALETTE_IDS`（从"现在这套"到"最有个性"），与 `app.css` 里那几块同序。
+   */
+  const PALETTE_CHOICES = [
+    { value: 'classic', labelId: 'settings.paletteClassic' },
+    { value: 'converge', labelId: 'settings.paletteConverge' },
+    { value: 'warm', labelId: 'settings.paletteWarm' },
+    { value: 'indigo', labelId: 'settings.paletteIndigo' },
+  ] as const satisfies ReadonlyArray<{ value: PalettePref; labelId: string }>
 
   /** 上报开关的两档（D306）：与同页另两处 `.theme-picker` 同形 */
   const REPORTING_CHOICES = [
@@ -382,6 +394,24 @@
             role="radio"
             aria-checked={$themePref === c.value}
             onclick={() => setThemePref(c.value)}
+          >
+            {$t(c.labelId)}
+          </button>
+        {/each}
+      </div>
+    </section>
+
+    <!-- 配色四档（D495）：主题的下一节——两件事都是"界面长什么样"，挨着放 -->
+    <section class="drawer-section">
+      <h3>{$t('settings.palette')}</h3>
+      <div class="theme-picker" role="radiogroup" aria-label={$t('settings.palette')}>
+        {#each PALETTE_CHOICES as c (c.value)}
+          <button
+            type="button"
+            class:active={$palettePref === c.value}
+            role="radio"
+            aria-checked={$palettePref === c.value}
+            onclick={() => setPalettePref(c.value)}
           >
             {$t(c.labelId)}
           </button>

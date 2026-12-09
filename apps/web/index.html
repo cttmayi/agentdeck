@@ -7,8 +7,11 @@
     <script>
       // ⚠️ 主题必须在**首帧前**定下来：CSS 在 JS 模块跑起来之前就开始画了，
       //    而主题存在 localStorage 里——不先读的话，每次刷新都会"先默认色、
-      //    再跳成记住的色"闪一下。判定与 lib/theme.ts 保持一致（默认跟随系统）。
-      //    这段只做一件事：给 <html> 打上 data-theme，之后交给 CSS 变量。
+      //    再跳成记住的色"闪一下。判定与 `packages/ui/src/theme.ts` 保持一致
+      //    （默认跟随系统）。这段只做一件事：给 <html> 打上属性，之后交给 CSS 变量。
+      //    配色（D495）同理：`data-palette` 也要在首帧前打好，否则刷新会"先经典、
+      //    再变暖灰"闪一下。三个认得的取值与 `packages/ui/src/palette.ts` 的
+      //    `PALETTE_IDS` 一致（`classic` 不挂属性 —— 没有属性就是现在这一套）。
       try {
         var pref = localStorage.getItem('ah.theme-pref')
         var dark =
@@ -16,6 +19,10 @@
           ((pref === null || pref === 'system') &&
             window.matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        var palette = localStorage.getItem('ah.palette')
+        if (palette === 'converge' || palette === 'warm' || palette === 'indigo') {
+          document.documentElement.dataset.palette = palette
+        }
       } catch (e) {
         document.documentElement.dataset.theme = 'light'
       }

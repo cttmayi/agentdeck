@@ -266,13 +266,78 @@
   --on-screen: #ddd;
   --hl-keyword: #9d3fbf;
   --hl-string: #3e7d24;
-  --hl-number: #c4621c;
+  --hl-number: #a65114; /* D495：旧 #c4621c 在白面上只有 3.83:1，压深到 4.5 以上 */
   --hl-title: #2d5fd4;
 
   /* 浮层阴影：扁平但克制——只给"压在页面上的层"（抽屉/弹窗/菜单），
      亮色淡、暗色浓（暗色底下浅影不显眼） */
   --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.08);
   --shadow-2: 0 12px 32px rgba(16, 24, 40, 0.16);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   配色预设（D495）
+   ══════════════════════════════════════════════════════════════════
+
+   主题回答"亮还是暗"，配色回答"这一套颜色长什么样"，两者**正交**：每个预设都有亮/暗
+   两份令牌。选择存在 localStorage（`ah.palette`，判定在 `packages/ui/src/palette.ts`），
+   以 `data-palette` 属性落在 `<html>` 上——**`classic` 不挂属性**（没有属性 = 现在这一套）。
+
+   ⚠️ **只写与经典不同的那些**：一个预设改的令牌越少越好读（靛蓝只改两个 accent 值），
+      没写的一律沿用 `:root` / 暗色块。这本身就是"换配色只是换一层变量"的证明：
+      组件一个都不用动。
+
+   ⚠️ **块的顺序是必须的，不是排版偏好**：`:root[data-palette='x']` 与
+      `:root[data-theme='dark']` 的**特异性相同**（都是 0,2,0），后写的赢。所以亮色预设
+      必须写在暗色块**前面**（否则暗色主题下亮色预设会盖掉暗色值）；暗色预设的特异性
+      是 0,3,0，放哪都赢，但紧跟暗色块后面最好读。
+
+   ⚠️ **每一份（预设 × 亮/暗）都要过 WCAG AA**：`tests/ui-style.test.ts` 的对比度判据
+      按「预设 × 主题」逐个量。改这里的值而不跑那条判据＝没改（尤其暖灰：中性底一挪，
+      红/琥珀这两种"当文字用"的颜色就得跟着重调，不然对 `--surface-2` 掉到 4.5 以下）。
+   */
+
+/* ── 经典·收敛：把散着的色相收进"蓝 / 绿 / 琥珀"三家 ──
+   经典那一套里，代码高亮是紫/绿/橙自成一家（`--hl-*` 四个色相），「审核中」是紫
+   （`--status-review: #6a4fbf`）——它既不蓝也不绿，却和 accent 一样显眼。这一档
+   不换底色，只把这两个"家族外的紫和橙"收进品牌色族。
+   ⚠️ 只收**色相**，不动明度层级：高亮色仍然比正文浅，代码块里主次不变。 */
+:root[data-palette='converge'] {
+  /* 青：仍在蓝家族里，但不是蓝本身（不然与 accent 分不开）。#0d6d86 对 `--surface-2` 4.76,
+     与经典那个紫的 4.85 同重——第一版取 #0e7490 只有 4.31，被对比度判据当场拦下。 */
+  --status-review: #0d6d86;
+  --hl-keyword: #2560ba; /* = --accent */
+  --hl-string: #12714f; /* = --good */
+  --hl-number: #8a5a0c; /* = --warn */
+}
+
+/* ── 暖灰：中性色相从 215（蓝灰）挪到 ~40（暖灰）──
+   只挪"中性"那一族（底 / 面 / 线 / 轨道 / 字）；品牌色与状态色**不挪**（它们有意义，
+   不该为了统一色相牺牲"蓝=可点、红=坏"）。挪完底变暖，红与琥珀对暖底会比原来略淡，
+   所以这两个各压深一档——数值是量出来的，不是估的。 */
+:root[data-palette='warm'] {
+  --bg: #f7f6f4;
+  --surface: #fffefc;
+  --surface-2: #e9e6e1;
+  --surface-hover: #efedea;
+  --panel: #f1efec;
+  --line: #dbd7d1;
+  --line-strong: #c8c3bb;
+  --rail: #efece8;
+  --rail-hover: #f7f5f2;
+  --rail-selected: #fffefc;
+  --text: #201e1b;
+  --text-dim: #575148;
+  --text-faint: #6a645b;
+  --bad: #b52f2b; /* 比经典的 #bd2f2f 深一档：暖底上红字要更深才够 */
+  --warn: #87540a; /* 同理，比 #8a5a0c 深一点 */
+}
+
+/* ── 靛蓝：只换品牌色（一个令牌牵动全站：按钮 / 选中 / 链接 / 进行中）── */
+:root[data-palette='indigo'] {
+  --accent: #2f4bd8;
+  /* `--accent-dim` 是"实心块底色 + 上面压白字"，跟着 accent 走才不会两块蓝不一样 */
+  --accent-dim: #2f4bd8;
 }
 
 :root[data-theme='dark'] {
@@ -328,6 +393,44 @@
 
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* ── 预设的暗色那一半（特异性 0,3,0，必然盖住上面两块）── */
+
+:root[data-palette='converge'][data-theme='dark'] {
+  /* 暗底上"青"要提亮才读得出来（经典暗色的紫 #b48ef0 同样偏亮） */
+  --status-review: #4cc9dc;
+  --hl-keyword: #5aa9f5; /* = 暗色 --accent */
+  --hl-string: #4ec9a0; /* = 暗色 --good */
+  --hl-number: #e0b04a; /* = 暗色 --warn */
+}
+
+:root[data-palette='warm'][data-theme='dark'] {
+  /* 暗色的方向与亮色相反：越亮越靠前。所以外框（rail）比页面底更暗，选中项更亮。 */
+  --bg: #121110;
+  --surface: #1a1816;
+  --surface-2: #262320;
+  --surface-hover: #252220;
+  --panel: #0c0b0a;
+  --line: #332f2b;
+  --line-strong: #443f39;
+  --rail: #0b0a09;
+  --rail-hover: #252220;
+  --rail-selected: #262320;
+  --text: #ece8e2;
+  --text-dim: #b0a79c;
+  --text-faint: #968d82;
+  --accent: #6aa8f0;
+  --accent-dim: #2f5a8a;
+  --good: #5cc4a0;
+  --bad: #ef7a72;
+  --warn: #e2b45c;
+  --status-review: #b79bf2;
+}
+
+:root[data-palette='indigo'][data-theme='dark'] {
+  --accent: #7c8cff;
+  --accent-dim: #2e3a9e;
 }
 
 /* ══════════════ 基础 ══════════════ */
