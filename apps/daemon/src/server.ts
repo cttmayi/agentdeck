@@ -122,6 +122,7 @@ import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
+import { readGuideDoc, readGuideIndex } from './guide-docs.ts'
 import {
   readSkillCandidate,
   readSkillCandidateAtPath,
@@ -2769,6 +2770,35 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
       }
       sendJson(res, 200, { path: target, users })
+      return
+    }
+
+    /**
+     * ★★ D494：**使用指南**（只读，两条）。
+     *
+     *   GET /api/docs        → 目录清单（每篇的 slug / 标题 / 摘要；目录不在就如实说）
+     *   GET /api/docs/{slug} → 一篇的正文（markdown 原文，界面用自己的渲染器画）
+     *
+     * 为什么由 daemon 发而不是打进前端产物：正文住在 `docs/guide/*.md`（**单一来源**，
+     * GitHub 上也能读），打进构建产物就等于多了一份要同步的副本。只读、无副作用，
+     * 所以不需要权限校验（与静态产物同级）。
+     */
+    if (req.method === 'GET' && path === '/api/docs') {
+      sendJson(res, 200, await readGuideIndex())
+      return
+    }
+    const guideDocMatch = /^\/api\/docs\/([^/]+)$/.exec(path)
+    if (req.method === 'GET' && guideDocMatch) {
+      const slug = decodeURIComponent(guideDocMatch[1] ?? '')
+      const doc = await readGuideDoc(slug)
+      if (doc === null) {
+        sendJson(res, 404, {
+          error: `没有这篇指南：${slug}`,
+          code: 'guide_doc_missing',
+        })
+        return
+      }
+      sendJson(res, 200, doc)
       return
     }
 

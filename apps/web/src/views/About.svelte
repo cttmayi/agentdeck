@@ -13,6 +13,7 @@
   import { identity, syncStatus } from '../lib/stores.ts'
   import { t, tx } from '../lib/i18n.ts'
   import type { RuntimeView } from '../lib/api.ts'
+  import GuideReader from '../components/GuideReader.svelte'
 
   /** CLI 一行：命令 + 版本 + 可用性徽标（罗列侦测到的，不强调"当前"）。 */
   function cliLine(rt: RuntimeView): { cmd: string; version: string | null; state: string; ok: boolean } {
@@ -33,6 +34,12 @@
 
   /** 诊断区默认折叠（排查"两边都不报错"的版本错位才看）。 */
   let diagnosticsOpen = false
+  /**
+   * ★★ D494：使用指南阅读器开着没有。
+   *
+   * 正文住在 `docs/guide/*.md`（单一来源），这一行只是**索引**——点开才去取那一篇。
+   */
+  let guideOpen = false
 </script>
 
 <!--
@@ -206,6 +213,19 @@
       <h2>{$t('about.docs')}</h2>
     </header>
     <div class="main-panel-body">
+      <!--
+        ★★ D494：这一行是**可点**的（点开全屏阅读器）；下面四行是陈述——
+        它们是给开发者/维护者的指路，不是使用者要读的入口。
+      -->
+      <div class="ab-row">
+        <button
+          type="button"
+          class="btn btn--link"
+          data-about-guide
+          onclick={() => (guideOpen = true)}
+        >{$t('about.guide')}</button>
+        <span class="ab-v">{$t('about.guideHint')}</span>
+      </div>
       <div class="ab-row"><span class="ab-k">{$t('about.docsDeveloper')}</span><span class="ab-v">{$t('about.docsDeveloperHint')}</span></div>
       <div class="ab-row"><span class="ab-k">{$t('about.docsDecisions')}</span><span class="ab-v">{$t('about.docsDecisionsHint')}</span></div>
       <div class="ab-row"><span class="ab-k">{$t('about.docsSecurity')}</span><span class="ab-v">{$t('about.docsSecurityHint')}</span></div>
@@ -215,6 +235,11 @@
   </section>
 
   </div>
+{/if}
+
+<!-- ★★ D494：使用指南（全屏浮层：左侧目录 + 右侧正文） -->
+{#if guideOpen}
+  <GuideReader onclose={() => (guideOpen = false)} />
 {/if}
 
 <style>

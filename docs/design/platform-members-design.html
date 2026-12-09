@@ -3233,6 +3233,42 @@ tbody tr:last-child td,
   padding: var(--pad-frame-foot);
 }
 
+/* ══════════════ 使用指南（D494）══════════════
+   关于页那个阅读器：左侧目录 + 右侧正文。壳是 `.modal.full`，这里只写"两栏怎么分"。
+   ⚠️ 正文用全局 `.markdown`（与聊天/文件预览同一套排版），不在这里重写。 */
+
+.guide-body {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  overflow: hidden;
+  padding: 0;
+}
+
+.guide-toc {
+  flex: 0 0 15rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  background: var(--surface-2);
+}
+
+/*
+ * 目录项用**全局 `.nav-item`**（左侧导航那一族：整行可点、`.active` 是一条 accent 色条）。
+ * 原来这里自绘了 `.guide-toc-item`（padding + border + hover + active 四套），
+ * 而 `tests/ui-style.test.ts` 当场拦住——"控件长什么样只有一处定义"，对的。
+ */
+.guide-doc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--pad-frame-body);
+}
+
 /* ══════════════ 居中对话框 ══════════════
    与抽屉的区别是**用途**，不是位置：抽屉读写一段配置（从右边推进来，不动主从
    布局），对话框是"从一大堆东西里挑一个"（要宽、要居中、挑完就关）。

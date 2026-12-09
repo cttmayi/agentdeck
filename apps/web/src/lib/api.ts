@@ -295,6 +295,40 @@ export interface SkillCandidate {
 }
 
 /** 一次扫描的结果：命中的候选 + 扫了多少（撞上限时如实带回，界面要说清）。 */
+/**
+ * ★★ D494：**使用指南**（`docs/guide/*.md`，只读）。
+ *
+ * 正文住在仓库里的 md（单一来源：GitHub 上也能读），界面只做索引与阅读器。
+ */
+export interface GuideEntry {
+  /** 文件名去掉 `.md`（读取时原样传回）。 */
+  slug: string
+  title: string
+  summary: string
+}
+
+export interface GuideIndex {
+  available: boolean
+  /** `available: false` 时的人话（指南目录不在了）。 */
+  reason: string
+  entries: GuideEntry[]
+}
+
+export interface GuideDoc extends GuideEntry {
+  /** markdown 原文（界面用自己的渲染器画，不信任 HTML）。 */
+  markdown: string
+}
+
+/** 指南目录清单。 */
+export async function fetchGuideIndex(): Promise<GuideIndex> {
+  return api<GuideIndex>('/api/docs')
+}
+
+/** 一篇指南。 */
+export async function fetchGuideDoc(slug: string): Promise<GuideDoc> {
+  return api<GuideDoc>(`/api/docs/${encodeURIComponent(slug)}`)
+}
+
 export interface SkillScanResult {
   candidates: SkillCandidate[]
   scanned: { dirs: number; hitLimit: 'depth' | 'dirs' | 'hits' | null }

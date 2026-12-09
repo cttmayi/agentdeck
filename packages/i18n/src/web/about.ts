@@ -97,14 +97,29 @@ export const aboutText = {
 
   // ── ⑥ 文档与决策 ──
   'about.docs': { zh: '文档与决策', en: 'Docs & decisions' },
+  /**
+   * ★★ D494（使用者："我现在想在『关于』里面，增加一些文档，主要是未来让用户知道如何使用此软件"）：
+   * 关于页的「文档」卡里加一行**可点**的入口，点开是全屏阅读器。
+   *
+   * 正文不住在词表里（那是多屏连续文本），只在 `docs/guide/*.md`——卡片这行只是索引。
+   */
+  'about.guide': { zh: '使用指南', en: 'User guide' },
+  'about.guideHint': { zh: '七篇：上手 · 概念 · 聊天 · 任务 · 编排 · 技能 · 故障', en: 'Seven chapters: start · concepts · chat · tasks · workflows · skills · troubleshooting' },
   'about.docsDeveloper': { zh: '开发者文档', en: 'Developer docs' },
   'about.docsDeveloperHint': { zh: '代码结构 · 命令 · 不变量', en: 'structure · commands · invariants' },
   'about.docsDecisions': { zh: '决策记录', en: 'Decision record' },
-  'about.docsDecisionsHint': { zh: 'D1–D75 · 为什么这样做', en: 'D1–D75 · why' },
+  /*
+   * ⚠️ D494：这里原来写的是「D1–D75 · 为什么这样做」。**范围不写死**——那时是 75 条，
+   *   现在已经是四百多条（写死的范围只会变成一句过期的话）。
+   */
+  'about.docsDecisionsHint': { zh: '为什么这样做', en: 'why it is this way' },
   'about.docsSecurity': { zh: '安全边界', en: 'Security boundaries' },
   'about.docsSecurityHint': { zh: '范围决定与已知开口', en: 'scope & known gaps' },
   'about.docsUiStyle': { zh: 'UI 样式规范', en: 'UI style guide' },
   'about.docsUiStyleHint': { zh: '控件只有一处定义', en: 'controls defined once' },
+  // 阅读器的三句（D494）
+  'guide.title': { zh: '使用指南', en: 'User guide' },
+  'guide.reveal': { zh: '打开指南目录', en: 'Open guide folder' },
   'about.docsNote': {
     zh: '文档在仓库 docs/ 目录（不在浏览器里）：docs/README.md 是入口。',
     en: 'Docs live in the repo docs/ directory (not served here): start at docs/README.md.',

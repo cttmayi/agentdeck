@@ -1,3 +1,4 @@
+import { repoFile } from './repo-root.ts'
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -141,23 +142,6 @@ export function defaultSkillListPath(): string {
  * `loadSkillList` 会因为文件不在而抛出"清单不在了：<路径>"，前端显示一行说明，
  * **不会**静默给出空表（"读不到"与"是空的"必须是两件能分开的事）。
  */
-function repoFile(...segments: string[]): string {
-  const here = dirname(fileURLToPath(import.meta.url))
-  let dir = here
-  for (let i = 0; i < 6; i++) {
-    try {
-      // 存在即仓库根（只 stat 一次，不起同步 IO 循环）
-      // eslint-disable-next-line no-restricted-syntax
-      if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return join(dir, ...segments)
-    } catch {
-      // 探测失败不致命：继续往上
-    }
-    const up = dirname(dir)
-    if (up === dir) break
-    dir = up
-  }
-  return join(here, '..', '..', ...segments)
-}
 
 /**
  * 缺省从哪儿取清单：**本仓库 `main` 分支上的那份 raw 文件**。
