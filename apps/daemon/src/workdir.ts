@@ -33,13 +33,26 @@ import type { Run, SubjectRef } from '@agentdeck/protocol'
  *     "同一个任务上的正常排队"。
  *
  * ══════════════════════════════════════════════════════════════════
- * 目录名用 id，不拼标题
+ * 目录名：**不拼标题，但拼创建时间**（D496）
  * ══════════════════════════════════════════════════════════════════
  *
  * 拼标题看起来更友好，但标题是**使用者输入的任意文本**：里面有 `/`、
  * `..`、emoji、超长串。要安全就得做转义，而转义规则一旦有缝就是路径穿越。
- * 用 id 则天然安全，而且 ULID 字典序就是时间序——`ls` 出来自动按时间排。
- * 可读性交给界面：路径显示在任务旁边。
+ *
+ * 标题不能拼，但"这间屋是什么时候开的"能拼——而且它才是 `ls` 时真正想知道的那件事。
+ * 原先目录名是 `<前缀>-<对象 id>`（ULID），ULID 字典序虽然也是时间序，**但人读不出来**：
+ * 使用者当时看到的是一串 `chat-01M9DQMWC4VSGFW78VBZEKVX5J`，要查"这是哪天的"只能点进去。
+ * 现在新分配的目录叫 `<前缀>-20261210003434512`（本地时间到毫秒）。
+ *
+ * ★ 代价与它的补法：**名字不再能从对象 id 推导出来**。所以目录在建的那一刻就定下来，
+ *   并且**写进记录**（`conversation.workDir` / `issue.workDir`）——之后一律以记录为准。
+ *   `resolveWorkDir()` 的自动分配分支因此只剩一个用途：**老记录**（加字段之前落的盘，
+ *   workDir 还是 null，磁盘上是 `chat-<ULID>`）与内部 subject（`run-` / `skill-draft-` /
+ *   `memory-tidy-`）。老目录不迁移、不重建，照旧按 id 推导出来。
+ *
+ * ★ 撞名不再由 id 唯一性保证，改由 `allocateWorkDir()` 用**非递归 `mkdir`** 探 EEXIST：
+ *   撞了就往后挪一毫秒再试。这条不能省——两个对话拿到同一个目录不是"名字难看"，
+ *   是 **agent A 和 agent B 看到对方的文件**。
  */
 
 /** 目录名前缀：让 `ls` 一眼看出这是哪类对象的工作区。 */
@@ -47,7 +60,9 @@ const SUBJECT_PREFIX: Record<SubjectRef['type'], string> = {
   issue: 'issue',
   report: 'report',
   run: 'run',
-  // ★ 聊天那一轮的 run 也走这条分配：`<workRoot>/chat-<对话 id>`。
+  // ★ 聊天那一轮的 run 也走这条分配。★ D496 起新对话的目录是
+  //   `<workRoot>/chat-<本地时间到毫秒>`（建对话那一刻分配并写进记录）；
+  //   这里的前缀仍叫 `chat` —— 名字的第一段是"这是谁的家"，与形状无关。
   //   用 `chat-` 而不是 `conversation-`：目录名是给人 `ls` 看的，
   //   短的那个一眼认得出，而且它和界面上那三个字（「聊天」）对得上。
   conversation: 'chat',
@@ -83,7 +98,7 @@ const SUBJECT_PREFIX: Record<SubjectRef['type'], string> = {
  */
 /**
  * ★★ D376：一个路径是不是**平台自己分配**的工作目录（`<workRoot>/chat-<ULID>`、
- * `<workRoot>/issue-<ULID>`）。
+ * `<workRoot>/issue-<ULID>`；D496 起还有 `<workRoot>/chat-20261210003434512` 这种时间戳名）。
  *
  * 为什么不能拿"等于我这个对话的默认路径"当作判据——使用者的原话：
  * 「我先删除A，再删除B的时候，提示『工作目录 chat-… 是你自己指定的，不会被删』，
@@ -95,11 +110,20 @@ const SUBJECT_PREFIX: Record<SubjectRef['type'], string> = {
  *
  * 判据只认两件事，都是可验证的事实：
  *   ① 它是 `workRoot` 的**直接子目录**（再深的、或根本不在 workRoot 下的，一律不算）；
- *   ② 名字是 `<前缀>-<ULID>`，且前缀是**由实体决定的那两种**（`chat` / `issue`）。
+ *   ② 名字是 `<前缀>-<平台起的尾巴>`（ULID 或时间戳，见下面两个正则），且前缀是
+ *      **由实体决定的那两种**（`chat` / `issue`）。
  *      其它前缀（`run-` / `skill-draft-` / `memory-*`）不算：那些目录的所有者
  *      可能是仍然活着的 run / 草稿，删了就等于删别人的家（它们的归属另行处理）。
  */
-export const PLATFORM_WORK_DIR_RE = /^(chat|issue)-[0-9A-HJKMNP-TV-Z]{26}$/i
+/**
+ * 目录名尾巴的两种形状：
+ *   · `\d{17}`——D496 起分配的（本地时间 `YYYYMMDDHHMMSSmmm`）；
+ *   · 26 位 Crockford base32——ULID，D496 之前分配的（老记录按 id 推导出来的那种）。
+ * 两种都必须认：老目录还在磁盘上、老记录还在库里，只认新的会让它们变成"你自己指定的目录"。
+ */
+export const WORK_DIR_STAMP_RE = /^\d{17}$/
+export const ULID_NAME_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
+export const PLATFORM_WORK_DIR_RE = /^(chat|issue)-(\d{17}|[0-9A-HJKMNP-TV-Z]{26})$/i
 
 export function isPlatformAllocatedWorkDir(path: string, workRoot: string): boolean {
   const root = resolve(workRoot)
@@ -108,6 +132,80 @@ export function isPlatformAllocatedWorkDir(path: string, workRoot: string): bool
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false
   if (rel.includes('/') || rel.includes('\\')) return false
   return PLATFORM_WORK_DIR_RE.test(rel)
+}
+
+/**
+ * 目录名里的时间戳：**本地时间** `YYYYMMDDHHMMSSmmm`（17 位，D496）。
+ *
+ * 为什么用本地时间而不是 UTC：这串数字是**给人看**的（`ls` 一眼"这是哪天上午开的屋"），
+ * 而人会拿自己手表上的时间去对它。代价是换时区之后排序看起来可能不单调（跨时区建的两个
+ * 目录，名字可能"倒着"），但排序仍由 `mtime` 兜底，而这个代价换来的可读性是实打实的。
+ *
+ * ⚠️ 到毫秒不是为了好看，是为了**撞名率**：同名只可能发生在同一毫秒
+ *    （见 `allocateWorkDir` 的退让），而不是同一秒。
+ */
+export function workDirStamp(epochMs: number): string {
+  const d = new Date(epochMs)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const three = (n: number): string => String(n).padStart(3, '0')
+  return (
+    String(d.getFullYear()) +
+    two(d.getMonth() + 1) +
+    two(d.getDate()) +
+    two(d.getHours()) +
+    two(d.getMinutes()) +
+    two(d.getSeconds()) +
+    three(d.getMilliseconds())
+  )
+}
+
+/** 撞名的退让窗口：往后挪多少毫秒还建不出来就认输（正常永远用不到第二下）。 */
+const ALLOC_MAX_TRIES = 1000
+
+export interface AllocatedWorkDir {
+  /** 绝对路径（= 写进记录的值） */
+  path: string
+  /** 目录名（`ls` 看到的那串） */
+  name: string
+}
+
+/**
+ * **分配**一个新的自动工作目录（D496）：命名 + 建出来（一次做完）。
+ *
+ * 为什么要建而不是只算名字：唯一的撞名判据就是 `mkdir` 的 `EEXIST`——它同时是原子的，
+ * 两个 daemon 抢同一个名字时只有一个会赢。用 `lstat` 先查再建会有一个窗口，
+ * 而窗口里的失败模式是**两个对话共用一个目录**（互相能看见对方的文件），这种故障
+ * 一旦发生，后面没有任何地方会报错。
+ *
+ * 所以名字里的毫秒**不是"生成时刻"而是"这一毫秒还空着"**：撞了就把毫秒往后挪一格
+ * 再试。功能上等价于"这一毫秒被占了"，读起来也还是创建时间。
+ */
+export async function allocateWorkDir(input: {
+  workRoot: string
+  /** 只给两类实体分配（其余 subject 仍是按 id 推导，不进记录、不需要落库） */
+  subjectType: 'conversation' | 'issue'
+  now: number
+}): Promise<AllocatedWorkDir> {
+  const prefix = SUBJECT_PREFIX[input.subjectType]
+  // 根目录先保证存在（`mkdir` 非递归要它的父存在；根不存在时 ENOENT 与 EEXIST 会混）
+  await mkdir(input.workRoot, { recursive: true })
+  let ms = input.now
+  for (let i = 0; i < ALLOC_MAX_TRIES; i += 1) {
+    const name = `${prefix}-${workDirStamp(ms)}`
+    const path = join(input.workRoot, name)
+    try {
+      await mkdir(path)
+      return { path, name }
+    } catch (err) {
+      // 只有"这个名字已经有人用了"才退让；别的错（权限、路径不存在）必须原样抛出去
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      ms += 1
+    }
+  }
+  throw new Error(
+    `分配工作目录失败：${prefix}-${workDirStamp(input.now)} 起 ${ALLOC_MAX_TRIES} 毫秒内都被占用` +
+      `（根目录 ${input.workRoot}）——这个目录里是不是被人手工塞了成千上万个同名目录？`,
+  )
 }
 
 export function sanitizeIdPart(id: string): string {
@@ -200,6 +298,16 @@ export function resolveWorkDir(input: ResolveWorkDirInput): ResolvedWorkDir {
     }
   }
 
+  /*
+   * ★ D496：这一支现在只服务**两类**调用——
+   *   ① 老记录（`conversation.workDir === null`，加字段之前落的盘，磁盘上就是
+   *      `chat-<ULID>`）：不迁移、不重建，照旧算回原处，重试照样看到上次的文件；
+   *   ② 内部 subject（`run-` / `skill-draft-` / `memory-tidy-` / …）：它们**不写进记录**，
+   *      按 id 推导就是它们的全部语义。
+   *   新记录不走这里：对话与任务在**建的那一刻**就由 `allocateWorkDir()` 分配好
+   *   时间戳名字并写进 `workDir`，之后一律以记录为准（那也意味着 `--work-root`
+   *   以后改了，老记录的目录不会"飘走"）。
+   */
   const id = input.subject?.id ? sanitizeIdPart(input.subject.id) : sanitizeIdPart(input.fallbackId)
   const prefix = input.subject?.type ? SUBJECT_PREFIX[input.subject.type] : 'run'
   return {
@@ -207,7 +315,7 @@ export function resolveWorkDir(input: ResolveWorkDirInput): ResolvedWorkDir {
     origin: 'auto',
     explanation:
       '自动分配的工作目录（D27）：每个任务一个独立目录，' +
-      '同一个任务的重试会看到上次留下的文件',
+      '同一个任务的重试会看到上次留下的文件（D496 之前建的记录按 id 推导名字）',
   }
 }
 

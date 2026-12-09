@@ -231,11 +231,17 @@ describe('HTTP：预告 + 真删', () => {
     }
   }
 
+  /**
+   * 建一个对话，返回它的 id **与它的工作目录**。
+   *
+   * ⚠️ D496：目录名是创建时间戳（`chat-20261210003434512`），**拼不出来**——
+   *    测试必须用接口回给的那个 `workDir`，不能自己拿 id 拼（那正是改名前的老形状）。
+   */
   async function createConversation(
     url: string,
     workDir: string | null,
     title = '清理用例',
-  ): Promise<string> {
+  ): Promise<{ id: string; dir: string }> {
     const agents = (await (await fetch(`${url}/api/agents`)).json()) as {
       agents: Array<{ id: string; name: string }>
     }
@@ -248,10 +254,12 @@ describe('HTTP：预告 + 真删', () => {
         // `text: ''` ⇒ 只建记录、不起 run（D220）
         body: JSON.stringify({ agentId: agent.id, text: '', title, workDir }),
       })
-    ).json()) as { conversation?: { id: string } }
+    ).json()) as { conversation?: { id: string; workDir: string | null } }
     const id = res.conversation?.id
     assert.ok(id, `建对话失败：${JSON.stringify(res)}`)
-    return id
+    const dir = res.conversation?.workDir
+    assert.ok(dir, `对话必须带一个工作目录（D496 之后自动目录也落库）：${JSON.stringify(res)}`)
+    return { id, dir }
   }
 
   type PlanView = {
@@ -266,29 +274,30 @@ describe('HTTP：预告 + 真删', () => {
   test('★★ 预告说的是真话：有产出 ⇒ 目录留着；没产出 ⇒ 连目录删', async () => {
     await withDaemon(async ({ url, workRoot }) => {
       const withOutput = await createConversation(url, null, '有产出')
-      const outDir = join(workRoot, `chat-${withOutput}`)
+      const outDir = withOutput.dir
+      assert.ok(outDir.startsWith(workRoot), '自动分配的那个目录应该在 workRoot 下面')
       await mkdir(join(outDir, 'attachments'), { recursive: true })
       await writeFile(join(outDir, 'attachments', 'a.md'), 'x', 'utf8')
       await writeFile(join(outDir, 'report.html'), 'x', 'utf8')
       const preview1 = (await (
-        await fetch(`${url}/api/conversations/${withOutput}/delete-preview`)
+        await fetch(`${url}/api/conversations/${withOutput.id}/delete-preview`)
       ).json()) as { auto: boolean; plans: PlanView[] }
-      assert.equal(preview1.auto, true)
+      assert.equal(preview1.auto, true, '`chat-<时间戳>` 与老名字一样是平台起的名字')
       assert.deepEqual(preview1.plans[0]?.outputs, ['report.html'])
       assert.equal(preview1.plans[0]?.willRemoveDir, false)
 
       const empty = await createConversation(url, null, '没产出')
-      const emptyDir = join(workRoot, `chat-${empty}`)
+      const emptyDir = empty.dir
       await mkdir(join(emptyDir, '.agentdeck'), { recursive: true })
       await writeFile(join(emptyDir, '.agentdeck', 'x.md'), 'x', 'utf8')
       const preview2 = (await (
-        await fetch(`${url}/api/conversations/${empty}/delete-preview`)
+        await fetch(`${url}/api/conversations/${empty.id}/delete-preview`)
       ).json()) as { plans: PlanView[] }
       assert.equal(preview2.plans[0]?.willRemoveDir, true)
 
       // 真删：按预告的结局收场
       const del = (await (
-        await fetch(`${url}/api/conversations/${empty}`, { method: 'DELETE' })
+        await fetch(`${url}/api/conversations/${empty.id}`, { method: 'DELETE' })
       ).json()) as { workDirCleanup: { dirs: Array<{ dirRemoved: boolean }> } }
       assert.equal(del.workDirCleanup.dirs[0]?.dirRemoved, true)
       assert.equal(await exists(emptyDir), false)
@@ -298,7 +307,7 @@ describe('HTTP：预告 + 真删', () => {
   test('★★★ 另一个对话把它当 workDir ⇒ 预告点名 + 真删时一个字节都不动', async () => {
     await withDaemon(async ({ url, workRoot }) => {
       const owner = await createConversation(url, null, '被删的')
-      const ownerDir = join(workRoot, `chat-${owner}`)
+      const ownerDir = owner.dir
       // 使用者报的那种情形：B 把 workDir 填成了 A 的自动目录
       const user = await createConversation(url, ownerDir, '引用它的')
       await mkdir(join(ownerDir, '.agentdeck'), { recursive: true })
@@ -306,17 +315,17 @@ describe('HTTP：预告 + 真删', () => {
       await writeFile(join(ownerDir, 'a.md'), 'x', 'utf8')
 
       const preview = (await (
-        await fetch(`${url}/api/conversations/${owner}/delete-preview`)
+        await fetch(`${url}/api/conversations/${owner.id}/delete-preview`)
       ).json()) as { plans: PlanView[] }
       assert.equal(preview.plans[0]?.exists, true)
       assert.deepEqual(
         preview.plans[0]?.sharedWith.map((u) => u.id),
-        [user],
+        [user.id],
       )
       assert.ok(preview.plans[0]?.skipped?.includes('引用它的'))
 
       const del = (await (
-        await fetch(`${url}/api/conversations/${owner}`, { method: 'DELETE' })
+        await fetch(`${url}/api/conversations/${owner.id}`, { method: 'DELETE' })
       ).json()) as {
         workDirCleanup: {
           dirs: Array<{ dirRemoved: boolean; removed: string[]; skipped: string | null }>
@@ -332,33 +341,33 @@ describe('HTTP：预告 + 真删', () => {
   test('★★★ 使用者的原始顺序：先删 A、再删 B，第二次才把 A 那间空屋删掉（D376）', async () => {
     await withDaemon(async ({ url, workRoot }) => {
       const a = await createConversation(url, null, 'A')
-      const aDir = join(workRoot, `chat-${a}`)
+      const aDir = a.dir
       // 使用者报的现场：B 把 workDir 填成了 A 的自动目录，目录里一个文件都没有
       const b = await createConversation(url, aDir, 'B')
       await mkdir(aDir, { recursive: true })
 
       // ① 删 A：B 还在用 ⇒ 目录留着
       const previewA = (await (
-        await fetch(`${url}/api/conversations/${a}/delete-preview`)
+        await fetch(`${url}/api/conversations/${a.id}/delete-preview`)
       ).json()) as { plans: PlanView[] }
       assert.equal(previewA.plans[0]?.willRemoveDir, false)
       assert.deepEqual(
         previewA.plans[0]?.sharedWith.map((u) => u.id),
-        [b],
+        [b.id],
       )
-      await fetch(`${url}/api/conversations/${a}`, { method: 'DELETE' })
+      await fetch(`${url}/api/conversations/${a.id}`, { method: 'DELETE' })
       assert.equal(await exists(aDir), true)
 
       // ② 删 B：它的 workDir 虽然**不是 null**，但那是平台起的名字 ⇒ 空屋该删
       const previewB = (await (
-        await fetch(`${url}/api/conversations/${b}/delete-preview`)
+        await fetch(`${url}/api/conversations/${b.id}/delete-preview`)
       ).json()) as { auto: boolean; plans: PlanView[] }
       assert.equal(previewB.plans[0]?.exists, true)
       assert.equal(previewB.plans[0]?.willRemoveDir, true, 'D376：这是平台起的名字，空屋该删')
       assert.equal(previewB.plans[0]?.skipped, null, '不许再说"你自己指定的，不会被删"')
 
       const del = (await (
-        await fetch(`${url}/api/conversations/${b}`, { method: 'DELETE' })
+        await fetch(`${url}/api/conversations/${b.id}`, { method: 'DELETE' })
       ).json()) as { workDirCleanup: { dirs: Array<{ dirRemoved: boolean }> } }
       assert.equal(del.workDirCleanup.dirs[0]?.dirRemoved, true)
       assert.equal(await exists(aDir), false)
@@ -373,21 +382,26 @@ describe('HTTP：预告 + 真删', () => {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ title: '还在的任务' }),
         })
-      ).json()) as { issue: { id: string } }
-      const issueId = issue.issue?.id ?? (issue as unknown as { id: string }).id
+      ).json()) as { id: string; workDir: string | null }
+      const issueId = issue.id
       assert.ok(issueId, `建任务失败：${JSON.stringify(issue)}`)
-      const issueDir = join(workRoot, `issue-${issueId}`)
+      // ★ D496：任务的家也在建的那一刻分配好并落库（`issue-<时间戳>`）
+      const issueDir = issue.workDir
+      assert.ok(
+        typeof issueDir === 'string' && issueDir.startsWith(join(workRoot, 'issue-')),
+        `任务目录应当是平台形状：${String(issueDir)}`,
+      )
       await mkdir(issueDir, { recursive: true })
 
       const id = await createConversation(url, issueDir, '借任务目录的对话')
       const preview = (await (
-        await fetch(`${url}/api/conversations/${id}/delete-preview`)
+        await fetch(`${url}/api/conversations/${id.id}/delete-preview`)
       ).json()) as { plans: PlanView[] }
       assert.deepEqual(
         preview.plans[0]?.sharedWith.map((u) => u.title),
         ['还在的任务'],
       )
-      await fetch(`${url}/api/conversations/${id}`, { method: 'DELETE' })
+      await fetch(`${url}/api/conversations/${id.id}`, { method: 'DELETE' })
       assert.equal(await exists(issueDir), true)
     })
   })
@@ -400,7 +414,7 @@ describe('HTTP：预告 + 真删', () => {
     await withDaemon(async ({ url }) => {
       const id = await createConversation(url, userRepo)
       const res = (await (
-        await fetch(`${url}/api/conversations/${id}`, { method: 'DELETE' })
+        await fetch(`${url}/api/conversations/${id.id}`, { method: 'DELETE' })
       ).json()) as {
         workDirCleanup: { auto: boolean; dirs: Array<{ skipped: string | null }> }
       }

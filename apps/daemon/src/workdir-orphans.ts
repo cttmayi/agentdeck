@@ -40,14 +40,26 @@
  * `report-` / `agent-draft-` 是退场或占位的 subject，真机上 0 个。列一堆判不准的
  * 目录，比不列更糟。
  *
- * id 必须是 ULID 形状：目录名是拼进文件系统的，删动作又是递归的，
- * 所以这里宁可窄——手搓的 `chat-我的草稿` 不会被当成"可以删的孤儿"。
+ * 名字尾巴认两种形状：`<前缀>-<ULID>`（D496 之前）与 `<前缀>-<17 位时间戳>`（D496 起）。
+ * 目录名是拼进文件系统的、删动作又是递归的，所以这里宁可窄——手搓的
+ * `chat-我的草稿` 不会被当成"可以删的孤儿"。
+ *
+ * ★★ D496：**判据从"解名字查 id"改成"活跃集合"**。时间戳名字里没有 id，解不出
+ *   所有者；而"这间屋还有人用吗"这件事本来就有更准的答案——服务器那边把所有对话
+ *   与任务**记录的目录**算成一份集合传进来（`usedDirs`）。所以：
+ *     · `chat-<时间戳>` / `issue-<时间戳>`：只看集合；
+ *     · 老形状（ULID）：集合 ∪ 老判据（名字里有 id 就再查一次实体在不在）——
+ *       两票都要否，宽一点更安全（多留一个目录的成本远小于删错）。
  */
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 
+import { ULID_NAME_RE, WORK_DIR_STAMP_RE } from './workdir.ts'
+
 /** ULID：26 位 Crockford base32（大小写都收，统一转大写比对）。 */
-const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
+const ULID_RE = ULID_NAME_RE
+/** D496 起分配的目录尾巴：本地时间到毫秒（17 位数字）。 */
+const STAMP_RE = WORK_DIR_STAMP_RE
 
 /**
  * 前缀 → 所有者（理由见文件头）。`owner` 决定用哪个查询判"还在不在"。
@@ -68,8 +80,11 @@ export interface WorkDirOrphan {
   /** 绝对路径 */
   path: string
   kind: Kind
-  /** 前缀后面那一段 id（原样，不改大小写） */
-  id: string
+  /**
+   * 前缀后面那一段 id（原样，不改大小写）。
+   * ⚠️ D496 起分配的名字是时间戳，**里面没有 id** ⇒ 这种条目是 `null`。
+   */
+  id: string | null
   /** 目录内所有普通文件的字节数之和（不含目录自身） */
   bytes: number
   /** 普通文件个数 */
@@ -108,13 +123,15 @@ const MAX_FILES = 20_000
  *   而 `skill` 不是我们认的前缀 ⇒ 那批目录会**静默地一个都不列**（D378 之前正是
  *   这么漏掉的）。所以按**已知前缀**逐个试，长的先试。
  */
-function splitName(name: string): { kind: Kind; id: string } | null {
+function splitName(name: string): { kind: Kind; id: string | null; tail: string } | null {
   for (const prefix of KINDS_BY_LENGTH) {
     const head = `${prefix}-`
     if (!name.startsWith(head)) continue
-    const id = name.slice(head.length)
-    if (!ULID_RE.test(id)) continue
-    return { kind: prefix, id }
+    const tail = name.slice(head.length)
+    // 时间戳名：没有 id 可解，所有者只能靠活跃集合判（D496）
+    if (STAMP_RE.test(tail)) return { kind: prefix, id: null, tail }
+    if (!ULID_RE.test(tail)) continue
+    return { kind: prefix, id: tail, tail }
   }
   return null
 }
@@ -211,10 +228,11 @@ export async function scanWorkDirOrphans(args: {
   for (const name of dirNames) {
     const parsed = splitName(name)
     if (!parsed) continue
-    // 实体还在 ⇒ 它是那个对话/任务的工作目录，不是孤儿
-    if (await entityExists(args.store, parsed.kind, parsed.id)) continue
-    // ★ D375：别的对话把它当工作目录 ⇒ 也不是孤儿
+    // ★ D375 / D496：还有活着的对话或任务把它当工作目录 ⇒ 不是孤儿
+    //   （时间戳名字只能靠这一票；老名字还有下面那一票）
     if (used.has(resolve(join(workRoot, name)))) continue
+    // 老形状：名字里有 id，再查一次那个实体在不在（两票都否才算孤儿）
+    if (parsed.id !== null && (await entityExists(args.store, parsed.kind, parsed.id))) continue
     const path = join(workRoot, name)
     const size = await dirSize(path)
     if (size.truncated) truncated = true
@@ -298,12 +316,12 @@ export async function removeWorkDirOrphans(args: {
       out.refused.push({ name: raw, why: '不是普通目录' })
       continue
     }
-    if (await entityExists(args.store, parsed.kind, parsed.id)) {
+    if (parsed.id !== null && (await entityExists(args.store, parsed.kind, parsed.id))) {
       out.refused.push({ name: raw, why: `${KINDS[parsed.kind].label}还在，不是孤儿` })
       continue
     }
     if (used.has(path)) {
-      out.refused.push({ name: raw, why: '还有对话把它当自己的工作目录' })
+      out.refused.push({ name: raw, why: '还有对话或任务把它当自己的工作目录' })
       continue
     }
     const size = await dirSize(path)

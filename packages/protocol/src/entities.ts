@@ -916,6 +916,20 @@ export const Issue = z.object({
     ])
     .nullable()
     .default(null),
+  /**
+   * 这个任务的工作目录（D496）。
+   *
+   * 与 `Conversation.workDir` 同一个口径，只是晚了一轮才加：D27 起任务的目录是
+   * **按 id 推导**的（`<workRoot>/issue-<任务 id>`），所以这个字段一直不存在。
+   * D496 把自动目录的名字从 id 换成"创建时间到毫秒"之后，名字**推导不回来**了，
+   * 于是改成在建任务的那一刻分配好、写进记录（与对话一致）。
+   *
+   * ⚠️ `null` = 老记录（加字段之前落的盘）：那种任务的目录仍按 id 推导成
+   *    `issue-<ULID>`，磁盘上原本就长这样，不迁移。新记录恒非 null。
+   * ⚠️ 一条 run 仍然可以带**自己**的 `workDir`（定时任务/编排发起时填的那个），
+   *    优先级高于这里——那是"这一次换个地方干"，不是改这个任务的家。
+   */
+  workDir: z.string().nullable().default(null),
 })
 export type Issue = z.infer<typeof Issue>
 

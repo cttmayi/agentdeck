@@ -884,7 +884,7 @@ export interface Conversation {
    */
   skillIds?: string[]
   title: string
-  /** `null` = 让平台分配（`<workRoot>/chat-<对话 id>`）。 */
+  /** `null` = 让平台分配（D496 起是 `<workRoot>/chat-<创建时间到毫秒>`，建的时候才知道）。 */
   workDir: string | null
   createdAt: number
   updatedAt: number

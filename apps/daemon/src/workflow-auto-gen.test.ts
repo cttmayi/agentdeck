@@ -106,8 +106,14 @@ describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到�
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ agentId: maker.id, text: '' }),
         })
-      ).json()) as { conversation: { id: string } }
+      ).json()) as { conversation: { id: string; workDir: string | null } }
       const convId = created.conversation.id
+      /*
+       * ★ D496：目录名是创建时间戳，**拼不出来**——用接口回给的那个。
+       *   （改名前这里写的是 `join(workRoot, `chat-${convId}`)`。）
+       */
+      const convDir = created.conversation.workDir
+      assert.ok(convDir, '对话必须带一个工作目录（D496 之后自动目录也落库）')
       const turn = await fetch(`${daemon.url}/api/conversations/${convId}/turns`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -116,7 +122,7 @@ describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到�
       assert.equal(turn.status, 202, '这一轮要真的跑起来（假后端）')
 
       // ① 资料落盘到工作目录
-      const workDir = join(workRoot, `chat-${convId}`)
+      const workDir = convDir
       const seeded = join(workDir, 'material', 'orchestration')
       assert.ok(existsSync(join(seeded, 'api.md')), 'material/orchestration/api.md 要落盘')
       assert.ok(existsSync(join(seeded, 'api-version.json')), 'api-version.json 要落盘')

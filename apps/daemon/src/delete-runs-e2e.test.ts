@@ -264,6 +264,7 @@ describe('DELETE /api/issues/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       source: null,
+      workDir: null,
     })
     await daemon.store.insertComment({
       id: 'c-del' as never,
@@ -363,6 +364,7 @@ describe('DELETE /api/issues/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       source: null,
+      workDir: null,
     })
 
     const get = async (path: string): Promise<{ users: Array<{ kind: string; title: string }> }> =>
@@ -407,6 +409,8 @@ describe('DELETE /api/issues/:id', () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         source: null,
+        // 老记录形状（workDir 为 null）⇒ 目录按 id 推导成 `issue-<ULID>`，正是本测试要的
+        workDir: null,
       })
     }
     const outDir = join(workRoot, `issue-${withOutput}`)
@@ -451,6 +455,7 @@ describe('DELETE /api/issues/:id', () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         source: null,
+        workDir: null, // 老记录形状：目录按 id 推导成 `issue-<ULID>`
       })
     }
     const sharedDir = join(workRoot, `issue-${ownerIssue}`)
@@ -519,6 +524,7 @@ describe('DELETE /api/issues/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       source: null,
+      workDir: null,
     })
     const res = await del('/api/issues/i-other')
     assert.equal(res.status, 404)

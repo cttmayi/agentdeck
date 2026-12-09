@@ -293,3 +293,68 @@ describe('HTTP 接口：GET 清单 + POST 删除', () => {
     }
   })
 })
+
+/**
+ * ★★ D496：**新名字（时间戳）也能判、也必须判对**。
+ *
+ * 时间戳名字里没有对象 id，所以"这间屋还有人用吗"只能靠**活跃集合**（服务器把每个
+ * 对话/任务记录的目录算成一份传进来）。这一组挡的是两种相反的错：
+ *   · 把**还在用**的目录列成孤儿 ⇒ 清单劝人删掉别人的家（最坏）；
+ *   · 把**已经不在了**的目录漏掉 ⇒ 清单少列，使用者以为清完了。
+ */
+describe('★★ D496：时间戳名字（没有 id，只能按活跃集合判）', () => {
+  /*
+   * ⚠️ 用**自己的** workRoot：上面那些用例共用文件级的那一个，且它们留下的目录
+   *    会混进清单（第一次写这组时就撞上了，报"多了 5 个 ULID 名字"）。
+   */
+  async function withRoot(fn: (root: string) => Promise<void>): Promise<void> {
+    const root = await makeTempDir('orphans-stamp')
+    try {
+      await fn(root)
+    } finally {
+      await cleanup(root)
+    }
+  }
+
+  test('在活跃集合里的不列；不在的列出来（id 为 null，形状仍然认）', async () => {
+    await withRoot(async (root) => {
+      const liveStamp = '20261210003434512'
+      const deadStamp = '20261210010101999'
+      const liveDir = join(root, `chat-${liveStamp}`)
+      await mkdir(liveDir, { recursive: true })
+      await writeFile(join(liveDir, 'a.md'), 'xxxxxxxxxxxx', 'utf8')
+      const deadDir = join(root, `issue-${deadStamp}`)
+      await mkdir(deadDir, { recursive: true })
+      await writeFile(join(deadDir, 'b.md'), 'xxx', 'utf8')
+
+      const scan = await scanWorkDirOrphans({ workRoot: root, store, usedDirs: [liveDir] })
+      assert.deepEqual(
+        scan.items.map((i) => i.name),
+        [`issue-${deadStamp}`],
+        '活跃集合里的那间屋不许出现在清单里',
+      )
+      const row = scan.items[0]
+      assert.equal(row?.kind, 'issue')
+      assert.equal(row?.id, null, '时间戳名字里没有 id —— 这里如实是 null，不许瞎填')
+      assert.equal(row?.bytes, 3)
+    })
+  })
+
+  test('★ 删除闸同样认活跃集合：还在用的拒掉，且拒因说得出口', async () => {
+    await withRoot(async (root) => {
+      const stamp = '20261210020304567'
+      const dir = join(root, `chat-${stamp}`)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'keep.md'), 'x', 'utf8')
+      const out = await removeWorkDirOrphans({
+        workRoot: root,
+        names: [`chat-${stamp}`],
+        store,
+        usedDirs: [dir],
+      })
+      assert.deepEqual(out.deleted, [])
+      assert.match(out.refused[0]?.why ?? '', /还有对话或任务把它当自己的工作目录/)
+      assert.ok(await readdir(root).then((xs) => xs.includes(`chat-${stamp}`)), '目录必须还在')
+    })
+  })
+})

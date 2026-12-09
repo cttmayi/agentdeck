@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   ALL_KINDS,
   BLOCK_LABELS,
@@ -252,7 +252,7 @@ import {
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
-import { isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
+import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
 import { expandSlash, matchSlashCommand, slashCommandList } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
@@ -1487,12 +1487,28 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 两个来源：
    *   · 现在算出来的那个（`resolveWorkDir`，与出 run 时同一个函数）；
    *   · 历史 root：`workRoot` 换过（升级 / 换机器）时老目录在别处，最后一条 run 记录里记着它。
-   *     只认**名字形状与这个对话对得上**的（`chat-<对话 id>`）——那是平台起的名字，
-   *     换成别的一律不碰。
+   *     只认**名字是平台起的**（`chat-<ULID>` 或 D496 起的 `chat-<时间戳>`）——
+   *     换成别的一律不碰。（D496 之前这里要求"名字 == `chat-<本对话 id>`"，
+   *     新名字里没有 id，那条等式对它们永远不成立。）
    *
    * `auto` = 这个目录是**平台自己分配**的（`workDir` 为 null，或恰好等于默认路径）。
    * 只有这种目录才允许"清空即删"。
    */
+  /**
+   * ★★ D496：一条**新记录**的工作目录——有显式的就用它，没有就当场分配。
+   *
+   * 分配必须发生在**建记录的那一刻**（而不是等第一次 run）：D496 把自动目录的名字从
+   * "对象 id"换成"创建时间到毫秒"之后，名字**推导不回来**了，所以路径只能记在记录上。
+   * 反过来说，"这条任务/对话在哪儿干活"从此是一个**存下来的事实**，不再是每次现算的
+   * 结论——换个 `--work-root` 也不会让老记录的目录突然飘到别处。
+   *
+   * 为什么显式的那个也要记：定时任务「非 fresh」那几档是**故意续上一次的屋子**的
+   * （每次触发都建新任务，续的是上下文所在的那间屋）。那种情况下记录里若不写它，
+   * 记录说的目录与 run 真正用的目录就是两个地方——查起来会以为"目录被换掉了"。
+   */
+  const issueWorkDirFor = async (explicit: string | null, now: number): Promise<string> =>
+    explicit ?? (await allocateWorkDir({ workRoot, subjectType: 'issue', now })).path
+
   const chatWorkDirsOf = async (
     conversation: Conversation,
   ): Promise<Array<{ dir: string; auto: boolean }>> => {
@@ -1513,9 +1529,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const lastTurn = await store.lastChatTurnWithRun(conversation.id).catch(() => null)
       const lastRun = lastTurn?.runId ? await store.getRun(lastTurn.runId).catch(() => null) : null
       const ranDir = lastRun?.workDir
-      // 历史 root：只认名字形状与这个对话对得上的那种（换过 work-root 时才会出现）
-      if (ranDir && basename(ranDir) === `chat-${conversation.id}` && ranDir !== dir) {
-        out.push({ dir: ranDir, auto: isPlatformAllocatedWorkDir(ranDir, workRoot) })
+      /*
+       * 历史 root：换过 `--work-root`（升级 / 换机器）时老目录在别处，最后一条 run
+       * 记着它。认它的判据是**名字形状是平台起的**（`chat-<ULID>` 或 `chat-<时间戳>`），
+       * 而不再要求"等于 `chat-<本对话 id>`"——D496 之后名字里已经没有 id 了，
+       * 那条等式对新记录永远不成立。
+       * 会不会因此把**别人的家**算进来？不会：`workDirUsersOf` 会把"另一个对话把它
+       * 当自己的工作目录"如实报成 `sharedWith`，那种目录一个字节都不会动。
+       */
+      if (ranDir && ranDir !== dir && isPlatformAllocatedWorkDir(ranDir, workRoot)) {
+        out.push({ dir: ranDir, auto: true })
       }
     }
     return out
@@ -1541,19 +1564,44 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         ),
       )
     }
+    /*
+     * ★★ D496：**任务也要收进来**。改之前孤儿判据靠"从目录名里解出 id，再查这个实体
+     *   还在不在"——任务那一支就是那样护住的。现在新目录名是时间戳（里面没有 id），
+     *   那条判据对它们失效，只剩"这份活跃集合"能说明"这间屋还有人用"。
+     *   漏掉任务的后果是**清单劝人删掉一个还在用的任务目录**，所以在这里补齐。
+     */
+    for (const issue of (await store.listIssues({ workspaceId, limit: 10_000 }).catch(() => null))
+      ?.items ?? []) {
+      set.add(
+        resolve(
+          resolveWorkDir({
+            requested: issue.workDir,
+            subject: { type: 'issue', id: issue.id },
+            fallbackId: issue.id as string,
+            workRoot,
+          }).path,
+        ),
+      )
+    }
     return [...set]
   }
 
   /**
-   * 这个任务**实际用到**哪些目录（D380/D383）：默认的 `issue-<id>` + 它名下每条 run 的
-   * `workDir`（**可能不是它自己的目录**——使用者那个任务唯一那条 run 就落在另一个任务的
-   * 自动目录里；这就是"目录被别的任务复用"的来源）。
+   * 这个任务**实际用到**哪些目录（D380/D383）：它自己的目录（D496 起存在记录里，
+   * 老记录按 `issue-<id>` 推导）+ 它名下每条 run 的 `workDir`（**可能不是它自己的目录**
+   * ——使用者那个任务唯一那条 run 就落在另一个任务的自动目录里；这就是"目录被别的任务
+   * 复用"的来源）。
    */
   const issueWorkDirsOf = async (issue: Issue): Promise<string[]> => {
     const dirs = new Set<string>()
     dirs.add(
-      resolveWorkDir({ subject: { type: 'issue', id: issue.id }, fallbackId: issue.id as string, workRoot })
-        .path,
+      resolveWorkDir({
+        // ★ D496：新任务把目录记在记录里；老任务（workDir 为 null）照旧按 id 推导
+        requested: issue.workDir,
+        subject: { type: 'issue', id: issue.id },
+        fallbackId: issue.id as string,
+        workRoot,
+      }).path,
     )
     const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
     for (const run of page?.items ?? []) {
@@ -1639,10 +1687,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 只靠 run 找不够——一条 run 都还没跑过的任务也有自己的目录（`ensureWorkDir`
      * 在受理时就建了），它照样算"有人在用"。
      */
-    const issueIdOf = /^issue-([0-9A-HJKMNP-TV-Z]{26})$/i.exec(basename(dir))?.[1]
-    if (issueIdOf && issueIdOf !== exclude.issueId) {
-      const issue = await store.getIssue(issueIdOf as Issue['id']).catch(() => null)
-      if (issue && issue.workspaceId === workspaceId) push(issue.id as string, issue.title, 'issue')
+    /*
+     * ⚠️ D496：这里原来是 `/^issue-(<ULID>)$/` 解出 id 再查任务。新目录名是时间戳
+     *   （里面没有 id），那条正则对新任务永远不成立——所以改成**按记录比对**：
+     *   每个任务解析出它自己的目录，和这个路径比。老任务仍走 id 推导那一支，
+     *   同一个循环里两种形状都覆盖。
+     */
+    for (const issue of (await store.listIssues({ workspaceId, limit: 10_000 }).catch(() => null))
+      ?.items ?? []) {
+      if (issue.id === exclude.issueId) continue
+      const issueDir = resolveWorkDir({
+        requested: issue.workDir,
+        subject: { type: 'issue', id: issue.id },
+        fallbackId: issue.id as string,
+        workRoot,
+      }).path
+      if (resolve(issueDir) === resolve(dir)) push(issue.id as string, issue.title, 'issue')
     }
     return users
   }
@@ -5125,6 +5185,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         createdAt: now,
         updatedAt: now,
         source: null,
+        // ★ D496：这条任务的家当场定下来（`issue-<本地时间到毫秒>`）并记在记录里
+        workDir: await issueWorkDirFor(null, now),
       }
       await store.insertIssue(issue)
       sendJson(res, 201, issue)
@@ -5675,6 +5737,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        */
       const title = prompt.split('\n')[0]!.slice(0, 80) || wf.name
       const now = Date.now()
+      // ★ D496：这一次运行要用哪个目录（显式给的优先），并把它记成这条任务的家
+      const fireWorkDir = await issueWorkDirFor(
+        typeof body.workDir === 'string' && body.workDir.trim() !== '' ? body.workDir.trim() : null,
+        now,
+      )
       const issue: Issue = {
         id: ulid() as Issue['id'],
         workspaceId,
@@ -5687,13 +5754,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         createdAt: now,
         updatedAt: now,
         source: { kind: 'workflow', workflowId: wf.id, workflowName: wf.name },
+        workDir: fireWorkDir,
       }
       await store.insertIssue(issue)
-      const run = await startWorkflowRunForIssue(
-        wf,
-        issue,
-        typeof body.workDir === 'string' && body.workDir.trim() !== '' ? body.workDir.trim() : null,
-      )
+      const run = await startWorkflowRunForIssue(wf, issue, fireWorkDir)
       sendJson(res, 201, { run, issueId: issue.id })
       return
     }
@@ -5753,8 +5817,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           updatedAt: Date.now(),
         })
       }
+      // ★ D496：没显式指定就用**这条任务自己的目录**（记录里那个），不再现算
       const workDir =
-        typeof body.workDir === 'string' && body.workDir.trim() !== '' ? body.workDir.trim() : null
+        typeof body.workDir === 'string' && body.workDir.trim() !== ''
+          ? body.workDir.trim()
+          : issue.workDir
       const run = await startWorkflowRunForIssue(wf, issue, workDir)
       sendJson(res, 201, { run, issueId: issue.id })
       return
@@ -6910,6 +6977,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           if (!skillIds.includes(raw as SkillId)) skillIds.push(raw as SkillId)
         }
       }
+      /*
+       * ★★ D496：**这个对话的家在开门那一刻就定下来**（`chat-<本地时间到毫秒>`），
+       * 不填就当场分配并写进记录。以前是 null = 每次按 id 现算，那也是它能"换一种
+       * 名字方案"的唯一障碍（名字一旦推导不回来，就必须存下来）。
+       */
+      const chatWorkDir =
+        typeof body.workDir === 'string' && body.workDir.trim() !== ''
+          ? body.workDir.trim()
+          : (await allocateWorkDir({ workRoot, subjectType: 'conversation', now })).path
       const conversation: Conversation = {
         id: ulid() as ConversationId,
         workspaceId,
@@ -6922,10 +6998,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             : text === ''
               ? ''
               : titleFromText(text),
-        workDir:
-          typeof body.workDir === 'string' && body.workDir.trim() !== ''
-            ? body.workDir.trim()
-            : null,
+        workDir: chatWorkDir,
         createdAt: now,
         updatedAt: now,
         lastTurnAt: null,
@@ -7288,8 +7361,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             return
           }
           const dir = typeof body.workDir === 'string' ? body.workDir.trim() : ''
-          // ★ 明确区分两个意思：`null` = 「让平台分配」（回到 `chat-<对话 id>`），
-          //   空串 = 调用方搞错了。收下空串会得到一个"设了但等于没设"的目录。
+          // ★ 明确区分两个意思：`null` = 「让平台分配」，空串 = 调用方搞错了。
+          //   收下空串会得到一个"设了但等于没设"的目录。
           if (typeof body.workDir === 'string' && dir === '') {
             sendJson(res, 400, {
               error: 'workDir 不能是空串。要回到平台分配就传 null。',
@@ -7297,7 +7370,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             })
             return
           }
-          patch.workDir = typeof body.workDir === 'string' ? dir : null
+          /*
+           * ★★ D496：`null` 不再是"记成 null、以后按 id 推导"——那会把它送回
+           *   `chat-<对话 id>`（D496 之前的形状），而这个对话本来是另一间屋，
+           *   于是"恢复默认"变成了"换了一个谁都不认识的地方"。
+           *   现在当场分配一间新的时间戳目录：**平台分配**的意思就是"平台给一间屋"。
+           */
+          patch.workDir =
+            typeof body.workDir === 'string'
+              ? dir
+              : (await allocateWorkDir({ workRoot, subjectType: 'conversation', now: Date.now() }))
+                  .path
         }
         const next = await store.updateConversation(id, patch)
         if (!next) {
@@ -8376,6 +8459,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               )?.workDir ?? null
           }
         }
+        // ★ D496：编排那一路同理——续来的目录（或当场新分配的）就是这条任务的家
+        const workflowIssueDir = await issueWorkDirFor(inherited, now)
         const issue: Issue = {
           id: ulid() as Issue['id'],
           workspaceId,
@@ -8388,9 +8473,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           createdAt: now,
           updatedAt: now,
           source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+          workDir: workflowIssueDir,
         }
         await store.insertIssue(issue)
-        await startWorkflowRunForIssue(wf, issue, inherited)
+        await startWorkflowRunForIssue(wf, issue, workflowIssueDir)
         pushScheduleRecord(s, {
           triggeredAt: now, runId: null, issueId: issue.id, status: 'triggered',
           note: `编排「${wf.name}」`,
@@ -8433,6 +8519,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //    标题固定 = 「任务名 - 第 N 次」（triggerCount+1 = 这次是第几次）；
       //    prompt 全文进 description（不再拆第一行当标题——第一行仍全文可见，
       //    agent 的 prompt 与改动前一致）。
+      /*
+       * ★ 工作目录（2026-11，使用者确认过语义）：**非 fresh 的两档都续"上一次的
+       *   那间屋子"**——显式设了目录就用显式的；没设时自动分配会按**新 issue**
+       *   给新目录（每次触发都建新 issue），会话上下文所在目录就断了，所以把上次
+       *   run 记着的 workDir 显式传下去（resolveWorkDir 的 requested 分支优先于
+       *   auto）。'fresh'（新启动）保持 D27：没设就当场分配一间新的。
+       * ⚠️ D496：算出来的这个目录同时写进 issue 记录——记录说的家与 run 真正用的
+       *   目录必须是同一个，两处各算一次迟早分叉。
+       */
+      const scheduleWorkDir = await issueWorkDirFor(
+        s.workDir ??
+          (s.resumeMode !== 'fresh' && s.lastRunId && lastRun?.workDir ? lastRun.workDir : null),
+        now,
+      )
       const issue: Issue = {
         id: ulid() as Issue['id'],
         workspaceId,
@@ -8446,20 +8546,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         updatedAt: now,
         // ★ 2026-11：来源 = 触发它的定时任务（任务列表按此分组显示）。
         source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+        workDir: scheduleWorkDir,
       }
       await store.insertIssue(issue)
 
       // ── 提交执行 run（组展开/校验/起进程全部由 submitRunRequest 完成）──
-      // ★ 工作目录（2026-11，使用者确认过语义）：**非 fresh 的两档都续"上一次的
-      //   那间屋子"**——显式设了目录就用显式的；没设时自动分配会按**新 issue**
-      //   给新目录（每次触发都建新 issue），会话上下文所在目录就断了，所以把上次
-      //   run 记着的 workDir 显式传下去（resolveWorkDir 的 requested 分支优先于
-      //   auto）。'fresh'（新启动）保持 D27：没设就自动分配。
-      const fireWorkDir =
-        s.workDir ??
-        (s.resumeMode !== 'fresh' && s.lastRunId && lastRun?.workDir
-          ? lastRun.workDir
-          : null)
       const out = await submitRunRequest({
         runId,
         kind: 'execute',
@@ -8469,8 +8560,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         prompt,
         // 2026-11：'resume' 续上上一次触发的会话（FR-CLI-06 同一机制：executor
         // 取上次 run 的 sessionId 按描述表决定是否恢复）；'fresh-same-dir' 是
-        // 新会话（不传 resumeFromRunId）但目录保持（上面 fireWorkDir 已处理）
-        ...(fireWorkDir ? { workDir: fireWorkDir } : {}),
+        // 新会话（不传 resumeFromRunId）但目录保持（就是上面算好的那间屋）
+        workDir: scheduleWorkDir,
         ...(s.resumeMode === 'resume' && s.lastRunId
           ? { resumeFromRunId: s.lastRunId as RunId }
           : {}),
@@ -8818,6 +8909,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         createdAt: now,
         updatedAt: now,
         source: null,
+        // ★ D496：这条任务的家当场定下来（与 /api/issues 同一条路）
+        workDir: await issueWorkDirFor(null, now),
       }
 
       // ── 身份：agent / 默认执行者（⚠️ 2026-11/S3：组退场，`groupId` 那一条没有了）──

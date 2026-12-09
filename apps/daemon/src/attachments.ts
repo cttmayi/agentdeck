@@ -188,7 +188,11 @@ function decodeAll(
 export async function writeAttachment(input: {
   workDir: string
   store: Store
-  /** ★ D347：引用那一路要用它算"原对话的工作目录"（`<workRoot>/chat-<id>`）。 */
+  /**
+   * ★ D347：引用那一路要用它算"原对话的工作目录"。
+   * ★ D496：读**记录里的** `conversation.workDir`（新对话恒非 null）；只有老记录才回落到
+   *   `<workRoot>/chat-<id>` 的推导。
+   */
   workRoot: string
   request: AttachmentRequest
 }): Promise<AttachmentResult> {

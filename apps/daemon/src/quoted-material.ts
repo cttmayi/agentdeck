@@ -294,7 +294,9 @@ export async function quotedMaterialPieces(
     const seen = new Set<number>()
     const turnBlocks: Array<{ seq: number; text: string }> = []
     /*
-     * ★ D347：原对话的工作目录——自己指定的就是它，没指定就是自动分配的 `chat-<id>`。
+     * ★ D347：原对话的工作目录——自己指定的就是它，没指定就是自动分配的那个。
+     * ★ D496：自动分配的那个现在**存在记录里**（`chat-<时间戳>`）；`workDir` 为 null
+     *   只可能是老记录，那种才回落到按 id 推导的 `chat-<id>`。
      *   与 `submitChatTurn` 用的是**同一个** `resolveWorkDir`（两处各算一次就会漂）。
      */
     const sourceConversation = await store.getConversation(ref.conversationId)
@@ -435,7 +437,10 @@ export async function writeQuotedMaterial(params: {
   workDir: string
   refs: readonly QuotedConversation[]
   store: Store
-  /** ★ D347：算"原对话的工作目录"要它（自动分配那条路是 `<workRoot>/chat-<id>`）。 */
+  /**
+   * ★ D347：算"原对话的工作目录"要它。
+   * ★ D496：自动分配那条路读的是记录里的 `workDir`（老记录才按 `<workRoot>/chat-<id>` 推导）。
+   */
   workRoot: string
 }): Promise<{ files: string[] }> {
   const { workDir, refs, store, workRoot } = params

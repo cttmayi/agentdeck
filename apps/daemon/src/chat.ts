@@ -176,8 +176,10 @@ async function lastResumableRun(
  * 那段文字里要写出工作目录（模型据此知道"它能不能动你的东西"），而
  * "写出来的目录"与"真的用的目录"必须是同一个。两处各算一次，迟早会分叉。
  *
- * `conversation.workDir` 为 null ⇒ 走 `resolveWorkDir` 的自动分配，得到
- * `<workRoot>/chat-<对话 id>`（`SUBJECT_PREFIX.conversation = 'chat'`）。
+ * ★ D496：新对话的 `workDir` **恒非 null**（建对话那一刻分配好 `chat-<时间戳>` 并落库，
+ * 这里 `requested` 直接就用它）。只有**老记录**（加字段之前落的盘）还是 null ——
+ * 那种走 `resolveWorkDir` 的自动分配，得到 `<workRoot>/chat-<对话 id>`，与其磁盘上的
+ * 老目录名字一致，不迁移。
  * ⚠️ 注意这里**不**传 `agentDefault`：聊天的目录是对话的属性，不是 agent 的。
  *    想让某个对话落在某个仓库里，就改这个对话的目录（界面上的那个输入框）。
  */

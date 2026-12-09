@@ -7,6 +7,7 @@ import { basename, dirname } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
+  allocateWorkDir,
   defaultWorkRoot,
   ensureWorkDir,
   fallbackWorkRoot,
@@ -14,6 +15,7 @@ import {
   migrateLegacyWorkRoot,
   resolveWorkDir,
   sanitizeIdPart,
+  workDirStamp,
 } from './workdir.ts'
 
 /**
@@ -492,6 +494,17 @@ describe('★★ D376：是不是平台分配的目录', () => {
     assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${ulid1.toLowerCase()}`), root), true)
   })
 
+  test('★ D496：时间戳名字同样算平台起的（两种形状都要认）', () => {
+    const stamp = workDirStamp(Date.UTC(2026, 11, 10, 0, 34, 0, 345))
+    assert.equal(stamp.length, 17)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${stamp}`), root), true)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `issue-${stamp}`), root), true)
+    // 位数不对就不是（少一位、多一位都算手搓的）
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${stamp.slice(0, 16)}`), root), false)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-${stamp}1`), root), false)
+    assert.equal(isPlatformAllocatedWorkDir(join(root, 'chat-2026-12-10'), root), false)
+  })
+
   test('★★★ 使用者的目录一律不算：别的名字 / 多一层 / 不在 workRoot 下', () => {
     assert.equal(isPlatformAllocatedWorkDir(join(root, 'my-project'), root), false)
     assert.equal(isPlatformAllocatedWorkDir(join(root, `chat-not-a-ulid`), root), false)
@@ -504,5 +517,74 @@ describe('★★ D376：是不是平台分配的目录', () => {
     assert.equal(isPlatformAllocatedWorkDir(root, root), false)
     // `..` 出去的不算
     assert.equal(isPlatformAllocatedWorkDir(join(root, '..', `chat-${ulid1}`), root), false)
+  })
+})
+
+/**
+ * ★★ D496：**自动目录叫"创建时间"**（本地时间到毫秒），所以它必须由时钟算得出来、
+ * 撞名时能自己退让。
+ *
+ * 使用者给的形状是 `chat-202612100034345`（15 位，到十分之一秒），拍板时改成**到毫秒**
+ * （17 位）：撞名率从"同一秒"降到"同一毫秒"，而那正是 `mkdir` 能兜住的粒度。
+ *
+ * 三条要钉住：
+ *   ① 形状（17 位数字、`YYYYMMDDHHMMSSmmm`、本地时间）——它既是给人读的，也是
+ *      `isPlatformAllocatedWorkDir` 的判据；
+ *   ② **撞了要退让**，而且退让的方向是往后挪一毫秒（不是加 `-2` 后缀：名字形状只有一种，
+ *      判据、孤儿扫描、界面显示都不用多认一种写法）；
+ *   ③ 分配**顺手把目录建出来**——撞名的判据就是 `mkdir` 的 `EEXIST`，而它同时是原子的。
+ */
+describe('★★ D496：自动目录名（创建时间到毫秒）', () => {
+  test('形状：17 位数字，本地时间 `YYYYMMDDHHMMSSmmm`', () => {
+    const local = new Date(2026, 11, 10, 0, 34, 5, 7) // 本地 2026-12-10 00:34:05.007
+    assert.equal(workDirStamp(local.getTime()), '20261210003405007')
+    // 毫秒进位不进错位（999 → 下一秒的 000）
+    const edge = new Date(2026, 0, 1, 23, 59, 59, 999)
+    assert.equal(workDirStamp(edge.getTime()), '20260101235959999')
+    assert.equal(workDirStamp(edge.getTime() + 1), '20260102000000000')
+  })
+
+  test('★ 分配：目录真的建出来，名字就是时间戳，并且是平台形状', async () => {
+    const root = await makeTempDir('alloc-basic')
+    try {
+      const now = Date.now()
+      const out = await allocateWorkDir({ workRoot: root, subjectType: 'conversation', now })
+      assert.equal(basename(out.path), out.name)
+      assert.equal(out.path, join(root, out.name))
+      assert.match(out.name, /^chat-\d{17}$/)
+      assert.equal(isPlatformAllocatedWorkDir(out.path, root), true)
+      assert.equal((await stat(out.path)).isDirectory(), true)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ 撞名 ⇒ 往后挪一毫秒（而不是加后缀），并且下一次就不会再撞', async () => {
+    const root = await makeTempDir('alloc-collide')
+    try {
+      const now = Date.now()
+      // 先手工占掉 now 那一毫秒
+      await mkdir(join(root, `chat-${workDirStamp(now)}`))
+      const out = await allocateWorkDir({ workRoot: root, subjectType: 'conversation', now })
+      assert.match(out.name, /^chat-\d{17}$/, '形状只有一种：不许退化成 `-2` 后缀')
+      assert.equal(out.name, `chat-${workDirStamp(now + 1)}`, '退让 = 毫秒 +1')
+      // 同一个 now 再分配一次：上一个已经被占了，继续往后挪
+      const again = await allocateWorkDir({ workRoot: root, subjectType: 'conversation', now })
+      assert.equal(again.name, `chat-${workDirStamp(now + 2)}`)
+      assert.notEqual(again.path, out.path, '两个对话绝不能落在同一间屋')
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('任务用 `issue-` 前缀（同一套分配，只是名字不同）', async () => {
+    const root = await makeTempDir('alloc-issue')
+    try {
+      const out = await allocateWorkDir({ workRoot: root, subjectType: 'issue', now: Date.now() })
+      assert.match(out.name, /^issue-\d{17}$/)
+      assert.equal(isPlatformAllocatedWorkDir(out.path, root), true)
+    } finally {
+      await cleanup(root)
+    }
   })
 })
