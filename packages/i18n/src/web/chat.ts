@@ -65,13 +65,13 @@ export const chatText = {
     en: 'Will use {agent} + {skill} — no executor has it, so this conversation carries it.',
   },
   'chat.noExecutor': { zh: '还没有执行者。先去「智能体」建一个。', en: 'No executor yet. Create one under Agents first.' },
-  /**
-   * ── 右栏底部那一栏「工作目录的文件」──
-   *
-   * 标题与树里的词条在 `files.ts` 里（那一栏的组件是任务页与聊天**共用**的），
-   * 这里只放聊天这一侧特有的几句：条数、刷新、以及这台 daemon 还没有那条接口。
+  /*
+   * ── 右栏「工作目录的文件」──
+   * 标题与树里的词条在 `files.ts` 里（那一栏的组件是任务页与聊天**共用**的）。
+   * ⚠️ 2026-12：`chat.filesCount`（"· {count} 项"）删掉了——那一栏改成右侧一列之后，
+   *   头部只留标题与两颗动作（使用者："头有点挤"）；条数写在**收起后的竖条**上，
+   *   直接是数字加在标题后面（`‹ 工作目录的文件 · 12`），不需要一条带占位符的词条。
    */
-  'chat.filesCount': { zh: '· {count} 项', en: '· {count} items' },
   // ★ 分批第 206 批：`chat.filesRefresh` 搬成了 `files.refresh`（聊天页与沉淀页同一颗按钮）。
   'chat.filesRunningHint': {
     zh: '它正在这个目录里干活——点「刷新」看现在的样子。',
@@ -590,7 +590,7 @@ export const chatText = {
   },
   /**
    * ★ 分批第 203 批：上传文件到这段对话的工作目录（`uploads/`）。与沉淀页同一个控件
-   * （`ChatComposer` 的 📎 / `FootFiles` 的拖拽），落点不同。
+   * （`ChatComposer` 的 📎 / 右栏「工作目录的文件」的拖拽），落点不同。
    */
   'chat.sendNotReady': {
     zh: '先输入内容；这一轮跑完之前不能再发',

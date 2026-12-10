@@ -6,12 +6,13 @@
   import EntityId from '../components/EntityId.svelte'
   import RunLog from '../components/RunLog.svelte'
   // ★ 分批第 194 批：气泡形状抽到 `@agentdeck/ui`（沉淀页共用同一份，见 ChatBubble 头注释）
-  // ★ 分批第 197 批：栏脚的折叠清单与输入条也抽成共享组件（沉淀页用同一份）
-  import { ChatBubble, ChatComposer, FootFiles } from '@agentdeck/ui/components'
+  // ★ 分批第 197 批：输入条抽成共享组件（`ChatComposer`）；2026-12 起「工作目录的文件」
+  //   不再用栏脚折叠面板，改用与任务页同一个 `WorkDirTree`（右侧一列）
+  import { ChatBubble, ChatComposer } from '@agentdeck/ui/components'
+  import WorkDirTree from '../components/WorkDirTree.svelte'
   import VoiceButton from '../components/VoiceButton.svelte'
   import { AUTO_SEND_SECONDS, shouldAutoSend, type VoiceOutputMode } from '../lib/auto-send.ts'
   import { paneResize } from '../lib/pane-resize.ts'
-  import WorkDirTree from '../components/WorkDirTree.svelte'
   import FileViewer from '../components/FileViewer.svelte'
   import DirPicker from '../components/DirPicker.svelte'
   import ChatMemoryTidy from '../components/ChatMemoryTidy.svelte'
@@ -154,7 +155,33 @@
   let draftPick: DraftPick = { agentId: '', skillId: '' }
   // ── 右栏底部那一栏「工作目录的文件」──
   /** 默认**收起**：头部那一行常驻并写出条数，值不值得点开由使用者判断。 */
-  let filesOpen = false
+  /**
+   * ★ 2026-12（使用者："我想要类似任务页中的『工作目录的文件』的样式"，随后又定了三件事：
+   *   头别挤、可以收起来/展开、附件三颗在右侧底部）：那一栏从**栏脚的折叠面板**改成
+   *   **右侧一列**，形状照任务页（`.result-grid` + `.col-head` + `WorkDirTree`）。
+   *
+   *   · 默认展开；`»` 收起成一条 2.25rem 的**竖条**（写着这一栏叫什么 + 几项），点它展开；
+   *   · 收/展记在 localStorage：它是"我这一屏怎么排"，与主题一样属于偏好，不该每次重开都忘；
+   *   · 附件三颗（引用对话 / 传文件 / 传目录）住**右栏底部**——栏里是"这个目录现在有什么"，
+   *     三颗是"再往里加点什么"，同一件事；右栏收起时它们落回输入条上方（加材料的入口不能消失）。
+   */
+  let filesRailOpen = true
+  const FILES_RAIL_KEY = 'agentdeck.chat.files-rail'
+  function readFilesRail(): boolean {
+    try {
+      return localStorage.getItem(FILES_RAIL_KEY) !== '0'
+    } catch {
+      return true
+    }
+  }
+  function setFilesRail(open: boolean): void {
+    filesRailOpen = open
+    try {
+      localStorage.setItem(FILES_RAIL_KEY, open ? '1' : '0')
+    } catch {
+      // 隐私模式存不上：本次会话仍然生效
+    }
+  }
   /** 手动「刷新」与"一轮跑完"都靠它触发重取（它进 reloadKey）。 */
   let filesTick = 0
   /** 顶层有几项——由 `WorkDirTree` 报上来（列表住在它那里）。 */
@@ -1156,8 +1183,22 @@
   $: if (activeTurns.length > 0) schedulePathVerify()
   /** 右栏有没有"可以说话的地方"：草稿态（还没说第一句）也算。 */
   $: activeOrDrafting = drafting || activeConversation !== null
+  /**
+   * 右栏这一刻的形态：
+   *   · `none`——不该出现（草稿态还没有目录 / 设置面板占着主区 / 旧 daemon 没这条接口）；
+   *   · `full`——展开（默认）；
+   *   · `tab`——收起成一条竖条（点它再展开）。
+   */
+  $: showFilesRail =
+    !chatSettingsOpen && activeConversation !== null && filesState !== 'hidden'
+      ? filesRailOpen
+        ? 'full'
+        : 'tab'
+      : 'none'
 
   onMount(() => {
+    /* 右栏收/展是显示偏好：记着上次的（与主题、栏宽同一个口径）。 */
+    filesRailOpen = readFilesRail()
     /*
      * ★ 2026-11（D135）：带着"跟某个内置生成者聊"的意图进来的（编排页「AI 生成…」）
      *   ⇒ **直接进起草态**，别再打开上一轮那个对话。
@@ -1902,6 +1943,8 @@
 
 <div
   class="split-layout"
+  class:with-files={showFilesRail !== 'none'}
+  class:files-collapsed={showFilesRail === 'tab'}
   data-list-key="chat"
   data-list-label={$t('shell.resizeList')}
   use:paneResize
@@ -2165,7 +2208,7 @@
         ★ 分批第 222 批（使用者定）：**工作目录的路径搬到栏脚那一栏的标题行右侧**。
         使用者：「顶上有一个「工作目录」的路径，我想统一移动到下面的「工作目录的文件」的右侧」。
         它属于"这一栏说的是哪个目录"，本来却挂在页头、隔着一整片消息区；现在两页共用一个位置
-        （`FootFiles` 的 `path`），本页传 `actualWorkDir`。
+        （现在住右栏那一条 `files-rail-path`），本页传 `actualWorkDir`。
       -->
         {/if}
       {/snippet}
@@ -2445,100 +2488,32 @@
         {/if}
       {/snippet}
       {#snippet foot()}
-        <!-- ★ 295 批：设置面板占着右栏时，栏脚（文件树 + 输入条）一起让位 -->
+        <!-- ★ 295 批：设置面板占着右栏时，栏脚（附件 + 输入条）一起让位 -->
         {#if !chatSettingsOpen}
-        {#if activeConversation !== null && filesState !== 'hidden'}
-        <FootFiles
-          title={$t('files.heading')}
-          count={filesCount > 0 ? $t('chat.filesCount', { count: filesCount }) : ''}
-          path={actualWorkDir ?? $t('chat.notRunYet')}
-          bind:open={filesOpen}
-          ondropfiles={(files) => void attachFiles(files, 'file')}
-          dropHint={$t('common.dropFilesHint')}
-          onreveal={actualWorkDir ? () => void revealWorkDir(actualWorkDir) : undefined}
-          revealLabel={$t('dirs.reveal')}
-          revealTitle={$t('dirs.revealTitle')}
-        >
-          <!--
-            ★★ D339：**附件入口紧跟「打开」**（使用者：「工作目录的『打开』后面，紧跟着
-            『引用对话』，现在换行了」）。三种 kind 同一组：引用对话 / 传文件 / 传目录。
-            ⚠️ 隐藏的文件输入放在这里，与按钮同源——不然"按钮在这、input 在别处"又要同步一次。
-          -->
-          {#snippet headEnd()}
+        <!--
+          ★ 2026-12：附件三颗的落点。
+
+          使用者定的顺序是三步：①「这些还是应该在右侧底部吧」→ ② 右栏可收/展 →
+          ③ 收起之后不能让"加材料"这件事消失。所以：
+            · 右栏**展开**时，三颗住右栏底部（栏里是"这个目录现在有什么"，它们是"再往里加点什么"）；
+            · 右栏**收起**时，它们落回输入条上方——同一个时刻只有一处，不是两处都能点。
+          ⚠️ 隐藏的文件输入跟着按钮走（`fileInput` / `dirInput` 与它们同源），
+             "按钮在这、input 在别处"是这仓库踩过的坑。
+        -->
+        {#if showFilesRail === 'tab'}
+          <div class="attach-fallback">
             <button type="button" class="btn btn--ghost" data-attach-quote disabled={attaching} onclick={openQuote}>
               {$t('chat.attachQuote')}
             </button>
-            <button
-              type="button"
-              class="btn btn--ghost"
-              data-attach-file
-              disabled={attaching}
-              onclick={() => fileInput?.click()}
-            >
+            <button type="button" class="btn btn--ghost" data-attach-file disabled={attaching} onclick={() => fileInput?.click()}>
               {attaching ? $t('chat.attaching') : $t('chat.attachFile')}
             </button>
-            <button
-              type="button"
-              class="btn btn--ghost"
-              data-attach-dir
-              disabled={attaching}
-              onclick={() => dirInput?.click()}
-            >
+            <button type="button" class="btn btn--ghost" data-attach-dir disabled={attaching} onclick={() => dirInput?.click()}>
               {$t('chat.attachDir')}
             </button>
-            <input
-              bind:this={fileInput}
-              type="file"
-              multiple
-              hidden
-              onchange={(e) => onPickedFiles(e as unknown as Event, 'file')}
-            />
-            <!-- `webkitdirectory`：目录靠它拿 `webkitRelativePath`（服务端按"目录名/子路径"落盘） -->
-            <input
-              bind:this={dirInput}
-              type="file"
-              webkitdirectory
-              multiple
-              hidden
-              onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')}
-            />
-          {/snippet}
-          {#snippet actions()}
-            {#if filesOpen && filesState === 'ready'}
-              <button type="button" class="btn btn--ghost" onclick={() => (filesTick += 1)}>
-                {$t('files.refresh')}
-              </button>
-              {#if runningTurn !== null}
-                <span class="faint fs-xs">{$t('chat.filesRunningHint')}</span>
-              {/if}
-            {/if}
-      {/snippet}
-          {#if filesState === 'unsupported'}
-            {#if filesOpen}
-              <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
-            {/if}
-          {:else}
-            <!--
-              ★ 树**一直挂着**（收起时只是藏起来），不随展开才挂载：
-                头部那一行要写出「N 项」，而条数只有树自己知道。收起时不显示、
-                但仍然取一次顶层——这一次请求换来的是"值不值得点开"这个判断，
-                而它正是默认收起这一档最需要的信息。
-              ⚠️ 用 `hidden` 而不是 `{#if}`：`{#if}` 会把它卸载掉，条数跟着没了。
-            -->
-            <div hidden={!filesOpen}>
-              <!-- ★ 分批第 227 批：这里原来有两句常驻说明（"它能改能删能新建"、"聊天不触发
-                   动作"）。删掉是因为**树自己已经把这两件事说得更准**：看得见的是文件、看得见
-                   `.agentdeck/` 里登记的条目，风险披露在**新建对话时设定目录的那张表单**上
-                   （那里才是"你要在这个目录里跑东西"这个决定发生的地方）。常驻文字读三遍就
-                   变成背景噪音，而占用的是树的位置。 -->
-              <WorkDirTree
-                base={`/api/conversations/${activeConversation?.id ?? ''}`}
-                reloadKey={filesReloadKey}
-                bind:count={filesCount}
-              />
-            </div>
-          {/if}
-        </FootFiles>
+            <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'file')} />
+            <input bind:this={dirInput} type="file" webkitdirectory multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')} />
+          </div>
         {/if}
         <!--
           ★ D463：正文里点开的文件（与文件树点文件名同一个去处）。
@@ -2704,6 +2679,104 @@
         {/if}
       {/snippet}
     </MainArea>
+
+    <!--
+      ══════════ 最右：「工作目录的文件」一列（2026-12）══════════
+      形状照**任务页**那一栏（`.result-grid` 的右列 + `.col-head` + `WorkDirTree`）——
+      两页同一个组件、同一套头部，不再一页折叠面板、一页右栏。
+
+      三条来自使用者的要求，逐条对上：
+        · 「头有点挤」⇒ 头部只有标题 + 两颗动作；**路径单独一行**（mono 小字、中间省略）；
+        · 「可以收起来和展开」⇒ `»` 收起成一条 2.25rem 的竖条（写着栏名 + 几项），点它展开；
+        · 「附件三颗在右侧底部」⇒ 住这一栏的底部（`margin-top: auto`），放不下自动折行。
+      ⚠️ 只有**展开**时才挂 `WorkDirTree`：收起成竖条时那一列只有 2.25rem 宽，
+         没有东西可列（条数由 `filesCount` 留着，竖条上照旧显示）。
+    -->
+    {#if showFilesRail !== 'none'}
+      <aside
+        class="files-rail"
+        class:collapsed={showFilesRail === 'tab'}
+        data-files-rail
+        title={$t('common.dropFilesHint')}
+        ondragover={(e) => { if (e.dataTransfer?.types.includes('Files') === true) e.preventDefault() }}
+        ondrop={(e) => {
+          e.preventDefault()
+          const files = [...((e.dataTransfer?.files ?? []) as unknown as File[])]
+          if (files.length > 0) void attachFiles(files, 'file')
+        }}
+      >
+        {#if showFilesRail === 'tab'}
+          <button
+            type="button"
+            class="files-tab"
+            data-files-rail-open
+            title={$t('files.railExpand')}
+            onclick={() => setFilesRail(true)}
+          >
+            <span class="files-tab-text ellipsis">‹ {$t('files.heading')}{filesCount > 0 ? ` · ${String(filesCount)}` : ''}</span>
+          </button>
+        {:else}
+          <div class="col-head">
+            <h4>{$t('files.heading')}</h4>
+            <div class="files-rail-acts">
+              <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
+                {$t('files.refresh')}
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-files-rail-close
+                title={$t('files.railCollapse')}
+                onclick={() => setFilesRail(false)}>»</button
+              >
+            </div>
+          </div>
+          <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
+            >{actualWorkDir ?? $t('chat.notRunYet')}</p
+          >
+          {#if runningTurn !== null}
+            <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
+          {/if}
+          {#if filesState === 'unsupported'}
+            <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
+          {:else}
+            <div class="files-rail-tree">
+              <WorkDirTree
+                base={`/api/conversations/${activeConversation?.id ?? ''}`}
+                reloadKey={filesReloadKey}
+                bind:count={filesCount}
+              />
+            </div>
+          {/if}
+          <!--
+            ⚠️ 顺序照 D339：「打开」**在最前**，三颗附件紧跟其后（使用者原话是"工作目录的
+               『打开』后面，紧跟着『引用对话』"）。这一条从栏脚搬到这里，顺序不变。
+          -->
+          <div class="files-rail-foot">
+            {#if actualWorkDir !== null}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-files-reveal
+                title={$t('dirs.revealTitle')}
+                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+              >
+            {/if}
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-quote disabled={attaching} onclick={openQuote}>
+              {$t('chat.attachQuote')}
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-file disabled={attaching} onclick={() => fileInput?.click()}>
+              {attaching ? $t('chat.attaching') : $t('chat.attachFile')}
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-dir disabled={attaching} onclick={() => dirInput?.click()}>
+              {$t('chat.attachDir')}
+            </button>
+            <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'file')} />
+            <input bind:this={dirInput} type="file" webkitdirectory multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')} />
+          </div>
+        {/if}
+      </aside>
+    {/if}
 
     <!--
       ★ D320：「引用其他对话」对话框。★ D337：确认之后**立刻**交给服务端落盘

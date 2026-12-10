@@ -458,6 +458,99 @@
   --accent-dim: #2e3a9e;
 }
 
+/* ══════════════ 聊天页右栏：「工作目录的文件」（2026-12） ══════════════ */
+/*
+ * 这一族（右栏 / 收起后的竖条 / 栏底 / 附件回落那一行）放在全局，与 `.guide-body`
+ * 同一个做法：**形状一处定义**，页面只决定"放什么、放在哪"。
+ *
+ * 为什么它是 `.split-layout` 的第 4 列而不是 `MainArea` 里面的一格：
+ *   · 它要**从栏头一直到底**（栏底那三颗附件与输入条同一高度区），而 `MainArea`
+ *     的正文与栏脚是分开的两块——塞进正文里它会在大约栏脚上面就断掉；
+ *   · 收起来时它是 2.25rem 的一条竖条，`.split-layout` 的列宽由这一栏自己决定，
+ *     不需要动 `pane-resize` 那套"列表栏多宽"的存档。
+ */
+.split-layout.with-files {
+  grid-template-columns:
+    var(--list-w, minmax(20rem, 26rem)) var(--grip-w, 0.375rem) minmax(0, 1fr)
+    var(--files-w, 20rem);
+}
+.split-layout.with-files.files-collapsed {
+  --files-w: 2.25rem;
+}
+
+.files-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  border-left: 1px solid var(--line);
+  padding: var(--sp-3);
+}
+.files-rail.collapsed {
+  padding: 0;
+}
+
+/* 收起后的竖条：**结构性控件**（不是"要做一件事的话"），形状在这里定 */
+.files-tab {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: var(--sp-2) 0;
+  min-height: 0;
+}
+.files-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+/* 竖排：收起之后它得"看得见是什么、有几项" */
+.files-tab-text {
+  writing-mode: vertical-rl;
+  font-size: var(--fs-xs);
+  max-height: 100%;
+}
+
+.files-rail-acts {
+  display: flex;
+  gap: var(--sp-1);
+  align-items: center;
+  flex: 0 0 auto;
+}
+/* 路径单独一行：mono 小字、中间省略（它是"哪个目录"，不是标题） */
+.files-rail-path {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-2xs);
+  color: var(--text-faint);
+}
+/* 树自己滚：这一栏的高度是"从栏头到栏底"，内容再多也只在里面滚 */
+.files-rail-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 栏底那一组动作贴底；放不下自动折行（一列 20rem 里四颗按需折行是正常排版） */
+.files-rail-foot {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+/* 右栏收起时，附件三颗落回输入条上方（同一个时刻只有一处） */
+.attach-fallback {
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-2);
+}
+
 /* ══════════════ 基础 ══════════════ */
 
 *,
@@ -2174,6 +2267,26 @@ fieldset.memory-cell {
   .detail-head .back-to-list,
   .split-layout.with-detail .detail-pane .back {
     display: inline-flex;
+  }
+
+  /*
+   * ★ 2026-12：聊天页右栏（「工作目录的文件」）在窄屏下变成**右侧浮层**——
+   *   与"列表栏变成抽屉"同一个形态；收起后它整块消失（附件三颗自动落回输入条上方）。
+   */
+  .split-layout.with-files .files-rail {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(22rem, 86vw);
+    height: auto;
+    z-index: 40;
+    background: var(--surface);
+    box-shadow: var(--shadow-2);
+  }
+
+  .split-layout.with-files.files-collapsed .files-rail {
+    display: none;
   }
 }
 

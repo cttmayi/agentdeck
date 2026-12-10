@@ -13,6 +13,13 @@ export const filesText = {
   },
   'files.discardChanges': { zh: '丢弃并关闭', en: 'Discard & close' },
   'files.heading': { zh: '工作目录的文件', en: 'Files in the work directory' },
+  /*
+   * ★ 2026-12：这一栏从"栏脚折叠面板"改成**右侧一列**，于是多了收/展两颗。
+   * 名字用「收起这一栏 / 展开这一栏」而不是「收起」——它说明收的是**哪一栏**，
+   * 而右栏收起来之后只剩一条 2.25rem 的竖条，那句话就是它自己的名字。
+   */
+  'files.railCollapse': { zh: '收起这一栏', en: 'Collapse this column' },
+  'files.railExpand': { zh: '展开这一栏', en: 'Expand this column' },
   /**
    * ★ 分批第 206 批：「工作目录的文件」标题行那颗「刷新」——聊天页与沉淀页**同一颗**
    * （使用者："聊天 中工作目录的文件，有个刷新，但沉淀里面没有，请补上"）。

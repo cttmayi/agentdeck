@@ -24,5 +24,4 @@ export { default as ChatBubble } from './ChatBubble.svelte'
  * 使用者："材料现在在右栏，我想用类似聊天页一样，将工作目录放在「发送」的上方……
  * 关于「发送」一起，用相同的控件，不然不一致。"
  */
-export { default as FootFiles } from './FootFiles.svelte'
 export { default as ChatComposer } from './ChatComposer.svelte'

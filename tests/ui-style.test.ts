@@ -1371,6 +1371,9 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       //   与 `.nav-item` 同一族（结构性控件），不是"要做一件事的话"。形状在 app.css 的
       //   `.crumb` 那一节定义（含 `.last` 的虚线下划——那条是"这里能改"的暗示）。
       'crumb',
+      // ★ 2026-12：聊天页右栏**收起后的竖条**（`.files-tab`）。整条竖栏是"这一栏在不在"，
+      //   不是"要做一件事的话"；形状由 app.css 的 `.files-tab` 那一节定。
+      'files-tab',
     ]
     /**
      * 一条 class 属性可能长这样（Svelte 里很常见）：

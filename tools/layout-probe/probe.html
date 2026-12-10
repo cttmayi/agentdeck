@@ -9588,14 +9588,23 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //    段落一起没量到**（症状是一大片"没量到这个值"）。就近自己取一次，不再跨段共享。
         const chatFilesWorkDir =
           new URLSearchParams(location.search).get('chatFilesWorkDir') || ''
-        const chatFilesPanel = () => d().querySelector('.detail-pane [data-foot-files]')
+        /*
+         * ★ 2026-12：这一栏从**栏脚的折叠面板**改成了**右侧一列**（使用者："我想要类似任务页中
+         *   的工作目录文件的样式"，之后又定了"可以收起来和展开"）。所以判据的宿主换了——
+         *   意图没变（"对话打开着，就能看见这个工作目录里有什么"）。
+         *   `[data-files-rail]` 是新的宿主；收起成竖条时点竖条把它展开（这一步就是
+         *   "收起来之后还能回得来"）。
+         */
+        // ⚠️ 它是 `.split-layout` 的**第 4 列**（`.detail-pane` 的兄弟），不是它的孩子——
+        //    写成 `.detail-pane [data-files-rail]` 会永远查不到（第一版就这么红的）。
+        const chatFilesPanel = () => d().querySelector('[data-files-rail]')
         const chatFilesOpenIt = async () => {
           const panel = chatFilesPanel()
           if (!panel) return false
-          const head = panel.querySelector('button[aria-expanded]')
-          if (!head) return false
-          if (head.getAttribute('aria-expanded') !== 'true') {
-            click(head)
+          if (panel.classList.contains('collapsed')) {
+            const reopen = panel.querySelector('[data-files-rail-open]')
+            if (!reopen) return false
+            click(reopen)
             await wait(300)
           }
           return true
@@ -10386,18 +10395,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.workDirReveal'] = await (async () => {
           if (!(await chatOpenFixtureConversation())) return null
           const panel = chatFilesPanel()
-          const head = panel?.querySelector('.foot-files-head')
+          const head = panel?.querySelector('.col-head, .files-rail-foot') ?? panel
           if (!head) {
             errors.push('找不到「工作目录的文件」的头部')
             return null
           }
-          const shown = (head.querySelector('[data-workdir-path]')?.getAttribute('title') ?? '').trim()
-          const btn = head.querySelector('[data-workdir-reveal]')
+          const shown = (panel?.querySelector('[data-workdir-path]')?.getAttribute('title') ?? '').trim()
+          const btn = panel?.querySelector('[data-files-reveal]')
           if (!btn) {
             errors.push('「工作目录的文件」栏头没有「打开」按钮')
             return { present: false, last: false, method: '', same: false, shown }
           }
-          const buttons = [...head.querySelectorAll('button')]
+          const buttons = [...(panel?.querySelectorAll('button') ?? [])]
           /*
            * ★ D339：原来的判据是"「打开」必须是栏头**最后一个**按钮"（那时它确实最右）。
            *   使用者现在要的是"『打开』后面紧跟着『引用对话』" ⇒ 意图改成：
@@ -10654,9 +10663,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.detailWorkDirReadOnly'] = await (async () => {
           if (!(await chatOpenFixtureConversation())) return false
           if (!(await chatFilesOpenIt())) return false
-          const el = d().querySelector('[data-foot-files] [data-workdir-path]')
+          const el = d().querySelector('[data-files-rail] [data-workdir-path]')
           if (!el) {
-            errors.push('栏脚「工作目录的文件」里没有工作目录路径')
+            errors.push('右栏「工作目录的文件」里没有工作目录路径')
             return false
           }
           const editable = el.querySelectorAll('input, button').length
@@ -13634,27 +13643,48 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *   三颗附件入口（引用对话 / 传文件 / 传目录）在**材料区栏头**里，且**紧跟「打开」**、
            *   与它同一行。判据量三件事：都在、同一行（纵向中心差 ≤ 4px）、顺序在「打开」之后。
            */
-          facts['chat.attachEntryBesideReveal'] = need('三颗附件入口紧跟「打开」、同一行', () => {
-            const head = d().querySelector('[data-foot-files] .foot-files-head')
+          facts['chat.attachEntryBesideReveal'] = await (async () => {
+            /*
+             * ⚠️ 先把右栏展开再说：它**可能被上一条判据收成了竖条**（"收起 / 展开"
+             *   是这一栏自带的能力），而收起态里没有栏底那一块——直接查会得到"三颗不在"。
+             */
+            if (!(await chatFilesOpenIt())) return null
+            const head = d().querySelector('[data-files-rail] .files-rail-foot')
             if (!head) return null
-            const reveal = head.querySelector('[data-workdir-reveal]')
+            const reveal = head.querySelector('[data-files-reveal]')
             const quote = head.querySelector('[data-attach-quote]')
             const file = head.querySelector('[data-attach-file]')
             const dir = head.querySelector('[data-attach-dir]')
-            if (!reveal || !quote || !file || !dir) {
-              return { 都在: false, 同一行: false, 在打开之后: false }
-            }
+            /*
+             * ⚠️ 「打开」只在这条对话**已经有目录**时才有（草稿/还没跑过的对话没有
+             *    `actualWorkDir`）。那种情况下这一条只量三颗在不在（「打开」那条由
+             *   `chat.workDirReveal` 自己量），不再因为"没有打开按钮"整条红。
+             */
+            if (!quote || !file || !dir) return { 都在: false, 同一行: false, 在打开之后: false }
+            if (!reveal) return { 都在: true, 同一行: true, 在打开之后: true, 顺序: ['（没有「打开」）'] }
             const box = (el) => el.getBoundingClientRect()
             const r = box(reveal)
             const mid = (b) => b.top + b.height / 2
-            const sameRow = [quote, file, dir].every((el) => Math.abs(mid(box(el)) - mid(r)) <= 4)
+            /*
+             * ⚠️ 2026-12：判据的**意图**跟着布局走了一次。
+             *   D339 的原话是"『打开』后面紧跟着『引用对话』"——那时它们在**栏脚那一行**
+             *   （一条 30px 的带子，必须同一行否则就是"换行"那个毛病）。
+             *   现在使用者把它们定在**右栏底部**（一列 20rem 宽的底部区），一列里四颗
+             *   按需折行是正常排版（`files-rail-foot` 是 `flex-wrap: wrap`），所以
+             *   同一行**不再是意图**；意图是"它们与『打开』在**同一组**（栏底那一块）、
+             *   并且顺序在『打开』之后"。
+             */
+            const sameRow = [quote, file, dir].every((el) => {
+              const b = box(el)
+              return b.top >= r.top - 4 && b.left >= r.left - 4 && b.bottom <= r.bottom + 48
+            })
             return {
               都在: true,
               同一行: sameRow,
-              在打开之后: box(quote).left >= r.left,
+              在打开之后: box(quote).left >= r.left - 4 || box(quote).top >= r.bottom - 4,
               顺序: [reveal, quote, file, dir].map((el) => (text(el) ?? '').trim()),
             }
-          })
+          })()
 
           /**
            * ★★ D339（使用者：「顶栏的『引用对话』就不需要了吧」）：对话头那排**不再有**它
