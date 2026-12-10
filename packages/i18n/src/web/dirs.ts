@@ -28,7 +28,6 @@ export const dirsText = {
    *   `dirs.empty` / `dirs.refresh`）：它们对应的按钮/统计条在这次重设计里整个没了，
    *   留着就是死词条（`i18n-dead-key` 会点名）。
    */
-  'dirs.places': { zh: '常用位置', en: 'Places' },
   'dirs.lastUsed': { zh: '上次用过', en: 'Recently used' },
   'dirs.placeRoot': { zh: '根目录', en: 'Root' },
   'dirs.placeVolumes': { zh: '卷', en: 'Volumes' },
@@ -40,7 +39,6 @@ export const dirsText = {
   'dirs.searchPlaceholder': { zh: '搜索这个目录里的子目录…', en: 'Search subdirectories…' },
   /* 搜索框兼作跳转：打 `/…` 或 `~/…` 时列表顶上出现的那一行。 */
   'dirs.jumpTo': { zh: '跳到 {path}', en: 'Jump to {path}' },
-  'dirs.clickToEnter': { zh: '点目录进入', en: 'Click to enter' },
   'dirs.editPath': { zh: '点一下：直接改这个路径', en: 'Click to edit this path' },
   'dirs.repoTag': { zh: '仓库', en: 'repo' },
   /** 行右侧那个数：**只数子目录**（使用者原话：选目录不该统计文件数量）。 */

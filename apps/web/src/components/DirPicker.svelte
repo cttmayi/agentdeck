@@ -345,6 +345,7 @@
 
 <Modal
   {open}
+  size="wide"
   fillBody
   title={$t('dirs.title')}
   subtitle={$t('dirs.subtitle')}
@@ -352,85 +353,85 @@
   onclose={() => (open = false)}
 >
   <!--
-    ★ 高度恒定（`min(56vh, 28rem)`，不是 max-height）：内容怎么变都不跳。
-      `.modal-body.fill-body` 是 flex 列容器，所以这里 `flex: 1` 吃满剩余高度。
+    ★ 高度恒定（不要 max-height）：内容怎么变都不跳。`.modal-body.fill-body` 是 flex 列容器，
+      所以这里 `flex: 1` 吃满剩余高度。
   -->
   <div class="picker">
-    <!-- ① 侧栏：位置 + 上次用过 -->
-    <aside class="places" data-dir-picker-places>
-      <p class="label">{$t('dirs.places')}</p>
-      {#each listing?.places ?? [] as place (place.key)}
-        <button
-          type="button"
-          class="nav-item"
-          class:active={listing?.path === place.path}
-          title={place.path}
-          data-dir-place={place.key}
-          onclick={() => void goto(place.path)}
-        >
-          <span class="ellipsis">{PLACE_GLYPH[place.key]}　{$t(PLACE_LABEL[place.key])}</span>
-        </button>
-      {/each}
-      {#if recent.length > 0}
-        <p class="label">{$t('dirs.lastUsed')}</p>
-        {#each recent as path (path)}
-          <button
-            type="button"
-            class="nav-item"
-            class:active={listing?.path === path}
-            title={path}
-            onclick={() => void goto(path)}
-          >
-            <span class="ellipsis">🕘　{showPath(path)}</span>
-          </button>
-        {/each}
-      {/if}
-    </aside>
+    <!--
+      ★ 2026-12（使用者："还是丑，宽度高度也不够"）：**去掉侧栏**。
 
-    <!-- ② 主区：面包屑（末段可编辑）+ 搜索/跳转 + 列表 -->
-    <div class="main">
-      <div class="top">
-        {#if editingPath}
-          <div class="path-edit">
-            <input
-              class="mono"
-              bind:value={pathDraft}
-              aria-label={$t('dirs.pathLabel')}
-              data-dir-picker-path-input
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button type="button" class="btn btn--ghost" onclick={() => void commitPath()}
-              >{$t('dirs.go')}</button
+      上一版是"左栏位置 + 右栏列表"的两栏。量出来的观感问题是：左栏只有 7 项，却要撑满
+      一整列 ⇒ 下面全是空白；主区被挤到只剩一半宽 ⇒ 长目录名一截就把行撑满。
+      两栏在这件事上没有任何收益（不是在"左挑右配"），所以改回**单列**：
+      位置做成顶部一排 chip，宽度与高度都还给列表本身。
+    -->
+    <div class="top">
+        <!-- 位置：一排 chip（全局 `.chip-row` 那一族）。点一下就到，不占一列宽度。 -->
+        <div class="chip-row" data-dir-picker-places>
+          {#each listing?.places ?? [] as place (place.key)}
+            <button
+              type="button"
+              class:active={listing?.path === place.path}
+              title={place.path}
+              data-dir-place={place.key}
+              onclick={() => void goto(place.path)}
             >
-          </div>
-        {:else if listing !== null}
-          <nav class="crumbs" aria-label={$t('dirs.pathLabel')}>
-            {#each crumbs(listing.path) as crumb, i (crumb.path)}
-              {#if i > 0}<span class="crumb-sep" aria-hidden="true">/</span>{/if}
-              <button
-                type="button"
-                class="crumb ellipsis"
-                class:last={i === crumbs(listing.path).length - 1}
-                title={i === crumbs(listing.path).length - 1 ? $t('dirs.editPath') : crumb.path}
-                data-dir-crumb={crumb.path}
-                onclick={() => {
-                  const here = listing
-                  if (here === null) return
-                  if (i === crumbs(here.path).length - 1) {
-                    pathDraft = here.path
-                    editingPath = true
-                  } else {
-                    void goto(crumb.path)
-                  }
-                }}>{crumb.label}</button
+              {PLACE_GLYPH[place.key]}　{$t(PLACE_LABEL[place.key])}
+            </button>
+          {/each}
+          {#each recent as path (path)}
+            <button
+              type="button"
+              class:active={listing?.path === path}
+              title={$t('dirs.lastUsed')}
+              data-dir-recent
+              onclick={() => void goto(path)}
+            >🕘　{showPath(path)}</button>
+          {/each}
+        </div>
+
+        <div class="trail">
+          {#if editingPath}
+            <div class="path-edit">
+              <input
+                class="mono"
+                bind:value={pathDraft}
+                aria-label={$t('dirs.pathLabel')}
+                data-dir-picker-path-input
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" class="btn btn--ghost" onclick={() => void commitPath()}
+                >{$t('dirs.go')}</button
               >
-            {/each}
-          </nav>
-        {/if}
-        <!-- 搜索框兼作跳转：打 /… 或 ~/… 时列表顶上会出现「跳到 …」 -->
-        <div class="search-row">
+            </div>
+          {:else if listing !== null}
+            <nav class="crumbs" aria-label={$t('dirs.pathLabel')}>
+              {#each crumbs(listing.path) as crumb, i (crumb.path)}
+                {#if i > 0}<span class="crumb-sep" aria-hidden="true">/</span>{/if}
+                <button
+                  type="button"
+                  class="crumb ellipsis"
+                  class:last={i === crumbs(listing.path).length - 1}
+                  title={i === crumbs(listing.path).length - 1 ? $t('dirs.editPath') : crumb.path}
+                  data-dir-crumb={crumb.path}
+                  onclick={() => {
+                    const here = listing
+                    if (here === null) return
+                    if (i === crumbs(here.path).length - 1) {
+                      pathDraft = here.path
+                      editingPath = true
+                    } else {
+                      void goto(crumb.path)
+                    }
+                  }}>{crumb.label}</button
+                >
+              {/each}
+            </nav>
+          {/if}
+          <!-- 搜索框兼作跳转：打 /… 或 ~/… 时列表顶上会出现「跳到 …」 -->
           <input
+            class="search"
             bind:value={filter}
             placeholder={$t('dirs.searchPlaceholder')}
             aria-label={$t('dirs.searchPlaceholder')}
@@ -438,7 +439,6 @@
             autocomplete="off"
             spellcheck="false"
           />
-          <span class="hint-ish">{$t('dirs.clickToEnter')}</span>
         </div>
       </div>
 
@@ -489,7 +489,6 @@
             >{$t('dirs.truncated', { n: String(listing.entries.length) })}</span
           >
         {/if}
-      </div>
     </div>
   </div>
 
@@ -518,36 +517,15 @@
     flex: 1 1 auto;
     min-height: 0;
     /*
-     * 高度**钉死**（不是 max-height，理由见文件头 ⑥），但别钉太高：
-     * 一个目录清单常常只有几行（`~/Downloads` 甚至 0 个目录），框越高那片空白越大
-     * ——使用者第一版的反馈就是"不好看，大量空余位置"。24rem（384px）在"看得见 9 行还是
-     * 12 行"之间取了个折中，留白也不刺眼。
+     * 高度**钉死**（不是 max-height）：内容怎么变都不跳，变化只发生在列表内部滚动。
+     *
+     * 用过的两档都记在这里，免得下次又来回调：
+     *   · `min(56vh, 28rem)`：用户第一版说"大量空余位置"——但那一版真正的病灶是**左栏**，
+     *     不是框高；
+     *   · `min(48vh, 24rem)`：缩了之后被说"宽度高度也不够"。现在去掉了左栏、位置改成顶部
+     *     一排 chip，高度与宽度都还给列表 ⇒ `min(62vh, 34rem)`（列表能看见 ~14 行，且是两列）。
      */
-    height: min(48vh, 24rem);
-    display: flex;
-    gap: var(--sp-3);
-  }
-  .places {
-    flex: 0 0 11rem;
-    min-width: 0;
-    margin: 0;
-    padding-right: var(--sp-2);
-    border-right: 1px solid var(--line);
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .places .label {
-    font-size: var(--fs-2xs);
-    color: var(--text-faint);
-    margin: var(--sp-2) 0 var(--sp-1);
-    padding: 0 var(--sp-1);
-  }
-  .main {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 0;
+    height: min(62vh, 34rem);
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
@@ -559,6 +537,29 @@
     gap: var(--sp-2);
   }
   /* 面包屑那一行高度钉死（= 控件高）：它有两种形态（一串段 / 一个输入框），两种同高 */
+  .top {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  /* 面包屑与搜索同一行：面包屑吃剩余宽度，搜索固定一档 —— 少一行、也更紧凑 */
+  .trail {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: var(--ctl-h);
+  }
+  .trail .crumbs {
+    flex: 1 1 auto;
+  }
+  .trail .path-edit {
+    flex: 1 1 auto;
+  }
+  .trail .search {
+    flex: 0 0 15rem;
+    min-width: 8rem;
+  }
   .path-edit {
     display: flex;
     gap: var(--sp-2);
@@ -589,13 +590,20 @@
     white-space: nowrap;
   }
   /* 列表自己滚：这是"框高恒定"的落点——内容再多也只在里面滚 */
+  /**
+   * 列表：**自动折列的网格**（`auto-fill` + 最小 18rem）。
+   *
+   * 为什么不是一列：浮层是 74rem 宽时，一列的行右手边会空一大片（使用者："大量空余位置"）。
+   * 目录项本来就短（`Desktop`、`node_modules`），两列正好，窄屏自动退成一列。
+   */
   .list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+    align-content: start;
+    gap: 1px var(--sp-3);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     padding: var(--sp-1);
