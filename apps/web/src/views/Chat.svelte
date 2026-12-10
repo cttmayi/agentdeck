@@ -2731,9 +2731,25 @@
               >
             </div>
           </div>
-          <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
-            >{actualWorkDir ?? $t('chat.notRunYet')}</p
-          >
+          <!--
+            ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」从栏底搬到**路径那一行**
+              的右端——它属于"这一栏说的是哪个目录"（点开这个目录），与路径是同一件事；
+              栏底那一组只留三颗"往里加材料"的入口。
+          -->
+          <div class="files-rail-pathrow">
+            <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
+              >{actualWorkDir ?? $t('chat.notRunYet')}</p
+            >
+            {#if actualWorkDir !== null}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm files-rail-reveal"
+                data-files-reveal
+                title={$t('dirs.revealTitle')}
+                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+              >
+            {/if}
+          </div>
           {#if runningTurn !== null}
             <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
           {/if}
@@ -2749,19 +2765,11 @@
             </div>
           {/if}
           <!--
-            ⚠️ 顺序照 D339：「打开」**在最前**，三颗附件紧跟其后（使用者原话是"工作目录的
-               『打开』后面，紧跟着『引用对话』"）。这一条从栏脚搬到这里，顺序不变。
+            ★ 栏底只留三颗「往里加材料」的入口（「打开」已搬到上面路径那一行）。
+              D339 的原话（"『打开』后面紧跟着『引用对话』"）说的是它们**是一组**——
+              现在这一组是这三颗，打开与路径同组。
           -->
           <div class="files-rail-foot">
-            {#if actualWorkDir !== null}
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm"
-                data-files-reveal
-                title={$t('dirs.revealTitle')}
-                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
-              >
-            {/if}
             <button type="button" class="btn btn--ghost btn--sm" data-attach-quote disabled={attaching} onclick={openQuote}>
               {$t('chat.attachQuote')}
             </button>

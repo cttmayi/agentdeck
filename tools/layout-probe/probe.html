@@ -10408,17 +10408,17 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           const buttons = [...(panel?.querySelectorAll('button') ?? [])]
           /*
-           * ★ D339：原来的判据是"「打开」必须是栏头**最后一个**按钮"（那时它确实最右）。
-           *   使用者现在要的是"『打开』后面紧跟着『引用对话』" ⇒ 意图改成：
-           *   **「打开」之后只剩附件入口那一组**（三颗，顺序固定），不再有别的按钮。
+           * ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」与**路径**同一行，
+           *   行内它是最后一颗（路径文字在前、按钮在右）。它后面不再跟附件三颗——那三颗
+           *   留在栏底（那条判据见 `chat.attachEntryBesideReveal`）。
            */
-          const after = buttons.slice(buttons.indexOf(btn) + 1)
-          const attachIds = new Set(['data-attach-quote', 'data-attach-file', 'data-attach-dir'])
-          const last =
-            buttons.indexOf(btn) > -1 &&
-            after.length === 3 &&
-            after.every((b) => [...attachIds].some((k) => b.hasAttribute(k)))
-          if (!last) errors.push('「打开」后面应当只跟着附件入口那三颗（引用对话 / 传文件 / 传目录）')
+          const last = (() => {
+            const row = btn.closest('.files-rail-pathrow')
+            if (row === null) return false
+            const rowButtons = [...row.querySelectorAll('button')]
+            return rowButtons[rowButtons.length - 1] === btn
+          })()
+          if (!last) errors.push('「打开」应当在路径那一行、且是那一行的最后一颗')
           const real = f.contentWindow.fetch
           let sent = null
           f.contentWindow.fetch = function (input, init) {
@@ -13661,7 +13661,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              *   `chat.workDirReveal` 自己量），不再因为"没有打开按钮"整条红。
              */
             if (!quote || !file || !dir) return { 都在: false, 同一行: false, 在打开之后: false }
-            if (!reveal) return { 都在: true, 同一行: true, 在打开之后: true, 顺序: ['（没有「打开」）'] }
+            /*
+             * 「打开」已搬到**路径那一行**（使用者 2026-12："打开放到顶上，工作目录那一行"），
+             * 所以栏底这一组只剩三颗附件——这条只管"三颗都在同一组里"。
+             */
+            if (!reveal) return { 都在: true, 同一行: true, 在打开之后: true, 顺序: ['（打开在路径那一行）'] }
             const box = (el) => el.getBoundingClientRect()
             const r = box(reveal)
             const mid = (b) => b.top + b.height / 2
