@@ -38,6 +38,13 @@ pnpm run release patch    # 发一版：改 18 个 package.json 的版本号 + �
                           # 不跑测试——发版前自己跑 pnpm run check；--dry-run / --no-git 可选
 ```
 
+**发版节奏（2026-12 使用者拍板）：手动，且 agent 要在每批改动收尾时提议。**
+不是"每次提交都涨"：版本号是**发布信号**，自动涨等于没有信号（每次变 = 每次都没意义）。
+所以每批交付结束时说一句「建议发 `0.x.0`（minor）/ `0.x.y`（patch）」，**使用者点头才跑**
+`pnpm run release`。也不加 pre-push 的 tag 守卫（同一批拍板：靠约定，不靠钩子）。
+⚠️ 界面上那半行 `提交 abc1234` 是现读 `.git` 的，**不需要发版**就会跟着提交变——
+`vX.Y.Z` 只在"决定算一版"时才动。
+
 **跑单个测试**：`node scripts/node-entry.mjs --test packages/domain/src/state/state.test.ts`（测试用 `node:test`，文件 glob 见 `package.json` 的 `test` 脚本；也可传多个路径/glob）。直接 `node --test …` 只在默认开类型擦除的 node（≥22.18 / ≥23.6 / 24）上等价。
 
 **Node 版本要求 ≥ 22.6**（推荐 24）。类型擦除（把 `.ts` 直接交给 node 跑）是 22.6 加进来的、22.18 起默认开（23.x 那条线要 23.6）。所有 `pnpm run <入口>` 命令与 `pnpm run test` 前面套了一层普通 JS 版本守卫 `scripts/node-entry.mjs`（写成 `.mjs` 是必须的——写在 `.ts` 里 node 连文件都加载不了）：**22.6–22.17（含 23.0–23.5）它自动补 `--experimental-strip-types` 重跑一层**，低于 22.6 才把堆栈换成一句能照做的话。直接 `node apps/…/cli.ts` 会**绕过**这层守卫。
