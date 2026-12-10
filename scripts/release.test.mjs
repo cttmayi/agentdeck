@@ -58,6 +58,8 @@ describe('★ D497：CHANGELOG 怎么插', () => {
     assert.ok(out.indexOf('[0.2.0]') < out.indexOf('[0.1.0]'), '新的要在旧的前面')
     assert.ok(out.indexOf('# 变更记录') < out.indexOf('[0.2.0]'), '抬头还要在最上面')
     assert.ok(out.includes('- 第一版'), '旧段不许丢')
+    // ⚠️ 两个 `##` 段之间必须空一行（v0.1.1 那版只写了单个换行，两段顶在一起）
+    assert.ok(out.includes('\n\n## [0.1.0]'), '新段的末尾与旧段之间要留一个空行')
     assert.ok(out.endsWith('\n'), '末尾换行要在（不然 diff 里多一行提示）')
   })
 

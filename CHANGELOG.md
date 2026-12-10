@@ -9,6 +9,7 @@
 
 - 改版本号之前必须跑过完整验证：release 第一步就是 check + build:web，不绿不放行（D498）
 - 把发版节奏写进 CLAUDE.md 与 D497：手动发版，agent 收尾时提议（不加 pre-push 守卫）
+
 ## [0.1.0] - 2026-12-10
 
 第一版。功能清单与来龙去脉见 `docs/README.md` 与 `docs/srs/requirements.md` §16 的决策记录，

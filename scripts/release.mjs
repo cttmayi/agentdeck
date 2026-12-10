@@ -95,7 +95,12 @@ export function insertSection(existing, section) {
     const head = existing.trim() === '' ? CHANGELOG_HEADER : existing.trimEnd()
     return `${head}\n\n${section.trimEnd()}\n`
   }
-  return `${existing.slice(0, at + 1).trimEnd()}\n\n${section.trimEnd()}\n${existing.slice(at + 1)}`
+  /*
+   * ⚠️ 新段与旧段之间必须是**空行**（Markdown 里两个标题紧贴会粘成一段的续行）。
+   *   第一版只写了 `\n`，于是 `v0.1.1` 的最后一个条目与 `## [0.1.0]` 顶在一起——
+   *   看着像那条提交属于下一版。判据在 `release.test.mjs` 里钉着。
+   */
+  return `${existing.slice(0, at + 1).trimEnd()}\n\n${section.trimEnd()}\n\n${existing.slice(at + 1)}`
 }
 
 /**
@@ -330,6 +335,13 @@ function main() {
     return
   }
 
+  /*
+   * ⚠️ 这个必须在**动手之前**量：第一版把它放在改完号、写完 CHANGELOG 之后，
+   *   于是每次发版都会打出一句"工作区原本就有未提交的改动"——它量到的其实是
+   *   脚本自己刚写的那 19 个文件。那种"总是为真"的警告等于没有警告。
+   */
+  const preExistingDirty = git(['status', '--porcelain'])
+
   // ── ① 验证（D498：改了版本就必须验过；红了立刻退出，什么都不写）──
   const { summary, probeCount } = verify({ withProbe: WITH_PROBE })
 
@@ -364,12 +376,14 @@ function main() {
     console.error(`tag v${next} 已经存在了——先删掉它，或者换一个版本号`)
     process.exit(1)
   }
-  const dirty = git(['status', '--porcelain'])
   git(['add', '-A'])
   git(['commit', '-m', `版本号 v${next}`])
   git(['tag', '-a', `v${next}`, '-m', `v${next}`])
   console.log(`已提交并打了 tag v${next}`)
-  if (dirty !== '') console.log('⚠️ 工作区原本就有未提交的改动，它们也进了这次提交。')
+  if (preExistingDirty !== '') {
+    console.log('⚠️ 发版前工作区就有未提交的改动，它们也进了这次提交：')
+    for (const line of preExistingDirty.split('\n')) console.log(`  ${line}`)
+  }
 }
 
 // 只在**直接运行**时执行（被测试 import 时不要跑发版：那样一次 `pnpm run test`
