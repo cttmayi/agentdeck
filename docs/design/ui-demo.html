@@ -494,16 +494,8 @@
  *   · 收起来时它是 2.25rem 的一条竖条，`.split-layout` 的列宽由这一栏自己决定，
  *     不需要动 `pane-resize` 那套"列表栏多宽"的存档。
  */
-.split-layout.with-files {
-  grid-template-columns:
-    var(--list-w, minmax(20rem, 26rem)) var(--grip-w, 0.375rem) minmax(0, 1fr)
-    var(--files-w, 20rem);
-}
-.split-layout.with-files.files-collapsed {
-  --files-w: 2.25rem;
-}
-
 .files-rail {
+  flex: 0 0 20rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -513,6 +505,7 @@
   padding: var(--sp-3);
 }
 .files-rail.collapsed {
+  flex-basis: 2.25rem;
   padding: 0;
 }
 
@@ -2315,7 +2308,7 @@ fieldset.memory-cell {
    * ★ 2026-12：聊天页右栏（「工作目录的文件」）在窄屏下变成**右侧浮层**——
    *   与"列表栏变成抽屉"同一个形态；收起后它整块消失（附件三颗自动落回输入条上方）。
    */
-  .split-layout.with-files .files-rail {
+  .files-rail {
     position: fixed;
     top: 0;
     right: 0;
@@ -2327,7 +2320,7 @@ fieldset.memory-cell {
     box-shadow: var(--shadow-2);
   }
 
-  .split-layout.with-files.files-collapsed .files-rail {
+  .files-rail.collapsed {
     display: none;
   }
 }

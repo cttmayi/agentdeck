@@ -1943,8 +1943,6 @@
 
 <div
   class="split-layout"
-  class:with-files={showFilesRail !== 'none'}
-  class:files-collapsed={showFilesRail === 'tab'}
   data-list-key="chat"
   data-list-label={$t('shell.resizeList')}
   use:paneResize
@@ -2027,10 +2025,9 @@
          · 输入条在草稿与对话**两支都在**（D46/D58 的教训：新对话选完执行者必须
            能说第一句话），走 foot snippet 且在空态不渲染。 -->
     <MainArea
-      bind:bodyEl={streamEl}
       empty={!chatSettingsOpen && !drafting && activeConversation === null}
       emptyTitle={$t('chat.noSelection')}
-      bodyClass={chatSettingsOpen ? 'detail-scroll settings-body' : activeConversation !== null ? 'chat-stream' : ''}
+      bodyClass={chatSettingsOpen ? 'detail-scroll settings-body' : activeConversation !== null ? 'chat-split' : ''}
     >
       {#snippet head()}
         {#if chatSettingsOpen}
@@ -2302,6 +2299,14 @@
           <p class="notice bad">{errorText}</p>
         {/if}
         {:else if activeConversation !== null}
+        <!--
+          ★ 2026-12（使用者："「发送」应该是整个底行，不应该被右侧推动"）：
+            右栏与消息流是**并列的两块**，而输入条在 `.pane-foot` 里、**整行宽**。
+            做法：正文里再包一层滚动容器（`chat-split` → `chat-split-main`），
+            右栏是它的兄弟。`streamEl`（贴底跟读那两个观察者认的元素）也从
+            `.pane-body` 挪到这一层——滚动的是它，不是整块 pane-body。
+        -->
+        <div class="chat-split-main" bind:this={streamEl}>
         {#if $loadError.chatDetail}
           <p class="notice bad">{$loadError.chatDetail}</p>
         {/if}
@@ -2485,6 +2490,112 @@
             }}
           />
         {/if}
+        </div>
+                <!--
+      ══════════ 最右：「工作目录的文件」一列（2026-12）══════════
+      形状照**任务页**那一栏（`.result-grid` 的右列 + `.col-head` + `WorkDirTree`）——
+      两页同一个组件、同一套头部，不再一页折叠面板、一页右栏。
+
+      三条来自使用者的要求，逐条对上：
+        · 「头有点挤」⇒ 头部只有标题 + 两颗动作；**路径单独一行**（mono 小字、中间省略）；
+        · 「可以收起来和展开」⇒ `»` 收起成一条 2.25rem 的竖条（写着栏名 + 几项），点它展开；
+        · 「附件三颗在右侧底部」⇒ 住这一栏的底部（`margin-top: auto`），放不下自动折行。
+      ⚠️ 只有**展开**时才挂 `WorkDirTree`：收起成竖条时那一列只有 2.25rem 宽，
+         没有东西可列（条数由 `filesCount` 留着，竖条上照旧显示）。
+    -->
+    {#if showFilesRail !== 'none'}
+      <aside
+        class="files-rail"
+        class:collapsed={showFilesRail === 'tab'}
+        data-files-rail
+        title={$t('common.dropFilesHint')}
+        ondragover={(e) => { if (e.dataTransfer?.types.includes('Files') === true) e.preventDefault() }}
+        ondrop={(e) => {
+          e.preventDefault()
+          const files = [...((e.dataTransfer?.files ?? []) as unknown as File[])]
+          if (files.length > 0) void attachFiles(files, 'file')
+        }}
+      >
+        {#if showFilesRail === 'tab'}
+          <button
+            type="button"
+            class="files-tab"
+            data-files-rail-open
+            title={$t('files.railExpand')}
+            onclick={() => setFilesRail(true)}
+          >
+            <span class="files-tab-text ellipsis">‹ {$t('files.heading')}{filesCount > 0 ? ` · ${String(filesCount)}` : ''}</span>
+          </button>
+        {:else}
+          <div class="col-head">
+            <h4>{$t('files.heading')}</h4>
+            <div class="files-rail-acts">
+              <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
+                {$t('files.refresh')}
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-files-rail-close
+                title={$t('files.railCollapse')}
+                onclick={() => setFilesRail(false)}>»</button
+              >
+            </div>
+          </div>
+              <!--
+            ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」从栏底搬到**路径那一行**
+              的右端——它属于"这一栏说的是哪个目录"（点开这个目录），与路径是同一件事；
+              栏底那一组只留三颗"往里加材料"的入口。
+          -->
+          <div class="files-rail-pathrow">
+            <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
+              >{actualWorkDir ?? $t('chat.notRunYet')}</p
+            >
+            {#if actualWorkDir !== null}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm files-rail-reveal"
+                data-files-reveal
+                title={$t('dirs.revealTitle')}
+                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+              >
+            {/if}
+          </div>
+          {#if runningTurn !== null}
+            <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
+          {/if}
+          {#if filesState === 'unsupported'}
+            <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
+          {:else}
+            <div class="files-rail-tree">
+              <WorkDirTree
+                base={`/api/conversations/${activeConversation?.id ?? ''}`}
+                reloadKey={filesReloadKey}
+                bind:count={filesCount}
+              />
+            </div>
+          {/if}
+              <!--
+            ★ 栏底只留三颗「往里加材料」的入口（「打开」已搬到上面路径那一行）。
+              D339 的原话（"『打开』后面紧跟着『引用对话』"）说的是它们**是一组**——
+              现在这一组是这三颗，打开与路径同组。
+          -->
+          <div class="files-rail-foot">
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-quote disabled={attaching} onclick={openQuote}>
+              {$t('chat.attachQuote')}
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-file disabled={attaching} onclick={() => fileInput?.click()}>
+              {attaching ? $t('chat.attaching') : $t('chat.attachFile')}
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" data-attach-dir disabled={attaching} onclick={() => dirInput?.click()}>
+              {$t('chat.attachDir')}
+            </button>
+            <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'file')} />
+            <input bind:this={dirInput} type="file" webkitdirectory multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')} />
+          </div>
+        {/if}
+      </aside>
+    {/if}
         {/if}
       {/snippet}
       {#snippet foot()}
@@ -2680,111 +2791,6 @@
       {/snippet}
     </MainArea>
 
-    <!--
-      ══════════ 最右：「工作目录的文件」一列（2026-12）══════════
-      形状照**任务页**那一栏（`.result-grid` 的右列 + `.col-head` + `WorkDirTree`）——
-      两页同一个组件、同一套头部，不再一页折叠面板、一页右栏。
-
-      三条来自使用者的要求，逐条对上：
-        · 「头有点挤」⇒ 头部只有标题 + 两颗动作；**路径单独一行**（mono 小字、中间省略）；
-        · 「可以收起来和展开」⇒ `»` 收起成一条 2.25rem 的竖条（写着栏名 + 几项），点它展开；
-        · 「附件三颗在右侧底部」⇒ 住这一栏的底部（`margin-top: auto`），放不下自动折行。
-      ⚠️ 只有**展开**时才挂 `WorkDirTree`：收起成竖条时那一列只有 2.25rem 宽，
-         没有东西可列（条数由 `filesCount` 留着，竖条上照旧显示）。
-    -->
-    {#if showFilesRail !== 'none'}
-      <aside
-        class="files-rail"
-        class:collapsed={showFilesRail === 'tab'}
-        data-files-rail
-        title={$t('common.dropFilesHint')}
-        ondragover={(e) => { if (e.dataTransfer?.types.includes('Files') === true) e.preventDefault() }}
-        ondrop={(e) => {
-          e.preventDefault()
-          const files = [...((e.dataTransfer?.files ?? []) as unknown as File[])]
-          if (files.length > 0) void attachFiles(files, 'file')
-        }}
-      >
-        {#if showFilesRail === 'tab'}
-          <button
-            type="button"
-            class="files-tab"
-            data-files-rail-open
-            title={$t('files.railExpand')}
-            onclick={() => setFilesRail(true)}
-          >
-            <span class="files-tab-text ellipsis">‹ {$t('files.heading')}{filesCount > 0 ? ` · ${String(filesCount)}` : ''}</span>
-          </button>
-        {:else}
-          <div class="col-head">
-            <h4>{$t('files.heading')}</h4>
-            <div class="files-rail-acts">
-              <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
-                {$t('files.refresh')}
-              </button>
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm"
-                data-files-rail-close
-                title={$t('files.railCollapse')}
-                onclick={() => setFilesRail(false)}>»</button
-              >
-            </div>
-          </div>
-          <!--
-            ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」从栏底搬到**路径那一行**
-              的右端——它属于"这一栏说的是哪个目录"（点开这个目录），与路径是同一件事；
-              栏底那一组只留三颗"往里加材料"的入口。
-          -->
-          <div class="files-rail-pathrow">
-            <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
-              >{actualWorkDir ?? $t('chat.notRunYet')}</p
-            >
-            {#if actualWorkDir !== null}
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm files-rail-reveal"
-                data-files-reveal
-                title={$t('dirs.revealTitle')}
-                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
-              >
-            {/if}
-          </div>
-          {#if runningTurn !== null}
-            <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
-          {/if}
-          {#if filesState === 'unsupported'}
-            <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
-          {:else}
-            <div class="files-rail-tree">
-              <WorkDirTree
-                base={`/api/conversations/${activeConversation?.id ?? ''}`}
-                reloadKey={filesReloadKey}
-                bind:count={filesCount}
-              />
-            </div>
-          {/if}
-          <!--
-            ★ 栏底只留三颗「往里加材料」的入口（「打开」已搬到上面路径那一行）。
-              D339 的原话（"『打开』后面紧跟着『引用对话』"）说的是它们**是一组**——
-              现在这一组是这三颗，打开与路径同组。
-          -->
-          <div class="files-rail-foot">
-            <button type="button" class="btn btn--ghost btn--sm" data-attach-quote disabled={attaching} onclick={openQuote}>
-              {$t('chat.attachQuote')}
-            </button>
-            <button type="button" class="btn btn--ghost btn--sm" data-attach-file disabled={attaching} onclick={() => fileInput?.click()}>
-              {attaching ? $t('chat.attaching') : $t('chat.attachFile')}
-            </button>
-            <button type="button" class="btn btn--ghost btn--sm" data-attach-dir disabled={attaching} onclick={() => dirInput?.click()}>
-              {$t('chat.attachDir')}
-            </button>
-            <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'file')} />
-            <input bind:this={dirInput} type="file" webkitdirectory multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')} />
-          </div>
-        {/if}
-      </aside>
-    {/if}
 
     <!--
       ★ D320：「引用其他对话」对话框。★ D337：确认之后**立刻**交给服务端落盘
@@ -3228,13 +3234,30 @@
     margin-top: var(--sp-3);
   }
 
-  /* D69.15：`.chat-stream` 打在 MainArea 渲染的 pane-body 上（bodyClass），
-     scoped 样式跨不过组件边界——:global 才能命中（与 Tasks 的 log-mode 同一处理） */
-  :global(.chat-stream) {
+  /**
+   * ★ 2026-12（使用者："「发送」应该是整个底行，不应该被右侧推动"）：正文分成两块——
+   *   左边消息流（**它自己滚**）、右边「工作目录的文件」。输入条在 `.pane-foot` 里，
+   *   于是在两块**下面**、整行宽。
+   *
+   * ⚠️ 滚动容器从 `.pane-body` 换成了这里的 `.chat-split-main`：贴底跟读那两个观察者
+   *   认的是 `streamEl`，现在绑在它身上（原来绑在 `.pane-body` 上——不换的话，
+   *   消息会长到 pane 外面、而"跟到底"跟的是那个不滚的盒子）。
+   */
+  :global(.chat-split) {
+    display: flex;
+    flex-direction: row;
+    padding: 0;
+    overflow: hidden;
+  }
+  .chat-split-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: var(--sp-4);
-    overflow-y: auto;
+    padding: var(--pad-frame-body);
   }
 
   .turn {

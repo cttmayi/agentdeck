@@ -9690,7 +9690,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         facts['chat.autoScroll'] = await (async () => {
           if (!(await chatEnsureFixtureConversation())) return null
-          const stream = () => d().querySelector('.chat-stream')
+          // ⚠️ 2026-12：聊天正文分成"消息 | 右栏"两块之后，**滚动的是** `.chat-split-main`
+          //    （`.pane-body` 不再滚）——所以量滚动的那条必须跟着换，否则量的是个不滚的盒子。
+          const stream = () => d().querySelector('.chat-split-main')
           const turns = () => d().querySelectorAll('[data-chat-turn]').length
           const gap = () => {
             const el = stream()
