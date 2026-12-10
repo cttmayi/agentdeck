@@ -1367,6 +1367,10 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       //   与 `list-group-head` / `cat-toggle` 同一族（整行可点、`aria-expanded` 报折叠态）。
       'older-toggle',
       'pane-tabs', 'fv-toggle', 'page-menu',
+      // ★ 2026-12：面包屑的一段（目录选择框重设计）。它是"一段路径"，点了回到那一层——
+      //   与 `.nav-item` 同一族（结构性控件），不是"要做一件事的话"。形状在 app.css 的
+      //   `.crumb` 那一节定义（含 `.last` 的虚线下划——那条是"这里能改"的暗示）。
+      'crumb',
     ]
     /**
      * 一条 class 属性可能长这样（Svelte 里很常见）：

@@ -116,6 +116,68 @@ describe('目录浏览：列什么、怎么排', () => {
   })
 })
 
+describe('★★ 2026-12：选择框重设计要的那几样', () => {
+  test('★ 每个目录项带 git 标记与条目数（文件项两样都不给）', async () => {
+    const dir = await makeTempDir('browse-meta')
+    await mkdir(join(dir, 'repo', '.git'), { recursive: true })
+    await mkdir(join(dir, 'plain'))
+    await writeFile(join(dir, 'plain', 'a.md'), 'x')
+    await writeFile(join(dir, 'plain', 'b.md'), 'x')
+    await mkdir(join(dir, 'plain', 'sub'))
+    await writeFile(join(dir, 'note.txt'), 'x')
+
+    const r = await listDir({ path: dir, home: dir, workRoot: WORK_ROOT })
+    assert.equal(r.ok, true)
+    if (!r.ok) return
+    const repo = r.listing.entries.find((e) => e.name === 'repo')
+    const plain = r.listing.entries.find((e) => e.name === 'plain')
+    const file = r.listing.entries.find((e) => e.name === 'note.txt')
+    assert.equal(repo?.git, true, '有 .git ⇒ 标成仓库')
+    assert.equal(repo?.count, 0, '只有 .git（隐藏项）⇒ 可见项 0 项')
+    assert.equal(plain?.git, false)
+    assert.equal(plain?.count, 3, '2 个文件 + 1 个子目录')
+    assert.equal(file?.git, false, '文件不是仓库')
+    assert.equal(file?.count, null, '文件没有"里面几项"')
+    await cleanup(dir)
+  })
+
+  test('★★ 条目太多时不算条目数（`null`，而不是一个偏小的数）', async () => {
+    const dir = await makeTempDir('browse-many')
+    for (let i = 0; i < 160; i += 1) await mkdir(join(dir, `d${String(i)}`))
+    const r = await listDir({ path: dir, home: dir, workRoot: WORK_ROOT, limit: 400 })
+    assert.equal(r.ok, true)
+    if (!r.ok) return
+    assert.equal(r.listing.entries.length, 160)
+    assert.deepEqual(
+      [...new Set(r.listing.entries.map((e) => e.count))],
+      [null],
+      '超过 COUNT_LIMIT ⇒ 全部 null（假装是 0 会让人以为目录是空的）',
+    )
+    await cleanup(dir)
+  })
+
+  test('★ 常用位置只给真实存在的（家目录下没有 Desktop 就不给），根目录由家目录算', async () => {
+    const dir = await makeTempDir('browse-places')
+    await mkdir(join(dir, 'Desktop'))
+    await mkdir(join(dir, 'Downloads'))
+    // 故意不建 Documents：它不该出现在 places 里
+    const r = await listDir({ path: dir, home: dir, workRoot: WORK_ROOT })
+    assert.equal(r.ok, true)
+    if (!r.ok) return
+    const keys = r.listing.places.map((p) => p.key)
+     // 根目录排在第一颗（后面几颗按存在与否增减，所以只钉这一条）
+    assert.equal(keys[0], 'root', '根目录排在第一个')
+    assert.ok(keys.includes('root'), '根目录必须有（由家目录的 root 算出来）')
+    assert.ok(keys.includes('home'))
+    assert.ok(keys.includes('desktop'))
+    assert.ok(keys.includes('downloads'))
+    assert.ok(!keys.includes('documents'), '不存在的目录不许给（点了没反应最糟）')
+    const root = r.listing.places.find((p) => p.key === 'root')
+    assert.equal(root?.path, dir.startsWith('/') ? '/' : root?.path)
+    await cleanup(dir)
+  })
+})
+
 describe('目录浏览：失败要分得清', () => {
   test('不存在 ⇒ `not_found`', async () => {
     const dir = await makeTempDir('browse-missing')

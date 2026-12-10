@@ -19,10 +19,36 @@ export const dirsText = {
     en: 'Confirming a directory fills its absolute path into the working directory.',
   },
   'dirs.pathLabel': { zh: '路径', en: 'Path' },
-  'dirs.up': { zh: '上一级', en: 'Up one level' },
-  'dirs.home': { zh: '家目录', en: 'Home' },
-  'dirs.workRoot': { zh: '工作区', en: 'Workspace' },
   'dirs.go': { zh: '去', en: 'Go' },
+  /*
+   * ── 2026-12 重设计（使用者："主要觉得不好用，重新设计一下这个目录对话框"）──
+   * 侧栏的"位置"是 daemon 按**这台机器上真实存在的目录**给的（`places[].key`），
+   * 这里是那些 key 的文案——daemon 不持有界面文案。
+   * ⚠️ 删掉的旧词条（`dirs.up` / `dirs.home` / `dirs.workRoot` / `dirs.count` /
+   *   `dirs.empty` / `dirs.refresh`）：它们对应的按钮/统计条在这次重设计里整个没了，
+   *   留着就是死词条（`i18n-dead-key` 会点名）。
+   */
+  'dirs.places': { zh: '常用位置', en: 'Places' },
+  'dirs.lastUsed': { zh: '上次用过', en: 'Recently used' },
+  'dirs.placeRoot': { zh: '根目录', en: 'Root' },
+  'dirs.placeVolumes': { zh: '卷', en: 'Volumes' },
+  'dirs.placeHome': { zh: '家目录', en: 'Home' },
+  'dirs.placeDesktop': { zh: '桌面', en: 'Desktop' },
+  'dirs.placeDownloads': { zh: '下载', en: 'Downloads' },
+  'dirs.placeDocuments': { zh: '文档', en: 'Documents' },
+  'dirs.placeWorkspace': { zh: '工作区', en: 'Workspace' },
+  'dirs.searchPlaceholder': { zh: '搜索这个目录里的子目录…', en: 'Search subdirectories…' },
+  /* 搜索框兼作跳转：打 `/…` 或 `~/…` 时列表顶上出现的那一行。 */
+  'dirs.jumpTo': { zh: '跳到 {path}', en: 'Jump to {path}' },
+  'dirs.clickToEnter': { zh: '点目录进入', en: 'Click to enter' },
+  'dirs.editPath': { zh: '点一下：直接改这个路径', en: 'Click to edit this path' },
+  'dirs.repoTag': { zh: '仓库', en: 'repo' },
+  'dirs.entries': { zh: '{n} 项', en: '{n} items' },
+  'dirs.emptyDirs': {
+    zh: '这个目录里没有子目录（文件不算：这里只用来选目录）。',
+    en: 'No subdirectories here (files do not count: this only picks directories).',
+  },
+  'dirs.emptyMatch': { zh: '没有匹配「{q}」的子目录。', en: 'No subdirectory matches “{q}”.' },
   /**
    * ★ 分批第 234 批：「工作目录的文件」栏头最右侧那颗按钮——在**系统文件管理器**里
    * 打开这个目录（Finder / 资源管理器 / xdg）。聊天页与沉淀页共用。
@@ -32,7 +58,6 @@ export const dirsText = {
     zh: '在系统的文件浏览器里打开这个目录',
     en: 'Open this directory in your file manager',
   },
-  'dirs.refresh': { zh: '刷新', en: 'Refresh' },
   'dirs.pick': { zh: '选这个目录', en: 'Use this directory' },
   /** 目录在前、文件在后：文件只是"这里确实是那个仓库"的佐证，不能选。 */
   /*
@@ -40,17 +65,9 @@ export const dirsText = {
    *   目录」，不能选"）——解释"下面的文件为什么点不了"。删：文件在那里本来就不可选
    *   （点不进下一层），一整句说明只是替界面辩解。
    */
-  'dirs.count': {
-    zh: '{dirs} 个目录 · {files} 个文件',
-    en: '{dirs} directories · {files} files',
-  },
   'dirs.truncated': {
     zh: '只列了前 {n} 项（这个目录很大）。要精确到某一层，直接在路径框里打。',
     en: 'Only the first {n} entries are listed (large directory). Type the path directly to go deeper.',
-  },
-  'dirs.empty': {
-    zh: '这个目录里没有可列的东西（空目录，或者只有隐藏项）。',
-    en: 'Nothing to list here (empty, or only hidden entries).',
   },
   'dirs.loading': { zh: '读取中…', en: 'Loading…' },
   /**

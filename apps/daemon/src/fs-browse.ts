@@ -1,6 +1,6 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, parse } from 'node:path'
 
 /**
  * 目录浏览：给「新建对话 / 新建任务」里那个工作目录输入框提供**点着选**的能力。
@@ -26,6 +26,34 @@ export interface DirEntry {
   /** 绝对路径（父目录 + 名字，已经过 realpath 的父目录）。 */
   path: string
   kind: 'dir' | 'file'
+  /**
+   * 里面是不是一个 git 仓库（有 `.git`）。
+   *
+   * ★ 2026-12（选择框重设计）：列表要能回答"这确实是我的仓库吗"——否则人只能点进去看。
+   *   只判 `.git` 存在（一次 `stat`），不读仓库内容、不调 git。
+   */
+  git: boolean
+  /**
+   * 里面有几项（目录 + 文件，跳过隐藏项）。
+   *
+   * `null` = 这个数没算（条目太多时不值得为一个数字读 400 个目录）。
+   * ⚠️ 边界：`COUNT_LIMIT` 以内才算——见那里的注释。
+   */
+  count: number | null
+}
+
+/**
+ * 「位置」：侧栏那几颗常去的地方。
+ *
+ * ★ 为什么由 daemon 给而不是页面写死：`Desktop` / `Documents` / `Downloads` 在三个平台
+ *   上名字相同但**是否存在不同**（中文系统、精简系统、容器里都可能没有），而根目录
+ *   长什么样更不一样（macOS 有 `/Volumes`，Linux 没有）。页面写死一份清单，
+ *   在别人机器上就是"点了没反应"。
+ * ★ `key` 是**不翻译的标识**，文案在词表里（`dirs.place.*`）：daemon 不持有界面文案。
+ */
+export interface DirPlace {
+  key: 'root' | 'volumes' | 'home' | 'desktop' | 'downloads' | 'documents' | 'workspace'
+  path: string
 }
 
 export interface DirListing {
@@ -36,6 +64,8 @@ export interface DirListing {
   /** 家目录与工作区根：界面上两个"回到熟悉地方"的快捷入口（都由 daemon 给，页面不猜）。 */
   home: string
   workRoot: string
+  /** 侧栏那份"常用位置"（**只给真实存在的**，理由见 `DirPlace`）。 */
+  places: DirPlace[]
   /** 目录在前、文件在后（文件只是让人确认"这里面确实是我的仓库"，不可选）。 */
   entries: DirEntry[]
   /** 条数被截断：大目录只用来确认，不当文件管理器用。 */
@@ -59,6 +89,16 @@ export interface ListDirInput {
 
 /** 一次最多列多少条。够看清一个仓库根目录，又不至于把页面拖住。 */
 const DEFAULT_LIMIT = 400
+
+/**
+ * 条目数在**这个条数以内**才算（每个子目录要多读一次）。
+ *
+ * 量到的场景：`~/agentdeck-workspace` 有 90 项、`node_modules` 有几百项。90 次 `readdir`
+ * 在这个量级是几毫秒；但 400 项 × 每项一次 `readdir` 就可能上百毫秒，而"一行右边有个数"
+ * 值不了这个代价。超了就整份不算（`count: null`）——界面那边显示空，而不是显示一个
+ * 半真半假的数。
+ */
+const COUNT_LIMIT = 150
 
 /**
  * `~` 展开。
@@ -131,6 +171,9 @@ export async function listDir(input: ListDirInput): Promise<DirListResult> {
   const limit = input.limit ?? DEFAULT_LIMIT
   const entries: DirEntry[] = []
   let truncated = false
+  // 可见项（跳过 `.` 开头的）在这个上限以内才算条目数，见 `COUNT_LIMIT`
+  const visible = dirents.filter((e) => !e.name.startsWith('.'))
+  const wantCount = visible.length <= COUNT_LIMIT
   for (const entry of dirents) {
     if (entry.name.startsWith('.')) continue
     /**
@@ -155,7 +198,14 @@ export async function listDir(input: ListDirInput): Promise<DirListResult> {
       truncated = true
       break
     }
-    entries.push({ name: entry.name, path: join(real, entry.name), kind })
+    const entryPath = join(real, entry.name)
+    entries.push({
+      name: entry.name,
+      path: entryPath,
+      kind,
+      git: kind === 'dir' ? await isRepo(entryPath) : false,
+      count: kind === 'dir' && wantCount ? await childCount(entryPath) : null,
+    })
   }
 
   // 目录在前（要选的是它们），同类按名字排——顺序必须稳，否则同样的目录每次打开都换个次序
@@ -164,11 +214,54 @@ export async function listDir(input: ListDirInput): Promise<DirListResult> {
     return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
   })
 
+
+/** 这个目录是不是 git 仓库（只看 `.git` 在不在，一次 stat，不读内容）。 */
+async function isRepo(dir: string): Promise<boolean> {
+  const st = await stat(join(dir, '.git')).catch(() => null)
+  return st !== null
+}
+
+/** 目录里可见项（跳过 `.` 开头）的条数；读不出来就 `null`（不假装是 0）。 */
+async function childCount(dir: string): Promise<number | null> {
+  try {
+    const items = await readdir(dir)
+    return items.filter((n) => !n.startsWith('.')).length
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 侧栏那几颗"常用位置"——**只给这台机器上真的存在的**。
+ *
+ * 根目录从前一个家目录算（`/Users/ling` → `/`；Windows 上 `C:\\Users\\ling` → `C:\\`），
+ * 不读 `process.platform`：拿到的家目录本身就带着平台的答案。
+ */
+async function placesFor(home: string, workRoot: string): Promise<DirPlace[]> {
+  const root = parse(home).root
+  const dirs: Array<[DirPlace['key'], string]> = [
+    ['root', root],
+    ['volumes', join(root, 'Volumes')],
+    ['home', home],
+    ['desktop', join(home, 'Desktop')],
+    ['downloads', join(home, 'Downloads')],
+    ['documents', join(home, 'Documents')],
+    ['workspace', workRoot],
+  ]
+  const out: DirPlace[] = []
+  for (const [key, path] of dirs) {
+    const st = await stat(path).catch(() => null)
+    if (st?.isDirectory() === true) out.push({ key, path })
+  }
+  return out
+}
+
   const up = dirname(real)
   return {
     ok: true,
     listing: {
       path: real,
+      places: await placesFor(home, input.workRoot),
       // 已经在根：`dirname('/') === '/'`，此时「上一级」没有意义，给 `null` 让界面禁掉
       parent: up === real ? null : up,
       home,

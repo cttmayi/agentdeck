@@ -11440,10 +11440,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               return range.getClientRects().length
             }
             const browse = d().querySelector('.detail-pane [data-chat-workdir-browse]')
+            /*
+             * ⚠️ 2026-12 重设计：旧的「上一级」按钮没了（现在靠面包屑与 ←）。
+             *   这条判据的**意图**不变（中文在 flex 行里一挤就折行），所以换成新设计里
+             *   同样"可能被挤"的一处：**面包屑最后一段**（它是路径的最后一段，可能很长）。
+             */
             const values = {
               browse: lineCount(browse),
               close: lineCount(d().querySelector('.modal-head > button')),
-              up: lineCount(d().querySelector('[data-dir-picker-up]')),
+              crumb: lineCount(d().querySelector('.crumbs .crumb.last')),
               pick: lineCount(d().querySelector('[data-dir-picker-pick]')),
             }
             const bad = Object.entries(values).filter(([, n]) => n !== 1)
@@ -11453,6 +11458,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               )
             }
             return values
+          })()
+
+          /*
+           * ★ 2026-12 重设计要的两样（使用者拍板的那一版）：
+           *   ① **侧栏是位置**（`places` 由 daemon 给，只给真实存在的）——至少要有
+           *      「根目录」与「家目录」两颗，否则人出不了 home；
+           *   ② **面包屑可点**（每段一个 `.crumb`，最后一段是当前所在）。
+           *   两件都只看"在不在、够不够"，不钉文案（文案会随语言变）。
+           */
+          facts['chat.workDirPickerShape'] = await (async () => {
+            const places = [...d().querySelectorAll('[data-dir-place]')].map((b) => b.dataset.dirPlace)
+            const rows = d().querySelectorAll('[data-dir-picker-list] [data-dir-entry]').length
+            const crumbsAtOpen = d().querySelectorAll('.crumbs .crumb').length
+            /*
+             * ⚠️ 站在**家目录**上时面包屑只有一段（`~`），所以"≥2 段"这件事要**进去一层**才量得到。
+             *   顺手把"点目录行真能进去"也钉住——这也正是使用者报过的那个 bug（单击没反应）。
+             */
+            const first = d().querySelector('[data-dir-picker-list] [data-dir-entry="dir"]')
+            const entered = await (async () => {
+              if (!first) return false
+              click(first)
+              return untilNet(() => d().querySelectorAll('.crumbs .crumb').length >= 2, 40)
+            })()
+            const crumbsAfterEnter = d().querySelectorAll('.crumbs .crumb').length
+            return { places, rows, crumbsAtOpen, entered, crumbsAfterEnter }
           })()
 
           facts['chat.workDirPickerPicks'] = await (async () => {

@@ -4090,18 +4090,41 @@ const CHECKS = [
      * 不是元素盒——元素盒永远是 1 个矩形，量它等于没量。
      */
     label:
-      '★★★ 工作目录那颗「浏览…」与目录选择框里的「关闭 / 上一级 / 选这个目录」都只有**一行**' +
+      '★★★ 工作目录那颗「浏览…」与目录选择框里的「关闭 / 面包屑末段 / 选这个目录」都只有**一行**' +
       '（中文的 min-content 是一个字：flex 行里一挤就会折行，这一条专门盯它）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
-      ['browse', 'close', 'up', 'pick'].every((k) => v[k] === 1),
+      ['browse', 'close', 'crumb', 'pick'].every((k) => v[k] === 1),
     show: (v) =>
       v === null || typeof v !== 'object'
         ? 'null'
         : Object.entries(v)
             .map(([k, n]) => `${k}=${String(n)} 行`)
             .join('　'),
+  },
+  {
+    view: '聊天',
+    key: 'chat.workDirPickerShape',
+    /**
+     * ★★ 2026-12 重设计（使用者："主要觉得不好用，重新设计一下这个目录对话框"）：
+     *   ① 侧栏有**位置**（根目录 / 家目录是必须的——没有它们出不了 ~）；
+     *   ② **面包屑可点**（≥ 2 段：当前层 + 上一级）。旧设计是一条长路径塞在输入框里，
+     *      回到上上层只能反复点「上一级」。
+     *   只钉"在不在"，不钉文案（文案随语言变）。
+     */
+    label: '★★ 目录选择框：侧栏有「根目录 / 家目录」、点目录行**真能进去**、进去后面包屑变成 ≥2 段（可点）',
+    ok: (v) =>
+      !!v &&
+      Array.isArray(v['places']) &&
+      v['places'].includes('root') &&
+      v['places'].includes('home') &&
+      typeof v['rows'] === 'number' &&
+      v['rows'] > 0 &&
+      v['entered'] === true &&
+      typeof v['crumbsAfterEnter'] === 'number' &&
+      v['crumbsAfterEnter'] >= 2,
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '聊天',

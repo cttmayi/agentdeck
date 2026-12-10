@@ -1045,6 +1045,53 @@ hr {
   border-left-color: var(--accent);
 }
 
+/**
+ * **面包屑的一段**（2026-12，目录选择框重设计）。
+ *
+ * 它是**结构性控件**、不是"要做一件事的按钮"：一段路径，点了回到那一层——与
+ * `.nav-item` 同一族（形状在这里定，不拿按钮族的 30px 高）。所以它进
+ * `tests/ui-style.test.ts` 的白名单；白名单里加东西的判据是"它是一句要做一件事的话吗"，
+ * 面包屑显然不是。
+ *
+ * 最后一段（`.last`）是**当前所在**，点了变成可编辑的路径框（那条虚线是"这里能改"的暗示）。
+ */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  flex-wrap: wrap;
+  min-height: var(--ctl-h);
+  min-width: 0;
+}
+
+.crumb {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 2px var(--sp-1);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  max-width: 18rem;
+}
+
+.crumb:hover {
+  background: var(--surface-hover);
+}
+
+.crumb.last {
+  color: var(--text);
+  font-weight: 600;
+  cursor: text;
+  border-bottom: 1px dashed var(--line-strong);
+}
+
+.crumb-sep {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+
 .nav-title {
   display: block;
   font-size: var(--fs-md);

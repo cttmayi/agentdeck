@@ -1419,7 +1419,9 @@ if (!(await askConfirm({ ... }))) return
 `.role-card`（角色卡）、`.nav-item`（侧栏项）、`.intake-choice`（带说明的选项块）、
 `.file-row` / `.wd-dir` / `.wd-file`（文件树行）、`.prefix-x`（词条删除叉）、
 `.cat-toggle` / `.agent-group-head` / `.ap-*`（折叠与分组头）、`.mem-pin`（记忆置顶星）、
-`.expand-toggle`（▸）、`.pane-resizer`（拖动条）、`.env`（侧栏底部的环境块）。
+`.expand-toggle`（▸）、`.pane-resizer`（拖动条）、`.env`（侧栏底部的环境块）、
+`.crumbs` / `.crumb`（路径的一段，2026-12 目录选择框重设计：点了回到那一层，最后一段
+点了变成可编辑的路径框）。
 
 **判据**：如果它需要**整行可点且要写背景/内距**，它多半属于这一类；
 如果它是一句"要做一件事"的话，它属于按钮族。
