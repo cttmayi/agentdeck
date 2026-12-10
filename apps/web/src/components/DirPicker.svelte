@@ -353,93 +353,100 @@
   onclose={() => (open = false)}
 >
   <!--
-    ★ 高度恒定（不要 max-height）：内容怎么变都不跳。`.modal-body.fill-body` 是 flex 列容器，
-      所以这里 `flex: 1` 吃满剩余高度。
+    ★ 高度恒定（不要 max-height）：内容怎么变都不跳，变化只发生在列表内部滚动。
+      `.modal-body.fill-body` 是 flex 列容器，所以这里 `flex: 1` 吃满剩余高度。
   -->
   <div class="picker">
     <!--
-      ★ 2026-12（使用者："还是丑，宽度高度也不够"）：**去掉侧栏**。
+      ★ 2026-12 第四轮（使用者："放顶上不好看，还是放左侧好"—<200b>—位置**回到左侧栏**）。
 
-      上一版是"左栏位置 + 右栏列表"的两栏。量出来的观感问题是：左栏只有 7 项，却要撑满
-      一整列 ⇒ 下面全是空白；主区被挤到只剩一半宽 ⇒ 长目录名一截就把行撑满。
-      两栏在这件事上没有任何收益（不是在"左挑右配"），所以改回**单列**：
-      位置做成顶部一排 chip，宽度与高度都还给列表本身。
+      第一版放左边时被说"大量空余位置"，但那不是"在左边"的错：当时它是一根**只有 7 项、
+      撑满一整列的白柱子**。这次三条一起改：
+        ① 这一列有**自己的底**（`--panel` + 边框 + 圆角）——它是一条轨道，不是留白；
+        ② 分两组（位置 / 上次用过），**上次用过贴底**：两头都有东西，中间的空是呼吸不是缺内容；
+        ③ 宽度与高度都还给列表：浮层 74rem、列表自动折列。
     -->
-    <div class="top">
-        <!-- 位置：一排 chip（全局 `.chip-row` 那一族）。点一下就到，不占一列宽度。 -->
-        <div class="chip-row" data-dir-picker-places>
-          {#each listing?.places ?? [] as place (place.key)}
-            <button
-              type="button"
-              class:active={listing?.path === place.path}
-              title={place.path}
-              data-dir-place={place.key}
-              onclick={() => void goto(place.path)}
-            >
-              {PLACE_GLYPH[place.key]}　{$t(PLACE_LABEL[place.key])}
-            </button>
-          {/each}
-          {#each recent as path (path)}
-            <button
-              type="button"
-              class:active={listing?.path === path}
-              title={$t('dirs.lastUsed')}
-              data-dir-recent
-              onclick={() => void goto(path)}
-            >🕘　{showPath(path)}</button>
-          {/each}
-        </div>
+    <aside class="places" data-dir-picker-places>
+      <p class="group-label">{$t('dirs.places')}</p>
+      {#each listing?.places ?? [] as place (place.key)}
+        <button
+          type="button"
+          class="nav-item"
+          class:active={listing?.path === place.path}
+          title={place.path}
+          data-dir-place={place.key}
+          onclick={() => void goto(place.path)}
+        >
+          <span class="ellipsis">{PLACE_GLYPH[place.key]}　{$t(PLACE_LABEL[place.key])}</span>
+        </button>
+      {/each}
+      {#if recent.length > 0}
+        <p class="group-label bottom">{$t('dirs.lastUsed')}</p>
+        {#each recent as path (path)}
+          <button
+            type="button"
+            class="nav-item"
+            class:active={listing?.path === path}
+            title={path}
+            data-dir-recent
+            onclick={() => void goto(path)}
+          >
+            <span class="ellipsis">🕘　{showPath(path)}</span>
+          </button>
+        {/each}
+      {/if}
+    </aside>
 
-        <div class="trail">
-          {#if editingPath}
-            <div class="path-edit">
-              <input
-                class="mono"
-                bind:value={pathDraft}
-                aria-label={$t('dirs.pathLabel')}
-                data-dir-picker-path-input
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button type="button" class="btn btn--ghost" onclick={() => void commitPath()}
-                >{$t('dirs.go')}</button
+    <div class="main">
+      <div class="trail">
+        {#if editingPath}
+          <div class="path-edit">
+            <input
+              class="mono"
+              bind:value={pathDraft}
+              aria-label={$t('dirs.pathLabel')}
+              data-dir-picker-path-input
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" class="btn btn--ghost" onclick={() => void commitPath()}
+              >{$t('dirs.go')}</button
+            >
+          </div>
+        {:else if listing !== null}
+          <nav class="crumbs" aria-label={$t('dirs.pathLabel')}>
+            {#each crumbs(listing.path) as crumb, i (crumb.path)}
+              {#if i > 0}<span class="crumb-sep" aria-hidden="true">/</span>{/if}
+              <button
+                type="button"
+                class="crumb ellipsis"
+                class:last={i === crumbs(listing.path).length - 1}
+                title={i === crumbs(listing.path).length - 1 ? $t('dirs.editPath') : crumb.path}
+                data-dir-crumb={crumb.path}
+                onclick={() => {
+                  const here = listing
+                  if (here === null) return
+                  if (i === crumbs(here.path).length - 1) {
+                    pathDraft = here.path
+                    editingPath = true
+                  } else {
+                    void goto(crumb.path)
+                  }
+                }}>{crumb.label}</button
               >
-            </div>
-          {:else if listing !== null}
-            <nav class="crumbs" aria-label={$t('dirs.pathLabel')}>
-              {#each crumbs(listing.path) as crumb, i (crumb.path)}
-                {#if i > 0}<span class="crumb-sep" aria-hidden="true">/</span>{/if}
-                <button
-                  type="button"
-                  class="crumb ellipsis"
-                  class:last={i === crumbs(listing.path).length - 1}
-                  title={i === crumbs(listing.path).length - 1 ? $t('dirs.editPath') : crumb.path}
-                  data-dir-crumb={crumb.path}
-                  onclick={() => {
-                    const here = listing
-                    if (here === null) return
-                    if (i === crumbs(here.path).length - 1) {
-                      pathDraft = here.path
-                      editingPath = true
-                    } else {
-                      void goto(crumb.path)
-                    }
-                  }}>{crumb.label}</button
-                >
-              {/each}
-            </nav>
-          {/if}
-          <!-- 搜索框兼作跳转：打 /… 或 ~/… 时列表顶上会出现「跳到 …」 -->
-          <input
-            class="search"
-            bind:value={filter}
-            placeholder={$t('dirs.searchPlaceholder')}
-            aria-label={$t('dirs.searchPlaceholder')}
-            data-dir-picker-filter
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </div>
+            {/each}
+          </nav>
+        {/if}
+        <!-- 搜索框兼作跳转：打 /… 或 ~/… 时列表顶上会出现「跳到 …」 -->
+        <input
+          class="search"
+          bind:value={filter}
+          placeholder={$t('dirs.searchPlaceholder')}
+          aria-label={$t('dirs.searchPlaceholder')}
+          data-dir-picker-filter
+          autocomplete="off"
+          spellcheck="false"
+        />
       </div>
 
       {#if error !== ''}
@@ -489,6 +496,7 @@
             >{$t('dirs.truncated', { n: String(listing.entries.length) })}</span
           >
         {/if}
+      </div>
     </div>
   </div>
 
@@ -518,27 +526,51 @@
     min-height: 0;
     /*
      * 高度**钉死**（不是 max-height）：内容怎么变都不跳，变化只发生在列表内部滚动。
-     *
-     * 用过的两档都记在这里，免得下次又来回调：
-     *   · `min(56vh, 28rem)`：用户第一版说"大量空余位置"——但那一版真正的病灶是**左栏**，
+     * 用过的三档都记在这里，免得下次又来回调：
+     *   · `min(56vh, 28rem)`：被说"大量空余位置"——但那一版的病灶是**左栏做成了白柱子**，
      *     不是框高；
-     *   · `min(48vh, 24rem)`：缩了之后被说"宽度高度也不够"。现在去掉了左栏、位置改成顶部
-     *     一排 chip，高度与宽度都还给列表 ⇒ `min(62vh, 34rem)`（列表能看见 ~14 行，且是两列）。
+     *   · `min(48vh, 24rem)`：缩了之后被说"宽度高度也不够"（只把空白一起缩小了）；
+     *   · 现在 `min(62vh, 34rem)`：侧栏有底、列表自动折列，多出来的高度都给列表。
      */
     height: min(62vh, 34rem);
     display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
+    gap: var(--sp-3);
   }
-  .top {
-    flex: 0 0 auto;
+  /*
+   * 侧栏：**有自己的一条底**（`--panel` + 边框 + 圆角）。
+   * 这是"看起来空"与"看起来是一条轨道"的分界——同样的留白，有底读起来是"区域"，
+   * 没底读起来是"缺内容"。
+   */
+  .places {
+    flex: 0 0 11.5rem;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--sp-2);
+    gap: 1px;
+    padding: var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    overflow-y: auto;
   }
-  /* 面包屑那一行高度钉死（= 控件高）：它有两种形态（一串段 / 一个输入框），两种同高 */
-  .top {
-    flex: 0 0 auto;
+  .group-label {
+    margin: var(--sp-1) var(--sp-1) 2px;
+    font-size: var(--fs-2xs);
+    color: var(--text-faint);
+  }
+  /* 末组贴底：两头都有东西，中间的空就是"呼吸"而不是"缺内容" */
+  .group-label.bottom {
+    margin-top: auto;
+  }
+  /* 侧栏里那几项复用全局 `.nav-item`（结构性控件），只把它压窄一档 */
+  .places .nav-item {
+    padding: var(--sp-1) var(--sp-2);
+    font-size: var(--fs-sm);
+  }
+  .main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);

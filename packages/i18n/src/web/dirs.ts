@@ -28,6 +28,8 @@ export const dirsText = {
    *   `dirs.empty` / `dirs.refresh`）：它们对应的按钮/统计条在这次重设计里整个没了，
    *   留着就是死词条（`i18n-dead-key` 会点名）。
    */
+  /** 侧栏两组的标题（位置 / 上次用过）。 */
+  'dirs.places': { zh: '位置', en: 'Places' },
   'dirs.lastUsed': { zh: '上次用过', en: 'Recently used' },
   'dirs.placeRoot': { zh: '根目录', en: 'Root' },
   'dirs.placeVolumes': { zh: '卷', en: 'Volumes' },
