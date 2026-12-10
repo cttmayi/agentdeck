@@ -113,7 +113,10 @@ export const chatText = {
     zh: '注意：它在这个目录里不只是读——它能改、能删、能新建，权限和你自己在终端里跑命令一样。',
     en: 'Heads up: inside this directory it does not just read — it can change, delete and create files, with the same rights you have when running commands in a terminal.',
   },
-  'chat.notRunYet': { zh: '还没跑过', en: 'Not run yet' },
+  /*
+   * ⚠️ 2026-12：`chat.notRunYet`（"还没跑过"）删掉了——它是右栏那条**路径**在"还没跑过"时的
+   *   占位文案；使用者说"不需要显示路径名了，现在也显示不全"之后，那一行整行没了。
+   */
 
   // ── 记忆（分批第 240 批）：聊天里的两个写入口 ──
   'chat.memoryChipLabel': { zh: '将记进它的记忆', en: 'Will be remembered' },

@@ -10402,7 +10402,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             errors.push('找不到「工作目录的文件」的头部')
             return null
           }
-          const shown = (panel?.querySelector('[data-workdir-path]')?.getAttribute('title') ?? '').trim()
+          /*
+           * ⚠️ 2026-12（使用者："不需要显示路径名了，现在也显示不全"）：路径那一行整行删了，
+           *   改挂成右栏上的**只读属性** `data-files-workdir`（界面不画，`title` 里能看全）。
+           */
+          const shown = (panel?.getAttribute('data-files-workdir') ?? '').trim()
           const btn = panel?.querySelector('[data-files-reveal]')
           if (!btn) {
             errors.push('「工作目录的文件」栏头没有「打开」按钮')
@@ -10415,12 +10419,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *   留在栏底（那条判据见 `chat.attachEntryBesideReveal`）。
            */
           const last = (() => {
-            const row = btn.closest('.files-rail-pathrow')
-            if (row === null) return false
-            const rowButtons = [...row.querySelectorAll('button')]
-            return rowButtons[rowButtons.length - 1] === btn
+            const acts = btn.closest('.files-rail-acts')
+            if (acts === null) return false
+            const refresh = acts.querySelector('[data-files-refresh]')
+            if (refresh === null) return false
+            // 「打开」紧跟「刷新」（使用者："那个『打开』放刷新的旁边"）
+            const list = [...acts.querySelectorAll('button')]
+            return list.indexOf(btn) === list.indexOf(refresh) + 1
           })()
-          if (!last) errors.push('「打开」应当在路径那一行、且是那一行的最后一颗')
+          if (!last) errors.push('「打开」应当紧跟栏头的「刷新」（同一排、刷新之后）')
           const real = f.contentWindow.fetch
           let sent = null
           f.contentWindow.fetch = function (input, init) {
@@ -10665,19 +10672,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.detailWorkDirReadOnly'] = await (async () => {
           if (!(await chatOpenFixtureConversation())) return false
           if (!(await chatFilesOpenIt())) return false
-          const el = d().querySelector('[data-files-rail] [data-workdir-path]')
-          if (!el) {
-            errors.push('右栏「工作目录的文件」里没有工作目录路径')
+          const rail = d().querySelector('[data-files-rail]')
+          const pathValue = (rail?.getAttribute('data-files-workdir') ?? '').trim()
+          if (!rail || pathValue === '') {
+            errors.push('右栏「工作目录的文件」上没有工作目录路径（`data-files-workdir`）')
             return false
           }
-          const editable = el.querySelectorAll('input, button').length
+          // 这条路径**只读**：右栏里不许有能改它的输入框（按钮是"打开/刷新/附件"，不是编辑）
+          const editable = rail.querySelectorAll('input:not([type=file])').length
           if (editable !== 0) {
             errors.push(`工作目录路径还能改（量到 ${editable} 个可编辑控件）`)
-            return false
-          }
-          const text = (el.textContent ?? '').trim()
-                    if (text === '') {
-            errors.push('工作目录路径是空的')
             return false
           }
           return true

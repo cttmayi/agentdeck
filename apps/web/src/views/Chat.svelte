@@ -2508,6 +2508,7 @@
         class="files-rail"
         class:collapsed={showFilesRail === 'tab'}
         data-files-rail
+        data-files-workdir={actualWorkDir ?? ''}
         title={$t('common.dropFilesHint')}
         ondragover={(e) => { if (e.dataTransfer?.types.includes('Files') === true) e.preventDefault() }}
         ondrop={(e) => {
@@ -2533,6 +2534,20 @@
               <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
                 {$t('files.refresh')}
               </button>
+              <!--
+                ★ 2026-12（使用者："那个『打开』放刷新的旁边，另外不需要显示路径名了，
+                  现在也显示不全"）：路径那一行整行删掉——它在这个宽度里永远是省略号，
+                  而"哪个目录"用「打开」的 `title` 就够了（悬停能看全，点了就在系统里打开）。
+              -->
+              {#if actualWorkDir !== null}
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--sm"
+                  data-files-reveal
+                  title={`${$t('dirs.revealTitle')}：${actualWorkDir}`}
+                  onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+                >
+              {/if}
               <button
                 type="button"
                 class="btn btn--ghost btn--sm"
@@ -2542,26 +2557,7 @@
               >
             </div>
           </div>
-              <!--
-            ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」从栏底搬到**路径那一行**
-              的右端——它属于"这一栏说的是哪个目录"（点开这个目录），与路径是同一件事；
-              栏底那一组只留三颗"往里加材料"的入口。
-          -->
-          <div class="files-rail-pathrow">
-            <p class="files-rail-path mono ellipsis" data-workdir-path title={actualWorkDir ?? ''}
-              >{actualWorkDir ?? $t('chat.notRunYet')}</p
-            >
-            {#if actualWorkDir !== null}
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm files-rail-reveal"
-                data-files-reveal
-                title={$t('dirs.revealTitle')}
-                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
-              >
-            {/if}
-          </div>
-          {#if runningTurn !== null}
+              {#if runningTurn !== null}
             <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
           {/if}
           {#if filesState === 'unsupported'}

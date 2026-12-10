@@ -540,28 +540,10 @@
   flex: 0 0 auto;
 }
 /*
- * 路径那一行：**mono 小字 + 中间省略 + 右端「打开」**。
- * 它在栏头下面自成一行（使用者："头有点挤"——挤就是因为路径与标题抢同一行）；
- * 2026-12 又把它与「打开」放成一行（"打开放到顶上，工作目录那一行"）：一个是"哪个目录"，
- * 一个是"点开这个目录"，同一件事。
+ * ⚠️ 2026-12：这里原来有 `.files-rail-pathrow` / `.files-rail-path`（"路径单独一行 + 右端打开"）。
+ *   使用者："不需要显示路径名了，现在也显示不全" ⇒ 整行删掉；「打开」挪进栏头、排在「刷新」旁边，
+ *   路径改挂在那颗按钮的 `title` 上（悬停看全文，点了就在系统里打开）。
  */
-.files-rail-pathrow {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  margin: 0 0 var(--sp-2);
-  min-width: 0;
-}
-.files-rail-path {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--fs-2xs);
-  color: var(--text-faint);
-}
-.files-rail-reveal {
-  flex: 0 0 auto;
-}
 /* 树自己滚：这一栏的高度是"从栏头到栏底"，内容再多也只在里面滚 */
 .files-rail-tree {
   flex: 1 1 auto;
