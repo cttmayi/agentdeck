@@ -43,7 +43,8 @@ export const dirsText = {
   'dirs.clickToEnter': { zh: '点目录进入', en: 'Click to enter' },
   'dirs.editPath': { zh: '点一下：直接改这个路径', en: 'Click to edit this path' },
   'dirs.repoTag': { zh: '仓库', en: 'repo' },
-  'dirs.entries': { zh: '{n} 项', en: '{n} items' },
+  /** 行右侧那个数：**只数子目录**（使用者原话：选目录不该统计文件数量）。 */
+  'dirs.entries': { zh: '{n} 个目录', en: '{n} dirs' },
   'dirs.emptyDirs': {
     zh: '这个目录里没有子目录（文件不算：这里只用来选目录）。',
     en: 'No subdirectories here (files do not count: this only picks directories).',

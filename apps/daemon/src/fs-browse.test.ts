@@ -133,9 +133,10 @@ describe('★★ 2026-12：选择框重设计要的那几样', () => {
     const plain = r.listing.entries.find((e) => e.name === 'plain')
     const file = r.listing.entries.find((e) => e.name === 'note.txt')
     assert.equal(repo?.git, true, '有 .git ⇒ 标成仓库')
-    assert.equal(repo?.count, 0, '只有 .git（隐藏项）⇒ 可见项 0 项')
+    assert.equal(repo?.count, 0, '只有 .git（隐藏项）⇒ 0 个子目录')
     assert.equal(plain?.git, false)
-    assert.equal(plain?.count, 3, '2 个文件 + 1 个子目录')
+    // ★ 2026-12 使用者："选择目录，不应该统计文件数量" ⇒ 只数子目录（不再是 3）
+    assert.equal(plain?.count, 1, '2 个文件 + 1 个子目录 ⇒ 只数目录 ⇒ 1')
     assert.equal(file?.git, false, '文件不是仓库')
     assert.equal(file?.count, null, '文件没有"里面几项"')
     await cleanup(dir)

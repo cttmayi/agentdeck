@@ -34,10 +34,14 @@ export interface DirEntry {
    */
   git: boolean
   /**
-   * 里面有几项（目录 + 文件，跳过隐藏项）。
+   * 里面有几个**子目录**（不含文件，跳过隐藏项）。
    *
+   * ⚠️ 2026-12 使用者："右侧有项数，选择目录，不应该统计文件数量"。对——这是个**选目录**
+   *   的框，数文件只会让人以为"这目录里有东西能选"。原来把文件一起算进去（"12 项"），
+   *   现在只数目录。
+   * ⚠️ 符号链接目录**不计**：`readdir` 的 Dirent 对链接不跟随，要数准就得每个再 `stat`
+   *   一次（一个有几条链接的目录要多几十次系统调用，而我们只要一个参考数字）。
    * `null` = 这个数没算（条目太多时不值得为一个数字读 400 个目录）。
-   * ⚠️ 边界：`COUNT_LIMIT` 以内才算——见那里的注释。
    */
   count: number | null
 }
@@ -221,11 +225,11 @@ async function isRepo(dir: string): Promise<boolean> {
   return st !== null
 }
 
-/** 目录里可见项（跳过 `.` 开头）的条数；读不出来就 `null`（不假装是 0）。 */
+/** 目录里有几个**子目录**（跳过 `.` 开头、不数文件）；读不出来就 `null`（不假装是 0）。 */
 async function childCount(dir: string): Promise<number | null> {
   try {
-    const items = await readdir(dir)
-    return items.filter((n) => !n.startsWith('.')).length
+    const items = await readdir(dir, { withFileTypes: true })
+    return items.filter((e) => !e.name.startsWith('.') && e.isDirectory()).length
   } catch {
     return null
   }

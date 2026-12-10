@@ -345,7 +345,6 @@
 
 <Modal
   {open}
-  size="wide"
   fillBody
   title={$t('dirs.title')}
   subtitle={$t('dirs.subtitle')}
@@ -518,12 +517,18 @@
   .picker {
     flex: 1 1 auto;
     min-height: 0;
-    height: min(56vh, 28rem);
+    /*
+     * 高度**钉死**（不是 max-height，理由见文件头 ⑥），但别钉太高：
+     * 一个目录清单常常只有几行（`~/Downloads` 甚至 0 个目录），框越高那片空白越大
+     * ——使用者第一版的反馈就是"不好看，大量空余位置"。24rem（384px）在"看得见 9 行还是
+     * 12 行"之间取了个折中，留白也不刺眼。
+     */
+    height: min(48vh, 24rem);
     display: flex;
     gap: var(--sp-3);
   }
   .places {
-    flex: 0 0 12rem;
+    flex: 0 0 11rem;
     min-width: 0;
     margin: 0;
     padding-right: var(--sp-2);
@@ -601,7 +606,7 @@
     align-items: center;
     gap: var(--sp-2);
     width: 100%;
-    padding: 5px var(--sp-2);
+    padding: 4px var(--sp-2);
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
@@ -638,9 +643,10 @@
     color: var(--good);
     border-color: var(--good);
   }
+  /* 条目数跟在名字后面，**不用 `margin-left: auto` 推到最右**：推过去会在行中间留一大片
+     空白（使用者："不好看，大量空余位置"）。清单里每行都是"名字 + 标记 + 数字"，靠左读。 */
   .row .tail {
     flex: 0 0 auto;
-    margin-left: auto;
     font-size: var(--fs-2xs);
     color: var(--text-faint);
   }
