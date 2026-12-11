@@ -1002,6 +1002,29 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
         )
         assert.equal(res.status, 400, `★ 必须拒绝：${bad}`)
       }
+
+      /*
+       * ── ★★ D507：这批路径在这条 run 的工作目录里存在吗 ──
+       *
+       * 判据与 `/file` **同一条路**（`resolveWorkFilePath`）：存在 ⇔ 那个端点会 200。
+       * 查看器拿它决定"这条路径还算不算链接"——不存在的要淡化、不可点。
+       */
+      const qs = ['report.md', '不存在.md', 'chart.svg']
+        .map((p) => `path=${encodeURIComponent(p)}`)
+        .join('&')
+      const exists = (await (await fetch(`${d.url}/api/runs/${runId}/exists?${qs}`)).json()) as {
+        paths: Record<string, boolean>
+      }
+      assert.equal(exists.paths['report.md'], true)
+      assert.equal(exists.paths['chart.svg'], true)
+      assert.equal(exists.paths['不存在.md'], false, '不存在的必须如实说"没有"')
+      // 越界与 `~` 一律答"不存在"（各自的 containment 拦着）
+      for (const bad of ['../secret.txt', '~/.claude/rules/x.md']) {
+        const one = (await (
+          await fetch(`${d.url}/api/runs/${runId}/exists?path=${encodeURIComponent(bad)}`)
+        ).json()) as { paths: Record<string, boolean> }
+        assert.equal(one.paths[bad], false, `越界/主目录必须答不存在：${bad}`)
+      }
     } finally {
       await d.close()
       await cleanup(work)

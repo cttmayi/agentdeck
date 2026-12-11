@@ -353,6 +353,27 @@ export async function openWorkFile(workDir: string, relPath: string): Promise<Wo
   return { path: full, size: info.size, contentType, streamable }
 }
 
+/**
+ * ★★ D507（使用者："如果它被误指向了 `pstack-zh/~/.claude/rules/…`，那应该会发现文件
+ *    不存在，就不应该可以点才合理"）：**一批相对路径在这个工作目录里存在吗**。
+ *
+ * 三个入口共用（对话 / 某次执行 / 一个 fs scope）：`GET …/exists?path=…`。
+ * 判据与 `…/file` 是**同一个函数**（`resolveWorkFilePath`）——存在 ⇔ 那个端点会 200。
+ * 两处各写一套判断的话，迟早出现"这里说存在、点开却 404"（D466 定这条时就写了这句）。
+ */
+export async function existsInWorkDir(dir: string, paths: readonly string[]): Promise<Record<string, boolean>> {
+  const answer: Record<string, boolean> = {}
+  for (const one of paths) {
+    answer[one] = await resolveWorkFilePath(dir, one)
+      .then(() => true)
+      .catch(() => false)
+  }
+  return answer
+}
+
+/** 一次最多查多少条（`/exists` 的上限：不让它变成"随便 stat 任意多路径"的入口）。 */
+export const MAX_EXISTS = 200
+
 /** 读一个文件（有大小上限）——非媒体那条路（界面要的就是这串字节）。 */
 export async function readWorkFile(workDir: string, relPath: string): Promise<Buffer> {
   const handle = await openWorkFile(workDir, relPath)

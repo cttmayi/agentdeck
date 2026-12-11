@@ -10,6 +10,7 @@ import {
   UnsafePathError,
   contentTypeFor,
   contentTypeFromBytes,
+  existsInWorkDir,
   SNIFF_BYTES,
   isStreamableType,
   listWorkDir,
@@ -485,6 +486,44 @@ describe('★ 上限分两档：音视频不读进内存，所以上限高得多
       await assert.rejects(() => openWorkFile(root, 'huge.md'), UnsafePathError)
     } finally {
       await cleanup(root)
+    }
+  })
+})
+
+/*
+ * ★★ D507（使用者："如果它被误指向了 `pstack-zh/~/.claude/rules/…`，那应该会发现文件不存在，
+ *    就不应该可以点才合理"）：`existsInWorkDir` 是 `/exists` 三个入口的共用实现，
+ *    判据必须与 `/file` 完全一致——存在 ⇔ 那个端点会 200。
+ */
+describe('★ D507：一批相对路径存在的判断', () => {
+  test('存在的答 true，不存在的答 false，越界与主目录一律 false', async () => {
+    const dir = await makeTempDir('exists-in-workdir')
+    try {
+      await mkdir(join(dir, 'notes'), { recursive: true })
+      await writeFile(join(dir, 'a.md'), 'x', 'utf8')
+      await writeFile(join(dir, 'notes', 'b.md'), 'y', 'utf8')
+
+      const got = await existsInWorkDir(dir, [
+        'a.md',
+        'notes/b.md',
+        'notes',
+        'nope.md',
+        '../outside.md',
+        '~/.claude/rules/x.md',
+      ])
+      assert.equal(got['a.md'], true)
+      assert.equal(got['notes/b.md'], true, '目录里的文件也算存在')
+      /*
+       * 目录也答"存在"：界面拿这个答案决定"还算不算链接"，而**目录链接本来就该能点**
+       * （点了在文件管理器里打开它，D501/D504）。答"不存在"会把它们灰掉。
+       * 判据仍是 `resolveWorkFilePath`——与 `/file` 那条路同一个函数，不另立一套。
+       */
+      assert.equal(got['notes'], true, '目录也算存在：目录链接要能点（打开文件管理器）')
+      assert.equal(got['nope.md'], false)
+      assert.equal(got['../outside.md'], false, '越界不答"存在"（否则界面就会给它一个可点的链接）')
+      assert.equal(got['~/.claude/rules/x.md'], false, '`~` 不是相对路径，主目录读不到')
+    } finally {
+      await cleanup(dir)
     }
   })
 })

@@ -104,6 +104,17 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
         '绝不要 allow-same-origin',
       )
 
+      /*
+       * ★ D507：同一个 scope 也要能问"这些路径在不在"——查看器在技能/智能体目录里
+       *   也能打开文件，判据必须与 `/file` 一致，否则同一条路径在两处一蓝一灰。
+       */
+      const qs = ['instructions.md', 'nope.md'].map((p) => `path=${encodeURIComponent(p)}`).join('&')
+      const exists = (await (await fetch(`${base}/exists?${qs}`)).json()) as {
+        paths: Record<string, boolean>
+      }
+      assert.equal(exists.paths['instructions.md'], true)
+      assert.equal(exists.paths['nope.md'], false)
+
       // ④ 写：改过的正文能落盘、能读回（目录里就是给人改的）
       const next = '# 审核员（改过）\n\n新的一句。\n'
       const put = await fetch(`${base}/file`, {

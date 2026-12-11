@@ -243,7 +243,9 @@ import {
   MEDIA_FILE_HEADERS,
   UnsafePathError,
   WORK_FILE_HEADERS,
+  MAX_EXISTS,
   contentTypeFromBytes,
+  existsInWorkDir,
   SNIFF_BYTES,
   listWorkDir,
   openWorkFile,
@@ -2594,7 +2596,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 只收 UTF-8 文本、256 KB 上限、`.json`/`.jsonl` 必须能 parse、原子写。
      */
     // scope 里可能带 `/`（`wf-agent:<wid>/<aid>`），所以用贪婪前缀、只把最后一段当动作
-    const fsMatch = /^\/api\/fs\/(.+)\/(files|file)$/.exec(path)
+    const fsMatch = /^\/api\/fs\/(.+)\/(files|file|exists)$/.exec(path)
     if (fsMatch) {
       const scope = parseScope(decodeURIComponent(fsMatch[1]!))
       if (scope === null) {
@@ -2671,6 +2673,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
         }
+        return
+      }
+      /*
+       * ★★ D507：同上，但按**一个 fs scope**（技能目录 / 智能体目录）问——查看器在那两处
+       * 也能打开文件，判据必须一样，否则同一条路径在两处一蓝一灰。
+       */
+      if (fsMatch[2] === 'exists' && req.method === 'GET') {
+        const raw = url.searchParams.getAll('path')
+        if (raw.length > MAX_EXISTS) {
+          sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
+          return
+        }
+        sendJson(res, 200, { paths: await existsInWorkDir(dir, raw) })
         return
       }
       if (fsMatch[2] === 'file' && req.method === 'PUT') {
@@ -7098,8 +7113,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const raw = url.searchParams.getAll('path')
-      if (raw.length > 200) {
-        sendJson(res, 400, { error: '一次最多查 200 条路径' })
+      if (raw.length > MAX_EXISTS) {
+        sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
         return
       }
       const dir = resolveWorkDir({
@@ -7108,14 +7123,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const answer: Record<string, boolean> = {}
-      for (const one of raw) {
-        // 只收**相对路径**（与渲染侧同一套形状规则）；绝对路径/越界一律答"不存在"
-        answer[one] = await resolveWorkFilePath(dir, one)
-          .then(() => true)
-          .catch(() => false)
-      }
-      sendJson(res, 200, { paths: answer })
+      // 只收**相对路径**（与渲染侧同一套形状规则）；绝对路径/越界一律答"不存在"
+      sendJson(res, 200, { paths: await existsInWorkDir(dir, raw) })
       return
     }
 
@@ -9154,7 +9163,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      */
 
     const runMatch =
-      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file))?$/.exec(path)
+      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file|exists))?$/.exec(path)
     if (runMatch) {
       const runId = runMatch[1] as RunId
       const sub = runMatch[2]
@@ -9246,6 +9255,26 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (!run.workDir) return sendJson(res, 404, { error: '这条 run 没有工作目录' })
 
         await sendWorkFile(res, req, run.workDir, url.searchParams.get('path') ?? '')
+        return
+      }
+
+      /*
+       * ★★ D507：**这条 run 的工作目录里有这些路径吗**（与对话那条同一个判据）。
+       *
+       * 查看器（`FileViewer`）是在这里打开的：文档里那些"看起来像路径"的文字要能判断
+       * 真假——不存在的就淡化、不可点（D466 的规矩）。以前只有对话有这条端点，所以
+       * 从任务页打开的文档里，一条点开必然 404 的路径照样是蓝色的。
+       */
+      if (req.method === 'GET' && sub === 'exists') {
+        const run = await store.getRun(runId)
+        if (!run) return sendJson(res, 404, { error: 'run 不存在' })
+        if (!run.workDir) return sendJson(res, 404, { error: '这条 run 没有工作目录' })
+        const raw = url.searchParams.getAll('path')
+        if (raw.length > MAX_EXISTS) {
+          sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
+          return
+        }
+        sendJson(res, 200, { paths: await existsInWorkDir(run.workDir, raw) })
         return
       }
 

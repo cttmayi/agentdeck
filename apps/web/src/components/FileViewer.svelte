@@ -253,6 +253,9 @@
   async function load(target: WorkDirFile): Promise<void> {
     loadedPath = target.path
     loading = true
+    // 换了一份文件 ⇒ 存在性的结论要重新问（同一个写法在不同目录下指向不同文件）
+    missingPaths = new Set()
+    verifiedPaths = new Set()
     /** 这一次要看的是哪一帧（回退）——`null` = 前进/首次打开。 */
     let restoreFrame: NavFrame | null = null
     error = ''
@@ -428,9 +431,12 @@
       ? JSON.stringify(JSON.parse(text) as unknown, null, 2)
       : text
   $: csvView = kind === 'csv' ? parseCsv(text) : { rows: [] as string[][], truncated: false }
-  $: renderedMarkdown =
-    kind === 'markdown' && face === 'rendered'
-      ? renderMarkdown(stripFrontmatter(text), {
+  $: {
+    // 显式读一下：查过存在性之后要重画（legacy 反应式的依赖是静态分析的，写在 missingOf() 里看不见）
+    void missingTick
+    renderedMarkdown =
+      kind === 'markdown' && face === 'rendered'
+        ? renderMarkdown(stripFrontmatter(text), {
           resolveAsset,
           html: $markdownHtmlMode,
           /*
@@ -439,9 +445,10 @@
            * `missing` 恒 `false`：查看器里不做存在性预检（那条去抖批量查询在聊天页，
            * 这里每跳一次就是一次请求，不值得；真不存在时查看器会如实报错）。
            */
-          filePaths: { href: resolveAsset, missing: () => false },
-        })
-      : ''
+          filePaths: { href: resolveAsset, missing: missingOf },
+          })
+        : ''
+  }
 
   /**
    * 关窗守卫（D245）：原文面有未保存改动时先问一句——别让人一按 Esc 丢掉刚写的字。
@@ -474,6 +481,84 @@
      */
     return (document.querySelector('.fv-bar')?.closest('.modal-body') as HTMLElement | null) ?? null
   }
+
+  /**
+   * ★★ D507（使用者："如果它被误指向了 `pstack-zh/~/.claude/rules/…`，那应该会发现文件
+   *    不存在，就不应该可以点才合理"）：**不存在的路径淡化、不可点**。
+   *
+   * 这是 D466 早就定下的规矩（聊天页一直在做：批量问 `/exists`，确认没有的就不再是链接），
+   * 但查看器这边当时传的是 `missing: () => false`（等于"全都当存在"）——于是文档里
+   * 一条点开必然 404 的路径照样是蓝色的。
+   *
+   * `missingPaths` 存**文档里怎么写的那串**（`data-file-path` 的值），因为渲染器问的就是它；
+   * 发给服务端的则是换算成工作目录相对路径之后的那串（`resolveRelativePath`）。
+   */
+  let missingPaths: ReadonlySet<string> = new Set()
+  /** 已经问过的原始写法（避免"渲染 → 问 → 重画 → 再问"的循环）。 */
+  let verifiedPaths = new Set<string>()
+  /** 查过存在性之后要重画一遍渲染面——`$:` 的依赖是静态看的，所以要用它当触发器。 */
+  let missingTick = 0
+  /** 「渲染」面那一段 HTML（本来是 `$:` 隐式声明的，现在搬进块里 ⇒ 得自己声明）。 */
+  let renderedMarkdown = ''
+
+  /** 这条路径该不该**淡化、不可点**。 */
+  function missingOf(path: string): boolean {
+    // `~` 是主目录：查看器只读工作目录，这条路径在任何情况下都点不开
+    if (isHomePath(path)) return true
+    return missingPaths.has(path)
+  }
+
+  /**
+   * 渲染面出来之后问一次"这些路径到底在不在"。
+   *
+   * 只问**还没问过**的；确认不在的进 `missingPaths` 并触发重画。查不到（网络/旧 daemon）
+   * 就当作"没查过"，路径照旧可点——这条是锦上添花，不该因为一次请求失败就把链接都灰掉。
+   */
+  async function verifyPaths(): Promise<void> {
+    if (viewed === null) return
+    await tick()
+    const root = document.querySelector('.fv-md')
+    if (root === null) return
+    const raws = [...root.querySelectorAll('[data-file-path]')].map(
+      (el) => el.getAttribute('data-file-path') ?? '',
+    )
+    const wanted = new Map<string, string>()
+    let changed = false
+    for (const raw of raws) {
+      if (raw === '' || verifiedPaths.has(raw)) continue
+      verifiedPaths.add(raw)
+      const resolved = resolveRelativePath(parts.dir, raw)
+      if (resolved === '' || isHomePath(resolved) || escapesWorkDir(resolved)) {
+        // 主目录 / 工作目录之外：服务端一定答"不存在"，不必问（`/file` 有 containment）
+        if (!missingPaths.has(raw)) {
+          missingPaths = new Set([...missingPaths, raw])
+          changed = true
+        }
+        continue
+      }
+      wanted.set(raw, resolved)
+    }
+    if (wanted.size > 0) {
+      const qs = [...wanted.values()].map((p) => `path=${encodeURIComponent(p)}`).join('&')
+      try {
+        const answer = await api<{ paths: Record<string, boolean> }>(`${base}/exists?${qs}`)
+        const next = new Set(missingPaths)
+        for (const [raw, resolved] of wanted) {
+          if (answer.paths[resolved] === false) next.add(raw)
+        }
+        if (next.size !== missingPaths.size) {
+          missingPaths = next
+          changed = true
+        }
+      } catch {
+        for (const raw of wanted.keys()) verifiedPaths.delete(raw)
+      }
+    }
+    if (changed) missingTick += 1
+  }
+
+  /** 渲染面出现（打开文档 / 从原文切回渲染）时问一次存在性。 */
+  $: if (viewed !== null && kind === 'markdown' && face === 'rendered') void verifyPaths()
 
   /**
    * 把浮层的滚动位置放回 `want`。
