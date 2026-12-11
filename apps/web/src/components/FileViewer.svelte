@@ -432,9 +432,20 @@
   </div>
 {/snippet}
 
+<!--
+  ★★ 2026-12（使用者："我点开 README.md 阅读，觉得窄了一点"）：**读文的文件用最宽那一档**。
+
+  `wide` 的上限是 74rem（1184px），那是"两栏挑选 / 快速看一眼"的尺寸；而 README 这类
+  是要**读**的——与关于页的指南阅读器、聊天的一轮完整流水同一类，所以走 `full`
+  （`min(120rem, 88vw)`，高 84vh）。其余类型（代码、JSON、CSV、HTML、媒体、二进制）
+  维持 `wide`：它们的宽度需求是"看得下最长的行"，不是"读得舒服"。
+
+  ⚠️ 宽度上限仍由 `app.css` 的 `.modal.wide` / `.modal.full` 两档定义（不在这里写裸宽度），
+     正文那侧只补一条"每行多长"的阅读上限（见下面 `.fv-md` 那一段）。
+-->
 <Modal
   open={entry !== null}
-  size="wide"
+  size={kind === 'markdown' || kind === 'text' ? 'full' : 'wide'}
   ariaLabel={entry?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
@@ -667,6 +678,19 @@
 </Modal>
 
 <style>
+  /**
+   * ★★ 2026-12：**读文的行宽上限**（使用者拍板："按你推荐"）。
+   *
+   * 浮层放到 `full`（88vw）之后，1440 屏上正文约 1267px ⇒ 一行一百四五十个西文字符，
+   * 眼睛回行会串行。所以给"正文文字"一个舒适的宽度（约 40 个汉字 / 80 个西文字符），
+   * 而**表格、代码块、图仍然铺满**——它们要的是"看得下最长的那一行"，不是"读得舒服"。
+   * 这就是"文件预览"和"聊天流水"的差别：后者每一行都是日志，越宽越好。
+   */
+  :global(.fv-md > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6)),
+  :global(.fv-md > :is(ul, ol) > li) {
+    max-width: 80ch;
+  }
+
   .fv-bar {
     display: flex;
     align-items: center;
