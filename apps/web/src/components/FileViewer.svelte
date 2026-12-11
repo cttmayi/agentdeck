@@ -43,6 +43,11 @@
    * 页面能画出来（那次任务的产出是一个 p5.js 画布页，禁脚本时点开是一片空白），
    * 但它落在不透明源里，读不到 daemon 的任何接口。这与"在新标签页打开"是**同一
    * 套属性**——就地看只是省一次跳转，安全边界一个字不动。
+   *
+   * ⚠️ **PDF 是唯一的例外**（D503）：它的 iframe **不带** `sandbox` 属性，
+   *    否则 Chrome 的内置阅读器根本不启动（点开是一块灰）。放宽的只是这一层，
+   *    响应那条 CSP 原样保留 ⇒ PDF 仍然在不透明源里。量过的六种组合见 `pdf`
+   *    那一支上面的注释。
    */
   import { tick } from 'svelte'
   import { highlightCode } from '../lib/highlight.ts'
@@ -553,7 +558,7 @@
     {:else if kind === 'markdown'}
       <!-- ★ D472：预览面里的代码块也上色，```mermaid 也画成图（与聊天同一套） -->
       <article class="fv-md markdown" use:enhanceMarkdownAction>{@html renderedMarkdown}</article>
-    {:else if kind === 'html' || kind === 'pdf'}
+    {:else if kind === 'html'}
       <!--
         ★ sandbox="allow-scripts"、**没有** allow-same-origin：与"在新标签页
           打开"完全同一套属性（理由见文件顶上的注释与 workdir-files.ts）。
@@ -562,6 +567,31 @@
         class="fv-frame"
         title={parts.name}
         sandbox="allow-scripts"
+        src={fileUrl(base, entry)}
+        data-file-frame
+      ></iframe>
+    {:else if kind === 'pdf'}
+      <!--
+        ★★ D503：PDF **不能**带 `sandbox` 属性——带上就一片空白。
+        使用者问「FileViewer 支持 PDF 吗？」时，代码上一直是"支持"的（`kind: 'pdf'`
+        早就分好了），但点开只看到一块灰。量了六种组合（无头 Chrome + 真实等待 +
+        数像素，`docs/tmp/pdf-csp-probe/`）：
+
+          · 顶层直开 PDF、无 CSP              ⇒ 白页 35.8%   渲染 ✓
+          · 响应带 `sandbox` CSP + iframe sandbox ⇒ 纯 `#ddd`   空白 ✗（现状）
+          · 只去响应 CSP、iframe 仍 sandbox    ⇒ 纯 `#ddd`   空白 ✗
+          · 只去 iframe 的 sandbox 属性        ⇒ 白页 35.9%   渲染 ✓ ← 就是这个
+
+        也就是说挡住 Chrome 内置 PDF 阅读器的**不是**响应那条 CSP，而是这里这个
+        属性：沙箱化的框架拿不到查看器运行所需的那层能力，插件干脆不启动。
+        所以这里**只**放开属性这一层，响应侧一个字不动——PDF 仍然落在
+        `sandbox allow-scripts` 给出的**不透明源**里（读不到 daemon 的任何接口），
+        `nosniff` 也仍然在（`.pdf` 里塞 HTML 也只会被当 PDF 解析失败）。
+        `tests/file-viewer-sandbox.test.ts` 钉着"PDF 的 iframe 不许出现 sandbox"。
+      -->
+      <iframe
+        class="fv-frame"
+        title={parts.name}
         src={fileUrl(base, entry)}
         data-file-frame
       ></iframe>

@@ -11016,6 +11016,52 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerPdfFrame'] = await (async () => {
+          /*
+           * ★★ D503：PDF 的 iframe **不许带 `sandbox` 属性**，而服务端那条 CSP 必须照旧。
+           *
+           * 这一条是"类型检查、lint、单元测试全绿，界面上却是一块灰"的那类缺陷里
+           * 最典型的一个：使用者问「FileViewer 支持 PDF 吗？」，代码上一直支持，
+           * 点开只看到灰。六种组合量下来，挡住 Chrome 内置阅读器的是**属性这一层**，
+           * 不是响应那条 CSP（只去 CSP 仍然空白）。所以两件事一起钉：
+           *   ① iframe 上没有 `sandbox`；
+           *   ② 响应仍然带 `sandbox` 的 CSP（不透明源没丢）。
+           *   两条同时成立，才是实测能渲染的那一组。
+           */
+          if (!(await fvOpenFile('夹具.pdf'))) return false
+          const frame = d().querySelector('iframe[data-file-frame]')
+          if (!frame) {
+            errors.push('PDF 的「渲染」面里没有 iframe——PDF 只能交给浏览器内置阅读器画')
+            await fvClose()
+            return false
+          }
+          const sandbox = frame.getAttribute('sandbox')
+          if (sandbox !== null) {
+            errors.push(
+              `PDF 的 iframe 带了 sandbox=「${sandbox}」⇒ Chrome 的内置阅读器不启动，点开是一块灰（D503 量过）`,
+            )
+            await fvClose()
+            return false
+          }
+          const conv = await fvFixtureConversation()
+          const res = await f.contentWindow.fetch(
+            `/api/conversations/${conv.id}/file?path=${encodeURIComponent('夹具.pdf')}`,
+          )
+          const type = res.headers.get('content-type') ?? ''
+          const csp = res.headers.get('content-security-policy') ?? ''
+          await res.arrayBuffer()
+          await fvClose()
+          if (!/application\/pdf/.test(type)) {
+            errors.push(`PDF 响应的 content-type 是「${type}」，不是 application/pdf`)
+            return false
+          }
+          if (!/sandbox/.test(csp) || /allow-same-origin/.test(csp)) {
+            errors.push(`PDF 响应那条 CSP 不该被放宽：实际「${csp}」`)
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerBinaryIsHex'] = await (async () => {
           if (!(await fvOpenFile('blob.bin'))) return false
           const hex = d().querySelector('pre[data-hex]')?.textContent ?? ''

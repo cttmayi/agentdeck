@@ -479,6 +479,30 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     await res.text()
   })
 
+  test('★ PDF 照样带 sandbox 的 CSP（D503 放开的是界面那层属性，不是服务端这层）', async () => {
+    const conv = await makeConversation()
+    // 内容只要「像 PDF」就行——这条判据看的是头，不是字节
+    await writeFile(join(conv.dir, 'paper.pdf'), '%PDF-1.4\n%%EOF\n')
+
+    const res = await fetch(
+      `${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('paper.pdf')}`,
+    )
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /application\/pdf/)
+    const csp = res.headers.get('content-security-policy') ?? ''
+    /*
+     * ★ 这一条是 D503 的**另一半**：界面把 PDF 的 iframe `sandbox` 属性去掉了
+     *   （不去掉 Chrome 的内置阅读器不启动，点开是一块灰），很容易顺手把服务端
+     *   这条 CSP 也一起去掉——那就白白丢了"不透明源"。
+     *   量过的因果：只去 iframe 属性 ⇒ 正常渲染；只去服务端 CSP ⇒ 仍然空白。
+     *   所以这里钉住：PDF 的 CSP 与其它文档**完全一样**。
+     */
+    assert.match(csp, /sandbox/, `PDF 的响应也要带 sandbox，实际：${csp}`)
+    assert.equal(/allow-same-origin/.test(csp), false, '绝不要 allow-same-origin')
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    await res.arrayBuffer()
+  })
+
   test('★ 未知对话 ⇒ 404（别的 workspace 的也当不存在，同一口径）', async () => {
     const { status } = await json('/api/conversations/01NOTACONVERSATION00000000/files')
     assert.equal(status, 404)

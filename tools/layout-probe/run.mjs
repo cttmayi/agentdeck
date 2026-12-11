@@ -5059,6 +5059,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerPdfFrame',
+    label:
+      '★★★ PDF 的 iframe **没有** `sandbox` 属性（带上它 Chrome 的内置阅读器就不启动，点开是一块灰），而响应那条 `sandbox` 的 CSP 照旧——两条一起才是实测能渲染的那一组（D503：六种组合量过，只去 CSP 仍然空白）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerPlainTextNoSwitch',
     label: '★★ 纯文本**不画**「渲染 | 原文」切换器（两面逐字相同，切了等于没切），且打开就落在**原文**面（D309）',
     ok: (v) => v === true,
@@ -7679,6 +7686,34 @@ try {
         '<script>document.getElementById("t").textContent="跑过了"</script>',
     )
     put('blob.bin', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x41, 0x42, 0x00, 0xff]))
+    /*
+     * ★ D503：一份**真 PDF**（最小可渲染的那种：一页 + 一个黑块）。
+     *   判据量的是"PDF 的 iframe 不带 `sandbox` 属性 + 服务端那条 CSP 照旧"——
+     *   就是实测能渲染的那一组。造不出 PDF 就读不出这条判据，所以夹具必须是**合法**
+     *   PDF（带 xref 与 trailer），不能只放一个 `%PDF-` 头。
+     */
+    const pdfFixture = (() => {
+      const content = '0.06 0.06 0.06 rg\n40 320 255 380 re\nf'
+      const objs = [
+        '',
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Contents 4 0 R /Resources << >> >>',
+        `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`,
+      ]
+      let out = '%PDF-1.4\n'
+      const offsets = []
+      for (let i = 1; i < objs.length; i++) {
+        offsets[i] = Buffer.byteLength(out)
+        out += `${i} 0 obj\n${objs[i]}\nendobj\n`
+      }
+      const xref = Buffer.byteLength(out)
+      out += `xref\n0 ${objs.length}\n0000000000 65535 f \n`
+      for (let i = 1; i < objs.length; i++) out += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+      out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+      return out
+    })()
+    put('夹具.pdf', pdfFixture)
     put('big.py', Array.from({ length: 40000 }, (_, i) => `x${i} = ${i}`).join('\n') + '\n')
     // ★ D309：一份**纯文本**夹具（`.txt` 不在 `CODE_EXT` 里 ⇒ kind 是 `text`）。
     //   「纯文本不画面切换器」那条判据需要它——拿 `.md` 去量会量错：markdown 两面
