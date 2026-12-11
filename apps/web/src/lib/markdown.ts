@@ -500,19 +500,28 @@ function renderInline(text: string, options: MarkdownOptions): string {
        * 那边（`Chat.svelte` 的 `onBubbleClick`）在"打开目录"失败时**回落到查看器**，
        * 两条路都不会变成死点击。
        */
-      const lastSegment = trimmedSlashes.slice(trimmedSlashes.lastIndexOf('/') + 1)
+      /*
+       * ★★ D505：链接目标允许以 `../` 上溯——文档里的 `[bug fix](../pstack-repo/pstack/x.md)`
+       * 是常态（README 里就有一条）。D484 那条"`..` 一律不认"是给**正文裸文字**定的
+       * （一句话里的 `..` 不该被吞成路径）；链接目标有定界符，上溯是作者的明确意图。
+       * 这里只剥**开头**的 `..`：中间的 `..`（`a/../../x`）仍然不认——那种写法本来就可疑。
+       */
+      const bareTarget = trimmedSlashes.replace(/^(?:\.\.(?:[\\/]|$))+/, '')
+      const lastSegment = bareTarget.slice(bareTarget.lastIndexOf('/') + 1)
       const dirShaped = trimmedSlashes !== path || !lastSegment.includes('.')
-      if (
-        trimmedSlashes !== '' &&
-        dirShaped &&
-        isRelativeDirPath(trimmedSlashes)
-      ) {
+      /*
+       * `[上一级](../../)` 这种"只有上溯"的目标：剥完前导 `..` 什么都不剩，但它是明确的
+       * 目录写法（结尾带 `/`），照样按目录处理——不然它会掉进兜底变成普通链接。
+       */
+      const isDirTarget = bareTarget === '' ? trimmedSlashes !== '' : isRelativeDirPath(bareTarget)
+      if (dirShaped && isDirTarget) {
         const normalized = normalizeSeparators(trimmedSlashes)
         const href = options.resolveAsset ? options.resolveAsset(normalized) : null
         return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, null, href, true))
       }
       // ★ D485：链接的目标是有定界符的，路径里可以有空格
-      if (isRelativeFilePath(path, true)) {
+      // ★ D505：以 `../` 开头的目标按剥掉前导 `..` 之后的形态判（见上面那段）
+      if (isRelativeFilePath(bareTarget, true)) {
         // `href` 保留成"真能打开的地址"：作者写的那条（含行号）在 `/file` 上是 404，
         // 所以改用去掉行号的地址 + 页面接管点击跳行。
         // ★ D482：`\` 归一成 `/`（作者在 Windows 上写的 `vault\a.md` 也要能打开）

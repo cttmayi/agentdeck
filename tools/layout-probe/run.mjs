@@ -5059,6 +5059,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerLinkNav',
+    label:
+      '★★★ 文档里的相对链接**就地**在查看器里打开（路径换算按文档所在目录，含 `../`），并且「← 返回」把文件与状态带回来——原来点了是新标签页里一页原始 Markdown，要回去只能关标签页（D505）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerPdfFrame',
     label:
       '★★★ PDF 的 iframe **没有** `sandbox` 属性（带上它 Chrome 的内置阅读器就不启动，点开是一块灰），而响应那条 `sandbox` 的 CSP 照旧——两条一起才是实测能渲染的那一组（D503：六种组合量过，只去 CSP 仍然空白）',
@@ -7663,8 +7670,23 @@ try {
       fs.mkdirSync(path.dirname(full), { recursive: true })
       fs.writeFileSync(full, text)
     }
-    put('结论.md', '# 结论\n\n夹具目录里的产出。\n')
+    /*
+     * ★ D505：`结论.md` 里带一条**指向另一份夹具文件的相对链接**——查看器里点它
+     *   应当就地打开 `notes/deep.txt`，并且出现「返回」。链接是相对**这份文档所在目录**
+     *   写的（根目录 ⇒ 直接写 `notes/deep.txt`），与真文档里 `[bug-fix](skills/…)` 同形。
+     */
+    put('结论.md', '# 结论\n\n夹具目录里的产出。见 [备注](notes/deep.txt)。\n')
     put('notes/deep.txt', 'deep\n')
+    /*
+     * ★ D505：一份**够长**的 Markdown（要滚起来才谈得上"回到原处"）。
+     *   底部长文那句话里带相对链接——探针先滚到中间再点它，返回后量滚动位置。
+     */
+    put(
+      '长文.md',
+      '# 长文\n\n' +
+        Array.from({ length: 120 }, (_, i) => `第 ${i + 1} 段：读起来要往下滚很多屏才算数。\n`).join('\n') +
+        '\n末尾：见 [备注](notes/deep.txt)。\n',
+    )
     put('.claude/skills/probe-fixture/SKILL.md', '# 注入物\n')
     put('.agentdeck/context/probe.md', '上下文\n')
     /*

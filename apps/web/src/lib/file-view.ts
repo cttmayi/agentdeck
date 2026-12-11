@@ -493,3 +493,46 @@ export function opensExternally(path: string): boolean {
   const ext = /\.([A-Za-z0-9]{1,12})$/.exec(path)?.[1]?.toLowerCase() ?? ''
   return OPEN_EXTERNALLY.has(ext)
 }
+
+/**
+ * ★★ D505（使用者："打开 pstack-zh/README.md，在 FileViewer 中，我点击 bug-fix，我也期待用
+ *    FileViewer 打开，但有办法回到 pstack-zh/README.md 的状态"）：查看器里**就地跳转**时，
+ *    把"文档里写的链接"换算成"相对工作目录的路径"。
+ *
+ * 文档里的相对链接是相对**这个文档所在目录**的（`pstack-zh/README.md` 里写
+ * `skills/x/bug-fix.md` 指的是 `pstack-zh/skills/x/bug-fix.md`），而接口
+ *（`/file?path=`）一律按**工作目录**解析。中间这一层换算必须有，否则点了就是 404。
+ *
+ * 三条边界：
+ *   · **绝对路径原样返回**（`/Users/x/a.md`、`E:/u/a.md`）：那是使用者/模型写全的情况，
+ *     能不能打开由 daemon 的 `resolveWorkFilePath` 判，这里不猜；
+ *   · `..` 要能上溯（文档写 `../pstack-repo/pstack/x.md` 是常态）——上溯到**工作目录
+ *     之外**时保留开头的 `..`，由调用方决定怎么处置（查看器会拒绝并说明，而不是拿一个
+ *     夹着 `..` 的路径去撞服务端拿 400）；
+ *   · `\` 归一成 `/`（Windows 上的文档写 `notes\a.md`）。
+ */
+export function resolveRelativePath(fromDir: string, rel: string): string {
+  const raw = rel.replace(/\\/g, '/').trim()
+  if (raw === '') return ''
+  // 绝对路径：原样交给 daemon（`C:/…` 这种盘符形式也算绝对）
+  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return raw
+
+  const combined = `${fromDir.replace(/\\/g, '/')}${raw}`.split('/')
+  const out: string[] = []
+  for (const seg of combined) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      // 已经在根上还写着 `..` ⇒ 记下来（调用方据此判断"指到工作目录外面了"）
+      if (out.length === 0 || out[out.length - 1] === '..') out.push('..')
+      else out.pop()
+      continue
+    }
+    out.push(seg)
+  }
+  return out.join('/')
+}
+
+/** 这个路径是不是**指到工作目录外面**去了（`resolveRelativePath` 的出口判据）。 */
+export function escapesWorkDir(path: string): boolean {
+  return path === '..' || path.startsWith('../')
+}

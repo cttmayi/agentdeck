@@ -227,7 +227,8 @@
 {/if}
 
 {#if viewing !== null}
-  <FileViewer {base} entry={viewing} onclose={() => (viewing = null)} />
+  <!-- ★ D505：`workDir` 给目录链接用（`path` 就是这个树的根，服务端列表回的 `workDir`） -->
+  <FileViewer {base} entry={viewing} workDir={path} onclose={() => (viewing = null)} />
 {/if}
 
 <style>

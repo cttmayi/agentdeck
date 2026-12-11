@@ -11087,6 +11087,82 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          *        原文面是唯一能编辑的那一面，落在别处等于把编辑弄没了；
          *     ③ 字就是文件里那几个字（不是十六进制、不是替换字符）。
          */
+        facts['chat.fileViewerLinkNav'] = await (async () => {
+          /*
+           * ★★ D505（使用者："我点击 bug-fix，我也期待用 FileViewer 打开，但有办法回到
+           *   pstack-zh/README.md 的状态"）：文档里的相对链接**就地**打开，且能返回。
+           *
+           * 量三件事，缺一不可：
+           *   ① 点了之后标题栏那一行路径换成了目标文件（`notes/deep.txt`）；
+           *   ② 「返回」按钮出现了（栈非空才画）；
+           *   ③ 点返回之后回到 `结论.md`，并且**按钮又消失**（栈空了）——
+           *      只量 ① ② 会漏掉"回不去"和"回来了但状态没清"。
+           */
+          // 用**长文**夹具：要能滚起来，才谈得上"回到原处"
+          if (!(await fvOpenFile('长文.md'))) return false
+          const scroller = d().querySelector('.modal-body')
+          if (!scroller) {
+            errors.push('找不到浮层滚动层（`.modal-body`），量不了滚动位置')
+            await fvClose()
+            return false
+          }
+          // 滚到中间：读长文的人多半就在这个位置点链接
+          scroller.scrollTop = Math.round(scroller.scrollHeight / 2)
+          await wait(200)
+          const scrolledTo = scroller.scrollTop
+          const link = [...(d().querySelectorAll('.fv-md a[data-file-path]') ?? [])].find((a) =>
+            text(a).includes('备注'),
+          )
+          if (!link) {
+            errors.push('渲染面里没找到那条相对链接（夹具的 Markdown 没被认成路径链接？）')
+            await fvClose()
+            return false
+          }
+          click(link)
+          await wait(900)
+          const pathAfter = text(d().querySelector('.fv-bar .fv-path'))
+          if (!pathAfter.includes('deep.txt')) {
+            errors.push(`点了链接之后看的还是「${pathAfter}」——没有就地打开（或者是开了新标签页）`)
+            await fvClose()
+            return false
+          }
+          const backBtn = d().querySelector('[data-fv-back]')
+          if (!backBtn) {
+            errors.push('跳过去之后没有「返回」按钮——回不到原来那个文件')
+            await fvClose()
+            return false
+          }
+          click(backBtn)
+          await wait(900)
+          const pathBack = text(d().querySelector('.fv-bar .fv-path'))
+          const backGone = d().querySelector('[data-fv-back]') === null
+          /*
+           * ⚠️ 重新查一次滚动层：跳转前后**不保证**是同一个 DOM 节点（视图按内容重建时
+           *    旧引用会被摘掉，读它的 `scrollTop` 永远是 0——第一版就是这么误报的）。
+           */
+          const scrolledBack = (d().querySelector('.modal-body') ?? scroller).scrollTop
+          await fvClose()
+          if (!pathBack.includes('长文.md')) {
+            errors.push(`点「返回」之后没回到 长文.md，量到的是「${pathBack}」`)
+            return false
+          }
+          /*
+           * ★★ "回到**那个状态**"这句话的重点就在这一条：文件对了但滚回顶部，
+           *    读长文的人得自己再找一遍刚才那一段。
+           */
+          if (Math.abs(scrolledBack - scrolledTo) > 40) {
+            errors.push(
+              `返回之后滚动位置没还原：离开时 ${scrolledTo}，回来是 ${scrolledBack}（差太多就是在顶部）`,
+            )
+            return false
+          }
+          if (!backGone) {
+            errors.push('回到第一层之后「返回」按钮还在——栈没有清（再点会回到哪儿？）')
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerPlainTextNoSwitch'] = await (async () => {
           if (!(await fvOpenFile('备注.txt'))) return false
           // ⚠️ 这里用 `d()` 直接找，不用 `fvDialogFor`/`fvScene`——那两个是**后面**

@@ -2669,6 +2669,7 @@
             base={`/api/conversations/${activeConversation.id}`}
             entry={pathViewer}
             focusLine={pathViewerLine}
+            workDir={actualWorkDir ?? ''}
             onclose={() => {
               pathViewer = null
               pathViewerLine = null

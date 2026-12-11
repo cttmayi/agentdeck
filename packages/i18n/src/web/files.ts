@@ -60,6 +60,20 @@ export const filesText = {
   'files.copied': { zh: '已复制', en: 'Copied' },
   'files.copyFailed': { zh: '复制不了（浏览器不给）', en: 'Could not copy' },
   'files.openTab': { zh: '新标签页打开', en: 'Open in new tab' },
+  /*
+   * ★ D505（使用者："我点击 bug-fix，我也期待用 FileViewer 打开，但有办法回到
+   *   pstack-zh/README.md 的状态"）：查看器里就地跳转之后的「返回」。
+   * 文案不用问句、不加解释——它就是浏览器那个返回键的意思。
+   */
+  'files.back': { zh: '← 返回', en: '← Back' },
+  'files.backHint': {
+    zh: '回到上一个文件（Cmd+[ / Alt+←）',
+    en: 'Back to the previous file (Cmd+[ / Alt+←)',
+  },
+  /** 链接目标跑出工作目录了：那种请求服务端只会回 400，这里直接说清楚。 */
+  'files.linkOutside': { zh: '这个链接指到工作目录外面了', en: 'That link points outside the working directory' },
+  /** 目录链接需要工作目录的绝对路径；不知道的时候如实说一句（不然就是死点击）。 */
+  'files.dirUnknown': { zh: '还不知道工作目录，打不开这个目录', en: 'Working directory unknown, cannot open that folder' },
   'files.viewError': { zh: '取不到这个文件', en: 'Could not read this file' },
   'files.binaryNotice': {
     zh: '这不是文本（{type}），所以没有「渲染」这一面。',

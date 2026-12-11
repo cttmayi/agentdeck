@@ -20,6 +20,8 @@ import {
   parseCsv,
   rawFaceIsHex,
   refineKind,
+  resolveRelativePath,
+  escapesWorkDir,
   shouldHighlight,
   splitPath,
 } from './file-view.ts'
@@ -356,5 +358,50 @@ describe('文件查看器：CSV 那一面', () => {
 
   test('★ 不做类型推断：原文怎么写就怎么显示', () => {
     assert.deepEqual(parseCsv('1.0,,yes\n').rows, [['1.0', '', 'yes']])
+  })
+})
+
+/*
+ * ★★ D505：查看器里就地跳转时的路径换算。
+ *
+ * 这些用例都是**真文档里出现过的写法**：`pstack-zh/README.md` 里 `[bug-fix]` 写的是
+ * `skills/poteto-mode/playbooks/bug-fix.md`（相对它自己那层），同行还写了
+ * `[bug fix](../pstack-repo/pstack/skills/poteto-mode/playbooks/bug-fix.md)`（要上溯一层）。
+ * 换算错了的症状不是报错，而是点了 404 或者打开**另一个**同名文件——所以逐条钉住。
+ */
+describe('★★ D505：文档里的相对链接 ⇒ 相对工作目录的路径', () => {
+  test('同一层：`notes/` 里写 `img/a.png`', () => {
+    assert.equal(resolveRelativePath('notes/', 'img/a.png'), 'notes/img/a.png')
+  })
+
+  test('根上的文件：`README.md` 写 `a.md`（`fromDir` 是空串）', () => {
+    assert.equal(resolveRelativePath('', 'a.md'), 'a.md')
+  })
+
+  test('★ 上溯一层：`pstack-zh/README.md` 里写 `../pstack-repo/pstack/x.md`', () => {
+    assert.equal(
+      resolveRelativePath('pstack-zh/', '../pstack-repo/pstack/x.md'),
+      'pstack-repo/pstack/x.md',
+    )
+  })
+
+  test('连续上溯、`./` 前缀都要吃掉', () => {
+    assert.equal(resolveRelativePath('a/b/', '../../c.md'), 'c.md')
+    assert.equal(resolveRelativePath('a/', './z.md'), 'a/z.md')
+  })
+
+  test('★ 上溯到工作目录之外 ⇒ 留下 `..`，由调用方拒绝（不是拿脏路径去撞服务端）', () => {
+    assert.equal(resolveRelativePath('a/', '../../x.md'), '../x.md')
+    assert.equal(escapesWorkDir('../x.md'), true)
+    assert.equal(escapesWorkDir('a/x.md'), false)
+  })
+
+  test('绝对路径原样返回（能不能打开由 daemon 判，这里不猜）', () => {
+    assert.equal(resolveRelativePath('notes/', '/Users/x/a.md'), '/Users/x/a.md')
+    assert.equal(resolveRelativePath('notes/', 'E:/u/a.md'), 'E:/u/a.md')
+  })
+
+  test('Windows 的反斜杠也认', () => {
+    assert.equal(resolveRelativePath('a/b/', '..\\c.md'), 'a/c.md')
   })
 })

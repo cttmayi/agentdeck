@@ -84,6 +84,32 @@ describe('★★ 2026-12（D504）：没有结尾斜杠的目录链接', () => {
   })
 })
 
+describe('★★ 2026-12（D505）：链接目标可以以 `../` 上溯', () => {
+  const opts = {
+    filePaths: { exists: () => true, href: (p: string) => `#f:${p}`, missing: () => false },
+  }
+
+  test('★ `[bug fix](../pstack-repo/pstack/x.md)` 要认成可点的文件链接', () => {
+    // README 里就有这种写法（译文档指回原文）。D484 那条"`..` 一律不认"是给
+    // **正文裸文字**定的，链接目标有定界符、上溯是作者的明确意图。
+    const html = renderMarkdown('[bug fix](../pstack-repo/pstack/skills/a.md)', opts)
+    if (!html.includes('data-file-path="../pstack-repo/pstack/skills/a.md"')) {
+      throw new Error(`没认成链接（或路径被改了）：${html}`)
+    }
+    if (html.includes('data-file-dir')) throw new Error(`文件链接不该标目录：${html}`)
+  })
+
+  test('★ 上溯的目录链接也认', () => {
+    const html = renderMarkdown('[上一级](../../)', opts)
+    if (!html.includes('data-file-dir="1"')) throw new Error(`没标成目录：${html}`)
+  })
+
+  test('中间夹着 `..` 的写法仍然不认（`a/../../x` 本来就可疑）', () => {
+    const html = renderMarkdown('[x](a/../../x.md)', opts)
+    if (html.includes('data-file-path')) throw new Error(`不该认成路径链接：${html}`)
+  })
+})
+
 describe('★ 不产生可执行的 HTML', () => {
   test('★ 原始 HTML 一律被转义，不当标签', () => {
     const html = renderMarkdown('<script>alert(1)</script>')

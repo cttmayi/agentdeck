@@ -74,10 +74,13 @@
     rawFaceIsHex,
     shouldHighlight,
     splitPath,
+    escapesWorkDir,
+    resolveRelativePath,
     type FileFace,
     type FileKind,
   } from '../lib/file-view.ts'
-  import type { WorkDirFile } from '../lib/api.ts'
+  import { api, type WorkDirFile } from '../lib/api.ts'
+  import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
 
   /** 接口前缀：`/api/runs/<id>` 或 `/api/conversations/<id>`。 */
@@ -93,6 +96,55 @@
   /** 要看的那个文件；`null` = 关着。 */
   export let entry: WorkDirFile | null = null
   export let onclose: () => void = () => {}
+
+  /**
+   * ★★ D505：工作目录的**绝对路径**（聊天页传 `actualWorkDir`、任务页传 `WorkDirTree` 的
+   *    `path`）。**只有目录链接用得上**（`POST /api/fs/reveal` 要绝对路径）；文件链接走
+   *    接口基址就够。空串 = 还不知道 ⇒ 点目录链接时如实说一句，而不是静默没反应。
+   */
+  export let workDir = ''
+
+  /**
+   * ══════════════════════════════════════════════════════════════════
+   * ★★ D505：**查看器自己能往下走**——文档里的链接就地打开，还能回来
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * 使用者的原话：「打开 pstack-zh/README.md，在 FileViewer 中，我点击 bug-fix，
+   * 我也期待用 FileViewer 打开，但有办法回到 pstack-zh/README.md 的状态」。
+   *
+   * 原来点了是**新标签页里的原始 Markdown 文本**：排版没了、链接没了，要回去只能关标签页。
+   *
+   * 为什么是栈而不是"面包屑"：问的是"回到**那个状态**"，而状态不只是哪个文件——
+   * 还包括**滚到哪儿、在渲染面还是原文面、从哪一行点进来的**。所以栈帧把这四样一起存。
+   *
+   * ⚠️ `viewed` 与 `entry` 分开：就地跳转只改这里，父组件的状态不动（它只想说"打开这一个"）。
+   *    父组件换了一份文件时，下面那个同步块会把现场重置（栈清空、行号跟过去）。
+   */
+  let viewed: WorkDirFile | null = null
+  /** 当前这一份要跳到第几行（`null` = 不跳）。来源是父组件的 `focusLine` 或链接里的 `:129`。 */
+  let navLine: number | null = null
+  interface NavFrame {
+    entry: WorkDirFile
+    /** 离开时的滚动位置——不存它，"回到 README.md"只是又打开一次，不是回到原处。 */
+    scrollTop: number
+    face: FileFace
+    line: number | null
+  }
+  /** 走过的路（栈底是父组件打开的那一份）。 */
+  let navStack: NavFrame[] = []
+  /** 正在回退到的那一帧；`load()` 收尾时用它把滚动位置与面还原。 */
+  let restore: NavFrame | null = null
+  /** `entry` 上一次的样子——用它判"是父组件换了文件"还是"我们自己跳的"。 */
+  let entryFromParent: WorkDirFile | null = null
+
+  $: canGoBack = navStack.length > 0
+  $: if (entry !== entryFromParent) {
+    entryFromParent = entry
+    viewed = entry
+    navLine = focusLine
+    navStack = []
+    restore = null
+  }
 
   let loading = false
   /**
@@ -140,7 +192,7 @@
    */
   let mediaReason: 'unsupportedByDaemon' | 'unsupportedByBrowser' = 'unsupportedByBrowser'
 
-  $: parts = entry === null ? { dir: '', name: '' } : splitPath(entry.path)
+  $: parts = viewed === null ? { dir: '', name: '' } : splitPath(viewed.path)
   /** 原文按行拆开——行号槽、逐行高亮都用它（`text` 是解码后的文本）。 */
   $: lines = text === '' ? [] : text.split('\n')
 
@@ -151,9 +203,9 @@
    * 滚到中间，正文里同一行也就落在中间（两侧 line-height 相同）——比按行高做乘法稳。
    */
   async function jumpToFocusLine(): Promise<void> {
-    if (focusLine === null) return
+    if (navLine === null) return
     await tick()
-    const el = document.querySelector(`[data-fv-line="${focusLine}"]`)
+    const el = document.querySelector(`[data-fv-line="${navLine}"]`)
     el?.scrollIntoView({ block: 'center' })
   }
   /**
@@ -173,7 +225,7 @@
    * 其余类别的判据必须等字节回来（`.md` 与 `.txt` 在服务端都是 `text/plain`），
    * 那些照旧用 `kind`。
    */
-  $: mediaKind = entry === null ? null : mediaKindOf(entry.path)
+  $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
@@ -181,14 +233,14 @@
    *   "把没有支持渲染的格式上面的渲染模式选项去掉"。二进制/PDF/音视频只有一面，
    *   本来就不画（见 file-view.ts 的 hasFace）。
    */
-  $: canSwitchFace = entry !== null && showsFaceSwitch(shownKind)
+  $: canSwitchFace = viewed !== null && showsFaceSwitch(shownKind)
   $: sizeText = bytes === 0 ? '' : humanSize(bytes)
-  /** 已经为哪个路径取过——`entry` 变了就重取。 */
+  /** 已经为哪个路径取过——`viewed` 变了就重取。 */
   let loadedPath: string | null = null
-  $: if (entry !== null && entry.path !== loadedPath) void load(entry)
+  $: if (viewed !== null && viewed.path !== loadedPath) void load(viewed)
 
   /** 关掉浮层时把上一份内容清掉——不然下次打开会先闪一下上一个文件。 */
-  $: if (entry === null && loadedPath !== null) {
+  $: if (viewed === null && loadedPath !== null) {
     loadedPath = null
     text = ''
     raw = new Uint8Array()
@@ -200,6 +252,8 @@
   async function load(target: WorkDirFile): Promise<void> {
     loadedPath = target.path
     loading = true
+    /** 这一次要看的是哪一帧（回退）——`null` = 前进/首次打开。 */
+    let restoreFrame: NavFrame | null = null
     error = ''
     /*
      * ★★ D464（使用者报的"文件打不开"）：**`base` 必须是接口基址**，不是磁盘路径。
@@ -265,14 +319,29 @@
        * 这个概念（渲染把行打散了），要跳到那一行就只能看原文。
        * 纯文本/代码本来就默认原文/代码面，这里只对 Markdown 等渲染类生效。
        */
-      if (focusLine !== null && canSwitchFace) face = 'raw'
+      if (navLine !== null && canSwitchFace) face = 'raw'
       await prepare(kind, target.path)
-      void jumpToFocusLine()
+      restoreFrame = restore
+      restore = null
+      // 面要先定下来（它决定内容高度），再还原滚动位置
+      if (restoreFrame !== null) face = restoreFrame.face
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
       loading = false
     }
+    /*
+     * ★★ D505：回退时把**滚动位置与面**一起还原（问的是"回到那个状态"，不是"又打开一次"）；
+     *    前进时把滚动拉到顶部（内容就地替换，不重置会停在上一份文件的位置）。
+     *
+     * ⚠️ 这两行必须在 `finally` **之后**：`loading` 期间模板画的是一副骨架
+     *    （`{:else if loading}`），浮层里**没有任何内容**——那时读 `scrollHeight` 得到
+     *    的就是视口高度（实测 681px，而真内容是 6663px），写 `scrollTop = 900` 会被
+     *    钳成 **0**。第一版把它写在 `try` 里，于是"返回之后永远回到顶部"，
+     *    日志里连着三十帧都是 681px 的空壳。
+     */
+    await restoreScroll(restoreFrame === null ? 0 : restoreFrame.scrollTop)
+    void jumpToFocusLine()
   }
 
   /** 算出「渲染」面要用的东西：高亮、JSON 能不能解析。 */
@@ -359,7 +428,17 @@
   $: csvView = kind === 'csv' ? parseCsv(text) : { rows: [] as string[][], truncated: false }
   $: renderedMarkdown =
     kind === 'markdown' && face === 'rendered'
-      ? renderMarkdown(stripFrontmatter(text), { resolveAsset, html: $markdownHtmlMode })
+      ? renderMarkdown(stripFrontmatter(text), {
+          resolveAsset,
+          html: $markdownHtmlMode,
+          /*
+           * ★★ D505：文档里的相对链接与路径就地打开（渲染器给它们打 `data-file-path`）。
+           * `href` 照旧留着（中键、右键复制、脚本没跑起来时仍然可用）——与聊天那边同一套。
+           * `missing` 恒 `false`：查看器里不做存在性预检（那条去抖批量查询在聊天页，
+           * 这里每跳一次就是一次请求，不值得；真不存在时查看器会如实报错）。
+           */
+          filePaths: { href: resolveAsset, missing: () => false },
+        })
       : ''
 
   /**
@@ -378,16 +457,167 @@
     onclose()
   }
 
+  /* ══════════════════════════════════════════════════════════════════
+     D505：就地跳转（链接 → 本查看器）、回退（栈）
+     ══════════════════════════════════════════════════════════════════ */
+
+  /** 浮层里真正滚动的那一层（`app.css` 的 `.modal-body`；这里不认别的容器）。 */
+  function modalBody(): HTMLElement | null {
+    /*
+     * ⚠️ **每次现查**，不要缓存节点、也不要靠 `bind:this` 记下来：跳转时浮层里的内容
+     *    会被重画，之前那个引用可能已经**从文档里摘掉**了——读它的 `scrollHeight`
+     *    永远是那一份旧内容的高度（实测：返回后一直读到 681，而真浮层是 6663），
+     *    写它的 `scrollTop` 更不会生效。所以用**栏头**当场定位最近的那一层
+     *    （`.fv-bar` 只可能在查看器里出现，不会抓错别人的浮层）。
+     */
+    return (document.querySelector('.fv-bar')?.closest('.modal-body') as HTMLElement | null) ?? null
+  }
+
+  /**
+   * 把浮层的滚动位置放回 `want`。
+   *
+   * ⚠️ 不能"`await tick()` 之后写一次"就完事——实测的坑：那一刻 `.modal-body` 的
+   *    `scrollHeight` 还是**上一份文件**的高度（量到 681，而新内容有 6663），于是
+   *    `scrollTop = 900` 被浏览器钳成 **0**，返回之后停在顶部（"回到原处"没做到）。
+   *    所以逐帧重试，直到位置真的落下去。
+   */
+  async function restoreScroll(want: number): Promise<void> {
+    await tick()
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const scroller = modalBody()
+      if (scroller !== null) scroller.scrollTop = want
+      if (scroller !== null && Math.abs(scroller.scrollTop - want) <= 1) return
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    }
+  }
+
+  /** 离开当前这一份之前的守卫（原文面有未保存改动时先问一句，D245 那套）。 */
+  async function confirmLeave(): Promise<boolean> {
+    if (!dirty) return true
+    return askConfirm({
+      title: $t('common.save'),
+      message: $t('files.unsavedConfirm'),
+      confirmLabel: $t('files.discardChanges'),
+      danger: true,
+    })
+  }
+
+  /**
+   * ★★ D505：文档里的相对链接就地打开那一份。
+   *
+   * 路径要换算：文档里写的是**相对它自己那层**的（`README.md` 里 `skills/x/bug-fix.md`），
+   * 而接口按**工作目录**解析（`resolveRelativePath`，纯函数、有测试）。
+   * 指到工作目录外面时**不给服务端发请求**：那种请求只会换来一句 400 的路径报错，
+   * 而"这个链接指到工作目录外面了"才是使用者需要知道的。
+   */
+  async function navigateTo(rel: string, line: number | null): Promise<void> {
+    const target = resolveRelativePath(parts.dir, rel)
+    if (target === '') return
+    if (escapesWorkDir(target)) {
+      showToast($t('files.linkOutside'))
+      return
+    }
+    if (!(await confirmLeave())) return
+    if (viewed !== null) {
+      navStack = [
+        ...navStack,
+        { entry: viewed, scrollTop: modalBody()?.scrollTop ?? 0, face, line: navLine },
+      ]
+    }
+    restore = null
+    navLine = line
+    viewed = {
+      path: target,
+      name: target.split('/').pop() ?? target,
+      kind: 'file',
+      sizeBytes: 0,
+      modifiedAt: 0,
+      hasChildren: false,
+      managed: false,
+    }
+  }
+
+  /** 回退到上一层（文件、滚动位置、面、行号一起回来）。 */
+  async function goBack(): Promise<void> {
+    const frame = navStack[navStack.length - 1]
+    if (frame === undefined) return
+    if (!(await confirmLeave())) return
+    navStack = navStack.slice(0, -1)
+    restore = frame
+    navLine = frame.line
+    viewed = frame.entry
+  }
+
+  /**
+   * 目录链接：与聊天页**同一个动作**——在系统文件管理器里打开那个子目录
+   * （目录没有"原文"可看，塞进查看器只会是一句"不是一个文件"）。
+   *
+   * ⚠️ 只有 `workDir`（绝对路径）在的时候才做得了：`/api/fs/reveal` 要绝对路径。
+   *    不知道就如实说一句——静默没反应会被读成"点了没用"。
+   */
+  async function openDirLink(rel: string): Promise<void> {
+    const target = resolveRelativePath(parts.dir, rel)
+    if (target === '' || escapesWorkDir(target)) {
+      showToast($t('files.linkOutside'))
+      return
+    }
+    if (workDir === '') {
+      showToast($t('files.dirUnknown'))
+      return
+    }
+    try {
+      await api('/api/fs/reveal', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: `${workDir}/${target}` }),
+      })
+      showToast($t('chat.openedDir', { dir: target }))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /**
+   * 渲染面里的点击：只认渲染器打的 `data-file-path`（外链、`#锚点` 照旧交给浏览器）。
+   *
+   * 事件委托而不是给每个链接挂监听：内容是 `{@html}` 渲染出来的字符串，没有组件边界。
+   */
+  function onMarkdownClick(event: MouseEvent): void {
+    const link = (event.target as Element | null)?.closest('[data-file-path]') as HTMLElement | null
+    if (link === null) return
+    event.preventDefault()
+    const rel = link.dataset['filePath'] ?? ''
+    if (rel === '') return
+    if (link.dataset['fileDir'] === '1') {
+      void openDirLink(rel)
+      return
+    }
+    const lineRaw = link.dataset['fileLine']
+    const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
+    void navigateTo(rel, Number.isInteger(line) && line !== null && line > 0 ? line : null)
+  }
+
+  /** `Cmd+[` / `Ctrl+[` / `Alt+←` 回退（与浏览器的返回肌肉记忆一致）。 */
+  function onKeydown(event: KeyboardEvent): void {
+    if (viewed === null || !canGoBack) return
+    const wantsBack =
+      ((event.metaKey || event.ctrlKey) && event.key === '[') ||
+      (event.altKey && event.key === 'ArrowLeft')
+    if (!wantsBack) return
+    event.preventDefault()
+    void goBack()
+  }
+
   /** 保存原文面的改动（D245）。失败的原话留在浮层里，字不动、不关窗。 */
   async function saveText(): Promise<void> {
-    if (entry === null || !dirty) return
+    if (viewed === null || !dirty) return
     saving = true
     saveError = ''
     try {
       const res = await fetch(`${base}/file`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: entry.path, text: edited }),
+        body: JSON.stringify({ path: viewed.path, text: edited }),
       })
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string }
@@ -425,13 +655,13 @@
   <div class="fv-code">
     <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
           class="fv-gutter-line"
-          class:is-focus={focusLine === i + 1}
+          class:is-focus={navLine === i + 1}
           data-fv-line={i + 1}
           >{i + 1}</span
         >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
     <pre class="fv-pre fv-code-body" {...{ [attr]: '' }}>{#each lines as line, i (i)}<span
           class="fv-line"
-          class:is-focus={focusLine === i + 1}
+          class:is-focus={navLine === i + 1}
           >{line}</span
         >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
   </div>
@@ -448,17 +678,32 @@
   ⚠️ 宽度上限仍由 `app.css` 的 `.modal.wide` / `.modal.full` 两档定义（不在这里写裸宽度），
      正文那侧只补一条"每行多长"的阅读上限（见下面 `.fv-md` 那一段）。
 -->
+<svelte:window onkeydown={onKeydown} />
+
 <Modal
-  open={entry !== null}
+  open={viewed !== null}
   size={kind === 'markdown' || kind === 'text' ? 'full' : 'wide'}
-  ariaLabel={entry?.name ?? ''}
+  ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
   closeLabel={$t('common.close')}
 >
-  {#if entry !== null}
+  {#if viewed !== null}
     <div class="fv-bar">
-      <span class="fv-path mono faint fs-xs ellipsis" title={entry.path}>
+      <!--
+        ★★ D505：从文档里的链接跳过来之后，这里出现「← 返回」。
+        栈空的时候**不画**（画一个点了没反应的按钮比不画更坏，与两面切换器同一条规矩）。
+      -->
+      {#if canGoBack}
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          data-fv-back
+          title={$t('files.backHint')}
+          onclick={() => void goBack()}
+        >{$t('files.back')}</button>
+      {/if}
+      <span class="fv-path mono faint fs-xs ellipsis" title={viewed.path}>
         {#if parts.dir !== ''}<span class="fv-dir">{parts.dir}</span>{/if}{parts.name}
       </span>
       {#if sizeText !== ''}
@@ -494,7 +739,7 @@
         ⚠️ 「复制原文」只在**真有原文**时才画（`raw` 非空）。音视频那一档一个字节都
            没下载（见文件顶上那一段）⇒ 画出来点一下只会复制到一个空串，那比不画更坏。
       -->
-      {#if canEdit && face === 'raw' && !rawFaceIsHex(kind, entry.path)}
+      {#if canEdit && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
         <button
           type="button"
           class="btn btn--primary"
@@ -508,7 +753,7 @@
           {copied === '' ? $t('files.copyRaw') : copied}
         </button>
       {/if}
-      <a class="btn btn--ghost" href={fileUrl(base, entry)} target="_blank" rel="noreferrer noopener">
+      <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
         {$t('files.openTab')}
       </a>
     </div>
@@ -520,7 +765,7 @@
       </div>
     {:else if loading}
       <div class="skeleton"></div>
-    {:else if face === 'raw' && rawFaceIsHex(kind, entry.path)}
+    {:else if face === 'raw' && rawFaceIsHex(kind, viewed.path)}
       <!--
         原文面是十六进制：二进制文件，以及位图（.png/.jpg/…）——按字节看没有
         可读文本，hex 就是对得上号的证据。SVG 不进来（它的原文是源码文本）。
@@ -557,7 +802,8 @@
       {/if}
     {:else if kind === 'markdown'}
       <!-- ★ D472：预览面里的代码块也上色，```mermaid 也画成图（与聊天同一套） -->
-      <article class="fv-md markdown" use:enhanceMarkdownAction>{@html renderedMarkdown}</article>
+      <!-- ★ D505：`onMarkdownClick` 接住 `data-file-path`，就地打开、可回退 -->
+      <article class="fv-md markdown" use:enhanceMarkdownAction onclick={onMarkdownClick}>{@html renderedMarkdown}</article>
     {:else if kind === 'html'}
       <!--
         ★ sandbox="allow-scripts"、**没有** allow-same-origin：与"在新标签页
@@ -567,7 +813,7 @@
         class="fv-frame"
         title={parts.name}
         sandbox="allow-scripts"
-        src={fileUrl(base, entry)}
+        src={fileUrl(base, viewed)}
         data-file-frame
       ></iframe>
     {:else if kind === 'pdf'}
@@ -592,7 +838,7 @@
       <iframe
         class="fv-frame"
         title={parts.name}
-        src={fileUrl(base, entry)}
+        src={fileUrl(base, viewed)}
         data-file-frame
       ></iframe>
     {:else if shownKind === 'video'}
@@ -616,9 +862,9 @@
           playsinline
           preload="metadata"
           title={parts.name}
-          src={fileUrl(base, entry)}
+          src={fileUrl(base, viewed)}
           data-file-video
-          onerror={() => onMediaError(entry)}
+          onerror={() => viewed !== null && onMediaError(viewed)}
         ></video>
         {#if mediaFailed}
           <p class="faint fs-xs" data-media-failed>
@@ -634,9 +880,9 @@
           class="fv-audio"
           controls
           preload="metadata"
-          src={fileUrl(base, entry)}
+          src={fileUrl(base, viewed)}
           data-file-audio
-          onerror={() => onMediaError(entry)}
+          onerror={() => viewed !== null && onMediaError(viewed)}
         ></audio>
         {#if mediaFailed}
           <p class="faint fs-xs" data-media-failed>
@@ -648,7 +894,7 @@
       </div>
     {:else if kind === 'image'}
       <div class="fv-image">
-        <img src={fileUrl(base, entry)} alt={parts.name} data-file-image />
+        <img src={fileUrl(base, viewed)} alt={parts.name} data-file-image />
       </div>
     {:else if kind === 'json'}
       {#if jsonBroken}
@@ -687,7 +933,7 @@
           <!-- ★ D467：行号槽逐行一个 span，为的是能把 focusLine 那一行标出来并滚动它 -->
           <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
                 class="fv-gutter-line"
-                class:is-focus={focusLine === i + 1}
+                class:is-focus={navLine === i + 1}
                 data-fv-line={i + 1}
                 >{i + 1}</span
               >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
