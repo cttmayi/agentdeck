@@ -514,6 +514,14 @@ export function opensExternally(path: string): boolean {
 export function resolveRelativePath(fromDir: string, rel: string): string {
   const raw = rel.replace(/\\/g, '/').trim()
   if (raw === '') return ''
+  /*
+   * ★ D506（使用者报的："`~/.claude/rules/pstack-models.md` 这个路径不对，提示
+   *   `pstack-zh/~/.claude/rules/pstack-models.md`"）：**`~` 不是普通段名**。
+   *
+   * 它是"主目录"的简写，属于**绝对位置**——绝不能拿它去拼文档所在的目录，否则就有了
+   * 一条看着像那么回事、其实根本不存在的路径。原样交给调用方，由它说明"这不在工作目录里"。
+   */
+  if (isHomePath(raw)) return raw
   // 绝对路径：原样交给 daemon（`C:/…` 这种盘符形式也算绝对）
   if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return raw
 
@@ -535,4 +543,20 @@ export function resolveRelativePath(fromDir: string, rel: string): string {
 /** 这个路径是不是**指到工作目录外面**去了（`resolveRelativePath` 的出口判据）。 */
 export function escapesWorkDir(path: string): boolean {
   return path === '..' || path.startsWith('../')
+}
+
+
+/**
+ * ★ D506：`~` / `~/…` = **主目录**里的路径（不是工作目录里的相对路径）。
+ *
+ * 文档里常出现 `~/.claude/rules/x.md` 这种写法（它指使用者自己的主目录）。它**不是**
+ * 相对路径：拼上文档目录会得到一条不存在的路径（`pstack-zh/~/.claude/…`），
+ * 使用者看到的就是一句"文件不存在"——错的是换算，不是文件。
+ *
+ * ⚠️ 这里只负责**认出来**。工作目录文件接口（`/file?path=`）不可能越过 containment
+ * 去读主目录，所以页面对这类路径要如实说"不在工作目录里"，而不是拿一条脏路径去问服务端。
+ */
+export function isHomePath(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/').trim()
+  return normalized === '~' || normalized.startsWith('~/')
 }

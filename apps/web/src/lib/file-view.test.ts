@@ -22,6 +22,7 @@ import {
   refineKind,
   resolveRelativePath,
   escapesWorkDir,
+  isHomePath,
   shouldHighlight,
   splitPath,
 } from './file-view.ts'
@@ -403,5 +404,28 @@ describe('★★ D505：文档里的相对链接 ⇒ 相对工作目录的路径
 
   test('Windows 的反斜杠也认', () => {
     assert.equal(resolveRelativePath('a/b/', '..\\c.md'), 'a/c.md')
+  })
+})
+
+/*
+ * ★★ D506（使用者："`~/.claude/rules/pstack-models.md` 这个路径不对，提示
+ *    `pstack-zh/~/.claude/rules/pstack-models.md`"）：`~` 是**主目录**，不是段名。
+ */
+describe('★★ D506：`~` 开头的路径是主目录，不该被拼上文档目录', () => {
+  test('原样返回（不拼 `fromDir`）', () => {
+    assert.equal(
+      resolveRelativePath('pstack-zh/', '~/.claude/rules/pstack-models.md'),
+      '~/.claude/rules/pstack-models.md',
+    )
+    assert.equal(resolveRelativePath('', '~/a.md'), '~/a.md')
+    assert.equal(resolveRelativePath('a/b/', '~'), '~')
+  })
+
+  test('认得出它是主目录路径（页面据此换一句话，而不是拿脏路径去问服务端）', () => {
+    assert.equal(isHomePath('~/.claude/x.md'), true)
+    assert.equal(isHomePath('~'), true)
+    assert.equal(isHomePath('~\\x.md'), true)
+    assert.equal(isHomePath('a/~/x.md'), false)
+    assert.equal(isHomePath('~x/y.md'), false)
   })
 })

@@ -62,6 +62,7 @@
   } from '../lib/slash.ts'
   import { get } from 'svelte/store'
   import { pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { isHomePath } from '../lib/file-view.ts'
   import { DRAFT_NEW, clearDraft, readDraft, writeDraft } from '../lib/chat-draft.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -1869,6 +1870,15 @@
   /** 在 `FileViewer` 里打开一条相对路径（带行号的照旧跳行，D467）。 */
   function openPath(link: HTMLElement, rel: string): void {
     if (activeConversation === null) return
+    /*
+     * ★ D506：`~/…` 是**主目录**里的文件，不在这个工作目录里——查看器（与 `/file`）都只读
+     * 工作目录。以前会拼出一条 `pstack-zh/~/.claude/…` 似的路径去问服务端，回一句
+     * "文件不存在"，看着像文件没了。现在直接说明白。
+     */
+    if (isHomePath(rel)) {
+      showToast($t('files.homePath', { path: rel }))
+      return
+    }
     if (opensExternally(rel)) {
       void api(`/api/conversations/${activeConversation.id}/open`, {
         method: 'POST',

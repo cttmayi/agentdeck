@@ -75,6 +75,7 @@
     shouldHighlight,
     splitPath,
     escapesWorkDir,
+    isHomePath,
     resolveRelativePath,
     type FileFace,
     type FileKind,
@@ -413,7 +414,8 @@
   // 相对路径按**这个文件所在的目录**解析（不是按工作目录）：一份放在 `notes/`
   // 里的 Markdown 写 `![](img/a.png)`，指的是 `notes/img/a.png`。
   function resolveAsset(href: string): string {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('/') || href.startsWith('#')) {
+    // ★ D506：`~/…` 是主目录，不是"本文档目录下的一个叫 ~ 的子目录"
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('/') || href.startsWith('#') || isHomePath(href)) {
       return href
     }
     const dir = parts.dir
@@ -513,6 +515,15 @@
   async function navigateTo(rel: string, line: number | null): Promise<void> {
     const target = resolveRelativePath(parts.dir, rel)
     if (target === '') return
+    /*
+     * ★ D506：`~/…` 是主目录里的文件——查看器只读**工作目录**（`/file?path=` 的
+     * containment），打不开它。如实说一句，而不是拼出一条不存在的路径去撞服务端
+     * （那样使用者看到的是"文件不存在：pstack-zh/~/.claude/…"，错在换算却像是在怪文件）。
+     */
+    if (isHomePath(target)) {
+      showToast($t('files.homePath', { path: target }))
+      return
+    }
     if (escapesWorkDir(target)) {
       showToast($t('files.linkOutside'))
       return
@@ -557,6 +568,10 @@
    */
   async function openDirLink(rel: string): Promise<void> {
     const target = resolveRelativePath(parts.dir, rel)
+    if (isHomePath(target)) {
+      showToast($t('files.homePath', { path: target }))
+      return
+    }
     if (target === '' || escapesWorkDir(target)) {
       showToast($t('files.linkOutside'))
       return
