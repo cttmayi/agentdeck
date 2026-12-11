@@ -47,6 +47,43 @@ describe('★★ 2026-12：目录链接（`[pstack-zh/](pstack-zh/)`）', () => 
   })
 })
 
+describe('★★ 2026-12（D504）：没有结尾斜杠的目录链接', () => {
+  const opts = {
+    filePaths: { exists: () => true, href: (p: string) => `#f:${p}`, missing: () => false },
+  }
+
+  test('★ `[pstack-repo/pstack](pstack-repo/pstack)` 要认成目录（使用者报的原文）', () => {
+    /*
+     * 使用者原话：「发现 pstack-repo/pstack 点进去显示 {"error":"不是一个文件：pstack-repo/pstack"}」。
+     * 根因：这个目标没有结尾斜杠、也没有扩展名 ⇒ D501 那条只认"结尾 `/`"的分支跳过它，
+     * 最后掉进兜底渲染成**普通 `<a>`**，href 指向 `/file?path=…`，点开是浏览器里一页 JSON。
+     */
+    const html = renderMarkdown('见 [pstack-repo/pstack](pstack-repo/pstack)。', opts)
+    if (!html.includes('data-file-dir="1"')) throw new Error(`没标成目录：${html}`)
+    if (!html.includes('data-file-path="pstack-repo/pstack"')) throw new Error(`路径不对：${html}`)
+    // 标签照作者写的保留（不要自作主张补斜杠）
+    if (!html.includes('>pstack-repo/pstack</a>')) throw new Error(`标签被改了：${html}`)
+  })
+
+  test('★ 单段目录 `[docs](docs)` 也算目录', () => {
+    const html = renderMarkdown('[docs](docs)', opts)
+    if (!html.includes('data-file-dir="1"')) throw new Error(`单段目录没认出来：${html}`)
+  })
+
+  test('★ 带扩展名的目标**不是**目录（`Node.js` 这类不许被吞成目录链接）', () => {
+    const html = renderMarkdown('[Node.js](Node.js)', opts)
+    if (html.includes('data-file-dir')) throw new Error(`被误判成目录：${html}`)
+    // 文件链接照旧标成文件
+    const file = renderMarkdown('[索引](a/b.md)', opts)
+    if (file.includes('data-file-dir')) throw new Error(`文件链接不该标目录：${file}`)
+  })
+
+  test('★ 绝对路径的目录也认（`/Users/x/proj`）', () => {
+    const html = renderMarkdown('[proj](/Users/x/proj)', opts)
+    if (!html.includes('data-file-dir="1"')) throw new Error(`绝对路径目录没认出来：${html}`)
+  })
+})
+
 describe('★ 不产生可执行的 HTML', () => {
   test('★ 原始 HTML 一律被转义，不当标签', () => {
     const html = renderMarkdown('<script>alert(1)</script>')

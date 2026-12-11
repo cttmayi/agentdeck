@@ -484,7 +484,29 @@ function renderInline(text: string, options: MarkdownOptions): string {
        * "在系统文件管理器里打开这个子目录"（目录没有原文可看，`/file` 会答"不是一个文件"）。
        */
       const trimmedSlashes = path.replace(/\/+$/, '')
-      if (trimmedSlashes !== path && trimmedSlashes !== '' && isRelativeDirPath(trimmedSlashes)) {
+      /*
+       * ★★ 2026-12（D504，使用者："发现 pstack-repo/pstack 点进去显示
+       *    `{"error":"不是一个文件：pstack-repo/pstack"}`"）：**没有结尾斜杠的目录**
+       *    也要认。
+       *
+       * D501 只认"作者写了结尾 `/`"那一种，而 agent 写链接的常态是
+       * `[pstack-repo/pstack](pstack-repo/pstack)`——没有斜杠、也不是文件（`pstack`
+       * 没有扩展名）。它于是掉进最后那条兜底：渲染成一个**普通 `<a>`**，href 指向
+       * `/file?path=pstack-repo/pstack`，点开就是浏览器里一页 JSON 错误正文。
+       *
+       * 判据改成"**没有扩展名形状**就当目录"：最后一段不带点（`pstack`、`docs/guide`、
+       * `E:/u/x`）⇒ 目录；带点（`a/b.md`、`Node.js`）⇒ 不是目录，照旧走下面文件那一支
+       * 或普通链接。这样 `Makefile` 这种**没有扩展名的文件**会被误判成目录——所以页面
+       * 那边（`Chat.svelte` 的 `onBubbleClick`）在"打开目录"失败时**回落到查看器**，
+       * 两条路都不会变成死点击。
+       */
+      const lastSegment = trimmedSlashes.slice(trimmedSlashes.lastIndexOf('/') + 1)
+      const dirShaped = trimmedSlashes !== path || !lastSegment.includes('.')
+      if (
+        trimmedSlashes !== '' &&
+        dirShaped &&
+        isRelativeDirPath(trimmedSlashes)
+      ) {
         const normalized = normalizeSeparators(trimmedSlashes)
         const href = options.resolveAsset ? options.resolveAsset(normalized) : null
         return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, null, href, true))

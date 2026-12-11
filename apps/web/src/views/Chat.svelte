@@ -1851,10 +1851,24 @@
           body: JSON.stringify({ path: abs }),
         })
           .then(() => showToast($t('chat.openedDir', { dir: rel })))
-          .catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+          /*
+           * ★★ D504：**打不开就回落到查看器**，别只剩一条 toast。
+           *
+           * 目录链接的判据是"最后一段没有扩展名"（`pstack-repo/pstack` 这种写法常常
+           * 没有结尾斜杠，见 `markdown.ts`），而 `Makefile` / `LICENSE` 这类**没有扩展名
+           * 的文件**也会命中它。真按文件打开时 `/api/fs/reveal` 会答"不是目录"，此时
+           * 回落到 `FileViewer` 正好——**两条路都不会变成死点击**。
+           */
+          .catch(() => openPath(link, rel))
         return
       }
     }
+    openPath(link, rel)
+  }
+
+  /** 在 `FileViewer` 里打开一条相对路径（带行号的照旧跳行，D467）。 */
+  function openPath(link: HTMLElement, rel: string): void {
+    if (activeConversation === null) return
     if (opensExternally(rel)) {
       void api(`/api/conversations/${activeConversation.id}/open`, {
         method: 'POST',
