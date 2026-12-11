@@ -141,8 +141,16 @@ function fileLinkHtml(
   line: number | null = null,
   /** ★ D469：`href` 可以另给（markdown 链接那条路已经算好了一个地址）。 */
   hrefOverride: string | null = null,
+  /**
+   * ★ 2026-12：这是一条**目录**链接（`[pstack-zh/](pstack-zh/)`）。
+   *
+   * 页面据此换一个动作：目录没有"原文"可看（`/file` 会答"不是一个文件"），
+   * 它该做的是**在系统文件管理器里打开这个子目录**。
+   */
+  dir = false,
 ): string {
   const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
+  const dirAttr = dir ? ' data-file-dir="1"' : ''
   if (filePaths.missing?.(path) === true) {
     return (
       `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
@@ -150,7 +158,7 @@ function fileLinkHtml(
     )
   }
   return (
-    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr} target="_blank" rel="noreferrer noopener">` +
+    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr}${dirAttr} target="_blank" rel="noreferrer noopener">` +
     `${innerHtml}</a>`
   )
 }
@@ -228,6 +236,8 @@ const FILE_PATH_SPACED_RE = new RegExp(
   `^(?:${FILE_PATH_SPACED_BODY}|${SEG_NAME_SP}\\.(?:${MEDIA_DOC_EXTS}))$`,
   'i',
 )
+/** 目录：`a/b`、`a`、`E:/u/x`——**不要求扩展名**（结尾斜杠已经由调用方剥掉）。 */
+const DIR_PATH_SPACED_RE = new RegExp(`^(?:${ABS_PREFIX})?${SEG_NAME_SP}(?:${SEP}${SEG_NAME_SP})*$`, 'i')
 
 /**
  * ★ D485：markdown 链接的目标。
@@ -282,6 +292,25 @@ function isRelativeFilePath(token: string, allowSpaces = false): boolean {
   return (allowSpaces ? FILE_PATH_SPACED_RE : FILE_PATH_RE).test(trimmed)
 }
 
+
+/**
+ * 一个目录链接的目标像不像一条**路径**（`pstack-zh`、`docs/zh`、`E:/u/x`）。
+ *
+ * 与 `isRelativeFilePath` 同一套排除表（分隔符两种都认、允许空格），差别只有一个：
+ * **不要求"点 + 扩展名"**——目录本来就没有扩展名。
+ * ⚠️ 调用它的地方已经保证了"作者写了结尾的 `/`"（那才是目录的信号）；不要拿它去
+ *    认正文里的裸文字，否则 `Node.js` 那类会重新变成链接。
+ */
+function isRelativeDirPath(token: string): boolean {
+  const trimmed = token.trim()
+  if (trimmed === '' || trimmed.length > FILE_PATH_MAX) return false
+  if (trimmed.includes('\u0000')) return false
+  const normalized = normalizeSeparators(trimmed)
+  if (!normalized.startsWith('/') && !/^[A-Za-z]:/.test(normalized)) {
+    if (normalized.split('/').includes('..')) return false
+  }
+  return DIR_PATH_SPACED_RE.test(trimmed)
+}
 
 /**
  * 剥离 YAML frontmatter 头块（`---\n…\n---`，只在文件开头）。
@@ -445,6 +474,21 @@ function renderInline(text: string, options: MarkdownOptions): string {
     const external = URL_SCHEMES.test(safe)
     if (options.filePaths && !external && !safe.startsWith('#')) {
       const { path, line } = splitLineSuffix(safe)
+      /**
+       * ★ 2026-12（使用者："有个链接 pstack-zh，无效"）：**目录链接**。
+       *
+       * 作者写 `[pstack-zh/](pstack-zh/)` 时，路径本体是 `pstack-zh/`——结尾那个 `/`
+       * 是"这是一个目录"的唯一信号，而"文件路径"的正则要求**有点 + 扩展名**，于是
+       * 它整个掉进"认不出"那一支：链接被降级成**纯文字**（不是链接、点不动）。
+       * 现在把"以 `/` 结尾"的也收进来，并标记成 `data-file-dir`——页面据此改成
+       * "在系统文件管理器里打开这个子目录"（目录没有原文可看，`/file` 会答"不是一个文件"）。
+       */
+      const trimmedSlashes = path.replace(/\/+$/, '')
+      if (trimmedSlashes !== path && trimmedSlashes !== '' && isRelativeDirPath(trimmedSlashes)) {
+        const normalized = normalizeSeparators(trimmedSlashes)
+        const href = options.resolveAsset ? options.resolveAsset(normalized) : null
+        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, null, href, true))
+      }
       // ★ D485：链接的目标是有定界符的，路径里可以有空格
       if (isRelativeFilePath(path, true)) {
         // `href` 保留成"真能打开的地址"：作者写的那条（含行号）在 `/file` 上是 404，

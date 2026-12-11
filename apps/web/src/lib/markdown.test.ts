@@ -17,6 +17,36 @@ import { candidateFilePaths, escapeHtml, renderMarkdown, stripFrontmatter } from
  * 读日志、装 skill）。所以"渲染 Markdown"在这里是一件安全相关的事，不是排版。
  */
 
+describe('★★ 2026-12：目录链接（`[pstack-zh/](pstack-zh/)`）', () => {
+  const opts = {
+    filePaths: { exists: () => true, href: (p: string) => `#f:${p}`, missing: () => false },
+  }
+
+  test('★ 结尾带 `/` 的相对目录**要认成链接**（原来降级成纯文字，看着像坏链接）', () => {
+    const html = renderMarkdown('见 [pstack-zh/](pstack-zh/)。', opts)
+    // 是 <a>、带 data-file-path、并且**标了这是目录**
+    if (!html.includes('<a class="file-link"')) throw new Error(`没渲染成链接：${html}`)
+    if (!html.includes('data-file-path="pstack-zh"')) throw new Error(`路径不对：${html}`)
+    if (!html.includes('data-file-dir="1"')) throw new Error(`没标成目录：${html}`)
+    // 标签按作者写的保留结尾斜杠（人一眼看得出这是目录）
+    if (!html.includes('>pstack-zh/</a>')) throw new Error(`标签被改了：${html}`)
+  })
+
+  test('★ 多段目录、带空格的目录也认', () => {
+    // ⚠️ 目标里有空格时按 CommonMark 得用 `<>` 包（与 D485 同一条规则），不然它根本不是链接
+    const html = renderMarkdown('[中文](pstack-zh/docs/zh/) 与 [带空格](<My Dir/sub/>)', opts)
+    if (html.match(/data-file-dir="1"/g)?.length !== 2) throw new Error(`没认出两条目录：${html}`)
+  })
+
+  test('文件链接照旧（不标目录），外链照旧不动', () => {
+    const file = renderMarkdown('[索引](pstack-zh/TRANSLATION-INDEX.md)', opts)
+    if (file.includes('data-file-dir')) throw new Error(`文件链接不该标目录：${file}`)
+    const ext = renderMarkdown('[外链](https://example.com/a/)', opts)
+    if (ext.includes('data-file-dir')) throw new Error(`外链不该被当目录：${ext}`)
+    if (!ext.includes('href="https://example.com/a/"')) throw new Error(`外链地址变了：${ext}`)
+  })
+})
+
 describe('★ 不产生可执行的 HTML', () => {
   test('★ 原始 HTML 一律被转义，不当标签', () => {
     const html = renderMarkdown('<script>alert(1)</script>')

@@ -577,6 +577,8 @@ export const chatText = {
   },
   // ⚠️ 这四条是**误删后从构建产物里恢复的**（2026-10）：我用正则批量删 bridge 词条时，
   //    非贪婪匹配吃到了这几条。教训写在 D57 里：删词条要**按模块解析**，不要用正则扫文本。
+  /** 目录链接点开之后的一句回执（2026-12：`[pstack-zh/](pstack-zh/)` 这类）。 */
+  'chat.openedDir': { zh: '已在文件管理器里打开 {dir}', en: 'Opened {dir} in the file manager' },
   'chat.renameCancel': { zh: '取消', en: 'Cancel' },
   'chat.delete': { zh: '删除对话', en: 'Delete conversation' },
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），

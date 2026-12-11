@@ -1834,6 +1834,27 @@
      * 办公/设计文档交给**系统默认程序**（双击的效果）；`FileViewer` 看这类只有十六进制，
      * 什么都答不了。其余类型照旧在应用内打开。
      */
+    /*
+     * ★ 2026-12（使用者："有个链接 pstack-zh，无效"）：**目录链接**走另一条路。
+     *
+     * 目录没有"原文"可看——`/file` 会对它答"不是一个文件"（实测 400），所以点开
+     * 文件查看器只会是一句错误。它该做的事是**在系统文件管理器里打开这个子目录**：
+     * 路径 = 工作目录 + 相对路径（绝对路径是 `/api/fs/reveal` 的硬要求）。
+     * 工作目录还不知道（草稿态/还没回来）时退回原来的打开方式，至少不会"点了没反应"。
+     */
+    if (link.dataset['fileDir'] === '1') {
+      const abs = actualWorkDir === null ? null : `${actualWorkDir}/${rel}`
+      if (abs !== null) {
+        void api('/api/fs/reveal', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: abs }),
+        })
+          .then(() => showToast($t('chat.openedDir', { dir: rel })))
+          .catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+        return
+      }
+    }
     if (opensExternally(rel)) {
       void api(`/api/conversations/${activeConversation.id}/open`, {
         method: 'POST',
