@@ -20,8 +20,6 @@
     createAgent,
     loadAgents,
     loadSkills,
-    saveExclusiveSkill,
-    getExclusiveSkill,
     setDefaultAgent,
     updateAgent,
   } from '../lib/stores.ts'
@@ -37,7 +35,8 @@
   import DirSection from './DirSection.svelte'
   import ChatMemoryTidy from './ChatMemoryTidy.svelte'
   import EntityId from './EntityId.svelte'
-  import { Modal } from '@agentdeck/ui/components'
+  import FileViewer from './FileViewer.svelte'
+  import type { WorkDirFile } from '../lib/api.ts'
   import {
     USER_ENTRY_CHOICES,
     USER_ENTRY_LABEL_KEYS,
@@ -222,41 +221,24 @@
   }
 
   /**
-   * ★ D513：正文**按需取**——列表里不再带正文（装了大包之后，列一次就读 5 MB 是不可接受的）。
-   * 这里先开编辑器、再取正文；取不到就说一句，不把空编辑器推给人。
+   * ★★ D517（使用者："为什么不用 FileViewer 呢"）：独有技能的正文就交给 **`FileViewer`**——
+   * 它本来就是这个东西：Markdown 渲染、原文面直接可编辑、行号、保存写回磁盘。
+   * 我上一版自己写了"浮层 + 文本域"，那是重复造一个更差的查看器。
+   *
+   * 用 **`/api/fs/agent:<id>`** 这个 scope 当 base（与下面「目录」一节同一个）：它按
+   * 智能体目录解析、`PUT /file` 能写回，所以 `skills/<名字>/SKILL.md` 是可编辑的原文。
    */
-  async function openEditExclusive(s: AgentExclusiveSkill): Promise<void> {
-    editingName = s.name
-    editingBody = ''
-    editorOpen = true
-    try {
-      editingBody = await getExclusiveSkill(agent.id, s.name)
-    } catch (err) {
-      editorOpen = false
-      showToast($t('agents.exclusiveSkillsLoadFailed', { error: String(err instanceof Error ? err.message : err) }))
-    }
-  }
+  let editingFile: WorkDirFile | null = null
 
-  async function saveExclusive(): Promise<void> {
-    if (exclusiveBusy) return
-    // ★ 2026-11（使用者："也不需要新增按钮"）：界面只留**编辑已有**的入口，
-    //   name 恒为锁定值（编辑态），新增态/空校验随之删掉。
-    const name = editingName
-    if (editingBody.trim() === '') {
-      showToast($t('agents.exclusiveSkillsBodyRequired'))
-      return
-    }
-    exclusiveBusy = true
-    try {
-      await saveExclusiveSkill(agent.id, name, editingBody)
-      showToast($t('agents.exclusiveSkillsSaved', { name }))
-      editorOpen = false
-      await loadExclusive()
-    } catch (err) {
-      // ★ D517：浮层里保存失败要**留在浮层里说**——toast 在遮罩后面，人看不见
-      showToast($t('agents.exclusiveSkillsSaveFailed', { error: String(err instanceof Error ? err.message : err) }))
-    } finally {
-      exclusiveBusy = false
+  function openEditExclusive(s: AgentExclusiveSkill): void {
+    editingFile = {
+      path: `skills/${s.name}/SKILL.md`,
+      name: 'SKILL.md',
+      kind: 'file',
+      sizeBytes: 0,
+      modifiedAt: 0,
+      hasChildren: false,
+      managed: false,
     }
   }
 
@@ -1819,49 +1801,21 @@
         </div>
 
         <!--
-          ★★ D517（使用者："点编辑，界面不对，下面的东西被透上来了"）：独有技能的正文编辑器
-          从**格子里**搬进**浮层**。原来是内联在 22rem 高的半格里的一段（名字行 + 10 行文本域 +
-          两个按钮 ≈ 394px），格子只有 238px —— 它必然溢出到框外、压住下面的内容（实测
-          `编辑器超出框: true`），看起来就是"下面的东西透上来"。
-          技能正文是要**读着改**的东西，塞在半格里本来就不对；浮层能给它整屏宽与高。
+          ★★ D517：独有技能的正文用 `FileViewer`（渲染 / 原文两面、原文可编辑、行号）。
+          `base` 是**智能体目录的 fs scope**（与下面「目录」一节同一个），所以
+          `skills/<名字>/SKILL.md` 是能读能写的磁盘文件。关掉之后**重取列表**——
+          改过的说明/名字要跟着变（否则人以为没保存上）。
         -->
-        <Modal
-          open={!isNew && editorOpen}
-          size="wide"
-          title={editingName}
-          subtitle={$t('agents.exclusiveSkillsNameLockedHint')}
-          ariaLabel={editingName}
-          closeLabel={$t('common.close')}
-          onclose={() => (editorOpen = false)}
-        >
-          <div class="exclusive-editor" data-exclusive-editor>
-            <label class="exclusive-body-row">
-              <span class="cell-label-inner">{$t('agents.exclusiveSkillsBody')}</span>
-              <textarea
-                class="textarea exclusive-body-area"
-                rows="18"
-                placeholder={$t('agents.exclusiveSkillsBodyPlaceholder')}
-                bind:value={editingBody}
-                data-exclusive-body
-              ></textarea>
-            </label>
-            <div class="row-actions">
-              <button
-                type="button"
-                class="btn btn--primary btn--sm"
-                data-exclusive-save
-                disabled={exclusiveBusy}
-                onclick={() => void saveExclusive()}
-              >{exclusiveBusy ? $t('common.saving') : $t('agents.exclusiveSkillsSave')}</button>
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm"
-                data-exclusive-cancel
-                onclick={() => (editorOpen = false)}
-              >{$t('common.cancel')}</button>
-            </div>
-          </div>
-        </Modal>
+        {#if editingFile !== null && dirBase !== null}
+          <FileViewer
+            base={dirBase}
+            entry={editingFile}
+            onclose={() => {
+              editingFile = null
+              void loadExclusive()
+            }}
+          />
+        {/if}
 
         <!--
           ══════════ 入口（2026-11，D146）══════════

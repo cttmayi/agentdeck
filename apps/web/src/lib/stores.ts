@@ -719,28 +719,6 @@ export async function listExclusiveSkills(agentId: string): Promise<AgentExclusi
   return out.skills
 }
 
-/**
- * ★ D513：取**一条**独有技能的正文（列表不再带正文）。
- * 编辑那一下才需要它——装了大包之后列表只走名字与说明。
- */
-export async function getExclusiveSkill(agentId: string, name: string): Promise<string> {
-  const out = await api<{ name: string; body: string }>(
-    `/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`,
-  )
-  return out.body
-}
-
-export async function saveExclusiveSkill(
-  agentId: string,
-  name: string,
-  body: string,
-): Promise<void> {
-  await api(`/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ body }),
-  })
-}
-
 export async function deleteExclusiveSkill(agentId: string, name: string): Promise<void> {
   await api(`/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`, {
     method: 'DELETE',

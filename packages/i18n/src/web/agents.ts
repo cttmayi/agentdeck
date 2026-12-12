@@ -611,26 +611,7 @@ export const agentsText = {
    *    "行动权限一个都没勾"却能触发动作，进而以为界面坏了。
    */
   'agents.exclusiveSkillsEdit': { zh: '编辑', en: 'Edit' },
-  'agents.exclusiveSkillsLoadFailed': { zh: '取不到这条技能的正文：{error}', en: 'Could not read the skill body: {error}' },
   'agents.exclusiveSkillsDelete': { zh: '删除', en: 'Delete' },
-  'agents.exclusiveSkillsNameLockedHint': {
-    zh: 'name 在保存后不可改名（要换名就删掉重建）',
-    en: 'The name cannot be renamed after saving (delete and recreate to rename)',
-  },
-  'agents.exclusiveSkillsBody': { zh: 'SKILL.md 正文', en: 'SKILL.md body' },
-  'agents.exclusiveSkillsBodyPlaceholder': {
-    zh: 'frontmatter（name / description）+ ## When to Use / ## Procedure。与安装技能同一套校验。',
-    en: 'frontmatter (name / description) + ## When to Use / ## Procedure. Same validation as installing a skill.',
-  },
-  'agents.exclusiveSkillsSave': { zh: '保存', en: 'Save' },
-  'agents.exclusiveSkillsSaved': {
-    zh: '已保存独有技能「{name}」',
-    en: 'Exclusive skill "{name}" saved',
-  },
-  'agents.exclusiveSkillsSaveFailed': {
-    zh: '保存失败：{error}',
-    en: 'Save failed: {error}',
-  },
   'agents.exclusiveSkillsDeleted': {
     zh: '已删除独有技能「{name}」',
     en: 'Exclusive skill "{name}" deleted',
@@ -647,10 +628,6 @@ export const agentsText = {
   'agents.exclusiveSkillsDeleteTitle': {
     zh: '删除独有技能',
     en: 'Delete exclusive skill',
-  },
-  'agents.exclusiveSkillsBodyRequired': {
-    zh: '正文不能为空（SKILL.md 得有点内容）。',
-    en: 'The body cannot be empty.',
   },
   /**
    * ⚠️ 选择器里**必须**带上来源目录：同 name 可以有好几条（每个来源目录各一条
