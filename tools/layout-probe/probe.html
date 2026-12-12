@@ -11089,37 +11089,47 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         facts['chat.fileViewerMissingPath'] = await (async () => {
           /*
-           * ★★ D507（使用者："如果它被误指向了 `pstack-zh/~/.claude/rules/…`，那应该会发现
-           *   文件不存在，就不应该可以点才合理"）：不存在的路径**淡化、不可点**。
+           * ★★★ D507 + D509（使用者两轮原话）：
+           *   · D507："文件不存在，就不应该可以点才合理"；
+           *   · D509："`~/.claude/rules/…` 会提示『工作目录里没有这个文件』，如果 MD 本身没有提供
+           *     链接，就不需要这样提示，按正常显示就好了"。
            *
-           * 这条要同时量两半，缺一不可：
-           *   ① 不在的那份（`no-such.md`）不是 `<a>`，而是 `span.file-link.is-missing`；
-           *   ② 在的那份（`notes/deep.txt`）**仍然**是可点的 `<a>`——只量 ① 会漏掉
-           *      "把链接全灰掉"这种把功能做没了的结果。
+           * 合成一条规则，三半一起量（少一半就会退化成"把命令当路径"或"全灰掉"）：
+           *   ① **自动识别**的路径确认不存在（`no-such.md`）⇒ 原样纯文本：不是链接、也不淡化；
+           *   ② **作者写的链接**目标不存在（`[缺失的链接](no-such-link.md)`）⇒ 淡化、不可点；
+           *   ③ **存在**的路径（`notes/deep.txt`）⇒ 仍是可点链接；
+           *   ④ 行内代码里的**命令**（`node scripts/…`）⇒ 纯文本（D508）。
            */
           if (!(await fvOpenFile('结论.md'))) return false
           await wait(900) // 等那一轮 /exists 回来并重画
           const root = d().querySelector('.fv-md')
-          const gone = root?.querySelector('[data-file-missing="no-such.md"]')
-          const goneIsLink = root?.querySelector('a[data-file-path="no-such.md"]') !== null
+          const autoGone = root?.querySelector('[data-file-missing="no-such.md"]') !== undefined
+          const autoGoneEl = root?.querySelector('[data-file-missing="no-such.md"]')
+          const autoGoneIsStyled = root?.querySelector('.file-link[data-file-missing="no-such.md"]') !== null
+          const authored = root?.querySelector('[data-file-missing="no-such-link.md"]')
+          const authoredStillLink = root?.querySelector('a[data-file-path="no-such-link.md"]') !== null
           const alive = [...(root?.querySelectorAll('a[data-file-path]') ?? [])].some(
             (a) => a.dataset.filePath === 'notes/deep.txt',
           )
-          /*
-           * ★ D508：同一份夹具里的**命令**（`node scripts/no-such.mjs`）不许变成链接——
-           *   整段当路径会查不到、被标成"缺失、不可点"，而使用者看到的是一条命令被当成文件。
-           */
           const codeEl = [...(root?.querySelectorAll('code') ?? [])].find((c) =>
             (c.textContent ?? '').includes('node scripts/'),
           )
           const commandIsLink = !codeEl || codeEl.closest('a, .file-link') !== null
           await fvClose()
-          if (gone === null) {
-            errors.push('不存在的那条路径没有被标成「缺失」——点开必然 404，界面却给了一个可点的链接')
+          if (autoGone === undefined || autoGoneEl !== null) {
+            errors.push('自动识别的那条不存在路径被批注了（D509：我们只是猜它像路径，不该下断言）')
             return false
           }
-          if (goneIsLink) {
-            errors.push('不存在的那条路径仍然是 <a>（可点）')
+          if (autoGoneIsStyled) {
+            errors.push('自动识别的那条不存在路径被渲染成了 `file-link`')
+            return false
+          }
+          if (authored === null) {
+            errors.push('作者**明写**的链接目标不存在时没有淡化（那条提示是成立的）')
+            return false
+          }
+          if (authoredStillLink) {
+            errors.push('作者写的链接目标不存在，却仍然可点')
             return false
           }
           if (!alive) {

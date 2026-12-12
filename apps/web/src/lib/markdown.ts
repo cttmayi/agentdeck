@@ -128,7 +128,8 @@ const DOC_EXTS = 'md|markdown|mdx|txt|json|jsonl|ya?ml|toml|ini|log|csv|tsv|docx
  *
  * 两种形态：
  *   · **存在**（或还没校验过）：`<a>` 可点，点了交给页面（`data-file-path`）；
- *   · **确认不存在**：`<span class="file-link is-missing">`，**不可点**、淡化、带 title。
+ *   · **确认不存在**：作者写的链接 ⇒ `<span class="file-link is-missing">`（不可点、淡化、带 title）；
+ *     自动识别出来的 ⇒ **原样纯文本**（不批注，见 D509）。
  *
  * `href` 仍然保留（`target="_blank"`）：中键、右键"复制链接"、脚本未就绪时都能用。
  */
@@ -148,10 +149,26 @@ function fileLinkHtml(
    * 它该做的是**在系统文件管理器里打开这个子目录**。
    */
   dir = false,
+  /**
+   * ★★ D509（使用者："`~/.claude/rules/pstack-models.md` 会提示『工作目录里没有这个文件』，
+   *    如果 MD 本身没有提供链接，就不需要这样提示，按正常显示就好了"）：这一条是不是
+   *    **作者写的链接**（`[文字](目标)`）。
+   *
+   * 为什么这个区别要紧：「淡化 + 工作目录里没有这个文件」是一个**断言**——断言"这条路径
+   * 本该在工作目录里，只是没有"。而自动识别出来的路径是我们**猜**的：`~/.claude/…` 是主目录、
+   * 命令参数指项目根、跨仓库的路径指别的仓库——猜错了是我们错，不该拿平台的口径去批注
+   * 别人写的文档。所以：
+   *   · **自动识别**（正文 / 行内代码）且确认不存在 ⇒ **原样纯文本**（不链接、不淡化、不提示）；
+   *   · **作者写的链接**且确认不存在 ⇒ 仍然淡化 + 提示（作者明说"这儿有个文件"，它确实没有，
+   *     那句提示是成立的）。
+   */
+  authored = false,
 ): string {
   const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
   const dirAttr = dir ? ' data-file-dir="1"' : ''
   if (filePaths.missing?.(path) === true) {
+    // ★ D509：我们自己猜出来的路径不批注——原样显示（`innerHtml` 已经是转义好的）
+    if (!authored) return innerHtml
     return (
       `<span class="file-link is-missing" title="工作目录里没有这个文件" data-file-missing="${escapeHtml(path)}">` +
       `${innerHtml}</span>`
@@ -551,7 +568,9 @@ function renderInline(text: string, options: MarkdownOptions): string {
       if (dirShaped && isDirTarget) {
         const normalized = normalizeSeparators(trimmedSlashes)
         const href = options.resolveAsset ? options.resolveAsset(normalized) : null
-        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, null, href, true))
+        return stash(
+          fileLinkHtml(normalized, escapeHtml(label), options.filePaths, null, href, true, true),
+        )
       }
       // ★ D485：链接的目标是有定界符的，路径里可以有空格
       // ★ D505：以 `../` 开头的目标按剥掉前导 `..` 之后的形态判（见上面那段）
@@ -561,7 +580,7 @@ function renderInline(text: string, options: MarkdownOptions): string {
         // ★ D482：`\` 归一成 `/`（作者在 Windows 上写的 `vault\a.md` 也要能打开）
         const normalized = normalizeSeparators(path)
         const href = options.resolveAsset ? options.resolveAsset(normalized) : null
-        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, line, href))
+        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, line, href, false, true))
       }
     }
     // ★ D469：`#anchor` 是**本页跳转**——不再被映射成 `/file?path=#…`（那是 404），

@@ -558,16 +558,32 @@ describe('★★ D465：路径带行号后缀时只打开文件本身', () => {
   })
 })
 
-describe('★★ D466：确认不存在的路径淡化、不可点', () => {
-  test('missing 说没这个文件 ⇒ 渲染成 <span>（不可点），文案仍在', () => {
+describe('★★ D466 / D509：确认不存在的路径不可点', () => {
+  test('★ 自动识别的路径确认不存在 ⇒ **原样纯文本**（不链接、不淡化、不提示）', () => {
+    /*
+     * ★★ D509（使用者："`~/.claude/rules/pstack-models.md` 会提示『工作目录里没有这个文件』，
+     *   如果 MD 本身没有提供链接，就不需要这样提示，按正常显示就好了"）。
+     * 自动识别是我们**猜**的（长得像路径而已）：`~` 是主目录、命令参数指项目根——
+     * 猜错了不该拿平台的口径去批注别人写的文档。
+     */
     const out = renderMarkdown('看 `vault/raw/a.md` 这份', {
       html: 'off',
       filePaths: { href: (r) => `#${r}`, missing: (r) => r === 'vault/raw/a.md' },
     })
-    assert.doesNotMatch(out, /data-file-path/, '不该再有可点的标记')
+    assert.doesNotMatch(out, /data-file-path/, '不该有可点的标记')
+    assert.doesNotMatch(out, /is-missing/, '也不该淡化——我们只是猜它像路径')
+    assert.doesNotMatch(out, /工作目录里没有这个文件/, '更不该替作者下这个断言')
+    assert.match(out, /<code>vault\/raw\/a\.md<\/code>/, '原样显示（还是行内代码）')
+  })
+
+  test('★ 作者写的链接确认不存在 ⇒ 仍然淡化 + 提示（作者明说这里有个文件）', () => {
+    const out = renderMarkdown('看 [这份](vault/raw/a.md)', {
+      html: 'off',
+      filePaths: { href: (r) => `#${r}`, missing: (r) => r === 'vault/raw/a.md' },
+    })
+    assert.doesNotMatch(out, /data-file-path/)
     assert.match(out, /class="file-link is-missing"/)
     assert.match(out, /title="工作目录里没有这个文件"/)
-    assert.match(out, /vault\/raw\/a\.md/, '路径本身还要显示（能复制）')
   })
 
   test('没查过（missing 没给 / 返回 false）⇒ 照旧可点', () => {
