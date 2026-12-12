@@ -2,6 +2,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_TEMPLATES,
+  SAMPLE_CHAT_INPUT,
   SAMPLE_EXECUTE_INPUT,
   TEMPLATE_BLOCKS,
   TEMPLATE_VARIABLES,
@@ -54,6 +55,9 @@ const EXECUTE_FRAME = `# 任务
 能用到的技能：
 - algorithmic-art — 画算法示意图：把排序、树、图的过程画成可读的图解。
 - writing-notes — 把结论整理成条目式的笔记。
+
+技能正文根目录：\`/tmp/example-runtime-home/skills\`（每条技能的正文在它下面的 \`<名字>/SKILL.md\`）
+要用其中的哪一条，就先把那份 \`SKILL.md\` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。
 
 请用简体中文回答。`
 
@@ -216,6 +220,50 @@ describe('第一句话：两块的内容归属', () => {
     assert.match(blocks.setting, /能用到的技能：[\s\S]*- setup-pstack/)
     assert.match(blocks.setting, /本次按技能 poteto-mode 的那套走/)
     assert.doesNotMatch(blocks.setting, /- poteto-mode/, '钉住的不进可选清单')
+  })
+
+  /*
+   * ★★ D522：**路径 + 读文件的纪律**进模版（整段照 Codex 那一半）。
+   *
+   * 技能正文不进用户消息（那会把使用者那句话变成一大片方法论，见 `buildSkillPrompt`），
+   * 所以模型必须知道去哪儿读：上游 Codex 0.157.1 的词表是"名字 + 描述 + 位置"三件套、
+   * 系统提示另写一句「决定用某条技能后必须先把 SKILL.md 完整读完，再动手任务动作」。
+   * 这里钉四件事：
+   *   ① 两个模版（任务 / 聊天）都有根目录一行与那句纪律；
+   *   ② 根目录是**条件段**：没落地/没挂技能时整行不出现（不写一句去了也找不到的话）；
+   *   ③ 纪律里的"读不到就停下来告诉我"在——那一条是 Codex 明写、我们原来没有的
+   *      （没有它，失败会退化成"凭印象自由发挥"）；
+   *   ④ 没有技能时整段消失。
+   */
+  test('★★ D522：技能正文的根目录与"读完再动手"的纪律进模版，且跟着有没有落地走', () => {
+    const withSkills = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [{ name: 'poteto-mode', body: 'x' }],
+      skillRoot: '/data/runtime-home/claude/skills',
+    })
+    assert.match(withSkills.setting, /技能正文根目录：`\/data\/runtime-home\/claude\/skills`/)
+    assert.match(withSkills.setting, /就先把那份 `SKILL\.md` 完整读完再动手/)
+    assert.match(withSkills.setting, /读不到就停下来告诉我/)
+
+    const chat = buildBlocks({
+      ...SAMPLE_CHAT_INPUT,
+      skills: [{ name: 'poteto-mode', body: 'x' }],
+      skillRoot: '/data/runtime-home/claude/skills',
+    })
+    assert.match(chat.setting, /技能正文根目录：/, '聊天那份也要有')
+
+    // ★ ②：这个 run 没把技能落到任何目录（generic，或没挂技能）⇒ 根目录那一行不出现，
+    //   但"用技能就先读"的纪律不必消失（那时它读不到，会照纪律停下来告诉我们）。
+    const noRoot = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [{ name: 'poteto-mode', body: 'x' }],
+      skillRoot: '',
+    })
+    assert.doesNotMatch(noRoot.setting, /技能正文根目录/)
+
+    const noSkills = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skills: [], skillRoot: '/x/skills' })
+    assert.doesNotMatch(noSkills.setting, /完整读完再动手/, '没有技能时这整段不出现')
+    assert.doesNotMatch(noSkills.setting, /技能正文根目录/)
   })
 
   test('★★ D521：清单是「名字 — 一句话说明」；描述压成一句、截断；没有描述只写名字', () => {
@@ -727,6 +775,8 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         'subjectId',
         'language',
         'skills',
+        // ★★ D522：技能正文的根目录（正文不内联进消息，模型靠它去读 SKILL.md）
+        'skillRoot',
         // ★ D436：这个目录里有没有知识库（只有聊天那一档用得上）
         'knowledgeBase',
         'identity',
@@ -734,7 +784,7 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         'attachments',
         'task',
       ],
-      '① 的框架六条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 九条（★ D360 起只有两块）',
+      '① 的框架七条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 十条（★ D360 起只有两块；D522 加了 skillRoot）',
     )
     // 每条声明都属于一个块（两块）
     for (const v of TEMPLATE_VARIABLES) {

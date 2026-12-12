@@ -5709,13 +5709,16 @@ const CHECKS = [
   },
   {
     view: '新建表单 / 设置',
-    key: 'settings.varRowCountIsFive',
-    // ⚠️ 2026-11（S6 重量）：这一条原来叫 `varRowCountIsNine`（审核那四个变量退役之后剩九条）。
-    //    D125 把 `reportKind` / `issueId` / `previousContext` / `verdict` 四个**只给审核用**
-    //    的变量也删了 ⇒ 现在一个链路的**框架框**只有五条：runId / subjectType / subjectId /
-    //    language / skills。判据的意图没变（"条数变了就说明表与文档/代码又分叉了"）。
+    key: 'settings.varRowCountIsSeven',
+    /*
+     * 这条判据改过三次名字（`varRowCountIsNine` → `IsFive` → `IsSeven`），**意图一次没变**：
+     *   表里列出来的条数 = 这一块真实的变量数，变了就说明表与代码/文档又分叉了。
+     *   · 2026-11（S6）：审核那四个变量退役 ⇒ 九条 → 五条；
+     *   · ★ D360：`{{identity}}` 并进「① 设定」⇒ 五条 → 六条；
+     *   · ★★ D522：加 `{{skillRoot}}`（技能正文根目录，正文不再内联进消息）⇒ 六条 → 七条。
+     */
     label:
-      '变量表正好六条（★ D360：`{{identity}}` 并进「① 设定」之后）——条数变了就说明表与文档/代码又分叉了',
+      '变量表正好七条（D360 的 `{{identity}}` + D522 的 `{{skillRoot}}`）——条数变了就说明表与文档/代码又分叉了',
     ok: (v) => v === true,
   },
   {

@@ -265,6 +265,8 @@ describe('D32：第一句话模版是全局配置（接口与写入口）', () =
       'subjectId',
       'language',
       'skills',
+      // ★★ D522：技能正文的根目录（正文不内联进消息，模型靠它去读 `SKILL.md`）
+      'skillRoot',
       // ★ D436：这个工作目录里有没有知识库（只有聊天那一档的 ① 用得上）
       'knowledgeBase',
       'identity',

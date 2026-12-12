@@ -6951,6 +6951,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       /*
        * ★★ D513：内置没命中 ⇒ 再看是不是**这个智能体带的某条技能**。
        * 命令名 = 技能名（短名优先；与内置撞名的那条不出现在清单里，这里也就不命中）。
+       *
+       * ★★ D522：这里**只认名字、不读正文**。正文与"读完整再动手"的纪律归第一句话
+       *   （`{{skillRoot}}` + 模版那句，见 `executor` 与 `first-sentence.ts`）——
+       *   展开发生在发送前，那时还不知道隔离有没有生效、技能最终落在哪个目录，
+       *   硬写路径可能是错的；而把正文内联进来会把使用者那句话变成一大片方法论
+       *   （`buildSkillPrompt` 上那段注释写了实测代价）。
        */
       const word = slashWord(text)
       const agent = await store.getAgentById(conversation.agentId)

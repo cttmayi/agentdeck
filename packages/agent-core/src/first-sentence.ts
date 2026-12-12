@@ -360,6 +360,18 @@ export interface ExecuteFirstSentenceInput {
   language?: string | null
   skills: readonly SkillBrief[]
   /**
+   * ★★ D522：本轮技能正文的**根目录**（绝对路径；`<根目录>/<名字>/SKILL.md` 才是正文）。
+   *
+   * 为什么要有它：技能正文不再内联进消息（见 `buildSkillPrompt`），模型要自己读那份
+   * 文件——那就必须知道在哪儿。上游 Codex 0.157.1 的词表就是这个名字 + 描述 + 位置
+   * 三件套，位置用根别名（`### Skill roots`）给一次，省得 60 条各写一遍长路径。
+   * 我们照这个形状：路径给一行，清单条目不变（D521 的紧凑不能丢）。
+   *
+   * ⚠️ 空串 = 这个 run 没有把技能写到任何地方（`skills.kind === 'none'` 的 runtime，
+   *   或者一个技能都没挂）：那时根目录那一行**整行不出现**，纪律句也就无从执行。
+   */
+  skillRoot?: string | null
+  /**
    * ★ D337：这一轮**新加的附件**（引用对话 / 文件 / 目录），由 ④ 块渲染成清单。
    *
    * ⚠️ 它是**材料**，不是指令——所以只进第 ④ 块，绝不进 `prompt`。
@@ -434,6 +446,8 @@ export interface ChatFirstSentenceInput {
   prompt: string
   language?: string | null
   skills: readonly SkillBrief[]
+  /** ★★ D522：本轮技能正文的根目录（同 `ExecuteFirstSentenceInput.skillRoot`）。 */
+  skillRoot?: string | null
   /**
    * ★ D337：这一轮新加的附件（同 `ExecuteFirstSentenceInput.attachments`）。
    *
@@ -623,6 +637,16 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
     label: '这个 agent 挂载的 skill：每个技能一行「名字 — 一句话说明」（没有 skill 时是空字符串）',
   },
   {
+    name: 'skillRoot',
+    block: 'setting',
+    kinds: ALL_KINDS,
+    multiline: false,
+    requiredFor: [],
+    label:
+      '本轮技能正文的根目录（绝对路径）：每条技能的正文是 `<根目录>/<名字>/SKILL.md`。' +
+      '没挂技能、或这个 runtime 不落地技能文件时是空字符串（条件段整行不出现）',
+  },
+  {
     name: 'knowledgeBase',
     block: 'setting',
     kinds: CHAT_ONLY,
@@ -723,6 +747,26 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       '',
       '{{#skills}}',
       '能用到的技能：{{skills}}',
+      '',
+      /*
+       * ★★ D522：**路径 + 读文件的纪律**（整段照 Codex 的形状）。
+       *
+       * 上游 Codex 0.157.1 的词表是"名字 + 描述 + 位置"三件套（`## Skills` 的条目 +
+       * `### Skill roots` 里给一次的根别名），系统提示另写一句「决定用某条技能后，
+       * 主 agent 必须先把它的 `SKILL.md` 完整读完，再动手任务动作」，以及一条
+       * "点名了却读不到就停下来告诉用户"（本机二进制原文核对）。
+       *
+       * 我们照这个形状，理由见 `buildSkillPrompt`：技能正文**不**内联进消息
+       * （那会把使用者那句话变成一大片方法论），所以模型必须知道去哪儿读——
+       * 根目录一行 + 纪律一句，缺一句这套就退化成"指路指不到"。
+       *
+       * ⚠️ 根目录用条件段：一个技能都没挂、或这个 runtime 不落地技能文件
+       *   （`skills.kind === 'none'`）时**整行不出现**——不写一句"去了也找不到"的话。
+       */
+      '{{#skillRoot}}',
+      '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
+      '{{/skillRoot}}',
+      '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
       '{{/skills}}',
       '',
       // ★ 回答语言（D39）：prompt 本身不翻译，但**答复**要用使用者看得懂的语言
@@ -810,6 +854,13 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       '',
       '{{#skills}}',
       '你能用到的技能：{{skills}}',
+      '',
+      // ★★ D522：与 execute 那份同一段（理由写在那里）。聊天这条路上模型自选技能
+      //   更常见（人只说"修掉这个 bug"，不点名），所以路径与纪律更要给。
+      '{{#skillRoot}}',
+      '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
+      '{{/skillRoot}}',
+      '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
       '{{/skills}}',
       '',
       '请用{{language}}回答。',
@@ -1209,6 +1260,8 @@ function frameValues(input: FirstSentenceInput): Record<string, string> {
     // 语言显示名；调用方没给就退回默认语言（中文），别让它变成空
     language: input.language?.trim() || '简体中文',
     skills: skillsValue(input.skills),
+    // ★★ D522：技能正文的根目录（没有落地就没这一行——`{{#skillRoot}}` 条件段）
+    skillRoot: (input.skillRoot ?? '').trim(),
     /*
      * ★ D436：条件段的值只认"有/没有"。给 `'1'` 而不是 `true`：这一层是
      *   `Record<string, string>`，保持一条通道；mustache 对非空字符串就是"渲染"。
@@ -1584,6 +1637,8 @@ export const SAMPLE_EXECUTE_INPUT: ExecuteFirstSentenceInput = {
   tools: [],
   instructions: '你是一个严谨的协作者。先理解任务，再动手。',
   language: '简体中文',
+  // ★★ D522：预览里要能看见"技能正文根目录"那一行（否则模版改了也看不出来）
+  skillRoot: '/tmp/example-runtime-home/skills',
 }
 
 /*
@@ -1601,6 +1656,7 @@ export const SAMPLE_CHAT_INPUT: ChatFirstSentenceInput = {
   skills: [{ name: 'algorithmic-art', body: '' }],
   instructions: '你是一个严谨的协作者。先理解任务，再动手。',
   language: '简体中文',
+  skillRoot: '/tmp/example-runtime-home/skills',
 }
 
 export const SAMPLE_FIRST_SENTENCE_INPUTS: Record<FirstSentenceKind, FirstSentenceInput> = {

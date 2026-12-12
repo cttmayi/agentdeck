@@ -7490,12 +7490,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             ].some((name) => rows.some((r) => (r.textContent ?? '').includes(name)))
             /*
              * ★★ D360：**五条 → 六条**——`{{identity}}` 现在也归「① 设定」这一块
-             *   （合并前它在 ② 身份框里）。判据的意图没变：表里条数 = 这一块真实的
-             *   变量数，变了就说明表与代码/文档又分叉了。
+             *   （合并前它在 ② 身份框里）。
+             * ★★ D522：**六条 → 七条**——加了 `{{skillRoot}}`（技能正文的根目录：
+             *   正文不再内联进用户消息，模型要靠这个路径去读 `SKILL.md`）。
+             * 判据的意图从来没变：表里条数 = 这一块真实的变量数，变了就说明表与
+             * 代码/文档又分叉了。
              */
-            facts['settings.varRowCountIsFive'] =
-              rows.length === 6 &&
-              rows.some((r) => (r.textContent ?? '').includes('{{identity}}'))
+            facts['settings.varRowCountIsSeven'] =
+              rows.length === 7 &&
+              rows.some((r) => (r.textContent ?? '').includes('{{identity}}')) &&
+              rows.some((r) => (r.textContent ?? '').includes('{{skillRoot}}'))
           }
 
           const pvBtn = findIn(d().querySelector('[data-settings-panel]'), '预览')

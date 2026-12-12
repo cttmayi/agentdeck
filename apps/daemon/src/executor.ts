@@ -901,6 +901,15 @@ export class RunExecutor {
     let managedRuntimeHome: string | null = null
     /** 这次 run 技能写到了哪（注入时定，收尾照着它删）。 */
     let injectedSkillTarget: { base: string; sub: string } | null = null
+    /**
+     * ★★ D522：技能正文的**根目录**（绝对路径），交给第一句话里的 `{{skillRoot}}`。
+     *
+     * 为什么由执行器算：只有它知道这一轮技能**到底落在哪儿**——隔离生效时是受管
+     * 运行时目录（`<受管 home>/skills`），没生效时退回工作目录的子目录。展开
+     * （`/api/slash/expand`）发生在发送前，那时这两件事都还不知道，所以"正文在哪"
+     * 只能由这里给（见 `buildSkillPrompt` 的说明）。
+     */
+    let skillRootDir: string | null = null
 
     /**
      * 清理注入物。**幂等**——正常路径与 finally 都会调它。
@@ -1111,6 +1120,7 @@ export class RunExecutor {
             ? { base: managedRuntimeHome, sub: skillDelivery.runtimeHomeSubdir }
             : { base: run.workDir!, sub: skillDelivery.dir }
         injectedSkillTarget = skillTarget
+        skillRootDir = join(skillTarget.base, skillTarget.sub)
         const skillSync = await syncInjectedSkills(
           skillTarget.base,
           skillTarget.sub,
@@ -1462,6 +1472,8 @@ export class RunExecutor {
               subject: req.subject,
               prompt: req.prompt,
               skills: skillsBrief,
+              // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
+              skillRoot: skillRootDir,
               instructions: agentInstructions,
               memory: memoryItems,
               language,
@@ -1490,6 +1502,8 @@ export class RunExecutor {
               subject: req.subject,
               prompt: req.prompt,
               skills: skillsBrief,
+              // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
+              skillRoot: skillRootDir,
               instructions: agentInstructions,
               memory: memoryItems,
               language,

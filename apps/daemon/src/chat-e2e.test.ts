@@ -8,6 +8,7 @@ import {
   type ExecOptions,
 } from '@agentdeck/agent-core'
 import { ulid } from '@agentdeck/protocol'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
@@ -43,6 +44,14 @@ class RecordingBackend implements AgentBackend {
   /** 每次投递的系统提示（①②）——任务那条路有，聊天那条路是空串。 */
   seenSystem: string[] = []
   seenWorkDirs: Array<string | undefined> = []
+  /**
+   * ★★ D522：**投递那一刻**，第一句话给的技能根目录里到底有什么（目录名清单）。
+   *
+   * 为什么必须在 `execute` 里抓：技能是"跑完就收走"的（`executor` 的 `cleanup` →
+   * `removeInjectedSkills`），run 结束之后盘上已经没有了。原来想在用例里跑完再查，
+   * 查到的是"文件不存在"——那不是缺陷，是查晚了。
+   */
+  seenSkillRoots: Array<{ root: string; entries: string[] }> = []
 
   async probe(): Promise<{ available: boolean; command: string; cliVersion: string | null }> {
     return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
@@ -50,6 +59,16 @@ class RecordingBackend implements AgentBackend {
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
     this.seen.push(opts.prompt)
+    const root = /技能正文根目录：`([^`]+)`/.exec(opts.systemPrompt ?? '')?.[1] ?? ''
+    this.seenSkillRoots.push({
+      root,
+      entries:
+        root === '' || !existsSync(root)
+          ? []
+          : readdirSync(root, { withFileTypes: true })
+              .filter((e) => e.isDirectory())
+              .map((e) => e.name),
+    })
     // 2026-09：任务那条路走 A 档 ⇒ ① 框架在系统提示里；聊天那条路逐字、没有系统提示
     this.seenSystem.push(opts.systemPrompt ?? '')
     this.seenWorkDirs.push(opts.workDir)
@@ -339,6 +358,23 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     const line = messages.find((m) => (m.content ?? '').includes('已注入'))
     assert.ok(line !== undefined, '日志里要有说明注入了哪些 skill 的那一行')
     assert.match(line.content!, /chat-e2e-carried/, `那一行要点名这条 skill，实际：${line.content}`)
+
+    /*
+     * ★★ D522：**① 里必须给出技能正文的根目录，而且那个路径要真的对**。
+     *
+     * 这一版把正文从用户消息里撤了出来（那条消息是使用者的话），改成"给位置 + 让他自己
+     * 读完再动手"（学 Codex）。代价是：路径一旦写错，就是一句模型照做也找不到的空话——
+     * 而错的路径比没有路径更坏。所以这里不只断言那句话在，还**去磁盘上验证**
+     * `<根目录>/<名字>/SKILL.md` 真的存在。
+     */
+    const system = backend.seenSystem.at(-1) ?? ''
+    const atDelivery = backend.seenSkillRoots.at(-1)
+    assert.notEqual(atDelivery?.root, '', `① 里要有技能正文根目录那一行，实际 ①：\n${system}`)
+    assert.ok(
+      atDelivery !== undefined && atDelivery.entries.includes('chat-e2e-carried'),
+      `投递那一刻，根目录里就应该有这条技能：${atDelivery?.root} ⇒ ${JSON.stringify(atDelivery?.entries)}`,
+    )
+    assert.match(system, /读不到就停下来告诉我/, '纪律也要在（读不到就停，不要凭印象猜）')
   })
 
   test('★ 不存在的 skill id ⇒ 400（静默少给一条 skill 是最难查的一类）', async () => {

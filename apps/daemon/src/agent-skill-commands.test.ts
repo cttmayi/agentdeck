@@ -102,6 +102,26 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
         assert.equal(expanded.body?.name, 'poteto-mode')
         assert.match(String(expanded.body?.prompt), /按技能 `poteto-mode` 的那套走/)
         assert.match(String(expanded.body?.prompt), /修掉这个偶发 bug/, '余下的话原样接回去')
+        /*
+         * ★★ D522：**正文不进这条消息**。
+         *
+         * 试过内联（学 Claude Code），实测发现这条消息就是使用者那一轮的话
+         * （`ChatTurn` 存它、气泡显示它）：16 KB 的技能正文会变成"用户消息"，
+         * 而且正文收尾句紧挨着使用者的任务、边界是糊的。所以正文与"读完整再动手"
+         * 的纪律归**第一句话**（`{{skillRoot}}` + 模版那句，见 `first-sentence.ts`），
+         * 这里反过来钉住"别再塞回来"：夹具正文是「正文」两个字，它不许出现在展开结果里。
+         */
+        assert.match(
+          String(expanded.body?.prompt),
+          /先把它的正文 `poteto-mode\/SKILL\.md` 完整读完/,
+          '只点名 + 指到那一份正文',
+        )
+        assert.match(String(expanded.body?.prompt), /\n\n任务：修掉这个偶发 bug/, '余下原文带「任务：」标签')
+        assert.equal(
+          String(expanded.body?.prompt).includes('\n正文\n'),
+          false,
+          '技能正文不进这条消息（它是使用者的话）',
+        )
 
         // 没有这条技能的对话：清单里没有它，展开也不命中（原样发送）
         const other = await seedAgentAndConversation(url, '没带技能的持有者')
