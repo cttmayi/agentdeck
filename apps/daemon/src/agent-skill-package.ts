@@ -24,6 +24,7 @@
  * 单条技能的读取交给 `resolveLocalPath`（`skill-source`）：体积上限、二进制拒绝、
  * 可执行位识别、`ignored`/`excluded` 的如实上报全在那一处，这里不另写一套。
  */
+import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { extractSkillMeta } from '@agentdeck/agent-core'
@@ -83,6 +84,22 @@ async function readPackageMeta(dir: string): Promise<SkillPackageMeta | null> {
   } catch {
     return null
   }
+}
+
+/**
+ * ★★ D513：一条技能的**内容指纹**（正文 + 支持文件，按路径排序后一起哈希）。
+ *
+ * 为什么按内容而不按版本号：上游经常改了内容不发版（pstack 的 `plugin.json` 版本是
+ * 整包一份），只比版本号会漏掉真正的更新；而"要不要重装"看的就是内容有没有变。
+ */
+export function skillFingerprint(body: string, files: Record<string, string>): string {
+  const hash = createHash('sha256')
+  hash.update(body)
+  for (const rel of Object.keys(files).sort()) {
+    hash.update('\u0000' + rel + '\u0000')
+    hash.update(files[rel] ?? '')
+  }
+  return hash.digest('hex').slice(0, 16)
 }
 
 const bytesOf = (body: string, files: Record<string, string>): number =>

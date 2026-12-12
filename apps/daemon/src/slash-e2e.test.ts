@@ -144,8 +144,12 @@ describe('GET /api/slash：清单', () => {
   test('给出命令词与一行用法（界面不硬编码任何命令名）', async () => {
     const { status, body } = await json('/api/slash')
     assert.equal(status, 200)
-    const items = (body as { items?: Array<{ name: string; usage: string }> }).items ?? []
-    assert.deepEqual(items, [{ name: 'kb', usage: '/kb [后缀]' }])
+    /*
+     * ★ D513：清单多了一个 `kind`（`builtin` = 平台内置命令；`skill` = 执行者自带的技能，
+     * 带 `conversationId` 时才会出现）。这里没传对话 ⇒ 只有内置命令。
+     */
+    const items = (body as { items?: Array<{ name: string; usage: string; kind?: string }> }).items ?? []
+    assert.deepEqual(items, [{ name: 'kb', usage: '/kb [后缀]', kind: 'builtin' }])
   })
 })
 

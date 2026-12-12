@@ -199,6 +199,23 @@ describe('第一句话：两块的内容归属', () => {
     assert.doesNotMatch(allManual.setting, /能用到的技能/, '一个可自挑的都没有 ⇒ 这行整块消失')
   })
 
+  test('★★ D513：钉住的技能单独一句"本次按它那套走"，不混进可选清单', () => {
+    /*
+     * 使用者钉住一条技能 = pstack 的 custom mode：这一轮**就按它办**。
+     * 混进"能用到的技能：a、b"会被读成"可选"，所以它单独一句。
+     */
+    const blocks = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [
+        { name: 'setup-pstack', body: 'x' },
+        { name: 'poteto-mode', body: 'y', manualOnly: true, pinned: true },
+      ],
+    })
+    assert.match(blocks.setting, /能用到的技能：setup-pstack/)
+    assert.match(blocks.setting, /本次按技能 poteto-mode 的那套走/)
+    assert.doesNotMatch(blocks.setting, /能用到的技能：[^\n]*poteto-mode/, '钉住的不进可选清单')
+  })
+
   test('★ D39：语言跟着调用方走（prompt 本身不翻译）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, language: 'English' })
     assert.match(blocks.setting, /请用English回答/)

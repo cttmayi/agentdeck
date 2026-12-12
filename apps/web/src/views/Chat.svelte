@@ -89,6 +89,7 @@
     loading,
     openConversation,
     renameConversation,
+    setPinnedSkills,
     sendChatTurn,
     skills,
     startConversation,
@@ -360,6 +361,12 @@
       if (picked === undefined) return
       event.preventDefault()
       event.stopPropagation()
+      /*
+       * ★★ D513：**⌘/Ctrl + Enter = 钉住这条技能**（pstack 的 custom mode：之后每一轮都带上）。
+       * 只有**技能**能钉：内置命令（`/kb`）是"这一次把这句话换成一段文案"，钉住它没有意义。
+       * 仍然把命令词填进输入框——钉住不等于替你写任务。
+       */
+      if ((event.metaKey || event.ctrlKey) && picked.kind === 'skill') void pinSkill(picked.name)
       input = insertSlashCommand(input, picked.name)
       slashIndex = 0
       return
@@ -371,8 +378,40 @@
     }
   }
 
-  /** 清单只取一次（取到之后不再问）。 */
-  let slashCommandsLoaded = false
+  /** 这个对话钉住（常驻）的技能名；空 = 没有。 */
+  $: pinnedSkills = activeConversation?.pinnedSkills ?? []
+
+  /** 钉住一条（幂等）；服务端会校验"这个执行者真的带着它"。 */
+  async function pinSkill(name: string): Promise<void> {
+    const conversation = activeConversation
+    if (conversation === null) return
+    const next = [...new Set([...(conversation.pinnedSkills ?? []), name])]
+    if (next.length === (conversation.pinnedSkills ?? []).length) return
+    try {
+      await setPinnedSkills(conversation.id, next)
+      showToast($t('chat.pinnedSkill', { name }))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /** 取消钉住。 */
+  async function unpinSkill(name: string): Promise<void> {
+    const conversation = activeConversation
+    if (conversation === null) return
+    const next = (conversation.pinnedSkills ?? []).filter((n) => n !== name)
+    try {
+      await setPinnedSkills(conversation.id, next)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /**
+   * 清单是**每个执行者不同的**（★ D513：内置命令 + 这个执行者带的技能），所以它跟着
+   * 对话走：换对话就重取一次。`slashCommandsFor` 记住"给哪个对话取的"，避免重复请求。
+   */
+  let slashCommandsFor = ''
   /**
    * 拿命令清单。**只在能力标志在时**发这个请求（旧 daemon 上这个路径是 404，
    * "撞一次 404 再自己吞掉"正是本仓库最讨厌的那种"看起来正常"）。
@@ -384,10 +423,14 @@
    *   去任务页再回聊天页就好了——正是本仓库最熟悉的那类缺陷："弹层在，但没有代码
    *   路径让它出现"。
    */
-  $: if (slashSupported && !slashCommandsLoaded) {
-    slashCommandsLoaded = true
+  $: if (slashSupported && activeConversation !== null && slashCommandsFor !== activeConversation.id) {
+    slashCommandsFor = activeConversation.id
     void (async () => {
-      slashCommands = await loadSlashCommands()
+      const id = activeConversation === null ? '' : activeConversation.id
+      const items = await loadSlashCommands(id)
+      // 换对话时可能已经有更新的请求在飞——只认"当前这个对话"的结果
+      if (id === '') slashCommands = []
+      else slashCommands = items
     })()
   }
 
@@ -2775,6 +2818,26 @@
           说明），模板里不写第二份判断。
       -->
       <div class="composer-slash-wrap" onkeydowncapture={onSlashKeydown}>
+        <!--
+          ★★ D513：钉住的技能（跨轮常驻）。一个对话同时只有几行，所以是**一行徽标**，
+          不是一个面板：它的作用只是"提醒这之后每一轮都按它办"，以及一个取消的出口。
+        -->
+        {#if pinnedSkills.length > 0}
+          <div class="pinned-skills" data-pinned-skills>
+            <span class="faint fs-xs">{$t('chat.pinnedLabel')}</span>
+            {#each pinnedSkills as name (name)}
+              <span class="pinned-chip">
+                <span class="mono">/{name}</span>
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--mini"
+                  title={$t('chat.unpinSkill')}
+                  onclick={() => void unpinSkill(name)}
+                >✕</button>
+              </span>
+            {/each}
+          </div>
+        {/if}
         {#if slashOpen}
           <div
             class="page-menu page-menu--up"
@@ -2788,7 +2851,7 @@
                 class:active={i === slashActiveIndex}
                 role="option"
                 aria-selected={i === slashActiveIndex}
-                title={c.usage}
+                title={c.description ?? c.usage}
                 onmousedown={(e) => e.preventDefault()}
                 onmouseenter={() => (slashIndex = i)}
                 onclick={() => {
@@ -3129,6 +3192,29 @@
   .composer-slash-wrap {
     position: relative;
     flex-shrink: 0;
+  }
+
+  /*
+   * ★★ D513：钉住的技能那一行（输入条上方）。
+   * 只是一行提示 + 取消出口，所以刻意做得很轻：一条淡字 + 几个等宽名字，不是面板。
+   */
+  .pinned-skills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+  }
+
+  .pinned-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    font-size: var(--fs-xs);
   }
 
   .mem-chip {

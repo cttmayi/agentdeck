@@ -111,6 +111,44 @@ export function matchSlashCommand(text: string): SlashMatch | null {
  * 返回值里带上 `name` 是给界面用的：发了空串时它要显示"已执行 /kb"，而那句话
  * 里得有命令词；`prompt` 为空且 `name` 也有值时，界面就知道"什么都别发"。
  */
+/**
+ * ★★ D513：**技能也是命令**（`/poteto-mode 修这个 bug`）。
+ *
+ * 上游 pstack 的用法就是 `/poteto-mode …`——命令词 = 技能名，后面全是正文。这里做的
+ * 就是"把句首那个词换成一句话"，与 `/kb` 同一个机制（不新开 run、不改投递）。
+ *
+ * ⚠️ 为什么平台**不解析技能的参数**：`/kb md,txt` 的后缀是平台自己消费的（要算后缀），
+ *    而技能命令后面写的是**给模型的任务**——平台一解析就要为每条技能各写一套规则，
+ *    那是第二份真相。所以技能命令只做两件事：点名技能、把余下的原文接回去。
+ *
+ * `label` 用**包名**（技能的来源）而不是"技能"两个字：菜单里要能一眼分出
+ * "这是 pstack 带来的命令"，尤其当库里有几十条同名风格的东西时。
+ */
+export function skillSlashList(
+  skills: ReadonlyArray<{ name: string; description?: string | null }>,
+): Array<{ name: string; usage: string; description?: string; kind: 'skill' }> {
+  return skills.map((s) => ({
+    name: s.name,
+    usage: '/' + s.name,
+    ...(s.description ? { description: s.description } : {}),
+    kind: 'skill' as const,
+  }))
+}
+
+/** `/名字 余下的原文` 里那个名字（只在句首、整词）。没有斜杠或没有名字 ⇒ null。 */
+export function slashWord(text: string): string | null {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith('/')) return null
+  const m = /^([^\s]+)/.exec(trimmed.slice(1))
+  return m === null ? null : (m[1] ?? '').toLowerCase()
+}
+
+/** 技能命令展开成的那句话（点名 + 余下原文）。 */
+export function buildSkillPrompt(name: string, args: string): string {
+  const head = `按技能 \`${name}\` 的那套走（它的正文就在本次注入的技能目录里）。`
+  return args === '' ? head : `${head}\n\n${args}`
+}
+
 export async function expandSlash(
   text: string,
   ctx: SlashContext,

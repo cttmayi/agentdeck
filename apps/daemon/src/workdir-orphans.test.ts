@@ -49,6 +49,7 @@ async function makeConversation(): Promise<string> {
     skillIds: [],
     title: '还在的对话',
     workDir: null,
+    pinnedSkills: [],
     createdAt: Date.now(),
     updatedAt: Date.now(),
     lastTurnAt: null,

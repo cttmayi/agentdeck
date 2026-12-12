@@ -123,6 +123,8 @@ export function makeConversation(
     skillIds: [],
     title: '对话',
     workDir: null,
+    // ★ D513：老对话解析成 []——夹具也照这个形状造
+    pinnedSkills: [],
     createdAt: T0,
     updatedAt: T0,
     lastTurnAt: null,

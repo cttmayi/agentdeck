@@ -467,6 +467,17 @@ export interface Agent {
   instructions: string
   workDir: string | null
   skillIds: string[]
+  /**
+   * ★★ D513：装进这个智能体的技能包（来源 + 版本 + 每条技能的内容指纹）。
+   * 没有它就没有「检查更新」——那是"跟什么比"的唯一依据。
+   */
+  skillPackages?: Array<{
+    name: string
+    version: string | null
+    sourcePath: string
+    installedAt: number
+    hashes: Record<string, string>
+  }>
   model: string | null
   /**
    * 用哪个 agent CLI。
@@ -729,6 +740,16 @@ export interface AgentExclusiveSkill {
   body?: string
 }
 
+/** `POST /api/agents/:id/skills/check-update` 的回执（D513 第四步）。 */
+export interface SkillPackageUpdate {
+  source: { name: string; version: string | null }
+  recordedVersion: string | null
+  added: string[]
+  changed: string[]
+  removed: string[]
+  upToDate: boolean
+}
+
 /** `POST /api/agents/:id/skills/install` 的回执（D513：把技能包装进智能体）。 */
 export interface SkillPackageInstallResult {
   installed: Array<{ name: string; files: number; bytes: number }>
@@ -907,6 +928,16 @@ export interface Conversation {
    * ⚠️ 老 daemon 不返回这个字段 ⇒ `undefined`，按"没有"处理（读的地方写 `?? []`）。
    */
   skillIds?: string[]
+  /**
+   * ★★ D513：这个对话**常驻**的技能名（跨轮，pstack 的 custom mode）。
+   *
+   * 与 `skillIds` 不是一回事：那个是"额外带哪些**库技能**"，这里点名的是执行者
+   * 自己带的技能（`disable-model-invocation: true` 那一档），点一次就钉住，
+   * 之后每一轮都写进第一句话的"本次按技能 X 的那套走"。
+   *
+   * ⚠️ 老 daemon 不返回它 ⇒ `undefined`，按"没有常驻"处理（读的地方写 `?? []`）。
+   */
+  pinnedSkills?: string[]
   title: string
   /** `null` = 让平台分配（D496 起是 `<workRoot>/chat-<创建时间到毫秒>`，建的时候才知道）。 */
   workDir: string | null

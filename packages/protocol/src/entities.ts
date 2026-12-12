@@ -550,6 +550,30 @@ export const Agent = z.object({
   memoryEnabled: z.boolean().optional(),
   /** ★ 这个 agent 挂载的 skill 子集——不是全部可用 skill。 */
   skillIds: z.array(SkillId),
+  /**
+   * ★★ D513：**装进这个智能体的技能包**（来源 + 版本 + 内容指纹）。
+   *
+   * 为什么记在 agent 上而不是另开一份索引：它的作用只有两件——"这个智能体的技能是哪来的"
+   * 与"更新时拿什么比"。两件都是**这个智能体的事**，放进 `agent.json` 就跟着它走
+   * （删智能体时一起没了，不会有孤儿记录）。
+   *
+   * ⚠️ 可选字段（老记录没有）：读的地方按 `?? []` 处理。
+   * ⚠️ `hashes` 是**内容指纹**（正文 + 支持文件），不是版本号——版本号经常不动而内容变了
+   *    （上游改了没发版），只比版本号会漏掉真正的更新。
+   */
+  skillPackages: z
+    .array(
+      z.object({
+        name: z.string(),
+        version: z.string().nullable(),
+        /** 安装时用的源目录（更新时还从这儿读；源没了就如实说）。 */
+        sourcePath: z.string(),
+        installedAt: EpochMs,
+        /** 技能名 → 内容指纹（sha256）。 */
+        hashes: z.record(z.string(), z.string()),
+      }),
+    )
+    .optional(),
 
 
   /**
@@ -1020,6 +1044,20 @@ export const Conversation = z.object({
    *    daemon 的一个开关（不是 per-agent、也不是 per-conversation）。
    */
   workDir: z.string().nullable(),
+  /**
+   * ★★ D513：**这个对话常驻的技能名**（跨轮生效，pstack 的 custom mode）。
+   *
+   * 与上面的 `skillIds` 不同：那两个字段是"这个对话额外带哪些**库技能**"，而这里是
+   * "**每一轮**都点名按哪条技能走"——名字指向执行者自己带的技能（`agents/<名字>/skills/`
+   * 里那些，`disable-model-invocation: true` 的正是这一档：模型不会自己挑它们，
+   * 所以要么使用者 `/名字` 点一次，要么在这里钉住）。
+   *
+   * 为什么存在对话上而不是浏览器里：它改变的是**这个对话里每一轮的第一句话**，
+   * 换台机器接着聊必须一样。**可选**字段（老记录没有它）：读取端按 `?? []` 处理——
+   * 这里不能用 `.default([])`：那会把输出类型变成必填，于是每一个构造 Conversation 的
+   * 地方（夹具、测试、迁移）都得跟着改一遍，而它本来只是"有没有常驻"。
+   */
+  pinnedSkills: z.array(z.string()).optional(),
   createdAt: EpochMs,
   updatedAt: EpochMs,
   /** 最后一轮的时间；列表按它倒序。 */

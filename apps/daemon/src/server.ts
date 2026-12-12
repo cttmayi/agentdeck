@@ -256,9 +256,9 @@ import {
 } from './workdir-files.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
-import { readSkillPackage } from './agent-skill-package.ts'
+import { readSkillPackage, skillFingerprint } from './agent-skill-package.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
-import { expandSlash, matchSlashCommand, slashCommandList } from './slash/index.ts'
+import { buildSkillPrompt, expandSlash, matchSlashCommand, skillSlashList, slashCommandList, slashWord } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
 import {
   buildConsolidatePrompt,
@@ -4206,7 +4206,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const overwrite = body.overwrite === true
       const installed: Array<{ name: string; files: number; bytes: number }> = []
       const skipped: Array<{ name: string; reason: string }> = []
+      const hashes: Record<string, string> = {}
       for (const entry of contents.skills) {
+        hashes[entry.name] = skillFingerprint(entry.body, entry.files)
         if (existing.has(entry.name) && !overwrite) {
           skipped.push({
             name: entry.name,
@@ -4217,11 +4219,94 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         await store.writeExclusiveSkill(owner, entry.name, entry.body, entry.files, entry.executable)
         installed.push({ name: entry.name, files: Object.keys(entry.files).length, bytes: entry.bytes })
       }
+      /*
+       * ★★ D513（第四步）：**记住这次是按什么装的**——来源目录、版本、每条技能的内容指纹。
+       * 有了它，「更新」才说得清"有没有变化"（只比版本号会漏：上游常常改了内容不发版）。
+       */
+      if (installed.length > 0 && contents.meta !== null) {
+        const prev = (agent.skillPackages ?? []).filter((p) => p.name !== contents.meta?.name)
+        /*
+         * ⚠️ 智能体是**目录里的记录**（`agents/<名字>/agent.json`），不是 append-only 日志；
+         *   写回走 `insertAgent`（与 PATCH agent 同一条路，D231：id 不变、目录名按名字算）。
+         */
+        await store.insertAgent({
+          ...agent,
+          skillPackages: [
+            ...prev,
+            {
+              name: contents.meta.name,
+              version: contents.meta.version,
+              sourcePath,
+              installedAt: Date.now(),
+              hashes,
+            },
+          ],
+        })
+      }
       sendJson(res, 200, {
         installed,
         skipped,
         ignored: contents.ignored,
         source: contents.meta,
+      })
+      return
+    }
+
+    /*
+     * ★★ D513（第四步）：**检查更新**——这个智能体装过的技能包，源头变了没有。
+     *
+     * 比的是**内容指纹**（正文 + 支持文件），不是版本号：上游常常改了内容不发版，
+     * 只比 version 会漏掉真正的更新。三类结果分开说：新增 / 改动 / 已删除。
+     *
+     * 源目录不在了（使用者把仓库挪走/删了）⇒ 如实说，不猜、不报"已是最新"。
+     */
+    const agentSkillsCheckMatch = /^\/api\/agents\/([^/]+)\/skills\/check-update$/.exec(path)
+    if (agentSkillsCheckMatch) {
+      const agentId = decodeURIComponent(agentSkillsCheckMatch[1]!) as Agent['id']
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '这个地址只接受 POST' })
+        return
+      }
+      const agent = await store.getAgentById(agentId)
+      if (!agent) {
+        sendJson(res, 404, { error: `agent 不存在：${agentId}` })
+        return
+      }
+      const body = (await readJsonBody(req)) as { name?: unknown; path?: unknown }
+      const packages = agent.skillPackages ?? []
+      const wanted = typeof body.name === 'string' ? body.name : ''
+      const record =
+        packages.find((p) => (wanted === '' ? true : p.name === wanted)) ?? null
+      if (packages.length === 0 || record === null) {
+        sendJson(res, 400, {
+          error: '这个智能体还没有装过技能包，没有可比较的来源。',
+          code: 'no_package',
+        })
+        return
+      }
+      const sourcePath = typeof body.path === 'string' && body.path.trim() !== '' ? body.path.trim() : record.sourcePath
+      let contents
+      try {
+        contents = await readSkillPackage(sourcePath)
+      } catch (err) {
+        sendJson(res, 400, {
+          error: `读不到来源目录（它可能被挪走或删了）：${err instanceof Error ? err.message : String(err)}`,
+          code: 'source_gone',
+        })
+        return
+      }
+      const next = new Map<string, string>()
+      for (const entry of contents.skills) next.set(entry.name, skillFingerprint(entry.body, entry.files))
+      const added = [...next.keys()].filter((n) => record.hashes[n] === undefined)
+      const changed = [...next.keys()].filter((n) => record.hashes[n] !== undefined && record.hashes[n] !== next.get(n))
+      const removed = Object.keys(record.hashes).filter((n) => !next.has(n))
+      sendJson(res, 200, {
+        source: contents.meta ?? { name: record.name, version: record.version },
+        recordedVersion: record.version,
+        added,
+        changed,
+        removed,
+        upToDate: added.length === 0 && changed.length === 0 && removed.length === 0,
       })
       return
     }
@@ -6933,7 +7018,49 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      *   消息"变成一次失败——而它本来跟这个功能毫无关系。
      */
     if (req.method === 'GET' && path === '/api/slash') {
-      sendJson(res, 200, { items: slashCommandList() })
+      /*
+       * ★★ D513（第三步）：**技能也是命令**。清单 = 内置命令 + 这个对话的执行者带的所有技能
+       * （库技能的 name ∪ 独有技能的目录名）。
+       *
+       * 为什么要 `conversationId`：命令清单是**每个智能体不同的**——列表里列着一条它根本
+       * 没带的技能，点下去就是一次注定失败的发送。没给对话 id 时只回内置命令（老客户端不变）。
+       */
+      const wantedId = url.searchParams.get('conversationId') ?? ''
+      const base = slashCommandList().map((c) => ({ ...c, kind: 'builtin' as const }))
+      if (wantedId === '') {
+        sendJson(res, 200, { items: base })
+        return
+      }
+      const conversation = await store.getConversation(wantedId as ConversationId)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 200, { items: base })
+        return
+      }
+      const agent = await store.getAgentById(conversation.agentId)
+      if (agent === null) {
+        sendJson(res, 200, { items: base })
+        return
+      }
+      // 内置命令的名字优先：技能与它撞名时不列（列了也发不出去，只会让人以为坏了）
+      const taken = new Set(base.map((c) => c.name.toLowerCase()))
+      const fromLibrary = (await store.listSkills(workspaceId))
+        .filter((s) => agent.skillIds.includes(s.id))
+        .map((s) => ({ name: s.name, description: s.description }))
+      const exclusiveNames = await store.listExclusiveSkillNames(agentSkillOwner(agent.id))
+      const exclusive = await Promise.all(
+        exclusiveNames.map(async (name) => {
+          const body = (await store.getExclusiveSkill(agentSkillOwner(agent.id), name)) ?? ''
+          return { name, description: extractSkillMeta(body).description ?? null }
+        }),
+      )
+      const seen = new Set<string>()
+      const skills = [...fromLibrary, ...exclusive].filter((s) => {
+        const key = s.name.toLowerCase()
+        if (taken.has(key) || seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      sendJson(res, 200, { items: [...base, ...skillSlashList(skills)] })
       return
     }
     if (req.method === 'POST' && path === '/api/slash/expand') {
@@ -6942,8 +7069,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       /*
        * 先用纯函数判"是不是命令"：不是就直接返回，**不必读会话**。
        * 绝大多数消息都不是命令，这条早退让它们只多一次极轻的往返、不碰任何存储。
+       *
+       * ★ D513：判据从"是不是**内置**命令"放宽到"句首有没有一个 `/<词>`"——
+       *   技能命令（`/poteto-mode …`）要先知道是哪个执行者才能认，但**长得像命令**
+       *   这件事仍然纯函数就能判。写成 `matchSlashCommand` 的话，技能命令会在这一步
+       *   就被当成"不是命令"直接返回（实测就是这么坏的：清单里有、展开却 name=null）。
        */
-      if (matchSlashCommand(text) === null) {
+      if (slashWord(text) === null) {
         sendJson(res, 200, { name: null, prompt: '' })
         return
       }
@@ -6964,7 +7096,31 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      sendJson(res, 200, await expandSlash(text, { workDir: dir }))
+      const builtin = await expandSlash(text, { workDir: dir })
+      if (builtin.name !== null) {
+        sendJson(res, 200, builtin)
+        return
+      }
+      /*
+       * ★★ D513：内置没命中 ⇒ 再看是不是**这个智能体带的某条技能**。
+       * 命令名 = 技能名（短名优先；与内置撞名的那条不出现在清单里，这里也就不命中）。
+       */
+      const word = slashWord(text)
+      const agent = await store.getAgentById(conversation.agentId)
+      if (word !== null && agent !== null) {
+        const owner = agentSkillOwner(agent.id)
+        const library = (await store.listSkills(workspaceId)).filter((s) => agent.skillIds.includes(s.id))
+        const exclusive = await store.listExclusiveSkillNames(owner)
+        const hit = [...library.map((s) => s.name), ...exclusive].find(
+          (name) => name.toLowerCase() === word,
+        )
+        if (hit !== undefined) {
+          const args = text.trimStart().slice(1).slice(word.length).trim()
+          sendJson(res, 200, { name: hit, prompt: buildSkillPrompt(hit, args) })
+          return
+        }
+      }
+      sendJson(res, 200, { name: null, prompt: '' })
       return
     }
 
@@ -7454,10 +7610,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
 
       if (req.method === 'PATCH') {
-        const body = (await readJsonBody(req)) as { title?: unknown; workDir?: unknown }
+        const body = (await readJsonBody(req)) as {
+          title?: unknown
+          workDir?: unknown
+          pinnedSkills?: unknown
+        }
         const patch: {
           title?: string
           workDir?: string | null
+          pinnedSkills?: string[]
           updatedAt: number
         } = { updatedAt: Date.now() }
         if (typeof body?.title === 'string') {
@@ -7495,6 +7656,39 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               ? dir
               : (await allocateWorkDir({ workRoot, subjectType: 'conversation', now: Date.now() }))
                   .path
+        }
+        /*
+         * ★★ D513：**常驻技能**（跨轮生效，pstack 的 custom mode）。
+         *
+         * 只收**这个执行者真的带着**的技能名：写进来一条它没有的名字，等于让每一轮都
+         * 点名一个不存在的东西——那种失败在提示里看不出来（模型只会说"没找到这份技能"）。
+         * 名字按"库技能 ∪ 独有技能"校验，其它一律 400 并说清是哪一条。
+         */
+        if (body?.pinnedSkills !== undefined) {
+          if (!Array.isArray(body.pinnedSkills) || body.pinnedSkills.some((x) => typeof x !== 'string')) {
+            sendJson(res, 400, { error: 'pinnedSkills 必须是字符串数组', code: 'bad_input' })
+            return
+          }
+          const agent = await store.getAgentById(conversation.agentId)
+          const known = new Set<string>()
+          if (agent !== null) {
+            for (const s of await store.listSkills(workspaceId)) {
+              if (agent.skillIds.includes(s.id)) known.add(s.name.toLowerCase())
+            }
+            for (const name of await store.listExclusiveSkillNames(agentSkillOwner(agent.id))) {
+              known.add(name.toLowerCase())
+            }
+          }
+          const wanted = [...new Set(body.pinnedSkills.map((x) => String(x).trim()).filter((x) => x !== ''))]
+          const unknown = wanted.filter((name) => !known.has(name.toLowerCase()))
+          if (unknown.length > 0) {
+            sendJson(res, 400, {
+              error: `这个对话的执行者没有这些技能：${unknown.join('、')}`,
+              code: 'unknown_skill',
+            })
+            return
+          }
+          patch.pinnedSkills = wanted
         }
         const next = await store.updateConversation(id, patch)
         if (!next) {

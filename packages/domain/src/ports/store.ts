@@ -412,7 +412,11 @@ export interface Store {
   updateConversation(
     id: ConversationId,
     patch: Partial<
-      Pick<Conversation, 'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'turnCount'>
+      Pick<
+        Conversation,
+        // ★ D513：`pinnedSkills`（这一轮之后每一轮都点名按哪条技能走）
+        'title' | 'workDir' | 'pinnedSkills' | 'updatedAt' | 'lastTurnAt' | 'turnCount'
+      >
     >,
   ): Promise<Conversation | null>
 

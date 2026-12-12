@@ -3,6 +3,7 @@ import {
   api,
   type AgentExclusiveSkill,
   type SkillPackageInstallResult,
+  type SkillPackageUpdate,
   type AgentsPayload,
   type Agent,
   type BlockTemplates,
@@ -456,13 +457,33 @@ export async function sendChatTurn(
  *   表现是**不弹提示**，不是让聊天页报一行红字——发送本身不受影响。
  *   旧 daemon 上没有这个路径（由 `Capability.SlashCommands` 判定，调用方也不会来问）。
  */
-export async function loadSlashCommands(): Promise<SlashCommandInfo[]> {
+export async function loadSlashCommands(conversationId = ''): Promise<SlashCommandInfo[]> {
   try {
-    const out = await api<{ items?: SlashCommandInfo[] }>('/api/slash')
+    /*
+     * ★★ D513：带上 `conversationId` —— 清单是**每个执行者不同**的：
+     * 内置命令 + 这个执行者带的技能（库里的 + 独有目录里的）。不传 = 只有内置命令。
+     */
+    const qs = conversationId === '' ? '' : `?conversationId=${encodeURIComponent(conversationId)}`
+    const out = await api<{ items?: SlashCommandInfo[] }>(`/api/slash${qs}`)
     return out.items ?? []
   } catch {
     return []
   }
+}
+
+/**
+ * ★★ D513：设置这个对话**常驻**的技能（pstack 的 custom mode）。
+ *
+ * 服务端会校验"这些名字是不是这个执行者真的带着的技能"——写进一条它没有的名字，
+ * 等于每一轮都点名一个不存在的东西，而那种失败在提示里看不出来。
+ */
+export async function setPinnedSkills(conversationId: string, names: readonly string[]): Promise<void> {
+  await api(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ pinnedSkills: [...names] }),
+  })
+  await loadConversations()
+  if (get(activeConversationId) === conversationId) await openConversation(conversationId)
 }
 
 /**
@@ -714,6 +735,21 @@ export async function installSkillPackage(
   return api<SkillPackageInstallResult>(
     `/api/agents/${encodeURIComponent(agentId)}/skills/install`,
     { method: 'POST', body: JSON.stringify({ path: sourcePath, overwrite }) },
+  )
+}
+
+/**
+ * ★★ D513（第四步）：这个智能体装过的那套技能，**源头变了没有**。
+ *
+ * 比的是内容指纹（正文 + 支持文件）而不是版本号——上游常常改了内容不发版。
+ */
+export async function checkSkillPackageUpdate(
+  agentId: string,
+  name?: string,
+): Promise<SkillPackageUpdate> {
+  return api<SkillPackageUpdate>(
+    `/api/agents/${encodeURIComponent(agentId)}/skills/check-update`,
+    { method: 'POST', body: JSON.stringify(name === undefined ? {} : { name }) },
   )
 }
 

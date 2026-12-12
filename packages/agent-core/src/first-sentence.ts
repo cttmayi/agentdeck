@@ -116,6 +116,8 @@ export interface SkillBrief {
    * 这类技能**不进 `{{skills}}` 那一行**——见 `skillsValue()`。
    */
   manualOnly?: boolean
+  /** ★ D513：这个对话**常驻**的技能（使用者钉住的）。渲染成独立的一句，见 `skillsValue()`。 */
+  pinned?: boolean
 }
 
 /**
@@ -1093,10 +1095,19 @@ function skillsValue(skills: readonly SkillBrief[]): string {
   //   列在这里正好反着来；而它们的文件照旧在 `skills/` 里，入口技能按 `../<名字>/`
   //   去读就行。全都不列时这一行整块消失（`{{#skills}}` 的条件段）——那是对的：
   //   一个只带"点名技能"的智能体，第一句话里本来就不该有技能清单。
-  return skills
-    .filter((s) => s.manualOnly !== true)
-    .map((s) => s.name)
-    .join('、')
+  /*
+   * ★★ D513：钉住的技能**单独一句**，不混进"能用到的技能"。
+   *
+   * "能用到的技能：a、b" 读起来是**可选**；而使用者钉住的那条是"这一轮就按它办"
+   * （pstack 的 custom mode）。两句话混成一句，模型会把"必须遵守"当成"也许能用"。
+   * 钉住的即便带 `disable-model-invocation` 也要写出来——点名启用正是它的用法。
+   */
+  const pinned = skills.filter((s) => s.pinned === true).map((s) => s.name)
+  const available = skills.filter((s) => s.pinned !== true && s.manualOnly !== true).map((s) => s.name)
+  return [
+    ...(available.length > 0 ? [available.join('、')] : []),
+    ...(pinned.length > 0 ? [`本次按技能 ${pinned.join('、')} 的那套走（正文在本次注入的技能目录里）`] : []),
+  ].join('\n')
 }
 
 /**

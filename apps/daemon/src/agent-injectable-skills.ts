@@ -26,7 +26,7 @@ import { extractSkillMeta } from '@agentdeck/agent-core'
 import { agentSkillOwner, type ExclusiveSkillOwner, type Store } from '@agentdeck/domain'
 import type { Agent, Skill, SkillPayload } from '@agentdeck/protocol'
 
-function libraryToPayload(s: Skill): SkillPayload {
+function libraryToPayload(s: Skill, pinned = false): SkillPayload {
   // ★ D236：名字只在 `ref` 里出现一次（以前是 `ref.slug` + 顶层 `slug` + 顶层 `name`）
   // ★ D513：`disable-model-invocation` 的技能不进第一句话的清单（见 `skillsValue`）
   const meta = extractSkillMeta(s.body)
@@ -35,6 +35,7 @@ function libraryToPayload(s: Skill): SkillPayload {
     body: s.body,
     ...(s.description ? { description: s.description } : {}),
     ...(meta.manualOnly ? { manualOnly: true } : {}),
+    ...(pinned ? { pinned: true } : {}),
     files: s.files ?? {},
     // ★ 可执行位名单跟着走（见 `Skill.executable`）：不传的话注入侧只能按扩展名猜，
     //   作者 `chmod +x` 过的自定义脚本名就猜不到——脚本到了工作目录不可执行。
@@ -47,6 +48,7 @@ function exclusiveToPayload(
   body: string,
   files: Record<string, string> = {},
   executable: readonly string[] = [],
+  pinned = false,
 ): SkillPayload {
   const meta = extractSkillMeta(body)
   return {
@@ -61,6 +63,7 @@ function exclusiveToPayload(
     ...(executable.length > 0 ? { executable: [...executable] } : {}),
     // ★ D513：同上——pstack 那 59 条就是这个形态
     ...(meta.manualOnly ? { manualOnly: true } : {}),
+    ...(pinned ? { pinned: true } : {}),
   }
 }
 
@@ -77,6 +80,13 @@ export interface SkillSources {
   workspaceId: Agent['workspaceId']
   libraryIds: readonly string[]
   exclusive: ExclusiveSkillOwner
+  /**
+   * ★★ D513：这个对话**常驻**的技能名（`Conversation.pinnedSkills`）。
+   *
+   * 它们照常注入，只是 payload 上多一个 `pinned` —— 第一句话会把它渲染成
+   * "本次按技能 X 的那套走"（而不是混进"能用到的技能"那份可选清单）。
+   */
+  pinnedNames?: readonly string[]
 }
 
 /** 账号智能体那一种来源的便捷构造（绝大多数调用点是它）。 */
@@ -115,12 +125,15 @@ export async function loadInjectableSkills(
     if (skill) library.push(skill)
   }
 
+  /** 这个对话钉住的技能名（小写比较：命令词不分大小写）。 */
+  const pinned = new Set((sources.pinnedNames ?? []).map((n) => n.toLowerCase()))
+  const isPinned = (name: string): boolean => pinned.has(name.toLowerCase())
+
   // ★ 同 name 遮蔽（D80，设计 §1.1）：提炼的（mine）优先于安装的。
   const mineByName = new Map(all.filter((s) => s.source === 'mine').map((s) => [s.name, s]))
   const libraryPayloads = library.map((skill) => {
-    if (skill.source === 'mine') return libraryToPayload(skill)
-    const mine = mineByName.get(skill.name)
-    return mine ? libraryToPayload(mine) : libraryToPayload(skill)
+    const effective = skill.source === 'mine' ? skill : (mineByName.get(skill.name) ?? skill)
+    return libraryToPayload(effective, isPinned(effective.name))
   })
 
   // ★ 独有技能（D111）：这个智能体自己的文件，同 name 遮蔽库技能。
@@ -129,6 +142,8 @@ export async function loadInjectableSkills(
   const shared = libraryPayloads.filter((p) => !exclusiveNames.has(p.ref.name))
   return [
     ...shared,
-    ...exclusive.map((e) => exclusiveToPayload(e.name, e.body, e.files ?? {}, e.executable)),
+    ...exclusive.map((e) =>
+      exclusiveToPayload(e.name, e.body, e.files ?? {}, e.executable, isPinned(e.name)),
+    ),
   ]
 }

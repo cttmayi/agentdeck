@@ -23,6 +23,7 @@
     saveExclusiveSkill,
     getExclusiveSkill,
     installSkillPackage,
+    checkSkillPackageUpdate,
     setDefaultAgent,
     updateAgent,
   } from '../lib/stores.ts'
@@ -250,18 +251,57 @@
     void installPackage(picked)
   }
 
+  /** 这个智能体装过的技能包（`agent.skillPackages`，D513 第四步）。 */
+  $: installedPackages = agent?.skillPackages ?? []
+  let checking = false
+
+  /**
+   * ★★ D513（第四步）：**检查更新** → 有变化就问一句 → 更新（覆盖重装）。
+   *
+   * 比的是**内容指纹**（正文 + 支持文件）而不是版本号：上游常常改了内容不发版。
+   * ⚠️ 源目录不在时（仓库被挪走/删了）如实报，不报"已是最新"。
+   */
+  async function checkUpdate(): Promise<void> {
+    const pkg = installedPackages[0]
+    if (pkg === undefined || checking) return
+    checking = true
+    try {
+      const out = await checkSkillPackageUpdate(agent.id, pkg.name)
+      if (out.upToDate) {
+        showToast($t('agents.packageUpToDate', { source: pkg.name }))
+        return
+      }
+      const summary = $t('agents.packageChanges', {
+        added: String(out.added.length),
+        changed: String(out.changed.length),
+        removed: String(out.removed.length),
+      })
+      const ok = await askConfirm({
+        title: $t('agents.packageUpdateTitle'),
+        message: summary,
+        confirmLabel: $t('agents.packageUpdate'),
+      })
+      if (!ok) return
+      await installPackage(pkg.sourcePath, true)
+    } catch (err) {
+      showToast(String(err instanceof Error ? err.message : err))
+    } finally {
+      checking = false
+    }
+  }
+
   /**
    * 装一个技能包（或单条技能目录）进这个智能体。
    *
    * ⚠️ 装的是**这个智能体自己的**技能（`agents/<名字>/skills/`），不是公共技能库——
    *    所以入口长在智能体这一页，而不是技能页。
    */
-  async function installPackage(sourcePath: string): Promise<void> {
+  async function installPackage(sourcePath: string, overwrite = false): Promise<void> {
     const dir = sourcePath.trim()
     if (dir === '' || installing) return
     installing = true
     try {
-      const out = await installSkillPackage(agent.id, dir)
+      const out = await installSkillPackage(agent.id, dir, overwrite)
       const parts = [$t('agents.packageInstalled', { n: String(out.installed.length) })]
       if (out.source !== null) {
         parts.push(
@@ -1868,6 +1908,16 @@
                 disabled={installing}
                 onclick={() => (installPickerOpen = true)}
               >{installing ? $t('agents.packageInstalling') : $t('agents.packageInstall')}</button>
+              {#if installedPackages.length > 0}
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--sm"
+                  data-package-check-update
+                  disabled={checking || installing}
+                  title={installedPackages[0]?.sourcePath}
+                  onclick={() => void checkUpdate()}
+                >{checking ? $t('agents.packageChecking') : $t('agents.packageCheckUpdate')}</button>
+              {/if}
             </div>
             <DirPicker bind:open={installPickerOpen} bind:value={packageSource} />
           {/if}

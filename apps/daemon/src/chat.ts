@@ -115,9 +115,14 @@ async function loadTurnSkills(
   store: Store,
   agent: Agent,
   conversationSkillIds: readonly string[],
+  /** ★ D513：这个对话常驻的技能名（跨轮；见 `Conversation.pinnedSkills`） */
+  pinnedSkills: readonly string[] = [],
 ): Promise<SkillPayload[]> {
   // ★ D228：来源 = "这个账号智能体" + 对话自己选的库技能 id
-  return loadInjectableSkills(store, skillSourcesOfAgent(agent, conversationSkillIds))
+  return loadInjectableSkills(store, {
+    ...skillSourcesOfAgent(agent, conversationSkillIds),
+    ...(pinnedSkills.length > 0 ? { pinnedNames: pinnedSkills } : {}),
+  })
 }
 
 
@@ -301,7 +306,15 @@ export async function submitChatTurn(
       name: agent.name,
       instructions: effectiveInstructions(agent),
     },
-    skills: await loadTurnSkills(store, agent, conversation.skillIds ?? []),
+    // ★★ D513：钉住的技能带 `pinned` 标记 ⇒ 第一句话里单独一句"本次按技能 X 的那套走"。
+    //   ⚠️ 它不改 `prompt`（使用者 2026-11 定过"不要偷偷修改 prompt"）——投递层渲染，
+    //      与附件那条同一个口径。
+    skills: await loadTurnSkills(
+      store,
+      agent,
+      conversation.skillIds ?? [],
+      conversation.pinnedSkills ?? [],
+    ),
     // ★ 这一轮属于一个**对话**，不属于任务。报告摄取只认 issue/report/run，
     //   所以这条 run 结构上到不了判决——聊天不进闭环不是靠约定，是靠这条路不存在。
     subject: { type: 'conversation', id: conversation.id },

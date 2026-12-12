@@ -23,6 +23,13 @@ export type SlashCommandInfo = {
   name: string
   /** 一行用法（如 `/kb [后缀]`）：它回答"要不要带参数"。 */
   usage: string
+  /**
+   * ★★ D513：这一项是**内置命令**还是**技能**。
+   * 技能命令（`/poteto-mode …`）= 点名按那条技能办事，名字来自执行者自己带的技能。
+   */
+  kind?: 'builtin' | 'skill'
+  /** 技能的用途说明（菜单里当 `title`，让人分得清 60 条名字）。 */
+  description?: string
 }
 
 /**
