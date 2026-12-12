@@ -1140,9 +1140,21 @@
    * 一项，Chrome 会拿它的解析高度来算百分比）⇒ 文本域正好铺满，正文区自己就不滚了。
    * `min-height` 留着当兜底（浮层很矮时仍可读），`resize: vertical` 让人还能往上拉。
    */
-  .fv-edit {
+  textarea.fv-edit {
     width: 100%;
     height: 100%;
+    /* `textarea` 默认是 inline-block：行盒的基线间隙会让它比 100% 高几个像素，
+       于是正文区凭空多出一条滚动条（实测 `正文区 scroll: true`） */
+    display: block;
+    /*
+     * ★★ D519 追加（使用者："还是不满呢"）：**`max-height` 必须放开**。
+     *
+     * 文本域同时带着 `.fv-pre`，于是继承了只读那一档的 `max-height: 62vh`（913 高的窗口
+     * ⇒ 566px），而浮层正文区有 679px ⇒ 底下仍然空着 ~110px。只读那一档要 62vh 是
+     * "别让一段长代码霸屏"；可编辑这一档要的是"**整块**给我改"，所以上限跟着浮层走
+     * （`height: 100%` 已经把它绑定到正文区高度上了）。
+     */
+    max-height: none;
     box-sizing: border-box;
     resize: vertical;
     min-height: 12rem;
