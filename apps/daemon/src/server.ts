@@ -120,7 +120,14 @@ import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from
 import { readCandidate, readCandidates } from './workflow-candidate.ts'
 import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
-import { AgentPackageError, installAgentPackage } from './agent-package.ts'
+import {
+  AgentPackageError,
+  installAgentPackage,
+} from './agent-package.ts'
+import {
+  AgentPackageUpdateError,
+  checkAgentPackageUpdate,
+} from './agent-package-update.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
 import { readGuideDoc, readGuideIndex } from './guide-docs.ts'
@@ -4275,6 +4282,48 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      *   这一改还顺手消掉一个隐患：原来 copy 一按就多一条记录，而**取消**这个念头不存在
      *   （想反悔只能删）。现在它和其它新建一样，点「保存」才写库。
      */
+
+    // ── 智能体实体包「检查更新」（2026-12：来源可追溯）──
+    //
+    // 只比不写：照 `packageRef` 记的来源**再取一次**、逐文件比包内容（agent.json
+    // 的 name、instructions.md、skills/**），报「新增/改动/删除」；有变化由界面弹
+    // 确认后走覆盖安装（`POST /api/agents/install` overwrite，保留记忆）。
+    // 与技能 D429 同一思路；为什么这次不跟 D515 一起撤，见 `agent-package-update.ts`
+    // 文件头的边界说明。
+    const agentPackageCheckMatch = /^\/api\/agents\/([^/]+)\/package\/check-update$/.exec(path)
+    if (agentPackageCheckMatch) {
+      const agentId = decodeURIComponent(agentPackageCheckMatch[1]!) as Agent['id']
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '这个地址只接受 POST' })
+        return
+      }
+      const agent = await store.getAgentById(agentId)
+      if (!agent) {
+        sendJson(res, 404, { error: `agent 不存在：${agentId}` })
+        return
+      }
+      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
+      try {
+        const outcome = await checkAgentPackageUpdate({
+          store,
+          agent,
+          deps: {
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+            githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
+          },
+        })
+        sendJson(res, 200, outcome)
+      } catch (err) {
+        // 没装过实体包 / 来源读不到 / 来源包坏了——都是"输入不对"，如实报、不猜。
+        if (err instanceof AgentPackageUpdateError) {
+          sendJson(res, 400, { error: err.message, code: err.code })
+          return
+        }
+        throw err
+      }
+      return
+    }
 
     // ── 改 agent（FR-AGENT-19：可点开看细节并编辑）──
     //

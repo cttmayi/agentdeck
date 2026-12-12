@@ -740,6 +740,30 @@ export const Agent = z.object({
    *   只收不给改）。凡是"移动一次就会让历史数据的意思变掉"的关系，都该按这个办。
    */
 
+  /**
+   * ★ 2026-12：**实体包装入的来源身份**（catalog v2 的 `kind=agent` 从清单/手输
+   *   来源装过时写；手建/内置的没有这个键）。
+   *
+   * 只记"来源在哪"（输入源 + 装的时候解析到的引用 + 时间），**不记内容指纹**——
+   * 「检查更新」是**现抓现比**（与技能 D429 同一思路：指纹落库会漂，现抓现比才
+   * 认得出"上游改了内容但没发版"）。
+   *
+   * ⚠️ 可选：老记录没有它 = 不是从实体包装的。装的时候写、覆盖重装时跟着新包更新。
+   */
+  packageRef: z
+    .object({
+      /** 安装时的输入源（`POST /api/agents/install` 的 source）。 */
+      source: z.union([
+        z.object({ kind: z.literal('url'), value: z.string() }),
+        z.object({ kind: z.literal('path'), value: z.string() }),
+      ]),
+      /** 装的时候来源解析到的引用（GitHub commit；本地路径的 `path:<目录>`）。 */
+      sourceRef: z.string(),
+      /** 装（或最后一次覆盖重装）的时间。 */
+      installedAt: EpochMs,
+    })
+    .optional(),
+
   createdAt: EpochMs,
   updatedAt: EpochMs,
 })

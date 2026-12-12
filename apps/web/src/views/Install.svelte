@@ -24,7 +24,7 @@
     type InstallMessage,
     type InstallResult,
   } from '../lib/skill-install.ts'
-  import { ApiError } from '../lib/api.ts'
+  import { ApiError, api } from '../lib/api.ts'
   import { installAgentPackage } from '../lib/agent-install.ts'
 
   /**
@@ -263,6 +263,58 @@
       } else {
         pageError = err instanceof Error ? err.message : String(err)
       }
+    } finally {
+      busy = false
+    }
+  }
+
+  /**
+   * 智能体实体包「检查更新」（2026-12）：照 `packageRef` 记的来源**再取一次**、
+   * 逐文件比包内容（agent.json 的 name / instructions.md / skills/**）。
+   *
+   * ★ 只比不写（daemon 不落盘）：没变化 ⇒ toast「已是最新」；有变化 ⇒ 弹确认
+   *   （列出新增/改动/删除）→ 确认后走 `doInstallAgent(entry, true)` 覆盖重装
+   *   （保留记忆）——与技能「检查更新 → 确认覆盖」同一形状，只是智能体这边
+   *   覆盖入口明确要人点头（装过的智能体可能被你改过，不能静默覆盖）。
+   *
+   * ⚠ 错误原文照显示：`no_source`（不是实体包装的）/ `source_missing`（来源没了）/
+   *   `bad_package`（来源那份包坏了）都是服务端说清的，前端不改写。
+   */
+  async function checkAgentPackageUpdateRow(
+    entry: SkillListEntry,
+    // ⚠️ packageRef 允许 undefined：模板里的 `{#if local?.packageRef}` 保证调用时
+    //    一定存在，但 svelte 不窄化类型，参数类型放宽才不会编译失败。
+    local: { id: string; packageRef?: unknown },
+  ): Promise<void> {
+    busy = true
+    try {
+      const result = await api<{
+        changed: boolean
+        added: string[]
+        modified: string[]
+        removed: string[]
+      }>(`/api/agents/${encodeURIComponent(local.id)}/package/check-update`, { method: 'POST' })
+      if (!result.changed) {
+        showToast(tx('install.agentUpToDate', { name: entry.name }))
+        return
+      }
+      const files = [...result.added, ...result.modified, ...result.removed]
+      const shown =
+        files.slice(0, 8).join('、') + (files.length > 8 ? `…（共 ${files.length} 项）` : '')
+      const confirmed = await askConfirm({
+        title: tx('install.agentUpdateTitle', { name: entry.name }),
+        message: tx('install.agentUpdateBody', {
+          added: result.added.length,
+          modified: result.modified.length,
+          removed: result.removed.length,
+          files: shown,
+        }),
+        confirmLabel: tx('install.agentUpdateApply'),
+        danger: true,
+      })
+      if (confirmed) await doInstallAgent(entry, true)
+    } catch (err) {
+      pageError = err instanceof Error ? err.message : String(err)
     } finally {
       busy = false
     }
@@ -855,15 +907,32 @@
                       {/if}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                        disabled={busy || state.disabled}
-                        title={$t(state.hintId, state.hintParams)}
-                        onclick={() => void installAgentFromList(e)}
-                      >
-                        {$t(state.labelId, state.labelParams)}
-                      </button>
+                      <!-- ★ 2026-12：实体包装过的条目（`packageRef` 有）多一颗
+                           「检查更新」——照来源再取一次、逐文件比包内容，只比不写；
+                           有变化弹确认 → 覆盖重装（保留记忆）。手建智能体没有
+                           packageRef，不出现（与技能页"不是来源装的就没有更新"同规矩）。 -->
+                      <div class="action-cell">
+                        <button
+                          type="button"
+                          class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
+                          disabled={busy || state.disabled}
+                          title={$t(state.hintId, state.hintParams)}
+                          onclick={() => void installAgentFromList(e)}
+                        >
+                          {$t(state.labelId, state.labelParams)}
+                        </button>
+                        {#if local?.packageRef}
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--sm"
+                            disabled={busy}
+                            title={$t('install.agentCheckUpdateHint')}
+                            onclick={() => void checkAgentPackageUpdateRow(e, local)}
+                          >
+                            {$t('install.agentCheckUpdate')}
+                          </button>
+                        {/if}
+                      </div>
                     </td>
                   </tr>
                 {/each}
@@ -901,6 +970,13 @@
     align-items: center;
     border-bottom: 1px solid var(--line);
     margin-bottom: var(--sp-3);
+  }
+
+  /* 智能体动作列：已安装 + 「检查更新」两颗按钮并排。 */
+  .action-cell {
+    display: flex;
+    gap: var(--sp-1);
+    align-items: center;
   }
 
   .tab {

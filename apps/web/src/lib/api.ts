@@ -594,6 +594,15 @@ export interface Agent {
    * ⚠️ 可选：旧 daemon 不返回它；缺字段 = 全局。
    */
   ownerGroupId?: string
+  /**
+   * ★ 2026-12：**实体包装入的来源身份**（catalog v2 的 kind=agent 从清单/手输
+   *   来源装过时服务端会给；手建/内置的没有）。有它才有「检查更新」入口。
+   */
+  packageRef?: {
+    source: { kind: 'url' | 'path'; value: string }
+    sourceRef: string
+    installedAt: number
+  }
 }
 
 /**

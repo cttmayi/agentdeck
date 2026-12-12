@@ -27,6 +27,20 @@ export const installText = {
   'install.tabAgents': { zh: '智能体', en: 'Agents' },
   // 智能体页签的空态（与"没取到清单"是两件事：取不到由 `skills.listLoadFailed` 负责）。
   'install.agentsEmpty': { zh: '清单里没有智能体条目', en: 'The list has no agent entries' },
+  // ── 智能体实体包「检查更新」（2026-12）：实体包装过的条目才出现 ────
+  // 只比不写：没变化 toast「已是最新」；有变化弹确认（列出三类差异）→ 覆盖重装。
+  'install.agentCheckUpdate': { zh: '检查更新', en: 'Check for updates' },
+  'install.agentCheckUpdateHint': {
+    zh: '照来源再取一次，逐文件比包内容（只比不写；有变化会先问你）',
+    en: 'Re-fetch the source and compare package contents (read-only; you will be asked before any change)',
+  },
+  'install.agentUpToDate': { zh: '「{name}」已是最新', en: '"{name}" is up to date' },
+  'install.agentUpdateTitle': { zh: '「{name}」包内容有变化', en: '"{name}" has package changes' },
+  'install.agentUpdateBody': {
+    zh: '新增 {added} 个、改动 {modified} 个、删除 {removed} 个。\n{files}',
+    en: 'Added {added}, modified {modified}, removed {removed}.\n{files}',
+  },
+  'install.agentUpdateApply': { zh: '覆盖重装', en: 'Reinstall' },
   // ── 目录条目的按钮：四种动作各有各的字 ──────────────────────────────
   // 拆成"四个完整动作名"而不是"一个动词 + 一个版本号"：中文里 `更新` 能直接加版本
   // 变成 `更新到 1.1.0`，英文的 Update + to 也是同理，但**不能**指望两种语言都能

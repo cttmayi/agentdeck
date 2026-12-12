@@ -229,6 +229,13 @@ export async function installAgentPackage(input: {
     env: {},
     reviewStandard: null,
     entries: [...USER_ENTRIES],
+    // ★ 2026-12：**来源身份随包落库**（`packageRef`）——「检查更新」照它再取一次。
+    //   覆盖重装时跟着新包更新（`insertAgent` 整条覆盖）。手建/内置的智能体没有。
+    packageRef: {
+      source: source.kind === 'url' ? { kind: 'url', value: source.value } : { kind: 'path', value: source.value },
+      sourceRef: tree.sourceRef,
+      installedAt: now,
+    },
     createdAt: now,
     updatedAt: now,
   }
