@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import MainArea from '../components/MainArea.svelte'
   import ListRow from '../components/ListRow.svelte'
@@ -335,6 +335,18 @@
   $: slashOpen =
     slashItems.length > 0 && !slashWordComplete(input, slashCommands) && input !== slashDismissed
   $: slashActiveIndex = Math.min(slashIndex, Math.max(slashItems.length - 1, 0))
+
+  /**
+   * ★★ D520：命令多到 60+ 条时，菜单有高度上限、自己在滚——于是**键盘移动高亮**必须把它
+   *   滚进视野，否则按 ↑↓ 走到可视区外，屏幕上看不出选中了哪一条。
+   */
+  async function scrollActiveSlashIntoView(): Promise<void> {
+    await tick()
+    document
+      .querySelector('[data-slash-menu] button.active')
+      ?.scrollIntoView({ block: 'nearest' })
+  }
+  $: if (slashOpen && slashActiveIndex >= 0) void scrollActiveSlashIntoView()
 
   /**
    * 弹层打开时接管键盘：↑↓ 换行、Enter/Tab 选中、Esc 收起。

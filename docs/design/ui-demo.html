@@ -1048,6 +1048,18 @@ hr {
   border-radius: var(--radius);
   box-shadow: var(--shadow-2);
   white-space: normal;
+  /*
+   * ★★ D520（使用者："斜杠命令现在很多，发现超出了平面范围"）：**高度要有上限、自己滚**。
+   *
+   * 斜杠命令从"内置一两条"变成"内置 + 这个执行者带的全部技能"（pstack 那套 61 条）之后，
+   * 向上弹的那个菜单会长到 **1966px**、顶到 `top: -1246`（实测，1400×900 的窗口）——
+   * 一半的条目在屏幕外，滚也滚不到（`overflow` 还是 `visible`）。
+   *
+   * `min(60vh, 26rem)`：vh 管"窗口矮"（笔记本上别把输入条以上的空间全吃掉），
+   * rem 管"窗口很高"（条目高度是固定的，用 rem 更稳定）。
+   */
+  max-height: min(60vh, 26rem);
+  overflow-y: auto;
 }
 
 .page-menu button {

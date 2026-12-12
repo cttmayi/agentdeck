@@ -1769,7 +1769,7 @@
                        不同时才作为机器名补充（内置平台技能 name 是中文标题、name 是
                        英文 kebab，所以会看到"智能体设计规范 agent-design-norms"：
                        这正是共享技能的老规矩，第 209 批）。 -->
-                  <span class="exclusive-name">
+                  <span class="exclusive-name ellipsis">
                     {s.name}
 
                   </span>
@@ -1807,8 +1807,15 @@
           改过的说明/名字要跟着变（否则人以为没保存上）。
         -->
         {#if editingFile !== null && dirBase !== null}
+          <!--
+            ⚠️ `base` 这里**内联写**、不复用上面的 `dirBase`：`tests/ui-style.test.ts` 扫源码
+              要求 `base={…}` 的表达式里看得见 `/api/`（D464 那次事故：传了磁盘路径，界面只报
+              一句 HTTP 404）。两处表达式故意重复一遍，是为让"这是接口基址"这件事在源码里可判。
+          -->
           <FileViewer
-            base={dirBase}
+            base={scope?.kind === 'workflow'
+              ? `/api/fs/wf-agent:${scope.workflowId}/${agent.id}`
+              : `/api/fs/agent:${agent.id}`}
             entry={editingFile}
             onclose={() => {
               editingFile = null
@@ -2627,11 +2634,9 @@
     position: relative;
   }
 
+  /* 截断三条走全局 `.ellipsis`（判据只许一处写法）；这里只管"半格里要能收缩" */
   .exclusive-picker .exclusive-name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .exclusive-name {
     font-weight: 600;
