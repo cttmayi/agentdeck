@@ -2634,25 +2634,59 @@
     display: flex;
     flex-direction: column;
   }
+  /**
+   * ★★ D516（使用者："现在内置技能的显示是一列，改成 2 列吧"）：独有技能也走**两列网格**，
+   *   与上面共享技能那一列**同一套列数/间距**（`.skill-picker` 的 `repeat(2, minmax(0,1fr))`
+   *   + `gap: var(--sp-1) var(--sp-2)`）。原来是 flex 列，一屏只放得下七八条，60 条要滚很久。
+   *
+   * ⚠️ `align-content: start` 必须写（与共享那一列同一条教训）：grid 的默认 `stretch` 会在
+   *   行数不够时把每一行拉开，看着像"间距设得很大"。`min-height: 0` + `overflow-y: auto`
+   *   是 D514 的"长列表自己滚"，两件事都要留着。
+   */
   .exclusive-picker {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-1) var(--sp-2);
     margin-top: var(--sp-1);
-    /* 自己的滚动条：60 条也不会把框撑开（同批次的原因见上） */
     min-height: 0;
     max-height: 14rem;
     overflow-y: auto;
+    align-content: start;
+    align-items: start;
+  }
+
+  /* 半格里的名字要能截断：否则长技能名（`principle-separate-before-serializing-...`）会把列撑歪 */
+  .exclusive-picker .skill-option {
+    position: relative;
+  }
+
+  .exclusive-picker .exclusive-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .exclusive-name {
     font-weight: 600;
   }
+  /**
+   * ★★ D516：动作（编辑/删除）改成**悬停时覆盖在行尾**，不再在布局里占宽度。
+   *
+   * 为什么：改成两列之后每格只有 ~200px，而两颗 `.btn--mini` 要 72px——它们虽然
+   * `opacity: 0`，但仍然**占位**，于是 `benchmark-checklist` 这种中等长度的名字默认就被
+   * 截断了（实测：4 条里 1 条被截）。改成绝对定位之后，不悬停时宽度全给名字。
+   */
   .exclusive-actions {
-    margin-left: auto;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
     display: flex;
+    align-items: center;
     gap: var(--sp-1);
-    flex-shrink: 0;
-    /* 悬停才出现（与记忆同款交互） */
+    padding-left: var(--sp-2);
+    /* 盖住名字的尾巴：底色与框一致，否则文字会从按钮缝里透出来 */
+    background: var(--bg);
     opacity: 0;
   }
   .exclusive-picker .skill-option:hover .exclusive-actions,
