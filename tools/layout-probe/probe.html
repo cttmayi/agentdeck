@@ -11105,6 +11105,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const alive = [...(root?.querySelectorAll('a[data-file-path]') ?? [])].some(
             (a) => a.dataset.filePath === 'notes/deep.txt',
           )
+          /*
+           * ★ D508：同一份夹具里的**命令**（`node scripts/no-such.mjs`）不许变成链接——
+           *   整段当路径会查不到、被标成"缺失、不可点"，而使用者看到的是一条命令被当成文件。
+           */
+          const codeEl = [...(root?.querySelectorAll('code') ?? [])].find((c) =>
+            (c.textContent ?? '').includes('node scripts/'),
+          )
+          const commandIsLink = !codeEl || codeEl.closest('a, .file-link') !== null
           await fvClose()
           if (gone === null) {
             errors.push('不存在的那条路径没有被标成「缺失」——点开必然 404，界面却给了一个可点的链接')
@@ -11116,6 +11124,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           if (!alive) {
             errors.push('存在的那条路径被一起灰掉了——把链接全灰掉等于把功能做没了')
+            return false
+          }
+          if (commandIsLink) {
+            errors.push('行内代码里的命令（`node scripts/…`）被当成了文件路径（D508）')
             return false
           }
           return true

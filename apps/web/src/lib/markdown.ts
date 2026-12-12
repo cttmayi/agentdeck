@@ -163,6 +163,36 @@ function fileLinkHtml(
   )
 }
 
+/**
+ * ★★ D508（使用者："在 README.md 中，这 `node scripts/generate-pstack-harness-trees.mjs`
+ *    会被当做文件，提示不能点"）：行内代码里的**命令**不是路径，**整段不加链接**。
+ *
+ * 反引号里塞命令是文档的常态（`node scripts/x.mjs`、`pnpm run build`），而 D485 为了支持
+ * "带空格的路径"（`E:/u/CR Robot - Auto_Verfiy.pptx`）放宽了空格 ⇒ 整条命令被当成一条
+ * 路径去查存在性，当然不存在，于是被标成"缺失、不可点"。
+ *
+ * ⚠️ 为什么**连参数那一段也不加链接**（第一版就是这么做的，结果还是错的）：命令里的
+ *    路径相对的是**当前工作目录 / 项目根**，而不是这份文档所在的目录。`pstack-zh/README.md`
+ *    里写 `node scripts/gen.mjs` 指的是**仓库根**的 `scripts/`，按文档目录去解析必然查不到——
+ *    于是链接还是灰的。既然猜不准，就别猜：命令整段保持纯文本。
+ *
+ * 判据（只影响**行内代码**这一处，正文裸文字本来就不认空格）：
+ *   · 整段没有空白 ⇒ 就是它自己；
+ *   · 有空白且**首段像一个命令**（小写开头、只含字母数字与 `. + -`，没有分隔符）
+ *     ⇒ 判定为命令，返回 `null`（不加链接）；
+ *   · 否则（首段里有 `/`，或首段是 `My` 这种不像命令的词）⇒ 整段当"带空格的路径"，
+ *     D485 那条边界不受影响。
+ */
+function codePathCandidate(code: string): string | null {
+  const trimmed = code.trim()
+  if (!/\s/.test(trimmed)) return trimmed
+  const tokens = trimmed.split(/\s+/)
+  const first = tokens[0] ?? ''
+  // 命令名：小写开头、只含字母数字与 `+ . -`（`node`、`npm`、`pnpm`、`uvx`…），且无分隔符
+  const looksLikeCommand = /^[a-z][a-z0-9+.-]*$/.test(first)
+  return looksLikeCommand ? null : trimmed
+}
+
 /** 单条路径的长度上限（超过就不是路径了，是整段文字）。 */
 const FILE_PATH_MAX = 200
 
@@ -430,14 +460,18 @@ function renderInline(text: string, options: MarkdownOptions): string {
      * 这是"路径可点"覆盖面最大的一处——agent 写路径十有八九用反引号括起来。
      */
     if (options.filePaths) {
-      // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
-      const { path, line } = splitLineSuffix(code)
-      // ★ D485：行内代码是**有定界符**的，路径里可以有空格
-      if (isRelativeFilePath(path, true)) {
-        // ★ D482：地址/候选一律 `/`，**显示保留原文**（Windows 上看到的还是 `\`）
-        return stash(
-          fileLinkHtml(normalizeSeparators(path), `<code>${escapeHtml(code)}</code>`, options.filePaths, line),
-        )
+      // ★ D508：`node scripts/x.mjs` 这种**命令**整段不加链接（判据见 `codePathCandidate`）
+      const candidate = codePathCandidate(code)
+      if (candidate !== null) {
+        // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
+        const { path, line } = splitLineSuffix(candidate)
+        // ★ D485：行内代码是**有定界符**的，路径里可以有空格
+        if (path !== '' && isRelativeFilePath(path, true)) {
+          // ★ D482：地址/候选一律 `/`，**显示保留原文**（Windows 上看到的还是 `\`）
+          return stash(
+            fileLinkHtml(normalizeSeparators(path), `<code>${escapeHtml(code)}</code>`, options.filePaths, line),
+          )
+        }
       }
     }
     return stash(`<code>${escapeHtml(code)}</code>`)
@@ -786,7 +820,11 @@ export function candidateFilePaths(text: string): string[] {
     rest = rest.slice(0, m.index ?? 0) + ' '.repeat(m[0].length) + rest.slice((m.index ?? 0) + m[0].length)
   }
   // 行内代码：有定界符 ⇒ 允许空格（D485）
-  for (const m of rest.matchAll(/`([^`]+)`/g)) push(m[1] ?? '', m.index ?? 0, true)
+  // ★ D508：与渲染器同一判据——命令（`node scripts/x.mjs`）不是候选路径，别白问一次
+  for (const m of rest.matchAll(/`([^`]+)`/g)) {
+    const candidate = codePathCandidate(m[1] ?? '')
+    if (candidate !== null) push(candidate, m.index ?? 0, true)
+  }
   /*
    * 普通文字（与渲染器 step ③.5 同一判据）：把行内代码也抹掉再扫——那部分上面已经
    * 按"行内代码"处理过了，不抹会重复。

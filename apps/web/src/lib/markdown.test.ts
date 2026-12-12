@@ -84,6 +84,43 @@ describe('★★ 2026-12（D504）：没有结尾斜杠的目录链接', () => {
   })
 })
 
+describe('★★ 2026-12（D508）：行内代码里的**命令**不是文件', () => {
+  const opts = {
+    filePaths: { exists: () => true, href: (p: string) => `#f:${p}`, missing: () => false },
+  }
+
+  test('★ `node scripts/x.mjs` 整段**不加链接**（使用者报的原文）', () => {
+    /*
+     * 使用者原话：「在 README.md 中，这 node scripts/generate-pstack-harness-trees.mjs
+     * 会被当做文件，提示不能点」。整段当路径 ⇒ 查不到 ⇒ 被标成"缺失、不可点"。
+     * ⚠️ 也不能"只取参数那一段"：命令里的路径相对**项目根/当前目录**，按文档目录解析
+     *    一定查不到，链接还是灰的——猜不准就别猜。
+     */
+    const html = renderMarkdown('跑 `node scripts/generate-pstack-harness-trees.mjs` 即可。', opts)
+    if (html.includes('data-file-path')) throw new Error(`命令被当成路径了：${html}`)
+    if (!html.includes('node scripts/generate-pstack-harness-trees.mjs')) {
+      throw new Error(`代码文字被改了：${html}`)
+    }
+  })
+
+  test('★ 没有路径参数的命令整段不是链接（`pnpm run build`）', () => {
+    const html = renderMarkdown('然后 `pnpm run build`。', opts)
+    if (html.includes('data-file-path')) throw new Error(`命令被当成路径了：${html}`)
+    const cd = renderMarkdown('`cd pstack-repo`', opts)
+    if (cd.includes('data-file-path')) throw new Error(`cd 到目录不该变成链接：${cd}`)
+  })
+
+  test('★ 真·带空格的路径不受影响（D485 那条边界没松）', () => {
+    const ppt = renderMarkdown('`E:/u/CR Robot - Auto_Verfiy.pptx`', opts)
+    if (!ppt.includes('data-file-path="E:/u/CR Robot - Auto_Verfiy.pptx"')) {
+      throw new Error(`带空格的绝对路径被拆了：${ppt}`)
+    }
+    // 首段不像命令（大写开头）⇒ 整段仍是路径
+    const doc = renderMarkdown('`My Doc.md`', opts)
+    if (!doc.includes('data-file-path="My Doc.md"')) throw new Error(`带空格的文件名被拆了：${doc}`)
+  })
+})
+
 describe('★★ 2026-12（D505）：链接目标可以以 `../` 上溯', () => {
   const opts = {
     filePaths: { exists: () => true, href: (p: string) => `#f:${p}`, missing: () => false },
