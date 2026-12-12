@@ -5045,6 +5045,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerBarInHead',
+    label:
+      '★★★ 查看器的工具栏（路径 / 大小 / 渲染·原文 / 复制原文 / 新标签页打开）住在**标题栏**里、只有一份，正文第一个元素就是内容本身（原来它在正文第一行，浮层顶部白占两行；D512）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerMarkdownFaces',
     label:
       '★★ Markdown 两面都对：渲染面里是标题（`h1`），原文面里是字面量 `# 结论`——把 Markdown 当纯文本显示**不报错**，只是少了渲染，所以必须两面都量',

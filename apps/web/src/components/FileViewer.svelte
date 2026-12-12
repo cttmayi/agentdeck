@@ -479,7 +479,14 @@
      *    写它的 `scrollTop` 更不会生效。所以用**栏头**当场定位最近的那一层
      *    （`.fv-bar` 只可能在查看器里出现，不会抓错别人的浮层）。
      */
-    return (document.querySelector('.fv-bar')?.closest('.modal-body') as HTMLElement | null) ?? null
+    /*
+     * ⚠️ D512：工具栏搬进**标题栏**之后，不能再从它往上找 `.modal-body` 了
+     *    （`.fv-bar` 现在是 `.modal-head` 的孩子，`closest('.modal-body')` 返回 null，
+     *    症状是"返回之后滚动位置没了"——探针 `chat.fileViewerLinkNav` 当场抓到）。
+     *    改成先定位**这个查看器的对话框**，再在它里面找滚动层。
+     */
+    const dialog = document.querySelector('.fv-bar')?.closest('[role="dialog"]') ?? null
+    return (dialog?.querySelector('.modal-body') as HTMLElement | null) ?? null
   }
 
   /**
@@ -786,10 +793,16 @@
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
+  subtitle={viewed?.path ?? ''}
   closeLabel={$t('common.close')}
 >
-  {#if viewed !== null}
-    <div class="fv-bar">
+  <!--
+    ⚠️ `slot="head"` 的元素必须是 `<Modal>` 的**直接子节点**（Svelte 的硬要求，
+       写进 `{#if}` 里会报 "Element with a slot attribute must be a child of a component"），
+       所以判空放在插槽里面。
+  -->
+  <div slot="head" class="fv-bar modal-head-actions">
+    {#if viewed !== null}
       <!--
         ★★ D505：从文档里的链接跳过来之后，这里出现「← 返回」。
         栈空的时候**不画**（画一个点了没反应的按钮比不画更坏，与两面切换器同一条规矩）。
@@ -803,13 +816,9 @@
           onclick={() => void goBack()}
         >{$t('files.back')}</button>
       {/if}
-      <span class="fv-path mono faint fs-xs ellipsis" title={viewed.path}>
-        {#if parts.dir !== ''}<span class="fv-dir">{parts.dir}</span>{/if}{parts.name}
-      </span>
       {#if sizeText !== ''}
         <span class="faint fs-xs" data-file-bytes>{sizeText}</span>
       {/if}
-      <span class="fv-spacer"></span>
       <!--
         两面切换。只有一种面时不画按钮（二进制没有渲染面、PDF 没有可读的原文面）
         ——画一个点了没反应的按钮，比不画更坏。图片两面都有：SVG 的「原文」是
@@ -853,11 +862,13 @@
           {copied === '' ? $t('files.copyRaw') : copied}
         </button>
       {/if}
-      <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
-        {$t('files.openTab')}
-      </a>
-    </div>
+        <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
+          {$t('files.openTab')}
+        </a>
+    {/if}
+  </div>
 
+  {#if viewed !== null}
     {#if error !== ''}
       <div class="notice bad">
         {$t('files.viewError')}
@@ -1069,28 +1080,16 @@
    * 单位，并把"为什么值得限"先讲清楚。
    */
 
+  /*
+   * ★★ D512：这一行现在是**标题栏右侧的动作区**（`Modal` 的 `head` 插槽 +
+   *   `app.css` 的 `.modal-head-actions`），所以不再有自己的一条分隔线、也不再需要
+   *   `.fv-spacer` 把控件推到右边——对齐交给那一条全局规则。
+   */
   .fv-bar {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     flex-wrap: wrap;
-    margin-bottom: var(--sp-3);
-    padding-bottom: var(--sp-2);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .fv-path {
-
-  /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    max-width: 46%;
-  }
-
-  .fv-dir {
-    color: var(--text-faint);
-  }
-
-  .fv-spacer {
-    flex: 1;
   }
 
   .fv-toggle {

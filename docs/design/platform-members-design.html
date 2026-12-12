@@ -3627,6 +3627,28 @@ tbody tr:last-child td,
   white-space: nowrap;
 }
 
+/**
+ * ★★ D512：标题栏的三段布局——标题（可收缩）/ 动作区（右侧）/ 关闭。
+ *
+ * 标题那一格必须 `min-width: 0` 才能真的收缩（否则长路径把动作区挤出去）；
+ * 动作区右对齐、可折行：查看器那里塞了五颗控件（返回 / 大小 / 两面切换 / 复制 / 新标签页），
+ * 窄窗口上让它们折到第二行，而不是把标题压成一个字。
+ */
+.modal-head-title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.modal-head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
 .modal-body {
   flex: 1;
   min-height: 0; /* 与 .drawer-body 同一个理由：不写这句内部滚动会失效 */

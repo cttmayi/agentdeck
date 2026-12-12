@@ -10957,6 +10957,43 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerBarInHead'] = await (async () => {
+          /*
+           * ★★ D512（使用者："FileViewer 的路径 / 大小 / 渲染·原文 / 复制原文 / 新标签页打开，
+           *   可以放到顶上吗"）：这些控件住进**标题栏**，正文第一行就是内容本身。
+           *
+           * 三件一起量（少一件就会退化成"控件画了两份"或"路径看不见了"）：
+           *   ① `.fv-bar` 在 `.modal-head` 里，且**只有一份**（正文里不许再有一份）；
+           *   ② 正文的第一个元素是内容（`.fv-md`），不是那条工具栏；
+           *   ③ 路径仍然看得见（在副标题里）。
+           */
+          if (!(await fvOpenFile('结论.md'))) return false
+          const dlg = d().querySelector('[role="dialog"]')
+          const head = dlg === null ? null : dlg.querySelector('.modal-head')
+          const body = dlg === null ? null : dlg.querySelector('.modal-body')
+          const bars = d().querySelectorAll('.fv-bar').length
+          const barInHead = head !== null && head.querySelector('.fv-bar') !== null
+          const barInBody = body !== null && body.querySelector('.fv-bar') !== null
+          const firstChild = body === null ? '' : String(body.firstElementChild?.className ?? '')
+          const subtitle = head === null ? '' : (head.querySelector('.hint')?.textContent ?? '').trim()
+          await fvClose()
+          if (bars !== 1 || !barInHead || barInBody) {
+            errors.push(
+              `工具栏的位置不对：共 ${String(bars)} 份、在标题栏里=${String(barInHead)}、在正文里=${String(barInBody)}`,
+            )
+            return false
+          }
+          if (!firstChild.includes('fv-md')) {
+            errors.push(`正文第一个元素是「${firstChild}」——工具栏还压在内容上面`)
+            return false
+          }
+          if (!subtitle.includes('结论.md')) {
+            errors.push(`标题栏里看不到路径（副标题是「${subtitle}」）`)
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerMarkdownFaces'] = await (async () => {
           if (!(await fvOpenFile('结论.md'))) return false
           const rendered = d().querySelector('.fv-md')
@@ -11176,7 +11213,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           click(link)
           await wait(900)
-          const pathAfter = text(d().querySelector('.fv-bar .fv-path'))
+          const pathAfter = text(d().querySelector('.modal-head .hint'))
           if (!pathAfter.includes('deep.txt')) {
             errors.push(`点了链接之后看的还是「${pathAfter}」——没有就地打开（或者是开了新标签页）`)
             await fvClose()
@@ -11190,7 +11227,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           click(backBtn)
           await wait(900)
-          const pathBack = text(d().querySelector('.fv-bar .fv-path'))
+          const pathBack = text(d().querySelector('.modal-head .hint'))
           const backGone = d().querySelector('[data-fv-back]') === null
           /*
            * ⚠️ 重新查一次滚动层：跳转前后**不保证**是同一个 DOM 节点（视图按内容重建时

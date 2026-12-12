@@ -95,10 +95,17 @@
     aria-label={ariaLabel || title}
   >
     <div class="modal-head">
-      <div>
+      <div class="modal-head-title">
         <h2>{title}</h2>
         {#if subtitle}<p class="hint">{subtitle}</p>{/if}
       </div>
+      <!--
+        ★★ D512（使用者："FileViewer 的路径/大小/渲染原文/复制原文/新标签页打开，可以放到顶上吗"）：
+        **标题栏右侧的动作区**。原来这些控件在正文第一行（`.fv-bar`），于是浮层顶部白白
+        占两行——而它们本来就是"关于这个文件"的元信息，与标题是同一层的东西。
+        ⚠️ 不传这个插槽的浮层，行为与以前**一模一样**（没有任何多出来的空白元素）。
+      -->
+      <slot name="head" />
       <!--
         ★ D180：这里原来写的是 `class="ghost"`——**没有这条全局规则**（D298 把按钮族改名成
         `.btn--ghost` 时漏了 `packages/ui/src/components` 这一层）。裸 `button` 的 base 是
