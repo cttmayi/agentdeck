@@ -100,6 +100,26 @@ describe('★★ D492：扫描判据是形状，不是路径', () => {
     }
   })
 
+  test('★★ 一条深分支**不该**把整次扫描停掉（真实仓库里到处是深目录）', async () => {
+    const root = await makeTempDir('skill-scan-deep-branch')
+    try {
+      /*
+       * ★★ D510（使用者："我扫描技能，怎么提示没有呢"）：他那棵树是
+       * `pstack-repo/pstack/skills/<60 个>/SKILL.md`，旁边还有 `docs/guide/<x>/` 这种
+       * 深分支。原来深分支一出现就把整次扫描停掉（实测 `dirs: 7, hitLimit: depth, paths: []`），
+       * 技能在 `skills/` 里一个都没扫到。判据：深分支存在时，别处的技能**仍然**要扫到；
+       * `hitLimit` 照样如实说 `depth`（"没看完"这件事还是成立的）。
+       */
+      await putSkill(root, 'deep/a/b/c/d/e/f', 'too-deep') // 只该剪这一枝
+      await putSkill(root, 'pkg/skills/one', 'still-found')
+      const result = await scanSkillDirs(root)
+      assert.deepEqual(result.paths, ['pkg/skills/one'], '深分支之外的技能必须照旧扫到')
+      assert.equal(result.hitLimit, 'depth', '剪过枝就要说，否则使用者以为"就这些"')
+    } finally {
+      await cleanup(root)
+    }
+  })
+
   test('★ 命中数到上限也如实带回 `hitLimit: hits`', async () => {
     const root = await makeTempDir('skill-scan-hits')
     try {

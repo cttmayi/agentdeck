@@ -43,8 +43,14 @@ export const SKILL_SCAN_LIMITS = {
   maxDepth: 4,
   /** 一次最多走过这么多目录。 */
   maxDirs: 2000,
-  /** 一次最多命中这么多技能。 */
-  maxHits: 50,
+  /**
+   * 一次最多命中这么多技能。
+   *
+   * ★ D510：50 → 200。实测那棵树里有 **126** 个 `SKILL.md`（`pstack-repo/pstack/skills/`
+   *   一家就 60 个），50 会把一半技能静默挡在外面——而"扫到几个"这件事的代价只是 `stat`，
+   *   50 这个数没有任何依据，纯属当初随手写的。200 仍然是个界（卡片再多也没法读）。
+   */
+  maxHits: 200,
 } as const
 
 /**
@@ -106,11 +112,31 @@ export async function scanSkillDirs(workDir: string): Promise<SkillScanResult> {
   const paths: string[] = []
   let dirs = 0
   let hitLimit: SkillScanLimit = null
+  /**
+   * 撞的是**硬上限**吗（目录数 / 命中数）——那两条再扫下去没有意义，整次停下；
+   * 深度只是剪枝（D510）。写成函数是为了不让 TS 把 `hitLimit` 收窄成 `'depth' | null`
+   * 之后把另外两条判成"不可能相等"（实测报 TS2367）。
+   */
+  const hardStop = (): boolean => hitLimit === 'dirs' || hitLimit === 'hits'
 
   const walk = async (rel: string, depth: number): Promise<void> => {
-    if (hitLimit !== null) return
+    /*
+     * ★★ D510（使用者："我扫描技能，怎么提示没有呢"）：**深度上限只剪这一枝，不终止整次扫描**。
+     *
+     * 原来这里写的是一句 `if (hitLimit !== null) return` 加 `hitLimit = 'depth'; return`——
+     * 于是**任何一条**深过 4 层、且不含 `SKILL.md` 的分支（真实仓库里到处都是，
+     * `docs/guide/<x>/` 这种）都会把**整次扫描**停掉：那棵目录树里明明有 60 个技能，
+     * 结果只走了 7 个目录、一个都没找到，还顺带丢一句"撞上限了"。
+     *
+     * 使用者那次实测：`dirs: 7, hitLimit: "depth", paths: []`——扫描在 `skills/` 之前就死了。
+     *
+     * 现在的口径：`dirs` / `hits` 是**硬上限**（再扫下去没意义，停），`depth` 只是**剪枝**
+     * （这一枝不往下走了，别处照扫）。撞没撞照样如实带回（`hitLimit`），因为"没看完"这件事
+     * 仍然成立。
+     */
+    if (hardStop()) return
     if (depth > SKILL_SCAN_LIMITS.maxDepth) {
-      hitLimit = 'depth'
+      if (hitLimit === null) hitLimit = 'depth'
       return
     }
     const abs = rel === '' ? workDir : join(workDir, rel)
@@ -132,7 +158,8 @@ export async function scanSkillDirs(workDir: string): Promise<SkillScanResult> {
     }
     names.sort(byCodeUnit)
     for (const name of names) {
-      if (hitLimit !== null) return
+      // 只有硬上限才中断整次扫描（见上面那段注释）
+      if (hardStop()) return
       if (name.startsWith('.')) continue
       if (SKIP_DIRS.has(name)) continue
       const childRel = rel === '' ? name : `${rel}/${name}`
