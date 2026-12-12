@@ -793,7 +793,6 @@
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
-  subtitle={viewed?.path ?? ''}
   closeLabel={$t('common.close')}
 >
   <!--
@@ -815,6 +814,15 @@
           title={$t('files.backHint')}
           onclick={() => void goBack()}
         >{$t('files.back')}</button>
+      {/if}
+      <!--
+        ★ D512 追加（使用者："头的高度怎么定的，明显内容不饱满"）：**只放目录**。
+        文件名已经是上面的标题，再整条路径放一遍就是两行标题——那是把标题栏撑成 84px
+        的原因（实测：内容 55px 高，而右侧控件只有 32px，右边下半截空着）。
+        完整路径仍在 `title` 里（悬停可见）。
+      -->
+      {#if parts.dir !== ''}
+        <span class="fv-path mono faint fs-xs ellipsis" title={viewed.path}>{parts.dir}</span>
       {/if}
       {#if sizeText !== ''}
         <span class="faint fs-xs" data-file-bytes>{sizeText}</span>
@@ -1090,6 +1098,11 @@
     align-items: center;
     gap: var(--sp-2);
     flex-wrap: wrap;
+  }
+
+  /* 目录那一截：能截断（全文在 `title` 里），但别把控件挤到看不见 */
+  .fv-path {
+    max-width: 18rem;
   }
 
   .fv-toggle {
