@@ -756,6 +756,14 @@ const CHECKS = [
   },
   {
     view: '智能体',
+    key: 'agents.skillBoxLongList',
+    label:
+      '★★★ 装了很多条技能的智能体（夹具造 30 条）打开时：技能框**不冒出自己那一格**、独有技能列表**自己滚**、页面不横向溢出——原来 60 条技能会把右边一栏直接撑出界面（D514）',
+    ok: (v) => !!v && v.ok === true,
+    show: (v) => (v === null || typeof v !== 'object' ? String(v) : JSON.stringify(v)),
+  },
+  {
+    view: '智能体',
     key: 'agents.memorySwitch',
     /**
      * ★ 分批第 245 批：智能体配置页的**记忆总开关**。
@@ -7583,6 +7591,39 @@ try {
     if (!res.ok) log(yellow(`⚠ 造夹具 agent 失败（HTTP ${res.status}）——换默认那几条会空过`))
   } catch (err) {
     log(yellow(`⚠ 造夹具 agent 时出错：${err}`))
+  }
+
+  /*
+   * ★★ D514（使用者："技能列表太长，导致显示超出界面"）：造一个**带很多条独有技能**的
+   *   智能体，给"长列表不许把页面撑开"那条判据用。
+   *
+   * ⚠️ 必须在**这里**（Node 侧、真实时间）造：探针跑在 `--virtual-time-budget` 下，
+   *   setTimeout 是虚拟的而网络是真的——在探针里"创建 → 等界面刷新"会看早（上面那段
+   *   注释记的就是同一条教训）。
+   */
+  try {
+    const made = await fetch(`${base}/api/agents`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '长列表智能体', runtimeKey: 'generic' }),
+    }).then((r) => (r.ok ? r.json() : null))
+    if (made?.id) {
+      for (let i = 0; i < 30; i += 1) {
+        const name = `zz-filler-${String(i).padStart(2, '0')}`
+        await fetch(`${base}/api/agents/${encodeURIComponent(made.id)}/skills/${name}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            body: `---\nname: ${name}\ndescription: 长列表夹具\n---\n正文\n`,
+          }),
+        })
+      }
+      log(dim('  长列表夹具：智能体「长列表智能体」+ 30 条独有技能'))
+    } else {
+      log(yellow('⚠ 造「长列表智能体」失败——那条判据会红'))
+    }
+  } catch (err) {
+    log(yellow(`⚠ 造长列表夹具时出错：${err}`))
   }
 
   // ══════════════════════════════════════════════════════════════════

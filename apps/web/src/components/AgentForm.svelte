@@ -2422,6 +2422,12 @@
        压缩，挤不下的是共享列表（picker 在框内滚）。差 4px 内的判据见探针
        `boxFillsCell`。 */
     flex: 1 1 auto;
+    /*
+     * ★★ D514：**22rem 上限留着**。"与左边指令框同高"（第 255 批）靠的是它 + 格子的
+     *   `align-items: stretch`——去掉它之后框会长得比指令框高（实测 395 vs 352，
+     *   探针 `agents.cardPairRow` 当场红了）。60 条技能**不靠放大框**解决，
+     *   靠列表自己滚（见下面 `.exclusive-picker`）。
+     */
     max-height: 22rem;
     min-height: 0;
     border: 1px solid var(--line);
@@ -2726,12 +2732,29 @@
     /* 框内的横线：把共享技能（上段）与独有技能（下段）隔开 */
     border-top: 1px solid var(--line);
     padding-top: var(--sp-2);
+    /**
+     * ★★ D514（使用者："技能列表太长，导致显示超出界面"——给装了 60 条技能包的智能体
+     *   [pstack] 打开的详情页）：这一段原来 **不可压缩**（继承了旧的隐式 `flex-shrink: 0`），
+     *   于是 60 行独有技能把整个框顶出页面，右边那一栏直接溢出。
+     *
+     *   现在它是**可压缩的 flex 列**（`min-height: 0` 是必须的，flex 子项默认不肯缩到
+     *   内容以下），列表在里面自己滚——框仍然与左边指令框同高（那条判据不变），
+     *   页面的高度不再由"这个智能体带了多少技能"决定。
+     */
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
   .exclusive-picker {
     display: flex;
     flex-direction: column;
     gap: var(--sp-1);
     margin-top: var(--sp-1);
+    /* 自己的滚动条：60 条也不会把框撑开（同批次的原因见上） */
+    min-height: 0;
+    max-height: 14rem;
+    overflow-y: auto;
   }
   .exclusive-name {
     font-weight: 600;

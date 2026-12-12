@@ -1787,6 +1787,71 @@
          * "有一条被选中"的现场；第一版在这里 `#/tasks` 来回一次，把选中态丢了，
          * 于是那三条判据量的其实是一个没有详情页的界面，红得莫名其妙）。
          */
+        facts['agents.skillBoxLongList'] = await (async () => {
+          /*
+           * ★★ D514（使用者："技能列表太长，导致显示超出界面"——打开装了 pstack 60 条技能
+           *   的那个智能体，右边一栏直接被撑出页面）。
+           *
+           * 夹具（30 条独有技能的「长列表智能体」）是**Node 侧**造好的（见 run.mjs 里那段
+           * 注释：虚拟时间下"创建 → 等界面刷新"会看早）。这里只做三件事：
+           *   ① 技能框**不冒出自己那一格**（框的底边不许越过格子的底边）；
+           *   ② 独有技能列表**自己滚**（内容比可见区高）；
+           *   ③ 页面**不横向溢出**（被撑出界面时最先出现的就是这个）。
+           */
+          const win = f.contentWindow
+          /*
+           * ⚠️ 这条会**换掉当前打开的智能体**（后面几条记忆判据都跑在"当前打开的那个"上，
+           *   第一版没还原 ⇒ 后面三条记忆判据全红，而它们与本次改动毫无关系）。
+           *   所以先记下现在是谁、量完之后点回去。
+           */
+          const before = String(text(d().querySelector('.detail-pane [data-agent-head-name]')) ?? '')
+          win.location.hash = '#/agents'
+          let row = null
+          for (let i = 0; i < 80 && row === null; i += 1) {
+            row =
+              [...d().querySelectorAll('.list-pane .pane-body button')].find((b) =>
+                (text(b) ?? '').includes('长列表智能体'),
+              ) ?? null
+            if (row === null) await wait(150)
+          }
+          if (row === null) return { ok: false, reason: '列表里找不到夹具智能体「长列表智能体」' }
+          click(row)
+          await untilNet(() => d().querySelectorAll('.exclusive-picker .skill-option').length >= 30, 80)
+          const box = d().querySelector('.skill-box')
+          const list = d().querySelector('.exclusive-picker')
+          const cell = box === null ? null : box.parentElement
+          const rows = d().querySelectorAll('.exclusive-picker .skill-option').length
+          const boxFits = (() => {
+            if (box === null || cell === null) return false
+            const b = box.getBoundingClientRect()
+            const c = cell.getBoundingClientRect()
+            return b.bottom <= c.bottom + 4 && b.top >= c.top - 4
+          })()
+          const listScrolls = list !== null && list.scrollHeight > list.clientHeight + 1
+          const noHOverflow = d().documentElement.scrollWidth <= win.innerWidth + 1
+          // 还原：点回原来那个智能体（后面几条判据依赖"当前打开的是谁"）
+          if (before !== '') {
+            const back = [...d().querySelectorAll('.list-pane .pane-body button')].find((b) =>
+              (text(b) ?? '').includes(before),
+            )
+            if (back) {
+              click(back)
+              await untilNet(
+                () =>
+                  String(text(d().querySelector('.detail-pane [data-agent-head-name]')) ?? '') === before,
+                60,
+              )
+            }
+          }
+          return {
+            ok: rows >= 30 && boxFits && listScrolls && noHOverflow,
+            rows,
+            boxFits,
+            listScrolls,
+            noHOverflow,
+          }
+        })()
+
         facts['agents.memorySwitch'] = await (async () => {
           const win = f.contentWindow
           const sec = d().querySelector('[data-agent-memory]')
