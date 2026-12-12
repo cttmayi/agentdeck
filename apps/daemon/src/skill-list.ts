@@ -12,7 +12,7 @@ import {
 } from '@agentdeck/skill-source'
 
 /**
- * 「本地安装清单」——一份仓库自带的 JSON，列出可安装技能的**安装方法**。
+ * 「本地安装清单」——一份仓库自带的 JSON，列出可安装技能/智能体的**安装方法**。
  *
  * ══════════════════════════════════════════════════════════════════
  * 它是第三条安装路，与另外两条刻意不同
@@ -30,13 +30,36 @@ import {
  *   可点列表"，所以它读的是**安装方法**（url / path），而不是"已经抓好的内容"。
  *
  * ══════════════════════════════════════════════════════════════════
- * name 只算一处——清单**不许**声明它
+ * ★★ v2（2026-12）：清单从"技能指针清单"扩展成"技能 + 智能体实体库"
  * ══════════════════════════════════════════════════════════════════
  *
- * 每条 entry 的 name 由 `@agentdeck/skill-source` 的取包规则算出来（url → GitHub
- * 目标的目录名/仓库名；path → 目录名），**与真正装的时候逐字相同**。清单里**不**
- * 提供 name 字段：若清单声明的 name 与安装时重算出来的不一致，界面会拿错 name
- * 去比"装没装过"，把一条已装的技能显示成「安装」——而没有任何地方会报错。
+ *   每条多了两个字段：
+ *
+ *     · `kind: 'skill' | 'agent'` —— 这条装的是什么（缺省 skill，老清单不用动）；
+ *     · `entity: 'skills/pptx' | 'agents/写作员'` —— **实体目录**（清单同仓的
+ *       相对路径）。装的时候按清单来源推导实际地址：清单来自 GitHub raw ⇒
+ *       `github.com/…/tree/<ref>/<清单目录>/skills/pptx`（走技能安装那条现成的
+ *       GitHub 目录抓取）；清单来自本地文件 ⇒ 清单文件所在目录下的相对路径。
+ *
+ *   这就是"**放的是实体，而非清单**"：url/path 是**指针**（指到别的仓库），
+ *   entity 是**实体就在清单同仓**——加一个实体 = 往仓库里加一个目录 + 在清单
+ *   里加一行 `entity`，不需要维护第二份"内容在哪"的映射。智能体实体包的形状
+ *   与安装见 `apps/daemon/src/agent-package.ts`。
+ *
+ *   ⚠️ 技能条目的 name 仍然是"显示标题"（界面不显示它，D452 已注明是另一决定）；
+ *   智能体条目的 name 就是**装完之后的名字**——智能体没有"机器名"那层收敛，
+ *   名字即身份（D164），装的时候拿包里的 `agent.json.name` 与它对账（不一致
+ *   当场拒绝，见 agent-package.ts）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * name 只算一处——清单**不许**声明它（技能那半边）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 技能条目（kind=skill）的 name 由 `@agentdeck/skill-source` 的取包规则算出来
+ * （url → GitHub 目标的目录名/仓库名；path → 目录名；entity → 目录名），**与
+ * 真正装的时候逐字相同**。清单里**不**提供 name 字段（它是"显示标题"）：若清单
+ * 声明的 name 与安装时重算出来的不一致，界面会拿错 name 去比"装没装过"，把一条
+ * 已装的技能显示成「安装」——而没有任何地方会报错。
  *
  * ⚠️ 与推荐清单（`tools/skill-catalog-sync/recommended-skills.json`）的关系：
  *    那是**同步工具的取包清单**（有 per-item `exclude` 修剪语义、没有 path 变体），
@@ -46,10 +69,28 @@ import {
  */
 
 /** 清单文件顶层声明的东西——用来在格式变化时能一眼看出是哪一版。 */
-export const SKILL_LIST_SCHEMA = 'agentdeck/skill-list@1'
+export const SKILL_LIST_SCHEMA = 'agentdeck/skill-list@2'
 
 const ManifestItem = z.object({
   name: z.string().min(1),
+  /**
+   * ★ v2：这条是**技能**还是**智能体**（缺省 = 技能，老清单不用动）。
+   *
+   * 技能的 name 仍然是"显示标题"（真正的名字由取包规则从来源算出来）；
+   * 智能体的 name 就是**它装完之后的名字**（智能体没有"机器名"那层收敛，
+   * 名字即身份，D164）——界面拿它判断"装没装过"，装的时候会拿包里的
+   * `agent.json.name` 与它对账，不一致**当场拒绝**（同一个"名字只算一处"的
+   * 不变量，只是把"算"换成了"对账"）。
+   */
+  kind: z.enum(['skill', 'agent']).optional(),
+  /**
+   * ★ v2：**实体目录**（本仓库内的相对路径，如 `skills/pptx`、`agents/写作员`）。
+   *
+   * 与 `url`/`path` 的区别：url/path 是**指针**（指到别处），entity 是
+   * **实体就在清单同仓**——装的时候按清单来源（GitHub raw 地址 / 本地文件）
+   * 推导出实际的安装地址。这就是"放的是实体，而非清单"的主体。
+   */
+  entity: z.string().min(1).optional(),
   /** 恰好给一个 url 或 path（下面逐条判）。 */
   url: z.string().min(1).optional(),
   path: z.string().min(1).optional(),
@@ -85,10 +126,20 @@ export type SkillListSource =
   | { kind: 'url'; value: string }
   | { kind: 'path'; value: string }
 
+/** ★ v2：这条清单条目是什么。 */
+export type SkillListEntryKind = 'skill' | 'agent'
+
 export interface SkillListEntry {
-  /** 由取包规则算出（见文件头）——界面据此判断"装没装过"；也就是技能名（D236）。 */
+  /** 由取包规则算出（见文件头）；智能体条目 = 清单声明的 name（见 ManifestItem.kind）。 */
   name: string
+  /** ★ v2：技能 / 智能体。界面据此分两段列出。 */
+  kind: SkillListEntryKind
   summary: string
+  /**
+   * ★ v2：实体目录在清单里的写法（如 `skills/pptx`）。有它时界面"来源"列
+   *   显示这个而不是推导出来的长地址——"实体就在清单同仓"是这条路的重点。
+   */
+  entityPath: string | null
   /**
    * 它属于哪几个分组（至少一个）。★ D456：由 `category` 升级成数组——同一个技能
    * 出现在多个组里是**事实**，不是重复：界面按它把同一条列进多个可折叠分组，
@@ -198,32 +249,119 @@ function categoriesOf(item: {
   return seen.length > 0 ? seen : ['other']
 }
 
+/**
+ * ★ v2：实体条目的解析基准——`entity` 是**清单同仓的相对路径**，装到哪由
+ * 清单来源决定（一条路一个推导，两处共用下面的 `entitySourceOf`）：
+ *
+ *   · 清单来自**本地文件** ⇒ entity 就是那个目录下的相对路径（拼成绝对路径）；
+ *   · 清单来自 **GitHub raw** ⇒ entity 就是那个仓库里相对清单所在目录的路径
+ *     （拼成 `github.com/…/tree/<ref>/…` 目录链接，走技能安装那条现成的路）。
+ */
+export type SkillListBase =
+  | { kind: 'file'; dir: string }
+  | { kind: 'url'; treeBase: string }
+
+/**
+ * 从 GitHub raw 地址推导"清单同仓目录"的 tree 链接基址。
+ *
+ * `https://raw.githubusercontent.com/{o}/{r}/{ref}/{dir…}/skills.json`
+ * → `https://github.com/{o}/{r}/tree/{ref}/{dir…}`
+ *
+ * 不是 raw.githubusercontent 地址（自定义清单源）⇒ 返回 null——那时 entity 条目
+ * 无法推导安装地址，会在 `toEntry` 里被如实跳过（不静默）。
+ */
+export function treeBaseOfCatalogUrl(rawUrl: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'raw.githubusercontent.com') return null
+  const segments = parsed.pathname.split('/').filter((s) => s !== '')
+  const [owner, repo, ref] = segments
+  if (!owner || !repo || !ref) return null
+  // 最后一段是清单文件本身；它所在的目录 = 中间各段
+  const dir = segments.slice(3, -1).join('/')
+  return `https://github.com/${owner}/${repo}/tree/${ref}${dir === '' ? '' : `/${dir}`}`
+}
+
+/** entity → 实际安装地址（来源形状直接对上 `POST /api/skills/install`）。 */
+function entitySourceOf(base: SkillListBase, entity: string): SkillListSource {
+  if (base.kind === 'file') return { kind: 'path', value: join(base.dir, entity) }
+  return { kind: 'url', value: `${base.treeBase}/${entity}` }
+}
+
 /** 把清单里的一条变成 entry；坏条目返回原因（不抛整份——一条坏不该拖垮整张表）。 */
-function toEntry(item: unknown, index: number): SkillListEntry | { reason: string; path: string } {
+function toEntry(
+  item: unknown,
+  index: number,
+  base: SkillListBase | null,
+): SkillListEntry | { reason: string; path: string } {
   const parsed = ManifestItem.safeParse(item)
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.map(String).join('.') || '(根)'}：${i.message}`)
     return { path: `#${index + 1}`, reason: `条目格式不对（${issues.join('；')}）` }
   }
-  const { name, url, path, summary, categories, origin, needs } = parsed.data
+  const { name, url, path, entity, kind, summary, needs } = parsed.data
   const label = name
-  if ((url === undefined) === (path === undefined)) {
-    return { path: label, reason: '条目要**恰好**有一个 url 或 path' }
+  const given = [url, path, entity].filter((v) => v !== undefined)
+  if (given.length !== 1) {
+    return { path: label, reason: '条目要**恰好**有一个 url / path / entity（现在有 ' + String(given.length) + ' 个）' }
   }
   try {
-    const name = url !== undefined ? nameForUrl(url) : nameForPath(path!)
-    assertValidSkillName(name, `来源名是「${url ?? path}」，收敛后是「${name}」。`)
+    // ★ v2：智能体条目的名字**就是清单声明的 name**（名字即身份，D164）；
+    //   技能条目仍由来源算（D236 的老规矩）。两种都过"装的时候名字对得上"
+    //   这一关：技能靠"只算一处"，智能体靠"装时对账"（见 agent-package.ts）。
+    let entryName: string
+    let source: SkillListSource
+    let entityPath: string | null = null
+    if (entity !== undefined) {
+      if (base === null) {
+        return {
+          path: label,
+          reason: 'entity 条目需要清单来源才能推导安装地址（当前清单来源无法推导）',
+        }
+      }
+      entityPath = entity
+      source = entitySourceOf(base, entity)
+      entryName =
+        kind === 'agent'
+          ? name
+          : toSkillName(basename(entity.replace(/\/+$/, '')))
+    } else if (url !== undefined) {
+      source = { kind: 'url', value: url }
+      entryName = nameForUrl(url)
+    } else {
+      source = { kind: 'path', value: path! }
+      entryName = nameForPath(path!)
+    }
+    if (kind === 'agent') {
+      const trimmed = entryName.trim()
+      if (trimmed === '' || trimmed.length > 100) {
+        return { path: label, reason: `智能体名字不合法（非空且 ≤ 100 字符）：「${trimmed}」` }
+      }
+    } else {
+      assertValidSkillName(entryName, `来源名是「${url ?? path ?? entity}」，收敛后是「${entryName}」。`)
+    }
     return {
-      name,
+      name: entryName,
+      kind: kind ?? 'skill',
       summary: summary ?? '',
+      entityPath,
       categories: categoriesOf(parsed.data),
-      origin: origin ?? 'community',
+      origin: originOf(parsed.data),
       needs: needs ?? null,
-      source: url !== undefined ? { kind: 'url', value: url } : { kind: 'path', value: path! },
+      source,
     }
   } catch (err) {
     return { path: label, reason: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/** origin：缺省按 kind 给一个合理的默认（技能 = community 老规矩；智能体同款）。 */
+function originOf(data: { origin?: 'official' | 'community' | undefined }): 'official' | 'community' {
+  return data.origin ?? 'community'
 }
 
 /**
@@ -244,7 +382,8 @@ export async function loadSkillList(filePath: string): Promise<SkillListResult> 
         '。换一份用 --skills-catalog <url|path>。',
     )
   }
-  return parseSkillList(text, filePath)
+  // ★ v2：本地清单的 entity 条目 = 清单文件所在目录下的相对路径
+  return parseSkillList(text, filePath, { kind: 'file', dir: dirname(filePath) })
 }
 
 /**
@@ -280,11 +419,14 @@ export async function fetchSkillList(input: {
   if (!res.ok) {
     throw new Error(`清单取不到（${input.url}）：HTTP ${String(res.status)}`)
   }
-  return parseSkillList(await res.text(), input.url)
+  // ★ v2：网络清单的 entity 条目 = 清单同仓、同目录下的相对路径（推导见
+  //   `treeBaseOfCatalogUrl`——非 raw 地址推导不出来时，那些条目在 toEntry 被跳过）。
+  const treeBase = treeBaseOfCatalogUrl(input.url)
+  return parseSkillList(await res.text(), input.url, treeBase === null ? null : { kind: 'url', treeBase })
 }
 
 /** 把一段清单文本解析成 entries/skipped；两种来源（读盘 / 取网络）共用这一处校验。 */
-function parseSkillList(text: string, where: string): SkillListResult {
+function parseSkillList(text: string, where: string, base: SkillListBase | null = null): SkillListResult {
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -301,7 +443,7 @@ function parseSkillList(text: string, where: string): SkillListResult {
   const entries: SkillListEntry[] = []
   const skipped: SkillListSkipped[] = []
   parsed.data.items.forEach((item, index) => {
-    const result = toEntry(item, index)
+    const result = toEntry(item, index, base)
     if ('reason' in result) skipped.push({ path: result.path, reason: result.reason })
     else entries.push(result)
   })

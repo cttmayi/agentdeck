@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { get } from 'svelte/store'
   import {
     loadLocalSkillScan,
     loadSkills,
@@ -16,22 +15,14 @@
   import { takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
-  import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
-  import { isLoggedIn } from '../lib/remote.ts'
-  import { catalogEntryState } from '../lib/skill-catalog.ts'
-  import { fetchSkillList, type SkillListEntry, type SkillListResult } from '../lib/skill-list.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { Table, SourceRef, ExpandToggle } from '@agentdeck/ui/components'
   import WorkDirTree from '../components/WorkDirTree.svelte'
   import {
-    InstallError,
     describeInstallMessages,
-    installErrorHintMessage,
     installFromPathOrUrl,
-    installRemoteEntry,
     renderInstallMessage,
     type InstallMessage,
-    type InstallResult,
   } from '../lib/skill-install.ts'
   import { api } from '../lib/api.ts'
   import type { LocalSkillCandidate, Skill } from '../lib/api.ts'
@@ -123,322 +114,6 @@
     return { text: value, title: value }
   }
 
-  // ── 安装面板 ──
-  /**
-   * ══════════════════════════════════════════════════════════════════
-   * 三个来源放在同一个面板里，而不是各做一个入口
-   * ══════════════════════════════════════════════════════════════════
-   *
-   * "我要装一个 skill"是一个念头，不该先让使用者去判断"我这算远端还是本地"。
-   * 所以一个按钮打开一个面板，里面三个页签：**路径 / GitHub**、**远端目录**、
-   * 以及**本地清单**（一份仓库自带的 JSON，列出可点的安装方法）。
-   *
-   * ★ 第三个页签**不需要**远端服务、同步工具或登录：它读的是 daemon 自带的一份
-   *   安装方法清单（**数据**：仓库根 `data/catalog/skills.json`，D460 起与主程序分离，
-   *   daemon 运行时从 GitHub 取），点一下由 daemon 现去取。
-   *
-   * ══════════════════════════════════════════════════════════════════
-   * ⚠️ 2026-10：它**不再是右侧抽屉**，而是主区里的就地面板
-   * ══════════════════════════════════════════════════════════════════
-   *
-   * 使用者的原话：「技能和工具的安装都是右侧弹框，需要改成类似新建智能体那样，在主区
-   * 显示，而不是弹框」。所以打开安装 = **主区换成安装面板**（与智能体页「新建」同一个
-   * 行为），头部给一个「← 返回技能列表」。
-   *
-   * 当初做成抽屉的理由是"表单插在页头和列表之间会把列表推到看不见的地方"——那个
-   * 顾虑现在换一种方式解决：面板**取代**列表（不是把它推下去），所以列表一行都不会
-   * 被挤到视口外；而"装完看不见列表"这件事由**结果块**兜住（装了哪些文件、哪个 name、
-   * 来源逐条列出来），返回列表时它已经刷新过。
-   */
-  let panelOpen = false
-  /**
-   * ⚠️ D426：类型里原来还有 `'dirs'`（「从本地安装」页签）。那个页签整条删掉了——
-   *   那一段现在在**主列表下方**（同一屏，见下面 `<section class="local-section">`）。
-   */
-  let tab: 'path' | 'remote' | 'list' = 'path'
-  let sourceInput = ''
-  let nameInput = ''
-  /**
-   * 「本地清单」页签的内容。
-   *
-   * ★ 与远端目录（`remote-store.ts` 那个 store）不同，这里用**组件本地状态**：
-   *   清单只有这一个组件读、只有这一个页签显示，没有跨视图共享的需要。
-   *   `null` = 还没取过（首次切到这个页签才去取）。
-   */
-  let skillList: SkillListResult | null = null
-  let skillListLoading = false
-  /** 清单**本身**取不到（daemon 起不来 / 文件坏了）——渲染成一整块红字。 */
-  let skillListError = ''
-  /** 正在卸载哪一条（按钮转圈用）；null = 没有在卸。 */
-  let removing: string | null = null
-  /** 正在「更新」的那一条（D429）。与 `removing` 分开：两个动作各自有自己的回执。 */
-  let updating: string | null = null
-  /**
-   * 允许替换同名 skill。
-   *
-   * ★ 这个勾选框不是可选项，是**必要的逃生口**：daemon 对同名一律拒绝写入
-   *   （避免"下载顺手覆盖了你自己的东西"），而它要求"确实要替换请显式传
-   *   overwrite: true"。界面若不提供这个开关，同名冲突在浏览器里就是一条**死路**——
-   *   使用者看到的是一句"请显式传 overwrite: true"，而他根本没有地方传。
-   */
-  let overwrite = false
-  let busy = false
-  let errorMessage = ''
-  /**
-   * ★ 页面级错误（**卸载失败**）。
-   *
-   * ⚠️ 原来卸载失败也写进 `errorMessage`，而它**只有一个渲染点**——在「安装」
-   *    抽屉里面。于是卸载失败时（抽屉通常是关着的）错误被彻底吞掉：使用者
-   *    以为卸载成功了，而技能还在。工具页的同场景早就在页顶渲染（`Tools.svelte`
-   *    的 `uninstallError`），这里是漏了第二个渲染点。
-   *
-   * 原则：**错误显示在触发它的地方**——卸载在列表行上触发 ⇒ 显示在列表上方；
-   *      安装 / 扫描在面板里触发 ⇒ 显示在面板里（`errorMessage` / `skillListError`）。
-   */
-  let pageError = ''
-  /**
-   * 失败时"那我该怎么做"的**键 + 插值**（认不出的错误码是 `null`）。
-   *
-   * ★ 存键、不存渲染好的句子：这条提示是界面的一部分，切语言时要跟着变，所以渲染
-   *   交给标记里的 `$t`。库层那种"取词那一刻就定下来"的快照是给错误**记录**用的
-   *   （见 `errors.ts` 顶部），这里不适用。
-   */
-  let errorHint: InstallMessage | null = null
-  let result: InstallResult | null = null
-  /**
-   * 安装结果的几段话，同样是**键 + 插值**（`describeInstallMessages()` 产出）。
-   *
-   * ★ 理由同上：装完之后切语言，这几行字必须跟着变，不能在装的那一刻就被写成中文。
-   */
-  let note: InstallMessage[] = []
-
-  function resetFeedback(): void {
-    errorMessage = ''
-    errorHint = null
-    result = null
-    note = []
-  }
-
-  async function runInstall(fn: () => Promise<InstallResult>): Promise<void> {
-    busy = true
-    resetFeedback()
-    try {
-      result = await fn()
-      const messages = describeInstallMessages(result)
-      // 空数组是它说"什么都没发生"的方式。空**不等于**没话说：不补这一句，装了一趟
-      // 而结果毫无改动的技能会只留一片空白。
-      note = messages.length > 0 ? messages : [{ id: 'install.noChange' }]
-      // 装完立刻刷新列表：不然使用者看着"已安装"却看不到它出现在下面
-      await loadSkills()
-    } catch (err) {
-      if (err instanceof InstallError) {
-        errorMessage = err.message
-        errorHint = installErrorHintMessage(err.code)
-        // 括号（以及英文侧的前导空格）在词条里：写死在标记里的话，英文界面就会
-        // 冒出全角括号——那正是 D39 要消掉的"一半中文"。
-        if (err.detail) errorMessage += tx('install.errDetail', { detail: err.detail })
-        note = [{ id: 'skills.noteFailed', params: { code: err.code } }]
-      } else {
-        errorMessage = err instanceof Error ? err.message : String(err)
-      }
-    } finally {
-      busy = false
-    }
-  }
-
-  /**
-   * 从输入的内容猜是路径还是链接。
-   *
-   * 让使用者多做一次"选定类型"的下拉是没必要的：`/` 开头或 `~` 开头就是路径，
-   * 有 `://` 就是链接。猜错也不要紧——填错了服务端会明确告诉他。
-   */
-  function submitPath(): void {
-    const value = sourceInput.trim()
-    if (value === '') {
-      errorMessage = tx('skills.errEmptySource')
-      return
-    }
-    const kind = /^[a-z]+:\/\//i.test(value) ? 'url' : 'path'
-    void runInstall(() =>
-      installFromPathOrUrl({
-        kind,
-        value,
-        ...(nameInput.trim() ? { name: nameInput.trim() } : {}),
-        ...(overwrite ? { overwrite: true } : {}),
-      }),
-    )
-  }
-
-  function installFromCatalog(name: string): void {
-    const entry = $remoteCatalog?.skills.find((s) => s.name === name)
-    if (!entry) {
-      errorMessage = tx('skills.errNoRemoteEntry', { name })
-      return
-    }
-    // ★ 状态由 `catalogEntryState` 统一判定：它是纯函数、有测试。
-    //   界面**不自己**拼"要不要 overwrite"——那正是"更新/替换"这类动作
-    //   容易写错的地方（漏了 overwrite 会被拒，多加了会覆盖不该覆盖的东西）。
-    const state = catalogEntryState(
-      $skills.find((s) => s.name === entry.name),
-      { name: entry.name, version: entry.version },
-    )
-    void runInstall(() =>
-      installRemoteEntry({
-        name: entry.name,
-        // 远端目录给的是 SKILL.md 的正文；空的话服务端会拒绝并说清楚
-        body: entry.content ?? '',
-        // ★ 支持文件要一起交下去（少了它技能是坏的，而且坏得很安静）
-        ...(entry.files ? { files: entry.files } : {}),
-        version: entry.version,
-        // ★ 溯源：用目录给的**原始来源**（`github:owner/repo@ref:dir`），
-        //   而不是 `remote:…`。远端是中转，不是出处——落库记录要指回上游。
-        sourceRef: entry.sourceRef ?? `remote:${entry.name}@${entry.version ?? 'unknown'}`,
-        ...(state.needsOverwrite || overwrite ? { overwrite: true } : {}),
-      }),
-    )
-  }
-
-  /**
-   * 从「本地清单」装一条。
-   *
-   * ★ 清单给的是**安装方法**（url / path），不是内容——所以这里走的是**老路**
-   *   `installFromPathOrUrl`，由 daemon 现去取。与远端目录那条（内容已抓好、
-   *   走 payload 路）是两条不同的路，只是最终都落到同一个安装接口。
-   *
-   * ★ 状态同样由 `catalogEntryState` 判：清单里**没有版本号**，所以传 `version: null`
-   *   ——本地有同名时它给出「替换」并要求 overwrite，本地没有时是「安装」。
-   *   界面不自己拼"要不要 overwrite"（那正是最容易写错的地方）。
-   */
-  function installFromList(entry: SkillListEntry): void {
-    const state = catalogEntryState($skills.find((s) => s.name === entry.name), {
-      name: entry.name,
-      version: null,
-    })
-    void runInstall(() =>
-      installFromPathOrUrl({
-        kind: entry.source.kind,
-        value: entry.source.value,
-        ...(state.needsOverwrite || overwrite ? { overwrite: true } : {}),
-      }),
-    )
-  }
-
-  /**
-   * 取安装清单。
-   *
-   * ★★ D460（使用者定调）：「切换到页面只去远端拿一次……多一个刷新按钮，用户点了才刷新」。
-   *   · 进技能页时取**一次**（`onMount`），页签之间来回切**不再取**；
-   *   · 表头那颗「刷新」是唯一的重取入口（`refresh: true` ⇒ daemon 绕过缓存再取一次）。
-   * 为什么不能"每次切页签都取"：清单现在来自 GitHub，一次请求就是一次网络往返——
-   * 页签是“看”的动作，不该顺带发请求。
-   *
-   * ⚠️ 取失败时**不渲染表**，只显示一行说明（`skillListError`），并保留「刷新」让人重试：
-   *   "读不到"与"清单是空的"必须是两件能分开的事。
-   */
-  async function loadSkillListOnce(options: { refresh?: boolean } = {}): Promise<void> {
-    skillListLoading = true
-    skillListError = ''
-    try {
-      skillList = await fetchSkillList(options)
-    } catch (err) {
-      // 取不到（网络 / 地址 / 格式）时 daemon 返回非 2xx——原文带回来显示，不在前端改写。
-      skillListError = err instanceof Error ? err.message : String(err)
-    } finally {
-      skillListLoading = false
-    }
-  }
-
-  /**
-   * ══════════════════════════════════════════════════════════════════
-   * 「本地清单」按 category 分组、可折叠（默认折叠）
-   * ══════════════════════════════════════════════════════════════════
-   *
-   * ★ 类别 id 是清单里的**机器值**（英文，如 `software`）。**先显示哪一组**是
-   *   界面的事，所以顺序写死在这里；**显示名**在词表里（`skills.cat*`，D39）。
-   *   认不出的 id（清单比界面新、加了新类别）排到最后、按字母序，并**原样显示
-   *   那个 id**——显示一个英文 id 好过把它悄悄丢掉。
-   */
-  const CATEGORY_ORDER = [
-    'software',
-    'docs',
-    'slides',
-    /**
-     * ★★ D456（使用者："一个 SKILL 可以在多个类里……你可以根据此特性重新考虑分类"）：
-     *   **视觉与品牌**单独成组。原来 `canvas-design`（海报/封面/信息图）与
-     *   `brand-guidelines`（品牌规范）挤在「写作、创意 & 媒体」里，`theme-factory`
-     *   （配色主题）挤在「幻灯片」里——三条都是"给产物套视觉规范"，却因为产物不同
-     *   分在三处。**有了多组归属**之后它们可以同时出现在自己真正的归属和产物组里。
-     */
-    'visual',
-    'research',
-    'planning',
-    'persona',
-    'writing',
-    'security',
-    'other',
-  ]
-  // ⚠️ 写成 `as const`（与上面 `DIR_TOOL_KEYS` 同一做法）：`tx` 只接受词表里**真的有**
-  //    的键（字面量联合），`Record<string, string>` 会退化成 `string` 而被它拒。
-  const CATEGORY_KEYS = {
-    software: 'skills.catSoftware',
-    docs: 'skills.catDocs',
-    slides: 'skills.catSlides',
-    visual: 'skills.catVisual',
-    research: 'skills.catResearch',
-    planning: 'skills.catPlanning',
-    persona: 'skills.catPersona',
-    writing: 'skills.catWriting',
-    security: 'skills.catSecurity',
-    other: 'skills.catOther',
-  } as const
-  function catLabel(id: string): string {
-    const key = CATEGORY_KEYS[id as keyof typeof CATEGORY_KEYS]
-    return key ? tx(key) : id
-  }
-
-  interface SkillGroup {
-    id: string
-    entries: SkillListEntry[]
-  }
-
-  /**
-   * 把清单条目按 `categories` 分组，按 `CATEGORY_ORDER` 排、未知的垫底。
-   *
-   * ★★ D456：一条条目**可以进多个组**（`pptx` 既是 Office 格式、又是演示产物）。
-   *   同一条在几个组里就出现几次——这是事实，不是重复。
-   *   ⚠️ D457（使用者："不用写「也在：🎨 视觉与品牌」，没必要"）：条目上**不**标
-   *   别的组名。两处同样是同一份 `$skills` 算出来的状态，按钮也一样；多一行小字
-   *   只是把"它属于几个组"这件事又说一遍，而分组标题已经说清了。
-   *
-   * ⚠️ 组内顺序 = 清单里的顺序（`entries` 是原数组），所以"某条在每组里排第几"
-   *   由清单自己决定，不在这里排序。
-   */
-  function groupSkillList(entries: SkillListEntry[]): SkillGroup[] {
-    const byCat = new Map<string, SkillListEntry[]>()
-    for (const e of entries) {
-      for (const cat of e.categories) {
-        const list = byCat.get(cat)
-        if (list) list.push(e)
-        else byCat.set(cat, [e])
-      }
-    }
-    const known = CATEGORY_ORDER.filter((c) => byCat.has(c))
-    const unknown = [...byCat.keys()].filter((c) => !CATEGORY_ORDER.includes(c)).sort()
-    return [...known, ...unknown].map((id) => ({ id, entries: byCat.get(id)! }))
-  }
-
-  /**
-   * 哪几组是展开的——**默认全折叠**（空对象）。
-   *
-   * ⚠️ 这一页是 **legacy 反应式**（用 `let` + `$:`，没有 runes）：改这个对象要
-   *    **整体重新赋值**（`{ ...openCats, [id]: … }`）才会触发重渲染，就地改属性
-   *    不会。这也是它写成对象而不是 `Set` 的原因（`Set` 就地增删同样不触发）。
-   */
-  let openCats: Record<string, boolean> = {}
-  function toggleCat(id: string): void {
-    openCats = { ...openCats, [id]: !openCats[id] }
-  }
-  $: skillGroups = groupSkillList(skillList?.entries ?? [])
 
   /**
    * 卸载一条 skill（D38）。
@@ -499,17 +174,6 @@
     }
   }
 
-  function openPanel(): void {
-    panelOpen = true
-    resetFeedback()
-    // 打开时顺手拉一次目录：远端可能没起、或者刚登录，看到的应当是当下的状态
-    if (!isLoggedIn() || $remoteCatalog === null) void refreshRemote()
-  }
-
-  function closePanel(): void {
-    panelOpen = false
-  }
-
   /**
    * 顶栏那一排动作（机制见 `lib/page-actions.ts`）。
    *
@@ -517,12 +181,8 @@
    * ⚠️ 卸载时收回来（登记里存的是抓着这一页状态的闭包）。顶栏读的时候本来就按
    *    视图名过滤，所以这不是"防残留"，是"不留着不用"。
    *
-   * ★ 两个按钮的权重是有讲究的：**安装是这一页的主线**（`primary`），刷新是配套动作
-   *   （`secondary`）——原来它们挤在 `view-head` 里全是一个样子。
-   *
-   * ⚠️ 2026-10：原来还有一个「设置」按钮（打开"本地技能目录"抽屉）。那个抽屉已随
-   *    "本地技能目录改成显式安装"撤掉——它的功能现在是安装面板里的一个页签
-   *    （「从本地安装」），入口就是本来的「安装」按钮，所以这里不再有第二个按钮。
+   * ★ 2026-12：「安装」主操作随安装面板一起搬到**独立一页**（`Install.svelte`）——
+   *    这一页只剩管理动作（AI 生成 / 刷新）。
    */
   /** 相对时间的「现在」——每次响应式更新重算一遍。 */
   $: now = Date.now()
@@ -530,19 +190,6 @@
   //   与智能体页一致。原来这里 primary 排在最后，于是"装一个技能"在顶栏里
   //   是最右边那个，而"智能体"那页最主要那个在最左边：同一排按钮，两页两种读法。
   $: setPageActions('skills', [
-    {
-      id: 'install',
-      label: $t('skills.install'),
-      kind: 'primary',
-      icon: 'plus',
-      /**
-       * ⚠️ 面板开着时这个按钮置灰：与智能体页「新建智能体」同一个做法（那边也是
-       *    `disabled: creating`）。它已经开着，再点一次没有意义，而"能点但什么都不
-       *    发生"是最容易让人以为卡片坏了的一种状态。
-       */
-      disabled: panelOpen,
-      onActivate: openPanel,
-    },
     /**
      * ★★ D324：与编排页那颗「AI 生成…」同一个规格（使用者："仿照编排生成者在聊天界面
      *   生成编排的过程"）：生成是**聊出来的**（要来回问几次），所以入口把你送到聊天页，
@@ -580,8 +227,6 @@
    */
   onMount(() => {
     void loadSkills()
-    // ★ D460：安装清单进页取一次（daemon 侧有进程内缓存；切页签不再取）
-    void loadSkillListOnce()
     // ★ D426：「本机目录里的技能」那一段现在就在同一屏（列表下方），所以跟着一起拉
     void loadLocalSkillScan()
     /*
@@ -620,6 +265,18 @@
    */
   /** 正在装哪一条（按钮转圈用）；null = 没有在装。键是那个技能目录（唯一）。 */
   let installingLocal: string | null = null
+  /** 这一段的错误（装失败 / 勾目录失败）：显示在段头下面，错误出现在触发它的地方。 */
+  let dirError = ''
+  /** 正在卸载哪一条（按钮转圈用）；null = 没有在卸。 */
+  let removing: string | null = null
+  /** 正在「更新」的那一条（D429）。与 `removing` 分开：两个动作各自有自己的回执。 */
+  let updating: string | null = null
+  /**
+   * 页面级错误（**卸载 / 更新失败**）。
+   *
+   * 原则：**错误显示在触发它的地方**——卸载 / 更新在列表行上触发 ⇒ 显示在列表上方。
+   */
+  let pageError = ''
 
   /**
    * 这个候选目录的显示名。
@@ -645,27 +302,38 @@
   /**
    * 把这一段里的一条**装进来**（收编一份副本）。
    *
-   * ★ 走的是**与手填路径同一条路**（`installFromPathOrUrl`）——`path` 指向那个技能
-   *   目录，`sourceRef: localdir:<那个技能自己的目录>`（D266：只记根目录时"来源"
-   *   一行只到目录、看不出是其中哪一条）。daemon 那边解析、校验、落库都是同一套，
-   *   所以 name 规则只有一处。
+   * ★ 走的是**与「安装」页同一条路**（`installFromPathOrUrl`，`POST /api/skills/install`）
+   *   ——`path` 指向那个技能目录，`sourceRef: localdir:<那个技能自己的目录>`（D266：
+   *   只记根目录时"来源"一行只到目录、看不出是其中哪一条）。daemon 那边解析、校验、
+   *   落库都是同一套，所以 name 规则只有一处。
    *
    * ★ 装完两件事都要跟着数据走（这个仓库的硬规矩）：库里多了一条 ⇒ 重拉技能列表；
    *   那一条从"可装"里消失 ⇒ 重扫这一段。
+   *
+   * ⚠️ 2026-12：安装面板（那里有结果反馈区）随安装搬到独立一页了。这里没有安装面板
+   *   可写反馈，所以成功用 toast（`describeInstallMessages` 那几段话）、失败写在这一段
+   *   上方（`dirError`，错误显示在触发它的地方）。
    */
   async function installLocal(entry: LocalSkillCandidate): Promise<void> {
     installingLocal = entry.dir
+    dirError = ''
     try {
-      await runInstall(() =>
-        installFromPathOrUrl({
-          kind: 'path',
-          value: entry.dir,
-          name: entry.name,
-          sourceRef: entry.sourceRef,
-          ...(overwrite ? { overwrite: true } : {}),
-        }),
+      const result = await installFromPathOrUrl({
+        kind: 'path',
+        value: entry.dir,
+        name: entry.name,
+        sourceRef: entry.sourceRef,
+      })
+      const messages = describeInstallMessages(result)
+      showToast(
+        messages.length > 0
+          ? messages.map((m) => renderInstallMessage(m, (id, params) => tx(id, params))).join('')
+          : tx('install.noChange'),
       )
+      await loadSkills()
       await loadLocalSkillScan()
+    } catch (err) {
+      dirError = err instanceof Error ? err.message : String(err)
     } finally {
       installingLocal = null
     }
@@ -689,25 +357,13 @@
       })
       await loadLocalSkillScan()
     } catch (err) {
-      // 服务端的原话照给（不认识的 id 那句由它说，界面不自己编）
-      errorMessage = err instanceof Error ? err.message : String(err)
+      // 服务端的原话照给（不认识的 id 那句由它说，界面不自己编）——写在这一段上方
+      dirError = err instanceof Error ? err.message : String(err)
     }
   }
 
-  /**
-   * Esc 关掉那个浮层。
-   *
-   * ★ 这里现在只剩**安装面板**：设置抽屉（本地技能目录）随"改成显式安装"撤掉了。
-   *   面板本身就是"按返回就回去"的普通界面，但 Esc 照旧关掉它——这一页上 Esc
-   *   一向就是"退出当前这件事"。
-   */
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return
-    if (panelOpen) closePanel()
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
 
 <!--
   ★★ D222（使用者要求删掉）：「技能是执行者干活时参考的资料包：正文（SKILL.md） + 支持文件。
@@ -728,446 +384,6 @@
 {/if}
 
 
-<!--
-  ══════════════════════════════════════════════════════════════════
-  安装面板：主区**就地**显示（2026-10，不再是右侧抽屉）
-  ══════════════════════════════════════════════════════════════════
-
-  使用者报的是"安装是个弹框"，要的是与智能体页「新建智能体」同一种行为：**主区换
-  成表单**。所以这里用 `{#if panelOpen} … {:else} …列表… {/if}`——面板取代列表，
-  而不是浮在它上面。
-
-  ⚠️ 与真正的对话框（`.drawer` / `.modal`）的差别不只是位置：
-     · 没有遮罩、没有 `role="dialog"` / `aria-modal`——**底色之后的东西没有被挡住**，
-       读屏器也不该被告诉"这里有个模态框"（那会让它把后面的列表当成不可达）；
-     · 它随着页面滚，不贴视口（`position` 不是 fixed）——它现在就是主区的内容；
-     · 唯一的"怎么回去"是头部那个**一直可见**的「← 返回技能列表」
-       （`.back-to-list` 那个全局 class 只在窄屏才显示，这里不能用它）。
--->
-<!--
-  ★★ D244（使用者："『安装技能』也算『新建视图』"）：这一块原来是 ⑤ 设置面板
-  （`.main-panel` + 底栏主操作），现在是 **④ 新建视图** 的骨架——与新建任务 /
-  新建智能体 / 新建编排同款：
-    `detail-head`（标题 + **栏头右侧的主操作**）＋ `pane-body`（页签与表单）。
-  「← 返回技能列表」挪进标题块里（`panel-back` 那个类仍然用：它**一直可见**，
-  `.back-to-list` 只在窄屏显示，这一块把列表换掉了，不能用它）。
--->
-{#if panelOpen}
-  <section class="pane detail-pane" aria-label={$t('skills.install')} data-skills-install>
-    <header class="detail-head">
-      <div class="detail-head-main">
-        <!--
-          ★ 2026-11（D247）：返回按钮与标题**同一行**（按钮在左、标题在右）。
-          原来是"返回一行、标题一行"（返回塞进 `.detail-sub` 里、用内联 margin 撑开）——
-          使用者指着编排那一页说了同一个毛病：「『返回编排』的下面是智能体名字，
-          应该是在右边」。那一页的修法是 `.head-nav` + `.head-text`（在 `app.css`），
-          这一页照同一份用，不再各写各的。
-        -->
-        <div class="head-nav">
-          <button type="button" class="btn btn--ghost btn--sm panel-back" onclick={closePanel}
-            >{$t('skills.backToList')}</button
-          >
-          <div class="head-text">
-            <h2>{$t('skills.install')}</h2>
-          </div>
-        </div>
-      </div>
-      <div class="detail-actions">
-        <!--
-          主操作在**栏头右侧**（D244）：只有「从路径 / GitHub」那一档有那颗按钮；
-          其余三档（目录 / 远端 / 清单）都是"逐条装"，主操作在每行上，栏头不放东西。
-        -->
-        {#if tab === 'path'}
-          <button
-            type="button"
-            class="btn btn--primary"
-            data-skills-install-submit
-            disabled={busy}
-            onclick={submitPath}
-          >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
-        {/if}
-        <button type="button" class="btn btn--ghost" onclick={closePanel}>
-          {$t('common.cancel')}
-        </button>
-      </div>
-    </header>
-
-    <div class="pane-body detail-scroll">
-    <div class="tabs">
-      <button
-        type="button"
-        class={tab === 'path' ? 'tab active' : 'tab'}
-        onclick={() => {
-          tab = 'path'
-          resetFeedback()
-        }}
-      >
-        {$t('skills.tabPath')}
-      </button>
-      <button
-        type="button"
-        class={tab === 'remote' ? 'tab active' : 'tab'}
-        onclick={() => {
-          tab = 'remote'
-          resetFeedback()
-          void refreshRemote()
-        }}
-      >
-        {$t('skills.tabRemote')}
-      </button>
-      <button
-        type="button"
-        class={tab === 'list' ? 'tab active' : 'tab'}
-        onclick={() => {
-          tab = 'list'
-          resetFeedback()
-          // ★ D460：切页签**不取**（进页时已经取过一次，daemon 侧也有缓存）；
-          //   要新的内容点表头那颗「刷新」。
-
-        }}
-      >
-        {$t('skills.tabList')}
-      </button>
-    </div>
-
-    {#if tab === 'path'}
-      <div class="field">
-        <label for="skill-source">{$t('skills.pathLabel')}</label>
-        <input
-          id="skill-source"
-          bind:value={sourceInput}
-          placeholder={$t('skills.sourcePlaceholder')}
-          onkeydown={(e) => e.key === 'Enter' && submitPath()}
-        />
-        <p class="faint fs-xs">
-          {$t('skills.pathHintBefore')}<strong>{$t('skills.pathHintStrong')}</strong>{$t('skills.pathHintMid')}<strong>{$t('skills.pathHintSupportStrong')}</strong>{$t('skills.pathHintAfter')}
-        </p>
-      </div>
-
-      <div class="field">
-        <label for="skill-name">{$t('skills.nameLabel')}</label>
-        <input id="skill-name" bind:value={nameInput} placeholder="my-skill" />
-      </div>
-    {:else if tab === 'remote'}
-      <div class="field">
-        {#if $remoteError}
-          <div class="notice bad">
-            <!-- ⚠️ 曾经这里写的是 `{#if remoteError}`（**裸的 store 对象**，恒为真）：
-                 于是这条"远端不可用"**无条件**显示，冒号后面还空着（因为压根没有错误）
-                 ——使用者明明已经把远端起起来了，却一直被告知"远端不可用"
-                 （2026-10 使用者报的就是这个）。同一处的 `{:else if !remoteError …}`
-                 让下面的空态**永远走不到**，中间那个"未登录"分支也成了死代码。
-                 改成订阅值（`$remoteError`）之后三个状态才真的分开。
-                 ⚠️ 机器检查：`tests/web-template-stores.test.ts` 会抓这类裸用。 -->
-            {$t('skills.remoteUnavailable', { error: $remoteError })}
-            <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-              {$t('skills.remoteDownBefore')}<strong>{$t('skills.remoteDownStrong')}</strong>{$t('skills.remoteDownAfter')}
-            </p>
-          </div>
-        {:else if !isLoggedIn()}
-          <div class="notice warn">
-            {$t('skills.notSignedIn')}
-            <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-              {$t('skills.notSignedInHint')}
-            </p>
-          </div>
-        {/if}
-
-        {#if $remoteCatalog && $remoteCatalog.skills.length > 0}
-          <!-- ★ 目录里是**精选推荐**（2026-10）：来源由维护者在远端核过，每条都
-               带着**原始 GitHub 来源**（下面那一格），装的时候落库记录也指回上游。
-               所以这一页签不是"谁都能往里投稿的目录"，是"平台挑过的几条"。
-               ⚠️ D428：原来这里还有一行 `skills.remotePickedNote` 把这句再说给使用者听，
-                 删——表格里本来就有「来源」那一列。 -->
-          <Table
-            tableClass="table--tight"
-            columns={[
-              { label: $t('skills.colName') },
-              { label: $t('skills.colSource') },
-              { label: $t('skills.colVersion') },
-              { label: $t('skills.colSummary') },
-              { label: '', ariaLabel: $t('skills.colActions') },
-            ]}
-          >
-            {#snippet rows()}
-              {#each $remoteCatalog.skills as s (s.name)}
-                  {@const local = $skills.find((x) => x.name === s.name)}
-                  {@const state = catalogEntryState(local, { name: s.name, version: s.version })}
-                  <tr>
-                    <td>
-                      <code>{s.name}</code>
-                      <!-- ★ D236：清单里那句中文标题只作措辞展示（技能名就是上面那个）。
-                           「内容不完整」也必须在**装之前**看得见（2026-10）：
-                           维护者可以在清单里声明 exclude（仓库里混着营销素材/测试产物
-                           时用得上）。装了的东西少了零件而界面上不说，正是这个仓库
-                           最防的那种失败：跑起来才发现少东西。
-                           全文在 title 里，行内只说个数。 -->
-                      {#if s.title}<div class="faint fs-xs">{s.title}</div>{/if}
-                      {#if s.excluded && s.excluded.length > 0}
-                        <div
-                          class="warn fs-xs"
-                          title={s.excluded.join('\n')}
-                        >{$t('skills.remoteIncomplete', { count: s.excluded.length })}</div>
-                      {/if}
-                    </td>
-                    <td>
-                      <!-- ★ 来源列（D69.6）：`github:…` 来源标识放这里，不塞在技能列
-                           ——与主表同一布局。这张表是精选推荐，来源必须看得见。 -->
-                      {#if s.sourceRef}
-                        <SourceRef value={s.sourceRef} />
-                      {/if}
-                    </td>
-                    <td class="faint fs-xs">{s.version ? `v${s.version}` : $t('common.noVersion')}</td>
-                    <td class="faint fs-xs">
-                      {s.summary}
-                      <!-- ⚠️ 装完还得自己配的东西必须**在装之前**说：装完才发现不能用，
-                           比不推荐更糟（如 firecrawl 那一类要 API key）。 -->
-                      {#if s.needs}
-                        <div class="warn fs-xs">{s.needs}</div>
-                      {/if}
-                    </td>
-                    <td>
-                      <!-- ★★ D452：与「本地清单」那张表同一处置——「本地」版本列删掉，
-                           要不要装/更新只由 `catalogEntryState` 这一处说。 -->
-                      <button
-                        type="button"
-                        class={state.action === 'update' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
-                        disabled={busy || state.disabled}
-                        title={$t(state.hintId, state.hintParams)}
-                        onclick={() => installFromCatalog(s.name)}
-                      >
-                        {$t(state.labelId, state.labelParams)}
-                      </button>
-                    </td>
-                    <!-- 2026-10（紧凑性）：原来每条 skill 在数据行之下还有一整行
-                         状态提示（colspan=5），与按钮的 `title` 是同一句话——删掉，
-                         悬停按钮仍能看到同样的说明。 -->
-                  </tr>
-            {/each}
-            {/snippet}
-          </Table>
-        {:else if !$remoteError && isLoggedIn()}
-          <!-- ★ 空态（2026-10）：`server.ts` 那条注释早就写着"目录可以为空，界面
-               要有对应的空态——'目录里什么都没有'是一句真话"，而这张表一直只是
-               渲染出一个空 `<tbody>`：一句话都没有，看起来像界面坏了。
-               ⚠️ 与上面两种状态**必须分开**：远端不可用是"没拉到"，未登录是"没问到"，
-               这里是"问到了，目录里现在没有条目"——三者的下一步完全不同。 -->
-          <div class="empty">
-            <strong>{$t('skills.remoteEmpty')}</strong>
-            {$t('skills.remoteEmptyHint')}
-          </div>
-        {/if}
-      </div>
-    {:else}
-      <!-- 本地清单：读的是 daemon 自带的一份「安装方法」JSON（可编辑）。
-           ★ 与远端目录不同，这里**不需要**远端服务 / 同步工具 / 登录。 -->
-      <div class="field">
-        <!--
-          ★★ D460：这颗「刷新」是**唯一**的重取入口（切页签不取；daemon 侧一个进程
-          只取一次，除非刷新）。取失败时它照样在，所以它同时是"重试"的入口。
-          ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……
-          这些说明文字"）：那一句**删掉了**——清单从哪来不是使用者要读的信息。
-        -->
-        <div class="field-row list-toolbar">
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            disabled={skillListLoading}
-            data-refresh-list
-            onclick={() => void loadSkillListOnce({ refresh: true })}
-          >
-            {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
-          </button>
-        </div>
-        {#if skillListError}
-          <!-- ★ 清单**本身**坏掉（读不了 / 不是 JSON / 顶层格式不对）时 daemon 返回
-               非 2xx。那是一处配置错误，必须把原文显示出来，而不是给一张空表——
-               空表会让使用者以为"清单里就是没有东西"。 -->
-          <div class="notice bad">
-            {$t('skills.listLoadFailed', { error: skillListError })}
-          </div>
-        {:else if skillListLoading && skillList === null}
-          <div class="skeleton"></div>
-        {:else if skillList}
-          {#if skillList.entries.length > 0}
-            <Table
-              tableClass="table--tight"
-              columns={[
-                { label: $t('skills.colName') },
-                { label: $t('skills.colSource') },
-                { label: $t('skills.colSummary') },
-                { label: '', ariaLabel: $t('skills.colActions') },
-              ]}
-            >
-              {#snippet rows()}
-                <!-- 按类别分组、每组一个可折叠的标题行（默认折叠）。`skillGroups`
-                     是 `$:` 响应式的，`null` 不收窄也没关系（它不是 null）。 -->
-                {#each skillGroups as group (group.id)}
-                  <tr class="cat-row">
-                    <td colspan="4">
-                      <!-- 整行一个**真按钮**：tab 能到、读屏器能读、`aria-expanded`
-                           报折叠状态——与表格的 `ExpandToggle`、`FoldSection` 同一纪律。 -->
-                      <button
-                        type="button"
-                        class="cat-toggle"
-                        aria-expanded={openCats[group.id] ?? false}
-                        onclick={() => toggleCat(group.id)}
-                      >
-                        <span class="chevron" aria-hidden="true">{openCats[group.id] ? '▾' : '▸'}</span>
-                        <span class="cat-label">{catLabel(group.id)}</span>
-                        <span class="faint fs-xs cat-count">{group.entries.length}</span>
-                      </button>
-                    </td>
-                  </tr>
-                  {#if openCats[group.id]}
-                    {#each group.entries as e (e.name)}
-                      {@const local = $skills.find((x) => x.name === e.name)}
-                      {@const state = catalogEntryState(local, { name: e.name, version: null })}
-                      <tr>
-                        <td>
-                          <!--
-                            ★★ D452（使用者："名字重复，比如 frontend-design 下面还有一个
-                               frontend-design"）：这里原来有两行——`<code>{e.name}</code>`
-                               加一行 `<div>{e.name}</div>`。它是 D236 那次改名的**残留**：
-                               改名之前第一行是 `e.slug`（机器名）、第二行是 `e.name`（中文标题），
-                               两次合并成同一个 `name` 之后，两行就成了同一个值印两遍。
-                            删掉第二行，不拿别的字段顶上：清单里那条中文标题**根本到不了界面**
-                              （`skill-list.ts` 的 `toEntry` 只把 URL/path 推出来的机器名交给前端），
-                              所以这里没有"本该显示什么"可补——要显示中文标题属于另一个决定。
-                          -->
-                          <code>{e.name}</code>
-                        </td>
-                        <td>
-                          <!-- ★ 来源是**安装方法**本身（GitHub 链接或本地路径），原样显示：
-                               使用者要能核对"我点的这条到底从哪儿装"。长链接单行省略，
-                               全文在 title 里。 -->
-                          <span class="faint fs-xs list-source ellipsis" title={e.source.value}>{e.source.value}</span>
-                        </td>
-                        <td class="faint fs-xs">
-                          {e.summary}
-                          <!-- ⚠️ 装完还得自己配的东西必须**在装之前**说（如某个 API key）。 -->
-                          {#if e.needs}
-                            <div class="warn fs-xs">{e.needs}</div>
-                          {/if}
-                        </td>
-                        <td>
-                          <!-- 按钮上的字与那句说明都由 `catalogEntryState` 给**键**，
-                               所以这里必须用 `$t` 渲染：切语言时这一列要跟着变。
-                               ★★ D452：这一列的「本地」版本列删了（使用者："去掉「本地」列"）。
-                               它和按钮说的是同一件事的两半：`catalogEntryState` 已经按
-                               "装没装 / 版本一样不一样"给出 安装 / 替换 / 更新 / 已是最新
-                               ——再单摆一列"已装 v1.2"，两处迟早会对着同一行说不同的话。 -->
-                          <button
-                            type="button"
-                            class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                            disabled={busy || state.disabled}
-                            title={$t(state.hintId, state.hintParams)}
-                            onclick={() => installFromList(e)}
-                          >
-                            {$t(state.labelId, state.labelParams)}
-                          </button>
-                        </td>
-                      </tr>
-                    {/each}
-                  {/if}
-                {/each}
-              {/snippet}
-            </Table>
-          {:else}
-            <!-- 空态：问到了，清单里现在就是没有条目（与"没取到"是两回事）。 -->
-            <div class="empty">
-              <strong>{$t('skills.listEmpty')}</strong>
-              {$t('skills.listEmptyHint')}
-            </div>
-          {/if}
-
-          {#if skillList.skipped.length > 0}
-            <!-- ★ 明确**没**列出来的条目及原因：静默跳过是这类功能最容易让人困惑的
-                 地方（"我清单里写了 12 条，怎么只有 11 条"）。 -->
-            <p class="warn fs-xs" style="margin-top:var(--sp-2)">
-              {$t('skills.listSkipped', {
-                list: skillList.skipped.map((s) => `${s.path}（${s.reason}）`).join('、'),
-              })}
-            </p>
-          {/if}
-        {/if}
-      </div>
-    {/if}
-
-    <div class="field">
-      <label class="action-chip">
-        <input type="checkbox" bind:checked={overwrite} />
-        {$t('skills.overwriteLabel')}
-      </label>
-      <!-- ⚠️ D461：这里原来有一段 `skills.overwriteHint`（"默认不勾：同名一律拒绝写入……
-           确实要用新版本顶掉旧的才勾上"），按使用者要求删——勾选项自己的名字
-           （「允许替换同名的技能（会覆盖已有那个的内容）」）已经把后果说完了。 -->
-    </div>
-
-    {#if tab === 'path'}
-      <p class="faint fs-xs" style="margin:0">{$t('skills.pathFootHint')}</p>
-    {:else if tab === 'remote'}
-      <p class="faint fs-xs" style="margin:0">{$t('skills.remoteFootHint')}</p>
-    {:else}
-      <!-- ⚠️ D428：这一页签原来还有一行 `skills.listFootHint`（怎么展开分组、按钮在哪、
-           装的时候现去 GitHub 取），删。 -->
-    {/if}
-
-    {#if errorMessage}
-      <div class="notice bad" style="margin-top:var(--sp-3)">
-        <strong>{$t('skills.failedTitle')}</strong>
-        <p style="margin:var(--sp-2) 0 0">{errorMessage}</p>
-        <!-- 错误码认不出来时 `installErrorHintMessage()` 给的是 `null`（= 没有建议
-             可说，词表里也没有一条空词条），所以这里什么都不显示，而不是显示半句。 -->
-        {#if errorHint}<p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{renderInstallMessage(errorHint, (id, params) => $t(id, params))}</p>{/if}
-      </div>
-    {/if}
-
-    {#if result}
-      <div class="notice {result.installed.length > 0 ? 'good' : 'warn'}" style="margin-top:var(--sp-3)">
-        <strong>{result.installed.length > 0 ? $t('skills.installedTitle') : $t('skills.noChangesTitle')}</strong>
-        <!-- 几段话按原顺序拼起来即可（`；` 这些标点已经在各条词条里）。插值里有
-             **列表**（已装的 name、被忽略的文件），由 `renderInstallMessage()`
-             按渲染方语言取 `install.listSeparator` 连接——所以传进去的是 `$t`：
-             分隔符跟着语言走，这几行也才会跟着语言重渲染。 -->
-        <p style="margin:var(--sp-2) 0 0">{#each note as message (message)}{renderInstallMessage(message, (id, params) => $t(id, params))}{/each}</p>
-
-        <!-- ★ 装了什么、什么没装，都要列出来。只说"安装完成"会让使用者以为
-             拿到了完整的技能，而实际可能只装了 SKILL.md。 -->
-        {#if result.included.length > 0}
-          <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-            {$t('skills.includedCount', { count: result.included.length })}
-            {#each result.included as f (f.path)}<code>{f.path}</code>{/each}
-          </p>
-        {/if}
-        {#if result.ignored.length > 0}
-          <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-            {$t('skills.ignoredHeading')}
-            {#each result.ignored as i (i.path)}<code>{i.path}</code>{$t('install.ignoredReason', { reason: i.reason })}{/each}
-          </p>
-        {/if}
-        {#if result.sourceRef}
-          <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{$t('skills.source', { ref: result.sourceRef })}</p>
-        {/if}
-      </div>
-    {/if}
-    </div>
-
-    <!--
-      ★ D244：底栏删掉了——主操作在**栏头**。这一栏里原来只剩下"这一档怎么做"的一句
-      说明（其余三档没有主操作），它挪到正文末尾，与反馈挨着。
-    -->
-    {#if tab !== 'path'}
-      <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-        {#if tab === 'remote'}
-          {$t('skills.remoteFootNote')}
-        {:else}
-          {$t('skills.listFootNote')}
-        {/if}
-      </p>
-    {/if}
-  </section>
-{:else}
 
 <!--
   ★★ D219（使用者选了 B）：**表格页也要有一个头**。
@@ -1398,6 +614,11 @@
           {/each}
         </div>
       </header>
+      {#if dirError}
+        <!-- ★ 装失败 / 勾目录失败写在这里（安装面板搬走后这一段没有了反馈区，
+             错误显示在触发它的地方——段头下面）。 -->
+        <div class="notice bad">{dirError}</div>
+      {/if}
       {#if $loadError['localSkillScan']}
         <!-- ★ 读不到就说读不到：静默给一张空表会让人以为"那几个目录里没有技能" -->
         <div class="notice bad">{$loadError['localSkillScan']}</div>
@@ -1464,7 +685,7 @@
                     <button
                       type="button"
                       class="btn btn--secondary btn--sm"
-                      disabled={busy || installingLocal === entry.dir}
+                      disabled={installingLocal === entry.dir}
                       title={$t('skills.localInstallTitle', { dir: entry.dir })}
                       onclick={() => void installLocal(entry)}
                     >{installingLocal === entry.dir ? $t('skills.installing') : $t('skills.dirInstall')}</button>
@@ -1502,39 +723,15 @@
   </div>
 </section>
 
-{/if}
 
 <style>
   /* 面板的容器（边框 / 圆角 / 头部 / 底部）由全局的 `.main-panel*` 提供
      （见 `packages/ui/src/styles/app.css`，工具页用同一套）。这里只管面板
-     **内部**那几块。 */
-  .tabs {
-    display: flex;
-    gap: var(--sp-1);
-    align-items: center;
-    border-bottom: 1px solid var(--line);
-    margin-bottom: var(--sp-3);
-  }
+     **内部**那几块。
 
-  .tab {
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
-    border-radius: var(--radius-none);
-    padding: var(--sp-2) var(--sp-3);
-    color: var(--text-faint);
-    cursor: pointer;
-    font-size: var(--fs-sm);
-  }
-
-  .tab.active {
-    color: var(--text);
-    border-bottom-color: var(--accent);
-  }
-
-  /* ⚠️ 这里原来还有 `.group` / `.actions` 两条：它们只服务那一块"允许这个 skill
-     触发的动作"的 fieldset（legend + 一排 checkbox）。那块 UI 随 D40 收口整块删掉了
-     ——留着这两条会变成两个**选不中任何元素**的选择器（`svelte-check` 直接报未使用）。 */
+     ⚠️ 2026-12：`.tabs` / `.tab` / `.cat-toggle` / `.cat-row` / `.list-toolbar`
+     那几条（安装面板与本地清单页签专用）随安装面板搬到 `Install.svelte` 了——
+     那页的 style 块里是同一套样式。 */
 
   .action-chip {
     display: flex;
@@ -1544,50 +741,11 @@
     cursor: pointer;
   }
 
-  /* 本地清单的「来源」列：一条 GitHub 链接或本地路径可能很长。单行省略、全文在
-     title 里——列表是用来扫的，一行被撑成十行就扫不动了。 */
-  /**
-   * ★★ D460：清单表头那一行（左边"从哪来"，右边「刷新」）。
-   * 只是摆放：按钮与文字都是全局控件，`space-between` 让刷新贴右缘。
-   */
-  .list-toolbar {
-    justify-content: flex-end;
-    align-items: center;
-    gap: var(--sp-3);
-    margin-bottom: var(--sp-2);
-  }
-
   .list-source {
   /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
     display: inline-block;
     max-width: 20rem;
     vertical-align: bottom;
-  }
-
-  /* 本地清单：类别标题行（可折叠）。整行一个按钮，撑满宽度——点哪儿都行，
-     不用瞄准那个小箭头。 */
-  .cat-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    width: 100%;
-    background: none;
-    border: none;
-    border-radius: var(--radius-none);
-    padding: var(--sp-2) 0;
-    color: var(--text);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-  .cat-toggle:hover { color: var(--accent); }
-  .cat-label { flex: 1; }
-  /* 类别标题行与上面的组、与下面展开出来的行都要分得开：上边框 + 一层底色。
-     底色用 `color-mix` 随主题自适应（与全站的扁平化描边同一套做法）。 */
-  .cat-row td {
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-    border-top: 1px solid var(--line);
   }
 
   /* ── 「本机目录里的技能」（D426：列表下方那一段）── */

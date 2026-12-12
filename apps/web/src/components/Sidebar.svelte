@@ -40,6 +40,8 @@
     { id: 'agents', title: 'shell.navAgents', hint: 'shell.navAgentsHint' },
     // ⚠️ 2026-11（S3）：这里原来是「智能体组」那一项（D70）。组退场 ⇒ 导航项删。
     { id: 'skills', title: 'shell.navSkills', hint: 'shell.navSkillsHint' },
+    // ★ 安装（2026-12，使用者立项）：装技能和智能体的独立一页，排「技能」之后。
+    { id: 'install', title: 'shell.navInstall', hint: 'shell.navInstallHint' },
     // ⚠️ 2026-11（D123）：这里原来还有一项「工具」（D40 的可插拔行动组）。工具包
     //   与动作能力一起退场，页面、视图名、词条都删了。
     // ⚠️ D333：这里原来是「沉淀」那一项（D80 三轮的独立一页，排在工具之下）。

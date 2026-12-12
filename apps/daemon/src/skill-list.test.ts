@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { SKILL_LIST_SCHEMA, defaultSkillListPath, loadSkillList } from './skill-list.ts'
+import { SKILL_LIST_SCHEMA, defaultSkillListPath, fetchSkillList, loadSkillList } from './skill-list.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -251,7 +251,7 @@ describe('★★ D456：一条条目可以属于多个分组', () => {
 
 describe('★ 仓库自带的那份清单本身必须是好的', () => {
   /**
-   * ★ 这条守卫的是**仓库里那份真文件**：它坏了的话，界面上的「从本地清单安装」
+   * ★ 这条守卫的是**仓库里那份真文件**：它坏了的话，界面上的「从清单安装」
    *   会整个变成一块红字，而这在开发时不会有人注意到（只有真去点那个页签才看得见）。
    */
   test('缺省清单能读出来，而且没有一条是坏的', async () => {
@@ -259,7 +259,140 @@ describe('★ 仓库自带的那份清单本身必须是好的', () => {
     assert.ok(result.entries.length > 0, '自带清单不该是空的')
     assert.deepEqual(result.skipped, [], '自带清单里不该有坏条目')
     for (const e of result.entries) {
-      assert.match(e.name, /^[a-z0-9][a-z0-9-]{0,62}$/, `${e.name} 的 name 不合法`)
+      if (e.kind === 'agent') {
+        // ★ v2：智能体条目的名字就是装完之后的名字（名字即身份，D164），
+        //   不走技能名的机器名收敛（中文名是合法的智能体名）
+        assert.ok(e.name.trim().length > 0 && e.name.length <= 100, `${e.name} 的智能体名字不合法`)
+      } else {
+        assert.match(e.name, /^[a-z0-9][a-z0-9-]{0,62}$/, `${e.name} 的 name 不合法`)
+      }
+    }
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// ★★ v2：entity（实体目录）与 kind（skill / agent）
+// ─────────────────────────────────────────────────────────────
+
+describe('★ v2：entity 实体条目（清单同仓的相对路径）', () => {
+  test('★ 清单来自本地文件 ⇒ entity 拼成清单目录下的绝对路径；技能名由目录名算出', async () => {
+    const dir = await makeTempDir('skill-list-entity-file')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([
+          { name: '会议纪要', kind: 'skill', entity: 'skills/meeting-notes' },
+          { name: '写作员', kind: 'agent', entity: 'agents/写作员' },
+        ]),
+        (path) => loadSkillList(path),
+      )
+      const skill = result.entries.find((e) => e.kind === 'skill')
+      const agent = result.entries.find((e) => e.kind === 'agent')
+      // 技能名由目录名收敛（与 url/path 同一规则）
+      assert.equal(skill?.name, 'meeting-notes')
+      assert.equal(skill?.kind, 'skill')
+      assert.deepEqual(skill?.source, {
+        kind: 'path',
+        value: join(dir, 'skills', 'meeting-notes'),
+      })
+      // 智能体名 = 清单声明的 name（装的时候拿包里的 agent.json.name 对账）
+      assert.equal(agent?.name, '写作员')
+      assert.equal(agent?.kind, 'agent')
+      assert.deepEqual(agent?.source, {
+        kind: 'path',
+        value: join(dir, 'agents', '写作员'),
+      })
+      assert.deepEqual(result.skipped, [])
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 清单来自 GitHub raw ⇒ entity 拼成同仓 tree 链接（实体就在清单同仓）', async () => {
+    const url = 'https://raw.githubusercontent.com/cttmayi/agentdeck/main/data/catalog/skills.json'
+    const fetched = await fetchSkillList({
+      url,
+      githubProxy: null,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify(
+            manifest([
+              { name: '会议纪要', kind: 'skill', entity: 'skills/meeting-notes' },
+              { name: '写作员', kind: 'agent', entity: 'agents/写作员' },
+            ]),
+          ),
+          { status: 200 },
+        )) as typeof fetch,
+    })
+    const byName = new Map(fetched.entries.map((e) => [e.name, e]))
+    assert.equal(byName.get('meeting-notes')?.source.kind, 'url')
+    assert.equal(
+      byName.get('meeting-notes')?.source.value,
+      'https://github.com/cttmayi/agentdeck/tree/main/data/catalog/skills/meeting-notes',
+    )
+    assert.equal(
+      byName.get('写作员')?.source.value,
+      'https://github.com/cttmayi/agentdeck/tree/main/data/catalog/agents/写作员',
+    )
+    // entityPath 原样带回（界面「来源」列显示它，而不是长地址）
+    assert.equal(byName.get('meeting-notes')?.entityPath, 'skills/meeting-notes')
+  })
+
+  test('★ 非 raw 地址的清单：entity 条目如实跳过（推导不出安装地址），其余照常', async () => {
+    const url = 'https://example.com/skills.json'
+    const fetched = await fetchSkillList({
+      url,
+      githubProxy: null,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify(
+            manifest([
+              { name: 'ok', url: 'https://github.com/o/r' },
+              { name: '实体', kind: 'skill', entity: 'skills/x' },
+            ]),
+          ),
+          { status: 200 },
+        )) as typeof fetch,
+    })
+    assert.deepEqual(fetched.entries.map((e) => e.name), ['r'])
+    assert.equal(fetched.skipped.length, 1)
+    assert.match(fetched.skipped[0]!.reason, /推导/)
+  })
+
+  test('★ entity / url / path 三个只能给一个；给了两个或零个 ⇒ skipped', async () => {
+    const dir = await makeTempDir('skill-list-entity-exactly-one')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([
+          { name: 'ok', entity: 'skills/x' },
+          { name: '都给', entity: 'skills/x', url: 'https://github.com/o/r' },
+          { name: '都没有' },
+        ]),
+        (path) => loadSkillList(path),
+      )
+      assert.deepEqual(result.entries.map((e) => e.name), ['x'])
+      assert.equal(result.skipped.length, 2)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 智能体条目名字不合法（空 / 超长）⇒ skipped', async () => {
+    const dir = await makeTempDir('skill-list-agent-bad-name')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([
+          { name: '太长了', kind: 'agent', entity: 'agents/x', },
+        ].map((i) => ({ ...i, name: i.name === '太长了' ? '长'.repeat(101) : i.name }))),
+        (path) => loadSkillList(path),
+      )
+      assert.deepEqual(result.entries, [])
+      assert.equal(result.skipped.length, 1)
+      assert.match(result.skipped[0]!.reason, /智能体名字不合法/)
+    } finally {
+      await cleanup(dir)
     }
   })
 })

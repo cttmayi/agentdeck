@@ -62,6 +62,8 @@ export const VIEW_TITLE_KEYS = {
    *   这正是那张表在防止的"页面有几个有两份答案"。
    */
   skills: 'shell.navSkills',
+  // ★ 安装（2026-12，使用者立项）：装技能和智能体的独立一页，排技能之后。
+  install: 'shell.navInstall',
   // ⚠️ 2026-11（D123）：这里原来有一项 `tools`（工具包页的页名），随动作能力退场删。
   //    它同时是一张"页面 → 页名"的表，多一个键就会被 `Record<ViewName, WebTextId>` 拒。
   // ⚠️ D333：这里原来有一项 `crystallize`（沉淀页的页名），随沉淀整条退场删。

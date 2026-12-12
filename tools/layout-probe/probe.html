@@ -4072,172 +4072,154 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
         })()
 
-        const openBtn = [...d().querySelectorAll('button')].find(
-          (b) => b.textContent.trim() === '安装技能',
-        )
-        facts['skills.openButtonFound'] = !!openBtn
-        if (!openBtn) {
-          errors.push('找不到「安装技能」按钮')
-        } else {
-          click(openBtn)
-          // ★ D244：安装技能从 ⑤ 设置面板改成 ④ 新建视图（`.detail-pane` + 栏头主操作）
-          const opened = await until(() => d().querySelector('[data-skills-install]'))
-          if (!opened) errors.push('点了「安装技能」之后主区没有出现新建视图（[data-skills-install]）')
+        // ══════════════ ★ 2026-12：安装独立页（使用者立项）══════════════
+        //
+        // 安装从技能页拆成了**独立一页**（`#/install`，侧栏「安装」，排「技能」之后）：
+        //   · 主结构按"装什么"分两个大页签（技能 / 智能体）——先选装什么，再看从哪装；
+        //   · 技能页签内沿用原来的三个来源子页签（路径/GitHub、远端目录、本地清单）；
+        //   · 智能体页签 = 本地清单的智能体段（首版只有这一条路）。
+        // 原来"技能页里的安装面板"那批判据跟着意图重写：弹框课（在主区、非浮层、
+        // 无遮罩）保留成"安装页也是主区里的普通视图"；"返回列表 / Esc 关闭"随面板
+        // 消失（独立页由侧栏导航，没有可关的东西）。
+        {
+          f.contentWindow.location.hash = '#/install'
+          await until(() => text(d().querySelector('.page-name')) === '安装', 60)
+          await wait(400)
+          facts['install.title'] = need('安装页标题', () => text(d().querySelector('.page-name')))
+          const page = d().querySelector('[data-install]')
+          if (!page) {
+            errors.push('找不到安装页（[data-install]）')
+          } else {
+            publish(false)
+            // ★ 弹框课（2026-10 使用者报"安装是右侧弹框"）的同一意图：主区内容盒里、
+            //   不是浮层、没有遮罩——独立页也是"页面即内容"，不许退回弹框味。
+            facts['install.inMain'] = need('安装页在主区内容盒里（不是弹框）', () => {
+              const main = d().querySelector('.main')
+              if (!main) throw new Error('找不到 .main')
+              const r = page.getBoundingClientRect()
+              const mr = main.getBoundingClientRect()
+              const pos = cs(page).position
+              if (pos === 'fixed' || pos === 'absolute') {
+                throw new Error(`安装页是浮层（position: ${pos}）——弹框的味道又回来了`)
+              }
+              const padLeft = parseFloat(cs(main).paddingLeft) || 0
+              const padRight = parseFloat(cs(main).paddingRight) || 0
+              const dLeft = Math.round(Math.abs(r.left - (mr.left + padLeft)))
+              const dRight = Math.round(Math.abs(r.right - (mr.right - padRight)))
+              if (dLeft > 2 || dRight > 2) {
+                throw new Error(`安装页左右边缘没对齐主区内容盒（左差 ${dLeft}px、右差 ${dRight}px）`)
+              }
+              return true
+            })
+            facts['install.noBackdrop'] = !d().querySelector('.drawer-backdrop')
+            // ★ 大页签：先选**装什么**（技能 / 智能体），默认技能
+            const kindTabs = [...page.querySelectorAll('.tabs')][0] ?? null
+            facts['install.kindTabCount'] = kindTabs ? kindTabs.querySelectorAll('.tab').length : -1
+            if (!kindTabs || kindTabs.querySelectorAll('.tab').length !== 2) {
+              errors.push('安装页大页签应该恰好两个（技能 / 智能体）')
+            }
+            facts['install.skillTabActiveFirst'] = need('默认停在「技能」大页签', () => {
+              const first = kindTabs?.querySelector('.tab')
+              if (!first || !first.classList.contains('active')) {
+                throw new Error('大页签第一颗（技能）应该默认激活')
+              }
+              return text(first)
+            })
+            // ★ 技能页签：三个来源子页签（路径/GitHub、远端目录、本地清单）
+            const skillTabs = [...page.querySelectorAll('.tabs')][1] ?? null
+            facts['install.sourceTabCount'] = skillTabs
+              ? skillTabs.querySelectorAll('.tab').length
+              : -1
+            if (!skillTabs || skillTabs.querySelectorAll('.tab').length !== 3) {
+              errors.push('技能页签里应该有 3 个来源子页签（路径/GitHub、远端目录、本地清单）')
+            }
+            // ★ 2026-12（使用者拍板）：清单排第一、作为默认页签。
+            facts['install.listTabActiveFirst'] = need('默认停在「从清单安装」子页签', () => {
+              const first = skillTabs?.querySelector('.tab')
+              if (!first || !first.classList.contains('active')) {
+                throw new Error('第一个子页签（从清单安装）应该默认激活')
+              }
+              return text(first)
+            })
+            // ★ 主操作（「检查并安装」）在**路径**子页签里——这一页没有栏头，
+            //   主操作跟着表单走（"主操作必须看得见"的意图不变，位置变了）
+            // ★ 主操作在**路径/GitHub**子页签里（默认页签是清单，先切过去再量）
+            const pathTabBtn = [...(skillTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
+              /路径/.test(text(b)),
+            )
+            if (pathTabBtn) {
+              click(pathTabBtn)
+              await wait(300)
+            }
+            facts['install.submitVisible'] = need('主操作「检查并安装」可见', () => {
+              const btn = page.querySelector('[data-install-submit]')
+              if (!btn) throw new Error('找不到主操作（[data-install-submit]）')
+              if (btn.getBoundingClientRect().width <= 0) {
+                throw new Error('主操作不可见（宽度为 0）')
+              }
+              return text(btn)
+            })
+            // ══════════════ 远端目录子页签的状态链（2026-10 使用者报过的那条）══════════════
+            // 与旧面板同一条判据、同一个环境无关的写法：四种状态（远端不可用 / 未登录 /
+            // 目录为空 / 表）至少有一种在渲染；「远端不可用」出现时冒号后必须有真实错误。
+            const remoteTabBtn = [...(skillTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
+              /远端/.test(text(b)),
+            )
+            if (!remoteTabBtn) {
+              errors.push('技能页签里找不到「远端目录」子页签')
+            } else {
+              click(remoteTabBtn)
+              await wait(600)
+              facts['install.remoteUnavailableLabel'] = need(
+                '「远端不可用」那句提示（出现时冒号后必须有真实错误）',
+                () => {
+                  const bad = page.querySelector('.notice.bad')
+                  if (!bad) return '(没有出现，正常)'
+                  const hint = bad.querySelector('p')
+                  const label = (text(bad) || '').replace(hint ? text(hint) || '' : '', '').trim()
+                  if (!/：\s*\S/.test(label)) {
+                    throw new Error(
+                      `冒号后面没有错误文字（渲染成「${label}」）——这正是 2026-10 那个 bug：` +
+                        '裸用 store（`{#if remoteError}`）让这条提示无条件显示',
+                    )
+                  }
+                  return label.slice(0, 80)
+                },
+              )
+              facts['install.remoteStates'] = need(
+                '远端目录页签的状态（四种里至少有一种在渲染）',
+                () => {
+                  const states = ['.notice.bad', '.notice.warn', '.empty', 'table'].filter(
+                    (sel) => page.querySelector(sel) !== null,
+                  )
+                  if (states.length === 0) {
+                    throw new Error('四种状态一个都没渲染（远端不可用 / 未登录 / 目录为空 / 表）')
+                  }
+                  return states.join('+')
+                },
+              )
+            }
+            // ★ 智能体大页签：切过去必须有一个落脚点（清单表 / 空态 / 取不到的红字都算
+            //   ——探针环境可能取不到清单，钉死某一种会把环境差异当失败）
+            const agentsTabBtn = [...(kindTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
+              /智能体/.test(text(b)),
+            )
+            if (!agentsTabBtn) {
+              errors.push('安装页找不到「智能体」大页签')
+            } else {
+              click(agentsTabBtn)
+              await wait(400)
+              facts['install.agentsLanding'] = need('智能体大页签有落脚点', () => {
+                const landing = page.querySelector('.notice.bad, .skeleton, table, .empty')
+                if (!landing) {
+                  throw new Error('智能体大页签一片空白（清单取不到也该有红字/空态）')
+                }
+                return landing.className || landing.tagName
+              })
+            }
+          }
         }
 
-        const panel = d().querySelector('[data-skills-install]')
-        if (panel) {
-          // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
-          publish(false)
-          // ══════════════ ★ 2026-10：安装面板在主区里，不是弹框 ══════════════
-          //
-          // 使用者报的是"技能和工具的安装都是右侧弹框"，要的是与智能体页
-          // 「新建智能体」同一种行为：**主区换成表单**。所以这里量的不是"在不在
-          // 右边"，而是三件事：
-          //   ① 它是 `.main` 内容区里的一块（左右边缘对齐主区的内容盒）；
-          //   ② 它**不是**浮层（`position` 不是 fixed/absolute、没有遮罩）；
-          //   ③ 它**取代**列表（表格不在 DOM 里），而不是被推到视口外。
-          facts['skills.panelClass'] = panel.className.replace(/ svelte-\w+/, '')
-          facts['skills.panelInMain'] = need('面板在主区内容盒里', () => {
-            const main = d().querySelector('.main')
-            if (!main) throw new Error('找不到 .main')
-            const r = panel.getBoundingClientRect()
-            const mr = main.getBoundingClientRect()
-            const padRight = parseFloat(cs(main).paddingRight) || 0
-            const padLeft = parseFloat(cs(main).paddingLeft) || 0
-            const pos = cs(panel).position
-            if (pos === 'fixed' || pos === 'absolute') {
-              throw new Error(`面板是浮层（position: ${pos}）——弹框的味道又回来了`)
-            }
-            const dLeft = Math.round(Math.abs(r.left - (mr.left + padLeft)))
-            const dRight = Math.round(Math.abs(r.right - (mr.right - padRight)))
-            if (dLeft > 2 || dRight > 2) {
-              throw new Error(`面板左右边缘没对齐主区内容盒（左差 ${dLeft}px、右差 ${dRight}px）`)
-            }
-            return true
-          })
-          facts['skills.panelNoBackdrop'] = !d().querySelector('.drawer-backdrop')
-          // 列表是被"换掉"的，不是被推走：面板开着时表格**不在 DOM 里**
-          facts['skills.panelReplacesList'] = !d().querySelector('.main table')
-          facts['skills.panelBackLabel'] = need('返回入口文案', () =>
-            text(panel.querySelector('.panel-back')),
-          )
-          facts['skills.panelBackVisible'] = need('返回入口可见', () => {
-            const back = panel.querySelector('.panel-back')
-            if (!back) throw new Error('面板头部没有返回入口（列表被换掉了，它是唯一的路）')
-            // ⚠️ 判据取**真实盒子**：`.back-to-list` 那个全局 class 在宽屏是
-            //    `display:none`，抄错一个 class 就会得到一个"看着有、其实不可见"的返回
-            return back.getBoundingClientRect().width > 0
-          })
-          // ★ D244：主操作在**栏头**（`[data-skills-install-submit]`），底栏已删
-          facts['skills.footButtonText'] = need('主操作（栏头）', () =>
-            text(panel.querySelector('[data-skills-install-submit]')),
-          )
-          /**
-           * ★★ D177（B 案）：技能安装面板是族 1（`.main-panel` + 底栏）。
-           *   量的是**位置**：主操作在底栏、栏头只有返回。
-           *   ⚠️ 底栏那颗按钮没写变体（`<button type="submit">`）——按界面看到的重量算，
-           *      它**就是** primary（`app.css` 基类给 accent 底色）；按写法算会漏掉它。
-           */
-          facts['skills.panelActions'] = {
-            ...panelActionPlace(panel),
-            返回在标题左边: backBesideTitle(panel, '.detail-head .panel-back', '.detail-head h2'),
-          }
-          facts['skills.tabCount'] = panel.querySelectorAll('.tab').length
-          // 页签条里那个和面板头重复的「关闭」应当已经删掉
-          facts['skills.duplicateCloseInTabs'] = !!panel.querySelector('.tabs .close') // probe-allow-retired：这是"重复的关闭键"缺陷断言，查不到才正常
-
-          // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
-          publish(false)
-          // ══════════════ 远端目录页签的**状态链**（2026-10 使用者报过的那条）══════════════
-          //
-          // 报的原话：「安装 skill，提示『远端不可用』，我明确已经启动 remote 了」。
-          // 根因在模板里：`{#if remoteError}` 写的是**裸的 store 对象**（恒为真），
-          // 于是这条"远端不可用"**无条件**显示、冒号后面还空着（因为压根没有错误），
-          // 同时把"未登录"和"目录里没有条目"两个状态都挤掉了。
-          //
-          // 两条判据刻意做成**与环境无关**（远端在不在、有没有登录都成立）：
-          //   · 出现了「远端不可用」⇒ 冒号后面必须有**真实的错误文字**（不许空着）
-          //   · 这个页签不许一片空白 ⇒ 四种状态里必须有一种在渲染
-          const remoteTabBtn = [...panel.querySelectorAll('.tab')].find((b) =>
-            /远端/.test(b.textContent),
-          )
-          if (!remoteTabBtn) {
-            errors.push('安装面板里找不到「远端目录」页签')
-          } else {
-            click(remoteTabBtn)
-            await wait(600)
-            // ★ 判据一：**出现了**那句提示，冒号后面就必须有真实的错误文字。
-            //   它没出现也是正常（远端在跑、目录拉到了）——所以这条判据是
-            //   "如果出现就不许空着"，与环境无关。
-            facts['skills.remoteUnavailableLabel'] = need(
-              '「远端不可用」那句提示（出现时冒号后必须有真实错误）',
-              () => {
-                const bad = panel.querySelector('.notice.bad')
-                if (!bad) return '(没有出现，正常)'
-                // 那句话 = 提示块的文字减去下面那段说明（说明里也有地址和括号，
-                // 直接对整块做正则会**被它救活**，于是这条检查永远绿）
-                const hint = bad.querySelector('p')
-                const label = (text(bad) || '').replace(hint ? text(hint) || '' : '', '').trim()
-                if (!/：\s*\S/.test(label)) {
-                  throw new Error(
-                    `冒号后面没有错误文字（渲染成「${label}」）——这正是 2026-10 那个 bug：` +
-                      '裸用 store（`{#if remoteError}`）让这条提示无条件显示',
-                  )
-                }
-                return label.slice(0, 80)
-              },
-            )
-            // ★ 判据二：这个页签**不许一片空白**。四种状态（远端不可用 / 未登录 /
-            //   目录为空 / 表）必须至少有一种在——原来那个 bug 把其中两种压成了
-            //   死代码，而"整页只剩一句错的提示"看起来也像"页面就是这样"。
-            facts['skills.remoteStates'] = need(
-              '远端目录页签的状态（四种里至少有一种在渲染）',
-              () => {
-                const states = ['.notice.bad', '.notice.warn', '.empty', 'table'].filter(
-                  (sel) => panel.querySelector(sel) !== null,
-                )
-                if (states.length === 0) {
-                  throw new Error(
-                    '四种状态一个都没渲染（远端不可用 / 未登录 / 目录为空 / 表）',
-                  )
-                }
-                return states.join('+')
-              },
-            )
-          }
-
-          /**
-           * ★★ D219：**列表本身现在也是一个 `.main-panel`**（表格页有头了）⇒ 不能用
-           *   "有没有 `.main-panel`"判断"回到列表没有"。按**安装面板**认：它带
-           *   `aria-label="安装技能"`。⚠️ 必须定义在下面 `if` 之外——Esc 那一段在块外
-           *   也要用它（第一版定义在 `if` 里 ⇒ 块外 `ReferenceError`）。
-           */
-          const installPanel = () => d().querySelector('[data-skills-install]')
-          // 返回入口回到列表（列表被换掉了，所以这一步是**唯一**的路）
-          const backBtn = panel.querySelector('.panel-back')
-          if (backBtn) {
-            click(backBtn)
-            await wait(300)
-            facts['skills.backReturnsToList'] = await until(
-              () => !installPanel() && !!d().querySelector('.main table'),
-              40,
-            )
-          } else {
-            facts['skills.backReturnsToList'] = false
-          }
-
-          // Esc 关闭（这个面板是视图自己渲染的，不在 App 的 $openDrawer 里；
-          // 技能页的设置抽屉与它同一页，Esc 手感必须一致）
-          click(openBtn)
-          await until(() => !!installPanel(), 40)
-          f.contentWindow.dispatchEvent(
-            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-          )
-          await wait(300)
-          // ★ D219：同上——列表也是 `.main-panel` 了，按**安装面板**认（不能看"有没有 .main-panel"）
-          facts['skills.escClosesPanel'] = !installPanel() && !!d().querySelector('.main table')
-        }
 
         // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
         publish(false)
@@ -4269,10 +4251,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           await until(() => text(d().querySelector('.page-name')) === '技能', 60)
           await wait(400)
 
-          // 前提：顶栏那颗「安装技能」还在（安装面板是另一件事，别把它的消失当成这一段的消失）
+          // 前提：顶栏的页面动作还在（2026-12 起是「AI 生成…」/「刷新」——安装已搬去独立页）
           facts['skills.localPanelButtonFound'] = [
             ...d().querySelectorAll('.topbar .page-actions button'),
-          ].some((b) => (text(b) ?? '').includes('安装技能'))
+          ].some((b) => (text(b) ?? '').includes('AI 生成'))
 
           const localSection = () => d().querySelector('[data-local-skills]')
           facts['skills.localSectionFound'] = !!localSection()
@@ -4641,7 +4623,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                */
               const before = (await readSkills()).find((sk) => sk.name === localName) ?? null
               click(updateBtnOf(localRow))
-              const note1 = await untilNet(() => !!d().querySelector('[data-toast]'), 600)
+              // ⚠️ 2026-12：收编动作（本机目录段）现在也用 toast 报「已安装…（来自…）」——它
+              //   可能还没消失，直接等"任一 toast"会拿到收编那句（D429 ③误报）。等**更新那句**
+              //   （已是最新）才算数；拿不到就按没有处理（后面 ④ 的 toast 也一样）。
+              const note1 = await untilNet(
+                () => {
+                  const t = d().querySelector('[data-toast]')
+                  return t && (text(t) ?? '').includes('已是最新') ? t : null
+                },
+                600,
+              )
               const note1Text = note1 ? (text(d().querySelector('[data-toast]')) ?? '') : ''
               const afterSame = (await readSkills()).find((sk) => sk.name === localName) ?? null
               facts['skills.updateSaysCurrent'] = {
@@ -7975,7 +7966,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           ['#/agents', '智能体', ['新建智能体', '新建平台成员', '设置', 'AI 生成…', '刷新']],
           // ⚠️ D333：这一轮原来用的是**沉淀**页（工具页退场后它接的那一格）。沉淀页整条
           //    退场 ⇒ 换成**技能页**（它也有页面动作，"页名 + 这一页能做什么"同样成立）。
-          ['#/skills', '技能', ['安装技能', 'AI 生成…', '刷新']],
+          // ★ 2026-12：安装从技能页拆成独立一页 ⇒ 技能页顶栏只剩「AI 生成…」/「刷新」；
+          //   安装页（`#/install`）自己**没有**页面动作（页面本身就是安装，不用再放一颗"安装"）。
+          ['#/skills', '技能', ['AI 生成…', '刷新']],
+          ['#/install', '安装', []],
           // ★ 2026-11（关于页立项）：只读说明页，顶栏**没有**动作。
           ['#/about', '关于', []],
           // ★ 2026-11（设置页立项）：主窗口视图，顶栏**没有**页面动作

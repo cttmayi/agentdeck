@@ -1,0 +1,274 @@
+/**
+ * **智能体实体包安装**（catalog v2 的 `kind: 'agent'` 条目，以及手输链接/路径装智能体）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 包长什么样（"放的是实体，而非清单"里的实体）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ *   一个目录 = 一个智能体：
+ *
+ *     agents/<名字>/agent.json            ← 结构化（包里**只**带 name；见下）
+ *     agents/<名字>/instructions.md      ← 指令正文（组装前；**必需**——空身份装进来不干活）
+ *     agents/<名字>/skills/<技能名>/      ← 它独有的技能（SKILL.md + 支持文件，可执行位保留）
+ *     agents/<名字>/<支持文件/脚本…>      ← 正文之外的东西（D288/D388 同款待遇）
+ *
+ *   与磁盘上本机智能体的形状**逐字相同**（D231：目录名 = 名字的 slug）——所以
+ *   "装"就是把包目录复制成本机 `agents/<slug>/` 目录，加一层校验。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 什么随包、什么不随包（本机专属字段在装的时候填）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ *   随包：`name`、`instructions.md`、独有技能、支持文件。
+ *   不随包（装了也是骗人的）：
+ *     · `id` / `workspaceId` —— 本机新 ULID / 本机工作区；
+ *     · `runtimeKey` —— 跟随全局默认 CLI（`'default'`，与新建智能体同一语义）；
+ *     · `model` —— null（跟随本机全局模型配置）；
+ *     · `memoryEnabled` —— false（与「新建的智能体」同一默认，分批第 259 批）；
+ *     · `memory.jsonl` —— **包里有也不装**（记忆是本机专属，只有人能写）；
+ *     · `workDir` / `skillIds` —— null / []（独有技能是文件资产，不进技能库）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 名字只算一处（v2 的对账版）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 技能条目靠"名字由来源算出来，清单不许声明"（D236）；智能体没有"机器名"那层
+ * 收敛（名字即身份，D164），所以清单条目**声明** name，装的时候拿包里的
+ * `agent.json.name` 与它**对账**——不一致当场拒绝（`name_mismatch`）。界面拿
+ * 声明名比"装没装过"，装出来的名字必须与它逐字相同，否则"已安装"检测会假绿。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 冲突与覆盖
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 冲突按**目录 slug** 判（D231：目录名 = 名字的 slug；slug 是**多对一**的，
+ * `写作员` 与 `写作 员` 算出同一个目录）——同名必然同目录，但同目录未必同名。
+ * 有冲突且没显式覆盖 ⇒ `name_taken`（界面弹确认：拒绝 / 覆盖）。覆盖 = 用包
+ * 里的内容**替换** agent.json + instructions.md + 独有技能，**memory.jsonl 永远
+ * 不动**（记忆是使用者的数据，不是包的内容）。
+ */
+
+import { agentSkillOwner, type Store } from '@agentdeck/domain'
+import { ulid, type Agent, type WorkspaceId } from '@agentdeck/protocol'
+import {
+  assertValidSkillName,
+  resolveGithubTree,
+  resolveLocalTree,
+  resolvePayloadEntry,
+  type ResolvedTree,
+} from '@agentdeck/skill-source'
+import { slugForAgentName } from '@agentdeck/store-file'
+import { USER_ENTRIES } from './platform-member.ts'
+
+/** 安装失败时的结构化错误（界面按 code 分支；`name_taken` 走确认框）。 */
+export class AgentPackageError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'AgentPackageError'
+    this.code = code
+  }
+}
+
+export interface AgentPackageOutcome {
+  agent: Agent
+  /** 这次是覆盖（本机原本有个同目录的智能体，被换成了包里这一个）。 */
+  overwritten: boolean
+  /** 明确没装进来的东西及原因（包里的 memory.jsonl、二进制文件……）。 */
+  ignored: Array<{ path: string; reason: string }>
+  resolvedFrom: string
+  sourceRef: string
+  /** 随包装成独有技能的那些技能名。 */
+  includedSkills: Array<{ name: string }>
+}
+
+/** 一个包内技能的校验结果（`resolvePayloadEntry` 的产物）。 */
+interface BundledSkill {
+  name: string
+  body: string
+  files: Record<string, string>
+  executable: string[]
+}
+
+/**
+ * 安装一个智能体实体包。
+ *
+ * @param source   url（GitHub 目录链接）或 path（本地目录）。url 走 `resolveGithubTree`
+ *   （出网白名单 / 限额与技能那条路同一套），path 走 `resolveLocalTree`。
+ * @param declaredName  清单条目声明的名字；给了就与包里的 `agent.json.name` 对账。
+ * @param overwrite  覆盖本机同目录智能体（保留记忆）。缺省 false。
+ */
+export async function installAgentPackage(input: {
+  store: Store
+  workspaceId: WorkspaceId
+  source: { kind: 'url'; value: string } | { kind: 'path'; value: string }
+  declaredName: string | null
+  overwrite: boolean
+  fetchImpl?: typeof fetch
+  githubToken: string | null
+  githubProxy: string | null
+}): Promise<AgentPackageOutcome> {
+  const { store, workspaceId, source, declaredName, overwrite } = input
+
+  // ── 1. 取包（抓取规则在 @agentdeck/skill-source 一处）──
+  const tree: ResolvedTree =
+    source.kind === 'url'
+      ? await resolveGithubTree(source.value, {
+          ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+          // 三个可选依赖都按"给了才给"展开（exactOptionalPropertyTypes 下
+          // 直接传 undefined 是编译错误）
+          ...(input.githubToken !== null ? { githubToken: input.githubToken } : {}),
+          ...(input.githubProxy !== null ? { githubProxy: input.githubProxy } : {}),
+        })
+      : await resolveLocalTree(source.value)
+
+  // ── 2. 校验包形状（缺什么当场说清，不静默）──
+  const rawAgent = tree.files['agent.json']
+  if (rawAgent === undefined) {
+    throw new AgentPackageError(
+      'missing_agent_json',
+      `包里没有 agent.json（目录里是：${tree.topLevelNames.join('、') || '（空）'}）。` +
+        '智能体包 = agent.json + instructions.md（+ skills/）。',
+    )
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawAgent)
+  } catch {
+    throw new AgentPackageError('bad_agent_json', 'agent.json 不是合法 JSON。')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AgentPackageError('bad_agent_json', 'agent.json 必须是一个对象。')
+  }
+  const nameField = (parsed as { name?: unknown }).name
+  if (typeof nameField !== 'string' || nameField.trim() === '') {
+    throw new AgentPackageError(
+      'bad_name',
+      'agent.json 里要有 name（非空字符串）——名字即身份（D164），包不能匿名。',
+    )
+  }
+  const agentName = nameField.trim()
+  if (agentName.length > 100) {
+    throw new AgentPackageError('bad_name', `name 太长了（上限 100 字符）。`)
+  }
+  if (declaredName !== null && declaredName !== agentName) {
+    throw new AgentPackageError(
+      'name_mismatch',
+      `清单声明的名字是「${declaredName}」，包里的 agent.json.name 是「${agentName}」——` +
+        '两者必须一致（界面拿声明名判断"装没装过"，装出来的名字对不上会假绿）。',
+    )
+  }
+  const instructions = tree.files['instructions.md']
+  if (instructions === undefined || instructions.trim() === '') {
+    throw new AgentPackageError(
+      'missing_instructions',
+      '包里没有 instructions.md（或它是空的）。指令正文是一个智能体的身份，空身份装进来也不会干活。',
+    )
+  }
+
+  // ── 3. 校验包内技能（skills/<名字>/SKILL.md——与库技能同一关）──
+  const bundled: BundledSkill[] = []
+  for (const rel of Object.keys(tree.files)) {
+    const match = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel)
+    if (match === null) continue
+    const skillName = match[1]!
+    try {
+      assertValidSkillName(skillName, `包内技能名是「${skillName}」。`)
+      const prefix = `skills/${skillName}/`
+      const skillFiles: Record<string, string> = {}
+      for (const [p, text] of Object.entries(tree.files)) {
+        if (p.startsWith(prefix) && p !== rel) skillFiles[p.slice(prefix.length)] = text
+      }
+      const executable = tree.executable
+        .filter((p) => p.startsWith(prefix))
+        .map((p) => p.slice(prefix.length))
+      const validated = resolvePayloadEntry({
+        name: skillName,
+        body: tree.files[rel]!,
+        files: skillFiles,
+        executable,
+        sourceRef: tree.sourceRef,
+      })
+      bundled.push({
+        name: validated.name,
+        body: validated.body,
+        files: validated.files,
+        executable: validated.executable ?? [],
+      })
+    } catch (err) {
+      if (err instanceof AgentPackageError) throw err
+      const message = err instanceof Error ? err.message : String(err)
+      throw new AgentPackageError('bad_bundled_skill', `包内技能 ${skillName} 不合格：${message}`)
+    }
+  }
+
+  // ── 4. 冲突：按目录 slug 判（同名 ⇒ 同目录；slug 多对一，所以只按 slug 判）──
+  const existing = await store.listAgents(workspaceId)
+  const slug = slugForAgentName(agentName)
+  const clash = existing.find((a) => slugForAgentName(a.name) === slug) ?? null
+  if (clash !== null && !overwrite) {
+    throw new AgentPackageError(
+      'name_taken',
+      `本机已有「${clash.name}」（目录 agents/${slug}）。同名/同目录一律拒绝写入，` +
+        '避免覆盖你自己调好的智能体；确实要替换请确认覆盖（记忆会保留）。',
+    )
+  }
+
+  // ── 5. 落盘：本机字段在装的时候填（见文件头"什么不随包"）──
+  const now = Date.now()
+  const agent: Agent = {
+    id: ulid() as Agent['id'],
+    workspaceId,
+    name: agentName,
+    instructions,
+    memoryEnabled: false,
+    model: null,
+    runtimeKey: 'default',
+    workDir: null,
+    skillIds: [],
+    env: {},
+    reviewStandard: null,
+    entries: [...USER_ENTRIES],
+    createdAt: now,
+    updatedAt: now,
+  }
+  await store.insertAgent(agent)
+
+  const ignored: Array<{ path: string; reason: string }> = [...tree.ignored]
+  // 包里有 memory.jsonl 也**不装**：记忆是本机专属（只有人能写），随包落盘等于
+  // 把别人的经验冒充成使用者的——最安静的假数据。
+  if (tree.files['memory.jsonl'] !== undefined) {
+    ignored.push({ path: 'memory.jsonl', reason: '记忆是本机专属（只有人能写），不随包安装' })
+  }
+
+  // 覆盖时：摘掉包外遗留的独有技能（agent.json / instructions.md 由 insertAgent
+  // 覆盖；memory.jsonl 不动）。老智能体的 id 随它的 agent.json 一起被替换。
+  if (clash !== null) {
+    const oldOwner = agentSkillOwner(clash.id)
+    const existingSkillNames = await store.listExclusiveSkillNames(oldOwner)
+    const bundledNames = new Set(bundled.map((s) => s.name))
+    for (const oldName of existingSkillNames) {
+      if (!bundledNames.has(oldName)) await store.removeExclusiveSkill(oldOwner, oldName)
+    }
+  }
+
+  // 包内技能装成**新智能体**的独有技能（不进技能库、skillIds 留空——文件资产）
+  for (const skill of bundled) {
+    await store.writeExclusiveSkill(
+      agentSkillOwner(agent.id),
+      skill.name,
+      skill.body,
+      skill.files,
+      skill.executable,
+    )
+  }
+
+  return {
+    agent,
+    overwritten: clash !== null,
+    ignored,
+    resolvedFrom: tree.resolvedFrom,
+    sourceRef: tree.sourceRef,
+    includedSkills: bundled.map((s) => ({ name: s.name })),
+  }
+}

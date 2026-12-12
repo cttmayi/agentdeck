@@ -45,7 +45,13 @@ export const skillsText = {
    *   （D122–D129：审核、判决、动作、智能体组全下线）⇒ 这段文字在指不存在的东西。
    * 现在页面**直接从面板头开始**（「已安装的技能 · N 个」，D219 加的那行头），
    *   那行头已经说清"这块是什么"。词条没人用就一起删，不留死接口。 */
-  'skills.install': { zh: '安装技能', en: 'Install skill' },
+  /*
+   * ⚠️ 2026-12：`skills.install`（「安装技能」，曾是这一页顶栏的主操作）与
+   *   `skills.backToList`（「← 返回技能列表」，曾是安装面板的返回入口）随安装
+   *   面板一起搬到**独立一页**（`Install.svelte`）后没有使用者了，词条删除——
+   *   那页自己的标题与页签词条在 `install.ts`（`install.title` / `tabSkills` /
+   *   `tabAgents`）。
+   */
   /**
    * ★★ D324：技能页的「AI 生成…」——与编排页那颗同一个规格：把人送到聊天页，
    * 执行者选中**技能生成者**，由它问清楚再写候选。
@@ -55,20 +61,17 @@ export const skillsText = {
    * ⚠️ 这里原来有 `skills.dirHint`（「目录」那一节的说明）——D264 起展开行**直接就是目录树**，
    *   没有再折一次的题头，那句说明也就没了去处；词条随界面一起删（死词条有测试盯着）。
    */
-  /*
-   * ★ 2026-10：安装面板从右侧抽屉改成主区的就地面板，于是需要一句"怎么回去"。
-   *   它**必须一直可见**（面板把列表换掉了）——与任务页/智能体页的「← …列表」
-   *   同一个说法，只是那边的按钮只在窄屏出现。
-   */
-  'skills.backToList': { zh: '← 返回技能列表', en: '← Back to skills' },
 
   'skills.tabPath': { zh: '从路径 / GitHub 安装', en: 'Install from a path / GitHub' },
   'skills.tabRemote': { zh: '从远端目录安装', en: 'Install from the remote catalog' },
   /*
-   * ★ 第三个页签：一份**仓库自带**的 JSON 清单，每条写一个安装方法（GitHub 链接
-   *   或本地路径）。它**不需要**远端服务、同步工具或登录——点一下由 daemon 现去取。
+   * ★ 第一个页签（2026-12 使用者拍板：清单排第一、作为默认）：一份**仓库自带**的
+   *   JSON 清单，每条写一个安装方法（GitHub 链接或本地路径）。它**不需要**远端服务、
+   *   同步工具或登录——点一下由 daemon 现去取。
+   *   ⚠️ 2026-12 按使用者要求从「从本地清单安装」改短成「从清单安装」——清单
+   *     （catalog v2 起是实体目录）已经不"本地"独占了，页签名不该带那个限定。
    */
-  'skills.tabList': { zh: '从本地清单安装', en: 'Install from a local list' },
+  'skills.tabList': { zh: '从清单安装', en: 'Install from the list' },
   'skills.pathLabel': {
     zh: '本地目录的绝对路径，或 GitHub 链接',
     en: 'Absolute path of a local directory, or a GitHub link',
@@ -379,4 +382,14 @@ export const skillsText = {
   },
   'skills.uninstalled': { zh: '已卸载 {slug}', en: 'Uninstalled {slug}' },
   'skills.noteFailed': { zh: '失败：{code}', en: 'Failed: {code}' },
+
+  // ── ★ v2：从本地清单装智能体（kind=agent 条目）──
+  // ⚠️ 2026-12：`skills.listAgentSection`（清单页签里智能体段的小标题）随安装面板
+  //   搬到独立一页后不再使用（智能体页签自己就是"智能体"），词条删除——那页的
+  //   页签标题是 `install.tabAgents`。
+  'skills.agentInstalled': { zh: '已安装智能体「{name}」', en: 'Agent "{name}" installed' },
+  'skills.agentOverwritten': {
+    zh: '已覆盖智能体「{name}」（记忆保留）',
+    en: 'Agent "{name}" replaced (memory kept)',
+  },
 } as const satisfies TextCatalog

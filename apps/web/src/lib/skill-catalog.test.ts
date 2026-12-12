@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { renderText, webText, type TextParams, type WebTextId } from '@agentdeck/i18n'
-import { catalogEntryState, compareVersions, type CatalogEntryState } from './skill-catalog.ts'
+import {
+  agentCatalogEntryState,
+  catalogEntryState,
+  compareVersions,
+  type CatalogEntryState,
+} from './skill-catalog.ts'
 
 /**
  * 远端目录条目 vs 本地已装 skill 的**状态判定**。
@@ -169,5 +174,36 @@ describe('catalogEntryState', () => {
     // 调用方负责按 name 找 local；这里确认"本地没有这个 name"就是安装
     const s = catalogEntryState({ name: 'something-else', version: '9.9.9' }, entry)
     assert.equal(s.action, 'install')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// ★ v2：智能体条目（没有版本概念，只有装 / 已装两态）
+// ─────────────────────────────────────────────────────────────
+
+describe('agentCatalogEntryState', () => {
+  test('本机没有 ⇒ 安装（不带 overwrite）', () => {
+    const s = agentCatalogEntryState(undefined, { name: '写作员' })
+    assert.equal(s.action, 'install')
+    assert.equal(s.disabled, false)
+    assert.equal(s.needsOverwrite, false)
+    assert.equal(labelOf(s), '安装')
+  })
+
+  test('本机已有同名 ⇒ 已安装（按钮禁用），hint 只说"装没装"', () => {
+    const s = agentCatalogEntryState({ name: '写作员' }, { name: '写作员' })
+    assert.equal(s.action, 'installed')
+    assert.equal(s.disabled, true)
+    assert.equal(s.needsOverwrite, false)
+    assert.equal(labelOf(s), '已安装')
+    assert.equal(hintOf(s), '本机已装了「写作员」。')
+  })
+
+  test('★ name 不同 ⇒ 安装（同名才认"已安装"）', () => {
+    // 调用方按 name 找 local；找错了这里也能挡回去（两个毫不相干的名字
+    // 不该显示成"已安装"——那会让使用者以为装过了而不再点）。
+    const s = agentCatalogEntryState({ name: '别的人' }, { name: '写作员' })
+    assert.equal(s.action, 'install')
+    assert.equal(s.needsOverwrite, false)
   })
 })

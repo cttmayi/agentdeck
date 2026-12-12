@@ -43,7 +43,7 @@ import { z } from 'zod'
 export const DEFAULT_SETTINGS_FILE = join(homedir(), '.agentdeck', 'settings.json')
 
 const SettingsFile = z.object({
-  /** 「从本地清单安装」那份数据的地址（url 或本地路径）。缺省 = 本仓库的 GitHub raw。 */
+  /** 「从清单安装」那份数据的地址（url 或本地路径）。缺省 = 本仓库的 GitHub raw。 */
   skillsCatalogUrl: z.string().min(1).optional(),
   /** 调 GitHub 用的 token（私有仓库 / 免限流）。缺省 = `AGENTDECK_GITHUB_TOKEN`。 */
   githubToken: z.string().min(1).optional(),

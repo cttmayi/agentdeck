@@ -256,3 +256,48 @@ export function catalogEntryState(
     needsOverwrite: true,
   })
 }
+
+// ─────────────────────────────────────────────────────────────
+// ★ v2：智能体条目（本地清单 kind=agent）——没有版本概念
+// ─────────────────────────────────────────────────────────────
+
+/** 本地那一条智能体的最小信息（`$agents` 里挑 name 对上的一条）。 */
+export interface LocalAgentLike {
+  name: string
+}
+
+/**
+ * 智能体条目的状态。
+ *
+ * 技能靠版本号区分"目录里是新版 / 本地已装"；智能体**没有版本**（名字即身份，
+ * D164——没有"同一份内容的不同版本"这回事）。所以只有两态：
+ *
+ *   - 本机没有叫这个名字的 ⇒ 安装；
+ *   - 本机有 ⇒ 已安装（按钮禁用）。
+ *
+ * ★ 按 **name** 判（与技能那条同一规矩：调用方按 name 找 local 再传进来；万一
+ *   找错了，这里也会把两个毫不相干的名字挡回去，而不是显示成"已安装"）。
+ */
+export function agentCatalogEntryState(
+  local: LocalAgentLike | undefined,
+  entry: { name: string },
+): CatalogEntryState {
+  if (!local || local.name !== entry.name) {
+    return makeState({
+      action: 'install',
+      labelId: 'install.actionInstall',
+      hintId: 'install.agentNotInstalledHint',
+      hintParams: { name: entry.name },
+      disabled: false,
+      needsOverwrite: false,
+    })
+  }
+  return makeState({
+    action: 'installed',
+    labelId: 'install.actionInstalled',
+    hintId: 'install.agentInstalledHint',
+    hintParams: { name: entry.name },
+    disabled: true,
+    needsOverwrite: false,
+  })
+}

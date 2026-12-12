@@ -27,6 +27,14 @@ export interface SkillListSource {
 }
 
 /**
+ * ★ v2：这条清单条目是什么——技能走技能安装，智能体走实体包安装。
+ *
+ * 两种装法不同（`POST /api/skills/install` vs `POST /api/agents/install`），
+ * 界面按它分两段列出、点安装时各走各的接口。
+ */
+export type SkillListEntryKind = 'skill' | 'agent'
+
+/**
  * 一条清单条目。
  *
  * ⚠️ 这里**只声明界面真的用到的字段**（与 `api.ts` 里其它接口形状同一规矩）：
@@ -34,13 +42,21 @@ export interface SkillListSource {
  */
 export interface SkillListEntry {
   /**
-   * 由取包规则算出（与 daemon 装的时候**逐字相同**）——界面拿它判断"装没装过"。
+   * 名字。技能 = 由取包规则算出（与 daemon 装的时候**逐字相同**）；智能体 =
+   * 清单声明的 name（装的时候与包里的 agent.json.name 对账，见 agent-package.ts）。
+   * 两种都拿它判断"装没装过"。
    *
-   * ★ 它**不在清单里**：清单声明 name 会与安装时重算出来的不一致，那样界面会拿
-   *   错 name 去比，把一条已装的技能显示成「安装」。所以它只由 daemon 算。
+   * ★ 技能那条它**不在清单里**：清单声明 name 会与安装时重算出来的不一致，那样
+   *   界面会拿错 name 去比，把一条已装的技能显示成「安装」。所以它只由 daemon 算。
    */
   name: string
+  kind: SkillListEntryKind
   summary: string
+  /**
+   * ★ v2：实体目录在清单里的写法（如 `skills/meeting-notes`）；url/path 条目为 null。
+   * 有它时界面「来源」列显示这个而不是推导出来的长地址——"实体就在清单同仓"是这条路的重点。
+   */
+  entityPath: string | null
   /**
    * 分组用的**机器值**（英文 id，如 `software` / `docs`），**可以多个**。
    *

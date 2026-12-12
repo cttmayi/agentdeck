@@ -2937,13 +2937,13 @@ const CHECKS = [
     ok: (v) => !!v && v['可滚'] === true && v['能滚到底'] === true && v['最后一行可见'] === true,
     show: (v) => JSON.stringify(v),
   },
-  { view: '技能', key: 'skills.openButtonFound', label: '找得到「安装技能」按钮', ok: (v) => v === true },
   {
     view: '技能',
     key: 'skills.uninstallButtonFound',
     label: '★ 每行有「卸载」（D38 补齐：原来"装了要删只有改库"）',
     ok: (v) => v === true,
   },
+
   // ── 展开行 = 目录树（D264）──────
   //
   // 使用者三句话把技能表定成：展开**只显示目录**、去掉版本/文件两列、名字与描述分开。
@@ -2964,6 +2964,7 @@ const CHECKS = [
       v.跨列 === '4',
     show: (v) => JSON.stringify(v),
   },
+
   {
     view: '技能',
     key: 'skills.columns',
@@ -2985,6 +2986,7 @@ const CHECKS = [
       !v.includes('文件'),
     show: (v) => (Array.isArray(v) ? v.join(' / ') : String(v)),
   },
+
   {
     view: '技能',
     key: 'skills.descInNameTitle',
@@ -3004,118 +3006,109 @@ const CHECKS = [
       (v.无说明那条给了title === null || v.无说明那条给了title === false),
     show: (v) => JSON.stringify(v),
   },
+
   {
     view: '技能',
     key: 'skills.slugCellFlexWrap',
     label: '★ 首格 `▸ 名字` 是 flex 且不折行（D69.8：列一窄就换行的问题的根治）',
     ok: (v) => v === 'nowrap',
   },
+  // ── ★ 2026-12：安装独立页（使用者立项）──────────────────────
+  //
+  // 安装从技能页拆成独立一页（`#/install`）。原「技能页安装面板」那批判据跟着意图
+  // 重写（意图没变，判据不能删；宿主变了就换宿主）：
+  //   · 弹框课（2026-10 使用者报"安装是右侧弹框"）：页面在主区内容盒里、非浮层、
+  //     无遮罩——独立页也是"页面即内容"，不许退回弹框味（install.inMain /
+  //     install.noBackdrop）；
+  //   · 主结构按"装什么"分两个大页签（技能 / 智能体），默认技能（install.kindTabCount /
+  //     install.skillTabActiveFirst）；
+  //   · 技能页签内三个来源子页签还在（路径/GitHub · 远端目录 · 本地清单）
+  //     （install.sourceTabCount），主操作「检查并安装」跟着表单走、可见
+  //     （install.submitVisible）——原来那条"主操作在栏头"的位置意图在独立页里
+  //     变成了"主操作看得见"；
+  //   · 远端目录状态链（2026-10 那个"裸用 store"的 bug）在子页签里原样守着
+  //     （install.remoteUnavailableLabel / install.remoteStates）；
+  //   · 智能体大页签必须有个落脚点（清单表 / 空态 / 取不到的红字都算，探针环境
+  //     可能取不到清单——install.agentsLanding）。
+  // 已随面板消失、不再量的：返回入口（独立页由侧栏导航，没有可关的东西）、
+  // Esc 关闭、页签条里的重复关闭键。
+  { view: '技能 / 安装', key: 'install.title', label: '安装页标题（侧栏那一项就是它）', ok: (v) => v === '安装' },
   {
-    view: '技能',
-    key: 'skills.panelClass',
-    label: '打开的是主区里的新建视图（`.detail-pane`，不是 `.drawer`；D244 从面板改过来）',
-    ok: (v) => String(v).includes('detail-pane') && !String(v).includes('drawer'),
-  },
-  {
-    view: '技能',
-    key: 'skills.panelInMain',
-    // ★ 2026-10（使用者：「安装都是右侧弹框，需要改成类似新建智能体那样，在主区
-    //   显示」）：面板必须是 `.main` 内容盒里的一块，且**不是**浮层。这一条同时
-    //   钉住"左右边缘对齐主区"——量的是真盒子，不是某个 class 在不在。
-    label: '★ 安装面板在主区内容盒里、且不是浮层（position 不是 fixed/absolute）',
+    view: '技能 / 安装',
+    key: 'install.inMain',
+    label: '★ 安装页在主区内容盒里、且不是浮层（position 不是 fixed/absolute——2026-10 那课）',
     ok: (v) => v === true,
   },
   {
-    view: '技能',
-    key: 'skills.panelNoBackdrop',
-    label: '★ 没有背景遮罩（它不是对话框——后面的列表是被换掉的，不是被挡住的）',
+    view: '技能 / 安装',
+    key: 'install.noBackdrop',
+    label: '★ 没有背景遮罩（它是普通视图，不是对话框）',
     ok: (v) => v === true,
   },
   {
-    view: '技能',
-    key: 'skills.panelReplacesList',
-    label: '★ 面板**取代**列表（开着时表格不在 DOM 里，而不是被推到视口外）',
-    ok: (v) => v === true,
+    view: '技能 / 安装',
+    key: 'install.kindTabCount',
+    // ★ 大页签：先选**装什么**（技能 / 智能体）——两条接口、两个库，是最该分清楚的一件事。
+    label: '★ 大页签恰好两个（技能 / 智能体）',
+    ok: (v) => v === 2,
+    show: (v) => `${v} 个`,
   },
   {
-    view: '技能',
-    key: 'skills.panelBackVisible',
-    label: '★ 头部有**一直可见**的返回入口（列表被换掉了，它是唯一的路）',
-    ok: (v) => v === true,
+    view: '技能 / 安装',
+    key: 'install.skillTabActiveFirst',
+    label: '★ 默认停在「技能」大页签（装什么的第一件事默认是技能）',
+    ok: (v) => v === '技能',
   },
   {
-    view: '技能',
-    key: 'skills.panelBackLabel',
-    label: '返回入口说的是「← 返回技能列表」',
-    ok: (v) => v === '← 返回技能列表',
+    view: '技能 / 安装',
+    key: 'install.listTabActiveFirst',
+    // ★ 2026-12（使用者拍板）：「从清单安装」排第一、作为默认——清单是最常用的一条路。
+    label: '★ 默认停在「从清单安装」子页签（清单排第一）',
+    ok: (v) => v === '从清单安装',
   },
   {
-    view: '技能',
-    key: 'skills.backReturnsToList',
-    label: '★ 点返回就回到列表（表格回来、面板没了）',
-    ok: (v) => v === true,
-  },
-  { view: '技能', key: 'skills.footButtonText', label: '面板底部是主操作「检查并安装」', ok: (v) => v === '检查并安装' },
-  {
-    view: '技能',
-    key: 'skills.panelActions',
-    /**
-     * ★★ D177（使用者选的 B 案：「主操作放哪」按族定，各族各自量）。
-     *
-     * 技能安装面板是 **族 1 `.main-panel`**：主操作（表单的最后一步）在**底栏**，
-     * 栏头**只许** ghost（这里就是那颗「← 返回技能列表」）。
-     * 量"位置"而不是"有没有那个按钮"：主操作跑到栏头去，按钮照样在、照样能点，
-     * 但那一屏的读法就变了（栏头是"我在哪 / 怎么回去"，底栏才是"这一步做完了"）。
-     */
-    label: '★★ 技能安装是**新建视图**：主操作在**栏头**（「检查并安装」），没有底栏（D244 从面板改过来）',
-    ok: (v) =>
-      !!v &&
-      // 栏头里那颗 primary 就是主操作；底栏已经不在了
-      v.headPrimary === 1 &&
-      v.footExists === false &&
-      // ★ D247：返回按钮与标题**同一行**，标题在它右边（不是返回一行、标题一行）
-      v.返回在标题左边?.在右边 === true &&
-      v.返回在标题左边?.同一行 === true,
-  },
-  {
-    view: '技能',
-    key: 'skills.tabCount',
-    // ⚠️ 原来是 3（路径/GitHub · 远端目录 · 本地清单）——D73 之后多了「从本地安装」
-    //    那一档（勾目录那套撤了，改成一个页签），一时是 4。
-    // ★ D426：使用者定的"技能列表可以看到这些目录里的技能"⇒ 那一档从**面板页签**
-    //    挪到**主列表下方**，页签回到 3 个。**数目要跟着改**，而不是把断言放宽成
-    //    ">=3"：数目正是"有没有人多塞一个页签/少一个"的判据。
-    label: '三个来源页签都在（路径/GitHub · 远端目录 · 本地清单）——「从本地安装」已经'
-      + '不在面板里了（D426：它在主列表下方）',
+    view: '技能 / 安装',
+    key: 'install.sourceTabCount',
+    // ⚠️ 原来是技能页安装面板里的 3 个（路径/GitHub · 远端目录 · 本地清单）——D426 把
+    //   「从本地安装」挪到主列表下方、页签回到 3；2026-12 整块搬进独立页的技能大页签，
+    //   数目不变。数目正是"有没有人多塞一个页签/少一个"的判据。
+    label: '★ 技能大页签里三个来源子页签都在（清单 · 路径/GitHub · 远端目录）',
     ok: (v) => v === 3,
-    show: (v, f) => `${v} 个：${JSON.stringify(f['skills.tabTexts'] ?? null)}`,
+    show: (v) => `${v} 个`,
   },
-  { view: '技能', key: 'skills.duplicateCloseInTabs', label: '页签条里没有与抽屉头重复的「关闭」', ok: (v) => v === false },
   {
-    view: '技能',
-    key: 'skills.remoteUnavailableLabel',
+    view: '技能 / 安装',
+    key: 'install.submitVisible',
+    label: '★ 主操作「检查并安装」在路径子页签里、可见（独立页没有栏头，主操作跟着表单走）',
+    ok: (v) => v === '检查并安装',
+  },
+  {
+    view: '技能 / 安装',
+    key: 'install.remoteUnavailableLabel',
     // ★ 2026-10 使用者报过："安装 skill 提示远端不可用，我明确已经启动 remote 了"。
     //   根因是模板里裸用 store（`{#if remoteError}`，对象恒为真）⇒ 这条提示**无条件**
     //   显示、冒号后面空着。判据刻意**与环境无关**：没出现也算通过（远端在跑、
     //   目录拉到了就该没有它），出现了就必须带上真实错误文字。
     label: '★「远端不可用」出现时必须带真实错误（冒号不许空着——2026-10 那个 bug）',
-    ok: (v) =>
-      typeof v === 'string' && (v === '(没有出现，正常)' || /：\s*\S/.test(v)),
+    ok: (v) => typeof v === 'string' && (v === '(没有出现，正常)' || /：\s*\S/.test(v)),
   },
   {
-    view: '技能',
-    key: 'skills.remoteStates',
+    view: '技能 / 安装',
+    key: 'install.remoteStates',
     // ⚠️ 那条 bug 同时把"未登录"与"目录为空"两个状态压成了死代码，而界面上
     //   看不出少了东西（"整页只有一句提示"也像正常）。所以这里钉"四种里至少有一种"。
-    label: '★ 远端目录页签的状态至少渲染出一种（不可用 / 未登录 / 空 / 表）',
-    ok: (v) => typeof v === 'string' && v !== '' && v !== '(空)',
+    label: '★ 远端目录子页签的状态至少渲染出一种（不可用 / 未登录 / 空 / 表）',
+    ok: (v) => typeof v === 'string' && v !== '',
   },
   {
-    view: '技能',
-    key: 'skills.escClosesPanel',
-    label: 'Esc 能关掉安装面板（与同一页的设置抽屉同一手感）',
-    ok: (v) => v === true,
+    view: '技能 / 安装',
+    key: 'install.agentsLanding',
+    // ★ 智能体大页签必须有落脚点（清单表 / 空态 / 取不到的红字都算）——探针环境
+    //   可能取不到清单，钉死某一种会把环境差异当失败。
+    label: '★ 智能体大页签有落脚点（清单表 / 空态 / 取不到的红字至少一种在渲染）',
+    ok: (v) => typeof v === 'string' && v !== '',
   },
+
 
   // ── 本地技能目录（勾一个别的 AI 工具的目录 ⇒ 看见 ⇒ 能挂）──
   {
@@ -3158,10 +3151,11 @@ const CHECKS = [
     //   **为什么是这一项、为什么排这儿**写进注释，下次加项才找得到该改哪儿。
     // ⚠️ D333：这一项从九项变八项——「沉淀」随那一页退场删了（见下面 `navItems` 那条的注释）。
     //   数字型判据最容易滞后：加/删一项就回来改这个数，并把"为什么是这一项"写进注释。
-    label: '★ 侧边栏是**八项**（聊天最轻、排第一；D58 把「新建任务」并进「任务」、'
+    label: '★ 侧边栏是**九项**（聊天最轻、排第一；D58 把「新建任务」并进「任务」、'
       + '2026-11 加了「定时任务」「设置」「关于」「编排」「编排任务」；'
-      + 'S3 减掉「智能体组」、D123 减掉「工具」、D132 减掉「编排任务」、D333 减掉「沉淀」）',
-    ok: (v) => v === 8,
+      + 'S3 减掉「智能体组」、D123 减掉「工具」、D132 减掉「编排任务」、D333 减掉「沉淀」；'
+      + '2026-12 加了「安装」——装技能和智能体的独立一页，排「技能」之后）',
+    ok: (v) => v === 9,
     show: (v) => `${v} 项`,
   },
   {
@@ -3175,7 +3169,7 @@ const CHECKS = [
     view: '外壳',
     key: 'shell.navItems',
     label:
-      '★★ 侧边栏**整串顺序**就是这八项（顺序错、中间少/换一项、多出一项都会红——'
+      '★★ 侧边栏**整串顺序**就是这九项（顺序错、中间少/换一项、多出一项都会红——'
       + '只数个数＋看末项会漏掉中间那几种）',
     ok: (v) =>
       JSON.stringify(v) ===
@@ -3197,7 +3191,9 @@ const CHECKS = [
       // ⚠️ D333：「沉淀」也删了——使用者拍板"去掉沉淀那个功能，直接用生成技能那条流程"，
       //   那一页（视图名、导航项、九个组件）整条退场。造技能现在只有一条路：
       //   技能页「AI 生成…」→ 聊天里跟技能生成者说 → 候选卡片上「收进技能库」。
-      JSON.stringify(['聊天', '任务', '智能体', '技能', '定时任务', '编排', '设置', '关于']),
+      // ★ 2026-12（安装页立项）：「安装」插在「技能」之后——装东西是技能/智能体
+      //   相邻的动作（技能页只留已安装列表管理，安装整件事搬进这一页）。
+      JSON.stringify(['聊天', '任务', '智能体', '技能', '安装', '定时任务', '编排', '设置', '关于']),
     show: (v) => (Array.isArray(v) ? v.join(' → ') : String(v)),
   },
   {
@@ -5925,7 +5921,10 @@ const CHECKS = [
         JSON.stringify(['新建智能体', '新建平台成员', '设置', 'AI 生成…', '刷新']) &&
       // ⚠️ D333：这一格原来钉的是**沉淀页**的页面动作（新建沉淀 + 设置）。沉淀页退场 ⇒
       //    换**技能页**（安装技能 / AI 生成… / 刷新），仍然逐个写死，不写成"数量 > 0"。
-      JSON.stringify(v['#/skills']) === JSON.stringify(['安装技能', 'AI 生成…', '刷新']),
+      // ★ 2026-12：安装拆去独立页 ⇒ 技能页只剩「AI 生成…」/「刷新」；安装页自己**没有**
+      //   页面动作（页面本身就是安装，再放一颗"安装"是重复）。
+      JSON.stringify(v['#/skills']) === JSON.stringify(['AI 生成…', '刷新']) &&
+      JSON.stringify(v['#/install']) === JSON.stringify([]),
   },
   {
     view: '顶栏',

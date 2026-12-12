@@ -19,6 +19,14 @@ import type { TextCatalog } from '../text.ts'
  *    现在这条链上**只有一份中文**——就是下面这些词条，库层只产出键 + 插值。
  */
 export const installText = {
+  // ── ★ 安装页（2026-12，使用者立项）：装技能和智能体的独立一页 ──────
+  // 页面标题（顶栏页名是 shell.navInstall「安装」；这里的是那一页自身的可读名）。
+  'install.title': { zh: '安装技能与智能体', en: 'Install skills and agents' },
+  // ★ 大页签：先选**装什么**（两条接口、两个库，是最该分清楚的一件事）。
+  'install.tabSkills': { zh: '技能', en: 'Skills' },
+  'install.tabAgents': { zh: '智能体', en: 'Agents' },
+  // 智能体页签的空态（与"没取到清单"是两件事：取不到由 `skills.listLoadFailed` 负责）。
+  'install.agentsEmpty': { zh: '清单里没有智能体条目', en: 'The list has no agent entries' },
   // ── 目录条目的按钮：四种动作各有各的字 ──────────────────────────────
   // 拆成"四个完整动作名"而不是"一个动词 + 一个版本号"：中文里 `更新` 能直接加版本
   // 变成 `更新到 1.1.0`，英文的 Update + to 也是同理，但**不能**指望两种语言都能
@@ -54,6 +62,19 @@ export const installText = {
   'install.installedHint': {
     zh: '本地这份就是目录里的 {version}，目录里没有更新的版本。',
     en: 'The local copy is {version} from the catalog, and the catalog has no newer version.',
+  },
+  // ── ★ v2：智能体条目（没有版本概念，只有装 / 已装两态）──
+  /**
+   * 智能体没有版本（名字即身份，D164），所以这两句只说"装没装"，
+   * 不说"同不同一份内容"。
+   */
+  'install.agentNotInstalledHint': {
+    zh: '本机还没有「{name}」。',
+    en: '{name} is not installed on this machine yet.',
+  },
+  'install.agentInstalledHint': {
+    zh: '本机已装了「{name}」。',
+    en: '{name} is already installed on this machine.',
   },
   // 两个版本号认不出新旧时**不猜大小**，把两个字符串都摆出来让人自己看。
   'install.updateUnknownHint': {

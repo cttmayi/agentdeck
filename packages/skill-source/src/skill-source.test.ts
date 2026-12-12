@@ -17,8 +17,10 @@ import {
   isProbablyText,
   parseGithubProxy,
   parseGithubUrl,
+  resolveGithubTree,
   resolveGithubUrl,
   resolveLocalPath,
+  resolveLocalTree,
   resolveGithubProxy,
   resolvePayloadEntry,
   resolveSkillSource,
@@ -1184,5 +1186,107 @@ describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；
     )
     // 一个字节都没为它发过请求
     assert.equal(gh.calls.some((u) => u.includes('contents/docs')), false)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// 通用目录抓取（resolveGithubTree / resolveLocalTree——智能体包那条路）
+// ─────────────────────────────────────────────────────────────
+
+describe('★ 通用目录抓取：不要求 SKILL.md（智能体包用）', () => {
+  test('★★★ 目录即实体：agent.json / instructions.md / skills/ 全部收，sourceRef 指回目录', async () => {
+    const gh = fakeGithub({
+      'agents/writer/agent.json': '{"name":"写作员"}',
+      'agents/writer/instructions.md': '你是写作员。',
+      'agents/writer/skills/plan/SKILL.md': '# 计划',
+      'agents/writer/skills/plan/template.md': '模板',
+      'agents/writer/scripts/run.sh': 'echo hi',
+    })
+    const r = await resolveGithubTree('https://github.com/o/r/tree/main/agents/writer', {
+      fetchImpl: gh.impl,
+    })
+    // 没有 SKILL.md 也照常取回（与 resolveGithubUrl 的分界就在这里）
+    assert.equal(r.files['agent.json'], '{"name":"写作员"}')
+    assert.equal(r.files['instructions.md'], '你是写作员。')
+    assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
+    assert.equal(r.files['skills/plan/template.md'], '模板')
+    // 脚本按扩展名兜底可执行（GitHub 不保留 mode，与技能那条路同一做法）
+    assert.deepEqual(r.executable, ['scripts/run.sh'])
+    assert.equal(r.sourceRef, 'github:o/r@main:agents/writer')
+    assert.deepEqual(r.topLevelNames, ['agent.json', 'instructions.md', 'skills', 'scripts'])
+    // 别的实体不能被顺手装进来
+    assert.equal(Object.keys(r.files).some((p) => p.includes('agents/reader')), false)
+  })
+
+  test('★ blob/raw 链接指向文件 ⇒ 拒绝（实体包是一个目录）', async () => {
+    const gh = fakeGithub({ 'agents/writer/agent.json': '{}' })
+    const err = await expectSourceError(
+      () =>
+        resolveGithubTree('https://github.com/o/r/blob/main/agents/writer/agent.json', {
+          fetchImpl: gh.impl,
+        }),
+      'unsupported_url',
+    )
+    assert.match(err.message, /目录/)
+  })
+
+  test('★ 二进制文件跳过并记入 ignored，其余照常（与技能那条路同一口径）', async () => {
+    const impl = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/contents/agents/bot')) {
+        return new Response(
+          JSON.stringify([
+            { name: 'agent.json', path: 'agents/bot/agent.json', type: 'file', size: 6, download_url: 'https://raw.githubusercontent.com/o/r/main/agents/bot/agent.json' },
+            { name: 'logo.png', path: 'agents/bot/logo.png', type: 'file', size: 4, download_url: 'https://raw.githubusercontent.com/o/r/main/agents/bot/logo.png' },
+          ]),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('logo.png')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00]), { status: 200 })
+      }
+      return gh.impl(url)
+    }) as unknown as typeof fetch
+
+    const gh = fakeGithub({ 'agents/bot/agent.json': '{}' })
+    const r = await resolveGithubTree('https://github.com/o/r/tree/main/agents/bot', {
+      fetchImpl: impl,
+    })
+    assert.equal(r.files['agent.json'], '{}')
+    assert.equal(Object.keys(r.files).some((p) => p.includes('logo')), false)
+    assert.equal(r.ignored.some((i) => i.path === 'logo.png' && /二进制/.test(i.reason)), true)
+  })
+
+  test('★ 本地目录：全部文本文件 + stat 到的可执行位（D388 同一做法）', async () => {
+    const dir = await makeTempDir('tree-local')
+    const agentDir = join(dir, 'agents', 'writer')
+    await mkdir(join(agentDir, 'skills', 'plan'), { recursive: true })
+    await writeFile(join(agentDir, 'agent.json'), '{"name":"写作员"}')
+    await writeFile(join(agentDir, 'instructions.md'), '你是写作员。')
+    await writeFile(join(agentDir, 'skills', 'plan', 'SKILL.md'), '# 计划')
+    await mkdir(join(agentDir, 'scripts'))
+    await writeFile(join(agentDir, 'scripts', 'run.sh'), 'echo hi')
+    await chmod(join(agentDir, 'scripts', 'run.sh'), 0o755)
+    try {
+      const r = await resolveLocalTree(agentDir)
+      assert.equal(r.files['agent.json'], '{"name":"写作员"}')
+      assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
+      assert.deepEqual(r.executable, ['scripts/run.sh'])
+      assert.equal(r.sourceRef, `path:${agentDir}`)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 本地路径指向文件 ⇒ 拒绝（与 GitHub 那条同一句）', async () => {
+    const dir = await makeTempDir('tree-file')
+    const filePath = join(dir, 'agent.json')
+    await writeFile(filePath, '{}')
+    try {
+      const err = await expectSourceError(() => resolveLocalTree(filePath), 'not_a_directory')
+      assert.match(err.message, /既不是文件也不是目录/)
+    } finally {
+      await cleanup(dir)
+    }
   })
 })

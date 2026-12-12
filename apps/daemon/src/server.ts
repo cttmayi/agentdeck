@@ -120,6 +120,7 @@ import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from
 import { readCandidate, readCandidates } from './workflow-candidate.ts'
 import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
+import { AgentPackageError, installAgentPackage } from './agent-package.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
 import { readGuideDoc, readGuideIndex } from './guide-docs.ts'
@@ -582,7 +583,7 @@ export interface DaemonOptions {
   }
   voiceModelStateOf?: (asrRoot: string, modelId: string) => Promise<ModelState | null>
   /**
-   * 「本地安装清单」在哪：**url 或本地路径**（技能页「从本地清单安装」读的那份 JSON）。
+   * 「安装清单」在哪：**url 或本地路径**（技能页「从清单安装」读的那份 JSON）。
    *
    * ★★ D460：缺省是**仓库根 `data/catalog/skills.json` 的 GitHub raw 地址**
    * （`DEFAULT_SKILL_LIST_URL`）——数据从主代码里分离出去了，daemon 不再从包内读它。
@@ -4196,6 +4197,72 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       await store.insertAgent(agent)
       sendJson(res, 201, agent)
+      return
+    }
+
+    // ── 智能体实体包安装（catalog v2 的 kind=agent 条目 + 手输链接/路径）──
+    //
+    // 一条新的安装路（2026-12，v2）：从 GitHub / 本地目录取回一个**智能体实体包**
+    // （agent.json + instructions.md + skills/），校验后落成本机 `agents/<slug>/`。
+    // 与 `POST /api/skills/install` 同一套取包边界（`skill-source` 的出网白名单与
+    // 限额），差别只在"装成什么"：技能进技能库，智能体进智能体目录。
+    //
+    // ⚠️ `payload` 形态（远端目录条目那种"内容已抓好交过来"）**不收**：远端目录
+    //   目前只收技能；智能体包只有 url / path 两种来源。
+    if (req.method === 'POST' && path === '/api/agents/install') {
+      const body = (await readJsonBody(req)) as Record<string, unknown>
+      const source = parseInstallSource(body['source'])
+      if (!source.ok) {
+        sendJson(res, 400, { error: source.error })
+        return
+      }
+      if (source.spec.kind === 'payload') {
+        sendJson(res, 400, { error: '智能体实体包只支持 url / path 两种来源（payload 形态只收技能）' })
+        return
+      }
+      const pkgSource =
+        source.spec.kind === 'url'
+          ? { kind: 'url' as const, value: source.spec.url }
+          : { kind: 'path' as const, value: source.spec.path }
+      // 清单条目声明的名字（可选）：给了就与包里的 agent.json.name 对账
+      // （名字即身份，界面拿它判断"装没装过"，装出来的名字必须与它逐字相同）。
+      let declaredName: string | null = null
+      const rawName = body['name']
+      if (rawName !== undefined && rawName !== null && rawName !== '') {
+        if (typeof rawName !== 'string') {
+          sendJson(res, 400, { error: 'name 必须是字符串' })
+          return
+        }
+        declaredName = rawName.trim()
+      }
+      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
+      try {
+        const outcome = await installAgentPackage({
+          store,
+          workspaceId,
+          source: pkgSource,
+          declaredName,
+          overwrite: body['overwrite'] === true,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+          githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
+        })
+        sendJson(res, outcome.overwritten ? 200 : 201, outcome)
+      } catch (err) {
+        // `name_taken` 不是"装错了"：是本机已有同目录智能体，界面要弹确认（拒绝/覆盖）
+        if (err instanceof AgentPackageError) {
+          sendJson(res, err.code === 'name_taken' ? 409 : 400, {
+            error: err.message,
+            code: err.code,
+          })
+          return
+        }
+        if (err instanceof SkillSourceError) {
+          sendJson(res, 400, { error: err.message, code: err.code, detail: err.detail })
+          return
+        }
+        throw err
+      }
       return
     }
 

@@ -57,7 +57,18 @@ async function collectTestFiles(dir: string, out: string[] = []): Promise<string
     return out
   }
   for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'ref') continue
+    // ⚠️ `data/` 也要跳过：`data/catalog/` 是仓库自带/收录的**技能与智能体实体包**，
+    //    它们里面往往有第三方自带的 `*.test.ts`（pstack 技能包的 statechart 测试就是），
+    //    那些代码不是本仓库写的测试——守卫盯着的是**我们写的**测试（apps/packages/tests
+    //    下），拷贝来的内容不该因为自己的测试习惯被拒收。技能包里的测试写 tmpdir 是
+    //    上游作者的事，装进智能体也不会在这里跑（本仓库的 `node --test` 只跑我们自己的）。
+    if (
+      entry.name === 'node_modules' ||
+      entry.name === '.git' ||
+      entry.name === 'ref' ||
+      entry.name === 'data'
+    )
+      continue
     const full = join(dir, entry.name)
     if (entry.isDirectory()) await collectTestFiles(full, out)
     else if (entry.name.endsWith('.test.ts')) out.push(full)

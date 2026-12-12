@@ -9,6 +9,7 @@
   import Tasks from './views/Tasks.svelte'
   import Agents from './views/Agents.svelte'
   import Skills from './views/Skills.svelte'
+  import Install from './views/Install.svelte'
   import Schedules from './views/Schedules.svelte'
   import Workflows from './views/Workflows.svelte'
   import About from './views/About.svelte'
@@ -122,6 +123,9 @@
     <!-- ⚠️ 2026-11（S3）：这里原来是「智能体组」页（D70）。组退场、页面删了。 -->
     {:else if $view === 'skills'}
       <Skills />
+    <!-- ★ 安装（2026-12，使用者立项）：装技能和智能体的独立一页（从技能页拆出来）。 -->
+    {:else if $view === 'install'}
+      <Install />
     <!-- ⚠️ D333：这里原来是沉淀页（D80 三轮的独立视图）。沉淀整条退场、视图名一起删，
          所以这一格不再有分支（未知地址由 `parseHash` 回落「任务」）。 -->
     {:else if $view === 'schedules'}

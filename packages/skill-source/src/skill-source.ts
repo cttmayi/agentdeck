@@ -1386,6 +1386,262 @@ export async function resolveGithubUrl(
 }
 
 // ─────────────────────────────────────────────────────────────
+// 通用目录抓取（"目录即实体"的包：智能体包等）
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 一个"目录即实体"的包（目前是**智能体包**）：GitHub / 本地路径 → 目录里的全部文本文件。
+ *
+ * 与 `resolveGithubUrl` / `resolveLocalPath` 的区别只有一处：**不要求 SKILL.md**。
+ * 技能是 `SKILL.md` 目录；智能体包是 `agent.json + instructions.md + skills/` 目录，
+ * 判据不同，但"怎么从 GitHub 安全地取回一个目录"是同一件事——主机白名单、https、
+ * 每一跳跳转校验、限额、二进制拒绝，全部复用这里的基础件。
+ *
+ * ⚠️ 为什么单独一个函数而不是给 `resolveGithubUrl` 加开关：它的 walk 深度耦合了
+ *    SKILL.md 的预读与按正文裁剪（`onlyMentionedTopDirs`）。给开关会让两条语义
+ *    （技能 / 实体包）在同一个函数里互相绊脚。这里复用的是**基础件**（`parseGithubUrl`
+ *    / `listGithubDir` / `fetchFile` / `isProbablyText` / 限额常量），不是"取一个包"
+ *    这件事本身——与 `tool-source` 并行那条路同一个理由。
+ *
+ * ⚠️ 可执行位：GitHub 不保留 mode（与技能那条路同一事实），所以这里按扩展名兜底
+ *    （`isExecutableSkillFile`）；本地路径则 stat 源文件（作者 `chmod +x` 过的脚本
+ *    装进来仍然可执行，D388）。
+ */
+export interface ResolvedTree {
+  /** 相对包根的路径（POSIX）→ UTF-8 文本内容。 */
+  files: Record<string, string>
+  /** 该带可执行位的相对路径（本地 stat 到的 + 扩展名兜底）。 */
+  executable: string[]
+  /** 明确没装进来的东西及原因（二进制 / 超限 / 跳过目录……）。 */
+  ignored: Array<{ path: string; reason: string }>
+  /** 被路径过滤排除的东西（保留给将来清单声明 include/exclude 用；目前恒空）。 */
+  excluded: Array<{ path: string; pattern: string }>
+  resolvedFrom: string
+  sourceRef: string
+  /** 包根下第一层的条目名（给人看"这个包里有什么"）。 */
+  topLevelNames: string[]
+}
+
+/** 通用收集器的中间形状（两种来源共用一个 walk 结果）。 */
+interface TreeCollected {
+  files: Array<{ relPath: string; bytes: number; text: string; executable: boolean }>
+  ignored: Array<{ path: string; reason: string }>
+  excluded: Array<{ path: string; pattern: string }>
+  topLevelNames: string[]
+}
+
+function toResolvedTree(collected: TreeCollected, sourceRef: string, resolvedFrom: string): ResolvedTree {
+  const files: Record<string, string> = {}
+  const executable: string[] = []
+  for (const f of collected.files) {
+    files[f.relPath] = f.text
+    if (f.executable) executable.push(f.relPath)
+  }
+  return {
+    files,
+    executable,
+    ignored: collected.ignored,
+    excluded: collected.excluded,
+    resolvedFrom,
+    sourceRef,
+    topLevelNames: collected.topLevelNames,
+  }
+}
+
+/** GitHub 版本：列目录 + 下载全部文本文件（限额与技能那条路同一套数）。 */
+async function collectGithubTreeFiles(target: GithubTarget, deps: ResolveDeps): Promise<TreeCollected> {
+  const entries = await listGithubDir(target, target.dir, deps)
+  const files: TreeCollected['files'] = []
+  const ignored: Array<{ path: string; reason: string }> = []
+  const excluded: Array<{ path: string; pattern: string }> = []
+  const topLevelNames = entries.map((e) => e.name)
+  const relOf = (repoPath: string): string =>
+    target.dir === '' ? repoPath : repoPath.slice(target.dir.length + 1)
+  let total = 0
+
+  const walk = async (path: string, list: GithubEntry[], depth: number): Promise<void> => {
+    for (const entry of list) {
+      const rel = relOf(entry.path)
+      if (entry.type === 'dir') {
+        if (depth >= MAX_DEPTH) {
+          ignored.push({ path: rel, reason: `目录层数超过上限 ${MAX_DEPTH}，未跟随` })
+          continue
+        }
+        if (SKIP_DIRS.has(entry.name)) {
+          ignored.push({ path: rel, reason: '版本库/依赖目录，不属于实体内容' })
+          continue
+        }
+        await walk(entry.path, await listGithubDir(target, entry.path, deps), depth + 1)
+        continue
+      }
+      if (entry.type !== 'file') {
+        ignored.push({ path: rel, reason: `不是普通文件（${entry.type}），未跟随` })
+        continue
+      }
+      const buf = await fetchFile(entry, target, deps, true)
+      if (buf === null) {
+        ignored.push({ path: rel, reason: `超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}，已跳过` })
+        continue
+      }
+      if (buf.length > MAX_SUPPORT_FILE_BYTES) {
+        throw new SkillSourceError(
+          'too_large',
+          `文件 ${rel} 有 ${buf.length} 字节，超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}。`,
+        )
+      }
+      if (!isProbablyText(buf)) {
+        ignored.push({ path: rel, reason: '二进制文件，首版只支持文本文件' })
+        continue
+      }
+      const text = buf.toString('utf8')
+      total += buf.length
+      if (total > MAX_TOTAL_BYTES) {
+        throw new SkillSourceError(
+          'too_large',
+          `所有文件加起来 ${total} 字节，超过总量上限 ${MAX_TOTAL_BYTES}。`,
+        )
+      }
+      // GitHub 不保留 mode ⇒ 扩展名兜底（与技能那条路同一做法）
+      files.push({ relPath: rel, bytes: buf.length, text, executable: isExecutableSkillFile(rel, null) })
+    }
+  }
+
+  await walk(target.dir, entries, 0)
+  if (files.length > MAX_FILES) {
+    throw new SkillSourceError('too_many_files', `文件太多：共 ${files.length} 个，上限 ${MAX_FILES} 个。`)
+  }
+  return { files, ignored, excluded, topLevelNames }
+}
+
+/** 本地版本：walk 目录，全部文本文件（可执行位 stat 源文件）。 */
+async function collectLocalTree(root: string): Promise<TreeCollected> {
+  const files: TreeCollected['files'] = []
+  const ignored: Array<{ path: string; reason: string }> = []
+  const topLevelNames: string[] = []
+  let total = 0
+
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      ignored.push({ path: relative(root, dir) || '.', reason: '目录读不了（权限？），已跳过' })
+      return
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name)
+      const rel = relative(root, full).split(sep).join('/')
+      if (depth === 0) topLevelNames.push(entry.name)
+      if (entry.isSymbolicLink()) {
+        ignored.push({ path: rel, reason: '符号链接，未跟随' })
+        continue
+      }
+      if (entry.isDirectory()) {
+        if (depth >= MAX_DEPTH) {
+          ignored.push({ path: rel, reason: `目录层数超过上限 ${MAX_DEPTH}，未跟随` })
+          continue
+        }
+        if (SKIP_DIRS.has(entry.name)) {
+          ignored.push({ path: rel, reason: '版本库/依赖目录，不属于实体内容' })
+          continue
+        }
+        await walk(full, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) {
+        ignored.push({ path: rel, reason: '不是普通文件' })
+        continue
+      }
+      const buf = await readFile(full)
+      if (buf.length > MAX_SUPPORT_FILE_BYTES) {
+        throw new SkillSourceError(
+          'too_large',
+          `文件 ${rel} 有 ${buf.length} 字节，超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}。`,
+        )
+      }
+      if (!isProbablyText(buf)) {
+        ignored.push({ path: rel, reason: '二进制文件，首版只支持文本文件' })
+        continue
+      }
+      const text = buf.toString('utf8')
+      total += buf.length
+      if (total > MAX_TOTAL_BYTES) {
+        throw new SkillSourceError(
+          'too_large',
+          `所有文件加起来 ${total} 字节，超过总量上限 ${MAX_TOTAL_BYTES}。`,
+        )
+      }
+      let executable = false
+      try {
+        executable = ((await stat(full)).mode & 0o111) !== 0
+      } catch {
+        executable = false
+      }
+      files.push({ relPath: rel, bytes: buf.length, text, executable })
+    }
+  }
+
+  await walk(root, 0)
+  if (files.length > MAX_FILES) {
+    throw new SkillSourceError('too_many_files', `文件太多：共 ${files.length} 个，上限 ${MAX_FILES} 个。`)
+  }
+  return { files, ignored, excluded: [], topLevelNames }
+}
+
+/**
+ * 从一个 GitHub 链接取回一个"目录即实体"的包（不要求 SKILL.md）。
+ *
+ * 链接必须指向**目录**（`tree`/仓库根形态）——指向文件（`blob`/`raw`）会被拒，
+ * 因为实体包不是一个文件。
+ */
+export async function resolveGithubTree(url: string, deps: ResolveDeps = {}): Promise<ResolvedTree> {
+  const target = parseGithubUrl(url)
+  if (target.file !== null) {
+    throw new SkillSourceError(
+      'unsupported_url',
+      `这个链接指向的是一个文件，不是实体包目录：${url}`,
+      '实体包是一个目录（agent.json + instructions.md + skills/）。请给出目录链接。',
+    )
+  }
+  const collected = await collectGithubTreeFiles(target, deps)
+  return toResolvedTree(
+    collected,
+    `github:${target.owner}/${target.repo}@${target.ref ?? 'default'}` +
+      `${target.dir ? `:${target.dir}` : ''}`,
+    `${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}` +
+      `${target.dir ? `:${target.dir}` : ':（仓库根）'}`,
+  )
+}
+
+/**
+ * 从本地路径取回一个"目录即实体"的包（不要求 SKILL.md）。
+ *
+ * 只接受**目录**（与技能那条路不同：不认"直接指向文件"——实体包的形状是目录，
+ * 没有"单文件即包"这种东西）。
+ */
+export async function resolveLocalTree(inputPath: string, sourceRef: string | null = null): Promise<ResolvedTree> {
+  const expanded = expandHome(inputPath)
+  if (!isAbsolute(expanded)) {
+    throw new SkillSourceError(
+      'bad_input',
+      `路径必须是绝对路径：${inputPath}`,
+      '相对路径取决于 daemon 是从哪个目录启动的，同一个路径可能指向完全不同的地方。',
+    )
+  }
+  let info
+  try {
+    info = await stat(expanded)
+  } catch {
+    throw new SkillSourceError('not_found', `路径不存在：${expanded}`)
+  }
+  if (!info.isDirectory()) {
+    throw new SkillSourceError('not_a_directory', `既不是文件也不是目录：${expanded}`)
+  }
+  const collected = await collectLocalTree(expanded)
+  return toResolvedTree(collected, sourceRef?.trim() || `path:${expanded}`, expanded)
+}
+
+// ─────────────────────────────────────────────────────────────
 // 来源③：远端目录交过来的条目
 // ─────────────────────────────────────────────────────────────
 

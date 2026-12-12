@@ -679,4 +679,17 @@ export const agentsText = {
    *   没有写「指令」…平台不会把产出交给它审"）。审核 run 退场（D125）之后**没有
    *   "审不了"这回事**，详情页也没有任何一处渲染它（死词条检查红着）。删掉。
    */
+
+  // ── ★ v2：从本地清单装智能体时，同名智能体的确认框 ──
+  /**
+   * 从本地清单装智能体时撞上本机已有同目录智能体（409 name_taken）：弹这个框
+   * 让使用者选「拒绝 / 覆盖」。措辞要点：**覆盖保留记忆**——否则"覆盖"会被
+   * 理解成"连我攒的记忆一起没了"，而实际上记忆是本机专属、永远不动。
+   */
+  'agents.conflictTitle': { zh: '同名智能体已存在', en: 'An agent with this name already exists' },
+  'agents.conflictBody': {
+    zh: '本机已有「{name}」——它的配置是你在本机调过的。覆盖会用清单包里的内容替换它；记忆会保留（记忆是本机专属，永远不动）。要覆盖吗？',
+    en: 'This machine already has "{name}", which you configured locally. Replacing it uses the packaged content, and its memory is kept (memory is machine-local and never touched). Replace it?',
+  },
+  'agents.conflictOverwrite': { zh: '覆盖', en: 'Replace' },
 } as const satisfies TextCatalog

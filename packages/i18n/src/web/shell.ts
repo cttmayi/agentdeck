@@ -43,6 +43,11 @@ export const shellText = {
   'shell.navSkills': { zh: '技能', en: 'Skills' },
   // 2026-11：侧栏减半，提示语精简——"执行者的参考资料"只剩"参考资料"。
   'shell.navSkillsHint': { zh: '参考资料', en: 'Skill packs' },
+  // ★ 安装（2026-12，使用者立项）：装技能和智能体的独立一页。
+  'shell.navInstall': { zh: '安装', en: 'Install' },
+  // ★ 2026-12：提示文字放不下（左栏减半后辅助文字必须一行放得下，探针量
+  //   scrollWidth <= clientWidth）——「装技能 / 智能体」超宽，压成「技能 · 智能体」。
+  'shell.navInstallHint': { zh: '技能 · 智能体', en: 'Skills · agents' },
 
   // 2026-11（使用者：每个列表的宽度要能拖动）：列表栏拖动把手的无障碍标签。
   'shell.resizeList': { zh: '拖动调整列表宽度', en: 'Drag to resize list' },
