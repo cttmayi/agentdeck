@@ -613,7 +613,6 @@ export const agentsText = {
   'agents.exclusiveSkillsEdit': { zh: '编辑', en: 'Edit' },
   'agents.exclusiveSkillsLoadFailed': { zh: '取不到这条技能的正文：{error}', en: 'Could not read the skill body: {error}' },
   'agents.exclusiveSkillsDelete': { zh: '删除', en: 'Delete' },
-  'agents.exclusiveSkillsName': { zh: '机器名（name）', en: 'Name' },
   'agents.exclusiveSkillsNameLockedHint': {
     zh: 'name 在保存后不可改名（要换名就删掉重建）',
     en: 'The name cannot be renamed after saving (delete and recreate to rename)',

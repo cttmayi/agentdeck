@@ -37,6 +37,7 @@
   import DirSection from './DirSection.svelte'
   import ChatMemoryTidy from './ChatMemoryTidy.svelte'
   import EntityId from './EntityId.svelte'
+  import { Modal } from '@agentdeck/ui/components'
   import {
     USER_ENTRY_CHOICES,
     USER_ENTRY_LABEL_KEYS,
@@ -252,6 +253,7 @@
       editorOpen = false
       await loadExclusive()
     } catch (err) {
+      // ★ D517：浮层里保存失败要**留在浮层里说**——toast 在遮罩后面，人看不见
       showToast($t('agents.exclusiveSkillsSaveFailed', { error: String(err instanceof Error ? err.message : err) }))
     } finally {
       exclusiveBusy = false
@@ -1809,46 +1811,57 @@
               {/each}
             </div>
           {/if}
-          {#if !isNew && editorOpen}
-            <div class="exclusive-editor" data-exclusive-editor>
-              <label class="exclusive-name-row">
-                <span class="cell-label-inner">{$t('agents.exclusiveSkillsName')}</span>
-                <code class="skill-name">{editingName}</code>
-                <p class="row-hint">{$t('agents.exclusiveSkillsNameLockedHint')}</p>
-              </label>
-              <label class="exclusive-body-row">
-                <span class="cell-label-inner">{$t('agents.exclusiveSkillsBody')}</span>
-                <textarea
-                  class="textarea"
-                  rows="10"
-                  placeholder={$t('agents.exclusiveSkillsBodyPlaceholder')}
-                  bind:value={editingBody}
-                  data-exclusive-body
-                ></textarea>
-              </label>
-              <div class="row-actions">
-                <button
-                  type="button"
-                  class="btn btn--primary btn--sm"
-                  data-exclusive-save
-                  disabled={exclusiveBusy}
-                  onclick={() => void saveExclusive()}
-                >{exclusiveBusy ? $t('common.saving') : $t('agents.exclusiveSkillsSave')}</button>
-                <button
-                  type="button"
-                  class="btn btn--ghost btn--sm"
-                  data-exclusive-cancel
-                  onclick={() => (editorOpen = false)}
-                >{$t('common.cancel')}</button>
-              </div>
-            </div>
-          {/if}
           </section>
           <!-- ⚠️ D428：这里原来有一行「挂上就会随它一起送过去——技能是干活时的参考与支持
                文件。」（`agents.executorSkillsHint`，D249 挪到框底的那句）。使用者点名删掉
                的就是它：上面就是技能名与它们自己的说明，框底不需要再解释一遍技能是什么。 -->
           </div>
         </div>
+
+        <!--
+          ★★ D517（使用者："点编辑，界面不对，下面的东西被透上来了"）：独有技能的正文编辑器
+          从**格子里**搬进**浮层**。原来是内联在 22rem 高的半格里的一段（名字行 + 10 行文本域 +
+          两个按钮 ≈ 394px），格子只有 238px —— 它必然溢出到框外、压住下面的内容（实测
+          `编辑器超出框: true`），看起来就是"下面的东西透上来"。
+          技能正文是要**读着改**的东西，塞在半格里本来就不对；浮层能给它整屏宽与高。
+        -->
+        <Modal
+          open={!isNew && editorOpen}
+          size="wide"
+          title={editingName}
+          subtitle={$t('agents.exclusiveSkillsNameLockedHint')}
+          ariaLabel={editingName}
+          closeLabel={$t('common.close')}
+          onclose={() => (editorOpen = false)}
+        >
+          <div class="exclusive-editor" data-exclusive-editor>
+            <label class="exclusive-body-row">
+              <span class="cell-label-inner">{$t('agents.exclusiveSkillsBody')}</span>
+              <textarea
+                class="textarea exclusive-body-area"
+                rows="18"
+                placeholder={$t('agents.exclusiveSkillsBodyPlaceholder')}
+                bind:value={editingBody}
+                data-exclusive-body
+              ></textarea>
+            </label>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn--primary btn--sm"
+                data-exclusive-save
+                disabled={exclusiveBusy}
+                onclick={() => void saveExclusive()}
+              >{exclusiveBusy ? $t('common.saving') : $t('agents.exclusiveSkillsSave')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-exclusive-cancel
+                onclick={() => (editorOpen = false)}
+              >{$t('common.cancel')}</button>
+            </div>
+          </div>
+        </Modal>
 
         <!--
           ══════════ 入口（2026-11，D146）══════════
@@ -2693,20 +2706,25 @@
   .exclusive-picker .skill-option:focus-within .exclusive-actions {
     opacity: 1;
   }
+  /* ★ D517：编辑器现在住在浮层里（不再挤在半格中）：让它自己占满、文本域撑开 */
   .exclusive-editor {
-    margin-top: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+
+  .exclusive-editor .exclusive-body-row {
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
-    padding: var(--sp-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
   }
-  .exclusive-editor .input,
-  .exclusive-editor .textarea {
-    width: 100%;
+
+  /* 浮层里的正文框：给它一个像样的高度（10 行读不下 60 行的 SKILL.md） */
+  .exclusive-body-area {
+    min-height: 22rem;
+    resize: vertical;
   }
+
   .exclusive-editor .row-actions {
     display: flex;
     gap: var(--sp-2);
