@@ -1129,8 +1129,20 @@
 
   /* ★ D245：原文面的可编辑版——与只读 `.fv-pre` 同一套度量（等宽/行高/内距），
      只是换成 textarea（不写 height，让它跟着浮层走） */
+  /**
+   * ★★ D519（使用者："FileViewer 中选『原文』，内容整个高度有问题"）：**可编辑的原文面要填满浮层**。
+   *
+   * 原来只有 `min-height: 12rem`（192px）而没有任何"撑开"：浮层正文区有 679px 时，
+   * 文本域仍然只有 192px、内容在里面自己滚，下面留着 480px 空白——量出来就是这样
+   * （`正文区 679 / 文本域 192`）。
+   *
+   * `height: 100%` 量的是**浮层正文区的内容盒**（`.modal-body` 是 flex 列里高度确定的
+   * 一项，Chrome 会拿它的解析高度来算百分比）⇒ 文本域正好铺满，正文区自己就不滚了。
+   * `min-height` 留着当兜底（浮层很矮时仍可读），`resize: vertical` 让人还能往上拉。
+   */
   .fv-edit {
     width: 100%;
+    height: 100%;
     box-sizing: border-box;
     resize: vertical;
     min-height: 12rem;
