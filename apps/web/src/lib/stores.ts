@@ -2,8 +2,6 @@ import { writable, derived, get } from 'svelte/store'
 import {
   api,
   type AgentExclusiveSkill,
-  type SkillPackageInstallResult,
-  type SkillPackageUpdate,
   type AgentsPayload,
   type Agent,
   type BlockTemplates,
@@ -719,38 +717,6 @@ export async function listExclusiveSkills(agentId: string): Promise<AgentExclusi
     `/api/agents/${encodeURIComponent(agentId)}/skills`,
   )
   return out.skills
-}
-
-/**
- * ★ D513：**把一个技能包装进这个智能体**（包形状或单条技能目录都认）。
- *
- * 落点是 `agents/<名字>/skills/`（独有技能），不进公共技能库——那是使用者共同的库，
- * pstack 那种"只服务于一个智能体、60 条互相引用"的东西不该住进去。
- */
-export async function installSkillPackage(
-  agentId: string,
-  sourcePath: string,
-  overwrite = false,
-): Promise<SkillPackageInstallResult> {
-  return api<SkillPackageInstallResult>(
-    `/api/agents/${encodeURIComponent(agentId)}/skills/install`,
-    { method: 'POST', body: JSON.stringify({ path: sourcePath, overwrite }) },
-  )
-}
-
-/**
- * ★★ D513（第四步）：这个智能体装过的那套技能，**源头变了没有**。
- *
- * 比的是内容指纹（正文 + 支持文件）而不是版本号——上游常常改了内容不发版。
- */
-export async function checkSkillPackageUpdate(
-  agentId: string,
-  name?: string,
-): Promise<SkillPackageUpdate> {
-  return api<SkillPackageUpdate>(
-    `/api/agents/${encodeURIComponent(agentId)}/skills/check-update`,
-    { method: 'POST', body: JSON.stringify(name === undefined ? {} : { name }) },
-  )
 }
 
 /**

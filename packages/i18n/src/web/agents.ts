@@ -611,26 +611,6 @@ export const agentsText = {
    *    "行动权限一个都没勾"却能触发动作，进而以为界面坏了。
    */
   'agents.exclusiveSkillsEdit': { zh: '编辑', en: 'Edit' },
-  /*
-   * ★ D513：装技能包（把 pstack 那类"一个目录里几十条技能"的东西装进**这个智能体**）。
-   * 回执要说三件事：装了几条、从哪来（含版本）、有几条因为同名被跳过 / 有几样没带上。
-   */
-  'agents.packageInstall': { zh: '装技能包…', en: 'Install skill package…' },
-  'agents.packageInstalling': { zh: '正在装…', en: 'Installing…' },
-  'agents.packageInstalled': { zh: '已装 {n} 条技能', en: 'Installed {n} skills' },
-  'agents.packageSource': { zh: '来源：{source}', en: 'From {source}' },
-  'agents.packageSkipped': { zh: '{n} 条同名已跳过', en: '{n} skipped (name already exists)' },
-  'agents.packageIgnored': { zh: '{n} 样没带上', en: '{n} not included' },
-  'agents.packageCheckUpdate': { zh: '检查更新', en: 'Check for updates' },
-  'agents.packageChecking': { zh: '检查中…', en: 'Checking…' },
-  'agents.packageUpToDate': { zh: '{source}：已是最新', en: '{source}: up to date' },
-  'agents.packageUpdateTitle': { zh: '有更新', en: 'Update available' },
-  'agents.packageChanges': {
-    zh: '源头有变化：新增 {added} 条、改动 {changed} 条、已删除 {removed} 条。要按源头重装吗？同名会被覆盖。',
-    en: 'The source changed: {added} added, {changed} changed, {removed} removed. Re-install from the source? Same names will be overwritten.',
-  },
-  'agents.packageUpdate': { zh: '更新', en: 'Update' },
-  'agents.packageInstallFailed': { zh: '装包失败：{error}', en: 'Install failed: {error}' },
   'agents.exclusiveSkillsLoadFailed': { zh: '取不到这条技能的正文：{error}', en: 'Could not read the skill body: {error}' },
   'agents.exclusiveSkillsDelete': { zh: '删除', en: 'Delete' },
   'agents.exclusiveSkillsName': { zh: '机器名（name）', en: 'Name' },

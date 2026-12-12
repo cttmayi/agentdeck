@@ -467,17 +467,6 @@ export interface Agent {
   instructions: string
   workDir: string | null
   skillIds: string[]
-  /**
-   * ★★ D513：装进这个智能体的技能包（来源 + 版本 + 每条技能的内容指纹）。
-   * 没有它就没有「检查更新」——那是"跟什么比"的唯一依据。
-   */
-  skillPackages?: Array<{
-    name: string
-    version: string | null
-    sourcePath: string
-    installedAt: number
-    hashes: Record<string, string>
-  }>
   model: string | null
   /**
    * 用哪个 agent CLI。
@@ -738,25 +727,6 @@ export interface AgentExclusiveSkill {
    * 装一个 60 条 / 5 MB 的技能包之后，"列一下有哪些技能"不该把 5 MB 读进内存。
    */
   body?: string
-}
-
-/** `POST /api/agents/:id/skills/check-update` 的回执（D513 第四步）。 */
-export interface SkillPackageUpdate {
-  source: { name: string; version: string | null }
-  recordedVersion: string | null
-  added: string[]
-  changed: string[]
-  removed: string[]
-  upToDate: boolean
-}
-
-/** `POST /api/agents/:id/skills/install` 的回执（D513：把技能包装进智能体）。 */
-export interface SkillPackageInstallResult {
-  installed: Array<{ name: string; files: number; bytes: number }>
-  skipped: Array<{ name: string; reason: string }>
-  ignored: Array<{ path: string; reason: string }>
-  /** 包级信息（`plugin.json` 有才带）。 */
-  source: { name: string; version: string | null } | null
 }
 
 export interface TemplateKit {

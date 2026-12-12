@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { startDaemon } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /*
- * ★★ D513（第三、四步）：装进智能体的技能包**怎么用起来**。
+ * ★★ D513：智能体自带的技能**怎么用起来**。
  *
  * 三件事必须一起对，少一件都会变成"看起来有、其实没用"：
  *   ① `/技能名 任务` 是命令（点名叫它，余下原文照旧）；
  *   ② **没有**这条技能的智能体不该列出它的命令（列了就是一次注定失败的发送）；
- *   ③ 钉住（常驻）只收这个执行者真的带着的技能名，且更新的判断方式能说出"变了没有"。
+ *   ③ 钉住（常驻）只收这个执行者真的带着的技能名。
+ *
+ * ⚠️ D515：装包 / 检查更新那两个入口已经撤掉（界面与命令行都不要——让 AI 生成或手工
+ *   放文件就够），所以夹具改成直接用 `PUT /api/agents/:id/skills/:名字` 写一条技能，
+ *   那才是这条路的基本动作（技能生成者/采纳一直在用它）。
  */
 async function withDaemon<T>(fn: (url: string) => Promise<T>): Promise<T> {
   const dir = await makeTempDir('skill-commands')
@@ -55,12 +57,16 @@ const post = (url: string, path: string, payload: unknown) =>
 
 const BODY = (name: string): string => `---\nname: ${name}\ndescription: ${name} 的说明\n---\n正文\n`
 
-async function makePackage(parent: string, version = '1.0.0'): Promise<string> {
-  const root = join(parent, 'pkg')
-  await mkdir(join(root, 'skills', 'poteto-mode'), { recursive: true })
-  await writeFile(join(root, 'plugin.json'), JSON.stringify({ name: 'pstack-like', version }))
-  await writeFile(join(root, 'skills', 'poteto-mode', 'SKILL.md'), BODY('poteto-mode'))
-  return root
+/**
+ * ⚠️ D515：装包接口已经撤掉（界面与命令行都不要），所以夹具改成**直接写一条独有技能**
+ * ——那才是这条路的基本动作（`PUT /api/agents/:id/skills/:名字`，技能生成者/采纳也在用）。
+ */
+async function addSkill(url: string, agentId: string, name: string): Promise<void> {
+  await fetch(`${url}/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ body: BODY(name) }),
+  })
 }
 
 /** 新建智能体 + 一个对话（对话的执行者就是它）。 */
@@ -79,12 +85,10 @@ async function seedAgentAndConversation(
 describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
   test('★★ 装了技能 ⇒ 清单里有它；`/技能名 任务` 展开成"点名 + 余下原文"', async () => {
     await withDaemon(async (url) => {
-      const src = await makeTempDir('cmd-src')
-      try {
-        const pkg = await makePackage(src)
+      {
         const { agentId, conversationId } = await seedAgentAndConversation(url)
         assert.notEqual(conversationId, '')
-        await post(url, `/api/agents/${agentId}/skills/install`, { path: pkg })
+        await addSkill(url, agentId, 'poteto-mode')
 
         const list = await json(url, `/api/slash?conversationId=${conversationId}`)
         const items = (list.body?.items ?? []) as Array<{ name: string; kind?: string }>
@@ -112,19 +116,15 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
           text: '/poteto-mode x',
         })
         assert.equal(miss.body?.name, null, '不命中 ⇒ 原样发送')
-      } finally {
-        await cleanup(src)
       }
     })
   })
 
   test('★★ 常驻：只收执行者真的带着的技能名；写进去之后读得回来', async () => {
     await withDaemon(async (url) => {
-      const src = await makeTempDir('pin-src')
-      try {
-        const pkg = await makePackage(src)
+      {
         const { agentId, conversationId } = await seedAgentAndConversation(url)
-        await post(url, `/api/agents/${agentId}/skills/install`, { path: pkg })
+        await addSkill(url, agentId, 'poteto-mode')
 
         const bad = await json(url, `/api/conversations/${conversationId}`, {
           method: 'PATCH',
@@ -141,39 +141,8 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
         })
         assert.equal(ok.status, 200)
         assert.deepEqual((ok.body as { pinnedSkills?: string[] })?.pinnedSkills ?? [], ['poteto-mode'])
-      } finally {
-        await cleanup(src)
       }
     })
   })
 
-  test('★★ 检查更新：刚装完是"最新"；改了源头内容 ⇒ 说出改了几条；源头没了 ⇒ 如实报', async () => {
-    await withDaemon(async (url) => {
-      const src = await makeTempDir('upd-src')
-      try {
-        const pkg = await makePackage(src)
-        const { agentId } = await seedAgentAndConversation(url)
-        await post(url, `/api/agents/${agentId}/skills/install`, { path: pkg })
-
-        const first = await post(url, `/api/agents/${agentId}/skills/check-update`, {})
-        assert.equal(first.status, 200)
-        assert.equal(first.body?.upToDate, true, '刚装完必须是最新')
-
-        // 上游改了内容（版本号没动——这正是只比版本号会漏掉的情况）
-        await writeFile(join(pkg, 'skills', 'poteto-mode', 'SKILL.md'), BODY('poteto-mode') + '多出来的一段\n')
-        const second = await post(url, `/api/agents/${agentId}/skills/check-update`, {})
-        assert.equal(second.body?.upToDate, false)
-        assert.deepEqual(second.body?.changed, ['poteto-mode'])
-
-        // 源头被挪走 ⇒ 明说"读不到来源"，不报"已是最新"
-        const gone = await post(url, '/api/agents/' + agentId + '/skills/check-update', {
-          path: join(src, 'nowhere'),
-        })
-        assert.equal(gone.status, 400)
-        assert.equal(gone.body?.code, 'source_gone')
-      } finally {
-        await cleanup(src)
-      }
-    })
-  })
 })

@@ -551,32 +551,6 @@ export const Agent = z.object({
   /** ★ 这个 agent 挂载的 skill 子集——不是全部可用 skill。 */
   skillIds: z.array(SkillId),
   /**
-   * ★★ D513：**装进这个智能体的技能包**（来源 + 版本 + 内容指纹）。
-   *
-   * 为什么记在 agent 上而不是另开一份索引：它的作用只有两件——"这个智能体的技能是哪来的"
-   * 与"更新时拿什么比"。两件都是**这个智能体的事**，放进 `agent.json` 就跟着它走
-   * （删智能体时一起没了，不会有孤儿记录）。
-   *
-   * ⚠️ 可选字段（老记录没有）：读的地方按 `?? []` 处理。
-   * ⚠️ `hashes` 是**内容指纹**（正文 + 支持文件），不是版本号——版本号经常不动而内容变了
-   *    （上游改了没发版），只比版本号会漏掉真正的更新。
-   */
-  skillPackages: z
-    .array(
-      z.object({
-        name: z.string(),
-        version: z.string().nullable(),
-        /** 安装时用的源目录（更新时还从这儿读；源没了就如实说）。 */
-        sourcePath: z.string(),
-        installedAt: EpochMs,
-        /** 技能名 → 内容指纹（sha256）。 */
-        hashes: z.record(z.string(), z.string()),
-      }),
-    )
-    .optional(),
-
-
-  /**
    * ⚠️⚠️ 这里原来有三个字段：`allowedActions`（行动权限）、`debugActions`（调试
    *     动作）、`actionParams`（动作的固定参数）。**整个能力已经从 agent 上撤掉**，
    *     三个字段一并删除——理由是**归属错了**，做法记在这里（它们是协议里的字段，
