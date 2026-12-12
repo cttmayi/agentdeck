@@ -21,9 +21,12 @@
     loadAgents,
     loadSkills,
     saveExclusiveSkill,
+    getExclusiveSkill,
+    installSkillPackage,
     setDefaultAgent,
     updateAgent,
   } from '../lib/stores.ts'
+  import DirPicker from './DirPicker.svelte'
   import { askConfirm } from '../lib/confirm.ts'
   import { installFromPathOrUrl } from '../lib/skill-install.ts'
   import { t, tx } from '../lib/i18n.ts'
@@ -219,10 +222,63 @@
     }
   }
 
-  function openEditExclusive(s: AgentExclusiveSkill): void {
+  /**
+   * ★ D513：正文**按需取**——列表里不再带正文（装了大包之后，列一次就读 5 MB 是不可接受的）。
+   * 这里先开编辑器、再取正文；取不到就说一句，不把空编辑器推给人。
+   */
+  async function openEditExclusive(s: AgentExclusiveSkill): Promise<void> {
     editingName = s.name
-    editingBody = s.body
+    editingBody = ''
     editorOpen = true
+    try {
+      editingBody = await getExclusiveSkill(agent.id, s.name)
+    } catch (err) {
+      editorOpen = false
+      showToast($t('agents.exclusiveSkillsLoadFailed', { error: String(err instanceof Error ? err.message : err) }))
+    }
+  }
+
+  /* ── ★ D513：装技能包 ── */
+  let installPickerOpen = false
+  let installing = false
+  /** 目录选择框写回来的路径（选完就装，然后清空——它只是个触发器）。 */
+  let packageSource = ''
+
+  $: if (packageSource !== '' && !installPickerOpen && !installing) {
+    const picked = packageSource
+    packageSource = ''
+    void installPackage(picked)
+  }
+
+  /**
+   * 装一个技能包（或单条技能目录）进这个智能体。
+   *
+   * ⚠️ 装的是**这个智能体自己的**技能（`agents/<名字>/skills/`），不是公共技能库——
+   *    所以入口长在智能体这一页，而不是技能页。
+   */
+  async function installPackage(sourcePath: string): Promise<void> {
+    const dir = sourcePath.trim()
+    if (dir === '' || installing) return
+    installing = true
+    try {
+      const out = await installSkillPackage(agent.id, dir)
+      const parts = [$t('agents.packageInstalled', { n: String(out.installed.length) })]
+      if (out.source !== null) {
+        parts.push(
+          $t('agents.packageSource', {
+            source: out.source.version === null ? out.source.name : `${out.source.name} ${out.source.version}`,
+          }),
+        )
+      }
+      if (out.skipped.length > 0) parts.push($t('agents.packageSkipped', { n: String(out.skipped.length) }))
+      if (out.ignored.length > 0) parts.push($t('agents.packageIgnored', { n: String(out.ignored.length) }))
+      showToast(parts.join(' · '))
+      await loadExclusive()
+    } catch (err) {
+      showToast($t('agents.packageInstallFailed', { error: String(err instanceof Error ? err.message : err) }))
+    } finally {
+      installing = false
+    }
   }
 
   async function saveExclusive(): Promise<void> {
@@ -1797,6 +1853,23 @@
                 </label>
               {/each}
             </div>
+          {/if}
+          <!--
+            ★★ D513（使用者："我想把 pstack 的功能放入到一个智能体中"）：**装技能包**的入口。
+            ⚠️ 它装进的是**这个智能体自己的**技能（`agents/<名字>/skills/`），不是公共技能库——
+               所以入口在这里，不在技能页。新建态没有实体目录，不画；只读/编排内建的不给写。
+          -->
+          {#if !isNew && !readOnly && !isWf}
+            <div class="row-actions" data-package-install>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-package-install-btn
+                disabled={installing}
+                onclick={() => (installPickerOpen = true)}
+              >{installing ? $t('agents.packageInstalling') : $t('agents.packageInstall')}</button>
+            </div>
+            <DirPicker bind:open={installPickerOpen} bind:value={packageSource} />
           {/if}
           {#if !isNew && editorOpen}
             <div class="exclusive-editor" data-exclusive-editor>

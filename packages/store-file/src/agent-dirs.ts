@@ -324,8 +324,10 @@ export async function writeExclusiveSkillBodyIn(
   name: string,
   body: string,
   files: Record<string, string> = {},
+  /** ★ D513：源目录上带 `+x` 的那些（见端口注释）。不给就按扩展名兜底。 */
+  executable: string[] = [],
 ): Promise<void> {
-  await writeSkillFiles(skillsDirectory, { name, body, files } as Skill)
+  await writeSkillFiles(skillsDirectory, { name, body, files, executable } as Skill)
 }
 
 export async function removeExclusiveSkillBodyIn(

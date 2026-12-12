@@ -722,7 +722,20 @@ export interface AgentExclusiveSkill {
   /** 技能名（= 目录名，D236：只有一个名字）。 */
   name: string
   description?: string
-  body: string
+  /**
+   * ⚠️ 列表里**没有正文**（★ D513）：正文按需取（`getExclusiveSkill`）。
+   * 装一个 60 条 / 5 MB 的技能包之后，"列一下有哪些技能"不该把 5 MB 读进内存。
+   */
+  body?: string
+}
+
+/** `POST /api/agents/:id/skills/install` 的回执（D513：把技能包装进智能体）。 */
+export interface SkillPackageInstallResult {
+  installed: Array<{ name: string; files: number; bytes: number }>
+  skipped: Array<{ name: string; reason: string }>
+  ignored: Array<{ path: string; reason: string }>
+  /** 包级信息（`plugin.json` 有才带）。 */
+  source: { name: string; version: string | null } | null
 }
 
 export interface TemplateKit {

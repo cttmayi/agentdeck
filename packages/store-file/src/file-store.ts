@@ -1832,11 +1832,12 @@ export class FileStore implements Store {
     name: string,
     body: string,
     files: Record<string, string> = {},
+    executable: string[] = [],
   ): Promise<void> {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     // 写要抛：往一个不存在的智能体写技能，只会造出一个没有 agent.json 的孤儿目录
     if (dir === null) throw new Error(`智能体不存在，不能给它写独有技能：${owner.kind === 'agent' ? owner.agentId : owner.workflowId}`)
-    await this.#agentsMutex.run(() => writeExclusiveSkillBodyIn(dir, name, body, files))
+    await this.#agentsMutex.run(() => writeExclusiveSkillBodyIn(dir, name, body, files, executable))
   }
 
   async removeExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<boolean> {

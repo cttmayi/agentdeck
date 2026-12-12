@@ -256,6 +256,7 @@ import {
 } from './workdir-files.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
+import { readSkillPackage } from './agent-skill-package.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
 import { expandSlash, matchSlashCommand, slashCommandList } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
@@ -4158,6 +4159,73 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //
     // ⚠️ 校验与安装接口**同一关**（`resolvePayloadEntry`）——自建一条不校验的写入口
     //    = 两处规则迟早分叉，而坏的那份技能"装上了却永不生效"。
+    /*
+     * ★★ D513（使用者："我想把 pstack 的功能放入到一个智能体中"）：**把一个技能包装进这个智能体**。
+     *
+     * 落点是**智能体自己的目录**（`agents/<名字>/skills/<技能名>/`，D111 的独有技能），
+     * 不是公共技能库——pstack 那 60 条只服务于这一个智能体（互相 `../x/SKILL.md` 引用、
+     * 删智能体时一起走）。识别两种形状见 `agent-skill-package.ts`。
+     *
+     * 同名策略与技能库**同一条纪律**（`skill-install.ts`）：同名一律拒绝，显式
+     * `overwrite: true` 才替换——"下载顺手覆盖了你自己的东西"在这里同样不能静默发生。
+     */
+    const agentSkillsInstallMatch = /^\/api\/agents\/([^/]+)\/skills\/install$/.exec(path)
+    if (agentSkillsInstallMatch) {
+      const agentId = decodeURIComponent(agentSkillsInstallMatch[1]!) as Agent['id']
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '这个地址只接受 POST' })
+        return
+      }
+      const agent = await store.getAgentById(agentId)
+      if (!agent) {
+        sendJson(res, 404, { error: `agent 不存在：${agentId}` })
+        return
+      }
+      if (ownerOf(agent) === 'platform' && options.allowBuiltinEdits !== true) {
+        sendJson(res, 400, {
+          error: `「${agent.name}」是${describeBuiltinAgent(await slotOf(store, workspaceId, agent))}：它的独有技能由平台播种，不可改。`,
+          code: 'builtin_agent_readonly',
+        })
+        return
+      }
+      const body = (await readJsonBody(req)) as { path?: unknown; overwrite?: unknown }
+      const sourcePath = typeof body.path === 'string' ? body.path.trim() : ''
+      if (sourcePath === '') {
+        sendJson(res, 400, { error: '需要 path（技能包或技能目录的绝对路径）', code: 'bad_input' })
+        return
+      }
+      let contents
+      try {
+        contents = await readSkillPackage(sourcePath)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err), code: 'bad_source' })
+        return
+      }
+      const owner = agentSkillOwner(agentId)
+      const existing = new Set(await store.listExclusiveSkillNames(owner))
+      const overwrite = body.overwrite === true
+      const installed: Array<{ name: string; files: number; bytes: number }> = []
+      const skipped: Array<{ name: string; reason: string }> = []
+      for (const entry of contents.skills) {
+        if (existing.has(entry.name) && !overwrite) {
+          skipped.push({
+            name: entry.name,
+            reason: '这个智能体已有同名技能（同名一律不覆盖；确实要替换请传 overwrite: true）',
+          })
+          continue
+        }
+        await store.writeExclusiveSkill(owner, entry.name, entry.body, entry.files, entry.executable)
+        installed.push({ name: entry.name, files: Object.keys(entry.files).length, bytes: entry.bytes })
+      }
+      sendJson(res, 200, {
+        installed,
+        skipped,
+        ignored: contents.ignored,
+        source: contents.meta,
+      })
+      return
+    }
+
     const agentSkillsListMatch = /^\/api\/agents\/([^/]+)\/skills$/.exec(path)
     if (agentSkillsListMatch) {
       const agentId = decodeURIComponent(agentSkillsListMatch[1]!) as Agent['id']
@@ -4170,15 +4238,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: `agent 不存在：${agentId}` })
         return
       }
-      const rows = await store.listExclusiveSkills(agentSkillOwner(agentId))
-      const skills = rows.map((row) => {
-        const meta = extractSkillMeta(row.body)
-        return {
-          name: row.name,
-          ...(meta.description ? { description: meta.description } : {}),
-          body: row.body,
-        }
-      })
+      /*
+       * ★★ D513：**列表不再读正文与支持文件**。
+       *
+       * 原来这里走 `listExclusiveSkills`——它为每条技能读一遍 `SKILL.md` 正文**与全部
+       * 支持文件**（无深度/体积上限）。装上 pstack 那种 60 条、5.2 MB 的包之后，进一次
+       * 智能体详情页就要把 5 MB 读进内存，而这一页要的只是"有哪些技能"。
+       *
+       * 现在：名字来自 `listExclusiveSkillNames`（只 readdir + 看有没有 `SKILL.md`），
+       * 描述单独读 `SKILL.md`（几 KB）。正文改成点开那一条时才取（`GET …/skills/<名字>`）。
+       */
+      const owner = agentSkillOwner(agentId)
+      const names = await store.listExclusiveSkillNames(owner)
+      const skills = await Promise.all(
+        names.map(async (name) => {
+          const body = (await store.getExclusiveSkill(owner, name)) ?? ''
+          const meta = extractSkillMeta(body)
+          return { name, ...(meta.description ? { description: meta.description } : {}) }
+        }),
+      )
       sendJson(res, 200, { skills })
       return
     }
@@ -4187,6 +4265,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (agentSkillsMatch) {
       const agentId = decodeURIComponent(agentSkillsMatch[1]!) as Agent['id']
       const skillName = decodeURIComponent(agentSkillsMatch[2]!)
+      if (req.method === 'GET') {
+        // ★ D513：正文按需取（列表不再带正文；编辑那一下才需要它）
+        const agent = await store.getAgentById(agentId)
+        if (!agent) {
+          sendJson(res, 404, { error: `agent 不存在：${agentId}` })
+          return
+        }
+        const body = await store.getExclusiveSkill(agentSkillOwner(agentId), skillName)
+        if (body === null) {
+          sendJson(res, 404, { error: `这个智能体没有独有技能「${skillName}」` })
+          return
+        }
+        sendJson(res, 200, { name: skillName, body })
+        return
+      }
       if (req.method === 'PUT') {
         const agent = await store.getAgentById(agentId)
         if (!agent) {

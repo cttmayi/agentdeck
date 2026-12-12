@@ -611,6 +611,18 @@ export const agentsText = {
    *    "行动权限一个都没勾"却能触发动作，进而以为界面坏了。
    */
   'agents.exclusiveSkillsEdit': { zh: '编辑', en: 'Edit' },
+  /*
+   * ★ D513：装技能包（把 pstack 那类"一个目录里几十条技能"的东西装进**这个智能体**）。
+   * 回执要说三件事：装了几条、从哪来（含版本）、有几条因为同名被跳过 / 有几样没带上。
+   */
+  'agents.packageInstall': { zh: '装技能包…', en: 'Install skill package…' },
+  'agents.packageInstalling': { zh: '正在装…', en: 'Installing…' },
+  'agents.packageInstalled': { zh: '已装 {n} 条技能', en: 'Installed {n} skills' },
+  'agents.packageSource': { zh: '来源：{source}', en: 'From {source}' },
+  'agents.packageSkipped': { zh: '{n} 条同名已跳过', en: '{n} skipped (name already exists)' },
+  'agents.packageIgnored': { zh: '{n} 样没带上', en: '{n} not included' },
+  'agents.packageInstallFailed': { zh: '装包失败：{error}', en: 'Install failed: {error}' },
+  'agents.exclusiveSkillsLoadFailed': { zh: '取不到这条技能的正文：{error}', en: 'Could not read the skill body: {error}' },
   'agents.exclusiveSkillsDelete': { zh: '删除', en: 'Delete' },
   'agents.exclusiveSkillsName': { zh: '机器名（name）', en: 'Name' },
   'agents.exclusiveSkillsNameLockedHint': {

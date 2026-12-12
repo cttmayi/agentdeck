@@ -300,6 +300,14 @@ export interface Store {
     name: string,
     body: string,
     files?: Record<string, string>,
+    /**
+     * ★ D513：里面**该带可执行位**的相对路径（与 `Skill.executable` 同一个名单）。
+     *
+     * 为什么现在加：装一条技能包（pstack 那 60 条里有 `scripts/*.sh`）时，源目录上
+     * `chmod +x` 过的东西必须原样落到智能体目录里——`writeSkillFiles` 只有文本，
+     * 装不下 mode，不给这份名单就只能按扩展名猜。
+     */
+    executable?: string[],
   ): Promise<void>
   /** 删一条独有技能。真的删到了返回 true；本来就没有返回 false（**不是错误**）。 */
   removeExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<boolean>

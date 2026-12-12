@@ -1098,6 +1098,7 @@ export class SqliteStore implements Store {
     _name: string,
     _body: string,
     _files: Record<string, string> = {},
+    _executable: string[] = [],
   ): Promise<void> {
     throw new Error('store-sqlite 不支持智能体的独有技能（D111）：独有技能是文件资产，请用 store-file')
   }

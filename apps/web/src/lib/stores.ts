@@ -2,6 +2,7 @@ import { writable, derived, get } from 'svelte/store'
 import {
   api,
   type AgentExclusiveSkill,
+  type SkillPackageInstallResult,
   type AgentsPayload,
   type Agent,
   type BlockTemplates,
@@ -697,6 +698,34 @@ export async function listExclusiveSkills(agentId: string): Promise<AgentExclusi
     `/api/agents/${encodeURIComponent(agentId)}/skills`,
   )
   return out.skills
+}
+
+/**
+ * ★ D513：**把一个技能包装进这个智能体**（包形状或单条技能目录都认）。
+ *
+ * 落点是 `agents/<名字>/skills/`（独有技能），不进公共技能库——那是使用者共同的库，
+ * pstack 那种"只服务于一个智能体、60 条互相引用"的东西不该住进去。
+ */
+export async function installSkillPackage(
+  agentId: string,
+  sourcePath: string,
+  overwrite = false,
+): Promise<SkillPackageInstallResult> {
+  return api<SkillPackageInstallResult>(
+    `/api/agents/${encodeURIComponent(agentId)}/skills/install`,
+    { method: 'POST', body: JSON.stringify({ path: sourcePath, overwrite }) },
+  )
+}
+
+/**
+ * ★ D513：取**一条**独有技能的正文（列表不再带正文）。
+ * 编辑那一下才需要它——装了大包之后列表只走名字与说明。
+ */
+export async function getExclusiveSkill(agentId: string, name: string): Promise<string> {
+  const out = await api<{ name: string; body: string }>(
+    `/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`,
+  )
+  return out.body
 }
 
 export async function saveExclusiveSkill(
