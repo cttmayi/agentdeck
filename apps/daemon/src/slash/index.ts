@@ -57,6 +57,17 @@ export interface SlashCommand {
   /** 界面上给的一行说明（要带什么参数）。不是解释性文案。 */
   usage: string
   /**
+   * ★★ D524：内置命令还是技能命令。清单路由把它标进弹层项
+   * （前端 `kind?: 'builtin' | 'skill'`：技能命令可钉住，内置不行）。
+   */
+  kind: 'builtin' | 'skill'
+  /**
+   * 技能的用途说明（清单里当弹层项的 `title`，60 条名字靠它分得清）。
+   * 内置命令没有这一项。⚠️ **展开时不读它**——读 SKILL.md 取说明的代价
+   * 只在构建命令表（`commandsFor`）时付一次（★★ D524）。
+   */
+  description?: string | null
+  /**
    * 吃参数、返回**要发给智能体的那段话**。
    *
    * 返回空串 = **这件事不用智能体做**：界面这时什么都不发，只显示一句
@@ -72,9 +83,25 @@ export interface SlashCommand {
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [kbCommand]
 
-/** 命令清单（`GET /api/slash` 用；界面靠它弹提示）。 */
-export function slashCommandList(): Array<{ name: string; usage: string }> {
-  return SLASH_COMMANDS.map((c) => ({ name: c.name, usage: c.usage }))
+/**
+ * ★★ D524：把一条技能包装成 `SlashCommand`（与 `/kb` 同一个接口）。
+ *
+ * 技能命令与内置命令的差别只剩两处，都收在这一个对象里：
+ *   · `kind: 'skill'`（弹层可钉住、清单标注来源）；
+ *   · `build` 内部就是 `buildSkillPrompt`（点名 + `任务：` + 原话，见下）。
+ * 名字（命令词）由闭包持有——技能命令**不进全局表**（那是纯函数匹配用的，
+ * 读会话才知道有哪些技能），它属于"这个对话的命令表"（daemon 的 `commandsFor`）。
+ */
+export function skillCommand(name: string, description?: string | null): SlashCommand {
+  return {
+    name,
+    usage: '/' + name,
+    kind: 'skill',
+    ...(description ? { description } : {}),
+    async build(args: string): Promise<string> {
+      return buildSkillPrompt(name, args)
+    },
+  }
 }
 
 export interface SlashMatch {
@@ -84,32 +111,51 @@ export interface SlashMatch {
 }
 
 /**
- * 这句话是不是一条命令。**只认句首**，也只认整词。
+ * 一句话里的命令词 + 参数（**不查表**，纯解析）。
  *
  * 三条都由这一处决定，别处分叉就会出"弹得出、发不了"这类组合：
- *   ① 句首（`trimStart()` 之后）-——"我记住：/kb"不算命令；
+ *   ① 句首（`trimStart()` 之后）——"我记住：/kb"不算命令；
  *   ② 命令词到第一个空白为止，且必须**整词相等**——否则 `/kb` 会误吞 `/kbx`、
  *      `/usr/bin/env` 这种普通文本；
  *   ③ 参数是剩下的**原文**：路径里带空格、带逗号都原样交给命令自己解析
  *      （切词在这里做，命令就得再猜一遍使用者的意思）。
+ * `name` 已小写（比较命令名时大小写不分，见 `matchCommand`）。
  */
-export function matchSlashCommand(text: string): SlashMatch | null {
+export function parseSlash(text: string): { name: string; args: string } | null {
   const trimmed = text.trimStart()
   if (!trimmed.startsWith('/')) return null
   const rest = trimmed.slice(1)
   const m = /^([^\s]+)([\s\S]*)$/.exec(rest)
   if (m === null) return null
-  const name = m[1] ?? ''
-  const args = (m[2] ?? '').trim()
-  const command = SLASH_COMMANDS.find((c) => c.name.toLowerCase() === name.toLowerCase())
-  return command === undefined ? null : { command, args }
+  return { name: (m[1] ?? '').toLowerCase(), args: (m[2] ?? '').trim() }
 }
 
 /**
- * 展开一句话。**没有命中就返回原句**（`name: null`），调用方据此照原样发送。
+ * ★★ D524：在**任意一张命令表**里找命令。命中返回命令 + 参数。
+ *
+ * 旧的 `matchSlashCommand` 只查全局表（内置），技能命令在路由里另写一段查找；
+ * 现在内置与技能收进同一张表（daemon 的 `commandsFor`），查找也只有一个——
+ * 命中与否的语义（没命中 = 不是命令 = 原句照发）在这里定一次。
+ */
+export function matchCommand(
+  text: string,
+  commands: ReadonlyArray<SlashCommand>,
+): SlashMatch | null {
+  const parsed = parseSlash(text)
+  if (parsed === null) return null
+  const command = commands.find((c) => c.name.toLowerCase() === parsed!.name)
+  return command === undefined ? null : { command, args: parsed!.args }
+}
+
+/**
+ * 展开一句话（**只查全局表**）。**没有命中就返回原句**（`name: null`），
+ * 调用方据此照原样发送。
  *
  * 返回值里带上 `name` 是给界面用的：发了空串时它要显示"已执行 /kb"，而那句话
  * 里得有命令词；`prompt` 为空且 `name` 也有值时，界面就知道"什么都别发"。
+ *
+ * ⚠️ 这是给"没有对话上下文"的调用方用的（单测、以及展开路由读不到会话时的兜底）——
+ * 对话场景请用 `commandsFor` 那张全表 + `matchCommand`。
  */
 /**
  * ★★ D513：**技能也是命令**（`/poteto-mode 修这个 bug`）。
@@ -124,23 +170,12 @@ export function matchSlashCommand(text: string): SlashMatch | null {
  * `label` 用**包名**（技能的来源）而不是"技能"两个字：菜单里要能一眼分出
  * "这是 pstack 带来的命令"，尤其当库里有几十条同名风格的东西时。
  */
-export function skillSlashList(
-  skills: ReadonlyArray<{ name: string; description?: string | null }>,
-): Array<{ name: string; usage: string; description?: string; kind: 'skill' }> {
-  return skills.map((s) => ({
-    name: s.name,
-    usage: '/' + s.name,
-    ...(s.description ? { description: s.description } : {}),
-    kind: 'skill' as const,
-  }))
-}
+/* ★★ D524：技能命令现在是 `skillCommand()` 造的 `SlashCommand`（见上），
+ * 清单直接来自 daemon 的 `commandsFor`——不再需要单独拼清单的形状。 */
 
-/** `/名字 余下的原文` 里那个名字（只在句首、整词）。没有斜杠或没有名字 ⇒ null。 */
+/** 早退用的名字提取（解析规则见 `parseSlash` 的说明）。 */
 export function slashWord(text: string): string | null {
-  const trimmed = text.trimStart()
-  if (!trimmed.startsWith('/')) return null
-  const m = /^([^\s]+)/.exec(trimmed.slice(1))
-  return m === null ? null : (m[1] ?? '').toLowerCase()
+  return parseSlash(text)?.name ?? null
 }
 
 /**
@@ -182,13 +217,4 @@ export function buildSkillPrompt(name: string, args: string): string {
   // 只点名；正文在哪、怎么读，由第一句话的 `{{skillRoot}}` 与那句纪律负责。
   const head = `按技能 \`${name}\` 的那套走（先把它的正文 \`${name}/SKILL.md\` 完整读完，再动手）。`
   return args === '' ? head : `${head}\n\n任务：${args}`
-}
-
-export async function expandSlash(
-  text: string,
-  ctx: SlashContext,
-): Promise<{ name: string | null; prompt: string }> {
-  const match = matchSlashCommand(text)
-  if (match === null) return { name: null, prompt: '' }
-  return { name: match.command.name, prompt: await match.command.build(match.args, ctx) }
 }

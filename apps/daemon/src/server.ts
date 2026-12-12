@@ -257,7 +257,7 @@ import {
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
-import { buildSkillPrompt, expandSlash, matchSlashCommand, skillSlashList, slashCommandList, slashWord } from './slash/index.ts'
+import { SLASH_COMMANDS, matchCommand, skillCommand, slashWord, type SlashCommand } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
 import {
   buildConsolidatePrompt,
@@ -1812,6 +1812,66 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     } catch {
       return true
     }
+  }
+
+  /**
+   * ★★ D524：这个对话的**全部命令**——一张表，清单与展开共用。
+   *
+   * 旧的写法是两条路由各算一遍"技能有哪些"（`listSkills` + `listExclusiveSkillNames`
+   * + 去重），代码两份、迟早分叉；现在抽到这里，内置与技能收进同一个数组，
+   * 每条都是同一个 `SlashCommand` 接口（`/kb` 是 `kind: 'builtin'`，技能是
+   * `skillCommand()` 造的 `kind: 'skill'`）。
+   *
+   * ⚠️ 技能命令**不进** `SLASH_COMMANDS` 全局表（那是纯函数匹配用的、不读会话；
+   *   技能命令必须读会话才知道有哪些）。这张表是"这个对话"的——所以：
+   *   · 读不到执行者（agent 为 null）⇒ 只有内置；
+   *   · D523（runtime 不落地技能文件）⇒ 只有内置；
+   *   · 技能与内置撞名 ⇒ 技能不进表（内置优先，列了也发不出去）。
+   *
+   * ⚠️ 读 SKILL.md 取 `description` 的代价在这里付**一次**（清单和展开共享结果）。
+   */
+  async function commandsFor(agent: Agent | null | undefined): Promise<SlashCommand[]> {
+    const builtin = [...SLASH_COMMANDS]
+    if (agent === null || agent === undefined) return builtin
+    if (!(await agentSkillsReachable(agent))) return builtin
+    const taken = new Set(builtin.map((c) => c.name.toLowerCase()))
+    const fromLibrary = (await store.listSkills(agent.workspaceId)).filter((s) =>
+      agent.skillIds.includes(s.id),
+    )
+    const owner = agentSkillOwner(agent.id)
+    const exclusiveNames = await store.listExclusiveSkillNames(owner)
+    const exclusive = await Promise.all(
+      exclusiveNames.map(async (name) => {
+        const body = (await store.getExclusiveSkill(owner, name)) ?? ''
+        return { name, description: extractSkillMeta(body).description ?? null }
+      }),
+    )
+    const seen = new Set<string>()
+    const skills = [...fromLibrary, ...exclusive].filter((s) => {
+      const key = s.name.toLowerCase()
+      if (taken.has(key) || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return [...builtin, ...skills.map((s) => skillCommand(s.name, s.description))]
+  }
+
+  /**
+   * ★★ D524：命令表 → 弹层清单的形状（`GET /api/slash` 的 `items`）。
+   * kind 随条目自带（`'builtin'` / `'skill'`），description 只在有值时带出去。
+   */
+  function itemShape(commands: readonly SlashCommand[]): Array<{
+    name: string
+    usage: string
+    kind: 'builtin' | 'skill'
+    description?: string
+  }> {
+    return commands.map((c) => ({
+      name: c.name,
+      usage: c.usage,
+      kind: c.kind,
+      ...(c.description ? { description: c.description } : {}),
+    }))
   }
 
   /**
@@ -6897,50 +6957,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        * 没带的技能，点下去就是一次注定失败的发送。没给对话 id 时只回内置命令（老客户端不变）。
        */
       const wantedId = url.searchParams.get('conversationId') ?? ''
-      const base = slashCommandList().map((c) => ({ ...c, kind: 'builtin' as const }))
+      /*
+       * ★★ D524：清单 = `commandsFor(agent)` 那张表直接 map。
+       * 读不到对话/执行者、或 runtime 不落地技能（D523）时，那张表本来就只剩内置——
+       * 所以下面不再有"回退到 base"的分支，也没有第二份"技能有哪些"。
+       */
       if (wantedId === '') {
-        sendJson(res, 200, { items: base })
+        sendJson(res, 200, { items: itemShape([...SLASH_COMMANDS]) })
         return
       }
       const conversation = await store.getConversation(wantedId as ConversationId)
       if (!conversation || conversation.workspaceId !== workspaceId) {
-        sendJson(res, 200, { items: base })
+        sendJson(res, 200, { items: itemShape([...SLASH_COMMANDS]) })
         return
       }
       const agent = await store.getAgentById(conversation.agentId)
-      if (agent === null) {
-        sendJson(res, 200, { items: base })
-        return
-      }
-      /*
-       * ★★ D523：这个 runtime 不落地技能文件 ⇒ **一条技能命令都不列**。
-       *   列了就是一次注定落空的点击：展开会说"正文在技能目录里"，而那个目录是空的。
-       *   内置命令照旧（`/kb` 跟技能无关）。
-       */
-      if (!(await agentSkillsReachable(agent))) {
-        sendJson(res, 200, { items: base })
-        return
-      }
-      // 内置命令的名字优先：技能与它撞名时不列（列了也发不出去，只会让人以为坏了）
-      const taken = new Set(base.map((c) => c.name.toLowerCase()))
-      const fromLibrary = (await store.listSkills(workspaceId))
-        .filter((s) => agent.skillIds.includes(s.id))
-        .map((s) => ({ name: s.name, description: s.description }))
-      const exclusiveNames = await store.listExclusiveSkillNames(agentSkillOwner(agent.id))
-      const exclusive = await Promise.all(
-        exclusiveNames.map(async (name) => {
-          const body = (await store.getExclusiveSkill(agentSkillOwner(agent.id), name)) ?? ''
-          return { name, description: extractSkillMeta(body).description ?? null }
-        }),
-      )
-      const seen = new Set<string>()
-      const skills = [...fromLibrary, ...exclusive].filter((s) => {
-        const key = s.name.toLowerCase()
-        if (taken.has(key) || seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      sendJson(res, 200, { items: [...base, ...skillSlashList(skills)] })
+      const commands = await commandsFor(agent)
+      sendJson(res, 200, { items: itemShape(commands) })
       return
     }
     if (req.method === 'POST' && path === '/api/slash/expand') {
@@ -6976,42 +7009,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const builtin = await expandSlash(text, { workDir: dir })
-      if (builtin.name !== null) {
-        sendJson(res, 200, builtin)
+      /*
+       * ★★ D524：内置与技能收进**同一张表**（`commandsFor`），展开只剩一个动作：
+       * 在这张表里 `matchCommand`，命中就 `command.build(args, ctx)`——
+       * `/kb` 与 `/技能名` 走同一个调用路径（D522 的"只点名、不读正文"在
+       * `skillCommand.build` 内部，见 `slash/index.ts`）。
+       *
+       * ⚠️ 简单版（使用者拍板）：展开时**每次都构建完整表**（含 description）——
+       * 以 `/` 开头的消息本来就要读会话，多读技能名清单的代价是本地毫秒级；
+       * 真到要省的那天，把 description 拆成"清单才读"即可，接口不用动。
+       */
+      const agent = await store.getAgentById(conversation.agentId)
+      const commands = await commandsFor(agent)
+      const match = matchCommand(text, commands)
+      if (match === null) {
+        sendJson(res, 200, { name: null, prompt: '' })
         return
       }
-      /*
-       * ★★ D513：内置没命中 ⇒ 再看是不是**这个智能体带的某条技能**。
-       * 命令名 = 技能名（短名优先；与内置撞名的那条不出现在清单里，这里也就不命中）。
-       *
-       * ★★ D522：这里**只认名字、不读正文**。正文与"读完整再动手"的纪律归第一句话
-       *   （`{{skillRoot}}` + 模版那句，见 `executor` 与 `first-sentence.ts`）——
-       *   展开发生在发送前，那时还不知道隔离有没有生效、技能最终落在哪个目录，
-       *   硬写路径可能是错的；而把正文内联进来会把使用者那句话变成一大片方法论
-       *   （`buildSkillPrompt` 上那段注释写了实测代价）。
-       */
-      const word = slashWord(text)
-      const agent = await store.getAgentById(conversation.agentId)
-      /*
-       * ★★ D523：`/名字` 与清单**同一个判据**——这个 runtime 不落地技能文件就不认它。
-       *   不认 ⇒ 原句照发（`{name:null}`），与"不是命令"完全一样：使用者的那句话
-       *   不该因为这个功能而发不出去，更不该被换成一个指向空目录的点名。
-       */
-      if (word !== null && agent !== null && (await agentSkillsReachable(agent))) {
-        const owner = agentSkillOwner(agent.id)
-        const library = (await store.listSkills(workspaceId)).filter((s) => agent.skillIds.includes(s.id))
-        const exclusive = await store.listExclusiveSkillNames(owner)
-        const hit = [...library.map((s) => s.name), ...exclusive].find(
-          (name) => name.toLowerCase() === word,
-        )
-        if (hit !== undefined) {
-          const args = text.trimStart().slice(1).slice(word.length).trim()
-          sendJson(res, 200, { name: hit, prompt: buildSkillPrompt(hit, args) })
-          return
-        }
-      }
-      sendJson(res, 200, { name: null, prompt: '' })
+      const prompt = await match.command.build(match.args, { workDir: dir })
+      sendJson(res, 200, { name: match.command.name, prompt })
       return
     }
 

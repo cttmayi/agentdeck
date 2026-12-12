@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { buildSkillPrompt, skillSlashList, slashWord } from './slash/index.ts'
+import { buildSkillPrompt, matchCommand, skillCommand, slashWord } from './slash/index.ts'
 
 /*
  * ★★ D513（第三步）：**技能也是命令**。
@@ -53,14 +53,31 @@ describe('★★ D513 / D522：技能命令', () => {
     assert.equal(withBody.split('\n').length, 3, '就三段：点名、空行、任务')
   })
 
-  test('清单项：命令词就是名字，描述带出去（60 条名字否则分不清）', () => {
-    const items = skillSlashList([{ name: 'poteto-mode', description: 'poteto 的风格' }, { name: 'swarm' }])
-    assert.deepEqual(items[0], {
-      name: 'poteto-mode',
-      usage: '/poteto-mode',
-      description: 'poteto 的风格',
-      kind: 'skill',
-    })
-    assert.equal(items[1]!.description, undefined, '没描述就不带这个键')
+  /*
+   * ★★ D524：技能命令现在是 `skillCommand()` 造的 `SlashCommand`（与 `/kb` 同一个
+   * 接口）——清单直接 map、展开直接 `matchCommand` 查表。这里钉住对象形状与
+   * "build 就是 buildSkillPrompt"这一件事。
+   */
+  test('★★ skillCommand：与 /kb 同接口，build 内部就是点名 + 任务', async () => {
+    const cmd = skillCommand('poteto-mode', 'poteto 的风格')
+    assert.equal(cmd.name, 'poteto-mode')
+    assert.equal(cmd.usage, '/poteto-mode')
+    assert.equal(cmd.kind, 'skill')
+    assert.equal(cmd.description, 'poteto 的风格')
+    assert.equal(
+      await cmd.build('修掉这个偶发 bug，先复现再改', { workDir: '/x' }),
+      '按技能 `poteto-mode` 的那套走（先把它的正文 `poteto-mode/SKILL.md` 完整读完，再动手）。\n\n' +
+        '任务：修掉这个偶发 bug，先复现再改',
+      'build 内部就是 buildSkillPrompt',
+    )
+
+    const bare = skillCommand('swarm')
+    assert.equal(bare.description, undefined, '没描述就不带这一项')
+
+    // 在"只有这一条技能的会话表"里 matchCommand 也要命中（与内置同一条查找路径）
+    const table = [cmd]
+    assert.equal(matchCommand('/poteto-mode 干活', table)?.command.name, 'poteto-mode')
+    assert.equal(matchCommand('/poteto-mode 干活', table)?.args, '干活')
+    assert.equal(matchCommand('/kb', table), null, '内置不在会话表里 ⇒ 由全局表接住')
   })
 })

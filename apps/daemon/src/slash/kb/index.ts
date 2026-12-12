@@ -172,6 +172,8 @@ export const kbCommand: SlashCommand = {
   name: 'kb',
   /** 界面上那一行：`/kb [后缀]`——它回答"要不要带参数、带什么"。 */
   usage: '/kb [后缀]',
+  /** ★★ D524：内置命令（与技能命令同接口，见 `slash/index.ts` 的 `skillCommand`）。 */
+  kind: 'builtin',
   async build(args, ctx): Promise<string> {
     /*
      * ★ 除了机械动作，**不判断任何东西**：走目录、算 `sha256` 前 8 位、读写

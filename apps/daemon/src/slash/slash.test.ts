@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  SLASH_COMMANDS,
-  expandSlash,
-  matchSlashCommand,
-  slashCommandList,
-} from './index.ts'
+import { SLASH_COMMANDS, matchCommand } from './index.ts'
 
 /*
  * 斜杠命令的"认不认"这一层：只认句首、只认整词、参数原样。
@@ -15,22 +10,22 @@ import {
  *   比"命令没生效"难解释得多。
  */
 
-describe('matchSlashCommand：什么算一条命令', () => {
+describe('matchCommand：什么算一条命令（对全局表）', () => {
   test('整词命中：`/kb` 带不带参数都认', () => {
-    assert.deepEqual(matchSlashCommand('/kb')?.args, '')
-    assert.deepEqual(matchSlashCommand('/kb md,txt')?.args, 'md,txt')
-    assert.equal(matchSlashCommand('/kb')?.command.name, 'kb')
+    assert.deepEqual(matchCommand('/kb', SLASH_COMMANDS)?.args, '')
+    assert.deepEqual(matchCommand('/kb md,txt', SLASH_COMMANDS)?.args, 'md,txt')
+    assert.equal(matchCommand('/kb', SLASH_COMMANDS)?.command.name, 'kb')
   })
 
   test('只认句首：前面有字就不算', () => {
-    assert.equal(matchSlashCommand('我记住：/kb'), null)
-    assert.equal(matchSlashCommand('请 /kb 一下'), null)
+    assert.equal(matchCommand('我记住：/kb', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('请 /kb 一下', SLASH_COMMANDS), null)
   })
 
   /* 句首允许前导空白（粘贴过来的话常常带着空格） */
   test('句首空白不算字', () => {
-    assert.equal(matchSlashCommand('   /kb')?.command.name, 'kb')
-    assert.equal(matchSlashCommand('\n/kb')?.command.name, 'kb')
+    assert.equal(matchCommand('   /kb', SLASH_COMMANDS)?.command.name, 'kb')
+    assert.equal(matchCommand('\n/kb', SLASH_COMMANDS)?.command.name, 'kb')
   })
 
   /*
@@ -39,17 +34,17 @@ describe('matchSlashCommand：什么算一条命令', () => {
    *   一段话——使用者打的字凭空被换掉，而且他不会知道为什么。
    */
   test('整词相等：/kbx 与 /kb2 都不算', () => {
-    assert.equal(matchSlashCommand('/kbx'), null)
-    assert.equal(matchSlashCommand('/kb2'), null)
-    assert.equal(matchSlashCommand('/kb.txt'), null)
+    assert.equal(matchCommand('/kbx', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('/kb2', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('/kb.txt', SLASH_COMMANDS), null)
   })
 
   test('不认识的就是不认识（一律返回 null，不抛错）', () => {
-    assert.equal(matchSlashCommand('/usr/bin/env'), null)
-    assert.equal(matchSlashCommand('/'), null)
-    assert.equal(matchSlashCommand('/ 随便写'), null)
-    assert.equal(matchSlashCommand(''), null)
-    assert.equal(matchSlashCommand('普通一句话'), null)
+    assert.equal(matchCommand('/usr/bin/env', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('/', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('/ 随便写', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('普通一句话', SLASH_COMMANDS), null)
   })
 
   /*
@@ -57,8 +52,8 @@ describe('matchSlashCommand：什么算一条命令', () => {
    * ⚠️ 认了大小写，界面上弹提示时就还得再列一遍大小写变体——不值。
    */
   test('大小写不分', () => {
-    assert.equal(matchSlashCommand('/KB')?.command.name, 'kb')
-    assert.deepEqual(matchSlashCommand('/Kb md')?.args, 'md')
+    assert.equal(matchCommand('/KB', SLASH_COMMANDS)?.command.name, 'kb')
+    assert.deepEqual(matchCommand('/Kb md', SLASH_COMMANDS)?.args, 'md')
   })
 
   /*
@@ -66,33 +61,35 @@ describe('matchSlashCommand：什么算一条命令', () => {
    *   在这里切词，命令就得再猜一遍使用者的意思（而它其实无从猜起）。
    */
   test('参数原样：不切引号、不切词，只 trim 两头', () => {
-    assert.equal(matchSlashCommand('/kb md, txt  ')?.args, 'md, txt')
-    assert.equal(matchSlashCommand('/kb   md')?.args, 'md')
+    assert.equal(matchCommand('/kb md, txt  ', SLASH_COMMANDS)?.args, 'md, txt')
+    assert.equal(matchCommand('/kb   md', SLASH_COMMANDS)?.args, 'md')
   })
 })
 
-describe('expandSlash：展开的结果', () => {
+describe('★ D524：命中之后 —— 同一个 build 调用路径', () => {
   const ctx = { workDir: '/Users/x/notes' }
 
   /*
-   * ★ 没命中 ⇒ `name: null` + 空 prompt，调用方据此**原样发送**。
+   * ★ 没命中 ⇒ `matchCommand` 返回 null，调用方据此**原样发送**。
    *   这一档必须与"命中但返回空串"区分开（后者是"什么都不发"）：
    *   合成一个的话，普通消息会被当成"命令执行完了"而被吞掉。
    */
-  test('不是命令 ⇒ name 为 null（原样发）', async () => {
-    assert.deepEqual(await expandSlash('普通一句话', ctx), { name: null, prompt: '' })
-    assert.deepEqual(await expandSlash('/nope', ctx), { name: null, prompt: '' })
+  test('不是命令 ⇒ null（原样发）', () => {
+    assert.equal(matchCommand('普通一句话', SLASH_COMMANDS), null)
+    assert.equal(matchCommand('/nope', SLASH_COMMANDS), null)
   })
 
   /*
    * ★ 2026-12：那段话里**不带绝对路径**（相位由代码判，路径一律相对工作目录）——
    *   所以这里断言的是"它给了话、且没有把 workDir 抄进去"。
    */
-  test('是命令 ⇒ 带上命令词与那段话（且不泄露工作目录的绝对路径）', async () => {
-    const out = await expandSlash('/kb', ctx)
-    assert.equal(out.name, 'kb')
-    assert.ok(out.prompt.length > 0)
-    assert.ok(!out.prompt.includes('/Users/x/notes'))
+  test('是命令 ⇒ 命中后 build 给出那段话（且不泄露工作目录的绝对路径）', async () => {
+    const out = matchCommand('/kb', SLASH_COMMANDS)
+    assert.ok(out !== null)
+    assert.equal(out.command.name, 'kb')
+    const prompt = await out.command.build(out.args, ctx)
+    assert.ok(prompt.length > 0)
+    assert.ok(!prompt.includes('/Users/x/notes'))
   })
 })
 
@@ -103,8 +100,9 @@ describe('注册表', () => {
     assert.equal(new Set(names).size, names.length)
   })
 
-  test('清单给的是 name + usage（弹层那一行要能回答"带什么参数"）', () => {
-    const list = slashCommandList()
-    assert.deepEqual(list, [{ name: 'kb', usage: '/kb [后缀]' }])
+  test('每条自带元数据（★ D524：清单直接从这张表 map，不再单独拼形状）', () => {
+    assert.deepEqual(SLASH_COMMANDS.map((c) => ({ name: c.name, usage: c.usage, kind: c.kind })), [
+      { name: 'kb', usage: '/kb [后缀]', kind: 'builtin' },
+    ])
   })
 })
