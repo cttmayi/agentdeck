@@ -51,7 +51,9 @@ const EXECUTE_FRAME = `# 任务
 
 - run：\`01M2EXEC000000000000000001\`
 
-能用到的技能：algorithmic-art、writing-notes
+能用到的技能：
+- algorithmic-art — 画算法示意图：把排序、树、图的过程画成可读的图解。
+- writing-notes — 把结论整理成条目式的笔记。
 
 请用简体中文回答。`
 
@@ -189,7 +191,7 @@ describe('第一句话：两块的内容归属', () => {
         { name: 'poteto-mode', body: 'y', manualOnly: true },
       ],
     })
-    assert.match(mixed.setting, /能用到的技能：setup-pstack/)
+    assert.match(mixed.setting, /能用到的技能：[\s\S]*- setup-pstack/)
     assert.doesNotMatch(mixed.setting, /poteto-mode/, '点名的技能不该混进"可自挑"清单')
 
     const allManual = buildBlocks({
@@ -211,9 +213,33 @@ describe('第一句话：两块的内容归属', () => {
         { name: 'poteto-mode', body: 'y', manualOnly: true, pinned: true },
       ],
     })
-    assert.match(blocks.setting, /能用到的技能：setup-pstack/)
+    assert.match(blocks.setting, /能用到的技能：[\s\S]*- setup-pstack/)
     assert.match(blocks.setting, /本次按技能 poteto-mode 的那套走/)
-    assert.doesNotMatch(blocks.setting, /能用到的技能：[^\n]*poteto-mode/, '钉住的不进可选清单')
+    assert.doesNotMatch(blocks.setting, /- poteto-mode/, '钉住的不进可选清单')
+  })
+
+  test('★★ D521：清单是「名字 — 一句话说明」；描述压成一句、截断；没有描述只写名字', () => {
+    /*
+     * 为什么要有这一条：D35 的"只列名字"在**没有技能发现机制的 runtime**（generic）与
+     * "一个智能体带几十条技能"这两种现场失效——模型看到一串名字，不知道谁干什么。
+     * description 才是路由信号（上游 Claude Code / Codex 就靠它）。
+     *
+     * 三条边界一起钉：① 一条一行；② 长描述压成**首句**并截到 120 字；③ 没有描述的
+     * 不编"（没有说明）"那种噪声，只写名字。
+     */
+    const long = '第一句说清楚它干什么。'.repeat(20)
+    const blocks = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [
+        { name: 'short-one', body: '', description: '一句话。' },
+        { name: 'long-one', body: '', description: long },
+        { name: 'no-desc', body: '' },
+      ],
+    })
+    assert.match(blocks.setting, /- short-one — 一句话。/)
+    assert.match(blocks.setting, /- long-one — 第一句说清楚它干什么。/)
+    assert.doesNotMatch(blocks.setting, /第一句说清楚它干什么。.*第一句说清楚它干什么。/, '只取首句')
+    assert.match(blocks.setting, /^- no-desc$/m, '没有描述的只写名字（行尾就是名字）')
   })
 
   test('★ D39：语言跟着调用方走（prompt 本身不翻译）', () => {

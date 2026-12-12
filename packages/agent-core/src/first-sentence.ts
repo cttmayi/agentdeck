@@ -118,6 +118,15 @@ export interface SkillBrief {
   manualOnly?: boolean
   /** ★ D513：这个对话**常驻**的技能（使用者钉住的）。渲染成独立的一句，见 `skillsValue()`。 */
   pinned?: boolean
+  /**
+   * ★★ D521：一句话说明（`SKILL.md` frontmatter 的 `description`）。
+   *
+   * 它原来是**不传**的（D35：只列名字，正文与描述"CLI 自己会扫"）。实测下来的缺口在
+   * **没有技能发现机制的 runtime**（`generic`）与"60 条技能"的场景：模型看到 60 个名字，
+   * 不知道谁干什么，于是只能靠入口技能挨个读文件。`description` 正是上游（Claude Code /
+   * Codex）用来路由的那一路信号——现在把它写进清单。
+   */
+  description?: string | null
 }
 
 /**
@@ -611,7 +620,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
     kinds: ALL_KINDS,
     multiline: false,
     requiredFor: [],
-    label: '这个 agent 挂载的 skill 的 name，用「、」连成一行（没有 skill 时是空字符串）',
+    label: '这个 agent 挂载的 skill：每个技能一行「名字 — 一句话说明」（没有 skill 时是空字符串）',
   },
   {
     name: 'knowledgeBase',
@@ -1082,19 +1091,39 @@ function instructionsValue(instructions: string | null | undefined): string {
 }
 
 /**
- * `{{skills}}`：name 用「、」连成一行（D35）。
+ * `{{skills}}`：每个技能一行，`名字 — 一句话说明`（D35 → D521）。
  *
  * 以前它自带一行"能用到的技能："提示——那是**标签**，现在归模版。
  * 没挂 skill 时是空字符串，模版用 `{{#skills}}…{{/skills}}` 决定"有才出现"。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么从「名字用「、」连成一行」变成「名字 — 一句话」
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * D35 的取舍是"正文与描述 CLI 自己会扫，别再买一遍"——那在**有技能清单的 runtime** 上
+ * 成立（claude / codex 会把 name + description 放进模型看的清单里）。但它漏了两种现场：
+ *   · `generic` 这种**没有技能发现机制**的 runtime：模型只看到一串名字；
+ *   · 一个智能体带**几十条**技能（pstack 那套 60 条）时：名字不是路由信号，模型只能
+ *     挨个打开文件才知道谁干什么。
+ * 而"什么时候该用哪条技能"正是 description 要回答的问题——上游（Claude Code / Codex）
+ * 就是靠它做路由的。
+ *
+ * ⚠️ 三条边界（写在这里，免得下次又被"省 token"顺手改回去）：
+ *   · **只对"可自动启用"的那些**：`manualOnly` 的不列（作者说"别让模型自己挑我"）；
+ *   · **每条压成一句、截到 120 字**：60 条技能 × 长描述会把第一句话撑爆，而路由只需要
+ *     "这条技能干什么"；
+ *   · **没有描述的只写名字**（不编"（没有说明）"那种噪声——那会让清单变长却不多信息）。
  */
 function skillsValue(skills: readonly SkillBrief[]): string {
-  // ★ 只列名字：技能正文已经写在 CLI 原生会扫的目录里，命令它去读正文等于把
-  //   同一份内容买两遍。而**清单本身**要留：那是唯一一份平台能控制的技能清单。
-  //
-  // ★★ D513：`manualOnly` 的不列。作者的意图是"模型不要自己挑我，使用者点名才用"，
-  //   列在这里正好反着来；而它们的文件照旧在 `skills/` 里，入口技能按 `../<名字>/`
-  //   去读就行。全都不列时这一行整块消失（`{{#skills}}` 的条件段）——那是对的：
-  //   一个只带"点名技能"的智能体，第一句话里本来就不该有技能清单。
+  /** 一句：首句 + 长度上限（描述常常是一整段，路由不需要那么多）。 */
+  const oneLine = (text: string | null | undefined): string => {
+    const trimmed = (text ?? '').replace(/\s+/g, ' ').trim()
+    if (trimmed === '') return ''
+    const firstSentence = /^[^。.!?！？]+[。.!?！？]?/.exec(trimmed)?.[0] ?? trimmed
+    const head = firstSentence.length > 0 ? firstSentence : trimmed
+    return head.length > 120 ? `${head.slice(0, 119)}…` : head
+  }
+
   /*
    * ★★ D513：钉住的技能**单独一句**，不混进"能用到的技能"。
    *
@@ -1103,9 +1132,16 @@ function skillsValue(skills: readonly SkillBrief[]): string {
    * 钉住的即便带 `disable-model-invocation` 也要写出来——点名启用正是它的用法。
    */
   const pinned = skills.filter((s) => s.pinned === true).map((s) => s.name)
-  const available = skills.filter((s) => s.pinned !== true && s.manualOnly !== true).map((s) => s.name)
+  const available = skills
+    .filter((s) => s.pinned !== true && s.manualOnly !== true)
+    .map((s) => {
+      const blurb = oneLine(s.description)
+      return blurb === '' ? s.name : `${s.name} — ${blurb}`
+    })
   return [
-    ...(available.length > 0 ? [available.join('、')] : []),
+    // 前导换行：模版那一行写的是「能用到的技能：{{skills}}」，条目要**另起一行**成列表，
+    // 否则会变成「能用到的技能：- a」（实测第一版就是这样，读起来像笔误）。
+    ...(available.length > 0 ? ['\n' + available.map((line) => `- ${line}`).join('\n')] : []),
     ...(pinned.length > 0 ? [`本次按技能 ${pinned.join('、')} 的那套走（正文在本次注入的技能目录里）`] : []),
   ].join('\n')
 }
@@ -1542,8 +1578,8 @@ export const SAMPLE_EXECUTE_INPUT: ExecuteFirstSentenceInput = {
    * `body` 在执行那条路上用不到（只有 `{{standards}}` 读正文，那是审核的事）。
    */
   skills: [
-    { name: 'algorithmic-art', body: '' },
-    { name: 'writing-notes', body: '' },
+    { name: 'algorithmic-art', body: '', description: '画算法示意图：把排序、树、图的过程画成可读的图解。' },
+    { name: 'writing-notes', body: '', description: '把结论整理成条目式的笔记。' },
   ],
   tools: [],
   instructions: '你是一个严谨的协作者。先理解任务，再动手。',
