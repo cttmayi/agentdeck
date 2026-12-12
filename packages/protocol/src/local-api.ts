@@ -55,6 +55,13 @@ export const SkillPayload = z.object({
   /** 审核标准正文（SKILL.md 的内容）。 */
   body: z.string(),
   /**
+   * ★ D513：这条技能**只许使用者点名启用**（frontmatter 的 `disable-model-invocation: true`）。
+   *
+   * 作用只有一处：**不进第一句话的技能清单**（那行名字是"模型可自行挑用"的信号）。
+   * 文件照旧写进受管 `skills/`——入口技能要用 `../<名字>/SKILL.md` 的方式读它们。
+   */
+  manualOnly: z.boolean().optional(),
+  /**
    * ⚠️ **这里原来有一个 `allowedActions`，已经搬走了**（D40 收口）：装 skill
    * 不再携带"允许触发哪些动作"——那份权限先后住在审核者与智能体组上，2026-11
    * （D123）随整个动作能力退场。老客户端传了这个字段也**不报错但会被忽略**。

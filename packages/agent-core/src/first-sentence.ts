@@ -111,6 +111,11 @@ export interface SkillBrief {
   name: string
   /** 审核标准正文。 */
   body: string
+  /**
+   * ★ D513：只许使用者点名启用（`disable-model-invocation: true`）。
+   * 这类技能**不进 `{{skills}}` 那一行**——见 `skillsValue()`。
+   */
+  manualOnly?: boolean
 }
 
 /**
@@ -1083,7 +1088,15 @@ function instructionsValue(instructions: string | null | undefined): string {
 function skillsValue(skills: readonly SkillBrief[]): string {
   // ★ 只列名字：技能正文已经写在 CLI 原生会扫的目录里，命令它去读正文等于把
   //   同一份内容买两遍。而**清单本身**要留：那是唯一一份平台能控制的技能清单。
-  return skills.map((s) => s.name).join('、')
+  //
+  // ★★ D513：`manualOnly` 的不列。作者的意图是"模型不要自己挑我，使用者点名才用"，
+  //   列在这里正好反着来；而它们的文件照旧在 `skills/` 里，入口技能按 `../<名字>/`
+  //   去读就行。全都不列时这一行整块消失（`{{#skills}}` 的条件段）——那是对的：
+  //   一个只带"点名技能"的智能体，第一句话里本来就不该有技能清单。
+  return skills
+    .filter((s) => s.manualOnly !== true)
+    .map((s) => s.name)
+    .join('、')
 }
 
 /**

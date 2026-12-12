@@ -176,6 +176,29 @@ describe('第一句话：两块的内容归属', () => {
     assert.doesNotMatch(blocks.setting, /\n{3,}/, '不留一串空行')
   })
 
+  test('★★ D513：只许点名启用的技能不进清单；全是这类时整行消失', () => {
+    /*
+     * pstack 那 60 条里有 59 条带 `disable-model-invocation: true`。全列进第一句话
+     * 就是 60 个名字的噪声，而作者的意图恰恰是"模型别自己挑我"——所以这类不列。
+     * 文件仍在 `skills/` 里，入口技能按 `../<名字>/` 去读。
+     */
+    const mixed = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [
+        { name: 'setup-pstack', body: 'x' },
+        { name: 'poteto-mode', body: 'y', manualOnly: true },
+      ],
+    })
+    assert.match(mixed.setting, /能用到的技能：setup-pstack/)
+    assert.doesNotMatch(mixed.setting, /poteto-mode/, '点名的技能不该混进"可自挑"清单')
+
+    const allManual = buildBlocks({
+      ...SAMPLE_EXECUTE_INPUT,
+      skills: [{ name: 'poteto-mode', body: 'y', manualOnly: true }],
+    })
+    assert.doesNotMatch(allManual.setting, /能用到的技能/, '一个可自挑的都没有 ⇒ 这行整块消失')
+  })
+
   test('★ D39：语言跟着调用方走（prompt 本身不翻译）', () => {
     const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, language: 'English' })
     assert.match(blocks.setting, /请用English回答/)

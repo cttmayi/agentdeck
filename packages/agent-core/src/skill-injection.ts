@@ -148,7 +148,7 @@ export function splitFrontmatter(content: string): { frontmatter: string | null;
  */
 export function extractSkillMeta(
   content: string,
-): { name?: string; description?: string | null } {
+): { name?: string; description?: string | null; manualOnly?: boolean } {
   const { frontmatter } = splitFrontmatter(content)
   if (frontmatter === null) return {}
   let parsed: unknown
@@ -164,7 +164,21 @@ export function extractSkillMeta(
     typeof meta['description'] === 'string' && meta['description'].trim() !== ''
       ? meta['description'].trim()
       : null
-  return name === undefined && description === null ? {} : { ...(name !== undefined ? { name } : {}), ...(description !== null ? { description } : {}) }
+  /*
+   * ★★ D513（第二步）：`disable-model-invocation: true` = **只许使用者点名启用**。
+   *
+   * 这是上游（pstack / Cursor）的字段，语义是"模型不要按描述自己挑我"，不是"我不存在"。
+   * 我们只取它来**少列一行名字**：pstack 的 60 条里 59 条带这个标记，全列进第一句话
+   * 就是 60 个名字的噪声，而模型本来也不该自己挑。文件照旧落到 `skills/` 供它按需读。
+   */
+  const manualOnly = meta['disable-model-invocation'] === true || meta['disable-model-invocation'] === 'true'
+  return name === undefined && description === null && !manualOnly
+    ? {}
+    : {
+        ...(name !== undefined ? { name } : {}),
+        ...(description !== null ? { description } : {}),
+        ...(manualOnly ? { manualOnly: true } : {}),
+      }
 }
 
 /**

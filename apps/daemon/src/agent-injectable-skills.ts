@@ -28,10 +28,13 @@ import type { Agent, Skill, SkillPayload } from '@agentdeck/protocol'
 
 function libraryToPayload(s: Skill): SkillPayload {
   // ★ D236：名字只在 `ref` 里出现一次（以前是 `ref.slug` + 顶层 `slug` + 顶层 `name`）
+  // ★ D513：`disable-model-invocation` 的技能不进第一句话的清单（见 `skillsValue`）
+  const meta = extractSkillMeta(s.body)
   return {
     ref: { id: s.id, name: s.name, source: s.source },
     body: s.body,
     ...(s.description ? { description: s.description } : {}),
+    ...(meta.manualOnly ? { manualOnly: true } : {}),
     files: s.files ?? {},
     // ★ 可执行位名单跟着走（见 `Skill.executable`）：不传的话注入侧只能按扩展名猜，
     //   作者 `chmod +x` 过的自定义脚本名就猜不到——脚本到了工作目录不可执行。
@@ -56,6 +59,8 @@ function exclusiveToPayload(
     files,
     // ★ 可执行位同理（见 `Skill.executable`）：独有技能里的脚本也要能直接跑。
     ...(executable.length > 0 ? { executable: [...executable] } : {}),
+    // ★ D513：同上——pstack 那 59 条就是这个形态
+    ...(meta.manualOnly ? { manualOnly: true } : {}),
   }
 }
 

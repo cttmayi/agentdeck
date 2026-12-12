@@ -177,6 +177,32 @@ describe('★ D228：独有技能按"来源"定位，两种来源同一份实现
     }
   })
 
+  test('★★ D513：`disable-model-invocation` 的技能 payload 带 `manualOnly`（库与独有两条路）', async () => {
+    const dir = await makeTempDir('skill-manual-only')
+    try {
+      const store = await seed(dir)
+      /*
+       * 上游（pstack）的字段：只许使用者点名启用。它唯一的作用是"别进第一句话的
+       * 技能清单"，所以判断必须一路带到 payload —— 少一处，清单里就会冒出 60 个名字。
+       */
+      const manual = '---\nname: manual-one\ndescription: 只许点名\ndisable-model-invocation: true\n---\n正文\n'
+      await store.writeExclusiveSkill({ kind: 'agent', agentId: 'a-1' as never }, 'manual-one', manual)
+      const out = await loadInjectableSkills(store, {
+        workspaceId: WS as never,
+        libraryIds: [],
+        exclusive: { kind: 'agent', agentId: 'a-1' as never },
+      })
+      const hit = out.find((x) => x.ref.name === 'manual-one')
+      assert.ok(hit, '独有技能要读出来')
+      assert.equal(hit!.manualOnly, true)
+      // 普通技能不带这个标记（缺省 = 可自动启用，老行为不变）
+      const plain = out.find((x) => x.ref.name !== 'manual-one')
+      if (plain) assert.notEqual(plain.manualOnly, true)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
   test('★ 只有编排那边有这个技能时，账号智能体读不到（来源是隔离的）', async () => {
     const dir = await makeTempDir('skill-sources-isolated')
     try {

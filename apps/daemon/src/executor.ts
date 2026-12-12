@@ -1171,7 +1171,12 @@ export class RunExecutor {
       // 技能清单（进上下文块/第一句话）与"写没写文件"无关：它是**平台能控制的
       // 那一份**清单，即使这个 runtime 不扫目录也要告诉模型"有哪些标准可用"。
       for (const skill of mountedSkills) {
-        skillsBrief.push({ name: skill.ref.name, body: skill.body })
+        skillsBrief.push({
+          name: skill.ref.name,
+          body: skill.body,
+          // ★ D513：只许点名启用的不进清单（文件照旧写进受管 `skills/`）
+          ...(skill.manualOnly === true ? { manualOnly: true } : {}),
+        })
       }
 
       // ⚠️⚠️ 这里原来是「注入工具包」（D42：执行者挂载的工具 → 工作目录）：
