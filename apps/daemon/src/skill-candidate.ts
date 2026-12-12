@@ -83,7 +83,6 @@ export interface SkillDraftTree {
 }
 
 /** 支持文件最多扫这么多层（生成者写的目录不该更深；防一条坏候选把磁盘走穿）。 */
-const MAX_DEPTH = 4
 /** 单个支持文件的字节上限（与 `skill-source` 的 `MAX_SUPPORT_FILE_BYTES` 同一量级）。 */
 const MAX_SUPPORT_BYTES = 512 * 1024
 
@@ -122,7 +121,12 @@ export async function readSkillDraftTree(
   mode: SkillCandidateMode = 'draft',
 ): Promise<SkillDraftTree> {
   const tree = await readSkillDirTree(absDir, {
-    maxDepth: MAX_DEPTH,
+    /*
+     * ★★ D511（使用者："我觉得不需要这个深度的限制"）：**不再按层数截断**。
+     *   原来这里传 `maxDepth: 4`，于是 `statechart` 的 `scripts/test/`（443 个语料、
+     *   4.1 MB）整片丢掉，卡片上刷 34 行"目录层数太深，没往下读"。
+     *   技能的目录深浅是作者自己的事；只留一个总量安全阀（`MAX_SUPPORT_FILES`）。
+     */
     maxFileBytes: MAX_SUPPORT_BYTES,
     /*
      * ★★ D492：扫描路里 `evals/`、`benchmark/` 这类**整棵跳过**（连读都不读）。

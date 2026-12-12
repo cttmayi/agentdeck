@@ -120,6 +120,20 @@ export function checkSkillMd(text: string): SkillMdCheck {
  */
 const ALWAYS_SKIP_DIRS = new Set(['__pycache__', 'node_modules', '.claude', '.git', 'dist', 'coverage'])
 
+/**
+ * 一次最多收这么多支持文件（**安全阀，不是口径**）。
+ *
+ * ★★ D511（使用者："我觉得不需要这个深度的限制"）：原来的做法是**按层数截断**
+ *   （`maxDepth: 4`，第 4 层的目录整棵不读）。实测一条真技能（`statechart`）：
+ *   `scripts/test/` 下 443 个语料文件因为"层数太深"被整片丢掉，卡片上刷了 34 行
+ *   "目录层数太深，没往下读"——而技能的目录结构本来就是作者自己的事，深浅不该由我们定。
+ *
+ * 所以层数不再管，改成一个**总数**安全阀：真遇到"整个仓库被放进一个技能目录"那种情况
+ * （`node_modules` / `dist` / `.git` 已经整棵跳过，剩下的还能上千），只收前这么多份并
+ * **如实说**"文件太多，只收了前 N 个"——静默截断在这里是最坏的一种成功。
+ */
+export const MAX_SUPPORT_FILES = 2000
+
 /** 读出来的一棵树：相对路径 → 文本（**含 `SKILL.md`**，位置由调用方自己认）。 */
 export interface SkillDirTree {
   files: Record<string, string>
@@ -130,8 +144,6 @@ export interface SkillDirTree {
 export interface ReadSkillDirOptions {
   /** 单个文件的字节上限。不给 = 不设限（沉淀那边自己有更细的限额，报给人看）。 */
   maxFileBytes?: number
-  /** 目录层数上限。不给 = 不设限。 */
-  maxDepth?: number
   /**
    * 哪些**子目录整棵跳过**（不给 = 只跳隐藏目录与 `.claude`）。
    *
@@ -182,11 +194,12 @@ export async function readSkillDirTree(
         continue
       }
       if (info.isDirectory()) {
-        if (opts.maxDepth !== undefined && depth + 1 >= opts.maxDepth) {
-          skipped[relPath] = '目录层数太深，没往下读'
-          continue
-        }
         await walk(relPath, depth + 1)
+        continue
+      }
+      // ★ D511：层数不再设限；只留一个总量安全阀（见 `MAX_SUPPORT_FILES`）
+      if (Object.keys(files).length >= MAX_SUPPORT_FILES) {
+        skipped[relPath] = `文件太多：一次最多收 ${MAX_SUPPORT_FILES} 份`
         continue
       }
       if (opts.maxFileBytes !== undefined && info.size > opts.maxFileBytes) {

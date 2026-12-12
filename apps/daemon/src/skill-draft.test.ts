@@ -129,10 +129,16 @@ describe('读一棵技能草稿目录（含 SKILL.md；跳过的都带原因）'
       await writeFile(join(root, 'big.md'), 'x'.repeat(4 * 1024), 'utf8')
       await writeFile(join(root, 'a', 'b', 'c', 'deep.md'), '深的', 'utf8')
 
-      const capped = await readSkillDirTree(root, { maxFileBytes: 1024, maxDepth: 3 })
+      const capped = await readSkillDirTree(root, { maxFileBytes: 1024 })
       assert.equal(capped.files['big.md'], undefined, '超上限的不读')
       assert.match(capped.skipped['big.md'] ?? '', /太大/)
-      assert.match(capped.skipped['a/b/c'] ?? '', /层数太深/)
+      /*
+       * ★★ D511（使用者："我觉得不需要这个深度的限制"）：**层数不再截断**——
+       *   原来 `maxDepth: 3` 会把 `a/b/c` 整棵丢掉并报"层数太深"。真机上的代价是
+       *   `statechart` 的 `scripts/test/`（443 个语料）全被丢、卡片刷 34 行提示。
+       *   现在只受**单文件大小**与**总文件数**两道限制管。
+       */
+      assert.equal(capped.files['a/b/c/deep.md'], '深的', '深处的小文件要照收')
 
       // 沉淀那边不设限（超限它有自己的"文件过大"报错，要能指出是哪个文件）
       const unlimited = await readSkillDirTree(root)

@@ -26,7 +26,6 @@ import { checkSkillMd } from './skill-draft.ts'
 import { AGENT_DRAFT_DIR } from './agent-maker.ts'
 
 /** 与技能生成者那一族同一组限额（候选是生成者随手写的，一条坏候选不该把磁盘走穿）。 */
-const SKILL_TREE_MAX_DEPTH = 4
 const SKILL_SUPPORT_MAX_BYTES = 64 * 1024
 
 /** 一条候选里带的配套技能。 */
@@ -163,7 +162,6 @@ export async function readAgentCandidate(workDir: string, dir: string): Promise<
       }
       // ★★ D393：整棵树一起读（正文 + 支持文件），与技能生成者/沉淀那边同一个读器
       const tree = await readSkillDirTree(base, {
-        maxDepth: SKILL_TREE_MAX_DEPTH,
         maxFileBytes: SKILL_SUPPORT_MAX_BYTES,
       })
       const body = tree.files['SKILL.md'] ?? ''
