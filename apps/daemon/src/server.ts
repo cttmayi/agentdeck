@@ -1791,6 +1791,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   }
 
   /**
+   * ★★ D523：这个 agent 的技能**会不会落到某个目录**？
+   *
+   * 判据只有一个：它实际用的那个 runtime 在描述表里有没有技能发现机制
+   * （`RuntimeDescriptor.skills.kind !== 'none'`）。`generic` 声明的是 `'none'`
+   * （我们没在真实 CLI 上验证过任何技能扫描形状，所以干脆不写文件）。
+   *
+   * 为什么要问这一句：`/名字` 命令与"钉住"都**承诺"正文在本次注入的技能目录里"**，
+   * 而在 `'none'` 的 runtime 上一个文件都不会写——于是模型被告知去读一份根本不存在的
+   * 文件（它要么白找一圈，要么凭印象编）。这不是"功能没做全"，是**说了做不到的话**。
+   *
+   * ⚠️ 解析不出来时按"会"处理：宁可多列一条（大不了那一条指空），也不要把一个能用
+   *   的功能入口藏起来——解析不出来本来就是配置问题，而配置问题应该报在配置那一步。
+   */
+  async function agentSkillsReachable(agent: Agent | null | undefined): Promise<boolean> {
+    if (agent === null || agent === undefined) return false
+    const key = await effectiveRuntimeKeyOf(agent)
+    try {
+      return getRuntimeDescriptor(key).skills.kind !== 'none'
+    } catch {
+      return true
+    }
+  }
+
+  /**
    * 这个 agent 的工作目录里，哪些是**平台注入的**（列目录时要把它们标出来）。
    *
    * 解析不出来就**降级到本机侦测到的那个 runtime**，而不是把整条路由打成 500：
@@ -6888,6 +6912,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 200, { items: base })
         return
       }
+      /*
+       * ★★ D523：这个 runtime 不落地技能文件 ⇒ **一条技能命令都不列**。
+       *   列了就是一次注定落空的点击：展开会说"正文在技能目录里"，而那个目录是空的。
+       *   内置命令照旧（`/kb` 跟技能无关）。
+       */
+      if (!(await agentSkillsReachable(agent))) {
+        sendJson(res, 200, { items: base })
+        return
+      }
       // 内置命令的名字优先：技能与它撞名时不列（列了也发不出去，只会让人以为坏了）
       const taken = new Set(base.map((c) => c.name.toLowerCase()))
       const fromLibrary = (await store.listSkills(workspaceId))
@@ -6960,7 +6993,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        */
       const word = slashWord(text)
       const agent = await store.getAgentById(conversation.agentId)
-      if (word !== null && agent !== null) {
+      /*
+       * ★★ D523：`/名字` 与清单**同一个判据**——这个 runtime 不落地技能文件就不认它。
+       *   不认 ⇒ 原句照发（`{name:null}`），与"不是命令"完全一样：使用者的那句话
+       *   不该因为这个功能而发不出去，更不该被换成一个指向空目录的点名。
+       */
+      if (word !== null && agent !== null && (await agentSkillsReachable(agent))) {
         const owner = agentSkillOwner(agent.id)
         const library = (await store.listSkills(workspaceId)).filter((s) => agent.skillIds.includes(s.id))
         const exclusive = await store.listExclusiveSkillNames(owner)
@@ -7533,6 +7571,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             }
           }
           const wanted = [...new Set(body.pinnedSkills.map((x) => String(x).trim()).filter((x) => x !== ''))]
+          /*
+           * ★★ D523：钉住 = "这一轮就按它办"，而它渲染成的那句话说的是**正文在本次注入的
+           *   技能目录里**。runtime 不落地技能文件（`skills.kind === 'none'`）时那句话是空的
+           *   承诺 ⇒ 与 `/名字` 命令同一个判据：不给钉。
+           *   ⚠️ 只有非空清单才拦：清空钉住（`[]`）在任何 runtime 上都该能成功——否则
+           *   换过 runtime 的对话会**卡在一条删不掉的钉子上**。
+           */
+          if (wanted.length > 0 && !(await agentSkillsReachable(agent))) {
+            const key = await effectiveRuntimeKeyOf(agent)
+            sendJson(res, 400, {
+              error:
+                `这个对话的执行者用的是 \`${key}\`，它没有技能发现机制（技能文件不会落到任何目录）——` +
+                '钉住的技能这一轮读不到正文，所以不给钉。换一个 runtime 再试。',
+              code: 'runtime_no_skills',
+            })
+            return
+          }
           const unknown = wanted.filter((name) => !known.has(name.toLowerCase()))
           if (unknown.length > 0) {
             sendJson(res, 400, {

@@ -760,13 +760,15 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
        * （那会把使用者那句话变成一大片方法论），所以模型必须知道去哪儿读——
        * 根目录一行 + 纪律一句，缺一句这套就退化成"指路指不到"。
        *
-       * ⚠️ 根目录用条件段：一个技能都没挂、或这个 runtime 不落地技能文件
-       *   （`skills.kind === 'none'`）时**整行不出现**——不写一句"去了也找不到"的话。
+       * ⚠️ 根目录与那句纪律**都**在条件段里（★★ D523）：一个技能都没挂、或这个 runtime
+       *   不落地技能文件（`skills.kind === 'none'`，`generic` 就是）时，两行都不出现。
+       *   那时清单只剩"有哪些技能"这一份**参考**（D35 的语义），而"先去读那份 SKILL.md"
+       *   是一句去了也找不到的空话——许诺做不到的事比不说更坏。
        */
       '{{#skillRoot}}',
       '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
-      '{{/skillRoot}}',
       '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
+      '{{/skillRoot}}',
       '{{/skills}}',
       '',
       // ★ 回答语言（D39）：prompt 本身不翻译，但**答复**要用使用者看得懂的语言
@@ -859,8 +861,8 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       //   更常见（人只说"修掉这个 bug"，不点名），所以路径与纪律更要给。
       '{{#skillRoot}}',
       '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
-      '{{/skillRoot}}',
       '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
+      '{{/skillRoot}}',
       '{{/skills}}',
       '',
       '请用{{language}}回答。',

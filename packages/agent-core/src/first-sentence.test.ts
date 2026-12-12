@@ -260,6 +260,9 @@ describe('第一句话：两块的内容归属', () => {
       skillRoot: '',
     })
     assert.doesNotMatch(noRoot.setting, /技能正文根目录/)
+    // ★★ D523：纪律句也在这个条件段里——没有正文可读时，不许留一句读不到的话
+    assert.doesNotMatch(noRoot.setting, /完整读完再动手/, '没有正文可读时，不许留一句读不到的话')
+    assert.match(noRoot.setting, /- poteto-mode/, '但"有哪些技能"这份参考照旧在（D35）')
 
     const noSkills = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skills: [], skillRoot: '/x/skills' })
     assert.doesNotMatch(noSkills.setting, /完整读完再动手/, '没有技能时这整段不出现')

@@ -74,8 +74,14 @@ async function seedAgentAndConversation(
   url: string,
   /** ⚠️ 名字必须不同：同名的智能体建不出来（那条规则是刻意的），于是第二个对话也建不出来。 */
   label = '命令持有者',
+  /** ★★ D523：要看 runtime 差异时传它（`generic` 是"不落地技能文件"的那一档）。 */
+  runtimeKey?: string,
 ): Promise<{ agentId: string; conversationId: string }> {
-  const agent = await post(url, '/api/agents', { name: label, instructions: '你是助手。' })
+  const agent = await post(url, '/api/agents', {
+    name: label,
+    instructions: '你是助手。',
+    ...(runtimeKey === undefined ? {} : { runtimeKey }),
+  })
   const agentId = String(agent.body?.id ?? '')
   const conv = await post(url, '/api/conversations', { agentId })
   const conversationId = String((conv.body as { conversation?: { id?: string } })?.conversation?.id ?? '')
@@ -165,4 +171,52 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
     })
   })
 
+  /*
+   * ★★ D523：**runtime 不落地技能文件时，不许给"正文在技能目录里"这类承诺**。
+   *
+   * `generic` 声明的是 `skills: { kind: 'none' }`（我们没在真实 CLI 上验证过任何技能
+   * 扫描形状，所以干脆一个文件都不写）。以前三处照样把这些技能当可用：
+   * `/名字` 列在弹窗里、展开还命中、钉住也收——而它们承诺的"正文在本次注入的技能
+   * 目录里"其实是句空话，模型去了也找不到（使用者 2026-12 报的那一类）。
+   *
+   * 现在三处用**同一个判据**（`agentSkillsReachable` = 描述表里有技能发现机制）：
+   *   ① 清单里不列技能命令；② `/名字` 不命中（原句照发）；③ 钉住被拒（但清空钉住照旧成功）。
+   */
+  test('★★ D523：`generic` 这种不落地技能的 runtime ⇒ 不列命令、不展开、不许钉住', async () => {
+    await withDaemon(async (url) => {
+      const { agentId, conversationId } = await seedAgentAndConversation(url, '不落地技能的持者', 'generic')
+      await addSkill(url, agentId, 'poteto-mode')
+
+      const list = await json(url, `/api/slash?conversationId=${conversationId}`)
+      const items = (list.body?.items ?? []) as Array<{ name: string; kind?: string }>
+      assert.ok(items.some((i) => i.kind === 'builtin'), '内置命令与 runtime 无关，照旧在')
+      assert.equal(
+        items.some((i) => i.kind === 'skill'),
+        false,
+        '不落地技能的 runtime 不该列技能命令（点了也是一次注定落空的展开）',
+      )
+
+      const expanded = await post(url, '/api/slash/expand', {
+        conversationId,
+        text: '/poteto-mode 修掉这个偶发 bug',
+      })
+      assert.equal(expanded.body?.name, null, '不认它 ⇒ 原句照发')
+
+      const pinned = await json(url, `/api/conversations/${conversationId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pinnedSkills: ['poteto-mode'] }),
+      })
+      assert.equal(pinned.status, 400, '钉住承诺"这一轮按它办+正文在注入目录里"，这里兑现不了')
+      assert.equal(pinned.body?.code, 'runtime_no_skills')
+
+      // 清空钉住在任何 runtime 上都该成功：换过 runtime 的对话不能卡在一条删不掉的钉子上
+      const cleared = await json(url, `/api/conversations/${conversationId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pinnedSkills: [] }),
+      })
+      assert.equal(cleared.status, 200)
+    })
+  })
 })
