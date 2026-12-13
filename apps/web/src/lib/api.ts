@@ -935,7 +935,6 @@ export interface Conversation {
    *
    * ⚠️ 老 daemon 不返回它 ⇒ `undefined`，按"没有常驻"处理（读的地方写 `?? []`）。
    */
-  pinnedSkills?: string[]
   title: string
   /** `null` = 让平台分配（D496 起是 `<workRoot>/chat-<创建时间到毫秒>`，建的时候才知道）。 */
   workDir: string | null

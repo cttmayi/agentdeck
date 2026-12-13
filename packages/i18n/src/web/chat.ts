@@ -582,9 +582,6 @@ export const chatText = {
    * ★ D513：钉住的技能（跨轮常驻）——pstack 的 custom mode。
    * 一行淡字 + 一条命令名，不解释原理（说的是"之后每一轮都按它办"）。
    */
-  'chat.pinnedLabel': { zh: '常驻技能：', en: 'Pinned skill:' },
-  'chat.pinnedSkill': { zh: '已钉住 /{name}：之后每一轮都带上它', en: 'Pinned /{name}: every turn after this uses it' },
-  'chat.unpinSkill': { zh: '取消常驻', en: 'Unpin' },
   'chat.openedDir': { zh: '已在文件管理器里打开 {dir}', en: 'Opened {dir} in the file manager' },
   'chat.renameCancel': { zh: '取消', en: 'Cancel' },
   'chat.delete': { zh: '删除对话', en: 'Delete conversation' },

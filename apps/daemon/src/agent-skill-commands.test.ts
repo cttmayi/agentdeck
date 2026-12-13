@@ -88,7 +88,7 @@ async function seedAgentAndConversation(
   return { agentId, conversationId }
 }
 
-describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
+describe('★★ D513：技能即命令', () => {
   test('★★ 装了技能 ⇒ 清单里有它；`/技能名 任务` 展开成"点名 + 余下原文"', async () => {
     await withDaemon(async (url) => {
       {
@@ -146,31 +146,6 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
     })
   })
 
-  test('★★ 常驻：只收执行者真的带着的技能名；写进去之后读得回来', async () => {
-    await withDaemon(async (url) => {
-      {
-        const { agentId, conversationId } = await seedAgentAndConversation(url)
-        await addSkill(url, agentId, 'poteto-mode')
-
-        const bad = await json(url, `/api/conversations/${conversationId}`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ pinnedSkills: ['不存在的技能'] }),
-        })
-        assert.equal(bad.status, 400, '写一条它没有的技能必须拒（否则每轮都点名一个不存在的东西）')
-        assert.equal(bad.body?.code, 'unknown_skill')
-
-        const ok = await json(url, `/api/conversations/${conversationId}`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ pinnedSkills: ['poteto-mode'] }),
-        })
-        assert.equal(ok.status, 200)
-        assert.deepEqual((ok.body as { pinnedSkills?: string[] })?.pinnedSkills ?? [], ['poteto-mode'])
-      }
-    })
-  })
-
   /*
    * ★★ D523：**runtime 不落地技能文件时，不许给"正文在技能目录里"这类承诺**。
    *
@@ -201,22 +176,6 @@ describe('★★ D513：技能即命令 + 常驻 + 更新检查', () => {
         text: '/poteto-mode 修掉这个偶发 bug',
       })
       assert.equal(expanded.body?.name, null, '不认它 ⇒ 原句照发')
-
-      const pinned = await json(url, `/api/conversations/${conversationId}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ pinnedSkills: ['poteto-mode'] }),
-      })
-      assert.equal(pinned.status, 400, '钉住承诺"这一轮按它办+正文在注入目录里"，这里兑现不了')
-      assert.equal(pinned.body?.code, 'runtime_no_skills')
-
-      // 清空钉住在任何 runtime 上都该成功：换过 runtime 的对话不能卡在一条删不掉的钉子上
-      const cleared = await json(url, `/api/conversations/${conversationId}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ pinnedSkills: [] }),
-      })
-      assert.equal(cleared.status, 200)
     })
   })
 })

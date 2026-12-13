@@ -7681,12 +7681,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const body = (await readJsonBody(req)) as {
           title?: unknown
           workDir?: unknown
-          pinnedSkills?: unknown
         }
         const patch: {
           title?: string
           workDir?: string | null
-          pinnedSkills?: string[]
           updatedAt: number
         } = { updatedAt: Date.now() }
         if (typeof body?.title === 'string') {
@@ -7724,56 +7722,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               ? dir
               : (await allocateWorkDir({ workRoot, subjectType: 'conversation', now: Date.now() }))
                   .path
-        }
-        /*
-         * ★★ D513：**常驻技能**（跨轮生效，pstack 的 custom mode）。
-         *
-         * 只收**这个执行者真的带着**的技能名：写进来一条它没有的名字，等于让每一轮都
-         * 点名一个不存在的东西——那种失败在提示里看不出来（模型只会说"没找到这份技能"）。
-         * 名字按"库技能 ∪ 独有技能"校验，其它一律 400 并说清是哪一条。
-         */
-        if (body?.pinnedSkills !== undefined) {
-          if (!Array.isArray(body.pinnedSkills) || body.pinnedSkills.some((x) => typeof x !== 'string')) {
-            sendJson(res, 400, { error: 'pinnedSkills 必须是字符串数组', code: 'bad_input' })
-            return
-          }
-          const agent = await store.getAgentById(conversation.agentId)
-          const known = new Set<string>()
-          if (agent !== null) {
-            for (const s of await store.listSkills(workspaceId)) {
-              if (agent.skillIds.includes(s.id)) known.add(s.name.toLowerCase())
-            }
-            for (const name of await store.listExclusiveSkillNames(agentSkillOwner(agent.id))) {
-              known.add(name.toLowerCase())
-            }
-          }
-          const wanted = [...new Set(body.pinnedSkills.map((x) => String(x).trim()).filter((x) => x !== ''))]
-          /*
-           * ★★ D523：钉住 = "这一轮就按它办"，而它渲染成的那句话说的是**正文在本次注入的
-           *   技能目录里**。runtime 不落地技能文件（`skills.kind === 'none'`）时那句话是空的
-           *   承诺 ⇒ 与 `/名字` 命令同一个判据：不给钉。
-           *   ⚠️ 只有非空清单才拦：清空钉住（`[]`）在任何 runtime 上都该能成功——否则
-           *   换过 runtime 的对话会**卡在一条删不掉的钉子上**。
-           */
-          if (wanted.length > 0 && !(await agentSkillsReachable(agent))) {
-            const key = await effectiveRuntimeKeyOf(agent)
-            sendJson(res, 400, {
-              error:
-                `这个对话的执行者用的是 \`${key}\`，它没有技能发现机制（技能文件不会落到任何目录）——` +
-                '钉住的技能这一轮读不到正文，所以不给钉。换一个 runtime 再试。',
-              code: 'runtime_no_skills',
-            })
-            return
-          }
-          const unknown = wanted.filter((name) => !known.has(name.toLowerCase()))
-          if (unknown.length > 0) {
-            sendJson(res, 400, {
-              error: `这个对话的执行者没有这些技能：${unknown.join('、')}`,
-              code: 'unknown_skill',
-            })
-            return
-          }
-          patch.pinnedSkills = wanted
         }
         const next = await store.updateConversation(id, patch)
         if (!next) {

@@ -62,14 +62,6 @@ export const SkillPayload = z.object({
    */
   manualOnly: z.boolean().optional(),
   /**
-   * ★★ D513：这个对话**常驻**的技能（`Conversation.pinnedSkills`，pstack 的 custom mode）。
-   *
-   * 与 `manualOnly` 是两件事：那条说"模型别自己挑我"，这条说"**这一次是使用者点名要的**"。
-   * 渲染进第一句话时它单独成一句（见 `skillsValue`），而不是混进"能用到的技能"清单——
-   * 混进去会被读成"可选"，而它是"这次就按它办"。
-   */
-  pinned: z.boolean().optional(),
-  /**
    * ⚠️ **这里原来有一个 `allowedActions`，已经搬走了**（D40 收口）：装 skill
    * 不再携带"允许触发哪些动作"——那份权限先后住在审核者与智能体组上，2026-11
    * （D123）随整个动作能力退场。老客户端传了这个字段也**不报错但会被忽略**。

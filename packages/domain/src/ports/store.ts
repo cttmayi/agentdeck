@@ -431,8 +431,7 @@ export interface Store {
     patch: Partial<
       Pick<
         Conversation,
-        // ★ D513：`pinnedSkills`（这一轮之后每一轮都点名按哪条技能走）
-        'title' | 'workDir' | 'pinnedSkills' | 'updatedAt' | 'lastTurnAt' | 'turnCount'
+        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'turnCount'
       >
     >,
   ): Promise<Conversation | null>

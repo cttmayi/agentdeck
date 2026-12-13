@@ -116,8 +116,6 @@ export interface SkillBrief {
    * 这类技能**不进 `{{skills}}` 那一行**——见 `skillsValue()`。
    */
   manualOnly?: boolean
-  /** ★ D513：这个对话**常驻**的技能（使用者钉住的）。渲染成独立的一句，见 `skillsValue()`。 */
-  pinned?: boolean
   /**
    * ★★ D521：一句话说明（`SKILL.md` frontmatter 的 `description`）。
    *
@@ -745,31 +743,21 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
       '',
       '- run：`{{runId}}`',
       '',
-      '{{#skills}}',
-      '能用到的技能：{{skills}}',
-      '',
       /*
-       * ★★ D522：**路径 + 读文件的纪律**（整段照 Codex 的形状）。
-       *
-       * 上游 Codex 0.157.1 的词表是"名字 + 描述 + 位置"三件套（`## Skills` 的条目 +
-       * `### Skill roots` 里给一次的根别名），系统提示另写一句「决定用某条技能后，
-       * 主 agent 必须先把它的 `SKILL.md` 完整读完，再动手任务动作」，以及一条
-       * "点名了却读不到就停下来告诉用户"（本机二进制原文核对）。
-       *
-       * 我们照这个形状，理由见 `buildSkillPrompt`：技能正文**不**内联进消息
-       * （那会把使用者那句话变成一大片方法论），所以模型必须知道去哪儿读——
-       * 根目录一行 + 纪律一句，缺一句这套就退化成"指路指不到"。
-       *
-       * ⚠️ 根目录与那句纪律**都**在条件段里（★★ D523）：一个技能都没挂、或这个 runtime
-       *   不落地技能文件（`skills.kind === 'none'`，`generic` 就是）时，两行都不出现。
-       *   那时清单只剩"有哪些技能"这一份**参考**（D35 的语义），而"先去读那份 SKILL.md"
-       *   是一句去了也找不到的空话——许诺做不到的事比不说更坏。
+       * ★★ 2026-12（D533，使用者拍板「这类需求真需要就直接放指令里面」）：
+       * **默认模版不再渲染技能段**——原来的 `{{#skills}}`（清单 + skillRoot 根目录 +
+       * "先读完 SKILL.md"纪律）整段删掉。理由两条：
+       *   ① 有技能发现机制的 runtime（claude / codex）**自己注入 `## Skills` 词表**
+       *      （名字 + 描述 + 位置 + 同样的读文件纪律；实测 codex app-server 在
+       *      developer 消息里追加 `<skills_instructions>`）——我们再写一遍是纯重复；
+       *   ② 没有机制的那个（`generic`）本来就不落地技能（D523），列出来是"说了做不到"。
+       * 唯一独有的"本次按钉住技能 X 那套走"那句，随钉住机制（`Conversation.pinnedSkills`）
+       * 一起撤了——使用者的判断：真要常驻，把内容写进智能体的「指令」。
+       * ⚠️ `{{skills}}` / `{{skillRoot}}` 两个**变量保留**（老自定义模版引用它们不该崩，
+       *    D515 的先例）：变量还在、默认模版不用。
        */
-      '{{#skillRoot}}',
-      '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
-      '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
-      '{{/skillRoot}}',
-      '{{/skills}}',
+      '',
+
       '',
       // ★ 回答语言（D39）：prompt 本身不翻译，但**答复**要用使用者看得懂的语言
       '请用{{language}}回答。',
@@ -854,16 +842,21 @@ export const DEFAULT_TEMPLATES: Record<FirstSentenceKind, BlockTemplates> = {
        */
       '- 提到这个目录里的文件时，用 markdown 链接写路径（`[名字](相对路径)`，比如 `[说明](vault/README.md)`）——界面上可以直接点开。',
       '',
-      '{{#skills}}',
-      '你能用到的技能：{{skills}}',
+      /*
+       * ★★ 2026-12（D533，使用者拍板「这类需求真需要就直接放指令里面」）：
+       * **默认模版不再渲染技能段**——原来的 `{{#skills}}`（清单 + skillRoot 根目录 +
+       * "先读完 SKILL.md"纪律）整段删掉。理由两条：
+       *   ① 有技能发现机制的 runtime（claude / codex）**自己注入 `## Skills` 词表**
+       *      （名字 + 描述 + 位置 + 同样的读文件纪律；实测 codex app-server 在
+       *      developer 消息里追加 `<skills_instructions>`）——我们再写一遍是纯重复；
+       *   ② 没有机制的那个（`generic`）本来就不落地技能（D523），列出来是"说了做不到"。
+       * 唯一独有的"本次按钉住技能 X 那套走"那句，随钉住机制（`Conversation.pinnedSkills`）
+       * 一起撤了——使用者的判断：真要常驻，把内容写进智能体的「指令」。
+       * ⚠️ `{{skills}}` / `{{skillRoot}}` 两个**变量保留**（老自定义模版引用它们不该崩，
+       *    D515 的先例）：变量还在、默认模版不用。
+       */
       '',
-      // ★★ D522：与 execute 那份同一段（理由写在那里）。聊天这条路上模型自选技能
-      //   更常见（人只说"修掉这个 bug"，不点名），所以路径与纪律更要给。
-      '{{#skillRoot}}',
-      '技能正文根目录：`{{skillRoot}}`（每条技能的正文在它下面的 `<名字>/SKILL.md`）',
-      '要用其中的哪一条，就先把那份 `SKILL.md` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。',
-      '{{/skillRoot}}',
-      '{{/skills}}',
+
       '',
       '请用{{language}}回答。',
       // ★★ D360：② 身份整块并进设定块（与上面 execute 那份同一做法）。
@@ -1146,8 +1139,9 @@ function instructionsValue(instructions: string | null | undefined): string {
 /**
  * `{{skills}}`：每个技能一行，`名字 — 一句话说明`（D35 → D521）。
  *
- * 以前它自带一行"能用到的技能："提示——那是**标签**，现在归模版。
- * 没挂 skill 时是空字符串，模版用 `{{#skills}}…{{/skills}}` 决定"有才出现"。
+ * ⚠️ 2026-12（D533）：**默认模版不再渲染它**（codex/claude 自己注入 `## Skills` 词表；
+ * generic 不落地技能）。变量本身**保留**给自定义模版用（D515 先例：老模版引用不该崩）。
+ * 没挂 skill 时是空字符串，自定义模版可用 `{{#skills}}…{{/skills}}` 决定"有才出现"。
  *
  * ══════════════════════════════════════════════════════════════════
  * 为什么从「名字用「、」连成一行」变成「名字 — 一句话」
@@ -1177,26 +1171,14 @@ function skillsValue(skills: readonly SkillBrief[]): string {
     return head.length > 120 ? `${head.slice(0, 119)}…` : head
   }
 
-  /*
-   * ★★ D513：钉住的技能**单独一句**，不混进"能用到的技能"。
-   *
-   * "能用到的技能：a、b" 读起来是**可选**；而使用者钉住的那条是"这一轮就按它办"
-   * （pstack 的 custom mode）。两句话混成一句，模型会把"必须遵守"当成"也许能用"。
-   * 钉住的即便带 `disable-model-invocation` 也要写出来——点名启用正是它的用法。
-   */
-  const pinned = skills.filter((s) => s.pinned === true).map((s) => s.name)
   const available = skills
-    .filter((s) => s.pinned !== true && s.manualOnly !== true)
+    .filter((s) => s.manualOnly !== true)
     .map((s) => {
       const blurb = oneLine(s.description)
       return blurb === '' ? s.name : `${s.name} — ${blurb}`
     })
-  return [
-    // 前导换行：模版那一行写的是「能用到的技能：{{skills}}」，条目要**另起一行**成列表，
-    // 否则会变成「能用到的技能：- a」（实测第一版就是这样，读起来像笔误）。
-    ...(available.length > 0 ? ['\n' + available.map((line) => `- ${line}`).join('\n')] : []),
-    ...(pinned.length > 0 ? [`本次按技能 ${pinned.join('、')} 的那套走（正文在本次注入的技能目录里）`] : []),
-  ].join('\n')
+  if (available.length === 0) return ''
+  return '\n' + available.map((line) => `- ${line}`).join('\n')
 }
 
 /**

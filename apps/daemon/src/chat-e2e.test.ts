@@ -59,7 +59,13 @@ class RecordingBackend implements AgentBackend {
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
     this.seen.push(opts.prompt)
-    const root = /技能正文根目录：`([^`]+)`/.exec(opts.systemPrompt ?? '')?.[1] ?? ''
+    /*
+     * ★ D533：默认模版不再给"技能正文根目录"那一行（codex/claude 自己注入词表），
+     *   所以这里从**受管 CLAUDE_CONFIG_DIR** 拼出技能落点——它才是注入真正写到的地方
+     *   （`<受管 home>/skills`，见 runtime-table 的 `runtimeHomeSubdir`）。
+     */
+    const configDir = opts.env?.['CLAUDE_CONFIG_DIR']
+    const root = configDir ? join(configDir, 'skills') : ''
     this.seenSkillRoots.push({
       root,
       entries:
@@ -360,21 +366,14 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.match(line.content!, /chat-e2e-carried/, `那一行要点名这条 skill，实际：${line.content}`)
 
     /*
-     * ★★ D522：**① 里必须给出技能正文的根目录，而且那个路径要真的对**。
-     *
-     * 这一版把正文从用户消息里撤了出来（那条消息是使用者的话），改成"给位置 + 让他自己
-     * 读完再动手"（学 Codex）。代价是：路径一旦写错，就是一句模型照做也找不到的空话——
-     * 而错的路径比没有路径更坏。所以这里不只断言那句话在，还**去磁盘上验证**
-     * `<根目录>/<名字>/SKILL.md` 真的存在。
+     * ★★ D533：默认模版不再给"技能正文根目录"那一行（CLI 自己注入 `## Skills` 词表），
+     * 但**注入本身**仍要成立：投递那一刻，受管技能目录里必须真的有这条技能。
      */
-    const system = backend.seenSystem.at(-1) ?? ''
     const atDelivery = backend.seenSkillRoots.at(-1)
-    assert.notEqual(atDelivery?.root, '', `① 里要有技能正文根目录那一行，实际 ①：\n${system}`)
     assert.ok(
       atDelivery !== undefined && atDelivery.entries.includes('chat-e2e-carried'),
-      `投递那一刻，根目录里就应该有这条技能：${atDelivery?.root} ⇒ ${JSON.stringify(atDelivery?.entries)}`,
+      `投递那一刻，受管技能目录里就应该有这条技能：${atDelivery?.root} ⇒ ${JSON.stringify(atDelivery?.entries)}`,
     )
-    assert.match(system, /读不到就停下来告诉我/, '纪律也要在（读不到就停，不要凭印象猜）')
   })
 
   test('★ 不存在的 skill id ⇒ 400（静默少给一条 skill 是最难查的一类）', async () => {

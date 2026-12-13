@@ -52,13 +52,6 @@ const EXECUTE_FRAME = `# 任务
 
 - run：\`01M2EXEC000000000000000001\`
 
-能用到的技能：
-- algorithmic-art — 画算法示意图：把排序、树、图的过程画成可读的图解。
-- writing-notes — 把结论整理成条目式的笔记。
-
-技能正文根目录：\`/tmp/example-runtime-home/skills\`（每条技能的正文在它下面的 \`<名字>/SKILL.md\`）
-要用其中的哪一条，就先把那份 \`SKILL.md\` 完整读完再动手；读不到就停下来告诉我，不要凭印象猜。
-
 请用简体中文回答。`
 
 const EXECUTE_IDENTITY = '你是一个严谨的协作者。先理解任务，再动手。'
@@ -176,20 +169,24 @@ describe('第一句话：两块的内容归属', () => {
    *   而它守的那件事换了个说法仍然成立：**② 空着就不发一块空的**（见上一条）。
    */
 
-  test('★ 没有挂 skill ⇒ ① 里那一行连同它的标题一起消失（条件段）', () => {
-    const blocks = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skills: [] })
-    assert.doesNotMatch(blocks.setting, /能用到的技能/)
-    assert.doesNotMatch(blocks.setting, /\n{3,}/, '不留一串空行')
+  test('★★ D533：默认模版**不含**技能段（挂没挂都不出现；codex/claude 自己注入词表）', () => {
+    // 挂了技能也一样：清单与根目录由 CLI 自己的 `## Skills` 词表覆盖，平台不再重复。
+    const withSkills = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skillRoot: '/tmp/example-runtime-home/skills' })
+    assert.doesNotMatch(withSkills.setting, /能用到的技能/)
+    assert.doesNotMatch(withSkills.setting, /技能正文根目录/)
+    assert.doesNotMatch(withSkills.setting, /\n{3,}/, '不留一串空行')
   })
 
-  test('★★ D513：只许点名启用的技能不进清单；全是这类时整行消失', () => {
+  test('★★ D513：`{{skills}}` 变量仍可用（自定义模版）；manualOnly 的不进清单', () => {
     /*
-     * pstack 那 60 条里有 59 条带 `disable-model-invocation: true`。全列进第一句话
-     * 就是 60 个名字的噪声，而作者的意图恰恰是"模型别自己挑我"——所以这类不列。
-     * 文件仍在 `skills/` 里，入口技能按 `../<名字>/` 去读。
+     * D533 之后默认模版不再渲染技能段，但**变量保留**给自定义模版（D515 先例：
+     * 老模版引用它们不该崩）。D513 的过滤规则（`disable-model-invocation` 的技能
+     * 不列）仍在 `skillsValue()` 里——这里经自定义模版验证。
      */
+    const template = { setting: '能用到的技能：{{skills}}' }
     const mixed = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
+      template,
       skills: [
         { name: 'setup-pstack', body: 'x' },
         { name: 'poteto-mode', body: 'y', manualOnly: true },
@@ -200,26 +197,11 @@ describe('第一句话：两块的内容归属', () => {
 
     const allManual = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
+      template,
       skills: [{ name: 'poteto-mode', body: 'y', manualOnly: true }],
     })
-    assert.doesNotMatch(allManual.setting, /能用到的技能/, '一个可自挑的都没有 ⇒ 这行整块消失')
-  })
-
-  test('★★ D513：钉住的技能单独一句"本次按它那套走"，不混进可选清单', () => {
-    /*
-     * 使用者钉住一条技能 = pstack 的 custom mode：这一轮**就按它办**。
-     * 混进"能用到的技能：a、b"会被读成"可选"，所以它单独一句。
-     */
-    const blocks = buildBlocks({
-      ...SAMPLE_EXECUTE_INPUT,
-      skills: [
-        { name: 'setup-pstack', body: 'x' },
-        { name: 'poteto-mode', body: 'y', manualOnly: true, pinned: true },
-      ],
-    })
-    assert.match(blocks.setting, /能用到的技能：[\s\S]*- setup-pstack/)
-    assert.match(blocks.setting, /本次按技能 poteto-mode 的那套走/)
-    assert.doesNotMatch(blocks.setting, /- poteto-mode/, '钉住的不进可选清单')
+    // 自定义模版里的标签字面量由使用者写，这里断言的是**清单条目**不出现
+    assert.doesNotMatch(allManual.setting, /- poteto-mode/, '一个可自挑的都没有 ⇒ 清单为空')
   })
 
   /*
@@ -235,38 +217,32 @@ describe('第一句话：两块的内容归属', () => {
    *      （没有它，失败会退化成"凭印象自由发挥"）；
    *   ④ 没有技能时整段消失。
    */
-  test('★★ D522：技能正文的根目录与"读完再动手"的纪律进模版，且跟着有没有落地走', () => {
-    const withSkills = buildBlocks({
+  test('★★ D522 → D533：`{{skillRoot}}` 变量仍可用（自定义模版），且空值时不出现', () => {
+    /*
+     * D533 之后默认模版不再渲染技能段；`{{skillRoot}}` 变量仍可由自定义模版引用。
+     * 条件段（`{{#skillRoot}}…{{/skillRoot}}`）的"有才出现"由 renderTemplate 保证——
+     * 这里经自定义模版验证变量与条件段一起还成立（D522 的形态，位置改由使用者定）。
+     */
+    const template = {
+      setting: '{{#skillRoot}}技能正文根目录：`{{skillRoot}}`（正文在 `<名字>/SKILL.md`）\\n要用就先读完再动手。{{/skillRoot}}',
+    }
+    const withRoot = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
+      template,
       skills: [{ name: 'poteto-mode', body: 'x' }],
       skillRoot: '/data/runtime-home/claude/skills',
     })
-    assert.match(withSkills.setting, /技能正文根目录：`\/data\/runtime-home\/claude\/skills`/)
-    assert.match(withSkills.setting, /就先把那份 `SKILL\.md` 完整读完再动手/)
-    assert.match(withSkills.setting, /读不到就停下来告诉我/)
+    assert.match(withRoot.setting, /技能正文根目录：`\/data\/runtime-home\/claude\/skills`/)
+    assert.match(withRoot.setting, /要用就先读完再动手/)
 
-    const chat = buildBlocks({
-      ...SAMPLE_CHAT_INPUT,
-      skills: [{ name: 'poteto-mode', body: 'x' }],
-      skillRoot: '/data/runtime-home/claude/skills',
-    })
-    assert.match(chat.setting, /技能正文根目录：/, '聊天那份也要有')
-
-    // ★ ②：这个 run 没把技能落到任何目录（generic，或没挂技能）⇒ 根目录那一行不出现，
-    //   但"用技能就先读"的纪律不必消失（那时它读不到，会照纪律停下来告诉我们）。
+    // 根目录为空（技能没落到任何目录 / generic）⇒ 条件段整块不出现
     const noRoot = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
+      template,
       skills: [{ name: 'poteto-mode', body: 'x' }],
       skillRoot: '',
     })
     assert.doesNotMatch(noRoot.setting, /技能正文根目录/)
-    // ★★ D523：纪律句也在这个条件段里——没有正文可读时，不许留一句读不到的话
-    assert.doesNotMatch(noRoot.setting, /完整读完再动手/, '没有正文可读时，不许留一句读不到的话')
-    assert.match(noRoot.setting, /- poteto-mode/, '但"有哪些技能"这份参考照旧在（D35）')
-
-    const noSkills = buildBlocks({ ...SAMPLE_EXECUTE_INPUT, skills: [], skillRoot: '/x/skills' })
-    assert.doesNotMatch(noSkills.setting, /完整读完再动手/, '没有技能时这整段不出现')
-    assert.doesNotMatch(noSkills.setting, /技能正文根目录/)
   })
 
   test('★★ D521：清单是「名字 — 一句话说明」；描述压成一句、截断；没有描述只写名字', () => {
@@ -281,6 +257,7 @@ describe('第一句话：两块的内容归属', () => {
     const long = '第一句说清楚它干什么。'.repeat(20)
     const blocks = buildBlocks({
       ...SAMPLE_EXECUTE_INPUT,
+      template: { setting: '能用到的技能：{{skills}}' },
       skills: [
         { name: 'short-one', body: '', description: '一句话。' },
         { name: 'long-one', body: '', description: long },

@@ -89,7 +89,6 @@
     loading,
     openConversation,
     renameConversation,
-    setPinnedSkills,
     sendChatTurn,
     skills,
     startConversation,
@@ -373,12 +372,6 @@
       if (picked === undefined) return
       event.preventDefault()
       event.stopPropagation()
-      /*
-       * ★★ D513：**⌘/Ctrl + Enter = 钉住这条技能**（pstack 的 custom mode：之后每一轮都带上）。
-       * 只有**技能**能钉：内置命令（`/kb`）是"这一次把这句话换成一段文案"，钉住它没有意义。
-       * 仍然把命令词填进输入框——钉住不等于替你写任务。
-       */
-      if ((event.metaKey || event.ctrlKey) && picked.kind === 'skill') void pinSkill(picked.name)
       input = insertSlashCommand(input, picked.name)
       slashIndex = 0
       return
@@ -387,35 +380,6 @@
       event.preventDefault()
       event.stopPropagation()
       slashDismissed = input
-    }
-  }
-
-  /** 这个对话钉住（常驻）的技能名；空 = 没有。 */
-  $: pinnedSkills = activeConversation?.pinnedSkills ?? []
-
-  /** 钉住一条（幂等）；服务端会校验"这个执行者真的带着它"。 */
-  async function pinSkill(name: string): Promise<void> {
-    const conversation = activeConversation
-    if (conversation === null) return
-    const next = [...new Set([...(conversation.pinnedSkills ?? []), name])]
-    if (next.length === (conversation.pinnedSkills ?? []).length) return
-    try {
-      await setPinnedSkills(conversation.id, next)
-      showToast($t('chat.pinnedSkill', { name }))
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  /** 取消钉住。 */
-  async function unpinSkill(name: string): Promise<void> {
-    const conversation = activeConversation
-    if (conversation === null) return
-    const next = (conversation.pinnedSkills ?? []).filter((n) => n !== name)
-    try {
-      await setPinnedSkills(conversation.id, next)
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -2834,22 +2798,6 @@
           ★★ D513：钉住的技能（跨轮常驻）。一个对话同时只有几行，所以是**一行徽标**，
           不是一个面板：它的作用只是"提醒这之后每一轮都按它办"，以及一个取消的出口。
         -->
-        {#if pinnedSkills.length > 0}
-          <div class="pinned-skills" data-pinned-skills>
-            <span class="faint fs-xs">{$t('chat.pinnedLabel')}</span>
-            {#each pinnedSkills as name (name)}
-              <span class="pinned-chip">
-                <span class="mono">/{name}</span>
-                <button
-                  type="button"
-                  class="btn btn--ghost btn--mini"
-                  title={$t('chat.unpinSkill')}
-                  onclick={() => void unpinSkill(name)}
-                >✕</button>
-              </span>
-            {/each}
-          </div>
-        {/if}
         {#if slashOpen}
           <div
             class="page-menu page-menu--up"

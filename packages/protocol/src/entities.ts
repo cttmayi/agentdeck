@@ -1055,7 +1055,6 @@ export const Conversation = z.object({
    * 这里不能用 `.default([])`：那会把输出类型变成必填，于是每一个构造 Conversation 的
    * 地方（夹具、测试、迁移）都得跟着改一遍，而它本来只是"有没有常驻"。
    */
-  pinnedSkills: z.array(z.string()).optional(),
   createdAt: EpochMs,
   updatedAt: EpochMs,
   /** 最后一轮的时间；列表按它倒序。 */

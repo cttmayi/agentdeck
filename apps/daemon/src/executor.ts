@@ -1280,8 +1280,6 @@ export class RunExecutor {
           ...(skill.description ? { description: skill.description } : {}),
           // ★ D513：只许点名启用的不进清单（文件照旧写进受管 `skills/`）
           ...(skill.manualOnly === true ? { manualOnly: true } : {}),
-          // ★ D513：这个对话钉住的那条 ⇒ 第一句话里单独一句"本次按它那套走"
-          ...(skill.pinned === true ? { pinned: true } : {}),
         })
       }
 

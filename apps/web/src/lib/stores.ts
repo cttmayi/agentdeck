@@ -475,14 +475,6 @@ export async function loadSlashCommands(conversationId = ''): Promise<SlashComma
  * 服务端会校验"这些名字是不是这个执行者真的带着的技能"——写进一条它没有的名字，
  * 等于每一轮都点名一个不存在的东西，而那种失败在提示里看不出来。
  */
-export async function setPinnedSkills(conversationId: string, names: readonly string[]): Promise<void> {
-  await api(`/api/conversations/${encodeURIComponent(conversationId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ pinnedSkills: [...names] }),
-  })
-  await loadConversations()
-  if (get(activeConversationId) === conversationId) await openConversation(conversationId)
-}
 
 /**
  * 展开一条斜杠命令：`/kb md,txt` ⇒ 要发给智能体的那段话。
