@@ -103,6 +103,22 @@ async function submitSlowRun(url: string, workDir: string): Promise<RunId> {
   return runId
 }
 
+/**
+ * 等到后端真的开始执行（而不是固定 sleep）。
+ *
+ * ★ 全量并行跑测试时，固定 `setTimeout(150)` 不够——高负载下 run 可能还在
+ *   排队/探测，close() 先到了，用例就偶发红（单跑又绿）。轮询到 started 再往下。
+ */
+async function waitForStarted(backend: SlowBackend): Promise<void> {
+  const deadline = Date.now() + 3_000
+  while (backend.started < 1) {
+    if (Date.now() > deadline) {
+      throw new Error('等待 run 开始执行超时（3 秒）')
+    }
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
 describe('★ 关停屏障：close() 必须等执行中的 run 真的结束', () => {
   test('★ 关停必须真的取消执行中的 run，而不是只关掉 HTTP server', async () => {
     const dir = await makeTempDir('shutdown-data')
@@ -119,9 +135,8 @@ describe('★ 关停屏障：close() 必须等执行中的 run 真的结束', ()
 
     try {
       await submitSlowRun(d.url, work)
-      // 稍等一下，确保 run 真的进到"执行中"而不是还在排队
-      await new Promise((r) => setTimeout(r, 150))
-      assert.equal(backend.started, 1, 'run 确实被执行过')
+      // ★ 轮询等 run 真的进到"执行中"（并行高负载下固定 sleep 不够，见 waitForStarted）
+      await waitForStarted(backend)
     } finally {
       await d.close()
     }
@@ -138,18 +153,18 @@ describe('★ 关停屏障：close() 必须等执行中的 run 真的结束', ()
   test('★ 关停后数据目录可以被干净删除（早先会 ENOTEMPTY）', async () => {
     const dir = await makeTempDir('shutdown-clean')
     const work = await makeTempDir('shutdown-clean-work')
+    const backend = new SlowBackend()
     const d = await startDaemon({
       dataDir: dir,
       port: 0,
       fsync: false,
-      backend: new SlowBackend(),
+      backend,
       onWarn: () => {},
       onInfo: () => {},
     })
-
     try {
       await submitSlowRun(d.url, work)
-      await new Promise((r) => setTimeout(r, 150))
+      await waitForStarted(backend)
     } finally {
       await d.close()
     }
