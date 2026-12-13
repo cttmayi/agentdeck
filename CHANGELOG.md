@@ -3,6 +3,14 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.0] - 2026-12-14
+
+**验证**：`pnpm run check + build:web` 全绿（**2724** 条测试，0 失败）。
+
+- 一条命令装：pnpm run install:app（默认最新 tag，--tag 指定版本）（D539）
+- 改成官方安装做法：bundle 单包 + npm pack → npm i -g（D538）
+- 本机安装一份独立运行的副本（D537）
+
 ## [0.6.0] - 2026-12-14
 
 **验证**：`pnpm run check + build:web` 全绿（**2707** 条测试，0 失败）。
