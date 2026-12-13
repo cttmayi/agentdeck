@@ -364,10 +364,18 @@ describe('端到端：一个 execute run 跑通整条链路', () => {
   test('身份接口报出可用 runtime', async () => {
     const res = await fetch(`${daemon.url}/api/identity`)
     const body = (await res.json()) as {
-      runtimes: Array<{ key: string; available: boolean; evidence: string }>
+      runtimes: Array<{
+        key: string
+        available: boolean
+        evidence: string
+        subagents?: { kind: 'files'; extension: string } | { kind: 'none' }
+      }>
     }
     assert.equal(body.runtimes[0]?.key, 'claude')
     assert.equal(body.runtimes[0]?.available, true)
+    // ★ D530：身份接口要告诉界面"这个 runtime 认哪种 subagent 定义格式"——
+    //   编辑页的冲突警告全靠它。claude 认 .md。
+    assert.deepEqual(body.runtimes[0]?.subagents, { kind: 'files', extension: 'md' })
 
     // ★ 2026-10（使用者决定）：没接真实 CLI 的 runtime（evidence !== 'verified'，
     //   当前只有 generic）不进身份接口的 runtimes 数组——UI 全从它来，所以不会

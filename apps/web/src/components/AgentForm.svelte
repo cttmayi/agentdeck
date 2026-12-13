@@ -30,6 +30,7 @@
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
   import { api, type Workflow } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
+  import { subagentConflictOf } from '../lib/subagents.ts'
   import { workflows } from '../lib/stores.ts'
   import PromptField from './PromptField.svelte'
   import DirSection from './DirSection.svelte'
@@ -662,6 +663,16 @@
       .filter((r) => r.evidence !== 'verified')
       .map((r) => [r.key, r.evidenceNote ?? $t('agents.evidenceNoteFallback')]),
   ) as Record<string, string>
+
+  /**
+   * ★ D530：这个智能体自带的 subagent 定义在**当前选的 runtime** 上用不用得上。
+   *
+   * 判定完全在界面做（数据从 daemon 来）：`agent.subagentFiles`（定义文件名）
+   * + `$identity.runtimes[].subagents`（每个 runtime 认哪种扩展名）。**切下拉时
+   * 警告跟着变**——这就是"编辑页发现冲突"的本体。逻辑在 `lib/subagents.ts`
+   * （有单测），这里只负责把输入喂进去。
+   */
+  $: subagentConflict = subagentConflictOf(agent?.subagentFiles, draft.runtimeKey, $identity)
 
   /**
    * ★ 分批第 273 批（使用者："内置智能体不能修改，原则上应该『保存』『删除』这些按钮都是置灰的，
@@ -1646,6 +1657,17 @@
           </span>
           {#if evidenceWarnings[draft.runtimeKey]}
             <p class="row-hint warn">{evidenceWarnings[draft.runtimeKey]}</p>
+          {/if}
+          {#if subagentConflict}
+            <!-- ★ D530：定义格式与 runtime 不匹配 ⇒ 警告（编辑页发现冲突）。
+                 "它可能是为另一种 CLI 设计的"——subagent 定义是智能体能力的一部分，
+                 定义用不上 ≠ 静默，要让使用者在这里看见。 -->
+            <p class="row-hint warn">
+              {$t('agents.subagentRuntimeMismatch', {
+                n: String(agent?.subagentFiles?.length ?? 0),
+                runtimeKey: subagentConflict.runtimeKey,
+              })}
+            </p>
           {/if}
         </label>
 

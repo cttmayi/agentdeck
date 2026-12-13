@@ -3084,6 +3084,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               refusalWouldApply: shouldRefuseToRun(support),
               message: support.message,
             },
+            // ★ D530：这个 runtime 认哪种 subagent 定义格式（界面据此警告
+            //   "智能体自带的定义在这个 runtime 上用不上"）。`dir`/`runtimeHomeSubdir`
+            //   是内部投递细节，界面只要知道"认哪个扩展名"。
+            subagents:
+              desc.subagents.kind === 'files'
+                ? { kind: 'files', extension: desc.subagents.extension }
+                : { kind: 'none' },
           }
         }),
       )
@@ -3405,31 +3412,37 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const exclusive = (await store.listExclusiveSkillNames(agentSkillOwner(a.id))).length
         skillCounts.set(a.id as string, { total: live + exclusive, exclusive })
       }
-      const withMemory = agents.map((a) => ({
-        ...a,
-        ...(() => {
-          const c = skillCounts.get(a.id as string) ?? { total: 0, exclusive: 0 }
-          return { skillCount: c.total, exclusiveSkillCount: c.exclusive }
-        })(),
-        // ★ 2026-11（D111）：界面拿到的指令是**组装后**的最终指令（内置 = 身份 +
-        //   平台守则）——与模型真正读到的一致，不然详情页展示的"指令"和实际生效的
-        //   不是同一份。
-        instructions: effectiveInstructions(a),
-        memoryCount: memoryCount.get(a.id as string) ?? 0,
-        /*
-         * ★ 2026-11（D145）：把**两个属性算好再给界面**，界面不再自己按 `builtinKind`
-         *   猜"能不能聊天/能不能派活"。半内置（配置残缺）也如实带一个标记，界面据此
-         *   显示"配置损坏"而不是把它当成正常智能体。
-         */
-        owner: ownerOf(a),
-        entries: entriesOf(a),
-        halfBuiltin: isHalfBuiltin(a),
-        /*
-         * ★ 2026-11（D154）：**它占哪个槽位**——界面拿它显示"这是哪一条出厂成员"
-         *   （列表徽标「沉淀起草」那种）。老工作区还没跑过对账时回退记录上的老字段。
-         */
-        slot: slotOfAgent(slotTable, a.id as string) ?? legacySlotOf(a),
-      }))
+      const withMemory = await Promise.all(
+        agents.map(async (a) => ({
+          ...a,
+          ...(() => {
+            const c = skillCounts.get(a.id as string) ?? { total: 0, exclusive: 0 }
+            return { skillCount: c.total, exclusiveSkillCount: c.exclusive }
+          })(),
+          // ★ 2026-11（D111）：界面拿到的指令是**组装后**的最终指令（内置 = 身份 +
+          //   平台守则）——与模型真正读到的一致，不然详情页展示的"指令"和实际生效的
+          //   不是同一份。
+          instructions: effectiveInstructions(a),
+          memoryCount: memoryCount.get(a.id as string) ?? 0,
+          // ★ D530：自带 subagent 定义的文件名（编辑页据此警告"这些定义在某个
+          //   runtime 上用不上"——界面拿它 + identity 里各 runtime 的 subagents
+          //   能力算冲突，切 runtime 时警告跟着变）。
+          subagentFiles: await store.listExclusiveSubagentNames(agentSkillOwner(a.id)),
+          /*
+           * ★ 2026-11（D145）：把**两个属性算好再给界面**，界面不再自己按 `builtinKind`
+           *   猜"能不能聊天/能不能派活"。半内置（配置残缺）也如实带一个标记，界面据此
+           *   显示"配置损坏"而不是把它当成正常智能体。
+           */
+          owner: ownerOf(a),
+          entries: entriesOf(a),
+          halfBuiltin: isHalfBuiltin(a),
+          /*
+           * ★ 2026-11（D154）：**它占哪个槽位**——界面拿它显示"这是哪一条出厂成员"
+           *   （列表徽标「沉淀起草」那种）。老工作区还没跑过对账时回退记录上的老字段。
+           */
+          slot: slotOfAgent(slotTable, a.id as string) ?? legacySlotOf(a),
+        })),
+      )
       // ★ 默认智能体跟着列表一起给：界面要在卡片上标「默认」，新建任务页要用它
       //   当预选项——两处都拿同一份，不各自猜。
       sendJson(res, 200, { agents: withMemory, defaultAgentId: settings.defaultAgentId })

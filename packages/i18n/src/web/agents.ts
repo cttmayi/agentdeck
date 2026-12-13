@@ -472,6 +472,15 @@ export const agentsText = {
     zh: '（没核对过）',
     en: ' (not checked)',
   },
+  /**
+   * ★ D530：这个智能体自带的 subagent 定义在**当前选的 CLI** 上用不上（格式不匹配）。
+   * 措辞要点：说清"哪一个 runtime 用不上 + 带了几条定义"，并且点破"它可能是为另一种
+   * CLI 设计的"——不然使用者会以为"定义在，功能就在"。
+   */
+  'agents.subagentRuntimeMismatch': {
+    zh: '自带的 {n} 个 subagent 定义在 {runtimeKey} 上用不上（格式不匹配）——它可能是为另一种 CLI 设计的',
+    en: '{n} bundled subagent definition(s) are not usable on {runtimeKey} (format mismatch) — this agent may be built for another CLI',
+  },
   'agents.created': { zh: '智能体已创建', en: 'Agent created' },
 
   /**

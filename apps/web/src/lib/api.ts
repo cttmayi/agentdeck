@@ -100,6 +100,13 @@ export interface RuntimeView {
     verifiedWith: string[]
     message: string
   }
+  /**
+   * ★ D530：这个 runtime 认哪种 subagent 定义格式（`kind:'files'` + `extension`）
+   * 还是没有 subagent 机制（`kind:'none'`）。编辑页据此警告"智能体自带的定义在这个
+   * runtime 上用不上"。老 daemon 不带这个键 ⇒ `undefined`，界面按"不知道"处理
+   * （没有这个数据就不警告，不能乱喊）。
+   */
+  subagents?: { kind: 'files'; extension: string } | { kind: 'none' }
 }
 
 export interface EnvironmentIssue {
@@ -551,6 +558,12 @@ export interface Agent {
   skillCount?: number
   /** 独有技能那几条（详情栏头在编辑时数 `draft.skillIds.length + 它`，要活数）。 */
   exclusiveSkillCount?: number
+  /**
+   * ★ D530：自带 subagent 定义的文件名（列表接口给；编辑页拿它 + identity 里各
+   * runtime 的 `subagents` 能力算"这些定义在这个 runtime 上用不上"的冲突）。
+   * 老 daemon 不带这个键 ⇒ `undefined`，界面按"没有定义"处理（不警告）。
+   */
+  subagentFiles?: string[]
   /**
    * ⚠️ 2026-10：这里原来有 `reviewerAgentId: string | null`（"由谁来审**这个执行
    *    agent** 的产出"）。那个字段连同概念一起撤掉了：**谁审由智能体组决定**

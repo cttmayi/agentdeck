@@ -660,6 +660,18 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
       assert.equal(install.status, 201, `装包应成功，实得 ${install.status}`)
       const installed = (await install.json()) as { agent: { id: string } }
 
+      // ★ D530（编辑页警告的数据源）：列表里这个智能体带着定义文件名——界面拿它 +
+      //   identity 里各 runtime 的 subagents 能力算冲突（见 AgentForm 的判定）。
+      const { agents } = await api<{
+        agents: Array<{ id: string; subagentFiles?: string[] }>
+      }>('/api/agents')
+      const listed = agents.find((a) => a.id === installed.agent.id)
+      assert.deepEqual(
+        listed?.subagentFiles?.sort(),
+        ['pr_explorer.toml', 'reviewer.md'],
+        '列表要给编辑页定义清单（缺了页面无法警告）',
+      )
+
       // ② run（runtime 跟随全局默认 = codex）
       const issue = await api<Issue>('/api/issues', {
         method: 'POST',
