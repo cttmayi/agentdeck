@@ -223,7 +223,7 @@ describe('★ 智能体实体包安装（GitHub url 路）', () => {
       assert.equal(clash.status, 409)
       assert.equal(clash.body['code'], 'name_taken')
 
-      // 确认覆盖 ⇒ 200，新 id，记忆原样
+      // 确认覆盖 ⇒ 200，**同一条记录**内容替换，记忆原样
       const overwritten = await installAgent(url, {
         source: { kind: 'url', url: 'https://github.com/o/r/tree/main/agents/writer' },
         name: '写作员',
@@ -231,7 +231,18 @@ describe('★ 智能体实体包安装（GitHub url 路）', () => {
       })
       assert.equal(overwritten.status, 200)
       const secondId = (overwritten.body['agent'] as { id: string }).id
-      assert.notEqual(secondId, firstId, '覆盖 = 换了一条新记录')
+      // ★ 2026-12（实测订正）：覆盖重装**必须复用旧 id**——原来换新 id 会留下
+      //   两条同名记录（旧记录原封不动 ⇒ "点覆盖后没有真正覆盖"）。
+      assert.equal(secondId, firstId, '覆盖 = 同一条记录整条更新（旧记录不许留下）')
+      // 列表里只有一条（按 slug 找也只有一条）
+      const listed = (await (await fetch(`${url}/api/agents`)).json()) as {
+        agents: Array<{ id: string; name: string }>
+      }
+      assert.equal(
+        listed.agents.filter((a) => a.name === '写作员').length,
+        1,
+        '覆盖后列表里不许出现两条同名记录',
+      )
       assert.equal(
         await readFile(join(dir, 'agents', '写作员', 'memory.jsonl'), 'utf8'),
         '使用者的记忆\n',

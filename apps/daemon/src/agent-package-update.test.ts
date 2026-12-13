@@ -254,6 +254,46 @@ describe('★ 智能体实体包：来源身份落库 + 检查更新', () => {
     })
   })
 
+  test('★★ 完整循环：改来源 → 检查 → 覆盖重装（用检查返回的 source）→ 再检查 ⇒ 已最新', async () => {
+    // ★ 使用者实测踩到：「检查更新，然后点覆盖后，发现没有真正覆盖」。
+    // 根因是覆盖重装换新 id 留旧记录（旧记录原封不动）；修复后这条钉住整条循环：
+    // 覆盖必须同一条记录、内容替换、新定义装上、再检查说已最新（不许无限循环）。
+    await withDaemon(async (url, dir) => {
+      const pkg = await writePackage(dir)
+      const { agent } = await installPackage(url, pkg)
+
+      // 改来源：instructions 改了 + 新增一个 subagent 定义
+      await writeFile(join(pkg, 'instructions.md'), '你是写作员。新版规矩。')
+      await writeFile(join(pkg, 'agents', 'new.toml'), 'name = "new"\n')
+      const changed = await checkUpdate(url, agent.id)
+      assert.equal(changed.body['changed'], true)
+      const source = changed.body['source'] as { kind: string; value: string }
+      assert.ok(source, '检查更新必须带 source（覆盖重装要用它）')
+
+      // 用检查返回的 source 覆盖重装（与界面同一形状）
+      const res = await fetch(`${url}/api/agents/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: { kind: 'path', path: source.value },
+          name: '写作员',
+          overwrite: true,
+        }),
+      })
+      assert.equal(res.status, 200)
+
+      // 同一条记录、内容更新、新定义装上
+      const stored = await getAgent(url, agent.id)
+      assert.ok(stored, '覆盖后旧 id 仍要在列表里（同一条记录）')
+      assert.equal(stored['instructions'], '你是写作员。新版规矩。')
+      assert.deepEqual((stored['subagentFiles'] as string[]).sort(), ['new.toml', 'reviewer.toml'])
+
+      // 再检查 ⇒ 已是最新（覆盖消除 diff，不许无限循环）
+      const again = await checkUpdate(url, agent.id)
+      assert.equal(again.body['changed'], false, '覆盖后检查更新必须说已最新')
+    })
+  })
+
   test('★ 包内脚本从 +x 变回 644 也算"改了"', async () => {
     await withDaemon(async (url, dir) => {
       const pkg = await writePackage(dir)

@@ -245,7 +245,16 @@ export async function installAgentPackage(input: {
   // ── 5. 落盘：本机字段在装的时候填（见文件头"什么不随包"）──
   const now = Date.now()
   const agent: Agent = {
-    id: ulid() as Agent['id'],
+    /*
+     * ★ D532（实测订正）：覆盖重装**必须复用旧记录的 id**。
+     *
+     * 原来这里恒用 `ulid()` 新 id——覆盖重装在**新记录**上，旧记录原封不动
+     * 留在列表里。于是：列表里出现两条同名智能体、检查更新（照旧记录的
+     * packageRef）永远报有变化、界面看着旧记录 ⇒ "点覆盖后没有真正覆盖"。
+     * 复用旧 id ⇒ insertAgent 是同一条记录整条更新，记忆目录（agents/<id>/）
+     * 不动（保留记忆），列表里也只有一条。
+     */
+    id: clash !== null ? clash.id : (ulid() as Agent['id']),
     workspaceId,
     name: agentName,
     instructions,
@@ -264,7 +273,8 @@ export async function installAgentPackage(input: {
       sourceRef: tree.sourceRef,
       installedAt: now,
     },
-    createdAt: now,
+    // ★ 覆盖时保留旧记录的创建时间（它不是包内容，是"这条记录何时进来"）。
+    createdAt: clash !== null ? clash.createdAt : now,
     updatedAt: now,
   }
   await store.insertAgent(agent)
