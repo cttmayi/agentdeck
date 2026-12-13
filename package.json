@@ -14,6 +14,7 @@
     "test:watch": "node scripts/node-entry.mjs --test --watch \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"apps/*/web/src/**/*.test.ts\" \"tools/*/src/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "lint": "node tools/lint/run.mjs",
     "release": "node scripts/release.mjs",
+    "install:local": "node scripts/install-local.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "daemon": "node scripts/node-entry.mjs apps/daemon/src/cli.ts",
     "remote": "node scripts/node-entry.mjs apps/remote/src/cli.ts",

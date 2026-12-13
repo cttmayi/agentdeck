@@ -96,6 +96,44 @@ pnpm install
 pnpm run build:web      # ⚠️ 必做一次：界面是构建产物，不进版本库
 ```
 
+### 想让它和"这份代码"脱开：装一份独立副本（D537）
+
+用 AgentDeck 开发 AgentDeck（或者只是想"运行的那份别被我改坏"）时，把**代码也切开**：
+
+```bash
+pnpm run install:local          # 默认装到 ~/.agentdeck/app（数据仍在 ~/.agentdeck/data）
+#   --target <目录>   换安装位置
+#   --force           目标目录不是 AgentDeck 装过的也覆盖
+#   --no-install      只拷文件（依赖已装过）
+#   --no-build        不重建前端产物
+
+~/.agentdeck/app/bin/agentdeck --no-open      # 起它；参数与 pnpm run daemon 完全一样
+```
+
+装的是什么：**一份自包含的副本**——源码 + 它自己的 `node_modules` + 它自己的前端产物。
+文件清单取自 `git ls-files`（已跟踪 + 未忽略的新文件），所以 `node_modules/`、`.cache/`、
+`dist/`、`ref/` 天然不进副本。装完写一份 `.agentdeck-install.json` 标记（版本 + 提交 +
+时间 + 来源），**再跑一次这条命令就是更新**（幂等；不是 AgentDeck 装过的目录会拒绝覆盖，
+除非 `--force`）。
+
+为什么是"拷副本"而不是"发个 npm 包再 `npm i -g`"：根 `package.json` 是
+`private: true`、没有 `bin`，内部依赖全是 `workspace:*`——打出来的 tarball 装不上。
+也**不建议**"第二个实例指向同一份 checkout"：那样两个实例共享 `apps/web/dist` 与
+`.cache/`（探针会往 dist 里拷页面、测试临时目录也在 `.cache`），"切割"只切了数据没切代码。
+
+⚠️ 默认落点还是**共用**的：数据 `~/.agentdeck/data`、工作区 `~/agentdeck-workspace`、
+技能 `~/.agentdeck/skills`(`-mine`)。仓库里的 daemon 与这份副本**同时**跑会抢同一个 store
+与端口，也会共用技能库——要给其中一个换掉（技能那两处不换，就只算切了一半）：
+
+```bash
+~/.agentdeck/app/bin/agentdeck --port 4519 \
+  --data-dir ~/.agentdeck/data-dev --work-root ~/agentdeck-workspace-dev \
+  --skills-root ~/.agentdeck/skills-dev --skills-mine-root ~/.agentdeck/skills-mine-dev
+```
+
+（`--data-dir` 一把带走 CLI 的受管配置：`<数据目录>/claude-config`、`<数据目录>/codex-config`
+都是从它派生的，所以副本不会读到另一实例的个人 skill。）
+
 要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
 
 然后按需起下面几个进程：
