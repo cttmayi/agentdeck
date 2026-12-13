@@ -3242,17 +3242,40 @@
     flex-shrink: 0;
     white-space: nowrap;
   }
-  /* 底栏那个「范围」下拉：与前后的按钮同一行高度 */
-  .quote-scope {
+  /*
+   * 底栏那个「范围」下拉：与前后的按钮同一行高度。
+   *
+   * ★★ D535 实测的一处：全局 `select { width: 100% }` 是**表单里**的规矩（占满一格），
+   *   放进这种"淡字标签 + 下拉"的横排里，下拉会吃满整行、把标签压成一条缝。而中文
+   *   标签的 min-content 只有**一个字**宽 ⇒ 三个字当场折成两行（使用者：
+   *   「上面"智能体"几个字被分成2行了」）。两处一起修：
+   *     · 标签 `flex: 0 0 auto` + `nowrap`（它不参与压缩，也不许折行）；
+   *     · 下拉 `width: auto`（这一行里它取内容宽度，不该占满）。
+   *   `.quote-filter` 与 `.quote-scope` 是同一个配方，所以规矩写在两处共用的选择器上。
+   */
+  .quote-scope,
+  .quote-filter {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+  }
+  .quote-scope {
     margin: 0 auto 0 0;
+  }
+  .quote-scope > span,
+  .quote-filter > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .quote-scope > select,
+  .quote-filter > select {
+    width: auto;
+    /* 全局 `label > select` 会顶出 4px：横排里那一 4px 就是"下拉比标签低一截" */
+    margin-top: 0;
   }
   /*
    * ★★ D535：列表上方那条工具行——「智能体」下拉在左、全选在右（`space-between`：
-     两件事各管一头，不与下面的行挤在一起）。竖向内距只留 2px：它是列表的一部分，
-     不是另起一节（多给就是"每个 item 为什么那么高"那个老问题的翻版）。
+     两件事各管一头，不与下面的行挤在一起）。
    */
   .quote-tools {
     display: flex;
@@ -3260,11 +3283,8 @@
     justify-content: space-between;
     gap: var(--sp-2);
   }
-  /* 与底栏 `.quote-scope` 同一个配方：淡字标签 + 原生下拉，同一行高 */
+  /* 与底栏 `.quote-scope` 同一个配方（横排规矩见上面那条注释） */
   .quote-filter {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
     margin: 0;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */

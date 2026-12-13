@@ -14336,6 +14336,29 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               filter.dispatchEvent(new f.contentWindow.Event('change', { bubbles: true }))
               await wait(300)
             }
+            /*
+             * ★★ D535 实测的一条（使用者：「上面"智能体"几个字被分成2行了」）：
+             *   全局 `select { width: 100% }` 把标签压成一条缝，而中文标签的 min-content
+             *   只有**一个字**宽 ⇒ 三个字折成两行。这里量那两个字/三个字的标签：
+             *   **一行高（≤24px）、够宽（≥28px）**，而且右边下拉与它同一行、不占满整行。
+             *   这类缺陷 svelte-check 与单测都看不见，只有浏览器量得出来。
+             */
+            const 标签框 = (sel) => {
+              const el = d().querySelector(sel)
+              if (!el) return null
+              const r = el.getBoundingClientRect()
+              return { 高: Math.round(r.height), 宽: Math.round(r.width) }
+            }
+            const 过滤标签 = 标签框('.quote-filter > span')
+            const 范围标签 = 标签框('.quote-scope > span')
+            // 宽度门槛只拦被压成一条缝：两字标签（范围）本来就是 24px，三字（智能体）36px。
+            const 单行 = (b) => b !== null && b.高 > 0 && b.高 <= 24 && b.宽 >= 20
+            const 下拉不占满 = (() => {
+              const f2 = d().querySelector('[data-quote-filter]')
+              const wrap = f2?.closest('.quote-filter')
+              if (!f2 || !wrap) return false
+              return f2.getBoundingClientRect().width < wrap.getBoundingClientRect().width - 8
+            })()
             const 全部行数 = ids().length
             const srcRow = d().querySelector(
               `[data-quote-picker] [data-quote-row="${quoteProbe.源对话id}"]`,
@@ -14390,6 +14413,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               全选只勾可见的: 全选后段数 === 过滤后行数,
               再点能取消: 取消后段数 === 0,
               复位回到全部: 复位后行数 === 全部行数,
+              过滤标签,
+              范围标签,
+              标签单行: 单行(过滤标签) && 单行(范围标签),
+              下拉不占满,
             }
           })()
 
