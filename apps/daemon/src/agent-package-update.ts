@@ -83,6 +83,14 @@ function contentOfAgent(agent: Agent, store: Store): Promise<PackageContent> {
       }
       for (const rel of skill.executable ?? []) exec.add(`${prefix}${rel}`)
     }
+    // ★ D530：自带 subagent 定义（agents/<文件名>）也是包内容的一部分——
+    //   来源多了/改了它，检查更新必须报得出来（否则"来源加了 subagent 定义"
+    //   会像这次 pstack 一样被当成"已是最新"）。
+    const owner = agentSkillOwner(agent.id)
+    for (const name of await store.listExclusiveSubagentNames(owner)) {
+      const content = await store.getExclusiveSubagent(owner, name)
+      if (content !== null) paths[`agents/${name}`] = content
+    }
     return { paths, exec }
   })()
 }
@@ -91,16 +99,21 @@ function contentOfTree(tree: ResolvedTree, agentName: string): PackageContent {
   const paths: Record<string, string> = {}
   const exec = new Set<string>()
   for (const [rel, text] of Object.entries(tree.files)) {
-    // ★ 只摊"装的时候真正落盘的部分"：agent.json / instructions.md / skills/**。
-    //   包内顶层支持文件（scripts/ 等）目前**安装时不落盘**（Agent 没有 files
-    //   字段，见 agent-package.ts）——它们不在"装进来的内容"里，摊进来会把
-    //   "来源多了个文件"误报成新增（本机从来就没有它）。
-    if (rel === 'agent.json' || rel === 'instructions.md' || rel.startsWith('skills/')) {
+    // ★ 只摊"装的时候真正落盘的部分"：agent.json / instructions.md / skills/** /
+    //   agents/**（D530 的 subagent 定义）。包内顶层支持文件（scripts/ 等）目前
+    //   **安装时不落盘**（Agent 没有 files 字段，见 agent-package.ts）——它们不在
+    //   "装进来的内容"里，摊进来会把"来源多了个文件"误报成新增（本机从来就没有它）。
+    if (
+      rel === 'agent.json' ||
+      rel === 'instructions.md' ||
+      rel.startsWith('skills/') ||
+      rel.startsWith('agents/')
+    ) {
       paths[rel] = text
     }
   }
   for (const rel of tree.executable) {
-    if (rel.startsWith('skills/')) exec.add(rel)
+    if (rel.startsWith('skills/') || rel.startsWith('agents/')) exec.add(rel)
   }
   // agent.json 比 name：来源包的 name 与装进来的 name 不同 ⇒ modified（见文件头）。
   const rawAgent = tree.files['agent.json']

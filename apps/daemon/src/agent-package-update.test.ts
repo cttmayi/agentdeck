@@ -54,14 +54,17 @@ async function withDaemon<T>(fn: (url: string, dir: string) => Promise<T>): Prom
   }
 }
 
-/** 写一份实体包目录（agent.json + instructions.md + skills/）。 */
+/** 写一份实体包目录（agent.json + instructions.md + skills/ + agents/ 自带 subagent 定义）。 */
 async function writePackage(root: string, name = '写作员'): Promise<string> {
   const dir = join(root, 'pkg')
   await mkdir(join(dir, 'skills', 'plan'), { recursive: true })
+  await mkdir(join(dir, 'agents'), { recursive: true })
   await writeFile(join(dir, 'agent.json'), JSON.stringify({ name }))
   await writeFile(join(dir, 'instructions.md'), '你是写作员。')
   await writeFile(join(dir, 'skills', 'plan', 'SKILL.md'), '# 计划\n\n先搭骨架再填肉。')
   await writeFile(join(dir, 'skills', 'plan', 'template.md'), '模板')
+  // D530：自带 subagent 定义（检查更新要把它当包内容比）
+  await writeFile(join(dir, 'agents', 'reviewer.toml'), 'name = "reviewer"\n')
   return dir
 }
 
@@ -155,6 +158,32 @@ describe('★ 智能体实体包：来源身份落库 + 检查更新', () => {
       assert.equal(result.status, 200)
       assert.deepEqual(result.body['added'], ['skills/new/SKILL.md'])
       assert.deepEqual(result.body['removed'], ['skills/plan/template.md'])
+    })
+  })
+
+  test('★ D530 来源加了 / 改了 / 删了自带 subagent 定义 ⇒ 报得出来（不是"已是最新"）', async () => {
+    await withDaemon(async (url, dir) => {
+      const pkg = await writePackage(dir)
+      const { agent } = await installPackage(url, pkg)
+
+      // 来源加了新定义
+      await writeFile(join(pkg, 'agents', 'new.toml'), 'name = "new"\n')
+      let result = await checkUpdate(url, agent.id)
+      assert.equal(result.status, 200)
+      assert.equal(result.body['changed'], true)
+      assert.deepEqual(result.body['added'], ['agents/new.toml'])
+
+      // 来源改了一个定义
+      await writeFile(join(pkg, 'agents', 'reviewer.toml'), 'name = "reviewer-v2"\n')
+      result = await checkUpdate(url, agent.id)
+      assert.equal(result.status, 200)
+      assert.deepEqual(result.body['modified'], ['agents/reviewer.toml'])
+
+      // 来源删了一个定义（删**本机有的** reviewer.toml——removed 只报"本机有、来源没了"）
+      await rm(join(pkg, 'agents', 'reviewer.toml'))
+      result = await checkUpdate(url, agent.id)
+      assert.equal(result.status, 200)
+      assert.deepEqual(result.body['removed'], ['agents/reviewer.toml'])
     })
   })
 
