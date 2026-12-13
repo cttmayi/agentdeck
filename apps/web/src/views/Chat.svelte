@@ -893,6 +893,40 @@
     (c) => c.id !== $activeConversationId && c.turnCount > 0,
   )
 
+  /*
+   * ★★ D535（使用者：「增加一个过滤（按智能体进行过滤），方便用户选择。还缺少一个全选。
+   *   注意，如果过滤，全选只包括过滤出来的」）：
+   *
+   * 对话一多，挑选器就是一长条谁也认不出谁的行——"按智能体过滤"是这件事最自然的
+   * 那把尺子（每条对话本来就属于一个执行者，不用另建标签）。
+   *
+   * 三条派生值（模板只读它们，不在模板里调函数：D322 那条教训——模板里的函数
+   * 编译器看不见它读了什么，状态变了不重算）：
+   *   · `quoteAgentOptions`：**候选里真的出现过**的执行者（没对话的智能体不列，
+   *     否则选出来是一屏空）；名字与左栏同一份 `agentNames`；
+   *   · `quoteVisible`：过掉当前那一条之后剩下的候选——**全选/取消全选只作用于它**；
+   *   · `quoteAllVisibleSelected`：可见的那几段是不是**都已经勾上了**（按钮据此
+   *     在「全选 / 取消全选」之间切换）。
+   */
+  let quoteFilter = ''
+  $: quoteAgentOptions = (() => {
+    const ids = [...new Set(quoteCandidates.map((c) => c.agentId))]
+    return ids
+      .map((id) => ({ id, name: agentNames.get(id) ?? id }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  })()
+  /*
+   * ⚠️ 过滤值指向的智能体可能已经不在候选里了（那条对话被删、或切了对话之后
+   *   `quoteCandidates` 变了）⇒ 回落成"全部"，而不是给一个空列表。
+   */
+  $: quoteFilterSafe = quoteAgentOptions.some((o) => o.id === quoteFilter) ? quoteFilter : ''
+  $: quoteVisible =
+    quoteFilterSafe === ''
+      ? quoteCandidates
+      : quoteCandidates.filter((c) => c.agentId === quoteFilterSafe)
+  $: quoteAllVisibleSelected =
+    quoteVisible.length > 0 && quoteVisible.every((c) => quoteSelById[c.id] !== undefined)
+
   function selOf(conversationId: string): { conversationId: string } | undefined {
     return quoteSel.find((ref) => ref.conversationId === conversationId)
   }
@@ -925,14 +959,37 @@
     quoteSel = quoteSel.map((ref) => ({ ...ref, mode: next }))
   }
 
+  /**
+   * ★★ D535：全选 / 取消全选——**只作用于当前过滤出来的那几段**（使用者：
+   *   「如果过滤，全选只包括过滤出来的」）。
+   *
+   * 已经全勾上了再点 = 取消（去掉的也只有可见的那几段；被过滤器藏起来的勾选不动，
+   * 否则"我明明选着的那段"会凭空消失）。新勾上的沿用当前「范围」（`quoteMode`），
+   * 与一段一段手勾是同一条路。
+   */
+  function toggleQuoteSelectAll(): void {
+    if (quoteAllVisibleSelected) {
+      const visible = new Set(quoteVisible.map((c) => c.id))
+      quoteSel = quoteSel.filter((ref) => !visible.has(ref.conversationId))
+      return
+    }
+    const taken = new Set(quoteSel.map((ref) => ref.conversationId))
+    const added = quoteVisible
+      .filter((c) => !taken.has(c.id))
+      .map((c) => ({ conversationId: c.id, title: c.title, mode: quoteMode }))
+    if (added.length > 0) quoteSel = [...quoteSel, ...added]
+  }
+
   function openQuote(): void {
     quoting = true
     quoteError = ''
     /*
      * 再加一段引用时从**空的**开始：已经加进去的那些已经是附件（chips 里看得见），
-     * 这里再勾一遍只会加出重复的一份。
+     * 这里再勾一遍只会加出重复的一份。过滤也一起回到「全部智能体」——上一次挑到
+     * 某个执行者，不等于这次也只看它（那会让人以为"对话少了一半"）。
      */
     quoteMode = 'all'
+    quoteFilter = ''
     quoteSel = []
   }
 
@@ -2888,6 +2945,7 @@
       bind:open={quoting}
       title={$t('chat.quoteTitle')}
       subtitle={$t('chat.quoteHint')}
+      size="wide"
       closeLabel={$t('common.close')}
       ariaLabel={$t('chat.quoteTitle')}
       onclose={closeQuote}
@@ -2897,6 +2955,43 @@
           <p class="notice bad">{quoteError}</p>
         {/if}
         <!--
+          ★★ D535（使用者：「对话框宽度可以再宽，另外增加一个过滤（按智能体进行过滤）……
+             还缺少一个全选」）：挑选器顶部一条工具行：「智能体」下拉 + 全选/取消全选。
+          · 宽度：`size="wide"`（74rem / 96vw）——与「这一轮的过程」那一档同一个尺寸，
+            **不新开一档**。一行要装"标题 + 智能体名 · N 轮"，42rem 那档把标题挤成
+            两三个字，看不出是哪段对话。
+          · 过滤走 `<select>`（界面风格里单行控件就那几样，不另开 chip 组）；选项只列
+            **候选里真出现过的**执行者，选出来不会是空屏。
+          · 全选/取消全选**只作用于过滤出来的那几段**（使用者那条要求）。它放在**列表
+            上方**而不是底栏：底栏那三样是"这一轮怎么带"（范围/取消/确认），而它改的是
+            列表里勾了谁——同一个动作的两个阶段不放同一条轨道上。
+        -->
+        <div class="quote-tools">
+          <label class="quote-filter">
+            <span class="faint fs-xs">{$t('chat.quoteFilterLabel')}</span>
+            <select
+              value={quoteFilter}
+              data-quote-filter
+              onchange={(e) => (quoteFilter = (e.currentTarget as HTMLSelectElement).value)}
+            >
+              <option value="">{$t('chat.quoteFilterAll')}</option>
+              {#each quoteAgentOptions as o (o.id)}
+                <option value={o.id}>{o.name}</option>
+              {/each}
+            </select>
+          </label>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm"
+            data-quote-select-all
+            disabled={quoteVisible.length === 0}
+            onclick={toggleQuoteSelectAll}
+            >{quoteAllVisibleSelected
+              ? $t('chat.quoteSelectNone')
+              : $t('chat.quoteSelectAll')}</button
+          >
+        </div>
+        <!--
           ★ D321：候选是**全部**对话（`$conversations`），不是左栏那份 `visibleConversations`
           ——那份被搜索框过滤过，聊天列表里打了字，别的对话就从候选里消失了。
           没有轮次的空对话不列：勾了它也没东西可带。
@@ -2905,17 +3000,23 @@
           副行那段"第一句 → 最后一句"（`digest`）撤了。一行现在是
           **标题 + 智能体名 · N 轮**——挑哪一段靠"这是谁在聊的、聊了多久"，
           不靠把别人说过的话再摊一遍在挑选框里。
+          ★★ D535：列表画的是 `quoteVisible`（过掉当前过滤之后的那几段）。
         -->
         {#if quoteCandidates.length === 0}
           <p class="hint">{$t('chat.quoteEmpty')}</p>
+        {:else if quoteVisible.length === 0}
+          <p class="hint">{$t('chat.quoteFilterEmpty')}</p>
         {/if}
-        {#each quoteCandidates as c (c.id)}
+        {#each quoteVisible as c (c.id)}
           <!--
             ⚠️ 不用 `{@const}`：它会把块体变成函数作用域，里面的 `$t(...)` 就变成
             "在非顶层作用域订阅 store"（Svelte 5 直接报错）。所以这里读派生变量
             `quoteSelById[c.id]`，不套 `{@const}`。
           -->
-          <label class="quote-row" data-quote-row={c.id}>
+          <!-- ★★ D535：`data-quote-agent-id` 是给探针认"这一行属于哪个执行者"用的
+               （探针要把过滤下拉设成同一个 id，再验全选只勾这几行）——界面上不显示，
+               但它让判据不必去解析"名字 · N 轮"那串文字。 -->
+          <label class="quote-row" data-quote-row={c.id} data-quote-agent-id={c.agentId}>
             <input
               type="checkbox"
               checked={quoteSelById[c.id] !== undefined}
@@ -3147,6 +3248,24 @@
     align-items: center;
     gap: var(--sp-2);
     margin: 0 auto 0 0;
+  }
+  /*
+   * ★★ D535：列表上方那条工具行——「智能体」下拉在左、全选在右（`space-between`：
+     两件事各管一头，不与下面的行挤在一起）。竖向内距只留 2px：它是列表的一部分，
+     不是另起一节（多给就是"每个 item 为什么那么高"那个老问题的翻版）。
+   */
+  .quote-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  /* 与底栏 `.quote-scope` 同一个配方：淡字标签 + 原生下拉，同一行高 */
+  .quote-filter {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 0;
   }
   /* 记忆 chip（分批第 240 批）：贴在输入条上方，一眼看出"这一句会被记住" */
   /*

@@ -14306,6 +14306,94 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })
 
           /**
+           * ★★ D535（使用者：「增加一个过滤（按智能体进行过滤），方便用户选择。还缺少一个
+           *   全选。注意，如果过滤，全选只包括过滤出来的」）：过滤 + 全选。
+           *
+           * 量的顺序就是人用的顺序，一条判据走完：
+           *   ① 工具行里**有**「智能体」下拉与全选按钮；
+           *   ② 把下拉设成源对话那个执行者 ⇒ **行数变少**，且剩下的每一行都属于它
+           *      （"过滤"要真的过滤，不是只换个标题）；
+           *   ③ 点「全选」⇒ 确认键亮、段数**等于可见行数**（这就是"只包括过滤出来的"；
+           *      若它顺手把别的执行者也勾上，段数会比可见行数大）；
+           *   ④ 再点一下（标签应变成「取消全选」）⇒ 段数回到 0、确认键熄灭；
+           *   ⑤ 过滤复位成「全部智能体」⇒ 行数回到原样。
+           * ⚠️ 这一条**自己把状态清干净**（勾上的都取消、过滤也复位）：后面
+           *   `chat.quoteConfirmGated` 量的是"没选时确认键禁用"。
+           */
+          facts['chat.quotePickerFilterAndSelectAll'] = await (async () => {
+            const picker = () => d().querySelector('[data-quote-picker]')
+            const rows = () => [...d().querySelectorAll('[data-quote-picker] [data-quote-row]')]
+            const ids = () => rows().map((r) => r.getAttribute('data-quote-row'))
+            const 确认禁用 = () => d().querySelector('[data-quote-confirm]')?.disabled === true
+            const filter = d().querySelector('[data-quote-filter]')
+            const selectAll = d().querySelector('[data-quote-select-all]')
+            if (!picker() || !filter || !selectAll) {
+              errors.push('挑选弹窗里没有过滤下拉（[data-quote-filter]）或全选（[data-quote-select-all]）')
+              return null
+            }
+            const setFilter = async (value) => {
+              filter.value = value
+              filter.dispatchEvent(new f.contentWindow.Event('change', { bubbles: true }))
+              await wait(300)
+            }
+            const 全部行数 = ids().length
+            const srcRow = d().querySelector(
+              `[data-quote-picker] [data-quote-row="${quoteProbe.源对话id}"]`,
+            )
+            const 源执行者 = srcRow?.getAttribute('data-quote-agent-id')
+            if (!源执行者) {
+              errors.push('源对话那一行没有 data-quote-agent-id——过滤这条没法量')
+              return null
+            }
+            await setFilter(源执行者)
+            const 过滤后 = rows()
+            const 过滤后行数 = 过滤后.length
+            const 都属它 =
+              过滤后行数 > 0 &&
+              过滤后.every((r) => r.getAttribute('data-quote-agent-id') === 源执行者)
+
+            click(d().querySelector('[data-quote-select-all]'))
+            await wait(400)
+            const 全选后禁用 = 确认禁用()
+            const 全选后段数 = (() => {
+              const t = text(d().querySelector('[data-quote-confirm]')) ?? ''
+              const m = /\d+/.exec(t)
+              return m ? Number(m[0]) : -1
+            })()
+            const 全选后标签 = (text(d().querySelector('[data-quote-select-all]')) ?? '').trim()
+
+            click(d().querySelector('[data-quote-select-all]'))
+            await wait(400)
+            const 取消后禁用 = 确认禁用()
+            const 取消后段数 = (() => {
+              const t = text(d().querySelector('[data-quote-confirm]')) ?? ''
+              const m = /\d+/.exec(t)
+              return m ? Number(m[0]) : -1
+            })()
+
+            await setFilter('')
+            const 复位后行数 = ids().length
+
+            return {
+              有过滤: filter.options.length >= 1,
+              有全选: selectAll !== null,
+              全部行数,
+              过滤后行数,
+              都属它,
+              全选后禁用,
+              全选后段数,
+              全选后标签,
+              取消后禁用,
+              取消后段数,
+              复位后行数,
+              过滤只收窄: 过滤后行数 > 0 && 过滤后行数 < 全部行数,
+              全选只勾可见的: 全选后段数 === 过滤后行数,
+              再点能取消: 取消后段数 === 0,
+              复位回到全部: 复位后行数 === 全部行数,
+            }
+          })()
+
+          /**
            * 没选轮次时确认键按不动；勾一段对话之后它会亮，并且按钮上写着"引用这 N 轮"。
            * ⚠️ 写成 `await (async ...)()` 而不是 `need(异步函数)`：`need` 把回调整份交给
            *   同步求值，异步回调会原样存进事实里（第一次就是这么存了个空对象）。

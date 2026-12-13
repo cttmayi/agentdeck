@@ -173,6 +173,22 @@ export const chatText = {
   'chat.quoteScopeAll': { zh: '整段', en: 'Whole chat' },
   'chat.quoteScopeRecent': { zh: '最近 {n} 轮', en: 'Last {n} turns' },
   'chat.quoteScopeUserOnly': { zh: '只带原话', en: 'My messages only' },
+  /**
+   * ★★ D535（使用者：「增加一个过滤（按智能体进行过滤），方便用户选择。还缺少一个全选。
+   *   注意，如果过滤，全选只包括过滤出来的」）：挑选器顶部的过滤 + 全选。
+   *
+   * 选项本身就是智能体名（内置成员带「（内置）」后缀，与左栏同一份名字表），
+   * 所以**不加解释文字**：「全部智能体 / 探针用的执行者」已经说清按什么过滤。
+   */
+  'chat.quoteFilterLabel': { zh: '智能体', en: 'Agent' },
+  'chat.quoteFilterAll': { zh: '全部智能体', en: 'All agents' },
+  /** 全选/取消全选：**只作用于当前过滤出来的那几段**（使用者那条要求）。 */
+  'chat.quoteSelectAll': { zh: '全选', en: 'Select all' },
+  'chat.quoteSelectNone': { zh: '取消全选', en: 'Clear all' },
+  'chat.quoteFilterEmpty': {
+    zh: '这个智能体下没有可引用的对话。',
+    en: 'No chats from this agent.',
+  },
   /** ★ D337：附件条（引用对话 / 传文件 / 传目录）与上传失败。 */
   /** ★ D339：附件入口搬到材料区栏头（「打开」后面）——三颗的字。 */
   'chat.attachQuote': { zh: '引用对话', en: 'Quote chat' },
