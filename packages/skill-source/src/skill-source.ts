@@ -1212,7 +1212,15 @@ async function gitCheckoutTree(
 async function realGitExec(args: readonly string[], timeoutMs: number): Promise<void> {
   // stderr 收进结果里：git 失败时只报 `exit 128` 而不知道它为什么失败（比如
   // "CONNECT tunnel failed" 这种真实原因）等于让使用者对着错误干瞪眼。
-  const child = spawn('git', [...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+  //
+  // ★ 2026-12（实测踩到）：git 走 HTTP/2 访问 GitHub 时，部分网络环境报
+  //   `Error in the HTTP2 framing layer`（exit 128）——直连 GitHub 本身是通的，
+  //   坏在 HTTP/2 帧。降级 HTTP/1.1 是兼容性最稳的解法（`git config http.version`）。
+  //   对所有 git 调用统一降级：clone 与 sparse-checkout/checkout 都是本地或同一
+  //   传输，HTTP/1.1 没有语义差别（只是少了多路复用）。
+  const child = spawn('git', ['-c', 'http.version=HTTP/1.1', ...args], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
   let stderr = ''
   child.stderr.on('data', (d: Buffer) => (stderr += String(d)))
   const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
