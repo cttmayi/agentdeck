@@ -40,7 +40,13 @@ export interface AdoptAgentOptions {
 }
 
 export type AdoptAgentResult =
-  | { ok: true; agent: Agent; exclusiveNames: string[] }
+  | {
+      ok: true
+      agent: Agent
+      exclusiveNames: string[]
+      /** ★★ D536：随包落下的 subagent 定义文件名（0 条是常态）。 */
+      subagentFiles: string[]
+    }
   | { ok: false; reason: 'invalid'; candidate: AgentCandidate }
   | { ok: false; reason: 'failed'; message: string }
 
@@ -64,7 +70,12 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
    * 配套技能：与安装/沉淀**同一关**（`resolvePayloadEntry`）。质量关放在写之前——
    * 一条不合格就整条不落库（不留"建了人、技能少一份"的半成品）。
    */
-  const validated: Array<{ name: string; body: string; files: Record<string, string> }> = []
+  const validated: Array<{
+    name: string
+    body: string
+    files: Record<string, string>
+    executable: string[]
+  }> = []
   for (const s of candidate.skills) {
     try {
       const entry = resolvePayloadEntry({
@@ -72,9 +83,21 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
         body: s.body,
         // ★★ D393：支持文件（脚本等）也要过同一关——路径不许跑出技能目录、限额照旧
         files: s.files,
+        // ★★ D536：源目录上 +x 过的那几个（候选读的时候 stat 出来的）
+        executable: s.executable,
         sourceRef: `exclusive:${s.name}`,
       })
-      validated.push({ name: entry.name, body: entry.body, files: entry.files })
+      validated.push({
+        name: entry.name,
+        body: entry.body,
+        files: entry.files,
+        /*
+         * ★★ D536：可执行位跟着 payload 走（`resolvePayloadEntry` 会补上按扩展名的
+         *   兜底，与源目录 stat 到的那份合并）。少了它，`scripts/*.sh` 落库后是
+         *   644，模型 `./x.sh` 直接 permission denied——安装路径早就有这份名单。
+         */
+        executable: entry.executable ?? [],
+      })
     } catch (err) {
       const c2: AgentCandidate = {
         ...candidate,
@@ -121,7 +144,13 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
   for (const s of validated) {
     try {
       // ★★ D393：支持文件一起落（以前只写 body ⇒ 智能体的配套技能带不了脚本）
-      await opts.store.writeExclusiveSkill(agentSkillOwner(created.id), s.name, s.body, s.files)
+      await opts.store.writeExclusiveSkill(
+        agentSkillOwner(created.id),
+        s.name,
+        s.body,
+        s.files,
+        s.executable,
+      )
       exclusiveNames.push(s.name)
     } catch (err) {
       /*
@@ -136,5 +165,26 @@ export async function adoptAgentCandidate(opts: AdoptAgentOptions): Promise<Adop
       }
     }
   }
-  return { ok: true, agent: created, exclusiveNames }
+  /*
+   * ★★ D536：自带 subagent 定义（`agent-draft/<名>/agents/*.toml|md`）。
+   *
+   * 与安装路径（D530）落到**同一处**（`agents/<id>/agents/` 平铺文件），run 时由执行器
+   * 按扩展名分流注入受管 home。以前这条路上根本没有这一节——pstack 那类"把分工写在
+   * subagent 定义里"的智能体搬过来会**悄悄少一半**，卡片上一个字都不提。
+   */
+  const subagentFiles: string[] = []
+  for (const sub of candidate.subagents) {
+    try {
+      await opts.store.writeExclusiveSubagent(agentSkillOwner(created.id), sub.fileName, sub.content)
+      subagentFiles.push(sub.fileName)
+    } catch (err) {
+      await opts.store.deleteAgent(created.id).catch(() => undefined)
+      return {
+        ok: false,
+        reason: 'failed',
+        message: `subagent 定义「${sub.fileName}」落盘失败：${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+  }
+  return { ok: true, agent: created, exclusiveNames, subagentFiles }
 }

@@ -12536,6 +12536,32 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             有打开目录: !!card?.querySelector('[data-agent-open-dir]'),
             工作目录顶层: (files?.entries ?? []).map((e) => e.name ?? e.path),
             /*
+             * ★★ D536（使用者：「生成者能造多技能智能体」）：卡片上的 meta 必须把
+             *   **事实**说全——技能几条、支持文件多少个、自带几个 subagent 定义。
+             *   这几样以前要么没有（agents/ 整个不读）、要么看不到（>5 条只给一句
+             *   "抽得太细"）。这里直接读候选接口那一份（卡片就是从它画的）。
+             */
+            候选: await (async () => {
+              if (conv === null) return null
+              const res = await f.contentWindow
+                .fetch(`/api/conversations/${encodeURIComponent(conv.id)}/agent-candidates`)
+                .then((r) => r.json())
+                .catch(() => null)
+              const c = (res?.candidates ?? [])[0] ?? null
+              if (c === null) return null
+              /*
+               * ★★ D536：线上形状只有 `fileCount`（正文不过网）——这本身就是判据：
+               *   接口里若又出现 `files` / `body`，说明有人把正文发出来了（5 MB 的对话详情）。
+               */
+              const files = (c.skills ?? []).reduce((n, sk) => n + (sk.fileCount ?? 0), 0)
+              return {
+                技能数: (c.skills ?? []).length,
+                支持文件数: files,
+                子代理: (c.subagents ?? []).map((s) => s.fileName),
+                正文未过网: (c.skills ?? []).every((sk) => sk.body === undefined && sk.files === undefined),
+              }
+            })(),
+            /*
              * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：动作**跟着卡片走**。
              * 这个对话里只有候选**智能体**（没有候选编排）⇒ 没有编排卡片、
              * 也就没有编排的「收进」那颗动作（原来顶栏那颗"在但置灰"的状态一并退场）。

@@ -119,7 +119,11 @@ import { MEMORY_EXISTING_MEMORY_FILE, MEMORY_TRANSCRIPT_FILE } from './platform-
 import { resolveWorkflowAgent } from './workflow-agents.ts'
 import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from './fs-scope.ts'
 import { readCandidate, readCandidates } from './workflow-candidate.ts'
-import { readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
+import {
+  agentCandidateView,
+  readAgentCandidate,
+  readAgentCandidates,
+} from './agent-candidate.ts'
 import { adoptAgentCandidate } from './agent-adopt.ts'
 import {
   AgentPackageError,
@@ -7625,6 +7629,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * ★ D256：**候选智能体**（工作目录 `agent-draft/<岗位名>/` 里那些，带校验结果）。
          * 界面拿它画聊天里那张卡片（名字 / 配套技能几条 / 能不能收 / 哪一条不对）。
          */
+        /*
+         * ★★ D536：发出去的是**卡片视图**（去掉全部正文与支持文件内容）——多技能
+         *   智能体的候选（60 条技能 / 5 MB）不该让每次打开对话都传 5 MB，
+         *   而卡片只用得到「名字 / 描述 / 支持文件几个」。入库时服务端自己重读磁盘。
+         */
         let agentCandidates: Awaited<ReturnType<typeof readAgentCandidates>> = []
         /**
          * ★★ D255：**候选编排**（工作目录 `workflow-draft/<名字>/` 里那些，带校验结果）。
@@ -7656,7 +7665,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           conversation,
           turns: view,
           workDir: conversation.workDir ?? lastRun?.workDir ?? null,
-          agentCandidates,
+          agentCandidates: agentCandidates.map(agentCandidateView),
           workflowCandidates,
           skillCandidates,
         })
@@ -7811,7 +7820,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      sendJson(res, 200, { candidates: await readAgentCandidates(dir) })
+      // ★★ D536：同上——出去的是卡片视图（正文不过网）
+      sendJson(res, 200, {
+        candidates: (await readAgentCandidates(dir)).map(agentCandidateView),
+      })
       return
     }
 
@@ -7878,7 +7890,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             error: '这条候选还收不了',
             code: 'agent_candidate_invalid',
             problems: adopted.candidate.problems,
-            candidate: adopted.candidate,
+            candidate: agentCandidateView(adopted.candidate),
           })
         } else {
           sendJson(res, 500, { error: adopted.message, code: 'agent_adopt_failed' })
@@ -7886,12 +7898,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       info(
-        `生成智能体「${adopted.agent.name}」（独有技能 ${adopted.exclusiveNames.length} 条）` +
-          `——来源：对话 ${conversation.id.slice(-8)}`,
+        `生成智能体「${adopted.agent.name}」（独有技能 ${adopted.exclusiveNames.length} 条、` +
+          `subagent 定义 ${adopted.subagentFiles.length} 个）——来源：对话 ${conversation.id.slice(-8)}`,
       )
       // 界面跟着数据走：会话详情里的候选清单要在下一次打开时消失（目录已被收走？不——目录留着，
       // 只是同名会被拒；所以这里不改磁盘，只回结果）
-      sendJson(res, 201, { agent: adopted.agent, exclusiveNames: adopted.exclusiveNames })
+      sendJson(res, 201, {
+        agent: adopted.agent,
+        exclusiveNames: adopted.exclusiveNames,
+        // ★★ D536：随包落下的 subagent 定义（0 条是常态）
+        subagentFiles: adopted.subagentFiles,
+      })
       return
     }
 

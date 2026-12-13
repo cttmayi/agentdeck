@@ -1856,12 +1856,21 @@ const CHECKS = [
     key: 'chat.agentCandidateCard',
     label:
       '★★★ 智能体生成者把候选**写成存储的形状**（agent-draft/<岗位名>/）之后，聊天里出现候选卡片：'
-      + '岗位名（中文）/ 配套技能与指令字数、没有错、可生成；工作目录里同时有平台写的 material/（写法资料）',
+      + '岗位名（中文）/ 配套技能与指令字数、没有错、可生成；工作目录里同时有平台写的 material/（写法资料）；'
+      + '★★ D536：meta 里还要有"支持文件 N 个"与"自带 subagent 定义 N 个（…）"这两个事实',
     ok: (v) =>
       !!v &&
       v['卡片在'] === true &&
       String(v['标题']).includes('会议纪要助理') &&
       String(v['元信息']).includes('meeting-notes-format') &&
+      // ★★ D536：卡片 meta 里要有"真相"——技能几条 / 支持文件多少个 / 自带定义哪几个
+      String(v['元信息']).includes('支持文件') &&
+      String(v['元信息']).includes('自带 subagent 定义') &&
+      (v['候选']?.['子代理'] ?? []).includes('meeting-clerk.toml') &&
+      (v['候选']?.['支持文件数'] ?? 0) > 0 &&
+      // ★★ D536：候选接口只发"卡片视图"——技能正文与支持文件内容不许过网
+      //   （一条从仓库搬来的技能可能带几百 KB 语料，5 MB 的对话详情没人要）
+      v['候选']?.['正文未过网'] === true &&
       v['没有报错'] === true &&
       v['生成可点'] === true &&
       v['有打开目录'] === true &&
@@ -7179,6 +7188,19 @@ function writeFakeGenericCli() {
       `    cat > "$PWD/agent-draft/会议纪要助理/skills/meeting-notes-format/SKILL.md" <<'PROBE_MAKER_EOF'`,
       PROBE_AGENT_SKILL_MD,
       'PROBE_MAKER_EOF',
+      /*
+       * ★★ D536：与真机同构——**自带 subagent 定义**（`agents/*.toml`）与**脚本支持文件**
+       *   （`skills/<名>/scripts/*.sh`，带 +x）。卡片上要看得见"带了几个定义、多少支持文件"，
+       *   采纳时它们要真的落库（`agents/<id>/agents/`），不是只写在候选目录里。
+       */
+      `    mkdir -p "$PWD/agent-draft/会议纪要助理/agents" "$PWD/agent-draft/会议纪要助理/skills/meeting-notes-format/scripts"`,
+      `    cat > "$PWD/agent-draft/会议纪要助理/agents/meeting-clerk.toml" <<'PROBE_MAKER_EOF'`,
+      PROBE_AGENT_SUBAGENT_TOML,
+      'PROBE_MAKER_EOF',
+      `    cat > "$PWD/agent-draft/会议纪要助理/skills/meeting-notes-format/scripts/lint.sh" <<'PROBE_MAKER_EOF'`,
+      PROBE_AGENT_SKILL_SCRIPT,
+      'PROBE_MAKER_EOF',
+      `    chmod +x "$PWD/agent-draft/会议纪要助理/skills/meeting-notes-format/scripts/lint.sh"`,
       `    printf '{"type":"text","text":"候选智能体写好了：agent-draft/会议纪要助理/。"}\\n'`,
       '    exit 0 ;;',
       // ★ D255 编排生成者：带编排记号 ⇒ 把**候选编排写成存储的形状**
@@ -7310,6 +7332,19 @@ const PROBE_AGENT_INSTRUCTIONS = [
   '## 验收标准',
   '- 每条待办都有负责人与期限。',
 ].join('\n')
+/**
+ * ★★ D536：假 CLI 写的**自带 subagent 定义**与**脚本支持文件**（与真机候选同构）。
+ * 定义用 `.toml`（codex 读的那一种）——扩展名分流是入库与注入两边共同的判据。
+ */
+const PROBE_AGENT_SUBAGENT_TOML = [
+  'name = "meeting-clerk"',
+  'description = "纪要整理：把一段会议记录收成一页（探针夹具）"',
+  'developer_instructions = "只做纪要，不改原文。"',
+].join('\n')
+
+/** 带 +x 的脚本：落库后要保住可执行位（D536 与 D388 同一条口径）。 */
+const PROBE_AGENT_SKILL_SCRIPT = ['#!/bin/sh', 'echo "lint 纪要格式"', ''].join('\n')
+
 const PROBE_AGENT_SKILL_MD = [
   '---',
   'name: meeting-notes-format',

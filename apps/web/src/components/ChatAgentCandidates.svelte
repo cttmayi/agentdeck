@@ -61,6 +61,26 @@
     onadopted(out.body.agent)
   }
 
+  /*
+   * ★★ D536（使用者：「生成者能造多技能智能体」）：一张卡片现在可能是**几十条技能 +
+   *   几百个支持文件 + 几个 subagent 定义**——名字全列出来会把卡片撑成一屏。
+   *   所以技能名只列前 4 条，其余折成「等 N 条」；条数 / 支持文件数 / 自带定义单列。
+   *   ⚠️ 这三样都是**事实**（搬全了没有、带没带定义），不是解释文字，所以留在 meta 上
+   *   （ui-style 那条"不加解释性文字"管的是解释，不管事实）。
+   */
+  function skillNamesOf(c: AgentCandidate): string {
+    const names = c.skills.map((s) => s.name)
+    if (names.length <= 4) return names.join('、')
+    return `${names.slice(0, 4).join('、')} 等 ${String(names.length)} 条`
+  }
+
+  /** 支持文件总数（服务端已经在线上形状里算好了每条的 `fileCount`，这里只求和）。 */
+  function supportFileCountOf(c: AgentCandidate): number {
+    let n = 0
+    for (const s of c.skills) n += s.fileCount ?? 0
+    return n
+  }
+
 </script>
 
 {#if candidates.length > 0}
@@ -71,11 +91,24 @@
         dir={c.dir}
         readyTitle={$t('chat.agentReadyTitle', { name: c.name })}
         blockedTitle={$t('chat.agentBlockedTitle', { name: c.name })}
-        meta={$t('chat.agentMeta', {
-          n: String(c.skills.length),
-          skills: c.skills.map((s) => s.name).join('、'),
-          chars: String(c.instructionsChars),
-        })}
+        meta={[
+          $t('chat.agentMeta', {
+            n: String(c.skills.length),
+            skills: skillNamesOf(c),
+            chars: String(c.instructionsChars),
+          }),
+          ...(supportFileCountOf(c) > 0
+            ? [$t('chat.agentMetaFiles', { n: String(supportFileCountOf(c)) })]
+            : []),
+          ...((c.subagents ?? []).length > 0
+            ? [
+                $t('chat.agentMetaSubagents', {
+                  n: String((c.subagents ?? []).length),
+                  files: (c.subagents ?? []).map((s) => s.fileName).join('、'),
+                }),
+              ]
+            : []),
+        ].join(' · ')}
         summary={c.instructionsPreview}
         problems={c.problems}
         busy={busyDir === c.dir}

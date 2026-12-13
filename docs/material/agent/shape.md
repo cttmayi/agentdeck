@@ -6,16 +6,20 @@
 agents/<名字>/
   agent.json         结构化（不含指令正文）
   instructions.md    指令（唯一的一段正文）
-  skills/<技能名>/SKILL.md   它自己带的技能（可选，可多份）
+  skills/<技能名>/SKILL.md   它自己带的技能（可选，可多份，也可以有几十份）
+  skills/<技能名>/…          它的支持文件（脚本 / 参考文档 / 语料，只收文本）
+  agents/<名字>.toml|md      它自带的 subagent 定义（可选）
 ```
 
 你在聊天里产出的**候选**要写成同一个形状，只是放在工作目录下、外面套一层"候选包"：
 
 ```
-<工作目录>/agent-draft/<岗位名>/
+<工作目录>/agent-draft/<名字>/
   agent.json
   instructions.md
   skills/<技能名>/SKILL.md
+  skills/<技能名>/…
+  agents/<名字>.toml|md
 ```
 
 **编排里的内建智能体**就是上面那块原样形状（`workflow-draft/<编排名>/agents/<名字>/`），
@@ -60,6 +64,39 @@ description: 会议纪要的固定形状：三段（结论 / 待办 / 未决）�
 
 ⚠️ `name` 必须是 **kebab-case**（小写字母/数字/连字符，≤64 字符），**目录名与它一致**——
 它与引用键是同一个东西（D236）。中文写在 `description` 和正文里（`name: 纪要格式` 会被入库拒掉）。
+
+## `agents/<名字>.toml|md` 写什么（自带 subagent 定义）
+
+一份文件 = 一个 subagent（CLI 的加载器就是这么扫的：目录下**每个平铺文件** = 一个 agent）。
+**扩展名决定跑哪个 runtime 读它**：`.toml` 给 codex、`.md` 给 claude。
+两条都写（同一个分工两家各一份）也是正常做法。
+
+```toml
+# agents/poteto-agent.toml（codex）
+name = "poteto-agent"
+description = "什么时候该派给它"
+developer_instructions = "..."
+```
+
+```markdown
+---
+name: poteto-agent
+description: 什么时候该派给它
+---
+正文（claude 读这一段）
+```
+
+⚠️ 只认 `.toml` / `.md`，而且必须是**平铺文件**（`agents/x/y.toml` 这种子目录 CLI 不读，
+平台会当场拒）。文件是空的也会被拒——空定义装进来 CLI 也读不出 agent。
+内容格式（TOML 必填什么、MD 的 frontmatter）平台不代你校验：写错了 CLI 会警告并不加载。
+
+## 支持文件与可执行位
+
+配套技能除了 `SKILL.md` 还可以带支持文件（`references/` `templates/` `scripts/` 都行）：
+
+- **只收文本**（二进制会被列成"没带上"）；单个文件上限 **1 MiB**；
+- `scripts/*.sh` 这种留在源目录上的**可执行位会一起带过去**——整棵 `cp -R` 搬过来的脚本
+  天然保住 mode；手写新文件之后记得 `chmod +x`。
 
 ## 名字的唯一性
 

@@ -371,10 +371,28 @@ export async function scanSkillCandidates(conversationId: string): Promise<Skill
   return api<SkillScanResult>(`/api/conversations/${encodeURIComponent(conversationId)}/skill-scan`)
 }
 
+/**
+ * ★★ D536：候选技能在**线上**只有这几样（正文与支持文件内容不过网）。
+ *
+ * 一条从仓库搬来的技能可能带几百 KB 的语料——卡片上一共只用得到「名字 / 描述 /
+ * 支持文件几个」，所以服务端发的是 `agentCandidateView()` 收过的形状，入库时它自己
+ * 重新读磁盘。这张类型跟着那份形状走（少一样就说明有人在服务端把正文又发出来了）。
+ */
 export interface AgentCandidateSkillView {
   name: string
   description: string
-  body: string
+  /** 支持文件数（卡片上"支持文件 N 个"）。 */
+  fileCount: number
+}
+
+/**
+ * ★★ D536：候选包里**自带的 subagent 定义**（`agent-draft/<名>/agents/<名字>.toml|md`）。
+ *
+ * 与安装路径（D530）同一形状：codex 读 `.toml`、claude 读 `.md`（run 时注入受管 home 的
+ * `agents/`）。卡片只显示文件名——正文在服务端，落库时原样写进 `agents/<id>/agents/`。
+ */
+export interface AgentCandidateSubagentView {
+  fileName: string
 }
 
 export interface AgentCandidate {
@@ -386,6 +404,8 @@ export interface AgentCandidate {
   instructionsChars: number
   runtimeKey: string
   skills: AgentCandidateSkillView[]
+  /** ★★ D536：自带 subagent 定义（0 条是常态）。老 daemon 不返回 ⇒ `undefined`。 */
+  subagents?: AgentCandidateSubagentView[]
   problems: AgentCandidateProblem[]
   /** 绝对路径（"打开目录"用）。 */
   absDir: string

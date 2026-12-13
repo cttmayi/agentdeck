@@ -723,6 +723,16 @@ export const chatText = {
     zh: '配套技能 {n} 条（{skills}）· 指令 {chars} 字',
     en: '{n} companion skills ({skills}) · {chars} chars of instructions',
   },
+  /**
+   * ★★ D536（使用者：「生成者能造多技能智能体」）：一张候选卡片现在可能是几十条技能 +
+   *   几百个支持文件 + 几个 subagent 定义。这三样都是**事实**（搬全了没有、带没带定义），
+   *   拼在 meta 那一行——不是解释文字。
+   */
+  'chat.agentMetaFiles': { zh: '支持文件 {n} 个', en: '{n} support files' },
+  'chat.agentMetaSubagents': {
+    zh: '自带 subagent 定义 {n} 个（{files}）',
+    en: '{n} bundled subagent definitions ({files})',
+  },
   'chat.agentAdopt': { zh: '生成智能体', en: 'Create agent' },
   'chat.agentAdopted': { zh: '已生成智能体「{name}」', en: 'Created agent “{name}”' },
 } as const satisfies TextCatalog

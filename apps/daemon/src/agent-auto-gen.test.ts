@@ -43,6 +43,22 @@ async function writeCandidate(workDir: string, dirName: string): Promise<void> {
     '#!/bin/sh\necho hi\n',
     'utf8',
   )
+  /*
+   * ★★ D536：自带的 subagent 定义（两种扩展名各一个）——以前这一节候选根本不读，
+   *   pstack 那类"把分工写在定义里"的智能体搬过来会悄悄少一半。
+   */
+  await mkdir(join(base, 'agents'), { recursive: true })
+  await writeFile(
+    join(base, 'agents', 'poteto-agent.toml'),
+    'name = "poteto-agent"\ndescription = "夹具：codex 读的那一份"\n',
+    'utf8',
+  )
+  await writeFile(
+    join(base, 'agents', 'comment-sicko.md'),
+    '---\nname: comment-sicko\ndescription: 夹具：claude 读的那一份\n---\n正文\n',
+    'utf8',
+  )
+  await chmod(join(base, 'skills', 'meeting-notes-format', 'scripts', 'run.sh'), 0o755)
   await writeFile(
     join(base, 'skills', 'meeting-notes-format', 'SKILL.md'),
     [
@@ -133,6 +149,11 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
       assert.equal(candidates[0]?.['name'], '会议纪要助理')
       assert.equal((candidates[0]?.['skills'] as unknown[]).length, 1)
       assert.equal((candidates[0]?.['problems'] as unknown[]).length, 0, '这条候选应当是干净的')
+      // ★★ D536：自带 subagent 定义进了预检（卡片上要看得见"带了哪几个"）
+      assert.deepEqual(
+        ((candidates[0]?.['subagents'] as Array<{ fileName: string }>).map((s) => s.fileName)).sort(),
+        ['comment-sicko.md', 'poteto-agent.toml'],
+      )
 
       // ③ 入库
       const adopt = await fetch(`${daemon.url}/api/conversations/${convId}/agent-adopt`, {
@@ -145,10 +166,16 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
       const adopted = JSON.parse(adoptBody) as {
         agent: { id: string; name: string; runtimeKey: string }
         exclusiveNames: string[]
+        subagentFiles: string[]
       }
       assert.equal(adopted.agent.name, '会议纪要助理')
       assert.equal(adopted.agent.runtimeKey, 'default')
       assert.deepEqual(adopted.exclusiveNames, ['meeting-notes-format'], '配套技能落成独有技能')
+      assert.deepEqual(
+        [...adopted.subagentFiles].sort(),
+        ['comment-sicko.md', 'poteto-agent.toml'],
+        '★★ D536：自带 subagent 定义要跟着落库',
+      )
       // 库里那条的形状：agents/<名字>/…（与工作区智能体同形）
       const agentFiles = await (await fetch(`${daemon.url}/api/agents/${adopted.agent.id}`)).json() as {
         instructions?: string
@@ -195,6 +222,22 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
       )
       // .sh 还要带可执行位（D388 的那条规则在这里同样生效）
       await access(join(skillDirOnDisk, 'scripts', 'run.sh'), fsConstants.X_OK)
+      /*
+       * ★★ D536：自带 subagent 定义落到 `agents/<目录>/agents/`（与安装路径 D530 同一处，
+       * run 时由执行器按扩展名分流注入受管 home）。
+       */
+      assert.equal(
+        await readFile(
+          join(dataDir, 'agents', adoptedDir, 'agents', 'poteto-agent.toml'),
+          'utf8',
+        ),
+        'name = "poteto-agent"\ndescription = "夹具：codex 读的那一份"\n',
+        'subagent 定义要原样落库（内容不改写）',
+      )
+      assert.ok(
+        existsSync(join(dataDir, 'agents', adoptedDir, 'agents', 'comment-sicko.md')),
+        '两扩展名都要落',
+      )
 
       // ④ 同名：409（不覆盖已有的智能体）
       const again = await fetch(`${daemon.url}/api/conversations/${convId}/agent-adopt`, {
