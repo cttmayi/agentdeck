@@ -110,6 +110,8 @@ export async function installAgentPackage(input: {
   overwrite: boolean
   gitExec?: GitExec
   githubToken: string | null
+  /** 工作区配的 GitHub 加速器（D531：git clone 也走它——前缀模式，见 ResolveDeps.githubProxy）。 */
+  githubProxy?: string | null
 }): Promise<AgentPackageOutcome> {
   const { store, workspaceId, source, declaredName, overwrite } = input
 
@@ -119,9 +121,12 @@ export async function installAgentPackage(input: {
       ? await resolveGithubTree(source.value, {
           ...(input.gitExec ? { gitExec: input.gitExec } : {}),
           // ★ 可选依赖按"给了才给"展开（exactOptionalPropertyTypes 下
-          //   直接传 undefined 是编译错误）。git 路**直连**：加速器不代理
-          //   git 协议（实测 CONNECT 400），proxy 只用于清单抓取那条路。
+          //   直接传 undefined 是编译错误）。git 走加速器（前缀模式）或直连，
+          //   配了 githubProxy 就带（与清单抓取同一份工作区设置）。
           ...(input.githubToken !== null ? { githubToken: input.githubToken } : {}),
+          ...(input.githubProxy !== undefined && input.githubProxy !== null
+            ? { githubProxy: input.githubProxy }
+            : {}),
         })
       : await resolveLocalTree(source.value)
 

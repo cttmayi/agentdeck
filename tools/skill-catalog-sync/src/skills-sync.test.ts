@@ -704,14 +704,19 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
         assert.ok(req.url.startsWith('https://gh-proxy.org/https://'), `该走代理：${req.url}`)
         assert.equal(req.authorization, null, '★ 凭证不许交给第三方加速器')
       }
-      // git 抓取那条路：**直连**（`http.proxy` 不许给 git），token 传给 github.com 自己
+      // git 抓取那条路（D531）：也走加速器——**前缀模式**（不是 `http.proxy`），
+      // 且走代理时**不带我们的 token**（代理自有凭证，同 githubRequestTarget 的规矩）。
       assert.ok(
         !inner.calls.some((c) => c.includes('http.proxy')),
-        `git 路必须直连（反代不代理 git 协议）：${inner.calls.join(' | ')}`,
+        `git 路不挂 http.proxy（前缀模式不是代理模式）：${inner.calls.join(' | ')}`,
       )
       assert.ok(
-        inner.calls.some((c) => c.includes('http.extraHeader=Authorization: Bearer secret-token-must-not-leak')),
-        '直连时 token 传给 github.com 自己（目标域名就是 GitHub）',
+        inner.calls.some((c) => c.includes('https://gh-proxy.org/https://github.com/o/r.git')),
+        `git clone 的 URL 应是代理前缀模式：${inner.calls.join(' | ')}`,
+      )
+      assert.ok(
+        !inner.calls.some((c) => c.includes('http.extraHeader=Authorization')),
+        `走代理时不带 token（凭证不许交给第三方）：${inner.calls.join(' | ')}`,
       )
     } finally {
       await cleanup(root)

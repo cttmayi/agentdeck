@@ -356,6 +356,15 @@ export interface ResolveDeps {
   /** GitHub 令牌（私有仓库认证，经 `git -c http.extraHeader=Authorization: Bearer …` 传给 git）。 */
   githubToken?: string | null
   /**
+   * ★ 2026-12（使用者拍板 A）：GitHub 加速器，**前缀模式**喂给 git clone
+   * （`{代理}/{原URL}`，与 `githubRequestTarget` 同一套规则）。原来是"git 直连、
+   * 加速器只用于清单抓取"——实测 CONNECT 400 说明加速器不支持当 HTTP 代理用；
+   * 但裸 URL 前缀（`https://gh-proxy.org/https://github.com/o/r.git`）走的是
+   * 普通 HTTP 转发，gh-proxy 家族部分实例支持 git clone。实测不支持的实例会
+   * 照常报错（错误里能看到 git 的真实 stderr）。
+   */
+  githubProxy?: string | null
+  /**
    * ★ 分批第 185 批（使用者定）：顶层非标准目录**按 SKILL.md 是否提到**取舍。
    * 默认关——只在"人在界面上装一个技能"那条路（daemon 的 install 路由）打开；
    * 同步工具按清单抓取，不受这条影响。
@@ -1165,16 +1174,18 @@ async function gitCheckoutTree(
   const tmp = await mkdtemp(join(tmpdir(), 'agentdeck-skill-source-'))
   let cloned = false
   try {
-    const cloneUrl = `https://github.com/${target.owner}/${target.repo}.git`
+    const directUrl = `https://github.com/${target.owner}/${target.repo}.git`
+    // ★ 2026-12（使用者拍板 A）：配了加速器就**前缀模式**走它——`{代理}/{原URL}`，
+    //   与 `githubRequestTarget` 同一套规则（清单抓取那条路用的就是这个形状）。
+    //   与"当 HTTP 代理用"（CONNECT 隧道，实测 400）不同：前缀模式是普通 HTTP
+    //   转发，gh-proxy 家族部分实例支持 git clone。不支持的实例 git 自己会报错
+    //   （stderr 原样带出来）。
+    const cloneUrl = deps.githubProxy ? `${deps.githubProxy}/${directUrl}` : directUrl
     const cloneArgs: string[] = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--sparse']
     if (target.ref !== null) cloneArgs.push('--branch', target.ref)
-    // ★ 2026-12 实测订正：git 路**不挂** `http.proxy`。加速器（gh-proxy 这类）是
-    //   raw/API 下载的反代，**不代理 git 协议**——git 走 HTTPS CONNECT 隧道，实测
-    //   `CONNECT tunnel failed, response 400`（exit 128，安装直接失败）；而 github.com
-    //   直连可达（不通的只是 raw.githubusercontent.com，那是清单抓取那条路）。
-    //   所以分工是：清单抓取（fetchSkillList）用加速器，git 部分检出**直连**。
-    //   `--github-proxy` 的设置对 git 路没有意义，别再把代理塞给它。
-    if (deps.githubToken) {
+    // ★ 走代理时**不带我们的 token**（与 `githubRequestTarget` 的 `sendAuth: false`
+    //   同一条规矩：代理自己有凭证，我们的 token 不该交给第三方）。直连时才带。
+    if (deps.githubToken && !deps.githubProxy) {
       cloneArgs.unshift('-c', `http.extraHeader=Authorization: Bearer ${deps.githubToken}`)
     }
     cloneArgs.push(cloneUrl, tmp)

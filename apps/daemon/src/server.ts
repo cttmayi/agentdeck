@@ -4295,6 +4295,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         declaredName = rawName.trim()
       }
       try {
+        // ★ 2026-12（使用者拍板 A）：git 下载/更新也走工作区的加速器（前缀模式，
+        //   与清单抓取同一份设置；`agent-package.ts` 里判空）。
+        const wsForProxy = await store.getWorkspace(workspaceId)
         const outcome = await installAgentPackage({
           store,
           workspaceId,
@@ -4303,6 +4306,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           overwrite: body['overwrite'] === true,
           ...(options.gitExec ? { gitExec: options.gitExec } : {}),
           githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+          githubProxy: wsForProxy?.githubProxy ?? '',
         })
         sendJson(res, outcome.overwritten ? 200 : 201, outcome)
       } catch (err) {
@@ -4353,12 +4357,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       try {
+        // ★ 检查更新与装包同一条路：同样带工作区加速器（前缀模式）。
+        const wsForProxy = await store.getWorkspace(agent.workspaceId)
         const outcome = await checkAgentPackageUpdate({
           store,
           agent,
           deps: {
             ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+            githubProxy: wsForProxy?.githubProxy ?? '',
           },
         })
         sendJson(res, 200, outcome)
@@ -6856,19 +6863,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   一开始只想给 `resolveSkillSource` 挂 catch，结果"动作表里有不认识的动作"
       //   是**参数不对**（该 400），却因为抛在 catch 外面而以 500 + 内部错误原文
       //   返回——那会让使用者以为服务坏了，而其实是他自己填错了。
-      // ★ 2026-12（git 部分检出）订正：**不把加速器传给 resolveSkillSource**——git 路
-      //   直连（反代不代理 git 协议，实测 CONNECT 400）。加速器（settings.githubProxy /
-      //   `--github-proxy`）只用于清单抓取那条路，见 `readSkillList`。
-
+      // ★ 2026-12（D531 订正）：git 下载/更新也走加速器（**前缀模式**，与清单抓取同一份
+      //   设置）——原来"D525 订正：加速器不代理 git 协议"是当 HTTP 代理用（CONNECT 400）；
+      //   前缀模式是普通 HTTP 转发，gh-proxy 家族部分实例支持 git clone。
       let resolved: ResolvedSkillSource
       let outcome: Awaited<ReturnType<typeof installSkillPayloads>>
       try {
+        const wsForProxy = await store.getWorkspace(workspaceId)
         resolved = await resolveSkillSource(
           source.spec,
           { name: nameOverride },
           {
             ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+            ...(wsForProxy?.githubProxy ? { githubProxy: wsForProxy.githubProxy } : {}),
             // ★ 分批第 185 批（使用者定）：顶层非标准目录"SKILL.md 提到才下载"——
             //   只在**人装技能**这条路上启用（同步工具按清单抓取，不适用）。
             onlyMentionedTopDirs: true,

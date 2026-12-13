@@ -612,6 +612,34 @@ describe('来源：GitHub（git 部分检出，注入假 gitExec，不联网）'
   })
 })
 
+describe('★ D531：git 下载也走加速器（前缀模式）', () => {
+  test('★ 配了 githubProxy ⇒ clone 的 URL 是 代理前缀 + 原 URL', async () => {
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文' })
+    await resolveGithubTree('https://github.com/o/r', { gitExec: gh.exec, githubProxy: 'https://gh-proxy.org' })
+    const cloneCall = gh.calls.find((c) => c.includes('clone'))
+    assert.ok(cloneCall, '应当有一次 clone 调用')
+    assert.match(
+      cloneCall,
+      /https:\/\/gh-proxy\.org\/https:\/\/github\.com\/o\/r\.git/,
+      `clone URL 应是代理前缀模式：${cloneCall}`,
+    )
+  })
+
+  test('★ 走代理时不带我们的 token（代理自己有凭证，token 不该交给第三方）', async () => {
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文' })
+    await resolveGithubTree('https://github.com/o/r', {
+      gitExec: gh.exec,
+      githubProxy: 'https://gh-proxy.org',
+      githubToken: 'tok123',
+    })
+    assert.equal(
+      gh.calls.some((c) => c.includes('http.extraHeader=Authorization')),
+      false,
+      '走代理时不带 Authorization',
+    )
+  })
+})
+
 // ─────────────────────────────────────────────────────────────
 // 通用目录抓取（实体包）
 // ─────────────────────────────────────────────────────────────

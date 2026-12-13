@@ -201,6 +201,10 @@ export async function checkAgentPackageUpdate(input: {
             ...(deps.githubToken !== undefined && deps.githubToken !== null
               ? { githubToken: deps.githubToken }
               : {}),
+            // ★ 检查更新与装包走同一条路：配了加速器就同样走（前缀模式）。
+            ...(deps.githubProxy !== undefined && deps.githubProxy !== null
+              ? { githubProxy: deps.githubProxy }
+              : {}),
           })
         : await resolveLocalTree(ref.source.value)
   } catch (err) {
