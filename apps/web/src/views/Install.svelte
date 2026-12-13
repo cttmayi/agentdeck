@@ -55,6 +55,14 @@
   let sourceInput = ''
   let nameInput = ''
   /**
+   * 智能体页签的来源子页签（2026-12 使用者拍板"可统一的都统一"：给智能体补上
+   * 手输来源，推翻此前"智能体先不做手输来源"的暂缓）。清单排第一、默认——
+   * 与技能页签同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。
+   */
+  let agentTab: 'list' | 'path' = 'list'
+  let agentSourceInput = ''
+  let agentNameInput = ''
+  /**
    * 「本地清单」的内容。
    *
    * ★ 与远端目录（`remote-store.ts` 那个 store）不同，这里用**组件本地状态**：
@@ -83,6 +91,12 @@
    */
   let pageError = ''
   /**
+   * 智能体安装的「没装进来的东西」（2026-12，与技能结果区的 ignored 对齐）：
+   * 装好了但包里有些东西明确没落盘（memory.jsonl 本机专属、二进制被拒）——
+   * 只有 toast 的话使用者永远不会知道"少了什么"。非空时在页面顶部亮一行 warn。
+   */
+  let agentInstallNote = ''
+  /**
    * 失败时"那我该怎么做"的**键 + 插值**（认不出的错误码是 `null`）。
    *
    * ★ 存键、不存渲染好的句子：这条提示是界面的一部分，切语言时要跟着变，所以渲染
@@ -102,6 +116,7 @@
     errorHint = null
     result = null
     note = []
+    agentInstallNote = ''
   }
 
   async function runInstall(fn: () => Promise<InstallResult>): Promise<void> {
@@ -229,22 +244,45 @@
     const state = agentCatalogEntryState($agents.find((a) => a.name === entry.name), {
       name: entry.name,
     })
-    await doInstallAgent(entry, state.needsOverwrite)
+    await runAgentInstall(
+      { kind: entry.source.kind, value: entry.source.value },
+      entry.name,
+      state.needsOverwrite,
+    )
   }
 
-  async function doInstallAgent(entry: SkillListEntry, overwrite: boolean): Promise<void> {
+  /**
+   * 智能体实体包安装的**公共执行体**（清单条目与手输来源共用一条路）。
+   *
+   * 装（或确认覆盖后重试）→ toast + 「没装进来的东西」一行 → 重拉 $agents。
+   * 409 弹确认（拒绝 / 覆盖），确认了带 `overwrite: true` 重试。
+   */
+  async function runAgentInstall(
+    source: { kind: 'url' | 'path'; value: string },
+    name: string,
+    overwrite: boolean,
+  ): Promise<void> {
     busy = true
     try {
       const result = await installAgentPackage({
-        source: { kind: entry.source.kind, value: entry.source.value },
-        name: entry.name,
+        source,
+        name,
         ...(overwrite ? { overwrite: true } : {}),
       })
       if (result.overwritten) {
-        showToast(tx('skills.agentOverwritten', { name: entry.name }))
+        showToast(tx('skills.agentOverwritten', { name }))
       } else {
-        showToast(tx('skills.agentInstalled', { name: entry.name }))
+        showToast(tx('skills.agentInstalled', { name }))
       }
+      // ★ 与技能结果区的 ignored 对齐：包里有些东西明确没装进来（memory.jsonl
+      //    本机专属、二进制被拒）必须露出来——只有 toast 的话，使用者不知道
+      //    "装好了但少了什么"。
+      agentInstallNote =
+        result.ignored.length > 0
+          ? tx('install.agentIgnoredNote', {
+              list: result.ignored.map((i) => `${i.path}（${i.reason}）`).join('、'),
+            })
+          : ''
       // ★ 写动作成功之后立即重拉受影响的数据：$agents 不刷新，列表上这颗按钮
       //    会一直显示「安装」，使用者以为没装上（operations-discipline §8）。
       await loadAgents()
@@ -254,11 +292,11 @@
       if (err instanceof ApiError && err.status === 409) {
         const confirmed = await askConfirm({
           title: tx('agents.conflictTitle'),
-          message: tx('agents.conflictBody', { name: entry.name }),
+          message: tx('agents.conflictBody', { name }),
           confirmLabel: tx('agents.conflictOverwrite'),
           danger: true,
         })
-        if (confirmed) await doInstallAgent(entry, true)
+        if (confirmed) await runAgentInstall(source, name, true)
         else pageError = err instanceof Error ? err.message : String(err)
       } else {
         pageError = err instanceof Error ? err.message : String(err)
@@ -266,6 +304,23 @@
     } finally {
       busy = false
     }
+  }
+
+  /**
+   * 从「路径/GitHub」装一个智能体实体包（2026-12，手输来源——与技能页签同款入口）。
+   *
+   * 从输入猜路径还是链接（与 `submitPath` 同一规则：`/`/`~` 开头是路径，有 `://`
+   * 是链接；猜错服务端会明确说）。名字**可留空**：留空 = 按包内 agent.json 的名字
+   * （手输来源没有清单声明名可以对账，包内名字就是身份）。
+   */
+  function submitAgentPath(): void {
+    const value = agentSourceInput.trim()
+    if (value === '') {
+      pageError = tx('skills.errEmptySource')
+      return
+    }
+    const kind = /^[a-z]+:\/\//i.test(value) ? 'url' : 'path'
+    void runAgentInstall({ kind, value }, agentNameInput.trim(), false)
   }
 
   /**
@@ -312,7 +367,12 @@
         confirmLabel: tx('install.agentUpdateApply'),
         danger: true,
       })
-      if (confirmed) await doInstallAgent(entry, true)
+      if (confirmed)
+        await runAgentInstall(
+          { kind: entry.source.kind, value: entry.source.value },
+          entry.name,
+          true,
+        )
     } catch (err) {
       pageError = err instanceof Error ? err.message : String(err)
     } finally {
@@ -456,6 +516,11 @@
      这一页触发的事，就该在这一页看见（与技能页的卸载错误同一位置）。 -->
   {#if pageError}
     <div class="notice bad">{pageError}</div>
+  {/if}
+  <!-- 智能体安装的「没装进来的东西」：warn 色（不是错误，装是成功的），
+       与技能页结果区的 ignored 明细同一个精神——少了什么必须看得见。 -->
+  {#if agentInstallNote}
+    <div class="notice warn">{agentInstallNote}</div>
   {/if}
 
   <div class="pane-body detail-scroll">
@@ -854,109 +919,167 @@
         </p>
       {/if}
     {:else}
-      <!-- ══════════ 智能体：现在只有「从本地清单装」一条路 ══════════ -->
-      <div class="field">
-        <div class="field-row list-toolbar">
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            disabled={skillListLoading}
-            data-refresh-list
-            onclick={() => void loadSkillListOnce({ refresh: true })}
-          >
-            {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
-          </button>
+      <!-- ══════════ 智能体：来源子页签（清单 / 路径·GitHub）══════════
+           ★ 2026-12 使用者拍板「可统一的都统一」：补上手输来源（推翻此前
+           "智能体先不做手输来源"的暂缓）。清单排第一、默认——与技能页签
+           同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。 -->
+      <div class="tabs">
+        <button
+          type="button"
+          class={agentTab === 'list' ? 'tab active' : 'tab'}
+          onclick={() => {
+            agentTab = 'list'
+            resetFeedback()
+          }}
+        >
+          {$t('skills.tabList')}
+        </button>
+        <button
+          type="button"
+          class={agentTab === 'path' ? 'tab active' : 'tab'}
+          onclick={() => {
+            agentTab = 'path'
+            resetFeedback()
+          }}
+        >
+          {$t('skills.tabPath')}
+        </button>
+      </div>
+
+      {#if agentTab === 'path'}
+        <div class="field">
+          <label for="agent-source">{$t('skills.pathLabel')}</label>
+          <input
+            id="agent-source"
+            bind:value={agentSourceInput}
+            placeholder={$t('skills.sourcePlaceholder')}
+            onkeydown={(e) => e.key === 'Enter' && submitAgentPath()}
+          />
+          <p class="faint fs-xs">{$t('install.agentPathHint')}</p>
         </div>
-        {#if skillListError}
-          <div class="notice bad">
-            {$t('skills.listLoadFailed', { error: skillListError })}
-          </div>
-        {:else if skillListLoading && skillList === null}
-          <div class="skeleton"></div>
-        {:else if skillList}
-          {#if agentList.length > 0}
-            <Table
-              tableClass="table--tight"
-              columns={[
-                { label: $t('skills.colName') },
-                { label: $t('skills.colSource') },
-                { label: $t('skills.colSummary') },
-                { label: '', ariaLabel: $t('skills.colActions') },
-              ]}
+
+        <div class="field">
+          <label for="agent-name">{$t('skills.nameLabel')}</label>
+          <input
+            id="agent-name"
+            bind:value={agentNameInput}
+            placeholder={$t('install.agentNamePlaceholder')}
+          />
+        </div>
+
+        <!-- ★ 主操作在表单末尾（与技能页签同一位置同一形状）。名字可留空：
+             留空 = 按包内 agent.json 的名字（手输来源没有清单声明名可以对账）。 -->
+        <button
+          type="button"
+          class="btn btn--primary"
+          data-agent-install-submit
+          disabled={busy}
+          onclick={submitAgentPath}
+        >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
+      {:else}
+        <div class="field">
+          <div class="field-row list-toolbar">
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={skillListLoading}
+              data-refresh-list
+              onclick={() => void loadSkillListOnce({ refresh: true })}
             >
-              {#snippet rows()}
-                {#each agentList as e (e.name)}
-                  {@const local = $agents.find((a) => a.name === e.name)}
-                  {@const state = agentCatalogEntryState(local, { name: e.name })}
-                  <tr>
-                    <td><code>{e.name}</code></td>
-                    <td>
-                      <!-- ★ entity 条目显示清单里的写法（`agents/写作员`），
-                           url/path 条目显示安装方法本身——两种都让人核对"从哪装"。 -->
-                      <span
-                        class="faint fs-xs list-source ellipsis"
-                        title={e.entityPath ?? e.source.value}
-                      >
-                        {e.entityPath ?? e.source.value}
-                      </span>
-                    </td>
-                    <td class="faint fs-xs">
-                      {e.summary}
-                      {#if e.needs}
-                        <div class="warn fs-xs">{e.needs}</div>
-                      {/if}
-                    </td>
-                    <td>
-                      <!-- ★ 2026-12：实体包装过的条目（`packageRef` 有）多一颗
-                           「检查更新」——照来源再取一次、逐文件比包内容，只比不写；
-                           有变化弹确认 → 覆盖重装（保留记忆）。手建智能体没有
-                           packageRef，不出现（与技能页"不是来源装的就没有更新"同规矩）。 -->
-                      <div class="action-cell">
-                        <button
-                          type="button"
-                          class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                          disabled={busy || state.disabled}
-                          title={$t(state.hintId, state.hintParams)}
-                          onclick={() => void installAgentFromList(e)}
+              {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
+            </button>
+          </div>
+          {#if skillListError}
+            <div class="notice bad">
+              {$t('skills.listLoadFailed', { error: skillListError })}
+            </div>
+          {:else if skillListLoading && skillList === null}
+            <div class="skeleton"></div>
+          {:else if skillList}
+            {#if agentList.length > 0}
+              <Table
+                tableClass="table--tight"
+                columns={[
+                  { label: $t('skills.colName') },
+                  { label: $t('skills.colSource') },
+                  { label: $t('skills.colSummary') },
+                  { label: '', ariaLabel: $t('skills.colActions') },
+                ]}
+              >
+                {#snippet rows()}
+                  {#each agentList as e (e.name)}
+                    {@const local = $agents.find((a) => a.name === e.name)}
+                    {@const state = agentCatalogEntryState(local, { name: e.name })}
+                    <tr>
+                      <td><code>{e.name}</code></td>
+                      <td>
+                        <!-- ★ entity 条目显示清单里的写法（`agents/写作员`），
+                             url/path 条目显示安装方法本身——两种都让人核对"从哪装"。 -->
+                        <span
+                          class="faint fs-xs list-source ellipsis"
+                          title={e.entityPath ?? e.source.value}
                         >
-                          {$t(state.labelId, state.labelParams)}
-                        </button>
-                        {#if local?.packageRef}
+                          {e.entityPath ?? e.source.value}
+                        </span>
+                      </td>
+                      <td class="faint fs-xs">
+                        {e.summary}
+                        {#if e.needs}
+                          <div class="warn fs-xs">{e.needs}</div>
+                        {/if}
+                      </td>
+                      <td>
+                        <!-- ★ 2026-12：实体包装过的条目（`packageRef` 有）多一颗
+                             「检查更新」——照来源再取一次、逐文件比包内容，只比不写；
+                             有变化弹确认 → 覆盖重装（保留记忆）。手建智能体没有
+                             packageRef，不出现（与技能页"不是来源装的就没有更新"同规矩）。 -->
+                        <div class="action-cell">
                           <button
                             type="button"
-                            class="btn btn--ghost btn--sm"
-                            disabled={busy}
-                            title={$t('install.agentCheckUpdateHint')}
-                            onclick={() => void checkAgentPackageUpdateRow(e, local)}
+                            class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
+                            disabled={busy || state.disabled}
+                            title={$t(state.hintId, state.hintParams)}
+                            onclick={() => void installAgentFromList(e)}
                           >
-                            {$t('install.agentCheckUpdate')}
+                            {$t(state.labelId, state.labelParams)}
                           </button>
-                        {/if}
-                      </div>
-                    </td>
-                  </tr>
-                {/each}
-              {/snippet}
-            </Table>
-          {:else}
-            <!-- 空态：清单里没有智能体条目（"没取到"由上面的红字负责）。 -->
-            <div class="empty">
-              <strong>{$t('install.agentsEmpty')}</strong>
-            </div>
-          {/if}
+                          {#if local?.packageRef}
+                            <button
+                              type="button"
+                              class="btn btn--ghost btn--sm"
+                              disabled={busy}
+                              title={$t('install.agentCheckUpdateHint')}
+                              onclick={() => void checkAgentPackageUpdateRow(e, local)}
+                            >
+                              {$t('install.agentCheckUpdate')}
+                            </button>
+                          {/if}
+                        </div>
+                      </td>
+                    </tr>
+                  {/each}
+                {/snippet}
+              </Table>
+            {:else}
+              <!-- 空态：清单里没有智能体条目（"没取到"由上面的红字负责）。 -->
+              <div class="empty">
+                <strong>{$t('install.agentsEmpty')}</strong>
+              </div>
+            {/if}
 
-          {#if skillList.skipped.length > 0}
-            <p class="warn fs-xs" style="margin-top:var(--sp-2)">
-              {$t('skills.listSkipped', {
-                list: skillList.skipped.map((s) => `${s.path}（${s.reason}）`).join('、'),
-              })}
-            </p>
+            {#if skillList.skipped.length > 0}
+              <p class="warn fs-xs" style="margin-top:var(--sp-2)">
+                {$t('skills.listSkipped', {
+                  list: skillList.skipped.map((s) => `${s.path}（${s.reason}）`).join('、'),
+                })}
+              </p>
+            {/if}
           {/if}
-        {/if}
-      </div>
-      <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-        {$t('skills.listFootNote')}
-      </p>
+        </div>
+        <p class="faint fs-xs" style="margin-top:var(--sp-3)">
+          {$t('skills.listFootNote')}
+        </p>
+      {/if}
     {/if}
   </div>
 </section>

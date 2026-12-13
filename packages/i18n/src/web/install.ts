@@ -41,6 +41,20 @@ export const installText = {
     en: 'Added {added}, modified {modified}, removed {removed}.\n{files}',
   },
   'install.agentUpdateApply': { zh: '覆盖重装', en: 'Reinstall' },
+  // 安装成功但包里有些东西没落盘（memory.jsonl 本机专属、二进制被拒）——一行说清。
+  'install.agentIgnoredNote': {
+    zh: '装好了；没装进来：{list}',
+    en: 'Installed; not included: {list}',
+  },
+  // ── 智能体手输来源（2026-12 拍板"可统一的都统一"：补上与技能页签同款入口）──
+  'install.agentPathHint': {
+    zh: '智能体包是一个目录：agent.json + instructions.md（+ skills/）。链接/路径指到那个目录。',
+    en: 'An agent package is a directory: agent.json + instructions.md (+ skills/). Point the link/path at that directory.',
+  },
+  'install.agentNamePlaceholder': {
+    zh: '留空 = 用包内 agent.json 的名字',
+    en: 'empty = use the name in agent.json',
+  },
   // ── 目录条目的按钮：四种动作各有各的字 ──────────────────────────────
   // 拆成"四个完整动作名"而不是"一个动词 + 一个版本号"：中文里 `更新` 能直接加版本
   // 变成 `更新到 1.1.0`，英文的 Update + to 也是同理，但**不能**指望两种语言都能
