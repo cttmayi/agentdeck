@@ -56,6 +56,16 @@ export interface AgentPackageUpdateOutcome {
   resolvedFrom: string
   /** 来源这次解析到的引用（GitHub commit；本地路径目录）。 */
   sourceRef: string
+  /**
+   * ★ 这次检查实际读的来源（= `packageRef.source`）。
+   *
+   * 为什么带出去：界面「检查更新 → 确认覆盖」原来用**清单条目声明的来源**
+   * （`entry.source`）重装——而检查更新看的是 `packageRef` 记的来源，两者可以
+   * 不同（手输路径装过、清单后来推导出 GitHub 地址之类）。那会让"检查的是 A、
+   * 装的是 B"，装完再检查还报有变化（来源不一致的典型症状）。
+   * 覆盖重装必须用**检查更新实际读的那份来源**。
+   */
+  source: { kind: 'url'; value: string } | { kind: 'path'; value: string }
 }
 
 /** 一条智能体的"包内容"（比的对象；本机设置与记忆不在这里）。 */
@@ -225,5 +235,10 @@ export async function checkAgentPackageUpdate(input: {
     ...diff,
     resolvedFrom: tree.resolvedFrom,
     sourceRef: tree.sourceRef,
+    // ★ 覆盖重装要用**检查更新实际读的来源**（不是清单条目的来源，见类型注释）。
+    source:
+      ref.source.kind === 'url'
+        ? { kind: 'url', value: ref.source.value }
+        : { kind: 'path', value: ref.source.value },
   }
 }

@@ -126,6 +126,9 @@ describe('★ 智能体实体包：来源身份落库 + 检查更新', () => {
         removed: [],
         resolvedFrom: pkg,
         sourceRef: `path:${pkg}`,
+        // ★ 覆盖重装要用检查更新**实际读的来源**（= packageRef.source），
+        //   不能拿清单条目的来源（两者可以不同）。
+        source: { kind: 'path', value: pkg },
       })
     })
   })
