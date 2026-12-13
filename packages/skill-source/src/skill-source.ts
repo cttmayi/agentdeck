@@ -134,11 +134,15 @@ const ALLOWED_HOSTS = new Set(['github.com', 'raw.githubusercontent.com', 'api.g
  * 跳板"（SSRF）——加一个可配的第三方主机，等于在**你明确指定**的前提下开一个口子。
  * 所以三条硬规矩：
  *
- *   1. **默认不用**（`deps.githubProxy` 不给就是不启用），绝不是"自动挑一个加速器"；
+ *   1. **默认不用**（`githubRequestTarget` 的 proxy 参数不给就是不启用），绝不是"自动挑一个加速器"；
  *   2. **只代理 GitHub 自己的主机**：用户给的其它地址照样被白名单挡在外面，
  *      加速器不会变成"任意 URL 的抓取器"；
  *   3. **走代理时不带我们的 token**（见 `githubRequestTarget`）：代理自己有凭证，
  *      而 token 是秘密——不给第三方看，也不赌它会不会转发。
+ *
+ * ★ 2026-12（git 部分检出）之后，本包的**下载**（git 路）不再走加速器（反代不代理
+ * git 协议，实测 CONNECT 400），`githubRequestTarget` 只剩清单/commits 这类 **raw/API
+ * 请求**一个用途。
  */
 /**
  * **裸写 `--github-proxy`（不带地址）时用的那一个**（使用者 2026-10 定）。
@@ -351,12 +355,6 @@ export interface ResolveDeps {
   gitExec?: GitExec
   /** GitHub 令牌（私有仓库认证，经 `git -c http.extraHeader=Authorization: Bearer …` 传给 git）。 */
   githubToken?: string | null
-  /**
-   * GitHub 加速器基址（`parseGithubProxy` 规范化过的）。不给 = 直连 GitHub。
-   * 见 `parseGithubProxy` 上面那段：它把第三方拉进了信任链，所以**默认不用**。
-   * git 路经 `git -c http.proxy=…` 生效。
-   */
-  githubProxy?: string | null
   /**
    * ★ 分批第 185 批（使用者定）：顶层非标准目录**按 SKILL.md 是否提到**取舍。
    * 默认关——只在"人在界面上装一个技能"那条路（daemon 的 install 路由）打开；
@@ -1151,8 +1149,9 @@ export async function resolveGithubUrl(
  * 下载后本地过滤——收的文件集合不变，只是没提到的目录也下了）。
  *
  * 安全边界与 HTTP 路同一精神：URL 只从 `parseGithubUrl`（白名单 hostname）拼，
- * 命令走 spawn 参数数组（无 shell）。代理经 `git -c http.proxy=`，令牌经
- * `git -c http.extraHeader=`。
+ * 命令走 spawn 参数数组（无 shell）。★ 2026-12 实测订正：git 路**直连**
+ * （不挂 http.proxy——加速器是 raw/API 反代、不代理 git 协议），令牌经
+ * `git -c http.extraHeader=` 直连时传给 github.com 自己。
  */
 async function gitCheckoutTree(
   target: GithubTarget,
@@ -1169,11 +1168,13 @@ async function gitCheckoutTree(
     const cloneUrl = `https://github.com/${target.owner}/${target.repo}.git`
     const cloneArgs: string[] = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--sparse']
     if (target.ref !== null) cloneArgs.push('--branch', target.ref)
-    if (deps.githubProxy) cloneArgs.unshift('-c', `http.proxy=${deps.githubProxy}`)
-    // ★ 凭证只给 GitHub 自己（与 HTTP 路同一句"凭证不给第三方"）：走代理时**不**
-    //   把 token 传给 git——git 会把 extraHeader 连代理一起发出去，那等于把
-    //   token 交给第三方加速器了（2026-10 使用者定的规矩，换抓取方式不能松）。
-    if (deps.githubToken && !deps.githubProxy) {
+    // ★ 2026-12 实测订正：git 路**不挂** `http.proxy`。加速器（gh-proxy 这类）是
+    //   raw/API 下载的反代，**不代理 git 协议**——git 走 HTTPS CONNECT 隧道，实测
+    //   `CONNECT tunnel failed, response 400`（exit 128，安装直接失败）；而 github.com
+    //   直连可达（不通的只是 raw.githubusercontent.com，那是清单抓取那条路）。
+    //   所以分工是：清单抓取（fetchSkillList）用加速器，git 部分检出**直连**。
+    //   `--github-proxy` 的设置对 git 路没有意义，别再把代理塞给它。
+    if (deps.githubToken) {
       cloneArgs.unshift('-c', `http.extraHeader=Authorization: Bearer ${deps.githubToken}`)
     }
     cloneArgs.push(cloneUrl, tmp)
@@ -1209,7 +1210,11 @@ async function gitCheckoutTree(
  * 明确失败，不无限挂。`git` 不在 PATH 时同样报得清。
  */
 async function realGitExec(args: readonly string[], timeoutMs: number): Promise<void> {
-  const child = spawn('git', [...args], { stdio: 'ignore' })
+  // stderr 收进结果里：git 失败时只报 `exit 128` 而不知道它为什么失败（比如
+  // "CONNECT tunnel failed" 这种真实原因）等于让使用者对着错误干瞪眼。
+  const child = spawn('git', [...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', (d: Buffer) => (stderr += String(d)))
   const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
     (resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1220,7 +1225,7 @@ async function realGitExec(args: readonly string[], timeoutMs: number): Promise<
           new SkillSourceError(
             'timeout',
             `git 命令超过 ${Math.round(timeoutMs / 1000)} 秒还没完成，已停止。`,
-            '网络不稳时试试：在设置里配 GitHub 加速器，或把包下载到本地、用「路径/GitHub」安装。',
+            '网络不稳时稍后再试，或把包下载到本地、用「路径/GitHub」安装。',
           ),
         )
       }, timeoutMs)
@@ -1235,9 +1240,11 @@ async function realGitExec(args: readonly string[], timeoutMs: number): Promise<
     },
   )
   if (result.code !== 0) {
+    const detail = stderr.trim().slice(0, 500)
     throw new SkillSourceError(
       'git_failed',
-      `git 命令失败（exit ${String(result.code)}）：git ${args.join(' ')}`,
+      `git 命令失败（exit ${String(result.code)}）：git ${args.join(' ')}` +
+        (detail !== '' ? `\n${detail}` : ''),
       '需要本机装有 git（GitHub 安装走 git 部分检出）。',
     )
   }

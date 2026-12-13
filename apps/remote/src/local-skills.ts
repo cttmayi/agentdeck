@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { SkillSourceError, parseGithubProxy, resolveGithubUrl } from '@agentdeck/skill-source'
+import { SkillSourceError, resolveGithubUrl } from '@agentdeck/skill-source'
 
 /**
  * 远端目录的**本地层**（手动安装的技能，D52）。
@@ -101,7 +101,6 @@ export async function installLocalSkill(
   input: InstallLocalInput,
 ): Promise<LocalSkillItem> {
   const now = input.now ?? (() => new Date())
-  const proxy = parseGithubProxyOrNull(process.env['AGENTDECK_GITHUB_PROXY'])
   const token = process.env['AGENTDECK_GITHUB_TOKEN']
 
   const resolved = await resolveGithubUrl(
@@ -110,7 +109,9 @@ export async function installLocalSkill(
     {
       ...(input.gitExec ? { gitExec: input.gitExec } : {}),
       ...(token ? { githubToken: token } : {}),
-      ...(proxy ? { githubProxy: proxy } : {}),
+      // ★ git 路**直连**：不传 githubProxy（加速器是 raw/API 反代、不代理 git 协议，
+      //   实测 CONNECT 400；AGENTDECK_GITHUB_PROXY 在 remote 里只用于同步工具的
+      //   commits 请求，见 server.ts 的 `--github-proxy` 拼装）。
     },
   )
 
@@ -188,15 +189,4 @@ export function describeInstallError(err: unknown): string {
     return `${err.message}${err.detail ? ` —— ${err.detail}` : ''}`
   }
   return err instanceof Error ? err.message : String(err)
-}
-
-function parseGithubProxyOrNull(raw: string | undefined): string | null {
-  if (raw === undefined || raw.trim() === '') return null
-  try {
-    return parseGithubProxy(raw.trim())
-  } catch {
-    // 配置错了不该让"装一条技能"整个不可用：这里降级为不用加速器，
-    // 而**启动时**那条校验（`apps/remote/src/cli.ts`）已经把错报出来了。
-    return null
-  }
 }

@@ -983,19 +983,6 @@ async function duplicateNameOf(
   return `${ownerOf(hit) === 'platform' ? '平台成员' : '你自己的'}（${hit.id as string}）`
 }
 
-/**
- * GitHub 加速器：**先取设置里的值**（空串 = 显式直连，会盖掉启动参数）；
- * 没设过（`undefined`）才退回 daemon 启动参数。
- *
- * ★ D429：这段逻辑原来只写在「安装」那条路由里。加了「更新」那条路（从记录的来源
- *   再取一次）之后就有**两个调用点**了——两处各写一遍，迟早在"设置里关掉加速器"
- *   这件事上分叉（安装尊重设置、更新偷偷走启动参数）。抽在这里，只有这一份。
- */
-async function githubProxySettingOf(store: Store, workspaceId: WorkspaceId): Promise<string | null> {
-  const value = (await store.getWorkspace(workspaceId))?.githubProxy
-  return value === undefined || value === '' ? null : value
-}
-
 async function readWorkspaceSettings(
   store: Store,
   workspaceId: WorkspaceId,
@@ -4294,7 +4281,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         declaredName = rawName.trim()
       }
-      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
       try {
         const outcome = await installAgentPackage({
           store,
@@ -4304,7 +4290,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           overwrite: body['overwrite'] === true,
           ...(options.gitExec ? { gitExec: options.gitExec } : {}),
           githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
-          githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
         })
         sendJson(res, outcome.overwritten ? 200 : 201, outcome)
       } catch (err) {
@@ -4354,7 +4339,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: `agent 不存在：${agentId}` })
         return
       }
-      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
       try {
         const outcome = await checkAgentPackageUpdate({
           store,
@@ -4362,7 +4346,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           deps: {
             ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
-            githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
           },
         })
         sendJson(res, 200, outcome)
@@ -6860,9 +6843,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   一开始只想给 `resolveSkillSource` 挂 catch，结果"动作表里有不认识的动作"
       //   是**参数不对**（该 400），却因为抛在 catch 外面而以 500 + 内部错误原文
       //   返回——那会让使用者以为服务坏了，而其实是他自己填错了。
-      // ★ 分批第 187 批：加速器优先取**设置里的值**（"设置里关掉"能真的关掉）。
-      //   D429 起这段只有一处定义，见 `githubProxySettingOf`。
-      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
+      // ★ 2026-12（git 部分检出）订正：**不把加速器传给 resolveSkillSource**——git 路
+      //   直连（反代不代理 git 协议，实测 CONNECT 400）。加速器（settings.githubProxy /
+      //   `--github-proxy`）只用于清单抓取那条路，见 `readSkillList`。
 
       let resolved: ResolvedSkillSource
       let outcome: Awaited<ReturnType<typeof installSkillPayloads>>
@@ -6873,11 +6856,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           {
             ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
-            ...(githubProxyFromWorkspace !== null
-              ? { githubProxy: githubProxyFromWorkspace }
-              : options.githubProxy
-                ? { githubProxy: options.githubProxy }
-                : {}),
             // ★ 分批第 185 批（使用者定）：顶层非标准目录"SKILL.md 提到才下载"——
             //   只在**人装技能**这条路上启用（同步工具按清单抓取，不适用）。
             onlyMentionedTopDirs: true,
@@ -6971,7 +6949,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: `技能不存在：${skillId}`, code: 'skill_not_found' })
         return
       }
-      const githubProxyFromWorkspace = await githubProxySettingOf(store, workspaceId)
       try {
         const outcome = await updateSkillFromSource({
           store,
@@ -6982,11 +6959,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           deps: {
             ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
-            ...(githubProxyFromWorkspace !== null
-              ? { githubProxy: githubProxyFromWorkspace }
-              : options.githubProxy
-                ? { githubProxy: options.githubProxy }
-                : {}),
             // ★ 与安装同一句：顶层非标准目录"SKILL.md 提到才下载"。更新必须与安装
             //   **收同一个集合**，否则更新会把安装时没收的目录补上、或者把有的删掉
             //   ——"更新完内容变多了"是最难解释的一种差异。

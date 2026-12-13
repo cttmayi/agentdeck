@@ -714,14 +714,17 @@ describe('★ 从路径安装 skill（FR-AGENT-09）', () => {
     )
   })
 
-  test('★★ 走加速器装技能（daemon 那条路）：git 命令带上 `-c http.proxy=`，且**不带 token**', async () => {
+  test('★★ 配了加速器装技能（daemon 那条路）：git 命令**直连**，不带 `-c http.proxy=`；token 传给 GitHub 自己', async () => {
     // 使用者 2026-10 的决定：可以走第三方加速器（国内直连不稳），但**凭证不给它**。
-    // git 路（2026-12）同一句：`http.proxy` 给 git，`http.extraHeader`（token）**不传**——
-    // git 会把 extraHeader 连代理一起发出去，那等于把 token 交给第三方了。
+    // ★ 2026-12 实测订正：加速器（gh-proxy 这类）是 raw/API 的反代，**不代理 git 协议**
+    //   （git 走 HTTPS CONNECT 隧道，实测 `CONNECT tunnel failed, response 400`）——
+    //   把 `http.proxy` 塞给 git 只会让安装直接失败（exit 128）。github.com 直连可达
+    //   （不通的只是 raw），所以 git 部分检出**直连**；token（extraHeader）直连时传给
+    //   github.com 自己（目标域名就是 GitHub，不涉及第三方）。
     // 这条与共用取包规则里那一条是同一个判据的两个入口（daemon 装 / 工具同步），
     // 所以两边各钉一次——只测一边的话，另一边的接线断掉时没人会知道。
     const gh = fakeGitCheckout({
-      'SKILL.md': '# 走代理装进来的',
+      'SKILL.md': '# 直连装进来的',
       'extra.md': '补充',
     })
 
@@ -732,23 +735,23 @@ describe('★ 从路径安装 skill（FR-AGENT-09）', () => {
         })
         assert.equal(res.status, 201, JSON.stringify(res.body))
         const installed = res.body['installed'] as Array<Record<string, unknown>>
-        assert.equal(installed[0]?.['body'], '# 走代理装进来的')
+        assert.equal(installed[0]?.['body'], '# 直连装进来的')
       },
       {
         gitExec: gh.exec,
-        githubToken: 'secret-token-must-not-leak',
+        githubToken: 'secret-token',
         githubProxy: 'https://gh-proxy.com',
       },
     )
 
     assert.ok(gh.calls.length > 0, '应当真的执行了 git 命令')
     assert.ok(
-      gh.calls.some((c) => c.includes('-c http.proxy=https://gh-proxy.com')),
-      `git 命令该带代理：${gh.calls.join(' | ')}`,
+      !gh.calls.some((c) => c.includes('http.proxy')),
+      `git 路必须直连，不许把加速器塞给 git（反代不代理 git 协议）：${gh.calls.join(' | ')}`,
     )
     assert.ok(
-      !gh.calls.some((c) => c.includes('http.extraHeader')),
-      '★ 凭证不许交给第三方加速器：走代理时不传 token（它自己带凭证；我们不该赌它会不会转发）',
+      gh.calls.some((c) => c.includes('http.extraHeader=Authorization: Bearer secret-token')),
+      '直连时 token 传给 github.com 自己（目标域名就是 GitHub）',
     )
   })
 

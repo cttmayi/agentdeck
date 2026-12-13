@@ -660,7 +660,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       'skills/foo/SKILL.md': '# 正文',
       'skills/foo/extra.md': '补充',
     })
-    // ★ 2026-12（git 部分检出）：抓取经 gitExec（`-c http.proxy=`，token 不传）；
+    // ★ 2026-12（git 部分检出）：抓取经 gitExec（**直连**，加速器不代理 git 协议——
+    //   实测 `CONNECT tunnel failed, response 400`；token 直连时传给 github.com 自己）；
     //   取版本号还是 API（commits），它经 proxyImpl——两个来源各验各的代理接线。
     const direct = inner.commits
     const proxyImpl = (async (
@@ -703,14 +704,14 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
         assert.ok(req.url.startsWith('https://gh-proxy.org/https://'), `该走代理：${req.url}`)
         assert.equal(req.authorization, null, '★ 凭证不许交给第三方加速器')
       }
-      // git 抓取那条路：`-c http.proxy=` 给 git，`http.extraHeader`（token）**不传**
+      // git 抓取那条路：**直连**（`http.proxy` 不许给 git），token 传给 github.com 自己
       assert.ok(
-        inner.calls.some((c) => c.includes('-c http.proxy=https://gh-proxy.org')),
-        `git 命令该带代理：${inner.calls.join(' | ')}`,
+        !inner.calls.some((c) => c.includes('http.proxy')),
+        `git 路必须直连（反代不代理 git 协议）：${inner.calls.join(' | ')}`,
       )
       assert.ok(
-        !inner.calls.some((c) => c.includes('http.extraHeader')),
-        '凭证不许交给第三方加速器（它自己带凭证；我们不该赌它会不会转发）',
+        inner.calls.some((c) => c.includes('http.extraHeader=Authorization: Bearer secret-token-must-not-leak')),
+        '直连时 token 传给 github.com 自己（目标域名就是 GitHub）',
       )
     } finally {
       await cleanup(root)

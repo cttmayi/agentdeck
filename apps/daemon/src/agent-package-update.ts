@@ -188,9 +188,6 @@ export async function checkAgentPackageUpdate(input: {
             ...(deps.githubToken !== undefined && deps.githubToken !== null
               ? { githubToken: deps.githubToken }
               : {}),
-            ...(deps.githubProxy !== undefined && deps.githubProxy !== null
-              ? { githubProxy: deps.githubProxy }
-              : {}),
           })
         : await resolveLocalTree(ref.source.value)
   } catch (err) {
