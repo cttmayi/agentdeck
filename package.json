@@ -25,6 +25,7 @@
     "sync-skills": "node scripts/node-entry.mjs tools/skill-catalog-sync/src/cli.ts",
     "build:web": "pnpm --filter @agentdeck/web run build && pnpm --filter @agentdeck/remote-web run build",
     "bundle:package": "node scripts/bundle-package.mjs",
+    "install:app": "node scripts/install-app.mjs",
     "dev:web": "pnpm --filter @agentdeck/web run dev",
     "probe:layout": "node tools/layout-probe/run.mjs",
     "build:remote-web": "pnpm --filter @agentdeck/remote-web run build",

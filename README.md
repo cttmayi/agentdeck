@@ -96,32 +96,28 @@ pnpm install
 pnpm run build:web      # ⚠️ 必做一次：界面是构建产物，不进版本库
 ```
 
-### 打成安装包：`npm pack` + `npm i -g`（D538）
-
-想让它和"这份代码"脱开（开发 AgentDeck、或者只是"运行的那份别被我改坏"），用的是
-**npm 的标准做法**——打出 tarball，全局装：
+### 装它：一条命令（D539）
 
 ```bash
-pnpm run bundle:package            # 构建界面 → bundle → 拷资源 → npm pack
-#   --skip-web    界面产物已经是最新的（省 30 秒）
-#   --no-pack     只准备目录（调试包内布局时用）
-
-npm i -g ./.cache/package-stage/agentdeck-0.6.0.tgz
-agentdeck --help                    # 之后就是一条独立命令，不依赖仓库
+pnpm run install:app                 # 装**最新 tag**
+pnpm run install:app --tag 0.6.0     # 装指定版本（v0.6.0 也认）
+pnpm run install:app --local         # 不取 tag：拿**当前工作区**构建（自己验改动时用）
+pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
 ```
 
-包里是**一份 bundle + 运行时要读的资源**，不是整个仓库：
+它做四件事，中间几步只在出错时才露面：**取 tag → 在 `.cache/install-worktrees/` 下的临时
+`git worktree` 里构建 → `npm i -g` 那个包 → 删掉 worktree**。
+**不动你当前的工作区**（正在改的东西、未提交的改动、`.cache/` 都不受影响）。
+
+装出来的是一条独立命令（`agentdeck --help` / `agentdeck` 起 daemon），与这份代码**脱开**：
 
 | 包内 | 是什么 | 谁读它 |
 |---|---|---|
-| `dist/agentdeck.mjs` | 全部内部包 + 纯 JS 依赖 bundle 成单文件（约 2.9 MB） | `bin` 入口 |
+| `dist/agentdeck.mjs` | 全部内部包 + 纯 JS 依赖 bundle 成单文件（约 2.9 MB，**零必需依赖**，离线可装） | `bin` 入口 |
 | `dist/index.html`、`dist/assets/**` | 界面产物 | daemon 托管的同源页面 |
 | `dist/pre-tool-use.py` | 任务隔离的 hook 脚本 | `run-hooks/inject.ts` |
 | `catalog/{material,vendor}` | 生成者的写法资料、内置智能体的随包技能 | `material-seed` / `vendor-skills` |
 | `docs/guide/**` | 使用指南（界面「指南」读它） | `guide-docs` |
-
-装完与仓库**互不相干**：改码、`pnpm run check`、`build:web`、探针都只落在仓库自己的
-`.cache/` 与 `apps/<包>/dist/`，碰不到已安装的那份。
 
 ⚠️ 三点要知道：
 1. **发布产物有构建步骤**（esbuild bundle），但**开发路径没有**——`pnpm run daemon` 照旧是把
@@ -137,6 +133,21 @@ agentdeck --port 4519 \
   --data-dir ~/.agentdeck/data-dev --work-root ~/agentdeck-workspace-dev \
   --skills-root ~/.agentdeck/skills-dev --skills-mine-root ~/.agentdeck/skills-mine-dev
 ```
+
+<details>
+<summary>想自己看打包产物（手工两步）</summary>
+
+```bash
+pnpm run bundle:package                     # build:web → esbuild → 拷资源 → npm pack
+npm i -g ./.cache/package-stage/agentdeck-<版本>.tgz
+```
+`bundle:package` 支持 `--skip-web`（界面产物已最新）与 `--no-pack`（只准备目录看布局）。
+
+⚠️ `install:app` 打的是**那个 tag 自己的**构建脚本；`v0.6.0` 及更早的 tag 里还没有
+`scripts/bundle-package.mjs`（D538 起才有），所以对那些版本它会明确拒绝——用 `--local`，
+或者等一个包含它的 tag。
+
+</details>
 
 要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
 

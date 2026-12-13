@@ -1,0 +1,53 @@
+/**
+ * `scripts/install-app.mjs` 里那几个**纯函数**（D539）。
+ *
+ * 为什么不测整条安装：它会建 worktree、`pnpm install`、bundle、`npm i -g`——一次几十秒
+ * 还会**真的动全局 npm 前缀**。需要"每次都一样"的只有三件事：版本号怎么归一、
+ * "最新 tag"按什么排（按字符串排会把 `v0.10.0` 排到 `v0.9.0` 后面）、参数怎么解析。
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { normalizeTag, pickLatestTag } from './install-app.mjs'
+
+describe('★ D539：--tag 的写法', () => {
+  test('`v0.6.0` 原样、`0.6.0` 补 `v`（git 只认带 v 的那个）', () => {
+    assert.equal(normalizeTag('v0.6.0'), 'v0.6.0')
+    assert.equal(normalizeTag('0.6.0'), 'v0.6.0')
+    assert.equal(normalizeTag('  0.5.2  '), 'v0.5.2', '两头的空白不算内容')
+  })
+
+  test('★ 不像版本号的原样放行（允许指分支 / commit——那是使用者的自由）', () => {
+    assert.equal(normalizeTag('main'), 'main')
+    assert.equal(normalizeTag('HEAD~1'), 'HEAD~1')
+  })
+
+  test('空串当场拒（不然会静默装成"最新"）', () => {
+    assert.throws(() => normalizeTag(''), /不能是空的/)
+    assert.throws(() => normalizeTag('   '), /不能是空的/)
+  })
+})
+
+describe('★★ D539：哪个 tag 算"最新"', () => {
+  test('按**语义化版本**排，不是按字符串', () => {
+    assert.equal(pickLatestTag(['v0.9.0', 'v0.10.0', 'v0.2.0']), 'v0.10.0', '0.10.0 > 0.9.0')
+    assert.equal(pickLatestTag(['v1.0.0', 'v0.99.9']), 'v1.0.0')
+  })
+
+  test('★ 预发布排在正式版之前（`0.6.0-rc.1` 不是最新）', () => {
+    assert.equal(pickLatestTag(['v0.6.0-rc.1', 'v0.6.0']), 'v0.6.0')
+    assert.equal(pickLatestTag(['v0.6.0-rc.2', 'v0.6.0-rc.1']), 'v0.6.0-rc.2')
+  })
+
+  test('★ 非版本形态的 tag 一律跳过（`demo` / `wip` 不是发布信号）', () => {
+    assert.equal(pickLatestTag(['demo', 'v0.3.0', 'wip', 'nightly-2026']), 'v0.3.0')
+  })
+
+  test('一个版本 tag 都没有 ⇒ null（调用方据此去 fetch 或报错，而不是瞎装一个）', () => {
+    assert.equal(pickLatestTag([]), null)
+    assert.equal(pickLatestTag(['demo', 'wip']), null)
+  })
+
+  test('不带 v 的也认（同一个排序口径）', () => {
+    assert.equal(pickLatestTag(['0.4.0', '0.12.0']), '0.12.0')
+  })
+})
