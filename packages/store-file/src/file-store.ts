@@ -57,18 +57,23 @@ import { Mutex, pruneUndefined } from './mutex.ts'
 import { readSkillContent, removeSkillFiles, writeSkillFiles } from './skill-files.ts'
 import {
   agentDirPath,
+  agentExclusiveSubagentsDir,
   agentsRoot,
   getExclusiveSkillBodyIn,
+  getExclusiveSubagentIn,
   listAgentDirs,
   listExclusiveSkillBodiesIn,
   listExclusiveSkillNamesIn,
+  listExclusiveSubagentNamesIn,
   migrateAgentDirsToNames,
   migrateExclusiveSkillsDirCase,
   readAgentDirIn,
   removeAgentDirIn,
   removeExclusiveSkillBodyIn,
+  removeExclusiveSubagentIn,
   writeAgentDir,
   writeExclusiveSkillBodyIn,
+  writeExclusiveSubagentIn,
   writeLegacyAgentDir,
 } from './agent-dirs.ts'
 import { agentDirNameMatches, slugForAgentName, uniqueAgentDirName } from './agent-slug.ts'
@@ -1654,6 +1659,26 @@ export class FileStore implements Store {
     return await this.#injectedExclusiveDirOf(owner)
   }
 
+  /**
+   * subagent 定义目录的解析（D530）：**只有 `agent` 来源**。
+   *
+   * 编排内建智能体（workflow）没有"包携带文件"的模型——workflow 是代码写死的，
+   * 它的智能体目录形状（`workflows/<wid>/agents/<名字>/`）归 daemon 的
+   * `workflows-dirs.ts`。这里不静默当"没有"：workflow 智能体一旦走 subagent 端口
+   * 就抛错说明，防止"挂了定义却没人读"的死接口。
+   */
+  async #exclusiveSubagentsDirOf(owner: ExclusiveSkillOwner): Promise<string | null> {
+    if (owner.kind !== 'agent') {
+      throw new Error(
+        '编排内建智能体不支持自带 subagent 定义（D530：subagent 定义只随智能体实体包）——' +
+          'workflow 智能体走这个端口等于无声地期望它生效。',
+      )
+    }
+    const dirName = await this.#dirNameOf(owner.agentId)
+    if (dirName === null) return null
+    return agentExclusiveSubagentsDir(this.#dataDir, dirName)
+  }
+
   /** 当前已占用的目录名（建新目录 / 改名时算唯一名用）。 */
   #takenDirNames(exceptId?: string): Set<string> {
     const taken = new Set<string>()
@@ -1844,6 +1869,42 @@ export class FileStore implements Store {
     const dir = await this.#exclusiveSkillsDirOf(owner)
     if (dir === null) return false
     return this.#agentsMutex.run(() => removeExclusiveSkillBodyIn(dir, name))
+  }
+
+  /* ── 智能体自带 subagent 定义（D530，见 agent-dirs.ts 那个 D530 注释块）──
+   *
+   * 与独有技能同一份"owner → 目录"解析纪律（#exclusiveSubagentsDirOf），但
+   * **只有 `agent` 来源**：编排内建智能体（workflow）没有"包携带文件"的模型
+   * （workflow 是代码写死的），来源没配解析函数就抛错说明——不静默当"没有"。
+   */
+
+  async listExclusiveSubagentNames(owner: ExclusiveSkillOwner): Promise<string[]> {
+    const dir = await this.#exclusiveSubagentsDirOf(owner)
+    if (dir === null) return [] // 智能体不存在 ⇒ 没有自带 subagent（读不该抛）
+    return listExclusiveSubagentNamesIn(dir)
+  }
+
+  async getExclusiveSubagent(owner: ExclusiveSkillOwner, fileName: string): Promise<string | null> {
+    const dir = await this.#exclusiveSubagentsDirOf(owner)
+    if (dir === null) return null
+    return getExclusiveSubagentIn(dir, fileName)
+  }
+
+  async writeExclusiveSubagent(
+    owner: ExclusiveSkillOwner,
+    fileName: string,
+    content: string,
+  ): Promise<void> {
+    const dir = await this.#exclusiveSubagentsDirOf(owner)
+    // 写要抛：往一个不存在的智能体写定义，只会造出一个没有 agent.json 的孤儿目录
+    if (dir === null) throw new Error(`智能体不存在，不能给它写 subagent 定义：${owner.kind === 'agent' ? owner.agentId : owner.workflowId}`)
+    await this.#agentsMutex.run(() => writeExclusiveSubagentIn(dir, fileName, content))
+  }
+
+  async removeExclusiveSubagent(owner: ExclusiveSkillOwner, fileName: string): Promise<boolean> {
+    const dir = await this.#exclusiveSubagentsDirOf(owner)
+    if (dir === null) return false
+    return this.#agentsMutex.run(() => removeExclusiveSubagentIn(dir, fileName))
   }
 
   /*

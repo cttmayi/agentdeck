@@ -18,11 +18,14 @@ import {
   SkillTooLargeError,
   normalizeSkillFrontmatter,
   removeInjectedSkills,
+  removeInjectedSubagents,
   skillPath,
   splitFrontmatter,
   SkillCollisionError,
+  SubagentCollisionError,
   listManagedSkills,
   syncInjectedSkills,
+  syncInjectedSubagents,
   extractSkillMeta,
 } from './skill-injection.ts'
 
@@ -478,3 +481,108 @@ describe('★ 技能在工作目录里的去留：按落盘的归属清单对账
 // ⚠️ 这里原来还有一整块「工具包在工作目录里的去留（D42）」，连同
 //    `syncInjectedTools` / `removeInjectedTools` / `ToolCollisionError` 一起删掉了——
 //    挂载能力撤掉之后那一套没有调用方。见 `skill-injection.ts` 末尾那段说明。
+
+// ══════════════════════════════════════════════════════════════════
+// subagent 定义注入（D530）——技能注入的**文件级**同款
+// ══════════════════════════════════════════════════════════════════
+//   格式分流（.toml → codex / .md → claude）是**调用方（executor）**的责任，
+//   这里只测注入本身：写、对账、冲突绝不覆盖、跑完收尾。
+describe('★ D530：subagent 定义注入（文件级同款）', () => {
+  async function tmp(): Promise<string> {
+    return makeTempDir('subagent-sync')
+  }
+
+  test('写下去 + 内容相同不写（D412 同款）', async () => {
+    const dir = await tmp()
+    try {
+      const first = await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'pr_explorer.toml', content: 'name = "pr_explorer"\n' },
+      ])
+      assert.deepEqual(first.written, ['pr_explorer.toml'])
+      // 内容没变 ⇒ 不写（返回的 written 是空的）
+      const again = await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'pr_explorer.toml', content: 'name = "pr_explorer"\n' },
+      ])
+      assert.deepEqual(again.written, [])
+      // 内容变了 ⇒ 覆写
+      const changed = await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'pr_explorer.toml', content: 'name = "reviewer"\n' },
+      ])
+      assert.deepEqual(changed.written, ['pr_explorer.toml'])
+      assert.equal(await readFile(join(dir, 'agents', 'pr_explorer.toml'), 'utf8'), 'name = "reviewer"\n')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('对账：清单里有、这次不要的 ⇒ 删（摘掉的定义不再生效）', async () => {
+    const dir = await tmp()
+    try {
+      await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'a.toml', content: 'x' },
+        { fileName: 'b.toml', content: 'y' },
+      ])
+      const r = await syncInjectedSubagents(dir, 'agents', [{ fileName: 'a.toml', content: 'x' }])
+      assert.deepEqual(r.pruned, ['b.toml'])
+      await assert.rejects(() => access(join(dir, 'agents', 'b.toml')), 'b 不该还在')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 不在清单里的同名文件 ⇒ SubagentCollisionError，绝不覆盖', async () => {
+    const dir = await tmp()
+    try {
+      await mkdir(join(dir, 'agents'), { recursive: true })
+      // 使用者自己放的（没有我们的清单）
+      await writeFile(join(dir, 'agents', 'mine.toml'), 'mine')
+      await assert.rejects(
+        () => syncInjectedSubagents(dir, 'agents', [{ fileName: 'mine.toml', content: 'theirs' }]),
+        SubagentCollisionError,
+      )
+      assert.equal(await readFile(join(dir, 'agents', 'mine.toml'), 'utf8'), 'mine')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('跑完收尾：只删清单里记着的（使用者自己的文件不动）', async () => {
+    const dir = await tmp()
+    try {
+      await mkdir(join(dir, 'agents'), { recursive: true })
+      await writeFile(join(dir, 'agents', 'user.md'), 'user')
+      await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'ours.toml', content: 'x' },
+        { fileName: 'ours2.toml', content: 'y' },
+      ])
+      // 收尾只收我们放的那两个——user.md 没有清单记录，不动
+      const r = await removeInjectedSubagents(dir, 'agents', ['ours.toml', 'ours2.toml'])
+      assert.deepEqual(r.removed.sort(), ['ours.toml', 'ours2.toml'])
+      await assert.rejects(() => access(join(dir, 'agents', 'ours.toml')))
+      assert.equal(await readFile(join(dir, 'agents', 'user.md'), 'utf8'), 'user')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('prune: false = 只增不删（并发共用 home 时别的 run 的定义不被摘）', async () => {
+    const dir = await tmp()
+    try {
+      await syncInjectedSubagents(dir, 'agents', [
+        { fileName: 'a.toml', content: 'x' },
+        { fileName: 'b.toml', content: 'y' },
+      ])
+      // 另一条 run 正在用 b ⇒ 这次不剪
+      const r = await syncInjectedSubagents(
+        dir,
+        'agents',
+        [{ fileName: 'a.toml', content: 'x' }],
+        { prune: false },
+      )
+      assert.deepEqual(r.pruned, [])
+      await access(join(dir, 'agents', 'b.toml'))
+    } finally {
+      await cleanup(dir)
+    }
+  })
+})

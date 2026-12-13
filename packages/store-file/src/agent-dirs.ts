@@ -339,6 +339,103 @@ export async function removeExclusiveSkillBodyIn(
   return had
 }
 
+/*
+ * ──────────────────────────────────────────────────────────────
+ * 智能体**自带 subagent 定义**（2026-12，D530）
+ * ──────────────────────────────────────────────────────────────
+ *
+ * 形状：`agents/<目录名>/agents/<fileName>`——与 `skills/` 并列的**平铺文件**目录，
+ * 不放子目录。一个文件 = 一个预先写好的 subagent：
+ *
+ *   · `*.toml` → codex 的 custom agent（`CODEX_HOME/agents/`，见官方 subagents 文档）
+ *   · `*.md`   → claude 的 subagent（`.claude/agents/`，frontmatter 声明）
+ *
+ * 为什么平铺、为什么只这两类扩展名：注入端（executor）按扩展名分流到两个受管
+ * home 的 `agents/` 子目录，codex 与 claude 的加载器都是"目录下每个文件 = 一个
+ * agent"。子目录/其他扩展名装进来 CLI 也不读，等于死接口——装包时就拦掉。
+ *
+ * 与独有技能同款的两条纪律：
+ *   · 文件名只许 `名字.toml` / `名字.md`（**顶层**，不许 `/`、`..`、`.` 开头）——
+ *     穿越防线与技能支持文件同一道；
+ *   · `writeExclusiveSkillBodyIn` 是"先清空目录再写"，这里是**单文件覆写**（文件级
+ *     资产，没有目录结构可清空）。归属对账由注入端（`syncInjectedSubagents`）负责。
+ */
+
+/** 只认这两种扩展名（与"注入端按扩展名分流"同一条线，见文件头 D530 注释）。 */
+export const SUBAGENT_FILE_EXTENSIONS = ['toml', 'md'] as const
+
+/** 一个智能体自带的 subagent 定义目录（与 `skills/` 并列）。 */
+export function agentExclusiveSubagentsDir(dataDir: string, dirName: string): string {
+  return join(agentDirPath(dataDir, dirName), 'agents')
+}
+
+/**
+ * 列一个智能体自带的 subagent 定义文件名（只认 `*.toml` / `*.md`）。
+ *
+ * 判据：文件扩展名在 `SUBAGENT_FILE_EXTENSIONS` 里且不以 `.` 开头（隐藏文件不认）。
+ * 读不到目录（没有 subagent 定义）= 空列表，**不是错误**。
+ */
+export async function listExclusiveSubagentNamesIn(subagentsDirectory: string): Promise<string[]> {
+  let names: string[]
+  try {
+    names = await readdir(subagentsDirectory)
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const name of names) {
+    if (name.startsWith('.')) continue
+    const ext = name.split('.').pop()
+    if (ext === 'toml' || ext === 'md') out.push(name)
+  }
+  return out.sort()
+}
+
+/** 读一个 subagent 定义文件的内容；没有返回 null（**不是错误**）。 */
+export async function getExclusiveSubagentIn(
+  subagentsDirectory: string,
+  fileName: string,
+): Promise<string | null> {
+  try {
+    return await readFile(join(subagentsDirectory, fileName), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 写一个 subagent 定义文件（覆盖同名）。
+ *
+ * ⚠️ 文件名合法性（顶层、扩展名白名单、无穿越）由**本函数**把最后一道关——
+ * 调用方（装包/编辑器）给什么名字都行，这里拒绝 `..` / `/` / 非法扩展名。
+ */
+export async function writeExclusiveSubagentIn(
+  subagentsDirectory: string,
+  fileName: string,
+  content: string,
+): Promise<void> {
+  const base = fileName.split('/').pop() ?? ''
+  if (base !== fileName || fileName.startsWith('.') || fileName.includes('..')) {
+    throw new Error(`subagent 定义文件名不合法：${fileName}（只许顶层「名字.扩展名」）`)
+  }
+  const ext = fileName.split('.').pop()
+  if (ext !== 'toml' && ext !== 'md') {
+    throw new Error(`subagent 定义只认 .toml（codex）与 .md（claude）：${fileName}`)
+  }
+  await ensureDir(subagentsDirectory)
+  await atomicWrite(join(subagentsDirectory, fileName), content)
+}
+
+/** 删一个 subagent 定义文件。真的删到了返回 true；本来就没有返回 false（**不是错误**）。 */
+export async function removeExclusiveSubagentIn(
+  subagentsDirectory: string,
+  fileName: string,
+): Promise<boolean> {
+  const had = await exists(join(subagentsDirectory, fileName))
+  await removeQuietly(join(subagentsDirectory, fileName))
+  return had
+}
+
 /**
  * 迁移用的内部落盘：老 JSONL 记录 → 目录。
  *

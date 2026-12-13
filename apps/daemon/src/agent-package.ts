@@ -10,6 +10,7 @@
  *     agents/<名字>/agent.json            ← 结构化（包里**只**带 name；见下）
  *     agents/<名字>/instructions.md      ← 指令正文（组装前；**必需**——空身份装进来不干活）
  *     agents/<名字>/skills/<技能名>/      ← 它独有的技能（SKILL.md + 支持文件，可执行位保留）
+ *     agents/<名字>/agents/<定义>.toml|md ← 它自带的 subagent 定义（D530：.toml=codex / .md=claude）
  *     agents/<名字>/<支持文件/脚本…>      ← 正文之外的东西（D288/D388 同款待遇）
  *
  *   与磁盘上本机智能体的形状**逐字相同**（D231：目录名 = 名字的 slug）——所以
@@ -19,7 +20,7 @@
  * 什么随包、什么不随包（本机专属字段在装的时候填）
  * ══════════════════════════════════════════════════════════════════
  *
- *   随包：`name`、`instructions.md`、独有技能、支持文件。
+ *   随包：`name`、`instructions.md`、独有技能、**自带 subagent 定义**、支持文件。
  *   不随包（装了也是骗人的）：
  *     · `id` / `workspaceId` —— 本机新 ULID / 本机工作区；
  *     · `runtimeKey` —— 跟随全局默认 CLI（`'default'`，与新建智能体同一语义）；
@@ -81,6 +82,8 @@ export interface AgentPackageOutcome {
   sourceRef: string
   /** 随包装成独有技能的那些技能名。 */
   includedSkills: Array<{ name: string }>
+  /** 随包装成自带 subagent 定义的那些文件名（D530）。 */
+  includedSubagents: Array<{ name: string }>
 }
 
 /** 一个包内技能的校验结果（`resolvePayloadEntry` 的产物）。 */
@@ -202,6 +205,26 @@ export async function installAgentPackage(input: {
     }
   }
 
+  // ── 3b. 校验包内 subagent 定义（agents/<名字>.toml|md——D530）──
+  //   只认**顶层**文件：codex/claude 的加载器都是"目录下每个文件 = 一个 agent"，
+  //   子目录与别的扩展名装进来 CLI 不读，等于死接口——这里就拦掉。内容格式
+  //   （TOML 必填 name / MD 的 frontmatter）留给 CLI 兜底：坏文件 CLI 警告不加载，
+  //   平台不做第二份解析（本仓库没有 TOML 解析器，复制语义得不偿失）。
+  const bundledSubagents: Array<{ name: string; content: string }> = []
+  for (const rel of Object.keys(tree.files)) {
+    const match = /^agents\/([^/]+\.(?:toml|md))$/.exec(rel)
+    if (match === null) continue
+    const fileName = match[1]!
+    const content = tree.files[rel]!
+    if (content.trim() === '') {
+      throw new AgentPackageError(
+        'bad_bundled_subagent',
+        `包内 subagent 定义 ${fileName} 是空的——空定义装进来 CLI 也读不出 agent。`,
+      )
+    }
+    bundledSubagents.push({ name: fileName, content })
+  }
+
   // ── 4. 冲突：按目录 slug 判（同名 ⇒ 同目录；slug 多对一，所以只按 slug 判）──
   const existing = await store.listAgents(workspaceId)
   const slug = slugForAgentName(agentName)
@@ -248,14 +271,19 @@ export async function installAgentPackage(input: {
     ignored.push({ path: 'memory.jsonl', reason: '记忆是本机专属（只有人能写），不随包安装' })
   }
 
-  // 覆盖时：摘掉包外遗留的独有技能（agent.json / instructions.md 由 insertAgent
-  // 覆盖；memory.jsonl 不动）。老智能体的 id 随它的 agent.json 一起被替换。
+  // 覆盖时：摘掉包外遗留的独有技能与自带 subagent 定义（agent.json / instructions.md
+  // 由 insertAgent 覆盖；memory.jsonl 不动）。老智能体的 id 随它的 agent.json 一起被替换。
   if (clash !== null) {
     const oldOwner = agentSkillOwner(clash.id)
     const existingSkillNames = await store.listExclusiveSkillNames(oldOwner)
     const bundledNames = new Set(bundled.map((s) => s.name))
     for (const oldName of existingSkillNames) {
       if (!bundledNames.has(oldName)) await store.removeExclusiveSkill(oldOwner, oldName)
+    }
+    const existingSubagentNames = await store.listExclusiveSubagentNames(oldOwner)
+    const bundledSubagentNames = new Set(bundledSubagents.map((s) => s.name))
+    for (const oldName of existingSubagentNames) {
+      if (!bundledSubagentNames.has(oldName)) await store.removeExclusiveSubagent(oldOwner, oldName)
     }
   }
 
@@ -270,6 +298,11 @@ export async function installAgentPackage(input: {
     )
   }
 
+  // 包内 subagent 定义装成**新智能体**自带的定义（D530：run 时注入受管 home 的 agents/）
+  for (const subagent of bundledSubagents) {
+    await store.writeExclusiveSubagent(agentSkillOwner(agent.id), subagent.name, subagent.content)
+  }
+
   return {
     agent,
     overwritten: clash !== null,
@@ -277,5 +310,6 @@ export async function installAgentPackage(input: {
     resolvedFrom: tree.resolvedFrom,
     sourceRef: tree.sourceRef,
     includedSkills: bundled.map((s) => ({ name: s.name })),
+    includedSubagents: bundledSubagents.map((s) => ({ name: s.name })),
   }
 }

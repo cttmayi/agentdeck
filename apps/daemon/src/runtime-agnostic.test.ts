@@ -1,6 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   AsyncQueue,
@@ -335,6 +335,10 @@ class CodexServiceBackend implements AgentBackend {
   skillsDirsAtExecute: string[] = []
   /** 这一次技能实际写到的目录（受管 home 或工作目录）——判据用它而不是写死路径。 */
   skillsTargetAtExecute = ''
+  /** D530：execute 那一刻受管 `agents/` 目录里的文件名（subagent 定义快照）。 */
+  subagentsAtExecute: string[] = []
+  /** 这一次 subagent 定义实际写到的目录（受管 home 或工作目录）。 */
+  subagentsTargetAtExecute = ''
 
   async probe(): Promise<{ available: boolean; command: string; cliVersion: string | null }> {
     return { available: true, command: 'codex', cliVersion: '0.0.0-fake' }
@@ -350,6 +354,11 @@ class CodexServiceBackend implements AgentBackend {
     this.skillsTargetAtExecute =
       codexHome === undefined ? join(opts.workDir, '.codex', 'skills') : join(codexHome, 'skills')
     this.skillsDirsAtExecute = await readdir(this.skillsTargetAtExecute).catch(() => [] as string[])
+    // ★ D530：subagent 定义同款快照——codex 的 `<CODEX_HOME>/agents`（隔离退回时
+    //   是工作目录的 `.codex/agents`）。注入与清理都在 execute 前后，只能当场快照。
+    this.subagentsTargetAtExecute =
+      codexHome === undefined ? join(opts.workDir, '.codex', 'agents') : join(codexHome, 'agents')
+    this.subagentsAtExecute = await readdir(this.subagentsTargetAtExecute).catch(() => [] as string[])
 
     /*
      * ⚠️ 2026-11（D125）：这里原来回的是一份**带判决围栏的审核结论**。审核 run 与
@@ -386,6 +395,39 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
   let daemon: DaemonHandle
   let backend: CodexServiceBackend
 
+  /** D530：装包用的假 git 检出——造一个带 subagent 定义的智能体包（不联网）。 */
+  const SUBAGENT_PACKAGE = {
+    'agent.json': '{"name":"带子代理的写手"}',
+    'instructions.md': '你是写手。',
+    'agents/pr_explorer.toml': 'name = "pr_explorer"\ndescription = "Read-only explorer"\n',
+    'agents/reviewer.md': '---\nname: reviewer\n---\n',
+  }
+
+  function fakeGitCheckout(
+    files: Record<string, string>,
+    dir: string,
+  ): (args: readonly string[]) => Promise<void> {
+    let tmp: string | null = null
+    const exec = async (args: readonly string[]): Promise<void> => {
+      if (args.includes('clone')) {
+        tmp = args[args.length - 1]!
+        return
+      }
+      if (tmp === null) return
+      const isSet = args.includes('sparse-checkout')
+      const targetDir = isSet ? args[args.length - 1]! : ''
+      if (targetDir !== dir) return
+      const base = join(tmp, targetDir)
+      await mkdir(base, { recursive: true })
+      for (const [rel, text] of Object.entries(files)) {
+        const full = join(base, rel)
+        await mkdir(join(full, '..'), { recursive: true })
+        await writeFile(full, text)
+      }
+    }
+    return exec
+  }
+
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(`${daemon.url}${path}`, init)
     return (await res.json()) as T
@@ -414,6 +456,8 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
       workRoot,
       codexConfigDir: join(dataDir, 'codex-config'),
       codexConfigSource: codexSource,
+      // ★ D530：装包测试要用（包里带 agents/*.toml）——造一份假检出，不联网
+      gitExec: fakeGitCheckout(SUBAGENT_PACKAGE, 'agents/writer'),
       onWarn: () => {},
       onInfo: () => {},
     })
@@ -595,6 +639,89 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
         await readdir(backend.skillsTargetAtExecute).catch(() => [] as string[]),
         [],
         '★ 清理后技能目录应为空（收尾要照着**注入时那个落点**删，不能恒看工作目录）',
+      )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ D530 subagent 定义注入：装包自带 → run 时按格式分流 → 日志明说 → 跑完收掉', async () => {
+    const dir = await makeTempDir('service-subagent-run')
+    try {
+      // ① 装一个带 subagent 定义的智能体（包里 agents/pr_explorer.toml + reviewer.md）
+      const install = await fetch(`${daemon.url}/api/agents/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: { kind: 'url', url: 'https://github.com/o/r/tree/main/agents/writer' },
+          name: '带子代理的写手',
+        }),
+      })
+      assert.equal(install.status, 201, `装包应成功，实得 ${install.status}`)
+      const installed = (await install.json()) as { agent: { id: string } }
+
+      // ② run（runtime 跟随全局默认 = codex）
+      const issue = await api<Issue>('/api/issues', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'subagent 注入（service 形状）' }),
+      })
+      const runId = ulid() as RunId
+      const res = await fetch(`${daemon.url}/api/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          runId,
+          kind: 'execute',
+          agentRef: { id: installed.agent.id, name: '带子代理的写手', instructions: '' },
+          subject: { type: 'issue', id: issue.id },
+          prompt: '随便做点什么',
+          workDir: dir,
+          limits: { maxTurns: null, timeoutMs: null },
+        }),
+      })
+      assert.equal(res.status, 202)
+      await waitFor(async () => {
+        const { runs } = await api<{ runs: Array<{ runId: string; status: string }> }>('/api/runs')
+        const r = runs.find((x) => x.runId === runId)
+        return r && r.status === 'completed' ? r : null
+      })
+
+      // ③ 注入发生在 execute 之前：假后端当场快照到了 `<CODEX_HOME>/agents/`
+      assert.match(
+        backend.subagentsTargetAtExecute,
+        /codex-config\/[0-9a-f]{16}\/[A-Za-z0-9_-]+\/agents$/u,
+        `★ subagent 定义该写进受管 CODEX_HOME：${backend.subagentsTargetAtExecute}`,
+      )
+      // .toml 是 codex 的格式 ⇒ 注入；.md 是 claude 的格式 ⇒ 跳过
+      // （快照里还有我们自己的归属清单 `.agentdeck-managed.json`——它不算定义）
+      assert.deepEqual(
+        backend.subagentsAtExecute.filter((n) => !n.startsWith('.')),
+        ['pr_explorer.toml'],
+        '★ codex run 只收 .toml（.md 是 claude 的格式，不注入）',
+      )
+      assert.deepEqual(
+        await readdir(join(dir, '.codex', 'agents')).catch(() => [] as string[]),
+        [],
+        '★ 工作目录里不许出现平台写的 .codex/agents',
+      )
+      // ④ 日志明说：注入到哪（受管目录，CLI 自己会扫）+ 格式不匹配的那个也说清
+      const { messages } = await api<{ messages: Array<{ content: string }> }>(
+        `/api/runs/${runId}/messages?since=-1`,
+      )
+      const text = messages.map((m) => m.content ?? '').join('\n')
+      assert.match(text, /已注入 subagent 定义：pr_explorer\.toml/, '★ 写下去了就要点名')
+      assert.match(
+        text,
+        /写入受管运行时目录的 agents\//,
+        '★ 说清写进哪个目录（受管 CODEX_HOME 的 agents/，不是工作目录）',
+      )
+      assert.match(text, /格式不匹配.*reviewer\.md/, '★ .md 是 claude 的格式，要明说没注入')
+      // ⑤ 收尾之后受管目录里那份也收干净了
+      assert.deepEqual(
+        await readdir(backend.subagentsTargetAtExecute).catch(() => [] as string[]),
+        [],
+        '★ 清理后 subagent 目录应为空（收尾要照着**注入时那个落点**删）',
       )
     } finally {
       await cleanup(dir)

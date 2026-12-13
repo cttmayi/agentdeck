@@ -58,11 +58,17 @@ const PACKAGE = {
   'instructions.md': '你是写作员。',
   'skills/plan/SKILL.md': '# 计划\n\n先搭骨架再填肉。',
   'skills/plan/template.md': '模板',
+  // D530：智能体自带的 subagent 定义（.toml=codex / .md=claude，按扩展名分流）
+  'agents/pr_explorer.toml': 'name = "pr_explorer"\ndescription = "Read-only explorer"\n',
+  'agents/reviewer.md': '---\nname: reviewer\n---\n',
   'scripts/run.sh': 'echo hi',
   'memory.jsonl': '{"seq":1,"at":1,"op":"put","id":"x","value":"别人的记忆"}',
 }
 
-async function withDaemon<T>(fn: (url: string, dir: string) => Promise<T>): Promise<T> {
+async function withDaemon<T>(
+  fn: (url: string, dir: string) => Promise<T>,
+  pkg: Record<string, string> = PACKAGE,
+): Promise<T> {
   const dir = await makeTempDir('agent-package-install')
   const d = await startDaemon({
     dataDir: dir,
@@ -70,7 +76,7 @@ async function withDaemon<T>(fn: (url: string, dir: string) => Promise<T>): Prom
     fsync: false,
     workRoot: join(dir, 'work'),
     skillsRoot: join(dir, 'skills'),
-    gitExec: fakeGitCheckout(PACKAGE, 'agents/writer'),
+    gitExec: fakeGitCheckout(pkg, 'agents/writer'),
     backend: {
       key: 'claude',
       protocol: 'stream-json',
@@ -155,6 +161,24 @@ describe('★ 智能体实体包安装（GitHub url 路）', () => {
       assert.ok(ignored.some((i) => i.path === 'memory.jsonl'), 'memory.jsonl 要如实说明没装')
       const included = res.body['includedSkills'] as Array<{ name: string }>
       assert.deepEqual(included, [{ name: 'plan' }])
+
+      // D530：包内 subagent 定义随包装成自带定义（agents/<目录>/agents/<文件>，与 skills/ 并列）
+      assert.equal(
+        await readFile(
+          join(dir, 'agents', '写作员', 'agents', 'pr_explorer.toml'),
+          'utf8',
+        ),
+        'name = "pr_explorer"\ndescription = "Read-only explorer"\n',
+      )
+      assert.equal(
+        await readFile(join(dir, 'agents', '写作员', 'agents', 'reviewer.md'), 'utf8'),
+        '---\nname: reviewer\n---\n',
+      )
+      const includedSubagents = res.body['includedSubagents'] as Array<{ name: string }>
+      assert.deepEqual(includedSubagents, [
+        { name: 'pr_explorer.toml' },
+        { name: 'reviewer.md' },
+      ])
     })
   })
 
@@ -214,6 +238,53 @@ describe('★ 智能体实体包安装（GitHub url 路）', () => {
         '记忆永远不动（它是使用者的数据，不是包的内容）',
       )
     })
+  })
+
+  test('★ D530 覆盖重装：包外遗留的 subagent 定义被摘掉（与独有技能同款）', async () => {
+    await withDaemon(async (url, dir) => {
+      const first = await installAgent(url, {
+        source: { kind: 'url', url: 'https://github.com/o/r/tree/main/agents/writer' },
+        name: '写作员',
+      })
+      assert.equal(first.status, 201)
+      // 手工往目录里塞一个"旧包带来的"定义（模拟包升级后旧文件还在）
+      await writeFile(join(dir, 'agents', '写作员', 'agents', 'old.toml'), 'name = "old"\n')
+
+      // 覆盖重装（包里只有 pr_explorer.toml + reviewer.md）
+      const overwritten = await installAgent(url, {
+        source: { kind: 'url', url: 'https://github.com/o/r/tree/main/agents/writer' },
+        name: '写作员',
+        overwrite: true,
+      })
+      assert.equal(overwritten.status, 200)
+      // old.toml 不在新包里 ⇒ 摘掉；包里的两个还在
+      await assert.rejects(() =>
+        readFile(join(dir, 'agents', '写作员', 'agents', 'old.toml'), 'utf8'),
+      )
+      assert.equal(
+        await readFile(join(dir, 'agents', '写作员', 'agents', 'pr_explorer.toml'), 'utf8'),
+        'name = "pr_explorer"\ndescription = "Read-only explorer"\n',
+      )
+    })
+  })
+
+  test('★ D530 包内 subagent 定义不合格 ⇒ 400 说清（子目录不算、空文件不算）', async () => {
+    // 单独一份坏包：顶层空定义（会被收成 subagent，校验拦下）+ 子目录定义（正则不认，但它
+    // 也不会被当成 subagent 装走——下面断言"子目录的定义没落盘"）
+    const BAD_PACKAGE = {
+      ...PACKAGE,
+      'agents/empty.toml': '',
+      'agents/nested/x.toml': 'name = "x"\n',
+    }
+    await withDaemon(async (url, dir) => {
+      const res = await installAgent(url, {
+        source: { kind: 'url', url: 'https://github.com/o/r/tree/main/agents/writer' },
+        name: '写作员',
+      })
+      assert.equal(res.status, 400)
+      assert.equal(res.body['code'], 'bad_bundled_subagent')
+      assert.match(String(res.body['error']), /empty\.toml/, '要说出是哪个文件不合格')
+    }, BAD_PACKAGE)
   })
 })
 

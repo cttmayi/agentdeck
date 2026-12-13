@@ -313,6 +313,23 @@ export interface Store {
   removeExclusiveSkill(owner: ExclusiveSkillOwner, name: string): Promise<boolean>
 
   /*
+   * ── 智能体自带 subagent 定义（D530）──
+   *
+   * 与独有技能同族（`agents/<目录名>/agents/` 的平铺文件，见 store-file 的
+   * `agent-dirs.ts` 那个 D530 注释块）。语义也同款：读不到 = null / []（不是错误），
+   * 写往不存在的智能体 = 抛。**只支持 `agent` 来源**——workflow 智能体走这些端口
+   * 会抛错（编排内建智能体没有"包携带文件"的模型）。
+   */
+  /** 只列文件名（不读正文）——run 注入前要先知道有哪些。 */
+  listExclusiveSubagentNames(owner: ExclusiveSkillOwner): Promise<string[]>
+  /** 读一个定义文件的内容；没有返回 null（**不是错误**）。 */
+  getExclusiveSubagent(owner: ExclusiveSkillOwner, fileName: string): Promise<string | null>
+  /** 写一个定义文件（覆盖同名）。校验（文件名/扩展名）由存储端做。 */
+  writeExclusiveSubagent(owner: ExclusiveSkillOwner, fileName: string, content: string): Promise<void>
+  /** 删一个定义文件。真的删到了返回 true；本来就没有返回 false（**不是错误**）。 */
+  removeExclusiveSubagent(owner: ExclusiveSkillOwner, fileName: string): Promise<boolean>
+
+  /*
    * ⚠️ 2026-11（S3）：这里原来是**智能体组**那一组端口（`getGroup` / `listGroups` /
    *   `listGroupsByAgent` / `insertGroup` / `updateGroup` / `deleteGroup`）。
    *

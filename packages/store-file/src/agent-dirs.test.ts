@@ -130,6 +130,42 @@ describe('一个智能体 = 一个目录（D111）', () => {
     assert.deepEqual(await store.listSkills(WS), [])
   })
 
+  test('★ D530 自带 subagent 定义：写 / 列 / 读 / 删（agents/<目录>/agents/<文件名>，与 skills/ 并列）', async () => {
+    const id = 'a-subagents' as Agent['id']
+    await store.insertAgent(mk(id))
+    const toml = 'name = "pr_explorer"\ndescription = "Read-only explorer"\n'
+    await store.writeExclusiveSubagent(agentSkillOwner(id), 'pr_explorer.toml', toml)
+    await store.writeExclusiveSubagent(agentSkillOwner(id), 'reviewer.md', '---\nname: reviewer\n---\n')
+
+    // 只认 .toml / .md；子目录与别的扩展名不列（装包时也拦，这里是存储端兜底）
+    assert.deepEqual(
+      await store.listExclusiveSubagentNames(agentSkillOwner(id)),
+      ['pr_explorer.toml', 'reviewer.md'],
+    )
+    assert.equal(await store.getExclusiveSubagent(agentSkillOwner(id), 'pr_explorer.toml'), toml)
+    assert.equal(await store.getExclusiveSubagent(agentSkillOwner(id), 'missing.toml'), null)
+
+    // 删：在 ⇒ true；再删 ⇒ false（幂等）
+    assert.equal(await store.removeExclusiveSubagent(agentSkillOwner(id), 'reviewer.md'), true)
+    assert.equal(await store.removeExclusiveSubagent(agentSkillOwner(id), 'reviewer.md'), false)
+    assert.deepEqual(await store.listExclusiveSubagentNames(agentSkillOwner(id)), ['pr_explorer.toml'])
+  })
+
+  test('★ D530 存储端兜底：非法文件名（穿越 / 隐藏 / 别的扩展名）拒绝写', async () => {
+    const id = 'a-subagents-bad' as Agent['id']
+    await store.insertAgent(mk(id))
+    const owner = agentSkillOwner(id)
+    // 路径穿越与隐藏文件
+    await assert.rejects(() => store.writeExclusiveSubagent(owner, '../evil.toml', 'x'))
+    await assert.rejects(() => store.writeExclusiveSubagent(owner, 'a/b.toml', 'x'))
+    await assert.rejects(() => store.writeExclusiveSubagent(owner, '.hidden.toml', 'x'))
+    // 别的扩展名：CLI 不读，等于死接口
+    await assert.rejects(() => store.writeExclusiveSubagent(owner, 'agent.json', 'x'))
+    await assert.rejects(() => store.writeExclusiveSubagent(owner, 'agent.txt', 'x'))
+    // 什么都没写进去
+    assert.deepEqual(await store.listExclusiveSubagentNames(owner), [])
+  })
+
   test('★★ 老盘上的 `SKILL/`（大写）⇒ 开库时改成 `skills/`（D229；两步改名，大小写不敏感的文件系统也不炸）', async () => {
     const dir = await makeTempDir('agent-skills-case')
     try {

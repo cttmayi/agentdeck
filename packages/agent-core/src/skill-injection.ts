@@ -561,6 +561,134 @@ export function skillPath(skillDir: string, name: string): string {
   return join(skillDir, name, 'SKILL.md')
 }
 
+/* ══════════════════════════════════════════════════════════════════
+ * subagent 定义注入（D530）——技能注入的**文件级**同款
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 与技能同一条纪律（归属清单对账 + 冲突绝不覆盖 + 跑完就删），差别只在粒度：
+ * 技能是"目录里一个技能 = 一个目录"，subagent 是"目录里一个文件 = 一个定义"
+ * （codex 的 `<CODEX_HOME>/agents/*.toml`、claude 的 `.claude/agents/*.md`）。
+ *
+ * 谁负责"按扩展名分流"：**调用方（executor）**——它知道这次 run 的 runtime，
+ * 只把该 runtime 认的格式（codex 收 `.toml`、claude 收 `.md`）传进来。这里不做
+ * 任何格式判断：传什么写什么，格式语义是调用方的选择。
+ */
+
+export interface SubagentFileInput {
+  /** 目标文件名（`<名字>.toml` / `<名字>.md`）。这是权威名。 */
+  fileName: string
+  /** 定义文件原文。 */
+  content: string
+}
+
+export class SubagentCollisionError extends Error {
+  readonly fileName: string
+
+  constructor(name: string) {
+    super(
+      `受管目录里已经有一个同名 subagent 定义「${name}」，而且它不是这个平台放的` +
+        `（不在我们的归属清单里）。覆盖它等于改写你自己（或别的智能体）的文件，` +
+        `所以停下。请把它改名或移走，再重跑这条任务。`,
+    )
+    this.name = 'SubagentCollisionError'
+    this.fileName = name
+  }
+}
+
+export interface SyncSubagentsResult {
+  /** 这次**真的写下去**的（内容变化了才算——D412 的"内容相同不写"）。 */
+  written: string[]
+  /** 清单里有、这次不要的（崩溃残渣或上次没清干净的）。 */
+  pruned: string[]
+}
+
+/**
+ * 让目标目录里的 subagent 定义与这次要用的集合**一致**——run **开始前**那一步。
+ *
+ * 与 `syncInjectedSkills` 同款三段论：这次要的 ⇒ 写（内容相同不写、原子写）；
+ * 清单里有、这次不要的 ⇒ 删（`prune: false` = 只增不删，并发共用 home 时关掉）；
+ * 不在清单里的同名文件 ⇒ 抛 `SubagentCollisionError`，绝不覆盖。
+ *
+ * 顺序纪律与技能同款（D412）：**先写清单再写文件**——两步之间崩掉时，
+ * "清单里有、盘上没有"会自愈，反向残留会被当成使用者的文件永久报冲突。
+ */
+export async function syncInjectedSubagents(
+  homeDir: string,
+  subDir: string,
+  files: readonly SubagentFileInput[],
+  options: { prune?: boolean } = {},
+): Promise<SyncSubagentsResult> {
+  const dir = join(homeDir, subDir)
+  const owned = new Set(await readManifest(dir))
+  const wanted = files.map((f) => f.fileName)
+
+  const written: string[] = []
+  const pruned: string[] = []
+
+  // ① 先对账：我们以前放的、这次不需要的，删掉（并发共用 home 时由调用方关掉）
+  const allowPrune = options.prune !== false
+  for (const name of allowPrune ? owned : []) {
+    if (wanted.includes(name)) continue
+    if (name.includes('/') || name.includes('..')) continue
+    await rm(join(dir, name), { force: true })
+    pruned.push(name)
+  }
+
+  // ② 冲突检查：目标文件存在、但不是我们建的 ⇒ 那是使用者（或别的智能体）的
+  const existing = new Set(
+    await readdir(dir)
+      .then((names) => names.map((name) => name))
+      .catch(() => [] as string[]),
+  )
+  for (const name of wanted) {
+    if (existing.has(name) && !owned.has(name)) throw new SubagentCollisionError(name)
+  }
+
+  // ③ 先记归属，再写文件（顺序纪律见函数头 D530 注释）
+  const manifest = allowPrune ? wanted : [...new Set([...owned, ...wanted])]
+  await writeManifest(dir, [...new Set(manifest)].sort())
+
+  // ④ 写下去（内容相同不写、原子写——D412 同款）
+  for (const file of files) {
+    if (await writeIfChanged(join(dir, file.fileName), file.content)) written.push(file.fileName)
+  }
+
+  return { written, pruned }
+}
+
+/**
+ * run **结束后**那一步：把这次注入的 subagent 定义收掉。
+ *
+ * 与 `removeInjectedSkills` 同款：只删**归属清单里记着的**（传进来的 `names` 只
+ * 收窄范围），清单空了连它一起收掉。
+ */
+export async function removeInjectedSubagents(
+  homeDir: string,
+  subDir: string,
+  names: readonly string[],
+): Promise<RemoveSkillsResult> {
+  const dir = join(homeDir, subDir)
+  const owned = await readManifest(dir)
+  const target = new Set(names.filter((name) => owned.includes(name)))
+
+  const removed: string[] = []
+  for (const name of target) {
+    if (name.includes('/') || name.includes('..')) continue
+    await rm(join(dir, name), { force: true })
+    removed.push(name)
+  }
+
+  const kept = owned.filter((name) => !target.has(name))
+  if (kept.length === 0) {
+    await rm(join(dir, MANAGED_MANIFEST), { force: true })
+    await rmdir(dir).catch(() => {})
+  } else {
+    await writeManifest(dir, kept)
+  }
+
+  return { removed, kept }
+}
+
 // ══════════════════════════════════════════════════════════════════
 // ⚠️⚠️ 这里原来是**工具包注入**（D42 接线：执行者挂载的工具 → 工作目录）：
 // `ToolCollisionError`、`InjectedTool`、`SyncToolsResult`、`syncInjectedTools`、

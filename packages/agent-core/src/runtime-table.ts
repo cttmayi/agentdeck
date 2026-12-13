@@ -143,6 +143,32 @@ export type SkillDelivery =
     }
   | { kind: 'none'; reason: string }
 
+/**
+ * subagent 定义投递能力（D530）——智能体自带的 subagent 定义文件怎么进 CLI。
+ *
+ * `files`：这个 CLI 会扫某个目录、把里面的**每个文件**当成一个预先写好的
+ * subagent（codex 的 `<CODEX_HOME>/agents/*.toml`、claude 的 `.claude/agents/*.md`，
+ * 见官方 subagents 文档；codex 侧源码实证过 loader 扫 `config_folder/agents`）。
+ * 平台注入时**按文件扩展名分流**：`.toml` 只给 codex、`.md` 只给 claude——
+ * 这是两个 CLI 各自的格式，不能混着放（放错位置 = CLI 不读 = 死接口）。
+ *
+ * `none`：它没有这个机制（generic 就没有）。这时一个文件都不写。
+ */
+export type SubagentDelivery =
+  | {
+      kind: 'files'
+      /** 工作目录里的落点（隔离**没**生效时的兜底位置）。 */
+      dir: string
+      /** 受管运行时 home 里的子目录（codex = `agents`、claude = `agents`）。 */
+      runtimeHomeSubdir: string
+      /**
+       * 这个 runtime 认的**格式**（注入端按它过滤：`.toml` 只投 codex、`.md` 只投
+       * claude——混着放 = CLI 不读 = 死接口）。这是"按扩展名分流"的唯一依据。
+       */
+      extension: 'toml' | 'md'
+    }
+  | { kind: 'none'; reason: string }
+
 /** 会话状态三态——见 `RuntimeDescriptor.sessionState` 的说明。 */
 export type SessionState = 'stateful' | 'stateless' | 'unknown'
 
@@ -288,6 +314,16 @@ export interface RuntimeDescriptor {
   //    我们不再往 CLI 认识的项目记忆文件里写东西，所以"上下文文件名"
   //    不再是描述表需要回答的问题。它同时也带走了"每个 runtime 猜文件名"
   //    这件事——那是双投递时代的问题。
+
+  /**
+   * 智能体自带的 subagent 定义怎么投递给这个 CLI（D530）。
+   *
+   * 与 `skills` 同一个形状纪律：`files` = 有"目录下每个文件 = 一个 subagent"的
+   * 发现机制（codex / claude），`none` = 没有（generic）——`none` 时**一个文件
+   * 都不写**，并把"这个 agent 带了 subagent 定义但注入不了"在 run 日志里说清楚。
+   * 宁可不支持，也不要假装支持。
+   */
+  subagents: SubagentDelivery
 
   /** 工具配置注入位。首版不启用。 */
   toolConfig: InjectionSlot
@@ -455,6 +491,12 @@ export const CLAUDE_DESCRIPTOR: CliRuntimeDescriptor = {
   //   `skills` 清单里会出现它）——工作目录里不再出现 `.claude/skills/`。
   //   隔离没生效（复制失败 ⇒ 自动退回）时才退回工作目录那个 `dir`。
   skills: { kind: 'directory', dir: '.claude/skills', runtimeHomeSubdir: 'skills' },
+  // ★ D530：claude 的预定义 subagent = `.claude/agents/<名字>.md`（frontmatter 声明
+  //   name/description/system-prompt）。隔离生效时写 `<CLAUDE_CONFIG_DIR>/agents`
+  //   （CLAUDE_CONFIG_DIR 重定向整个用户配置目录，agents 与 skills 同款——证据级别
+  //   provisional，随 claude 版本自检补 verifiedWith）。`.toml` 文件**不**投给 claude
+  //   （那是 codex 的格式），注入端按扩展名分流。
+  subagents: { kind: 'files', dir: '.claude/agents', runtimeHomeSubdir: 'agents', extension: 'md' },
   toolConfig: {
     enabled: false,
     reason: '首版不做 MCP 工具配置（范围决策）；启用时需追加受管参数并生成受管配置文件',
@@ -585,6 +627,14 @@ export const GENERIC_DESCRIPTOR: CliRuntimeDescriptor = {
       '在真实 CLI 上确认"把目录摆对就会被发现"之前不写文件——写进一个没人读的目录' +
       '等于假装支持（FR-CLI-40）。',
   },
+  // ★ D530：generic 没有 subagent 发现机制——与 skills 同款 `kind:'none'`，
+  //   注入端一个文件都不写，并明说（见 `SubagentDelivery` 的说明）。
+  subagents: {
+    kind: 'none',
+    reason:
+      'generic CLI 未验证过任何 subagent 发现机制；写了也没有 CLI 读，' +
+      '等于假装支持（D530 与 FR-CLI-40 同一纪律）。',
+  },
 
   toolConfig: {
     enabled: false,
@@ -683,6 +733,11 @@ export const CODEX_DESCRIPTOR: RuntimeDescriptor = {
   // ★ 分批第 75 批：隔离生效时技能写 `<CODEX_HOME>/skills`（见 `SkillDelivery` 的说明）；
   //   隔离没生效（复制失败 ⇒ 自动退回）时才退回工作目录的 `.codex/skills`。
   skills: { kind: 'directory', dir: '.codex/skills', runtimeHomeSubdir: 'skills' },
+  // ★ D530：codex 的预定义 subagent（custom agents）= `<CODEX_HOME>/agents/<名字>.toml`
+  //   （官方 subagents 文档；loader 源码实证：`config_folder/agents` 被扫，见
+  //   `agent-roles/src/loader.rs`）。隔离生效时写 `<CODEX_HOME>/agents`；`.md` 文件
+  //   **不**投给 codex（那是 claude 的格式），注入端按扩展名分流。
+  subagents: { kind: 'files', dir: '.codex/agents', runtimeHomeSubdir: 'agents', extension: 'toml' },
   toolConfig: {
     enabled: false,
     reason:

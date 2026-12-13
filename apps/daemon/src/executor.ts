@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   removeInjectedSkills,
+  removeInjectedSubagents,
   migrateTemplate,
   renderDelivery,
   deliveredBytes,
@@ -18,13 +19,16 @@ import {
   SkillCollisionError,
   SkillTooLargeError,
   syncInjectedSkills,
+  syncInjectedSubagents,
+  SubagentCollisionError,
   type AgentBackend,
   type RuntimeDescriptor,
   type SkillBrief,
   type BlockTemplates,
   type FirstSentenceKind,
+  type SubagentFileInput,
 } from '@agentdeck/agent-core'
-import { assertRunTransition, buildAuditRecord, redactArgv, type Store } from '@agentdeck/domain'
+import { assertRunTransition, buildAuditRecord, redactArgv, agentSkillOwner, type Store } from '@agentdeck/domain'
 import type { SandboxOptions } from '@agentdeck/agent-core'
 import {
   ulid,
@@ -901,6 +905,10 @@ export class RunExecutor {
     let managedRuntimeHome: string | null = null
     /** 这次 run 技能写到了哪（注入时定，收尾照着它删）。 */
     let injectedSkillTarget: { base: string; sub: string } | null = null
+    /** 这次 run 的 subagent 定义写到了哪（D530：注入时定，收尾照着它删）。 */
+    let injectedSubagentTarget: { base: string; sub: string } | null = null
+    /** 这次 run 注入过的 subagent 定义文件名（收尾只删清单里记着的）。 */
+    let injectedSubagents: string[] = []
     /**
      * ★★ D522：技能正文的**根目录**（绝对路径），交给第一句话里的 `{{skillRoot}}`。
      *
@@ -965,6 +973,16 @@ export class RunExecutor {
          *   ⚠️ 失败仍然要说（下面的 catch 走 onWarn），"删不掉"与"删掉了"不是一回事。
          */
         void swept
+        // ★ D530：subagent 定义同款收尾（只删清单里记着的——见 `removeInjectedSubagents`）
+        const subagentSwept =
+          injectedSubagentTarget !== null
+            ? await removeInjectedSubagents(
+                injectedSubagentTarget.base,
+                injectedSubagentTarget.sub,
+                injectedSubagents,
+              )
+            : { removed: [] as string[], kept: [] as string[] }
+        void subagentSwept
       } catch (err) {
         this.#deps.onWarn?.(`移除注入的技能失败：${String(err)}`)
       }
@@ -1155,6 +1173,80 @@ export class RunExecutor {
         for (const { name, note } of skillSync.notes) {
           await this.#note(runId, `skill ${name}：${note}`)
         }
+      }
+
+      // ── 注入 subagent 定义（D530：智能体自带的预先写好的 subagent）──
+      //
+      // 与技能同一套形状纪律：先问这个 runtime 有没有 subagent 发现机制
+      // （`SubagentDelivery`）。`none` ⇒ 一个文件都不写，并把"这个 agent 带了
+      // 定义但注入不了"说清楚——宁可不支持，也不要假装支持（FR-CLI-40 那一类）。
+      //
+      // 格式按扩展名分流：`.toml` 是 codex 的 custom agent、`.md` 是 claude 的
+      // subagent——描述表用 `extension` 声明这个 runtime 认哪种，这里只把认的
+      // 那种挂进受管 `agents/`，另一种明说"没注入（格式不匹配）"。
+      const subagentDelivery = runtime.descriptor.subagents
+      const subagentOwner = agentSkillOwner(run.agentId)
+      const subagentNames = await this.#deps.store.listExclusiveSubagentNames(subagentOwner)
+
+      if (subagentDelivery.kind === 'none') {
+        if (subagentNames.length > 0) {
+          await this.#note(
+            runId,
+            `⚠️ 本次没有注入 subagent 定义：这个 agent 带了 ${subagentNames.length} 个` +
+              `（${subagentNames.join('、')}），但 runtime \`${runtime.descriptor.key}\` 没有` +
+              `subagent 发现机制。原因：${subagentDelivery.reason}`,
+          )
+        }
+      } else if (subagentNames.length > 0) {
+        const wanted: SubagentFileInput[] = []
+        const skipped: string[] = []
+        for (const fileName of subagentNames) {
+          const content = await this.#deps.store.getExclusiveSubagent(subagentOwner, fileName)
+          if (content === null) continue // 磁盘与清单不一致 ⇒ 跳过（读不该让整个 run 失败）
+          if (!fileName.endsWith(`.${subagentDelivery.extension}`)) {
+            skipped.push(fileName)
+            continue
+          }
+          wanted.push({ fileName, content })
+        }
+        // 落点与技能同款：隔离生效 ⇒ 受管 home 的 agents 子目录；否则退回工作目录。
+        //   ⚠ 隔离没生效时**没有受管 home**（复制失败 ⇒ 自动退回），那时写工作目录的
+        //   `.codex/agents` / `.claude/agents`——这是描述表声明的兜底位置。
+        const target =
+          managedRuntimeHome !== null
+            ? { base: managedRuntimeHome, sub: subagentDelivery.runtimeHomeSubdir }
+            : { base: run.workDir!, sub: subagentDelivery.dir }
+        injectedSubagentTarget = target
+        const subagentSync = await syncInjectedSubagents(
+          target.base,
+          target.sub,
+          wanted,
+          // ★ D412 同款：同一个 home 上还有别的 run 在跑 ⇒ 不剪（只增不删）
+          { prune: this.#activeOnHome(homeKeyForAgent(run.agentId)) <= 1 },
+        )
+        injectedSubagents = subagentSync.written
+        if (subagentSync.pruned.length > 0) {
+          await this.#note(
+            runId,
+            `已从受管目录移除不再携带的 subagent 定义：${subagentSync.pruned.join('、')}`,
+          )
+        }
+        if (skipped.length > 0) {
+          await this.#note(
+            runId,
+            `subagent 定义未注入（格式不匹配 \`${subagentDelivery.extension}\`）：` +
+              `${skipped.join('、')}（.toml 是 codex 的格式、.md 是 claude 的格式，各自只认自己那份）`,
+          )
+        }
+        await this.#note(
+          runId,
+          wanted.length === 0
+            ? '本次没有注入 subagent 定义（该 agent 带的全是另一种 runtime 的格式）'
+            : `已注入 subagent 定义：${wanted.map((w) => w.fileName).join('、')}` +
+                (target.base !== run.workDir
+                  ? `（写入受管运行时目录的 ${target.sub}/——工作目录里不写平台的东西，CLI 会自己扫它）`
+                  : `（写入工作目录的 ${target.sub}/，CLI 会自己扫这个目录）`),
+        )
       }
 
       /**
@@ -2134,7 +2226,11 @@ export class RunExecutor {
       // ⚠️ 这里原来还有第三个分支 `ToolCollisionError`（工具包撞上使用者的同名
       //    目录）。工具注入撤掉之后那个错误类不存在了，一并删掉。
       const isInjection =
-        err instanceof SkillCollisionError || err instanceof SkillTooLargeError
+        err instanceof SkillCollisionError ||
+        err instanceof SkillTooLargeError ||
+        // ★ D530：subagent 定义撞上使用者/别的智能体的同名文件——与技能同一类
+        //   "使用者自己就能修好"（改个名/移走），所以同样记 `injection_failed`
+        err instanceof SubagentCollisionError
       await this.#finish(runId, 'failed', null, {
         reason: isInjection ? 'injection_failed' : 'infra_error',
         message: err instanceof Error ? err.message : String(err),
