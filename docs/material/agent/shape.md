@@ -90,6 +90,21 @@ description: 什么时候该派给它
 平台会当场拒）。文件是空的也会被拒——空定义装进来 CLI 也读不出 agent。
 内容格式（TOML 必填什么、MD 的 frontmatter）平台不代你校验：写错了 CLI 会警告并不加载。
 
+## 从现成的东西搬（用户点名了仓库 / 一套技能）
+
+技能与定义都**整棵搬**，不要逐个文件手抄（几十条技能、几百个文件，手抄既慢又会走样）：
+
+```bash
+git clone --depth 1 <仓库> .draft-src          # 取到工作目录下的临时目录
+cp -R .draft-src/<技能根>/. agent-draft/<名字>/skills/
+cp  .draft-src/<定义根>/*.{toml,md} agent-draft/<名字>/agents/ 2>/dev/null
+```
+
+- 仓库自己的工程文件（`.git` / `node_modules` / `dist` / CI 配置）**不要搬**；
+- 搬进来的 `SKILL.md` 缺 frontmatter 的 `name` / `description` 时**补上**（平台按它判）；
+- 搬完仍然要自己写 `instructions.md`（来源仓库通常没有"给这个智能体的一段正文"）——
+  按 `norms.md` 的五字段写，可以引用技能名，不要复制整个 README。
+
 ## 支持文件与可执行位
 
 配套技能除了 `SKILL.md` 还可以带支持文件（`references/` `templates/` `scripts/` 都行）：
