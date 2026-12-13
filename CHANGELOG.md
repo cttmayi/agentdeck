@@ -3,6 +3,22 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.5.1] - 2026-12-13
+
+**验证**：`pnpm run check + build:web` 全绿（**2701** 条测试，0 失败）。
+
+- 关停测试改为轮询等待 run 启动（修并行全量时的偶发红）
+- 覆盖重装复用旧记录 id（D532）——修「点覆盖后没有真正覆盖」
+- 检查更新 → 覆盖重装用「检查实际读的来源」，修「覆盖了但没真正覆盖」
+- git 下载/更新也走加速器（D531，前缀模式）
+- git 直连 GitHub 降级 HTTP/1.1：HTTP2 framing 错误的修复
+- 检查更新纳入 agents/（D530 subagent 定义）——"来源加了 subagent 定义"不再误报已最新
+- pstack 实体补上自带 subagent 定义（D530）：poteto-agent + comment-sicko 转成 codex .toml
+- 编辑页警告：智能体自带的 subagent 定义与所选 CLI 不匹配（D530 界面）
+- 智能体自带 subagent 定义（D530）：随包携带、run 时按扩展名注入受管 home 的 agents/
+- git 部分检出直连（订正 D525）：加速器只用于清单抓取，git 路不挂 http.proxy
+- GitHub 抓取改 git 部分检出（D525）：智能体与技能下载共用一套 code
+
 ## [0.5.0] - 2026-12-13
 
 **验证**：`pnpm run check + build:web` 全绿（**2686** 条测试，0 失败）。
