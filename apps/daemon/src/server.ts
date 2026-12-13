@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { spawn } from 'node:child_process'
 import { Cron } from 'croner'
 import type { AddressInfo } from 'node:net'
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
@@ -301,6 +302,7 @@ import {
   resolvePayloadEntry,
   resolveSkillSource,
   assertValidSkillName,
+  type GitExec,
   type ResolvedSkillSource,
   type SkillSourceSpec,
 } from '@agentdeck/skill-source'
@@ -621,13 +623,22 @@ export interface DaemonOptions {
    */
   installVendorSkills?: boolean
   /**
-   * 注入 fetch，供"从 GitHub 安装 skill"使用。
+   * 注入 git 执行器，供"从 GitHub 安装 skill/实体包"使用（2026-12 起 GitHub
+   * 抓取走 **git 部分检出**，见 `skill-source` 的 `gitCheckoutTree`）。
    *
    * ★ 存在的理由是 **NFR-T-01**：测试**绝不能联网**。不注入的话，任何一条
-   *   覆盖 GitHub 安装路径的测试都会真的去打 GitHub——既不可重复、又会被
-   *   匿名限额卡住、还会在没网的机器上失败。
+   *   覆盖 GitHub 安装路径的测试都会真的去 clone GitHub——既不可重复、又会
+   *   被网络/限额卡住、还会在没网的机器上失败。
    */
-  fetchImpl?: typeof fetch
+  gitExec?: GitExec
+  /**
+   * git 环境探测（「关于」页显示；2026-12 起 GitHub 安装走 git 部分检出，
+   * 没装 git 时界面要能说出"GitHub 安装需要它"）。
+   *
+   * 测试可注入桩（断言形状用）；缺省 daemon 启动时真跑一次 `git --version`
+   * （本地命令、无网络、快——不碰 NFR-T-01 的"agent CLI"那条线）。
+   */
+  gitProbe?: () => Promise<{ available: boolean; version: string | null }>
   /** GitHub 令牌（可选）。缺省读环境变量 AGENTDECK_GITHUB_TOKEN。 */
   githubToken?: string | null
   /**
@@ -1227,6 +1238,37 @@ function parseEnvMap(
  * ⚠️ 别再把它加回来：一旦 skill 又能声明动作，"谁能改状态"就又有了第二个出处。
  */
 
+/**
+ * 探测本机 git（「关于」页显示；2026-12 起 GitHub 安装走 git 部分检出）。
+ *
+ * 本地命令、无网络、2 秒超时——spawn 的不是 agent CLI，不碰 NFR-T-01 那条线；
+ * 夹具 daemon 不注入 `gitProbe` 时也照常真跑（本机装没装 git 是这台机器的事实）。
+ */
+function probeGit(): Promise<{ available: boolean; version: string | null }> {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (d: Buffer) => (out += String(d)))
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolve({ available: false, version: null })
+    }, 2000)
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve({ available: false, version: null })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) {
+        const m = /^git version (.+)$/m.exec(out.trim())
+        resolve({ available: true, version: m ? (m[1] ?? null) : out.trim() || null })
+      } else {
+        resolve({ available: false, version: null })
+      }
+    })
+  })
+}
+
 export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle> {
   const warn = options.onWarn ?? ((m: string) => console.warn(`[warn] ${m}`))
   const info = options.onInfo ?? ((m: string) => console.log(m))
@@ -1248,6 +1290,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    *   的默认值是 CLI 给的 `~/.agentdeck/asr`（与 skills 同一层次，人能直接翻到）。
    */
   const voiceRoot = options.asrRoot ?? join(options.dataDir, 'asr')
+
+  /**
+   * git 环境探测（「关于」页显示；GitHub 安装走 git 部分检出，缺 git 时要能说清）。
+   * 启动时跑一次并缓存——identity 是页面加载即调的常用端点，每次 spawn 没必要。
+   */
+  const gitEnv = await (options.gitProbe ?? probeGit)()
   /**
    * ★ 分批第 286 批：从**当前对话**里抽标识符（喂 initialPrompt）。
    *
@@ -3064,6 +3112,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
       sendJson(res, 200, {
         environment: { ok: env.ok, issues: env.issues },
+        // ★ 2026-12（git 部分检出）：git 在不在，界面上要能说清——GitHub 安装
+        //   整条路都依赖它（sparse checkout），缺了它装 GitHub 技能/智能体只会
+        //   得到一个"git 命令失败"的错误，不如「关于」页直接讲明白。
+        git: gitEnv,
         // ★ 关于页（2026-11）：这一台是怎么搭的——Node/平台、工作目录、数据目录、
         //   技能目录。都是运行时事实，由 daemon 下发（界面不猜值）。缺省值用
         //   `fallbackWorkRoot` / `fallbackSkillsRoot`（见 `workdir.ts`）与
@@ -4250,7 +4302,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           source: pkgSource,
           declaredName,
           overwrite: body['overwrite'] === true,
-          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.gitExec ? { gitExec: options.gitExec } : {}),
           githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
           githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
         })
@@ -4308,7 +4360,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           store,
           agent,
           deps: {
-            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
             githubProxy: githubProxyFromWorkspace ?? options.githubProxy ?? null,
           },
@@ -6819,7 +6871,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           source.spec,
           { name: nameOverride },
           {
-            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
             ...(githubProxyFromWorkspace !== null
               ? { githubProxy: githubProxyFromWorkspace }
@@ -6928,7 +6980,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           apply: true,
           now: Date.now(),
           deps: {
-            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.gitExec ? { gitExec: options.gitExec } : {}),
             githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
             ...(githubProxyFromWorkspace !== null
               ? { githubProxy: githubProxyFromWorkspace }

@@ -158,7 +158,12 @@ export interface SyncOptions {
   manifestPath: string
   /** 内容落盘的位置（**数据目录里**，不在代码仓库里）。 */
   skillsDir: string
-  /** 注入 fetch 以便测试（NFR-T-01：测试绝不联网）。 */
+  /**
+   * 注入 git 执行器以便测试（NFR-T-01：测试绝不联网；2026-12 起**抓取**走 git
+   * 部分检出，与技能/智能体安装同一套 code）。
+   */
+  gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>
+  /** 注入 fetch 以便测试——只用于取版本号（commits API，见 `latestCommitSha`）。 */
   fetchImpl?: typeof fetch
   githubToken?: string | null
   now?: () => Date
@@ -540,7 +545,7 @@ export async function syncRecommendedSkills(options: SyncOptions): Promise<SyncR
 
       // ── ② 抓 ──
       const resolved = await resolveGithubUrl(item.url, {}, {
-        fetchImpl: fetcher,
+        ...(options.gitExec ? { gitExec: options.gitExec } : {}),
         // `exactOptionalPropertyTypes` 下不能显式传 undefined：省略才是"没给"
         ...(options.githubToken ? { githubToken: options.githubToken } : {}),
         ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),

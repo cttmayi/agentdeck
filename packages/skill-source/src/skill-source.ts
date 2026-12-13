@@ -1,6 +1,7 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { spawn } from 'node:child_process'
 import { MAX_SKILL_BYTES } from '@agentdeck/agent-core'
 import { isExecutableSkillFile } from '@agentdeck/protocol'
 
@@ -62,13 +63,6 @@ export { MAX_SKILL_BYTES }
 export const MAX_SUPPORT_FILE_BYTES = 512 * 1024
 
 /**
- * 读单个文件时的**内存保护**（分批第 186 批：这不是产品规则，是"别把 daemon 撑爆"的底线）。
- *
- * 使用者要求"移除超上限的规则"——所以安装不再因为文件大而拒绝；但把 2 GB 的东西整个读进
- * 内存仍然会 crash，所以 `readCapped` 保留一个很高的硬顶（256 MB）。它正常不会触发。
- */
-export const MAX_INSTALL_FILE_BYTES = 256 * 1024 * 1024
-/**
  * 一个技能所有文件加起来的字节上限。
  *
  * ⚠️ 2026-10 从 1 MB 提到 8 MB：真实技能仓库（fireworks-tech-graph 那一类）是
@@ -101,18 +95,24 @@ export const MAX_FILES = 2000
 /** 递归深度上限（分批第 186 批起**不再拦**；保留常量只为兼容）。 */
 export const MAX_DEPTH = 8
 /** 单次 HTTP 请求的超时。 */
-/**
- * ★ 分批第 180 批：单次请求超时从 15s 提到 **30s**。
- *
- * 为什么：使用者点「一键安装 distilly」时反复得到
- * `下载失败：The operation was aborted due to timeout`，而我在同一台机器上实测
- * `raw.githubusercontent.com` 时通时不通（同一个文件一会儿 200/2.5s、一会儿 25s 零字节超时）——
- * **国内到 raw 的通路就是不稳**，15s 对偶发抖动太紧。配合下面的重试，这一条能救掉大部分情况。
- */
-export const FETCH_TIMEOUT_MS = 30_000
 
-/** 网络抖动的重试次数（只在**超时/连接类错误**上重试，HTTP 状态码不重试）。 */
-export const FETCH_ATTEMPTS = 3
+/**
+ * 抓整棵 GitHub 树的总超时（2026-12，使用者拍板"有异常要报错，不要让用户感觉一直在安装"）。
+ *
+ * ══════════════════════════════════════════════════════════════════
+ * 为什么要一个**总**超时（而不是只有单请求的 30s×3）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 旧实现（contents API + raw 逐文件抓）里，pstack 实体包 605 个文件**顺序**抓取时，
+ * 接口能挂 10–20 分钟不返回——页面上就是"一直在安装"，其实异常早就发生了
+ * （raw 通路断了、某个请求永远等不到）。单请求超时救不了这种情况：每个请求都
+ * "成功地超时"再重试，整体却永远不结束。
+ *
+ * 2026-12 起 GitHub 抓取改成 **git 部分检出**（使用者拍板：目录粒度一次下载，
+ * 接受进程依赖），这个超时变成 **git 命令的超时**：clone 卡住（网络断了、仓库
+ * 太大）到点就 kill 进程，把"还在慢慢试"变成"明确说失败"。
+ */
+export const GITHUB_TREE_TIMEOUT_MS = 5 * 60_000
 
 /** GitHub 允许的三个主机——**这是白名单，不是示例**。 */
 const ALLOWED_HOSTS = new Set(['github.com', 'raw.githubusercontent.com', 'api.github.com'])
@@ -288,6 +288,8 @@ export type SkillSourceErrorCode =
   | 'blocked_host'
   | 'github_rate_limited'
   | 'fetch_failed'
+  | 'git_failed'
+  | 'timeout'
 
 export class SkillSourceError extends Error {
   readonly code: SkillSourceErrorCode
@@ -340,27 +342,43 @@ export interface ResolvedSkillSource {
 }
 
 export interface ResolveDeps {
-  /** 注入 fetch 以便测试（NFR-T-01：测试绝不联网）。 */
-  fetchImpl?: typeof fetch
-  /** GitHub 令牌（可选：私有仓库，或提高匿名限额）。 */
+  /**
+   * 注入 git 执行器以便测试（NFR-T-01：测试绝不联网——git 是真进程，没法像
+   * fetch 那样注入假实现，所以测试给一个 fake，在临时目录里**造出** sparse
+   * 检出的结果）。不给 = spawn 本机 git（2026-12 起 GitHub 抓取走 git 部分检出，
+   * 使用者拍板"接受进程依赖"）。
+   */
+  gitExec?: GitExec
+  /** GitHub 令牌（私有仓库认证，经 `git -c http.extraHeader=Authorization: Bearer …` 传给 git）。 */
   githubToken?: string | null
   /**
    * GitHub 加速器基址（`parseGithubProxy` 规范化过的）。不给 = 直连 GitHub。
    * 见 `parseGithubProxy` 上面那段：它把第三方拉进了信任链，所以**默认不用**。
+   * git 路经 `git -c http.proxy=…` 生效。
    */
   githubProxy?: string | null
   /**
    * ★ 分批第 185 批（使用者定）：顶层非标准目录**按 SKILL.md 是否提到**取舍。
    * 默认关——只在"人在界面上装一个技能"那条路（daemon 的 install 路由）打开；
    * 同步工具按清单抓取，不受这条影响。
+   *
+   * ★ 2026-12 起（git 部分检出）：git 只能**目录级**下载（sparse-checkout cone
+   *   模式），所以整目录先下来、本地扫描时再按提及取舍——**收的文件集合不变**，
+   *   代价是没提到的目录也下了（使用者选"共 code"时已知并接受）。
    */
   onlyMentionedTopDirs?: boolean
   /**
    * 路径过滤（清单里声明的 include/exclude）。不给 = 全取。
    * 只影响 **GitHub 那条路**（本地目录那条路是使用者自己的东西，不替他挑）。
+   * git 路同理：目录级下载、本地扫描时按过滤剪枝（收的集合不变）。
    */
   filter?: PathFilter | null
+  /** git 命令超时毫秒（可注入以便测试；默认 `GITHUB_TREE_TIMEOUT_MS`）。 */
+  treeTimeoutMs?: number
 }
+
+/** git 执行器：执行一组 git 参数（真实实现 spawn 本机 git；测试注入 fake）。超时毫秒由执行器自行处理。 */
+export type GitExec = (args: readonly string[], timeoutMs: number) => Promise<void>
 
 // ─────────────────────────────────────────────────────────────
 // 路径过滤：清单里声明的 include / exclude
@@ -764,11 +782,29 @@ function expandHome(p: string): string {
   return p
 }
 
-async function collectLocal(root: string): Promise<Collected> {
+async function collectLocal(
+  root: string,
+  options: { onlyMentionedTopDirs?: boolean; filter?: PathFilter | null } = {},
+): Promise<Collected> {
   const others: CollectedFile[] = []
   const ignored: Array<{ path: string; reason: string }> = []
+  const excluded: Array<{ path: string; pattern: string }> = []
   const topLevelNames: string[] = []
   let skillMd: string | null = null
+
+  // ★ 2026-12（git 部分检出）：`onlyMentionedTopDirs` 从"下载前判"变成"下载后本地判"
+  //   ——git 只能目录级下载，整目录已下来，这里按 SKILL.md 正文取舍顶层目录。
+  //   预读根 SKILL.md（不大）；没有/读不了就当"没提到任何目录"（finish 会如实报缺）。
+  const filter = options.filter ?? null
+  let skillMdPreview = ''
+  if (options.onlyMentionedTopDirs === true) {
+    try {
+      const buf = await readFile(join(root, 'SKILL.md'))
+      if (isProbablyText(buf)) skillMdPreview = buf.toString('utf8')
+    } catch {
+      skillMdPreview = ''
+    }
+  }
 
   const walk = async (dir: string, depth: number): Promise<void> => {
     let entries
@@ -791,9 +827,35 @@ async function collectLocal(root: string): Promise<Collected> {
         continue
       }
       if (entry.isDirectory()) {
+        // 技能安装路（onlyMentionedTopDirs）：根目录非标准目录——SKILL.md 提到过才收
+        if (
+          options.onlyMentionedTopDirs === true &&
+          depth === 0 &&
+          !ALWAYS_INCLUDED_DIRS.has(entry.name) &&
+          !mentionsDirName(skillMdPreview, entry.name)
+        ) {
+          ignored.push({
+            path: rel,
+            reason: 'SKILL.md 没有提到这个目录 ⇒ 未下载（references/scripts/templates 不受此限）',
+          })
+          continue
+        }
         if (SKIP_DIRS.has(entry.name)) {
           ignored.push({ path: rel, reason: '版本库/依赖目录，不属于技能内容' })
           continue
+        }
+        // 清单 include/exclude：目录级剪枝（一个子目录不可能命中任何 include 图案时
+        // 连进去都不用）
+        if (filter !== null) {
+          const byExclude = matchingExclude(rel, filter.exclude)
+          if (byExclude) {
+            excluded.push({ path: `${rel}/`, pattern: byExclude })
+            continue
+          }
+          if (filter.include && !couldMatchUnder(rel, filter.include)) {
+            excluded.push({ path: `${rel}/`, pattern: `include: ${filter.include.join(' ')}` })
+            continue
+          }
         }
         await walk(full, depth + 1)
         continue
@@ -802,8 +864,27 @@ async function collectLocal(root: string): Promise<Collected> {
         ignored.push({ path: rel, reason: '不是普通文件' })
         continue
       }
+      if (filter !== null) {
+        const byExclude = matchingExclude(rel, filter.exclude)
+        if (byExclude) {
+          excluded.push({ path: rel, pattern: byExclude })
+          continue
+        }
+        if (!allowedByInclude(rel, filter.include)) {
+          excluded.push({ path: rel, pattern: `include: ${(filter.include ?? []).join(' ')}` })
+          continue
+        }
+      }
 
       const buf = await readFile(full)
+      // ★ 分批第 183 批（使用者拍板）：**支持文件**太大就跳过并记下来，不挡整单
+      //   （真缺陷回放：distilly 仓库的 docs/social-preview.png 860 KB，以前整次
+      //   安装直接报「响应声明的长度是 859971 字节」）。SKILL.md 例外：它是内容
+      //   本体，超限在 `checkSkillMd` 里说清楚（与本地路径安装同一句）。
+      if (buf.length > MAX_SUPPORT_FILE_BYTES && rel !== 'SKILL.md') {
+        ignored.push({ path: rel, reason: `超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}，已跳过` })
+        continue
+      }
       if (!isProbablyText(buf)) {
         // ★ SKILL.md 是二进制时**不能**笼统地报"没有 SKILL.md"：它明明在，
         //   只是内容不对。说成"没有"会让人一遍遍检查文件名和路径，
@@ -838,7 +919,7 @@ async function collectLocal(root: string): Promise<Collected> {
   }
 
   await walk(root, 0)
-  return { skillMd, others, ignored, topLevelNames }
+  return { skillMd, others, ignored, excluded, topLevelNames }
 }
 
 /** 公共收尾：SKILL.md 存在性检查 + 限额 + 组装。 */
@@ -987,250 +1068,6 @@ function parentDir(filePath: string): string {
   return filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : ''
 }
 
-/** GitHub contents API 的条目——只声明用得到的字段。 */
-interface GithubEntry {
-  name: string
-  path: string
-  type: 'file' | 'dir' | 'symlink' | 'submodule'
-  size?: number
-  download_url?: string | null
-}
-
-async function githubFetch(
-  url: string,
-  deps: ResolveDeps,
-  accept = 'application/vnd.github+json',
-): Promise<Response> {
-  const doFetch = deps.fetchImpl ?? fetch
-  /**
-   * ★ 分批第 180 批：**网络抖动要重试**。
-   *
-   * 只对"超时 / 连接被断"这类错误重试（`AbortError` / `TimeoutError` / `ECONNRESET` / `ENOTFOUND`）：
-   * HTTP 4xx/5xx 是服务端的明确答复，重试只会放大问题、也拖长使用者的等待。
-   * 每次重试之间线性等一下（300ms / 600ms）——立刻重试多半撞同一个抖动。
-   */
-  const fetchOnce = async (target: string, init: RequestInit): Promise<Response> => {
-    let lastErr: unknown
-    for (let attempt = 0; attempt < FETCH_ATTEMPTS; attempt += 1) {
-      try {
-        return await doFetch(target, init)
-      } catch (err) {
-        lastErr = err
-        const name = (err as Error)?.name ?? ''
-        const code = String((err as { cause?: { code?: string } })?.cause?.code ?? '')
-        const retriable =
-          name === 'AbortError' ||
-          name === 'TimeoutError' ||
-          /ECONNRESET|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|socket hang up/i.test(code + (err as Error)?.message)
-        if (!retriable || attempt === FETCH_ATTEMPTS - 1) break
-        await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
-      }
-    }
-    throw lastErr
-  }
-  const proxy = deps.githubProxy ?? null
-  const headers: Record<string, string> = {
-    accept,
-    'user-agent': 'agentdeck',
-    'x-github-api-version': '2022-11-28',
-  }
-
-  // ★ 走加速器时：地址改写成 `<proxy>/<原地址>`，而**凭证不带**（见
-  //   `githubRequestTarget` 与 `parseGithubProxy` 上的那三条硬规矩）。
-  const first = githubRequestTarget(url, proxy)
-  if (first.sendAuth && deps.githubToken) {
-    headers['authorization'] = `Bearer ${deps.githubToken}`
-  }
-
-  // 配了代理时，白名单里多出**那一个**主机（且是 https）——不是"随便什么都能抓"，
-  // 因为代理主机是使用者显式指定的那一个。
-  const allowed = new Set(ALLOWED_HOSTS)
-  if (proxy !== null) allowed.add(new URL(proxy).hostname)
-
-  let current = first.url
-  // 手动跟随跳转：**每一跳都要重新校验主机**，否则一个 302 就能把我们带到
-  // 白名单之外去——白名单就形同虚设了
-  for (let hop = 0; hop < 4; hop++) {
-    const target = new URL(current)
-    if (target.protocol !== 'https:' || !allowed.has(target.hostname)) {
-      throw new SkillSourceError(
-        'blocked_host',
-        `跳转到了白名单之外：${target.hostname}`,
-        proxy === null
-          ? '只允许跳转回 GitHub 自己的主机。'
-          : '只允许跳转回 GitHub 自己的主机，或你配置的那个加速器主机。',
-      )
-    }
-
-    let res: Response
-    try {
-      res = await fetchOnce(current, {
-        headers,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      })
-    } catch (err) {
-      throw new SkillSourceError(
-        'fetch_failed',
-        `下载失败：${(err as Error).message}`,
-        `地址：${current}`,
-      )
-    }
-
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get('location')
-      if (!location) throw new SkillSourceError('fetch_failed', `跳转但没有 Location：${current}`)
-      current = new URL(location, current).toString()
-      continue
-    }
-
-    if (res.status === 403 || res.status === 429) {
-      const remaining = res.headers.get('x-ratelimit-remaining')
-      /**
-       * ★ 分批第 182 批（使用者开了加速器之后报"GitHub 的访问次数用完了"）：**走加速器时要重试**。
-       *
-       * 实测（同一台机器、连着两次打同一个地址，走 `https://gh-proxy.org`）：
-       *   第 1 次 → `403`，`x-ratelimit-remaining: 0`
-       *   第 2 次 → `200`，`x-ratelimit-remaining: 2690`
-       * ⇒ 加速器是在**一组凭证之间轮换**的，它这一次撞上"用完了"的那把钥匙，下一次可能换一把好的。
-       * 所以我们不该把它的 403 当成终局——同一个请求**再试一次**就好。
-       * ⚠️ 只在**走加速器时**重试：直连时 403 + remaining=0 是本机 IP 的真限额，重试只会白等。
-       */
-      if (proxy !== null && hop < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 400 * (hop + 1)))
-        continue
-      }
-      throw new SkillSourceError(
-        'github_rate_limited',
-        remaining === '0'
-          ? 'GitHub 的访问次数用完了。'
-          : 'GitHub 拒绝了这次请求（403/429）。',
-        proxy === null
-          ? '匿名限额是每小时 60 次：等一会儿再试，或设置环境变量 AGENTDECK_GITHUB_TOKEN 用令牌提高限额（5000 次）。'
-          : `当前走加速器 ${new URL(proxy).hostname}：**限额是它的**（实测 5000 次/小时），本机那 60 次不适用——` +
-            '被挡住时通常等一会儿就好；也可以去掉加速器改用令牌。',
-      )
-    }
-    return res
-  }
-
-  throw new SkillSourceError('fetch_failed', `跳转次数过多：${url}`)
-}
-
-/**
- * 带上限地读响应体。
- *
- * 用 `getReader()` 而不是 `for await`：超限时要能真的 `cancel()` 把下载停掉，
- * 而 `for await` 迭代期间流是锁住的，`cancel()` 会直接抛错——那样"超限中止"
- * 就只是表面功夫，连接与下载都还在继续。
- */
-async function readCapped(res: Response, maxBytes: number): Promise<Buffer> {
-  const declared = Number(res.headers.get('content-length') ?? '0')
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new SkillSourceError(
-      'too_large',
-      `响应声明的长度是 ${declared} 字节，超过上限 ${maxBytes}。`,
-    )
-  }
-
-  const body = res.body
-  if (!body) return Buffer.alloc(0)
-
-  const reader = body.getReader()
-  const chunks: Buffer[] = []
-  let size = 0
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    const buf = Buffer.from(value)
-    size += buf.length
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => undefined)
-      throw new SkillSourceError('too_large', `下载内容超过上限 ${maxBytes} 字节。`)
-    }
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks)
-}
-
-function contentsUrl(target: GithubTarget, path: string): string {
-  const ref = target.ref ? `?ref=${encodeURIComponent(target.ref)}` : ''
-  return `https://api.github.com/repos/${target.owner}/${target.repo}/contents/${path}${ref}`
-}
-
-async function listGithubDir(
-  target: GithubTarget,
-  path: string,
-  deps: ResolveDeps,
-): Promise<GithubEntry[]> {
-  const url = contentsUrl(target, path)
-  const res = await githubFetch(url, deps)
-
-  if (res.status === 404) {
-    throw new SkillSourceError(
-      'not_found',
-      `GitHub 上找不到：${target.owner}/${target.repo}${path ? `/${path}` : ''}` +
-        `${target.ref ? `（ref=${target.ref}）` : ''}`,
-      '仓库不存在、是私有的，或者分支/路径写错了（分支名本身含斜杠时也会走到这里）。',
-    )
-  }
-  if (!res.ok) {
-    throw new SkillSourceError('fetch_failed', `GitHub 返回 ${res.status}：${url}`)
-  }
-
-  const payload = JSON.parse((await readCapped(res, 4 * 1024 * 1024)).toString('utf8')) as
-    | GithubEntry
-    | GithubEntry[]
-
-  // 指向文件时 API 返回单个对象而不是数组：说明路径落在文件上而不是目录上
-  if (!Array.isArray(payload)) {
-    throw new SkillSourceError(
-      'not_a_directory',
-      `GitHub 上的 ${path || '（仓库根）'} 是一个文件，不是目录。`,
-      '技能是一个目录。如果这是 SKILL.md，请给出它所在的目录链接。',
-    )
-  }
-  return payload
-}
-
-/**
- * ★ 分批第 183 批（使用者装 distilly 时撞上）：
- * `响应声明的长度是 859971 字节，超过上限 262145` —— 那个仓库里有个 860 KB 的
- * `docs/social-preview.png`（README 配图），而我们**整仓**下载时对每个文件都按
- * 单文件上限硬拒 ⇒ 一张配图把整次安装挡死。
- *
- * 现在的口径：**SKILL.md 仍然硬拒**（它是内容本体，超限就该说清楚），
- * 其它文件**软判**——太大/二进制就跳过并记在 `ignored` 里，安装照常完成。
- * 理由：技能的支持文件可以有配图/文档目录，但"装不上整个技能"不是应有的代价。
- */
-async function fetchFile(
-  entry: GithubEntry,
-  target: GithubTarget,
-  deps: ResolveDeps,
-  soft = false,
-): Promise<Buffer | null> {
-  // API 正常会给 download_url；没给就自己拼一个，**不用 HEAD 之类猜**——
-  // 猜错会静默拿到别的东西
-  const url =
-    entry.download_url ??
-    `https://raw.githubusercontent.com/${target.owner}/${target.repo}/` +
-      `${target.ref ?? 'HEAD'}/${entry.path}`
-  const res = await githubFetch(url, deps, 'application/vnd.github.raw')
-  if (!res.ok) {
-    throw new SkillSourceError('fetch_failed', `下载文件失败（${res.status}）：${entry.path}`)
-  }
-  // ★ 分批第 186 批：**不再按体积拒绝**（使用者："原则上没有这样的规则"）；
-  //   只剩 `MAX_INSTALL_FILE_BYTES` 那道内存底线（正常触发不到）。
-  return readCapped(res, MAX_INSTALL_FILE_BYTES)
-}
-
-/**
- * 从一个 GitHub 链接解析技能。
- *
- * 只装**目标目录**里的文件，不做"在仓库里递归找 SKILL.md"：一个仓库里可能
- * 有十几个技能，替你挑一个是在猜。找不到 SKILL.md 时会把目录内容列出来，
- * 让使用者把链接改对。
- */
 export async function resolveGithubUrl(
   url: string,
   options: { name?: string | null } = {},
@@ -1248,131 +1085,26 @@ export async function resolveGithubUrl(
     )
   }
 
-  const entries = await listGithubDir(target, target.dir, deps)
-  const names = entries.map((e) => e.name)
-  const skillMdEntry = entries.find((e) => e.name === 'SKILL.md' && e.type === 'file')
-  /**
-   * ★ 分批第 185 批：**先预读 SKILL.md**——顶层目录要不要收，按它的正文判。
-   * 不大（`MAX_SKILL_BYTES` 以内），预读一次不影响什么；不预读就只能"先全下再判"，那代价大得多。
-   */
-  const skillMdPreview =
-    skillMdEntry === undefined
-      ? ''
-      : (await fetchFile(skillMdEntry, target, deps).catch(() => null))?.toString('utf8') ?? ''
+  // ★ 2026-12：GitHub 抓取改成 **git 部分检出**（使用者拍板"目录粒度一次下载，
+  //   接受进程依赖"）——clone 到临时目录、sparse-checkout 目标目录，然后本地扫描
+  //   挑文件（与本地路径安装同一套收集）。技能特有的取舍（`onlyMentionedTopDirs`
+  //   提及判断、`filter` include/exclude）在本地扫描时应用：git 只能目录级下载，
+  //   收的文件集合不变，代价是没提到的目录也下了（使用者已知并接受）。
+  const checkedOut = await gitCheckoutTree(target, deps)
+  try {
+    const collected = await collectLocal(checkedOut.dir, {
+      ...(deps.onlyMentionedTopDirs === true ? { onlyMentionedTopDirs: true } : {}),
+      ...(deps.filter ? { filter: deps.filter } : {}),
+    })
 
-  if (!skillMdEntry) {
-    const hints = [describeDir(names), skillMdCaseHint(names)].filter(Boolean)
-    // SKILL.md 在、但不是普通文件（符号链接/子模块）时说清，否则"目录里有
-    // SKILL.md 却报没有"会让人怀疑是程序坏了
-    const odd = entries.find((e) => e.name === 'SKILL.md' && e.type !== 'file')
-    if (odd) hints.push(`SKILL.md 是存在的，但它在仓库里是个 ${odd.type}，不是普通文件。`)
-    throw new SkillSourceError(
-      'missing_skill_md',
-      `这里没有 SKILL.md，所以它不是技能：` +
-        `${target.owner}/${target.repo}${target.dir ? `/${target.dir}` : '（仓库根）'}`,
-      hints.join(' '),
+    const fallback = target.dir === '' ? target.repo : basename(target.dir)
+    const name = options.name ?? toSkillName(fallback)
+    assertValidSkillName(
+      name,
+      `来源名是「${fallback}」，收敛后是「${toSkillName(fallback)}」。要改请显式指定 name。`,
     )
-  }
 
-  const others: CollectedFile[] = []
-  const ignored: Array<{ path: string; reason: string }> = []
-  let skillMd: string | null = null
-
-  // ★ 清单里声明的 include/exclude：**必须在下载之前**剪枝——不然那 3.5 MB 的营销图
-  //   还是会被拉下来（只是装的时候不装），而"省流量、避开限额"正是它的一半目的。
-  const filter = deps.filter ?? null
-  const excluded: Array<{ path: string; pattern: string }> = []
-  const relOf = (repoPath: string): string =>
-    target.dir === '' ? repoPath : repoPath.slice(target.dir.length + 1)
-
-  const walk = async (path: string, list: GithubEntry[], depth: number): Promise<void> => {
-    for (const entry of list) {
-      const rel = relOf(entry.path)
-      if (entry.type === 'dir') {
-        // ★ 分批第 185 批：**根目录（深度 0）下的非标准目录**——SKILL.md 提到过才收
-        // ⚠️ 只在"没有显式 include/exclude 清单"时按提及与否取舍：清单是维护者声明的
-        //    "哪些文件是必须的"，那时他说了算，不该再被提及规则二次裁剪。
-        // ★ 只在**人装技能**这条路上按"提及与否"取舍（`deps.onlyMentionedTopDirs`）：
-        //   同步工具是按清单（include/exclude）抓的，那套是维护者声明的集合，不该被二次裁剪。
-        if (depth === 0 && deps.onlyMentionedTopDirs === true && !ALWAYS_INCLUDED_DIRS.has(entry.name)) {
-          if (!mentionsDirName(skillMdPreview, entry.name)) {
-            ignored.push({
-              path: rel,
-              reason: 'SKILL.md 没有提到这个目录 ⇒ 未下载（references/scripts/templates 不受此限）',
-            })
-            continue
-          }
-        }
-        if (SKIP_DIRS.has(entry.name)) {
-          ignored.push({ path: rel, reason: '版本库/依赖目录，不属于技能内容' })
-          continue
-        }
-        const byExclude = filter ? matchingExclude(rel, filter.exclude) : null
-        if (byExclude) {
-          excluded.push({ path: `${rel}/`, pattern: byExclude })
-          continue
-        }
-        if (filter?.include && !couldMatchUnder(rel, filter.include)) {
-          // 一个子目录不可能命中任何 include 图案：**连列目录都不用去**（省调用）
-          excluded.push({ path: `${rel}/`, pattern: `include: ${filter.include.join(' ')}` })
-          continue
-        }
-        await walk(entry.path, await listGithubDir(target, entry.path, deps), depth + 1)
-        continue
-      }
-      if (entry.type !== 'file') {
-        ignored.push({ path: rel, reason: `不是普通文件（${entry.type}），未跟随` })
-        continue
-      }
-      const byExclude = filter ? matchingExclude(rel, filter.exclude) : null
-      if (byExclude) {
-        excluded.push({ path: rel, pattern: byExclude })
-        continue
-      }
-      if (!allowedByInclude(rel, filter?.include)) {
-        excluded.push({ path: rel, pattern: `include: ${(filter?.include ?? []).join(' ')}` })
-        continue
-      }
-
-      const isSkillMd = entry.name === 'SKILL.md'
-      const buf = await fetchFile(entry, target, deps, !isSkillMd)
-      const relPath = rel
-      if (buf === null) {
-        // 软判被跳过（声明超上限）——如实记下来，不静默
-        ignored.push({ path: relPath, reason: `超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}，已跳过` })
-        continue
-      }
-
-      if (entry.name === 'SKILL.md') {
-        if (!isProbablyText(buf)) {
-          throw new SkillSourceError('binary_file', 'SKILL.md 不是文本文件。')
-        }
-        if (buf.length > MAX_SKILL_BYTES) {
-          throw new SkillSourceError(
-            'too_large',
-            `SKILL.md 有 ${buf.length} 字节，超过上限 ${MAX_SKILL_BYTES}。`,
-          )
-        }
-        skillMd = buf.toString('utf8')
-        continue
-      }
-      if (!isProbablyText(buf)) {
-        ignored.push({ path: relPath, reason: '二进制文件，首版只支持文本支持文件' })
-        continue
-      }
-      others.push({ relPath, bytes: buf.length, text: buf.toString('utf8') })
-    }
-  }
-
-  await walk(target.dir, entries, 0)
-
-  const fallback = target.dir === '' ? target.repo : basename(target.dir)
-  const name = options.name ?? toSkillName(fallback)
-  assertValidSkillName(name, `来源名是「${fallback}」，收敛后是「${toSkillName(fallback)}」。要改请显式指定 name。`)
-
-  return finish(
-    { skillMd, others, ignored, topLevelNames: names, excluded },
-    {
+    return finish(collected, {
       name,
       sourceRef:
         `github:${target.owner}/${target.repo}@${target.ref ?? 'default'}` +
@@ -1380,9 +1112,11 @@ export async function resolveGithubUrl(
       resolvedFrom:
         `${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}` +
         `${target.dir ? `:${target.dir}` : ':（仓库根）'}`,
-      emptyDirNames: names,
-    },
-  )
+      emptyDirNames: [],
+    })
+  } finally {
+    await checkedOut.cleanup()
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1394,19 +1128,122 @@ export async function resolveGithubUrl(
  *
  * 与 `resolveGithubUrl` / `resolveLocalPath` 的区别只有一处：**不要求 SKILL.md**。
  * 技能是 `SKILL.md` 目录；智能体包是 `agent.json + instructions.md + skills/` 目录，
- * 判据不同，但"怎么从 GitHub 安全地取回一个目录"是同一件事——主机白名单、https、
- * 每一跳跳转校验、限额、二进制拒绝，全部复用这里的基础件。
+ * 判据不同，但"怎么从 GitHub 安全地取回一个目录"是同一件事——2026-12 起这条
+ * 与技能那条**共用 git 部分检出**（`gitCheckoutTree`），只差收集后的校验。
  *
- * ⚠️ 为什么单独一个函数而不是给 `resolveGithubUrl` 加开关：它的 walk 深度耦合了
- *    SKILL.md 的预读与按正文裁剪（`onlyMentionedTopDirs`）。给开关会让两条语义
- *    （技能 / 实体包）在同一个函数里互相绊脚。这里复用的是**基础件**（`parseGithubUrl`
- *    / `listGithubDir` / `fetchFile` / `isProbablyText` / 限额常量），不是"取一个包"
- *    这件事本身——与 `tool-source` 并行那条路同一个理由。
- *
- * ⚠️ 可执行位：GitHub 不保留 mode（与技能那条路同一事实），所以这里按扩展名兜底
- *    （`isExecutableSkillFile`）；本地路径则 stat 源文件（作者 `chmod +x` 过的脚本
- *    装进来仍然可执行，D388）。
+ * ⚠️ 可执行位：git 检出保留 mode（`core.fileMode`），所以从 GitHub 装回来的包
+ *    可执行位是**真实 stat** 到的（与本地路径同一待遇），不再需要扩展名兜底。
  */
+/**
+ * ══════════════════════════════════════════════════════════════════
+ * git 部分检出（2026-12，使用者拍板）
+ * ══════════════════════════════════════════════════════════════════
+ *
+ * 为什么是 git 而不是 HTTP 逐文件（contents API + raw）：
+ *   · contents API 匿名限额 60 次/小时，而 contents 是**一层一层**列的——
+ *     pstack 实体包 129 个目录 = 129 次请求，第 61 个起被拒（真实撞限事故）；
+ *   · 文件仍要逐个 raw 下载（605 个），通路不稳时挂 10–20 分钟（真实事故）。
+ *
+ * git 部分检出（`--depth 1 --filter=blob:none` + sparse-checkout）**一次网络会话**
+ * 只传输目标目录的 blob：不撞 API 限额、不下载仓库其余部分、可执行位真实保留。
+ * 代价（使用者拍板时已知并接受）：daemon 依赖本机 git 进程；sparse-checkout
+ * cone 模式只能**目录级**选择（技能安装的提及取舍 / 清单 include-exclude 变成
+ * 下载后本地过滤——收的文件集合不变，只是没提到的目录也下了）。
+ *
+ * 安全边界与 HTTP 路同一精神：URL 只从 `parseGithubUrl`（白名单 hostname）拼，
+ * 命令走 spawn 参数数组（无 shell）。代理经 `git -c http.proxy=`，令牌经
+ * `git -c http.extraHeader=`。
+ */
+async function gitCheckoutTree(
+  target: GithubTarget,
+  deps: ResolveDeps,
+): Promise<{ dir: string; cleanup: () => Promise<void> }> {
+  const gitExec = deps.gitExec ?? realGitExec
+  const timeoutMs = deps.treeTimeoutMs ?? GITHUB_TREE_TIMEOUT_MS
+
+  // 临时目录：系统 tmp 下 mkdtemp（实现代码允许；只有**测试文件**不许出现
+  // tmpdir()——测试注入 gitExec 后不真 clone，这里的临时目录依然会建）。
+  const tmp = await mkdtemp(join(tmpdir(), 'agentdeck-skill-source-'))
+  let cloned = false
+  try {
+    const cloneUrl = `https://github.com/${target.owner}/${target.repo}.git`
+    const cloneArgs: string[] = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--sparse']
+    if (target.ref !== null) cloneArgs.push('--branch', target.ref)
+    if (deps.githubProxy) cloneArgs.unshift('-c', `http.proxy=${deps.githubProxy}`)
+    // ★ 凭证只给 GitHub 自己（与 HTTP 路同一句"凭证不给第三方"）：走代理时**不**
+    //   把 token 传给 git——git 会把 extraHeader 连代理一起发出去，那等于把
+    //   token 交给第三方加速器了（2026-10 使用者定的规矩，换抓取方式不能松）。
+    if (deps.githubToken && !deps.githubProxy) {
+      cloneArgs.unshift('-c', `http.extraHeader=Authorization: Bearer ${deps.githubToken}`)
+    }
+    cloneArgs.push(cloneUrl, tmp)
+    await gitExec(cloneArgs, timeoutMs)
+    cloned = true
+
+    // sparse-checkout 目标目录（cone 模式；仓库根时不需要——clone --sparse 默认只
+    // 检出根文件，直接 checkout 即可）
+    if (target.dir !== '') {
+      await gitExec(['-C', tmp, 'sparse-checkout', 'set', target.dir], timeoutMs)
+    }
+    await gitExec(['-C', tmp, 'checkout'], timeoutMs)
+
+    const dir = target.dir === '' ? tmp : join(tmp, target.dir)
+    return {
+      dir,
+      cleanup: async () => {
+        // 用 `rm` 递归清理临时仓库；失败也吞掉（临时目录，清不掉不致命）
+        await rm(tmp, { recursive: true, force: true }).catch(() => {})
+      },
+    }
+  } catch (err) {
+    if (cloned) {
+      await rm(tmp, { recursive: true, force: true }).catch(() => {})
+    }
+    throw err
+  }
+}
+
+/**
+ * 真实 git 执行器：spawn 本机 git（参数数组，无 shell），超时到点 kill 进程——
+ * "有异常要报错，不要让用户感觉一直在安装"（使用者拍板）：clone 卡住到点就
+ * 明确失败，不无限挂。`git` 不在 PATH 时同样报得清。
+ */
+async function realGitExec(args: readonly string[], timeoutMs: number): Promise<void> {
+  const child = spawn('git', [...args], { stdio: 'ignore' })
+  const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolve, reject) => {
+      const timer = setTimeout(() => {
+        // 到点 kill 主进程；git 自己拉起的 git-remote-https 之类子进程随主进程退出。
+        // 把"还在慢慢试"变成"明确说失败"（使用者拍板）。
+        child.kill('SIGKILL')
+        reject(
+          new SkillSourceError(
+            'timeout',
+            `git 命令超过 ${Math.round(timeoutMs / 1000)} 秒还没完成，已停止。`,
+            '网络不稳时试试：在设置里配 GitHub 加速器，或把包下载到本地、用「路径/GitHub」安装。',
+          ),
+        )
+      }, timeoutMs)
+      child.on('exit', (code, signal) => {
+        clearTimeout(timer)
+        resolve({ code, signal })
+      })
+      child.on('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+    },
+  )
+  if (result.code !== 0) {
+    throw new SkillSourceError(
+      'git_failed',
+      `git 命令失败（exit ${String(result.code)}）：git ${args.join(' ')}`,
+      '需要本机装有 git（GitHub 安装走 git 部分检出）。',
+    )
+  }
+  return
+}
+
 export interface ResolvedTree {
   /** 相对包根的路径（POSIX）→ UTF-8 文本内容。 */
   files: Record<string, string>
@@ -1446,71 +1283,6 @@ function toResolvedTree(collected: TreeCollected, sourceRef: string, resolvedFro
     sourceRef,
     topLevelNames: collected.topLevelNames,
   }
-}
-
-/** GitHub 版本：列目录 + 下载全部文本文件（限额与技能那条路同一套数）。 */
-async function collectGithubTreeFiles(target: GithubTarget, deps: ResolveDeps): Promise<TreeCollected> {
-  const entries = await listGithubDir(target, target.dir, deps)
-  const files: TreeCollected['files'] = []
-  const ignored: Array<{ path: string; reason: string }> = []
-  const excluded: Array<{ path: string; pattern: string }> = []
-  const topLevelNames = entries.map((e) => e.name)
-  const relOf = (repoPath: string): string =>
-    target.dir === '' ? repoPath : repoPath.slice(target.dir.length + 1)
-  let total = 0
-
-  const walk = async (path: string, list: GithubEntry[], depth: number): Promise<void> => {
-    for (const entry of list) {
-      const rel = relOf(entry.path)
-      if (entry.type === 'dir') {
-        if (depth >= MAX_DEPTH) {
-          ignored.push({ path: rel, reason: `目录层数超过上限 ${MAX_DEPTH}，未跟随` })
-          continue
-        }
-        if (SKIP_DIRS.has(entry.name)) {
-          ignored.push({ path: rel, reason: '版本库/依赖目录，不属于实体内容' })
-          continue
-        }
-        await walk(entry.path, await listGithubDir(target, entry.path, deps), depth + 1)
-        continue
-      }
-      if (entry.type !== 'file') {
-        ignored.push({ path: rel, reason: `不是普通文件（${entry.type}），未跟随` })
-        continue
-      }
-      const buf = await fetchFile(entry, target, deps, true)
-      if (buf === null) {
-        ignored.push({ path: rel, reason: `超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}，已跳过` })
-        continue
-      }
-      if (buf.length > MAX_SUPPORT_FILE_BYTES) {
-        throw new SkillSourceError(
-          'too_large',
-          `文件 ${rel} 有 ${buf.length} 字节，超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}。`,
-        )
-      }
-      if (!isProbablyText(buf)) {
-        ignored.push({ path: rel, reason: '二进制文件，首版只支持文本文件' })
-        continue
-      }
-      const text = buf.toString('utf8')
-      total += buf.length
-      if (total > MAX_TOTAL_BYTES) {
-        throw new SkillSourceError(
-          'too_large',
-          `所有文件加起来 ${total} 字节，超过总量上限 ${MAX_TOTAL_BYTES}。`,
-        )
-      }
-      // GitHub 不保留 mode ⇒ 扩展名兜底（与技能那条路同一做法）
-      files.push({ relPath: rel, bytes: buf.length, text, executable: isExecutableSkillFile(rel, null) })
-    }
-  }
-
-  await walk(target.dir, entries, 0)
-  if (files.length > MAX_FILES) {
-    throw new SkillSourceError('too_many_files', `文件太多：共 ${files.length} 个，上限 ${MAX_FILES} 个。`)
-  }
-  return { files, ignored, excluded, topLevelNames }
 }
 
 /** 本地版本：walk 目录，全部文本文件（可执行位 stat 源文件）。 */
@@ -1603,14 +1375,23 @@ export async function resolveGithubTree(url: string, deps: ResolveDeps = {}): Pr
       '实体包是一个目录（agent.json + instructions.md + skills/）。请给出目录链接。',
     )
   }
-  const collected = await collectGithubTreeFiles(target, deps)
-  return toResolvedTree(
-    collected,
-    `github:${target.owner}/${target.repo}@${target.ref ?? 'default'}` +
-      `${target.dir ? `:${target.dir}` : ''}`,
-    `${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}` +
-      `${target.dir ? `:${target.dir}` : ':（仓库根）'}`,
-  )
+  // ★ 2026-12：GitHub 抓取改成 **git 部分检出**（使用者拍板"目录粒度一次下载，
+  //   接受进程依赖"）——clone 到临时目录、sparse-checkout 目标目录，然后本地扫描
+  //   挑文件（与本地路径安装同一套收集）。实体包没有技能那套取舍（无提及判断、
+  //   无 include/exclude），`collectLocalTree` 直接扫。
+  const checkedOut = await gitCheckoutTree(target, deps)
+  try {
+    const collected = await collectLocalTree(checkedOut.dir)
+    return toResolvedTree(
+      collected,
+      `github:${target.owner}/${target.repo}@${target.ref ?? 'default'}` +
+        `${target.dir ? `:${target.dir}` : ''}`,
+      `${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}` +
+        `${target.dir ? `:${target.dir}` : ':（仓库根）'}`,
+    )
+  } finally {
+    await checkedOut.cleanup()
+  }
 }
 
 /**

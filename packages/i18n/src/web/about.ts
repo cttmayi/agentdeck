@@ -40,6 +40,11 @@ export const aboutText = {
   'about.cliAvailable': { zh: '可用', en: 'ready' },
   'about.cliMissing': { zh: '未安装', en: 'not installed' },
   'about.nodePlatform': { zh: 'Node / 平台', en: 'Node / platform' },
+  // ★ 2026-12（git 部分检出）：GitHub 安装走 git sparse checkout，这一行说清
+  //   本机 git 装没装（界面不猜值，值来自 daemon 启动时的探测）。
+  'about.git': { zh: 'git', en: 'git' },
+  'about.gitAvailable': { zh: '已装', en: 'installed' },
+  'about.gitMissing': { zh: '未装（GitHub 安装需要它）', en: 'not installed (needed for GitHub installs)' },
   'about.envPreflight': { zh: '环境预检', en: 'Preflight' },
   'about.envIssuesCount': { zh: '{n} 项', en: '{n} item(s)' },
   'about.envNoIssues': { zh: '全部通过', en: 'all clear' },

@@ -185,6 +185,12 @@ export interface Identity {
   dataDir?: string
   skillsDir?: string
   /**
+   * ★ 2026-12（git 部分检出）：本机 git 环境（「关于」页显示）。GitHub 安装
+   *   走 git sparse checkout，缺 git 时界面要能说出"GitHub 安装需要它"。
+   *   老 daemon 不带这个键 ⇒ 界面隐藏该行。
+   */
+  git?: { available: boolean; version: string | null }
+  /**
    * ★ 分批第 207 批：**起草者应挂的那条技能的 name**（`distilly`）。
    *
    * 智能体页要能说出「distilly（未安装）」——前端不去硬编码 name（两处迟早漂），

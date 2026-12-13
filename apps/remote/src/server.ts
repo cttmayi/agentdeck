@@ -165,7 +165,7 @@ export interface RemoteOptions {
    * 注入 fetch，供"手动装一条技能"用（**测试用**，与 `DaemonOptions.fetchImpl`
    * 同一个理由：单元测试绝不联网，NFR-T-01）。
    */
-  fetchImpl?: typeof fetch
+  gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>
   /**
    * 推荐清单的**配置文件**路径；`null` = 不读清单（页面就只说"看不到清单"）。
    * 缺省 `<dataDir>/recommended-skills.json`——与工具那边的默认一致
@@ -253,7 +253,7 @@ export class RemoteService {
   /** 手动安装的技能的目录（本地层，D52）。 */
   readonly #localSkillsDir: string
   /** 注入的 fetch（测试用；不给就是全局 fetch）。 */
-  readonly #fetchImpl: typeof fetch | undefined
+  readonly #gitExec: ((args: readonly string[], timeoutMs: number) => Promise<void>) | undefined
   /** 推荐清单的配置文件（只读；工具才转存）。 */
   readonly #manifestPath: string | null
   /** 同步工具入口；`null` = 不提供同步按钮。 */
@@ -289,7 +289,7 @@ export class RemoteService {
           ? join(homedir(), '.agentdeck', 'remote', CATALOG_SKILLS_SUBDIR)
           : join(this.#dataDir, CATALOG_SKILLS_SUBDIR)),
     )
-    this.#fetchImpl = options.fetchImpl
+    this.#gitExec = options.gitExec
     this.#localSkillsDir = resolve(
       this.#dataDir === null
         ? join(homedir(), '.agentdeck', 'remote', CATALOG_SKILLS_LOCAL_SUBDIR)
@@ -827,7 +827,7 @@ export class RemoteService {
             const item = await installLocalSkill(this.#localSkillsDir, {
               url,
               takenNames: taken,
-              ...(this.#fetchImpl ? { fetchImpl: this.#fetchImpl } : {}),
+              ...(this.#gitExec ? { gitExec: this.#gitExec } : {}),
               ...(typeof body.name === 'string' ? { name: body.name } : {}),
               ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
               ...(typeof body.category === 'string' ? { category: body.category } : {}),

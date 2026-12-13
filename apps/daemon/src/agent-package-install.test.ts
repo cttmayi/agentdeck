@@ -19,62 +19,47 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  *   3. **冲突按目录 slug 判**（D231：目录名 = 名字的 slug；slug 多对一）：有冲突
  *      不覆盖 ⇒ 409（界面弹确认）；覆盖 ⇒ 替换内容、**记忆保留**。
  *
- * 测试绝不联网（NFR-T-01）：GitHub 那条路注入假 fetch，本地路径那条直接写目录。
+ * 测试绝不联网（NFR-T-01）：GitHub 那条路注入假 gitExec（2026-12 起抓取走
+ * git 部分检出），本地路径那条直接写目录。
  */
 
-/** 假 GitHub：一张 `路径 → 内容` 的表，按 contents/raw 两个协议来假装。 */
-function fakeGithub(files: Record<string, string>): typeof fetch {
-  return (async (input: string | URL | Request): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const names = new Map<string, { type: 'file' | 'dir'; path: string; size: number }>()
-      for (const path of Object.keys(files)) {
-        if (dir !== '' && !path.startsWith(`${dir}/`)) continue
-        const rest = dir === '' ? path : path.slice(dir.length + 1)
-        const [head, ...tail] = rest.split('/')
-        if (!head) continue
-        const full = dir === '' ? head : `${dir}/${head}`
-        if (tail.length > 0) names.set(head, { type: 'dir', path: full, size: 0 })
-        else {
-          names.set(head, {
-            type: 'file',
-            path: full,
-            size: Buffer.byteLength(files[path]!, 'utf8'),
-          })
-        }
-      }
-      const entries = [...names.entries()].map(([name, e]) => ({
-        name,
-        path: e.path,
-        type: e.type,
-        ...(e.type === 'file'
-          ? { size: e.size, download_url: `https://raw.githubusercontent.com/o/r/main/${e.path}` }
-          : {}),
-      }))
-      return new Response(JSON.stringify(entries), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+/**
+ * 假 gitExec：把 sparse-checkout 的产物**造**到临时目录里（`dir` 参数是允许的
+ * 目标目录——别的目录不造，模拟"仓库里没有它"）。
+ */
+function fakeGitCheckout(
+  files: Record<string, string>,
+  dir: string,
+): (args: readonly string[]) => Promise<void> {
+  let tmp: string | null = null
+  const exec = async (args: readonly string[]): Promise<void> => {
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      if (content === undefined) return new Response('not found', { status: 404 })
-      return new Response(content, { status: 200 })
+    if (tmp === null) return
+    const isSet = args.includes('sparse-checkout')
+    const targetDir = isSet ? args[args.length - 1]! : ''
+    if (targetDir !== dir) return
+    const base = join(tmp, targetDir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(base, rel)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-    return new Response('not found', { status: 404 })
-  }) as typeof fetch
+  }
+  return exec
 }
 
 const PACKAGE = {
-  'agents/writer/agent.json': '{"name":"写作员"}',
-  'agents/writer/instructions.md': '你是写作员。',
-  'agents/writer/skills/plan/SKILL.md': '# 计划\n\n先搭骨架再填肉。',
-  'agents/writer/skills/plan/template.md': '模板',
-  'agents/writer/scripts/run.sh': 'echo hi',
-  'agents/writer/memory.jsonl': '{"seq":1,"at":1,"op":"put","id":"x","value":"别人的记忆"}',
+  // 键是**相对目标目录**（agents/writer）——fakeGitCheckout 在检出目录下造它们
+  'agent.json': '{"name":"写作员"}',
+  'instructions.md': '你是写作员。',
+  'skills/plan/SKILL.md': '# 计划\n\n先搭骨架再填肉。',
+  'skills/plan/template.md': '模板',
+  'scripts/run.sh': 'echo hi',
+  'memory.jsonl': '{"seq":1,"at":1,"op":"put","id":"x","value":"别人的记忆"}',
 }
 
 async function withDaemon<T>(fn: (url: string, dir: string) => Promise<T>): Promise<T> {
@@ -85,7 +70,7 @@ async function withDaemon<T>(fn: (url: string, dir: string) => Promise<T>): Prom
     fsync: false,
     workRoot: join(dir, 'work'),
     skillsRoot: join(dir, 'skills'),
-    fetchImpl: fakeGithub(PACKAGE),
+    gitExec: fakeGitCheckout(PACKAGE, 'agents/writer'),
     backend: {
       key: 'claude',
       protocol: 'stream-json',

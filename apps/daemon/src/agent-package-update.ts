@@ -29,6 +29,7 @@ import {
   SkillSourceError,
   type ResolvedTree,
   type ResolveDeps,
+  type GitExec,
 } from '@agentdeck/skill-source'
 
 /** 更新专用错误：没装过实体包 / 来源读不到。与取包那套错误分开（语义不同）。 */
@@ -183,7 +184,7 @@ export async function checkAgentPackageUpdate(input: {
     tree =
       ref.source.kind === 'url'
         ? await resolveGithubTree(ref.source.value, {
-            ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+            ...(deps.gitExec ? { gitExec: deps.gitExec } : {}),
             ...(deps.githubToken !== undefined && deps.githubToken !== null
               ? { githubToken: deps.githubToken }
               : {}),

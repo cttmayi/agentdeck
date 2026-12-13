@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -22,34 +22,31 @@ import {
  *
  * ⚠️ 不联网（NFR-T-01）：用一个按协议假装的假 GitHub（contents + raw）。
  */
-function fakeGithub(files: Record<string, string>): typeof fetch {
-  return (async (input: string | URL | Request): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const entries = Object.keys(files)
-        .filter((p) => (dir === '' ? true : p.startsWith(`${dir}/`)))
-        .filter((p) => !(dir === '' ? p : p.slice(dir.length + 1)).includes('/'))
-        .map((p) => ({
-          name: p.split('/').pop(),
-          path: p,
-          type: 'file',
-          size: Buffer.byteLength(files[p]!, 'utf8'),
-          download_url: `https://raw.githubusercontent.com/o/r/main/${p}`,
-        }))
-      return new Response(JSON.stringify(entries), { status: 200 })
+/**
+ * 假 gitExec（2026-12 起 GitHub 抓取走 git 部分检出）：把 sparse-checkout 的
+ * 产物**造**到临时目录里。键是**相对目标目录**的路径。
+ */
+function fakeGitCheckout(files: Record<string, string>) {
+  let tmp: string | null = null
+  const exec = async (args: readonly string[]): Promise<void> => {
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      if (content === undefined) return new Response('no', { status: 404 })
-      return new Response(content, { status: 200 })
+    if (tmp === null) return
+    const isSet = args.includes('sparse-checkout')
+    const dir = isSet ? args[args.length - 1]! : ''
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(base, rel)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-    return new Response('unexpected', { status: 500 })
-  }) as typeof fetch
+  }
+  return exec
 }
+
 
 describe('远端目录：手动装的技能（本地层）', () => {
   test('★ 装一条：文件落进本地层、索引里标 `manual`，且**不碰同步目录**', async () => {
@@ -60,9 +57,9 @@ describe('远端目录：手动装的技能（本地层）', () => {
       // 同步目录里先有一条（用来证明这条不碰它）
       await writeFile(join(root, 'placeholder'), '', 'utf8')
 
-      const fetchImpl = fakeGithub({
-        'skills/foo/SKILL.md': '---\nname: foo\n---\n\n正文',
-        'skills/foo/extra.md': '补充',
+      const gitExec = fakeGitCheckout({
+        'SKILL.md': '---\nname: foo\n---\n\n正文',
+        'extra.md': '补充',
       })
       const item = await installLocalSkill(localDir, {
         url: 'https://github.com/o/r/tree/main/skills/foo',
@@ -70,7 +67,7 @@ describe('远端目录：手动装的技能（本地层）', () => {
         summary: '一句话',
         needs: '还得配个 key',
         takenNames: new Set(),
-        fetchImpl,
+        gitExec,
       })
 
       assert.equal(item.name, 'foo')
@@ -104,14 +101,14 @@ describe('远端目录：手动装的技能（本地层）', () => {
     const root = await makeTempDir('local-skills-conflict')
     const localDir = join(root, 'catalog-skills-local')
     try {
-      const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+      const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
       // 「同步目录里已经有了」这种情况由调用方把 name 传进来（`takenNames`）
       await assert.rejects(
         () =>
           installLocalSkill(localDir, {
             url: 'https://github.com/o/r/tree/main/skills/foo',
             takenNames: new Set(['foo']),
-            fetchImpl,
+            gitExec,
           }),
         (err: unknown) => {
           assert.ok(err instanceof LocalSkillConflict)
@@ -131,11 +128,11 @@ describe('远端目录：手动装的技能（本地层）', () => {
     const root = await makeTempDir('local-skills-remove')
     const localDir = join(root, 'catalog-skills-local')
     try {
-      const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+      const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
       await installLocalSkill(localDir, {
         url: 'https://github.com/o/r/tree/main/skills/foo',
         takenNames: new Set(),
-        fetchImpl,
+        gitExec,
       })
       assert.equal(await uninstallLocalSkill(localDir, 'foo'), true)
       assert.deepEqual(await readdir(localDir), ['.sync.json'], '内容清掉、索引留着（空是真话）')
@@ -151,13 +148,13 @@ describe('远端目录：手动装的技能（本地层）', () => {
     const localDir = join(root, 'catalog-skills-local')
     try {
       // 目标目录里没有 SKILL.md ⇒ 取包规则会拒绝（与 daemon 装技能同一套）
-      const fetchImpl = fakeGithub({ 'skills/foo/readme.md': '不是技能' })
+      const gitExec = fakeGitCheckout({ 'readme.md': '不是技能' })
       await assert.rejects(
         () =>
           installLocalSkill(localDir, {
             url: 'https://github.com/o/r/tree/main/skills/foo',
             takenNames: new Set(),
-            fetchImpl,
+            gitExec,
           }),
         (err: unknown) => {
           const text = describeInstallError(err)

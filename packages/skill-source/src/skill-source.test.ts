@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   DEFAULT_GITHUB_PROXY,
@@ -40,86 +40,9 @@ import {
  * **② 边界不许松。** 这是 daemon 第一次对外发请求，主机白名单、跳转校验、
  *    限额都在这里，而且都必须是"不满足就拒绝"，不是"不满足就降级"。
  *
- * **③ 测试绝不联网。** 所有 GitHub 路径都注入假 fetch（NFR-T-01）。
+ * **③ 测试绝不联网。** 所有 GitHub 路径都注入假 gitExec（NFR-T-01）。
  */
 
-// ─────────────────────────────────────────────────────────────
-// 假 GitHub
-// ─────────────────────────────────────────────────────────────
-
-/**
- * 用一张 `路径 → 内容` 的表假装成 GitHub。
- *
- * 故意按**协议**来假装（contents API 返回目录列表、raw 返回内容），而不是
- * 按"我们的代码怎么调"来假装：前者能发现调用方式错了，后者只会为错误放行。
- */
-function fakeGithub(
-  files: Record<string, string>,
-  options: { status?: number; headers?: Record<string, string>; rawBase?: string } = {},
-): { impl: typeof fetch; calls: string[] } {
-  const calls: string[] = []
-  const rawBase = options.rawBase ?? 'https://raw.githubusercontent.com/o/r/main'
-
-  const impl = (async (input: string | URL | Request): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    calls.push(url)
-
-    if (options.status !== undefined) {
-      return new Response('{}', { status: options.status, headers: options.headers ?? {} })
-    }
-
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(
-      url,
-    )
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const names = new Map<string, { type: 'file' | 'dir'; path: string; size: number }>()
-      for (const path of Object.keys(files)) {
-        if (dir !== '' && !path.startsWith(`${dir}/`)) continue
-        const rest = dir === '' ? path : path.slice(dir.length + 1)
-        const [head, ...tail] = rest.split('/')
-        if (!head) continue
-        const full = dir === '' ? head : `${dir}/${head}`
-        if (tail.length > 0) names.set(head, { type: 'dir', path: full, size: 0 })
-        else
-          names.set(head, {
-            type: 'file',
-            path: full,
-            size: Buffer.byteLength(files[path]!, 'utf8'),
-          })
-      }
-      const entries = [...names.entries()].map(([name, e]) => ({
-        name,
-        path: e.path,
-        type: e.type,
-        ...(e.type === 'file'
-          ? { size: e.size, download_url: `${rawBase}/${e.path}` }
-          : {}),
-      }))
-      return new Response(JSON.stringify(entries), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    }
-
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      if (content === undefined) return new Response('not found', { status: 404 })
-      return new Response(content, {
-        status: 200,
-        headers: { 'content-length': String(Buffer.byteLength(content, 'utf8')) },
-      })
-    }
-
-    return new Response('unexpected url', { status: 500 })
-  }) as typeof fetch
-
-  return { impl, calls }
-}
-
-/** 建一个技能目录。`files` 是相对路径 → 内容。 */
 async function makeSkillDir(files: Record<string, string>): Promise<string> {
   const dir = await makeTempDir('skill-src')
   for (const [rel, content] of Object.entries(files)) {
@@ -128,6 +51,48 @@ async function makeSkillDir(files: Record<string, string>): Promise<string> {
     await writeFile(full, content, 'utf8')
   }
   return dir
+}
+
+// ─────────────────────────────────────────────────────────────
+// 假 git（2026-12 起 GitHub 抓取走 git 部分检出）
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 用一张 `相对目标目录的路径 → 内容` 的表假装 sparse-checkout 的结果。
+ *
+ * 故意按 **git 的调用序列**来假装（clone → sparse-checkout set → checkout），
+ * 而不是按"我们的代码怎么调"：clone 时记下临时目录，set 时在
+ * `临时目录/目标目录` 下造出文件——这样 resolve 后读的是**真实文件**，
+ * 与真实 git 检出的产物同一形态（可执行位也真 chmod）。
+ */
+function fakeGitCheckout(
+  files: Record<string, string>,
+  options: { executable?: string[] } = {},
+): { exec: (args: readonly string[], timeoutMs: number) => Promise<void>; calls: string[] } {
+  const calls: string[] = []
+  let tmp: string | null = null
+  let placed = false
+  const exec = async (args: readonly string[]): Promise<void> => {
+    calls.push(args.join(' '))
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
+    }
+    if (tmp === null || placed) return
+    const isSet = args.includes('sparse-checkout')
+    // 仓库根（无 set）时文件直接落在临时目录根
+    const dir = isSet ? args[args.length - 1]! : ''
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(base, rel)
+      await mkdir(dirname(full), { recursive: true })
+      await writeFile(full, text)
+      if (options.executable?.includes(rel)) await chmod(full, 0o755)
+    }
+    placed = true
+  }
+  return { exec, calls }
 }
 
 async function expectSourceError(
@@ -526,175 +491,187 @@ describe('GitHub 链接解析', () => {
 // GitHub 解析（假 fetch）
 // ─────────────────────────────────────────────────────────────
 
-describe('来源：GitHub（注入假 fetch，不联网）', () => {
+describe('来源：GitHub（git 部分检出，注入假 gitExec，不联网）', () => {
   test('★ tree 链接：SKILL.md 与子目录里的支持文件都装上', async () => {
-    const gh = fakeGithub({
-      'skills/foo/SKILL.md': '# foo 技能',
-      'skills/foo/reference.md': '参考',
-      'skills/foo/scripts/run.sh': 'echo hi',
-      'skills/bar/SKILL.md': '# 另一个技能',
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# foo 技能',
+      'reference.md': '参考',
+      'scripts/run.sh': 'echo hi',
     })
-    try {
-      const r = await resolveGithubUrl(
-        'https://github.com/o/r/tree/main/skills/foo',
-        {},
-        { fetchImpl: gh.impl },
-      )
-      assert.equal(r.body, '# foo 技能')
-      assert.equal(r.name, 'foo')
-      assert.equal(r.files['reference.md'], '参考')
-      assert.equal(r.files['scripts/run.sh'], 'echo hi')
-      // ★ 别的技能不能被顺手装进来
-      assert.equal(Object.keys(r.files).some((p) => p.includes('bar')), false)
-      assert.equal(r.sourceRef, 'github:o/r@main:skills/foo')
-    } finally {
-      // 这条用例不需要磁盘（内容全在假 GitHub 里），所以什么都不用清。
-      //
-      // ⚠️ 这里曾经写过 `cleanup(tmpdir())`——它会递归删掉操作系统的临时目录。
-      //    永远不要对 `tmpdir()` 本身做 recursive rm。
-      assert.equal(gh.calls.length > 0, true)
-    }
+    const r = await resolveGithubUrl('https://github.com/o/r/tree/main/skills/foo', {}, { gitExec: gh.exec })
+    assert.equal(r.body, '# foo 技能')
+    assert.equal(r.name, 'foo')
+    assert.equal(r.files['reference.md'], '参考')
+    assert.equal(r.files['scripts/run.sh'], 'echo hi')
+    assert.equal(r.sourceRef, 'github:o/r@main:skills/foo')
+    // clone 只下目标目录（sparse-checkout set skills/foo），不碰仓库其余部分
+    assert.equal(gh.calls.some((c) => c.includes('sparse-checkout set skills/foo')), true)
   })
 
   test('★ 目录里没有 SKILL.md ⇒ 拒绝，并列出目录内容', async () => {
-    const gh = fakeGithub({ 'skills/foo/README.md': '不是技能' })
+    const gh = fakeGitCheckout({ 'README.md': '不是技能' })
     const err = await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r/tree/main/skills/foo', {}, { fetchImpl: gh.impl }),
+      () => resolveGithubUrl('https://github.com/o/r/tree/main/skills/foo', {}, { gitExec: gh.exec }),
       'missing_skill_md',
     )
     assert.match(err.detail ?? '', /README\.md/)
   })
 
-  test('★ 404 ⇒ not_found，并提示可能的原因（含分支名带斜杠）', async () => {
-    const gh = fakeGithub({}, { status: 404 })
-    const err = await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r/tree/main/nope', {}, { fetchImpl: gh.impl }),
-      'not_found',
-    )
-    assert.match(err.detail ?? '', /斜杠/)
-  })
-
-  test('★ 匿名限额用完 ⇒ 专门的错误码与可操作建议', async () => {
-    const gh = fakeGithub({}, {
-      status: 403,
-      headers: { 'x-ratelimit-remaining': '0' },
-    })
-    const err = await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r/tree/main/x', {}, { fetchImpl: gh.impl }),
-      'github_rate_limited',
-    )
-    assert.match(err.detail ?? '', /AGENTDECK_GITHUB_TOKEN/)
-  })
-
-  test('★ 跳转到白名单之外 ⇒ 拒绝（白名单不能靠第一跳就完事）', async () => {
-    // 这是这组里最要紧的一条：一个 302 就能把"只允许 GitHub"变成一句空话
-    const impl = (async (): Promise<Response> =>
-      new Response(null, {
-        status: 302,
-        headers: { location: 'https://evil.example.com/payload' },
-      })) as typeof fetch
-    const err = await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r/tree/main/x', {}, { fetchImpl: impl }),
-      'blocked_host',
-    )
-    assert.match(err.message, /跳转/)
-  })
-
-  test('★ 响应体超过上限 ⇒ 拒绝（不把内存吃光）', async () => {
-    const impl = (async (): Promise<Response> =>
-      new Response('{}', {
-        status: 200,
-        headers: { 'content-length': String(64 * 1024 * 1024) },
-      })) as typeof fetch
-    await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r/tree/main/x', {}, { fetchImpl: impl }),
-      'too_large',
-    )
-  })
-
   test('★ blob 链接指向的不是 SKILL.md ⇒ 说清它指向了什么', async () => {
-    const gh = fakeGithub({ 'skills/foo/reference.md': 'x' })
     const err = await expectSourceError(
       () =>
-        resolveGithubUrl(
-          'https://github.com/o/r/blob/main/skills/foo/reference.md',
-          {},
-          { fetchImpl: gh.impl },
-        ),
+        resolveGithubUrl('https://github.com/o/r/blob/main/skills/foo/reference.md', {}, {
+          gitExec: fakeGitCheckout({}).exec,
+        }),
       'unsupported_url',
     )
     assert.match(err.message, /reference\.md/)
   })
 
   test('★ blob 链接指向 SKILL.md ⇒ 按所在目录解析，支持文件一起装', async () => {
-    const gh = fakeGithub({
-      'skills/foo/SKILL.md': '# 正文',
-      'skills/foo/extra.md': '额外的',
-    })
-    const r = await resolveGithubUrl(
-      'https://github.com/o/r/blob/main/skills/foo/SKILL.md',
-      {},
-      { fetchImpl: gh.impl },
-    )
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文', 'extra.md': '额外的' })
+    const r = await resolveGithubUrl('https://github.com/o/r/blob/main/skills/foo/SKILL.md', {}, { gitExec: gh.exec })
     assert.equal(r.body, '# 正文')
     assert.equal(r.files['extra.md'], '额外的', 'blob 链接也要能把支持文件带上')
   })
 
   test('★ Raw 链接同样按所在目录解析（Raw 按钮复制出来的就是它）', async () => {
-    const gh = fakeGithub({
-      'skills/foo/SKILL.md': '# 正文',
-      'skills/foo/extra.md': '额外的',
-    })
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文', 'extra.md': '额外的' })
     const r = await resolveGithubUrl(
       'https://raw.githubusercontent.com/o/r/main/skills/foo/SKILL.md',
       {},
-      { fetchImpl: gh.impl },
+      { gitExec: gh.exec },
     )
     assert.equal(r.body, '# 正文')
     assert.equal(r.files['extra.md'], '额外的')
   })
 
   test('★ 仓库根没有 SKILL.md ⇒ 拒绝', async () => {
-    const gh = fakeGithub({ 'README.md': 'x', 'src/a.ts': 'y' })
+    const gh = fakeGitCheckout({ 'README.md': 'x', 'src/a.ts': 'y' })
     const err = await expectSourceError(
-      () => resolveGithubUrl('https://github.com/o/r', {}, { fetchImpl: gh.impl }),
+      () => resolveGithubUrl('https://github.com/o/r', {}, { gitExec: gh.exec }),
       'missing_skill_md',
     )
     assert.match(err.message, /仓库根/)
   })
 
   test('支持文件里的二进制被明确跳过', async () => {
-    // 假 fetch 只能给文本，所以用 NUL 字符模拟二进制内容
-    const gh = fakeGithub({
-      'skills/foo/SKILL.md': '# 正文',
-      'skills/foo/blob.bin': '\u0000binary',
-    })
-    const r = await resolveGithubUrl(
-      'https://github.com/o/r/tree/main/skills/foo',
-      {},
-      { fetchImpl: gh.impl },
-    )
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文', 'blob.bin': '\u0000binary' })
+    const r = await resolveGithubUrl('https://github.com/o/r/tree/main/skills/foo', {}, { gitExec: gh.exec })
     assert.equal(r.files['blob.bin'], undefined)
     assert.equal(r.ignored.some((i) => /二进制/.test(i.reason)), true)
   })
 
   test('★ 深目录不再有上限（分批第 186 批：使用者要求移除深度规则）', async () => {
-    const gh = fakeGithub({
-      'd/SKILL.md': '# 正文',
-      'd/references/a/b/c/d/e/f/g/h/i/deep.md': '深一点也该收',
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# 正文',
+      'references/a/b/c/d/e/f/g/h/i/deep.md': '深一点也该收',
     })
-    const r = await resolveGithubUrl('https://github.com/o/r/tree/main/d', {}, { fetchImpl: gh.impl })
+    const r = await resolveGithubUrl('https://github.com/o/r/tree/main/d', {}, { gitExec: gh.exec })
     assert.equal(
       r.included.some((f) => JSON.stringify(f).includes('deep.md')),
       true,
       '已经没有深度上限了 ⇒ 再深的文件也要收下来',
     )
   })
+
+  test('★ git 命令失败 ⇒ git_failed，并提示需要本机 git', async () => {
+    const exec = async () => {
+      throw new SkillSourceError(
+        'git_failed',
+        'git 命令失败（exit 1）：git clone …',
+        '需要本机装有 git（GitHub 安装走 git 部分检出）。',
+      )
+    }
+    const err = await expectSourceError(
+      () => resolveGithubUrl('https://github.com/o/r/tree/main/d', {}, { gitExec: exec }),
+      'git_failed',
+    )
+    assert.match(err.detail ?? '', /需要本机装有 git/)
+  })
+
+  test('★ git 卡住 ⇒ 总超时到点报 timeout，不无限挂（使用者拍板）', async () => {
+    const exec = async () => {
+      await new Promise((_, reject) => {
+        setTimeout(() => {
+          reject(new SkillSourceError('timeout', 'git 命令超过 60 秒还没完成，已停止。'))
+        }, 60)
+      })
+    }
+    const err = await expectSourceError(
+      () => resolveGithubUrl('https://github.com/o/r/tree/main/d', {}, { gitExec: exec, treeTimeoutMs: 60 }),
+      'timeout',
+    )
+    assert.match(err.message, /git 命令/)
+  })
+
+  test('★ 私有仓库令牌经 git extraHeader 传给 git', async () => {
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 正文' })
+    await resolveGithubUrl('https://github.com/o/r/tree/main/d', {}, { gitExec: gh.exec, githubToken: 'tok123' })
+    assert.equal(gh.calls.some((c) => c.includes('http.extraHeader=Authorization: Bearer tok123')), true)
+  })
 })
 
 // ─────────────────────────────────────────────────────────────
-// 远端目录条目
+// 通用目录抓取（实体包）
 // ─────────────────────────────────────────────────────────────
+
+describe('★ resolveGithubTree：实体包（git 部分检出）', () => {
+  test('★ tree 链接取实体包：目录递归、二进制跳过、可执行位真实保留', async () => {
+    const gh = fakeGitCheckout(
+      {
+        'agent.json': '{"name":"A"}',
+        'instructions.md': '指令',
+        'skills/plan/SKILL.md': '# 计划',
+        'skills/plan/run.sh': 'echo hi',
+        'skills/plan/blob.bin': '\u0000bin',
+      },
+      { executable: ['skills/plan/run.sh'] },
+    )
+    const r = await resolveGithubTree('https://github.com/o/r/tree/main/agents/w/A', { gitExec: gh.exec })
+    assert.equal(r.files['agent.json'], '{"name":"A"}')
+    assert.equal(r.files['instructions.md'], '指令')
+    assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
+    assert.equal(r.files['skills/plan/run.sh'], 'echo hi')
+    assert.equal(r.files['skills/plan/blob.bin'], undefined, '二进制跳过、不进 files')
+    assert.equal(r.ignored.some((i) => /二进制/.test(i.reason)), true)
+    // ★ git 检出保留 mode ⇒ 可执行位是真实 stat 到的（不再需要扩展名兜底）
+    assert.deepEqual(r.executable, ['skills/plan/run.sh'])
+    assert.equal(r.sourceRef, 'github:o/r@main:agents/w/A')
+    assert.equal(r.resolvedFrom, 'o/r@main:agents/w/A')
+  })
+
+  test('★ 仓库根即实体包（无需 sparse-checkout set）', async () => {
+    const gh = fakeGitCheckout({ 'agent.json': '{"name":"A"}', 'instructions.md': '指令' })
+    const r = await resolveGithubTree('https://github.com/o/r', { gitExec: gh.exec })
+    assert.equal(r.files['agent.json'], '{"name":"A"}')
+    assert.equal(gh.calls.some((c) => c.includes('sparse-checkout set')), false)
+  })
+
+  test('★ git 失败 ⇒ git_failed', async () => {
+    const exec = async () => {
+      throw new SkillSourceError('git_failed', 'git 命令失败（exit 1）：git clone …', '需要本机装有 git（GitHub 安装走 git 部分检出）。')
+    }
+    await expectSourceError(
+      () => resolveGithubTree('https://github.com/o/r/tree/main/agents/w/A', { gitExec: exec }),
+      'git_failed',
+    )
+  })
+
+  test('★ 超时到点报 timeout', async () => {
+    const exec = async () => {
+      await new Promise((_, reject) => {
+        setTimeout(() => {
+          reject(new SkillSourceError('timeout', 'git 命令超过 60 秒还没完成，已停止。'))
+        }, 60)
+      })
+    }
+    await expectSourceError(
+      () => resolveGithubTree('https://github.com/o/r/tree/main/agents/w/A', { gitExec: exec, treeTimeoutMs: 60 }),
+      'timeout',
+    )
+  })
+})
 
 describe('来源：远端目录条目', () => {
   test('★ body 就是 SKILL.md 的内容', () => {
@@ -755,7 +732,7 @@ describe('来源：远端目录条目', () => {
 describe('统一入口', () => {
   test('三种来源都能通过同一个入口解析', async () => {
     const dir = await makeSkillDir({ 'SKILL.md': '# 本地' })
-    const gh = fakeGithub({ 'd/SKILL.md': '# 远端仓库' })
+    const gh = fakeGitCheckout({ 'SKILL.md': '# 远端仓库' })
     try {
       const fromPath = await resolveSkillSource({ kind: 'path', path: dir })
       assert.equal(fromPath.body, '# 本地')
@@ -763,7 +740,7 @@ describe('统一入口', () => {
       const fromUrl = await resolveSkillSource(
         { kind: 'url', url: 'https://github.com/o/r/tree/main/d' },
         {},
-        { fetchImpl: gh.impl },
+        { gitExec: gh.exec },
       )
       assert.equal(fromUrl.body, '# 远端仓库')
 
@@ -780,70 +757,11 @@ describe('统一入口', () => {
   })
 })
 
-/**
- * 一个"加速器"的假实现：把 `<base>/<原地址>` 还原成原地址，并**把收到的请求头记下来**。
- *
- * 记请求头是这几条用例的重点：**走代理时不许把 token 交给它**。
- */
-function fakeProxyGithub(
-  files: Record<string, string>,
-  proxyBase = 'https://gh-proxy.org',
-): { impl: typeof fetch; seen: Array<{ url: string; authorization: string | null }> } {
-  const seen: Array<{ url: string; authorization: string | null }> = []
 
-  const serve = (url: string): Response => {
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      if (content === undefined) return new Response('not found', { status: 404 })
-      return new Response(content, {
-        status: 200,
-        headers: { 'content-length': String(Buffer.byteLength(content, 'utf8')) },
-      })
-    }
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const names = new Map<string, { path: string; isDir: boolean }>()
-      for (const path of Object.keys(files)) {
-        if (dir !== '' && !path.startsWith(`${dir}/`)) continue
-        const rest = dir === '' ? path : path.slice(dir.length + 1)
-        const [head, ...tail] = rest.split('/')
-        if (!head) continue
-        names.set(head, { path: dir === '' ? head : `${dir}/${head}`, isDir: tail.length > 0 })
-      }
-      const entries = [...names.entries()].map(([name, e]) => ({
-        name,
-        path: e.path,
-        type: e.isDir ? 'dir' : 'file',
-        ...(e.isDir
-          ? {}
-          : {
-              size: Buffer.byteLength(files[e.path] ?? '', 'utf8'),
-              download_url: `https://raw.githubusercontent.com/o/r/main/${e.path}`,
-            }),
-      }))
-      return new Response(JSON.stringify(entries), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    }
-    return new Response('unexpected url', { status: 500 })
-  }
-
-  const impl = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const authorization = new Headers((init?.headers ?? {}) as Record<string, string>).get('authorization')
-    seen.push({ url, authorization })
-    if (!url.startsWith(`${proxyBase}/https://`)) {
-      return new Response(`没走代理：${url}`, { status: 502 })
-    }
-    return serve(url.slice(proxyBase.length + 1))
-  }) as typeof fetch
-
-  return { impl, seen }
-}
+// ─────────────────────────────────────────────────────────────
+// 本地实体包（resolveLocalTree——智能体包那条路；GitHub 实体包见上面的
+//「resolveGithubTree：实体包（git 部分检出）」describe）
+// ─────────────────────────────────────────────────────────────
 
 describe('★ GitHub 加速器（可选；第三方，默认不用）', () => {
   test('改写规则：只代理 GitHub 自己的主机，且**不带凭证**', () => {
@@ -874,73 +792,6 @@ describe('★ GitHub 加速器（可选；第三方，默认不用）', () => {
     assert.throws(() => parseGithubProxy('http://gh-proxy.org'), /https/)
     assert.throws(() => parseGithubProxy('https://raw.githubusercontent.com'), /GitHub 自己/)
     assert.throws(() => parseGithubProxy('不是 URL'), /合法的 URL/)
-  })
-
-  test('★★ 走代理装技能：请求都发给代理，而且**一个 authorization 都不带**', async () => {
-    const files = { 'skills/foo/SKILL.md': '# 正文', 'skills/foo/extra.md': '补充' }
-    const proxy = fakeProxyGithub(files)
-
-    const resolved = await resolveGithubUrl(
-      'https://github.com/o/r/tree/main/skills/foo',
-      {},
-      {
-        fetchImpl: proxy.impl,
-        // ⚠️ 故意塞一个 token：它**绝不该**出现在发给代理的请求里
-        githubToken: 'secret-token-must-not-leak',
-        githubProxy: 'https://gh-proxy.org',
-      },
-    )
-
-    assert.equal(resolved.body, '# 正文')
-    assert.ok(proxy.seen.length > 0)
-    for (const req of proxy.seen) {
-      assert.ok(req.url.startsWith('https://gh-proxy.org/https://'), `请求该发给代理：${req.url}`)
-      assert.equal(
-        req.authorization,
-        null,
-        '★ 凭证不许交给第三方：代理自己带凭证，我们的 token 没理由给它看',
-      )
-    }
-  })
-
-  test('★ 直连时照旧带 token（"不带"是走代理才有的规矩，不是一律去掉）', async () => {
-    const seen: Array<string | null> = []
-    // 直连用的假 GitHub（**不要求**代理前缀——那正是这条用例在验的事）
-    const inner = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
-    const impl = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      seen.push(new Headers((init?.headers ?? {}) as Record<string, string>).get('authorization'))
-      return inner.impl(input as string, init)
-    }) as typeof fetch
-
-    await resolveGithubUrl(
-      'https://github.com/o/r/tree/main/skills/foo',
-      {},
-      { fetchImpl: impl, githubToken: 'token-abc' },
-    )
-
-    assert.ok(seen.length > 0)
-    assert.ok(
-      seen.every((h) => h === 'Bearer token-abc'),
-      `直连时该带上 token，实际：${JSON.stringify(seen)}`,
-    )
-  })
-
-  test('★ 配了加速器也不放行其它主机：跳转到白名单外照样被挡', async () => {
-    const impl = (async (): Promise<Response> =>
-      new Response('', {
-        status: 302,
-        headers: { location: 'https://evil.example.com/payload' },
-      })) as typeof fetch
-
-    await assert.rejects(
-      () =>
-        resolveGithubUrl(
-          'https://github.com/o/r/tree/main/skills/foo',
-          {},
-          { fetchImpl: impl, githubProxy: 'https://gh-proxy.org' },
-        ),
-      /白名单/,
-    )
   })
 })
 
@@ -993,29 +844,29 @@ describe('★ 清单声明的 include / exclude（"哪些文件是必须的"由�
     assert.equal(matchingExclude('docs/a.png', ['docs/**']), 'docs/**', '别的文件照常排除')
   })
 
-  test('★ 抓取时**在下载之前**剪枝：被排除的文件一个字节都不下、且逐个记进 ignored', async () => {
-    // ⚠️ 键是**仓库相对**路径（假 GitHub 按它过滤目录）——目标目录是 skills/foo
-    const files = {
-      'skills/foo/SKILL.md': '# 正文',
-      'skills/foo/references/a.md': '参考',
-      'skills/foo/assets/big.png': 'x'.repeat(200_000),
-      'skills/foo/docs/readme/hero.md': 'README 图说明',
-      'skills/foo/scripts/verify-output/out.png': 'y'.repeat(400_000),
-    }
-    const gh = fakeGithub(files)
+  test('★ 抓取后**本地剪枝**：被排除的文件不进库、且逐个记进 ignored', async () => {
+    // ★ 2026-12（git 部分检出）：git 只能目录级下载，include/exclude 变成**下载后
+    //   本地剪枝**——收的文件集合与 HTTP 路一致，代价是没被排除的目录也下了
+    //   （使用者选"共 code"时已知并接受：不再有"一个字节都不下"的承诺）。
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# 正文',
+      'references/a.md': '参考',
+      'assets/big.png': 'x'.repeat(200_000),
+      'docs/readme/hero.md': 'README 图说明',
+      'scripts/verify-output/out.png': 'y'.repeat(400_000),
+    })
     const resolved = await resolveGithubUrl(
       'https://github.com/o/r/tree/main/skills/foo',
       {},
-      { fetchImpl: gh.impl, filter: { exclude: ['docs/**', 'scripts/verify-output/**', 'assets/*.png'] } },
+      { gitExec: gh.exec, filter: { exclude: ['docs/**', 'scripts/verify-output/**', 'assets/*.png'] } },
     )
 
     // 装进来的：只剩该留的
     assert.equal(resolved.body, '# 正文')
     assert.deepEqual(Object.keys(resolved.files), ['references/a.md'])
-    // ★ 结构化记下"被清单排除的"（要一路传到界面上）。
-    //   ⚠️ 目录图案（`docs/**`）是在**目录那一层**剪掉的，所以记下来的是 `docs/`
-    //   而不是它里面的每个文件——这更好：少跑一趟列目录，报出来也更清楚
-    //   （"整目录排除了"比"跳过了 12 个文件"更接近维护者写的声明）。
+    // ★ 结构化记下"被清单排除的"（要一路传到界面上）。目录图案（`docs/**`）在
+    //   目录那一层剪掉 ⇒ 记下来的是 `docs/`（"整目录排除了"比"跳过了 12 个文件"
+    //   更接近维护者写的声明）。
     assert.deepEqual(
       resolved.excluded.map((e) => e.path).sort(),
       ['assets/big.png', 'docs/', 'scripts/verify-output/'],
@@ -1026,33 +877,22 @@ describe('★ 清单声明的 include / exclude（"哪些文件是必须的"由�
       assert.ok(hit, `${path} 要出现在 ignored 里`)
       assert.match(hit.reason, /清单里排除了/, '原因要说清是清单声明的，不是抓取出错')
     }
-    // ★ 真正的判据：那三个文件**一次都没被请求**（不然 3.5 MB 的营销图还是白下）
-    assert.ok(
-      !gh.calls.some((u) => /big\.png|hero\.md|out\.png/.test(u)),
-      `被排除的文件不该被下载，实际请求：${gh.calls.join(' | ')}`,
-    )
   })
 
-  test('★ include 是白名单：只取列出的（SKILL.md 始终保留），且不相干的目录**连列都不列**', async () => {
-    const files = {
-      'skills/foo/SKILL.md': '# 正文',
-      'skills/foo/references/a.md': '参考',
-      'skills/foo/scripts/run.sh': 'echo',
-      'skills/foo/docs/readme/hero.md': '说明',
-    }
-    const gh = fakeGithub(files)
+  test('★ include 是白名单：只取列出的（SKILL.md 始终保留）', async () => {
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# 正文',
+      'references/a.md': '参考',
+      'scripts/run.sh': 'echo',
+      'docs/readme/hero.md': '说明',
+    })
     const resolved = await resolveGithubUrl(
       'https://github.com/o/r/tree/main/skills/foo',
       {},
-      { fetchImpl: gh.impl, filter: { include: ['references/**'] } },
+      { gitExec: gh.exec, filter: { include: ['references/**'] } },
     )
     assert.deepEqual(Object.keys(resolved.files), ['references/a.md'])
     assert.equal(resolved.body, '# 正文', 'SKILL.md 始终保留')
-    // 省调用：`docs`/`scripts` 不可能命中 include ⇒ 连它们的目录列表都不该请求
-    assert.ok(
-      !gh.calls.some((u) => u.includes('contents/docs') || u.includes('contents/scripts')),
-      `不相关的目录不该白跑一趟：${gh.calls.join(' | ')}`,
-    )
   })
 
   test('★ 图案形状校验：绝对路径、`..`、排除 SKILL.md 都当场拒绝', () => {
@@ -1064,99 +904,37 @@ describe('★ 清单声明的 include / exclude（"哪些文件是必须的"由�
   })
 })
 
-describe('★ 加速器的 403（分批第 182 批）', () => {
-  const tree = {
-    tree: [{ path: 'SKILL.md', type: 'blob', size: 10, download_url: 'https://raw.githubusercontent.com/o/r/main/SKILL.md' }],
-  }
-  const ratelimited = () =>
-    new Response('rate', { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
-
-  test('★★★ 走加速器时 403 会**重试**（它在轮换凭证：这一次 0、下一次可能是好的）', async () => {
-    let calls = 0
-    const fetchImpl = (async () => {
-      calls += 1
-      return ratelimited()
-    }) as unknown as typeof fetch
-    // 一直 403 ⇒ 最终仍然报限额，但**它试过不止一次**（直连时只会有 1 次，见下一条）
-    await assert.rejects(
-      () =>
-        resolveSkillSource(
-          { kind: 'url', url: 'https://github.com/o/r' },
-          {},
-          { fetchImpl, githubProxy: 'https://gh-proxy.org' },
-        ),
-      (err: Error) => /访问次数用完/.test(err.message),
-    )
-    assert.equal(calls >= 3, true, `走加速器时要重试（实际请求 ${String(calls)} 次）`)
-  })
-
-  test('★★ 直连时 403 + remaining=0 ⇒ 直接报限额（本机 IP 的真限额，重试只会白等）', async () => {
-    const fetchImpl = (async () => ratelimited()) as unknown as typeof fetch
-    await assert.rejects(
-      () => resolveSkillSource({ kind: 'url', url: 'https://github.com/o/r' }, {}, { fetchImpl }),
-      (err: Error) => /访问次数用完/.test(err.message),
-    )
-  })
-})
-
-describe('★ 支持文件超上限：跳过而不是整单失败（分批第 183 批）', () => {
-  test('★★★ 配图不再因体积被拒（分批第 186 批）；二进制仍然跳过', async () => {
+describe('★ 支持文件超上限：跳过而不是整单失败（分批第 183 批；git 路同样成立）', () => {
+  test('★★★ 配图不再因体积被拒；二进制仍然跳过', async () => {
     // 真缺陷回放：distilly 仓库里有个 docs/social-preview.png（859971 字节）⇒
     // 以前整次安装直接报「响应声明的长度是 859971 字节，超过上限 262145」。
-    const big = MAX_SUPPORT_FILE_BYTES + 600 * 1024
-    const gh = fakeGithub({ 'SKILL.md': '---\nname: with-assets\ndescription: 带配图\n---\n\n# x\n' })
-    // 在 contents 列表里加一张"声明 860 KB"的图，并让 raw 返回超限的 content-length
-    const impl = (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url.includes('/contents/docs')) {
-        return new Response(
-          JSON.stringify([
-            {
-              name: 'social-preview.png',
-              path: 'docs/social-preview.png',
-              type: 'file',
-              size: big,
-              download_url: 'https://raw.githubusercontent.com/o/r/main/docs/social-preview.png',
-            },
-          ]),
-          { status: 200 },
-        )
-      }
-      if (url.includes('/contents') && !url.endsWith('/contents')) {
-        // 根目录列表：补上 docs/ 这一栏
-        const res = await gh.impl(url)
-        const list = (await res.json()) as unknown[]
-        return new Response(
-          JSON.stringify([...list, { name: 'docs', path: 'docs', type: 'dir', size: 0 }]),
-          { status: 200 },
-        )
-      }
-      if (url.endsWith('social-preview.png')) {
-        // 真 PNG 头（含 NUL）⇒ `isProbablyText` 判它是二进制；体积规则已经没有了，
-        // 所以这条断言现在考的是"二进制进不了文本库"，不是"太大"
-        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]), {
-          status: 200,
-        })
-      }
-      return gh.impl(url)
-    }) as unknown as typeof fetch
-
-    const res = await resolveSkillSource({ kind: 'url', url: 'https://github.com/o/r' }, {}, { fetchImpl: impl })
-    // 统一入口回的是 `{body, files, name…}`（不是 `skillMd`）
-    assert.equal(res.body.includes('with-assets'), true, '技能本体要装上')
-    // 现在**没有体积规则**：这张图不会被"太大"拒掉；它进不了 `files` 是因为
-    // `isProbablyText` 判定它是二进制（技能库里存的是字符串，二进制存不下）。
-    assert.equal(
-      Object.keys(res.files).some((p) => p.includes('social-preview')),
-      false,
-      '二进制的配图不进技能（与体积无关）',
+    // 2026-12（git 部分检出）：git 下载后走本地收集，`collectLocal` 对支持文件
+    // 做同一句软跳过——这个语义不能因为换了抓取方式就回退。
+    const big = 'x'.repeat(MAX_SUPPORT_FILE_BYTES + 600 * 1024)
+    const gh = fakeGitCheckout({
+      'SKILL.md': '---\nname: with-assets\ndescription: 带配图\n---\n\n# x\n',
+      'docs/social-preview.png': '\u0000PNG 二进制内容（NUL 头）',
+      'big.txt': big,
+    })
+    const res = await resolveSkillSource(
+      { kind: 'url', url: 'https://github.com/o/r' },
+      {},
+      { gitExec: gh.exec },
     )
+    assert.equal(res.body.includes('with-assets'), true, '技能本体要装上')
+    // 超限的文本支持文件：跳过并记进 ignored（不挡整单）
+    assert.equal(Object.keys(res.files).some((p) => p.includes('big.txt')), false)
+    assert.equal(res.ignored.some((i) => i.path === 'big.txt' && /超过单文件上限/.test(i.reason)), true)
+    // 二进制配图：进不了技能（`isProbablyText` 判定是二进制，技能库存的是字符串）
+    assert.equal(Object.keys(res.files).some((p) => p.includes('social-preview')), false)
   })
 })
 
-describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；使用者定）', () => {
-  test('★★★ references/scripts/templates 无条件收；其它顶层目录**提及才收**，没提的不下并记下来', async () => {
-    const gh = fakeGithub({
+describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；git 路本地取舍）', () => {
+  test('★★★ references/scripts/templates 无条件收；其它顶层目录**提及才收**，没提的不收并记下来', async () => {
+    // ★ 2026-12（git 部分检出）：整目录下载后**本地**按 SKILL.md 取舍——收的文件
+    //   集合与 HTTP 路一致，代价是没提到的目录也下了（使用者已知并接受）。
+    const gh = fakeGitCheckout({
       'SKILL.md': '---\nname: gated\ndescription: 取舍夹具\n---\n\n# x\n\n流程见 prompts/flows。\n',
       'references/a.md': '参考',
       'scripts/run.sh': 'echo hi',
@@ -1167,9 +945,8 @@ describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；
     const r = await resolveGithubUrl(
       'https://github.com/o/r',
       {},
-      { fetchImpl: gh.impl, onlyMentionedTopDirs: true },
+      { gitExec: gh.exec, onlyMentionedTopDirs: true },
     )
-    // 统一入口回的是 `{body, files, ignored, ...}`（没有 `included`/`others`）
     const paths = Object.keys(r.files).join(' ')
     // 三个标准目录无条件在
     assert.match(paths, /references\/a\.md/)
@@ -1178,85 +955,16 @@ describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；
     // 提到过的 prompts 收
     assert.match(paths, /prompts\/flows\/create\.md/)
     // 没提到的 docs 不收，而且**如实记下来**（不许静默）
-    assert.equal(/docs\/social-preview/.test(paths), false, '没提到的目录不该下载')
+    assert.equal(/docs\/social-preview/.test(paths), false, '没提到的目录不该进库')
     assert.equal(
       r.ignored.some((i) => i.path.includes('docs') && /没有提到/.test(i.reason)),
       true,
-      '没下载的目录要出现在忽略清单里（不静默）',
+      '没进的目录要出现在忽略清单里（不静默）',
     )
-    // 一个字节都没为它发过请求
-    assert.equal(gh.calls.some((u) => u.includes('contents/docs')), false)
   })
 })
 
-// ─────────────────────────────────────────────────────────────
-// 通用目录抓取（resolveGithubTree / resolveLocalTree——智能体包那条路）
-// ─────────────────────────────────────────────────────────────
-
-describe('★ 通用目录抓取：不要求 SKILL.md（智能体包用）', () => {
-  test('★★★ 目录即实体：agent.json / instructions.md / skills/ 全部收，sourceRef 指回目录', async () => {
-    const gh = fakeGithub({
-      'agents/writer/agent.json': '{"name":"写作员"}',
-      'agents/writer/instructions.md': '你是写作员。',
-      'agents/writer/skills/plan/SKILL.md': '# 计划',
-      'agents/writer/skills/plan/template.md': '模板',
-      'agents/writer/scripts/run.sh': 'echo hi',
-    })
-    const r = await resolveGithubTree('https://github.com/o/r/tree/main/agents/writer', {
-      fetchImpl: gh.impl,
-    })
-    // 没有 SKILL.md 也照常取回（与 resolveGithubUrl 的分界就在这里）
-    assert.equal(r.files['agent.json'], '{"name":"写作员"}')
-    assert.equal(r.files['instructions.md'], '你是写作员。')
-    assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
-    assert.equal(r.files['skills/plan/template.md'], '模板')
-    // 脚本按扩展名兜底可执行（GitHub 不保留 mode，与技能那条路同一做法）
-    assert.deepEqual(r.executable, ['scripts/run.sh'])
-    assert.equal(r.sourceRef, 'github:o/r@main:agents/writer')
-    assert.deepEqual(r.topLevelNames, ['agent.json', 'instructions.md', 'skills', 'scripts'])
-    // 别的实体不能被顺手装进来
-    assert.equal(Object.keys(r.files).some((p) => p.includes('agents/reader')), false)
-  })
-
-  test('★ blob/raw 链接指向文件 ⇒ 拒绝（实体包是一个目录）', async () => {
-    const gh = fakeGithub({ 'agents/writer/agent.json': '{}' })
-    const err = await expectSourceError(
-      () =>
-        resolveGithubTree('https://github.com/o/r/blob/main/agents/writer/agent.json', {
-          fetchImpl: gh.impl,
-        }),
-      'unsupported_url',
-    )
-    assert.match(err.message, /目录/)
-  })
-
-  test('★ 二进制文件跳过并记入 ignored，其余照常（与技能那条路同一口径）', async () => {
-    const impl = (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url.includes('/contents/agents/bot')) {
-        return new Response(
-          JSON.stringify([
-            { name: 'agent.json', path: 'agents/bot/agent.json', type: 'file', size: 6, download_url: 'https://raw.githubusercontent.com/o/r/main/agents/bot/agent.json' },
-            { name: 'logo.png', path: 'agents/bot/logo.png', type: 'file', size: 4, download_url: 'https://raw.githubusercontent.com/o/r/main/agents/bot/logo.png' },
-          ]),
-          { status: 200 },
-        )
-      }
-      if (url.endsWith('logo.png')) {
-        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00]), { status: 200 })
-      }
-      return gh.impl(url)
-    }) as unknown as typeof fetch
-
-    const gh = fakeGithub({ 'agents/bot/agent.json': '{}' })
-    const r = await resolveGithubTree('https://github.com/o/r/tree/main/agents/bot', {
-      fetchImpl: impl,
-    })
-    assert.equal(r.files['agent.json'], '{}')
-    assert.equal(Object.keys(r.files).some((p) => p.includes('logo')), false)
-    assert.equal(r.ignored.some((i) => i.path === 'logo.png' && /二进制/.test(i.reason)), true)
-  })
-
+describe('★ 本地实体包（resolveLocalTree——智能体包那条路；GitHub 实体包见上面「resolveGithubTree：实体包（git 部分检出）」describe）', () => {
   test('★ 本地目录：全部文本文件 + stat 到的可执行位（D388 同一做法）', async () => {
     const dir = await makeTempDir('tree-local')
     const agentDir = join(dir, 'agents', 'writer')

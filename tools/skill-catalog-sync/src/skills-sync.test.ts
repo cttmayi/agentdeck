@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 
 import { resolveLocalPath } from '@agentdeck/skill-source'
@@ -16,76 +16,58 @@ import { readRecommendedManifest, syncRecommendedSkills } from './skills-sync.ts
  */
 
 /** 假 GitHub：contents 列目录 + raw 取文件 + commits 取版本。 */
-function fakeGithub(
+/**
+ * 假 GitHub（2026-12 起抓取走 git 部分检出）：`gitExec` 把 sparse-checkout 的
+ * 产物**造**到临时目录里（只造 `files` 里真实存在的目录——skills/gone 不存在
+ * 就不造，解析那关会如实报缺）；`commits` 只回版本号。`calls` 记录两种来源
+ * （exec 参数 + 版本号请求），复用窗口/断点测试靠它断言"这次没抓"。
+ */
+/**
+ * 假 GitHub（2026-12 起抓取走 git 部分检出）：`gitExec` 把 sparse-checkout 的
+ * 产物**造**到临时目录里（只造 `files` 里真实存在的目录——skills/gone 不存在
+ * 就不造，解析那关会如实报缺）；`commits` 只回版本号。`calls` 记录两种来源
+ * （exec 参数 + 版本号请求），复用窗口/断点测试靠它断言"这次没抓"。
+ */
+function fakeSync(
   files: Record<string, string>,
-  options: { rawBase?: string; commitsStatus?: number } = {},
-): { impl: typeof fetch; calls: string[] } {
+  options: { commitsStatus?: number } = {},
+): { gitExec: (args: readonly string[]) => Promise<void>; commits: typeof fetch; calls: string[] } {
   const calls: string[] = []
-  const rawBase = options.rawBase ?? 'https://raw.githubusercontent.com/o/r/main'
-
-  const impl = (async (input: string | URL | Request): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    calls.push(url)
-
-    const commits = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/commits/.exec(url)
-    if (commits) {
-      if (options.commitsStatus !== undefined && options.commitsStatus !== 200) {
-        return new Response('{}', { status: options.commitsStatus })
-      }
-      return new Response(JSON.stringify([{ sha: 'abc1234def5678' }]), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+  let tmp: string | null = null
+  const gitExec = async (args: readonly string[]): Promise<void> => {
+    calls.push(args.join(' '))
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(
-      url,
-    )
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const names = new Map<string, { type: 'file' | 'dir'; path: string; size: number }>()
-      for (const path of Object.keys(files)) {
-        if (dir !== '' && !path.startsWith(`${dir}/`)) continue
-        const rest = dir === '' ? path : path.slice(dir.length + 1)
-        const [head, ...tail] = rest.split('/')
-        if (!head) continue
-        const full = dir === '' ? head : `${dir}/${head}`
-        if (tail.length > 0) names.set(head, { type: 'dir', path: full, size: 0 })
-        else
-          names.set(head, {
-            type: 'file',
-            path: full,
-            size: Buffer.byteLength(files[path]!, 'utf8'),
-          })
-      }
-      const entries = [...names.entries()].map(([name, e]) => ({
-        name,
-        path: e.path,
-        type: e.type,
-        ...(e.type === 'file' ? { size: e.size, download_url: `${rawBase}/${e.path}` } : {}),
-      }))
-      return new Response(JSON.stringify(entries), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+    if (tmp === null) return
+    const dir = args.includes('sparse-checkout') ? args[args.length - 1]! : ''
+    // 只造 files 里真实存在的目录（dir='' 是仓库根——所有键都算）
+    if (dir !== '' && !Object.keys(files).some((p) => p.startsWith(`${dir}/`))) return
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      if (dir !== '' && !rel.startsWith(`${dir}/`)) continue
+      const rel2 = dir === '' ? rel : rel.slice(dir.length + 1)
+      const full = join(base, rel2)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      if (content === undefined) return new Response('not found', { status: 404 })
-      return new Response(content, {
-        status: 200,
-        headers: { 'content-length': String(Buffer.byteLength(content, 'utf8')) },
-      })
+  }
+  const commits = (async (input: string | URL | Request): Promise<Response> => {
+    calls.push(typeof input === 'string' ? input : String(input))
+    if (options.commitsStatus !== undefined && options.commitsStatus !== 200) {
+      return new Response('{}', { status: options.commitsStatus })
     }
-
-    return new Response('unexpected url', { status: 500 })
+    return new Response(JSON.stringify([{ sha: 'abc1234def5678' }]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
   }) as typeof fetch
-
-  return { impl, calls }
+  return { gitExec, commits, calls }
 }
+
+
 
 async function writeManifest(items: unknown[]): Promise<string> {
   const dir = await makeTempDir('sync-manifest')
@@ -129,7 +111,7 @@ describe('推荐清单：形状校验（坏清单要当场说清是哪一条坏�
 describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
   test('抓下来写进目录，索引里的 sourceRef 指回 GitHub（不是 remote:）', async () => {
     const skillsDir = join(await makeTempDir('sync-out'), 'catalog-skills')
-    const gh = fakeGithub({
+    const gh = fakeSync({
       'skills/foo/SKILL.md': '---\nname: foo\n---\n\n正文',
       'skills/foo/reference.md': '参考资料',
     })
@@ -137,7 +119,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       const report = await syncRecommendedSkills({
         manifestPath: await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')]),
         skillsDir,
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
       })
       assert.equal(report.failures.length, 0, JSON.stringify(report.failures))
       assert.equal(report.swapped, true)
@@ -201,23 +184,25 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     try {
       // 先放一份"上一次同步的结果"
       await writeFile(join(root, 'placeholder'), '', 'utf8')
-      const first = fakeGithub({ 'skills/foo/SKILL.md': '# 旧内容' })
+      const first = fakeSync({ 'skills/foo/SKILL.md': '# 旧内容' })
       await syncRecommendedSkills({
         manifestPath: await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')]),
         skillsDir,
-        fetchImpl: first.impl,
+        gitExec: first.gitExec,
+        fetchImpl: first.commits,
       })
       assert.match(await readFile(join(skillsDir, 'foo', 'SKILL.md'), 'utf8'), /旧内容/)
 
       // 这一次清单里多了一条**抓不到**的（上游把目录删了）
-      const gh = fakeGithub({ 'skills/foo/SKILL.md': '# 新内容' })
+      const gh = fakeSync({ 'skills/foo/SKILL.md': '# 新内容' })
       const report = await syncRecommendedSkills({
         manifestPath: await writeManifest([
           item('https://github.com/o/r/tree/main/skills/foo'),
           { ...item('https://github.com/o/r/tree/main/skills/gone'), name: '消失的技能' },
         ]),
         skillsDir,
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
         // ⚠️ 关掉复用窗口（0 = 不复用）：这条测的是"抓到了新内容、但因为有失败所以
         //    一个字都不替换"。如果让它复用，磁盘上那份"旧内容"是因为**没下载**而
         //    留在那儿的——断言照样绿，但守的东西已经换了。
@@ -251,11 +236,12 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     const root = await makeTempDir('sync-dry')
     const skillsDir = join(root, 'catalog-skills')
     try {
-      const gh = fakeGithub({ 'skills/foo/SKILL.md': '# 内容' })
+      const gh = fakeSync({ 'skills/foo/SKILL.md': '# 内容' })
       const report = await syncRecommendedSkills({
         manifestPath: await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')]),
         skillsDir,
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
         dryRun: true,
       })
       assert.equal(report.dryRun, true)
@@ -274,7 +260,7 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
   test('两条 name 撞车 ⇒ 失败（技能库按 name 唯一，装第二条会顶掉第一条）', async () => {
     const root = await makeTempDir('sync-clash')
     try {
-      const gh = fakeGithub({
+      const gh = fakeSync({
         'a/foo/SKILL.md': '# A',
         'b/foo/SKILL.md': '# B',
       })
@@ -284,7 +270,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
           item('https://github.com/o/r/tree/main/b/foo'),
         ]),
         skillsDir: join(root, 'catalog-skills'),
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
       })
       assert.equal(report.failures.length, 1)
       assert.match(report.failures[0]!.reason, /name/)
@@ -299,7 +286,7 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     const skillsDir = join(root, 'catalog-skills')
     try {
       // 清单 4 条：第 1 条抓不到，后面 3 条**本来都抓得到**
-      const gh = fakeGithub({
+      const gh = fakeSync({
         'skills/b/SKILL.md': '# b',
         'skills/c/SKILL.md': '# c',
         'skills/d/SKILL.md': '# d',
@@ -312,15 +299,17 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
           item('https://github.com/o/r/tree/main/skills/d'),
         ]),
         skillsDir,
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
       })
 
       assert.equal(report.failures.length, 1, '只报第一条（不再刷一屏同样的话）')
       assert.equal(report.stoppedEarly, true)
       assert.equal(report.remaining, 3, '要如实说清"还有 3 条没试"')
-      // ★ 真正的判据：后面三条**一次都没被请求过**。只断言"失败只有一条"是不够的
+      // ★ 真正的判据：后面三条**一次都没被试过**。只断言"失败只有一条"是不够的
       //   ——把失败都吞掉也能满足它，而这里要的是"根本没去试"。
-      assert.equal(gh.calls.length, 1, `只该发一次请求，实际：${gh.calls.join(' | ')}`)
+      //   git 路一次会话 = clone + sparse-checkout set + checkout（3 条 exec）。
+      assert.equal(gh.calls.length, 3, `只该有一次 git 会话，实际：${gh.calls.join(' | ')}`)
       assert.ok(
         !gh.calls.some((u) => u.includes('skills/b') || u.includes('skills/c') || u.includes('skills/d')),
         '后面的条目不许被请求',
@@ -336,14 +325,15 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     const skillsDir = join(root, 'catalog-skills')
     const manifestPath = await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')])
     try {
-      const first = fakeGithub({
+      const first = fakeSync({
         'skills/foo/SKILL.md': '---\nname: foo\n---\n\n正文',
         'skills/foo/reference.md': '参考资料',
       })
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: first.impl,
+        gitExec: first.gitExec,
+        fetchImpl: first.commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
       assert.ok(first.calls.length > 0, '第一次当然要真抓')
@@ -384,14 +374,16 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# 旧' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# 旧' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# 旧' }).commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
-      const second = fakeGithub({ 'skills/foo/SKILL.md': '# 新' })
+      const second = fakeSync({ 'skills/foo/SKILL.md': '# 新' })
       const report = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: second.impl,
+        gitExec: second.gitExec,
+        fetchImpl: second.commits,
         now: () => new Date('2026-10-05T11:30:00Z'),
       })
 
@@ -411,16 +403,18 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# 一' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
       await rm(join(skillsDir, 'foo'), { recursive: true, force: true })
 
-      const second = fakeGithub({ 'skills/foo/SKILL.md': '# 二' })
+      const second = fakeSync({ 'skills/foo/SKILL.md': '# 二' })
       const report = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: second.impl,
+        gitExec: second.gitExec,
+        fetchImpl: second.commits,
         now: () => new Date('2026-10-05T10:30:00Z'),
       })
 
@@ -445,16 +439,18 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# 一' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
 
       // dry-run：窗口内也照样真抓（跳过任何一条都会让这次检查说假话）
-      const dry = fakeGithub({ 'skills/foo/SKILL.md': '# 一' })
+      const dry = fakeSync({ 'skills/foo/SKILL.md': '# 一' })
       const dryReport = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: dry.impl,
+        gitExec: dry.gitExec,
+        fetchImpl: dry.commits,
         dryRun: true,
         now: () => new Date('2026-10-05T10:10:00Z'),
       })
@@ -462,11 +458,12 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       assert.deepEqual(dryReport.reused, [])
 
       // --refresh：强制重新下载
-      const fresh = fakeGithub({ 'skills/foo/SKILL.md': '# 二' })
+      const fresh = fakeSync({ 'skills/foo/SKILL.md': '# 二' })
       const refreshReport = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fresh.impl,
+        gitExec: fresh.gitExec,
+        fetchImpl: fresh.commits,
         refresh: true,
         now: () => new Date('2026-10-05T10:20:00Z'),
       })
@@ -490,7 +487,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       await syncRecommendedSkills({
         manifestPath,
         skillsDir: relDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# 一' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# 一' }).commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
 
@@ -520,17 +518,17 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     ])
     try {
       // 第一轮：foo 抓成、bar 上游还没有 ⇒ 失败、什么都不发布
-      const first = fakeGithub({ 'skills/foo/SKILL.md': '# foo' })
-      const firstReport = await syncRecommendedSkills({ manifestPath, skillsDir, fetchImpl: first.impl })
+      const first = fakeSync({ 'skills/foo/SKILL.md': '# foo' })
+      const firstReport = await syncRecommendedSkills({ manifestPath, skillsDir, gitExec: first.gitExec, fetchImpl: first.commits })
       assert.equal(firstReport.swapped, false)
       assert.equal(firstReport.checkpointed, 1, 'foo 应当已经攒在断点目录里')
 
       // 第二轮：上游把 bar 补上了。**foo 一次都不许再被请求**——那是已经花过配额的东西。
-      const second = fakeGithub({
+      const second = fakeSync({
         'skills/foo/SKILL.md': '# foo',
         'skills/bar/SKILL.md': '# bar',
       })
-      const secondReport = await syncRecommendedSkills({ manifestPath, skillsDir, fetchImpl: second.impl })
+      const secondReport = await syncRecommendedSkills({ manifestPath, skillsDir, gitExec: second.gitExec, fetchImpl: second.commits })
 
       assert.deepEqual(secondReport.fromCheckpoint, ['foo'], 'foo 要从断点目录沿用')
       assert.ok(
@@ -562,23 +560,25 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       item('https://github.com/o/r/tree/main/skills/bar'),
     ])
     try {
-      const first = fakeGithub({ 'skills/foo/SKILL.md': '# foo' })
+      const first = fakeSync({ 'skills/foo/SKILL.md': '# foo' })
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: first.impl,
+        gitExec: first.gitExec,
+        fetchImpl: first.commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
 
       // 三个小时后再跑（远超 1 小时窗口）
-      const later = fakeGithub({
+      const later = fakeSync({
         'skills/foo/SKILL.md': '# 变了',
         'skills/bar/SKILL.md': '# bar',
       })
       const report = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: later.impl,
+        gitExec: later.gitExec,
+        fetchImpl: later.commits,
         now: () => new Date('2026-10-05T13:00:00Z'),
       })
 
@@ -601,18 +601,20 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# foo' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# foo' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# foo' }).commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
 
-      const fresh = fakeGithub({
+      const fresh = fakeSync({
         'skills/foo/SKILL.md': '# 新的',
         'skills/bar/SKILL.md': '# bar',
       })
       const report = await syncRecommendedSkills({
         manifestPath,
         skillsDir,
-        fetchImpl: fresh.impl,
+        gitExec: fresh.gitExec,
+        fetchImpl: fresh.commits,
         refresh: true,
         now: () => new Date('2026-10-05T10:10:00Z'),
       })
@@ -634,7 +636,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
           item('https://github.com/o/r/tree/main/skills/foo'),
         ]),
         skillsDir,
-        fetchImpl: fakeGithub({ 'skills/foo/SKILL.md': '# foo' }).impl,
+        gitExec: fakeSync({ 'skills/foo/SKILL.md': '# foo' }).gitExec,
+        fetchImpl: fakeSync({ 'skills/foo/SKILL.md': '# foo' }).commits,
         dryRun: true,
       })
       assert.equal(report.dryRun, true)
@@ -653,11 +656,13 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
     // 与共用取包规则里那条是同一个判据的两个入口；工具这边**接线**要能被发现断掉
     // （同步里除了取包规则，还有一次自己拼的"取版本"请求——它最容易漏掉改写）。
     const seen: Array<{ url: string; authorization: string | null }> = []
-    const inner = fakeGithub({
+    const inner = fakeSync({
       'skills/foo/SKILL.md': '# 正文',
       'skills/foo/extra.md': '补充',
     })
-    const direct = inner.impl
+    // ★ 2026-12（git 部分检出）：抓取经 gitExec（`-c http.proxy=`，token 不传）；
+    //   取版本号还是 API（commits），它经 proxyImpl——两个来源各验各的代理接线。
+    const direct = inner.commits
     const proxyImpl = (async (
       input: string | URL | Request,
       init?: RequestInit,
@@ -680,6 +685,7 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       const report = await syncRecommendedSkills({
         manifestPath: await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')]),
         skillsDir,
+        gitExec: inner.gitExec,
         fetchImpl: proxyImpl,
         githubToken: 'secret-token-must-not-leak',
         githubProxy: 'https://gh-proxy.org',
@@ -697,6 +703,15 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
         assert.ok(req.url.startsWith('https://gh-proxy.org/https://'), `该走代理：${req.url}`)
         assert.equal(req.authorization, null, '★ 凭证不许交给第三方加速器')
       }
+      // git 抓取那条路：`-c http.proxy=` 给 git，`http.extraHeader`（token）**不传**
+      assert.ok(
+        inner.calls.some((c) => c.includes('-c http.proxy=https://gh-proxy.org')),
+        `git 命令该带代理：${inner.calls.join(' | ')}`,
+      )
+      assert.ok(
+        !inner.calls.some((c) => c.includes('http.extraHeader')),
+        '凭证不许交给第三方加速器（它自己带凭证；我们不该赌它会不会转发）',
+      )
     } finally {
       await cleanup(root)
     }
@@ -705,7 +720,7 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
   test('★★ 清单里的 include/exclude：剪掉营销素材与测试产物，并**如实列出来**', async () => {
     // 这次是真仓的形状：仓库里混着 README 图（docs/readme/**）与测试产物
     // （scripts/verify-output/**），而技能内容在 references/ + assets/ 里。
-    const gh = fakeGithub({
+    const gh = fakeSync({
       'SKILL.md': '# 正文',
       'references/a.md': '参考',
       'assets/theme.css': 'body{}',
@@ -723,7 +738,8 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
           },
         ]),
         skillsDir,
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
       })
 
       assert.equal(report.failures.length, 0, JSON.stringify(report.failures))
@@ -731,11 +747,9 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       assert.deepEqual(report.items[0]!.files, ['SKILL.md', 'assets/theme.css', 'references/a.md'])
       // ★ 索引里记下"被排除的"——界面靠它说"内容不完整"
       assert.deepEqual(report.items[0]!.excluded.sort(), ['docs/', 'scripts/verify-output/'])
-      // ★ 那 300 KB 的测试产物**一次都没被请求**（不然限额与流量都白花）
-      assert.ok(
-        !gh.calls.some((u) => u.includes('verify-output')),
-        `被排除的文件不该下载：${gh.calls.join(' | ')}`,
-      )
+      // ★ 2026-12（git 部分检出）：git 只目录级下载，verify-output 目录**下了**，
+      //   但被本地剪枝——收的文件集合不变（上面的 files/excluded 断言就是判据），
+      //   代价是流量按目录算（使用者选"共 code"时已知并接受）。
     } finally {
       await cleanup(root)
     }
@@ -748,21 +762,23 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
       { ...item('https://github.com/o/r'), exclude: ['docs/**'] },
     ])
     try {
-      const first = fakeGithub({ 'SKILL.md': '# 正文', 'docs/x.md': '文档' })
+      const first = fakeSync({ 'SKILL.md': '# 正文', 'docs/x.md': '文档' })
       await syncRecommendedSkills({
         manifestPath: withExclude,
         skillsDir,
-        fetchImpl: first.impl,
+        gitExec: first.gitExec,
+        fetchImpl: first.commits,
         now: () => new Date('2026-10-05T10:00:00Z'),
       })
 
       // 同一个 URL、同一份清单，但把 exclude 去掉（图案变了）
       const withoutExclude = await writeManifest([item('https://github.com/o/r')])
-      const second = fakeGithub({ 'SKILL.md': '# 正文', 'docs/x.md': '文档' })
+      const second = fakeSync({ 'SKILL.md': '# 正文', 'docs/x.md': '文档' })
       const report = await syncRecommendedSkills({
         manifestPath: withoutExclude,
         skillsDir,
-        fetchImpl: second.impl,
+        gitExec: second.gitExec,
+        fetchImpl: second.commits,
         now: () => new Date('2026-10-05T10:05:00Z'),
       })
 
@@ -794,11 +810,12 @@ describe('★ sync-skills：抓取 → 校验 → 原子替换', () => {
   test('取版本号失败**不算失败**：目录照旧同步，只记一条 warning', async () => {
     const root = await makeTempDir('sync-ver')
     try {
-      const gh = fakeGithub({ 'skills/foo/SKILL.md': '# 内容' }, { commitsStatus: 403 })
+      const gh = fakeSync({ 'skills/foo/SKILL.md': '# 内容' }, { commitsStatus: 403 })
       const report = await syncRecommendedSkills({
         manifestPath: await writeManifest([item('https://github.com/o/r/tree/main/skills/foo')]),
         skillsDir: join(root, 'catalog-skills'),
-        fetchImpl: gh.impl,
+        gitExec: gh.gitExec,
+        fetchImpl: gh.commits,
       })
       assert.equal(report.failures.length, 0)
       assert.equal(report.swapped, true)

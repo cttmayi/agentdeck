@@ -29,7 +29,7 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 async function withDaemon<T>(
   fn: (url: string, ctx: { dir: string; skillsRoot: string }) => Promise<T>,
-  options: { fetchImpl?: typeof fetch; githubToken?: string; githubProxy?: string } = {},
+  options: { gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>; githubToken?: string; githubProxy?: string } = {},
 ): Promise<T> {
   const dir = await makeTempDir('skills-install')
   // 技能内容的落点：显式给（兜底虽然不会碰家目录，但显式给更清楚，也方便断言
@@ -42,7 +42,7 @@ async function withDaemon<T>(
     // 工作目录也要显式给：兜底虽然不会碰家目录，但显式给更清楚
     workRoot: join(dir, 'work'),
     skillsRoot,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.gitExec ? { gitExec: options.gitExec } : {}),
     ...(options.githubToken ? { githubToken: options.githubToken } : {}),
     ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
     backend: {
@@ -412,34 +412,33 @@ async function makeSkillDir(files: Record<string, string>): Promise<string> {
 }
 
 /** 假 GitHub：只有一条技能，`d/SKILL.md` 与 `d/extra.md`。 */
-function fakeGithub(files: Record<string, string>): typeof fetch {
-  return (async (input: string | URL | Request): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const entries = Object.keys(files)
-        .filter((p) => (dir === '' ? true : p.startsWith(`${dir}/`)))
-        .filter((p) => !(dir === '' ? p : p.slice(dir.length + 1)).includes('/'))
-        .map((p) => ({
-          name: p.split('/').pop(),
-          path: p,
-          type: 'file',
-          size: Buffer.byteLength(files[p]!, 'utf8'),
-          download_url: `https://raw.githubusercontent.com/o/r/main/${p}`,
-        }))
-      return new Response(JSON.stringify(entries), { status: 200 })
+/**
+ * 假 gitExec（2026-12 起 GitHub 抓取走 git 部分检出）：把 sparse-checkout 的
+ * 产物**造**到临时目录里，并记录收到的参数（代理/令牌断言靠它）。
+ */
+function fakeGitCheckout(
+  files: Record<string, string>,
+): { exec: (args: readonly string[]) => Promise<void>; calls: string[] } {
+  const calls: string[] = []
+  let tmp: string | null = null
+  const exec = async (args: readonly string[]): Promise<void> => {
+    calls.push(args.join(' '))
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      return content === undefined
-        ? new Response('no', { status: 404 })
-        : new Response(content, { status: 200 })
+    if (tmp === null) return
+    const isSet = args.includes('sparse-checkout')
+    const dir = isSet ? args[args.length - 1]! : ''
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(base, rel)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-    return new Response('unexpected', { status: 500 })
-  }) as typeof fetch
+  }
+  return { exec, calls }
 }
 
 describe('★ GitHub 加速器的设置项（分批第 187 批）', () => {
@@ -463,8 +462,13 @@ describe('★ GitHub 加速器的设置项（分批第 187 批）', () => {
 
       const ok = await put({ url: 'https://gh-proxy.org' })
       assert.equal(ok.status, 200, JSON.stringify(ok.body))
-      const read = (await (await fetch(`${url}/api/identity`)).json()) as { githubProxy?: string }
+      const read = (await (await fetch(`${url}/api/identity`)).json()) as {
+        githubProxy?: string
+        // ★ 2026-12（git 部分检出）：关于页要显示 git 环境——identity 必须带形状正确的值
+        git?: { available: boolean; version: string | null }
+      }
       assert.equal(read.githubProxy, 'https://gh-proxy.org', '设置要能读回来（设置页显示它）')
+      assert.equal(typeof read.git?.available, 'boolean', 'git 环境探测要进身份接口（关于页据此显示）')
 
       // 空串 = 改回直连（这一档必须存在，否则"关掉"做不到）
       const off = await put({ url: '' })
@@ -685,9 +689,9 @@ describe('★ 从路径安装 skill（FR-AGENT-09）', () => {
   })
 
   test('★ 从 GitHub 链接安装（注入假 fetch，不联网）', async () => {
-    const gh = fakeGithub({
-      'skills/foo/SKILL.md': '# 远端技能',
-      'skills/foo/extra.md': '远端的补充',
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# 远端技能',
+      'extra.md': '远端的补充',
     })
     await withDaemon(
       async (url) => {
@@ -706,34 +710,20 @@ describe('★ 从路径安装 skill（FR-AGENT-09）', () => {
         )
         assert.match(String(installed[0]?.['sourceRef']), /github:o\/r@main/)
       },
-      { fetchImpl: gh },
+      { gitExec: gh.exec },
     )
   })
 
-  test('★★ 走加速器装技能（daemon 那条路）：请求发给代理，且**不带 token**', async () => {
+  test('★★ 走加速器装技能（daemon 那条路）：git 命令带上 `-c http.proxy=`，且**不带 token**', async () => {
     // 使用者 2026-10 的决定：可以走第三方加速器（国内直连不稳），但**凭证不给它**。
+    // git 路（2026-12）同一句：`http.proxy` 给 git，`http.extraHeader`（token）**不传**——
+    // git 会把 extraHeader 连代理一起发出去，那等于把 token 交给第三方了。
     // 这条与共用取包规则里那一条是同一个判据的两个入口（daemon 装 / 工具同步），
     // 所以两边各钉一次——只测一边的话，另一边的接线断掉时没人会知道。
-    const seen: Array<{ url: string; authorization: string | null }> = []
-    const inner = fakeGithub({
-      'skills/foo/SKILL.md': '# 走代理装进来的',
-      'skills/foo/extra.md': '补充',
-    }) // ← 本文件的 fakeGithub 直接返回 fetch 函数（不是 {impl} 那种形状）
-    const proxyImpl = (async (
-      input: string | URL | Request,
-      init?: RequestInit,
-    ): Promise<Response> => {
-      const url =
-        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      seen.push({
-        url,
-        authorization: new Headers((init?.headers ?? {}) as Record<string, string>).get('authorization'),
-      })
-      if (!url.startsWith('https://gh-proxy.com/https://')) {
-        return new Response(`没走代理：${url}`, { status: 502 })
-      }
-      return inner(url.slice('https://gh-proxy.com/'.length), init)
-    }) as typeof fetch
+    const gh = fakeGitCheckout({
+      'SKILL.md': '# 走代理装进来的',
+      'extra.md': '补充',
+    })
 
     await withDaemon(
       async (url) => {
@@ -745,21 +735,21 @@ describe('★ 从路径安装 skill（FR-AGENT-09）', () => {
         assert.equal(installed[0]?.['body'], '# 走代理装进来的')
       },
       {
-        fetchImpl: proxyImpl,
+        gitExec: gh.exec,
         githubToken: 'secret-token-must-not-leak',
         githubProxy: 'https://gh-proxy.com',
       },
     )
 
-    assert.ok(seen.length > 0, '应当真的发出了请求')
-    for (const req of seen) {
-      assert.ok(req.url.startsWith('https://gh-proxy.com/https://'), `该走代理：${req.url}`)
-      assert.equal(
-        req.authorization,
-        null,
-        '★ 凭证不许交给第三方加速器（它自己带凭证；我们不该赌它会不会转发）',
-      )
-    }
+    assert.ok(gh.calls.length > 0, '应当真的执行了 git 命令')
+    assert.ok(
+      gh.calls.some((c) => c.includes('-c http.proxy=https://gh-proxy.com')),
+      `git 命令该带代理：${gh.calls.join(' | ')}`,
+    )
+    assert.ok(
+      !gh.calls.some((c) => c.includes('http.extraHeader')),
+      '★ 凭证不许交给第三方加速器：走代理时不传 token（它自己带凭证；我们不该赌它会不会转发）',
+    )
   })
 
   test('★ 从远端目录装进来的会记下版本（界面据此判断"已安装/可更新"）', async () => {

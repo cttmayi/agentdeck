@@ -69,7 +69,7 @@ async function withService<T>(
   options: {
     syncTool?: string | null
     webDir?: string | null
-    fetchImpl?: typeof fetch
+    gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>
   } = {},
 ): Promise<T> {
   const dir = await makeTempDir('remote-web-svc')
@@ -78,7 +78,7 @@ async function withService<T>(
     dataDir: dir,
     webDir: options.webDir === undefined ? webDir : options.webDir,
     syncTool: options.syncTool === undefined ? toolPath : options.syncTool,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.gitExec ? { gitExec: options.gitExec } : {}),
   })
   const port = await svc.start()
   try {
@@ -327,33 +327,31 @@ describe('远端管理页：重新同步（把独立工具当子进程跑）', (
 })
 
 /** 假的 GitHub（按协议假装：contents + raw）——端点测试也用注入的 fetch，绝不联网。 */
-function fakeGithub(files: Record<string, string>): typeof fetch {
-  return (async (input: string | URL | Request): Promise<Response> => {
-    const url =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const entries = Object.keys(files)
-        .filter((p) => (dir === '' ? true : p.startsWith(`${dir}/`)))
-        .filter((p) => !(dir === '' ? p : p.slice(dir.length + 1)).includes('/'))
-        .map((p) => ({
-          name: p.split('/').pop(),
-          path: p,
-          type: 'file',
-          size: Buffer.byteLength(files[p]!, 'utf8'),
-          download_url: `https://raw.githubusercontent.com/o/r/main/${p}`,
-        }))
-      return new Response(JSON.stringify(entries), { status: 200 })
+/**
+ * 假 gitExec（2026-12 起 GitHub 抓取走 git 部分检出）：把 sparse-checkout 的
+ * 产物**造**到临时目录里。键是**相对目标目录**的路径。
+ */
+function fakeGitCheckout(files: Record<string, string>) {
+  let tmp: string | null = null
+  const exec = async (args: readonly string[]): Promise<void> => {
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = files[raw[1]!]
-      return content === undefined ? new Response('no', { status: 404 }) : new Response(content, { status: 200 })
+    if (tmp === null) return
+    const isSet = args.includes('sparse-checkout')
+    const dir = isSet ? args[args.length - 1]! : ''
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(base, rel)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-    return new Response('unexpected', { status: 500 })
-  }) as typeof fetch
+  }
+  return exec
 }
+
 
 const post = (base: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
   fetch(`${base}/api/catalog/skills/local`, {
@@ -367,10 +365,10 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
     // ⚠️ 这条是一次真踩：`--data-dir .cache/x`（相对）时，本地装的那条**列不出来**
     //   ——`loadCatalogSkills` 里的 `resolveLocalPath` 明确拒绝相对路径，而症状只是
     //   目录里少一条（服务日志里才有一句 warning）。第二次踩同一类坑，所以钉住。
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     const abs = await makeTempDir('remote-rel')
     const rel = relative(process.cwd(), abs)
-    const svc = new RemoteService({ port: 0, dataDir: rel, fetchImpl })
+    const svc = new RemoteService({ port: 0, dataDir: rel, gitExec })
     const port = await svc.start()
     try {
       const base = `http://127.0.0.1:${port}`
@@ -393,9 +391,9 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
   })
 
   test('★ 装一条 ⇒ 201，目录里立刻多一条且标着 `local`（与同步来的并列）', async () => {
-    const fetchImpl = fakeGithub({
-      'skills/foo/SKILL.md': '---\nname: foo\n---\n\n正文',
-      'skills/foo/extra.md': '补充',
+    const gitExec = fakeGitCheckout({
+      'SKILL.md': '---\nname: foo\n---\n\n正文',
+      'extra.md': '补充',
     })
     await withService(
       async (_svc, base) => {
@@ -416,12 +414,12 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
         assert.equal(foo.source, 'local', '来源要标出来（界面据此显示徽标与卸载按钮）')
         assert.equal(foo.files['extra.md'], '补充', '支持文件要一起带上')
       },
-      { fetchImpl },
+      { gitExec },
     )
   })
 
   test('★★ 缺 url ⇒ 400；坏链接 ⇒ 400 且带上取包规则的原话；撞名 ⇒ 409', async () => {
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     await withService(
       async (_svc, base) => {
         const noUrl = await post(base, {})
@@ -438,12 +436,12 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
         assert.equal(again.status, 409, '同名要拒绝，不许覆盖')
         assert.match(((await again.json()) as { error: string }).error, /foo/)
       },
-      { fetchImpl },
+      { gitExec },
     )
   })
 
   test('★★ 卸载：本地装的能删；**同步来的会被 409 拒绝并说清该怎么做**', async () => {
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     await withService(
       async (_svc, base, dataDir) => {
         // 先铺一条"同步来的"（模拟同步工具写下的目录）
@@ -483,12 +481,12 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
         const missing = await fetch(`${base}/api/catalog/skills/local/nope`, { method: 'DELETE' })
         assert.equal(missing.status, 404)
       },
-      { fetchImpl },
+      { gitExec },
     )
   })
 
   test('★★ 跨源页面不许改动目录（非回环 Origin ⇒ 403），本机脚本照常', async () => {
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     await withService(
       async (_svc, base) => {
         const evil = await post(base, { url: 'https://github.com/o/r/tree/main/skills/foo' }, {
@@ -508,14 +506,14 @@ describe('远端管理页：手动安装 / 卸载技能（本地层，D52）', (
         )
         assert.equal(local.status, 201, '回环来源（daemon 页面）可以用')
       },
-      { fetchImpl },
+      { gitExec },
     )
   })
 })
 
 describe('远端管理页：清单摘要（D54：默认值转存成配置文件）', () => {
   test('★★ 目录接口带上清单摘要；还没转存时 `exists:false`（合法状态）', async () => {
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     await withService(async (_svc, base, dataDir) => {
       const before = (await (await fetch(`${base}/api/catalog`)).json()) as {
         manifest: { path: string; exists: boolean; count: number; verifiedAt: string | null }
@@ -542,11 +540,11 @@ describe('远端管理页：清单摘要（D54：默认值转存成配置文件�
       assert.equal(after.manifest.count, 3, '页面据此说"要抓的是 3 条"')
       assert.equal(after.manifest.verifiedAt, '2026-10-05')
       assert.equal(after.manifest.error, null)
-    }, { fetchImpl })
+    }, { gitExec })
   })
 
   test('★ 清单读不了 ⇒ 如实报（不假装 0 条就算了）', async () => {
-    const fetchImpl = fakeGithub({ 'skills/foo/SKILL.md': '# 正文' })
+    const gitExec = fakeGitCheckout({ 'SKILL.md': '# 正文' })
     await withService(async (_svc, base, dataDir) => {
       await writeFile(join(dataDir, 'recommended-skills.json'), '{ 坏掉的 JSON', 'utf8')
       const body = (await (await fetch(`${base}/api/catalog`)).json()) as {
@@ -554,6 +552,6 @@ describe('远端管理页：清单摘要（D54：默认值转存成配置文件�
       }
       assert.equal(body.manifest.exists, true)
       assert.ok(body.manifest.error !== null, '要带上读不了的原因')
-    }, { fetchImpl })
+    }, { gitExec })
   })
 })

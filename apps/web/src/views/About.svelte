@@ -120,6 +120,19 @@
           <span class="ab-v">{id.nodeVersion ?? tx('about.unknown')} · {id.platform ?? tx('about.unknown')}</span>
         </div>
       {/if}
+      {#if id.git}
+        <div class="ab-row" data-ab-git>
+          <span class="ab-k">{$t('about.git')}</span>
+          <span class="ab-v">
+            {#if id.git.available}
+              {#if id.git.version}<code>{id.git.version}</code>{/if}
+              <span class="badge badge--sm good">{$t('about.gitAvailable')}</span>
+            {:else}
+              <span class="badge badge--sm bad">{$t('about.gitMissing')}</span>
+            {/if}
+          </span>
+        </div>
+      {/if}
       <div class="ab-row">
         <span class="ab-k">{$t('about.envPreflight')}</span>
         <span class="ab-v">

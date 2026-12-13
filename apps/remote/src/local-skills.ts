@@ -83,8 +83,8 @@ export interface InstallLocalInput {
   summary?: string
   needs?: string | null
   category?: string
-  /** 注入 fetch 以便测试（NFR-T-01：测试绝不联网）。 */
-  fetchImpl?: typeof fetch
+  /** 注入 git 执行器以便测试（NFR-T-01：测试绝不联网；2026-12 起 GitHub 抓取走 git 部分检出）。 */
+  gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>
   now?: () => Date
   /** 已经存在的 name（同步目录里的也算）：撞上就拒绝，并说清撞在哪儿。 */
   takenNames: ReadonlySet<string>
@@ -108,7 +108,7 @@ export async function installLocalSkill(
     input.url,
     {},
     {
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      ...(input.gitExec ? { gitExec: input.gitExec } : {}),
       ...(token ? { githubToken: token } : {}),
       ...(proxy ? { githubProxy: proxy } : {}),
     },

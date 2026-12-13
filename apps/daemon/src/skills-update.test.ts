@@ -42,7 +42,7 @@ async function withDaemon<T>(
   ) => Promise<T>,
   options: {
     dirs?: Array<{ id: string; path: string }>
-    fetchImpl?: typeof fetch
+    gitExec?: (args: readonly string[], timeoutMs: number) => Promise<void>
   } = {},
 ): Promise<T> {
   const dir = await makeTempDir('skills-update')
@@ -54,7 +54,7 @@ async function withDaemon<T>(
     workRoot: join(dir, 'work'),
     skillsRoot,
     skillDirCandidates: () => options.dirs ?? [],
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.gitExec ? { gitExec: options.gitExec } : {}),
     backend: {
       key: 'claude',
       protocol: 'stream-json',
@@ -126,57 +126,43 @@ async function makeSkillDir(
 }
 
 /** 假 GitHub：`files` 是仓库里的相对路径 → 内容（与 `skills-install.test.ts` 同一套）。 */
-function fakeGithub(files: Record<string, string>): typeof fetch {
+/**
+ * 假 gitExec（2026-12 起 GitHub 抓取走 git 部分检出）：把 sparse-checkout 的
+ * 产物**造**到临时目录里。**每次**调用都按当前 `files` 重写（更新测试在两次
+ * resolve 之间换内容）；`setFiles` 支持换下一份。
+ */
+function fakeGitCheckout(
+  files: Record<string, string>,
+): {
+  exec: (args: readonly string[]) => Promise<void>
+  setFiles: (next: Record<string, string>) => void
+} {
   let current = files
-  const impl = (async (input: string | URL | Request): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const contents = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/contents\/(.*?)(?:\?|$)/.exec(url)
-    if (contents) {
-      const dir = contents[1] ?? ''
-      const under = Object.keys(current).filter((p) => (dir === '' ? true : p.startsWith(`${dir}/`)))
-      // ⚠️ 必须**同时列出子目录**（GitHub 的 contents 接口就是这样）：只列文件的话，
-      //   `refs/` 这一层在响应里根本不存在，`onlyMentionedTopDirs` 那关连判的机会都没有
-      //   ——第一版就这么写的，结果"附件一个都没收"，看着像正文没提到。
-      const entries: Array<Record<string, unknown>> = []
-      const dirs = new Set<string>()
-      for (const p of under) {
-        const rest = dir === '' ? p : p.slice(dir.length + 1)
-        const slash = rest.indexOf('/')
-        if (slash === -1) {
-          entries.push({
-            name: rest,
-            path: p,
-            type: 'file',
-            size: Buffer.byteLength(current[p]!, 'utf8'),
-            download_url: `https://raw.githubusercontent.com/o/r/main/${p}`,
-          })
-          continue
-        }
-        const childName = rest.slice(0, slash)
-        if (dirs.has(childName)) continue
-        dirs.add(childName)
-        entries.push({
-          name: childName,
-          path: dir === '' ? childName : `${dir}/${childName}`,
-          type: 'dir',
-        })
-      }
-      return new Response(JSON.stringify(entries), { status: 200 })
+  let tmp: string | null = null
+  const exec = async (args: readonly string[]): Promise<void> => {
+    if (args.includes('clone')) {
+      tmp = args[args.length - 1]!
+      return
     }
-    const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(url)
-    if (raw) {
-      const content = current[raw[1]!]
-      return content === undefined
-        ? new Response('no', { status: 404 })
-        : new Response(content, { status: 200 })
+    if (tmp === null) return
+    const isSet = args.includes('sparse-checkout')
+    const dir = isSet ? args[args.length - 1]! : ''
+    const base = join(tmp, dir)
+    await mkdir(base, { recursive: true })
+    for (const [rel, text] of Object.entries(current)) {
+      const full = join(base, rel)
+      await mkdir(join(full, '..'), { recursive: true })
+      await writeFile(full, text)
     }
-    return new Response('unexpected', { status: 500 })
-  }) as typeof fetch & { setFiles(next: Record<string, string>): void }
-  impl.setFiles = (next) => {
-    current = next
   }
-  return impl
+  return {
+    exec,
+    setFiles: (next) => {
+      current = next
+    },
+  }
 }
+
 
 const skillMd = (name: string, body: string): string =>
   `---\nname: ${name}\ndescription: ${name} 的说明\n---\n\n${body}\n`
@@ -327,10 +313,10 @@ describe('★ 安装来的技能「更新」（D429）', () => {
     // ⚠️ 正文必须**提到** `refs`：安装与更新都带着 `onlyMentionedTopDirs`（顶层非标准
     //   目录按"SKILL.md 提到才下载"取舍，分批第 185 批）。不提到的话那两份附件
     //   **两趟都不会收**，这一条就变成"只在验 SKILL.md"了。
-    const gh = fakeGithub({
-      'skills/x/SKILL.md': skillMd('x', '旧正文，见 refs/a.md。'),
-      'skills/x/refs/a.md': '旧附件。',
-    }) as typeof fetch & { setFiles: (next: Record<string, string>) => void }
+    const gh = fakeGitCheckout({
+      'SKILL.md': skillMd('x', '旧正文，见 refs/a.md。'),
+      'refs/a.md': '旧附件。',
+    })
 
     await withDaemon(
       async ({ url }) => {
@@ -364,7 +350,7 @@ describe('★ 安装来的技能「更新」（D429）', () => {
         assert.equal(after.files?.['refs/a.md'], '新附件。')
         assert.equal(after.files?.['refs/b.md'], '新加的附件。')
       },
-      { fetchImpl: gh },
+      { gitExec: gh.exec },
     )
   })
 

@@ -224,6 +224,16 @@ describe('★ Windows 起进程：verbatim 旗标只有一个出口（spawnPlanF
       file: join('remote', 'src', 'server.ts'),
       reason: '起的是 `process.execPath`（node 自己）',
     },
+    {
+      file: join('daemon', 'src', 'server.ts'),
+      reason: '`probeGit`（D525）：只跑一次 `git --version` 探测 git 装没装（系统工具、无网络、2 秒超时）',
+    },
+    {
+      file: join('skill-source', 'src', 'skill-source.ts'),
+      reason:
+        '`realGitExec`（D525）：GitHub 抓取走 git 部分检出，spawn 的是 `git`（真实可执行、' +
+        'argv 直传不经过 shell、SIGKILL 超时收）——不是 CLI 垫片',
+    },
   ]
 
   test('★★ 裸 spawn 的路必须在白名单里（且不是 CLI 垫片）', async () => {

@@ -56,6 +56,7 @@ import {
   resolveLocalTree,
   resolvePayloadEntry,
   type ResolvedTree,
+  type GitExec,
 } from '@agentdeck/skill-source'
 import { slugForAgentName } from '@agentdeck/store-file'
 import { USER_ENTRIES } from './platform-member.ts'
@@ -104,7 +105,7 @@ export async function installAgentPackage(input: {
   source: { kind: 'url'; value: string } | { kind: 'path'; value: string }
   declaredName: string | null
   overwrite: boolean
-  fetchImpl?: typeof fetch
+  gitExec?: GitExec
   githubToken: string | null
   githubProxy: string | null
 }): Promise<AgentPackageOutcome> {
@@ -114,7 +115,7 @@ export async function installAgentPackage(input: {
   const tree: ResolvedTree =
     source.kind === 'url'
       ? await resolveGithubTree(source.value, {
-          ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+          ...(input.gitExec ? { gitExec: input.gitExec } : {}),
           // 三个可选依赖都按"给了才给"展开（exactOptionalPropertyTypes 下
           // 直接传 undefined 是编译错误）
           ...(input.githubToken !== null ? { githubToken: input.githubToken } : {}),
