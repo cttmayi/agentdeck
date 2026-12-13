@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CLI_OPTIONS, DEFAULT_PORT, HELP, isDirectInvocation, parseCliArgs } from './cli.ts'
 import { DEFAULT_GITHUB_PROXY } from '@agentdeck/skill-source'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
  * 命令行解析。
@@ -149,5 +151,49 @@ describe('入口判据 isDirectInvocation', () => {
     )
     assert.equal(isDirectInvocation(undefined, url), false, '没有 argv[1]（被 import）不是入口')
     assert.equal(isDirectInvocation('', url), false, '空串不是入口')
+  })
+
+  /**
+   * ★★ D538（实测订正）：**符号链接也要认成入口**。
+   *
+   * `npm i -g` 装出来的命令就是 `<prefix>/bin/agentdeck -> …/dist/agentdeck.mjs` 这样
+   * 一个符号链接。此时 `process.argv[1]` 是**链接那条路径**、`import.meta.url` 是 node
+   * 解出来的**真实路径** ⇒ 逐字比不等 ⇒ `main()` 不被调用、命令**静默退出 0、一个字都不打**
+   * （真机上亲眼见过：`agentdeck --help` 什么都不输出）。所以判据里补了 realpath 比较。
+   *
+   * ⚠️ 用真文件 + 真符号链接（临时目录在仓库 `.cache/test-tmp` 下，见测试安全规矩）：
+   *   这一条要钉的正是"两条不同路径指向同一文件"，纯字符串拼不出来。
+   */
+  test('★★ 符号链接指向同一个文件也算入口（npm i -g 装出来的 bin 就是链接）', async () => {
+    const root = await makeTempDir('cli-direct-invocation')
+    const real = join(root, 'dist', 'agentdeck.mjs')
+    await mkdir(join(root, 'dist'), { recursive: true })
+    await writeFile(real, 'export {}\n', 'utf8')
+    const link = join(root, 'bin', 'agentdeck')
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await symlink(real, link)
+
+    const realUrl = pathToFileURL(real).href
+    assert.equal(
+      isDirectInvocation(link, realUrl),
+      true,
+      '链接路径 vs 真实路径：靠 realpath 判成入口（否则命令静默不做事）',
+    )
+    await cleanup(root)
+  })
+
+  test('★ 指向别的文件的链接不是入口（realpath 比较不能变成"什么都算"）', async () => {
+    const root = await makeTempDir('cli-direct-invocation-2')
+    const real = join(root, 'dist', 'agentdeck.mjs')
+    const other = join(root, 'dist', 'other.mjs')
+    await mkdir(join(root, 'dist'), { recursive: true })
+    await writeFile(real, 'export {}\n', 'utf8')
+    await writeFile(other, 'export {}\n', 'utf8')
+    const link = join(root, 'bin', 'agentdeck')
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await symlink(other, link)
+
+    assert.equal(isDirectInvocation(link, pathToFileURL(real).href), false)
+    await cleanup(root)
   })
 })

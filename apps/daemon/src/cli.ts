@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openDaemonLog } from './daemon-log.ts'
 import { DEFAULT_SETTINGS_FILE, readSettingsFile } from './settings-file.ts'
@@ -751,7 +752,26 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
  */
 export function isDirectInvocation(argv1: string | undefined, moduleUrl: string): boolean {
   if (argv1 === undefined || argv1 === '') return false
-  return pathToFileURL(argv1).href === moduleUrl
+  const argvUrl = pathToFileURL(argv1).href
+  if (argvUrl === moduleUrl) return true
+  /*
+   * ★★ D538（实测订正）：**符号链接**也算入口。
+   *
+   * `npm i -g` 装出来的命令就是 `<prefix>/bin/agentdeck -> …/dist/agentdeck.mjs`
+   * 这样一个符号链接；此时 `process.argv[1]` 是**链接那条路径**，而 `import.meta.url`
+   * 是 node 解出来的**真实路径** ⇒ 逐字比不等 ⇒ `main()` 根本不调用、命令**静默退出
+   * （exit 0、一个字都不打印）**。这不是"打包的问题"，是入口判据漏了一种真实安装形态。
+   *
+   * 所以再比一次 `realpath`：两条路径指向同一个文件就算入口。解不开（文件不存在）时
+   * 保持原判——不因为"解不开"就把一个不存在的路径当成入口。
+   */
+  try {
+    const a = realpathSync(fileURLToPath(argvUrl))
+    const b = realpathSync(fileURLToPath(moduleUrl))
+    return a === b
+  } catch {
+    return false
+  }
 }
 
 if (isDirectInvocation(process.argv[1], import.meta.url)) {

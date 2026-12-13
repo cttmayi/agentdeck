@@ -13,6 +13,9 @@ AgentDeck：跑在本机的 AI 工作台。你写一句话建一条任务，平�
 ## 常用命令
 
 后端**没有构建步骤**——`.ts` 由 Node 的类型擦除直接执行。前端是构建产物，不进版本库。
+⚠️ **例外只有一处**（D538）：`pnpm run bundle:package` 会把 daemon 与全部内部包 bundle 成
+单文件，用来 `npm pack` 成可安装的包（`npm i -g ./agentdeck-<版本>.tgz`）。**开发路径不受影响**
+（`pnpm run daemon` 照旧直接跑 `.ts`）——不许把 bundle 变成日常运行的前提。
 
 ```bash
 pnpm install

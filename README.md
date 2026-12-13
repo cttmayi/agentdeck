@@ -96,43 +96,47 @@ pnpm install
 pnpm run build:web      # ⚠️ 必做一次：界面是构建产物，不进版本库
 ```
 
-### 想让它和"这份代码"脱开：装一份独立副本（D537）
+### 打成安装包：`npm pack` + `npm i -g`（D538）
 
-用 AgentDeck 开发 AgentDeck（或者只是想"运行的那份别被我改坏"）时，把**代码也切开**：
+想让它和"这份代码"脱开（开发 AgentDeck、或者只是"运行的那份别被我改坏"），用的是
+**npm 的标准做法**——打出 tarball，全局装：
 
 ```bash
-pnpm run install:local          # 默认装到 ~/.agentdeck/app（数据仍在 ~/.agentdeck/data）
-#   --target <目录>   换安装位置
-#   --force           目标目录不是 AgentDeck 装过的也覆盖
-#   --no-install      只拷文件（依赖已装过）
-#   --no-build        不重建前端产物
+pnpm run bundle:package            # 构建界面 → bundle → 拷资源 → npm pack
+#   --skip-web    界面产物已经是最新的（省 30 秒）
+#   --no-pack     只准备目录（调试包内布局时用）
 
-~/.agentdeck/app/bin/agentdeck --no-open      # 起它；参数与 pnpm run daemon 完全一样
+npm i -g ./.cache/package-stage/agentdeck-0.6.0.tgz
+agentdeck --help                    # 之后就是一条独立命令，不依赖仓库
 ```
 
-装的是什么：**一份自包含的副本**——源码 + 它自己的 `node_modules` + 它自己的前端产物。
-文件清单取自 `git ls-files`（已跟踪 + 未忽略的新文件），所以 `node_modules/`、`.cache/`、
-`dist/`、`ref/` 天然不进副本。装完写一份 `.agentdeck-install.json` 标记（版本 + 提交 +
-时间 + 来源），**再跑一次这条命令就是更新**（幂等；不是 AgentDeck 装过的目录会拒绝覆盖，
-除非 `--force`）。
+包里是**一份 bundle + 运行时要读的资源**，不是整个仓库：
 
-为什么是"拷副本"而不是"发个 npm 包再 `npm i -g`"：根 `package.json` 是
-`private: true`、没有 `bin`，内部依赖全是 `workspace:*`——打出来的 tarball 装不上。
-也**不建议**"第二个实例指向同一份 checkout"：那样两个实例共享 `apps/web/dist` 与
-`.cache/`（探针会往 dist 里拷页面、测试临时目录也在 `.cache`），"切割"只切了数据没切代码。
+| 包内 | 是什么 | 谁读它 |
+|---|---|---|
+| `dist/agentdeck.mjs` | 全部内部包 + 纯 JS 依赖 bundle 成单文件（约 2.9 MB） | `bin` 入口 |
+| `dist/index.html`、`dist/assets/**` | 界面产物 | daemon 托管的同源页面 |
+| `dist/pre-tool-use.py` | 任务隔离的 hook 脚本 | `run-hooks/inject.ts` |
+| `catalog/{material,vendor}` | 生成者的写法资料、内置智能体的随包技能 | `material-seed` / `vendor-skills` |
+| `docs/guide/**` | 使用指南（界面「指南」读它） | `guide-docs` |
 
-⚠️ 默认落点还是**共用**的：数据 `~/.agentdeck/data`、工作区 `~/agentdeck-workspace`、
-技能 `~/.agentdeck/skills`(`-mine`)。仓库里的 daemon 与这份副本**同时**跑会抢同一个 store
-与端口，也会共用技能库——要给其中一个换掉（技能那两处不换，就只算切了一半）：
+装完与仓库**互不相干**：改码、`pnpm run check`、`build:web`、探针都只落在仓库自己的
+`.cache/` 与 `apps/<包>/dist/`，碰不到已安装的那份。
+
+⚠️ 三点要知道：
+1. **发布产物有构建步骤**（esbuild bundle），但**开发路径没有**——`pnpm run daemon` 照旧是把
+   `.ts` 直接交给 node（类型擦除）。这条边界是 D538 定的。
+2. **原生模块不进 bundle**：`decibri`（语音采集）与 `sherpa-onnx-node`（离线识别）是
+   `optionalDependencies`，装不上只是"语音不可用"；`npm i -g --omit=optional` 也能装。
+3. **数据/工作区/技能的默认落点还是共用的**（`~/.agentdeck/data`、`~/agentdeck-workspace`、
+   `~/.agentdeck/skills`）。同时跑"仓库里的 daemon"和装出来的那个，要给其中一个换掉
+   （`--data-dir` 会连带把 `claude-config` / `codex-config` 一起切开）：
 
 ```bash
-~/.agentdeck/app/bin/agentdeck --port 4519 \
+agentdeck --port 4519 \
   --data-dir ~/.agentdeck/data-dev --work-root ~/agentdeck-workspace-dev \
   --skills-root ~/.agentdeck/skills-dev --skills-mine-root ~/.agentdeck/skills-mine-dev
 ```
-
-（`--data-dir` 一把带走 CLI 的受管配置：`<数据目录>/claude-config`、`<数据目录>/codex-config`
-都是从它派生的，所以副本不会读到另一实例的个人 skill。）
 
 要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
 
