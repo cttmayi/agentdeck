@@ -57,8 +57,8 @@ describe('★★ D393：资料里必须写明"技能可以带脚本"', () => {
     )
     assert.ok(/scripts\//.test(section), '要具体说到 `scripts/`（不然只想到 references/）')
     assert.ok(
-      /落成它的独有技能/.test(section) || /跟着这个岗位一起入库/.test(section),
-      '要说清它们跟着岗位一起入库（不然会以为支持文件只在工作目录里、收进来就没了）',
+      /落成它的独有技能/.test(section) || /跟着这个智能体一起入库/.test(section),
+      '要说清它们跟着这个智能体一起入库（不然会以为支持文件只在工作目录里、收进来就没了）',
     )
   })
 })
