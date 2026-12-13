@@ -2900,8 +2900,11 @@
           ★ D321：候选是**全部**对话（`$conversations`），不是左栏那份 `visibleConversations`
           ——那份被搜索框过滤过，聊天列表里打了字，别的对话就从候选里消失了。
           没有轮次的空对话不列：勾了它也没东西可带。
-          ★ D336：一行 = 一段对话（勾它就是带上整段），副行给"这段聊的是什么"
-          （`digest`：第一句 + 最后一句），于是**不用点进去看轮次**就能挑。
+          ★ D336：一行 = 一段对话（勾它就是带上整段）。
+          ★★ D534（使用者："每个项需要显示智能体名，不需要显示对话的内容在里面"）：
+          副行那段"第一句 → 最后一句"（`digest`）撤了。一行现在是
+          **标题 + 智能体名 · N 轮**——挑哪一段靠"这是谁在聊的、聊了多久"，
+          不靠把别人说过的话再摊一遍在挑选框里。
         -->
         {#if quoteCandidates.length === 0}
           <p class="hint">{$t('chat.quoteEmpty')}</p>
@@ -2921,13 +2924,13 @@
             <span class="quote-row-body">
               <span class="quote-row-head">
                 <span class="quote-row-title ellipsis">{c.title || $t('chat.untitled')}</span>
-                <span class="faint fs-xs">{$t('chat.turnCount', { count: c.turnCount })}</span>
+                <!-- ★★ D534：智能体名。名字表是派生的 `agentNames`（与左栏那一行同一份
+                     ——执行者改了名，这里跟着变；不认识这个 id 就写「—」，不编一个）。 -->
+                <span class="quote-row-agent faint fs-xs" data-quote-agent
+                  >{agentNames.get(c.agentId) ?? '—'} ·
+                  {$t('chat.turnCount', { count: c.turnCount })}</span
+                >
               </span>
-              {#if (c.digest ?? []).length > 0}
-                <span class="quote-row-digest ellipsis" data-quote-digest>
-                  {(c.digest ?? []).join(' → ')}
-                </span>
-              {/if}
             </span>
           </label>
         {/each}
@@ -3108,7 +3111,11 @@
     color: var(--text);
     cursor: pointer;
   }
-  /* 右半边：第一行"标题 + 轮数"，第二行"聊的是什么"（都能省略） */
+  /*
+   * 右半边：★★ D534 起只有一行——"标题 + 智能体名 · N 轮"（原先第二行那句
+   * "第一句 → 最后一句"撤了）。所以是横向一条、不是上下两层：`body` 仍留成
+   *   flex 容器（它是标题与元信息的分界，模板结构没变），但只装这一行。
+   */
   .quote-row-body {
     display: flex;
     flex-direction: column;
@@ -3126,11 +3133,13 @@
     min-width: 0;
     flex: 1;
   }
-  /* ★ D336：候选行的摘要（第一句 → 最后一句），一行截断 */
-  .quote-row-digest {
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: var(--fs-xs);
+  /* ★★ D534：智能体名 · N 轮——标题旁边那一小截元信息，**不换行也不被压没**
+     （`flex-shrink: 0`：名字宁可挤掉标题的省略号，也不能自己先没）。
+     ⚠️ 字色/字号**不在这里写**：那一档是全局的 `.faint fs-xs`（与左栏
+        `list-row-sub` 同一档）——页面里再写一遍颜色，就是第二处定义。 */
+  .quote-row-agent {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
   /* 底栏那个「范围」下拉：与前后的按钮同一行高度 */
   .quote-scope {

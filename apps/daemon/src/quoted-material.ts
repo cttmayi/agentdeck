@@ -78,15 +78,19 @@ const ATTACHMENTS_ROOT = 'attachments'
  */
 export const RAW_DIR = 'raw'
 
-/**
- * 一段对话引用多少段的上限：再多就不是"引用"而是"搬家"了（也会把工作目录撑爆）。
+/*
+ * ★★ D534（使用者："当前只能上传 5 个，不需要此限制"）：这里原来有一条
+ *   `MAX_QUOTED_CONVERSATIONS = 5`——超过 5 段就整单拒（`quote_too_many`）。撤掉了。
  *
- * ⚠️ D336：**轮次上限从"30 轮拒绝"改成"可读版长度上限"**（见
- *   `MAX_READABLE_CHARS`）。理由是引用现在默认整段：一段 40 轮的正常对话不该被
- *   挡回去（那正是使用者嫌"太细"的来源）；而真正要防的是"可读版大到没人读得动"，
- *   那用**字符数**判最准。raw 不受这个上限约束（证据不截断）。
+ * 为什么敢撤：
+ *   · 真会出事的是"这一轮的材料大到读不动"，而那件事**一直是另一条在管**——
+ *     可读版总长 `MAX_READABLE_CHARS`（超了从最早的轮次开始不放，并如实写一行；
+ *     raw 不受限）。危险来自轮数与字数，不来自"勾了几段"；
+ *   · 段数是**人自己挑的**（弹窗一段一行、勾几段肉眼可见）。平台替他拍一个 5，
+ *     只会在真要第 6 段时把人拦下——这句话正是这么来的。
+ *
+ * ⚠️ 历史（D336）：轮次上限原本也从"30 轮拒绝"改成"可读版长度上限"，同一条理由。
  */
-export const MAX_QUOTED_CONVERSATIONS = 5
 
 /** 「最近 N 轮」那一档的 N。 */
 export const RECENT_TURNS = 10
@@ -492,13 +496,7 @@ export async function resolveQuotedTurns(
   if (!Array.isArray(raw)) {
     return { ok: false, code: 'quote_bad', error: '"quotedTurns" 应当是一个数组' }
   }
-  if (raw.length > MAX_QUOTED_CONVERSATIONS) {
-    return {
-      ok: false,
-      code: 'quote_too_many',
-      error: `一次最多引用 ${MAX_QUOTED_CONVERSATIONS} 段对话（现在给了 ${raw.length} 段）`,
-    }
-  }
+  if (raw.length === 0) return { ok: true, refs: [] }
   const refs: QuotedConversation[] = []
   let turnCount = 0
   for (const item of raw) {

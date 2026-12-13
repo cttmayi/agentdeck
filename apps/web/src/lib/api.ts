@@ -942,12 +942,12 @@ export interface Conversation {
   updatedAt: number
   lastTurnAt: number | null
   turnCount: number
-  /**
-   * ★ D336：这一段对话**聊的是什么**——第一句 + 最后一句（各截一小段）。
-   * 引用弹窗一行一段对话，靠它让人不用点进去翻轮次就能挑。
-   * ⚠️ 老 daemon 不返回它 ⇒ `undefined`，读的地方写 `?? []`。
+  /*
+   * ★★ D534：这里原来有一个 `digest?: string[]`（第一句 → 最后一句），只为引用弹窗
+   *   那一行副标题。使用者："不需要显示对话的内容在里面" ⇒ 字段与它的服务端计算
+   *   一起撤了（顺带去掉列表接口里"每段对话读一遍轮次"的 N+1）。
+   *   弹窗那一行现在显示 `agentId` + `turnCount`，都是本来就在记录里的。
    */
-  digest?: string[]
 }
 
 /**

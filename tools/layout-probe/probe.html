@@ -14264,6 +14264,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            * ★★ D322（使用者："每个 item 为什么那么高，看起来怪怪的"）：
            *   一行的"高"和勾选框的"宽"一起量。全局 `input { width: 100%; height: var(--ctl-h);
            *   padding: 0 12px; border: 1px }` 漏到勾选框上时，每行会又高又空（这条就是这么红的）。
+           *
+           * ★★ D534（使用者："每个项需要显示智能体名，不需要显示对话的内容在里面"）：
+           *   量的是**智能体名**，不再是摘要（`[data-quote-digest]` 已经没有了）。
+           *   "有没有名字"要在这里量而不是只看截图：名字被标题的省略号挤没、
+           *   或老 daemon 的 `agentId` 对不上名字表（写「—」）时，这一条会红。
            */
           facts['chat.quotePickerRowBox'] = need('每一行都是紧凑的一条（行高、勾选框大小都在正常范围）', () => {
             const picker = d().querySelector('[data-quote-picker]')
@@ -14272,12 +14277,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               const box = row.querySelector('input[type="checkbox"]')
               const r = row.getBoundingClientRect()
               const b = box ? box.getBoundingClientRect() : null
-              const digest = row.querySelector('[data-quote-digest]')
+              const agent = row.querySelector('[data-quote-agent]')
               return {
                 高: Math.round(r.height),
                 勾选框宽: b ? Math.round(b.width) : -1,
                 勾选框高: b ? Math.round(b.height) : -1,
-                有摘要: digest !== null && (text(digest) ?? '').trim() !== '',
+                智能体: (text(agent) ?? '').replace(/\s*·\s*\d+\s*轮\s*$/, '').trim(),
               }
             })
             return {
@@ -14289,14 +14294,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 return r ? Math.round(r.getBoundingClientRect().height) : -1
               })(),
               /*
-               * ★★ D336：一行从"一行字"变成"标题 + 轮数 + 摘要（第一句 → 最后一句）"
-               *   ——摘要是这次改动的重点（不用点进去翻轮次就能挑），所以上限从 32
-               *   放到 **64px**（三行小字 + 内距）。要守的仍然是**勾选框不许被全局
-               *   `input` 样式撑大**（8~20px）——那是 D322 那条红过的根因。
+               * ★★ D336 定的上限（64px）**不动**——意图没变：一行里要装"标题 + 一圈元信息"。
+               *   ★★ D534 之后实际只有一行字（摘要在第二行，已撤）⇒ 真实高度会明显低于
+               *   上限，这条会一直是"远低于"。要守的仍然是**勾选框不许被全局 `input`
+               *   样式撑大**（8~20px）——那是 D322 那条红过的根因。
                */
               每行都紧凑: rows.length > 0 &&
                 rows.every((x) => x.高 > 0 && x.高 <= 64 && x.勾选框宽 > 8 && x.勾选框宽 <= 20),
-              每行都有摘要: rows.every((x) => x.有摘要 === true),
+              每行都有智能体名: rows.every((x) => x.智能体 !== '' && x.智能体 !== '—'),
             }
           })
 
@@ -14396,18 +14401,20 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             )
             /*
              * ★ D336：以前这里看的是"勾着的行还带着轮次列表"。现在没有轮次列表了
-             *   ⇒ 看**那一行自己还在不在信息完整**：标题非空、摘要还在。
+             *   ⇒ 看**那一行自己还在不在信息完整**：标题非空、智能体名还在
+             *   （★ D534 起摘要换成智能体名，这一条跟着换——"勾着的行还是完整一行"
+             *   这个意图没变）。
              */
             return {
               勾着的行数: 勾着的.length,
               勾着的行还看得见: 勾着的.length > 0 &&
                 勾着的.every((r) => {
                   const name = r.querySelector('.quote-row-title')
-                  const digest = r.querySelector('[data-quote-digest]')
+                  const agent = r.querySelector('[data-quote-agent]')
                   return (
                     (text(name) ?? '').trim() !== '' &&
-                    digest !== null &&
-                    (text(digest) ?? '').trim() !== ''
+                    agent !== null &&
+                    (text(agent) ?? '').trim() !== ''
                   )
                 }),
             }
