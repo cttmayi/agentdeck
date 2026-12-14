@@ -27,7 +27,7 @@ describe('相对时间（列表一律用它，准确时间放 title）', () => {
   test('完整时间戳到秒（列表那一格的 title 用它）', () => {
     const at = new Date(2026, 9, 5, 13, 51, 18).getTime()
     const text = absoluteTime(at)
-    // 不写死本地化格式（随环境变），但**必须包含时分秒**
-    assert.match(text, /13:51:18/)
+    // 不写死本地化格式（随环境变）；24 小时制与 12 小时制都要认，但**必须包含时分秒**
+    assert.match(text, /(?:13:51:18|0?1:51:18\s*PM)/i)
   })
 })
