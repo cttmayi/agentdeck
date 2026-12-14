@@ -11094,6 +11094,70 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerRawFillsAndGutterScrolls'] = await (async () => {
+          /*
+           * 原文面是看得最久的阅读面：它必须把浮层正文吃满，否则下半截是一块白；
+           * 行号也必须跟着正文一起滚，否则滚过一屏之后标的就是错误的行。
+           *
+           * 用 120 行的 `长文.md`（真的能滚起来），同时量两件事：
+           *   ① 原文块高度 = 正文可用高度；
+           *   ② 滚动同一个容器后，行号与正文同一行的位移完全一致。
+           */
+          if (!(await fvOpenFile('长文.md'))) return false
+          click(fvBar()?.querySelector('[data-face-raw]'))
+          await wait(400)
+          const body = d().querySelector('.modal-body')
+          const code = d().querySelector('.fv-code')
+          const gutter = code?.querySelector('.fv-gutter') ?? null
+          const gutterLines = [...(gutter?.querySelectorAll('.fv-gutter-line') ?? [])]
+          const codeLines = [...(code?.querySelectorAll('.fv-line') ?? [])]
+          if (!body || !code || !gutter || gutterLines.length < 20 || codeLines.length < 20) {
+            errors.push('打开长文原文后找不到可滚动的行号与正文')
+            await fvClose()
+            return false
+          }
+          const bodyStyle = f.contentWindow.getComputedStyle(body)
+          const available =
+            body.clientHeight -
+            Number.parseFloat(bodyStyle.paddingTop) -
+            Number.parseFloat(bodyStyle.paddingBottom)
+          const actual = code.getBoundingClientRect().height
+          if (Math.abs(actual - available) > 2) {
+            errors.push(
+              `原文块没有吃满浮层正文：正文可用 ${Math.round(available)}px，原文块 ${Math.round(actual)}px`,
+            )
+            await fvClose()
+            return false
+          }
+          if (code.scrollHeight <= code.clientHeight) {
+            errors.push('长文原文没有形成自己的滚动区，量不到行号是否跟随')
+            await fvClose()
+            return false
+          }
+          const lineIndex = Math.min(80, gutterLines.length - 1)
+          const gutterLine = gutterLines[lineIndex]
+          const codeLine = codeLines[lineIndex]
+          if (!gutterLine || !codeLine) {
+            errors.push('长文原文里缺少第 81 行，量不到行号跟随')
+            await fvClose()
+            return false
+          }
+          const gutterBefore = gutterLine.getBoundingClientRect().top
+          const codeBefore = codeLine.getBoundingClientRect().top
+          code.scrollTop = Math.min(400, code.scrollHeight - code.clientHeight)
+          await wait(150)
+          const gutterMoved = gutterBefore - gutterLine.getBoundingClientRect().top
+          const codeMoved = codeBefore - codeLine.getBoundingClientRect().top
+          await fvClose()
+          if (gutterMoved < 100 || Math.abs(gutterMoved - codeMoved) > 2) {
+            errors.push(
+              `行号没有跟随正文滚动：正文移动 ${Math.round(codeMoved)}px，行号移动 ${Math.round(gutterMoved)}px`,
+            )
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerFrameNotSameOrigin'] = await (async () => {
           if (!(await fvOpenFile('page.html'))) return false
           const frame = d().querySelector('iframe[data-file-frame]')

@@ -229,6 +229,8 @@
    */
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
+  /** 文本原文面要占满浮层正文；十六进制原文与其它预览面仍按内容限高。 */
+  $: rawTextFace = viewed !== null && face === 'raw' && !rawFaceIsHex(kind, viewed.path)
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
    *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
@@ -748,7 +750,7 @@
   槽与正文同高，所以把槽滚到中间，正文那一行也在中间。
 -->
 {#snippet linedText(attr: 'data-raw-text' | 'data-plain-text')}
-  <div class="fv-code">
+  <div class="fv-code" class:fv-code-fill={rawTextFace}>
     <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
           class="fv-gutter-line"
           class:is-focus={navLine === i + 1}
@@ -779,6 +781,8 @@
 <Modal
   open={viewed !== null}
   size={kind === 'markdown' || kind === 'text' ? 'full' : 'wide'}
+  fillBody={rawTextFace}
+  fillHeight={rawTextFace}
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
@@ -1117,7 +1121,7 @@
   }
 
   /* ★ D245：原文面的可编辑版——与只读 `.fv-pre` 同一套度量（等宽/行高/内距），
-     只是换成 textarea（不写 height，让它跟着浮层走） */
+     只是换成 textarea，由浮层分配高度。 */
   /**
    * ★★ D519（使用者："FileViewer 中选『原文』，内容整个高度有问题"）：**可编辑的原文面要填满浮层**。
    *
@@ -1125,13 +1129,16 @@
    * 文本域仍然只有 192px、内容在里面自己滚，下面留着 480px 空白——量出来就是这样
    * （`正文区 679 / 文本域 192`）。
    *
-   * `height: 100%` 量的是**浮层正文区的内容盒**（`.modal-body` 是 flex 列里高度确定的
-   * 一项，Chrome 会拿它的解析高度来算百分比）⇒ 文本域正好铺满，正文区自己就不滚了。
-   * `min-height` 留着当兜底（浮层很矮时仍可读），`resize: vertical` 让人还能往上拉。
+   * `height: 100%` 曾以为能拿到正文区高度，但浮层本身按内容撑高时，父高度并没有被
+   * 确定下来，百分比最终仍落回内容高度。现在由 `Modal` 同时给浮层确定高度、把正文
+   * 变成 flex 列（`fillHeight` + `fillBody`），文本域再用 `flex: 1` 吃剩余空间。
+   * `min-height` 留着当兜底；`resize: none` 是因为拖动会把"吃满正文"重新改坏。
    */
   textarea.fv-edit {
     width: 100%;
-    height: 100%;
+    flex: 1 1 0;
+    min-height: 12rem;
+    height: auto;
     /* `textarea` 默认是 inline-block：行盒的基线间隙会让它比 100% 高几个像素，
        于是正文区凭空多出一条滚动条（实测 `正文区 scroll: true`） */
     display: block;
@@ -1141,12 +1148,11 @@
      * 文本域同时带着 `.fv-pre`，于是继承了只读那一档的 `max-height: 62vh`（913 高的窗口
      * ⇒ 566px），而浮层正文区有 679px ⇒ 底下仍然空着 ~110px。只读那一档要 62vh 是
      * "别让一段长代码霸屏"；可编辑这一档要的是"**整块**给我改"，所以上限跟着浮层走
-     * （`height: 100%` 已经把它绑定到正文区高度上了）。
+     * （`flex: 1` 已经把它绑定到正文区高度上了）。
      */
     max-height: none;
     box-sizing: border-box;
-    resize: vertical;
-    min-height: 12rem;
+    resize: none;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--panel);
@@ -1173,13 +1179,30 @@
     display: flex;
     gap: var(--sp-2);
     align-items: flex-start;
+    margin: 0;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: var(--sp-3);
+    overflow: auto;
+    max-height: 62vh;
+  }
+
+  .fv-code-fill {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
   }
 
   .fv-gutter {
     margin: 0;
-    padding: var(--sp-3) 0;
-    overflow: hidden;
-    max-height: 62vh;
+    padding: 0;
+    overflow: visible;
+    max-height: none;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg);
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
@@ -1189,8 +1212,14 @@
   }
 
   .fv-code-body {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    min-width: max-content;
+    overflow: visible;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-none);
+    background: transparent;
   }
 
   /**

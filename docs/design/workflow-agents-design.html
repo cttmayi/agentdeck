@@ -3604,6 +3604,15 @@ tbody tr:last-child td,
 }
 
 /*
+ * `fillBody` 只让 `.modal-body` 成为 flex 列，不会凭空产生的剩余高度。需要正文内部
+ * 某一项（例如文件查看器的原文）吃满浮层的调用方同时打开 `fillHeight`。高度与
+ * `.modal.full` 共用 84vh，浮层仍留出上下各 8vh，不贴住视口边缘。
+ */
+.modal.fill-height {
+  height: 84vh;
+}
+
+/*
  * ★ D353：**正文自己撑满**的那一档（`Modal fillBody`）。
  *
  * 不这么写就得给内容一个"确定高度"（如 `calc(92vh - 7rem)` 那种魔法数），因为百分比

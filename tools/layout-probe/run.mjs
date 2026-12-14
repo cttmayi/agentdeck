@@ -5102,6 +5102,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerRawFillsAndGutterScrolls',
+    label:
+      '★★★ 文件查看器的「原文」吃满浮层正文，且长文滚动时行号与正文同一行同步移动——原文只占 62vh 会留下大片空白；行号和正文各自滚动则会越滚越对不上',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerFrameNotSameOrigin',
     label:
       '★★★ HTML 的渲染面是 iframe，**允许脚本但没有 allow-same-origin**（直接读属性），而且父页面**读不到**它的 document——脚本能跑是为了让 p5 画布那类产出真的画出来，不透明源是为了让 agent 写的页面调不到这个 daemon 的接口',
