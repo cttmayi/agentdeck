@@ -69,47 +69,70 @@ AgentDeck 的选择是第三条路：
 
 ## 安装
 
-需要 **Node ≥ 22.6**（推荐 24；包管理器用 pnpm）。
+### 0. 前置条件
 
-> ⚠️ **为什么不是"≥ 22"就够**：这个仓库是**把 `.ts` 直接交给 node 跑**的
-> （`pnpm run daemon` 最终是 `node apps/daemon/src/cli.ts`），靠的是 Node 的类型擦除——
-> 它是 **22.6** 才加进来的，且从 **22.18** 起才**默认**可用（23.x 那条线上要 **23.6**）。
-> 低于 22.6 会报 `ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"`。
->
-> **22.6–22.17（以及 23.0–23.5）不用你操心**：命令入口前面有一层守卫
-> （`scripts/node-entry.mjs`），它发现这个 node 没默认开类型擦除，就**自动带上
-> `--experimental-strip-types` 重跑一层**（`pnpm run <命令>` 自己传不了 flag，所以
-> 这件事只能在这一层做）。它会往 stderr 说明一句"已自动带 flag 重跑"，不是静默适配。
-> 实测（真 Node 22.17.0）：改前是那段 `ERR_UNKNOWN_FILE_EXTENSION`，改后 `pnpm run daemon`
-> 与 `pnpm run test` 都跑得通。
-> 真的低于 **22.6** 时才没辙——那种 node 连那个开关都没有，守卫会如实劝你升级。
+| 要什么 | 版本 | 用来干什么 | 缺了会怎样 |
+|---|---|---|---|
+| **Node** | **≥ 22.6**（推荐 24） | 后端 `.ts` 直接交给 node 跑（类型擦除） | 报 `ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"` |
+| **pnpm** | 任意较新版（仓库声明 `pnpm@9.6.0`） | 装依赖、跑脚本 | 没有 `pnpm` 就用不了仓库里的命令（`corepack enable` 可装） |
+| **git** | 任意较新版 | 安装版要从 tag 取源码（`git worktree`） | `pnpm run install:app` 会明确拒绝并说明 |
 
-**平台**：macOS / Linux 是第一公民；**Windows 已按 2026-10 的兼容性审计修过**
-（原本最要紧的一条是"npm 装的 agent CLI 在 Windows 上是 `.cmd` 垫片，而现代 Node 拒绝
-spawn `.cmd`"——现在平台会自己把垫片解开，参数不经 shell）。
-⚠️ 但那台审计机器是 macOS：**"在真 Windows 上跑一遍"这件事还没做**。
-装之前先看 [`docs/reference/windows-compat.md`](./docs/reference/windows-compat.md)
-（「现在的状态」+「下一步」两节），那里也说清了**哪些结论已经量到、哪些还只是判断**。
+> ⚠️ **为什么不是"≥ 22"就够**：类型擦除是 **22.6** 加的、**22.18** 起才默认开（23.x 那条线要 **23.6**）。
+> **22.6–22.17（含 23.0–23.5）不用你操心**：所有 `pnpm run <命令>` 与 `pnpm run test` 前面有一层
+> 普通 JS 守卫（`scripts/node-entry.mjs`），它发现 node 没默认开就**自动带 `--experimental-strip-types`
+> 重跑一层**（并往 stderr 说明一句，不是静默适配）。低于 22.6 才没辙——那种 node 连这个开关都没有。
 
-```bash
-pnpm install
-pnpm run build:web      # ⚠️ 必做一次：界面是构建产物，不进版本库
-```
+**平台**：macOS / Linux 是第一公民；**Windows 已按 2026-10 的兼容性审计修过**（最要紧的一条是
+"npm 装的 agent CLI 在 Windows 上是 `.cmd` 垫片，而现代 Node 拒绝 spawn `.cmd`"——现在平台自己
+把垫片解开、参数不经 shell）。⚠️ 但那台审计机器是 macOS：**"在真 Windows 上跑一遍"还没做**，
+装之前先看 [`docs/reference/windows-compat.md`](./docs/reference/windows-compat.md)。
 
-### 装它：一条命令（D539）
+### 1. 两条路：你要哪一种？
 
-```bash
-pnpm run install:app                 # 装**最新 tag**
-pnpm run install:app --tag 0.6.0     # 装指定版本（v0.6.0 也认）
-pnpm run install:app --local         # 不取 tag：拿**当前工作区**构建（自己验改动时用）
-pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
-```
+| | **开发版**（改这份代码） | **安装版**（`npm i -g` 的那份） |
+|---|---|---|
+| 用来干嘛 | 改代码、跑测试、验改动、开发 AgentDeck | 日常使用；运行的那份**不受你改代码影响** |
+| 从哪来 | `git clone` 本仓库 | `pnpm run install:app`（打成单包再装） |
+| 启动 | `pnpm run daemon`（4517）<br>`pnpm run daemon:dev`（4519，与安装版同时跑时用） | `agentdeck`（4517）<br>`agentdeck --profile dev`（4519） |
+| 改代码要生效 | 直接生效（后端改完重启，前端改完 `build:web` + 刷新） | **不会**生效——要重新 `install:app` |
+| 数据 / 工作区 | 默认 `~/.agentdeck/data`、`~/agentdeck-workspace` | 同上（默认频道共用；用 `--profile` 分开，见 §4） |
 
-它做四件事，中间几步只在出错时才露面：**取 tag → 在 `.cache/install-worktrees/` 下的临时
-`git worktree` 里构建 → `npm i -g` 那个包 → 删掉 worktree**。
-**不动你当前的工作区**（正在改的东西、未提交的改动、`.cache/` 都不受影响）。
+### 2. 开发版：三步
 
-装出来的是一条独立命令（`agentdeck --help` / `agentdeck` 起 daemon），与这份代码**脱开**：
+| # | 命令 | 说明 |
+|---|---|---|
+| 1 | `pnpm install` | 装依赖（一次性；依赖变了再跑） |
+| 2 | `pnpm run build:web` | **必做一次**：界面是构建产物、不进版本库。缺了 daemon 会明确提示而不是发空白页 |
+| 3 | `pnpm run daemon` | → http://127.0.0.1:4517。与安装版同时跑就用 `pnpm run daemon:dev`（→ 4519） |
+
+日常改动的循环：改代码 → 后端改动重启 daemon / 前端改动 `pnpm run build:web` 后刷新页面 →
+提交前 `pnpm run check`。
+
+### 3. 安装版：一条命令
+
+| 想做什么 | 命令 |
+|---|---|
+| 装**最新 tag** | `pnpm run install:app` |
+| 装**指定版本** | `pnpm run install:app --tag 0.7.1`（`v0.7.1` 也认） |
+| 拿**当前工作区**构建（自己验改动） | `pnpm run install:app --local` |
+| 全局目录不可写（没有 sudo） | `pnpm run install:app --prefix ~/.local`（记得把 `~/.local/bin` 加进 PATH） |
+| 留着构建目录看看 | `pnpm run install:app --keep` |
+
+**要你先跑 `pnpm install` / `pnpm run build:web` 吗？不用。** 它自己会在选定的源码目录里跑：
+
+| # | 它做什么 | 目标目录 |
+|---|---|---|
+| ① | 定版本（最新 tag，或 `--tag` 指定的那个） | — |
+| ② | `git worktree add --detach` 取一份**临时**工作树 | `.cache/install-worktrees/<tag>` |
+| ③ | `pnpm install --frozen-lockfile` | 那个工作树（或 `--local` 时的当前 checkout） |
+| ④ | `pnpm run bundle:package`（含 `build:web`）→ `npm pack` | 同上，产物在它的 `.cache/package-stage/` |
+| ⑤ | `npm i -g <tgz>` | 全局前缀（可用 `--prefix` 换） |
+| ⑥ | `git worktree remove --force` 收尾 | — |
+
+所以：**不改动你的工作区**（正在改的东西、未提交的改动都不受影响），也不需要你预先装依赖或建界面。
+装完得到一条独立命令 `agentdeck`。
+
+包里是**一份 bundle + 运行时要读的资源**（不是整个仓库）：
 
 | 包内 | 是什么 | 谁读它 |
 |---|---|---|
@@ -127,7 +150,7 @@ pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
 3. **两个版本同时跑，用 `--profile` 分开**（下一节）。默认落点是共用的，而共用时真正没有护栏
    的是**工作区根**与**技能根**（数据目录有锁、端口撞了会报错）——所以别只换端口。
 
-### 开发版与安装版同时跑：`--profile`（D540）
+### 4. 两个版本一起跑：`--profile`
 
 共用落点时并不是"数据会坏"——数据目录有 `lock`（第二个进程直接起步失败并说明 pid）、端口
 撞了会大声报错。真正没有护栏的是另外三样：**工作区根**（串行锁是进程内的，跨进程不串行）、
@@ -136,21 +159,14 @@ pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
 
 所以有一个**单一开关**，一次推出全部落点：
 
-```bash
-pnpm run daemon:dev        # = --profile dev：4519 + ~/.agentdeck/dev/** + ~/agentdeck-workspace-dev
-pnpm run daemon            # = --profile default：4517 + 老的默认路径（逐字不变）
-```
-
-也可以自己起名字（`--profile beta`，或环境变量 `AGENTDECK_PROFILE`）：端口按名字算一个**稳定**
-值（同一名字永远同一端口），自造的落在 4520–4619。
-
 | 频道 | 端口 | 数据目录 | 工作区 | 技能根 |
 |---|---|---|---|---|
 | `default` | 4517 | `~/.agentdeck/data` | `~/agentdeck-workspace` | `~/.agentdeck/skills` |
 | `dev` | 4519 | `~/.agentdeck/dev/data` | `~/agentdeck-workspace-dev` | `~/.agentdeck/dev/skills` |
-| 自造 | 4520+ | `~/.agentdeck/<名字>/data` | `~/agentdeck-workspace-<名字>` | `~/.agentdeck/<名字>/skills` |
+| 自造（`--profile beta`） | 4520+ | `~/.agentdeck/<名字>/data` | `~/agentdeck-workspace-<名字>` | `~/.agentdeck/<名字>/skills` |
 
-日常就两条命令，各管一边：
+自造频道的端口由名字算一个**稳定**值（同一名字永远同一端口），落在 4520–4619。也可以用环境变量
+`AGENTDECK_PROFILE`。日常就是两条命令，各管一边：
 
 | 你起哪个 | 命令 | 界面 | 数据 / 工作区 |
 |---|---|---|---|
@@ -169,19 +185,35 @@ pnpm run daemon            # = --profile default：4517 + 老的默认路径（�
 
 还有一条护栏：数据目录里会写 `channel.json`（`{profile, version, createdAt}`）。启动时——
 
-- **频道不符**：自动派生的一律**拒绝启动**并说明两个频道名（多半是配错了 profile 或指错了
-  目录）；**显式 `--data-dir`** 时只**警告**（那是你拿着手指过去，你有权这么干）；
-- **库比当前版本新** ⇒ 警告（迁移不可逆，旧版本读新库可能出错）；
-- 老目录没有这个文件 ⇒ 放行并补写（不打扰既有数据）。
+| 情况 | 会怎样 |
+|---|---|
+| **频道不符** + 路径是自动派生的 | **拒绝启动**，并说清两个频道名与出路（多半是配错了 profile / 指错了目录） |
+| **频道不符** + 你**显式**给了 `--data-dir` | 只**警告**（你拿着手指过去，你有权这么干） |
+| 库比**当前版本新** | 警告：迁移不可逆，旧版本读新库可能出错 |
+| 老目录没有 `channel.json` | 放行并**补写**（不打扰既有数据） |
+
+### 5. 日常操作
+
+| 想做什么 | 命令 |
+|---|---|
+| 升级安装版 | `pnpm run install:app`（**不必先卸载**，`npm i -g` 会原地替换；升级后重启 daemon） |
+| 卸载安装版 | `npm rm -g agentdeck`（数据/工作区都在 `~/.agentdeck` 与家目录，不受影响） |
+| 看装的是哪一版 | `cat "$(npm root -g)/agentdeck/package.json" \| grep '"version"'` |
+| 让装的那份也跑 dev 频道 | `agentdeck --profile dev`（**别同时**再跑 `pnpm run daemon:dev`） |
+| 换端口 | `agentdeck --port 4600`（端口固定是刻意的；被占用会大声失败，不静默换） |
+| 看数据/工作区/技能在哪 | 起 daemon 时的启动横幅会逐行印出来（`数据 / 工作目录 / 技能目录 / 提炼技能目录 / 语音`） |
+| 彻底清掉 dev 频道的数据 | `rm -rf ~/.agentdeck/dev ~/agentdeck-workspace-dev`（⚠️ 不可逆，先备份） |
+
+要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，
+见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
 
 <details>
 <summary>想自己看打包产物（手工两步）</summary>
 
-```bash
-pnpm run bundle:package                     # build:web → esbuild → 拷资源 → npm pack
-npm i -g ./.cache/package-stage/agentdeck-<版本>.tgz
-```
-`bundle:package` 支持 `--skip-web`（界面产物已最新）与 `--no-pack`（只准备目录看布局）。
+| # | 命令 | 说明 |
+|---|---|---|
+| 1 | `pnpm run bundle:package` | `build:web` → esbuild → 拷资源 → `npm pack`（`--skip-web` 跳过界面；`--no-pack` 只准备目录看布局） |
+| 2 | `npm i -g ./.cache/package-stage/agentdeck-<版本>.tgz` | 装的就是第 1 步产出的那个包 |
 
 ⚠️ `install:app` 打的是**那个 tag 自己的**构建脚本；`v0.6.0` 及更早的 tag 里还没有
 `scripts/bundle-package.mjs`（D538 起才有），所以对那些版本它会明确拒绝——用 `--local`，
@@ -189,33 +221,17 @@ npm i -g ./.cache/package-stage/agentdeck-<版本>.tgz
 
 </details>
 
-要让 daemon **常驻**（systemd / launchd）、要看**五个目录删了会怎样**、或者**起不来想查一句**，见 [`docs/reference/deployment.md`](docs/reference/deployment.md)。
+然后按需起下面几个进程（**只有第 1 个是必起**）：
 
-然后按需起下面几个进程：
+| # | 进程 | 命令 | 地址 | 干什么 |
+|---|---|---|---|---|
+| 1 | **本机 daemon**（必起） | `pnpm run daemon`<br>`pnpm run daemon:dev`（4519，见 §4） | http://127.0.0.1:4517 | 托管界面 + 全部本地接口 + 执行 run |
+| 2 | 远端服务（可选） | `pnpm run remote` | http://127.0.0.1:4518 | 账号 / 设定 / 公共目录 / 第三方查询 / 统计；**根路径就是管理页**（能看、能重新同步、能手装一条 GitHub 链接、能卸载本地装的那条）。想让那个按钮也走加速器：`AGENTDECK_GITHUB_PROXY=https://gh-proxy.org pnpm run remote` |
+| 3 | 技能目录同步（可选，跑一次就退出） | `pnpm run sync-skills` | — | 抓 GitHub 写进公共目录；`--dry-run` 先看会改什么，`--refresh` 强制重下 |
+| 4 | 对外 MCP server（可选，stdio） | `pnpm run mcp` | — | 让别的 agent 驱动本系统 |
+| 5 | 命令行（可选） | `pnpm run cli status` | — | daemon 的 HTTP 客户端，**daemon 要在跑** |
 
-```bash
-# 1) 本机 daemon：托管界面与本地接口（核心，必起）
-pnpm run daemon
-#    → http://127.0.0.1:4517
-#    同时也要跑装出来的那份？用频道分开：pnpm run daemon:dev → 4519（见上一节）
-
-# 2) 远端服务（可选）：账号 / 设定 / 公共目录 / 第三方查询 / 记录统计
-pnpm run remote
-#    → http://127.0.0.1:4518
-#      打开根路径就是**管理页**：技能的公共目录
-#      —— 能看、能重新同步、能**手动装一条**（填 GitHub 链接）与**卸载一条本地装的**
-#      想让那个按钮也走加速器（否则它会用匿名限额去抓）：
-#      AGENTDECK_GITHUB_PROXY=https://gh-proxy.org pnpm run remote
-
-# 3) 推荐技能目录的同步工具（可选）：跑一次就退出，抓 GitHub 写进公共目录
-pnpm run sync-skills                     # 加 --dry-run 先看会改什么；--refresh 强制重下
-
-# 4) 对外 MCP server（可选，stdio）：让别的 agent 驱动本系统
-pnpm run mcp
-
-# 5) 命令行（可选）：人和脚本用。它是 daemon 的客户端，需要 daemon 在跑
-pnpm run cli status
-```
+安装版对应的是同一条 daemon：`agentdeck`（其余三个入口 v1 仍走仓库里的 `pnpm run`）。
 
 几点要知道的：
 
