@@ -3,6 +3,14 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.2] - 2026-12-14
+
+**验证**：`pnpm run check + build:web` 全绿（**2749** 条测试，0 失败）。
+
+- codex 的 thread/resume 必须带策略字段（D542）——修「第 2 轮起 .git 只读、提交失败」
+- 文档里的 pnpm run 必须存在（D541）
+- 候选入库统一由 adoptCandidate 重拉列表
+
 ## [0.7.1] - 2026-12-14
 
 **验证**：`pnpm run check + build:web` 全绿（**2742** 条测试，0 失败）。
