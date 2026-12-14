@@ -21,8 +21,14 @@
    *    「类似沉淀技能一样，分析整段对话」——所以现在是分析，不是摘录。
    */
   import { Modal } from '@agentdeck/ui/components'
-  import { api } from '../lib/api.ts'
   import { t } from '../lib/i18n.ts'
+  import {
+    loadMemoryAnalysis,
+    startMemoryAnalysis,
+    type MemoryAnalysisAnswer,
+    type MemoryAnalysisTarget,
+  } from '../lib/memory.ts'
+  import { showToast } from '../lib/view.ts'
 
   export type MemoryKindId = 'preference' | 'fact' | 'lesson' | 'commitment'
 
@@ -52,28 +58,7 @@
     sameSourceTexts: string[]
   }
 
-  type Answer = {
-    status: string
-    candidates: Array<{
-      kind: MemoryKindId
-      text: string
-      from: string | null
-      grounded: boolean
-      subjectSpecific: boolean
-      subjectTerm: string | null
-      alreadyExists: boolean
-      replacesIds: string[]
-      replacesTexts: string[]
-      forgetId: string | null
-      forgetText: string | null
-      sameSourceCount: number
-      sameSourceTexts: string[]
-      why?: string | null
-    }> | null
-    dropped: Array<{ text: string; reason: string }>
-    parsed: boolean
-    failure?: string | null
-  }
+  type Answer = MemoryAnalysisAnswer
 
   /**
    * ★ 分批第 260 批：同一个对话框两种用法。
@@ -171,11 +156,10 @@
    * ⚠️ 轮询而不是阻塞等待：一次分析要几十秒到几分钟（它要把整段对话读一遍）。
    *    阻塞的话浏览器/代理超时，而人看不到"它到底在动没有"——所以有秒数在跳。
    */
-  /** 当前模式的接口前缀（两个模式是同一套机器，只有入口与任务书不同）。 */
-  function baseUrl(): string {
+  function analysisTarget(): MemoryAnalysisTarget {
     return mode === 'consolidate'
-      ? `/api/agents/${encodeURIComponent(agentId)}/memory-consolidate`
-      : `/api/conversations/${encodeURIComponent(conversationId)}/memory-tidy`
+      ? { mode: 'consolidate', agentId }
+      : { mode: 'tidy', conversationId }
   }
 
   async function start(): Promise<void> {
@@ -188,18 +172,16 @@
       elapsed = Math.round((Date.now() - startedAt) / 1000)
     }, 500)
     let runId = ''
-    try {
-      const out = await api<{ tidyRunId?: string; consolidateRunId?: string }>(baseUrl(), {
-        method: 'POST',
-      })
-      runId = out.tidyRunId ?? out.consolidateRunId ?? ''
-      tidyRunId = runId
-    } catch (err) {
+    const started = await startMemoryAnalysis(analysisTarget())
+    if (!started.ok) {
       stopTimers()
       phase = 'error'
-      errorText = err instanceof Error ? err.message : String(err)
+      errorText = started.error
       return
     }
+    runId = started.value.runId
+    tidyRunId = runId
+    if (started.warning !== null) showToast(started.warning)
     timer = setInterval(() => {
       void poll(runId)
     }, 1500)
@@ -208,7 +190,7 @@
 
   async function poll(runId: string): Promise<void> {
     try {
-      const out = await api<Answer>(`${baseUrl()}/${encodeURIComponent(runId)}`)
+      const out = await loadMemoryAnalysis(analysisTarget(), runId)
       if (out.candidates === null) return // 还在跑
       stopTimers()
       if (out.candidates.length === 0) {

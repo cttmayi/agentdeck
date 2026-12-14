@@ -18,7 +18,8 @@
    * 要改就打开目录改，或让模型接着聊。
    */
   import { t } from '../lib/i18n.ts'
-  import { api, type Skill, type SkillCandidate } from '../lib/api.ts'
+  import type { Skill, SkillCandidate } from '../lib/api.ts'
+  import { revealPath } from '../lib/file-actions.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { adoptCandidate } from '../lib/adopt.ts'
@@ -46,7 +47,7 @@
   /** 打开候选目录（打不开只提示一句，不是"生成失败"）。 */
   async function reveal(absDir: string): Promise<void> {
     try {
-      await api('/api/fs/reveal', { method: 'POST', body: JSON.stringify({ path: absDir }) })
+      await revealPath(absDir)
     } catch (err) {
       // 打不开文件夹不是"生成失败"，只提示一句（与编排那张卡的「打开目录」同一档）
       showToast(

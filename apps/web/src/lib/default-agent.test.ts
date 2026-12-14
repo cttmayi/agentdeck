@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { get } from 'svelte/store'
 import { describe, test } from 'node:test'
 import type { Agent } from './api.ts'
-import { agents, defaultAgentId, effectiveDefaultAgentId } from './stores.ts'
+import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 
 /**
  * ★ 2026-11（D152）：**「谁是默认执行者」也读接入点，不读岗位字段**。
@@ -28,10 +27,7 @@ function agent(id: string, patch: Partial<Agent> = {}): Agent {
 }
 
 function withStores(list: Agent[], preferred: string | null): string | null {
-  agents.set(list)
-  // `defaultAgentId` 是 writable，直接摆上"库里那个值"
-  defaultAgentId.set(preferred)
-  return get(effectiveDefaultAgentId) as string | null
+  return resolveEffectiveDefaultAgentId(list, preferred)
 }
 
 describe('★ 默认执行者：判据是接入点里有 task **和** chat', () => {

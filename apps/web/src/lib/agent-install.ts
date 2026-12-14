@@ -33,6 +33,14 @@ export interface AgentInstallResult {
   includedSkills: Array<{ name: string }>
 }
 
+export interface AgentPackageUpdateResult {
+  changed: boolean
+  added: string[]
+  modified: string[]
+  removed: string[]
+  source?: { kind: 'url' | 'path'; value: string }
+}
+
 export function installAgentPackage(input: {
   /** 与技能安装同一形状：`{kind, value}`——url（GitHub 目录链接）或 path（本地目录）。 */
   source: { kind: 'url' | 'path'; value: string }
@@ -51,4 +59,11 @@ export function installAgentPackage(input: {
       ...(input.overwrite ? { overwrite: true } : {}),
     }),
   })
+}
+
+export function checkAgentPackageUpdate(agentId: string): Promise<AgentPackageUpdateResult> {
+  return api<AgentPackageUpdateResult>(
+    `/api/agents/${encodeURIComponent(agentId)}/package/check-update`,
+    { method: 'POST' },
+  )
 }

@@ -80,7 +80,8 @@
     type FileFace,
     type FileKind,
   } from '../lib/file-view.ts'
-  import { api, type WorkDirFile } from '../lib/api.ts'
+  import { readApi, type WorkDirFile } from '../lib/api.ts'
+  import { readFileResponse, revealPath, saveTextFile } from '../lib/file-actions.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
 
@@ -299,7 +300,7 @@
     }
 
     try {
-      const res = await fetch(fileUrl(base, target))
+      const res = await readFileResponse(fileUrl(base, target))
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}${(await res.text().catch(() => '')).slice(0, 200)}`)
       }
@@ -386,7 +387,7 @@
    */
   async function diagnoseMedia(target: WorkDirFile): Promise<void> {
     try {
-      const res = await fetch(fileUrl(base, target), { headers: { Range: 'bytes=0-0' } })
+      const res = await readFileResponse(fileUrl(base, target), { Range: 'bytes=0-0' })
       const probe = {
         status: res.status,
         contentType: res.headers.get('content-type') ?? '',
@@ -548,7 +549,7 @@
     if (wanted.size > 0) {
       const qs = [...wanted.values()].map((p) => `path=${encodeURIComponent(p)}`).join('&')
       try {
-        const answer = await api<{ paths: Record<string, boolean> }>(`${base}/exists?${qs}`)
+        const answer = await readApi<{ paths: Record<string, boolean> }>(`${base}/exists?${qs}`)
         const next = new Set(missingPaths)
         for (const [raw, resolved] of wanted) {
           if (answer.paths[resolved] === false) next.add(raw)
@@ -673,11 +674,7 @@
       return
     }
     try {
-      await api('/api/fs/reveal', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: `${workDir}/${target}` }),
-      })
+      await revealPath(`${workDir}/${target}`)
       showToast($t('chat.openedDir', { dir: target }))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
@@ -721,15 +718,7 @@
     saving = true
     saveError = ''
     try {
-      const res = await fetch(`${base}/file`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: viewed.path, text: edited }),
-      })
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(body.error ?? `HTTP ${res.status}`)
-      }
+      await saveTextFile(base, viewed.path, edited)
       text = edited
     } catch (err) {
       saveError = err instanceof Error ? err.message : String(err)

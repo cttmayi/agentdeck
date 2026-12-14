@@ -27,7 +27,7 @@
    *     写死的规则会把注入物当成产出显示，而那种错是静默的。
    */
   import FileViewer from './FileViewer.svelte'
-  import { api, type WorkDirFile, type WorkDirListing } from '../lib/api.ts'
+  import { readApi, type WorkDirFile, type WorkDirListing } from '../lib/api.ts'
   import { t } from '../lib/i18n.ts'
   import { emptyDirNoticeKey, flattenWorkDir, humanSize } from '../lib/workdir-view.ts'
 
@@ -131,7 +131,7 @@
     loading = mark(loading, dir, true)
     try {
       const suffix = dir === '' ? '' : `?dir=${encodeURIComponent(dir)}`
-      const out = await api<WorkDirListing>(`${base}/files${suffix}`)
+      const out = await readApi<WorkDirListing>(`${base}/files${suffix}`)
       if (dir === '') {
         root = out.entries
         truncated = out.truncated

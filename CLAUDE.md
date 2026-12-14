@@ -131,6 +131,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |
 | 发版前必须完整验证，且没有 `--skip-check` | `scripts/release.mjs`（先验证再改号；读不到测试汇总行就抛） |
+| 页面/组件只读，写动作和写后刷新归领域命令 | `agentdeck/web-command-boundary`（禁止页面导入 `api` 或直连浏览器网络 API）；`tests/web-command-boundary.test.ts` |
 
 ## 文档与现状
 

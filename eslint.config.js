@@ -66,6 +66,7 @@ const AGENTDECK_RULES = {
   'agentdeck/interval-cleanup': 'error',
   'agentdeck/store-unsubscribe': 'error',
   'agentdeck/platform-read': 'error',
+  'agentdeck/web-command-boundary': 'error',
 }
 
 export default [

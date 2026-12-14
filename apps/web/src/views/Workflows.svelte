@@ -35,17 +35,17 @@
   import { paneResize } from '../lib/pane-resize.ts'
   import { t, tx } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
-  import { api, type Workflow, type WorkflowRun, type WorkflowTemplate } from '../lib/api.ts'
+  import { readApi, type Workflow, type WorkflowTemplate } from '../lib/api.ts'
+  import { agents } from '../lib/stores.ts'
   import {
-    agents,
-    workflows,
-    workflowRuns,
-    loading,
-    loadError,
-    loadIssues,
+    deleteWorkflow,
     loadWorkflows,
     loadWorkflowRuns,
-  } from '../lib/stores.ts'
+    saveWorkflow,
+    startWorkflowRun,
+    workflowList as workflows,
+    workflowState,
+  } from '../lib/workflows.ts'
   import { pickChatAgentIntent, showToast, wfAgent, workflowRun } from '../lib/view.ts'
   import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -116,7 +116,8 @@
   let templates: WorkflowTemplate[] = []
   onMount(async () => {
     try {
-      templates = (await api<{ items: WorkflowTemplate[] }>('/api/workflows/templates')).items ?? []
+      templates =
+        (await readApi<{ items: WorkflowTemplate[] }>('/api/workflows/templates')).items ?? []
     } catch {
       // 拿不到模板不炸：新建时留空代码手写即可
     }
@@ -307,26 +308,27 @@
           ...(formHint.trim() === '' ? {} : { hint: formHint.trim() }),
         }
     try {
+      const result = creating
+        ? await saveWorkflow({
+            kind: 'create',
+            name,
+            code: formCode,
+            templateKey: formTemplateKey,
+            input: inputBody,
+          })
+        : selectedId
+          ? await saveWorkflow({ kind: 'update', id: selectedId, name, code: formCode, input: inputBody })
+          : null
+      if (result === null) return
+      if (!result.ok) {
+        formError = result.error
+        return
+      }
       if (creating) {
-        const out = await api<{ workflow: Workflow }>('/api/workflows', {
-          method: 'POST',
-          body: JSON.stringify({ name, code: formCode, templateKey: formTemplateKey, input: inputBody }),
-        })
         // 存完立刻转成编辑态（与任务页"提交后选中新任务"同一条：界面跟着数据走）
         creating = false
-        selectedId = out.workflow.id
-      } else if (selectedId) {
-        await api<{ workflow: Workflow }>(`/api/workflows/${selectedId}`, {
-          method: 'PUT',
-          body: JSON.stringify({ name, code: formCode, input: inputBody }),
-        })
+        selectedId = result.value.id
       }
-      /*
-       * ⚠️ 必须重拉：`PUT` 只回这一条定义（**没有** `taskInput` 那个解析结果），
-       *   而「发起运行」对话框读的是列表里的 `taskInput`。不重拉的话，刚把档位从
-       *   「不显示」改回「必填」，对话框里那一栏**还是不出现**——典型"写完界面没跟数据走"。
-       */
-      await loadWorkflows()
       showToast(tx('workflows.saved'))
     } catch (err) {
       formError = err instanceof Error ? err.message : String(err)
@@ -347,8 +349,11 @@
     if (!ok) return
     busy = true
     try {
-      await api(`/api/workflows/${selectedId}`, { method: 'DELETE' })
-      await loadWorkflows()
+      const result = await deleteWorkflow(selectedId)
+      if (!result.ok) {
+        formError = result.error
+        return
+      }
       closeDetail()
     } catch (err) {
       formError = err instanceof Error ? err.message : String(err)
@@ -376,29 +381,25 @@
       //   改动（formCode !== selected.code）先保存再运行。2026-11 使用者实操踩过：
       //   把模板默认节点「组A」改成自己的组名后没点「保存」直接点「运行」，跑的是
       //   旧代码、报「组A 不存在」——界面看起来"运行没按我写的来"。
-      if (selected && formCode !== selected.code) {
-        await save()
-        if (formError !== '' || !selectedId) {
-          // 保存失败（名字/代码为空等）：错误显示在运行对话框里（右栏那条 error
-          // 被对话框盖住看不见，这里带过来）
-          runError = formError
-          return
-        }
-      }
-      const out = await api<{ run: WorkflowRun }>(`/api/workflows/${selectedId}/run`, {
-        method: 'POST',
-        body: JSON.stringify({
-          prompt: runPrompt,
-          workDir: runWorkDir.trim() === '' ? null : runWorkDir.trim(),
-        }),
+      const definition =
+        selected && formCode !== selected.code
+          ? { name: formName.trim(), code: formCode, input: formTask === 'auto' && formHint.trim() === '' ? null : { task: formTask, ...(formHint.trim() === '' ? {} : { hint: formHint.trim() }) } }
+          : undefined
+      const result = await startWorkflowRun({
+        workflowId: selectedId,
+        prompt: runPrompt,
+        workDir: runWorkDir.trim() === '' ? null : runWorkDir.trim(),
+        ...(definition === undefined ? {} : { definition }),
       })
+      if (!result.ok) {
+        runError = result.error
+        return
+      }
       runOpen = false
       runPrompt = ''
       runWorkDir = ''
-      // 编排任务会进「任务」列表（徽标 + 步骤进度）——发起后立即重拉，界面跟着数据走。
-      await Promise.all([loadWorkflowRuns(), loadIssues()])
       // 跳运行画面（子路由：`#/workflows/run/<runId>`）；返回按钮回定义页
-      location.hash = `#/workflows/run/${out.run.id}`
+      location.hash = `#/workflows/run/${result.run.id}`
     } catch (err) {
       runError = err instanceof Error ? err.message : String(err)
     } finally {
@@ -450,8 +451,8 @@
       searchPlaceholder={$t('workflows.search')}
       {filter}
       onFilter={(v) => (filter = v)}
-      loading={($loading['workflows'] && $workflows.length === 0) ?? false}
-      loadError={$loadError['workflows'] ?? null}
+      loading={$workflowState.loading && $workflows.length === 0}
+      loadError={$workflowState.error}
       empty={$workflows.length === 0}
       emptyTitle={$t('workflows.empty')}
       emptyHint={$t('workflows.emptyHint')}

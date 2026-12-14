@@ -2,6 +2,7 @@
   import { afterUpdate, onDestroy } from 'svelte'
   import type { RunMessage } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
+  import { openRunEventStream } from '../lib/run-events.ts'
 
   export let runId: string
   export let onterminal: (status: string) => void = () => {}
@@ -330,7 +331,7 @@
   function connect(id: string): void {
     close()
     // 从组件自己的游标接着要。首次是 -1 ⇒ 服务端补发全部历史（FR-BRIDGE-04）。
-    source = new EventSource(`/api/runs/${id}/events?since=${lastSeq}`)
+    source = openRunEventStream(id, lastSeq)
     source.onmessage = (event) => {
       let payload: { seq?: number; t?: string; [k: string]: unknown }
       try {

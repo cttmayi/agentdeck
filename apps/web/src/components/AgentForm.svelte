@@ -4,6 +4,7 @@
     AgentExclusiveSkill,
     LocalSkillCandidate,
     MemoryEntryView,
+    WorkDirFile,
   } from '../lib/api.ts'
   import {
     agents,
@@ -28,16 +29,21 @@
   import { t, tx } from '../lib/i18n.ts'
   // ★ D280：**这一页不再装技能**（安装入口只剩「沉淀设置」里那个"装回"）——随包那两份
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
-  import { api, type Workflow } from '../lib/api.ts'
+  import { readApi, type Workflow } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
   import { subagentConflictOf } from '../lib/subagents.ts'
-  import { workflows } from '../lib/stores.ts'
+  import {
+    createWorkflowAgent,
+    deleteWorkflowAgent,
+    updateWorkflowAgent,
+    workflowList as workflows,
+  } from '../lib/workflows.ts'
   import PromptField from './PromptField.svelte'
   import DirSection from './DirSection.svelte'
   import ChatMemoryTidy from './ChatMemoryTidy.svelte'
   import EntityId from './EntityId.svelte'
   import FileViewer from './FileViewer.svelte'
-  import type { WorkDirFile } from '../lib/api.ts'
+  import { previewAgentMemoryPrompt, saveMemories } from '../lib/memory.ts'
   import {
     USER_ENTRY_CHOICES,
     USER_ENTRY_LABEL_KEYS,
@@ -202,7 +208,7 @@
     try {
       if (scope.kind === 'workflow') {
         // 编排内建智能体的独有技能：`workflows/<wid>/agents/<名字>/skills/`（只读）
-        const out = await api<{ skills: AgentExclusiveSkill[] }>(
+        const out = await readApi<{ skills: AgentExclusiveSkill[] }>(
           `/api/workflows/${encodeURIComponent(scope.workflowId)}/agents/${encodeURIComponent(agent.id)}/skills`,
         )
         exclusiveSkills = (out.skills ?? []).map((x) => ({ ...x, body: '' }))
@@ -496,21 +502,7 @@
     memPreviewBusy = true
     memPreviewError = ''
     try {
-      const res = await api<{
-        text: string
-        memoryUsed?: number
-        memoryChars?: number
-        memoryPinned?: number
-      }>('/api/first-sentence/preview', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        /*
-         * ★★ D360：块名从 `identity` 改成 `setting`——两块之后没有独立的身份块了，
-         *   身份整块在「① 设定」里（`{{identity}}`）。这一屏要回答的还是同一个问题：
-         *   "我改的这些记忆，会以什么样子出现在它这一轮的输入里"。
-         */
-        body: JSON.stringify({ kind: 'execute', block: 'setting', agentId: agent.id }),
-      })
+      const res = await previewAgentMemoryPrompt(agent.id)
       memPreview = res.text
       memPreviewStats =
         res.memoryUsed === undefined
@@ -624,7 +616,7 @@
    */
   async function loadMemory(id: string): Promise<void> {
     try {
-      const detail = await api<{ memory?: MemoryEntryView[] }>(
+      const detail = await readApi<{ memory?: MemoryEntryView[] }>(
         `/api/agents/${encodeURIComponent(id)}`,
       )
       if (agent.id !== id) return // 中途换人了：这一份不要了
@@ -876,17 +868,16 @@
       error = ''
       try {
         if (scope.kind === 'workflow') {
-          await api(`/api/workflows/${encodeURIComponent(scope.workflowId)}/agents`, {
-            method: 'POST',
-            body: JSON.stringify({
-              name,
-              instructions: draft.instructions,
-              skillIds: draft.skillIds,
-              runtimeKey: draft.runtimeKey,
-            }),
+          const result = await createWorkflowAgent(scope.workflowId, {
+            name,
+            instructions: draft.instructions,
+            skillIds: draft.skillIds,
+            runtimeKey: draft.runtimeKey,
           })
-          const out = await api<{ items: Workflow[] }>('/api/workflows')
-          workflows.set(out.items ?? [])
+          if (!result.ok) {
+            error = result.error
+            return
+          }
         } else {
           await createAgent({
             name,
@@ -927,22 +918,17 @@
       busy = true
       error = ''
       try {
-        await api(
-          `/api/workflows/${encodeURIComponent(scope.workflowId)}/agents/${encodeURIComponent(agent.id)}`,
-          {
-            method: 'PATCH',
-            body: JSON.stringify({
-              name: draft.name.trim(),
-              instructions: draft.instructions,
-              skillIds: draft.skillIds,
-              // ★ D241：CLI 也是它的真字段（执行器按它解析 backend）
-              runtimeKey: draft.runtimeKey,
-            }),
-          },
-        )
-        // 界面跟着数据走：编排页那一节的名字/计数来自这份 store
-        const out = await api<{ items: Workflow[] }>('/api/workflows')
-        workflows.set(out.items ?? [])
+        const result = await updateWorkflowAgent(scope.workflowId, agent.id, {
+          name: draft.name.trim(),
+          instructions: draft.instructions,
+          skillIds: draft.skillIds,
+          // ★ D241：CLI 也是它的真字段（执行器按它解析 backend）
+          runtimeKey: draft.runtimeKey,
+        })
+        if (!result.ok) {
+          error = result.error
+          return
+        }
         showToast($t('workflows.agentsSaved'))
         onchanged()
         onclose()
@@ -1079,12 +1065,11 @@
       busy = true
       error = ''
       try {
-        await api(
-          `/api/workflows/${encodeURIComponent(scope.workflowId)}/agents/${encodeURIComponent(agent.id)}`,
-          { method: 'DELETE' },
-        )
-        const out = await api<{ items: Workflow[] }>('/api/workflows')
-        workflows.set(out.items ?? [])
+        const result = await deleteWorkflowAgent(scope.workflowId, agent.id)
+        if (!result.ok) {
+          error = result.error
+          return
+        }
         showToast($t('workflows.agentsDeleted'))
         onchanged()
         onclose()
@@ -1166,7 +1151,7 @@
        *   ⇒ 换言之：**想反悔就点取消**，一条记录都不会多。落库仍然走 `POST /api/agents`
        *     （连同它自己的校验与重名检查）。
        */
-      const detail = await api<{
+      const detail = await readApi<{
         name: string
         rawInstructions?: string
         instructions: string
@@ -2164,25 +2149,25 @@
   agentId={agent.id}
   onconfirm={(items, forget) => {
     void (async () => {
-      try {
-        await api(`/api/agents/${encodeURIComponent(agent.id)}/memory`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            entries: items.map((it) => ({
-              text: it.text,
-              kind: it.kind,
-              ...(it.replaces === undefined ? {} : { replaces: it.replaces }),
-            })),
-            ...(forget === undefined || forget.length === 0 ? {} : { forget }),
-          }),
-        })
-        showToast($t('agents.memoryConsolidated'))
-        // 记忆变了 ⇒ 重新读一次记忆，让这一节跟着服务端走（不拿本地状态假装成功）
-        await loadMemory(agent.id)
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err))
+      const result = await saveMemories(agent.id, {
+        entries: items.map((it) => ({
+          text: it.text,
+          kind: it.kind,
+          ...(it.replaces === undefined ? {} : { replaces: it.replaces }),
+        })),
+        ...(forget === undefined ? {} : { forget }),
+      })
+      if (!result.ok) {
+        showToast(result.error)
+        return
       }
+      showToast(
+        result.warning === null
+          ? $t('agents.memoryConsolidated')
+          : `${$t('agents.memoryConsolidated')}；${result.warning}`,
+      )
+      // 记忆变了 ⇒ 重新读一次记忆，让这一节跟着服务端走（不拿本地状态假装成功）
+      await loadMemory(agent.id)
     })()
   }}
   oncancel={() => {}}

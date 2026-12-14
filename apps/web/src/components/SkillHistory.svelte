@@ -26,7 +26,7 @@
    *    （列表里十几条技能，不能每条都发一次请求）。
    */
   import { onMount } from 'svelte'
-  import { api } from '../lib/api.ts'
+  import { readApi } from '../lib/api.ts'
   // ⚠️ `t` 是 store（模板里用 `$t`），`tx` 是**命令式**版本（脚本里用）——
   //    第一版在 `changeLabel` 里直接写 `t(...)`，svelte-check 报
   //    "This expression is not callable" ×10（store 不是函数）。
@@ -77,7 +77,7 @@
     if (state !== 'idle') return
     state = 'loading'
     try {
-      const got = await api<
+      const got = await readApi<
         { available: true; entries: Entry[] } | { available: false; reason: string }
       >(`/api/skills/${encodeURIComponent(skill.id)}/history`)
       if (got.available) {
@@ -111,7 +111,7 @@
     const previous = idx >= 0 ? entries[idx + 1] : undefined
     const from = previous ? previous.rev : 'empty'
     try {
-      const got = await api<
+      const got = await readApi<
         { available: true; files: FileRow[] } | { available: false; reason: string }
       >(
         `/api/skills/${encodeURIComponent(skill.id)}/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(entry.rev)}`,

@@ -17,8 +17,8 @@
    * ⚠️ Svelte 5 legacy 模式（与 Workflows.svelte 同款约束）：不引 runes。
    */
   import { onMount } from 'svelte'
-  import { api, type Agent, type Workflow, type WorkflowInlineAgent } from '../lib/api.ts'
-  import { workflows } from '../lib/stores.ts'
+  import type { Agent, Workflow, WorkflowInlineAgent } from '../lib/api.ts'
+  import { loadWorkflows, workflowList as workflows } from '../lib/workflows.ts'
   import { t, tx } from '../lib/i18n.ts'
   import AgentForm from './AgentForm.svelte'
   import { blankAgent } from '../lib/agent-blank.ts'
@@ -43,8 +43,7 @@
     try {
       if ($workflows.length === 0) {
         // 直接打开编辑页（新标签 / 刷新）时列表还没拉过
-        const out = await api<{ items: Workflow[] }>('/api/workflows')
-        workflows.set(out.items ?? [])
+        await loadWorkflows()
       }
       const found = $workflows.find((w) => w.id === workflowId) ?? null
       if (!found) {
@@ -123,5 +122,3 @@
     {/if}
   {/snippet}
 </MainArea>
-
-

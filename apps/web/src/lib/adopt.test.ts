@@ -8,7 +8,8 @@ import {
   type AdoptEndpoint,
   type AdoptRequest,
 } from './adopt.ts'
-import { agents, skills, workflows } from './stores.ts'
+import { agents, skills } from './stores.ts'
+import { workflowList as workflows } from './workflows.ts'
 
 /*
  * ★★ D327：三个 `adopt()` 原先是三份几乎逐字相同的代码，只有**同名策略**不同。
@@ -228,7 +229,7 @@ describe('★ 写动作成功后的列表重拉（operations-discipline §8.6）
     })
   })
 
-  test('重拉失败不把写动作报成失败（load() 把错误记进 loadError，不抛）', async () => {
+  test('重拉失败不把写动作报成失败（load() 把错误记进资源状态，不抛）', async () => {
     const fetchFor = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       if ((init?.method ?? 'GET') === 'GET') return new Response('boom', { status: 500 })
       return okJson({ agent: { id: 'A-KEPT' } })

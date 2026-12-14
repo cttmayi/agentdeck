@@ -26,6 +26,7 @@ import svelteTextCjk from './svelte-text-cjk.mjs'
 import dNumber from './d-number.mjs'
 import platformRead from './platform-read.mjs'
 import silentCatch from './silent-catch.mjs'
+import webCommandBoundary from './web-command-boundary.mjs'
 
 /** @type {import('eslint').ESLint.Plugin} */
 const plugin = {
@@ -44,6 +45,7 @@ const plugin = {
     'interval-cleanup': intervalCleanup,
     'store-unsubscribe': storeUnsubscribe,
     'platform-read': platformRead,
+    'web-command-boundary': webCommandBoundary,
   },
 }
 

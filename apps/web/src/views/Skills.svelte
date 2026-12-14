@@ -7,6 +7,7 @@
     loading,
     localSkillScan,
     skills,
+    skillsState,
     uninstallSkill,
     updateSkill,
   } from '../lib/stores.ts'
@@ -24,8 +25,8 @@
     renderInstallMessage,
     type InstallMessage,
   } from '../lib/skill-install.ts'
-  import { api } from '../lib/api.ts'
   import type { LocalSkillCandidate, Skill } from '../lib/api.ts'
+  import { setHiddenSkillDirs } from '../lib/workspace.ts'
 
   /**
    * Skills。
@@ -350,16 +351,13 @@
     const hidden = visible
       ? current.filter((one) => one !== id)
       : [...current.filter((one) => one !== id), id]
-    try {
-      await api('/api/workspace/skill-dirs', {
-        method: 'PUT',
-        body: JSON.stringify({ hidden }),
-      })
-      await loadLocalSkillScan()
-    } catch (err) {
+    const result = await setHiddenSkillDirs(hidden)
+    if (!result.ok) {
       // 服务端的原话照给（不认识的 id 那句由它说，界面不自己编）——写在这一段上方
-      dirError = err instanceof Error ? err.message : String(err)
+      dirError = result.error
+      return
     }
+    if (result.warning !== null) showToast(result.warning)
   }
 
 </script>
@@ -401,11 +399,11 @@
     {/if}
   </header>
   <div class="main-panel-body">
-{#if $loading['skills'] && $skills.length === 0}
+{#if $skillsState.loading && $skills.length === 0}
   <div class="skeleton"></div>
   <div class="skeleton"></div>
-{:else if $loadError['skills']}
-  <div class="notice bad">{$loadError['skills']}</div>
+{:else if $skillsState.error}
+  <div class="notice bad">{$skillsState.error}</div>
 {:else if $skills.length === 0}
   <div class="empty">
     <strong>{$t('skills.emptyTitle')}</strong>

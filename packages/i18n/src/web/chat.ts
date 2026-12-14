@@ -450,7 +450,6 @@ export const chatText = {
     zh: '这个 daemon 还不支持语音，重启 daemon 之后就有了',
     en: 'This daemon does not support voice yet — restart it',
   },
-  'chat.voiceStartFailed': { zh: '开不了录音（原因没给出来）', en: 'Could not start recording' },
   'chat.voiceStartFailedDetail': { zh: '开不了录音：{error}', en: 'Could not start recording: {error}' },
   'chat.voiceLost': {
     zh: '和 daemon 的连接断了，这一段录音没能取回来',

@@ -1,4 +1,6 @@
 import { writable } from 'svelte/store'
+import { api, readApi } from './api.ts'
+import { errorMessage, type CommandResult } from './command.ts'
 
 /**
  * 语音能力的**共享状态**（分批第 284 批）。
@@ -55,6 +57,43 @@ export interface VoiceCapabilityView {
   paths: { asrRoot: string; models: string }
 }
 
+export interface VoiceSettings {
+  sensitivity: 'stable' | 'normal' | 'quick'
+  denoise: boolean
+  outputMode: 'input' | 'via-skill'
+}
+
+export interface VoiceModelSpec {
+  id: string
+  role: 'streaming' | 'offline'
+  label: string
+  dir: string
+  approxMb: number
+  note: string
+  present: boolean
+  bytes: number
+}
+
+export interface VoiceModelEnsureItem {
+  modelId: string
+  bytes: number
+  downloaded: boolean
+  source?: string
+}
+
+export interface VoiceSessionSnapshot {
+  id: string
+  state: 'recording' | 'transcribing' | 'done' | 'failed' | 'cancelled'
+  elapsedMs: number
+  level: number
+  phase: 'waiting-speech' | 'speaking' | null
+  text?: string
+  partial?: string
+  endedBy?: string
+  truncated?: boolean
+  error?: string
+}
+
 /** 最近一次查到的能力（null = 还没查过）。 */
 export const voiceCapability = writable<VoiceCapabilityView | null>(null)
 
@@ -71,9 +110,7 @@ export async function refreshVoiceCapability(): Promise<VoiceCapabilityView | nu
   if (inflight !== null) return inflight
   inflight = (async () => {
     try {
-      const res = await fetch('/api/voice/capability')
-      if (!res.ok) return null
-      const cap = (await res.json()) as VoiceCapabilityView
+      const cap = await readApi<VoiceCapabilityView>('/api/voice/capability')
       voiceCapability.set(cap)
       return cap
     } catch {
@@ -83,4 +120,55 @@ export async function refreshVoiceCapability(): Promise<VoiceCapabilityView | nu
     }
   })()
   return inflight
+}
+
+export function loadVoiceSettings(): Promise<VoiceSettings> {
+  return readApi<VoiceSettings>('/api/voice/settings')
+}
+
+export async function loadVoiceModels(): Promise<VoiceModelSpec[]> {
+  return (await readApi<{ models: VoiceModelSpec[] }>('/api/voice/models')).models
+}
+
+export async function saveVoiceSettings(settings: VoiceSettings): Promise<VoiceSettings> {
+  return api<VoiceSettings>('/api/voice/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(settings),
+  })
+}
+
+export async function ensureVoiceModels(): Promise<
+  CommandResult<{ models: VoiceModelEnsureItem[] }>
+> {
+  let result: { models: VoiceModelEnsureItem[] }
+  try {
+    result = await api<{ models: VoiceModelEnsureItem[] }>('/api/voice/models/ensure', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) }
+  }
+  const capability = await refreshVoiceCapability()
+  return {
+    ok: true,
+    value: result,
+    warning: capability === null ? '语音能力刷新失败' : null,
+  }
+}
+
+export function startVoiceSession(): Promise<VoiceSessionSnapshot> {
+  return api<VoiceSessionSnapshot>('/api/voice/sessions', { method: 'POST' })
+}
+
+export async function stopVoiceSession(id: string): Promise<void> {
+  await api(`/api/voice/sessions/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+}
+
+export async function cancelVoiceSession(id: string): Promise<void> {
+  await api(`/api/voice/sessions/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+}
+
+export function readVoiceSession(id: string): Promise<VoiceSessionSnapshot> {
+  return readApi<VoiceSessionSnapshot>(`/api/voice/sessions/${encodeURIComponent(id)}`)
 }

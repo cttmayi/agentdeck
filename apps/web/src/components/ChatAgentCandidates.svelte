@@ -16,7 +16,8 @@
    * 记忆/技能一起换掉，风险不对等，所以这里只把原话说出来，让人改名或先删旧的。
    */
   import { t } from '../lib/i18n.ts'
-  import { api, type Agent, type AgentCandidate } from '../lib/api.ts'
+  import type { Agent, AgentCandidate } from '../lib/api.ts'
+  import { revealPath } from '../lib/file-actions.ts'
   import { showToast } from '../lib/view.ts'
   import { adoptCandidate } from '../lib/adopt.ts'
   import CandidateCard from './CandidateCard.svelte'
@@ -32,7 +33,7 @@
   /** 打开候选目录（打不开只提示一句，不是"生成失败"）。 */
   async function reveal(absDir: string): Promise<void> {
     try {
-      await api('/api/fs/reveal', { method: 'POST', body: JSON.stringify({ path: absDir }) })
+      await revealPath(absDir)
     } catch (err) {
       showToast($t('chat.wfOpenDirFailed', { error: err instanceof Error ? err.message : String(err) }))
     }

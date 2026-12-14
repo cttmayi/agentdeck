@@ -19,7 +19,7 @@
   import { onMount, type Snippet } from 'svelte'
   import { t } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
-  import { api, type WorkflowRun, type WorkflowStep } from '../lib/api.ts'
+  import { readApi, type WorkflowRun, type WorkflowStep } from '../lib/api.ts'
   import {
     runJustFinished,
     runStatusKey,
@@ -27,6 +27,7 @@
     workflowRunStatusKey,
   } from '../lib/run-status.ts'
   import { agents, issues } from '../lib/stores.ts'
+  import { controlWorkflowRun } from '../lib/workflows.ts'
   import { go } from '../lib/view.ts'
   import { buildCards, needsFetch } from '../lib/workflow-cards.ts'
   import EntityId from './EntityId.svelte'
@@ -174,7 +175,7 @@
 
   async function refresh(): Promise<void> {
     try {
-      const out = await api<{ run: WorkflowRun }>(`/api/workflow-runs/${runId}`)
+      const out = await readApi<{ run: WorkflowRun }>(`/api/workflow-runs/${runId}`)
       run = out.run
       error = ''
       /**
@@ -200,7 +201,7 @@
           void (async () => {
             try {
               // ⚠️ GET /api/runs/<id> 返回 run 对象**本身**（不是 { run } 包装）
-              const d = await api<{ status: string; agentId?: string }>(`/api/runs/${rid}`)
+              const d = await readApi<{ status: string; agentId?: string }>(`/api/runs/${rid}`)
               /*
                * ★ D317：**非终态 → 终态**这一跃迁是"它多半刚写完文件"的信号 ⇒ 让工作目录
                *   那一栏重取一次（`filesTick` 进 `reloadKey`）。
@@ -215,7 +216,7 @@
               }
               // ★ 用 messages 的最后一条 text——与任务详情页同一条规矩（run 对象的
               //   result 永远 null：executor 的 #finish 只把 result 发 SSE，不落库）
-              const m = await api<{ messages: Array<{ type: string; content: string }> }>(
+              const m = await readApi<{ messages: Array<{ type: string; content: string }> }>(
                 `/api/runs/${rid}/messages`,
               )
               const texts = (m.messages ?? []).filter(
@@ -266,11 +267,11 @@
     if (busy) return
     busy = true
     try {
-      await api<{ run: WorkflowRun }>(`/api/workflow-runs/${runId}/reject`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ feedback }),
-      })
+      const result = await controlWorkflowRun(runId, 'reject', feedback)
+      if (!result.ok) {
+        error = result.error
+        return
+      }
       await refresh()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -283,7 +284,11 @@
     if (busy) return
     busy = true
     try {
-      await api<{ run: WorkflowRun }>(`/api/workflow-runs/${runId}/${action}`, { method: 'POST' })
+      const result = await controlWorkflowRun(runId, action)
+      if (!result.ok) {
+        error = result.error
+        return
+      }
       await refresh()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)

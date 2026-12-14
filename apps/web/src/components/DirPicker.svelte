@@ -43,7 +43,7 @@
   import { untrack } from 'svelte'
   import type { WebTextId } from '@agentdeck/i18n'
   import { Modal } from '@agentdeck/ui/components'
-  import { api, ApiError } from '../lib/api.ts'
+  import { readApi, ApiError } from '../lib/api.ts'
   import { t } from '../lib/i18n.ts'
 
   /** 列表里那一行（daemon 也给文件，这里只用 `dir`）。 */
@@ -133,7 +133,7 @@
   async function load(path: string): Promise<boolean> {
     busy = true
     try {
-      const res = await api<Listing>(`/api/fs/dirs?path=${encodeURIComponent(path)}`)
+      const res = await readApi<Listing>(`/api/fs/dirs?path=${encodeURIComponent(path)}`)
       listing = res
       return true
     } catch (err) {

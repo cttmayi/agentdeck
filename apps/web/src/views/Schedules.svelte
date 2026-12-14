@@ -7,17 +7,25 @@ import ListRow from '../components/ListRow.svelte'
   import PromptField from '../components/PromptField.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import {
-    api,
     type ScheduleCreateInput,
     type ScheduleExecutorType,
-    type SchedulePreview,
     type ScheduleRecordView,
     type ScheduleResumeMode,
     type ScheduleView,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
 import type { WebTextId } from '@agentdeck/i18n'
-  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns, workflows } from '../lib/stores.ts'
+  import { agents, effectiveDefaultAgentId } from '../lib/stores.ts'
+  import { workflowList as workflows } from '../lib/workflows.ts'
+  import {
+    deleteSchedule as deleteScheduleCommand,
+    loadSchedules,
+    previewSchedule,
+    saveSchedule,
+    scheduleList,
+    setScheduleEnabled,
+    triggerSchedule,
+  } from '../lib/schedules.ts'
   import { go, goSchedCreate, goSchedEdit, schedForm, selectedIssueId, showToast } from '../lib/view.ts'
   import { executorCandidates } from '../lib/newtask-chain.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -57,10 +65,9 @@ import type { WebTextId } from '@agentdeck/i18n'
    */
 
   // ── 列表 ──
-  let list: ScheduleView[] = []
-  let loading = true
-  let loadError = ''
   let selectedId: string | null = null
+  $: list = $scheduleList.data
+  $: if (selectedId && !list.some((schedule) => schedule.id === selectedId)) selectedId = null
 
   // ── 表单 ──
   // ★ 2026-11：「在不在表单、编辑谁」在**全局 store**（$schedForm）——
@@ -107,23 +114,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let previewError = ''
   let previewTimer: ReturnType<typeof setTimeout> | null = null
 
-  async function load(): Promise<void> {
-    loading = true
-    loadError = ''
-    try {
-      const res = await api<{ items: ScheduleView[] }>('/api/schedules')
-      list = res.items
-      // 选中的那条没了（被删）→ 回列表
-      if (selectedId && !list.some((s) => s.id === selectedId)) {
-        selectedId = null
-      }
-    } catch (err) {
-      loadError = err instanceof Error ? err.message : String(err)
-    } finally {
-      loading = false
-    }
-  }
-  void load()
+  void loadSchedules()
 
   /*
    * 执行者候选（与 NewTaskForm 同一套判据：`role === 'executor'`）。
@@ -339,61 +330,34 @@ import type { WebTextId } from '@agentdeck/i18n'
     const resumeMode: ScheduleResumeMode = formResume
     busy = true
     try {
-      if ($schedForm?.mode === 'edit') {
-        await api(`/api/schedules/${$schedForm.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            name: formName.trim(),
-            cron: scheduleFormToCron(form),
-            taskText: formTaskText.trim(),
-            executorType,
-            executorId,
-            workDir,
-            resumeMode,
-          }),
-        })
-        if (saveAndTrigger) {
-          // 编辑后立刻测试：保存完马上触发一次（到点同一条 fire）
-          await api(`/api/schedules/${$schedForm.id}/trigger`, {
-            method: 'POST',
-            body: JSON.stringify({}),
-          })
-          showToast(tx('schedules.savedAndTriggeredToast'))
-          // ★ 2026-11（用户实测："触发自动任务后没看到进入分组"）：触发即建了
-          //   任务（带 source 进分组），任务列表的数据必须立刻跟上——否则切到
-          //   任务页还是旧数据，新任务/新分组都看不见。
-          await Promise.all([loadIssues(), loadRuns()])
-        } else {
-          showToast(tx('schedules.updatedToast'))
-        }
-      } else {
-        const input: ScheduleCreateInput = {
-          name: formName.trim(),
-          cron: scheduleFormToCron(form),
-          executorType,
-          executorId,
-          taskText: formTaskText.trim(),
-          workDir,
-          resumeMode,
-        }
-        const created = await api<ScheduleView>('/api/schedules', {
-          method: 'POST',
-          body: JSON.stringify(input),
-        })
-        selectedId = created.id
-        if (saveAndTrigger) {
-          // 新建后立刻测试：保存完马上触发一次（与编辑态同一句）
-          await api(`/api/schedules/${created.id}/trigger`, {
-            method: 'POST',
-            body: JSON.stringify({}),
-          })
-          showToast(tx('schedules.savedAndTriggeredToast'))
-          await Promise.all([loadIssues(), loadRuns()])
-        } else {
-          showToast(tx('schedules.createdToast'))
-        }
+      const input: ScheduleCreateInput = {
+        name: formName.trim(),
+        cron: scheduleFormToCron(form),
+        executorType,
+        executorId,
+        taskText: formTaskText.trim(),
+        workDir,
+        resumeMode,
       }
-      await load()
+      const editing = $schedForm?.mode === 'edit'
+      const result = await saveSchedule(
+        editing
+          ? { kind: 'update', id: $schedForm.id, input, trigger: saveAndTrigger }
+          : { kind: 'create', input, trigger: saveAndTrigger },
+      )
+      if (!result.ok) {
+        formError = result.error
+        return
+      }
+      if (!editing) selectedId = result.value.schedule.id
+      const savedToast = tx(
+        result.value.triggered
+          ? 'schedules.savedAndTriggeredToast'
+          : editing
+            ? 'schedules.updatedToast'
+            : 'schedules.createdToast',
+      )
+      showToast(result.warning === null ? savedToast : `${savedToast}; ${result.warning}`)
       closeForm()
     } catch (err) {
       formError = err instanceof Error ? err.message : String(err)
@@ -403,15 +367,9 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
 
   async function toggleEnabled(s: ScheduleView): Promise<void> {
-    try {
-      await api(`/api/schedules/${s.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ enabled: !s.enabled }),
-      })
-      await load()
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
-    }
+    const result = await setScheduleEnabled(s.id, !s.enabled)
+    if (!result.ok) showToast(result.error)
+    else if (result.warning !== null) showToast(result.warning)
   }
 
   async function deleteSchedule(s: ScheduleView): Promise<void> {
@@ -424,34 +382,36 @@ import type { WebTextId } from '@agentdeck/i18n'
       }))
     )
       return
-    try {
-      await api(`/api/schedules/${s.id}`, { method: 'DELETE' })
-      showToast(tx('schedules.deletedToast'))
-      /*
-       * ★ D251：**从编辑表单里删掉它之后要把表单收起来**——那条东西已经不存在了，
-       * 表单再开着就是在编辑一条"查无此条"的记录（`editRow` 会变 null，删除按钮消失，
-       * 但字段还在，看着像还能保存）。详情态删（`selectedId === s.id`）同样要清。
-       */
-      if ($schedForm !== null && $schedForm.mode === 'edit' && $schedForm.id === s.id) {
-        schedForm.set(null)
-      }
-      if (selectedId === s.id) selectedId = null
-      await load()
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
+    const result = await deleteScheduleCommand(s.id)
+    if (!result.ok) {
+      showToast(result.error)
+      return
     }
+    /*
+     * ★ D251：**从编辑表单里删掉它之后要把表单收起来**——那条东西已经不存在了，
+     * 表单再开着就是在编辑一条"查无此条"的记录（`editRow` 会变 null，删除按钮消失，
+     * 但字段还在，看着像还能保存）。详情态删（`selectedId === s.id`）同样要清。
+     */
+    if ($schedForm !== null && $schedForm.mode === 'edit' && $schedForm.id === s.id) {
+      schedForm.set(null)
+    }
+    if (selectedId === s.id) selectedId = null
+    showToast(
+      result.warning === null
+        ? tx('schedules.deletedToast')
+        : `${tx('schedules.deletedToast')}; ${result.warning}`,
+    )
   }
 
   async function triggerNow(s: ScheduleView): Promise<void> {
-    try {
-      await api(`/api/schedules/${s.id}/trigger`, { method: 'POST' })
-      showToast(tx('schedules.triggeredToast'))
-      await load()
-      // ★ 2026-11（用户实测）：触发建的任务立即进任务列表（分组）——数据跟上
-      await Promise.all([loadIssues(), loadRuns()])
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
-    }
+    const result = await triggerSchedule(s.id)
+    if (!result.ok) showToast(result.error)
+    else
+      showToast(
+        result.warning === null
+          ? tx('schedules.triggeredToast')
+          : `${tx('schedules.triggeredToast')}; ${result.warning}`,
+      )
   }
 
   // 触发记录 → 任务页那次 run
@@ -552,10 +512,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     previewTimer = setTimeout(() => {
       void (async () => {
         try {
-          const res = await api<SchedulePreview>(
-            '/api/schedules/preview',
-            { method: 'POST', body: JSON.stringify({ cron: scheduleFormToCron(form) }) },
-          )
+          const res = await previewSchedule(scheduleFormToCron(form))
           previewNext = res.nextRunAt
           previewError = ''
         } catch (err) {
@@ -593,8 +550,8 @@ import type { WebTextId } from '@agentdeck/i18n'
     searchPlaceholder={$t('schedules.search')}
     {filter}
     onFilter={(v) => (filter = v)}
-    loading={loading && list.length === 0}
-    loadError={loadError}
+    loading={$scheduleList.loading && list.length === 0}
+    loadError={$scheduleList.error}
     empty={list.length === 0}
     emptyTitle={$t('schedules.empty')}
     emptyHint={$t('schedules.emptyHint')}

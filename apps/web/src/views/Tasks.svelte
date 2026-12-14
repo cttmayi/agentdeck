@@ -6,8 +6,7 @@
 import ListRow from '../components/ListRow.svelte'
   import MainArea from '../components/MainArea.svelte'
   import {
-    api,
-    newRunId,
+    readApi,
     type RunMessage,
     type RunSummary,
     type WorkDirFile,
@@ -16,7 +15,7 @@ import ListRow from '../components/ListRow.svelte'
   import { renderMarkdown } from '../lib/markdown.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { paneResize } from '../lib/pane-resize.ts'
-    import { agents, identity, issues, loadIssues, loadRuns, loading, loadError, runs, deleteTask, loadSkills } from '../lib/stores.ts'
+    import { agents, identity, issues, issuesState, loadIssues, loadRuns, runs, deleteTask, loadSkills } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { leaveCreate } from '../lib/leave-create.ts'
   import { creating, goCreate, selectedIssueId, showToast } from '../lib/view.ts'
@@ -36,7 +35,8 @@ import ListRow from '../components/ListRow.svelte'
     stageShortId,
   } from '../lib/pipeline.ts'
   import { groupTasks } from '../lib/task-groups.ts'
-  import { workflowRuns, loadWorkflowRuns } from '../lib/stores.ts'
+  import { workflowRunList as workflowRuns, loadWorkflowRuns } from '../lib/workflows.ts'
+  import { cancelRun, followUpTask, setIssueAbandoned } from '../lib/tasks.ts'
   import RunLog from '../components/RunLog.svelte'
   import { t, tx } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
@@ -412,7 +412,7 @@ import ListRow from '../components/ListRow.svelte'
     // 最后一段 text 就是"产出"。取最后一条而不是拼接：中间那些
     // "我先看一下目录" 之类的过程话不属于结论。
     try {
-      const out = await api<{ messages: RunMessage[] }>(`/api/runs/${run.runId}/messages`)
+      const out = await readApi<{ messages: RunMessage[] }>(`/api/runs/${run.runId}/messages`)
       const texts = (out.messages ?? []).filter((m) => m.type === 'text' && m.content.trim() !== '')
       finalOutput = texts.length > 0 ? texts[texts.length - 1]!.content : ''
     } catch {
@@ -490,13 +490,8 @@ import ListRow from '../components/ListRow.svelte'
     //   结束、网络断了）时是一个 **unhandled rejection**——界面上**什么都不发生**，
     //   使用者只会觉得"点了没反应"，然后反复点。同一页的删除（`removeTask`）和
     //   聊天页的停止（`Chat.svelte` 的 `stop()`）都是带 catch 的。
-    runError = ''
-    try {
-      await api(`/api/runs/${runId}/cancel`, { method: 'POST' })
-      await loadRuns()
-    } catch (err) {
-      runError = err instanceof Error ? err.message : String(err)
-    }
+    const result = await cancelRun(runId)
+    runError = result.ok ? (result.warning ?? '') : result.error
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -575,7 +570,7 @@ import ListRow from '../components/ListRow.svelte'
     deciding = 'feedback'
     decideError = ''
     try {
-      await sendFollowUp(message)
+      decideError = (await sendFollowUp(message)) ?? ''
       humanReason = ''
     } catch (err) {
       decideError = err instanceof Error ? err.message : String(err)
@@ -608,13 +603,15 @@ import ListRow from '../components/ListRow.svelte'
     deciding = abandon ? 'abandon' : 'recover'
     decideError = ''
     try {
-      await api(`/api/issues/${selected.id}/${abandon ? 'abandon' : 'reopen'}`, {
-        method: 'POST',
-      })
+      const result = await setIssueAbandoned(selected.id, abandon)
+      if (!result.ok) {
+        decideError = result.error
+        return
+      }
       // ★ 放弃之后这块只剩「恢复」按钮，所以把理由框里的内容清掉——留着它会
       //   让人以为恢复之后还会接着用那段文字（不会，恢复只是把状态改回来）。
       if (abandon) humanReason = ''
-      await refresh()
+      decideError = result.warning ?? ''
     } catch (err) {
       decideError = err instanceof Error ? err.message : String(err)
     } finally {
@@ -639,7 +636,7 @@ import ListRow from '../components/ListRow.svelte'
      */
     let preview: DeletePreview | null = null
     try {
-      preview = await api<DeletePreview>(`/api/issues/${encodeURIComponent(id)}/delete-preview`)
+      preview = await readApi<DeletePreview>(`/api/issues/${encodeURIComponent(id)}/delete-preview`)
     } catch {
       preview = null
     }
@@ -735,8 +732,8 @@ import ListRow from '../components/ListRow.svelte'
    *
    * 抛错而不自己吞掉：调用方（`feedback()`）要在一个地方显示它。
    */
-  async function sendFollowUp(message: string): Promise<void> {
-    if (!selected || !lastExecuteRun) return
+  async function sendFollowUp(message: string): Promise<string | null> {
+    if (!selected || !lastExecuteRun) return null
 
     const agent = $agents.find((a) => a.id === lastExecuteRun!.agentId)
     if (!agent) {
@@ -745,25 +742,17 @@ import ListRow from '../components/ListRow.svelte'
       throw new Error(tx('tasks.agentGone'))
     }
 
-    const runId = newRunId()
-    await api('/api/runs', {
-      method: 'POST',
-      body: JSON.stringify({
-        runId,
-        kind: 'execute',
-        agentRef: { id: agent.id, name: agent.name, instructions: agent.instructions },
-        // 不传 skills：由 daemon 按这个 agent 的配置解析（同 NewTask）
-        subject: { type: 'issue', id: selected.id },
-        prompt: message,
-        // ★ 指向上一次执行 ⇒ daemon 会取它的 sessionId 交给 CLI 恢复
-        resumeFromRunId: lastExecuteRun.runId,
-        limits: { maxTurns: null, timeoutMs: null },
-      }),
+    const result = await followUpTask({
+      issueId: selected.id,
+      agent,
+      prompt: message,
+      resumeFromRunId: lastExecuteRun.runId,
     })
-    await refresh()
+    if (!result.ok) throw new Error(result.error)
     // 立刻切到新那条 run：使用者刚说了话，想看的是它的实时输出
-    const created = $runs.find((r) => r.runId === runId)
+    const created = $runs.find((r) => r.runId === result.value.runId)
     if (created) await selectRun(created)
+    return result.warning
   }
 
   async function refresh(): Promise<void> {
@@ -880,11 +869,11 @@ import ListRow from '../components/ListRow.svelte'
       </header>
 
       <div class="pane-body">
-        {#if $loading['issues'] && $issues.length === 0}
+        {#if $issuesState.loading && $issues.length === 0}
           <div class="skeleton"></div>
           <div class="skeleton"></div>
-        {:else if $loadError['issues']}
-          <div class="notice bad">{$loadError['issues']}</div>
+        {:else if $issuesState.error}
+          <div class="notice bad">{$issuesState.error}</div>
         {:else if visible.length === 0}
           <div class="empty">
             <strong>{filter ? $t('tasks.emptyFiltered') : $t('tasks.empty')}</strong>
@@ -938,8 +927,8 @@ import ListRow from '../components/ListRow.svelte'
       searchPlaceholder={$t('tasks.search')}
       filter={filter}
       onFilter={(v) => (filter = v)}
-      loading={($loading['issues'] && $issues.length === 0) ?? false}
-      loadError={$loadError['issues'] ?? null}
+      loading={$issuesState.loading && $issues.length === 0}
+      loadError={$issuesState.error}
       empty={stageCol === 'all' && !filter && visible.length === 0}
       emptyTitle={$t('tasks.empty')}
       emptyHint={$t('tasks.emptyHint')}

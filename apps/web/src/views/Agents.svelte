@@ -2,12 +2,11 @@
   import { onDestroy } from 'svelte'
   import {
     agents,
+    agentsState,
     effectiveDefaultAgentId,
     identity,
     loadAgents,
     loadIdentity,
-    loading,
-    loadError,
   } from '../lib/stores.ts'
   import MainArea from '../components/MainArea.svelte'
   import WorkspaceSettings from '../components/WorkspaceSettings.svelte'
@@ -357,8 +356,8 @@ import ListRow from '../components/ListRow.svelte'
     searchPlaceholder={$t('agents.search')}
     filter={filter}
     onFilter={(v) => (filter = v)}
-    loading={($loading['agents'] && $agents.length === 0) ?? false}
-    loadError={$loadError['agents'] ?? null}
+    loading={$agentsState.loading && $agents.length === 0}
+    loadError={$agentsState.error}
     empty={$agents.length === 0}
     emptyTitle={$t('agents.emptyTitle')}
     emptyHint={$t('agents.emptyHint')}

@@ -40,7 +40,15 @@
   import { t } from '../lib/i18n.ts'
   import { identity } from '../lib/stores.ts'
   import { showToast } from '../lib/view.ts'
-  import { refreshVoiceCapability, voiceCapability } from '../lib/voice.ts'
+  import {
+    cancelVoiceSession,
+    readVoiceSession,
+    refreshVoiceCapability,
+    startVoiceSession,
+    stopVoiceSession,
+    voiceCapability,
+    type VoiceSessionSnapshot,
+  } from '../lib/voice.ts'
 
   let {
     /** 识别出的文本（引擎输出 + 排版收拾；没有替换层了，见 voice-dictation §7）。 */
@@ -60,20 +68,7 @@
 
   type VoiceState = 'idle' | 'recording' | 'transcribing'
 
-  interface Snapshot {
-    id: string
-    state: 'recording' | 'transcribing' | 'done' | 'failed' | 'cancelled'
-    elapsedMs: number
-    level: number
-    phase: 'waiting-speech' | 'speaking' | null
-    /** 已定稿部分（录音中就会增长）。 */
-    text?: string
-    /** 当前这句的预览。 */
-    partial?: string
-    endedBy?: string
-    truncated?: boolean
-    error?: string
-  }
+  type Snapshot = VoiceSessionSnapshot
 
   let phase = $state<VoiceState>('idle')
   let elapsedMs = $state(0)
@@ -99,9 +94,7 @@
     stopPolling()
     // 页面走了就别把麦克风留在 daemon 手里（一次录音最长两分钟，但人走开更常见）
     if (sessionId !== '') {
-      void fetch(`/api/voice/sessions/${encodeURIComponent(sessionId)}/cancel`, {
-        method: 'POST',
-      }).catch(() => {})
+      void cancelVoiceSession(sessionId).catch(() => {})
     }
   })
 
@@ -126,9 +119,7 @@
       () =>
         void (async () => {
           try {
-            const snap = (await fetch(
-              `/api/voice/sessions/${encodeURIComponent(id)}`,
-            ).then((r) => r.json())) as Snapshot
+            const snap = await readVoiceSession(id)
             elapsedMs = snap.elapsedMs
             level = snap.level
             if (snap.state === 'recording') {
@@ -179,13 +170,7 @@
       return
     }
     try {
-      const res = await fetch('/api/voice/sessions', { method: 'POST' })
-      const body = (await res.json()) as Snapshot & { error?: string }
-      if (!res.ok) {
-        showToast(body.error ?? $t('chat.voiceStartFailed'))
-        void refreshVoiceCapability()
-        return
-      }
+      const body = await startVoiceSession()
       sessionId = body.id
       phase = 'recording'
       elapsedMs = 0
@@ -202,7 +187,7 @@
     if (sessionId === '') return
     phase = 'transcribing'
     try {
-      await fetch(`/api/voice/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' })
+      await stopVoiceSession(sessionId)
     } catch {
       // 停不下来也别卡住界面：轮询会把它带向终态
     }
@@ -217,9 +202,7 @@
     phase = 'idle'
     level = 0
     onlive?.(null)
-    await fetch(`/api/voice/sessions/${encodeURIComponent(id)}/cancel`, { method: 'POST' }).catch(
-      () => {},
-    )
+    await cancelVoiceSession(id).catch(() => {})
   }
 
   function onclick(): void {

@@ -22,7 +22,7 @@
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
   import AttachmentChips from '../components/AttachmentChips.svelte'
   import {
-    api,
+    readApi,
     scanSkillCandidates,
     type Agent,
     type Attachment,
@@ -71,6 +71,14 @@
   import type { QuotedConversation } from '../lib/api.ts'
   import { deleteConfirmMessage, type DeletePreview } from '../lib/chat-delete-confirm.ts'
   import { workDirUsageNote, type WorkDirUser } from '../lib/workdir-usage.ts'
+  import { cancelRun } from '../lib/tasks.ts'
+  import {
+    saveMemories,
+    removeMemories,
+    type MemoryEntryInput,
+  } from '../lib/memory.ts'
+  import { attachConversation, type ConversationAttachmentInput } from '../lib/chat-actions.ts'
+  import { openConversationPath, revealPath } from '../lib/file-actions.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
@@ -253,7 +261,7 @@
     pathVerifyPending = true
     try {
       const qs = wanted.map((rel) => `path=${encodeURIComponent(rel)}`).join('&')
-      const answer = await api<{ paths: Record<string, boolean> }>(
+      const answer = await readApi<{ paths: Record<string, boolean> }>(
         `/api/conversations/${conversation.id}/exists?${qs}`,
       )
       for (const [rel, ok] of Object.entries(answer.paths)) {
@@ -449,7 +457,7 @@
     }
     workDirUsageTimer = setTimeout(() => {
       const seq = ++workDirUsageSeq
-      void api<{ users: WorkDirUser[] }>(
+      void readApi<{ users: WorkDirUser[] }>(
         `/api/workdirs/usage?path=${encodeURIComponent(trimmed)}`,
       )
         .then((out) => {
@@ -480,7 +488,7 @@
     if (!($identity?.capabilities ?? []).includes('voice-dictation')) return
     void (async () => {
       try {
-        const res = await api<{ settings: { outputMode?: VoiceOutputMode } }>('/api/voice/vocab')
+        const res = await readApi<{ settings: { outputMode?: VoiceOutputMode } }>('/api/voice/vocab')
         voiceMode = res.settings.outputMode === 'via-skill' ? 'via-skill' : 'input'
       } catch {
         // 读不到就按默认（只回填）——这个方向永远是安全的
@@ -553,25 +561,17 @@
   /** 把一句（或多句）写成记忆；失败只说一句，不打断对话。 */
   async function captureMemory(
     agentId: string,
-    entries: Array<{
-      text: string
-      kind: string
-      evidence?: string
-      replaces?: string[]
-      source?: string
-    }>,
+    entries: MemoryEntryInput[],
+    forget?: string[],
   ): Promise<void> {
-    if (agentId === '' || entries.length === 0) return
-    try {
-      const res = await api<{ entries: Array<{ id: string }> }>(
-        `/api/agents/${encodeURIComponent(agentId)}/memory`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ entries }),
-        },
-      )
-      const ids = res.entries.map((e) => e.id)
+    if (agentId === '' || (entries.length === 0 && (forget ?? []).length === 0)) return
+    const result = await saveMemories(agentId, { entries, ...(forget === undefined ? {} : { forget }) })
+    if (!result.ok) {
+      showToast(result.error)
+      return
+    }
+    const ids = result.value.entries.map((entry) => entry.id)
+    if (entries.length > 0) {
       /**
        * ★★ D427：回执是 **toast**，5 秒后自己消失（使用者定的）。
        *
@@ -582,32 +582,27 @@
        *        会变成一个没有界面可点的路由（硬约束 5）。
        *   ⚠️ 时长给 5 秒（不是别的 toast 的 4 秒）：这一条**带一个动作**，得给人反应时间。
        */
-      showToast(
+      const savedMessage =
         entries.length === 1
           ? tx('chat.memorySavedOne', { text: entries[0]?.text ?? '' })
-          : tx('chat.memorySavedMany', { n: String(entries.length) }),
-        {
+          : tx('chat.memorySavedMany', { n: String(entries.length) })
+      showToast(result.warning === null ? savedMessage : `${savedMessage}；${result.warning}`, {
           ms: 5_000,
           action: {
             label: tx('chat.memoryUndo'),
             run: () => void deleteMemories(agentId, ids),
           },
-        },
-      )
-    } catch (err) {
-      // 记不上就说清原因（超上限 / 太长），但**不挡这一轮对话**
-      showToast(err instanceof Error ? err.message : String(err))
+        })
+    } else if (result.warning !== null) {
+      showToast(result.warning)
     }
   }
 
   /** 撤销那一次写入：把那几条删掉（软删——记录留在日志里）。 */
   async function deleteMemories(agentId: string, ids: string[]): Promise<void> {
-    for (const id of ids) {
-      await api(
-        `/api/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(id)}`,
-        { method: 'DELETE' },
-      ).catch(() => {})
-    }
+    const result = await removeMemories(agentId, ids)
+    if (!result.ok) showToast(result.error)
+    else if (result.warning !== null) showToast(result.warning)
   }
 
   /*
@@ -1091,7 +1086,7 @@
     attaching = true
     try {
       for (const item of pending) {
-        const body =
+        const body: ConversationAttachmentInput =
           item.kind === 'quote'
             ? { kind: 'quote', refs: item.refs }
             : item.kind === 'dir'
@@ -1110,15 +1105,7 @@
                     item.files.map(async (f) => ({ name: f.name, base64: await toBase64(f) })),
                   ),
                 }
-        const out = await api<{ attachments: Attachment[] }>(
-          `/api/conversations/${encodeURIComponent(conversationId)}/attachments`,
-          {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          },
-        )
-        committed.push(...(out.attachments ?? []))
+        committed.push(...(await attachConversation(conversationId, body)))
       }
     } finally {
       attaching = false
@@ -1828,11 +1815,7 @@
   async function revealWorkDir(dir: string): Promise<void> {
     if (dir === '') return
     try {
-      await api('/api/fs/reveal', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: dir }),
-      })
+      await revealPath(dir)
     } catch (err) {
       // 打不开就说清楚为什么（没有桌面环境 / 目录已经没了），不要静默
       showToast(err instanceof Error ? err.message : String(err))
@@ -1862,11 +1845,8 @@
   }
 
   async function stop(runId: string): Promise<void> {
-    try {
-      await api(`/api/runs/${runId}/cancel`, { method: 'POST' })
-    } catch (err) {
-      errorText = err instanceof Error ? err.message : String(err)
-    }
+    const result = await cancelRun(runId)
+    errorText = result.ok ? (result.warning ?? '') : result.error
     chatLiveRunId.set(null)
     await refresh()
   }
@@ -1922,11 +1902,7 @@
     if (link.dataset['fileDir'] === '1') {
       const abs = actualWorkDir === null ? null : `${actualWorkDir}/${rel}`
       if (abs !== null) {
-        void api('/api/fs/reveal', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ path: abs }),
-        })
+        void revealPath(abs)
           .then(() => showToast($t('chat.openedDir', { dir: rel })))
           /*
            * ★★ D504：**打不开就回落到查看器**，别只剩一条 toast。
@@ -1956,11 +1932,9 @@
       return
     }
     if (opensExternally(rel)) {
-      void api(`/api/conversations/${activeConversation.id}/open`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: rel }),
-      }).catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+      void openConversationPath(activeConversation.id, rel).catch((err) =>
+        showToast(err instanceof Error ? err.message : String(err)),
+      )
       return
     }
     // ★ D467：`…/SKILL.md:129` 里的 129（渲染器给的 `data-file-line`）
@@ -2020,7 +1994,7 @@
      */
     let preview: DeletePreview | null = null
     try {
-      preview = await api<DeletePreview>(
+      preview = await readApi<DeletePreview>(
         `/api/conversations/${encodeURIComponent(id)}/delete-preview`,
       )
     } catch {
@@ -3079,14 +3053,6 @@
       conversationId={activeConversation?.id ?? ''}
       onconfirm={(items, forget) => {
         void (async () => {
-          // ★ 第 260 批：人确认"忘掉"的那几条先删（删除是破坏性的，界面默认不勾）
-          if (forget !== undefined && forget.length > 0 && memAgentId !== '') {
-            await api(`/api/agents/${encodeURIComponent(memAgentId)}/memory`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ forget }),
-            }).catch(() => {})
-          }
           await captureMemory(
             memAgentId,
             items.map((it) => ({
@@ -3098,6 +3064,7 @@
               // ★ 分批第 252 批：这条的**来源原话**（下次整理按它查重，不看措辞）
               ...(it.source === undefined ? {} : { source: it.source }),
             })),
+            forget,
           )
         })()
       }}

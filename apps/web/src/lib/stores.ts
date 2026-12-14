@@ -1,4 +1,4 @@
-import { writable, derived, get } from 'svelte/store'
+import { writable, derived, get, type Readable } from 'svelte/store'
 import {
   api,
   type AgentExclusiveSkill,
@@ -22,14 +22,13 @@ import {
   type Skill,
   type TemplateBlock,
   type TemplateKit,
-  type Workflow,
-  type WorkflowRun,
 } from './api.ts'
 import type { SyncStatus } from './sync.ts'
 import { setLocaleFromIdentity } from './i18n.ts'
-import { hasEntry } from './members.ts'
+import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 // ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
 import type { SlashCommandInfo } from './slash.ts'
+import { createRemoteResource, type RemoteLoadResult } from './remote-resource.ts'
 
 /**
  * 全局状态。
@@ -46,8 +45,36 @@ import type { SlashCommandInfo } from './slash.ts'
  */
 
 export const identity = writable<Identity | null>(null)
-export const issues = writable<Issue[]>([])
-export const agents = writable<Agent[]>([])
+
+const issuesResource = createRemoteResource<Issue[]>(
+  [],
+  async () => (await api<{ items: Issue[] }>('/api/issues?limit=200')).items ?? [],
+)
+export const issuesState = issuesResource.state
+export const issues: Readable<Issue[]> = derived(issuesState, (state) => state.data)
+export const loadIssues = issuesResource.load
+
+interface AgentsSnapshot {
+  items: Agent[]
+  defaultAgentId: string | null
+}
+
+const agentsResource = createRemoteResource<AgentsSnapshot>(
+  { items: [], defaultAgentId: null },
+  async () => {
+    const payload = await api<AgentsPayload>('/api/agents')
+    const items = payload.agents ?? []
+    const ids = new Set(items.map((agent) => agent.id))
+    return {
+      items,
+      defaultAgentId:
+        payload.defaultAgentId && ids.has(payload.defaultAgentId) ? payload.defaultAgentId : null,
+    }
+  },
+)
+export const agentsState = agentsResource.state
+export const agents: Readable<Agent[]> = derived(agentsState, (state) => state.data.items)
+export const loadAgents = agentsResource.load
 
 /*
  * ⚠️ 2026-11（S3）：这里原来是 `AgentGroupView`（`AgentGroup` + 已 join 的成员对象）
@@ -61,14 +88,25 @@ export const agents = writable<Agent[]>([])
  * 它是**全局单值**，跟着 agent 列表一起从接口回来（`GET /api/agents`）——
  * 智能体页要用它标「默认」，新建任务页要用它当预选项，两处拿的是同一份。
  */
-export const defaultAgentId = writable<string | null>(null)
-export const skills = writable<Skill[]>([])
+const skillsResource = createRemoteResource<Skill[]>(
+  [],
+  async () => (await api<{ skills: Skill[] }>('/api/skills')).skills ?? [],
+)
+export const skillsState = skillsResource.state
+export const skills: Readable<Skill[]> = derived(skillsState, (state) => state.data)
+export const loadSkills = skillsResource.load
 
 /*
  * ⚠️ 2026-11（D123）：这里原来有一个 `tools` store（已安装的工具包）。工具包与
  *   动作能力一起退场——接口没了、页面没了，store 也没有读者了，整段删。
  */
-export const runs = writable<RunSummary[]>([])
+const runsResource = createRemoteResource<RunSummary[]>(
+  [],
+  async () => (await api<{ runs: RunSummary[] }>('/api/runs')).runs ?? [],
+)
+export const runsState = runsResource.state
+export const runs: Readable<RunSummary[]> = derived(runsState, (state) => state.data)
+export const loadRuns = runsResource.load
 
 // ══════════════════════════════════════════════════════════════════
 // 聊天（闭环的旁路）
@@ -150,20 +188,23 @@ async function load<T>(
   key: string,
   fetcher: () => Promise<T>,
   target: { set: (v: T) => void },
-): Promise<void> {
+): Promise<RemoteLoadResult> {
   loading.update((l) => ({ ...l, [key]: true }))
   loadError.update((e) => ({ ...e, [key]: '' }))
   try {
     target.set(await fetcher())
+    return { ok: true }
   } catch (err) {
     // 错误要**留下来给人看**，而不是只写 console——控制台没人看
-    loadError.update((e) => ({ ...e, [key]: err instanceof Error ? err.message : String(err) }))
+    const message = err instanceof Error ? err.message : String(err)
+    loadError.update((e) => ({ ...e, [key]: message }))
+    return { ok: false, error: message }
   } finally {
     loading.update((l) => ({ ...l, [key]: false }))
   }
 }
 
-export const loadIdentity = (): Promise<void> =>
+export const loadIdentity = (): Promise<RemoteLoadResult> =>
   load(
     'identity',
     async () => {
@@ -173,35 +214,6 @@ export const loadIdentity = (): Promise<void> =>
       return payload
     },
     identity,
-  )
-
-export const loadIssues = (): Promise<void> =>
-  load('issues', async () => (await api<{ items: Issue[] }>('/api/issues?limit=200')).items ?? [], issues)
-
-// ── 编排（2026-11，使用者立项）──
-// 编排定义列表 + 运行实例列表（任务列表显示编排徽标、编排页历史都要它）。
-// 与 issues 同一条纪律：写动作成功后立即重拉（界面跟着数据走）。
-export const workflows = writable<Workflow[]>([])
-export const workflowRuns = writable<WorkflowRun[]>([])
-
-export const loadWorkflows = (): Promise<void> =>
-  load('workflows', async () => (await api<{ items: Workflow[] }>('/api/workflows')).items ?? [], workflows)
-
-export const loadWorkflowRuns = (): Promise<void> =>
-  load('workflowRuns', async () => (await api<{ items: WorkflowRun[] }>('/api/workflow-runs')).items ?? [], workflowRuns)
-
-export const loadAgents = (): Promise<void> =>
-  load(
-    'agents',
-    async () => {
-      const payload = await api<AgentsPayload>('/api/agents')
-      // ★ 悬空值（默认那个 agent 被删了）在这里落回 null：界面上"等于没设"，
-      //   而不是让新建任务页去猜。
-      const ids = new Set((payload.agents ?? []).map((a) => a.id))
-      defaultAgentId.set(payload.defaultAgentId && ids.has(payload.defaultAgentId) ? payload.defaultAgentId : null)
-      return payload.agents ?? []
-    },
-    agents,
   )
 
 /*
@@ -226,21 +238,9 @@ export const loadAgents = (): Promise<void> =>
  *   - 读的时候**不写库**（"读"这条路上不该有副作用），悬空值就那么留着，
  *     等下一次有人设默认时自然被覆盖。
  */
-export const effectiveDefaultAgentId = derived([agents, defaultAgentId], ([$agents, $id]) => {
-  /*
-   * ★ 2026-11（D152）：这里原来写 `a.builtinKind === undefined`（"不是内置岗位就当执行者"）
-   *   ——岗位字段兼职能力开关，D145 之后它该读的只有**接入点**。
-   *   "能不能当默认"与"能不能派活"必须是同一句话（服务端 `PUT /api/agents/default`
-   *   用的就是 `canBeDispatched`），否则会出现"设得了默认、派不动活"的组合。
-   */
-  /*
-   * ★ 2026-11（D161）：默认智能体要**同时**有「任务」与「聊天」（与服务端同一句判据）。
-   *   只有任务的那条能接活却聊不了——那种组合在界面上不该被选成默认。
-   */
-  const executors = $agents.filter((a) => hasEntry(a, 'task') && hasEntry(a, 'chat'))
-  if ($id && executors.some((a) => a.id === $id)) return $id
-  return executors[0]?.id ?? null
-})
+export const effectiveDefaultAgentId = derived(agentsState, (state) =>
+  resolveEffectiveDefaultAgentId(state.data.items, state.data.defaultAgentId),
+)
 
 /**
  * 指定「新建任务的默认智能体」（D36）。
@@ -316,9 +316,6 @@ export async function updateSkill(id: string): Promise<SkillUpdateResult> {
  *   什么、删了什么，这一趟都跟着变。所以「刷新」这个按钮同时也是"重新扫一遍本地
  *   目录"——不需要第二个按钮。
  */
-export const loadSkills = (): Promise<void> =>
-  load('skills', async () => (await api<{ skills: Skill[] }>('/api/skills')).skills ?? [], skills)
-
 /**
  * 「本机目录里的技能」（技能页主列表下方那一段，D426）：那几个目录里**可装**的清单。
  *
@@ -330,7 +327,7 @@ export const loadSkills = (): Promise<void> =>
  */
 export const localSkillScan = writable<LocalSkillDirsState>({ dirs: [], skills: [], skipped: [] })
 
-export const loadLocalSkillScan = (): Promise<void> =>
+export const loadLocalSkillScan = (): Promise<RemoteLoadResult> =>
   load(
     'localSkillScan',
     async () => await api<LocalSkillDirsState>('/api/skills/local-dirs'),
@@ -359,7 +356,7 @@ export const loadLocalSkillScan = (): Promise<void> =>
 // 列表的**顺序与计数**由服务端算（最近说话的在最前、turnCount 记了几轮），
 // 本地拼一份迟早与服务端不一致，而不一致的表现是"列表顺序偶尔不对"。
 
-export const loadConversations = (): Promise<void> =>
+export const loadConversations = (): Promise<RemoteLoadResult> =>
   load('conversations', async () => (await api<{ items: Conversation[] }>('/api/conversations')).items ?? [], conversations)
 
 /** 打开一个对话：拉回看数据。返回拉到的那份，方便调用方直接判断。 */
@@ -527,9 +524,6 @@ export async function deleteConversation(id: string): Promise<void> {
   await loadConversations()
 }
 
-export const loadRuns = (): Promise<void> =>
-  load('runs', async () => (await api<{ runs: RunSummary[] }>('/api/runs')).runs ?? [], runs)
-
 /**
  * 删任务——**连同它的全部执行记录**（连带范围见 daemon 侧 `Store.deleteIssue`）。
  * 与删对话不同：run 是审计记录，但任务没了，挂在它名下的执行记录也没了意义，
@@ -541,7 +535,7 @@ export async function deleteTask(id: string): Promise<void> {
   await Promise.all([loadIssues(), loadRuns()])
 }
 
-export const loadInbox = (): Promise<void> =>
+export const loadInbox = (): Promise<RemoteLoadResult> =>
   load(
     'inbox',
     async () => (await api<{ items: InboxItem[] }>('/api/inbox')).items ?? [],
@@ -553,7 +547,7 @@ export async function markInboxRead(id: string): Promise<void> {
   await loadInbox()
 }
 
-export const loadTemplateKit = (): Promise<void> =>
+export const loadTemplateKit = (): Promise<RemoteLoadResult> =>
   load('templateKit', () => api<TemplateKit>('/api/first-sentence/templates'), templateKit)
 
 /**

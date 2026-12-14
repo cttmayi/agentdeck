@@ -1,7 +1,20 @@
 <script lang="ts">
-  import { api } from '../lib/api.ts'
-  import { identity, loadIdentity } from '../lib/stores.ts'
-  import { refreshVoiceCapability, voiceCapability } from '../lib/voice.ts'
+  import { readApi } from '../lib/api.ts'
+  import { identity } from '../lib/stores.ts'
+  import {
+    ensureVoiceModels,
+    loadVoiceModels,
+    loadVoiceSettings,
+    readVoiceSession,
+    refreshVoiceCapability,
+    saveVoiceSettings,
+    startVoiceSession,
+    stopVoiceSession,
+    voiceCapability,
+    type VoiceModelSpec,
+    type VoiceSettings,
+  } from '../lib/voice.ts'
+  import { setMemoryPrefixes } from '../lib/workspace.ts'
   // `$t` 是 i18n store 的自动订阅名——**必须 import 进来**，否则模板里的 `$t` 指不到
   // 任何 store（svelte-check 报 "illegal variable name"，第 242 批第一次写就撞上）。
   import { t } from '../lib/i18n.ts'
@@ -51,23 +64,6 @@
    *   whisper 的 initialPrompt 里塞词的开关，引擎不接受提示词之后它后面没有任何东西）。
    *   留着任一一个，都会变成"设了但不起作用"的假控件。
    */
-  interface VoiceSettings {
-    sensitivity: 'stable' | 'normal' | 'quick'
-    denoise: boolean
-    outputMode: 'input' | 'via-skill'
-  }
-  /** 一个模型包在本机的状态（流式出预览、离线出定稿，两个都必须有）。 */
-  interface VoiceModelSpec {
-    id: string
-    role: 'streaming' | 'offline'
-    label: string
-    dir: string
-    approxMb: number
-    note: string
-    present: boolean
-    bytes: number
-  }
-
   /**
    * ⚠️ 分批第 284 批：能力状态**与输入条那颗按钮共用一份**（`lib/voice.ts`）。
    *   原来这里各存一份，于是"设置里说下载好了、按钮还说没有模型"——两处判断必然漂。
@@ -112,14 +108,10 @@
 
   /** 存设置（整份写回：服务端按 schema 归一，缺的字段补默认）。 */
   async function saveSettings(patch: Partial<VoiceSettings>): Promise<void> {
+    if (settings === null) return
     error = ''
     try {
-      settings = await api<VoiceSettings>('/api/voice/settings', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...settings, ...patch }),
-      })
-      await loadCapability()
+      settings = await saveVoiceSettings({ ...settings, ...patch })
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
@@ -129,11 +121,11 @@
   async function loadSettings(): Promise<void> {
     try {
       const [setRes, modelRes] = await Promise.all([
-        api<VoiceSettings>('/api/voice/settings'),
-        api<{ models: VoiceModelSpec[] }>('/api/voice/models'),
+        loadVoiceSettings(),
+        loadVoiceModels(),
       ])
       settings = setRes
-      models = modelRes.models
+      models = modelRes
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
@@ -151,7 +143,7 @@
     progressTimer = setInterval(() => {
       void (async () => {
         try {
-          const res = await api<{
+          const res = await readApi<{
             progress: { done: number; total: number; percent: number } | null
           }>('/api/voice/models/progress')
           if (res.progress === null) return
@@ -183,13 +175,9 @@
        * ⚠️ 请求体里**不再有 `model`**：流式包与离线包都要（一个出预览、一个出定稿），
        *   一次请求把两个都备齐。回来的是**数组**——两个包的体积与来源要分开说清。
        */
-      const res = await api<{
-        models: Array<{ modelId: string; bytes: number; downloaded: boolean; source?: string }>
-      }>('/api/voice/models/ensure', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      })
+      const result = await ensureVoiceModels()
+      if (!result.ok) throw new Error(result.error)
+      const res = result.value
       /**
        * ★ 分批第 283 批：把**用的是哪条上游**说出来。直连官方不通时 daemon 会自动换
        *   镜像——不说的话，人会以为下的是官方的（下一次别人问"这文件哪来的"就没人答得上）。
@@ -203,7 +191,7 @@
             : $t('chat.voiceSettingsDownloadedFrom', { mb, host })
         })
         .join('；')
-      await loadCapability()
+      if (result.warning !== null) downloadNote += `；${result.warning}`
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
@@ -226,13 +214,11 @@
     error = ''
     selftest = $t('chat.voiceSettingsSelfTestRecording')
     try {
-      const started = await api<{ id: string }>('/api/voice/sessions', { method: 'POST' })
+      const started = await startVoiceSession()
       await new Promise((r) => setTimeout(r, 3000))
-      await api(`/api/voice/sessions/${encodeURIComponent(started.id)}/stop`, { method: 'POST' })
+      await stopVoiceSession(started.id)
       for (let i = 0; i < 120; i += 1) {
-        const snap = await api<{ state: string; text?: string; error?: string }>(
-          `/api/voice/sessions/${encodeURIComponent(started.id)}`,
-        )
+        const snap = await readVoiceSession(started.id)
         if (snap.state === 'done') {
           selfTestNote = $t('chat.voiceSettingsSelfTestHeard', { text: snap.text ?? '' })
           await loadCapability()
@@ -280,18 +266,14 @@
    */
   async function save(next: string[]): Promise<void> {
     error = ''
-    try {
-      const res = await api<{ prefixes: string[] }>('/api/workspace/memory-prefixes', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prefixes: next }),
-      })
-      draft = [...res.prefixes]
-      last = [...res.prefixes]
-      await loadIdentity()
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+    const result = await setMemoryPrefixes(next)
+    if (!result.ok) {
+      error = result.error
+      return
     }
+    draft = [...result.value]
+    last = [...result.value]
+    if (result.warning !== null) error = result.warning
   }
 
   async function add(): Promise<void> {

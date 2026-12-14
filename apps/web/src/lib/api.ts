@@ -80,6 +80,17 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
   return body as T
 }
 
+/**
+ * 页面与组件唯一允许直接调用的同源请求入口。
+ *
+ * 只收 path，不接 RequestInit：调用方不可能在这里偷偷换上 POST/PUT。真正的写动作
+ * 归 `lib/<领域>.ts` 的命令所有——命令负责写完刷新谁；页面只管把结果画出来。
+ * 这条边界另由 `agentdeck/web-command-boundary` 的 lint 兜底。
+ */
+export function readApi<T = unknown>(path: string): Promise<T> {
+  return api<T>(path, { method: 'GET' })
+}
+
 // ─────────────────────────────────────────────────────────────
 // 接口形状（只声明我们真的用到的字段）
 // ─────────────────────────────────────────────────────────────

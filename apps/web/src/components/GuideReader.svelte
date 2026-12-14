@@ -22,7 +22,8 @@
    * 与 `FileViewer` 的 md 面完全同一套。
    */
   import { onMount } from 'svelte'
-  import { api, fetchGuideDoc, fetchGuideIndex, type GuideDoc, type GuideEntry } from '../lib/api.ts'
+  import { fetchGuideDoc, fetchGuideIndex, type GuideDoc, type GuideEntry } from '../lib/api.ts'
+  import { revealPath } from '../lib/file-actions.ts'
   import { renderMarkdown } from '../lib/markdown.ts'
   import { enhanceMarkdownAction } from '../lib/markdown-enhance.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
@@ -79,7 +80,7 @@
   /** 把 `docs/guide` 交给系统文件管理器（想改指南就去改那份 md）。 */
   async function reveal(): Promise<void> {
     try {
-      await api('/api/fs/reveal', { method: 'POST', body: JSON.stringify({ path: 'docs/guide' }) })
+      await revealPath('docs/guide')
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }

@@ -310,6 +310,27 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 它们原来在 lint 的扫描范围里——扫它们只会让人去"修"副本，而改副本就破同步判据。
 现在整目录进 `eslint.config.js` 的 ignores，理由写在那一行旁边。
 
+### `agentdeck/web-command-boundary` —— 页面只读，写动作归领域命令
+
+页面和组件曾经各自 import `api` 并发写请求。一个写动作因此拆成三份：页面决定 HTTP
+方法、手写成功后的 store 刷新、再决定刷新失败算不算写失败。三份很快漂移——漏刷新时
+数据已经改了但界面还显示旧值；把刷新异常冒出去时，用户重试又写一次已经成功的动作。
+
+规则只检查 `apps/web/src/views/` 与 `apps/web/src/components/` 的 `.svelte` 文件：
+
+- 不许从 `lib/api.ts` 导入值 `api`；
+- 不许调用 `fetch`、`navigator.sendBeacon`，也不许构造 `EventSource`、
+  `XMLHttpRequest`、`WebSocket`。
+
+普通读取走 `lib/api.ts` 的 `readApi`；需要响应头、Range 或事件流的读取走 `lib/` 的领域
+只读入口；写动作走 `lib/<领域>.ts` 的命令，由命令自己决定写后要刷新哪些资源，并在刷新
+失败时保留“写入已成功”的事实、返回 warning。类型导入与领域模块里的请求实现不拦，因为
+边界约束的是页面，不是 HTTP 客户端本身。
+
+这条规则没有页面级豁免：页面确实需要新的网络形态时，把入口加到领域模块并让页面调用它，
+不要让单个组件重新持有一份可写 HTTP。`tests/web-command-boundary.test.ts` 用历史误写法
+证明规则会报错，也证明 `readApi` 与领域模块仍能工作。
+
 ## 4. 加一条新规则的清单
 
 1. 在 `tools/lint/rules/<kebab-case>.mjs` 写规则，**文件头用中文写清"拦的是什么缺陷、

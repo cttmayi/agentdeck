@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import { get } from 'svelte/store'
+import { describe, test } from 'node:test'
+import type { ScheduleCreateInput, ScheduleView } from './api.ts'
+import { createSchedules, type ScheduleRequest } from './schedules.ts'
+import type { RemoteLoadResult } from './remote-resource.ts'
+
+const input: ScheduleCreateInput = {
+  name: 'daily',
+  cron: '0 9 * * *',
+  executorType: 'agent',
+  executorId: 'a1',
+  taskText: 'run',
+  workDir: null,
+  resumeMode: 'fresh',
+}
+
+const saved: ScheduleView = {
+  id: 's1',
+  workspaceId: 'w1',
+  enabled: true,
+  humanCron: '每天 09:00',
+  nextRunAt: 1,
+  createdAt: 1,
+  updatedAt: 1,
+  triggerCount: 0,
+  lastRunId: null,
+  lastTriggerAt: null,
+  records: [],
+  ...input,
+}
+
+function setup(options: { triggerError?: Error; refresh?: RemoteLoadResult } = {}) {
+  const calls: string[] = []
+  const dependents: string[] = []
+  const request = (async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    calls.push(`${method} ${path}`)
+    if (method === 'POST' && path.endsWith('/trigger')) {
+      if (options.triggerError) throw options.triggerError
+      return { ok: true }
+    }
+    if (method === 'GET' && path === '/api/schedules') return { items: [saved] }
+    return saved
+  }) as ScheduleRequest
+  const load = (name: string) => async (): Promise<RemoteLoadResult> => {
+    dependents.push(name)
+    return options.refresh ?? { ok: true }
+  }
+  const schedules = createSchedules({
+    request,
+    loadIssues: load('issues'),
+    loadRuns: load('runs'),
+  })
+  return { schedules, calls, dependents }
+}
+
+describe('schedule commands own refresh', () => {
+  test('create and trigger refresh schedules, issues and runs', async () => {
+    const { schedules, calls, dependents } = setup()
+    const result = await schedules.save({ kind: 'create', input, trigger: true })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.ok && result.value.schedule.id, 's1')
+    assert.deepEqual(calls, ['POST /api/schedules', 'POST /api/schedules/s1/trigger', 'GET /api/schedules'])
+    assert.deepEqual(dependents, ['issues', 'runs'])
+    assert.deepEqual(get(schedules.state).data, [saved])
+  })
+
+  test('a failed trigger does not turn a saved schedule into a failed save', async () => {
+    const { schedules, dependents } = setup({ triggerError: new Error('trigger offline') })
+    const result = await schedules.save({ kind: 'update', id: 's1', input, trigger: true })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.ok && result.value.triggered, false)
+    assert.match(result.ok ? (result.warning ?? '') : '', /trigger offline/)
+    assert.deepEqual(dependents, [])
+  })
+
+  test('a refresh failure keeps a successful trigger successful and reports the stale list', async () => {
+    const { schedules } = setup({ refresh: { ok: false, error: 'read offline' } })
+    const result = await schedules.trigger('s1')
+
+    assert.equal(result.ok, true)
+    assert.equal(result.ok && result.value, undefined)
+    assert.match(result.ok ? (result.warning ?? '') : '', /issues: read offline/)
+    assert.match(result.ok ? (result.warning ?? '') : '', /runs: read offline/)
+  })
+})

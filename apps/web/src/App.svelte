@@ -21,13 +21,12 @@
     loadInbox,
     loadIssues,
     loadConversations,
-    loadWorkflows,
-    loadWorkflowRuns,
     loadRuns,
     loadSkills,
     snapshot,
     syncStatus,
   } from './lib/stores.ts'
+  import { loadWorkflows, loadWorkflowRuns } from './lib/workflows.ts'
   import { startSyncLoop } from './lib/sync.ts'
   import { remote } from './lib/remote.ts'
 

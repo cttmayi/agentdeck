@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { api, newRunId, type Issue } from '../lib/api.ts'
-  import { agents, effectiveDefaultAgentId, loadIssues, loadRuns, workflows } from '../lib/stores.ts'
+  import { agents, effectiveDefaultAgentId } from '../lib/stores.ts'
+  import { workflowList as workflows } from '../lib/workflows.ts'
+  import { startNewTask } from '../lib/new-task.ts'
   import { executorCandidates } from '../lib/newtask-chain.ts'
   import { memberLabel } from '../lib/members.ts'
   import PromptField from './PromptField.svelte'
@@ -154,77 +155,31 @@
 
     busy = true
     try {
-      const issue = await api<Issue>('/api/issues', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: issueTitle,
-          description: issueDescription,
-          // 用编排跑时任务没有"执行者"（编排里的节点各自有人）——不派 assignee
-          assignee: agent ? { type: 'agent', id: agent.id } : null,
-        }),
+      const result = await startNewTask({
+        title: issueTitle,
+        description: issueDescription,
+        prompt: trimmed,
+        workDir: workDir.trim() || null,
+        target: workflow
+          ? { kind: 'workflow', workflowId: workflow.id }
+          : { kind: 'agent', agent: agent! },
       })
-
-      /*
-       * 建完立刻派一次——"建任务"的意图本来就是"让它去做"，
-       * 再让使用者点一次"跑一次"是多余的一步。
-       *
-       * ★★ D384：选的是**编排**就起一次编排运行（任务描述 = 编排里的 `{{task}}`）；
-       *   选的是人就照旧提交一条执行 run。
-       */
-      if (workflow) {
-        await api(`/api/issues/${encodeURIComponent(issue.id)}/run-workflow`, {
-          method: 'POST',
-          body: JSON.stringify({
-            workflowId: workflow.id,
-            ...(workDir.trim() ? { workDir: workDir.trim() } : {}),
-          }),
-        })
+      if (!result.ok && result.stage === 'create') {
+        error = result.error
+        return
+      }
+      if (!result.ok) {
         title = ''
-        await Promise.all([loadIssues(), loadRuns()])
-        selectedIssueId.set(issue.id)
+        selectedIssueId.set(result.issue.id)
         go('tasks')
-        showToast(tx('newtask.createdToast'))
+        showToast(result.warning === null ? result.error : `${result.error}; ${result.warning}`)
         return
       }
-
-      // ⚠️ 走到这里一定是"选了人"（编排那条路上面已经 return）——写显式的兜底，
-      //   不让类型收敛依赖"两个 if 的顺序"这种推理。
-      if (!agent) {
-        error = tx('newtask.noAgents')
-        return
-      }
-      const runId = newRunId()
-      await api('/api/runs', {
-        method: 'POST',
-        body: JSON.stringify({
-          runId,
-          kind: 'execute',
-          agentRef: { id: agent.id, name: agent.name, instructions: agent.instructions },
-          // ★ **不传 skills** —— 让 daemon 按这个 agent 的配置解析。
-          //   这里原来硬编码 `skills: []`，后果是一个 skill 也没注入、
-          //   Claude 用回它自己的默认行为，而 run 状态还是 completed。
-          //   "审核标准由 skill 决定"是这个产品的核心，那条路径等于把它关掉了。
-          subject: { type: 'issue', id: issue.id },
-          // ★ 全文进 prompt（**不切**）：执行者要看到使用者写的每一个字。
-          //   切分只影响"记录里怎么存"，不影响"agent 看到什么"。
-          prompt: trimmed,
-          // 只有真的填了才带这个字段：空字符串与"没指定"是两件事
-          ...(workDir.trim() ? { workDir: workDir.trim() } : {}),
-          /*
-           * ⚠️ 2026-11（S3）：这里原来在组模式下带 `groupId`（审核者 / 动作 / 返工
-           *   由 daemon 按组展开）。组退场 ⇒ 什么都不带，只按 `agentRef` 派活。
-           */
-          limits: { maxTurns: null, timeoutMs: null },
-        }),
-      })
-
       title = ''
-      await Promise.all([loadIssues(), loadRuns()])
-      // 切到任务清单并选中它——跳过这一步的话，使用者提交后停在原地，
-      // 不知道到底成没成
-      selectedIssueId.set(issue.id)
+      selectedIssueId.set(result.issue.id)
       go('tasks')
-      showToast(tx('newtask.createdToast'))
+      const created = tx('newtask.createdToast')
+      showToast(result.warning === null ? created : `${created}; ${result.warning}`)
     } catch (err) {
       // 服务端校验的**原文**就这样显示出来——这一页**不重写**服务端的错误，
       // 也不翻译成自己的说法：判据分两处写就会分叉，而分叉的表现是

@@ -24,8 +24,8 @@
     type InstallMessage,
     type InstallResult,
   } from '../lib/skill-install.ts'
-  import { ApiError, api } from '../lib/api.ts'
-  import { installAgentPackage } from '../lib/agent-install.ts'
+  import { ApiError } from '../lib/api.ts'
+  import { checkAgentPackageUpdate, installAgentPackage } from '../lib/agent-install.ts'
 
   /**
    * 安装（2026-12，使用者立项）：装技能和智能体的**独立一页**。
@@ -343,19 +343,7 @@
   ): Promise<void> {
     busy = true
     try {
-      const result = await api<{
-        changed: boolean
-        added: string[]
-        modified: string[]
-        removed: string[]
-        /**
-         * ★ 检查更新实际读的来源（= packageRef.source）。覆盖重装必须用它，
-         * 不能用清单条目的 `entry.source`——两者可以不同（手输路径装过、清单
-         * 后来推导出 GitHub 地址之类），那会"检查的是 A、装的是 B"。
-         * 老 daemon 不带这个键 ⇒ 回退 entry.source（行为与从前一致）。
-         */
-        source?: { kind: 'url' | 'path'; value: string }
-      }>(`/api/agents/${encodeURIComponent(local.id)}/package/check-update`, { method: 'POST' })
+      const result = await checkAgentPackageUpdate(local.id)
       if (!result.changed) {
         showToast(tx('install.agentUpToDate', { name: entry.name }))
         return

@@ -17,7 +17,8 @@
  */
 
 import { ApiError, api as realApi, type CandidateProblem } from './api.ts'
-import { loadAgents, loadSkills, loadWorkflows } from './stores.ts'
+import { loadAgents, loadSkills } from './stores.ts'
+import { loadWorkflows } from './workflows.ts'
 
 /** 共用这一段的三种入库端点（值就是路径最后那一段）。 */
 export type AdoptEndpoint = 'agent-adopt' | 'workflow-adopt' | 'skill-adopt'
@@ -36,7 +37,7 @@ export type AdoptRequest = (
  *   三张候选卡片曾经各写一遍 `await load…()`，而漏掉哪一行不会报错——现在由唯一的
  *   `adoptCandidate()` 按端点重拉，调用方即使忘了，也拿不到旧列表。
  */
-const RELOAD_AFTER_ADOPT: Record<AdoptEndpoint, () => Promise<void>> = {
+const RELOAD_AFTER_ADOPT: Record<AdoptEndpoint, () => Promise<unknown>> = {
   'agent-adopt': loadAgents,
   'workflow-adopt': loadWorkflows,
   'skill-adopt': loadSkills,
@@ -96,7 +97,7 @@ export async function adoptCandidate<T = unknown>(args: AdoptArgs): Promise<Adop
     )
     /*
      * 先让列表跟上服务端，再把成功结果交给调用方。
-     * `load…()` 与其它写动作一样把失败记进 `loadError`（不抛），所以重拉失败不会把
+     * `load…()` 与其它写动作一样把失败记进资源状态（不抛），所以重拉失败不会把
      * 这次**已经成功**的写动作误报成失败。
      */
     await RELOAD_AFTER_ADOPT[args.endpoint]()

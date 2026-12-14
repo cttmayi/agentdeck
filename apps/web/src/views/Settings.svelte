@@ -10,7 +10,6 @@
    *    导出照常工作。
    */
   import { onMount } from 'svelte'
-  import { api } from '../lib/api.ts'
   import { getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
   import {
     doLogin,
@@ -23,7 +22,7 @@
     remoteLoggedIn,
     remoteUrlValue,
   } from '../lib/remote-store.ts'
-  import { identity, loadIdentity, syncStatus } from '../lib/stores.ts'
+  import { identity, syncStatus } from '../lib/stores.ts'
   import { readSyncSettings, writeReportingEnabled } from '../lib/sync.ts'
   import { remote } from '../lib/remote.ts'
   import { showToast } from '../lib/view.ts'
@@ -41,6 +40,16 @@
   } from '../lib/pane-resize.ts'
   import type { MarkdownHtmlMode } from '../lib/markdown.ts'
   import { humanSize } from '../lib/workdir-view.ts'
+  import {
+    compactLogs as compactLogStorage,
+    deleteWorkDirOrphans,
+    loadMaintenanceStorage,
+    loadWorkDirOrphans,
+    pruneOrphanStreams,
+    type LogStorage,
+    type WorkDirOrphanScan,
+  } from '../lib/maintenance.ts'
+  import { setDefaultRuntime } from '../lib/workspace.ts'
 
   /** 设定页要列出的 runtime（身份接口给的那份清单） */
   $: runtimeOptions = $identity?.runtimes.map((r) => r.key) ?? []
@@ -88,30 +97,13 @@
    * 两个数字都来自接口（`/api/maintenance/storage` 与 `POST /api/maintenance/compact`），
    * 界面自己不猜大小：**压完必须重新拉一次**（写动作成功后界面要跟着数据走）。
    */
-  interface LogStorage {
-    /** ★ D379：`logs/…/runs/*.jsonl` 里 run 记录已经不在的那些（老 daemon 没有这个字段）。 */
-    orphanStreams?: { files: number; bytes: number }
-    collections: Array<{
-      workspaceId: string
-      name: string
-      /** ★ D281：`data`（db/，删了丢数据）/ `log`（logs/，删了不影响功能）。 */
-      kind: 'data' | 'log'
-      logBytes: number
-      snapshotBytes: number
-    }>
-    logBytes: number
-    snapshotBytes: number
-    totalBytes: number
-    /** ★ D281：两棵树各占多少（老 daemon 没有这个字段 ⇒ 回落成总数）。 */
-    treeBytes?: { data: number; logs: number }
-  }
   let logStorage: LogStorage | null = null
   let compacting = false
   let pruningStreams = false
 
   async function loadLogStorage(): Promise<void> {
     try {
-      logStorage = await api<LogStorage>('/api/maintenance/storage')
+      logStorage = await loadMaintenanceStorage()
     } catch {
       // 拿不到就不显示这一行（不打扰：成本与审计导出照常）
       logStorage = null
@@ -128,18 +120,18 @@
   async function pruneStreams(): Promise<void> {
     pruningStreams = true
     try {
-      const out = await api<{ files: number; bytes: number }>('/api/maintenance/prune-streams', {
-        method: 'POST',
-      })
-      await loadLogStorage()
-      showToast(
+      const result = await pruneOrphanStreams()
+      if (!result.ok) throw new Error(result.error)
+      const out = result.value.result
+      if (result.value.refreshed !== null) logStorage = result.value.refreshed
+      const message =
         out.files === 0
           ? tx('settings.pruneStreamsNothing')
           : tx('settings.pruneStreamsDone', {
               count: out.files,
               size: humanSize(out.bytes),
-            }),
-      )
+            })
+      showToast(result.warning === null ? message : `${message}；${result.warning}`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     } finally {
@@ -150,15 +142,15 @@
   async function compactLogs(): Promise<void> {
     compacting = true
     try {
-      const out = await api<{ freed: number; compacted: unknown[] }>('/api/maintenance/compact', {
-        method: 'POST',
-      })
-      await loadLogStorage() // ★ 压完立刻按新数据重画
-      showToast(
+      const result = await compactLogStorage()
+      if (!result.ok) throw new Error(result.error)
+      const out = result.value.result
+      if (result.value.refreshed !== null) logStorage = result.value.refreshed
+      const message =
         out.compacted.length === 0
           ? tx('settings.compactNothing')
-          : tx('settings.compacted', { size: humanSize(out.freed) }),
-      )
+          : tx('settings.compacted', { size: humanSize(out.freed) })
+      showToast(result.warning === null ? message : `${message}；${result.warning}`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     } finally {
@@ -178,21 +170,6 @@
    * ★ 删完**立刻重拉**清单（CLAUDE.md 硬约束 10：写动作成功后界面跟着数据走）；
    * ★ 被拒的那些（服务端每道闸都可能拒）连原因一起显示，不静默吞。
    */
-  interface WorkDirOrphan {
-    name: string
-    path: string
-    kind: 'chat' | 'issue'
-    id: string
-    bytes: number
-    files: number
-    mtimeMs: number
-  }
-  interface WorkDirOrphanScan {
-    workRoot: string
-    items: WorkDirOrphan[]
-    totalBytes: number
-    truncated: boolean
-  }
   let orphanScan: WorkDirOrphanScan | null = null
   let orphanPicked: string[] = []
   let orphanRefused: Array<{ name: string; why: string }> = []
@@ -200,7 +177,7 @@
 
   async function loadOrphans(): Promise<void> {
     try {
-      orphanScan = await api<WorkDirOrphanScan>('/api/workspace/workdir-orphans')
+      orphanScan = await loadWorkDirOrphans()
       // 已经不在清单里的勾选要丢掉，否则删完之后旧的勾还挂着
       const names = new Set(orphanScan.items.map((i) => i.name))
       orphanPicked = orphanPicked.filter((n) => names.has(n))
@@ -240,25 +217,27 @@
     cleaningWorkdirs = true
     orphanRefused = []
     try {
-      const out = await api<{
-        deleted: string[]
-        refused: Array<{ name: string; why: string }>
-        freedBytes: number
-      }>('/api/workspace/workdir-orphans/delete', {
-        method: 'POST',
-        body: JSON.stringify({ names: orphanPicked }),
-      })
+      const result = await deleteWorkDirOrphans(orphanPicked)
+      if (!result.ok) throw new Error(result.error)
+      const out = result.value.result
       orphanPicked = []
       orphanRefused = out.refused
-      await loadOrphans() // ★ 界面跟着数据走
+      if (result.value.refreshed !== null) {
+        orphanScan = result.value.refreshed
+        const names = new Set(orphanScan.items.map((item) => item.name))
+        orphanPicked = orphanPicked.filter((name) => names.has(name))
+      }
+      const messages: string[] = []
       if (out.deleted.length > 0) {
-        showToast(
+        messages.push(
           tx('settings.workdirCleaned', {
             count: out.deleted.length,
             size: humanSize(out.freedBytes),
           }),
         )
       }
+      if (result.warning !== null) messages.push(result.warning)
+      if (messages.length > 0) showToast(messages.join('；'))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     } finally {
@@ -473,14 +452,10 @@
           value={$identity?.defaultRuntimeKey ?? ''}
           onchange={(e) => {
             const v = (e.currentTarget as HTMLSelectElement).value
-            void api('/api/workspace/default-runtime', {
-              method: 'PUT',
-              body: JSON.stringify({ runtimeKey: v }),
+            void setDefaultRuntime(v).then((result) => {
+              if (!result.ok) showToast(result.error)
+              else if (result.warning !== null) showToast(result.warning)
             })
-              .then(() => void loadIdentity())
-              .catch((err) =>
-                showToast(err instanceof Error ? err.message : String(err)),
-              )
           }}
         >
           <option value="">{$t('settings.defaultRuntimeAuto', { key: detectedRuntime })}</option>
