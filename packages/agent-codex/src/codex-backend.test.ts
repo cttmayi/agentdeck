@@ -816,3 +816,87 @@ describe('★★★ D414：同一受管 home 的启动要串行（首次建库�
     }
   })
 })
+
+/**
+ * ★★ D542：**恢复的线程要带上策略（沙箱 / 审批 / cwd / model）**。
+ *
+ * 现场（使用者报「提交失败」）：一个对话第 1 轮 `thread/start`（`sandbox: danger-full-access`）
+ * 一切正常；第 2、3 轮走 `thread/resume`，而 resume 当时**只发 `{ threadId }`** ⇒ 恢复的线程
+ * 退回用户 `~/.codex/config.toml` 的默认 `sandbox_mode = "workspace-write"` ⇒ workspace-write 下
+ * `.git` 只读 ⇒ agent 跑 `git add` 拿到
+ * `Unable to create '.git/index.lock': Operation not permitted`，提交全废。
+ *
+ * 同一个机制先前只修了一半（设计稿记着"恢复的线程 approvalPolicy 会退回 on-request ⇒
+ * turn/start 显式传 never"），**sandbox 那一半漏了**。所以这条判据钉死：
+ * `thread/resume` 必须与 `thread/start` 带**同一套策略字段**（而且两处共用
+ * `threadPolicyParams`，改一处同时变）。
+ */
+describe('★★ D542：thread/resume 必须带策略（沙箱/审批/cwd/model）', () => {
+  test('★★★ resume 帧里有 sandbox / approvalPolicy / cwd / model（与 thread/start 同源）', async () => {
+    const { backend, env, echoFile } = makeBackend({ scenario: 'ok' })
+    const workDir = await makeTempDir('codex-resume-policy')
+    try {
+      await run(
+        backend,
+        execOpts({ workDir, env, prompt: '提交', resumeSessionId: 'thr_existing', model: 'gpt-5.9' }),
+      )
+      const echo = await readRpcEcho(echoFile)
+      const resume = echo.requests.find((r) => r.method === 'thread/resume')
+      assert.ok(resume, '要发出 thread/resume')
+      const p = resume!.params
+      assert.equal(
+        p['sandbox'],
+        'danger-full-access',
+        '★★ 沙箱必须显式带：不带就退回 config.toml 的 workspace-write —— 而它把 .git 变只读，' +
+          '于是 git add/commit 直接挂（这就是那次「提交失败」的根因）',
+      )
+      assert.equal(p['approvalPolicy'], 'never', '审批策略同理：恢复的线程会退回 on-request')
+      assert.equal(p['cwd'], workDir, 'cwd 也带上（0.157.1 的 ThreadResumeParams 有它）')
+      assert.equal(p['model'], 'gpt-5.9', 'model 同理（schema：Configuration overrides for the resumed thread）')
+      assert.equal(p['threadId'], 'thr_existing')
+    } finally {
+      await cleanup(workDir)
+    }
+  })
+
+  test('★★ start 与 resume 的策略字段**完全一致**（一份实现，不会只改一边）', async () => {
+    // ⚠️ `cwd` 不在这张对照表里：两跳用的是**两个不同的临时目录**（各自 run 的 workDir），
+    //    要比的是"策略字段同源"，不是"两个目录相等"。cwd 各自被单测断言过了。
+    const keys = ['sandbox', 'approvalPolicy', 'model']
+    // 新线程那一跳
+    const a = makeBackend({ scenario: 'ok' })
+    const dirA = await makeTempDir('codex-policy-start')
+    let startParams: Record<string, unknown> = {}
+    try {
+      await run(a.backend, execOpts({ workDir: dirA, env: a.env, prompt: '开始', model: 'gpt-5.9' }))
+      const echo = await readRpcEcho(a.echoFile)
+      startParams = echo.requests.find((r) => r.method === 'thread/start')!.params
+    } finally {
+      await cleanup(dirA)
+    }
+    // 恢复那一跳
+    const b = makeBackend({ scenario: 'ok' })
+    const dirB = await makeTempDir('codex-policy-resume')
+    let resumeParams: Record<string, unknown> = {}
+    try {
+      await run(
+        b.backend,
+        execOpts({ workDir: dirB, env: b.env, prompt: '继续', model: 'gpt-5.9', resumeSessionId: 'thr_x' }),
+      )
+      const echo = await readRpcEcho(b.echoFile)
+      resumeParams = echo.requests.find((r) => r.method === 'thread/resume')!.params
+    } finally {
+      await cleanup(dirB)
+    }
+    for (const key of keys) {
+      assert.equal(
+        resumeParams[key],
+        startParams[key],
+        `★ 策略字段 ${key} 在 start 与 resume 上必须一致（这里共用 threadPolicyParams）`,
+      )
+    }
+    // 反向：指令那两样**只**在 start 上（resume 不重发——0.157.1 上带了也会被忽略）
+    assert.equal('developerInstructions' in resumeParams, false)
+    assert.equal('baseInstructions' in resumeParams, false)
+  })
+})

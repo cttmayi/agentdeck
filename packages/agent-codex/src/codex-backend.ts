@@ -407,6 +407,29 @@ export class CodexBackend extends ServiceBackendBase {
     /** 这一轮要挂到线程上的指令（空串 / 未给 ⇒ null）。日志与参数共用这一处判据。 */
     const threadInstructionsOf = (opts: ExecOptions): string | null =>
       opts.systemPrompt !== undefined && opts.systemPrompt !== '' ? opts.systemPrompt : null
+    /**
+     * ★★ D542：**每线程的策略参数**（`thread/start` 与 `thread/resume` 共用这一份）。
+     *
+     * 为什么必须共用（这是踩出来的）：`thread/resume` 原来只发 `{ threadId }`，于是恢复的线程
+     * **退回 `config.toml` 的默认值**——用户那份是 `sandbox_mode = "workspace-write"`，而
+     * workspace-write 下 `.git` 只读 ⇒ `git add` / `commit` 直接
+     * `Unable to create '.git/index.lock': Operation not permitted`，提交全废（实测：一个对话
+     * 第 1 轮 `thread/start` 正常，第 2、3 轮恢复后就这样翻车）。
+     * 同一个机制我们先前只修了一半（设计稿第 412 行记着"恢复的线程 approvalPolicy 会退回
+     * on-request ⇒ turn/start 显式传 never"）——**sandbox 那一半漏了**。
+     * 所以现在把"要带哪些策略字段"收成这一处：改一次 start 与 resume 同时变，不会再漂。
+     *
+     * ⚠️ `model` / `cwd` 也带上：resume 的 schema（0.157.1 实测 `generate-json-schema`）
+     *   里 `ThreadResumeParams` 有 `cwd` / `model` / `approvalPolicy` / `sandbox` 等 18 个字段，
+     *   `model` 的说明就是"Configuration overrides for the resumed thread"。原来那句
+     *   "`thread/resume` 改不了 cwd（参数只有 threadId）"是错的，一并订正。
+     */
+    const threadPolicyParams = (opts: ExecOptions): Record<string, unknown> => ({
+      model: opts.model ?? undefined,
+      cwd: opts.workDir,
+      approvalPolicy: CODEX_SERVER_FACTS.approvalPolicy,
+      sandbox: CODEX_SERVER_FACTS.sandbox,
+    })
     const threadStartParams = (opts: ExecOptions): Record<string, unknown> => {
       const instructions = threadInstructionsOf(opts)
       const param = this.#descriptor.threadInstructions?.param ?? null
@@ -417,10 +440,7 @@ export class CodexBackend extends ServiceBackendBase {
         )
       }
       return {
-        model: opts.model ?? undefined,
-        cwd: opts.workDir,
-        approvalPolicy: CODEX_SERVER_FACTS.approvalPolicy,
-        sandbox: CODEX_SERVER_FACTS.sandbox,
+        ...threadPolicyParams(opts),
         ...(instructions !== null && param !== null ? { [param]: instructions } : {}),
       }
     }
@@ -511,8 +531,9 @@ export class CodexBackend extends ServiceBackendBase {
         try {
           const res = await rpc<Record<string, unknown>>(
             'thread/resume',
-            { threadId: opts.resumeSessionId },
-            `thread/resume（threadId=${opts.resumeSessionId}）`,
+            { threadId: opts.resumeSessionId, ...threadPolicyParams(opts) },
+            // ★★ D542：日志里写清**沙箱**——它是"这次能干什么"的一部分，不许看不见
+            `thread/resume（threadId=${opts.resumeSessionId}，sandbox=${CODEX_SERVER_FACTS.sandbox}）`,
           )
           threadId = asString(asRecord(asRecord(res)?.['thread'])?.['id']) ?? opts.resumeSessionId
           activeModel = asString(asRecord(res)?.['model']) ?? null
@@ -520,9 +541,13 @@ export class CodexBackend extends ServiceBackendBase {
           // ══════════════════════════════════════════════════════════════════
           // ⚠️ 线程带着**它自己**的工作目录（`thread/start` 时定的），而本次 run 的目录
           //    可能不是同一个（沉淀返工就是这样：v2 在自己的小屋里干活，而 resume 的是
-          //    v1 的线程）。`thread/resume` **改不了**线程的 cwd（参数只有 threadId），
-          //    所以只能：① 本轮显式把 cwd 传下去（见下面 `turn/start`）；
-          //    ② 对不上时**说出来**——不然"它到底在哪个目录里干活"只能靠猜。
+          //    v1 的线程）。
+          //    ★★ D542 订正：这里原来写着"`thread/resume` **改不了**线程的 cwd（参数只有
+          //    threadId）"——**那是错的**：0.157.1 的 `ThreadResumeParams` 有 `cwd`（以及
+          //    `model` / `sandbox` / `approvalPolicy`）。所以现在 resume 就把 cwd 带上
+          //    （见 `threadPolicyParams`），本轮 `turn/start` 也照旧显式带（双保险）；
+          //    下面那条"目录对不上"的告警留着当**哨兵**——它本该不再触发，一旦触发就说明
+          //    "resume 的 cwd 没生效"，比重新猜一遍强。
           //
           //    这一段是**使用者提问量出来的**：他看到日志里那句"工作目录已切换到新任务"，
           //    问"这说明工作目录有变化？为什么需要变化呢"。查下来发现 `turn/start` 一直

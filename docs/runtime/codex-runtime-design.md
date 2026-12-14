@@ -127,7 +127,18 @@ codex app-server generate-ts --out DIR    # 生成协议 schema（可作我们�
 响应：`{thread:{id:"thr_…",…}, model, modelProvider, cwd, approvalPolicy, sandbox}` ——
 **`response.model` 就是实际激活的模型**，留作 `AgentResult.model`（审计要"CLI 报告的"）。
 
-**`thread/resume`**：参数 `threadId`。续上次会话（返回 thread + 历史 items）。
+**`thread/resume`**：`threadId` + **与 `thread/start` 同一套策略字段**（`cwd` / `sandbox` /
+`approvalPolicy` / `model`）。续上次会话（返回 thread + 历史 items）。
+
+> ★★ **D542 订正**：这里原来写的是"参数 `threadId`"，我们的后端也就只发了它 —— 结果是**恢复的线程
+> 退回 `config.toml` 的默认值**。用户那份是 `sandbox_mode = "workspace-write"`，而 workspace-write 下
+> **`.git` 只读**（实测：`git status/diff` 正常，`git add`/`commit` 报
+> `Unable to create '.git/index.lock': Operation not permitted`），于是"一个对话第 1 轮好好的，
+> 从第 2 轮起提交全废"。0.157.1 的 `codex app-server generate-json-schema` 显示
+> `ThreadResumeParams` 有 **18 个字段**，含 `cwd` / `model` / `approvalPolicy` / `sandbox`
+> （`model` 的说明就是"Configuration overrides for the resumed thread"）。
+> 现在 start 与 resume **共用** `threadPolicyParams()`（改一次两边同时变），并且 resume 那一行日志
+> 写上 `sandbox=…` —— 沙箱是"这次能干什么"的一部分，不许看不见。
 
 ⚠️ **这个响应会很大**：本机实测一份带两次 `sed -n 1,260p` 输出的线程，响应 **1,649,749 字节、
 一整行**（里面 118 个 U+2028）。别指望"小响应"，也别在中间截断——按行收完再 parse（D120）。
@@ -409,7 +420,7 @@ error **`-32600`**（三种形态：`invalid session id` / `no rollout found for
 | # | 待核对项 | 怎么核对 | 结果（0.144.0-alpha.4 实测） |
 |---|---|---|---|
 | 1 | 真实 `codex app-server` 的 stdio 帧与 §2 的形状（字段名、通知名、item 类型） | 起 server 手动发 initialize/thread/start/turn/start 对照 | ✅ 全对上，但 **3 处字段名与文档/源码假设不同**（见下方差异清单） |
-| 2 | `thread/start` 的 `approvalPolicy:'never'` + `sandbox:'workspace-write'` 在真实 server 上的行为 | 跑一个会改文件、会跑命令的 prompt | ✅ 新线程全程**无审批请求**；sandbox 生效（工作目录外写入被拒："writing outside of the project"）。⚠️ **恢复的线程 approvalPolicy 会退回 `on-request`** ⇒ 后端 turn/start 也显式传 `never` |
+| 2 | `thread/start` 的 `approvalPolicy:'never'` + `sandbox:'workspace-write'` 在真实 server 上的行为 | 跑一个会改文件、会跑命令的 prompt | ✅ 新线程全程**无审批请求**；sandbox 生效（工作目录外写入被拒："writing outside of the project"）。⚠️ **恢复的线程 approvalPolicy 会退回 `on-request`** ⇒ 后端 turn/start 也显式传 `never`。★★ D542：**sandbox 同样会退回**（当时只修了 approvalPolicy 这一半）——退回后是 `workspace-write`，`.git` 只读、提交全废；现在 `thread/resume` 与 `thread/start` 共用 `threadPolicyParams()`，四个策略字段一起带 |
 | 3 | 非 git 工作目录（无 `.git`）下 app-server 会不会触发 trust 提示 / 挂起 | 真实跑一次 | ⚠️ 探针工作目录均新建、无 `.git`，全程无 trust 提示、无挂起（0.144.0-alpha.4 在 app-server 形态下不按 git/trust 提示） |
 | 4 | 项目技能：`<workdir>/.codex/skills/<名字>/SKILL.md` 是否真被 thread 自动发现 | 挂一个 skill 真实跑一次 | ✅ 自动发现（`skills/list` 返回 user/system 作用域；项目技能被尝试加载）。⚠️ **必须带 YAML frontmatter**（`---` 分隔）否则报 `missing YAML frontmatter`——`writeSkill` 注入时总会写，兼容 |
 | 5 | `thread/resume` 的实参形状 + 不存在的 thread 的错误形状（rejectDetectable 依据） | 跑两次（第一次留 thread_id）+ 恢复假 id | ✅ 跨进程恢复成功（rollout 落盘，`sessionState:'stateful'` 实锤）；不存在的线程一律回 JSON-RPC error **`-32600`**（三种形态：invalid session id / no rollout found / is archived）⇒ **`rejectDetectable=true`**；被拒时后端回退新线程 + `resumeRejected=true` |
