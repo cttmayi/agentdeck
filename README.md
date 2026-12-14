@@ -119,6 +119,14 @@ pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
 | `catalog/{material,vendor}` | 生成者的写法资料、内置智能体的随包技能 | `material-seed` / `vendor-skills` |
 | `docs/guide/**` | 使用指南（界面「指南」读它） | `guide-docs` |
 
+⚠️ 三点要知道：
+1. **发布产物有构建步骤**（esbuild bundle），但**开发路径没有**——`pnpm run daemon` 照旧是把
+   `.ts` 直接交给 node（类型擦除）。这条边界是 D538 定的。
+2. **原生模块不进 bundle**：`decibri`（语音采集）与 `sherpa-onnx-node`（离线识别）是
+   `optionalDependencies`，装不上只是"语音不可用"；`npm i -g --omit=optional` 也能装。
+3. **两个版本同时跑，用 `--profile` 分开**（下一节）。默认落点是共用的，而共用时真正没有护栏
+   的是**工作区根**与**技能根**（数据目录有锁、端口撞了会报错）——所以别只换端口。
+
 ### 开发版与安装版同时跑：`--profile`（D540）
 
 共用落点时并不是"数据会坏"——数据目录有 `lock`（第二个进程直接起步失败并说明 pid）、端口
@@ -142,6 +150,19 @@ pnpm run daemon            # = --profile default：4517 + 老的默认路径（�
 | `dev` | 4519 | `~/.agentdeck/dev/data` | `~/agentdeck-workspace-dev` | `~/.agentdeck/dev/skills` |
 | 自造 | 4520+ | `~/.agentdeck/<名字>/data` | `~/agentdeck-workspace-<名字>` | `~/.agentdeck/<名字>/skills` |
 
+日常就两条命令，各管一边：
+
+| 你起哪个 | 命令 | 界面 | 数据 / 工作区 |
+|---|---|---|---|
+| **安装版**（稳定那份） | `agentdeck`（或 `agentdeck --no-open`） | http://127.0.0.1:4517 | `~/.agentdeck/data`、`~/agentdeck-workspace` |
+| **开发版**（当前 checkout） | `pnpm run daemon:dev` | http://127.0.0.1:4519 | `~/.agentdeck/dev/data`、`~/agentdeck-workspace-dev` |
+
+三条规矩：
+- **同一个频道只能起一个 daemon**（`lock` 会拦住第二个，并告诉你它被哪个 pid 占着）；
+- **别把两个同时跑的实例指到同一个频道**——那正是这一节要避免的事（工作区与技能根会互相踩）；
+- **升级安装版 = 再跑一次 `pnpm run install:app`**，只动全局安装目录，**不碰**任何一个频道的数据；
+  dev 频道的数据在 `~/.agentdeck/dev/` 下，装/升/卸安装版都不会碰它。
+
 `--profile` 是**旗标级**的：它压过 `~/.agentdeck/settings.json` 里的 `dataDir`/`workRoot` 等
 （否则那份文件里写死一个路径，`--profile dev` 就静默失效）。优先级：
 **显式旗标 > `--profile` > 设置文件 > 内置默认**。
@@ -152,21 +173,6 @@ pnpm run daemon            # = --profile default：4517 + 老的默认路径（�
   目录）；**显式 `--data-dir`** 时只**警告**（那是你拿着手指过去，你有权这么干）；
 - **库比当前版本新** ⇒ 警告（迁移不可逆，旧版本读新库可能出错）；
 - 老目录没有这个文件 ⇒ 放行并补写（不打扰既有数据）。
-
-⚠️ 三点要知道：
-1. **发布产物有构建步骤**（esbuild bundle），但**开发路径没有**——`pnpm run daemon` 照旧是把
-   `.ts` 直接交给 node（类型擦除）。这条边界是 D538 定的。
-2. **原生模块不进 bundle**：`decibri`（语音采集）与 `sherpa-onnx-node`（离线识别）是
-   `optionalDependencies`，装不上只是"语音不可用"；`npm i -g --omit=optional` 也能装。
-3. **数据/工作区/技能的默认落点还是共用的**（`~/.agentdeck/data`、`~/agentdeck-workspace`、
-   `~/.agentdeck/skills`）。同时跑"仓库里的 daemon"和装出来的那个，要给其中一个换掉
-   （`--data-dir` 会连带把 `claude-config` / `codex-config` 一起切开）：
-
-```bash
-agentdeck --port 4519 \
-  --data-dir ~/.agentdeck/data-dev --work-root ~/agentdeck-workspace-dev \
-  --skills-root ~/.agentdeck/skills-dev --skills-mine-root ~/.agentdeck/skills-mine-dev
-```
 
 <details>
 <summary>想自己看打包产物（手工两步）</summary>
@@ -191,6 +197,7 @@ npm i -g ./.cache/package-stage/agentdeck-<版本>.tgz
 # 1) 本机 daemon：托管界面与本地接口（核心，必起）
 pnpm run daemon
 #    → http://127.0.0.1:4517
+#    同时也要跑装出来的那份？用频道分开：pnpm run daemon:dev → 4519（见上一节）
 
 # 2) 远端服务（可选）：账号 / 设定 / 公共目录 / 第三方查询 / 记录统计
 pnpm run remote
