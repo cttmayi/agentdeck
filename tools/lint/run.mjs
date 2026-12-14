@@ -35,6 +35,7 @@
 import { ESLint } from 'eslint'
 import { check as dNumberUnique } from './checks/d-number-unique.mjs'
 import { check as docsDNumber } from './checks/docs-d-number.mjs'
+import { check as docsPnpmScript } from './checks/docs-pnpm-script.mjs'
 import { check as docsRelativeLink } from './checks/docs-relative-link.mjs'
 import { check as i18nDeadKey } from './checks/i18n-dead-key.mjs'
 import { check as deadExports } from './checks/dead-exports.mjs'
@@ -176,6 +177,7 @@ const extraFindings = [
   ...(await dNumberUnique()),
   ...(await docsRelativeLink()),
   ...(await docsDNumber()),
+  ...(await docsPnpmScript()),
   ...(await i18nDeadKey()),
 ]
 for (const finding of extraFindings) {

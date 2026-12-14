@@ -117,6 +117,21 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
     - 写动作成功后界面必须跟着数据走：立即重拉受影响的 store（列表/视图状态
       不刷新 = 使用者看到旧数据，以为没生效——已第三次）。
 
+## 规则与强制点
+
+只列**已有机器强制点**的高频规则。判断类规则仍写在上面；这张表回答“下次怎么不再犯”，
+不替代读文档。
+
+| 规则 | 强制点 |
+|---|---|
+| 三张候选卡片入库成功后界面跟着数据走 | `apps/web/src/lib/adopt.ts` 的 `RELOAD_AFTER_ADOPT`（三张卡片唯一的入库入口）；`apps/web/src/lib/adopt.test.ts` 三条默认映射用例 |
+| 文档里的 `pnpm run` 必须存在 | `tools/lint/checks/docs-pnpm-script.mjs`，由 `pnpm run lint` 执行；历史/反例必须写在同一行的理由里 |
+| 测试临时目录只用仓库内 `.cache/test-tmp` | `tests/test-safety.test.ts`（不许 `tmpdir()`，不许递归删危险目录） |
+| 适配器不读 `process.platform`、不自己 `taskkill`、terminate 后不读退出码 | `tests/platform-compat.test.ts` |
+| 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
+| 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |
+| 发版前必须完整验证，且没有 `--skip-check` | `scripts/release.mjs`（先验证再改号；读不到测试汇总行就抛） |
+
 ## 文档与现状
 
 - **改哪段代码 → 去哪几个文件**：`docs/design/architecture.md` §13「代码索引」与 §13.1「谁钉住了什么」。

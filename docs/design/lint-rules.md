@@ -290,6 +290,19 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 | `agentdeck/lint-disable-reason` | `eslint-disable` / `svelte-ignore` 必须写清为什么 | 0 存量（4 处都合规）。这条保护的是**整套 lint 自己的豁免纪律**：`probe-allow-retired` / `dep-allow` / `first-sentence-allow` 都强制写理由，唯独 ESLint 自带的禁用注释可以什么都不说——而**不写理由的禁用注释三个月后就没人敢删**。合规判据两条：指令后还有说明文字，**或**上一行是注释（含注释块的结尾 `-->` / `*/`） |
 | `agentdeck/docs-d-number` | 文档里引用的 `D###` / `FR-XXX-N` / `INV-N` 必须存在 | 0 存量。`d-number` 只扫**代码注释**，文档之间互相引用更密（`见 D435`、`按 FR-RUN-12`），改号之后读者翻过去扑空——而文档没人跑测试。同样跳过围栏与行内代码（反例式写法很常见） |
 
+### 第十批：文档里的 `pnpm run` 必须存在（附加检查）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/docs-pnpm-script` | 文档里的 `pnpm run <script>` 在根 `package.json` 里不存在 | 实测 5 处：D537 的 `install:local` 3 处（随 D538 删脚本）、`style:audit` 1 处（计划过但从未落地）、`build` 1 处（D508 的反例）。`style-audit.md` 已改成明确的“未落地”；历史行与决策表按行内理由放过。 |
+
+口径：
+
+- **围栏代码块与行内代码都扫**。命令最常在这两处，跳过它们等于只查正文里的“顺带一提”。
+- **`requirements.md` 里 `| **D###` 开头的决策表行不看**：那是 append-only 历史，不是操作手册。现行文档（README / CLAUDE / `docs/guide` / `docs/reference` / `examples`）照查。
+- 同一行写明 `脚本已删` / `已退场` / `未落地` / `反例`，或写 `pnpm-script-allow: <为什么>` 的，放过。新写的“历史命令”必须带其中一个理由，不能只靠上下文让人猜。
+- 为什么不是 ESLint：判据要同时读根 `package.json` 和所有 Markdown；一条 ESLint 规则只看当前文件。
+
 ### 顺带修掉的一处扫描范围问题
 
 `apps/daemon/catalog/{material,vendor}` 是 `docs/material` / `vendor` 的**逐字节副本**
@@ -306,6 +319,10 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 4. 在本文件 §3 加一节：**它拦什么、怎么合法豁免**；
 5. `pnpm run lint --update-baseline` 收存量（如果存量多到不现实），然后把基线写进提交里说明；
 6. 决策写进 `docs/srs/requirements.md` §16（带编号）。
+
+附加检查（要读跨文件语料、ESLint 的一条规则做不了的）放
+`tools/lint/checks/<kebab-case>.mjs`，在 `tools/lint/run.mjs` 的 `extraFindings` 里登记；
+其余步骤相同（§3 写口径、§16 写决策）。
 
 判据的报错文本要写成**能照做的一句话**：`空 catch 吞掉了错误 → 要么处理它，要么写一句为什么可以吞`。
 只写"禁止空 catch"的报错会让人去搜文档——那一步就是规则的死亡开始。

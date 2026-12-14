@@ -789,8 +789,8 @@ macOS 用 `sandbox-exec`，Linux 用 `bwrap`。
 
 ## 7. daemon：本机服务
 
-`apps/daemon/src/server.ts` 是仓库里最大的文件（**12,278 行**，2026-11 实测；
-文档里这个数字以前写的是 5302——漂了 6 轮改动才发现，别再把它当常量抄），
+`apps/daemon/src/server.ts` 是仓库里最大的文件（**行数会随改动漂**；要看当前值就现跑
+`wc -l apps/daemon/src/server.ts`，别把数字抄进文档——以前抄过 5302 与 12,278，两次都漂了），
 `startDaemon(options)` 是唯一的装配点（`apps/daemon/src/server.ts`）。
 
 ### 7.1 启动装配
@@ -1124,7 +1124,7 @@ daemon 重启时，上次退出时还在 `queued` / `dispatched` / `running` /
 
 ```
 POST /api/runs
-  └─▶ RunExecutor.submit(req)                       executor.ts:290
+  └─▶ RunExecutor.submit(req)                       executor.ts
         ├─ 幂等：runId 已存在 ⇒ {deduplicated:true}
         ├─ INV-1 校验（review 类 run 的审核者 ≠ 执行者）   ← 写入之前
         ├─ INV-17：同 (对象, agent) 已有进行中 run ⇒ 排除

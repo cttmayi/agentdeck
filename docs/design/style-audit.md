@@ -28,7 +28,8 @@
 | 运行时 | `tools/layout-probe`（真 Chrome，量 computed style） | 同一类控件在不同页面的 `fontSize/height/padding/borderRadius/color` 集合一致 |
 | 文案 | 扫 `packages/i18n/src/web/*.ts` | 同一动作同一词；省略号统一 `…`；按钮文案不带句号 |
 
-扫描脚本：`.cache/style-audit/scan.mjs`（临时的，批 300 收成 `scripts/style-audit.mjs` 并可 `pnpm run style:audit`）。
+扫描脚本：`.cache/style-audit/scan.mjs`（临时的）。当时计划批 300 收成 `scripts/style-audit.mjs`
+并提供 `pnpm run style:audit`，但两者都未落地（2026-12 查过根 `package.json`，没有这个脚本）。
 
 ---
 
