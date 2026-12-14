@@ -53,10 +53,12 @@ class HoldThenReplyBackend implements AgentBackend {
   readonly rejectDetectable = true
   readonly seenResume: Array<string | null> = []
   #holds: boolean[]
+  #executeGate: Promise<void> | undefined
   sessionId = 'sess-from-cli'
 
-  constructor(holds: boolean[]) {
+  constructor(holds: boolean[], executeGate?: Promise<void>) {
     this.#holds = [...holds]
+    this.#executeGate = executeGate
   }
 
   async probe(): Promise<{ available: boolean; command: string; cliVersion: string | null }> {
@@ -64,6 +66,7 @@ class HoldThenReplyBackend implements AgentBackend {
   }
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
+    await this.#executeGate
     this.seenResume.push(opts.resumeSessionId ?? null)
     const hold = this.#holds.shift() ?? false
     const queue = new AsyncQueue<AgentMessage>()
@@ -114,9 +117,10 @@ class HoldThenReplyBackend implements AgentBackend {
 async function withDaemon<T>(
   holds: boolean[],
   fn: (url: string, backend: HoldThenReplyBackend) => Promise<T>,
+  executeGate?: Promise<void>,
 ): Promise<T> {
   const dataDir = await makeTempDir('resume-after-cancel')
-  const backend = new HoldThenReplyBackend(holds)
+  const backend = new HoldThenReplyBackend(holds, executeGate)
   const d = await startDaemon({
     dataDir,
     port: 0,
@@ -182,6 +186,39 @@ async function createAgent(url: string, name: string): Promise<string> {
 }
 
 describe('★★★ D491：暂停之后必须还能接上上文', () => {
+  test('★★★ running 状态已出现、会话还没建好时，取消也要成功并生效', async () => {
+    let releaseExecute = (): void => {}
+    const executeGate = new Promise<void>((resolve) => {
+      releaseExecute = resolve
+    })
+
+    await withDaemon(
+      [true],
+      async (url) => {
+        const agentId = await createAgent(url, '取消夹具')
+        const created = await postJson(url, '/api/conversations', { agentId, text: '' })
+        const conversationId = (created.body as { conversation: { id: string } }).conversation.id
+        const turn = await postJson(url, `/api/conversations/${conversationId}/turns`, {
+          text: '取消我',
+        })
+        const runId = (turn.body as { runId: string }).runId as RunId
+
+        await waitRunning(url, runId)
+        try {
+          const cancelled = await postJson(url, `/api/runs/${runId}/cancel`, {})
+          assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+
+          releaseExecute()
+          const run = await waitTerminal(url, runId)
+          assert.equal(run.status, 'cancelled')
+        } finally {
+          releaseExecute()
+        }
+      },
+      executeGate,
+    )
+  })
+
   test('★★★ 被取消的那一轮也要把 sessionId 落库（不然一次暂停就永久断上文）', async () => {
     await withDaemon([true], async (url) => {
       const agentId = await createAgent(url, '暂停夹具')

@@ -1938,6 +1938,14 @@ export class RunExecutor {
         ...(this.#deps.sandbox ? { sandbox: this.#deps.sandbox } : {}),
       })
 
+      let sessionCancellation: Promise<void> | null = null
+      const cancelSession = (): Promise<void> => {
+        sessionCancellation ??= session.cancel()
+        return sessionCancellation
+      }
+      this.#running.set(runId, { cancel: cancelSession })
+      if (registry.get(runId)?.cancellationRequested === true) await cancelSession()
+
       if (stderrTruncated > 0) {
         await this.#note(
           runId,
@@ -1951,8 +1959,6 @@ export class RunExecutor {
           `（stderr 另有 ${stderrSuppressed} 行普通日志没有写进运行日志——只留 error / failed 这类）`,
         )
       }
-
-      this.#running.set(runId, { cancel: () => session.cancel() })
 
       // ★ 空闲看门狗（FR-RUN-08）。
       //
@@ -2401,7 +2407,7 @@ export class RunExecutor {
   /** 取消。终止进程树（Unix 整组、Windows 进程树）。 */
   async cancel(runId: RunId): Promise<boolean> {
     const { registry, locks, store } = this.#deps
-    registry.requestCancellation(runId)
+    const cancellationRequested = registry.requestCancellation(runId)
 
     const running = this.#running.get(runId)
     if (running) {
@@ -2419,6 +2425,7 @@ export class RunExecutor {
       await this.#finish(runId, 'cancelled', null, null)
       return true
     }
+    if (run?.status === 'running' && cancellationRequested) return true
 
     return false
   }
