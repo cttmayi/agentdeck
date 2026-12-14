@@ -141,6 +141,62 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: 'inherit', ...opts })
 }
 
+/**
+ * 这次从哪儿构建（纯函数，有测试）。
+ *
+ * ★★ D539 订正（使用者：「`pnpm run install:app` 依赖 git，如果没有 git 就直接安装当前版本即可，
+ *   不用一定依赖 git」）：**git 不是前提**。
+ *
+ * 两种现实情况都会被判成"没有 git"：① 机器上根本没装 git；② 装了但 `git rev-parse` 失败
+ *   （macOS 没装 Xcode Command Line Tools 时 `/usr/bin/git` 就是个这么报错的壳）。
+ * 那时：
+ *   · 没点名 `--tag` ⇒ **就地装当前工作区这一份**（等价于 `--local`），并**说明原因**——
+ *     装出来的是"这份源码的版本"，可能是未发布的改动；
+ *   · 点了名 `--tag` ⇒ 报错：取 tag 必须 git，别假装能装到那一版。
+ */
+/**
+ * @typedef {{ kind: 'local' }
+ *   | { kind: 'local-no-git' }
+ *   | { kind: 'latest' }
+ *   | { kind: 'tag', tag: string }
+ *   | { kind: 'error', message: string }} SourcePlan
+ */
+
+/**
+ * @param {{ gitAvailable: boolean, local: boolean, tag: string | null }} input
+ * @returns {SourcePlan}
+ */
+export function planSource(input) {
+  const { gitAvailable, local, tag } = input
+  if (local) return { kind: 'local' }
+  if (!gitAvailable) {
+    if (tag !== null) {
+      return {
+        kind: 'error',
+        message:
+          `没有 git（或这个目录不是 git 仓库），取不了 tag ${tag}。` +
+          '去掉 --tag 就会装**当前工作区**这一份；或者装好 git（macOS 上 `xcode-select --install`）再试。',
+      }
+    }
+    return { kind: 'local-no-git' }
+  }
+  return tag === null ? { kind: 'latest' } : { kind: 'tag', tag }
+}
+
+/** 这台机器上 git 能不能用（装了并且当前目录是 git 工作区）。 */
+function gitAvailable() {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return out.trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
 /** 这个 tag 本地有没有；没有就先 `git fetch --tags` 再问一次。 */
 function ensureTag(tag) {
   const has = () => {
@@ -223,6 +279,7 @@ function main() {
         '  pnpm run install:app [--tag <v0.6.0>] [--local] [--prefix <目录>] [--keep]',
         '',
         '  默认装最新 tag；--tag 指定版本；--local 拿当前工作区构建（不取 tag）。',
+        '  没有 git（或这不是 git 仓库）⇒ 自动退回"装当前工作区"，不需要 git。',
         '  装的是 bundle 单包（D538），与当前 checkout 脱开。',
       ].join('\n'),
     )
@@ -233,8 +290,21 @@ function main() {
   let worktree = null
   let label = '当前工作区'
   try {
-    if (!args.local) {
-      const tag = args.tag === null ? latestTag() : args.tag
+    /*
+     * ★★ D539 订正：先看 git 在不在——**git 不是前提**（见 `planSource` 的注释）。
+     *   没有 git 就直接装当前工作区，而不是让整条命令失败。
+     */
+    const plan = planSource({ gitAvailable: gitAvailable(), local: args.local, tag: args.tag })
+    if (plan.kind === 'error') throw new Error(plan.message)
+    if (plan.kind === 'local') {
+      console.log('用**当前工作区**构建（--local）：未提交的改动也会进包')
+    } else if (plan.kind === 'local-no-git') {
+      console.log(
+        '这台机器上没有可用的 git（或这个目录不是 git 仓库）⇒ 装**当前工作区**这一份' +
+          '（相当于 --local）。装的是这份源码的版本，可能含未发布的改动；要装某个 tag 请先装好 git。',
+      )
+    } else {
+      const tag = plan.kind === 'tag' ? plan.tag : latestTag()
       ensureTag(tag)
       ensureBuildable(tag)
       label = tag
@@ -249,8 +319,6 @@ function main() {
       }
       git(['worktree', 'add', '--detach', '--force', worktree, tag], { inherit: true })
       sourceDir = worktree
-    } else {
-      console.log('用**当前工作区**构建（--local）：未提交的改动也会进包')
     }
 
     // ── 构建：依赖 + bundle + npm pack（都在 sourceDir 里）──

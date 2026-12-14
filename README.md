@@ -117,6 +117,7 @@ AgentDeck 的选择是第三条路：
 | 拿**当前工作区**构建（自己验改动） | `pnpm run install:app --local` |
 | 全局目录不可写（没有 sudo） | `pnpm run install:app --prefix ~/.local`（记得把 `~/.local/bin` 加进 PATH） |
 | 留着构建目录看看 | `pnpm run install:app --keep` |
+| 机器上**没有 git** / 不是 git 仓库 | 照样直接跑 `pnpm run install:app`——**没有 git 就装当前工作区那一份**（等价 `--local`）。只有你**点名 `--tag`** 时才会报错（取 tag 必须 git） |
 
 **要你先跑 `pnpm install` / `pnpm run build:web` 吗？不用。** 它自己会在选定的源码目录里跑：
 
@@ -131,6 +132,11 @@ AgentDeck 的选择是第三条路：
 
 所以：**不改动你的工作区**（正在改的东西、未提交的改动都不受影响），也不需要你预先装依赖或建界面。
 装完得到一条独立命令 `agentdeck`。
+
+⚠️ **git 不是前提**：①②⑥ 三步只在"有 git 且要按 tag 装"时才发生。机器上没有 git（或这个目录
+不是 git 仓库、`git rev-parse` 失败——macOS 没装 Xcode Command Line Tools 时就是这种情况），
+它**自动退回装当前工作区**并说明一句"装的是这份源码的版本，可能含未发布的改动"；这时你点名
+`--tag` 会得到一条明确的拒绝，而不是一个装错的版本。
 
 包里是**一份 bundle + 运行时要读的资源**（不是整个仓库）：
 

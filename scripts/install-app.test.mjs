@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { normalizeTag, pickLatestTag } from './install-app.mjs'
+import { normalizeTag, pickLatestTag, planSource } from './install-app.mjs'
 
 describe('★ D539：--tag 的写法', () => {
   test('`v0.6.0` 原样、`0.6.0` 补 `v`（git 只认带 v 的那个）', () => {
@@ -49,5 +49,32 @@ describe('★★ D539：哪个 tag 算"最新"', () => {
 
   test('不带 v 的也认（同一个排序口径）', () => {
     assert.equal(pickLatestTag(['0.4.0', '0.12.0']), '0.12.0')
+  })
+})
+
+describe('★★ D539 订正：git 不是前提', () => {
+  test('有 git + 没点名 tag ⇒ 取最新 tag', () => {
+    assert.equal(planSource({ gitAvailable: true, local: false, tag: null }).kind, 'latest')
+  })
+
+  test('有 git + 点名 tag ⇒ 就用那个 tag', () => {
+    const plan = planSource({ gitAvailable: true, local: false, tag: 'v0.7.1' })
+    assert.equal(plan.kind, 'tag')
+    assert.equal(plan.kind === 'tag' && plan.tag, 'v0.7.1')
+  })
+
+  test('★★ 没有 git ⇒ **装当前工作区**（不是失败；使用者：「不用一定依赖 git」）', () => {
+    assert.equal(planSource({ gitAvailable: false, local: false, tag: null }).kind, 'local-no-git')
+  })
+
+  test('★ 没有 git 又要指定 tag ⇒ 明确报错（别假装能装到那一版）', () => {
+    const plan = planSource({ gitAvailable: false, local: false, tag: 'v0.7.1' })
+    assert.equal(plan.kind, 'error')
+    assert.ok(plan.kind === 'error' && plan.message.includes('当前工作区'))
+  })
+
+  test('--local 永远压过其它（哪怕有 git、哪怕点了 tag）', () => {
+    assert.equal(planSource({ gitAvailable: true, local: true, tag: 'v0.7.1' }).kind, 'local')
+    assert.equal(planSource({ gitAvailable: false, local: true, tag: null }).kind, 'local')
   })
 })
