@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -8,6 +8,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openDaemonLog } from './daemon-log.ts'
 import { DEFAULT_SETTINGS_FILE, readSettingsFile } from './settings-file.ts'
+import { repoFile } from './repo-root.ts'
+import {
+  DEFAULT_PROFILE,
+  checkChannel,
+  isValidProfileName,
+  profilePaths,
+  readChannel,
+  writeChannel,
+} from './profile.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import {
   defaultSkillsRoot,
@@ -127,6 +136,10 @@ interface CliOptions {
   skillListPath: string | null
   /** 设置文件的路径（默认 `~/.agentdeck/settings.json`；测试/探针指到临时目录）。 */
   settingsPath: string
+  /** ★★ D540：这次用的频道（`default` / `dev` / 自造）。 */
+  profile: string
+  /** 数据目录是不是显式给的（频道校验据此决定"拒绝"还是"只警告"）。 */
+  dataDirExplicit: boolean
   /**
    * 调 GitHub 用的 token：**环境变量 > 设置文件**。
    *
@@ -158,6 +171,14 @@ const SANDBOX_MODES: readonly SandboxMode[] = ['none', 'workdir-write']
  */
 export const CLI_OPTIONS = {
   port: { type: 'string', short: 'p' },
+  /**
+   * ★★ D540：**频道**（`default` / `dev` / 自造的名字）。
+   *
+   * 一个开关推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口——让"开发版"与
+   * "安装版"默认不抢同一套落点（共用的话：工作区跨进程不串行、技能根互相踩、迁移单向）。
+   * `default` 的落点与以前逐字相同（不惊动现有数据）。详见 `profile.ts` 文件头。
+   */
+  profile: { type: 'string' },
   'data-dir': { type: 'string' },
   'no-open': { type: 'boolean' },
   'serve-only': { type: 'boolean' },
@@ -282,8 +303,27 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     )
   }
 
+  /*
+   * ★★ D540：**频道先算出来**——它压过 `settings.json`（理由见 `profile.ts` 文件头：
+   *   设置文件里写死一个 `dataDir` 会让 `--profile dev` **静默失效**）。
+   * 优先级：显式旗标 > `--profile` / `AGENTDECK_PROFILE` 派生 > settings.json > 内置默认。
+   */
+  const profileRaw =
+    typeof values['profile'] === 'string'
+      ? values['profile']
+      : (process.env['AGENTDECK_PROFILE'] ?? '')
+  const profile = profileRaw.trim() === '' ? DEFAULT_PROFILE : profileRaw.trim()
+  if (!isValidProfileName(profile)) {
+    throw new Error(
+      `--profile 名字不合法：${JSON.stringify(profileRaw)}（小写字母/数字/连字符/下划线，≤32 字）`,
+    )
+  }
+  const derived = profilePaths(profile)
+  const profileGiven = profile !== DEFAULT_PROFILE
+
   const portRaw = values['port']
-  const port = portRaw === undefined ? DEFAULT_PORT : Number(portRaw)
+  const port =
+    portRaw === undefined ? (profileGiven ? derived.port : DEFAULT_PORT) : Number(portRaw)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`端口不合法：${String(portRaw)}`)
   }
@@ -312,10 +352,19 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   const verifyRaw = values['verify-runtime']
 
+  const pick = (flagValue: unknown, derivedValue: string, fileValue: string | null | undefined): string =>
+    typeof flagValue === 'string'
+      ? flagValue
+      : profileGiven
+        ? derivedValue
+        : (fileValue ?? derivedValue)
+
   return {
     port,
-    dataDir:
-      typeof dataDirRaw === 'string' ? dataDirRaw : (fileSettings.dataDir ?? DEFAULT_DATA_DIR),
+    profile,
+    /** 数据目录是不是**显式**给的（频道校验据此决定"拒绝"还是"只警告"）。 */
+    dataDirExplicit: typeof dataDirRaw === 'string',
+    dataDir: pick(dataDirRaw, derived.dataDir, fileSettings.dataDir),
     open: values['no-open'] !== true,
     serveOnly: values['serve-only'] === true,
     sandboxMode,
@@ -325,19 +374,17 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     runtimeKey: typeof values['runtime-key'] === 'string' ? values['runtime-key'] : null,
     workRoot:
       typeof values['work-root'] === 'string' ? values['work-root'] : (fileSettings.workRoot ?? null),
-    skillsRoot:
-      typeof values['skills-root'] === 'string'
-        ? values['skills-root']
-        : (fileSettings.skillsRoot ?? null),
-    asrRoot: typeof values['asr-root'] === 'string' ? values['asr-root'] : null,
+    skillsRoot: pick(values['skills-root'], derived.skillsRoot, fileSettings.skillsRoot),
+    asrRoot: pick(values['asr-root'], derived.asrRoot, null),
     asrModelBase:
       typeof values['asr-model-base'] === 'string'
         ? values['asr-model-base']
         : (fileSettings.asrModelBase ?? null),
-    skillsMineRoot:
-      typeof values['skills-mine-root'] === 'string'
-        ? values['skills-mine-root']
-        : (fileSettings.skillsMineRoot ?? null),
+    skillsMineRoot: pick(
+      values['skills-mine-root'],
+      derived.skillsMineRoot,
+      fileSettings.skillsMineRoot,
+    ),
     // ⚠️ 校验**严格**（与 --sandbox 同一个口径）：写错了就报错退出，而不是
     //    悄悄直连——"我以为走了加速器"与"我以为沙箱开着"是同一类假安全感。
     //    裸写旗标 ⇒ `DEFAULT_GITHUB_PROXY`（`fillOptionalValueFlag` 已经补好值）；
@@ -376,6 +423,9 @@ export const HELP = `agentdeck —— 本机 AI 工作台
 选项：
   -p, --port <端口>     本地端口（默认 ${DEFAULT_PORT}）
       --data-dir <路径> 数据目录（默认 ${DEFAULT_DATA_DIR}）
+      --profile <名字>  频道：一处推出数据目录/工作区/技能根/语音根/端口（D540）。
+                        default = 上面这些默认值；dev = 4519 + ~/.agentdeck/dev/**
+                        + ~/agentdeck-workspace-dev。开发版与安装版同时跑就用它。
       --no-open         启动后不自动打开浏览器
       --serve-only      只起服务，不打开浏览器（等价于 --no-open）
       --sandbox <模式>  none（默认）| workdir-write
@@ -645,6 +695,39 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     }
 
     /*
+     * ★★ D540：**频道校验**——这个数据目录是不是"本频道"的。
+     *
+     * 三条规则见 `profile.ts` 的 `checkChannel`：没标记（老目录）放行；**频道不符**时
+     * 自动派生的一律**拒绝**（多半是配错了 profile / 指到了另一个频道的目录，而两个版本共用
+     * 同一个库会让迁移互相踩），显式 `--data-dir` 只警告；库里记的版本更新则警告（迁移不可逆）。
+     * 放在开启 store **之前**：那时还没拿到锁，说一句就退出，什么都不动。
+     */
+    {
+      // 频道标记只记"哪个版本写的"：`repoFile('package.json')` 一处读，不另开一份版本源
+      const version = ((): string => {
+        try {
+          const raw = readFileSync(repoFile('package.json'), 'utf8')
+          const v = (JSON.parse(raw) as { version?: unknown }).version
+          return typeof v === 'string' ? v : 'unknown'
+        } catch {
+          return 'unknown'
+        }
+      })()
+      const verdict = checkChannel({
+        record: readChannel(options.dataDir),
+        profile: options.profile,
+        version,
+        explicitDataDir: options.dataDirExplicit,
+      })
+      if (verdict.kind === 'refuse') {
+        process.stderr.write(`[错误] ${verdict.message}\n`)
+        return 1
+      }
+      if (verdict.kind === 'warn') process.stderr.write(`[警告] ${verdict.message}\n`)
+      writeChannel(options.dataDir, options.profile, version)
+    }
+
+    /*
      * ★ D281：daemon 自己的输出也落一份文件——使用者把"日志"定义成**为 DEBUG 用**
      *   的东西，而过去这一半只在终端里（关掉终端就没了）。规矩见 `daemon-log.ts`：
      *   只写日志、按天切、留 7 天、写不进去不许影响启动。
@@ -706,7 +789,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   // 能靠猜的东西（旧版本藏在 data/work 下面两层）。
   // 技能目录同理——2026-10 起技能正文是磁盘上的真文件，使用者会进去改它。
   process.stdout.write(
-    `\nAgentDeck 已就绪\n  地址：${daemon.url}\n  数据：${options.dataDir}\n` +
+    `\nAgentDeck 已就绪\n` +
+      (options.profile === DEFAULT_PROFILE ? '' : `  频道：${options.profile}\n`) +
+      `  地址：${daemon.url}\n  数据：${options.dataDir}\n` +
       `  工作目录：${daemon.workRoot}\n  技能目录：${daemon.skillsRoot}\n` +
       `  提炼技能目录：${daemon.skillsMineRoot}\n` +
       // ★ 分批第 277 批：语音的目录也印出来——模型会往下沉几十 MiB，

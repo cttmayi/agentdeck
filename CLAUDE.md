@@ -22,6 +22,8 @@ pnpm install
 pnpm run build:web        # clone 后必做一次：界面是构建产物，daemon 起时会明确提示而不是发空白页
 
 pnpm run daemon           # 本机 daemon（核心，必起）→ http://127.0.0.1:4517
+pnpm run daemon:dev       # 开发频道（D540）：4519 + ~/.agentdeck/dev/** + ~/agentdeck-workspace-dev
+                          # 与安装版同时跑时用它——两边的数据/工作区/技能根/端口全分开
 pnpm run remote           # 远端服务（可选）→ http://127.0.0.1:4518（根路径即管理页）
 pnpm run mcp              # 对外 MCP server（可选，stdio）
 pnpm run cli status       # CLI（可选，daemon 的客户端，daemon 要在跑）

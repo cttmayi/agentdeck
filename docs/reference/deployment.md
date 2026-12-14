@@ -47,6 +47,7 @@
 |---|---|---|
 | `-p`, `--port <端口>` | `4517` | 本地端口。被占用时**报错而不是换端口**。`pnpm run daemon -- --port …` 里的 `--` 会被 pnpm 传进来，**必须去掉**（程序会直接报错） |
 | `--data-dir <路径>` | `~/.agentdeck/data` | 数据目录（**唯一的根**：锁、db、logs、agents…）。`--work-root` 等缺省值都跟着它确定 |
+| `--profile <名字>` | `default` | **频道**（D540）：一处推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口，`default` 的落点与上面几行的缺省值逐字相同。`dev` ⇒ 端口 **4519** + `~/.agentdeck/dev/**` + `~/agentdeck-workspace-dev`；自造名字的端口由名字算**稳定**值（4520–4619）。它是**旗标级**的（压过 `settings.json` 里的同名项）。数据目录里会写 `channel.json`：频道不符时**自动派生拒绝启动**、显式 `--data-dir` 只警告；库比当前版本新也警告（迁移不可逆） |
 | `--no-open` | 默认会打开浏览器 | 启动后不自动打开浏览器 |
 | `--serve-only` | — | 只起服务、不打开浏览器（等价于 `--no-open`） |
 | `--sandbox <none\|workdir-write>` | `none` | 只允许写工作目录。**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无沙箱。写法错 ⇒ 启动即报错（不悄悄退回 `none`） |

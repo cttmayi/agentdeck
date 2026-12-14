@@ -16,6 +16,7 @@
     "release": "node scripts/release.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "daemon": "node scripts/node-entry.mjs apps/daemon/src/cli.ts",
+    "daemon:dev": "node scripts/node-entry.mjs apps/daemon/src/cli.ts --profile dev",
     "remote": "node scripts/node-entry.mjs apps/remote/src/cli.ts",
     "mcp": "node scripts/node-entry.mjs apps/mcp/src/cli.ts",
     "cli": "node scripts/node-entry.mjs apps/cli/src/cli.ts",

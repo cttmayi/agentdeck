@@ -119,6 +119,40 @@ pnpm run install:app --prefix ~/.local   # 全局目录不可写时换前缀
 | `catalog/{material,vendor}` | 生成者的写法资料、内置智能体的随包技能 | `material-seed` / `vendor-skills` |
 | `docs/guide/**` | 使用指南（界面「指南」读它） | `guide-docs` |
 
+### 开发版与安装版同时跑：`--profile`（D540）
+
+共用落点时并不是"数据会坏"——数据目录有 `lock`（第二个进程直接起步失败并说明 pid）、端口
+撞了会大声报错。真正没有护栏的是另外三样：**工作区根**（串行锁是进程内的，跨进程不串行）、
+**技能根**（两边都往里写、都清理注入的技能）、**版本方向**（`migrations.json` 单向：dev 版升过
+结构的库，装的老版本再去读是未定义行为）。
+
+所以有一个**单一开关**，一次推出全部落点：
+
+```bash
+pnpm run daemon:dev        # = --profile dev：4519 + ~/.agentdeck/dev/** + ~/agentdeck-workspace-dev
+pnpm run daemon            # = --profile default：4517 + 老的默认路径（逐字不变）
+```
+
+也可以自己起名字（`--profile beta`，或环境变量 `AGENTDECK_PROFILE`）：端口按名字算一个**稳定**
+值（同一名字永远同一端口），自造的落在 4520–4619。
+
+| 频道 | 端口 | 数据目录 | 工作区 | 技能根 |
+|---|---|---|---|---|
+| `default` | 4517 | `~/.agentdeck/data` | `~/agentdeck-workspace` | `~/.agentdeck/skills` |
+| `dev` | 4519 | `~/.agentdeck/dev/data` | `~/agentdeck-workspace-dev` | `~/.agentdeck/dev/skills` |
+| 自造 | 4520+ | `~/.agentdeck/<名字>/data` | `~/agentdeck-workspace-<名字>` | `~/.agentdeck/<名字>/skills` |
+
+`--profile` 是**旗标级**的：它压过 `~/.agentdeck/settings.json` 里的 `dataDir`/`workRoot` 等
+（否则那份文件里写死一个路径，`--profile dev` 就静默失效）。优先级：
+**显式旗标 > `--profile` > 设置文件 > 内置默认**。
+
+还有一条护栏：数据目录里会写 `channel.json`（`{profile, version, createdAt}`）。启动时——
+
+- **频道不符**：自动派生的一律**拒绝启动**并说明两个频道名（多半是配错了 profile 或指错了
+  目录）；**显式 `--data-dir`** 时只**警告**（那是你拿着手指过去，你有权这么干）；
+- **库比当前版本新** ⇒ 警告（迁移不可逆，旧版本读新库可能出错）；
+- 老目录没有这个文件 ⇒ 放行并补写（不打扰既有数据）。
+
 ⚠️ 三点要知道：
 1. **发布产物有构建步骤**（esbuild bundle），但**开发路径没有**——`pnpm run daemon` 照旧是把
    `.ts` 直接交给 node（类型擦除）。这条边界是 D538 定的。
