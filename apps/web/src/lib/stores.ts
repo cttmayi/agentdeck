@@ -508,6 +508,17 @@ export async function renameConversation(id: string, title: string): Promise<voi
 }
 
 /**
+ * 置顶 / 取消置顶一个对话。
+ *
+ * 排序由服务端算（置顶项在前、彼此按置顶时间倒序），所以 PATCH 完重取列表，
+ * 不在前端自己插到顶部——本地拼顺序迟早跟服务端走偏。
+ */
+export async function setConversationPinned(id: string, pinned: boolean): Promise<void> {
+  await api(`/api/conversations/${id}`, { method: 'PATCH', body: JSON.stringify({ pinned }) })
+  await loadConversations()
+}
+
+/**
  * 删对话。**run 留着**（审计与成本统计还认得它），所以这里只重取对话列表。
  *
  * ★ D374：daemon 那边还会清掉**平台自己写进工作目录的东西**（`.agentdeck/`、

@@ -7336,6 +7336,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         createdAt: now,
         updatedAt: now,
         lastTurnAt: null,
+        pinnedAt: null,
         turnCount: 0,
       }
       await store.insertConversation(conversation)
@@ -7676,10 +7677,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const body = (await readJsonBody(req)) as {
           title?: unknown
           workDir?: unknown
+          pinned?: unknown
         }
         const patch: {
           title?: string
           workDir?: string | null
+          pinnedAt?: number | null
           updatedAt: number
         } = { updatedAt: Date.now() }
         if (typeof body?.title === 'string') {
@@ -7717,6 +7720,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               ? dir
               : (await allocateWorkDir({ workRoot, subjectType: 'conversation', now: Date.now() }))
                   .path
+        }
+        if (body?.pinned !== undefined) {
+          if (typeof body.pinned !== 'boolean') {
+            sendJson(res, 400, { error: 'pinned 只能是布尔值', code: 'pinned_invalid' })
+            return
+          }
+          if (body.pinned) {
+            /*
+             * ★ 重复置顶是幂等的：已经置顶就保留原来的时间，避免一次重试
+             *   或连点把它顶到别的置顶项前面。
+             */
+            const current = await store.getConversation(id)
+            patch.pinnedAt = current?.pinnedAt ?? Date.now()
+          } else {
+            patch.pinnedAt = null
+          }
         }
         const next = await store.updateConversation(id, patch)
         if (!next) {

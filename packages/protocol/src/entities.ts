@@ -1060,6 +1060,14 @@ export const Conversation = z.object({
   /** 最后一轮的时间；列表按它倒序。 */
   lastTurnAt: EpochMs.nullable(),
   /**
+   * 置顶时间；`null` = 未置顶。
+   *
+   * ★ 一个字段同时表达"是否置顶"和"置顶项之间的先后"（按它倒序），
+   *   不再另存 `pinned` 布尔值——两份真相迟早不一致。
+   *   老记录没有这个键，`.default(null)` 解析成未置顶。
+   */
+  pinnedAt: EpochMs.nullable().default(null),
+  /**
    * 轮次计数。
    *
    * ★ 它是**冗余**的（turns 数得出来），但列表要为每个对话显示它，而列表里

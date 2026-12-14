@@ -2131,15 +2131,20 @@ export class FileStore implements Store {
   async listConversations(workspaceId: WorkspaceId): Promise<Conversation[]> {
     const all = (await this.#ws(workspaceId)).conversation().all()
     /**
-     * ★ 排序：最近说过话的排最前。
+     * ★ 排序：置顶项排最前，其余最近说过话的排最前。
      *
-     * 键用 `lastTurnAt ?? createdAt`，**不用 `updatedAt`**：改个标题不该把一个
-     * 对话顶到最前面（那会让"我刚聊过的那个"随时被一次改名挤走）。
+     * · 置顶项之间按 `pinnedAt` 倒序（最近置顶的在前）；
+     * · 其余按 `lastTurnAt ?? createdAt` 倒序，**不用 `updatedAt`**：改个标题不该把
+     *   一个对话顶到最前面（那会让"我刚聊过的那个"随时被一次改名挤走）。
      *
      * ⚠️ 同键时用 id 兜底：两个对话可能是同一毫秒建的，不兜底排序就不稳定，
      *    列表顺序会随读到的顺序变——而顺序变了，使用者会以为顺序有含义。
      */
     return [...all].sort((a, b) => {
+      const pa = a.pinnedAt ?? null
+      const pb = b.pinnedAt ?? null
+      if ((pa === null) !== (pb === null)) return pa === null ? 1 : -1
+      if (pa !== null && pb !== null && pa !== pb) return pb - pa
       const ka = a.lastTurnAt ?? a.createdAt
       const kb = b.lastTurnAt ?? b.createdAt
       if (ka !== kb) return kb - ka
@@ -2155,7 +2160,10 @@ export class FileStore implements Store {
   async updateConversation(
     id: ConversationId,
     patch: Partial<
-      Pick<Conversation, 'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'turnCount'>
+      Pick<
+        Conversation,
+        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
+      >
     >,
   ): Promise<Conversation | null> {
     for (const ws of this.#stores.values()) {

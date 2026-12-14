@@ -294,6 +294,7 @@ describe('D288：库里的同名旧条目退役（双真相要清掉）', () => 
         createdAt: now,
         updatedAt: now,
         lastTurnAt: null,
+        pinnedAt: null,
         turnCount: 0,
       }
       await d.daemon.store.insertConversation(conversation)

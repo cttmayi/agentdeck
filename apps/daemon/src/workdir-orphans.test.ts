@@ -52,6 +52,7 @@ async function makeConversation(): Promise<string> {
     createdAt: Date.now(),
     updatedAt: Date.now(),
     lastTurnAt: null,
+    pinnedAt: null,
     turnCount: 0,
   })
   return id

@@ -50,6 +50,7 @@ async function seedConversation(id: string, title: string): Promise<Conversation
     createdAt: 1,
     updatedAt: 1,
     lastTurnAt: null,
+    pinnedAt: null,
     turnCount: 0,
   }
   await store.insertConversation(conversation)

@@ -127,6 +127,7 @@ export function makeConversation(
     createdAt: T0,
     updatedAt: T0,
     lastTurnAt: null,
+    pinnedAt: null,
     turnCount: 0,
     ...over,
     id: conversationId(over.id),

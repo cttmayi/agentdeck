@@ -600,6 +600,9 @@ export const chatText = {
   'chat.openedDir': { zh: '已在文件管理器里打开 {dir}', en: 'Opened {dir} in the file manager' },
   'chat.renameCancel': { zh: '取消', en: 'Cancel' },
   'chat.delete': { zh: '删除对话', en: 'Delete conversation' },
+  'chat.pin': { zh: '置顶', en: 'Pin' },
+  'chat.unpin': { zh: '取消置顶', en: 'Unpin' },
+  'chat.pinned': { zh: '已置顶', en: 'Pinned' },
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），
   //   那颗按钮随沉淀退场一起删了，词条也删（留着就是死词条，判据会红）。
   'chat.deleteConfirm': {

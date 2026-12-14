@@ -98,6 +98,7 @@
     openConversation,
     renameConversation,
     sendChatTurn,
+    setConversationPinned,
     skills,
     startConversation,
   } from '../lib/stores.ts'
@@ -2025,6 +2026,14 @@
     }
   }
 
+  async function togglePin(id: string, pinned: boolean): Promise<void> {
+    try {
+      await setConversationPinned(id, !pinned)
+    } catch (err) {
+      errorText = err instanceof Error ? err.message : String(err)
+    }
+  }
+
   async function select(id: string): Promise<void> {
     if (id === $activeConversationId && !drafting) return
     drafting = false
@@ -2066,12 +2075,26 @@
             onclick={() => void select(conversation.id)}
           >
             {#snippet children()}
-              <!-- ★ `title` 必须有：这一格是单行省略的，没有它标题一长就**永远看不全**
-                 （任务列表、技能/工具的名称列都有） -->
-              <!-- ★ D220：空标题 = 还没命名（新建的空对话）⇒ 显示「未命名对话」 -->
-              <span class="conv-title ellipsis" title={conversation.title || $t('chat.untitled')}
-                >{conversation.title || $t('chat.untitled')}</span
-              >
+              <span class="conv-title-row">
+                <!-- ★ `title` 必须有：这一格是单行省略的，没有它标题一长就**永远看不全**
+                   （任务列表、技能/工具的名称列都有） -->
+                <!-- ★ D220：空标题 = 还没命名（新建的空对话）⇒ 显示「未命名对话」 -->
+                <span
+                  class="conv-title ellipsis"
+                  title={conversation.title || $t('chat.untitled')}
+                  >{conversation.title || $t('chat.untitled')}</span
+                >
+                {#if conversation.pinnedAt != null}
+                  <span class="conv-pinned-badge">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        d="M16 3a1 1 0 0 1 1 1v1h1a2 2 0 0 1 1.8 2.9l-3.1 6.2a2 2 0 0 1-1.8 1.1H15v4a1 1 0 0 1-2 0v-4H9.1a2 2 0 0 1-1.8-1.1l-3.1-6.2A2 2 0 0 1 6 5h1V4a1 1 0 0 1 1-1z"
+                      />
+                    </svg>
+                    {$t('chat.pinned')}
+                  </span>
+                {/if}
+              </span>
               <!-- ★ 「N 轮 · 最近 X 分钟前」：轮数说明它有多重，相对时间说明
                    它有多旧——两者一起才是「这一条还值不值得点开」的答案。
                    ⚠️ 这句用的是 `chat.summary`，它**一直存在却没人用**：原本就
@@ -2095,6 +2118,30 @@
               </span>
             {/snippet}
             {#snippet action()}
+              <button
+                type="button"
+                class="list-row-action conv-pin"
+                class:pinned={conversation.pinnedAt != null}
+                title={conversation.pinnedAt != null ? $t('chat.unpin') : $t('chat.pin')}
+                aria-label={conversation.pinnedAt != null ? $t('chat.unpin') : $t('chat.pin')}
+                aria-pressed={conversation.pinnedAt != null}
+                onclick={() => void togglePin(conversation.id, conversation.pinnedAt != null)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 17v5" />
+                  <path
+                    d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+                  />
+                </svg>
+              </button>
               <button
                 type="button"
                 class="list-row-action"
@@ -3355,6 +3402,71 @@
        ★ D190：那句话是对的，**但它对每一处块级标题都成立**——所以那四行搬进了全局
        `.ellipsis`（app.css），这里只留 `display: block`（行内元素必须先变成盒子）。 */
     display: block;
+  }
+
+  .conv-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .conv-title-row .conv-title {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .conv-pinned-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .conv-pinned-badge svg {
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+  }
+
+  .list-row-action.conv-pin {
+    margin-right: 0;
+    padding: 0;
+    opacity: 0;
+  }
+
+  .list-row-action.conv-pin svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+
+  .list-row-action.conv-pin.pinned {
+    opacity: 1;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .list-row-action.conv-pin.pinned svg {
+    fill: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+
+  :global(.list-row:hover) .conv-pin,
+  :global(.list-row:focus-within) .conv-pin {
+    opacity: 1;
+  }
+
+  .list-row-action.conv-pin:hover {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
   }
 
   /* ⚠️ 2026-11（D142）：`.conv-sub` 的声明删了——行的第二行统一走 app.css 的

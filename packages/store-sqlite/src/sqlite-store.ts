@@ -341,6 +341,14 @@ const SCHEMA = [
    )`,
   `CREATE INDEX IF NOT EXISTS conversation_workspace_recent
      ON conversation(workspace_id, sort_at DESC, id DESC)`,
+  /**
+   * 置顶排在普通项之前。`pinnedAt` 是后加字段，不给旧库加物理/生成列
+   * （`CREATE TABLE IF NOT EXISTS` 不会为已有表补列），所以用表达式索引：
+   * 按 `(workspace_id, pinnedAt DESC, sort_at DESC, id DESC)` 排序时直接走它。
+   * `NULL` 在 SQLite 的 `DESC` 里排最后，正好对应"未置顶"。
+   */
+  `CREATE INDEX IF NOT EXISTS conversation_workspace_pinned
+     ON conversation(workspace_id, json_extract(json, '$.pinnedAt') DESC, sort_at DESC, id DESC)`,
 
   /**
    * 回合表。`seq` 是"使用者眼里的第几轮"，排序与"最后一条带 run 的"都看它。
@@ -608,7 +616,9 @@ const NAMED_SQL = {
   // ── Conversation 与 ChatTurn（聊天）──
 
   /**
-   * 列表：`sort_at` 就是 `lastTurnAt ?? createdAt`（见建表处），倒序。
+   * 列表：置顶项在前（`pinnedAt` 倒序）；其余按 `sort_at`（即
+   * `lastTurnAt ?? createdAt`，见建表处）倒序。`pinnedAt` 为 `NULL` 时在
+   * SQLite 的 `DESC` 里排最后，正好是"未置顶"。
    *
    * `id DESC` 是**同键兜底**，不是可有可无的：两个对话同一毫秒建的（或同一
    * 毫秒说过话的）若不兜底，顺序就由扫描顺序决定，使用者会以为顺序有含义。
@@ -621,7 +631,7 @@ const NAMED_SQL = {
    */
   conversationList: `SELECT json FROM conversation
      WHERE workspace_id = ?
-     ORDER BY sort_at DESC, id DESC`,
+     ORDER BY json_extract(json, '$.pinnedAt') DESC, sort_at DESC, id DESC`,
 
   /**
    * 回合列表：按 `seq` **升序**，同 seq 时按插入顺序（rowid）。
@@ -1296,7 +1306,10 @@ export class SqliteStore implements Store {
   async updateConversation(
     id: ConversationId,
     patch: Partial<
-      Pick<Conversation, 'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'turnCount'>
+      Pick<
+        Conversation,
+        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
+      >
     >,
   ): Promise<Conversation | null> {
     const cur = this.#getEntity<Conversation>('conversation', id as string)

@@ -972,6 +972,13 @@ export interface Conversation {
   createdAt: number
   updatedAt: number
   lastTurnAt: number | null
+  /**
+   * 置顶时间（毫秒）。`null` / `undefined` = 未置顶。
+   *
+   * ⚠️ 老 daemon 不返回这个字段 ⇒ `undefined`；按未置顶处理（读的地方写
+   *    `pinnedAt != null` 或 `pinnedAt ?? null`）。
+   */
+  pinnedAt?: number | null
   turnCount: number
   /*
    * ★★ D534：这里原来有一个 `digest?: string[]`（第一句 → 最后一句），只为引用弹窗

@@ -423,7 +423,10 @@ export interface Store {
   // ── Conversation 与 ChatTurn（聊天）──
 
   getConversation(id: ConversationId): Promise<Conversation | null>
-  /** 按 `lastTurnAt` 倒序（从没说过话的按 `createdAt`）。 */
+  /**
+   * 置顶项在最前（彼此按 `pinnedAt` 倒序）；其余按 `lastTurnAt` 倒序
+   * （从没说过话的按 `createdAt`）；同键按 id 倒序兜底。
+   */
   listConversations(workspaceId: WorkspaceId): Promise<Conversation[]>
   insertConversation(conversation: Conversation): Promise<void>
   updateConversation(
@@ -431,7 +434,7 @@ export interface Store {
     patch: Partial<
       Pick<
         Conversation,
-        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'turnCount'
+        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
       >
     >,
   ): Promise<Conversation | null>

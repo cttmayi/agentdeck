@@ -207,6 +207,7 @@ describe('DELETE /api/runs/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       lastTurnAt: Date.now(),
+      pinnedAt: null,
       turnCount: 2,
     })
     await daemon.store.insertChatTurn({
@@ -349,6 +350,7 @@ describe('DELETE /api/issues/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       lastTurnAt: null,
+      pinnedAt: null,
       turnCount: 0,
     })
     const issueId = ulid()

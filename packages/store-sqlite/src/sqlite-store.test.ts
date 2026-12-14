@@ -1007,6 +1007,69 @@ describe('聊天（Conversation 与 ChatTurn）', () => {
     }
   })
 
+  test('★★ 置顶：常驻、多个置顶按 pinnedAt 倒序排最前，取消后回到普通排序', async () => {
+    const { store: s, dir } = await openScratch('chat-pin')
+    try {
+      await s.insertConversation(
+        makeConversation({ id: 'c-old', workspaceId: WSA, createdAt: 100 }),
+      )
+      await s.insertConversation(
+        makeConversation({ id: 'c-talked', workspaceId: WSA, createdAt: 100, lastTurnAt: 500 }),
+      )
+      await s.insertConversation(
+        makeConversation({ id: 'c-pin-1', workspaceId: WSA, createdAt: 200 }),
+      )
+      await s.insertConversation(
+        makeConversation({ id: 'c-pin-2', workspaceId: WSA, createdAt: 300 }),
+      )
+      assert.deepEqual(
+        (await s.listConversations(WSA)).map((c) => c.id),
+        ['c-talked', 'c-pin-2', 'c-pin-1', 'c-old'],
+      )
+
+      // 同一毫秒置顶两项：置顶时间相同时继续按普通排序键（lastTurnAt ?? createdAt）倒序
+      await s.updateConversation(conversationId('c-pin-1'), { pinnedAt: 1000 })
+      await s.updateConversation(conversationId('c-pin-2'), { pinnedAt: 1000 })
+      assert.deepEqual(
+        (await s.listConversations(WSA)).map((c) => c.id),
+        ['c-pin-2', 'c-pin-1', 'c-talked', 'c-old'],
+      )
+
+      // 更晚置顶的排到最前
+      await s.updateConversation(conversationId('c-old'), { pinnedAt: 2000 })
+      assert.deepEqual(
+        (await s.listConversations(WSA)).map((c) => c.id),
+        ['c-old', 'c-pin-2', 'c-pin-1', 'c-talked'],
+      )
+
+      // 取消置顶 = pinnedAt 清成 null，回到原来的普通位置
+      await s.updateConversation(conversationId('c-old'), { pinnedAt: null })
+      assert.deepEqual(
+        (await s.listConversations(WSA)).map((c) => c.id),
+        ['c-pin-2', 'c-pin-1', 'c-talked', 'c-old'],
+      )
+      await s.close()
+
+      // 重开后置顶状态与顺序都还在
+      const reopened = await SqliteStore.open({ dataDir: dir, fsync: false })
+      try {
+        assert.equal(
+          (await reopened.getConversation(conversationId('c-pin-2')))?.pinnedAt,
+          1000,
+        )
+        assert.equal((await reopened.getConversation(conversationId('c-old')))?.pinnedAt, null)
+        assert.deepEqual(
+          (await reopened.listConversations(WSA)).map((c) => c.id),
+          ['c-pin-2', 'c-pin-1', 'c-talked', 'c-old'],
+        )
+      } finally {
+        await reopened.close()
+      }
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
   test('★ 一轮一轮加 turn：listChatTurns 按 seq 升序（不按写入顺序、不按时间）', async () => {
     const { store: s, dir } = await openScratch('chat-turns')
     try {
