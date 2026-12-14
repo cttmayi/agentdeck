@@ -18,7 +18,6 @@
   import { t } from '../lib/i18n.ts'
   import { api, type Agent, type AgentCandidate } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
-  import { loadAgents } from '../lib/stores.ts'
   import { adoptCandidate } from '../lib/adopt.ts'
   import CandidateCard from './CandidateCard.svelte'
 
@@ -55,8 +54,7 @@
       errorByDir = { ...errorByDir, [c.dir]: out.message }
       return
     }
-    // 写动作成功后界面跟着数据走：先重拉列表，再交给页面跳转
-    await loadAgents()
+    // 列表重拉已收进 `adoptCandidate()`（唯一入库入口），这里只负责 toast 与跳页。
     showToast($t('chat.agentAdopted', { name: out.body.agent.name }))
     onadopted(out.body.agent)
   }
@@ -121,4 +119,3 @@
     {/each}
   </div>
 {/if}
-

@@ -104,6 +104,9 @@
   toast，没有让对应 store 重拉。
 - ✅ 任何写动作（创建/删除/改名/挂载/生成…）成功后，立即重拉受影响的 store
   （`loadAgents()` / `loadSkills()` / `loadGroups()`…），界面跟着数据走。
+- ✅ 候选入库（智能体 / 编排 / 技能）走唯一入口 `adoptCandidate()`：成功后的重拉由
+  `RELOAD_AFTER_ADOPT` 按端点做，调用方只负责 toast 与跳页——`adopt.test.ts` 三条
+  默认映射用例钉着；漏写 `loadX()` 不再是一个不会报错的隐患。
 - ❌ 只弹成功提示、不刷新数据——使用者会在下一个页面看到旧数据，然后以为
   "没生效"。
 

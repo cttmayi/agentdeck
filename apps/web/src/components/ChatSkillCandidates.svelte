@@ -21,7 +21,6 @@
   import { api, type Skill, type SkillCandidate } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
-  import { loadSkills } from '../lib/stores.ts'
   import { adoptCandidate } from '../lib/adopt.ts'
   import CandidateCard from './CandidateCard.svelte'
 
@@ -95,8 +94,7 @@
       errorByDir = { ...errorByDir, [c.path]: out.message }
       return
     }
-    // 写动作成功后界面跟着数据走：先重拉技能列表，再交给页面跳转
-    await loadSkills()
+    // 列表重拉已收进 `adoptCandidate()`（唯一入库入口），这里只负责 toast 与跳页。
     showToast($t('chat.skAdopted', { name: out.body.skill.name }))
     onadopted(out.body.skill)
   }
@@ -132,4 +130,3 @@
     {/each}
   </div>
 {/if}
-

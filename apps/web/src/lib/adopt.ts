@@ -9,14 +9,15 @@
  *   · 组装 `POST /api/conversations/<id>/<endpoint>` 的 body（覆盖时带 `overwrite + existingId`）；
  *   · 把失败解析成**结构化的结果**（`status` / `code` / `existingId` / 一句人话）——
  *     读 `ApiError.body`，不 parse 错误文案（文案是给人看的，会改）；
- *   · **不碰界面**：不弹框、不 toast、不刷新 store、不跳页。这些都由调用方按各自的业务做，
- *     所以"同名要不要问人"这种差异不会跑到这里来长分支。
+ *   · 成功后**只做一件界面副作用**：重拉这一类候选对应的列表（智能体 / 编排 / 技能）。
+ *     "同名要不要问人"、toast、跳页仍留给调用方——前三者三族相同，后三者各有业务差异。
  *
  * ⚠️ 为什么不让服务端统一三种同名策略：它们的分歧是有理由的（覆盖一条外部装的技能等于
  *   改动别人的东西；覆盖一条编排会连带它的内建智能体）——统一只会把风险摊平。
  */
 
 import { ApiError, api as realApi, type CandidateProblem } from './api.ts'
+import { loadAgents, loadSkills, loadWorkflows } from './stores.ts'
 
 /** 共用这一段的三种入库端点（值就是路径最后那一段）。 */
 export type AdoptEndpoint = 'agent-adopt' | 'workflow-adopt' | 'skill-adopt'
@@ -26,6 +27,20 @@ export type AdoptRequest = (
   path: string,
   init: { method: 'POST'; body: string },
 ) => Promise<unknown>
+
+/**
+ * 入库成功后要重拉的列表。
+ *
+ * ★ 2026-12：这张表就是"写动作成功后界面跟着数据走"的强制点（operations-discipline §8.6）。
+ *   这次事故已经发生过三次，其中「确认生成智能体」那次根因就是调用方弹了 toast、忘了重拉。
+ *   三张候选卡片曾经各写一遍 `await load…()`，而漏掉哪一行不会报错——现在由唯一的
+ *   `adoptCandidate()` 按端点重拉，调用方即使忘了，也拿不到旧列表。
+ */
+const RELOAD_AFTER_ADOPT: Record<AdoptEndpoint, () => Promise<void>> = {
+  'agent-adopt': loadAgents,
+  'workflow-adopt': loadWorkflows,
+  'skill-adopt': loadSkills,
+}
 
 export interface AdoptArgs {
   conversationId: string
@@ -79,6 +94,12 @@ export async function adoptCandidate<T = unknown>(args: AdoptArgs): Promise<Adop
       `/api/conversations/${encodeURIComponent(args.conversationId)}/${args.endpoint}`,
       { method: 'POST', body: JSON.stringify(body) },
     )
+    /*
+     * 先让列表跟上服务端，再把成功结果交给调用方。
+     * `load…()` 与其它写动作一样把失败记进 `loadError`（不抛），所以重拉失败不会把
+     * 这次**已经成功**的写动作误报成失败。
+     */
+    await RELOAD_AFTER_ADOPT[args.endpoint]()
     return { ok: true, body: out as T }
   } catch (err) {
     /*
