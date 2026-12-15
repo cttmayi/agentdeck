@@ -683,6 +683,91 @@ export const agentsText = {
     zh: '未对照真实程序（字段名是按公开形状推导的）',
     en: 'Not checked against the real program (field names are derived from the public shape)',
   },
+  'agents.taskApiTitle': { zh: '用代码发送任务', en: 'Send tasks from code' },
+  'agents.taskApiCallable': { zh: '可调用', en: 'Available' },
+  'agents.taskApiDisabledBadge': { zh: '未开启', en: 'Not enabled' },
+  'agents.taskApiPlatformBadge': { zh: '不可调用', en: 'Unavailable' },
+  'agents.taskApiCallableIntro': {
+    zh: '把下面的代码放进脚本，修改 prompt 就能让这个智能体执行一次任务。',
+    en: 'Paste this into a script and change the prompt to run one task with this agent.',
+  },
+  'agents.taskApiDisabledIntro': {
+    zh: '在上方入口里勾选「任务」并保存后，就可以从本机脚本触发这个智能体。',
+    en: 'Enable “Task” above and save, then this agent can be started from a local script.',
+  },
+  'agents.taskApiPlatformIntro': {
+    zh: '平台内置智能体的入口由平台固定；这条智能体不能接收业务任务。',
+    en: 'Platform members have fixed entry points, and this one cannot receive business tasks.',
+  },
+  'agents.taskApiMetaAgent': { zh: '智能体', en: 'Agent' },
+  'agents.taskApiMetaLocal': { zh: '仅本机', en: 'Local only' },
+  'agents.taskApiMetaRecord': { zh: '自动建一条 [API] 任务', en: 'Creates one [API] task' },
+  'agents.taskApiStatusDone': {
+    zh: '已跑完：从返回体的 output 读取结果',
+    en: 'Finished: read the result from output',
+  },
+  'agents.taskApiStatusPoll': {
+    zh: '仍在运行：用 runId 或 poll 继续查询，任务不会中断',
+    en: 'Still running: query with runId or poll; the task keeps running',
+  },
+  'agents.taskApiWait': {
+    zh: '默认最多等 30 秒。代码里的智能体 ID 已填好；删去 agent 字段则改用工作区默认智能体。',
+    en: 'Waits up to 30 seconds by default. This agent ID is already filled in; remove agent to use the workspace default.',
+  },
+  'agents.taskApiParams': { zh: '查看可选参数', en: 'Optional fields' },
+  'agents.taskApiParamWorkDir': {
+    zh: '项目目录的绝对路径；不传则自动分配',
+    en: 'Absolute project directory; omitted means automatically assigned',
+  },
+  'agents.taskApiParamWait': {
+    zh: '0–120 秒；默认 30，0 表示立即返回',
+    en: '0–120 seconds; default 30, and 0 returns immediately',
+  },
+  'agents.taskApiParamMaxTurns': {
+    zh: '1–100，限制智能体最多执行多少轮',
+    en: '1–100, limits how many turns the agent may take',
+  },
+  'agents.taskApiParamKey': {
+    zh: '可选请求头，脚本重试时避免重复执行',
+    en: 'Optional request header that prevents duplicate runs on retry',
+  },
+  'agents.taskApiCopy': { zh: '复制', en: 'Copy' },
+  'agents.taskApiCopyFailed': {
+    zh: '复制失败，请手动选择代码',
+    en: 'Copy failed; select the code manually',
+  },
+  'agents.taskApiSavedNote': {
+    zh: '代码示例按已保存的配置生成。',
+    en: 'Examples reflect the saved configuration.',
+  },
+  'agents.taskApiLocalNote': {
+    zh: '只能从本机调用；不要把 daemon 暴露到网络后再使用这个接口。',
+    en: 'Local calls only. Do not expose the daemon to a network and use this endpoint there.',
+  },
+  'agents.taskApiDisabledTitle': {
+    zh: '这个智能体没有「任务」入口',
+    en: 'This agent cannot receive tasks',
+  },
+  'agents.taskApiDisabledBody': {
+    zh: '代码调用使用的是一次性任务能力，所以要先允许它接任务。',
+    en: 'Code calls use one-off tasks, so this agent must first be allowed to receive tasks.',
+  },
+  'agents.taskApiDisabledNote': {
+    zh: '勾选后还需要保存配置，代码示例才会出现。',
+    en: 'The example appears after you enable it and save the configuration.',
+  },
+  'agents.taskApiPlatformTitle': {
+    zh: '这个智能体不能接收业务任务',
+    en: 'This agent cannot receive business tasks',
+  },
+  'agents.taskApiPlatformBody': {
+    zh: '它的入口由平台固定，没有「任务」。要定制调用方式，先复制成自建智能体。',
+    en: 'Its entry points are fixed by the platform and do not include Task. Copy it as your own agent to customize calls.',
+  },
+  'agents.taskApiPlatformNote': {
+    zh: '平台内置智能体仍可在它自己的平台流程中使用。',
+    en: 'A platform agent can still be used by its own platform workflow.',
+  },
   /*
    * ⚠️ 2026-11（S6）：这里原来是 `agents.headlineNoInstructions`（"它审不了任何东西：
    *   没有写「指令」…平台不会把产出交给它审"）。审核 run 退场（D125）之后**没有
