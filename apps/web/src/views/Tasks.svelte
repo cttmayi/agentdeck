@@ -823,6 +823,7 @@ import ListRow from '../components/ListRow.svelte'
       <button
         type="button"
         class="list-row-action"
+        data-row-action="delete"
         title={$t('tasks.delete')}
         aria-label={$t('tasks.delete')}
         onclick={() => void removeTask(issue.id)}

@@ -11,9 +11,9 @@
    *   · **点一下复制完整 id** 并 toast「已复制」——要贴给我或者贴进接口时不用手打。
    *
    * ⚠️ 它长得像"可点的字"（`.btn--link.btn--quiet`，ui-style §2.1 里"行内文字链"那一档），
-   *   而且**刻意不写成 `<button>`**：列表行里"第几个 button"是探针量「删除按钮位置」的依据
-   *   （`skeleton.delInset` 取 `querySelectorAll('button')[1]`），多一颗按钮会把那条判据
-   *   指向别的东西。所以它是 `span[role=button]` + Enter/Space，读屏照样认。
+   *   而且**刻意不写成 `<button>`**：探针按 `[data-row-action="delete"]` 量「删除按钮位置」
+   *   （`skeleton.delInset`），多一颗 `button` 会把行内按钮的语义搅浑。所以它是
+   *   `span[role=button]` + Enter/Space，读屏照样认。
    *
    * ★ D349：**默认不显示这一格**——它只服务"跟我说一个东西"，日常认东西靠名字与时间，
    *   多一格小字是噪声。开关只有一处来源（`/api/identity` 的 `debug`，即 daemon 的

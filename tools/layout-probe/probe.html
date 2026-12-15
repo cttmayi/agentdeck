@@ -626,6 +626,19 @@
         return false
       }
 
+      /** 与 `untilNet` 相同的网络节拍，但条件本身需要 `await`（例如轮询 daemon 状态）。 */
+      async function untilNetAsync(fn, tries = 60) {
+        for (let i = 0; i < tries; i++) {
+          try {
+            if (await fn()) return true
+          } catch {}
+          try {
+            await (await fetch('/api/agents', { cache: 'no-store' })).text()
+          } catch {}
+        }
+        return false
+      }
+
       async function untilDom(fn, maxEvents = 80) {
         for (let i = 0; i < maxEvents; i++) {
           try {
@@ -2584,26 +2597,33 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           })
           const runId = started?.run?.id ?? null
           const issueId = started?.issueId ?? started?.run?.issueId ?? null
-          if (runId === null) return { error: '起编排失败', started }
+          const cleanupFixtures = async () => {
+            if (issueId !== null) {
+              await api(`/api/issues/${issueId}`, { method: 'DELETE' }).catch(() => null)
+            }
+            if (wfId !== null) {
+              await api(`/api/workflows/${wfId}`, { method: 'DELETE' }).catch(() => null)
+            }
+          }
+          if (runId === null) {
+            await cleanupFixtures()
+            return { error: '起编排失败', started }
+          }
 
           /*
            * ⚠️ 先等这条编排**真的开始跑**（第一步提交出 run 来了）再打开画面。
            *   第一版是"起编排就跳过去量"：那一刻 `steps[].runIds` 还空着 ⇒
            *   `activeRunId` 为 null ⇒ 那一栏压根不出现（量到 0 次请求，全红空过）。
            */
-          let 有run = false
           let 快照 = null
-          for (let i = 0; i < 25; i += 1) {
+          const 有run = await untilNetAsync(async () => {
             快照 = (await api(`/api/workflow-runs/${runId}`))?.run ?? null
-            if (快照 && (快照.steps ?? []).some((st) => (st.runIds ?? []).length > 0)) {
-              有run = true
-              break
-            }
-            await wait(400)
-          }
+            return !!快照 && (快照.steps ?? []).some((st) => (st.runIds ?? []).length > 0)
+          }, 80)
           if (!有run) {
+            await cleanupFixtures()
             return {
-              error: '编排没开始跑（10 秒内没有任何步骤提交出 runId）',
+              error: '编排没开始跑（多次网络轮询后仍没有任何步骤提交出 runId）',
               runId,
               steps: (快照?.steps ?? []).map((st) => ({ kind: st.kind, status: st.status, n: (st.runIds ?? []).length })),
             }
@@ -2630,15 +2650,15 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           }
           try {
             f.contentWindow.location.hash = `#/workflow-runs/${runId}`
-            await until(() => !!d().querySelector('.wf-run-main'), 120)
-            await until(() => !!d().querySelector('.wf-workdir'), 120)
+            await untilNet(() => !!d().querySelector('.wf-run-main'), 120)
+            await untilNet(() => !!d().querySelector('.wf-workdir'), 120)
             /*
              * 给"自动重取"那一次留出时间：它发生在**第一拍轮询落地**之后
              * （`runJustFinished(undefined, 'completed')` ⇒ `filesTick += 1`），
              * 所以这里等的是"列表接口被请求到第 2 次"，不是干等一段固定时长。
              */
             // 先确保那一栏真的挂上了（有 runId 才画树）：第一次列表请求出现
-            const 首取等到 = await until(() => 计数.n >= 1, 40)
+            const 首取等到 = await untilNet(() => 计数.n >= 1, 60)
             /*
              * 再等**它自己那次**（非终态 → 终态的跃迁）。
              *
@@ -2650,18 +2670,19 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             let 自动等到 = false
             if (目标runId !== null) {
               await api(`/api/runs/${目标runId}/cancel`, { method: 'POST' })
-              for (let i = 0; i < 40; i += 1) {
-                await wait(300)
+              await untilNetAsync(async () => {
                 目标状态 = (await api(`/api/runs/${目标runId}`))?.status ?? 目标状态
-                if (['completed', 'failed', 'cancelled'].includes(目标状态 ?? '')) break
-              }
-              自动等到 = await until(() => 计数.n >= 2, 40)
+                return ['completed', 'failed', 'cancelled'].includes(目标状态 ?? '')
+              }, 80)
+              // 这里是**产品自己的定时轮询**：不能用 untilNet 持续发请求（网络未结束时
+              // Chrome 会暂停虚拟时钟，2s 的 setInterval 永远不触发）；让它用 wait 推进。
+              自动等到 = await until(() => 计数.n >= 2, 80)
             }
             const btn = d().querySelector('.wf-workdir [data-files-refresh]')
             const 打开时计数 = 计数.n
             if (btn === null) return { error: '栏头没有「刷新」按钮（.wf-workdir [data-files-refresh]）' }
             btn.click()
-            await new Promise((r) => setTimeout(r, 400))
+            const 点击等到 = await untilNet(() => 计数.n > 打开时计数, 60)
             const 点击后计数 = 计数.n
             return {
               目标runId: 目标runId,
@@ -2674,7 +2695,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
               打开时请求数: 打开时计数,
               点击后请求数: 点击后计数,
               自动重取: 打开时计数 >= 2,
-              点击真的重取: 点击后计数 > 打开时计数,
+              点击真的重取: 点击等到,
             }
           } finally {
             f.contentWindow.fetch = 原fetch
@@ -2685,10 +2706,9 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
              *   内容把它撑高了——所以让夹具自己退场，而不去动那条判据的阈值
              *   （`docs/design/operations-discipline.md` §8：意图没变，判据不能删）。
              */
-            await api(`/api/issues/${issueId}`, { method: 'DELETE' }).catch(() => null)
-            await api(`/api/workflows/${wfId}`, { method: 'DELETE' }).catch(() => null)
+            await cleanupFixtures()
             f.contentWindow.location.hash = '#/tasks'
-            await until(() => !!d().querySelector('.list-pane .list-row-main'), 120)
+            await untilNet(() => !!d().querySelector('.list-pane .list-row-main'), 120)
           }
         })()
 
@@ -3295,7 +3315,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           rows.every(
             (r) =>
               !!r.querySelector('.list-row-main') &&
-              !!r.querySelector(':scope > .list-row-action'),
+              !!r.querySelector(':scope > [data-row-action="delete"]'),
           ),
         )
 
@@ -9121,7 +9141,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const items = [...d().querySelectorAll('.list-pane .conv-row')]
           return items.every(
             (li) =>
-              !!li.querySelector('.list-row-main') && !!li.querySelector(':scope > .list-row-action'),
+              !!li.querySelector('.list-row-main') &&
+              !!li.querySelector(':scope > [data-row-action="delete"]'),
           )
         })
 
@@ -12509,7 +12530,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const row = [...d().querySelectorAll('.list-pane .conv-row')].find((li) =>
             text(li).includes('探针：这一条对话'),
           )
-          const del = row?.querySelector('.list-row-action')
+          const del = row?.querySelector(':scope > [data-row-action="delete"]')
           if (!del) {
             errors.push('夹具对话那一项上没有删除按钮')
             return false
@@ -13663,7 +13684,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (pg.key === 'chat' || pg.key === 'tasks') {
               sk.delInset[pg.key] = need(`操作按钮位置（${pg.key}）`, () => {
                 const li = first
-                const btn = li?.querySelectorAll('button')[1]
+                const btn = li?.querySelector(':scope > [data-row-action="delete"]')
                 if (!li || !btn) return null
                 const lr = li.getBoundingClientRect()
                 const br = btn.getBoundingClientRect()
@@ -13849,11 +13870,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.renameSaveGated'] = await (async () => {
           f.contentWindow.location.hash = '#/chat'
           await until(() => !!d().querySelector('.list-pane'), 80)
-          const row = d().querySelector('.list-pane .list-row-main')
+          const row = d().querySelector('.list-pane .conv-row .list-row-main')
           if (!row) return { skipped: '没有现成的对话（探针夹具里应该有）' }
+          const rowTitle = text(row.querySelector('.conv-title') ?? row).trim()
           click(row)
-          const headOk = await until(() => !!d().querySelector('.detail-head.chat-head h2'), 80)
-          if (!headOk) return { skipped: '点开对话后没有栏头标题' }
+          const headOk = await until(() => {
+            const h2 = d().querySelector('.detail-head.chat-head h2')
+            return h2 !== null && text(h2).trim() === rowTitle
+          }, 80)
+          if (!headOk) return { skipped: '点开对话后栏头标题没有切到该对话' }
           click(d().querySelector('.detail-head.chat-head h2'))
           const opened = await until(() => !!d().querySelector('.detail-head.chat-head .rename-input'), 40)
           if (!opened) return { skipped: '标题点不进改名态' }
@@ -15154,7 +15179,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (pg.key === 'chat' || pg.key === 'tasks') {
               sk.delInset[pg.key] = need(`操作按钮位置（${pg.key}）`, () => {
                 const li = first
-                const btn = li?.querySelectorAll('button')[1]
+                const btn = li?.querySelector(':scope > [data-row-action="delete"]')
                 if (!li || !btn) return null
                 const lr = li.getBoundingClientRect()
                 const br = btn.getBoundingClientRect()
@@ -15340,11 +15365,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.renameSaveGated'] = await (async () => {
           f.contentWindow.location.hash = '#/chat'
           await until(() => !!d().querySelector('.list-pane'), 80)
-          const row = d().querySelector('.list-pane .list-row-main')
+          const row = d().querySelector('.list-pane .conv-row .list-row-main')
           if (!row) return { skipped: '没有现成的对话（探针夹具里应该有）' }
+          const rowTitle = text(row.querySelector('.conv-title') ?? row).trim()
           click(row)
-          const headOk = await until(() => !!d().querySelector('.detail-head.chat-head h2'), 80)
-          if (!headOk) return { skipped: '点开对话后没有栏头标题' }
+          const headOk = await until(() => {
+            const h2 = d().querySelector('.detail-head.chat-head h2')
+            return h2 !== null && text(h2).trim() === rowTitle
+          }, 80)
+          if (!headOk) return { skipped: '点开对话后栏头标题没有切到该对话' }
           click(d().querySelector('.detail-head.chat-head h2'))
           const opened = await until(() => !!d().querySelector('.detail-head.chat-head .rename-input'), 40)
           if (!opened) return { skipped: '标题点不进改名态' }
@@ -16025,7 +16054,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (pg.key === 'chat' || pg.key === 'tasks') {
               sk.delInset[pg.key] = need(`操作按钮位置（${pg.key}）`, () => {
                 const li = first
-                const btn = li?.querySelectorAll('button')[1]
+                const btn = li?.querySelector(':scope > [data-row-action="delete"]')
                 if (!li || !btn) return null
                 const lr = li.getBoundingClientRect()
                 const br = btn.getBoundingClientRect()
@@ -16211,11 +16240,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.renameSaveGated'] = await (async () => {
           f.contentWindow.location.hash = '#/chat'
           await until(() => !!d().querySelector('.list-pane'), 80)
-          const row = d().querySelector('.list-pane .list-row-main')
+          const row = d().querySelector('.list-pane .conv-row .list-row-main')
           if (!row) return { skipped: '没有现成的对话（探针夹具里应该有）' }
+          const rowTitle = text(row.querySelector('.conv-title') ?? row).trim()
           click(row)
-          const headOk = await until(() => !!d().querySelector('.detail-head.chat-head h2'), 80)
-          if (!headOk) return { skipped: '点开对话后没有栏头标题' }
+          const headOk = await until(() => {
+            const h2 = d().querySelector('.detail-head.chat-head h2')
+            return h2 !== null && text(h2).trim() === rowTitle
+          }, 80)
+          if (!headOk) return { skipped: '点开对话后栏头标题没有切到该对话' }
           click(d().querySelector('.detail-head.chat-head h2'))
           const opened = await until(() => !!d().querySelector('.detail-head.chat-head .rename-input'), 40)
           if (!opened) return { skipped: '标题点不进改名态' }
@@ -16684,7 +16717,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             if (pg.key === 'chat' || pg.key === 'tasks') {
               sk.delInset[pg.key] = need(`操作按钮位置（${pg.key}）`, () => {
                 const li = first
-                const btn = li?.querySelectorAll('button')[1]
+                const btn = li?.querySelector(':scope > [data-row-action="delete"]')
                 if (!li || !btn) return null
                 const lr = li.getBoundingClientRect()
                 const br = btn.getBoundingClientRect()
@@ -16870,11 +16903,15 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.renameSaveGated'] = await (async () => {
           f.contentWindow.location.hash = '#/chat'
           await until(() => !!d().querySelector('.list-pane'), 80)
-          const row = d().querySelector('.list-pane .list-row-main')
+          const row = d().querySelector('.list-pane .conv-row .list-row-main')
           if (!row) return { skipped: '没有现成的对话（探针夹具里应该有）' }
+          const rowTitle = text(row.querySelector('.conv-title') ?? row).trim()
           click(row)
-          const headOk = await until(() => !!d().querySelector('.detail-head.chat-head h2'), 80)
-          if (!headOk) return { skipped: '点开对话后没有栏头标题' }
+          const headOk = await until(() => {
+            const h2 = d().querySelector('.detail-head.chat-head h2')
+            return h2 !== null && text(h2).trim() === rowTitle
+          }, 80)
+          if (!headOk) return { skipped: '点开对话后栏头标题没有切到该对话' }
           click(d().querySelector('.detail-head.chat-head h2'))
           const opened = await until(() => !!d().querySelector('.detail-head.chat-head .rename-input'), 40)
           if (!opened) return { skipped: '标题点不进改名态' }

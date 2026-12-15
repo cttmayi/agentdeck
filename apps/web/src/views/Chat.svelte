@@ -2122,6 +2122,7 @@
               <button
                 type="button"
                 class="list-row-action conv-pin"
+                data-row-action="pin"
                 class:pinned={conversation.pinnedAt != null}
                 title={conversation.pinnedAt != null ? $t('chat.unpin') : $t('chat.pin')}
                 aria-label={conversation.pinnedAt != null ? $t('chat.unpin') : $t('chat.pin')}
@@ -2146,6 +2147,7 @@
               <button
                 type="button"
                 class="list-row-action"
+                data-row-action="delete"
                 title={$t('chat.delete')}
                 aria-label={$t('chat.delete')}
                 onclick={() => void remove(conversation.id)}
