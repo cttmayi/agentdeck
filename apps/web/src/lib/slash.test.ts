@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   insertSlashCommand,
+  normalizeSlashPrefix,
   slashQuery,
   slashSuggestions,
   slashWordComplete,
@@ -20,6 +21,28 @@ const CMDS: readonly SlashCommandInfo[] = [
   { name: 'kb', usage: '/kb [后缀]' },
   { name: 'note', usage: '/note [标题]' },
 ]
+
+describe('normalizeSlashPrefix：中文标点模式下的句首顿号', () => {
+  test('只把句首的顿号变成斜杠', () => {
+    assert.equal(normalizeSlashPrefix('、'), '/')
+    assert.equal(normalizeSlashPrefix('、kb'), '/kb')
+    assert.equal(normalizeSlashPrefix('、kb md'), '/kb md')
+  })
+
+  test('正文中间、前面有空白、已经是斜杠时都不改', () => {
+    assert.equal(normalizeSlashPrefix('我、你'), '我、你')
+    assert.equal(normalizeSlashPrefix(' 、kb'), ' 、kb')
+    assert.equal(normalizeSlashPrefix('/kb'), '/kb')
+  })
+
+  test('归一后直接进入现有的命令识别与提示', () => {
+    assert.equal(slashQuery(normalizeSlashPrefix('、kb')), 'kb')
+    assert.deepEqual(
+      slashSuggestions(normalizeSlashPrefix('、k'), CMDS).map((c) => c.name),
+      ['kb'],
+    )
+  })
+})
 
 describe('slashQuery：现在是不是在敲命令词', () => {
   test('句首斜杠 + 一个没打完的词 ⇒ 就是这个词', () => {

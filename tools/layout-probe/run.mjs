@@ -4046,8 +4046,8 @@ const CHECKS = [
      *   加一条命令只改 daemon 一个目录。
      */
     label:
-      '★★ 敲 `/` 弹出命令提示、**长在输入条上方**（`/kb` 敲完整就收起、没有匹配时什么都不画），' +
-      '行里写的是 daemon 给的用法行',
+      '★★ 敲 `/` 或中文标点模式的句首顿号都会弹出命令提示、**长在输入条上方**（完整命令收起、' +
+      '没有匹配时什么都不画、输入法组合期间不改字），行里写的是 daemon 给的用法行',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
@@ -4055,12 +4055,21 @@ const CHECKS = [
       v.above === true &&
       String(v.label).includes('/kb') &&
       v.closedWhenComplete === true &&
-      v.hiddenWhenNoMatch === true,
+      v.hiddenWhenNoMatch === true &&
+      v.prefixNormalized === true &&
+      v.opensFromNormalized === true &&
+      v.completeNormalized === true &&
+      v.closedAfterNormalizedComplete === true &&
+      v.keepsInterior === true &&
+      v.waitsForComposition === true &&
+      v.normalizesOnCommit === true &&
+      v.opensAfterCommit === true,
     show: (v) =>
       v === null || typeof v !== 'object'
         ? 'null'
         : `弹出 ${String(v.opens)}　在输入条上方 ${String(v.above)}　敲完整收起 ${String(v.closedWhenComplete)}　` +
-          `无匹配不画 ${String(v.hiddenWhenNoMatch)}　行「${String(v.label)}」`,
+          `无匹配不画 ${String(v.hiddenWhenNoMatch)}　顿号归一 ${String(v.normalizesOnCommit)}　` +
+          `组合期间不改 ${String(v.waitsForComposition)}　行「${String(v.label)}」`,
   },
   {
     view: '聊天',

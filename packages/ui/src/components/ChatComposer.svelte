@@ -68,6 +68,7 @@
      */
     attachLabel = '',
     onsend,
+    normalize = null,
   }: {
     value?: string
     placeholder?: string
@@ -78,6 +79,7 @@
     onupload?: ((files: File[]) => void) | undefined
     attachLabel?: string
     onsend: (text: string) => void
+    normalize?: ((value: string) => string) | null
   } = $props()
 
   const canSend = $derived(!disabled && value.trim() !== '')
@@ -103,6 +105,31 @@
     event.preventDefault()
     if (canSend) onsend(value.trim())
   }
+
+  function applyNormalization(event: Event): void {
+    if (normalize === null) return
+    const input = event.currentTarget
+    if (!(input instanceof HTMLTextAreaElement)) return
+    const before = input.value
+    const after = normalize(before)
+    if (after === before) return
+    const start = input.selectionStart
+    const end = input.selectionEnd
+    input.value = after
+    if (start !== null && end !== null) {
+      input.setSelectionRange(Math.min(start, after.length), Math.min(end, after.length))
+    }
+    value = after
+  }
+
+  function onInput(event: Event): void {
+    if (event instanceof InputEvent && event.isComposing) return
+    applyNormalization(event)
+  }
+
+  function onCompositionEnd(event: CompositionEvent): void {
+    applyNormalization(event)
+  }
 </script>
 
 <div class="pane-foot chat-composer" data-composer>
@@ -115,6 +142,8 @@
       rows="2"
       {placeholder}
       onkeydown={onKeydown}
+      oninput={onInput}
+      oncompositionend={onCompositionEnd}
     ></textarea>
     <!-- 右侧那一组：额外内容 + 回形针 + 发送，贴在输入框的右下角 -->
     <span class="composer-actions">

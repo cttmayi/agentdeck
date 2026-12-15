@@ -10358,6 +10358,36 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const closedWhenComplete = menu() === null
           await type('/zzz')
           const hiddenWhenNoMatch = menu() === null
+          await type('、')
+          const prefixNormalized = area.value === '/'
+          const opensFromNormalized = menu() !== null
+          await type('、kb')
+          const completeNormalized = area.value === '/kb'
+          const closedAfterNormalizedComplete = menu() === null
+          await type('我、你')
+          const keepsInterior = area.value === '我、你'
+
+          area.value = ''
+          area.dispatchEvent(new f.contentWindow.CompositionEvent('compositionstart', { bubbles: true }))
+          area.value = '、'
+          area.dispatchEvent(
+            new f.contentWindow.InputEvent('input', {
+              bubbles: true,
+              data: '、',
+              isComposing: true,
+            }),
+          )
+          await wait(80)
+          const waitsForComposition = area.value === '、'
+          area.dispatchEvent(
+            new f.contentWindow.CompositionEvent('compositionend', {
+              bubbles: true,
+              data: '、',
+            }),
+          )
+          await wait(220)
+          const normalizesOnCommit = area.value === '/'
+          const opensAfterCommit = menu() !== null
           // 这一句不该跟着流到后面的判据里
           area.value = ''
           area.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
@@ -10367,12 +10397,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (!label.includes('/kb')) errors.push(`弹层里没有 daemon 给的用法行：${label}`)
           if (!closedWhenComplete) errors.push('已经把命令词敲完整了，弹层还开着')
           if (!hiddenWhenNoMatch) errors.push('没有匹配的命令，弹层却还画着')
+          if (!prefixNormalized) errors.push('句首顿号没有自动变成斜杠')
+          if (!opensFromNormalized) errors.push('句首顿号归一后没有弹出命令提示')
+          if (!completeNormalized) errors.push('以顿号开头的中文输入没有变成完整斜杠命令')
+          if (!closedAfterNormalizedComplete) errors.push('归一后的完整命令仍让弹层开着')
+          if (!keepsInterior) errors.push('正文中间的顿号被错误改成了斜杠')
+          if (!waitsForComposition) errors.push('中文输入法组合期间提前改了输入框')
+          if (!normalizesOnCommit) errors.push('中文输入法上屏后句首顿号没有归一')
+          if (!opensAfterCommit) errors.push('中文输入法上屏归一后没有弹出命令提示')
           return {
             opens,
             above,
             label: label.slice(0, 40),
             closedWhenComplete,
             hiddenWhenNoMatch,
+            prefixNormalized,
+            opensFromNormalized,
+            completeNormalized,
+            closedAfterNormalizedComplete,
+            keepsInterior,
+            waitsForComposition,
+            normalizesOnCommit,
+            opensAfterCommit,
           }
         })()
 

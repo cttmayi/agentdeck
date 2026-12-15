@@ -56,6 +56,7 @@
    */
   import {
     insertSlashCommand,
+    normalizeSlashPrefix,
     slashSuggestions,
     slashWordComplete,
     type SlashCommandInfo,
@@ -2906,6 +2907,7 @@
             disabled={runningTurn !== null}
             sendLabel={$t('chat.send')}
             sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}
+            normalize={normalizeSlashPrefix}
             onsend={() => void send()}
           >
           <!--

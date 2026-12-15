@@ -32,6 +32,10 @@ export type SlashCommandInfo = {
   description?: string
 }
 
+export function normalizeSlashPrefix(text: string): string {
+  return text.startsWith('、') ? `/${text.slice(1)}` : text
+}
+
 /**
  * 输入框里**正在敲的那个命令词**（不含斜杠）。不是这个状态就返回 `null`。
  *
