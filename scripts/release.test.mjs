@@ -103,7 +103,7 @@ describe('★★ D498：验证结论怎么读、怎么记', () => {
     assert.ok(!line.includes('探针'), '没跑探针就不许提探针')
 
     const withProbe = verifyLine({
-      command: 'pnpm run check + probe:layout + build:web',
+      command: 'pnpm run check + build:web + probe:layout',
       summary: { tests: 2606, pass: 2606, fail: 0 },
       probe: 533,
     })

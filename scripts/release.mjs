@@ -14,6 +14,7 @@
  *
  *   ① **验证**（D498，使用者拍板："每次更改版本，必须执行过完整的验证"）：
  *      `pnpm run check`（lint + typecheck + 全量测试）＋ `pnpm run build:web`（产物能构建）。
+ *      带 `--with-probe` 时，构建之后还要跑 `pnpm run probe:layout`。
  *      **不绿就一个字节都不写**，并以非零码退出。⚠️ 没有 `--skip-check`：那正是这一条
  *      要关掉的门（写一个"可以跳过"的开关，等于把规矩变成建议）；
  *   ② **改号**：根 + 所有 `apps/*` / `packages/*` 一起改。分开改就一定会漂（改根忘子包，
@@ -236,8 +237,9 @@ function run(command, argsIn) {
  * 三段，缺一不可，任何一段不是"全绿"就 `process.exit(1)`——**一个字节都不写**：
  *   ① `pnpm run check`（lint + typecheck + 全量测试）——并且**必须读到测试汇总行**
  *      （读不到不当通过：否则"验过了"变成一句谁也核实不了的话）；
- *   ② `pnpm run probe:layout`（可选，改过布局时加 `--with-probe`：它要真 Chrome + 真 daemon）；
- *   ③ `pnpm run build:web`（产物能构建出来——发出去的是构建产物，验不过就不该发）。
+ *   ② `pnpm run build:web`（产物能构建出来——发出去的是构建产物，验不过就不该发）；
+ *   ③ `pnpm run probe:layout`（可选，改过布局时加 `--with-probe`：它要真 Chrome + 真 daemon，
+ *      并且必须读构建后的产物，所以只能放在 build:web 后面）。
  */
 function verify({ withProbe }) {
   console.log('\n── 验证 ① pnpm run check（lint + typecheck + 全量测试）──')
@@ -257,9 +259,18 @@ function verify({ withProbe }) {
   }
   console.log(`  ✓ check 全绿（${String(summary.pass)} 条测试）`)
 
+  console.log('\n── 验证 ② pnpm run build:web（产物能构建出来）──')
+  try {
+    run('pnpm', ['run', 'build:web'])
+  } catch (err) {
+    console.error(`\n✗ 界面构建失败：${err instanceof Error ? err.message : String(err)}`)
+    console.error('  一个文件都没有改。')
+    process.exit(1)
+  }
+
   let probeCount = null
   if (withProbe) {
-    console.log('\n── 验证 ② pnpm run probe:layout（真 Chrome + 真 daemon）──')
+    console.log('\n── 验证 ③ pnpm run probe:layout（真 Chrome + 真 daemon）──')
     try {
       probeCount = parseProbeCount(run('pnpm', ['run', 'probe:layout']))
     } catch (err) {
@@ -270,14 +281,6 @@ function verify({ withProbe }) {
     console.log(`  ✓ probe:layout ${String(probeCount)}/${String(probeCount)}`)
   }
 
-  console.log('\n── 验证 ③ pnpm run build:web（产物能构建出来）──')
-  try {
-    run('pnpm', ['run', 'build:web'])
-  } catch (err) {
-    console.error(`\n✗ 界面构建失败：${err instanceof Error ? err.message : String(err)}`)
-    console.error('  一个文件都没有改。')
-    process.exit(1)
-  }
   return { summary, probeCount }
 }
 
@@ -329,7 +332,9 @@ function main() {
   console.log(`版本：${current} → ${next}`)
   console.log(`要改的文件（${files.length} 个）：`)
   for (const file of files) console.log(`  ${path.relative(ROOT, file)}`)
-  console.log(`验证：pnpm run check${WITH_PROBE ? ' + pnpm run probe:layout' : ''} + pnpm run build:web`)
+  console.log(
+    `验证：pnpm run check + pnpm run build:web${WITH_PROBE ? ' + pnpm run probe:layout' : ''}`,
+  )
   if (DRY) {
     console.log('\n--dry-run：没跑验证，也一个字都没写。')
     return
@@ -355,7 +360,7 @@ function main() {
     `## [${next}] - ${today}`,
     '',
     verifyLine({
-      command: WITH_PROBE ? 'pnpm run check + probe:layout + build:web' : 'pnpm run check + build:web',
+      command: WITH_PROBE ? 'pnpm run check + build:web + probe:layout' : 'pnpm run check + build:web',
       summary,
       probe: probeCount,
     }),
