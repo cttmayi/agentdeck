@@ -120,7 +120,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 ## 规则与强制点
 
 只列**已有机器强制点**的高频规则。判断类规则仍写在上面；这张表回答“下次怎么不再犯”，
-不替代读文档。
+不替代读文档。分层与选层方法见 [`docs/design/guardrails.md`](docs/design/guardrails.md)。
 
 | 规则 | 强制点 |
 |---|---|

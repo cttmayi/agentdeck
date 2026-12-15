@@ -18,6 +18,7 @@
 | 这东西是干什么的、给谁用 | [`../README.md`](../README.md)（使用者的那一份） |
 | **要做什么**、验收标准、不变量、决策记录 | [`./srs/requirements.md`](./srs/requirements.md) |
 | **现在的代码长什么样**（模块、依赖、接口、数据落点、不变量强制点、代码索引） | [`./design/architecture.md`](./design/architecture.md) |
+| **护栏分几层、每一层谁在检查、规则该落在哪层** | [`./design/guardrails.md`](./design/guardrails.md) |
 | **东西存在哪个文件里、哪个文件说了算、能不能直接改**（智能体 / SKILL / 记忆 / 编排的落盘形状） | [`./design/workflow-agents-design.html`](./design/workflow-agents-design.html) | **编排内建智能体的界面草稿（D234 的界面落点，待拍板）** —— 一行方案：在编排详情右栏、代码编辑器下面加一节「本编排的智能体」（列表 + 新建入口），点「编辑」**跳到独立视图**（`#/workflows/agents/<编排id>/<id|new>`，栏头「← 返回编排」，与运行画面同一套机制）；落点对比、三屏 1:1 界面、交互与文案、10 条探针判据、一期不做清单、落地顺序。**设计稿，逐字嵌 `app.css`** | 草稿 |
 | [`./design/storage-layout.md`](./design/storage-layout.md) |
 | **runtime 是怎么抽象出来的**（AgentBackend 公共契约、RuntimeDescriptor 数据表、公共机器、差异点、加 runtime 清单） | [`./runtime/runtime-framework.md`](./runtime/runtime-framework.md) |
@@ -47,6 +48,7 @@
 |---|---|---|
 | [`./srs/requirements.md`](./srs/requirements.md) | **需求说明书（SRS）** —— 定位、目标、非目标、场景、功能需求、不变量、状态机、验收标准、里程碑、决策记录 | v2.25 |
 | [`./design/architecture.md`](./design/architecture.md) | **架构文档（当前实现）** —— 运行时拓扑、依赖方向、八个包与五个 app 的结构、完整路由表、存储布局、扩展点、不变量→强制点、代码索引与测试对照。**结论都指到具体文件** | — |
+| [`./design/guardrails.md`](./design/guardrails.md) | **护栏设计** —— 按检查者区分的七层护栏（结构、类型、运行时、lint、测试、真环境探针、交付门禁），每层谁在检查、能拦住什么、拦不住什么，以及一条规则该落在哪层的判断方法 | — |
 | [`./design/design.md`](./design/design.md) | **设计文档（按时间累积的决策记录）** —— 总体架构、包结构、存储端口、数据模型、接口、状态机、本地 Daemon、Claude 适配层、远端能力与插件系统、安全边界。⚠️ **§7 Verdict schema / §10 审核流水线 / §11 动作注册表**描述的整条链（报告 → 审核 → 判决 → 动作 → 返工 → 智能体组）已随 **D122–D129** 退场，那三节开头都有 ⛔ 说明、**只作历史**；现状索引只看 [`architecture.md`](./design/architecture.md) §13 与 §13.1、[`reference/security.md`](./reference/security.md)。**2026-09 的第一句话三块组装见 §15.33** | v3.0 |
 | [`./design/agent-key-by-name.md`](./design/agent-key-by-name.md) | **智能体目录改用名字（方案 D，定稿）** —— 目录名 = 名字（slug）给人看、`agent.json` 里的 `id` 仍是身份；三种用途三套规矩（存=id / 查=名字+工作区 / 显示=快照）、slug 与同名冲突规则、索引自愈、改名事务、迁移、判据，以及**明确不做**的六件事与理由 | 定稿 |
 | [`./design/storage-layout.md`](./design/storage-layout.md) | **落盘格式（存储地图）** —— 五个根（数据目录 / 安装技能 / 提炼技能 / 语音 / 工作目录）各自放什么、**「一个实体 = 一个目录」的形状**（`agent.json` 不含指令、正文在 `instructions.md`、权威唯一）、记忆的权威与镜像、**编排的现状与目录化目标**、run 消息流、集合白名单与历史残留、写盘与迁移纪律、谁钉着这些形状 | — |
@@ -902,4 +904,3 @@ e2e 把它逼出来了。见 §10.32。下一批：「反馈」文案 + 列表�
 判据永远绿）是两个已实测的坑。`findDeadKeys` 做成纯函数并用手写夹具单独量（含"空源码 ⇒ 全死"），
 **并且真跑了一次红**（临时塞一条死键 ⇒ 红并点名；拿掉 ⇒ 绿）。删掉 61 条死键后 i18n 守卫 17 条全绿。
 见 §10.27。
-
