@@ -3,6 +3,18 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.6] - 2026-12-17
+
+**验证**：`pnpm run check + build:web` 全绿（**2843** 条测试，0 失败）。
+
+- 护栏：脚本命令统一走跨平台执行入口
+- 修复 Windows 安装脚本的 .cmd 执行问题
+- feat(chat): 在聊天栏头显示工作目录
+- feat(chat): 在对话列表显示执行和未读状态
+- fix(ui): centralize native select sizing
+- fix(chat): keep memory type options fully visible
+- feat(memory): add evidence-based memory tidy directions
+
 ## [0.7.5] - 2026-12-16
 
 **验证**：`pnpm run check + build:web + probe:layout` 全绿（**2793** 条测试，0 失败）；`probe:layout` **537/537**。
