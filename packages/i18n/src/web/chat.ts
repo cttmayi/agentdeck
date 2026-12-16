@@ -221,6 +221,135 @@ export const chatText = {
     zh: '会读整段对话，挑出下次还用得上的判断；挑完可以改、可以否掉，确认才写进去。',
     en: 'Reads the whole conversation and picks out judgements worth keeping; you can reword or drop any of them, and nothing is saved until you confirm.',
   },
+  'chat.tidySetupTitle': { zh: '这次想留下什么？', en: 'What do you want to keep?' },
+  'chat.tidySetupHint': {
+    zh: '可以选多个。下面说的是目的，不是记忆类型。',
+    en: 'Pick one or more. These are goals, not memory kinds.',
+  },
+  'chat.tidyDirectionHuman': { zh: '我的长期习惯和约定', en: 'My lasting habits and agreements' },
+  'chat.tidyDirectionHumanDesc': {
+    zh: '只记你明确要求以后一直照做的说话方式、格式或规则。',
+    en: 'Only keep ways of speaking, formats, or rules you explicitly want followed from now on.',
+  },
+  'chat.tidyDirectionHumanMeta': {
+    zh: '依据：你的发言 · 默认按原文核对',
+    en: 'Evidence: your messages · checked against the original',
+  },
+  'chat.tidyDirectionCorrection': { zh: '被纠正后学到的做法', en: 'Lessons from corrections' },
+  'chat.tidyDirectionCorrectionDesc': {
+    zh: '从你说“不对”、失败和返工里找，写成换一个对象也成立的做法。',
+    en: 'Find lessons in corrections, failures, and rework that still hold for another subject.',
+  },
+  'chat.tidyDirectionCorrectionMeta': {
+    zh: '依据：你的纠正 + 执行记录',
+    en: 'Evidence: your corrections + execution records',
+  },
+  'chat.tidyDirectionDoc': { zh: '从资料学到的通用方法', en: 'General methods from source material' },
+  'chat.tidyDirectionDocDesc': {
+    zh: '从实际读过的文件或网页提炼，必须能引用原文与位置，换个对象仍成立。',
+    en: 'Extract from files or pages actually read; cite the original text and location, and keep it valid for another subject.',
+  },
+  'chat.tidyDirectionDocMeta': {
+    zh: '依据：资料原文 · 默认不勾，等待你确认',
+    en: 'Evidence: source text · unchecked until you confirm',
+  },
+  'chat.tidyDirectionSuccess': { zh: '从成功任务总结的做法', en: 'Methods from successful tasks' },
+  'chat.tidyDirectionSuccessDesc': {
+    zh: '从做通的流程里提炼可复用步骤。一次成功可能只是巧合，所以证据较弱。',
+    en: 'Extract reusable steps from a completed workflow. One success may be luck, so the evidence is weaker.',
+  },
+  'chat.tidyDirectionSuccessMeta': {
+    zh: '依据：执行记录 · 默认不勾',
+    en: 'Evidence: execution records · unchecked by default',
+  },
+  'chat.tidyDirectionRefresh': { zh: '检查旧记忆是否要改', en: 'Review whether old memories need changes' },
+  'chat.tidyDirectionRefreshDesc': {
+    zh: '只找重复、冲突和已经过时的条目，给出合并、替换或忘掉的理由；不顺便增加新记忆。',
+    en: 'Only look for duplicates, conflicts, and stale entries; suggest a merge, replacement, or deletion without adding new memories.',
+  },
+  'chat.tidyDirectionRefreshMeta': {
+    zh: '依据：现有记忆 → 逐项差异 · 删除和替换默认不勾',
+    en: 'Evidence: existing memories → explicit differences · replacements and deletions unchecked by default',
+  },
+  'chat.tidyFocus': { zh: '这次重点看什么？', en: 'Anything to focus on?' },
+  'chat.tidyFocusOptional': { zh: '（可选）', en: ' (optional)' },
+  'chat.tidyFocusPlaceholder': {
+    zh: '例如：并发安全、测试方式、代码审查',
+    en: 'For example: concurrency safety, testing, code review',
+  },
+  'chat.tidyInventoryTitle': { zh: '本次能检查的证据', en: 'Evidence available for this analysis' },
+  'chat.tidyInventoryHint': {
+    zh: '只检查所选方向需要的材料',
+    en: 'Only the material needed for the selected directions is checked',
+  },
+  'chat.tidyInventoryLoading': {
+    zh: '正在核对可检查的证据…',
+    en: 'Checking available evidence…',
+  },
+  'chat.tidyInventoryHuman': { zh: '你的发言 · {n} 段', en: 'Your messages · {n}' },
+  'chat.tidyInventoryDoc': {
+    zh: '实际读过的资料 · {sources} 份，{segments} 段原文',
+    en: 'Material actually read · {sources} source(s), {segments} passage(s)',
+  },
+  'chat.tidyInventoryPractice': {
+    zh: '执行记录 · {events} 条，{failures} 次失败',
+    en: 'Execution records · {events}, {failures} failure(s)',
+  },
+  'chat.tidyInventoryMemory': { zh: '现有记忆 · {n} 条', en: 'Existing memories · {n}' },
+  'chat.tidyInventoryMissing': {
+    zh: '有 {n} 份资料只留下摘要或没有读到原文。它不会被作为「资料中验证」的依据。',
+    en: '{n} source(s) left only a summary or no original text. They cannot count as verified source evidence.',
+  },
+  'chat.tidyInventoryTruncated': {
+    zh: '有 {n} 条证据超过单条上限，只保留了前一部分。',
+    en: '{n} evidence item(s) exceeded the per-item limit and kept only their beginning.',
+  },
+  'chat.tidyInventoryOmitted': {
+    zh: '另有 {n} 条证据超过本次总量上限，未被检查。',
+    en: '{n} more evidence item(s) exceeded the total limit and were not checked.',
+  },
+  'chat.tidyInventoryUnavailable': {
+    zh: '暂时没读到证据库存；仍可开始分析，服务端会重新核对。',
+    en: 'Could not load the evidence inventory. You can still start; the server will recount it.',
+  },
+  'chat.tidyCandidatesOnly': {
+    zh: '分析只产出候选。确认前不会修改任何记忆。',
+    en: 'Analysis only produces candidates. No memory changes until you confirm.',
+  },
+  'chat.tidyDirectionsRequired': { zh: '至少选择一个方向。', en: 'Choose at least one direction.' },
+  'chat.tidyDirectionSummary': { zh: '本次方向', en: 'Directions' },
+  'chat.tidyFocusSummary': { zh: '重点：{focus}', en: 'Focus: {focus}' },
+  'chat.tidyEditDirections': { zh: '调整方向', en: 'Adjust directions' },
+  'chat.tidySourceHuman': { zh: '你的原话', en: 'Your words' },
+  'chat.tidySourceDoc': { zh: '资料中验证', en: 'Verified in source' },
+  'chat.tidySourcePractice': { zh: '实践中验证', en: 'Verified in practice' },
+  'chat.tidySourceMemory': { zh: '旧记忆变更', en: 'Existing-memory change' },
+  'chat.tidyEvidence': { zh: '查看依据', en: 'View evidence' },
+  'chat.tidyEvidenceCollapse': { zh: '收起依据', en: 'Hide evidence' },
+  'chat.tidyEvidenceMissing': { zh: '未提供可核对的原文', en: 'No verifiable original text' },
+  'chat.tidyEvidenceQuote': { zh: '原文：「{quote}」', en: 'Original: "{quote}"' },
+  'chat.tidyEvidenceLocation': { zh: '位置：{label}', en: 'Location: {label}' },
+  'chat.tidyEvidenceTruncated': {
+    zh: '原文过长，本次只核对到截断前的内容。',
+    en: 'The original was too long; only the part kept before truncation was checked.',
+  },
+  'chat.tidyEvidenceUnverified': {
+    zh: '它声称这句有可核对的原话，平台却没有在对应来源里找到。默认不勾。',
+    en: 'It claims this has verifiable original text, but the platform could not find it in the stated source. Unchecked by default.',
+  },
+  'chat.tidyEvidenceUnverifiedShort': {
+    zh: '原文对不上：{quote}',
+    en: 'not found in the evidence: {quote}',
+  },
+  'chat.tidyEvidenceDocShort': {
+    zh: '资料原文：{quote}',
+    en: 'Source text: {quote}',
+  },
+  'chat.tidyEvidencePracticeShort': {
+    zh: '执行记录：{quote}',
+    en: 'Execution record: {quote}',
+  },
+  'chat.tidyMemoryReason': { zh: '变更理由：{why}', en: 'Reason: {why}' },
   /*
    * ⚠️ D428：这里原来还有 `chat.tidyExplain`（对话框正文里再说一遍"会给这个智能体起一轮
    *   分析（要花掉一次调用…）它会读整段对话…"）——那句话与副标题里的 `chat.tidyHint`
@@ -276,22 +405,10 @@ export const chatText = {
    * 列表里那**一行**出处（分批第 246 批）：只显示一行、超长省略、全文在 title 里。
    * 「对不上」这条要短——长句会被省略号吃掉，而"它不是你说的"这个结论必须一眼看见。
    */
-  'chat.tidyFromUnverifiedShort': {
-    zh: '对不上：{quote}',
-    en: 'not found in your messages: {quote}',
-  },
-  'chat.tidyFromUnverified': {
-    zh: '它说这句出自你的话，但对话里找不到：「{quote}」——默认不勾',
-    en: 'It claims this came from you, but the conversation does not contain it: "{quote}" — unchecked by default',
-  },
   /**
    * ★ 分批第 248 批：这条候选提到了**这次对话的对象**（调研的那个项目/工具）。
    *   使用者两次打回的都是这种（"调研对象不该成为教训本体"），所以标出来、默认不勾。
    */
-  'chat.tidySubject': {
-    zh: '提到这次的对象「{term}」——只对这次成立就默认不勾',
-    en: 'Mentions this conversation’s subject "{term}" — unchecked unless it holds beyond this task',
-  },
   'chat.tidySubjectHint': {
     zh: '把对象名删掉，这条还成立吗？不成立就说明它是这次的记录，不是经验。',
     en: 'Delete the subject from the sentence — does it still hold? If not, it is a record of this task, not a lesson.',
@@ -349,7 +466,6 @@ export const chatText = {
     zh: '确认之后平台会先记下这一条新的、再删掉旧的那条（删是打时间戳，可追溯）。',
     en: 'On confirm the platform adds this new entry, then removes the old one (removal is timestamped, so it stays traceable).',
   },
-  'chat.tidyExists': { zh: '已经记过了（不重复添加）', en: 'Already remembered' },
   'chat.tidyExistsHint': {
     zh: '这条与它现有的某条记忆相同。要换说法就先在「智能体 → 记忆」里删掉旧的。',
     en: 'This matches an entry it already has. To reword it, delete the old one in the agent’s memory first.',

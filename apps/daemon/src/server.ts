@@ -69,6 +69,7 @@ import {
   type RunEvent,
   type Conversation,
   type ConversationId,
+  type ChatTurn,
   type Skill,
   type SkillId,
   type SkillPayload,
@@ -115,7 +116,7 @@ import {
   type WorkflowRun,
   type WorkflowStep,
 } from './workflows.ts'
-import { MEMORY_EXISTING_MEMORY_FILE, MEMORY_TRANSCRIPT_FILE } from './platform-actions.ts'
+import { MEMORY_EVIDENCE_FILE, MEMORY_EXISTING_MEMORY_FILE, MEMORY_TRANSCRIPT_FILE } from './platform-actions.ts'
 import { resolveWorkflowAgent } from './workflow-agents.ts'
 import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from './fs-scope.ts'
 import { readCandidate, readCandidates } from './workflow-candidate.ts'
@@ -273,11 +274,21 @@ import { readVersionInfo } from './version-info.ts'
 import { SLASH_COMMANDS, matchCommand, skillCommand, slashWord, type SlashCommand } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
 import {
+  buildTidyEvidence,
   buildConsolidatePrompt,
   buildTidyPrompt,
+  DEFAULT_MEMORY_DIRECTIONS,
+  MEMORY_FOCUS_MAX_CHARS,
+  parseMemoryAnalysisSnapshot,
+  parseMemoryDirectionRequest,
   parseTidyOutput,
   renderExistingMemory,
+  renderTidyEvidence,
   renderTidyTranscript,
+  type MemoryAnalysisSnapshot,
+  type MemoryDirection,
+  type TidyEvidenceSnapshot,
+  type TidyEvidenceTurn,
 } from './memory-tidy.ts'
 import {
   DEFAULT_MEMORY_PREFIXES,
@@ -290,6 +301,7 @@ import {
   findDuplicateMemory,
   memoryEnabledOf,
   migrateMemoryEnabledDefaults,
+  redactSecrets,
   removeMemoryEntry,
   setMemoryPinned,
 } from './memory.ts'
@@ -332,6 +344,78 @@ import {
 
 /** 请求体上限（FR-BRIDGE-16）。 */
 const MAX_BODY_BYTES = 8 * 1024 * 1024
+
+function memoryAnalysisSnapshotPath(dir: string, runId: string): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(runId)) return null
+  return join(dir, `memory-analysis-${runId}.json`)
+}
+
+async function readMemoryAnalysisSnapshot(
+  dir: string,
+  runId: string,
+): Promise<MemoryAnalysisSnapshot | null> {
+  const path = memoryAnalysisSnapshotPath(dir, runId)
+  if (path === null) return null
+  try {
+    return parseMemoryAnalysisSnapshot(JSON.parse(await readFile(path, 'utf8')) as unknown)
+  } catch {
+    return null
+  }
+}
+
+async function writeMemoryAnalysisSnapshot(
+  dir: string,
+  runId: string,
+  snapshot: MemoryAnalysisSnapshot,
+): Promise<void> {
+  const path = memoryAnalysisSnapshotPath(dir, runId)
+  if (path === null) throw new Error('非法的分析 run id')
+  await writeFile(path, JSON.stringify(snapshot), 'utf8')
+}
+
+function sameMemoryAnalysisRequest(
+  snapshot: MemoryAnalysisSnapshot,
+  directions: readonly MemoryDirection[],
+  focus: string | null,
+): boolean {
+  return (
+    snapshot.focus === focus &&
+    snapshot.directions.length === directions.length &&
+    snapshot.directions.every((direction, index) => direction === directions[index])
+  )
+}
+
+function emptyTidyEvidence(existingMemory: number): TidyEvidenceSnapshot {
+  return {
+    items: [],
+    summary: {
+      humanMessages: 0,
+      docSources: 0,
+      docSegments: 0,
+      practiceEvents: 0,
+      failures: 0,
+      missingOriginal: 0,
+      truncated: 0,
+      existingMemory,
+      omitted: 0,
+    },
+  }
+}
+
+async function collectConversationTidyEvidence(
+  store: Store,
+  turns: readonly ChatTurn[],
+  existingMemory: number,
+): Promise<TidyEvidenceSnapshot> {
+  const evidenceTurns: TidyEvidenceTurn[] = await Promise.all(
+    turns.map(async (turn) => ({
+      seq: turn.seq,
+      userText: turn.userText,
+      messages: turn.runId === null ? [] : await store.listRunMessages(turn.runId),
+    })),
+  )
+  return buildTidyEvidence(evidenceTurns, existingMemory)
+}
 
 /*
  * ⚠️ 2026-11（D124）：这里原来是 `MAX_REWORKS = 100`（任务级返工次数的上限，与
@@ -1461,6 +1545,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const resumeWaiters = new Set<() => void>()
   /** gate 等待器：waiting-human 时引擎挂起；confirm/reject 时放行（按 run id）。 */
   const gateWaiters = new Map<string, (verdict: GateVerdict) => void>()
+  /** 分析启动的短串行区：只保护"查重 → 写输入 → 提交 run"，不覆盖 run 本身。 */
+  const memoryAnalysisStartTails = new Map<string, Promise<void>>()
+
+  async function withMemoryAnalysisStart<T>(key: string, start: () => Promise<T>): Promise<T> {
+    const previous = memoryAnalysisStartTails.get(key) ?? Promise.resolve()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => held)
+    memoryAnalysisStartTails.set(key, tail)
+    await previous
+    try {
+      return await start()
+    } finally {
+      release()
+      if (memoryAnalysisStartTails.get(key) === tail) memoryAnalysisStartTails.delete(key)
+    }
+  }
 
 
   /** 已注册的 croner job（按 schedule id）；启停/更新/删除时同步。 */
@@ -5022,6 +5125,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         subject: { type: 'memory-consolidate', id: agentId as string },
         fallbackId: agentId as string,
       }).path
+      const existing = await listActiveMemory(store, workspaceId, agentId)
 
       if (req.method === 'GET' && runId !== null) {
         const run = await store.getRun(runId as RunId)
@@ -5034,13 +5138,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 404, { error: `合并任务不存在（${runId}）` })
           return
         }
+        const snapshot = await readMemoryAnalysisSnapshot(dir, run.id)
+        const directions = snapshot?.directions ?? (['refresh'] as const)
         if (!isTerminalRunStatus(run.status)) {
-          sendJson(res, 200, { status: run.status, candidates: null, dropped: [], parsed: false })
+          sendJson(res, 200, {
+            status: run.status,
+            candidates: null,
+            dropped: [],
+            parsed: false,
+            directions,
+            focus: snapshot?.focus ?? null,
+            summary: snapshot?.evidence.summary ?? null,
+          })
           return
         }
-        const existing = await listActiveMemory(store, workspaceId, agentId)
         // ★ D281：整理记忆的输入是"那次 run 的结论"——走结果摘要，不依赖日志
-        const parsed = parseTidyOutput((await finalTextOf(run.id)) ?? '')
+        const parsed = parseTidyOutput((await finalTextOf(run.id)) ?? '', [], [], {
+          directions,
+          evidence: snapshot?.evidence.items ?? [],
+        })
         const resolveOld = (texts: readonly string[]): MemoryEntry[] => {
           const out: MemoryEntry[] = []
           for (const t of texts) {
@@ -5070,15 +5186,28 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           dropped: parsed.dropped,
           parsed: parsed.parsed,
           failure: run.failureReason ?? null,
+          directions,
+          focus: snapshot?.focus ?? null,
+          summary: snapshot?.evidence.summary ?? null,
+        })
+        return
+      }
+
+      if (req.method === 'GET' && runId === null) {
+        sendJson(res, 200, {
+          directions: ['refresh'],
+          focusMaxChars: MEMORY_FOCUS_MAX_CHARS,
+          summary: emptyTidyEvidence(existing.length).summary,
         })
         return
       }
 
       if (req.method !== 'POST' || runId !== null) {
-        sendJson(res, 405, { error: '这个地址只接受 POST（读结果用 GET .../memory-consolidate/<runId>）' })
+        sendJson(res, 405, {
+          error: '这个地址只接受 GET 或 POST（读结果用 GET .../memory-consolidate/<runId>）',
+        })
         return
       }
-      const existing = await listActiveMemory(store, workspaceId, agentId)
       if (existing.length < 2) {
         sendJson(res, 400, {
           error: '记忆不足两条，没有可合并的。',
@@ -5092,46 +5221,56 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 500, { error: '内置的「记忆整理者」不在——重启 daemon 再试。' })
         return
       }
-      // 已经有在跑的就直接交回去（重复点两下不该起两条 run）
-      const allRuns = await store.listRuns({ workspaceId, limit: 5_000 })
-      const running = allRuns.items.find(
-        (r) =>
-          r.subject.type === 'memory-consolidate' &&
-          r.subject.id === (agentId as string) &&
-          !isTerminalRunStatus(r.status),
-      )
-      if (running) {
-        sendJson(res, 200, { consolidateRunId: running.id, reused: true })
-        return
-      }
-      await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, MEMORY_EXISTING_MEMORY_FILE), renderExistingMemory(existing), 'utf8')
-      const newRunId = ulid() as RunId
-      const outcome = await executor.submit({
-        runId: newRunId,
-        kind: 'execute',
-        agentRef: {
-          id: tidyAgent.id,
-          name: tidyAgent.name,
-          // ★ 2026-11（D111）：快照组装后指令（内置 = 身份 + 平台守则）
-          instructions: effectiveInstructions(tidyAgent),
-        },
-        skills: [],
-        subject: { type: 'memory-consolidate', id: agentId as string },
-        prompt: buildConsolidatePrompt(),
-        workDir: dir,
-        limits: { maxTurns: null, timeoutMs: null },
-        /*
-         * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
-         *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
-         */
+      await withMemoryAnalysisStart(`consolidate:${agentId}`, async () => {
+        // 已经有在跑的就直接交回去（重复点两下不该起两条 run）
+        const allRuns = await store.listRuns({ workspaceId, limit: 5_000 })
+        const running = allRuns.items.find(
+          (r) =>
+            r.subject.type === 'memory-consolidate' &&
+            r.subject.id === (agentId as string) &&
+            !isTerminalRunStatus(r.status),
+        )
+        if (running) {
+          sendJson(res, 200, { consolidateRunId: running.id, reused: true })
+          return
+        }
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, MEMORY_EXISTING_MEMORY_FILE), renderExistingMemory(existing), 'utf8')
+        const newRunId = ulid() as RunId
+        await writeMemoryAnalysisSnapshot(dir, newRunId, {
+          version: 1,
+          directions: ['refresh'],
+          focus: null,
+          evidence: emptyTidyEvidence(existing.length),
+          subjectTexts: [],
+          createdAt: Date.now(),
+        })
+        const outcome = await executor.submit({
+          runId: newRunId,
+          kind: 'execute',
+          agentRef: {
+            id: tidyAgent.id,
+            name: tidyAgent.name,
+            // ★ 2026-11（D111）：快照组装后指令（内置 = 身份 + 平台守则）
+            instructions: effectiveInstructions(tidyAgent),
+          },
+          skills: [],
+          subject: { type: 'memory-consolidate', id: agentId as string },
+          prompt: buildConsolidatePrompt(),
+          workDir: dir,
+          limits: { maxTurns: null, timeoutMs: null },
+          /*
+           * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
+           *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
+           */
+        })
+        if (outcome.kind === 'rejected') {
+          res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
+          sendJson(res, 429, { error: '没有空闲的执行位，合并没有开始。稍后再试。', code: 'no_capacity' })
+          return
+        }
+        sendJson(res, 202, { consolidateRunId: newRunId, entries: existing.length })
       })
-      if (outcome.kind === 'rejected') {
-        res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
-        sendJson(res, 429, { error: '没有空闲的执行位，合并没有开始。稍后再试。', code: 'no_capacity' })
-        return
-      }
-      sendJson(res, 202, { consolidateRunId: newRunId, entries: existing.length })
       return
     }
 
@@ -8363,26 +8502,41 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 404, { error: `整理任务不存在（${tidyRunId}）` })
           return
         }
+        const snapshot = await readMemoryAnalysisSnapshot(tidyDir, run.id)
         if (!isTerminalRunStatus(run.status)) {
-          sendJson(res, 200, { status: run.status, candidates: null, dropped: [], parsed: false })
+          sendJson(res, 200, {
+            status: run.status,
+            candidates: null,
+            dropped: [],
+            parsed: false,
+            directions: snapshot?.directions ?? null,
+            focus: snapshot?.focus ?? null,
+            summary: snapshot?.evidence.summary ?? null,
+          })
           return
         }
-        const messages = await store.listRunMessages(run.id)
         /**
          * 核对出处要用**人说过的话**（分批第 244 批）：候选里 `from` 那段原话必须能在
          * 某一句人的发言里找到，否则标成"对不上"（界面默认不勾）。
          */
-        const humanTexts = (await store.listChatTurns(conversationId)).map((t) => t.userText)
+        const liveHumanTexts = (await store.listChatTurns(conversationId)).map((t) => t.userText)
+        const humanTexts = snapshot
+          ? snapshot.evidence.items.filter((item) => item.source === 'human').map((item) => item.text)
+          : liveHumanTexts
         /**
          * ★ 分批第 248 批：把**这段对话的对象**（标题）也交给解析器——候选正文里出现了
          *   标题里的专名，就标成"只对这次成立"（界面默认不勾）。
          *   使用者两次打回的都是这种：调研 Distilly 的对话里整理出「Distilly 本体就是一个 Skill」。
          */
         // ★ D281：终稿是功能数据（结果摘要）——`messages` 只剩下面 `transcript` 那份全文要用
-        const parsed = parseTidyOutput((await finalTextOf(run.id)) ?? '', humanTexts, [
-          conversation.title,
-          ...humanTexts.slice(0, 1),
-        ])
+        const parsed = parseTidyOutput(
+          (await finalTextOf(run.id)) ?? '',
+          humanTexts,
+          snapshot?.subjectTexts ?? [conversation.title, ...liveHumanTexts.slice(0, 1)],
+          snapshot === null
+            ? {}
+            : { directions: snapshot.directions, evidence: snapshot.evidence.items },
+        )
         /**
          * ★ 分批第 250 批：**已经记过的不必再记一次**（使用者："如果之前这项对话有被保存过，
          *   还可以被重复保存吗？"）。这里逐条比对这条对话那个智能体现有的记忆，比中的标出来
@@ -8444,14 +8598,46 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           dropped: parsed.dropped,
           parsed: parsed.parsed,
           failure: run.failureReason ?? null,
+          directions: snapshot?.directions ?? null,
+          focus: snapshot?.focus ?? null,
+          summary: snapshot?.evidence.summary ?? null,
+        })
+        return
+      }
+
+      if (req.method === 'GET' && tidyRunId === null) {
+        if (!memoryEnabledOf(await store.getAgentById(conversation.agentId))) {
+          sendJson(res, 409, { error: MEMORY_DISABLED_MESSAGE, code: 'memory_disabled' })
+          return
+        }
+        const owner = await store.getAgentById(conversation.agentId)
+        const existing = owner ? await listActiveMemory(store, workspaceId, owner.id) : []
+        const evidence = await collectConversationTidyEvidence(
+          store,
+          await store.listChatTurns(conversationId),
+          existing.length,
+        )
+        sendJson(res, 200, {
+          directions: [...DEFAULT_MEMORY_DIRECTIONS],
+          focusMaxChars: MEMORY_FOCUS_MAX_CHARS,
+          summary: evidence.summary,
         })
         return
       }
 
       if (req.method !== 'POST' || tidyRunId !== null) {
-        sendJson(res, 405, { error: '这个地址只接受 POST（读结果用 GET .../memory-tidy/<runId>）' })
+        sendJson(res, 405, {
+          error: '这个地址只接受 GET 或 POST（读结果用 GET .../memory-tidy/<runId>）',
+        })
         return
       }
+
+      const request = parseMemoryDirectionRequest(await readJsonBody(req))
+      if (!request.ok) {
+        sendJson(res, 400, { error: request.error, code: request.code })
+        return
+      }
+      const { directions, focus } = request.value
 
       /**
        * ★ 分批第 244 批：整理 run 用**平台内置的「记忆整理者」**（使用者要求：
@@ -8491,96 +8677,141 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
 
-      // 已经在分析 ⇒ 直接把那条 run 交回去（重复点两下不该起两条 run，也不该报错）
-      const all = await store.listRuns({ workspaceId, limit: 5_000 })
-      const running = all.items.find(
-        (r) =>
-          r.subject.type === 'memory-tidy' &&
-          r.subject.id === (conversationId as string) &&
-          !isTerminalRunStatus(r.status),
-      )
-      if (running) {
-        sendJson(res, 200, { tidyRunId: running.id, reused: true })
-        return
-      }
+      await withMemoryAnalysisStart(`tidy:${conversationId}`, async () => {
+        const owner = await store.getAgentById(conversation.agentId)
+        const existing = owner ? await listActiveMemory(store, workspaceId, owner.id) : []
 
-      // ── 整段对话（人说的 + 它回的，逐字）──
-      const turns = await store.listChatTurns(conversationId)
-      if (turns.length === 0) {
-        sendJson(res, 400, {
-          error: '这段对话还没有内容可整理（先聊几句再整理）。',
-          code: 'empty_conversation',
-        })
-        return
-      }
-      const tidyTurns = []
-      for (const turn of turns) {
-        let output: string | null = null
-        if (turn.runId) {
-          // ★ D281：每轮的输出就是那条 run 的终稿（结果摘要），不再读流水
-          const text = await finalTextOf(turn.runId)
-          output = text === null || text.trim() === '' ? null : text
+        // 相同参数重复提交 ⇒ 复用；方向和重点不同 ⇒ 不拿旧运行冒充这次请求。
+        const all = await store.listRuns({ workspaceId, limit: 5_000 })
+        const running = all.items.find(
+          (r) =>
+            r.subject.type === 'memory-tidy' &&
+            r.subject.id === (conversationId as string) &&
+            !isTerminalRunStatus(r.status),
+        )
+        if (running) {
+          const snapshot = await readMemoryAnalysisSnapshot(tidyDir, running.id)
+          if (snapshot === null) {
+            sendJson(res, 409, {
+              error: '已有一条旧版分析正在运行，无法确认它的方向和重点；等它完成后再开始。',
+              code: 'memory_analysis_busy',
+            })
+            return
+          }
+          if (!sameMemoryAnalysisRequest(snapshot, directions, focus)) {
+            sendJson(res, 409, {
+              error: '已有一次方向或重点不同的分析在运行；请等它完成，或按它原来的设置查看结果。',
+              code: 'memory_analysis_busy',
+            })
+            return
+          }
+          sendJson(res, 200, {
+            tidyRunId: running.id,
+            reused: true,
+            directions: snapshot.directions,
+            focus: snapshot.focus,
+            summary: snapshot.evidence.summary,
+          })
+          return
         }
-        tidyTurns.push({ seq: turn.seq, userText: turn.userText, output })
-      }
-      const transcript = renderTidyTranscript({
-        title: conversation.title,
-        agentName: agent.name,
-        turns: tidyTurns,
-      })
-      await mkdir(tidyDir, { recursive: true })
-      await writeFile(join(tidyDir, MEMORY_TRANSCRIPT_FILE), transcript.text, 'utf8')
-      /**
-       * ★ 分批第 251 批：**把"它已经记住的"也交给分析 run**。
-       *
-       * 使用者同一段对话整理三次 ⇒ 21 条里三批几乎是同一件事换着说法。根因不是"没查重"，
-       * 而是分析那一轮**只看得到对话**：它每次从头挑一遍，当然挑出同一批。
-       * 机械查重救不了中文改写（实测同义句的 bigram Dice 只有 0.17–0.53，与"完全不同"
-       * 的那一对重合），所以语义判断只能交给它——而它得先知道有什么。
-       */
-      await writeFile(
-        join(tidyDir, MEMORY_EXISTING_MEMORY_FILE),
-        renderExistingMemory(await listActiveMemory(store, workspaceId, agent.id)),
-        'utf8',
-      )
 
-      const newRunId = ulid() as RunId
-      const outcome = await executor.submit({
-        runId: newRunId,
-        kind: 'execute',
-        agentRef: {
-          id: agent.id,
-          name: agent.name,
-          // ★ 2026-11（D111）：快照组装后指令
-          instructions: effectiveInstructions(agent),
-        },
-        /**
-         * ⚠️ **不带技能**：这一轮要读的是 `transcript.md`，不是工作目录里的材料；
-         *    注入技能只会把这些东西一起塞进上下文，对"挑出该记的句子"没有帮助。
-         */
-        skills: [],
-        subject: { type: 'memory-tidy', id: conversationId as string },
-        prompt: buildTidyPrompt(),
-        workDir: tidyDir,
-        limits: { maxTurns: null, timeoutMs: null },
-        // `null` = 这一次明确不自动审（整理不是任务，没有什么可审的）
-        /*
-         * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
-         *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
-         */
-      })
-      if (outcome.kind === 'rejected') {
-        res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
-        sendJson(res, 429, {
-          error: '没有空闲的执行位（同时能跑的 run 有上限），整理没有开始。稍后再试。',
-          code: 'no_capacity',
+        // ── 整段对话（人说的 + 它回的，逐字）──
+        const turns = await store.listChatTurns(conversationId)
+        if (turns.length === 0) {
+          sendJson(res, 400, {
+            error: '这段对话还没有内容可整理（先聊几句再整理）。',
+            code: 'empty_conversation',
+          })
+          return
+        }
+        const tidyTurns = []
+        for (const turn of turns) {
+          let output: string | null = null
+          if (turn.runId) {
+            // ★ D281：每轮的输出就是那条 run 的终稿（结果摘要），不再读流水
+            const text = await finalTextOf(turn.runId)
+            output = text === null || text.trim() === '' ? null : text
+          }
+          tidyTurns.push({ seq: turn.seq, userText: turn.userText, output })
+        }
+        const transcript = renderTidyTranscript({
+          title: conversation.title,
+          agentName: agent.name,
+          turns: tidyTurns,
         })
-        return
-      }
-      sendJson(res, 202, {
-        tidyRunId: newRunId,
-        turns: transcript.included,
-        skipped: transcript.skipped,
+        const evidence = await collectConversationTidyEvidence(store, turns, existing.length)
+        await mkdir(tidyDir, { recursive: true })
+        await writeFile(join(tidyDir, MEMORY_TRANSCRIPT_FILE), transcript.text, 'utf8')
+        await writeFile(
+          join(tidyDir, MEMORY_EVIDENCE_FILE),
+          renderTidyEvidence(evidence, directions, focus),
+          'utf8',
+        )
+        /**
+         * ★ 分批第 251 批：**把"它已经记住的"也交给分析 run**。
+         *
+         * 使用者同一段对话整理三次 ⇒ 21 条里三批几乎是同一件事换着说法。根因不是"没查重"，
+         * 而是分析那一轮**只看得到对话**：它每次从头挑一遍，当然挑出同一批。
+         * 机械查重救不了中文改写（实测同义句的 bigram Dice 只有 0.17–0.53，与"完全不同"
+         * 的那一对重合），所以语义判断只能交给它——而它得先知道有什么。
+         */
+        await writeFile(
+          join(tidyDir, MEMORY_EXISTING_MEMORY_FILE),
+          renderExistingMemory(existing),
+          'utf8',
+        )
+
+        const newRunId = ulid() as RunId
+        await writeMemoryAnalysisSnapshot(tidyDir, newRunId, {
+          version: 1,
+          directions,
+          focus,
+          evidence,
+          subjectTexts: [conversation.title, ...turns.slice(0, 1).map((turn) => turn.userText)].map(
+            redactSecrets,
+          ),
+          createdAt: Date.now(),
+        })
+        const outcome = await executor.submit({
+          runId: newRunId,
+          kind: 'execute',
+          agentRef: {
+            id: agent.id,
+            name: agent.name,
+            // ★ 2026-11（D111）：快照组装后指令
+            instructions: effectiveInstructions(agent),
+          },
+          /**
+           * ⚠️ **不带技能**：这一轮要读的是 `transcript.md`，不是工作目录里的材料；
+           *    注入技能只会把这些东西一起塞进上下文，对"挑出该记的句子"没有帮助。
+           */
+          skills: [],
+          subject: { type: 'memory-tidy', id: conversationId as string },
+          prompt: buildTidyPrompt({ directions, focus }),
+          workDir: tidyDir,
+          limits: { maxTurns: null, timeoutMs: null },
+          // `null` = 这一次明确不自动审（整理不是任务，没有什么可审的）
+          /*
+           * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
+           *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
+           */
+        })
+        if (outcome.kind === 'rejected') {
+          res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
+          sendJson(res, 429, {
+            error: '没有空闲的执行位（同时能跑的 run 有上限），整理没有开始。稍后再试。',
+            code: 'no_capacity',
+          })
+          return
+        }
+        sendJson(res, 202, {
+          tidyRunId: newRunId,
+          turns: transcript.included,
+          skipped: transcript.skipped,
+          directions,
+          focus,
+          summary: evidence.summary,
+        })
       })
       return
     }

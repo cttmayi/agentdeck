@@ -56,6 +56,7 @@ import { WORKFLOW_DRAFT_DIR } from './workflow-maker.ts'
  */
 export const MEMORY_TRANSCRIPT_FILE = 'transcript.md'
 export const MEMORY_EXISTING_MEMORY_FILE = 'existing-memory.md'
+export const MEMORY_EVIDENCE_FILE = 'evidence.md'
 
 /*
  * ⚠️ D333：这里原来还有 `DRAFT_MATERIAL_DIR = 'material'` 与 `DRAFT_ARTIFACT_DIR = 'skill'`
@@ -133,7 +134,7 @@ export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
     id: 'memory-tidy',
     member: 'memory-tidy',
     startFrom: { page: 'chat', where: '「整理记忆」' },
-    material: [MEMORY_TRANSCRIPT_FILE, MEMORY_EXISTING_MEMORY_FILE],
+    material: [MEMORY_TRANSCRIPT_FILE, MEMORY_EVIDENCE_FILE, MEMORY_EXISTING_MEMORY_FILE],
     // 产出**不落文件**：候选是回复正文里的 JSON 数组（平台解析后逐条给人勾）。
     produce: null,
     note: '产出是回复正文里的 JSON 数组；平台解析后逐条给人勾选。',

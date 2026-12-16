@@ -20,6 +20,7 @@ import {
 import type { MemoryEntry, MemoryEntryId, WorkspaceId, AgentId } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
 import { deliveredText } from './testing/delivered.ts'
+import { MEMORY_FOCUS_MAX_CHARS } from './memory-tidy.ts'
 
 /**
  * 智能体记忆（分批第 240 批）。
@@ -873,6 +874,382 @@ describe('「整理成记忆」：真的分析整段对话（分批第 243 批�
       assert.equal(after.memory.length, 1, '只有"有出处"的那一条被交上去')
       assert.equal(after.memory[0]?.evidence, tidyRunId, '出处记的是这次整理那条 run')
     } finally {
+      await d.close()
+      await cleanup(dir)
+    }
+  })
+
+  test('★★★ 方向与重点进入真实分析；证据、快照先脱敏；并发提交只起一条 run', async () => {
+    const dir = await makeTempDir('memory-tidy-directions-e2e')
+    const secret = 'sk-ant-api03-DDDDBBBBCCCCDDDDEEEEFFFFGGGG'
+    const humanText = `部署用 ${secret}，汇报先给结论`
+    const prompts: string[] = []
+    const analysisWorkDirs: string[] = []
+    const releases: Array<() => void> = []
+    let markTidyEntered!: () => void
+    let markConsolidateEntered!: () => void
+    const tidyEntered = new Promise<void>((resolve) => {
+      markTidyEntered = resolve
+    })
+    const consolidateEntered = new Promise<void>((resolve) => {
+      markConsolidateEntered = resolve
+    })
+
+    const d = await startDaemon({
+      dataDir: dir,
+      port: 0,
+      fsync: false,
+      backend: {
+        key: 'claude',
+        protocol: 'stream-json',
+        rejectDetectable: true,
+        async probe() {
+          return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
+        },
+        async execute(opts: { prompt?: string; systemPrompt?: string | null; workDir?: string }) {
+          const workDir = opts.workDir ?? ''
+          const workDirName = workDir.split(/[\\/]/).at(-1) ?? ''
+          prompts.push(deliveredText(opts as never))
+          const { AsyncQueue } = await import('@agentdeck/agent-core')
+          const queue = new AsyncQueue<never>()
+          const isTidy = workDirName.startsWith('memory-tidy-')
+          const isConsolidate = workDirName.startsWith('memory-consolidate-')
+          if (isTidy || isConsolidate) {
+            analysisWorkDirs.push(workDir)
+            if (isTidy) markTidyEntered()
+            else markConsolidateEntered()
+            const output = isTidy
+              ? JSON.stringify([
+                  {
+                    kind: 'lesson',
+                    text: '共享状态只能有一个写入者',
+                    source: 'doc',
+                    quote: '共享状态只能有一个写入者',
+                    evidence: 'D1',
+                  },
+                ])
+              : '[]'
+            queue.push({ type: 'text', content: output } as never)
+            queue.close()
+            const result = new Promise<never>((resolve) => {
+              releases.push(() =>
+                resolve({
+                  status: 'completed',
+                  output,
+                  durationMs: 1,
+                  sessionId: isTidy ? 'tidy-directions' : 'consolidate-directions',
+                  usage: {
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    costUsdMicros: 0,
+                    costSource: 'provider',
+                  },
+                  exitCode: 0,
+                } as never),
+              )
+            })
+            return {
+              messages: queue,
+              result,
+              async cancel() {
+                queue.close()
+              },
+              lastActivityAt: () => Date.now(),
+            }
+          }
+
+          queue.push({ type: 'status', content: '会话已启动' } as never)
+          queue.push({
+            type: 'tool_use',
+            tool: 'Read',
+            content: '调用工具 Read',
+            input: { file_path: 'docs/concurrency.md' },
+          } as never)
+          queue.push({
+            type: 'tool_result',
+            tool: null,
+            content: '共享状态只能有一个写入者',
+            output: '共享状态只能有一个写入者',
+            outputTruncated: false,
+          } as never)
+          queue.push({
+            type: 'tool_use',
+            tool: 'Bash',
+            content: '调用工具 Bash',
+            input: { command: 'pnpm test' },
+          } as never)
+          queue.push({
+            type: 'tool_result',
+            tool: null,
+            content: 'tests passed',
+            output: 'tests passed',
+            outputTruncated: false,
+          } as never)
+          queue.push({ type: 'text', content: '我会先给结论。' } as never)
+          queue.close()
+          return {
+            messages: queue,
+            result: Promise.resolve({
+              status: 'completed',
+              output: '我会先给结论。',
+              durationMs: 1,
+              sessionId: 'chat-before-tidy',
+              usage: { inputTokens: 0, outputTokens: 0, costUsdMicros: 0, costSource: 'provider' },
+              exitCode: 0,
+            } as never),
+            async cancel() {
+              queue.close()
+            },
+            lastActivityAt: () => Date.now(),
+          }
+        },
+      } as never,
+      onWarn: () => {},
+    })
+    try {
+      const waitFor = async (check: () => Promise<boolean>, what: string): Promise<void> => {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          if (await check()) return
+          if (Date.now() > deadline) throw new Error(`等待超时：${what}`)
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+      }
+      const terminal = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
+      const runOf = async (runId: string): Promise<{ status: string; workDir: string }> =>
+        (await (await fetch(`${d.url}/api/runs/${runId}`)).json()) as {
+          status: string
+          workDir: string
+        }
+      const waitRun = async (runId: string): Promise<{ status: string; workDir: string }> => {
+        await waitFor(async () => terminal.has((await runOf(runId)).status), `run ${runId}`)
+        return runOf(runId)
+      }
+
+      const created = await fetch(`${d.url}/api/agents`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: '方向验收执行者',
+          instructions: '你是干活的',
+          memoryEnabled: true,
+        }),
+      })
+      const agent = (await created.json()) as { id: string }
+      const conv = await fetch(`${d.url}/api/conversations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agentId: agent.id, text: humanText }),
+      })
+      assert.equal(conv.status, 201, await conv.clone().text())
+      const conversation = (await conv.json()) as { conversation: { id: string } }
+      const conversationId = conversation.conversation.id
+      await waitFor(async () => {
+        const { runs } = (await (await fetch(`${d.url}/api/runs`)).json()) as {
+          runs: Array<{ status: string }>
+        }
+        return runs.length > 0 && runs.every((run) => terminal.has(run.status))
+      }, '第一轮对话结束')
+
+      const tidyUrl = `${d.url}/api/conversations/${conversationId}/memory-tidy`
+      const preflight = await fetch(tidyUrl)
+      assert.equal(preflight.status, 200)
+      assert.deepEqual(await preflight.json(), {
+        directions: ['human', 'correction', 'doc'],
+        focusMaxChars: MEMORY_FOCUS_MAX_CHARS,
+        summary: {
+          humanMessages: 1,
+          docSources: 1,
+          docSegments: 1,
+          practiceEvents: 1,
+          failures: 0,
+          missingOriginal: 0,
+          truncated: 0,
+          existingMemory: 0,
+          omitted: 0,
+        },
+      })
+
+      for (const [body, code] of [
+        [{ directions: [] }, 'directions_required'],
+        [{ directions: ['unknown'] }, 'directions_invalid'],
+        [{ focus: 'x'.repeat(MEMORY_FOCUS_MAX_CHARS + 1) }, 'focus_too_long'],
+      ] as const) {
+        const bad = await fetch(tidyUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        assert.equal(bad.status, 400, JSON.stringify(body))
+        assert.equal(((await bad.json()) as { code: string }).code, code)
+      }
+
+      const directionBody = JSON.stringify({
+        directions: ['doc', 'success', 'refresh'],
+        focus: `并发安全 ${secret}`,
+      })
+      const [first, second] = await Promise.all([
+        fetch(tidyUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: directionBody,
+        }),
+        fetch(tidyUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: directionBody,
+        }),
+      ])
+      assert.deepEqual([first.status, second.status].sort(), [200, 202])
+      const firstBody = (await first.json()) as {
+        tidyRunId: string
+        reused?: boolean
+        directions: string[]
+        focus: string | null
+        summary: Record<string, number>
+      }
+      const secondBody = (await second.json()) as typeof firstBody
+      assert.equal(firstBody.tidyRunId, secondBody.tidyRunId, '同参数并发提交复用同一条 run')
+      assert.equal([firstBody, secondBody].filter((item) => item.reused === true).length, 1)
+      const tidyRunId = firstBody.tidyRunId
+      const expectedFocus = firstBody.focus
+      assert.ok(expectedFocus !== null)
+      assert.match(expectedFocus, /并发安全/)
+      assert.equal(expectedFocus.includes(secret), false)
+      for (const item of [firstBody, secondBody]) {
+        assert.deepEqual(item.directions, ['doc', 'success', 'refresh'])
+        assert.equal(item.focus, expectedFocus)
+        assert.equal(item.summary.docSources, 1)
+        assert.equal(item.summary.practiceEvents, 1)
+      }
+      await tidyEntered
+
+      const conflict = await fetch(tidyUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ directions: ['human'] }),
+      })
+      assert.equal(conflict.status, 409)
+      assert.equal(((await conflict.json()) as { code: string }).code, 'memory_analysis_busy')
+
+      const poll = (await (await fetch(`${tidyUrl}/${tidyRunId}`)).json()) as {
+        candidates: unknown
+        directions: string[]
+        focus: string | null
+        summary: Record<string, number>
+      }
+      assert.equal(poll.candidates, null)
+      assert.deepEqual(poll.directions, ['doc', 'success', 'refresh'])
+      assert.equal(poll.focus, expectedFocus)
+      assert.equal(poll.summary.docSources, 1)
+
+      const runDetail = await runOf(tidyRunId)
+      const evidence = await readFile(`${runDetail.workDir}/evidence.md`, 'utf8')
+      assert.match(evidence, /source="doc"/)
+      assert.match(evidence, /source="practice"/)
+      assert.doesNotMatch(evidence, /汇报先给结论/, '未选 human 方向时不把人的发言带入证据文件')
+      assert.match(evidence, /凭据已隐去/)
+      assert.equal(evidence.includes(secret), false)
+      const transcript = await readFile(`${runDetail.workDir}/transcript.md`, 'utf8')
+      assert.equal(transcript.includes(secret), false, 'transcript 的标题与人的发言都先脱敏')
+      const snapshotRaw = await readFile(
+        `${runDetail.workDir}/memory-analysis-${tidyRunId}.json`,
+        'utf8',
+      )
+      assert.equal(snapshotRaw.includes(secret), false, '运行快照不能留下标题或重点里的凭据')
+      assert.match(snapshotRaw, /凭据已隐去/)
+
+      const tidyPrompt = prompts.find((prompt) => prompt.includes('本轮方向：'))
+      assert.ok(tidyPrompt, '分析 run 真的收到了任务书')
+      assert.match(tidyPrompt, /从资料学到的通用方法/)
+      assert.match(tidyPrompt, /从成功任务总结的做法/)
+      assert.match(tidyPrompt, /检查旧记忆是否要改/)
+      assert.equal(tidyPrompt.includes(secret), false)
+      assert.match(tidyPrompt, /凭据已隐去/)
+
+      assert.equal(
+        analysisWorkDirs.filter(
+          (path) => (path.split(/[\\/]/).at(-1) ?? '').startsWith('memory-tidy-'),
+        ).length,
+        1,
+      )
+      assert.equal(releases.length, 1)
+      releases.shift()!()
+      await waitRun(tidyRunId)
+      const answer = (await (await fetch(`${tidyUrl}/${tidyRunId}`)).json()) as {
+        parsed: boolean
+        candidates: Array<{ source: string; grounded: boolean }>
+        directions: string[]
+        focus: string | null
+      }
+      assert.equal(answer.parsed, true)
+      assert.deepEqual(answer.candidates.map((candidate) => [candidate.source, candidate.grounded]), [
+        ['doc', true],
+      ])
+      assert.deepEqual(answer.directions, ['doc', 'success', 'refresh'])
+      assert.equal(answer.focus, expectedFocus)
+
+      for (const text of ['汇报先给结论', '文章先给结论']) {
+        const added = await fetch(`${d.url}/api/agents/${agent.id}/memory`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'preference', text }),
+        })
+        assert.equal(added.status, 201, await added.clone().text())
+      }
+
+      const consolidateUrl = `${d.url}/api/agents/${agent.id}/memory-consolidate`
+      const [consolidateFirst, consolidateSecond] = await Promise.all([
+        fetch(consolidateUrl, { method: 'POST' }),
+        fetch(consolidateUrl, { method: 'POST' }),
+      ])
+      assert.deepEqual(
+        [consolidateFirst.status, consolidateSecond.status].sort(),
+        [200, 202],
+      )
+      const consolidateA = (await consolidateFirst.json()) as {
+        consolidateRunId: string
+        reused?: boolean
+      }
+      const consolidateB = (await consolidateSecond.json()) as typeof consolidateA
+      assert.equal(consolidateA.consolidateRunId, consolidateB.consolidateRunId)
+      assert.equal(
+        [consolidateA, consolidateB].filter((item) => item.reused === true).length,
+        1,
+      )
+      const consolidateRunId = consolidateA.consolidateRunId
+      await consolidateEntered
+      assert.equal(
+        analysisWorkDirs.filter(
+          (path) => (path.split(/[\\/]/).at(-1) ?? '').startsWith('memory-consolidate-'),
+        ).length,
+        1,
+      )
+      const consolidateDetail = await runOf(consolidateRunId)
+      const consolidateSnapshot = JSON.parse(
+        await readFile(
+          `${consolidateDetail.workDir}/memory-analysis-${consolidateRunId}.json`,
+          'utf8',
+        ),
+      ) as {
+        directions: string[]
+        focus: string | null
+        evidence: { summary: { existingMemory: number } }
+      }
+      assert.deepEqual(consolidateSnapshot.directions, ['refresh'])
+      assert.equal(consolidateSnapshot.focus, null)
+      assert.equal(consolidateSnapshot.evidence.summary.existingMemory, 2)
+      const consolidatePoll = (await (
+        await fetch(`${consolidateUrl}/${consolidateRunId}`)
+      ).json()) as { directions: string[]; focus: string | null }
+      assert.deepEqual(consolidatePoll.directions, ['refresh'])
+      assert.equal(consolidatePoll.focus, null)
+
+      assert.equal(releases.length, 1)
+      releases.shift()!()
+      await waitRun(consolidateRunId)
+    } finally {
+      for (const release of releases.splice(0)) release()
       await d.close()
       await cleanup(dir)
     }

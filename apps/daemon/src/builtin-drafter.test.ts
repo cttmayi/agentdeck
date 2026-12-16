@@ -41,6 +41,7 @@ import {
   ensureBuiltinMemoryTidy,
   MEMORY_TIDY_INSTRUCTIONS_BODY,
   MEMORY_TIDY_INSTRUCTIONS_V1,
+  MEMORY_TIDY_INSTRUCTIONS_V4,
   MEMORY_TIDY_NAME,
 } from './builtin-drafter.ts'
 import { loadSlotTable, platformMemberOf, saveSlotTable } from './platform-slots.ts'
@@ -431,6 +432,42 @@ describe('ensureBuiltinMemoryTidy：建 / 幂等 / 自愈', () => {
     const after = (await tidyOf(WS_OLD))!
     assert.equal(after.instructions, MEMORY_TIDY_INSTRUCTIONS_BODY, '升级成当前默认')
     assert.match(after.instructions, /要泛化/)
+  })
+
+  test('★★★ 上一版（V4，只认人的原话）默认指令也升级到多来源版本', async () => {
+    const WS_V4 = wsId('ws-memory-tidy-v4')
+    await ensureTestWorkspace(store, WS_V4)
+    await ensureBuiltinMemoryTidy(store, WS_V4)
+    const found = (await tidyOf(WS_V4))!
+    await store.insertAgent({
+      ...found,
+      instructions: MEMORY_TIDY_INSTRUCTIONS_V4,
+      instructionsAssembled: true,
+      updatedAt: Date.now(),
+    })
+    const result = await ensureBuiltinMemoryTidy(store, WS_V4)
+    assert.equal(result.action, 'healed')
+    const after = (await tidyOf(WS_V4))!
+    assert.equal(after.instructions, MEMORY_TIDY_INSTRUCTIONS_BODY)
+    assert.match(after.instructions, /source: "doc"/)
+  })
+
+  test('★★ 用户在 V4 上自己改过 ⇒ 不把多来源版本覆盖上去', async () => {
+    const WS_V4_MINE = wsId('ws-memory-tidy-v4-mine')
+    await ensureTestWorkspace(store, WS_V4_MINE)
+    await ensureBuiltinMemoryTidy(store, WS_V4_MINE)
+    const found = (await tidyOf(WS_V4_MINE))!
+    const customized = `${MEMORY_TIDY_INSTRUCTIONS_V4}\n\n（我自己加的规则：只记录确认过的资料）`
+    await store.insertAgent({
+      ...found,
+      instructions: customized,
+      instructionsAssembled: true,
+      updatedAt: Date.now(),
+    })
+    const result = await ensureBuiltinMemoryTidy(store, WS_V4_MINE)
+    assert.equal(result.action, 'left-alone')
+    const after = (await tidyOf(WS_V4_MINE))!
+    assert.equal(after.instructions, customized)
   })
 
   test('★★ 但**使用者自己写的**指令绝不升级（判据是"逐字等于历史默认"）', async () => {

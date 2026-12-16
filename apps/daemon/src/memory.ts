@@ -584,7 +584,10 @@ export async function recordMemoryUse(
  *    判定只看"像不像一串真的密钥"。
  */
 const SECRET_PATTERNS: Array<{ what: string; re: RegExp }> = [
-  { what: '私钥', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  {
+    what: '私钥',
+    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
+  },
   // OpenAI / Anthropic 风格的 key、GitHub token、Slack token、AWS key id
   { what: 'API key', re: /\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}/ },
   { what: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{20,}/ },
@@ -604,4 +607,20 @@ export function looksLikeSecret(text: string): string | null {
     if (re.test(text)) return what
   }
   return null
+}
+
+/**
+ * 把已经识别出的凭据替换成可读占位符。
+ *
+ * `looksLikeSecret` 只回答"有没有"；整理记忆还会把证据写进工作目录和运行快照，所以
+ * 这些中间材料也不能留下原值。这里复用同一份模式表，避免"写入时认得、落盘时漏掉"
+ * 两套规则漂移。
+ */
+export function redactSecrets(text: string): string {
+  let out = text
+  for (const { what, re } of SECRET_PATTERNS) {
+    const global = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)
+    out = out.replace(global, `[凭据已隐去：${what}]`)
+  }
+  return out
 }

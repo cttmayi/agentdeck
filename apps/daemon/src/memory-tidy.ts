@@ -1,5 +1,5 @@
-import type { MemoryEntry, MemoryKind } from '@agentdeck/protocol'
-import { MEMORY_TEXT_MAX, looksLikeSecret } from './memory.ts'
+import type { MemoryEntry, MemoryKind, RunMessage } from '@agentdeck/protocol'
+import { MEMORY_TEXT_MAX, looksLikeSecret, redactSecrets } from './memory.ts'
 
 /** 记忆类型的显示名（写进 `existing-memory.md` 给人/给模型看；与界面上的词一致）。 */
 const MEMORY_KIND_LABEL: Record<MemoryKind, string> = {
@@ -36,6 +36,451 @@ const MEMORY_KIND_LABEL: Record<MemoryKind, string> = {
 export const TIDY_TRANSCRIPT_MAX_CHARS = 30_000
 /** 一次最多收多少条候选（与每轮注入的预算同一量级：太多等于没挑）。 */
 export const TIDY_MAX_CANDIDATES = 12
+/** 一次整理最多保留多少条可核对证据；超出会如实记在 summary.omitted 里。 */
+export const TIDY_EVIDENCE_MAX_ITEMS = 240
+export const TIDY_EVIDENCE_ITEM_MAX_CHARS = 8_000
+export const MEMORY_FOCUS_MAX_CHARS = 200
+
+export const MEMORY_DIRECTIONS = ['human', 'correction', 'doc', 'success', 'refresh'] as const
+export type MemoryDirection = (typeof MEMORY_DIRECTIONS)[number]
+export const DEFAULT_MEMORY_DIRECTIONS: readonly MemoryDirection[] = ['human', 'correction', 'doc']
+
+export type MemoryEvidenceSource = 'human' | 'doc' | 'practice'
+
+export interface MemoryEvidenceItem {
+  id: string
+  source: MemoryEvidenceSource
+  /** 给人看的位置名，例如「你说 · 第 2 轮」或「Read · src/app.ts」。 */
+  label: string
+  /** 文件路径 / URL / 工具名；没有时为 null。 */
+  locator: string | null
+  /** 平台真正交给分析者的原文（可能因上限截断）。 */
+  text: string
+  turnSeq: number | null
+  messageSeq: number | null
+  tool: string | null
+  truncated: boolean
+}
+
+export interface TidyEvidenceSummary {
+  humanMessages: number
+  docSources: number
+  docSegments: number
+  practiceEvents: number
+  failures: number
+  missingOriginal: number
+  truncated: number
+  existingMemory: number
+  omitted: number
+}
+
+export interface TidyEvidenceSnapshot {
+  items: MemoryEvidenceItem[]
+  summary: TidyEvidenceSummary
+}
+
+export interface TidyEvidenceCitation {
+  id: string
+  label: string
+  locator: string | null
+  quote: string
+  truncated: boolean
+}
+
+export interface TidyEvidenceTurn {
+  seq: number
+  userText: string
+  messages: readonly RunMessage[]
+}
+
+export interface MemoryAnalysisSnapshot {
+  version: 1
+  directions: MemoryDirection[]
+  focus: string | null
+  evidence: TidyEvidenceSnapshot
+  subjectTexts: string[]
+  createdAt: number
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+/** 读取某次分析自己保存的参数与证据；文件损坏时返回 null，由调用方决定是否兼容旧结果。 */
+export function parseMemoryAnalysisSnapshot(raw: unknown): MemoryAnalysisSnapshot | null {
+  const record = recordOf(raw)
+  if (record === null || record.version !== 1) return null
+  const request = parseMemoryDirectionRequest(record, [])
+  if (!request.ok || request.value.directions.length === 0) return null
+  const evidenceRecord = recordOf(record.evidence)
+  const summaryRecord = recordOf(evidenceRecord?.summary)
+  if (evidenceRecord === null || summaryRecord === null || !Array.isArray(evidenceRecord.items)) return null
+  const requiredCounts = [
+    'humanMessages',
+    'docSources',
+    'docSegments',
+    'practiceEvents',
+    'failures',
+    'missingOriginal',
+    'truncated',
+    'existingMemory',
+    'omitted',
+  ] as const
+  if (!requiredCounts.every((key) => nonnegativeInteger(summaryRecord[key]))) return null
+  const items: MemoryEvidenceItem[] = []
+  for (const rawItem of evidenceRecord.items) {
+    const item = recordOf(rawItem)
+    if (
+      item === null ||
+      typeof item.id !== 'string' ||
+      !['human', 'doc', 'practice'].includes(String(item.source)) ||
+      typeof item.label !== 'string' ||
+      !(item.locator === null || typeof item.locator === 'string') ||
+      typeof item.text !== 'string' ||
+      !(item.turnSeq === null || nonnegativeInteger(item.turnSeq)) ||
+      !(item.messageSeq === null || nonnegativeInteger(item.messageSeq)) ||
+      !(item.tool === null || typeof item.tool === 'string') ||
+      typeof item.truncated !== 'boolean'
+    ) {
+      return null
+    }
+    items.push({
+      id: item.id,
+      source: item.source as MemoryEvidenceSource,
+      label: redactSecrets(item.label),
+      locator: item.locator === null ? null : redactSecrets(item.locator),
+      text: redactSecrets(item.text),
+      turnSeq: item.turnSeq,
+      messageSeq: item.messageSeq,
+      tool: item.tool,
+      truncated: item.truncated,
+    })
+  }
+  if (
+    !Array.isArray(record.subjectTexts) ||
+    !record.subjectTexts.every((value): value is string => typeof value === 'string') ||
+    typeof record.createdAt !== 'number' ||
+    !Number.isFinite(record.createdAt)
+  ) {
+    return null
+  }
+  return {
+    version: 1,
+    directions: request.value.directions,
+    focus: request.value.focus,
+    evidence: {
+      items,
+      summary: {
+        humanMessages: summaryRecord.humanMessages as number,
+        docSources: summaryRecord.docSources as number,
+        docSegments: summaryRecord.docSegments as number,
+        practiceEvents: summaryRecord.practiceEvents as number,
+        failures: summaryRecord.failures as number,
+        missingOriginal: summaryRecord.missingOriginal as number,
+        truncated: summaryRecord.truncated as number,
+        existingMemory: summaryRecord.existingMemory as number,
+        omitted: summaryRecord.omitted as number,
+      },
+    },
+    subjectTexts: record.subjectTexts.map(redactSecrets),
+    createdAt: record.createdAt,
+  }
+}
+
+export type MemoryDirectionRequest = {
+  directions: MemoryDirection[]
+  focus: string | null
+}
+
+export type MemoryDirectionRequestResult =
+  | { ok: true; value: MemoryDirectionRequest }
+  | { ok: false; code: string; error: string }
+
+/** 校验开始分析时的方向与重点。服务端重新算证据，这些字段只决定本轮关注范围。 */
+export function parseMemoryDirectionRequest(
+  raw: unknown,
+  fallback: readonly MemoryDirection[] = DEFAULT_MEMORY_DIRECTIONS,
+): MemoryDirectionRequestResult {
+  const body = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const rawDirections = body.directions
+  let directions: MemoryDirection[]
+  if (rawDirections === undefined) {
+    directions = [...fallback]
+  } else {
+    if (!Array.isArray(rawDirections) || rawDirections.length === 0) {
+      return { ok: false, code: 'directions_required', error: '至少选择一个想留下的方向。' }
+    }
+    const picked = new Set<MemoryDirection>()
+    for (const value of rawDirections) {
+      if (typeof value !== 'string' || !MEMORY_DIRECTIONS.includes(value as MemoryDirection)) {
+        return { ok: false, code: 'directions_invalid', error: '方向里有不认识的选项。' }
+      }
+      picked.add(value as MemoryDirection)
+    }
+    directions = MEMORY_DIRECTIONS.filter((value) => picked.has(value))
+  }
+
+  const rawFocus = body.focus
+  let focus: string | null = null
+  if (rawFocus !== undefined && rawFocus !== null) {
+    if (typeof rawFocus !== 'string') {
+      return { ok: false, code: 'focus_invalid', error: '本次重点必须是文字。' }
+    }
+    const trimmed = rawFocus.trim()
+    if (trimmed.length > MEMORY_FOCUS_MAX_CHARS) {
+      return {
+        ok: false,
+        code: 'focus_too_long',
+        error: `本次重点最多 ${String(MEMORY_FOCUS_MAX_CHARS)} 字。`,
+      }
+    }
+    focus = trimmed === '' ? null : redactSecrets(trimmed)
+  }
+  return { ok: true, value: { directions, focus } }
+}
+
+function stringField(record: Record<string, unknown> | null, keys: readonly string[]): string | null {
+  if (record === null) return null
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return null
+}
+
+function documentLocator(tool: string | null, input: Record<string, unknown> | null): string | null {
+  if (tool === null || !/(read|fetch|open|view)/i.test(tool)) return null
+  const locator = stringField(input, ['file_path', 'filePath', 'path', 'url', 'uri', 'target'])
+  return locator === null ? null : redactSecrets(locator)
+}
+
+function trimEvidenceText(text: string): { text: string; truncated: boolean } {
+  if (text.length <= TIDY_EVIDENCE_ITEM_MAX_CHARS) return { text, truncated: false }
+  return { text: text.slice(0, TIDY_EVIDENCE_ITEM_MAX_CHARS), truncated: true }
+}
+
+/** 只从实际 run 消息里收证据；智能体的最终回答刻意不进入资料或实践证据。 */
+export function buildTidyEvidence(
+  turns: readonly TidyEvidenceTurn[],
+  existingMemory = 0,
+): TidyEvidenceSnapshot {
+  const items: MemoryEvidenceItem[] = []
+  let nextHuman = 1
+  let nextDoc = 1
+  let nextPractice = 1
+  let omitted = 0
+  let humanMessages = 0
+  let docSegments = 0
+  let practiceEvents = 0
+  let failures = 0
+  let missingOriginal = 0
+  let truncated = 0
+  const docSources = new Set<string>()
+
+  const add = (item: MemoryEvidenceItem): void => {
+    if (items.length >= TIDY_EVIDENCE_MAX_ITEMS) {
+      omitted += 1
+      return
+    }
+    items.push(item)
+  }
+
+  for (const turn of turns) {
+    const human = redactSecrets(turn.userText).trim()
+    if (human !== '') {
+      humanMessages += 1
+      const clipped = trimEvidenceText(human)
+      if (clipped.truncated) truncated += 1
+      add({
+        id: `H${String(nextHuman++)}`,
+        source: 'human',
+        label: `你说 · 第 ${String(turn.seq)} 轮`,
+        locator: null,
+        text: clipped.text,
+        turnSeq: turn.seq,
+        messageSeq: null,
+        tool: null,
+        truncated: clipped.truncated,
+      })
+    }
+
+    const pending: Array<{ tool: string | null; input: Record<string, unknown> | null }> = []
+    for (const message of turn.messages) {
+      if (message.type === 'tool_use') {
+        pending.push({ tool: message.tool, input: message.input })
+        continue
+      }
+      if (message.type === 'tool_result') {
+        const index = pending.findIndex((entry) => message.tool === null || entry.tool === message.tool)
+        const use = index >= 0 ? pending.splice(index, 1)[0] : undefined
+        const tool = message.tool ?? use?.tool ?? null
+        const input = use?.input ?? null
+        const locator = documentLocator(tool, input)
+        const raw = redactSecrets(message.output?.trim() ? message.output : message.content).trim()
+        if (locator !== null) {
+          if (raw === '') {
+            missingOriginal += 1
+            continue
+          }
+          docSegments += 1
+          docSources.add(locator)
+          const clipped = trimEvidenceText(raw)
+          const isTruncated = message.outputTruncated || clipped.truncated
+          if (isTruncated) truncated += 1
+          add({
+            id: `D${String(nextDoc++)}`,
+            source: 'doc',
+            label: `${tool ?? '读取'} · ${locator}`,
+            locator,
+            text: clipped.text,
+            turnSeq: turn.seq,
+            messageSeq: message.seq,
+            tool,
+            truncated: isTruncated,
+          })
+          continue
+        }
+        if (raw === '' && input === null) continue
+        practiceEvents += 1
+        const inputText = input === null ? '（无）' : redactSecrets(JSON.stringify(input))
+        const combined = trimEvidenceText(
+          `工具：${tool ?? '未知'}\n入参：${inputText}\n结果：\n${raw || '（空）'}`,
+        )
+        if (message.outputTruncated || combined.truncated) truncated += 1
+        add({
+          id: `P${String(nextPractice++)}`,
+          source: 'practice',
+          label: `执行 · 第 ${String(turn.seq)} 轮${tool === null ? '' : ` · ${tool}`}`,
+          locator: tool,
+          text: combined.text,
+          turnSeq: turn.seq,
+          messageSeq: message.seq,
+          tool,
+          truncated: message.outputTruncated || combined.truncated,
+        })
+        continue
+      }
+      if (message.type === 'error') {
+        const raw = redactSecrets(message.content).trim()
+        if (raw === '') continue
+        failures += 1
+        practiceEvents += 1
+        const clipped = trimEvidenceText(raw)
+        if (clipped.truncated) truncated += 1
+        add({
+          id: `P${String(nextPractice++)}`,
+          source: 'practice',
+          label: `执行失败 · 第 ${String(turn.seq)} 轮`,
+          locator: null,
+          text: clipped.text,
+          turnSeq: turn.seq,
+          messageSeq: message.seq,
+          tool: message.tool,
+          truncated: clipped.truncated,
+        })
+      }
+    }
+    for (const entry of pending) {
+      if (documentLocator(entry.tool, entry.input) !== null) missingOriginal += 1
+    }
+  }
+
+  return {
+    items,
+    summary: {
+      humanMessages,
+      docSources: docSources.size,
+      docSegments,
+      practiceEvents,
+      failures,
+      missingOriginal,
+      truncated,
+      existingMemory,
+      omitted,
+    },
+  }
+}
+
+const DIRECTION_LABEL: Record<MemoryDirection, string> = {
+  human: '我的长期习惯和约定',
+  correction: '被纠正后学到的做法',
+  doc: '从资料学到的通用方法',
+  success: '从成功任务总结的做法',
+  refresh: '检查旧记忆是否要改',
+}
+
+function sourcesAllowedBy(directions: readonly MemoryDirection[]): Set<MemoryEvidenceSource> {
+  const out = new Set<MemoryEvidenceSource>()
+  for (const direction of directions) {
+    if (direction === 'human') out.add('human')
+    if (direction === 'correction') {
+      out.add('human')
+      out.add('practice')
+    }
+    if (direction === 'doc') out.add('doc')
+    if (direction === 'success') out.add('practice')
+  }
+  return out
+}
+
+/** 把本轮真正可核对的证据写成文件；没列出的东西不能靠最终回答补成“已验证”。 */
+export function renderTidyEvidence(
+  evidence: TidyEvidenceSnapshot,
+  directions: readonly MemoryDirection[],
+  focus: string | null,
+): string {
+  const allowed = sourcesAllowedBy(directions)
+  const safeFocus = focus === null ? null : redactSecrets(focus)
+  const lines = [
+    '# 可核对的证据',
+    '',
+    `本轮方向：${directions.map((d) => DIRECTION_LABEL[d]).join('、')}`,
+    `本次重点：${safeFocus ?? '（未填写）'}`,
+    '',
+    '只有下面列出的原文能支撑候选。`transcript.md` 里智能体的最终回答不是资料原文，也不是执行记录。',
+    '重点只决定先看什么，不能扩大来源、放宽引用或代替证据。',
+    '',
+  ]
+  if (directions.includes('refresh')) {
+    lines.push(
+      directions.length === 1
+        ? '本轮只选了「检查旧记忆是否要改」：只能给替换、合并或忘掉的建议，不新增记忆。'
+        : '本轮选了「检查旧记忆是否要改」：除其它已选方向允许的新增候选外，还可以给旧记忆的替换、合并或忘掉建议。',
+      '',
+    )
+  }
+  if (directions.includes('doc') && !evidence.items.some((item) => item.source === 'doc')) {
+    lines.push('本轮没有实际工具读到的资料原文，因此不能给 `source: \"doc\"` 的候选。', '')
+  }
+  if (
+    (directions.includes('correction') || directions.includes('success')) &&
+    !evidence.items.some((item) => item.source === 'practice')
+  ) {
+    lines.push('本轮没有可核对的执行记录，因此不能给 `source: \"practice\"` 的候选。', '')
+  }
+
+  for (const item of evidence.items) {
+    if (!allowed.has(item.source)) continue
+    lines.push(
+      `## ${item.id} · ${redactSecrets(item.label)}${item.truncated ? '（已截断）' : ''}`,
+      '',
+      `<evidence id="${item.id}" source="${item.source}">`,
+      redactSecrets(item.text),
+      '</evidence>',
+      '',
+    )
+  }
+  if (evidence.summary.omitted > 0) {
+    lines.push(`> 另有 ${String(evidence.summary.omitted)} 条证据超过本次文件上限，未被列入。`, '')
+  }
+  return lines.join('\n')
+}
 
 export type TidyTurn = {
   seq: number
@@ -56,16 +501,18 @@ export function renderTidyTranscript(input: {
   agentName: string
   turns: readonly TidyTurn[]
 }): { text: string; included: number; skipped: number } {
+  const title = redactSecrets(input.title)
+  const agentName = redactSecrets(input.agentName)
   const header = [
-    `# 对话：${input.title}`,
+    `# 对话：${title}`,
     '',
-    `和「${input.agentName}」的一段对话，共 ${input.turns.length} 轮。`,
+    `和「${agentName}」的一段对话，共 ${input.turns.length} 轮。`,
     '',
   ].join('\n')
 
   const render = (turn: TidyTurn): string => {
-    const mine = turn.userText.trim()
-    const theirs = (turn.output ?? '').trim()
+    const mine = redactSecrets(turn.userText).trim()
+    const theirs = redactSecrets(turn.output ?? '').trim()
     return [
       `## 第 ${turn.seq} 轮`,
       '',
@@ -149,14 +596,14 @@ export function renderExistingMemory(entries: readonly MemoryEntry[]): string {
     return lines.join('\n')
   }
   for (const e of alive) {
-    lines.push(`- [${MEMORY_KIND_LABEL[e.kind]}] ${e.text}`)
+    lines.push(`- [${MEMORY_KIND_LABEL[e.kind]}] ${redactSecrets(e.text)}`)
     /**
      * ★ 分批第 252 批：把**它的来源原话**也写出来。
      *   这是"同一句话被反复整理成好几条"的直接证据——模型看得见"这句原话我已经记过两条了"，
      *   就不该再提第三条（平台那边还有一道按原话的标记兜底）。
      */
     if (e.source !== undefined && e.source.trim() !== '') {
-      lines.push(`  - 出自：「${e.source.trim()}」`)
+      lines.push(`  - 出自：「${redactSecrets(e.source.trim())}」`)
     }
   }
   lines.push('')
@@ -173,15 +620,33 @@ export function renderExistingMemory(entries: readonly MemoryEntry[]): string {
  * 任务 = 这一轮要做什么。把可变的规矩写死在这里的后果是"用户改不了、出问题只能读代码"
  * ——而这恰恰是使用者提的那句"方便我查看其 prompt"要治的病。
  */
-export function buildTidyPrompt(): string {
-  return `读这个工作目录里的两份文件：
+export function buildTidyPrompt(options: {
+  directions?: readonly MemoryDirection[]
+  focus?: string | null
+} = {}): string {
+  const directions = options.directions ?? DEFAULT_MEMORY_DIRECTIONS
+  const focus = (options.focus === undefined || options.focus === null
+    ? ''
+    : redactSecrets(options.focus).trim()) || '（未填写）'
+  return `读这个工作目录里的三份文件：
 - \`transcript.md\`：一段完整对话的逐字记录；
+- \`evidence.md\`：本轮从执行记录里收出的可核对原文（用户发言、实际读过的资料、执行过程）；
 - \`existing-memory.md\`：它**已经记住的**那些条目（可能为空）。
 
-按你身份里那套规矩挑出候选。**已经有同义的就不要再提一条**；要改就提新的一版，并在
-\`replaces\` 里写上旧条目原文（逐字照抄 \`existing-memory.md\` 里的那一行）。
+本轮方向：${directions.map((direction) => DIRECTION_LABEL[direction]).join('、')}。
+本次重点：${focus}。重点只决定先看什么，不能扩大来源或代替证据。
 
-只输出一个 JSON 数组（元素形如 {"kind":"…","text":"…","from":"人的原话","replaces":"旧条目原文"}），
+按你身份里的来源规则挑候选：
+- 用户自己的长期偏好、事实、纠正和约定用 \`source: "human"\`，把人的原话逐字放进 \`quote\`（旧字段 \`from\` 可继续写同一句）；
+- 实际读过的文件或网页只引用 \`evidence.md\` 中 \`source: "doc"\` 的原文，并写 \`source: "doc"\` 与证据 id；
+- 做过的步骤、命令和错误只引用 \`evidence.md\` 中 \`source: "practice"\` 的执行记录，并写 \`source: "practice"\` 与证据 id；
+- 资料和实践候选不能是 \`preference\` 或 \`commitment\`；它们只能由人确认，资料原文与一次成功都不能单独证明长期规则。
+- **已经有同义的就不要再提一条**；要改就提新的一版，并在 \`replaces\` 里写上旧条目原文
+  （逐字照抄 \`existing-memory.md\` 里的那一行）。
+
+只输出一个 JSON 数组。例如：
+{"kind":"lesson","text":"下次也成立的一句话","source":"doc","quote":"资料里的原文","evidence":"D1"}
+人类来源的元素也兼容旧形状 {"kind":"fact","text":"…","from":"人的原话"}。
 不要解释、不要围栏。一条都挑不出就输出 \`[]\`——那是正常结果，不是失败。`
 }
 
@@ -209,6 +674,12 @@ export function buildConsolidatePrompt(): string {
 export type TidyCandidate = {
   kind: MemoryKind
   text: string
+  /** 候选声称的来源；平台只按这个来源去核对 quote。 */
+  source: MemoryEvidenceSource | 'memory'
+  /** 模型声称的证据原文；核对通过与 evidence 一起返回。 */
+  quote: string | null
+  /** 平台核对后找到的证据位置；资料/实践来源没有它就不算 grounded。 */
+  evidence: TidyEvidenceCitation | null
   /**
    * 它声称的**人的原话**（逐字）。`null` = 它没给。
    *
@@ -322,14 +793,44 @@ export function parseTidyOutput(
   humanTexts: readonly string[] = [],
   /** 这段对话的标题/对象（用来标出"只对这次成立"的候选；不给 ⇒ 不做这项检查）。 */
   subjectTexts: readonly string[] = [],
+  options: {
+    directions?: readonly MemoryDirection[]
+    evidence?: readonly MemoryEvidenceItem[]
+  } = {},
 ): TidyParse {
   const norm = (v: string): string => v.replace(/\s+/g, ' ').trim()
   const humanAll = humanTexts.map(norm).filter((v) => v !== '')
-  const isGrounded = (from: string): boolean => {
-    const q = norm(from)
+  const evidenceItems = options.evidence ?? []
+  const selectedDirections = options.directions === undefined ? null : new Set(options.directions)
+  const allowedNewSources = selectedDirections === null ? null : sourcesAllowedBy([...selectedDirections])
+  const isGroundedHuman = (quote: string): boolean => {
+    const q = norm(quote)
     // 太短的摘录（"好""嗯"）核不出什么，按对不上处理——它挡不住任何编造
     if (q.length < 2) return false
     return humanAll.some((h) => h.includes(q))
+  }
+  const findCitation = (
+    source: MemoryEvidenceSource,
+    quote: string,
+    evidenceId: string | null,
+  ): TidyEvidenceCitation | null => {
+    const q = norm(quote)
+    if (q.length < 2) return null
+    const wanted = evidenceId?.toLowerCase() ?? null
+    const hit = evidenceItems.find(
+      (item) =>
+        item.source === source &&
+        (wanted === null || item.id.toLowerCase() === wanted) &&
+        norm(item.text).includes(q),
+    )
+    if (hit === undefined) return null
+    return {
+      id: hit.id,
+      label: hit.label,
+      locator: hit.locator,
+      quote,
+      truncated: hit.truncated,
+    }
   }
   const dropped: Array<{ text: string; reason: string }> = []
   const body = stripFences(text)
@@ -375,26 +876,36 @@ export function parseTidyOutput(
       kind?: unknown
       text?: unknown
       from?: unknown
+      source?: unknown
+      quote?: unknown
+      evidence?: unknown
       replaces?: unknown
       forget?: unknown
       why?: unknown
     } | null
     const kind = typeof row?.kind === 'string' ? row.kind.trim() : ''
     const text = typeof row?.text === 'string' ? row.text.trim() : ''
-    const fromRaw = typeof row?.from === 'string' ? row.from.trim() : ''
+    const fromRaw = typeof row?.from === 'string' ? redactSecrets(row.from).trim() : ''
     /** `replaces` 收字符串或字符串数组（一份输出里两种写法都见过） */
     const replacesRaw: string[] = Array.isArray(row?.replaces)
-      ? (row?.replaces as unknown[]).filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter((v) => v !== '')
+      ? (row?.replaces as unknown[])
+          .filter((v): v is string => typeof v === 'string')
+          .map((v) => redactSecrets(v).trim())
+          .filter((v) => v !== '')
       : typeof row?.replaces === 'string' && row.replaces.trim() !== ''
-        ? [row.replaces.trim()]
+        ? [redactSecrets(row.replaces).trim()]
         : []
-    const forgetRaw = typeof row?.forget === 'string' ? row.forget.trim() : ''
-    const whyRaw = typeof row?.why === 'string' ? row.why.trim() : ''
+    const forgetRaw = typeof row?.forget === 'string' ? redactSecrets(row.forget).trim() : ''
+    const whyRaw = typeof row?.why === 'string' ? redactSecrets(row.why).trim() : ''
     /**
      * ★ 第 260 批：**删除建议**（`{"forget":"旧条目原文"}`）——它没有 kind/text。
      *   单独一支处理，别掉进"类型不认识"那条丢弃分支里（否则删除建议永远到不了人眼前）。
      */
     if (forgetRaw !== '') {
+      if (selectedDirections !== null && !selectedDirections.has('refresh')) {
+        dropped.push({ text: forgetRaw.slice(0, 40), reason: 'direction_not_selected' })
+        continue
+      }
       if (candidates.length >= TIDY_MAX_CANDIDATES) {
         dropped.push({ text: forgetRaw.slice(0, 40), reason: 'too_many' })
         continue
@@ -402,6 +913,9 @@ export function parseTidyOutput(
       candidates.push({
         kind: 'lesson',
         text: '',
+        source: 'memory',
+        quote: null,
+        evidence: null,
         from: null,
         grounded: true,
         subjectSpecific: false,
@@ -414,6 +928,56 @@ export function parseTidyOutput(
     }
     if (!KINDS.includes(kind as MemoryKind)) {
       if (text !== '' || kind !== '') dropped.push({ text: text || kind, reason: 'kind_invalid' })
+      continue
+    }
+    const sourceRaw = typeof row?.source === 'string' ? row.source.trim() : ''
+    if (sourceRaw !== '' && !['human', 'doc', 'practice', 'memory'].includes(sourceRaw)) {
+      dropped.push({ text: text.slice(0, 40), reason: 'source_invalid' })
+      continue
+    }
+    const quoteRaw = typeof row?.quote === 'string' ? redactSecrets(row.quote).trim() : ''
+    const humanQuote = quoteRaw !== '' ? quoteRaw : fromRaw
+    const evidenceId = typeof row?.evidence === 'string' && row.evidence.trim() !== ''
+      ? row.evidence.trim()
+      : null
+    const hasOldAction = replacesRaw.length > 0
+    if (sourceRaw === 'memory' && !hasOldAction) {
+      dropped.push({ text: text.slice(0, 40), reason: 'source_invalid' })
+      continue
+    }
+    let source: MemoryEvidenceSource | 'memory'
+    if (sourceRaw === 'memory') {
+      source = 'memory'
+    } else if (sourceRaw === '') {
+      source = hasOldAction && humanQuote === '' ? 'memory' : 'human'
+    } else {
+      source = sourceRaw as MemoryEvidenceSource
+    }
+    if (
+      hasOldAction &&
+      source !== 'memory' &&
+      selectedDirections !== null &&
+      allowedNewSources?.has(source) !== true
+    ) {
+      source = 'memory'
+    }
+    const quote =
+      source === 'memory' ? null : source === 'human' ? humanQuote || null : quoteRaw || fromRaw || null
+    if (selectedDirections !== null) {
+      const allowed = hasOldAction
+        ? selectedDirections.has('refresh')
+        : source !== 'memory' && allowedNewSources?.has(source) === true
+      if (!allowed) {
+        dropped.push({ text: text.slice(0, 40), reason: 'direction_not_selected' })
+        continue
+      }
+    }
+    if (
+      source !== 'human' &&
+      source !== 'memory' &&
+      (kind === 'preference' || kind === 'commitment')
+    ) {
+      dropped.push({ text: text.slice(0, 40), reason: 'kind_source_invalid' })
       continue
     }
     if (text === '') {
@@ -438,11 +1002,24 @@ export function parseTidyOutput(
       continue
     }
     const hit = properNouns(text).find((noun) => subjectTerms.has(noun.toLowerCase())) ?? null
+    const citation =
+      quote === null || source === 'memory' ? null : findCitation(source, quote, evidenceId)
+    const grounded =
+      source === 'memory'
+        ? true
+        : quote === null
+          ? false
+          : source === 'human'
+            ? isGroundedHuman(quote) && (evidenceId === null || citation !== null)
+            : citation !== null
     candidates.push({
       kind: kind as MemoryKind,
       text,
-      from: fromRaw === '' ? null : fromRaw,
-      grounded: fromRaw === '' ? false : isGrounded(fromRaw),
+      source,
+      quote,
+      evidence: grounded ? citation : null,
+      from: source === 'human' ? humanQuote || null : null,
+      grounded,
       subjectSpecific: hit !== null,
       subjectTerm: hit,
       replaces: replacesRaw,

@@ -11,6 +11,37 @@ import { loadAgents, loadRuns } from './stores.ts'
 
 export type MemoryKind = 'preference' | 'fact' | 'lesson' | 'commitment'
 
+export const MEMORY_DIRECTIONS = ['human', 'correction', 'doc', 'success', 'refresh'] as const
+export type MemoryDirection = (typeof MEMORY_DIRECTIONS)[number]
+
+export type MemoryEvidenceSource = 'human' | 'doc' | 'practice'
+
+export interface MemoryEvidenceCitation {
+  id: string
+  label: string
+  locator: string | null
+  quote: string
+  truncated: boolean
+}
+
+export interface MemoryEvidenceSummary {
+  humanMessages: number
+  docSources: number
+  docSegments: number
+  practiceEvents: number
+  failures: number
+  missingOriginal: number
+  truncated: number
+  existingMemory: number
+  omitted: number
+}
+
+export interface MemoryAnalysisOptions {
+  directions: MemoryDirection[]
+  focusMaxChars: number
+  summary: MemoryEvidenceSummary
+}
+
 export interface MemoryEntryInput {
   text: string
   kind: MemoryKind
@@ -44,6 +75,9 @@ export type MemoryAnalysisTarget =
 export interface MemoryAnalysisCandidate {
   kind: MemoryKind
   text: string
+  source: MemoryEvidenceSource | 'memory'
+  quote: string | null
+  evidence: MemoryEvidenceCitation | null
   from: string | null
   grounded: boolean
   subjectSpecific: boolean
@@ -59,13 +93,24 @@ export interface MemoryAnalysisCandidate {
 }
 
 export type MemoryAnalysisAnswer =
-  | { status: string; candidates: null; dropped: []; parsed: false }
+  | {
+      status: string
+      candidates: null
+      dropped: []
+      parsed: false
+      directions?: MemoryDirection[] | null
+      focus?: string | null
+      summary?: MemoryEvidenceSummary | null
+    }
   | {
       status: string
       candidates: MemoryAnalysisCandidate[]
       dropped: Array<{ text: string; reason: string }>
       parsed: boolean
       failure?: string | null
+      directions?: MemoryDirection[] | null
+      focus?: string | null
+      summary?: MemoryEvidenceSummary | null
     }
 
 interface MemoryDependencies {
@@ -84,7 +129,9 @@ export interface MemoryCommands {
   previewAgentPrompt: (agentId: string) => Promise<MemoryPreview>
   startAnalysis: (
     target: MemoryAnalysisTarget,
+    options?: { directions?: readonly MemoryDirection[]; focus?: string | null },
   ) => Promise<CommandResult<{ runId: string }>>
+  loadOptions: (target: MemoryAnalysisTarget) => Promise<MemoryAnalysisOptions>
   loadAnalysis: (target: MemoryAnalysisTarget, runId: string) => Promise<MemoryAnalysisAnswer>
 }
 
@@ -166,10 +213,23 @@ export function createMemoryCommands(dependencies: MemoryDependencies): MemoryCo
 
   async function startAnalysis(
     target: MemoryAnalysisTarget,
+    options?: { directions?: readonly MemoryDirection[]; focus?: string | null },
   ): Promise<CommandResult<{ runId: string }>> {
     let result: { tidyRunId?: string; consolidateRunId?: string }
     try {
-      result = await dependencies.request(analysisUrl(target), { method: 'POST' })
+      result = await dependencies.request(analysisUrl(target), {
+        method: 'POST',
+        ...(options === undefined
+          ? {}
+          : {
+              body: JSON.stringify({
+                ...(options.directions === undefined
+                  ? {}
+                  : { directions: [...options.directions] }),
+                ...(options.focus === undefined ? {} : { focus: options.focus }),
+              }),
+            }),
+      })
     } catch (error) {
       return { ok: false, error: errorMessage(error) }
     }
@@ -184,7 +244,11 @@ export function createMemoryCommands(dependencies: MemoryDependencies): MemoryCo
     return dependencies.read<MemoryAnalysisAnswer>(`${analysisUrl(target)}/${encodeURIComponent(runId)}`)
   }
 
-  return { save, remove, previewAgentPrompt, startAnalysis, loadAnalysis }
+  function loadOptions(target: MemoryAnalysisTarget): Promise<MemoryAnalysisOptions> {
+    return dependencies.read<MemoryAnalysisOptions>(analysisUrl(target))
+  }
+
+  return { save, remove, previewAgentPrompt, startAnalysis, loadOptions, loadAnalysis }
 }
 
 const commands = createMemoryCommands({ request: api, read: readApi, loadAgents, loadRuns })
@@ -193,4 +257,5 @@ export const saveMemories = commands.save
 export const removeMemories = commands.remove
 export const previewAgentMemoryPrompt = commands.previewAgentPrompt
 export const startMemoryAnalysis = commands.startAnalysis
+export const loadMemoryAnalysisOptions = commands.loadOptions
 export const loadMemoryAnalysis = commands.loadAnalysis

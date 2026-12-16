@@ -4634,16 +4634,29 @@ const CHECKS = [
      */
     label:
       '★★★ 聊天里「整理成记忆」是一条**分析整段对话**的 run：开场白说清它会读整段对话；' +
+      '开始前有五个方向、默认勾中三项、可填重点并看到证据库存；' +
       '候选可改正文、可换类型，**每条都标出处，只有"出处真在人的话里"的才默认勾上**；' +
+      '审阅页保留本次方向并可调整，依据默认折叠、点击后展开；' +
       '人亲手勾上之后点「记下」，记忆真的变多（接口上数得到）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v.opened === true &&
       v.intro === true &&
+      v.setup?.directionIds?.join(',') === 'human,correction,doc,success,refresh' &&
+      v.setup?.directionsChecked?.join(',') === 'true,true,true,false,false' &&
+      v.setup?.focusPresent === true &&
+      v.setup?.focusMax === 200 &&
+      v.setup?.inventoryPresent === true &&
+      v.setup?.inventoryItems >= 4 &&
+      v.setup?.candidatesOnly === true &&
       v.rows === 3 &&
       v.editable === true &&
       v.kinds === true &&
+      v.reviewSelection === true &&
+      v.evidenceDefaultCollapsed === true &&
+      v.evidenceExpanded === true &&
+      v.evidenceAfter >= 1 &&
       // ★ 出处：三条都显示了那一行；只有第一条（出处真在人的话里）默认勾上
       Array.isArray(v.checkedBefore) &&
       v.checkedBefore[0] === true &&
@@ -4674,8 +4687,13 @@ const CHECKS = [
       v === null || typeof v !== 'object'
         ? 'null'
         : `对话框 ${String(v.opened)}　开场白提"整段对话" ${String(v.intro)}　候选 ${String(v.rows)} 条` +
+          `　方向 ${JSON.stringify(v.setup?.directionIds ?? [])} 默认勾 ${JSON.stringify(v.setup?.directionsChecked ?? [])}` +
+          `　重点输入 ${String(v.setup?.focusPresent)}（上限 ${String(v.setup?.focusMax)}）` +
+          `　证据库存 ${String(v.setup?.inventoryItems)} 项　只产出候选 ${String(v.setup?.candidatesOnly)}` +
           `${Array.isArray(v.texts) ? ` ${JSON.stringify(v.texts)}` : ''}　可改 ${String(v.editable)}　` +
           `可换类型 ${String(v.kinds)}　默认勾中 ${String(v.countBefore)}/3（${JSON.stringify(v.checkedBefore ?? [])}）` +
+          `　审阅保留方向 ${String(v.reviewSelection)}　依据默认折叠 ${String(v.evidenceDefaultCollapsed)}` +
+          `　展开后 ${String(v.evidenceAfter)} 块（${String(v.evidenceExpanded)}）` +
           `　勾选对齐 ${String(v.layout?.checksAligned)}（${JSON.stringify(v.layout?.checkXs ?? [])}）` +
           `　正文等宽 ${String(v.layout?.textsAligned)}（${JSON.stringify(v.layout?.textWs ?? [])}）` +
           `　类型列对齐 ${String(v.layout?.kindsAligned)}　行高 ${JSON.stringify(v.layout?.rowHeights ?? [])}` +

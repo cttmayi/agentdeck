@@ -16,14 +16,22 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  DEFAULT_MEMORY_DIRECTIONS,
+  MEMORY_FOCUS_MAX_CHARS,
+  TIDY_EVIDENCE_MAX_ITEMS,
+  TIDY_EVIDENCE_ITEM_MAX_CHARS,
   TIDY_MAX_CANDIDATES,
   TIDY_TRANSCRIPT_MAX_CHARS,
+  buildTidyEvidence,
   buildTidyPrompt,
+  parseMemoryAnalysisSnapshot,
+  parseMemoryDirectionRequest,
   parseTidyOutput,
   renderExistingMemory,
+  renderTidyEvidence,
   renderTidyTranscript,
 } from './memory-tidy.ts'
-import type { MemoryEntry, MemoryKind } from '@agentdeck/protocol'
+import type { MemoryEntry, MemoryKind, RunMessage } from '@agentdeck/protocol'
 import { MEMORY_TIDY_INSTRUCTIONS } from './builtin-drafter.ts'
 import { MEMORY_TEXT_MAX } from './memory.ts'
 
@@ -67,6 +75,17 @@ describe('对话正文：整段、按轮、人说的与它回的都在', () => {
     // 第一轮保住（"这段对话是干什么的"），最近一轮也在
     assert.match(out.text, /## 第 1 轮/)
     assert.match(out.text, /## 第 60 轮/)
+  })
+
+  test('★★ 标题和智能体名里的凭据也先隐去', () => {
+    const secret = 'sk-ant-api03-TTTTBBBBCCCCDDDDEEEEFFFFGGGG'
+    const out = renderTidyTranscript({
+      title: `讨论 ${secret}`,
+      agentName: `助手 ${secret}`,
+      turns: [{ seq: 1, userText: '你好', output: '在' }],
+    })
+    assert.equal(out.text.includes(secret), false)
+    assert.match(out.text, /凭据已隐去/)
   })
 })
 
@@ -116,9 +135,9 @@ describe('规矩住在智能体的身份里（分批第 244 批）', () => {
     const prompt = buildTidyPrompt()
     assert.match(prompt, /transcript\.md/)
     assert.match(prompt, /只输出一个 JSON 数组/)
-    // 不该把"四类是什么"再抄一遍（两处维护必然漂）
-    assert.doesNotMatch(prompt, /preference/)
-    assert.match(prompt, /身份里那套规矩/)
+    // 不该把"四类是什么"再抄一遍（两处维护必然漂）；来源边界仍要在这里说明。
+    assert.doesNotMatch(prompt, /- `preference`：/)
+    assert.match(prompt, /来源规则/)
   })
 })
 
@@ -338,6 +357,19 @@ describe('已有记忆：写进分析小屋，让它别重复提', () => {
     assert.match(text, /（还没有任何记忆）/)
   })
 
+  test('★★ 旧正文和来源原话里的凭据也先隐去', () => {
+    const secret = 'sk-ant-api03-MMMMBBBBCCCCDDDDEEEEFFFFGGGG'
+    const text = renderExistingMemory([
+      mk({ id: 'm1', text: `部署用 ${secret}` }),
+      {
+        ...mk({ id: 'm2', text: '记住这一点' }),
+        source: `原话里也有 ${secret}`,
+      } as MemoryEntry,
+    ])
+    assert.equal(text.includes(secret), false)
+    assert.match(text, /凭据已隐去/)
+  })
+
   test('★★ 它的输出可以带 `replaces`（旧原文），用来"加一条 + 删旧的"', () => {
     const out = parseTidyOutput(
       '[{"kind":"preference","text":"文章要短、图要少，优先保留流程图",' +
@@ -382,8 +414,9 @@ describe('已有记忆：写进分析小屋，让它别重复提', () => {
   })
 
   test('★★ 身份里也有这一节（可在「智能体」页查看）', () => {
-    assert.match(MEMORY_TIDY_INSTRUCTIONS, /别重复提，要改就替换/)
-    assert.match(MEMORY_TIDY_INSTRUCTIONS, /加一条 \+ 删旧的/)
+    assert.match(MEMORY_TIDY_INSTRUCTIONS, /已经有同义的就不要再提一条/)
+    assert.match(MEMORY_TIDY_INSTRUCTIONS, /合并几条同义条目时/)
+    assert.match(MEMORY_TIDY_INSTRUCTIONS, /先加新的、再删旧的/)
   })
 })
 
@@ -446,5 +479,502 @@ describe('按原话查重：同一句人话不重复产出', () => {
     ])
     assert.match(text, /出自：「文章要短一点，图少一点」/)
     assert.match(text, /同一句原话已经产出过条目/)
+  })
+})
+
+describe('开始前选择方向与重点', () => {
+  test('默认检查人的习惯、纠正与资料；不启动旧记忆变更', () => {
+    const result = parseMemoryDirectionRequest({})
+    assert.ok(result.ok)
+    assert.deepEqual(result.value, {
+      directions: [...DEFAULT_MEMORY_DIRECTIONS],
+      focus: null,
+    })
+  })
+
+  test('重复方向归一成固定顺序；空数组与未知方向明确拒绝', () => {
+    const deduped = parseMemoryDirectionRequest({
+      directions: ['refresh', 'human', 'doc', 'human'],
+    })
+    assert.ok(deduped.ok)
+    assert.deepEqual(deduped.value.directions, ['human', 'doc', 'refresh'])
+
+    const empty = parseMemoryDirectionRequest({ directions: [] })
+    assert.equal(empty.ok, false)
+    assert.equal(empty.ok ? '' : empty.code, 'directions_required')
+
+    const unknown = parseMemoryDirectionRequest({ directions: ['human', 'maybe'] })
+    assert.equal(unknown.ok, false)
+    assert.equal(unknown.ok ? '' : unknown.code, 'directions_invalid')
+  })
+
+  test('重点去空白、限长并在落盘前隐去凭据', () => {
+    const secret = 'sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFFGGGG'
+    const result = parseMemoryDirectionRequest({
+      directions: ['doc'],
+      focus: `  并发安全 ${secret}  `,
+    })
+    assert.ok(result.ok)
+    assert.equal(result.value.focus?.includes(secret), false)
+    assert.match(result.value.focus ?? '', /并发安全/)
+    assert.match(result.value.focus ?? '', /凭据已隐去/)
+
+    const exact = parseMemoryDirectionRequest({ focus: 'x'.repeat(MEMORY_FOCUS_MAX_CHARS) })
+    assert.equal(exact.ok, true)
+    const tooLong = parseMemoryDirectionRequest({ focus: 'x'.repeat(MEMORY_FOCUS_MAX_CHARS + 1) })
+    assert.equal(tooLong.ok, false)
+    assert.equal(tooLong.ok ? '' : tooLong.code, 'focus_too_long')
+  })
+
+  test('任务书带上方向和脱敏后的重点', () => {
+    const secret = 'sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFFGGGG'
+    const prompt = buildTidyPrompt({ directions: ['doc'], focus: secret })
+    assert.match(prompt, /本轮方向：从资料学到的通用方法/)
+    assert.equal(prompt.includes(secret), false)
+    assert.match(prompt, /凭据已隐去/)
+  })
+})
+
+describe('可核对证据：人的话、真正读到的资料、执行记录分开', () => {
+  let nextSeq = 0
+  const msg = (over: Partial<RunMessage> & Pick<RunMessage, 'type'>): RunMessage => ({
+    seq: ++nextSeq,
+    tool: null,
+    content: '',
+    input: null,
+    output: null,
+    outputTruncated: false,
+    at: 1,
+    ...over,
+  })
+
+  test('Read 原文进入资料；其他工具和错误进入实践；最终回答不算证据', () => {
+    const docText = '共享状态只能有一个写入者；确实要共享时再串行化。'
+    const snapshot = buildTidyEvidence(
+      [
+        {
+          seq: 1,
+          userText: '记住：汇报先给结论。',
+          messages: [
+            msg({ type: 'tool_use', tool: 'Read', input: { file_path: 'docs/concurrency.md' } }),
+            msg({ type: 'tool_result', content: docText, output: docText }),
+            msg({ type: 'tool_use', tool: 'Bash', input: { command: 'pnpm test' } }),
+            msg({ type: 'tool_result', content: 'tests passed', output: 'tests passed' }),
+            msg({ type: 'error', content: '一次命令失败' }),
+            msg({ type: 'text', content: '最终回答不应该成为资料或实践证据' }),
+          ],
+        },
+      ],
+      3,
+    )
+
+    assert.deepEqual(snapshot.items.map((item) => item.source), [
+      'human',
+      'doc',
+      'practice',
+      'practice',
+    ])
+    assert.equal(snapshot.items[1]?.id, 'D1')
+    assert.match(snapshot.items[1]?.label ?? '', /docs\/concurrency\.md/)
+    assert.match(snapshot.items[2]?.text ?? '', /pnpm test/)
+    assert.equal(snapshot.items.some((item) => item.text.includes('最终回答不应该')), false)
+    assert.deepEqual(snapshot.summary, {
+      humanMessages: 1,
+      docSources: 1,
+      docSegments: 1,
+      practiceEvents: 2,
+      failures: 1,
+      missingOriginal: 0,
+      truncated: 0,
+      existingMemory: 3,
+      omitted: 0,
+    })
+  })
+
+  test('凭据在聊天、工具入参、工具输出和错误证据里都先隐去', () => {
+    const humanSecret = 'sk-ant-api03-HHHHBBBBCCCCDDDDEEEEFFFFGGGG'
+    const docSecret = 'sk-ant-api03-DDDDBBBBCCCCDDDDEEEEFFFFGGGG'
+    const inputSecret = 'sk-ant-api03-IIIIBBBBCCCCDDDDEEEEFFFFGGGG'
+    const errorSecret = 'sk-ant-api03-EEEEBBBBCCCCDDDDEEEEFFFFGGGG'
+    const snapshot = buildTidyEvidence([
+      {
+        seq: 1,
+        userText: `部署时使用 ${humanSecret}`,
+        messages: [
+          msg({ type: 'tool_use', tool: 'Read', input: { file_path: 'docs/deploy.md' } }),
+          msg({ type: 'tool_result', content: `文档：${docSecret}`, output: `文档：${docSecret}` }),
+          msg({ type: 'tool_use', tool: 'Bash', input: { api_key: inputSecret } }),
+          msg({ type: 'tool_result', content: 'ok', output: 'ok' }),
+          msg({ type: 'error', content: `失败 ${errorSecret}` }),
+        ],
+      },
+    ])
+    const serialized = JSON.stringify(snapshot)
+    for (const secret of [humanSecret, docSecret, inputSecret, errorSecret]) {
+      assert.equal(serialized.includes(secret), false, `凭据 ${secret} 不应落进证据`)
+    }
+    assert.match(serialized, /凭据已隐去/)
+  })
+
+  test('缺少原文、输出截断和总量遗漏都如实记数', () => {
+    const overLimit = 'x'.repeat(TIDY_EVIDENCE_ITEM_MAX_CHARS + 10)
+    const snapshot = buildTidyEvidence([
+      {
+        seq: 1,
+        userText: '只发起读取',
+        messages: [msg({ type: 'tool_use', tool: 'Read', input: { file_path: 'docs/a.md' } })],
+      },
+      {
+        seq: 2,
+        userText: '读取结果为空',
+        messages: [
+          msg({ type: 'tool_use', tool: 'Fetch', input: { url: 'https://example.com/a' } }),
+          msg({ type: 'tool_result', content: '', output: '' }),
+        ],
+      },
+      {
+        seq: 3,
+        userText: '读取超长原文',
+        messages: [
+          msg({ type: 'tool_use', tool: 'Read', input: { file_path: 'docs/b.md' } }),
+          msg({ type: 'tool_result', content: overLimit, output: overLimit }),
+        ],
+      },
+    ])
+    assert.equal(snapshot.summary.missingOriginal, 2)
+    assert.equal(snapshot.summary.truncated, 1)
+    assert.equal(snapshot.items.find((item) => item.id === 'D1')?.truncated, true)
+
+    const many = buildTidyEvidence(
+      Array.from({ length: TIDY_EVIDENCE_MAX_ITEMS + 1 }, (_, index) => ({
+        seq: index + 1,
+        userText: `第 ${String(index + 1)} 条长期约定`,
+        messages: [],
+      })),
+    )
+    assert.equal(many.items.length, TIDY_EVIDENCE_MAX_ITEMS)
+    assert.equal(many.summary.omitted, 1)
+  })
+
+  test('证据文件只写所选方向允许的来源，并再次隐去重点里的凭据', () => {
+    const secret = 'sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFFGGGG'
+    const snapshot = buildTidyEvidence([
+      {
+        seq: 1,
+        userText: '资料里必须引用原文。',
+        messages: [
+          msg({ type: 'tool_use', tool: 'Read', input: { file_path: 'docs/guide.md' } }),
+          msg({ type: 'tool_result', content: '换一个对象仍成立的通用做法', output: '换一个对象仍成立的通用做法' }),
+          msg({ type: 'tool_use', tool: 'Bash', input: { command: 'pnpm test' } }),
+          msg({ type: 'tool_result', content: 'ok', output: 'ok' }),
+        ],
+      },
+    ])
+    const text = renderTidyEvidence(snapshot, ['doc'], `文档结构 ${secret}`)
+    assert.match(text, /本轮方向：从资料学到的通用方法/)
+    assert.match(text, /<evidence id="D1" source="doc">/)
+    assert.doesNotMatch(text, /<evidence id="H1"/)
+    assert.doesNotMatch(text, /<evidence id="P1"/)
+    assert.equal(text.includes(secret), false)
+    assert.match(text, /凭据已隐去/)
+  })
+})
+
+describe('来源核对：资料与实践必须逐字命中对应证据', () => {
+  const evidence = [
+    {
+      id: 'D1',
+      source: 'doc' as const,
+      label: 'Read · docs/shared-state.md',
+      locator: 'docs/shared-state.md',
+      text: '共享状态只能有一个写入者；确实要共享时再串行化。',
+      turnSeq: 1,
+      messageSeq: 1,
+      tool: 'Read',
+      truncated: false,
+    },
+    {
+      id: 'P1',
+      source: 'practice' as const,
+      label: '执行 · 第 1 轮 · Bash',
+      locator: 'Bash',
+      text: '命令：pnpm test\n结果：tests passed',
+      turnSeq: 1,
+      messageSeq: 2,
+      tool: 'Bash',
+      truncated: false,
+    },
+    {
+      id: 'H1',
+      source: 'human' as const,
+      label: '你说 · 第 1 轮',
+      locator: null,
+      text: '汇报先给结论。',
+      turnSeq: 1,
+      messageSeq: null,
+      tool: null,
+      truncated: false,
+    },
+  ]
+
+  test('资料引文与证据 id 都对上才算 grounded', () => {
+    const out = parseTidyOutput(
+      JSON.stringify([
+        {
+          kind: 'lesson',
+          text: '共享状态只有一个写入者时不必加锁',
+          source: 'doc',
+          quote: '共享状态只能有一个写入者',
+          evidence: 'D1',
+        },
+      ]),
+      [],
+      [],
+      { directions: ['doc'], evidence },
+    )
+    assert.equal(out.candidates[0]?.grounded, true)
+    assert.equal(out.candidates[0]?.source, 'doc')
+    assert.equal(out.candidates[0]?.evidence?.id, 'D1')
+  })
+
+  test('证据 id 错配不算 grounded；资料/实践不能生成偏好或约定', () => {
+    const mismatched = parseTidyOutput(
+      JSON.stringify([
+        {
+          kind: 'lesson',
+          text: '共享状态只能有一个写入者',
+          source: 'doc',
+          quote: '共享状态只能有一个写入者',
+          evidence: 'P1',
+        },
+        {
+          kind: 'preference',
+          text: '资料要求汇报先给结论',
+          source: 'doc',
+          quote: '共享状态只能有一个写入者',
+          evidence: 'D1',
+        },
+        {
+          kind: 'commitment',
+          text: '测试通过后就不必清理',
+          source: 'practice',
+          quote: 'tests passed',
+          evidence: 'P1',
+        },
+      ]),
+      [],
+      [],
+      { directions: ['doc', 'success'], evidence },
+    )
+    assert.equal(mismatched.candidates[0]?.grounded, false)
+    assert.equal(mismatched.candidates[0]?.evidence, null)
+    assert.deepEqual(
+      mismatched.dropped.map((item) => item.reason),
+      ['kind_source_invalid', 'kind_source_invalid'],
+    )
+  })
+
+  test('未选方向的新增候选被丢弃；只有 refresh 能提出旧记忆变更', () => {
+    const out = parseTidyOutput(
+      JSON.stringify([
+        {
+          kind: 'fact',
+          text: '人的原话新增',
+          source: 'human',
+          quote: '汇报先给结论',
+        },
+        {
+          kind: 'lesson',
+          text: '新版说法',
+          source: 'memory',
+          replaces: '旧说法',
+        },
+        { forget: '另一条旧说法', why: '已经被推翻' },
+        {
+          kind: 'lesson',
+          text: '只靠 refresh 不能顺手新增资料',
+          source: 'doc',
+          quote: '共享状态只能有一个写入者',
+          evidence: 'D1',
+        },
+      ]),
+      ['汇报先给结论'],
+      [],
+      { directions: ['refresh'], evidence },
+    )
+    assert.deepEqual(
+      out.candidates.map((candidate) => [candidate.source, candidate.text]),
+      [
+        ['memory', '新版说法'],
+        ['memory', ''],
+      ],
+    )
+    assert.deepEqual(out.candidates[0]?.replaces, ['旧说法'])
+    assert.equal(out.candidates[1]?.forget, '另一条旧说法')
+    assert.equal(out.candidates[1]?.why, '已经被推翻')
+    assert.ok(out.dropped.some((item) => item.reason === 'direction_not_selected'))
+  })
+
+  test('refresh 和其他方向可以同时使用：新增与旧记忆变更都保留', () => {
+    const out = parseTidyOutput(
+      JSON.stringify([
+        {
+          kind: 'fact',
+          text: '汇报先给结论',
+          source: 'human',
+          quote: '汇报先给结论',
+        },
+        {
+          kind: 'lesson',
+          text: '新版说法',
+          source: 'memory',
+          replaces: '旧说法',
+        },
+      ]),
+      ['汇报先给结论'],
+      [],
+      { directions: ['human', 'refresh'], evidence },
+    )
+    assert.deepEqual(
+      out.candidates.map((candidate) => [candidate.source, candidate.text]),
+      [
+        ['human', '汇报先给结论'],
+        ['memory', '新版说法'],
+      ],
+    )
+    const evidenceText = renderTidyEvidence(
+      {
+        items: evidence,
+        summary: {
+          humanMessages: 1,
+          docSources: 1,
+          docSegments: 1,
+          practiceEvents: 1,
+          failures: 0,
+          missingOriginal: 0,
+          truncated: 0,
+          existingMemory: 2,
+          omitted: 0,
+        },
+      },
+      ['human', 'refresh'],
+      null,
+    )
+    assert.match(evidenceText, /除其它已选方向允许的新增候选外/)
+    assert.match(evidenceText, /<evidence id="H1" source="human">/)
+  })
+
+  test('source: memory 必须带 replaces 或 forget；候选字段里的凭据再次隐去', () => {
+    const secret = 'sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFFGGGG'
+    const invalid = parseTidyOutput(
+      JSON.stringify([{ kind: 'lesson', text: '没有旧记忆动作', source: 'memory' }]),
+      [],
+      [],
+      { directions: ['refresh'] },
+    )
+    assert.equal(invalid.candidates.length, 0)
+    assert.equal(invalid.dropped[0]?.reason, 'source_invalid')
+
+    const redacted = parseTidyOutput(
+      JSON.stringify([
+        {
+          kind: 'lesson',
+          text: '新版本',
+          source: 'memory',
+          replaces: `token=${secret}`,
+          why: `原因 ${secret}`,
+        },
+        { forget: `token=${secret}`, why: `原因 ${secret}` },
+      ]),
+      [],
+      [],
+      { directions: ['refresh'] },
+    )
+    assert.equal(redacted.candidates.length, 2)
+    assert.equal(JSON.stringify(redacted.candidates).includes(secret), false)
+    assert.match(JSON.stringify(redacted.candidates), /凭据已隐去/)
+  })
+})
+
+describe('分析快照：参数与证据一起保存，损坏时拒绝猜测', () => {
+  const valid = {
+    version: 1 as const,
+    directions: ['doc'] as const,
+    focus: '并发安全',
+    evidence: {
+      items: [],
+      summary: {
+        humanMessages: 0,
+        docSources: 0,
+        docSegments: 0,
+        practiceEvents: 0,
+        failures: 0,
+        missingOriginal: 0,
+        truncated: 0,
+        existingMemory: 2,
+        omitted: 0,
+      },
+    },
+    subjectTexts: ['共享状态'],
+    createdAt: 123,
+  }
+
+  test('合法快照原样读回；运行中复用依赖这些参数', () => {
+    const parsed = parseMemoryAnalysisSnapshot(valid)
+    assert.ok(parsed)
+    assert.deepEqual(parsed, {
+      ...valid,
+      directions: ['doc'],
+      subjectTexts: ['共享状态'],
+    })
+    assert.notEqual(parsed, valid)
+  })
+
+  test('★★ 读回时重新隐去证据位置、原文和对话对象里的凭据', () => {
+    const secret = 'sk-ant-api03-SSSSBBBBCCCCDDDDEEEEFFFFGGGG'
+    const parsed = parseMemoryAnalysisSnapshot({
+      ...valid,
+      focus: `重点 ${secret}`,
+      evidence: {
+        items: [
+          {
+            id: 'D1',
+            source: 'doc',
+            label: `Read · ${secret}`,
+            locator: secret,
+            text: `资料里也有 ${secret}`,
+            turnSeq: 1,
+            messageSeq: 2,
+            tool: 'Read',
+            truncated: false,
+          },
+        ],
+        summary: valid.evidence.summary,
+      },
+      subjectTexts: [`对象 ${secret}`],
+    })
+    assert.ok(parsed)
+    const serialized = JSON.stringify(parsed)
+    assert.equal(serialized.includes(secret), false)
+    assert.match(serialized, /凭据已隐去/)
+  })
+
+  test('版本、方向、计数或条目形状损坏时返回 null', () => {
+    assert.equal(parseMemoryAnalysisSnapshot({ ...valid, version: 2 }), null)
+    assert.equal(parseMemoryAnalysisSnapshot({ ...valid, directions: [] }), null)
+    assert.equal(
+      parseMemoryAnalysisSnapshot({
+        ...valid,
+        evidence: { ...valid.evidence, summary: { ...valid.evidence.summary, omitted: -1 } },
+      }),
+      null,
+    )
+    assert.equal(
+      parseMemoryAnalysisSnapshot({
+        ...valid,
+        evidence: { ...valid.evidence, items: [{ id: 'D1' }] },
+      }),
+      null,
+    )
   })
 })

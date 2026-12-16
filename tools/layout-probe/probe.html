@@ -12141,6 +12141,22 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              *    只量正文的话，判据会从"说过整段对话"变成"没说过"，而那句话其实还在。
              */
             const introText = text(d().querySelector('.modal-head')) ?? ''
+            await untilNet(() => !!d().querySelector('.tidy-inventory-grid'), 80)
+            const directionInputs = [...d().querySelectorAll('[data-tidy-direction]')]
+            const focusInput = d().querySelector('[data-tidy-focus]')
+            const inventory = d().querySelector('.tidy-inventory')
+            const candidatesOnly = d().querySelector('[data-tidy-candidates-only]')
+            const setup = {
+              directionIds: directionInputs.map((el) => el.getAttribute('data-tidy-direction')),
+              directionsChecked: directionInputs.map((el) => el.checked === true),
+              focusPresent: focusInput !== null && focusInput.tagName === 'INPUT',
+              focusMax: focusInput ? Number(focusInput.getAttribute('maxlength')) : null,
+              inventoryPresent: inventory !== null,
+              inventoryItems: inventory ? inventory.querySelectorAll('.tidy-inventory-item').length : 0,
+              candidatesOnly:
+                candidatesOnly !== null &&
+                (text(candidatesOnly) ?? '').includes('确认前不会修改'),
+            }
             click(startBtn)
             const listed = await untilNet(() => !!d().querySelector('[data-tidy-list]'), 900)
             const rows = listed ? [...d().querySelectorAll('[data-tidy-list] .tidy-row')] : []
@@ -12159,6 +12175,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const checkedBefore = rows.map(
               (r) => r.querySelector('[data-tidy-check]')?.checked === true,
             )
+            const selection = d().querySelector('[data-tidy-selection]')
+            const selectionText = text(selection) ?? ''
+            const reviewSelection =
+              selection !== null &&
+              selection.querySelector('[data-tidy-edit-directions]') !== null &&
+              selectionText.includes('本次方向') &&
+              selectionText.includes('调整方向')
+            const rowHeights = rows.map((r) => Math.round(r.getBoundingClientRect().height))
+            const evidenceBefore = d().querySelectorAll('[data-tidy-list] [data-tidy-evidence]').length
+            const evidenceToggle = d().querySelector(
+              '[data-tidy-list] [data-tidy-evidence-toggle]',
+            )
+            if (evidenceToggle) click(evidenceToggle)
+            const evidenceExpanded =
+              evidenceToggle !== null &&
+              (await untilNet(
+                () => d().querySelectorAll('[data-tidy-list] [data-tidy-evidence]').length > 0,
+                40,
+              ))
+            const evidenceAfter = d().querySelectorAll('[data-tidy-list] [data-tidy-evidence]').length
             const checkedCount = () =>
               [...d().querySelectorAll('[data-tidy-list] [data-tidy-check]')].filter(
                 (el) => el.checked === true,
@@ -12188,7 +12224,6 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               const b = rectOf(r.querySelector('select'))
               return b ? r1(b.left) : null
             })
-            const rowHeights = rows.map((r) => r1(r.getBoundingClientRect().height))
             const listRect = rectOf(d().querySelector('[data-tidy-list]'))
             const allSame = (arr) => arr.length > 0 && arr.every((v) => v === arr[0])
             /**
@@ -12265,11 +12300,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               firstInRow,
               toolbar,
               intro: introText.includes('整段对话'),
+              setup,
               rows: rows.length,
               texts,
               editable,
               kinds,
               fromLines,
+              reviewSelection,
+              evidenceDefaultCollapsed: evidenceBefore === 0,
+              evidenceExpanded,
+              evidenceAfter,
               checkedBefore,
               layout: {
                 checkXs,

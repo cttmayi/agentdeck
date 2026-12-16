@@ -1,0 +1,1301 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>从会话整理记忆 — 界面 Demo</title>
+    <style>
+      :root {
+        --bg: #f5f6f8;
+        --rail: #f9fafb;
+        --surface: #ffffff;
+        --surface-2: #edf0f4;
+        --surface-hover: #e6ebf2;
+        --line: #d2d8e1;
+        --line-strong: #bfc7d2;
+        --text: #1d232c;
+        --text-dim: #4f5865;
+        --text-faint: #6a7382;
+        --accent: #2560ba;
+        --accent-soft: #e8f0fc;
+        --good: #177a4c;
+        --good-soft: #e7f5ed;
+        --warn: #9b5c00;
+        --warn-soft: #fff3dc;
+        --bad: #b32929;
+        --shadow: 0 20px 60px rgba(17, 24, 39, 0.18), 0 2px 8px rgba(17, 24, 39, 0.08);
+        --radius: 10px;
+        --radius-sm: 6px;
+        --fs-xs: 11px;
+        --fs-sm: 12px;
+        --fs-md: 13px;
+        --fs-lg: 15px;
+        --fs-xl: 19px;
+      }
+
+      :root[data-theme='dark'] {
+        --bg: #11141a;
+        --rail: #0b0e13;
+        --surface: #191d25;
+        --surface-2: #242a35;
+        --surface-hover: #2b323f;
+        --line: #303746;
+        --line-strong: #414a5c;
+        --text: #e7ebf1;
+        --text-dim: #a9b2c1;
+        --text-faint: #8792a3;
+        --accent: #72b6ff;
+        --accent-soft: #182b45;
+        --good: #6bd39b;
+        --good-soft: #183226;
+        --warn: #efb75f;
+        --warn-soft: #352816;
+        --bad: #ff8585;
+        --shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.35);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+      }
+
+      button,
+      select,
+      textarea {
+        font: inherit;
+      }
+
+      button {
+        color: inherit;
+      }
+
+      .app {
+        min-height: 100vh;
+        display: grid;
+        grid-template-rows: 48px 1fr;
+        filter: saturate(0.82);
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 0 16px;
+        background: var(--rail);
+        border-bottom: 1px solid var(--line-strong);
+      }
+
+      .brand {
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .topbar nav {
+        display: flex;
+        gap: 6px;
+        color: var(--text-dim);
+      }
+
+      .topbar nav span {
+        padding: 5px 9px;
+        border-radius: var(--radius-sm);
+      }
+
+      .topbar nav span.active {
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--line);
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        min-height: 0;
+      }
+
+      .sidebar {
+        padding: 12px 10px;
+        border-right: 1px solid var(--line);
+        background: var(--rail);
+      }
+
+      .side-title {
+        padding: 6px 8px;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .side-row {
+        padding: 8px;
+        border-radius: var(--radius-sm);
+        color: var(--text-dim);
+      }
+
+      .side-row.active {
+        background: var(--surface-hover);
+        color: var(--text);
+      }
+
+      .chat {
+        display: grid;
+        grid-template-rows: 52px 1fr;
+        min-width: 0;
+      }
+
+      .chat-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 18px;
+        border-bottom: 1px solid var(--line);
+        background: var(--surface);
+      }
+
+      .chat-head h1 {
+        margin: 0;
+        font-size: var(--fs-lg);
+      }
+
+      .chat-actions {
+        margin-left: auto;
+        display: flex;
+        gap: 6px;
+      }
+
+      .toolbar-btn {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        padding: 5px 9px;
+        font-size: var(--fs-sm);
+      }
+
+      .toolbar-btn.primary {
+        border-color: var(--accent);
+        color: var(--accent);
+        background: var(--accent-soft);
+        font-weight: 600;
+      }
+
+      .messages {
+        padding: 26px 10% auto;
+      }
+
+      .msg {
+        max-width: 760px;
+        margin: 0 auto 20px;
+        padding: 13px 15px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+
+      .msg.user {
+        width: fit-content;
+        margin-right: 0;
+        background: var(--accent-soft);
+        border-color: transparent;
+      }
+
+      .msg p {
+        margin: 0;
+      }
+
+      .msg .meta {
+        margin-bottom: 5px;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      .overlay {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 28px;
+        background: rgba(20, 26, 36, 0.38);
+        backdrop-filter: blur(2px);
+      }
+
+      .overlay.hidden {
+        display: none;
+      }
+
+      .modal {
+        width: min(940px, 100%);
+        max-height: calc(100vh - 56px);
+        display: grid;
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        overflow: hidden;
+        border: 1px solid var(--line-strong);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 18px 20px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .modal-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: var(--fs-xl);
+        line-height: 1.25;
+      }
+
+      .from-conversation {
+        overflow: hidden;
+        max-width: 280px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--surface-2);
+        color: var(--text-dim);
+        font-size: var(--fs-xs);
+        font-weight: 500;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .subtitle {
+        margin: 5px 0 0;
+        color: var(--text-dim);
+      }
+
+      .icon-btn {
+        margin-left: auto;
+        display: grid;
+        width: 30px;
+        height: 30px;
+        place-items: center;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--text-dim);
+        cursor: pointer;
+      }
+
+      .icon-btn:hover {
+        background: var(--surface-hover);
+      }
+
+      .setup-modal {
+        width: min(900px, 100%);
+      }
+
+      .setup-body {
+        overflow-y: auto;
+        padding: 18px 20px 22px;
+      }
+
+      .setup-section {
+        margin: 0 0 10px;
+        font-size: var(--fs-lg);
+      }
+
+      .setup-hint {
+        margin: -5px 0 12px;
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .direction-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .direction-card {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        cursor: pointer;
+        transition:
+          border-color 0.12s ease,
+          background 0.12s ease;
+      }
+
+      .direction-card:hover {
+        border-color: var(--line-strong);
+        background: var(--surface-hover);
+      }
+
+      .direction-card.selected {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent-soft) 48%, var(--surface));
+      }
+
+      .direction-card.wide {
+        grid-column: 1 / -1;
+      }
+
+      .direction-card input {
+        width: 17px;
+        height: 17px;
+        margin: 2px 0 0;
+        accent-color: var(--accent);
+      }
+
+      .direction-title {
+        display: block;
+        font-weight: 650;
+      }
+
+      .direction-desc {
+        display: block;
+        margin-top: 2px;
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .direction-meta {
+        display: block;
+        margin-top: 7px;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      .focus-field {
+        display: grid;
+        gap: 6px;
+        margin-top: 16px;
+      }
+
+      .focus-field span {
+        font-weight: 600;
+      }
+
+      .focus-field input {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        outline: none;
+        background: var(--surface);
+        color: var(--text);
+      }
+
+      .focus-field input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+      }
+
+      .availability {
+        margin-top: 16px;
+        padding: 12px 13px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface-2);
+      }
+
+      .availability-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        font-weight: 600;
+      }
+
+      .availability-head span {
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+        font-weight: 400;
+      }
+
+      .availability-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 9px;
+      }
+
+      .availability-item {
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--surface);
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .availability-item.used {
+        border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+        color: var(--accent);
+      }
+
+      .availability-note {
+        margin: 9px 0 0;
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .review-selection {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 20px;
+        border-bottom: 1px solid var(--line);
+        background: var(--rail);
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .selection-chip {
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: var(--fs-xs);
+        font-weight: 600;
+      }
+
+      .edit-direction {
+        margin-left: auto;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--accent);
+        cursor: pointer;
+      }
+
+      .filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 11px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .filter {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 4px 10px;
+        background: var(--surface);
+        color: var(--text-dim);
+        cursor: pointer;
+        font-size: var(--fs-sm);
+      }
+
+      .filter .count {
+        margin-left: 4px;
+        color: var(--text-faint);
+      }
+
+      .filter.active {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .write-safety {
+        margin-left: auto;
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .content {
+        overflow-y: auto;
+        padding: 16px 20px 24px;
+      }
+
+      .section-title {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 0 0 9px;
+        font-size: var(--fs-md);
+      }
+
+      .section-title span {
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+        font-weight: 400;
+      }
+
+      .candidate {
+        margin-bottom: 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        transition:
+          border-color 0.12s ease,
+          background 0.12s ease;
+      }
+
+      .candidate.selected {
+        border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
+        background: color-mix(in srgb, var(--accent-soft) 32%, var(--surface));
+      }
+
+      .candidate-head {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr) auto;
+        gap: 10px;
+        padding: 12px 13px 8px;
+      }
+
+      .check {
+        width: 17px;
+        height: 17px;
+        margin-top: 2px;
+        accent-color: var(--accent);
+      }
+
+      .candidate textarea {
+        width: 100%;
+        min-height: 42px;
+        resize: none;
+        padding: 0;
+        border: 0;
+        outline: none;
+        background: transparent;
+        color: var(--text);
+        font-weight: 550;
+        line-height: 1.55;
+      }
+
+      .kind {
+        align-self: start;
+        padding: 4px 7px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .source-line {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 7px;
+        padding: 0 13px 10px 45px;
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .source-kind {
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: var(--fs-xs);
+        font-weight: 650;
+      }
+
+      .source-kind.source-doc {
+        color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      .source-kind.source-human {
+        color: var(--good);
+        background: var(--good-soft);
+      }
+
+      .source-kind.source-practice {
+        color: var(--warn);
+        background: var(--warn-soft);
+      }
+
+      .verified {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--good);
+        font-size: var(--fs-xs);
+        font-weight: 600;
+      }
+
+      .source-title {
+        color: var(--text-dim);
+      }
+
+      .evidence-toggle {
+        margin-left: auto;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--accent);
+        cursor: pointer;
+        font-size: var(--fs-sm);
+      }
+
+      .evidence {
+        display: none;
+        margin: 0 13px 12px 45px;
+        padding: 11px 12px;
+        border-left: 3px solid var(--accent);
+        border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+        background: var(--surface-2);
+      }
+
+      .evidence.open {
+        display: block;
+      }
+
+      .quote {
+        margin: 0;
+        color: var(--text);
+      }
+
+      .evidence-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .evidence-meta a {
+        margin-left: auto;
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      .why {
+        margin: 8px 0 0;
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .not-listed {
+        margin-top: 17px;
+        border-top: 1px solid var(--line);
+        padding-top: 13px;
+      }
+
+      .not-listed-toggle {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        padding: 2px 0;
+        border: 0;
+        background: transparent;
+        color: var(--text-dim);
+        cursor: pointer;
+        text-align: left;
+        font-size: var(--fs-sm);
+      }
+
+      .not-listed-toggle .chevron {
+        margin-left: auto;
+        transition: transform 0.12s ease;
+      }
+
+      .not-listed-toggle[aria-expanded='true'] .chevron {
+        transform: rotate(90deg);
+      }
+
+      .not-listed-body {
+        display: none;
+        margin-top: 8px;
+        padding: 9px 11px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-2);
+      }
+
+      .not-listed-body.open {
+        display: block;
+      }
+
+      .not-listed-item + .not-listed-item {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+      }
+
+      .not-listed-item strong {
+        display: block;
+        color: var(--text-dim);
+        font-weight: 550;
+      }
+
+      .not-listed-item span {
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .modal-foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 20px;
+        border-top: 1px solid var(--line);
+        background: var(--rail);
+      }
+
+      .foot-note {
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .foot-actions {
+        margin-left: auto;
+        display: flex;
+        gap: 8px;
+      }
+
+      .btn {
+        min-height: 30px;
+        padding: 5px 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        cursor: pointer;
+      }
+
+      .btn.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: white;
+        font-weight: 600;
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      .empty-filter {
+        padding: 36px 0;
+        color: var(--text-faint);
+        text-align: center;
+      }
+
+      .demo-note {
+        position: fixed;
+        left: 16px;
+        bottom: 14px;
+        padding: 6px 9px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text-dim);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        font-size: var(--fs-xs);
+      }
+
+      @media (max-width: 760px) {
+        body {
+          overflow: auto;
+        }
+
+        .workspace,
+        .sidebar {
+          display: none;
+        }
+
+        .overlay {
+          position: static;
+          padding: 12px;
+          background: transparent;
+        }
+
+        .modal {
+          max-height: none;
+        }
+
+        .direction-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .direction-card.wide {
+          grid-column: auto;
+        }
+
+        .write-safety {
+          display: none;
+        }
+
+        .source-line {
+          padding-left: 13px;
+        }
+
+        .evidence {
+          margin-left: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app" aria-hidden="true">
+      <header class="topbar">
+        <span class="brand">AgentDeck</span>
+        <nav><span>任务</span><span class="active">聊天</span><span>智能体</span></nav>
+      </header>
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="side-title">最近对话</div>
+          <div class="side-row active">阅读资料，整理并发经验</div>
+          <div class="side-row">检查发版流程</div>
+          <div class="side-row">讨论记忆的边界</div>
+        </aside>
+        <main class="chat">
+          <div class="chat-head">
+            <h1>阅读资料，整理并发经验</h1>
+            <div class="chat-actions">
+              <button class="toolbar-btn">沉淀技能&amp;智能体</button>
+              <button class="toolbar-btn primary" id="reopen">整理记忆</button>
+              <button class="toolbar-btn">引用其他对话</button>
+            </div>
+          </div>
+          <div class="messages">
+            <div class="msg user"><div class="meta">你</div><p>读一下这份复盘，以后遇到类似的并发改动时可以参考里面的方法。以后报告都先给结论，不要先铺背景。</p></div>
+            <div class="msg"><div class="meta">智能体</div><p>我已经读过资料，并对照这次会话数据的写入方式做了检查。共享状态只应保留一个写入者；需要共享时，再按职责拆开。</p></div>
+            <div class="msg user"><div class="meta">你</div><p>别用比喻代替结论，直接说清它是什么。</p></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div class="overlay" id="setup-overlay">
+      <section class="modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+        <header class="modal-head">
+          <div>
+            <h2 class="modal-title" id="setup-title">
+              整理记忆
+              <span class="from-conversation">「阅读资料，整理并发经验」</span>
+            </h2>
+            <p class="subtitle">先选这次想留下什么。方向决定平台检查哪些证据，也会决定结果默认怎样勾选。</p>
+          </div>
+          <button class="icon-btn" id="setup-close" aria-label="关闭">✕</button>
+        </header>
+
+        <div class="setup-body">
+          <h3 class="setup-section">这次想留下什么？</h3>
+          <p class="setup-hint">可以选多个。下面说的是目的，不是记忆类型。</p>
+
+          <div class="direction-grid" id="direction-grid">
+            <label class="direction-card">
+              <input type="checkbox" data-direction="human" checked />
+              <span>
+                <span class="direction-title">我的长期习惯和约定</span>
+                <span class="direction-desc">只记你明确要求以后一直照做的说话方式、格式或规则。</span>
+                <span class="direction-meta">依据：你的发言 · 默认按原文核对</span>
+              </span>
+            </label>
+
+            <label class="direction-card">
+              <input type="checkbox" data-direction="correction" checked />
+              <span>
+                <span class="direction-title">被纠正后学到的做法</span>
+                <span class="direction-desc">从你说“不对”、失败和返工里找，写成换一个对象也成立的做法。</span>
+                <span class="direction-meta">依据：你的纠正 + 执行记录</span>
+              </span>
+            </label>
+
+            <label class="direction-card">
+              <input type="checkbox" data-direction="doc" checked />
+              <span>
+                <span class="direction-title">从资料学到的通用方法</span>
+                <span class="direction-desc">从实际读过的文件或网页提炼，必须能引用原文与位置，换个对象仍成立。</span>
+                <span class="direction-meta">依据：资料原文 · 默认不勾，等待你确认</span>
+              </span>
+            </label>
+
+            <label class="direction-card">
+              <input type="checkbox" data-direction="success" />
+              <span>
+                <span class="direction-title">从成功任务总结的做法</span>
+                <span class="direction-desc">从做通的流程里提炼可复用步骤。一次成功可能只是巧合，所以证据较弱。</span>
+                <span class="direction-meta">依据：执行记录 · 默认不勾</span>
+              </span>
+            </label>
+
+            <label class="direction-card wide">
+              <input type="checkbox" data-direction="refresh" />
+              <span>
+                <span class="direction-title">检查旧记忆是否要改</span>
+                <span class="direction-desc">只找重复、冲突和已经过时的条目，给出合并、替换或忘掉的理由；不顺便增加新记忆。</span>
+                <span class="direction-meta">依据：现有记忆 → 逐项差异 · 删除和替换默认不勾</span>
+              </span>
+            </label>
+          </div>
+
+          <label class="focus-field">
+            <span>这次重点看什么？<span style="color: var(--text-faint); font-weight: 400">（可选）</span></span>
+            <input id="focus-input" placeholder="例如：并发安全、测试方式、代码审查" />
+          </label>
+
+          <div class="availability">
+            <div class="availability-head">本次能检查的证据 <span id="availability-hint">只检查所选方向需要的材料</span></div>
+            <div class="availability-grid">
+              <span class="availability-item" data-avail="human">你的发言 · 8 段</span>
+              <span class="availability-item" data-avail="doc">实际读过的资料 · 2 份，8 段原文</span>
+              <span class="availability-item" data-avail="execution">执行记录 · 1 条，2 次失败</span>
+              <span class="availability-item" data-avail="memory">现有记忆 · 6 条</span>
+            </div>
+            <p class="availability-note">有 1 份资料只留下最终摘要、没有读到原文。它不会被作为「资料中验证」的依据。</p>
+          </div>
+        </div>
+
+        <footer class="modal-foot">
+          <span class="foot-note">分析只产出候选。确认前不会修改任何记忆。</span>
+          <div class="foot-actions">
+            <button class="btn" id="setup-cancel">取消</button>
+            <button class="btn primary" id="start-analysis">开始分析</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <div class="overlay hidden" id="overlay">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="title">
+        <header class="modal-head">
+          <div>
+            <h2 class="modal-title" id="title">
+              整理记忆
+              <span class="from-conversation">「阅读资料，整理并发经验」</span>
+            </h2>
+            <p class="subtitle">从这次会话里挑出以后其他任务也用得上的内容。确认前不会写入。</p>
+          </div>
+          <button class="icon-btn" id="close" aria-label="关闭">✕</button>
+        </header>
+
+        <div class="filter-bar" role="tablist" aria-label="按来源筛选">
+          <button class="filter active" data-filter="all">全部 <span class="count">0</span></button>
+          <button class="filter" data-filter="human">你说的 <span class="count">0</span></button>
+          <button class="filter" data-filter="doc">资料中验证 <span class="count">0</span></button>
+          <button class="filter" data-filter="practice">实践中验证 <span class="count">0</span></button>
+          <button class="filter" data-filter="memory">现有记忆 <span class="count">0</span></button>
+          <span class="write-safety">资料和实践中得到的结论默认不勾</span>
+        </div>
+
+        <div class="review-selection">
+          <span>本次方向</span>
+          <span id="direction-chips"></span>
+          <span id="focus-summary"></span>
+          <button class="edit-direction" id="edit-direction">调整方向</button>
+        </div>
+
+        <div class="content">
+          <h3 class="section-title">记忆候选 <span id="visible-count">3 条</span></h3>
+
+          <article class="candidate" data-direction="human" data-source="human">
+            <div class="candidate-head">
+              <input class="check" type="checkbox" checked aria-label="选中" />
+              <textarea rows="2">报告先给结论，再写依据；过程放在后面。</textarea>
+              <select class="kind" aria-label="记忆类型">
+                <option>教训</option>
+                <option selected>偏好</option>
+                <option>事实</option>
+                <option>约定</option>
+              </select>
+            </div>
+            <div class="source-line">
+              <span class="source-kind source-human">你说过</span>
+              <span class="verified">✓ 原文已核对</span>
+              <span class="source-title">“以后报告都先给结论，不要先铺背景。” · 第 1 轮</span>
+              <button class="evidence-toggle" aria-expanded="false">查看原话</button>
+            </div>
+            <div class="evidence">
+              <p class="quote">“以后报告都先给结论，不要先铺背景。”这是你明确要求以后一直照做的格式。</p>
+              <div class="evidence-meta"><span>本段对话 · 第 1 轮</span></div>
+            </div>
+          </article>
+
+          <article class="candidate" data-direction="correction" data-source="human">
+            <div class="candidate-head">
+              <input class="check" type="checkbox" checked aria-label="选中" />
+              <textarea rows="2">解释陌生工具时，先按它自己的定位说清它是什么，别用比喻代替结论。</textarea>
+              <select class="kind" aria-label="记忆类型">
+                <option selected>教训</option>
+                <option>偏好</option>
+                <option>事实</option>
+                <option>约定</option>
+              </select>
+            </div>
+            <div class="source-line">
+              <span class="source-kind source-human">你说过</span>
+              <span class="verified">✓ 原文已核对</span>
+              <span class="source-title">“别用比喻，直接说清它是什么。” · 第 5 轮</span>
+              <button class="evidence-toggle" aria-expanded="false">查看原话</button>
+            </div>
+            <div class="evidence">
+              <p class="quote">“别用比喻，直接说清它是什么。”你是这样纠正我的。</p>
+              <div class="evidence-meta"><span>本段对话 · 第 5 轮</span></div>
+            </div>
+          </article>
+
+          <article class="candidate" data-direction="doc" data-source="doc">
+            <div class="candidate-head">
+              <input class="check" type="checkbox" aria-label="选中" />
+              <textarea rows="2">改造共享状态前，先确认是否只有一个写入者；只有确实必须共享写入时，才需要加锁或串行化。</textarea>
+              <select class="kind" aria-label="记忆类型">
+                <option>偏好</option>
+                <option selected>教训</option>
+                <option>事实</option>
+                <option>约定</option>
+              </select>
+            </div>
+            <div class="source-line">
+              <span class="source-kind source-doc">资料中验证</span>
+              <span class="verified">✓ 原文已核对</span>
+              <span class="source-title">《共享状态的写入者》 · docs/reviews/shared-state.md</span>
+              <button class="evidence-toggle" aria-expanded="true">收起依据</button>
+            </div>
+            <div class="evidence open">
+              <p class="quote">“并发问题往往不是锁不够多，而是两个角色都能写同一份状态。先确认写入者，再决定是否需要串行化。”</p>
+              <div class="evidence-meta">
+                <span>docs/reviews/shared-state.md · L42–L47</span>
+                <a href="#" onclick="return false">打开资料 ↗</a>
+              </div>
+              <p class="why">这条结论被用于本次会话数据的写入设计，并由测试验证；换一个共享状态也成立。</p>
+            </div>
+          </article>
+
+          <article class="candidate" data-direction="success" data-source="practice">
+            <div class="candidate-head">
+              <input class="check" type="checkbox" aria-label="选中" />
+              <textarea rows="2">迁移内部 API 时，先改完所有调用方，再删除旧接口。</textarea>
+              <select class="kind" aria-label="记忆类型">
+                <option>偏好</option>
+                <option>事实</option>
+                <option selected>教训</option>
+                <option>约定</option>
+              </select>
+            </div>
+            <div class="source-line">
+              <span class="source-kind source-practice">实践中验证</span>
+              <span class="verified">✓ 执行记录已核对</span>
+              <span class="source-title">从完成的任务中观察到</span>
+              <button class="evidence-toggle" aria-expanded="false">查看依据</button>
+            </div>
+            <div class="evidence">
+              <p class="quote">旧接口的所有调用点完成迁移后，类型检查与测试均通过，再删除旧定义。</p>
+              <div class="evidence-meta"><span>任务记录 · 修改 3 个调用方 · check 通过</span></div>
+              <p class="why">一次执行不足以证明方法普遍有效，因此默认不勾，需要你判断是否值得以后沿用。</p>
+            </div>
+          </article>
+
+          <article class="candidate" data-direction="refresh" data-source="memory">
+            <div class="candidate-head">
+              <input class="check" type="checkbox" aria-label="选中" />
+              <textarea rows="2">共享状态优先只留一个写入者；必须共享写入时，再按职责拆开并串行化。</textarea>
+              <select class="kind" aria-label="记忆类型">
+                <option>偏好</option>
+                <option>事实</option>
+                <option selected>教训</option>
+                <option>约定</option>
+              </select>
+            </div>
+            <div class="source-line">
+              <span class="source-kind source-doc">更新旧记忆</span>
+              <span class="verified">✓ 旧条目已定位</span>
+              <span class="source-title">合并 2 条重复的并发记忆</span>
+              <button class="evidence-toggle" aria-expanded="false">查看差异</button>
+            </div>
+            <div class="evidence">
+              <p class="quote">旧 A：“并发写状态前先加锁。”<br />旧 B：“不要让多个角色同时改共享状态。”<br />建议合并为上面这条更准确的表述。</p>
+              <div class="evidence-meta"><span>现有记忆 6 条中的 2 条 · 未提到的另外 4 条保持不变</span></div>
+              <p class="why">这会替换两条旧记忆。未勾选时不会发生任何修改。</p>
+            </div>
+          </article>
+
+          <div class="not-listed">
+            <button class="not-listed-toggle" id="not-listed-toggle" aria-expanded="false">
+              <span>另有 2 条结论没有列入记忆，查看原因</span>
+              <span class="chevron">›</span>
+            </button>
+            <div class="not-listed-body" id="not-listed-body">
+              <div class="not-listed-item">
+                <strong>“这个库的事件循环会在微任务后清空队列。”</strong>
+                <span>只在这次调研对象上成立。具体知识属于本次报告，不是跨任务经验。</span>
+              </div>
+              <div class="not-listed-item">
+                <strong>“这次把模型调用限制在三次以内。”</strong>
+                <span>只对当前任务成立，换一个任务就不再适用。</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="modal-foot">
+          <span class="foot-note">确认后写入「平台架构师」的记忆；之后可在智能体页修改或删除。</span>
+          <div class="foot-actions">
+            <button class="btn" id="cancel">取消</button>
+            <button class="btn primary" id="confirm">记下选中的 1 条</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <div class="demo-note">界面 Demo · 试试点选方向、填写重点，再开始分析并审阅候选</div>
+
+    <script>
+      const setupOverlay = document.getElementById('setup-overlay')
+      const reviewOverlay = document.getElementById('overlay')
+      const directionChecks = [...document.querySelectorAll('#direction-grid [data-direction]')]
+      const directionCards = [...document.querySelectorAll('.direction-card')]
+      const candidates = [...document.querySelectorAll('.candidate')]
+      const filters = [...document.querySelectorAll('.filter')]
+      const startAnalysis = document.getElementById('start-analysis')
+      const confirm = document.getElementById('confirm')
+      const visibleCount = document.getElementById('visible-count')
+      const availabilityHint = document.getElementById('availability-hint')
+      const directionLabels = {
+        human: '我的习惯和约定',
+        correction: '纠正后的做法',
+        doc: '资料里的通用方法',
+        success: '成功任务的做法',
+        refresh: '更新旧记忆',
+      }
+      let activeDirections = new Set(['human', 'correction', 'doc'])
+      let filter = 'all'
+
+      function selectedDirections() {
+        return new Set(
+          directionChecks.filter((input) => input.checked).map((input) => input.dataset.direction),
+        )
+      }
+
+      function refreshSetup() {
+        const selected = selectedDirections()
+        for (const card of directionCards) {
+          card.classList.toggle('selected', card.querySelector('[data-direction]').checked)
+        }
+        startAnalysis.disabled = selected.size === 0
+        startAnalysis.textContent =
+          selected.size === 0 ? '先选一个方向' : `开始分析 · ${selected.size} 个方向`
+        availabilityHint.textContent =
+          selected.size === 0 ? '至少选择一个方向' : `只检查所选 ${selected.size} 个方向需要的材料`
+
+        const used = new Set()
+        if (selected.has('human') || selected.has('correction')) used.add('human')
+        if (selected.has('doc')) used.add('doc')
+        if (selected.has('correction') || selected.has('success')) used.add('execution')
+        if (selected.has('refresh')) used.add('memory')
+        for (const item of document.querySelectorAll('[data-avail]')) {
+          item.classList.toggle('used', used.has(item.dataset.avail))
+        }
+      }
+
+      function applyDirections() {
+        activeDirections = selectedDirections()
+        filter = 'all'
+        for (const button of filters) button.classList.toggle('active', button.dataset.filter === 'all')
+
+        const chips = document.getElementById('direction-chips')
+        chips.textContent = ''
+        for (const id of activeDirections) {
+          const chip = document.createElement('span')
+          chip.className = 'selection-chip'
+          chip.textContent = directionLabels[id]
+          chips.append(chip)
+        }
+        const focus = document.getElementById('focus-input').value.trim()
+        document.getElementById('focus-summary').textContent = focus === '' ? '' : `· 重点：${focus}`
+        update()
+      }
+
+      function update() {
+        const allowed = candidates.filter((row) => activeDirections.has(row.dataset.direction))
+        for (const button of filters) {
+          const count =
+            button.dataset.filter === 'all'
+              ? allowed.length
+              : allowed.filter((row) => row.dataset.source === button.dataset.filter).length
+          button.querySelector('.count').textContent = String(count)
+          button.style.display = button.dataset.filter === 'all' || count > 0 ? '' : 'none'
+        }
+        const shown = allowed.filter((row) => filter === 'all' || row.dataset.source === filter)
+        for (const row of candidates) row.style.display = shown.includes(row) ? '' : 'none'
+        visibleCount.textContent = `${shown.length} 条`
+
+        const selected = allowed.filter((row) => row.querySelector('.check').checked).length
+        confirm.textContent = selected === 0 ? '记下选中的记忆' : `记下选中的 ${selected} 条`
+        confirm.disabled = selected === 0
+
+        for (const row of candidates) {
+          row.classList.toggle('selected', row.querySelector('.check').checked)
+          const toggle = row.querySelector('.evidence-toggle')
+          const evidence = row.querySelector('.evidence')
+          const open = evidence.classList.contains('open')
+          toggle.setAttribute('aria-expanded', String(open))
+          toggle.textContent = (open ? '收起' : '查看') + (row.dataset.source === 'human' ? '原话' : '依据')
+        }
+      }
+
+      for (const filterButton of filters) {
+        filterButton.addEventListener('click', () => {
+          filter = filterButton.dataset.filter
+          for (const button of filters) button.classList.toggle('active', button === filterButton)
+          update()
+        })
+      }
+
+      for (const row of candidates) {
+        row.querySelector('.check').addEventListener('change', update)
+        row.querySelector('.evidence-toggle').addEventListener('click', () => {
+          row.querySelector('.evidence').classList.toggle('open')
+          update()
+        })
+      }
+
+      document.getElementById('not-listed-toggle').addEventListener('click', (event) => {
+        const body = document.getElementById('not-listed-body')
+        body.classList.toggle('open')
+        event.currentTarget.setAttribute('aria-expanded', String(body.classList.contains('open')))
+      })
+
+      for (const input of directionChecks) input.addEventListener('change', refreshSetup)
+
+      function close() {
+        setupOverlay.classList.add('hidden')
+        reviewOverlay.classList.add('hidden')
+      }
+      document.getElementById('close').addEventListener('click', close)
+      document.getElementById('cancel').addEventListener('click', close)
+      document.getElementById('setup-close').addEventListener('click', close)
+      document.getElementById('setup-cancel').addEventListener('click', close)
+      document.getElementById('reopen').addEventListener('click', () => {
+        reviewOverlay.classList.add('hidden')
+        setupOverlay.classList.remove('hidden')
+        refreshSetup()
+      })
+      document.getElementById('edit-direction').addEventListener('click', () => {
+        reviewOverlay.classList.add('hidden')
+        setupOverlay.classList.remove('hidden')
+        refreshSetup()
+      })
+      startAnalysis.addEventListener('click', () => {
+        applyDirections()
+        setupOverlay.classList.add('hidden')
+        reviewOverlay.classList.remove('hidden')
+      })
+      confirm.addEventListener('click', () => {
+        confirm.textContent = '已记下'
+        confirm.disabled = true
+      })
+
+      refreshSetup()
+      applyDirections()
+    </script>
+  </body>
+</html>

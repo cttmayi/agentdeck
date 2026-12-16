@@ -7,9 +7,11 @@ import type { RemoteLoadResult } from './remote-resource.ts'
 function setup(options: { deleteErrorFor?: string; refresh?: RemoteLoadResult } = {}) {
   const calls: string[] = []
   const refreshes: string[] = []
+  const requests: Array<{ path: string; init: RequestInit | undefined }> = []
   const request = (async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
+    requests.push({ path, init })
     if (method === 'DELETE' && path.endsWith(options.deleteErrorFor ?? '__never__')) {
       throw new Error('delete failed')
     }
@@ -22,6 +24,23 @@ function setup(options: { deleteErrorFor?: string; refresh?: RemoteLoadResult } 
     request,
     read: async <T>(path: string): Promise<T> => {
       calls.push(`GET ${path}`)
+      if (path.endsWith('/memory-tidy') || path.endsWith('/memory-consolidate')) {
+        return {
+          directions: ['human'],
+          focusMaxChars: 200,
+          summary: {
+            humanMessages: 2,
+            docSources: 0,
+            docSegments: 0,
+            practiceEvents: 0,
+            failures: 0,
+            missingOriginal: 0,
+            truncated: 0,
+            existingMemory: 1,
+            omitted: 0,
+          },
+        } as T
+      }
       return {
         status: 'done',
         candidates: [],
@@ -38,7 +57,7 @@ function setup(options: { deleteErrorFor?: string; refresh?: RemoteLoadResult } 
       return options.refresh ?? { ok: true }
     },
   })
-  return { commands, calls, refreshes }
+  return { commands, calls, refreshes, requests }
 }
 
 describe('memory commands own writes and refresh', () => {
@@ -73,16 +92,39 @@ describe('memory commands own writes and refresh', () => {
   })
 
   test('analysis start and polling use the same mode-specific endpoint', async () => {
-    const { commands, calls, refreshes } = setup()
+    const { commands, calls, refreshes, requests } = setup()
     const started = await commands.startAnalysis({ mode: 'tidy', conversationId: 'c1' })
 
     assert.deepEqual(started, { ok: true, value: { runId: 'tr1' }, warning: null })
+    assert.equal(requests[0]?.init?.method, 'POST')
+    assert.equal('body' in (requests[0]?.init ?? {}), false, '没选方向时不伪造请求体')
     await commands.loadAnalysis({ mode: 'tidy', conversationId: 'c1' }, 'tr1')
     assert.deepEqual(calls, [
       'POST /api/conversations/c1/memory-tidy',
       'GET /api/conversations/c1/memory-tidy/tr1',
     ])
     assert.deepEqual(refreshes, ['agents', 'runs'])
+  })
+
+  test('directions and focus travel in the JSON body; loadOptions reads the same endpoint', async () => {
+    const { commands, calls, requests } = setup()
+    const started = await commands.startAnalysis(
+      { mode: 'tidy', conversationId: 'c1' },
+      { directions: ['doc', 'refresh'], focus: '并发安全' },
+    )
+    assert.equal(started.ok, true)
+    assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
+      directions: ['doc', 'refresh'],
+      focus: '并发安全',
+    })
+
+    const options = await commands.loadOptions({ mode: 'consolidate', agentId: 'a1' })
+    assert.deepEqual(options.directions, ['human'])
+    assert.equal(options.focusMaxChars, 200)
+    assert.deepEqual(calls, [
+      'POST /api/conversations/c1/memory-tidy',
+      'GET /api/agents/a1/memory-consolidate',
+    ])
   })
 
   test('a refresh failure does not turn a saved memory into a failed write', async () => {

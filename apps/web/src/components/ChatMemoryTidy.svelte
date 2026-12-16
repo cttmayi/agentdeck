@@ -9,8 +9,8 @@
    *   ① 点「开始分析」⇒ `POST /api/conversations/{id}/memory-tidy`：平台把整段对话
    *      落成 `transcript.md`，起一条**分析 run**（`subject.type: 'memory-tidy'`）；
    *   ② 轮询 `GET .../memory-tidy/{runId}`：跑着就显示"正在分析"，跑完拿到候选；
-   *   ③ 候选摆在这里：**逐条可改正文、可换类型、可取消勾**（默认全勾——它挑出来的
-   *      已经过了"下次还用得上"那一关，人只需要否掉不对的）；
+   *   ③ 候选摆在这里：**逐条可改正文、可换类型、可取消勾**；资料、实践、替换、合并
+   *      和删除默认不勾，只能由人主动选择；
    *   ④ 点「记下这 N 条」⇒ 交给调用方写库（对话框自己**不写**：写入口只有一个）。
    *
    * ★ 只有人能写这条铁律没有变。分析产出的是**候选**，它没有写权限——真正落进记忆的
@@ -19,14 +19,21 @@
    * ⚠️ 第一版（第 240 批）是"把我说过的话逐字列出来让人勾"：原话多半是"这次"的话，
    *    勾了也不是经验，而 agent 自己说过的判断根本不在候选里。使用者的原话是
    *    「类似沉淀技能一样，分析整段对话」——所以现在是分析，不是摘录。
-   */
+  */
+  import type { WebTextId } from '@agentdeck/i18n'
   import { Modal } from '@agentdeck/ui/components'
   import { t } from '../lib/i18n.ts'
   import {
+    loadMemoryAnalysisOptions,
     loadMemoryAnalysis,
     startMemoryAnalysis,
     type MemoryAnalysisAnswer,
+    type MemoryAnalysisOptions,
     type MemoryAnalysisTarget,
+    type MemoryDirection,
+    type MemoryEvidenceCitation,
+    type MemoryEvidenceSource,
+    type MemoryEvidenceSummary,
   } from '../lib/memory.ts'
   import { showToast } from '../lib/view.ts'
 
@@ -37,6 +44,9 @@
     id: string
     text: string
     kind: MemoryKindId
+    source: MemoryEvidenceSource | 'memory'
+    quote: string | null
+    evidence: MemoryEvidenceCitation | null
     /** 它声称的人的原话（逐字）；`null` = 没给。 */
     from: string | null
     /** 平台核对过：这段原话真的在人说过的话里。 */
@@ -58,7 +68,70 @@
     sameSourceTexts: string[]
   }
 
+  const DIRECTION_OPTIONS: ReadonlyArray<{
+    id: MemoryDirection
+    title: WebTextId
+    description: WebTextId
+    meta: WebTextId
+  }> = [
+    {
+      id: 'human',
+      title: 'chat.tidyDirectionHuman',
+      description: 'chat.tidyDirectionHumanDesc',
+      meta: 'chat.tidyDirectionHumanMeta',
+    },
+    {
+      id: 'correction',
+      title: 'chat.tidyDirectionCorrection',
+      description: 'chat.tidyDirectionCorrectionDesc',
+      meta: 'chat.tidyDirectionCorrectionMeta',
+    },
+    {
+      id: 'doc',
+      title: 'chat.tidyDirectionDoc',
+      description: 'chat.tidyDirectionDocDesc',
+      meta: 'chat.tidyDirectionDocMeta',
+    },
+    {
+      id: 'success',
+      title: 'chat.tidyDirectionSuccess',
+      description: 'chat.tidyDirectionSuccessDesc',
+      meta: 'chat.tidyDirectionSuccessMeta',
+    },
+    {
+      id: 'refresh',
+      title: 'chat.tidyDirectionRefresh',
+      description: 'chat.tidyDirectionRefreshDesc',
+      meta: 'chat.tidyDirectionRefreshMeta',
+    },
+  ] as const
+
+  const DEFAULT_DIRECTIONS: MemoryDirection[] = ['human', 'correction', 'doc']
+
   type Answer = MemoryAnalysisAnswer
+
+  interface TidyRow {
+    id: string
+    text: string
+    kind: MemoryKindId
+    source: MemoryEvidenceSource | 'memory'
+    quote: string | null
+    evidence: MemoryEvidenceCitation | null
+    from: string | null
+    grounded: boolean
+    subjectSpecific: boolean
+    subjectTerm: string | null
+    alreadyExists: boolean
+    replacesIds: string[]
+    replacesTexts: string[]
+    forgetId: string | null
+    forgetText: string | null
+    sameSourceCount: number
+    sameSourceTexts: string[]
+    why: string | null
+    on: boolean
+    expanded: boolean
+  }
 
   /**
    * ★ 分批第 260 批：同一个对话框两种用法。
@@ -100,37 +173,36 @@
   type Phase = 'idle' | 'running' | 'review' | 'empty' | 'error'
   let phase = $state<Phase>('idle')
   let errorText = $state('')
+  let directions = $state<MemoryDirection[]>([...DEFAULT_DIRECTIONS])
+  let focus = $state('')
+  let directionsTouched = $state(false)
+  let analysisOptions = $state<MemoryAnalysisOptions | null>(null)
+  let optionsLoading = $state(false)
+  let optionsLoaded = $state(false)
+  let optionsError = $state('')
+  let optionsRequest = 0
+  let runDirections = $state<MemoryDirection[]>([])
+  let runFocus = $state<string | null>(null)
+  let runSummary = $state<MemoryEvidenceSummary | null>(null)
   /**
    * 候选行。`on` 的初值 = **`grounded`**（分批第 244 批）。
    *
    * 出处对不上的默认**不勾**：那是它自己编的或者记岔的（使用者举的例子：人只说了一句
    * "分析这个仓库"，却整理出了记忆）。人仍然可以亲手勾上——决定权在他，但默认不给。
    */
-  let rows = $state<
-    Array<{
-      id: string
-      text: string
-      kind: MemoryKindId
-      from: string | null
-      grounded: boolean
-      subjectSpecific: boolean
-      subjectTerm: string | null
-      alreadyExists: boolean
-      replacesIds: string[]
-      replacesTexts: string[]
-      forgetId: string | null
-      forgetText: string | null
-      sameSourceCount: number
-      sameSourceTexts: string[]
-      why: string | null
-      on: boolean
-    }>
-  >([])
+  let rows = $state<TidyRow[]>([])
   let droppedNote = $state('')
   let tidyRunId = $state('')
   let elapsed = $state(0)
   let timer: ReturnType<typeof setInterval> | null = null
   let ticker: ReturnType<typeof setInterval> | null = null
+
+  const focusMaxChars = $derived(analysisOptions?.focusMaxChars ?? 200)
+  const startDisabled = $derived(
+    mode === 'consolidate'
+      ? agentId === ''
+      : conversationId === '' || directions.length === 0,
+  )
 
   function stopTimers(): void {
     if (timer !== null) clearInterval(timer)
@@ -139,16 +211,56 @@
     ticker = null
   }
 
-  /** 关掉时把这一切都收掉：轮询不能留着（它会一直打服务端）。 */
-  function reset(): void {
+  function clearRun(): void {
     stopTimers()
-    phase = 'idle'
     errorText = ''
     rows = []
     droppedNote = ''
     tidyRunId = ''
     elapsed = 0
+    runDirections = []
+    runFocus = null
+    runSummary = null
   }
+
+  /** 关掉时把这一切都收掉：轮询不能留着（它会一直打服务端）。 */
+  function reset(): void {
+    optionsRequest += 1
+    clearRun()
+    phase = 'idle'
+    directions = [...DEFAULT_DIRECTIONS]
+    focus = ''
+    directionsTouched = false
+    analysisOptions = null
+    optionsLoading = false
+    optionsLoaded = false
+    optionsError = ''
+  }
+
+  async function loadOptions(): Promise<void> {
+    if (mode !== 'tidy') return
+    const request = ++optionsRequest
+    optionsLoading = true
+    optionsError = ''
+    try {
+      const loaded = await loadMemoryAnalysisOptions(analysisTarget())
+      if (request !== optionsRequest) return
+      analysisOptions = loaded
+      if (!directionsTouched) directions = [...loaded.directions]
+      optionsLoaded = true
+    } catch (err) {
+      if (request !== optionsRequest) return
+      optionsError = err instanceof Error ? err.message : String(err)
+      optionsLoaded = true
+    } finally {
+      if (request === optionsRequest) optionsLoading = false
+    }
+  }
+
+  $effect(() => {
+    if (!open || mode !== 'tidy' || phase !== 'idle' || optionsLoaded || optionsLoading) return
+    void loadOptions()
+  })
 
   /**
    * 开始分析。
@@ -162,17 +274,121 @@
       : { mode: 'tidy', conversationId }
   }
 
+  function toggleDirection(direction: MemoryDirection, checked: boolean): void {
+    directionsTouched = true
+    const next = new Set(directions)
+    if (checked) next.add(direction)
+    else next.delete(direction)
+    directions = DIRECTION_OPTIONS.map((option) => option.id).filter((id) => next.has(id))
+  }
+
+  function editDirections(): void {
+    const previousDirections = [...runDirections]
+    const previousFocus = runFocus ?? focus
+    clearRun()
+    if (mode === 'tidy' && previousDirections.length > 0) {
+      directions = previousDirections
+      directionsTouched = true
+    }
+    if (mode === 'tidy') focus = previousFocus
+    phase = 'idle'
+  }
+
+  function directionTitleKey(direction: MemoryDirection): WebTextId {
+    return DIRECTION_OPTIONS.find((option) => option.id === direction)?.title ?? 'chat.tidyDirectionHuman'
+  }
+
+  function sourceLabelKey(source: MemoryEvidenceSource | 'memory'): WebTextId {
+    if (source === 'doc') return 'chat.tidySourceDoc'
+    if (source === 'practice') return 'chat.tidySourcePractice'
+    if (source === 'memory') return 'chat.tidySourceMemory'
+    return 'chat.tidySourceHuman'
+  }
+
+  function inventoryRelevant(section: 'human' | 'doc' | 'practice' | 'memory'): boolean {
+    if (section === 'memory') return true
+    if (section === 'human') return directions.includes('human') || directions.includes('correction')
+    if (section === 'doc') return directions.includes('doc')
+    return directions.includes('correction') || directions.includes('success')
+  }
+
+  function sourceSummary(row: TidyRow): string {
+    if (row.source === 'memory') {
+      if (row.forgetId !== null) {
+        return $t('chat.tidyForget', { old: row.forgetText ?? '' })
+      }
+      if (row.replacesIds.length > 0) {
+        return $t('chat.tidyReplaces', {
+          n: String(row.replacesIds.length),
+          old: row.replacesTexts[0] ?? '',
+        })
+      }
+      return $t('chat.tidySourceMemory')
+    }
+    const quote = row.quote ?? row.from
+    if (quote === null) {
+      return row.source === 'human'
+        ? $t('chat.tidyNoFrom')
+        : $t('chat.tidyEvidenceMissing')
+    }
+    if (!row.grounded) return $t('chat.tidyEvidenceUnverifiedShort', { quote })
+    if (row.source === 'doc') return $t('chat.tidyEvidenceDocShort', { quote })
+    if (row.source === 'practice') return $t('chat.tidyEvidencePracticeShort', { quote })
+    return quote
+  }
+
+  function sourceTitle(row: TidyRow): string {
+    if (row.source === 'memory') return row.why ?? sourceSummary(row)
+    const quote = row.quote ?? row.from
+    if (quote === null) {
+      return row.source === 'human'
+        ? $t('chat.tidyNoFrom')
+        : $t('chat.tidyEvidenceUnverified')
+    }
+    return row.grounded
+      ? $t('chat.tidyFrom', { quote })
+      : $t('chat.tidyEvidenceUnverified')
+  }
+
+  function hasEvidenceDetails(row: TidyRow): boolean {
+    return (
+      row.quote !== null ||
+      row.evidence !== null ||
+      row.why !== null ||
+      row.forgetText !== null ||
+      row.replacesTexts.length > 0 ||
+      row.subjectSpecific ||
+      row.alreadyExists ||
+      row.sameSourceCount > 0
+    )
+  }
+
+  function toggleEvidence(id: string): void {
+    rows = rows.map((row) =>
+      row.id === id ? { ...row, expanded: !row.expanded } : row,
+    )
+  }
+
   async function start(): Promise<void> {
     if (mode === 'tidy' && conversationId === '') return
     if (mode === 'consolidate' && agentId === '') return
-    reset()
+    if (mode === 'tidy' && directions.length === 0) return
+    const requestDirections = mode === 'tidy' ? [...directions] : []
+    const requestFocus = mode === 'tidy' ? focus.trim() || null : null
+    clearRun()
+    runDirections = mode === 'tidy' ? [...requestDirections] : ['refresh']
+    runFocus = requestFocus
+    runSummary = analysisOptions?.summary ?? null
     phase = 'running'
     const startedAt = Date.now()
     ticker = setInterval(() => {
       elapsed = Math.round((Date.now() - startedAt) / 1000)
     }, 500)
     let runId = ''
-    const started = await startMemoryAnalysis(analysisTarget())
+    const started = await startMemoryAnalysis(
+      analysisTarget(),
+      mode === 'tidy' ? { directions: requestDirections, focus: requestFocus } : undefined,
+    )
     if (!started.ok) {
       stopTimers()
       phase = 'error'
@@ -191,6 +407,9 @@
   async function poll(runId: string): Promise<void> {
     try {
       const out = await loadMemoryAnalysis(analysisTarget(), runId)
+      if (out.directions !== undefined && out.directions !== null) runDirections = [...out.directions]
+      if (out.focus !== undefined) runFocus = out.focus
+      if (out.summary !== undefined) runSummary = out.summary
       if (out.candidates === null) return // 还在跑
       stopTimers()
       if (out.candidates.length === 0) {
@@ -201,30 +420,38 @@
         if (out.failure) errorText = out.failure
         return
       }
-      rows = out.candidates.map((c, i) => ({
-        id: `${String(i)}-${c.text.slice(0, 12)}`,
-        text: c.text,
-        kind: c.kind,
-        from: c.from,
-        grounded: c.grounded,
-        subjectSpecific: c.subjectSpecific,
-        subjectTerm: c.subjectTerm,
-        alreadyExists: c.alreadyExists,
-        replacesIds: c.replacesIds ?? [],
-        replacesTexts: c.replacesTexts ?? [],
-        forgetId: c.forgetId ?? null,
-        forgetText: c.forgetText ?? null,
-        sameSourceCount: c.sameSourceCount,
-        sameSourceTexts: c.sameSourceTexts,
-        why: (c as { why?: string | null }).why ?? null,
-        /**
-         * 默认只勾"出处对得上、不专指这次对象、而且还没记过"的那几条。
-         * 三种默认不勾对应三种"它不该被记"的理由：编的 / 只对这次成立 / 已经记过。
-         */
-        // ★ 第 252 批：这句原话已经产出过条目的，也默认不勾（它就是"三次整理三套措辞"
-        //   里重复的那一类；人仍可亲手勾——一句原话确实可能有两件不同的事）
-        on: c.grounded && !c.subjectSpecific && !c.alreadyExists && c.sameSourceCount === 0,
-      }))
+      rows = out.candidates.map((c, i) => {
+        const replacesIds = c.replacesIds ?? []
+        return {
+          id: `${String(i)}-${c.text.slice(0, 12)}`,
+          text: c.text,
+          kind: c.kind,
+          source: c.source,
+          quote: c.quote ?? c.from,
+          evidence: c.evidence ?? null,
+          from: c.from,
+          grounded: c.grounded,
+          subjectSpecific: c.subjectSpecific,
+          subjectTerm: c.subjectTerm,
+          alreadyExists: c.alreadyExists,
+          replacesIds,
+          replacesTexts: c.replacesTexts ?? [],
+          forgetId: c.forgetId ?? null,
+          forgetText: c.forgetText ?? null,
+          sameSourceCount: c.sameSourceCount,
+          sameSourceTexts: c.sameSourceTexts,
+          why: c.why ?? null,
+          on:
+            c.source === 'human' &&
+            c.grounded &&
+            !c.subjectSpecific &&
+            !c.alreadyExists &&
+            c.sameSourceCount === 0 &&
+            replacesIds.length === 0 &&
+            c.forgetId === null,
+          expanded: false,
+        }
+      })
       const dropped = out.dropped.length
       droppedNote = dropped === 0 ? '' : $t('chat.tidyDropped', { n: String(dropped) })
       phase = 'review'
@@ -285,29 +512,124 @@
 >
   {#if phase === 'idle'}
     <div class="tidy-intro" data-tidy-intro>
-      <!--
-        ⚠️ D428：这里原来还有一段正文说明（`tidyExplain` / `consolidateExplain`："会给这个
-          智能体起一轮分析（要花掉一次调用…）"）。对话框副标题已经说过同一件事，正文再讲一遍
-          是重复；现在正文只有那颗「开始分析」。
-      -->
-      <!--
-        ★★ D479（使用者："有个合并同类，我点击进去后，发现开始合并的按钮不能点"）：
-        **按模式看不同的前置条件**。原来这里只判 `conversationId === ''`——那是「整理成记忆」
-        那一档的条件；「合并同类」读的是**智能体的全部记忆**，根本不需要对话，于是它永远
-        灰着（`start()` 里的判据本来就是分开的，只有按钮这一处没跟上）。
-      -->
-      <button
-        type="button"
-        class="btn btn--primary"
-        data-tidy-start
-        disabled={mode === 'consolidate' ? agentId === '' : conversationId === ''}
-        onclick={() => void start()}
-      >{mode === 'consolidate' ? $t('chat.consolidateStart') : $t('chat.tidyStart')}</button
-      >
+      {#if mode === 'tidy'}
+        <div class="tidy-setup-head">
+          <h3>{$t('chat.tidySetupTitle')}</h3>
+          <p class="hint">{$t('chat.tidySetupHint')}</p>
+        </div>
+        <div class="tidy-directions" data-tidy-directions>
+          {#each DIRECTION_OPTIONS as option (option.id)}
+            <label
+              class="tidy-direction"
+              class:on={directions.includes(option.id)}
+              class:wide={option.id === 'refresh'}
+            >
+              <input
+                type="checkbox"
+                data-tidy-direction={option.id}
+                checked={directions.includes(option.id)}
+                onchange={(event) =>
+                  toggleDirection(option.id, (event.currentTarget as HTMLInputElement).checked)}
+              />
+              <span class="tidy-direction-copy">
+                <span class="tidy-direction-title">{$t(option.title)}</span>
+                <span class="tidy-direction-desc">{$t(option.description)}</span>
+                <span class="tidy-direction-meta">{$t(option.meta)}</span>
+              </span>
+            </label>
+          {/each}
+        </div>
+        <label class="tidy-focus-field">
+          <span class="tidy-focus-label"
+            >{$t('chat.tidyFocus')}<span class="faint"> {$t('chat.tidyFocusOptional')}</span></span
+          >
+          <input
+            type="text"
+            data-tidy-focus
+            maxlength={focusMaxChars}
+            placeholder={$t('chat.tidyFocusPlaceholder')}
+            bind:value={focus}
+          />
+        </label>
+        {#if optionsLoading}
+          <p class="hint" data-tidy-inventory>{$t('chat.tidyInventoryLoading')}</p>
+        {:else if analysisOptions}
+          <section class="tidy-inventory" data-tidy-inventory>
+            <div class="tidy-inventory-head">
+              <strong>{$t('chat.tidyInventoryTitle')}</strong>
+              <span class="hint">{$t('chat.tidyInventoryHint')}</span>
+            </div>
+            <div class="tidy-inventory-grid">
+              <span class="tidy-inventory-item" class:off={!inventoryRelevant('human')}>
+                {$t('chat.tidyInventoryHuman', {
+                  n: String(analysisOptions.summary.humanMessages),
+                })}
+              </span>
+              <span class="tidy-inventory-item" class:off={!inventoryRelevant('doc')}>
+                {$t('chat.tidyInventoryDoc', {
+                  sources: String(analysisOptions.summary.docSources),
+                  segments: String(analysisOptions.summary.docSegments),
+                })}
+              </span>
+              <span class="tidy-inventory-item" class:off={!inventoryRelevant('practice')}>
+                {$t('chat.tidyInventoryPractice', {
+                  events: String(analysisOptions.summary.practiceEvents),
+                  failures: String(analysisOptions.summary.failures),
+                })}
+              </span>
+              <span class="tidy-inventory-item">
+                {$t('chat.tidyInventoryMemory', {
+                  n: String(analysisOptions.summary.existingMemory),
+                })}
+              </span>
+            </div>
+            {#if analysisOptions.summary.missingOriginal > 0}
+              <p class="tidy-inventory-note" data-tidy-gap="missing">
+                {$t('chat.tidyInventoryMissing', {
+                  n: String(analysisOptions.summary.missingOriginal),
+                })}
+              </p>
+            {/if}
+            {#if analysisOptions.summary.truncated > 0}
+              <p class="tidy-inventory-note" data-tidy-gap="truncated">
+                {$t('chat.tidyInventoryTruncated', {
+                  n: String(analysisOptions.summary.truncated),
+                })}
+              </p>
+            {/if}
+            {#if analysisOptions.summary.omitted > 0}
+              <p class="tidy-inventory-note" data-tidy-gap="omitted">
+                {$t('chat.tidyInventoryOmitted', {
+                  n: String(analysisOptions.summary.omitted),
+                })}
+              </p>
+            {/if}
+          </section>
+        {:else if optionsError}
+          <p class="hint" data-tidy-inventory>{$t('chat.tidyInventoryUnavailable')}</p>
+        {/if}
+      {/if}
+      <div class="tidy-actions tidy-actions--setup">
+        {#if mode === 'tidy'}
+          <span class="hint" data-tidy-candidates-only>{$t('chat.tidyCandidatesOnly')}</span>
+        {/if}
+        <span class="spacer"></span>
+        <button type="button" class="btn btn--ghost" onclick={close}>{$t('common.cancel')}</button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          data-tidy-start
+          disabled={startDisabled}
+          onclick={() => void start()}
+        >{mode === 'consolidate' ? $t('chat.consolidateStart') : $t('chat.tidyStart')}</button
+        >
+      </div>
       {#if mode === 'consolidate' ? agentId === '' : conversationId === ''}
         <span class="hint"
           >{mode === 'consolidate' ? $t('chat.consolidateNoAgent') : $t('chat.tidyNoConversation')}</span
         >
+      {:else if mode === 'tidy' && directions.length === 0}
+        <span class="hint bad" data-tidy-directions-required>{$t('chat.tidyDirectionsRequired')}</span>
       {/if}
     </div>
   {:else if phase === 'running'}
@@ -344,6 +666,29 @@
       </button>
     </div>
   {:else}
+    {#if runDirections.length > 0 || runFocus !== null}
+      <div class="tidy-selection" data-tidy-selection>
+        {#if runDirections.length > 0}
+          <span class="tidy-selection-label">{$t('chat.tidyDirectionSummary')}</span>
+          {#each runDirections as direction (direction)}
+            <span class="tidy-selection-chip">{$t(directionTitleKey(direction))}</span>
+          {/each}
+        {/if}
+        {#if runFocus !== null}
+          <span class="tidy-selection-focus ellipsis" title={runFocus}>
+            {$t('chat.tidyFocusSummary', { focus: runFocus })}
+          </span>
+        {/if}
+        {#if mode === 'tidy'}
+          <button
+            type="button"
+            class="expand-toggle tidy-edit-directions"
+            data-tidy-edit-directions
+            onclick={editDirections}>{$t('chat.tidyEditDirections')}</button
+          >
+        {/if}
+      </div>
+    {/if}
     {#if droppedNote}<p class="hint" data-tidy-dropped>{droppedNote}</p>{/if}
     <div class="tidy-list" data-tidy-list>
       {#each rows as row (row.id)}
@@ -380,75 +725,93 @@
                 rows = rows.map((r) => (r.id === row.id ? { ...r, text } : r))
               }}
             ></textarea>
-            <!--
-              ★ 出处（分批第 244 批）：记忆的源头必须是**人的话**。这一行让"它是不是编的"
-                一眼可判——`grounded` 是平台核对的，不是它自己说的。
-            -->
-            {#if row.from !== null}
+            <div class="tidy-source-row">
               <span
-                class="tidy-from ellipsis"
-                class:bad={!row.grounded}
+                class="tidy-source-badge"
+                class:bad={row.source !== 'memory' && !row.grounded}
+              >{$t(sourceLabelKey(row.source))}</span>
+              <span
+                class="tidy-source-text ellipsis"
+                class:bad={row.source !== 'memory' && !row.grounded}
                 data-tidy-from
-                title={row.grounded
-                  ? $t('chat.tidyFrom', { quote: row.from })
-                  : $t('chat.tidyFromUnverified', { quote: row.from })}
+                title={sourceTitle(row)}
               >
-                <!-- ★ 只显示**一行**（超出省略、全文在 title 里）：出处是给"它是不是编的"
-                     一个凭据，不是给人逐字读的正文——摊成两三行会让整个列表变得很长。 -->
-                <span class="tidy-from-mark" aria-hidden="true">{row.grounded ? '✓' : '⚠'}</span>
-                <span class="tidy-from-t">
-                  {row.grounded ? row.from : $t('chat.tidyFromUnverifiedShort', { quote: row.from })}
-                </span>
+                <span class="tidy-from-mark" aria-hidden="true"
+                  >{row.source === 'memory'
+                    ? row.forgetId !== null
+                      ? '🗑'
+                      : row.replacesIds.length > 0
+                        ? '↻'
+                        : '•'
+                    : row.grounded
+                      ? '✓'
+                      : '⚠'}</span
+                ><span class="tidy-source-copy">{sourceSummary(row)}</span>
               </span>
-            {:else}
-              <span class="tidy-from bad ellipsis" data-tidy-from title={$t('chat.tidyNoFrom')}>
-                <span class="tidy-from-mark" aria-hidden="true">⚠</span>
-                <span class="tidy-from-t">{$t('chat.tidyNoFrom')}</span>
-              </span>
-            {/if}
-            {#if row.replacesIds.length > 0}
-              <span class="tidy-from ellipsis" data-tidy-replaces title={$t('chat.tidyReplacesHint')}>
-                <span class="tidy-from-mark" aria-hidden="true">↻</span>
-                <span class="tidy-from-t">
-                  {$t('chat.tidyReplaces', {
-                    n: String(row.replacesIds.length),
-                    old: row.replacesTexts[0] ?? '',
-                  })}
-                </span>
-              </span>
-            {/if}
-            {#if row.forgetId !== null}
-              <span class="tidy-from bad ellipsis" data-tidy-forget title={row.why ?? ''}>
-                <span class="tidy-from-mark" aria-hidden="true">🗑</span>
-                <span class="tidy-from-t">
-                  {$t('chat.tidyForget', { old: row.forgetText ?? '' })}
-                </span>
-              </span>
-            {/if}
-            {#if row.sameSourceCount > 0}
-              <span class="tidy-from bad ellipsis" data-tidy-same-source title={row.sameSourceTexts.join('\n')}>
-                <span class="tidy-from-mark" aria-hidden="true">⚠</span>
-                <span class="tidy-from-t">
-                  {$t('chat.tidySameSource', {
-                    n: String(row.sameSourceCount),
-                    first: row.sameSourceTexts[0] ?? '',
-                  })}
-                </span>
-              </span>
-            {/if}
-            {#if row.alreadyExists}
-              <span class="tidy-from ellipsis" data-tidy-exists title={$t('chat.tidyExistsHint')}>
-                <span class="tidy-from-mark" aria-hidden="true">✓✓</span>
-                <span class="tidy-from-t">{$t('chat.tidyExists')}</span>
-              </span>
-            {/if}
-            {#if row.subjectSpecific}
-              <span class="tidy-from bad ellipsis" data-tidy-subject title={$t('chat.tidySubjectHint')}>
-                <span class="tidy-from-mark" aria-hidden="true">⚠</span>
-                <span class="tidy-from-t">
-                  {$t('chat.tidySubject', { term: row.subjectTerm ?? '' })}
-                </span>
-              </span>
+              {#if hasEvidenceDetails(row)}
+                <button
+                  type="button"
+                  class="expand-toggle tidy-evidence-toggle"
+                  data-tidy-evidence-toggle
+                  aria-expanded={row.expanded}
+                  onclick={() => toggleEvidence(row.id)}
+                >{row.expanded ? $t('chat.tidyEvidenceCollapse') : $t('chat.tidyEvidence')}</button>
+              {/if}
+            </div>
+            {#if row.expanded}
+              <div class="tidy-evidence" data-tidy-evidence>
+                {#if row.quote !== null}
+                  <p class="tidy-evidence-quote">
+                    {$t('chat.tidyEvidenceQuote', { quote: row.quote })}
+                  </p>
+                {/if}
+                {#if row.evidence !== null}
+                  <p class="tidy-evidence-meta">
+                    {$t('chat.tidyEvidenceLocation', { label: row.evidence.label })}
+                  </p>
+                  {#if row.evidence.truncated}
+                    <p class="tidy-evidence-warn">{$t('chat.tidyEvidenceTruncated')}</p>
+                  {/if}
+                {/if}
+                {#if row.source !== 'memory' && !row.grounded}
+                  <p class="tidy-evidence-warn">{$t('chat.tidyEvidenceUnverified')}</p>
+                {/if}
+                {#if row.replacesTexts.length > 0}
+                  <p class="tidy-evidence-meta">{$t('chat.tidyReplacesHint')}</p>
+                  <ul class="tidy-evidence-list">
+                    {#each row.replacesTexts as old (old)}
+                      <li>{old}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if row.forgetId !== null}
+                  <p class="tidy-evidence-quote">
+                    {$t('chat.tidyForget', { old: row.forgetText ?? '' })}
+                  </p>
+                {/if}
+                {#if row.why !== null}
+                  <p class="tidy-evidence-meta">{$t('chat.tidyMemoryReason', { why: row.why })}</p>
+                {/if}
+                {#if row.subjectSpecific}
+                  <p class="tidy-evidence-warn">{$t('chat.tidySubjectHint')}</p>
+                {/if}
+                {#if row.alreadyExists}
+                  <p class="tidy-evidence-meta">{$t('chat.tidyExistsHint')}</p>
+                {/if}
+                {#if row.sameSourceCount > 0}
+                  <p class="tidy-evidence-warn">
+                    {$t('chat.tidySameSource', {
+                      n: String(row.sameSourceCount),
+                      first: row.sameSourceTexts[0] ?? '',
+                    })}
+                  </p>
+                  <ul class="tidy-evidence-list">
+                    {#each row.sameSourceTexts as text (text)}
+                      <li>{text}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
             {/if}
           </span>
           <select
@@ -499,10 +862,162 @@
     align-items: flex-start;
     gap: var(--sp-2);
   }
+  .tidy-setup-head,
+  .tidy-directions,
+  .tidy-focus-field,
+  .tidy-inventory,
+  .tidy-actions--setup {
+    width: 100%;
+  }
+  .tidy-setup-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+  .tidy-setup-head h3 {
+    margin: 0;
+  }
+  .tidy-directions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2);
+  }
+  .tidy-direction {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .tidy-direction:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-hover);
+  }
+  .tidy-direction.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+  .tidy-direction.wide {
+    grid-column: 1 / -1;
+  }
+  .tidy-direction input {
+    width: 1em;
+    height: 1em;
+    margin: 0.15em 0 0;
+  }
+  .tidy-direction-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .tidy-direction-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  .tidy-direction-desc {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-base);
+  }
+  .tidy-direction-meta {
+    color: var(--text-faint);
+    font-size: var(--fs-2xs);
+  }
+  .tidy-focus-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+  .tidy-focus-label {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  .tidy-focus-field input {
+    width: 100%;
+  }
+  .tidy-inventory {
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .tidy-inventory-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+  .tidy-inventory-head strong {
+    font-size: var(--fs-sm);
+  }
+  .tidy-inventory-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+  }
+  .tidy-inventory-item {
+    padding: 2px var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  .tidy-inventory-item.off {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-faint);
+  }
+  .tidy-inventory-note {
+    margin: var(--sp-2) 0 0;
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+  }
   .tidy-running {
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
+  }
+  .tidy-selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  .tidy-selection-label {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .tidy-selection-chip {
+    padding: 2px var(--sp-2);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    color: var(--accent);
+    font-size: var(--fs-xs);
+  }
+  .tidy-selection-focus {
+    flex: 1 1 10rem;
+    color: var(--text-dim);
+  }
+  .tidy-edit-directions {
+    flex: none;
+    margin-left: auto;
+    padding: 0;
+    color: var(--accent);
+    font-size: var(--fs-xs);
   }
   /*
    * ★ 分批第 246 批（使用者："位置很丑，选中框没有对齐，每一条的宽度也不一样"）：
@@ -582,19 +1097,76 @@
        环由全局 `:focus-visible` 给，这里只保留边框变色。 */
     border-color: var(--accent);
   }
-  /* 出处：**一行**，超出省略（全文在 title 里） */
-  .tidy-from {
-  /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    display: block;
+  .tidy-source-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
     font-size: var(--fs-xs);
-    color: var(--text-faint);
-    padding-left: 4px;
+    line-height: 1.2;
   }
-  .tidy-from.bad {
+  .tidy-source-badge {
+    flex: none;
+    padding: 0 var(--sp-1);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: inherit;
+    white-space: nowrap;
+  }
+  .tidy-source-badge.bad,
+  .tidy-source-text.bad,
+  .bad {
     color: var(--warn);
+  }
+  .tidy-source-text {
+    flex: 1 1 0;
+    min-width: 0;
+    display: block;
+    color: var(--text-faint);
   }
   .tidy-from-mark {
     margin-right: 4px;
+  }
+  .tidy-evidence-toggle {
+    flex: none;
+    margin-right: 0;
+    padding: 0;
+    color: var(--accent);
+    font-size: var(--fs-xs);
+  }
+  .tidy-evidence {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-top: 2px;
+    padding: var(--sp-2);
+    border-left: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-base);
+  }
+  .tidy-evidence p,
+  .tidy-evidence ul {
+    margin: 0;
+  }
+  .tidy-evidence-quote {
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .tidy-evidence-meta {
+    color: var(--text-dim);
+  }
+  .tidy-evidence-warn {
+    color: var(--warn);
+  }
+  .tidy-evidence-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: var(--sp-4);
   }
   .tidy-row.ungrounded {
     /* 出处对不上的整行压暗：它默认不勾，视觉上也别和有出处的混在一起 */
