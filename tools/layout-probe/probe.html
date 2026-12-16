@@ -12224,6 +12224,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               const b = rectOf(r.querySelector('select'))
               return b ? r1(b.left) : null
             })
+            const selectFit = rows.map((r) => {
+              const select = r.querySelector('select')
+              if (!select) return null
+              const clone = select.cloneNode(true)
+              clone.style.cssText =
+                'position: fixed; left: -9999px; top: 0; visibility: hidden; ' +
+                'width: max-content; min-width: 0; max-width: none;'
+              select.parentElement.appendChild(clone)
+              const actualWidth = r1(select.getBoundingClientRect().width)
+              const requiredWidth = Math.ceil(clone.getBoundingClientRect().width)
+              clone.remove()
+              return { actualWidth, requiredWidth, fits: actualWidth + 1 >= requiredWidth }
+            })
             const listRect = rectOf(d().querySelector('[data-tidy-list]'))
             const allSame = (arr) => arr.length > 0 && arr.every((v) => v === arr[0])
             /**
@@ -12321,6 +12334,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 checksAligned: allSame(checkXs) && allSame(checkOffsets),
                 textsAligned: allSame(textXs) && allSame(textWs),
                 kindsAligned: allSame(selectLefts),
+                selectFits: selectFit.length > 0 && selectFit.every((v) => v?.fits === true),
+                selectFit,
                 oneLine: rowHeights.every((h) => h > 0 && h <= 64),
               },
               countBefore,

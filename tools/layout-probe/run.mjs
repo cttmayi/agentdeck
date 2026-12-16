@@ -4668,6 +4668,7 @@ const CHECKS = [
       v.layout?.checksAligned === true &&
       v.layout?.textsAligned === true &&
       v.layout?.kindsAligned === true &&
+      v.layout?.selectFits === true &&
       v.layout?.oneLine === true &&
       v.layout?.listWidth >= 480 &&
       v.note === true &&
@@ -4697,6 +4698,7 @@ const CHECKS = [
           `　勾选对齐 ${String(v.layout?.checksAligned)}（${JSON.stringify(v.layout?.checkXs ?? [])}）` +
           `　正文等宽 ${String(v.layout?.textsAligned)}（${JSON.stringify(v.layout?.textWs ?? [])}）` +
           `　类型列对齐 ${String(v.layout?.kindsAligned)}　行高 ${JSON.stringify(v.layout?.rowHeights ?? [])}` +
+          `　类型选项完整 ${String(v.layout?.selectFits)}（${JSON.stringify(v.layout?.selectFit ?? [])}）` +
           `　列表宽 ${String(v.layout?.listWidth)}　手动勾后 ${String(v.countAfter)}` +
           `　排在第一颗 ${String(v.firstInRow)}` +
           `　同一条工具条 ${String(v.toolbar?.sameTrack)}/${String(v.toolbar?.sameHeight)}/${String(v.toolbar?.cellsSame)}` +
