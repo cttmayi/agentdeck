@@ -46,7 +46,6 @@
  *   pnpm run bundle:package --skip-web   # 界面产物已经是最新的（省 30 秒）
  */
 
-import { execFileSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -146,7 +145,7 @@ function main() {
   const version = rootPkg.version
   const commit = (() => {
     try {
-      return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
+      return runCommand('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
     } catch {
       return 'unknown'
     }

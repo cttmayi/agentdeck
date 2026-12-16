@@ -79,6 +79,10 @@
 
 - ✅ spawn 外部命令显式 `windowsHide: true`；可执行文件探测一律走
   `spawn-target.ts`（`win32` 平台是**注入的**参数，不是读 `process.platform`）。
+- ✅ `scripts/` 里的外部命令一律经 `scripts/run-command.mjs`：Windows 上的 `pnpm` / `npm`
+  和 `node_modules/.bin/*` 是 `.cmd` 垫片，裸 `execFileSync` 在 macOS 上通过、在 Windows 上报
+  `EINVAL`/`ENOENT`。脚本禁止直接加载 `node:child_process`，机器检查是
+  `agentdeck/portable-command`；`tests/portable-command.test.ts` 用 4aee2156 修复前的真实写法证明它会红。
 - ✅ 测试里的假 CLI 用 **Node 脚本**（跨平台），不要用 shell 脚本
   或依赖 Unix 工具的假货（`fake-app-server.ts` 即 Node 脚本）。
 

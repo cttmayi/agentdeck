@@ -134,6 +134,22 @@ el.dataset['data-enhanced']                // ❌ 实际是 data-data-enhanced
 （`ui-style.md` 那条"白名单只会变长"）。所以只钉纪律明说的那一块，其余留给 review。
 `tools/` 不受第 2 条约束（探针在 Windows 上要自己收 Chrome），它不是产品代码。
 
+### `agentdeck/portable-command` —— scripts 的外部命令必须走跨平台入口
+
+挡的是"macOS 上一切正常、Windows 上才失败"的子进程调用：Windows 的 `pnpm` / `npm` 和
+`node_modules/.bin/*` 是 `.cmd` 垫片，Node 不能把它当普通可执行文件直接 `execFileSync`。
+4aee2156 修复前的安装、打包脚本分别在 `execFileSync('pnpm', …)` 和
+`node_modules/.bin/esbuild` 上踩过两次。
+
+- 所有 `scripts/**/*.mjs|js|cjs`（测试文件除外）都不许直接加载 `node:child_process`；
+  唯一允许的是适配器 `scripts/run-command.mjs` 本身。
+- 普通调用用 `runCommand()`；需要一边跑一边看 stdout 的用 `spawnCommandSync()`；
+  需要 ChildProcess 句柄的用 `spawnCommand()`。三者都会在 Windows 上解析 `PATH`/`PATHEXT`，
+  把 `.cmd`/`.bat` 交给 `cmd.exe` 并带上 `windowsVerbatimArguments`。
+- 规则报错直接点名 `scripts/run-command.mjs` 和替代函数；没有逐行豁免，避免把旁路重新放回来。
+- `tests/portable-command.test.ts` 用两段真实历史错误证明规则会红，并钉住动态加载
+  `child_process` 也绕不过去。
+
 ### `agentdeck/probe-selector` —— 探针用到的类名必须在产品里存在（**附加检查**）
 
 **它不是 ESLint 规则**：选择器写在 `tools/layout-probe/probe.html` 里，那是 HTML，ESLint 不解析。

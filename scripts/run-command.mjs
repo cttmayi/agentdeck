@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { win32 } from 'node:path'
 
@@ -93,15 +93,36 @@ export function commandPlan(command, args, input = {}) {
 }
 
 export function runCommand(command, args, options = {}, runtime = {}) {
+  const invocation = invocationFor(command, args, options, runtime)
+  const exec = runtime.exec ?? execFileSync
+  return exec(invocation.command, invocation.args, invocation.options)
+}
+
+export function spawnCommandSync(command, args, options = {}, runtime = {}) {
+  const invocation = invocationFor(command, args, options, runtime)
+  const exec = runtime.exec ?? spawnSync
+  return exec(invocation.command, invocation.args, invocation.options)
+}
+
+export function spawnCommand(command, args, options = {}, runtime = {}) {
+  const invocation = invocationFor(command, args, options, runtime)
+  const exec = runtime.exec ?? spawn
+  return exec(invocation.command, invocation.args, invocation.options)
+}
+
+function invocationFor(command, args, options, runtime) {
   const env = runtime.env ?? options.env ?? process.env
   const plan = commandPlan(command, args, {
     platform: runtime.platform,
     env,
     exists: runtime.exists,
   })
-  const exec = runtime.exec ?? execFileSync
-  return exec(plan.command, plan.args, {
-    ...options,
-    windowsVerbatimArguments: plan.verbatim,
-  })
+  return {
+    command: plan.command,
+    args: plan.args,
+    options: {
+      ...options,
+      windowsVerbatimArguments: plan.verbatim,
+    },
+  }
 }

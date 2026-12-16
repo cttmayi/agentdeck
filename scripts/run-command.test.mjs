@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { buildCmdLine, commandPlan, quoteForCmd, runCommand } from './run-command.mjs'
+import {
+  buildCmdLine,
+  commandPlan,
+  quoteForCmd,
+  runCommand,
+  spawnCommandSync,
+} from './run-command.mjs'
 
 const WINDOWS_ENV = {
   Path: 'C:\\Windows\\System32;C:\\Users\\张三\\AppData\\Roaming\\npm',
@@ -91,6 +97,29 @@ describe('Windows 命令执行', () => {
     assert.equal(seen.options.windowsVerbatimArguments, true)
     assert.equal(seen.options.cwd, 'C:\\repo')
     assert.equal(seen.options.stdio, 'inherit')
+  })
+
+  test('spawnCommandSync 走同一份 Windows plan，发射版的长输出命令也能跨平台', () => {
+    const pnpm = 'C:\\Users\\张三\\AppData\\Roaming\\npm\\pnpm.cmd'
+    let seen
+    const result = spawnCommandSync(
+      'pnpm',
+      ['run', 'check'],
+      { cwd: 'C:\\repo', encoding: 'utf8', env: WINDOWS_ENV },
+      {
+        platform: 'win32',
+        exists: existsOnly(pnpm),
+        exec(command, args, options) {
+          seen = { command, args, options }
+          return { status: 0, stdout: 'ok' }
+        },
+      },
+    )
+
+    assert.equal(result.stdout, 'ok')
+    assert.equal(seen.command, 'C:\\Windows\\System32\\cmd.exe')
+    assert.equal(seen.options.windowsVerbatimArguments, true)
+    assert.equal(seen.options.encoding, 'utf8')
   })
 
   test('Unix 保持原来的直接 exec，不加入 Windows 特殊处理', () => {

@@ -39,7 +39,6 @@
  *   pnpm run install:app --keep           # 留着那个 worktree（看构建产物）
  */
 
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -130,7 +129,7 @@ function parseArgs(argv) {
 }
 
 function git(args, opts = {}) {
-  return execFileSync('git', args, {
+  return runCommand('git', args, {
     cwd: ROOT,
     encoding: 'utf8',
     stdio: opts.inherit === true ? 'inherit' : 'pipe',
@@ -201,7 +200,7 @@ export function planSource(input) {
 /** 这台机器上 git 能不能用（装了并且当前目录是 git 工作区）。 */
 function gitAvailable() {
   try {
-    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    const out = runCommand('git', ['rev-parse', '--is-inside-work-tree'], {
       cwd: ROOT,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],

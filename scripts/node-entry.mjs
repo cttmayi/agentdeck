@@ -54,9 +54,9 @@
  * 就是"入口直接跑"的样子（入口名按绝对路径给，因为子进程的 cwd 由不得这里假设）。
  */
 
-import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { spawnCommand } from './run-command.mjs'
 
 /** 22.6 起有这个开关，22.18 起默认开。'flag' 档补的就是它。 */
 export const TYPE_STRIPPING_FLAG = '--experimental-strip-types'
@@ -145,7 +145,7 @@ export function typeStrippingEnv(env = process.env) {
  */
 export async function runNode(nodeArgs, mode, extraEnv) {
   const argv = mode === 'flag' ? [TYPE_STRIPPING_FLAG, ...nodeArgs] : nodeArgs
-  const child = spawn(process.execPath, argv, {
+  const child = spawnCommand(process.execPath, argv, {
     stdio: 'inherit',
     env: extraEnv === undefined ? process.env : { ...process.env, ...extraEnv },
   })

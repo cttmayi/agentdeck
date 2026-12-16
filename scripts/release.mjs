@@ -44,10 +44,10 @@
  *   pnpm run release --verify-only       # **只验证**（不改号）：发版前想先看一眼验证结果
  */
 
-import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runCommand, spawnCommandSync } from './run-command.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -170,7 +170,7 @@ function packageFiles() {
 
 function git(argsIn, { optional = false } = {}) {
   try {
-    return execFileSync('git', argsIn, {
+    return runCommand('git', argsIn, {
       cwd: ROOT,
       encoding: 'utf8',
       // ⚠️ `git describe` 在没有 tag 时把 `fatal: No names found…` 打到 stderr——
@@ -212,12 +212,12 @@ function changelogEntries(previousTag) {
 /**
  * 跑一条命令并把输出回显出来（**同时**把 stdout 收回来解析）。
  *
- * 用 `spawnSync` 而不是 `execFileSync`：`check` 会打几千行（每条测试一行），
+ * 用 `spawnCommandSync` 而不是 `runCommand`：`check` 会打几千行（每条测试一行），
  * 而 `stdio: 'inherit'` 拿不到文本、`execFileSync` 又得等它全跑完才一次性吐出来
  * （跑到一半挂了就什么都没有）。这里能一边看一边收。
  */
 function run(command, argsIn) {
-  const res = spawnSync(command, argsIn, {
+  const res = spawnCommandSync(command, argsIn, {
     cwd: ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
