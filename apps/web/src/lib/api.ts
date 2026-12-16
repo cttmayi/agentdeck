@@ -979,6 +979,11 @@ export interface Conversation {
    *    `pinnedAt != null` 或 `pinnedAt ?? null`）。
    */
   pinnedAt?: number | null
+  /**
+   * 已经看过的最后一条终态轮次。与列表里的 `unreadResult` 比较；老 daemon 不返回时
+   * 按 `null` 处理。
+   */
+  lastSeenTerminalTurnId?: string | null
   turnCount: number
   /*
    * ★★ D534：这里原来有一个 `digest?: string[]`（第一句 → 最后一句），只为引用弹窗
@@ -986,6 +991,15 @@ export interface Conversation {
    *   一起撤了（顺带去掉列表接口里"每段对话读一遍轮次"的 N+1）。
    *   弹窗那一行现在显示 `agentId` + `turnCount`，都是本来就在记录里的。
    */
+}
+
+/** 对话列表里的瞬时状态：持久化记录 + 服务端从 run 批量算出的结果。 */
+export interface ConversationListItem extends Conversation {
+  running: boolean
+  unreadResult: {
+    turnId: string
+    succeeded: boolean
+  } | null
 }
 
 /**

@@ -1141,6 +1141,10 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     const css = files.get('packages/ui/src/styles/app.css') ?? ''
     const noComments = (t: string): string => t.replace(/\/\*[^]*?\*\//g, '')
     const queries = (t: string): string[] => [...noComments(t).matchAll(/@media\s*([^{]*?)\s*\{/g)].map((m) => (m[1] ?? '').trim())
+    /** 不是视口断点的媒体查询：按使用者偏好改行为，不受四级断点约束。 */
+    const NON_BREAKPOINT_QUERIES = new Set(['(prefers-reduced-motion: reduce)'])
+    const breakpointQueries = (t: string): string[] =>
+      queries(t).filter((query) => !NON_BREAKPOINT_QUERIES.has(query))
     /**
      * 四级断点：**每档一块**（同一档出现两次就说明又被拆开了）。
      *
@@ -1156,7 +1160,7 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
     ]
     // app.css 自己只许**这三块**（`< 74rem` 是"宽档的另一半"，归页面用，见下）
     const APP_TIERS = ['(width < 72rem)', '(width < 60rem)', '(width < 48rem)']
-    const appQ = queries(css)
+    const appQ = breakpointQueries(css)
     assert.deepEqual([...appQ].sort(), [...APP_TIERS].sort(), `app.css 的断点必须正好是这三块（每档一块，range 语法）：\n实际 ${appQ.join(' / ')}`)
     /** 不许再用 `max-width` / `min-width` 写屏幕宽度（那是"含边界"的写法，逼人凑 73.99） */
     const badSyntax: string[] = []
@@ -1180,6 +1184,7 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       if (at < 0) continue
       for (const q of queries(text.slice(at))) {
         if (TIERS.some((t2) => q === t2)) continue
+        if (NON_BREAKPOINT_QUERIES.has(q)) continue
         const reg = BOARD_STEPS[rel]
         if (reg && new RegExp(reg).test(q)) continue
         stray.push(`${rel} → @media ${q}`)

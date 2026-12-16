@@ -1060,6 +1060,14 @@ export const Conversation = z.object({
   /** 最后一轮的时间；列表按它倒序。 */
   lastTurnAt: EpochMs.nullable(),
   /**
+   * 使用者已经看过的最后一条终态轮次。
+   *
+   * 列表拿它和“这个对话最新的终态轮次”比较：不相同就表示还有新结果未读。
+   * 存轮次 id 而不是时间戳，因为同一毫秒内可能连续结束两轮，时间戳分不出先后。
+   * 老记录没有这个键，按 `null` 处理。
+   */
+  lastSeenTerminalTurnId: ChatTurnId.nullable().optional(),
+  /**
    * 置顶时间；`null` = 未置顶。
    *
    * ★ 一个字段同时表达"是否置顶"和"置顶项之间的先后"（按它倒序），
@@ -1077,6 +1085,23 @@ export const Conversation = z.object({
   turnCount: z.number().int().nonnegative(),
 })
 export type Conversation = z.infer<typeof Conversation>
+
+/**
+ * 对话列表中的一项：持久化的对话记录 + 服务端从 run 批量算出的瞬时状态。
+ *
+ * `running` 回答“现在有没有活跃 run”；`unreadResult` 回答“最新终态是否还没看过”。
+ * 两者都是读模型的字段，不写回 Conversation 记录，避免取消、重启收口等路径漏更新。
+ */
+export const ConversationListItem = Conversation.extend({
+  running: z.boolean(),
+  unreadResult: z
+    .object({
+      turnId: ChatTurnId,
+      succeeded: z.boolean(),
+    })
+    .nullable(),
+})
+export type ConversationListItem = z.infer<typeof ConversationListItem>
 
 /**
  * 引用的一段素材：**别的对话**里的其中几轮（D320）。

@@ -5,8 +5,10 @@ import {
   applyChoice,
   chatFilesState,
   canChatAgent,
+  conversationListStatus,
   executorChoices,
   isTurnRunning,
+  latestTerminalTurnId,
   skillsHeldBackByDaemon,
   stripMemoryPrefix,
   type DraftPick,
@@ -30,6 +32,57 @@ describe('聊天的纯逻辑', () => {
     assert.equal(isTurnRunning({ runId: 'r1', status: 'cancelled' }), false)
     // 没跑起来的那一轮（没抢到并发位）不是"正在跑"
     assert.equal(isTurnRunning({ runId: null, status: null }), false)
+  })
+
+  test('列表状态执行中优先于未读，成功后绿勾、失败后红叹号', () => {
+    assert.equal(conversationListStatus({ running: true, unreadResult: null }), 'running')
+    assert.equal(
+      conversationListStatus({
+        running: true,
+        unreadResult: { turnId: 't1', succeeded: true },
+      }),
+      'running',
+    )
+    assert.equal(
+      conversationListStatus({ running: false, unreadResult: { turnId: 't1', succeeded: true } }),
+      'completed-unread',
+    )
+    assert.equal(
+      conversationListStatus({ running: false, unreadResult: { turnId: 't1', succeeded: false } }),
+      'failed-unread',
+    )
+    assert.equal(conversationListStatus({ running: false, unreadResult: null }), null)
+  })
+
+  test('最新终态按 seq 取；没有 run 的 error 也是终态，正在跑的轮次不算', () => {
+    const turn = (
+      id: string,
+      seq: number,
+      runId: string | null,
+      status: string | null,
+      error: string | null = null,
+    ) => ({ id, seq, runId, status, error })
+
+    assert.equal(latestTerminalTurnId([]), null)
+    assert.equal(latestTerminalTurnId([turn('running', 3, 'r3', 'running')]), null)
+    assert.equal(latestTerminalTurnId([turn('placeholder', 3, null, null)]), null)
+    assert.equal(latestTerminalTurnId([turn('failed-no-run', 4, null, null, '没有执行位')]), 'failed-no-run')
+    assert.equal(
+      latestTerminalTurnId([
+        turn('completed', 1, 'r1', 'completed'),
+        turn('failed', 2, 'r2', 'failed'),
+        turn('cancelled', 3, 'r3', 'cancelled'),
+        turn('running', 4, 'r4', 'running'),
+      ]),
+      'cancelled',
+    )
+    assert.equal(
+      latestTerminalTurnId([
+        turn('same-seq-first', 2, 'r1', 'completed'),
+        turn('same-seq-second', 2, 'r2', 'failed'),
+      ]),
+      'same-seq-second',
+    )
   })
 
 })

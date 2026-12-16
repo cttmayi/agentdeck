@@ -1,7 +1,7 @@
 import { renderText, webText, type TextParams, type WebTextId } from '@agentdeck/i18n'
 import { currentLocale } from './locale.ts'
 import { isTerminalRunStatus } from './run-status.ts'
-import type { Agent, ChatTurnView, Skill } from './api.ts'
+import type { Agent, ChatTurnView, ConversationListItem, Skill } from './api.ts'
 import { hasEntry, isPlatformMember } from './members.ts'
 
 /**
@@ -32,6 +32,41 @@ function tx(id: WebTextId, params?: TextParams): string {
  */
 export function isTurnRunning(turn: Pick<ChatTurnView, 'runId' | 'status'>): boolean {
   return turn.runId !== null && !isTerminalRunStatus(turn.status)
+}
+
+export type ConversationListStatus =
+  | 'running'
+  | 'completed-unread'
+  | 'failed-unread'
+  | null
+
+/** 列表只显示一个状态；执行中优先于尚未读取的结果。 */
+export function conversationListStatus(
+  conversation: Pick<ConversationListItem, 'running' | 'unreadResult'>,
+): ConversationListStatus {
+  if (conversation.running) return 'running'
+  if (conversation.unreadResult === null || conversation.unreadResult === undefined) return null
+  return conversation.unreadResult.succeeded ? 'completed-unread' : 'failed-unread'
+}
+
+/**
+ * 当前对话里最新的终态轮次。
+ *
+ * 没有 run 但已有 error 的轮次也是一次最终失败。同一 seq 时列表顺序就是写入顺序，
+ * 所以后面的那一项胜出。
+ */
+export function latestTerminalTurnId(
+  turns: readonly Pick<ChatTurnView, 'id' | 'seq' | 'runId' | 'status' | 'error'>[],
+): string | null {
+  let latest: { id: string; seq: number } | null = null
+  for (const turn of turns) {
+    const terminal =
+      (turn.runId !== null && isTerminalRunStatus(turn.status)) ||
+      (turn.runId === null && turn.error !== null)
+    if (!terminal) continue
+    if (latest === null || turn.seq >= latest.seq) latest = { id: turn.id, seq: turn.seq }
+  }
+  return latest?.id ?? null
 }
 
 /**

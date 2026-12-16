@@ -5,6 +5,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   ACTIVE_RUN_STATUSES,
   assertRunTransition,
+  type ConversationRunSummary,
   type ExclusiveSkillOwner,
   type IssueQuery,
   type Page,
@@ -35,10 +36,11 @@ import type {
   Skill,
   SkillId,
   SubjectRef,
+  TerminalRunStatus,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
-import { cleanAgent } from '@agentdeck/protocol'
+import { TERMINAL_RUN_STATUSES, cleanAgent } from '@agentdeck/protocol'
 
 /**
  * SQLite 存储适配器 —— `Store` 端口的 v2 实现（`node:sqlite`）。
@@ -632,6 +634,47 @@ const NAMED_SQL = {
   conversationList: `SELECT json FROM conversation
      WHERE workspace_id = ?
      ORDER BY json_extract(json, '$.pinnedAt') DESC, sort_at DESC, id DESC`,
+
+  /** 列表状态：一次取出该 workspace 所有仍在运行的聊天 run 所属对话。 */
+  conversationActiveRuns: `SELECT DISTINCT subject_id AS conversationId
+     FROM run
+     WHERE workspace_id = ? AND subject_type = 'conversation'
+       AND status NOT IN (SELECT value FROM json_each(?))`,
+
+  /**
+   * 列表状态：每个对话 seq 最大的终态轮次。
+   *
+   * 结果故意按 conversationId 分组般排好，调用方只取每组第一行；这样不需要
+   * 为每个对话再发一条查询，也不会把“最新”交给遍历顺序去决定。
+   *
+   * 没有 run 但已经记下 error 的轮次也是最终失败：`submitChatTurn` 在没抢到
+   * 并发位或执行器提交出错时，只更新轮次的 error，不会再创建一条 run。
+   */
+  conversationTerminalTurns: `SELECT
+       t.conversation_id AS conversationId,
+       t.id AS turnId,
+       t.seq AS seq,
+       CASE
+         WHEN t.run_id IS NOT NULL AND t.run_id <> '' THEN r.status
+         ELSE 'failed'
+       END AS status
+     FROM chat_turn t
+     LEFT JOIN run r ON r.id = t.run_id
+     WHERE t.workspace_id = ?
+       AND (
+         (
+           t.run_id IS NOT NULL AND t.run_id <> ''
+           AND r.workspace_id = t.workspace_id
+           AND r.subject_type = 'conversation'
+           AND r.subject_id = t.conversation_id
+           AND r.status IN (SELECT value FROM json_each(?))
+         )
+         OR (
+           (t.run_id IS NULL OR t.run_id = '')
+           AND json_extract(t.json, '$.error') IS NOT NULL
+         )
+       )
+     ORDER BY t.conversation_id, t.seq DESC, t.rowid DESC`,
 
   /**
    * 回合列表：按 `seq` **升序**，同 seq 时按插入顺序（rowid）。
@@ -1277,6 +1320,45 @@ export class SqliteStore implements Store {
     return rows.map((r) => JSON.parse(r.json) as Conversation)
   }
 
+  async listConversationRunSummaries(
+    workspaceId: WorkspaceId,
+  ): Promise<ConversationRunSummary[]> {
+    const terminal = JSON.stringify(TERMINAL_RUN_STATUSES)
+    const activeRows = this.#named('conversationActiveRuns').all(
+      workspaceId as string,
+      terminal,
+    ) as { conversationId: string }[]
+    const terminalRows = this.#named('conversationTerminalTurns').all(
+      workspaceId as string,
+      terminal,
+    ) as { conversationId: string; turnId: string; seq: number; status: TerminalRunStatus }[]
+
+    const byConversation = new Map<ConversationId, ConversationRunSummary>()
+    for (const row of activeRows) {
+      const conversationId = row.conversationId as ConversationId
+      byConversation.set(conversationId, {
+        conversationId,
+        running: true,
+        latestTerminalTurnId: null,
+        latestTerminalStatus: null,
+      })
+    }
+    for (const row of terminalRows) {
+      const conversationId = row.conversationId as ConversationId
+      const current = byConversation.get(conversationId)
+      if (current?.latestTerminalTurnId) continue
+      byConversation.set(conversationId, {
+        conversationId,
+        running: current?.running ?? false,
+        latestTerminalTurnId: row.turnId as ConversationRunSummary['latestTerminalTurnId'],
+        latestTerminalStatus: row.status,
+      })
+    }
+    return [...byConversation.values()].sort((a, b) =>
+      a.conversationId < b.conversationId ? -1 : a.conversationId > b.conversationId ? 1 : 0,
+    )
+  }
+
   async insertConversation(conversation: Conversation): Promise<void> {
     this.#putEntity(
       'conversation',
@@ -1308,7 +1390,13 @@ export class SqliteStore implements Store {
     patch: Partial<
       Pick<
         Conversation,
-        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
+        | 'title'
+        | 'workDir'
+        | 'updatedAt'
+        | 'lastTurnAt'
+        | 'lastSeenTerminalTurnId'
+        | 'pinnedAt'
+        | 'turnCount'
       >
     >,
   ): Promise<Conversation | null> {

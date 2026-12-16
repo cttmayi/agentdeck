@@ -68,6 +68,7 @@ import {
   type RunMessage,
   type RunEvent,
   type Conversation,
+  type ConversationListItem,
   type ConversationId,
   type ChatTurn,
   type Skill,
@@ -7336,7 +7337,29 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     if (req.method === 'GET' && path === '/api/conversations') {
-      const conversations = await store.listConversations(workspaceId)
+      const [conversations, runSummaries] = await Promise.all([
+        store.listConversations(workspaceId),
+        store.listConversationRunSummaries(workspaceId),
+      ])
+      const summaries = new Map(runSummaries.map((summary) => [summary.conversationId, summary]))
+      const items: ConversationListItem[] = conversations.map((conversation) => {
+        const summary = summaries.get(conversation.id)
+        const terminalTurnId = summary?.latestTerminalTurnId ?? null
+        const terminalStatus = summary?.latestTerminalStatus ?? null
+        const seenTurnId = conversation.lastSeenTerminalTurnId ?? null
+        const unread =
+          terminalTurnId !== null &&
+          terminalStatus !== null &&
+          terminalStatus !== 'cancelled' &&
+          terminalTurnId !== seenTurnId
+        return {
+          ...conversation,
+          running: summary?.running ?? false,
+          unreadResult: unread
+            ? { turnId: terminalTurnId, succeeded: terminalStatus === 'completed' }
+            : null,
+        }
+      })
       /*
        * ★★ D534：这里原来**每一段对话读一遍轮次**拼 `digest`（第一句 → 最后一句），
        *   只为引用弹窗那一行副标题。使用者看了那一眼就要它走：「不需要显示对话的
@@ -7345,7 +7368,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        *   现在弹窗每行显示的是**智能体名**，那是 `Conversation.agentId` 自带的，
        *   不需要服务端多算任何东西。
        */
-      sendJson(res, 200, { items: conversations })
+      sendJson(res, 200, { items })
       return
     }
 
@@ -7817,13 +7840,71 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           title?: unknown
           workDir?: unknown
           pinned?: unknown
+          lastSeenTerminalTurnId?: unknown
         }
         const patch: {
           title?: string
           workDir?: string | null
+          lastSeenTerminalTurnId?: Conversation['lastSeenTerminalTurnId']
           pinnedAt?: number | null
           updatedAt: number
         } = { updatedAt: Date.now() }
+        if (body?.lastSeenTerminalTurnId !== undefined) {
+          const seen = body.lastSeenTerminalTurnId
+          if (seen !== null && (typeof seen !== 'string' || seen.trim() === '')) {
+            sendJson(res, 400, {
+              error: 'lastSeenTerminalTurnId 只能是非空轮次 id 或 null',
+              code: 'last_seen_terminal_turn_invalid',
+            })
+            return
+          }
+          if (seen !== null) {
+            const conversation = await store.getConversation(id)
+            if (!conversation) {
+              sendJson(res, 404, { error: '对话不存在' })
+              return
+            }
+            const turns = await store.listChatTurns(id)
+            const turn = turns.find((item) => item.id === seen)
+            if (!turn) {
+              sendJson(res, 400, {
+                error: '这个轮次不属于当前对话',
+                code: 'last_seen_terminal_turn_invalid',
+              })
+              return
+            }
+            const hasRun = turn.runId !== null && turn.runId !== ''
+            const run = hasRun ? await store.getRun(turn.runId!) : null
+            const terminal =
+              (hasRun &&
+                run !== null &&
+                run.subject.type === 'conversation' &&
+                run.subject.id === turn.conversationId &&
+                isTerminalRunStatus(run.status)) ||
+              (!hasRun && turn.error !== null)
+            if (!terminal) {
+              sendJson(res, 400, {
+                error: '只能把已经结束的轮次标为已读',
+                code: 'last_seen_terminal_turn_not_terminal',
+              })
+              return
+            }
+            const currentSeen = conversation.lastSeenTerminalTurnId
+            const currentSeenTurn =
+              currentSeen === null || currentSeen === undefined
+                ? null
+                : turns.find((item) => item.id === currentSeen) ?? null
+            if (
+              currentSeen !== seen &&
+              currentSeenTurn !== null &&
+              currentSeenTurn.seq > turn.seq
+            ) {
+              patch.lastSeenTerminalTurnId = currentSeen
+            } else {
+              patch.lastSeenTerminalTurnId = seen as Conversation['lastSeenTerminalTurnId']
+            }
+          }
+        }
         if (typeof body?.title === 'string') {
           const title = body.title.trim()
           if (title === '') {

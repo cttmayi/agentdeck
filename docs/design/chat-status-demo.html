@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>对话列表状态强调 · Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f3f5f8;
+      --surface: #ffffff;
+      --surface-subtle: #f7f8fa;
+      --surface-selected: #edf2f8;
+      --text: #202838;
+      --text-dim: #5b6576;
+      --text-faint: #8791a2;
+      --line: #e2e6ec;
+      --line-strong: #cbd2dc;
+      --accent: #2560ba;
+      --good: #12714f;
+      --bad: #bd2f2f;
+      --warn: #8a5a0c;
+      --shadow: 0 18px 50px rgba(31, 45, 68, 0.12);
+    }
+
+    [data-theme='dark'] {
+      color-scheme: dark;
+      --canvas: #11151c;
+      --surface: #181d26;
+      --surface-subtle: #1d232e;
+      --surface-selected: #222c3b;
+      --text: #e9edf4;
+      --text-dim: #a9b3c3;
+      --text-faint: #778396;
+      --line: #2a3341;
+      --line-strong: #3a4658;
+      --accent: #69adf7;
+      --good: #55c9a1;
+      --bad: #f27870;
+      --warn: #e4b65c;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.38);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--canvas);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    button { font: inherit; }
+
+    .page {
+      width: min(1180px, calc(100vw - 40px));
+      margin: 0 auto;
+      padding: 32px 0 56px;
+    }
+
+    .masthead {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 20px;
+    }
+
+    .eyebrow {
+      margin: 0 0 5px;
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+    }
+
+    h1 { margin: 0; font-size: 25px; letter-spacing: -0.02em; }
+    .lede { margin: 7px 0 0; color: var(--text-dim); max-width: 680px; }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .control {
+      height: 32px;
+      padding: 0 12px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text-dim);
+      cursor: pointer;
+    }
+
+    .control:hover { color: var(--text); border-color: var(--text-faint); }
+    .control[aria-pressed='true'] {
+      color: var(--accent);
+      border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(360px, 0.92fr) minmax(380px, 1.08fr);
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .app-preview {
+      display: grid;
+      grid-template-columns: 42px minmax(0, 1fr);
+      min-height: 610px;
+      border-right: 1px solid var(--line);
+      background: var(--surface);
+    }
+
+    .rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 13px;
+      padding: 14px 0;
+      border-right: 1px solid var(--line);
+      background: var(--surface-subtle);
+      color: var(--text-faint);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .rail-logo {
+      display: grid;
+      width: 24px;
+      height: 24px;
+      margin-bottom: 8px;
+      place-items: center;
+      border-radius: 7px;
+      background: var(--text);
+      color: var(--surface);
+      font-size: 10px;
+    }
+
+    .rail-item {
+      display: grid;
+      width: 29px;
+      height: 29px;
+      place-items: center;
+      border-radius: 8px;
+    }
+
+    .rail-item.active { background: var(--surface-selected); color: var(--accent); }
+
+    .list-pane { min-width: 0; }
+
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 56px;
+      padding: 0 15px 0 17px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .pane-head h2 { margin: 0; font-size: 16px; }
+    .count { color: var(--text-faint); font-size: 12px; }
+    .new-button {
+      height: 30px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--text);
+      color: var(--surface);
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .search-wrap { padding: 11px 14px 8px; }
+    .search {
+      display: flex;
+      align-items: center;
+      height: 34px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      color: var(--text-faint);
+      font-size: 12px;
+    }
+
+    .list-stack { margin: 0; padding: 0; list-style: none; }
+
+    .conv-row {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 9px;
+      min-height: 78px;
+      padding: 12px 13px 11px 18px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+
+    .conv-row:hover { background: var(--surface-subtle); }
+    .conv-row.selected { background: var(--surface-selected); }
+
+    .row-main { min-width: 0; }
+
+    .title-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .status-icon {
+      display: inline-grid;
+      flex: 0 0 auto;
+      width: 15px;
+      height: 15px;
+      place-items: center;
+      border-radius: 50%;
+      color: var(--surface);
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1;
+    }
+
+    .conv-title {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 520;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .conv-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      margin-top: 6px;
+      overflow: hidden;
+      color: var(--text-faint);
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+
+    .conv-sub .agent { color: var(--text-dim); }
+    .sub-sep { opacity: 0.5; }
+    .time { margin-left: auto; flex: 0 0 auto; }
+
+    .row-action {
+      align-self: center;
+      color: var(--text-faint);
+      font-size: 15px;
+      opacity: 0;
+    }
+
+    .conv-row:hover .row-action,
+    .conv-row.selected .row-action { opacity: 1; }
+
+    .state-running .status-icon {
+      background: transparent;
+      color: var(--accent);
+    }
+    .state-running .conv-title { font-weight: 650; }
+
+    .state-unread .status-icon { background: var(--good); }
+    .state-unread .conv-title { font-weight: 720; }
+
+    .state-failed .status-icon { background: var(--bad); }
+    .state-failed .conv-title { font-weight: 720; }
+
+    .state-read .conv-title { font-weight: 520; }
+
+    .spinner {
+      width: 9px;
+      height: 9px;
+      border: 1.7px solid color-mix(in srgb, currentColor 28%, transparent);
+      border-top-color: currentColor;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .explain {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 25px 26px;
+      background: var(--surface);
+    }
+
+    .explain h2 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+    .explain > p { margin: -8px 0 0; color: var(--text-dim); font-size: 12.5px; }
+
+    .state-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .state-card {
+      padding: 13px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-subtle);
+    }
+
+    .state-card strong {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 5px;
+      font-size: 13px;
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; }
+    .state-card p { margin: 0; color: var(--text-dim); font-size: 11.5px; }
+
+    .rules {
+      display: grid;
+      grid-template-columns: 96px 1fr;
+      margin: 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .rules dt,
+    .rules dd {
+      margin: 0;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+
+    .rules dt { color: var(--text-faint); }
+    .rules dd { color: var(--text-dim); }
+
+    .note {
+      margin-top: auto;
+      padding: 12px 13px;
+      border-left: 3px solid var(--accent);
+      border-radius: 0 8px 8px 0;
+      background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+      color: var(--text-dim);
+      font-size: 11.5px;
+    }
+
+    .note strong { color: var(--text); }
+
+    @media (max-width: 880px) {
+      .workspace { grid-template-columns: 1fr; }
+      .app-preview { border-right: 0; border-bottom: 1px solid var(--line); }
+      .masthead { flex-direction: column; }
+      .controls { justify-content: flex-start; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <div>
+        <p class="eyebrow">Conversation states · visual demo</p>
+        <h1>聊天列表里，什么值得被看见</h1>
+        <p class="lede">标题前只放一个图标：转圈、对勾或感叹号。这样既不漏掉新结果，也不靠整行颜色抢夺注意力。</p>
+      </div>
+      <div class="controls" aria-label="演示选项">
+        <button class="control" id="themeButton" type="button">切换深色</button>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <div class="app-preview">
+        <aside class="rail" aria-hidden="true">
+          <span class="rail-logo">A</span>
+          <span class="rail-item">任</span>
+          <span class="rail-item active">聊</span>
+          <span class="rail-item">智</span>
+          <span class="rail-item">技</span>
+          <span class="rail-item">编</span>
+        </aside>
+
+        <div class="list-pane">
+          <div class="pane-head">
+            <div>
+              <h2>对话</h2>
+              <span class="count">8 条 · 2 条有新变化</span>
+            </div>
+            <button class="new-button" type="button">＋ 新对话</button>
+          </div>
+          <div class="search-wrap"><div class="search">搜索对话标题…</div></div>
+
+          <ul class="list-stack" aria-label="对话列表示例">
+            <li class="conv-row state-running selected" tabindex="0">
+              <div class="row-main">
+                <div class="title-line">
+                  <span class="status-icon" aria-hidden="true"><span class="spinner"></span></span>
+                  <span class="conv-title">整理这一季度的客户反馈</span>
+                </div>
+                <div class="conv-sub">
+                  <span class="agent">产品经理</span><span class="sub-sep">·</span>
+                  <span class="time">刚刚</span>
+                </div>
+              </div>
+              <span class="row-action" aria-hidden="true">•••</span>
+            </li>
+
+            <li class="conv-row state-unread" id="unreadRow" tabindex="0" title="点击演示：看过之后变为已读">
+              <div class="row-main">
+                <div class="title-line">
+                  <span class="status-icon" aria-hidden="true">✓</span>
+                  <span class="conv-title">检查发布前的兼容性风险</span>
+                </div>
+                <div class="conv-sub">
+                  <span class="agent">审查员</span><span class="sub-sep">·</span>
+                  <span class="time">4 分钟前</span>
+                </div>
+              </div>
+              <span class="row-action" aria-hidden="true">•••</span>
+            </li>
+
+            <li class="conv-row state-failed" tabindex="0">
+              <div class="row-main">
+                <div class="title-line">
+                  <span class="status-icon" aria-hidden="true">!</span>
+                  <span class="conv-title">生成迁移脚本</span>
+                </div>
+                <div class="conv-sub">
+                  <span class="agent">工程师</span><span class="sub-sep">·</span>
+                  <span class="time">18 分钟前</span>
+                </div>
+              </div>
+              <span class="row-action" aria-hidden="true">•••</span>
+            </li>
+
+            <li class="conv-row state-read" tabindex="0">
+              <div class="row-main">
+                <div class="title-line"><span class="conv-title">整理记忆：产品方向</span></div>
+                <div class="conv-sub">
+                  <span class="agent">记忆整理</span><span class="sub-sep">·</span>
+                  <span>3 轮</span><span class="time">今天 10:24</span>
+                </div>
+              </div>
+              <span class="row-action" aria-hidden="true">•••</span>
+            </li>
+
+            <li class="conv-row state-read" tabindex="0">
+              <div class="row-main">
+                <div class="title-line"><span class="conv-title">把这张流程图转成说明文档</span></div>
+                <div class="conv-sub">
+                  <span class="agent">文档助手</span><span class="sub-sep">·</span>
+                  <span>7 轮</span><span class="time">昨天</span>
+                </div>
+              </div>
+              <span class="row-action" aria-hidden="true">•••</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <aside class="explain">
+        <h2>推荐的语义</h2>
+        <p>状态标记只用来做“注意力导航”，不替代正文里的运行详情。</p>
+
+        <div class="state-cards">
+          <article class="state-card">
+            <strong><span class="dot" style="background: var(--accent)"></span>执行中</strong>
+            <p>标题前只有一个蓝色转圈，不再额外写“执行中”。</p>
+          </article>
+          <article class="state-card">
+            <strong><span class="dot" style="background: var(--good)"></span>新结果</strong>
+            <p>标题前一个绿色对勾，标题略加粗，表示“完成了，你还没看”。</p>
+          </article>
+          <article class="state-card">
+            <strong><span class="dot" style="background: var(--bad)"></span>失败未读</strong>
+            <p>标题前一个红色感叹号，失败比成功更需要被看到。</p>
+          </article>
+          <article class="state-card">
+            <strong><span class="dot" style="background: var(--text-faint)"></span>已读</strong>
+            <p>回到普通行。没有徽标、没有色条，让真正需要关注的行更突出。</p>
+          </article>
+        </div>
+
+        <dl class="rules">
+          <dt>位置</dt>
+          <dd>所有状态都只放在标题前，同一个位置、同样大小，不增加第二行内容。</dd>
+          <dt>强度</dt>
+          <dd>只用图标颜色与很轻的字重变化。选中行仍然保持选中态，不与未读抢语义。</dd>
+          <dt>清除</dt>
+          <dd>打开对话并看到最新结果后清除“新结果”。正在执行的状态由 run 本身决定，不能靠“已读”清除。</dd>
+          <dt>无障碍</dt>
+          <dd>颜色从不单独承担含义：同时改变图标形状和字重；运行中的旋转遵循 reduced-motion。</dd>
+        </dl>
+
+        <div class="note">
+          <strong>数据上需要两件事：</strong>列表摘要增加“是否有活跃 run / 最近一次终态”，每个对话持久化一个 <code>lastSeenTerminalTurnId</code>。最新终态轮次与它不同就是未读；失败终态同样参与未读，而不是只认成功。
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script>
+    const themeButton = document.querySelector('#themeButton')
+    const unreadRow = document.querySelector('#unreadRow')
+
+    themeButton.addEventListener('click', () => {
+      const dark = document.documentElement.dataset.theme === 'dark'
+      document.documentElement.dataset.theme = dark ? 'light' : 'dark'
+      themeButton.textContent = dark ? '切换深色' : '切换浅色'
+    })
+
+    unreadRow.addEventListener('click', () => {
+      unreadRow.classList.remove('state-unread')
+      unreadRow.classList.add('state-read')
+      unreadRow.querySelector('.status-icon')?.remove()
+      unreadRow.removeAttribute('title')
+    })
+  </script>
+</body>
+</html>

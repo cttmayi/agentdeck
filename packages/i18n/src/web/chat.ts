@@ -719,6 +719,9 @@ export const chatText = {
   'chat.pin': { zh: '置顶', en: 'Pin' },
   'chat.unpin': { zh: '取消置顶', en: 'Unpin' },
   'chat.pinned': { zh: '已置顶', en: 'Pinned' },
+  'chat.statusRunning': { zh: '正在执行', en: 'Running' },
+  'chat.statusUnread': { zh: '有新结果', en: 'Unread result' },
+  'chat.statusFailed': { zh: '有新失败', en: 'Unread failure' },
   // ⚠️ D333：原来还有一条 `chat.crystallizeDisabledHint`（对话头「沉淀技能」置灰时的说明），
   //   那颗按钮随沉淀退场一起删了，词条也删（留着就是死词条，判据会红）。
   'chat.deleteConfirm': {

@@ -42,8 +42,10 @@
     applyChoice,
     canChatAgent,
     chatFilesState,
+    conversationListStatus,
     executorChoices,
     isTurnRunning,
+    latestTerminalTurnId,
     skillsHeldBackByDaemon,
     stripMemoryPrefix,
     type DraftPick,
@@ -96,6 +98,7 @@
     loadError,
     loadSlashCommands,
     loading,
+    markConversationSeen,
     openConversation,
     renameConversation,
     sendChatTurn,
@@ -150,6 +153,66 @@
     if (!chatFilter.trim()) return true
     return c.title.trim().toLowerCase().includes(chatFilter.trim().toLowerCase())
   })
+  $: conversationStatuses = new Map(
+    $conversations.map((conversation) => [
+      conversation.id,
+      conversationListStatus(conversation),
+    ]),
+  )
+
+  let runPollTimer: ReturnType<typeof setTimeout> | null = null
+  let chatPageDestroyed = false
+  let seenAttempt = ''
+
+  function scheduleRunPolling(): void {
+    if (chatPageDestroyed || runPollTimer !== null) return
+    if (!get(conversations).some((conversation) => conversation.running)) return
+    runPollTimer = setTimeout(() => {
+      runPollTimer = null
+      void loadConversations().finally(scheduleRunPolling)
+    }, 2000)
+  }
+
+  $: if ($conversations.some((conversation) => conversation.running)) scheduleRunPolling()
+
+  async function markActiveConversationSeen(): Promise<void> {
+    if (
+      streamEl === null ||
+      !stickToBottom ||
+      document.visibilityState !== 'visible' ||
+      !document.hasFocus()
+    ) {
+      return
+    }
+    const detail = get(chatDetail)
+    if (detail === null || detail.conversation.id !== $activeConversationId) return
+    const turnId = latestTerminalTurnId(detail.turns)
+    if (turnId === null || detail.conversation.lastSeenTerminalTurnId === turnId) return
+    const attempt = `${detail.conversation.id}:${turnId}`
+    if (seenAttempt === attempt) return
+    seenAttempt = attempt
+    try {
+      await markConversationSeen(detail.conversation.id, turnId)
+    } catch {
+      if (seenAttempt === attempt) seenAttempt = ''
+    }
+  }
+
+  async function refreshConversationList(): Promise<void> {
+    await loadConversations()
+    scheduleRunPolling()
+  }
+
+  function onChatWindowFocus(): void {
+    void refreshConversationList()
+    void markActiveConversationSeen()
+  }
+
+  function onChatVisibilityChange(): void {
+    if (document.visibilityState !== 'visible') return
+    void refreshConversationList()
+    void markActiveConversationSeen()
+  }
   /**
    * 下拉里当前选的那一项，值是 `agent:<id>` / `skill:<id>`。
    *
@@ -739,6 +802,7 @@
     const el = streamEl
     if (el === null) return
     stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+    if (stickToBottom) void markActiveConversationSeen()
   }
 
   /** 落到底（只在真的没到底时写 `scrollTop`：每帧写同一个值会让滚动位置发抖）。 */
@@ -1263,6 +1327,8 @@
       : 'none'
 
   onMount(() => {
+    window.addEventListener('focus', onChatWindowFocus)
+    document.addEventListener('visibilitychange', onChatVisibilityChange)
     /* 右栏收/展是显示偏好：记着上次的（与主题、栏宽同一个口径）。 */
     filesRailOpen = readFilesRail()
     /*
@@ -1286,8 +1352,12 @@
       const current = $activeConversationId
       if (current && $conversations.some((c) => c.id === current)) {
         await openConversation(current)
+        await tick()
+        await markActiveConversationSeen()
       } else if ($conversations.length > 0) {
         await openConversation($conversations[0]!.id)
+        await tick()
+        await markActiveConversationSeen()
       } else {
         startDrafting()
       }
@@ -1415,6 +1485,13 @@
   onDestroy(() => {
     // ★ 281 批：页面走了就别再按期发出去（那颗定时器不该在别的页面里开火）
     cancelPendingVoiceSend()
+    chatPageDestroyed = true
+    window.removeEventListener('focus', onChatWindowFocus)
+    document.removeEventListener('visibilitychange', onChatVisibilityChange)
+    if (runPollTimer !== null) {
+      clearTimeout(runPollTimer)
+      runPollTimer = null
+    }
     streamWatchersOff?.()
     clearPageActions('chat')
   })
@@ -1436,6 +1513,8 @@
   async function refresh(): Promise<void> {
     if ($activeConversationId) {
       await openConversation($activeConversationId)
+      await tick()
+      await markActiveConversationSeen()
       await loadConversations()
     }
   }
@@ -1514,6 +1593,7 @@
           const turn = await sendChatTurn(out.conversation.id, body)
           chatLiveRunId.set(turn.runId)
           if (turn.runId === null) errorText = turn.turn.error ?? $t('chat.turnFailed')
+          await refresh()
           return
         }
         chatLiveRunId.set(out.runId)
@@ -2042,6 +2122,8 @@
     errorText = ''
     chatLiveRunId.set(null)
     await openConversation(id)
+    await tick()
+    await markActiveConversationSeen()
   }
 
 </script>
@@ -2076,7 +2158,56 @@
             onclick={() => void select(conversation.id)}
           >
             {#snippet children()}
-              <span class="conv-title-row">
+              <span
+                class="conv-title-row"
+                data-chat-status={conversationStatuses.get(conversation.id) ?? 'read'}
+              >
+                {#if conversationStatuses.get(conversation.id) === 'running'}
+                  <span
+                    class="conv-status conv-status--running"
+                    role="img"
+                    aria-label={$t('chat.statusRunning')}
+                    title={$t('chat.statusRunning')}
+                  ></span>
+                {:else if conversationStatuses.get(conversation.id) === 'completed-unread'}
+                  <span
+                    class="conv-status conv-status--completed"
+                    role="img"
+                    aria-label={$t('chat.statusUnread')}
+                    title={$t('chat.statusUnread')}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <circle cx="8" cy="8" r="7" fill="currentColor" />
+                      <path
+                        d="m4.7 8.2 2.1 2.1 4.5-4.6"
+                        fill="none"
+                        stroke="var(--on-accent)"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.8"
+                      />
+                    </svg>
+                  </span>
+                {:else if conversationStatuses.get(conversation.id) === 'failed-unread'}
+                  <span
+                    class="conv-status conv-status--failed"
+                    role="img"
+                    aria-label={$t('chat.statusFailed')}
+                    title={$t('chat.statusFailed')}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <circle cx="8" cy="8" r="7" fill="currentColor" />
+                      <path
+                        d="M8 4.1v4.8"
+                        fill="none"
+                        stroke="var(--on-accent)"
+                        stroke-linecap="round"
+                        stroke-width="1.8"
+                      />
+                      <circle cx="8" cy="11.4" r="1" fill="var(--on-accent)" />
+                    </svg>
+                  </span>
+                {/if}
                 <!-- ★ `title` 必须有：这一格是单行省略的，没有它标题一长就**永远看不全**
                    （任务列表、技能/工具的名称列都有） -->
                 <!-- ★ D220：空标题 = 还没命名（新建的空对话）⇒ 显示「未命名对话」 -->
@@ -3414,6 +3545,53 @@
   .conv-title-row .conv-title {
     flex: 0 1 auto;
     min-width: 0;
+  }
+
+  .conv-title-row[data-chat-status='completed-unread'] .conv-title,
+  .conv-title-row[data-chat-status='failed-unread'] .conv-title {
+    font-weight: 700;
+  }
+
+  .conv-status {
+    display: inline-grid;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    place-items: center;
+  }
+
+  .conv-status svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .conv-status--running {
+    border: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+    border-top-color: var(--accent);
+    border-right-color: var(--accent);
+    border-radius: 50%;
+    animation: conv-list-spin 0.8s linear infinite;
+  }
+
+  .conv-status--completed {
+    color: var(--good);
+  }
+
+  .conv-status--failed {
+    color: var(--bad);
+  }
+
+  @keyframes conv-list-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .conv-status--running {
+      animation: none;
+    }
   }
 
   .conv-pinned-badge {

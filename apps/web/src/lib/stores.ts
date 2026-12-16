@@ -7,6 +7,7 @@ import {
   type BlockTemplates,
   type ChatTurnView,
   type Conversation,
+  type ConversationListItem,
   type FirstSentenceKind,
   type Identity,
   type InboxItem,
@@ -29,6 +30,7 @@ import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 // ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
 import type { SlashCommandInfo } from './slash.ts'
 import { createRemoteResource, type RemoteLoadResult } from './remote-resource.ts'
+import { latestTerminalTurnId } from './chat.ts'
 
 /**
  * 全局状态。
@@ -142,7 +144,7 @@ export interface ChatDetail {
 }
 
 /** 全部对话，最近说过话的在前（顺序由服务端定，界面不重排）。 */
-export const conversations = writable<Conversation[]>([])
+export const conversations = writable<ConversationListItem[]>([])
 
 /** 当前打开的对话 id。 */
 export const activeConversationId = writable<string | null>(null)
@@ -357,7 +359,60 @@ export const loadLocalSkillScan = (): Promise<RemoteLoadResult> =>
 // 本地拼一份迟早与服务端不一致，而不一致的表现是"列表顺序偶尔不对"。
 
 export const loadConversations = (): Promise<RemoteLoadResult> =>
-  load('conversations', async () => (await api<{ items: Conversation[] }>('/api/conversations')).items ?? [], conversations)
+  load(
+    'conversations',
+    async () => (await api<{ items: ConversationListItem[] }>('/api/conversations')).items ?? [],
+    conversations,
+  )
+
+const seenRequests = new Map<string, Promise<void>>()
+
+function applySeenCursor(id: string, turnId: string, cursor: string): void {
+  conversations.update((items) =>
+    items.map((item) => {
+      if (item.id !== id) return item
+      if (item.unreadResult !== null && item.unreadResult.turnId !== cursor) return item
+      return {
+        ...item,
+        lastSeenTerminalTurnId: cursor,
+        unreadResult: item.unreadResult?.turnId === cursor ? null : item.unreadResult,
+      }
+    }),
+  )
+  chatDetail.update((detail) => {
+    if (detail?.conversation.id !== id) return detail
+    const latest = latestTerminalTurnId(detail.turns)
+    if (latest !== turnId && latest !== cursor) return detail
+    return {
+      ...detail,
+      conversation: { ...detail.conversation, lastSeenTerminalTurnId: cursor },
+    }
+  })
+}
+
+/** 把某个对话的最新终态标成已读；列表顺序由服务端决定，这里不重排。 */
+export function markConversationSeen(id: string, turnId: string): Promise<void> {
+  if (get(conversations).find((item) => item.id === id)?.lastSeenTerminalTurnId === turnId) {
+    applySeenCursor(id, turnId, turnId)
+    return Promise.resolve()
+  }
+
+  const key = `${id}:${turnId}`
+  const pending = seenRequests.get(key)
+  if (pending !== undefined) return pending
+
+  const request = (async () => {
+    const updated = await api<Conversation>(`/api/conversations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ lastSeenTerminalTurnId: turnId }),
+    })
+    applySeenCursor(id, turnId, updated.lastSeenTerminalTurnId ?? turnId)
+  })().finally(() => {
+    seenRequests.delete(key)
+  })
+  seenRequests.set(key, request)
+  return request
+}
 
 /** 打开一个对话：拉回看数据。返回拉到的那份，方便调用方直接判断。 */
 export async function openConversation(id: string): Promise<ChatDetail | null> {

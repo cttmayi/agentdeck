@@ -22,6 +22,7 @@ import type {
   Skill,
   SkillId,
   SubjectRef,
+  TerminalRunStatus,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
@@ -155,6 +156,16 @@ export const ACTIVE_RUN_STATUSES = [
   'running',
   'waiting_local_directory',
 ] as const satisfies readonly RunStatus[]
+
+/** 列表需要的一小份 run 事实，按对话聚合，不携带 run 本体。 */
+export interface ConversationRunSummary {
+  conversationId: ConversationId
+  /** 这个对话名下是否还有非终态 run。 */
+  running: boolean
+  /** seq 最大的终态轮次（终态 run，或没有 run 但已有 error 的失败结果）；没有则为 null。 */
+  latestTerminalTurnId: ChatTurnId | null
+  latestTerminalStatus: TerminalRunStatus | null
+}
 
 // ─────────────────────────────────────────────────────────────
 // 端口
@@ -428,13 +439,27 @@ export interface Store {
    * （从没说过话的按 `createdAt`）；同键按 id 倒序兜底。
    */
   listConversations(workspaceId: WorkspaceId): Promise<Conversation[]>
+  /**
+   * 一次读完一个 workspace 的对话运行摘要，供列表批量展示。
+   *
+   * 不等同于逐个对话调 listChatTurns + getRun：那会把列表变成 N+1。这里只返回
+   * 列表判状态需要的两个事实——是否有活跃 run，以及最新终态轮次及结果。结果按
+   * conversationId 排序，适配器之间保持同一份答案。
+   */
+  listConversationRunSummaries(workspaceId: WorkspaceId): Promise<ConversationRunSummary[]>
   insertConversation(conversation: Conversation): Promise<void>
   updateConversation(
     id: ConversationId,
     patch: Partial<
       Pick<
         Conversation,
-        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
+        | 'title'
+        | 'workDir'
+        | 'updatedAt'
+        | 'lastTurnAt'
+        | 'lastSeenTerminalTurnId'
+        | 'pinnedAt'
+        | 'turnCount'
       >
     >,
   ): Promise<Conversation | null>

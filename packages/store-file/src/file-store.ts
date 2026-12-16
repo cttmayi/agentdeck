@@ -2,6 +2,7 @@ import { readFile, readdir, rename, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   ACTIVE_RUN_STATUSES,
+  type ConversationRunSummary,
   type ExclusiveSkillOwner,
   assertRunTransition,
   type IssueQuery,
@@ -34,10 +35,11 @@ import type {
   Skill,
   SkillId,
   SubjectRef,
+  TerminalRunStatus,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
-import { cleanAgent, ulid } from '@agentdeck/protocol'
+import { cleanAgent, isTerminalRunStatus, ulid } from '@agentdeck/protocol'
 import { BlobStore } from './blobs.ts'
 import {
   atomicWrite,
@@ -2152,6 +2154,60 @@ export class FileStore implements Store {
     })
   }
 
+  async listConversationRunSummaries(
+    workspaceId: WorkspaceId,
+  ): Promise<ConversationRunSummary[]> {
+    const ws = await this.#ws(workspaceId)
+    const running = new Set<ConversationId>()
+    for (const run of ws.run().all()) {
+      if (run.subject.type !== 'conversation' || isTerminalRunStatus(run.status)) continue
+      running.add(run.subject.id as ConversationId)
+    }
+
+    const latest = new Map<
+      ConversationId,
+      { turnId: ChatTurn['id']; seq: number; status: TerminalRunStatus }
+    >()
+    for (const turn of ws.chatTurn().all()) {
+      let status: TerminalRunStatus | null = null
+      if (!turn.runId) {
+        if (turn.error !== null) status = 'failed'
+      } else {
+        const run = ws.run().get(turn.runId)
+        if (
+          run &&
+          run.subject.type === 'conversation' &&
+          run.subject.id === turn.conversationId &&
+          isTerminalRunStatus(run.status)
+        ) {
+          status = run.status
+        }
+      }
+      if (status === null) continue
+      const current = latest.get(turn.conversationId)
+      if (current === undefined || turn.seq >= current.seq) {
+        latest.set(turn.conversationId, {
+          turnId: turn.id,
+          seq: turn.seq,
+          status,
+        })
+      }
+    }
+
+    const ids = new Set<ConversationId>([...running, ...latest.keys()])
+    return [...ids]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((conversationId) => {
+        const terminal = latest.get(conversationId)
+        return {
+          conversationId,
+          running: running.has(conversationId),
+          latestTerminalTurnId: terminal?.turnId ?? null,
+          latestTerminalStatus: terminal?.status ?? null,
+        }
+      })
+  }
+
   async insertConversation(conversation: Conversation): Promise<void> {
     const ws = await this.#ws(conversation.workspaceId)
     await ws.mutex.run(() => ws.conversation().put(conversation))
@@ -2162,7 +2218,13 @@ export class FileStore implements Store {
     patch: Partial<
       Pick<
         Conversation,
-        'title' | 'workDir' | 'updatedAt' | 'lastTurnAt' | 'pinnedAt' | 'turnCount'
+        | 'title'
+        | 'workDir'
+        | 'updatedAt'
+        | 'lastTurnAt'
+        | 'lastSeenTerminalTurnId'
+        | 'pinnedAt'
+        | 'turnCount'
       >
     >,
   ): Promise<Conversation | null> {
