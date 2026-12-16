@@ -2359,7 +2359,7 @@
           <ChatSettings onclose={() => (chatSettingsOpen = false)} />
         {:else if drafting}
         <label for="chat-agent">{$t('chat.agentLabel')}</label>
-        <select id="chat-agent" value={draftChoice} onchange={onDraftChoice}>
+        <select id="chat-agent" class="select--full" value={draftChoice} onchange={onDraftChoice}>
           <optgroup label={$t('chat.agentGroup')}>
             {#each agentChoices as choice (choice.value)}
               <!-- ★ 2026-11（D165）：内置成员在下拉里补「（内置）」标识（使用者要求）；
@@ -3263,12 +3263,9 @@
   /*
    * 底栏那个「范围」下拉：与前后的按钮同一行高度。
    *
-   * ★★ D535 实测的一处：全局 `select { width: 100% }` 是**表单里**的规矩（占满一格），
-   *   放进这种"淡字标签 + 下拉"的横排里，下拉会吃满整行、把标签压成一条缝。而中文
-   *   标签的 min-content 只有**一个字**宽 ⇒ 三个字当场折成两行（使用者：
-   *   「上面"智能体"几个字被分成2行了」）。两处一起修：
-   *     · 标签 `flex: 0 0 auto` + `nowrap`（它不参与压缩，也不许折行）；
-   *     · 下拉 `width: auto`（这一行里它取内容宽度，不该占满）。
+   * ★★ D535 实测的一处：全局 `select` 曾经固定 `width: 100%`，放进这种"淡字标签 +
+   *   下拉"的横排里会吃满整行、把中文标签压成两行。现在共享默认按内容取宽；这里只留
+   *   标签的防折行约束（`flex: 0 0 auto` + `nowrap`），不再在页面里重写下拉宽度。
    *   `.quote-filter` 与 `.quote-scope` 是同一个配方，所以规矩写在两处共用的选择器上。
    */
   .quote-scope,
@@ -3287,7 +3284,6 @@
   }
   .quote-scope > select,
   .quote-filter > select {
-    width: auto;
     /* 全局 `label > select` 会顶出 4px：横排里那一 4px 就是"下拉比标签低一截" */
     margin-top: 0;
   }

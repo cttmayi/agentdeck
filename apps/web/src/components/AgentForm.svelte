@@ -2871,7 +2871,6 @@
   }
   .mem-add select {
     flex: 0 0 auto;
-    width: auto;
     font-size: var(--fs-sm);
   }
   .mem-add input {

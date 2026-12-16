@@ -310,6 +310,14 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 它们原来在 lint 的扫描范围里——扫它们只会让人去"修"副本，而改副本就破同步判据。
 现在整目录进 `eslint.config.js` 的 ignores，理由写在那一行旁边。
 
+### 第十一批：原生下拉宽度只能由共享样式决定（附加检查）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/select-sizing` | 组件 `<style>`、内联 style 或非共享 CSS 给 `<select>` 写宽度；共享 `app.css` 丢失“按内容取宽”的安全默认，或新增页面专属的全局下拉宽度 | **0 存量**。两次真实事故同源：D535 的全局 `width: 100%` 把横排中文标签压折行；`ChatMemoryTidy` 写死 `5.2em` 截断最长类型选项。架构改为共享默认 `max-content` + `max-width: 100%`，只有 `.field > select`、`.field-row > select`、`.select--full` 可以覆盖。`pnpm run lint` 同时检查组件局部写宽（含选中项所用 class 与内联 style）和共享基础不变量；`tests/select-sizing-guard.test.ts` 用两条历史写法做长期红检。 |
+
+`min-width: 0`、`max-width: 100%` 这类只限制容器边界、不猜内容宽度的声明允许存在；把 `width` 或 `flex-basis` 写死为 `em` / `px` 才会被拦。报错直接给出 `.field` / `.field-row` / `.select--full` 的替代写法。
+
 ### `agentdeck/web-command-boundary` —— 页面只读，写动作归领域命令
 
 页面和组件曾经各自 import `api` 并发写请求。一个写动作因此拆成三份：页面决定 HTTP

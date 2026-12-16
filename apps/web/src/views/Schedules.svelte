@@ -1125,8 +1125,8 @@ import type { WebTextId } from '@agentdeck/i18n'
     color: var(--text-dim);
   }
   /* 2026-11（使用者："每月/间隔那行要放一行"）：全局 `select { width:100% }`
-     + flex-wrap 在窄列里把「每月 [第…日]」「每 [30] 分钟」拆成两行。
-     keep-together = nowrap + select 按内容宽；weekly 行**不动**（工作日快捷 +
+     曾经让 flex-wrap 在窄列里把「每月 [第…日]」「每 [30] 分钟」拆成两行。
+     现在下拉默认按内容取宽，这里只保留容器整行约束和可收缩边界；weekly 行**不动**（工作日快捷 +
      7 颗星期 pill 必须能换行）。 */
   .schedule-line.keep-together {
     flex-wrap: nowrap;
@@ -1135,7 +1135,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   .schedule-line.keep-together select {
     flex: 0 1 auto;
     min-width: 0;
-    width: auto;
   }
 
   /* 结果区三行（2026-11 v8 定型：cron / 人话 / 下次 常驻，改哪侧都实时同步） */

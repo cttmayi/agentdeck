@@ -898,13 +898,11 @@ hr {
 /**
  * 顶栏里的原生控件（`select` 这种）要**紧凑**，而且**宽度按内容**。
  *
- * ★ 2026-10 加远端管理页时量的：全局 `select` 的规矩是"表单里用的"——`width: 100%`、
- *   一行内距，于是顶栏里那个语言下拉实测 **37px 高**、还被拉到整格宽，与同一排的
- *   按钮（32px 那一档）明显不是一套。远端管理页的语言/主题就在顶栏里，所以在这里
- *   补一条**只作用于顶栏**的规矩（daemon 顶栏没有原生控件，加了也不影响它）。
+ * ★ 2026-10 加远端管理页时量的：原生 `select` 原来吃到全局 `width: 100%`，顶栏里那个
+ *   语言下拉实测 **37px 高**、还被拉到整格宽，与同一排的按钮不是一套。现在共享默认
+ *   已按内容取宽；这里只把顶栏那一档的高度与内距收紧（daemon 顶栏没有原生控件）。
  */
 .topbar select {
-  width: auto;
   /* ★ D181/D182：与轨道同一个数（原来这里是 2rem，与同排的按钮差 2px） */
   height: var(--rail-h);
   padding: 0 var(--sp-2);
@@ -2683,7 +2681,6 @@ input,
 select {
   font: inherit;
   font-size: var(--fs-sm);
-  width: 100%;
   height: var(--ctl-h);
   padding: 0 var(--sp-3);
   background: var(--bg);
@@ -2691,6 +2688,15 @@ select {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   transition: border-color 0.12s;
+}
+
+input { width: 100%; }
+
+/* 原生下拉先按最长的选项取宽，再限制在容器内。表单要铺满时由 `.field` 或
+   `.select--full` 明确接管；横排控件因此不会因为一条全局 `100%` 把标签挤折行。 */
+select {
+  width: max-content;
+  max-width: 100%;
 }
 
 /**
@@ -2779,6 +2785,11 @@ label > select { margin-top: var(--sp-1); }
 .field > select,
 .field > textarea { width: 100%; }
 
+.select--full {
+  width: 100%;
+  max-width: 100%;
+}
+
 /* ★ 2026-11（D174）：**紧凑档**——设置面板里一行挨一行地堆，标签小一档、间距 2px。
    原来这是 `ChatSettings` 自己 scoped 的 `.voice-field`（`gap: 2px` + `font-size: --fs-xs`
    + `flex: 1 1 8rem`），也就是"同一件事在组件里又写了一遍"。 */
@@ -2800,8 +2811,8 @@ label > select { margin-top: var(--sp-1); }
      · 设置页远端那两处 `style="display:flex;gap:var(--sp-2)"`
    对齐用 `flex-end`（**底对齐**）：短控件（勾选框）与长控件（标签+下拉）混排时，
    `center` 会让勾选框"浮在中间"、`stretch` 会把它拉高——批 308 的使用者报过这个。
-   ⚠️ `> input/select` 必须 `width: auto`：全局 `input,select` 写的是 `width: 100%`，
-   在 flex 行里不重置就会把旁边的按钮挤没。 */
+   ⚠️ `> input/select` 必须 `width: auto`：输入框默认铺满，下拉要参与这一行的
+   flex 分配，也不能把旁边的按钮挤没。 */
 .field-row {
   display: flex;
   align-items: flex-end;

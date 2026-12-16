@@ -609,7 +609,7 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
    * 踩到的实例：`.workdir-row`（"输入 + 浏览…"那一行）在 D174 被并进了 `.field-row`，
    *   app.css 里**规则已经删了**、只剩注释提到它；但 `docs/design/ui-demo.html`
    *   里还留着 3 处 `class="workdir-row"`。于是那几行退化成普通块：
-   *     · `<input>` 吃到全局 `input, select { width: 100% }` ⇒ 占满整行；
+   *     · `<input>` 吃到全局 `input { width: 100% }` ⇒ 占满整行；
    *     · 「浏览…」是行内块 ⇒ 被挤到**下一行**（使用者报"『浏览』和编辑框分成 2 行"）。
    *   实测（1500px）：行宽 624 / 输入 624 / 按钮 60 / 折行 —— 输入宽 == 行宽就是铁证。
    * 修法只是把类名改回 `.field-row`（不加任何 CSS）；这条判据防止同样的"改了一半"再发生。

@@ -129,6 +129,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 测试临时目录只用仓库内 `.cache/test-tmp` | `tests/test-safety.test.ts`（不许 `tmpdir()`，不许递归删危险目录） |
 | 适配器不读 `process.platform`、不自己 `taskkill`、terminate 后不读退出码 | `tests/platform-compat.test.ts` |
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
+| 原生下拉的宽度只由共享控件规则决定 | `packages/ui/src/styles/app.css` 默认 `max-content`；`tools/lint/checks/select-sizing.mjs`（`pnpm run lint`）禁止组件局部定宽并锁住基础默认；`tests/select-sizing-guard.test.ts` 用 D535 与 `5.2em` 两起历史事故红检 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |
 | 发版前必须完整验证，且没有 `--skip-check` | `scripts/release.mjs`（先验证再改号；读不到测试汇总行就抛） |
 | 页面/组件只读，写动作和写后刷新归领域命令 | `agentdeck/web-command-boundary`（禁止页面导入 `api` 或直连浏览器网络 API）；`tests/web-command-boundary.test.ts` |

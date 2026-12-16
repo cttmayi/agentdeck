@@ -499,7 +499,7 @@ D174 把原来的三个私有名字（`ChatSettings` 的 `.voice-row`、`Crystal
 
 | 应该 | 实际（类名失效时） |
 |---|---|
-| `display: flex` + `gap`，`> input { flex: 1 1 8rem; width: auto }` | 普通块；`<input>` 吃到全局 `input, select { width: 100% }` ⇒ **占满整行** |
+| `display: flex` + `gap`，`> input { flex: 1 1 8rem; width: auto }` | 普通块；`<input>` 吃到全局 `input { width: 100% }` ⇒ **占满整行** |
 | 「浏览…」`flex: 0 0 auto` + `nowrap`，跟输入框同行 | 行内块 ⇒ **被挤到下一行** |
 
 实测（1500px，改前）：`行宽 624 / 输入 624 / 按钮 60 / 折行 true`——输入框宽度**等于**行宽，就是"没吃到 flex 规则"的铁证。
@@ -509,6 +509,10 @@ D174 把原来的三个私有名字（`ChatSettings` 的 `.voice-row`、`Crystal
 并且要求那个类在 `app.css` 里**确实没有规则**（否则说明登记表写错了）。
 扫的范围必须包含 `docs/design/*.html`（`load()` 只扫 apps/packages，设计稿正是踩坑处）；
 判前先剥注释与反引号——注释里会**引用**这些类名来讲道理，不剥就误报。
+
+原生 `<select>` 的宽度也统一归共享样式：默认 `width: max-content; max-width: 100%`，
+按最长选项取宽；竖排 `.field > select` 与需要单独铺满的 `.select--full` 才设 `100%`。
+组件不要再用 `width` / `inline-size` / `flex-basis` 猜中文或翻译后的选项宽度。
 
 #### 2.1.1.2 可点元素的高度只有三种来源（D199）
 

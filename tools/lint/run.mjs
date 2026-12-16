@@ -41,6 +41,7 @@ import { check as i18nDeadKey } from './checks/i18n-dead-key.mjs'
 import { check as deadExports } from './checks/dead-exports.mjs'
 import { check as probeFactUnused } from './checks/probe-fact-unused.mjs'
 import { check as probeSelectors } from './checks/probe-selectors.mjs'
+import { check as selectSizing } from './checks/select-sizing.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -172,6 +173,7 @@ for (const result of results) {
  */
 const extraFindings = [
   ...(await probeSelectors()),
+  ...(await selectSizing()),
   ...(await deadExports()),
   ...(await probeFactUnused()),
   ...(await dNumberUnique()),

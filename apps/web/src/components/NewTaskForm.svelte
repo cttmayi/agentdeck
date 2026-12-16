@@ -261,13 +261,13 @@
         {$t('newtask.agentLabel')}
         {#if executorAgents.length === 0}
           <!-- 只有审核者时要说清楚为什么没人可选，而不是给一个空下拉 -->
-          <select disabled><option>{$t('newtask.noExecutorOption')}</option></select>
+          <select class="select--full" disabled><option>{$t('newtask.noExecutorOption')}</option></select>
           <span class="hint">
             {$t('newtask.createExecutorBefore')}<strong>{$t('newtask.executorStrong')}</strong>{$t('newtask.createExecutorAfter1')}
             {$t('newtask.createExecutorAfter2')}
           </span>
         {:else}
-          <select bind:value={pick}>
+          <select class="select--full" bind:value={pick}>
             <!--
               ★★ D384 修正（使用者："在选择框里面，你给编排加了小字区分，没有给智能体加，
               看起来不合理"）：**两组都要有分组名**——只给编排加，读起来像"人那一组是
