@@ -44,6 +44,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runCommand } from './run-command.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -138,7 +139,21 @@ function git(args, opts = {}) {
 }
 
 function run(cmd, args, opts = {}) {
-  execFileSync(cmd, args, { stdio: 'inherit', ...opts })
+  runCommand(cmd, args, { stdio: 'inherit', ...opts })
+}
+
+export function resolveInstallPrefix(prefix, platform = process.platform) {
+  return platform === 'win32' ? path.win32.resolve(prefix) : path.posix.resolve(prefix)
+}
+
+export function installedCommandHint(prefix, platform = process.platform) {
+  if (prefix === null) return { command: 'agentdeck', directory: null }
+  const resolved = resolveInstallPrefix(prefix, platform)
+  if (platform === 'win32') {
+    return { command: path.win32.join(resolved, 'agentdeck.cmd'), directory: resolved }
+  }
+  const command = path.posix.join(resolved, 'bin', 'agentdeck')
+  return { command, directory: path.posix.dirname(command) }
 }
 
 /**
@@ -339,23 +354,26 @@ function main() {
     // ── 安装：npm 的官方做法（cache 指到仓库内，不碰使用者的 npm 缓存）──
     const npmCache = path.join(ROOT, '.cache', 'npm-cache')
     fs.mkdirSync(npmCache, { recursive: true })
-    const prefixArgs = args.prefix === null ? [] : ['--prefix', path.resolve(args.prefix)]
+    const prefixArgs = args.prefix === null ? [] : ['--prefix', resolveInstallPrefix(args.prefix)]
     console.log(`  npm i -g ${path.basename(tgz)}${prefixArgs.length > 0 ? `（前缀 ${args.prefix}）` : ''}`)
     try {
       run('npm', ['i', '-g', ...prefixArgs, tgz, '--cache', npmCache], {
         env: { ...process.env, npm_config_cache: npmCache },
       })
     } catch {
+      const suggestedPrefix = path.join(os.homedir(), 'agentdeck-bin')
       throw new Error(
         [
           'npm 全局安装失败（多半是全局目录不可写）。两条能照做的路：',
-          '  · 换前缀：pnpm run install:app --prefix ~/.local      （然后把 ~/.local/bin 加进 PATH）',
-          '  · 或先配一次：npm config set prefix ~/.local',
+          `  · 换前缀：pnpm run install:app --prefix "${suggestedPrefix}"`,
+          `  · 或先配一次：npm config set prefix "${suggestedPrefix}"`,
+          `    （然后把 ${installedCommandHint(suggestedPrefix).directory} 加进 PATH）`,
         ].join('\n'),
       )
     }
 
-    const binHint = args.prefix === null ? 'agentdeck' : path.join(path.resolve(args.prefix), 'bin', 'agentdeck')
+    const installed = installedCommandHint(args.prefix)
+    const binHint = /[\s&|<>^()]/.test(installed.command) ? `"${installed.command}"` : installed.command
     console.log(
       [
         '',
@@ -366,9 +384,9 @@ function main() {
         `  ${binHint}            # 起 daemon（默认 4517）`,
         '',
         '它和当前这份代码脱开（D538 的 bundle 单包）。要升级就再跑一次这条命令。',
-        args.prefix === null
+        installed.directory === null
           ? ''
-          : `⚠️ ${path.dirname(binHint)} 要在 PATH 里，否则只能用绝对路径调用。`,
+          : `⚠️ ${installed.directory} 要在 PATH 里，否则只能用绝对路径调用。`,
       ]
         .filter((l) => l !== '')
         .join('\n'),

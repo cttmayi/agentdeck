@@ -47,9 +47,11 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { buildSync } from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runCommand } from './run-command.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -154,7 +156,7 @@ function main() {
   // ── ① 界面产物（daemon 托管的那份静态文件）──
   if (args.web) {
     console.log('  build:web …')
-    execFileSync('pnpm', ['run', 'build:web'], { cwd: ROOT, stdio: 'inherit' })
+    runCommand('pnpm', ['run', 'build:web'], { cwd: ROOT, stdio: 'inherit' })
   }
 
   // ── ② 舞台目录 ──
@@ -163,26 +165,22 @@ function main() {
 
   // ── ③ bundle：入口是 daemon 的 CLI（`agentdeck` 这条命令就是它）──
   console.log('  esbuild bundle …')
-  execFileSync(
-    path.join(ROOT, 'node_modules', '.bin', 'esbuild'),
-    [
-      path.join(ROOT, 'apps/daemon/src/cli.ts'),
-      '--bundle',
-      '--platform=node',
-      '--format=esm',
-      '--target=node22',
-      '--outfile=' + path.join(PKG, 'dist/agentdeck.mjs'),
-      // 可读的堆栈：这是个本机工具，出错要能看懂，不为体积压到不可读
-      '--log-level=warning',
-      ...EXTERNALS.flatMap((e) => [`--external:${e}`]),
-      /*
-       * ⚠️ **不要**再加 `--banner:js=#!/usr/bin/env node`：入口 `cli.ts` 自己第一行就是
-       *   shebang，esbuild 会把它原样保留在 bundle 顶部；再加一条 banner 就成了**两行
-       *   shebang**，第二行是语法错误（实测：`SyntaxError: Invalid or unexpected token`
-       *   指向第 2 行）。可执行位由 `bin` + 包安装时补上。 */
-    ],
-    { cwd: ROOT, stdio: 'inherit' },
-  )
+  buildSync({
+    absWorkingDir: ROOT,
+    entryPoints: [path.join(ROOT, 'apps/daemon/src/cli.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    outfile: path.join(PKG, 'dist/agentdeck.mjs'),
+    // 可读的堆栈：这是个本机工具，出错要能看懂，不为体积压到不可读
+    logLevel: 'warning',
+    external: [...EXTERNALS],
+    /*
+     * ⚠️ **不要**再加 banner shebang：入口 `cli.ts` 自己第一行就是 shebang，
+     *   esbuild 会把它原样保留在 bundle 顶部；再加一条就成了两行 shebang。
+     */
+  })
   /*
    * ⚠️ **必须给 ESM 产物补一个真的 `require`**：bundle 进来的第三方依赖里还有 CommonJS
    *   （例如 `yaml` 的 `composer.js` 会 `require('process')`），而 esbuild 在 ESM 产物里
@@ -235,7 +233,7 @@ function main() {
    */
   const npmCache = path.join(STAGE, '.npm-cache')
   fs.mkdirSync(npmCache, { recursive: true })
-  execFileSync('npm', ['pack', '--pack-destination', STAGE, '--cache', npmCache], {
+  runCommand('npm', ['pack', '--pack-destination', STAGE, '--cache', npmCache], {
     cwd: PKG,
     stdio: 'inherit',
     env: { ...process.env, npm_config_cache: npmCache },

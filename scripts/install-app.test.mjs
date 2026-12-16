@@ -7,7 +7,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { normalizeTag, pickLatestTag, planSource } from './install-app.mjs'
+import {
+  installedCommandHint,
+  normalizeTag,
+  pickLatestTag,
+  planSource,
+  resolveInstallPrefix,
+} from './install-app.mjs'
 
 describe('★ D539：--tag 的写法', () => {
   test('`v0.6.0` 原样、`0.6.0` 补 `v`（git 只认带 v 的那个）', () => {
@@ -76,5 +82,27 @@ describe('★★ D539 订正：git 不是前提', () => {
   test('--local 永远压过其它（哪怕有 git、哪怕点了 tag）', () => {
     assert.equal(planSource({ gitAvailable: true, local: true, tag: 'v0.7.1' }).kind, 'local')
     assert.equal(planSource({ gitAvailable: false, local: true, tag: null }).kind, 'local')
+  })
+})
+
+describe('安装后的命令提示', () => {
+  test('Windows 显式 --prefix 的可执行文件位于前缀根目录，扩展名为 .cmd', () => {
+    const hint = installedCommandHint('C:\\Users\\张三\\agentdeck-bin', 'win32')
+    assert.equal(hint.command, 'C:\\Users\\张三\\agentdeck-bin\\agentdeck.cmd')
+    assert.equal(hint.directory, 'C:\\Users\\张三\\agentdeck-bin')
+  })
+
+  test('Unix 显式 --prefix 仍位于 bin/ 且不带 .cmd', () => {
+    const hint = installedCommandHint('/tmp/agentdeck-bin', 'linux')
+    assert.equal(hint.command, '/tmp/agentdeck-bin/bin/agentdeck')
+    assert.equal(hint.directory, '/tmp/agentdeck-bin/bin')
+  })
+
+  test('默认全局安装直接打印命令名，不伪造一个目录提示', () => {
+    assert.deepEqual(installedCommandHint(null, 'win32'), { command: 'agentdeck', directory: null })
+  })
+
+  test('Windows 前缀按 Windows 路径规则解析', () => {
+    assert.equal(resolveInstallPrefix('C:\\Tools\\agentdeck', 'win32'), 'C:\\Tools\\agentdeck')
   })
 })
