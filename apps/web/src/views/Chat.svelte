@@ -2390,9 +2390,18 @@
           {/if}
           <span class="detail-sub ellipsis">
             {agentOfActive?.name ?? '—'} ·
-            {activeConversation.turnCount === 0
-              ? $t('chat.neverUsed')
-              : $t('chat.turnCount', { count: activeConversation.turnCount })}{#if activeSkillNames.length > 0}
+            <span data-chat-turn-count
+              >{activeConversation.turnCount === 0
+                ? $t('chat.neverUsed')
+                : $t('chat.turnCount', { count: activeConversation.turnCount })}</span
+            >
+            {#if actualWorkDir !== null}
+              · <span
+                class="chat-head-workdir mono ellipsis"
+                data-chat-workdir={actualWorkDir}
+                title={actualWorkDir}>{actualWorkDir}</span
+              >
+            {/if}{#if activeSkillNames.length > 0}
               · {activeSkillNames.join(' + ')}{/if}
             <!-- ★ D289：短 id（点一下复制完整 id） -->
             <EntityId id={activeConversation.id} />
@@ -3673,6 +3682,10 @@
   /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
     flex: 0 0 100%;
     min-width: 0;
+  }
+
+  .chat-head-workdir {
+    flex: 0 1 auto;
   }
 
   .chat-head-main > h2 {

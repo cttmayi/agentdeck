@@ -3969,6 +3969,12 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.headWorkDirNextToTurns',
+    label: '★★ 聊天栏头的轮数旁边直接显示完整工作目录路径（悬停可见全文）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.draftWorkDirInput',
     label: '「新对话」界面在 Agent 选择器下面有工作目录输入（可留空=自动分配）',
     ok: (v) => v === true,

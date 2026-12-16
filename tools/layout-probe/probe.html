@@ -10817,6 +10817,39 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        // 工作目录路径还要在栏头「轮数」旁边能直接看到；右栏里的 data 属性看不见，
+        // 用户仍然得点开文件栏才知道这个对话在哪个目录。
+        facts['chat.headWorkDirNextToTurns'] = await (async () => {
+          if (!(await chatOpenFixtureConversation())) return false
+          const sub = d().querySelector('.detail-pane .chat-head .detail-sub')
+          const count = sub?.querySelector('[data-chat-turn-count]')
+          const path = sub?.querySelector('[data-chat-workdir]')
+          if (!sub || !count || !path) {
+            errors.push('聊天栏头的轮数旁边没有工作目录路径（`[data-chat-workdir]`）')
+            return false
+          }
+          const value = (path.getAttribute('data-chat-workdir') ?? '').trim()
+          if (value === '') {
+            errors.push('聊天栏头的工作目录路径为空')
+            return false
+          }
+          if (path.textContent?.trim() !== value || path.getAttribute('title') !== value) {
+            errors.push('聊天栏头显示的工作目录与完整路径不一致，或悬停看不到完整路径')
+            return false
+          }
+          if (count.nextElementSibling !== path) {
+            errors.push('工作目录路径没有紧跟在轮数后面')
+            return false
+          }
+          const countRect = count.getBoundingClientRect()
+          const pathRect = path.getBoundingClientRect()
+          if (pathRect.left < countRect.right - 1) {
+            errors.push('工作目录路径不在轮数右侧')
+            return false
+          }
+          return true
+        })()
+
         // ★ 对话列表的选中框（此刻夹具对话是打开着的 ⇒ 它是 `.active`）。
         //   量出来与任务栏的两个值比对，见 run.mjs 里 `chat.activeItemBorder`。
         //   使用者的原话：「聊天对话选中的框 和任务的不一样，请修改」——原来
