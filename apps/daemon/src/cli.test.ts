@@ -4,6 +4,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CLI_OPTIONS, DEFAULT_PORT, HELP, isDirectInvocation, parseCliArgs } from './cli.ts'
+import { profilePaths } from './profile.ts'
 import { DEFAULT_GITHUB_PROXY } from '@agentdeck/skill-source'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -68,6 +69,28 @@ describe('daemon 命令行解析', () => {
   test('文档里写的 `daemon start` 位置参数仍被接受（不是错误）', () => {
     const options = parseCliArgs(['daemon', 'start'])
     assert.equal(options.port, DEFAULT_PORT)
+  })
+})
+
+describe('★ 频道（--profile）派生的落点真的接进 CLI', () => {
+  test('★★ dev 使用独立工作区，而且压过 settings.json 里写死的 workRoot', async () => {
+    const dir = await makeTempDir('cli-profile')
+    const settings = join(dir, 'settings.json')
+    await writeFile(settings, JSON.stringify({ workRoot: '/settings/from-file' }), 'utf8')
+
+    const options = parseCliArgs(['--profile', 'dev', '--settings', settings])
+    const derived = profilePaths('dev')
+    assert.equal(options.port, 4519)
+    assert.equal(options.workRoot, derived.workRoot)
+    assert.notEqual(options.workRoot, derived.workRoot.replace('-dev', ''), '不能回落成安装版工作区')
+    assert.equal(options.dataDir, derived.dataDir)
+    assert.equal(options.skillsRoot, derived.skillsRoot)
+    await cleanup(dir)
+  })
+
+  test('★ 显式 --work-root 仍然优先于频道派生值', () => {
+    const options = parseCliArgs(['--profile', 'dev', '--work-root', '/explicit/work'])
+    assert.equal(options.workRoot, '/explicit/work')
   })
 })
 

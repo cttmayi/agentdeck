@@ -372,8 +372,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     doctor: typeof values['doctor'] === 'string' ? values['doctor'] : null,
     executablePath: typeof values['executable'] === 'string' ? values['executable'] : null,
     runtimeKey: typeof values['runtime-key'] === 'string' ? values['runtime-key'] : null,
-    workRoot:
-      typeof values['work-root'] === 'string' ? values['work-root'] : (fileSettings.workRoot ?? null),
+    workRoot: pick(values['work-root'], derived.workRoot, fileSettings.workRoot),
     skillsRoot: pick(values['skills-root'], derived.skillsRoot, fileSettings.skillsRoot),
     asrRoot: pick(values['asr-root'], derived.asrRoot, null),
     asrModelBase:
