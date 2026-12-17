@@ -395,12 +395,14 @@
     display: inline-flex;
     align-items: center;
     gap: var(--sp-2);
+    margin: 0;
     font-size: var(--fs-sm);
     line-height: 1;
   }
 
   .fv-lines-jump input {
     width: 6.5rem;
+    margin: 0;
     text-align: right;
   }
 
