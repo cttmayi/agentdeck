@@ -3,6 +3,20 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.7] - 2026-12-18
+
+**验证**：`pnpm run check + build:web` 全绿（**2883** 条测试，0 失败）。
+
+- fix: guard form label layout
+- fix: align large file jump controls
+- fix: align large file toolbar controls
+- feat: load large text files by line
+- fix: guard persisted nullability semantics
+- fix: preserve read state across daemon restarts
+- fix: use dedicated work root for dev profile
+- test: verify FileViewer default-open button in browser
+- feat: add configurable file open policies
+
 ## [0.7.6] - 2026-12-17
 
 **验证**：`pnpm run check + build:web` 全绿（**2843** 条测试，0 失败）。
