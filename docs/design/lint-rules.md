@@ -334,6 +334,14 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 
 `min-width: 0`、`max-width: 100%` 这类只限制容器边界、不猜内容宽度的声明允许存在；把 `width` 或 `flex-basis` 写死为 `em` / `px` 才会被拦。报错直接给出 `.field` / `.field-row` / `.select--full` 的替代写法。
 
+### 第十二批：竖排表单间距只能由 `.field` 拥有（附加检查）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/label-layout` | 共享 CSS 或组件 `:global(...)` 给裸 `label` 写竖排 `margin`，或给 `label > input/textarea/select` 写 `margin-top` | **0 存量**。FileViewer 大文件工具栏是第二次撞上同一个泄漏：`label { margin-bottom: var(--sp-3) }` 把跳转标签顶高 12px，`label > input { margin-top: var(--sp-1) }` 又把输入框压低 4px，最终整条工具栏中心线差约 6px。架构层改为裸 `label` 只管字体与颜色，竖排间距由 `.field` 的 gap 和 `.field > label` 拥有。`pnpm run lint` 拦截全局写法，`tests/label-layout-guard.test.ts` 用事故原写法做红检，布局探针 `chat.fileViewerLargeToolbarAligned` 在真 Chrome 里量六个元素的垂直中心。 |
+
+组件自己的 scoped `label` 规则和 `.toolbar label` 这类明确写在局部容器里的规则仍允许；规则只拦会泄漏到全站的裸选择器。`margin: 0`、`margin-block: 0` 这类清零也允许，因为清零不会制造新的间距。
+
 ### `agentdeck/persisted-nullable-optional` —— 持久化字段不许同时允许缺省与 `null`
 
 2026-12 的未读状态事故来自一个看起来合理的声明：

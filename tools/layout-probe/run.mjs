@@ -5199,6 +5199,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerLargeToolbarAligned',
+    label:
+      '★★★ 超过 8 MiB 的文本进入按行视图后，模式文字、跳转标签、输入框、按钮和范围文字**共用同一条垂直中线**——全局 `label` 的表单边距不能泄漏进来把这一排顶歪',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerVideoPlays',
     label:
       '★★★ 视频渲染成 `<video controls>`，**没有**十六进制/原文那一面，而且 `readyState >= 1`——播放器真的拿到了元数据（一口空黑框挡不住"视频显示不了"这个 bug）',
@@ -7919,6 +7926,7 @@ try {
     })()
     put('夹具.pdf', pdfFixture)
     put('big.py', Array.from({ length: 40000 }, (_, i) => `x${i} = ${i}`).join('\n') + '\n')
+    put('large-lines.txt', '00000000\n'.repeat(1_100_000))
     // ★ D309：一份**纯文本**夹具（`.txt` 不在 `CODE_EXT` 里 ⇒ kind 是 `text`）。
     //   「纯文本不画面切换器」那条判据需要它——拿 `.md` 去量会量错：markdown 两面
     //   真有差别，切换器本来就该在。

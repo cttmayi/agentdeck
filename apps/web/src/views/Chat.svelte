@@ -2505,30 +2505,32 @@
         {#if chatSettingsOpen}
           <ChatSettings onclose={() => (chatSettingsOpen = false)} />
         {:else if drafting}
-        <label for="chat-agent">{$t('chat.agentLabel')}</label>
-        <select id="chat-agent" class="select--full" value={draftChoice} onchange={onDraftChoice}>
-          <optgroup label={$t('chat.agentGroup')}>
-            {#each agentChoices as choice (choice.value)}
-              <!-- ★ 2026-11（D165）：内置成员在下拉里补「（内置）」标识（使用者要求）；
-                   而没有 chat 入口的根本不出现（原来是显示 + 置灰，本批改回不显示）。 -->
-              <option value={choice.value}>{agentNames.get(choice.agentId) ?? '—'}</option>
-            {/each}
-          </optgroup>
-          {#if skillChoices.length > 0}
-            <optgroup label={$t('chat.skillGroup')}>
-              {#each skillChoices as choice (choice.value)}
-                <option value={choice.value}>
-                  {choice.agentId === ''
-                    ? $t('chat.skillOptionSelf', { skill: choice.skill?.name ?? '' })
-                    : $t('chat.skillOptionOwned', {
-                        skill: choice.skill?.name ?? '',
-                        agent: agentNames.get(choice.agentId) ?? '—',
-                      })}
-                </option>
+        <div class="field field--flush">
+          <label for="chat-agent">{$t('chat.agentLabel')}</label>
+          <select id="chat-agent" class="select--full" value={draftChoice} onchange={onDraftChoice}>
+            <optgroup label={$t('chat.agentGroup')}>
+              {#each agentChoices as choice (choice.value)}
+                <!-- ★ 2026-11（D165）：内置成员在下拉里补「（内置）」标识（使用者要求）；
+                     而没有 chat 入口的根本不出现（原来是显示 + 置灰，本批改回不显示）。 -->
+                <option value={choice.value}>{agentNames.get(choice.agentId) ?? '—'}</option>
               {/each}
             </optgroup>
-          {/if}
-        </select>
+            {#if skillChoices.length > 0}
+              <optgroup label={$t('chat.skillGroup')}>
+                {#each skillChoices as choice (choice.value)}
+                  <option value={choice.value}>
+                    {choice.agentId === ''
+                      ? $t('chat.skillOptionSelf', { skill: choice.skill?.name ?? '' })
+                      : $t('chat.skillOptionOwned', {
+                          skill: choice.skill?.name ?? '',
+                          agent: agentNames.get(choice.agentId) ?? '—',
+                        })}
+                  </option>
+                {/each}
+              </optgroup>
+            {/if}
+          </select>
+        </div>
         {#if executors.length === 0}
           <p class="notice warn">{$t('chat.noExecutor')}</p>
         {/if}
@@ -2549,26 +2551,26 @@
           绝对路径怎么写），而"接进你的仓库"恰恰是最需要看准的一步。输入框留着：
           选择框打不通的地方（隐藏目录、网络盘）手打仍然是退路。
         -->
-        <label for="chat-draft-workdir" class="draft-workdir-label">
-          {$t('chat.draftWorkDirLabel')}
-        </label>
-        <div class="field-row">
-          <input
-            id="chat-draft-workdir"
-            class="draft-workdir-input"
-            bind:value={draftWorkDir}
-            placeholder={$t('chat.workDirAuto')}
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <button
-            type="button"
-            class="btn btn--ghost"
-            data-chat-workdir-browse
-            onclick={() => (dirPickerOpen = true)}
-          >{$t('dirs.browse')}</button>
+        <div class="field field--flush">
+          <label for="chat-draft-workdir">{$t('chat.draftWorkDirLabel')}</label>
+          <div class="field-row">
+            <input
+              id="chat-draft-workdir"
+              class="draft-workdir-input"
+              bind:value={draftWorkDir}
+              placeholder={$t('chat.workDirAuto')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-chat-workdir-browse
+              onclick={() => (dirPickerOpen = true)}
+            >{$t('dirs.browse')}</button>
+          </div>
+          <DirPicker bind:open={dirPickerOpen} bind:value={draftWorkDir} />
         </div>
-        <DirPicker bind:open={dirPickerOpen} bind:value={draftWorkDir} />
         <p class="hint">{$t('chat.workDirAutoHint')}</p>
         {#each workDirUsage as user (user.kind + user.id)}
           <p class="hint bad" data-workdir-used>{workDirUsageNote($t, user)}</p>
@@ -3368,10 +3370,9 @@
   }
 
   /*
-   * ⚠️ 这两行是 `label`：全局 `label` 带着 `margin-bottom: var(--sp-3)` 与暗色文字，
-   *   不排掉的话每一行底下都空出 12px、标题也比别处暗（使用者："每个 item 为什么那么高"）。
+   * 裸 `label` 不带全局表单边距（`agentdeck/label-layout` 守着）；这里仍显式清零并恢复
+   * 正文色，让这一行只受自己的 flex 布局约束。
    */
-  /* `label` 的那条全局 margin 要排掉（每行底下空 12px 的元凶，D322 量过） */
   .quote-row {
     margin: 0;
     color: var(--text);
@@ -3431,7 +3432,7 @@
   }
   .quote-scope > select,
   .quote-filter > select {
-    /* 全局 `label > select` 会顶出 4px：横排里那一 4px 就是"下拉比标签低一截" */
+    /* 横排只由 `align-items: center` 对齐，不允许祖先给 select 添上边距。 */
     margin-top: 0;
   }
   /*
@@ -3740,11 +3741,6 @@
     padding-top: 0;
     padding-bottom: 0;
     font-size: var(--fs-lg);
-  }
-
-  /* 「新对话」界面上的工作目录设定：与上面那个执行者选择器同一节奏 */
-  .draft-workdir-label {
-    margin-top: var(--sp-3);
   }
 
   /**

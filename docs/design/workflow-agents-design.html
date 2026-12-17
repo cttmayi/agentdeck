@@ -2225,6 +2225,9 @@ fieldset.memory-cell {
 .form-advanced {
   margin: var(--sp-2) 0;
 }
+.form-advanced > .field {
+  margin: var(--sp-3) 0 0;
+}
 
 /* 窄屏的返回按钮独占第一行。
    ⚠️ D139：`justify-self: start` + 不拉满——拉满时窄屏栏头会变成"一条整宽横条 +
@@ -2788,12 +2791,10 @@ label {
   display: block;
   font-size: var(--fs-sm);
   color: var(--text-dim);
-  margin-bottom: var(--sp-3);
 }
 
-label > input,
-label > textarea,
-label > select { margin-top: var(--sp-1); }
+/* 标签只负责排版。竖排表单的间距归 `.field`（gap + `.field > label`）：
+   写在裸 `label` 上会泄漏进工具栏、勾选行和包裹式控件，造成垂直错位。 */
 
 /* ★ 表单字段组（一个 label + 一个控件 + 说明）。
    ⚠️ 这三条**原来在 `Skills.svelte` 与 `Tools.svelte` 里各抄了一份、逐字相同**

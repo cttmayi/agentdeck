@@ -11579,6 +11579,48 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return note.includes('太大')
         })()
 
+        facts['chat.fileViewerLargeToolbarAligned'] = await (async () => {
+          if (!(await fvOpenFile('large-lines.txt'))) return false
+          for (
+            let attempt = 0;
+            attempt < 20 && d().querySelector('[data-line-range]') === null;
+            attempt += 1
+          ) {
+            await wait(100)
+          }
+          const bar = d().querySelector('.fv-lines-bar')
+          const spans = [...(bar?.querySelectorAll('.fv-lines-jump label > span') ?? [])]
+          const targets = [
+            ['模式文字', bar?.querySelector('.fv-lines-mode') ?? null],
+            ['跳转标签', spans[0] ?? null],
+            ['行单位', spans[1] ?? null],
+            ['行号输入框', bar?.querySelector('input[data-line-jump]') ?? null],
+            ['跳转按钮', bar?.querySelector('.fv-lines-jump button') ?? null],
+            ['范围文字', bar?.querySelector('[data-line-range]') ?? null],
+          ]
+          if (targets.some(([, element]) => element === null)) {
+            errors.push('大文件按行视图缺少工具栏元素，无法确认垂直对齐')
+            await fvClose()
+            return false
+          }
+          const centers = targets.map(([name, element]) => {
+            const rect = element.getBoundingClientRect()
+            return { name, center: rect.top + rect.height / 2 }
+          })
+          const min = Math.min(...centers.map(({ center }) => center))
+          const max = Math.max(...centers.map(({ center }) => center))
+          await fvClose()
+          if (max - min > 1) {
+            errors.push(
+              `大文件工具栏没有对齐（垂直中心差 ${(max - min).toFixed(2)}px）：${centers
+                .map(({ name, center }) => `${name}=${center.toFixed(2)}`)
+                .join('、')}`,
+            )
+            return false
+          }
+          return true
+        })()
+
         /* ══════════════════════════════════════════════════════════════
          * 音视频（2026-10）：使用者报的是"展示页面不支持视频文件显示"
          * ══════════════════════════════════════════════════════════════

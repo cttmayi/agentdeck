@@ -130,6 +130,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 适配器不读 `process.platform`、不自己 `taskkill`、terminate 后不读退出码 | `tests/platform-compat.test.ts` |
 | `scripts/` 的外部命令不直连 `child_process` | `agentdeck/portable-command`（禁止脚本绕过 `scripts/run-command.mjs`）；`tests/portable-command.test.ts` 用真实历史错误验证规则 |
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
+| 表单标签的竖排间距只归 `.field`，全局裸 `label` 不拥有外边距 | `tools/lint/checks/label-layout.mjs`（`pnpm run lint`）禁止共享 CSS 给裸 `label` / `label > 控件` 写竖排 margin；`tests/label-layout-guard.test.ts` 用 FileViewer 事故原写法红检；布局探针 `chat.fileViewerLargeToolbarAligned` 实测工具栏中线 |
 | 原生下拉的宽度只由共享控件规则决定 | `packages/ui/src/styles/app.css` 默认 `max-content`；`tools/lint/checks/select-sizing.mjs`（`pnpm run lint`）禁止组件局部定宽并锁住基础默认；`tests/select-sizing-guard.test.ts` 用 D535 与 `5.2em` 两起历史事故红检 |
 | 持久化实体不许把“缺字段”和 `null` 同时声明为合法空值 | `agentdeck/persisted-nullable-optional`（`pnpm run lint`）禁止无登记地写 `.nullable().optional()`；缺键有独立语义时由 store 打开边界迁移并改为必填 `nullable()`，同义例外必须写理由、审批人与到期日；`tests/persisted-nullable-optional-guard.test.ts` 用未读状态事故原写法红检 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |

@@ -232,7 +232,7 @@
        `Ctrl/Cmd+Enter`（见下面的 `onkeydown`）——这是"多行框"必须配的一件事。
   -->
   <div class="form-lead">
-    <label>
+    <label class="field field--flush">
       {$t('newtask.titleLabel')}
       <PromptField
         bind:value={title}
@@ -257,7 +257,7 @@
       **组退场** ⇒ 只剩"选一个执行者"。
     -->
     {#if true}
-      <label>
+      <label class="field field--flush">
         {$t('newtask.agentLabel')}
         {#if executorAgents.length === 0}
           <!-- 只有审核者时要说清楚为什么没人可选，而不是给一个空下拉 -->
@@ -338,32 +338,32 @@
   <!-- 高级：工作目录。默认**不需要填**（D27）——收起来，不该出现在必经之路上。 -->
   <details class="form-advanced">
     <summary class="hint" style="cursor:pointer">{$t('newtask.advancedSummary')}</summary>
-    <label for="newtask-workdir" style="margin-top:var(--sp-3)">
-      {$t('newtask.workDirLabel')}
-    </label>
-    <!--
-      ★ 分批第 229 批：和「新对话」那张表单同一个控件（`DirPicker`）。
-      这个格子藏在「高级」里，平时不出现——但**一旦要用**，它恰恰是最容易填错的一个：
-      "接进你的仓库"要求一条绝对路径。手打仍然是退路（按钮旁边的输入框没被动过）。
-    -->
-    <div class="field-row">
-      <!-- `id` + 上面 label 的 `for`：分批第 229 批把它拆出 label 之后 a11y 报了一条
-           "label 没关联控件"。有 `for` 之后 `aria-label` 就不需要了（重复命名反而更乱）。 -->
-      <input
-        id="newtask-workdir"
-        bind:value={workDir}
-        placeholder={$t('newtask.workDirPlaceholder')}
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <button
-        type="button"
-        class="btn btn--ghost"
-        data-newtask-workdir-browse
-        onclick={() => (dirPickerOpen = true)}
-      >{$t('dirs.browse')}</button>
+    <div class="field field--flush">
+      <label for="newtask-workdir">{$t('newtask.workDirLabel')}</label>
+      <!--
+        ★ 分批第 229 批：和「新对话」那张表单同一个控件（`DirPicker`）。
+        这个格子藏在「高级」里，平时不出现——但**一旦要用**，它恰恰是最容易填错的一个：
+        "接进你的仓库"要求一条绝对路径。手打仍然是退路（按钮旁边的输入框没被动过）。
+      -->
+      <div class="field-row">
+        <!-- `id` + 上面 label 的 `for`：分批第 229 批把它拆出 label 之后 a11y 报了一条
+             "label 没关联控件"。有 `for` 之后 `aria-label` 就不需要了（重复命名反而更乱）。 -->
+        <input
+          id="newtask-workdir"
+          bind:value={workDir}
+          placeholder={$t('newtask.workDirPlaceholder')}
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button
+          type="button"
+          class="btn btn--ghost"
+          data-newtask-workdir-browse
+          onclick={() => (dirPickerOpen = true)}
+        >{$t('dirs.browse')}</button>
+      </div>
+      <DirPicker bind:open={dirPickerOpen} bind:value={workDir} />
     </div>
-    <DirPicker bind:open={dirPickerOpen} bind:value={workDir} />
     <p class="hint">
       {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter')}
     </p>
@@ -420,7 +420,6 @@
   }
   .form-lead > label {
     max-width: none;
-    margin-bottom: 0;
   }
   .form-lead textarea {
     resize: none;

@@ -2428,14 +2428,8 @@
     flex-direction: column;
     gap: var(--sp-1);
     min-width: 0;
-    /**
-     * ★ 分批第 255 批：**必须清掉全局那条 `label { margin-bottom: var(--sp-3) }`**。
-     *
-     * 「指令」「名称」这些格子是 `<label>`，于是它们比 `div`/`section` 的格子多出 12px
-     * 下边距——并排时表现是"右边那格明明铺满了，左边那格底边矮一截"（实测指令 431、
-     * 技能 443，顶边一样、底边差 12：差的正是这个 margin）。网格自己已经有 `gap`，
-     * 格子不需要再带外边距。
-     */
+    /* 网格已经用 `gap` 管间距，格子不再带外边距；`agentdeck/label-layout` 防止全局
+       `label` 表单边距再次泄漏进来。 */
     margin-bottom: 0;
   }
 

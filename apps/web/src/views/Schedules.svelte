@@ -928,25 +928,25 @@ import type { WebTextId } from '@agentdeck/i18n'
                （默认不需要填，留空 = daemon 自动分配）。 -->
           <details class="form-advanced grid-full">
             <summary class="hint" style="cursor:pointer">{$t('newtask.advancedSummary')}</summary>
-            <label for="sched-workdir" style="margin-top:var(--sp-3)">
-              {$t('newtask.workDirLabel')}
-            </label>
-            <div class="field-row">
-              <input
-                id="sched-workdir"
-                bind:value={formWorkDir}
-                placeholder={$t('newtask.workDirPlaceholder')}
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button
-                type="button"
-                class="btn btn--ghost"
-                data-sched-workdir-browse
-                onclick={() => (dirPickerOpen = true)}
-              >{$t('dirs.browse')}</button>
+            <div class="field field--flush">
+              <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
+              <div class="field-row">
+                <input
+                  id="sched-workdir"
+                  bind:value={formWorkDir}
+                  placeholder={$t('newtask.workDirPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  data-sched-workdir-browse
+                  onclick={() => (dirPickerOpen = true)}
+                >{$t('dirs.browse')}</button>
+              </div>
+              <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
             </div>
-            <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
             <p class="hint">
               {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter')}
             </p>
