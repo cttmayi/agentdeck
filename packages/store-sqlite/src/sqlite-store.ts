@@ -889,6 +889,7 @@ export class SqliteStore implements Store {
       if (stored === null) {
         store.#named('metaPut').run(FORMAT_VERSION_KEY, String(SQLITE_STORE_FORMAT_VERSION))
       }
+      await store.#migrateConversationSeenBaseline()
       return store
     } catch (err) {
       /**
@@ -920,6 +921,32 @@ export class SqliteStore implements Store {
   /** 建表与建索引。**急切**执行，不留到首次写入。 */
   #createSchema(): void {
     for (const sql of SCHEMA) this.#db.exec(sql)
+  }
+
+  /**
+   * 缺少已读游标的是未读功能上线前的历史记录；按 `null` 解释会让所有历史对话在重启后变成未读。
+   * 这里只补缺失的键，显式 `null` 或轮次 id 都保持原样，避免清掉真实未读。
+   */
+  async #migrateConversationSeenBaseline(): Promise<void> {
+    for (const workspaceId of await this.listWorkspaceIds()) {
+      const missing = (await this.listConversations(workspaceId)).filter(
+        (conversation) =>
+          !Object.prototype.hasOwnProperty.call(conversation, 'lastSeenTerminalTurnId'),
+      )
+      if (missing.length === 0) continue
+      const summaries = new Map(
+        (await this.listConversationRunSummaries(workspaceId)).map((summary) => [
+          summary.conversationId,
+          summary,
+        ]),
+      )
+      for (const conversation of missing) {
+        this.#putEntity('conversation', conversation.id as string, conversation.workspaceId, {
+          ...conversation,
+          lastSeenTerminalTurnId: summaries.get(conversation.id)?.latestTerminalTurnId ?? null,
+        })
+      }
+    }
   }
 
   /** 预热全部语句：schema 与 SQL 对不上时在 open 就炸。 */
@@ -1360,11 +1387,15 @@ export class SqliteStore implements Store {
   }
 
   async insertConversation(conversation: Conversation): Promise<void> {
+    const stored =
+      conversation.lastSeenTerminalTurnId === undefined
+        ? { ...conversation, lastSeenTerminalTurnId: null }
+        : conversation
     this.#putEntity(
       'conversation',
-      conversation.id as string,
-      conversation.workspaceId,
-      conversation,
+      stored.id as string,
+      stored.workspaceId,
+      stored,
     )
   }
 

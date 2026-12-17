@@ -151,4 +151,67 @@ for (const adapter of adapters) {
       await cleanup(dir)
     }
   })
+
+  test(`${adapter.name}：旧对话首次打开时以已有终态作为已读基线`, async () => {
+    const dir = await makeTempDir(`conversation-seen-baseline-${adapter.name}`)
+    const workspace = wsId('ws-seen-baseline')
+    const oldConversation = makeConversation({ id: 'conv-old', workspaceId: workspace })
+    const emptyConversation = makeConversation({ id: 'conv-empty', workspaceId: workspace })
+    const oldRun = makeRun({
+      id: 'run-old',
+      workspaceId: workspace,
+      agentId: oldConversation.agentId,
+      status: 'completed',
+      subject: { type: 'conversation', id: oldConversation.id },
+    })
+    const oldTurn = makeChatTurn({
+      id: 'turn-old',
+      workspaceId: workspace,
+      conversationId: oldConversation.id,
+      seq: 1,
+      runId: oldRun.id,
+    })
+
+    const beforeUpgrade = await adapter.open(dir)
+    try {
+      await beforeUpgrade.insertWorkspace({
+        executeTemplate: '',
+        reviewTemplate: '',
+        chatTemplate: '',
+        defaultAgentId: null,
+        locale: 'zh',
+        id: workspace,
+        name: '旧数据',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      await beforeUpgrade.insertConversation(oldConversation)
+      await beforeUpgrade.insertConversation(emptyConversation)
+      await beforeUpgrade.updateConversation(oldConversation.id, {
+        lastSeenTerminalTurnId: undefined,
+      })
+      await beforeUpgrade.updateConversation(emptyConversation.id, {
+        lastSeenTerminalTurnId: undefined,
+      })
+      await beforeUpgrade.insertRun(oldRun)
+      await beforeUpgrade.insertChatTurn(oldTurn)
+    } finally {
+      await beforeUpgrade.close()
+    }
+
+    const reopened = await adapter.open(dir)
+    try {
+      assert.equal(
+        (await reopened.getConversation(oldConversation.id))?.lastSeenTerminalTurnId,
+        oldTurn.id,
+      )
+      assert.equal(
+        (await reopened.getConversation(emptyConversation.id))?.lastSeenTerminalTurnId,
+        null,
+      )
+    } finally {
+      await reopened.close()
+      await cleanup(dir)
+    }
+  })
 }

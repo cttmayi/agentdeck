@@ -1080,6 +1080,11 @@ export class FileStore implements Store {
     // 之后——它要遍历 `#stores` 里的记录。
     await store.#migrateSkillsToDisk()
 
+    const initialized = await store.#migrateConversationSeenBaseline()
+    if (initialized > 0) {
+      store.#onInfo(`已为 ${initialized} 个历史对话写入已读基线`)
+    }
+
     /*
      * ── D231：智能体目录名从 id 改成名字的 slug（方案 D）──
      *
@@ -1489,6 +1494,37 @@ export class FileStore implements Store {
         await ws.mutex.run(() => ws.skill().put(toIndexRecord(rec)))
       }
     }
+  }
+
+  /**
+   * 缺少已读游标的是未读功能上线前的历史记录；按 `null` 解释会让所有历史对话在重启后变成未读。
+   * 这里只补缺失的键，显式 `null` 或轮次 id 都保持原样，避免清掉真实未读。
+   */
+  async #migrateConversationSeenBaseline(): Promise<number> {
+    let initialized = 0
+    for (const ws of this.#stores.values()) {
+      const missing = ws
+        .conversation()
+        .all()
+        .filter(
+          (conversation) =>
+            !Object.prototype.hasOwnProperty.call(conversation, 'lastSeenTerminalTurnId'),
+        )
+      if (missing.length === 0) continue
+      const summaries = new Map(
+        (await this.listConversationRunSummaries(ws.workspaceId)).map((summary) => [
+          summary.conversationId,
+          summary,
+        ]),
+      )
+      for (const conversation of missing) {
+        await this.updateConversation(conversation.id, {
+          lastSeenTerminalTurnId: summaries.get(conversation.id)?.latestTerminalTurnId ?? null,
+        })
+        initialized += 1
+      }
+    }
+    return initialized
   }
 
   /**
@@ -2210,7 +2246,11 @@ export class FileStore implements Store {
 
   async insertConversation(conversation: Conversation): Promise<void> {
     const ws = await this.#ws(conversation.workspaceId)
-    await ws.mutex.run(() => ws.conversation().put(conversation))
+    const stored =
+      conversation.lastSeenTerminalTurnId === undefined
+        ? { ...conversation, lastSeenTerminalTurnId: null }
+        : conversation
+    await ws.mutex.run(() => ws.conversation().put(stored))
   }
 
   async updateConversation(
