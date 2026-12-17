@@ -380,6 +380,7 @@
   .fv-lines-mode {
     font-size: var(--fs-sm);
     font-weight: 600;
+    line-height: 1;
     color: var(--text-dim);
   }
 
@@ -395,6 +396,7 @@
     align-items: center;
     gap: var(--sp-2);
     font-size: var(--fs-sm);
+    line-height: 1;
   }
 
   .fv-lines-jump input {
