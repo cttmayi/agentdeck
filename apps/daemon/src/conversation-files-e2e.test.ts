@@ -301,8 +301,11 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     await writeFile(join(conv.dir, '在.md'), '# 在\n')
     await mkdir(join(conv.dir, 'sub'), { recursive: true })
     await writeFile(join(conv.dir, 'sub', '也在.md'), '# 也在\n')
+    const outsideName = `outside-${conv.id}.md`
+    await writeFile(join(conv.dir, '..', outsideName), '# 外面\n')
+    const outsideRel = `../${outsideName}`
 
-    const qs = ['在.md', 'sub/也在.md', '不在.md', '../外面.md']
+    const qs = ['在.md', 'sub/也在.md', '不在.md', outsideRel]
       .map((p2) => `path=${encodeURIComponent(p2)}`)
       .join('&')
     const { status, body } = await json(`/api/conversations/${conv.id}/exists?${qs}`)
@@ -312,13 +315,18 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
       '在.md': true,
       'sub/也在.md': true,
       '不在.md': false,
-      '../外面.md': false,
+      [outsideRel]: true,
     })
     // 与真正打开那条路对一遍：说 true 的必须真能读到 200
     const ok = await fetch(`${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('在.md')}`)
     assert.equal(ok.status, 200, '回答 true 的路径，`…/file` 也该是 200')
     const bad = await fetch(`${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('不在.md')}`)
     assert.notEqual(bad.status, 200, '回答 false 的路径，`…/file` 不该是 200')
+    const outsideRead = await fetch(
+      `${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent(outsideRel)}`,
+    )
+    assert.equal(outsideRead.status, 200, '工作目录外的文件也能通过 FileViewer 读取')
+    assert.equal(await outsideRead.text(), '# 外面\n')
   })
 
   test('★ 平台注入的（`.claude/**`、`.agentdeck/**`）被标出来', async () => {
@@ -394,13 +402,23 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     }
   })
 
-  test('★★ 软链指向外面 ⇒ 拒绝（路径检查看不出来，要比真实路径）', async () => {
+  test('★★ 软链指向工作目录外 ⇒ 可以读，但打开计划明确不可写', async () => {
     const conv = await makeConversation()
-    await symlink('/etc/passwd', join(conv.dir, 'peek'))
-    const { status } = await json(
-      `/api/conversations/${conv.id}/file?path=${encodeURIComponent('peek')}`,
+    const outside = join(conv.dir, '..', `outside-${conv.id}.md`)
+    await writeFile(outside, '外部内容\n', 'utf8')
+    await symlink(outside, join(conv.dir, 'peek'))
+    const res = await fetch(
+      `${daemon.url}/api/conversations/${conv.id}/file?path=${encodeURIComponent('peek')}`,
     )
-    assert.equal(status, 400, '软链不能被跟随到工作目录外面')
+    assert.equal(res.status, 200, '软链跟随后的真实路径在本机存在，可以读取')
+    assert.equal(await res.text(), '外部内容\n')
+
+    const plan = await json(
+      `/api/conversations/${conv.id}/open-plan?path=${encodeURIComponent(outside)}`,
+    )
+    assert.equal(plan.status, 200)
+    assert.equal((plan.body as { action?: string }).action, 'viewer')
+    assert.equal((plan.body as { canWrite?: boolean }).canWrite, false, '对话入口本来就没有写接口')
   })
 
   test('★ 读文件：内容对，而且带着 sandbox 的 CSP（agent 写的 html 不能在这个源里跑脚本）', async () => {

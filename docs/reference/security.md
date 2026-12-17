@@ -25,7 +25,7 @@
 | 3 | **页面与接口同源**（页面由 daemon 托管） | 任意网页对本地接口发起跨源请求 ⇒ 因此**不需要** Origin 白名单 / 一次性令牌 / 私有网络预检 | "本机已被攻陷"这一类：**任何能在本机这个源上执行脚本的东西**（浏览器扩展、被注入的脚本）都能驱动 daemon。daemon 侧**无法防御** | `apps/daemon/src/server.ts` 头注释（同源架构那一段） |
 | 4 | **工作目录文件响应的 CSP**：`sandbox allow-scripts`，**绝无** `allow-same-origin` | 让 agent 产出的画布页**能跑脚本**（交付物必须能用），同时**读不到** run 日志 / 接口 / 本机存储——它是"不透明源" | 脚本本身能在那个沙箱里做它想做的事（它就是交付物） | `apps/daemon/src/workdir-files.ts` 的 `WORK_FILE_HEADERS`；`apps/daemon/src/e2e.test.ts` 断言 CSP；`tests/doc-security.test.ts` 钉"字面量里不许出现 allow-same-origin" |
 | 5 | **Markdown 渲染器：先转义、再拼自己的标签**，原始 HTML 一律不认 | agent 产出里的 HTML 注入页面 | 文字里的"看起来像指令"的东西（那是提示注入，不是 XSS） | `apps/web/src/lib/markdown.ts` 头注释（顺序不能反） |
-| 6 | **工作目录路径守卫**（`resolveWorkFilePath`）：绝对路径直接拒、按分隔符比前缀、`realpath` 解软链后再比一次 | `..` / 绝对路径 / **软链逃逸**到工作目录之外 | ——（这是本机文件读的**唯一**入口，两处发法共用同一份守卫） | `apps/daemon/src/workdir-files.ts` |
+| 6 | **FileViewer 读写分离的路径边界**：读取由 `resolveReadablePath` 按 daemon 的 OS 用户权限放开本机路径；写入由 `writeScopeFile` 只收 scope 内相对路径，并在 `realpath` 后夹回 scope，`canWrite` 也只由 daemon 下发 | **写入**越界：`..`、绝对路径、软链父目录与软链目标逃逸；前端不能自行把 scope 外文件变成可写 | 工作目录外文件的**读取**（D544 明确允许）；OS 用户本来就无权读的文件；绕过 HTTP 直接改盘的其他进程 | `apps/daemon/src/workdir-files.ts`、`apps/daemon/src/fs-scope.ts`；`apps/daemon/src/fs-scope-file.test.ts` |
 | 7 | **请求体上限**（8 MB） | 打爆内存的巨型请求 | —— | `apps/daemon/src/server.ts` 的 `MAX_BODY_BYTES` |
 | 8 | **argv 脱敏**（令牌类参数写审计前替换成 `***`） | 审计文件里落明文密钥 | argv 里的**非**令牌类敏感内容（路径、提示词原文就是会记的） | `packages/domain/src/audit/record.ts` 的 `redactArgv` |
 | 9 | **一次性任务接口 `POST /api/task` 的收口**：只从回环够到 + 输入是白名单（身份 / env / 技能 / 系统提示 / CLI 参数一律不收）+ **不进 MCP、不加 CLI 命令** | 它**没有新增执行能力**（回环上任何本机进程本来就能 `POST /api/runs`），新增的只是"好用" | 一旦挂上隧道/内网穿透，它**就是远程代码执行**（要对外必须先加 token + 单次预算上限，那是另一次决定） | `apps/daemon/src/server.ts` 的 `/api/task` 段注释 |
@@ -154,7 +154,7 @@
 | 只绑回环 / Host 白名单 | `apps/daemon/src/server.ts`（`startDaemon` / `isAllowedHost`） | `apps/daemon/src/daemon.test.ts`；`tests/doc-security.test.ts`（`isAllowedHost` 只认回环） |
 | 工作目录文件 CSP | `apps/daemon/src/workdir-files.ts`（`WORK_FILE_HEADERS`） | `apps/daemon/src/e2e.test.ts`（响应上断言）；`tests/doc-security.test.ts`（**字面量层面**不许有 `allow-same-origin`） |
 | Markdown 先转义 | `apps/web/src/lib/markdown.ts` | `apps/web/src/lib/markdown.test.ts` |
-| 工作目录路径守卫 | `apps/daemon/src/workdir-files.ts`（`resolveWorkFilePath`） | `apps/daemon/src/fs-scope-file.test.ts` |
+| FileViewer 读取 / scope 写入边界 | `apps/daemon/src/workdir-files.ts`（`resolveReadablePath` / `inspectWorkFile.canWrite`）、`apps/daemon/src/fs-scope.ts`（`resolveScopeWritePath`） | `apps/daemon/src/workdir-files.test.ts`、`apps/daemon/src/fs-scope-file.test.ts`、`tests/file-open-routing.test.ts` |
 | argv 脱敏 | `packages/domain/src/audit/record.ts`（`redactArgv`） | `packages/domain/src/audit/*.test.ts` |
 | 任务隔离 hook | `apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}` | `apps/daemon/src/run-hooks/*.test.ts` |
 | 允许/不允许的出网主机 | `packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`） | `packages/skill-source/src/*.test.ts` |

@@ -329,13 +329,9 @@ function isRelativeFilePath(token: string, allowSpaces = false): boolean {
    * ★★ D484（使用者："在 windows 上，模型输出了全路径而不是相对路径"）：
    * **绝对路径也认**（`/abs/a.md`、`C:\dir\a.md`、`\\server\share\a.md`）。
    *
-   * 能不能打开由 daemon 判（`resolveWorkFilePath` 的两道闸：`resolve` 后按 `sep` 比前缀、
-   * `realpath` 后再比一次）；界面上"认不出来、点不开"才是更糟的那种"看起来没这个功能"。
-   * `..` 只对**相对**路径判越界——绝对路径里的 `..` 是合法的，同样由 daemon 兜。
+   * 能不能打开由 daemon 判；这里只负责认出形状。`..`、绝对路径与 `~` 都交给同一个
+   * 读取解析器，界面不再维护另一套边界。
    */
-  const normalized = normalizeSeparators(trimmed)
-  const absolute = normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)
-  if (!absolute && normalized.split('/').includes('..')) return false
   return (allowSpaces ? FILE_PATH_SPACED_RE : FILE_PATH_RE).test(trimmed)
 }
 
@@ -352,10 +348,6 @@ function isRelativeDirPath(token: string): boolean {
   const trimmed = token.trim()
   if (trimmed === '' || trimmed.length > FILE_PATH_MAX) return false
   if (trimmed.includes('\u0000')) return false
-  const normalized = normalizeSeparators(trimmed)
-  if (!normalized.startsWith('/') && !/^[A-Za-z]:/.test(normalized)) {
-    if (normalized.split('/').includes('..')) return false
-  }
   return DIR_PATH_SPACED_RE.test(trimmed)
 }
 

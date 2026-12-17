@@ -60,3 +60,15 @@ test('★★ 文本入口和 FileViewer 的“用默认方式打开”都由服�
   assert.match(viewer, /performFileOpen\(/)
   assert.match(viewer, /data-open-external/)
 })
+
+test('★★ FileViewer 读写权限只由 daemon 决定，前端不得按路径自行拒绝或放行', () => {
+  const viewer = readFileSync(join(WEB_SRC, 'components/FileViewer.svelte'), 'utf8')
+  const chat = readFileSync(join(WEB_SRC, 'views/Chat.svelte'), 'utf8')
+
+  assert.match(viewer, /openPlan\.canWrite/, '编辑权限必须读服务端打开计划')
+  assert.doesNotMatch(viewer, /files\.homePath|files\.linkOutside/, '查看器不得再把 ~ 或 ../ 直接判死')
+  assert.doesNotMatch(chat, /isHomePath\(/, '聊天页不得在请求 daemon 前拦截主目录路径')
+  for (const file of webSources()) {
+    assert.equal(file.text.includes('escapesWorkDir'), false, `${file.path} 不得恢复前端越界判据`)
+  }
+})

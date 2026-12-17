@@ -64,9 +64,9 @@
   } from '../lib/slash.ts'
   import { get } from 'svelte/store'
   import { pickChatAgentIntent, showToast } from '../lib/view.ts'
-  import { isHomePath } from '../lib/file-view.ts'
   import { DRAFT_NEW, clearDraft, readDraft, writeDraft } from '../lib/chat-draft.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
+  import { absolutePathForReveal } from '../lib/file-view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import type { WebTextId } from '@agentdeck/i18n'
@@ -267,8 +267,8 @@
    * 但那是"把原文当网页发出去"，看得到、改不了、也回不来。文件树点文件名进的是
    * `FileViewer`（能看能改能存），正文里的路径应当是同一个去处。
    *
-   * `null` = 关着。`base` 用 `actualWorkDir`：路径永远是**相对工作目录**的
-   * （markdown 里那份约定，与后端 `resolveWorkFilePath()` 的校验一致）。
+   * `null` = 关着。`base` 用 `actualWorkDir`：相对路径从工作目录解析，绝对路径与
+   * `~` 原样交给 daemon；能否读取和保存都由 daemon 的打开计划决定。
    */
   let pathViewer: WorkDirFile | null = null
   /** ★ D467：这次点进来的路径带的行号（`null` = 不跳）。 */
@@ -1977,8 +1977,8 @@
      * 工作目录还不知道（草稿态/还没回来）时退回原来的打开方式，至少不会"点了没反应"。
      */
     if (link.dataset['fileDir'] === '1') {
-      const abs = actualWorkDir === null ? null : `${actualWorkDir}/${rel}`
-      if (abs !== null) {
+      const abs = absolutePathForReveal(actualWorkDir ?? '', rel)
+      if (abs !== '') {
         void revealPath(abs)
           .then(() => showToast($t('chat.openedDir', { dir: rel })))
           /*
@@ -2000,15 +2000,6 @@
   async function openPath(link: HTMLElement, rel: string): Promise<void> {
     const conversation = activeConversation
     if (conversation === null || openingPath !== '') return
-    /*
-     * ★ D506：`~/…` 是**主目录**里的文件，不在这个工作目录里——查看器（与 `/file`）都只读
-     * 工作目录。以前会拼出一条 `pstack-zh/~/.claude/…` 似的路径去问服务端，回一句
-     * "文件不存在"，看着像文件没了。现在直接说明白。
-     */
-    if (isHomePath(rel)) {
-      showToast($t('files.homePath', { path: rel }))
-      return
-    }
     openingPath = rel
     try {
       const lineRaw = link.dataset['fileLine']

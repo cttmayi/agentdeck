@@ -5,6 +5,7 @@ import {
   CSV_MAX_ROWS,
   HEX_PEEK_BYTES,
   HIGHLIGHT_MAX_BYTES,
+  absolutePathForReveal,
   defaultFace,
   showsFaceSwitch,
   extOf,
@@ -21,7 +22,6 @@ import {
   rawFaceIsHex,
   refineKind,
   resolveRelativePath,
-  escapesWorkDir,
   isHomePath,
   shouldHighlight,
   splitPath,
@@ -371,6 +371,14 @@ describe('文件查看器：CSV 那一面', () => {
  * 换算错了的症状不是报错，而是点了 404 或者打开**另一个**同名文件——所以逐条钉住。
  */
 describe('★★ D505：文档里的相对链接 ⇒ 相对工作目录的路径', () => {
+  test('定位目录时，绝对路径、主目录与相对路径走同一个出口', () => {
+    assert.equal(absolutePathForReveal('/work', '/Users/x/docs'), '/Users/x/docs')
+    assert.equal(absolutePathForReveal('/work', '~/docs'), '~/docs')
+    assert.equal(absolutePathForReveal('C:\\work', 'E:/docs'), 'E:/docs')
+    assert.equal(absolutePathForReveal('/work/', 'notes/../docs'), '/work/docs')
+    assert.equal(absolutePathForReveal('', 'docs'), '')
+  })
+
   test('同一层：`notes/` 里写 `img/a.png`', () => {
     assert.equal(resolveRelativePath('notes/', 'img/a.png'), 'notes/img/a.png')
   })
@@ -391,10 +399,8 @@ describe('★★ D505：文档里的相对链接 ⇒ 相对工作目录的路径
     assert.equal(resolveRelativePath('a/', './z.md'), 'a/z.md')
   })
 
-  test('★ 上溯到工作目录之外 ⇒ 留下 `..`，由调用方拒绝（不是拿脏路径去撞服务端）', () => {
+  test('★ 上溯到工作目录之外 ⇒ 留下 `..`，交给 daemon 继续解析', () => {
     assert.equal(resolveRelativePath('a/', '../../x.md'), '../x.md')
-    assert.equal(escapesWorkDir('../x.md'), true)
-    assert.equal(escapesWorkDir('a/x.md'), false)
   })
 
   test('绝对路径原样返回（能不能打开由 daemon 判，这里不猜）', () => {
@@ -421,7 +427,7 @@ describe('★★ D506：`~` 开头的路径是主目录，不该被拼上文档�
     assert.equal(resolveRelativePath('a/b/', '~'), '~')
   })
 
-  test('认得出它是主目录路径（页面据此换一句话，而不是拿脏路径去问服务端）', () => {
+  test('认得出它是主目录路径（不把它当文档目录下的普通段名）', () => {
     assert.equal(isHomePath('~/.claude/x.md'), true)
     assert.equal(isHomePath('~'), true)
     assert.equal(isHomePath('~\\x.md'), true)

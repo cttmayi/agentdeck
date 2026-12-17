@@ -261,11 +261,12 @@ import {
   UnsafePathError,
   WORK_FILE_HEADERS,
   MAX_EXISTS,
-  existsInWorkDir,
+  existingReadPaths,
   listWorkDir,
   inspectWorkFile,
   parseByteRange,
   fileOpenBlockedMessage,
+  resolveHomePath,
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
@@ -951,13 +952,14 @@ async function sendFileOpenPlan(
   workDir: string,
   relPath: string,
   policy: FileOpenPolicy,
+  options: { allowWrite?: boolean } = {},
 ): Promise<void> {
   if (relPath.trim() === '') {
     sendJson(res, 400, { error: '需要 path', code: 'path_required' })
     return
   }
   try {
-    const file = await inspectWorkFile(workDir, relPath, policy)
+    const file = await inspectWorkFile(workDir, relPath, policy, options)
     sendJson(res, 200, file.plan)
   } catch (err) {
     if (err instanceof UnsafePathError) {
@@ -970,7 +972,7 @@ async function sendFileOpenPlan(
 
 /**
  * 执行一次打开/定位。默认打开会重新查 category，不能由前端用 mode 绕过可执行文件
- * 的安全限制；定位只要求路径在工作目录内。
+ * 的安全限制；两种动作都走与 FileViewer 相同的可读路径解析。
  */
 async function performFileOpenAction(
   req: IncomingMessage,
@@ -2963,8 +2965,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * ── 按 scope 打开目录 / 读文件 / 写文件（2026-11，D245）──
      *
      * 把 `GET /api/runs|conversations/:id/files` 那条链泛化：调用方只说"哪一类东西"，
-     * 目录由 `fs-scope.ts` 算。读与写都是**通用限制**：路径不出 scope 目录、
-     * 只收 UTF-8 文本、256 KB 上限、`.json`/`.jsonl` 必须能 parse、原子写。
+     * 目录由 `fs-scope.ts` 算。FileViewer 读取允许本机任意路径；**写入**才要求真实
+     * 路径落在 scope 内，并且只收 UTF-8 文本、256 KB 上限、JSON 可 parse、原子写。
      */
     // scope 里可能带 `/`（`wf-agent:<wid>/<aid>`），所以用贪婪前缀、只把最后一段当动作
     const fsMatch = /^\/api\/fs\/(.+)\/(files|file-lines|file|exists|open-plan|open)$/.exec(path)
@@ -3015,7 +3017,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       if (fsMatch[2] === 'open-plan' && req.method === 'GET') {
-        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy)
+        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy, {
+          allowWrite: true,
+        })
         return
       }
       if (fsMatch[2] === 'open' && req.method === 'POST') {
@@ -3040,7 +3044,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
           return
         }
-        sendJson(res, 200, { paths: await existsInWorkDir(dir, raw) })
+        sendJson(res, 200, { paths: await existingReadPaths(dir, raw) })
         return
       }
       if (fsMatch[2] === 'file' && req.method === 'PUT') {
@@ -3071,7 +3075,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: '需要 path', code: 'path_required' })
         return
       }
-      const result = await revealInFileManager({ path: asked })
+      const result = await revealInFileManager({ path: resolveHomePath(asked) ?? asked })
       if (!result.ok) {
         const status = result.code === 'no_opener' ? 409 : result.code === 'not_found' ? 404 : 400
         sendJson(res, status, { error: result.error, code: result.code })
@@ -7714,7 +7718,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 界面据此把不存在的那些淡化、变成不可点——"看着能点、点了才知道没有"正是
      * 使用者报的那个体验。
      *
-     * 判据与 `…/file` 那条**同一条路**（`resolveWorkFilePath`）：存在 ⇔ 那个端点会 200。
+     * 判据与 `…/file` 那条**同一条路**（`resolveReadablePath`）：存在 ⇔ 那个端点会 200。
      * 用同一个函数是刻意的——两处各写一套判断，迟早出现"这里说存在、点开却 404"。
      *
      * 上限 200 条：一次请求对应一条消息，正常远远用不到；给了上限是为了不让这个
@@ -7739,8 +7743,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      // 只收**相对路径**（与渲染侧同一套形状规则）；绝对路径/越界一律答"不存在"
-      sendJson(res, 200, { paths: await existsInWorkDir(dir, raw) })
+      // 与 `/file` 使用同一个解析器：绝对路径、`~`、`..` 都交给 daemon 统一判定。
+      sendJson(res, 200, { paths: await existingReadPaths(dir, raw) })
       return
     }
 
@@ -10108,7 +10112,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
           return
         }
-        sendJson(res, 200, { paths: await existsInWorkDir(run.workDir, raw) })
+        sendJson(res, 200, { paths: await existingReadPaths(run.workDir, raw) })
         return
       }
 

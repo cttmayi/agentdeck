@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
@@ -47,6 +47,27 @@ describe('★ 大文本按行读取', () => {
       )
     } finally {
       await cleanup(dir)
+    }
+  })
+
+  test('★ D544：工作目录外的大文件也能按行读取', async () => {
+    const base = await makeWorkDir()
+    const work = join(base, 'work')
+    const outside = join(base, 'outside.log')
+    try {
+      await mkdir(work, { recursive: true })
+      await writeFile(
+        outside,
+        Buffer.concat([Buffer.from('outside-first\noutside-second\n'), Buffer.alloc(8 * MiB, 0x61)]),
+      )
+      const page = await readWorkFileLines(work, outside, '1', '2')
+      assert.deepEqual(
+        page.lines.map((line) => line.text),
+        ['outside-first', 'outside-second'],
+      )
+      assert.equal(page.totalLines, 3)
+    } finally {
+      await cleanup(base)
     }
   })
 

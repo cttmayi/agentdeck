@@ -893,7 +893,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
 | POST | `/api/agents/{id}/memory-consolidate` | 「合并同类」：读**它的全部记忆**起一条分析 run（`subject.type: 'memory-consolidate'`）⇒ 202 `{consolidateRunId}`；不足两条 ⇒ 400 `not_enough_memory` |
 | GET | `/api/agents/{id}/memory-consolidate/{runId}` | 轮询结果（形状与 `memory-tidy` 同） |
 | GET | `/api/conversations/{id}/files` | 这个对话工作目录的文件树（一次一层；D49 ⑪） |
-| GET | `/api/conversations/{id}/file` | 目录里某个文件的内容（查看器用；带 NUL 就按二进制）。⚠️ 2026-10：**音视频**（`video/*` / `audio/*`）走另一条发法——不读进内存、认 `Range`（206 / 416）、带 `accept-ranges`，上限也从 8MB 换到 2GB |
+| GET | `/api/conversations/{id}/file` | 某个文件的内容（查看器用；相对路径从工作目录解析，任意本机路径按 daemon 的 OS 权限读取；带 NUL 就按二进制）。⚠️ 2026-10：**音视频**（`video/*` / `audio/*`）走另一条发法——不读进内存、认 `Range`（206 / 416）、带 `accept-ranges`，上限也从 8MB 换到 2GB |
 | GET | `/api/conversations/{id}/agent-draft` | **智能体生成者的草稿**（D109）：读工作目录 `agent-draft/agent-draft.md` + 配套技能草稿（`agent-draft/skill/<名字>/SKILL.md`）。对话详情另带 `hasAgentDraft`（按钮**条件出现**，不置灰） |
 | POST | `/api/conversations/{id}/agent-commit` | **确认生成智能体**：先沉淀配套技能（进新智能体的**独有目录**，不进共享技能池），再建智能体并挂上它们；响应如实带 `exclusiveSlugs`。只有**智能体生成者**的对话能采纳（`agent_commit_not_maker`） |
 | GET | `/api/conversations/{id}/workflow-draft` | **编排生成者的草稿**（D135）：读工作目录 `workflow-draft/workflow-draft.md`（frontmatter `name`/`summary` + 正文即代码，```js 围栏会剥掉）。解析失败**照样 200**，带 `parseError`——界面据此说清哪里不对。对话详情另带 `hasWorkflowDraft` |
@@ -917,7 +917,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
 | GET | `/api/runs/{id}/audits` | 审计记录 |
 | GET | `/api/runs/{id}/artifacts` | 产出物（blobRef + 大小） |
 | GET | `/api/runs/{id}/files` | 工作目录里**一个目录**的直接子项（`?dir=`），并标出哪些是平台注入物 |
-| GET | `/api/runs/{id}/file` | 读工作目录里的一个文件（带 `WORK_FILE_HEADERS`，见 §7.3）。同一条发法与「音视频那一档」见 `/api/conversations/{id}/file` |
+| GET | `/api/runs/{id}/file` | 读一个文件（带 `WORK_FILE_HEADERS`，见 §7.3）；路径解析与 D544 的读取边界同 `/api/conversations/{id}/file`。同一条发法与「音视频那一档」也一致 |
 | — | 其余 GET（非 `/api/`） | 托管 `apps/web/dist/` 静态文件 |
 
 三个值得单独说的决定：
@@ -1678,7 +1678,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | 界面文案（中/英） | `packages/i18n/src/web/` |
 | 远端接口 / 插件 | `apps/remote/src/server.ts` / `plugins.ts` |
 | 命令行 / MCP 工具集 | `apps/cli/src/commands.ts`（命令表）与 `apps/cli/src/args.ts`（帮助文本 / 参数解析 / 退出码在 `main.ts`）/ `apps/mcp/src/server.ts`（`TOOLS`）；**手册** `docs/reference/cli.md`（命令表、走哪个接口、退出码怎么分支、为什么它不许提交任意 run），与代码的一致性由 `apps/cli/src/cli.test.ts` + `tests/doc-cli-commands.test.ts` 钉着 |
-| **安全边界是哪几条、哪些不是** | 防线落点：`apps/daemon/src/server.ts`（回环绑定 / `isAllowedHost` / `/api/task` 收口 / `MAX_BODY_BYTES`）、`apps/daemon/src/workdir-files.ts`（`WORK_FILE_HEADERS` 的 CSP 与 `resolveWorkFilePath` 路径守卫）、`apps/web/src/lib/markdown.ts`、`packages/domain/src/audit/record.ts`（`redactArgv`）、`apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}`、`packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`）、`apps/remote/src/server.ts`（CORS / 403 / 先认证再判路由）；**手册** `docs/reference/security.md`（14 条防线 + 7 条不是防线 + 风险披露），四条事实由 `tests/doc-security.test.ts` 钉着 |
+| **安全边界是哪几条、哪些不是** | 防线落点：`apps/daemon/src/server.ts`（回环绑定 / `isAllowedHost` / `/api/task` 收口 / `MAX_BODY_BYTES`）、`apps/daemon/src/workdir-files.ts`（`WORK_FILE_HEADERS` 的 CSP 与 FileViewer 可读路径）、`apps/daemon/src/fs-scope.ts`（写入仍按真实路径夹在 scope 内）、`apps/web/src/lib/markdown.ts`、`packages/domain/src/audit/record.ts`（`redactArgv`）、`apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}`、`packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`）、`apps/remote/src/server.ts`（CORS / 403 / 先认证再判路由）；**手册** `docs/reference/security.md`（14 条防线 + 7 条不是防线 + 风险披露），四条事实由 `tests/doc-security.test.ts` 钉着 |
 | **怎么起 / 怎么常驻 / 起不来查哪** | 参数面 `apps/daemon/src/cli.ts`（`CLI_OPTIONS` / `HELP` / `DEFAULT_PORT`）与 `apps/remote/src/cli.ts`；自检 `apps/daemon/src/environment.ts`；日志 `apps/daemon/src/daemon-log.ts`；缺省目录 `apps/daemon/src/workdir.ts`；**手册** `docs/reference/deployment.md`（端口、17 个旗标、五个目录删了会怎样、systemd / launchd、故障速查），与代码的一致性由 `tests/doc-deployment.test.ts` 钉着 |
 
 ### 13.1 谁钉住了什么（改之前先跑这些）

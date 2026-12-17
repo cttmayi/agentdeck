@@ -1,8 +1,13 @@
-import { readFile, realpath } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { lstat, readFile, realpath } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { atomicWrite } from '@agentdeck/store-file'
 import type { FileOpenPolicy } from '@agentdeck/protocol'
-import { listWorkDir, openWorkFile, type ManagedPaths } from './workdir-files.ts'
+import {
+  isPathWithinDirectory,
+  listWorkDir,
+  openWorkFile,
+  type ManagedPaths,
+} from './workdir-files.ts'
 
 import { workflowsRoot } from './workflows-dirs.ts'
 
@@ -91,20 +96,67 @@ export async function readScopeFile(
 
 const TEXT_MAX = 256 * 1024
 
+function normalizeWritePath(rel: string): string {
+  if (rel === '' || rel.includes('\0')) throw new Error('路径不合法')
+  const normalized = rel.replace(/\\/g, '/')
+  if (isAbsolute(rel) || normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) {
+    throw new Error('路径必须是 scope 内的相对路径')
+  }
+  const segments = normalized.split('/')
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new Error('路径不合法')
+  }
+  return segments.join('/')
+}
+
+/**
+ * 写路径的最终护栏：词法上必须落在 scope 内，最近存在的祖先与已存在的目标
+ * 解开软链后也必须仍在 scope 内。读可以越界，写没有这条放宽。
+ */
+async function resolveScopeWritePath(dir: string, rel: string): Promise<string> {
+  const normalized = normalizeWritePath(rel)
+  const root = await realpath(dir)
+  const target = resolve(root, normalized)
+  if (target === root || !isPathWithinDirectory(root, target)) {
+    throw new Error('路径跑到目录外面了')
+  }
+
+  let probe = target
+  for (;;) {
+    try {
+      await lstat(probe)
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      const parent = dirname(probe)
+      if (parent === probe) throw err
+      probe = parent
+    }
+  }
+
+  let real: string
+  try {
+    real = await realpath(probe)
+  } catch {
+    throw new Error('路径通过无法解析的符号链接指向了目录外')
+  }
+  if (!isPathWithinDirectory(root, real)) {
+    throw new Error('路径通过符号链接跑到目录外面了')
+  }
+  if (probe === target) {
+    const info = await lstat(probe)
+    if (info.isDirectory()) throw new Error('目标是目录，不能写文件')
+  }
+  return target
+}
+
 /**
  * 写一个**文本**文件（D245）：只过通用限制——UTF-8 文本、大小上限、路径不出目录、
  * `.json` / `.jsonl` 必须能 parse、原子写。**没有按文件名的白名单黑名单**。
  */
 export async function writeScopeFile(dir: string, rel: string, text: string): Promise<void> {
   if (Buffer.byteLength(text, 'utf8') > TEXT_MAX) throw new Error(`超过大小上限（${TEXT_MAX} 字节）`)
-  /*
-   * ⚠️ 写可能是**新建**文件（拖进来、新加一条独有技能），所以不能用"必须已存在"的
-   *   `resolveWorkFilePath`；这里自己拼绝对路径并逐条挡越界（与它同一套规则）。
-   */
-  const root = await realpath(dir).catch(() => resolve(dir))
-  const abs = resolve(root, rel)
-  if (abs !== root && !abs.startsWith(root + sep)) throw new Error('路径跑到目录外面了')
-  if (rel.split('/').some((seg) => seg === '..' || seg === '')) throw new Error('路径不合法')
+  const abs = await resolveScopeWritePath(dir, rel)
   if (rel.endsWith('.jsonl')) {
     text.split('\n').forEach((line, i) => {
       if (line.trim() === '') return

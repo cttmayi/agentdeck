@@ -93,6 +93,13 @@ describe('文件打开策略：决定去向', () => {
     assert.equal(exe.canOpenDefault, false)
     assert.equal(planFileOpen('binary', 1, policy).canOpenDefault, false)
   })
+
+  test('纯策略默认不可写；写权限必须由 daemon 按入口与真实路径另行授予', () => {
+    const policy = defaultFileOpenPolicy()
+    for (const category of ['text', 'document', 'imagePdf', 'media', 'binary', 'office'] as const) {
+      assert.equal(planFileOpen(category, 10, policy).canWrite, false, category)
+    }
+  })
 })
 
 test('旧数据和局部损坏数据补齐默认策略，且不共享可变默认对象', () => {

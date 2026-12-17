@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultFileOpenPolicy } from '@agentdeck/protocol'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -11,7 +11,7 @@ import {
   UnsafePathError,
   contentTypeFor,
   contentTypeFromBytes,
-  existsInWorkDir,
+  existingReadPaths,
   SNIFF_BYTES,
   isStreamableType,
   inspectWorkFile,
@@ -20,6 +20,7 @@ import {
   openWorkFile,
   parseByteRange,
   readWorkFile,
+  resolveReadablePath,
   resolveWorkFilePath,
 } from './workdir-files.ts'
 
@@ -145,6 +146,32 @@ describe('★ 路径不许跑出工作目录', () => {
         (err: unknown) => err instanceof UnsafePathError,
         '★ 只看拼出来的路径挡不住软链，必须比 realpath',
       )
+    } finally {
+      await cleanup(base)
+    }
+  })
+
+  test('★★ FileViewer 读取允许工作目录外：绝对路径、`..`、`~` 与外部软链都可达', async () => {
+    const base = await makeTempDir('read-anywhere')
+    const work = join(base, 'work')
+    const outsideDir = join(base, 'outside')
+    const home = join(base, 'home')
+    try {
+      await mkdir(work, { recursive: true })
+      await mkdir(outsideDir, { recursive: true })
+      await mkdir(home, { recursive: true })
+      const outside = join(outsideDir, 'notes.md')
+      const homeFile = join(home, 'config.md')
+      await writeFile(outside, '外面的内容\n', 'utf8')
+      await writeFile(homeFile, '主目录内容\n', 'utf8')
+      await symlink(outside, join(work, 'outside-link.md'))
+
+      const outsideReal = await realpath(outside)
+      assert.equal(await resolveReadablePath(work, outside), outsideReal)
+      assert.equal(await resolveReadablePath(work, '../outside/notes.md'), outsideReal)
+      assert.equal(await resolveReadablePath(work, '~/config.md', home), await realpath(homeFile))
+      assert.equal(await resolveReadablePath(work, 'outside-link.md'), outsideReal)
+      assert.equal((await readWorkFile(work, '../outside/notes.md')).toString('utf8'), '外面的内容\n')
     } finally {
       await cleanup(base)
     }
@@ -477,11 +504,14 @@ describe('★ 上限分两档：音视频不读进内存，所以上限高得多
     }
   })
 
-  test('★ 守卫在 openWorkFile 里也生效（流式那条路不许绕过它）', async () => {
-    const root = await makeWorkDir()
+  test('★ openWorkFile 同样允许读取工作目录外；缺失与需按行读取的文件仍拒绝', async () => {
+    const base = await makeWorkDir()
+    const root = join(base, 'work')
     try {
-      await assert.rejects(() => openWorkFile(root, '../outside.mp4'), UnsafePathError)
-      await assert.rejects(() => openWorkFile(root, '/etc/passwd'), UnsafePathError)
+      await mkdir(root, { recursive: true })
+      await writeFile(join(base, 'outside.mp4'), Buffer.alloc(16, 2))
+      const outside = await openWorkFile(root, '../outside.mp4')
+      assert.equal(outside.contentType, 'video/mp4')
       await assert.rejects(() => openWorkFile(root, 'nope.mp4'), UnsafePathError)
       // 超过 8MB 的文本可以进按行模式，但这里拿到的是整份读取入口，必须拒绝
       await writeFile(join(root, 'huge.md'), Buffer.alloc(MAX_FILE_BYTES + 1, 0x61))
@@ -493,7 +523,7 @@ describe('★ 上限分两档：音视频不读进内存，所以上限高得多
       )
       await assert.rejects(() => readWorkFile(root, 'huge.md'), UnsafePathError)
     } finally {
-      await cleanup(root)
+      await cleanup(base)
     }
   })
 })
@@ -586,39 +616,44 @@ describe('★ 文件打开策略：分类、上限与安全的唯一出口', () 
 })
 
 /*
- * ★★ D507（使用者："如果它被误指向了 `pstack-zh/~/.claude/rules/…`，那应该会发现文件不存在，
- *    就不应该可以点才合理"）：`existsInWorkDir` 是 `/exists` 三个入口的共用实现，
- *    判据必须与 `/file` 完全一致——存在 ⇔ 那个端点会 200。
+ * ★★ D507 / D544：`existingReadPaths` 是 `/exists` 三个入口的共用实现。路径不再夹在
+ *    工作目录内，但判据仍必须与 `/file` 完全一致——存在且可读 ⇔ 那个端点会 200。
  */
-describe('★ D507：一批相对路径存在的判断', () => {
-  test('存在的答 true，不存在的答 false，越界与主目录一律 false', async () => {
-    const dir = await makeTempDir('exists-in-workdir')
+describe('★ D507 / D544：一批路径存在的判断与 FileViewer 读取同口径', () => {
+  test('scope 内外存在都答 true，不存在答 false', async () => {
+    const base = await makeTempDir('exists-readable')
+    const dir = join(base, 'work')
+    const outside = join(base, 'outside.md')
     try {
+      await mkdir(dir, { recursive: true })
       await mkdir(join(dir, 'notes'), { recursive: true })
       await writeFile(join(dir, 'a.md'), 'x', 'utf8')
       await writeFile(join(dir, 'notes', 'b.md'), 'y', 'utf8')
+      await writeFile(outside, 'z', 'utf8')
 
-      const got = await existsInWorkDir(dir, [
+      const got = await existingReadPaths(dir, [
         'a.md',
         'notes/b.md',
         'notes',
         'nope.md',
         '../outside.md',
-        '~/.claude/rules/x.md',
+        outside,
+        '~/__agentdeck_no_such_file__.md',
       ])
       assert.equal(got['a.md'], true)
       assert.equal(got['notes/b.md'], true, '目录里的文件也算存在')
       /*
        * 目录也答"存在"：界面拿这个答案决定"还算不算链接"，而**目录链接本来就该能点**
        * （点了在文件管理器里打开它，D501/D504）。答"不存在"会把它们灰掉。
-       * 判据仍是 `resolveWorkFilePath`——与 `/file` 那条路同一个函数，不另立一套。
+       * 判据与 `/file` 同一条路，不另立一套。
        */
       assert.equal(got['notes'], true, '目录也算存在：目录链接要能点（打开文件管理器）')
       assert.equal(got['nope.md'], false)
-      assert.equal(got['../outside.md'], false, '越界不答"存在"（否则界面就会给它一个可点的链接）')
-      assert.equal(got['~/.claude/rules/x.md'], false, '`~` 不是相对路径，主目录读不到')
+      assert.equal(got['../outside.md'], true, '工作目录外的文件也允许读取')
+      assert.equal(got[outside], true, '绝对路径也允许读取')
+      assert.equal(got['~/__agentdeck_no_such_file__.md'], false, '本机不存在的 `~` 文件仍答 false')
     } finally {
-      await cleanup(dir)
+      await cleanup(base)
     }
   })
 })

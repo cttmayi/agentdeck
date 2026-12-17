@@ -930,7 +930,7 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
    *      托管 ⇒ 与接口同源。一个带脚本的 html/svg 被当文档打开，就能拿到这个源
    *      直接调 `/api/*`。`sandbox` 让脚本一律不执行。
    */
-  test('★ 列出工作目录、取回文件、并挡住路径逃逸', async () => {
+  test('★ 列出工作目录、取回文件，并允许读取工作目录外的文件', async () => {
     const dataDir = await makeTempDir('files-data')
     const work = await makeTempDir('files-work')
     const b = new FakeBackend()
@@ -950,6 +950,8 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
       await writeFile(join(work, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>', 'utf8')
 
       const runId = ulid() as RunId
+      const outsideFile = join(dataDir, `outside-${runId}.md`)
+      await writeFile(outsideFile, '外部文件\n', 'utf8')
       await fetch(`${d.url}/api/runs`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1003,21 +1005,28 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
       )
       assert.equal(fileRes.headers.get('x-content-type-options'), 'nosniff')
 
-      // ── 路径逃逸 ──
-      for (const bad of ['../secret.txt', '/etc/passwd', '../../../../etc/passwd']) {
+      // ── D544：读不再夹在 workDir 里；写入仍只存在于受 scope 约束的 /api/fs ──
+      const outsideRes = await fetch(
+        `${d.url}/api/runs/${runId}/file?path=${encodeURIComponent(outsideFile)}`,
+      )
+      assert.equal(outsideRes.status, 200, '工作目录外且当前 OS 用户可读的文件应能打开')
+      assert.equal(await outsideRes.text(), '外部文件\n')
+      assert.match(outsideRes.headers.get('content-security-policy') ?? '', /sandbox/)
+
+      for (const missing of [`../missing-${runId}.txt`, '~/__agentdeck_no_such_file__.md']) {
         const res = await fetch(
-          `${d.url}/api/runs/${runId}/file?path=${encodeURIComponent(bad)}`,
+          `${d.url}/api/runs/${runId}/file?path=${encodeURIComponent(missing)}`,
         )
-        assert.equal(res.status, 400, `★ 必须拒绝：${bad}`)
+        assert.equal(res.status, 400, `不存在的路径仍报错：${missing}`)
       }
 
       /*
        * ── ★★ D507：这批路径在这条 run 的工作目录里存在吗 ──
        *
-       * 判据与 `/file` **同一条路**（`resolveWorkFilePath`）：存在 ⇔ 那个端点会 200。
+       * 判据与 `/file` **同一条路**（`resolveReadablePath`）：存在 ⇔ 那个端点会 200。
        * 查看器拿它决定"这条路径还算不算链接"——不存在的要淡化、不可点。
        */
-      const qs = ['report.md', '不存在.md', 'chart.svg']
+      const qs = ['report.md', '不存在.md', 'chart.svg', outsideFile]
         .map((p) => `path=${encodeURIComponent(p)}`)
         .join('&')
       const exists = (await (await fetch(`${d.url}/api/runs/${runId}/exists?${qs}`)).json()) as {
@@ -1026,12 +1035,12 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
       assert.equal(exists.paths['report.md'], true)
       assert.equal(exists.paths['chart.svg'], true)
       assert.equal(exists.paths['不存在.md'], false, '不存在的必须如实说"没有"')
-      // 越界与 `~` 一律答"不存在"（各自的 containment 拦着）
-      for (const bad of ['../secret.txt', '~/.claude/rules/x.md']) {
+      assert.equal(exists.paths[outsideFile], true, '工作目录外存在且可读的文件也答存在')
+      for (const missing of [`../missing-${runId}.txt`, '~/__agentdeck_no_such_file__.md']) {
         const one = (await (
-          await fetch(`${d.url}/api/runs/${runId}/exists?path=${encodeURIComponent(bad)}`)
+          await fetch(`${d.url}/api/runs/${runId}/exists?path=${encodeURIComponent(missing)}`)
         ).json()) as { paths: Record<string, boolean> }
-        assert.equal(one.paths[bad], false, `越界/主目录必须答不存在：${bad}`)
+        assert.equal(one.paths[missing], false, `不存在的路径必须答不存在：${missing}`)
       }
     } finally {
       await d.close()

@@ -56,6 +56,8 @@ export interface FileOpenPlan {
   sizeBytes: number
   maxBytes: number | null
   canOpenDefault: boolean
+  /** 当前入口与 scope 是否允许写回；由 daemon 判定。 */
+  canWrite: boolean
 }
 
 export function cloneFileOpenPolicy(policy: FileOpenPolicy): FileOpenPolicy {

@@ -1,5 +1,6 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import {
   DEFAULT_FILE_OPEN_POLICY,
   FILE_VIEWER_FULL_TEXT_MAX_BYTES,
@@ -13,25 +14,28 @@ import { ATTACHMENTS_DIR } from './attachments.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
 
 /**
- * 工作目录的文件浏览（任务详情右边那一栏，以及 Markdown 里引用的图片）。
+ * 文件浏览、FileViewer 读取与类型判断。
  *
  * ══════════════════════════════════════════════════════════════════
- * 这个模块里最要紧的不是"列文件"，是**不许跑出工作目录**
+ * 读与写分开：目录浏览夹在工作目录内，FileViewer 读取不设目录边界
  * ══════════════════════════════════════════════════════════════════
  *
- * 被读的是**使用者工作目录里的文件**，而路径来自 HTTP 查询参数。两种逃逸都要封：
+ * 目录树和技能校验仍然只能碰当前 scope：
  *
- *   1. **`..` / 绝对路径**：`path=../../../../etc/passwd`。用 `resolve` 之后比
- *      前缀能挡住，但要按**路径分隔符**比，不能按字符串前缀——否则
- *      `/work-other` 会被当成 `/work` 的子路径（这是最经典的一个错法）；
- *   2. **符号链接**：工作目录里放一个指向 `/etc/passwd` 的软链，路径检查
- *      一切正常。所以最终要比**真实路径**（`realpath`），而不只是拼出来的路径。
+ *   · `resolveWorkFilePath()` 用 `resolve` + `realpath` 两次 containment；
+ *   · 目录树、技能候选与技能采用仍走它，不能因为 FileViewer 放开读取就跟着放开。
+ *
+ * FileViewer 的读取按使用者决定（D544）允许本机任意路径：相对路径按工作目录解析，
+ * 绝对路径与 `~` 由 daemon 解析，软链也允许跟随。**读取放开不等于写入放开**：
+ * 写入只存在于 `/api/fs/:scope/file`，由 `fs-scope.ts` 重新按真实路径夹在 scope 内。
+ * 前端不自行猜读写权限，只读 daemon 的 `open-plan.canWrite`。
  *
  * ══════════════════════════════════════════════════════════════════
  * 第二个要紧的：发出去的 Content-Type 不能让它在本源里跑脚本
  * ══════════════════════════════════════════════════════════════════
  *
- * 这些文件是**agent 写的**，而页面由 daemon 托管 ⇒ 与 daemon 接口**同源**。
+ * 这些文件可能是 agent 写的，也可能是本机其他路径上的文件，而页面由 daemon 托管
+ * ⇒ 与 daemon 接口**同源**。
  * 一个 `.html`（或带脚本的 `.svg`）如果被当作 `text/html` 打开，里面的脚本就能
  * 拿到这个源，进而直接调 `/api/*`——那等于把"agent 写的文件"变成了一个能操作
  * 本机 daemon 的入口。
@@ -271,12 +275,63 @@ export class UnsafePathError extends Error {
   }
 }
 
+/** candidate 是否等于 root 或位于 root 之下（按路径分隔符，不按字符串前缀猜）。 */
+export function isPathWithinDirectory(root: string, candidate: string): boolean {
+  const rel = relative(resolve(root), resolve(candidate))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
+}
+
 /**
- * 把一个**相对路径**解析成工作目录内的真实绝对路径。
+ * 把 `~` 展开成主目录。只认 `~` 与 `~/…` / `~\\…`；`~user` 是别的 Unix 账户，
+ * 不在这里猜。返回 `null` 表示不是 home path。
+ */
+export function resolveHomePath(input: string, homeDir: string = homedir()): string | null {
+  if (input === '~') return resolve(homeDir)
+  if (input.startsWith('~/') || input.startsWith('~\\')) return resolve(homeDir, input.slice(2))
+  return null
+}
+
+/**
+ * 把一条输入路径换算成绝对路径，不要求目标存在。FileViewer 读取与 scope 写入共用
+ * 这一套解释规则，否则同一个 `~/x` 或 `../x` 会在两处指向不同位置。
+ */
+export async function resolveUserPath(
+  workDir: string,
+  input: string,
+  homeDir: string = homedir(),
+): Promise<string> {
+  if (input === '') throw new UnsafePathError('缺少 path 参数')
+  if (input.includes('\0')) throw new UnsafePathError('路径里有非法字符')
+  const home = resolveHomePath(input, homeDir)
+  if (home !== null) return home
+  if (isAbsolute(input)) return resolve(input)
+  const root = await realpath(workDir).catch(() => resolve(workDir))
+  return resolve(root, input)
+}
+
+/**
+ * FileViewer 的读取解析器：允许本机任意路径，包括工作目录外的绝对路径、`..` 与软链。
+ * 它只保证路径可被 OS 解析；目录树与技能路径仍使用下面的 containment 版本。
+ */
+export async function resolveReadablePath(
+  workDir: string,
+  input: string,
+  homeDir: string = homedir(),
+): Promise<string> {
+  const candidate = await resolveUserPath(workDir, input, homeDir)
+  const real = await realpath(candidate).catch(() => null)
+  if (real === null) throw new UnsafePathError(`文件不存在：${input}`)
+  return real
+}
+
+/**
+ * 把一个路径解析成**工作目录内**的真实绝对路径。
  *
  * 两道检查缺一不可（见文件头）：
  *   1. 拼接并 `resolve` 之后，必须在工作目录**之内**（按分隔符比前缀）；
  *   2. `realpath` 之后仍在之内——这一道才挡得住软链。
+ *
+ * 目录树与技能校验仍用这个函数；FileViewer 读取不走它，走 `resolveReadablePath()`。
  */
 export async function resolveWorkFilePath(workDir: string, relPath: string): Promise<string> {
   if (relPath === '') throw new UnsafePathError('缺少 path 参数')
@@ -300,13 +355,7 @@ export async function resolveWorkFilePath(workDir: string, relPath: string): Pro
   //   当成 /work 的子路径
   // ★ D484：Windows 的路径**大小写不敏感** ⇒ 比前缀时两边都降一下，否则
   //    `c:\users\…` 与 `C:\Users\…` 会被判成"跑出了工作目录"
-  const samePath = (a: string, b: string): boolean =>
-    process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
-  const withinRoot = (candidate: string): boolean =>
-    samePath(candidate, root) ||
-    (process.platform === 'win32'
-      ? candidate.toLowerCase().startsWith((root + sep).toLowerCase())
-      : candidate.startsWith(root + sep))
+  const withinRoot = (candidate: string): boolean => isPathWithinDirectory(root, candidate)
   if (!withinRoot(target)) {
     throw new UnsafePathError('path 跑出了工作目录')
   }
@@ -328,7 +377,7 @@ export async function resolveWorkFilePath(workDir: string, relPath: string): Pro
  *    而分叉的表现是"其中一条路上能读到工作目录外面的文件"——最难查的那种。
  */
 export interface WorkFileHandle {
-  /** 磁盘上的真实路径（软链已经解开、已经在工作目录之内）。 */
+  /** 磁盘上的真实路径（软链已经解开）。FileViewer 读取不限制在工作目录内。 */
   path: string
   size: number
   contentType: string
@@ -356,8 +405,9 @@ export async function inspectWorkFile(
   workDir: string,
   relPath: string,
   policy: FileOpenPolicy = defaultFileOpenPolicy(),
+  options: { allowWrite?: boolean } = {},
 ): Promise<WorkFileHandle> {
-  const full = await resolveWorkFilePath(workDir, relPath)
+  const full = await resolveReadablePath(workDir, relPath)
   const info = await stat(full)
   if (!info.isFile()) throw new UnsafePathError(`不是一个文件：${relPath}`)
   const head = await readHead(full)
@@ -369,7 +419,14 @@ export async function inspectWorkFile(
     head,
     executableMode: process.platform !== 'win32' && (info.mode & 0o111) !== 0,
   })
-  const plan = planFileOpen(category, info.size, policy)
+  const basePlan = planFileOpen(category, info.size, policy)
+  const root = await realpath(workDir).catch(() => resolve(workDir))
+  const canWrite =
+    options.allowWrite === true &&
+    basePlan.action === 'viewer' &&
+    basePlan.viewerMode === 'full' &&
+    isPathWithinDirectory(root, full)
+  const plan = { ...basePlan, canWrite }
   return { path: full, size: info.size, contentType, streamable, category, plan }
 }
 
@@ -407,13 +464,13 @@ export async function openWorkFile(
  *    不存在，就不应该可以点才合理"）：**一批相对路径在这个工作目录里存在吗**。
  *
  * 三个入口共用（对话 / 某次执行 / 一个 fs scope）：`GET …/exists?path=…`。
- * 判据与 `…/file` 是**同一个函数**（`resolveWorkFilePath`）——存在 ⇔ 那个端点会 200。
+ * 判据与 `…/file` 是**同一个函数**（`resolveReadablePath`）——存在 ⇔ 那个端点会 200。
  * 两处各写一套判断的话，迟早出现"这里说存在、点开却 404"（D466 定这条时就写了这句）。
  */
-export async function existsInWorkDir(dir: string, paths: readonly string[]): Promise<Record<string, boolean>> {
+export async function existingReadPaths(dir: string, paths: readonly string[]): Promise<Record<string, boolean>> {
   const answer: Record<string, boolean> = {}
   for (const one of paths) {
-    answer[one] = await resolveWorkFilePath(dir, one)
+    answer[one] = await resolveReadablePath(dir, one)
       .then(() => true)
       .catch(() => false)
   }

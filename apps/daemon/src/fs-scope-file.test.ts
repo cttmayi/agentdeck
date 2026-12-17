@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { startDaemon } from './server.ts'
+import { writeScopeFile } from './fs-scope.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -149,6 +150,23 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
       assert.ok(textType.startsWith('text/'), `认不出的后缀 + 纯文本内容 ⇒ 文本类，实际是：${textType}`)
       assert.equal(await textRes.text(), '纯文本内容，没有 NUL。\n')
 
+      const outside = join(workRoot, 'outside-open-plan.txt')
+      await writeFile(outside, 'scope 外的文件\n', 'utf8')
+      const insidePlan = (await (
+        await fetch(`${base}/open-plan?path=instructions.md`)
+      ).json()) as { canWrite?: boolean }
+      const outsidePlanRes = await fetch(
+        `${base}/open-plan?path=${encodeURIComponent(outside)}`,
+      )
+      const outsidePlan = (await outsidePlanRes.json()) as { action?: string; canWrite?: boolean }
+      assert.equal(outsidePlanRes.status, 200)
+      assert.equal(insidePlan.canWrite, true, 'scope 内、走可写入口的文件才允许编辑')
+      assert.equal(outsidePlan.action, 'viewer')
+      assert.equal(outsidePlan.canWrite, false, 'scope 外文件可读但不可写')
+      const outsideRead = await fetch(`${base}/file?path=${encodeURIComponent(outside)}`)
+      assert.equal(outsideRead.status, 200)
+      assert.equal(await outsideRead.text(), 'scope 外的文件\n')
+
       const putBin = await fetch(`${base}/file`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
@@ -201,6 +219,50 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
       await daemon.close()
       await cleanup(dataDir)
       await cleanup(workRoot)
+    }
+  })
+})
+
+describe('★ D544：scope 写入继续以真实路径为边界', () => {
+  test('scope 外、绝对路径、软链父目录与软链目标都拒绝；正常新建与覆盖保留', async () => {
+    const base = await makeTempDir('fs-scope-write')
+    const root = join(base, 'scope')
+    const outside = join(base, 'outside')
+    try {
+      await mkdir(root, { recursive: true })
+      await mkdir(outside, { recursive: true })
+
+      await assert.rejects(
+        () => writeScopeFile(root, '../escape.txt', 'x'),
+        /路径/,
+      )
+      await assert.rejects(
+        () => writeScopeFile(root, join(outside, 'absolute.txt'), 'x'),
+        /相对路径/,
+      )
+
+      await symlink(outside, join(root, 'linked-dir'))
+      await assert.rejects(
+        () => writeScopeFile(root, 'linked-dir/escape.txt', 'x'),
+        /符号链接|目录外/,
+      )
+
+      const outsideFile = join(outside, 'target.txt')
+      await writeFile(outsideFile, '原内容', 'utf8')
+      await symlink(outsideFile, join(root, 'linked-file.txt'))
+      await assert.rejects(
+        () => writeScopeFile(root, 'linked-file.txt', '被改写'),
+        /符号链接|目录外/,
+      )
+      assert.equal(await readFile(outsideFile, 'utf8'), '原内容', '盘外目标一个字都不能改')
+
+      await writeScopeFile(root, 'nested/new.txt', '新文件')
+      assert.equal(await readFile(join(root, 'nested', 'new.txt'), 'utf8'), '新文件')
+      await writeFile(join(root, 'existing.txt'), '旧', 'utf8')
+      await writeScopeFile(root, 'existing.txt', '新')
+      assert.equal(await readFile(join(root, 'existing.txt'), 'utf8'), '新')
+    } finally {
+      await cleanup(base)
     }
   })
 })

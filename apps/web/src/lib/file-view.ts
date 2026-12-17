@@ -485,10 +485,9 @@ export function parseCsv(source: string): { rows: string[][]; truncated: boolean
  *
  * 三条边界：
  *   · **绝对路径原样返回**（`/Users/x/a.md`、`E:/u/a.md`）：那是使用者/模型写全的情况，
- *     能不能打开由 daemon 的 `resolveWorkFilePath` 判，这里不猜；
+ *     能不能打开由 daemon 解析；
  *   · `..` 要能上溯（文档写 `../pstack-repo/pstack/x.md` 是常态）——上溯到**工作目录
- *     之外**时保留开头的 `..`，由调用方决定怎么处置（查看器会拒绝并说明，而不是拿一个
- *     夹着 `..` 的路径去撞服务端拿 400）；
+ *     之外**时保留开头的 `..`，交给 daemon 按本机路径解析；
  *   · `\` 归一成 `/`（Windows 上的文档写 `notes\a.md`）。
  */
 export function resolveRelativePath(fromDir: string, rel: string): string {
@@ -499,7 +498,7 @@ export function resolveRelativePath(fromDir: string, rel: string): string {
    *   `pstack-zh/~/.claude/rules/pstack-models.md`"）：**`~` 不是普通段名**。
    *
    * 它是"主目录"的简写，属于**绝对位置**——绝不能拿它去拼文档所在的目录，否则就有了
-   * 一条看着像那么回事、其实根本不存在的路径。原样交给调用方，由它说明"这不在工作目录里"。
+   * 一条看着像那么回事、其实根本不存在的路径。原样交给 daemon 展开。
    */
   if (isHomePath(raw)) return raw
   // 绝对路径：原样交给 daemon（`C:/…` 这种盘符形式也算绝对）
@@ -510,7 +509,7 @@ export function resolveRelativePath(fromDir: string, rel: string): string {
   for (const seg of combined) {
     if (seg === '' || seg === '.') continue
     if (seg === '..') {
-      // 已经在根上还写着 `..` ⇒ 记下来（调用方据此判断"指到工作目录外面了"）
+      // 已经在根上还写着 `..` ⇒ 记下来，原样交给 daemon 解析
       if (out.length === 0 || out[out.length - 1] === '..') out.push('..')
       else out.pop()
       continue
@@ -520,12 +519,6 @@ export function resolveRelativePath(fromDir: string, rel: string): string {
   return out.join('/')
 }
 
-/** 这个路径是不是**指到工作目录外面**去了（`resolveRelativePath` 的出口判据）。 */
-export function escapesWorkDir(path: string): boolean {
-  return path === '..' || path.startsWith('../')
-}
-
-
 /**
  * ★ D506：`~` / `~/…` = **主目录**里的路径（不是工作目录里的相对路径）。
  *
@@ -533,10 +526,18 @@ export function escapesWorkDir(path: string): boolean {
  * 相对路径：拼上文档目录会得到一条不存在的路径（`pstack-zh/~/.claude/…`），
  * 使用者看到的就是一句"文件不存在"——错的是换算，不是文件。
  *
- * ⚠️ 这里只负责**认出来**。工作目录文件接口（`/file?path=`）不可能越过 containment
- * 去读主目录，所以页面对这类路径要如实说"不在工作目录里"，而不是拿一条脏路径去问服务端。
+ * ⚠️ 这里只负责**认出来**，不拿它去拼文档目录；读取权限由 daemon 统一判定。
  */
 export function isHomePath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/').trim()
   return normalized === '~' || normalized.startsWith('~/')
+}
+
+/** 文件管理器的定位接口只收绝对路径；把 `~` 与工作目录相对路径统一换算过去。 */
+export function absolutePathForReveal(workDir: string, rel: string): string {
+  const target = resolveRelativePath('', rel)
+  if (target === '') return ''
+  if (isHomePath(target) || target.startsWith('/') || /^[A-Za-z]:/.test(target)) return target
+  if (workDir === '') return ''
+  return `${workDir.replace(/[\\/]+$/, '')}/${target}`
 }

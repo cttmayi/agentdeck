@@ -60,6 +60,7 @@
   import {
     CSV_MAX_COLS,
     HEX_PEEK_BYTES,
+    absolutePathForReveal,
     fileKindOf,
     defaultFace,
     fileUrl,
@@ -74,7 +75,6 @@
     rawFaceIsHex,
     shouldHighlight,
     splitPath,
-    escapesWorkDir,
     isHomePath,
     resolveRelativePath,
     type FileFace,
@@ -158,11 +158,14 @@
   }
 
   let loading = false
-  /**
-   * ★ D245：**只有 `/api/fs/<scope>` 这类 base 才可写**（`/api/runs/:id` 那一类没有 PUT）。
-   * 原文面本身就是可编辑文本框——没有"编辑态"，渲染面照旧只读。
-   */
-  $: canEdit = base.startsWith('/api/fs/')
+  /** 能不能写由 daemon 的打开计划决定；前端不再按路径或 base 猜。 */
+  $: canEdit =
+    base.startsWith('/api/fs/') &&
+    viewed !== null &&
+    openPlan !== null &&
+    planPath === viewed.path &&
+    openPlan.canWrite &&
+    !readonlyLines
   let edited = ''
   let saving = false
   let saveError = ''
@@ -494,13 +497,11 @@
   // 相对路径按**这个文件所在的目录**解析（不是按工作目录）：一份放在 `notes/`
   // 里的 Markdown 写 `![](img/a.png)`，指的是 `notes/img/a.png`。
   function resolveAsset(href: string): string {
-    // ★ D506：`~/…` 是主目录，不是"本文档目录下的一个叫 ~ 的子目录"
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('/') || href.startsWith('#') || isHomePath(href)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) {
       return href
     }
-    const dir = parts.dir
-    const target = dir === '' ? href : `${dir}${href}`
-    return `${base}/file?path=${encodeURIComponent(target)}`
+    const target = resolveRelativePath(parts.dir, href)
+    return target === '' ? href : `${base}/file?path=${encodeURIComponent(target)}`
   }
 
   $: jsonView =
@@ -587,8 +588,6 @@
 
   /** 这条路径该不该**淡化、不可点**。 */
   function missingOf(path: string): boolean {
-    // `~` 是主目录：查看器只读工作目录，这条路径在任何情况下都点不开
-    if (isHomePath(path)) return true
     return missingPaths.has(path)
   }
 
@@ -612,8 +611,7 @@
       if (raw === '' || verifiedPaths.has(raw)) continue
       verifiedPaths.add(raw)
       const resolved = resolveRelativePath(parts.dir, raw)
-      if (resolved === '' || isHomePath(resolved) || escapesWorkDir(resolved)) {
-        // 主目录 / 工作目录之外：服务端一定答"不存在"，不必问（`/file` 有 containment）
+      if (resolved === '') {
         if (!missingPaths.has(raw)) {
           missingPaths = new Set([...missingPaths, raw])
           changed = true
@@ -678,26 +676,12 @@
    *
    * 路径要换算：文档里写的是**相对它自己那层**的（`README.md` 里 `skills/x/bug-fix.md`），
    * 而接口按**工作目录**解析（`resolveRelativePath`，纯函数、有测试）。
-   * 指到工作目录外面时**不给服务端发请求**：那种请求只会换来一句 400 的路径报错，
-   * 而"这个链接指到工作目录外面了"才是使用者需要知道的。
+   * 路径能不能读由 daemon 判；`..`、绝对路径与 `~` 都照常交给服务端。
    */
   async function navigateTo(rel: string, line: number | null): Promise<void> {
     if (navigating) return
     const target = resolveRelativePath(parts.dir, rel)
     if (target === '') return
-    /*
-     * ★ D506：`~/…` 是主目录里的文件——查看器只读**工作目录**（`/file?path=` 的
-     * containment），打不开它。如实说一句，而不是拼出一条不存在的路径去撞服务端
-     * （那样使用者看到的是"文件不存在：pstack-zh/~/.claude/…"，错在换算却像是在怪文件）。
-     */
-    if (isHomePath(target)) {
-      showToast($t('files.homePath', { path: target }))
-      return
-    }
-    if (escapesWorkDir(target)) {
-      showToast($t('files.linkOutside'))
-      return
-    }
     navigating = true
     let plan: FileOpenPlan
     try {
@@ -756,20 +740,14 @@
    */
   async function openDirLink(rel: string): Promise<void> {
     const target = resolveRelativePath(parts.dir, rel)
-    if (isHomePath(target)) {
-      showToast($t('files.homePath', { path: target }))
-      return
-    }
-    if (target === '' || escapesWorkDir(target)) {
-      showToast($t('files.linkOutside'))
-      return
-    }
-    if (workDir === '') {
+    if (target === '') return
+    const absolute = absolutePathForReveal(workDir, target)
+    if (absolute === '') {
       showToast($t('files.dirUnknown'))
       return
     }
     try {
-      await revealPath(`${workDir}/${target}`)
+      await revealPath(absolute)
       showToast($t('chat.openedDir', { dir: target }))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))

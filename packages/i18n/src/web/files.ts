@@ -70,16 +70,6 @@ export const filesText = {
     zh: '回到上一个文件（Cmd+[ / Alt+←）',
     en: 'Back to the previous file (Cmd+[ / Alt+←)',
   },
-  /** 链接目标跑出工作目录了：那种请求服务端只会回 400，这里直接说清楚。 */
-  'files.linkOutside': { zh: '这个链接指到工作目录外面了', en: 'That link points outside the working directory' },
-  /**
-   * ★ D506：`~/…` 是主目录里的文件，而查看器只读工作目录。
-   *   宁可说清楚，也不要拼出一条不存在的相对路径再报"文件不存在"。
-   */
-  'files.homePath': {
-    zh: '「~」指主目录，不在这个工作目录里：{path}',
-    en: '“~” means your home directory, which is outside this working directory: {path}',
-  },
   /** 目录链接需要工作目录的绝对路径；不知道的时候如实说一句（不然就是死点击）。 */
   'files.dirUnknown': { zh: '还不知道工作目录，打不开这个目录', en: 'Working directory unknown, cannot open that folder' },
   'files.viewError': { zh: '取不到这个文件', en: 'Could not read this file' },

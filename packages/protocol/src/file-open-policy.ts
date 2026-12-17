@@ -123,6 +123,8 @@ export interface FileOpenPlan {
   sizeBytes: number
   maxBytes: number | null
   canOpenDefault: boolean
+  /** 当前入口与 scope 是否允许把这份文件写回；daemon 按真实路径判定，前端只读结果。 */
+  canWrite: boolean
 }
 
 export function canOpenFileWithDefaultApp(category: FileOpenCategory): boolean {
@@ -145,6 +147,7 @@ export function planFileOpen(
       sizeBytes: size,
       maxBytes: null,
       canOpenDefault,
+      canWrite: false,
     }
   }
   if (category === 'executable') {
@@ -156,6 +159,7 @@ export function planFileOpen(
       sizeBytes: size,
       maxBytes: null,
       canOpenDefault,
+      canWrite: false,
     }
   }
   const rule = policy[category]
@@ -168,6 +172,7 @@ export function planFileOpen(
       sizeBytes: size,
       maxBytes: rule.maxBytes,
       canOpenDefault,
+      canWrite: false,
     }
   }
   if (size > rule.maxBytes) {
@@ -179,6 +184,7 @@ export function planFileOpen(
       sizeBytes: size,
       maxBytes: rule.maxBytes,
       canOpenDefault,
+      canWrite: false,
     }
   }
   if (
@@ -194,6 +200,7 @@ export function planFileOpen(
         sizeBytes: size,
         maxBytes: rule.maxBytes,
         canOpenDefault,
+        canWrite: false,
       }
     }
     return {
@@ -204,6 +211,7 @@ export function planFileOpen(
       sizeBytes: size,
       maxBytes: rule.maxBytes,
       canOpenDefault,
+      canWrite: false,
     }
   }
   return {
@@ -214,6 +222,7 @@ export function planFileOpen(
     sizeBytes: size,
     maxBytes: rule.maxBytes,
     canOpenDefault,
+    canWrite: false,
   }
 }
 
