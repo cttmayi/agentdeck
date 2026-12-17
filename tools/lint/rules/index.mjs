@@ -25,6 +25,7 @@ import storeUnsubscribe from './store-unsubscribe.mjs'
 import svelteTextCjk from './svelte-text-cjk.mjs'
 import dNumber from './d-number.mjs'
 import platformRead from './platform-read.mjs'
+import persistedNullableOptional from './persisted-nullable-optional.mjs'
 import portableCommand from './portable-command.mjs'
 import silentCatch from './silent-catch.mjs'
 import webCommandBoundary from './web-command-boundary.mjs'
@@ -46,6 +47,7 @@ const plugin = {
     'interval-cleanup': intervalCleanup,
     'store-unsubscribe': storeUnsubscribe,
     'platform-read': platformRead,
+    'persisted-nullable-optional': persistedNullableOptional,
     'portable-command': portableCommand,
     'web-command-boundary': webCommandBoundary,
   },

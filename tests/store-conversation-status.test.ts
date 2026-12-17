@@ -187,12 +187,13 @@ for (const adapter of adapters) {
       })
       await beforeUpgrade.insertConversation(oldConversation)
       await beforeUpgrade.insertConversation(emptyConversation)
+      // 模拟未读字段上线前的原始存储：绕过新写入契约，故意删掉这个键。
       await beforeUpgrade.updateConversation(oldConversation.id, {
         lastSeenTerminalTurnId: undefined,
-      })
+      } as never)
       await beforeUpgrade.updateConversation(emptyConversation.id, {
         lastSeenTerminalTurnId: undefined,
-      })
+      } as never)
       await beforeUpgrade.insertRun(oldRun)
       await beforeUpgrade.insertChatTurn(oldTurn)
     } finally {

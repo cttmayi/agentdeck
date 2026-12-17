@@ -66,9 +66,10 @@ test('重启后旧对话不会被误标未读，新终态和已有未读都会�
     })
 
     await daemon.store.insertConversation(conversation)
+    // 模拟未读字段上线前的原始存储：绕过新写入契约，故意删掉这个键。
     await daemon.store.updateConversation(conversation.id, {
       lastSeenTerminalTurnId: undefined,
-    })
+    } as never)
     await daemon.store.insertRun(oldRun)
     await daemon.store.insertChatTurn(oldTurn)
     await daemon.close()

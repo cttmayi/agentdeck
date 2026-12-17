@@ -7407,7 +7407,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const summary = summaries.get(conversation.id)
         const terminalTurnId = summary?.latestTerminalTurnId ?? null
         const terminalStatus = summary?.latestTerminalStatus ?? null
-        const seenTurnId = conversation.lastSeenTerminalTurnId ?? null
+        const seenTurnId = conversation.lastSeenTerminalTurnId
         const unread =
           terminalTurnId !== null &&
           terminalStatus !== null &&
@@ -7559,6 +7559,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         createdAt: now,
         updatedAt: now,
         lastTurnAt: null,
+        lastSeenTerminalTurnId: null,
         pinnedAt: null,
         turnCount: 0,
       }

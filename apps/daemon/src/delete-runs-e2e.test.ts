@@ -207,6 +207,7 @@ describe('DELETE /api/runs/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       lastTurnAt: Date.now(),
+      lastSeenTerminalTurnId: null,
       pinnedAt: null,
       turnCount: 2,
     })
@@ -350,6 +351,7 @@ describe('DELETE /api/issues/:id', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       lastTurnAt: null,
+      lastSeenTerminalTurnId: null,
       pinnedAt: null,
       turnCount: 0,
     })

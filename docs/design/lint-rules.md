@@ -334,6 +334,32 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 
 `min-width: 0`、`max-width: 100%` 这类只限制容器边界、不猜内容宽度的声明允许存在；把 `width` 或 `flex-basis` 写死为 `em` / `px` 才会被拦。报错直接给出 `.field` / `.field-row` / `.select--full` 的替代写法。
 
+### `agentdeck/persisted-nullable-optional` —— 持久化字段不许同时允许缺省与 `null`
+
+2026-12 的未读状态事故来自一个看起来合理的声明：
+
+```ts
+lastSeenTerminalTurnId: ChatTurnId.nullable().optional()
+```
+
+注释把“老记录没有这个键”按 `null` 处理，列表读取又写成
+`conversation.lastSeenTerminalTurnId ?? null`。但持久化记录是 `JSON.parse(...) as Entity`，
+不经过 Zod：缺键在运行时变成 `undefined`，与用户还没看过任何终态的 `null` 合并后，
+daemon 每次重启都会把所有历史终态标成未读。修复 `d7f0b85d` 在两种 store 打开时补齐
+已读基线，并把该字段收紧为必填的 `nullable()`。
+
+`agentdeck/persisted-nullable-optional` 检查 `packages/protocol/src/entities.ts`，禁止再次
+无声地同时写 `.nullable()` 与 `.optional()`。报错给出两条合法出路：
+
+1. 缺键与 `null` 含义不同：在 store 打开边界迁移或补齐旧记录，字段只保留 `nullable()`；
+2. 两者确实同义：在字段旁逐行登记
+   `// legacy-null-ok: <理由>; approved-by: <人>; expires: YYYY-MM-DD`。
+
+豁免必须同时有理由、审批人与未到期的日期；到期后 lint 会再次报红，迫使重新判断语义。
+目前三个历史字段登记了豁免：`Skill.version`、`Run.deliveryMode`、`Run.failureMessage`。
+`tests/persisted-nullable-optional-guard.test.ts` 用事故当时的声明做反例，并验证必填
+`nullable()`、普通 `optional()`、完整豁免和到期/缺项豁免的分支。
+
 ### `agentdeck/web-command-boundary` —— 页面只读，写动作归领域命令
 
 页面和组件曾经各自 import `api` 并发写请求。一个写动作因此拆成三份：页面决定 HTTP

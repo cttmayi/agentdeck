@@ -420,6 +420,7 @@ export const Skill = z.object({
    * 可选：老数据没有这个键（整条记录以 JSON 存，读取路径上没有 zod 校验），
    * 读出来是 `undefined`，按"没有版本"处理即可，不需要迁移。
    */
+  // legacy-null-ok: 缺省与 null 都表示“没有版本”；approved-by: operator；expires: 2027-12-18
   version: z.string().nullable().optional(),
   createdAt: EpochMs,
   updatedAt: EpochMs,
@@ -1071,9 +1072,10 @@ export const Conversation = z.object({
    *
    * 列表拿它和“这个对话最新的终态轮次”比较：不相同就表示还有新结果未读。
    * 存轮次 id 而不是时间戳，因为同一毫秒内可能连续结束两轮，时间戳分不出先后。
-   * 老记录没有这个键，按 `null` 处理。
+   * 缺这个键的旧记录在 store 打开时按已有终态补齐成已读基线；归一化后它必须存在，
+   * `null` 只表示“还没看过任何终态”。
    */
-  lastSeenTerminalTurnId: ChatTurnId.nullable().optional(),
+  lastSeenTerminalTurnId: ChatTurnId.nullable(),
   /**
    * 置顶时间；`null` = 未置顶。
    *
@@ -1489,6 +1491,7 @@ export const Run = z.object({
    * **缺省** = 这条 run 早于这个字段（老数据），不是"没有投递档"——所以用
    * `optional`（与 `allowedActions` 同一个口径：字段在不在本身就是判据）。
    */
+  // legacy-null-ok: 缺省与 null 都只表示没有投递档（旧记录）；approved-by: operator；expires: 2027-12-18
   deliveryMode: RunDeliveryMode.nullable().optional(),
   /** `waiting_local_directory` 时携带被占用的路径，供 UI 显示。 */
   waitReason: z.string().nullable(),
@@ -1515,6 +1518,7 @@ export const Run = z.object({
    *
    * 老记录没有这个字段 ⇒ `optional()`（缺字段不是非法，是"还没记过"）。
    */
+  // legacy-null-ok: 缺省与 null 都表示没有失败详情；approved-by: operator；expires: 2027-12-18
   failureMessage: z.string().nullable().optional(),
   usage: TokenUsage.nullable(),
   queuedAt: EpochMs,
