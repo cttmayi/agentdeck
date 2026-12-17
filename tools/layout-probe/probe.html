@@ -7686,6 +7686,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               layout: '[data-set-layout]',
               logs: '[data-set-logs]',
               workdirs: '[data-set-workdirs]',
+              fileOpen: '[data-set-file-open]',
               remote: '[data-set-remote]',
             }
             facts['settings.sections'] = Object.values(SET_CARD_SEL).every(
@@ -7702,9 +7703,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              */
             const setCards = [...d().querySelectorAll('.card-grid .main-panel')]
             facts['settings.cardSpans'] = setCards.map((c) => cs(c).gridColumn)
-            facts['settings.onlyRemoteSpans'] =
+            facts['settings.fullWidthCards'] =
               setCards.length === Object.keys(SET_CARD_SEL).length &&
-              setCards.filter((c) => cs(c).gridColumn !== 'auto').length === 1 &&
+              setCards.filter((c) => cs(c).gridColumn !== 'auto').length === 2 &&
+              cs(d().querySelector('[data-set-file-open]')).gridColumn === '1 / -1' &&
               cs(d().querySelector('[data-set-remote]')).gridColumn === '1 / -1'
             facts['settings.cardOrder'] = setCards
               .map((c) => {

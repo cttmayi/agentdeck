@@ -50,6 +50,7 @@
     type WorkDirOrphanScan,
   } from '../lib/maintenance.ts'
   import { setDefaultRuntime } from '../lib/workspace.ts'
+  import FileOpenPolicySettings from '../components/FileOpenPolicySettings.svelte'
 
   /** 设定页要列出的 runtime（身份接口给的那份清单） */
   $: runtimeOptions = $identity?.runtimes.map((r) => r.key) ?? []
@@ -684,6 +685,16 @@
     </div>
   </section>
 
+  <!-- ══════════ 文件打开 ══════════ -->
+  <section class="main-panel" data-set-file-open>
+    <header class="main-panel-head">
+      <h2>{$t('settings.fileOpenHeading')}</h2>
+    </header>
+    <div class="main-panel-body">
+      <FileOpenPolicySettings />
+    </div>
+  </section>
+
   <!-- ══════════ 远端能力 ══════════ -->
   <section class="main-panel" data-set-remote>
     <header class="main-panel-head">
@@ -784,11 +795,15 @@
         「通用 | 日志与导出」/「工作目录 |（空）」/「布局」（跨满整行）/「远端能力」（跨满整行）。
         那个**空右半**是"布局跨满行"造成的，而布局只是一张三列小表；`.card-grid` 又是
         `align-items: start`（卡片各按自己的内容高、不互相拉平），所以**高矮相近的两张该配一对**：
-          · 第一行 通用 | 布局        —— 都在说"这台机器怎么表现"，都是短卡；
-          · 第二行 日志与导出 | 工作目录 —— 都在说"盘上攒下的东西怎么清"，也相近；
-          · 第三行 远端能力（跨满整行） —— 唯一的大表单 + 长说明。
+      · 第一行 通用 | 布局        —— 都在说"这台机器怎么表现"，都是短卡；
+      · 第二行 日志与导出 | 工作目录 —— 都在说"盘上攒下的东西怎么清"，也相近；
+      · 第三行 文件打开（跨满整行） —— 一张规则表，横向空间比高度更紧缺；
+      · 第四行 远端能力（跨满整行） —— 唯一的大表单 + 长说明。
      页面只负责**这个摆放**；卡片壳与网格分别来自 `.main-panel` / `.card-grid`（D174 / D179）。 */
   [data-set-remote] {
+    grid-column: 1 / -1;
+  }
+  [data-set-file-open] {
     grid-column: 1 / -1;
   }
   /* 最后一列（恢复默认）贴右缘：每行的按钮竖着对齐，不跟着位置名长短跑 */

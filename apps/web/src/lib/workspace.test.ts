@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CommandRequest } from './command.ts'
 import type { RemoteLoadResult } from './remote-resource.ts'
+import { defaultFileOpenPolicy, type FileOpenPolicy } from './file-open-policy.ts'
 import { createWorkspaceCommands } from './workspace.ts'
 
 function setup(options: { writeError?: Error; refresh?: RemoteLoadResult } = {}) {
@@ -12,6 +13,7 @@ function setup(options: { writeError?: Error; refresh?: RemoteLoadResult } = {})
     if (options.writeError) throw options.writeError
     if (path.endsWith('/memory-prefixes')) return { prefixes: ['docs/', '.cache/'] }
     if (path.endsWith('/default-runtime')) return { runtimeKey: 'codex' }
+    if (path.endsWith('/file-open-policy')) return { policy: defaultFileOpenPolicy() }
     return { hidden: ['.git/', 'node_modules/'] }
   }) as CommandRequest
   const load = (name: string) => async (): Promise<RemoteLoadResult> => {
@@ -33,16 +35,20 @@ describe('workspace commands own writes and their owner stores', () => {
     const prefixes = await commands.setMemoryPrefixes(['docs/', '.cache/'])
     const runtime = await commands.setDefaultRuntime('codex')
     const hidden = await commands.setHiddenSkillDirs(['.git/', 'node_modules/'])
+    const policy = defaultFileOpenPolicy()
+    const fileOpenPolicy = await commands.setFileOpenPolicy(policy)
 
     assert.deepEqual(prefixes, { ok: true, value: ['docs/', '.cache/'], warning: null })
     assert.deepEqual(runtime, { ok: true, value: 'codex', warning: null })
     assert.deepEqual(hidden, { ok: true, value: ['.git/', 'node_modules/'], warning: null })
+    assert.deepEqual(fileOpenPolicy, { ok: true, value: policy as FileOpenPolicy, warning: null })
     assert.deepEqual(calls, [
       'PATCH /api/workspace/memory-prefixes',
       'PUT /api/workspace/default-runtime',
       'PUT /api/workspace/skill-dirs',
+      'PUT /api/workspace/file-open-policy',
     ])
-    assert.deepEqual(refreshes, ['identity', 'identity', 'localSkillScan'])
+    assert.deepEqual(refreshes, ['identity', 'identity', 'localSkillScan', 'identity'])
   })
 
   test('a refresh failure leaves the write successful and names the stale store', async () => {

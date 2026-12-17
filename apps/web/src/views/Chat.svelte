@@ -33,7 +33,6 @@
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { candidateFilePaths, renderMarkdown } from '../lib/markdown.ts'
-  import { opensExternally } from '../lib/file-view.ts'
   import { enhanceMarkdownAction } from '../lib/markdown-enhance.ts'
   import { markdownHtmlMode } from '../lib/markdown-html.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -81,7 +80,7 @@
     type MemoryEntryInput,
   } from '../lib/memory.ts'
   import { attachConversation, type ConversationAttachmentInput } from '../lib/chat-actions.ts'
-  import { openConversationPath, revealPath } from '../lib/file-actions.ts'
+  import { openFileByPlan, revealPath } from '../lib/file-actions.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
@@ -274,6 +273,7 @@
   let pathViewer: WorkDirFile | null = null
   /** ★ D467：这次点进来的路径带的行号（`null` = 不跳）。 */
   let pathViewerLine: number | null = null
+  let openingPath = ''
   /**
    * ★★ D466：正文里那些路径**到底在不在工作目录里**。
    *
@@ -1969,11 +1969,6 @@
     if (rel === '' || activeConversation === null) return
     event.preventDefault()
     /*
-     * ★★ D486（使用者："对于这样 PPTX 的问题，我期待**直接打开**，而不是 FileViewer"）：
-     * 办公/设计文档交给**系统默认程序**（双击的效果）；`FileViewer` 看这类只有十六进制，
-     * 什么都答不了。其余类型照旧在应用内打开。
-     */
-    /*
      * ★ 2026-12（使用者："有个链接 pstack-zh，无效"）：**目录链接**走另一条路。
      *
      * 目录没有"原文"可看——`/file` 会对它答"不是一个文件"（实测 400），所以点开
@@ -1994,16 +1989,17 @@
            * 的文件**也会命中它。真按文件打开时 `/api/fs/reveal` 会答"不是目录"，此时
            * 回落到 `FileViewer` 正好——**两条路都不会变成死点击**。
            */
-          .catch(() => openPath(link, rel))
+          .catch(() => void openPath(link, rel))
         return
       }
     }
-    openPath(link, rel)
+    void openPath(link, rel)
   }
 
-  /** 在 `FileViewer` 里打开一条相对路径（带行号的照旧跳行，D467）。 */
-  function openPath(link: HTMLElement, rel: string): void {
-    if (activeConversation === null) return
+  /** 按 daemon 给出的打开计划处理一条相对路径；进入查看器时带行号照旧跳行。 */
+  async function openPath(link: HTMLElement, rel: string): Promise<void> {
+    const conversation = activeConversation
+    if (conversation === null || openingPath !== '') return
     /*
      * ★ D506：`~/…` 是**主目录**里的文件，不在这个工作目录里——查看器（与 `/file`）都只读
      * 工作目录。以前会拼出一条 `pstack-zh/~/.claude/…` 似的路径去问服务端，回一句
@@ -2013,24 +2009,35 @@
       showToast($t('files.homePath', { path: rel }))
       return
     }
-    if (opensExternally(rel)) {
-      void openConversationPath(activeConversation.id, rel).catch((err) =>
-        showToast(err instanceof Error ? err.message : String(err)),
+    openingPath = rel
+    try {
+      const lineRaw = link.dataset['fileLine']
+      const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
+      const base = `/api/conversations/${conversation.id}`
+      const plan = await openFileByPlan(base, rel, () => {
+        if (activeConversation?.id !== conversation.id) return
+        pathViewerLine = Number.isInteger(line) && line !== null && line > 0 ? line : null
+        pathViewer = {
+          path: rel,
+          name: rel.split('/').pop() ?? rel,
+          kind: 'file',
+          sizeBytes: 0,
+          modifiedAt: 0,
+          hasChildren: false,
+          managed: false,
+        }
+      })
+      if (activeConversation?.id !== conversation.id || plan.action === 'viewer') return
+      const name = rel.split('/').pop() ?? rel
+      showToast(
+        $t(plan.action === 'default-app' ? 'files.openedDefault' : 'files.revealedInFileManager', {
+          name,
+        }),
       )
-      return
-    }
-    // ★ D467：`…/SKILL.md:129` 里的 129（渲染器给的 `data-file-line`）
-    const lineRaw = link.dataset['fileLine']
-    const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
-    pathViewerLine = Number.isInteger(line) && line !== null && line > 0 ? line : null
-    pathViewer = {
-      path: rel,
-      name: rel.split('/').pop() ?? rel,
-      kind: 'file',
-      sizeBytes: 0,
-      modifiedAt: 0,
-      hasChildren: false,
-      managed: false,
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      openingPath = ''
     }
   }
 

@@ -1,7 +1,8 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { atomicWrite } from '@agentdeck/store-file'
-import { listWorkDir, resolveWorkFilePath, type ManagedPaths } from './workdir-files.ts'
+import type { FileOpenPolicy } from '@agentdeck/protocol'
+import { listWorkDir, openWorkFile, type ManagedPaths } from './workdir-files.ts'
 
 import { workflowsRoot } from './workflows-dirs.ts'
 
@@ -79,9 +80,13 @@ export async function listScope(dir: string, sub: string): Promise<unknown> {
   return listWorkDir(dir, sub, { dirs: [], files: [] } as ManagedPaths)
 }
 
-export async function readScopeFile(dir: string, rel: string): Promise<Buffer> {
-  const abs = await resolveWorkFilePath(dir, rel)
-  return readFile(abs)
+export async function readScopeFile(
+  dir: string,
+  rel: string,
+  policy?: FileOpenPolicy,
+): Promise<Buffer> {
+  const file = await openWorkFile(dir, rel, policy)
+  return readFile(file.path)
 }
 
 const TEXT_MAX = 256 * 1024

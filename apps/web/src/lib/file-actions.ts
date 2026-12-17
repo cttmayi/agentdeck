@@ -1,4 +1,5 @@
 import { api } from './api.ts'
+import type { FileOpenPlan } from './file-open-policy.ts'
 
 /**
  * 文件域的只读原始响应入口。
@@ -24,9 +25,32 @@ export async function revealPath(path: string): Promise<void> {
   })
 }
 
-export async function openConversationPath(conversationId: string, path: string): Promise<void> {
-  await api(`/api/conversations/${encodeURIComponent(conversationId)}/open`, {
+/** 打开前先问 daemon：这份文件该进 FileViewer、系统默认应用，还是文件管理器。 */
+export async function readFileOpenPlan(base: string, path: string): Promise<FileOpenPlan> {
+  return await api<FileOpenPlan>(`${base}/open-plan?path=${encodeURIComponent(path)}`)
+}
+
+export async function performFileOpen(
+  base: string,
+  path: string,
+  mode: 'default' | 'reveal',
+): Promise<void> {
+  await api(`${base}/open`, {
     method: 'POST',
-    body: JSON.stringify({ path }),
+    body: JSON.stringify({ path, mode }),
   })
+}
+
+export async function openFileByPlan(
+  base: string,
+  path: string,
+  openViewer: () => void,
+): Promise<FileOpenPlan> {
+  const plan = await readFileOpenPlan(base, path)
+  if (plan.action === 'viewer') {
+    openViewer()
+    return plan
+  }
+  await performFileOpen(base, path, plan.action === 'default-app' ? 'default' : 'reveal')
+  return plan
 }

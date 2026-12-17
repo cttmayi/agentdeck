@@ -28,7 +28,9 @@
    */
   import FileViewer from './FileViewer.svelte'
   import { readApi, type WorkDirFile, type WorkDirListing } from '../lib/api.ts'
+  import { openFileByPlan } from '../lib/file-actions.ts'
   import { t } from '../lib/i18n.ts'
+  import { showToast } from '../lib/view.ts'
   import { emptyDirNoticeKey, flattenWorkDir, humanSize } from '../lib/workdir-view.ts'
 
   /** 接口前缀：`/api/runs/<id>` 或 `/api/conversations/<id>`。 */
@@ -91,6 +93,7 @@
    *   p5.js 画布页）全屏看才舒服。
    */
   let viewing: WorkDirFile | null = null
+  let openingPath = ''
 
   // ★ `loadedKey` 在这里就写上，不是在 `await` 之后：写晚了的话，一次失败
   //   （error 变了、key 没变）不会触发重取，而一旦 key 变了却失败，就会变成
@@ -166,6 +169,23 @@
     }
     expanded = next
   }
+
+  async function openFile(entry: WorkDirFile): Promise<void> {
+    if (openingPath !== '') return
+    openingPath = entry.path
+    try {
+      const plan = await openFileByPlan(base, entry.path, () => (viewing = entry))
+      if (plan.action === 'default-app') {
+        showToast($t('files.openedDefault', { name: entry.name }))
+      } else if (plan.action === 'reveal') {
+        showToast($t('files.revealedInFileManager', { name: entry.name }))
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      openingPath = ''
+    }
+  }
 </script>
 
 {#if error}
@@ -213,7 +233,8 @@
             class="wd-file ellipsis"
             class:managed={entry.managed}
             title={entry.path}
-            onclick={() => (viewing = entry)}
+            disabled={openingPath !== ''}
+            onclick={() => void openFile(entry)}
           >{entry.name}</button>
           <span class="wd-meta faint fs-xs">{humanSize(entry.sizeBytes)}</span>
           {#if rowAction}{@render rowAction({ entry })}{/if}

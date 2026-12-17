@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { defaultFileOpenPolicy } from '@agentdeck/protocol'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { getRuntimeDescriptor } from '@agentdeck/agent-core'
 import {
@@ -13,6 +14,7 @@ import {
   existsInWorkDir,
   SNIFF_BYTES,
   isStreamableType,
+  inspectWorkFile,
   listWorkDir,
   managedPathsFor,
   openWorkFile,
@@ -484,6 +486,93 @@ describe('★ 上限分两档：音视频不读进内存，所以上限高得多
       // 非媒体那一档仍然卡在 8MB
       await writeFile(join(root, 'huge.md'), Buffer.alloc(MAX_FILE_BYTES + 1, 0x61))
       await assert.rejects(() => openWorkFile(root, 'huge.md'), UnsafePathError)
+    } finally {
+      await cleanup(root)
+    }
+  })
+})
+
+describe('★ 文件打开策略：分类、上限与安全的唯一出口', () => {
+  test('无后缀和未知后缀文本仍进文本策略；二进制只按前 512 字节嗅探', async () => {
+    const root = await makeWorkDir()
+    try {
+      await writeFile(join(root, 'LICENSE'), 'plain text\n')
+      await writeFile(join(root, 'notes.qqq'), 'still plain text\n')
+      await writeFile(join(root, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02]))
+      await writeFile(
+        join(root, 'later-nul.qqq'),
+        Buffer.concat([Buffer.alloc(600, 0x61), Buffer.from([0x00])]),
+      )
+
+      assert.equal((await inspectWorkFile(root, 'LICENSE')).category, 'text')
+      assert.equal((await inspectWorkFile(root, 'notes.qqq')).category, 'text')
+      assert.equal((await inspectWorkFile(root, 'blob.bin')).category, 'binary')
+      assert.equal(
+        (await inspectWorkFile(root, 'later-nul.qqq')).category,
+        'text',
+        '超出前 512 字节的 NUL 不参与分类，避免为了判断先读完整份文件',
+      )
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('关闭 FileViewer 或超过上限后给出替代方式，并拒绝原文件读取', async () => {
+    const root = await makeWorkDir()
+    try {
+      await writeFile(join(root, 'note.md'), '# note\n')
+      await writeFile(join(root, 'big.txt'), '1234')
+      await writeFile(join(root, 'blob.bin'), Buffer.from([0x00]))
+
+      const policy = defaultFileOpenPolicy()
+      policy.document.useViewer = false
+      policy.binary.useViewer = false
+      const disabled = await inspectWorkFile(root, 'note.md', policy)
+      assert.deepEqual(
+        { category: disabled.category, action: disabled.plan.action, reason: disabled.plan.reason },
+        { category: 'document', action: 'default-app', reason: 'viewer-disabled' },
+      )
+      await assert.rejects(() => openWorkFile(root, 'note.md', policy), UnsafePathError)
+
+      const binary = await inspectWorkFile(root, 'blob.bin', policy)
+      assert.deepEqual(
+        { action: binary.plan.action, reason: binary.plan.reason },
+        { action: 'reveal', reason: 'viewer-disabled' },
+      )
+
+      policy.document.useViewer = true
+      policy.text.maxBytes = 3
+      const oversized = await inspectWorkFile(root, 'big.txt', policy)
+      assert.deepEqual(
+        { action: oversized.plan.action, reason: oversized.plan.reason },
+        { action: 'default-app', reason: 'too-large' },
+      )
+      await assert.rejects(() => openWorkFile(root, 'big.txt', policy), UnsafePathError)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('办公文档固定交给默认应用；带执行权限的文件只能定位', async () => {
+    const root = await makeWorkDir()
+    try {
+      await writeFile(join(root, 'report.pptx'), 'fake presentation')
+      const policy = defaultFileOpenPolicy()
+      policy.document.useViewer = false
+      const office = await inspectWorkFile(root, 'report.pptx', policy)
+      assert.equal(office.category, 'office')
+      assert.equal(office.plan.action, 'default-app')
+      assert.equal(office.plan.canOpenDefault, true)
+
+      if (process.platform !== 'win32') {
+        const executable = join(root, 'paid-helper')
+        await writeFile(executable, 'no shebang required\n')
+        await chmod(executable, 0o755)
+        const inspected = await inspectWorkFile(root, 'paid-helper', policy)
+        assert.equal(inspected.category, 'executable')
+        assert.equal(inspected.plan.action, 'reveal')
+        assert.equal(inspected.plan.canOpenDefault, false)
+      }
     } finally {
       await cleanup(root)
     }

@@ -81,7 +81,14 @@
     type FileKind,
   } from '../lib/file-view.ts'
   import { readApi, type WorkDirFile } from '../lib/api.ts'
-  import { readFileResponse, revealPath, saveTextFile } from '../lib/file-actions.ts'
+  import {
+    performFileOpen,
+    readFileOpenPlan,
+    readFileResponse,
+    revealPath,
+    saveTextFile,
+  } from '../lib/file-actions.ts'
+  import type { FileOpenPlan } from '../lib/file-open-policy.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
 
@@ -131,6 +138,7 @@
     scrollTop: number
     face: FileFace
     line: number | null
+    plan: FileOpenPlan | null
   }
   /** 走过的路（栈底是父组件打开的那一份）。 */
   let navStack: NavFrame[] = []
@@ -241,6 +249,10 @@
   $: sizeText = bytes === 0 ? '' : humanSize(bytes)
   /** 已经为哪个路径取过——`viewed` 变了就重取。 */
   let loadedPath: string | null = null
+  let openPlan: FileOpenPlan | null = null
+  let planPath = ''
+  let openingExternal = false
+  let navigating = false
   $: if (viewed !== null && viewed.path !== loadedPath) void load(viewed)
 
   /** 关掉浮层时把上一份内容清掉——不然下次打开会先闪一下上一个文件。 */
@@ -251,6 +263,20 @@
     bytes = 0
     highlighted = ''
     error = ''
+    openPlan = null
+    planPath = ''
+  }
+
+  function externalMode(plan: FileOpenPlan): 'default' | 'reveal' {
+    return plan.canOpenDefault ? 'default' : 'reveal'
+  }
+
+  async function openExternal(path: string, plan: FileOpenPlan, name: string): Promise<void> {
+    const mode = externalMode(plan)
+    await performFileOpen(base, path, mode)
+    showToast(
+      $t(mode === 'default' ? 'files.openedDefault' : 'files.revealedInFileManager', { name }),
+    )
   }
 
   async function load(target: WorkDirFile): Promise<void> {
@@ -273,6 +299,27 @@
     if (!base.startsWith('/api/')) {
       error = `FileViewer 的 base 必须是接口基址（形如 /api/…），拿到的是「${base}」`
       loading = false
+      return
+    }
+    try {
+      const plan =
+        openPlan !== null && planPath === target.path
+          ? openPlan
+          : await readFileOpenPlan(base, target.path)
+      if (loadedPath !== target.path) return
+      openPlan = plan
+      planPath = target.path
+      if (plan.action !== 'viewer') {
+        await openExternal(target.path, plan, target.name)
+        if (loadedPath === target.path) onclose()
+        loading = false
+        return
+      }
+    } catch (err) {
+      if (loadedPath === target.path) {
+        error = err instanceof Error ? err.message : String(err)
+        loading = false
+      }
       return
     }
     bytes = 0
@@ -304,7 +351,15 @@
     try {
       const res = await readFileResponse(fileUrl(base, target))
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}${(await res.text().catch(() => '')).slice(0, 200)}`)
+        const body = await res.text().catch(() => '')
+        let detail = body.slice(0, 200)
+        try {
+          const parsed = JSON.parse(body) as { error?: unknown }
+          if (typeof parsed.error === 'string') detail = parsed.error
+        } catch {
+          // 非 JSON 响应就保留原始文本，至少让 HTTP 状态与正文都可见。
+        }
+        throw new Error(detail === '' ? `HTTP ${res.status}` : detail)
       }
       const buf = new Uint8Array(await res.arrayBuffer())
       raw = buf
@@ -608,6 +663,7 @@
    * 而"这个链接指到工作目录外面了"才是使用者需要知道的。
    */
   async function navigateTo(rel: string, line: number | null): Promise<void> {
+    if (navigating) return
     const target = resolveRelativePath(parts.dir, rel)
     if (target === '') return
     /*
@@ -623,15 +679,31 @@
       showToast($t('files.linkOutside'))
       return
     }
+    navigating = true
+    let plan: FileOpenPlan
+    try {
+      plan = await readFileOpenPlan(base, target)
+      if (plan.action !== 'viewer') {
+        await openExternal(target, plan, target.split('/').pop() ?? target)
+        return
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+      return
+    } finally {
+      navigating = false
+    }
     if (!(await confirmLeave())) return
     if (viewed !== null) {
       navStack = [
         ...navStack,
-        { entry: viewed, scrollTop: modalBody()?.scrollTop ?? 0, face, line: navLine },
+        { entry: viewed, scrollTop: modalBody()?.scrollTop ?? 0, face, line: navLine, plan: openPlan },
       ]
     }
     restore = null
     navLine = line
+    openPlan = plan
+    planPath = target
     viewed = {
       path: target,
       name: target.split('/').pop() ?? target,
@@ -651,6 +723,8 @@
     navStack = navStack.slice(0, -1)
     restore = frame
     navLine = frame.line
+    openPlan = frame.plan
+    planPath = frame.plan === null ? '' : frame.entry.path
     viewed = frame.entry
   }
 
@@ -737,6 +811,18 @@
       copied = $t('files.copyFailed')
     }
     setTimeout(() => (copied = ''), 2500)
+  }
+
+  async function openCurrentExternally(): Promise<void> {
+    if (viewed === null || openPlan === null || planPath !== viewed.path || openingExternal) return
+    openingExternal = true
+    try {
+      await openExternal(viewed.path, openPlan, viewed.name)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      openingExternal = false
+    }
   }
 </script>
 
@@ -861,6 +947,17 @@
       {#if raw.length > 0}
         <button type="button" class="btn btn--ghost" onclick={() => void copyRaw()} data-copy-raw>
           {copied === '' ? $t('files.copyRaw') : copied}
+        </button>
+      {/if}
+      {#if openPlan !== null && planPath === viewed.path}
+        <button
+          type="button"
+          class="btn btn--ghost"
+          data-open-external
+          disabled={openingExternal}
+          onclick={() => void openCurrentExternally()}
+        >
+          {$t(openPlan.canOpenDefault ? 'files.openDefaultApp' : 'files.revealInFileManager')}
         </button>
       {/if}
         <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">

@@ -2,6 +2,7 @@ import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { defaultFileOpenPolicy, type FileOpenPolicy } from '@agentdeck/protocol'
 import {
   AsyncQueue,
   type AgentBackend,
@@ -86,6 +87,13 @@ const postJson = (path: string, body: unknown) =>
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+  })
+
+const putFileOpenPolicy = (policy: FileOpenPolicy) =>
+  json('/api/workspace/file-open-policy', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ policy }),
   })
 
 async function waitForTerminal(runId: string, timeoutMs = 8000): Promise<void> {
@@ -506,5 +514,87 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
   test('★ 未知对话 ⇒ 404（别的 workspace 的也当不存在，同一口径）', async () => {
     const { status } = await json('/api/conversations/01NOTACONVERSATION00000000/files')
     assert.equal(status, 404)
+  })
+})
+
+describe('★ 文件打开策略：设置、计划与读取路由共用同一份决定', () => {
+  test('无后缀文本进查看器；关闭或超限后 /file 拒绝；可执行与二进制不许默认打开', async () => {
+    const current = await json('/api/workspace/file-open-policy')
+    assert.equal(current.status, 200)
+    const original = (current.body as { policy: FileOpenPolicy }).policy
+    const conv = await makeConversation()
+    await writeFile(join(conv.dir, 'LICENSE'), 'plain text\n')
+    await writeFile(join(conv.dir, 'note.md'), '# note\n')
+    await writeFile(join(conv.dir, 'big.txt'), '1234')
+    await writeFile(join(conv.dir, 'blob.bin'), Buffer.from([0x00, 0x01]))
+    await writeFile(join(conv.dir, 'report.pptx'), 'fake presentation')
+    await writeFile(join(conv.dir, 'run.command'), 'echo hi\n')
+    const base = `/api/conversations/${conv.id}`
+
+    try {
+      const licensePlan = await json(`${base}/open-plan?path=LICENSE`)
+      assert.equal(licensePlan.status, 200, JSON.stringify(licensePlan.body))
+      assert.deepEqual(
+        { category: (licensePlan.body as { category: string }).category, action: (licensePlan.body as { action: string }).action },
+        { category: 'text', action: 'viewer' },
+      )
+
+      const policy = defaultFileOpenPolicy()
+      policy.document.useViewer = false
+      const saved = await putFileOpenPolicy(policy)
+      assert.equal(saved.status, 200, JSON.stringify(saved.body))
+      assert.deepEqual((saved.body as { policy: FileOpenPolicy }).policy, policy)
+      const identity = await json('/api/identity')
+      assert.deepEqual((identity.body as { fileOpenPolicy?: FileOpenPolicy }).fileOpenPolicy, policy)
+
+      const documentPlan = await json(`${base}/open-plan?path=note.md`)
+      assert.equal(documentPlan.status, 200)
+      assert.deepEqual(
+        {
+          action: (documentPlan.body as { action: string }).action,
+          reason: (documentPlan.body as { reason: string }).reason,
+        },
+        { action: 'default-app', reason: 'viewer-disabled' },
+      )
+      const blocked = await json(`${base}/file?path=note.md`)
+      assert.equal(blocked.status, 409)
+      assert.equal((blocked.body as { code?: string }).code, 'file_open_blocked')
+
+      policy.text.maxBytes = 3
+      assert.equal((await putFileOpenPolicy(policy)).status, 200)
+      const tooLarge = await json(`${base}/file?path=big.txt`)
+      assert.equal(tooLarge.status, 413)
+      assert.equal((tooLarge.body as { plan?: { reason?: string } }).plan?.reason, 'too-large')
+
+      const officePlan = await json(`${base}/open-plan?path=report.pptx`)
+      assert.deepEqual(
+        {
+          category: (officePlan.body as { category: string }).category,
+          action: (officePlan.body as { action: string }).action,
+        },
+        { category: 'office', action: 'default-app' },
+      )
+
+      const executablePlan = await json(`${base}/open-plan?path=run.command`)
+      assert.deepEqual(
+        {
+          category: (executablePlan.body as { category: string }).category,
+          action: (executablePlan.body as { action: string }).action,
+        },
+        { category: 'executable', action: 'reveal' },
+      )
+      for (const path of ['run.command', 'blob.bin']) {
+        const denied = await json(`${base}/open`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path, mode: 'default' }),
+        })
+        assert.equal(denied.status, 400, `${path} 不许交给系统默认应用：${JSON.stringify(denied.body)}`)
+        assert.equal((denied.body as { code?: string }).code, 'not_safe_for_default_app')
+      }
+    } finally {
+      const restored = await putFileOpenPolicy(original)
+      assert.equal(restored.status, 200, '测试结束必须恢复原来的策略')
+    }
   })
 })

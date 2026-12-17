@@ -31,6 +31,7 @@
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
   import { readApi, type Workflow } from '../lib/api.ts'
   import { showToast } from '../lib/view.ts'
+  import { openFileByPlan } from '../lib/file-actions.ts'
   import { subagentConflictOf } from '../lib/subagents.ts'
   import {
     createWorkflowAgent,
@@ -238,15 +239,32 @@
    */
   let editingFile: WorkDirFile | null = null
 
-  function openEditExclusive(s: AgentExclusiveSkill): void {
-    editingFile = {
-      path: `skills/${s.name}/SKILL.md`,
+  async function openEditExclusive(s: AgentExclusiveSkill): Promise<void> {
+    const path = `skills/${s.name}/SKILL.md`
+    const file: WorkDirFile = {
+      path,
       name: 'SKILL.md',
       kind: 'file',
       sizeBytes: 0,
       modifiedAt: 0,
       hasChildren: false,
       managed: false,
+    }
+    const base =
+      scope.kind === 'workflow'
+        ? `/api/fs/wf-agent:${scope.workflowId}/${agent.id}`
+        : `/api/fs/agent:${agent.id}`
+    try {
+      const plan = await openFileByPlan(base, path, () => (editingFile = file))
+      if (plan.action !== 'viewer') {
+        showToast(
+          $t(plan.action === 'default-app' ? 'files.openedDefault' : 'files.revealedInFileManager', {
+            name: file.name,
+          }),
+        )
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -1787,7 +1805,7 @@
                         type="button"
                         class="btn btn--mini"
                         data-exclusive-edit={s.name}
-                        onclick={() => openEditExclusive(s)}
+                        onclick={() => void openEditExclusive(s)}
                       >{$t('agents.exclusiveSkillsEdit')}</button>
                       <button
                         type="button"

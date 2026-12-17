@@ -1,5 +1,13 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  DEFAULT_FILE_OPEN_POLICY,
+  classifyFileOpen,
+  defaultFileOpenPolicy,
+  planFileOpen,
+  type FileOpenPlan,
+  type FileOpenPolicy,
+} from '@agentdeck/protocol'
 import { ATTACHMENTS_DIR } from './attachments.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
 
@@ -53,12 +61,12 @@ import { MATERIAL_DIR } from './material-seed.ts'
 /** 单次列目录的上限——一个目录里塞几千个文件时别把页面拖垮。 */
 export const MAX_ENTRIES = 500
 /** 单个文件的读取上限（图片/文本够用；更大的请去磁盘上看）。 */
-export const MAX_FILE_BYTES = 8 * 1024 * 1024
+export const MAX_FILE_BYTES = DEFAULT_FILE_OPEN_POLICY.text.maxBytes
 /**
  * 音视频的上限——它们**不读进内存**（流着发），所以上限只防"离谱的大文件"，
  * 不防内存。8MB 那一档对视频毫无意义：一段 1080p 一分钟就有几十 MB。
  */
-export const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024
+export const MAX_MEDIA_BYTES = DEFAULT_FILE_OPEN_POLICY.media.maxBytes
 
 export interface WorkDirEntry {
   /** 相对工作目录的路径，POSIX 风格（`/` 分隔）。 */
@@ -325,6 +333,9 @@ export interface WorkFileHandle {
   contentType: string
   /** 音视频：流着发 + 认 Range（理由见文件顶上那一段）。 */
   streamable: boolean
+  /** 内容分类与最终打开决定。 */
+  category: ReturnType<typeof classifyFileOpen>
+  plan: FileOpenPlan
 }
 
 /**
@@ -336,21 +347,54 @@ export function isStreamableType(contentType: string): boolean {
   return type.startsWith('video/') || type.startsWith('audio/')
 }
 
-/** 解开路径、查大小与类型，并按档检查上限。**所有守卫都在这里**。 */
-export async function openWorkFile(workDir: string, relPath: string): Promise<WorkFileHandle> {
+/**
+ * 解开路径、查大小与类型，算出打开计划。**只读前 512 字节**，不会为了判断大小或
+ * 类型先加载整份文件。目录列表与点击时都走这里，所以策略只有一个出处。
+ */
+export async function inspectWorkFile(
+  workDir: string,
+  relPath: string,
+  policy: FileOpenPolicy = defaultFileOpenPolicy(),
+): Promise<WorkFileHandle> {
   const full = await resolveWorkFilePath(workDir, relPath)
   const info = await stat(full)
   if (!info.isFile()) throw new UnsafePathError(`不是一个文件：${relPath}`)
-  const contentType = contentTypeFromBytes(relPath, await readHead(full))
+  const head = await readHead(full)
+  const contentType = contentTypeFromBytes(relPath, head)
   const streamable = isStreamableType(contentType)
-  const cap = streamable ? MAX_MEDIA_BYTES : MAX_FILE_BYTES
-  if (info.size > cap) {
-    throw new UnsafePathError(
-      `文件有 ${Math.round(info.size / 1024)}KB，超过 ${Math.round(cap / 1024 / 1024)}MB 的上限。` +
-        `请直接在磁盘上打开它。`,
-    )
+  const category = classifyFileOpen({
+    path: relPath,
+    contentType,
+    head,
+    executableMode: process.platform !== 'win32' && (info.mode & 0o111) !== 0,
+  })
+  const plan = planFileOpen(category, info.size, policy)
+  return { path: full, size: info.size, contentType, streamable, category, plan }
+}
+
+export function fileOpenBlockedMessage(plan: FileOpenPlan): string {
+  if (plan.reason === 'too-large' && plan.maxBytes !== null) {
+    const limitGb = plan.maxBytes / 1024 / 1024 / 1024
+    const limit = limitGb >= 1 ? `${Number(limitGb.toFixed(2))}GB` : `${Math.round(plan.maxBytes / 1024 / 1024)}MB`
+    return `文件有 ${Math.round(plan.sizeBytes / 1024)}KB，超过 ${limit} 的 FileViewer 上限。`
   }
-  return { path: full, size: info.size, contentType, streamable }
+  if (plan.reason === 'viewer-disabled') return '这一类文件已在设置中关闭 FileViewer。'
+  if (plan.reason === 'office') return '办公与设计文档固定使用系统默认应用打开。'
+  if (plan.reason === 'executable') return '可执行文件不会交给 FileViewer 或系统默认应用。'
+  return '这个文件当前不能进入 FileViewer。'
+}
+
+/** 只返回允许在 FileViewer 中读取的文件；其它去向由路由转成明确的打开计划。 */
+export async function openWorkFile(
+  workDir: string,
+  relPath: string,
+  policy: FileOpenPolicy = defaultFileOpenPolicy(),
+): Promise<WorkFileHandle> {
+  const handle = await inspectWorkFile(workDir, relPath, policy)
+  if (handle.plan.action !== 'viewer') {
+    throw new UnsafePathError(fileOpenBlockedMessage(handle.plan))
+  }
+  return handle
 }
 
 /**

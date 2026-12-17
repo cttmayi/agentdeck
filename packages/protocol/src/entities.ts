@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { FileOpenPolicy } from './file-open-policy.ts'
 import {
   ActionRefType,
   ArtifactKind,
@@ -278,6 +279,12 @@ export const Workspace = z.object({
    * ⚠️ `optional()`：后加字段，老 workspace 没有 ⇒ 缺省 = 平台默认守则。
    */
   defaultAgentConduct: z.string().optional(),
+
+  /**
+   * 不同文件类别的 FileViewer 开关与大小上限。缺省是平台默认策略；老 workspace
+   * 没有这个键时，由读取侧用 `normalizeFileOpenPolicy` 补齐。
+   */
+  fileOpenPolicy: FileOpenPolicy.optional(),
 
   createdAt: EpochMs,
   updatedAt: EpochMs,

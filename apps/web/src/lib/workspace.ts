@@ -7,6 +7,7 @@ import {
 } from './command.ts'
 import type { RemoteLoadResult } from './remote-resource.ts'
 import { loadIdentity, loadLocalSkillScan } from './stores.ts'
+import type { FileOpenPolicy } from './file-open-policy.ts'
 
 interface WorkspaceDependencies {
   request: CommandRequest
@@ -18,6 +19,7 @@ export interface WorkspaceCommands {
   setMemoryPrefixes: (prefixes: readonly string[]) => Promise<CommandResult<string[]>>
   setDefaultRuntime: (runtimeKey: string) => Promise<CommandResult<string>>
   setHiddenSkillDirs: (hidden: readonly string[]) => Promise<CommandResult<string[]>>
+  setFileOpenPolicy: (policy: FileOpenPolicy) => Promise<CommandResult<FileOpenPolicy>>
 }
 
 export function createWorkspaceCommands(dependencies: WorkspaceDependencies): WorkspaceCommands {
@@ -67,7 +69,21 @@ export function createWorkspaceCommands(dependencies: WorkspaceDependencies): Wo
     }
   }
 
-  return { setMemoryPrefixes, setDefaultRuntime, setHiddenSkillDirs }
+  async function setFileOpenPolicy(
+    policy: FileOpenPolicy,
+  ): Promise<CommandResult<FileOpenPolicy>> {
+    try {
+      const result = await dependencies.request<{ policy: FileOpenPolicy }>(
+        '/api/workspace/file-open-policy',
+        { method: 'PUT', body: JSON.stringify({ policy }) },
+      )
+      return { ok: true, value: result.policy, warning: await refreshIdentity() }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  }
+
+  return { setMemoryPrefixes, setDefaultRuntime, setHiddenSkillDirs, setFileOpenPolicy }
 }
 
 const commands = createWorkspaceCommands({ request: api, loadIdentity, loadLocalSkillScan })
@@ -75,3 +91,4 @@ const commands = createWorkspaceCommands({ request: api, loadIdentity, loadLocal
 export const setMemoryPrefixes = commands.setMemoryPrefixes
 export const setDefaultRuntime = commands.setDefaultRuntime
 export const setHiddenSkillDirs = commands.setHiddenSkillDirs
+export const setFileOpenPolicy = commands.setFileOpenPolicy

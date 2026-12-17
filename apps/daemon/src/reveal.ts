@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
+import {
+  OFFICE_FILE_EXTENSIONS,
+  canOpenFileWithDefaultApp,
+  type FileOpenCategory,
+} from '@agentdeck/protocol'
 // ⚠️ 2026-11（D123）：这个查找函数原来住在 `script-executor.ts`（工具包脚本执行器，
 //   随动作能力一起删掉）。它在这里的用途与工具包无关——是"这台机器上到底有没有
 //   那个打开目录的命令"，所以搬进了 `executable.ts`。
@@ -100,9 +105,24 @@ export type RevealResult =
   | { ok: true; path: string }
   | {
       ok: false
-      code: 'not_absolute' | 'not_a_dir' | 'not_found' | 'no_opener'
+      code: 'not_absolute' | 'not_a_dir' | 'not_a_file' | 'not_found' | 'no_opener'
       error: string
     }
+
+/** 内置命令在 Windows 上可能不在被清洗过的 PATH 里；再从系统目录兜一次。 */
+async function resolveSystemCommand(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  find: (command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => Promise<string | null>,
+): Promise<string | null> {
+  const resolved = await find(command, env, platform)
+  if (resolved !== null || platform !== 'win32') return resolved
+  const systemRoot = env['SystemRoot'] ?? env['windir'] ?? 'C:\\Windows'
+  const direct = join(systemRoot, command)
+  const info = await stat(direct).catch(() => null)
+  return info !== null && info.isFile() ? direct : null
+}
 
 /** 平台 → "打开这个目录"的命令与参数。**纯函数**：三个平台都能在任意机器上钉住。 */
 export function revealCommandFor(
@@ -159,15 +179,7 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
    * 精简过 PATH 的终端、被清洗过的子进程环境）里 PATH 可能没有它——那时按 PATH 找就是
    * "找不到用来打开目录的命令"。所以 PATH 找不到时再按**系统根**兜一次。
    */
-  let resolved = await find(command, env, platform)
-  if (resolved === null && platform === 'win32' && command.toLowerCase() === 'explorer.exe') {
-    const systemRoot = env['SystemRoot'] ?? env['windir'] ?? 'C:\\Windows'
-    // ⚠️ 用 `join()` 而**不是**手拼 `\\explorer.exe`：手拼在 POSIX 上是一个带反斜杠的
-    //    文件名（`platform-compat.md` §4 那条纪律；也正因为如此，这一条判据能在 macOS 上跑）
-    const direct = join(systemRoot, 'explorer.exe')
-    const info = await stat(direct).catch(() => null)
-    if (info !== null && info.isFile()) resolved = direct
-  }
+  const resolved = await resolveSystemCommand(command, env, platform, find)
   if (resolved === null) {
     return {
       ok: false,
@@ -180,6 +192,43 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
   }
 
   // ★ D487：等 `spawn` 事件——异步启动失败必须说得出口（原来被空 error 处理器吞掉了）
+  const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args, platform)
+  if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
+  return { ok: true, path: real }
+}
+
+/** 在文件管理器中定位一个**文件**（不是打开它）。 */
+export function revealFileCommandFor(
+  platform: NodeJS.Platform,
+  file: string,
+): { command: string; args: string[] } {
+  if (platform === 'darwin') return { command: 'open', args: ['-R', file] }
+  if (platform === 'win32') return { command: 'explorer.exe', args: ['/select,', file] }
+  return { command: 'xdg-open', args: [dirname(file)] }
+}
+
+export async function revealFileInFileManager(input: RevealInput): Promise<RevealResult> {
+  const platform = input.platform ?? process.platform
+  const env = input.env ?? process.env
+  const asked = input.path.trim()
+  if (!isAbsolute(asked)) {
+    return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
+  }
+  let real: string
+  try {
+    real = await realpath(asked)
+  } catch {
+    return { ok: false, code: 'not_found', error: `这个文件不存在：${asked}` }
+  }
+  const info = await stat(real).catch(() => null)
+  if (info === null) return { ok: false, code: 'not_found', error: `这个文件不存在：${asked}` }
+  if (!info.isFile()) return { ok: false, code: 'not_a_file', error: `这不是一个文件：${real}` }
+
+  const { command, args } = revealFileCommandFor(platform, real)
+  const resolved = await resolveSystemCommand(command, env, platform, input.find ?? findExecutable)
+  if (resolved === null) {
+    return { ok: false, code: 'no_opener', error: `找不到用来定位文件的命令（${command}）` }
+  }
   const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args, platform)
   if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: real }
@@ -206,14 +255,7 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
  * 只放**办公/设计文档**这一档（它们都是数据文件，不是可执行载体），其余一律拒。
  * 路径本身另有 containment（调用方用 `resolveWorkFilePath` 校验过才传进来）。
  */
-const OPEN_EXTERNALLY_EXTS = new Set([
-  // Office
-  'pptx', 'ppt', 'ppsx', 'pps', 'docx', 'doc', 'xlsx', 'xls', 'key', 'numbers', 'pages',
-  // 设计/排版
-  'psd', 'ai', 'sketch', 'fig', 'indd',
-  // 电子书
-  'epub', 'mobi', 'azw3',
-])
+const OPEN_EXTERNALLY_EXTS = new Set<string>(OFFICE_FILE_EXTENSIONS)
 
 /** 这个扩展名是否"该用系统默认程序打开"（而不是塞进 FileViewer 看十六进制）。 */
 export function opensExternally(file: string): boolean {
@@ -234,32 +276,33 @@ export function openCommandFor(
   return { command: 'xdg-open', args: [file] }
 }
 
+export interface OpenWithDefaultAppInput extends RevealInput {
+  /** 由 daemon 分类得到的安全类别；不传时只按旧的办公文档白名单判断。 */
+  category?: FileOpenCategory
+}
+
 /**
  * 用系统默认程序打开一个**在工作目录内、且扩展名在允许表里**的文件。
  *
  * 成功只代表"已经把它交给系统了"（与 `revealInFileManager` 同一口径）。
  */
-export async function openWithDefaultApp(input: RevealInput): Promise<RevealResult> {
+export async function openWithDefaultApp(input: OpenWithDefaultAppInput): Promise<RevealResult> {
   const platform = input.platform ?? process.platform
   const env = input.env ?? process.env
   const asked = input.path.trim()
   if (!isAbsolute(asked)) {
     return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
   }
-  if (!opensExternally(asked)) {
-    return {
-      ok: false,
-      code: 'no_opener',
-      error: `这个类型不该用系统程序打开（只允许办公/设计文档）：${asked}`,
-    }
+  const allowed = input.category === undefined ? opensExternally(asked) : canOpenFileWithDefaultApp(input.category)
+  if (!allowed) {
+    return { ok: false, code: 'no_opener', error: `这个类型不会交给系统默认应用：${asked}` }
   }
   const info = await stat(asked).catch(() => null)
   if (info === null) return { ok: false, code: 'not_found', error: `这个文件不存在：${asked}` }
   if (!info.isFile()) return { ok: false, code: 'not_a_dir', error: `这不是一个文件：${asked}` }
 
   const { command, args } = openCommandFor(platform, asked)
-  const find = input.find ?? findExecutable
-  const resolved = await find(command, env, platform)
+  const resolved = await resolveSystemCommand(command, env, platform, input.find ?? findExecutable)
   if (resolved === null) {
     return { ok: false, code: 'no_opener', error: `找不到用来打开文件的命令（${command}）` }
   }

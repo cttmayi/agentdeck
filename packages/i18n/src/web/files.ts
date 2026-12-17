@@ -174,4 +174,8 @@ export const filesText = {
     zh: '认不出这是什么语言，不做语法着色（宁可不着色，也不给它配一套错的）。',
     en: 'Unrecognised language, so no highlighting — better none than a wrong one.',
   },
+  'files.openDefaultApp': { zh: '用默认方式打开', en: 'Open with default app' },
+  'files.revealInFileManager': { zh: '在文件管理器中显示', en: 'Reveal in file manager' },
+  'files.openedDefault': { zh: '已用系统默认应用打开：{name}', en: 'Opened with the system default app: {name}' },
+  'files.revealedInFileManager': { zh: '已在文件管理器中显示：{name}', en: 'Revealed in the file manager: {name}' },
 }

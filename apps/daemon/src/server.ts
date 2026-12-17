@@ -54,6 +54,8 @@ import {
 import {
   LOCAL_PROTOCOL_VERSION,
   Capability,
+  FileOpenPolicy,
+  normalizeFileOpenPolicy,
   isTerminalRunStatus,
   ulid,
   type Agent,
@@ -119,7 +121,7 @@ import {
 } from './workflows.ts'
 import { MEMORY_EVIDENCE_FILE, MEMORY_EXISTING_MEMORY_FILE, MEMORY_TRANSCRIPT_FILE } from './platform-actions.ts'
 import { resolveWorkflowAgent } from './workflow-agents.ts'
-import { dirOfScope, listScope, parseScope, readScopeFile, writeScopeFile } from './fs-scope.ts'
+import { dirOfScope, listScope, parseScope, writeScopeFile } from './fs-scope.ts'
 import { readCandidate, readCandidates } from './workflow-candidate.ts'
 import {
   agentCandidateView,
@@ -259,13 +261,11 @@ import {
   UnsafePathError,
   WORK_FILE_HEADERS,
   MAX_EXISTS,
-  contentTypeFromBytes,
   existsInWorkDir,
-  SNIFF_BYTES,
   listWorkDir,
-  openWorkFile,
+  inspectWorkFile,
   parseByteRange,
-  resolveWorkFilePath,
+  fileOpenBlockedMessage,
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
@@ -306,7 +306,7 @@ import {
   removeMemoryEntry,
   setMemoryPinned,
 } from './memory.ts'
-import { openWithDefaultApp, revealInFileManager } from './reveal.ts'
+import { openWithDefaultApp, revealFileInFileManager, revealInFileManager } from './reveal.ts'
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
@@ -825,9 +825,19 @@ async function sendWorkFile(
   req: IncomingMessage,
   workDir: string,
   relPath: string,
+  policy: FileOpenPolicy,
 ): Promise<void> {
   try {
-    const file = await openWorkFile(workDir, relPath)
+    const file = await inspectWorkFile(workDir, relPath, policy)
+
+    if (file.plan.action !== 'viewer') {
+      sendJson(res, file.plan.reason === 'too-large' ? 413 : 409, {
+        error: fileOpenBlockedMessage(file.plan),
+        code: 'file_open_blocked',
+        plan: file.plan,
+      })
+      return
+    }
 
     if (!file.streamable) {
       // 非媒体：老路子——整份读出来（查看器的「原文」面要的就是这串字节）
@@ -888,6 +898,80 @@ async function sendWorkFile(
     }
     throw err
   }
+}
+
+async function sendFileOpenPlan(
+  res: ServerResponse,
+  workDir: string,
+  relPath: string,
+  policy: FileOpenPolicy,
+): Promise<void> {
+  if (relPath.trim() === '') {
+    sendJson(res, 400, { error: '需要 path', code: 'path_required' })
+    return
+  }
+  try {
+    const file = await inspectWorkFile(workDir, relPath, policy)
+    sendJson(res, 200, file.plan)
+  } catch (err) {
+    if (err instanceof UnsafePathError) {
+      sendJson(res, 400, { error: err.message, code: 'unsafe_path' })
+      return
+    }
+    throw err
+  }
+}
+
+/**
+ * 执行一次打开/定位。默认打开会重新查 category，不能由前端用 mode 绕过可执行文件
+ * 的安全限制；定位只要求路径在工作目录内。
+ */
+async function performFileOpenAction(
+  req: IncomingMessage,
+  res: ServerResponse,
+  workDir: string,
+  policy: FileOpenPolicy,
+): Promise<void> {
+  const raw = (await readJsonBody(req)) as { path?: unknown; mode?: unknown }
+  const rel = typeof raw?.path === 'string' ? raw.path.trim() : ''
+  if (rel === '') {
+    sendJson(res, 400, { error: '需要 path', code: 'path_required' })
+    return
+  }
+  const mode = raw.mode === undefined ? 'default' : raw.mode
+  if (mode !== 'default' && mode !== 'reveal') {
+    sendJson(res, 400, { error: 'mode 只能是 default 或 reveal', code: 'bad_mode' })
+    return
+  }
+  let file
+  try {
+    file = await inspectWorkFile(workDir, rel, policy)
+  } catch (err) {
+    if (err instanceof UnsafePathError) {
+      sendJson(res, 400, { error: err.message, code: 'unsafe_path' })
+      return
+    }
+    throw err
+  }
+
+  if (mode === 'default' && !file.plan.canOpenDefault) {
+    sendJson(res, 400, {
+      error: '这个类型不会交给系统默认应用；请在文件管理器中定位它。',
+      code: 'not_safe_for_default_app',
+    })
+    return
+  }
+
+  const result =
+    mode === 'reveal'
+      ? await revealFileInFileManager({ path: file.path })
+      : await openWithDefaultApp({ path: file.path, category: file.category })
+  if (!result.ok) {
+    const status = result.code === 'not_found' ? 404 : result.code === 'no_opener' ? 409 : 400
+    sendJson(res, status, { error: result.error, code: result.code })
+    return
+  }
+  sendJson(res, 200, { ok: true, path: result.path })
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
@@ -1099,6 +1183,7 @@ async function readWorkspaceSettings(
   defaultAgentConduct: string
   /** ★ 分批第 240 批：记忆触发词。`undefined` = 没设过（用平台默认），`[]` = 关掉。 */
   memoryPrefixes?: string[] | undefined
+  fileOpenPolicy: FileOpenPolicy
 }> {
   const workspace = await store.getWorkspace(workspaceId)
   return {
@@ -1129,7 +1214,12 @@ async function readWorkspaceSettings(
     // 老数据没有这个键 ⇒ 平台默认守则（与"什么都不改"同义）
     defaultAgentConduct: workspace?.defaultAgentConduct ?? GENERAL_WORK_CONDUCT,
     memoryPrefixes: workspace?.memoryPrefixes,
+    fileOpenPolicy: normalizeFileOpenPolicy(workspace?.fileOpenPolicy),
   }
+}
+
+function fileOpenPolicyOf(workspace: Workspace | null): FileOpenPolicy {
+  return normalizeFileOpenPolicy(workspace?.fileOpenPolicy)
 }
 
 /**
@@ -2831,7 +2921,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 只收 UTF-8 文本、256 KB 上限、`.json`/`.jsonl` 必须能 parse、原子写。
      */
     // scope 里可能带 `/`（`wf-agent:<wid>/<aid>`），所以用贪婪前缀、只把最后一段当动作
-    const fsMatch = /^\/api\/fs\/(.+)\/(files|file|exists)$/.exec(path)
+    const fsMatch = /^\/api\/fs\/(.+)\/(files|file|exists|open-plan|open)$/.exec(path)
     if (fsMatch) {
       const scope = parseScope(decodeURIComponent(fsMatch[1]!))
       if (scope === null) {
@@ -2869,6 +2959,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const url = new URL(req.url ?? '', 'http://127.0.0.1')
+      const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
       if (fsMatch[2] === 'files' && req.method === 'GET') {
         try {
           sendJson(res, 200, await listScope(dir, url.searchParams.get('dir') ?? ''))
@@ -2877,37 +2968,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         return
       }
+      if (fsMatch[2] === 'open-plan' && req.method === 'GET') {
+        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+      if (fsMatch[2] === 'open' && req.method === 'POST') {
+        await performFileOpenAction(req, res, dir, policy)
+        return
+      }
       if (fsMatch[2] === 'file' && req.method === 'GET') {
-        try {
-          const rel = url.searchParams.get('path') ?? ''
-          const buf = await readScopeFile(dir, rel)
-          /*
-           * ★★ D254：**发原始字节，不发 JSON 信封**——与工作目录那条路由一个契约
-           *   （`sendWorkFile`：`content-type` + 原始 bytes + `WORK_FILE_HEADERS`）。
-           *
-           * 原来这里 `sendJson(res, {text, bytes})`，而查看器（`FileViewer`）是
-           * `res.arrayBuffer()` 之后按 UTF-8 解码——于是**每个文件打开都显示成
-           * `{"text":"…","bytes":204}`**。使用者的原话是"智能体存储的 instructions.md
-           * 不是真 md，而是 json"：磁盘上的文件没问题，是这条路由把信封当正文发了出去。
-           * ⚠️ 别改回 JSON：查看器的「原文」面要的就是磁盘上那串字节（`FileViewer`
-           *   顶上的规矩），信封会让"我看到的 ≠ 磁盘上那个文件"。
-           * ⚠️ `WORK_FILE_HEADERS` 里的那条 CSP（`sandbox allow-scripts`，**不加**
-           *   `allow-same-origin`）也必须带上：这些目录里的文件同样是 agent 写的。
-           */
-          res.writeHead(200, {
-            /*
-             * ★ D308：**用手里这份 `buf` 的开头去判断类型**（`contentTypeFromBytes`），
-             *   不再只信扩展名——认不出的后缀要闻一下有没有 NUL 字节。这里不另读盘：
-             *   整个文件已经在内存里了。
-             */
-            'content-type': contentTypeFromBytes(rel, buf.subarray(0, SNIFF_BYTES)),
-            'content-length': buf.byteLength,
-            ...WORK_FILE_HEADERS,
-          })
-          res.end(buf)
-        } catch (err) {
-          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
-        }
+        await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '', policy)
         return
       }
       /*
@@ -2941,49 +3011,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       sendJson(res, 405, { error: '不支持的方法' })
-      return
-    }
-
-    /**
-     * ★★ D486：把工作目录里的一个**办公/设计文档**交给系统默认程序打开（"直接打开"）。
-     *
-     * 与 `/file` 同一个 containment（`resolveWorkFilePath`）——所以它只可能打开这个
-     * 对话工作目录里的文件；扩展名另有一张白名单（见 `reveal.ts` 的注释：`.exe` 那类
-     * 用默认程序打开等于执行）。
-     */
-    const openMatch = /^\/api\/conversations\/([^/]+)\/open$/.exec(path)
-    if (req.method === 'POST' && openMatch) {
-      const id = openMatch[1] as ConversationId
-      const conversation = await store.getConversation(id)
-      if (!conversation || conversation.workspaceId !== workspaceId) {
-        sendJson(res, 404, { error: '对话不存在' })
-        return
-      }
-      const raw = (await readJsonBody(req)) as { path?: unknown }
-      const asked = typeof raw?.path === 'string' ? raw.path.trim() : ''
-      if (asked === '') {
-        sendJson(res, 400, { error: '需要 path', code: 'path_required' })
-        return
-      }
-      const dir = resolveWorkDir({
-        requested: conversation.workDir,
-        subject: { type: 'conversation', id: conversation.id },
-        fallbackId: conversation.id,
-        workRoot,
-      }).path
-      let inside: string
-      try {
-        inside = await resolveWorkFilePath(dir, asked)
-      } catch (err) {
-        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err), code: 'outside' })
-        return
-      }
-      const result = await openWithDefaultApp({ path: inside })
-      if (!result.ok) {
-        sendJson(res, result.code === 'not_found' ? 404 : 400, { error: result.error, code: result.code })
-        return
-      }
-      sendJson(res, 200, { ok: true, path: result.path })
       return
     }
 
@@ -3249,6 +3276,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         allowReviewerScriptRun: settings.allowReviewerScriptRun,
         // ★ 分批第 187 批：设置页要能读到当前值（空串 = 直连）
         githubProxy: settings.githubProxy,
+        // 文件打开策略：设置页据此渲染每类文件是否进入 FileViewer 及大小上限。
+        fileOpenPolicy: settings.fileOpenPolicy,
         /**
          * ★ 分批第 207 批：**起草者挂的那条技能的 name**（`distilly`）。
          *
@@ -3890,6 +3919,38 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const proxy = url === '' ? '' : url.replace(/\/+$/, '')
       await store.insertWorkspace({ ...workspace, githubProxy: proxy, updatedAt: Date.now() })
       sendJson(res, 200, { url: proxy })
+      return
+    }
+
+    if (path === '/api/workspace/file-open-policy') {
+      const workspace = await store.getWorkspace(workspaceId)
+      if (!workspace) {
+        sendJson(res, 404, { error: `workspace 不存在：${workspaceId}` })
+        return
+      }
+      if (req.method === 'GET') {
+        sendJson(res, 200, { policy: fileOpenPolicyOf(workspace) })
+        return
+      }
+      if (req.method === 'PUT') {
+        const body = (await readJsonBody(req)) as { policy?: unknown }
+        const parsed = FileOpenPolicy.safeParse(body?.policy)
+        if (!parsed.success) {
+          sendJson(res, 400, {
+            error: '文件打开策略不合法：每类都需要布尔开关和 1 字节到 1 TB 之间的整数上限。',
+            code: 'bad_file_open_policy',
+          })
+          return
+        }
+        await store.insertWorkspace({
+          ...workspace,
+          fileOpenPolicy: parsed.data,
+          updatedAt: Date.now(),
+        })
+        sendJson(res, 200, { policy: parsed.data })
+        return
+      }
+      sendJson(res, 405, { error: '不支持的方法' })
       return
     }
 
@@ -7523,8 +7584,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //
     // 守卫、上限、Content-Type、CSP 全在 `workdir-files.ts` 与上面那两个
     // `sendWork*` 里——这条路由只负责回答"这个对话的目录是哪个"。
-    const conversationFilesMatch = /^\/api\/conversations\/([^/]+)\/(files|file)$/.exec(path)
-    if (req.method === 'GET' && conversationFilesMatch) {
+    const conversationFilesMatch =
+      /^\/api\/conversations\/([^/]+)\/(files|file|open-plan|open)$/.exec(path)
+    if (conversationFilesMatch) {
       const id = conversationFilesMatch[1] as ConversationId
       const sub = conversationFilesMatch[2]
       const conversation = await store.getConversation(id)
@@ -7549,13 +7611,38 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         workRoot,
       }).path
       if (sub === 'files') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { error: '不支持的方法' })
+          return
+        }
         const agent = await store.getAgentById(conversation.agentId as Agent['id'])
         // ★ 分批第 40 批：三级解析 + 降级（原来 `agent?.runtimeKey ?? 'claude'` ⇒ 'default' 直接 500）
         const managed = await managedPathsOf(agent)
         await sendWorkDirListing(res, dir, url.searchParams.get('dir') ?? '', managed)
         return
       }
-      await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '')
+      const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
+      if (sub === 'file') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { error: '不支持的方法' })
+          return
+        }
+        await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+      if (sub === 'open-plan') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { error: '不支持的方法' })
+          return
+        }
+        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '不支持的方法' })
+        return
+      }
+      await performFileOpenAction(req, res, dir, policy)
       return
     }
 
@@ -9817,7 +9904,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      */
 
     const runMatch =
-      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file|exists))?$/.exec(path)
+      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file|exists|open-plan|open))?$/.exec(path)
     if (runMatch) {
       const runId = runMatch[1] as RunId
       const sub = runMatch[2]
@@ -9905,10 +9992,35 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
       if (req.method === 'GET' && sub === 'file') {
         const run = await store.getRun(runId)
-        if (!run) return sendJson(res, 404, { error: 'run 不存在' })
+        if (!run || run.workspaceId !== workspaceId) return sendJson(res, 404, { error: 'run 不存在' })
         if (!run.workDir) return sendJson(res, 404, { error: '这条 run 没有工作目录' })
 
-        await sendWorkFile(res, req, run.workDir, url.searchParams.get('path') ?? '')
+        const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
+        await sendWorkFile(res, req, run.workDir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+
+      if (sub === 'open-plan' || sub === 'open') {
+        const wantsPlan = sub === 'open-plan' ? req.method === 'GET' : req.method === 'POST'
+        if (!wantsPlan) {
+          sendJson(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const run = await store.getRun(runId)
+        if (!run || run.workspaceId !== workspaceId) {
+          sendJson(res, 404, { error: 'run 不存在' })
+          return
+        }
+        if (!run.workDir) {
+          sendJson(res, 404, { error: '这条 run 没有工作目录' })
+          return
+        }
+        const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
+        if (sub === 'open-plan') {
+          await sendFileOpenPlan(res, run.workDir, url.searchParams.get('path') ?? '', policy)
+        } else {
+          await performFileOpenAction(req, res, run.workDir, policy)
+        }
         return
       }
 

@@ -14,6 +14,7 @@
  */
 import { renderText, webText } from '@agentdeck/i18n'
 import { currentLocale } from './locale.ts'
+import type { FileOpenPolicy } from './file-open-policy.ts'
 
 export class ApiError extends Error {
   readonly status: number
@@ -148,6 +149,8 @@ export interface Identity {
   allowReviewerScriptRun?: boolean
   /** 分批第 47 批：新建智能体时预填的「默认工作守则」。缺省 = 平台默认（老 daemon 不带这个键）。 */
   defaultAgentConduct?: string
+  /** 文件打开策略。老 daemon 不带这个键 ⇒ 设置页不显示这一组新选项。 */
+  fileOpenPolicy?: FileOpenPolicy
   /**
    * ★ 分批第 240 批：**记忆触发词**（全局一份）。聊天页据此判断"哪些开头的句子算要记住"。
    * 老 daemon 不带这个键 ⇒ 前端按"这个功能关着"处理（不猜默认值——那会让老 daemon 上

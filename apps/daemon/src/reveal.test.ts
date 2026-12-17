@@ -3,7 +3,15 @@ import { describe, test } from 'node:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
-import { openCommandFor, openWithDefaultApp, opensExternally, revealCommandFor, revealInFileManager } from './reveal.ts'
+import {
+  openCommandFor,
+  openWithDefaultApp,
+  opensExternally,
+  revealCommandFor,
+  revealFileCommandFor,
+  revealFileInFileManager,
+  revealInFileManager,
+} from './reveal.ts'
 
 /**
  * 「打开」按钮的后端：在系统文件管理器里打开一个目录。
@@ -76,6 +84,42 @@ describe('「打开」：三个平台起什么命令', () => {
       command: 'xdg-open',
       args: ['/home/me/repo'],
     })
+  })
+})
+
+describe('「定位文件」：三个平台都只打开文件管理器、不执行文件', () => {
+  test('macOS 用 `open -R`，Windows 用 `/select,`，Linux 打开父目录', () => {
+    assert.deepEqual(revealFileCommandFor('darwin', '/Users/me/a.txt'), {
+      command: 'open',
+      args: ['-R', '/Users/me/a.txt'],
+    })
+    assert.deepEqual(revealFileCommandFor('win32', 'C:\\work\\a.txt'), {
+      command: 'explorer.exe',
+      args: ['/select,', 'C:\\work\\a.txt'],
+    })
+    assert.deepEqual(revealFileCommandFor('linux', '/home/me/a.txt'), {
+      command: 'xdg-open',
+      args: ['/home/me'],
+    })
+  })
+
+  test('真的调用时 argv 保留原文件路径，不经过 shell', async () => {
+    const dir = await makeTempDir('reveal-file')
+    const file = join(dir, 'a & b.txt')
+    await writeFile(file, 'x')
+    const fake = fakeSpawn()
+    try {
+      const result = await revealFileInFileManager({
+        path: file,
+        platform: 'darwin',
+        spawnImpl: fake.spawn,
+        find: noFind,
+      })
+      assert.equal(result.ok, true, JSON.stringify(result))
+      assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: ['-R', file] }])
+    } finally {
+      await cleanup(dir)
+    }
   })
 })
 
@@ -242,6 +286,22 @@ describe('★★ D486：办公文档"用默认程序打开"（而不是 FileView
       const no = await openWithDefaultApp({ path: exe, platform: 'win32', spawnImpl: fake2.spawn, find: async () => 'x' })
       assert.equal(no.ok, false)
       assert.deepEqual(fake2.calls, [])
+
+      // 服务端已经分类为可执行/二进制时，即使后缀看起来无害也不许交给默认应用
+      const harmless = join(dir, 'looks-like.txt')
+      await writeFile(harmless, 'x')
+      for (const category of ['executable', 'binary'] as const) {
+        const blocked = fakeSpawn()
+        const result = await openWithDefaultApp({
+          path: harmless,
+          category,
+          platform: 'darwin',
+          spawnImpl: blocked.spawn,
+          find: async () => 'open',
+        })
+        assert.equal(result.ok, false, category)
+        assert.deepEqual(blocked.calls, [], `${category} 不许 spawn`)
+      }
     } finally {
       await cleanup(dir)
     }
@@ -302,4 +362,3 @@ test('★★★ D488：Windows 上起进程**不许带** `detached` / `windowsHi
     await cleanup(dir)
   }
 })
-

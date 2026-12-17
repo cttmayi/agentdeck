@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>文件打开策略 · 交互 Demo</title>
+    <style>
+      :root {
+        --sp-1: 0.25rem;
+        --sp-2: 0.5rem;
+        --sp-3: 0.75rem;
+        --sp-4: 1rem;
+        --sp-5: 1.5rem;
+        --sp-6: 2rem;
+        --fs-2xs: 0.6875rem;
+        --fs-xs: 0.75rem;
+        --fs-sm: 0.8125rem;
+        --fs-base: 0.875rem;
+        --fs-md: 0.9375rem;
+        --fs-lg: 1.0625rem;
+        --fs-xl: 1.5rem;
+        --radius-sm: 4px;
+        --radius: 8px;
+        --radius-lg: 12px;
+        --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+        --bg: #eef1f5;
+        --surface: #ffffff;
+        --surface-2: #e8ecf2;
+        --surface-hover: #dfe5ed;
+        --panel: #f7f8fa;
+        --line: #d5dbe4;
+        --line-strong: #bfc8d4;
+        --text: #1d232c;
+        --text-dim: #4f5968;
+        --text-faint: #737d8d;
+        --accent: #2560ba;
+        --accent-soft: color-mix(in srgb, var(--accent) 10%, white);
+        --good: #167759;
+        --good-soft: color-mix(in srgb, var(--good) 11%, white);
+        --warn: #8a5a0c;
+        --warn-soft: color-mix(in srgb, var(--warn) 11%, white);
+        --shadow-1: 0 1px 2px rgba(20, 31, 48, 0.08);
+        --shadow-2: 0 20px 58px rgba(20, 31, 48, 0.18);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 1240px;
+        margin: 0;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 5% 0%, #d9e6f8 0, transparent 31rem),
+          linear-gradient(180deg, #f8f9fb 0, var(--bg) 100%);
+        font-family: var(--font);
+        font-size: var(--fs-base);
+        line-height: 1.5;
+      }
+
+      button,
+      input {
+        font: inherit;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      .page {
+        width: min(1400px, calc(100vw - 64px));
+        margin: 0 auto;
+        padding: 30px 0 48px;
+      }
+
+      .demo-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 28px;
+        margin-bottom: 22px;
+      }
+
+      .eyebrow {
+        margin-bottom: 5px;
+        color: var(--accent);
+        font-size: var(--fs-xs);
+        font-weight: 750;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: 1.55rem;
+        line-height: 1.25;
+      }
+
+      .lede {
+        max-width: 760px;
+        margin: 0;
+        color: var(--text-dim);
+      }
+
+      .view-switch {
+        flex: 0 0 auto;
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: rgba(255, 255, 255, 0.78);
+        box-shadow: var(--shadow-1);
+      }
+
+      .view-switch button {
+        padding: 7px 14px;
+        border: 0;
+        border-radius: 6px;
+        color: var(--text-dim);
+        background: transparent;
+        font-size: var(--fs-sm);
+        font-weight: 650;
+      }
+
+      .view-switch button:hover {
+        color: var(--text);
+        background: var(--surface-2);
+      }
+
+      .view-switch button.active {
+        color: var(--accent);
+        background: var(--surface);
+        box-shadow: 0 1px 4px rgba(24, 39, 60, 0.13);
+      }
+
+      .view-panel {
+        display: none;
+      }
+
+      .view-panel.active {
+        display: block;
+      }
+
+      /* ── 设置页 ── */
+
+      .settings-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 304px;
+        gap: 20px;
+        align-items: start;
+      }
+
+      .panel {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        box-shadow: var(--shadow-1);
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 18px 20px 15px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .panel-head h2 {
+        margin: 0 0 3px;
+        font-size: var(--fs-md);
+      }
+
+      .panel-head p {
+        margin: 0;
+        color: var(--text-faint);
+        font-size: var(--fs-sm);
+      }
+
+      .reset-btn {
+        flex: 0 0 auto;
+        padding: 5px 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        color: var(--text-dim);
+        background: var(--surface);
+        font-size: var(--fs-xs);
+        font-weight: 600;
+      }
+
+      .policy-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      .policy-table th {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        color: var(--text-faint);
+        background: var(--panel);
+        font-size: var(--fs-xs);
+        font-weight: 650;
+        text-align: left;
+      }
+
+      .policy-table td {
+        height: 64px;
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: middle;
+      }
+
+      .policy-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .policy-table tbody tr:hover td {
+        background: color-mix(in srgb, var(--accent) 3%, white);
+      }
+
+      .type-cell {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+
+      .type-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        flex: 0 0 auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--accent);
+        background: var(--accent-soft);
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        font-weight: 700;
+      }
+
+      .type-name {
+        font-weight: 650;
+      }
+
+      .type-ext {
+        margin-top: 1px;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      .toggle {
+        position: relative;
+        display: inline-flex;
+        width: 34px;
+        height: 20px;
+      }
+
+      .toggle input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+      }
+
+      .toggle-track {
+        width: 100%;
+        height: 100%;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: var(--surface-2);
+        transition: 120ms ease;
+      }
+
+      .toggle-track::after {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: white;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+        content: '';
+        transition: 120ms ease;
+      }
+
+      .toggle input:checked + .toggle-track {
+        border-color: var(--accent);
+        background: var(--accent);
+      }
+
+      .toggle input:checked + .toggle-track::after {
+        transform: translateX(14px);
+      }
+
+      .toggle input:focus-visible + .toggle-track {
+        outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+        outline-offset: 2px;
+      }
+
+      .limit-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .limit-field input {
+        width: 76px;
+        height: 32px;
+        padding: 0 9px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        color: var(--text);
+        background: var(--surface);
+        text-align: right;
+      }
+
+      .limit-field input:focus {
+        border-color: var(--accent);
+        outline: 2px solid color-mix(in srgb, var(--accent) 16%, transparent);
+      }
+
+      .limit-field input:disabled {
+        color: var(--text-faint);
+        background: var(--surface-2);
+        cursor: not-allowed;
+      }
+
+      .limit-unit {
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .fallback {
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+      }
+
+      .fallback.external {
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .policy-note {
+        display: flex;
+        gap: 10px;
+        margin: 0;
+        padding: 12px 18px;
+        border-top: 1px solid var(--line);
+        color: var(--text-dim);
+        background: var(--panel);
+        font-size: var(--fs-xs);
+      }
+
+      .policy-note strong {
+        color: var(--text);
+      }
+
+      .side-card {
+        padding: 18px;
+      }
+
+      .side-card h3 {
+        margin: 0 0 12px;
+        font-size: var(--fs-md);
+      }
+
+      .decision-list {
+        display: grid;
+        gap: 10px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        counter-reset: step;
+      }
+
+      .decision-list li {
+        display: grid;
+        grid-template-columns: 24px 1fr;
+        gap: 9px;
+        align-items: start;
+        color: var(--text-dim);
+        font-size: var(--fs-sm);
+        counter-increment: step;
+      }
+
+      .decision-list li::before {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        color: var(--accent);
+        background: var(--accent-soft);
+        content: counter(step);
+        font-size: var(--fs-2xs);
+        font-weight: 750;
+      }
+
+      .decision-list strong {
+        color: var(--text);
+      }
+
+      .examples {
+        display: grid;
+        gap: 8px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+
+      .example {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--panel);
+        font-size: var(--fs-xs);
+      }
+
+      .example code {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--text);
+        font-family: var(--font-mono);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .route {
+        flex: 0 0 auto;
+        color: var(--good);
+        font-weight: 650;
+      }
+
+      .route.external {
+        color: var(--accent);
+      }
+
+      .small-note {
+        margin: 12px 0 0;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      /* ── FileViewer ── */
+
+      .viewer-stage {
+        position: relative;
+        min-height: 760px;
+        padding: 30px 40px 26px;
+        overflow: hidden;
+        border: 1px solid #c9d1dc;
+        border-radius: var(--radius-lg);
+        background:
+          linear-gradient(rgba(238, 242, 248, 0.8), rgba(238, 242, 248, 0.8)),
+          repeating-linear-gradient(135deg, #e5eaf2 0 1px, transparent 1px 12px);
+      }
+
+      .viewer-modal {
+        position: relative;
+        width: 1160px;
+        margin: 0 auto;
+        overflow: visible;
+        border: 1px solid #cbd2dc;
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        box-shadow: var(--shadow-2);
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 56px;
+        padding: 10px 14px 10px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .modal-title {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+        flex: 0 0 auto;
+      }
+
+      .modal-title h2 {
+        max-width: 140px;
+        margin: 0;
+        overflow: hidden;
+        font-size: var(--fs-md);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .modal-title span {
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        margin-left: auto;
+      }
+
+      .dir-path {
+        max-width: 150px;
+        overflow: hidden;
+        color: var(--text-faint);
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .bytes {
+        flex: 0 0 auto;
+        color: var(--text-faint);
+        font-size: var(--fs-xs);
+      }
+
+      .face-toggle {
+        display: inline-flex;
+        flex: 0 0 auto;
+        overflow: hidden;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+      }
+
+      .face-toggle button {
+        padding: 5px 9px;
+        border: 0;
+        color: var(--text-dim);
+        background: transparent;
+        font-size: var(--fs-xs);
+      }
+
+      .face-toggle button.active {
+        color: var(--text);
+        background: var(--surface-2);
+        font-weight: 650;
+      }
+
+      .toolbar-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 30px;
+        padding: 0 9px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        color: var(--text-dim);
+        background: transparent;
+        font-size: var(--fs-xs);
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+
+      .toolbar-btn:hover {
+        color: var(--text);
+        background: var(--surface-2);
+      }
+
+      .toolbar-btn.new-action {
+        border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+        color: var(--accent);
+        background: var(--accent-soft);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+      }
+
+      .toolbar-btn.new-action:hover {
+        background: color-mix(in srgb, var(--accent) 16%, white);
+      }
+
+      .toolbar-btn svg {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 auto;
+      }
+
+      .close-btn {
+        height: 30px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 6px;
+        color: var(--text-dim);
+        background: transparent;
+        font-size: var(--fs-xs);
+        font-weight: 600;
+      }
+
+      .close-btn:hover {
+        color: var(--text);
+        background: var(--surface-2);
+      }
+
+      .modal-body {
+        height: 614px;
+        padding: 34px 48px;
+        overflow: auto;
+        border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+      }
+
+      .markdown {
+        max-width: 900px;
+      }
+
+      .markdown h1 {
+        margin: 0 0 14px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 1.65rem;
+      }
+
+      .markdown h2 {
+        margin: 26px 0 9px;
+        font-size: 1.18rem;
+      }
+
+      .markdown p,
+      .markdown li {
+        color: var(--text-dim);
+        line-height: 1.75;
+      }
+
+      .markdown code {
+        padding: 2px 5px;
+        border-radius: 4px;
+        color: #1f4f96;
+        background: #edf3fb;
+        font-family: var(--font-mono);
+        font-size: 0.88em;
+      }
+
+      .markdown pre {
+        margin: 14px 0;
+        padding: 14px 16px;
+        overflow: hidden;
+        border: 1px solid #d6dde8;
+        border-radius: 8px;
+        color: #26364d;
+        background: #f4f6f9;
+        font-family: var(--font-mono);
+        font-size: var(--fs-sm);
+        line-height: 1.65;
+      }
+
+      .callout {
+        position: absolute;
+        top: 65px;
+        right: 104px;
+        z-index: 2;
+        width: 250px;
+        padding: 12px 13px;
+        border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+        border-radius: 9px;
+        background: #f8fbff;
+        box-shadow: 0 10px 24px rgba(31, 72, 132, 0.14);
+        font-size: var(--fs-xs);
+      }
+
+      .callout::before {
+        position: absolute;
+        top: -7px;
+        right: 108px;
+        width: 12px;
+        height: 12px;
+        border-top: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+        border-left: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+        background: #f8fbff;
+        content: '';
+        transform: rotate(45deg);
+      }
+
+      .callout strong {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--accent);
+      }
+
+      .callout p {
+        margin: 0;
+        color: var(--text-dim);
+        line-height: 1.55;
+      }
+
+      .viewer-notes {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        width: 1160px;
+        margin: 18px auto 0;
+      }
+
+      .viewer-note {
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.86);
+        color: var(--text-dim);
+        font-size: var(--fs-xs);
+      }
+
+      .viewer-note strong {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--text);
+      }
+
+      .toast {
+        position: fixed;
+        right: 28px;
+        bottom: 26px;
+        z-index: 20;
+        max-width: 380px;
+        padding: 11px 15px;
+        border: 1px solid #bfd2ea;
+        border-radius: 9px;
+        background: #f8fbff;
+        box-shadow: 0 12px 32px rgba(25, 50, 88, 0.18);
+        color: #26466f;
+        font-size: var(--fs-sm);
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(8px);
+        transition: 160ms ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="demo-head">
+        <div>
+          <div class="eyebrow">Interaction Demo</div>
+          <h1>文件打开策略</h1>
+          <p class="lede">
+            按类型决定是否进入 FileViewer；超过大小上限时，交给系统默认应用。FileViewer 内也可以随时手动切换。
+          </p>
+        </div>
+        <div class="view-switch" role="tablist" aria-label="Demo 视图">
+          <button type="button" class="active" data-view="settings" role="tab" aria-selected="true">
+            设置页
+          </button>
+          <button type="button" data-view="viewer" role="tab" aria-selected="false">FileViewer</button>
+        </div>
+      </header>
+
+      <section class="view-panel active" data-panel="settings">
+        <div class="settings-layout">
+          <section class="panel">
+            <header class="panel-head">
+              <div>
+                <h2>文件打开</h2>
+                <p>关闭 FileViewer 或超过上限后，使用对应的替代方式。</p>
+              </div>
+              <button type="button" class="reset-btn" id="reset-settings">恢复默认</button>
+            </header>
+
+            <table class="policy-table">
+              <thead>
+                <tr>
+                  <th style="width: 39%">类型</th>
+                  <th style="width: 16%">使用 FileViewer</th>
+                  <th style="width: 22%">大小上限</th>
+                  <th>超过上限后</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-row>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">{ }</span>
+                      <div>
+                        <div class="type-name">文本与代码</div>
+                        <div class="type-ext">txt · log · py · ts · js</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" checked data-toggle />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td>
+                    <span class="limit-field">
+                      <input type="number" min="1" value="8" data-limit />
+                      <span class="limit-unit">MB</span>
+                    </span>
+                  </td>
+                  <td><span class="fallback external">系统默认应用</span></td>
+                </tr>
+                <tr data-row>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">Md</span>
+                      <div>
+                        <div class="type-name">文档与数据</div>
+                        <div class="type-ext">md · json · csv</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" checked data-toggle />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td>
+                    <span class="limit-field">
+                      <input type="number" min="1" value="8" data-limit />
+                      <span class="limit-unit">MB</span>
+                    </span>
+                  </td>
+                  <td><span class="fallback external">系统默认应用</span></td>
+                </tr>
+                <tr data-row>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">Im</span>
+                      <div>
+                        <div class="type-name">图片与 PDF</div>
+                        <div class="type-ext">png · jpg · webp · pdf</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" checked data-toggle />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td>
+                    <span class="limit-field">
+                      <input type="number" min="1" value="32" data-limit />
+                      <span class="limit-unit">MB</span>
+                    </span>
+                  </td>
+                  <td><span class="fallback external">系统默认应用</span></td>
+                </tr>
+                <tr data-row>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">▶</span>
+                      <div>
+                        <div class="type-name">音视频</div>
+                        <div class="type-ext">mp4 · mov · mp3 · wav</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" checked data-toggle />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td>
+                    <span class="limit-field">
+                      <input type="number" min="1" value="2" data-limit />
+                      <span class="limit-unit">GB</span>
+                    </span>
+                  </td>
+                  <td><span class="fallback external">系统默认应用</span></td>
+                </tr>
+                <tr>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">Of</span>
+                      <div>
+                        <div class="type-name">办公与设计文档</div>
+                        <div class="type-ext">pptx · docx · xlsx · key · psd</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" disabled />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td><span class="fallback">—</span></td>
+                  <td><span class="fallback external">始终使用系统默认应用</span></td>
+                </tr>
+                <tr data-row>
+                  <td>
+                    <div class="type-cell">
+                      <span class="type-icon">01</span>
+                      <div>
+                        <div class="type-name">二进制</div>
+                        <div class="type-ext">bin · dat · 内容含 NUL 字节</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <label class="toggle">
+                      <input type="checkbox" checked data-toggle />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </td>
+                  <td>
+                    <span class="limit-field">
+                      <input type="number" min="1" value="8" data-limit />
+                      <span class="limit-unit">MB</span>
+                    </span>
+                  </td>
+                  <td><span class="fallback">在文件管理器中显示</span></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <p class="policy-note">
+              <span>ⓘ</span>
+              <span
+                ><strong>安全边界：</strong>可执行脚本与程序不会交给系统默认应用；二进制关闭或超限后也只提供“在文件管理器中显示”。</span
+              >
+            </p>
+            <p class="policy-note">
+              <span>ⓘ</span>
+              <span
+                ><strong>无后缀不等于二进制：</strong>只嗅探前 512 字节，没有 NUL 就按文本或文档策略处理，所以
+                <code>Makefile</code>、<code>LICENSE</code> 仍可进入 FileViewer。</span
+              >
+            </p>
+          </section>
+
+          <aside class="panel side-card">
+            <h3>怎么判定</h3>
+            <ol class="decision-list">
+              <li><span>先按<strong>文件类型</strong>找到策略。</span></li>
+              <li><span>在读取内容前，先检查<strong>文件大小</strong>。</span></li>
+              <li><span>都满足才用 <strong>FileViewer</strong>；否则走替代入口。</span></li>
+            </ol>
+            <div class="examples">
+              <div class="example">
+                <code>README.md · 2.4 MB</code>
+                <span class="route">FileViewer</span>
+              </div>
+              <div class="example">
+                <code>report.pdf · 42 MB</code>
+                <span class="route external">默认应用</span>
+              </div>
+              <div class="example">
+                <code>plan.pptx · 6.1 MB</code>
+                <span class="route external">默认应用</span>
+              </div>
+            </div>
+            <p class="small-note">文件大小和类型都在读取内容前判断，不会先下载整份文件再拒绝。</p>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view-panel" data-panel="viewer">
+        <div class="viewer-stage">
+          <div class="viewer-modal">
+            <div class="modal-head">
+              <div class="modal-title">
+                <h2>README.md</h2>
+                <span>文件查看器</span>
+              </div>
+              <div class="head-actions">
+                <span class="dir-path">docs/design</span>
+                <span class="bytes">2.4 MB</span>
+                <span class="face-toggle" role="group" aria-label="显示方式">
+                  <button type="button" class="active">渲染</button>
+                  <button type="button">原文</button>
+                </span>
+                <button type="button" class="toolbar-btn">复制原文</button>
+                <button type="button" class="toolbar-btn new-action" id="open-default">
+                  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6 2.5h7.5V10M13.2 2.8 6.8 9.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M7.5 4H3.8A1.3 1.3 0 0 0 2.5 5.3v6.9A1.3 1.3 0 0 0 3.8 13.5h6.9a1.3 1.3 0 0 0 1.3-1.3V8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                  </svg>
+                  用默认方式打开
+                </button>
+                <a class="toolbar-btn" href="#" onclick="return false">在新标签页打开</a>
+                <button type="button" class="close-btn">关闭</button>
+              </div>
+            </div>
+            <div class="modal-body markdown">
+              <h1>AgentDeck 设计文档</h1>
+              <p>
+                这是一份在工作目录里生成的设计说明。FileViewer 负责在应用内快速查看、搜索并编辑文本；当文件太大或类型不适合在这里展示时，可以交给系统默认应用继续处理。
+              </p>
+              <h2>为什么按类型设置</h2>
+              <p>
+                文本、Markdown、图片和音视频的处理成本不同。统一使用一个大小上限，会让本可直接加载的 PDF 被挡住，也会允许过大的 Markdown 进入逐行渲染。
+              </p>
+              <pre>选择顺序：
+类型策略 → 文件大小 → FileViewer / 系统默认应用</pre>
+              <h2>打开方式不会互相替代</h2>
+              <ul>
+                <li><strong>在新标签页打开</strong>：仍然由浏览器或内置查看能力处理。</li>
+                <li><strong>用默认方式打开</strong>：交给 AgentDeck 所在电脑的默认应用。</li>
+                <li>打开之后，当前 FileViewer 保持不动，可以继续对照查看。</li>
+              </ul>
+              <p>
+                对于脚本、程序和真正的二进制，平台不会直接交给默认应用，而是回退到“在文件管理器中显示”，避免意外的执行行为。无后缀的纯文本仍按文本策略进入 FileViewer。
+              </p>
+            </div>
+          </div>
+
+          <div class="callout">
+            <strong>新增入口</strong>
+            <p>放在“新标签页打开”旁边。不需要关掉 FileViewer，就能用系统默认应用继续打开当前文件。</p>
+          </div>
+
+          <div class="viewer-notes">
+            <div class="viewer-note">
+              <strong>随时可切换</strong>
+              即使设置中选择 FileViewer，也可以主动交给默认应用。
+            </div>
+            <div class="viewer-note">
+              <strong>只处理当前文件</strong>
+              打开的是正在查看的文件，不改变类型策略，也不自动关闭查看器。
+            </div>
+            <div class="viewer-note">
+              <strong>保留安全白名单</strong>
+              可执行文件不出现“用默认方式打开”，只能定位到文件管理器。
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="toast" id="toast">已交给系统默认应用：README.md</div>
+
+    <script>
+      const tabButtons = [...document.querySelectorAll('[data-view]')]
+      const panels = [...document.querySelectorAll('[data-panel]')]
+
+      function showView(view) {
+        tabButtons.forEach((item) => {
+          const active = item.dataset.view === view
+          item.classList.toggle('active', active)
+          item.setAttribute('aria-selected', String(active))
+        })
+        panels.forEach((panel) => panel.classList.toggle('active', panel.dataset.panel === view))
+      }
+
+      tabButtons.forEach((button) => {
+        button.addEventListener('click', () => {
+          showView(button.dataset.view)
+        })
+      })
+
+      if (new URLSearchParams(location.search).get('view') === 'viewer') showView('viewer')
+
+      document.querySelectorAll('[data-row] [data-toggle]').forEach((toggle) => {
+        const limit = toggle.closest('tr').querySelector('[data-limit]')
+        const sync = () => {
+          limit.disabled = !toggle.checked
+        }
+        toggle.addEventListener('change', sync)
+        sync()
+      })
+
+      document.getElementById('reset-settings').addEventListener('click', () => {
+        document.querySelectorAll('[data-row]').forEach((row) => {
+          row.querySelector('[data-toggle]').checked = true
+          row.querySelector('[data-limit]').disabled = false
+        })
+      })
+
+      let toastTimer
+      document.getElementById('open-default').addEventListener('click', () => {
+        const toast = document.getElementById('toast')
+        toast.classList.add('show')
+        window.clearTimeout(toastTimer)
+        toastTimer = window.setTimeout(() => toast.classList.remove('show'), 2200)
+      })
+    </script>
+  </body>
+</html>
