@@ -5130,6 +5130,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerOpenWithDefaultApp',
+    label:
+      '★★★ FileViewer 标题栏里真的出现**可见的「用默认方式打开」按钮**——源码里写了 `data-open-external` 不够：构建产物过期或条件不满足时，页面照样没有这颗按钮',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerMarkdownFaces',
     label:
       '★★ Markdown 两面都对：渲染面里是标题（`h1`），原文面里是字面量 `# 结论`——把 Markdown 当纯文本显示**不报错**，只是少了渲染，所以必须两面都量',

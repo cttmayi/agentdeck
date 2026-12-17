@@ -11176,6 +11176,36 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerOpenWithDefaultApp'] = await (async () => {
+          /*
+           * ★★ 使用者问：「FileViewer 上，你还没给我加按钮，用于用默认程序打开」。
+           *
+           * 原来有一条源码字符串测试（`data-open-external` 存在于 FileViewer.svelte），
+           * 但它挡不住两类真实故障：构建产物没更新、以及按钮条件没满足而实际不渲染。
+           * 所以这里在**真的 daemon + 真的浏览器**里打开一份普通文档，直接量标题栏里的
+           * 按钮是否出现、是否可见、文案是否明确写着用默认方式打开。
+           */
+          if (!(await fvOpenFile('结论.md'))) return false
+          const dialog = d().querySelector('[role="dialog"]')
+          const button = dialog?.querySelector('.fv-bar [data-open-external]') ?? null
+          const label = button === null ? '' : text(button).trim()
+          const rect = button === null ? null : button.getBoundingClientRect()
+          await fvClose()
+          if (button === null) {
+            errors.push('FileViewer 标题栏里没有「用默认方式打开」按钮')
+            return false
+          }
+          if (rect === null || rect.width <= 0 || rect.height <= 0) {
+            errors.push(`「${label || '默认方式打开'}」按钮存在但不可见`)
+            return false
+          }
+          if (!label.includes('默认')) {
+            errors.push(`FileViewer 外部打开按钮的文案没有说清默认程序：量到「${label}」`)
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerMarkdownFaces'] = await (async () => {
           if (!(await fvOpenFile('结论.md'))) return false
           const rendered = d().querySelector('.fv-md')
