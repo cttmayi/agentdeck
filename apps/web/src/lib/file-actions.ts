@@ -1,4 +1,5 @@
 import { api } from './api.ts'
+import type { FileLinesPage } from './file-lines.ts'
 import type { FileOpenPlan } from './file-open-policy.ts'
 
 /**
@@ -9,6 +10,20 @@ import type { FileOpenPlan } from './file-open-policy.ts'
  */
 export function readFileResponse(url: string, headers?: HeadersInit): Promise<Response> {
   return fetch(url, { method: 'GET', ...(headers === undefined ? {} : { headers }) })
+}
+
+export function readFileLines(
+  base: string,
+  path: string,
+  start: number,
+  count: number,
+): Promise<FileLinesPage> {
+  const query = new URLSearchParams({
+    path,
+    start: String(start),
+    count: String(count),
+  })
+  return api<FileLinesPage>(`${base}/file-lines?${query.toString()}`, { method: 'GET' })
 }
 
 export async function saveTextFile(base: string, path: string, text: string): Promise<void> {

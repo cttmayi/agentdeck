@@ -19,6 +19,7 @@ export * from './ids.ts'
  */
 export * from './entities.ts'
 export * from './file-open-policy.ts'
+export * from './file-lines.ts'
 export * from './skill-exec.ts'
 export * from './agent-legacy.ts'
 export * from './local-api.ts'

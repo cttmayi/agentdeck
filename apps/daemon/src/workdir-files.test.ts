@@ -483,9 +483,15 @@ describe('★ 上限分两档：音视频不读进内存，所以上限高得多
       await assert.rejects(() => openWorkFile(root, '../outside.mp4'), UnsafePathError)
       await assert.rejects(() => openWorkFile(root, '/etc/passwd'), UnsafePathError)
       await assert.rejects(() => openWorkFile(root, 'nope.mp4'), UnsafePathError)
-      // 非媒体那一档仍然卡在 8MB
+      // 超过 8MB 的文本可以进按行模式，但这里拿到的是整份读取入口，必须拒绝
       await writeFile(join(root, 'huge.md'), Buffer.alloc(MAX_FILE_BYTES + 1, 0x61))
-      await assert.rejects(() => openWorkFile(root, 'huge.md'), UnsafePathError)
+      const huge = await inspectWorkFile(root, 'huge.md')
+      assert.equal(huge.plan.viewerMode, 'readonly-lines')
+      await assert.rejects(
+        () => openWorkFile(root, 'huge.md'),
+        (err: unknown) => err instanceof UnsafePathError && /只读按行/.test(err.message),
+      )
+      await assert.rejects(() => readWorkFile(root, 'huge.md'), UnsafePathError)
     } finally {
       await cleanup(root)
     }

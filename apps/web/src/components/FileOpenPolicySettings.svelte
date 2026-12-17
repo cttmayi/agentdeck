@@ -9,6 +9,7 @@
     cloneFileOpenPolicy,
     defaultFileOpenPolicy,
     normalizeFileOpenPolicy,
+    type FileOpenLargeFileMode,
     type FileOpenGroup,
     type FileOpenPolicy,
   } from '../lib/file-open-policy.ts'
@@ -23,23 +24,25 @@
     step: number
     min: number
     max: number
+    supportsLargeFileMode: boolean
   }
 
   const MB = 1024 * 1024
   const GB = 1024 * 1024 * 1024
 
   const GROUPS: readonly GroupSpec[] = [
-    { key: 'text', icon: '{ }', nameId: 'settings.fileOpenText', extId: 'settings.fileOpenTextExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB },
-    { key: 'document', icon: 'Md', nameId: 'settings.fileOpenDocument', extId: 'settings.fileOpenDocumentExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB },
-    { key: 'imagePdf', icon: 'Im', nameId: 'settings.fileOpenImagePdf', extId: 'settings.fileOpenImagePdfExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB },
-    { key: 'media', icon: '▶', nameId: 'settings.fileOpenMedia', extId: 'settings.fileOpenMediaExt', unit: 'GB', factor: GB, step: 0.1, min: 0.1, max: FILE_OPEN_MAX_BYTES / GB },
-    { key: 'binary', icon: '01', nameId: 'settings.fileOpenBinary', extId: 'settings.fileOpenBinaryExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB },
+    { key: 'text', icon: '{ }', nameId: 'settings.fileOpenText', extId: 'settings.fileOpenTextExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB, supportsLargeFileMode: true },
+    { key: 'document', icon: 'Md', nameId: 'settings.fileOpenDocument', extId: 'settings.fileOpenDocumentExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB, supportsLargeFileMode: true },
+    { key: 'imagePdf', icon: 'Im', nameId: 'settings.fileOpenImagePdf', extId: 'settings.fileOpenImagePdfExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB, supportsLargeFileMode: false },
+    { key: 'media', icon: '▶', nameId: 'settings.fileOpenMedia', extId: 'settings.fileOpenMediaExt', unit: 'GB', factor: GB, step: 0.1, min: 0.1, max: FILE_OPEN_MAX_BYTES / GB, supportsLargeFileMode: false },
+    { key: 'binary', icon: '01', nameId: 'settings.fileOpenBinary', extId: 'settings.fileOpenBinaryExt', unit: 'MB', factor: MB, step: 1, min: 1, max: FILE_OPEN_MAX_BYTES / MB, supportsLargeFileMode: false },
   ]
 
   interface RowDraft {
     key: FileOpenGroup
     useViewer: boolean
     limit: number
+    largeFileMode: FileOpenLargeFileMode
   }
 
   let rows: RowDraft[] = rowsFromPolicy(defaultFileOpenPolicy())
@@ -53,6 +56,7 @@
       key: group.key,
       useViewer: policy[group.key].useViewer,
       limit: Number((policy[group.key].maxBytes / group.factor).toFixed(3)),
+      largeFileMode: policy[group.key].largeFileMode,
     }))
   }
 
@@ -63,7 +67,11 @@
       if (group === undefined) return null
       const maxBytes = Math.round(row.limit * group.factor)
       if (!Number.isFinite(row.limit) || maxBytes < 1 || maxBytes > FILE_OPEN_MAX_BYTES) return null
-      policy[row.key] = { useViewer: row.useViewer, maxBytes }
+      policy[row.key] = {
+        useViewer: row.useViewer,
+        maxBytes,
+        largeFileMode: row.largeFileMode,
+      }
     }
     return policy
   }
@@ -127,6 +135,7 @@
           <th>{$t('settings.fileOpenType')}</th>
           <th>{$t('settings.fileOpenViewer')}</th>
           <th>{$t('settings.fileOpenLimit')}</th>
+          <th>{$t('settings.fileOpenLargeFile')}</th>
           <th>{$t('settings.fileOpenFallback')}</th>
         </tr>
       </thead>
@@ -174,6 +183,25 @@
                   <span class="faint fs-xs">{group.unit}</span>
                 </span>
               </td>
+              <td>
+                {#if group.supportsLargeFileMode}
+                  <select
+                    value={row.largeFileMode}
+                    disabled={busy || !row.useViewer}
+                    aria-label={$t('settings.fileOpenLargeFor', { name: $t(group.nameId) })}
+                    data-file-open-large={group.key}
+                    onchange={(event) => {
+                      row.largeFileMode = (event.currentTarget as HTMLSelectElement).value as FileOpenLargeFileMode
+                      rows = rows
+                    }}
+                  >
+                    <option value="default-app">{$t('settings.fileOpenLargeDefault')}</option>
+                    <option value="viewer-readonly">{$t('settings.fileOpenLargeViewer')}</option>
+                  </select>
+                {:else}
+                  <span class="faint">—</span>
+                {/if}
+              </td>
               <td class="fallback">
                 {$t(group.key === 'binary' ? 'settings.fileOpenFallbackReveal' : 'settings.fileOpenFallbackDefault')}
               </td>
@@ -192,6 +220,7 @@
           </td>
           <td><span class="faint">—</span></td>
           <td><span class="faint">—</span></td>
+          <td><span class="faint">—</span></td>
           <td class="fallback external">{$t('settings.fileOpenAlwaysDefault')}</td>
         </tr>
         <tr data-file-open-executable>
@@ -204,6 +233,7 @@
               </span>
             </div>
           </td>
+          <td><span class="faint">—</span></td>
           <td><span class="faint">—</span></td>
           <td><span class="faint">—</span></td>
           <td class="fallback">{$t('settings.fileOpenRevealOnly')}</td>
@@ -221,6 +251,7 @@
     </button>
   </div>
   {#if error !== ''}<p class="hint bad" data-file-open-error>{error}</p>{/if}
+  <p class="hint">{$t('settings.fileOpenLargeNote')}</p>
   <p class="hint">{$t('settings.fileOpenUnknownNote')}</p>
   <p class="hint">{$t('settings.fileOpenSafetyNote')}</p>
 {/if}

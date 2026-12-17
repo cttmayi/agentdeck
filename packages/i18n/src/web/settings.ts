@@ -52,7 +52,10 @@ export const settingsText = {
   'settings.fileOpenType': { zh: '类型', en: 'Type' },
   'settings.fileOpenViewer': { zh: '使用 FileViewer', en: 'Use FileViewer' },
   'settings.fileOpenLimit': { zh: '大小上限', en: 'Size limit' },
+  'settings.fileOpenLargeFile': { zh: '超过 8 MB 后', en: 'Above 8 MB' },
   'settings.fileOpenFallback': { zh: '关闭或超限后', en: 'When off or over limit' },
+  'settings.fileOpenLargeDefault': { zh: '系统默认应用', en: 'System default app' },
+  'settings.fileOpenLargeViewer': { zh: 'FileViewer（只读、按行加载）', en: 'FileViewer (read-only, by line)' },
   'settings.fileOpenText': { zh: '文本与代码', en: 'Text and code' },
   'settings.fileOpenTextExt': { zh: 'txt · log · py · ts · js', en: 'txt · log · py · ts · js' },
   'settings.fileOpenDocument': { zh: '文档与数据', en: 'Documents and data' },
@@ -73,6 +76,7 @@ export const settingsText = {
   'settings.fileOpenRevealOnly': { zh: '只允许在文件管理器中显示', en: 'Only reveal in the file manager' },
   'settings.fileOpenUseFor': { zh: '为「{name}」使用 FileViewer', en: 'Use FileViewer for {name}' },
   'settings.fileOpenLimitFor': { zh: '「{name}」的 FileViewer 大小上限', en: 'FileViewer size limit for {name}' },
+  'settings.fileOpenLargeFor': { zh: '「{name}」的大文件处理方式', en: 'Large-file behavior for {name}' },
   'settings.fileOpenSave': { zh: '保存', en: 'Save' },
   'settings.fileOpenSaving': { zh: '保存中…', en: 'Saving…' },
   'settings.fileOpenReset': { zh: '恢复默认', en: 'Restore defaults' },
@@ -81,6 +85,10 @@ export const settingsText = {
   'settings.fileOpenInvalid': {
     zh: '大小上限必须大于 0，且不超过 1 TB。',
     en: 'Each size limit must be greater than 0 and no more than 1 TB.',
+  },
+  'settings.fileOpenLargeNote': {
+    zh: '文本与文档超过 8 MB 后可按行只读加载；这里仍受上面的总大小上限约束。大文件模式不渲染、不编辑，也不做语法高亮。',
+    en: 'Text and documents above 8 MB can load read-only by line. The total size limit above still applies. Large-file mode does not render, edit, or syntax-highlight.',
   },
   'settings.fileOpenUnknownNote': {
     zh: '无后缀或未知后缀的文件会先嗅探前 512 字节；没有 NUL 的文本仍按「文本与代码」或「文档与数据」处理，不会因为后缀认不出就落进二进制。',

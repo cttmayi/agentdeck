@@ -130,7 +130,7 @@ interface Listing {
  *    这里从**响应**里读路径，再往那个目录里放文件——放进去的东西真的被列出来，
  *    才说明两边算的是同一个目录。
  */
-async function makeConversation(): Promise<{ id: string; dir: string }> {
+async function makeConversation(): Promise<{ id: string; dir: string; runId: string }> {
   const created = await postJson('/api/conversations', {
     agentId,
     text: '给我一个目录',
@@ -142,7 +142,7 @@ async function makeConversation(): Promise<{ id: string; dir: string }> {
   await waitForTerminal(turn.runId)
   const listing = await json(`/api/conversations/${conversation.id}/files`)
   assert.equal(listing.status, 200, `列目录失败：${JSON.stringify(listing.body)}`)
-  return { id: conversation.id, dir: (listing.body as Listing).workDir }
+  return { id: conversation.id, dir: (listing.body as Listing).workDir, runId: turn.runId }
 }
 
 /**
@@ -595,6 +595,70 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
     } finally {
       const restored = await putFileOpenPolicy(original)
       assert.equal(restored.status, 200, '测试结束必须恢复原来的策略')
+    }
+  })
+
+  test('大文本默认按行只读；对话与 run 路由都不打整份文件，切到默认应用后立即回退', async () => {
+    const current = await json('/api/workspace/file-open-policy')
+    assert.equal(current.status, 200)
+    const original = (current.body as { policy: FileOpenPolicy }).policy
+    const conv = await makeConversation()
+    const body = Buffer.concat([
+      Buffer.from('first\nsecond\n'),
+      Buffer.alloc(8 * 1024 * 1024, 0x61),
+      Buffer.from('\nlast'),
+    ])
+    await writeFile(join(conv.dir, 'huge.log'), body)
+    const conversationBase = `/api/conversations/${conv.id}`
+    const runBase = `/api/runs/${conv.runId}`
+
+    try {
+      const plan = await json(`${conversationBase}/open-plan?path=huge.log`)
+      assert.equal(plan.status, 200, JSON.stringify(plan.body))
+      assert.deepEqual(
+        {
+          action: (plan.body as { action: string }).action,
+          reason: (plan.body as { reason: string }).reason,
+          viewerMode: (plan.body as { viewerMode: string | null }).viewerMode,
+        },
+        { action: 'viewer', reason: 'viewer', viewerMode: 'readonly-lines' },
+      )
+
+      const full = await json(`${conversationBase}/file?path=huge.log`)
+      assert.equal(full.status, 409)
+      assert.equal((full.body as { code?: string }).code, 'file_requires_line_reader')
+
+      for (const base of [conversationBase, runBase]) {
+        const page = await json(`${base}/file-lines?path=huge.log&start=1&count=2`)
+        assert.equal(page.status, 200, JSON.stringify(page.body))
+        assert.deepEqual(
+          (page.body as { lines: Array<{ number: number; text: string }> }).lines.map((line) => ({
+            number: line.number,
+            text: line.text,
+          })),
+          [
+            { number: 1, text: 'first' },
+            { number: 2, text: 'second' },
+          ],
+        )
+      }
+
+      const external = defaultFileOpenPolicy()
+      external.text.largeFileMode = 'default-app'
+      assert.equal((await putFileOpenPolicy(external)).status, 200)
+      const fallback = await json(`${conversationBase}/open-plan?path=huge.log`)
+      assert.deepEqual(
+        {
+          action: (fallback.body as { action: string }).action,
+          reason: (fallback.body as { reason: string }).reason,
+        },
+        { action: 'default-app', reason: 'large-file' },
+      )
+      const blocked = await json(`${runBase}/file-lines?path=huge.log&start=1&count=1`)
+      assert.equal(blocked.status, 409)
+      assert.equal((blocked.body as { code?: string }).code, 'file_open_blocked')
+    } finally {
+      assert.equal((await putFileOpenPolicy(original)).status, 200, '测试结束必须恢复原来的策略')
     }
   })
 })

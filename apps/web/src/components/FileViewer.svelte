@@ -91,6 +91,7 @@
   import type { FileOpenPlan } from '../lib/file-open-policy.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
+  import FileLinesView from './FileLinesView.svelte'
 
   /** 接口前缀：`/api/runs/<id>` 或 `/api/conversations/<id>`。 */
   export let base: string
@@ -173,6 +174,7 @@
   let text = ''
   let contentType = ''
   let kind: FileKind = 'text'
+  let readonlyLines = false
   /** 后缀当场能看出来的那一类（音视频）；其余是 `null`。见下面 `shownKind` 的注释。 */
   let mediaKind: 'video' | 'audio' | null = null
   /** 渲染时真正该用的类别：媒体看后缀，其余看 `load()` 取回来的结论。 */
@@ -238,14 +240,15 @@
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
   /** 文本原文面要占满浮层正文；十六进制原文与其它预览面仍按内容限高。 */
-  $: rawTextFace = viewed !== null && face === 'raw' && !rawFaceIsHex(kind, viewed.path)
+  $: rawTextFace =
+    viewed !== null && (readonlyLines || (face === 'raw' && !rawFaceIsHex(kind, viewed.path)))
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
    *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
    *   "把没有支持渲染的格式上面的渲染模式选项去掉"。二进制/PDF/音视频只有一面，
    *   本来就不画（见 file-view.ts 的 hasFace）。
    */
-  $: canSwitchFace = viewed !== null && showsFaceSwitch(shownKind)
+  $: canSwitchFace = viewed !== null && !readonlyLines && showsFaceSwitch(shownKind)
   $: sizeText = bytes === 0 ? '' : humanSize(bytes)
   /** 已经为哪个路径取过——`viewed` 变了就重取。 */
   let loadedPath: string | null = null
@@ -265,6 +268,7 @@
     error = ''
     openPlan = null
     planPath = ''
+    readonlyLines = false
   }
 
   function externalMode(plan: FileOpenPlan): 'default' | 'reveal' {
@@ -282,6 +286,7 @@
   async function load(target: WorkDirFile): Promise<void> {
     loadedPath = target.path
     loading = true
+    readonlyLines = false
     // 换了一份文件 ⇒ 存在性的结论要重新问（同一个写法在不同目录下指向不同文件）
     missingPaths = new Set()
     verifiedPaths = new Set()
@@ -330,6 +335,20 @@
     copied = ''
     mediaFailed = false
     mediaReason = 'unsupportedByBrowser'
+
+    if (openPlan?.viewerMode === 'readonly-lines') {
+      readonlyLines = true
+      kind = 'text'
+      contentType = ''
+      text = ''
+      raw = new Uint8Array()
+      bytes = target.sizeBytes
+      face = 'raw'
+      noHighlight = ''
+      jsonBroken = false
+      loading = false
+      return
+    }
 
     // ── 音视频：不下载，URL 交给播放器（见文件顶上那一段）──
     //
@@ -935,7 +954,7 @@
         ⚠️ 「复制原文」只在**真有原文**时才画（`raw` 非空）。音视频那一档一个字节都
            没下载（见文件顶上那一段）⇒ 画出来点一下只会复制到一个空串，那比不画更坏。
       -->
-      {#if canEdit && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
+      {#if canEdit && !readonlyLines && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
         <button
           type="button"
           class="btn btn--primary"
@@ -960,9 +979,11 @@
           {$t(openPlan.canOpenDefault ? 'files.openDefaultApp' : 'files.revealInFileManager')}
         </button>
       {/if}
-        <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
-          {$t('files.openTab')}
-        </a>
+        {#if !readonlyLines}
+          <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
+            {$t('files.openTab')}
+          </a>
+        {/if}
     {/if}
   </div>
 
@@ -974,6 +995,10 @@
       </div>
     {:else if loading}
       <div class="skeleton"></div>
+    {:else if readonlyLines}
+      {#key `${viewed.path}:${navLine ?? ''}`}
+        <FileLinesView base={base} path={viewed.path} initialLine={navLine} />
+      {/key}
     {:else if face === 'raw' && rawFaceIsHex(kind, viewed.path)}
       <!--
         原文面是十六进制：二进制文件，以及位图（.png/.jpg/…）——按字节看没有

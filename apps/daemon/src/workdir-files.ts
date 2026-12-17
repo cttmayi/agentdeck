@@ -2,6 +2,7 @@ import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   DEFAULT_FILE_OPEN_POLICY,
+  FILE_VIEWER_FULL_TEXT_MAX_BYTES,
   classifyFileOpen,
   defaultFileOpenPolicy,
   planFileOpen,
@@ -60,8 +61,8 @@ import { MATERIAL_DIR } from './material-seed.ts'
 
 /** 单次列目录的上限——一个目录里塞几千个文件时别把页面拖垮。 */
 export const MAX_ENTRIES = 500
-/** 单个文件的读取上限（图片/文本够用；更大的请去磁盘上看）。 */
-export const MAX_FILE_BYTES = DEFAULT_FILE_OPEN_POLICY.text.maxBytes
+/** 整份读入内存的上限；更大的文本只能走只读按行接口。 */
+export const MAX_FILE_BYTES = FILE_VIEWER_FULL_TEXT_MAX_BYTES
 /**
  * 音视频的上限——它们**不读进内存**（流着发），所以上限只防"离谱的大文件"，
  * 不防内存。8MB 那一档对视频毫无意义：一段 1080p 一分钟就有几十 MB。
@@ -378,6 +379,7 @@ export function fileOpenBlockedMessage(plan: FileOpenPlan): string {
     const limit = limitGb >= 1 ? `${Number(limitGb.toFixed(2))}GB` : `${Math.round(plan.maxBytes / 1024 / 1024)}MB`
     return `文件有 ${Math.round(plan.sizeBytes / 1024)}KB，超过 ${limit} 的 FileViewer 上限。`
   }
+  if (plan.reason === 'large-file') return '这个文件超过了完整查看上限，当前设置为交给系统默认应用打开。'
   if (plan.reason === 'viewer-disabled') return '这一类文件已在设置中关闭 FileViewer。'
   if (plan.reason === 'office') return '办公与设计文档固定使用系统默认应用打开。'
   if (plan.reason === 'executable') return '可执行文件不会交给 FileViewer 或系统默认应用。'
@@ -393,6 +395,9 @@ export async function openWorkFile(
   const handle = await inspectWorkFile(workDir, relPath, policy)
   if (handle.plan.action !== 'viewer') {
     throw new UnsafePathError(fileOpenBlockedMessage(handle.plan))
+  }
+  if (handle.plan.viewerMode === 'readonly-lines') {
+    throw new UnsafePathError('这个大文件需要使用只读按行接口读取，不能整份加载。')
   }
   return handle
 }

@@ -163,6 +163,33 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
         '带 NUL 字节 ⇒ 二进制，界面会给十六进制那一面',
       )
 
+      await writeFile(
+        join(agentDir, 'huge.log'),
+        Buffer.concat([
+          Buffer.from('scope-first\nscope-second\n'),
+          Buffer.alloc(8 * 1024 * 1024, 0x61),
+          Buffer.from('\nscope-last'),
+        ]),
+      )
+      const lines = await fetch(`${base}/file-lines?path=huge.log&start=1&count=2`)
+      const linesText = await lines.text()
+      assert.equal(lines.status, 200, linesText)
+      const page = JSON.parse(linesText) as {
+        lines: Array<{ number: number; text: string }>
+        totalLines: number
+      }
+      assert.deepEqual(
+        page.lines.map((line) => ({ number: line.number, text: line.text })),
+        [
+          { number: 1, text: 'scope-first' },
+          { number: 2, text: 'scope-second' },
+        ],
+      )
+      assert.equal(page.totalLines, 4)
+      const whole = await fetch(`${base}/file?path=huge.log`)
+      assert.equal(whole.status, 409)
+      assert.equal(((await whole.json()) as { code?: string }).code, 'file_requires_line_reader')
+
       // ⑤ 认不出来的 scope / 不存在的实体：如实报错，不是 200 空文
       const badScope = await fetch(`${daemon.url}/api/fs/nope:whatever/file?path=x`)
       assert.equal(badScope.status, 400)

@@ -178,4 +178,22 @@ export const filesText = {
   'files.revealInFileManager': { zh: '在文件管理器中显示', en: 'Reveal in file manager' },
   'files.openedDefault': { zh: '已用系统默认应用打开：{name}', en: 'Opened with the system default app: {name}' },
   'files.revealedInFileManager': { zh: '已在文件管理器中显示：{name}', en: 'Revealed in the file manager: {name}' },
+  'files.largeFileReadonly': { zh: '大文件 · 只读、按行加载', en: 'Large file · read-only, loaded by line' },
+  'files.linesRange': { zh: '第 {start}–{end} 行 / 共 {total} 行', en: 'Lines {start}–{end} of {total}' },
+  'files.linesJumpLabel': { zh: '跳到第', en: 'Go to' },
+  'files.linesJumpUnit': { zh: '行', en: 'line' },
+  'files.linesJump': { zh: '定位', en: 'Go' },
+  'files.linesLoading': { zh: '正在加载…', en: 'Loading…' },
+  'files.linesInvalid': { zh: '请输入有效的行号。', en: 'Enter a valid line number.' },
+  'files.linesOutOfRange': {
+    zh: '第 {line} 行超出文件范围（共 {total} 行）。',
+    en: 'Line {line} is outside this file (it has {total} lines).',
+  },
+  'files.linesChanged': {
+    zh: '文件在阅读期间发生了变化，已停止混用新旧内容。',
+    en: 'The file changed while it was open. New and old content were not mixed.',
+  },
+  'files.linesReload': { zh: '重新加载', en: 'Reload' },
+  'files.linesTruncated': { zh: '行过长，已截断', en: 'Line truncated' },
+  'files.linesEmpty': { zh: '空文件', en: 'Empty file' },
 }

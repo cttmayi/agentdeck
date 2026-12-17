@@ -11,10 +11,20 @@ export const FILE_OPEN_GROUP_KEYS = ['text', 'document', 'imagePdf', 'media', 'b
 export type FileOpenGroup = (typeof FILE_OPEN_GROUP_KEYS)[number]
 
 export const FILE_OPEN_MAX_BYTES = 1024 ** 4
+/** 完整文本查看器的上限；超过后是否仍可阅读由 `largeFileMode` 决定。 */
+export const FILE_VIEWER_FULL_TEXT_MAX_BYTES = 8 * 1024 * 1024
+export const FILE_VIEWER_READONLY_DEFAULT_MAX_BYTES = 512 * 1024 * 1024
+
+export const FILE_OPEN_LARGE_FILE_MODES = ['default-app', 'viewer-readonly'] as const
+export const FileOpenLargeFileMode = z.enum(FILE_OPEN_LARGE_FILE_MODES)
+
+export type FileOpenLargeFileMode = z.infer<typeof FileOpenLargeFileMode>
 
 export const FileOpenRule = z.object({
   useViewer: z.boolean(),
   maxBytes: z.number().int().min(1).max(FILE_OPEN_MAX_BYTES),
+  /** 文本/文档超过完整查看上限时：交给系统，或用 FileViewer 只读按行加载。 */
+  largeFileMode: FileOpenLargeFileMode,
 })
 
 export type FileOpenRule = z.infer<typeof FileOpenRule>
@@ -27,14 +37,31 @@ export const FileOpenPolicy = z.object({
   binary: FileOpenRule,
 })
 
+/** 持久化旧数据的读取形状：后加字段可以缺失，由 `normalizeFileOpenPolicy` 补默认值。 */
+export const StoredFileOpenPolicy = z.object({
+  text: FileOpenRule.extend({ largeFileMode: FileOpenLargeFileMode.optional() }),
+  document: FileOpenRule.extend({ largeFileMode: FileOpenLargeFileMode.optional() }),
+  imagePdf: FileOpenRule.extend({ largeFileMode: FileOpenLargeFileMode.optional() }),
+  media: FileOpenRule.extend({ largeFileMode: FileOpenLargeFileMode.optional() }),
+  binary: FileOpenRule.extend({ largeFileMode: FileOpenLargeFileMode.optional() }),
+})
+
 export type FileOpenPolicy = z.infer<typeof FileOpenPolicy>
 
 export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = {
-  text: { useViewer: true, maxBytes: 8 * 1024 * 1024 },
-  document: { useViewer: true, maxBytes: 8 * 1024 * 1024 },
-  imagePdf: { useViewer: true, maxBytes: 32 * 1024 * 1024 },
-  media: { useViewer: true, maxBytes: 2 * 1024 * 1024 * 1024 },
-  binary: { useViewer: true, maxBytes: 8 * 1024 * 1024 },
+  text: {
+    useViewer: true,
+    maxBytes: FILE_VIEWER_READONLY_DEFAULT_MAX_BYTES,
+    largeFileMode: 'viewer-readonly',
+  },
+  document: {
+    useViewer: true,
+    maxBytes: FILE_VIEWER_READONLY_DEFAULT_MAX_BYTES,
+    largeFileMode: 'viewer-readonly',
+  },
+  imagePdf: { useViewer: true, maxBytes: 32 * 1024 * 1024, largeFileMode: 'default-app' },
+  media: { useViewer: true, maxBytes: 2 * 1024 * 1024 * 1024, largeFileMode: 'default-app' },
+  binary: { useViewer: true, maxBytes: 8 * 1024 * 1024, largeFileMode: 'default-app' },
 }
 
 export function cloneFileOpenPolicy(policy: FileOpenPolicy): FileOpenPolicy {
@@ -69,18 +96,30 @@ export function normalizeFileOpenPolicy(value: unknown): FileOpenPolicy {
     ) {
       out[key].maxBytes = max
     }
+    const largeFileMode = rule['largeFileMode']
+    if (largeFileMode === 'default-app' || largeFileMode === 'viewer-readonly') {
+      out[key].largeFileMode = largeFileMode
+    }
   }
   return out
 }
 
 export type FileOpenCategory = FileOpenGroup | 'office' | 'executable'
 export type FileOpenAction = 'viewer' | 'default-app' | 'reveal'
-export type FileOpenReason = 'viewer' | 'viewer-disabled' | 'too-large' | 'office' | 'executable'
+export type FileOpenReason =
+  | 'viewer'
+  | 'viewer-disabled'
+  | 'too-large'
+  | 'large-file'
+  | 'office'
+  | 'executable'
+export type FileViewerMode = 'full' | 'readonly-lines'
 
 export interface FileOpenPlan {
   category: FileOpenCategory
   action: FileOpenAction
   reason: FileOpenReason
+  viewerMode: FileViewerMode | null
   sizeBytes: number
   maxBytes: number | null
   canOpenDefault: boolean
@@ -102,6 +141,7 @@ export function planFileOpen(
       category,
       action: 'default-app',
       reason: 'office',
+      viewerMode: null,
       sizeBytes: size,
       maxBytes: null,
       canOpenDefault,
@@ -112,6 +152,7 @@ export function planFileOpen(
       category,
       action: 'reveal',
       reason: 'executable',
+      viewerMode: null,
       sizeBytes: size,
       maxBytes: null,
       canOpenDefault,
@@ -123,6 +164,7 @@ export function planFileOpen(
       category,
       action: category === 'binary' ? 'reveal' : 'default-app',
       reason: 'viewer-disabled',
+      viewerMode: null,
       sizeBytes: size,
       maxBytes: rule.maxBytes,
       canOpenDefault,
@@ -133,6 +175,32 @@ export function planFileOpen(
       category,
       action: category === 'binary' ? 'reveal' : 'default-app',
       reason: 'too-large',
+      viewerMode: null,
+      sizeBytes: size,
+      maxBytes: rule.maxBytes,
+      canOpenDefault,
+    }
+  }
+  if (
+    (category === 'text' || category === 'document') &&
+    size > FILE_VIEWER_FULL_TEXT_MAX_BYTES
+  ) {
+    if (rule.largeFileMode === 'viewer-readonly') {
+      return {
+        category,
+        action: 'viewer',
+        reason: 'viewer',
+        viewerMode: 'readonly-lines',
+        sizeBytes: size,
+        maxBytes: rule.maxBytes,
+        canOpenDefault,
+      }
+    }
+    return {
+      category,
+      action: 'default-app',
+      reason: 'large-file',
+      viewerMode: null,
       sizeBytes: size,
       maxBytes: rule.maxBytes,
       canOpenDefault,
@@ -142,6 +210,7 @@ export function planFileOpen(
     category,
     action: 'viewer',
     reason: 'viewer',
+    viewerMode: 'full',
     sizeBytes: size,
     maxBytes: rule.maxBytes,
     canOpenDefault,

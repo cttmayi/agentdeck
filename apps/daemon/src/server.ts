@@ -269,6 +269,7 @@ import {
   type ManagedPaths,
   managedPathsFor,
 } from './workdir-files.ts'
+import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
@@ -838,6 +839,14 @@ async function sendWorkFile(
       })
       return
     }
+    if (file.plan.viewerMode === 'readonly-lines') {
+      sendJson(res, 409, {
+        error: '这个大文件需要使用只读按行接口打开，不能整份下载。',
+        code: 'file_requires_line_reader',
+        plan: file.plan,
+      })
+      return
+    }
 
     if (!file.streamable) {
       // 非媒体：老路子——整份读出来（查看器的「原文」面要的就是这串字节）
@@ -894,6 +903,43 @@ async function sendWorkFile(
   } catch (err) {
     if (err instanceof UnsafePathError) {
       sendJson(res, 400, { error: err.message })
+      return
+    }
+    throw err
+  }
+}
+
+async function sendWorkFileLines(
+  res: ServerResponse,
+  query: URLSearchParams,
+  workDir: string,
+  relPath: string,
+  policy: FileOpenPolicy,
+): Promise<void> {
+  if (relPath.trim() === '') {
+    sendJson(res, 400, { error: '需要 path', code: 'path_required' })
+    return
+  }
+  try {
+    const page = await readWorkFileLines(
+      workDir,
+      relPath,
+      query.get('start'),
+      query.get('count'),
+      policy,
+    )
+    sendJson(res, 200, page)
+  } catch (err) {
+    if (err instanceof WorkFileLinesError) {
+      sendJson(res, err.status, {
+        error: err.message,
+        code: err.code,
+        ...(err.plan === null ? {} : { plan: err.plan }),
+      })
+      return
+    }
+    if (err instanceof UnsafePathError) {
+      sendJson(res, 400, { error: err.message, code: 'unsafe_path' })
       return
     }
     throw err
@@ -2921,7 +2967,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 只收 UTF-8 文本、256 KB 上限、`.json`/`.jsonl` 必须能 parse、原子写。
      */
     // scope 里可能带 `/`（`wf-agent:<wid>/<aid>`），所以用贪婪前缀、只把最后一段当动作
-    const fsMatch = /^\/api\/fs\/(.+)\/(files|file|exists|open-plan|open)$/.exec(path)
+    const fsMatch = /^\/api\/fs\/(.+)\/(files|file-lines|file|exists|open-plan|open)$/.exec(path)
     if (fsMatch) {
       const scope = parseScope(decodeURIComponent(fsMatch[1]!))
       if (scope === null) {
@@ -2978,6 +3024,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       if (fsMatch[2] === 'file' && req.method === 'GET') {
         await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+      if (fsMatch[2] === 'file-lines' && req.method === 'GET') {
+        await sendWorkFileLines(res, url.searchParams, dir, url.searchParams.get('path') ?? '', policy)
         return
       }
       /*
@@ -7586,7 +7636,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 守卫、上限、Content-Type、CSP 全在 `workdir-files.ts` 与上面那两个
     // `sendWork*` 里——这条路由只负责回答"这个对话的目录是哪个"。
     const conversationFilesMatch =
-      /^\/api\/conversations\/([^/]+)\/(files|file|open-plan|open)$/.exec(path)
+      /^\/api\/conversations\/([^/]+)\/(files|file-lines|file|open-plan|open)$/.exec(path)
     if (conversationFilesMatch) {
       const id = conversationFilesMatch[1] as ConversationId
       const sub = conversationFilesMatch[2]
@@ -7623,6 +7673,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
+      if (sub === 'file-lines') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { error: '不支持的方法' })
+          return
+        }
+        await sendWorkFileLines(res, url.searchParams, dir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
       if (sub === 'file') {
         if (req.method !== 'GET') {
           sendJson(res, 405, { error: '不支持的方法' })
@@ -9905,7 +9963,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      */
 
     const runMatch =
-      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file|exists|open-plan|open))?$/.exec(path)
+      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file-lines|file|exists|open-plan|open))?$/.exec(path)
     if (runMatch) {
       const runId = runMatch[1] as RunId
       const sub = runMatch[2]
@@ -9998,6 +10056,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
         const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
         await sendWorkFile(res, req, run.workDir, url.searchParams.get('path') ?? '', policy)
+        return
+      }
+
+      if (req.method === 'GET' && sub === 'file-lines') {
+        const run = await store.getRun(runId)
+        if (!run || run.workspaceId !== workspaceId) return sendJson(res, 404, { error: 'run 不存在' })
+        if (!run.workDir) return sendJson(res, 404, { error: '这条 run 没有工作目录' })
+        const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
+        await sendWorkFileLines(res, url.searchParams, run.workDir, url.searchParams.get('path') ?? '', policy)
         return
       }
 
