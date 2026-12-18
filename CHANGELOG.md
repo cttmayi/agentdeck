@@ -3,6 +3,13 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.8] - 2026-12-18
+
+**验证**：`pnpm run check + build:web` 全绿（**2891** 条测试，0 失败）。
+
+- fix: gate ASR model proxy behind --github-proxy
+- fix: allow FileViewer to read outside workdirs
+
 ## [0.7.7] - 2026-12-18
 
 **验证**：`pnpm run check + build:web` 全绿（**2883** 条测试，0 失败）。
