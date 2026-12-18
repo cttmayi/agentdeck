@@ -5,6 +5,7 @@ import { posix } from 'node:path'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { githubRequestTarget } from '@agentdeck/skill-source'
 import { extract as tarExtract } from 'tar-stream'
 import unbzip2 from 'unbzip2-stream'
 import { modelsDirOf, readJsonFile, writeJsonFile } from './paths.ts'
@@ -123,26 +124,23 @@ export function findModelByRole(role: AsrModelSpec['role']): AsrModelSpec {
   return found
 }
 
-/**
- * 上游地址：**按顺序试**。
- *
- * ⚠️ 顺序与原 whisper 时代**反过来了**，这是实测换来的：
- *   · 本机直连 `github.com` 的 release 资源只有 **~14 KB/s**（163 MiB 的包要三个多小时，
- *     而且它不会报错——只会一直慢慢爬，所以"等它自己回落"永远等不到）；
- *   · 同一个包走 `gh-proxy` 有 **~1 MB/s**（两分半）。
- *   所以默认**先走代理**、官方兜底。代理不可用时才有理由慢。
- *
- * ⚠️ 与 `packages/skill-source` 用的是同一个代理约定（`<代理>/<原始 github url>`），
- *   不是第二套规矩——那群人已经把它写进文档了，这里只是复用它。
- */
-export const DEFAULT_GITHUB_PROXY = 'https://gh-proxy.org'
 const GITHUB_RELEASE_BASE =
   'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
 
-export const DEFAULT_MODEL_BASE_URLS: readonly string[] = [
-  `${DEFAULT_GITHUB_PROXY}/${GITHUB_RELEASE_BASE}/`,
-  `${GITHUB_RELEASE_BASE}/`,
-]
+/** 默认直连官方 release；只有显式启用 `--github-proxy` 才走第三方加速器。 */
+export const DEFAULT_MODEL_BASE_URLS: readonly string[] = [`${GITHUB_RELEASE_BASE}/`]
+
+/**
+ * 模型来源链。
+ *
+ * 加速器约定复用 `@agentdeck/skill-source`（`<代理>/<原始 GitHub URL>`），不另写一套。
+ * 显式启用代理时仍保留官方地址作为兜底；没启用则绝不碰第三方主机。
+ */
+export function modelBaseUrls(githubProxy: string | null | undefined): readonly string[] {
+  if (!githubProxy) return DEFAULT_MODEL_BASE_URLS
+  const proxied = githubRequestTarget(GITHUB_RELEASE_BASE, githubProxy).url
+  return [`${proxied}/`, ...DEFAULT_MODEL_BASE_URLS]
+}
 
 /**
  * 每个文件至少要有内容（0 字节必然是坏的）。

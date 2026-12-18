@@ -8,8 +8,8 @@
  *   · **错误页**：上传反代 200 + 一页 HTML ⇒ bz2 解不开 ⇒ 半成品要清掉，不能留在原地
  *     装成一个"看起来能用"的包（旧实现在这一条上靠 ggml 魔数，ONNX 没有魔数可认，
  *     所以判据变成了"bz2 解不解得开"）；
- *   · **慢源不回落**：直连 GitHub 实测 14 KB/s ⇒ 163 MB 要爬三个多小时，而且它**不报错**
- *     ——只会一直慢慢爬，所以"等它自己失败再回落"永远等不到 ⇒ 默认顺序改成代理优先；
+ *   · **代理由谁决定**：X-ASR 曾硬编码代理优先，导致没写 `--github-proxy` 也走第三方；
+ *     现在默认直连，只有显式启用该旗标才加入代理来源；
  *   · **词表被换**：声学模型对、词表不对 ⇒ 每个字都错得很有规律，最难查 ⇒ 钉 tokens 哈希。
  *
  * ⚠️ 不联网：`fetchImpl` 是注入的假实现，喂的是仓库里那两个几百字节的**真** `.tar.bz2`
@@ -26,6 +26,7 @@ import {
   ensureModel,
   findModelByRole,
   findModelSpec,
+  modelBaseUrls,
   modelDirOf,
   modelState,
   sha256OfFile,
@@ -100,13 +101,17 @@ describe('模型目录', () => {
     }
   })
 
-  test('★ 默认上游是**代理优先、官方兜底**（直连实测 14 KB/s，等不到它自己失败）', () => {
-    assert.equal(DEFAULT_MODEL_BASE_URLS.length, 2)
-    assert.ok(DEFAULT_MODEL_BASE_URLS[0]?.includes('gh-proxy'), String(DEFAULT_MODEL_BASE_URLS[0]))
+  test('★ 默认直连官方 release；只有显式启用 --github-proxy 才加入代理来源', () => {
+    assert.equal(DEFAULT_MODEL_BASE_URLS.length, 1)
     assert.ok(
-      DEFAULT_MODEL_BASE_URLS[1]?.startsWith('https://github.com/'),
-      String(DEFAULT_MODEL_BASE_URLS[1]),
+      DEFAULT_MODEL_BASE_URLS[0]?.startsWith('https://github.com/'),
+      String(DEFAULT_MODEL_BASE_URLS[0]),
     )
+    assert.deepEqual(modelBaseUrls(null), DEFAULT_MODEL_BASE_URLS)
+    assert.deepEqual(modelBaseUrls('https://proxy.example'), [
+      'https://proxy.example/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/',
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/',
+    ])
   })
 })
 

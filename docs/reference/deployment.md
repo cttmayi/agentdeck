@@ -59,9 +59,9 @@
 | `--skills-root <路径>` | `~/.agentdeck/skills` | 技能正文与支持文件的落点（真文件、**改文件就生效**） |
 | `--skills-mine-root <路径>` | `~/.agentdeck/skills-mine` | 你**提炼**的技能。与安装根物理分离，且这个根是 git 仓库（平台自动 commit，可回退） |
 | `--asr-root <路径>` | `~/.agentdeck/asr` | 语音（离线口述）的落点：词表 / 设置 / 模型 |
-| `--asr-model-base <URL>` | 内建回退链（`gh-proxy.org` → 官方 GitHub release） | 语音模型的上游基址。**给了就只用它、不回落**（内网镜像 / 离线包用这个） |
+| `--asr-model-base <URL>` | 官方 GitHub release（启用 `--github-proxy` 后代理优先、官方兜底） | 语音模型的上游基址。**给了就只用它、不回落**（内网镜像 / 离线包用这个） |
 | `--keep-interrupted-workflows` | 关 | **夹具专用**：启动时不对账上个进程留下的编排运行（默认照 D415 一律标成 `failed` 并写清理由）。布局探针要用它——它先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败 |
-| `--github-proxy [地址]` | 直连 | 从 GitHub 装 skill 时走加速器。**第三方**：能看也能改转发内容 ⇒ 默认不用；凭证**不交给它**。裸写 = `https://gh-proxy.org`；`--github-proxy off` = 这次直连。写法错 ⇒ 启动即报错 |
+| `--github-proxy [地址]` | 直连 | 从 GitHub 装 skill、取清单、下载语音模型时走加速器。**第三方**：能看也能改转发内容 ⇒ 默认不用；凭证**不交给它**。裸写 = `https://gh-proxy.org`；`--github-proxy off` = 这次直连。写法错 ⇒ 启动即报错 |
 | `--settings <路径>` | `~/.agentdeck/settings.json` | 这台机器的**设置文件**（见 §3.1）。探针/测试指到临时目录 |
 | `--skills-catalog <url\|path>` | 本仓库 GitHub 上的 `data/catalog/skills.json` | 换一份「本地安装清单」（技能页「从本地清单安装」读的那份 JSON）；给本地路径则不联网 |
 | `--skill-scan-dirs <id=路径,...>` | `~/.claude/skills`、`~/.codex/skills`、`~/.agents/skills` | **夹具专用**：技能页「本机目录里的技能」扫哪几个目录（`claude=/tmp/a,codex=/tmp/b`）。探针靠它把这一段指到 `.cache/layout-probe/` 的夹具——否则判据会依赖跑探针那台机器上恰好装了什么。真实使用永远不带 |

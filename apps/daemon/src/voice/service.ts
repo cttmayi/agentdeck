@@ -2,9 +2,9 @@ import { defaultCaptureFactory, DEFAULT_ENGINE_LOADER } from './defaults.ts'
 import { probeVoiceCapability, type CapabilityDeps, type VoiceCapability } from './capability.ts'
 import {
   ASR_MODELS,
-  DEFAULT_MODEL_BASE_URLS,
   ensureModel,
   findModelByRole,
+  modelBaseUrls,
   modelDirOf,
   modelState,
   type EnsureModelResult,
@@ -36,6 +36,8 @@ import type { VoiceEngine, VoiceEngineLoader, VoiceModelPaths } from './transcri
 export interface VoiceServiceDeps extends CapabilityDeps {
   /** 上游模型地址（可换镜像）。 */
   modelBaseUrl?: string
+  /** GitHub 加速器；只有显式启用时才会加入语音模型的来源链。 */
+  githubProxy?: string | null
   /** 注入 fetch（模型下载；测试绝不联网）。 */
   fetchImpl?: typeof fetch
   /** 注入采集（默认 decibri）。 */
@@ -170,9 +172,9 @@ export class VoiceService {
         const result = await ensureModel({
           asrRoot: this.asrRoot,
           spec,
-          // 给了 `--asr-model-base` 就只用它（钉死）；否则走默认的回退链（代理 → 官方）
+          // 给了 `--asr-model-base` 就只用它（钉死）；否则只受 `--github-proxy` 控制。
           ...(this.deps.modelBaseUrl === undefined
-            ? { baseUrls: DEFAULT_MODEL_BASE_URLS }
+            ? { baseUrls: modelBaseUrls(this.deps.githubProxy) }
             : { baseUrl: this.deps.modelBaseUrl }),
           ...(this.deps.fetchImpl === undefined ? {} : { fetchImpl: this.deps.fetchImpl }),
           onProgress: (done, total) => {

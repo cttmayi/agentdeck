@@ -70,11 +70,12 @@ function loudFrame(samples = 1600): Int16Array {
   return f
 }
 
-/** 假下载源：两个包都"能下成"。 */
-function modelsFetch(): typeof fetch {
+/** 假下载源：两个包都"能下成"，可记录实际请求的地址。 */
+function modelsFetch(requests: string[] = []): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    requests.push(url)
     // ⚠️ 离线那个包的**压缩包名里没有 "offline"**（只有日期），所以按流式那个才有的
     //    "480ms" 来认：按名字猜错的话，这条测试会安静地"下成了另一个包"。
     const file = url.includes('480ms') ? FIXTURE_STREAMING : FIXTURE_OFFLINE
@@ -95,6 +96,10 @@ async function withDaemon<T>(
     /** 模型包"在不在"（默认：都在且都不坏）。 */
     modelsReady?: boolean
     nativeEngineOk?: boolean
+    /** 是否显式启用 GitHub 加速器（等价于 daemon 的 `--github-proxy`）。 */
+    githubProxy?: string
+    /** 记录语音模型实际请求的地址。 */
+    modelRequests?: string[]
   } = {},
 ): Promise<T> {
   const dir = await makeTempDir('voice-api')
@@ -107,11 +112,12 @@ async function withDaemon<T>(
     fsync: false,
     // ★ 语音落点必须在临时目录里（否则会往真实家目录写词表与模型）
     asrRoot: `${dir}/asr`,
+    ...(overrides.githubProxy ? { githubProxy: overrides.githubProxy } : {}),
     voiceCaptureFactory: box.factory,
     voiceEngineLoader: async () => engine,
     // 闸放宽：测试靠手动 stop，不该被空闲计时提前收工
     voiceLimits: { startWaitMs: 60_000, maxRecordMs: 60_000, noSignalMs: 60_000, idleEndMs: 60_000 },
-    voiceFetchImpl: modelsFetch(),
+    voiceFetchImpl: modelsFetch(overrides.modelRequests),
     /**
      * ⚠️ 这两条注入是**必须**的：真探测的结果取决于跑测试这台机器（有没有预编译包、
      *   有没有下过模型）。不注入的话同一份测试在 macOS 上走完流程、在别处"提前
@@ -291,6 +297,49 @@ describe('模型接口', () => {
       // 解出来的目录要能说出来（诊断"文件该放哪儿"）
       assert.ok(models.every((m) => typeof m['dir'] === 'string' && (m['dir'] as string).length > 0))
     })
+  })
+
+  test('★★ 没启用 --github-proxy ⇒ X-ASR 只直连官方 GitHub', async () => {
+    const requests: string[] = []
+    await withDaemon(
+      async ({ url }) => {
+        const { status } = await json(`${url}/api/voice/models/ensure`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+        assert.equal(status, 200)
+        assert.equal(requests.length, 2, '两个模型各下载一次')
+        assert.ok(requests.every((request) => request.startsWith('https://github.com/')))
+        assert.ok(requests.every((request) => !request.includes('gh-proxy')))
+      },
+      { modelRequests: requests },
+    )
+  })
+
+  test('★★ 启用 --github-proxy ⇒ X-ASR 走同一加速器约定', async () => {
+    const requests: string[] = []
+    const proxy = 'https://proxy.example/gh'
+    await withDaemon(
+      async ({ url }) => {
+        const { status } = await json(`${url}/api/voice/models/ensure`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+        assert.equal(status, 200)
+        assert.equal(requests.length, 2)
+        assert.ok(
+          requests.every((request) =>
+            request.startsWith(
+              `${proxy}/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/`,
+            ),
+          ),
+          requests.join('\n'),
+        )
+      },
+      { githubProxy: proxy, modelRequests: requests },
+    )
   })
 })
 

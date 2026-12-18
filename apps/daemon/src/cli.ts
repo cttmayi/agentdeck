@@ -97,9 +97,8 @@ interface CliOptions {
   /**
    * 语音模型的上游基址。
    *
-   * ⚠️ 不给的时候走**内建的回退链**（代理优先 → 官方 release 兜底，见
-   *   `voice/models.ts` 的 `DEFAULT_MODEL_BASE_URLS`）：上游直连实测只有 ~14 KB/s 而
-   *   代理有 ~1 MB/s，且**慢不会报错**，所以慢源必须排在后面。
+   * 不给的时候由 `--github-proxy` 决定是否先走加速器；再次回退官方 GitHub release。
+   * 显式给了这一个参数就只用它、不回落（内网镜像 / 离线包）。
    */
   asrModelBase: string | null
   /** GitHub 加速器（第三方，默认 null = 直连；见 server.ts 的 `DaemonOptions.githubProxy`）。 */
@@ -439,7 +438,7 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         技能正文与支持文件存成真文件放在这里，**改文件就生效**。
       --skills-mine-root <路径> 提炼技能的落点（默认 ~/.agentdeck/skills-mine，D80）。
       --asr-root <路径>    语音（离线口述）的落点（默认 ~/.agentdeck/asr：词表/设置/模型）。
-      --asr-model-base <URL> 语音模型的上游基址（默认走内建回退链：代理 → 官方 release；给了就只用它）。
+      --asr-model-base <URL> 语音模型的上游基址（默认直连官方 release；启用 --github-proxy 后代理优先；给了就只用它）。
                         与安装根物理分离，平台自动 git commit（可回退）。
       --settings <路径>  这台机器的设置文件（默认 ${DEFAULT_SETTINGS_FILE}）。
                         里面放「源与路径」：skillsCatalogUrl / githubToken /
@@ -449,8 +448,8 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         读的那份 JSON）。默认取本仓库 GitHub 上的
                         data/catalog/skills.json（raw 地址，**跟随 --github-proxy**）；
                         给本地路径则直接读盘、不联网（开发/测试用这个）。
-      --github-proxy [地址] 从 GitHub 装 skill、以及取上面那份清单时走**加速器**
-                        （默认直连）。
+      --github-proxy [地址] 从 GitHub 装 skill、取上面那份清单、下载语音模型时走**加速器**
+                        （默认直连；语音模型仅在启用时加入代理来源，仍可回退官方 release）。
                         ⚠️ 它是**第三方**：能看也能改转发过来的内容，所以默认不用、
                         只在显式指定时启用；凭证**不会**交给它。
                         **不带地址就用 https://gh-proxy.org**（裸写这个旗标即可）。
@@ -767,11 +766,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     })
     process.stdout.write(`  日志：${daemonLog.path}（按天切，留 7 天）\n`)
     if (options.githubProxy) {
-      // ★ 必须**大声说**：从这里开始，每一次"从 GitHub 装 skill"都会经过第三方主机，
+      // ★ 必须**大声说**：从这里开始，从 GitHub 装 skill 与下载语音模型都会先经过第三方主机，
       //   而它能看、也能改内容。这种事实不该只写在帮助文本里等人去读。
       process.stdout.write(
         `⚠️ GitHub 加速器已启用：${new URL(options.githubProxy).hostname}\n` +
-          '   从 GitHub 装 skill 的请求都会经过它（第三方，能看也能改内容）；' +
+          '   从 GitHub 装 skill、下载语音模型的请求都会经过它（第三方，能看也能改内容）；' +
           '凭证不会交给它。\n',
       )
     }

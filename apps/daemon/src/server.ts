@@ -626,7 +626,7 @@ export interface DaemonOptions {
   /**
    * GitHub **加速器**基址（`parseGithubProxy` 规范化过的，2026-10）。
    *
-   * 不给 = 直连 GitHub。给 = 每个 GitHub 请求都转给这个第三方主机
+   * 不给 = 直连 GitHub。给 = GitHub 请求（含语音模型 release）都转给这个第三方主机
    * （国内直连不稳时用），代价是**它能看也能改内容**——所以只在命令行
    * 显式指定时才启用，而且**不会**把 `githubToken` 交给它（见 `githubRequestTarget`）。
    */
@@ -1541,6 +1541,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const voice = new VoiceService({
     asrRoot: voiceRoot,
     ...(options.asrModelBase === undefined ? {} : { modelBaseUrl: options.asrModelBase }),
+    ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
     ...(options.voiceCaptureFactory === undefined
       ? {}
       : { captureFactory: options.voiceCaptureFactory }),

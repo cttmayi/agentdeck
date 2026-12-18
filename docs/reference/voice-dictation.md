@@ -278,16 +278,18 @@ idle ──start──▶ recording:waiting-speech ──首个 speech──▶ 
 | 落点 | `~/.agentdeck/asr/`（`--asr-root` 可覆盖）：`settings.json` / `models/<id>/` / `models.lock.json` |
 | 包里是什么 | `encoder` + `decoder` + `joiner` + `tokens.txt`（transducer 四件套），上游发 `.tar.bz2` |
 | 校验 | 解包成功时记下**每个文件的精确字节数** + `tokens.txt` 的 sha256；之后逐项比 |
-| 上游 | **代理优先**（`gh-proxy.org`）→ **官方 GitHub release** 兜底；`--asr-model-base` 给了就**只用它、不回落** |
+| 上游 | 默认**直连官方 GitHub release**；启用 `--github-proxy` 后**代理优先、官方兜底**；`--asr-model-base` 给了就**只用它、不回落** |
 | 平台 | macOS（Apple Silicon / Intel）、Linux（x64 / arm64）、Windows（x64 / arm64 / ia32）——sherpa 的预编译覆盖这些 |
 | 总量 | 两个包合计约 **258 MiB**（首次下载一次，之后全离线） |
 
-**为什么顺序是"代理优先"**（与旧实现相反，实测换来的）：
+**加速器由 `--github-proxy` 控制**：
 
+- 没给旗标或给 `off` ⇒ 只请求官方 GitHub，不把语音模型下载交给第三方；
+- 显式启用后 ⇒ 先走加速器，失败再回退官方 release；
 - 本机直连 `github.com` 的 release 资源只有 **~14 KB/s**（163 MiB 要爬三个多小时）；
 - 同一个包走 `gh-proxy` 有 **~1 MB/s**（两分半）；
 - ⚠️ 关键：慢**不会报错**，它只是一直慢慢爬 ⇒ "等它自己失败再回落"永远等不到。
-  所以慢源必须排在后面，而不是当作首选。
+  所以启用加速器后要把代理排在前面。
 
 **为什么用精确字节数而不是 sha256**：encoder 有 155 MiB，每次开机算一遍哈希是几百毫秒的
 纯浪费；而精确字节数能抓住"截断 / 半途覆盖"。`tokens.txt` 只有 58 KB，它的哈希照算——词表换
