@@ -38,10 +38,13 @@ export type RunKind = z.infer<typeof RunKind>
 
 /** Run 的触发来源。 */
 export const RunTrigger = z.enum([
-  'assignment', // 指派 issue
+  'assignment', // 在任务页提交或继续一条任务
   'mention', // 评论里 @
   'chat', // 对话
   'schedule', // 定时
+  'workflow', // 编排节点
+  'api', // 外部 HTTP 接口
+  'internal', // 平台内部的整理 / 维护任务
   'third_party', // 第三方查询取回
   'verdict_action', // 上一步判决触发的动作派生
 ])

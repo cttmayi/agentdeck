@@ -3,19 +3,21 @@
   import ListPane from '../components/ListPane.svelte'
   import ListGroupHead from '../components/ListGroupHead.svelte'
   import { defaultGroupOpen, RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
-import ListRow from '../components/ListRow.svelte'
+  import ListRow from '../components/ListRow.svelte'
   import MainArea from '../components/MainArea.svelte'
-  import {
-    readApi,
-    type RunMessage,
-    type RunSummary,
-    type WorkDirFile,
-    type WorkDirListing,
-  } from '../lib/api.ts'
-  import { renderMarkdown } from '../lib/markdown.ts'
-  import { markdownHtmlMode } from '../lib/markdown-html.ts'
+  import { readApi } from '../lib/api.ts'
   import { paneResize } from '../lib/pane-resize.ts'
-    import { agents, identity, issues, issuesState, loadIssues, loadRuns, runs, deleteTask, loadSkills } from '../lib/stores.ts'
+  import {
+    agents,
+    identity,
+    issues,
+    issuesState,
+    loadIssues,
+    loadRuns,
+    runs,
+    deleteTask,
+    loadSkills,
+  } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { leaveCreate } from '../lib/leave-create.ts'
   import { creating, goCreate, selectedIssueId, showToast } from '../lib/view.ts'
@@ -25,11 +27,8 @@ import ListRow from '../components/ListRow.svelte'
   import { taskDeleteConfirmMessage } from '../lib/task-delete-confirm.ts'
   import type { DeletePreview } from '../lib/delete-preview.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
-  import { isTerminalRunStatus, runStatusClass, runStatusKey } from '../lib/run-status.ts'
-  import { finalResultText } from '../lib/final-output.ts'
   import {
     PIPELINE_COLUMNS as COLUMNS,
-    formatRunStamp,
     runsForIssue,
     stageOf,
     stageShortId,
@@ -37,26 +36,26 @@ import ListRow from '../components/ListRow.svelte'
   import { groupTasks } from '../lib/task-groups.ts'
   import { workflowRunList as workflowRuns, loadWorkflowRuns } from '../lib/workflows.ts'
   import { cancelRun, followUpTask, setIssueAbandoned } from '../lib/tasks.ts'
-  import RunLog from '../components/RunLog.svelte'
   import { t, tx } from '../lib/i18n.ts'
-  import type { WebTextId } from '@agentdeck/i18n'
   import NewTaskForm from '../components/NewTaskForm.svelte'
   import WorkDirTree from '../components/WorkDirTree.svelte'
-  import { FoldSection } from '@agentdeck/ui/components'
+  import TaskRunTurn from '../components/TaskRunTurn.svelte'
+  import { ChatComposer } from '@agentdeck/ui/components'
+  import { hasRunningExecute, latestRunWithWorkDir } from '../lib/task-run.ts'
 
   /**
    * 任务清单 + 任务详情。
    *
    * ══════════════════════════════════════════════════════════════════
-   * 跑完之后是「最后结果」，不是「实时输出」
+   * 一条任务 = 一段连续的智能体时间线
    * ══════════════════════════════════════════════════════════════════
    *
-   * 执行中要的是"它现在在干什么"（原始日志、按 seq 追加）；跑完之后要的是
-   * "它做成了什么"——那是**结论**，不是流水。同一块地方在两种状态下显示同一种
-   * 东西，等于让使用者自己从几十条工具调用里翻出最后那段话。
+   * 主区不再把 run 收进「执行记录」再逐条切换。每一轮 run 都是一轮对话：
+   * 用户输入靠右，执行智能体靠左；身份、来源、工具数、耗时和过程入口集中在
+   * 回复的元信息行。
    *
-   * 所以跑完切成左右两栏：左边是最后那段产出（按 Markdown 渲染，图也显示出来），
-   * 右边是工作目录里的文件（产出就在那儿，可以直接点开）。原始日志仍然可翻。
+   * 运行中直接展开实时日志；跑完后只显示最后那段人读产出，完整过程留在
+   * 「查看过程」弹窗里。右侧继续保留工作目录文件，底部与聊天页共用输入条。
    *
    * ══════════════════════════════════════════════════════════════════
    * 两种视图各有各的用途，都要有（FR-ISSUE-04）
@@ -65,8 +64,8 @@ import ListRow from '../components/ListRow.svelte'
    * 列表适合"找一条具体的任务"，看板适合"看整体堆在哪里"。只留一个会逼着
    * 使用者用错误的工具回答其中一半的问题。
    *
-   * 执行记录与实时日志放在**任务详情**里，而不是单独一栏——执行属于某个
-   * 任务，"我在看哪个任务的执行"这个问题本来就不该由使用者自己拼。
+   * 多轮执行仍属于同一条任务，所以它们排在同一条时间线上，而不是拆成两张
+   * 互相对不上的表。
    */
   /**
    * ★ 第一个参数是**整条 issue**，不是 id（D47）：阶段里多了一档「已放弃」，
@@ -377,102 +376,57 @@ import ListRow from '../components/ListRow.svelte'
   }
 
   // ── 任务详情 ──
-
-  let activeRun: RunSummary | null = null
-  /**
-   * ★ D317：工作目录那一栏的重取开关（它进 `WorkDirTree` 的 `reloadKey`）。
-   *
-   * 为什么需要：那一栏**只认 `reloadKey`**（`WorkDirTree` 一句 `if (reloadKey !== loadedKey) reset()`），
-   * 而任务页传的是 `activeRun.runId`——run id 跑完不变 ⇒ agent 写进目录的产出永远看不到
-   * （使用者："运行完毕没有刷新"）。聊天页早就是这个写法（`filesTick` / `reloadTick`），
-   * 这里补齐：**跑完自动加一**（`RunLog` 的 `onterminal`）+ 栏头一颗「刷新」。
-   */
   let filesTick = 0
-  /*
-   * ⚠️ D333：这里原来有一个 `canOptimizeSkill`——任务栏头那颗「沉淀技能」什么时候能点
-   *   （"这条 run 跑完了"）。沉淀退场、那颗按钮也删了 ⇒ 派生值没有读者，一并删；
-   *   任务栏头现在只剩「删除任务」一颗（D327 之后"收进…"都在各自的候选卡片上）。
-   */
-  // ── 最后结果（跑完之后）──
-  /** 这次执行的最后一段产出（最后一条 text 消息）。 */
-  let finalOutput = ''
-  let finalOutputFor: string | null = null
-  let showRawLog = false
+  let filesCount = 0
+  let messageInput = ''
+  let sending = false
+  let sendError = ''
+  let runError = ''
+  let decideError = ''
 
-  $: activeIsTerminal =
-    activeRun !== null && isTerminalRunStatus(activeRun.status)
+  $: dirRunId = latestRunWithWorkDir(issueRuns)
+  $: runningExecute = hasRunningExecute(issueRuns)
+  $: lastExecuteRun = issueRuns.filter((run) => run.kind === 'execute').at(-1) ?? null
+
+  let activeTaskId: string | null = null
+  $: if (($selectedIssueId ?? null) !== activeTaskId) {
+    activeTaskId = $selectedIssueId ?? null
+    messageInput = ''
+    sendError = ''
+    runError = ''
+    decideError = ''
+    filesTick = 0
+  }
+
   /**
-   * ★ D69.12：日志视图（正在跑 / 点「看完整日志」）。此时详情栏切成 flex
-   *   纵向布局：日志 `flex:1` 精确填满剩余空间、内部滚动——外置滚动条消失。
-   *   结果视图（terminal 且没切日志）保持原来的整栏滚动 + sticky 裁决条。
+   * 时间线默认贴底；用户滚上去之后不再抢滚动位置。
+   *
+   * 与聊天页同一条判据：离底 ≤ 8px 才算贴底。实时日志、终态产出和文件树
+   * 都是异步长出来的，所以同时看 DOM 内容变化和容器尺寸变化。
    */
-  $: logMode = activeRun !== null && !(activeIsTerminal && !showRawLog)
-
-  async function loadResult(run: RunSummary): Promise<void> {
-    // 最后一段 text 就是"产出"。取最后一条而不是拼接：中间那些
-    // "我先看一下目录" 之类的过程话不属于结论。
-    try {
-      const out = await readApi<{ messages: RunMessage[] }>(`/api/runs/${run.runId}/messages`)
-      const texts = (out.messages ?? []).filter((m) => m.type === 'text' && m.content.trim() !== '')
-      finalOutput = texts.length > 0 ? texts[texts.length - 1]!.content : ''
-    } catch {
-      finalOutput = ''
+  function followedTimeline(node: HTMLElement): { destroy(): void } {
+    let stick = true
+    const follow = (): void => {
+      if (!stick) return
+      const bottom = node.scrollHeight - node.clientHeight
+      if (bottom - node.scrollTop > 1) node.scrollTop = bottom
     }
-    finalOutputFor = run.runId
-  }
-
-
-  /** 工作目录里的相对路径 → 能取的地址（Markdown 里的图片靠它显示）。 */
-  function resolveAsset(href: string, runId: string): string | null {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return href // 外部绝对地址
-    return `/api/runs/${runId}/file?path=${encodeURIComponent(href)}`
-  }
-
-  /**
-   * 「最后结果」要显示的文字。
-   *
-   * ★ 判决围栏（`<<<ALPHA_VERDICT>>>` … `<<<END_ALPHA_VERDICT>>>`）是**机器读的**
-   *   标记。它们现在**不再由平台产生**（判决契约随审核 run 退场，D125），但**老
-   *   记录的正文里还留着**——那段围栏与 JSON 在人看的地方只是噪音，看起来还像
-   *   "平台没处理"（使用者的原话：显示 `<<<ALPHA_VERDICT>>>` 不优美）。
-   *
-   *   所以无条件剥掉：`stripVerdictBlocks` 在没有围栏时原样返回，代价是零。
-   */
-  $: resultText =
-    activeRun === null || finalOutputFor !== activeRun.runId
-      ? ''
-      : finalResultText(finalOutput, true)
-
-  $: renderedResult =
-    resultText !== ''
-      ? renderMarkdown(resultText, {
-        html: $markdownHtmlMode, resolveAsset: (href) => resolveAsset(href, activeRun!.runId) })
-      : ''
-
-  /*
-   * ⚠️ 2026-11（D125）：这里原来是 `verdicts` / `verdictsFor`——这条 run 的判决
-   *   列表（`GET /api/runs/:id/verdicts`，模型判的 + 人工裁决追加的）。判决退场
-   *   ⇒ 不取、不画。
-   */
-
-  // ══════════════════════════════════════════════════════════════════
-  // ★ 打开详情时必须走 `selectRun()`，而不是只赋一个 `activeRun`
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // 原来这里只写 `activeRun = issueRuns[0]`。于是从列表点开一个任务时，
-  // **没有人去取它的结果与文件**——那些是在 `selectRun()` 里做的。表现是
-  // 右边结果区一直停在骨架屏，直到你手点一下 run 标签或按刷新。
-  //
-  // 这个 bug 是"量尺寸"量出来的：打桩渲染后测到结果区高度只有 73px、
-  // 文件列表 0 项 —— 肉眼扫一眼截图很可能看不出来（骨架屏也是灰条）。
-  // ★ `issueRuns` 现在是**时间线（最早的在前）**，所以"最新的那一条"是最后一个。
-  //   原来取 `[0]` 是对的（那时数组是倒序），顺序改成升序之后必须跟着改——
-  //   否则点开任务会默认停在**最早**那次执行上。
-  const newestRun = (list: RunSummary[]): RunSummary | null => list[list.length - 1] ?? null
-
-  $: if (issueRuns.length > 0 && (!activeRun || !issueRuns.some((r) => r.runId === activeRun!.runId))) {
-    const target = newestRun(issueRuns)
-    if (target) void selectRun(target)
+    const onScroll = (): void => {
+      stick = node.scrollHeight - node.scrollTop - node.clientHeight <= 8
+    }
+    const mutations = new MutationObserver(follow)
+    const resize = new ResizeObserver(follow)
+    mutations.observe(node, { childList: true, subtree: true, characterData: true })
+    resize.observe(node)
+    node.addEventListener('scroll', onScroll, { passive: true })
+    follow()
+    return {
+      destroy() {
+        mutations.disconnect()
+        resize.disconnect()
+        node.removeEventListener('scroll', onScroll)
+      },
+    }
   }
 
   async function cancel(runId: string): Promise<void> {
@@ -490,6 +444,7 @@ import ListRow from '../components/ListRow.svelte'
     //   结束、网络断了）时是一个 **unhandled rejection**——界面上**什么都不发生**，
     //   使用者只会觉得"点了没反应"，然后反复点。同一页的删除（`removeTask`）和
     //   聊天页的停止（`Chat.svelte` 的 `stop()`）都是带 catch 的。
+    runError = ''
     const result = await cancelRun(runId)
     runError = result.ok ? (result.warning ?? '') : result.error
   }
@@ -512,72 +467,13 @@ import ListRow from '../components/ListRow.svelte'
   //   拒"，或者更糟的"点了通过、看板一动不动"（判决落在一个阶段推导不看的地方）。
   $: abandonSupported = ($identity?.capabilities ?? []).includes('issue-abandon')
 
-  /**
-   * 整块「这条任务怎么办」给不给。
-   *
-   * ★ 为什么是"只要选中了就给"，而不是某个按钮的条件：两个按钮的可用条件不同
-   *   ——「反馈」要有一次**跑完**的执行可以接（`feedbackReady`），「放弃」什么
-   *   都不需要（它是"我不想管了"，与跑到哪一步无关）。用任何一个当整块的开关，
-   *   都会让另一个在它**本该可用**的时候消失。
-   */
-  $: canDecide = selected !== null
-
   /** 这条任务是不是已经放弃了。 */
   $: isAbandoned = selected?.status === 'cancelled'
 
   /** 放弃 / 恢复要不要给（旧 daemon 没有这两条路由 ⇒ 不给，免得点了 404）。 */
   $: canAbandon = abandonSupported && selected !== null
 
-  /**
-   * 「反馈」能不能点：要有一次**跑完**的执行。
-   *
-   * 因为它就是"接着上次说"——`resumeFromRunId` 要指向一条已经结束的执行。
-   * 指向一条**正在跑**的 run 是没意义的（那次会话还没落定，没有 sessionId 可
-   * 恢复），而同一工作目录的并发本来也会被串行化，于是那条反馈会静悄悄地排在
-   * 后面，看起来像没生效。
-   */
-  $: feedbackReady =
-    lastExecuteRun !== null && isTerminalRunStatus(lastExecuteRun.status)
-
-  let humanReason = ''
-  /** 哪个按钮正在跑（`null` = 都闲着）。三个动作共用一个"忙"状态。 */
-  let deciding: 'feedback' | 'abandon' | 'recover' | null = null
-  let decideError = ''
-  /** run 操作的错误（现在只有「取消这次执行」）。显示在 run 详情区里。 */
-  let runError = ''
-
-  /**
-   * ②「反馈」——把上面那段话发回给执行者重做。
-   *
-   * ★ 它就是原来的「发送并继续」（`sendFollowUp`），D47 把两者合并了：**没有
-   *   任何额外的记录动作**——派出去的那条新 run 本身就足以让看板离开「等待人
-   *   处理」（新 run 未结束 ⇒ 阶段是「执行中」）。这与"人工裁决"那条路的区别
-   *   是刻意的：那边要的是**结论**（只能靠记录表达），这边要的是**干活**。
-   *
-   * 理由**必填**：这段文字就是执行者拿到的依据，一句"不行"没法干活。
-   */
-  async function feedback(): Promise<void> {
-    if (deciding !== null || !feedbackReady) return
-    const message = humanReason.trim()
-    if (message === '') {
-      // ★ 在界面这一层就说，不要等 daemon 回 400——让使用者白等一次往返没有
-      //   意义。但**权威不在这里**：这条规则的本体是"反馈必须说清要改什么"，
-      //   它写在这句话本身（`tasks.needReasonForFeedback` 的词条）和这段注释里，
-      //   而不是某个 schema 里——因为「反馈」**不落记录**，没有 schema 可挂。
-      decideError = tx('tasks.needReasonForFeedback')
-      return
-    }
-    deciding = 'feedback'
-    decideError = ''
-    try {
-      decideError = (await sendFollowUp(message)) ?? ''
-      humanReason = ''
-    } catch (err) {
-      decideError = err instanceof Error ? err.message : String(err)
-    } finally {
-      deciding = null
-    }
-  }
+  let deciding: 'abandon' | 'recover' | null = null
 
   /**
    * ③「放弃」/「恢复」——改 issue 的状态（D47）。
@@ -608,9 +504,6 @@ import ListRow from '../components/ListRow.svelte'
         decideError = result.error
         return
       }
-      // ★ 放弃之后这块只剩「恢复」按钮，所以把理由框里的内容清掉——留着它会
-      //   让人以为恢复之后还会接着用那段文字（不会，恢复只是把状态改回来）。
-      if (abandon) humanReason = ''
       decideError = result.warning ?? ''
     } catch (err) {
       decideError = err instanceof Error ? err.message : String(err)
@@ -675,17 +568,6 @@ import ListRow from '../components/ListRow.svelte'
     selectedIssueId.set(issueId)
   }
 
-  async function selectRun(run: RunSummary): Promise<void> {
-    activeRun = run
-    showRawLog = false
-    finalOutput = ''
-    finalOutputFor = null
-    // 工作目录那一栏的状态现在住在 `WorkDirTree` 里，换 run 时由 `reloadKey`
-    // 触发它自己清空重取——这里不再需要手动重置六个变量。
-    // 跑完的才去取结果；还在跑的时候右边是实时日志，没必要多拉一次
-    if (isTerminalRunStatus(run.status)) await loadResult(run)
-  }
-
   // ── 接着沟通（在同一任务上继续）──
   /**
    * ══════════════════════════════════════════════════════════════════
@@ -706,14 +588,6 @@ import ListRow from '../components/ListRow.svelte'
    * 恢复是**尽力而为**：CLI 可能拒绝（换了版本、会话过期），那时它会在日志里
    * 说明"恢复被拒、本次将没有上文"，而不是假装恢复成功。
    */
-  /**
-   * 这个任务上**最新的一次执行**——接着沟通就是接在它后面。
-   *
-   * ⚠️ 时间线是升序的，所以最新的在**末尾**（原来 `find` 能拿到是因为当时
-   *    数组倒序——顺序一改，`find` 就变成"最早那次"，接着沟通会接错）。
-   */
-  $: lastExecuteRun = issueRuns.filter((r) => r.kind === 'execute').at(-1) ?? null
-
   /**
    * ★ D47：把这段话发回给执行者重做 —— 这就是「反馈」按钮，也就是原来那个
    *   「发送并继续」。两者是**同一件事**，所以合并成了一个（使用者的话：
@@ -749,21 +623,26 @@ import ListRow from '../components/ListRow.svelte'
       resumeFromRunId: lastExecuteRun.runId,
     })
     if (!result.ok) throw new Error(result.error)
-    // 立刻切到新那条 run：使用者刚说了话，想看的是它的实时输出
-    const created = $runs.find((r) => r.runId === result.value.runId)
-    if (created) await selectRun(created)
     return result.warning
+  }
+
+  async function sendMessage(): Promise<void> {
+    const message = messageInput.trim()
+    if (message === '' || sending || runningExecute || isAbandoned || !lastExecuteRun) return
+    sending = true
+    sendError = ''
+    try {
+      sendError = (await sendFollowUp(message)) ?? ''
+      messageInput = ''
+    } catch (err) {
+      sendError = err instanceof Error ? err.message : String(err)
+    } finally {
+      sending = false
+    }
   }
 
   async function refresh(): Promise<void> {
     await Promise.all([loadIssues(), loadRuns()])
-    if (!activeRun) return
-    // 刷新后 activeRun 可能是**旧对象**（`$runs` 换了引用，但这个变量还指着
-    // 上一份），状态可能已经从"进行中"变成"跑完了" —— 所以按 runId 取最新的
-    // 那一份，否则"跑完切到结果视图"这个切换永远不会发生。
-    const fresh = $runs.find((r) => r.runId === activeRun!.runId) ?? activeRun
-    activeRun = fresh
-    if (isTerminalRunStatus(fresh.status)) await loadResult(fresh)
   }
 </script>
 
@@ -1091,9 +970,7 @@ import ListRow from '../components/ListRow.svelte'
         ? 'wf-run-body'
         : $creating
           ? 'create-body'
-          : logMode
-            ? 'detail-scroll log-mode'
-            : 'detail-scroll'}
+          : 'task-chat-body'}
     >
       {#snippet sub()}
         {#if $creating}
@@ -1146,11 +1023,33 @@ import ListRow from '../components/ListRow.svelte'
           -->
           <!--
             ★ 分批第 265 批（使用者："任务页也一样，需要有『沉淀技能』和『删除任务』2 个按钮"）：
-            栏头这一排当时是两格（沉淀技能&智能体 / 删除任务）；D333 沉淀退场后只剩
-            删除任务这一颗（样式仍在 `app.css` 的 `.detail-head .detail-actions`，一处定义）。
+            栏头这一排后来改为「放弃/恢复」+「删除任务」两格；底部旧的人工裁决条退场后，
+            放弃/恢复也保留在栏头，避免任务页失去这个出口。
             ⚠️ 「删除任务」原来**只在列表行右侧**有个 ×：选中一个任务之后想删它，得先回列表
               找到那一行。同一个动作现在两处都有，用的是同一个 `removeTask`（含确认框）。
           -->
+          {#if canAbandon}
+            <button
+              type="button"
+              class:btn--primary={isAbandoned}
+              class:btn--danger={!isAbandoned}
+              class="btn"
+              data-task-abandon
+              disabled={deciding !== null}
+              title={isAbandoned
+                ? $t('tasks.abandonNote')
+                : $t('tasks.decideAbandonHint')}
+              onclick={() => void setAbandoned(!isAbandoned)}
+            >
+              {deciding === 'abandon'
+                ? $t('tasks.decideAbandoning')
+                : deciding === 'recover'
+                  ? $t('tasks.decideRecovering')
+                  : isAbandoned
+                    ? $t('tasks.decideRecover')
+                    : $t('tasks.decideAbandon')}
+            </button>
+          {/if}
           <button
             type="button"
             class="btn btn--danger"
@@ -1195,307 +1094,94 @@ import ListRow from '../components/ListRow.svelte'
           </WorkflowRunView>
         {:else if selected}
           {#key selected.id}
+            <div class="task-chat-split">
+              <div class="task-chat-main" data-task-timeline use:followedTimeline>
+                {#if issueRuns.length === 0}
+                  <div class="empty task-empty">
+                    <strong>{$t('tasks.neverRunTitle')}</strong>
+                    {$t('tasks.neverRunHint')}
+                  </div>
+                  {#if selected.description}
+                    <section class="task-description" data-task-description>
+                      <h4>{$t('tasks.descriptionHeading')}</h4>
+                      <p>{selected.description}</p>
+                    </section>
+                  {/if}
+                {:else}
+                  {#each issueRuns as run (run.runId)}
+                    <TaskRunTurn
+                      {run}
+                      agentName={agentName(run.agentId)}
+                      onstop={cancel}
+                      onterminal={() => {
+                        filesTick += 1
+                        void refresh()
+                      }}
+                    />
+                  {/each}
+                {/if}
 
-  <!--
-    「这一次是谁审的」那一块**整块删掉了**（2026-11，使用者："任务里面，不需要显示
-    「这次由谁审」…"）：标题 + 两种显示（没审核者的长解释、有审核者的名字+来源）都不画。
-    审核行为不受影响（reviewer 仍随 run 记录，这里只是详情页不再说）。
-    ⚠️ 这里原来写成**两个叠在一起的注释**（第二个开始在第一个里面，靠内层的结束符号
-       提前收尾）——能渲染，但"注释从哪里开始到哪里结束"肉眼看不出来，
-       D365 的判据就是为这类形状加的：现在合成一个。
-  -->
+                {#if isAbandoned}
+                  <div class="task-banner" data-task-abandoned>
+                    <span>{$t('tasks.abandonNote')}</span>
+                  </div>
+                {/if}
 
-  <section class="drawer-section">
-    <h3>{$t('tasks.runsHeading')} <span class="faint fs-xs">（{issueRuns.length}）</span></h3>
-
-    {#if issueRuns.length === 0}
-      <div class="empty">
-        <strong>{$t('tasks.neverRunTitle')}</strong>
-        {$t('tasks.neverRunHint')}
-      </div>
-    {:else}
-      <div class="run-tabs">
-        {#each issueRuns as run (run.runId)}
-          <button
-            type="button"
-            class="run-tab"
-            class:active={activeRun?.runId === run.runId}
-            onclick={() => selectRun(run)}
-          >
-            <span class="badge {runStatusClass(run.status)}"
-              >{$t(runStatusKey(run.status))}</span
-            >
-            <!-- ★ 类型与时间必须显示：只给状态和 runId 的话，使用者**看不出
-                 哪个先哪个后**——他只能凭感觉，于是会觉得"顺序不对"。 -->
-            <span class="fs-xs">{run.kind === 'review' ? $t('tasks.kindReview') : $t('tasks.kindExecute')}</span>
-            <span class="mono faint fs-xs" title={new Date(run.queuedAt).toLocaleString()}>
-              {formatRunStamp(run.queuedAt)}
-            </span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </section>
-
-  {#if selected.description}
-    <!-- ★ D69.9：描述是**任务原文**（可能很长）——跑过之后默认折叠（首行标题行
-         常驻），未跑的任务展开它（那是唯一的正文）。 -->
-    <FoldSection title={$t('tasks.descriptionHeading')} open={issueRuns.length === 0}>
-      <p class="hint" style="white-space:pre-wrap">{selected.description}</p>
-    </FoldSection>
-  {/if}
-
-  {#if activeRun}
-    <section class="drawer-section run-section">
-      <h3>
-        {activeIsTerminal && !showRawLog ? $t('tasks.finalResult') : $t('tasks.rawLog')}
-        <span class="faint fs-xs mono"
-          >{$t('tasks.runIdLabel', { id: activeRun.runId.slice(-8) })}</span
-        >
-        {#if activeIsTerminal}
-          <!-- 跑完之后默认给结论；原始流水仍然一条不少，按需翻 -->
-          <button
-            type="button"
-            class="btn btn--ghost btn--sm"
-            style="margin-left:var(--sp-3)"
-            onclick={() => (showRawLog = !showRawLog)}
-          >
-            {showRawLog ? $t('tasks.showFinalResult') : $t('tasks.showRawLog')}
-          </button>
-        {:else}
-          <!--
-            ★ 2026-10（使用者要求重排）：「取消这次执行」从日志区底部的独立按钮
-              挪进 run 的头部工具栏——它操作的就是**这条 run**，放在 run 自己的
-              标题行（紧挨 run id）语义才对得上，而且只在这条 run 还能停的时候
-              出现：跑完（completed/failed/cancelled）按钮随之消失，不再留一个
-              永远灰着的占位（原来那个按钮正是这样：run 结束后照常显示、永久
-              disabled，且没有任何"为什么灰"的说明——违背按钮置灰必须写出来的
-              那条纪律）。
-
-              ⚠️ 终态切换按钮（上面）与停止按钮**互斥**出现：前者只在跑完显示，
-              后者只在跑着显示，所以两个按钮不会同排。可取消 = 非终态（queued /
-              dispatched / waiting_local_directory / running / deferred），与
-              daemon 的 `executor.cancel()` 覆盖的范围一致；deferred 点取消可能
-              409（它还没被调度），这是既有行为，不在这里展开。
-          -->
-          <button
-            type="button"
-            class="btn btn--danger btn--sm"
-            style="margin-left:var(--sp-3)"
-            onclick={() => cancel(activeRun!.runId)}
-          >
-            {$t('tasks.cancelRun')}
-          </button>
-        {/if}
-      </h3>
-
-      <!-- ★ 取消失败要看得见：按钮就在上面一行，错误紧跟其后（触发它的地方） -->
-      {#if runError}
-        <p class="notice bad">{runError}</p>
-      {/if}
-
-      {#if activeIsTerminal && !showRawLog}
-        <!-- ══════════ 最后结果：左结论 / 右产出文件 ══════════ -->
-        <div class="result-grid">
-          <div class="result-main">
-            {#if renderedResult}
-              <article class="markdown">{@html renderedResult}</article>
-            {:else if finalOutputFor === activeRun.runId && finalOutput !== '' && resultText === ''}
-              <!--
-                ⚠️ D428：这个分支原来给"正文剥完只剩判决块"那种情形单独说一句话
-                  （`tasks.verdictOnly` / `verdictOnlyHint`）。审核 / 判决 2026-11 已整条
-                  退场（D122–D129）⇒ 这条路不可能再发生，分支与两个词条一起删。万一真剥空了，
-                  落到下面那个"没有留下文字产出"的空态（它对现在这套 run 是**准确**的）。
-              -->
-              <div class="empty">
-                <strong>{$t('tasks.noTextOutput')}</strong>
-                {$t('tasks.noTextOutputHint')}
+                {#if sendError !== ''}
+                  <p class="notice bad" data-task-send-error>{sendError}</p>
+                {/if}
+                {#if runError !== ''}
+                  <p class="notice bad" data-task-run-error>{runError}</p>
+                {/if}
+                {#if decideError !== ''}
+                  <p class="notice bad" data-task-decide-error>{decideError}</p>
+                {/if}
               </div>
-            {:else if finalOutputFor === activeRun.runId && finalOutput === ''}
-              <div class="empty">
-                <strong>{$t('tasks.noTextOutput')}</strong>
-                {$t('tasks.noTextOutputHint')}
-              </div>
-            {:else}
-              <div class="skeleton skeleton--block"></div>
-            {/if}
-          </div>
 
-          <aside class="result-files">
-            <div class="col-head">
-              <h4>{$t('files.heading')}</h4>
-              <button
-                type="button"
-                class="btn btn--ghost btn--sm"
-                data-files-refresh
-                onclick={() => (filesTick += 1)}
-              >
-                {$t('files.refresh')}
-              </button>
-            </div>
-            <!--
-              工作目录那一栏现在与聊天**共用**一个组件（`WorkDirTree.svelte`）：
-              两处的差别只有"问谁"——这里按某次执行的目录问。判据（排序、注入物
-              弱化、一次一层、取不到时说什么）都在那一个组件里，见它的注释。
-            -->
-            <WorkDirTree
-              base={`/api/runs/${activeRun.runId}`}
-              reloadKey={[activeRun.runId, String(filesTick)].join('\u0000')}
-            />
-          </aside>
-        </div>
-      {:else}
-        <!-- ⚠️ 这里曾经传 `since={activeRun.lastSeq}`，而那个字段是"库里已有的最后
-             一条消息的序号"。`since` 的语义是"跳过它及之前的一切"，于是打开一条
-             已经跑完的任务时全部历史都被跳过 —— 日志空的，agent 的最后产出看不到。
-             订阅游标现在由 RunLog 自己持有，父组件没有机会传错。 -->
-        <RunLog
-          runId={activeRun.runId}
-          onterminal={() => {
-            // ★ D317：这一轮多半刚把产出写进工作目录 ⇒ 那一栏顺手重取一次
-            //    （与聊天页 `RunLog` 的 `onterminal` 同一个写法、同一个理由）
-            filesTick += 1
-            void refresh()
-          }}
-          fill
-        />
-      {/if}
-
-      {#if !logMode}
-      <!--
-        ⚠️ 2026-11（D125）：这里原来是**判决卡**——这条 run 的每条判决一张卡片
-        （结论徽标 + 理由码 + 置信度/人工标记 + 证据明细 + 升级原因）。
-        判决退场 ⇒ 整段删。
-
-        ⚠️ 「结论值不翻译、旁边给本地化显示名」那条做法没有过期：**契约值原样
-        显示、旁边再给人话**，谁也不会误会哪个是真的。
-      -->
-
-      <!-- ★ D69.9：元数据（工作目录/类型/耗时）默认折叠；标题行把工作目录
-            放在摘要位——它常常是唯一想确认的那一项 -->
-      <FoldSection title={$t('tasks.metaHeading')} summary={activeRun.workDir ?? ''}>
-        <dl class="meta-grid">
-          <dt>{$t('tasks.workDir')}</dt>
-          <dd class="mono">{activeRun.workDir ?? '—'}</dd>
-          <dt>{$t('tasks.type')}</dt>
-          <dd>{activeRun.kind === 'review' ? $t('tasks.kindReview') : $t('tasks.kindExecute')}</dd>
-          <!-- ⚠️ 2026-11（D125）：`kindReview` 只服务**老记录**——新 run 只有 execute。 -->
-          {#if activeRun.finishedAt}
-            <dt>{$t('tasks.duration')}</dt>
-            <dd>{$t('tasks.seconds', { seconds: ((activeRun.finishedAt - activeRun.queuedAt) / 1000).toFixed(1) })}</dd>
-          {/if}
-        </dl>
-      </FoldSection>
-      {/if}
-
-    </section>
-  {/if}
-
-      <!--
-        ══════════════════════════════════════════════════════════════
-        ★ 人的出路：反馈 / 放弃（D47；D125 之后只剩这两个）
-        ══════════════════════════════════════════════════════════════
-
-        位置：**紧跟在这次 run 的结果区之后**。这里原来放的是「人工裁决」那块面板
-        （D46：通过 / 反馈 / 放弃三个出路），它回答的是"审核说不行，我能不能
-        自己说行"。**判决与人工裁决面板一起退场**（D125）⇒ 「通过」没有了，那块
-        面板只剩下两个**出路**。
-
-        ★ 它同时**取代了原来那个常驻底栏**（「发送并继续」）：D47 把两者合并了
-        ——「反馈」就是「发送并继续」。所以这块必须覆盖底栏原来覆盖的范围，否则
-        "已经跑完的任务再也说不出下一句"。
-
-        开关是 `canDecide`（**只要选中了任务就给**），两个按钮各有自己的可用性：
-
-          · 反馈：要有一次**跑完**的执行可以接（`feedbackReady`），否则置灰 + 说清为什么；
-          · 放弃：只在支持这条路由的 daemon 上给，且放弃后换成「恢复」。
-
-        ⚠️ 开关为什么放宽到"只要选中了任务"：两个按钮的可用条件不同，用其中任何
-           一个当整块的开关，都会让另一个在**本该可用**时消失。最典型的是「放弃」
-           ——一条刚建出来、一次都没跑的、或者**正在跑**的任务，恰恰是最想放弃它的
-           两种情形（建错了 / 在烧 token）。
-
-        两件事在文案里刻意说清了（见 `packages/i18n/src/web/tasks.ts` 里
-        `decide*` 那组注释）：
-          ① 理由**必填**——这段文字就是执行者拿到的依据；
-          ② 「放弃」会**取消正在跑的 run**（这个功能唯一的副作用）。
-      -->
-      {#if canDecide && !logMode}
-        <section class="drawer-section decide-bar">
-          {#if isAbandoned}
-            <!-- 放弃过的任务只给一条出路：恢复。它已经出局了，不该再出现三个
-                 能改流程的按钮——那会让人以为它还在流程里。 -->
-            <p class="faint fs-xs">{$t('tasks.abandonNote')}</p>
-            {#if canAbandon}
-              <button
-                type="button"
-                class="btn btn--primary"
-                disabled={deciding !== null}
-                title={deciding !== null ? $t('common.busyHint') : undefined}
-                onclick={() => setAbandoned(false)}
-              >
-                {deciding === 'recover' ? $t('tasks.decideAbandoning') : $t('tasks.decideRecover')}
-              </button>
-            {/if}
-          {:else}
-            <label class="human-reason">
-              <span class="fs-xs reason-label">{$t('tasks.decideReasonLabel')}</span>
-              <textarea
-                bind:value={humanReason}
-                rows="3"
-                placeholder={$t('tasks.decideReasonPlaceholder')}
-                disabled={deciding !== null}
-                onkeydown={(e) => {
-                  // Ctrl/Cmd+Enter = 反馈。「接着干」是高频动作，不该逼人去够鼠标
-                  //（这条快捷键原来是底栏那个按钮的，合并之后跟着搬过来）。
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') feedback()
-                }}
-              ></textarea>
-            </label>
-
-            <div class="decide-actions">
-              <button
-                type="button"
-                class="btn btn--primary"
-                disabled={deciding !== null || !feedbackReady}
-                title={feedbackReady
-                  ? $t('tasks.decideFeedbackHint')
-                  : $t('tasks.needRunForFeedback')}
-                onclick={feedback}
-              >
-                {deciding === 'feedback'
-                  ? $t('tasks.decideFeedbacking')
-                  : $t('tasks.decideFeedback')}
-              </button>
-              {#if canAbandon}
-                <button
-                  type="button"
-                  class="btn btn--danger"
-                  disabled={deciding !== null}
-                  title={$t('tasks.decideAbandonHint')}
-                  onclick={() => setAbandoned(true)}
-                >
-                  {deciding === 'abandon' ? $t('tasks.decideAbandoning') : $t('tasks.decideAbandon')}
-                </button>
+              {#if dirRunId !== null}
+                <aside class="files-rail" data-files-rail>
+                  <div class="col-head">
+                    <h4>{$t('files.heading')}</h4>
+                    <div class="files-rail-acts">
+                      <button
+                        type="button"
+                        class="btn btn--ghost btn--sm"
+                        data-files-refresh
+                        onclick={() => (filesTick += 1)}
+                      >{$t('files.refresh')}</button>
+                    </div>
+                  </div>
+                  <div class="files-rail-tree">
+                    <WorkDirTree
+                      base={`/api/runs/${dirRunId}`}
+                      reloadKey={[dirRunId, String(filesTick)].join('\u0000')}
+                      bind:count={filesCount}
+                    />
+                  </div>
+                </aside>
               {/if}
             </div>
-
-            <!--
-              ★ 按钮为什么是灰的 —— **必须写出来**，而且要在按钮之外也写一遍：
-                `title` 只有鼠标悬停才看得见，而"按钮是灰的、不知道为什么"
-                正是 D46 那次需求的来源（"没有可点的 UI"）。
-            -->
-            {#if !feedbackReady}
-              <p class="faint fs-xs">{$t('tasks.needRunForFeedback')}</p>
-            {/if}
-          {/if}
-
-          {#if decideError}
-            <div class="notice bad" style="margin-top:var(--sp-2)">{decideError}</div>
-          {/if}
-        </section>
-      {/if}
           {/key}
+        {/if}
+      {/snippet}
+      {#snippet foot()}
+        {#if !$creating && selected && !wfRunForSelected}
+          <ChatComposer
+            bind:value={messageInput}
+            placeholder={$t('tasks.composerPlaceholder')}
+            disabled={sending || runningExecute || isAbandoned || lastExecuteRun === null}
+            sendLabel={sending ? $t('tasks.sending') : $t('chat.send')}
+            sendDisabledTitle={sending || runningExecute
+              ? $t('chat.sendWhileRunning')
+              : isAbandoned
+                ? $t('tasks.sendAbandoned')
+                : lastExecuteRun === null
+                  ? $t('tasks.sendNeedsRun')
+                  : messageInput.trim() === ''
+                    ? $t('tasks.sendEmpty')
+                    : ''}
+            onsend={() => void sendMessage()}
+          />
         {/if}
       {/snippet}
     </MainArea>
@@ -1683,126 +1369,66 @@ import ListRow from '../components/ListRow.svelte'
     border-color: var(--accent);
   }
 
-  /* 跑完之后：左边结论、右边产出文件（D69.9.1 从折叠区挪回——文件是高频项） */
-  .result-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem);
-    gap: var(--sp-4);
-    align-items: start;
-  }
-
-  @media (width < 60rem) {
-    /* 窄屏堆起来：两栏挤在 800px 里两边都不能读 */
-    .result-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-
-  .result-files {
-    border-left: 1px solid var(--line);
-    padding-left: var(--sp-4);
-  }
-
-  /* ★ D317：栏目头那行的间距归 `.col-head`（app.css 一处定义），这里不再给 h4 写 margin */
-
-
-  /*
-    人的三个出路共用那一个输入框（D46 + D47）。
-    
-    ★ `min-width: 0` 不是装饰：这一块在窄屏下是**整宽**的，而宽屏下详情栏只有
-      半栏——不加它，输入框的固有宽度会把这一栏顶出容器（D44 那次实测过：
-      `.field-row` 缺 `min-width:0` 时 950px 的内容撑破了 725px 的栏位）。
-    ★ `box-sizing: border-box` 同理：宽度按容器算，不按内容算。
-  */
-  .human-reason {
-    display: block;
-    margin: var(--sp-3) 0 var(--sp-2);
-    min-width: 0;
-  }
-
-  .human-reason textarea {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    margin-top: var(--sp-1);
-    font-family: inherit;
-    font-size: var(--fs-sm);
-    padding: var(--sp-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
-    color: var(--text);
-    resize: vertical;
-  }
-
-  /* ── 日志视图 = flex 纵向布局（D69.12）：日志吃满剩余空间、内置滚动，
-     **外置滚动条消失**（使用者：点「看完整日志」出现两个滚动条——内置+外置，
-     不该有外置那个）。
-     flex 链：pane-body(flex col, overflow hidden) → .run-section(flex 1, flex col)
-         → RunLog 的 .log-wrap(flex 1, flex col) → .log(flex 1, 内部滚动)。
-     只有日志视图才 flex——结果视图保持整栏滚动 + sticky 裁决条。
-     ⚠️ D69.15 起 pane-body 由 MainArea 渲染（bodyClass 传入 `log-mode`），
-     scoped 样式跨不过组件边界——三个选择器打成 :global 才能命中。 */
-  /*
-   * ★ D287：编排任务这一屏的**栏头由运行画面自己画**（D286），所以正文容器不再吃内距——
-   *   否则页面留白（16/24）会叠在栏头的内距（16/24/12）外面，栏头变成"嵌进去的一块"，
-   *   与任务页里那半个栏头两种高度（使用者："还是不对，高度太高了，这部分没有统一？"）。
-   *   内距交给运行画面自己的两栏网格（`--pad-frame-body`）。
-   */
-  :global(.pane-body.wf-run-body) {
+  :global(.pane-body.task-chat-body) {
     padding: 0;
     overflow: hidden;
   }
 
-  :global(.detail-scroll.log-mode) {
+  .task-chat-split {
     display: flex;
-    flex-direction: column;
+    min-height: 0;
+    height: 100%;
     overflow: hidden;
   }
-  :global(.detail-scroll.log-mode) > * {
-    flex-shrink: 0;
-  }
-  :global(.detail-scroll.log-mode) .run-section {
-    flex: 1 1 0;
+
+  .task-chat-main {
+    flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    margin-bottom: 0;
+    gap: var(--sp-4);
+    padding: var(--pad-frame-body);
   }
 
-  /* ── 人工裁决条（D69.10）：内容超出一屏时**固定在本栏底部**（sticky bottom），
-     「通过 / 反馈 / 放弃」永远够得着；不满一屏时自然跟在正文后面。
-     ⚠️ 实底背景 + 顶边是必须的：内容从条底下滚过时不透字。
-     ⚠️ **不给结果/报告区定高**：它们用自然高度、吃满可用的一屏，裁决条只靠
-     sticky 钉底——固定高低会把可用空间框死或浪费掉。 */
-  .decide-bar {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    background: var(--bg);
-    margin: var(--sp-2) calc(-1 * var(--sp-5)) 0;
-    padding: var(--sp-3) var(--sp-5) var(--sp-4);
-    border-top: 1px solid var(--line);
+  .task-empty {
+    margin: auto 0;
   }
 
-  /* 三个按钮并排。
-     ⚠️ `flex-wrap` 是必需的：窄屏下「通过 / 反馈 / 放弃」加上中文标签会超过
-        详情栏宽度，不换行就会把那一栏顶出容器（与上面 `min-width:0` 是同一类
-        事故，只是这次是按钮而不是输入框）。 */
-  /* D69.13+D69.14：「理由 / 反馈内容」独立加粗（「这条任务怎么办」标题已删，它现在是这块的醒目行） */
-  .human-reason .reason-label {
-    font-weight: 600;
+  .task-description {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: var(--sp-3) var(--sp-4);
+    background: var(--surface);
   }
 
-  .decide-actions {
+  .task-description h4 {
+    margin: 0 0 var(--sp-2);
+  }
+
+  .task-description p {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  .task-banner {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-2);
-    margin-top: var(--sp-2);
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
   }
 
+  :global(.pane-body.wf-run-body) {
+    padding: 0;
+    overflow: hidden;
+  }
   /* ── 流水线看板 ──
      阶段档位：执行中 / 已结束（+ 已放弃，**不是流水线的一站**，见 `PIPELINE_COLUMNS`）。
 
@@ -1907,41 +1533,6 @@ import ListRow from '../components/ListRow.svelte'
     font-size: var(--fs-sm);
     margin-bottom: 2px;
   }
-
-  /* ── 执行记录标签 ── */
-  .run-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-  }
-
-  .run-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-2);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--text-dim);
-    padding: var(--sp-1) var(--sp-3);
-    border-radius: var(--radius-pill);
-  }
-
-  .run-tab.active {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-
-  /* ── 元信息栅格 ── */
-  .meta-grid {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--sp-1) var(--sp-4);
-    margin: 0 0 var(--sp-3);
-    font-size: var(--fs-sm);
-  }
-
-  .meta-grid dt { color: var(--text-faint); }
-  .meta-grid dd { margin: 0; word-break: break-all; }
 
   :global(.btn--ghost.active) {
     background: var(--surface-2);

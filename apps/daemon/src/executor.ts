@@ -37,6 +37,7 @@ import {
   type RunFailure,
   type RunId,
   type RunResult,
+  type RunTrigger,
   type SubmitRunRequest,
   type TokenUsage,
 } from '@agentdeck/protocol'
@@ -366,7 +367,7 @@ export class RunExecutor {
   }
 
   /** 幂等：同一个 `runId` 重复提交只受理一次（FR-BRIDGE-07）。 */
-  async submit(req: SubmitRunRequest): Promise<SubmitOutcome> {
+  async submit(req: SubmitRunRequest, trigger: RunTrigger): Promise<SubmitOutcome> {
     const { store, registry, semaphore } = this.#deps
     const now = this.#now()
 
@@ -437,14 +438,9 @@ export class RunExecutor {
        */
 
       subject: req.subject,
-      /*
-       * ⚠️ 2026-11（D125/S5）：这里原来是
-       *   `req.kind === 'review' ? 'third_party' : 'assignment'`——审核 run 的来源是
-       *   第三方报告。审核 run 退场 ⇒ `kind` 恒为 `'execute'`，三元式的另一支
-       *   **永远走不到**（那种"看起来还有第二条来源"的死分支，正是这个仓库最防的）。
-       *   现在所有 run 都由人/编排/定时任务派活 ⇒ 来源就是 `assignment`。
-       */
-      trigger: 'assignment' as const,
+      // 来源由服务端入口决定并显式传入；这里不再猜，也不接受外部请求体自报。
+      trigger,
+      inputText: req.prompt,
       derivedFrom: (req.derivedFrom ?? null) as Run['derivedFrom'],
       chainDepth: req.chainDepth ?? 0,
       skillRefs: (req.skills ?? []).map((s) => s.ref),

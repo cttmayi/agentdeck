@@ -33,7 +33,7 @@ function setup(options: { createError?: Error; startError?: Error } = {}) {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
     if (path === '/api/issues' && options.createError) throw options.createError
-    if (path === '/api/runs' && options.startError) throw options.startError
+    if (path === '/api/issues/i1/runs' && options.startError) throw options.startError
     if (path === '/api/issues') return issue
     return { ok: true }
   }) as NewTaskRequest
@@ -93,7 +93,7 @@ describe('new task command owns create and start', () => {
       error: 'queue offline',
       warning: null,
     })
-    assert.deepEqual(calls, ['POST /api/issues', 'POST /api/runs'])
+    assert.deepEqual(calls, ['POST /api/issues', 'POST /api/issues/i1/runs'])
     assert.deepEqual(refreshes, ['issues'])
   })
 })

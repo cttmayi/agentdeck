@@ -1146,32 +1146,17 @@ const CHECKS = [
   {
     view: '任务',
     key: 'tasks.headerActions',
-    /**
-     * ★ 分批第 265 批（使用者："按钮风格，任务页也一样，需要有『沉淀技能』和『删除任务』
-     *   2 个按钮。如果其他页有类似风格问题，一起修改了"）。
-     *
-     * 两件事：① 任务栏头**要有那两颗**（删除任务原来只在列表行右侧的 ×，选中之后想删
-     * 还得回列表里找）；② 那一排是**与顶栏同一条工具条**（同轨道、同高、每格同高）
-     * ——"看起来一样"只有浏览器量得出来。
-     */
     label:
-      '★★★ 任务页栏头有「删除任务」这一颗，压在栏头右缘、与顶栏那种格子**同高**（30px）——' +
-      '⚠️ D333：原来这一排是**两颗**（沉淀技能＆智能体 + 删除任务），那时它套在一条轨道上；' +
-      '沉淀那颗退场后只剩一颗，而轨道按设计**只在两颗以上才画**（`app.css` 的' +
-      ' `.detail-head .detail-actions:has(> button + button)`）⇒ 这一颗贴右缘、不套轨道',
+      '★★★ 任务页栏头有「放弃/恢复」和「删除任务」两颗操作，并与顶栏共用同一条工具条' +
+      '（同轨道、同高、每格同高）',
     ok: (v) =>
       v !== null &&
       typeof v === 'object' &&
       v.present === true &&
-      // ⚠️ D333：`hasCrystallize` 那一项删了（那颗按钮与沉淀一起退场）。
+      v.hasAbandon === true &&
       v.hasDelete === true &&
-      /*
-       * ⚠️ 这两个"没有轨道/没有轨道高"是**现在的正确形状**，不是退化：一颗按钮时画轨道反而
-       *   让它离栏头右缘二十多像素（那条判据当年是为"确认入库必须贴右缘"立的）。
-       *   真正要守的是下面 `cellsSame`——那颗按钮的高度仍与顶栏格子同档（30px）。
-       */
-      v.sameTrack === false &&
-      v.sameHeight === false &&
+      v.sameTrack === true &&
+      v.sameHeight === true &&
       v.cellsSame === true,
     show: (v) =>
       v === null || typeof v !== 'object'
@@ -1457,32 +1442,26 @@ const CHECKS = [
   },
   {
     view: '任务',
-    key: 'tasks.foldHeadsAreButtons',
-    label: '★ 折叠区块头部是真按钮 + aria-expanded（D69.9 详情重排）',
+    key: 'tasks.timelinePresent',
+    label: '★ 任务详情主区是聊天式时间线（可滚动），不再回到旧的 run 切换视图',
     ok: (v) => v === true,
   },
   {
     view: '任务',
-    key: 'tasks.neverRunDescOpen',
-    label: '★ 从没跑过的任务：描述默认展开（D69.9 状态驱动：未跑时描述是唯一正文）',
+    key: 'tasks.neverRunDescription',
+    label: '★ 从没跑过的任务：时间线不伪造 run，只显示任务说明',
     ok: (v) => v === true,
   },
   {
     view: '任务',
-    key: 'tasks.foldToggles',
-    label: '★ 点折叠头真的能收起 / 再展开（D69.9 折叠不是摆设）',
+    key: 'tasks.timelineRuns',
+    label: '★ 有 run 的任务：每轮都有输入与元信息，终态轮次有「查看过程」入口',
     ok: (v) => v === true,
   },
   {
     view: '任务',
-    key: 'tasks.decideBarSticky',
-    label: '★ 裁决条 sticky 钉在详情栏底部（D69.10：超一屏也永远够得着通过/反馈/放弃；D69.14 起标题「这条任务怎么办」已删）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '任务',
-    key: 'tasks.noDecideHeading',
-    label: '★ 词条：裁决区不再有「这条任务怎么办」标题（D69.14 使用者要求去掉字样）',
+    key: 'tasks.processViewer',
+    label: '★ 点「查看过程」会打开固定定位的全屏浮层，并让完整日志真的有高度',
     ok: (v) => v === true,
   },
   {
@@ -4869,33 +4848,8 @@ const CHECKS = [
     view: '任务',
     key: 'tasks.filesColumnStillRenders',
     label:
-      '★★ 任务详情结果区**右侧栏**照旧能列（D69.9.1 文件回右侧栏、不折叠——使用者：高频项；共用组件那条路径没坏：base 传错会表现成"取不到"或一直骨架屏，两者肉眼都不明显）——要求真的拿到东西，且**不许**出现"取不到"那一块',
+      '★★ 任务详情的**右侧文件栏**照旧能列（与聊天共用组件：base 传错会表现成"取不到"或一直骨架屏，两者肉眼都不明显）——要求真的拿到东西，且**不许**出现"取不到"那一块',
     ok: (v) => v === true,
-  },
-  {
-    view: '任务',
-    key: 'tasks.logModeNoOuterScroll',
-    label: '★★ 点「完整日志」后详情栏**不再有外置滚动条**（D69.12：双滚动条——内置+外置，外置不该有；详情栏 flex + overflow hidden，滚动全在日志自己的盒子里）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '任务',
-    key: 'tasks.logToggleLabel',
-    label: '★ 词条：「完整日志」按钮文字精确匹配（D69.13；substring 挡不住被改回「看完整日志」）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '任务',
-    key: 'tasks.showFinalResultLabel',
-    label: '★ 词条：切过去后同一按钮显示「最后结果」（D69.13）',
-    ok: (v) => v === true,
-  },
-  {
-    view: '任务',
-    key: 'tasks.logFillsPane',
-    label: '★ 日志是详情栏主体（高度占比过半 = flex 吃满剩余空间，不再 26rem 固定高低）',
-    ok: (v) => typeof v === 'number' && v > 0.45,
-    show: (v) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : String(v)),
   },
   // ⚠️ 208 批在这里**删掉**了两条判据（`agents.drafterSkillMissing` / `…Installed`）：
   //   它们想用"清空挂载 → 看未装 → 装回 → 看已装"驱动界面，但 `agents` 是**页面级 store**，

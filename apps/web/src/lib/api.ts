@@ -1077,12 +1077,18 @@ export interface RunSummary {
   kind: string
   status: string
   agentId: string
+  /** 服务端入口记录的来源；旧 daemon / 旧记录可能缺省。 */
+  trigger?: string
+  /** 创建 run 时的原始输入快照；缺省表示这条老记录没有记录过输入。 */
+  inputText?: string
   /** run 处理的对象。页面靠它把 run 归到具体任务上。 */
   subject: { type: string; id: string }
   workDir: string | null
   queuedAt: number
+  startedAt?: number | null
   finishedAt: number | null
   failureReason: string | null
+  failureMessage?: string | null
   chainDepth: number
     /*
    * ⚠️ 2026-11（S3）：这里原来是 `groupId?: string | null`——"这条 run 来自哪个

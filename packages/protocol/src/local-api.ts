@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { ActionRefType, RunFailureReason, RunKind, RunStatus, TERMINAL_RUN_STATUSES } from './enums.ts'
+import {
+  ActionRefType,
+  RunFailureReason,
+  RunKind,
+  RunStatus,
+  RunTrigger,
+  TERMINAL_RUN_STATUSES,
+} from './enums.ts'
 /*
  * ⚠️ 2026-11（D125）：这里原来还导入了 `VerdictStatus`——`RunSummary.verdict`
  *   用的就是它。审核 run 与判决一起退场，那份投影字段删了。
@@ -436,6 +443,10 @@ export const ListRunsResponse = z.object({
       kind: RunKind,
       status: RunStatus,
       agentId: AgentId,
+      /** 创建时的来源。老记录的 trigger 曾被写死成 assignment，须结合 inputText 判断是否可信。 */
+      trigger: RunTrigger.optional(),
+      /** 原始输入快照；缺省表示这条老 run 没有记录过输入。 */
+      inputText: z.string().optional(),
       workDir: z.string().nullable(),
       /**
        * ⚠️ 这里**故意不再提供** `lastSeq`。
@@ -459,7 +470,10 @@ export const ListRunsResponse = z.object({
        * （见 `apps/web/src/components/RunLog.svelte`）。
        */
       queuedAt: EpochMs,
+      startedAt: EpochMs.nullable().optional(),
       finishedAt: EpochMs.nullable(),
+      failureReason: RunFailureReason.nullable().optional(),
+      failureMessage: z.string().nullable().optional(),
     }),
   ),
 })

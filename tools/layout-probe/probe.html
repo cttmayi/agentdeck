@@ -2494,10 +2494,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           return {
             present: true,
             labels,
-            /*
-             * ⚠️ D333：这里原来还有一项 `hasCrystallize`（栏头那颗「沉淀技能＆智能体」）。
-             *   沉淀退场、按钮删了 ⇒ 这一项删掉；栏头那一排现在只有「删除任务」。
-             */
+            hasAbandon: labels.some((l) => l.includes('放弃') || l.includes('恢复')),
             hasDelete: labels.some((l) => l.includes('删除')),
             sameTrack:
               topStyle !== null &&
@@ -2509,13 +2506,8 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
             sameHeight:
               topStyle !== null &&
               Math.abs(parseFloat(boxStyle.height) - parseFloat(topStyle.height)) <= 1,
-            /*
-             * ⚠️ D333：这里原来要求 `heights.length >= 2`（那一排有两颗：沉淀技能 + 删除任务）。
-             *   沉淀那颗退场后栏头只剩一颗，于是"每格同高"在只有一颗时**恒真**——门槛
-             *   改成 ≥1 并保留"与顶栏第一格同高"那半（那半才是"同一条工具条"的证据）。
-             */
             cellsSame:
-              heights.length >= 1 &&
+              heights.length >= 2 &&
               heights.every((h) => h === heights[0]) &&
               topHeights.length > 0 &&
               Math.abs(heights[0] - topHeights[0]) <= 1,
@@ -3243,53 +3235,19 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
          *   那颗按钮删了 ⇒ 这一条判据和它的夹具一起删。
          */
 
-        // ── D69.9：任务详情重排——"重要资讯直接展示、非重要资讯折叠" ──
+        // ── 任务详情是聊天式时间线：每轮 run 是用户输入 + 智能体回复 ──
         // 夹具第一行是**从没跑过**的任务（见上面 firstRowStageCell 的注释）。
-        //   a) 折叠区块头部是**真按钮** + aria-expanded（与表格 ExpandToggle 同一纪律）；
-        //   b) 未跑的任务描述默认**展开**（状态驱动：未跑时描述是唯一正文）；
-        //   c) 点折叠头真的能收起 / 再展开（折叠不是摆设）。
-        const descHead = [...d().querySelectorAll('.detail-pane .fold-head')].find((h) =>
-          text(h).includes('说明'),
-        )
-        facts['tasks.foldHeadsAreButtons'] = need('折叠头是真按钮', () => {
-          const heads = [...d().querySelectorAll('.detail-pane .fold-head')]
-          return (
-            heads.length >= 1 &&
-            heads.every((h) => h.tagName === 'BUTTON' && h.hasAttribute('aria-expanded'))
-          )
+        // 这一格不画伪造的 run，只保留任务说明；有 run 的任务在下面那一组再量。
+        const neverRunTimeline = d().querySelector('.detail-pane [data-task-timeline]')
+        facts['tasks.timelinePresent'] = need('任务详情使用时间线', () => {
+          if (!neverRunTimeline) return 'NO-TIMELINE'
+          return cs(neverRunTimeline).overflowY === 'auto'
         })
-        facts['tasks.neverRunDescOpen'] = need('未跑任务描述默认展开', () => {
-          const body = d().querySelector('.detail-pane .fold-body')
-          return (
-            descHead?.getAttribute('aria-expanded') === 'true' &&
-            !!body &&
-            cs(body).display !== 'none'
-          )
-        })
-        facts['tasks.foldToggles'] = await (async () => {
-          if (!descHead) return 'NO-FOLD-HEAD'
-          click(descHead)
-          await wait(200)
-          const closed = descHead.getAttribute('aria-expanded') === 'false'
-          click(descHead)
-          await wait(200)
-          const reopened = descHead.getAttribute('aria-expanded') === 'true'
-          return closed && reopened
-        })()
-
-        // ── D69.10：人工裁决条 sticky 钉底——内容超出一屏时「通过/反馈/放弃」
-        //    固定在本栏底部、不跟着滚走；不满一屏时自然跟在正文后面。
-        facts['tasks.decideBarSticky'] = need('人工裁决条钉在底部', () => {
-          const bar = d().querySelector('.detail-pane .decide-bar')
-          if (!bar) return 'NO-DECIDE-BAR'
-          return cs(bar).position === 'sticky' && cs(bar).bottom === '0px'
-        })
-
-        // ── D69.14：裁决区标题「这条任务怎么办」已删（使用者要求去掉字样）──
-        facts['tasks.noDecideHeading'] = need('裁决区不再有「这条任务怎么办」标题', () => {
-          const bar = d().querySelector('.detail-pane .decide-bar')
-          if (!bar) return 'NO-DECIDE-BAR'
-          return !text(bar).includes('这条任务怎么办')
+        facts['tasks.neverRunDescription'] = need('未跑任务仍显示任务说明', () => {
+          if (!neverRunTimeline) return 'NO-TIMELINE'
+          if (neverRunTimeline.querySelector('[data-task-run]')) return 'HAS-RUN'
+          const description = neverRunTimeline.querySelector('[data-task-description]')
+          return !!description && cs(description).display !== 'none' && text(description).includes('说明')
         })
 
         // ── D69.15 标题统一：任务详情栏头（MainArea 渲染）标题字号 fs-lg +
@@ -8876,28 +8834,17 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
                             }
         /* ══════════════════════════════════════════════════════════════
-         * 任务详情右边那一栏（与聊天那一栏**同一个组件**）
+         * 任务详情：聊天式时间线 + 右侧工作目录
          * ══════════════════════════════════════════════════════════════
          *
-         * 抽组件这一刀动的是**任务页**那条已经在用的路径，而这一条检查就是它的
-         * 回归网：左边那一栏换成组件之后，`base` 传错（比如传成一个空 id）会表现
-         * 成"那一栏报错"或"一直骨架屏"，而这两种在肉眼扫一眼截图时都不明显。
+         * 时间线把每轮 run 展示成用户输入与智能体回复；终态轮次给出「查看过程」
+         * 入口，运行中的轮次直接显示 `RunLog`。文件树仍与聊天共用组件，右侧栏
+         * 的真实请求必须成功，不能只画一个空壳。
          *
-         * 判据是**真的打到接口上拿到东西**：跑完的任务点开之后，右边要么列出目录
-         * 里的条目、要么说"这个目录还是空的/还不存在"；**不许出现"取不到"那一块**
-         * （它意味着请求失败——旧 daemon、或者 base 传错了）。
-         *
-         * ⚠️ 只在**跑完的**任务上量：还在跑的时候右边是实时日志，没有文件那一栏。
-         *    所以这里顺着列表往下找前几条，找到一条跑完的为止。
+         * 这里顺着任务清单往下找同时带 run 与工作目录的任务。工作目录并不要求
+         * run 已经结束，但过程弹窗的量法需要一个终态轮次，所以两类事实分别收集。
          */
         facts['tasks.filesColumnStillRenders'] = await (async () => {
-          /**
-           * ⚠️ 先**等一条 run 跑完**再点：还在跑的时候右边是实时日志，没有文件那
-           *    一栏——第一版就是没等，于是"前 5 条里没有一条跑完的"（探针当场报红，
-           *    而那是探针自己的前提没立住，不是界面坏了）。
-           *
-           * 用的是接口上的状态（`GET /api/runs`），不是页面上的字。
-           */
           const TERMINAL = ['completed', 'failed', 'cancelled']
           const runsNow = () =>
             f.contentWindow
@@ -8931,110 +8878,124 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
           }
           const rows = [...d().querySelectorAll('.list-pane .task-row')]
-          for (const row of rows.slice(0, 5)) {
+          let filesOk = false
+          for (const row of rows.slice(0, 10)) {
             click(row)
             await wait(900)
-            // ★ D69.9.1：文件回到结果区**右侧栏**（使用者：高频项，不折叠）。
-            const aside = d().querySelector('.detail-pane aside.result-files')
-            if (!aside) continue // 这一条还在跑（右边是实时日志）⇒ 换下一条
-            const body = text(aside)
-            if (body.includes('取不到工作目录的文件')) {
-              errors.push('任务详情那一栏报"取不到"——组件抽出来之后 base 或接口对不上')
-              return false
-            }
-            if (!body.includes('工作目录的文件')) {
-              errors.push(`任务详情那一栏没有标题（量到的是「${body.slice(0, 60)}」）`)
-              return false
-            }
-            // 骨架屏也是"没量到东西"：等一下再看一次
-            await wait(700)
-            const again = text(d().querySelector('.detail-pane aside.result-files') ?? aside)
-            if (again.includes('取不到工作目录的文件')) {
-              errors.push('任务详情那一栏等完之后变成了"取不到"')
-              return false
-            }
-            /*
-             * ★★ D317（使用者："编排任务的工作目录……运行完毕没有刷新，或者可以考虑
-             *   加一个刷新按钮"）：这一栏**只认 `reloadKey`**，而任务页传的是
-             *   `activeRun.runId`——run id 跑完不变 ⇒ agent 写进目录的产出永远看不到。
-             *
-             * 量两件事：栏头那颗「刷新」在不在、**点它是不是真的又取了一次**。
-             * ⚠️ 只量"按钮在不在"不够——一颗没接线的按钮同样绿。数请求靠包住 iframe
-             *   的 fetch（量完还回去，后面几条判据还在用）。
-             * ⚠️ 只在第一条能列出东西的任务上量一次（`facts[...] === undefined`）；
-             *   循环里每一条都点一次会把同一个事实写成几个版本，读数就成了"最后一次"。
-             */
-            if (facts['tasks.filesRefresh'] === undefined) {
-              const nowAside = d().querySelector('.detail-pane aside.result-files') ?? aside
-              const btn = nowAside.querySelector('[data-files-refresh]')
-              if (btn === null) {
-                facts['tasks.filesRefresh'] = { 有按钮: false }
-              } else {
-                const 计数 = { n: 0 }
-                const 原fetch = f.contentWindow.fetch
-                f.contentWindow.fetch = (u, o) => {
-                  if (String(u).includes('/files')) 计数.n += 1
-                  return 原fetch.call(f.contentWindow, u, o)
-                }
-                try {
-                  const 前 = 计数.n
-                  btn.click()
-                  await wait(600)
-                  facts['tasks.filesRefresh'] = {
-                    有按钮: true,
-                    按钮文案: (btn.textContent ?? '').trim(),
-                    在栏目头里: btn.closest('.col-head') !== null,
-                    点击前请求数: 前,
-                    点击后请求数: 计数.n,
-                    点击真的重取: 计数.n > 前,
-                  }
-                } finally {
-                  f.contentWindow.fetch = 原fetch
+            const timeline = d().querySelector('.detail-pane [data-task-timeline]')
+            if (timeline && facts['tasks.timelineRuns'] === undefined) {
+              const turns = [...timeline.querySelectorAll('[data-task-run]')]
+              const terminalTurns = turns.filter((turn) =>
+                TERMINAL.includes(turn.getAttribute('data-run-status') ?? ''),
+              )
+              if (turns.length > 0) {
+                facts['tasks.timelineRuns'] = need('时间线每轮都有输入与元信息', () => {
+                  const allHaveInput = turns.every(
+                    (turn) =>
+                      turn.querySelector('[data-run-input-missing]') !== null ||
+                      turn.querySelector('.bubble') !== null,
+                  )
+                  const allHaveMeta = turns.every((turn) => turn.querySelector('[data-run-meta]') !== null)
+                  const allTerminalHaveDetail = terminalTurns.every(
+                    (turn) => turn.querySelector('[data-run-detail]') !== null,
+                  )
+                  return allHaveInput && allHaveMeta && terminalTurns.length > 0 && allTerminalHaveDetail
+                })
+              }
+              if (terminalTurns.length > 0 && facts['tasks.processViewer'] === undefined) {
+                const detailButton = terminalTurns[0].querySelector('[data-run-detail]')
+                if (detailButton) {
+                  click(detailButton)
+                  await until(() => !!d().querySelector('[role="dialog"] .run-detail'), 40)
+                  const dialog = d().querySelector('[role="dialog"]')
+                  const log = dialog?.querySelector('.run-detail .log') ?? null
+                  facts['tasks.processViewer'] = need('查看过程打开完整日志浮层', () => {
+                    if (!dialog) return 'NO-DIALOG'
+                    if (!log) return 'NO-LOG'
+                    return log.getBoundingClientRect().height > 0 && cs(dialog).position === 'fixed'
+                  })
+                  const closeButton = dialog
+                    ? [...dialog.querySelectorAll('button')].find((button) => {
+                        const label = (text(button) ?? '').trim()
+                        return label === '关闭' || label === 'Close'
+                      })
+                    : null
+                  if (closeButton) click(closeButton)
+                  await until(() => !d().querySelector('[role="dialog"]'), 40)
                 }
               }
             }
-            // ★ D69.12：点「看完整日志」不该有**外置滚动条**（使用者报双滚动条：
-            //   .log 内置一条 + 详情栏又一条）。正解：日志视图时详情栏切成
-            //   flex 纵向布局、overflow hidden，滚动全在 .log 自己的盒子里。
-            const logToggle = [...d().querySelectorAll('.detail-pane button')].find((b) =>
-              text(b).includes('完整日志'),
-            )
-            if (logToggle) {
-              // D69.13：按钮词条**精确值**（substring 匹配挡不住「完整日志」被改
-              // 回「看完整日志」——`.includes` 照样过，这里钉死整串）
-              facts['tasks.logToggleLabel'] =
-                (logToggle.textContent ?? '').trim() === '完整日志'
-              click(logToggle)
-              await wait(400)
-              const logEl = d().querySelector('.detail-pane .log')
-              const pane = d().querySelector('.detail-pane .pane-body.detail-scroll')
-              facts['tasks.logModeNoOuterScroll'] =
-                logEl && pane
-                  ? cs(pane).overflowY === 'hidden' && cs(pane).display === 'flex'
-                  : 'NO-LOG'
-              // 切过来之后同一个按钮变成「最后结果」
-              facts['tasks.showFinalResultLabel'] =
-                (logToggle.textContent ?? '').trim() === '最后结果'
-              // 日志是详情栏的**主体**：高度占比过半（flex 吃满剩余空间；
-              // flex 断掉日志会塌成一小条——占比直接量得到）
-              facts['tasks.logFillsPane'] =
-                logEl && pane ? logEl.offsetHeight / pane.clientHeight : 'NO-LOG'
-              click(logToggle) // 切回最后结果，别把状态留在日志视图
-              await wait(300)
-            } else {
-              facts['tasks.logToggleLabel'] = 'NO-TOGGLE'
-              facts['tasks.showFinalResultLabel'] = 'NO-TOGGLE'
-              facts['tasks.logModeNoOuterScroll'] = 'NO-TOGGLE'
-              facts['tasks.logFillsPane'] = 'NO-TOGGLE'
+
+            if (!filesOk) {
+              const aside = d().querySelector('.detail-pane [data-files-rail]')
+              if (aside) {
+                const body = text(aside)
+                if (body.includes('取不到工作目录的文件')) {
+                  errors.push('任务详情那一栏报"取不到"——组件抽出来之后 base 或接口对不上')
+                  return false
+                }
+                if (!body.includes('工作目录的文件')) {
+                  errors.push(`任务详情那一栏没有标题（量到的是「${body.slice(0, 60)}」）`)
+                  return false
+                }
+                await wait(700)
+                const again = text(d().querySelector('.detail-pane [data-files-rail]') ?? aside)
+                if (again.includes('取不到工作目录的文件')) {
+                  errors.push('任务详情那一栏等完之后变成了"取不到"')
+                  return false
+                }
+                if (facts['tasks.filesRefresh'] === undefined) {
+                  const nowAside = d().querySelector('.detail-pane [data-files-rail]') ?? aside
+                  const btn = nowAside.querySelector('[data-files-refresh]')
+                  if (btn === null) {
+                    facts['tasks.filesRefresh'] = { 有按钮: false }
+                  } else {
+                    const 计数 = { n: 0 }
+                    const 原fetch = f.contentWindow.fetch
+                    f.contentWindow.fetch = (u, o) => {
+                      if (String(u).includes('/files')) 计数.n += 1
+                      return 原fetch.call(f.contentWindow, u, o)
+                    }
+                    try {
+                      const 前 = 计数.n
+                      btn.click()
+                      await wait(600)
+                      facts['tasks.filesRefresh'] = {
+                        有按钮: true,
+                        按钮文案: (btn.textContent ?? '').trim(),
+                        在栏目头里: btn.closest('.col-head') !== null,
+                        点击前请求数: 前,
+                        点击后请求数: 计数.n,
+                        点击真的重取: 计数.n > 前,
+                      }
+                    } finally {
+                      f.contentWindow.fetch = 原fetch
+                    }
+                  }
+                }
+                filesOk = true
+              }
             }
-            return true
+            if (
+              filesOk &&
+              facts['tasks.timelineRuns'] !== undefined &&
+              facts['tasks.processViewer'] !== undefined
+            ) {
+              break
+            }
           }
-          errors.push(
-            `点了前 5 条任务都没看到「工作目录的文件」那一栏（列表里 ${rows.length} 行，` +
-              `右栏当前是「${text(d().querySelector('.detail-pane')).slice(0, 80)}」）——` +
-              `还在跑的任务右边是实时日志，这一条量不到`,
-          )
-          return false
+          if (!filesOk) {
+            errors.push(
+              `点了前 10 条任务都没看到「工作目录的文件」那一栏（列表里 ${rows.length} 行）`,
+            )
+          }
+          if (facts['tasks.timelineRuns'] === undefined) {
+            errors.push('点了前 10 条任务都没有量到带 run 的聊天式时间线')
+          }
+          if (facts['tasks.processViewer'] === undefined) {
+            errors.push('点了前 10 条任务都没有量到终态轮次的「查看过程」浮层')
+          }
+          return filesOk
         })()
 
         // ══════════════ 聊天（闭环的旁路）══════════════

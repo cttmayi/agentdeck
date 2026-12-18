@@ -347,7 +347,7 @@ export async function submitChatTurn(
   let retryAfterMs: number | undefined
 
   try {
-    const outcome = await executor.submit(request)
+    const outcome = await executor.submit(request, 'chat')
     if (outcome.kind === 'rejected') {
       failure = 'no_capacity'
       retryAfterMs = outcome.retryAfterMs

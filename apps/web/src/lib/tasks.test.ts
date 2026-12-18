@@ -57,7 +57,7 @@ describe('task commands own writes and dependent lists', () => {
     })
 
     assert.deepEqual(result, { ok: true, value: { runId: 'r1' }, warning: null })
-    assert.deepEqual(calls, ['POST /api/runs'])
+    assert.deepEqual(calls, ['POST /api/issues/issue-1/runs'])
     assert.deepEqual(refreshes, ['issues', 'runs'])
   })
 

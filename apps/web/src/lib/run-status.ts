@@ -1,5 +1,5 @@
 /**
- * run 状态 → 徽标颜色类 / 词条 id（**全 App 一份**）。
+ * run 状态词条 / 编排状态 → 徽标颜色类与词条 id（**全 App 一份**）。
  *
  * ══════════════════════════════════════════════════════════════════
  * 为什么从任务页搬出来（D80 三轮）
@@ -20,22 +20,6 @@
  *   "还没轮到它"，与看板的待办同色。
  */
 import type { WebTextId } from '@agentdeck/i18n'
-
-export const RUN_STATUS_CLASS: Record<string, string> = {
-  queued: 'backlog',
-  deferred: 'backlog',
-  waiting_local_directory: 'backlog',
-  dispatched: 'in_progress',
-  running: 'in_progress',
-  completed: 'done',
-  failed: 'failed',
-  cancelled: 'cancelled',
-}
-
-/** 状态徽标里的颜色类（未知状态返回空串——徽标自身仍然成形，只是不着色）。 */
-export function runStatusClass(status: string): string {
-  return RUN_STATUS_CLASS[status] ?? ''
-}
 
 /** 状态徽标里的字：走词表（`term.runStatus.*`），**不显示协议英文值**。 */
 export function runStatusKey(status: string): WebTextId {

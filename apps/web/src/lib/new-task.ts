@@ -79,7 +79,7 @@ export function createNewTaskCommand(dependencies: NewTaskDependencies) {
         })
       } else {
         const agent = command.target.agent
-        await dependencies.request('/api/runs', {
+        await dependencies.request(`/api/issues/${encodeURIComponent(issue.id)}/runs`, {
           method: 'POST',
           body: JSON.stringify({
             runId: dependencies.newRunId(),

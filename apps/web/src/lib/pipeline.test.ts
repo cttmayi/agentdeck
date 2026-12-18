@@ -3,7 +3,6 @@ import { describe, test } from 'node:test'
 import { renderText, webText } from '@agentdeck/i18n'
 import {
   PIPELINE_COLUMNS,
-  formatRunStamp,
   runsForIssue,
   stageOf,
   stageShortId,
@@ -231,14 +230,6 @@ describe('★ 任务名下的 run（D125 之后只有执行 run）', () => {
       list.map((r) => r.runId),
       ['a', 'b'],
     )
-  })
-
-  test('formatRunStamp：今天只写时分秒，跨天带上月日', () => {
-    const now = new Date(2026, 10, 2, 12, 0, 0).getTime()
-    const today = new Date(2026, 10, 2, 9, 5, 7).getTime()
-    assert.equal(formatRunStamp(today, now), '09:05:07')
-    const older = new Date(2026, 9, 28, 9, 5, 0).getTime()
-    assert.equal(formatRunStamp(older, now), '10/28 09:05')
   })
 
   test('别的 issue 的执行 run 不参与', () => {

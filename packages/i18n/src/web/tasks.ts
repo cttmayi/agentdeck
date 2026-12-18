@@ -73,36 +73,33 @@ export const tasksText = {
   'tasks.backToList': { zh: '← 返回任务清单', en: '← Back to tasks' },
   'tasks.updatedAt': { zh: '更新于 {time}', en: 'Updated {time}' },
   'tasks.descriptionHeading': { zh: '说明', en: 'Description' },
-  'tasks.runsHeading': { zh: '执行记录', en: 'Runs' },
-  /** 详情头里那行小字：`run 3f9a2c1b`（原来硬编码英文 "run"）。 */
-  'tasks.runIdLabel': { zh: '执行 {id}', en: 'Run {id}' },
   'tasks.neverRunTitle': { zh: '这个任务还没有执行过', en: 'This task has not run yet' },
   'tasks.neverRunHint': { zh: '在「新建任务」里创建时会自动派发一次。', en: 'Creating it under “New task” dispatches a run automatically.' },
   'tasks.kindReview': { zh: '审核', en: 'Review' },
-  'tasks.kindExecute': { zh: '执行', en: 'Execute' },
-  'tasks.finalResult': { zh: '最后结果', en: 'Final result' },
-  'tasks.rawLog': { zh: '实时输出', en: 'Live output' },
-  'tasks.showFinalResult': { zh: '最后结果', en: 'Final result' },
-  'tasks.showRawLog': { zh: '完整日志', en: 'Full log' },
-  'tasks.workDir': { zh: '工作目录', en: 'Work directory' },
-  'tasks.type': { zh: '类型', en: 'Type' },
-  'tasks.duration': { zh: '耗时', en: 'Duration' },
-  'tasks.seconds': { zh: '{seconds} 秒', en: '{seconds}s' },
+  'tasks.inputNotRecorded': { zh: '这条历史执行没有记录输入', en: 'This historical run did not record its input' },
+  'tasks.sourceUnknown': { zh: '来源未记录', en: 'Source not recorded' },
+  'tasks.sourceMention': { zh: '评论提及', en: 'Mention' },
+  'tasks.sourceChat': { zh: '聊天', en: 'Chat' },
+  'tasks.sourceSchedule': { zh: '定时任务', en: 'Schedule' },
+  'tasks.sourceWorkflow': { zh: '编排', en: 'Workflow' },
+  'tasks.sourceApi': { zh: 'API', en: 'API' },
+  'tasks.sourceInternal': { zh: '平台内部', en: 'Internal' },
+  'tasks.sourceThirdParty': { zh: '第三方', en: 'Third party' },
+  'tasks.sourceVerdictAction': { zh: '判决动作', en: 'Verdict action' },
+  'tasks.viewProcess': { zh: '查看过程', en: 'View process' },
+  'tasks.loadingOutput': { zh: '正在载入这次执行的产出', en: 'Loading this run’s output' },
+  'tasks.loadOutputFailed': { zh: '这次执行的产出读取失败', en: 'Could not load this run’s output' },
+  'tasks.runFailed': { zh: '执行失败', en: 'Run failed' },
+  'tasks.runCancelled': { zh: '这次执行已取消', en: 'This run was cancelled' },
+  'tasks.composerPlaceholder': {
+    zh: '继续交代任务…（Enter 发送，Shift+Enter 换行）',
+    en: 'Continue this task… (Enter to send, Shift+Enter for a new line)',
+  },
+  'tasks.sending': { zh: '发送中…', en: 'Sending…' },
+  'tasks.sendEmpty': { zh: '先写下要继续交代的内容', en: 'Write what to continue with first' },
+  'tasks.sendNeedsRun': { zh: '这条任务还没有可继续的执行', en: 'This task has no run to continue from yet' },
+  'tasks.sendAbandoned': { zh: '这条任务已放弃，恢复后才能继续发送', en: 'This task is dropped; recover it before sending again' },
   'tasks.noTextOutput': { zh: '这次执行没有留下文字产出', en: 'This run left no text output' },
-  'tasks.noTextOutputHint': { zh: '它可能只改了文件、或者中途失败了。完整过程在「完整日志」里。', en: 'It may have only changed files, or failed midway. The full process is in “Full log”.' },
-  /**
-   * 正文里只有判决块的那种 run（审核常见）：剥掉机器读的那一段之后一个字都不剩。
-   * ⚠️ 这时**不能**沿用 `noTextOutput`——"它可能只改了文件、或者中途失败了"是
-   *    说错话：它明明产出了判决，只是那段是机器读的。
-   * ⚠️ 措辞**不指向"下面那张卡片"**：判决没落库时那张卡片根本不渲染，而空态
-   *    必须是**任何情况下都成立**的话（"由平台按项列出"说的是一般事实）。
-   */
-  /*
-   * ⚠️ D428：这里原来有一对 `verdictOnly` / `verdictOnlyHint`——正文里"只剩判决块"时那个
-   *   空态（"这次审核没有写解释文字，只给出了判决" + "判决本体是机器读的（结论、理由码、
-   *   证据、行动）"）。**审核 / 判决 / 行动** 2026-11 整条退场（D122–D129），这条路径
-   *   已经不可能发生 ⇒ 连同 Tasks.svelte 里那个分支一起删（死文案养着就会有人以为它还活）。
-   */
   /** 放弃任务前的确认（它**会顺手取消正在跑的 run**，那一步不可逆）。 */
   'tasks.confirmAbandonTitle': { zh: '放弃这条任务', en: 'Drop this task' },
   'tasks.confirmAbandonBody': {
@@ -115,7 +112,6 @@ export const tasksText = {
     en: 'This run will be stopped and will not resume on its own — carrying on means dispatching a new one.',
   },
   'tasks.cancelRun': { zh: '取消这次执行', en: 'Cancel this run' },
-  'tasks.metaHeading': { zh: '执行信息', en: 'Run info' },
   /*
    * ⚠️ 2026-11（D125）：这里原来还有判决卡上的五条词条——`tasks.verdictHeading`
    *   （判决）、`tasks.verdictDetails` / `verdictDetailCount`（明细与"N 条发现"）、
@@ -204,55 +200,14 @@ export const tasksText = {
    *   （`tasks.actionExitCode` / `tasks.actionDuration` / `tasks.actionDebug`
    *   / `tasks.actionParamsSummary`）。动作能力退场 ⇒ 界面不再画动作，四个一起删。
    */
-  // ══════════════════════════════════════════════════════════════════
-  // ── 人的出路：反馈 / 放弃（D47；D125 之后只剩这两个）──
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // ⚠️ 2026-11（D125）：这里原来还有「通过」那一支的全部词条——
-  //   `tasks.decidePassHint` / `tasks.decidePass` / `tasks.decidePassing` /
-  //   `tasks.humanVerdictBadge` / `humanVerdictReasonHeading` / `humanVerdictAlready`
-  //   / `humanVerdictUnavailable`。**判决与人工裁决面板一起退场** ⇒ 全删。
-  //
-  //   剩下的两条各自说清一件事，这是刻意保留的措辞纪律：
-  //
-  //   ① **「反馈」= 再派一条普通任务**（原来的「发送并继续」）。它是"干活"，
-  //      不是"下结论"——所以理由必填，而且它**不落任何记录**（派出去那条新 run
-  //      本身就足以让看板回到"进行中"）。
-  //   ② **「放弃」会取消正在跑的 run**。那是这个功能唯一的副作用，不写出来就是
-  //      让人在不知情的情况下丢掉一次正在跑的执行。
-  'tasks.decideFeedbackHint': {
-    // ★ 原来那句「会复用同一个工作目录、并让 CLI 恢复上一次的会话；恢复被拒时
-    //   日志里会说明」长得多，它是底栏那个「发送并继续」的 title。底栏撤掉之后
-    //   这条信息跟着搬到这里——**不能丢**：它是"反馈"和"新建一个任务"的区别所在，
-    //   而且"恢复是尽力而为"这件事不写出来，被拒时使用者会以为是 bug。
-    zh: '「反馈」：把上面那段话作为要求发回给执行者重做——和以前的「发送并继续」是同一件事。理由必填。会复用同一个工作目录、并让 CLI 恢复上一次的会话；恢复被拒时日志里会说明，不会假装接上了。',
-    en: 'Send back: hand the text above to the executor and have it redo the work — the same thing the old “send and continue” did. The reason is required. It reuses the same work directory and asks the CLI to resume the previous session; if the resume is refused the log says so instead of pretending.',
-  },
+  // ── 放弃 / 恢复 ──
   'tasks.decideAbandonHint': {
     zh: '「放弃」：不再管这条任务，它移出「需要注意」。正在跑的 run 会被取消；run 与审计都留着，随时可以恢复。',
     en: 'Drop: stop tracking this task — it leaves “needs attention”. A running run is cancelled; runs and audits are all kept, and you can recover it any time.',
   },
-  'tasks.decideReasonLabel': { zh: '反馈内容', en: 'Feedback' },
-  'tasks.decideReasonPlaceholder': {
-    zh: '写清要改什么，例如：产出里的三个问题我都核对过，第二个是误报，其余两个请修掉。',
-    en: 'Say what must change. For example: I checked all three findings; the second is a false positive, fix the other two.',
-  },
-  'tasks.decideFeedback': { zh: '反馈', en: 'Send back' },
   'tasks.decideAbandon': { zh: '放弃', en: 'Drop' },
   'tasks.decideRecover': { zh: '恢复这条任务', en: 'Recover this task' },
-  // ★ 反馈必须填理由 —— 这条规则的本体是这句话本身（「反馈」**不落记录**，
-  //   所以没有 schema 可以挂）。界面在这里拦一次，是为了不让使用者白等一次往返。
-  'tasks.needReasonForFeedback': {
-    zh: '「反馈」必须写清要改什么 —— 这段文字就是执行者拿到的依据。',
-    en: 'Sending back needs a reason — that text is what the executor works from.',
-  },
-  // ★ 反馈要接在**上一次执行**后面（`resumeFromRunId`），所以一次都没跑完时
-  //   它不能点。
-  'tasks.needRunForFeedback': {
-    zh: '「反馈」要接在上一次执行后面，所以得等它先跑完（正在跑的那次还没落定，接不上去）。',
-    en: 'Sending back continues from the last run, so that run has to finish first (a run still in flight has not settled, so there is nothing to continue from).',
-  },
-  'tasks.decideFeedbacking': { zh: '正在派发…', en: 'Dispatching…' },
+  'tasks.decideRecovering': { zh: '正在恢复…', en: 'Recovering…' },
   'tasks.decideAbandoning': { zh: '正在放弃…', en: 'Dropping…' },
   'tasks.abandonNote': {
     zh: '这条任务已经放弃了 —— 它不再出现在「需要注意」里。要接着做就点「恢复」。',

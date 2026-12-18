@@ -73,7 +73,7 @@ export function createTaskCommands(dependencies: TaskCommandDependencies): TaskC
   async function followUp(command: TaskFollowUp): Promise<CommandResult<{ runId: string }>> {
     const runId = dependencies.newRunId()
     try {
-      await dependencies.request('/api/runs', {
+      await dependencies.request(`/api/issues/${encodeURIComponent(command.issueId)}/runs`, {
         method: 'POST',
         body: JSON.stringify({
           runId,

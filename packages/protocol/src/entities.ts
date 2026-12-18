@@ -1473,6 +1473,14 @@ export const Run = z.object({
    */
   subject: SubjectRef,
   trigger: RunTrigger,
+  /**
+   * 创建这条 run 时收到的原始输入。
+   *
+   * 任务页用它回放每一轮用户输入；不能拿 `Issue.description` 代替——任务描述
+   * 可能后来被改过，也装不下后续每一轮的继续指令。老 run 没有这个字段，
+   * 缺省就是"当时没有记录"，读取方不得从当前任务补造。
+   */
+  inputText: z.string().optional(),
   /** 由哪个 action 派生；根 run 为 null。 */
   derivedFrom: ActionId.nullable(),
   /** 链路深度，用于 INV-14。 */

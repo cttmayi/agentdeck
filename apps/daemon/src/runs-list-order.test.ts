@@ -98,12 +98,17 @@ describe('★ GET /api/runs：看板能算出每个任务的阶段（bug 的修�
   test('★★★ 一页里既有最新的、也有最老的（截断本身就是病）', async () => {
     await withSeededDaemon(async (url, ids) => {
       const body = (await (await fetch(`${url}/api/runs`)).json()) as {
-        runs: Array<{ runId: string; queuedAt: number }>
+        runs: Array<{ runId: string; queuedAt: number; inputText?: string }>
       }
       const got = body.runs.map((r) => r.runId)
       assert.equal(body.runs[0]!.runId, ids[TOTAL - 1], '★ 第一条必须是最新的那条 run')
       assert.ok(got.includes(ids[0]!), '★ 最老的也得在——只给"最近 100 条"会反过来坑老任务')
       assert.equal(body.runs.length, TOTAL, '一页里所有 run 都要在（上限 10_000，见 RUNS_LIST_LIMIT）')
+      assert.equal(
+        'inputText' in (body.runs[0] ?? {}),
+        false,
+        '★ 老 run 没记过输入时，接口不能拿当前任务或其他字段补造一份',
+      )
       // 顺序：queuedAt 新→旧
       for (let i = 1; i < body.runs.length; i += 1) {
         assert.ok(body.runs[i]!.queuedAt <= body.runs[i - 1]!.queuedAt, '列表必须按时间新→旧')

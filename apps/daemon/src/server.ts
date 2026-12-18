@@ -67,6 +67,7 @@ import {
   type Run,
   type RunId,
   type RunStatus,
+  type RunTrigger,
   type RunMessage,
   type RunEvent,
   type Conversation,
@@ -2779,7 +2780,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               // ★ D405：编排节点 run 带上"这次编排运行"的 id ⇒ 同一任务的并行分支共享锁
               taskId: run.id,
               limits: { maxTurns: null, timeoutMs: null },
-            })
+            }, 'workflow')
             const ok = out.status >= 200 && out.status < 300
             if (ok) {
               // ★ 组跑在跑（可能几分钟）——**先把 runId 挂到步骤上**：运行画面轮询
@@ -5380,7 +5381,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
            * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
            *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
            */
-        })
+        }, 'internal')
         if (outcome.kind === 'rejected') {
           res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
           sendJson(res, 429, { error: '没有空闲的执行位，合并没有开始。稍后再试。', code: 'no_capacity' })
@@ -5649,6 +5650,46 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
       }
       sendJson(res, 200, { ok: true, workDirCleanup: { dirs: cleaned } })
+      return
+    }
+
+    /**
+     * 在一条任务上提交下一轮执行。
+     *
+     * 与 `POST /api/runs` 的区别不是请求体，而是**调用语义**：这里明确是任务页
+     * 的用户动作，所以服务端把 subject 和来源收口为这条 issue 与 `assignment`；
+     * 裸 `/api/runs` 则属于通用 API，来源记为 `api`。外部请求无法从请求体自报
+     * 成任务页或者其他内部来源。
+     */
+    const issueRunMatch = /^\/api\/issues\/([^/]+)\/runs$/.exec(path)
+    if (issueRunMatch) {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '这个地址只接受 POST' })
+        return
+      }
+      const issueId = issueRunMatch[1] as IssueId
+      const issue = await store.getIssue(issueId)
+      if (!issue || issue.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '任务不存在' })
+        return
+      }
+      const raw = await readJsonBody(req)
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+        return
+      }
+      const { kind: _kind, subject: _subject, taskId: _taskId, ...input } = raw as SubmitRunRequest & {
+        taskId?: unknown
+      }
+      void _kind
+      void _subject
+      void _taskId
+      const submitted = await submitRunRequest(
+        { ...input, kind: 'execute', subject: { type: 'issue', id: issueId } },
+        'assignment',
+      )
+      for (const [name, value] of submitted.headers) res.setHeader(name, value)
+      sendJson(res, submitted.status, submitted.body)
       return
     }
 
@@ -9027,7 +9068,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
            * ⚠️ 2026-11（D125）：这里原来是 `reviewerAgentId: null`（"这一次明确不自动审"，
            *   协议三态里那一个）。审核 run 退场 ⇒ 没有任何自动审核会被派生，这条声明不再需要。
            */
-        })
+        }, 'internal')
         if (outcome.kind === 'rejected') {
           res.setHeader('retry-after', String(Math.ceil((outcome.retryAfterMs ?? 2000) / 1000)))
           sendJson(res, 429, {
@@ -9057,7 +9098,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 改动方式是刻意的**零逻辑改动**：原来写 `res` 的两处改成记录，判断顺序、
    * 状态码、每一句文案全部原封不动（那些文案都是踩过坑才写出来的）。
    */
-  async function submitRunRequest(body: SubmitRunRequest): Promise<{
+  async function submitRunRequest(
+    body: SubmitRunRequest,
+    trigger: RunTrigger,
+  ): Promise<{
     status: number
     body: unknown
     headers: Array<[string, string]>
@@ -9148,7 +9192,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
       // ★ 流分析看不出上面那段已保证非空（undefined 分支在块内赋值了），显式收口。
       const resolvedSkills = skills ?? []
-      const outcome = await executor.submit({ ...body, skills: resolvedSkills })
+      const outcome = await executor.submit({ ...body, skills: resolvedSkills }, trigger)
       if (outcome.kind === 'rejected') {
         // 取不到槽位就不返回 202——让页面稍后重试（FR-RUNTIME-04）
         out.headers.push(['retry-after', String(Math.ceil(outcome.retryAfterMs / 1000))])
@@ -9392,7 +9436,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ? { resumeFromRunId: s.lastRunId as RunId }
           : {}),
         limits: { maxTurns: null, timeoutMs: null },
-      })
+      }, 'schedule')
       const accepted = out.status >= 200 && out.status < 300
       pushScheduleRecord(s, {
         triggeredAt: now,
@@ -9558,7 +9602,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        */
       const { taskId: _ignoredTaskId, ...safeBody } = body
       void _ignoredTaskId
-      const submitted = await submitRunRequest(safeBody)
+      const submitted = await submitRunRequest(safeBody, 'api')
       for (const [name, value] of submitted.headers) res.setHeader(name, value)
       sendJson(res, submitted.status, submitted.body)
       return
@@ -9820,7 +9864,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       // 却没有归属任务"会造出一条查不到出处的 run。所以顺序反过来，被拒就把任务删掉
       // ——拒绝的请求不该在任务列表里留下一条空任务。
       await store.insertIssue(issue)
-      const submitted = await submitRunRequest(submitBody)
+      const submitted = await submitRunRequest(submitBody, 'api')
       if (submitted.status !== 202) {
         // 组/身份那一套判据在 `submitRunRequest` 里还有一遍（权威）。它拒了就照它的说。
         await store.deleteIssue(issue.id).catch(() => {})
@@ -9897,6 +9941,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           kind: run.kind,
           status: run.status,
           agentId: run.agentId,
+          trigger: run.trigger,
+          ...(run.inputText !== undefined ? { inputText: run.inputText } : {}),
           /**
            * ★ 这条 run 来自哪个**智能体组**（`null` = 没选组，或者它的组已经被删）。
            *
@@ -9923,6 +9969,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           //   于是打开已跑完的任务时日志全空。服务端事实 ≠ 客户端游标，
           //   这个数字没有正当用途，所以不再提供（详见协议里的说明）。
           queuedAt: run.queuedAt,
+          startedAt: run.startedAt,
           finishedAt: run.finishedAt,
           failureReason: run.failureReason,
           // ★ 原因文字和原因码**一起给**：码回答"哪一类"，字回答"到底发生了什么"。

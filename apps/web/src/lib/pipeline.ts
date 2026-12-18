@@ -183,30 +183,6 @@ export function runsForIssue(
   return [...executes].sort(byTime)
 }
 
-/**
- * 标签页上的时间戳。
- *
- * ★ 它是这次改动的一半：光把顺序排对**还不够**——原来那排标签只显示
- *   `[状态] [runId 后 8 位]`，既没有类型也没有时间，使用者根本看不出
- *   "哪个先哪个后"，只能凭感觉猜（于是他猜"顺序不对"）。
- *   把时间显示出来，顺序才是**可核对**的。
- *
- * 今天的只写时分秒（同一任务的时间线通常就在一天内）；跨天的带上月日。
- */
-export function formatRunStamp(queuedAt: number, now = Date.now()): string {
-  const at = new Date(queuedAt)
-  const today = new Date(now)
-  const sameDay =
-    at.getFullYear() === today.getFullYear() &&
-    at.getMonth() === today.getMonth() &&
-    at.getDate() === today.getDate()
-  const hh = String(at.getHours()).padStart(2, '0')
-  const mm = String(at.getMinutes()).padStart(2, '0')
-  const ss = String(at.getSeconds()).padStart(2, '0')
-  return sameDay ? `${hh}:${mm}:${ss}` : `${at.getMonth() + 1}/${at.getDate()} ${hh}:${mm}`
-}
-
-
 /*
  * ⚠️ 2026-11（D123）：这里原来是 `ACTION_DONE_STATUSES`（动作记录里哪些状态算
  *   "这一步结束了"）。动作记录退场 ⇒ 没有要判"结束没结束"的东西。
