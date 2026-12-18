@@ -279,7 +279,7 @@
     border-radius: var(--radius);
     color: var(--text-dim);
     background: var(--surface-2);
-    font-size: var(--fs-2xs);
+    font-size: var(--fs-sm);
   }
 
   .type-name,
