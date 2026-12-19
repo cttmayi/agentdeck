@@ -96,12 +96,42 @@ import {
   removeSchedule,
   renderScheduleTask,
   saveSchedule,
+  saveScheduleRuntime,
   scheduleVarsFor,
-  schedulesRoot,
+  triggersRoot,
   validateCron,
   type Schedule,
   type ScheduleRecord,
+  type TriggerBusyPolicy,
+  type TriggerSource,
 } from './schedules.ts'
+import { expandUserPath, scanDirectorySource, type DirectoryDelta } from './directory-watch.ts'
+import {
+  correlationKeyFromContext,
+  cronOf,
+  defaultCorrelationKey,
+  eventTemplateContext,
+  parseScriptEvents,
+  renderTriggerTemplate,
+  sourceKindOf,
+  sourceOf,
+  stableEventId,
+  threadIdFor,
+  verifyHmacSha256,
+  type TriggerEvent,
+} from './trigger-model.ts'
+import {
+  listThreadCheckpoints,
+  listPendingEvents,
+  pendingEventExists,
+  readThreadBinding,
+  readThreadCheckpoint,
+  removePendingEvent,
+  savePendingEvent,
+  writeThreadBinding,
+  writeThreadCheckpoint,
+  type PendingTriggerEvent,
+} from './trigger-runtime.ts'
 import {
   WORKFLOW_TEMPLATES,
   checkReviewable,
@@ -1165,6 +1195,18 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
+async function readRawBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = chunk as Buffer
+    size += buf.length
+    if (size > maxBytes) throw new Error('请求体超过上限')
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
 /*
  * ⚠️ 2026-11（D125）：这里原来是 `canHostHumanVerdict`——"这条 run 能不能承载一条
  *   **人工裁决**"的那套判据（阶段推导只认审核 run 上的判决，所以人工通过必须挂
@@ -1733,7 +1775,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   if (schLoaded.migrated) {
     const m = schLoaded.migrated
     info(
-      `定时任务存储已迁移到目录形状：${m.migrated} 条迁入 ${schedulesRoot(options.dataDir)}` +
+      `触发器存储已迁移到一实体一目录：${m.migrated} 条迁入 ${triggersRoot(options.dataDir)}` +
         (m.skipped > 0 ? `，${m.skipped} 条目录里已有（跳过）` : '') +
         '；老文件已删除（核对通过后才删）',
     )
@@ -1838,9 +1880,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   /** 已注册的 croner job（按 schedule id）；启停/更新/删除时同步。 */
   const scheduleJobs = new Map<string, Cron>()
-  // fire 定义在后面（需要 submitRunRequest）；这里先声明占位，避免"注册时
-  // 还没定义"的时序问题——函数声明提升本来就能覆盖，但写成显式更清楚。
-  let fireScheduleRef: ((s: Schedule) => Promise<void>) | undefined
+  /** 背景扫描每拍只推进到期的目录触发器；同一触发器的扫描/投递用这把锁串行。 */
+  const triggerLocks = new Map<string, Promise<void>>()
+  const directoryLastScan = new Map<string, number>()
+  let triggerSweepRunning = false
+  let triggerSweepTask: Promise<void> | null = null
+  let triggerSweepRef: (() => Promise<void>) | undefined
+  let triggersClosing = false
+  let triggerSourceRef: ((s: Schedule, opts?: { manual?: boolean }) => Promise<void>) | undefined
 
   /** 让某个 schedule 的 croner job 与它当前状态一致（新建/启停/更新后调用）。 */
   function syncScheduleJob(s: Schedule): void {
@@ -1850,13 +1897,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       scheduleJobs.delete(s.id)
     }
     if (!s.enabled) return
+    const cron = cronOf(s)
+    if (cron === null) return
     // ⚠️ `protect: true`：上次触发还没跑完就不并发触发下一条——定时任务是
     //    无人值守的，两条同时跑会烧双份额度而且互相踩工作目录。
-    const job = new Cron(s.cron, { protect: true }, () => void (fireScheduleRef?.(s) ?? Promise.resolve()))
+    const job = new Cron(cron, { protect: true }, () =>
+      void (triggerSourceRef?.(s) ?? Promise.resolve()),
+    )
     scheduleJobs.set(s.id, job)
   }
   for (const s of schedules) syncScheduleJob(s)
-
   // ★ runtime 的选择从"写死 claude"变成"查装配表"（FR-CLI-47）。
   //   表里有几个 runtime，这里就能跑几个——本文件不再认识任何具体 CLI。
   const runtimeKey = options.runtimeKey ?? 'claude'
@@ -3014,7 +3064,128 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
-    const path = url.pathname
+    // 触发器是定时任务的上位模型；新界面走 `/api/triggers`，旧接口与旧客户端
+    // 继续走 `/api/schedules`。两条地址只在这里归一，下面只有一套路由实现。
+    const requestPath = url.pathname
+    const path =
+      requestPath === '/api/triggers'
+        ? '/api/schedules'
+        : requestPath.startsWith('/api/triggers/')
+          ? `/api/schedules/${requestPath.slice('/api/triggers/'.length)}`
+          : requestPath
+
+    const webhookMatch = /^\/api\/webhooks\/([^/]+)$/.exec(path)
+    if (webhookMatch) {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: 'Webhook 入口只接受 POST' })
+        return
+      }
+      const triggerId = decodeURIComponent(webhookMatch[1]!)
+      const trigger = schedules.find((item) => item.id === triggerId)
+      const source = trigger ? sourceOf(trigger) : null
+      if (
+        !trigger ||
+        source?.kind !== 'webhook' ||
+        !trigger.enabled ||
+        trigger.workspaceId !== workspaceId
+      ) {
+        sendJson(res, 404, { error: 'Webhook 触发器不存在或已停用' })
+        return
+      }
+      let raw: Buffer
+      try {
+        raw = await readRawBody(req)
+      } catch (error) {
+        sendJson(res, 413, { error: String(error instanceof Error ? error.message : error) })
+        return
+      }
+      if (source.secretEnv !== null) {
+        const secret = process.env[source.secretEnv]
+        if (!secret) {
+          sendJson(res, 503, {
+            error: `Webhook 凭据环境变量 ${source.secretEnv} 未设置`,
+            code: 'webhook_secret_unavailable',
+          })
+          return
+        }
+        const signatureValue = req.headers[source.signatureHeader.toLowerCase()]
+        const signature = Array.isArray(signatureValue) ? signatureValue[0] ?? null : signatureValue ?? null
+        if (!verifyHmacSha256(secret, raw.toString('utf8'), signature)) {
+          sendJson(res, 401, { error: 'Webhook 签名校验失败', code: 'webhook_signature_invalid' })
+          return
+        }
+      }
+      let body: Record<string, unknown>
+      try {
+        const parsed = raw.length === 0 ? {} : (JSON.parse(raw.toString('utf8')) as unknown)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('请求体必须是 JSON 对象')
+        }
+        body = parsed as Record<string, unknown>
+      } catch (error) {
+        sendJson(res, 400, { error: `Webhook 请求体不合法：${String(error)}` })
+        return
+      }
+      const headerValue = (name: string): string | null => {
+        const value = req.headers[name.toLowerCase()]
+        if (Array.isArray(value)) return value[0] ?? null
+        return value ?? null
+      }
+      const eventType =
+        headerValue(source.eventHeader)?.trim() ||
+        (typeof body['type'] === 'string' ? body['type'].trim() : '') ||
+        (typeof body['action'] === 'string' ? body['action'].trim() : '') ||
+        'webhook.received'
+      const deliveryId =
+        headerValue(source.deliveryHeader)?.trim() ||
+        (typeof body['id'] === 'string' ? body['id'].trim() : '') ||
+        createHash('sha256').update(raw).digest('hex')
+      const context = {
+        event: { type: eventType, deliveryId },
+        body,
+        ...body,
+      }
+      const correlationKey = correlationKeyFromContext(trigger, context)
+      if (correlationKey === null) {
+        sendJson(res, 422, {
+          error: '关联键模板缺少字段，事件未执行',
+          code: 'webhook_correlation_missing',
+        })
+        return
+      }
+      const event: PendingTriggerEvent = {
+        id: stableEventId(trigger.id, {
+          dedupeKey: deliveryId,
+          type: eventType,
+          correlationKey,
+        }),
+        sourceId: trigger.id,
+        type: eventType,
+        receivedAt: Date.now(),
+        occurredAt: Date.now(),
+        correlationKey,
+        dedupeKey: deliveryId,
+        payload: body,
+        queuedAt: Date.now(),
+        attempts: 0,
+      }
+      if (await pendingEventExists(options.dataDir, trigger.id, event.id)) {
+        sendJson(res, 202, { accepted: false, duplicate: true, eventId: event.id })
+        return
+      }
+      const processed = await listThreadCheckpoints(options.dataDir, trigger.id)
+      const alreadyProcessed = [...processed.values()].some((entry) =>
+        entry.checkpoint.processedEventIds.includes(event.id),
+      )
+      if (alreadyProcessed) {
+        sendJson(res, 202, { accepted: false, duplicate: true, eventId: event.id })
+        return
+      }
+      await savePendingEvent(options.dataDir, trigger.id, event)
+      queueMicrotask(() => void triggerSourceRef?.(trigger))
+      sendJson(res, 202, { accepted: true, eventId: event.id, correlationKey })
+      return
+    }
 
     // ── 静态资源（UI）──
     if (req.method === 'GET' && !path.startsWith('/api/') && path !== '/health') {
@@ -6123,11 +6294,133 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //
     // 到点的任务生成器。触发记录在详情里给；列表只给视图（含下次触发时间与
     // 人话调度描述——cron 是内部表示，界面不裸显它，除非是高级模式手填的）。
-    const scheduleView = (s: Schedule): Record<string, unknown> => ({
-      ...s,
-      humanCron: describeCron(s.cron),
-      nextRunAt: s.enabled ? nextRunAt(s.cron) : null,
-    })
+    const scheduleView = (s: Schedule): Record<string, unknown> => {
+      const source = sourceOf(s)
+      const cron = cronOf(s)
+      const humanCron =
+        source.kind === 'schedule'
+          ? describeCron(source.cron)
+          : source.kind === 'directory'
+            ? `目录监听 · ${source.root}`
+            : source.kind === 'webhook'
+              ? `Webhook · POST /api/webhooks/${s.id}`
+              : `脚本 · ${describeCron(source.cron)}`
+      return {
+        ...s,
+        sourceKind: source.kind,
+        source,
+        correlationKey: s.correlationKey ?? '',
+        whenBusy: s.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue'),
+        titleTemplate: s.titleTemplate ?? null,
+        continueTaskText: s.continueTaskText ?? null,
+        humanCron,
+        nextRunAt: s.enabled && cron !== null ? nextRunAt(cron) : null,
+        webhookUrl:
+          source.kind === 'webhook' ? `/api/webhooks/${encodeURIComponent(s.id)}` : null,
+      }
+    }
+
+    const sourceFromBody = (
+      body: Record<string, unknown>,
+      fallback: Schedule | null,
+    ): { source: Schedule['source']; error: string | null } => {
+      const raw = body['source']
+      if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+        const source = raw as Record<string, unknown>
+        const kind = source['kind']
+        if (kind === 'schedule') {
+          const cron =
+            typeof source['cron'] === 'string'
+              ? source['cron'].trim()
+              : typeof body['cron'] === 'string'
+                ? body['cron'].trim()
+                : ''
+          const cronError = validateCron(cron)
+          return cronError === null
+            ? { source: { kind: 'schedule', cron }, error: null }
+            : { source: undefined, error: cronError }
+        }
+        if (kind === 'directory') {
+          const roots = typeof source['root'] === 'string' ? source['root'].trim() : ''
+          const include = Array.isArray(source['include'])
+            ? source['include'].filter((item): item is string => typeof item === 'string')
+            : []
+          const groupBy = source['groupBy'] === 'file' ? 'file' : 'top-directory'
+          const settleMs =
+            typeof source['settleMs'] === 'number' && Number.isFinite(source['settleMs'])
+              ? Math.max(0, Math.trunc(source['settleMs']))
+              : 2000
+          const pollMs =
+            typeof source['pollMs'] === 'number' && Number.isFinite(source['pollMs'])
+              ? Math.max(50, Math.trunc(source['pollMs']))
+              : 5000
+          if (roots === '' || include.length === 0) {
+            return { source: undefined, error: '目录监听需要目录和至少一条包含规则' }
+          }
+          return {
+            source: { kind: 'directory', root: roots, include, groupBy, settleMs, pollMs },
+            error: null,
+          }
+        }
+        if (kind === 'webhook') {
+          const eventHeader =
+            typeof source['eventHeader'] === 'string' && source['eventHeader'].trim() !== ''
+              ? source['eventHeader'].trim()
+              : 'x-event-type'
+          const deliveryHeader =
+            typeof source['deliveryHeader'] === 'string' && source['deliveryHeader'].trim() !== ''
+              ? source['deliveryHeader'].trim()
+              : 'x-delivery-id'
+          const signatureHeader =
+            typeof source['signatureHeader'] === 'string' && source['signatureHeader'].trim() !== ''
+              ? source['signatureHeader'].trim()
+              : 'x-hub-signature-256'
+          const secretEnv =
+            typeof source['secretEnv'] === 'string' && source['secretEnv'].trim() !== ''
+              ? source['secretEnv'].trim()
+              : null
+          return {
+            source: { kind: 'webhook', eventHeader, deliveryHeader, signatureHeader, secretEnv },
+            error: null,
+          }
+        }
+        if (kind === 'script') {
+          const command =
+            typeof source['command'] === 'string' ? source['command'].trim() : ''
+          const args = Array.isArray(source['args'])
+            ? source['args'].filter((item): item is string => typeof item === 'string')
+            : []
+          const cron =
+            typeof source['cron'] === 'string'
+              ? source['cron'].trim()
+              : typeof body['cron'] === 'string'
+                ? body['cron'].trim()
+                : ''
+          const cronError = validateCron(cron)
+          if (command === '') return { source: undefined, error: '采集命令不能为空' }
+          if (cronError !== null) return { source: undefined, error: cronError }
+          const timeoutMs =
+            typeof source['timeoutMs'] === 'number' && Number.isFinite(source['timeoutMs'])
+              ? Math.max(1000, Math.trunc(source['timeoutMs']))
+              : 30_000
+          const cwd =
+            typeof source['cwd'] === 'string' && source['cwd'].trim() !== ''
+              ? source['cwd'].trim()
+              : null
+          return { source: { kind: 'script', command, args, cron, timeoutMs, cwd }, error: null }
+        }
+        return { source: undefined, error: `不支持的触发器来源：${String(kind)}` }
+      }
+
+      if (fallback !== null && body['cron'] === undefined) {
+        return { source: sourceOf(fallback), error: null }
+      }
+      const cron = typeof body['cron'] === 'string' ? body['cron'].trim() : ''
+      const cronError = validateCron(cron)
+      return cronError === null
+        ? { source: { kind: 'schedule', cron }, error: null }
+        : { source: undefined, error: cronError }
+    }
 
     if (req.method === 'GET' && path === '/api/schedules') {
       sendJson(res, 200, { items: schedules.map(scheduleView) })
@@ -6137,16 +6430,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     //   daemon 用 croner 算下次触发 + 人话描述 + 校验。前端 debounce 调用。
     if (req.method === 'POST' && path === '/api/schedules/preview') {
       const body = (await readJsonBody(req)) as Record<string, unknown>
-      const cron = typeof body.cron === 'string' ? body.cron.trim() : ''
-      const cronError = validateCron(cron)
-      if (cronError) {
-        sendJson(res, 400, { error: cronError, code: 'schedule_cron_invalid' })
+      const parsedSource = sourceFromBody(body, null)
+      if (parsedSource.source === undefined || parsedSource.error !== null) {
+        sendJson(res, 400, {
+          error: parsedSource.error ?? '触发来源不合法',
+          code: 'schedule_cron_invalid',
+        })
         return
       }
+      const source = parsedSource.source
+      const cron = source.kind === 'schedule' || source.kind === 'script' ? source.cron : null
       sendJson(res, 200, {
         cron,
-        humanCron: describeCron(cron),
-        nextRunAt: nextRunAt(cron),
+        humanCron:
+          cron === null
+            ? source.kind === 'directory'
+              ? `目录监听 · ${source.root}`
+              : `Webhook · POST /api/webhooks/${'<id>'}`
+            : describeCron(cron),
+        nextRunAt: cron === null ? null : nextRunAt(cron),
         valid: true,
       })
       return
@@ -6168,17 +6470,24 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: '名字必填', code: 'schedule_name_missing' })
         return
       }
-      const cron = typeof body.cron === 'string' ? body.cron.trim() : ''
-      const cronError = validateCron(cron)
-      if (cronError) {
-        sendJson(res, 400, { error: cronError, code: 'schedule_cron_invalid' })
+      const parsedSource = sourceFromBody(body, null)
+      if (parsedSource.source === undefined || parsedSource.error !== null) {
+        sendJson(res, 400, {
+          error: parsedSource.error ?? '触发来源不合法',
+          code: 'schedule_source_invalid',
+        })
         return
       }
+      const source = parsedSource.source
       const taskText = typeof body.taskText === 'string' ? body.taskText.trim() : ''
       if (taskText === '') {
         sendJson(res, 400, { error: '要做什么必填', code: 'schedule_task_missing' })
         return
       }
+      const continueTaskText =
+        typeof body.continueTaskText === 'string' && body.continueTaskText.trim() !== ''
+          ? body.continueTaskText.trim()
+          : null
       const executorType =
         body.executorType === 'agent' ||
         body.executorType === 'group' ||
@@ -6229,16 +6538,39 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const resumeMode: Schedule['resumeMode'] =
         body.resumeMode === 'resume' || body.resumeMode === 'fresh-same-dir'
           ? body.resumeMode
-          : 'fresh'
+          : body.resumeMode === 'fresh'
+            ? 'fresh'
+            : source.kind === 'schedule'
+              ? 'fresh'
+              : 'resume'
+      const correlationKey =
+        typeof body.correlationKey === 'string' && body.correlationKey.trim() !== ''
+          ? body.correlationKey.trim()
+          : defaultCorrelationKey(source.kind)
+      const whenBusy: Schedule['whenBusy'] =
+        body.whenBusy === 'queue' || body.whenBusy === 'skip'
+          ? body.whenBusy
+          : source.kind === 'schedule'
+            ? 'skip'
+            : 'queue'
+      const titleTemplate =
+        typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
+          ? body.titleTemplate.trim()
+          : null
       const schedule: Schedule = {
         id: ulid(),
         workspaceId,
         name,
         enabled: true,
-        cron,
+        cron: source.kind === 'schedule' || source.kind === 'script' ? source.cron : '',
+        source,
+        correlationKey,
+        whenBusy,
+        titleTemplate,
         executorType,
         executorId,
         taskText,
+        continueTaskText,
         workDir,
         resumeMode,
         createdAt: now,
@@ -6262,6 +6594,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const body = (await readJsonBody(req)) as Record<string, unknown>
+      let nextSource: Schedule['source'] | undefined
+      if (body.source !== undefined) {
+        const parsed = sourceFromBody(body, s)
+        if (parsed.source === undefined || parsed.error !== null) {
+          sendJson(res, 400, {
+            error: parsed.error ?? '触发来源不合法',
+            code: 'schedule_cron_invalid',
+          })
+          return
+        }
+        nextSource = parsed.source
+      }
       // 字段在不在 = 改不改（与其它写入口同一套三态纪律：省略不动）
       if (body.name !== undefined) {
         const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -6271,7 +6615,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         s.name = name
       }
-      if (body.cron !== undefined) {
+      if (body.cron !== undefined && sourceKindOf(s) === 'schedule') {
         const cron = typeof body.cron === 'string' ? body.cron.trim() : ''
         const cronError = validateCron(cron)
         if (cronError) {
@@ -6279,6 +6623,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return
         }
         s.cron = cron
+        s.source = { kind: 'schedule', cron }
+      }
+      if (nextSource !== undefined) {
+        s.source = nextSource
+        s.cron =
+          nextSource.kind === 'schedule' || nextSource.kind === 'script' ? nextSource.cron : ''
+        if (body.correlationKey === undefined) {
+          s.correlationKey = defaultCorrelationKey(nextSource.kind)
+        }
       }
       if (body.taskText !== undefined) {
         const taskText = typeof body.taskText === 'string' ? body.taskText.trim() : ''
@@ -6287,6 +6640,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return
         }
         s.taskText = taskText
+      }
+      if (body.continueTaskText !== undefined) {
+        s.continueTaskText =
+          typeof body.continueTaskText === 'string' && body.continueTaskText.trim() !== ''
+            ? body.continueTaskText.trim()
+            : null
       }
       if (body.executorType !== undefined || body.executorId !== undefined) {
         const executorType =
@@ -6324,6 +6683,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             ? body.resumeMode
             : 'fresh'
       }
+      if (body.correlationKey !== undefined) {
+        s.correlationKey =
+          typeof body.correlationKey === 'string' && body.correlationKey.trim() !== ''
+            ? body.correlationKey.trim()
+            : defaultCorrelationKey(sourceKindOf(s))
+      }
+      if (body.whenBusy !== undefined) {
+        s.whenBusy = body.whenBusy === 'queue' || body.whenBusy === 'skip' ? body.whenBusy : 'skip'
+      }
+      if (body.titleTemplate !== undefined) {
+        s.titleTemplate =
+          typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
+            ? body.titleTemplate.trim()
+            : null
+      }
       if (body.workDir !== undefined) {
         s.workDir =
           typeof body.workDir === 'string' && body.workDir.trim() !== ''
@@ -6332,6 +6706,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       s.updatedAt = Date.now()
       syncScheduleJob(s)
+      directoryLastScan.delete(s.id)
       await saveSchedule(options.dataDir, s)
       sendJson(res, 200, scheduleView(s))
       return
@@ -6348,6 +6723,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         job.stop()
         scheduleJobs.delete(removed.id)
       }
+      directoryLastScan.delete(removed.id)
       schedules.splice(idx, 1)
       // 删的是它自己的整个目录（配置 + 任务正文 + 触发记录一起走——它们都属于这条）
       await removeSchedule(options.dataDir, removed.id)
@@ -6363,7 +6739,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '定时任务不存在', code: 'schedule_not_found' })
         return
       }
-      await fireSchedule(s)
+      await (triggerSourceRef?.(s, { manual: true }) ?? fireSchedule(s))
       sendJson(res, 200, { ok: true, records: s.records })
       return
     }
@@ -9524,6 +9900,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return out
   }
 
+  /** 找到这条触发器某个线程绑定的任务；旧记录只为定时任务的默认线程兜底。 */
+  async function boundIssueForTrigger(s: Schedule, threadId: string): Promise<Issue | null> {
+    let taskId: string | null = null
+    try {
+      taskId = (await readThreadBinding(options.dataDir, s.id, threadId))?.taskId ?? null
+    } catch (err) {
+      warn(`触发器 ${s.id} 的线程绑定读不出来：${String(err)}`)
+    }
+    if (threadId === 'default') {
+      taskId ??= s.records.find((record) => record.issueId !== null)?.issueId ?? null
+    }
+    if (taskId === null) return null
+    const issue = await store.getIssue(taskId as Issue['id'])
+    return issue && issue.workspaceId === workspaceId ? issue : null
+  }
+
   /**
    * ══════════════════════════════════════════════════════════════════
    * 定时任务的触发链（2026-11）
@@ -9544,222 +9936,282 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    *   也要把 issue 留着（使用者能在任务页看到"它到点建了个任务但没跑起来"，
    *   比"连 issue 都没有"好——那会让人以为它根本没到点）。状态记 `failed`。
    */
-  async function fireSchedule(s: Schedule): Promise<void> {
-    const now = Date.now()
+  interface TriggerFireResult {
+    status: 'triggered' | 'queued' | 'skipped' | 'failed'
+    issueId: string | null
+    runId: RunId | null
+    workflowRunId: string | null
+  }
 
-    // ── 上次触发还在跑 → 跳过（无人值守下的明确行为，留痕）──
-    //   last 顺带留给下面「resume 续上次那间屋子」用（同一句读盘）
-    let lastRun: Run | null = null
-    if (s.lastRunId) {
-      lastRun = await store.getRun(s.lastRunId)
-      if (lastRun && !isTerminalRunStatus(lastRun.status)) {
-        pushScheduleRecord(s, {
-          triggeredAt: now,
-          runId: null,
-          issueId: null,
-          status: 'skipped',
-          note: '上次触发仍在进行，本次跳过',
-        })
-        s.updatedAt = now
-        await saveSchedule(options.dataDir, s)
-        return
+  function triggerResult(
+    status: TriggerFireResult['status'],
+    values: Partial<Pick<TriggerFireResult, 'issueId' | 'runId' | 'workflowRunId'>> = {},
+  ): TriggerFireResult {
+    return {
+      status,
+      issueId: values.issueId ?? null,
+      runId: values.runId ?? null,
+      workflowRunId: values.workflowRunId ?? null,
+    }
+  }
+
+  function triggerEventRecordFields(
+    event: TriggerEvent | undefined,
+  ): Partial<Pick<ScheduleRecord, 'eventId' | 'eventType' | 'correlationKey'>> {
+    if (event === undefined) return {}
+    return {
+      eventId: event.id,
+      eventType: event.type,
+      ...(event.correlationKey !== undefined ? { correlationKey: event.correlationKey } : {}),
+    }
+  }
+
+  async function triggerThreadBusy(
+    s: Schedule,
+    threadId: string,
+    binding: Awaited<ReturnType<typeof readThreadBinding>>,
+  ): Promise<{ busy: boolean; lastRun: Run | null }> {
+    const candidates = new Set<string>()
+    if (binding?.lastRunId) candidates.add(binding.lastRunId)
+    const recordIssueId = s.records.find((record) => record.issueId !== null)?.issueId ?? null
+    if (threadId === 'default' && s.lastRunId) candidates.add(s.lastRunId)
+
+    if (s.executorType === 'workflow') {
+      for (const workflowRunId of candidates) {
+        const run = workflowRuns.find((item) => item.id === workflowRunId)
+        if (run && run.status !== 'done' && run.status !== 'failed') return { busy: true, lastRun: null }
       }
+      const taskId = binding?.taskId ?? (threadId === 'default' ? recordIssueId : null)
+      if (taskId) {
+        const run = [...workflowRuns]
+          .reverse()
+          .find((item) => item.issueId === taskId && item.status !== 'done' && item.status !== 'failed')
+        if (run) return { busy: true, lastRun: null }
+      }
+      return { busy: false, lastRun: null }
     }
 
-    const runId = ulid() as RunId
-    const prompt = renderScheduleTask(
-      s.taskText,
-      scheduleVarsFor(now, s.triggerCount + 1, runId, s.lastRunId),
+    for (const runId of candidates) {
+      const run = await store.getRun(runId as RunId)
+      if (run && !isTerminalRunStatus(run.status)) return { busy: true, lastRun: run }
+    }
+    const candidate = [...candidates][0]
+    return {
+      busy: false,
+      lastRun: candidate ? await store.getRun(candidate as RunId) : null,
+    }
+  }
+
+  async function fireSchedule(s: Schedule, event?: TriggerEvent): Promise<TriggerFireResult> {
+    const now = Date.now()
+    const source = sourceOf(s)
+    const correlationKey =
+      source.kind === 'schedule' ? 'schedule' : (event?.correlationKey ?? 'default')
+    const threadId = source.kind === 'schedule' ? 'default' : threadIdFor(correlationKey)
+    const previousBinding = await readThreadBinding(options.dataDir, s.id, threadId).catch(
+      (err: unknown) => {
+        warn(`触发器 ${s.id} 的线程绑定读不出来：${String(err)}`)
+        return null
+      },
     )
+    const busy = await triggerThreadBusy(s, threadId, previousBinding)
+    if (busy.busy) {
+      const policy = s.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue')
+      if (policy === 'queue') return triggerResult('queued', { issueId: previousBinding?.taskId ?? null })
+      pushScheduleRecord(s, {
+        triggeredAt: now,
+        runId: null,
+        issueId: previousBinding?.taskId ?? null,
+        status: 'skipped',
+        note: '同一任务线程的上一次运行仍在进行，本次按策略跳过',
+        ...triggerEventRecordFields(event),
+      })
+      s.updatedAt = now
+      await saveScheduleRuntime(options.dataDir, s)
+      return triggerResult('skipped', { issueId: previousBinding?.taskId ?? null })
+    }
+
+    const previousRunId = previousBinding?.lastRunId ?? s.lastRunId
+    const runId = ulid() as RunId
+    const continuationIssue =
+      s.resumeMode === 'resume' ? await boundIssueForTrigger(s, threadId) : null
+    const taskTemplate =
+      continuationIssue && s.continueTaskText?.trim()
+        ? s.continueTaskText
+        : s.taskText
+    const scheduleVars = scheduleVarsFor(
+      now,
+      s.triggerCount + 1,
+      runId,
+      busy.lastRun?.id ?? previousRunId ?? null,
+    )
+    const vars = eventTemplateContext(event ?? {
+      id: '',
+      sourceId: s.id,
+      type: 'schedule',
+      receivedAt: now,
+      occurredAt: now,
+      payload: {},
+    }, { ...scheduleVars })
+    const prompt = renderTriggerTemplate(taskTemplate, vars)
+    const renderedTitle = s.titleTemplate
+      ? renderTriggerTemplate(s.titleTemplate, vars).trim()
+      : ''
+    const issueTitle = renderedTitle !== '' ? renderedTitle : `${s.name} - ${s.triggerCount + 1}`
+    const eventFields = triggerEventRecordFields(event)
 
     try {
-      /*
-       * ★★ D384：**执行者可以直接是一条编排**。
-       *
-       * 与下面 agent 那条的差别只有"触发后做什么"：这边建一条任务 + 起一次编排运行
-       * （`startWorkflowRunForIssue`），agent 那条建任务 + 提交一条 execute run。
-       * 任务标题、来源、触发记录的形状两边一致——任务列表里看是同一种"定时任务造的任务"。
-       *
-       * ★★ D385（修正 D384 的洞）：**「启动方式」在编排模式下也必须生效**。
-       *
-       *   D384 的第一版这里只写了 `s.workDir`，而界面上「启动方式」那一栏照旧显示可点
-       *   ⇒ 选了「新启动 · 原目录」什么都不会发生（每次还是一间新屋）。使用者一句
-       *   「选择『新启动 · 原目录』不就解决了吗」把这条死界面点了出来。现在的语义与
-       *   agent 那条**一致**：
-       *     'fresh'                         → 每次新目录（自动分配）
-       *     'fresh-same-dir' / 'resume'     → 沿用**上一次触发那间屋子**
-       *     `s.workDir` 显式给了               → 永远用它（优先于上面两档）
-       *   ⚠️ 编排**没有会话**可续：所以 'resume' 与 'fresh-same-dir' 在编排模式下等价
-       *     （都是"新会话 + 原目录"）——这一点界面上那一行说明里写着。
-       *
-       * ⚠️ **`lastRunId` 仍记 null**：编排一次运行会派生多条 run，"上一次那条 run"
-       *   没有单一答案；要查上一次排到了哪，看触发记录里的 `issueId` 反查运行实例。
-       *   连带影响 `{{lastRunId}}` 变量在编排模式下渲染成空（模板里它本来就可空）。
-       */
       if (s.executorType === 'workflow') {
         const wf = workflowById(s.executorId)
         if (!wf) {
+          const note = '这条定时任务指向的编排不存在或已被删除'
           pushScheduleRecord(s, {
-            triggeredAt: now, runId: null, issueId: null, status: 'failed',
-            note: '这条定时任务指向的编排不存在或已被删除',
+            triggeredAt: now,
+            runId: null,
+            issueId: continuationIssue?.id ?? null,
+            status: 'failed',
+            note,
+            ...eventFields,
           })
           s.updatedAt = now
-          await saveSchedule(options.dataDir, s)
-          return
+          await saveScheduleRuntime(options.dataDir, s)
+          return triggerResult('failed')
         }
-        /*
-         * 上次那次编排运行还没跑完 ⇒ 跳过。agent 那条用的是 `lastRunId`，
-         * 编排没有单一 run id，所以按"上一次触发的任务（records[0].issueId）"反查
-         * 那批运行实例里有没有还在跑的——无人值守的定时任务，两条同时跑会烧双份
-         * 额度、还会在同一个工作目录里互相踩。
-         */
-        const lastIssueId = s.records[0]?.issueId ?? null
-        const busyRun = lastIssueId
-          ? workflowRuns.find(
-              (r) => r.issueId === lastIssueId && !['done', 'failed'].includes(r.status),
-            )
-          : undefined
-        if (busyRun) {
-          pushScheduleRecord(s, {
-            triggeredAt: now, runId: null, issueId: lastIssueId, status: 'skipped',
-            note: '上次触发的编排运行还在进行，本次跳过',
-          })
-          s.updatedAt = now
-          await saveSchedule(options.dataDir, s)
-          return
-        }
-        /*
-         * 工作目录的三档（与 agent 那条同一套）：`s.workDir` 显式优先；否则非 fresh
-         * 的档**沿用上一次触发那间屋子**。上一次那间屋子的来源有两条——
-         * ① 那次编排运行自己记着 `workDir`（显式设过）⇒ 直接用；
-         * ② 它是自动分配（`workDir` 为 null）⇒ 取那次任务名下任一 run 的 `workDir`，
-         *    也就是 `issue-<上次那条任务>`——那正是那次编排实际干活的地方。
-         */
-        let inherited = s.workDir
+
+        const lastIssueId =
+          continuationIssue?.id ?? previousBinding?.taskId ?? s.records[0]?.issueId ?? null
+        let inherited = continuationIssue ? (continuationIssue.workDir ?? s.workDir) : s.workDir
         if (inherited === null && s.resumeMode !== 'fresh' && lastIssueId) {
-          const lastRun = [...workflowRuns].reverse().find((r) => r.issueId === lastIssueId)
+          const lastRun = [...workflowRuns].reverse().find((run) => run.issueId === lastIssueId)
           if (lastRun?.workDir) {
             inherited = lastRun.workDir
           } else {
             const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
             inherited =
               page?.items.find(
-                (r) => r.subject.type === 'issue' && r.subject.id === lastIssueId,
+                (run) => run.subject.type === 'issue' && run.subject.id === lastIssueId,
               )?.workDir ?? null
           }
         }
-        // ★ D496：编排那一路同理——续来的目录（或当场新分配的）就是这条任务的家
         const workflowIssueDir = await issueWorkDirFor(inherited, now)
-        const issue: Issue = {
-          id: ulid() as Issue['id'],
-          workspaceId,
-          title: `${s.name} - ${s.triggerCount + 1}`,
-          description: prompt,
-          status: 'todo',
-          priority: 'none',
-          assignee: null,
-          labels: [],
-          createdAt: now,
-          updatedAt: now,
-          source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
-          workDir: workflowIssueDir,
-          lastSeenExecuteRunId: null,
-          confirmedExecuteRunId: null,
-          confirmedAt: null,
+        if (continuationIssue && continuationIssue.status === 'done') {
+          await store.transitionIssue(continuationIssue.id, 'done', 'todo')
         }
-        await store.insertIssue(issue)
-        await startWorkflowRunForIssue(wf, issue, workflowIssueDir)
+        const issue: Issue =
+          continuationIssue ??
+          {
+            id: ulid() as Issue['id'],
+            workspaceId,
+            title: issueTitle,
+            description: prompt,
+            status: 'todo',
+            priority: 'none',
+            assignee: null,
+            labels: [],
+            createdAt: now,
+            updatedAt: now,
+            source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+            workDir: workflowIssueDir,
+            lastSeenExecuteRunId: null,
+            confirmedExecuteRunId: null,
+            confirmedAt: null,
+          }
+        if (!continuationIssue) await store.insertIssue(issue)
+        const workflowRun = await startWorkflowRunForIssue(wf, issue, workflowIssueDir)
+        await writeThreadBinding(options.dataDir, s.id, threadId, {
+          taskId: issue.id,
+          correlationKey,
+          lastRunId: workflowRun.id,
+          closedAt: null,
+          updatedAt: now,
+        })
         pushScheduleRecord(s, {
-          triggeredAt: now, runId: null, issueId: issue.id, status: 'triggered',
-          note: `编排「${wf.name}」`,
+          triggeredAt: now,
+          runId: null,
+          issueId: issue.id,
+          status: 'triggered',
+          note: `${continuationIssue ? '延续' : '新建'} · 编排「${wf.name}」`,
+          ...eventFields,
         })
         s.triggerCount += 1
         s.lastRunId = null
         s.lastTriggerAt = now
         s.updatedAt = now
-        await saveSchedule(options.dataDir, s)
-        return
+        await saveScheduleRuntime(options.dataDir, s)
+        return triggerResult('triggered', { issueId: issue.id, workflowRunId: workflowRun.id })
       }
 
-      /*
-       * 执行者：**只能是一个具体的 agent**。
-       *
-       * ⚠️ 2026-11（S3）：这里原来还分"组 → 组的执行者"那一档（定时任务可以挂一个组）。
-       *   组退场 ⇒ 只剩这一条。老定时任务里 `executorType === 'group'` 的那些会在这个
-       *   分支里找不到 agent（`executorId` 是一个已经不存在的组 id）⇒ 记一条 failed
-       *   记录并说清，不静默跳过。
-       */
-      let agentRef: SubmitRunRequest['agentRef']
-      {
-        const agent = await store.getAgentById(s.executorId as AgentId)
-        if (!agent) {
-          pushScheduleRecord(s, {
-            triggeredAt: now, runId: null, issueId: null, status: 'failed',
-            note:
-              s.executorType === 'group'
-                ? '这个定时任务指向一个智能体组——组已退场，请在编辑里改选一个具体智能体'
-                : '执行智能体不存在或已被删除',
-          })
-          s.updatedAt = now
-          await saveSchedule(options.dataDir, s)
-          return
-        }
-        agentRef = { id: agent.id, name: agent.name, instructions: agent.instructions }
+      const agent = await store.getAgentById(s.executorId as AgentId)
+      if (!agent) {
+        const note =
+          s.executorType === 'group'
+            ? '这个定时任务指向一个智能体组——组已退场，请在编辑里改选一个具体智能体'
+            : '执行智能体不存在或已被删除'
+        pushScheduleRecord(s, {
+          triggeredAt: now,
+          runId: null,
+          issueId: continuationIssue?.id ?? null,
+          status: 'failed',
+          note,
+          ...eventFields,
+        })
+        s.updatedAt = now
+        await saveScheduleRuntime(options.dataDir, s)
+        return triggerResult('failed', { issueId: continuationIssue?.id ?? null })
       }
-
-      // ── 建 issue（2026-11 使用者："触发的任务名称改成 定时任务名称 - 次数"）──
-      //    标题固定 = 「任务名 - 第 N 次」（triggerCount+1 = 这次是第几次）；
-      //    prompt 全文进 description（不再拆第一行当标题——第一行仍全文可见，
-      //    agent 的 prompt 与改动前一致）。
-      /*
-       * ★ 工作目录（2026-11，使用者确认过语义）：**非 fresh 的两档都续"上一次的
-       *   那间屋子"**——显式设了目录就用显式的；没设时自动分配会按**新 issue**
-       *   给新目录（每次触发都建新 issue），会话上下文所在目录就断了，所以把上次
-       *   run 记着的 workDir 显式传下去（resolveWorkDir 的 requested 分支优先于
-       *   auto）。'fresh'（新启动）保持 D27：没设就当场分配一间新的。
-       * ⚠️ D496：算出来的这个目录同时写进 issue 记录——记录说的家与 run 真正用的
-       *   目录必须是同一个，两处各算一次迟早分叉。
-       */
+      const agentRef: SubmitRunRequest['agentRef'] = {
+        id: agent.id,
+        name: agent.name,
+        instructions: agent.instructions,
+      }
       const scheduleWorkDir = await issueWorkDirFor(
-        s.workDir ??
-          (s.resumeMode !== 'fresh' && s.lastRunId && lastRun?.workDir ? lastRun.workDir : null),
+        continuationIssue
+          ? (continuationIssue.workDir ?? busy.lastRun?.workDir ?? s.workDir)
+          : (s.workDir ??
+            (s.resumeMode !== 'fresh' && busy.lastRun?.workDir ? busy.lastRun.workDir : null)),
         now,
       )
-      const issue: Issue = {
-        id: ulid() as Issue['id'],
-        workspaceId,
-        title: `${s.name} - ${s.triggerCount + 1}`,
-        description: prompt,
-        status: 'todo',
-        priority: 'none',
-        assignee: { type: 'agent', id: agentRef.id },
-        labels: [],
-        createdAt: now,
-        updatedAt: now,
-        // ★ 2026-11：来源 = 触发它的定时任务（任务列表按此分组显示）。
-        source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
-        workDir: scheduleWorkDir,
-        lastSeenExecuteRunId: null,
-        confirmedExecuteRunId: null,
-        confirmedAt: null,
+      if (continuationIssue && continuationIssue.status === 'done') {
+        await store.transitionIssue(continuationIssue.id, 'done', 'todo')
       }
-      await store.insertIssue(issue)
+      const issue: Issue =
+        continuationIssue ??
+        {
+          id: ulid() as Issue['id'],
+          workspaceId,
+          title: issueTitle,
+          description: prompt,
+          status: 'todo',
+          priority: 'none',
+          assignee: { type: 'agent', id: agentRef.id },
+          labels: [],
+          createdAt: now,
+          updatedAt: now,
+          source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+          workDir: scheduleWorkDir,
+          lastSeenExecuteRunId: null,
+          confirmedExecuteRunId: null,
+          confirmedAt: null,
+        }
+      if (!continuationIssue) await store.insertIssue(issue)
+      await writeThreadBinding(options.dataDir, s.id, threadId, {
+        taskId: issue.id,
+        correlationKey,
+        lastRunId: previousRunId ?? null,
+        closedAt: null,
+        updatedAt: now,
+      })
 
-      // ── 提交执行 run（组展开/校验/起进程全部由 submitRunRequest 完成）──
+      const resumeFromRunId =
+        s.resumeMode === 'resume' && busy.lastRun ? busy.lastRun.id : undefined
       const out = await submitRunRequest({
         runId,
         kind: 'execute',
         agentRef,
         subject: { type: 'issue', id: issue.id },
-        // 全文进 prompt（不切）——与「新建任务」同一句判据
         prompt,
-        // 2026-11：'resume' 续上上一次触发的会话（FR-CLI-06 同一机制：executor
-        // 取上次 run 的 sessionId 按描述表决定是否恢复）；'fresh-same-dir' 是
-        // 新会话（不传 resumeFromRunId）但目录保持（就是上面算好的那间屋）
         workDir: scheduleWorkDir,
-        ...(s.resumeMode === 'resume' && s.lastRunId
-          ? { resumeFromRunId: s.lastRunId as RunId }
-          : {}),
+        ...(resumeFromRunId !== undefined ? { resumeFromRunId } : {}),
         limits: { maxTurns: null, timeoutMs: null },
       }, 'schedule')
       const accepted = out.status >= 200 && out.status < 300
@@ -9771,25 +10223,414 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         note: accepted
           ? null
           : `提交失败（${out.status}）：${extractSubmitError(out.body)}`,
+        ...eventFields,
       })
       s.triggerCount += 1
-      if (accepted) s.lastRunId = runId
+      if (accepted) {
+        s.lastRunId = runId
+        await writeThreadBinding(options.dataDir, s.id, threadId, {
+          taskId: issue.id,
+          correlationKey,
+          lastRunId: runId,
+          closedAt: null,
+          updatedAt: now,
+        })
+      }
       s.lastTriggerAt = now
       s.updatedAt = now
-      await saveSchedule(options.dataDir, s)
+      await saveScheduleRuntime(options.dataDir, s)
+      return accepted
+        ? triggerResult('triggered', { issueId: issue.id, runId })
+        : triggerResult('failed', { issueId: issue.id })
     } catch (err) {
+      const note = String(err instanceof Error ? err.message : err)
       pushScheduleRecord(s, {
         triggeredAt: now,
         runId: null,
-        issueId: null,
+        issueId: continuationIssue?.id ?? null,
         status: 'failed',
-        note: String(err instanceof Error ? err.message : err),
+        note,
+        ...eventFields,
       })
       s.updatedAt = now
-      await saveSchedule(options.dataDir, s)
+      await saveScheduleRuntime(options.dataDir, s)
+      return triggerResult('failed', { issueId: continuationIssue?.id ?? null })
     }
   }
-  fireScheduleRef = fireSchedule
+
+  async function eventAlreadyProcessed(s: Schedule, event: TriggerEvent): Promise<boolean> {
+    const correlationKey = event.correlationKey ?? 'default'
+    const checkpoints = await listThreadCheckpoints(options.dataDir, s.id)
+    const entry = checkpoints.get(correlationKey)
+    return entry?.checkpoint.processedEventIds.includes(event.id) ?? false
+  }
+
+  async function enqueueTriggerEvent(
+    s: Schedule,
+    event: TriggerEvent,
+  ): Promise<'queued' | 'ignored'> {
+    if (
+      (await pendingEventExists(options.dataDir, s.id, event.id)) ||
+      (await eventAlreadyProcessed(s, event))
+    ) {
+      return 'ignored'
+    }
+    const pending: PendingTriggerEvent = {
+      ...event,
+      queuedAt: Date.now(),
+      attempts: 0,
+    }
+    await savePendingEvent(options.dataDir, s.id, pending)
+    return 'queued'
+  }
+
+  async function pendingSubmissionOutcome(
+    pending: PendingTriggerEvent,
+  ): Promise<'waiting' | 'succeeded' | 'failed'> {
+    if (pending.submittedWorkflowRunId) {
+      const workflowRun = workflowRuns.find((run) => run.id === pending.submittedWorkflowRunId)
+      if (!workflowRun) return 'failed'
+      if (workflowRun.status === 'done') return 'succeeded'
+      if (workflowRun.status === 'failed') return 'failed'
+      return 'waiting'
+    }
+    if (pending.submittedRunId) {
+      const run = await store.getRun(pending.submittedRunId as RunId)
+      if (!run || isTerminalRunStatus(run.status)) {
+        return run?.status === 'completed' ? 'succeeded' : 'failed'
+      }
+      return 'waiting'
+    }
+    return 'waiting'
+  }
+
+  async function completePendingEvent(s: Schedule, pending: PendingTriggerEvent): Promise<void> {
+    const correlationKey = pending.correlationKey ?? 'default'
+    const threadId = threadIdFor(correlationKey)
+    const checkpoint = await readThreadCheckpoint(
+      options.dataDir,
+      s.id,
+      threadId,
+      correlationKey,
+    )
+    const nextFiles = pending.payload['nextFiles']
+    if (nextFiles !== null && typeof nextFiles === 'object' && !Array.isArray(nextFiles)) {
+      checkpoint.files = Object.fromEntries(
+        Object.entries(nextFiles as Record<string, unknown>).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+      )
+    }
+    checkpoint.processedEventIds = [
+      ...checkpoint.processedEventIds.filter((eventId) => eventId !== pending.id),
+      pending.id,
+    ].slice(-1000)
+    checkpoint.updatedAt = Date.now()
+    await writeThreadCheckpoint(options.dataDir, s.id, threadId, checkpoint)
+    await removePendingEvent(options.dataDir, s.id, pending.id)
+  }
+
+  async function drainTriggerPending(s: Schedule): Promise<void> {
+    const listed = await listPendingEvents(options.dataDir, s.id)
+    for (const error of listed.errors) warn(`触发器 ${s.id} 的待处理事件读不出来：${error}`)
+    for (const pending of listed.events) {
+      if (pending.submittedRunId || pending.submittedWorkflowRunId) {
+        const outcome = await pendingSubmissionOutcome(pending)
+        if (outcome === 'waiting') continue
+        if (outcome === 'succeeded') {
+          await completePendingEvent(s, pending)
+          continue
+        }
+        delete pending.submittedRunId
+        delete pending.submittedWorkflowRunId
+        pending.attempts += 1
+        pending.lastError = '上次执行失败，保留事件等待重试'
+        pending.nextAttemptAt = Date.now() + Math.min(300_000, 1000 * 2 ** Math.min(pending.attempts, 8))
+        await savePendingEvent(options.dataDir, s.id, pending)
+        continue
+      }
+      if (pending.nextAttemptAt !== undefined && pending.nextAttemptAt > Date.now()) continue
+
+      const correlationKey = pending.correlationKey ?? 'default'
+      const threadId = threadIdFor(correlationKey)
+      const binding = await readThreadBinding(options.dataDir, s.id, threadId).catch(() => null)
+      const busy = await triggerThreadBusy(s, threadId, binding)
+      if (busy.busy) {
+        if ((s.whenBusy ?? 'queue') === 'queue') continue
+        await fireSchedule(s, pending)
+        await completePendingEvent(s, pending)
+        continue
+      }
+
+      const result = await fireSchedule(s, pending)
+      if (result.status === 'queued') continue
+      if (result.status === 'triggered') {
+        pending.attempts += 1
+        if (result.runId) pending.submittedRunId = result.runId
+        if (result.workflowRunId) pending.submittedWorkflowRunId = result.workflowRunId
+        delete pending.nextAttemptAt
+        delete pending.lastError
+        await savePendingEvent(options.dataDir, s.id, pending)
+        continue
+      }
+      if (result.status === 'skipped') {
+        await completePendingEvent(s, pending)
+        continue
+      }
+      pending.attempts += 1
+      pending.lastError = s.records[0]?.note ?? '触发失败'
+      pending.nextAttemptAt = Date.now() + Math.min(300_000, 1000 * 2 ** Math.min(pending.attempts, 8))
+      await savePendingEvent(options.dataDir, s.id, pending)
+    }
+  }
+
+  function directoryEventPayload(
+    source: Extract<TriggerSource, { kind: 'directory' }>,
+    delta: DirectoryDelta,
+  ): Record<string, unknown> {
+    const relativeDirectory =
+      source.groupBy === 'top-directory'
+        ? delta.correlationKey
+        : (delta.files[0]?.relativeDirectory ?? '')
+    return {
+      relativeDirectory,
+      files: delta.files.map((file) => file.relativePath),
+      added: delta.added.map((file) => file.relativePath),
+      changed: delta.changed.map((file) => file.relativePath),
+      removed: delta.removed,
+      changes: [
+        delta.added.length > 0 ? `新增：${delta.added.map((file) => file.relativePath).join('、')}` : '',
+        delta.changed.length > 0 ? `修改：${delta.changed.map((file) => file.relativePath).join('、')}` : '',
+        delta.removed.length > 0 ? `删除：${delta.removed.join('、')}` : '',
+      ].filter((part) => part !== '').join('\n'),
+      previousFingerprint: delta.previousFingerprint,
+      contentFingerprint: delta.contentFingerprint,
+      nextFiles: delta.nextFiles,
+    }
+  }
+
+  async function runDirectorySource(
+    s: Schedule,
+    source: Extract<TriggerSource, { kind: 'directory' }>,
+  ): Promise<void> {
+    const listed = await listPendingEvents(options.dataDir, s.id)
+    const persisted = await listThreadCheckpoints(options.dataDir, s.id)
+    const effective = new Map<string, Record<string, string>>()
+    for (const [correlationKey, entry] of persisted) {
+      effective.set(correlationKey, entry.checkpoint.files)
+    }
+    for (const pending of listed.events) {
+      const correlationKey = pending.correlationKey
+      const nextFiles = pending.payload['nextFiles']
+      if (
+        correlationKey !== undefined &&
+        nextFiles !== null &&
+        typeof nextFiles === 'object' &&
+        !Array.isArray(nextFiles)
+      ) {
+        effective.set(
+          correlationKey,
+          Object.fromEntries(
+            Object.entries(nextFiles as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string',
+            ),
+          ),
+        )
+      }
+    }
+    const scanned = await scanDirectorySource(
+      source,
+      s.runtimeState?.directory?.observations ?? {},
+      effective,
+    )
+    s.runtimeState = {
+      ...s.runtimeState,
+      directory: { observations: scanned.observations },
+    }
+    await saveScheduleRuntime(options.dataDir, s)
+    for (const delta of scanned.deltas) {
+      const event: TriggerEvent = {
+        id: stableEventId(s.id, {
+          dedupeKey: `${delta.correlationKey}:${delta.previousFingerprint}:${delta.contentFingerprint}`,
+          type: 'directory.files.stable',
+          correlationKey: delta.correlationKey,
+          contentFingerprint: delta.contentFingerprint,
+        }),
+        sourceId: s.id,
+        type: 'directory.files.stable',
+        receivedAt: Date.now(),
+        occurredAt: Date.now(),
+        correlationKey: delta.correlationKey,
+        contentFingerprint: delta.contentFingerprint,
+        payload: directoryEventPayload(source, delta),
+      }
+      await enqueueTriggerEvent(s, event)
+    }
+    await drainTriggerPending(s)
+  }
+
+  async function runScriptSource(
+    s: Schedule,
+    source: Extract<TriggerSource, { kind: 'script' }>,
+  ): Promise<void> {
+    const output = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
+      (resolvePromise, rejectPromise) => {
+        const child = spawn(source.command, source.args, {
+          cwd: source.cwd ? expandUserPath(source.cwd) : undefined,
+          env: process.env,
+          shell: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        const chunks: Buffer[] = []
+        let outputBytes = 0
+        let stderr = ''
+        let settled = false
+        const finish = (callback: () => void): void => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          callback()
+        }
+        const timer = setTimeout(() => {
+          child.kill('SIGTERM')
+          finish(() => rejectPromise(new Error(`采集脚本超过 ${source.timeoutMs} ms，已终止`)))
+        }, source.timeoutMs)
+        timer.unref()
+        child.stdout.on('data', (chunk: Buffer) => {
+          outputBytes += chunk.length
+          if (outputBytes > 4 * 1024 * 1024) {
+            child.kill('SIGTERM')
+            finish(() => rejectPromise(new Error('采集脚本输出超过 4 MiB')))
+            return
+          }
+          chunks.push(chunk)
+        })
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (stderr.length < 4096) stderr += chunk.toString('utf8')
+        })
+        child.on('error', (error) => {
+          finish(() => rejectPromise(error))
+        })
+        child.on('close', (code) => {
+          finish(() =>
+            resolvePromise({
+              code,
+              stdout: Buffer.concat(chunks).toString('utf8'),
+              stderr,
+            }),
+          )
+        })
+      },
+    )
+    if (output.code !== 0) {
+      throw new Error(
+        `采集脚本退出码 ${String(output.code)}${output.stderr.trim() === '' ? '' : `：${output.stderr.trim()}`}`,
+      )
+    }
+    const events = parseScriptEvents(output.stdout, s.id)
+    for (const parsed of events) {
+      const context = eventTemplateContext(parsed)
+      const correlationKey =
+        parsed.correlationKey ?? correlationKeyFromContext(s, context) ?? 'default'
+      const event = { ...parsed, correlationKey }
+      await enqueueTriggerEvent(s, event)
+    }
+    await drainTriggerPending(s)
+  }
+
+  async function runTriggerSource(
+    s: Schedule,
+    opts: { manual?: boolean } = {},
+  ): Promise<void> {
+    if (triggersClosing) return
+    if (!s.enabled && opts.manual !== true) return
+    await withTriggerLock(s.id, async () => {
+      if (triggersClosing) return
+      await runTriggerSourceLocked(s, opts)
+    })
+  }
+
+  async function runTriggerSourceLocked(
+    s: Schedule,
+    opts: { manual?: boolean } = {},
+  ): Promise<void> {
+    const source = sourceOf(s)
+    if (source.kind === 'schedule') {
+      await fireSchedule(s)
+      return
+    }
+    if (source.kind === 'directory') {
+      await runDirectorySource(s, source)
+      return
+    }
+    if (source.kind === 'script') {
+      try {
+        await runScriptSource(s, source)
+      } catch (error) {
+        pushScheduleRecord(s, {
+          triggeredAt: Date.now(),
+          runId: null,
+          issueId: null,
+          status: 'failed',
+          note: String(error instanceof Error ? error.message : error),
+        })
+        s.updatedAt = Date.now()
+        await saveScheduleRuntime(options.dataDir, s)
+        await drainTriggerPending(s)
+      }
+      return
+    }
+    await drainTriggerPending(s)
+  }
+
+  async function withTriggerLock<T>(triggerId: string, work: () => Promise<T>): Promise<T> {
+    const previous = triggerLocks.get(triggerId) ?? Promise.resolve()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => held)
+    triggerLocks.set(triggerId, tail)
+    await previous
+    try {
+      return await work()
+    } finally {
+      release()
+      if (triggerLocks.get(triggerId) === tail) triggerLocks.delete(triggerId)
+    }
+  }
+
+  async function sweepTriggers(): Promise<void> {
+    if (triggerSweepRunning || triggersClosing) return
+    triggerSweepRunning = true
+    try {
+      const now = Date.now()
+      for (const s of schedules) {
+        if (triggersClosing) break
+        if (!s.enabled) continue
+        await withTriggerLock(s.id, async () => {
+          if (triggersClosing) return
+          const source = sourceOf(s)
+          if (source.kind === 'directory') {
+            const last = directoryLastScan.get(s.id) ?? 0
+            if (now - last >= source.pollMs) {
+              directoryLastScan.set(s.id, now)
+              await runDirectorySource(s, source)
+              return
+            }
+          }
+          await drainTriggerPending(s)
+        }).catch((error: unknown) => {
+          warn(`触发器 ${s.id} 后台扫描失败：${String(error)}`)
+        })
+      }
+    } finally {
+      triggerSweepRunning = false
+    }
+  }
+
+  triggerSourceRef = runTriggerSource
+  triggerSweepRef = sweepTriggers
 
   /** 往 schedule 的触发记录头部插一条（截断到 MAX_RECORDS）。 */
   function pushScheduleRecord(s: Schedule, record: ScheduleRecord): void {
@@ -10653,6 +11494,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
+  const triggerSweep = setInterval(() => {
+    if (triggersClosing || triggerSweepTask || !triggerSweepRef) return
+    const task = triggerSweepRef().finally(() => {
+      if (triggerSweepTask === task) triggerSweepTask = null
+    })
+    triggerSweepTask = task
+  }, 500)
+  triggerSweep.unref()
 
   return {
     url,
@@ -10663,10 +11512,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     skillsMineRoot,
     asrRoot: voiceRoot,
     async close() {
+      triggersClosing = true
       // 先停定时任务的 croner job：它们的内部 interval 挂着会让进程退出等
       // 不到"所有定时器清空"（node:test 会报 Promise pending、CLI 停止会卡住）。
       for (const job of scheduleJobs.values()) job.stop()
       scheduleJobs.clear()
+      clearInterval(triggerSweep)
+      if (triggerSweepTask) await triggerSweepTask
+      while (triggerLocks.size > 0) {
+        await Promise.allSettled([...triggerLocks.values()])
+      }
       // 先断开所有连接：`server.close()` 会等现有连接自然结束，而页面的
       // keep-alive 与 SSE 长连接可能挂很久——那会让"停止 daemon"看起来卡住。
       server.closeAllConnections()

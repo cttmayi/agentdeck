@@ -7,10 +7,13 @@ import ListRow from '../components/ListRow.svelte'
   import PromptField from '../components/PromptField.svelte'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import {
+    type ScheduleBusyPolicy,
     type ScheduleCreateInput,
     type ScheduleExecutorType,
     type ScheduleRecordView,
     type ScheduleResumeMode,
+    type ScheduleSource,
+    type ScheduleSourceKind,
     type ScheduleView,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
@@ -78,6 +81,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formName = ''
   let form: ScheduleForm = defaultScheduleForm()
   let formTaskText = ''
+  let formContinueTaskText = ''
   let formAgentId = ''
   /** ★ D384：由 `formAgentId`（复合串）派生——真正发给接口的是这两个。 */
   let formExecutorType: ScheduleExecutorType = 'agent'
@@ -107,6 +111,44 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   let formWorkDir = ''
   let formResume: ScheduleResumeMode = 'fresh'
+  let formSourceKind: ScheduleSourceKind = 'schedule'
+  let formDirectoryRoot = ''
+  let formDirectoryInclude = '**/*.log\n**/*.txt'
+  let formDirectoryGroupBy: 'top-directory' | 'file' = 'top-directory'
+  let formDirectorySettleMs = 2000
+  let formDirectoryPollMs = 5000
+  let formWebhookEventHeader = 'x-event-type'
+  let formWebhookDeliveryHeader = 'x-delivery-id'
+  let formWebhookSignatureHeader = 'x-hub-signature-256'
+  let formWebhookSecretEnv = ''
+  let formScriptCommand = ''
+  let formScriptArgs = ''
+  let formScriptTimeoutMs = 30_000
+  let formScriptCwd = ''
+  let formCorrelationKey = ''
+  let formTitleTemplate = ''
+  let formWhenBusy: ScheduleBusyPolicy = 'skip'
+  let formSourceDraft = ''
+
+  $: formSourceDraft = JSON.stringify([
+    formSourceKind,
+    formDirectoryRoot,
+    formDirectoryInclude,
+    formDirectoryGroupBy,
+    formDirectorySettleMs,
+    formDirectoryPollMs,
+    formWebhookEventHeader,
+    formWebhookDeliveryHeader,
+    formWebhookSignatureHeader,
+    formWebhookSecretEnv,
+    formScriptCommand,
+    formScriptArgs,
+    formScriptTimeoutMs,
+    formScriptCwd,
+    formCorrelationKey,
+    formTitleTemplate,
+    formWhenBusy,
+  ])
 
   let dirPickerOpen = false
   // 结果区「下次」行：daemon 用 croner 算（debounce），表单任何调度变化都重算
@@ -177,7 +219,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   //    2026-11 使用者点名：「新建定时任务」按钮与其它页完全不一样）
   //    label 复用 createTitle（与 agents 同一个做法：按钮 = 它打开的面板标题，
   //    同一句话只有一个出处）
-  $: setPageActions('schedules', [
+  $: setPageActions('triggers', [
     {
       id: 'new',
       label: $t('schedules.createTitle'),
@@ -188,7 +230,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       onActivate: openCreate,
     },
   ])
-  onDestroy(() => clearPageActions('schedules'))
+  onDestroy(() => clearPageActions('triggers'))
 
   // ── 新建 / 编辑 ──
   // 按钮只负责改地址；字段填充统一在 hydrateForm（$schedForm 变化时跑）。
@@ -231,13 +273,34 @@ import type { WebTextId } from '@agentdeck/i18n'
    */
   /** 库里那条的签名（只在编辑态有意义）：与上面 `sig` 同一组字段、同一个顺序。 */
   function savedSignature(s: ScheduleView): string {
+    const sourceSig = JSON.stringify([
+      s.sourceKind,
+      s.source?.kind === 'directory' ? s.source.root : '',
+      s.source?.kind === 'directory' ? s.source.include.join('\n') : '',
+      s.source?.kind === 'directory' ? s.source.groupBy : '',
+      s.source?.kind === 'directory' ? s.source.settleMs : '',
+      s.source?.kind === 'directory' ? s.source.pollMs : '',
+      s.source?.kind === 'webhook' ? s.source.eventHeader : '',
+      s.source?.kind === 'webhook' ? s.source.deliveryHeader : '',
+      s.source?.kind === 'webhook' ? s.source.signatureHeader : '',
+      s.source?.kind === 'webhook' ? (s.source.secretEnv ?? '') : '',
+      s.source?.kind === 'script' ? s.source.command : '',
+      s.source?.kind === 'script' ? s.source.args.join('\n') : '',
+      s.source?.kind === 'script' ? s.source.timeoutMs : '',
+      s.source?.kind === 'script' ? (s.source.cwd ?? '') : '',
+      s.correlationKey ?? '',
+      s.titleTemplate ?? '',
+      s.whenBusy ?? '',
+    ])
     return JSON.stringify([
       s.name,
-      scheduleCronToForm(s.cron),
+      scheduleCronToForm(s.source?.kind === 'script' ? s.source.cron : s.cron),
       s.taskText,
+      s.continueTaskText ?? '',
       `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`,
       s.resumeMode,
       s.workDir ?? '',
+      sourceSig,
     ])
   }
 
@@ -255,14 +318,16 @@ import type { WebTextId } from '@agentdeck/i18n'
     name: string,
     formNow: ScheduleForm,
     taskText: string,
+    continueTaskText: string,
     agentId: string,
     resume: string,
     workDir: string,
+    sourceDraft: string,
     sf: typeof $schedForm,
     row: ScheduleView | null,
   ): boolean {
     if (sf === null) return false
-    const sig = JSON.stringify([name, formNow, taskText, agentId, resume, workDir])
+    const sig = JSON.stringify([name, formNow, taskText, continueTaskText, agentId, resume, workDir, sourceDraft])
     if (sf.mode === 'create') return name.trim() !== ''
     return row !== null && sig !== savedSignature(row)
   }
@@ -276,18 +341,100 @@ import type { WebTextId } from '@agentdeck/i18n'
     formName = ''
     form = defaultScheduleForm()
     formTaskText = ''
+    formContinueTaskText = ''
     formAgentId = `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`
     formWorkDir = ''
     formResume = 'fresh'
+    formSourceKind = 'schedule'
+    formDirectoryRoot = ''
+    formDirectoryInclude = '**/*.log\n**/*.txt'
+    formDirectoryGroupBy = 'top-directory'
+    formDirectorySettleMs = 2000
+    formDirectoryPollMs = 5000
+    formWebhookEventHeader = 'x-event-type'
+    formWebhookDeliveryHeader = 'x-delivery-id'
+    formWebhookSignatureHeader = 'x-hub-signature-256'
+    formWebhookSecretEnv = ''
+    formScriptCommand = ''
+    formScriptArgs = ''
+    formScriptTimeoutMs = 30_000
+    formScriptCwd = ''
+    formCorrelationKey = ''
+    formTitleTemplate = ''
+    formWhenBusy = 'skip'
     formError = ''
   }
   function fillEditFields(s: ScheduleView): void {
     formName = s.name
-    form = scheduleCronToForm(s.cron)
+    const source = s.source ?? { kind: 'schedule' as const, cron: s.cron }
+    formSourceKind = source.kind
+    form = scheduleCronToForm(source.kind === 'script' ? source.cron : s.cron)
     formTaskText = s.taskText
+    formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
     formResume = s.resumeMode
+    formDirectoryRoot = source.kind === 'directory' ? source.root : ''
+    formDirectoryInclude = source.kind === 'directory' ? source.include.join('\n') : '**/*.log\n**/*.txt'
+    formDirectoryGroupBy = source.kind === 'directory' ? source.groupBy : 'top-directory'
+    formDirectorySettleMs = source.kind === 'directory' ? source.settleMs : 2000
+    formDirectoryPollMs = source.kind === 'directory' ? source.pollMs : 5000
+    formWebhookEventHeader = source.kind === 'webhook' ? source.eventHeader : 'x-event-type'
+    formWebhookDeliveryHeader = source.kind === 'webhook' ? source.deliveryHeader : 'x-delivery-id'
+    formWebhookSignatureHeader = source.kind === 'webhook' ? source.signatureHeader : 'x-hub-signature-256'
+    formWebhookSecretEnv = source.kind === 'webhook' ? (source.secretEnv ?? '') : ''
+    formScriptCommand = source.kind === 'script' ? source.command : ''
+    formScriptArgs = source.kind === 'script' ? source.args.join('\n') : ''
+    formScriptTimeoutMs = source.kind === 'script' ? source.timeoutMs : 30_000
+    formScriptCwd = source.kind === 'script' ? (source.cwd ?? '') : ''
+    formCorrelationKey = s.correlationKey ?? ''
+    formTitleTemplate = s.titleTemplate ?? ''
+    formWhenBusy = s.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue')
+  }
+
+  function setSourceKind(kind: ScheduleSourceKind): void {
+    formSourceKind = kind
+    if (kind !== 'schedule' && formWhenBusy === 'skip') formWhenBusy = 'queue'
+  }
+
+  function buildSource(): ScheduleSource {
+    const cron = scheduleFormToCron(form)
+    if (formSourceKind === 'directory') {
+      return {
+        kind: 'directory',
+        root: formDirectoryRoot.trim(),
+        include: formDirectoryInclude
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line !== ''),
+        groupBy: formDirectoryGroupBy,
+        settleMs: Math.max(0, Math.trunc(Number(formDirectorySettleMs) || 0)),
+        pollMs: Math.max(50, Math.trunc(Number(formDirectoryPollMs) || 5000)),
+      }
+    }
+    if (formSourceKind === 'webhook') {
+      return {
+        kind: 'webhook',
+        eventHeader: formWebhookEventHeader.trim() || 'x-event-type',
+        deliveryHeader: formWebhookDeliveryHeader.trim() || 'x-delivery-id',
+        signatureHeader: formWebhookSignatureHeader.trim() || 'x-hub-signature-256',
+        secretEnv: formWebhookSecretEnv.trim() || null,
+      }
+    }
+    if (formSourceKind === 'script') {
+      return {
+        kind: 'script',
+        command: formScriptCommand.trim(),
+        args: formScriptArgs
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line !== ''),
+        cron,
+        timeoutMs: Math.max(1000, Math.trunc(Number(formScriptTimeoutMs) || 30_000)),
+        cwd: formScriptCwd.trim() || null,
+      }
+    }
+    return { kind: 'schedule', cron }
   }
   // ⚠️ Svelte 5 的 `$:` 块里**不许 `return`**（编译器把它当语句段，不是函数体），
   //    这里用 if/else 把分支写开（2026-11 踩过一次 js_parse_error）
@@ -323,6 +470,15 @@ import type { WebTextId } from '@agentdeck/i18n'
       formError = tx('schedules.executorLabel') + '…' + tx('schedules.required')
       return
     }
+    const source = buildSource()
+    if (source.kind === 'directory' && (source.root === '' || source.include.length === 0)) {
+      formError = tx('schedules.directoryInclude') + '…' + tx('schedules.required')
+      return
+    }
+    if (source.kind === 'script' && source.command === '') {
+      formError = tx('schedules.scriptCommand') + '…' + tx('schedules.required')
+      return
+    }
     const executorType = formExecutorType
     const executorId = formExecutorId
     // 2026-11：工作目录留空 = null（daemon 自动分配）；触发方式 fresh/resume
@@ -332,10 +488,16 @@ import type { WebTextId } from '@agentdeck/i18n'
     try {
       const input: ScheduleCreateInput = {
         name: formName.trim(),
-        cron: scheduleFormToCron(form),
+        cron: source.kind === 'schedule' || source.kind === 'script' ? source.cron : '',
+        source,
+        correlationKey: formCorrelationKey.trim(),
+        whenBusy: formWhenBusy,
+        titleTemplate: formTitleTemplate.trim() === '' ? null : formTitleTemplate.trim(),
         executorType,
         executorId,
         taskText: formTaskText.trim(),
+        continueTaskText:
+          formContinueTaskText.trim() === '' ? null : formContinueTaskText.trim(),
         workDir,
         resumeMode,
       }
@@ -423,17 +585,28 @@ import type { WebTextId } from '@agentdeck/i18n'
 
   function recordStatusKey(
     status: ScheduleRecordView['status'],
-  ): 'schedules.statusTriggered' | 'schedules.statusSkipped' | 'schedules.statusFailed' {
+  ):
+    | 'schedules.statusTriggered'
+    | 'schedules.statusQueued'
+    | 'schedules.statusSkipped'
+    | 'schedules.statusIgnored'
+    | 'schedules.statusFailed' {
     return status === 'triggered'
       ? 'schedules.statusTriggered'
+      : status === 'queued'
+        ? 'schedules.statusQueued'
       : status === 'skipped'
         ? 'schedules.statusSkipped'
+        : status === 'ignored'
+          ? 'schedules.statusIgnored'
         : 'schedules.statusFailed'
   }
 
   function recordResult(record: ScheduleRecordView): string {
     if (record.status === 'triggered') return tx('schedules.recordTriggered')
+    if (record.status === 'queued') return tx('schedules.recordQueued')
     if (record.status === 'skipped') return tx('schedules.recordSkipped')
+    if (record.status === 'ignored') return tx('schedules.recordIgnored')
     return tx('schedules.recordFailed', { note: record.note ?? '?' })
   }
 
@@ -509,6 +682,11 @@ import type { WebTextId } from '@agentdeck/i18n'
 
   async function refreshPreview(): Promise<void> {
     if (previewTimer !== null) clearTimeout(previewTimer)
+    if (formSourceKind !== 'schedule' && formSourceKind !== 'script') {
+      previewNext = null
+      previewError = ''
+      return
+    }
     previewTimer = setTimeout(() => {
       void (async () => {
         try {
@@ -526,13 +704,13 @@ import type { WebTextId } from '@agentdeck/i18n'
   // 表单调度变化（含新建/编辑打开）→ 重算「下次」；没打开表单时不发请求。
   // 依赖 cronText（→ form）才能跟着表单重算——直接 `$: refreshPreview()` 只会在
   // 初始化跑一次（Svelte 编译 $: 时看不出函数体里读了什么）。
-  $: cronText, $schedForm !== null && void refreshPreview()
+  $: formSourceKind, cronText, $schedForm !== null && void refreshPreview()
 </script>
 
 <div
   class="split-layout"
   class:with-detail={detailOpen}
-  data-list-key="schedules"
+  data-list-key="triggers"
   data-list-label={$t('shell.resizeList')}
   use:paneResize
 >
@@ -573,6 +751,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             {#snippet children()}
               <span class="sched-title ellipsis">{s.name}</span>
               <span class="list-row-sub sched-sub">
+                <span class="badge">{$t(sourceBadgeKey(s.sourceKind))}</span>
                 <span class="sched-cron">{s.humanCron}</span>
                 {#if s.enabled && s.nextRunAt !== null}
                   <span class="sched-next">{$t('schedules.next')} {relativeTime(s.nextRunAt, Date.now())}</span>
@@ -659,8 +838,8 @@ import type { WebTextId } from '@agentdeck/i18n'
         <button
           type="button"
           class="btn btn--primary"
-          disabled={busy || !isFormDirty(formName, form, formTaskText, formAgentId, formResume, formWorkDir, $schedForm, editRow)}
-          title={isFormDirty(formName, form, formTaskText, formAgentId, formResume, formWorkDir, $schedForm, editRow) ? '' : $t('schedules.saveNothing')}
+          disabled={busy || !isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow)}
+          title={isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow) ? '' : $t('schedules.saveNothing')}
           onclick={() => void save()}
         >
           {$t('schedules.save')}
@@ -669,7 +848,7 @@ import type { WebTextId } from '@agentdeck/i18n'
         <button
           type="button"
           class="btn btn--secondary"
-          disabled={busy || !isFormDirty(formName, form, formTaskText, formAgentId, formResume, formWorkDir, $schedForm, editRow)}
+          disabled={busy || !isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow)}
           onclick={() => void save(true)}
         >
           {$t('schedules.saveAndTrigger')}
@@ -721,7 +900,24 @@ import type { WebTextId } from '@agentdeck/i18n'
             />
           </div>
 
+          <div class="field grid-full">
+            <label>{$t('schedules.sourceLabel')}</label>
+            <div class="source-toggle">
+              {#each ['schedule', 'directory', 'webhook', 'script'] as kind (kind)}
+                <button
+                  type="button"
+                  class:active={formSourceKind === kind}
+                  onclick={() => setSourceKind(kind as ScheduleSourceKind)}
+                >
+                  {$t(sourceBadgeKey(kind as ScheduleSourceKind))}
+                </button>
+              {/each}
+            </div>
+            <p class="hint">{$t('schedules.sourceHint')}</p>
+          </div>
+
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
+          {#if formSourceKind === 'schedule' || formSourceKind === 'script'}
           <div class="field">
             <label>{$t('schedules.whenLabel')}</label>
             <!-- 2026-11（使用者："时间显示里'分'不见了"）：原生 type=time 控件
@@ -836,6 +1032,105 @@ import type { WebTextId } from '@agentdeck/i18n'
               </div>
             </div>
           </div>
+          {:else if formSourceKind === 'directory'}
+          <div class="field">
+            <label>{$t('schedules.directoryRoot')}</label>
+            <input
+              type="text"
+              bind:value={formDirectoryRoot}
+              placeholder={$t('schedules.directoryRootPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.directoryInclude')}</label>
+            <textarea
+              rows="3"
+              bind:value={formDirectoryInclude}
+              placeholder={$t('schedules.directoryIncludePlaceholder')}
+            ></textarea>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.directoryGroupBy')}</label>
+            <select bind:value={formDirectoryGroupBy}>
+              <option value="top-directory">{$t('schedules.directoryGroupTop')}</option>
+              <option value="file">{$t('schedules.directoryGroupFile')}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.directorySettleMs')}</label>
+            <input type="number" min="0" bind:value={formDirectorySettleMs} />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.directoryPollMs')}</label>
+            <input type="number" min="50" bind:value={formDirectoryPollMs} />
+          </div>
+          {:else if formSourceKind === 'webhook'}
+          <div class="field">
+            <label>{$t('schedules.webhookEventHeader')}</label>
+            <input type="text" bind:value={formWebhookEventHeader} autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.webhookDeliveryHeader')}</label>
+            <input type="text" bind:value={formWebhookDeliveryHeader} autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.webhookSignatureHeader')}</label>
+            <input type="text" bind:value={formWebhookSignatureHeader} autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.webhookSecretEnv')}</label>
+            <input
+              type="text"
+              bind:value={formWebhookSecretEnv}
+              placeholder={$t('schedules.webhookSecretPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          {#if editRow?.webhookUrl}
+            <div class="field grid-full">
+              <label>{$t('schedules.webhookUrl')}</label>
+              <code>{editRow.webhookUrl}</code>
+            </div>
+          {/if}
+          {/if}
+
+          {#if formSourceKind === 'script'}
+          <div class="field">
+            <label>{$t('schedules.scriptCommand')}</label>
+            <input
+              type="text"
+              bind:value={formScriptCommand}
+              placeholder={$t('schedules.scriptCommandPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptArgs')}</label>
+            <textarea
+              rows="3"
+              bind:value={formScriptArgs}
+              placeholder={$t('schedules.scriptArgsPlaceholder')}
+            ></textarea>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptTimeoutMs')}</label>
+            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptCwd')}</label>
+            <input
+              type="text"
+              bind:value={formScriptCwd}
+              placeholder={$t('schedules.scriptCwdPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          {/if}
 
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
@@ -850,6 +1145,49 @@ import type { WebTextId } from '@agentdeck/i18n'
               rows={6}
             />
             <p class="hint">{$t('schedules.varsHint')}</p>
+          </div>
+
+          <div class="field">
+            <label>{$t('schedules.continueTaskLabel')}</label>
+            <PromptField
+              bind:value={formContinueTaskText}
+              label={$t('schedules.continueTaskLabel')}
+              vars={VAR_CHIPS}
+              placeholder={$t('schedules.continueTaskPlaceholder')}
+              rows={4}
+            />
+            <p class="hint">{$t('schedules.continueTaskHint')}</p>
+          </div>
+
+          <div class="grid-full rules-heading">
+            <h3>{$t('schedules.rulesTitle')}</h3>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.correlationKeyLabel')}</label>
+            <input
+              type="text"
+              bind:value={formCorrelationKey}
+              placeholder={$t('schedules.correlationKeyPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p class="hint">{$t('schedules.correlationKeyHint')}</p>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.titleTemplateLabel')}</label>
+            <input
+              type="text"
+              bind:value={formTitleTemplate}
+              placeholder={$t('schedules.titleTemplatePlaceholder')}
+              autocomplete="off"
+            />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.whenBusyLabel')}</label>
+            <select bind:value={formWhenBusy}>
+              <option value="queue">{$t('schedules.whenBusyQueue')}</option>
+              <option value="skip">{$t('schedules.whenBusySkip')}</option>
+            </select>
           </div>
 
           <!-- 交给谁：一个执行者（⚠️ 2026-11/S3：这里原来还有「智能体 / 组」互斥切换，
@@ -992,7 +1330,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           </h3>
           {#if s.records.length === 0}
             <p class="empty empty--flush">
-              {$t('schedules.empty')}
+              {$t('schedules.noRecords')}
             </p>
           {:else}
             <table>
@@ -1041,9 +1379,9 @@ import type { WebTextId } from '@agentdeck/i18n'
       {#if $schedForm !== null && $schedForm.mode === 'create'}
         <DirSection base={null} disabled hint={$t('schedules.dirHint')} />
       {:else if editRow !== null}
-        <DirSection base={`/api/fs/schedule:${editRow.id}`} hint={$t('schedules.dirHint')} />
+        <DirSection base={`/api/fs/trigger:${editRow.id}`} hint={$t('schedules.dirHint')} />
       {:else if selected !== null}
-        <DirSection base={`/api/fs/schedule:${selected.id}`} hint={$t('schedules.dirHint')} />
+        <DirSection base={`/api/fs/trigger:${selected.id}`} hint={$t('schedules.dirHint')} />
       {/if}
     {/snippet}
   </MainArea>
@@ -1255,7 +1593,23 @@ import type { WebTextId } from '@agentdeck/i18n'
 
 <script lang="ts" module>
   function recordBadgeClass(status: string): string {
-    return status === 'triggered' ? 'done' : status === 'skipped' ? 'blocked' : 'bad'
+    return status === 'triggered'
+      ? 'done'
+      : status === 'failed'
+        ? 'bad'
+        : 'blocked'
+  }
+  function sourceBadgeKey(
+    kind: 'schedule' | 'directory' | 'webhook' | 'script',
+  ):
+    | 'schedules.sourceSchedule'
+    | 'schedules.sourceDirectory'
+    | 'schedules.sourceWebhook'
+    | 'schedules.sourceScript' {
+    if (kind === 'directory') return 'schedules.sourceDirectory'
+    if (kind === 'webhook') return 'schedules.sourceWebhook'
+    if (kind === 'script') return 'schedules.sourceScript'
+    return 'schedules.sourceSchedule'
   }
   function absoluteStamp(ms: number): string {
     const d = new Date(ms)

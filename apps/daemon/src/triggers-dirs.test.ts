@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import {
+  loadSchedules,
+  readTriggerBinding,
+  saveSchedule,
+  saveScheduleRuntime,
+  triggerDirPath,
+  writeTriggerBinding,
+  type Schedule,
+} from './schedules.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+function sampleSchedule(id = 'trigger-1'): Schedule {
+  return {
+    id,
+    workspaceId: 'ws' as Schedule['workspaceId'],
+    name: '日志分析',
+    enabled: true,
+    cron: '0 9 * * *',
+    executorType: 'agent',
+    executorId: 'agent-1',
+    taskText: '首次任务正文',
+    continueTaskText: '延续任务正文',
+    workDir: null,
+    resumeMode: 'resume',
+    createdAt: 1,
+    updatedAt: 1,
+    triggerCount: 0,
+    lastRunId: null,
+    lastTriggerAt: null,
+    records: [],
+  }
+}
+
+describe('触发器目录', () => {
+  test('运行态更新不会覆盖磁盘上已修改的配置和模板', async () => {
+    const dir = await makeTempDir('triggers-runtime')
+    try {
+      const original = sampleSchedule()
+      await saveSchedule(dir, original)
+      const base = triggerDirPath(dir, original.id)
+
+      const configPath = join(base, 'trigger.json')
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
+      config['name'] = '磁盘上改过的名字'
+      await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`)
+      await writeFile(join(base, 'create-task.md'), '磁盘上改过的新建模板')
+      await writeFile(join(base, 'continue-task.md'), '磁盘上改过的延续模板')
+
+      await saveScheduleRuntime(dir, {
+        ...original,
+        triggerCount: 7,
+        lastRunId: 'run-7' as Schedule['lastRunId'],
+        lastTriggerAt: 70,
+        records: [
+          {
+            triggeredAt: 70,
+            runId: 'run-7' as Schedule['records'][number]['runId'],
+            issueId: 'issue-7',
+            status: 'triggered',
+            note: null,
+          },
+        ],
+      })
+
+      const afterConfig = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
+      assert.equal(afterConfig['name'], '磁盘上改过的名字')
+      assert.equal(await readFile(join(base, 'create-task.md'), 'utf8'), '磁盘上改过的新建模板')
+      assert.equal(await readFile(join(base, 'continue-task.md'), 'utf8'), '磁盘上改过的延续模板')
+
+      const loaded = await loadSchedules(dir)
+      assert.equal(loaded.schedules[0]!.name, '磁盘上改过的名字')
+      assert.equal(loaded.schedules[0]!.triggerCount, 7)
+      assert.equal(loaded.schedules[0]!.records[0]!.runId, 'run-7')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('可选延续模板落成 continue-task.md，清空后删除该文件', async () => {
+    const dir = await makeTempDir('triggers-continue')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      const base = triggerDirPath(dir, schedule.id)
+      assert.equal(await readFile(join(base, 'continue-task.md'), 'utf8'), '延续任务正文')
+
+      await saveSchedule(dir, { ...schedule, continueTaskText: null })
+      await assert.rejects(() => readFile(join(base, 'continue-task.md'), 'utf8'))
+      assert.equal((await loadSchedules(dir)).schedules[0]!.continueTaskText, undefined)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('线程绑定独立落盘，读回稳定', async () => {
+    const dir = await makeTempDir('triggers-binding')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      await writeTriggerBinding(dir, schedule.id, 'issue-42', 42)
+      assert.deepEqual(await readTriggerBinding(dir, schedule.id), {
+        taskId: 'issue-42',
+        updatedAt: 42,
+      })
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('旧 schedules/<id>/ 迁入 triggers/<id>/，核对后才删除旧目录且可重复执行', async () => {
+    const dir = await makeTempDir('triggers-migrate-dir')
+    try {
+      const oldDir = join(dir, 'schedules', 'legacy-1')
+      await mkdir(oldDir, { recursive: true })
+      await writeFile(
+        join(oldDir, 'schedule.json'),
+        JSON.stringify({
+          id: 'legacy-1',
+          workspaceId: 'ws',
+          name: '旧任务',
+          enabled: true,
+          cron: '0 8 * * *',
+          executorType: 'agent',
+          executorId: 'agent-1',
+          workDir: null,
+          resumeMode: 'resume',
+          createdAt: 1,
+          updatedAt: 2,
+          triggerCount: 4,
+          lastRunId: 'run-4',
+          lastTriggerAt: 40,
+        }),
+      )
+      await writeFile(join(oldDir, 'task.md'), '旧新建模板')
+      await writeFile(
+        join(oldDir, 'records.jsonl'),
+        `${JSON.stringify({ triggeredAt: 40, runId: 'run-4', issueId: 'issue-4', status: 'triggered', note: null })}\n`,
+      )
+
+      const first = await loadSchedules(dir)
+      assert.equal(first.migrated?.migrated, 1)
+      assert.equal(first.schedules[0]!.id, 'legacy-1')
+      assert.equal(first.schedules[0]!.taskText, '旧新建模板')
+      assert.equal(first.schedules[0]!.triggerCount, 4)
+
+      const base = triggerDirPath(dir, 'legacy-1')
+      assert.equal(JSON.parse(await readFile(join(base, 'trigger.json'), 'utf8'))['id'], 'legacy-1')
+      await assert.rejects(() => readFile(join(oldDir, 'schedule.json'), 'utf8'))
+
+      const second = await loadSchedules(dir)
+      assert.equal(second.migrated, null)
+      assert.equal(second.schedules.length, 1)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+})

@@ -1260,11 +1260,43 @@ export interface WorkDirListing {
 // ★ D384：执行者也可以是一条**编排**（触发时起一次编排运行）
 export type ScheduleExecutorType = 'agent' | 'workflow'
 
+export type ScheduleSource =
+  | { kind: 'schedule'; cron: string }
+  | {
+      kind: 'directory'
+      root: string
+      include: string[]
+      groupBy: 'top-directory' | 'file'
+      settleMs: number
+      pollMs: number
+    }
+  | {
+      kind: 'webhook'
+      eventHeader: string
+      deliveryHeader: string
+      signatureHeader: string
+      secretEnv: string | null
+    }
+  | {
+      kind: 'script'
+      command: string
+      args: string[]
+      cron: string
+      timeoutMs: number
+      cwd: string | null
+    }
+
+export type ScheduleSourceKind = ScheduleSource['kind']
+export type ScheduleBusyPolicy = 'skip' | 'queue'
+
 export interface ScheduleView {
   id: string
   workspaceId: string
   name: string
   enabled: boolean
+  /** 触发来源。旧 daemon 缺少 source 时按定时来源解释。 */
+  sourceKind: ScheduleSourceKind
+  source: ScheduleSource
   /** cron 表达式（croner 语法）。界面用表单生成，高级模式直接填。 */
   cron: string
   /** daemon 算好的人话调度描述（cron 是内部表示，列表不裸显它）。 */
@@ -1274,6 +1306,7 @@ export interface ScheduleView {
   executorType: ScheduleExecutorType
   executorId: string
   taskText: string
+  continueTaskText: string | null
   /** 触发时的工作目录（null = daemon 自动分配，与「新建任务」同款可选）。 */
   workDir: string | null
   /** 触发方式：fresh 每次新起 / resume 续上上次触发的会话。 */
@@ -1283,11 +1316,15 @@ export interface ScheduleView {
   triggerCount: number
   lastRunId: string | null
   lastTriggerAt: number | null
+  correlationKey: string
+  whenBusy: ScheduleBusyPolicy
+  titleTemplate: string | null
+  webhookUrl: string | null
   /** 触发记录（最近 N 条，新的在前；列表返回就带着，详情页直接读）。 */
   records: ScheduleRecordView[]
 }
 
-export type ScheduleRecordStatus = 'triggered' | 'skipped' | 'failed'
+export type ScheduleRecordStatus = 'triggered' | 'queued' | 'skipped' | 'ignored' | 'failed'
 
 export interface ScheduleRecordView {
   triggeredAt: number
@@ -1300,16 +1337,21 @@ export interface ScheduleRecordView {
 export interface ScheduleCreateInput {
   name: string
   cron: string
+  source?: ScheduleSource
+  correlationKey?: string
+  whenBusy?: ScheduleBusyPolicy
+  titleTemplate?: string | null
   executorType: ScheduleExecutorType
   executorId: string
   taskText: string
+  continueTaskText?: string | null
   workDir: string | null
   resumeMode: ScheduleResumeMode
 }
 
 export type ScheduleResumeMode = 'fresh' | 'fresh-same-dir' | 'resume'
 
-/** 表单里「下次」行的实时预览（POST /api/schedules/preview，daemon 用 croner 算）。 */
+/** 表单里「下次」行的实时预览（POST /api/triggers/preview，daemon 用 croner 算）。 */
 export interface SchedulePreview {
   cron: string
   humanCron: string

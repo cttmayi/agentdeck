@@ -25,13 +25,57 @@ import { Cron } from 'croner'
 import type { RunId, WorkspaceId } from '@agentdeck/protocol'
 import {
   legacySchedulesPath,
-  listScheduleDirs,
+  listTriggerDirs,
   migrateLegacySchedules,
-  removeScheduleDir,
-  schedulesRoot,
-  scheduleDirPath,
-  writeScheduleDir,
-} from './schedules-dirs.ts'
+  removeTriggerDir,
+  triggerDirPath,
+  triggersRoot,
+  writeTriggerDir,
+  writeTriggerStateDir,
+} from './triggers-dirs.ts'
+
+/** 一个触发器由什么产生事件。 */
+export type TriggerSource =
+  | { kind: 'schedule'; cron: string }
+  | {
+      kind: 'directory'
+      root: string
+      include: string[]
+      groupBy: 'top-directory' | 'file'
+      settleMs: number
+      pollMs: number
+    }
+  | {
+      kind: 'webhook'
+      eventHeader: string
+      deliveryHeader: string
+      signatureHeader: string
+      secretEnv: string | null
+    }
+  | {
+      kind: 'script'
+      command: string
+      args: string[]
+      cron: string
+      timeoutMs: number
+      cwd: string | null
+    }
+
+export type TriggerSourceKind = TriggerSource['kind']
+export type TriggerBusyPolicy = 'skip' | 'queue'
+
+/** 目录监听在两次扫描之间保存的稳定观察结果。 */
+export interface TriggerDirectoryObservation {
+  fingerprint: string
+  stableSince: number
+}
+
+/** 可写进 runtime/state.json 的来源运行态；它不属于可编辑配置。 */
+export interface TriggerRuntimeState {
+  directory?: {
+    observations: Record<string, TriggerDirectoryObservation>
+  }
+}
 
 /** 一次触发的记录（"这个定时任务干过什么"的索引，对应任务页里那次 run）。 */
 export interface ScheduleRecord {
@@ -41,10 +85,13 @@ export interface ScheduleRecord {
   runId: RunId | null
   /** 那次触发的 issue（点「查看」跳任务页就靠它）。 */
   issueId: string | null
-  /** 触发结果：`triggered` 正常发起 / `skipped` 上次还在跑 / `failed` 发起失败。 */
-  status: 'triggered' | 'skipped' | 'failed'
+  /** 触发结果：`triggered` 正常发起 / `queued` 等待同线程运行 / `skipped` 忽略 / `ignored` 去重 / `failed` 发起失败。 */
+  status: 'triggered' | 'queued' | 'skipped' | 'ignored' | 'failed'
   /** 失败/跳过原因（正常触发为 null）。 */
   note: string | null
+  eventId?: string
+  eventType?: string
+  correlationKey?: string
 }
 
 /** 定时任务（到点的任务生成器）。 */
@@ -75,6 +122,8 @@ export interface Schedule {
    * 支持触发上下文变量：{{date}} {{time}} {{weekday}} {{count}} {{runId}} {{lastRunId}}。
    */
   taskText: string
+  /** 可选：延续同一个任务时使用的正文模板；省略时沿用 `taskText`。 */
+  continueTaskText?: string | null
   /** 触发时的工作目录（2026-11 与「新建任务」同款：可选，null = daemon 自动分配）。 */
   workDir: string | null
   /** 触发方式：每次新起一个 agent 会话（fresh），还是续上上一次触发的会话（resume）。 */
@@ -94,13 +143,26 @@ export interface Schedule {
   lastTriggerAt: number | null
   /** 触发记录（最近 MAX_RECORDS 条，新的在前）。 */
   records: ScheduleRecord[]
+  /**
+   * 事件来源。旧数据没有该字段时按 `{ kind: 'schedule', cron }` 解释；
+   * 新建数据总会写明确的值。
+   */
+  source?: TriggerSource
+  /** 用来从事件上下文计算线程关联键的模板。 */
+  correlationKey?: string
+  /** 新任务标题模板；省略时沿用“触发器名 - 次数”。 */
+  titleTemplate?: string | null
+  /** 同一线程已有运行时的处理方式；定时任务默认 skip，其余来源默认 queue。 */
+  whenBusy?: TriggerBusyPolicy
+  /** runtime/state.json 的来源游标（不写进 trigger.json）。 */
+  runtimeState?: TriggerRuntimeState
 }
 
 /** 触发记录保留条数（无限增长会拖垮启动读盘）。 */
 export const MAX_RECORDS = 50
 
 /*
- * 读写的**门面**：server 只认这三个名字，形状全在 `schedules-dirs.ts`。
+ * 读写的**门面**：server 只认这几个名字，形状全在 `triggers-dirs.ts`。
  *
  * 为什么读要返回 `{ schedules, errors }`：旧实现是 `catch { return [] }`——
  * 文件坏了就表现为"一条定时任务都没有"，而**定时任务没了 = 到点什么都不再发生**，
@@ -114,22 +176,31 @@ export async function loadSchedules(dataDir: string): Promise<{
   migrated: { migrated: number; skipped: number; errors: string[] } | null
 }> {
   const migrated = await migrateLegacySchedules(dataDir)
-  const { schedules, errors } = await listScheduleDirs(dataDir)
+  const { schedules, errors } = await listTriggerDirs(dataDir)
   return { schedules, errors, migrated }
 }
 
-/** 写**一条**定时任务（配置 + 正文 + 记录，三份都原子写）。 */
+/** 写**一条**触发器的完整目录（配置 + 正文 + 运行态，几份都原子写）。 */
 export async function saveSchedule(dataDir: string, schedule: Schedule): Promise<void> {
-  await writeScheduleDir(dataDir, schedule)
+  await writeTriggerDir(dataDir, schedule)
 }
 
-/** 删一条定时任务 = 删它自己的目录（配置 / 正文 / 记录一起走）。 */
+/**
+ * 只写运行态与触发记录。触发链只应调用它，不能把内存中的旧配置整份写回——
+ * 否则使用者或 AI 在磁盘上改过的配置和模板会被下一次触发覆盖。
+ */
+export async function saveScheduleRuntime(dataDir: string, schedule: Schedule): Promise<void> {
+  await writeTriggerStateDir(dataDir, schedule)
+}
+
+/** 删一条触发器 = 删它自己的目录（配置 / 正文 / 运行态一起走）。 */
 export async function removeSchedule(dataDir: string, id: string): Promise<void> {
-  await removeScheduleDir(dataDir, id)
+  await removeTriggerDir(dataDir, id)
 }
 
 /** 落盘路径（给启动日志与测试用；别在别处自己拼路径）。 */
-export { legacySchedulesPath, schedulesRoot, scheduleDirPath }
+export { legacySchedulesPath, triggersRoot, triggerDirPath }
+export { readTriggerBinding, writeTriggerBinding } from './triggers-dirs.ts'
 
 // ══════════════════════════════════════════════════════════════════
 // 模板变量（触发时快照）
@@ -252,4 +323,3 @@ function pad2(n: string): string {
 function weekdayName(n: number): string {
   return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][((n % 7) + 7) % 7] ?? String(n)
 }
-

@@ -10,6 +10,7 @@
 
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   AsyncQueue,
@@ -26,8 +27,8 @@ import {
   removeSchedule,
   renderScheduleTask,
   saveSchedule,
-  scheduleDirPath,
   scheduleVarsFor,
+  triggerDirPath,
   validateCron,
   nextRunAt,
   type Schedule,
@@ -130,24 +131,26 @@ function sampleSchedule(): Schedule {
   }
 }
 
-describe('定时任务存储与切分', () => {
-  test('★★ 落成目录：配置进 schedule.json（**不含正文**）、正文进 task.md、记录进 records.jsonl', async () => {
+describe('触发器目录存储', () => {
+  test('★★ 一条触发器一个目录：配置、模板与运行态分开存放', async () => {
     const dir = await makeTempDir('schedules-store')
     try {
       await saveSchedule(dir, sampleSchedule())
       const { readFile } = await import('node:fs/promises')
-      const base = scheduleDirPath(dir, 'sched-1')
+      const base = triggerDirPath(dir, 'sched-1')
 
-      const json = JSON.parse(await readFile(join(base, 'schedule.json'), 'utf8')) as Record<string, unknown>
+      const json = JSON.parse(await readFile(join(base, 'trigger.json'), 'utf8')) as Record<string, unknown>
       assert.equal(json['name'], '竞品周报')
-      assert.equal(json['triggerCount'], 3)
-      // ★ 这两条是本次改存储的核心：正文与历史都不在 json 里
-      assert.equal('taskText' in json, false, 'schedule.json 里不许出现 taskText')
-      assert.equal('records' in json, false, 'schedule.json 里不许出现 records')
+      assert.equal('taskText' in json, false, 'trigger.json 里不许出现 taskText')
+      assert.equal('continueTaskText' in json, false, 'trigger.json 里不许出现 continueTaskText')
+      assert.equal('records' in json, false, 'trigger.json 里不许出现 records')
+      assert.equal('triggerCount' in json, false, 'trigger.json 里不许出现运行计数')
 
-      assert.equal(await readFile(join(base, 'task.md'), 'utf8'), '{{date}} 竞品周报')
+      assert.equal(await readFile(join(base, 'create-task.md'), 'utf8'), '{{date}} 竞品周报')
+      const state = JSON.parse(await readFile(join(base, 'runtime', 'state.json'), 'utf8')) as Record<string, unknown>
+      assert.equal(state['triggerCount'], 3)
       // 记录一行一条、最老在前
-      const lines = (await readFile(join(base, 'records.jsonl'), 'utf8')).trim().split('\n')
+      const lines = (await readFile(join(base, 'runtime', 'records.jsonl'), 'utf8')).trim().split('\n')
       assert.equal(lines.length, 1)
       assert.equal((JSON.parse(lines[0]!) as { status: string }).status, 'triggered')
 
@@ -192,9 +195,9 @@ describe('定时任务存储与切分', () => {
     try {
       await saveSchedule(dir, sampleSchedule())
       const { mkdir, writeFile } = await import('node:fs/promises')
-      const bad = scheduleDirPath(dir, 'sched-bad')
+      const bad = triggerDirPath(dir, 'sched-bad')
       await mkdir(bad, { recursive: true })
-      await writeFile(join(bad, 'schedule.json'), '{坏', 'utf8')
+      await writeFile(join(bad, 'trigger.json'), '{坏', 'utf8')
 
       const loaded = await loadSchedules(dir)
       assert.deepEqual(
@@ -209,16 +212,16 @@ describe('定时任务存储与切分', () => {
     }
   })
 
-  test('★ 缺 task.md：这条**照样列出**（正文空）但要说出来；记录坏一行不牵连其余', async () => {
+  test('★ 缺 create-task.md：这条照样列出但要说出来；记录坏一行不牵连其余', async () => {
     const dir = await makeTempDir('schedules-partial')
     try {
       await saveSchedule(dir, sampleSchedule())
       const { readFile, rm, writeFile } = await import('node:fs/promises')
-      const base = scheduleDirPath(dir, 'sched-1')
-      await rm(join(base, 'task.md'))
+      const base = triggerDirPath(dir, 'sched-1')
+      await rm(join(base, 'create-task.md'))
       // 再往记录里掺一行坏的
-      const good = await readFile(join(base, 'records.jsonl'), 'utf8')
-      await writeFile(join(base, 'records.jsonl'), `${good}{坏行\n`, 'utf8')
+      const good = await readFile(join(base, 'runtime', 'records.jsonl'), 'utf8')
+      await writeFile(join(base, 'runtime', 'records.jsonl'), `${good}{坏行\n`, 'utf8')
 
       const loaded = await loadSchedules(dir)
       assert.equal(loaded.schedules.length, 1, '照样列出（不然使用者会以为它没了）')
@@ -497,6 +500,191 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     }
   })
 
+  test('★★ /api/triggers 的延续模式复用同一任务，并使用独立延续模板', async () => {
+    const created = await postJson('/api/triggers', {
+      name: '日志增量分析',
+      cron: '0 9 * * *',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '首次分析 {{count}}',
+      continueTaskText: '分析增量 {{count}}，上次 {{lastRunId}}',
+      resumeMode: 'resume',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as {
+      id: string
+      sourceKind: string
+      continueTaskText: string | null
+    }
+    assert.equal(trigger.sourceKind, 'schedule')
+    assert.equal(trigger.continueTaskText, '分析增量 {{count}}，上次 {{lastRunId}}')
+
+    const triggerOnce = async (): Promise<{ runId: string; issueId: string }> => {
+      const response = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+      assert.equal(response.status, 200, JSON.stringify(response.body))
+      const record = (response.body as {
+        records: Array<{ runId: string | null; issueId: string | null; status: string }>
+      }).records[0]
+      assert.ok(record?.runId && record.issueId && record.status === 'triggered')
+      await waitForTerminal(record.runId)
+      return { runId: record.runId, issueId: record.issueId }
+    }
+
+    const first = await triggerOnce()
+    const second = await triggerOnce()
+    assert.equal(second.issueId, first.issueId, '延续模式必须复用同一个任务')
+
+    const firstRun = (await json(`/api/runs/${first.runId}`)).body as {
+      subject: { type: string; id: string }
+      inputText?: string
+    }
+    const secondRun = (await json(`/api/runs/${second.runId}`)).body as {
+      subject: { type: string; id: string }
+      inputText?: string
+    }
+    assert.deepEqual(firstRun.subject, { type: 'issue', id: first.issueId })
+    assert.deepEqual(secondRun.subject, { type: 'issue', id: first.issueId })
+    assert.equal(firstRun.inputText, '首次分析 1')
+    assert.equal(secondRun.inputText, `分析增量 2，上次 ${first.runId}`)
+
+    const base = triggerDirPath(dataDir, trigger.id)
+    const { readFile } = await import('node:fs/promises')
+    assert.equal(await readFile(join(base, 'continue-task.md'), 'utf8'), trigger.continueTaskText)
+    assert.equal(
+      JSON.parse(await readFile(join(base, 'trigger.json'), 'utf8')).kind,
+      'schedule',
+    )
+  })
+
+  test('Webhook 验签头之外的整链：按关联键续接任务，重复投递不重复执行', async () => {
+    const created = await postJson('/api/triggers', {
+      name: 'Webhook 事件分析',
+      source: {
+        kind: 'webhook',
+        eventHeader: 'x-event-type',
+        deliveryHeader: 'x-delivery-id',
+        signatureHeader: 'x-hub-signature-256',
+        secretEnv: null,
+      },
+      correlationKey: '{{repo}}',
+      whenBusy: 'queue',
+      titleTemplate: '[Webhook] {{repo}}',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '处理 {{eventType}}：{{title}}',
+      resumeMode: 'resume',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as { id: string; webhookUrl: string }
+    const send = (deliveryId: string, title: string) =>
+      fetch(`${daemon.url}${trigger.webhookUrl}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-event-type': 'issue.updated',
+          'x-delivery-id': deliveryId,
+        },
+        body: JSON.stringify({ id: deliveryId, repo: 'agentdeck', title }),
+      })
+
+    const firstResponse = await send('delivery-1', '第一次')
+    assert.equal(firstResponse.status, 202)
+    const firstBody = (await firstResponse.json()) as { accepted: boolean; eventId: string }
+    assert.equal(firstBody.accepted, true)
+
+    const firstState = await waitForTriggerRecord(trigger.id, (record) => record.runId !== null)
+    const firstRecord = firstState.records[0]!
+    assert.ok(firstRecord.runId)
+    await waitForTerminal(firstRecord.runId)
+    await new Promise((resolve) => setTimeout(resolve, 700))
+
+    const duplicateResponse = await send('delivery-1', '重复')
+    assert.equal(duplicateResponse.status, 202)
+    const duplicateBody = (await duplicateResponse.json()) as { duplicate?: boolean }
+    assert.equal(duplicateBody.duplicate, true)
+
+    const secondResponse = await send('delivery-2', '第二次')
+    assert.equal(secondResponse.status, 202)
+    const secondState = await waitForTriggerRecord(
+      trigger.id,
+      (record) => record.runId !== null && record.runId !== firstRecord.runId,
+    )
+    const secondRecord = secondState.records[0]!
+    assert.ok(secondRecord.runId)
+    assert.equal(secondRecord.issueId, firstRecord.issueId, '相同关联键应复用原任务')
+    await waitForTerminal(secondRecord.runId)
+
+    const issue = await daemon.store.getIssue(firstRecord.issueId as never)
+    assert.equal(issue?.title, '[Webhook] agentdeck')
+    assert.equal(secondState.records.length, 2, '已处理过的投递不能再生成记录或运行')
+  })
+
+  test('脚本采集整链：stdout 事件进入统一链路并渲染模板', async () => {
+    const script = `console.log(JSON.stringify({type:'site.changed',eventId:'site-1',correlationKey:'site:openai',payload:{summary:'新文章'}}))`
+    const created = await postJson('/api/triggers', {
+      name: '网站更新采集',
+      source: {
+        kind: 'script',
+        command: process.execPath,
+        args: ['-e', script],
+        cron: '0 0 1 1 *',
+        timeoutMs: 5000,
+        cwd: null,
+      },
+      titleTemplate: '[站点] {{summary}}',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '阅读新增内容：{{summary}}',
+      resumeMode: 'resume',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as { id: string }
+    const triggered = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+    assert.equal(triggered.status, 200, JSON.stringify(triggered.body))
+    const record = (triggered.body as {
+      records: Array<{ runId: string | null; issueId: string | null; status: string }>
+    }).records[0]
+    assert.equal(record?.status, 'triggered')
+    assert.ok(record?.runId && record.issueId)
+    await waitForTerminal(record.runId)
+    const run = (await json(`/api/runs/${record.runId}`)).body as { inputText?: string }
+    assert.equal(run.inputText, '阅读新增内容：新文章')
+    const issue = await daemon.store.getIssue(record.issueId as never)
+    assert.equal(issue?.title, '[站点] 新文章')
+  })
+
+  test('目录监听整链：稳定文件进入统一链路并创建任务', async () => {
+    const root = join(dataDir, 'watch-root')
+    await mkdir(join(root, 'BUG-7'), { recursive: true })
+    const created = await postJson('/api/triggers', {
+      name: '日志目录分析',
+      source: {
+        kind: 'directory',
+        root,
+        include: ['**/*.log'],
+        groupBy: 'top-directory',
+        settleMs: 0,
+        pollMs: 50,
+      },
+      correlationKey: '{{relativeDirectory}}',
+      whenBusy: 'queue',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '分析 {{relativeDirectory}} 中的 {{files}}',
+      resumeMode: 'resume',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as { id: string }
+    await writeFile(join(root, 'BUG-7', 'app.log'), 'line 1\n')
+    const state = await waitForTriggerRecord(trigger.id, (record) => record.runId !== null)
+    const record = state.records[0]!
+    assert.ok(record.runId && record.issueId)
+    await waitForTerminal(record.runId)
+    const run = (await json(`/api/runs/${record.runId}`)).body as { inputText?: string }
+    assert.match(run.inputText ?? '', /BUG-7/)
+    assert.match(run.inputText ?? '', /app\.log/)
+  })
+
   /*
    * ⚠️ 2026-11（S3）：这里原来是两条"定时任务挂智能体组"的用例——
    *   「不存在的组 ⇒ 创建就 400」与「建组 → 定时任务走组 → run 挂 `groupId`」。
@@ -519,5 +707,23 @@ async function waitForTerminal(runId: string, timeoutMs = 8000): Promise<void> {
     if (status !== undefined && ['completed', 'failed', 'cancelled'].includes(status)) return
     if (Date.now() > deadline) throw new Error(`run ${runId} 一直没到终态`)
     await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+async function waitForTriggerRecord(
+  triggerId: string,
+  predicate: (record: { runId: string | null; issueId: string | null; status: string }) => boolean,
+  timeoutMs = 8000,
+): Promise<{
+  records: Array<{ runId: string | null; issueId: string | null; status: string; triggeredAt: number }>
+}> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const response = await json(`/api/triggers/${triggerId}`)
+    const schedule = (response.body as { schedule?: { records?: Array<{ runId: string | null; issueId: string | null; status: string; triggeredAt: number }> } }).schedule
+    const records = schedule?.records ?? []
+    if (records.some(predicate)) return { records }
+    if (Date.now() > deadline) throw new Error(`trigger ${triggerId} 一直没有满足条件的记录`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }

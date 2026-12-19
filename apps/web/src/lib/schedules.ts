@@ -67,7 +67,7 @@ async function refresh(
 export function createSchedules(dependencies: ScheduleDependencies): Schedules {
   const resource = createRemoteResource<ScheduleView[]>(
     [],
-    async () => (await dependencies.request<{ items: ScheduleView[] }>('/api/schedules')).items ?? [],
+    async () => (await dependencies.request<{ items: ScheduleView[] }>('/api/triggers')).items ?? [],
   )
 
   async function scheduledRefresh(): Promise<string | null> {
@@ -92,12 +92,12 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
     try {
       schedule =
         command.kind === 'create'
-          ? await dependencies.request<ScheduleView>('/api/schedules', {
+          ? await dependencies.request<ScheduleView>('/api/triggers', {
               method: 'POST',
               body: JSON.stringify(command.input),
             })
           : await dependencies.request<ScheduleView>(
-              `/api/schedules/${encodeURIComponent(command.id)}`,
+              `/api/triggers/${encodeURIComponent(command.id)}`,
               { method: 'PATCH', body: JSON.stringify(command.input) },
             )
     } catch (error) {
@@ -108,7 +108,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
     let triggered = false
     if (command.trigger) {
       try {
-        await dependencies.request(`/api/schedules/${encodeURIComponent(schedule.id)}/trigger`, {
+        await dependencies.request(`/api/triggers/${encodeURIComponent(schedule.id)}/trigger`, {
           method: 'POST',
           body: JSON.stringify({}),
         })
@@ -128,7 +128,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
 
   async function setEnabled(id: string, enabled: boolean): Promise<ScheduleCommandResult<void>> {
     try {
-      await dependencies.request(`/api/schedules/${encodeURIComponent(id)}`, {
+      await dependencies.request(`/api/triggers/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled }),
       })
@@ -140,7 +140,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
 
   async function remove(id: string): Promise<ScheduleCommandResult<void>> {
     try {
-      await dependencies.request(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await dependencies.request(`/api/triggers/${encodeURIComponent(id)}`, { method: 'DELETE' })
     } catch (error) {
       return { ok: false, error: message(error) }
     }
@@ -149,7 +149,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
 
   async function trigger(id: string): Promise<ScheduleCommandResult<void>> {
     try {
-      await dependencies.request(`/api/schedules/${encodeURIComponent(id)}/trigger`, {
+      await dependencies.request(`/api/triggers/${encodeURIComponent(id)}/trigger`, {
         method: 'POST',
       })
     } catch (error) {
@@ -163,7 +163,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
   }
 
   function preview(cron: string): Promise<SchedulePreview> {
-    return dependencies.request<SchedulePreview>('/api/schedules/preview', {
+    return dependencies.request<SchedulePreview>('/api/triggers/preview', {
       method: 'POST',
       body: JSON.stringify({ cron }),
     })

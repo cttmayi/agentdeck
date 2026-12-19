@@ -11,6 +11,7 @@ const input: ScheduleCreateInput = {
   executorType: 'agent',
   executorId: 'a1',
   taskText: 'run',
+  continueTaskText: null,
   workDir: null,
   resumeMode: 'fresh',
 }
@@ -19,6 +20,8 @@ const saved: ScheduleView = {
   id: 's1',
   workspaceId: 'w1',
   enabled: true,
+  sourceKind: 'schedule',
+  source: { kind: 'schedule', cron: '0 9 * * *' },
   humanCron: '每天 09:00',
   nextRunAt: 1,
   createdAt: 1,
@@ -26,7 +29,12 @@ const saved: ScheduleView = {
   triggerCount: 0,
   lastRunId: null,
   lastTriggerAt: null,
+  correlationKey: 'schedule',
+  whenBusy: 'skip',
+  titleTemplate: null,
+  webhookUrl: null,
   records: [],
+  continueTaskText: null,
   ...input,
 }
 
@@ -40,7 +48,7 @@ function setup(options: { triggerError?: Error; refresh?: RemoteLoadResult } = {
       if (options.triggerError) throw options.triggerError
       return { ok: true }
     }
-    if (method === 'GET' && path === '/api/schedules') return { items: [saved] }
+    if (method === 'GET' && path === '/api/triggers') return { items: [saved] }
     return saved
   }) as ScheduleRequest
   const load = (name: string) => async (): Promise<RemoteLoadResult> => {
@@ -62,7 +70,7 @@ describe('schedule commands own refresh', () => {
 
     assert.equal(result.ok, true)
     assert.equal(result.ok && result.value.schedule.id, 's1')
-    assert.deepEqual(calls, ['POST /api/schedules', 'POST /api/schedules/s1/trigger', 'GET /api/schedules'])
+    assert.deepEqual(calls, ['POST /api/triggers', 'POST /api/triggers/s1/trigger', 'GET /api/triggers'])
     assert.deepEqual(dependents, ['issues', 'runs'])
     assert.deepEqual(get(schedules.state).data, [saved])
   })

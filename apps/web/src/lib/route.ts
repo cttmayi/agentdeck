@@ -45,8 +45,8 @@ export const VIEWS = [
   //   一起退场，页面删了，视图名也删掉——留着它，`#/tools` 会解析成一个没有任何
   //   组件的视图（白屏），而不是回落。
   // ⚠️ D333：这里原来还有一项 `'crystallize'`（沉淀页），随沉淀整条退场一起删。
-  // ★ 定时任务（2026-11，使用者立项）：到点的任务生成器。
-  'schedules',
+  // ★ 触发器：统一管理会启动 Agent 任务的入口。现有定时任务只是一个来源。
+  'triggers',
   // ★ 编排（2026-11，使用者立项）：代码控制的多智能体编排——定义页在这里；
   //   它的"运行画面"是子路由（`#/workflows/run/<runId>`），
   //   不是又一个视图。排定时任务之后（同属"任务生成器"一类）。
@@ -159,6 +159,10 @@ export function parseHash(hash: string): Route {
   //    不会——它们在这里**就是同一行**，而 `hashFor()` 只吐正规那个。
   if (raw === 'tasks/new' || raw === 'new') {
     return { view: 'tasks', creating: true, workflowRun: null, wfAgent: null }
+  }
+  // 旧「定时任务」页地址仍落到同一个入口，旧书签不作废。
+  if (raw === 'schedules') {
+    return { view: 'triggers', creating: false, workflowRun: null, wfAgent: null }
   }
   /*
    * ★★ D348（使用者：「http://127.0.0.1:4517/ 的入口现在是 task，改成 chat」）：

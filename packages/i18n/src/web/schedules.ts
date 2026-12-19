@@ -8,19 +8,19 @@
  * ⚠️ 词条里不许出现 markdown 记号（`**` 与反引号）——i18n 守卫要求。
  */
 export const schedulesText = {
-  'schedules.navTitle': { zh: '定时任务', en: 'Schedules' },
-  'schedules.navHint': { zh: '到点自动跑', en: 'Run on a schedule' },
-  'schedules.titleHint': { zh: '触发的任务在「任务」页查看', en: 'Triggered tasks show up in Tasks' },
+  'schedules.navTitle': { zh: '触发器', en: 'Triggers' },
+  'schedules.navHint': { zh: '从事件启动任务', en: 'Start tasks from events' },
+  'schedules.titleHint': { zh: '触发器启动的任务在「任务」页查看', en: 'Tasks started by a trigger show up in Tasks' },
   // ⚠️ 2026-11（D136）：`schedules.listTitle`（「所有定时任务」）删了——栏头带
   // 按 D61~D66 **不带标题**（页名已经在顶栏，栏标题与它一字不差时就是噪音）。
-  'schedules.search': { zh: '搜索任务名…', en: 'Search schedule names…' },
-  'schedules.emptyHint': { zh: '到点会自动跑起来的任务，都在这里。', en: 'Tasks that run on their own all live here.' },
-  'schedules.emptyFiltered': { zh: '没有匹配的定时任务', en: 'No matching schedules' },
+  'schedules.search': { zh: '搜索触发器名…', en: 'Search trigger names…' },
+  'schedules.emptyHint': { zh: '当前支持定时触发器。', en: 'Scheduled triggers are supported today.' },
+  'schedules.emptyFiltered': { zh: '没有匹配的触发器', en: 'No matching triggers' },
   'schedules.emptyFilteredHint': { zh: '换个关键词试试。', en: 'Try another keyword.' },
   'schedules.enabledCount': { zh: '{enabled} 个启用 · 共 {total} 个', en: '{enabled} enabled · {total} total' },
-  'schedules.empty': { zh: '还没有定时任务。到点会自动跑起来的任务，从这里建。', en: 'No schedules yet. Tasks that run on their own start here.' },
+  'schedules.empty': { zh: '还没有触发器。先建一个定时触发器。', en: 'No triggers yet. Start with a scheduled trigger.' },
   // 右栏空态（D138）：没选中时说的是"选一条"，不是"还没有定时任务"（那是假话——左栏明明列着）
-  'schedules.pickHint': { zh: '选一条定时任务', en: 'Pick a schedule' },
+  'schedules.pickHint': { zh: '选一条触发器', en: 'Pick a trigger' },
   'schedules.backToList': { zh: '← 返回列表', en: '← Back to list' },
   'schedules.triggeredCount': { zh: '已触发 {n} 次', en: 'Triggered {n} times' },
   'schedules.next': { zh: '下次', en: 'Next' },
@@ -29,8 +29,54 @@ export const schedulesText = {
   'schedules.enabledTitle': { zh: '启用/停用', en: 'Enable / pause' },
   'schedules.edit': { zh: '编辑', en: 'Edit' },
   'schedules.delete': { zh: '删除', en: 'Delete' },
-  'schedules.confirmDelete': { zh: '删除这个定时任务？', en: 'Delete this schedule?' },
+  'schedules.confirmDelete': { zh: '删除这个触发器？', en: 'Delete this trigger?' },
   'schedules.triggerNow': { zh: '立即触发', en: 'Trigger now' },
+  'schedules.sourceSchedule': { zh: '定时', en: 'Schedule' },
+  'schedules.sourceDirectory': { zh: '目录', en: 'Directory' },
+  'schedules.sourceWebhook': { zh: 'Webhook', en: 'Webhook' },
+  'schedules.sourceScript': { zh: '脚本采集', en: 'Script' },
+  'schedules.sourceLabel': { zh: '触发来源', en: 'Event source' },
+  'schedules.sourceHint': {
+    zh: '来源只负责产生事件；执行者、目录和预算仍由下面的任务规则决定。',
+    en: 'The source only produces events; the rule below still chooses the executor, directory, and budget.',
+  },
+  'schedules.directoryRoot': { zh: '监听目录', en: 'Watched directory' },
+  'schedules.directoryRootPlaceholder': { zh: '如：~/agentdeck-inbox/bugs', en: 'e.g. ~/agentdeck-inbox/bugs' },
+  'schedules.directoryInclude': { zh: '包含规则', en: 'Include patterns' },
+  'schedules.directoryIncludePlaceholder': {
+    zh: '每行一条；logs/*.log 可匹配子目录',
+    en: 'One per line; logs/*.log matches subdirectories',
+  },
+  'schedules.directoryGroupBy': { zh: '关联分组', en: 'Correlation group' },
+  'schedules.directoryGroupTop': { zh: '顶层子目录', en: 'Top-level directory' },
+  'schedules.directoryGroupFile': { zh: '单个文件', en: 'Individual file' },
+  'schedules.directorySettleMs': { zh: '稳定等待（毫秒）', en: 'Settle delay (ms)' },
+  'schedules.directoryPollMs': { zh: '扫描周期（毫秒）', en: 'Poll interval (ms)' },
+  'schedules.webhookEventHeader': { zh: '事件类型请求头', en: 'Event type header' },
+  'schedules.webhookDeliveryHeader': { zh: '投递 ID 请求头', en: 'Delivery ID header' },
+  'schedules.webhookSignatureHeader': { zh: '签名请求头', en: 'Signature header' },
+  'schedules.webhookSecretEnv': { zh: '签名密钥环境变量', en: 'Secret environment variable' },
+  'schedules.webhookSecretPlaceholder': { zh: '留空则不验签', en: 'Leave empty to skip signatures' },
+  'schedules.webhookUrl': { zh: '接收地址', en: 'Endpoint' },
+  'schedules.scriptCommand': { zh: '采集命令', en: 'Collector command' },
+  'schedules.scriptCommandPlaceholder': { zh: '如：node scripts/monitor.mjs', en: 'e.g. node scripts/monitor.mjs' },
+  'schedules.scriptArgs': { zh: '命令参数', en: 'Arguments' },
+  'schedules.scriptArgsPlaceholder': { zh: '每行一个参数', en: 'One argument per line' },
+  'schedules.scriptTimeoutMs': { zh: '执行超时（毫秒）', en: 'Timeout (ms)' },
+  'schedules.scriptCwd': { zh: '脚本工作目录', en: 'Script working directory' },
+  'schedules.scriptCwdPlaceholder': { zh: '留空则使用 daemon 工作目录', en: 'Empty uses the daemon working directory' },
+  'schedules.rulesTitle': { zh: '任务归属规则', en: 'Task routing rule' },
+  'schedules.correlationKeyLabel': { zh: '关联键模板', en: 'Correlation key template' },
+  'schedules.correlationKeyPlaceholder': { zh: '如 {{relativeDirectory}}', en: 'e.g. {{relativeDirectory}}' },
+  'schedules.correlationKeyHint': {
+    zh: '同一个关联键会复用原任务；可用事件字段。留空使用来源默认值。',
+    en: 'The same correlation key reuses one task; event fields can be used. Empty uses the source default.',
+  },
+  'schedules.titleTemplateLabel': { zh: '新任务标题模板', en: 'New task title template' },
+  'schedules.titleTemplatePlaceholder': { zh: '留空则为：触发器名 - 次数', en: 'Empty uses: trigger name - count' },
+  'schedules.whenBusyLabel': { zh: '同任务执行中', en: 'When the task is already running' },
+  'schedules.whenBusyQueue': { zh: '排队，完成后继续', en: 'Queue until it finishes' },
+  'schedules.whenBusySkip': { zh: '跳过本次', en: 'Skip this event' },
 
   // ── 新建/编辑表单 ──
   'schedules.nameLabel': { zh: '名字', en: 'Name' },
@@ -67,10 +113,11 @@ export const schedulesText = {
   'schedules.cronLabel': { zh: 'cron', en: 'cron' },
   'schedules.humanLabel': { zh: '人话', en: 'Plain words' },
   'schedules.nextUnavailable': { zh: '保存后计算', en: 'computed on save' },
-  // ⚠️ 2026-11（573d01a 起）：定时任务的「要做什么」不再切第一行当标题——
-  //   任务名是「定时任务名 - 次数」，模板全文进 description。词条跟着改。
-  'schedules.taskLabel': { zh: '要做什么', en: 'What to do' },
+  'schedules.taskLabel': { zh: '如何新建任务', en: 'New task template' },
   'schedules.taskPlaceholder': { zh: '抓取竞品本周更新，按固定模板写成简报：\n1. 读上一期简报确定增量范围\n2. 抓取各竞品 changelog / 发布页\n3. 输出固定格式的简报', en: 'Grab this week\'s competitor updates:\n1. Read last week\'s report for the delta\n2. Fetch changelogs / release pages\n3. Write the report' },
+  'schedules.continueTaskLabel': { zh: '如何延续任务（可选）', en: 'Continuation template (optional)' },
+  'schedules.continueTaskPlaceholder': { zh: '说明这次新增了什么，以及接下来要继续处理什么。', en: 'Describe what changed this time and what to do next.' },
+  'schedules.continueTaskHint': { zh: '留空时沿用新建任务模板；选择「延续同一个任务」后，第一次之后的触发使用这里的内容。', en: 'Leave empty to reuse the new-task template. After the first run, Continue the same task uses this template.' },
   /**
    * ★ D428：原来那句是「可用变量点一下插入；缺值（如首次没有上次）替换成空。标题自己写，
    *   变量只给内容」——括号里的例子与「标题自己写」都是在解释机制。收成一句怎么用。
@@ -80,9 +127,9 @@ export const schedulesText = {
   'schedules.resumeLabel': { zh: '启动方式', en: 'Start mode' },
   // 2026-11（使用者三档定稿，顺序 = 按钮顺序）：①新启动（新会话+新目录）
   //   ②新启动·原目录（新会话+保持上次目录）③接续·原目录（续会话+保持上次目录）
-  'schedules.resumeFresh': { zh: '新启动', en: 'Fresh' },
-  'schedules.resumeFreshSameDir': { zh: '新启动 · 原目录', en: 'Fresh, same dir' },
-  'schedules.resumeLast': { zh: '接续 · 原目录', en: 'Resume, same dir' },
+  'schedules.resumeFresh': { zh: '每次新建', en: 'New task each time' },
+  'schedules.resumeFreshSameDir': { zh: '每次新建 · 原目录', en: 'New task, same dir' },
+  'schedules.resumeLast': { zh: '延续同一个任务', en: 'Continue the same task' },
   'schedules.executorLabel': { zh: '交给谁', en: 'Who runs it' },
   /*
    * ⚠️ 2026-11（S3）：`schedules.executorAgent` / `executorGroup`（「一个智能体 /
@@ -117,18 +164,19 @@ export const schedulesText = {
   'schedules.save': { zh: '保存', en: 'Save' },
   'schedules.saveNothing': { zh: '没有改动', en: 'Nothing to save' },
   'schedules.dirHint': {
-    zh: '这条定时任务的文件（schedule.json / task.md / 触发记录）——点文件名就能改，保存写回磁盘',
-    en: 'This schedule’s files (schedule.json, task.md, run records); open one to edit and save',
+    zh: '这条触发器的文件（trigger.json / create-task.md / continue-task.md / runtime）——点文件名就能改，保存写回磁盘',
+    en: 'This trigger’s files (trigger.json, create-task.md, continue-task.md, runtime); open one to edit and save',
   },
   // 2026-11（使用者要求）：编辑后立刻测试任务执行
   'schedules.saveAndTrigger': { zh: '保存并立即触发', en: 'Save & run now' },
   'schedules.savedAndTriggeredToast': { zh: '已保存，并立即触发了一次', en: 'Saved, and triggered a run now' },
   'schedules.cancel': { zh: '取消', en: 'Cancel' },
-  'schedules.updateTitle': { zh: '编辑定时任务', en: 'Edit schedule' },
-  'schedules.createTitle': { zh: '新建定时任务', en: 'New schedule' },
+  'schedules.updateTitle': { zh: '编辑定时触发器', en: 'Edit scheduled trigger' },
+  'schedules.createTitle': { zh: '新建定时触发器', en: 'New scheduled trigger' },
 
   // ── 详情 / 触发记录 ──
   'schedules.recordsTitle': { zh: '触发记录', en: 'Trigger log' },
+  'schedules.noRecords': { zh: '还没有触发记录', en: 'No trigger runs yet' },
   'schedules.recordsHint': { zh: '最近 {n} 次 · 每条对应一个任务，点「查看」去任务页', en: 'Last {n} · each row maps to a task; View opens it in Tasks' },
   'schedules.colTriggeredAt': { zh: '触发时间', en: 'Triggered at' },
   'schedules.colRun': { zh: 'run', en: 'run' },
@@ -136,14 +184,18 @@ export const schedulesText = {
   'schedules.colResult': { zh: '结果', en: 'Result' },
   'schedules.view': { zh: '查看', en: 'View' },
   'schedules.statusTriggered': { zh: '已触发', en: 'Triggered' },
+  'schedules.statusQueued': { zh: '排队中', en: 'Queued' },
   'schedules.statusSkipped': { zh: '跳过', en: 'Skipped' },
+  'schedules.statusIgnored': { zh: '已忽略', en: 'Ignored' },
   'schedules.statusFailed': { zh: '失败', en: 'Failed' },
   'schedules.recordTriggered': { zh: '任务已发起', en: 'Task started' },
+  'schedules.recordQueued': { zh: '等待同任务前一次运行结束', en: 'Waiting for the previous task run to finish' },
   'schedules.recordSkipped': { zh: '跳过（上次仍在进行）', en: 'Skipped (previous run still going)' },
+  'schedules.recordIgnored': { zh: '重复事件，已忽略', en: 'Duplicate event ignored' },
   'schedules.recordFailed': { zh: '发起失败：{note}', en: 'Failed: {note}' },
   'schedules.required': { zh: '必填', en: 'required' },
-  'schedules.createdToast': { zh: '定时任务已保存', en: 'Schedule saved' },
-  'schedules.deletedToast': { zh: '定时任务已删除', en: 'Schedule deleted' },
+  'schedules.createdToast': { zh: '触发器已保存', en: 'Trigger saved' },
+  'schedules.deletedToast': { zh: '触发器已删除', en: 'Trigger deleted' },
   'schedules.triggeredToast': { zh: '已触发，任务在「任务」页查看', en: 'Triggered — see it in Tasks' },
   'schedules.updatedToast': { zh: '已更新', en: 'Updated' },
 }

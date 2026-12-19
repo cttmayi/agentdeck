@@ -62,7 +62,7 @@ export const LIST_PANES = [
   { name: 'list.tasks', labelId: 'shell.navTasks' },
   { name: 'list.agents', labelId: 'shell.navAgents' },
   { name: 'list.workflows', labelId: 'workflows.navTitle' },
-  { name: 'list.schedules', labelId: 'schedules.navTitle' },
+  { name: 'list.triggers', labelId: 'schedules.navTitle' },
   // ⚠️ D333：这里原来还有一项 `list.crystallize`（沉淀页的列表栏）；页面退场 ⇒ 删。
 ] as const
 

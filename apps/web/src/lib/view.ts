@@ -67,8 +67,8 @@ export const VIEW_TITLE_KEYS = {
   // ⚠️ 2026-11（D123）：这里原来有一项 `tools`（工具包页的页名），随动作能力退场删。
   //    它同时是一张"页面 → 页名"的表，多一个键就会被 `Record<ViewName, WebTextId>` 拒。
   // ⚠️ D333：这里原来有一项 `crystallize`（沉淀页的页名），随沉淀整条退场删。
-  // ★ 定时任务（2026-11，使用者立项）：第八个视图，排沉淀之后。
-  schedules: 'schedules.navTitle',
+  // ★ 触发器：统一入口，现有定时任务是其中一个来源。
+  triggers: 'schedules.navTitle',
   // ★ 编排（2026-11，使用者立项）：第十一个视图，排定时任务之后。
   workflows: 'workflows.navTitle',
   // ★ 编排任务（2026-11，使用者拍板"侧栏应该有一编排任务页"）：全部编排运行的

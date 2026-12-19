@@ -18,7 +18,8 @@ import { workflowsRoot } from './workflows-dirs.ts'
  *   agent:<id>          → agents/<目录名>/
  *   workflow:<id>       → workflows/<id>/
  *   wf-agent:<wid>/<aid>→ workflows/<wid>/agents/<名字>/
- *   schedule:<id>       → schedules/<id>/          （D253）
+ *   trigger:<id>        → triggers/<id>/           （统一触发器目录）
+ *   schedule:<id>       → triggers/<id>/           （旧地址兼容）
  *   skill:<名字>        → <该技能自己的目录>       （D253：提炼的在 `skills-mine/`、安装的在 `skills/`，
  *                                                    由调用方按技能的 `source` 解析，不在这里猜）
  *   run:<id> / conversation:<id> 由各自路由保持原样（工作目录，别的东西算不出来）
@@ -27,6 +28,7 @@ export type FsScope =
   | { kind: 'agent'; agentId: string }
   | { kind: 'workflow'; workflowId: string }
   | { kind: 'wf-agent'; workflowId: string; agentId: string }
+  | { kind: 'trigger'; triggerId: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'skill'; name: string }
 
@@ -36,7 +38,7 @@ function isPlainId(s: string): boolean {
 }
 
 export function parseScope(raw: string): FsScope | null {
-  const m = /^(agent|workflow|wf-agent|schedule|skill):(.+)$/.exec(raw)
+  const m = /^(agent|workflow|wf-agent|trigger|schedule|skill):(.+)$/.exec(raw)
   if (!m) return null
   const kind = m[1]!
   const rest = m[2]!
@@ -44,6 +46,7 @@ export function parseScope(raw: string): FsScope | null {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(rest)) return null
     return { kind: 'skill', name: rest }
   }
+  if (kind === 'trigger') return isPlainId(rest) ? { kind: 'trigger', triggerId: rest } : null
   if (kind === 'schedule') return isPlainId(rest) ? { kind: 'schedule', scheduleId: rest } : null
   const parts = rest.split('/')
   if (kind === 'agent') return parts.length === 1 ? { kind: 'agent', agentId: parts[0]! } : null
@@ -71,7 +74,8 @@ export async function dirOfScope(
     if (deps.skillDirOf) return deps.skillDirOf(scope.name)
     return join(deps.skillsRoot, scope.name)
   }
-  if (scope.kind === 'schedule') return join(deps.dataDir, 'schedules', scope.scheduleId)
+  if (scope.kind === 'trigger') return join(deps.dataDir, 'triggers', scope.triggerId)
+  if (scope.kind === 'schedule') return join(deps.dataDir, 'triggers', scope.scheduleId)
   if (scope.kind === 'workflow') return join(workflowsRoot(deps.dataDir), scope.workflowId)
   if (scope.kind === 'agent') {
     const dirName = await deps.agentDirNameOf(scope.agentId)

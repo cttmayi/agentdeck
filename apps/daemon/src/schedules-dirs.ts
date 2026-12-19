@@ -94,11 +94,6 @@ export async function writeScheduleDir(dir: string, schedule: Schedule): Promise
   await atomicWrite(scheduleJsonPath(dir, id), `${JSON.stringify(structured, null, 2)}\n`)
 }
 
-/** 删掉一个定时任务的整个目录（配置 + 正文 + 记录）。 */
-export async function removeScheduleDir(dir: string, id: string): Promise<void> {
-  await rm(scheduleDirPath(dir, assertSafeId(id)), { recursive: true, force: true })
-}
-
 /* ══════════════════════════════════════════════════════════════════
  * 读
  * ══════════════════════════════════════════════════════════════════ */

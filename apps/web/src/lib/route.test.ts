@@ -59,6 +59,15 @@ describe('parseHash', () => {
     for (const v of VIEWS) assert.equal(parseHash(`#/${v}`).view, v)
   })
 
+  it('旧地址 #/schedules 仍进入触发器页', () => {
+    assert.deepEqual(parseHash('#/schedules'), {
+      view: 'triggers',
+      creating: false,
+      workflowRun: null,
+      wfAgent: null,
+    })
+  })
+
   it('`new` 不在 VIEWS 里（否则"页面有几个"会有两个答案）', () => {
     assert.ok(!(VIEWS as readonly string[]).includes('new'))
   })

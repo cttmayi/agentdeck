@@ -46,8 +46,8 @@
     //   与动作能力一起退场，页面、视图名、词条都删了。
     // ⚠️ D333：这里原来是「沉淀」那一项（D80 三轮的独立一页，排在工具之下）。
     //   沉淀整条退场 ⇒ 导航项删掉（视图名也一起删了，见 `route.ts` 的 VIEWS）。
-    // ★ 定时任务（2026-11，使用者立项）：到点的任务生成器。
-    { id: 'schedules', title: 'schedules.navTitle', hint: 'schedules.navHint' },
+    // ★ 触发器：统一管理定时、目录、Webhook 等任务入口。
+    { id: 'triggers', title: 'schedules.navTitle', hint: 'schedules.navHint' },
     // ★ 编排（2026-11，使用者立项）：代码控制的多智能体流程，排定时任务之下
     //   （同属"任务生成器"一类；运行画面是子路由，不是又一个视图）。
     { id: 'workflows', title: 'workflows.navTitle', hint: 'workflows.navHint' },
