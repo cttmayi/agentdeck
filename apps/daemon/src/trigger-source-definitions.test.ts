@@ -16,17 +16,17 @@ test('四种触发源共用一份默认策略与展示定义', () => {
   assert.deepEqual(defaultTriggerPolicy('directory'), {
     correlationKey: '{{relativeDirectory}}',
     whenBusy: 'queue',
-    resumeMode: 'resume',
+    resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('webhook'), {
-    correlationKey: '{{event.deliveryId}}',
+    correlationKey: 'webhook',
     whenBusy: 'queue',
-    resumeMode: 'resume',
+    resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('script'), {
     correlationKey: '{{correlationKey}}',
     whenBusy: 'queue',
-    resumeMode: 'resume',
+    resumeMode: 'fresh',
   })
   assert.equal(cronOfTriggerSource({ kind: 'schedule', cron: '0 9 * * *' }), '0 9 * * *')
   assert.equal(

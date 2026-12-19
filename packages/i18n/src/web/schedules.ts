@@ -71,7 +71,7 @@ export const schedulesText = {
   'schedules.scriptCwdPlaceholder': { zh: '留空则使用 daemon 工作目录', en: 'Empty uses the daemon working directory' },
   'schedules.titleTemplateLabel': { zh: '新任务标题模板', en: 'New task title template' },
   'schedules.titleTemplatePlaceholder': { zh: '留空则为：触发器名 - 次数', en: 'Empty uses: trigger name - count' },
-  'schedules.whenBusyLabel': { zh: '同任务执行中', en: 'When the task is already running' },
+  'schedules.whenBusyLabel': { zh: '上一轮执行中', en: 'When the previous run is still running' },
   'schedules.whenBusyQueue': { zh: '排队，完成后继续', en: 'Queue until it finishes' },
   'schedules.whenBusySkip': { zh: '跳过本次', en: 'Skip this event' },
 

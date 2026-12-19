@@ -1163,22 +1163,6 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="grid-full form-section">
             <h3>{$t('schedules.sectionRouting')}</h3>
           </div>
-          <div class="field">
-            <label>{$t('schedules.whenBusyLabel')}</label>
-            <select bind:value={formWhenBusy}>
-              <option value="queue">{$t('schedules.whenBusyQueue')}</option>
-              <option value="skip">{$t('schedules.whenBusySkip')}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>{$t('schedules.titleTemplateLabel')}</label>
-            <input
-              type="text"
-              bind:value={formTitleTemplate}
-              placeholder={$t('schedules.titleTemplatePlaceholder')}
-              autocomplete="off"
-            />
-          </div>
           <div class="field grid-full">
             <label>{$t('schedules.resumeLabel')}</label>
             <div class="source-toggle">
@@ -1202,6 +1186,22 @@ import type { WebTextId } from '@agentdeck/i18n'
               <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
             {/if}
           </div>
+          <div class="field">
+            <label>{$t('schedules.whenBusyLabel')}</label>
+            <select bind:value={formWhenBusy}>
+              <option value="queue">{$t('schedules.whenBusyQueue')}</option>
+              <option value="skip">{$t('schedules.whenBusySkip')}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.titleTemplateLabel')}</label>
+            <input
+              type="text"
+              bind:value={formTitleTemplate}
+              placeholder={$t('schedules.titleTemplatePlaceholder')}
+              autocomplete="off"
+            />
+          </div>
 
           <div class="grid-full form-section">
             <h3>{$t('schedules.sectionTask')}</h3>
@@ -1221,7 +1221,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             <p class="hint">{$t('schedules.varsHint')}</p>
           </div>
 
-          <div class="field grid-full">
+          <div class="field grid-full" class:field-inactive={formResume !== 'resume'}>
             <label>{$t('schedules.continueTaskLabel')}</label>
             <PromptField
               bind:value={formContinueTaskText}
@@ -1229,6 +1229,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               vars={VAR_CHIPS}
               placeholder={$t('schedules.continueTaskPlaceholder')}
               rows={4}
+              locked={formResume !== 'resume'}
             />
             <p class="hint">{$t('schedules.continueTaskHint')}</p>
           </div>
@@ -1606,6 +1607,12 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   .schedule-form-body .field {
     margin-bottom: 0;
+  }
+  .schedule-form-body .field-inactive {
+    opacity: 0.5;
+  }
+  .schedule-form-body .field-inactive :global(textarea) {
+    cursor: not-allowed;
   }
   /* 右栏（容器）窄于 600px 时两列放不下 ⇒ 落回单列（freq-picker/weekday-picker
      本来就是 flex-wrap，单列形态和旧版一样不难看） */

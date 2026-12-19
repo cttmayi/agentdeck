@@ -27,17 +27,17 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
   {
     kind: 'directory',
     usesCron: false,
-    policy: { correlationKey: '{{relativeDirectory}}', whenBusy: 'queue', resumeMode: 'resume' },
+    policy: { correlationKey: '{{relativeDirectory}}', whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'webhook',
     usesCron: false,
-    policy: { correlationKey: '{{event.deliveryId}}', whenBusy: 'queue', resumeMode: 'resume' },
+    policy: { correlationKey: 'webhook', whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'script',
     usesCron: true,
-    policy: { correlationKey: '{{correlationKey}}', whenBusy: 'queue', resumeMode: 'resume' },
+    policy: { correlationKey: '{{correlationKey}}', whenBusy: 'queue', resumeMode: 'fresh' },
   },
 ]
 

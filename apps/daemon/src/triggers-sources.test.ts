@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { scanDirectorySource } from './directory-watch.ts'
 import {
+  correlationKeyFromContext,
   eventTemplateContext,
   matchesDirectoryInclude,
   parseScriptEvents,
@@ -13,6 +14,7 @@ import {
   stableEventId,
   verifyHmacSha256,
 } from './trigger-model.ts'
+import { parseTriggerSource } from './trigger-source-definitions.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 test('Webhook HMAC 只接受匹配的 sha256 签名', () => {
@@ -21,6 +23,18 @@ test('Webhook HMAC 只接受匹配的 sha256 签名', () => {
   assert.equal(verifyHmacSha256('secret', body, signature), true)
   assert.equal(verifyHmacSha256('secret', `${body}!`, signature), false)
   assert.equal(verifyHmacSha256('other', body, signature), false)
+})
+
+test('Webhook 关联键固定为本触发器任务线，不随投递内容变化', () => {
+  const parsed = parseTriggerSource({ kind: 'webhook' })
+  assert.equal(parsed.source?.kind, 'webhook')
+  const trigger = {
+    source: parsed.source!,
+    cron: '',
+    correlationKey: '{{repo}}',
+  }
+  assert.equal(correlationKeyFromContext(trigger, { repo: 'a' }), 'webhook')
+  assert.equal(correlationKeyFromContext(trigger, { repo: 'b' }), 'webhook')
 })
 
 test('脚本事件支持 JSON 数组与 NDJSON，并按稳定键去重', () => {

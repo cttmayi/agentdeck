@@ -647,7 +647,6 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         signatureHeader: 'x-hub-signature-256',
         secretEnv: null,
       },
-      correlationKey: '{{repo}}',
       whenBusy: 'queue',
       titleTemplate: '[Webhook] {{repo}}',
       executorType: 'agent',
@@ -656,8 +655,9 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       resumeMode: 'resume',
     })
     assert.equal(created.status, 201, JSON.stringify(created.body))
-    const trigger = created.body as { id: string; webhookUrl: string }
-    const send = (deliveryId: string, title: string) =>
+    const trigger = created.body as { id: string; webhookUrl: string; correlationKey: string }
+    assert.equal(trigger.correlationKey, 'webhook')
+    const send = (deliveryId: string, title: string, repo: string) =>
       fetch(`${daemon.url}${trigger.webhookUrl}`, {
         method: 'POST',
         headers: {
@@ -665,10 +665,10 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
           'x-event-type': 'issue.updated',
           'x-delivery-id': deliveryId,
         },
-        body: JSON.stringify({ id: deliveryId, repo: 'agentdeck', title }),
+        body: JSON.stringify({ id: deliveryId, repo, title }),
       })
 
-    const firstResponse = await send('delivery-1', '第一次')
+    const firstResponse = await send('delivery-1', '第一次', 'agentdeck')
     assert.equal(firstResponse.status, 202)
     const firstBody = (await firstResponse.json()) as { accepted: boolean; eventId: string }
     assert.equal(firstBody.accepted, true)
@@ -679,12 +679,12 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     await waitForTerminal(firstRecord.runId)
     await new Promise((resolve) => setTimeout(resolve, 700))
 
-    const duplicateResponse = await send('delivery-1', '重复')
+    const duplicateResponse = await send('delivery-1', '重复', 'agentdeck')
     assert.equal(duplicateResponse.status, 202)
     const duplicateBody = (await duplicateResponse.json()) as { duplicate?: boolean }
     assert.equal(duplicateBody.duplicate, true)
 
-    const secondResponse = await send('delivery-2', '第二次')
+    const secondResponse = await send('delivery-2', '第二次', 'another-repo')
     assert.equal(secondResponse.status, 202)
     const secondState = await waitForTriggerRecord(
       trigger.id,

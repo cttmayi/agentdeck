@@ -5097,6 +5097,33 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return ok
         })()
+        facts['schedules.routingDefaults'] = await (async () => {
+          const buttons = [...d().querySelectorAll('.detail-pane .source-toggle button')]
+          const fresh = buttons.find((button) => text(button) === '每次新建')
+          const resume = buttons.find((button) => text(button) === '延续同一个任务')
+          const continueLabel = [...d().querySelectorAll('.schedule-form-body label')].find((label) =>
+            text(label).startsWith('如何延续任务'),
+          )
+          const continueTextarea = continueLabel?.closest('.field')?.querySelector('textarea') ?? null
+          if (!fresh || !resume || !continueTextarea) {
+            errors.push('routingDefaults：找不到启动方式按钮或延续任务模板')
+            return false
+          }
+          const freshDefault = fresh.classList.contains('active') && continueTextarea.readOnly
+          const expandHidden = !continueLabel.closest('.field')?.querySelector('.prompt-expand')
+          click(resume)
+          await wait(30)
+          const resumeEnabled = !continueTextarea.readOnly
+          click(fresh)
+          await wait(30)
+          if (!freshDefault || !expandHidden || !resumeEnabled || !continueTextarea.readOnly) {
+            errors.push(
+              `routingDefaults：默认新建 ${freshDefault}、延续模板锁定 ${expandHidden}、切延续后启用 ${resumeEnabled}`,
+            )
+            return false
+          }
+          return true
+        })()
         // 表单主体是两列 grid：短字段成对并排（例如标题模板/执行中策略），长文本与
         // 整组控件占满一行。这里量一对短字段的 x，防 grid 失效退化成单列。
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
@@ -5106,10 +5133,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             (l) => text(l) === '新任务标题模板',
           )
           const busyLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
-            (l) => text(l) === '同任务执行中',
+            (l) => text(l) === '上一轮执行中',
           )
           if (!titleLbl || !busyLbl) {
-            errors.push('compactGrid：找不到「新任务标题模板/同任务执行中」label')
+            errors.push('compactGrid：找不到「新任务标题模板/上一轮执行中」label')
             return false
           }
           const titleX = titleLbl.getBoundingClientRect().x

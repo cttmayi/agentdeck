@@ -312,6 +312,7 @@ export function correlationKeyFromContext(
   context: Record<string, unknown>,
 ): string | null {
   const kind = sourceKindOf(trigger)
+  if (kind === 'webhook') return defaultTriggerPolicy(kind).correlationKey
   const template = trigger.correlationKey?.trim() || defaultTriggerPolicy(kind).correlationKey
   const resolved = resolveTemplate(template, context)
   if (resolved === null) return null

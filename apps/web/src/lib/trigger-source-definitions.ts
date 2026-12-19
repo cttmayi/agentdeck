@@ -26,19 +26,19 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceUiDefinition[] = 
     kind: 'directory',
     labelKey: 'schedules.sourceDirectory',
     usesCron: false,
-    defaults: { whenBusy: 'queue', resumeMode: 'resume' },
+    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'webhook',
     labelKey: 'schedules.sourceWebhook',
     usesCron: false,
-    defaults: { whenBusy: 'queue', resumeMode: 'resume' },
+    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'script',
     labelKey: 'schedules.sourceScript',
     usesCron: true,
-    defaults: { whenBusy: 'queue', resumeMode: 'resume' },
+    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
   },
 ]
 
