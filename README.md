@@ -110,6 +110,24 @@ AgentDeck 的选择是第三条路：
 
 ### 3. 安装版：一条命令
 
+#### 不下载源码：直接安装 GitHub Release
+
+发布版已经把前后端和依赖打包成一个 `.tgz`。**不需要 clone 仓库、git、pnpm 或本地构建**，只要机器上有 Node.js ≥ 22.6（含 npm）和可访问 GitHub 的网络，直接指定 Release 资产即可安装：
+
+```bash
+npm install -g https://github.com/cttmayi/agentdeck/releases/download/v0.7.9/agentdeck-0.7.9.tgz
+```
+
+把 URL 里两处 `0.7.9` 换成 GitHub Releases 上的目标版本；安装最新正式版时换成最新的 `vX.Y.Z`。旧版已经装过时直接重跑同一条命令即可原地升级，不需要先卸载。语音模块是可选依赖，保留语音能力时还需要能访问 npm registry；不需要语音能力时加 `--omit=optional`，安装就只访问 GitHub：
+
+```bash
+npm install -g --omit=optional https://github.com/cttmayi/agentdeck/releases/download/v0.7.9/agentdeck-0.7.9.tgz
+```
+
+⚠️ **不能运行 `npm install -g agentdeck`**：npm registry 里的 `agentdeck` 是另一个项目，不是本项目。本项目的无源码安装地址是上面的 GitHub Release 资产 URL（在另行发布到 npm 之前）。本项目的安装包同样占用全局包名 `agentdeck`，所以安装前若全局目录里已有同名包，它会被替换。
+
+#### 在源码仓库里安装或构建
+
 | 想做什么 | 命令 |
 |---|---|
 | 装**最新已发布 Release** | `pnpm run install:release`（下载预构建包，不取 git tag、不在本地构建） |
@@ -123,10 +141,11 @@ AgentDeck 的选择是第三条路：
 | 留着构建目录看看 | `pnpm run install:app --keep` |
 | 机器上**没有 git** / 不是 git 仓库 | 装已发布版本用 `pnpm run install:release`；`pnpm run install:app` 则会退回装当前工作区那一份（等价 `--local`），只有点名 `--tag` 时才要求 git |
 
-两条安装命令的分界是**产物来自哪里**：`install:release` 只安装 GitHub 上已经发布、带
-`latest.json` 与 SHA-256 的成品包；`install:app` 则取本地或远端 git tag，在临时 worktree
-里现场安装依赖、构建再安装，适合安装未发布版本或验证某个提交。两者最后都走 `npm i -g`，
-只替换程序目录，不碰数据、工作区和技能目录。
+仓库内两条安装命令的分界是**产物来自哪里**：`install:release` 只安装 GitHub 上已经发布、
+带 `latest.json` 与 SHA-256 的成品包；`install:app` 则取本地或远端 git tag，在临时
+worktree 里现场安装依赖、构建再安装，适合安装未发布版本或验证某个提交。两者最后都走
+`npm i -g`，只替换程序目录，不碰数据、工作区和技能目录。上面的 GitHub Release 直装命令
+不需要这份源码仓库。
 
 **要你先跑 `pnpm install` / `pnpm run build:web` 吗？不用。** 它自己会在选定的源码目录里跑：
 
@@ -211,7 +230,9 @@ AgentDeck 的选择是第三条路：
 
 | 想做什么 | 命令 |
 |---|---|
-| 升级安装版 | 在「关于 → 应用更新」检查并安装；或在命令行跑 `pnpm run install:release`（**不必先卸载**，`npm i -g` 会原地替换） |
+| 升级安装版（无需源码） | 重跑对应版本的 `npm install -g https://github.com/cttmayi/agentdeck/releases/download/vX.Y.Z/agentdeck-X.Y.Z.tgz` |
+| 升级安装版（应用内） | 在「关于 → 应用更新」检查并安装 |
+| 升级安装版（在源码仓库内） | 或在命令行跑 `pnpm run install:release`（**不必先卸载**，`npm i -g` 会原地替换） |
 | 卸载安装版 | `npm rm -g agentdeck`（数据/工作区都在 `~/.agentdeck` 与家目录，不受影响） |
 | 看装的是哪一版 | `cat "$(npm root -g)/agentdeck/package.json" \| grep '"version"'` |
 | 让装的那份也跑 dev 频道 | `agentdeck --profile dev`（**别同时**再跑 `pnpm run daemon:dev`） |
