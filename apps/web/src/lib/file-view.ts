@@ -252,9 +252,16 @@ export function defaultFace(kind: FileKind): FileFace {
   return 'rendered'
 }
 
-/** 从带行号的链接打开时，先落到能定位源码行的那一面。 */
+/**
+ * 从带行号的链接打开时，先落到能定位源码行的那一面。
+ *
+ * 代码高亮只给源码行加标记，换行与行号仍一一对应，所以留在渲染面直接跳行；
+ * Markdown、HTML、JSON、CSV 的渲染会重排或转换结构，源码行号已经无法对应。
+ */
 export function faceForOpening(kind: FileKind, hasLine: boolean): FileFace {
-  return hasLine && showsFaceSwitch(kind) ? 'raw' : defaultFace(kind)
+  if (!hasLine) return defaultFace(kind)
+  if (kind === 'markdown' || kind === 'html' || kind === 'json' || kind === 'csv') return 'raw'
+  return defaultFace(kind)
 }
 
 /**

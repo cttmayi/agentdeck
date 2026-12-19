@@ -224,11 +224,13 @@ describe('文件查看器：两面', () => {
     assert.equal(defaultFace('audio'), 'rendered')
   })
 
-  test('带行号打开时先看原文面：HTML 等渲染面没有源码行号', () => {
-    for (const kind of ['markdown', 'html', 'json', 'csv', 'code'] as const) {
+  test('带行号打开时：会改变行结构的渲染面切原文，代码仍在渲染面跳行', () => {
+    for (const kind of ['markdown', 'html', 'json', 'csv'] as const) {
       assert.equal(faceForOpening(kind, true), 'raw', `${kind} 带行号应能定位到源码行`)
       assert.equal(faceForOpening(kind, false), 'rendered', `${kind} 不带行号仍走默认渲染面`)
     }
+    assert.equal(faceForOpening('code', true), 'rendered', '代码高亮保留源码行号')
+    assert.equal(faceForOpening('text', true), 'raw', '纯文本本来就在原文面')
     assert.equal(faceForOpening('pdf', true), 'rendered', 'PDF 只有渲染面')
   })
 
