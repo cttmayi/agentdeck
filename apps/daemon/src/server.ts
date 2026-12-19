@@ -89,7 +89,6 @@ import { FileStore } from '@agentdeck/store-file'
 
 
 import {
-  describeCron,
   loadSchedules,
   MAX_RECORDS,
   nextRunAt,
@@ -110,7 +109,6 @@ import { expandUserPath, scanDirectorySource, type DirectoryDelta } from './dire
 import {
   correlationKeyFromContext,
   cronOf,
-  defaultCorrelationKey,
   eventTemplateContext,
   parseScriptEvents,
   renderTriggerTemplate,
@@ -121,6 +119,12 @@ import {
   verifyHmacSha256,
   type TriggerEvent,
 } from './trigger-model.ts'
+import {
+  cronOfTriggerSource,
+  defaultTriggerPolicy,
+  describeTriggerSource,
+  parseTriggerSource,
+} from './trigger-source-definitions.ts'
 import {
   listThreadCheckpoints,
   listPendingEvents,
@@ -6326,23 +6330,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const scheduleView = (s: Schedule): Record<string, unknown> => {
       const source = sourceOf(s)
       const cron = cronOf(s)
-      const humanCron =
-        source.kind === 'schedule'
-          ? describeCron(source.cron)
-          : source.kind === 'directory'
-            ? `目录监听 · ${source.root}`
-            : source.kind === 'webhook'
-              ? `Webhook · POST /api/webhooks/${s.id}`
-              : `脚本 · ${describeCron(source.cron)}`
+      const policy = defaultTriggerPolicy(source.kind)
       return {
         ...s,
         sourceKind: source.kind,
         source,
-        correlationKey: s.correlationKey ?? '',
-        whenBusy: s.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue'),
+        correlationKey: s.correlationKey ?? policy.correlationKey,
+        whenBusy: s.whenBusy ?? policy.whenBusy,
         titleTemplate: s.titleTemplate ?? null,
         continueTaskText: s.continueTaskText ?? null,
-        humanCron,
+        humanCron: describeTriggerSource(source, s.id),
         nextRunAt: s.enabled && cron !== null ? nextRunAt(cron) : null,
         webhookUrl:
           source.kind === 'webhook' ? `/api/webhooks/${encodeURIComponent(s.id)}` : null,
@@ -6352,104 +6349,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const sourceFromBody = (
       body: Record<string, unknown>,
       fallback: Schedule | null,
-    ): { source: Schedule['source']; error: string | null } => {
-      const raw = body['source']
-      if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
-        const source = raw as Record<string, unknown>
-        const kind = source['kind']
-        if (kind === 'schedule') {
-          const cron =
-            typeof source['cron'] === 'string'
-              ? source['cron'].trim()
-              : typeof body['cron'] === 'string'
-                ? body['cron'].trim()
-                : ''
-          const cronError = validateCron(cron)
-          return cronError === null
-            ? { source: { kind: 'schedule', cron }, error: null }
-            : { source: undefined, error: cronError }
-        }
-        if (kind === 'directory') {
-          const roots = typeof source['root'] === 'string' ? source['root'].trim() : ''
-          const include = Array.isArray(source['include'])
-            ? source['include'].filter((item): item is string => typeof item === 'string')
-            : []
-          const groupBy = source['groupBy'] === 'file' ? 'file' : 'top-directory'
-          const settleMs =
-            typeof source['settleMs'] === 'number' && Number.isFinite(source['settleMs'])
-              ? Math.max(0, Math.trunc(source['settleMs']))
-              : 2000
-          const pollMs =
-            typeof source['pollMs'] === 'number' && Number.isFinite(source['pollMs'])
-              ? Math.max(50, Math.trunc(source['pollMs']))
-              : 5000
-          if (roots === '' || include.length === 0) {
-            return { source: undefined, error: '目录监听需要目录和至少一条包含规则' }
-          }
-          return {
-            source: { kind: 'directory', root: roots, include, groupBy, settleMs, pollMs },
-            error: null,
-          }
-        }
-        if (kind === 'webhook') {
-          const eventHeader =
-            typeof source['eventHeader'] === 'string' && source['eventHeader'].trim() !== ''
-              ? source['eventHeader'].trim()
-              : 'x-event-type'
-          const deliveryHeader =
-            typeof source['deliveryHeader'] === 'string' && source['deliveryHeader'].trim() !== ''
-              ? source['deliveryHeader'].trim()
-              : 'x-delivery-id'
-          const signatureHeader =
-            typeof source['signatureHeader'] === 'string' && source['signatureHeader'].trim() !== ''
-              ? source['signatureHeader'].trim()
-              : 'x-hub-signature-256'
-          const secretEnv =
-            typeof source['secretEnv'] === 'string' && source['secretEnv'].trim() !== ''
-              ? source['secretEnv'].trim()
-              : null
-          return {
-            source: { kind: 'webhook', eventHeader, deliveryHeader, signatureHeader, secretEnv },
-            error: null,
-          }
-        }
-        if (kind === 'script') {
-          const command =
-            typeof source['command'] === 'string' ? source['command'].trim() : ''
-          const args = Array.isArray(source['args'])
-            ? source['args'].filter((item): item is string => typeof item === 'string')
-            : []
-          const cron =
-            typeof source['cron'] === 'string'
-              ? source['cron'].trim()
-              : typeof body['cron'] === 'string'
-                ? body['cron'].trim()
-                : ''
-          const cronError = validateCron(cron)
-          if (command === '') return { source: undefined, error: '采集命令不能为空' }
-          if (cronError !== null) return { source: undefined, error: cronError }
-          const timeoutMs =
-            typeof source['timeoutMs'] === 'number' && Number.isFinite(source['timeoutMs'])
-              ? Math.max(1000, Math.trunc(source['timeoutMs']))
-              : 30_000
-          const cwd =
-            typeof source['cwd'] === 'string' && source['cwd'].trim() !== ''
-              ? source['cwd'].trim()
-              : null
-          return { source: { kind: 'script', command, args, cron, timeoutMs, cwd }, error: null }
-        }
-        return { source: undefined, error: `不支持的触发器来源：${String(kind)}` }
-      }
-
-      if (fallback !== null && body['cron'] === undefined) {
-        return { source: sourceOf(fallback), error: null }
-      }
-      const cron = typeof body['cron'] === 'string' ? body['cron'].trim() : ''
-      const cronError = validateCron(cron)
-      return cronError === null
-        ? { source: { kind: 'schedule', cron }, error: null }
-        : { source: undefined, error: cronError }
-    }
+    ) => parseTriggerSource(body['source'], {
+      fallback: fallback === null ? null : sourceOf(fallback),
+      legacyCron: body['cron'],
+    })
 
     if (req.method === 'GET' && path === '/api/schedules') {
       sendJson(res, 200, { items: schedules.map(scheduleView) })
@@ -6460,23 +6363,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (req.method === 'POST' && path === '/api/schedules/preview') {
       const body = (await readJsonBody(req)) as Record<string, unknown>
       const parsedSource = sourceFromBody(body, null)
-      if (parsedSource.source === undefined || parsedSource.error !== null) {
+      if (parsedSource.source === null) {
         sendJson(res, 400, {
-          error: parsedSource.error ?? '触发来源不合法',
+          error: parsedSource.error,
           code: 'schedule_cron_invalid',
         })
         return
       }
       const source = parsedSource.source
-      const cron = source.kind === 'schedule' || source.kind === 'script' ? source.cron : null
+      const cron = cronOfTriggerSource(source)
       sendJson(res, 200, {
         cron,
-        humanCron:
-          cron === null
-            ? source.kind === 'directory'
-              ? `目录监听 · ${source.root}`
-              : `Webhook · POST /api/webhooks/${'<id>'}`
-            : describeCron(cron),
+        humanCron: describeTriggerSource(source),
         nextRunAt: cron === null ? null : nextRunAt(cron),
         valid: true,
       })
@@ -6500,9 +6398,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const parsedSource = sourceFromBody(body, null)
-      if (parsedSource.source === undefined || parsedSource.error !== null) {
+      if (parsedSource.source === null) {
         sendJson(res, 400, {
-          error: parsedSource.error ?? '触发来源不合法',
+          error: parsedSource.error,
           code: 'schedule_source_invalid',
         })
         return
@@ -6563,24 +6461,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ? body.workDir.trim()
           : null
       // 启动方式只保留两档；旧客户端的 fresh-same-dir 归一为 fresh。
+      const policy = defaultTriggerPolicy(source.kind)
       const resumeMode: Schedule['resumeMode'] =
         body.resumeMode === 'resume'
           ? 'resume'
           : body.resumeMode === 'fresh' || body.resumeMode === 'fresh-same-dir'
             ? 'fresh'
-            : source.kind === 'schedule'
-              ? 'fresh'
-              : 'resume'
+            : policy.resumeMode
       const correlationKey =
         typeof body.correlationKey === 'string' && body.correlationKey.trim() !== ''
           ? body.correlationKey.trim()
-          : defaultCorrelationKey(source.kind)
+          : policy.correlationKey
       const whenBusy: Schedule['whenBusy'] =
         body.whenBusy === 'queue' || body.whenBusy === 'skip'
           ? body.whenBusy
-          : source.kind === 'schedule'
-            ? 'skip'
-            : 'queue'
+          : policy.whenBusy
       const titleTemplate =
         typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
           ? body.titleTemplate.trim()
@@ -6590,7 +6485,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         workspaceId,
         name,
         enabled: true,
-        cron: source.kind === 'schedule' || source.kind === 'script' ? source.cron : '',
+        cron: cronOfTriggerSource(source) ?? '',
         source,
         correlationKey,
         whenBusy,
@@ -6625,9 +6520,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       let nextSource: Schedule['source'] | undefined
       if (body.source !== undefined) {
         const parsed = sourceFromBody(body, s)
-        if (parsed.source === undefined || parsed.error !== null) {
+        if (parsed.source === null) {
           sendJson(res, 400, {
-            error: parsed.error ?? '触发来源不合法',
+            error: parsed.error,
             code: 'schedule_cron_invalid',
           })
           return
@@ -6655,10 +6550,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       if (nextSource !== undefined) {
         s.source = nextSource
-        s.cron =
-          nextSource.kind === 'schedule' || nextSource.kind === 'script' ? nextSource.cron : ''
+        s.cron = cronOfTriggerSource(nextSource) ?? ''
         if (body.correlationKey === undefined) {
-          s.correlationKey = defaultCorrelationKey(nextSource.kind)
+          s.correlationKey = defaultTriggerPolicy(nextSource.kind).correlationKey
         }
       }
       if (body.taskText !== undefined) {
@@ -6712,10 +6606,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         s.correlationKey =
           typeof body.correlationKey === 'string' && body.correlationKey.trim() !== ''
             ? body.correlationKey.trim()
-            : defaultCorrelationKey(sourceKindOf(s))
+            : defaultTriggerPolicy(sourceKindOf(s)).correlationKey
       }
       if (body.whenBusy !== undefined) {
-        s.whenBusy = body.whenBusy === 'queue' || body.whenBusy === 'skip' ? body.whenBusy : 'skip'
+        s.whenBusy =
+          body.whenBusy === 'queue' || body.whenBusy === 'skip'
+            ? body.whenBusy
+            : defaultTriggerPolicy(sourceKindOf(s)).whenBusy
       }
       if (body.titleTemplate !== undefined) {
         s.titleTemplate =
@@ -10094,7 +9991,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     )
     const busy = await triggerThreadBusy(s, threadId, previousBinding)
     if (busy.busy) {
-      const policy = s.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue')
+      const policy = s.whenBusy ?? defaultTriggerPolicy(source.kind).whenBusy
       if (policy === 'queue') return triggerResult('queued', { issueId: previousBinding?.taskId ?? null })
       pushScheduleRecord(s, {
         triggeredAt: now,
@@ -10420,7 +10317,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const binding = await readThreadBinding(options.dataDir, s.id, threadId).catch(() => null)
       const busy = await triggerThreadBusy(s, threadId, binding)
       if (busy.busy) {
-        if ((s.whenBusy ?? 'queue') === 'queue') continue
+        if ((s.whenBusy ?? defaultTriggerPolicy(sourceKindOf(s)).whenBusy) === 'queue') continue
         await fireSchedule(s, pending)
         await completePendingEvent(s, pending)
         continue

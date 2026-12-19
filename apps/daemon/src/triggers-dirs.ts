@@ -25,6 +25,10 @@ import type {
   TriggerSource,
   TriggerSourceKind,
 } from './schedules.ts'
+import {
+  defaultTriggerPolicy,
+  parseTriggerSource,
+} from './trigger-source-definitions.ts'
 
 const CONFIG_FILE = 'trigger.json'
 const CREATE_TASK_FILE = 'create-task.md'
@@ -108,15 +112,9 @@ interface TriggerStateFile {
   sourceState?: NonNullable<Schedule['runtimeState']>
 }
 
-function defaultCorrelationKeyFor(kind: TriggerSourceKind): string {
-  if (kind === 'directory') return '{{relativeDirectory}}'
-  if (kind === 'webhook') return '{{event.deliveryId}}'
-  if (kind === 'script') return '{{correlationKey}}'
-  return 'schedule'
-}
-
 function toTriggerFile(schedule: Schedule): TriggerFileV2 {
   const source: TriggerSource = schedule.source ?? { kind: 'schedule', cron: schedule.cron }
+  const policy = defaultTriggerPolicy(source.kind)
   return {
     schemaVersion: 2,
     id: schedule.id,
@@ -126,8 +124,8 @@ function toTriggerFile(schedule: Schedule): TriggerFileV2 {
     kind: source.kind,
     source,
     rule: {
-      correlationKey: schedule.correlationKey ?? defaultCorrelationKeyFor(source.kind),
-      whenBusy: schedule.whenBusy ?? (source.kind === 'schedule' ? 'skip' : 'queue'),
+      correlationKey: schedule.correlationKey ?? policy.correlationKey,
+      whenBusy: schedule.whenBusy ?? policy.whenBusy,
       titleTemplate: schedule.titleTemplate ?? null,
     },
     executor: { type: schedule.executorType, id: schedule.executorId },
@@ -260,62 +258,6 @@ function nullableNumberField(value: Record<string, unknown>, key: string): numbe
   return typeof field === 'number' && Number.isFinite(field) ? field : null
 }
 
-function stringArrayField(value: Record<string, unknown>, key: string): string[] | null {
-  const field = value[key]
-  if (!Array.isArray(field) || field.some((item) => typeof item !== 'string')) return null
-  return field as string[]
-}
-
-function parseSource(raw: Record<string, unknown>, id: string): TriggerSource | { error: string } {
-  const kind = raw['kind']
-  if (kind !== 'schedule' && kind !== 'directory' && kind !== 'webhook' && kind !== 'script') {
-    return { error: `${id}/${CONFIG_FILE} 的 source.kind 不支持：${String(kind)}` }
-  }
-  if (kind === 'schedule') {
-    const cron = stringField(raw, 'cron')
-    if (cron === null || cron.trim() === '') return { error: `${id}/${CONFIG_FILE} 缺少 schedule.cron` }
-    return { kind, cron }
-  }
-  if (kind === 'directory') {
-    const root = stringField(raw, 'root')?.trim()
-    const include = stringArrayField(raw, 'include')
-    const groupBy = raw['groupBy'] === 'file' ? 'file' : 'top-directory'
-    const settleMs = numberField(raw, 'settleMs', 2000)
-    const pollMs = numberField(raw, 'pollMs', 5000)
-    if (!root || include === null || include.length === 0) {
-      return { error: `${id}/${CONFIG_FILE} 的 directory 来源缺 root 或 include` }
-    }
-    return { kind, root, include, groupBy, settleMs, pollMs }
-  }
-  if (kind === 'webhook') {
-    const eventHeader = stringField(raw, 'eventHeader')?.trim()
-    const deliveryHeader = stringField(raw, 'deliveryHeader')?.trim()
-    const signatureHeader = stringField(raw, 'signatureHeader')?.trim()
-    const secretEnv =
-      raw['secretEnv'] === null || raw['secretEnv'] === undefined
-        ? null
-        : stringField(raw, 'secretEnv')
-    if (!eventHeader || !deliveryHeader || !signatureHeader) {
-      return { error: `${id}/${CONFIG_FILE} 的 webhook 来源缺少请求头配置` }
-    }
-    return {
-      kind,
-      eventHeader,
-      deliveryHeader,
-      signatureHeader,
-      secretEnv: secretEnv?.trim() || null,
-    }
-  }
-  const command = stringField(raw, 'command')?.trim()
-  const args = stringArrayField(raw, 'args') ?? []
-  const cron = stringField(raw, 'cron')?.trim()
-  const timeoutMs = numberField(raw, 'timeoutMs', 30_000)
-  const cwd =
-    raw['cwd'] === null || raw['cwd'] === undefined ? null : stringField(raw, 'cwd')
-  if (!command || !cron) return { error: `${id}/${CONFIG_FILE} 的 script 来源缺 command 或 cron` }
-  return { kind, command, args, cron, timeoutMs, cwd }
-}
-
 function parseResumeMode(value: unknown): Schedule['resumeMode'] | null {
   if (value === 'resume') return 'resume'
   if (value === 'fresh' || value === 'fresh-same-dir') return 'fresh'
@@ -342,11 +284,16 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
   const src = source as Record<string, unknown>
   const exe = executor as Record<string, unknown>
   const cont = continuation as Record<string, unknown>
-  const parsedSource = parseSource(src, id)
-  if ('error' in parsedSource) return parsedSource
-  if (value['kind'] !== parsedSource.kind) {
+  const parsedSource = parseTriggerSource(src, {
+    errorPrefix: `${id}/${CONFIG_FILE}`,
+    validateCron: false,
+    requireWebhookHeaders: true,
+  })
+  if (parsedSource.source === null) return { error: parsedSource.error }
+  const sourceValue = parsedSource.source
+  if (value['kind'] !== sourceValue.kind) {
     return {
-      error: `${id}/${CONFIG_FILE} 的 kind（${String(value['kind'])}）与 source.kind（${parsedSource.kind}）不一致`,
+      error: `${id}/${CONFIG_FILE} 的 kind（${String(value['kind'])}）与 source.kind（${sourceValue.kind}）不一致`,
     }
   }
   const createTemplate = stringField(cont, 'createTemplate')
@@ -380,15 +327,13 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     rawRule !== null && typeof rawRule === 'object' && !Array.isArray(rawRule)
       ? (rawRule as Record<string, unknown>)
       : {}
-  const correlationKey =
-    stringField(rule, 'correlationKey')?.trim() || defaultCorrelationKeyFor(parsedSource.kind)
+  const policy = defaultTriggerPolicy(sourceValue.kind)
+  const correlationKey = stringField(rule, 'correlationKey')?.trim() || policy.correlationKey
   const rawWhenBusy = stringField(rule, 'whenBusy')
   const whenBusy: TriggerBusyPolicy =
     rawWhenBusy === 'skip' || rawWhenBusy === 'queue'
       ? rawWhenBusy
-      : parsedSource.kind === 'schedule'
-        ? 'skip'
-        : 'queue'
+      : policy.whenBusy
   const titleTemplate =
     rule['titleTemplate'] === null
       ? null
@@ -398,7 +343,7 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     workspaceId: workspaceId as Schedule['workspaceId'],
     name,
     enabled: value['enabled'] === true,
-    cron: parsedSource.kind === 'schedule' ? parsedSource.cron : '',
+    cron: sourceValue.kind === 'schedule' ? sourceValue.cron : '',
     executorType,
     executorId,
     taskText: '',
@@ -410,7 +355,7 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     lastRunId: null,
     lastTriggerAt: null,
     records: [],
-    source: parsedSource,
+    source: sourceValue,
     correlationKey,
     whenBusy,
     titleTemplate,

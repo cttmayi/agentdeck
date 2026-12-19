@@ -4,6 +4,10 @@ import type {
   TriggerSource,
   TriggerSourceKind,
 } from './schedules.ts'
+import {
+  cronOfTriggerSource,
+  defaultTriggerPolicy,
+} from './trigger-source-definitions.ts'
 
 export interface TriggerEvent {
   id: string
@@ -40,22 +44,7 @@ export function sourceKindOf(
 }
 
 export function cronOf(trigger: Pick<Schedule, 'source' | 'cron'>): string | null {
-  const source = sourceOf(trigger)
-  if (source.kind === 'schedule' || source.kind === 'script') return source.cron
-  return null
-}
-
-export function defaultCorrelationKey(kind: TriggerSourceKind): string {
-  switch (kind) {
-    case 'schedule':
-      return 'schedule'
-    case 'directory':
-      return '{{relativeDirectory}}'
-    case 'webhook':
-      return '{{event.deliveryId}}'
-    case 'script':
-      return '{{correlationKey}}'
-  }
+  return cronOfTriggerSource(sourceOf(trigger))
 }
 
 export function normalizeCorrelationKey(value: string): string {
@@ -323,7 +312,7 @@ export function correlationKeyFromContext(
   context: Record<string, unknown>,
 ): string | null {
   const kind = sourceKindOf(trigger)
-  const template = trigger.correlationKey?.trim() || defaultCorrelationKey(kind)
+  const template = trigger.correlationKey?.trim() || defaultTriggerPolicy(kind).correlationKey
   const resolved = resolveTemplate(template, context)
   if (resolved === null) return null
   const normalized = normalizeCorrelationKey(resolved)

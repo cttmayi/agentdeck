@@ -5084,6 +5084,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return true
         })()
+        // 触发器设置固定按五段流水线排列；来源字段只能留在「触发源」，
+        // 路由、任务内容和执行三段不能因为换了来源而改变位置。
+        facts['schedules.sectionOrder'] = await (async () => {
+          const actual = [
+            ...d().querySelectorAll('.schedule-form-body .form-section h3'),
+          ].map((heading) => text(heading))
+          const expected = ['基本信息', '触发源', '事件到任务', '任务内容', '执行']
+          const ok = JSON.stringify(actual) === JSON.stringify(expected)
+          if (!ok) {
+            errors.push(`五段顺序不对（应 ${expected.join(' → ')}）：${JSON.stringify(actual)}`)
+          }
+          return ok
+        })()
         // 表单主体是两列 grid：短字段成对并排（例如标题模板/执行中策略），长文本与
         // 整组控件占满一行。这里量一对短字段的 x，防 grid 失效退化成单列。
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
