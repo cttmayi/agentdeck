@@ -981,7 +981,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <!-- 一条触发器按固定流水线配置：基本信息 → 触发源 → 事件到任务 → 任务内容 → 执行。
                来源自己的字段只出现在「触发源」；后续三段不按来源分支。 -->
           <div class="grid-full form-section">
-            <h3>{$t('schedules.sectionBasic')}</h3>
+            <h4>{$t('schedules.sectionBasic')}</h4>
           </div>
           <div class="field grid-full">
             <label>{$t('schedules.nameLabel')}</label>
@@ -994,7 +994,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
 
           <div class="grid-full form-section">
-            <h3>{$t('schedules.sectionSource')}</h3>
+            <h4>{$t('schedules.sectionSource')}</h4>
           </div>
           <div class="field" class:grid-full={formSourceKind !== 'schedule'}>
             <div class="source-toggle">
@@ -1279,7 +1279,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           {/if}
 
           <div class="grid-full form-section">
-            <h3>{$t('schedules.sectionRouting')}</h3>
+            <h4>{$t('schedules.sectionRouting')}</h4>
           </div>
           <div class="routing-grid grid-full">
             <div class="field">
@@ -1327,7 +1327,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
 
           <div class="grid-full form-section">
-            <h3>{$t('schedules.sectionTask')}</h3>
+            <h4>{$t('schedules.sectionTask')}</h4>
           </div>
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
@@ -1362,7 +1362,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
 
           <div class="grid-full form-section">
-            <h3>{$t('schedules.sectionExecution')}</h3>
+            <h4>{$t('schedules.sectionExecution')}</h4>
           </div>
           <!-- 交给谁：一个执行者（智能体或编排，二者平级）。 -->
           <div class="field">
@@ -1740,12 +1740,6 @@ import type { WebTextId } from '@agentdeck/i18n'
     margin-top: 0;
     padding-top: 0;
     border-top: 0;
-  }
-  .form-section h3 {
-    margin: 0;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--text-dim);
   }
   .schedule-form-body .field {
     margin-bottom: 0;

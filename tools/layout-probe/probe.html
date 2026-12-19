@@ -5210,7 +5210,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // 路由、任务内容和执行三段不能因为换了来源而改变位置。
         facts['schedules.sectionOrder'] = await (async () => {
           const actual = [
-            ...d().querySelectorAll('.schedule-form-body .form-section h3'),
+            ...d().querySelectorAll('.schedule-form-body .form-section h4'),
           ].map((heading) => text(heading))
           const expected = ['基本信息', '触发源', '事件到任务', '任务内容', '执行']
           const ok = JSON.stringify(actual) === JSON.stringify(expected)
