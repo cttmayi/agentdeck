@@ -802,7 +802,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       whenBusy: 'queue',
       executorType: 'agent',
       executorId: executorAgentId,
-      taskText: '分析 {{relativeDirectory}} 中的 {{files}}',
+      taskText: '分析 {{relativeDirectory}}：{{changes}}；当前文件 {{files}}',
       resumeMode: 'resume',
     })
     assert.equal(created.status, 201, JSON.stringify(created.body))
@@ -815,6 +815,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     const run = (await json(`/api/runs/${record.runId}`)).body as { inputText?: string }
     assert.match(run.inputText ?? '', /BUG-7/)
     assert.match(run.inputText ?? '', /app\.log/)
+    assert.match(run.inputText ?? '', /新增：BUG-7\/app\.log/)
   })
 
   /*

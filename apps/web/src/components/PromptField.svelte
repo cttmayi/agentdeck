@@ -9,7 +9,7 @@
    *   · 小框 = textarea（行数/占位/只读可配，autosize 可选：随内容长高封顶）；
    *   · 右下角「⛶」浮按钮（全局 `.prompt-expand`，locked 时不显示）；
    *   · 点开 = PromptEditor 弹层（快照+确认语义，见 PromptEditor 头注释）；
-   *   · vars 可选：定时任务传 6 个模板变量 chips（插到光标处）。
+   *   · vars 可选：定时任务传当前触发源可用的模板变量 chips（插到光标处）。
    *
    * 取值两种用法都支持：
    *   · 绑定式：`<PromptField bind:value={x} />`（写回 x）；
@@ -42,7 +42,7 @@
     class?: string
     /** 字段名：小框的 label 由父组件自己摆；这里只当弹层标题。 */
     label?: string | undefined
-    /** 可选：模板变量 chips（定时任务用）。 */
+    /** 可选：模板变量 chips（触发器模板用，随触发源变化）。 */
     vars?: Array<{ label: string; title: string }> | null | undefined
     placeholder?: string | undefined
     rows?: number | undefined

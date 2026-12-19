@@ -125,7 +125,10 @@ export const schedulesText = {
    * ★ D428：原来那句是「可用变量点一下插入；缺值（如首次没有上次）替换成空。标题自己写，
    *   变量只给内容」——括号里的例子与「标题自己写」都是在解释机制。收成一句怎么用。
    */
-  'schedules.varsHint': { zh: '点一下插入变量；缺值替换成空。', en: 'Click to insert a variable; missing values render empty.' },
+  'schedules.varsHint': {
+    zh: '点一下插入变量；目录触发还提供文件变化字段。',
+    en: 'Click to insert a variable; directory triggers also expose file changes.',
+  },
   // 启动方式只决定是否复用任务；工作目录独立固定。
   'schedules.resumeLabel': { zh: '启动方式', en: 'Start mode' },
   'schedules.resumeFresh': { zh: '每次新建', en: 'New task each time' },

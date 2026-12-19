@@ -39,6 +39,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   import DirSection from '../components/DirSection.svelte'
   import {
     TRIGGER_SOURCE_DEFINITIONS,
+    triggerTemplateVariables,
     triggerSourceDefinition,
     triggerSourceDefaults,
   } from '../lib/trigger-source-definitions.ts'
@@ -137,6 +138,10 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formWhenBusy: ScheduleBusyPolicy = 'skip'
   let formSourceDraft = ''
   $: sourceDefinition = triggerSourceDefinition(formSourceKind)
+  $: templateVars = triggerTemplateVariables(formSourceKind).map((variable) => ({
+    label: varLabel(variable.name),
+    title: variable.hint,
+  }))
 
   $: formSourceDraft = JSON.stringify([
     formSourceKind,
@@ -1261,7 +1266,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
-               6 个变量 chips 在弹层底部、插到光标处）；varsHint 仍说明 6 个变量。 -->
+               变量 chips 在弹层底部、插到光标处，按触发源显示当前可用字段）。 -->
           <div class="field grid-full">
             <div class="field-head">
               <label>{$t('schedules.taskLabel')}</label>
@@ -1270,7 +1275,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             <PromptField
               bind:value={formTaskText}
               label={$t('schedules.taskLabel')}
-              vars={VAR_CHIPS}
+              vars={templateVars}
               placeholder={$t('schedules.taskPlaceholder')}
               rows={6}
             />
@@ -1284,7 +1289,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             <PromptField
               bind:value={formContinueTaskText}
               label={$t('schedules.continueTaskLabel')}
-              vars={VAR_CHIPS}
+              vars={templateVars}
               placeholder={$t('schedules.continueTaskPlaceholder')}
               rows={4}
               locked={formResume !== 'resume'}
@@ -1706,12 +1711,4 @@ import type { WebTextId } from '@agentdeck/i18n'
   function varLabel(name: string): string {
     return '{' + '{' + name + '}' + '}'
   }
-  const VAR_CHIPS = [
-    { label: varLabel('date'), title: '2026-11-16' },
-    { label: varLabel('time'), title: '09:00' },
-    { label: varLabel('weekday'), title: '周一' },
-    { label: varLabel('count'), title: '第 N 次触发（从 1 累计）' },
-    { label: varLabel('runId'), title: '本次 run 的 id' },
-    { label: varLabel('lastRunId'), title: '上次触发的 runId（首次为空）' },
-  ]
 </script>
