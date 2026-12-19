@@ -114,7 +114,7 @@ export const schedulesText = {
   'schedules.taskPlaceholder': { zh: '抓取竞品本周更新，按固定模板写成简报：\n1. 读上一期简报确定增量范围\n2. 抓取各竞品 changelog / 发布页\n3. 输出固定格式的简报', en: 'Grab this week\'s competitor updates:\n1. Read last week\'s report for the delta\n2. Fetch changelogs / release pages\n3. Write the report' },
   'schedules.continueTaskLabel': { zh: '如何延续任务（可选）', en: 'Continuation template (optional)' },
   'schedules.continueTaskPlaceholder': { zh: '说明这次新增了什么，以及接下来要继续处理什么。', en: 'Describe what changed this time and what to do next.' },
-  'schedules.continueTaskHint': { zh: '留空时沿用新建任务模板；选择「延续同一个任务」后，第一次之后的触发使用这里的内容。', en: 'Leave empty to reuse the new-task template. After the first run, Continue the same task uses this template.' },
+  'schedules.continueTaskHint': { zh: '留空时沿用新建任务模板。', en: 'Empty reuses the new-task template.' },
   /**
    * ★ D428：原来那句是「可用变量点一下插入；缺值（如首次没有上次）替换成空。标题自己写，
    *   变量只给内容」——括号里的例子与「标题自己写」都是在解释机制。收成一句怎么用。

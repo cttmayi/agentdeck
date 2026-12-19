@@ -2780,6 +2780,27 @@ label {
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
+.field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.field-head > label {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.field-head > .hint {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  text-align: right;
+}
 /* ★ 2026-11（D174）：三个控件都拉满——原来只写了 `> input`，`select` / `textarea`
    在 `.field` 里要靠各处自己补（`ChatSettings` 就补了一句 `.voice-field select`）。 */
 .field > input,

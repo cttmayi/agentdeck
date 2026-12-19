@@ -1167,7 +1167,10 @@ import type { WebTextId } from '@agentdeck/i18n'
             <h3>{$t('schedules.sectionRouting')}</h3>
           </div>
           <div class="field grid-full">
-            <label>{$t('schedules.resumeLabel')}</label>
+            <div class="field-head">
+              <label>{$t('schedules.resumeLabel')}</label>
+              <p class="hint">{$t('schedules.resumeHint')}</p>
+            </div>
             <div class="source-toggle">
               <button
                 type="button"
@@ -1184,7 +1187,6 @@ import type { WebTextId } from '@agentdeck/i18n'
                 {$t('schedules.resumeLast')}
               </button>
             </div>
-            <p class="hint">{$t('schedules.resumeHint')}</p>
             {#if executorIsWorkflow}
               <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
             {/if}
@@ -1214,7 +1216,10 @@ import type { WebTextId } from '@agentdeck/i18n'
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
                6 个变量 chips 在弹层底部、插到光标处）；varsHint 仍说明 6 个变量。 -->
           <div class="field grid-full">
-            <label>{$t('schedules.taskLabel')}</label>
+            <div class="field-head">
+              <label>{$t('schedules.taskLabel')}</label>
+              <p class="hint">{$t('schedules.varsHint')}</p>
+            </div>
             <PromptField
               bind:value={formTaskText}
               label={$t('schedules.taskLabel')}
@@ -1222,11 +1227,13 @@ import type { WebTextId } from '@agentdeck/i18n'
               placeholder={$t('schedules.taskPlaceholder')}
               rows={6}
             />
-            <p class="hint">{$t('schedules.varsHint')}</p>
           </div>
 
           <div class="field grid-full" class:field-inactive={formResume !== 'resume'}>
-            <label>{$t('schedules.continueTaskLabel')}</label>
+            <div class="field-head">
+              <label>{$t('schedules.continueTaskLabel')}</label>
+              <p class="hint">{$t('schedules.continueTaskHint')}</p>
+            </div>
             <PromptField
               bind:value={formContinueTaskText}
               label={$t('schedules.continueTaskLabel')}
@@ -1235,7 +1242,6 @@ import type { WebTextId } from '@agentdeck/i18n'
               rows={4}
               locked={formResume !== 'resume'}
             />
-            <p class="hint">{$t('schedules.continueTaskHint')}</p>
           </div>
 
           <div class="grid-full form-section">
@@ -1272,7 +1278,10 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
 
           <div class="field grid-full">
-            <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
+            <div class="field-head">
+              <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
+              <p class="hint">{$t('schedules.workDirHint')}</p>
+            </div>
             <div class="field-row">
               <input
                 id="sched-workdir"
@@ -1300,7 +1309,6 @@ import type { WebTextId } from '@agentdeck/i18n'
               </button>
             </div>
             <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
-            <p class="hint">{$t('schedules.workDirHint')}</p>
           </div>
 
           {#if formError}

@@ -5139,6 +5139,29 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return true
         })()
+        facts['schedules.compactFieldHeads'] = await (async () => {
+          const heads = [...d().querySelectorAll('.schedule-form-body .field-head')]
+          if (heads.length !== 4) {
+            errors.push(`compactFieldHeads：应有 4 个「标签 + 说明」字段头，实际 ${heads.length}`)
+            return false
+          }
+          const rows = heads.map((head) => {
+            const label = head.querySelector('label')
+            const hint = head.querySelector('.hint')
+            if (!label || !hint) return null
+            const labelRect = label.getBoundingClientRect()
+            const hintRect = hint.getBoundingClientRect()
+            return {
+              label: text(label),
+              delta: Math.round(Math.abs(labelRect.top - hintRect.top) * 10) / 10,
+            }
+          })
+          const aligned = rows.every((row) => row !== null && row.delta <= 6)
+          if (!aligned) {
+            errors.push(`compactFieldHeads：字段标签与说明没有排在同一行 ${JSON.stringify(rows)}`)
+          }
+          return aligned
+        })()
         // 表单主体是两列 grid：短字段成对并排（例如标题模板/执行中策略），长文本与
         // 整组控件占满一行。这里量一对短字段的 x，防 grid 失效退化成单列。
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
