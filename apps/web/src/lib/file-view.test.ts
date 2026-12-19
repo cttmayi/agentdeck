@@ -28,6 +28,7 @@ import {
   shouldHighlight,
   splitPath,
 } from './file-view.ts'
+import { HIGHLIGHT_LANGUAGE_EXTENSIONS } from './highlight-languages.ts'
 
 /**
  * 查看器的判据。
@@ -63,10 +64,14 @@ describe('文件查看器：按什么看', () => {
     assert.equal(fileKindOf(t, 'sort.py'), 'code')
     assert.equal(fileKindOf(t, 'Makefile'), 'code')
     assert.equal(fileKindOf(t, 'tools/GNUmakefile'), 'code')
+    assert.equal(fileKindOf(t, 'Dockerfile'), 'code')
+    assert.equal(fileKindOf(t, 'CMakeLists.txt'), 'code')
     assert.equal(fileKindOf(t, 'main.c'), 'code')
     assert.equal(fileKindOf(t, 'main.cpp'), 'code')
     assert.equal(fileKindOf(t, 'include/main.hpp'), 'code')
     assert.equal(fileKindOf(t, 'x.ts'), 'code')
+    assert.equal(fileKindOf(t, 'app.swift'), 'code')
+    assert.equal(fileKindOf(t, 'schema.proto'), 'code')
     assert.equal(fileKindOf(t, 'run.sh'), 'code')
     assert.equal(fileKindOf(t, 'a.yml'), 'code')
     assert.equal(fileKindOf(t, 'notes.txt'), 'text')
@@ -311,14 +316,28 @@ describe('文件查看器：着色', () => {
     assert.equal(languageOf('Makefile'), 'makefile')
     assert.equal(languageOf('tools/GNUmakefile'), 'makefile')
     assert.equal(languageOf('deps/rule.mk'), 'makefile')
+    assert.equal(languageOf('Dockerfile'), 'dockerfile')
+    assert.equal(languageOf('CMakeLists.txt'), 'cmake')
     assert.equal(languageOf('src/main.c'), 'c')
     assert.equal(languageOf('src/main.cpp'), 'cpp')
     assert.equal(languageOf('include/main.hpp'), 'cpp')
     assert.equal(languageOf('scripts/run.sh'), 'bash')
     assert.equal(languageOf('x.tsx'), 'typescript')
-    assert.equal(languageOf('Dockerfile'), null)
+    assert.equal(languageOf('app.swift'), 'swift')
+    assert.equal(languageOf('Program.cs'), 'csharp')
+    assert.equal(languageOf('main.kt'), 'kotlin')
+    assert.equal(languageOf('schema.proto'), 'protobuf')
+    assert.equal(languageOf('script.ls'), 'livescript', '官方别名里 Lasso 也登记了 ls，但 .ls 文件归 LiveScript')
+    assert.equal(languageOf('module.ml'), 'ocaml', '官方别名里 SML 也登记了 ml，但 .ml 文件归 OCaml')
+    assert.equal(languageOf('notes.txt'), null)
     assert.equal(languageOf('weird.xyz'), null)
     assert.equal(languageOf('noext'), null)
+  })
+
+  test('★ highlight.js 的每种语言都有可识别的扩展名', () => {
+    for (const language of Object.keys(HIGHLIGHT_LANGUAGE_EXTENSIONS)) {
+      assert.equal(languageOf(`sample.${language}`), language)
+    }
   })
 })
 

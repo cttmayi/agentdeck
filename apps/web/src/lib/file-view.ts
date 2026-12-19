@@ -26,6 +26,7 @@
  * 由 `file-view.test.ts` 穷举。
  */
 import type { WorkDirFile } from './api.ts'
+import { HIGHLIGHT_LANGUAGE_EXTENSIONS } from './highlight-languages.ts'
 
 /** 一份文件按内容分到哪一类。 */
 export type FileKind =
@@ -112,45 +113,30 @@ export function mediaKindOf(path: string): 'video' | 'audio' | null {
 export function previewMode(path: string): 'stream' | 'bytes' {
   return mediaKindOf(path) === null ? 'bytes' : 'stream'
 }
-const CODE_EXT = new Set([
-  '.py',
-  '.pyw',
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.ts',
-  '.tsx',
-  '.jsx',
-  '.sh',
-  '.bash',
-  '.zsh',
-  '.yml',
-  '.yaml',
-  '.toml',
-  '.ini',
-  '.css',
-  '.scss',
-  '.sql',
-  '.go',
-  '.rs',
-  '.java',
-  '.rb',
-  '.php',
-  '.c',
-  '.h',
-  '.cc',
-  '.cpp',
-  '.cxx',
-  '.hpp',
-  '.hh',
-  '.hxx',
-  '.mk',
-  '.mak',
-  '.xml',
-  '.log',
+const CODE_FILE_NAMES = new Map<string, string>([
+  ['makefile', 'makefile'],
+  ['gnumakefile', 'makefile'],
+  ['bsdmakefile', 'makefile'],
+  ['dockerfile', 'dockerfile'],
+  ['containerfile', 'dockerfile'],
+  ['cmakelists.txt', 'cmake'],
 ])
 
-const CODE_NAMES = new Set(['makefile', 'gnumakefile', 'bsdmakefile'])
+const EXTRA_CODE_EXTENSIONS = new Map<string, string>([
+  ['htm', 'xml'],
+  ['log', 'plaintext'],
+  ['pyw', 'python'],
+])
+
+const LANGUAGE_BY_EXTENSION = new Map<string, string>()
+for (const [language, extensions] of Object.entries(HIGHLIGHT_LANGUAGE_EXTENSIONS)) {
+  for (const extension of extensions) LANGUAGE_BY_EXTENSION.set(extension, language)
+}
+
+// highlight.js 的语言别名允许重名；这两个后缀在真实文件里已有更常见的主人。
+// 显式盖掉，避免识别结果取决于上表的排列顺序。
+LANGUAGE_BY_EXTENSION.set('ls', 'livescript')
+LANGUAGE_BY_EXTENSION.set('ml', 'ocaml')
 
 function baseNameOf(path: string): string {
   const normalized = path.replace(/\\/g, '/')
@@ -162,6 +148,14 @@ export function extOf(path: string): string {
   const name = baseNameOf(path)
   const dot = name.lastIndexOf('.')
   return dot <= 0 ? '' : name.slice(dot).toLowerCase()
+}
+
+function codeLanguageOf(path: string): string | null {
+  const name = baseNameOf(path).toLowerCase()
+  const named = CODE_FILE_NAMES.get(name)
+  if (named !== undefined) return named
+  const extension = extOf(path).slice(1)
+  return EXTRA_CODE_EXTENSIONS.get(extension) ?? LANGUAGE_BY_EXTENSION.get(extension) ?? null
 }
 
 /**
@@ -203,8 +197,7 @@ export function fileKindOf(contentType: string, path: string): FileKind {
   if (ext === '.md' || ext === '.markdown') return 'markdown'
   if (ext === '.json') return 'json'
   if (ext === '.csv' || ext === '.tsv') return 'csv'
-  if (CODE_NAMES.has(baseNameOf(path).toLowerCase())) return 'code'
-  if (CODE_EXT.has(ext)) return 'code'
+  if (codeLanguageOf(path) !== null) return 'code'
   if (type.startsWith('text/') || type === 'application/json') return 'text'
   return 'binary'
 }
@@ -378,49 +371,7 @@ export function shouldHighlight(kind: FileKind, bytes: number): boolean {
  *    语法，于是界面用一套**错的**配色讲一件看起来很权威的事。宁可不着色。
  */
 export function languageOf(path: string): string | null {
-  if (CODE_NAMES.has(baseNameOf(path).toLowerCase())) return 'makefile'
-  const map: Record<string, string> = {
-    '.py': 'python',
-    '.pyw': 'python',
-    '.js': 'javascript',
-    '.mjs': 'javascript',
-    '.cjs': 'javascript',
-    '.ts': 'typescript',
-    '.tsx': 'typescript',
-    '.jsx': 'javascript',
-    '.sh': 'bash',
-    '.bash': 'bash',
-    '.zsh': 'bash',
-    '.yml': 'yaml',
-    '.yaml': 'yaml',
-    '.json': 'json',
-    '.html': 'xml',
-    '.xml': 'xml',
-    '.css': 'css',
-    '.scss': 'scss',
-    '.sql': 'sql',
-    '.go': 'go',
-    '.rs': 'rust',
-    '.java': 'java',
-    '.rb': 'ruby',
-    '.php': 'php',
-    '.c': 'c',
-    '.h': 'c',
-    '.cc': 'cpp',
-    '.cpp': 'cpp',
-    '.cxx': 'cpp',
-    '.hpp': 'cpp',
-    '.hh': 'cpp',
-    '.hxx': 'cpp',
-    '.mk': 'makefile',
-    '.mak': 'makefile',
-    '.toml': 'ini',
-    '.ini': 'ini',
-    '.md': 'markdown',
-    '.markdown': 'markdown',
-    '.log': 'plaintext',
-  }
-  return map[extOf(path)] ?? null
+  return codeLanguageOf(path)
 }
 
 /** 这一份文件的路径要不要显示成两段（目录暗、文件名亮）——基名与目录。 */
