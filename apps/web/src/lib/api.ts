@@ -1267,12 +1267,15 @@ export interface ScheduleCollector {
   cwd: string | null
 }
 
+export type ScheduleDirectoryAction = 'added' | 'changed' | 'removed'
+
 export type ScheduleSource =
   | { kind: 'schedule'; cron: string; collector?: ScheduleCollector | null }
   | {
       kind: 'directory'
       root: string
       include: string[]
+      actions: ScheduleDirectoryAction[]
       groupBy: 'top-directory' | 'file'
       settleMs: number
       pollMs: number

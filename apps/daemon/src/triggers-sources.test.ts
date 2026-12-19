@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { scanDirectorySource } from './directory-watch.ts'
+import {
+  filterDirectoryDeltaActions,
+  scanDirectorySource,
+} from './directory-watch.ts'
 import {
   correlationKeyFromContext,
   eventTemplateContext,
@@ -16,6 +19,7 @@ import {
 } from './trigger-model.ts'
 import { parseTriggerSource } from './trigger-source-definitions.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+import type { TriggerDirectoryAction } from './schedules.ts'
 
 test('Webhook HMAC 只接受匹配的 sha256 签名', () => {
   const body = '{"type":"issue.updated","id":"delivery-1"}'
@@ -99,6 +103,7 @@ test('目录扫描按分组生成增量，checkpoint 推进后不重复', async 
       kind: 'directory' as const,
       root,
       include: ['**/*.log'],
+      actions: ['added', 'changed', 'removed'] as TriggerDirectoryAction[],
       groupBy: 'top-directory' as const,
       settleMs: 0,
       pollMs: 100,
@@ -132,6 +137,84 @@ test('目录扫描按分组生成增量，checkpoint 推进后不重复', async 
     assert.deepEqual(secondDelta.changed.map((file) => file.relativePath), ['BUG-1042/app.log'])
     assert.deepEqual(secondDelta.added.map((file) => file.relativePath), ['BUG-1042/server.log'])
     assert.equal(secondDelta.previousFingerprint, firstDelta.contentFingerprint)
+  } finally {
+    await cleanup(dir)
+  }
+})
+
+test('目录动作筛选只保留选中的增量，删除单个文件也会产生删除事件', async () => {
+  const dir = await makeTempDir('trigger-directory-actions')
+  try {
+    const root = join(dir, 'inbox')
+    await mkdir(join(root, 'BUG-9'), { recursive: true })
+    const file = join(root, 'BUG-9', 'app.log')
+    await writeFile(file, 'first\n')
+    const source = {
+      kind: 'directory' as const,
+      root,
+      include: ['**/*.log'],
+      actions: ['removed'] as TriggerDirectoryAction[],
+      groupBy: 'top-directory' as const,
+      settleMs: 0,
+      pollMs: 100,
+    }
+
+    const first = await scanDirectorySource(source, {}, new Map(), { now: 1000 })
+    const addedOnly = filterDirectoryDeltaActions(first.deltas[0]!, ['changed'])
+    assert.deepEqual(addedOnly.added, [])
+    assert.deepEqual(addedOnly.changed, [])
+    assert.deepEqual(addedOnly.removed, [])
+
+    await rm(file)
+    const removed = await scanDirectorySource(
+      source,
+      first.observations,
+      new Map([['BUG-9', first.deltas[0]!.nextFiles]]),
+      { now: 1200 },
+    )
+    assert.equal(removed.deltas.length, 1)
+    assert.deepEqual(removed.deltas[0]!.removed, ['BUG-9/app.log'])
+    assert.deepEqual(removed.deltas[0]!.files, [])
+    assert.deepEqual(removed.deltas[0]!.nextFiles, {})
+    const watched = filterDirectoryDeltaActions(removed.deltas[0]!, ['removed'])
+    assert.deepEqual(watched.removed, ['BUG-9/app.log'])
+  } finally {
+    await cleanup(dir)
+  }
+})
+
+test('仍在等待稳定的文件不会被误判为删除，稳定后才算修改', async () => {
+  const dir = await makeTempDir('trigger-directory-settle')
+  try {
+    const root = join(dir, 'inbox')
+    await mkdir(join(root, 'BUG-2'), { recursive: true })
+    const file = join(root, 'BUG-2', 'app.log')
+    await writeFile(file, 'first\n')
+    const source = {
+      kind: 'directory' as const,
+      root,
+      include: ['**/*.log'],
+      actions: ['added', 'changed', 'removed'] as TriggerDirectoryAction[],
+      groupBy: 'top-directory' as const,
+      settleMs: 1000,
+      pollMs: 100,
+    }
+
+    const first = await scanDirectorySource(source, {}, new Map(), {
+      now: 1000,
+      force: true,
+    })
+    const checkpoint = new Map([['BUG-2', first.deltas[0]!.nextFiles]])
+    await writeFile(file, 'second\n')
+    const settling = await scanDirectorySource(source, first.observations, checkpoint, { now: 2000 })
+    assert.equal(settling.deltas.length, 0)
+
+    const stable = await scanDirectorySource(source, settling.observations, checkpoint, { now: 3000 })
+    assert.equal(stable.deltas.length, 1)
+    assert.deepEqual(stable.deltas[0]!.changed.map((item) => item.relativePath), [
+      'BUG-2/app.log',
+    ])
+    assert.deepEqual(stable.deltas[0]!.removed, [])
   } finally {
     await cleanup(dir)
   }

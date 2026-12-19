@@ -4,6 +4,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type {
+  TriggerDirectoryAction,
   TriggerDirectoryObservation,
   TriggerSource,
 } from './schedules.ts'
@@ -37,6 +38,22 @@ export interface DirectoryDelta {
 export interface DirectoryScanResult {
   observations: Record<string, TriggerDirectoryObservation>
   deltas: DirectoryDelta[]
+}
+
+export function filterDirectoryDeltaActions(
+  delta: DirectoryDelta,
+  actions: readonly TriggerDirectoryAction[],
+): DirectoryDelta {
+  return {
+    ...delta,
+    added: actions.includes('added') ? delta.added : [],
+    changed: actions.includes('changed') ? delta.changed : [],
+    removed: actions.includes('removed') ? delta.removed : [],
+  }
+}
+
+export function directoryDeltaHasChanges(delta: DirectoryDelta): boolean {
+  return delta.added.length > 0 || delta.changed.length > 0 || delta.removed.length > 0
 }
 
 export function expandUserPath(path: string): string {
@@ -102,9 +119,12 @@ export async function scanDirectorySource(
   const allFiles = await walkFiles(root)
   const observations: Record<string, TriggerDirectoryObservation> = {}
   const stable: StableDirectoryFile[] = []
+  const matchingPaths = new Set<string>()
 
   for (const file of allFiles) {
     if (!matchesDirectoryInclude(file.relativePath, source.include)) continue
+    const normalized = file.relativePath.replace(/\\/g, '/')
+    matchingPaths.add(normalized)
     const contentHash = await hashFile(file.absolutePath)
     const fingerprint = `${file.size}:${contentHash}`
     const before = previous[file.relativePath]
@@ -112,7 +132,6 @@ export async function scanDirectorySource(
       before !== undefined && before.fingerprint === fingerprint ? before.stableSince : now
     observations[file.relativePath] = { fingerprint, stableSince }
     if (!force && now - stableSince < source.settleMs) continue
-    const normalized = file.relativePath.replace(/\\/g, '/')
     const slash = normalized.lastIndexOf('/')
     stable.push({
       relativePath: normalized,
@@ -132,7 +151,9 @@ export async function scanDirectorySource(
   }
 
   const deltas: DirectoryDelta[] = []
-  for (const [correlationKey, files] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  const correlationKeys = new Set([...grouped.keys(), ...checkpoints.keys()])
+  for (const correlationKey of [...correlationKeys].sort((a, b) => a.localeCompare(b))) {
+    const files = grouped.get(correlationKey) ?? []
     files.sort((a, b) => a.relativePath.localeCompare(b.relativePath))
     const previousFiles = checkpoints.get(correlationKey) ?? {}
     const added: StableDirectoryFile[] = []
@@ -144,9 +165,16 @@ export async function scanDirectorySource(
     }
     const currentPaths = new Set(files.map((file) => file.relativePath))
     const removed = Object.keys(previousFiles)
-      .filter((path) => !currentPaths.has(path))
+      .filter((path) => !currentPaths.has(path) && !matchingPaths.has(path))
       .sort()
     if (added.length === 0 && changed.length === 0 && removed.length === 0) continue
+    const nextFiles: Record<string, string> = Object.fromEntries(
+      files.map((file) => [file.relativePath, file.fingerprint]),
+    )
+    // 已存在但还在等待稳定的文件不是“删除”。保留旧指纹，等它稳定后再判成修改。
+    for (const [path, fingerprint] of Object.entries(previousFiles)) {
+      if (!currentPaths.has(path) && matchingPaths.has(path)) nextFiles[path] = fingerprint
+    }
     const contentFingerprint = createHash('sha256')
       .update(
         JSON.stringify(
@@ -171,7 +199,7 @@ export async function scanDirectorySource(
       removed,
       previousFingerprint,
       contentFingerprint,
-      nextFiles: Object.fromEntries(files.map((file) => [file.relativePath, file.fingerprint])),
+      nextFiles,
     })
   }
 

@@ -2,6 +2,7 @@ import { describeCron, validateCron } from './trigger-cron.ts'
 import type {
   Schedule,
   TriggerCollector,
+  TriggerDirectoryAction,
   TriggerBusyPolicy,
   TriggerSource,
   TriggerSourceKind,
@@ -69,6 +70,32 @@ const WEBHOOK_HEADER_DEFAULTS = {
   deliveryHeader: 'x-delivery-id',
   signatureHeader: 'x-hub-signature-256',
 } as const
+
+const DIRECTORY_ACTIONS: readonly TriggerDirectoryAction[] = ['added', 'changed', 'removed']
+
+function parseDirectoryActions(
+  raw: unknown,
+): { actions: TriggerDirectoryAction[]; error: null } | { actions: null; error: string } {
+  if (raw === undefined) return { actions: [...DIRECTORY_ACTIONS], error: null }
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string')) {
+    return { actions: null, error: '监控动作必须是字符串数组' }
+  }
+  const selected = new Set(raw)
+  const unknown = [...selected].filter(
+    (item): item is string => !DIRECTORY_ACTIONS.includes(item as TriggerDirectoryAction),
+  )
+  if (unknown.length > 0) {
+    return {
+      actions: null,
+      error: `不支持的监控动作：${unknown.join('、')}`,
+    }
+  }
+  const actions = DIRECTORY_ACTIONS.filter((action) => selected.has(action))
+  if (actions.length === 0) {
+    return { actions: null, error: '至少选择一个监控动作' }
+  }
+  return { actions, error: null }
+}
 
 export type ParseTriggerSourceResult =
   | { source: TriggerSource; error: null }
@@ -236,11 +263,14 @@ export function parseTriggerSource(
     if (root === '' || include === null || include.length === 0) {
       return failure(options, '目录监听需要目录和至少一条包含规则')
     }
+    const actions = parseDirectoryActions(source['actions'])
+    if (actions.error !== null) return failure(options, actions.error)
     return {
       source: {
         kind,
         root,
         include,
+        actions: actions.actions,
         groupBy: source['groupBy'] === 'file' ? 'file' : 'top-directory',
         settleMs: integerAtLeast(source['settleMs'], 2000, 0),
         pollMs: integerAtLeast(source['pollMs'], 5000, 50),

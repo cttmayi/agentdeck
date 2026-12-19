@@ -148,10 +148,40 @@ test('目录与 Webhook 输入保持各自的必填字段和默认值', () => {
     kind: 'directory',
     root: '~/inbox',
     include: ['**/*.log'],
+    actions: ['added', 'changed', 'removed'],
     groupBy: 'top-directory',
     settleMs: 0,
     pollMs: 50,
   })
+
+  const changedOnly = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: ['**/*.log'],
+    actions: ['removed', 'changed', 'changed'],
+  })
+  assert.deepEqual(changedOnly.source?.kind === 'directory' && changedOnly.source.actions, [
+    'changed',
+    'removed',
+  ])
+
+  const noActions = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: ['**/*.log'],
+    actions: [],
+  })
+  assert.equal(noActions.source, null)
+  assert.match(noActions.error, /至少选择一个监控动作/)
+
+  const badAction = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: ['**/*.log'],
+    actions: ['moved'],
+  })
+  assert.equal(badAction.source, null)
+  assert.match(badAction.error, /不支持的监控动作/)
 
   const webhook = parseTriggerSource({ kind: 'webhook' })
   assert.deepEqual(webhook.source, {

@@ -794,6 +794,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         kind: 'directory',
         root,
         include: ['**/*.log'],
+        actions: ['added', 'changed', 'removed'],
         groupBy: 'top-directory',
         settleMs: 0,
         pollMs: 50,
@@ -816,6 +817,57 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.match(run.inputText ?? '', /BUG-7/)
     assert.match(run.inputText ?? '', /app\.log/)
     assert.match(run.inputText ?? '', /新增：BUG-7\/app\.log/)
+  })
+
+  test('目录监听只监控修改时，初始文件只推进基线，后续写入才触发', async () => {
+    const root = join(dataDir, 'watch-actions-root')
+    await mkdir(join(root, 'BUG-11'), { recursive: true })
+    const file = join(root, 'BUG-11', 'app.log')
+    await writeFile(file, 'first\n')
+    const created = await postJson('/api/triggers', {
+      name: '只监控日志修改',
+      source: {
+        kind: 'directory',
+        root,
+        include: ['**/*.log'],
+        actions: ['changed'],
+        groupBy: 'top-directory',
+        settleMs: 0,
+        pollMs: 50,
+      },
+      correlationKey: '{{relativeDirectory}}',
+      whenBusy: 'queue',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '处理 {{relativeDirectory}}：{{changes}}',
+      resumeMode: 'resume',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as {
+      id: string
+      source: { actions?: string[] }
+    }
+    assert.deepEqual(trigger.source.actions, ['changed'])
+
+    const initial = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+    assert.equal(initial.status, 200)
+    assert.equal(
+      ((initial.body as { records?: Array<{ runId: string | null }> }).records ?? []).some(
+        (record) => record.runId !== null,
+      ),
+      false,
+      '初始文件属于新增，不应触发“只监控修改”',
+    )
+
+    await writeFile(file, 'second\n')
+    await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+    const state = await waitForTriggerRecord(trigger.id, (record) => record.runId !== null)
+    const record = state.records[0]!
+    assert.ok(record.runId && record.issueId)
+    await waitForTerminal(record.runId)
+    const run = (await json(`/api/runs/${record.runId}`)).body as { inputText?: string }
+    assert.match(run.inputText ?? '', /修改：BUG-11\/app\.log/)
+    assert.doesNotMatch(run.inputText ?? '', /新增：BUG-11\/app\.log/)
   })
 
   /*

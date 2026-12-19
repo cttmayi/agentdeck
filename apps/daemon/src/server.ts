@@ -106,7 +106,13 @@ import {
   type TriggerCollector,
   type TriggerSource,
 } from './schedules.ts'
-import { expandUserPath, scanDirectorySource, type DirectoryDelta } from './directory-watch.ts'
+import {
+  directoryDeltaHasChanges,
+  expandUserPath,
+  filterDirectoryDeltaActions,
+  scanDirectorySource,
+  type DirectoryDelta,
+} from './directory-watch.ts'
 import {
   correlationKeyFromContext,
   cronOf,
@@ -10359,10 +10365,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     source: Extract<TriggerSource, { kind: 'directory' }>,
     delta: DirectoryDelta,
   ): Record<string, unknown> {
-    const relativeDirectory =
-      source.groupBy === 'top-directory'
-        ? delta.correlationKey
-        : (delta.files[0]?.relativeDirectory ?? '')
+    const samplePath = delta.files[0]?.relativePath ?? delta.removed[0] ?? ''
+    const slash = samplePath.lastIndexOf('/')
+    const relativeDirectory = source.groupBy === 'top-directory'
+      ? delta.correlationKey
+      : slash === -1
+        ? ''
+        : samplePath.slice(0, slash)
     return {
       relativeDirectory,
       files: delta.files.map((file) => file.relativePath),
@@ -10378,6 +10387,33 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       contentFingerprint: delta.contentFingerprint,
       nextFiles: delta.nextFiles,
     }
+  }
+
+  /** 未选中的目录动作不产生事件，但必须推进基线，否则下一次扫描会重复识别它。 */
+  async function advanceDirectoryBaseline(
+    s: Schedule,
+    delta: DirectoryDelta,
+    pendingEvents: readonly PendingTriggerEvent[],
+  ): Promise<void> {
+    let latestPending: PendingTriggerEvent | null = null
+    for (const pending of pendingEvents) {
+      if ((pending.correlationKey ?? 'default') === delta.correlationKey) latestPending = pending
+    }
+    if (latestPending !== null) {
+      latestPending.payload = { ...latestPending.payload, nextFiles: delta.nextFiles }
+      await savePendingEvent(options.dataDir, s.id, latestPending)
+      return
+    }
+    const threadId = threadIdFor(delta.correlationKey)
+    const checkpoint = await readThreadCheckpoint(
+      options.dataDir,
+      s.id,
+      threadId,
+      delta.correlationKey,
+    )
+    checkpoint.files = delta.nextFiles
+    checkpoint.updatedAt = Date.now()
+    await writeThreadCheckpoint(options.dataDir, s.id, threadId, checkpoint)
   }
 
   async function runDirectorySource(
@@ -10420,6 +10456,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
     await saveScheduleRuntime(options.dataDir, s)
     for (const delta of scanned.deltas) {
+      const watched = filterDirectoryDeltaActions(delta, source.actions)
+      if (!directoryDeltaHasChanges(watched)) {
+        await advanceDirectoryBaseline(s, delta, listed.events)
+        continue
+      }
       const event: TriggerEvent = {
         id: stableEventId(s.id, {
           dedupeKey: `${delta.correlationKey}:${delta.previousFingerprint}:${delta.contentFingerprint}`,
@@ -10433,7 +10474,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         occurredAt: Date.now(),
         correlationKey: delta.correlationKey,
         contentFingerprint: delta.contentFingerprint,
-        payload: directoryEventPayload(source, delta),
+        payload: directoryEventPayload(source, watched),
       }
       await enqueueTriggerEvent(s, event)
     }

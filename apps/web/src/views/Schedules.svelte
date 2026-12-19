@@ -9,6 +9,7 @@ import ListRow from '../components/ListRow.svelte'
   import {
     type ScheduleBusyPolicy,
     type ScheduleCreateInput,
+    type ScheduleDirectoryAction,
     type ScheduleExecutorType,
     type ScheduleRecordView,
     type ScheduleResumeMode,
@@ -55,6 +56,16 @@ import type { WebTextId } from '@agentdeck/i18n'
   // locale 必须显式 import 注册（`cronstrue/i18n` 聚合版带全语言 300KB，这里只带中文 10KB）。
   import cronstrue from 'cronstrue'
   import 'cronstrue/locales/zh_CN.js'
+
+  const ALL_DIRECTORY_ACTIONS: ScheduleDirectoryAction[] = ['added', 'changed', 'removed']
+  const DIRECTORY_ACTION_OPTIONS: readonly {
+    key: ScheduleDirectoryAction
+    labelKey: WebTextId
+  }[] = [
+    { key: 'added', labelKey: 'schedules.directoryActionAdded' },
+    { key: 'changed', labelKey: 'schedules.directoryActionChanged' },
+    { key: 'removed', labelKey: 'schedules.directoryActionRemoved' },
+  ]
 
   /**
    * 定时任务（2026-11，使用者立项）。
@@ -123,6 +134,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formCollectorEnabled = false
   let formDirectoryRoot = ''
   let formDirectoryInclude = '**/*.log\n**/*.txt'
+  let formDirectoryActions: ScheduleDirectoryAction[] = [...ALL_DIRECTORY_ACTIONS]
   let formDirectoryGroupBy: 'top-directory' | 'file' = 'top-directory'
   let formDirectorySettleMs = 2000
   let formDirectoryPollMs = 5000
@@ -148,6 +160,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formCollectorEnabled,
     formDirectoryRoot,
     formDirectoryInclude,
+    formDirectoryActions.join(','),
     formDirectoryGroupBy,
     formDirectorySettleMs,
     formDirectoryPollMs,
@@ -293,6 +306,9 @@ import type { WebTextId } from '@agentdeck/i18n'
       collector !== null,
       s.source?.kind === 'directory' ? s.source.root : '',
       s.source?.kind === 'directory' ? s.source.include.join('\n') : '',
+      s.source?.kind === 'directory'
+        ? (s.source.actions ?? ALL_DIRECTORY_ACTIONS).join(',')
+        : '',
       s.source?.kind === 'directory' ? s.source.groupBy : '',
       s.source?.kind === 'directory' ? s.source.settleMs : '',
       s.source?.kind === 'directory' ? s.source.pollMs : '',
@@ -365,6 +381,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formCollectorEnabled = false
     formDirectoryRoot = ''
     formDirectoryInclude = '**/*.log\n**/*.txt'
+    formDirectoryActions = [...ALL_DIRECTORY_ACTIONS]
     formDirectoryGroupBy = 'top-directory'
     formDirectorySettleMs = 2000
     formDirectoryPollMs = 5000
@@ -395,6 +412,10 @@ import type { WebTextId } from '@agentdeck/i18n'
     formResume = s.resumeMode === 'resume' ? 'resume' : 'fresh'
     formDirectoryRoot = source.kind === 'directory' ? source.root : ''
     formDirectoryInclude = source.kind === 'directory' ? source.include.join('\n') : '**/*.log\n**/*.txt'
+    formDirectoryActions =
+      source.kind === 'directory'
+        ? ALL_DIRECTORY_ACTIONS.filter((action) => source.actions?.includes(action) ?? true)
+        : [...ALL_DIRECTORY_ACTIONS]
     formDirectoryGroupBy = source.kind === 'directory' ? source.groupBy : 'top-directory'
     formDirectorySettleMs = source.kind === 'directory' ? source.settleMs : 2000
     formDirectoryPollMs = source.kind === 'directory' ? source.pollMs : 5000
@@ -432,6 +453,17 @@ import type { WebTextId } from '@agentdeck/i18n'
     formCollectorEnabled = enabled
   }
 
+  function toggleDirectoryAction(action: ScheduleDirectoryAction): void {
+    if (formDirectoryActions.includes(action)) {
+      if (formDirectoryActions.length === 1) return
+      formDirectoryActions = formDirectoryActions.filter((item) => item !== action)
+      return
+    }
+    formDirectoryActions = ALL_DIRECTORY_ACTIONS.filter(
+      (item) => item === action || formDirectoryActions.includes(item),
+    )
+  }
+
   function buildSource(): ScheduleSource {
     const cron = scheduleFormToCron(form)
     if (formSourceKind === 'directory') {
@@ -442,6 +474,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           .split('\n')
           .map((line) => line.trim())
           .filter((line) => line !== ''),
+        actions: [...formDirectoryActions],
         groupBy: formDirectoryGroupBy,
         settleMs: Math.max(0, Math.trunc(Number(formDirectorySettleMs) || 0)),
         pollMs: Math.max(50, Math.trunc(Number(formDirectoryPollMs) || 5000)),
@@ -509,6 +542,10 @@ import type { WebTextId } from '@agentdeck/i18n'
     const source = buildSource()
     if (source.kind === 'directory' && (source.root === '' || source.include.length === 0)) {
       formError = tx('schedules.directoryInclude') + '…' + tx('schedules.required')
+      return
+    }
+    if (source.kind === 'directory' && source.actions.length === 0) {
+      formError = tx('schedules.directoryActions') + '…' + tx('schedules.required')
       return
     }
     if (source.kind === 'schedule' && source.collector && source.collector.command === '') {
@@ -1168,6 +1205,24 @@ import type { WebTextId } from '@agentdeck/i18n'
               bind:value={formDirectoryInclude}
               placeholder={$t('schedules.directoryIncludePlaceholder')}
             ></textarea>
+          </div>
+          <div class="field grid-full">
+            <div class="field-head">
+              <label>{$t('schedules.directoryActions')}</label>
+              <p class="hint">{$t('schedules.directoryActionsHint')}</p>
+            </div>
+            <div class="chip-row" data-directory-actions>
+              {#each DIRECTORY_ACTION_OPTIONS as option (option.key)}
+                <button
+                  type="button"
+                  class:active={formDirectoryActions.includes(option.key)}
+                  aria-pressed={formDirectoryActions.includes(option.key)}
+                  onclick={() => toggleDirectoryAction(option.key)}
+                >
+                  {$t(option.labelKey)}
+                </button>
+              {/each}
+            </div>
           </div>
           <div class="field grid-full">
             <label>{$t('schedules.directoryGroupBy')}</label>

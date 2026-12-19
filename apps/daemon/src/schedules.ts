@@ -41,6 +41,7 @@ export type TriggerSource =
       kind: 'directory'
       root: string
       include: string[]
+      actions: TriggerDirectoryAction[]
       groupBy: 'top-directory' | 'file'
       settleMs: number
       pollMs: number
@@ -62,6 +63,7 @@ export interface TriggerCollector {
 }
 
 export type TriggerSourceKind = TriggerSource['kind']
+export type TriggerDirectoryAction = 'added' | 'changed' | 'removed'
 export type TriggerBusyPolicy = 'skip' | 'queue'
 
 /** 目录监听在两次扫描之间保存的稳定观察结果。 */
