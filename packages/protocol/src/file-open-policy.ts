@@ -131,13 +131,25 @@ export function canOpenFileWithDefaultApp(category: FileOpenCategory): boolean {
   return category !== 'binary' && category !== 'executable'
 }
 
+export interface FileOpenPlanOptions {
+  /** 文件路径用于识别 Shell 脚本等“可进 FileViewer、但不可默认打开”的脚本。 */
+  path?: string
+  /** 文件可带执行位；可读源码（如 `.py`）仍进 FileViewer，但默认应用禁用。 */
+  executableMode?: boolean
+}
+
 export function planFileOpen(
   category: FileOpenCategory,
   sizeBytes: number,
   policy: FileOpenPolicy,
+  options: FileOpenPlanOptions = {},
 ): FileOpenPlan {
   const size = Number.isFinite(sizeBytes) ? Math.max(0, Math.trunc(sizeBytes)) : 0
-  const canOpenDefault = canOpenFileWithDefaultApp(category)
+  const ext = options.path === undefined ? '' : extensionOf(options.path)
+  const guardedScript =
+    options.executableMode === true || SHELL_SCRIPT_EXTS.has(ext)
+  const canOpenDefault = canOpenFileWithDefaultApp(category) && !guardedScript
+  const fallbackAction: FileOpenAction = canOpenDefault ? 'default-app' : 'reveal'
   if (category === 'office') {
     return {
       category,
@@ -166,7 +178,7 @@ export function planFileOpen(
   if (!rule.useViewer) {
     return {
       category,
-      action: category === 'binary' ? 'reveal' : 'default-app',
+      action: fallbackAction,
       reason: 'viewer-disabled',
       viewerMode: null,
       sizeBytes: size,
@@ -178,7 +190,7 @@ export function planFileOpen(
   if (size > rule.maxBytes) {
     return {
       category,
-      action: category === 'binary' ? 'reveal' : 'default-app',
+      action: fallbackAction,
       reason: 'too-large',
       viewerMode: null,
       sizeBytes: size,
@@ -205,7 +217,7 @@ export function planFileOpen(
     }
     return {
       category,
-      action: 'default-app',
+      action: fallbackAction,
       reason: 'large-file',
       viewerMode: null,
       sizeBytes: size,
@@ -235,11 +247,15 @@ const OFFICE_EXTS = new Set<string>(OFFICE_FILE_EXTENSIONS)
 
 const EXECUTABLE_EXTS = new Set([
   'exe', 'msi', 'bat', 'cmd', 'com', 'ps1', 'vbs', 'vbe', 'jse', 'wsf', 'wsh', 'lnk',
-  'sh', 'bash', 'zsh', 'fish', 'command', 'scpt', 'applescript',
+  'command', 'scpt', 'applescript',
   'app', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'ipa',
   'dll', 'so', 'dylib', 'jar', 'class', 'pyc', 'wasm', 'o', 'a',
 ])
 
+/** 可读源码可以有执行位，但仍应进入 FileViewer；不把可执行位当成二进制判据。 */
+const SOURCE_SCRIPT_EXTS = new Set(['py', 'pyw', 'sh', 'bash', 'zsh', 'fish'])
+/** Shell 脚本即使当前没有执行位，也不能交给系统默认应用（保持原有安全边界）。 */
+const SHELL_SCRIPT_EXTS = new Set(['sh', 'bash', 'zsh', 'fish'])
 const DOCUMENT_EXTS = new Set(['md', 'markdown', 'json', 'jsonl', 'csv', 'tsv'])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp', 'avif', 'svg', 'tif', 'tiff', 'heic', 'heif'])
 const MEDIA_EXTS = new Set([
@@ -269,7 +285,7 @@ export function classifyFileOpen(input: {
   const ext = extensionOf(input.path)
   if (OFFICE_EXTS.has(ext)) return 'office'
   if (EXECUTABLE_EXTS.has(ext)) return 'executable'
-  if (input.executableMode === true) return 'executable'
+  if (input.executableMode === true && !SOURCE_SCRIPT_EXTS.has(ext)) return 'executable'
 
   const type = input.contentType.split(';')[0]!.trim().toLowerCase()
   if (type.startsWith('image/') || type === 'application/pdf') return 'imagePdf'
@@ -279,7 +295,9 @@ export function classifyFileOpen(input: {
     type.startsWith('text/') ||
     type === 'application/json' ||
     type === 'application/xml' ||
-    type === 'application/javascript'
+    type === 'application/javascript' ||
+    type === 'application/x-sh' ||
+    type === 'application/x-shellscript'
   if (textual) {
     if (input.head?.includes(0)) return 'binary'
     return DOCUMENT_EXTS.has(ext) ? 'document' : 'text'

@@ -26,6 +26,10 @@ describe('文件打开策略：分类', () => {
     assert.equal(classifyFileOpen({ path: 'report.pptx', contentType: 'application/octet-stream' }), 'office')
     assert.equal(classifyFileOpen({ path: 'run.command', contentType: 'text/plain', head: text }), 'executable')
     assert.equal(classifyFileOpen({ path: 'payload', contentType: 'text/plain', executableMode: true }), 'executable')
+    assert.equal(classifyFileOpen({ path: 'scripts/run.sh', contentType: 'text/plain', head: text, executableMode: true }), 'text')
+    assert.equal(classifyFileOpen({ path: 'scripts/run.bash', contentType: 'text/x-shellscript', head: text }), 'text')
+    assert.equal(classifyFileOpen({ path: 'tools/run.py', contentType: 'text/plain', head: text, executableMode: true }), 'text')
+    assert.equal(classifyFileOpen({ path: 'scripts/run.sh', contentType: 'text/plain', head: nul }), 'binary')
     assert.equal(
       classifyFileOpen({
         path: 'script-with-shebang',
@@ -92,6 +96,50 @@ describe('文件打开策略：决定去向', () => {
     assert.equal(exe.action, 'reveal')
     assert.equal(exe.canOpenDefault, false)
     assert.equal(planFileOpen('binary', 1, policy).canOpenDefault, false)
+  })
+
+  test('脚本源码可进 FileViewer，但带执行位或 Shell 脚本仍不交给默认应用', () => {
+    const policy = defaultFileOpenPolicy()
+    const shell = planFileOpen('text', 100, policy, {
+      path: 'scripts/run.sh',
+      executableMode: false,
+    })
+    assert.deepEqual(
+      { action: shell.action, canOpenDefault: shell.canOpenDefault },
+      { action: 'viewer', canOpenDefault: false },
+    )
+
+    const executablePython = planFileOpen('text', 100, policy, {
+      path: 'tools/run.py',
+      executableMode: true,
+    })
+    assert.deepEqual(
+      { action: executablePython.action, canOpenDefault: executablePython.canOpenDefault },
+      { action: 'viewer', canOpenDefault: false },
+    )
+
+    const plainPython = planFileOpen('text', 100, policy, {
+      path: 'tools/run.py',
+      executableMode: false,
+    })
+    assert.equal(plainPython.canOpenDefault, true, '普通 .py 保持原来的默认应用能力')
+
+    policy.text.useViewer = false
+    assert.equal(
+      planFileOpen('text', 100, policy, { path: 'scripts/run.sh' }).action,
+      'reveal',
+      '关闭 FileViewer 后，受保护脚本也只能定位，不能回退默认应用',
+    )
+
+    const largePolicy = defaultFileOpenPolicy()
+    largePolicy.text.largeFileMode = 'default-app'
+    assert.equal(
+      planFileOpen('text', FILE_VIEWER_FULL_TEXT_MAX_BYTES + 1, largePolicy, {
+        path: 'scripts/run.sh',
+      }).action,
+      'reveal',
+      '大文件回退也不能把脚本交给默认应用',
+    )
   })
 
   test('纯策略默认不可写；写权限必须由 daemon 按入口与真实路径另行授予', () => {

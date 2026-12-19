@@ -5109,6 +5109,27 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerSourceHighlighting',
+    label:
+      '★★★ Makefile / C / C++ / Python / Shell 用公共 highlight.js 着色，带执行位的 `.py` / `.sh` 仍进 FileViewer（但不能交给默认应用），且高亮只加标记不改字符、换行和行号数',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.fileViewerJsonKeepsSourceLines',
+    label:
+      '★★★ JSON 渲染面不再重新格式化：正文、换行和行号数与磁盘逐字一致，且渲染面与原文面同高',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.fileViewerCodeFacesSameHeight',
+    label:
+      '★★★ 看长代码时，渲染面与原文面都吃满浮层且高度一致，行号随正文一起滚动——代码面被 62vh 卡住而原文面 84vh 会来回跳高度',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerFrameNotSameOrigin',
     label:
       '★★★ HTML 的渲染面是 iframe，**允许脚本但没有 allow-same-origin**（直接读属性），而且父页面**读不到**它的 document——脚本能跑是为了让 p5 画布那类产出真的画出来，不透明源是为了让 agent 写的页面调不到这个 daemon 的接口',
@@ -7865,6 +7886,40 @@ try {
         '<body><h1 id="t">还没跑</h1>' +
         '<script>document.getElementById("t").textContent="跑过了"</script>',
     )
+    /*
+     * ★ 源码高亮与“渲染 / 原文同高”的夹具：
+     *   · Makefile 没有扩展名，C / C++ / Python / Shell 各有自己的公共高亮模块；
+     *   · `.py` / `.sh` 故意带执行位，验证它们仍然进入 FileViewer（而不是被当成
+     *     “可执行文件”直接推出查看器）；
+     *   · JSON 故意保留非标准缩进，渲染面必须逐字保持原有换行；
+     *   · `long.c` 足够长，才能同时量“填满浮层”和“行号跟随滚动”。
+     */
+    put('Makefile', '# probe makefile\nCC ?= cc\n\nall: sample\n\t@echo "built"\n')
+    put(
+      'sample.c',
+      '#include <stdio.h>\n\nint main(void) {\n  puts("hi");\n  return 0;\n}\n',
+    )
+    put(
+      'sample.cpp',
+      '#include <iostream>\n\nint main() {\n  std::cout << "hi" << std::endl;\n  return 0;\n}\n',
+    )
+    put(
+      'report.py',
+      '#!/usr/bin/env python3\n\ndef main():\n    print("hi")\n\nif __name__ == "__main__":\n    main()\n',
+    )
+    put(
+      'run.sh',
+      '#!/bin/sh\nset -eu\nif [ "$#" -gt 0 ]; then\n  echo "$1"\nfi\n',
+    )
+    put('config.json', '{\n  "name": "probe",\n  "count": 2,\n  "nested": {\n    "ok": true\n  }\n}\n')
+    put(
+      'long.c',
+      Array.from({ length: 120 }, (_, i) => `int value_${i + 1} = ${i + 1};`).join('\n') + '\n',
+    )
+    if (process.platform !== 'win32') {
+      fs.chmodSync(path.join(chatFilesDir, 'report.py'), 0o755)
+      fs.chmodSync(path.join(chatFilesDir, 'run.sh'), 0o755)
+    }
     put('blob.bin', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x41, 0x42, 0x00, 0xff]))
     /*
      * ★ D503：一份**真 PDF**（最小可渲染的那种：一页 + 一个黑块）。

@@ -63,6 +63,7 @@
     absolutePathForReveal,
     fileKindOf,
     faceForOpening,
+    fillsViewerHeight,
     fileUrl,
     showsFaceSwitch,
     mediaFailureReason,
@@ -242,9 +243,9 @@
    */
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
-  /** 文本原文面要占满浮层正文；十六进制原文与其它预览面仍按内容限高。 */
-  $: rawTextFace =
-    viewed !== null && (readonlyLines || (face === 'raw' && !rawFaceIsHex(kind, viewed.path)))
+  /** 文本原文面、代码渲染面和 JSON 渲染面共用同一档高度；十六进制与其它预览面仍按内容限高。 */
+  $: textFaceFills =
+    viewed !== null && fillsViewerHeight(kind, face, readonlyLines, viewed.path)
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
    *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
@@ -424,8 +425,17 @@
 
   /** 算出「渲染」面要用的东西：高亮、JSON 能不能解析。 */
   async function prepare(k: FileKind, path: string): Promise<void> {
-    if (k === 'code') {
-      const lang = languageOf(path)
+    if (k === 'json') {
+      try {
+        JSON.parse(text)
+      } catch {
+        // 解析不了就按原文显示，并说出来——不假装它是合法 JSON
+        jsonBroken = true
+        return
+      }
+    }
+    if (k === 'code' || k === 'json') {
+      const lang = k === 'json' ? 'json' : languageOf(path)
       if (lang === null) {
         noHighlight = 'unknownLanguage'
         return
@@ -438,17 +448,6 @@
       if (html === null) noHighlight = 'unknownLanguage'
       else highlighted = html
       return
-    }
-    if (k === 'json') {
-      try {
-        JSON.parse(text)
-        highlighted = await highlight(JSON.stringify(JSON.parse(text), null, 2), 'json').then(
-          (h) => h ?? '',
-        )
-      } catch {
-        // 解析不了就按原文显示，并说出来——不假装它是合法 JSON
-        jsonBroken = true
-      }
     }
   }
 
@@ -498,10 +497,6 @@
     return target === '' ? href : `${base}/file?path=${encodeURIComponent(target)}`
   }
 
-  $: jsonView =
-    kind === 'json' && !jsonBroken
-      ? JSON.stringify(JSON.parse(text) as unknown, null, 2)
-      : text
   $: csvView = kind === 'csv' ? parseCsv(text) : { rows: [] as string[][], truncated: false }
   $: {
     // 显式读一下：查过存在性之后要重画（legacy 反应式的依赖是静态分析的，写在 missingOf() 里看不见）
@@ -826,19 +821,30 @@
   `data-fv-line` 挂在行号槽的每一行上：`jumpToFocusLine()` 用它 scrollIntoView，
   槽与正文同高，所以把槽滚到中间，正文那一行也在中间。
 -->
-{#snippet linedText(attr: 'data-raw-text' | 'data-plain-text')}
-  <div class="fv-code" class:fv-code-fill={rawTextFace}>
-    <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
+{#snippet lineGutter()}
+  <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
           class="fv-gutter-line"
           class:is-focus={navLine === i + 1}
           data-fv-line={i + 1}
           >{i + 1}</span
         >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
+{/snippet}
+
+{#snippet linedText(attr: 'data-raw-text' | 'data-plain-text' | 'data-json-text')}
+  <div class="fv-code" class:fv-code-fill={textFaceFills}>
+    {@render lineGutter()}
     <pre class="fv-pre fv-code-body" {...{ [attr]: '' }}>{#each lines as line, i (i)}<span
           class="fv-line"
           class:is-focus={navLine === i + 1}
           >{line}</span
         >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
+  </div>
+{/snippet}
+
+{#snippet highlightedText()}
+  <div class="fv-code" class:fv-code-fill={textFaceFills}>
+    {@render lineGutter()}
+    <pre class="fv-pre fv-code-body">{@html highlighted}</pre>
   </div>
 {/snippet}
 
@@ -858,8 +864,8 @@
 <Modal
   open={viewed !== null}
   size={kind === 'markdown' || kind === 'text' ? 'full' : 'wide'}
-  fillBody={rawTextFace}
-  fillHeight={rawTextFace}
+  fillBody={textFaceFills}
+  fillHeight={textFaceFills}
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
@@ -1107,9 +1113,16 @@
         <div class="fv-note faint fs-xs">{$t('files.jsonBroken')}</div>
       {/if}
       {#if highlighted !== ''}
-        <pre class="fv-pre">{@html highlighted}</pre>
+        {@render highlightedText()}
       {:else}
-        <pre class="fv-pre" data-json-text>{jsonView}</pre>
+        {#if noHighlight !== ''}
+          <div class="fv-note faint fs-xs">
+            {noHighlight === 'tooBig'
+              ? $t('files.noHighlightTooBig', { bytes: sizeText })
+              : $t('files.noHighlightUnknown')}
+          </div>
+        {/if}
+        {@render linedText('data-json-text')}
       {/if}
     {:else if kind === 'csv'}
       <div class="table-wrap fv-table-wrap">
@@ -1135,16 +1148,7 @@
     {:else}
       <!-- 代码与纯文本 -->
       {#if highlighted !== ''}
-        <div class="fv-code">
-          <!-- ★ D467：行号槽逐行一个 span，为的是能把 focusLine 那一行标出来并滚动它 -->
-          <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
-                class="fv-gutter-line"
-                class:is-focus={navLine === i + 1}
-                data-fv-line={i + 1}
-                >{i + 1}</span
-              >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
-          <pre class="fv-pre fv-code-body">{@html highlighted}</pre>
-        </div>
+        {@render highlightedText()}
       {:else}
         {#if noHighlight !== ''}
           <div class="fv-note faint fs-xs">

@@ -1,6 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultFileOpenPolicy, type FileOpenPolicy } from '@agentdeck/protocol'
 import {
@@ -547,6 +547,12 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
     await writeFile(join(conv.dir, 'blob.bin'), Buffer.from([0x00, 0x01]))
     await writeFile(join(conv.dir, 'report.pptx'), 'fake presentation')
     await writeFile(join(conv.dir, 'run.command'), 'echo hi\n')
+    await writeFile(join(conv.dir, 'run.sh'), 'echo hi\n')
+    await writeFile(join(conv.dir, 'tool.py'), 'print("hi")\n')
+    if (process.platform !== 'win32') {
+      await chmod(join(conv.dir, 'run.sh'), 0o755)
+      await chmod(join(conv.dir, 'tool.py'), 0o755)
+    }
     const base = `/api/conversations/${conv.id}`
 
     try {
@@ -556,6 +562,22 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
         { category: (licensePlan.body as { category: string }).category, action: (licensePlan.body as { action: string }).action },
         { category: 'text', action: 'viewer' },
       )
+      for (const path of ['run.sh', 'tool.py']) {
+        const scriptPlan = await json(`${base}/open-plan?path=${path}`)
+        assert.deepEqual(
+          {
+            category: (scriptPlan.body as { category: string }).category,
+            action: (scriptPlan.body as { action: string }).action,
+          },
+          { category: 'text', action: 'viewer' },
+          `${path} 应进入 FileViewer`,
+        )
+        assert.equal(
+          (scriptPlan.body as { canOpenDefault: boolean }).canOpenDefault,
+          false,
+          `${path} 仍不能交给系统默认应用`,
+        )
+      }
 
       const policy = defaultFileOpenPolicy()
       policy.document.useViewer = false
@@ -583,6 +605,15 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
       const tooLarge = await json(`${base}/file?path=big.txt`)
       assert.equal(tooLarge.status, 413)
       assert.equal((tooLarge.body as { plan?: { reason?: string } }).plan?.reason, 'too-large')
+      const scriptTooLarge = await json(`${base}/open-plan?path=run.sh`)
+      assert.deepEqual(
+        {
+          action: (scriptTooLarge.body as { action: string }).action,
+          reason: (scriptTooLarge.body as { reason: string }).reason,
+          canOpenDefault: (scriptTooLarge.body as { canOpenDefault: boolean }).canOpenDefault,
+        },
+        { action: 'reveal', reason: 'too-large', canOpenDefault: false },
+      )
 
       const officePlan = await json(`${base}/open-plan?path=report.pptx`)
       assert.deepEqual(
@@ -601,7 +632,7 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
         },
         { category: 'executable', action: 'reveal' },
       )
-      for (const path of ['run.command', 'blob.bin']) {
+      for (const path of ['run.command', 'blob.bin', 'run.sh', 'tool.py']) {
         const denied = await json(`${base}/open`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },

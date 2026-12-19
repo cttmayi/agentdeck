@@ -413,13 +413,14 @@ export async function inspectWorkFile(
   const head = await readHead(full)
   const contentType = contentTypeFromBytes(relPath, head)
   const streamable = isStreamableType(contentType)
+  const executableMode = process.platform !== 'win32' && (info.mode & 0o111) !== 0
   const category = classifyFileOpen({
     path: relPath,
     contentType,
     head,
-    executableMode: process.platform !== 'win32' && (info.mode & 0o111) !== 0,
+    executableMode,
   })
-  const basePlan = planFileOpen(category, info.size, policy)
+  const basePlan = planFileOpen(category, info.size, policy, { path: relPath, executableMode })
   const root = await realpath(workDir).catch(() => resolve(workDir))
   const canWrite =
     options.allowWrite === true &&
@@ -436,7 +437,11 @@ export function fileOpenBlockedMessage(plan: FileOpenPlan): string {
     const limit = limitGb >= 1 ? `${Number(limitGb.toFixed(2))}GB` : `${Math.round(plan.maxBytes / 1024 / 1024)}MB`
     return `文件有 ${Math.round(plan.sizeBytes / 1024)}KB，超过 ${limit} 的 FileViewer 上限。`
   }
-  if (plan.reason === 'large-file') return '这个文件超过了完整查看上限，当前设置为交给系统默认应用打开。'
+  if (plan.reason === 'large-file') {
+    return plan.canOpenDefault
+      ? '这个文件超过了完整查看上限，当前设置为交给系统默认应用打开。'
+      : '这个文件超过了完整查看上限；脚本不会交给系统默认应用，请在文件管理器中定位。'
+  }
   if (plan.reason === 'viewer-disabled') return '这一类文件已在设置中关闭 FileViewer。'
   if (plan.reason === 'office') return '办公与设计文档固定使用系统默认应用打开。'
   if (plan.reason === 'executable') return '可执行文件不会交给 FileViewer 或系统默认应用。'

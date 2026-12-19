@@ -589,7 +589,7 @@ describe('★ 文件打开策略：分类、上限与安全的唯一出口', () 
     }
   })
 
-  test('办公文档固定交给默认应用；带执行权限的文件只能定位', async () => {
+  test('办公文档固定交给默认应用；带执行权限的二进制只能定位，脚本源码仍进查看器', async () => {
     const root = await makeWorkDir()
     try {
       await writeFile(join(root, 'report.pptx'), 'fake presentation')
@@ -608,6 +608,19 @@ describe('★ 文件打开策略：分类、上限与安全的唯一出口', () 
         assert.equal(inspected.category, 'executable')
         assert.equal(inspected.plan.action, 'reveal')
         assert.equal(inspected.plan.canOpenDefault, false)
+      }
+
+      for (const [name, body] of [
+        ['run.sh', '#!/bin/sh\necho hi\n'],
+        ['tool.py', '#!/usr/bin/env python3\nprint("hi")\n'],
+      ] as const) {
+        const full = join(root, name)
+        await writeFile(full, body)
+        if (process.platform !== 'win32') await chmod(full, 0o755)
+        const inspected = await inspectWorkFile(root, name)
+        assert.equal(inspected.category, 'text', `${name} 是文本源码`)
+        assert.equal(inspected.plan.action, 'viewer', `${name} 应进入 FileViewer`)
+        assert.equal(inspected.plan.canOpenDefault, false, `${name} 仍不能交给系统默认应用`)
       }
     } finally {
       await cleanup(root)

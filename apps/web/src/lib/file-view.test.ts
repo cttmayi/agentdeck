@@ -8,6 +8,7 @@ import {
   absolutePathForReveal,
   defaultFace,
   faceForOpening,
+  fillsViewerHeight,
   showsFaceSwitch,
   extOf,
   fileKindOf,
@@ -60,6 +61,11 @@ describe('文件查看器：按什么看', () => {
     assert.equal(fileKindOf(t, 'data.json'), 'json')
     assert.equal(fileKindOf(t, 'table.csv'), 'csv')
     assert.equal(fileKindOf(t, 'sort.py'), 'code')
+    assert.equal(fileKindOf(t, 'Makefile'), 'code')
+    assert.equal(fileKindOf(t, 'tools/GNUmakefile'), 'code')
+    assert.equal(fileKindOf(t, 'main.c'), 'code')
+    assert.equal(fileKindOf(t, 'main.cpp'), 'code')
+    assert.equal(fileKindOf(t, 'include/main.hpp'), 'code')
     assert.equal(fileKindOf(t, 'x.ts'), 'code')
     assert.equal(fileKindOf(t, 'run.sh'), 'code')
     assert.equal(fileKindOf(t, 'a.yml'), 'code')
@@ -225,11 +231,12 @@ describe('文件查看器：两面', () => {
   })
 
   test('带行号打开时：会改变行结构的渲染面切原文，代码仍在渲染面跳行', () => {
-    for (const kind of ['markdown', 'html', 'json', 'csv'] as const) {
+    for (const kind of ['markdown', 'html', 'csv'] as const) {
       assert.equal(faceForOpening(kind, true), 'raw', `${kind} 带行号应能定位到源码行`)
       assert.equal(faceForOpening(kind, false), 'rendered', `${kind} 不带行号仍走默认渲染面`)
     }
     assert.equal(faceForOpening('code', true), 'rendered', '代码高亮保留源码行号')
+    assert.equal(faceForOpening('json', true), 'rendered', 'JSON 按原文高亮，保留源码行号')
     assert.equal(faceForOpening('text', true), 'raw', '纯文本本来就在原文面')
     assert.equal(faceForOpening('pdf', true), 'rendered', 'PDF 只有渲染面')
   })
@@ -270,13 +277,25 @@ describe('文件查看器：两面', () => {
     assert.equal(rawFaceIsHex('code'), false)
     assert.equal(rawFaceIsHex('markdown', 'a.md'), false)
   })
+
+  test('★ 代码与 JSON 的渲染面和文本原文面共用同一档高度', () => {
+    assert.equal(fillsViewerHeight('code', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('code', 'raw', false), true)
+    assert.equal(fillsViewerHeight('json', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('json', 'raw', false), true)
+    assert.equal(fillsViewerHeight('markdown', 'rendered', false), false)
+    assert.equal(fillsViewerHeight('binary', 'raw', false), false)
+    assert.equal(fillsViewerHeight('image', 'raw', false, 'a.png'), false)
+    assert.equal(fillsViewerHeight('image', 'raw', false, 'a.svg'), true)
+    assert.equal(fillsViewerHeight('text', 'raw', true), true)
+  })
 })
 
 describe('文件查看器：着色', () => {
   test('只有认得出的代码才着色', () => {
     assert.equal(shouldHighlight('code', 1000), true)
     assert.equal(shouldHighlight('text', 1000), false, '纯文本没有语法可着')
-    assert.equal(shouldHighlight('json', 1000), false, 'JSON 走折叠树那一面')
+    assert.equal(shouldHighlight('json', 1000), true, 'JSON 与代码一样按原文高亮')
     assert.equal(shouldHighlight('markdown', 1000), false, 'Markdown 走渲染那一面')
   })
 
@@ -289,6 +308,13 @@ describe('文件查看器：着色', () => {
 
   test('★ 语言映射：认不出来给 null（绝不 highlightAuto 猜一套错的配色）', () => {
     assert.equal(languageOf('a/b/sort.py'), 'python')
+    assert.equal(languageOf('Makefile'), 'makefile')
+    assert.equal(languageOf('tools/GNUmakefile'), 'makefile')
+    assert.equal(languageOf('deps/rule.mk'), 'makefile')
+    assert.equal(languageOf('src/main.c'), 'c')
+    assert.equal(languageOf('src/main.cpp'), 'cpp')
+    assert.equal(languageOf('include/main.hpp'), 'cpp')
+    assert.equal(languageOf('scripts/run.sh'), 'bash')
     assert.equal(languageOf('x.tsx'), 'typescript')
     assert.equal(languageOf('Dockerfile'), null)
     assert.equal(languageOf('weird.xyz'), null)

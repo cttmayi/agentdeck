@@ -114,6 +114,7 @@ export function previewMode(path: string): 'stream' | 'bytes' {
 }
 const CODE_EXT = new Set([
   '.py',
+  '.pyw',
   '.js',
   '.mjs',
   '.cjs',
@@ -137,14 +138,28 @@ const CODE_EXT = new Set([
   '.php',
   '.c',
   '.h',
+  '.cc',
   '.cpp',
+  '.cxx',
+  '.hpp',
+  '.hh',
+  '.hxx',
+  '.mk',
+  '.mak',
   '.xml',
   '.log',
 ])
 
+const CODE_NAMES = new Set(['makefile', 'gnumakefile', 'bsdmakefile'])
+
+function baseNameOf(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  return normalized.slice(normalized.lastIndexOf('/') + 1)
+}
+
 /** 扩展名（小写，带点）。没有扩展名时给空串。 */
 export function extOf(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1)
+  const name = baseNameOf(path)
   const dot = name.lastIndexOf('.')
   return dot <= 0 ? '' : name.slice(dot).toLowerCase()
 }
@@ -188,6 +203,7 @@ export function fileKindOf(contentType: string, path: string): FileKind {
   if (ext === '.md' || ext === '.markdown') return 'markdown'
   if (ext === '.json') return 'json'
   if (ext === '.csv' || ext === '.tsv') return 'csv'
+  if (CODE_NAMES.has(baseNameOf(path).toLowerCase())) return 'code'
   if (CODE_EXT.has(ext)) return 'code'
   if (type.startsWith('text/') || type === 'application/json') return 'text'
   return 'binary'
@@ -256,11 +272,12 @@ export function defaultFace(kind: FileKind): FileFace {
  * 从带行号的链接打开时，先落到能定位源码行的那一面。
  *
  * 代码高亮只给源码行加标记，换行与行号仍一一对应，所以留在渲染面直接跳行；
- * Markdown、HTML、JSON、CSV 的渲染会重排或转换结构，源码行号已经无法对应。
+ * Markdown、HTML、CSV 的渲染会重排或转换结构，源码行号已经无法对应；
+ * JSON 与代码一样按原文高亮，换行不变，所以仍留在渲染面跳行。
  */
 export function faceForOpening(kind: FileKind, hasLine: boolean): FileFace {
   if (!hasLine) return defaultFace(kind)
-  if (kind === 'markdown' || kind === 'html' || kind === 'json' || kind === 'csv') return 'raw'
+  if (kind === 'markdown' || kind === 'html' || kind === 'csv') return 'raw'
   return defaultFace(kind)
 }
 
@@ -295,6 +312,18 @@ export function rawFaceIsHex(kind: FileKind, path = ''): boolean {
   if (kind === 'binary') return true
   if (kind === 'image') return extOf(path) !== '.svg'
   return false
+}
+
+/** 文本面是否要撑满浮层正文；代码与 JSON 的渲染面也必须和原文面同高。 */
+export function fillsViewerHeight(
+  kind: FileKind,
+  face: FileFace,
+  readonlyLines: boolean,
+  path = '',
+): boolean {
+  if (readonlyLines) return true
+  if (face === 'raw') return !rawFaceIsHex(kind, path)
+  return kind === 'code' || kind === 'json'
 }
 
 /**
@@ -338,7 +367,7 @@ export function mediaFailureReason(probe: {
  *   "看不见"与"慢到不能用"之间，选前者。
  */
 export function shouldHighlight(kind: FileKind, bytes: number): boolean {
-  if (kind !== 'code') return false
+  if (kind !== 'code' && kind !== 'json') return false
   return bytes > 0 && bytes <= HIGHLIGHT_MAX_BYTES
 }
 
@@ -349,8 +378,10 @@ export function shouldHighlight(kind: FileKind, bytes: number): boolean {
  *    语法，于是界面用一套**错的**配色讲一件看起来很权威的事。宁可不着色。
  */
 export function languageOf(path: string): string | null {
+  if (CODE_NAMES.has(baseNameOf(path).toLowerCase())) return 'makefile'
   const map: Record<string, string> = {
     '.py': 'python',
+    '.pyw': 'python',
     '.js': 'javascript',
     '.mjs': 'javascript',
     '.cjs': 'javascript',
@@ -375,7 +406,14 @@ export function languageOf(path: string): string | null {
     '.php': 'php',
     '.c': 'c',
     '.h': 'c',
+    '.cc': 'cpp',
     '.cpp': 'cpp',
+    '.cxx': 'cpp',
+    '.hpp': 'cpp',
+    '.hh': 'cpp',
+    '.hxx': 'cpp',
+    '.mk': 'makefile',
+    '.mak': 'makefile',
     '.toml': 'ini',
     '.ini': 'ini',
     '.md': 'markdown',

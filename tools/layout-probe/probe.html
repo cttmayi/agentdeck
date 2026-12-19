@@ -11254,6 +11254,218 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerSourceHighlighting'] = await (async () => {
+          /*
+           * 使用者反馈的几类源码以前打不开、或打开后没有着色：
+           * Makefile 没有扩展名；C / C++ / Python / Shell 各缺对应的 highlight.js 模块；
+           * `.py` / `.sh` 一旦带执行位还会被服务端当成 executable 推出查看器。
+           *
+           * 这里逐个从真实文件树点开并检查三件事：进了查看器、出现公共库产生的
+           * `hljs-*` 标记、正文与接口字节逐字相同且行号数没变。
+           */
+          if (!(await chatOpenFixtureConversation())) return false
+          const conv = await fvFixtureConversation()
+          if (conv === null) {
+            errors.push('找不到源码夹具所在的对话')
+            return false
+          }
+          for (const name of ['Makefile', 'sample.c', 'sample.cpp', 'report.py', 'run.sh']) {
+            if (!(await fvOpenFile(name))) return false
+            const body = d().querySelector('.fv-code-body')
+            const gutterLines = d().querySelectorAll('.fv-gutter-line')
+            if (body === null || body.querySelector('span[class*="hljs-"]') === null) {
+              errors.push(`「${name}」没有用 highlight.js 着色`)
+              await fvClose()
+              return false
+            }
+            const res = await f.contentWindow.fetch(
+              `/api/conversations/${conv.id}/file?path=${encodeURIComponent(name)}`,
+            )
+            const truth = await res.text()
+            if (body.textContent !== truth) {
+              errors.push(`「${name}」的高亮面改变了源码字符或换行`)
+              await fvClose()
+              return false
+            }
+            if (gutterLines.length !== truth.split('\n').length) {
+              errors.push(
+                `「${name}」行号数不对：原文 ${truth.split('\n').length} 行，行号槽 ${gutterLines.length} 行`,
+              )
+              await fvClose()
+              return false
+            }
+            if (name === 'report.py' || name === 'run.sh') {
+              const plan = await f
+                .contentWindow.fetch(
+                  `/api/conversations/${conv.id}/open-plan?path=${encodeURIComponent(name)}`,
+                )
+                .then((r) => r.json())
+              if (plan.canOpenDefault !== false) {
+                errors.push(`「${name}」进了 FileViewer，但默认应用边界被放开了`)
+                await fvClose()
+                return false
+              }
+            }
+            await fvClose()
+          }
+          return true
+        })()
+
+        facts['chat.fileViewerJsonKeepsSourceLines'] = await (async () => {
+          /*
+           * JSON 的渲染面曾经 `JSON.stringify(..., null, 2)`，把原文的缩进和空行重排掉，
+           * 于是界面显示的行号与磁盘上的行号不再对应。现在渲染面只做语法着色，
+           * 必须与原文逐字同内容、同行数，而且两面高度也要一致。
+           */
+          if (!(await chatOpenFixtureConversation())) return false
+          const conv = await fvFixtureConversation()
+          if (conv === null) {
+            errors.push('找不到 JSON 夹具所在的对话')
+            return false
+          }
+          if (!(await fvOpenFile('config.json'))) return false
+          const truth = await (
+            await f.contentWindow.fetch(
+              `/api/conversations/${conv.id}/file?path=${encodeURIComponent('config.json')}`,
+            )
+          ).text()
+          const measure = (label, selector) => {
+            const code = d().querySelector('.fv-code')
+            const body = code?.querySelector(selector) ?? null
+            const gutterLines = code?.querySelectorAll('.fv-gutter-line') ?? []
+            if (code === null || body === null) {
+              errors.push(`${label}里找不到 JSON 正文`)
+              return null
+            }
+            if (body.textContent !== truth) {
+              errors.push(`${label}改变了 JSON 的字符或换行`)
+              return null
+            }
+            if (gutterLines.length !== truth.split('\n').length) {
+              errors.push(
+                `${label}行号数不对：原文 ${truth.split('\n').length} 行，行号槽 ${gutterLines.length} 行`,
+              )
+              return null
+            }
+            return code.getBoundingClientRect().height
+          }
+          const renderedHeight = measure('JSON 渲染面', '.fv-code-body')
+          if (renderedHeight === null) {
+            await fvClose()
+            return false
+          }
+          if (d().querySelector('.fv-code-body span[class*="hljs-"]') === null) {
+            errors.push('JSON 渲染面没有语法着色')
+            await fvClose()
+            return false
+          }
+          click(fvBar()?.querySelector('[data-face-raw]'))
+          await wait(400)
+          const rawHeight = measure('JSON 原文面', '.fv-code-body[data-raw-text]')
+          await fvClose()
+          if (rawHeight === null) return false
+          if (Math.abs(renderedHeight - rawHeight) > 2) {
+            errors.push(
+              `JSON 渲染面与原文面高度不一致：渲染 ${Math.round(renderedHeight)}px，原文 ${Math.round(rawHeight)}px`,
+            )
+            return false
+          }
+          return true
+        })()
+
+        facts['chat.fileViewerCodeFacesSameHeight'] = await (async () => {
+          /*
+           * 代码的渲染面以前被 `.fv-code { max-height: 62vh }` 卡住，而原文面已经
+           * 吃满 84vh 的浮层，所以来回切面时高度会突然跳一大截。现在两面共用
+           * `.fv-code-fill` 和 Modal 的 fillBody/fillHeight；同时再量一次长代码的
+           * 行号是否跟随正文滚动，保证“同高”不是靠各自滚出来的错觉。
+           */
+          if (!(await chatOpenFixtureConversation())) return false
+          const conv = await fvFixtureConversation()
+          if (conv === null) {
+            errors.push('找不到长代码夹具所在的对话')
+            return false
+          }
+          if (!(await fvOpenFile('long.c'))) return false
+          const truth = await (
+            await f.contentWindow.fetch(
+              `/api/conversations/${conv.id}/file?path=${encodeURIComponent('long.c')}`,
+            )
+          ).text()
+          const measure = (label, selector) => {
+            const modalBody = d().querySelector('.modal-body')
+            const code = d().querySelector('.fv-code')
+            const codeBody = code?.querySelector(selector) ?? null
+            if (modalBody === null || code === null || codeBody === null) {
+              errors.push(`${label}里找不到代码正文`)
+              return null
+            }
+            const style = f.contentWindow.getComputedStyle(modalBody)
+            const available =
+              modalBody.clientHeight -
+              Number.parseFloat(style.paddingTop) -
+              Number.parseFloat(style.paddingBottom)
+            const height = code.getBoundingClientRect().height
+            if (Math.abs(height - available) > 2) {
+              errors.push(
+                `${label}没有吃满浮层：正文可用 ${Math.round(available)}px，代码块 ${Math.round(height)}px`,
+              )
+              return null
+            }
+            if (codeBody.textContent !== truth) {
+              errors.push(`${label}改变了代码字符或换行`)
+              return null
+            }
+            return { code, codeBody, height }
+          }
+          const rendered = measure('代码渲染面', '.fv-code-body')
+          if (rendered === null) {
+            await fvClose()
+            return false
+          }
+          if (rendered.codeBody.querySelector('span[class*="hljs-"]') === null) {
+            errors.push('C 代码渲染面没有语法着色')
+            await fvClose()
+            return false
+          }
+          if (rendered.code.scrollHeight <= rendered.code.clientHeight) {
+            errors.push('长代码没有形成自己的滚动区，量不到行号是否跟随')
+            await fvClose()
+            return false
+          }
+          const gutterLine = rendered.code.querySelector('.fv-gutter-line')
+          if (gutterLine === null) {
+            errors.push('长代码渲染面没有行号')
+            await fvClose()
+            return false
+          }
+          const gutterBefore = gutterLine.getBoundingClientRect().top
+          const bodyBefore = rendered.codeBody.getBoundingClientRect().top
+          rendered.code.scrollTop = Math.min(400, rendered.code.scrollHeight - rendered.code.clientHeight)
+          await wait(150)
+          const gutterMoved = gutterBefore - gutterLine.getBoundingClientRect().top
+          const bodyMoved = bodyBefore - rendered.codeBody.getBoundingClientRect().top
+          if (gutterMoved < 100 || Math.abs(gutterMoved - bodyMoved) > 2) {
+            errors.push(
+              `代码行号没有跟随正文滚动：正文移动 ${Math.round(bodyMoved)}px，行号移动 ${Math.round(gutterMoved)}px`,
+            )
+            await fvClose()
+            return false
+          }
+          click(fvBar()?.querySelector('[data-face-raw]'))
+          await wait(400)
+          const raw = measure('代码原文面', '.fv-code-body[data-raw-text]')
+          await fvClose()
+          if (raw === null) return false
+          if (Math.abs(rendered.height - raw.height) > 2) {
+            errors.push(
+              `代码渲染面与原文面高度不一致：渲染 ${Math.round(rendered.height)}px，原文 ${Math.round(raw.height)}px`,
+            )
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerFrameNotSameOrigin'] = await (async () => {
           if (!(await fvOpenFile('page.html'))) return false
           const frame = d().querySelector('iframe[data-file-frame]')
