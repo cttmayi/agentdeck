@@ -4960,49 +4960,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
           const freq = d().querySelectorAll('.detail-pane .freq-picker button').length
-          // 变量 chips 在表单和大编辑器弹层都能看到；表单默认是定时来源的 3 个。
+          // 变量 chips 只在点开大编辑器后的弹层里显示；主表单里不铺一排。
           const expandBtn = !!d().querySelector('.detail-pane .prompt-expand')
           const inlineVars = d().querySelectorAll('.detail-pane [data-prompt-vars] .pe-var-chip').length
           const nameField = !!d().querySelector('.detail-pane input[type=text]')
           const timeField = d().querySelectorAll('.detail-pane .schedule-time input').length === 2
           const resultRows = d().querySelectorAll('.detail-pane .schedule-result-row').length
-          if (freq !== 5 || !expandBtn || inlineVars !== 3 || !nameField || !timeField || resultRows !== 3) {
-            errors.push(`表单不完整：预设键 ${freq}/5、展开按钮 ${expandBtn}、内联变量 ${inlineVars}/3、名字框 ${nameField}、时间行 ${timeField}、结果区三行 ${resultRows}/3`)
-            return false
-          }
-          return true
-        })()
-        facts['schedules.directoryTemplateVars'] = await (async () => {
-          const sourceToggle = d().querySelector('.detail-pane .source-toggle')
-          const buttons = sourceToggle ? [...sourceToggle.querySelectorAll('button')] : []
-          const directory = buttons.find((b) => text(b) === '目录')
-          if (!directory) {
-            errors.push('directoryTemplateVars：找不到「目录」来源按钮')
-            return false
-          }
-          click(directory)
-          await wait(100)
-          const chips = [...d().querySelectorAll('.detail-pane [data-prompt-vars] .pe-var-chip')].map(
-            (button) => text(button),
-          )
-          const expected = [
-            '{{date}}',
-            '{{time}}',
-            '{{weekday}}',
-            '{{relativeDirectory}}',
-            '{{changes}}',
-            '{{added}}',
-            '{{changed}}',
-            '{{removed}}',
-            '{{files}}',
-          ]
-          const schedule = buttons.find((b) => text(b) === '定时')
-          if (schedule) {
-            click(schedule)
-            await wait(100)
-          }
-          if (chips.length !== expected.length || !expected.every((name) => chips.includes(name))) {
-            errors.push(`directoryTemplateVars：目录来源变量不完整（${chips.join(' / ')}）`)
+          if (freq !== 5 || !expandBtn || inlineVars !== 0 || !nameField || !timeField || resultRows !== 3) {
+            errors.push(`表单不完整：预设键 ${freq}/5、展开按钮 ${expandBtn}、主表单变量 ${inlineVars}/0、名字框 ${nameField}、时间行 ${timeField}、结果区三行 ${resultRows}/3`)
             return false
           }
           return true
@@ -5084,6 +5049,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             }
             click(directory)
             await wait(120)
+            const inlineVars = d().querySelectorAll('.detail-pane [data-prompt-vars] .pe-var-chip').length
+            if (inlineVars !== 0) {
+              errors.push(`promptEditorDirectoryVars：主表单仍显示了 ${inlineVars} 个变量，应只在 ⛶ 弹层里出现`)
+              return false
+            }
             const expand = d().querySelector('.detail-pane .prompt-expand')
             if (!expand) {
               errors.push('promptEditorDirectoryVars：目录来源没有「⛶ 展开」按钮')

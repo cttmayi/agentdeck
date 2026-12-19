@@ -9,7 +9,7 @@
    *   · 小框 = textarea（行数/占位/只读可配，autosize 可选：随内容长高封顶）；
    *   · 右下角「⛶」浮按钮（全局 `.prompt-expand`，locked 时不显示）；
    *   · 点开 = PromptEditor 弹层（快照+确认语义，见 PromptEditor 头注释）；
-   *   · vars 可选：定时任务传当前触发源可用的模板变量 chips；表单和弹层都可插入。
+   *   · vars 可选：定时任务传当前触发源可用的模板变量 chips；只在展开后的弹层里显示。
    *
    * 取值两种用法都支持：
    *   · 绑定式：`<PromptField bind:value={x} />`（写回 x）；
@@ -59,18 +59,6 @@
 
   let editorOpen = $state(false)
   let ta: HTMLTextAreaElement | null = null
-
-  function insertVarAtCursor(label: string): void {
-    const el = ta
-    if (!el) return
-    const start = el.selectionStart ?? value.length
-    const end = el.selectionEnd ?? start
-    value = value.slice(0, start) + label + value.slice(end)
-    requestAnimationFrame(() => {
-      el.focus()
-      el.selectionStart = el.selectionEnd = start + label.length
-    })
-  }
 
   // autosize：先放平（height=auto）再按 scrollHeight 撑起来，封顶 max 行行高 +
   // 上下内边距；value 程序化变化（预填/清空）也要重量，所以依赖里带上 value。
@@ -123,21 +111,6 @@
     >⛶</button>
   {/if}
 </div>
-
-{#if vars && vars.length > 0 && !locked}
-  <div class="prompt-vars" data-prompt-vars>
-    {#each vars as v (v.label)}
-      <button
-        type="button"
-        class="pe-var-chip"
-        title={v.title}
-        onclick={() => insertVarAtCursor(v.label)}
-      >
-        {v.label}
-      </button>
-    {/each}
-  </div>
-{/if}
 
 <PromptEditor
   open={editorOpen}
