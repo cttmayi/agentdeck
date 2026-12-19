@@ -20,6 +20,7 @@ import type {
   Artifact,
   AuditRecord,
   BlobRef,
+  Issue,
   RunMessage,
   RunStatus,
 } from '@agentdeck/protocol'
@@ -784,6 +785,193 @@ describe('审计链（FR-AUDIT-01）', () => {
       // 成本用整数微美元，避免浮点漂移
       assert.equal(audits[0]?.usage?.costUsdMicros, 1234)
       await s.close()
+    } finally {
+      await cleanup(d)
+    }
+  })
+})
+
+describe('工作台结果游标', () => {
+  function legacyIssue(id: string, over: Partial<Issue> = {}): Issue {
+    return {
+      id: id as Issue['id'],
+      workspaceId: WS,
+      title: '历史任务',
+      description: '',
+      status: 'todo',
+      priority: 'none',
+      assignee: null,
+      labels: [],
+      createdAt: 1,
+      updatedAt: 4242,
+      source: null,
+      workDir: null,
+      ...over,
+    } as Issue
+  }
+
+  test('viewed / confirm 写入游标、幂等，并保留 status 与 updatedAt', async () => {
+    const d = await makeTempDir('sqlite-issue-cursor')
+    try {
+      const s = await SqliteStore.open({ dataDir: d, fsync: false })
+      await s.insertWorkspace({ executeTemplate: '', reviewTemplate: '', chatTemplate: '', defaultAgentId: null, locale: 'zh', id: WS, name: 'w', createdAt: 1, updatedAt: 1 })
+      await s.insertIssue(
+        makeIssue({ id: 'i-cursor', workspaceId: WS, status: 'in_progress', updatedAt: 4242 }),
+      )
+      await s.insertRun(
+        makeRun({
+          id: 'r-old',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'completed',
+          queuedAt: 100,
+          finishedAt: 150,
+          subject: { type: 'issue', id: 'i-cursor' },
+        }),
+      )
+      await s.insertRun(
+        makeRun({
+          id: 'r-new',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'completed',
+          queuedAt: 200,
+          finishedAt: 250,
+          subject: { type: 'issue', id: 'i-cursor' },
+        }),
+      )
+
+      assert.equal(await s.markIssueResultViewed('i-cursor' as never, 'r-old' as never), null)
+      const seen = await s.markIssueResultViewed('i-cursor' as never, 'r-new' as never)
+      assert.equal(seen?.lastSeenExecuteRunId, 'r-new')
+      assert.equal(seen?.status, 'in_progress')
+      assert.equal(seen?.updatedAt, 4242)
+      assert.equal((await s.getIssue('i-cursor' as never))?.updatedAt, 4242)
+
+      const seenAgain = await s.markIssueResultViewed('i-cursor' as never, 'r-new' as never)
+      assert.equal(seenAgain?.lastSeenExecuteRunId, 'r-new')
+      assert.equal(seenAgain?.updatedAt, 4242)
+
+      const confirmed = await s.confirmIssueResult('i-cursor' as never, 'r-new' as never, 777)
+      assert.equal(confirmed?.lastSeenExecuteRunId, 'r-new')
+      assert.equal(confirmed?.confirmedExecuteRunId, 'r-new')
+      assert.equal(confirmed?.confirmedAt, 777)
+
+      const confirmedAgain = await s.confirmIssueResult(
+        'i-cursor' as never,
+        'r-new' as never,
+        999,
+      )
+      assert.equal(confirmedAgain?.confirmedAt, 777)
+
+      const after = await s.getIssue('i-cursor' as never)
+      assert.equal(after?.status, 'in_progress')
+      assert.equal(after?.updatedAt, 4242)
+      assert.equal(after?.confirmedExecuteRunId, 'r-new')
+      assert.equal(after?.confirmedAt, 777)
+      await s.close()
+    } finally {
+      await cleanup(d)
+    }
+  })
+
+  test('最新 execute 未完成时拒绝确认更早的 completed run', async () => {
+    const d = await makeTempDir('sqlite-issue-cursor-running')
+    try {
+      const s = await SqliteStore.open({ dataDir: d, fsync: false })
+      await s.insertWorkspace({ executeTemplate: '', reviewTemplate: '', chatTemplate: '', defaultAgentId: null, locale: 'zh', id: WS, name: 'w', createdAt: 1, updatedAt: 1 })
+      await s.insertIssue(makeIssue({ id: 'i-running', workspaceId: WS }))
+      await s.insertRun(
+        makeRun({
+          id: 'r-done',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'completed',
+          queuedAt: 100,
+          finishedAt: 150,
+          subject: { type: 'issue', id: 'i-running' },
+        }),
+      )
+      await s.insertRun(
+        makeRun({
+          id: 'r-running',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'running',
+          queuedAt: 200,
+          subject: { type: 'issue', id: 'i-running' },
+        }),
+      )
+
+      assert.equal(await s.markIssueResultViewed('i-running' as never, 'r-done' as never), null)
+      assert.equal(
+        await s.confirmIssueResult('i-running' as never, 'r-done' as never, 100),
+        null,
+      )
+      assert.equal((await s.getIssue('i-running' as never))?.lastSeenExecuteRunId, null)
+      await s.close()
+    } finally {
+      await cleanup(d)
+    }
+  })
+
+  test('启动迁移按最新 completed execute run 写基线，不改变状态与更新时间', async () => {
+    const d = await makeTempDir('sqlite-issue-cursor-migrate')
+    try {
+      const a = await SqliteStore.open({ dataDir: d, fsync: false })
+      await a.insertWorkspace({ executeTemplate: '', reviewTemplate: '', chatTemplate: '', defaultAgentId: null, locale: 'zh', id: WS, name: 'w', createdAt: 1, updatedAt: 1 })
+      await a.insertIssue(
+        legacyIssue('i-legacy-done', { status: 'in_progress', updatedAt: 4242 }),
+      )
+      await a.insertRun(
+        makeRun({
+          id: 'r-done',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'completed',
+          queuedAt: 100,
+          finishedAt: 150,
+          subject: { type: 'issue', id: 'i-legacy-done' },
+        }),
+      )
+      await a.insertRun(
+        makeRun({
+          id: 'r-open',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'running',
+          queuedAt: 200,
+          subject: { type: 'issue', id: 'i-legacy-done' },
+        }),
+      )
+      await a.insertIssue(legacyIssue('i-legacy-none', { status: 'todo', updatedAt: 5555 }))
+      await a.insertRun(
+        makeRun({
+          id: 'r-none',
+          workspaceId: WS,
+          agentId: 'a1',
+          status: 'running',
+          queuedAt: 100,
+          subject: { type: 'issue', id: 'i-legacy-none' },
+        }),
+      )
+      await a.close()
+
+      const b = await SqliteStore.open({ dataDir: d, fsync: false })
+      const done = await b.getIssue('i-legacy-done' as never)
+      assert.equal(done?.lastSeenExecuteRunId, 'r-done')
+      assert.equal(done?.confirmedExecuteRunId, 'r-done')
+      assert.equal(done?.confirmedAt, 150)
+      assert.equal(done?.status, 'in_progress')
+      assert.equal(done?.updatedAt, 4242)
+
+      const none = await b.getIssue('i-legacy-none' as never)
+      assert.equal(none?.lastSeenExecuteRunId, null)
+      assert.equal(none?.confirmedExecuteRunId, null)
+      assert.equal(none?.confirmedAt, null)
+      assert.equal(none?.status, 'todo')
+      assert.equal(none?.updatedAt, 5555)
+      await b.close()
     } finally {
       await cleanup(d)
     }

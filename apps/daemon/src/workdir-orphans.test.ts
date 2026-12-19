@@ -74,6 +74,9 @@ async function makeIssue(): Promise<string> {
     source: null,
     createdAt: Date.now(),
     updatedAt: Date.now(),
+    lastSeenExecuteRunId: null,
+    confirmedExecuteRunId: null,
+    confirmedAt: null,
   } as never)
   return id
 }

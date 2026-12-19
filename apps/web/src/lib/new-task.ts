@@ -1,6 +1,6 @@
 import { api, newRunId, type Agent, type Issue } from './api.ts'
 import type { RemoteLoadResult } from './remote-resource.ts'
-import { loadIssues, loadRuns } from './stores.ts'
+import { loadIssues, loadRuns, loadWorkbench } from './stores.ts'
 
 export type NewTaskTarget =
   | { kind: 'agent'; agent: Agent }
@@ -25,6 +25,7 @@ interface NewTaskDependencies {
   request: NewTaskRequest
   loadIssues: () => Promise<RemoteLoadResult>
   loadRuns: () => Promise<RemoteLoadResult>
+  loadWorkbench: () => Promise<RemoteLoadResult>
   newRunId: () => string
 }
 
@@ -98,7 +99,10 @@ export function createNewTaskCommand(dependencies: NewTaskDependencies) {
         stage: 'start',
         issue,
         error: message(error),
-        warning: await refresh([{ name: 'issues', load: dependencies.loadIssues }]),
+        warning: await refresh([
+          { name: 'issues', load: dependencies.loadIssues },
+          { name: 'workbench', load: dependencies.loadWorkbench },
+        ]),
       }
     }
 
@@ -108,9 +112,16 @@ export function createNewTaskCommand(dependencies: NewTaskDependencies) {
       warning: await refresh([
         { name: 'issues', load: dependencies.loadIssues },
         { name: 'runs', load: dependencies.loadRuns },
+        { name: 'workbench', load: dependencies.loadWorkbench },
       ]),
     }
   }
 }
 
-export const startNewTask = createNewTaskCommand({ request: api, loadIssues, loadRuns, newRunId })
+export const startNewTask = createNewTaskCommand({
+  request: api,
+  loadIssues,
+  loadRuns,
+  loadWorkbench,
+  newRunId,
+})

@@ -411,6 +411,10 @@ export interface Store {
     next: Issue['status'],
     patch?: Partial<Pick<Issue, 'assignee' | 'labels' | 'priority' | 'title' | 'description'>>,
   ): Promise<boolean>
+  /** 把任务结果游标推进到当前最新的 completed execute run；不满足则不写。 */
+  markIssueResultViewed(id: IssueId, runId: RunId): Promise<Issue | null>
+  /** 确认任务最新 completed execute run 的结果；同时推进已读游标。 */
+  confirmIssueResult(id: IssueId, runId: RunId, confirmedAt: number): Promise<Issue | null>
   listComments(issueId: IssueId): Promise<Comment[]>
   insertComment(comment: Comment): Promise<void>
 

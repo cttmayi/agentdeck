@@ -2056,27 +2056,34 @@ const CHECKS = [
   },
   {
     view: '任务',
-    key: 'tasks.boardColumnCount',
-    // ⚠️ 2026-11（S2/S6 重量）：审核与判决退场之后，看板从**三列**变**两列**
-    //    （进行中 / 已结束）——"待处理"那一列的宿主（等审核、等人处理）没有了。
-    //    判据的意图没变（列数要跟你说的那一套一致），数字跟着界面走。
-    label: '★ 看板是**两列**（2026-11：进行中 / 已结束——审核与判决退场之后不再有"待处理"）',
-    ok: (v) => v === 2,
-    show: (v) => `${v} 列`,
-  },
-  {
-    view: '任务',
-    key: 'tasks.boardHasOngoingColumn',
-    label: '★ 「进行中」列在（执行中 + 行动中合并——两者都是平台在动，卡片仍显示具体档）',
+    key: 'tasks.workbenchPresent',
+    label: '★ 看板模式进入智能体工作台（不是旧的列看板）',
     ok: (v) => v === true,
   },
   {
     view: '任务',
-    key: 'tasks.boardColumns',
-    label: '★ 列序是进行中 → 已结束——从左往右越来越接近结束',
-    ok: (v) =>
-      Array.isArray(v) && v.length === 2 && v[0].includes('进行中') && v[1].includes('已结束'),
+    key: 'tasks.workbenchGroups',
+    label: '★ 工作台按「需要你处理 / 进行中 / 已完成」分段，当前夹具进入已完成',
+    ok: (v) => Array.isArray(v) && v.includes('已完成'),
     show: (v) => (Array.isArray(v) ? v.join(' | ') : String(v)),
+  },
+  {
+    view: '任务',
+    key: 'tasks.workbenchCardCount',
+    label: '★ 工作台把任务渲染成卡片（不是旧列看板方块）',
+    ok: (v) => typeof v === 'number' && v > 0,
+  },
+  {
+    view: '任务',
+    key: 'tasks.workbenchSearch',
+    label: '★ 工作台工具条带任务/智能体搜索框',
+    ok: (v) => v === true,
+  },
+  {
+    view: '任务',
+    key: 'tasks.workbenchCardIdentity',
+    label: '★ 卡片有头像、智能体/来源副标题和状态点',
+    ok: (v) => v === true,
   },
   { view: '任务', key: 'tasks.layoutPresent', label: '任务页也是主从（左右两栏都在）', ok: (v) => v === true },
   {
@@ -2334,23 +2341,20 @@ const CHECKS = [
   },
   {
     view: '任务',
-    key: 'style.boardTile',
+    key: 'style.workbenchCard',
     /**
-     * ★ D299：看板方格的**外壳**收进全局 `.card--tile`（使用者拍板"两处都统一"）。
-     *   判据是"收编没顺手改外观"——值必须与收编前逐项相同：`--surface-2` 底、
-     *   透明描边（悬停才亮）、`--radius-sm` 圆角、`--sp-2` 内边距；类名必须带 `card--tile`
-     *   （只写 `card` 就等于回退到"页面卡片"那一档，底会变成透明）。
+     * 工作台卡片是已确认 Demo 的主视觉：白底、1px 线、12px 圆角、15/15/13 内边距。
+     * 判据直接钉住实际计算样式，避免以后只剩功能、视觉又退回普通列表块。
      */
     label:
-      '★★ 看板方格用的是全局 `.card--tile`，外壳值仍是收编前那四个 token（D299）',
+      '★★ 工作台卡片保持 Demo 的白底、描边、12px 圆角和 15/15/13 内边距',
     ok: (v) =>
       !!v &&
-      v.classes.includes('card') &&
-      v.classes.includes('card--tile') &&
-      v.bg === 'rgb(226, 231, 238)' &&
-      v.borderColor === 'rgba(0, 0, 0, 0)' &&
-      v.radius === '4px' &&
-      v.padding === '8px',
+      v.classes.includes('workbench-card') &&
+      v.bg === 'rgb(255, 255, 255)' &&
+      v.borderColor === 'rgb(210, 216, 225)' &&
+      v.radius === '12px' &&
+      v.padding === '15px 15px 13px',
     show: (v) =>
       v === null
         ? 'null'
@@ -6399,16 +6403,27 @@ const CHECKS = [
   },
   {
     view: '语言切换',
-    key: 'lang.boardColumnsInEn',
-    label: '★ 看板**每个**列头都翻（`titleId`），一个中文字都不剩（现在是两列）',
-    ok: (v) => Array.isArray(v) && v.length === 2 && v.join('|') === 'Ongoing|Finished',
+    key: 'lang.workbenchGroupsInEn',
+    label: '★ 工作台分组标题翻成英文，一个中文字都不剩',
+    ok: (v) =>
+      Array.isArray(v) &&
+      v.includes('Completed') &&
+      v.every((s) => s.length > 0 && !/[\u4e00-\u9fff]/.test(s)),
   },
   {
     view: '语言切换',
-    key: 'lang.boardHintsInEn',
-    label: '★ 列说明也翻（`hintId`）',
+    key: 'lang.workbenchFiltersInEn',
+    label: '★ 工作台状态筛选翻成英文',
     ok: (v) =>
-      Array.isArray(v) && v.length === 2 && v.every((s) => s.length > 0 && !/[\u4e00-\u9fff]/.test(s)),
+      Array.isArray(v) &&
+      v.includes('All') &&
+      v.every((s) => s.length > 0 && !/[\u4e00-\u9fff]/.test(s)),
+  },
+  {
+    view: '语言切换',
+    key: 'lang.workbenchSearchInEn',
+    label: '★ 工作台搜索框占位文案翻成英文',
+    ok: (v) => v === 'Search tasks or agents',
   },
   {
     view: '语言切换',

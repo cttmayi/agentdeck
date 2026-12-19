@@ -278,14 +278,38 @@ test('★★★ 编排任务那一屏只有运行画面一个栏头（D286）：
     /<WorkflowRunView[\s\S]{0,200}embedded[\s\S]{0,400}backToList=/,
     '嵌入形态要自己画窄屏的「返回列表」（外层栏头没了）',
   )
-  // 两颗任务动作必须在交给运行画面的 snippet 里，而不是留在任务页栏头里
-  const snippet = /\{#snippet actions\(\)\}([\s\S]*?)\{\/snippet\}/.exec(text)?.[1] ?? ''
-  assert.match(snippet, /data-task-delete/, '「删除任务」要放进运行画面的 actions 片段')
+  // 两颗任务动作必须在交给运行画面的 snippet 里，而不是留在任务页栏头里。
+  // 工作台入口复用了 `workbenchTaskActions`，所以判据要跟随 `{@render ...()}`，
+  // 否则新增一个委托入口就会让这条护栏误报、或漏掉真正没有删除动作的入口。
+  const snippets = new Map<string, string>()
+  for (const match of text.matchAll(/\{#snippet\s+(\w+)\(\)\}([\s\S]*?)\{\/snippet\}/g)) {
+    snippets.set(match[1] ?? '', match[2] ?? '')
+  }
+  const expandSnippet = (body: string): string => {
+    let expanded = body
+    for (let depth = 0; depth < 4; depth += 1) {
+      const next = expanded.replace(/\{@render\s+(\w+)\(\)\}/g, (whole, name: string) => {
+        return snippets.get(name) ?? whole
+      })
+      if (next === expanded) break
+      expanded = next
+    }
+    return expanded
+  }
+  const actionsSnippets = [...text.matchAll(/\{#snippet actions\(\)\}([\s\S]*?)\{\/snippet\}/g)].map(
+    (match) => expandSnippet(match[1] ?? ''),
+  )
+  assert.ok(actionsSnippets.length > 0, '运行画面需要传入 actions 片段')
+  for (const snippet of actionsSnippets) {
+    assert.match(snippet, /data-task-delete/, '「删除任务」要放进每个运行画面的 actions 片段')
+  }
   /*
    * ⚠️ D333：「沉淀技能」那一颗随沉淀退场删了，这一屏的 actions 片段只剩「删除任务」。
    *   判据从"两颗都在"改成"沉淀那颗**真的没了**"——否则删掉按钮而测试还绿，等于没人管。
    */
-  assert.ok(!snippet.includes('goCrystallize'), '「沉淀技能」入口必须已随沉淀退场')
+  for (const snippet of actionsSnippets) {
+    assert.ok(!snippet.includes('goCrystallize'), '「沉淀技能」入口必须已随沉淀退场')
+  }
 })
 
 test('★★ 填充档不许当边框线：`--surface-2` 只用来填背景（胶囊描边是唯一例外）', () => {

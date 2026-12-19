@@ -13,6 +13,9 @@ const issue: Issue = {
   createdAt: 1,
   updatedAt: 1,
   source: null,
+  lastSeenExecuteRunId: null,
+  confirmedExecuteRunId: null,
+  confirmedAt: null,
 }
 
 const agent: Agent = {
@@ -47,6 +50,10 @@ function setup(options: { createError?: Error; startError?: Error } = {}) {
       refreshes.push('runs')
       return { ok: true }
     },
+    loadWorkbench: async () => {
+      refreshes.push('workbench')
+      return { ok: true }
+    },
     newRunId: () => 'r1',
   })
   return { start, calls, refreshes }
@@ -79,7 +86,7 @@ describe('new task command owns create and start', () => {
 
     assert.equal(result.ok, true)
     assert.deepEqual(calls, ['POST /api/issues', 'POST /api/issues/i1/run-workflow'])
-    assert.deepEqual(refreshes, ['issues', 'runs'])
+    assert.deepEqual(refreshes, ['issues', 'runs', 'workbench'])
   })
 
   test('start failure returns the created issue and refreshes the task list', async () => {
@@ -94,6 +101,6 @@ describe('new task command owns create and start', () => {
       warning: null,
     })
     assert.deepEqual(calls, ['POST /api/issues', 'POST /api/issues/i1/runs'])
-    assert.deepEqual(refreshes, ['issues'])
+    assert.deepEqual(refreshes, ['issues', 'workbench'])
   })
 })

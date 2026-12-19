@@ -235,6 +235,21 @@ export interface Issue {
     | { kind: 'schedule'; scheduleId: string; scheduleName: string }
     | { kind: 'workflow'; workflowId: string; workflowName: string }
     | null
+  lastSeenExecuteRunId: string | null
+  confirmedExecuteRunId: string | null
+  confirmedAt: number | null
+}
+
+/** 任务工作台的一张卡片：服务端已经把最新执行与短结果算好。 */
+export interface TaskWorkbenchItem {
+  issue: Issue
+  latestExecuteRun: RunSummary | null
+  executeRunCount: number
+  preview: string | null
+}
+
+export interface TaskWorkbenchResponse {
+  items: TaskWorkbenchItem[]
 }
 
 // ─────────────────────────────────────────────────────────────

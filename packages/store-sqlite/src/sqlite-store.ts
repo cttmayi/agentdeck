@@ -8,6 +8,9 @@ import {
   type ConversationRunSummary,
   type ExclusiveSkillOwner,
   type IssueQuery,
+  type IssueResultAction,
+  latestCompletedExecuteRunForIssue,
+  nextIssueResultCursor,
   type Page,
   type RunPatch,
   type RunQuery,
@@ -890,6 +893,7 @@ export class SqliteStore implements Store {
         store.#named('metaPut').run(FORMAT_VERSION_KEY, String(SQLITE_STORE_FORMAT_VERSION))
       }
       await store.#migrateConversationSeenBaseline()
+      store.#migrateIssueResultBaseline()
       return store
     } catch (err) {
       /**
@@ -944,6 +948,42 @@ export class SqliteStore implements Store {
         this.#putEntity('conversation', conversation.id as string, conversation.workspaceId, {
           ...conversation,
           lastSeenTerminalTurnId: summaries.get(conversation.id)?.latestTerminalTurnId ?? null,
+        })
+      }
+    }
+  }
+
+  /**
+   * 缺少结果游标的是工作台功能上线前的历史任务；加载时按「最新 completed execute run」
+   * 写入基线，避免一升级就把所有历史结果标成未读。只初始化三个字段全缺的记录。
+   */
+  #migrateIssueResultBaseline(): void {
+    const runs = (this.#named('runsAll').all() as { json: string }[]).map(
+      (row) => JSON.parse(row.json) as Run,
+    )
+    const workspaceIds = this.#named('workspaceIds').all() as { id: string }[]
+    for (const workspaceRow of workspaceIds) {
+      const workspaceId = workspaceRow.id as WorkspaceId
+      const issues = (
+        this.#named('issueList').all({
+          1: workspaceId as string,
+          2: null,
+          3: null,
+          4: '',
+        }) as { json: string }[]
+      ).map((row) => JSON.parse(row.json) as Issue)
+      const workspaceRuns = runs.filter((run) => run.workspaceId === workspaceId)
+      for (const issue of issues) {
+        const hasSeen = Object.prototype.hasOwnProperty.call(issue, 'lastSeenExecuteRunId')
+        const hasConfirmed = Object.prototype.hasOwnProperty.call(issue, 'confirmedExecuteRunId')
+        const hasConfirmedAt = Object.prototype.hasOwnProperty.call(issue, 'confirmedAt')
+        if (hasSeen || hasConfirmed || hasConfirmedAt) continue
+        const latest = latestCompletedExecuteRunForIssue(issue.id, workspaceRuns)
+        this.#putEntity('issue', issue.id as string, issue.workspaceId, {
+          ...issue,
+          lastSeenExecuteRunId: latest?.id ?? null,
+          confirmedExecuteRunId: latest?.id ?? null,
+          confirmedAt: latest ? (latest.finishedAt ?? issue.updatedAt) : null,
         })
       }
     }
@@ -1320,6 +1360,44 @@ export class SqliteStore implements Store {
       status: next,
       updatedAt: Date.now(),
     })
+  }
+
+  async markIssueResultViewed(id: IssueId, runId: RunId): Promise<Issue | null> {
+    return this.#updateIssueResultCursor(id, runId, 'viewed', 0)
+  }
+
+  async confirmIssueResult(
+    id: IssueId,
+    runId: RunId,
+    confirmedAt: number,
+  ): Promise<Issue | null> {
+    return this.#updateIssueResultCursor(id, runId, 'confirm', confirmedAt)
+  }
+
+  #updateIssueResultCursor(
+    id: IssueId,
+    runId: RunId,
+    action: IssueResultAction,
+    confirmedAt: number,
+  ): Issue | null {
+    const current = this.#getEntity<Issue>('issue', id as string)
+    if (!current) return null
+    const runs = (this.#named('runsAll').all() as { json: string }[]).map(
+      (row) => JSON.parse(row.json) as Run,
+    )
+    const patch = nextIssueResultCursor(current, runs, runId, action, confirmedAt)
+    if (!patch) return null
+    const unchanged =
+      current.lastSeenExecuteRunId === patch.lastSeenExecuteRunId &&
+      current.confirmedExecuteRunId === patch.confirmedExecuteRunId &&
+      current.confirmedAt === patch.confirmedAt
+    if (!unchanged) {
+      this.#putEntity('issue', current.id as string, current.workspaceId, {
+        ...current,
+        ...patch,
+      })
+    }
+    return unchanged ? current : { ...current, ...patch }
   }
 
   async listComments(issueId: IssueId): Promise<Comment[]> {

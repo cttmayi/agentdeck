@@ -179,8 +179,12 @@ export function runsForIssue(
   // 同刻的两条（同一毫秒内入队是可能的）用 runId 兜底：排序必须**稳定**，
   // 否则每次渲染顺序都可能变，看起来像"记录在跳"。
   const byTime = (a: RunSummary, b: RunSummary): number =>
-    a.queuedAt - b.queuedAt || a.runId.localeCompare(b.runId)
+    a.queuedAt - b.queuedAt || compareIdsAscii(a.runId, b.runId)
   return [...executes].sort(byTime)
+}
+
+function compareIdsAscii(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
 }
 
 /*
@@ -270,7 +274,7 @@ function deriveStage(issueId: string, allRuns: readonly RunSummary[]): StageInfo
     .filter(
       (r) => r.kind === 'execute' && r.subject?.type === 'issue' && r.subject.id === issueId,
     )
-    .sort((a, b) => b.queuedAt - a.queuedAt)
+    .sort((a, b) => b.queuedAt - a.queuedAt || compareIdsAscii(b.runId, a.runId))
 
   const latest = executes[0] ?? null
   if (!latest) {

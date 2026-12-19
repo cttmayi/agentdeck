@@ -171,6 +171,9 @@ export function makeIssue(over: Omit<Partial<Issue>, 'id'> & { id: string }): Is
     source: null,
     // ⚠️ D496：`null` = 老记录（目录按 id 推导）。夹具不建目录，所以默认是这个。
     workDir: null,
+    lastSeenExecuteRunId: null,
+    confirmedExecuteRunId: null,
+    confirmedAt: null,
     ...over,
     id: issueId(over.id),
   }

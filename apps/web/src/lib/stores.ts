@@ -23,6 +23,8 @@ import {
   type Skill,
   type TemplateBlock,
   type TemplateKit,
+  type TaskWorkbenchItem,
+  type TaskWorkbenchResponse,
 } from './api.ts'
 import type { SyncStatus } from './sync.ts'
 import { setLocaleFromIdentity } from './i18n.ts'
@@ -47,6 +49,12 @@ import { latestTerminalTurnId } from './chat.ts'
  */
 
 export const identity = writable<Identity | null>(null)
+/** 这个前端与旧 daemon 的能力边界：没有标志时不给工作台入口，也不发请求。 */
+export const ISSUE_WORKBENCH_CAPABILITY = 'issue-workbench'
+export const issueWorkbenchSupported = derived(
+  identity,
+  (current) => current?.capabilities?.includes(ISSUE_WORKBENCH_CAPABILITY) === true,
+)
 
 const issuesResource = createRemoteResource<Issue[]>(
   [],
@@ -109,6 +117,23 @@ const runsResource = createRemoteResource<RunSummary[]>(
 export const runsState = runsResource.state
 export const runs: Readable<RunSummary[]> = derived(runsState, (state) => state.data)
 export const loadRuns = runsResource.load
+
+const workbenchResource = createRemoteResource<TaskWorkbenchItem[]>(
+  [],
+  async () => {
+    if (!get(issueWorkbenchSupported)) return []
+    return (await api<TaskWorkbenchResponse>('/api/task-workbench')).items ?? []
+  },
+)
+export const workbenchState = workbenchResource.state
+export const workbench: Readable<TaskWorkbenchItem[]> = derived(
+  workbenchState,
+  (state) => state.data,
+)
+export async function loadWorkbench(): Promise<RemoteLoadResult> {
+  if (!get(issueWorkbenchSupported)) return { ok: true }
+  return workbenchResource.load()
+}
 
 // ══════════════════════════════════════════════════════════════════
 // 聊天（闭环的旁路）
@@ -598,7 +623,7 @@ export async function deleteConversation(id: string): Promise<void> {
  */
 export async function deleteTask(id: string): Promise<void> {
   await api(`/api/issues/${id}`, { method: 'DELETE' })
-  await Promise.all([loadIssues(), loadRuns()])
+  await Promise.all([loadIssues(), loadRuns(), loadWorkbench()])
 }
 
 export const loadInbox = (): Promise<RemoteLoadResult> =>

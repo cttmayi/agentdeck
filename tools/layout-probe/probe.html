@@ -3618,11 +3618,7 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           await until(() => d().querySelectorAll('.list-pane .task-row').length > 0)
         }
 
-        // ── 看板：三列（2026-11 使用者精简拍板）──
-        //
-        //   ★ 2026-11（使用者："太多了，精简一下，同步看板也精简"）：六列并三列
-        //   （进行中 / 待处理 / 已结束）。列合并的是**粗分组**，卡片仍显示具体
-        //   档（`term.stage.*` 短标签），所以"行动中/待人工/已放弃"依然看得见。
+        // ── 工作台（任务页看板模式）──
         //
         //   ⚠️ 放在本视图**最后**：切看板会让列表重新渲染，前面那些"抓住元素
         //      再点"的断言会拿到已脱离文档的旧节点而失败（实测踩到过）。
@@ -3632,28 +3628,32 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
         facts['tasks.boardButtonFound'] = !!toBoard
         if (toBoard) {
           click(toBoard)
-          await until(() => d().querySelectorAll('.column').length > 0)
-          facts['tasks.boardColumnCount'] = d().querySelectorAll('.column').length
-          facts['tasks.boardHasOngoingColumn'] = [...d().querySelectorAll('.column-label')].some((h) =>
-            (h.textContent ?? '').includes('进行中'),
-          )
-          facts['tasks.boardColumns'] = [...d().querySelectorAll('.column-label')].map((h) =>
-            (h.textContent ?? '').trim().split('\n')[0].trim(),
+          await until(() => d().querySelectorAll('.workbench-group').length > 0, 40)
+          const workbench = d().querySelector('.task-workbench')
+          const cards = [...d().querySelectorAll('.workbench-card')]
+          facts['tasks.workbenchPresent'] = !!workbench
+          facts['tasks.workbenchGroups'] = [
+            ...d().querySelectorAll('.workbench-group-title > span:first-child'),
+          ].map((h) => text(h).trim())
+          facts['tasks.workbenchCardCount'] = cards.length
+          facts['tasks.workbenchSearch'] = !!d().querySelector('.workbench-search input')
+          facts['tasks.workbenchCardIdentity'] = cards.some(
+            (card) =>
+              !!card.querySelector('.workbench-avatar') &&
+              !!card.querySelector('.workbench-card-person strong') &&
+              !!card.querySelector('.workbench-card-person span') &&
+              !!card.querySelector('.workbench-status-dot'),
           )
         }
         /*
-         * ★ D299：**页面卡片的外壳只有 app.css 一份**（使用者拍板"收进全局族，两处都统一"）。
-         *   这一节量**看板里的小方块**（`<button class="card card--tile">`）：
-         *   量的不是"好看不好看"，而是"它的外壳值还是原来那四个 token"——
-         *   收编最怕的是"顺手把一档外观也改了"，所以值要和收编前**逐项相同**
-         *   （`--surface-2` 底 / 透明描边 / `--radius-sm` 圆角 / `--sp-2` 内边距）。
+         * 工作台卡片是 Demo 的主视觉，这里量实际计算样式，避免返回普通按钮块。
          */
-        facts['style.boardTile'] = (() => {
-          const tile = d().querySelector('.board .card') ?? null
+        facts['style.workbenchCard'] = (() => {
+          const tile = d().querySelector('.workbench-card') ?? null
           if (!tile) return null
           const c = cs(tile)
           return {
-            /** 类名 token（收编后必须带 `card--tile`——它是全局族里的"看板档"） */
+            /** 类名 token（必须仍是工作台卡片本体） */
             classes: (tile.getAttribute('class') ?? '').split(/\s+/).filter(Boolean),
             /** CSS 变量的**真实取值**（`var()` 在浏览器里已经解析成具体颜色） */
             bg: c.backgroundColor,
@@ -8264,16 +8264,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           )
                     if (toBoardEn) {
             click(toBoardEn)
-            await until(() => d().querySelectorAll('.column').length > 0, 40)
-            // `h4` 里是「标题 + 计数 + 说明」三段，只取**标题**那一段：读整个 `h4`
-            // 会得到 "Executing 2 the agent is working"（`text()` 会把换行压成空格，
-            // 所以按 `\n` 切那一版是错的——第一次跑就是这么红的）。
-            facts['lang.boardColumnsInEn'] = [...d().querySelectorAll('.column-label')].map((h) =>
-              (h.querySelector('span')?.firstChild?.textContent ?? '').trim(),
+            await until(() => d().querySelectorAll('.workbench-group').length > 0, 40)
+            facts['lang.workbenchGroupsInEn'] = [
+              ...d().querySelectorAll('.workbench-group-title > span:first-child'),
+            ].map((h) => text(h).trim())
+            facts['lang.workbenchFiltersInEn'] = [
+              ...d().querySelectorAll('.workbench-filter'),
+            ].map((button) =>
+              ([...button.childNodes]
+                .map((node) => node.textContent?.trim() ?? '')
+                .find((value) => value !== '') ?? ''),
             )
-            facts['lang.boardHintsInEn'] = [...d().querySelectorAll('.col-hint')].map((h) =>
-              text(h),
-            )
+            facts['lang.workbenchSearchInEn'] =
+              d().querySelector('.workbench-search input')?.getAttribute('placeholder') ?? ''
             // ★ 切回列表再走：视图模式**存在 localStorage 里**，留在看板会让下一次
             //   （或同一轮后面的）断言去 `.list-pane .task-row` 上抓不到任何东西。
             const backToList = [...d().querySelectorAll('button')].find(

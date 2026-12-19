@@ -17,6 +17,21 @@ import {
 import type { Store } from '../ports/store.ts'
 import { checksumOf } from './export.ts'
 
+function normalizeImportedIssue(issue: Issue): Issue {
+  return {
+    ...issue,
+    lastSeenExecuteRunId: Object.prototype.hasOwnProperty.call(issue, 'lastSeenExecuteRunId')
+      ? issue.lastSeenExecuteRunId
+      : null,
+    confirmedExecuteRunId: Object.prototype.hasOwnProperty.call(issue, 'confirmedExecuteRunId')
+      ? issue.confirmedExecuteRunId
+      : null,
+    confirmedAt: Object.prototype.hasOwnProperty.call(issue, 'confirmedAt')
+      ? issue.confirmedAt
+      : null,
+  }
+}
+
 /**
  * 数据快照的导出与导入（FR-STOR-05）。
  *
@@ -343,7 +358,7 @@ export async function importData(
       key: 'issues',
       rows: doc.data.issues,
       get: (id) => store.getIssue(id as Issue['id']),
-      put: (row) => store.insertIssue(row),
+      put: (row) => store.insertIssue(normalizeImportedIssue(row)),
     },
     {
       key: 'runs',

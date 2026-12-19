@@ -572,6 +572,14 @@ export const Capability = {
    *   普通消息的行为与本功能不存在时**完全一致**。
    */
   SlashCommands: 'slash-commands',
+
+  /**
+   * `GET /api/task-workbench` 与任务结果游标路由存在。
+   *
+   * 旧 daemon 上这些路径是 404；界面只在标志存在时改用工作台，否则保持原看板，
+   * 也不发工作台请求。
+   */
+  IssueWorkbench: 'issue-workbench',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

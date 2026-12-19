@@ -960,6 +960,12 @@ export const Issue = z.object({
    *    优先级高于这里——那是"这一次换个地方干"，不是改这个任务的家。
    */
   workDir: z.string().nullable().default(null),
+  /** 最近一次已读的 completed execute run（工作台已读游标）。 */
+  lastSeenExecuteRunId: RunId.nullable().default(null),
+  /** 最近一次被使用者确认完成的结果 run（工作台完成游标）。 */
+  confirmedExecuteRunId: RunId.nullable().default(null),
+  /** 首次确认完成的时间；重复确认不覆盖。 */
+  confirmedAt: EpochMs.nullable().default(null),
 })
 export type Issue = z.infer<typeof Issue>
 

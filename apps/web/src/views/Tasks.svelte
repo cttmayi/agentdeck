@@ -1,20 +1,25 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import ListGroupHead from '../components/ListGroupHead.svelte'
   import { defaultGroupOpen, RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
   import ListRow from '../components/ListRow.svelte'
   import MainArea from '../components/MainArea.svelte'
-  import { readApi } from '../lib/api.ts'
+  import { readApi, type Issue } from '../lib/api.ts'
+  import type { WebTextId } from '@agentdeck/i18n'
   import { paneResize } from '../lib/pane-resize.ts'
   import {
     agents,
     identity,
+    issueWorkbenchSupported,
     issues,
     issuesState,
     loadIssues,
     loadRuns,
+    loadWorkbench,
     runs,
+    workbench,
+    workbenchState,
     deleteTask,
     loadSkills,
   } from '../lib/stores.ts'
@@ -35,7 +40,24 @@
   } from '../lib/pipeline.ts'
   import { groupTasks } from '../lib/task-groups.ts'
   import { workflowRunList as workflowRuns, loadWorkflowRuns } from '../lib/workflows.ts'
-  import { cancelRun, followUpTask, setIssueAbandoned } from '../lib/tasks.ts'
+  import {
+    cancelRun,
+    confirmResult,
+    followUpTask,
+    markResultViewed,
+    setIssueAbandoned,
+  } from '../lib/tasks.ts'
+  import {
+    buildTaskWorkbenchView,
+    deriveTaskWorkbenchTasks,
+    nextAttentionTask,
+    DEFAULT_TASK_WORKBENCH_TIME_RANGE,
+    type TaskWorkbenchFilter,
+    type TaskWorkbenchGroupKey,
+    type TaskWorkbenchStatus,
+    type TaskWorkbenchTask,
+    type TaskWorkbenchTimeRange,
+  } from '../lib/task-workbench.ts'
   import { t, tx } from '../lib/i18n.ts'
   import NewTaskForm from '../components/NewTaskForm.svelte'
   import WorkDirTree from '../components/WorkDirTree.svelte'
@@ -242,6 +264,7 @@
    */
   $: if ($creating && mode !== 'list') {
     mode = 'list'
+    workbenchDetailId = null
     localStorage.setItem(VIEW_KEY, 'list')
   }
 
@@ -251,7 +274,7 @@
     // ★ 编排任务（2026-11 再改）：**不跳转**——点开就在任务页主区显示运行画面
     //   （步骤链 + 日志 + 工作目录树）。编排任务不是"一条 run 的任务"，
     //   是"一串步骤"；细节 = 运行画面，直接嵌在详情区。
-    if ($issues.find((i) => i.id === id)?.source?.kind === 'workflow') {
+    if (issueById(id)?.source?.kind === 'workflow') {
       await loadWorkflowRuns()
     }
     selectedIssueId.set(id)
@@ -270,6 +293,7 @@
     //   返回，点它一点反应都没有，而使用者那时正想回去）。
     if (mode === next && !$creating) return
     if ($creating && !(await leaveCreate())) return
+    if (workbenchDetailId !== null) workbenchDetailId = null
     mode = next
     localStorage.setItem(VIEW_KEY, next)
   }
@@ -361,7 +385,18 @@
     return col.ids.includes(stageOf(i, $runs).stage)
   })
 
-  $: selected = $issues.find((i) => i.id === $selectedIssueId) ?? null
+  function issueById(id: string): Issue | null {
+    return (
+      $workbench.find((item) => item.issue.id === id)?.issue ??
+      $issues.find((issue) => issue.id === id) ??
+      null
+    )
+  }
+
+  $: selected =
+    $workbench.find((item) => item.issue.id === $selectedIssueId)?.issue ??
+    $issues.find((issue) => issue.id === $selectedIssueId) ??
+    null
   /** 选中任务是编排任务时，它的编排 run（详情区显示运行画面，不切视图）。 */
   $: wfRunForSelected = selected ? $workflowRuns.find((r) => r.issueId === selected.id) ?? null : null
   // ⚠️ 不能只按 `subject.id === issue.id` 过滤：**review run 的 subject 是那条
@@ -369,6 +404,199 @@
   //   表现就是"看板说已审查完成，点进来却看不到审查结论"。
   //   归属规则与看板共用同一个纯函数（见 lib/pipeline.ts）。
   $: issueRuns = selected ? runsForIssue(selected.id, $runs) : []
+
+  const WORKBENCH_FILTERS: readonly TaskWorkbenchFilter[] = [
+    'all',
+    'running',
+    'unread',
+    'review',
+    'failed',
+    'done',
+  ]
+  const WORKBENCH_TIME_RANGES: readonly TaskWorkbenchTimeRange[] = ['today', '7d', 'all']
+  const workbenchGroupTitleIds: Record<TaskWorkbenchGroupKey, WebTextId> = {
+    attention: 'tasks.workbenchGroupAttention',
+    active: 'tasks.workbenchGroupActive',
+    completed: 'tasks.workbenchGroupCompleted',
+  }
+
+  let workbenchDetailId: string | null = null
+  let workbenchFilter: TaskWorkbenchFilter = 'all'
+  let workbenchTimeRange: TaskWorkbenchTimeRange = DEFAULT_TASK_WORKBENCH_TIME_RANGE
+  let workbenchSearch = ''
+  let workbenchScrollEl: HTMLElement | null = null
+  let workbenchScrollTop = 0
+  let doneCollapsed: boolean | null = null
+  let confirming: 'done' | 'next' | null = null
+  let resultError = ''
+  const viewedInFlight = new Map<string, Promise<unknown>>()
+
+  function resultViewKey(issueId: string, runId: string): string {
+    return `${issueId}\u0000${runId}`
+  }
+
+  function ensureWorkbenchResultViewed(issueId: string, runId: string): void {
+    const key = resultViewKey(issueId, runId)
+    if (viewedInFlight.has(key)) return
+    let request: Promise<unknown>
+    request = markResultViewed(issueId, runId)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (viewedInFlight.get(key) === request) viewedInFlight.delete(key)
+      })
+    viewedInFlight.set(key, request)
+  }
+
+  async function waitForPendingViewed(issueId: string, runId: string): Promise<void> {
+    await viewedInFlight.get(resultViewKey(issueId, runId))
+  }
+
+  $: agentNameById = new Map($agents.map((agent) => [agent.id, agent.name] as const))
+  $: workbenchTasks = deriveTaskWorkbenchTasks($workbench)
+  $: workbenchBaseView = buildTaskWorkbenchView({
+    items: $workbench,
+    filter: workbenchFilter,
+    timeRange: workbenchTimeRange,
+    search: workbenchSearch,
+    now: nowMs,
+    doneCollapsed: true,
+    agentNames: agentNameById,
+  })
+  $: effectiveDoneCollapsed =
+    doneCollapsed ??
+    !(
+      workbenchBaseView.groups.length === 1 &&
+      workbenchBaseView.groups[0]?.key === 'completed'
+    )
+  $: workbenchView = buildTaskWorkbenchView({
+    items: $workbench,
+    filter: workbenchFilter,
+    timeRange: workbenchTimeRange,
+    search: workbenchSearch,
+    now: nowMs,
+    doneCollapsed: effectiveDoneCollapsed,
+    agentNames: agentNameById,
+  })
+  $: workbenchDetailTask =
+    workbenchDetailId === null
+      ? null
+      : workbenchTasks.find((task) => task.issue.id === workbenchDetailId) ?? null
+  $: workbenchCanConfirm =
+    workbenchDetailTask !== null &&
+    (workbenchDetailTask.status === 'unread' || workbenchDetailTask.status === 'review') &&
+    workbenchDetailTask.latestExecuteRun?.status === 'completed'
+  $: workbenchNext =
+    workbenchDetailTask === null
+      ? null
+      : nextAttentionTask(workbenchView.visibleTasks, workbenchDetailTask.issue.id)
+
+  $: if (
+    workbenchDetailId !== null &&
+    workbenchDetailTask?.status === 'unread' &&
+    workbenchDetailTask.latestExecuteRun?.status === 'completed'
+  ) {
+    ensureWorkbenchResultViewed(workbenchDetailId, workbenchDetailTask.latestExecuteRun.runId)
+  }
+
+  $: workbenchStatusLabels = {
+    unread: $t('tasks.workbenchStatusUnread'),
+    review: $t('tasks.workbenchStatusReview'),
+    failed: $t('tasks.runFailed'),
+    running: $t('tasks.workbenchStatusRunning'),
+    queued: $t('term.runStatus.queued'),
+    done: $t('tasks.workbenchStatusDone'),
+    abandoned: $t('tasks.workbenchStatusAbandoned'),
+  } as Record<TaskWorkbenchStatus, string>
+
+  $: workbenchPreviewFallbacks = {
+    unread: $t('tasks.workbenchPreviewUnread'),
+    review: $t('tasks.workbenchPreviewReview'),
+    failed: $t('tasks.runFailed'),
+    running: $t('tasks.workbenchPreviewRunning'),
+    queued: $t('tasks.workbenchPreviewWaiting'),
+    done: $t('tasks.workbenchPreviewDone'),
+    abandoned: $t('tasks.workbenchPreviewAbandoned'),
+  } as Record<TaskWorkbenchStatus, string>
+
+  $: workbenchFilterLabels = {
+    all: $t('tasks.filterAll'),
+    running: $t('tasks.workbenchFilterRunning'),
+    unread: $t('tasks.workbenchFilterUnread'),
+    review: $t('tasks.workbenchFilterReview'),
+    failed: $t('tasks.workbenchFilterFailed'),
+    done: $t('tasks.workbenchFilterDone'),
+  } as Record<TaskWorkbenchFilter, string>
+
+  $: workbenchTimeLabels = {
+    today: $t('tasks.workbenchTimeToday'),
+    '7d': $t('tasks.workbenchTime7d'),
+    all: $t('tasks.workbenchTimeAll'),
+  } as Record<TaskWorkbenchTimeRange, string>
+
+  $: workbenchSourceTexts = {
+    manual: $t('tasks.workbenchSourceManual'),
+    schedule: $t('tasks.sourceSchedule'),
+    workflow: $t('tasks.sourceWorkflow'),
+    api: $t('tasks.sourceApi'),
+    chat: $t('tasks.sourceChat'),
+    mention: $t('tasks.sourceMention'),
+  }
+
+  const WORKBENCH_AVATAR_TONES = ['accent', 'good', 'warn', 'review', 'bad', 'neutral'] as const
+
+  function workbenchAgentId(task: TaskWorkbenchTask): string | null {
+    return task.issue.assignee?.id ?? task.latestExecuteRun?.agentId ?? null
+  }
+
+  function workbenchAgentLabel(task: TaskWorkbenchTask): string {
+    return agentName(workbenchAgentId(task))
+  }
+
+  function workbenchInitial(task: TaskWorkbenchTask): string {
+    if (workbenchAgentId(task) === null) return '·'
+    return Array.from(workbenchAgentLabel(task).trim())[0] ?? '·'
+  }
+
+  function workbenchAvatarTone(task: TaskWorkbenchTask): (typeof WORKBENCH_AVATAR_TONES)[number] {
+    const key = workbenchAgentId(task) ?? workbenchAgentLabel(task)
+    let hash = 0
+    for (let index = 0; index < key.length; index += 1) {
+      hash = (hash * 31 + key.charCodeAt(index)) >>> 0
+    }
+    return WORKBENCH_AVATAR_TONES[hash % WORKBENCH_AVATAR_TONES.length]!
+  }
+
+  function workbenchSourceLabel(
+    task: TaskWorkbenchTask,
+    labels: {
+      manual: string
+      schedule: string
+      workflow: string
+      api: string
+      chat: string
+      mention: string
+    },
+  ): string {
+    if (task.issue.source?.kind === 'schedule') return labels.schedule
+    if (task.issue.source?.kind === 'workflow') return labels.workflow
+    switch (task.latestExecuteRun?.trigger) {
+      case 'schedule':
+        return labels.schedule
+      case 'workflow':
+        return labels.workflow
+      case 'api':
+        return labels.api
+      case 'chat':
+        return labels.chat
+      case 'mention':
+        return labels.mention
+      default:
+        return labels.manual
+    }
+  }
 
   function agentName(id: string | null): string {
     if (!id) return tx('tasks.unassigned')
@@ -388,13 +616,14 @@
   $: runningExecute = hasRunningExecute(issueRuns)
   $: lastExecuteRun = issueRuns.filter((run) => run.kind === 'execute').at(-1) ?? null
 
-  let activeTaskId: string | null = null
+    let activeTaskId: string | null = null
   $: if (($selectedIssueId ?? null) !== activeTaskId) {
     activeTaskId = $selectedIssueId ?? null
     messageInput = ''
     sendError = ''
     runError = ''
     decideError = ''
+    resultError = ''
     filesTick = 0
   }
 
@@ -544,8 +773,13 @@
     )
       return
     try {
+      const wasWorkbenchDetail = workbenchDetailId === id
       await deleteTask(id)
       if ($selectedIssueId === id) selectedIssueId.set(null)
+      if (wasWorkbenchDetail) {
+        workbenchDetailId = null
+        void restoreWorkbenchScroll()
+      }
       showToast($t('tasks.deleted'))
     } catch (err) {
       decideError = err instanceof Error ? err.message : String(err)
@@ -561,11 +795,85 @@
    */
   function selectFromBoard(issueId: string): void {
     // 编排任务（2026-11 再改）：看板点开同样不跳转——主区显示运行画面
-    if ($issues.find((i) => i.id === issueId)?.source?.kind === 'workflow') {
+    if (issueById(issueId)?.source?.kind === 'workflow') {
       void loadWorkflowRuns()
     }
     setMode('list')
     selectedIssueId.set(issueId)
+  }
+
+  function resetWorkbenchScroll(): void {
+    workbenchScrollTop = 0
+    if (workbenchScrollEl) workbenchScrollEl.scrollTop = 0
+  }
+
+  function captureWorkbenchScroll(): void {
+    if (workbenchScrollEl) workbenchScrollTop = workbenchScrollEl.scrollTop
+  }
+
+  async function restoreWorkbenchScroll(): Promise<void> {
+    await tick()
+    if (workbenchScrollEl) workbenchScrollEl.scrollTop = workbenchScrollTop
+  }
+
+  function setWorkbenchFilter(next: TaskWorkbenchFilter): void {
+    if (workbenchFilter === next) return
+    workbenchFilter = next
+    resetWorkbenchScroll()
+  }
+
+  function setWorkbenchTimeRange(next: TaskWorkbenchTimeRange): void {
+    if (workbenchTimeRange === next) return
+    workbenchTimeRange = next
+    resetWorkbenchScroll()
+  }
+
+  function setWorkbenchSearch(next: string): void {
+    workbenchSearch = next
+    resetWorkbenchScroll()
+  }
+
+  async function openWorkbenchTask(issueId: string): Promise<void> {
+    const issue = issueById(issueId)
+    if (!issue) return
+    captureWorkbenchScroll()
+    if (issue.source?.kind === 'workflow') await loadWorkflowRuns()
+    workbenchDetailId = issueId
+    selectedIssueId.set(issueId)
+    resultError = ''
+  }
+
+  function closeWorkbenchDetail(): void {
+    workbenchDetailId = null
+    selectedIssueId.set(null)
+    void restoreWorkbenchScroll()
+  }
+
+  async function confirmWorkbench(action: 'done' | 'next'): Promise<void> {
+    if (!workbenchDetailTask || !workbenchCanConfirm || confirming !== null) return
+    const issueId = workbenchDetailTask.issue.id
+    const runId = workbenchDetailTask.latestExecuteRun?.runId
+    if (!runId) return
+    const next = action === 'next' ? workbenchNext : null
+    confirming = action
+    resultError = ''
+    try {
+      await waitForPendingViewed(issueId, runId)
+      const result = await confirmResult(issueId, runId)
+      if (!result.ok) {
+        resultError = result.error
+        return
+      }
+      resultError = result.warning ?? ''
+      if (action === 'next') {
+        if (next) await openWorkbenchTask(next.issue.id)
+        else closeWorkbenchDetail()
+      }
+    } catch (err) {
+      resultError = err instanceof Error ? err.message : String(err)
+    } finally {
+      confirming = null
+    }
   }
 
   // ── 接着沟通（在同一任务上继续）──
@@ -642,7 +950,7 @@
   }
 
   async function refresh(): Promise<void> {
-    await Promise.all([loadIssues(), loadRuns()])
+    await Promise.all([loadIssues(), loadRuns(), loadWorkbench()])
   }
 </script>
 
@@ -713,16 +1021,482 @@
   </ListRow>
 {/snippet}
 
+{#snippet taskConversation(issue: Issue)}
+  {#key issue.id}
+    <div class="task-chat-split">
+      <div class="task-chat-main" data-task-timeline use:followedTimeline>
+        {#if issueRuns.length === 0}
+          <div class="empty task-empty">
+            <strong>{$t('tasks.neverRunTitle')}</strong>
+            {$t('tasks.neverRunHint')}
+          </div>
+          {#if issue.description}
+            <section class="task-description" data-task-description>
+              <h4>{$t('tasks.descriptionHeading')}</h4>
+              <p>{issue.description}</p>
+            </section>
+          {/if}
+        {:else}
+          {#each issueRuns as run (run.runId)}
+            <TaskRunTurn
+              {run}
+              agentName={agentName(run.agentId)}
+              onstop={cancel}
+              onterminal={() => {
+                filesTick += 1
+                void refresh()
+              }}
+            />
+          {/each}
+        {/if}
+
+        {#if isAbandoned}
+          <div class="task-banner" data-task-abandoned>
+            <span>{$t('tasks.abandonNote')}</span>
+          </div>
+        {/if}
+
+        {#if sendError !== ''}
+          <p class="notice bad" data-task-send-error>{sendError}</p>
+        {/if}
+        {#if runError !== ''}
+          <p class="notice bad" data-task-run-error>{runError}</p>
+        {/if}
+        {#if decideError !== ''}
+          <p class="notice bad" data-task-decide-error>{decideError}</p>
+        {/if}
+        {#if resultError !== ''}
+          <p class="notice bad" data-task-result-error>{resultError}</p>
+        {/if}
+      </div>
+
+      {#if dirRunId !== null}
+        <aside class="files-rail" data-files-rail>
+          <div class="col-head">
+            <h4>{$t('files.heading')}</h4>
+            <div class="files-rail-acts">
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-files-refresh
+                onclick={() => (filesTick += 1)}
+              >{$t('files.refresh')}</button>
+            </div>
+          </div>
+          <div class="files-rail-tree">
+            <WorkDirTree
+              base={`/api/runs/${dirRunId}`}
+              reloadKey={[dirRunId, String(filesTick)].join('\u0000')}
+              bind:count={filesCount}
+            />
+          </div>
+        </aside>
+      {/if}
+    </div>
+  {/key}
+{/snippet}
+
+{#snippet taskComposer()}
+  {#if !$creating && selected && !wfRunForSelected}
+    <ChatComposer
+      bind:value={messageInput}
+      placeholder={$t('tasks.composerPlaceholder')}
+      disabled={sending || runningExecute || isAbandoned || lastExecuteRun === null}
+      sendLabel={sending ? $t('tasks.sending') : $t('chat.send')}
+      sendDisabledTitle={sending || runningExecute
+        ? $t('chat.sendWhileRunning')
+        : isAbandoned
+          ? $t('tasks.sendAbandoned')
+          : lastExecuteRun === null
+            ? $t('tasks.sendNeedsRun')
+            : messageInput.trim() === ''
+              ? $t('tasks.sendEmpty')
+              : ''}
+      onsend={() => void sendMessage()}
+    />
+  {/if}
+{/snippet}
+
+{#snippet workbenchTaskActions()}
+  {#if workbenchDetailTask}
+    <button
+      type="button"
+      class="btn btn--primary workbench-complete"
+      disabled={!workbenchCanConfirm || confirming !== null}
+      title={workbenchCanConfirm
+        ? $t('tasks.workbenchCompleteReady')
+        : $t('tasks.workbenchCompleteUnavailable')}
+      onclick={() => void confirmWorkbench('done')}
+    >
+      {confirming === 'done'
+        ? $t('tasks.workbenchConfirming')
+        : workbenchDetailTask.status === 'done'
+          ? $t('tasks.workbenchCompleted')
+          : $t('tasks.workbenchComplete')}
+    </button>
+    <button
+      type="button"
+      class="btn workbench-complete-next"
+      disabled={!workbenchCanConfirm || confirming !== null || workbenchNext === null}
+      title={!workbenchCanConfirm
+        ? $t('tasks.workbenchCompleteUnavailable')
+        : workbenchNext === null
+          ? $t('tasks.workbenchNextUnavailable')
+          : $t('tasks.workbenchCompleteNextHint')}
+      onclick={() => void confirmWorkbench('next')}
+    >
+      {confirming === 'next'
+        ? $t('tasks.workbenchConfirming')
+        : $t('tasks.workbenchCompleteNext')}
+    </button>
+    {#if canAbandon}
+      <button
+        type="button"
+        class:btn--primary={isAbandoned}
+        class:btn--danger={!isAbandoned}
+        class="btn"
+        data-task-abandon
+        disabled={deciding !== null}
+        title={isAbandoned ? $t('tasks.abandonNote') : $t('tasks.decideAbandonHint')}
+        onclick={() => void setAbandoned(!isAbandoned)}
+      >
+        {deciding === 'abandon'
+          ? $t('tasks.decideAbandoning')
+          : deciding === 'recover'
+            ? $t('tasks.decideRecovering')
+            : isAbandoned
+              ? $t('tasks.decideRecover')
+              : $t('tasks.decideAbandon')}
+      </button>
+    {/if}
+    <button
+      type="button"
+      class="btn btn--danger"
+      data-task-delete
+      onclick={() => {
+        const id = workbenchDetailTask?.issue.id
+        if (id !== undefined) void removeTask(id)
+      }}
+    >
+      {$t('tasks.delete')}
+    </button>
+  {/if}
+{/snippet}
+
 <div
   class="split-layout"
   class:board={mode === 'board'}
-  class:with-detail={mode === 'list' && (selected !== null || $creating)}
+  class:with-detail={(mode === 'list' && (selected !== null || $creating)) ||
+    (mode === 'board' && workbenchDetailId !== null)}
   data-list-key="tasks"
   data-list-label={$t('shell.resizeList')}
   use:paneResize
 >
   <!-- ══════════════════ 中栏：清单 / 看板 ══════════════════ -->
-  {#if mode === 'board'}
+  {#if mode === 'board' && $issueWorkbenchSupported}
+    {#if workbenchDetailId !== null}
+      <MainArea
+        headless={wfRunForSelected !== null}
+        bodyClass={wfRunForSelected ? 'wf-run-body' : 'task-chat-body'}
+      >
+        {#snippet head()}
+          {#if selected && !wfRunForSelected}
+            <header class="detail-head workbench-detail-head">
+              <div class="detail-head-main">
+                <div class="head-nav">
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm panel-back"
+                    onclick={closeWorkbenchDetail}
+                  >{$t('tasks.workbenchBack')}</button>
+                  <div class="head-text">
+                    <h2 class="ellipsis">{selected.title}</h2>
+                    <p class="detail-sub">
+                      {#if workbenchDetailTask}
+                        <span
+                          class="badge workbench-status-badge"
+                          class:workbench-status-badge--unread={workbenchDetailTask.status === 'unread'}
+                          class:workbench-status-badge--review={workbenchDetailTask.status === 'review'}
+                          class:workbench-status-badge--failed={workbenchDetailTask.status === 'failed'}
+                          class:workbench-status-badge--running={workbenchDetailTask.status === 'running'}
+                          class:workbench-status-badge--queued={workbenchDetailTask.status === 'queued'}
+                          class:workbench-status-badge--done={workbenchDetailTask.status === 'done'}
+                          class:workbench-status-badge--abandoned={workbenchDetailTask.status === 'abandoned'}
+                        >{workbenchStatusLabels[workbenchDetailTask.status]}</span>
+                      {/if}
+                      <span class="faint"
+                        >{agentName(
+                          selected.assignee?.id ??
+                            workbenchDetailTask?.latestExecuteRun?.agentId ??
+                            null,
+                        )}</span
+                      >
+                      {#if workbenchDetailTask}
+                        <span class="faint"
+                          >{workbenchDetailTask.executeRunCount === 0
+                            ? $t('tasks.workbenchNeverRun')
+                            : $t('tasks.workbenchTurns', {
+                                n: workbenchDetailTask.executeRunCount,
+                              })}</span
+                        >
+                      {/if}
+                      <span class="faint"
+                        >{$t('tasks.updatedAt', {
+                          time: new Date(selected.updatedAt).toLocaleString(),
+                        })}</span
+                      >
+                      <EntityId id={selected.id} />
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div class="detail-actions">{@render workbenchTaskActions()}</div>
+            </header>
+          {/if}
+        {/snippet}
+        {#snippet body()}
+          {#if wfRunForSelected}
+            <div class="task-workbench-workflow">
+              <WorkflowRunView
+                runId={wfRunForSelected.id}
+                embedded
+                backToList={{ label: $t('tasks.workbenchBack'), onBack: closeWorkbenchDetail }}
+              >
+                {#snippet actions()}{@render workbenchTaskActions()}{/snippet}
+              </WorkflowRunView>
+            </div>
+          {:else if selected}
+            {@render taskConversation(selected)}
+          {/if}
+        {/snippet}
+        {#snippet foot()}
+          {@render taskComposer()}
+        {/snippet}
+      </MainArea>
+    {:else}
+      <section class="pane list-pane task-workbench">
+        <header class="pane-head workbench-head">
+          <div class="workbench-heading">
+            <div class="workbench-eyebrow">{$t('tasks.workbenchEyebrow')}</div>
+            <div class="workbench-title" role="heading" aria-level="2">
+              {$t('tasks.workbenchTitle')}
+            </div>
+            <p class="hint">{$t('tasks.workbenchSubtitle')}</p>
+          </div>
+          <div class="workbench-pulse" class:active={workbenchView.workingCount > 0}>
+            <span class="workbench-pulse-ring" aria-hidden="true"></span>
+            <span class="workbench-pulse-copy">
+              <strong
+                >{workbenchView.workingCount === 0
+                  ? $t('tasks.workbenchIdle')
+                  : $t('tasks.workbenchWorking', { n: workbenchView.workingCount })}</strong
+              >
+              <span>{$t('tasks.workbenchPulseHint')}</span>
+            </span>
+          </div>
+        </header>
+
+        <div class="workbench-toolbar">
+          <div
+            class="workbench-filters"
+            role="group"
+            aria-label={$t('tasks.workbenchFilterLabel')}
+          >
+            {#each WORKBENCH_FILTERS as filterKey (filterKey)}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm workbench-filter"
+                class:active={workbenchFilter === filterKey}
+                aria-pressed={workbenchFilter === filterKey}
+                onclick={() => setWorkbenchFilter(filterKey)}
+              >
+                {workbenchFilterLabels[filterKey]}
+                <span class="workbench-filter-count">{workbenchView.filterCounts[filterKey]}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="workbench-toolbar-tools">
+            <div
+              class="workbench-time-ranges"
+              role="group"
+              aria-label={$t('tasks.workbenchTimeLabel')}
+            >
+              {#each WORKBENCH_TIME_RANGES as range (range)}
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--sm workbench-time"
+                  class:active={workbenchTimeRange === range}
+                  aria-pressed={workbenchTimeRange === range}
+                  onclick={() => setWorkbenchTimeRange(range)}
+                >{workbenchTimeLabels[range]}</button>
+              {/each}
+            </div>
+            <label class="workbench-search">
+              <svg class="workbench-search-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5 14 14" />
+              </svg>
+              <input
+                type="search"
+                value={workbenchSearch}
+                placeholder={$t('tasks.workbenchSearch')}
+                aria-label={$t('tasks.workbenchSearch')}
+                autocomplete="off"
+                oninput={(event) =>
+                  setWorkbenchSearch((event.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
+          </div>
+        </div>
+
+        <div
+          class="pane-body workbench-scroll"
+          bind:this={workbenchScrollEl}
+          onscroll={captureWorkbenchScroll}
+        >
+          {#if $workbenchState.loading && $workbench.length === 0}
+            <div class="skeleton"></div>
+            <div class="skeleton"></div>
+          {:else if $workbenchState.error && $workbench.length === 0}
+            <div class="notice bad">{$workbenchState.error}</div>
+          {:else if workbenchView.groups.length === 0}
+            {@const filtered =
+              workbenchFilter !== 'all' ||
+              workbenchSearch.trim() !== '' ||
+              workbenchTimeRange !== 'all'}
+            <div class="empty workbench-empty">
+              <strong
+                >{filtered ? $t('tasks.emptyFiltered') : $t('tasks.empty')}</strong
+              >
+              {filtered ? $t('tasks.workbenchEmptyHint') : $t('tasks.emptyHint')}
+            </div>
+          {:else}
+            {#if $workbenchState.error}
+              <div class="notice bad workbench-error">{$workbenchState.error}</div>
+            {/if}
+            {#each workbenchView.groups as group (group.key)}
+              <section
+                class="workbench-group"
+                class:workbench-group--attention={group.key === 'attention'}
+                class:workbench-group--active={group.key === 'active'}
+                class:workbench-group--completed={group.key === 'completed'}
+              >
+                <header class="workbench-group-head">
+                  <div class="workbench-group-title">
+                    <span>{$t(workbenchGroupTitleIds[group.key])}</span>
+                    <span class="workbench-group-count">{group.tasks.length}</span>
+                  </div>
+                  <div class="workbench-group-summary ellipsis">
+                    {#if group.timeFilteredOutCount > 0}
+                      {$t('tasks.workbenchOlderHidden', { n: group.timeFilteredOutCount })}
+                    {:else if group.key === 'attention'}
+                      {@const parts = [
+                        group.statusCounts.unread > 0
+                          ? $t('tasks.workbenchGroupSummaryUnread', { n: group.statusCounts.unread })
+                          : '',
+                        group.statusCounts.review > 0
+                          ? $t('tasks.workbenchGroupSummaryReview', { n: group.statusCounts.review })
+                          : '',
+                        group.statusCounts.failed > 0
+                          ? $t('tasks.workbenchGroupSummaryFailed', { n: group.statusCounts.failed })
+                          : '',
+                      ].filter(Boolean)}
+                      {parts.join(' · ')}
+                    {:else if group.key === 'active'}
+                      {@const parts = [
+                        group.statusCounts.running > 0
+                          ? $t('tasks.workbenchGroupSummaryRunning', { n: group.statusCounts.running })
+                          : '',
+                        group.statusCounts.queued > 0
+                          ? $t('tasks.workbenchGroupSummaryQueued', { n: group.statusCounts.queued })
+                          : '',
+                      ].filter(Boolean)}
+                      {parts.join(' · ')}
+                    {:else}
+                      {@const parts = [
+                        group.statusCounts.done > 0 ? $t('tasks.workbenchGroupDoneSummary') : '',
+                        group.statusCounts.abandoned > 0
+                          ? $t('tasks.workbenchGroupSummaryAbandoned', {
+                              n: group.statusCounts.abandoned,
+                            })
+                          : '',
+                      ].filter(Boolean)}
+                      {parts.join(' · ')}
+                    {/if}
+                  </div>
+                  {#if group.canCollapse}
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--mini workbench-group-toggle"
+                      aria-expanded={!group.collapsed}
+                      onclick={() => (doneCollapsed = !effectiveDoneCollapsed)}
+                    >
+                      {group.collapsed ? $t('tasks.workbenchExpand') : $t('common.collapse')}
+                      <span aria-hidden="true">{group.collapsed ? '▾' : '▴'}</span>
+                    </button>
+                  {/if}
+                </header>
+                {#if !group.collapsed}
+                  <div class="workbench-grid">
+                    {#each group.tasks as task (task.issue.id)}
+                      {@const agent = workbenchAgentLabel(task)}
+                      {@const avatarTone = workbenchAvatarTone(task)}
+                      {@const source = workbenchSourceLabel(task, workbenchSourceTexts)}
+                      <button
+                        type="button"
+                        class="workbench-card"
+                        class:workbench-card--unread={task.status === 'unread'}
+                        class:workbench-card--review={task.status === 'review'}
+                        class:workbench-card--failed={task.status === 'failed'}
+                        class:workbench-card--running={task.status === 'running'}
+                        class:workbench-card--queued={task.status === 'queued'}
+                        class:workbench-card--done={task.status === 'done'}
+                        class:workbench-card--abandoned={task.status === 'abandoned'}
+                        aria-label={`${agent} · ${task.issue.title}`}
+                        onclick={() => void openWorkbenchTask(task.issue.id)}
+                      >
+                        <span class="workbench-card-head">
+                          <span
+                            class={`workbench-avatar workbench-avatar--${avatarTone}`}
+                            aria-hidden="true"
+                            >{workbenchInitial(task)}</span
+                          >
+                          <span class="workbench-card-person">
+                            <strong class="ellipsis">{agent}</strong>
+                            <span class="ellipsis">{source}</span>
+                          </span>
+                          <span class="workbench-status">
+                            <span class="workbench-status-dot" aria-hidden="true"></span>
+                            {workbenchStatusLabels[task.status]}
+                          </span>
+                        </span>
+                        <span class="workbench-card-title">{task.issue.title}</span>
+                        <span class="workbench-card-preview ellipsis"
+                          >{task.preview?.trim() || workbenchPreviewFallbacks[task.status]}</span
+                        >
+                        <span class="workbench-card-foot">
+                          <span
+                            >{task.executeRunCount === 0
+                              ? $t('tasks.workbenchNeverRun')
+                              : $t('tasks.workbenchTurns', { n: task.executeRunCount })}</span
+                          >
+                          <span class="workbench-card-sep" aria-hidden="true">·</span>
+                          <span title={absoluteTime(task.activityAt)}
+                            >{relativeTime(task.activityAt, now)}</span
+                          >
+                          <span class="workbench-card-open">{$t('tasks.workbenchOpen')}</span>
+                        </span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </section>
+            {/each}
+          {/if}
+        </div>
+      </section>
+    {/if}
+  {:else if mode === 'board'}
     <!--
       ⚠️ 看板是**另一种呈现**（D61 起就不算进"三页同款"的列表栏）：它的栏头有
       标题 + 说明两行（列的含义得就地讲），列表模式的「计数 + 搜索」栏头带在
@@ -1093,96 +1867,11 @@
             {/snippet}
           </WorkflowRunView>
         {:else if selected}
-          {#key selected.id}
-            <div class="task-chat-split">
-              <div class="task-chat-main" data-task-timeline use:followedTimeline>
-                {#if issueRuns.length === 0}
-                  <div class="empty task-empty">
-                    <strong>{$t('tasks.neverRunTitle')}</strong>
-                    {$t('tasks.neverRunHint')}
-                  </div>
-                  {#if selected.description}
-                    <section class="task-description" data-task-description>
-                      <h4>{$t('tasks.descriptionHeading')}</h4>
-                      <p>{selected.description}</p>
-                    </section>
-                  {/if}
-                {:else}
-                  {#each issueRuns as run (run.runId)}
-                    <TaskRunTurn
-                      {run}
-                      agentName={agentName(run.agentId)}
-                      onstop={cancel}
-                      onterminal={() => {
-                        filesTick += 1
-                        void refresh()
-                      }}
-                    />
-                  {/each}
-                {/if}
-
-                {#if isAbandoned}
-                  <div class="task-banner" data-task-abandoned>
-                    <span>{$t('tasks.abandonNote')}</span>
-                  </div>
-                {/if}
-
-                {#if sendError !== ''}
-                  <p class="notice bad" data-task-send-error>{sendError}</p>
-                {/if}
-                {#if runError !== ''}
-                  <p class="notice bad" data-task-run-error>{runError}</p>
-                {/if}
-                {#if decideError !== ''}
-                  <p class="notice bad" data-task-decide-error>{decideError}</p>
-                {/if}
-              </div>
-
-              {#if dirRunId !== null}
-                <aside class="files-rail" data-files-rail>
-                  <div class="col-head">
-                    <h4>{$t('files.heading')}</h4>
-                    <div class="files-rail-acts">
-                      <button
-                        type="button"
-                        class="btn btn--ghost btn--sm"
-                        data-files-refresh
-                        onclick={() => (filesTick += 1)}
-                      >{$t('files.refresh')}</button>
-                    </div>
-                  </div>
-                  <div class="files-rail-tree">
-                    <WorkDirTree
-                      base={`/api/runs/${dirRunId}`}
-                      reloadKey={[dirRunId, String(filesTick)].join('\u0000')}
-                      bind:count={filesCount}
-                    />
-                  </div>
-                </aside>
-              {/if}
-            </div>
-          {/key}
+          {@render taskConversation(selected)}
         {/if}
       {/snippet}
       {#snippet foot()}
-        {#if !$creating && selected && !wfRunForSelected}
-          <ChatComposer
-            bind:value={messageInput}
-            placeholder={$t('tasks.composerPlaceholder')}
-            disabled={sending || runningExecute || isAbandoned || lastExecuteRun === null}
-            sendLabel={sending ? $t('tasks.sending') : $t('chat.send')}
-            sendDisabledTitle={sending || runningExecute
-              ? $t('chat.sendWhileRunning')
-              : isAbandoned
-                ? $t('tasks.sendAbandoned')
-                : lastExecuteRun === null
-                  ? $t('tasks.sendNeedsRun')
-                  : messageInput.trim() === ''
-                    ? $t('tasks.sendEmpty')
-                    : ''}
-            onsend={() => void sendMessage()}
-          />
-        {/if}
+        {@render taskComposer()}
       {/snippet}
     </MainArea>
   {/if}
@@ -1496,7 +2185,9 @@
   }
 
   /* ── 看板 ── */
-  .board {
+  /* 看板模式的 `.split-layout` 也带 `board` 类；这里必须限定在正文里，
+     否则 `align-items: start` 会把工作台整栏压成内容高，底下露出一大块空白。 */
+  .pane-body .board {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
     gap: var(--sp-3);
@@ -1537,5 +2228,715 @@
   :global(.btn--ghost.active) {
     background: var(--surface-2);
     color: var(--text);
+  }
+
+  /* ── 智能体工作台 ── */
+  .task-workbench.list-pane {
+    min-height: 0;
+    background:
+      radial-gradient(
+        circle at 12% -10%,
+        color-mix(in srgb, var(--accent) 9%, transparent) 0,
+        transparent 34rem
+      ),
+      var(--bg);
+  }
+
+  .workbench-head {
+    align-items: flex-start;
+    flex-shrink: 0;
+    gap: 24px;
+    padding: 28px 30px 0;
+    margin-bottom: 16px;
+    border-bottom: 0;
+  }
+
+  .workbench-heading {
+    min-width: 0;
+  }
+
+  .workbench-eyebrow {
+    margin-bottom: 4px;
+    color: var(--accent);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .workbench-title {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--fs-xl);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+
+  .workbench-heading .hint {
+    max-width: 45rem;
+    margin: 7px 0 0;
+    color: var(--text-dim);
+    font-size: var(--fs-base);
+    line-height: 1.55;
+  }
+
+  .workbench-pulse {
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+    flex: 0 0 auto;
+    min-width: 210px;
+    padding: 10px 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text-dim);
+  }
+
+  .workbench-pulse.active {
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  }
+
+  .workbench-pulse-ring {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    border: 2px solid var(--line-strong);
+    border-radius: 50%;
+  }
+
+  .workbench-pulse.active .workbench-pulse-ring {
+    border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+    border-top-color: var(--accent);
+    animation: workbench-spin 1s linear infinite;
+  }
+
+  .workbench-pulse-copy {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  .workbench-pulse-copy strong {
+    display: block;
+    color: var(--text);
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    line-height: 1.5;
+  }
+
+  .workbench-pulse-copy > span {
+    color: var(--text-dim);
+    font-size: var(--fs-2xs);
+    line-height: 1.55;
+  }
+
+  .workbench-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding: 0 30px;
+    margin-bottom: 14px;
+  }
+
+  .workbench-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .workbench-toolbar-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .workbench-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 30px;
+    padding: 0 11px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--fs-base);
+  }
+
+  .workbench-filter:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .workbench-filter.active {
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-1);
+    font-weight: 600;
+  }
+
+  .workbench-filter-count {
+    display: inline-grid;
+    min-width: 20px;
+    height: 20px;
+    place-items: center;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--text-faint);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+  }
+
+  .workbench-filter.active .workbench-filter-count {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+  }
+
+  .workbench-time-ranges {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+
+  .workbench-time {
+    min-height: 28px;
+    padding: 0 var(--sp-2);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+  }
+
+  .workbench-time:hover {
+    color: var(--text);
+  }
+
+  .workbench-time.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-1);
+    font-weight: 600;
+  }
+
+  .workbench-search {
+    position: relative;
+    display: block;
+    width: min(260px, 32vw);
+    font-size: var(--fs-base);
+  }
+
+  .workbench-search-icon {
+    position: absolute;
+    top: 50%;
+    left: 10px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-faint);
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-width: 1.6;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .workbench-search input {
+    width: 100%;
+    height: 34px;
+    padding: 0 11px 0 31px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .workbench-filter:focus-visible,
+  .workbench-time:focus-visible,
+  .workbench-group-toggle:focus-visible,
+  .workbench-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .workbench-scroll {
+    padding: 0 30px 24px;
+    scrollbar-gutter: stable;
+  }
+
+  .workbench-scroll::-webkit-scrollbar {
+    width: 10px;
+  }
+
+  .workbench-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .workbench-scroll::-webkit-scrollbar-thumb {
+    border: 3px solid var(--bg);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--text-faint) 42%, transparent);
+  }
+
+  .workbench-error {
+    margin-bottom: var(--sp-3);
+  }
+
+  .workbench-empty {
+    margin: var(--sp-6) auto 0;
+  }
+
+  .workbench-group + .workbench-group {
+    margin-top: 22px;
+  }
+
+  .workbench-group-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-height: 36px;
+    margin-bottom: 10px;
+  }
+
+  .workbench-group-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex: 0 0 auto;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    line-height: 1.55;
+  }
+
+  .workbench-group-count {
+    display: inline-grid;
+    min-width: 21px;
+    height: 21px;
+    place-items: center;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    font-weight: 650;
+  }
+
+  .workbench-group-summary {
+    min-width: 0;
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+    line-height: 1.55;
+  }
+
+  .workbench-group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: 3px 7px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--fs-xs);
+  }
+
+  .workbench-group-toggle:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .workbench-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+    gap: 15px;
+  }
+
+  .workbench-card {
+    position: relative;
+    display: flex;
+    min-height: 166px;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 15px 15px 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-1);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+    transition:
+      transform 160ms ease,
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      opacity 160ms ease;
+  }
+
+  .workbench-card::before {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 3px;
+    background: transparent;
+    content: '';
+  }
+
+  .workbench-card:hover {
+    z-index: 1;
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-2);
+    transform: translateY(-2px);
+  }
+
+  .workbench-card--running::before {
+    background: var(--accent);
+  }
+
+  .workbench-card--unread::before {
+    background: var(--good);
+  }
+
+  .workbench-card--review::before {
+    background: var(--warn);
+  }
+
+  .workbench-card--failed::before {
+    background: var(--bad);
+  }
+
+  .workbench-card--unread {
+    border-color: color-mix(in srgb, var(--good) 36%, var(--line));
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--good) 10%, var(--surface)),
+      var(--surface) 58%
+    );
+  }
+
+  .workbench-card--failed {
+    border-color: color-mix(in srgb, var(--bad) 26%, var(--line));
+  }
+
+  .workbench-card--review {
+    border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  }
+
+  .workbench-card--queued {
+    background: color-mix(in srgb, var(--surface) 86%, var(--surface-2));
+  }
+
+  .workbench-card--done {
+    opacity: 0.8;
+  }
+
+  .workbench-card--abandoned {
+    opacity: 0.68;
+  }
+
+  .workbench-card--done:hover,
+  .workbench-card--abandoned:hover {
+    opacity: 1;
+  }
+
+  .workbench-card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .workbench-avatar {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 auto;
+    place-items: center;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    color: color-mix(in srgb, var(--accent) 82%, var(--text));
+    font-size: var(--fs-sm);
+    font-weight: 750;
+    line-height: 1;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  }
+
+  .workbench-avatar--good {
+    background: color-mix(in srgb, var(--good) 14%, var(--surface));
+    color: color-mix(in srgb, var(--good) 82%, var(--text));
+  }
+
+  .workbench-avatar--warn {
+    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+    color: color-mix(in srgb, var(--warn) 82%, var(--text));
+  }
+
+  .workbench-avatar--review {
+    background: color-mix(in srgb, var(--status-review) 14%, var(--surface));
+    color: color-mix(in srgb, var(--status-review) 82%, var(--text));
+  }
+
+  .workbench-avatar--bad {
+    background: color-mix(in srgb, var(--bad) 14%, var(--surface));
+    color: color-mix(in srgb, var(--bad) 82%, var(--text));
+  }
+
+  .workbench-avatar--neutral {
+    background: color-mix(in srgb, var(--text-dim) 12%, var(--surface));
+    color: color-mix(in srgb, var(--text-dim) 76%, var(--text));
+  }
+
+  .workbench-card-person {
+    min-width: 0;
+  }
+
+  .workbench-card-person strong {
+    display: block;
+    color: var(--text);
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    line-height: 1.5;
+  }
+
+  .workbench-card-person span {
+    display: block;
+    color: var(--text-faint);
+    font-size: var(--fs-2xs);
+    line-height: 1.55;
+  }
+
+  .workbench-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--text-dim);
+    font-size: var(--fs-2xs);
+    line-height: 1.55;
+    white-space: nowrap;
+  }
+
+  .workbench-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-faint);
+  }
+
+  .workbench-card--unread .workbench-status-dot {
+    background: var(--good);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 13%, transparent);
+  }
+
+  .workbench-card--review .workbench-status-dot {
+    background: var(--warn);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 13%, transparent);
+  }
+
+  .workbench-card--failed .workbench-status-dot {
+    background: var(--bad);
+  }
+
+  .workbench-card--running .workbench-status-dot {
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 24%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    background: transparent;
+    animation: workbench-spin 0.85s linear infinite;
+  }
+
+  .workbench-card-title {
+    display: -webkit-box;
+    overflow: hidden;
+    margin-top: 13px;
+    color: var(--text);
+    font-size: var(--fs-md);
+    font-weight: 650;
+    line-height: 1.38;
+    letter-spacing: -0.01em;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .workbench-card-preview {
+    display: block;
+    margin-top: 6px;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: 1.45;
+  }
+
+  .workbench-card--unread .workbench-card-preview {
+    color: color-mix(in srgb, var(--good) 75%, var(--text));
+    font-weight: 550;
+  }
+
+  .workbench-card--review .workbench-card-preview {
+    color: color-mix(in srgb, var(--warn) 82%, var(--text));
+    font-weight: 550;
+  }
+
+  .workbench-card--running .workbench-card-preview {
+    color: var(--accent);
+  }
+
+  .workbench-card--failed .workbench-card-preview {
+    color: var(--bad);
+  }
+
+  .workbench-card-foot {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-top: auto;
+    padding-top: 12px;
+    color: var(--text-faint);
+    font-size: var(--fs-2xs);
+    line-height: 1.55;
+  }
+
+  .workbench-card-sep {
+    opacity: 0.45;
+  }
+
+  .workbench-card-open {
+    margin-left: auto;
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .workbench-card:hover .workbench-card-open,
+  .workbench-card:focus-visible .workbench-card-open {
+    opacity: 1;
+  }
+
+  .workbench-status-badge--unread {
+    color: var(--good);
+  }
+
+  .workbench-status-badge--review {
+    color: var(--warn);
+  }
+
+  .workbench-status-badge--failed {
+    color: var(--bad);
+  }
+
+  .workbench-status-badge--running {
+    color: var(--accent);
+  }
+
+  .workbench-status-badge--done,
+  .workbench-status-badge--queued {
+    color: var(--text-dim);
+  }
+
+  .workbench-status-badge--abandoned {
+    color: var(--text-faint);
+  }
+
+  :global(.task-workbench-workflow .detail-head .back-to-list) {
+    display: inline-flex;
+    margin-bottom: 0;
+  }
+
+  @keyframes workbench-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (width < 60rem) {
+    .workbench-head {
+      flex-wrap: wrap;
+      gap: 16px;
+      padding: 22px 16px 0;
+    }
+
+    .workbench-pulse {
+      width: fit-content;
+      margin-top: 0;
+    }
+
+    .workbench-toolbar {
+      align-items: stretch;
+      flex-direction: column;
+      padding: 0 16px;
+    }
+
+    .workbench-toolbar-tools {
+      align-items: stretch;
+      flex-direction: column;
+      width: 100%;
+    }
+
+    .workbench-time-ranges {
+      align-self: flex-start;
+    }
+
+    .workbench-search {
+      width: 100%;
+    }
+
+    .workbench-scroll {
+      padding: 0 16px 24px;
+    }
+  }
+
+  @media (width < 48rem) {
+    .workbench-head {
+      margin-bottom: 11px;
+      padding-top: 15px;
+    }
+
+    .workbench-eyebrow,
+    .workbench-heading .hint {
+      display: none;
+    }
+
+    .workbench-pulse {
+      min-width: 0;
+      padding: 7px 10px;
+    }
+
+    .workbench-pulse-ring {
+      width: 22px;
+      height: 22px;
+    }
+
+    .workbench-pulse-copy > span {
+      display: none;
+    }
+
+    .workbench-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

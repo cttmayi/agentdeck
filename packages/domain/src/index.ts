@@ -8,6 +8,7 @@
 export * from './errors.ts'
 export * from './ports/store.ts'
 export * from './state/run.ts'
+export * from './state/issue-result.ts'
 /*
  * ⚠️ 2026-11（D125）：`./state/verdict.ts`（判决状态机与合法迁移表）随判决一起删。
  */

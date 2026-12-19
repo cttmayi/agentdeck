@@ -23,6 +23,7 @@
     loadConversations,
     loadRuns,
     loadSkills,
+    loadWorkbench,
     snapshot,
     syncStatus,
   } from './lib/stores.ts'
@@ -43,7 +44,8 @@
     // 首屏数据。**并行**取，不要串起来等——串行时任何一个慢接口都会让
     // 整个首屏白着。
     void Promise.all([
-      loadIdentity(),
+      // 工作台只有新版 daemon 才有：先认身份，再在能力存在时取，旧 daemon 上不发请求。
+      loadIdentity().then(() => loadWorkbench()),
       loadIssues(),
       loadAgents(),
       loadSkills(),

@@ -594,6 +594,104 @@ async function scenario(store: Store): Promise<unknown[]> {
     (await store.listInboxItems({ workspaceId: WS_A })).map((i) => i.id),
   )
 
+  // ── 工作台结果游标（追加在分页断言之后，避免新夹具改变上面的页期望） ──
+  const cursorFields = (
+    issue: {
+      lastSeenExecuteRunId: string | null
+      confirmedExecuteRunId: string | null
+      confirmedAt: number | null
+      status: string
+      updatedAt: number
+    } | null,
+  ) =>
+    issue === null
+      ? null
+      : {
+          lastSeenExecuteRunId: issue.lastSeenExecuteRunId,
+          confirmedExecuteRunId: issue.confirmedExecuteRunId,
+          confirmedAt: issue.confirmedAt,
+          status: issue.status,
+          updatedAt: issue.updatedAt,
+        }
+  await store.insertIssue(
+    makeIssue({
+      id: 'ic',
+      workspaceId: WS_A,
+      status: 'in_progress',
+      updatedAt: 4242,
+    }),
+  )
+  await store.insertRun(
+    makeRun({
+      id: 'rc1',
+      workspaceId: WS_A,
+      agentId: 'a1',
+      status: 'completed',
+      queuedAt: 10,
+      finishedAt: 15,
+      subject: { type: 'issue', id: 'ic' },
+    }),
+  )
+  await store.insertRun(
+    makeRun({
+      id: 'rc2',
+      workspaceId: WS_A,
+      agentId: 'a1',
+      status: 'completed',
+      queuedAt: 20,
+      finishedAt: 25,
+      subject: { type: 'issue', id: 'ic' },
+    }),
+  )
+  await rec('issueResult.viewedStale', async () =>
+    cursorFields(await store.markIssueResultViewed('ic' as never, 'rc1' as never)),
+  )
+  await rec('issueResult.viewed', async () =>
+    cursorFields(await store.markIssueResultViewed('ic' as never, 'rc2' as never)),
+  )
+  await rec('issueResult.viewed.idempotent', async () =>
+    cursorFields(await store.markIssueResultViewed('ic' as never, 'rc2' as never)),
+  )
+  await rec('issueResult.confirm', async () =>
+    cursorFields(await store.confirmIssueResult('ic' as never, 'rc2' as never, 777)),
+  )
+  await rec('issueResult.confirm.idempotent', async () =>
+    cursorFields(await store.confirmIssueResult('ic' as never, 'rc2' as never, 999)),
+  )
+  await rec('issueResult.get', async () =>
+    cursorFields(await store.getIssue('ic' as never)),
+  )
+  await store.insertIssue(
+    makeIssue({ id: 'ic-running', workspaceId: WS_A, status: 'todo', updatedAt: 5555 }),
+  )
+  await store.insertRun(
+    makeRun({
+      id: 'rr1',
+      workspaceId: WS_A,
+      agentId: 'a1',
+      status: 'completed',
+      queuedAt: 10,
+      finishedAt: 15,
+      subject: { type: 'issue', id: 'ic-running' },
+    }),
+  )
+  await store.insertRun(
+    makeRun({
+      id: 'rr2',
+      workspaceId: WS_A,
+      agentId: 'a1',
+      status: 'running',
+      queuedAt: 20,
+      subject: { type: 'issue', id: 'ic-running' },
+    }),
+  )
+  await rec('issueResult.confirmEarlierCompleted', async () =>
+    cursorFields(await store.confirmIssueResult('ic-running' as never, 'rr1' as never, 100)),
+  )
+  await rec('issueResult.missingIssue', async () =>
+    cursorFields(await store.markIssueResultViewed('no-such-issue' as never, 'rc2' as never)),
+  )
+
   await rec('formatVersion.last', () => store.formatVersion())
   await rec('listWorkspaceIds.last', () => store.listWorkspaceIds())
 
@@ -661,6 +759,14 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
       'inbox.markRead',
       'listWorkspaceIds',
       'issueCas.ok',
+      'issueResult.viewedStale',
+      'issueResult.viewed',
+      'issueResult.viewed.idempotent',
+      'issueResult.confirm',
+      'issueResult.confirm.idempotent',
+      'issueResult.get',
+      'issueResult.confirmEarlierCompleted',
+      'issueResult.missingIssue',
     ]) {
       assert.ok(labels.has(required), `差分脚本缺少关键步骤：${required}`)
     }
@@ -702,6 +808,31 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
     })
     assert.deepEqual(got.get('listWorkspaceIds'), ['ws-a', 'ws-b'], '按创建顺序，不是按 id 排序')
     assert.deepEqual(got.get('inbox.afterRead'), ['n1'], '默认只列未读')
+
+    assert.equal(got.get('issueResult.viewedStale'), null, '非最新 run 不得推进游标')
+    assert.deepEqual(got.get('issueResult.viewed'), {
+      lastSeenExecuteRunId: 'rc2',
+      confirmedExecuteRunId: null,
+      confirmedAt: null,
+      status: 'in_progress',
+      updatedAt: 4242,
+    })
+    assert.deepEqual(got.get('issueResult.viewed.idempotent'), got.get('issueResult.viewed'))
+    assert.deepEqual(got.get('issueResult.confirm'), {
+      lastSeenExecuteRunId: 'rc2',
+      confirmedExecuteRunId: 'rc2',
+      confirmedAt: 777,
+      status: 'in_progress',
+      updatedAt: 4242,
+    })
+    assert.deepEqual(got.get('issueResult.confirm.idempotent'), got.get('issueResult.confirm'))
+    assert.deepEqual(got.get('issueResult.get'), got.get('issueResult.confirm'))
+    assert.equal(
+      got.get('issueResult.confirmEarlierCompleted'),
+      null,
+      '最新 execute 在跑时，不能确认更早的 completed run',
+    )
+    assert.equal(got.get('issueResult.missingIssue'), null)
 
     /*
      * ⚠️ 2026-11（D123）：这里原来是**工具包**那一段答案断言（卸载的语义、删除

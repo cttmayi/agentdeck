@@ -136,6 +136,15 @@ describe('★ 阶段推导：只看"最新那次执行走到哪了"（D125 之�
     assert.equal(info.executeRun?.runId, 'e2')
   })
 
+  test('★ 同一毫秒入队时，最新执行也按 run id 的 ASCII 序取最大者', () => {
+    const info = stageOf(task(ISSUE), [
+      run({ runId: 'r10', kind: 'execute', status: 'completed', queuedAt: 1000 }),
+      run({ runId: 'r2', kind: 'execute', status: 'running', queuedAt: 1000 }),
+    ])
+    assert.equal(info.stage, 'executing')
+    assert.equal(info.executeRun?.runId, 'r2')
+  })
+
   test('★ 别的 issue 的执行 run 不参与', () => {
     const info = stageOf(task(ISSUE), [
       run({ runId: 'x1', kind: 'execute', subject: { type: 'issue', id: 'other' } }),
@@ -229,6 +238,17 @@ describe('★ 任务名下的 run（D125 之后只有执行 run）', () => {
     assert.deepEqual(
       list.map((r) => r.runId),
       ['a', 'b'],
+    )
+  })
+
+  test('★ 同刻 tie-break 用 ASCII，不用 localeCompare', () => {
+    const list = runsForIssue(ISSUE, [
+      run({ runId: 'r2', kind: 'execute', queuedAt: 1000 }),
+      run({ runId: 'r10', kind: 'execute', queuedAt: 1000 }),
+    ])
+    assert.deepEqual(
+      list.map((r) => r.runId),
+      ['r10', 'r2'],
     )
   })
 

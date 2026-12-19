@@ -6,6 +6,9 @@ import {
   type ExclusiveSkillOwner,
   assertRunTransition,
   type IssueQuery,
+  type IssueResultAction,
+  latestCompletedExecuteRunForIssue,
+  nextIssueResultCursor,
   type Page,
   type PageQuery,
   type RunPatch,
@@ -1084,6 +1087,10 @@ export class FileStore implements Store {
     if (initialized > 0) {
       store.#onInfo(`已为 ${initialized} 个历史对话写入已读基线`)
     }
+    const issuesInitialized = await store.#migrateIssueResultBaseline()
+    if (issuesInitialized > 0) {
+      store.#onInfo(`已为 ${issuesInitialized} 个历史任务写入结果基线`)
+    }
 
     /*
      * ── D231：智能体目录名从 id 改成名字的 slug（方案 D）──
@@ -1520,6 +1527,34 @@ export class FileStore implements Store {
       for (const conversation of missing) {
         await this.updateConversation(conversation.id, {
           lastSeenTerminalTurnId: summaries.get(conversation.id)?.latestTerminalTurnId ?? null,
+        })
+        initialized += 1
+      }
+    }
+    return initialized
+  }
+
+  /**
+   * 缺少结果游标的是工作台功能上线前的历史任务；加载时按「最新 completed execute run」
+   * 写入基线，避免一升级就把所有历史结果标成未读。只初始化三个字段全缺的记录。
+   */
+  async #migrateIssueResultBaseline(): Promise<number> {
+    let initialized = 0
+    for (const ws of this.#stores.values()) {
+      const runs = ws.run().all()
+      for (const issue of ws.issue().all()) {
+        const hasSeen = Object.prototype.hasOwnProperty.call(issue, 'lastSeenExecuteRunId')
+        const hasConfirmed = Object.prototype.hasOwnProperty.call(issue, 'confirmedExecuteRunId')
+        const hasConfirmedAt = Object.prototype.hasOwnProperty.call(issue, 'confirmedAt')
+        if (hasSeen || hasConfirmed || hasConfirmedAt) continue
+        const latest = latestCompletedExecuteRunForIssue(
+          issue.id,
+          runs.filter((run) => run.workspaceId === issue.workspaceId),
+        )
+        await ws.issue().patch(issue.id, {
+          lastSeenExecuteRunId: latest?.id ?? null,
+          confirmedExecuteRunId: latest?.id ?? null,
+          confirmedAt: latest ? (latest.finishedAt ?? issue.updatedAt) : null,
         })
         initialized += 1
       }
@@ -2141,6 +2176,48 @@ export class FileStore implements Store {
       })
     }
     return false
+  }
+
+  async markIssueResultViewed(id: IssueId, runId: RunId): Promise<Issue | null> {
+    return this.#updateIssueResultCursor(id, runId, 'viewed', 0)
+  }
+
+  async confirmIssueResult(
+    id: IssueId,
+    runId: RunId,
+    confirmedAt: number,
+  ): Promise<Issue | null> {
+    return this.#updateIssueResultCursor(id, runId, 'confirm', confirmedAt)
+  }
+
+  async #updateIssueResultCursor(
+    id: IssueId,
+    runId: RunId,
+    action: IssueResultAction,
+    confirmedAt: number,
+  ): Promise<Issue | null> {
+    for (const ws of this.#stores.values()) {
+      if (!ws.issue().get(id)) continue
+      return ws.mutex.run(async () => {
+        const current = ws.issue().get(id)
+        if (!current) return null
+        const patch = nextIssueResultCursor(
+          current,
+          ws.run().all(),
+          runId,
+          action,
+          confirmedAt,
+        )
+        if (!patch) return null
+        const unchanged =
+          current.lastSeenExecuteRunId === patch.lastSeenExecuteRunId &&
+          current.confirmedExecuteRunId === patch.confirmedExecuteRunId &&
+          current.confirmedAt === patch.confirmedAt
+        if (!unchanged) await ws.issue().patch(id, patch)
+        return unchanged ? current : { ...current, ...patch }
+      })
+    }
+    return null
   }
 
   async listComments(issueId: IssueId): Promise<Comment[]> {

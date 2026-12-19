@@ -33,7 +33,9 @@ import {
 import {
   agentSkillOwner,
   aggregateCost,
+  executeRunsForIssue,
   exportAudit,
+  isExecuteRunForIssue,
   type Store,
 } from '@agentdeck/domain'
 import { installSkillPayloads } from './skill-install.ts'
@@ -475,6 +477,123 @@ const TASK_ISSUE_TITLE_CHARS = 60
  * 一个"按 subject 查 run"的接口，而不是把这一页悄悄截短。
  */
 const RUNS_LIST_LIMIT = 10_000
+
+/** 工作台一次翻页读多少条；接口内部翻完，调用方只拿完整结果。 */
+const WORKBENCH_PAGE_LIMIT = 500
+const WORKBENCH_PREVIEW_CHARS = 240
+
+/** 供 `/api/runs` 与任务工作台共用的 run 投影，保证两个入口的形状一致。 */
+function runSummaryOf(run: Run) {
+  return {
+    runId: run.id,
+    kind: run.kind,
+    status: run.status,
+    agentId: run.agentId,
+    trigger: run.trigger,
+    ...(run.inputText !== undefined ? { inputText: run.inputText } : {}),
+    /**
+     * ★ 这条 run 来自哪个**智能体组**（`null` = 没选组，或者它的组已经被删）。
+     *
+     * ⚠️ 2026-10 加这个字段是为了让页面能说清"审核者**是从哪来的**"：组的
+     *    审核者与"这一次单独指定"在库里都只表现为 `reviewerAgentId` 有值
+     *    （见下面的 `reviewer`），而这两件事的**后续**完全不同——一个随组走
+     *    （改了组，以后的任务跟着变），一个只对那一条任务有效。少了这个字段，
+     *    页面只能含糊地说"由某某审"，而使用者分不清"我改了组到底有没有生效"。
+     *
+     * ⚠️ 组被删之后这里是 `null`（不是原 id）：那个 id 已经不指向任何东西，
+     *    留着一个"悬空 id"只会让页面显示出错的信息。
+     */
+    /**
+     * ★ `subject` 必须带上——页面靠它把 run 归到具体的任务上。
+     *
+     * 少了它，任务详情里永远显示"这个任务还没有执行过"，而实时日志
+     * 也就永远出不来：不是日志坏了，是**页面根本不知道该显示哪些 run**。
+     * 这类"接口少给一个字段"的缺陷不会报错，只会让功能静默地不工作。
+     */
+    subject: run.subject,
+    workDir: run.workDir,
+    // ★ 这里曾经返回 `lastSeq: await store.lastRunMessageSeq(run.id)`，
+    //   而页面把它当成了 `?since=` 参数——"跳过 N 及之前的一切"，
+    //   于是打开已跑完的任务时日志全空。服务端事实 ≠ 客户端游标，
+    //   这个数字没有正当用途，所以不再提供（详见协议里的说明）。
+    queuedAt: run.queuedAt,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    failureReason: run.failureReason,
+    // ★ 原因文字和原因码**一起给**：码回答"哪一类"，字回答"到底发生了什么"。
+    //   只给码的话，前端渲染时还得为"没给字"再兜一层，而字本来就在记录里。
+    failureMessage: run.failureMessage ?? null,
+    chainDepth: run.chainDepth,
+    /*
+     * ⚠️ 2026-11（D125）：这里原来是 `reviewer`——"这一次谁审"的投影
+     *   （`assigned` + agentId / `none`）。审核 run 退场 ⇒ 恒为 null。
+     */
+    reviewer: null,
+    /*
+     * ⚠️ 2026-11（D125）：这里原来是 `verdict`——这条 run 最新那份判决的投影
+     *   （status / conclusion / escalateReason / source），阶段推导读它。
+     *   判决退场 ⇒ 恒为 null（`stageOf` 也不再推导「待审查 / 已审查」）。
+     */
+    verdict: null,
+    /*
+     * ⚠️ 2026-11（D123）：`action`——"判决触发的动作现在怎么样了"。
+     *   动作能力退场之后这一栏恒为 null。
+     */
+    action: null,
+  }
+}
+
+/** 翻完整份 issue 列表；工作台不能依赖 `/api/issues` 的单页 200 条。 */
+async function listAllIssues(store: Store, workspaceId: WorkspaceId): Promise<Issue[]> {
+  const items: Issue[] = []
+  let cursor: string | null = null
+  for (;;) {
+    const page = await store.listIssues({
+      workspaceId,
+      limit: WORKBENCH_PAGE_LIMIT,
+      ...(cursor ? { cursor } : {}),
+    })
+    items.push(...page.items)
+    if (!page.nextCursor || page.nextCursor === cursor) break
+    cursor = page.nextCursor
+  }
+  return items
+}
+
+/** 翻完整份 run 列表；不用 `order: 'desc'`，因为那个模式刻意不翻页。 */
+async function listAllRuns(store: Store, workspaceId: WorkspaceId): Promise<Run[]> {
+  const items: Run[] = []
+  let cursor: string | null = null
+  for (;;) {
+    const page = await store.listRuns({
+      workspaceId,
+      limit: WORKBENCH_PAGE_LIMIT,
+      ...(cursor ? { cursor } : {}),
+    })
+    items.push(...page.items)
+    if (!page.nextCursor || page.nextCursor === cursor) break
+    cursor = page.nextCursor
+  }
+  return items
+}
+
+/** 工作台卡片里的短结果：只读结果摘要，不回落日志；空白折叠后最多 240 字。 */
+async function workbenchPreview(store: Store, run: Run | null): Promise<string | null> {
+  if (!run) return null
+  let finalText: string | null = null
+  try {
+    finalText = (await store.readRunOutcome(run.id))?.finalText ?? null
+  } catch {
+    finalText = null
+  }
+  const raw = finalText?.trim() ? finalText : run.failureMessage
+  if (!raw) return null
+  const flat = raw.replace(/\s+/g, ' ').trim()
+  if (!flat) return null
+  return flat.length > WORKBENCH_PREVIEW_CHARS
+    ? `${flat.slice(0, WORKBENCH_PREVIEW_CHARS - 1)}…`
+    : flat
+}
 
 /**
  * 幂等键 ⇒ **确定的 runId**。
@@ -3416,6 +3535,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           //   旧 daemon 上这两个路径是 404，没有标志的话界面只能撞一次再自己吞掉，
           //   那正是"失败了却看起来一切正常"的形状（见 `Capability.ConversationFiles`）。
           Capability.SlashCommands,
+          // ★ 2026-12：任务工作台（完整列表 + 已读/确认游标）。旧 daemon 没有这两组路由，
+          //   界面继续用旧看板，且不发工作台请求。
+          Capability.IssueWorkbench,
         ],
       })
       return
@@ -5558,9 +5680,98 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    /**
+     * 任务工作台的一份完整快照。
+     *
+     * 不能复用 `GET /api/issues` 的单页 200 条，也不能靠 `order: 'desc'` 的
+     * `/api/runs` 最近页：工作台卡片会影响"待查看 / 待确认"通知，漏一条就是
+     * 静默谎报。这里在服务端翻完 issue 与 run，再按任务的 execute 时间线归组。
+     */
+    if (req.method === 'GET' && path === '/api/task-workbench') {
+      const [issues, runs] = await Promise.all([
+        listAllIssues(store, workspaceId),
+        listAllRuns(store, workspaceId),
+      ])
+      const items = await Promise.all(
+        issues.map(async (issue) => {
+          const executeRuns = executeRunsForIssue(issue.id, runs)
+          const latestExecuteRun = executeRuns.at(-1) ?? null
+          return {
+            issue,
+            latestExecuteRun: latestExecuteRun ? runSummaryOf(latestExecuteRun) : null,
+            executeRunCount: executeRuns.length,
+            preview: await workbenchPreview(store, latestExecuteRun),
+          }
+        }),
+      )
+      sendJson(res, 200, { items })
+      return
+    }
+
     if (req.method === 'GET' && path === '/api/issues') {
       const page = await store.listIssues({ workspaceId, limit: 200 })
       sendJson(res, 200, page)
+      return
+    }
+
+    const issueResultMatch = /^\/api\/issues\/([^/]+)\/result\/(viewed|confirm)$/.exec(path)
+    if (issueResultMatch) {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: '这个地址只接受 POST' })
+        return
+      }
+      const issueId = decodeURIComponent(issueResultMatch[1]!) as IssueId
+      const action = issueResultMatch[2] as 'viewed' | 'confirm'
+
+      let raw: unknown
+      try {
+        raw = await readJsonBody(req)
+      } catch {
+        sendJson(res, 400, { error: '请求体不是合法 JSON' })
+        return
+      }
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+        return
+      }
+      const runIdRaw = (raw as Record<string, unknown>)['runId']
+      if (typeof runIdRaw !== 'string' || runIdRaw.trim() === '') {
+        sendJson(res, 400, { error: 'runId 必须是非空字符串' })
+        return
+      }
+      const runId = runIdRaw as RunId
+
+      const issue = await store.getIssue(issueId)
+      if (!issue || issue.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '任务不存在' })
+        return
+      }
+
+      const run = await store.getRun(runId)
+      if (
+        !run ||
+        run.workspaceId !== workspaceId ||
+        !isExecuteRunForIssue(run, issueId)
+      ) {
+        sendJson(res, 409, {
+          error: '这条执行记录不是该任务当前可确认的结果',
+          code: 'result_run_not_current',
+        })
+        return
+      }
+
+      const updated =
+        action === 'viewed'
+          ? await store.markIssueResultViewed(issueId, runId)
+          : await store.confirmIssueResult(issueId, runId, Date.now())
+      if (!updated) {
+        sendJson(res, 409, {
+          error: '只有最新的已完成执行结果才能推进游标',
+          code: 'result_run_not_current',
+        })
+        return
+      }
+      sendJson(res, 200, { issue: updated })
       return
     }
 
@@ -5795,6 +6006,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         source: null,
         // ★ D496：这条任务的家当场定下来（`issue-<本地时间到毫秒>`）并记在记录里
         workDir: await issueWorkDirFor(null, now),
+        lastSeenExecuteRunId: null,
+        confirmedExecuteRunId: null,
+        confirmedAt: null,
       }
       await store.insertIssue(issue)
       sendJson(res, 201, issue)
@@ -6363,6 +6577,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         updatedAt: now,
         source: { kind: 'workflow', workflowId: wf.id, workflowName: wf.name },
         workDir: fireWorkDir,
+        lastSeenExecuteRunId: null,
+        confirmedExecuteRunId: null,
+        confirmedAt: null,
       }
       await store.insertIssue(issue)
       const run = await startWorkflowRunForIssue(wf, issue, fireWorkDir)
@@ -9344,6 +9561,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           updatedAt: now,
           source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
           workDir: workflowIssueDir,
+          lastSeenExecuteRunId: null,
+          confirmedExecuteRunId: null,
+          confirmedAt: null,
         }
         await store.insertIssue(issue)
         await startWorkflowRunForIssue(wf, issue, workflowIssueDir)
@@ -9417,6 +9637,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         // ★ 2026-11：来源 = 触发它的定时任务（任务列表按此分组显示）。
         source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
         workDir: scheduleWorkDir,
+        lastSeenExecuteRunId: null,
+        confirmedExecuteRunId: null,
+        confirmedAt: null,
       }
       await store.insertIssue(issue)
 
@@ -9781,6 +10004,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         source: null,
         // ★ D496：这条任务的家当场定下来（与 /api/issues 同一条路）
         workDir: await issueWorkDirFor(null, now),
+        lastSeenExecuteRunId: null,
+        confirmedExecuteRunId: null,
+        confirmedAt: null,
       }
 
       // ── 身份：agent / 默认执行者（⚠️ 2026-11/S3：组退场，`groupId` 那一条没有了）──
@@ -9935,65 +10161,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         limit = n
       }
       const page = await store.listRuns({ workspaceId, limit, order: 'desc' })
-      const runs = await Promise.all(
-        page.items.map(async (run) => ({
-          runId: run.id,
-          kind: run.kind,
-          status: run.status,
-          agentId: run.agentId,
-          trigger: run.trigger,
-          ...(run.inputText !== undefined ? { inputText: run.inputText } : {}),
-          /**
-           * ★ 这条 run 来自哪个**智能体组**（`null` = 没选组，或者它的组已经被删）。
-           *
-           * ⚠️ 2026-10 加这个字段是为了让页面能说清"审核者**是从哪来的**"：组的
-           *    审核者与"这一次单独指定"在库里都只表现为 `reviewerAgentId` 有值
-           *    （见下面的 `reviewer`），而这两件事的**后续**完全不同——一个随组走
-           *    （改了组，以后的任务跟着变），一个只对那一条任务有效。少了这个字段，
-           *    页面只能含糊地说"由某某审"，而使用者分不清"我改了组到底有没有生效"。
-           *
-           * ⚠️ 组被删之后这里是 `null`（不是原 id）：那个 id 已经不指向任何东西，
-           *    留着一个"悬空 id"只会让页面显示出错的信息。
-           */
-          /**
-           * ★ `subject` 必须带上——页面靠它把 run 归到具体的任务上。
-           *
-           * 少了它，任务详情里永远显示"这个任务还没有执行过"，而实时日志
-           * 也就永远出不来：不是日志坏了，是**页面根本不知道该显示哪些 run**。
-           * 这类"接口少给一个字段"的缺陷不会报错，只会让功能静默地不工作。
-           */
-          subject: run.subject,
-          workDir: run.workDir,
-          // ★ 这里曾经返回 `lastSeq: await store.lastRunMessageSeq(run.id)`，
-          //   而页面把它当成了 `?since=` 参数——"跳过 N 及之前的一切"，
-          //   于是打开已跑完的任务时日志全空。服务端事实 ≠ 客户端游标，
-          //   这个数字没有正当用途，所以不再提供（详见协议里的说明）。
-          queuedAt: run.queuedAt,
-          startedAt: run.startedAt,
-          finishedAt: run.finishedAt,
-          failureReason: run.failureReason,
-          // ★ 原因文字和原因码**一起给**：码回答"哪一类"，字回答"到底发生了什么"。
-          //   只给码的话，前端渲染时还得为"没给字"再兜一层，而字本来就在记录里。
-          failureMessage: run.failureMessage ?? null,
-          chainDepth: run.chainDepth,
-          /*
-           * ⚠️ 2026-11（D125）：这里原来是 `reviewer`——"这一次谁审"的投影
-           *   （`assigned` + agentId / `none`）。审核 run 退场 ⇒ 恒为 null。
-           */
-          reviewer: null,
-          /*
-           * ⚠️ 2026-11（D125）：这里原来是 `verdict`——这条 run 最新那份判决的投影
-           *   （status / conclusion / escalateReason / source），阶段推导读它。
-           *   判决退场 ⇒ 恒为 null（`stageOf` 也不再推导「待审查 / 已审查」）。
-           */
-          verdict: null,
-          /*
-           * ⚠️ 2026-11（D123）：`action`——"判决触发的动作现在怎么样了"。
-           *   动作能力退场之后这一栏恒为 null。
-           */
-          action: null,
-        })),
-      )
+      const runs = page.items.map(runSummaryOf)
       sendJson(res, 200, { runs })
       return
     }
