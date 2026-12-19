@@ -377,23 +377,6 @@
     flex-wrap: wrap;
     gap: var(--sp-2);
   }
-  .pe-var-chip {
-    font-size: var(--fs-xs);
-    padding: 2px var(--sp-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    font-family: var(--font-mono);
-    transition:
-      border-color 120ms ease,
-      color 120ms ease;
-  }
-  .pe-var-chip:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
   .pe-actions {
     display: flex;
     align-items: center;
