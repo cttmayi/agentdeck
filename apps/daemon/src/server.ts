@@ -276,6 +276,12 @@ import {
 import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
+import {
+  AppUpdateRequestError,
+  createAppUpdateManager,
+  type AppUpdateManager,
+  type DaemonAppUpdateOptions,
+} from './app-update.ts'
 // ★ 2026-12：内置斜杠命令（展开器，见 `slash/index.ts` 文件头）
 import { SLASH_COMMANDS, matchCommand, skillCommand, slashWord, type SlashCommand } from './slash/index.ts'
 import { listDir } from './fs-browse.ts'
@@ -852,6 +858,10 @@ export interface DaemonOptions {
   gitProbe?: () => Promise<{ available: boolean; version: string | null }>
   /** GitHub 令牌（可选）。缺省读环境变量 AGENTDECK_GITHUB_TOKEN。 */
   githubToken?: string | null
+  /**
+   * 应用内升级配置。CLI 会传；嵌入式测试不传时，相关路由与能力标志都不存在。
+   */
+  appUpdate?: DaemonAppUpdateOptions
   /**
    * claude 个人配置的受管目录（D78）。缺省 = `dataDir/claude-config`。
    *
@@ -2634,6 +2644,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * `derivedFrom` 与派生的那套计数只剩编排在走。
    */
 
+  const appUpdateManager: AppUpdateManager | null = options.appUpdate
+    ? await createAppUpdateManager({
+        ...options.appUpdate,
+        dataDir: options.dataDir,
+        protectedPaths: [
+          workRoot,
+          skillsRoot,
+          skillsMineRoot,
+          voiceRoot,
+          ...(options.appUpdate.protectedPaths ?? []),
+        ],
+        activeRunCount: options.appUpdate.activeRunCount ?? (() => executor.activeCount),
+      })
+    : null
+
   // ── Host 校验：防 DNS rebinding ──
   const server = createServer((req, res) => {
     void handle(req, res).catch((err: unknown) => {
@@ -3538,8 +3563,85 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           // ★ 2026-12：任务工作台（完整列表 + 已读/确认游标）。旧 daemon 没有这两组路由，
           //   界面继续用旧看板，且不发工作台请求。
           Capability.IssueWorkbench,
+          ...(appUpdateManager ? [Capability.AppUpgrade] : []),
         ],
       })
+      return
+    }
+
+    if (path.startsWith('/api/app-update')) {
+      if (appUpdateManager === null) {
+        sendJson(res, 404, { error: '这个 daemon 没有启用应用内升级。' })
+        return
+      }
+      const token = req.headers['x-agentdeck-update-token']
+      const operationToken = Array.isArray(token) ? token[0] : token
+      const sendUpdateError = (err: AppUpdateRequestError): void => {
+        sendJson(res, err.status, { ...appUpdateManager.getState(), error: { code: err.code, message: err.message } })
+      }
+      const restartAfterResponse = (): void => {
+        let requested = false
+        const request = (): void => {
+          if (requested) return
+          requested = true
+          clearTimeout(fallback)
+          try {
+            appUpdateManager.requestRestart()
+          } catch (err) {
+            warn(`请求重启以应用更新失败：${String(err)}`)
+          }
+        }
+        const fallback = setTimeout(request, 1_000)
+        fallback.unref()
+        res.once('finish', request)
+        res.once('close', request)
+      }
+
+      if (req.method === 'GET' && path === '/api/app-update') {
+        sendJson(res, 200, appUpdateManager.getState())
+        return
+      }
+
+      if (req.method === 'POST' && path === '/api/app-update/check') {
+        try {
+          sendJson(res, 200, await appUpdateManager.check(operationToken))
+        } catch (err) {
+          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
+          else throw err
+        }
+        return
+      }
+
+      if (req.method === 'POST' && path === '/api/app-update/install') {
+        try {
+          const state = await appUpdateManager.install(operationToken)
+          restartAfterResponse()
+          sendJson(res, 202, state)
+        } catch (err) {
+          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
+          else throw err
+        }
+        return
+      }
+
+      if (req.method === 'POST' && path === '/api/app-update/install-local') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: unknown }
+          if (typeof body.path !== 'string') {
+            sendJson(res, 400, { ...appUpdateManager.getState(), error: { code: 'archive_invalid', message: '需要 path' } })
+            return
+          }
+          const state = await appUpdateManager.installLocal(body.path, operationToken)
+          restartAfterResponse()
+          sendJson(res, 202, state)
+        } catch (err) {
+          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
+          else throw err
+        }
+        return
+      }
+
+      sendJson(res, 405, { error: '不支持的方法' })
       return
     }
 

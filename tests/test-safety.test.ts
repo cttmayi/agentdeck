@@ -229,6 +229,18 @@ describe('★ Windows 起进程：verbatim 旗标只有一个出口（spawnPlanF
       reason: '`probeGit`（D525）：只跑一次 `git --version` 探测 git 装没装（系统工具、无网络、2 秒超时）',
     },
     {
+      file: join('daemon', 'src', 'app-update.ts'),
+      reason:
+        '更新助手只起当前 daemon 的 `process.execPath`（node 本身）和安装包内已 bundle 的助手，' +
+        'argv 直传、不经过 shell；不是 npm CLI 垫片',
+    },
+    {
+      file: join('daemon', 'src', 'app-update-swap.ts'),
+      reason:
+        '新版 daemon 只起更新计划记录的 `process.execPath`（node 本身），argv 直传、不经过 shell；' +
+        '不是 npm CLI 垫片',
+    },
+    {
       file: join('skill-source', 'src', 'skill-source.ts'),
       reason:
         '`realGitExec`（D525）：GitHub 抓取走 git 部分检出，spawn 的是 `git`（真实可执行、' +

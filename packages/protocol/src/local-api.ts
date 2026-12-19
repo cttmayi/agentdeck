@@ -580,6 +580,11 @@ export const Capability = {
    * 也不发工作台请求。
    */
   IssueWorkbench: 'issue-workbench',
+
+  /**
+   * `/api/app-update*` 存在（应用内检查、下载并替换安装版）。
+   */
+  AppUpgrade: 'app-upgrade',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

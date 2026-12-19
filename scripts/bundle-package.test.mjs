@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { EXTERNALS, packageManifest, stagedResources } from './bundle-package.mjs'
+import { EXTERNALS, bundleTargets, packageManifest, stagedResources } from './bundle-package.mjs'
 
 describe('★★ D538：资源怎么摆（包里不能是仓库目录树的镜像）', () => {
   /**
@@ -71,6 +71,15 @@ describe('★★ D538：包里那份 package.json', () => {
   test('★★ 原生/重依赖只放 optionalDependencies（装不上只是语音不可用，不该让安装失败）', () => {
     assert.deepEqual(Object.keys(manifest.optionalDependencies).sort(), [...EXTERNALS].sort())
     assert.equal(manifest.dependencies, undefined, '纯 JS 依赖已 bundle 进去，不该再列依赖')
+  })
+})
+
+describe('应用内更新：安装包里必须带自包含助手', () => {
+  test('daemon 与更新助手分别 bundle 到 dist 下', () => {
+    assert.deepEqual(bundleTargets(), [
+      { entry: 'apps/daemon/src/cli.ts', outfile: 'dist/agentdeck.mjs' },
+      { entry: 'apps/daemon/src/app-update-helper.ts', outfile: 'dist/agentdeck-update.mjs' },
+    ])
   })
 })
 

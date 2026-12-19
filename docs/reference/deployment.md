@@ -210,7 +210,36 @@ WantedBy=default.target
 
 ## 7. 升级、备份、迁移
 
-**升级**（代码更新）：
+**升级安装版**：在应用里的「关于 → 应用更新」检查并安装 GitHub Release 发布的版本。下载遵循
+daemon 启动时的 `--github-proxy`；安装前要求当前没有运行中的任务。助手会先校验版本、大小和
+SHA-256，再原子替换程序目录，保留 `node_modules`、数据、工作区与技能目录，并重启当前频道。
+新版没有在就绪前启动成功时，会恢复旧文件并重新启动旧 daemon。源码运行模式不提供应用内升级。
+离线机器可以在同一位置输入本地 `agentdeck-<版本>.tgz` 的绝对路径，或继续使用
+`pnpm run install:app` 从源码 tag 构建安装。命令行直接安装已发布版本也可以：
+
+```bash
+pnpm run install:release                    # 最新正式版
+pnpm run install:release --version 0.7.8    # 指定版本（包括预发布版）
+pnpm run install:release --dry-run          # 只读清单，不下载、不安装
+pnpm run install:release --github-proxy     # 下载走 GitHub 加速器
+```
+
+`install:release` 不要求本机有 git，也不会在本地构建；它下载 Release 中的预构建包，按
+`latest.json` 校验大小和 SHA-256，再交给 `npm i -g`。如果要求从某个 git tag 的源码现场构建，
+继续用 `pnpm run install:app --tag <版本>`。
+
+**发布与清理**：`pnpm run release <patch|minor|major|x.y.z>` 会验证、改版本、提交并打本地
+tag，但不会 push；只有把 `vX.Y.Z` tag 推到 GitHub 才触发 `.github/workflows/release.yml`
+构建并发布 Release。发布后工作流会保留最近 10 个正式版与 3 个预发布版，自动删除更旧的
+Release 和对应 tag；GitHub 当前 latest、草稿和非版本 tag 不删除。手动查看或清理用：
+
+```bash
+pnpm run releases list                 # 查看版本、保留与待删状态
+pnpm run releases prune                # 预览删除计划，不执行
+GH_TOKEN=... pnpm run releases prune --apply
+```
+
+**升级开发版**（代码更新）：
 
 ```bash
 pnpm install          # 依赖变了就得跑

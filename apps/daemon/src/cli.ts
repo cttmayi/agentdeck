@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
-import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
+import { mkdir, readdir, rename, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -29,6 +29,7 @@ import {
 import type { SandboxMode } from '@agentdeck/agent-core'
 import { DEFAULT_GITHUB_PROXY, resolveGithubProxy } from '@agentdeck/skill-source'
 import type { LocalSkillDirCandidate } from './local-skill-dirs.ts'
+import { APP_UPDATE_READY_ENV } from './app-update-swap.ts'
 
 /**
  * CLI 入口。
@@ -641,6 +642,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   }
 
   let daemon: DaemonHandle
+  let requestUpdateRestart: (() => void) | null = null
   try {
     // ══════════════════════════════════════════════════════════════════
     // 工作目录放哪 —— 到这里才决定，因为这是**面向使用者的产品决定**
@@ -755,6 +757,13 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       ...(options.skillScanDirs
         ? { skillDirCandidates: () => options.skillScanDirs as LocalSkillDirCandidate[] }
         : {}),
+      appUpdate: {
+        ...(options.githubProxy ? { githubProxy: options.githubProxy } : {}),
+        requestRestart: () => {
+          if (requestUpdateRestart === null) throw new Error('daemon 还在启动，暂时不能重启')
+          requestUpdateRestart()
+        },
+      },
       onInfo: (m) => {
         process.stdout.write(`${m}\n`)
         daemonLog.info(m)
@@ -807,13 +816,36 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 
   if (options.open && !options.serveOnly) openBrowser(daemon.url)
 
-  const shutdown = async (): Promise<void> => {
-    process.stdout.write('\n正在停止…\n')
-    await daemon.close()
+  let shuttingDown = false
+  const shutdown = async (message = '正在停止…'): Promise<void> => {
+    if (shuttingDown) return
+    shuttingDown = true
+    process.stdout.write(`\n${message}\n`)
+    await daemon.close().catch((err: unknown) => {
+      process.stderr.write(`停止 daemon 时出错：${err instanceof Error ? err.message : String(err)}\n`)
+    })
     process.exit(0)
   }
+  requestUpdateRestart = () => void shutdown('正在重启并应用更新…')
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
+
+  const readyPath = process.env[APP_UPDATE_READY_ENV]
+  delete process.env[APP_UPDATE_READY_ENV]
+  if (readyPath) {
+    try {
+      await mkdir(dirname(readyPath), { recursive: true })
+      await writeFile(
+        readyPath,
+        `${JSON.stringify({ pid: process.pid, port: daemon.port, at: Date.now() })}\n`,
+        { flag: 'wx', mode: 0o600 },
+      )
+    } catch (err) {
+      process.stderr.write(`写入更新就绪标记失败：${err instanceof Error ? err.message : String(err)}\n`)
+      await daemon.close().catch(() => {})
+      return 1
+    }
+  }
 
   // 保持进程存活
   return new Promise<number>(() => {

@@ -94,7 +94,7 @@ AgentDeck 的选择是第三条路：
 | 用来干嘛 | 改代码、跑测试、验改动、开发 AgentDeck | 日常使用；运行的那份**不受你改代码影响** |
 | 从哪来 | `git clone` 本仓库 | `pnpm run install:app`（打成单包再装） |
 | 启动 | `pnpm run daemon`（4517）<br>`pnpm run daemon:dev`（4519，与安装版同时跑时用） | `agentdeck`（4517）<br>`agentdeck --profile dev`（4519） |
-| 改代码要生效 | 直接生效（后端改完重启，前端改完 `build:web` + 刷新） | **不会**生效——要重新 `install:app` |
+| 改代码要生效 | 直接生效（后端改完重启，前端改完 `build:web` + 刷新） | **不会**生效——发布后用「关于」页应用内更新，或重新 `install:app` |
 | 数据 / 工作区 | 默认 `~/.agentdeck/data`、`~/agentdeck-workspace` | 同上（默认频道共用；用 `--profile` 分开，见 §4） |
 
 ### 2. 开发版：三步
@@ -112,12 +112,21 @@ AgentDeck 的选择是第三条路：
 
 | 想做什么 | 命令 |
 |---|---|
+| 装**最新已发布 Release** | `pnpm run install:release`（下载预构建包，不取 git tag、不在本地构建） |
+| 装**指定 Release** | `pnpm run install:release --version 0.7.8`（预发布版也可以指定） |
+| 先看命中的版本和校验值 | `pnpm run install:release --dry-run`（只读清单，不下载、不安装） |
+| Release 下载走 GitHub 加速器 | `pnpm run install:release --github-proxy`（或 `--github-proxy off` 强制直连） |
 | 装**最新 tag** | `pnpm run install:app` |
 | 装**指定版本** | `pnpm run install:app --tag 0.7.1`（`v0.7.1` 也认） |
 | 拿**当前工作区**构建（自己验改动） | `pnpm run install:app --local` |
 | 全局目录不可写（没有 sudo） | `pnpm run install:app --prefix ~/.local`（记得把 `~/.local/bin` 加进 PATH） |
 | 留着构建目录看看 | `pnpm run install:app --keep` |
-| 机器上**没有 git** / 不是 git 仓库 | 照样直接跑 `pnpm run install:app`——**没有 git 就装当前工作区那一份**（等价 `--local`）。只有你**点名 `--tag`** 时才会报错（取 tag 必须 git） |
+| 机器上**没有 git** / 不是 git 仓库 | 装已发布版本用 `pnpm run install:release`；`pnpm run install:app` 则会退回装当前工作区那一份（等价 `--local`），只有点名 `--tag` 时才要求 git |
+
+两条安装命令的分界是**产物来自哪里**：`install:release` 只安装 GitHub 上已经发布、带
+`latest.json` 与 SHA-256 的成品包；`install:app` 则取本地或远端 git tag，在临时 worktree
+里现场安装依赖、构建再安装，适合安装未发布版本或验证某个提交。两者最后都走 `npm i -g`，
+只替换程序目录，不碰数据、工作区和技能目录。
 
 **要你先跑 `pnpm install` / `pnpm run build:web` 吗？不用。** 它自己会在选定的源码目录里跑：
 
@@ -182,7 +191,7 @@ AgentDeck 的选择是第三条路：
 三条规矩：
 - **同一个频道只能起一个 daemon**（`lock` 会拦住第二个，并告诉你它被哪个 pid 占着）；
 - **别把两个同时跑的实例指到同一个频道**——那正是这一节要避免的事（工作区与技能根会互相踩）；
-- **升级安装版 = 再跑一次 `pnpm run install:app`**，只动全局安装目录，**不碰**任何一个频道的数据；
+- **升级安装版**可以在「关于」页检查并安装发布版，也可以再跑一次 `pnpm run install:app`；两条路都只动全局安装目录，**不碰**任何一个频道的数据；
   dev 频道的数据在 `~/.agentdeck/dev/` 下，装/升/卸安装版都不会碰它。
 
 `--profile` 是**旗标级**的：它压过 `~/.agentdeck/settings.json` 里的 `dataDir`/`workRoot` 等
@@ -202,7 +211,7 @@ AgentDeck 的选择是第三条路：
 
 | 想做什么 | 命令 |
 |---|---|
-| 升级安装版 | `pnpm run install:app`（**不必先卸载**，`npm i -g` 会原地替换；升级后重启 daemon） |
+| 升级安装版 | 在「关于 → 应用更新」检查并安装；或在命令行跑 `pnpm run install:release`（**不必先卸载**，`npm i -g` 会原地替换） |
 | 卸载安装版 | `npm rm -g agentdeck`（数据/工作区都在 `~/.agentdeck` 与家目录，不受影响） |
 | 看装的是哪一版 | `cat "$(npm root -g)/agentdeck/package.json" \| grep '"version"'` |
 | 让装的那份也跑 dev 频道 | `agentdeck --profile dev`（**别同时**再跑 `pnpm run daemon:dev`） |
@@ -226,6 +235,13 @@ AgentDeck 的选择是第三条路：
 或者等一个包含它的 tag。
 
 </details>
+
+### 发布 Release 与清理历史版本
+
+- `pnpm run release patch|minor|major|x.y.z` 先跑完整检查，再改版本号、更新 `CHANGELOG.md`、提交并打本地 `vX.Y.Z` tag；**它不会自动 push**。
+- 把 `vX.Y.Z` tag push 到 GitHub 才会触发发布工作流；普通分支提交不会发布。工作流核对 tag 与根 `package.json` 版本，构建并上传 `agentdeck-X.Y.Z.tgz`、`latest.json`、`SHA256SUMS.txt`，创建 GitHub Release。
+- `pnpm run releases list` 查看现有 Release 与当前策略下的保留/待删状态；`pnpm run releases prune` 默认只预览，加 `--apply` 才删除。默认保留最近 10 个正式版与 3 个预发布版，GitHub 当前 latest、草稿和非版本 tag 永不删除。
+- 发布工作流在新版发布后自动执行同一清理策略；删除旧版时默认一并删除远端 tag，加 `--keep-tags` 可保留 tag。
 
 然后按需起下面几个进程（**只有第 1 个是必起**）：
 

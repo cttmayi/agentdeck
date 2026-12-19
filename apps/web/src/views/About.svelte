@@ -10,9 +10,20 @@
    *    `nodeVersion` / `workDir` 等新键 ⇒ 对应行隐藏（见 `api.ts` 的注释）。
    *   安全边界是静态产品文案（提炼自根 README「安全边界」，原文是必读）。
    */
-  import { identity, syncStatus } from '../lib/stores.ts'
+  import { onDestroy } from 'svelte'
+  import { identity, loadIdentity, syncStatus } from '../lib/stores.ts'
   import { t, tx } from '../lib/i18n.ts'
   import type { RuntimeView } from '../lib/api.ts'
+  import {
+    APP_UPGRADE_CAPABILITY,
+    createAppUpdateCommands,
+    formatByteCount,
+    readIdentityVersion,
+    updateProgressPercent,
+    waitForRestartedVersion,
+    type AppUpdateState,
+  } from '../lib/app-update.ts'
+  import { errorMessage } from '../lib/command.ts'
   import GuideReader from '../components/GuideReader.svelte'
 
   /** CLI 一行：命令 + 版本 + 可用性徽标（罗列侦测到的，不强调"当前"）。 */
@@ -40,6 +51,149 @@
    * 正文住在 `docs/guide/*.md`（单一来源），这一行只是**索引**——点开才去取那一篇。
    */
   let guideOpen = false
+
+  const appUpdate = createAppUpdateCommands()
+  let updateState: AppUpdateState | null = null
+  let updateLoading = false
+  let updateBusy = false
+  let updateError = ''
+  let updateCapable = false
+  let updateBootstrapped = false
+  let localUpdateOpen = false
+  let localPackagePath = ''
+  let disposed = false
+
+  onDestroy(() => {
+    disposed = true
+  })
+
+  $: updateCapable = $identity?.capabilities?.includes(APP_UPGRADE_CAPABILITY) === true
+  $: if (updateCapable && !updateBootstrapped) {
+    updateBootstrapped = true
+    void loadAppUpdateState()
+  }
+
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  function updateSupportMessage(state: AppUpdateState): string {
+    if (state.error?.code === 'development') return tx('about.updateUnsupportedDev')
+    if (state.error?.code === 'unsupported' || state.error?.code === 'unsafe_layout') {
+      return state.error.message || tx('about.updateUnsupported')
+    }
+    return state.error?.message ?? tx('about.updateUnsupported')
+  }
+
+  async function loadAppUpdateState(): Promise<void> {
+    updateLoading = true
+    updateError = ''
+    try {
+      const next = await appUpdate.get()
+      if (!disposed) updateState = next
+    } catch (err) {
+      if (!disposed) updateError = tx('about.updateRequestFailed', { message: errorMessage(err) })
+    } finally {
+      if (!disposed) updateLoading = false
+    }
+  }
+
+  async function checkForUpdate(): Promise<void> {
+    if (updateBusy || updateState === null) return
+    const operationToken = updateState.operationToken
+    updateBusy = true
+    updateError = ''
+    updateState = { ...updateState, state: 'checking', progress: null, error: null }
+    try {
+      const next = await appUpdate.check(operationToken)
+      if (!disposed) updateState = next
+    } catch (err) {
+      if (!disposed) updateError = tx('about.updateRequestFailed', { message: errorMessage(err) })
+    } finally {
+      if (!disposed) updateBusy = false
+    }
+  }
+
+  async function followInstall(pending: Promise<AppUpdateState>): Promise<AppUpdateState> {
+    let settled = false
+    const outcome = pending.then(
+      (value) => {
+        settled = true
+        return { ok: true as const, value }
+      },
+      (error: unknown) => {
+        settled = true
+        return { ok: false as const, error }
+      },
+    )
+    while (!settled && !disposed) {
+      await sleep(350)
+      if (settled || disposed) break
+      try {
+        const polled = await appUpdate.get()
+        if (!settled && !disposed) updateState = polled
+      } catch {
+        // daemon 正在退出时读不到状态是正常现象，由下载请求本身给出最终结果。
+      }
+    }
+    const result = await outcome
+    if (!result.ok) throw result.error
+    return result.value
+  }
+
+  async function waitForRestart(state: AppUpdateState): Promise<void> {
+    if (state.latestVersion === null) return
+    const result = await waitForRestartedVersion({
+      currentVersion: state.currentVersion,
+      targetVersion: state.latestVersion,
+      readVersion: readIdentityVersion,
+    })
+    if (disposed) return
+    if (result.status === 'updated') {
+      await loadIdentity()
+      window.location.reload()
+      return
+    }
+    if (result.status === 'restored_old') {
+      await loadIdentity()
+      updateState = await appUpdate.get().catch(() => updateState)
+      updateError = tx('about.updateRestoredOld')
+      return
+    }
+    const refreshed = await appUpdate.get().catch(() => null)
+    updateState =
+      refreshed !== null && refreshed.state !== 'restarting'
+        ? refreshed
+        : { ...state, state: 'idle', progress: null }
+    updateError = tx('about.updateTimeout')
+  }
+
+  async function installUpdate(run: (operationToken: string) => Promise<AppUpdateState>): Promise<void> {
+    if (updateBusy || updateState === null || !updateState.supported) return
+    const operationToken = updateState.operationToken
+    updateBusy = true
+    updateError = ''
+    try {
+      const final = await followInstall(run(operationToken))
+      if (disposed) return
+      updateState = final
+      if (final.state === 'restarting') await waitForRestart(final)
+    } catch (err) {
+      if (!disposed) updateError = tx('about.updateRequestFailed', { message: errorMessage(err) })
+    } finally {
+      if (!disposed) updateBusy = false
+    }
+  }
+
+  async function installLocalPackage(): Promise<void> {
+    const path = localPackagePath.trim()
+    if (path === '' || !path.toLowerCase().endsWith('.tgz') || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) {
+      updateError = tx('about.localPackageRequired')
+      return
+    }
+    await installUpdate((operationToken) => appUpdate.installLocal(path, operationToken))
+    if (!disposed && updateState?.state === 'restarting') localUpdateOpen = false
+  }
 </script>
 
 <!--
@@ -75,6 +229,128 @@
               <span class="faint fs-xs">{tx('settings.versionCommit', { commit: id.commit })}</span>
             {/if}</span
           >
+        </div>
+      {/if}
+      {#if updateCapable}
+        <div class="ab-row" data-ab-update>
+          <span class="ab-k">{$t('about.update')}</span>
+          <div class="ab-v ab-update">
+            {#if updateLoading && updateState === null}
+              <span class="hint">{$t('about.checking')}</span>
+            {:else if updateState && !updateState.supported}
+              <span class="ab-update-error" data-ab-update-error>{updateSupportMessage(updateState)}</span>
+            {:else if updateState}
+              <div class="ab-update-actions">
+                {#if updateState.state === 'available'}
+                  <span class="badge badge--sm good" data-ab-update-available>
+                    {$t('about.updateAvailable', { n: updateState.latestVersion ?? '' })}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn--primary btn--sm"
+                    data-ab-update-install
+                    disabled={updateBusy}
+                    onclick={() => void installUpdate((token) => appUpdate.install(token))}
+                  >{$t('about.installUpdate')}</button>
+                  <button
+                    type="button"
+                    class="btn btn--link"
+                    disabled={updateBusy}
+                    onclick={() => void checkForUpdate()}
+                  >{$t('about.checkAgain')}</button>
+                {:else if updateState.state === 'up_to_date'}
+                  <span class="badge badge--sm good">{$t('about.upToDate')}</span>
+                  <button
+                    type="button"
+                    class="btn btn--link"
+                    disabled={updateBusy}
+                    onclick={() => void checkForUpdate()}
+                  >{$t('about.checkAgain')}</button>
+                {:else if updateState.state === 'checking'}
+                  <button type="button" class="btn btn--secondary btn--sm" disabled>
+                    {$t('about.checking')}
+                  </button>
+                {:else if updateState.state === 'downloading'}
+                  {@const percent = updateProgressPercent(updateState.progress)}
+                  <span class="ab-update-detail" data-ab-update-progress>
+                    {#if updateState.progress && percent !== null}
+                      {$t('about.downloading', {
+                        percent,
+                        received: formatByteCount(updateState.progress.received),
+                        total: formatByteCount(updateState.progress.total),
+                      })}
+                    {:else}
+                      {$t('about.preparingUpdate')}
+                    {/if}
+                  </span>
+                  <progress class="ab-progress" max="100" value={percent ?? 0}></progress>
+                {:else if updateState.state === 'preparing'}
+                  <span class="ab-update-detail">{$t('about.preparingUpdate')}</span>
+                {:else if updateState.state === 'restarting'}
+                  <span class="ab-update-detail" data-ab-update-restarting>
+                    {$t('about.restartingUpdate')}
+                  </span>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn btn--secondary btn--sm"
+                    data-ab-update-check
+                    disabled={updateBusy}
+                    onclick={() => void checkForUpdate()}
+                  >{$t(updateState.state === 'error' ? 'about.checkAgain' : 'about.checkUpdate')}</button>
+                {/if}
+                {#if updateState.supported && !updateBusy && updateState.state !== 'restarting'}
+                  <button
+                    type="button"
+                    class="btn btn--link"
+                    data-ab-update-local-toggle
+                    onclick={() => (localUpdateOpen = !localUpdateOpen)}
+                  >{$t('about.localPackage')}</button>
+                {/if}
+              </div>
+
+              {#if updateState.state === 'restarting'}
+                <span class="ab-update-detail">{$t('about.restartingUpdateHint')}</span>
+              {/if}
+
+              {#if localUpdateOpen && updateState.supported && !updateBusy}
+                <div class="ab-update-local">
+                  <input
+                    type="text"
+                    aria-label={tx('about.localPackagePath')}
+                    placeholder={tx('about.localPackagePlaceholder')}
+                    bind:value={localPackagePath}
+                  />
+                  <button
+                    type="button"
+                    class="btn btn--secondary btn--sm"
+                    disabled={localPackagePath.trim() === ''}
+                    onclick={() => void installLocalPackage()}
+                  >{$t('about.localPackageInstall')}</button>
+                  <button
+                    type="button"
+                    class="btn btn--link"
+                    onclick={() => {
+                      localUpdateOpen = false
+                      updateError = ''
+                    }}
+                  >{$t('about.cancel')}</button>
+                </div>
+              {/if}
+
+              {#if updateState.error}
+                <span class="ab-update-error" data-ab-update-error>{updateState.error.message}</span>
+              {/if}
+              {#if updateError}
+                <span class="ab-update-error" data-ab-update-error>{updateError}</span>
+              {/if}
+            {:else if updateError}
+              <span class="ab-update-error" data-ab-update-error>{updateError}</span>
+              <button type="button" class="btn btn--link" onclick={() => void loadAppUpdateState()}>
+                {$t('about.checkAgain')}
+              </button>
+            {/if}
+          </div>
         </div>
       {/if}
       <div class="ab-row">
@@ -296,6 +572,48 @@
     padding: 1px var(--sp-2);
     font-size: var(--fs-xs);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .ab-update {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--sp-1);
+    min-width: 0;
+  }
+  .ab-update-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+  }
+  .ab-update-detail {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  .ab-update-error {
+    color: var(--bad);
+    font-size: var(--fs-xs);
+    text-align: right;
+  }
+  .ab-progress {
+    width: 180px;
+    max-width: 100%;
+    height: 6px;
+    accent-color: var(--accent);
+  }
+  .ab-update-local {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: min(430px, 100%);
+  }
+  .ab-update-local input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ab-update-local button {
+    flex: 0 0 auto;
   }
   /*
    * ★★ D216：这一族（`.ab-badge` + 三个语义变体）**整族删掉了**——它是"关于页自己画的一套徽标”：

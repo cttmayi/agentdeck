@@ -1,0 +1,77 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.6.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:web
+      - run: pnpm run bundle:package --skip-web
+
+      - name: Build release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "v${VERSION}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package version v${VERSION}" >&2
+            exit 1
+          fi
+          node scripts/release-assets.mjs \
+            --tarball ".cache/package-stage/agentdeck-${VERSION}.tgz" \
+            --output ".cache/release-assets" \
+            --tag "${GITHUB_REF_NAME}"
+
+      - name: Create draft release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${GITHUB_REF_NAME}"
+          FLAGS=(--draft --title "${TAG}" --notes "AgentDeck ${TAG}")
+          if [[ "${TAG}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          gh release create "${TAG}" "${FLAGS[@]}"
+          gh release upload "${TAG}" \
+            ".cache/release-assets/agentdeck-${VERSION}.tgz" \
+            ".cache/release-assets/latest.json" \
+            ".cache/release-assets/SHA256SUMS.txt" \
+            --clobber
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${GITHUB_REF_NAME}" --draft=false
+
+      - name: Prune old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm run releases prune --apply --keep-stable 10 --keep-prerelease 3

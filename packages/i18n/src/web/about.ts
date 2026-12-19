@@ -105,6 +105,49 @@ export const aboutText = {
    *   · `about.protocolVersion` —— **接口协议**（客户端与 daemon 的约定）。
    */
   'about.appVersionLabel': { zh: '版本：', en: 'Version: ' },
+  'about.update': { zh: '应用更新', en: 'Application update' },
+  'about.checkUpdate': { zh: '检查更新', en: 'Check for updates' },
+  'about.checkAgain': { zh: '再次检查', en: 'Check again' },
+  'about.checking': { zh: '正在检查…', en: 'Checking…' },
+  'about.upToDate': { zh: '已是最新版本', en: 'Up to date' },
+  'about.updateAvailable': { zh: '发现新版本 v{n}', en: 'Version v{n} is available' },
+  'about.installUpdate': { zh: '下载并安装', en: 'Download and install' },
+  'about.downloading': {
+    zh: '正在下载 {percent}% · {received} / {total}',
+    en: 'Downloading {percent}% · {received} / {total}',
+  },
+  'about.preparingUpdate': { zh: '正在校验并准备更新…', en: 'Verifying and preparing…' },
+  'about.restartingUpdate': { zh: '正在重启应用…', en: 'Restarting AgentDeck…' },
+  'about.restartingUpdateHint': {
+    zh: '只替换程序，数据、工作区和技能不会受影响。',
+    en: 'Only the app is replaced; data, workspaces, and skills stay untouched.',
+  },
+  'about.updateRestoredOld': {
+    zh: '新版本未启动，已恢复旧版本。',
+    en: 'The new version did not start; the previous version was restored.',
+  },
+  'about.updateTimeout': {
+    zh: '等待应用重启超时，请刷新页面确认版本。',
+    en: 'Timed out waiting for the app to restart. Refresh to confirm the version.',
+  },
+  'about.updateUnsupportedDev': {
+    zh: '源码运行模式不支持应用内更新。',
+    en: 'In-app updates are unavailable when running from source.',
+  },
+  'about.updateUnsupported': {
+    zh: '当前安装方式不支持应用内更新。',
+    en: 'This installation type does not support in-app updates.',
+  },
+  'about.localPackage': { zh: '从本地安装包更新', en: 'Update from a local package' },
+  'about.localPackagePath': { zh: '安装包绝对路径', en: 'Absolute package path' },
+  'about.localPackagePlaceholder': {
+    zh: '/绝对路径/agentdeck-版本.tgz',
+    en: '/absolute/path/agentdeck-version.tgz',
+  },
+  'about.localPackageInstall': { zh: '安装此包', en: 'Install this package' },
+  'about.cancel': { zh: '取消', en: 'Cancel' },
+  'about.localPackageRequired': { zh: '请输入 .tgz 文件的绝对路径。', en: 'Enter the absolute path to a .tgz file.' },
+  'about.updateRequestFailed': { zh: '操作失败：{message}', en: 'Operation failed: {message}' },
   'about.webBuildLabel': { zh: '这一版界面：', en: 'This UI build: ' },
   'about.capabilitiesLabel': { zh: '能力标志', en: 'Capabilities' },
 

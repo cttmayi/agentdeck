@@ -84,6 +84,17 @@ export function stagedResources() {
 }
 
 /**
+ * 需要 bundle 的两个 Node 入口。更新助手必须和 daemon 一样是**自包含单文件**：
+ * 它要在旧安装被移走之后运行，不能依赖安装目录或仓库里的任何模块。
+ */
+export function bundleTargets() {
+  return [
+    { entry: 'apps/daemon/src/cli.ts', outfile: 'dist/agentdeck.mjs' },
+    { entry: 'apps/daemon/src/app-update-helper.ts', outfile: 'dist/agentdeck-update.mjs' },
+  ]
+}
+
+/**
  * 包里那份 `package.json`（纯函数，有测试）。
  *
  * 与仓库根那份**不是**同一份：根是 `private: true`（开发用的 workspace 根，不许发），
@@ -162,36 +173,37 @@ function main() {
   fs.rmSync(STAGE, { recursive: true, force: true })
   fs.mkdirSync(path.join(PKG, 'dist'), { recursive: true })
 
-  // ── ③ bundle：入口是 daemon 的 CLI（`agentdeck` 这条命令就是它）──
+  // ── ③ bundle：daemon 入口和更新助手入口（后者替换安装时还要继续运行）──
   console.log('  esbuild bundle …')
-  buildSync({
-    absWorkingDir: ROOT,
-    entryPoints: [path.join(ROOT, 'apps/daemon/src/cli.ts')],
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    outfile: path.join(PKG, 'dist/agentdeck.mjs'),
-    // 可读的堆栈：这是个本机工具，出错要能看懂，不为体积压到不可读
-    logLevel: 'warning',
-    external: [...EXTERNALS],
+  const targets = bundleTargets()
+  for (const target of targets) {
+    buildSync({
+      absWorkingDir: ROOT,
+      entryPoints: [path.join(ROOT, target.entry)],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node22',
+      outfile: path.join(PKG, target.outfile),
+      // 可读的堆栈：这是个本机工具，出错要能看懂，不为体积压到不可读
+      logLevel: 'warning',
+      external: [...EXTERNALS],
+      /*
+       * ⚠️ **不要**再加 banner shebang：两个入口自己第一行都是 shebang，
+       *   esbuild 会把它原样保留在 bundle 顶部；再加一条就成了两行 shebang。
+       */
+    })
     /*
-     * ⚠️ **不要**再加 banner shebang：入口 `cli.ts` 自己第一行就是 shebang，
-     *   esbuild 会把它原样保留在 bundle 顶部；再加一条就成了两行 shebang。
+     * ⚠️ **必须给 ESM 产物补一个真的 `require`**：bundle 进来的第三方依赖里还有 CommonJS
+     *   （例如 `yaml` 的 `composer.js` 会 `require('process')`），而 esbuild 在 ESM 产物里
+     *   把它变成自己的 `__require` 垫片，那个垫片在没有 `require` 时**直接抛**
+     *   「Dynamic require of "process" is not supported」（实测）。
+     *   esbuild 的垫片是 `typeof require !== 'undefined' ? require : …`，所以在文件顶部给
+     *   一个用 `createRequire(import.meta.url)` 造出来的 `require` 就够了。
+     *   ⚠️ 不能用 `--banner:js` 塞：banner 会被放到入口自带的 shebang **之前**，于是出现
+     *   **两行 shebang**（第 2 行是语法错误）。所以这里在 esbuild 之后自己插到 shebang 后面。
      */
-  })
-  /*
-   * ⚠️ **必须给 ESM 产物补一个真的 `require`**：bundle 进来的第三方依赖里还有 CommonJS
-   *   （例如 `yaml` 的 `composer.js` 会 `require('process')`），而 esbuild 在 ESM 产物里
-   *   把它变成自己的 `__require` 垫片，那个垫片在没有 `require` 时**直接抛**
-   *   「Dynamic require of "process" is not supported」（实测）。
-   *   esbuild 的垫片是 `typeof require !== 'undefined' ? require : …`，所以在文件顶部给
-   *   一个用 `createRequire(import.meta.url)` 造出来的 `require` 就够了。
-   *   ⚠️ 不能用 `--banner:js` 塞：banner 会被放到入口自带的 shebang **之前**，于是出现
-   *   **两行 shebang**（第 2 行是语法错误）。所以这里在 esbuild 之后自己插到 shebang 后面。
-   */
-  const bundlePath = path.join(PKG, 'dist/agentdeck.mjs')
-  {
+    const bundlePath = path.join(PKG, target.outfile)
     const SHIM =
       "import { createRequire as __agentdeckCreateRequire } from 'node:module';\n" +
       'const require = __agentdeckCreateRequire(import.meta.url);\n'
@@ -203,8 +215,11 @@ function main() {
     fs.writeFileSync(bundlePath, out.join('\n'), 'utf8')
     fs.chmodSync(bundlePath, 0o755)
   }
-  const bundleBytes = fs.statSync(bundlePath).size
-  console.log(`  bundle ${(bundleBytes / 1024 / 1024).toFixed(1)} MB`)
+  const bundleBytes = targets.reduce(
+    (total, target) => total + fs.statSync(path.join(PKG, target.outfile)).size,
+    0,
+  )
+  console.log(`  bundles ${(bundleBytes / 1024 / 1024).toFixed(1)} MB`)
 
   // ── ④ 资源（按包里那套相对布局，不是仓库目录树的镜像）──
   for (const item of stagedResources()) copyInto(item.from, item.to)
