@@ -850,9 +850,11 @@ import type { WebTextId } from '@agentdeck/i18n'
                 {#if s.lastTriggerAt !== null && s.records.length > 0}
                   <span class="sched-last">
                     {$t('schedules.last')} {relativeTime(s.lastTriggerAt, Date.now())}
-                    <span class="badge {recordBadgeClass(s.records[0]!.status)}">
-                      {$t(recordStatusKey(s.records[0]!.status))}
-                    </span>
+                    {#if s.records[0]!.status !== 'triggered'}
+                      <span class="badge {recordBadgeClass(s.records[0]!.status)}">
+                        {$t(recordStatusKey(s.records[0]!.status))}
+                      </span>
+                    {/if}
                   </span>
                 {/if}
                 <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务/编排同一格 -->
