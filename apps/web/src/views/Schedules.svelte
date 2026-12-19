@@ -131,7 +131,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formScriptArgs = ''
   let formScriptTimeoutMs = 30_000
   let formScriptCwd = ''
-  let formCorrelationKey = ''
   let formTitleTemplate = ''
   let formWhenBusy: ScheduleBusyPolicy = 'skip'
   let formSourceDraft = ''
@@ -152,7 +151,6 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs,
     formScriptTimeoutMs,
     formScriptCwd,
-    formCorrelationKey,
     formTitleTemplate,
     formWhenBusy,
   ])
@@ -295,7 +293,6 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.source?.kind === 'script' ? s.source.args.join('\n') : '',
       s.source?.kind === 'script' ? s.source.timeoutMs : '',
       s.source?.kind === 'script' ? (s.source.cwd ?? '') : '',
-      s.correlationKey ?? '',
       s.titleTemplate ?? '',
       s.whenBusy ?? '',
     ])
@@ -367,7 +364,6 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = ''
     formScriptTimeoutMs = 30_000
     formScriptCwd = ''
-    formCorrelationKey = defaults.correlationKey
     formTitleTemplate = ''
     formWhenBusy = defaults.whenBusy
     formError = ''
@@ -396,7 +392,6 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = source.kind === 'script' ? source.args.join('\n') : ''
     formScriptTimeoutMs = source.kind === 'script' ? source.timeoutMs : 30_000
     formScriptCwd = source.kind === 'script' ? (source.cwd ?? '') : ''
-    formCorrelationKey = s.correlationKey || sourceDefaults.correlationKey
     formTitleTemplate = s.titleTemplate ?? ''
     formWhenBusy = s.whenBusy ?? sourceDefaults.whenBusy
   }
@@ -404,10 +399,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   function setSourceKind(kind: ScheduleSourceKind): void {
     const previous = triggerSourceDefinition(formSourceKind)
     const next = triggerSourceDefinition(kind)
-    const correlationKey = formCorrelationKey.trim()
-    if (correlationKey === '' || correlationKey === previous.defaults.correlationKey) {
-      formCorrelationKey = next.defaults.correlationKey
-    }
     if (formWhenBusy === previous.defaults.whenBusy) formWhenBusy = next.defaults.whenBusy
     if (formResume === previous.defaults.resumeMode) formResume = next.defaults.resumeMode
     formSourceKind = kind
@@ -506,7 +497,6 @@ import type { WebTextId } from '@agentdeck/i18n'
         name: formName.trim(),
         cron: source.kind === 'schedule' || source.kind === 'script' ? source.cron : '',
         source,
-        correlationKey: formCorrelationKey.trim(),
         whenBusy: formWhenBusy,
         titleTemplate: formTitleTemplate.trim() === '' ? null : formTitleTemplate.trim(),
         executorType,
@@ -1172,17 +1162,6 @@ import type { WebTextId } from '@agentdeck/i18n'
 
           <div class="grid-full form-section">
             <h3>{$t('schedules.sectionRouting')}</h3>
-          </div>
-          <div class="field grid-full">
-            <label>{$t('schedules.correlationKeyLabel')}</label>
-            <input
-              type="text"
-              bind:value={formCorrelationKey}
-              placeholder={$t('schedules.correlationKeyPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <p class="hint">{$t('schedules.correlationKeyHint')}</p>
           </div>
           <div class="field">
             <label>{$t('schedules.whenBusyLabel')}</label>

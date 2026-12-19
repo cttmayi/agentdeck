@@ -69,12 +69,6 @@ export const schedulesText = {
   'schedules.scriptTimeoutMs': { zh: '执行超时（毫秒）', en: 'Timeout (ms)' },
   'schedules.scriptCwd': { zh: '脚本工作目录', en: 'Script working directory' },
   'schedules.scriptCwdPlaceholder': { zh: '留空则使用 daemon 工作目录', en: 'Empty uses the daemon working directory' },
-  'schedules.correlationKeyLabel': { zh: '关联键模板', en: 'Correlation key template' },
-  'schedules.correlationKeyPlaceholder': { zh: '如 {{relativeDirectory}}', en: 'e.g. {{relativeDirectory}}' },
-  'schedules.correlationKeyHint': {
-    zh: '同一个关联键会复用原任务；可用事件字段。留空使用来源默认值。',
-    en: 'The same correlation key reuses one task; event fields can be used. Empty uses the source default.',
-  },
   'schedules.titleTemplateLabel': { zh: '新任务标题模板', en: 'New task title template' },
   'schedules.titleTemplatePlaceholder': { zh: '留空则为：触发器名 - 次数', en: 'Empty uses: trigger name - count' },
   'schedules.whenBusyLabel': { zh: '同任务执行中', en: 'When the task is already running' },
