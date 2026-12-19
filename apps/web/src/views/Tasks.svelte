@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
   import ListGroupHead from '../components/ListGroupHead.svelte'
   import { defaultGroupOpen, RECENT_WINDOW_MS, splitByAge } from '../lib/task-groups.ts'
@@ -64,6 +64,7 @@
   import TaskRunTurn from '../components/TaskRunTurn.svelte'
   import { ChatComposer } from '@agentdeck/ui/components'
   import { hasRunningExecute, latestRunWithWorkDir } from '../lib/task-run.ts'
+  import { createTaskSync, type TaskSync } from '../lib/task-sync.ts'
 
   /**
    * 任务清单 + 任务详情。
@@ -359,7 +360,35 @@
       onActivate: () => void refresh(),
     },
   ])
-  onDestroy(() => clearPageActions('tasks'))
+
+  let taskSync: TaskSync | null = null
+
+  function onTaskWindowFocus(): void {
+    if (document.visibilityState === 'visible') taskSync?.syncNow()
+  }
+
+  function onTaskVisibilityChange(): void {
+    if (document.visibilityState === 'visible') taskSync?.syncNow()
+    else taskSync?.pause()
+  }
+
+  onMount(() => {
+    taskSync = createTaskSync({
+      refresh,
+      isVisible: () => document.visibilityState === 'visible',
+    })
+    window.addEventListener('focus', onTaskWindowFocus)
+    document.addEventListener('visibilitychange', onTaskVisibilityChange)
+    taskSync.start()
+  })
+
+  onDestroy(() => {
+    taskSync?.stop()
+    taskSync = null
+    window.removeEventListener('focus', onTaskWindowFocus)
+    document.removeEventListener('visibilitychange', onTaskVisibilityChange)
+    clearPageActions('tasks')
+  })
 
   let filter = ''
 

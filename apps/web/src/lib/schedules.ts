@@ -9,7 +9,7 @@ import {
   type RemoteLoadResult,
   type RemoteResourceState,
 } from './remote-resource.ts'
-import { loadIssues, loadRuns } from './stores.ts'
+import { loadIssues, loadRuns, loadWorkbench } from './stores.ts'
 import type { Readable } from 'svelte/store'
 
 export type ScheduleRequest = <T>(path: string, init?: RequestInit) => Promise<T>
@@ -31,6 +31,7 @@ interface ScheduleDependencies {
   request: ScheduleRequest
   loadIssues: () => Promise<RemoteLoadResult>
   loadRuns: () => Promise<RemoteLoadResult>
+  loadWorkbench: () => Promise<RemoteLoadResult>
 }
 
 export interface Schedules {
@@ -80,6 +81,7 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
     return refresh([
       { name: 'issues', load: dependencies.loadIssues },
       { name: 'runs', load: dependencies.loadRuns },
+      { name: 'workbench', load: dependencies.loadWorkbench },
     ])
   }
 
@@ -198,6 +200,7 @@ const schedules = createSchedules({
   request: api,
   loadIssues,
   loadRuns,
+  loadWorkbench,
 })
 
 export const scheduleList = schedules.state

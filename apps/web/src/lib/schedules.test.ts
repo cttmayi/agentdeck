@@ -70,19 +70,20 @@ function setup(
     request,
     loadIssues: load('issues'),
     loadRuns: load('runs'),
+    loadWorkbench: load('workbench'),
   })
   return { schedules, calls, dependents }
 }
 
 describe('schedule commands own refresh', () => {
-  test('create and trigger refresh schedules, issues and runs', async () => {
+  test('create and trigger refresh schedules, issues, runs and the workbench', async () => {
     const { schedules, calls, dependents } = setup()
     const result = await schedules.save({ kind: 'create', input, trigger: true })
 
     assert.equal(result.ok, true)
     assert.equal(result.ok && result.value.schedule.id, 's1')
     assert.deepEqual(calls, ['POST /api/triggers', 'POST /api/triggers/s1/trigger', 'GET /api/triggers'])
-    assert.deepEqual(dependents, ['issues', 'runs'])
+    assert.deepEqual(dependents, ['issues', 'runs', 'workbench'])
     assert.deepEqual(get(schedules.state).data, [saved])
   })
 
@@ -104,6 +105,7 @@ describe('schedule commands own refresh', () => {
     assert.equal(result.ok && result.value, undefined)
     assert.match(result.ok ? (result.warning ?? '') : '', /issues: read offline/)
     assert.match(result.ok ? (result.warning ?? '') : '', /runs: read offline/)
+    assert.match(result.ok ? (result.warning ?? '') : '', /workbench: read offline/)
   })
 
   test('allocate work directory returns the created path', async () => {
