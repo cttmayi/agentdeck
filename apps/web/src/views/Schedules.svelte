@@ -907,8 +907,8 @@ import type { WebTextId } from '@agentdeck/i18n'
 
     {#if $schedForm}
       <div class="schedule-form-body form-grid">
-          <!-- 名称全宽；「什么时候跑 | 要做什么」「交给谁 | 启动方式」两列并排，
-               高级/错误全宽——2026-11 使用者要求紧凑：尽量不往下拉就能配置完 -->
+          <!-- 短字段两列并排；任务模板、长文本、工作目录全宽。
+               「如何新建任务」与「如何延续任务」必须上下相邻，不能各自占半栏。 -->
           <div class="field grid-full">
             <label>{$t('schedules.nameLabel')}</label>
             <input
@@ -937,7 +937,7 @@ import type { WebTextId } from '@agentdeck/i18n'
 
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
           {#if formSourceKind === 'schedule' || formSourceKind === 'script'}
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.whenLabel')}</label>
             <!-- 2026-11（使用者："时间显示里'分'不见了"）：原生 type=time 控件
                  显示 09:00 没有单位字，换成「09 时 00 分」两段数字输入 + 单位。
@@ -1052,7 +1052,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
           </div>
           {:else if formSourceKind === 'directory'}
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.directoryRoot')}</label>
             <input
               type="text"
@@ -1062,7 +1062,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               spellcheck="false"
             />
           </div>
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.directoryInclude')}</label>
             <textarea
               rows="3"
@@ -1070,7 +1070,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               placeholder={$t('schedules.directoryIncludePlaceholder')}
             ></textarea>
           </div>
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.directoryGroupBy')}</label>
             <select bind:value={formDirectoryGroupBy}>
               <option value="top-directory">{$t('schedules.directoryGroupTop')}</option>
@@ -1117,7 +1117,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           {/if}
 
           {#if formSourceKind === 'script'}
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.scriptCommand')}</label>
             <input
               type="text"
@@ -1127,7 +1127,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               spellcheck="false"
             />
           </div>
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.scriptArgs')}</label>
             <textarea
               rows="3"
@@ -1154,7 +1154,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
                6 个变量 chips 在弹层底部、插到光标处）；varsHint 仍说明 6 个变量。 -->
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.taskLabel')}</label>
             <PromptField
               bind:value={formTaskText}
@@ -1166,7 +1166,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             <p class="hint">{$t('schedules.varsHint')}</p>
           </div>
 
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.continueTaskLabel')}</label>
             <PromptField
               bind:value={formContinueTaskText}
@@ -1181,7 +1181,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="grid-full rules-heading">
             <h3>{$t('schedules.rulesTitle')}</h3>
           </div>
-          <div class="field">
+          <div class="field grid-full">
             <label>{$t('schedules.correlationKeyLabel')}</label>
             <input
               type="text"
@@ -1586,6 +1586,9 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   .form-grid .grid-full {
     grid-column: 1 / -1;
+  }
+  .schedule-form-body .field {
+    margin-bottom: 0;
   }
   /* 右栏（容器）窄于 600px 时两列放不下 ⇒ 落回单列（freq-picker/weekday-picker
      本来就是 flex-wrap，单列形态和旧版一样不难看） */

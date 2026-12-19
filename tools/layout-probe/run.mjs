@@ -3299,7 +3299,10 @@ const CHECKS = [
     label: '★ 点「新建定时任务」表单真出现（标题 + 5 个预设键 + 结果区三行 + 6 个变量 chips + 名字框 + 时间行）',
     ok: (v) => v === true },
   { view: '定时任务（D115）', key: 'schedules.compactGrid',
-    label: '★ 2026-11 紧凑排布：表单主体两列 grid（「什么时候跑 | 要做什么」并排），窄窗自动退单列——防"grid 没生效、又变回上下排"回归',
+    label: '★ 表单主体保留两列 grid（短字段成对并排），窄窗自动退单列——防"grid 没生效、所有短字段也变成上下排"回归',
+    ok: (v) => v === true },
+  { view: '定时任务（D115）', key: 'schedules.taskTemplatesStacked',
+    label: '★★ 「如何新建任务」与「如何延续任务（可选）」均为全宽长文本，且延续模板紧接在新建模板下方——防两列 grid 把它们并排或把延续模板丢到左列回归',
     ok: (v) => v === true },
   {
     view: '定时任务（D115）',

@@ -5084,25 +5084,54 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return true
         })()
-        // 2026-11（使用者要求紧凑排布）：表单主体是两列 grid——
-        // 「什么时候跑」与「要做什么」的 label 左右并排（x 明显不同）；单列（窄窗
-        // 退化）时 x 相同。量 label 的 x，防"grid 没生效、还是上下排"回归。
+        // 表单主体是两列 grid：短字段成对并排（例如标题模板/执行中策略），长文本与
+        // 整组控件占满一行。这里量一对短字段的 x，防 grid 失效退化成单列。
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
         //    form 的 freq 可能停在 weekly/monthly——label 位置与预设无关。
         facts['schedules.compactGrid'] = await (async () => {
-          const whenLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
-            (l) => text(l) === '什么时候跑',
+          const titleLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
+            (l) => text(l) === '新任务标题模板',
           )
-          const taskLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
-            text(l).startsWith('要做什么'),
+          const busyLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
+            (l) => text(l) === '同任务执行中',
           )
-          if (!whenLbl || !taskLbl) {
-            errors.push('compactGrid：找不到「什么时候跑/要做什么」label')
+          if (!titleLbl || !busyLbl) {
+            errors.push('compactGrid：找不到「新任务标题模板/同任务执行中」label')
             return false
           }
-          const w = whenLbl.getBoundingClientRect().x
-          const t = taskLbl.getBoundingClientRect().x
-          return Math.abs(w - t) > 80
+          const titleX = titleLbl.getBoundingClientRect().x
+          const busyX = busyLbl.getBoundingClientRect().x
+          return Math.abs(titleX - busyX) > 80
+        })()
+
+        // 两个任务模板都是长文本，必须全宽上下排列：延续模板的整块字段要排在
+        // 新建模板下方，而不是跑到左列或与它并排。
+        facts['schedules.taskTemplatesStacked'] = await (async () => {
+          const newLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
+            text(l).startsWith('如何新建任务'),
+          )
+          const continueLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
+            text(l).startsWith('如何延续任务'),
+          )
+          if (!newLbl || !continueLbl) {
+            errors.push('taskTemplatesStacked：找不到新建/延续任务 label')
+            return false
+          }
+          const newField = newLbl.closest('.field')?.getBoundingClientRect()
+          const continueField = continueLbl.closest('.field')?.getBoundingClientRect()
+          if (!newField || !continueField) {
+            errors.push('taskTemplatesStacked：找不到新建/延续任务字段')
+            return false
+          }
+          const sameColumn = Math.abs(newField.left - continueField.left) <= 2
+          const below = continueField.top >= newField.bottom - 1
+          if (!sameColumn || !below) {
+            errors.push(
+              `taskTemplatesStacked：同列 ${sameColumn}、位于新建模板下方 ${below}`,
+            )
+            return false
+          }
+          return true
         })()
 
         // 2026-11（使用者："每月/间隔那行要放一行"）：量「每月第」与 select、
