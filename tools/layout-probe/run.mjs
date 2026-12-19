@@ -3313,8 +3313,11 @@ const CHECKS = [
   { view: '定时任务（D115）', key: 'schedules.compactFieldHeads',
     label: '★★ 带说明的字段用「标签 + 说明」同一行、控件下一行，不再把标签/控件/说明竖向堆成三行',
     ok: (v) => v === true },
-  { view: '定时任务（D115）', key: 'schedules.taskTemplatesStacked',
-    label: '★★ 「如何新建任务」与「如何延续任务（可选）」均为全宽长文本，且延续模板紧接在新建模板下方——防两列 grid 把它们并排或把延续模板丢到左列回归',
+  { view: '定时任务（D115）', key: 'schedules.taskTemplatesSideBySide',
+    label: '★★ 「如何新建任务」与「如何延续任务（可选）」并排成两列——长文本可展开编辑，默认页压缩表单高度',
+    ok: (v) => v === true },
+  { view: '定时任务（D115）', key: 'schedules.denseLayout',
+    label: '★★ 触发器表单宽栏多列压缩高度（时间与结果、执行者与工作目录、目录短项均同一行），窄栏自动退回单列',
     ok: (v) => v === true },
   {
     view: '定时任务（D115）',

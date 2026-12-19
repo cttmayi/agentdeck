@@ -5263,8 +5263,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
         facts['schedules.compactFieldHeads'] = await (async () => {
           const heads = [...d().querySelectorAll('.schedule-form-body .field-head')]
-          if (heads.length !== 4) {
-            errors.push(`compactFieldHeads：应有 4 个「标签 + 说明」字段头，实际 ${heads.length}`)
+          if (heads.length !== 5) {
+            errors.push(`compactFieldHeads：应有 5 个「标签 + 说明」字段头，实际 ${heads.length}`)
             return false
           }
           const rows = heads.map((head) => {
@@ -5304,9 +5304,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return Math.abs(titleX - busyX) > 80
         })()
 
-        // 两个任务模板都是长文本，必须全宽上下排列：延续模板的整块字段要排在
-        // 新建模板下方，而不是跑到左列或与它并排。
-        facts['schedules.taskTemplatesStacked'] = await (async () => {
+        // 两个任务模板并排成两列；各自仍可点 ⛶ 展开成完整编辑器。
+        facts['schedules.taskTemplatesSideBySide'] = await (async () => {
           const newLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
             text(l).startsWith('如何新建任务'),
           )
@@ -5314,20 +5313,108 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             text(l).startsWith('如何延续任务'),
           )
           if (!newLbl || !continueLbl) {
-            errors.push('taskTemplatesStacked：找不到新建/延续任务 label')
+            errors.push('taskTemplatesSideBySide：找不到新建/延续任务 label')
             return false
           }
           const newField = newLbl.closest('.field')?.getBoundingClientRect()
           const continueField = continueLbl.closest('.field')?.getBoundingClientRect()
           if (!newField || !continueField) {
-            errors.push('taskTemplatesStacked：找不到新建/延续任务字段')
+            errors.push('taskTemplatesSideBySide：找不到新建/延续任务字段')
             return false
           }
-          const sameColumn = Math.abs(newField.left - continueField.left) <= 2
-          const below = continueField.top >= newField.bottom - 1
-          if (!sameColumn || !below) {
+          const sameRow = Math.abs(newField.top - continueField.top) <= 2
+          const leftToRight = continueField.left >= newField.right - 1
+          if (!sameRow || !leftToRight) {
             errors.push(
-              `taskTemplatesStacked：同列 ${sameColumn}、位于新建模板下方 ${below}`,
+              `taskTemplatesSideBySide：同一行 ${sameRow}、延续模板在右 ${leftToRight}`,
+            )
+            return false
+          }
+          return true
+        })()
+
+        // 重新排版后的短项必须真的共用一行，不能只靠删字段凑高度。
+        facts['schedules.denseLayout'] = await (async () => {
+          const fieldByLabel = (label) =>
+            [...d().querySelectorAll('.schedule-form-body label')]
+              .find((el) => text(el) === label)
+              ?.closest('.field')
+          const sideBySide = (left, right) => {
+            if (!left || !right) return false
+            const a = left.getBoundingClientRect()
+            const b = right.getBoundingClientRect()
+            return Math.abs(a.top - b.top) <= 3 && b.left >= a.right - 1
+          }
+          const when = fieldByLabel('什么时候跑')
+          const controls = when?.querySelector('.schedule-controls')
+          const result = when?.querySelector('.schedule-result')
+          const scheduleRow = sideBySide(controls, result)
+          const taskRow = sideBySide(
+            fieldByLabel('如何新建任务'),
+            fieldByLabel('如何延续任务（可选）'),
+          )
+          const executionRow = sideBySide(fieldByLabel('交给谁'), fieldByLabel('工作目录'))
+
+          const sourceToggle = d().querySelector('.detail-pane .source-toggle')
+          const directoryBtn = [...(sourceToggle?.querySelectorAll('button') ?? [])].find(
+            (button) => text(button) === '目录',
+          )
+          if (!directoryBtn) {
+            errors.push('denseLayout：找不到「目录」来源按钮')
+            return false
+          }
+          click(directoryBtn)
+          await wait(100)
+          const include = fieldByLabel('包含规则')
+          const actions = fieldByLabel('监控动作')
+          const group = fieldByLabel('关联分组')
+          const pair = group?.nextElementSibling?.classList.contains('field-pair')
+            ? group.nextElementSibling
+            : null
+          const directoryRows = sideBySide(include, actions) && sideBySide(group, pair)
+          const formBody = d().querySelector('.schedule-form-body')
+          const formGrid = formBody?.querySelector('.form-grid')
+          const columnCount = (el) =>
+            el
+              ? getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length
+              : 0
+          const originalWidth = formBody?.style.width ?? ''
+          if (formBody) formBody.style.width = '520px'
+          await wait(100)
+          const narrowGridColumns = columnCount(formGrid)
+          const narrowPairColumns = columnCount(pair)
+          const narrowDirectoryStacked =
+            !!include &&
+            !!actions &&
+            include.getBoundingClientRect().top < actions.getBoundingClientRect().top
+          if (formBody) formBody.style.width = originalWidth
+          const scheduleBtn = [...sourceToggle.querySelectorAll('button')].find(
+            (button) => text(button) === '定时',
+          )
+          if (scheduleBtn) click(scheduleBtn)
+          await wait(100)
+          if (formBody) formBody.style.width = '520px'
+          await wait(100)
+          const narrowSourceColumns = columnCount(
+            d().querySelector('.schedule-source-layout'),
+          )
+          const narrowRoutingColumns = columnCount(d().querySelector('.routing-grid'))
+          if (formBody) formBody.style.width = originalWidth
+          const narrowCollapses =
+            narrowGridColumns === 1 &&
+            narrowPairColumns === 1 &&
+            narrowDirectoryStacked &&
+            narrowSourceColumns === 1 &&
+            narrowRoutingColumns === 1
+          if (
+            !scheduleRow ||
+            !taskRow ||
+            !executionRow ||
+            !directoryRows ||
+            !narrowCollapses
+          ) {
+            errors.push(
+              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行者/工作目录 ${executionRow}、目录短项 ${directoryRows}、窄栏退化 ${narrowCollapses}`,
             )
             return false
           }

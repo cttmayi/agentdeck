@@ -976,7 +976,8 @@ import type { WebTextId } from '@agentdeck/i18n'
     {#snippet body()}
 
     {#if $schedForm}
-      <div class="schedule-form-body form-grid">
+      <div class="schedule-form-body">
+        <div class="form-grid">
           <!-- 一条触发器按固定流水线配置：基本信息 → 触发源 → 事件到任务 → 任务内容 → 执行。
                来源自己的字段只出现在「触发源」；后续三段不按来源分支。 -->
           <div class="grid-full form-section">
@@ -995,7 +996,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="grid-full form-section">
             <h3>{$t('schedules.sectionSource')}</h3>
           </div>
-          <div class="field grid-full">
+          <div class="field" class:grid-full={formSourceKind !== 'schedule'}>
             <div class="source-toggle">
               {#each TRIGGER_SOURCE_DEFINITIONS as definition (definition.kind)}
                 <button
@@ -1010,126 +1011,8 @@ import type { WebTextId } from '@agentdeck/i18n'
             <p class="hint">{$t('schedules.sourceHint')}</p>
           </div>
 
-          <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
-          {#if sourceDefinition.usesCron}
-          <div class="field grid-full">
-            <label>{$t('schedules.whenLabel')}</label>
-            <!-- 2026-11（使用者："时间显示里'分'不见了"）：原生 type=time 控件
-                 显示 09:00 没有单位字，换成「09 时 00 分」两段数字输入 + 单位。
-                 form.time 仍是 "HH:MM"（schedule-cron 只认这个格式），拆/合在此处。 -->
-            <div class="schedule-time">
-              <input
-                type="number"
-                min={0}
-                max={23}
-                value={timeHour(form.time)}
-                oninput={(e) => setTimePart('h', e.currentTarget.value)}
-                aria-label={$t('schedules.hourUnit')}
-              />
-              <span class="time-unit">{$t('schedules.hourUnit')}</span>
-              <input
-                type="number"
-                min={0}
-                max={59}
-                value={timeMinute(form.time)}
-                oninput={(e) => setTimePart('m', e.currentTarget.value)}
-                aria-label={$t('schedules.minuteUnit')}
-              />
-              <span class="time-unit">{$t('schedules.minuteUnit')}</span>
-            </div>
-            <div class="chip-row freq-picker">
-              {#each FREQS as f (f.key)}
-                <button
-                  type="button"
-                  class:active={form.freq === f.key}
-                  onclick={() => (form.freq = f.key)}
-                >
-                  {$t(f.label)}
-                </button>
-              {/each}
-            </div>
-
-            {#if form.freq === 'weekly'}
-              <div class="schedule-line">
-                <div class="chip-row">
-                  <button
-                    type="button"
-                    class:dashed={true}
-                    class:active={isWorkdays(form)}
-                    onclick={toggleWorkdaysQuick}
-                  >
-                    {$t('schedules.workdaysQuick')}
-                  </button>
-                </div>
-                <div class="chip-row">
-                  {#each WEEKDAY_BTNS as w (w.day)}
-                    <button
-                      type="button"
-                      class:active={form.weekdays.includes(w.day)}
-                      onclick={() => toggleWeekday(w.day)}
-                    >
-                      {$t(w.label)}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            {:else if form.freq === 'monthly'}
-              <div class="schedule-line keep-together">
-                <span>{$t('schedules.everyMonthDay')}</span>
-                <select bind:value={form.monthDay}>
-                  <option value="L">{$t('schedules.lastDay')}</option>
-                  {#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}
-                    <option value={day}>{$t('schedules.dayOfMonth', { d: String(day) })}</option>
-                  {/each}
-                </select>
-              </div>
-            {:else if form.freq === 'interval'}
-              <div class="schedule-line keep-together">
-                <span>{$t('schedules.everyInterval')}</span>
-                <select bind:value={form.minutes}>
-                  {#each [5, 10, 15, 30, 60, 120, 180, 240] as m (m)}
-                    <option value={m}>{m}</option>
-                  {/each}
-                </select>
-                <span>{$t('schedules.minutes')}</span>
-              </div>
-            {:else if form.freq === 'custom'}
-              <div class="custom-cron">
-                <input
-                  type="text"
-                  bind:value={form.customCron}
-                  placeholder={$t('schedules.customPlaceholder')}
-                />
-                <p class="hint">{$t('schedules.customHint')}</p>
-              </div>
-            {/if}
-
-            <!-- 结果区：cron / 人话 / 下次 常驻三行 -->
-            <div class="schedule-result">
-              <div class="schedule-result-row">
-                <span class="k">{$t('schedules.cronLabel')}</span>
-                <code>{cronText}</code>
-              </div>
-              <div class="schedule-result-row">
-                <span class="k">{$t('schedules.humanLabel')}</span>
-                <span class="human">{humanText}</span>
-              </div>
-              <div class="schedule-result-row">
-                <span class="k">{$t('schedules.next')}</span>
-                {#if previewError}
-                  <span class="bad">{previewError}</span>
-                {:else if previewNext !== null}
-                  <span>{relativeTime(previewNext, Date.now())}</span>
-                {:else}
-                  <span class="faint">{$t('schedules.nextUnavailable')}</span>
-                {/if}
-              </div>
-            </div>
-          </div>
-          {/if}
-
           {#if formSourceKind === 'schedule'}
-          <div class="field grid-full">
+          <div class="field">
             <div class="field-head">
               <label>{$t('schedules.collectorMode')}</label>
               <p class="hint">{$t('schedules.collectorModeHint')}</p>
@@ -1151,8 +1034,132 @@ import type { WebTextId } from '@agentdeck/i18n'
               </button>
             </div>
           </div>
-          {#if formCollectorEnabled}
+          {/if}
+
+          <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
+          {#if sourceDefinition.usesCron}
           <div class="field grid-full">
+            <label>{$t('schedules.whenLabel')}</label>
+            <div class="schedule-source-layout">
+              <div class="schedule-controls">
+                <!-- 2026-11（使用者："时间显示里'分'不见了"）：原生 type=time 控件
+                     显示 09:00 没有单位字，换成「09 时 00 分」两段数字输入 + 单位。
+                     form.time 仍是 "HH:MM"（schedule-cron 只认这个格式），拆/合在此处。 -->
+                <div class="schedule-time">
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={timeHour(form.time)}
+                    oninput={(e) => setTimePart('h', e.currentTarget.value)}
+                    aria-label={$t('schedules.hourUnit')}
+                  />
+                  <span class="time-unit">{$t('schedules.hourUnit')}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={timeMinute(form.time)}
+                    oninput={(e) => setTimePart('m', e.currentTarget.value)}
+                    aria-label={$t('schedules.minuteUnit')}
+                  />
+                  <span class="time-unit">{$t('schedules.minuteUnit')}</span>
+                </div>
+                <div class="chip-row freq-picker">
+                  {#each FREQS as f (f.key)}
+                    <button
+                      type="button"
+                      class:active={form.freq === f.key}
+                      onclick={() => (form.freq = f.key)}
+                    >
+                      {$t(f.label)}
+                    </button>
+                  {/each}
+                </div>
+
+                {#if form.freq === 'weekly'}
+                  <div class="schedule-line">
+                    <div class="chip-row">
+                      <button
+                        type="button"
+                        class:dashed={true}
+                        class:active={isWorkdays(form)}
+                        onclick={toggleWorkdaysQuick}
+                      >
+                        {$t('schedules.workdaysQuick')}
+                      </button>
+                    </div>
+                    <div class="chip-row">
+                      {#each WEEKDAY_BTNS as w (w.day)}
+                        <button
+                          type="button"
+                          class:active={form.weekdays.includes(w.day)}
+                          onclick={() => toggleWeekday(w.day)}
+                        >
+                          {$t(w.label)}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                {:else if form.freq === 'monthly'}
+                  <div class="schedule-line keep-together">
+                    <span>{$t('schedules.everyMonthDay')}</span>
+                    <select bind:value={form.monthDay}>
+                      <option value="L">{$t('schedules.lastDay')}</option>
+                      {#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}
+                        <option value={day}>{$t('schedules.dayOfMonth', { d: String(day) })}</option>
+                      {/each}
+                    </select>
+                  </div>
+                {:else if form.freq === 'interval'}
+                  <div class="schedule-line keep-together">
+                    <span>{$t('schedules.everyInterval')}</span>
+                    <select bind:value={form.minutes}>
+                      {#each [5, 10, 15, 30, 60, 120, 180, 240] as m (m)}
+                        <option value={m}>{m}</option>
+                      {/each}
+                    </select>
+                    <span>{$t('schedules.minutes')}</span>
+                  </div>
+                {:else if form.freq === 'custom'}
+                  <div class="custom-cron">
+                    <input
+                      type="text"
+                      bind:value={form.customCron}
+                      placeholder={$t('schedules.customPlaceholder')}
+                    />
+                    <p class="hint">{$t('schedules.customHint')}</p>
+                  </div>
+                {/if}
+              </div>
+
+              <!-- 结果区：cron / 人话 / 下次 常驻三行 -->
+              <div class="schedule-result">
+                <div class="schedule-result-row">
+                  <span class="k">{$t('schedules.cronLabel')}</span>
+                  <code>{cronText}</code>
+                </div>
+                <div class="schedule-result-row">
+                  <span class="k">{$t('schedules.humanLabel')}</span>
+                  <span class="human">{humanText}</span>
+                </div>
+                <div class="schedule-result-row">
+                  <span class="k">{$t('schedules.next')}</span>
+                  {#if previewError}
+                    <span class="bad">{previewError}</span>
+                  {:else if previewNext !== null}
+                    <span>{relativeTime(previewNext, Date.now())}</span>
+                  {:else}
+                    <span class="faint">{$t('schedules.nextUnavailable')}</span>
+                  {/if}
+                </div>
+              </div>
+            </div>
+          </div>
+          {/if}
+
+          {#if formSourceKind === 'schedule' && formCollectorEnabled}
+          <div class="field">
             <label>{$t('schedules.scriptCommand')}</label>
             <input
               type="text"
@@ -1161,18 +1168,6 @@ import type { WebTextId } from '@agentdeck/i18n'
               autocomplete="off"
               spellcheck="false"
             />
-          </div>
-          <div class="field grid-full">
-            <label>{$t('schedules.scriptArgs')}</label>
-            <textarea
-              rows="3"
-              bind:value={formScriptArgs}
-              placeholder={$t('schedules.scriptArgsPlaceholder')}
-            ></textarea>
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptTimeoutMs')}</label>
-            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
           </div>
           <div class="field">
             <label>{$t('schedules.scriptCwd')}</label>
@@ -1184,7 +1179,18 @@ import type { WebTextId } from '@agentdeck/i18n'
               spellcheck="false"
             />
           </div>
-          {/if}
+          <div class="field">
+            <label>{$t('schedules.scriptArgs')}</label>
+            <textarea
+              rows="3"
+              bind:value={formScriptArgs}
+              placeholder={$t('schedules.scriptArgsPlaceholder')}
+            ></textarea>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptTimeoutMs')}</label>
+            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
+          </div>
           {/if}
 
           {#if formSourceKind === 'directory'}
@@ -1198,7 +1204,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               spellcheck="false"
             />
           </div>
-          <div class="field grid-full">
+          <div class="field">
             <label>{$t('schedules.directoryInclude')}</label>
             <textarea
               rows="3"
@@ -1206,7 +1212,7 @@ import type { WebTextId } from '@agentdeck/i18n'
               placeholder={$t('schedules.directoryIncludePlaceholder')}
             ></textarea>
           </div>
-          <div class="field grid-full">
+          <div class="field">
             <div class="field-head">
               <label>{$t('schedules.directoryActions')}</label>
               <p class="hint">{$t('schedules.directoryActionsHint')}</p>
@@ -1224,20 +1230,22 @@ import type { WebTextId } from '@agentdeck/i18n'
               {/each}
             </div>
           </div>
-          <div class="field grid-full">
+          <div class="field">
             <label>{$t('schedules.directoryGroupBy')}</label>
             <select bind:value={formDirectoryGroupBy}>
               <option value="top-directory">{$t('schedules.directoryGroupTop')}</option>
               <option value="file">{$t('schedules.directoryGroupFile')}</option>
             </select>
           </div>
-          <div class="field">
-            <label>{$t('schedules.directorySettleMs')}</label>
-            <input type="number" min="0" bind:value={formDirectorySettleMs} />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.directoryPollMs')}</label>
-            <input type="number" min="50" bind:value={formDirectoryPollMs} />
+          <div class="field-pair">
+            <div class="field">
+              <label>{$t('schedules.directorySettleMs')}</label>
+              <input type="number" min="0" bind:value={formDirectorySettleMs} />
+            </div>
+            <div class="field">
+              <label>{$t('schedules.directoryPollMs')}</label>
+              <input type="number" min="50" bind:value={formDirectoryPollMs} />
+            </div>
           </div>
           {:else if formSourceKind === 'webhook'}
           <div class="field">
@@ -1273,47 +1281,49 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="grid-full form-section">
             <h3>{$t('schedules.sectionRouting')}</h3>
           </div>
-          <div class="field grid-full">
-            <div class="field-head">
-              <label>{$t('schedules.resumeLabel')}</label>
-              <p class="hint">{$t('schedules.resumeHint')}</p>
+          <div class="routing-grid grid-full">
+            <div class="field">
+              <div class="field-head">
+                <label>{$t('schedules.resumeLabel')}</label>
+                <p class="hint">{$t('schedules.resumeHint')}</p>
+              </div>
+              <div class="source-toggle">
+                <button
+                  type="button"
+                  class:active={formResume === 'fresh'}
+                  onclick={() => (formResume = 'fresh')}
+                >
+                  {$t('schedules.resumeFresh')}
+                </button>
+                <button
+                  type="button"
+                  class:active={formResume === 'resume'}
+                  onclick={() => (formResume = 'resume')}
+                >
+                  {$t('schedules.resumeLast')}
+                </button>
+              </div>
+              {#if executorIsWorkflow}
+                <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
+              {/if}
             </div>
-            <div class="source-toggle">
-              <button
-                type="button"
-                class:active={formResume === 'fresh'}
-                onclick={() => (formResume = 'fresh')}
-              >
-                {$t('schedules.resumeFresh')}
-              </button>
-              <button
-                type="button"
-                class:active={formResume === 'resume'}
-                onclick={() => (formResume = 'resume')}
-              >
-                {$t('schedules.resumeLast')}
-              </button>
+            <div class="field">
+              <label>{$t('schedules.whenBusyLabel')}</label>
+              <select bind:value={formWhenBusy}>
+                <option value="queue">{$t('schedules.whenBusyQueue')}</option>
+                <option value="skip">{$t('schedules.whenBusySkip')}</option>
+              </select>
             </div>
-            {#if executorIsWorkflow}
-              <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
-            {/if}
-          </div>
-          <div class="field">
-            <label>{$t('schedules.whenBusyLabel')}</label>
-            <select bind:value={formWhenBusy}>
-              <option value="queue">{$t('schedules.whenBusyQueue')}</option>
-              <option value="skip">{$t('schedules.whenBusySkip')}</option>
-            </select>
-          </div>
-          <div class="field" class:field-inactive={formResume === 'resume'}>
-            <label>{$t('schedules.titleTemplateLabel')}</label>
-            <input
-              type="text"
-              bind:value={formTitleTemplate}
-              placeholder={$t('schedules.titleTemplatePlaceholder')}
-              autocomplete="off"
-              readonly={formResume === 'resume'}
-            />
+            <div class="field" class:field-inactive={formResume === 'resume'}>
+              <label>{$t('schedules.titleTemplateLabel')}</label>
+              <input
+                type="text"
+                bind:value={formTitleTemplate}
+                placeholder={$t('schedules.titleTemplatePlaceholder')}
+                autocomplete="off"
+                readonly={formResume === 'resume'}
+              />
+            </div>
           </div>
 
           <div class="grid-full form-section">
@@ -1322,7 +1332,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
                变量 chips 在弹层底部、插到光标处，按触发源显示当前可用字段）。 -->
-          <div class="field grid-full">
+          <div class="field">
             <div class="field-head">
               <label>{$t('schedules.taskLabel')}</label>
               <p class="hint">{$t('schedules.varsHint')}</p>
@@ -1336,7 +1346,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             />
           </div>
 
-          <div class="field grid-full" class:field-inactive={formResume !== 'resume'}>
+          <div class="field" class:field-inactive={formResume !== 'resume'}>
             <div class="field-head">
               <label>{$t('schedules.continueTaskLabel')}</label>
               <p class="hint">{$t('schedules.continueTaskHint')}</p>
@@ -1355,7 +1365,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             <h3>{$t('schedules.sectionExecution')}</h3>
           </div>
           <!-- 交给谁：一个执行者（智能体或编排，二者平级）。 -->
-          <div class="field grid-full">
+          <div class="field">
             <label>{$t('schedules.executorLabel')}</label>
             <select bind:value={formAgentId}>
               <!-- ★★ D384 修正：两组都有分组名——只给编排加小字，读起来像"人是默认、编排是特例"，
@@ -1384,7 +1394,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             {/if}
           </div>
 
-          <div class="field grid-full">
+          <div class="field">
             <div class="field-head">
               <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
               <p class="hint">{$t('schedules.workDirHint')}</p>
@@ -1423,6 +1433,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           {/if}
 
         </div>
+      </div>
     {:else if selected !== null}
       {@const s = selected}
 
@@ -1613,6 +1624,18 @@ import type { WebTextId } from '@agentdeck/i18n'
     gap: 0.4rem;
     margin-bottom: 0.5rem;
   }
+  .schedule-source-layout {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-4);
+    align-items: start;
+  }
+  .schedule-controls {
+    min-width: 0;
+  }
+  .schedule-source-layout .schedule-result {
+    margin-top: 0;
+  }
   .schedule-time input[type='number'] {
     font-size: var(--fs-xl);
     font-weight: 600;
@@ -1727,6 +1750,10 @@ import type { WebTextId } from '@agentdeck/i18n'
   .schedule-form-body .field {
     margin-bottom: 0;
   }
+  .schedule-form-body .field-head {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+  }
   .schedule-form-body .field-inactive {
     opacity: 0.5;
   }
@@ -1734,10 +1761,31 @@ import type { WebTextId } from '@agentdeck/i18n'
   .schedule-form-body .field-inactive :global(textarea) {
     cursor: not-allowed;
   }
+  .routing-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr 1fr;
+    gap: var(--sp-4);
+    align-items: start;
+  }
+  .field-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3);
+    align-items: start;
+  }
+  @container (max-width: 600px) {
+    .schedule-source-layout,
+    .routing-grid {
+      grid-template-columns: 1fr;
+    }
+  }
   /* 右栏（容器）窄于 600px 时两列放不下 ⇒ 落回单列（freq-picker/weekday-picker
      本来就是 flex-wrap，单列形态和旧版一样不难看） */
   @container (max-width: 600px) {
     .form-grid {
+      grid-template-columns: 1fr;
+    }
+    .field-pair {
       grid-template-columns: 1fr;
     }
   }
