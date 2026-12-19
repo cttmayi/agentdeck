@@ -3,6 +3,16 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.9] - 2026-12-19
+
+**验证**：`pnpm run check + build:web` 全绿（**2984** 条测试，0 失败）。
+
+- feat: add app updates and release management
+- fix: stabilize task workbench layout probe
+- feat: add agent workbench for tasks
+- fix: align settings type icon size
+- feat: render task runs as chat timeline
+
 ## [0.7.8] - 2026-12-18
 
 **验证**：`pnpm run check + build:web` 全绿（**2891** 条测试，0 失败）。
