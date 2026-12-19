@@ -17,6 +17,7 @@ import buttonType from './button-type.mjs'
 import datasetDataPrefix from './dataset-data-prefix.mjs'
 import depDirection from './dep-direction.mjs'
 import firstSentence from './first-sentence.mjs'
+import fieldHead from './field-head.mjs'
 import i18nParams from './i18n-params.mjs'
 import iconButtonLabel from './icon-button-label.mjs'
 import lintDisableReason from './lint-disable-reason.mjs'
@@ -39,6 +40,7 @@ const plugin = {
     'd-number': dNumber,
     'dep-direction': depDirection,
     'first-sentence': firstSentence,
+    'field-head': fieldHead,
     'button-type': buttonType,
     'svelte-text-cjk': svelteTextCjk,
     'icon-button-label': iconButtonLabel,

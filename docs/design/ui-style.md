@@ -803,8 +803,12 @@ D223 之后连那处也没有了——使用者说「还有些页面也是第一
 
 - 单个控件：`input, textarea, select` 已经有全局样式（底色、描边、圆角、focus），**不要重写**。
 - 标签 + 控件 + 说明：用 `.field`（内含 `> label`，`> input` / `> select` / `> textarea`
-  都拉到满宽），一行一个。**不要再写包裹式 `<label>文字 + <select></label>`**（标签与控件
-  是两个元素，用 `for` / `id` 关联；D174 把设置页那 5 处、ChatSettings 那 4 处都收了过来）。
+  都拉到满宽），一行一个。**带说明时，把 `<label>` 和 `.hint` 一起放进 `.field-head`**：
+  标签与说明同一行，控件在下一行；不要竖排成「标签 / 控件 / 说明」三行。错误或状态提示
+  （`.bad` / `.warn` / `.summary-line`）留在控件后面。**不要再写包裹式
+  `<label>文字 + <select></label>`**（标签与控件是两个元素，用 `for` / `id` 关联；D174
+  把设置页那 5 处、ChatSettings 那 4 处都收了过来）。`agentdeck/field-head` 会拦住新写的
+  三行字段。
   - 紧凑档 `.field--compact`：设置面板里一行挨一行地堆（标签 `--fs-xs`、间距 2px）。
   - 一行并排 `.field-row`：控件 + 按钮（「浏览…」「保存地址」）、两个字段并排、短控件与
     长控件混排，都走这一条（**`align-items: flex-end` 底对齐**，理由见 §2.4「混排行」）。

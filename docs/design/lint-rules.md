@@ -342,6 +342,14 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 
 组件自己的 scoped `label` 规则和 `.toolbar label` 这类明确写在局部容器里的规则仍允许；规则只拦会泄漏到全站的裸选择器。`margin: 0`、`margin-block: 0` 这类清零也允许，因为清零不会制造新的间距。
 
+### 第十三批：字段标签与说明必须同一行（模板规则）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/field-head` | `.field` 里把 `<label>`、控件、说明竖排成三行；说明是普通 `.hint`，不是 `.bad` / `.warn` / `.summary-line` 这类状态提示 | **0 存量**。触发器表单的四个带说明字段和 `Workflows` 的运行表单先后长出同一个形状：标签、控件、说明各占一行，高度被拉长。共享样式提供 `.field-head`（标签与说明同一行、`flex-wrap` 兜底、控件仍在下一行），模板规则在 ESLint 中扫描所有 `.svelte` 文件，报错直接给出 `field-head` 结构。`tests/field-head-guard.test.ts` 用触发器旧写法与条件分支里的说明做红检，布局探针 `schedules.compactFieldHeads` 在真浏览器里量标签与说明的垂直位置。 |
+
+状态/错误提示需要留在控件下面：它们由动态校验或运行状态产生，不属于字段标题行的固定说明，所以 `.hint.bad`、`.hint.warn`、`.hint.good`、`.hint.summary-line` 允许出现在控件之后。说明文案要短到能在默认宽度下与标签同一行；放不下时 `.field-head` 会换行，不要靠加高字段硬塞。
+
 ### `agentdeck/persisted-nullable-optional` —— 持久化字段不许同时允许缺省与 `null`
 
 2026-12 的未读状态事故来自一个看起来合理的声明：

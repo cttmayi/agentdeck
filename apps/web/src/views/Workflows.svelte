@@ -679,19 +679,21 @@
   >
     {#if runTaskInput.mode !== 'none'}
       <div class="field">
-        <label for="wf-run-prompt">{$t('workflows.promptLabel')}</label>
+        <div class="field-head">
+          <label for="wf-run-prompt">{$t('workflows.promptLabel')}</label>
+          <!-- `input.hint` 给了就用它（编排作者自己写的那句），否则用默认说明 -->
+          {#if runTaskInput.hint !== ''}
+            <p class="hint fs-sm">{runTaskInput.hint}</p>
+          {:else}
+            <p class="hint fs-sm">{@html $t('workflows.promptHint')}</p>
+          {/if}
+        </div>
         <textarea
           id="wf-run-prompt"
           rows="4"
           bind:value={runPrompt}
           placeholder={$t('workflows.promptPlaceholder')}
         ></textarea>
-        <!-- `input.hint` 给了就用它（编排作者自己写的那句），否则用默认说明 -->
-        {#if runTaskInput.hint !== ''}
-          <p class="hint fs-sm">{runTaskInput.hint}</p>
-        {:else}
-          <p class="hint fs-sm">{@html $t('workflows.promptHint')}</p>
-        {/if}
       </div>
     {/if}
     <div class="field">

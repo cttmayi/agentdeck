@@ -58,6 +58,7 @@ const AGENTDECK_RULES = {
   'agentdeck/d-number': 'error',
   'agentdeck/dep-direction': 'error',
   'agentdeck/first-sentence': 'error',
+  'agentdeck/field-head': 'error',
   'agentdeck/button-type': 'error',
   'agentdeck/svelte-text-cjk': 'error',
   'agentdeck/icon-button-label': 'error',
