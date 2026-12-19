@@ -5007,6 +5007,124 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return true
         })()
+        // 2026-12（使用者："我就是在点击 ⛶ 后的弹层底部没有看见呢"）：
+        //   只数 DOM 里有没有 chip 不够——弹层里确实有，但窗口矮时
+        //   `min-height: 440px` 会把底部推出视口，看起来就是"没有"。
+        //   这里把大编辑器打开，分别在默认视口、900×320 和 600×260 下量：
+        //   目录来源的 9 个变量必须全部在面板/视口内，并且真的命中得到。
+        facts['schedules.promptEditorDirectoryVars'] = await (async () => {
+          const prevW = f.style.width
+          const prevH = f.style.height
+          const expected = [
+            '{{date}}',
+            '{{time}}',
+            '{{weekday}}',
+            '{{relativeDirectory}}',
+            '{{changes}}',
+            '{{added}}',
+            '{{changed}}',
+            '{{removed}}',
+            '{{files}}',
+          ]
+          const sourceButton = (label) =>
+            [...(d().querySelector('.detail-pane .source-toggle')?.querySelectorAll('button') ?? [])].find(
+              (b) => text(b) === label,
+            )
+          const measure = (label) => {
+            const panel = d().querySelector('.detail-pane .pe-panel')
+            if (!panel) return { label, ok: false, reason: '弹层不存在' }
+            const panelRect = panel.getBoundingClientRect()
+            const vw = f.contentWindow.innerWidth
+            const vh = f.contentWindow.innerHeight
+            const chips = [...panel.querySelectorAll('.pe-toolbar .pe-var-chip')]
+            const names = chips.map((chip) => text(chip))
+            const hidden = []
+            for (const chip of chips) {
+              const rect = chip.getBoundingClientRect()
+              const style = cs(chip)
+              const hit = d().elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+              const why = []
+              if (rect.width <= 0 || rect.height <= 0) why.push('尺寸为0')
+              if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+                why.push('样式隐藏')
+              }
+              if (
+                rect.top < -0.5 ||
+                rect.left < -0.5 ||
+                rect.bottom > vh + 0.5 ||
+                rect.right > vw + 0.5
+              ) {
+                why.push('超出视口')
+              }
+              if (
+                rect.top < panelRect.top - 0.5 ||
+                rect.left < panelRect.left - 0.5 ||
+                rect.bottom > panelRect.bottom + 0.5 ||
+                rect.right > panelRect.right + 0.5
+              ) {
+                why.push('被面板裁切')
+              }
+              if (!(hit === chip || chip.contains(hit))) why.push('点不到')
+              if (why.length > 0) hidden.push(`${text(chip)}:${why.join('+')}`)
+            }
+            const namesOk = names.length === expected.length && expected.every((name) => names.includes(name))
+            return {
+              label,
+              ok: namesOk && hidden.length === 0,
+              count: names.length,
+              hidden,
+              viewport: `${vw}×${vh}`,
+            }
+          }
+          try {
+            const directory = sourceButton('目录')
+            if (!directory) {
+              errors.push('promptEditorDirectoryVars：找不到「目录」来源按钮')
+              return false
+            }
+            click(directory)
+            await wait(120)
+            const expand = d().querySelector('.detail-pane .prompt-expand')
+            if (!expand) {
+              errors.push('promptEditorDirectoryVars：目录来源没有「⛶ 展开」按钮')
+              return false
+            }
+            click(expand)
+            await until(() => !!d().querySelector('.detail-pane .pe-panel'), 40)
+
+            const normal = measure('默认视口')
+            f.style.width = '900px'
+            f.style.height = '320px'
+            await wait(120)
+            const short = measure('900×320')
+            f.style.width = '600px'
+            f.style.height = '260px'
+            await wait(120)
+            const narrow = measure('600×260')
+
+            const failed = [normal, short, narrow].filter((r) => !r.ok)
+            if (failed.length > 0) {
+              errors.push(`promptEditorDirectoryVars：弹层变量不可见 ${JSON.stringify(failed)}`)
+              return false
+            }
+            return true
+          } finally {
+            f.style.width = prevW
+            f.style.height = prevH
+            await wait(80)
+            const panel = d().querySelector('.detail-pane .pe-panel')
+            if (panel) {
+              const cancel = panel.querySelector('.pe-actions .btn--ghost')
+              if (cancel) click(cancel)
+              await until(() => !d().querySelector('.detail-pane .pe-panel'), 40)
+            }
+            const schedule = sourceButton('定时')
+            if (schedule) {
+              click(schedule)
+              await wait(100)
+            }
+          }
+        })()
         facts['schedules.formPresets'] = await (async () => {
           // 预设交互（v8 定型）：每周 → 工作日快捷 + 7 天；快捷点亮后 cron 行出 1-5；
           // 每月 → 下拉含「最后一天（L）」；自定义 → cron 输入框出现；回每天恢复。

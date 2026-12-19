@@ -213,8 +213,13 @@
     /* 宽度留视口边距（2026-11 用户："右边边框不见了"——92vw + 深阴影在窄窗下
        右缘被阴影吞掉）：calc(100vw - 48px) 保证两侧各留 24px，边框必然可见 */
     width: min(880px, calc(100vw - 48px));
-    height: 78vh;
-    min-height: 440px;
+    /* ⚠️ 2026-12（用户："点击 ⛶ 后的弹层底部没有看见"）：原来 min-height: 440px
+       在矮视口里压过 78vh，弹层上下各溢出屏幕，底部变量 chips 直接被裁掉。
+       高度必须同时受 78vh 与视口剩余高度约束：常见窗口保持原尺寸，矮窗口
+       整体缩进视口内，让底部工具条始终可见。 */
+    height: min(78vh, calc(100vh - 24px));
+    min-height: min(440px, calc(100vh - 24px));
+    max-height: calc(100vh - 24px);
     display: flex;
     flex-direction: column;
     background: var(--surface);
@@ -365,9 +370,12 @@
   /* ── 底部：工具条 + 操作 + 状态栏 ── */
   .pe-foot {
     display: flex;
+    /* 窄窗里「变量条 + 快捷键 + 两个按钮」放不下一行时，让动作区整体换到
+       下一行；不放宽这一条，flex 会把变量条压成极窄的一列、拉高弹层底部。 */
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-3);
+    gap: var(--sp-2) var(--sp-3);
     padding: var(--sp-3) var(--sp-4);
     border-top: 1px solid var(--line);
     flex-shrink: 0;
@@ -376,12 +384,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--sp-2);
+    flex: 1 1 16rem;
+    min-width: 0;
   }
   .pe-actions {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     flex-shrink: 0;
+    margin-left: auto;
   }
   .pe-shortcut {
     font-size: var(--fs-xs);
