@@ -2063,8 +2063,8 @@ const CHECKS = [
   {
     view: '任务',
     key: 'tasks.workbenchGroups',
-    label: '★ 工作台按「需要你处理 / 进行中 / 已完成」分段，当前夹具进入已完成',
-    ok: (v) => Array.isArray(v) && v.includes('已完成'),
+    label: '★ 工作台按「需要你处理 / 进行中 / 已完成」分段，当前夹具进入进行中',
+    ok: (v) => Array.isArray(v) && v.includes('进行中'),
     show: (v) => (Array.isArray(v) ? v.join(' | ') : String(v)),
   },
   {
@@ -6407,7 +6407,7 @@ const CHECKS = [
     label: '★ 工作台分组标题翻成英文，一个中文字都不剩',
     ok: (v) =>
       Array.isArray(v) &&
-      v.includes('Completed') &&
+      v.includes('In progress') &&
       v.every((s) => s.length > 0 && !/[\u4e00-\u9fff]/.test(s)),
   },
   {

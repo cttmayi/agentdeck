@@ -2646,10 +2646,6 @@
     border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
   }
 
-  .workbench-card--queued {
-    background: color-mix(in srgb, var(--surface) 86%, var(--surface-2));
-  }
-
   .workbench-card--done {
     opacity: 0.8;
   }
