@@ -8,6 +8,7 @@ import type {
 
 export interface TriggerSourcePolicy {
   correlationKey: string
+  titleTemplate: string
   whenBusy: TriggerBusyPolicy
   resumeMode: Schedule['resumeMode']
 }
@@ -22,22 +23,42 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
   {
     kind: 'schedule',
     usesCron: true,
-    policy: { correlationKey: 'schedule', whenBusy: 'skip', resumeMode: 'fresh' },
+    policy: {
+      correlationKey: 'schedule',
+      titleTemplate: '{{name}} - {{time}}',
+      whenBusy: 'skip',
+      resumeMode: 'fresh',
+    },
   },
   {
     kind: 'directory',
     usesCron: false,
-    policy: { correlationKey: '{{relativeDirectory}}', whenBusy: 'queue', resumeMode: 'fresh' },
+    policy: {
+      correlationKey: '{{relativeDirectory}}',
+      titleTemplate: '{{name}} - {{time}}',
+      whenBusy: 'queue',
+      resumeMode: 'fresh',
+    },
   },
   {
     kind: 'webhook',
     usesCron: false,
-    policy: { correlationKey: 'webhook', whenBusy: 'queue', resumeMode: 'fresh' },
+    policy: {
+      correlationKey: 'webhook',
+      titleTemplate: '{{name}} - {{time}}',
+      whenBusy: 'queue',
+      resumeMode: 'fresh',
+    },
   },
   {
     kind: 'script',
     usesCron: true,
-    policy: { correlationKey: '{{correlationKey}}', whenBusy: 'queue', resumeMode: 'fresh' },
+    policy: {
+      correlationKey: '{{correlationKey}}',
+      titleTemplate: '{{name}} - {{time}}',
+      whenBusy: 'queue',
+      resumeMode: 'fresh',
+    },
   },
 ]
 

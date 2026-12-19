@@ -465,6 +465,8 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         await waitForTerminal(record.runId)
       }
       assert.notEqual(freshIssueIds[1], freshIssueIds[0], '每次新建必须创建新任务')
+      const freshIssue = await daemon.store.getIssue(freshIssueIds[0]! as never)
+      assert.match(freshIssue?.title ?? '', /^每次新建但不换目录 - \d{2}:\d{2}$/)
       const freshWd1 = (await json(`/api/runs/${freshRunIds[0]}`)).body as { workDir: string | null }
       const freshWd2 = (await json(`/api/runs/${freshRunIds[1]}`)).body as { workDir: string | null }
       assert.ok(freshWd1.workDir, '第一次触发要有自动分配目录')

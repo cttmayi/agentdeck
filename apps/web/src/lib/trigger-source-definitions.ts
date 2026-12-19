@@ -10,6 +10,7 @@ export interface TriggerSourceUiDefinition {
   labelKey: WebTextId
   usesCron: boolean
   defaults: {
+    titleTemplate: string
     whenBusy: ScheduleBusyPolicy
     resumeMode: ScheduleResumeMode
   }
@@ -20,25 +21,25 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceUiDefinition[] = 
     kind: 'schedule',
     labelKey: 'schedules.sourceSchedule',
     usesCron: true,
-    defaults: { whenBusy: 'skip', resumeMode: 'fresh' },
+    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'skip', resumeMode: 'fresh' },
   },
   {
     kind: 'directory',
     labelKey: 'schedules.sourceDirectory',
     usesCron: false,
-    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
+    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'webhook',
     labelKey: 'schedules.sourceWebhook',
     usesCron: false,
-    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
+    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'script',
     labelKey: 'schedules.sourceScript',
     usesCron: true,
-    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
+    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'queue', resumeMode: 'fresh' },
   },
 ]
 

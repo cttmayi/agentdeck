@@ -131,7 +131,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formScriptArgs = ''
   let formScriptTimeoutMs = 30_000
   let formScriptCwd = ''
-  let formTitleTemplate = ''
+  let formTitleTemplate = triggerSourceDefinition('schedule').defaults.titleTemplate
   let formWhenBusy: ScheduleBusyPolicy = 'skip'
   let formSourceDraft = ''
   $: sourceDefinition = triggerSourceDefinition(formSourceKind)
@@ -293,7 +293,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.source?.kind === 'script' ? s.source.args.join('\n') : '',
       s.source?.kind === 'script' ? s.source.timeoutMs : '',
       s.source?.kind === 'script' ? (s.source.cwd ?? '') : '',
-      s.titleTemplate ?? '',
+      s.titleTemplate ?? triggerSourceDefinition(s.sourceKind).defaults.titleTemplate,
       s.whenBusy ?? '',
     ])
     return JSON.stringify([
@@ -364,7 +364,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = ''
     formScriptTimeoutMs = 30_000
     formScriptCwd = ''
-    formTitleTemplate = ''
+    formTitleTemplate = defaults.titleTemplate
     formWhenBusy = defaults.whenBusy
     formError = ''
   }
@@ -392,13 +392,16 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = source.kind === 'script' ? source.args.join('\n') : ''
     formScriptTimeoutMs = source.kind === 'script' ? source.timeoutMs : 30_000
     formScriptCwd = source.kind === 'script' ? (source.cwd ?? '') : ''
-    formTitleTemplate = s.titleTemplate ?? ''
+    formTitleTemplate = s.titleTemplate ?? sourceDefaults.titleTemplate
     formWhenBusy = s.whenBusy ?? sourceDefaults.whenBusy
   }
 
   function setSourceKind(kind: ScheduleSourceKind): void {
     const previous = triggerSourceDefinition(formSourceKind)
     const next = triggerSourceDefinition(kind)
+    if (formTitleTemplate === previous.defaults.titleTemplate) {
+      formTitleTemplate = next.defaults.titleTemplate
+    }
     if (formWhenBusy === previous.defaults.whenBusy) formWhenBusy = next.defaults.whenBusy
     if (formResume === previous.defaults.resumeMode) formResume = next.defaults.resumeMode
     formSourceKind = kind
@@ -1193,13 +1196,14 @@ import type { WebTextId } from '@agentdeck/i18n'
               <option value="skip">{$t('schedules.whenBusySkip')}</option>
             </select>
           </div>
-          <div class="field">
+          <div class="field" class:field-inactive={formResume === 'resume'}>
             <label>{$t('schedules.titleTemplateLabel')}</label>
             <input
               type="text"
               bind:value={formTitleTemplate}
               placeholder={$t('schedules.titleTemplatePlaceholder')}
               autocomplete="off"
+              readonly={formResume === 'resume'}
             />
           </div>
 
@@ -1611,6 +1615,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   .schedule-form-body .field-inactive {
     opacity: 0.5;
   }
+  .schedule-form-body .field-inactive input,
   .schedule-form-body .field-inactive :global(textarea) {
     cursor: not-allowed;
   }

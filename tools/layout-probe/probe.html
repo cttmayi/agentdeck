@@ -5104,21 +5104,36 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const continueLabel = [...d().querySelectorAll('.schedule-form-body label')].find((label) =>
             text(label).startsWith('如何延续任务'),
           )
+          const titleLabel = [...d().querySelectorAll('.schedule-form-body label')].find(
+            (label) => text(label) === '新任务标题模板',
+          )
           const continueTextarea = continueLabel?.closest('.field')?.querySelector('textarea') ?? null
-          if (!fresh || !resume || !continueTextarea) {
-            errors.push('routingDefaults：找不到启动方式按钮或延续任务模板')
+          const titleInput = titleLabel?.closest('.field')?.querySelector('input') ?? null
+          if (!fresh || !resume || !continueTextarea || !titleInput) {
+            errors.push('routingDefaults：找不到启动方式按钮、标题模板或延续任务模板')
             return false
           }
+          const titleDefault = titleInput.value === '{{name}} - {{time}}' && !titleInput.readOnly
           const freshDefault = fresh.classList.contains('active') && continueTextarea.readOnly
           const expandHidden = !continueLabel.closest('.field')?.querySelector('.prompt-expand')
           click(resume)
           await wait(30)
           const resumeEnabled = !continueTextarea.readOnly
+          const titleLocked =
+            titleInput.readOnly && titleLabel.closest('.field')?.classList.contains('field-inactive')
           click(fresh)
           await wait(30)
-          if (!freshDefault || !expandHidden || !resumeEnabled || !continueTextarea.readOnly) {
+          if (
+            !titleDefault ||
+            !freshDefault ||
+            !expandHidden ||
+            !resumeEnabled ||
+            !titleLocked ||
+            titleInput.readOnly ||
+            !continueTextarea.readOnly
+          ) {
             errors.push(
-              `routingDefaults：默认新建 ${freshDefault}、延续模板锁定 ${expandHidden}、切延续后启用 ${resumeEnabled}`,
+              `routingDefaults：标题默认 ${titleDefault}、默认新建 ${freshDefault}、延续模板锁定 ${expandHidden}、切延续后启用 ${resumeEnabled}、延续时标题置灰 ${titleLocked}`,
             )
             return false
           }

@@ -6336,8 +6336,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sourceKind: source.kind,
         source,
         correlationKey: s.correlationKey ?? policy.correlationKey,
+        titleTemplate: s.titleTemplate ?? policy.titleTemplate,
         whenBusy: s.whenBusy ?? policy.whenBusy,
-        titleTemplate: s.titleTemplate ?? null,
         continueTaskText: s.continueTaskText ?? null,
         humanCron: describeTriggerSource(source, s.id),
         nextRunAt: s.enabled && cron !== null ? nextRunAt(cron) : null,
@@ -6479,7 +6479,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const titleTemplate =
         typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
           ? body.titleTemplate.trim()
-          : null
+          : policy.titleTemplate
       const schedule: Schedule = {
         id: ulid(),
         workspaceId,
@@ -10034,12 +10034,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       receivedAt: now,
       occurredAt: now,
       payload: {},
-    }, { ...scheduleVars })
+    }, { ...scheduleVars, name: s.name })
     const prompt = renderTriggerTemplate(taskTemplate, vars)
-    const renderedTitle = s.titleTemplate
-      ? renderTriggerTemplate(s.titleTemplate, vars).trim()
-      : ''
-    const issueTitle = renderedTitle !== '' ? renderedTitle : `${s.name} - ${s.triggerCount + 1}`
+    const titleTemplate =
+      s.titleTemplate?.trim() || defaultTriggerPolicy(source.kind).titleTemplate
+    const renderedTitle = renderTriggerTemplate(titleTemplate, vars).trim()
+    const issueTitle = renderedTitle !== '' ? renderedTitle : `${s.name} - ${scheduleVars.time}`
     const eventFields = triggerEventRecordFields(event)
 
     try {

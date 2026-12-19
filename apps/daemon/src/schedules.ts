@@ -149,7 +149,7 @@ export interface Schedule {
   source?: TriggerSource
   /** 用来从事件上下文计算线程关联键的模板。 */
   correlationKey?: string
-  /** 新任务标题模板；省略时沿用“触发器名 - 次数”。 */
+  /** 新任务标题模板；省略时沿用“触发器名 - 时间”。 */
   titleTemplate?: string | null
   /** 同一线程已有运行时的处理方式；定时任务默认 skip，其余来源默认 queue。 */
   whenBusy?: TriggerBusyPolicy

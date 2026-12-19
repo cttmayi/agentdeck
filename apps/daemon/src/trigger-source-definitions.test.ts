@@ -10,21 +10,25 @@ import {
 test('四种触发源共用一份默认策略与展示定义', () => {
   assert.deepEqual(defaultTriggerPolicy('schedule'), {
     correlationKey: 'schedule',
+    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'skip',
     resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('directory'), {
     correlationKey: '{{relativeDirectory}}',
+    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('webhook'), {
     correlationKey: 'webhook',
+    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('script'), {
     correlationKey: '{{correlationKey}}',
+    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })

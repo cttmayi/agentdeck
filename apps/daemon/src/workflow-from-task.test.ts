@@ -224,7 +224,7 @@ describe('★★★ D384：用编排跑一条既有任务', () => {
 })
 
 describe('★★★ D384：定时任务挂编排', () => {
-  test('★★★ 触发 ⇒ 建任务（名字 - 第 1 次）+ 起编排；记录里点出是哪条编排', async () => {
+  test('★★★ 触发 ⇒ 建任务（名字 - 时间）+ 起编排；记录里点出是哪条编排', async () => {
     const { workflowId } = await makeWorkflow('定时编排')
     const created = await postJson('/api/schedules', {
       name: '每天的日报',
@@ -252,12 +252,12 @@ describe('★★★ D384：定时任务挂编排', () => {
       `记录要说出是哪条编排：${String(record.note)}`,
     )
 
-    // 任务：标题「名字 - 第 1 次」、来源=定时任务、跑完 done
+    // 任务：标题「名字 - 时间」、来源=定时任务、跑完 done
     const issue = await until(
       () => daemon.store.getIssue(record.issueId as never),
       (row) => row !== null && row.status === 'done',
     )
-    assert.equal(issue?.title, '每天的日报 - 1')
+    assert.match(issue?.title ?? '', /^每天的日报 - \d{2}:\d{2}$/)
     assert.deepEqual((issue?.source as any)?.kind, 'schedule')
     // 运行实例挂在同一条任务上
     const runs = (await json('/api/workflow-runs')).body as { items: Array<{ issueId: string; status: string }> }
