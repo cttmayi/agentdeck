@@ -307,7 +307,8 @@ class InstantBackend implements AgentBackend {
     return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
   }
 
-  async execute(_opts: ExecOptions): Promise<AgentSession> {
+  async execute(opts: ExecOptions): Promise<AgentSession> {
+    executedOptions.push(opts)
     const queue = new AsyncQueue<AgentMessage>()
     queue.push({ type: 'text', content: '定时任务产出。' })
     queue.close()
@@ -328,6 +329,8 @@ class InstantBackend implements AgentBackend {
     }
   }
 }
+
+const executedOptions: ExecOptions[] = []
 
 let dataDir: string
 let daemon: DaemonHandle
@@ -637,6 +640,81 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       JSON.parse(await readFile(join(base, 'trigger.json'), 'utf8')).kind,
       'schedule',
     )
+  })
+
+  test('★★ 延续模式更换工作目录后开启新任务线，且不复用旧目录会话', async () => {
+    const firstDir = await makeTempDir('sched-resume-dir-a')
+    const nextDir = await makeTempDir('sched-resume-dir-b')
+    try {
+      const created = await postJson('/api/triggers', {
+        name: '换目录重启',
+        cron: '0 9 * * *',
+        executorType: 'agent',
+        executorId: executorAgentId,
+        taskText: '首次任务 {{count}}',
+        continueTaskText: '延续任务 {{count}}',
+        workDir: firstDir,
+        resumeMode: 'resume',
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      const triggerId = (created.body as { id: string }).id
+
+      const triggerOnce = async (): Promise<{
+        runId: string
+        issueId: string
+        inputText: string
+        workDir: string
+      }> => {
+        const response = await postJson(`/api/triggers/${triggerId}/trigger`, {})
+        assert.equal(response.status, 200, JSON.stringify(response.body))
+        const record = (response.body as {
+          records: Array<{ runId: string | null; issueId: string | null; status: string }>
+        }).records[0]
+        assert.ok(record?.runId && record.issueId && record.status === 'triggered')
+        await waitForTerminal(record.runId)
+        const run = (await json(`/api/runs/${record.runId}`)).body as {
+          inputText: string
+          workDir: string
+        }
+        return {
+          runId: record.runId,
+          issueId: record.issueId,
+          inputText: run.inputText,
+          workDir: run.workDir,
+        }
+      }
+
+      const first = await triggerOnce()
+      const second = await triggerOnce()
+      assert.equal(second.issueId, first.issueId)
+      assert.equal(second.inputText, '延续任务 2')
+
+      const patched = await patchJson(`/api/triggers/${triggerId}`, { workDir: nextDir })
+      assert.equal(patched.status, 200, JSON.stringify(patched.body))
+
+      const restarted = await triggerOnce()
+      assert.notEqual(restarted.issueId, first.issueId)
+      assert.equal(restarted.workDir, nextDir)
+      assert.equal(restarted.inputText, '首次任务 3')
+      const restartedExec = executedOptions.find(
+        (opts) => opts.workDir === nextDir && opts.prompt === '首次任务 3',
+      )
+      assert.ok(restartedExec)
+      assert.equal(restartedExec.resumeSessionId ?? null, null)
+
+      const continued = await triggerOnce()
+      assert.equal(continued.issueId, restarted.issueId)
+      assert.equal(continued.workDir, nextDir)
+      assert.equal(continued.inputText, '延续任务 4')
+      const continuedExec = executedOptions.find(
+        (opts) => opts.workDir === nextDir && opts.prompt === '延续任务 4',
+      )
+      assert.ok(continuedExec)
+      assert.equal(continuedExec.resumeSessionId, 'sched-session')
+    } finally {
+      await cleanup(firstDir)
+      await cleanup(nextDir)
+    }
   })
 
   test('Webhook 验签头之外的整链：按关联键续接任务，重复投递不重复执行', async () => {

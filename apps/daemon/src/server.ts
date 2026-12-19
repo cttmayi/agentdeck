@@ -362,7 +362,7 @@ import { openWithDefaultApp, revealFileInFileManager, revealInFileManager } from
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
-import { WorkDirLocks } from './workdir-locks.ts'
+import { WorkDirLocks, lockKeyFor } from './workdir-locks.ts'
 import { DEFAULT_SKILL_LIST_URL, fetchSkillList, loadSkillList } from './skill-list.ts'
 import {
   SkillSourceError,
@@ -2009,6 +2009,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     await saveScheduleWorkDir(options.dataDir, schedule.id, allocated, now)
     schedule.workDir = allocated
     return allocated
+  }
+
+  const sameWorkDir = (
+    left: string | null | undefined,
+    right: string | null | undefined,
+  ): boolean => {
+    const leftPath = left?.trim()
+    const rightPath = right?.trim()
+    return (
+      leftPath !== undefined &&
+      leftPath !== '' &&
+      rightPath !== undefined &&
+      rightPath !== '' &&
+      lockKeyFor(leftPath) === lockKeyFor(rightPath)
+    )
   }
 
   const chatWorkDirsOf = async (
@@ -9902,36 +9917,51 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     s: Schedule,
     threadId: string,
     binding: Awaited<ReturnType<typeof readThreadBinding>>,
+    workDir: string | null,
   ): Promise<{ busy: boolean; lastRun: Run | null }> {
     const candidates = new Set<string>()
     if (binding?.lastRunId) candidates.add(binding.lastRunId)
     const recordIssueId = s.records.find((record) => record.issueId !== null)?.issueId ?? null
     if (threadId === 'default' && s.lastRunId) candidates.add(s.lastRunId)
+    const matchesWorkDir = (runWorkDir: string | null | undefined): boolean =>
+      workDir === null || !runWorkDir?.trim() || sameWorkDir(runWorkDir, workDir)
 
     if (s.executorType === 'workflow') {
       for (const workflowRunId of candidates) {
         const run = workflowRuns.find((item) => item.id === workflowRunId)
-        if (run && run.status !== 'done' && run.status !== 'failed') return { busy: true, lastRun: null }
+        if (
+          run &&
+          matchesWorkDir(run.workDir) &&
+          run.status !== 'done' &&
+          run.status !== 'failed'
+        ) {
+          return { busy: true, lastRun: null }
+        }
       }
       const taskId = binding?.taskId ?? (threadId === 'default' ? recordIssueId : null)
       if (taskId) {
         const run = [...workflowRuns]
           .reverse()
-          .find((item) => item.issueId === taskId && item.status !== 'done' && item.status !== 'failed')
+          .find(
+            (item) =>
+              item.issueId === taskId &&
+              matchesWorkDir(item.workDir) &&
+              item.status !== 'done' &&
+              item.status !== 'failed',
+          )
         if (run) return { busy: true, lastRun: null }
       }
       return { busy: false, lastRun: null }
     }
 
+    let lastRun: Run | null = null
     for (const runId of candidates) {
       const run = await store.getRun(runId as RunId)
-      if (run && !isTerminalRunStatus(run.status)) return { busy: true, lastRun: run }
+      if (!run || !matchesWorkDir(run.workDir)) continue
+      lastRun ??= run
+      if (!isTerminalRunStatus(run.status)) return { busy: true, lastRun: run }
     }
-    const candidate = [...candidates][0]
-    return {
-      busy: false,
-      lastRun: candidate ? await store.getRun(candidate as RunId) : null,
-    }
+    return { busy: false, lastRun }
   }
 
   async function priorScheduleWorkDir(
@@ -10001,7 +10031,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return null
       },
     )
-    const busy = await triggerThreadBusy(s, threadId, previousBinding)
+    const previousIssue = await boundIssueForTrigger(s, threadId)
+    const inheritedWorkDir = await priorScheduleWorkDir(
+      s,
+      threadId,
+      previousBinding,
+      previousIssue,
+      null,
+    )
+    const plannedWorkDir = s.workDir?.trim() || inheritedWorkDir?.trim() || null
+    const workDirChanged =
+      (previousIssue !== null || inheritedWorkDir !== null) &&
+      (inheritedWorkDir === null ||
+        plannedWorkDir === null ||
+        !sameWorkDir(inheritedWorkDir, plannedWorkDir))
+    const busy = workDirChanged
+      ? { busy: false, lastRun: null }
+      : await triggerThreadBusy(s, threadId, previousBinding, plannedWorkDir)
     if (busy.busy) {
       const policy = s.whenBusy ?? defaultTriggerPolicyForSource(source).whenBusy
       if (policy === 'queue') return triggerResult('queued', { issueId: previousBinding?.taskId ?? null })
@@ -10018,17 +10064,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return triggerResult('skipped', { issueId: previousBinding?.taskId ?? null })
     }
 
-    const previousRunId = previousBinding?.lastRunId ?? s.lastRunId
+    const previousRunId = workDirChanged
+      ? null
+      : busy.lastRun?.id ??
+        (s.executorType === 'workflow' ? previousBinding?.lastRunId ?? null : null)
     const runId = ulid() as RunId
-    const previousIssue = await boundIssueForTrigger(s, threadId)
-    const continuationIssue = s.resumeMode === 'resume' ? previousIssue : null
-    const inheritedWorkDir = await priorScheduleWorkDir(
-      s,
-      threadId,
-      previousBinding,
-      previousIssue,
-      busy.lastRun,
-    )
+    const continuationIssue =
+      s.resumeMode === 'resume' && !workDirChanged ? previousIssue : null
     const taskTemplate =
       continuationIssue && s.continueTaskText?.trim()
         ? s.continueTaskText
@@ -10323,21 +10365,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         continue
       }
       if (pending.nextAttemptAt !== undefined && pending.nextAttemptAt > Date.now()) continue
-
-      const correlationKey = pending.correlationKey ?? 'default'
-      const threadId = threadIdFor(correlationKey)
-      const binding = await readThreadBinding(options.dataDir, s.id, threadId).catch(() => null)
-      const busy = await triggerThreadBusy(s, threadId, binding)
-      if (busy.busy) {
-        if (
-          (s.whenBusy ?? defaultTriggerPolicyForSource(sourceOf(s)).whenBusy) === 'queue'
-        ) {
-          continue
-        }
-        await fireSchedule(s, pending)
-        await completePendingEvent(s, pending)
-        continue
-      }
 
       const result = await fireSchedule(s, pending)
       if (result.status === 'queued') continue
