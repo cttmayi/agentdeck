@@ -97,6 +97,7 @@ import {
   renderScheduleTask,
   saveSchedule,
   saveScheduleRuntime,
+  saveScheduleWorkDir,
   scheduleVarsFor,
   triggersRoot,
   validateCron,
@@ -1975,12 +1976,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 反过来说，"这条任务/对话在哪儿干活"从此是一个**存下来的事实**，不再是每次现算的
    * 结论——换个 `--work-root` 也不会让老记录的目录突然飘到别处。
    *
-   * 为什么显式的那个也要记：定时任务「非 fresh」那几档是**故意续上一次的屋子**的
-   * （每次触发都建新任务，续的是上下文所在的那间屋）。那种情况下记录里若不写它，
-   * 记录说的目录与 run 真正用的目录就是两个地方——查起来会以为"目录被换掉了"。
+   * 定时触发器也遵循同一原则：首次没有指定目录时分配并写回触发器，之后每次都沿用。
+   * 这样即使启动方式切到「每次新建任务」，目录仍固定，不会把同一触发器的工作拆散。
    */
   const issueWorkDirFor = async (explicit: string | null, now: number): Promise<string> =>
     explicit ?? (await allocateWorkDir({ workRoot, subjectType: 'issue', now })).path
+
+  const pinScheduleWorkDir = async (
+    schedule: Schedule,
+    now: number,
+    inheritedWorkDir: string | null = null,
+  ): Promise<string> => {
+    const fixed = schedule.workDir?.trim() || inheritedWorkDir?.trim()
+    if (fixed) {
+      if (schedule.workDir?.trim() !== fixed) {
+        await saveScheduleWorkDir(options.dataDir, schedule.id, fixed, now)
+        schedule.workDir = fixed
+      }
+      return fixed
+    }
+    const allocated = await issueWorkDirFor(null, now)
+    await saveScheduleWorkDir(options.dataDir, schedule.id, allocated, now)
+    schedule.workDir = allocated
+    return allocated
+  }
 
   const chatWorkDirsOf = async (
     conversation: Conversation,
@@ -3440,6 +3459,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const dryRun = url.searchParams.get('dryRun') === '1'
       const out = await store.pruneOrphanMessageLogs({ dryRun })
       sendJson(res, 200, { ok: true, ...out })
+      return
+    }
+
+    if (req.method === 'POST' && path === '/api/workdirs/allocate') {
+      const allocated = await allocateWorkDir({
+        workRoot,
+        subjectType: 'issue',
+        now: Date.now(),
+      })
+      sendJson(res, 200, { path: allocated.path })
       return
     }
 
@@ -6528,17 +6557,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const now = Date.now()
-      // 2026-11：工作目录可选（null = 自动分配，与 D27「新建任务」同款）；
-      // 触发方式 fresh（默认）/ resume（续上上次会话）
+      // 工作目录独立于启动方式；留空表示首次触发时自动分配并写回。
       const workDir =
         typeof body.workDir === 'string' && body.workDir.trim() !== ''
           ? body.workDir.trim()
           : null
-      // 2026-11 三档：'fresh-same-dir' 与 'resume' 是白名单值；其余（含缺省）落 'fresh'
+      // 启动方式只保留两档；旧客户端的 fresh-same-dir 归一为 fresh。
       const resumeMode: Schedule['resumeMode'] =
-        body.resumeMode === 'resume' || body.resumeMode === 'fresh-same-dir'
-          ? body.resumeMode
-          : body.resumeMode === 'fresh'
+        body.resumeMode === 'resume'
+          ? 'resume'
+          : body.resumeMode === 'fresh' || body.resumeMode === 'fresh-same-dir'
             ? 'fresh'
             : source.kind === 'schedule'
               ? 'fresh'
@@ -6676,12 +6704,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (body.enabled !== undefined) {
         s.enabled = body.enabled === true
       }
-      // 2026-11：触发方式与工作目录同样三态（省略不动）
+      // 启动方式与工作目录同样三态（省略不动）；旧值 fresh-same-dir 归一为 fresh。
       if (body.resumeMode !== undefined) {
-        s.resumeMode =
-          body.resumeMode === 'resume' || body.resumeMode === 'fresh-same-dir'
-            ? body.resumeMode
-            : 'fresh'
+        s.resumeMode = body.resumeMode === 'resume' ? 'resume' : 'fresh'
       }
       if (body.correlationKey !== undefined) {
         s.correlationKey =
@@ -10002,6 +10027,59 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
   }
 
+  async function priorScheduleWorkDir(
+    s: Schedule,
+    threadId: string,
+    binding: Awaited<ReturnType<typeof readThreadBinding>>,
+    previousIssue: Issue | null,
+    lastRun: Run | null,
+  ): Promise<string | null> {
+    const issueDir = previousIssue?.workDir?.trim()
+    if (issueDir) return issueDir
+    const lastRunDir = lastRun?.workDir?.trim()
+    if (lastRunDir) return lastRunDir
+
+    const taskIds = new Set<string>()
+    if (previousIssue) taskIds.add(previousIssue.id)
+    if (binding?.taskId) taskIds.add(binding.taskId)
+    if (threadId === 'default') {
+      const recordIssueId = s.records.find((record) => record.issueId !== null)?.issueId
+      if (recordIssueId) taskIds.add(recordIssueId)
+    }
+    if (taskIds.size === 0) return null
+
+    const workflowDir = [...workflowRuns]
+      .reverse()
+      .find((run) => taskIds.has(run.issueId) && run.workDir?.trim())
+      ?.workDir?.trim()
+    if (workflowDir) return workflowDir
+
+    const runIds = new Set<string>()
+    if (binding?.lastRunId) runIds.add(binding.lastRunId)
+    if (threadId === 'default') {
+      if (s.lastRunId) runIds.add(s.lastRunId)
+      for (const record of s.records) {
+        if (record.runId) runIds.add(record.runId)
+      }
+    }
+    for (const runId of runIds) {
+      const run = await store.getRun(runId as RunId).catch(() => null)
+      const runDir = run?.workDir?.trim()
+      if (runDir) return runDir
+    }
+
+    const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
+    const historicalRun = page?.items.find(
+      (run) =>
+        run.subject.type === 'issue' &&
+        taskIds.has(run.subject.id) &&
+        run.workDir !== null &&
+        run.workDir !== undefined &&
+        run.workDir.trim() !== '',
+    )
+    return historicalRun?.workDir?.trim() ?? null
+  }
+
   async function fireSchedule(s: Schedule, event?: TriggerEvent): Promise<TriggerFireResult> {
     const now = Date.now()
     const source = sourceOf(s)
@@ -10033,8 +10111,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
     const previousRunId = previousBinding?.lastRunId ?? s.lastRunId
     const runId = ulid() as RunId
-    const continuationIssue =
-      s.resumeMode === 'resume' ? await boundIssueForTrigger(s, threadId) : null
+    const previousIssue = await boundIssueForTrigger(s, threadId)
+    const continuationIssue = s.resumeMode === 'resume' ? previousIssue : null
+    const inheritedWorkDir = await priorScheduleWorkDir(
+      s,
+      threadId,
+      previousBinding,
+      previousIssue,
+      busy.lastRun,
+    )
     const taskTemplate =
       continuationIssue && s.continueTaskText?.trim()
         ? s.continueTaskText
@@ -10078,22 +10163,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return triggerResult('failed')
         }
 
-        const lastIssueId =
-          continuationIssue?.id ?? previousBinding?.taskId ?? s.records[0]?.issueId ?? null
-        let inherited = continuationIssue ? (continuationIssue.workDir ?? s.workDir) : s.workDir
-        if (inherited === null && s.resumeMode !== 'fresh' && lastIssueId) {
-          const lastRun = [...workflowRuns].reverse().find((run) => run.issueId === lastIssueId)
-          if (lastRun?.workDir) {
-            inherited = lastRun.workDir
-          } else {
-            const page = await store.listRuns({ workspaceId, limit: 10_000 }).catch(() => null)
-            inherited =
-              page?.items.find(
-                (run) => run.subject.type === 'issue' && run.subject.id === lastIssueId,
-              )?.workDir ?? null
-          }
-        }
-        const workflowIssueDir = await issueWorkDirFor(inherited, now)
+        const workflowIssueDir = await pinScheduleWorkDir(s, now, inheritedWorkDir)
         if (continuationIssue && continuationIssue.status === 'done') {
           await store.transitionIssue(continuationIssue.id, 'done', 'todo')
         }
@@ -10164,13 +10234,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         name: agent.name,
         instructions: agent.instructions,
       }
-      const scheduleWorkDir = await issueWorkDirFor(
-        continuationIssue
-          ? (continuationIssue.workDir ?? busy.lastRun?.workDir ?? s.workDir)
-          : (s.workDir ??
-            (s.resumeMode !== 'fresh' && busy.lastRun?.workDir ? busy.lastRun.workDir : null)),
-        now,
-      )
+      const scheduleWorkDir = await pinScheduleWorkDir(s, now, inheritedWorkDir)
       if (continuationIssue && continuationIssue.status === 'done') {
         await store.transitionIssue(continuationIssue.id, 'done', 'todo')
       }

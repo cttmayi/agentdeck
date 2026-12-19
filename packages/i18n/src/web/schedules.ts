@@ -123,13 +123,32 @@ export const schedulesText = {
    *   变量只给内容」——括号里的例子与「标题自己写」都是在解释机制。收成一句怎么用。
    */
   'schedules.varsHint': { zh: '点一下插入变量；缺值替换成空。', en: 'Click to insert a variable; missing values render empty.' },
-  // 2026-11：触发方式（使用者要求：设定新启动 Agent 还是 resume 一个原来的 Agent）
+  // 启动方式只决定是否复用任务；工作目录独立固定。
   'schedules.resumeLabel': { zh: '启动方式', en: 'Start mode' },
-  // 2026-11（使用者三档定稿，顺序 = 按钮顺序）：①新启动（新会话+新目录）
-  //   ②新启动·原目录（新会话+保持上次目录）③接续·原目录（续会话+保持上次目录）
   'schedules.resumeFresh': { zh: '每次新建', en: 'New task each time' },
-  'schedules.resumeFreshSameDir': { zh: '每次新建 · 原目录', en: 'New task, same dir' },
   'schedules.resumeLast': { zh: '延续同一个任务', en: 'Continue the same task' },
+  'schedules.resumeHint': {
+    zh: '工作目录固定不变；这里只决定是否复用同一个任务。',
+    en: 'The work directory stays fixed; this only controls whether the same task is reused.',
+  },
+  'schedules.workDirPlaceholder': {
+    zh: '留空则首次触发时自动分配',
+    en: 'Leave empty to assign on first trigger',
+  },
+  'schedules.workDirHint': {
+    zh: '留空时首次触发自动分配并固定；也可浏览目录或立刻分配。',
+    en: 'When empty, the first trigger assigns and fixes a directory. You can also browse or assign one now.',
+  },
+  'schedules.workDirAllocate': { zh: '立刻分配', en: 'Assign now' },
+  'schedules.workDirAllocating': { zh: '分配中…', en: 'Assigning…' },
+  'schedules.workDirAllocated': {
+    zh: '已分配工作目录；保存后生效',
+    en: 'Work directory assigned; save to apply',
+  },
+  'schedules.workDirAutoOnFirst': {
+    zh: '首次触发时自动分配',
+    en: 'Assigned on first trigger',
+  },
   'schedules.executorLabel': { zh: '交给谁', en: 'Who runs it' },
   /*
    * ⚠️ 2026-11（S3）：`schedules.executorAgent` / `executorGroup`（「一个智能体 /
@@ -158,8 +177,8 @@ export const schedulesText = {
    * ★ D428：这句**留着**（它防的是「选了「接续」以为会话接上了」这个误解），只把话说短。
    */
   'schedules.resumeWorkflowNote': {
-    zh: '编排每次都是新会话；后两档在编排下只等于「保持上次目录」。',
-    en: 'Workflow runs always start a fresh session — the last two modes only mean keeping the previous directory.',
+    zh: '编排没有会话可续；「延续同一个任务」会复用同一个任务并新起一次运行。',
+    en: 'Workflows have no session to resume; Continue the same task reuses the task in a new run.',
   },
   'schedules.save': { zh: '保存', en: 'Save' },
   'schedules.saveNothing': { zh: '没有改动', en: 'Nothing to save' },

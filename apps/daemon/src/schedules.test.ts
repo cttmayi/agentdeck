@@ -10,8 +10,8 @@
 
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import {
   AsyncQueue,
   type AgentBackend,
@@ -395,7 +395,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.equal((await postJson('/api/schedules', { name: 'a', cron: '0 9 * * *', executorType: 'agent', executorId: executorAgentId, taskText: '  ' })).status, 400)
   })
 
-  test('★ 2026-11：工作目录 + 启动方式（fresh/resume）随创建/更新落库；resume 模式触发不报错', async () => {
+  test('★ 工作目录首次自动分配后固定；启动方式只区分新建任务与延续任务', async () => {
     const wd = await makeTempDir('sched-workdir')
     try {
       const created = await postJson('/api/schedules', {
@@ -416,77 +416,99 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       assert.equal(sched.workDir, wd)
       assert.equal(sched.resumeMode, 'resume')
 
-      // resume 模式触发两次都成功（第二次续上次，走 fireSchedule 的 resumeFromRunId 分支）
       const runIds: string[] = []
+      const issueIds: string[] = []
       for (let i = 0; i < 2; i++) {
         const t = await postJson(`/api/schedules/${sched.id}/trigger`, {})
         assert.equal(t.status, 200, `第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
-        const record = (t.body as { records: Array<{ runId: string | null; status: string }> }).records[0]
+        const record = (t.body as {
+          records: Array<{ runId: string | null; issueId: string | null; status: string }>
+        }).records[0]
         assert.ok(record && record.runId, `第 ${i + 1} 次要产生 run：${JSON.stringify(t.body)}`)
         runIds.push(record.runId)
+        issueIds.push(record.issueId!)
         await waitForTerminal(record.runId)
       }
-      // ★ 两次 run 的工作目录必须相同（resume 续的是"上一次的那间屋子"；显式
-      //   目录本来就不变——这条断言钉住"没设目录时自动分配会给新 issue 换目录"
-      //   那个坑，fireSchedule 现在把上次 run 的 workDir 显式传下去）
+      assert.equal(issueIds[1], issueIds[0], '延续同一个任务必须复用同一个任务')
       const wd1 = (await json(`/api/runs/${runIds[0]}`)).body as { workDir: string }
       const wd2 = (await json(`/api/runs/${runIds[1]}`)).body as { workDir: string }
       assert.equal(wd1.workDir, wd)
-      assert.equal(wd2.workDir, wd, `resume 模式第二次触发不能换目录：${wd2.workDir} vs ${wd1.workDir}`)
+      assert.equal(wd2.workDir, wd)
 
-      // ★ 不设目录 + resume：自动分配的目录也要在两次触发之间**延续**（同一间屋子）
-      const created2 = await postJson('/api/schedules', {
-        name: '续跑无目录',
+      // 不设目录 + 每次新建：第一次分配并写回，第二次复用固定目录，但任务仍是新的。
+      const createdFresh = await postJson('/api/schedules', {
+        name: '每次新建但不换目录',
         cron: '0 9 * * 2',
         executorType: 'agent',
         executorId: executorAgentId,
-        taskText: '继续上次',
-        resumeMode: 'resume',
+        taskText: '每次新建',
+        resumeMode: 'fresh',
       })
-      assert.equal(created2.status, 201)
-      const sched2 = created2.body as { id: string }
-      const runIds2: string[] = []
+      assert.equal(createdFresh.status, 201)
+      const freshSchedule = createdFresh.body as {
+        id: string
+        workDir: string | null
+        resumeMode: string
+      }
+      assert.equal(freshSchedule.workDir, null)
+      assert.equal(freshSchedule.resumeMode, 'fresh')
+      const freshRunIds: string[] = []
+      const freshIssueIds: string[] = []
       for (let i = 0; i < 2; i++) {
-        const t = await postJson(`/api/schedules/${sched2.id}/trigger`, {})
-        const record = (t.body as { records: Array<{ runId: string | null }> }).records[0]
-        assert.ok(record && record.runId, `无目录第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
-        runIds2.push(record.runId)
+        const t = await postJson(`/api/schedules/${freshSchedule.id}/trigger`, {})
+        const record = (t.body as {
+          records: Array<{ runId: string | null; issueId: string | null }>
+        }).records[0]
+        assert.ok(record && record.runId, `每次新建第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
+        freshRunIds.push(record.runId)
+        freshIssueIds.push(record.issueId!)
         await waitForTerminal(record.runId)
       }
-      const aw1 = (await json(`/api/runs/${runIds2[0]}`)).body as { workDir: string | null }
-      const aw2 = (await json(`/api/runs/${runIds2[1]}`)).body as { workDir: string | null }
-      assert.ok(aw1.workDir, '第一次触发要有自动分配目录')
-      assert.equal(aw2.workDir, aw1.workDir, `resume 无目录也必须延续上次目录：${aw2.workDir} vs ${aw1.workDir}`)
+      assert.notEqual(freshIssueIds[1], freshIssueIds[0], '每次新建必须创建新任务')
+      const freshWd1 = (await json(`/api/runs/${freshRunIds[0]}`)).body as { workDir: string | null }
+      const freshWd2 = (await json(`/api/runs/${freshRunIds[1]}`)).body as { workDir: string | null }
+      assert.ok(freshWd1.workDir, '第一次触发要有自动分配目录')
+      assert.equal(freshWd2.workDir, freshWd1.workDir, '首次分配后第二次必须使用同一目录')
+      assert.equal((await stat(freshWd1.workDir)).isDirectory(), true, '分配结果必须是真实目录')
+      const freshView = (await json(`/api/schedules/${freshSchedule.id}`)).body as {
+        schedule: { workDir: string | null }
+      }
+      assert.equal(freshView.schedule.workDir, freshWd1.workDir, '分配结果要写回触发器')
+      const persisted = JSON.parse(
+        await readFile(join(dataDir, 'triggers', freshSchedule.id, 'trigger.json'), 'utf8'),
+      ) as { workDir: string | null }
+      assert.equal(persisted.workDir, freshWd1.workDir, '固定目录要落到 trigger.json')
 
-      // ★ 2026-11 第三档（使用者："只有新开-保持的需求"）：'fresh-same-dir' =
-      //   新会话 + 保持上次目录——两次触发 workDir 延续（fireWorkDir 同 resume
-      //   分支），但**不传 resumeFromRunId**（新会话；run 不落库该字段，这里
-      //   断言两次都成功且目录延续即可）
-      const created3 = await postJson('/api/schedules', {
-        name: '新开保持目录',
+      // 不设目录 + 延续：第一次分配并写回，后续复用任务、会话和目录。
+      const createdResume = await postJson('/api/schedules', {
+        name: '延续且固定目录',
         cron: '0 9 * * 3',
         executorType: 'agent',
         executorId: executorAgentId,
-        taskText: '新会话同一间屋子',
-        resumeMode: 'fresh-same-dir',
+        taskText: '延续同一个任务',
+        resumeMode: 'resume',
       })
-      assert.equal(created3.status, 201, `fresh-same-dir 创建失败：${JSON.stringify(created3.body)}`)
-      const sched3 = created3.body as { id: string; resumeMode: string }
-      assert.equal(sched3.resumeMode, 'fresh-same-dir')
-      const runIds3: string[] = []
+      assert.equal(createdResume.status, 201)
+      const resumeSchedule = createdResume.body as { id: string }
+      const resumeRunIds: string[] = []
+      const resumeIssueIds: string[] = []
       for (let i = 0; i < 2; i++) {
-        const t = await postJson(`/api/schedules/${sched3.id}/trigger`, {})
-        const record = (t.body as { records: Array<{ runId: string | null }> }).records[0]
-        assert.ok(record && record.runId, `fresh-same-dir 第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
-        runIds3.push(record.runId)
+        const t = await postJson(`/api/schedules/${resumeSchedule.id}/trigger`, {})
+        const record = (t.body as {
+          records: Array<{ runId: string | null; issueId: string | null }>
+        }).records[0]
+        assert.ok(record && record.runId, `延续第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
+        resumeRunIds.push(record.runId)
+        resumeIssueIds.push(record.issueId!)
         await waitForTerminal(record.runId)
       }
-      const sw1 = (await json(`/api/runs/${runIds3[0]}`)).body as { workDir: string | null }
-      const sw2 = (await json(`/api/runs/${runIds3[1]}`)).body as { workDir: string | null }
-      assert.ok(sw1.workDir, 'fresh-same-dir 第一次触发要有自动分配目录')
-      assert.equal(sw2.workDir, sw1.workDir, `fresh-same-dir 无目录也必须延续上次目录：${sw2.workDir} vs ${sw1.workDir}`)
+      assert.equal(resumeIssueIds[1], resumeIssueIds[0], '延续模式必须复用同一个任务')
+      const resumeWd1 = (await json(`/api/runs/${resumeRunIds[0]}`)).body as { workDir: string | null }
+      const resumeWd2 = (await json(`/api/runs/${resumeRunIds[1]}`)).body as { workDir: string | null }
+      assert.ok(resumeWd1.workDir, '延续模式第一次触发也要分配目录')
+      assert.equal(resumeWd2.workDir, resumeWd1.workDir, '延续模式必须使用固定目录')
 
-      // PATCH：改回 fresh + 清空目录（三态：省略不动）
+      // PATCH：改回 fresh + 清空目录（清空表示下次触发重新分配并固定）
       const patched = await patchJson(`/api/schedules/${sched.id}`, {
         resumeMode: 'fresh',
         workDir: null,
@@ -498,6 +520,65 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     } finally {
       await cleanup(wd)
     }
+  })
+
+  test('★ 立刻分配接口创建唯一的绝对目录', async () => {
+    const first = await postJson('/api/workdirs/allocate', {})
+    assert.equal(first.status, 200)
+    const firstPath = (first.body as { path: string }).path
+    assert.equal(isAbsolute(firstPath), true)
+    assert.equal((await stat(firstPath)).isDirectory(), true)
+
+    const second = await postJson('/api/workdirs/allocate', {})
+    assert.equal(second.status, 200)
+    const secondPath = (second.body as { path: string }).path
+    assert.equal(isAbsolute(secondPath), true)
+    assert.equal((await stat(secondPath)).isDirectory(), true)
+    assert.notEqual(secondPath, firstPath)
+  })
+
+  test('★★ 旧触发器 workDir 为空时沿用历史目录并写回固定', async () => {
+    const created = await postJson('/api/schedules', {
+      name: '历史目录回填',
+      cron: '0 9 * * 4',
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '继续使用历史目录',
+      resumeMode: 'fresh',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const scheduleId = (created.body as { id: string }).id
+
+    const first = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
+    const firstRecord = (first.body as {
+      records: Array<{ runId: string | null; issueId: string | null }>
+    }).records[0]
+    assert.ok(firstRecord?.runId && firstRecord.issueId, JSON.stringify(first.body))
+    await waitForTerminal(firstRecord.runId)
+    const firstDir = ((await json(`/api/runs/${firstRecord.runId}`)).body as { workDir: string | null })
+      .workDir
+    assert.ok(firstDir, '首次触发应分配工作目录')
+
+    const cleared = await patchJson(`/api/schedules/${scheduleId}`, { workDir: null })
+    assert.equal(cleared.status, 200)
+    assert.equal((cleared.body as { workDir: string | null }).workDir, null)
+
+    const second = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
+    const secondRecord = (second.body as {
+      records: Array<{ runId: string | null; issueId: string | null }>
+    }).records[0]
+    assert.ok(secondRecord?.runId && secondRecord.issueId, JSON.stringify(second.body))
+    await waitForTerminal(secondRecord.runId)
+    const secondDir = (
+      (await json(`/api/runs/${secondRecord.runId}`)).body as { workDir: string | null }
+    ).workDir
+    assert.equal(secondDir, firstDir, '历史运行已有目录时不能重新分配')
+    assert.notEqual(secondRecord.issueId, firstRecord.issueId, '每次新建模式仍应创建新任务')
+
+    const view = (await json(`/api/schedules/${scheduleId}`)).body as {
+      schedule: { workDir: string | null }
+    }
+    assert.equal(view.schedule.workDir, firstDir, '继承的历史目录要重新写回触发器')
   })
 
   test('★★ /api/triggers 的延续模式复用同一任务，并使用独立延续模板', async () => {

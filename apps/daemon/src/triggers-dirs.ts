@@ -190,6 +190,25 @@ export async function writeTriggerStateDir(dir: string, schedule: Schedule): Pro
   await atomicWrite(triggerRecordsPath(dir, id), recordsToDisk(schedule.records))
 }
 
+/** 只更新配置里的工作目录；保留磁盘上其它字段与模板，避免运行期覆盖人工编辑。 */
+export async function writeTriggerWorkDir(
+  dir: string,
+  id: string,
+  workDir: string,
+  updatedAt: number,
+): Promise<void> {
+  const safeId = assertSafeId(id)
+  const path = triggerConfigPath(dir, safeId)
+  const raw = await readJsonOrNull<unknown>(path)
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${safeId}/${CONFIG_FILE} 读不出来，无法写入工作目录`)
+  }
+  await atomicWrite(
+    path,
+    `${JSON.stringify({ ...(raw as Record<string, unknown>), workDir, updatedAt }, null, 2)}\n`,
+  )
+}
+
 export async function removeTriggerDir(dir: string, id: string): Promise<void> {
   await rm(triggerDirPath(dir, id), { recursive: true, force: true })
 }
@@ -297,6 +316,12 @@ function parseSource(raw: Record<string, unknown>, id: string): TriggerSource | 
   return { kind, command, args, cron, timeoutMs, cwd }
 }
 
+function parseResumeMode(value: unknown): Schedule['resumeMode'] | null {
+  if (value === 'resume') return 'resume'
+  if (value === 'fresh' || value === 'fresh-same-dir') return 'fresh'
+  return null
+}
+
 function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { error: `${id}/${CONFIG_FILE} 不是对象` }
@@ -329,7 +354,7 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     cont['continueTemplate'] === null ? null : stringField(cont, 'continueTemplate')
   const executorType = stringField(exe, 'type')
   const executorId = stringField(exe, 'id')
-  const resumeMode = stringField(cont, 'mode')
+  const resumeMode = parseResumeMode(cont['mode'])
   const workspaceId = stringField(value, 'workspaceId')
   const name = stringField(value, 'name')
   if (executorType === null || executorId === null || resumeMode === null) {
@@ -344,7 +369,7 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
   if (executorType !== 'agent' && executorType !== 'group' && executorType !== 'workflow') {
     return { error: `${id}/${CONFIG_FILE} 的 executor.type 不合法` }
   }
-  if (resumeMode !== 'fresh' && resumeMode !== 'fresh-same-dir' && resumeMode !== 'resume') {
+  if (resumeMode === null) {
     return { error: `${id}/${CONFIG_FILE} 的 continuation.mode 不合法` }
   }
   if (workspaceId === null || name === null) {
@@ -604,7 +629,7 @@ function parseLegacySchedule(raw: unknown, id: string): Schedule | { error: stri
   const cron = stringField(value, 'cron')
   const executorType = stringField(value, 'executorType')
   const executorId = stringField(value, 'executorId')
-  const resumeMode = stringField(value, 'resumeMode')
+  const resumeMode = parseResumeMode(value['resumeMode'])
   const workspaceId = stringField(value, 'workspaceId')
   const name = stringField(value, 'name')
   if (
@@ -613,7 +638,7 @@ function parseLegacySchedule(raw: unknown, id: string): Schedule | { error: stri
     workspaceId === null ||
     name === null ||
     (executorType !== 'agent' && executorType !== 'group' && executorType !== 'workflow') ||
-    (resumeMode !== 'fresh' && resumeMode !== 'fresh-same-dir' && resumeMode !== 'resume')
+    resumeMode === null
   ) {
     return { error: `旧定时任务 ${id}/schedule.json 缺少必需字段` }
   }

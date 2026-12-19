@@ -7,6 +7,7 @@ import {
   readTriggerBinding,
   saveSchedule,
   saveScheduleRuntime,
+  saveScheduleWorkDir,
   triggerDirPath,
   writeTriggerBinding,
   type Schedule,
@@ -75,6 +76,51 @@ describe('触发器目录', () => {
       assert.equal(loaded.schedules[0]!.name, '磁盘上改过的名字')
       assert.equal(loaded.schedules[0]!.triggerCount, 7)
       assert.equal(loaded.schedules[0]!.records[0]!.runId, 'run-7')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('首次分配的工作目录只写回 trigger.json，不覆盖模板和其它配置', async () => {
+    const dir = await makeTempDir('triggers-workdir')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      const base = triggerDirPath(dir, schedule.id)
+      const configPath = join(base, 'trigger.json')
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
+      config['name'] = '磁盘上改过的名字'
+      await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`)
+      await writeFile(join(base, 'create-task.md'), '磁盘上的新建模板')
+      await writeFile(join(base, 'continue-task.md'), '磁盘上的延续模板')
+
+      const workDir = '/work/issue-pinned'
+      await saveScheduleWorkDir(dir, schedule.id, workDir, 120)
+
+      const afterConfig = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
+      assert.equal(afterConfig['workDir'], workDir)
+      assert.equal(afterConfig['updatedAt'], 120)
+      assert.equal(afterConfig['name'], '磁盘上改过的名字')
+      assert.equal(await readFile(join(base, 'create-task.md'), 'utf8'), '磁盘上的新建模板')
+      assert.equal(await readFile(join(base, 'continue-task.md'), 'utf8'), '磁盘上的延续模板')
+      assert.equal((await loadSchedules(dir)).schedules[0]!.workDir, workDir)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('旧的 fresh-same-dir 配置读取时归一为 fresh', async () => {
+    const dir = await makeTempDir('triggers-legacy-mode')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      const path = join(triggerDirPath(dir, schedule.id), 'trigger.json')
+      const config = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+      const continuation = config['continuation'] as Record<string, unknown>
+      continuation['mode'] = 'fresh-same-dir'
+      await writeFile(path, `${JSON.stringify(config, null, 2)}\n`)
+
+      assert.equal((await loadSchedules(dir)).schedules[0]!.resumeMode, 'fresh')
     } finally {
       await cleanup(dir)
     }

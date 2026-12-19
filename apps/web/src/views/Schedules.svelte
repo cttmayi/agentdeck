@@ -21,6 +21,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   import { agents, effectiveDefaultAgentId } from '../lib/stores.ts'
   import { workflowList as workflows } from '../lib/workflows.ts'
   import {
+    allocateScheduleWorkDir,
     deleteSchedule as deleteScheduleCommand,
     loadSchedules,
     previewSchedule,
@@ -111,6 +112,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   let formWorkDir = ''
   let formResume: ScheduleResumeMode = 'fresh'
+  let allocatingWorkDir = false
   let formSourceKind: ScheduleSourceKind = 'schedule'
   let formDirectoryRoot = ''
   let formDirectoryInclude = '**/*.log\n**/*.txt'
@@ -373,7 +375,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
-    formResume = s.resumeMode
+    formResume = s.resumeMode === 'resume' ? 'resume' : 'fresh'
     formDirectoryRoot = source.kind === 'directory' ? source.root : ''
     formDirectoryInclude = source.kind === 'directory' ? source.include.join('\n') : '**/*.log\n**/*.txt'
     formDirectoryGroupBy = source.kind === 'directory' ? source.groupBy : 'top-directory'
@@ -481,7 +483,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     }
     const executorType = formExecutorType
     const executorId = formExecutorId
-    // 2026-11：工作目录留空 = null（daemon 自动分配）；触发方式 fresh/resume
+    // 工作目录留空 = null：首次触发时由 daemon 分配并写回，此后固定。
     const workDir = formWorkDir.trim() === '' ? null : formWorkDir.trim()
     const resumeMode: ScheduleResumeMode = formResume
     busy = true
@@ -525,6 +527,23 @@ import type { WebTextId } from '@agentdeck/i18n'
       formError = err instanceof Error ? err.message : String(err)
     } finally {
       busy = false
+    }
+  }
+
+  async function allocateWorkDirNow(): Promise<void> {
+    if (allocatingWorkDir) return
+    allocatingWorkDir = true
+    formError = ''
+    try {
+      const result = await allocateScheduleWorkDir()
+      if (!result.ok) {
+        formError = result.error
+        return
+      }
+      formWorkDir = result.value
+      showToast(tx('schedules.workDirAllocated'))
+    } finally {
+      allocatingWorkDir = false
     }
   }
 
@@ -1221,12 +1240,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             {/if}
           </div>
 
-          <!-- 启动方式（2026-11 使用者三档定稿，顺序即此）：
-               ① 新启动        = 新会话 + 新目录（每次触发从零开始，自动分配目录）
-               ② 新启动·原目录 = 新会话 + 保持上次目录（从零聊但同一间屋子）
-               ③ 接续·原目录   = 续上次会话 + 保持上次目录（FR-CLI-06；
-                   第一次触发没有上次可续，自动按新起走）
-               同一套 source-toggle 轨道，与「交给谁」、任务表单同款。 -->
+          <!-- 启动方式只决定是否复用任务；工作目录是独立的固定属性。 -->
           <div class="field">
             <label>{$t('schedules.resumeLabel')}</label>
             <div class="source-toggle">
@@ -1239,56 +1253,49 @@ import type { WebTextId } from '@agentdeck/i18n'
               </button>
               <button
                 type="button"
-                class:active={formResume === 'fresh-same-dir'}
-                onclick={() => (formResume = 'fresh-same-dir')}
-              >
-                {$t('schedules.resumeFreshSameDir')}
-              </button>
-              <button
-                type="button"
                 class:active={formResume === 'resume'}
                 onclick={() => (formResume = 'resume')}
               >
                 {$t('schedules.resumeLast')}
               </button>
             </div>
-            <!--
-              ★★ D385：编排**没有会话**可续——所以「接续 · 原目录」在编排下与
-              「新启动 · 原目录」等价（都只是"保持上次目录"）。不加这一句的话，
-              人选了「接续」会以为会话接上了，而实际看起来"什么都没发生"。
-            -->
+            <p class="hint">{$t('schedules.resumeHint')}</p>
             {#if executorIsWorkflow}
               <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
             {/if}
           </div>
 
-          <!-- 高级：工作目录。与「新建任务」同一个控件（DirPicker）、同一句判据
-               （默认不需要填，留空 = daemon 自动分配）。 -->
-          <details class="form-advanced grid-full">
-            <summary class="hint" style="cursor:pointer">{$t('newtask.advancedSummary')}</summary>
-            <div class="field field--flush">
-              <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
-              <div class="field-row">
-                <input
-                  id="sched-workdir"
-                  bind:value={formWorkDir}
-                  placeholder={$t('newtask.workDirPlaceholder')}
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <button
-                  type="button"
-                  class="btn btn--ghost"
-                  data-sched-workdir-browse
-                  onclick={() => (dirPickerOpen = true)}
-                >{$t('dirs.browse')}</button>
-              </div>
-              <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
+          <div class="field grid-full">
+            <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
+            <div class="field-row">
+              <input
+                id="sched-workdir"
+                bind:value={formWorkDir}
+                placeholder={$t('schedules.workDirPlaceholder')}
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button
+                type="button"
+                class="btn btn--ghost"
+                data-sched-workdir-browse
+                onclick={() => (dirPickerOpen = true)}
+              >{$t('dirs.browse')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost"
+                data-sched-workdir-allocate
+                disabled={busy || allocatingWorkDir}
+                onclick={() => void allocateWorkDirNow()}
+              >
+                {allocatingWorkDir
+                  ? $t('schedules.workDirAllocating')
+                  : $t('schedules.workDirAllocate')}
+              </button>
             </div>
-            <p class="hint">
-              {$t('newtask.workDirHintBefore')}<strong>{$t('newtask.workDirHintStrong')}</strong>{$t('newtask.workDirHintAfter')}
-            </p>
-          </details>
+            <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
+            <p class="hint">{$t('schedules.workDirHint')}</p>
+          </div>
 
           {#if formError}
             <div class="notice bad grid-full">{formError}</div>
@@ -1310,15 +1317,16 @@ import type { WebTextId } from '@agentdeck/i18n'
                 }))
               : ($agents.find((a) => a.id === s.executorId)?.name ?? s.executorId)}
           </p>
-          <!-- 启动方式 + 工作目录（有值才说；与表单同一句话） -->
+          <!-- 启动方式 + 固定工作目录 -->
           <p class="hint">
             {s.resumeMode === 'resume'
               ? $t('schedules.resumeLast')
-              : s.resumeMode === 'fresh-same-dir'
-                ? $t('schedules.resumeFreshSameDir')
-                : $t('schedules.resumeFresh')}
+              : $t('schedules.resumeFresh')}
+            · {$t('newtask.workDirLabel')}：
             {#if s.workDir}
-              · {$t('newtask.workDirLabel')}：<code class="mono">{s.workDir}</code>
+              <code class="mono">{s.workDir}</code>
+            {:else}
+              {$t('schedules.workDirAutoOnFirst')}
             {/if}
           </p>
         </div>

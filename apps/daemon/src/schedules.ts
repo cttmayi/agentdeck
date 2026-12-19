@@ -32,6 +32,7 @@ import {
   triggersRoot,
   writeTriggerDir,
   writeTriggerStateDir,
+  writeTriggerWorkDir,
 } from './triggers-dirs.ts'
 
 /** 一个触发器由什么产生事件。 */
@@ -124,16 +125,15 @@ export interface Schedule {
   taskText: string
   /** 可选：延续同一个任务时使用的正文模板；省略时沿用 `taskText`。 */
   continueTaskText?: string | null
-  /** 触发时的工作目录（2026-11 与「新建任务」同款：可选，null = daemon 自动分配）。 */
+  /** 固定工作目录；null = 尚未分配，首次触发时自动分配并写回。 */
   workDir: string | null
-  /** 触发方式：每次新起一个 agent 会话（fresh），还是续上上一次触发的会话（resume）。 */
   /**
-   * 启动方式（2026-11 使用者三档定稿，顺序 = 按钮顺序）：
-   *   'fresh'            = 新启动（新会话 + 新目录）
-   *   'fresh-same-dir'   = 新启动 · 原目录（新会话 + 保持上次目录）
-   *   'resume'           = 接续 · 原目录（续上次会话 + 保持上次目录）
+   * 启动方式：
+   *   'fresh'  = 每次触发新建任务
+   *   'resume' = 复用同一任务线程，并续上上一次会话
+   * 工作目录独立于这里，首次分配后始终固定。
    */
-  resumeMode: 'fresh' | 'fresh-same-dir' | 'resume'
+  resumeMode: 'fresh' | 'resume'
   createdAt: number
   updatedAt: number
   /** 累计触发次数（{{count}} 用它 +1）。 */
@@ -191,6 +191,16 @@ export async function saveSchedule(dataDir: string, schedule: Schedule): Promise
  */
 export async function saveScheduleRuntime(dataDir: string, schedule: Schedule): Promise<void> {
   await writeTriggerStateDir(dataDir, schedule)
+}
+
+/** 只把首次自动分配得到的工作目录写回配置，不触碰任务模板与运行态。 */
+export async function saveScheduleWorkDir(
+  dataDir: string,
+  id: string,
+  workDir: string,
+  updatedAt: number,
+): Promise<void> {
+  await writeTriggerWorkDir(dataDir, id, workDir, updatedAt)
 }
 
 /** 删一条触发器 = 删它自己的目录（配置 / 正文 / 运行态一起走）。 */

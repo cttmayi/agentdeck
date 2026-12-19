@@ -1307,9 +1307,9 @@ export interface ScheduleView {
   executorId: string
   taskText: string
   continueTaskText: string | null
-  /** 触发时的工作目录（null = daemon 自动分配，与「新建任务」同款可选）。 */
+  /** 固定工作目录；null = 首次触发时自动分配并写回。 */
   workDir: string | null
-  /** 触发方式：fresh 每次新起 / resume 续上上次触发的会话。 */
+  /** 启动方式：fresh 每次新建任务 / resume 复用同一任务并续上上次会话。 */
   resumeMode: ScheduleResumeMode
   createdAt: number
   updatedAt: number
@@ -1349,7 +1349,7 @@ export interface ScheduleCreateInput {
   resumeMode: ScheduleResumeMode
 }
 
-export type ScheduleResumeMode = 'fresh' | 'fresh-same-dir' | 'resume'
+export type ScheduleResumeMode = 'fresh' | 'resume'
 
 /** 表单里「下次」行的实时预览（POST /api/triggers/preview，daemon 用 croner 算）。 */
 export interface SchedulePreview {

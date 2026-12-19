@@ -4912,10 +4912,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
         }
 
-        // ── 定时任务（D115）：右栏可见 + 点「新建定时任务」表单出现 ──
+        // ── 触发器（D115）：右栏可见 + 点「新建定时触发器」表单出现 ──
         //
         //   2026-11 修过一版布局缺陷：右栏（`.detail-pane`）没放进 `split-layout`
-        //   的把手列布局里，被网格塞进 0.375rem 的缝隙——点「新建定时任务」界面毫无
+        //   的把手列布局里，被网格塞进 0.375rem 的缝隙——点「新建定时触发器」界面毫无
         //   反应（表单其实渲染了，只是看不见）。类型检查看不见这种缺陷（CLAUDE.md
         //   §8.3：布局类缺陷只有浏览器量得出来），这条判据是它的守卫：右栏必须
         //   > 200px 宽，点新建后表单真出现（标题 + 5 个预设键 + 结果区三行 + 6 个
@@ -4939,9 +4939,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return w
         })()
         facts['schedules.createFormOpens'] = await (async () => {
-          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
+          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
           if (!newBtn) {
-            errors.push('定时任务页找不到「新建定时任务」按钮')
+            errors.push('触发器页找不到「新建定时触发器」按钮')
             return false
           }
           click(newBtn)
@@ -4949,7 +4949,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           // 判据跟着走：栏头存在 + 工具条里有「保存」
           const panel = await until(() => d().querySelector('.detail-pane .detail-actions'))
           if (!panel) {
-            errors.push('点「新建定时任务」后表单没出现（.detail-actions 没有）')
+            errors.push('点「新建定时触发器」后表单没出现（.detail-actions 没有）')
             return false
           }
           const saveBtn = [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
@@ -5058,33 +5058,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
 
-          // 2026-11：启动方式三档（使用者定稿，顺序即按钮顺序）：
-          //   ①新启动 ②新启动 · 原目录 ③接续 · 原目录。
-          // 注意 .source-toggle 有两条轨道（交给谁 + 启动方式），只取含三档文案的
-          // 那条，且顺序必须 ①②③（②③换过序，防回归）。
+          // 启动方式只决定是否复用任务；工作目录独立固定，因此只保留两档。
           const resumeBtnTexts = [
             ...d().querySelectorAll('.detail-pane .source-toggle button'),
           ]
             .map((b) => text(b))
-            .filter((t) => ['新启动', '新启动 · 原目录', '接续 · 原目录'].includes(t))
-          const expectOrder = ['新启动', '新启动 · 原目录', '接续 · 原目录']
+            .filter((t) => ['每次新建', '延续同一个任务'].includes(t))
+          const expectOrder = ['每次新建', '延续同一个任务']
           if (JSON.stringify(resumeBtnTexts) !== JSON.stringify(expectOrder)) {
-            errors.push(`启动方式三档不对（应 ${expectOrder.join(' / ')}）：${JSON.stringify(resumeBtnTexts)}`)
+            errors.push(`启动方式两档不对（应 ${expectOrder.join(' / ')}）：${JSON.stringify(resumeBtnTexts)}`)
             return false
           }
-          const advSummary = [...d().querySelectorAll('.detail-pane summary')].find(
-            (b) => text(b) === '高级选项',
-          )
-          if (!advSummary) {
-            errors.push('高级区折叠头「高级选项」找不到')
-            return false
-          }
-          click(advSummary)
-          await wait(60)
           const wdInput = d().querySelector('.detail-pane #sched-workdir')
           const browse = d().querySelector('.detail-pane [data-sched-workdir-browse]')
-          if (!wdInput || !browse) {
-            errors.push(`高级区展开后缺工作目录控件：input ${!!wdInput}、浏览 ${!!browse}`)
+          const allocate = d().querySelector('.detail-pane [data-sched-workdir-allocate]')
+          if (!wdInput || !browse || !allocate) {
+            errors.push(
+              `缺工作目录控件：input ${!!wdInput}、浏览 ${!!browse}、立刻分配 ${!!allocate}`,
+            )
+            return false
+          }
+          if (wdInput.closest('details')) {
+            errors.push('工作目录应直接可见，不能再藏进高级选项')
             return false
           }
           return true
@@ -5150,8 +5145,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
-        sweepHead('新建定时任务')
-        sweepPrimary('新建定时任务')
+        sweepHead('新建定时触发器')
+        sweepPrimary('新建定时触发器')
         facts['schedules.cancelCloses'] = await (async () => {
           const cancel = [...d().querySelectorAll('.detail-pane button')].find(
             (b) => text(b) === '取消',
@@ -5168,9 +5163,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // 2026-11（使用者报"没点取消切到其他页面，切回来新建任务消失了"）：
         // 表单是地址的一部分（#/schedules/new），切走切回必须还在——回归守卫
         await (async () => {
-          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
+          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
           if (!newBtn) {
-            errors.push('formSurvivesNav：找不到「新建定时任务」')
+            errors.push('formSurvivesNav：找不到「新建定时触发器」')
             return false
           }
           click(newBtn)
@@ -5300,7 +5295,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             )
             if (c1) click(c1)
             await until(() => !!d().querySelector('.detail-pane .detail-actions'))
-            const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
+            const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
             if (newBtn) {
               click(newBtn)
               await until(() => !!d().querySelector('.detail-pane .freq-picker'))
@@ -5325,9 +5320,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //   不变（快照+确认语义）→ 再展开 → 改 + 点变量 chip 插入 → 「保存」写回。
         facts['schedules.promptEditor'] = await (async () => {
           // 前一判据（formSurvivesNav）收尾取消了表单——这里自己开
-          const openBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
+          const openBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
           if (!openBtn) {
-            errors.push('promptEditor：找不到「新建定时任务」')
+            errors.push('promptEditor：找不到「新建定时触发器」')
             return false
           }
           click(openBtn)
@@ -5522,9 +5517,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
           // 新建表单（刚被 formSurvivesNav 取消关掉）先开出来断言按钮
-          const newBtn2 = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时任务')
+          const newBtn2 = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
           if (!newBtn2) {
-            errors.push('editHasTrigger：找不到「新建定时任务」')
+            errors.push('editHasTrigger：找不到「新建定时触发器」')
             return false
           }
           click(newBtn2)
