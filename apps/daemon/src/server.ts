@@ -103,6 +103,7 @@ import {
   type Schedule,
   type ScheduleRecord,
   type TriggerBusyPolicy,
+  type TriggerCollector,
   type TriggerSource,
 } from './schedules.ts'
 import { expandUserPath, scanDirectorySource, type DirectoryDelta } from './directory-watch.ts'
@@ -112,7 +113,6 @@ import {
   eventTemplateContext,
   parseScriptEvents,
   renderTriggerTemplate,
-  sourceKindOf,
   sourceOf,
   stableEventId,
   threadIdFor,
@@ -121,7 +121,7 @@ import {
 } from './trigger-model.ts'
 import {
   cronOfTriggerSource,
-  defaultTriggerPolicy,
+  defaultTriggerPolicyForSource,
   describeTriggerSource,
   parseTriggerSource,
 } from './trigger-source-definitions.ts'
@@ -6330,7 +6330,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const scheduleView = (s: Schedule): Record<string, unknown> => {
       const source = sourceOf(s)
       const cron = cronOf(s)
-      const policy = defaultTriggerPolicy(source.kind)
+      const policy = defaultTriggerPolicyForSource(source)
       return {
         ...s,
         sourceKind: source.kind,
@@ -6461,7 +6461,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ? body.workDir.trim()
           : null
       // 启动方式只保留两档；旧客户端的 fresh-same-dir 归一为 fresh。
-      const policy = defaultTriggerPolicy(source.kind)
+      const policy = defaultTriggerPolicyForSource(source)
       const resumeMode: Schedule['resumeMode'] =
         body.resumeMode === 'resume'
           ? 'resume'
@@ -6538,21 +6538,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         s.name = name
       }
-      if (body.cron !== undefined && sourceKindOf(s) === 'schedule') {
+      if (body.cron !== undefined && sourceOf(s).kind === 'schedule') {
         const cron = typeof body.cron === 'string' ? body.cron.trim() : ''
         const cronError = validateCron(cron)
         if (cronError) {
           sendJson(res, 400, { error: cronError, code: 'schedule_cron_invalid' })
           return
         }
+        const currentSource = sourceOf(s)
         s.cron = cron
-        s.source = { kind: 'schedule', cron }
+        s.source =
+          currentSource.kind === 'schedule'
+            ? { ...currentSource, cron }
+            : { kind: 'schedule', cron, collector: null }
       }
       if (nextSource !== undefined) {
         s.source = nextSource
         s.cron = cronOfTriggerSource(nextSource) ?? ''
         if (body.correlationKey === undefined) {
-          s.correlationKey = defaultTriggerPolicy(nextSource.kind).correlationKey
+          s.correlationKey = defaultTriggerPolicyForSource(nextSource).correlationKey
         }
       }
       if (body.taskText !== undefined) {
@@ -6606,13 +6610,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         s.correlationKey =
           typeof body.correlationKey === 'string' && body.correlationKey.trim() !== ''
             ? body.correlationKey.trim()
-            : defaultTriggerPolicy(sourceKindOf(s)).correlationKey
+            : defaultTriggerPolicyForSource(sourceOf(s)).correlationKey
       }
       if (body.whenBusy !== undefined) {
         s.whenBusy =
           body.whenBusy === 'queue' || body.whenBusy === 'skip'
             ? body.whenBusy
-            : defaultTriggerPolicy(sourceKindOf(s)).whenBusy
+            : defaultTriggerPolicyForSource(sourceOf(s)).whenBusy
       }
       if (body.titleTemplate !== undefined) {
         s.titleTemplate =
@@ -9980,9 +9984,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   async function fireSchedule(s: Schedule, event?: TriggerEvent): Promise<TriggerFireResult> {
     const now = Date.now()
     const source = sourceOf(s)
-    const correlationKey =
-      source.kind === 'schedule' ? 'schedule' : (event?.correlationKey ?? 'default')
-    const threadId = source.kind === 'schedule' ? 'default' : threadIdFor(correlationKey)
+    const directSchedule = source.kind === 'schedule' && source.collector === null
+    const correlationKey = directSchedule
+      ? 'schedule'
+      : (event?.correlationKey ?? 'default')
+    const threadId = directSchedule ? 'default' : threadIdFor(correlationKey)
     const previousBinding = await readThreadBinding(options.dataDir, s.id, threadId).catch(
       (err: unknown) => {
         warn(`触发器 ${s.id} 的线程绑定读不出来：${String(err)}`)
@@ -9991,7 +9997,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     )
     const busy = await triggerThreadBusy(s, threadId, previousBinding)
     if (busy.busy) {
-      const policy = s.whenBusy ?? defaultTriggerPolicy(source.kind).whenBusy
+      const policy = s.whenBusy ?? defaultTriggerPolicyForSource(source).whenBusy
       if (policy === 'queue') return triggerResult('queued', { issueId: previousBinding?.taskId ?? null })
       pushScheduleRecord(s, {
         triggeredAt: now,
@@ -10037,7 +10043,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }, { ...scheduleVars, name: s.name })
     const prompt = renderTriggerTemplate(taskTemplate, vars)
     const titleTemplate =
-      s.titleTemplate?.trim() || defaultTriggerPolicy(source.kind).titleTemplate
+      s.titleTemplate?.trim() || defaultTriggerPolicyForSource(source).titleTemplate
     const renderedTitle = renderTriggerTemplate(titleTemplate, vars).trim()
     const issueTitle = renderedTitle !== '' ? renderedTitle : `${s.name} - ${scheduleVars.time}`
     const eventFields = triggerEventRecordFields(event)
@@ -10317,7 +10323,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const binding = await readThreadBinding(options.dataDir, s.id, threadId).catch(() => null)
       const busy = await triggerThreadBusy(s, threadId, binding)
       if (busy.busy) {
-        if ((s.whenBusy ?? defaultTriggerPolicy(sourceKindOf(s)).whenBusy) === 'queue') continue
+        if (
+          (s.whenBusy ?? defaultTriggerPolicyForSource(sourceOf(s)).whenBusy) === 'queue'
+        ) {
+          continue
+        }
         await fireSchedule(s, pending)
         await completePendingEvent(s, pending)
         continue
@@ -10430,14 +10440,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     await drainTriggerPending(s)
   }
 
-  async function runScriptSource(
-    s: Schedule,
-    source: Extract<TriggerSource, { kind: 'script' }>,
-  ): Promise<void> {
+  async function runCollectorSource(s: Schedule, collector: TriggerCollector): Promise<void> {
     const output = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
       (resolvePromise, rejectPromise) => {
-        const child = spawn(source.command, source.args, {
-          cwd: source.cwd ? expandUserPath(source.cwd) : undefined,
+        const child = spawn(collector.command, collector.args, {
+          cwd: collector.cwd ? expandUserPath(collector.cwd) : undefined,
           env: process.env,
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -10454,8 +10461,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         const timer = setTimeout(() => {
           child.kill('SIGTERM')
-          finish(() => rejectPromise(new Error(`采集脚本超过 ${source.timeoutMs} ms，已终止`)))
-        }, source.timeoutMs)
+          finish(() => rejectPromise(new Error(`采集脚本超过 ${collector.timeoutMs} ms，已终止`)))
+        }, collector.timeoutMs)
         timer.unref()
         child.stdout.on('data', (chunk: Buffer) => {
           outputBytes += chunk.length
@@ -10517,16 +10524,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   ): Promise<void> {
     const source = sourceOf(s)
     if (source.kind === 'schedule') {
-      await fireSchedule(s)
-      return
-    }
-    if (source.kind === 'directory') {
-      await runDirectorySource(s, source)
-      return
-    }
-    if (source.kind === 'script') {
+      if (source.collector === null) {
+        await fireSchedule(s)
+        return
+      }
       try {
-        await runScriptSource(s, source)
+        await runCollectorSource(s, source.collector)
       } catch (error) {
         pushScheduleRecord(s, {
           triggeredAt: Date.now(),
@@ -10539,6 +10542,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         await saveScheduleRuntime(options.dataDir, s)
         await drainTriggerPending(s)
       }
+      return
+    }
+    if (source.kind === 'directory') {
+      await runDirectorySource(s, source)
       return
     }
     await drainTriggerPending(s)

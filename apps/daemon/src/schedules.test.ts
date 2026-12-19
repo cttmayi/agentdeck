@@ -707,12 +707,14 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     const created = await postJson('/api/triggers', {
       name: '网站更新采集',
       source: {
-        kind: 'script',
-        command: process.execPath,
-        args: ['-e', script],
+        kind: 'schedule',
         cron: '0 0 1 1 *',
-        timeoutMs: 5000,
-        cwd: null,
+        collector: {
+          command: process.execPath,
+          args: ['-e', script],
+          timeoutMs: 5000,
+          cwd: null,
+        },
       },
       titleTemplate: '[站点] {{summary}}',
       executorType: 'agent',
@@ -734,6 +736,53 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.equal(run.inputText, '阅读新增内容：新文章')
     const issue = await daemon.store.getIssue(record.issueId as never)
     assert.equal(issue?.title, '[站点] 新文章')
+  })
+
+  test('旧 script 输入归一为定时采集器，单独修改 cron 不会丢采集配置', async () => {
+    const created = await postJson('/api/triggers', {
+      name: '旧脚本采集',
+      source: {
+        kind: 'script',
+        command: process.execPath,
+        args: ['-e', ''],
+        cron: '0 0 1 1 *',
+        timeoutMs: 5000,
+        cwd: null,
+      },
+      executorType: 'agent',
+      executorId: executorAgentId,
+      taskText: '检查更新',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as {
+      id: string
+      sourceKind: string
+      source: unknown
+      correlationKey: string
+      whenBusy: string
+    }
+    const collector = {
+      command: process.execPath,
+      args: ['-e', ''],
+      timeoutMs: 5000,
+      cwd: null,
+    }
+    assert.equal(trigger.sourceKind, 'schedule')
+    assert.deepEqual(trigger.source, {
+      kind: 'schedule',
+      cron: '0 0 1 1 *',
+      collector,
+    })
+    assert.equal(trigger.correlationKey, '{{correlationKey}}')
+    assert.equal(trigger.whenBusy, 'queue')
+
+    const patched = await patchJson(`/api/triggers/${trigger.id}`, { cron: '0 0 2 1 *' })
+    assert.equal(patched.status, 200, JSON.stringify(patched.body))
+    assert.deepEqual((patched.body as { source: unknown }).source, {
+      kind: 'schedule',
+      cron: '0 0 2 1 *',
+      collector,
+    })
   })
 
   test('目录监听整链：稳定文件进入统一链路并创建任务', async () => {

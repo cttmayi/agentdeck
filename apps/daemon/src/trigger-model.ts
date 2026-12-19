@@ -2,11 +2,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   Schedule,
   TriggerSource,
-  TriggerSourceKind,
 } from './schedules.ts'
 import {
   cronOfTriggerSource,
-  defaultTriggerPolicy,
+  defaultTriggerPolicyForSource,
 } from './trigger-source-definitions.ts'
 
 export interface TriggerEvent {
@@ -34,13 +33,10 @@ export interface TriggerEventDraft {
 export function sourceOf(
   trigger: Pick<Schedule, 'source' | 'cron'>,
 ): TriggerSource {
-  return trigger.source ?? { kind: 'schedule', cron: trigger.cron }
-}
-
-export function sourceKindOf(
-  trigger: Pick<Schedule, 'source' | 'cron'>,
-): TriggerSourceKind {
-  return sourceOf(trigger).kind
+  const source = trigger.source ?? { kind: 'schedule', cron: trigger.cron, collector: null }
+  return source.kind === 'schedule'
+    ? { ...source, collector: source.collector ?? null }
+    : source
 }
 
 export function cronOf(trigger: Pick<Schedule, 'source' | 'cron'>): string | null {
@@ -311,9 +307,10 @@ export function correlationKeyFromContext(
   trigger: Pick<Schedule, 'source' | 'cron' | 'correlationKey'>,
   context: Record<string, unknown>,
 ): string | null {
-  const kind = sourceKindOf(trigger)
-  if (kind === 'webhook') return defaultTriggerPolicy(kind).correlationKey
-  const template = trigger.correlationKey?.trim() || defaultTriggerPolicy(kind).correlationKey
+  const source = sourceOf(trigger)
+  const policy = defaultTriggerPolicyForSource(source)
+  if (source.kind === 'webhook') return policy.correlationKey
+  const template = trigger.correlationKey?.trim() || policy.correlationKey
   const resolved = resolveTemplate(template, context)
   if (resolved === null) return null
   const normalized = normalizeCorrelationKey(resolved)

@@ -21,7 +21,7 @@ const saved: ScheduleView = {
   workspaceId: 'w1',
   enabled: true,
   sourceKind: 'schedule',
-  source: { kind: 'schedule', cron: '0 9 * * *' },
+  source: { kind: 'schedule', cron: '0 9 * * *', collector: null },
   humanCron: '每天 09:00',
   nextRunAt: 1,
   createdAt: 1,

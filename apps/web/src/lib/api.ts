@@ -1260,8 +1260,15 @@ export interface WorkDirListing {
 // ★ D384：执行者也可以是一条**编排**（触发时起一次编排运行）
 export type ScheduleExecutorType = 'agent' | 'workflow'
 
+export interface ScheduleCollector {
+  command: string
+  args: string[]
+  timeoutMs: number
+  cwd: string | null
+}
+
 export type ScheduleSource =
-  | { kind: 'schedule'; cron: string }
+  | { kind: 'schedule'; cron: string; collector?: ScheduleCollector | null }
   | {
       kind: 'directory'
       root: string
@@ -1276,14 +1283,6 @@ export type ScheduleSource =
       deliveryHeader: string
       signatureHeader: string
       secretEnv: string | null
-    }
-  | {
-      kind: 'script'
-      command: string
-      args: string[]
-      cron: string
-      timeoutMs: number
-      cwd: string | null
     }
 
 export type ScheduleSourceKind = ScheduleSource['kind']

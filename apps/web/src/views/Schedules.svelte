@@ -40,6 +40,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   import {
     TRIGGER_SOURCE_DEFINITIONS,
     triggerSourceDefinition,
+    triggerSourceDefaults,
   } from '../lib/trigger-source-definitions.ts'
   import {
     defaultScheduleForm,
@@ -118,6 +119,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formResume: ScheduleResumeMode = 'fresh'
   let allocatingWorkDir = false
   let formSourceKind: ScheduleSourceKind = 'schedule'
+  let formCollectorEnabled = false
   let formDirectoryRoot = ''
   let formDirectoryInclude = '**/*.log\n**/*.txt'
   let formDirectoryGroupBy: 'top-directory' | 'file' = 'top-directory'
@@ -138,6 +140,7 @@ import type { WebTextId } from '@agentdeck/i18n'
 
   $: formSourceDraft = JSON.stringify([
     formSourceKind,
+    formCollectorEnabled,
     formDirectoryRoot,
     formDirectoryInclude,
     formDirectoryGroupBy,
@@ -278,8 +281,11 @@ import type { WebTextId } from '@agentdeck/i18n'
    */
   /** 库里那条的签名（只在编辑态有意义）：与上面 `sig` 同一组字段、同一个顺序。 */
   function savedSignature(s: ScheduleView): string {
+    const collector =
+      s.source?.kind === 'schedule' ? (s.source.collector ?? null) : null
     const sourceSig = JSON.stringify([
       s.sourceKind,
+      collector !== null,
       s.source?.kind === 'directory' ? s.source.root : '',
       s.source?.kind === 'directory' ? s.source.include.join('\n') : '',
       s.source?.kind === 'directory' ? s.source.groupBy : '',
@@ -289,16 +295,16 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.source?.kind === 'webhook' ? s.source.deliveryHeader : '',
       s.source?.kind === 'webhook' ? s.source.signatureHeader : '',
       s.source?.kind === 'webhook' ? (s.source.secretEnv ?? '') : '',
-      s.source?.kind === 'script' ? s.source.command : '',
-      s.source?.kind === 'script' ? s.source.args.join('\n') : '',
-      s.source?.kind === 'script' ? s.source.timeoutMs : '',
-      s.source?.kind === 'script' ? (s.source.cwd ?? '') : '',
-      s.titleTemplate ?? triggerSourceDefinition(s.sourceKind).defaults.titleTemplate,
-      s.whenBusy ?? '',
+      collector?.command ?? '',
+      collector?.args.join('\n') ?? '',
+      collector?.timeoutMs ?? '',
+      collector?.cwd ?? '',
+      s.titleTemplate ?? triggerSourceDefaults(s.sourceKind, collector !== null).titleTemplate,
+      s.whenBusy ?? triggerSourceDefaults(s.sourceKind, collector !== null).whenBusy,
     ])
     return JSON.stringify([
       s.name,
-      scheduleCronToForm(s.source?.kind === 'script' ? s.source.cron : s.cron),
+      scheduleCronToForm(s.source?.kind === 'schedule' ? s.source.cron : s.cron),
       s.taskText,
       s.continueTaskText ?? '',
       `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`,
@@ -351,6 +357,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formWorkDir = ''
     formResume = defaults.resumeMode
     formSourceKind = 'schedule'
+    formCollectorEnabled = false
     formDirectoryRoot = ''
     formDirectoryInclude = '**/*.log\n**/*.txt'
     formDirectoryGroupBy = 'top-directory'
@@ -370,10 +377,12 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   function fillEditFields(s: ScheduleView): void {
     formName = s.name
-    const source = s.source ?? { kind: 'schedule' as const, cron: s.cron }
-    const sourceDefaults = triggerSourceDefinition(source.kind).defaults
+    const source = s.source ?? { kind: 'schedule' as const, cron: s.cron, collector: null }
+    const collector = source.kind === 'schedule' ? (source.collector ?? null) : null
+    const sourceDefaults = triggerSourceDefaults(source.kind, collector !== null)
     formSourceKind = source.kind
-    form = scheduleCronToForm(source.kind === 'script' ? source.cron : s.cron)
+    formCollectorEnabled = collector !== null
+    form = scheduleCronToForm(source.kind === 'schedule' ? source.cron : s.cron)
     formTaskText = s.taskText
     formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
@@ -388,23 +397,34 @@ import type { WebTextId } from '@agentdeck/i18n'
     formWebhookDeliveryHeader = source.kind === 'webhook' ? source.deliveryHeader : 'x-delivery-id'
     formWebhookSignatureHeader = source.kind === 'webhook' ? source.signatureHeader : 'x-hub-signature-256'
     formWebhookSecretEnv = source.kind === 'webhook' ? (source.secretEnv ?? '') : ''
-    formScriptCommand = source.kind === 'script' ? source.command : ''
-    formScriptArgs = source.kind === 'script' ? source.args.join('\n') : ''
-    formScriptTimeoutMs = source.kind === 'script' ? source.timeoutMs : 30_000
-    formScriptCwd = source.kind === 'script' ? (source.cwd ?? '') : ''
+    formScriptCommand = collector?.command ?? ''
+    formScriptArgs = collector?.args.join('\n') ?? ''
+    formScriptTimeoutMs = collector?.timeoutMs ?? 30_000
+    formScriptCwd = collector?.cwd ?? ''
     formTitleTemplate = s.titleTemplate ?? sourceDefaults.titleTemplate
     formWhenBusy = s.whenBusy ?? sourceDefaults.whenBusy
   }
 
   function setSourceKind(kind: ScheduleSourceKind): void {
-    const previous = triggerSourceDefinition(formSourceKind)
-    const next = triggerSourceDefinition(kind)
-    if (formTitleTemplate === previous.defaults.titleTemplate) {
-      formTitleTemplate = next.defaults.titleTemplate
+    const previous = triggerSourceDefaults(formSourceKind, formCollectorEnabled)
+    const next = triggerSourceDefaults(kind, kind === 'schedule' && formCollectorEnabled)
+    if (formTitleTemplate === previous.titleTemplate) {
+      formTitleTemplate = next.titleTemplate
     }
-    if (formWhenBusy === previous.defaults.whenBusy) formWhenBusy = next.defaults.whenBusy
-    if (formResume === previous.defaults.resumeMode) formResume = next.defaults.resumeMode
+    if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
+    if (formResume === previous.resumeMode) formResume = next.resumeMode
     formSourceKind = kind
+  }
+
+  function setCollectorEnabled(enabled: boolean): void {
+    const previous = triggerSourceDefaults('schedule', formCollectorEnabled)
+    const next = triggerSourceDefaults('schedule', enabled)
+    if (formTitleTemplate === previous.titleTemplate) {
+      formTitleTemplate = next.titleTemplate
+    }
+    if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
+    if (formResume === previous.resumeMode) formResume = next.resumeMode
+    formCollectorEnabled = enabled
   }
 
   function buildSource(): ScheduleSource {
@@ -431,20 +451,21 @@ import type { WebTextId } from '@agentdeck/i18n'
         secretEnv: formWebhookSecretEnv.trim() || null,
       }
     }
-    if (formSourceKind === 'script') {
-      return {
-        kind: 'script',
-        command: formScriptCommand.trim(),
-        args: formScriptArgs
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line !== ''),
-        cron,
-        timeoutMs: Math.max(1000, Math.trunc(Number(formScriptTimeoutMs) || 30_000)),
-        cwd: formScriptCwd.trim() || null,
-      }
+    return {
+      kind: 'schedule',
+      cron,
+      collector: formCollectorEnabled
+        ? {
+            command: formScriptCommand.trim(),
+            args: formScriptArgs
+              .split('\n')
+              .map((line) => line.trim())
+              .filter((line) => line !== ''),
+            timeoutMs: Math.max(1000, Math.trunc(Number(formScriptTimeoutMs) || 30_000)),
+            cwd: formScriptCwd.trim() || null,
+          }
+        : null,
     }
-    return { kind: 'schedule', cron }
   }
   // ⚠️ Svelte 5 的 `$:` 块里**不许 `return`**（编译器把它当语句段，不是函数体），
   //    这里用 if/else 把分支写开（2026-11 踩过一次 js_parse_error）
@@ -485,7 +506,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       formError = tx('schedules.directoryInclude') + '…' + tx('schedules.required')
       return
     }
-    if (source.kind === 'script' && source.command === '') {
+    if (source.kind === 'schedule' && source.collector && source.collector.command === '') {
       formError = tx('schedules.scriptCommand') + '…' + tx('schedules.required')
       return
     }
@@ -498,7 +519,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     try {
       const input: ScheduleCreateInput = {
         name: formName.trim(),
-        cron: source.kind === 'schedule' || source.kind === 'script' ? source.cron : '',
+        cron: source.kind === 'schedule' ? source.cron : '',
         source,
         whenBusy: formWhenBusy,
         titleTemplate: formTitleTemplate.trim() === '' ? null : formTitleTemplate.trim(),
@@ -947,41 +968,6 @@ import type { WebTextId } from '@agentdeck/i18n'
             <p class="hint">{$t('schedules.sourceHint')}</p>
           </div>
 
-          {#if formSourceKind === 'script'}
-          <div class="field grid-full">
-            <label>{$t('schedules.scriptCommand')}</label>
-            <input
-              type="text"
-              bind:value={formScriptCommand}
-              placeholder={$t('schedules.scriptCommandPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="field grid-full">
-            <label>{$t('schedules.scriptArgs')}</label>
-            <textarea
-              rows="3"
-              bind:value={formScriptArgs}
-              placeholder={$t('schedules.scriptArgsPlaceholder')}
-            ></textarea>
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptTimeoutMs')}</label>
-            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptCwd')}</label>
-            <input
-              type="text"
-              bind:value={formScriptCwd}
-              placeholder={$t('schedules.scriptCwdPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          {/if}
-
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
           {#if sourceDefinition.usesCron}
           <div class="field grid-full">
@@ -1098,7 +1084,68 @@ import type { WebTextId } from '@agentdeck/i18n'
               </div>
             </div>
           </div>
-          {:else if formSourceKind === 'directory'}
+          {/if}
+
+          {#if formSourceKind === 'schedule'}
+          <div class="field grid-full">
+            <div class="field-head">
+              <label>{$t('schedules.collectorMode')}</label>
+              <p class="hint">{$t('schedules.collectorModeHint')}</p>
+            </div>
+            <div class="source-toggle">
+              <button
+                type="button"
+                class:active={!formCollectorEnabled}
+                onclick={() => setCollectorEnabled(false)}
+              >
+                {$t('schedules.collectorDirect')}
+              </button>
+              <button
+                type="button"
+                class:active={formCollectorEnabled}
+                onclick={() => setCollectorEnabled(true)}
+              >
+                {$t('schedules.collectorScript')}
+              </button>
+            </div>
+          </div>
+          {#if formCollectorEnabled}
+          <div class="field grid-full">
+            <label>{$t('schedules.scriptCommand')}</label>
+            <input
+              type="text"
+              bind:value={formScriptCommand}
+              placeholder={$t('schedules.scriptCommandPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="field grid-full">
+            <label>{$t('schedules.scriptArgs')}</label>
+            <textarea
+              rows="3"
+              bind:value={formScriptArgs}
+              placeholder={$t('schedules.scriptArgsPlaceholder')}
+            ></textarea>
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptTimeoutMs')}</label>
+            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
+          </div>
+          <div class="field">
+            <label>{$t('schedules.scriptCwd')}</label>
+            <input
+              type="text"
+              bind:value={formScriptCwd}
+              placeholder={$t('schedules.scriptCwdPlaceholder')}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          {/if}
+          {/if}
+
+          {#if formSourceKind === 'directory'}
           <div class="field grid-full">
             <label>{$t('schedules.directoryRoot')}</label>
             <input

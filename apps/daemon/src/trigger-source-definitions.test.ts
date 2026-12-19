@@ -3,11 +3,12 @@ import { test } from 'node:test'
 import {
   cronOfTriggerSource,
   defaultTriggerPolicy,
+  defaultTriggerPolicyForSource,
   describeTriggerSource,
   parseTriggerSource,
 } from './trigger-source-definitions.ts'
 
-test('四种触发源共用一份默认策略与展示定义', () => {
+test('三种触发源共用一份默认策略；采集器使用独立的定时默认值', () => {
   assert.deepEqual(defaultTriggerPolicy('schedule'), {
     correlationKey: 'schedule',
     titleTemplate: '{{name}} - {{time}}',
@@ -26,13 +27,39 @@ test('四种触发源共用一份默认策略与展示定义', () => {
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })
-  assert.deepEqual(defaultTriggerPolicy('script'), {
-    correlationKey: '{{correlationKey}}',
-    titleTemplate: '{{name}} - {{time}}',
-    whenBusy: 'queue',
-    resumeMode: 'fresh',
-  })
-  assert.equal(cronOfTriggerSource({ kind: 'schedule', cron: '0 9 * * *' }), '0 9 * * *')
+  assert.deepEqual(
+    defaultTriggerPolicyForSource({
+      kind: 'schedule',
+      cron: '0 9 * * *',
+      collector: { command: 'node', args: [], timeoutMs: 30_000, cwd: null },
+    }),
+    {
+      correlationKey: '{{correlationKey}}',
+      titleTemplate: '{{name}} - {{time}}',
+      whenBusy: 'queue',
+      resumeMode: 'fresh',
+    },
+  )
+  assert.deepEqual(
+    defaultTriggerPolicyForSource({ kind: 'schedule', cron: '0 9 * * *', collector: null }),
+    defaultTriggerPolicy('schedule'),
+  )
+  assert.equal(
+    cronOfTriggerSource({ kind: 'schedule', cron: '0 9 * * *', collector: null }),
+    '0 9 * * *',
+  )
+  assert.equal(
+    describeTriggerSource({ kind: 'schedule', cron: '0 9 * * *', collector: null }),
+    '每天 09:00',
+  )
+  assert.equal(
+    describeTriggerSource({
+      kind: 'schedule',
+      cron: '0 9 * * *',
+      collector: { command: 'node', args: [], timeoutMs: 30_000, cwd: null },
+    }),
+    '采集脚本 · 每天 09:00',
+  )
   assert.equal(
     cronOfTriggerSource({
       kind: 'webhook',
@@ -55,8 +82,61 @@ test('四种触发源共用一份默认策略与展示定义', () => {
 test('外部输入按来源一次完成归一化与必填校验', () => {
   const legacy = parseTriggerSource(undefined, { legacyCron: ' 0 9 * * 1 ' })
   assert.equal(legacy.error, null)
-  assert.deepEqual(legacy.source, { kind: 'schedule', cron: '0 9 * * 1' })
+  assert.deepEqual(legacy.source, { kind: 'schedule', cron: '0 9 * * 1', collector: null })
 
+  const scheduleWithCollector = parseTriggerSource({
+    kind: 'schedule',
+    cron: '*/30 * * * *',
+    collector: {
+      command: ' node ',
+      args: ['scripts/monitor.mjs'],
+      timeoutMs: 500,
+      cwd: ' ~/monitor ',
+    },
+  })
+  assert.deepEqual(scheduleWithCollector.source, {
+    kind: 'schedule',
+    cron: '*/30 * * * *',
+    collector: {
+      command: 'node',
+      args: ['scripts/monitor.mjs'],
+      timeoutMs: 1000,
+      cwd: '~/monitor',
+    },
+  })
+
+  const legacyScript = parseTriggerSource({
+    kind: 'script',
+    command: ' node ',
+    args: ['collect.mjs'],
+    cron: '0 9 * * *',
+    timeoutMs: 5000,
+    cwd: null,
+  })
+  assert.deepEqual(legacyScript.source, {
+    kind: 'schedule',
+    cron: '0 9 * * *',
+    collector: { command: 'node', args: ['collect.mjs'], timeoutMs: 5000, cwd: null },
+  })
+
+  const badScriptCron = parseTriggerSource({ kind: 'script', command: 'node', cron: 'bad' })
+  assert.equal(badScriptCron.source, null)
+  assert.match(badScriptCron.error, /cron 表达式不合法/)
+
+  const badArgs = parseTriggerSource({
+    kind: 'schedule',
+    cron: '0 9 * * *',
+    collector: { command: 'node', args: 'not-an-array' },
+  })
+  assert.equal(badArgs.source, null)
+  assert.match(badArgs.error, /参数必须是字符串数组/)
+
+  const missingCommand = parseTriggerSource({ kind: 'script', cron: '0 9 * * *' })
+  assert.equal(missingCommand.source, null)
+  assert.match(missingCommand.error, /采集命令不能为空/)
+})
+
+test('目录与 Webhook 输入保持各自的必填字段和默认值', () => {
   const directory = parseTriggerSource({
     kind: 'directory',
     root: '~/inbox',
@@ -72,10 +152,6 @@ test('外部输入按来源一次完成归一化与必填校验', () => {
     settleMs: 0,
     pollMs: 50,
   })
-
-  const script = parseTriggerSource({ kind: 'script', command: ' node collect.mjs ', cron: 'bad' })
-  assert.equal(script.source, null)
-  assert.match(script.error, /cron 表达式不合法/)
 
   const webhook = parseTriggerSource({ kind: 'webhook' })
   assert.deepEqual(webhook.source, {
@@ -99,5 +175,5 @@ test('磁盘解析可保留 cron 兼容语义，同时仍要求 webhook 请求�
     { kind: 'schedule', cron: 'legacy' },
     { validateCron: false },
   )
-  assert.deepEqual(schedule.source, { kind: 'schedule', cron: 'legacy' })
+  assert.deepEqual(schedule.source, { kind: 'schedule', cron: 'legacy', collector: null })
 })

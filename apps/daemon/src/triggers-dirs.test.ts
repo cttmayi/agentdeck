@@ -126,6 +126,53 @@ describe('触发器目录', () => {
     }
   })
 
+  test('旧 script 来源读取时归一为定时采集器，保存后升级为 v3 结构', async () => {
+    const dir = await makeTempDir('triggers-legacy-script')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      const path = join(triggerDirPath(dir, schedule.id), 'trigger.json')
+      const config = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+      config['schemaVersion'] = 2
+      config['kind'] = 'script'
+      config['source'] = {
+        kind: 'script',
+        command: ' node ',
+        args: ['collect.mjs'],
+        cron: '*/15 * * * *',
+        timeoutMs: 5000,
+        cwd: '~/watcher',
+      }
+      config['rule'] = {}
+      await writeFile(path, `${JSON.stringify(config, null, 2)}\n`)
+
+      const loaded = await loadSchedules(dir)
+      assert.deepEqual(loaded.errors, [])
+      const migrated = loaded.schedules[0]!
+      assert.equal(migrated.cron, '*/15 * * * *')
+      assert.deepEqual(migrated.source, {
+        kind: 'schedule',
+        cron: '*/15 * * * *',
+        collector: {
+          command: 'node',
+          args: ['collect.mjs'],
+          timeoutMs: 5000,
+          cwd: '~/watcher',
+        },
+      })
+      assert.equal(migrated.correlationKey, '{{correlationKey}}')
+      assert.equal(migrated.whenBusy, 'queue')
+
+      await saveSchedule(dir, migrated)
+      const saved = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+      assert.equal(saved['schemaVersion'], 3)
+      assert.equal(saved['kind'], 'schedule')
+      assert.deepEqual(saved['source'], migrated.source)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
   test('可选延续模板落成 continue-task.md，清空后删除该文件', async () => {
     const dir = await makeTempDir('triggers-continue')
     try {

@@ -1,6 +1,7 @@
 import { describeCron, validateCron } from './trigger-cron.ts'
 import type {
   Schedule,
+  TriggerCollector,
   TriggerBusyPolicy,
   TriggerSource,
   TriggerSourceKind,
@@ -17,6 +18,13 @@ export interface TriggerSourceDefinition {
   kind: TriggerSourceKind
   usesCron: boolean
   policy: TriggerSourcePolicy
+}
+
+const COLLECTOR_POLICY: TriggerSourcePolicy = {
+  correlationKey: '{{correlationKey}}',
+  titleTemplate: '{{name}} - {{time}}',
+  whenBusy: 'queue',
+  resumeMode: 'fresh',
 }
 
 export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
@@ -50,16 +58,6 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
       resumeMode: 'fresh',
     },
   },
-  {
-    kind: 'script',
-    usesCron: true,
-    policy: {
-      correlationKey: '{{correlationKey}}',
-      titleTemplate: '{{name}} - {{time}}',
-      whenBusy: 'queue',
-      resumeMode: 'fresh',
-    },
-  },
 ]
 
 const DEFINITIONS_BY_KIND = Object.fromEntries(
@@ -88,8 +86,7 @@ export function isTriggerSourceKind(value: unknown): value is TriggerSourceKind 
   return (
     value === 'schedule' ||
     value === 'directory' ||
-    value === 'webhook' ||
-    value === 'script'
+    value === 'webhook'
   )
 }
 
@@ -101,15 +98,25 @@ export function defaultTriggerPolicy(kind: TriggerSourceKind): TriggerSourcePoli
   return triggerSourceDefinition(kind).policy
 }
 
+/** 定时触发器的两种运行语义共用来源，但默认的关联与并发策略不同。 */
+export function defaultTriggerPolicyForSource(source: TriggerSource): TriggerSourcePolicy {
+  return source.kind === 'schedule' && source.collector !== null && source.collector !== undefined
+    ? COLLECTOR_POLICY
+    : defaultTriggerPolicy(source.kind)
+}
+
 export function cronOfTriggerSource(source: TriggerSource): string | null {
-  return source.kind === 'schedule' || source.kind === 'script' ? source.cron : null
+  return source.kind === 'schedule' ? source.cron : null
 }
 
 export function describeTriggerSource(source: TriggerSource, webhookId = '<id>'): string {
-  if (source.kind === 'schedule') return describeCron(source.cron)
+  if (source.kind === 'schedule') {
+    const cron = describeCron(source.cron)
+    return source.collector ? `采集脚本 · ${cron}` : cron
+  }
   if (source.kind === 'directory') return `目录监听 · ${source.root}`
   if (source.kind === 'webhook') return `Webhook · POST /api/webhooks/${webhookId}`
-  return `脚本 · ${describeCron(source.cron)}`
+  return source
 }
 
 function failure(options: ParseTriggerSourceOptions, message: string): ParseTriggerSourceResult {
@@ -135,6 +142,38 @@ function stringArray(value: unknown): string[] | null {
   return [...value]
 }
 
+type ParseCollectorResult =
+  | { collector: TriggerCollector | null; error: null }
+  | { collector: null; error: string }
+
+function parseCollector(raw: unknown, required: boolean): ParseCollectorResult {
+  if (raw === undefined || raw === null) {
+    return required
+      ? { collector: null, error: '采集命令不能为空' }
+      : { collector: null, error: null }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { collector: null, error: '采集脚本配置必须是对象' }
+  }
+  const command = trimmedString((raw as Record<string, unknown>)['command']) ?? ''
+  if (command === '') return { collector: null, error: '采集命令不能为空' }
+  const args = stringArray((raw as Record<string, unknown>)['args'])
+  if (args === null) return { collector: null, error: '采集脚本参数必须是字符串数组' }
+  return {
+    collector: {
+      command,
+      args,
+      timeoutMs: integerAtLeast(
+        (raw as Record<string, unknown>)['timeoutMs'],
+        30_000,
+        1000,
+      ),
+      cwd: trimmedString((raw as Record<string, unknown>)['cwd']) || null,
+    },
+    error: null,
+  }
+}
+
 /**
  * 外部 API 与磁盘配置共用的来源解析入口。
  *
@@ -153,12 +192,30 @@ export function parseTriggerSource(
     if (cron === '') return failure(options, 'cron 不能为空')
     const error = options.validateCron === false ? null : validateCron(cron)
     return error === null
-      ? { source: { kind: 'schedule', cron }, error: null }
+      ? { source: { kind: 'schedule', cron, collector: null }, error: null }
       : failure(options, error)
   }
 
   const source = raw as Record<string, unknown>
   const kind = source['kind']
+
+  // 旧数据把脚本采集当作第四种来源。读取时统一归一为“定时 + 采集器”，
+  // 后续执行与存储只需要理解一套模型。
+  if (kind === 'script') {
+    const cron = trimmedString(source['cron']) ?? trimmedString(options.legacyCron) ?? ''
+    if (cron === '') return failure(options, 'cron 不能为空')
+    if (options.validateCron !== false) {
+      const cronError = validateCron(cron)
+      if (cronError !== null) return failure(options, cronError)
+    }
+    const collector = parseCollector(source, true)
+    if (collector.error !== null) return failure(options, collector.error)
+    return {
+      source: { kind: 'schedule', cron, collector: collector.collector },
+      error: null,
+    }
+  }
+
   if (!isTriggerSourceKind(kind)) {
     return failure(options, `不支持的触发器来源：${String(kind)}`)
   }
@@ -167,9 +224,10 @@ export function parseTriggerSource(
     const cron = trimmedString(source['cron']) ?? trimmedString(options.legacyCron) ?? ''
     if (cron === '') return failure(options, 'cron 不能为空')
     const error = options.validateCron === false ? null : validateCron(cron)
-    return error === null
-      ? { source: { kind, cron }, error: null }
-      : failure(options, error)
+    if (error !== null) return failure(options, error)
+    const collector = parseCollector(source['collector'], false)
+    if (collector.error !== null) return failure(options, collector.error)
+    return { source: { kind, cron, collector: collector.collector }, error: null }
   }
 
   if (kind === 'directory') {
@@ -213,23 +271,5 @@ export function parseTriggerSource(
     }
   }
 
-  const command = trimmedString(source['command']) ?? ''
-  if (command === '') return failure(options, '采集命令不能为空')
-  const cron = trimmedString(source['cron']) ?? trimmedString(options.legacyCron) ?? ''
-  if (cron === '') return failure(options, 'cron 不能为空')
-  if (options.validateCron !== false) {
-    const cronError = validateCron(cron)
-    if (cronError !== null) return failure(options, cronError)
-  }
-  return {
-    source: {
-      kind,
-      command,
-      args: stringArray(source['args']) ?? [],
-      cron,
-      timeoutMs: integerAtLeast(source['timeoutMs'], 30_000, 1000),
-      cwd: trimmedString(source['cwd']) || null,
-    },
-    error: null,
-  }
+  return failure(options, `不支持的触发器来源：${String(kind)}`)
 }

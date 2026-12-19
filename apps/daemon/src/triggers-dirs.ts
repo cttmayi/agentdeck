@@ -26,7 +26,7 @@ import type {
   TriggerSourceKind,
 } from './schedules.ts'
 import {
-  defaultTriggerPolicy,
+  defaultTriggerPolicyForSource,
   parseTriggerSource,
 } from './trigger-source-definitions.ts'
 
@@ -81,8 +81,8 @@ export function triggerBindingPath(dir: string, id: string, threadId = 'default'
   )
 }
 
-interface TriggerFileV2 {
-  schemaVersion: 2
+interface TriggerFileV3 {
+  schemaVersion: 3
   id: string
   workspaceId: string
   name: string
@@ -112,11 +112,19 @@ interface TriggerStateFile {
   sourceState?: NonNullable<Schedule['runtimeState']>
 }
 
-function toTriggerFile(schedule: Schedule): TriggerFileV2 {
-  const source: TriggerSource = schedule.source ?? { kind: 'schedule', cron: schedule.cron }
-  const policy = defaultTriggerPolicy(source.kind)
+function toTriggerFile(schedule: Schedule): TriggerFileV3 {
+  const rawSource: TriggerSource = schedule.source ?? {
+    kind: 'schedule',
+    cron: schedule.cron,
+    collector: null,
+  }
+  const source: TriggerSource =
+    rawSource.kind === 'schedule'
+      ? { ...rawSource, collector: rawSource.collector ?? null }
+      : rawSource
+  const policy = defaultTriggerPolicyForSource(source)
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id: schedule.id,
     workspaceId: schedule.workspaceId,
     name: schedule.name,
@@ -291,9 +299,12 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
   })
   if (parsedSource.source === null) return { error: parsedSource.error }
   const sourceValue = parsedSource.source
-  if (value['kind'] !== sourceValue.kind) {
+  const declaredKind = value['kind']
+  const legacyScriptKind =
+    declaredKind === 'script' && sourceValue.kind === 'schedule' && sourceValue.collector !== null
+  if (declaredKind !== sourceValue.kind && !legacyScriptKind) {
     return {
-      error: `${id}/${CONFIG_FILE} 的 kind（${String(value['kind'])}）与 source.kind（${sourceValue.kind}）不一致`,
+      error: `${id}/${CONFIG_FILE} 的 kind（${String(declaredKind)}）与 source.kind（${sourceValue.kind}）不一致`,
     }
   }
   const createTemplate = stringField(cont, 'createTemplate')
@@ -327,7 +338,7 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     rawRule !== null && typeof rawRule === 'object' && !Array.isArray(rawRule)
       ? (rawRule as Record<string, unknown>)
       : {}
-  const policy = defaultTriggerPolicy(sourceValue.kind)
+  const policy = defaultTriggerPolicyForSource(sourceValue)
   const correlationKey = stringField(rule, 'correlationKey')?.trim() || policy.correlationKey
   const rawWhenBusy = stringField(rule, 'whenBusy')
   const whenBusy: TriggerBusyPolicy =

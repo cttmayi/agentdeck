@@ -36,7 +36,7 @@ import {
 
 /** 一个触发器由什么产生事件。 */
 export type TriggerSource =
-  | { kind: 'schedule'; cron: string }
+  | { kind: 'schedule'; cron: string; collector: TriggerCollector | null }
   | {
       kind: 'directory'
       root: string
@@ -52,14 +52,14 @@ export type TriggerSource =
       signatureHeader: string
       secretEnv: string | null
     }
-  | {
-      kind: 'script'
-      command: string
-      args: string[]
-      cron: string
-      timeoutMs: number
-      cwd: string | null
-    }
+
+/** 定时触发器在到点后可选执行的一次采集；stdout 产出零到多条标准事件。 */
+export interface TriggerCollector {
+  command: string
+  args: string[]
+  timeoutMs: number
+  cwd: string | null
+}
 
 export type TriggerSourceKind = TriggerSource['kind']
 export type TriggerBusyPolicy = 'skip' | 'queue'
@@ -143,7 +143,7 @@ export interface Schedule {
   /** 触发记录（最近 MAX_RECORDS 条，新的在前）。 */
   records: ScheduleRecord[]
   /**
-   * 事件来源。旧数据没有该字段时按 `{ kind: 'schedule', cron }` 解释；
+   * 事件来源。旧数据没有该字段时按直接定时触发解释；
    * 新建数据总会写明确的值。
    */
   source?: TriggerSource
