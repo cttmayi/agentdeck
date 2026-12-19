@@ -1322,12 +1322,18 @@
 
   /**
    * ★ D467：行号槽里的一行；`is-focus` = 从正文点进来时那一行（滚到这里、标出来）。
-   * 用背景色而不是加粗/换色：行号本来就该安静，只有"你点的那一行"需要跳出来。
+   * 只有"你点的那一行"需要跳出来：行号给实心强调色，正文行只铺淡底，别抢代码本身。
    */
   .fv-gutter-line.is-focus,
   .fv-line.is-focus {
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
     border-radius: var(--radius-sm);
+  }
+
+  .fv-gutter-line.is-focus {
+    background: var(--accent-dim);
+    color: var(--on-accent);
+    font-weight: 700;
   }
 
   .fv-line {

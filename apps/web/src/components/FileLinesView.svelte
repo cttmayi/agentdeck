@@ -434,7 +434,7 @@
   }
 
   .fv-line-row.is-focus {
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .fv-line-number {
@@ -453,7 +453,9 @@
   }
 
   .fv-line-row.is-focus .fv-line-number {
-    background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+    background: var(--accent-dim);
+    color: var(--on-accent);
+    font-weight: 700;
   }
 
   .fv-line-text {

@@ -5130,6 +5130,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerFocusedLineReadable',
+    label:
+      '★★★ 从带行号的链接进入后，定位行的行号是实心强调色底 + 白字 + 粗体，对比度至少 4.5——淡灰字配 18% 透明底看不清',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerFrameNotSameOrigin',
     label:
       '★★★ HTML 的渲染面是 iframe，**允许脚本但没有 allow-same-origin**（直接读属性），而且父页面**读不到**它的 document——脚本能跑是为了让 p5 画布那类产出真的画出来，不透明源是为了让 agent 写的页面调不到这个 daemon 的接口',
@@ -5181,6 +5188,13 @@ const CHECKS = [
     key: 'chat.fileViewerLargeToolbarAligned',
     label:
       '★★★ 超过 8 MiB 的文本进入按行视图后，模式文字、跳转标签、输入框、按钮和范围文字**共用同一条垂直中线**——全局 `label` 的表单边距不能泄漏进来把这一排顶歪',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.fileViewerLargeFocusedLineReadable',
+    label:
+      '★★★ 大文件按行视图跳转后，定位行的行号同样使用高对比实心强调色和粗体——不能只在普通文件里看得清',
     ok: (v) => v === true,
   },
   {
@@ -7852,6 +7866,7 @@ try {
       '# 结论\n\n夹具目录里的产出。见 [备注](notes/deep.txt)。\n\n还在正文里提到 `no-such.md`。\n' +
         // ★ D508：行内代码里的**命令**（使用者报的形态）——不能被当成文件
         '\n跑一下 `node scripts/no-such.mjs` 就行。\n' +
+        '\n定位示例：[长文第 81 行](长文.md:81)。\n' +
         // ★ D509：作者**明写**的链接但目标不存在——这一条要淡化、不可点（与上面自动识别的那条不同）
         '\n作者写的：[缺失的链接](no-such-link.md)。\n',
     )

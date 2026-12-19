@@ -11049,6 +11049,48 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           f.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
           await wait(400)
         }
+        const rgbChannels = (value) => {
+          const match = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(value)
+          return match === null ? null : match.slice(1, 4).map(Number)
+        }
+        const contrastRatio = (foreground, background) => {
+          const a = rgbChannels(foreground)
+          const b = rgbChannels(background)
+          if (a === null || b === null) return null
+          const luminance = (channels) => {
+            const [r, g, b] = channels.map((channel) => {
+              const value = channel / 255
+              return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+            })
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+          }
+          const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+          return (light + 0.05) / (dark + 0.05)
+        }
+        const focusedNumberReadable = (focused, normal, label) => {
+          if (!focused) {
+            errors.push(`${label}里找不到被定位的行号`)
+            return false
+          }
+          const style = f.contentWindow.getComputedStyle(focused)
+          const normalStyle = normal ? f.contentWindow.getComputedStyle(normal) : null
+          const ratio = contrastRatio(style.color, style.backgroundColor)
+          if (ratio === null || ratio < 4.5) {
+            errors.push(
+              `${label}的定位行号对比度不足（前景 ${style.color} / 背景 ${style.backgroundColor}）`,
+            )
+            return false
+          }
+          if (Number.parseInt(style.fontWeight, 10) < 600) {
+            errors.push(`${label}的定位行号没有加粗（字重 ${style.fontWeight}）`)
+            return false
+          }
+          if (normalStyle !== null && style.backgroundColor === normalStyle.backgroundColor) {
+            errors.push(`${label}的定位行号背景与普通行号相同`)
+            return false
+          }
+          return true
+        }
         const fvFixtureConversation = async () => {
           const items =
             (await f.contentWindow.fetch('/api/conversations').then((r) => r.json())).items ?? []
@@ -11466,6 +11508,31 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerFocusedLineReadable'] = await (async () => {
+          if (!(await fvOpenFile('结论.md'))) return false
+          const link = d().querySelector('a[data-file-line="81"]')
+          if (link === null) {
+            errors.push('Markdown 里带行号的链接没有渲染出来')
+            await fvClose()
+            return false
+          }
+          click(link)
+          for (let attempt = 0; attempt < 30 && d().querySelector('.fv-gutter-line.is-focus') === null; attempt += 1) {
+            await wait(100)
+          }
+          const focused = d().querySelector('.fv-gutter-line.is-focus')
+          const normal = d().querySelector('.fv-gutter-line:not(.is-focus)')
+          const readable = focusedNumberReadable(focused, normal, '普通 FileViewer')
+          const line = focused ? text(focused) : null
+          await fvClose()
+          if (!readable) return false
+          if (line !== '81') {
+            errors.push(`普通 FileViewer 定位到了错误的行号（量到 ${line}）`)
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerFrameNotSameOrigin'] = await (async () => {
           if (!(await fvOpenFile('page.html'))) return false
           const frame = d().querySelector('iframe[data-file-frame]')
@@ -11792,6 +11859,39 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
                 .map(({ name, center }) => `${name}=${center.toFixed(2)}`)
                 .join('、')}`,
             )
+            return false
+          }
+          return true
+        })()
+
+        facts['chat.fileViewerLargeFocusedLineReadable'] = await (async () => {
+          if (!(await fvOpenFile('large-lines.txt'))) return false
+          const input = d().querySelector('input[data-line-jump]')
+          const form = d().querySelector('form.fv-lines-jump')
+          if (input === null || form === null) {
+            errors.push('大文件按行视图里找不到跳转输入框')
+            await fvClose()
+            return false
+          }
+          input.value = '1000'
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          form.requestSubmit()
+          for (
+            let attempt = 0;
+            attempt < 30 &&
+            text(d().querySelector('.fv-line-row.is-focus .fv-line-number')) !== '1000';
+            attempt += 1
+          ) {
+            await wait(100)
+          }
+          const focused = d().querySelector('.fv-line-row.is-focus .fv-line-number')
+          const normal = d().querySelector('.fv-line-row:not(.is-focus) .fv-line-number')
+          const readable = focusedNumberReadable(focused, normal, '大文件按行视图')
+          const line = focused ? text(focused) : null
+          await fvClose()
+          if (!readable) return false
+          if (line !== '1000') {
+            errors.push(`大文件按行视图定位到了错误的行号（量到 ${line}）`)
             return false
           }
           return true
