@@ -7,6 +7,7 @@ import {
   HIGHLIGHT_MAX_BYTES,
   absolutePathForReveal,
   defaultFace,
+  faceForOpening,
   showsFaceSwitch,
   extOf,
   fileKindOf,
@@ -221,6 +222,14 @@ describe('文件查看器：两面', () => {
     // 音视频默认就是**播放**那一面
     assert.equal(defaultFace('video'), 'rendered')
     assert.equal(defaultFace('audio'), 'rendered')
+  })
+
+  test('带行号打开时先看原文面：HTML 等渲染面没有源码行号', () => {
+    for (const kind of ['markdown', 'html', 'json', 'csv', 'code'] as const) {
+      assert.equal(faceForOpening(kind, true), 'raw', `${kind} 带行号应能定位到源码行`)
+      assert.equal(faceForOpening(kind, false), 'rendered', `${kind} 不带行号仍走默认渲染面`)
+    }
+    assert.equal(faceForOpening('pdf', true), 'rendered', 'PDF 只有渲染面')
   })
 
   test('★ 音视频只有「渲染」这一面（播放），没有可读的「原文」', () => {

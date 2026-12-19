@@ -252,6 +252,11 @@ export function defaultFace(kind: FileKind): FileFace {
   return 'rendered'
 }
 
+/** 从带行号的链接打开时，先落到能定位源码行的那一面。 */
+export function faceForOpening(kind: FileKind, hasLine: boolean): FileFace {
+  return hasLine && showsFaceSwitch(kind) ? 'raw' : defaultFace(kind)
+}
+
 /**
  * 这一面存在吗——二进制没有「渲染」，PDF 没有可读的「原文」。
  *

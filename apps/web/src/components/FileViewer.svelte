@@ -62,7 +62,7 @@
     HEX_PEEK_BYTES,
     absolutePathForReveal,
     fileKindOf,
-    defaultFace,
+    faceForOpening,
     fileUrl,
     showsFaceSwitch,
     mediaFailureReason,
@@ -397,13 +397,7 @@
       //   dirty 恒真（"没改动也提示"就是这个）
       edited = text
       saveError = ''
-      face = defaultFace(kind)
-      /*
-       * ★★ D467：带行号进来 ⇒ **直接开原文面**。渲染后的 Markdown 没有"第 129 行"
-       * 这个概念（渲染把行打散了），要跳到那一行就只能看原文。
-       * 纯文本/代码本来就默认原文/代码面，这里只对 Markdown 等渲染类生效。
-       */
-      if (navLine !== null && canSwitchFace) face = 'raw'
+      face = faceForOpening(kind, navLine !== null)
       await prepare(kind, target.path)
       restoreFrame = restore
       restore = null
