@@ -3,6 +3,34 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.7.10] - 2026-12-20
+
+**验证**：`pnpm run check + build:web` 全绿（**3027** 条测试，0 失败）。
+
+- fix: use semantic trigger section headings
+- style: compact trigger form layout
+- feat: configure directory trigger actions
+- fix: show trigger variables only in prompt editor
+- fix: keep prompt editor footer visible
+- fix: show trigger variables inline
+- fix: simplify trigger template variables
+- feat: fold script collectors into scheduled triggers
+- fix: guard compact field headings globally
+- fix: compact field labels and hints
+- fix: default trigger titles to trigger time
+- refactor: simplify trigger task routing
+- refactor: keep trigger routing internal
+- refactor: organize trigger configuration by stage
+- fix: tidy scheduled trigger form layout
+- fix: pin trigger work directories
+- feat: add unified trigger center
+- fix: make focused FileViewer line numbers readable
+- feat: support all highlight.js languages
+- fix: render source files and preserve viewer lines
+- fix: keep code files on highlighted view for line jumps
+- fix: open linked files on source view when line is specified
+- docs: document direct release installation
+
 ## [0.7.9] - 2026-12-19
 
 **验证**：`pnpm run check + build:web` 全绿（**2984** 条测试，0 失败）。
