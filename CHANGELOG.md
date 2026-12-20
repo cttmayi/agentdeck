@@ -3,6 +3,12 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.0] - 2026-12-20
+
+**验证**：`pnpm run check + build:web` 全绿（**3089** 条测试，0 失败）。
+
+- feat: complete trigger workflow and optimize long chats
+
 ## [0.8.0] - 2026-12-20
 
 **验证**：按使用者要求本次升版未重新运行测试。
