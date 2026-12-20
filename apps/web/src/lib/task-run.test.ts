@@ -7,6 +7,7 @@ import {
   taskRunLastText,
   taskRunSourceKey,
   taskRunToolCount,
+  taskWorkbenchSourceKey,
 } from './task-run.ts'
 
 describe('task run timeline helpers', () => {
@@ -23,12 +24,49 @@ describe('task run timeline helpers', () => {
     assert.equal(taskRunSourceKey({ trigger: 'mention', inputText: 'x' }), 'tasks.sourceMention')
     assert.equal(taskRunSourceKey({ trigger: 'chat', inputText: 'x' }), 'tasks.sourceChat')
     assert.equal(taskRunSourceKey({ trigger: 'schedule', inputText: 'x' }), 'tasks.sourceSchedule')
+    assert.equal(taskRunSourceKey({ trigger: 'directory', inputText: 'x' }), 'tasks.sourceDirectory')
+    assert.equal(taskRunSourceKey({ trigger: 'webhook', inputText: 'x' }), 'tasks.sourceWebhook')
     assert.equal(taskRunSourceKey({ trigger: 'workflow', inputText: 'x' }), 'tasks.sourceWorkflow')
     assert.equal(taskRunSourceKey({ trigger: 'api', inputText: 'x' }), 'tasks.sourceApi')
     assert.equal(taskRunSourceKey({ trigger: 'internal', inputText: 'x' }), 'tasks.sourceInternal')
     assert.equal(taskRunSourceKey({ trigger: 'third_party', inputText: 'x' }), 'tasks.sourceThirdParty')
     assert.equal(taskRunSourceKey({ trigger: 'verdict_action', inputText: 'x' }), 'tasks.sourceVerdictAction')
     assert.equal(taskRunSourceKey({ trigger: 'future', inputText: 'x' }), 'tasks.sourceUnknown')
+  })
+
+  test('task cards keep the original issue source and recognize directory / Webhook runs', () => {
+    assert.equal(
+      taskWorkbenchSourceKey({
+        issue: {
+          source: { kind: 'directory', triggerId: 'dir-1', triggerName: '收件目录' },
+        },
+        latestExecuteRun: { trigger: 'assignment' },
+      }),
+      'tasks.sourceDirectory',
+    )
+    assert.equal(
+      taskWorkbenchSourceKey({
+        issue: {
+          source: { kind: 'webhook', triggerId: 'hook-1', triggerName: '客户端接入' },
+        },
+        latestExecuteRun: { trigger: 'schedule' },
+      }),
+      'tasks.sourceWebhook',
+    )
+    assert.equal(
+      taskWorkbenchSourceKey({
+        issue: { source: null },
+        latestExecuteRun: { trigger: 'directory' },
+      }),
+      'tasks.sourceDirectory',
+    )
+    assert.equal(
+      taskWorkbenchSourceKey({
+        issue: { source: null },
+        latestExecuteRun: { trigger: 'assignment' },
+      }),
+      'tasks.workbenchSourceManual',
+    )
   })
 
   test('duration prefers startedAt and falls back to queuedAt', () => {

@@ -55,6 +55,8 @@ import {
   retireLibraryVendoredDraftSkills,
 } from './vendor-skills.ts'
 import { backfillRunOutcomes } from './run-outcome-backfill.ts'
+import type { Schedule } from './schedules.ts'
+import { repairTriggerOrigins } from './trigger-origin.ts'
 import {
   PLATFORM_SLOTS,
   alignMemberEntries,
@@ -98,6 +100,7 @@ export function builtinAccountingRows(
 
 export type ReconcileStepId =
   | 'run-outcome-backfill'
+  | 'trigger-issue-sources'
   | 'memory-defaults'
   | 'builtin-agents'
   | 'builtin-exclusive-skills'
@@ -137,6 +140,11 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     id: 'run-outcome-backfill',
     needs: [],
     what: '旧 run 补结果摘要（D281：功能不再依赖日志）',
+  },
+  {
+    id: 'trigger-issue-sources',
+    needs: [],
+    what: '修复旧触发器任务的来源（目录 / Webhook 不再记成定时）',
   },
   {
     id: 'memory-defaults',
@@ -193,6 +201,8 @@ export const RECONCILE_PLAN: ReadonlyArray<{
 export type ReconcileDeps = {
   store: Store
   workspaceId: WorkspaceId
+  /** 已加载的触发器；修复旧版本写错的 issue / run 来源。 */
+  triggers: readonly Schedule[]
   /** 现有编排（引用扫描要用；调用方已经读过了，这里不再读一遍）。 */
   workflows: ReadonlyArray<{ name: string; code: string }>
   info: (message: string) => void
@@ -220,7 +230,7 @@ export type ReconcileResult = {
  * 只在**真动手**时吭声：正常启动不该多一句噪音（这是使用者对启动日志的要求）。
  */
 export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileResult> {
-  const { store, workspaceId, workflows, info, warn } = deps
+  const { store, workspaceId, triggers, workflows, info, warn } = deps
   const installVendorSkills = deps.installVendorSkills !== false
   const done = new Set<ReconcileStepId>()
   let builtin: ReconcileResult['builtin'] | null = null
@@ -246,6 +256,16 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
       }
       if (failed > 0) {
         warn(`${String(failed)} 条旧 run 的结果摘要没补上（它们的最后结果仍要靠日志读）`)
+      }
+    },
+
+    'trigger-issue-sources': async () => {
+      const repaired = await repairTriggerOrigins(store, workspaceId, triggers)
+      if (repaired.issues > 0 || repaired.runs > 0) {
+        info(
+          `触发器任务来源已修复：${String(repaired.issues)} 条任务、` +
+            `${String(repaired.runs)} 条执行（目录 / Webhook 不再记成定时）`,
+        )
       }
     },
 

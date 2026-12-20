@@ -3,9 +3,8 @@
  *
  * 两层：
  *   · 纯函数层：模板变量渲染、cron 校验/人话描述、存储往返、任务文本切分；
- *   · 整链层（假后端，NFR-T-01）：起真 daemon → 建定时任务 → **手动触发**
- *     （`POST /api/schedules/:id/trigger` 与到点触发同一条 fire，测试靠它驱动，
- *      croner job 的到点没法在测试里等）→ 验证 issue + run + 触发记录落库。
+ *   · 整链层（假后端，NFR-T-01）：起真 daemon → 建定时任务 → **手动触发或
+ *     croner 到点触发** → 验证 issue + run + 触发记录落库。
  */
 
 import { after, before, describe, test } from 'node:test'
@@ -355,6 +354,29 @@ const patchJson = (path: string, body: unknown): Promise<{ status: number; body:
     body: JSON.stringify(body),
   })
 
+async function createWebhookTrigger(
+  name: string,
+  overrides: Record<string, unknown> = {},
+): Promise<{ id: string; webhookUrl: string }> {
+  const response = await postJson('/api/triggers', {
+    name,
+    source: {
+      kind: 'webhook',
+      eventHeader: 'x-event-type',
+      deliveryHeader: 'x-delivery-id',
+      signatureHeader: 'x-hub-signature-256',
+      secretEnv: null,
+    },
+    whenBusy: 'queue',
+    executorType: 'agent',
+    executorId: executorAgentId,
+    taskText: '处理 Webhook',
+    ...overrides,
+  })
+  assert.equal(response.status, 201, JSON.stringify(response.body))
+  return response.body as { id: string; webhookUrl: string }
+}
+
 before(async () => {
   dataDir = await makeTempDir('schedules-e2e-data')
   daemon = await startDaemon({
@@ -377,6 +399,76 @@ after(async () => {
 })
 
 describe('定时任务整链（建 → 触发 → run → 记录）', () => {
+  test('croner 自动到点：启用、停用、改期后按最新配置调度', async () => {
+    let triggerId: string | null = null
+    try {
+      const created = await postJson('/api/triggers', {
+        name: '自动到点调度',
+        enabled: false,
+        source: { kind: 'schedule', cron: '* * * * * *', collector: null },
+        executorType: 'agent',
+        executorId: executorAgentId,
+        taskText: '自动执行 {{time}}',
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      triggerId = (created.body as { id: string }).id
+      const readRecords = async (): Promise<Array<{ runId: string | null }>> => {
+        const response = await json(`/api/triggers/${triggerId}`)
+        const schedule = (response.body as {
+          schedule?: { records?: Array<{ runId: string | null }> }
+        }).schedule
+        return schedule?.records ?? []
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      assert.equal((await readRecords()).length, 0, '停用的触发器不能自动到点执行')
+
+      const enabled = await patchJson(`/api/triggers/${triggerId}`, { enabled: true })
+      assert.equal(enabled.status, 200, JSON.stringify(enabled.body))
+      const first = await waitForTriggerRecord(triggerId, (record) => record.runId !== null)
+      const firstRunId = first.records.find((record) => record.runId !== null)!.runId!
+      await waitForTerminal(firstRunId)
+
+      const disabled = await patchJson(`/api/triggers/${triggerId}`, { enabled: false })
+      assert.equal(disabled.status, 200, JSON.stringify(disabled.body))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const disabledCount = (await readRecords()).length
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      assert.equal((await readRecords()).length, disabledCount, '停用后不能再自动触发')
+
+      const future = await patchJson(`/api/triggers/${triggerId}`, {
+        enabled: true,
+        source: { kind: 'schedule', cron: '0 0 1 1 *', collector: null },
+      })
+      assert.equal(future.status, 200, JSON.stringify(future.body))
+      const futureCount = (await readRecords()).length
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      assert.equal((await readRecords()).length, futureCount, '启用到远期 cron 不能立即执行')
+
+      const seenRunIds = new Set(
+        (await readRecords())
+          .map((record) => record.runId)
+          .filter((runId): runId is string => runId !== null),
+      )
+      const rescheduled = await patchJson(`/api/triggers/${triggerId}`, {
+        source: { kind: 'schedule', cron: '* * * * * *', collector: null },
+      })
+      assert.equal(rescheduled.status, 200, JSON.stringify(rescheduled.body))
+      const updated = await waitForTriggerRecord(
+        triggerId,
+        (record) => record.runId !== null && !seenRunIds.has(record.runId),
+      )
+      const updatedRunId = updated.records.find(
+        (record) => record.runId !== null && !seenRunIds.has(record.runId),
+      )!.runId!
+      await waitForTerminal(updatedRunId)
+    } finally {
+      if (triggerId !== null) {
+        await patchJson(`/api/triggers/${triggerId}`, { enabled: false }).catch(() => undefined)
+      }
+    }
+  })
+
   test('★ preview 接口：合法 cron 返回人话 + 下次触发；非法 cron → 400', async () => {
     const ok = await postJson('/api/schedules/preview', { cron: '0 9 * * 1-5' })
     assert.equal(ok.status, 200)
@@ -484,8 +576,17 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       assert.equal(issueIds[1], issueIds[0], '延续同一个任务必须复用同一个任务')
       const resumedIssue = await daemon.store.getIssue(issueIds[0]! as never)
       assert.equal(resumedIssue?.title, '续跑任务', '延续任务默认标题不带时间')
-      const wd1 = (await json(`/api/runs/${runIds[0]}`)).body as { workDir: string }
+      assert.deepEqual(resumedIssue?.source, {
+        kind: 'schedule',
+        scheduleId: sched.id,
+        scheduleName: '续跑任务',
+      })
+      const wd1 = (await json(`/api/runs/${runIds[0]}`)).body as {
+        workDir: string
+        trigger?: string
+      }
       const wd2 = (await json(`/api/runs/${runIds[1]}`)).body as { workDir: string }
+      assert.equal(wd1.trigger, 'schedule')
       assert.equal(wd1.workDir, wd)
       assert.equal(wd2.workDir, wd)
 
@@ -865,7 +966,97 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
 
     const issue = await daemon.store.getIssue(firstRecord.issueId as never)
     assert.equal(issue?.title, '[Webhook] agentdeck')
+    assert.deepEqual(issue?.source, {
+      kind: 'webhook',
+      triggerId: trigger.id,
+      triggerName: 'Webhook 事件分析',
+    })
+    const firstRun = (await json(`/api/runs/${firstRecord.runId}`)).body as { trigger?: string }
+    const secondRun = (await json(`/api/runs/${secondRecord.runId}`)).body as { trigger?: string }
+    assert.equal(firstRun.trigger, 'webhook')
+    assert.equal(secondRun.trigger, 'webhook')
     assert.equal(secondState.records.length, 2, '已处理过的投递不能再生成记录或运行')
+  })
+
+  test('Webhook 停用时返回 404', async () => {
+    const trigger = await createWebhookTrigger('停用的 Webhook', { enabled: false })
+    const response = await fetch(`${daemon.url}${trigger.webhookUrl}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(response.status, 404)
+  })
+
+  test('Webhook 请求体不是 JSON 对象时返回 400', async () => {
+    const trigger = await createWebhookTrigger('非法 Webhook')
+    const response = await fetch(`${daemon.url}${trigger.webhookUrl}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not-json',
+    })
+    assert.equal(response.status, 400)
+    const body = (await response.json()) as { error?: string }
+    assert.match(body.error ?? '', /请求体不合法/)
+  })
+
+  test('Webhook 凭据环境变量缺失时返回 503', async () => {
+    const secretEnv = `AGENTDECK_TEST_WEBHOOK_MISSING_${process.pid}_${Date.now()}`
+    const previous = process.env[secretEnv]
+    delete process.env[secretEnv]
+    try {
+      const trigger = await createWebhookTrigger('缺少凭据的 Webhook', {
+        source: {
+          kind: 'webhook',
+          eventHeader: 'x-event-type',
+          deliveryHeader: 'x-delivery-id',
+          signatureHeader: 'x-hub-signature-256',
+          secretEnv,
+        },
+      })
+      const response = await fetch(`${daemon.url}${trigger.webhookUrl}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"id":"delivery-missing-secret"}',
+      })
+      assert.equal(response.status, 503)
+      const body = (await response.json()) as { code?: string }
+      assert.equal(body.code, 'webhook_secret_unavailable')
+    } finally {
+      if (previous === undefined) delete process.env[secretEnv]
+      else process.env[secretEnv] = previous
+    }
+  })
+
+  test('Webhook 验签不匹配时返回 401', async () => {
+    const secretEnv = `AGENTDECK_TEST_WEBHOOK_BAD_SIGNATURE_${process.pid}_${Date.now()}`
+    const previous = process.env[secretEnv]
+    process.env[secretEnv] = 'test-webhook-secret'
+    try {
+      const trigger = await createWebhookTrigger('错误签名的 Webhook', {
+        source: {
+          kind: 'webhook',
+          eventHeader: 'x-event-type',
+          deliveryHeader: 'x-delivery-id',
+          signatureHeader: 'x-hub-signature-256',
+          secretEnv,
+        },
+      })
+      const response = await fetch(`${daemon.url}${trigger.webhookUrl}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': `sha256=${'0'.repeat(64)}`,
+        },
+        body: '{"id":"delivery-bad-signature"}',
+      })
+      assert.equal(response.status, 401)
+      const body = (await response.json()) as { code?: string }
+      assert.equal(body.code, 'webhook_signature_invalid')
+    } finally {
+      if (previous === undefined) delete process.env[secretEnv]
+      else process.env[secretEnv] = previous
+    }
   })
 
   test('脚本采集整链：stdout 事件进入统一链路并渲染模板', async () => {
@@ -902,6 +1093,63 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.equal(run.inputText, '阅读新增内容：新文章')
     const issue = await daemon.store.getIssue(record.issueId as never)
     assert.equal(issue?.title, '[站点] 新文章')
+  })
+
+  test('脚本采集失败分支：超时、非零退出和输出超限都记录失败原因', async () => {
+    const cases: Array<{
+      name: string
+      args: string[]
+      timeoutMs: number
+      expected: RegExp
+    }> = [
+      {
+        name: '采集超时',
+        args: ['-e', 'setTimeout(() => {}, 60_000)'],
+        timeoutMs: 1000,
+        expected: /采集脚本超过 1000 ms，已终止/,
+      },
+      {
+        name: '采集退出码非零',
+        args: ['-e', "console.error('collector boom'); process.exit(7)"],
+        timeoutMs: 5000,
+        expected: /采集脚本退出码 7：collector boom/,
+      },
+      {
+        name: '采集输出超过上限',
+        args: ['-e', "process.stdout.write('x'.repeat(4 * 1024 * 1024 + 1))"],
+        timeoutMs: 5000,
+        expected: /采集脚本输出超过 4 MiB/,
+      },
+    ]
+
+    for (const item of cases) {
+      const created = await postJson('/api/triggers', {
+        name: item.name,
+        source: {
+          kind: 'schedule',
+          cron: '0 0 1 1 *',
+          collector: {
+            command: process.execPath,
+            args: item.args,
+            timeoutMs: item.timeoutMs,
+            cwd: null,
+          },
+        },
+        executorType: 'agent',
+        executorId: executorAgentId,
+        taskText: '不应执行',
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      const trigger = created.body as { id: string }
+      const triggered = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+      assert.equal(triggered.status, 200, JSON.stringify(triggered.body))
+      const record = (triggered.body as {
+        records: Array<{ runId: string | null; status: string; note: string | null }>
+      }).records[0]
+      assert.equal(record?.status, 'failed')
+      assert.equal(record?.runId, null)
+      assert.match(record?.note ?? '', item.expected)
+    }
   })
 
   test('旧 script 输入归一为定时采集器，单独修改 cron 不会丢采集配置', async () => {
@@ -978,7 +1226,17 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     const record = state.records[0]!
     assert.ok(record.runId && record.issueId)
     await waitForTerminal(record.runId)
-    const run = (await json(`/api/runs/${record.runId}`)).body as { inputText?: string }
+    const issue = await daemon.store.getIssue(record.issueId as never)
+    assert.deepEqual(issue?.source, {
+      kind: 'directory',
+      triggerId: trigger.id,
+      triggerName: '日志目录分析',
+    })
+    const run = (await json(`/api/runs/${record.runId}`)).body as {
+      inputText?: string
+      trigger?: string
+    }
+    assert.equal(run.trigger, 'directory')
     assert.match(run.inputText ?? '', /BUG-7/)
     assert.match(run.inputText ?? '', /app\.log/)
     assert.match(run.inputText ?? '', /新增：BUG-7\/app\.log/)

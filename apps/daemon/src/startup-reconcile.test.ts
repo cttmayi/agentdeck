@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { FileStore } from '@agentdeck/store-file'
-import { wsId } from '@agentdeck/domain/testing'
+import { makeIssue, makeRun, wsId } from '@agentdeck/domain/testing'
+import type { Schedule } from './schedules.ts'
 import { RECONCILE_PLAN, reconcileStartup } from './startup-reconcile.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { ensureTestWorkspace } from './testing/test-workspace.ts'
@@ -35,12 +36,13 @@ async function withStore<T>(fn: (store: FileStore) => Promise<T>): Promise<T> {
   }
 }
 
-describe('★ 计划本身：八步都在，依赖都指向前面的步骤', () => {
+describe('★ 计划本身：所有步骤都在，依赖都指向前面的步骤', () => {
   test('十步一个不少，id 不重复', () => {
     const ids = RECONCILE_PLAN.map((s) => s.id)
     assert.deepEqual(ids, [
       // ★ D281：旧 run 补结果摘要（功能不再依赖日志）——放最前，它只碰 store 与日志
       'run-outcome-backfill',
+      'trigger-issue-sources',
       'memory-defaults',
       'builtin-agents',
       // ★ D288：随包技能对齐成技能生成者的独有技能（并退役库里的同名旧条目）
@@ -85,6 +87,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       const result = await reconcileStartup({
         store,
         workspaceId: WS,
+        triggers: [],
         workflows: [],
         info: () => {},
         warn: () => {},
@@ -95,7 +98,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
 
   test('★ 四个内置成员都在，而且都带上了 owner + entries', async () => {
     await withStore(async (store) => {
-      await reconcileStartup({ store, workspaceId: WS, workflows: [], info: () => {}, warn: () => {} })
+      await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
       const agents = await store.listAgents(WS)
       const platform = agents.filter((a) => a.owner === 'platform')
       assert.equal(platform.length, 5, `平台成员该有 5 个（含助手），实际 ${platform.map((a) => a.name).join('、')}`)
@@ -137,6 +140,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       await reconcileStartup({
         store,
         workspaceId: WS,
+        triggers: [],
         workflows: [],
         info: (m) => first.push(m),
         warn: () => {},
@@ -146,6 +150,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       await reconcileStartup({
         store,
         workspaceId: WS,
+        triggers: [],
         workflows: [],
         info: (m) => second.push(m),
         warn: () => {},
@@ -171,7 +176,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
    */
   test('★★ 启动对账把平台成员的 entries 对齐注册表；用户的 entries 不碰', async () => {
     await withStore(async (store) => {
-      await reconcileStartup({ store, workspaceId: WS, workflows: [], info: () => {}, warn: () => {} })
+      await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
       const maker = (await store.listAgents(WS)).find((a) => a.name === '智能体生成者')!
       // 造一份"过期"的接入点（老版本写进去的，含已删除的 agent-draft）
       await store.insertAgent({ ...maker, entries: ['chat', 'action:agent-draft', 'action:agent-commit'] })
@@ -185,7 +190,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       }
       await store.insertAgent(mine)
 
-      await reconcileStartup({ store, workspaceId: WS, workflows: [], info: () => {}, warn: () => {} })
+      await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
       const after = await store.listAgents(WS)
       assert.deepEqual(
         after.find((a) => a.id === maker.id)!.entries,
@@ -214,6 +219,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       await reconcileStartup({
         store,
         workspaceId: WS,
+        triggers: [],
         workflows,
         info: () => {},
         warn: (m) => warnings.push(m),
@@ -222,6 +228,74 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       assert.ok(hit, `该报一条引用告警，实际：${warnings.join(' | ')}`)
       assert.match(hit, /老编排/, '要点名是哪条编排')
       assert.equal(JSON.stringify(workflows), snapshot, '扫描不许改编排内容（只报不改）')
+    })
+  })
+
+  test('★ 启动对账实际修复旧版触发器写错的任务来源与 run trigger', async () => {
+    await withStore(async (store) => {
+      const issue = makeIssue({
+        id: 'issue-dir',
+        workspaceId: WS,
+        source: { kind: 'schedule', scheduleId: 'trig-dir', scheduleName: '收件目录' },
+      })
+      const run = makeRun({
+        id: 'run-dir',
+        workspaceId: WS,
+        agentId: 'agent-1',
+        subject: { type: 'issue', id: issue.id },
+        trigger: 'schedule',
+      })
+      await store.insertIssue(issue)
+      await store.insertRun(run)
+
+      const directoryTrigger: Schedule = {
+        id: 'trig-dir',
+        workspaceId: WS,
+        name: '收件目录',
+        enabled: true,
+        cron: '',
+        executorType: 'agent',
+        executorId: 'agent-1',
+        taskText: 'x',
+        workDir: null,
+        resumeMode: 'fresh',
+        createdAt: 1,
+        updatedAt: 1,
+        triggerCount: 0,
+        lastRunId: null,
+        lastTriggerAt: null,
+        records: [{
+          triggeredAt: 10,
+          runId: run.id,
+          issueId: issue.id,
+          status: 'triggered',
+          note: null,
+        }],
+        source: {
+          kind: 'directory',
+          root: '/tmp/inbox',
+          include: [],
+          actions: ['added'],
+          groupBy: 'all',
+          settleMs: 0,
+        },
+      }
+
+      await reconcileStartup({
+        store,
+        workspaceId: WS,
+        triggers: [directoryTrigger],
+        workflows: [],
+        info: () => {},
+        warn: () => {},
+      })
+
+      assert.deepEqual((await store.getIssue(issue.id))?.source, {
+        kind: 'directory',
+        triggerId: 'trig-dir',
+        triggerName: '收件目录',
+      })
+      assert.equal((await store.getRun(run.id))?.trigger, 'directory')
     })
   })
 })

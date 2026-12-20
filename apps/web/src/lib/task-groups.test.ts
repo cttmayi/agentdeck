@@ -2,7 +2,7 @@
  * 任务列表分组纯函数的单测（2026-11，使用者拍板 demo v3）。
  *
  * 探针量界面交互；**分组/排序规则在这里钉死**：
- * · 同一 scheduleId 一组、手动（无 source）一组；
+ * · 同一来源实体一组（类型 + id 作为组键）、手动（无 source）一组；
  * · 组间按组内最新任务时间倒排，**手动组参与排序**（不固定压底）；
  * · 组内保持传入顺序（不重排）；
  * · `source` 缺失（老数据 = undefined）与 `null` 一样归「手动创建」。
@@ -38,7 +38,7 @@ describe('task-groups', () => {
       '手动创建',
     )
     assert.equal(groups.length, 2)
-    const s1 = groups.find((g) => g.key === 's1')
+    const s1 = groups.find((g) => g.key === 'schedule:s1')
     assert.ok(s1)
     assert.equal(s1.name, '每日巡检')
     assert.deepEqual(s1.items.map((x) => x.issue.id), ['a', 'c']) // 组内保持传入顺序
@@ -62,7 +62,7 @@ describe('task-groups', () => {
     )
     assert.deepEqual(
       groups.map((g) => g.key),
-      [MANUAL_GROUP_KEY, 's1', 's2'], // 手动组最新（1300）→ 每日巡检（900）→ 周报（500）
+      [MANUAL_GROUP_KEY, 'schedule:s1', 'schedule:s2'], // 手动组最新（1300）→ 每日巡检（900）→ 周报（500）
     )
     assert.equal(groups[0]?.latest, 1300)
     assert.equal(groups[1]?.latest, 900)
@@ -78,13 +78,34 @@ describe('task-groups', () => {
       '手动创建',
     )
     assert.equal(groups.length, 2)
-    const wf = groups.find((g) => g.key === 'wf1')
+    const wf = groups.find((g) => g.key === 'workflow:wf1')
     assert.ok(wf)
     assert.equal(wf.name, '日报流水线')
     assert.deepEqual(wf.items.map((x) => x.issue.id), ['w1', 'w2'])
     const manual = groups.find((g) => g.key === MANUAL_GROUP_KEY)
     assert.ok(manual)
     assert.deepEqual(manual.items.map((x) => x.issue.id), ['m'])
+  })
+
+  it('目录、Webhook、定时和编排即使 id 相同也各成一组', () => {
+    const groups = groupTasks(
+      [
+        item('dir', 40, { kind: 'directory', triggerId: 'same', triggerName: '收件目录' }),
+        item('hook', 30, { kind: 'webhook', triggerId: 'same', triggerName: '客户端接入' }),
+        item('sched', 20, { kind: 'schedule', scheduleId: 'same', scheduleName: '每日巡检' }),
+        item('wf', 10, { kind: 'workflow', workflowId: 'same', workflowName: '日报流水线' }),
+      ],
+      '手动创建',
+    )
+    assert.deepEqual(
+      groups.map((group) => [group.key, group.name]),
+      [
+        ['directory:same', '收件目录'],
+        ['webhook:same', '客户端接入'],
+        ['schedule:same', '每日巡检'],
+        ['workflow:same', '日报流水线'],
+      ],
+    )
   })
 
   it('空列表 → 空组', () => {

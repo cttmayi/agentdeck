@@ -128,6 +128,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 文档里的 `pnpm run` 必须存在 | `tools/lint/checks/docs-pnpm-script.mjs`，由 `pnpm run lint` 执行；历史/反例必须写在同一行的理由里 |
 | 测试临时目录只用仓库内 `.cache/test-tmp` | `tests/test-safety.test.ts`（不许 `tmpdir()`，不许递归删危险目录） |
 | 适配器不读 `process.platform`、不自己 `taskkill`、terminate 后不读退出码 | `tests/platform-compat.test.ts` |
+| 触发器创建的任务来源与 run trigger 必须来自同一次 `triggerOriginOf()` 判断 | `apps/daemon/src/trigger-origin.ts` 对 `IssueSource` / `RunTrigger` 做穷尽映射；`schedules.test.ts`、`workflow-from-task.test.ts` 覆盖三类触发的落盘；`trigger-origin.test.ts`、`startup-reconcile.test.ts` 覆盖旧数据启动修复；前端 `task-run.ts` 的闭合映射随协议枚举变化而报错 |
 | `scripts/` 的外部命令不直连 `child_process` | `agentdeck/portable-command`（禁止脚本绕过 `scripts/run-command.mjs`）；`tests/portable-command.test.ts` 用真实历史错误验证规则 |
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
 | 表单标签的竖排间距只归 `.field`，全局裸 `label` 不拥有外边距 | `tools/lint/checks/label-layout.mjs`（`pnpm run lint`）禁止共享 CSS 给裸 `label` / `label > 控件` 写竖排 margin；`tests/label-layout-guard.test.ts` 用 FileViewer 事故原写法红检；布局探针 `chat.fileViewerLargeToolbarAligned` 实测工具栏中线 |

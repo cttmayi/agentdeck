@@ -1311,6 +1311,20 @@ hr {
   padding: var(--pad-page);
 }
 
+/* 聊天页要跨视图保留，隐藏时不能占位；显示时把布局还原成直接挂在主区里。 */
+.view-keepalive {
+  display: none;
+}
+.view-keepalive.is-active {
+  display: contents;
+}
+
+/* `display: contents` 不产生盒子，所以主区不能再用“直接子项是 .split-layout”判断。 */
+.main:has(> .view-keepalive.is-active) {
+  overflow: hidden;
+  padding: 0;
+}
+
 /**
  * 有主从布局的视图（任务），**主区不再自己滚动与留白**：它内部是两栏，
  * 各自滚动、各自留白。否则会出现两条滚动条，而且底部常驻的那一条

@@ -40,6 +40,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   import { paneResize } from '../lib/pane-resize.ts'
   import DirPicker from '../components/DirPicker.svelte'
   import DirSection from '../components/DirSection.svelte'
+  import WebhookGuide from '../components/WebhookGuide.svelte'
   import {
     DEFAULT_DIRECTORY_INCLUDE_TEXT,
     DEFAULT_DIRECTORY_SETTLE_SECONDS,
@@ -1103,7 +1104,9 @@ import type { WebTextId } from '@agentdeck/i18n'
           {$t(
             s.sourceKind === 'directory'
               ? 'schedules.checkNow'
-              : 'schedules.triggerNow',
+              : s.sourceKind === 'webhook'
+                ? 'schedules.testTriggerNow'
+                : 'schedules.triggerNow',
           )}
         </button>
         <button type="button" class="btn btn--ghost" onclick={() => openEdit(s)}>
@@ -1771,6 +1774,12 @@ import type { WebTextId } from '@agentdeck/i18n'
             </p>
           {/if}
         </div>
+
+        {#if s.sourceKind === 'webhook'}
+          <div class="drawer-section">
+            <WebhookGuide trigger={s} />
+          </div>
+        {/if}
 
         <div class="drawer-section">
           <h3>

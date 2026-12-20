@@ -269,7 +269,7 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
    而"捞不回来"看起来只是"这次没有材料"。落地时顺手把这三处收成了 `blockBanner()`。
 3. **投递字节的口径只有一处**：`system + NUL + user` 只许出现在 `deliveredBytes()`。
    ⚠️ 这一条卡得很紧（要求两边的操作数都是 `…system` / `…user`）——因为 `${a}\u0000${b}` 也是
-   "哈希分隔符"的通用写法（`taskRunIdFromKey` 就用它拼 `workspaceId` 与 `key`），只按形状判会冤枉它。
+   "哈希分隔符"、组合键等通用写法，只按形状判会冤枉它。
 
 **出口**：行尾 `first-sentence-allow: <理由>`。目前两个合法用途都是**只读**——`server.ts` 的
 「第一句话预览」接口、`slash/kb/profile-doc.ts` 生成部署文档时要 ① 的那段文本；两者都不投递给任何 CLI。

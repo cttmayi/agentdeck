@@ -16,14 +16,15 @@
  * 三条边界
  * ══════════════════════════════════════════════════════════════════
  *
- *   ① **只补缺的**：已经有 `result.json` 的一律不动（那是 executor 写的，比这里更权威）；
- *   ② **不覆盖、不猜**：消息流读不出来（已被清理）⇒ 跳过并计数，不当成"没有产出"；
+ *   ① **只补缺字段**：已有摘要保留原值，只给老摘要补上后加的 `toolCount`；
+ *   ② **不覆盖正文、不猜正文**：日志已被清理时不伪造回复；已有摘要只补工具次数 0，
+ *      与删除日志后的回看结果一致；
  *   ③ **便宜**：判据是内存里过一遍 run 列表 + 每条一次 stat；补完就永久 no-op。
  */
 
 import type { Store } from '@agentdeck/domain'
 import type { RunId, WorkspaceId } from '@agentdeck/protocol'
-import { lastTextOf, taskBlockOf } from './run-text.ts'
+import { lastTextOf, taskBlockOf, toolCountOf } from './run-text.ts'
 
 /** 一次最多处理多少条（防止一个巨大的老库在启动时卡太久；剩下的下一轮接着补）。 */
 const BATCH_LIMIT = 500
@@ -60,7 +61,7 @@ export async function backfillRunOutcomes(
      *   否则"看起来缺"与"其实有"会在这里分叉（文件适配器一条路径、sqlite 一张表）。
      */
     const existing = await store.readRunOutcome(run.id).catch(() => null)
-    if (existing !== null) continue
+    if (existing !== null && typeof existing.toolCount === 'number') continue
     examined += 1
     let messages
     try {
@@ -69,17 +70,28 @@ export async function backfillRunOutcomes(
       failed += 1
       continue
     }
-    // 消息流已经不在（日志被清理过）：跳过，不写成"没有产出"
+    // 消息流已经不在（日志被清理过）：没有摘要时跳过；已有摘要只把缺失的
+    // 工具次数记为 0，与删除日志后的回看结果一致，也避免每次启动重复扫描。
     if (messages.length === 0) {
+      if (existing !== null) {
+        try {
+          await store.writeRunOutcome(run.id as RunId, { ...existing, toolCount: 0 })
+          backfilled += 1
+        } catch {
+          failed += 1
+        }
+        continue
+      }
       failed += 1
       continue
     }
     try {
       await store.writeRunOutcome(run.id as RunId, {
-        finalText: lastTextOf(messages),
-        taskBlock: taskBlockOf(messages),
+        finalText: existing === null ? lastTextOf(messages) : existing.finalText,
+        taskBlock: existing === null ? taskBlockOf(messages) : existing.taskBlock,
+        toolCount: toolCountOf(messages),
         // 用 run 自己的收尾时间：这份摘要描述的是**那次 run**，不是"现在"
-        savedAt: run.finishedAt ?? run.queuedAt ?? now(),
+        savedAt: existing?.savedAt ?? run.finishedAt ?? run.queuedAt ?? now(),
       })
       backfilled += 1
     } catch {

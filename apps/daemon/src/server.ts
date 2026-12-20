@@ -6,7 +6,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   ALL_KINDS,
   BLOCK_LABELS,
@@ -68,7 +68,6 @@ import {
   type BlobRef,
   type Run,
   type RunId,
-  type RunStatus,
   type RunTrigger,
   type RunMessage,
   type RunEvent,
@@ -135,6 +134,7 @@ import {
   describeTriggerSource,
   parseTriggerSource,
 } from './trigger-source-definitions.ts'
+import { triggerOriginOf } from './trigger-origin.ts'
 import {
   listThreadCheckpoints,
   listPendingEvents,
@@ -248,6 +248,7 @@ import {
   type AttachmentRequest,
 } from './attachments.ts'
 import { lastTextOf, taskBlockOf } from './run-text.ts'
+import { readChatTurnSummary } from './chat-turn-summary.ts'
 import { diffFileSets } from './text-diff.ts'
 import { removeWorkDirOrphans, scanWorkDirOrphans } from './workdir-orphans.ts'
 import {
@@ -481,41 +482,6 @@ async function collectConversationTidyEvidence(
  *   一致时宽的那个才是实际生效的，而它会是没人审过的那个。）
  */
 
-// ══════════════════════════════════════════════════════════════════════
-// 一次性任务接口（`POST /api/task`，分批第 71 批）的边界值
-// ══════════════════════════════════════════════════════════════════════
-
-/**
- * 这些字段**只有**这些——是**白名单**，不是黑名单。
- *
- * 为什么不把 `systemPrompt` / `env` / `skills` / `customArgs` 一个个列进"禁止"：
- * 黑名单的失效方式是**忘记加**（新加一个能改写 agent 行为的字段，这个接口默默就
- * 跟着放行了），而白名单的失效方式是"新字段用不了"——后者当场报错，前者静默。
- * 所以判据是"只认识这几个"，别的全拒。
- */
-const TASK_ALLOWED_KEYS: ReadonlySet<string> = new Set([
-  'prompt',
-  'workDir',
-  'agent',
-  /*
-   * ⚠️ 2026-11（S3）：这里原来还有 `groupId`（交给某队人执行）。智能体组退场 ⇒
-   *   白名单里去掉它——**白名单的失效方式是"新字段用不了"，当场报错**，这正是它
-   *   比黑名单强的地方。
-   */
-  'maxTurns',
-  'wait',
-])
-
-/** `wait` 的默认与上限（秒）。默认 30：短任务一次拿到结果，长任务转 202。 */
-const TASK_WAIT_DEFAULT_SEC = 30
-const TASK_WAIT_MAX_SEC = 120
-/** 提示词长度上限：挡住"整个文件塞进 query"那类误用，也给日志一个上限。 */
-const TASK_PROMPT_MAX_CHARS = 100_000
-/** `maxTurns` 上限（与返工上限同一个量级：防的是"跑飞了"）。 */
-const TASK_MAX_TURNS_MAX = 100
-/** 自动建的任务标题取提示词前多少字。 */
-const TASK_ISSUE_TITLE_CHARS = 60
-
 /**
  * `GET /api/runs` 一次给多少条（分批第 72 批）。
  *
@@ -644,35 +610,6 @@ async function workbenchPreview(store: Store, run: Run | null): Promise<string |
   return flat.length > WORKBENCH_PREVIEW_CHARS
     ? `${flat.slice(0, WORKBENCH_PREVIEW_CHARS - 1)}…`
     : flat
-}
-
-/**
- * 幂等键 ⇒ **确定的 runId**。
- *
- * 为什么要确定：幂等键的全部意义是"同一个键第二次来时**不要**再跑一次"。最直接的
- * 做法是"存一张 键→runId 的映射表"，但那是**又多一份状态**（会丢、要清理、要迁移）。
- * 改成从键**派生** id，判据就变成一句话：`getRun(派生的 id)` 有东西 ⇒ 这次是重放。
- *
- * ⚠️ 代价：派生出来的 id **不是 ULID**，读不出时间、也不是时间序（列表本来就按
- *    `queuedAt` 排，所以不影响排序；`runs/<runId>/` 目录名同样只是名字）。
- *   前缀 `task-` 让 `ls` 一眼看出这是 API 建的任务。
- *
- * ⚠️ 键在**工作区范围内**唯一（哈希里带了 workspaceId）：两个工作区各自用 `k1`
- *   互不干扰。
- */
-function taskRunIdFromKey(workspaceId: string, key: string): RunId {
-  const digest = createHash('sha256')
-    .update(`${workspaceId}\u0000${key}`)
-    .digest('hex')
-    .slice(0, 26)
-  return `task-${digest}` as RunId
-}
-
-/** 提示词 ⇒ 自动建的任务标题（折行/连续空白压成一个空格，太长截断）。 */
-function taskIssueTitle(prompt: string): string {
-  const flat = prompt.replace(/\s+/g, ' ').trim()
-  const cut = flat.length > TASK_ISSUE_TITLE_CHARS ? `${flat.slice(0, TASK_ISSUE_TITLE_CHARS)}…` : flat
-  return `[API] ${cut}`
 }
 
 /**
@@ -2590,6 +2527,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   await reconcileStartup({
     store,
     workspaceId,
+    triggers: schedules,
     workflows,
     info,
     warn,
@@ -2756,7 +2694,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   } | null = null
   const LOCAL_SKILL_SCAN_TTL_MS = 5_000
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const TRIGGER_RUNTIME_BOOTSTRAP = Symbol('trigger-runtime-bootstrap')
+
+  async function handle(req: typeof TRIGGER_RUNTIME_BOOTSTRAP): Promise<void>
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void>
+  async function handle(
+    req: IncomingMessage | typeof TRIGGER_RUNTIME_BOOTSTRAP,
+    res?: ServerResponse,
+  ): Promise<void> {
+    if (req === TRIGGER_RUNTIME_BOOTSTRAP) {
+      triggerSourceRef = runTriggerSource
+      triggerPendingDrainRef = drainAllTriggerPending
+      startDirectoryRuntimesRef = startDirectoryRuntimes
+      return
+    }
+    if (res === undefined) throw new Error('请求处理缺少响应对象')
         /**
          * 启动一次编排运行（后台 async，逐步执行；调用方立即返回，不阻塞请求）。
          *
@@ -6270,7 +6222,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        *
        * 改之前这里对 assignee 不做任何检查——界面下拉把平台成员过滤掉了，但手写 API
        * 就能把任务派给「沉淀起草者」，它会按"你是 skill 作者"的指令去干业务活。
-       * 判据与界面下拉、默认执行者、`POST /api/task` 用的是同一句：`canBeDispatched`。
+       * 判据与界面下拉、默认执行者用的是同一句：`canBeDispatched`。
        */
       const assigneeId = typeof body.assignee === 'string' ? body.assignee : null
       if (assigneeId !== null) {
@@ -8637,6 +8589,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          */
         const turns = await store.listChatTurns(id)
         const view = []
+        let lastRun: Run | null = null
         for (const turn of turns) {
           /*
            * ★ D337：**读兼容**放在这里一处——有 `attachments` 就用它；老记录只有
@@ -8656,18 +8609,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             continue
           }
           const run = await store.getRun(turn.runId)
-          /*
-           * ★ D281：**回复**（`output`）是功能数据 ⇒ 读结果摘要；老 run 才回落流水。
-           *   `toolCount` 是过程计数、只在流水里有——日志被清掉之后它归零，
-           *   那是"过程正在被清理"的如实表现，不是丢数据。
-           */
-          const messages = await store.listRunMessages(turn.runId)
-          let output: string | null = (await store.readRunOutcome(turn.runId))?.finalText ?? null
-          let toolCount = 0
-          for (const m of messages) {
-            if (output === null && m.type === 'text' && m.content.trim() !== '') output = m.content
-            if (m.type === 'tool_use') toolCount += 1
-          }
+          lastRun = run
+          const { output, toolCount } = await readChatTurnSummary(store, turn.runId)
           view.push({
             ...turn,
             attachments,
@@ -8686,8 +8629,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 执行器按 subject 算出来的 `chat-<对话 id>`。这里**不去猜**：直接报
          * 最近那一轮 run 的真实 workDir，没有就报 null（界面显示"还没跑过"）。
          */
-        const last = await store.lastChatTurnWithRun(id)
-        const lastRun = last?.runId ? await store.getRun(last.runId) : null
         /**
          * ★ D256：**候选智能体**（工作目录 `agent-draft/<岗位名>/` 里那些，带校验结果）。
          * 界面拿它画聊天里那张卡片（名字 / 配套技能几条 / 能不能收 / 哪一条不对）。
@@ -9797,15 +9738,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
-  /**
-   * ★ 分批第 71 批：`POST /api/runs` 的那一整套校验与提交抽成**只返回结果、不写 HTTP**
-   * 的函数——因为新加的 `POST /api/task` 必须走**同一套**判据（组展开、INV-1、审核者、
-   * 动作白名单、skill 解析）。复制一份的话两条路迟早分叉，而分叉的表现是
-   * 「页面上被拦住、API 这边放过去了」。
-   *
-   * 改动方式是刻意的**零逻辑改动**：原来写 `res` 的两处改成记录，判断顺序、
-   * 状态码、每一句文案全部原封不动（那些文案都是踩过坑才写出来的）。
-   */
+  /** 提交 run 的统一校验与提交：只返回结果、不写 HTTP。 */
   async function submitRunRequest(
     body: SubmitRunRequest,
     trigger: RunTrigger,
@@ -10081,6 +10014,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   async function fireSchedule(s: Schedule, event?: TriggerEvent): Promise<TriggerFireResult> {
     const now = Date.now()
     const source = sourceOf(s)
+    const origin = triggerOriginOf(s)
     const directSchedule = source.kind === 'schedule' && source.collector === null
     const correlationKey = directSchedule
       ? 'schedule'
@@ -10222,7 +10156,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             labels: [],
             createdAt: now,
             updatedAt: now,
-            source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+            source: origin.issueSource,
             workDir: workflowIssueDir,
             lastSeenExecuteRunId: null,
             confirmedExecuteRunId: null,
@@ -10293,7 +10227,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           labels: [],
           createdAt: now,
           updatedAt: now,
-          source: { kind: 'schedule', scheduleId: s.id, scheduleName: s.name },
+          source: origin.issueSource,
           workDir: scheduleWorkDir,
           lastSeenExecuteRunId: null,
           confirmedExecuteRunId: null,
@@ -10319,7 +10253,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         workDir: scheduleWorkDir,
         ...(resumeFromRunId !== undefined ? { resumeFromRunId } : {}),
         limits: { maxTurns: null, timeoutMs: null },
-      }, 'schedule')
+      }, origin.runTrigger)
       const accepted = out.status >= 200 && out.status < 300
       pushScheduleRecord(s, {
         triggeredAt: now,
@@ -10753,10 +10687,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
   }
 
-  triggerSourceRef = runTriggerSource
-  triggerPendingDrainRef = drainAllTriggerPending
-  startDirectoryRuntimesRef = startDirectoryRuntimes
-
   /** 往 schedule 的触发记录头部插一条（截断到 MAX_RECORDS）。 */
   function pushScheduleRecord(s: Schedule, record: ScheduleRecord): void {
     s.records = [record, ...(s.records ?? [])].slice(0, MAX_RECORDS)
@@ -10771,119 +10701,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return String(body)
   }
 
-  /**
-   * 等到这条 run 到终态（最多 `waitSec` 秒），然后**重新读一遍库**。
-   *
-   * 为什么不是只靠订阅：`wait` 的语义是"我最多等这么久"，而不是"我一定等到底"。
-   * 到期就返回当前状态（调用方拿 202 自己收口），这比让 HTTP 连接一直挂着好——
-   * 挂着的每一条都占着 daemon 的并发与连接资源，而"客户端 30 秒超时"是常态。
-   *
-   * ⚠️ 订阅之后再查一次库：run 可能在 `getRun` 与 `subscribe` 之间就结束了，
-   *    那时事件早已发完，死等只会白等到超时（这是一个真的会偶发出现的窗口）。
-   */
-  async function awaitRunTerminal(runId: RunId, waitSec: number): Promise<Run | null> {
-    const first = await store.getRun(runId)
-    if (first === null) return null
-    if (isTerminalRunStatus(first.status)) return first
-    if (waitSec <= 0) return first
-
-    await new Promise<void>((resolve) => {
-      let settled = false
-      const finish = (): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        unsubscribe()
-        resolve()
-      }
-      const timer = setTimeout(finish, waitSec * 1000)
-      const unsubscribe = registry.subscribe(runId, (event) => {
-        if (event.t === 'terminal') finish()
-      })
-      // 订阅完再补一次检查（见上面那条注释）
-      void store.getRun(runId).then((again) => {
-        if (again !== null && isTerminalRunStatus(again.status)) finish()
-      })
-    })
-    return await store.getRun(runId)
-  }
-
-  /**
-   * 一条 run ⇒ 这个接口的返回体。
-   *
-   * 事实来源**只有两个**：run 记录本身（状态/用量/失败原因/工作目录）与它的消息流
-   * （`output` / `transcript`）。不另造字段、不缓存——否则 API 返的和界面看到会变成
-   * 两份事实，而"哪份才是真的"这种问题在这个项目里已经吃过一次了。
-   *
-   * `output` 与任务详情页**同一口径**（`lastTextOf`：最后一段非空 text）。
-   * `transcript` 是全部 text 消息按顺序拼起来——两者都从同一条消息流来。
-   */
-  async function taskPayloadOf(runId: RunId): Promise<Record<string, unknown>> {
-    const run = await store.getRun(runId)
-    if (run === null) {
-      return { runId, status: 'unknown', error: '这条 run 不存在（可能已经被删掉了）' }
-    }
-    const messages = await store.listRunMessages(runId)
-    const texts = messages
-      .filter((m) => m.type === 'text' && m.content.trim() !== '')
-      .map((m) => m.content)
-    const owner = await store.getAgentById(run.agentId as Agent['id'])
-
-    // 产物 = 工作目录**顶层**的文件（`listWorkDir` 与任务详情右栏同一条判据：
-    // 平台注入物不算产出，所以 `managed` 的要排除）。
-    // ⚠️ 只列顶层：目录内部靠 `GET /api/runs/{id}/files?dir=` 逐层取，
-    //    一次把整棵树拉回来会把"这次到底产出了什么"淹掉。
-    let files: Array<{ relPath: string; bytes: number }> = []
-    if (run.workDir !== null && run.workDir !== undefined) {
-      const managed = await managedPathsOf(owner)
-      const listing = await listWorkDir(run.workDir, '', managed).catch(() => null)
-      if (listing !== null) {
-        files = listing.entries
-          .filter((e) => e.kind === 'file' && !e.managed)
-          .map((e) => ({ relPath: e.path, bytes: e.sizeBytes }))
-      }
-    }
-
-    /*
-     * ⚠️ 2026-11（D125）：这里原来先按 subject 反查"审这条 run 的审核 run"，再读它
-     *   最新那份判决，塞进下面响应里的 `review` 一栏。审核 run 与判决一起退场
-     *   ⇒ 那一栏恒为 `null`（见下面）。
-     *
-     *   ⚠️ 那段注释里有一条**真正值得留的排查教训**：判决住在**审核 run** 上，不是
-     *   执行 run 上——按"判决挂在执行 run"去读会量到空数组，于是"传了组却没审"
-     *   这个假象把排查方向带偏了一整轮。**结论落到哪条记录上，是同一条链上最容易
-     *   想当然的一件事**。
-     */
-
-    return {
-      runId,
-      status: run.status,
-      /*
-       * ★ D281：`output` 是**功能数据**（结果摘要）——CLI/MCP 拿它当"这次跑出了什么"。
-       *   `transcript` 仍是流水的全文拼接（那是排查性质的；日志被清掉就为空，如实反映）。
-       */
-      output: await finalTextOf(runId),
-      transcript: texts.join('\n\n'),
-      /**
-       * 让它归属的那条任务（自动建的那条）。调用方拿它能在界面里找到这次跑。
-       */
-      issueId: run.subject.type === 'issue' ? run.subject.id : null,
-      workDir: run.workDir ?? null,
-      sessionId: run.sessionId ?? null,
-      usage: run.usage ?? null,
-      failureReason: run.failureReason ?? null,
-      files,
-      /*
-       * ⚠️ 2026-11（D125）：这里原来是 `review`——最后一次审核的判决摘要
-       *   （`verdictId` / `status` / `conclusion` / `reasonCode` / `findings` /
-       *   `action`）。判决退场 ⇒ 恒为 `null`。
-       */
-      review: null,
-      /** 要实时跟（或 202 之后收口）就用它。 */
-      events: `/api/runs/${runId}/events`,
-    }
-  }
-
     if (req.method === 'POST' && path === '/api/runs') {
       const body = (await readJsonBody(req)) as SubmitRunRequest
       /*
@@ -10896,297 +10713,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const submitted = await submitRunRequest(safeBody, 'api')
       for (const [name, value] of submitted.headers) res.setHeader(name, value)
       sendJson(res, submitted.status, submitted.body)
-      return
-    }
-    // ══════════════════════════════════════════════════════════════════════
-    // ── 一次性任务接口：`POST /api/task` / `GET /api/task/{runId}`（分批第 71 批）──
-    // ══════════════════════════════════════════════════════════════════════
-    //
-    // 一句话：**给一句提示词，跑一次 agent，把结果返回给调用方**。
-    //
-    // 为什么它可以存在（而不违反 §7.4 那条「不提供提交任意 run」）：
-    //   ① 这条面**只能从回环够到**（daemon 只 listen 127.0.0.1 + 上面的 Host 校验），
-    //      而回环上任何本机进程本来就能 `POST /api/runs`——**它没有新增执行能力**，
-    //      新增的只是"好用"。
-    //   ② §7.4 那条边界真正守的是**不给 CLI / MCP**（那两处是 agent 会自己调的东西）。
-    //      所以这两条路由**不进 MCP、不加 CLI 命令**，测试里钉着。
-    //   ③ 输入是**白名单**：身份、环境变量、技能、系统提示、CLI 参数一律不收——
-    //      调用方改不了 agent 的行为，只能说"干什么"。
-    //
-    // ⚠️ 一旦有人把 daemon 挂到隧道/内网穿透上，这个路由就是**远程代码执行**。
-    //    要对外暴露必须先加 token + 单次预算上限，那是另一次决定（D91）。
-    if (req.method === 'POST' && path === '/api/task') {
-      const raw = (await readJsonBody(req)) as unknown
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-        sendJson(res, 400, { error: '请求体必须是一个 JSON 对象', code: 'task_body_invalid' })
-        return
-      }
-      const input = raw as Record<string, unknown>
-
-      // ── 白名单（判据见 `TASK_ALLOWED_KEYS` 的注释）──
-      const unknownKeys = Object.keys(input).filter((k) => !TASK_ALLOWED_KEYS.has(k))
-      if (unknownKeys.length > 0) {
-        sendJson(res, 400, {
-          error:
-            `这个接口不接受这些字段：${unknownKeys.join('、')}。` +
-            `它只接受 ${[...TASK_ALLOWED_KEYS].join('、')}——身份、环境变量、技能、` +
-            `系统提示、CLI 参数都由平台决定，调用方只能说"干什么"，不能说"用谁、怎么跑"。`,
-          code: 'task_field_not_allowed',
-          fields: unknownKeys,
-        })
-        return
-      }
-
-      const prompt = input['prompt']
-      if (typeof prompt !== 'string' || prompt.trim() === '') {
-        sendJson(res, 400, { error: 'prompt 必填，且不能是空白字符串', code: 'task_prompt_missing' })
-        return
-      }
-      if (prompt.length > TASK_PROMPT_MAX_CHARS) {
-        sendJson(res, 400, {
-          error: `prompt 太长了（${prompt.length} 字符，上限 ${TASK_PROMPT_MAX_CHARS}）`,
-          code: 'task_prompt_too_long',
-        })
-        return
-      }
-
-      const workDirInput = input['workDir']
-      if (workDirInput !== undefined) {
-        if (typeof workDirInput !== 'string' || workDirInput.trim() === '') {
-          sendJson(res, 400, { error: 'workDir 必须是字符串（留空就别传这个字段）', code: 'task_workdir_invalid' })
-          return
-        }
-        // 只收绝对路径：相对路径是**相对 daemon 进程的 cwd**，那是使用者的目录，
-        // 不是他以为的那个。要"随便给我一块地"就不传这个字段（D27 自动分配）。
-        if (!isAbsolute(workDirInput)) {
-          sendJson(res, 400, {
-            error: `workDir 必须是绝对路径（收到 ${JSON.stringify(workDirInput)}）。不想指定就别传这个字段，daemon 会分配一间。`,
-            code: 'task_workdir_not_absolute',
-          })
-          return
-        }
-      }
-
-      const agentInput = input['agent']
-      /*
-       * ⚠️ 2026-11（S3）：这里原来还收 `groupId`（"交给某队人执行"，与 `agent` 互斥），
-       *   并对它做两个校验。**组退场** ⇒ 只认 `agent`；带 `groupId` 的请求现在是
-       *   不认识的字段（与其它未知字段同一处置）。
-       *
-       * ⚠️ 下面这条 `agent` 的类型校验**必须留着**：不带它，`{"agent": 123}` 会一路
-       *   走到 `store.getAgentById(123)` 再去猜——那是"接口接受了坏输入、行为上才炸"。
-       */
-      if (agentInput !== undefined && typeof agentInput !== 'string') {
-        sendJson(res, 400, { error: 'agent 必须是字符串 id', code: 'task_agent_invalid' })
-        return
-      }
-
-      const maxTurnsInput = input['maxTurns']
-      if (maxTurnsInput !== undefined) {
-        if (
-          typeof maxTurnsInput !== 'number' ||
-          !Number.isInteger(maxTurnsInput) ||
-          maxTurnsInput < 1 ||
-          maxTurnsInput > TASK_MAX_TURNS_MAX
-        ) {
-          sendJson(res, 400, {
-            error: `maxTurns 必须是 1 到 ${TASK_MAX_TURNS_MAX} 之间的整数`,
-            code: 'task_max_turns_invalid',
-          })
-          return
-        }
-      }
-
-      const waitInput = input['wait']
-      if (waitInput !== undefined) {
-        if (
-          typeof waitInput !== 'number' ||
-          !Number.isFinite(waitInput) ||
-          waitInput < 0 ||
-          waitInput > TASK_WAIT_MAX_SEC
-        ) {
-          sendJson(res, 400, {
-            error: `wait 必须是 0 到 ${TASK_WAIT_MAX_SEC} 之间的秒数（0 = 立刻返回 runId）`,
-            code: 'task_wait_invalid',
-          })
-          return
-        }
-      }
-      const waitSec = typeof waitInput === 'number' ? waitInput : TASK_WAIT_DEFAULT_SEC
-
-      // ── 幂等：同键 ⇒ 同一条 run（连 issue 都不再建）──
-      const rawKey = req.headers['idempotency-key']
-      const idempotencyKey = Array.isArray(rawKey) ? rawKey[0] : rawKey
-      if (idempotencyKey !== undefined && idempotencyKey.trim() === '') {
-        sendJson(res, 400, { error: 'Idempotency-Key 头不能是空白', code: 'task_key_empty' })
-        return
-      }
-      if (idempotencyKey !== undefined && idempotencyKey.length > 200) {
-        sendJson(res, 400, { error: 'Idempotency-Key 太长了（上限 200 字符）', code: 'task_key_too_long' })
-        return
-      }
-      if (idempotencyKey !== undefined) {
-        const derived = taskRunIdFromKey(workspaceId as string, idempotencyKey)
-        const existing = await store.getRun(derived)
-        if (existing !== null) {
-          // ★ 同一个键配**不同的内容** ⇒ 409，而不是把上一次的结果当这一次的给你。
-          //
-          //   这是幂等键最容易出的错法：脚本里把键写死成常量，于是第二次的请求
-          //   拿到第一次的产出、还被告知"成功了"。判据用**派生的任务标题**
-          //   （它就是 prompt 前 60 字的规范化）——弱，但足以挡住这一类。
-          //   任务被删过就跳过这条（那时没有第二份内容可对照）。
-          const existingIssue =
-            existing.subject.type === 'issue' ? await store.getIssue(existing.subject.id as Issue['id']) : null
-          if (existingIssue !== null && existingIssue.title !== taskIssueTitle(prompt)) {
-            sendJson(res, 409, {
-              error:
-                `Idempotency-Key 已经被用在另一次任务上了（run ${derived as string}）。` +
-                `同一个键不能配不同的内容——要么换一个键，要么把键做成随内容变化（比如哈希）。`,
-              code: 'task_key_conflict',
-            })
-            return
-          }
-          const payload = await taskPayloadOf(derived)
-          const settled = isTerminalRunStatus(existing.status)
-          sendJson(res, settled ? 200 : 202, { ...payload, deduplicated: true })
-          return
-        }
-      }
-
-      // ── 归属：自动建一条任务（判据见 D91）──
-      //
-      // 为什么不复用某条已存在的任务：一次 API 调用就是一个独立的一次性任务，
-      // 它需要自己的工作目录（D27 按 subject 分）、自己的历史、自己的删除入口。
-      const now = Date.now()
-      const issue: Issue = {
-        id: ulid(now) as Issue['id'],
-        workspaceId,
-        title: taskIssueTitle(prompt),
-        description: `由 POST /api/task 创建（分批第 71 批）：一次性任务，结果直接返回给调用方。`,
-        status: 'todo',
-        priority: 'none',
-        assignee: null,
-        labels: [],
-        createdAt: now,
-        updatedAt: now,
-        source: null,
-        // ★ D496：这条任务的家当场定下来（与 /api/issues 同一条路）
-        workDir: await issueWorkDirFor(null, now),
-        lastSeenExecuteRunId: null,
-        confirmedExecuteRunId: null,
-        confirmedAt: null,
-      }
-
-      // ── 身份：agent / 默认执行者（⚠️ 2026-11/S3：组退场，`groupId` 那一条没有了）──
-      //
-      // ⚠️ 身份快照（name/instructions）**从库里取**，不接受调用方内联——
-      //    `SubmitRunRequest.agentRef` 本来带着这两项，那是给页面的用法（它手里
-      //    有同一份数据）。让 API 也接受内联，这个接口立刻变成"改写 agent 人格"的入口。
-      let agentRef: SubmitRunRequest['agentRef'] | null = null
-      /*
-       * ⚠️ 2026-11（S3）：这里原来先判"给了 `groupId` ⇒ 按组展开执行者"（含
-       *   `checkGroupShape` 与两个错误码）。组退场 ⇒ 只剩下面两条：点名 `agent`，
-       *   或者用默认执行者。
-       */
-      if (typeof agentInput === 'string') {
-        const agent = await store.getAgentById(agentInput as Agent['id'])
-        if (agent === null) {
-          sendJson(res, 404, { error: `agent 不存在：${agentInput}`, code: 'task_agent_not_found' })
-          return
-        }
-        /*
-         * ⚠️ 2026-11（S4，D127）：这里原来要求 `role === 'executor'`。**角色退场** ⇒
-         *   判据换成"它不能是平台内置岗位"（内置的干平台自己的活）。
-         */
-        // ★ 2026-11（D145）：判据 = 接入点里有没有「派任务」（与默认执行者同一句）。
-        if (!canBeDispatched(agent)) {
-          sendJson(res, 400, {
-            error:
-              `「${agent.name}」不接业务任务——它的接入点里没有「派任务」。` +
-              `换一个自己建的智能体，或改它的 entries。`,
-            code: 'task_agent_not_dispatchable',
-          })
-          return
-        }
-        agentRef = { id: agent.id, name: agent.name, instructions: agent.instructions }
-      } else {
-        // 缺省 = 现有的默认执行者。两条路：工作区设的默认 agent，或唯一的那一个执行者。
-        const workspace = await store.getWorkspace(workspaceId)
-        const preferred =
-          workspace?.defaultAgentId != null
-            ? await store.getAgentById(workspace.defaultAgentId as Agent['id'])
-            : null
-        /*
-         * ⚠️ 2026-11（S4）：这里原来按 `role === 'executor'` 挑默认执行者。角色退场 ⇒
-         *   判据换成"不是平台内置岗位"（用 `builtinKindOf(a) === null` 的等值写法）。
-         */
-        // ★ 2026-11（D161）：与 `PUT /api/agents/default` 同一句话——**任务 + 聊天**都要有
-        const canBeDefault = (a: Agent): boolean => canBeDispatched(a) && canChat(a)
-        const usable =
-          preferred !== null && canBeDefault(preferred)
-            ? preferred
-            : (await store.listAgents(workspaceId)).filter(canBeDefault)[0]
-        if (usable === undefined) {
-          sendJson(res, 400, {
-            error:
-              '没有可用的智能体：工作区里除了平台内置的那几个，一个都没有。' +
-              '先在「智能体」页建一个，或者在这个请求里用 agent 指定一个。',
-            code: 'task_no_executor',
-          })
-          return
-        }
-        agentRef = { id: usable.id, name: usable.name, instructions: usable.instructions }
-      }
-      const runId = (
-        idempotencyKey !== undefined ? taskRunIdFromKey(workspaceId as string, idempotencyKey) : ulid(now)
-      ) as RunId
-
-      // ── 走**同一个**提交流程（组展开、INV-1、审核者、动作白名单、skill 解析都在里面）──
-      const submitBody: SubmitRunRequest = {
-        runId,
-        kind: 'execute',
-        agentRef,
-        subject: { type: 'issue', id: issue.id },
-        prompt,
-        ...(typeof workDirInput === 'string' ? { workDir: workDirInput } : {}),
-        limits: {
-          maxTurns: typeof maxTurnsInput === 'number' ? maxTurnsInput : null,
-          timeoutMs: null,
-        },
-      }
-      // 先落任务、再提交：提交要读 `subject`（工作目录按它分配），而"跑起来了
-      // 却没有归属任务"会造出一条查不到出处的 run。所以顺序反过来，被拒就把任务删掉
-      // ——拒绝的请求不该在任务列表里留下一条空任务。
-      await store.insertIssue(issue)
-      const submitted = await submitRunRequest(submitBody, 'api')
-      if (submitted.status !== 202) {
-        // 组/身份那一套判据在 `submitRunRequest` 里还有一遍（权威）。它拒了就照它的说。
-        await store.deleteIssue(issue.id).catch(() => {})
-        for (const [name, value] of submitted.headers) res.setHeader(name, value)
-        sendJson(res, submitted.status, submitted.body)
-        return
-      }
-
-      await awaitRunTerminal(runId, waitSec)
-      const payload = await taskPayloadOf(runId)
-      // ⚠️ 这里的 status 是从 JSON payload 里取出来的**字符串**（D91 一次性任务接口），
-      //   所以要显式断言成 `RunStatus` 再喂给协议的判定（判定函数收的是协议类型）。
-      const settled = isTerminalRunStatus(String(payload['status']) as RunStatus)
-      sendJson(res, settled ? 200 : 202, settled ? payload : { ...payload, poll: `/api/task/${runId}` })
-      return
-    }
-
-    const taskMatch = /^\/api\/task\/([^/]+)$/.exec(path)
-    if (taskMatch && req.method === 'GET') {
-      const runId = decodeURIComponent(taskMatch[1]!) as RunId
-      const run = await store.getRun(runId)
-      if (run === null) {
-        sendJson(res, 404, { error: `没有这条任务：${runId}`, code: 'task_not_found' })
-        return
-      }
-      const payload = await taskPayloadOf(runId)
-      const settled = isTerminalRunStatus(run.status)
-      sendJson(res, settled ? 200 : 202, settled ? payload : { ...payload, poll: `/api/task/${runId}` })
       return
     }
 
@@ -11568,6 +11094,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 就再也没有人去取消——**一个谁也不认识的订阅者会一直收消息**。
     if (unsubscribed) unsubscribe()
   }
+
+  await handle(TRIGGER_RUNTIME_BOOTSTRAP)
 
   try {
     await startDirectoryRuntimesRef?.()

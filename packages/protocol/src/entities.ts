@@ -911,6 +911,32 @@ export const Assignee = z.object({
 })
 export type Assignee = z.infer<typeof Assignee>
 
+/** 任务最初由什么创建；后续继续执行不会覆盖它。 */
+export const IssueSource = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('schedule'),
+    scheduleId: z.string(),
+    scheduleName: z.string(),
+  }),
+  z.object({
+    kind: z.literal('directory'),
+    triggerId: z.string(),
+    triggerName: z.string(),
+  }),
+  z.object({
+    kind: z.literal('webhook'),
+    triggerId: z.string(),
+    triggerName: z.string(),
+  }),
+  // ★ 2026-11：编排任务（任务 = 编排运行实例；列表按此识别"来自编排"）。
+  z.object({
+    kind: z.literal('workflow'),
+    workflowId: z.string(),
+    workflowName: z.string(),
+  }),
+])
+export type IssueSource = z.infer<typeof IssueSource>
+
 export const Issue = z.object({
   id: IssueId,
   workspaceId: WorkspaceId,
@@ -923,27 +949,14 @@ export const Issue = z.object({
   createdAt: EpochMs,
   updatedAt: EpochMs,
   /**
-   * 来源（2026-11，任务列表分组用）：定时任务触发生成的任务记着「哪个定时任务」，
+   * 来源（2026-11，任务列表分组与任务卡展示用）：记着创建任务的是哪个触发器或编排，
    * 手动创建/其他途径为 null。
    *
    * ⚠️ 老数据（加字段之前落的盘）没有这个键：`default(null)` 让 zod 解析时补
    *    null（store-file 不走 zod，读取路径本来就是 JSON 直读——`source` 缺失 =
-   *    undefined，前端统一按 `source?.kind === 'schedule'` 判断，两种缺法都安全）。
+   *    undefined，前端统一按来源是否为空判断，两种缺法都安全）。
    */
-  source: z
-    .discriminatedUnion('kind', [
-      z.object({
-        kind: z.literal('schedule'),
-        scheduleId: z.string(),
-        scheduleName: z.string(),
-      }),
-      // ★ 2026-11：编排任务（任务 = 编排运行实例；列表按此识别"来自编排"）。
-      z.object({
-        kind: z.literal('workflow'),
-        workflowId: z.string(),
-        workflowName: z.string(),
-      }),
-    ])
+  source: IssueSource
     .nullable()
     .default(null),
   /**
@@ -1737,8 +1750,9 @@ export type InboxItem = z.infer<typeof InboxItem>
  * 排查用的日志——于是"清日志"会连带把功能要的东西清掉：
  *
  *   · `finalText`：任务详情「最后结果」、对话里 agent 的回复、整理记忆的输入、
- *     `/api/tasks/:id/payload` 的 `output` —— 全都是"最后一段非空 text"；
+ *     `GET /api/task-workbench` 的 `preview` —— 全都是"最后一段非空 text"；
  *   · `taskBlock`：起草页「这一轮被交代了什么」里那块 ③ 任务（起草按它显示目的/反馈）。
+ *   · `toolCount`：对话回看的工具次数——不必为了一个计数重扫整份消息流。
  *
  * 写入方**只有一个**：executor 收尾（`#finish`）时从流水里算出这一份落库。
  * 所以它不是"第二份真相"，而是**原件（流水）+ 摘要（结果）**：流水可以随时清，
@@ -1749,6 +1763,8 @@ export const RunOutcome = z.object({
   finalText: z.string().nullable(),
   /** 第一句话里那块 ③ 任务（老记录/没有任务块 ⇒ null）。 */
   taskBlock: z.string().nullable(),
+  /** 这条 run 发出过多少次工具调用；老结果摘要没有这一项时为 null。 */
+  toolCount: z.number().int().nonnegative().nullable(),
   /** 落库时间（排查看：它是哪一次收尾写的）。 */
   savedAt: EpochMs,
 })

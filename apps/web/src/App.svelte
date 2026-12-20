@@ -115,9 +115,20 @@
          它是「任务」页右栏的一个状态（`$creating`），由 `Tasks.svelte` 自己画。
          留着一条 `{#if $view === 'new'}` 的后果是"页面有几个"有两份答案——
          而 `ViewName` 里已经没有它了，写出来是编译错误。 -->
-    {#if $view === 'chat'}
-      <Chat />
-    {:else if $view === 'tasks'}
+    <!--
+      ★ 聊天页常驻：242 轮这种长对话每次切走都销毁、切回来又重建整棵 DOM，
+        正在跑时还要重连日志流，页面会明显卡住。隐藏而不是卸载，保留已渲染的
+        消息、文件树和 RunLog 连接；其他页面仍按视图正常挂载/销毁。
+    -->
+    <div
+      class="view-keepalive"
+      class:is-active={$view === 'chat'}
+      aria-hidden={$view !== 'chat'}
+    >
+      <Chat active={$view === 'chat'} />
+    </div>
+
+    {#if $view === 'tasks'}
       <Tasks />
     {:else if $view === 'agents'}
       <Agents />

@@ -160,6 +160,8 @@ export const tasksText = {
   'tasks.sourceMention': { zh: '评论提及', en: 'Mention' },
   'tasks.sourceChat': { zh: '聊天', en: 'Chat' },
   'tasks.sourceSchedule': { zh: '定时任务', en: 'Schedule' },
+  'tasks.sourceDirectory': { zh: '目录触发', en: 'Directory' },
+  'tasks.sourceWebhook': { zh: 'Webhook', en: 'Webhook' },
   'tasks.sourceWorkflow': { zh: '编排', en: 'Workflow' },
   'tasks.sourceApi': { zh: 'API', en: 'API' },
   'tasks.sourceInternal': { zh: '平台内部', en: 'Internal' },

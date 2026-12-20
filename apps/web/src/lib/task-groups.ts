@@ -1,7 +1,7 @@
 /**
  * 任务列表**分组**（2026-11，使用者立项，demo v3 拍板）。
  *
- * 同一来源的任务一组（定时任务触发按定时任务、编排任务按编排），
+ * 同一来源的任务一组（定时 / 目录 / Webhook 触发器按触发器、编排按编排），
  * 手动创建（无 `source`）一组。
  *
  * 规则（拍板定稿，探针与单测一起钉住）：
@@ -16,7 +16,7 @@
 import type { Issue } from '../lib/api.ts'
 
 export interface TaskGroup<I> {
-  /** 'manual' 或 scheduleId。 */
+  /** 'manual' 或「来源类型:id」。 */
   key: string
   /** 组头显示的名字（手动组由调用方给词条翻译名）。 */
   name: string
@@ -29,28 +29,35 @@ export interface TaskGroup<I> {
 /** 手动组（无来源任务）的 key——不能与任何 scheduleId 冲突的保留字。 */
 export const MANUAL_GROUP_KEY = 'manual'
 
+function groupOfSource(
+  source: Issue['source'] | undefined,
+): { key: string; name: string } | null {
+  if (source === null || source === undefined) return null
+  switch (source.kind) {
+    case 'schedule':
+      return { key: `schedule:${source.scheduleId}`, name: source.scheduleName }
+    case 'directory':
+      return { key: `directory:${source.triggerId}`, name: source.triggerName }
+    case 'webhook':
+      return { key: `webhook:${source.triggerId}`, name: source.triggerName }
+    case 'workflow':
+      return { key: `workflow:${source.workflowId}`, name: source.workflowName }
+    default: {
+      const unreachable: never = source
+      throw new Error(`未知的任务来源：${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 export function groupTasks<I extends { issue: Pick<Issue, 'source' | 'createdAt'> }>(
   staged: ReadonlyArray<I>,
   manualName: string,
 ): TaskGroup<I>[] {
   const byKey = new Map<string, TaskGroup<I>>()
   for (const item of staged) {
-    const src = item.issue.source
-    // ⚠️ `src &&` 而不是 `src?.`：TS 对 `src?.kind === 'schedule'` 不窄化
-    //    （老数据 `source` 缺失 = undefined，`src?.scheduleId` 是 string|undefined）
-    // ★ 2026-11 编排：编排任务也按来源分组（同"定时任务"语义——组头 = 编排名）。
-    const key =
-      src && (src.kind === 'schedule' || src.kind === 'workflow')
-        ? src.kind === 'schedule'
-          ? src.scheduleId
-          : src.workflowId
-        : MANUAL_GROUP_KEY
-    const name =
-      src && (src.kind === 'schedule' || src.kind === 'workflow')
-        ? src.kind === 'schedule'
-          ? src.scheduleName
-          : src.workflowName
-        : manualName
+    const sourceGroup = groupOfSource(item.issue.source)
+    const key = sourceGroup?.key ?? MANUAL_GROUP_KEY
+    const name = sourceGroup?.name ?? manualName
     const g = byKey.get(key)
     if (g) {
       g.items.push(item)

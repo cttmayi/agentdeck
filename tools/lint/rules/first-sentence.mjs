@@ -123,8 +123,8 @@ const rule = {
         if (!isNul) return
         /*
          * 还要两边都是**投递的那两块文本**（`…system` / `…user`）。卡这一步是因为
-         * `${a}\u0000${b}` 也是"哈希分隔符"的通用写法（`taskRunIdFromKey` 用它拼
-         * `workspaceId` 与 `key`）——只按形状判会冤枉它（第一版就把 server.ts 冤枉了）。
+         * `${a}\u0000${b}` 也是"哈希分隔符"、组合键等通用写法——只按形状判会
+         * 冤枉它（第一版就把 server.ts 冤枉了）。
          */
         const operands = node.expressions.map((expr) => sourceCode.getText(expr))
         if (!operands.every((text) => /\.(system|user)\b/.test(text))) return

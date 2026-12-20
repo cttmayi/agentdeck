@@ -220,6 +220,12 @@ export interface Identity {
   drafterSkillName?: string
 }
 
+export type IssueSource =
+  | { kind: 'schedule'; scheduleId: string; scheduleName: string }
+  | { kind: 'directory'; triggerId: string; triggerName: string }
+  | { kind: 'webhook'; triggerId: string; triggerName: string }
+  | { kind: 'workflow'; workflowId: string; workflowName: string }
+
 export interface Issue {
   id: string
   title: string
@@ -229,12 +235,8 @@ export interface Issue {
   labels: string[]
   updatedAt: number
   createdAt: number
-  /** 来源（2026-11，任务列表分组）：定时任务触发的记「哪个定时任务」；编排任务记
-   *  「哪个编排」；手动为 null。 */
-  source:
-    | { kind: 'schedule'; scheduleId: string; scheduleName: string }
-    | { kind: 'workflow'; workflowId: string; workflowName: string }
-    | null
+  /** 来源（2026-11，任务列表分组与任务卡展示）：记创建任务的触发器或编排；手动为 null。 */
+  source: IssueSource | null
   lastSeenExecuteRunId: string | null
   confirmedExecuteRunId: string | null
   confirmedAt: number | null

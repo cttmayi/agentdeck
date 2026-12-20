@@ -63,7 +63,11 @@
   import WorkDirTree from '../components/WorkDirTree.svelte'
   import TaskRunTurn from '../components/TaskRunTurn.svelte'
   import { ChatComposer } from '@agentdeck/ui/components'
-  import { hasRunningExecute, latestRunWithWorkDir } from '../lib/task-run.ts'
+  import {
+    hasRunningExecute,
+    latestRunWithWorkDir,
+    taskWorkbenchSourceKey,
+  } from '../lib/task-run.ts'
   import { createTaskSync, type TaskSync } from '../lib/task-sync.ts'
 
   /**
@@ -565,15 +569,6 @@
     all: $t('tasks.workbenchTimeAll'),
   } as Record<TaskWorkbenchTimeRange, string>
 
-  $: workbenchSourceTexts = {
-    manual: $t('tasks.workbenchSourceManual'),
-    schedule: $t('tasks.sourceSchedule'),
-    workflow: $t('tasks.sourceWorkflow'),
-    api: $t('tasks.sourceApi'),
-    chat: $t('tasks.sourceChat'),
-    mention: $t('tasks.sourceMention'),
-  }
-
   const WORKBENCH_AVATAR_TONES = ['accent', 'good', 'warn', 'review', 'bad', 'neutral'] as const
 
   function workbenchAgentId(task: TaskWorkbenchTask): string | null {
@@ -596,35 +591,6 @@
       hash = (hash * 31 + key.charCodeAt(index)) >>> 0
     }
     return WORKBENCH_AVATAR_TONES[hash % WORKBENCH_AVATAR_TONES.length]!
-  }
-
-  function workbenchSourceLabel(
-    task: TaskWorkbenchTask,
-    labels: {
-      manual: string
-      schedule: string
-      workflow: string
-      api: string
-      chat: string
-      mention: string
-    },
-  ): string {
-    if (task.issue.source?.kind === 'schedule') return labels.schedule
-    if (task.issue.source?.kind === 'workflow') return labels.workflow
-    switch (task.latestExecuteRun?.trigger) {
-      case 'schedule':
-        return labels.schedule
-      case 'workflow':
-        return labels.workflow
-      case 'api':
-        return labels.api
-      case 'chat':
-        return labels.chat
-      case 'mention':
-        return labels.mention
-      default:
-        return labels.manual
-    }
   }
 
   function agentName(id: string | null): string {
@@ -1470,7 +1436,7 @@
                     {#each group.tasks as task (task.issue.id)}
                       {@const agent = workbenchAgentLabel(task)}
                       {@const avatarTone = workbenchAvatarTone(task)}
-                      {@const source = workbenchSourceLabel(task, workbenchSourceTexts)}
+                      {@const source = $t(taskWorkbenchSourceKey(task))}
                       <button
                         type="button"
                         class="workbench-card"

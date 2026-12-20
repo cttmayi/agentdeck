@@ -267,6 +267,53 @@ describe('★★★ D384：定时任务挂编排', () => {
     )
   })
 
+  test('★★★ Webhook 驱动编排：任务来源仍是 Webhook，不会写成定时', async () => {
+    const { workflowId } = await makeWorkflow('Webhook 编排')
+    const created = await postJson('/api/triggers', {
+      name: 'Webhook 编排入口',
+      source: {
+        kind: 'webhook',
+        eventHeader: 'x-event-type',
+        deliveryHeader: 'x-delivery-id',
+        signatureHeader: 'x-hub-signature-256',
+        secretEnv: null,
+      },
+      executorType: 'workflow',
+      executorId: workflowId,
+      taskText: '处理 {{eventType}}',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const trigger = created.body as { id: string; webhookUrl: string }
+    const delivered = await fetch(`${daemon.url}${trigger.webhookUrl}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-event-type': 'build.failed',
+        'x-delivery-id': 'workflow-webhook-delivery-1',
+      },
+      body: JSON.stringify({ message: 'boom' }),
+    })
+    assert.equal(delivered.status, 202)
+
+    type TriggerRecord = { issueId: string | null; runId: string | null }
+    const record = await until<TriggerRecord | null>(
+      async () => {
+        const body = (await json(`/api/triggers/${trigger.id}`)).body as {
+          schedule?: { records?: TriggerRecord[] }
+        }
+        return body.schedule?.records?.find((item) => item.issueId !== null) ?? null
+      },
+      (item) => item !== null,
+    )
+    assert.ok(record?.issueId)
+    const issue = await daemon.store.getIssue(record.issueId as never)
+    assert.deepEqual(issue?.source, {
+      kind: 'webhook',
+      triggerId: trigger.id,
+      triggerName: 'Webhook 编排入口',
+    })
+  })
+
   test('★★ 编排按启动方式新建或复用任务：新任务独立分配目录，延续任务沿用原目录', async () => {
     const { workflowId } = await makeWorkflow('原目录编排')
     /**

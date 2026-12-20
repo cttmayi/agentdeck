@@ -229,6 +229,7 @@ describe('task workbench API', () => {
       await store.writeRunOutcome('run-result' as Run['id'], {
         finalText: '  第一行\n\n第二行   有结果  ',
         taskBlock: null,
+        toolCount: 0,
         savedAt: 300,
       })
       await store.insertRun(

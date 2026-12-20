@@ -1,5 +1,5 @@
 import type { WebTextId } from '@agentdeck/i18n'
-import type { RunMessage, RunSummary } from './api.ts'
+import type { Issue, IssueSource, RunMessage, RunSummary } from './api.ts'
 import { isTerminalRunStatus } from './run-status.ts'
 
 type SourceFields = Pick<RunSummary, 'trigger' | 'inputText'>
@@ -10,6 +10,8 @@ const SOURCE_KEYS: Record<string, WebTextId | null> = {
   mention: 'tasks.sourceMention',
   chat: 'tasks.sourceChat',
   schedule: 'tasks.sourceSchedule',
+  directory: 'tasks.sourceDirectory',
+  webhook: 'tasks.sourceWebhook',
   workflow: 'tasks.sourceWorkflow',
   api: 'tasks.sourceApi',
   internal: 'tasks.sourceInternal',
@@ -17,11 +19,41 @@ const SOURCE_KEYS: Record<string, WebTextId | null> = {
   verdict_action: 'tasks.sourceVerdictAction',
 }
 
+const ISSUE_SOURCE_KEYS: Record<IssueSource['kind'], WebTextId> = {
+  schedule: 'tasks.sourceSchedule',
+  directory: 'tasks.sourceDirectory',
+  webhook: 'tasks.sourceWebhook',
+  workflow: 'tasks.sourceWorkflow',
+}
+
+function triggerSourceKey(trigger: string | undefined): WebTextId | null {
+  if (trigger === undefined) return null
+  if (!Object.prototype.hasOwnProperty.call(SOURCE_KEYS, trigger)) return 'tasks.sourceUnknown'
+  return SOURCE_KEYS[trigger] ?? null
+}
+
+export function taskIssueSourceKey(
+  source: IssueSource | null | undefined,
+): WebTextId | null {
+  return source === null || source === undefined ? null : ISSUE_SOURCE_KEYS[source.kind]
+}
+
+export function taskWorkbenchSourceKey(task: {
+  issue: Pick<Issue, 'source'>
+  latestExecuteRun: Pick<RunSummary, 'trigger'> | null
+}): WebTextId {
+  const issueKey = taskIssueSourceKey(task.issue.source)
+  if (issueKey !== null) return issueKey
+  const triggerKey = triggerSourceKey(task.latestExecuteRun?.trigger)
+  return triggerKey === null || triggerKey === 'tasks.sourceUnknown'
+    ? 'tasks.workbenchSourceManual'
+    : triggerKey
+}
+
 export function taskRunSourceKey(run: SourceFields): WebTextId | null {
   if (run.inputText === undefined) return 'tasks.sourceUnknown'
   if (run.trigger === undefined) return 'tasks.sourceUnknown'
-  if (!Object.prototype.hasOwnProperty.call(SOURCE_KEYS, run.trigger)) return 'tasks.sourceUnknown'
-  return SOURCE_KEYS[run.trigger] ?? null
+  return triggerSourceKey(run.trigger)
 }
 
 export function taskRunDurationMs(run: DurationFields): number | null {

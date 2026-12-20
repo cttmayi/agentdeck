@@ -69,6 +69,15 @@ export function lastTextOf(
   return last
 }
 
+/** 一条 run 的工具调用次数——过程统计，随结果摘要落库，查看历史时不再扫完整流水。 */
+export function toolCountOf(messages: Array<{ type: string }>): number {
+  let count = 0
+  for (const message of messages) {
+    if (message.type === 'tool_use') count += 1
+  }
+  return count
+}
+
 /**
  * ★ D281：这条 run 被交代的 **③ 任务**（第一句话里那一块）。
  *

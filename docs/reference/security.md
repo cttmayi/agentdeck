@@ -28,12 +28,11 @@
 | 6 | **FileViewer 读写分离的路径边界**：读取由 `resolveReadablePath` 按 daemon 的 OS 用户权限放开本机路径；写入由 `writeScopeFile` 只收 scope 内相对路径，并在 `realpath` 后夹回 scope，`canWrite` 也只由 daemon 下发 | **写入**越界：`..`、绝对路径、软链父目录与软链目标逃逸；前端不能自行把 scope 外文件变成可写 | 工作目录外文件的**读取**（D544 明确允许）；OS 用户本来就无权读的文件；绕过 HTTP 直接改盘的其他进程 | `apps/daemon/src/workdir-files.ts`、`apps/daemon/src/fs-scope.ts`；`apps/daemon/src/fs-scope-file.test.ts` |
 | 7 | **请求体上限**（8 MB） | 打爆内存的巨型请求 | —— | `apps/daemon/src/server.ts` 的 `MAX_BODY_BYTES` |
 | 8 | **argv 脱敏**（令牌类参数写审计前替换成 `***`） | 审计文件里落明文密钥 | argv 里的**非**令牌类敏感内容（路径、提示词原文就是会记的） | `packages/domain/src/audit/record.ts` 的 `redactArgv` |
-| 9 | **一次性任务接口 `POST /api/task` 的收口**：只从回环够到 + 输入是白名单（身份 / env / 技能 / 系统提示 / CLI 参数一律不收）+ **不进 MCP、不加 CLI 命令** | 它**没有新增执行能力**（回环上任何本机进程本来就能 `POST /api/runs`），新增的只是"好用" | 一旦挂上隧道/内网穿透，它**就是远程代码执行**（要对外必须先加 token + 单次预算上限，那是另一次决定） | `apps/daemon/src/server.ts` 的 `/api/task` 段注释 |
-| 10 | **任务隔离 hook**（claude runtime）：受管 `CLAUDE_CONFIG_DIR` 里的 `settings.json` 写 `hooks`，工具执行前跑 `pre-tool-use.py`，目标路径在工作目录之外就 **deny** | **意外越界**：agent 自己"多走一步"、改到工作目录外面的东西。结构化工具全拦，Bash 按**命令文本**拦明显的 `..` / `~` / 外部绝对路径 | 铁了心要逃逸的对手（换一种写法、自己写个脚本跑）；**并且 codex runtime 没有这套 hook** | `apps/daemon/src/run-hooks/pre-tool-use.py`、`apps/daemon/src/run-hooks/claude-config.ts` |
-| 11 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
-| 12 | **可选沙箱 `--sandbox workdir-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
-| 13 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
-| 14 | **远端侧**：必须 HTTPS、登录用 token、**CORS 收窄到回环来源**（解析后的 hostname 全等，防 `127.0.0.1.evil.com`）、**先认证再判路由**（未登录访问未知端点 401 而非 404）、非回环来源触发同步与改目录一律 **403** | 跨源调用远端、端点探测 | 远端服务方本身（见 §4 的信任边界） | `apps/remote/src/server.ts` |
+| 9 | **任务隔离 hook**（claude runtime）：受管 `CLAUDE_CONFIG_DIR` 里的 `settings.json` 写 `hooks`，工具执行前跑 `pre-tool-use.py`，目标路径在工作目录之外就 **deny** | **意外越界**：agent 自己"多走一步"、改到工作目录外面的东西。结构化工具全拦，Bash 按**命令文本**拦明显的 `..` / `~` / 外部绝对路径 | 铁了心要逃逸的对手（换一种写法、自己写个脚本跑）；**并且 codex runtime 没有这套 hook** | `apps/daemon/src/run-hooks/pre-tool-use.py`、`apps/daemon/src/run-hooks/claude-config.ts` |
+| 10 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
+| 11 | **可选沙箱 `--sandbox workdir-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
+| 12 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
+| 13 | **远端侧**：必须 HTTPS、登录用 token、**CORS 收窄到回环来源**（解析后的 hostname 全等，防 `127.0.0.1.evil.com`）、**先认证再判路由**（未登录访问未知端点 401 而非 404）、非回环来源触发同步与改目录一律 **403** | 跨源调用远端、端点探测 | 远端服务方本身（见 §4 的信任边界） | `apps/remote/src/server.ts` |
 
 ---
 
@@ -88,9 +87,9 @@
 
 **一旦暴露到回环之外，这些就是远程代码执行**
 
-`POST /api/task`（一句话跑一次 agent）与 `POST /api/runs`（接受任意 `workDir` 并 spawn 子进程）
-在回环上是"本机进程本来就能做的事"，一旦经**隧道 / 内网穿透 / 反向代理**暴露出去，它们就是
-**任意代码执行**。要对外暴露，先加 token 与单次预算上限——那是另一次决定（D91）。
+`POST /api/runs`（接受任意 `workDir` 并 spawn 子进程）在回环上是"本机进程本来就能做的事"，
+一旦经**隧道 / 内网穿透 / 反向代理**暴露出去，它就是**任意代码执行**。要对外暴露，先加 token
+与单次预算上限——那是另一次决定。
 
 **同源之后的残余风险（如实写）**
 
@@ -159,7 +158,6 @@
 | 任务隔离 hook | `apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}` | `apps/daemon/src/run-hooks/*.test.ts` |
 | 允许/不允许的出网主机 | `packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`） | `packages/skill-source/src/*.test.ts` |
 | CLI / MCP 不开放执行入口 | `apps/cli/src/commands.ts`、`apps/mcp/src/server.ts` | `apps/cli/src/cli.test.ts`、`apps/mcp/src/server.test.ts` |
-| `/api/task` 的收口 | `apps/daemon/src/server.ts` | `apps/daemon/src/task-api.test.ts` |
 | 远端来源与 403 | `apps/remote/src/server.ts` | `apps/remote/src/server.test.ts` |
 | 这份文档本身 | — | `tests/doc-security.test.ts`：路径都在、CSP 字面量、"如实披露"那三句不能少 |
 

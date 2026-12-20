@@ -106,6 +106,9 @@
     startConversation,
   } from '../lib/stores.ts'
 
+  /** 当前是否展示在用户面前。App 让聊天页常驻，隐藏时保留状态但停止页面级副作用。 */
+  export let active = true
+
   /**
    * 聊天 —— 闭环的**旁路**。
    *
@@ -176,6 +179,7 @@
 
   async function markActiveConversationSeen(): Promise<void> {
     if (
+      !active ||
       streamEl === null ||
       !stickToBottom ||
       document.visibilityState !== 'visible' ||
@@ -203,12 +207,13 @@
   }
 
   function onChatWindowFocus(): void {
+    if (!active) return
     void refreshConversationList()
     void markActiveConversationSeen()
   }
 
   function onChatVisibilityChange(): void {
-    if (document.visibilityState !== 'visible') return
+    if (!active || document.visibilityState !== 'visible') return
     void refreshConversationList()
     void markActiveConversationSeen()
   }
@@ -797,10 +802,11 @@
   let stickConversation: string | null = null
   let streamWatchersBound = false
   let streamWatchersOff: (() => void) | null = null
+  let refreshWhenVisible = false
 
   function onStreamScroll(): void {
     const el = streamEl
-    if (el === null) return
+    if (!active || el === null) return
     stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
     if (stickToBottom) void markActiveConversationSeen()
   }
@@ -826,7 +832,7 @@
   $: if (streamEl !== null && !streamWatchersBound) {
     streamWatchersBound = true
     const followIfStuck = (): void => {
-      if (stickToBottom) scrollStreamToBottom()
+      if (active && stickToBottom) scrollStreamToBottom()
     }
     const observer = new MutationObserver(followIfStuck)
     observer.observe(streamEl, { childList: true, subtree: true, characterData: true })
@@ -848,6 +854,18 @@
     stickConversation = $activeConversationId ?? null
     stickToBottom = true
   }
+
+  /** 隐藏期间浏览器会把尺寸收成 0；重新显示后按原来的贴底意图恢复位置。 */
+  async function resumeVisibleChat(): Promise<void> {
+    if (refreshWhenVisible) {
+      refreshWhenVisible = false
+      filesTick += 1
+      await refresh()
+    }
+    await tick()
+    if (active && stickToBottom) scrollStreamToBottom()
+  }
+  $: if (active) void resumeVisibleChat()
 
   /*
    * ★★ D327（使用者："都改成卡片，不再在对话顶栏"）：`wfAdopting` / `wfAdoptErrors` /
@@ -1326,11 +1344,13 @@
         : 'tab'
       : 'none'
 
-  onMount(() => {
-    window.addEventListener('focus', onChatWindowFocus)
-    document.addEventListener('visibilitychange', onChatVisibilityChange)
-    /* 右栏收/展是显示偏好：记着上次的（与主题、栏宽同一个口径）。 */
-    filesRailOpen = readFilesRail()
+  let chatMounted = false
+  let chatInitialized = false
+
+  /** 首次真正进入聊天页时才装载对话；常驻但隐藏时不能抢着加载长历史。 */
+  function initializeChat(): void {
+    if (!chatMounted || !active || chatInitialized) return
+    chatInitialized = true
     /*
      * ★ 2026-11（D135）：带着"跟某个内置生成者聊"的意图进来的（编排页「AI 生成…」）
      *   ⇒ **直接进起草态**，别再打开上一轮那个对话。
@@ -1362,7 +1382,18 @@
         startDrafting()
       }
     })()
+  }
+
+  onMount(() => {
+    window.addEventListener('focus', onChatWindowFocus)
+    document.addEventListener('visibilitychange', onChatVisibilityChange)
+    /* 右栏收/展是显示偏好：记着上次的（与主题、栏宽同一个口径）。 */
+    filesRailOpen = readFilesRail()
+    chatMounted = true
+    initializeChat()
   })
+
+  $: if (chatMounted && active) initializeChat()
 
   /**
    * ★★ D220：**建出这条 item，不发第一句**。
@@ -1443,7 +1474,7 @@
    *
    * ⚠️ 卸载时收回来（登记里存的是抓着这一页状态的闭包）。
    */
-  $: setPageActions('chat', [
+  $: if (active) setPageActions('chat', [
     /**
      * ★★ D214：起草时顶栏那颗**禁用**（原来是"整颗拿掉"）。
      * 拿掉的代价是**顶栏格子会挪位**，而且与另外四个页面（任务 / 智能体 / 定时任务 / 编排）
@@ -2657,8 +2688,12 @@
                   runId={turn.runId}
                   onterminal={() => {
                     // 一轮跑完顺手把目录那一栏重取一次：它这一轮多半写了点什么
-                    filesTick += 1
-                    void refresh()
+                    if (active) {
+                      filesTick += 1
+                      void refresh()
+                    } else {
+                      refreshWhenVisible = true
+                    }
                   }}
                 />
               {:else}

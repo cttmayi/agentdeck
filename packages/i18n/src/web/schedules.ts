@@ -36,6 +36,7 @@ export const schedulesText = {
   'schedules.confirmDelete': { zh: '删除这个触发器？', en: 'Delete this trigger?' },
   'schedules.triggerNow': { zh: '立即触发', en: 'Trigger now' },
   'schedules.checkNow': { zh: '立即检查', en: 'Check now' },
+  'schedules.testTriggerNow': { zh: '本地测试触发', en: 'Test locally' },
   'schedules.sourceSchedule': { zh: '定时', en: 'Schedule' },
   'schedules.sourceDirectory': { zh: '目录', en: 'Directory' },
   'schedules.sourceWebhook': { zh: 'Hook', en: 'Hook' },
@@ -119,6 +120,64 @@ export const schedulesText = {
   'schedules.webhookSecretEnv': { zh: '签名密钥环境变量', en: 'Secret environment variable' },
   'schedules.webhookSecretPlaceholder': { zh: '留空则不验签', en: 'Leave empty to skip signatures' },
   'schedules.webhookUrl': { zh: '接收地址', en: 'Endpoint' },
+  'schedules.webhookGuideTitle': { zh: '触发代码', en: 'Trigger from code' },
+  'schedules.webhookGuideReady': { zh: '可接收请求', en: 'Ready for requests' },
+  'schedules.webhookGuideIntro': {
+    zh: '向接收地址发送 POST 请求即可触发一次任务。下面三种脚本已带入当前请求头配置，可直接复制或下载。',
+    en: 'Send a POST request to the endpoint to trigger a task. The three scripts below include the current header settings and can be copied or downloaded.',
+  },
+  'schedules.webhookGuidePausedHint': {
+    zh: '触发器已停用；现在运行脚本会收到 404。启用后才能触发任务。',
+    en: 'This trigger is paused; the scripts will receive 404. Enable the trigger before sending requests.',
+  },
+  'schedules.webhookGuideEndpoint': { zh: '接收地址', en: 'Endpoint' },
+  'schedules.webhookGuideCopyEndpoint': { zh: '复制地址', en: 'Copy endpoint' },
+  'schedules.webhookGuideCopyCode': { zh: '复制', en: 'Copy' },
+  'schedules.webhookGuideDownload': { zh: '下载', en: 'Download' },
+  'schedules.webhookGuideCopyFailed': {
+    zh: '复制失败，请手动选择内容',
+    en: 'Copy failed; select the content manually',
+  },
+  'schedules.webhookGuideDownloadFailed': {
+    zh: '下载失败，请复制代码后保存',
+    en: 'Download failed; copy the code and save it manually',
+  },
+  'schedules.webhookGuideRunNote': {
+    zh: '运行脚本会产生一次真实触发。',
+    en: 'Running a script creates a real trigger event.',
+  },
+  'schedules.webhookGuideSecretNote': {
+    zh: '脚本从环境变量 {env} 读取签名密钥；密钥不会写进文件。',
+    en: 'The scripts read the signing secret from environment variable {env}; the secret is never written to the file.',
+  },
+  'schedules.webhookGuideNoSecretNote': {
+    zh: '当前未配置签名校验。',
+    en: 'Signature verification is not configured.',
+  },
+  'schedules.webhookGuideHeaders': { zh: '请求头与签名', en: 'Headers and signature' },
+  'schedules.webhookGuideEventHeaderNote': {
+    zh: '{header} 指定事件类型；没有时依次读取请求体 type、action，最后使用 webhook.received。',
+    en: '{header} sets the event type. If absent, type and then action are read from the body, followed by webhook.received.',
+  },
+  'schedules.webhookGuideDeliveryHeaderNote': {
+    zh: '{header} 用于投递去重；没有时读取请求体 id，再按请求体内容生成。',
+    en: '{header} deduplicates deliveries. If absent, id is read from the body; otherwise a body hash is used.',
+  },
+  'schedules.webhookGuideSignatureHeaderNote': {
+    zh: '{header} 使用 sha256=...，值为原始请求体的 HMAC-SHA256。',
+    en: '{header} uses sha256=... with the HMAC-SHA256 digest of the raw request body.',
+  },
+  'schedules.webhookGuideBodyVars': {
+    zh: '请求体字段会合并到模板变量。例如请求体里的 {field} 字段可写成 {expression}。',
+    en: 'Request body fields become template variables. For example, put {field} in the body and reference it as {expression}.',
+  },
+  'schedules.webhookGuideResponses': { zh: '常见响应', en: 'Common responses' },
+  'schedules.webhookGuideResponseAccepted': { zh: '已接收并排队', en: 'Accepted and queued' },
+  'schedules.webhookGuideResponseDuplicate': { zh: '重复投递，未重复执行', en: 'Duplicate delivery; not run again' },
+  'schedules.webhookGuideResponseInvalid': { zh: '请求体不是 JSON 对象', en: 'Request body is not a JSON object' },
+  'schedules.webhookGuideResponseUnauthorized': { zh: '签名校验失败', en: 'Signature verification failed' },
+  'schedules.webhookGuideResponseNotFound': { zh: '触发器不存在或已停用', en: 'Trigger not found or paused' },
+  'schedules.webhookGuideResponseSecretUnavailable': { zh: '签名环境变量未设置', en: 'Signing environment variable is not set' },
   'schedules.collectorMode': { zh: '到点后', en: 'After trigger' },
   'schedules.collectorModeHint': {
     zh: '直接触发任务，或先运行脚本采集标准事件。',

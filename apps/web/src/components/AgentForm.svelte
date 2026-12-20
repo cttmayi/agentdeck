@@ -42,7 +42,6 @@
   import PromptField from './PromptField.svelte'
   import DirSection from './DirSection.svelte'
   import ChatMemoryTidy from './ChatMemoryTidy.svelte'
-  import AgentTaskApiGuide from './AgentTaskApiGuide.svelte'
   import EntityId from './EntityId.svelte'
   import FileViewer from './FileViewer.svelte'
   import { previewAgentMemoryPrompt, saveMemories } from '../lib/memory.ts'
@@ -2146,10 +2145,6 @@
 
   <!-- 主操作在底部（与组页同款）：保存 / 删除 / 取消 -->
 </form>
-
-{#if !isNew && !isWf}
-  <AgentTaskApiGuide {agent} />
-{/if}
 
 <!--
   ★ 分批第 240 批：「预览第一句话」抽屉（**只读**）。

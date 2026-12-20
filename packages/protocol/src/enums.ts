@@ -42,6 +42,8 @@ export const RunTrigger = z.enum([
   'mention', // 评论里 @
   'chat', // 对话
   'schedule', // 定时
+  'directory', // 目录触发
+  'webhook', // Webhook 触发
   'workflow', // 编排节点
   'api', // 外部 HTTP 接口
   'internal', // 平台内部的整理 / 维护任务
