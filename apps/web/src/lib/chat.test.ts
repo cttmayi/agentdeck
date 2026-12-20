@@ -7,8 +7,10 @@ import {
   canChatAgent,
   conversationListStatus,
   executorChoices,
+  hasEarlierChatTurns,
   isTurnRunning,
   latestTerminalTurnId,
+  mergeChatTurns,
   skillsHeldBackByDaemon,
   stripMemoryPrefix,
   type DraftPick,
@@ -83,6 +85,29 @@ describe('聊天的纯逻辑', () => {
       ]),
       'same-seq-second',
     )
+  })
+
+  test('分段轮次按 id 去重并按 seq 合并，刷新拿到的新内容覆盖旧内容', () => {
+    const turn = (id: string, seq: number, userText: string) => ({ id, seq, userText })
+    const merged = mergeChatTurns(
+      [turn('t4', 4, '旧'), turn('t2', 2, '二')],
+      [turn('t3', 3, '三'), turn('t4', 4, '新'), turn('t2', 2, '二')],
+    )
+    assert.deepEqual(
+      merged.map((item) => [item.id, item.userText]),
+      [
+        ['t2', '二'],
+        ['t3', '三'],
+        ['t4', '新'],
+      ],
+    )
+  })
+
+  test('是否还有更早轮次以合并后的数量为准，兼容旧 daemon', () => {
+    assert.equal(hasEarlierChatTurns(30, 242, true), true)
+    assert.equal(hasEarlierChatTurns(242, 242, true), false)
+    assert.equal(hasEarlierChatTurns(10, undefined, true), true)
+    assert.equal(hasEarlierChatTurns(10, undefined, undefined), false)
   })
 
 })

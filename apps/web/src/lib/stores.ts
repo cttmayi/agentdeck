@@ -32,7 +32,7 @@ import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 // ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
 import type { SlashCommandInfo } from './slash.ts'
 import { createRemoteResource, type RemoteLoadResult } from './remote-resource.ts'
-import { latestTerminalTurnId } from './chat.ts'
+import { hasEarlierChatTurns, latestTerminalTurnId, mergeChatTurns } from './chat.ts'
 
 /**
  * 全局状态。
@@ -149,6 +149,10 @@ export async function loadWorkbench(): Promise<RemoteLoadResult> {
 export interface ChatDetail {
   conversation: Conversation
   turns: ChatTurnView[]
+  /** 当前已加载列表前面是否还有轮次；旧 daemon 不返回此字段。 */
+  hasEarlier?: boolean
+  /** 这个对话共有多少轮；列表里的 turnCount 仍代表服务端保存的总轮数。 */
+  totalTurns?: number
   workDir: string | null
   /**
    * ★ 2026-11（D255）：聊天工作目录里的**候选编排**（`workflow-draft/<名字>/`）＋ 预检结果。
@@ -439,23 +443,128 @@ export function markConversationSeen(id: string, turnId: string): Promise<void> 
   return request
 }
 
-/** 打开一个对话：拉回看数据。返回拉到的那份，方便调用方直接判断。 */
+const CHAT_TURN_PAGE_SIZE = 30
+
+let openConversationRequest = 0
+let earlierConversationRequest = 0
+
+function conversationDetailUrl(id: string, beforeSeq?: number): string {
+  const search = new URLSearchParams({ limit: String(CHAT_TURN_PAGE_SIZE) })
+  if (beforeSeq !== undefined) search.set('beforeSeq', String(beforeSeq))
+  return `/api/conversations/${encodeURIComponent(id)}?${search.toString()}`
+}
+
+function normalizeChatDetail(detail: ChatDetail): ChatDetail {
+  const turns = mergeChatTurns([], detail.turns)
+  return {
+    ...detail,
+    turns,
+    totalTurns: detail.totalTurns ?? turns.length,
+    hasEarlier: hasEarlierChatTurns(turns.length, detail.totalTurns, detail.hasEarlier),
+  }
+}
+
+/** 打开一个对话：只拉最近一页回看数据。 */
 export async function openConversation(id: string): Promise<ChatDetail | null> {
-  loading.update((l) => ({ ...l, chatDetail: true }))
-  loadError.update((e) => ({ ...e, chatDetail: '' }))
+  const request = ++openConversationRequest
+  earlierConversationRequest += 1
+  loading.update((l) => ({ ...l, chatDetail: true, chatEarlier: false }))
+  loadError.update((e) => ({ ...e, chatDetail: '', chatEarlier: '' }))
   try {
-    const detail = await api<ChatDetail>(`/api/conversations/${id}`)
+    const detail = normalizeChatDetail(await api<ChatDetail>(conversationDetailUrl(id)))
+    if (request !== openConversationRequest) return null
     chatDetail.set(detail)
     activeConversationId.set(id)
     return detail
   } catch (err) {
-    loadError.update((e) => ({
-      ...e,
-      chatDetail: err instanceof Error ? err.message : String(err),
-    }))
+    if (request === openConversationRequest) {
+      loadError.update((e) => ({
+        ...e,
+        chatDetail: err instanceof Error ? err.message : String(err),
+      }))
+    }
     return null
   } finally {
-    loading.update((l) => ({ ...l, chatDetail: false }))
+    if (request === openConversationRequest) {
+      loading.update((l) => ({ ...l, chatDetail: false }))
+    }
+  }
+}
+
+/** 刷新最新一页，但保留已经展开的早期轮次。 */
+export async function refreshConversation(id: string): Promise<ChatDetail | null> {
+  if (get(chatDetail)?.conversation.id !== id) return openConversation(id)
+  loadError.update((e) => ({ ...e, chatDetail: '' }))
+  try {
+    const page = normalizeChatDetail(await api<ChatDetail>(conversationDetailUrl(id)))
+    if (get(activeConversationId) !== id || get(chatDetail)?.conversation.id !== id) return null
+    chatDetail.update((current) => {
+      if (current?.conversation.id !== id) return current
+      const turns = mergeChatTurns(current.turns, page.turns)
+      return {
+        ...current,
+        ...page,
+        turns,
+        totalTurns: page.totalTurns ?? turns.length,
+        hasEarlier: hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier),
+      }
+    })
+    return get(chatDetail)
+  } catch (err) {
+    if (get(activeConversationId) === id) {
+      loadError.update((e) => ({
+        ...e,
+        chatDetail: err instanceof Error ? err.message : String(err),
+      }))
+    }
+    return null
+  }
+}
+
+/** 按当前最早一轮的 seq 向前再取一页，并合并进当前对话。 */
+export async function loadEarlierConversation(id: string, beforeSeq: number): Promise<boolean> {
+  const current = get(chatDetail)
+  if (
+    current?.conversation.id !== id ||
+    get(activeConversationId) !== id ||
+    !Number.isSafeInteger(beforeSeq) ||
+    beforeSeq < 1
+  ) {
+    return false
+  }
+  const request = ++earlierConversationRequest
+  loading.update((l) => ({ ...l, chatEarlier: true }))
+  loadError.update((e) => ({ ...e, chatEarlier: '' }))
+  try {
+    const page = normalizeChatDetail(
+      await api<ChatDetail>(conversationDetailUrl(id, beforeSeq)),
+    )
+    if (request !== earlierConversationRequest || get(activeConversationId) !== id) return false
+    let applied = false
+    chatDetail.update((latest) => {
+      if (latest?.conversation.id !== id) return latest
+      const turns = mergeChatTurns(latest.turns, page.turns)
+      applied = true
+      return {
+        ...latest,
+        turns,
+        totalTurns: page.totalTurns ?? turns.length,
+        hasEarlier: hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier),
+      }
+    })
+    return applied
+  } catch (err) {
+    if (request === earlierConversationRequest && get(activeConversationId) === id) {
+      loadError.update((e) => ({
+        ...e,
+        chatEarlier: err instanceof Error ? err.message : String(err),
+      }))
+    }
+    return false
+  } finally {
+    if (request === earlierConversationRequest) {
+      loading.update((l) => ({ ...l, chatEarlier: false }))
+    }
   }
 }
 
@@ -584,7 +693,7 @@ export async function expandSlashTurn(
 export async function renameConversation(id: string, title: string): Promise<void> {
   await api(`/api/conversations/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
   await loadConversations()
-  if (get(activeConversationId) === id) await openConversation(id)
+  if (get(activeConversationId) === id) await refreshConversation(id)
 }
 
 /**

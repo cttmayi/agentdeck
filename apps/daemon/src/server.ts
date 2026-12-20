@@ -249,6 +249,7 @@ import {
 } from './attachments.ts'
 import { lastTextOf, taskBlockOf } from './run-text.ts'
 import { readChatTurnSummary } from './chat-turn-summary.ts'
+import { parseChatTurnPageQuery, selectChatTurnPage } from './chat-turn-page.ts'
 import { diffFileSets } from './text-diff.ts'
 import { removeWorkDirOrphans, scanWorkDirOrphans } from './workdir-orphans.ts'
 import {
@@ -8569,7 +8570,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
       if (req.method === 'GET') {
         /**
-         * 回看一个对话：把每一轮连同**那一条 run 的结果**一起给出去。
+         * 回看一个对话的一页：把轮次连同**那一条 run 的结果**一起给出去。
          *
          * ══════════════════════════════════════════════════════════════════
          * 为什么由服务端拼，而不是让页面自己一轮一轮去拉
@@ -8586,8 +8587,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 这里只拼**回看需要的那几样**（最后一段正文、状态、工具次数），
          * 不把 messages 整份塞进来：那是流式的活，界面在看"正在跑的那一轮"时
          * 走的是 SSE（与任务详情页同一套）。
+         *
+         * 不带 `limit` 仍按旧接口返回全部；带 `limit` 时先切页，再只读这一页的
+         * run 摘要，避免一打开长对话就把全部历史重新拼一遍。
          */
-        const turns = await store.listChatTurns(id)
+        const pageQuery = parseChatTurnPageQuery(url.searchParams)
+        if (!pageQuery.ok) {
+          sendJson(res, 400, { error: pageQuery.error, code: 'chat_turn_page_invalid' })
+          return
+        }
+        const allTurns = await store.listChatTurns(id)
+        const page = selectChatTurnPage(allTurns, pageQuery.value)
+        const turns = page.turns
         const view = []
         let lastRun: Run | null = null
         for (const turn of turns) {
@@ -8609,7 +8620,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             continue
           }
           const run = await store.getRun(turn.runId)
-          lastRun = run
+          if (run !== null) lastRun = run
           const { output, toolCount } = await readChatTurnSummary(store, turn.runId)
           view.push({
             ...turn,
@@ -8621,6 +8632,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             durationMs:
               run?.startedAt && run.finishedAt ? run.finishedAt - run.startedAt : null,
           })
+        }
+        if (lastRun === null) {
+          const lastTurnWithRun = await store.lastChatTurnWithRun(id)
+          lastRun = lastTurnWithRun?.runId ? await store.getRun(lastTurnWithRun.runId) : null
         }
         /**
          * 这个对话**实际**在哪个目录里跑。
@@ -8668,6 +8683,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 200, {
           conversation,
           turns: view,
+          hasEarlier: page.hasEarlier,
+          totalTurns: page.totalTurns,
           workDir: conversation.workDir ?? lastRun?.workDir ?? null,
           agentCandidates: agentCandidates.map(agentCandidateView),
           workflowCandidates,

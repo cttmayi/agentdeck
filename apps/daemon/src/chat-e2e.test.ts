@@ -462,3 +462,59 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.match(sent, /写一份关于依赖漏洞的报告/, '任务正文要在（③ 走用户消息）')
   })
 })
+
+describe('GET /api/conversations/:id：轮次分页', () => {
+  test('最近一页、向前翻页与旧的全量读取都返回正确边界', async () => {
+    const created = await postJson('/api/conversations', { agentId, text: '' })
+    assert.equal(created.status, 201)
+    const conversation = (created.body as {
+      conversation: { id: string; workspaceId: string }
+    }).conversation
+    for (let seq = 1; seq <= 70; seq += 1) {
+      await daemon.store.insertChatTurn({
+        id: `${conversation.id}-turn-${seq}` as never,
+        workspaceId: conversation.workspaceId as never,
+        conversationId: conversation.id as never,
+        seq,
+        userText: `第 ${seq} 轮`,
+        runId: null,
+        createdAt: seq,
+        error: null,
+      })
+    }
+
+    type Page = {
+      turns: Array<{ seq: number }>
+      hasEarlier: boolean
+      totalTurns: number
+    }
+    const latest = await json(`/api/conversations/${conversation.id}?limit=30`)
+    assert.equal(latest.status, 200)
+    const latestPage = latest.body as Page
+    assert.deepEqual(latestPage.turns.map((turn) => turn.seq), Array.from({ length: 30 }, (_, i) => i + 41))
+    assert.equal(latestPage.hasEarlier, true)
+    assert.equal(latestPage.totalTurns, 70)
+
+    const earlier = await json(
+      `/api/conversations/${conversation.id}?limit=30&beforeSeq=${latestPage.turns[0]!.seq}`,
+    )
+    const earlierPage = earlier.body as Page
+    assert.deepEqual(earlierPage.turns.map((turn) => turn.seq), Array.from({ length: 30 }, (_, i) => i + 11))
+    assert.equal(earlierPage.hasEarlier, true)
+
+    const oldest = await json(
+      `/api/conversations/${conversation.id}?limit=30&beforeSeq=${earlierPage.turns[0]!.seq}`,
+    )
+    const oldestPage = oldest.body as Page
+    assert.deepEqual(oldestPage.turns.map((turn) => turn.seq), Array.from({ length: 10 }, (_, i) => i + 1))
+    assert.equal(oldestPage.hasEarlier, false)
+
+    const all = await json(`/api/conversations/${conversation.id}`)
+    const allPage = all.body as Page
+    assert.equal(allPage.turns.length, 70)
+    assert.equal(allPage.hasEarlier, false)
+
+    const invalid = await json(`/api/conversations/${conversation.id}?limit=0`)
+    assert.equal(invalid.status, 400)
+  })
+})

@@ -645,6 +645,8 @@ export const chatText = {
     en: 'A turn is still running, so nothing was sent — the text is in the box',
   },
   'chat.noOutput': { zh: '这一轮没有文字产出。', en: 'This turn produced no text.' },
+  'chat.loadEarlier': { zh: '加载更早的对话', en: 'Load earlier conversation' },
+  'chat.loadingEarlier': { zh: '正在加载更早的对话…', en: 'Loading earlier conversation…' },
   'chat.turnFailed': { zh: '这一轮没跑起来', en: "This turn didn't start" },
   'chat.duration': { zh: '用时 {seconds} 秒', en: '{seconds}s' },
   // ★ D351：气泡上方那行元信息里的入口——点开看**这一轮是怎么跑出来的**（思考 + 每次工具调用

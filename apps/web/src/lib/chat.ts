@@ -69,6 +69,29 @@ export function latestTerminalTurnId(
   return latest?.id ?? null
 }
 
+/** 把分段取回的轮次并进当前列表：按 id 去重，按 seq 升序，新数据覆盖旧数据。 */
+export function mergeChatTurns<T extends Pick<ChatTurnView, 'id' | 'seq'>>(
+  current: readonly T[],
+  incoming: readonly T[],
+): T[] {
+  const byId = new Map<string, T>()
+  for (const turn of current) byId.set(turn.id, turn)
+  for (const turn of incoming) byId.set(turn.id, turn)
+  return [...byId.values()].sort((left, right) => left.seq - right.seq)
+}
+
+/** 合并后的列表是否仍有更早轮次；新 daemon 给总数，旧 daemon 只给原布尔值。 */
+export function hasEarlierChatTurns(
+  loadedCount: number,
+  totalTurns: number | undefined,
+  reported: boolean | undefined,
+): boolean {
+  if (typeof totalTurns === 'number' && Number.isFinite(totalTurns)) {
+    return loadedCount < totalTurns
+  }
+  return reported === true
+}
+
 /**
  * 「新对话」那个下拉里的一项。
  *

@@ -94,11 +94,13 @@
     expandSlashTurn,
     identity,
     loadConversations,
+    loadEarlierConversation,
     loadError,
     loadSlashCommands,
     loading,
     markConversationSeen,
     openConversation,
+    refreshConversation,
     renameConversation,
     sendChatTurn,
     setConversationPinned,
@@ -1543,10 +1545,33 @@
 
   async function refresh(): Promise<void> {
     if ($activeConversationId) {
-      await openConversation($activeConversationId)
+      await refreshConversation($activeConversationId)
       await tick()
       await markActiveConversationSeen()
       await loadConversations()
+    }
+  }
+
+  async function loadEarlierTurns(): Promise<void> {
+    const current = get(chatDetail)
+    const first = current?.turns[0]
+    if (
+      current === null ||
+      first === undefined ||
+      current.conversation.id !== $activeConversationId ||
+      current.hasEarlier !== true ||
+      $loading.chatEarlier
+    ) {
+      return
+    }
+    const previousHeight = streamEl?.scrollHeight ?? 0
+    const previousTop = streamEl?.scrollTop ?? 0
+    stickToBottom = false
+    const loaded = await loadEarlierConversation(current.conversation.id, first.seq)
+    if (!loaded) return
+    await tick()
+    if (streamEl !== null && get(chatDetail)?.conversation.id === current.conversation.id) {
+      streamEl.scrollTop = previousTop + (streamEl.scrollHeight - previousHeight)
     }
   }
 
@@ -2625,6 +2650,20 @@
         <div class="chat-split-main" bind:this={streamEl}>
         {#if $loadError.chatDetail}
           <p class="notice bad">{$loadError.chatDetail}</p>
+        {/if}
+        {#if detail?.hasEarlier}
+          <div class="chat-earlier">
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-load-earlier
+              disabled={$loading.chatEarlier}
+              onclick={() => void loadEarlierTurns()}
+            >{$loading.chatEarlier ? $t('chat.loadingEarlier') : $t('chat.loadEarlier')}</button>
+          </div>
+          {#if $loadError.chatEarlier}
+            <p class="notice bad">{$loadError.chatEarlier}</p>
+          {/if}
         {/if}
         {#each activeTurns as turn (turn.id)}
           <article class="turn">
@@ -3793,6 +3832,11 @@
     flex-direction: column;
     gap: var(--sp-4);
     padding: var(--pad-frame-body);
+  }
+
+  .chat-earlier {
+    display: flex;
+    justify-content: center;
   }
 
   .turn {
