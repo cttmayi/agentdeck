@@ -5365,13 +5365,68 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           click(directoryBtn)
           await wait(100)
-          const include = fieldByLabel('包含规则')
-          const actions = fieldByLabel('监控动作')
-          const group = fieldByLabel('关联分组')
-          const pair = group?.nextElementSibling?.classList.contains('field-pair')
-            ? group.nextElementSibling
-            : null
-          const directoryRows = sideBySide(include, actions) && sideBySide(group, pair)
+          const include = fieldByLabel('文件匹配')
+          const actions = fieldByLabel('什么变化会触发')
+          const route = d().querySelector('.detail-pane [data-directory-route]')
+          const preview = route?.querySelector('[data-directory-preview]') ?? null
+          const routeRows = [...(route?.querySelectorAll('.directory-route-row') ?? [])]
+          const routeLabels = routeRows.map((row) =>
+            text(row.querySelector('.directory-route-label')),
+          )
+          const rowByLabel = (label) =>
+            routeRows.find(
+              (row) => text(row.querySelector('.directory-route-label')) === label,
+            ) ?? null
+          const rowButton = (label, buttonLabel) =>
+            [...(rowByLabel(label)?.querySelectorAll('button') ?? [])].find(
+              (button) => text(button) === buttonLabel,
+            ) ?? null
+          const previewGroup = () =>
+            preview?.querySelectorAll('.directory-preview-fact code')[0]?.textContent?.trim() ?? ''
+          const previewWorkDir = () =>
+            preview?.querySelectorAll('.directory-preview-fact code')[1]?.textContent?.trim() ?? ''
+          const previewNext = () =>
+            preview?.querySelector('.directory-preview-line:last-child strong')?.textContent?.trim() ?? ''
+
+          const fileButton = rowButton('哪些文件算一组', '每个文件')
+          const topButton = rowButton('哪些文件算一组', '按顶层目录')
+          const resumeButton = rowButton('再次收到变化时', '延续同一个任务')
+          const freshButton = rowButton('再次收到变化时', '新建任务')
+          const fixedButton = rowButton('任务在哪里执行', '固定工作目录')
+          const followButton = rowButton('任务在哪里执行', '跟随事件目录')
+          const previewDefault =
+            previewGroup() === 'BUG-1' &&
+            previewWorkDir() === '监听目录/BUG-1' &&
+            previewNext() === '新建任务'
+          if (fileButton) click(fileButton)
+          await wait(30)
+          const previewFile =
+            previewGroup() === 'BUG-1/sub/app.log' &&
+            previewWorkDir() === '监听目录/BUG-1/sub'
+          if (resumeButton) click(resumeButton)
+          await wait(30)
+          const previewDifferentFile = previewNext() === '新建任务（换了文件）'
+          if (topButton) click(topButton)
+          await wait(30)
+          const previewContinue = previewNext() === '延续刚才的任务'
+          if (freshButton) click(freshButton)
+          if (fixedButton) click(fixedButton)
+          await wait(30)
+          const fixedWorkDirVisible = !!rowByLabel('任务在哪里执行')?.querySelector('input')
+          const previewAutoWorkDir = text(preview).includes('首次触发时自动分配并保持')
+          if (followButton) click(followButton)
+          await wait(30)
+          const directoryRows =
+            sideBySide(include, actions) &&
+            JSON.stringify(routeLabels) ===
+              JSON.stringify(['哪些文件算一组', '再次收到变化时', '任务在哪里执行']) &&
+            !!preview &&
+            previewDefault &&
+            previewFile &&
+            previewDifferentFile &&
+            previewContinue &&
+            fixedWorkDirVisible &&
+            previewAutoWorkDir
           const formBody = d().querySelector('.schedule-form-body')
           const formGrid = formBody?.querySelector('.form-grid')
           const columnCount = (el) =>
@@ -5382,7 +5437,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (formBody) formBody.style.width = '520px'
           await wait(100)
           const narrowGridColumns = columnCount(formGrid)
-          const narrowPairColumns = columnCount(pair)
+          const narrowRouteColumns = routeRows.every((row) => columnCount(row) === 1)
+          const narrowBehaviorColumns = columnCount(
+            d().querySelector('.directory-behavior-grid'),
+          )
           const narrowDirectoryStacked =
             !!include &&
             !!actions &&
@@ -5402,7 +5460,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (formBody) formBody.style.width = originalWidth
           const narrowCollapses =
             narrowGridColumns === 1 &&
-            narrowPairColumns === 1 &&
+            narrowRouteColumns &&
+            narrowBehaviorColumns === 1 &&
             narrowDirectoryStacked &&
             narrowSourceColumns === 1 &&
             narrowRoutingColumns === 1
@@ -5414,7 +5473,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             !narrowCollapses
           ) {
             errors.push(
-              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行者/工作目录 ${executionRow}、目录短项 ${directoryRows}、窄栏退化 ${narrowCollapses}`,
+              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行者/工作目录 ${executionRow}、目录路由与预览 ${directoryRows}（${JSON.stringify(routeLabels)} / 默认 ${previewDefault} / 按文件 ${previewFile} / 换文件 ${previewDifferentFile} / 延续 ${previewContinue} / 固定目录 ${fixedWorkDirVisible} ${previewAutoWorkDir}）、窄栏退化 ${narrowCollapses}`,
             )
             return false
           }
