@@ -10,6 +10,8 @@ import ListRow from '../components/ListRow.svelte'
     type ScheduleBusyPolicy,
     type ScheduleCreateInput,
     type ScheduleDirectoryAction,
+    type ScheduleDirectoryGroupBy,
+    type ScheduleDirectoryWatchStatusName,
     type ScheduleExecutorType,
     type ScheduleRecordView,
     type ScheduleResumeMode,
@@ -23,7 +25,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   import { agents, effectiveDefaultAgentId } from '../lib/stores.ts'
   import { workflowList as workflows } from '../lib/workflows.ts'
   import {
-    allocateScheduleWorkDir,
     deleteSchedule as deleteScheduleCommand,
     loadSchedules,
     previewSchedule,
@@ -40,10 +41,21 @@ import type { WebTextId } from '@agentdeck/i18n'
   import DirPicker from '../components/DirPicker.svelte'
   import DirSection from '../components/DirSection.svelte'
   import {
+    DEFAULT_DIRECTORY_INCLUDE_TEXT,
+    DEFAULT_DIRECTORY_SETTLE_SECONDS,
+    DEFAULT_TRIGGER_TASK_TEMPLATE,
     TRIGGER_SOURCE_DEFINITIONS,
+    defaultTriggerTitleTemplate,
+    millisecondsToSecondsInput,
+    normalizeDirectoryGroupBy,
+    parseDirectoryIncludeInput,
+    secondsInputToMilliseconds,
     triggerTemplateVariables,
     triggerSourceDefinition,
     triggerSourceDefaults,
+    triggerTitleTemplateFromUi,
+    triggerTitleTemplateToUi,
+    triggerTitleVariables,
   } from '../lib/trigger-source-definitions.ts'
   import {
     defaultScheduleForm,
@@ -67,16 +79,17 @@ import type { WebTextId } from '@agentdeck/i18n'
     { key: 'changed', labelKey: 'schedules.directoryActionChanged' },
     { key: 'removed', labelKey: 'schedules.directoryActionRemoved' },
   ]
-  const DIRECTORY_PREVIEW_FIRST = 'BUG-1/sub/app.log'
-  const DIRECTORY_PREVIEW_SECOND = 'BUG-1/sub/server.log'
-
-  function joinDirectoryPreview(root: string, relative: string): string {
-    const trimmed = root.trim()
-    if (trimmed === '') return relative
-    if (trimmed === '/' || trimmed.endsWith('/') || trimmed.endsWith('\\')) {
-      return `${trimmed}${relative}`
-    }
-    return `${trimmed}/${relative}`
+  const DIRECTORY_WATCH_STATUS_KEYS: Record<
+    ScheduleDirectoryWatchStatusName,
+    WebTextId
+  > = {
+    starting: 'schedules.directoryWatchStarting',
+    watching: 'schedules.directoryWatchWatching',
+    settling: 'schedules.directoryWatchSettling',
+    error: 'schedules.directoryWatchError',
+    'root-missing': 'schedules.directoryWatchRootMissing',
+    unsupported: 'schedules.directoryWatchUnsupported',
+    stopped: 'schedules.directoryWatchStopped',
   }
 
   /**
@@ -109,6 +122,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   //   侧栏导航覆盖 hash，见 view.ts schedForm 的说明）。字段内容仍是组件状态
   //   （切走丢，与任务页表单同款行为），表单本体不丢。
   let formName = ''
+  let formEnabled = true
   let form: ScheduleForm = defaultScheduleForm()
   let formTaskText = ''
   let formContinueTaskText = ''
@@ -117,6 +131,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formExecutorType: ScheduleExecutorType = 'agent'
   let formExecutorId = ''
   let formError = ''
+  let formErrorDraftKey = ''
   let busy = false
   // 2026-11：工作目录（可选，与「新建任务」同款控件）+ 触发方式（fresh/resume）
   // 2026-11（"分"不见了那次的配套）：form.time 是 "HH:MM"；这里拆/合两端。
@@ -141,16 +156,15 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   let formWorkDir = ''
   let formWorkDirMode: ScheduleWorkDirMode = 'auto'
+  let formWorkDirModeTouched = false
   let formResume: ScheduleResumeMode = 'fresh'
-  let allocatingWorkDir = false
   let formSourceKind: ScheduleSourceKind = 'schedule'
   let formCollectorEnabled = false
   let formDirectoryRoot = ''
-  let formDirectoryInclude = '**/*.log\n**/*.txt'
+  let formDirectoryInclude = DEFAULT_DIRECTORY_INCLUDE_TEXT
   let formDirectoryActions: ScheduleDirectoryAction[] = [...ALL_DIRECTORY_ACTIONS]
-  let formDirectoryGroupBy: 'top-directory' | 'file' = 'top-directory'
-  let formDirectorySettleMs = 2000
-  let formDirectoryPollMs = 5000
+  let formDirectoryGroupBy: ScheduleDirectoryGroupBy = 'top-subdirectory'
+  let formDirectorySettleSeconds = DEFAULT_DIRECTORY_SETTLE_SECONDS
   let formWebhookEventHeader = 'x-event-type'
   let formWebhookDeliveryHeader = 'x-delivery-id'
   let formWebhookSignatureHeader = 'x-hub-signature-256'
@@ -159,35 +173,52 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formScriptArgs = ''
   let formScriptTimeoutMs = 30_000
   let formScriptCwd = ''
-  let formTitleTemplate = triggerSourceDefinition('schedule').defaults.titleTemplate
+  let formTitleTemplate = ''
+  let formTitleCustom = false
   let formWhenBusy: ScheduleBusyPolicy = 'skip'
   let formSourceDraft = ''
+
+  function titleDefaultUi(
+    kind: ScheduleSourceKind,
+    groupBy: ScheduleDirectoryGroupBy,
+    resumeMode: ScheduleResumeMode,
+  ): string {
+    return triggerTitleTemplateToUi(
+      defaultTriggerTitleTemplate({ kind, groupBy, resumeMode }),
+    )
+  }
+
+  function onTitleTemplateInput(value: string): void {
+    const custom = value.trim() !== ''
+    formTitleCustom = custom
+    formTitleTemplate = custom ? value : ''
+  }
+
+  function setWorkDirMode(mode: ScheduleWorkDirMode): void {
+    formWorkDirModeTouched = true
+    formWorkDirMode = mode
+  }
+
   $: sourceDefinition = triggerSourceDefinition(formSourceKind)
   $: templateVars = triggerTemplateVariables(formSourceKind).map((variable) => ({
     label: varLabel(variable.name),
     title: variable.hint,
   }))
-  $: directoryPreviewGroup =
-    formDirectoryGroupBy === 'file' ? DIRECTORY_PREVIEW_FIRST : 'BUG-1'
-  $: directoryPreviewRelativeDirectory =
-    formDirectoryGroupBy === 'file' ? 'BUG-1/sub' : 'BUG-1'
-  $: directoryPreviewWorkDir =
-    formWorkDirMode === 'trigger-directory'
-      ? joinDirectoryPreview(formDirectoryRoot, directoryPreviewRelativeDirectory)
-      : formWorkDir.trim()
+  $: titleVars = triggerTitleVariables(formSourceKind, formDirectoryGroupBy).map((name) =>
+    titleVarLabel(name),
+  )
+  $: titleDefaultPreview = titleDefaultUi(formSourceKind, formDirectoryGroupBy, formResume)
+  $: formWorkDirDraft = formWorkDirMode === 'fixed' ? formWorkDir.trim() : ''
 
   $: formSourceDraft = JSON.stringify([
     formSourceKind,
-    formSourceKind === 'directory' && formWorkDirMode !== 'trigger-directory'
-      ? 'fixed'
-      : formWorkDirMode,
+    formWorkDirMode,
     formSourceKind === 'schedule' && formCollectorEnabled,
     formSourceKind === 'directory' ? formDirectoryRoot : '',
     formSourceKind === 'directory' ? formDirectoryInclude : '',
     formSourceKind === 'directory' ? formDirectoryActions.join(',') : '',
-    formSourceKind === 'directory' ? formDirectoryGroupBy : '',
-    formSourceKind === 'directory' ? formDirectorySettleMs : '',
-    formSourceKind === 'directory' ? formDirectoryPollMs : '',
+    formSourceKind === 'directory' ? normalizeDirectoryGroupBy(formDirectoryGroupBy) : '',
+    formSourceKind === 'directory' ? formDirectorySettleSeconds : '',
     formSourceKind === 'webhook' ? formWebhookEventHeader : '',
     formSourceKind === 'webhook' ? formWebhookDeliveryHeader : '',
     formSourceKind === 'webhook' ? formWebhookSignatureHeader : '',
@@ -196,9 +227,30 @@ import type { WebTextId } from '@agentdeck/i18n'
     formSourceKind === 'schedule' && formCollectorEnabled ? formScriptArgs : '',
     formSourceKind === 'schedule' && formCollectorEnabled ? formScriptTimeoutMs : '',
     formSourceKind === 'schedule' && formCollectorEnabled ? formScriptCwd : '',
-    formTitleTemplate,
+    formTitleCustom ? triggerTitleTemplateFromUi(formTitleTemplate.trim()) : null,
     formWhenBusy,
   ])
+  $: formDraftKey = JSON.stringify([
+    formName,
+    formEnabled,
+    form,
+    formTaskText,
+    formContinueTaskText,
+    formAgentId,
+    formResume,
+    formWorkDirMode,
+    formWorkDir,
+    formSourceDraft,
+  ])
+  $: if (formDraftKey !== formErrorDraftKey) {
+    formError = ''
+    formErrorDraftKey = ''
+  }
+
+  function setFormError(message: string): void {
+    formErrorDraftKey = formDraftKey
+    formError = message
+  }
 
   let dirPickerOpen = false
   let directoryPickerOpen = false
@@ -256,7 +308,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   /*
    * 搜索（D136）：栏头带的搜索框按**名字**过滤。
-   * ⚠️ 只按名字、不按 cron 人话：那一栏是"什么时候跑"，人搜它的时候多半在找
+   * ⚠️ 只按名字、不按 cron 人话：那一栏是"时间规则"，人搜它的时候多半在找
    *    "那个每天跑的"，而他记得住的是名字。`emptyFiltered` 与 `empty` 分开说
    *    （有东西但没搜到 vs 真的一条都没有）由 ListPane 负责。
    */
@@ -328,12 +380,9 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.source?.kind === 'schedule' ? (s.source.collector ?? null) : null
     const directory = s.source?.kind === 'directory' ? s.source : null
     const webhook = s.source?.kind === 'webhook' ? s.source : null
-    // 目录触发器界面只有“跟随事件目录 / 固定工作目录”两档；旧记录里的 auto
-    // 与空白的 fixed 是同一个意思，不能因此让刚打开的表单看起来已经改过。
-    const workDirMode =
-      s.sourceKind === 'directory' && s.workDirMode !== 'trigger-directory'
-        ? 'fixed'
-        : s.workDirMode
+    const workDirMode = workDirModeForEdit(s.workDirMode, s.workDir, s.sourceKind)
+    const workDir = workDirMode === 'fixed' ? (s.workDir?.trim() ?? '') : ''
+    const titleTemplate = s.titleTemplate?.trim() ? s.titleTemplate.trim() : null
     const sourceSig = JSON.stringify([
       s.sourceKind,
       workDirMode,
@@ -345,9 +394,8 @@ import type { WebTextId } from '@agentdeck/i18n'
             (action) => directory.actions?.includes(action) ?? true,
           ).join(',')
         : '',
-      directory?.groupBy ?? '',
-      directory?.settleMs ?? '',
-      directory?.pollMs ?? '',
+      directory ? normalizeDirectoryGroupBy(directory.groupBy) : '',
+      directory ? millisecondsToSecondsInput(directory.settleMs) : '',
       webhook?.eventHeader ?? '',
       webhook?.deliveryHeader ?? '',
       webhook?.signatureHeader ?? '',
@@ -356,17 +404,18 @@ import type { WebTextId } from '@agentdeck/i18n'
       collector?.args.join('\n') ?? '',
       collector?.timeoutMs ?? '',
       collector?.cwd ?? '',
-      s.titleTemplate ?? triggerSourceDefaults(s.sourceKind, collector !== null).titleTemplate,
+      titleTemplate,
       s.whenBusy ?? triggerSourceDefaults(s.sourceKind, collector !== null).whenBusy,
     ])
     return JSON.stringify([
       s.name,
+      s.enabled,
       scheduleCronToForm(s.source?.kind === 'schedule' ? s.source.cron : s.cron),
-      s.taskText,
+      s.taskText.trim() === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : s.taskText,
       s.continueTaskText ?? '',
       `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`,
       s.resumeMode,
-      s.workDir ?? '',
+      workDir,
       sourceSig,
     ])
   }
@@ -383,6 +432,7 @@ import type { WebTextId } from '@agentdeck/i18n'
    */
   function isFormDirty(
     name: string,
+    enabled: boolean,
     formNow: ScheduleForm,
     taskText: string,
     continueTaskText: string,
@@ -394,9 +444,30 @@ import type { WebTextId } from '@agentdeck/i18n'
     row: ScheduleView | null,
   ): boolean {
     if (sf === null) return false
-    const sig = JSON.stringify([name, formNow, taskText, continueTaskText, agentId, resume, workDir, sourceDraft])
+    const sig = JSON.stringify([
+      name,
+      enabled,
+      formNow,
+      taskText,
+      continueTaskText,
+      agentId,
+      resume,
+      workDir,
+      sourceDraft,
+    ])
     if (sf.mode === 'create') return name.trim() !== ''
     return row !== null && sig !== savedSignature(row)
+  }
+
+  function workDirModeForEdit(
+    mode: ScheduleWorkDirMode | undefined,
+    workDir: string | null | undefined,
+    sourceKind: ScheduleSourceKind,
+  ): ScheduleWorkDirMode {
+    if (sourceKind === 'directory' && mode === 'trigger-directory') return 'trigger-directory'
+    if (mode === 'auto') return 'auto'
+    if (mode === 'fixed') return 'fixed'
+    return (workDir ?? '').trim() !== '' ? 'fixed' : 'auto'
   }
 
   /** 编辑态正在编辑的那条（`selected` 在表单态是 null——`openEdit()` 会清掉它）。 */
@@ -405,23 +476,24 @@ import type { WebTextId } from '@agentdeck/i18n'
       ? (list.find((x) => x.id === ($schedForm as { id: string }).id) ?? null)
       : null
   function resetFormFields(): void {
-    const defaults = triggerSourceDefinition('schedule').defaults
+    const defaults = triggerSourceDefaults('schedule')
     formName = ''
+    formEnabled = true
     form = defaultScheduleForm()
-    formTaskText = ''
+    formTaskText = DEFAULT_TRIGGER_TASK_TEMPLATE
     formContinueTaskText = ''
     formAgentId = `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`
     formWorkDir = ''
     formWorkDirMode = 'auto'
+    formWorkDirModeTouched = false
     formResume = defaults.resumeMode
     formSourceKind = 'schedule'
     formCollectorEnabled = false
     formDirectoryRoot = ''
-    formDirectoryInclude = '**/*.log\n**/*.txt'
+    formDirectoryInclude = DEFAULT_DIRECTORY_INCLUDE_TEXT
     formDirectoryActions = [...ALL_DIRECTORY_ACTIONS]
-    formDirectoryGroupBy = 'top-directory'
-    formDirectorySettleMs = 2000
-    formDirectoryPollMs = 5000
+    formDirectoryGroupBy = 'top-subdirectory'
+    formDirectorySettleSeconds = DEFAULT_DIRECTORY_SETTLE_SECONDS
     formWebhookEventHeader = 'x-event-type'
     formWebhookDeliveryHeader = 'x-delivery-id'
     formWebhookSignatureHeader = 'x-hub-signature-256'
@@ -430,40 +502,46 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = ''
     formScriptTimeoutMs = 30_000
     formScriptCwd = ''
-    formTitleTemplate = defaults.titleTemplate
+    formTitleCustom = false
+    formTitleTemplate = ''
     formWhenBusy = defaults.whenBusy
     formError = ''
+    formErrorDraftKey = ''
   }
   function fillEditFields(s: ScheduleView): void {
     formName = s.name
+    formEnabled = s.enabled
     const source = s.source ?? { kind: 'schedule' as const, cron: s.cron, collector: null }
     const collector = source.kind === 'schedule' ? (source.collector ?? null) : null
     const sourceDefaults = triggerSourceDefaults(source.kind, collector !== null)
     formSourceKind = source.kind
     formCollectorEnabled = collector !== null
     form = scheduleCronToForm(source.kind === 'schedule' ? source.cron : s.cron)
-    formTaskText = s.taskText
+    formTaskText =
+      s.taskText.trim() === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : s.taskText
     formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
-    formWorkDirMode =
-      source.kind === 'directory'
-        ? s.workDirMode === 'trigger-directory'
-          ? 'trigger-directory'
-          : 'fixed'
-        : s.workDir
-          ? 'fixed'
-          : 'auto'
+    formWorkDirMode = workDirModeForEdit(s.workDirMode, s.workDir, source.kind)
+    formWorkDirModeTouched = true
     formResume = s.resumeMode === 'resume' ? 'resume' : 'fresh'
     formDirectoryRoot = source.kind === 'directory' ? source.root : ''
-    formDirectoryInclude = source.kind === 'directory' ? source.include.join('\n') : '**/*.log\n**/*.txt'
+    formDirectoryInclude =
+      source.kind === 'directory'
+        ? source.include.join('\n')
+        : DEFAULT_DIRECTORY_INCLUDE_TEXT
     formDirectoryActions =
       source.kind === 'directory'
         ? ALL_DIRECTORY_ACTIONS.filter((action) => source.actions?.includes(action) ?? true)
         : [...ALL_DIRECTORY_ACTIONS]
-    formDirectoryGroupBy = source.kind === 'directory' ? source.groupBy : 'top-directory'
-    formDirectorySettleMs = source.kind === 'directory' ? source.settleMs : 2000
-    formDirectoryPollMs = source.kind === 'directory' ? source.pollMs : 5000
+    formDirectoryGroupBy =
+      source.kind === 'directory'
+        ? normalizeDirectoryGroupBy(source.groupBy)
+        : 'top-subdirectory'
+    formDirectorySettleSeconds =
+      source.kind === 'directory'
+        ? millisecondsToSecondsInput(source.settleMs)
+        : DEFAULT_DIRECTORY_SETTLE_SECONDS
     formWebhookEventHeader = source.kind === 'webhook' ? source.eventHeader : 'x-event-type'
     formWebhookDeliveryHeader = source.kind === 'webhook' ? source.deliveryHeader : 'x-delivery-id'
     formWebhookSignatureHeader = source.kind === 'webhook' ? source.signatureHeader : 'x-hub-signature-256'
@@ -472,20 +550,19 @@ import type { WebTextId } from '@agentdeck/i18n'
     formScriptArgs = collector?.args.join('\n') ?? ''
     formScriptTimeoutMs = collector?.timeoutMs ?? 30_000
     formScriptCwd = collector?.cwd ?? ''
-    formTitleTemplate = s.titleTemplate ?? sourceDefaults.titleTemplate
+    const customTitle = s.titleTemplate?.trim() ?? ''
+    formTitleCustom = customTitle !== ''
+    formTitleTemplate = customTitle !== '' ? triggerTitleTemplateToUi(customTitle) : ''
     formWhenBusy = s.whenBusy ?? sourceDefaults.whenBusy
   }
 
   function setSourceKind(kind: ScheduleSourceKind): void {
     const previous = triggerSourceDefaults(formSourceKind, formCollectorEnabled)
     const next = triggerSourceDefaults(kind, kind === 'schedule' && formCollectorEnabled)
-    if (formTitleTemplate === previous.titleTemplate) {
-      formTitleTemplate = next.titleTemplate
-    }
     if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
     if (formResume === previous.resumeMode) formResume = next.resumeMode
     if (kind === 'directory') {
-      formWorkDirMode = 'trigger-directory'
+      if (!formWorkDirModeTouched) formWorkDirMode = 'trigger-directory'
     } else if (formWorkDirMode === 'trigger-directory') {
       formWorkDirMode = formWorkDir.trim() === '' ? 'auto' : 'fixed'
     }
@@ -495,9 +572,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   function setCollectorEnabled(enabled: boolean): void {
     const previous = triggerSourceDefaults('schedule', formCollectorEnabled)
     const next = triggerSourceDefaults('schedule', enabled)
-    if (formTitleTemplate === previous.titleTemplate) {
-      formTitleTemplate = next.titleTemplate
-    }
     if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
     if (formResume === previous.resumeMode) formResume = next.resumeMode
     formCollectorEnabled = enabled
@@ -520,14 +594,14 @@ import type { WebTextId } from '@agentdeck/i18n'
       return {
         kind: 'directory',
         root: formDirectoryRoot.trim(),
-        include: formDirectoryInclude
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line !== ''),
+        include: parseDirectoryIncludeInput(formDirectoryInclude),
         actions: [...formDirectoryActions],
-        groupBy: formDirectoryGroupBy,
-        settleMs: Math.max(0, Math.trunc(Number(formDirectorySettleMs) || 0)),
-        pollMs: Math.max(50, Math.trunc(Number(formDirectoryPollMs) || 5000)),
+        groupBy: normalizeDirectoryGroupBy(formDirectoryGroupBy),
+        settleMs: secondsInputToMilliseconds(
+          Number(formDirectorySettleSeconds),
+          0,
+          DEFAULT_DIRECTORY_SETTLE_SECONDS,
+        ),
       }
     }
     if (formSourceKind === 'webhook') {
@@ -577,59 +651,59 @@ import type { WebTextId } from '@agentdeck/i18n'
   async function save(saveAndTrigger = false): Promise<void> {
     if (busy) return
     formError = ''
+    formErrorDraftKey = ''
     if (formName.trim() === '') {
-      formError = tx('schedules.nameLabel') + '…' + tx('schedules.required')
-      return
-    }
-    if (formTaskText.trim() === '') {
-      formError = tx('schedules.taskLabel') + '…' + tx('schedules.required')
+      setFormError(tx('schedules.nameLabel') + '…' + tx('schedules.required'))
       return
     }
     if (!formExecutorId) {
-      formError = tx('schedules.executorLabel') + '…' + tx('schedules.required')
+      setFormError(tx('schedules.executorLabel') + '…' + tx('schedules.required'))
+      return
+    }
+    if (formWorkDirMode === 'fixed' && formWorkDir.trim() === '') {
+      setFormError(tx('schedules.workDirModeFixed') + '…' + tx('schedules.required'))
       return
     }
     const source = buildSource()
-    if (source.kind === 'directory' && (source.root === '' || source.include.length === 0)) {
-      formError = tx('schedules.directoryInclude') + '…' + tx('schedules.required')
+    if (source.kind === 'directory' && source.root === '') {
+      setFormError(tx('schedules.directoryRoot') + '…' + tx('schedules.required'))
       return
     }
     if (source.kind === 'directory' && source.actions.length === 0) {
-      formError = tx('schedules.directoryActions') + '…' + tx('schedules.required')
+      setFormError(tx('schedules.directoryActions') + '…' + tx('schedules.required'))
       return
     }
     if (source.kind === 'schedule' && source.collector && source.collector.command === '') {
-      formError = tx('schedules.scriptCommand') + '…' + tx('schedules.required')
+      setFormError(tx('schedules.scriptCommand') + '…' + tx('schedules.required'))
       return
     }
     const executorType = formExecutorType
     const executorId = formExecutorId
-    // 目录触发器只有两档界面：跟随事件目录，或固定目录。固定目录留空时仍按
-    // 后端的 auto 语义保存，也就是首次触发分配并保持。
-    const requestedWorkDir = formWorkDir.trim() === '' ? null : formWorkDir.trim()
     const workDirMode: ScheduleWorkDirMode =
-      source.kind === 'directory'
-        ? formWorkDirMode === 'trigger-directory'
-          ? 'trigger-directory'
-          : requestedWorkDir === null
-            ? 'auto'
-            : 'fixed'
-        : requestedWorkDir === null
+      source.kind !== 'directory' && formWorkDirMode === 'trigger-directory'
+        ? formWorkDir.trim() === ''
           ? 'auto'
           : 'fixed'
-    const workDir = workDirMode === 'fixed' ? requestedWorkDir : null
+        : formWorkDirMode
+    const workDir = workDirMode === 'fixed' ? (formWorkDir.trim() || null) : null
     const resumeMode: ScheduleResumeMode = formResume
+    const customTitle = formTitleTemplate.trim()
     busy = true
     try {
       const input: ScheduleCreateInput = {
         name: formName.trim(),
         cron: source.kind === 'schedule' ? source.cron : '',
         source,
+        enabled: formEnabled,
         whenBusy: formWhenBusy,
-        titleTemplate: formTitleTemplate.trim() === '' ? null : formTitleTemplate.trim(),
+        titleTemplate:
+          formTitleCustom && customTitle !== ''
+            ? triggerTitleTemplateFromUi(customTitle)
+            : null,
         executorType,
         executorId,
-        taskText: formTaskText.trim(),
+        taskText:
+          formTaskText.trim() === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : formTaskText.trim(),
         continueTaskText:
           formContinueTaskText.trim() === '' ? null : formContinueTaskText.trim(),
         workDir,
@@ -643,7 +717,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           : { kind: 'create', input, trigger: saveAndTrigger },
       )
       if (!result.ok) {
-        formError = result.error
+        setFormError(result.error)
         return
       }
       if (!editing) selectedId = result.value.schedule.id
@@ -657,27 +731,9 @@ import type { WebTextId } from '@agentdeck/i18n'
       showToast(result.warning === null ? savedToast : `${savedToast}; ${result.warning}`)
       closeForm()
     } catch (err) {
-      formError = err instanceof Error ? err.message : String(err)
+      setFormError(err instanceof Error ? err.message : String(err))
     } finally {
       busy = false
-    }
-  }
-
-  async function allocateWorkDirNow(): Promise<void> {
-    if (allocatingWorkDir) return
-    allocatingWorkDir = true
-    formError = ''
-    try {
-      const result = await allocateScheduleWorkDir()
-      if (!result.ok) {
-        formError = result.error
-        return
-      }
-      formWorkDir = result.value
-      formWorkDirMode = 'fixed'
-      showToast(tx('schedules.workDirAllocated'))
-    } finally {
-      allocatingWorkDir = false
     }
   }
 
@@ -724,9 +780,24 @@ import type { WebTextId } from '@agentdeck/i18n'
     else
       showToast(
         result.warning === null
-          ? tx('schedules.triggeredToast')
-          : `${tx('schedules.triggeredToast')}; ${result.warning}`,
+          ? tx(
+              s.sourceKind === 'directory'
+                ? 'schedules.checkedToast'
+                : 'schedules.triggeredToast',
+            )
+          : `${tx(
+              s.sourceKind === 'directory'
+                ? 'schedules.checkedToast'
+                : 'schedules.triggeredToast',
+            )}; ${result.warning}`,
       )
+  }
+
+  function directoryWatchBadgeClass(state: ScheduleDirectoryWatchStatusName): string {
+    if (state === 'watching') return 'done'
+    if (state === 'starting' || state === 'settling') return 'blocked'
+    if (state === 'stopped') return 'cancelled'
+    return 'bad'
   }
 
   // 触发记录 → 任务页那次 run
@@ -993,8 +1064,8 @@ import type { WebTextId } from '@agentdeck/i18n'
         <button
           type="button"
           class="btn btn--primary"
-          disabled={busy || !isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow)}
-          title={isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow) ? '' : $t('schedules.saveNothing')}
+          disabled={busy || !isFormDirty(formName, formEnabled, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDirDraft, formSourceDraft, $schedForm, editRow)}
+          title={isFormDirty(formName, formEnabled, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDirDraft, formSourceDraft, $schedForm, editRow) ? '' : $t('schedules.saveNothing')}
           onclick={() => void save()}
         >
           {$t('schedules.save')}
@@ -1003,7 +1074,7 @@ import type { WebTextId } from '@agentdeck/i18n'
         <button
           type="button"
           class="btn btn--secondary"
-          disabled={busy || !isFormDirty(formName, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDir, formSourceDraft, $schedForm, editRow)}
+          disabled={busy || !isFormDirty(formName, formEnabled, form, formTaskText, formContinueTaskText, formAgentId, formResume, formWorkDirDraft, formSourceDraft, $schedForm, editRow)}
           onclick={() => void save(true)}
         >
           {$t('schedules.saveAndTrigger')}
@@ -1029,7 +1100,11 @@ import type { WebTextId } from '@agentdeck/i18n'
         {/if}
       {:else if s !== null}
         <button type="button" class="btn btn--secondary" onclick={() => void triggerNow(s)}>
-          {$t('schedules.triggerNow')}
+          {$t(
+            s.sourceKind === 'directory'
+              ? 'schedules.checkNow'
+              : 'schedules.triggerNow',
+          )}
         </button>
         <button type="button" class="btn btn--ghost" onclick={() => openEdit(s)}>
           {$t('schedules.edit')}
@@ -1043,13 +1118,13 @@ import type { WebTextId } from '@agentdeck/i18n'
 
     {#if $schedForm}
       <div class="schedule-form-body">
-        <div class="form-grid">
+        <div class="schedule-form-stack">
           <!-- 一条触发器按固定流水线配置：基本信息 → 触发源 → 事件到任务 → 任务内容 → 执行。
                来源自己的字段只出现在「触发源」；后续三段不按来源分支。 -->
-          <div class="grid-full form-section">
+          <div class="form-section">
             <h4>{$t('schedules.sectionBasic')}</h4>
           </div>
-          <div class="field grid-full">
+          <div class="field">
             <label>{$t('schedules.nameLabel')}</label>
             <input
               type="text"
@@ -1058,53 +1133,70 @@ import type { WebTextId } from '@agentdeck/i18n'
               autocomplete="off"
             />
           </div>
+          <div class="field">
+            <div class="enabled-row">
+              <div>
+                <label>{$t('schedules.enabledTitle')}</label>
+                <p class="hint">{$t('schedules.enabledHint')}</p>
+              </div>
+              <button
+                type="button"
+                class="switch {formEnabled ? 'on' : ''}"
+                aria-label={$t('schedules.enabledTitle')}
+                aria-pressed={formEnabled}
+                onclick={() => (formEnabled = !formEnabled)}
+              ></button>
+            </div>
+          </div>
 
-          <div class="grid-full form-section">
+          <div class="form-section">
             <h4>{$t('schedules.sectionSource')}</h4>
           </div>
-          <div class="field" class:grid-full={formSourceKind !== 'schedule'}>
-            <div class="source-toggle">
-              {#each TRIGGER_SOURCE_DEFINITIONS as definition (definition.kind)}
-                <button
-                  type="button"
-                  class:active={formSourceKind === definition.kind}
-                  onclick={() => setSourceKind(definition.kind)}
-                >
-                  {$t(definition.labelKey)}
-                </button>
-              {/each}
+          <div class="pair-field">
+            <div class="field">
+              <div class="source-toggle">
+                {#each TRIGGER_SOURCE_DEFINITIONS as definition (definition.kind)}
+                  <button
+                    type="button"
+                    class:active={formSourceKind === definition.kind}
+                    onclick={() => setSourceKind(definition.kind)}
+                  >
+                    {$t(definition.labelKey)}
+                  </button>
+                {/each}
+              </div>
+              <p class="hint">{$t('schedules.sourceHint')}</p>
             </div>
-            <p class="hint">{$t('schedules.sourceHint')}</p>
-          </div>
 
-          {#if formSourceKind === 'schedule'}
-          <div class="field">
-            <div class="field-head">
-              <label>{$t('schedules.collectorMode')}</label>
-              <p class="hint">{$t('schedules.collectorModeHint')}</p>
-            </div>
-            <div class="source-toggle">
-              <button
-                type="button"
-                class:active={!formCollectorEnabled}
-                onclick={() => setCollectorEnabled(false)}
-              >
-                {$t('schedules.collectorDirect')}
-              </button>
-              <button
-                type="button"
-                class:active={formCollectorEnabled}
-                onclick={() => setCollectorEnabled(true)}
-              >
-                {$t('schedules.collectorScript')}
-              </button>
-            </div>
+            {#if formSourceKind === 'schedule'}
+              <div class="field">
+                <div class="field-head">
+                  <label>{$t('schedules.collectorMode')}</label>
+                  <p class="hint">{$t('schedules.collectorModeHint')}</p>
+                </div>
+                <div class="source-toggle">
+                  <button
+                    type="button"
+                    class:active={!formCollectorEnabled}
+                    onclick={() => setCollectorEnabled(false)}
+                  >
+                    {$t('schedules.collectorDirect')}
+                  </button>
+                  <button
+                    type="button"
+                    class:active={formCollectorEnabled}
+                    onclick={() => setCollectorEnabled(true)}
+                  >
+                    {$t('schedules.collectorScript')}
+                  </button>
+                </div>
+              </div>
+            {/if}
           </div>
-          {/if}
 
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
           {#if sourceDefinition.usesCron}
-          <div class="field grid-full">
+          <div class="field">
             <label>{$t('schedules.whenLabel')}</label>
             <div class="schedule-source-layout">
               <div class="schedule-controls">
@@ -1225,42 +1317,46 @@ import type { WebTextId } from '@agentdeck/i18n'
           {/if}
 
           {#if formSourceKind === 'schedule' && formCollectorEnabled}
-          <div class="field">
-            <label>{$t('schedules.scriptCommand')}</label>
-            <input
-              type="text"
-              bind:value={formScriptCommand}
-              placeholder={$t('schedules.scriptCommandPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptCwd')}</label>
-            <input
-              type="text"
-              bind:value={formScriptCwd}
-              placeholder={$t('schedules.scriptCwdPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptArgs')}</label>
-            <textarea
-              rows="3"
-              bind:value={formScriptArgs}
-              placeholder={$t('schedules.scriptArgsPlaceholder')}
-            ></textarea>
-          </div>
-          <div class="field">
-            <label>{$t('schedules.scriptTimeoutMs')}</label>
-            <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
-          </div>
+            <div class="pair-field">
+              <div class="field">
+                <label>{$t('schedules.scriptCommand')}</label>
+                <input
+                  type="text"
+                  bind:value={formScriptCommand}
+                  placeholder={$t('schedules.scriptCommandPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+              <div class="field">
+                <label>{$t('schedules.scriptCwd')}</label>
+                <input
+                  type="text"
+                  bind:value={formScriptCwd}
+                  placeholder={$t('schedules.scriptCwdPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+            </div>
+            <div class="pair-field">
+              <div class="field">
+                <label>{$t('schedules.scriptArgs')}</label>
+                <textarea
+                  rows="3"
+                  bind:value={formScriptArgs}
+                  placeholder={$t('schedules.scriptArgsPlaceholder')}
+                ></textarea>
+              </div>
+              <div class="field">
+                <label>{$t('schedules.scriptTimeoutMs')}</label>
+                <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
+              </div>
+            </div>
           {/if}
 
           {#if formSourceKind === 'directory'}
-          <div class="field grid-full">
+          <div class="field">
             <label for="sched-directory-root">{$t('schedules.directoryRoot')}</label>
             <div class="field-row">
               <input
@@ -1280,386 +1376,246 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
             <DirPicker bind:open={directoryPickerOpen} bind:value={formDirectoryRoot} />
           </div>
-          <div class="field">
-            <div class="field-head">
-              <label for="sched-directory-include">{$t('schedules.directoryInclude')}</label>
-              <p class="hint">{$t('schedules.directoryIncludeHint')}</p>
+          <div class="pair-field">
+            <div class="field">
+              <div class="field-head">
+                <label for="sched-directory-include">{$t('schedules.directoryInclude')}</label>
+                <p class="hint">{$t('schedules.directoryIncludeHint')}</p>
+              </div>
+              <textarea
+                id="sched-directory-include"
+                rows="3"
+                bind:value={formDirectoryInclude}
+                placeholder={$t('schedules.directoryIncludePlaceholder')}
+              ></textarea>
             </div>
-            <textarea
-              id="sched-directory-include"
-              rows="3"
-              bind:value={formDirectoryInclude}
-              placeholder={$t('schedules.directoryIncludePlaceholder')}
-            ></textarea>
+            <div class="field">
+              <div class="field-head">
+                <label>{$t('schedules.directoryActions')}</label>
+                <p class="hint">{$t('schedules.directoryActionsHint')}</p>
+              </div>
+              <div class="chip-row" data-directory-actions>
+                {#each DIRECTORY_ACTION_OPTIONS as option (option.key)}
+                  <button
+                    type="button"
+                    class:active={formDirectoryActions.includes(option.key)}
+                    aria-pressed={formDirectoryActions.includes(option.key)}
+                    onclick={() => toggleDirectoryAction(option.key)}
+                  >
+                    {$t(option.labelKey)}
+                  </button>
+                {/each}
+              </div>
+            </div>
           </div>
-          <div class="field">
-            <div class="field-head">
-              <label>{$t('schedules.directoryActions')}</label>
-              <p class="hint">{$t('schedules.directoryActionsHint')}</p>
-            </div>
-            <div class="chip-row" data-directory-actions>
-              {#each DIRECTORY_ACTION_OPTIONS as option (option.key)}
-                <button
-                  type="button"
-                  class:active={formDirectoryActions.includes(option.key)}
-                  aria-pressed={formDirectoryActions.includes(option.key)}
-                  onclick={() => toggleDirectoryAction(option.key)}
-                >
-                  {$t(option.labelKey)}
-                </button>
-              {/each}
-            </div>
-          </div>
-          <div class="grid-full directory-advanced">
+          <div class="directory-advanced">
             <details class="form-advanced">
               <summary class="hint">{$t('schedules.directoryAdvanced')}</summary>
-              <div class="field-pair">
-                <div class="field">
+              <div class="field">
+                <div class="field-head">
                   <label for="sched-directory-settle">{$t('schedules.directorySettleMs')}</label>
-                  <input
-                    id="sched-directory-settle"
-                    type="number"
-                    min="0"
-                    bind:value={formDirectorySettleMs}
-                  />
+                  <p class="hint">{$t('schedules.directorySettleHint')}</p>
                 </div>
-                <div class="field">
-                  <label for="sched-directory-poll">{$t('schedules.directoryPollMs')}</label>
-                  <input
-                    id="sched-directory-poll"
-                    type="number"
-                    min="50"
-                    bind:value={formDirectoryPollMs}
-                  />
-                </div>
+                <input
+                  id="sched-directory-settle"
+                  type="number"
+                  min="0"
+                  bind:value={formDirectorySettleSeconds}
+                />
               </div>
             </details>
           </div>
           {:else if formSourceKind === 'webhook'}
-          <div class="field">
-            <label>{$t('schedules.webhookEventHeader')}</label>
-            <input type="text" bind:value={formWebhookEventHeader} autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.webhookDeliveryHeader')}</label>
-            <input type="text" bind:value={formWebhookDeliveryHeader} autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.webhookSignatureHeader')}</label>
-            <input type="text" bind:value={formWebhookSignatureHeader} autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label>{$t('schedules.webhookSecretEnv')}</label>
-            <input
-              type="text"
-              bind:value={formWebhookSecretEnv}
-              placeholder={$t('schedules.webhookSecretPlaceholder')}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
+            <div class="pair-field">
+              <div class="field">
+                <label>{$t('schedules.webhookEventHeader')}</label>
+                <input type="text" bind:value={formWebhookEventHeader} autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field">
+                <label>{$t('schedules.webhookDeliveryHeader')}</label>
+                <input type="text" bind:value={formWebhookDeliveryHeader} autocomplete="off" spellcheck="false" />
+              </div>
+            </div>
+            <div class="pair-field">
+              <div class="field">
+                <label>{$t('schedules.webhookSignatureHeader')}</label>
+                <input type="text" bind:value={formWebhookSignatureHeader} autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field">
+                <label>{$t('schedules.webhookSecretEnv')}</label>
+                <input
+                  type="text"
+                  bind:value={formWebhookSecretEnv}
+                  placeholder={$t('schedules.webhookSecretPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+            </div>
           {#if editRow?.webhookUrl}
-            <div class="field grid-full">
+            <div class="field">
               <label>{$t('schedules.webhookUrl')}</label>
               <code>{editRow.webhookUrl}</code>
             </div>
           {/if}
           {/if}
 
-          <div class="grid-full form-section">
+          <div class="form-section">
             <h4>{$t('schedules.sectionRouting')}</h4>
           </div>
 
           {#if formSourceKind === 'directory'}
-          <div class="directory-route grid-full" data-directory-route>
-            <div class="directory-route-row">
-              <div class="directory-route-title">
-                <span class="directory-route-step" aria-hidden="true">1</span>
-                <span class="directory-route-label">{$t('schedules.directoryGroupBy')}</span>
-              </div>
-              <div class="directory-route-body">
-                <div
-                  class="source-toggle"
-                  role="group"
-                  aria-label={$t('schedules.directoryGroupBy')}
-                >
-                  <button
-                    type="button"
-                    class:active={formDirectoryGroupBy === 'top-directory'}
-                    aria-pressed={formDirectoryGroupBy === 'top-directory'}
-                    onclick={() => (formDirectoryGroupBy = 'top-directory')}
-                  >
-                    {$t('schedules.directoryGroupTop')}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={formDirectoryGroupBy === 'file'}
-                    aria-pressed={formDirectoryGroupBy === 'file'}
-                    onclick={() => (formDirectoryGroupBy = 'file')}
-                  >
-                    {$t('schedules.directoryGroupFile')}
-                  </button>
-                </div>
-                <p class="hint">
-                  {formDirectoryGroupBy === 'file'
-                    ? $t('schedules.directoryGroupFileHint')
-                    : $t('schedules.directoryGroupTopHint')}
-                </p>
-              </div>
-            </div>
-
-            <div class="directory-route-row">
-              <div class="directory-route-title">
-                <span class="directory-route-step" aria-hidden="true">2</span>
-                <span class="directory-route-label">{$t('schedules.directoryResumeLabel')}</span>
-              </div>
-              <div class="directory-route-body">
-                <div
-                  class="source-toggle"
-                  role="group"
-                  aria-label={$t('schedules.directoryResumeLabel')}
-                >
-                  <button
-                    type="button"
-                    class:active={formResume === 'fresh'}
-                    aria-pressed={formResume === 'fresh'}
-                    onclick={() => (formResume = 'fresh')}
-                  >
-                    {$t('schedules.directoryResumeFresh')}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={formResume === 'resume'}
-                    aria-pressed={formResume === 'resume'}
-                    onclick={() => (formResume = 'resume')}
-                  >
-                    {$t('schedules.resumeLast')}
-                  </button>
-                </div>
-                <p class="hint">
-                  {formResume === 'fresh'
-                    ? $t('schedules.directoryResumeHintFresh')
-                    : formDirectoryGroupBy === 'file'
-                      ? $t('schedules.directoryResumeHintFile')
-                      : $t('schedules.directoryResumeHintTop')}
-                </p>
-                {#if executorIsWorkflow}
-                  <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
-                {/if}
-              </div>
-            </div>
-
-            <div class="directory-route-row">
-              <div class="directory-route-title">
-                <span class="directory-route-step" aria-hidden="true">3</span>
-                <span class="directory-route-label">{$t('schedules.directoryWorkDirLabel')}</span>
-              </div>
-              <div class="directory-route-body">
-                <div
-                  class="source-toggle"
-                  role="group"
-                  aria-label={$t('schedules.directoryWorkDirLabel')}
-                >
-                  <button
-                    type="button"
-                    class:active={formWorkDirMode === 'trigger-directory'}
-                    aria-pressed={formWorkDirMode === 'trigger-directory'}
-                    onclick={() => (formWorkDirMode = 'trigger-directory')}
-                  >
-                    {$t('schedules.workDirModeTriggerDirectory')}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={formWorkDirMode !== 'trigger-directory'}
-                    aria-pressed={formWorkDirMode !== 'trigger-directory'}
-                    onclick={() => (formWorkDirMode = 'fixed')}
-                  >
-                    {$t('schedules.workDirModeFixed')}
-                  </button>
-                </div>
-                {#if formWorkDirMode === 'trigger-directory'}
-                  <p class="hint">
-                    {formDirectoryGroupBy === 'file'
-                      ? $t('schedules.workDirModeFollowFileHint')
-                      : $t('schedules.workDirModeFollowTopHint')}
-                  </p>
-                  <p class="hint warn">{$t('schedules.workDirModeFollowRisk')}</p>
-                {:else}
-                  <p class="hint">{$t('schedules.workDirModeFixedHint')}</p>
-                  <div class="field-row directory-fixed-workdir">
-                    <input
-                      aria-label={$t('schedules.workDirModeFixed')}
-                      value={formWorkDir}
-                      oninput={(event) => (formWorkDir = event.currentTarget.value)}
-                      placeholder={$t('schedules.workDirModeFixedPlaceholder')}
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                    <button
-                      type="button"
-                      class="btn btn--ghost"
-                      data-sched-workdir-browse
-                      onclick={() => (dirPickerOpen = true)}
-                    >{$t('dirs.browse')}</button>
-                    <button
-                      type="button"
-                      class="btn btn--ghost"
-                      data-sched-workdir-allocate
-                      disabled={busy || allocatingWorkDir}
-                      onclick={() => void allocateWorkDirNow()}
-                    >
-                      {allocatingWorkDir
-                        ? $t('schedules.workDirAllocating')
-                        : $t('schedules.workDirAllocate')}
-                    </button>
-                  </div>
-                  <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
-                {/if}
-              </div>
-            </div>
-
-            <div class="directory-preview" data-directory-preview>
-              <div class="directory-preview-head">
-                <strong>{$t('schedules.directoryPreviewTitle')}</strong>
-                <span class="hint">{$t('schedules.directoryPreviewExample')}</span>
-              </div>
-              <div class="directory-preview-line">
-                <span class="k">{$t('schedules.directoryPreviewReceived')}</span>
-                <code>{DIRECTORY_PREVIEW_FIRST}</code>
-              </div>
-              <div class="directory-preview-facts">
-                <div class="directory-preview-fact">
-                  <span class="k">{$t('schedules.directoryPreviewGroup')}</span>
-                  <code>{directoryPreviewGroup}</code>
-                </div>
-                <div class="directory-preview-fact">
-                  <span class="k">{$t('schedules.directoryPreviewWorkDir')}</span>
-                  {#if formWorkDirMode === 'trigger-directory' && formDirectoryRoot.trim() === ''}
-                    <code>{$t('schedules.directoryPreviewWatchedRoot')}/{directoryPreviewRelativeDirectory}</code>
-                  {:else if directoryPreviewWorkDir !== ''}
-                    <code title={directoryPreviewWorkDir}>{directoryPreviewWorkDir}</code>
-                  {:else}
-                    <span>{$t('schedules.directoryPreviewAutoWorkDir')}</span>
-                  {/if}
-                </div>
-              </div>
-              <div class="directory-preview-line">
-                <span class="k">{$t('schedules.directoryPreviewAgain')}</span>
-                <code>{DIRECTORY_PREVIEW_SECOND}</code>
-                <span class="directory-preview-arrow" aria-hidden="true">→</span>
-                <strong>
-                  {formResume === 'fresh'
-                    ? $t('schedules.directoryPreviewNextNew')
-                    : formDirectoryGroupBy === 'file'
-                      ? $t('schedules.directoryPreviewNextNewFile')
-                      : $t('schedules.directoryPreviewNextContinue')}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="directory-behavior-grid grid-full">
-            <div class="field">
-              <label>{$t('schedules.directoryWhenBusyLabel')}</label>
-              <select bind:value={formWhenBusy}>
-                <option value="queue">{$t('schedules.whenBusyQueue')}</option>
-                <option value="skip">{$t('schedules.whenBusySkip')}</option>
-              </select>
-            </div>
-            <div class="field" class:field-inactive={formResume === 'resume'}>
-              <label>{$t('schedules.titleTemplateLabel')}</label>
-              <input
-                type="text"
-                bind:value={formTitleTemplate}
-                placeholder={$t('schedules.titleTemplatePlaceholder')}
-                autocomplete="off"
-                readonly={formResume === 'resume'}
-              />
-            </div>
-          </div>
-          {:else}
-          <div class="routing-grid grid-full">
-            <div class="field">
+            <div class="field" data-trigger-grouping>
               <div class="field-head">
-                <label>{$t('schedules.resumeLabel')}</label>
-                <p class="hint">{$t('schedules.resumeHint')}</p>
+                <label>{$t('schedules.groupingLabel')}</label>
+                <p class="hint">{$t('schedules.groupingHint')}</p>
               </div>
-              <div class="source-toggle">
+              <div
+                class="source-toggle"
+                role="group"
+                aria-label={$t('schedules.groupingLabel')}
+              >
+                <button
+                  type="button"
+                  class:active={formDirectoryGroupBy === 'all'}
+                  aria-pressed={formDirectoryGroupBy === 'all'}
+                  onclick={() => (formDirectoryGroupBy = 'all')}
+                >
+                  {$t('schedules.directoryGroupAll')}
+                </button>
+                <button
+                  type="button"
+                  class:active={formDirectoryGroupBy === 'top-subdirectory'}
+                  aria-pressed={formDirectoryGroupBy === 'top-subdirectory'}
+                  onclick={() => (formDirectoryGroupBy = 'top-subdirectory')}
+                >
+                  {$t('schedules.directoryGroupTopSubdirectory')}
+                </button>
+                <button
+                  type="button"
+                  class:active={formDirectoryGroupBy === 'file'}
+                  aria-pressed={formDirectoryGroupBy === 'file'}
+                  onclick={() => (formDirectoryGroupBy = 'file')}
+                >
+                  {$t('schedules.directoryGroupFile')}
+                </button>
+              </div>
+              <p class="hint">
+                {formDirectoryGroupBy === 'all'
+                  ? $t('schedules.directoryGroupAllHint')
+                  : formDirectoryGroupBy === 'file'
+                    ? $t('schedules.directoryGroupFileHint')
+                    : $t('schedules.directoryGroupTopSubdirectoryHint')}
+              </p>
+            </div>
+          {/if}
+
+          <div class="pair-field">
+            <div class="field" data-group-behavior>
+              <div class="field-head">
+                <label>{$t('schedules.groupBehaviorLabel')}</label>
+                <p class="hint">{$t('schedules.groupBehaviorHint')}</p>
+              </div>
+              <div
+                class="source-toggle"
+                role="group"
+                aria-label={$t('schedules.groupBehaviorLabel')}
+              >
                 <button
                   type="button"
                   class:active={formResume === 'fresh'}
+                  aria-pressed={formResume === 'fresh'}
                   onclick={() => (formResume = 'fresh')}
                 >
-                  {$t('schedules.resumeFresh')}
+                  {$t('schedules.groupBehaviorFresh')}
                 </button>
                 <button
                   type="button"
                   class:active={formResume === 'resume'}
+                  aria-pressed={formResume === 'resume'}
                   onclick={() => (formResume = 'resume')}
                 >
-                  {$t('schedules.resumeLast')}
+                  {$t('schedules.groupBehaviorResume')}
                 </button>
               </div>
               {#if executorIsWorkflow}
                 <p class="hint">{$t('schedules.resumeWorkflowNote')}</p>
               {/if}
             </div>
-            <div class="field">
-              <label>{$t('schedules.whenBusyLabel')}</label>
+
+            <div class="field" data-when-busy>
+              <div class="field-head">
+                <label>{$t('schedules.whenBusyLabel')}</label>
+                <p class="hint">{$t('schedules.whenBusyHint')}</p>
+              </div>
               <select bind:value={formWhenBusy}>
                 <option value="queue">{$t('schedules.whenBusyQueue')}</option>
                 <option value="skip">{$t('schedules.whenBusySkip')}</option>
               </select>
             </div>
-            <div class="field" class:field-inactive={formResume === 'resume'}>
-              <label>{$t('schedules.titleTemplateLabel')}</label>
-              <input
-                type="text"
-                bind:value={formTitleTemplate}
-                placeholder={$t('schedules.titleTemplatePlaceholder')}
-                autocomplete="off"
-                readonly={formResume === 'resume'}
-              />
+          </div>
+
+          <div class="field" data-title-template>
+            <div class="field-head">
+              <label for="sched-title-template">{$t('schedules.titleTemplateLabel')}</label>
+              <p class="hint">{$t('schedules.titleTemplateHint')}</p>
+            </div>
+            <input
+              id="sched-title-template"
+              type="text"
+              value={formTitleTemplate}
+              oninput={(event) => onTitleTemplateInput(event.currentTarget.value)}
+              placeholder={$t('schedules.titleTemplatePlaceholder', {
+                value: titleDefaultPreview,
+              })}
+              autocomplete="off"
+            />
+            <div class="title-vars" data-title-vars>
+              <span class="k">{$t('schedules.titleTemplateVarsLabel')}</span>
+              {#each titleVars as label (label)}
+                <code class="title-var">{label}</code>
+              {/each}
             </div>
           </div>
-          {/if}
 
-          <div class="grid-full form-section">
+          <div class="form-section">
             <h4>{$t('schedules.sectionTask')}</h4>
           </div>
           <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
                模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
                变量 chips 在弹层底部、插到光标处，按触发源显示当前可用字段）。 -->
-          <div class="field">
-            <div class="field-head">
-              <label>{$t('schedules.taskLabel')}</label>
-              <p class="hint">{$t('schedules.varsHint')}</p>
+          <div class="pair-field" data-task-templates>
+            <div class="field">
+              <div class="field-head">
+                <label>{$t('schedules.taskLabel')}</label>
+                <p class="hint">{$t('schedules.varsHint')}</p>
+              </div>
+              <PromptField
+                bind:value={formTaskText}
+                label={$t('schedules.taskLabel')}
+                vars={templateVars}
+                placeholder={$t('schedules.taskPlaceholder')}
+                rows={6}
+              />
             </div>
-            <PromptField
-              bind:value={formTaskText}
-              label={$t('schedules.taskLabel')}
-              vars={templateVars}
-              placeholder={$t('schedules.taskPlaceholder')}
-              rows={6}
-            />
+
+            <div class="field" class:field-inactive={formResume !== 'resume'}>
+              <div class="field-head">
+                <label>{$t('schedules.continueTaskLabel')}</label>
+                <p class="hint">{$t('schedules.continueTaskHint')}</p>
+              </div>
+              <PromptField
+                bind:value={formContinueTaskText}
+                label={$t('schedules.continueTaskLabel')}
+                vars={templateVars}
+                placeholder={$t('schedules.continueTaskPlaceholder')}
+                rows={6}
+                locked={formResume !== 'resume'}
+              />
+            </div>
           </div>
 
-          <div class="field" class:field-inactive={formResume !== 'resume'}>
-            <div class="field-head">
-              <label>{$t('schedules.continueTaskLabel')}</label>
-              <p class="hint">{$t('schedules.continueTaskHint')}</p>
-            </div>
-            <PromptField
-              bind:value={formContinueTaskText}
-              label={$t('schedules.continueTaskLabel')}
-              vars={templateVars}
-              placeholder={$t('schedules.continueTaskPlaceholder')}
-              rows={4}
-              locked={formResume !== 'resume'}
-            />
-          </div>
-
-          <div class="grid-full form-section">
+          <div class="form-section">
             <h4>{$t('schedules.sectionExecution')}</h4>
           </div>
           <!-- 交给谁：一个执行者（智能体或编排，二者平级）。 -->
@@ -1692,50 +1648,77 @@ import type { WebTextId } from '@agentdeck/i18n'
             {/if}
           </div>
 
-          {#if formSourceKind !== 'directory'}
-          <div class="field">
+          <div class="field" data-workdir-mode>
             <div class="field-head">
-              <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
-              <p class="hint">{$t('schedules.workDirHint')}</p>
+              <label>{$t('schedules.workDirMode')}</label>
+              <p class="hint">{$t('schedules.workDirModeSwitchHint')}</p>
             </div>
-            <div class="field-row">
-              <input
-                id="sched-workdir"
-                bind:value={formWorkDir}
-                placeholder={$t('schedules.workDirPlaceholder')}
-                autocomplete="off"
-                spellcheck="false"
-              />
+            <div
+              class="source-toggle"
+              role="group"
+              aria-label={$t('schedules.workDirMode')}
+            >
               <button
                 type="button"
-                class="btn btn--ghost"
-                data-sched-workdir-browse
-                onclick={() => (dirPickerOpen = true)}
-              >{$t('dirs.browse')}</button>
-              <button
-                type="button"
-                class="btn btn--ghost"
-                data-sched-workdir-allocate
-                disabled={busy || allocatingWorkDir}
-                onclick={() => void allocateWorkDirNow()}
+                class:active={formWorkDirMode === 'fixed'}
+                aria-pressed={formWorkDirMode === 'fixed'}
+                onclick={() => setWorkDirMode('fixed')}
               >
-                {allocatingWorkDir
-                  ? $t('schedules.workDirAllocating')
-                  : $t('schedules.workDirAllocate')}
+                {$t('schedules.workDirModeFixed')}
               </button>
+              <button
+                type="button"
+                class:active={formWorkDirMode === 'auto'}
+                aria-pressed={formWorkDirMode === 'auto'}
+                onclick={() => setWorkDirMode('auto')}
+              >
+                {$t('schedules.workDirModeAuto')}
+              </button>
+              {#if formSourceKind === 'directory'}
+                <button
+                  type="button"
+                  class:active={formWorkDirMode === 'trigger-directory'}
+                  aria-pressed={formWorkDirMode === 'trigger-directory'}
+                  onclick={() => setWorkDirMode('trigger-directory')}
+                >
+                  {$t('schedules.workDirModeTriggerDirectory')}
+                </button>
+              {/if}
             </div>
-            <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
+            {#if formWorkDirMode === 'fixed'}
+              <p class="hint">{$t('schedules.workDirModeFixedHint')}</p>
+              <div class="field-row">
+                <input
+                  id="sched-workdir"
+                  bind:value={formWorkDir}
+                  placeholder={$t('schedules.workDirFixedPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  data-sched-workdir-browse
+                  onclick={() => (dirPickerOpen = true)}
+                >{$t('dirs.browse')}</button>
+              </div>
+              <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
+            {:else if formWorkDirMode === 'auto'}
+              <p class="hint">{$t('schedules.workDirModeAutoHint')}</p>
+            {:else}
+              <p class="hint">{$t('schedules.workDirModeTriggerDirectoryHint')}</p>
+            {/if}
           </div>
-          {/if}
 
           {#if formError}
-            <div class="notice bad grid-full">{formError}</div>
+            <div class="notice bad">{formError}</div>
           {/if}
 
         </div>
       </div>
     {:else if selected !== null}
       {@const s = selected}
+      {@const workDirMode = workDirModeForEdit(s.workDirMode, s.workDir, s.sourceKind)}
 
         <div class="drawer-section">
           <h3>{$t('schedules.executorLabel')}</h3>
@@ -1752,17 +1735,41 @@ import type { WebTextId } from '@agentdeck/i18n'
           <!-- 启动方式 + 工作目录来源 -->
           <p class="hint">
             {s.resumeMode === 'resume'
-              ? $t('schedules.resumeLast')
-              : $t('schedules.resumeFresh')}
+              ? $t('schedules.groupBehaviorResume')
+              : $t('schedules.groupBehaviorFresh')}
             · {$t('schedules.workDirMode')}：
-            {#if s.workDirMode === 'trigger-directory'}
+            {#if workDirMode === 'trigger-directory'}
               <code class="mono">{$t('schedules.workDirModeTriggerDirectory')}</code>
-            {:else if s.workDir}
+            {:else if workDirMode === 'fixed' && s.workDir}
               <code class="mono">{s.workDir}</code>
             {:else}
               {$t('schedules.workDirAutoOnFirst')}
             {/if}
           </p>
+          {#if s.sourceKind === 'directory'}
+            <p class="hint sched-watch-status">
+              {$t('schedules.directoryWatchStatus')}：
+              {#if s.directoryWatch}
+                <span class="badge {directoryWatchBadgeClass(s.directoryWatch.state)}">
+                  {$t(DIRECTORY_WATCH_STATUS_KEYS[s.directoryWatch.state])}
+                </span>
+                <span class="faint">
+                  · {$t('schedules.directoryWatchCheckedAt', {
+                    time: absoluteStamp(s.directoryWatch.updatedAt),
+                  })}
+                </span>
+                {#if s.directoryWatch.error}
+                  <span class="bad">
+                    · {$t('schedules.directoryWatchReason', {
+                      error: s.directoryWatch.error,
+                    })}
+                  </span>
+                {/if}
+              {:else}
+                <span class="faint">{$t('schedules.directoryWatchUnavailable')}</span>
+              {/if}
+            </p>
+          {/if}
         </div>
 
         <div class="drawer-section">
@@ -2015,23 +2022,16 @@ import type { WebTextId } from '@agentdeck/i18n'
     font-size: var(--fs-xs);
   }
   /* 表单正文留白与任务表单（NewTaskForm .form-frame）同款：上下 sp-5、左右 sp-6 */
-  /* 2026-11 紧凑表单：两列 grid，**左右一样宽**（使用者定稿：等分即可）。
-     （先试过"任务宽列"——使用者否了："就分左右就好了，左右一样宽"。）
-     退化用 **container query** 而不是窗口媒体查询：列表把手能把右栏拖窄，
-     窗口再宽也可能把任务列挤没（探针 mainPaneWidth 量的是右栏实宽）。
-     gap 用 sp-4（与 form-frame 同套间距）；grid-full 全宽。 */
+  /* 表单本身纵向流动；只有明确成对的字段才用共享 `.pair-field`。
+     退化仍用 container query：右栏被列表把手拖窄时，不靠窗口宽度猜。 */
   .schedule-form-body {
     container-type: inline-size;
     padding: var(--sp-5) var(--sp-6);
   }
-  .form-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .schedule-form-stack {
+    display: flex;
+    flex-direction: column;
     gap: var(--sp-4);
-    align-items: start;
-  }
-  .form-grid .grid-full {
-    grid-column: 1 / -1;
   }
   .form-section {
     margin-top: var(--sp-2);
@@ -2057,159 +2057,54 @@ import type { WebTextId } from '@agentdeck/i18n'
   .schedule-form-body .field-inactive :global(textarea) {
     cursor: not-allowed;
   }
-  .routing-grid {
-    display: grid;
-    grid-template-columns: 1.15fr 0.85fr 1fr;
-    gap: var(--sp-4);
-    align-items: start;
-  }
-  .directory-route {
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .directory-route-row {
-    display: grid;
-    grid-template-columns: minmax(10.5rem, 0.62fr) minmax(0, 1.38fr);
-    gap: var(--sp-4);
-    align-items: start;
-    padding: var(--sp-3) var(--sp-4);
-  }
-  .directory-route-row + .directory-route-row {
-    border-top: 1px dashed var(--line);
-  }
-  .directory-route-title {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--sp-2);
-    min-width: 0;
-  }
-  .directory-route-step {
-    flex: 0 0 auto;
-    display: inline-grid;
-    place-items: center;
-    width: 1.25rem;
-    height: 1.25rem;
-    border-radius: 50%;
-    background: var(--surface-2);
-    color: var(--text-dim);
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    line-height: 1;
-  }
-  .directory-route-label {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    line-height: 1.25rem;
-  }
-  .directory-route-body {
-    display: grid;
-    gap: 0.35rem;
-    min-width: 0;
-  }
-  .directory-route-body .source-toggle {
-    margin-bottom: 0;
-  }
-  .directory-route-body .hint {
-    margin: 0;
-  }
-  .directory-preview {
-    display: grid;
-    gap: 0.4rem;
-    padding: var(--sp-3) var(--sp-4);
-    border-top: 1px solid var(--line);
-    background: var(--surface-2);
-  }
-  .directory-preview-head {
+  .enabled-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-3);
-  }
-  .directory-preview-head strong {
-    font-size: var(--fs-sm);
-  }
-  .directory-preview-head .hint {
-    margin: 0;
-  }
-  .directory-preview-line,
-  .directory-preview-fact {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.45rem;
-    min-width: 0;
-    font-size: var(--fs-sm);
-  }
-  .directory-preview-facts {
-    display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-    gap: var(--sp-3);
-  }
-  .directory-preview-fact {
-    min-width: 0;
-  }
-  .directory-preview-line .k,
-  .directory-preview-fact .k {
-    color: var(--text-faint);
-    font-size: var(--fs-xs);
-    white-space: nowrap;
-  }
-  .directory-preview code {
-    padding: 0.05rem 0.3rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    overflow-wrap: anywhere;
-  }
-  .directory-preview-arrow {
-    color: var(--text-faint);
-  }
-  .directory-preview-line strong {
-    color: var(--good);
-    font-weight: 600;
-  }
-  .directory-behavior-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--sp-4);
-    align-items: start;
+  }
+  .enabled-row > div {
+    min-width: 0;
+  }
+  .enabled-row label {
+    margin-bottom: 0;
+  }
+  .enabled-row .hint {
+    margin: var(--sp-1) 0 0;
+  }
+  .title-vars {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .title-vars .k {
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+  }
+  .title-var {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    padding: 0.15rem 0.55rem;
   }
   .directory-advanced summary {
     cursor: pointer;
   }
-  .directory-fixed-workdir {
-    margin-bottom: 0;
-  }
-  .field-pair {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-3);
-    align-items: start;
-  }
-  @container (max-width: 600px) {
-    .schedule-source-layout,
-    .directory-route-row,
-    .directory-preview-facts,
-    .directory-behavior-grid,
-    .routing-grid {
-      grid-template-columns: 1fr;
-    }
-  }
   /* 右栏（容器）窄于 600px 时两列放不下 ⇒ 落回单列（freq-picker/weekday-picker
      本来就是 flex-wrap，单列形态和旧版一样不难看） */
   @container (max-width: 600px) {
-    .form-grid {
-      grid-template-columns: 1fr;
-    }
-    .field-pair {
+    .schedule-source-layout,
+    .schedule-form-stack .pair-field {
       grid-template-columns: 1fr;
     }
   }
   .source-toggle {
     margin-bottom: 0.5rem;
+    max-width: 100%;
+    overflow-x: auto;
   }
 </style>
 
@@ -2232,5 +2127,8 @@ import type { WebTextId } from '@agentdeck/i18n'
   // ⚠️ `{{xxx}}` 字面不能写进 Svelte 模板（`{{` 是表达式开头），这里拼好再渲染。
   function varLabel(name: string): string {
     return '{' + '{' + name + '}' + '}'
+  }
+  function titleVarLabel(name: string): string {
+    return '{' + name + '}'
   }
 </script>

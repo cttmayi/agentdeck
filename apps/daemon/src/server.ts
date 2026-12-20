@@ -96,7 +96,6 @@ import {
   renderScheduleTask,
   saveSchedule,
   saveScheduleRuntime,
-  saveScheduleWorkDir,
   scheduleVarsFor,
   triggersRoot,
   validateCron,
@@ -107,19 +106,20 @@ import {
   type TriggerSource,
 } from './schedules.ts'
 import {
-  directoryDeltaHasChanges,
+  DirectoryWatchRuntime,
   directoryWorkDirFor,
   expandUserPath,
-  filterDirectoryDeltaActions,
-  scanDirectorySource,
   type DirectoryDelta,
 } from './directory-watch.ts'
 import {
   correlationKeyFromContext,
   cronOf,
-  directoryRelativeDirectoryFor,
+  defaultTriggerTitleTemplate,
+  directoryGroupFor,
+  eventSubName,
   eventTemplateContext,
   isScheduleWorkDirMode,
+  normalizeTriggerTaskTemplate,
   parseScriptEvents,
   renderTriggerTemplate,
   scheduleWorkDirModeOf,
@@ -366,7 +366,7 @@ import { openWithDefaultApp, revealFileInFileManager, revealInFileManager } from
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
-import { WorkDirLocks, lockKeyFor } from './workdir-locks.ts'
+import { WorkDirLocks } from './workdir-locks.ts'
 import { DEFAULT_SKILL_LIST_URL, fetchSkillList, loadSkillList } from './skill-list.ts'
 import {
   SkillSourceError,
@@ -1895,12 +1895,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   /** 已注册的 croner job（按 schedule id）；启停/更新/删除时同步。 */
   const scheduleJobs = new Map<string, Cron>()
-  /** 背景扫描每拍只推进到期的目录触发器；同一触发器的扫描/投递用这把锁串行。 */
+  /** 同一触发器的 watcher 稳定检查、手动检查和事件投递共用这把锁串行。 */
   const triggerLocks = new Map<string, Promise<void>>()
-  const directoryLastScan = new Map<string, number>()
-  let triggerSweepRunning = false
-  let triggerSweepTask: Promise<void> | null = null
-  let triggerSweepRef: (() => Promise<void>) | undefined
+  const directoryRuntimes = new Map<string, DirectoryWatchRuntime>()
+  let triggerPendingDrainRunning = false
+  let triggerPendingDrainTask: Promise<void> | null = null
+  let triggerPendingDrainRef: (() => Promise<void>) | undefined
+  let startDirectoryRuntimesRef: (() => Promise<void>) | undefined
   let triggersClosing = false
   let triggerSourceRef: ((s: Schedule, opts?: { manual?: boolean }) => Promise<void>) | undefined
 
@@ -1990,45 +1991,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 反过来说，"这条任务/对话在哪儿干活"从此是一个**存下来的事实**，不再是每次现算的
    * 结论——换个 `--work-root` 也不会让老记录的目录突然飘到别处。
    *
-   * 定时触发器也遵循同一原则：首次没有指定目录时分配并写回触发器，之后每次都沿用。
-   * 这样即使启动方式切到「每次新建任务」，目录仍固定，不会把同一触发器的工作拆散。
+   * 定时触发器只在自动分配模式下绑定新任务：每个新任务第一次开始执行时才分配目录，
+   * 不写回触发器配置；延续同一个任务则始终沿用原任务已经绑定的目录。
    */
   const issueWorkDirFor = async (explicit: string | null, now: number): Promise<string> =>
     explicit ?? (await allocateWorkDir({ workRoot, subjectType: 'issue', now })).path
-
-  const pinScheduleWorkDir = async (
-    schedule: Schedule,
-    now: number,
-    inheritedWorkDir: string | null = null,
-  ): Promise<string> => {
-    const fixed = schedule.workDir?.trim() || inheritedWorkDir?.trim()
-    if (fixed) {
-      if (schedule.workDir?.trim() !== fixed) {
-        await saveScheduleWorkDir(options.dataDir, schedule.id, fixed, now)
-        schedule.workDir = fixed
-      }
-      return fixed
-    }
-    const allocated = await issueWorkDirFor(null, now)
-    await saveScheduleWorkDir(options.dataDir, schedule.id, allocated, now)
-    schedule.workDir = allocated
-    return allocated
-  }
-
-  const sameWorkDir = (
-    left: string | null | undefined,
-    right: string | null | undefined,
-  ): boolean => {
-    const leftPath = left?.trim()
-    const rightPath = right?.trim()
-    return (
-      leftPath !== undefined &&
-      leftPath !== '' &&
-      rightPath !== undefined &&
-      rightPath !== '' &&
-      lockKeyFor(leftPath) === lockKeyFor(rightPath)
-    )
-  }
 
   const chatWorkDirsOf = async (
     conversation: Conversation,
@@ -6362,13 +6329,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sourceKind: source.kind,
         source,
         correlationKey: s.correlationKey ?? policy.correlationKey,
-        titleTemplate: s.titleTemplate ?? policy.titleTemplate,
+        titleTemplate: s.titleTemplate ?? null,
         whenBusy: s.whenBusy ?? policy.whenBusy,
         continueTaskText: s.continueTaskText ?? null,
         humanCron: describeTriggerSource(source, s.id),
         nextRunAt: s.enabled && cron !== null ? nextRunAt(cron) : null,
         webhookUrl:
           source.kind === 'webhook' ? `/api/webhooks/${encodeURIComponent(s.id)}` : null,
+        directoryWatch:
+          source.kind === 'directory' ? (directoryRuntimes.get(s.id)?.status() ?? null) : null,
       }
     }
 
@@ -6379,6 +6348,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       fallback: fallback === null ? null : sourceOf(fallback),
       legacyCron: body['cron'],
     })
+
+    const customTitleTemplateFromBody = (value: unknown): string | null =>
+      typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 
     if (req.method === 'GET' && path === '/api/schedules') {
       sendJson(res, 200, { items: schedules.map(scheduleView) })
@@ -6432,11 +6404,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const source = parsedSource.source
-      const taskText = typeof body.taskText === 'string' ? body.taskText.trim() : ''
-      if (taskText === '') {
-        sendJson(res, 400, { error: '要做什么必填', code: 'schedule_task_missing' })
-        return
-      }
+      const taskText = normalizeTriggerTaskTemplate(
+        typeof body.taskText === 'string' ? body.taskText : null,
+      )
       const continueTaskText =
         typeof body.continueTaskText === 'string' && body.continueTaskText.trim() !== ''
           ? body.continueTaskText.trim()
@@ -6492,6 +6462,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const requestedWorkDirMode = isScheduleWorkDirMode(rawWorkDirMode)
         ? rawWorkDirMode
         : undefined
+      if (body.workDir !== undefined && typeof body.workDir !== 'string' && body.workDir !== null) {
+        sendJson(res, 400, {
+          error: 'workDir 必须是字符串或 null',
+          code: 'schedule_workdir_invalid',
+        })
+        return
+      }
       const workDirInput =
         typeof body.workDir === 'string' && body.workDir.trim() !== ''
           ? body.workDir.trim()
@@ -6513,6 +6490,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           : workDirInput !== null
             ? 'fixed'
             : 'auto')
+      if (workDirMode === 'fixed' && workDirInput === null) {
+        sendJson(res, 400, {
+          error: '固定工作目录不能为空',
+          code: 'schedule_workdir_invalid',
+        })
+        return
+      }
       const workDir = workDirMode === 'fixed' ? workDirInput : null
       // 启动方式只保留两档；旧客户端的 fresh-same-dir 归一为 fresh。
       const policy = defaultTriggerPolicyForSource(source)
@@ -6531,14 +6515,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ? body.whenBusy
           : policy.whenBusy
       const titleTemplate =
-        typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
-          ? body.titleTemplate.trim()
-          : policy.titleTemplate
+        customTitleTemplateFromBody(body.titleTemplate)
       const schedule: Schedule = {
         id: ulid(),
         workspaceId,
         name,
-        enabled: true,
+        enabled: body.enabled === undefined ? true : body.enabled === true,
         cron: cronOfTriggerSource(source) ?? '',
         source,
         correlationKey,
@@ -6562,6 +6544,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       syncScheduleJob(schedule)
       // ★ D225：落盘是**这一条**（`schedules/<id>/`：配置 + task.md + 记录）
       await saveSchedule(options.dataDir, schedule)
+      try {
+        await syncDirectoryRuntime(schedule)
+      } catch (error) {
+        warn(`触发器 ${schedule.id} 的目录监听启动失败：${String(error)}`)
+      }
       sendJson(res, 201, scheduleView(schedule))
       return
     }
@@ -6634,12 +6621,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
       }
       if (body.taskText !== undefined) {
-        const taskText = typeof body.taskText === 'string' ? body.taskText.trim() : ''
-        if (taskText === '') {
-          sendJson(res, 400, { error: '要做什么不能为空', code: 'schedule_task_missing' })
-          return
-        }
-        s.taskText = taskText
+        s.taskText = normalizeTriggerTaskTemplate(
+          typeof body.taskText === 'string' ? body.taskText : null,
+        )
       }
       if (body.continueTaskText !== undefined) {
         s.continueTaskText =
@@ -6693,10 +6677,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             : defaultTriggerPolicyForSource(sourceOf(s)).whenBusy
       }
       if (body.titleTemplate !== undefined) {
-        s.titleTemplate =
-          typeof body.titleTemplate === 'string' && body.titleTemplate.trim() !== ''
-            ? body.titleTemplate.trim()
-            : null
+        s.titleTemplate = customTitleTemplateFromBody(body.titleTemplate)
       }
       const currentWorkDirMode = scheduleWorkDirModeOf(s.workDirMode, s.workDir)
       const hasWorkDir = body.workDir !== undefined
@@ -6714,9 +6695,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         : s.workDir
       let nextWorkDirMode: NonNullable<Schedule['workDirMode']> =
         requestedWorkDirMode ??
-        (hasWorkDir && nextWorkDir !== null ? 'fixed' : currentWorkDirMode)
+        (hasWorkDir ? (nextWorkDir !== null ? 'fixed' : 'auto') : currentWorkDirMode)
       if (sourceOf(s).kind !== 'directory' && nextWorkDirMode === 'trigger-directory') {
         nextWorkDirMode = nextWorkDir !== null ? 'fixed' : 'auto'
+      }
+      if (nextWorkDirMode === 'fixed' && nextWorkDir === null) {
+        sendJson(res, 400, {
+          error: '固定工作目录不能为空',
+          code: 'schedule_workdir_invalid',
+        })
+        return
       }
       s.workDirMode = nextWorkDirMode
       if (nextWorkDirMode === 'fixed') {
@@ -6726,8 +6714,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       s.updatedAt = Date.now()
       syncScheduleJob(s)
-      directoryLastScan.delete(s.id)
       await saveSchedule(options.dataDir, s)
+      try {
+        await syncDirectoryRuntime(s)
+      } catch (error) {
+        warn(`触发器 ${s.id} 的目录监听更新失败：${String(error)}`)
+      }
       sendJson(res, 200, scheduleView(s))
       return
     }
@@ -6743,7 +6735,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         job.stop()
         scheduleJobs.delete(removed.id)
       }
-      directoryLastScan.delete(removed.id)
+      directoryRuntimes.get(removed.id)?.stop()
+      directoryRuntimes.delete(removed.id)
       schedules.splice(idx, 1)
       // 删的是它自己的整个目录（配置 + 任务正文 + 触发记录一起走——它们都属于这条）
       await removeSchedule(options.dataDir, removed.id)
@@ -9990,21 +9983,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     s: Schedule,
     threadId: string,
     binding: Awaited<ReturnType<typeof readThreadBinding>>,
-    workDir: string | null,
   ): Promise<{ busy: boolean; lastRun: Run | null }> {
     const candidates = new Set<string>()
     if (binding?.lastRunId) candidates.add(binding.lastRunId)
     const recordIssueId = s.records.find((record) => record.issueId !== null)?.issueId ?? null
     if (threadId === 'default' && s.lastRunId) candidates.add(s.lastRunId)
-    const matchesWorkDir = (runWorkDir: string | null | undefined): boolean =>
-      workDir === null || !runWorkDir?.trim() || sameWorkDir(runWorkDir, workDir)
 
     if (s.executorType === 'workflow') {
       for (const workflowRunId of candidates) {
         const run = workflowRuns.find((item) => item.id === workflowRunId)
         if (
           run &&
-          matchesWorkDir(run.workDir) &&
           run.status !== 'done' &&
           run.status !== 'failed'
         ) {
@@ -10018,7 +10007,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           .find(
             (item) =>
               item.issueId === taskId &&
-              matchesWorkDir(item.workDir) &&
               item.status !== 'done' &&
               item.status !== 'failed',
           )
@@ -10030,7 +10018,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     let lastRun: Run | null = null
     for (const runId of candidates) {
       const run = await store.getRun(runId as RunId)
-      if (!run || !matchesWorkDir(run.workDir)) continue
+      if (!run) continue
       lastRun ??= run
       if (!isTerminalRunStatus(run.status)) return { busy: true, lastRun: run }
     }
@@ -10105,45 +10093,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       },
     )
     const previousIssue = await boundIssueForTrigger(s, threadId)
-    const inheritedWorkDir = await priorScheduleWorkDir(
-      s,
-      threadId,
-      previousBinding,
-      previousIssue,
-      null,
-    )
-    const workDirMode = scheduleWorkDirModeOf(s.workDirMode, s.workDir)
-    const directoryEventWorkDir =
-      workDirMode === 'trigger-directory' && source.kind === 'directory'
-        ? typeof event?.payload['relativeDirectory'] === 'string'
-          ? directoryWorkDirFor(source.root, event.payload['relativeDirectory'])
-          : null
-        : null
-    if (workDirMode === 'trigger-directory' && directoryEventWorkDir === null) {
-      pushScheduleRecord(s, {
-        triggeredAt: now,
-        runId: null,
-        issueId: previousIssue?.id ?? null,
-        status: 'failed',
-        note: '无法从触发事件计算工作目录',
-        ...triggerEventRecordFields(event),
-      })
-      s.updatedAt = now
-      await saveScheduleRuntime(options.dataDir, s)
-      return triggerResult('failed', { issueId: previousIssue?.id ?? null })
-    }
-    const plannedWorkDir =
-      workDirMode === 'trigger-directory'
-        ? directoryEventWorkDir
-        : s.workDir?.trim() || inheritedWorkDir?.trim() || null
-    const workDirChanged =
-      (previousIssue !== null || inheritedWorkDir !== null) &&
-      (inheritedWorkDir === null ||
-        plannedWorkDir === null ||
-        !sameWorkDir(inheritedWorkDir, plannedWorkDir))
-    const busy = workDirChanged
-      ? { busy: false, lastRun: null }
-      : await triggerThreadBusy(s, threadId, previousBinding, plannedWorkDir)
+    const busy = await triggerThreadBusy(s, threadId, previousBinding)
     if (busy.busy) {
       const policy = s.whenBusy ?? defaultTriggerPolicyForSource(source).whenBusy
       if (policy === 'queue') return triggerResult('queued', { issueId: previousBinding?.taskId ?? null })
@@ -10160,23 +10110,58 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return triggerResult('skipped', { issueId: previousBinding?.taskId ?? null })
     }
 
-    const previousRunId = workDirChanged
-      ? null
-      : busy.lastRun?.id ??
-        (s.executorType === 'workflow' ? previousBinding?.lastRunId ?? null : null)
+    const previousRunId =
+      busy.lastRun?.id ??
+      (s.executorType === 'workflow' ? previousBinding?.lastRunId ?? null : null)
     const runId = ulid() as RunId
-    const continuationIssue =
-      s.resumeMode === 'resume' && !workDirChanged ? previousIssue : null
+    const continuationIssue = s.resumeMode === 'resume' ? previousIssue : null
+    const workDirMode = scheduleWorkDirModeOf(s.workDirMode, s.workDir)
+    let taskWorkDir: string
+    if (continuationIssue) {
+      taskWorkDir =
+        (await priorScheduleWorkDir(
+          s,
+          threadId,
+          previousBinding,
+          continuationIssue,
+          busy.lastRun,
+        )) ?? (await issueWorkDirFor(null, now))
+    } else if (workDirMode === 'fixed' && s.workDir?.trim()) {
+      taskWorkDir = s.workDir.trim()
+    } else if (workDirMode === 'trigger-directory' && source.kind === 'directory') {
+      const relativeDirectory =
+        typeof event?.payload['relativeDirectory'] === 'string'
+          ? event.payload['relativeDirectory']
+          : ''
+      const eventWorkDir = directoryWorkDirFor(source.root, relativeDirectory)
+      if (eventWorkDir === null) {
+        pushScheduleRecord(s, {
+          triggeredAt: now,
+          runId: null,
+          issueId: previousIssue?.id ?? null,
+          status: 'failed',
+          note: '无法从触发事件计算工作目录',
+          ...triggerEventRecordFields(event),
+        })
+        s.updatedAt = now
+        await saveScheduleRuntime(options.dataDir, s)
+        return triggerResult('failed', { issueId: previousIssue?.id ?? null })
+      }
+      taskWorkDir = eventWorkDir
+    } else {
+      taskWorkDir = await issueWorkDirFor(null, now)
+    }
     const taskTemplate =
       continuationIssue && s.continueTaskText?.trim()
         ? s.continueTaskText
-        : s.taskText
+        : normalizeTriggerTaskTemplate(s.taskText)
     const scheduleVars = scheduleVarsFor(
       now,
       s.triggerCount + 1,
       runId,
       busy.lastRun?.id ?? previousRunId ?? null,
     )
+    const sub = eventSubName(source, event)
     const vars = eventTemplateContext(event ?? {
       id: '',
       sourceId: s.id,
@@ -10184,12 +10169,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       receivedAt: now,
       occurredAt: now,
       payload: {},
-    }, { ...scheduleVars, name: s.name })
+    }, { ...scheduleVars, name: s.name, sub: sub ?? '' })
     const prompt = renderTriggerTemplate(taskTemplate, vars)
+    const titleTemplateOptions = {
+      kind: source.kind,
+      ...(source.kind === 'directory' ? { groupBy: source.groupBy } : {}),
+      resumeMode: s.resumeMode,
+      hasSub: sub !== null,
+    }
     const titleTemplate =
-      s.titleTemplate?.trim() || defaultTriggerPolicyForSource(source).titleTemplate
+      s.titleTemplate?.trim() || defaultTriggerTitleTemplate(titleTemplateOptions)
     const renderedTitle = renderTriggerTemplate(titleTemplate, vars).trim()
-    const issueTitle = renderedTitle !== '' ? renderedTitle : `${s.name} - ${scheduleVars.time}`
+    const fallbackTitle = renderTriggerTemplate(
+      defaultTriggerTitleTemplate(titleTemplateOptions),
+      vars,
+    ).trim()
+    const issueTitle = renderedTitle !== '' ? renderedTitle : fallbackTitle || s.name
     const eventFields = triggerEventRecordFields(event)
 
     try {
@@ -10210,10 +10205,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return triggerResult('failed')
         }
 
-        const workflowIssueDir =
-          workDirMode === 'trigger-directory'
-            ? directoryEventWorkDir!
-            : await pinScheduleWorkDir(s, now, inheritedWorkDir)
+        const workflowIssueDir = taskWorkDir
         if (continuationIssue && continuationIssue.status === 'done') {
           await store.transitionIssue(continuationIssue.id, 'done', 'todo')
         }
@@ -10284,10 +10276,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         name: agent.name,
         instructions: agent.instructions,
       }
-      const scheduleWorkDir =
-        workDirMode === 'trigger-directory'
-          ? directoryEventWorkDir!
-          : await pinScheduleWorkDir(s, now, inheritedWorkDir)
+      const scheduleWorkDir = taskWorkDir
       if (continuationIssue && continuationIssue.status === 'done') {
         await store.transitionIssue(continuationIssue.id, 'done', 'todo')
       }
@@ -10495,9 +10484,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     delta: DirectoryDelta,
   ): Record<string, unknown> {
     const samplePath = delta.files[0]?.relativePath ?? delta.removed[0] ?? ''
-    const relativeDirectory = directoryRelativeDirectoryFor(samplePath, source.groupBy)
+    const group = directoryGroupFor(samplePath, source.groupBy)
     return {
-      relativeDirectory,
+      sub: group.sub,
+      relativeDirectory: group.relativeDirectory,
       files: delta.files.map((file) => file.relativePath),
       added: delta.added.map((file) => file.relativePath),
       changed: delta.changed.map((file) => file.relativePath),
@@ -10513,96 +10503,97 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
   }
 
-  /** 未选中的目录动作不产生事件，但必须推进基线，否则下一次扫描会重复识别它。 */
-  async function advanceDirectoryBaseline(
+  async function legacyDirectoryGroups(
     s: Schedule,
-    delta: DirectoryDelta,
-    pendingEvents: readonly PendingTriggerEvent[],
-  ): Promise<void> {
-    let latestPending: PendingTriggerEvent | null = null
-    for (const pending of pendingEvents) {
-      if ((pending.correlationKey ?? 'default') === delta.correlationKey) latestPending = pending
+  ): Promise<Record<string, Record<string, string>>> {
+    const groups: Record<string, Record<string, string>> = {}
+    const checkpoints = await listThreadCheckpoints(options.dataDir, s.id)
+    for (const [correlationKey, entry] of checkpoints) {
+      groups[correlationKey] = { ...entry.checkpoint.files }
     }
-    if (latestPending !== null) {
-      latestPending.payload = { ...latestPending.payload, nextFiles: delta.nextFiles }
-      await savePendingEvent(options.dataDir, s.id, latestPending)
-      return
-    }
-    const threadId = threadIdFor(delta.correlationKey)
-    const checkpoint = await readThreadCheckpoint(
-      options.dataDir,
-      s.id,
-      threadId,
-      delta.correlationKey,
-    )
-    checkpoint.files = delta.nextFiles
-    checkpoint.updatedAt = Date.now()
-    await writeThreadCheckpoint(options.dataDir, s.id, threadId, checkpoint)
-  }
-
-  async function runDirectorySource(
-    s: Schedule,
-    source: Extract<TriggerSource, { kind: 'directory' }>,
-  ): Promise<void> {
-    const listed = await listPendingEvents(options.dataDir, s.id)
-    const persisted = await listThreadCheckpoints(options.dataDir, s.id)
-    const effective = new Map<string, Record<string, string>>()
-    for (const [correlationKey, entry] of persisted) {
-      effective.set(correlationKey, entry.checkpoint.files)
-    }
-    for (const pending of listed.events) {
-      const correlationKey = pending.correlationKey
-      const nextFiles = pending.payload['nextFiles']
+    const pending = await listPendingEvents(options.dataDir, s.id)
+    for (const event of pending.events) {
+      const correlationKey = event.correlationKey
+      const nextFiles = event.payload['nextFiles']
       if (
-        correlationKey !== undefined &&
-        nextFiles !== null &&
-        typeof nextFiles === 'object' &&
-        !Array.isArray(nextFiles)
+        correlationKey === undefined ||
+        nextFiles === null ||
+        typeof nextFiles !== 'object' ||
+        Array.isArray(nextFiles)
       ) {
-        effective.set(
-          correlationKey,
-          Object.fromEntries(
-            Object.entries(nextFiles as Record<string, unknown>).filter(
-              (entry): entry is [string, string] => typeof entry[1] === 'string',
-            ),
-          ),
-        )
-      }
-    }
-    const scanned = await scanDirectorySource(
-      source,
-      s.runtimeState?.directory?.observations ?? {},
-      effective,
-    )
-    s.runtimeState = {
-      ...s.runtimeState,
-      directory: { observations: scanned.observations },
-    }
-    await saveScheduleRuntime(options.dataDir, s)
-    for (const delta of scanned.deltas) {
-      const watched = filterDirectoryDeltaActions(delta, source.actions)
-      if (!directoryDeltaHasChanges(watched)) {
-        await advanceDirectoryBaseline(s, delta, listed.events)
         continue
       }
-      const event: TriggerEvent = {
-        id: stableEventId(s.id, {
-          dedupeKey: `${delta.correlationKey}:${delta.previousFingerprint}:${delta.contentFingerprint}`,
-          type: 'directory.files.stable',
-          correlationKey: delta.correlationKey,
-          contentFingerprint: delta.contentFingerprint,
-        }),
-        sourceId: s.id,
+      groups[correlationKey] = Object.fromEntries(
+        Object.entries(nextFiles as Record<string, unknown>).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+      )
+    }
+    return groups
+  }
+
+  async function publishDirectoryDelta(s: Schedule, delta: DirectoryDelta): Promise<void> {
+    const source = sourceOf(s)
+    if (source.kind !== 'directory') return
+    const event: TriggerEvent = {
+      id: stableEventId(s.id, {
+        dedupeKey: `${delta.generation}:${delta.correlationKey}:${delta.revision}`,
         type: 'directory.files.stable',
-        receivedAt: Date.now(),
-        occurredAt: Date.now(),
         correlationKey: delta.correlationKey,
         contentFingerprint: delta.contentFingerprint,
-        payload: directoryEventPayload(source, watched),
-      }
-      await enqueueTriggerEvent(s, event)
+      }),
+      sourceId: s.id,
+      type: 'directory.files.stable',
+      receivedAt: Date.now(),
+      occurredAt: Date.now(),
+      correlationKey: delta.correlationKey,
+      contentFingerprint: delta.contentFingerprint,
+      payload: {
+        ...directoryEventPayload(source, delta),
+        stableRevision: delta.revision,
+        stableGeneration: delta.generation,
+        stableAt: delta.stableAt,
+      },
     }
-    await drainTriggerPending(s)
+    await enqueueTriggerEvent(s, event)
+  }
+
+  async function createDirectoryRuntime(s: Schedule): Promise<DirectoryWatchRuntime | null> {
+    const source = sourceOf(s)
+    if (source.kind !== 'directory') return null
+    const legacyGroups = await legacyDirectoryGroups(s)
+    return new DirectoryWatchRuntime({
+      dataDir: options.dataDir,
+      triggerId: s.id,
+      source,
+      watchEnabled: s.enabled,
+      legacyGroups,
+      runExclusive: (work) => withTriggerLock(s.id, work),
+      onDelta: (delta) => publishDirectoryDelta(s, delta),
+      afterCommit: async () => {
+        await drainTriggerPending(s)
+      },
+    })
+  }
+
+  async function syncDirectoryRuntime(s: Schedule): Promise<void> {
+    directoryRuntimes.get(s.id)?.stop()
+    directoryRuntimes.delete(s.id)
+    const runtime = await createDirectoryRuntime(s)
+    if (runtime === null) return
+    directoryRuntimes.set(s.id, runtime)
+    if (s.enabled) await runtime.start()
+  }
+
+  async function startDirectoryRuntimes(): Promise<void> {
+    for (const s of schedules) {
+      if (sourceOf(s).kind !== 'directory') continue
+      try {
+        await syncDirectoryRuntime(s)
+      } catch (error) {
+        warn(`触发器 ${s.id} 的目录监听启动失败：${String(error)}`)
+      }
+    }
   }
 
   async function runCollectorSource(s: Schedule, collector: TriggerCollector): Promise<void> {
@@ -10677,6 +10668,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   ): Promise<void> {
     if (triggersClosing) return
     if (!s.enabled && opts.manual !== true) return
+    const source = sourceOf(s)
+    if (source.kind === 'directory') {
+      let runtime = directoryRuntimes.get(s.id)
+      if (!runtime) {
+        runtime = (await createDirectoryRuntime(s)) ?? undefined
+        if (runtime) directoryRuntimes.set(s.id, runtime)
+      }
+      await runtime?.checkNow()
+      await withTriggerLock(s.id, async () => {
+        if (triggersClosing) return
+        await drainTriggerPending(s)
+      })
+      return
+    }
     await withTriggerLock(s.id, async () => {
       if (triggersClosing) return
       await runTriggerSourceLocked(s, opts)
@@ -10709,10 +10714,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       return
     }
-    if (source.kind === 'directory') {
-      await runDirectorySource(s, source)
-      return
-    }
     await drainTriggerPending(s)
   }
 
@@ -10733,37 +10734,28 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
   }
 
-  async function sweepTriggers(): Promise<void> {
-    if (triggerSweepRunning || triggersClosing) return
-    triggerSweepRunning = true
+  async function drainAllTriggerPending(): Promise<void> {
+    if (triggerPendingDrainRunning || triggersClosing) return
+    triggerPendingDrainRunning = true
     try {
-      const now = Date.now()
       for (const s of schedules) {
         if (triggersClosing) break
         if (!s.enabled) continue
         await withTriggerLock(s.id, async () => {
           if (triggersClosing) return
-          const source = sourceOf(s)
-          if (source.kind === 'directory') {
-            const last = directoryLastScan.get(s.id) ?? 0
-            if (now - last >= source.pollMs) {
-              directoryLastScan.set(s.id, now)
-              await runDirectorySource(s, source)
-              return
-            }
-          }
           await drainTriggerPending(s)
         }).catch((error: unknown) => {
-          warn(`触发器 ${s.id} 后台扫描失败：${String(error)}`)
+          warn(`触发器 ${s.id} 待办事件处理失败：${String(error)}`)
         })
       }
     } finally {
-      triggerSweepRunning = false
+      triggerPendingDrainRunning = false
     }
   }
 
   triggerSourceRef = runTriggerSource
-  triggerSweepRef = sweepTriggers
+  triggerPendingDrainRef = drainAllTriggerPending
+  startDirectoryRuntimesRef = startDirectoryRuntimes
 
   /** 往 schedule 的触发记录头部插一条（截断到 MAX_RECORDS）。 */
   function pushScheduleRecord(s: Schedule, record: ScheduleRecord): void {
@@ -11577,6 +11569,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (unsubscribed) unsubscribe()
   }
 
+  try {
+    await startDirectoryRuntimesRef?.()
+  } catch (error) {
+    warn(`目录监听初始化失败：${String(error)}`)
+  }
+
   // ══════════════════════════════════════════════════════════════════
   // 监听失败必须变成**可读的错误**，而不是一个未捕获的 'error' 事件
   // ══════════════════════════════════════════════════════════════════
@@ -11627,14 +11625,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
-  const triggerSweep = setInterval(() => {
-    if (triggersClosing || triggerSweepTask || !triggerSweepRef) return
-    const task = triggerSweepRef().finally(() => {
-      if (triggerSweepTask === task) triggerSweepTask = null
+  const triggerPendingDrainTimer = setInterval(() => {
+    if (triggersClosing || triggerPendingDrainTask || !triggerPendingDrainRef) return
+    const task = triggerPendingDrainRef().finally(() => {
+      if (triggerPendingDrainTask === task) triggerPendingDrainTask = null
     })
-    triggerSweepTask = task
+    triggerPendingDrainTask = task
   }, 500)
-  triggerSweep.unref()
+  triggerPendingDrainTimer.unref()
 
   return {
     url,
@@ -11650,8 +11648,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       // 不到"所有定时器清空"（node:test 会报 Promise pending、CLI 停止会卡住）。
       for (const job of scheduleJobs.values()) job.stop()
       scheduleJobs.clear()
-      clearInterval(triggerSweep)
-      if (triggerSweepTask) await triggerSweepTask
+      for (const runtime of directoryRuntimes.values()) runtime.stop()
+      directoryRuntimes.clear()
+      clearInterval(triggerPendingDrainTimer)
+      if (triggerPendingDrainTask) await triggerPendingDrainTask
       while (triggerLocks.size > 0) {
         await Promise.allSettled([...triggerLocks.values()])
       }

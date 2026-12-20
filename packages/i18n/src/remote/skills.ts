@@ -65,7 +65,7 @@ export const remoteSkillsText = {
   },
   'remote.installNameLabel': { zh: '名字（可选）', en: 'Name (optional)' },
   'remote.installSummaryLabel': { zh: '一句话说明（可选）', en: 'One-line summary (optional)' },
-  'remote.installNeedsLabel': { zh: '装完还得自己配什么（可选）', en: 'What still needs configuring (optional)' },
+  'remote.installNeedsLabel': { zh: '后续配置（可选）', en: 'Post-install configuration (optional)' },
   'remote.installSubmit': { zh: '装进远端目录', en: 'Install into the catalog' },
   'remote.installing': { zh: '正在抓取…', en: 'Fetching…' },
   'remote.installOk': { zh: '已装进远端目录：{slug}（{count} 个文件）', en: 'Installed: {slug} ({count} file(s))' },

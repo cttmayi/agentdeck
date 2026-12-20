@@ -168,7 +168,7 @@ export const aboutText = {
    * ⚠️ D494：这里原来写的是「D1–D75 · 为什么这样做」。**范围不写死**——那时是 75 条，
    *   现在已经是四百多条（写死的范围只会变成一句过期的话）。
    */
-  'about.docsDecisionsHint': { zh: '为什么这样做', en: 'why it is this way' },
+  'about.docsDecisionsHint': { zh: '设计依据', en: 'design rationale' },
   'about.docsSecurity': { zh: '安全边界', en: 'Security boundaries' },
   'about.docsSecurityHint': { zh: '范围决定与已知开口', en: 'scope & known gaps' },
   'about.docsUiStyle': { zh: 'UI 样式规范', en: 'UI style guide' },

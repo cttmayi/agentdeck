@@ -1268,7 +1268,22 @@ export interface ScheduleCollector {
 }
 
 export type ScheduleDirectoryAction = 'added' | 'changed' | 'removed'
+export type ScheduleDirectoryGroupBy = 'all' | 'top-subdirectory' | 'file'
 export type ScheduleWorkDirMode = 'fixed' | 'auto' | 'trigger-directory'
+export type ScheduleDirectoryWatchStatusName =
+  | 'starting'
+  | 'watching'
+  | 'settling'
+  | 'error'
+  | 'root-missing'
+  | 'unsupported'
+  | 'stopped'
+
+export interface ScheduleDirectoryWatchStatus {
+  state: ScheduleDirectoryWatchStatusName
+  error: string | null
+  updatedAt: number
+}
 
 export type ScheduleSource =
   | { kind: 'schedule'; cron: string; collector?: ScheduleCollector | null }
@@ -1277,9 +1292,10 @@ export type ScheduleSource =
       root: string
       include: string[]
       actions: ScheduleDirectoryAction[]
-      groupBy: 'top-directory' | 'file'
+      groupBy: ScheduleDirectoryGroupBy
       settleMs: number
-      pollMs: number
+      /** 旧 daemon/客户端兼容字段；新配置不保存，也不执行周期扫描。 */
+      pollMs?: number
     }
   | {
       kind: 'webhook'
@@ -1310,7 +1326,7 @@ export interface ScheduleView {
   executorId: string
   taskText: string
   continueTaskText: string | null
-  /** 固定工作目录；trigger-directory 模式下不使用。 */
+  /** 固定工作目录；auto / trigger-directory 模式下不使用。 */
   workDir: string | null
   /** 工作目录来源。 */
   workDirMode: ScheduleWorkDirMode
@@ -1325,6 +1341,8 @@ export interface ScheduleView {
   whenBusy: ScheduleBusyPolicy
   titleTemplate: string | null
   webhookUrl: string | null
+  /** 仅目录来源有值；其它来源为 null。 */
+  directoryWatch: ScheduleDirectoryWatchStatus | null
   /** 触发记录（最近 N 条，新的在前；列表返回就带着，详情页直接读）。 */
   records: ScheduleRecordView[]
 }
@@ -1342,6 +1360,7 @@ export interface ScheduleRecordView {
 export interface ScheduleCreateInput {
   name: string
   cron: string
+  enabled?: boolean
   source?: ScheduleSource
   correlationKey?: string
   whenBusy?: ScheduleBusyPolicy

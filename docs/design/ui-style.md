@@ -252,10 +252,18 @@
 
 | 类 | 用在哪 | 数 |
 |---|---|---|
-| `.pair-field` | **字段对**（同一件事的两个参数：名字/CLI、指令/技能…） | 两**等宽**列 + gap **12**（`--sp-3`） |
+| `.pair-field` | **字段对**（同一件事的两个参数：名字/CLI、指令/技能、新建模板/延续模板…） | 两**等宽**列 + gap **12**（`--sp-3`）；同一行等高、窄屏单列、单字段占整行，PromptField 拉伸填满 |
 | `.pair-card` | **卡片对**（两个平行的事物：设置页的卡片、关于页的卡片） | 两**等宽**列 + gap **16**（`--sp-4`） |
 
 区别只在间距：字段对是同一件事的两半（紧一点才像一个整体），卡片对是两个独立的东西（松一点才分得开）。窄屏（≤60rem）**一律塌成一列**——两列在窄栏里只剩一半宽度，字段会挤成两行。
+
+字段对的契约只由 `packages/ui/src/styles/app.css` 的 `.pair-field` 拥有：
+
+- 两列等宽并共享同一行高（`align-items: stretch`）；
+- 窄屏/窄栏退成一列，条件分支只剩一个字段时占满整行（`grid-column: 1 / -1`）；
+- 直接 `.field` 是纵向 flex，`.field-prompt` 与内部 `textarea` 拉伸填满剩余高度，两个 PromptField 不会一高一矮。
+
+组件只声明哪些字段成对，不再复制 `grid-template-columns`，也不在局部覆盖 `align-items`、`gap`、字段高度或 PromptField 的 `height` / `flex`。`agentdeck/pair-field`（随 `pnpm run lint`）同时检查组件局部布局和共享 CSS 契约，`tests/pair-field-guard.test.ts` 用历史写法做红检。
 
 `.card-grid` 保留名字（多处 markup 用它），排法就是 `pair-card`。
 
@@ -270,7 +278,7 @@
 
 “两处一致”的东西就是迟早会不一致的东西：栅格交给全局 `.pair-field`（D187），**卡片这张皮**（描边/圆角/内边距）也在 D299 收进了全局 `.card`——现在这两页一行卡片样式都没有，只有 `agent-card` 这个类名（探针按 `.card.agent-card` 找这张卡）。
 
-判据：探针 `grid.pairField` —— 新建智能体表单的卡片必须**两等宽列 + gap 12 + 元素上真的带 `.pair-field`**（不是自己又写了一条栅格）。
+判据：探针 `grid.pairField` —— 新建智能体表单的卡片必须**两等宽列 + gap 12 + 元素上真的带 `.pair-field`**（不是自己又写了一条栅格）；触发器模板另由 `schedules.taskTemplatesSideBySide` 与 `schedules.denseLayout` 在真 Chrome 里量同一 `.pair-field`、等宽、等高和窄栏单列。
 
 ##### 2.1.3.2 对比度是量出来的（D205）
 
@@ -810,8 +818,9 @@ D223 之后连那处也没有了——使用者说「还有些页面也是第一
   把设置页那 5 处、ChatSettings 那 4 处都收了过来）。`agentdeck/field-head` 会拦住新写的
   三行字段。
   - 紧凑档 `.field--compact`：设置面板里一行挨一行地堆（标签 `--fs-xs`、间距 2px）。
-  - 一行并排 `.field-row`：控件 + 按钮（「浏览…」「保存地址」）、两个字段并排、短控件与
+  - 一行并排 `.field-row`：同一字段内的控件 + 按钮（「浏览…」「保存地址」）、短控件与
     长控件混排，都走这一条（**`align-items: flex-end` 底对齐**，理由见 §2.4「混排行」）。
+    两列完整字段对不用它，统一走 `.pair-field`（见 §2.3.1）。
     D174 之前这是三处各写一遍（`.voice-row` / `.proxy-row` / `.workdir-row`）+ 两处内联
     `style="display:flex;gap:…"`。
 - 只读/不可用：`disabled` 属性（浏览器默认样式已配好），**不要**自己画一个灰框冒充。
@@ -1448,6 +1457,7 @@ if (!(await askConfirm({ ... }))) return
 | 一行说清，细节进 `title` | 界面上不摆第二行解释；放不下的进 `title`（悬停才看） |
 | **不给失败原因留竖向空间** | 失败用 toast/状态色说，不在页面里插一行红字顶开布局 |
 | 全部走 `$t()` | 界面上的中文字面量一律进 `packages/i18n/src/web/*.ts`；不用的键要删（有死键测试） |
+| 名称写“是什么”，不写问句 | 字段名、卡片/分区标题、选项名、列头和动作文案用名词或动作短语，例如「任务内容」「执行者」「时间规则」；不要写成「要做什么」「交给谁」「什么时候跑」。只有确认弹窗可以直接问用户，例如「删除这个触发器？」；说明、提示和 placeholder 仍可按完整句子写。名称型词条由 `agentdeck/i18n-label-statement` 同时检查 `zh` / `en` |
 
 ---
 

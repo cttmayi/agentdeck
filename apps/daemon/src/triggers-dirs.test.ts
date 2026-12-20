@@ -7,7 +7,6 @@ import {
   readTriggerBinding,
   saveSchedule,
   saveScheduleRuntime,
-  saveScheduleWorkDir,
   triggerDirPath,
   writeTriggerBinding,
   type Schedule,
@@ -81,34 +80,6 @@ describe('触发器目录', () => {
     }
   })
 
-  test('首次分配的工作目录只写回 trigger.json，不覆盖模板和其它配置', async () => {
-    const dir = await makeTempDir('triggers-workdir')
-    try {
-      const schedule = sampleSchedule()
-      await saveSchedule(dir, schedule)
-      const base = triggerDirPath(dir, schedule.id)
-      const configPath = join(base, 'trigger.json')
-      const config = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
-      config['name'] = '磁盘上改过的名字'
-      await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`)
-      await writeFile(join(base, 'create-task.md'), '磁盘上的新建模板')
-      await writeFile(join(base, 'continue-task.md'), '磁盘上的延续模板')
-
-      const workDir = '/work/issue-pinned'
-      await saveScheduleWorkDir(dir, schedule.id, workDir, 120)
-
-      const afterConfig = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
-      assert.equal(afterConfig['workDir'], workDir)
-      assert.equal(afterConfig['updatedAt'], 120)
-      assert.equal(afterConfig['name'], '磁盘上改过的名字')
-      assert.equal(await readFile(join(base, 'create-task.md'), 'utf8'), '磁盘上的新建模板')
-      assert.equal(await readFile(join(base, 'continue-task.md'), 'utf8'), '磁盘上的延续模板')
-      assert.equal((await loadSchedules(dir)).schedules[0]!.workDir, workDir)
-    } finally {
-      await cleanup(dir)
-    }
-  })
-
   test('工作目录模式随新结构落盘， trigger-directory 往返后保持不变', async () => {
     const dir = await makeTempDir('triggers-workdir-mode')
     try {
@@ -129,7 +100,7 @@ describe('触发器目录', () => {
     }
   })
 
-  test('旧配置缺 workDirMode 时按已有目录兼容，首次分配后仍保留 auto', async () => {
+  test('旧配置缺 workDirMode 时按已有目录兼容，运行态更新不补写 trigger.json', async () => {
     const dir = await makeTempDir('triggers-legacy-workdir-mode')
     try {
       const fixed = { ...sampleSchedule('legacy-fixed'), workDir: '/work/fixed' }
@@ -154,16 +125,33 @@ describe('触发器目录', () => {
         'auto',
       )
 
-      await saveScheduleWorkDir(dir, auto.id, '/work/allocated', 120)
+      const loadedAuto = loaded.schedules.find((schedule) => schedule.id === auto.id)!
+      await saveScheduleRuntime(dir, { ...loadedAuto, triggerCount: 2 })
       const autoPath = join(triggerDirPath(dir, auto.id), 'trigger.json')
       const raw = JSON.parse(await readFile(autoPath, 'utf8')) as Record<string, unknown>
-      assert.equal(raw['workDir'], '/work/allocated')
-      assert.equal(raw['workDirMode'], 'auto')
+      assert.equal(raw['workDir'], null)
+      assert.equal(raw['workDirMode'], undefined)
       assert.equal(
         (await loadSchedules(dir)).schedules.find((schedule) => schedule.id === auto.id)!
           .workDirMode,
         'auto',
       )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('旧默认标题模板读取时归一为动态默认值', async () => {
+    const dir = await makeTempDir('triggers-legacy-title')
+    try {
+      const schedule = sampleSchedule()
+      await saveSchedule(dir, schedule)
+      const path = join(triggerDirPath(dir, schedule.id), 'trigger.json')
+      const config = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+      ;(config['rule'] as Record<string, unknown>)['titleTemplate'] = '{{name}} - {{time}}'
+      await writeFile(path, `${JSON.stringify(config, null, 2)}\n`)
+
+      assert.equal((await loadSchedules(dir)).schedules[0]!.titleTemplate, null)
     } finally {
       await cleanup(dir)
     }

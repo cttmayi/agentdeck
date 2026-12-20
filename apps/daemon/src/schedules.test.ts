@@ -391,11 +391,19 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.ok(badOut.error.length > 0)
   })
 
-  test('★ 创建校验：空名字 / 坏 cron / 不存在的执行者 → 400', async () => {
+  test('★ 创建校验：空名字 / 坏 cron / 不存在的执行者 → 400；空任务模板回退默认值', async () => {
     assert.equal((await postJson('/api/schedules', { name: ' ', cron: '0 9 * * *', executorType: 'agent', executorId: executorAgentId, taskText: 'x' })).status, 400)
     assert.equal((await postJson('/api/schedules', { name: 'a', cron: 'bad', executorType: 'agent', executorId: executorAgentId, taskText: 'x' })).status, 400)
     assert.equal((await postJson('/api/schedules', { name: 'a', cron: '0 9 * * *', executorType: 'agent', executorId: 'no-such-agent', taskText: 'x' })).status, 400)
-    assert.equal((await postJson('/api/schedules', { name: 'a', cron: '0 9 * * *', executorType: 'agent', executorId: executorAgentId, taskText: '  ' })).status, 400)
+    const created = await postJson('/api/schedules', { name: 'a', cron: '0 9 * * *', executorType: 'agent', executorId: executorAgentId, taskText: '  ' })
+    assert.equal(created.status, 201)
+    assert.equal((created.body as { taskText: string }).taskText, '{{name}}')
+
+    const patched = await patchJson(`/api/schedules/${(created.body as { id: string }).id}`, {
+      taskText: '',
+    })
+    assert.equal(patched.status, 200)
+    assert.equal((patched.body as { taskText: string }).taskText, '{{name}}')
   })
 
   test('工作目录来源边界：只有目录触发器可跟随，旧客户端显式目录仍按固定处理', async () => {
@@ -422,9 +430,8 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
           root,
           include: ['**/*.log'],
           actions: ['added'],
-          groupBy: 'top-directory',
+          groupBy: 'top-subdirectory',
           settleMs: 0,
-          pollMs: 3_600_000,
         },
         executorType: 'agent',
         executorId: executorAgentId,
@@ -440,7 +447,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     }
   })
 
-  test('★ 工作目录首次自动分配后固定；启动方式只区分新建任务与延续任务', async () => {
+  test('★ 工作目录：固定目录直接使用，自动分配每个新任务独立目录，延续任务沿用原目录', async () => {
     const wd = await makeTempDir('sched-workdir')
     try {
       const created = await postJson('/api/schedules', {
@@ -475,12 +482,14 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         await waitForTerminal(record.runId)
       }
       assert.equal(issueIds[1], issueIds[0], '延续同一个任务必须复用同一个任务')
+      const resumedIssue = await daemon.store.getIssue(issueIds[0]! as never)
+      assert.equal(resumedIssue?.title, '续跑任务', '延续任务默认标题不带时间')
       const wd1 = (await json(`/api/runs/${runIds[0]}`)).body as { workDir: string }
       const wd2 = (await json(`/api/runs/${runIds[1]}`)).body as { workDir: string }
       assert.equal(wd1.workDir, wd)
       assert.equal(wd2.workDir, wd)
 
-      // 不设目录 + 每次新建：第一次分配并写回，第二次复用固定目录，但任务仍是新的。
+      // 自动分配 + 每次新建：每个新任务各自分配目录，且不写回触发器配置。
       const createdFresh = await postJson('/api/schedules', {
         name: '每次新建但不换目录',
         cron: '0 9 * * 2',
@@ -493,9 +502,11 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       const freshSchedule = createdFresh.body as {
         id: string
         workDir: string | null
+        workDirMode: string
         resumeMode: string
       }
       assert.equal(freshSchedule.workDir, null)
+      assert.equal(freshSchedule.workDirMode, 'auto')
       assert.equal(freshSchedule.resumeMode, 'fresh')
       const freshRunIds: string[] = []
       const freshIssueIds: string[] = []
@@ -515,18 +526,22 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       const freshWd1 = (await json(`/api/runs/${freshRunIds[0]}`)).body as { workDir: string | null }
       const freshWd2 = (await json(`/api/runs/${freshRunIds[1]}`)).body as { workDir: string | null }
       assert.ok(freshWd1.workDir, '第一次触发要有自动分配目录')
-      assert.equal(freshWd2.workDir, freshWd1.workDir, '首次分配后第二次必须使用同一目录')
+      assert.ok(freshWd2.workDir, '第二个新任务也要有自动分配目录')
+      assert.notEqual(freshWd2.workDir, freshWd1.workDir, '每个新任务应获得独立目录')
       assert.equal((await stat(freshWd1.workDir)).isDirectory(), true, '分配结果必须是真实目录')
+      assert.equal((await stat(freshWd2.workDir!)).isDirectory(), true, '分配结果必须是真实目录')
       const freshView = (await json(`/api/schedules/${freshSchedule.id}`)).body as {
-        schedule: { workDir: string | null }
+        schedule: { workDir: string | null; workDirMode: string }
       }
-      assert.equal(freshView.schedule.workDir, freshWd1.workDir, '分配结果要写回触发器')
+      assert.equal(freshView.schedule.workDir, null, '自动分配结果不能写回触发器')
+      assert.equal(freshView.schedule.workDirMode, 'auto')
       const persisted = JSON.parse(
         await readFile(join(dataDir, 'triggers', freshSchedule.id, 'trigger.json'), 'utf8'),
-      ) as { workDir: string | null }
-      assert.equal(persisted.workDir, freshWd1.workDir, '固定目录要落到 trigger.json')
+      ) as { workDir: string | null; workDirMode: string }
+      assert.equal(persisted.workDir, null, '自动分配结果不能写到 trigger.json')
+      assert.equal(persisted.workDirMode, 'auto')
 
-      // 不设目录 + 延续：第一次分配并写回，后续复用任务、会话和目录。
+      // 自动分配 + 延续：第一次为新任务分配目录，后续复用任务、会话和目录。
       const createdResume = await postJson('/api/schedules', {
         name: '延续且固定目录',
         cron: '0 9 * * 3',
@@ -553,17 +568,26 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       const resumeWd1 = (await json(`/api/runs/${resumeRunIds[0]}`)).body as { workDir: string | null }
       const resumeWd2 = (await json(`/api/runs/${resumeRunIds[1]}`)).body as { workDir: string | null }
       assert.ok(resumeWd1.workDir, '延续模式第一次触发也要分配目录')
-      assert.equal(resumeWd2.workDir, resumeWd1.workDir, '延续模式必须使用固定目录')
+      assert.equal(resumeWd2.workDir, resumeWd1.workDir, '延续任务必须沿用原任务目录')
+      const resumePersisted = JSON.parse(
+        await readFile(join(dataDir, 'triggers', resumeSchedule.id, 'trigger.json'), 'utf8'),
+      ) as { workDir: string | null }
+      assert.equal(resumePersisted.workDir, null)
 
-      // PATCH：改回 fresh + 清空目录（清空表示下次触发重新分配并固定）
+      // PATCH：改回 fresh + 清空目录，工作目录方式回到自动分配。
       const patched = await patchJson(`/api/schedules/${sched.id}`, {
         resumeMode: 'fresh',
         workDir: null,
       })
       assert.equal(patched.status, 200)
-      const after = patched.body as { resumeMode: string; workDir: string | null }
+      const after = patched.body as {
+        resumeMode: string
+        workDir: string | null
+        workDirMode: string
+      }
       assert.equal(after.resumeMode, 'fresh')
       assert.equal(after.workDir, null)
+      assert.equal(after.workDirMode, 'auto')
     } finally {
       await cleanup(wd)
     }
@@ -584,48 +608,70 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.notEqual(secondPath, firstPath)
   })
 
-  test('★★ 旧触发器 workDir 为空时沿用历史目录并写回固定', async () => {
+  test('★★ 切换工作目录方式不移动已有任务，之后的新任务才使用新设置', async () => {
+    const nextDir = await makeTempDir('sched-mode-next')
     const created = await postJson('/api/schedules', {
-      name: '历史目录回填',
+      name: '切换目录方式',
       cron: '0 9 * * 4',
       executorType: 'agent',
       executorId: executorAgentId,
-      taskText: '继续使用历史目录',
-      resumeMode: 'fresh',
+      taskText: '首次任务 {{count}}',
+      continueTaskText: '延续任务 {{count}}',
+      resumeMode: 'resume',
     })
     assert.equal(created.status, 201, JSON.stringify(created.body))
     const scheduleId = (created.body as { id: string }).id
+    try {
+      const triggerOnce = async (): Promise<{
+        issueId: string
+        workDir: string
+        inputText: string
+      }> => {
+        const response = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
+        assert.equal(response.status, 200, JSON.stringify(response.body))
+        const record = (response.body as {
+          records: Array<{ runId: string | null; issueId: string | null; status: string }>
+        }).records[0]
+        assert.ok(record?.runId && record.issueId && record.status === 'triggered')
+        await waitForTerminal(record.runId)
+        const run = (await json(`/api/runs/${record.runId}`)).body as {
+          workDir: string
+          inputText: string
+        }
+        return {
+          issueId: record.issueId,
+          workDir: run.workDir,
+          inputText: run.inputText,
+        }
+      }
 
-    const first = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
-    const firstRecord = (first.body as {
-      records: Array<{ runId: string | null; issueId: string | null }>
-    }).records[0]
-    assert.ok(firstRecord?.runId && firstRecord.issueId, JSON.stringify(first.body))
-    await waitForTerminal(firstRecord.runId)
-    const firstDir = ((await json(`/api/runs/${firstRecord.runId}`)).body as { workDir: string | null })
-      .workDir
-    assert.ok(firstDir, '首次触发应分配工作目录')
+      const first = await triggerOnce()
+      const continued = await triggerOnce()
+      assert.equal(continued.issueId, first.issueId)
+      assert.equal(continued.workDir, first.workDir)
+      assert.equal(continued.inputText, '延续任务 2')
 
-    const cleared = await patchJson(`/api/schedules/${scheduleId}`, { workDir: null })
-    assert.equal(cleared.status, 200)
-    assert.equal((cleared.body as { workDir: string | null }).workDir, null)
+      const patched = await patchJson(`/api/schedules/${scheduleId}`, {
+        workDirMode: 'fixed',
+        workDir: nextDir,
+      })
+      assert.equal(patched.status, 200, JSON.stringify(patched.body))
+      const stillContinued = await triggerOnce()
+      assert.equal(stillContinued.issueId, first.issueId, '切换目录方式不能拆走已有任务')
+      assert.equal(stillContinued.workDir, first.workDir, '已有任务继续使用已绑定目录')
+      assert.equal(stillContinued.inputText, '延续任务 3')
 
-    const second = await postJson(`/api/schedules/${scheduleId}/trigger`, {})
-    const secondRecord = (second.body as {
-      records: Array<{ runId: string | null; issueId: string | null }>
-    }).records[0]
-    assert.ok(secondRecord?.runId && secondRecord.issueId, JSON.stringify(second.body))
-    await waitForTerminal(secondRecord.runId)
-    const secondDir = (
-      (await json(`/api/runs/${secondRecord.runId}`)).body as { workDir: string | null }
-    ).workDir
-    assert.equal(secondDir, firstDir, '历史运行已有目录时不能重新分配')
-    assert.notEqual(secondRecord.issueId, firstRecord.issueId, '每次新建模式仍应创建新任务')
-
-    const view = (await json(`/api/schedules/${scheduleId}`)).body as {
-      schedule: { workDir: string | null }
+      const freshMode = await patchJson(`/api/schedules/${scheduleId}`, {
+        resumeMode: 'fresh',
+      })
+      assert.equal(freshMode.status, 200)
+      const fresh = await triggerOnce()
+      assert.notEqual(fresh.issueId, first.issueId, '每次新建才创建新任务')
+      assert.equal(fresh.workDir, nextDir, '新任务使用新的固定目录')
+      assert.equal(fresh.inputText, '首次任务 4')
+    } finally {
+      await cleanup(nextDir)
     }
-    assert.equal(view.schedule.workDir, firstDir, '继承的历史目录要重新写回触发器')
   })
 
   test('★★ /api/triggers 的延续模式复用同一任务，并使用独立延续模板', async () => {
@@ -684,7 +730,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     )
   })
 
-  test('★★ 延续模式更换工作目录后开启新任务线，且不复用旧目录会话', async () => {
+  test('★★ 延续模式修改工作目录后仍沿用原任务目录，并继续原会话', async () => {
     const firstDir = await makeTempDir('sched-resume-dir-a')
     const nextDir = await makeTempDir('sched-resume-dir-b')
     try {
@@ -735,21 +781,21 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       assert.equal(patched.status, 200, JSON.stringify(patched.body))
 
       const restarted = await triggerOnce()
-      assert.notEqual(restarted.issueId, first.issueId)
-      assert.equal(restarted.workDir, nextDir)
-      assert.equal(restarted.inputText, '首次任务 3')
+      assert.equal(restarted.issueId, first.issueId, '改配置不能拆走已有任务')
+      assert.equal(restarted.workDir, firstDir, '已有任务继续使用原工作目录')
+      assert.equal(restarted.inputText, '延续任务 3')
       const restartedExec = executedOptions.find(
-        (opts) => opts.workDir === nextDir && opts.prompt === '首次任务 3',
+        (opts) => opts.workDir === firstDir && opts.prompt === '延续任务 3',
       )
       assert.ok(restartedExec)
-      assert.equal(restartedExec.resumeSessionId ?? null, null)
+      assert.equal(restartedExec.resumeSessionId, 'sched-session')
 
       const continued = await triggerOnce()
       assert.equal(continued.issueId, restarted.issueId)
-      assert.equal(continued.workDir, nextDir)
+      assert.equal(continued.workDir, firstDir)
       assert.equal(continued.inputText, '延续任务 4')
       const continuedExec = executedOptions.find(
-        (opts) => opts.workDir === nextDir && opts.prompt === '延续任务 4',
+        (opts) => opts.workDir === firstDir && opts.prompt === '延续任务 4',
       )
       assert.ok(continuedExec)
       assert.equal(continuedExec.resumeSessionId, 'sched-session')
@@ -915,9 +961,8 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         root,
         include: ['**/*.log'],
         actions: ['added', 'changed', 'removed'],
-        groupBy: 'top-directory',
+        groupBy: 'top-subdirectory',
         settleMs: 0,
-        pollMs: 50,
       },
       correlationKey: '{{relativeDirectory}}',
       whenBusy: 'queue',
@@ -939,6 +984,77 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.match(run.inputText ?? '', /新增：BUG-7\/app\.log/)
   })
 
+  test('目录按顶层目录整组：跨子目录保持同一任务和根目录，标题不带子名称', async () => {
+    const root = await makeTempDir('trigger-group-all')
+    try {
+      const created = await postJson('/api/triggers', {
+        name: '全部日志',
+        source: {
+          kind: 'directory',
+          root,
+          include: ['**/*.log'],
+          actions: ['added'],
+          groupBy: 'all',
+          settleMs: 0,
+        },
+        correlationKey: '{{relativeDirectory}}',
+        whenBusy: 'queue',
+        executorType: 'agent',
+        executorId: executorAgentId,
+        taskText: '处理全部日志',
+        resumeMode: 'resume',
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      const trigger = created.body as { id: string }
+
+      await new Promise((resolve) => setTimeout(resolve, 650))
+      const seenRunIds = new Set<string>()
+      const triggerAndWait = async (): Promise<{
+        issueId: string
+        workDir: string
+        title: string
+      }> => {
+        const response = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
+        assert.equal(response.status, 200, JSON.stringify(response.body))
+        const state = await waitForTriggerRecord(
+          trigger.id,
+          (item) => item.runId !== null && !seenRunIds.has(item.runId),
+        )
+        const record = state.records.find(
+          (item) => item.runId !== null && !seenRunIds.has(item.runId),
+        )
+        assert.ok(record?.runId, '目录监听应产生一条新的已触发记录')
+        seenRunIds.add(record.runId)
+        await waitForTerminal(record.runId)
+        const run = (await json(`/api/runs/${record.runId}`)).body as {
+          workDir: string
+          subject: { id: string }
+        }
+        const issue = await daemon.store.getIssue(run.subject.id as never)
+        return {
+          issueId: run.subject.id,
+          workDir: run.workDir,
+          title: issue?.title ?? '',
+        }
+      }
+
+      await mkdir(join(root, 'A'), { recursive: true })
+      await writeFile(join(root, 'A', 'a.log'), 'a\n')
+      const first = await triggerAndWait()
+      assert.equal(first.workDir, root)
+      assert.equal(first.title, '全部日志', '顶层目录整组不提供子名称')
+
+      await mkdir(join(root, 'B'), { recursive: true })
+      await writeFile(join(root, 'B', 'b.log'), 'b\n')
+      const second = await triggerAndWait()
+      assert.equal(second.issueId, first.issueId)
+      assert.equal(second.workDir, root)
+      assert.equal(second.title, '全部日志')
+    } finally {
+      await cleanup(root)
+    }
+  })
+
   test('目录触发器默认跟随事件目录，并按顶层目录保持工作目录与任务线稳定', async () => {
     const root = await makeTempDir('trigger-follow-top')
     try {
@@ -949,9 +1065,8 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
           root,
           include: ['**/*.log', '**/*.txt'],
           actions: ['added'],
-          groupBy: 'top-directory',
+          groupBy: 'top-subdirectory',
           settleMs: 0,
-          pollMs: 3_600_000,
         },
         correlationKey: '{{relativeDirectory}}',
         whenBusy: 'queue',
@@ -970,23 +1085,25 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       assert.equal(trigger.workDirMode, 'trigger-directory')
       assert.equal(trigger.workDir, null)
 
-      // 让后台首扫先消费空目录并记下轮询时间，后续由手动触发驱动，避免时序竞争。
+      // 先让启动对账处理空目录，后续写入由监听和立即检查共同驱动。
       await new Promise((resolve) => setTimeout(resolve, 650))
       const seenRunIds = new Set<string>()
-      const scanOnce = async (): Promise<{
+      const triggerAndWait = async (): Promise<{
         issueId: string
         workDir: string
         inputText: string
+        title: string
       }> => {
         const response = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
         assert.equal(response.status, 200, JSON.stringify(response.body))
-        const records = (response.body as {
-          records?: Array<{ runId: string | null; status: string }>
-        }).records ?? []
-        const record = records.find(
+        const state = await waitForTriggerRecord(
+          trigger.id,
           (item) => item.runId !== null && !seenRunIds.has(item.runId),
         )
-        assert.ok(record?.runId, '目录扫描应产生一条新的已触发记录')
+        const record = state.records.find(
+          (item) => item.runId !== null && !seenRunIds.has(item.runId),
+        )
+        assert.ok(record?.runId, '目录监听应产生一条新的已触发记录')
         seenRunIds.add(record.runId)
         await waitForTerminal(record.runId)
         const run = (await json(`/api/runs/${record.runId}`)).body as {
@@ -995,35 +1112,41 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
           subject: { type: string; id: string }
         }
         assert.ok(run.workDir)
+        const issue = await daemon.store.getIssue(run.subject.id as never)
         return {
           issueId: run.subject.id,
           workDir: run.workDir,
           inputText: run.inputText ?? '',
+          title: issue?.title ?? '',
         }
       }
 
       await mkdir(join(root, 'A', 'sub'), { recursive: true })
       await writeFile(join(root, 'A', 'alpha.txt'), 'alpha\n')
-      const firstA = await scanOnce()
+      const firstA = await triggerAndWait()
       assert.equal(firstA.workDir, join(root, 'A'))
+      assert.equal(firstA.title, '日志目录跟随 - A')
 
       await writeFile(join(root, 'A', 'sub', 'new.log'), 'nested\n')
-      const secondA = await scanOnce()
+      const secondA = await triggerAndWait()
       assert.equal(secondA.issueId, firstA.issueId, '同一顶层目录应延续同一任务线')
       assert.equal(secondA.workDir, join(root, 'A'), '子目录变化不能把工作目录移走')
+      assert.equal(secondA.title, '日志目录跟随 - A')
       assert.match(secondA.inputText, /延续处理/)
 
       await writeFile(join(root, 'app.log'), 'root\n')
-      const rootRun = await scanOnce()
+      const rootRun = await triggerAndWait()
       assert.equal(rootRun.workDir, root)
       assert.notEqual(rootRun.issueId, firstA.issueId)
+      assert.equal(rootRun.title, '日志目录跟随', '根组不提供子名称')
 
       await mkdir(join(root, 'B'), { recursive: true })
       await writeFile(join(root, 'B', 'beta.txt'), 'beta\n')
-      const runB = await scanOnce()
+      const runB = await triggerAndWait()
       assert.equal(runB.workDir, join(root, 'B'))
       assert.notEqual(runB.issueId, firstA.issueId)
       assert.notEqual(runB.issueId, rootRun.issueId)
+      assert.equal(runB.title, '日志目录跟随 - B')
 
       const configPath = join(triggerDirPath(dataDir, trigger.id), 'trigger.json')
       const config = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
@@ -1034,7 +1157,7 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     }
   })
 
-  test('文件分组按所在目录派生工作目录；切换为跟随后重新开启任务线', async () => {
+  test('文件分组按所在目录派生工作目录；切换方式不移动已有任务，新任务才跟随', async () => {
     const root = await makeTempDir('trigger-follow-file')
     const fixedDir = await makeTempDir('trigger-follow-fixed')
     try {
@@ -1047,7 +1170,6 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
           actions: ['added', 'changed'],
           groupBy: 'file',
           settleMs: 0,
-          pollMs: 3_600_000,
         },
         correlationKey: '{{relativeDirectory}}',
         whenBusy: 'queue',
@@ -1077,10 +1199,13 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       }> => {
         const response = await postJson(`/api/triggers/${trigger.id}/trigger`, {})
         assert.equal(response.status, 200, JSON.stringify(response.body))
-        const records = (response.body as {
-          records?: Array<{ runId: string | null }>
-        }).records ?? []
-        const record = records.find((item) => item.runId !== null && !runIds.has(item.runId))
+        const state = await waitForTriggerRecord(
+          trigger.id,
+          (item) => item.runId !== null && !runIds.has(item.runId),
+        )
+        const record = state.records.find(
+          (item) => item.runId !== null && !runIds.has(item.runId),
+        )
         assert.ok(record?.runId)
         runIds.add(record.runId)
         await waitForTerminal(record.runId)
@@ -1116,14 +1241,35 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
       await writeFile(file, 'second\n')
       const second = await triggerOnce()
       const expectedDir = join(root, 'nested', 'bug')
-      assert.equal(second.workDir, expectedDir)
-      assert.notEqual(second.issueId, first.issueId, '换了工作目录必须开启新任务线')
-      assert.equal(second.inputText, '首次处理 nested/bug')
+      assert.equal(second.issueId, first.issueId, '切换目录方式不能拆走已有任务')
+      assert.equal(second.workDir, fixedDir, '已有任务继续使用原目录')
+      assert.equal(second.inputText, '延续处理 nested/bug')
+      const continuedExec = executedOptions.find(
+        (opts) => opts.workDir === fixedDir && opts.prompt === '延续处理 nested/bug',
+      )
+      assert.ok(continuedExec)
+      assert.equal(continuedExec.resumeSessionId, 'sched-session')
+
+      const freshMode = await patchJson(`/api/triggers/${trigger.id}`, {
+        resumeMode: 'fresh',
+      })
+      assert.equal(freshMode.status, 200, JSON.stringify(freshMode.body))
+
+      await writeFile(file, 'third\n')
+      const third = await triggerOnce()
+      assert.equal(third.workDir, expectedDir)
+      assert.notEqual(third.issueId, first.issueId, '每次新建才按新方式创建任务')
+      assert.equal(third.inputText, '首次处理 nested/bug')
       const executed = executedOptions.find(
         (opts) => opts.workDir === expectedDir && opts.prompt === '首次处理 nested/bug',
       )
       assert.ok(executed)
       assert.equal(executed.resumeSessionId ?? null, null)
+
+      const configPath = join(triggerDirPath(dataDir, trigger.id), 'trigger.json')
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>
+      assert.equal(config['workDir'], null, '派生目录不能写回触发器配置')
+      assert.equal(config['workDirMode'], 'trigger-directory')
     } finally {
       await cleanup(root)
       await cleanup(fixedDir)
@@ -1142,9 +1288,8 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         root,
         include: ['**/*.log'],
         actions: ['changed'],
-        groupBy: 'top-directory',
+        groupBy: 'top-subdirectory',
         settleMs: 0,
-        pollMs: 50,
       },
       correlationKey: '{{relativeDirectory}}',
       whenBusy: 'queue',

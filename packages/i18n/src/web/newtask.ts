@@ -5,14 +5,14 @@ import type { TextCatalog } from '../text.ts'
  *
  * ══════════════════════════════════════════════════════════════════
  * 2026-10 简化（使用者拍板）：「执行 → 审核 → 行动」三步链 + 各类"只对这一次"
- * 的覆盖全部去掉，表单只剩三样——**要做什么**、**交给谁**（智能体或智能体组）、
+ * 的覆盖全部去掉，表单只剩三样——**任务内容**、**执行者**（智能体或编排）、
  * 提交。选中后显示一行**摘要**（执行者 / 审核者 / 动作 / 返工），告诉使用者
  * 这次任务实际会怎么走（全部跟随长期配置或组的默认）。
  * ══════════════════════════════════════════════════════════════════
  */
 export const newtaskText = {
-  // ── 要做什么 ──
-  'newtask.titleLabel': { zh: '要做什么', en: 'What needs doing' },
+  // ── 任务内容 ──
+  'newtask.titleLabel': { zh: '任务内容', en: 'Task' },
   'newtask.titlePlaceholder': {
     zh: '把要做的事写清楚。第一行会被当成任务标题，其余进入说明。',
     en: 'Describe what needs to be done. The first line becomes the task title; the rest goes into the description.',
@@ -22,16 +22,16 @@ export const newtaskText = {
     en: 'The first line is the task title (press Enter to make a new one); the rest goes into the description.',
   },
 
-  // ── 交给谁 ──
-  'newtask.pickTitle': { zh: '交给谁', en: 'Assign to' },
+  // ── 执行者 ──
+  'newtask.pickTitle': { zh: '执行者', en: 'Executor' },
   /*
    * ⚠️ 2026-11（S3）：`newtask.sourceAgent` / `sourceGroup`（"智能体 / 智能体组"
-   *   互斥切换的两个按钮）随智能体组退场删——只剩"交给哪个智能体"。
+   *   互斥切换的两个按钮）随智能体组退场删——只剩「智能体或编排」。
    */
-  'newtask.agentLabel': { zh: '交给哪个智能体', en: 'Which agent gets it' },
+  'newtask.agentLabel': { zh: '智能体或编排', en: 'Agent or workflow' },
   'newtask.submitNotReady': {
-    zh: '先写要做什么、并选好交给谁',
-    en: 'Write the task and pick who it goes to first',
+    zh: '先填写任务内容并选择执行者',
+    en: 'Enter the task and choose an executor first',
   },
   'newtask.noExecutorOption': { zh: '（没有可执行的智能体）', en: '(no executor available)' },
   'newtask.createExecutorBefore': { zh: '去「智能体」页建一个', en: 'Create one with the ' },
@@ -55,7 +55,7 @@ export const newtaskText = {
   'newtask.summaryTitleAgent': { zh: '智能体摘要', en: 'Agent summary' },
   'newtask.summaryExecutor': { zh: '执行者', en: 'Executor' },
   /*
-   * ★★ D384：**编排也能当"交给谁"**（使用者的要求："先在任务和定时任务加上编排"）。
+   * ★★ D384：**编排也能当执行者**（使用者的要求："先在任务和定时任务加上编排"）。
    * 四条：分组名、摘要里那一行的叫法、以及"你写的那段会变成 `{{task}}`"这一句提示。
    * ⚠️ 那句提示不是装饰：不写的话，人分不清自己写的是"交给 agent 的话"还是"流程的输入"。
    */

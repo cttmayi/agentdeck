@@ -3,6 +3,7 @@ import type {
   Schedule,
   TriggerCollector,
   TriggerDirectoryAction,
+  TriggerDirectoryGroupBy,
   TriggerBusyPolicy,
   TriggerSource,
   TriggerSourceKind,
@@ -10,7 +11,6 @@ import type {
 
 export interface TriggerSourcePolicy {
   correlationKey: string
-  titleTemplate: string
   whenBusy: TriggerBusyPolicy
   resumeMode: Schedule['resumeMode']
 }
@@ -23,7 +23,6 @@ export interface TriggerSourceDefinition {
 
 const COLLECTOR_POLICY: TriggerSourcePolicy = {
   correlationKey: '{{correlationKey}}',
-  titleTemplate: '{{name}} - {{time}}',
   whenBusy: 'queue',
   resumeMode: 'fresh',
 }
@@ -34,7 +33,6 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
     usesCron: true,
     policy: {
       correlationKey: 'schedule',
-      titleTemplate: '{{name}} - {{time}}',
       whenBusy: 'skip',
       resumeMode: 'fresh',
     },
@@ -44,7 +42,6 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
     usesCron: false,
     policy: {
       correlationKey: '{{relativeDirectory}}',
-      titleTemplate: '{{name}} - {{time}}',
       whenBusy: 'queue',
       resumeMode: 'fresh',
     },
@@ -54,7 +51,6 @@ export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceDefinition[] = [
     usesCron: false,
     policy: {
       correlationKey: 'webhook',
-      titleTemplate: '{{name}} - {{time}}',
       whenBusy: 'queue',
       resumeMode: 'fresh',
     },
@@ -115,6 +111,12 @@ export function isTriggerSourceKind(value: unknown): value is TriggerSourceKind 
     value === 'directory' ||
     value === 'webhook'
   )
+}
+
+/** 旧配置的 top-directory 是第一级子目录分组；缺失值也沿用这条兼容规则。 */
+export function normalizeDirectoryGroupBy(value: unknown): TriggerDirectoryGroupBy {
+  if (value === 'all' || value === 'top-subdirectory' || value === 'file') return value
+  return 'top-subdirectory'
 }
 
 export function triggerSourceDefinition(kind: TriggerSourceKind): TriggerSourceDefinition {
@@ -260,23 +262,21 @@ export function parseTriggerSource(
   if (kind === 'directory') {
     const root = trimmedString(source['root']) ?? ''
     const include = stringArray(source['include'])
-    if (root === '' || include === null || include.length === 0) {
-      return failure(options, '目录监听需要目录和至少一条包含规则')
-    }
+    if (root === '') return failure(options, '目录监听需要监听目录')
+    if (include === null) return failure(options, '文件匹配必须是字符串数组')
     const actions = parseDirectoryActions(source['actions'])
     if (actions.error !== null) return failure(options, actions.error)
-    return {
-      source: {
-        kind,
-        root,
-        include,
-        actions: actions.actions,
-        groupBy: source['groupBy'] === 'file' ? 'file' : 'top-directory',
-        settleMs: integerAtLeast(source['settleMs'], 2000, 0),
-        pollMs: integerAtLeast(source['pollMs'], 5000, 50),
-      },
-      error: null,
+    const parsed: Extract<TriggerSource, { kind: 'directory' }> = {
+      kind,
+      root,
+      include,
+      actions: actions.actions,
+      groupBy: normalizeDirectoryGroupBy(source['groupBy']),
+      settleMs: integerAtLeast(source['settleMs'], 30_000, 0),
     }
+    const pollMs = source['pollMs']
+    if (typeof pollMs === 'number' && Number.isFinite(pollMs)) parsed.pollMs = Math.max(50, Math.trunc(pollMs))
+    return { source: parsed, error: null }
   }
 
   if (kind === 'webhook') {

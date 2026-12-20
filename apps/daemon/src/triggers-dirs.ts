@@ -37,6 +37,7 @@ const CREATE_TASK_FILE = 'create-task.md'
 const CONTINUE_TASK_FILE = 'continue-task.md'
 const STATE_FILE = 'state.json'
 const RECORDS_FILE = 'records.jsonl'
+const LEGACY_DEFAULT_TITLE_TEMPLATE = '{{name}} - {{time}}'
 
 function assertSafeId(id: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
@@ -200,30 +201,6 @@ export async function writeTriggerStateDir(dir: string, schedule: Schedule): Pro
   await atomicWrite(triggerRecordsPath(dir, id), recordsToDisk(schedule.records))
 }
 
-/** 只更新配置里的工作目录；保留磁盘上其它字段与模板，避免运行期覆盖人工编辑。 */
-export async function writeTriggerWorkDir(
-  dir: string,
-  id: string,
-  workDir: string,
-  updatedAt: number,
-): Promise<void> {
-  const safeId = assertSafeId(id)
-  const path = triggerConfigPath(dir, safeId)
-  const raw = await readJsonOrNull<unknown>(path)
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error(`${safeId}/${CONFIG_FILE} 读不出来，无法写入工作目录`)
-  }
-  const current = raw as Record<string, unknown>
-  const workDirMode = scheduleWorkDirModeOf(
-    current['workDirMode'],
-    stringField(current, 'workDir'),
-  )
-  await atomicWrite(
-    path,
-    `${JSON.stringify({ ...current, workDir, workDirMode, updatedAt }, null, 2)}\n`,
-  )
-}
-
 export async function removeTriggerDir(dir: string, id: string): Promise<void> {
   await rm(triggerDirPath(dir, id), { recursive: true, force: true })
 }
@@ -354,10 +331,12 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     rawWhenBusy === 'skip' || rawWhenBusy === 'queue'
       ? rawWhenBusy
       : policy.whenBusy
+  const rawTitleTemplate = stringField(rule, 'titleTemplate')
+  const trimmedTitleTemplate = rawTitleTemplate?.trim() ?? ''
   const titleTemplate =
-    rule['titleTemplate'] === null
+    trimmedTitleTemplate === '' || trimmedTitleTemplate === LEGACY_DEFAULT_TITLE_TEMPLATE
       ? null
-      : stringField(rule, 'titleTemplate')
+      : trimmedTitleTemplate
   const workDir = stringField(value, 'workDir')
   const rawWorkDirMode = value['workDirMode']
   if (rawWorkDirMode !== undefined && !isScheduleWorkDirMode(rawWorkDirMode)) {

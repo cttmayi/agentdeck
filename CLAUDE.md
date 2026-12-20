@@ -132,6 +132,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
 | 表单标签的竖排间距只归 `.field`，全局裸 `label` 不拥有外边距 | `tools/lint/checks/label-layout.mjs`（`pnpm run lint`）禁止共享 CSS 给裸 `label` / `label > 控件` 写竖排 margin；`tests/label-layout-guard.test.ts` 用 FileViewer 事故原写法红检；布局探针 `chat.fileViewerLargeToolbarAligned` 实测工具栏中线 |
 | 带说明的表单字段必须用 `.field-head`：标签与说明同一行、控件下一行，不能竖排成三行 | `agentdeck/field-head`（`pnpm run lint` 扫描所有 `.svelte` 模板）禁止 `.field` 里直接写 `<label>` + 控件 + 说明；`tests/field-head-guard.test.ts` 用触发器旧写法与条件分支写法红检；布局探针 `schedules.compactFieldHeads` 实测标签与说明齐平 |
+| 并排字段只用共享 `.pair-field`：两列等宽、同一行等高、窄屏单列、单字段占整行，PromptField 拉伸填满 | `tools/lint/checks/pair-field.mjs`（随 `pnpm run lint`）禁止组件复制字段栅格、另写 flex 两列或覆盖等高/间距/PromptField 契约，并锁定 `app.css` 的共享规则；`tests/pair-field-guard.test.ts` 用历史写法红检；布局探针 `schedules.taskTemplatesSideBySide`、`schedules.denseLayout` 实测等宽等高和窄栏退化 |
 | 原生下拉的宽度只由共享控件规则决定 | `packages/ui/src/styles/app.css` 默认 `max-content`；`tools/lint/checks/select-sizing.mjs`（`pnpm run lint`）禁止组件局部定宽并锁住基础默认；`tests/select-sizing-guard.test.ts` 用 D535 与 `5.2em` 两起历史事故红检 |
 | 持久化实体不许把“缺字段”和 `null` 同时声明为合法空值 | `agentdeck/persisted-nullable-optional`（`pnpm run lint`）禁止无登记地写 `.nullable().optional()`；缺键有独立语义时由 store 打开边界迁移并改为必填 `nullable()`，同义例外必须写理由、审批人与到期日；`tests/persisted-nullable-optional-guard.test.ts` 用未读状态事故原写法红检 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |

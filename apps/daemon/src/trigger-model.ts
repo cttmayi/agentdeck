@@ -2,11 +2,14 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   Schedule,
   ScheduleWorkDirMode,
+  TriggerDirectoryGroupBy,
   TriggerSource,
+  TriggerSourceKind,
 } from './schedules.ts'
 import {
   cronOfTriggerSource,
   defaultTriggerPolicyForSource,
+  normalizeDirectoryGroupBy,
 } from './trigger-source-definitions.ts'
 
 export interface TriggerEvent {
@@ -140,6 +143,14 @@ export function renderTriggerTemplate(
   return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_match, rawPath: string) => {
     return stringifyValue(lookupPath(context, rawPath)) ?? ''
   })
+}
+
+/** 新任务模板的默认内容；空值保存和运行时都回退到这里。 */
+export const DEFAULT_TRIGGER_TASK_TEMPLATE = '{{name}}'
+
+export function normalizeTriggerTaskTemplate(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? ''
+  return trimmed === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : trimmed
 }
 
 export function eventTemplateContext(
@@ -302,6 +313,7 @@ export function matchesDirectoryInclude(
 ): boolean {
   const normalized = relativePath.replace(/\\/g, '/')
   if (isIgnoredDirectoryPath(normalized)) return false
+  if (include.length === 0) return true
   return include.some((pattern) =>
     expandBraces(pattern).some((expanded) => globToRegExp(expanded).test(normalized)),
   )
@@ -310,27 +322,100 @@ export function matchesDirectoryInclude(
 /** 根目录文件的任务线键。'.' 不会与扫描到的目录名冲突（隐藏路径会被忽略）。 */
 export const ROOT_DIRECTORY_CORRELATION_KEY = '.'
 
-export function directoryRelativeDirectoryFor(
+export interface DirectoryGroupInfo {
+  correlationKey: string
+  sub: string | null
+  relativeDirectory: string
+}
+
+function normalizedDirectoryPath(relativePath: string): string {
+  return relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
+}
+
+function firstDirectorySegment(normalized: string): string {
+  const slash = normalized.indexOf('/')
+  return slash === -1 ? '' : normalized.slice(0, slash)
+}
+
+/** 目录分组唯一的计算入口：关联键、{sub} 和跟随事件目录都由这里派生。 */
+export function directoryGroupFor(
   relativePath: string,
-  groupBy: 'top-directory' | 'file',
-): string {
-  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
-  if (groupBy === 'top-directory') {
-    const slash = normalized.indexOf('/')
-    return slash === -1 ? '' : normalized.slice(0, slash)
+  groupBy: TriggerDirectoryGroupBy,
+): DirectoryGroupInfo {
+  const normalized = normalizedDirectoryPath(relativePath)
+  const mode = normalizeDirectoryGroupBy(groupBy)
+  if (mode === 'all') {
+    return { correlationKey: ROOT_DIRECTORY_CORRELATION_KEY, sub: null, relativeDirectory: '' }
+  }
+  if (mode === 'top-subdirectory') {
+    const top = firstDirectorySegment(normalized)
+    return {
+      correlationKey: top === '' ? ROOT_DIRECTORY_CORRELATION_KEY : top,
+      sub: top === '' ? null : top,
+      relativeDirectory: top,
+    }
   }
   const slash = normalized.lastIndexOf('/')
-  return slash === -1 ? '' : normalized.slice(0, slash)
+  return {
+    correlationKey: normalized === '' ? ROOT_DIRECTORY_CORRELATION_KEY : normalized,
+    sub: normalized === '' ? null : normalized,
+    relativeDirectory: slash === -1 ? '' : normalized.slice(0, slash),
+  }
+}
+
+export function directoryGroupProducesSub(groupBy: TriggerDirectoryGroupBy): boolean {
+  return normalizeDirectoryGroupBy(groupBy) !== 'all'
+}
+
+export function directoryRelativeDirectoryFor(
+  relativePath: string,
+  groupBy: TriggerDirectoryGroupBy,
+): string {
+  return directoryGroupFor(relativePath, groupBy).relativeDirectory
 }
 
 export function directoryCorrelationKey(
   relativePath: string,
-  groupBy: 'top-directory' | 'file',
+  groupBy: TriggerDirectoryGroupBy,
 ): string {
-  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
-  if (groupBy === 'file') return normalized
-  const relativeDirectory = directoryRelativeDirectoryFor(normalized, groupBy)
-  return relativeDirectory === '' ? ROOT_DIRECTORY_CORRELATION_KEY : relativeDirectory
+  return directoryGroupFor(relativePath, groupBy).correlationKey
+}
+
+/** 当前事件实际能提供的 {sub}；根组、顶层目录整组以及非目录来源都没有值。 */
+export function eventSubName(
+  source: TriggerSource,
+  event?: Pick<TriggerEvent, 'payload' | 'correlationKey'>,
+): string | null {
+  if (source.kind !== 'directory') return null
+  if (normalizeDirectoryGroupBy(source.groupBy) === 'all') return null
+  const payloadSub = event?.payload['sub']
+  if (typeof payloadSub === 'string') return payloadSub.trim() === '' ? null : payloadSub
+  const key = event?.correlationKey?.trim()
+  return key && key !== ROOT_DIRECTORY_CORRELATION_KEY ? key : null
+}
+
+export interface DefaultTriggerTitleOptions {
+  kind: TriggerSourceKind
+  groupBy?: TriggerDirectoryGroupBy
+  resumeMode: Schedule['resumeMode']
+  /** 仅运行时按当前事件传入；省略时按分组方式判断界面默认值。 */
+  hasSub?: boolean
+}
+
+/**
+ * 新任务标题的动态默认模板。
+ *
+ * 延续任务不会创建新任务，所以默认不带时间；每次新建才带时间。只有目录分组
+ * 实际能产生子名称时才带 {sub}，顶层子目录的根组运行时由事件传入 hasSub=false。
+ */
+export function defaultTriggerTitleTemplate(options: DefaultTriggerTitleOptions): string {
+  const directorySub = options.kind === 'directory' && options.groupBy !== undefined
+    ? options.hasSub ?? directoryGroupProducesSub(options.groupBy)
+    : false
+  const parts = ['{{name}}']
+  if (directorySub) parts.push('{{sub}}')
+  if (options.resumeMode === 'fresh') parts.push('{{time}}')
+  return parts.join(' - ')
 }
 
 export function correlationKeyFromContext(

@@ -1,12 +1,12 @@
 import type { WebTextId } from '@agentdeck/i18n'
 import type {
   ScheduleBusyPolicy,
+  ScheduleDirectoryGroupBy,
   ScheduleResumeMode,
   ScheduleSourceKind,
 } from './api.ts'
 
 interface TriggerSourceDefaults {
-  titleTemplate: string
   whenBusy: ScheduleBusyPolicy
   resumeMode: ScheduleResumeMode
 }
@@ -23,26 +23,64 @@ export interface TriggerTemplateVariable {
   hint: string
 }
 
+/** 新任务模板的默认内容；任务标题另由新任务标题模板生成。 */
+export const DEFAULT_TRIGGER_TASK_TEMPLATE = '{{name}}'
+
+/** 目录触发器的界面以秒输入，接口仍以毫秒保存。 */
+export const DEFAULT_DIRECTORY_SETTLE_SECONDS = 30
+
+/** 文件匹配默认为空，表示监听根目录内的任意有效文件。 */
+export const DEFAULT_DIRECTORY_INCLUDE_TEXT = ''
+
+export function parseDirectoryIncludeInput(value: string): string[] {
+  return value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+}
+
+export function millisecondsToSecondsInput(ms: number): number {
+  return Math.max(0, ms) / 1000
+}
+
+export function secondsInputToMilliseconds(
+  seconds: number,
+  minimumMs: number,
+  fallbackSeconds: number,
+): number {
+  const safe = Number.isFinite(seconds) ? seconds : fallbackSeconds
+  return Math.max(minimumMs, Math.round(Math.max(0, safe) * 1000))
+}
+
 export const TRIGGER_SOURCE_DEFINITIONS: readonly TriggerSourceUiDefinition[] = [
   {
     kind: 'schedule',
     labelKey: 'schedules.sourceSchedule',
     usesCron: true,
-    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'skip', resumeMode: 'fresh' },
+    defaults: { whenBusy: 'skip', resumeMode: 'fresh' },
   },
   {
     kind: 'directory',
     labelKey: 'schedules.sourceDirectory',
     usesCron: false,
-    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'queue', resumeMode: 'fresh' },
+    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
   },
   {
     kind: 'webhook',
     labelKey: 'schedules.sourceWebhook',
     usesCron: false,
-    defaults: { titleTemplate: '{{name}} - {{time}}', whenBusy: 'queue', resumeMode: 'fresh' },
+    defaults: { whenBusy: 'queue', resumeMode: 'fresh' },
   },
 ]
+
+export type TriggerTitleVariable = 'name' | 'sub' | 'time'
+
+export interface DefaultTriggerTitleOptions {
+  kind: ScheduleSourceKind
+  groupBy?: ScheduleDirectoryGroupBy
+  resumeMode: ScheduleResumeMode
+  hasSub?: boolean
+}
 
 const COMMON_TRIGGER_VARIABLES: readonly TriggerTemplateVariable[] = [
   { name: 'date', hint: '2026-11-16' },
@@ -75,6 +113,48 @@ export function triggerSourceDefaults(
   return kind === 'schedule' && collectorEnabled
     ? { ...defaults, whenBusy: 'queue' }
     : defaults
+}
+
+/** 旧配置的 top-directory 表示第一级子目录分组；缺失值也沿用这条兼容规则。 */
+export function normalizeDirectoryGroupBy(value: unknown): ScheduleDirectoryGroupBy {
+  if (value === 'all' || value === 'top-subdirectory' || value === 'file') return value
+  return 'top-subdirectory'
+}
+
+export function directoryGroupProducesSub(groupBy: ScheduleDirectoryGroupBy): boolean {
+  return normalizeDirectoryGroupBy(groupBy) !== 'all'
+}
+
+export function triggerTitleVariables(
+  kind: ScheduleSourceKind,
+  groupBy: ScheduleDirectoryGroupBy = 'top-subdirectory',
+): readonly TriggerTitleVariable[] {
+  return kind === 'directory' && directoryGroupProducesSub(groupBy)
+    ? ['name', 'sub', 'time']
+    : ['name', 'time']
+}
+
+/** 新任务标题的动态默认模板；内部保存使用双花括号。 */
+export function defaultTriggerTitleTemplate(options: DefaultTriggerTitleOptions): string {
+  const directorySub =
+    options.kind === 'directory' && options.groupBy !== undefined
+      ? (options.hasSub ?? directoryGroupProducesSub(options.groupBy))
+      : false
+  const parts = ['{{name}}']
+  if (directorySub) parts.push('{{sub}}')
+  if (options.resumeMode === 'fresh') parts.push('{{time}}')
+  return parts.join(' - ')
+}
+
+export function triggerTitleTemplateToUi(template: string): string {
+  return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, '{$1}')
+}
+
+export function triggerTitleTemplateFromUi(template: string): string {
+  return template
+    .replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_match, name: string) => `\u0000${name}\u0000`)
+    .replace(/\{\s*([^{}]+?)\s*\}/g, (_match, name: string) => `{{${name}}}`)
+    .replace(/\u0000([^\u0000]+)\u0000/g, (_match, name: string) => `{{${name}}}`)
 }
 
 export function triggerTemplateVariables(

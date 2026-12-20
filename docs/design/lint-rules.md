@@ -350,6 +350,36 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 
 状态/错误提示需要留在控件下面：它们由动态校验或运行状态产生，不属于字段标题行的固定说明，所以 `.hint.bad`、`.hint.warn`、`.hint.good`、`.hint.summary-line` 允许出现在控件之后。说明文案要短到能在默认宽度下与标签同一行；放不下时 `.field-head` 会换行，不要靠加高字段硬塞。
 
+### 第十四批：名称型文案不写问句（词表规则）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/i18n-label-statement` | `packages/i18n/src/web` 与 `packages/i18n/src/remote` 里名称型词条的 `zh` / `en` 写成了问句 | **0 存量**。触发器表单先把「怎样算一组」「什么时候跑」等问句改成「分组方式」「时间规则」；随后审计出的新建任务、记忆整理、设置、智能体、关于和远端技能安装也统一为名词或动作短语。 |
+
+它只检查以 `Label` / `Title` / `Heading` / `Name` / `Option` / `Column` / `Field` / `Action` 结尾的词条：这些名称回答“这一项是什么 / 做什么”，不把问题本身当名字。中文拦截疑问词、是非式问法（A 不 A）和问号；英文拦截 Wh- 开头、`whether` 和问号。
+
+三类内容明确不拦：
+
+- 说明、提示和占位文字（`Hint` / `Desc` / `Placeholder` 等）：它们本来就是完整句子，可以继续用自然提问解释原因；
+- 确认弹窗（键名带 `Confirm` / `Delete` / `Leave` / `Discard` / `Remove` / `Abandon` / `Overwrite`）：这时候直接问用户“删除这个触发器？”比换个名词更清楚；
+- 其他目录里的普通字符串：这条规则只管双语词表里的名称型词条。
+
+报错时优先把问句改成正确名称；不要用 `eslint-disable` 把“交给谁”这类名称留在界面里。确实需要确认问句时，把键名表达成确认动作，让规则按语义豁免。`tests/i18n-label-statement.test.ts` 用历史写法和合法边界各钉了一遍。
+
+### 第十五批：并排字段只走共享 `.pair-field`（结构契约 + 静态检查 + 探针）
+
+| 检查 | 拦什么 | 落地状态 |
+|---|---|---|
+| `agentdeck/pair-field` | 组件为成对字段另写两列栅格或 flex 行，或局部覆盖 `.pair-field` 的等高、间距、字段高度和 PromptField 拉伸；共享 `.pair-field` 退化成顶对齐或失去窄屏退化 | **0 存量**。触发器表单先把 `.form-grid` / `.field-pair` / `.template-pair` 收回共享 `.pair-field`，并去掉 `align-items: start`。 |
+
+同一形态已经出现多次：`c792bb9a` 是智能体并排两格高度不一致，`76bf61c8` 是整行字段插入共同两列栅格后把配对拆散，`37154206` 把四处各自复制的两列栅格收成 `.pair-field`，触发器设置后来又长出 `.form-grid` / `.field-pair` 并退回顶对齐。共享样式只解决“代码写在一起”，没有机器强制点仍会被组件局部规则覆盖。
+
+- **结构层**：`.pair-field` 唯一拥有两列等宽、同一行等高、gap 12、窄屏单列、单字段占整行和 PromptField 拉伸；页面只负责把两个字段声明为一组，不再拥有栅格和高度。
+- **静态层**：`tools/lint/checks/pair-field.mjs` 随 `pnpm run lint` 扫描 `apps` / `packages` 的 `.svelte` 与 `.css`。它禁止组件复制字段两列栅格、另写 flex 两列，或局部覆盖 `align-items`、`gap`、字段高度、`.field-prompt` / `textarea` 的拉伸；同时锁定 `packages/ui/src/styles/app.css` 的完整契约。`tests/pair-field-guard.test.ts` 用 `.template-pair`、`.form-grid`、`.field-pair`、历史 `.agent-card`（`.cell` 子项）、`align-items: start`、固定 `height` 等真实写法做红检，也验证窄栏容器查询退单列和非字段两列布局（如 `.schedule-source-layout`）不被误报。
+- **真实浏览器层**：`schedules.taskTemplatesSideBySide` 量新建/延续任务模板同属一个 `.pair-field`、等宽等高且输入框等高；`schedules.denseLayout` 量成对短字段并排及窄栏退成单列。
+
+报错直接给出替代写法：成对字段外层改 `class="pair-field"`、字段保留 `.field`，删除局部栅格和高度约束。`agent-card` 里 `.cell` 也是一等字段格，不能再复制 `grid-template-columns`。只允许在窄屏容器查询里把 `.pair-field` 改成单列；非字段的左右分区（例如定时表单的“时间与结果”）不使用 `.pair-field`，也不受这条规则约束。
+
 ### `agentdeck/persisted-nullable-optional` —— 持久化字段不许同时允许缺省与 `null`
 
 2026-12 的未读状态事故来自一个看起来合理的声明：

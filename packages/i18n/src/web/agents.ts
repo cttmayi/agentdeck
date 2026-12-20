@@ -467,7 +467,7 @@ export const agentsText = {
     en: 'Keep at least one entry point.',
     /* ★ D428：后半句"一个都没有的智能体，哪个入口都叫不动它"是解释，删掉。 */
   },
-  'agents.runtimeFieldLabel': { zh: '用哪个 CLI', en: 'Which CLI' },
+  'agents.runtimeFieldLabel': { zh: 'CLI', en: 'CLI' },
   'agents.runtimeUnverified': {
     zh: '（没核对过）',
     en: ' (not checked)',

@@ -1624,8 +1624,7 @@
           ⚠️ 2026-11（D123）：「行动权限」那一行随动作能力退场删了。
         -->
         <label class="cell runtime-cell" class:locked={readOnly}>
-          <!-- ★ D249：两页合一之后这一格的标签用新建页那句「用哪个 CLI」——它比光一个
-               「CLI」更说得清这一格在问什么（编辑页原来只写 "CLI"）。 -->
+          <!-- ★ D249：两页合一之后这一格的标签统一叫「CLI」，与新建页和设置页一致。 -->
           {$t('agents.runtimeFieldLabel')}
           <!-- 服务端连 CLI 都不许改（内置整份只读），界面就别让它看起来能改。 -->
           <span class="field field-lock">

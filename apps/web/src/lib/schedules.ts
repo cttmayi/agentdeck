@@ -41,7 +41,6 @@ export interface Schedules {
   setEnabled: (id: string, enabled: boolean) => Promise<ScheduleCommandResult<void>>
   remove: (id: string) => Promise<ScheduleCommandResult<void>>
   trigger: (id: string) => Promise<ScheduleCommandResult<void>>
-  allocateWorkDir: () => Promise<ScheduleCommandResult<string>>
   preview: (cron: string) => Promise<SchedulePreview>
 }
 
@@ -165,18 +164,6 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
     }
   }
 
-  async function allocateWorkDir(): Promise<ScheduleCommandResult<string>> {
-    try {
-      const allocated = await dependencies.request<{ path: string }>('/api/workdirs/allocate', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      })
-      return { ok: true, value: allocated.path, warning: null }
-    } catch (error) {
-      return { ok: false, error: message(error) }
-    }
-  }
-
   function preview(cron: string): Promise<SchedulePreview> {
     return dependencies.request<SchedulePreview>('/api/triggers/preview', {
       method: 'POST',
@@ -191,7 +178,6 @@ export function createSchedules(dependencies: ScheduleDependencies): Schedules {
     setEnabled,
     remove,
     trigger,
-    allocateWorkDir,
     preview,
   }
 }
@@ -209,5 +195,4 @@ export const saveSchedule = schedules.save
 export const setScheduleEnabled = schedules.setEnabled
 export const deleteSchedule = schedules.remove
 export const triggerSchedule = schedules.trigger
-export const allocateScheduleWorkDir = schedules.allocateWorkDir
 export const previewSchedule = schedules.preview

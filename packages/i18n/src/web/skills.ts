@@ -247,8 +247,8 @@ export const skillsText = {
   'skills.viewStandard': { zh: '看正文', en: 'View body' },
   'skills.collapseStandard': { zh: '收起正文', en: 'Hide body' },
   'skills.uninstallTitle': {
-    zh: '卸载：还有智能体挂着它时会被拒（会告诉你还挂着的是谁）',
-    en: 'Uninstall: refused while agents still mount it (it tells you which ones)',
+    zh: '卸载：有智能体仍挂载时会被拒绝，并列出挂载者',
+    en: 'Uninstall: blocked while agents still use it; the blockers are listed',
   },
   // ★ 「卸载」/「卸载中…」不放这儿：`common.uninstall` / `common.uninstalling` 就是这两句，
   //   再写一份就有两个出处（改一处漏一处）。只有这句带说明的标题是本区域独有的。

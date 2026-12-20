@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { ISSUE_TITLE_MAX, splitRequest } from './request-text.ts'
 
 /**
- * 「要做什么」那一个多行框怎么切成一条记录。
+ * 「任务内容」那一个多行框怎么切成一条记录。
  *
  * ⚠️ 这里守的是**静默丢字**：切分错了不会报错（任务照样建、照样跑），只是
  *    `Issue.title` / `description` 里的东西不对，而使用者要到翻任务清单时才发现。

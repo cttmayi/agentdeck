@@ -1861,7 +1861,28 @@ hr {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
-  align-items: start;
+  align-items: stretch;
+}
+
+/* 条件分支只剩一个字段时占满整行，不能留下半格空洞。 */
+.pair-field > :only-child { grid-column: 1 / -1; }
+
+/* 并排字段共享行高；字段本身必须可纵向拉伸，PromptField 才有空间填满剩余高度。 */
+.pair-field > .field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pair-field > .field > .field-head {
+  min-height: calc(var(--fs-xs) * var(--lh-tight) * 2);
+}
+.pair-field > .field > .field-prompt {
+  display: flex;
+  flex: 1 1 auto;
+}
+.pair-field > .field > .field-prompt > textarea {
+  flex: 1 1 auto;
+  height: auto;
 }
 
 .pair-card {

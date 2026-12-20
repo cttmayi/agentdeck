@@ -267,7 +267,7 @@ describe('★★★ D384：定时任务挂编排', () => {
     )
   })
 
-  test('★★ 编排按启动方式新建或复用任务，工作目录首次分配后固定', async () => {
+  test('★★ 编排按启动方式新建或复用任务：新任务独立分配目录，延续任务沿用原目录', async () => {
     const { workflowId } = await makeWorkflow('原目录编排')
     /**
      * 这一次触发里，节点 run 实际用的工作目录。
@@ -334,11 +334,11 @@ describe('★★★ D384：定时任务挂编排', () => {
     }
 
     const fresh = await triggerTwice('fresh')
-    assert.equal(fresh.dirs[1], fresh.dirs[0], '每次新建也要复用首次分配的固定目录')
+    assert.notEqual(fresh.dirs[1], fresh.dirs[0], '每次新建必须为每个任务独立分配目录')
     assert.notEqual(fresh.issues[1], fresh.issues[0], '每次新建必须创建新任务')
 
     const resume = await triggerTwice('resume')
-    assert.equal(resume.dirs[1], resume.dirs[0], '延续模式必须复用固定目录')
+    assert.equal(resume.dirs[1], resume.dirs[0], '延续模式必须沿用原任务目录')
     assert.equal(resume.issues[1], resume.issues[0], '延续模式必须复用同一个任务')
   })
 

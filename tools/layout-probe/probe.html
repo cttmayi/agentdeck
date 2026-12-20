@@ -3446,13 +3446,13 @@ facts['entry.任务.actual'] = text(d().querySelector('.page-name'))
           f.contentWindow.location.hash = '#/tasks/new'
           await until(() => !!d().querySelector('.detail-pane .create-body .newtask-form'), 40)
           await wait(200)
-          // 2026-11（控件化）：任务页「要做什么」也是 PromptField——展开按钮在、
+          // 2026-11（控件化）：任务页「任务内容」也是 PromptField——展开按钮在、
           // 弹层能开、能关（不细测保存：定时任务那条判据已测全流程）
           facts['tasks.promptEditor'] = await (async () => {
             const form = d().querySelector('.detail-pane .create-body .newtask-form')
             const expand = form?.querySelector('.form-lead .prompt-expand')
             if (!expand) {
-              errors.push('tasks.promptEditor：任务「要做什么」没有「⛶ 展开」按钮')
+              errors.push('tasks.promptEditor：任务「任务内容」没有「⛶ 展开」按钮')
               return false
             }
             click(expand)
@@ -4912,10 +4912,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           })()
         }
 
-        // ── 触发器（D115）：右栏可见 + 点「新建定时触发器」表单出现 ──
+        // ── 触发器（D115）：右栏可见 + 点「新建触发器」表单出现 ──
         //
         //   2026-11 修过一版布局缺陷：右栏（`.detail-pane`）没放进 `split-layout`
-        //   的把手列布局里，被网格塞进 0.375rem 的缝隙——点「新建定时触发器」界面毫无
+        //   的把手列布局里，被网格塞进 0.375rem 的缝隙——点「新建触发器」界面毫无
         //   反应（表单其实渲染了，只是看不见）。类型检查看不见这种缺陷（CLAUDE.md
         //   §8.3：布局类缺陷只有浏览器量得出来），这条判据是它的守卫：右栏必须
         //   > 200px 宽，点新建后表单真出现（标题 + 5 个预设键 + 结果区三行 + 6 个
@@ -4939,9 +4939,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return w
         })()
         facts['schedules.createFormOpens'] = await (async () => {
-          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
+          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建触发器')
           if (!newBtn) {
-            errors.push('触发器页找不到「新建定时触发器」按钮')
+            errors.push('触发器页找不到「新建触发器」按钮')
             return false
           }
           click(newBtn)
@@ -4949,7 +4949,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           // 判据跟着走：栏头存在 + 工具条里有「保存」
           const panel = await until(() => d().querySelector('.detail-pane .detail-actions'))
           if (!panel) {
-            errors.push('点「新建定时触发器」后表单没出现（.detail-actions 没有）')
+            errors.push('点「新建触发器」后表单没出现（.detail-actions 没有）')
             return false
           }
           const saveBtn = [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
@@ -4968,6 +4968,43 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const resultRows = d().querySelectorAll('.detail-pane .schedule-result-row').length
           if (freq !== 5 || !expandBtn || inlineVars !== 0 || !nameField || !timeField || resultRows !== 3) {
             errors.push(`表单不完整：预设键 ${freq}/5、展开按钮 ${expandBtn}、主表单变量 ${inlineVars}/0、名字框 ${nameField}、时间行 ${timeField}、结果区三行 ${resultRows}/3`)
+            return false
+          }
+          return true
+        })()
+        facts['schedules.taskTemplateDefaultAndErrorClear'] = await (async () => {
+          const label = [...d().querySelectorAll('.schedule-form-body label')].find(
+            (el) => text(el) === '新建任务模板',
+          )
+          const taskInput = label?.closest('.field')?.querySelector('textarea') ?? null
+          const nameInput = d().querySelector('.detail-pane input[type=text]')
+          const saveBtn = [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
+            (button) => text(button) === '保存',
+          )
+          if (!taskInput || !nameInput || !saveBtn) {
+            errors.push('taskTemplateDefaultAndErrorClear：找不到新建任务模板、名字框或保存按钮')
+            return false
+          }
+          const initialDefault = taskInput.value === '{{name}}'
+          const originalName = nameInput.value
+          const put = (el, value) => {
+            el.value = value
+            el.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }))
+          }
+          put(nameInput, '')
+          click(saveBtn)
+          await wait(80)
+          const shown = d().querySelector('.detail-pane .notice.bad')
+          const requiredShown = !!shown && text(shown).includes('名字') && text(shown).includes('必填')
+          put(nameInput, '探针临时名字')
+          await wait(80)
+          const cleared = !d().querySelector('.detail-pane .notice.bad')
+          put(nameInput, originalName)
+          await wait(80)
+          if (!initialDefault || !requiredShown || !cleared) {
+            errors.push(
+              `taskTemplateDefaultAndErrorClear：默认值 ${initialDefault}、出现必填 ${requiredShown}、输入后清除 ${cleared}`,
+            )
             return false
           }
           return true
@@ -5180,28 +5217,39 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
 
-          // 启动方式只决定是否复用任务；工作目录独立固定，因此只保留两档。
-          const resumeBtnTexts = [
-            ...d().querySelectorAll('.detail-pane .source-toggle button'),
-          ]
-            .map((b) => text(b))
-            .filter((t) => ['每次新建', '延续同一个任务'].includes(t))
-          const expectOrder = ['每次新建', '延续同一个任务']
-          if (JSON.stringify(resumeBtnTexts) !== JSON.stringify(expectOrder)) {
-            errors.push(`启动方式两档不对（应 ${expectOrder.join(' / ')}）：${JSON.stringify(resumeBtnTexts)}`)
-            return false
-          }
-          const wdInput = d().querySelector('.detail-pane #sched-workdir')
-          const browse = d().querySelector('.detail-pane [data-sched-workdir-browse]')
-          const allocate = d().querySelector('.detail-pane [data-sched-workdir-allocate]')
-          if (!wdInput || !browse || !allocate) {
+          // 每组处理方式与工作目录都走统一设置；定时来源只提供固定目录与自动分配。
+          const behaviorTexts = [
+            ...d().querySelectorAll('.detail-pane [data-group-behavior] .source-toggle button'),
+          ].map((b) => text(b))
+          const expectBehavior = ['每次新建任务', '延续同一个任务']
+          if (JSON.stringify(behaviorTexts) !== JSON.stringify(expectBehavior)) {
             errors.push(
-              `缺工作目录控件：input ${!!wdInput}、浏览 ${!!browse}、立刻分配 ${!!allocate}`,
+              `每组处理方式不对（应 ${expectBehavior.join(' / ')}）：${JSON.stringify(behaviorTexts)}`,
             )
             return false
           }
-          if (wdInput.closest('details')) {
-            errors.push('工作目录应直接可见，不能再藏进高级选项')
+          const workDirField = d().querySelector('.detail-pane [data-workdir-mode]')
+          const workDirButtons = [
+            ...(workDirField?.querySelectorAll('.source-toggle button') ?? []),
+          ]
+          const workDirTexts = workDirButtons.map((b) => text(b))
+          const expectWorkDir = ['固定工作目录', '自动分配']
+          const autoActive = workDirButtons.find((b) => text(b) === '自动分配')?.classList.contains('active')
+          const fixedInputHidden = !d().querySelector('.detail-pane #sched-workdir')
+          const allocateButton = [...d().querySelectorAll('.detail-pane button')].find(
+            (b) => text(b) === '立刻分配',
+          )
+          if (
+            !workDirField ||
+            JSON.stringify(workDirTexts) !== JSON.stringify(expectWorkDir) ||
+            !autoActive ||
+            !fixedInputHidden ||
+            allocateButton ||
+            workDirField.closest('details')
+          ) {
+            errors.push(
+              `工作目录设置不对：按钮 ${JSON.stringify(workDirTexts)}、默认自动分配 ${autoActive}、固定输入默认隐藏 ${fixedInputHidden}、仍有立刻分配 ${!!allocateButton}`,
+            )
             return false
           }
           return true
@@ -5220,42 +5268,58 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return ok
         })()
         facts['schedules.routingDefaults'] = await (async () => {
-          const buttons = [...d().querySelectorAll('.detail-pane .source-toggle button')]
-          const fresh = buttons.find((button) => text(button) === '每次新建')
+          const buttons = [
+            ...d().querySelectorAll('.detail-pane [data-group-behavior] .source-toggle button'),
+          ]
+          const fresh = buttons.find((button) => text(button) === '每次新建任务')
           const resume = buttons.find((button) => text(button) === '延续同一个任务')
           const continueLabel = [...d().querySelectorAll('.schedule-form-body label')].find((label) =>
-            text(label).startsWith('如何延续任务'),
+            text(label).startsWith('延续任务模板'),
           )
           const titleLabel = [...d().querySelectorAll('.schedule-form-body label')].find(
             (label) => text(label) === '新任务标题模板',
           )
           const continueTextarea = continueLabel?.closest('.field')?.querySelector('textarea') ?? null
-          const titleInput = titleLabel?.closest('.field')?.querySelector('input') ?? null
+          const titleInput = d().querySelector('.detail-pane #sched-title-template')
+          const titleVars = () =>
+            [...d().querySelectorAll('.detail-pane [data-title-vars] .title-var')].map((el) =>
+              text(el),
+            )
           if (!fresh || !resume || !continueTextarea || !titleInput) {
-            errors.push('routingDefaults：找不到启动方式按钮、标题模板或延续任务模板')
+            errors.push('routingDefaults：找不到每组处理按钮、标题模板或延续任务模板')
             return false
           }
-          const titleDefault = titleInput.value === '{{name}} - {{time}}' && !titleInput.readOnly
+          const titleDefault =
+            titleInput.value === '' &&
+            titleInput.placeholder === '默认值：{name} - {time}' &&
+            !titleInput.readOnly &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{time}'])
           const freshDefault = fresh.classList.contains('active') && continueTextarea.readOnly
           const expandHidden = !continueLabel.closest('.field')?.querySelector('.prompt-expand')
           click(resume)
-          await wait(30)
+          await wait(60)
           const resumeEnabled = !continueTextarea.readOnly
-          const titleLocked =
-            titleInput.readOnly && titleLabel.closest('.field')?.classList.contains('field-inactive')
+          const titleFollowsResume =
+            titleInput.value === '' &&
+            titleInput.placeholder === '默认值：{name}' &&
+            !titleInput.readOnly &&
+            !titleLabel.closest('.field')?.classList.contains('field-inactive') &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{time}'])
           click(fresh)
-          await wait(30)
+          await wait(60)
+          const titleRestored =
+            titleInput.value === '' && titleInput.placeholder === '默认值：{name} - {time}'
           if (
             !titleDefault ||
             !freshDefault ||
             !expandHidden ||
             !resumeEnabled ||
-            !titleLocked ||
-            titleInput.readOnly ||
+            !titleFollowsResume ||
+            !titleRestored ||
             !continueTextarea.readOnly
           ) {
             errors.push(
-              `routingDefaults：标题默认 ${titleDefault}、默认新建 ${freshDefault}、延续模板锁定 ${expandHidden}、切延续后启用 ${resumeEnabled}、延续时标题置灰 ${titleLocked}`,
+              `routingDefaults：标题默认 ${titleDefault}、默认新建 ${freshDefault}、延续模板锁定 ${expandHidden}、切延续后启用 ${resumeEnabled}、延续时标题跟随且可编辑 ${titleFollowsResume}、切回新建恢复 ${titleRestored}`,
             )
             return false
           }
@@ -5263,8 +5327,20 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
         facts['schedules.compactFieldHeads'] = await (async () => {
           const heads = [...d().querySelectorAll('.schedule-form-body .field-head')]
-          if (heads.length !== 5) {
-            errors.push(`compactFieldHeads：应有 5 个「标签 + 说明」字段头，实际 ${heads.length}`)
+          const expected = [
+            '到点后',
+            '每组处理方式',
+            '忙时处理',
+            '新任务标题模板',
+            '新建任务模板',
+            '延续任务模板（可选）',
+            '工作目录',
+          ]
+          const labels = heads.map((head) => text(head.querySelector('label')))
+          if (JSON.stringify(labels) !== JSON.stringify(expected)) {
+            errors.push(
+              `compactFieldHeads：字段头顺序不对（应 ${JSON.stringify(expected)}，实际 ${JSON.stringify(labels)}）`,
+            )
             return false
           }
           const rows = heads.map((head) => {
@@ -5284,49 +5360,77 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return aligned
         })()
-        // 表单主体是两列 grid：短字段成对并排（例如标题模板/执行中策略），长文本与
+        // 表单主体是两列 grid：短字段成对并排（每组处理方式 / 忙时处理），长文本与
         // 整组控件占满一行。这里量一对短字段的 x，防 grid 失效退化成单列。
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
         //    form 的 freq 可能停在 weekly/monthly——label 位置与预设无关。
         facts['schedules.compactGrid'] = await (async () => {
-          const titleLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
-            (l) => text(l) === '新任务标题模板',
+          const behaviorLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
+            (l) => text(l) === '每组处理方式',
           )
           const busyLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
-            (l) => text(l) === '上一轮执行中',
+            (l) => text(l) === '忙时处理',
           )
-          if (!titleLbl || !busyLbl) {
-            errors.push('compactGrid：找不到「新任务标题模板/上一轮执行中」label')
+          if (!behaviorLbl || !busyLbl) {
+            errors.push('compactGrid：找不到「每组处理方式/忙时处理」label')
             return false
           }
-          const titleX = titleLbl.getBoundingClientRect().x
+          const behaviorField = behaviorLbl.closest('.field')
+          const busyField = busyLbl.closest('.field')
+          const pair = behaviorField?.closest('.pair-field') ?? null
+          const samePair =
+            !!pair && busyField !== null && pair === busyField.closest('.pair-field')
+          if (!samePair) {
+            errors.push('compactGrid：每组处理方式与忙时处理没有共用 .pair-field')
+            return false
+          }
+          const behaviorX = behaviorLbl.getBoundingClientRect().x
           const busyX = busyLbl.getBoundingClientRect().x
-          return Math.abs(titleX - busyX) > 80
+          return Math.abs(behaviorX - busyX) > 80
         })()
 
         // 两个任务模板并排成两列；各自仍可点 ⛶ 展开成完整编辑器。
         facts['schedules.taskTemplatesSideBySide'] = await (async () => {
           const newLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
-            text(l).startsWith('如何新建任务'),
+            text(l).startsWith('新建任务模板'),
           )
           const continueLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
-            text(l).startsWith('如何延续任务'),
+            text(l).startsWith('延续任务模板'),
           )
           if (!newLbl || !continueLbl) {
             errors.push('taskTemplatesSideBySide：找不到新建/延续任务 label')
             return false
           }
-          const newField = newLbl.closest('.field')?.getBoundingClientRect()
-          const continueField = continueLbl.closest('.field')?.getBoundingClientRect()
+          const newFieldEl = newLbl.closest('.field')
+          const continueFieldEl = continueLbl.closest('.field')
+          const newField = newFieldEl?.getBoundingClientRect()
+          const continueField = continueFieldEl?.getBoundingClientRect()
           if (!newField || !continueField) {
             errors.push('taskTemplatesSideBySide：找不到新建/延续任务字段')
             return false
           }
           const sameRow = Math.abs(newField.top - continueField.top) <= 2
           const leftToRight = continueField.left >= newField.right - 1
-          if (!sameRow || !leftToRight) {
+          const pair = newFieldEl?.closest('.pair-field') ?? null
+          const samePair =
+            !!pair &&
+            continueFieldEl !== null &&
+            pair === continueFieldEl.closest('.pair-field')
+          const equalWidth = Math.abs(newField.width - continueField.width) <= 2
+          const newTextarea = newFieldEl.querySelector('textarea')?.getBoundingClientRect()
+          const continueTextarea = continueFieldEl
+            .querySelector('textarea')
+            ?.getBoundingClientRect()
+          const equalHeight =
+            samePair &&
+            equalWidth &&
+            Math.abs(newField.height - continueField.height) <= 2 &&
+            !!newTextarea &&
+            !!continueTextarea &&
+            Math.abs(newTextarea.height - continueTextarea.height) <= 2
+          if (!sameRow || !leftToRight || !samePair || !equalHeight) {
             errors.push(
-              `taskTemplatesSideBySide：同一行 ${sameRow}、延续模板在右 ${leftToRight}`,
+              `taskTemplatesSideBySide：同一行 ${sameRow}、延续模板在右 ${leftToRight}、同一个 .pair-field ${samePair}、等宽 ${equalWidth}、等高 ${equalHeight}（字段 ${newField.width}/${continueField.width} × ${newField.height}/${continueField.height}，输入框 ${newTextarea?.height ?? 0}/${continueTextarea?.height ?? 0}）`,
             )
             return false
           }
@@ -5345,135 +5449,204 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             const b = right.getBoundingClientRect()
             return Math.abs(a.top - b.top) <= 3 && b.left >= a.right - 1
           }
-          const when = fieldByLabel('什么时候跑')
+          const when = fieldByLabel('时间规则')
           const controls = when?.querySelector('.schedule-controls')
           const result = when?.querySelector('.schedule-result')
           const scheduleRow = sideBySide(controls, result)
           const taskRow = sideBySide(
-            fieldByLabel('如何新建任务'),
-            fieldByLabel('如何延续任务（可选）'),
+            fieldByLabel('新建任务模板'),
+            fieldByLabel('延续任务模板（可选）'),
           )
-          const executionRow = sideBySide(fieldByLabel('交给谁'), fieldByLabel('工作目录'))
+          const executorField = fieldByLabel('执行者')
+          const workDirField = fieldByLabel('工作目录')
+          const executionStacked =
+            !!executorField &&
+            !!workDirField &&
+            workDirField.getBoundingClientRect().top >= executorField.getBoundingClientRect().bottom - 1
 
           const sourceToggle = d().querySelector('.detail-pane .source-toggle')
-          const directoryBtn = [...(sourceToggle?.querySelectorAll('button') ?? [])].find(
-            (button) => text(button) === '目录',
-          )
+          const sourceButton = (label) =>
+            [...(sourceToggle?.querySelectorAll('button') ?? [])].find(
+              (button) => text(button) === label,
+            )
+          const directoryBtn = sourceButton('目录')
           if (!directoryBtn) {
             errors.push('denseLayout：找不到「目录」来源按钮')
             return false
           }
           click(directoryBtn)
-          await wait(100)
+          await wait(120)
           const include = fieldByLabel('文件匹配')
-          const actions = fieldByLabel('什么变化会触发')
-          const route = d().querySelector('.detail-pane [data-directory-route]')
-          const preview = route?.querySelector('[data-directory-preview]') ?? null
-          const routeRows = [...(route?.querySelectorAll('.directory-route-row') ?? [])]
-          const routeLabels = routeRows.map((row) =>
-            text(row.querySelector('.directory-route-label')),
-          )
-          const rowByLabel = (label) =>
-            routeRows.find(
-              (row) => text(row.querySelector('.directory-route-label')) === label,
-            ) ?? null
-          const rowButton = (label, buttonLabel) =>
-            [...(rowByLabel(label)?.querySelectorAll('button') ?? [])].find(
-              (button) => text(button) === buttonLabel,
-            ) ?? null
-          const previewGroup = () =>
-            preview?.querySelectorAll('.directory-preview-fact code')[0]?.textContent?.trim() ?? ''
-          const previewWorkDir = () =>
-            preview?.querySelectorAll('.directory-preview-fact code')[1]?.textContent?.trim() ?? ''
-          const previewNext = () =>
-            preview?.querySelector('.directory-preview-line:last-child strong')?.textContent?.trim() ?? ''
+          const actions = fieldByLabel('文件变化')
+          const groupButtons = [
+            ...d().querySelectorAll('.detail-pane [data-trigger-grouping] .source-toggle button'),
+          ]
+          const groupButton = (label) => groupButtons.find((button) => text(button) === label)
+          const behaviorButtons = [
+            ...d().querySelectorAll('.detail-pane [data-group-behavior] .source-toggle button'),
+          ]
+          const behaviorButton = (label) =>
+            behaviorButtons.find((button) => text(button) === label)
+          const workDirButtons = [
+            ...d().querySelectorAll('.detail-pane [data-workdir-mode] .source-toggle button'),
+          ]
+          const workDirButton = (label) =>
+            workDirButtons.find((button) => text(button) === label)
+          const titleInput = () => d().querySelector('.detail-pane #sched-title-template')
+          const titleDefault = () => titleInput()?.getAttribute('placeholder') ?? ''
+          const titleVars = () =>
+            [...d().querySelectorAll('.detail-pane [data-title-vars] .title-var')].map((el) =>
+              text(el),
+            )
+          const groupTexts = groupButtons.map((button) => text(button))
+          const behaviorTexts = behaviorButtons.map((button) => text(button))
+          const workDirTexts = workDirButtons.map((button) => text(button))
+          const directoryGroupOrder =
+            JSON.stringify(groupTexts) === JSON.stringify(['顶层目录', '顶层子目录', '每个文件'])
+          const directoryBehaviorOrder =
+            JSON.stringify(behaviorTexts) === JSON.stringify(['每次新建任务', '延续同一个任务'])
+          const directoryWorkDirOrder =
+            JSON.stringify(workDirTexts) ===
+            JSON.stringify(['固定工作目录', '自动分配', '跟随事件目录'])
+          const directoryFollowDefault =
+            workDirButton('跟随事件目录')?.classList.contains('active') === true &&
+            text(workDirField).includes('新任务使用事件对应的目录')
+          const fixedInputHiddenInitially = !d().querySelector('.detail-pane #sched-workdir')
+          const topSubFreshTitle =
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {sub} - {time}' &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{sub}', '{time}'])
 
-          const fileButton = rowButton('哪些文件算一组', '每个文件')
-          const topButton = rowButton('哪些文件算一组', '按顶层目录')
-          const resumeButton = rowButton('再次收到变化时', '延续同一个任务')
-          const freshButton = rowButton('再次收到变化时', '新建任务')
-          const fixedButton = rowButton('任务在哪里执行', '固定工作目录')
-          const followButton = rowButton('任务在哪里执行', '跟随事件目录')
-          const previewDefault =
-            previewGroup() === 'BUG-1' &&
-            previewWorkDir() === '监听目录/BUG-1' &&
-            previewNext() === '新建任务'
-          if (fileButton) click(fileButton)
-          await wait(30)
-          const previewFile =
-            previewGroup() === 'BUG-1/sub/app.log' &&
-            previewWorkDir() === '监听目录/BUG-1/sub'
-          if (resumeButton) click(resumeButton)
-          await wait(30)
-          const previewDifferentFile = previewNext() === '新建任务（换了文件）'
+          const topButton = groupButton('顶层目录')
           if (topButton) click(topButton)
-          await wait(30)
-          const previewContinue = previewNext() === '延续刚才的任务'
+          await wait(60)
+          const allFreshTitle =
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {time}' &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{time}']) &&
+            !titleVars().includes('{sub}')
+          const fileButton = groupButton('每个文件')
+          if (fileButton) click(fileButton)
+          await wait(60)
+          const fileFreshTitle =
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {sub} - {time}' &&
+            titleVars().includes('{sub}')
+          const resumeButton = behaviorButton('延续同一个任务')
+          if (resumeButton) click(resumeButton)
+          await wait(60)
+          const resumeTitleEditable =
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {sub}' &&
+            !titleInput()?.readOnly &&
+            !titleInput()?.closest('.field')?.classList.contains('field-inactive')
+          const freshButton = behaviorButton('每次新建任务')
           if (freshButton) click(freshButton)
+          await wait(60)
+          const freshTitleRestored =
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {sub} - {time}'
+          const fixedButton = workDirButton('固定工作目录')
           if (fixedButton) click(fixedButton)
-          await wait(30)
-          const fixedWorkDirVisible = !!rowByLabel('任务在哪里执行')?.querySelector('input')
-          const previewAutoWorkDir = text(preview).includes('首次触发时自动分配并保持')
-          if (followButton) click(followButton)
-          await wait(30)
+          await wait(60)
+          const fixedInput = d().querySelector('.detail-pane #sched-workdir')
+          const fixedBrowse = d().querySelector('.detail-pane [data-sched-workdir-browse]')
+          const fixedWorkDirVisible =
+            !!fixedInput && !!fixedBrowse && !fixedInput.closest('details')
+          const autoButton = workDirButton('自动分配')
+          if (autoButton) click(autoButton)
+          await wait(60)
+          const fixedInputHiddenAgain = !d().querySelector('.detail-pane #sched-workdir')
+          const autoWorkDirHint = text(workDirField).includes(
+            '每个新任务第一次开始执行时分配独立目录',
+          )
+          const allocateButton = [...d().querySelectorAll('.detail-pane button')].find(
+            (button) => text(button) === '立刻分配',
+          )
+          const bodyText = text(d().querySelector('.schedule-form-body')) ?? ''
+          const noPreviewCopy = !bodyText.includes('事件示例') && !bodyText.includes('事件预览')
           const directoryRows =
             sideBySide(include, actions) &&
-            JSON.stringify(routeLabels) ===
-              JSON.stringify(['哪些文件算一组', '再次收到变化时', '任务在哪里执行']) &&
-            !!preview &&
-            previewDefault &&
-            previewFile &&
-            previewDifferentFile &&
-            previewContinue &&
+            directoryGroupOrder &&
+            directoryBehaviorOrder &&
+            directoryWorkDirOrder &&
+            directoryFollowDefault &&
+            fixedInputHiddenInitially &&
+            topSubFreshTitle &&
+            allFreshTitle &&
+            fileFreshTitle &&
+            resumeTitleEditable &&
+            freshTitleRestored &&
             fixedWorkDirVisible &&
-            previewAutoWorkDir
+            fixedInputHiddenAgain &&
+            autoWorkDirHint &&
+            !allocateButton &&
+            noPreviewCopy
           const formBody = d().querySelector('.schedule-form-body')
-          const formGrid = formBody?.querySelector('.form-grid')
+          const directoryPair = include?.closest('.pair-field') ?? null
           const columnCount = (el) =>
             el
               ? getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length
               : 0
           const originalWidth = formBody?.style.width ?? ''
           if (formBody) formBody.style.width = '520px'
-          await wait(100)
-          const narrowGridColumns = columnCount(formGrid)
-          const narrowRouteColumns = routeRows.every((row) => columnCount(row) === 1)
-          const narrowBehaviorColumns = columnCount(
-            d().querySelector('.directory-behavior-grid'),
-          )
+          await wait(120)
+          const narrowPairColumns = columnCount(directoryPair)
           const narrowDirectoryStacked =
             !!include &&
             !!actions &&
             include.getBoundingClientRect().top < actions.getBoundingClientRect().top
-          if (formBody) formBody.style.width = originalWidth
-          const scheduleBtn = [...sourceToggle.querySelectorAll('button')].find(
-            (button) => text(button) === '定时',
-          )
+          const scheduleBtn = sourceButton('定时')
           if (scheduleBtn) click(scheduleBtn)
-          await wait(100)
-          if (formBody) formBody.style.width = '520px'
-          await wait(100)
+          await wait(120)
           const narrowSourceColumns = columnCount(
             d().querySelector('.schedule-source-layout'),
           )
-          const narrowRoutingColumns = columnCount(d().querySelector('.routing-grid'))
           if (formBody) formBody.style.width = originalWidth
+          await wait(80)
+          const scheduleUnified =
+            !d().querySelector('.detail-pane [data-trigger-grouping]') &&
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {time}' &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{time}']) &&
+            JSON.stringify(
+              [...d().querySelectorAll('.detail-pane [data-workdir-mode] .source-toggle button')].map(
+                (button) => text(button),
+              ),
+            ) === JSON.stringify(['固定工作目录', '自动分配'])
+          const hookBtn = sourceButton('Hook')
+          if (hookBtn) click(hookBtn)
+          await wait(120)
+          const hookUnified =
+            !d().querySelector('.detail-pane [data-trigger-grouping]') &&
+            titleInput()?.value === '' &&
+            titleDefault() === '默认值：{name} - {time}' &&
+            JSON.stringify(titleVars()) === JSON.stringify(['{name}', '{time}']) &&
+            JSON.stringify(
+              [...d().querySelectorAll('.detail-pane [data-workdir-mode] .source-toggle button')].map(
+                (button) => text(button),
+              ),
+            ) === JSON.stringify(['固定工作目录', '自动分配'])
+          const scheduleBackBtn = sourceButton('定时')
+          if (scheduleBackBtn) click(scheduleBackBtn)
+          await wait(100)
           const narrowCollapses =
-            narrowGridColumns === 1 &&
-            narrowRouteColumns &&
-            narrowBehaviorColumns === 1 &&
+            !!directoryPair &&
+            directoryPair.classList.contains('pair-field') &&
+            narrowPairColumns === 1 &&
             narrowDirectoryStacked &&
-            narrowSourceColumns === 1 &&
-            narrowRoutingColumns === 1
+            narrowSourceColumns === 1
           if (
             !scheduleRow ||
             !taskRow ||
-            !executionRow ||
+            !executionStacked ||
             !directoryRows ||
+            !scheduleUnified ||
+            !hookUnified ||
             !narrowCollapses
           ) {
             errors.push(
-              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行者/工作目录 ${executionRow}、目录路由与预览 ${directoryRows}（${JSON.stringify(routeLabels)} / 默认 ${previewDefault} / 按文件 ${previewFile} / 换文件 ${previewDifferentFile} / 延续 ${previewContinue} / 固定目录 ${fixedWorkDirVisible} ${previewAutoWorkDir}）、窄栏退化 ${narrowCollapses}`,
+              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行顺序 ${executionStacked}、统一目录设置 ${directoryRows}（分组 ${JSON.stringify(groupTexts)} / 处理 ${JSON.stringify(behaviorTexts)} / 工作目录 ${JSON.stringify(workDirTexts)} / 默认跟随 ${directoryFollowDefault} / 顶层子目录标题 ${topSubFreshTitle} / 顶层目录标题 ${allFreshTitle} / 每文件标题 ${fileFreshTitle} / 延续标题可编辑 ${resumeTitleEditable} / 固定目录 ${fixedWorkDirVisible} / 自动分配 ${autoWorkDirHint}）、定时统一 ${scheduleUnified}、Hook 统一 ${hookUnified}、窄栏退化 ${narrowCollapses}`,
             )
             return false
           }
@@ -5520,8 +5693,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
-        sweepHead('新建定时触发器')
-        sweepPrimary('新建定时触发器')
+        sweepHead('新建触发器')
+        sweepPrimary('新建触发器')
         facts['schedules.cancelCloses'] = await (async () => {
           const cancel = [...d().querySelectorAll('.detail-pane button')].find(
             (b) => text(b) === '取消',
@@ -5538,9 +5711,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // 2026-11（使用者报"没点取消切到其他页面，切回来新建任务消失了"）：
         // 表单是地址的一部分（#/schedules/new），切走切回必须还在——回归守卫
         await (async () => {
-          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
+          const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建触发器')
           if (!newBtn) {
-            errors.push('formSurvivesNav：找不到「新建定时触发器」')
+            errors.push('formSurvivesNav：找不到「新建触发器」')
             return false
           }
           click(newBtn)
@@ -5670,7 +5843,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             )
             if (c1) click(c1)
             await until(() => !!d().querySelector('.detail-pane .detail-actions'))
-            const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
+            const newBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建触发器')
             if (newBtn) {
               click(newBtn)
               await until(() => !!d().querySelector('.detail-pane .freq-picker'))
@@ -5695,9 +5868,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //   不变（快照+确认语义）→ 再展开 → 改 + 点变量 chip 插入 → 「保存」写回。
         facts['schedules.promptEditor'] = await (async () => {
           // 前一判据（formSurvivesNav）收尾取消了表单——这里自己开
-          const openBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
+          const openBtn = [...d().querySelectorAll('button')].find((b) => text(b) === '新建触发器')
           if (!openBtn) {
-            errors.push('promptEditor：找不到「新建定时触发器」')
+            errors.push('promptEditor：找不到「新建触发器」')
             return false
           }
           click(openBtn)
@@ -5892,9 +6065,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             return false
           }
           // 新建表单（刚被 formSurvivesNav 取消关掉）先开出来断言按钮
-          const newBtn2 = [...d().querySelectorAll('button')].find((b) => text(b) === '新建定时触发器')
+          const newBtn2 = [...d().querySelectorAll('button')].find((b) => text(b) === '新建触发器')
           if (!newBtn2) {
-            errors.push('editHasTrigger：找不到「新建定时触发器」')
+            errors.push('editHasTrigger：找不到「新建触发器」')
             return false
           }
           click(newBtn2)
@@ -8788,10 +8961,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // ★ 发布一次当前事实（跑不完时 dump 里也能看到跑到哪一段了）
         publish(false)
-        // ══════════════ 新建任务：一句话 ⇒ 交给谁 ⇒ 只读摘要 ⇒ 提交 ══════════════
+        // ══════════════ 新建任务：任务内容 ⇒ 执行者 ⇒ 只读摘要 ⇒ 提交 ══════════════
         //
-        // ★ 2026-11（S2–S5 收口之后**重量**这一段）：这一页现在只问三件事——要做什么
-        //   （一个多行框）、交给谁（一个下拉）、提交。原来那三段（① 执行 / ② 审核 /
+        // ★ 2026-11（S2–S5 收口之后**重量**这一段）：这一页现在只有三件事——任务内容
+        //   （一个多行框）、执行者（一个下拉）、提交。原来那三段（① 执行 / ② 审核 /
         //   ③ 行动）、"智能体 / 智能体组"两档、动作选择器、返工下拉全都退场了。
         //
         //   所以判据也换成**现在**的契约，而且**两个方向都量**：
@@ -8813,7 +8986,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
           const ntApi = (p) => f.contentWindow.fetch(p).then((r) => r.json())
 
-          /** 页面上「交给谁」那张卡片（摘要卡片是另一张）。 */
+          /** 页面上「执行者」那张卡片（摘要卡片是另一张）。 */
           const ntPickCard = () => d().querySelector('.pick-card')
           /** 摘要卡片（选完才画）。 */
           const ntSummary = () => d().querySelector('.summary-card')
@@ -8824,7 +8997,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             await wait(500)
             return ok
           }
-          /** 「交给谁」那一张卡片里的下拉（2026-11：只有这一个）。 */
+          /** 「执行者」那一张卡片里的下拉（2026-11：只有这一个）。 */
           const ntSelect = () => (ntPickCard() ? ntPickCard().querySelector('select') : null)
           /** 按值选 `<option>`（并真的派发 change——只改 `value` 组件不知道）。 */
           const ntPickOptionByValue = (sel, value) => {
@@ -8839,10 +9012,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
           facts['newtask.pageOpened'] = await ntOpen()
           facts['newtask.formFound'] = !!d().querySelector('.newtask-form')
-          facts['newtask.pickCardTitle'] = need('「交给谁」卡片标题', () =>
+          facts['newtask.pickCardTitle'] = need('「执行者」卡片标题', () =>
             text(ntPickCard()?.querySelector('.card-title')),
           )
-          // ★ 一句话那一栏在「交给谁」**上面**（先说做什么、再说交给谁）
+          // ★ 任务内容那一栏在「执行者」**上面**（先写内容、再选执行者）
           facts['newtask.titleAbovePick'] = (() => {
             const ta = d().querySelector('textarea')
             const card = ntPickCard()
@@ -9088,7 +9261,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           /*
            * ★★ D384 修正（使用者："在选择框里面，你给编排加了小字区分，没有给智能体加，
            *   看起来不合理"）：**每个选项都得待在一个有名字的分组里**——只给其中一组加
-           *   分组名，读起来像"另一组是默认、这组是特例"，而它们是平级的两种"交给谁"。
+           *   分组名，读起来像"另一组是默认、这组是特例"，而它们是平级的两种执行者。
            *   `a`/`w` 是各分组里按值前缀数出来的条数，不依赖分组名被翻译成什么。
            */
           facts['newtask.executorGroups'] = (() => {
@@ -9105,7 +9278,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             })
           })()
           /*
-           * ★★ D384：「交给谁」的下拉里现在**人也连同编排一起列**，选项值是复合串
+           * ★★ D384：「执行者」的下拉里现在**人也连同编排一起列**，选项值是复合串
            *   （`a:<智能体 id>` / `w:<编排 id>`）——所以这里要按 `a:` 前缀选。
            *   ⚠️ 不跟着改的话下面那条选择断言会红成"选不上"，而界面其实是对的。
            * ▲ 这条事实钉"复合值真的进了 DOM"：任何人把前缀去掉（或只给编排加前缀），
@@ -9603,7 +9776,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return sel !== null || warn !== null
         })
         // ★ 发送键那句话必须在页面上说明白：这里 Enter 发送，与「新建任务」的
-        //   「要做什么」（Enter 换行）**正好相反**，靠猜是不负责任的。
+        //   「任务内容」（Enter 换行）**正好相反**，靠猜是不负责任的。
         //
         // ★ 分批第 232 批：这条改量**输入框的 placeholder**。使用者要求栏脚不要再有
         //   "Enter 发送 · Shift+Enter 换行"那一行小字（太占高度），而这句话本来就在

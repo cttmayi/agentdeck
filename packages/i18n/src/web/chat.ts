@@ -221,12 +221,12 @@ export const chatText = {
     zh: '会读整段对话，挑出下次还用得上的判断；挑完可以改、可以否掉，确认才写进去。',
     en: 'Reads the whole conversation and picks out judgements worth keeping; you can reword or drop any of them, and nothing is saved until you confirm.',
   },
-  'chat.tidySetupTitle': { zh: '这次想留下什么？', en: 'What do you want to keep?' },
+  'chat.tidySetupTitle': { zh: '整理范围', en: 'Memory scope' },
   'chat.tidySetupHint': {
     zh: '可以选多个。下面说的是目的，不是记忆类型。',
     en: 'Pick one or more. These are goals, not memory kinds.',
   },
-  'chat.tidyDirectionHuman': { zh: '我的长期习惯和约定', en: 'My lasting habits and agreements' },
+  'chat.tidyDirectionHumanLabel': { zh: '我的长期习惯和约定', en: 'My lasting habits and agreements' },
   'chat.tidyDirectionHumanDesc': {
     zh: '只记你明确要求以后一直照做的说话方式、格式或规则。',
     en: 'Only keep ways of speaking, formats, or rules you explicitly want followed from now on.',
@@ -235,7 +235,7 @@ export const chatText = {
     zh: '依据：你的发言 · 默认按原文核对',
     en: 'Evidence: your messages · checked against the original',
   },
-  'chat.tidyDirectionCorrection': { zh: '被纠正后学到的做法', en: 'Lessons from corrections' },
+  'chat.tidyDirectionCorrectionLabel': { zh: '被纠正后学到的做法', en: 'Lessons from corrections' },
   'chat.tidyDirectionCorrectionDesc': {
     zh: '从你说“不对”、失败和返工里找，写成换一个对象也成立的做法。',
     en: 'Find lessons in corrections, failures, and rework that still hold for another subject.',
@@ -244,7 +244,7 @@ export const chatText = {
     zh: '依据：你的纠正 + 执行记录',
     en: 'Evidence: your corrections + execution records',
   },
-  'chat.tidyDirectionDoc': { zh: '从资料学到的通用方法', en: 'General methods from source material' },
+  'chat.tidyDirectionDocLabel': { zh: '从资料学到的通用方法', en: 'General methods from source material' },
   'chat.tidyDirectionDocDesc': {
     zh: '从实际读过的文件或网页提炼，必须能引用原文与位置，换个对象仍成立。',
     en: 'Extract from files or pages actually read; cite the original text and location, and keep it valid for another subject.',
@@ -253,7 +253,7 @@ export const chatText = {
     zh: '依据：资料原文 · 默认不勾，等待你确认',
     en: 'Evidence: source text · unchecked until you confirm',
   },
-  'chat.tidyDirectionSuccess': { zh: '从成功任务总结的做法', en: 'Methods from successful tasks' },
+  'chat.tidyDirectionSuccessLabel': { zh: '从成功任务总结的做法', en: 'Methods from successful tasks' },
   'chat.tidyDirectionSuccessDesc': {
     zh: '从做通的流程里提炼可复用步骤。一次成功可能只是巧合，所以证据较弱。',
     en: 'Extract reusable steps from a completed workflow. One success may be luck, so the evidence is weaker.',
@@ -262,7 +262,7 @@ export const chatText = {
     zh: '依据：执行记录 · 默认不勾',
     en: 'Evidence: execution records · unchecked by default',
   },
-  'chat.tidyDirectionRefresh': { zh: '检查旧记忆是否要改', en: 'Review whether old memories need changes' },
+  'chat.tidyDirectionRefreshLabel': { zh: '复核旧记忆', en: 'Review existing memories' },
   'chat.tidyDirectionRefreshDesc': {
     zh: '只找重复、冲突和已经过时的条目，给出合并、替换或忘掉的理由；不顺便增加新记忆。',
     en: 'Only look for duplicates, conflicts, and stale entries; suggest a merge, replacement, or deletion without adding new memories.',
@@ -271,7 +271,7 @@ export const chatText = {
     zh: '依据：现有记忆 → 逐项差异 · 删除和替换默认不勾',
     en: 'Evidence: existing memories → explicit differences · replacements and deletions unchecked by default',
   },
-  'chat.tidyFocus': { zh: '这次重点看什么？', en: 'Anything to focus on?' },
+  'chat.tidyFocusLabel': { zh: '重点范围', en: 'Focus areas' },
   'chat.tidyFocusOptional': { zh: '（可选）', en: ' (optional)' },
   'chat.tidyFocusPlaceholder': {
     zh: '例如：并发安全、测试方式、代码审查',
@@ -650,7 +650,7 @@ export const chatText = {
   // ★ D351：气泡上方那行元信息里的入口——点开看**这一轮是怎么跑出来的**（思考 + 每次工具调用
   //   + 中间那几段话）。原来跑完过程就跟着 `RunLog` 一起卸载了，只剩最后那段答复。
   'chat.turnDetail': { zh: '过程', en: 'Process' },
-  'chat.turnDetailTitle': { zh: '这一轮的过程', en: 'How this turn ran' },
+  'chat.turnDetailTitle': { zh: '这一轮的过程', en: 'Turn details' },
 
   'chat.rename': { zh: '改名', en: 'Rename' },
   'chat.renameSave': { zh: '保存', en: 'Save' },

@@ -44,7 +44,7 @@ export const settingsText = {
   // ★ 2026-10（定稿第 ⑦ 条）：全局 runtime 默认值。文案要说清"自动侦测"是一个**能选的
   //   值**（空串），否则使用者会以为"没设过"就是"没有默认值"。
   'settings.defaultRuntime': { zh: 'Agent CLI（runtime）', en: 'Agent CLI (runtime)' },
-  'settings.defaultRuntimeLabel': { zh: '默认用哪个', en: 'Default CLI' },
+  'settings.defaultRuntimeLabel': { zh: '默认 CLI', en: 'Default CLI' },
   'settings.defaultRuntimeAuto': { zh: '自动侦测（当前 {key}）', en: 'Auto-detect (now {key})' },
 
   // ── 文件打开策略 ──
@@ -300,7 +300,7 @@ export const settingsText = {
    *   拉取半段一起删——同步现在只有一个方向（往外上报）。
    */
   'settings.syncReportingOff': { zh: '· 上报已关闭', en: '· reporting is off' },
-  'settings.reportingStrong1': { zh: '上报什么、去哪、算不算证据', en: 'What is reported, where it goes, and whether it counts as evidence' },
+  'settings.reportingStrong1': { zh: '上报范围与证据边界', en: 'Reporting scope and evidence boundary' },
   'settings.reportingAfter1': { zh: '：页面定期把', en: ': the page periodically sends ' },
   'settings.reportingStrong2': { zh: '摘要', en: 'summaries' },
   'settings.reportingMid1': {

@@ -1917,7 +1917,7 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    // ★ Enter 发送 / Shift+Enter 换行 —— 与「新建任务」的「要做什么」**正好相反**
+    // ★ Enter 发送 / Shift+Enter 换行 —— 与「新建任务」的「任务内容」**正好相反**
     //   （那边 Enter 换行）。聊天是回合制的输入框，这里是通行惯例；两处的差别
     //   都写在各自的输入框下面，靠位置猜是不负责任的。
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {

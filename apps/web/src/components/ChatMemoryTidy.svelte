@@ -76,31 +76,31 @@
   }> = [
     {
       id: 'human',
-      title: 'chat.tidyDirectionHuman',
+      title: 'chat.tidyDirectionHumanLabel',
       description: 'chat.tidyDirectionHumanDesc',
       meta: 'chat.tidyDirectionHumanMeta',
     },
     {
       id: 'correction',
-      title: 'chat.tidyDirectionCorrection',
+      title: 'chat.tidyDirectionCorrectionLabel',
       description: 'chat.tidyDirectionCorrectionDesc',
       meta: 'chat.tidyDirectionCorrectionMeta',
     },
     {
       id: 'doc',
-      title: 'chat.tidyDirectionDoc',
+      title: 'chat.tidyDirectionDocLabel',
       description: 'chat.tidyDirectionDocDesc',
       meta: 'chat.tidyDirectionDocMeta',
     },
     {
       id: 'success',
-      title: 'chat.tidyDirectionSuccess',
+      title: 'chat.tidyDirectionSuccessLabel',
       description: 'chat.tidyDirectionSuccessDesc',
       meta: 'chat.tidyDirectionSuccessMeta',
     },
     {
       id: 'refresh',
-      title: 'chat.tidyDirectionRefresh',
+      title: 'chat.tidyDirectionRefreshLabel',
       description: 'chat.tidyDirectionRefreshDesc',
       meta: 'chat.tidyDirectionRefreshMeta',
     },
@@ -295,7 +295,7 @@
   }
 
   function directionTitleKey(direction: MemoryDirection): WebTextId {
-    return DIRECTION_OPTIONS.find((option) => option.id === direction)?.title ?? 'chat.tidyDirectionHuman'
+    return DIRECTION_OPTIONS.find((option) => option.id === direction)?.title ?? 'chat.tidyDirectionHumanLabel'
   }
 
   function sourceLabelKey(source: MemoryEvidenceSource | 'memory'): WebTextId {
@@ -541,7 +541,7 @@
         </div>
         <label class="tidy-focus-field">
           <span class="tidy-focus-label"
-            >{$t('chat.tidyFocus')}<span class="faint"> {$t('chat.tidyFocusOptional')}</span></span
+            >{$t('chat.tidyFocusLabel')}<span class="faint"> {$t('chat.tidyFocusOptional')}</span></span
           >
           <input
             type="text"

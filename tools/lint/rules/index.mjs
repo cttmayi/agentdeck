@@ -19,6 +19,7 @@ import depDirection from './dep-direction.mjs'
 import firstSentence from './first-sentence.mjs'
 import fieldHead from './field-head.mjs'
 import i18nParams from './i18n-params.mjs'
+import i18nLabelStatement from './i18n-label-statement.mjs'
 import iconButtonLabel from './icon-button-label.mjs'
 import lintDisableReason from './lint-disable-reason.mjs'
 import intervalCleanup from './interval-cleanup.mjs'
@@ -45,6 +46,7 @@ const plugin = {
     'svelte-text-cjk': svelteTextCjk,
     'icon-button-label': iconButtonLabel,
     'i18n-params': i18nParams,
+    'i18n-label-statement': i18nLabelStatement,
     'lint-disable-reason': lintDisableReason,
     'interval-cleanup': intervalCleanup,
     'store-unsubscribe': storeUnsubscribe,

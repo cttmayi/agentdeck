@@ -34,6 +34,7 @@ const saved: ScheduleView = {
   whenBusy: 'skip',
   titleTemplate: null,
   webhookUrl: null,
+  directoryWatch: null,
   records: [],
   continueTaskText: null,
   ...input,
@@ -44,8 +45,6 @@ function setup(
   options: {
     triggerError?: Error
     refresh?: RemoteLoadResult
-    allocateError?: Error
-    allocatedPath?: string
   } = {},
 ) {
   const calls: string[] = []
@@ -56,10 +55,6 @@ function setup(
     if (method === 'POST' && path.endsWith('/trigger')) {
       if (options.triggerError) throw options.triggerError
       return { ok: true }
-    }
-    if (method === 'POST' && path === '/api/workdirs/allocate') {
-      if (options.allocateError) throw options.allocateError
-      return { path: options.allocatedPath ?? '/work/issue-1' }
     }
     if (method === 'GET' && path === '/api/triggers') return { items: [saved] }
     return saved
@@ -110,19 +105,4 @@ describe('schedule commands own refresh', () => {
     assert.match(result.ok ? (result.warning ?? '') : '', /workbench: read offline/)
   })
 
-  test('allocate work directory returns the created path', async () => {
-    const { schedules, calls } = setup({ allocatedPath: '/work/issue-42' })
-    const result = await schedules.allocateWorkDir()
-
-    assert.deepEqual(result, { ok: true, value: '/work/issue-42', warning: null })
-    assert.deepEqual(calls, ['POST /api/workdirs/allocate'])
-  })
-
-  test('allocate work directory reports daemon errors', async () => {
-    const { schedules } = setup({ allocateError: new Error('disk full') })
-    const result = await schedules.allocateWorkDir()
-
-    assert.equal(result.ok, false)
-    assert.match(result.ok ? '' : result.error, /disk full/)
-  })
 })

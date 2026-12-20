@@ -63,6 +63,7 @@ const AGENTDECK_RULES = {
   'agentdeck/svelte-text-cjk': 'error',
   'agentdeck/icon-button-label': 'error',
   'agentdeck/i18n-params': 'error',
+  'agentdeck/i18n-label-statement': 'error',
   'agentdeck/lint-disable-reason': 'error',
   'agentdeck/interval-cleanup': 'error',
   'agentdeck/store-unsubscribe': 'error',

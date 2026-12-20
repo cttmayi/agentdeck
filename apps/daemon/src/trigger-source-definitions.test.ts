@@ -11,19 +11,16 @@ import {
 test('三种触发源共用一份默认策略；采集器使用独立的定时默认值', () => {
   assert.deepEqual(defaultTriggerPolicy('schedule'), {
     correlationKey: 'schedule',
-    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'skip',
     resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('directory'), {
     correlationKey: '{{relativeDirectory}}',
-    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })
   assert.deepEqual(defaultTriggerPolicy('webhook'), {
     correlationKey: 'webhook',
-    titleTemplate: '{{name}} - {{time}}',
     whenBusy: 'queue',
     resumeMode: 'fresh',
   })
@@ -35,7 +32,6 @@ test('三种触发源共用一份默认策略；采集器使用独立的定时�
     }),
     {
       correlationKey: '{{correlationKey}}',
-      titleTemplate: '{{name}} - {{time}}',
       whenBusy: 'queue',
       resumeMode: 'fresh',
     },
@@ -149,10 +145,49 @@ test('目录与 Webhook 输入保持各自的必填字段和默认值', () => {
     root: '~/inbox',
     include: ['**/*.log'],
     actions: ['added', 'changed', 'removed'],
-    groupBy: 'top-directory',
+    groupBy: 'top-subdirectory',
     settleMs: 0,
     pollMs: 50,
   })
+
+  const defaulted = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: ['**/*.log'],
+  })
+  assert.equal(
+    defaulted.source?.kind === 'directory' ? defaulted.source.settleMs : null,
+    30_000,
+  )
+  assert.equal(defaulted.source?.kind === 'directory' && 'pollMs' in defaulted.source, false)
+
+  const anyFile = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: [],
+  })
+  assert.deepEqual(anyFile.source?.kind === 'directory' && anyFile.source.include, [])
+
+  const missingInclude = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+  })
+  assert.deepEqual(
+    missingInclude.source?.kind === 'directory' && missingInclude.source.include,
+    [],
+  )
+
+  const invalidInclude = parseTriggerSource({
+    kind: 'directory',
+    root: '~/inbox',
+    include: '*.log',
+  })
+  assert.equal(invalidInclude.source, null)
+  assert.match(invalidInclude.error, /文件匹配必须是字符串数组/)
+
+  const missingRoot = parseTriggerSource({ kind: 'directory', include: [] })
+  assert.equal(missingRoot.source, null)
+  assert.match(missingRoot.error, /目录监听需要监听目录/)
 
   const changedOnly = parseTriggerSource({
     kind: 'directory',
