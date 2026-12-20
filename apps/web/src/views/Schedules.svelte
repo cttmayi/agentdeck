@@ -16,6 +16,7 @@ import ListRow from '../components/ListRow.svelte'
     type ScheduleSource,
     type ScheduleSourceKind,
     type ScheduleView,
+    type ScheduleWorkDirMode,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
 import type { WebTextId } from '@agentdeck/i18n'
@@ -128,6 +129,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     }
   }
   let formWorkDir = ''
+  let formWorkDirMode: ScheduleWorkDirMode = 'auto'
   let formResume: ScheduleResumeMode = 'fresh'
   let allocatingWorkDir = false
   let formSourceKind: ScheduleSourceKind = 'schedule'
@@ -157,6 +159,7 @@ import type { WebTextId } from '@agentdeck/i18n'
 
   $: formSourceDraft = JSON.stringify([
     formSourceKind,
+    formWorkDirMode,
     formCollectorEnabled,
     formDirectoryRoot,
     formDirectoryInclude,
@@ -303,6 +306,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.source?.kind === 'schedule' ? (s.source.collector ?? null) : null
     const sourceSig = JSON.stringify([
       s.sourceKind,
+      s.workDirMode,
       collector !== null,
       s.source?.kind === 'directory' ? s.source.root : '',
       s.source?.kind === 'directory' ? s.source.include.join('\n') : '',
@@ -376,6 +380,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formContinueTaskText = ''
     formAgentId = `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`
     formWorkDir = ''
+    formWorkDirMode = 'auto'
     formResume = defaults.resumeMode
     formSourceKind = 'schedule'
     formCollectorEnabled = false
@@ -409,6 +414,8 @@ import type { WebTextId } from '@agentdeck/i18n'
     formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
+    formWorkDirMode =
+      source.kind === 'directory' ? s.workDirMode : s.workDir ? 'fixed' : 'auto'
     formResume = s.resumeMode === 'resume' ? 'resume' : 'fresh'
     formDirectoryRoot = source.kind === 'directory' ? source.root : ''
     formDirectoryInclude = source.kind === 'directory' ? source.include.join('\n') : '**/*.log\n**/*.txt'
@@ -439,6 +446,11 @@ import type { WebTextId } from '@agentdeck/i18n'
     }
     if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
     if (formResume === previous.resumeMode) formResume = next.resumeMode
+    if (kind === 'directory') {
+      formWorkDirMode = 'trigger-directory'
+    } else if (formWorkDirMode === 'trigger-directory') {
+      formWorkDirMode = formWorkDir.trim() === '' ? 'auto' : 'fixed'
+    }
     formSourceKind = kind
   }
 
@@ -554,8 +566,19 @@ import type { WebTextId } from '@agentdeck/i18n'
     }
     const executorType = formExecutorType
     const executorId = formExecutorId
-    // 工作目录留空 = null：首次触发时由 daemon 分配并写回，此后固定。
-    const workDir = formWorkDir.trim() === '' ? null : formWorkDir.trim()
+    // 跟随事件目录时配置里不存固定路径；其余模式保留“留空 = 首次自动分配”。
+    const workDir =
+      source.kind === 'directory' && formWorkDirMode !== 'fixed'
+        ? null
+        : formWorkDir.trim() === ''
+          ? null
+          : formWorkDir.trim()
+    const workDirMode: ScheduleWorkDirMode =
+      source.kind === 'directory'
+        ? formWorkDirMode
+        : workDir !== null
+          ? 'fixed'
+          : 'auto'
     const resumeMode: ScheduleResumeMode = formResume
     busy = true
     try {
@@ -571,6 +594,7 @@ import type { WebTextId } from '@agentdeck/i18n'
         continueTaskText:
           formContinueTaskText.trim() === '' ? null : formContinueTaskText.trim(),
         workDir,
+        workDirMode,
         resumeMode,
       }
       const editing = $schedForm?.mode === 'edit'
@@ -611,6 +635,7 @@ import type { WebTextId } from '@agentdeck/i18n'
         return
       }
       formWorkDir = result.value
+      formWorkDirMode = 'fixed'
       showToast(tx('schedules.workDirAllocated'))
     } finally {
       allocatingWorkDir = false
@@ -1396,6 +1421,32 @@ import type { WebTextId } from '@agentdeck/i18n'
             {/if}
           </div>
 
+          {#if formSourceKind === 'directory'}
+            <div class="field">
+              <div class="field-head">
+                <label for="sched-workdir-mode">{$t('schedules.workDirMode')}</label>
+                {#if formWorkDirMode === 'trigger-directory'}
+                  <p class="hint">
+                    {formDirectoryGroupBy === 'file'
+                      ? $t('schedules.workDirModeFollowFileHint')
+                      : $t('schedules.workDirModeFollowTopHint')}
+                  </p>
+                {:else if formWorkDirMode === 'auto'}
+                  <p class="hint">{$t('schedules.workDirModeAutoHint')}</p>
+                {/if}
+              </div>
+              <select id="sched-workdir-mode" bind:value={formWorkDirMode}>
+                <option value="trigger-directory">{$t('schedules.workDirModeTriggerDirectory')}</option>
+                <option value="fixed">{$t('schedules.workDirModeFixed')}</option>
+                <option value="auto">{$t('schedules.workDirModeAuto')}</option>
+              </select>
+              {#if formWorkDirMode === 'trigger-directory'}
+                <p class="hint warn">{$t('schedules.workDirModeFollowRisk')}</p>
+              {/if}
+            </div>
+          {/if}
+
+          {#if formSourceKind !== 'directory' || formWorkDirMode === 'fixed'}
           <div class="field">
             <div class="field-head">
               <label for="sched-workdir">{$t('newtask.workDirLabel')}</label>
@@ -1429,6 +1480,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
             <DirPicker bind:open={dirPickerOpen} bind:value={formWorkDir} />
           </div>
+          {/if}
 
           {#if formError}
             <div class="notice bad grid-full">{formError}</div>
@@ -1451,13 +1503,15 @@ import type { WebTextId } from '@agentdeck/i18n'
                 }))
               : ($agents.find((a) => a.id === s.executorId)?.name ?? s.executorId)}
           </p>
-          <!-- 启动方式 + 固定工作目录 -->
+          <!-- 启动方式 + 工作目录来源 -->
           <p class="hint">
             {s.resumeMode === 'resume'
               ? $t('schedules.resumeLast')
               : $t('schedules.resumeFresh')}
-            · {$t('newtask.workDirLabel')}：
-            {#if s.workDir}
+            · {$t('schedules.workDirMode')}：
+            {#if s.workDirMode === 'trigger-directory'}
+              <code class="mono">{$t('schedules.workDirModeTriggerDirectory')}</code>
+            {:else if s.workDir}
               <code class="mono">{s.workDir}</code>
             {:else}
               {$t('schedules.workDirAutoOnFirst')}

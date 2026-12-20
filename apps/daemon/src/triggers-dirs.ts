@@ -21,6 +21,7 @@ import { atomicWrite, ensureDir, readJsonOrNull } from '@agentdeck/store-file'
 import type {
   Schedule,
   ScheduleRecord,
+  ScheduleWorkDirMode,
   TriggerBusyPolicy,
   TriggerSource,
   TriggerSourceKind,
@@ -29,6 +30,7 @@ import {
   defaultTriggerPolicyForSource,
   parseTriggerSource,
 } from './trigger-source-definitions.ts'
+import { isScheduleWorkDirMode, scheduleWorkDirModeOf } from './trigger-model.ts'
 
 const CONFIG_FILE = 'trigger.json'
 const CREATE_TASK_FILE = 'create-task.md'
@@ -101,6 +103,7 @@ interface TriggerFileV3 {
     continueTemplate: typeof CONTINUE_TASK_FILE | null
   }
   workDir: string | null
+  workDirMode: ScheduleWorkDirMode
   createdAt: number
   updatedAt: number
 }
@@ -146,6 +149,7 @@ function toTriggerFile(schedule: Schedule): TriggerFileV3 {
           : null,
     },
     workDir: schedule.workDir,
+    workDirMode: scheduleWorkDirModeOf(schedule.workDirMode, schedule.workDir),
     createdAt: schedule.createdAt,
     updatedAt: schedule.updatedAt,
   }
@@ -209,9 +213,14 @@ export async function writeTriggerWorkDir(
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(`${safeId}/${CONFIG_FILE} 读不出来，无法写入工作目录`)
   }
+  const current = raw as Record<string, unknown>
+  const workDirMode = scheduleWorkDirModeOf(
+    current['workDirMode'],
+    stringField(current, 'workDir'),
+  )
   await atomicWrite(
     path,
-    `${JSON.stringify({ ...(raw as Record<string, unknown>), workDir, updatedAt }, null, 2)}\n`,
+    `${JSON.stringify({ ...current, workDir, workDirMode, updatedAt }, null, 2)}\n`,
   )
 }
 
@@ -349,6 +358,11 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     rule['titleTemplate'] === null
       ? null
       : stringField(rule, 'titleTemplate')
+  const workDir = stringField(value, 'workDir')
+  const rawWorkDirMode = value['workDirMode']
+  if (rawWorkDirMode !== undefined && !isScheduleWorkDirMode(rawWorkDirMode)) {
+    return { error: `${id}/${CONFIG_FILE} 的 workDirMode 不合法` }
+  }
   return {
     id,
     workspaceId: workspaceId as Schedule['workspaceId'],
@@ -358,7 +372,8 @@ function parseTriggerFile(raw: unknown, id: string): Schedule | { error: string 
     executorType,
     executorId,
     taskText: '',
-    workDir: stringField(value, 'workDir'),
+    workDir,
+    workDirMode: scheduleWorkDirModeOf(rawWorkDirMode, workDir),
     resumeMode,
     createdAt: numberField(value, 'createdAt', 0),
     updatedAt: numberField(value, 'updatedAt', 0),
@@ -598,6 +613,7 @@ function parseLegacySchedule(raw: unknown, id: string): Schedule | { error: stri
   ) {
     return { error: `旧定时任务 ${id}/schedule.json 缺少必需字段` }
   }
+  const workDir = stringField(value, 'workDir')
   return {
     id,
     workspaceId: workspaceId as Schedule['workspaceId'],
@@ -607,7 +623,8 @@ function parseLegacySchedule(raw: unknown, id: string): Schedule | { error: stri
     executorType,
     executorId,
     taskText: '',
-    workDir: stringField(value, 'workDir'),
+    workDir,
+    workDirMode: scheduleWorkDirModeOf(value['workDirMode'], workDir),
     resumeMode,
     createdAt: numberField(value, 'createdAt', 0),
     updatedAt: numberField(value, 'updatedAt', 0),

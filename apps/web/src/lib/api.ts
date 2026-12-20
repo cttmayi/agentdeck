@@ -1268,6 +1268,7 @@ export interface ScheduleCollector {
 }
 
 export type ScheduleDirectoryAction = 'added' | 'changed' | 'removed'
+export type ScheduleWorkDirMode = 'fixed' | 'auto' | 'trigger-directory'
 
 export type ScheduleSource =
   | { kind: 'schedule'; cron: string; collector?: ScheduleCollector | null }
@@ -1309,8 +1310,10 @@ export interface ScheduleView {
   executorId: string
   taskText: string
   continueTaskText: string | null
-  /** 固定工作目录；null = 首次触发时自动分配并写回。 */
+  /** 固定工作目录；trigger-directory 模式下不使用。 */
   workDir: string | null
+  /** 工作目录来源。 */
+  workDirMode: ScheduleWorkDirMode
   /** 启动方式：fresh 每次新建任务 / resume 复用同一任务并续上上次会话。 */
   resumeMode: ScheduleResumeMode
   createdAt: number
@@ -1348,6 +1351,7 @@ export interface ScheduleCreateInput {
   taskText: string
   continueTaskText?: string | null
   workDir: string | null
+  workDirMode?: ScheduleWorkDirMode
   resumeMode: ScheduleResumeMode
 }
 

@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
+  directoryWorkDirFor,
   filterDirectoryDeltaActions,
   scanDirectorySource,
 } from './directory-watch.ts'
 import {
   correlationKeyFromContext,
+  directoryCorrelationKey,
+  directoryRelativeDirectoryFor,
   eventTemplateContext,
+  isScheduleWorkDirMode,
   matchesDirectoryInclude,
   parseScriptEvents,
   renderTriggerTemplate,
   resolveTemplate,
+  ROOT_DIRECTORY_CORRELATION_KEY,
+  scheduleWorkDirModeOf,
   stableEventId,
   verifyHmacSha256,
 } from './trigger-model.ts'
@@ -90,6 +96,61 @@ test('目录 glob 匹配支持递归与常见通配符', () => {
   assert.equal(matchesDirectoryInclude('BUG-1/app.log', ['**/*.log']), true)
   assert.equal(matchesDirectoryInclude('BUG-1/app.log', ['BUG-*/app.{log,txt}']), true)
   assert.equal(matchesDirectoryInclude('BUG-1/app.json', ['**/*.log', '**/*.txt']), false)
+})
+
+test('目录事件按 groupBy 统一任务线键，并从相对目录派生安全的工作目录', async () => {
+  const root = await makeTempDir('trigger-directory-workdir')
+  try {
+    const resolvedRoot = resolve(root)
+    assert.equal(directoryWorkDirFor(root, ''), resolvedRoot)
+    assert.equal(directoryWorkDirFor(root, '.'), resolvedRoot)
+    assert.equal(directoryWorkDirFor(root, 'BUG-42'), join(resolvedRoot, 'BUG-42'))
+    assert.equal(
+      directoryWorkDirFor(root, 'BUG-42\\nested'),
+      join(resolvedRoot, 'BUG-42', 'nested'),
+    )
+    assert.equal(
+      directoryWorkDirFor(root, ' named folder '),
+      join(resolvedRoot, ' named folder '),
+    )
+    assert.equal(directoryWorkDirFor(root, '../outside'), null)
+    assert.equal(directoryWorkDirFor(root, 'BUG-42/../../outside'), null)
+    assert.equal(directoryWorkDirFor(root, '/outside'), null)
+    assert.equal(directoryWorkDirFor(root, 'C:/outside'), null)
+    assert.equal(directoryWorkDirFor(root, 'C:outside'), null)
+
+    assert.equal(directoryRelativeDirectoryFor('A/app.log', 'top-directory'), 'A')
+    assert.equal(directoryRelativeDirectoryFor('A/sub/app.log', 'top-directory'), 'A')
+    assert.equal(directoryRelativeDirectoryFor('app.log', 'top-directory'), '')
+    assert.equal(directoryRelativeDirectoryFor('A/sub/app.log', 'file'), 'A/sub')
+    assert.equal(directoryRelativeDirectoryFor('app.log', 'file'), '')
+
+    assert.equal(directoryCorrelationKey('A/app.log', 'top-directory'), 'A')
+    assert.equal(directoryCorrelationKey('A/sub/app.log', 'top-directory'), 'A')
+    assert.equal(directoryCorrelationKey('A/app.log', 'top-directory'), 'A')
+    assert.equal(directoryCorrelationKey('B/app.log', 'top-directory'), 'B')
+    assert.equal(
+      directoryCorrelationKey('root-a.log', 'top-directory'),
+      ROOT_DIRECTORY_CORRELATION_KEY,
+    )
+    assert.equal(
+      directoryCorrelationKey('root-b.log', 'top-directory'),
+      ROOT_DIRECTORY_CORRELATION_KEY,
+    )
+    assert.equal(directoryCorrelationKey('root.log', 'file'), 'root.log')
+  } finally {
+    await cleanup(root)
+  }
+})
+
+test('工作目录模式兼容旧配置：已有目录按固定，空目录按首次自动分配', () => {
+  assert.equal(isScheduleWorkDirMode('fixed'), true)
+  assert.equal(isScheduleWorkDirMode('auto'), true)
+  assert.equal(isScheduleWorkDirMode('trigger-directory'), true)
+  assert.equal(isScheduleWorkDirMode('unknown'), false)
+  assert.equal(scheduleWorkDirModeOf(undefined, '/work/fixed'), 'fixed')
+  assert.equal(scheduleWorkDirModeOf(undefined, null), 'auto')
+  assert.equal(scheduleWorkDirModeOf('trigger-directory', '/work/ignored'), 'trigger-directory')
 })
 
 test('目录扫描按分组生成增量，checkpoint 推进后不重复', async () => {

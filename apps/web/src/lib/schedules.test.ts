@@ -13,6 +13,7 @@ const input: ScheduleCreateInput = {
   taskText: 'run',
   continueTaskText: null,
   workDir: null,
+  workDirMode: 'auto',
   resumeMode: 'fresh',
 }
 
@@ -36,6 +37,7 @@ const saved: ScheduleView = {
   records: [],
   continueTaskText: null,
   ...input,
+  workDirMode: input.workDirMode ?? 'auto',
 }
 
 function setup(

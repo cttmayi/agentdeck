@@ -65,6 +65,13 @@ export interface TriggerCollector {
 export type TriggerSourceKind = TriggerSource['kind']
 export type TriggerDirectoryAction = 'added' | 'changed' | 'removed'
 export type TriggerBusyPolicy = 'skip' | 'queue'
+/**
+ * 触发器工作目录的来源。
+ *   fixed              = 使用显式目录；留空时首次触发分配后固定（兼容旧数据）。
+ *   auto               = 首次触发由平台分配，之后固定到该目录。
+ *   trigger-directory  = 目录触发器按本次事件目录派生，不写回配置。
+ */
+export type ScheduleWorkDirMode = 'fixed' | 'auto' | 'trigger-directory'
 
 /** 目录监听在两次扫描之间保存的稳定观察结果。 */
 export interface TriggerDirectoryObservation {
@@ -126,8 +133,10 @@ export interface Schedule {
   taskText: string
   /** 可选：延续同一个任务时使用的正文模板；省略时沿用 `taskText`。 */
   continueTaskText?: string | null
-  /** 固定工作目录；null = 尚未分配，首次触发时自动分配并写回。 */
+  /** 固定工作目录；trigger-directory 模式下忽略该值。 */
   workDir: string | null
+  /** 工作目录来源；旧数据缺省时按 workDir 是否已有值兼容为 fixed / auto。 */
+  workDirMode?: ScheduleWorkDirMode
   /**
    * 启动方式：
    *   'fresh'  = 每次触发新建任务

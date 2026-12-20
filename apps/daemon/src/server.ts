@@ -108,6 +108,7 @@ import {
 } from './schedules.ts'
 import {
   directoryDeltaHasChanges,
+  directoryWorkDirFor,
   expandUserPath,
   filterDirectoryDeltaActions,
   scanDirectorySource,
@@ -116,9 +117,12 @@ import {
 import {
   correlationKeyFromContext,
   cronOf,
+  directoryRelativeDirectoryFor,
   eventTemplateContext,
+  isScheduleWorkDirMode,
   parseScriptEvents,
   renderTriggerTemplate,
+  scheduleWorkDirModeOf,
   sourceOf,
   stableEventId,
   threadIdFor,
@@ -6354,6 +6358,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       const policy = defaultTriggerPolicyForSource(source)
       return {
         ...s,
+        workDirMode: scheduleWorkDirModeOf(s.workDirMode, s.workDir),
         sourceKind: source.kind,
         source,
         correlationKey: s.correlationKey ?? policy.correlationKey,
@@ -6476,11 +6481,39 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const now = Date.now()
-      // 工作目录独立于启动方式；留空表示首次触发时自动分配并写回。
-      const workDir =
+      const rawWorkDirMode = body.workDirMode
+      if (rawWorkDirMode !== undefined && !isScheduleWorkDirMode(rawWorkDirMode)) {
+        sendJson(res, 400, {
+          error: 'workDirMode 必须是 fixed、auto 或 trigger-directory',
+          code: 'schedule_workdir_mode_invalid',
+        })
+        return
+      }
+      const requestedWorkDirMode = isScheduleWorkDirMode(rawWorkDirMode)
+        ? rawWorkDirMode
+        : undefined
+      const workDirInput =
         typeof body.workDir === 'string' && body.workDir.trim() !== ''
           ? body.workDir.trim()
           : null
+      if (source.kind !== 'directory' && requestedWorkDirMode === 'trigger-directory') {
+        sendJson(res, 400, {
+          error: '只有目录触发器可以跟随触发目录',
+          code: 'schedule_workdir_mode_invalid',
+        })
+        return
+      }
+      // 新目录触发器默认跟随事件目录；显式传 workDir 的旧客户端仍按固定目录处理。
+      const workDirMode: NonNullable<Schedule['workDirMode']> =
+        requestedWorkDirMode ??
+        (source.kind === 'directory'
+          ? workDirInput !== null
+            ? 'fixed'
+            : 'trigger-directory'
+          : workDirInput !== null
+            ? 'fixed'
+            : 'auto')
+      const workDir = workDirMode === 'fixed' ? workDirInput : null
       // 启动方式只保留两档；旧客户端的 fresh-same-dir 归一为 fresh。
       const policy = defaultTriggerPolicyForSource(source)
       const resumeMode: Schedule['resumeMode'] =
@@ -6516,6 +6549,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         taskText,
         continueTaskText,
         workDir,
+        workDirMode,
         resumeMode,
         createdAt: now,
         updatedAt: now,
@@ -6549,6 +6583,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return
         }
         nextSource = parsed.source
+      }
+      const rawWorkDirMode = body.workDirMode
+      if (rawWorkDirMode !== undefined && !isScheduleWorkDirMode(rawWorkDirMode)) {
+        sendJson(res, 400, {
+          error: 'workDirMode 必须是 fixed、auto 或 trigger-directory',
+          code: 'schedule_workdir_mode_invalid',
+        })
+        return
+      }
+      const requestedWorkDirMode = isScheduleWorkDirMode(rawWorkDirMode)
+        ? rawWorkDirMode
+        : undefined
+      const effectiveSourceKind = (nextSource ?? sourceOf(s)).kind
+      if (requestedWorkDirMode === 'trigger-directory' && effectiveSourceKind !== 'directory') {
+        sendJson(res, 400, {
+          error: '只有目录触发器可以跟随触发目录',
+          code: 'schedule_workdir_mode_invalid',
+        })
+        return
       }
       // 字段在不在 = 改不改（与其它写入口同一套三态纪律：省略不动）
       if (body.name !== undefined) {
@@ -6645,11 +6698,31 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             ? body.titleTemplate.trim()
             : null
       }
-      if (body.workDir !== undefined) {
-        s.workDir =
-          typeof body.workDir === 'string' && body.workDir.trim() !== ''
-            ? body.workDir.trim()
-            : null
+      const currentWorkDirMode = scheduleWorkDirModeOf(s.workDirMode, s.workDir)
+      const hasWorkDir = body.workDir !== undefined
+      if (hasWorkDir && typeof body.workDir !== 'string' && body.workDir !== null) {
+        sendJson(res, 400, {
+          error: 'workDir 必须是字符串或 null',
+          code: 'schedule_workdir_invalid',
+        })
+        return
+      }
+      const nextWorkDir = hasWorkDir
+        ? typeof body.workDir === 'string' && body.workDir.trim() !== ''
+          ? body.workDir.trim()
+          : null
+        : s.workDir
+      let nextWorkDirMode: NonNullable<Schedule['workDirMode']> =
+        requestedWorkDirMode ??
+        (hasWorkDir && nextWorkDir !== null ? 'fixed' : currentWorkDirMode)
+      if (sourceOf(s).kind !== 'directory' && nextWorkDirMode === 'trigger-directory') {
+        nextWorkDirMode = nextWorkDir !== null ? 'fixed' : 'auto'
+      }
+      s.workDirMode = nextWorkDirMode
+      if (nextWorkDirMode === 'fixed') {
+        s.workDir = nextWorkDir
+      } else {
+        s.workDir = null
       }
       s.updatedAt = Date.now()
       syncScheduleJob(s)
@@ -10039,7 +10112,30 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       previousIssue,
       null,
     )
-    const plannedWorkDir = s.workDir?.trim() || inheritedWorkDir?.trim() || null
+    const workDirMode = scheduleWorkDirModeOf(s.workDirMode, s.workDir)
+    const directoryEventWorkDir =
+      workDirMode === 'trigger-directory' && source.kind === 'directory'
+        ? typeof event?.payload['relativeDirectory'] === 'string'
+          ? directoryWorkDirFor(source.root, event.payload['relativeDirectory'])
+          : null
+        : null
+    if (workDirMode === 'trigger-directory' && directoryEventWorkDir === null) {
+      pushScheduleRecord(s, {
+        triggeredAt: now,
+        runId: null,
+        issueId: previousIssue?.id ?? null,
+        status: 'failed',
+        note: '无法从触发事件计算工作目录',
+        ...triggerEventRecordFields(event),
+      })
+      s.updatedAt = now
+      await saveScheduleRuntime(options.dataDir, s)
+      return triggerResult('failed', { issueId: previousIssue?.id ?? null })
+    }
+    const plannedWorkDir =
+      workDirMode === 'trigger-directory'
+        ? directoryEventWorkDir
+        : s.workDir?.trim() || inheritedWorkDir?.trim() || null
     const workDirChanged =
       (previousIssue !== null || inheritedWorkDir !== null) &&
       (inheritedWorkDir === null ||
@@ -10114,7 +10210,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return triggerResult('failed')
         }
 
-        const workflowIssueDir = await pinScheduleWorkDir(s, now, inheritedWorkDir)
+        const workflowIssueDir =
+          workDirMode === 'trigger-directory'
+            ? directoryEventWorkDir!
+            : await pinScheduleWorkDir(s, now, inheritedWorkDir)
         if (continuationIssue && continuationIssue.status === 'done') {
           await store.transitionIssue(continuationIssue.id, 'done', 'todo')
         }
@@ -10185,7 +10284,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         name: agent.name,
         instructions: agent.instructions,
       }
-      const scheduleWorkDir = await pinScheduleWorkDir(s, now, inheritedWorkDir)
+      const scheduleWorkDir =
+        workDirMode === 'trigger-directory'
+          ? directoryEventWorkDir!
+          : await pinScheduleWorkDir(s, now, inheritedWorkDir)
       if (continuationIssue && continuationIssue.status === 'done') {
         await store.transitionIssue(continuationIssue.id, 'done', 'todo')
       }
@@ -10393,12 +10495,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     delta: DirectoryDelta,
   ): Record<string, unknown> {
     const samplePath = delta.files[0]?.relativePath ?? delta.removed[0] ?? ''
-    const slash = samplePath.lastIndexOf('/')
-    const relativeDirectory = source.groupBy === 'top-directory'
-      ? delta.correlationKey
-      : slash === -1
-        ? ''
-        : samplePath.slice(0, slash)
+    const relativeDirectory = directoryRelativeDirectoryFor(samplePath, source.groupBy)
     return {
       relativeDirectory,
       files: delta.files.map((file) => file.relativePath),

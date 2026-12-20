@@ -109,6 +109,66 @@ describe('触发器目录', () => {
     }
   })
 
+  test('工作目录模式随新结构落盘， trigger-directory 往返后保持不变', async () => {
+    const dir = await makeTempDir('triggers-workdir-mode')
+    try {
+      const schedule: Schedule = {
+        ...sampleSchedule(),
+        workDir: null,
+        workDirMode: 'trigger-directory',
+      }
+      await saveSchedule(dir, schedule)
+      const path = join(triggerDirPath(dir, schedule.id), 'trigger.json')
+      assert.equal(
+        (JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>)['workDirMode'],
+        'trigger-directory',
+      )
+      assert.equal((await loadSchedules(dir)).schedules[0]!.workDirMode, 'trigger-directory')
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('旧配置缺 workDirMode 时按已有目录兼容，首次分配后仍保留 auto', async () => {
+    const dir = await makeTempDir('triggers-legacy-workdir-mode')
+    try {
+      const fixed = { ...sampleSchedule('legacy-fixed'), workDir: '/work/fixed' }
+      const auto = { ...sampleSchedule('legacy-auto'), workDir: null }
+      await saveSchedule(dir, fixed)
+      await saveSchedule(dir, auto)
+
+      for (const id of [fixed.id, auto.id]) {
+        const path = join(triggerDirPath(dir, id), 'trigger.json')
+        const config = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+        delete config['workDirMode']
+        await writeFile(path, `${JSON.stringify(config, null, 2)}\n`)
+      }
+
+      const loaded = await loadSchedules(dir)
+      assert.equal(
+        loaded.schedules.find((schedule) => schedule.id === fixed.id)!.workDirMode,
+        'fixed',
+      )
+      assert.equal(
+        loaded.schedules.find((schedule) => schedule.id === auto.id)!.workDirMode,
+        'auto',
+      )
+
+      await saveScheduleWorkDir(dir, auto.id, '/work/allocated', 120)
+      const autoPath = join(triggerDirPath(dir, auto.id), 'trigger.json')
+      const raw = JSON.parse(await readFile(autoPath, 'utf8')) as Record<string, unknown>
+      assert.equal(raw['workDir'], '/work/allocated')
+      assert.equal(raw['workDirMode'], 'auto')
+      assert.equal(
+        (await loadSchedules(dir)).schedules.find((schedule) => schedule.id === auto.id)!
+          .workDirMode,
+        'auto',
+      )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
   test('旧的 fresh-same-dir 配置读取时归一为 fresh', async () => {
     const dir = await makeTempDir('triggers-legacy-mode')
     try {

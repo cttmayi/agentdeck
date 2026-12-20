@@ -65,6 +65,25 @@ export function expandUserPath(path: string): string {
   return resolve(trimmed)
 }
 
+/** 把目录事件的相对目录安全地拼到监听根目录下；绝对路径和父级跳转一律拒绝。 */
+export function directoryWorkDirFor(root: string, relativeDirectory: string): string | null {
+  const expandedRoot = expandUserPath(root)
+  const normalized = relativeDirectory.replace(/\\/g, '/')
+  if (normalized === '' || normalized === '.') return expandedRoot
+  if (
+    normalized.startsWith('/') ||
+    /^[A-Za-z]:/.test(normalized) ||
+    normalized.includes('\0')
+  ) {
+    return null
+  }
+  const segments = normalized.split('/').filter((segment) => segment !== '')
+  if (segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..')) {
+    return null
+  }
+  return resolve(expandedRoot, ...segments)
+}
+
 async function hashFile(path: string): Promise<string> {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) {

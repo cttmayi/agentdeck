@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   Schedule,
+  ScheduleWorkDirMode,
   TriggerSource,
 } from './schedules.ts'
 import {
@@ -50,6 +51,19 @@ export function normalizeCorrelationKey(value: string): string {
 export function threadIdFor(correlationKey: string): string {
   const normalized = normalizeCorrelationKey(correlationKey) || 'default'
   return createHash('sha256').update(normalized).digest('hex').slice(0, 24)
+}
+
+export function isScheduleWorkDirMode(value: unknown): value is ScheduleWorkDirMode {
+  return value === 'fixed' || value === 'auto' || value === 'trigger-directory'
+}
+
+/** 旧配置没有 workDirMode 时，保留原来“有目录即固定、无目录首次分配”的行为。 */
+export function scheduleWorkDirModeOf(
+  value: unknown,
+  workDir: string | null | undefined,
+): ScheduleWorkDirMode {
+  if (isScheduleWorkDirMode(value)) return value
+  return workDir?.trim() ? 'fixed' : 'auto'
 }
 
 export function stableEventId(
@@ -293,14 +307,30 @@ export function matchesDirectoryInclude(
   )
 }
 
+/** 根目录文件的任务线键。'.' 不会与扫描到的目录名冲突（隐藏路径会被忽略）。 */
+export const ROOT_DIRECTORY_CORRELATION_KEY = '.'
+
+export function directoryRelativeDirectoryFor(
+  relativePath: string,
+  groupBy: 'top-directory' | 'file',
+): string {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (groupBy === 'top-directory') {
+    const slash = normalized.indexOf('/')
+    return slash === -1 ? '' : normalized.slice(0, slash)
+  }
+  const slash = normalized.lastIndexOf('/')
+  return slash === -1 ? '' : normalized.slice(0, slash)
+}
+
 export function directoryCorrelationKey(
   relativePath: string,
   groupBy: 'top-directory' | 'file',
 ): string {
   const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
   if (groupBy === 'file') return normalized
-  const slash = normalized.indexOf('/')
-  return slash === -1 ? normalized : normalized.slice(0, slash)
+  const relativeDirectory = directoryRelativeDirectoryFor(normalized, groupBy)
+  return relativeDirectory === '' ? ROOT_DIRECTORY_CORRELATION_KEY : relativeDirectory
 }
 
 export function correlationKeyFromContext(

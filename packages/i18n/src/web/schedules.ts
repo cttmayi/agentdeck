@@ -149,6 +149,29 @@ export const schedulesText = {
     zh: '留空则首次触发时自动分配',
     en: 'Leave empty to assign on first trigger',
   },
+  'schedules.workDirMode': { zh: '工作目录来源', en: 'Work directory source' },
+  'schedules.workDirModeTriggerDirectory': {
+    zh: '跟随触发目录',
+    en: 'Follow triggered directory',
+  },
+  'schedules.workDirModeFixed': { zh: '固定工作目录', en: 'Fixed work directory' },
+  'schedules.workDirModeAuto': { zh: '首次自动分配', en: 'Assign on first trigger' },
+  'schedules.workDirModeFollowTopHint': {
+    zh: '顶层子目录触发时使用该子目录，根目录文件使用监听根目录。',
+    en: 'Top-level directory events use that directory; root files use the watched root.',
+  },
+  'schedules.workDirModeFollowFileHint': {
+    zh: '使用触发文件所在目录，根目录文件使用监听根目录。',
+    en: 'Use the file directory; root files use the watched root.',
+  },
+  'schedules.workDirModeFollowRisk': {
+    zh: '任务输出写回监听目录并命中规则时可能再次触发；只读收件箱适合此模式，否则选固定或首次自动分配。',
+    en: 'Task output can retrigger the source if it is written under the watched tree and matches. Use this for read-only inboxes; otherwise choose fixed or auto.',
+  },
+  'schedules.workDirModeAutoHint': {
+    zh: '首次触发由平台分配一个任务目录，之后保持该目录。',
+    en: 'The platform assigns one task directory on first trigger and keeps using it.',
+  },
   'schedules.workDirHint': {
     zh: '留空时首次触发自动分配并固定；也可浏览目录或立刻分配。',
     en: 'When empty, the first trigger assigns and fixes a directory. You can also browse or assign one now.',
