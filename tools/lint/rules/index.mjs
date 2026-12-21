@@ -22,11 +22,13 @@ import i18nParams from './i18n-params.mjs'
 import i18nLabelStatement from './i18n-label-statement.mjs'
 import iconButtonLabel from './icon-button-label.mjs'
 import lintDisableReason from './lint-disable-reason.mjs'
+import listRowSub from './list-row-sub.mjs'
 import intervalCleanup from './interval-cleanup.mjs'
 import storeUnsubscribe from './store-unsubscribe.mjs'
 import svelteTextCjk from './svelte-text-cjk.mjs'
 import dNumber from './d-number.mjs'
 import platformRead from './platform-read.mjs'
+import pathInputBoundary from './path-input-boundary.mjs'
 import persistedNullableOptional from './persisted-nullable-optional.mjs'
 import portableCommand from './portable-command.mjs'
 import silentCatch from './silent-catch.mjs'
@@ -48,9 +50,11 @@ const plugin = {
     'i18n-params': i18nParams,
     'i18n-label-statement': i18nLabelStatement,
     'lint-disable-reason': lintDisableReason,
+    'list-row-sub': listRowSub,
     'interval-cleanup': intervalCleanup,
     'store-unsubscribe': storeUnsubscribe,
     'platform-read': platformRead,
+    'path-input-boundary': pathInputBoundary,
     'persisted-nullable-optional': persistedNullableOptional,
     'portable-command': portableCommand,
     'web-command-boundary': webCommandBoundary,

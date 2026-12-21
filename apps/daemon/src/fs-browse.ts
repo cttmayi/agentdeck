@@ -1,6 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse } from 'node:path'
+import { dirname, join, parse } from 'node:path'
+import { isAbsolutePathInput, normalizeUserPathInput } from './path-input.ts'
 
 /**
  * 目录浏览：给「新建对话 / 新建任务」里那个工作目录输入框提供**点着选**的能力。
@@ -87,6 +88,8 @@ export interface ListDirInput {
   home?: string
   /** 工作区根（默认的自动分配目录），让界面能把它做成快捷入口。 */
   workRoot: string
+  /** 平台（测试注入用；缺省当前进程平台）。 */
+  platform?: NodeJS.Platform
   /** 最多列多少条（默认 400）。 */
   limit?: number
 }
@@ -103,20 +106,6 @@ const DEFAULT_LIMIT = 400
  * 半真半假的数。
  */
 const COUNT_LIMIT = 150
-
-/**
- * `~` 展开。
- *
- * ⚠️ 与 `tool-source.ts` 的 `expandHome` 是**同一条规则**（那边在装工具时用）：
- *    这里自己再写一遍是因为那个函数的用途是"安装来源"，将来它可能收紧成只认
- *    安装语义；`~` 的展开本身是个纯语法糖，不该被安装逻辑绑住。两边都改的时候
- *    记得对一下（`fs-browse.test.ts` 有一条只覆盖 `~` 与 `~/x`）。
- */
-function expandHome(input: string): string {
-  if (input === '~') return homedir()
-  if (input.startsWith('~/') || input.startsWith('~\\')) return join(homedir(), input.slice(2))
-  return input
-}
 
 /** 把 `readdir` / `realpath` 的原生错误翻译成能显示的码与一句话。 */
 function mapError(error: unknown, path: string): DirListResult {
@@ -149,8 +138,9 @@ function mapError(error: unknown, path: string): DirListResult {
 export async function listDir(input: ListDirInput): Promise<DirListResult> {
   const raw = (input.path ?? '').trim()
   const home = input.home ?? homedir()
-  const asked = raw === '' ? home : expandHome(raw)
-  if (!isAbsolute(asked)) {
+  const platform = input.platform ?? process.platform
+  const asked = raw === '' ? home : normalizeUserPathInput(raw, { homeDir: home, platform })
+  if (!isAbsolutePathInput(asked, platform)) {
     return {
       ok: false,
       code: 'not_absolute',

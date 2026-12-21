@@ -104,6 +104,7 @@ import {
   type TriggerCollector,
   type TriggerSource,
 } from './schedules.ts'
+import { ensureDevDefaultTriggers } from './dev-default-triggers.ts'
 import {
   DirectoryWatchRuntime,
   directoryWorkDirFor,
@@ -321,6 +322,7 @@ import {
   managedPathsFor,
 } from './workdir-files.ts'
 import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
+import { resolvePathInput } from './path-input.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
 import {
@@ -639,6 +641,8 @@ const AGENT_TARGET_REMOVED_MESSAGE =
 
 export interface DaemonOptions {
   dataDir: string
+  /** 启动频道；只有 dev 频道会补装开发版默认触发器。 */
+  profile?: string
   /**
    * 跑脚本动作时用的 **node 解释器路径**（D40）。
    *
@@ -2535,6 +2539,44 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     ...(options.installVendorSkills === undefined ? {} : { installVendorSkills: options.installVendorSkills }),
   })
 
+  if (options.profile === 'dev') {
+    const workspace = await store.getWorkspace(workspaceId)
+    const defaultAgentId = workspace?.defaultAgentId ?? null
+    const preferred =
+      defaultAgentId === null
+        ? null
+        : await store.getAgentById(defaultAgentId as Agent['id']).catch(() => null)
+    const executor =
+      preferred !== null && canBeDispatched(preferred)
+        ? preferred
+        : await platformMemberOf(store, workspaceId, 'assistant')
+    if (executor === null || !canBeDispatched(executor)) {
+      warn('开发版默认触发器未安装：没有可派发任务的默认智能体')
+    } else {
+      const ensured = await ensureDevDefaultTriggers({
+        profile: options.profile,
+        dataDir: options.dataDir,
+        existing: schedules,
+        workspaceId,
+        executorId: executor.id,
+      })
+      for (const id of ensured.removedIds) {
+        const index = schedules.findIndex((schedule) => schedule.id === id)
+        if (index !== -1) schedules.splice(index, 1)
+        scheduleJobs.get(id)?.stop()
+        scheduleJobs.delete(id)
+        directoryRuntimes.get(id)?.stop()
+        directoryRuntimes.delete(id)
+        info('已移除旧版开发默认定时测试触发器')
+      }
+      for (const schedule of ensured.installed) {
+        schedules.push(schedule)
+        syncScheduleJob(schedule)
+        info(`已安装开发版默认触发器「${schedule.name}」`)
+      }
+    }
+  }
+
   // ★ Web UI 的构建产物不进版本库（gitignore），所以 clone 下来直接起 daemon
   //   会**没有界面**。这种情况必须说清楚怎么做，而不是发一个空白页让人以为
   //   是 daemon 坏了。只提示、不阻止启动——API 与 CLI 仍然完全可用。
@@ -3439,7 +3481,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: '需要 path（绝对路径）' })
         return
       }
-      const target = resolve(raw)
+      const target = resolvePathInput(raw)
       const users: Array<{ kind: 'conversation' | 'issue'; id: string; title: string }> = []
       for (const other of await store.listConversations(workspaceId).catch(() => [])) {
         const dir = resolveWorkDir({

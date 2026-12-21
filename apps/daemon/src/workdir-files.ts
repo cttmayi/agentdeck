@@ -12,6 +12,12 @@ import {
 } from '@agentdeck/protocol'
 import { ATTACHMENTS_DIR } from './attachments.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
+import {
+  expandHomePathInput,
+  isAbsolutePathInput,
+  normalizeUserPathInput,
+  resolvePathInput,
+} from './path-input.ts'
 
 /**
  * 文件浏览、FileViewer 读取与类型判断。
@@ -286,9 +292,8 @@ export function isPathWithinDirectory(root: string, candidate: string): boolean 
  * 不在这里猜。返回 `null` 表示不是 home path。
  */
 export function resolveHomePath(input: string, homeDir: string = homedir()): string | null {
-  if (input === '~') return resolve(homeDir)
-  if (input.startsWith('~/') || input.startsWith('~\\')) return resolve(homeDir, input.slice(2))
-  return null
+  const expanded = expandHomePathInput(input, { homeDir })
+  return expanded === null ? null : resolvePathInput(expanded)
 }
 
 /**
@@ -302,11 +307,10 @@ export async function resolveUserPath(
 ): Promise<string> {
   if (input === '') throw new UnsafePathError('缺少 path 参数')
   if (input.includes('\0')) throw new UnsafePathError('路径里有非法字符')
-  const home = resolveHomePath(input, homeDir)
-  if (home !== null) return home
-  if (isAbsolute(input)) return resolve(input)
+  const normalized = normalizeUserPathInput(input, { homeDir })
+  if (isAbsolutePathInput(normalized)) return resolvePathInput(normalized)
   const root = await realpath(workDir).catch(() => resolve(workDir))
-  return resolve(root, input)
+  return resolvePathInput(normalized, { base: root })
 }
 
 /**
@@ -349,7 +353,7 @@ export async function resolveWorkFilePath(workDir: string, relPath: string): Pro
    * （Windows 上还有 `C:\…`、`\\server\share\…`、`\x` 三种形态，2026-10 审计）。
    */
   const root = await realpath(workDir).catch(() => resolve(workDir))
-  const target = resolve(root, relPath)
+  const target = resolvePathInput(relPath, { base: root })
 
   // ★ 必须按分隔符比较，不能用 startsWith(root)：否则 /work-other 会被
   //   当成 /work 的子路径

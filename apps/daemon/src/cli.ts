@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { mkdir, readdir, rename, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { openDaemonLog } from './daemon-log.ts'
@@ -30,6 +30,7 @@ import type { SandboxMode } from '@agentdeck/agent-core'
 import { DEFAULT_GITHUB_PROXY, resolveGithubProxy } from '@agentdeck/skill-source'
 import type { LocalSkillDirCandidate } from './local-skill-dirs.ts'
 import { APP_UPDATE_READY_ENV } from './app-update-swap.ts'
+import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 
 /**
  * CLI 入口。
@@ -239,10 +240,11 @@ function parseSkillScanDirs(raw: unknown): LocalSkillDirCandidate[] | null {
     if (id === '' || value === '') {
       throw new Error(`--skill-scan-dirs 格式不对：${trimmed}（形如 claude=/tmp/fixture-claude）`)
     }
-    if (!isAbsolute(value)) {
+    const normalizedValue = normalizePathInput(value)
+    if (!isAbsolutePathInput(normalizedValue)) {
       throw new Error(`--skill-scan-dirs 的路径必须是绝对路径：${trimmed}`)
     }
-    out.push({ id, path: value })
+    out.push({ id, path: normalizedValue })
   }
   return out.length === 0 ? null : out
 }
@@ -737,6 +739,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     const daemonLog = await openDaemonLog({ dir: join(options.dataDir, 'logs', 'daemon') })
     daemon = await startDaemon({
       dataDir: options.dataDir,
+      profile: options.profile,
       port: options.port,
       sandboxMode: options.sandboxMode,
       ...(options.executablePath ? { executablePath: options.executablePath } : {}),

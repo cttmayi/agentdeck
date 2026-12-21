@@ -1599,6 +1599,22 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.independentScroll',
+    label:
+      '★★★ 聊天流按对话独立保存滚动位置和贴底状态：首次打开在底部，A/B 来回切换各自恢复，B 贴底后切回 A 不会把 A 带到别处',
+    ok: (v) =>
+      !!v &&
+      v['可滚'] === true &&
+      v['首次打开B在底部'] === true &&
+      v['切回A恢复位置'] === true &&
+      v['切回B恢复位置'] === true &&
+      v['B贴底操作成功'] === true &&
+      v['B贴底后不把A带走'] === true &&
+      v['切回B仍贴底'] === true,
+    show: (v) => JSON.stringify(v),
+  },
+  {
+    view: '聊天',
     key: 'chat.whoBesideBubble',
     /**
      * ★★★ D350（使用者："聊天页的『你』，和气泡高度对齐吧，这样紧凑些"）：
@@ -3389,6 +3405,33 @@ const CHECKS = [
   { view: '定时任务（D115）', key: 'schedules.rowTitleNoOverflow',
     label: '★ 2026-11：列表行长标题单行 + 省略号 + 行撑满容器（ul padding-left==0）——防 sched-title 漏 block/max-width、ul 继承默认 40px 缩进把行顶歪回归',
     ok: (v) => v === true },
+  {
+    view: '定时任务（D115）',
+    key: 'schedules.narrowSubItems',
+    label:
+      '★★ 触发器列表拉窄到 240px 时，副行元信息不重叠：徽标保持原宽、长路径/地址与时间用省略号截断，所有子项留在副行范围内',
+    ok: (v) =>
+      v?.listWidth === 240 &&
+      v.rows?.length === 2 &&
+      v.rows.every(
+        (row) =>
+          row.subWidth > 0 &&
+          row.contained === true &&
+          row.overlap === false &&
+          row.overflowing > 0 &&
+          row.fixedBad.length === 0 &&
+          row.textBad.length === 0,
+      ),
+    show: (v) =>
+      v?.rows
+        ?.map(
+          (row) =>
+            `${row.name}: 宽${row.subWidth} 截断${row.overflowing}`
+            + ` 越界${row.contained ? '否' : '是'} 重叠${row.overlap ? '是' : '否'}`
+            + ` 徽标坏${row.fixedBad.length} 文本坏${row.textBad.length}`,
+        )
+        .join('　') ?? '没量到',
+  },
   { view: '定时任务（D115）', key: 'schedules.cancelCloses',
     label: '★ 点「取消」表单消失、回到空态',
     ok: (v) => v === true },

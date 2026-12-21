@@ -12,6 +12,12 @@
   import WorkDirTree from '../components/WorkDirTree.svelte'
   import VoiceButton from '../components/VoiceButton.svelte'
   import { AUTO_SEND_SECONDS, shouldAutoSend, type VoiceOutputMode } from '../lib/auto-send.ts'
+  import {
+    ChatScrollPositions,
+    chatScrollBottom,
+    isChatScrollAtBottom,
+    type ChatScrollMetrics,
+  } from '../lib/chat-scroll.ts'
   import { paneResize } from '../lib/pane-resize.ts'
   import FileViewer from '../components/FileViewer.svelte'
   import DirPicker from '../components/DirPicker.svelte'
@@ -791,25 +797,47 @@
    *
    * ⚠️ 这些**不能用 runes**：本组件是 Svelte 5 的**遗留模式**（全文件 `$:`），
    *   `$state` / `$effect` / `$bindable` 一出现就整块报 "runes mode" 错（踩过两次）。
-   *   所以：状态用 `let`，跟随用 `afterUpdate`（DOM 更新之后那一下），换对话用 `$:`。
+   *   所以：状态用 `let`，跟随用观察者，换对话用 `$:`。
    *
-   * 为什么用 `afterUpdate` 而不是只盯 `$chatDetail`：回复是**流式**的（同一条气泡里的
-   * 文字一直在长），store 只在轮次开始/结束变——只盯 store 会漏掉"文字正在长"，
-   * 而人往上翻时任何一次文本增长都会把他拽回底部（正是这条要避免的）。
+   * 回复是**流式**的（同一条气泡里的文字一直在长），store 只在轮次开始/结束变——
+   * 所以还要观察消息流自身的变动，不能只盯 store。
+   *
+   * ★ 滚动位置和贴底意图都按对话保存：列表只有一个 DOM 节点，会话切换时浏览器会
+   *   沿用同一个 `scrollTop`。不按对话存，就会把 A 的位置带到 B，再带回 A。
    */
   let streamEl: HTMLElement | null = null
   /** 现在是不是"贴底"（决定新内容进来要不要跟）。 */
   let stickToBottom = true
-  /** 上一次贴底跟过的那次对话（换对话 = 重新贴底；同一对话里往上翻不算）。 */
-  let stickConversation: string | null = null
-  let streamWatchersBound = false
+  let scrollConversation: string | null = null
+  let restoreConversation: string | null = null
+  let scrollRestoreVersion = 0
+  let streamWatchersFor: HTMLElement | null = null
   let streamWatchersOff: (() => void) | null = null
   let refreshWhenVisible = false
+  const scrollPositions = new ChatScrollPositions()
+
+  function scrollMetrics(el: HTMLElement): ChatScrollMetrics {
+    return {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }
+  }
+
+  function rememberStreamScroll(id: string, stick: boolean): void {
+    const el = streamEl
+    if (id === '' || el === null || restoreConversation === id) return
+    scrollPositions.remember(id, scrollMetrics(el), stick)
+  }
 
   function onStreamScroll(): void {
     const el = streamEl
-    if (!active || el === null) return
-    stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+    if (!active || el === null || restoreConversation !== null) return
+    const id = el.dataset.chatConversationId ?? ''
+    if (id === '' || id !== scrollConversation) return
+    const current = scrollMetrics(el)
+    stickToBottom = isChatScrollAtBottom(current)
+    scrollPositions.remember(id, current, stickToBottom)
     if (stickToBottom) void markActiveConversationSeen()
   }
 
@@ -817,8 +845,78 @@
   function scrollStreamToBottom(): void {
     const el = streamEl
     if (el === null) return
-    const bottom = el.scrollHeight - el.clientHeight
+    const bottom = chatScrollBottom(scrollMetrics(el))
     if (bottom - el.scrollTop > 1) el.scrollTop = bottom
+  }
+
+  function nextScrollFrame(): Promise<void> {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()))
+  }
+
+  async function restoreScrollForConversation(id: string, version: number): Promise<void> {
+    await tick()
+    let settled = false
+    let stableFrames = 0
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (version !== scrollRestoreVersion) return
+      const el = streamEl
+      if (
+        el === null ||
+        !active ||
+        (el.dataset.chatConversationId ?? '') !== id ||
+        get(chatDetail)?.conversation.id !== id
+      ) {
+        stableFrames = 0
+        await nextScrollFrame()
+        continue
+      }
+      const current = scrollMetrics(el)
+      if (!Number.isFinite(current.clientHeight) || current.clientHeight <= 0) {
+        stableFrames = 0
+        await nextScrollFrame()
+        continue
+      }
+      const target = scrollPositions.restore(id, current)
+      stickToBottom = target.stickToBottom
+      if (Math.abs(el.scrollTop - target.top) > 1) el.scrollTop = target.top
+      if (!target.pending && Math.abs(el.scrollTop - target.top) <= 1) {
+        stableFrames += 1
+      } else {
+        stableFrames = 0
+      }
+      if (stableFrames >= 2) {
+        settled = true
+        break
+      }
+      await nextScrollFrame()
+    }
+    if (version !== scrollRestoreVersion) return
+    restoreConversation = null
+    const el = streamEl
+    if (settled && el !== null && (el.dataset.chatConversationId ?? '') === id) {
+      scrollPositions.remember(id, scrollMetrics(el), stickToBottom)
+      if (stickToBottom) void markActiveConversationSeen()
+    }
+  }
+
+  function restoreConversationScroll(id: string): void {
+    const version = ++scrollRestoreVersion
+    stickToBottom = scrollPositions.state(id)?.stickToBottom ?? true
+    restoreConversation = id
+    void restoreScrollForConversation(id, version)
+  }
+
+  function switchScrollConversation(nextId: string | null): void {
+    const renderedId = streamEl?.dataset.chatConversationId ?? scrollConversation
+    if (renderedId !== null) rememberStreamScroll(renderedId, stickToBottom)
+    scrollConversation = nextId
+    if (nextId === null) {
+      scrollRestoreVersion += 1
+      restoreConversation = null
+      stickToBottom = true
+      return
+    }
+    restoreConversationScroll(nextId)
   }
 
   /**
@@ -831,33 +929,44 @@
    *   · `MutationObserver`：流式回复——**同一条气泡里的字在长**（不会触发 store 变化）；
    *   · `ResizeObserver`：容器自身尺寸变化（栏脚变高/变矮、窗口缩放）。
    */
-  $: if (streamEl !== null && !streamWatchersBound) {
-    streamWatchersBound = true
-    const followIfStuck = (): void => {
-      if (active && stickToBottom) scrollStreamToBottom()
-    }
-    const observer = new MutationObserver(followIfStuck)
-    observer.observe(streamEl, { childList: true, subtree: true, characterData: true })
-    const resizeObserver = new ResizeObserver(followIfStuck)
-    resizeObserver.observe(streamEl)
-    streamEl.addEventListener('scroll', onStreamScroll, { passive: true })
-    streamWatchersOff = () => {
-      observer.disconnect()
-      resizeObserver.disconnect()
-      streamEl?.removeEventListener('scroll', onStreamScroll)
+  $: if (streamEl !== streamWatchersFor) {
+    streamWatchersOff?.()
+    streamWatchersOff = null
+    streamWatchersFor = streamEl
+    if (streamEl !== null) {
+      const el = streamEl
+      const followIfStuck = (): void => {
+        if (!active || restoreConversation !== null || !stickToBottom) return
+        if ((el.dataset.chatConversationId ?? '') !== scrollConversation) return
+        scrollStreamToBottom()
+      }
+      const observer = new MutationObserver(followIfStuck)
+      observer.observe(el, { childList: true, subtree: true, characterData: true })
+      const resizeObserver = new ResizeObserver(followIfStuck)
+      resizeObserver.observe(el)
+      el.addEventListener('scroll', onStreamScroll, { passive: true })
+      streamWatchersOff = () => {
+        observer.disconnect()
+        resizeObserver.disconnect()
+        el.removeEventListener('scroll', onStreamScroll)
+      }
     }
   }
 
   /**
-   * 换对话：**直接落到底**（打开一个对话应当看到最新那条），并把"贴底"重置。
-   * 下一帧 `afterUpdate` 会把位置钉到底部——这里只改意图，不碰 DOM。
+   * 换对话时先保存旧会话的位置，再恢复新会话自己的位置；第一次打开仍落到底。
+   * 这个块在 DOM 替换之前运行，所以此刻从 `streamEl` 读到的是上一条对话。
    */
-  $: if (($activeConversationId ?? null) !== stickConversation) {
-    stickConversation = $activeConversationId ?? null
-    stickToBottom = true
+  $: if ((detail?.conversation.id ?? null) !== scrollConversation) {
+    switchScrollConversation(detail?.conversation.id ?? null)
   }
 
-  /** 隐藏期间浏览器会把尺寸收成 0；重新显示后按原来的贴底意图恢复位置。 */
+  $: if (!active) {
+    const id = streamEl?.dataset.chatConversationId ?? ''
+    if (id !== '' && id === scrollConversation) rememberStreamScroll(id, stickToBottom)
+  }
+
+  /** 隐藏期间浏览器会把尺寸收成 0；重新显示后按该对话自己的状态恢复位置。 */
   async function resumeVisibleChat(): Promise<void> {
     if (refreshWhenVisible) {
       refreshWhenVisible = false
@@ -865,7 +974,9 @@
       await refresh()
     }
     await tick()
-    if (active && stickToBottom) scrollStreamToBottom()
+    if (!active) return
+    const id = detail?.conversation.id ?? null
+    if (id !== null && id === scrollConversation) restoreConversationScroll(id)
   }
   $: if (active) void resumeVisibleChat()
 
@@ -1567,11 +1678,15 @@
     const previousHeight = streamEl?.scrollHeight ?? 0
     const previousTop = streamEl?.scrollTop ?? 0
     stickToBottom = false
+    if (streamEl !== null) {
+      scrollPositions.remember(current.conversation.id, scrollMetrics(streamEl), false)
+    }
     const loaded = await loadEarlierConversation(current.conversation.id, first.seq)
     if (!loaded) return
     await tick()
     if (streamEl !== null && get(chatDetail)?.conversation.id === current.conversation.id) {
       streamEl.scrollTop = previousTop + (streamEl.scrollHeight - previousHeight)
+      scrollPositions.remember(current.conversation.id, scrollMetrics(streamEl), false)
     }
   }
 
@@ -2156,6 +2271,7 @@
         if ($conversations.length > 0) await openConversation($conversations[0]!.id)
         else startDrafting()
       }
+      scrollPositions.forget(id)
     } catch (err) {
       errorText = err instanceof Error ? err.message : String(err)
     }
@@ -2292,13 +2408,15 @@
                   ? $t('chat.neverUsed')
                   : absoluteTime(conversation.lastTurnAt)}
               >
-                {agentNames.get(conversation.agentId) ?? '—'} ·
-                {conversation.turnCount === 0 || conversation.lastTurnAt === null
-                  ? $t('chat.neverUsed')
-                  : $t('chat.summary', {
-                      turns: conversation.turnCount,
-                      when: relativeTime(conversation.lastTurnAt, now),
-                    })}
+                <span class="ellipsis"
+                  >{agentNames.get(conversation.agentId) ?? '—'} ·
+                  {conversation.turnCount === 0 || conversation.lastTurnAt === null
+                    ? $t('chat.neverUsed')
+                    : $t('chat.summary', {
+                        turns: conversation.turnCount,
+                        when: relativeTime(conversation.lastTurnAt, now),
+                      })}</span
+                >
                 <!-- ★ D289：短 id（点一下复制完整 id）——使用者要能"说一个聊天"给我分析 -->
                 <EntityId id={conversation.id} />
               </span>
@@ -2647,7 +2765,11 @@
             右栏是它的兄弟。`streamEl`（贴底跟读那两个观察者认的元素）也从
             `.pane-body` 挪到这一层——滚动的是它，不是整块 pane-body。
         -->
-        <div class="chat-split-main" bind:this={streamEl}>
+        <div
+          class="chat-split-main"
+          data-chat-conversation-id={activeConversation.id}
+          bind:this={streamEl}
+        >
         {#if $loadError.chatDetail}
           <p class="notice bad">{$loadError.chatDetail}</p>
         {/if}

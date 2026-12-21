@@ -36,6 +36,7 @@ import { lstat, readdir, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { ATTACHMENTS_DIR } from './attachments.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
+import { resolvePathInput } from './path-input.ts'
 import { CONTEXT_DIR, type ManagedPaths } from './workdir-files.ts'
 
 /**
@@ -127,7 +128,7 @@ export async function planWorkDirCleanup(args: {
   auto: boolean
   sharedWith?: readonly WorkDirUser[]
 }): Promise<WorkDirPlan> {
-  const workDir = resolve(args.workDir)
+  const workDir = resolvePathInput(args.workDir)
   const sharedWith = [...(args.sharedWith ?? [])]
   const plan: WorkDirPlan = {
     workDir,

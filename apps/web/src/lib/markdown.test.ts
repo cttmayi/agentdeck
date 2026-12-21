@@ -852,6 +852,23 @@ describe('★★ D484：模型写**全路径**时也能点（Windows 上这是�
   test('候选收集也包含全路径（否则它们的"在不在工作目录里"永远不查）', () => {
     assert.deepEqual(candidateFilePaths('`C:\\ws\\a.md` 与 /abs/b.md'), ['C:/ws/a.md', '/abs/b.md'])
   })
+
+  test('Windows 盘符前多一个分隔符（`/C:/…`、`\\C:\\…`）仍是文件链接', () => {
+    const slash = renderMarkdown('[报告](/C:/work/a.md)', opts)
+    assert.match(slash, /class="file-link"/)
+    assert.match(slash, /data-file-path="\/C:\/work\/a\.md"/)
+
+    const backslash = renderMarkdown('[报告](\\C:\\work\\a.md)', opts)
+    assert.match(backslash, /class="file-link"/)
+    assert.match(backslash, /data-file-path="\/C:\/work\/a\.md"/)
+  })
+
+  test('候选收集同样收下盘符前多一个分隔符的写法', () => {
+    assert.deepEqual(candidateFilePaths('[报告](/C:/work/a.md) 与 [日志](\\C:\\work\\b.md)'), [
+      '/C:/work/a.md',
+      '/C:/work/b.md',
+    ])
+  })
 })
 
 describe('★★ D485：路径里有空格（Windows 上 `CR Robot - Auto_Verfiy.pptx` 这种）', () => {

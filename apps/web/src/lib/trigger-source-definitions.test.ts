@@ -13,14 +13,20 @@ import {
   secondsInputToMilliseconds,
   triggerSourceDefaults,
   triggerSourceDefinition,
+  triggerTaskPlaceholderKey,
+  triggerTaskTemplateToUi,
   triggerTemplateVariables,
   triggerTitleTemplateFromUi,
   triggerTitleTemplateToUi,
   triggerTitleVariables,
 } from './trigger-source-definitions.ts'
 
-test('新建任务模板默认跟随触发器名字', () => {
+test('新建任务模板默认值在界面显示为空，运行时回退到触发器名字', () => {
   assert.equal(DEFAULT_TRIGGER_TASK_TEMPLATE, '{{name}}')
+  assert.equal(triggerTaskTemplateToUi(''), '')
+  assert.equal(triggerTaskTemplateToUi('   '), '')
+  assert.equal(triggerTaskTemplateToUi('{{name}}'), '')
+  assert.equal(triggerTaskTemplateToUi('检查 {{payload}}'), '检查 {{payload}}')
 })
 
 test('目录高级设置用秒输入，接口继续用毫秒保存', () => {
@@ -135,7 +141,7 @@ test('标题变量按来源和目录分组提供，界面只使用单花括号',
   )
 })
 
-test('触发器模板只展示时间字段与目录文件变化字段，不暴露内部 ID 和触发计数', () => {
+test('触发器模板按来源展示可用字段，不暴露内部运行 ID 和触发计数', () => {
   const common = triggerTemplateVariables('schedule').map((variable) => variable.name)
   assert.deepEqual(common, ['date', 'time', 'weekday'])
 
@@ -151,7 +157,28 @@ test('触发器模板只展示时间字段与目录文件变化字段，不暴�
     'removed',
     'files',
   ])
+
+  const webhook = triggerTemplateVariables('webhook').map((variable) => variable.name)
+  assert.deepEqual(webhook, ['date', 'time', 'weekday', 'eventType', 'eventId'])
+
+  const collector = triggerTemplateVariables('schedule', true).map((variable) => variable.name)
+  assert.deepEqual(collector, ['date', 'time', 'weekday', 'eventType', 'eventId'])
+
+  assert.equal(webhook.includes('runId'), false)
+  assert.equal(webhook.includes('lastRunId'), false)
+  assert.equal(webhook.includes('count'), false)
   assert.equal(directory.includes('runId'), false)
   assert.equal(directory.includes('lastRunId'), false)
   assert.equal(directory.includes('count'), false)
+
+  assert.equal(triggerTaskPlaceholderKey('schedule'), 'schedules.taskPlaceholder')
+  assert.equal(
+    triggerTaskPlaceholderKey('schedule', true),
+    'schedules.taskPlaceholderEvent',
+  )
+  assert.equal(
+    triggerTaskPlaceholderKey('directory'),
+    'schedules.taskPlaceholderDirectory',
+  )
+  assert.equal(triggerTaskPlaceholderKey('webhook'), 'schedules.taskPlaceholderEvent')
 })

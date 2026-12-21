@@ -367,6 +367,7 @@ Task T-20
 - 时区与下次触发时间预览；
 - 任务模板和变量：通用 `{{date}}`、`{{time}}`、`{{weekday}}`；目录触发还提供
   `{{relativeDirectory}}`、`{{changes}}`、`{{files}}`、`{{added}}`、`{{changed}}`、`{{removed}}`；
+  Webhook 和采集器还提供 `{{eventType}}`、`{{eventId}}`；
 - 执行者可以是智能体或编排；
 - 手动“立即触发”；
 - 启用 / 停用；
@@ -441,6 +442,8 @@ Webhook 适合本身会主动推送事件的系统，例如 GitHub、告警平�
 5. 异步匹配规则并创建新任务或延续任务。
 
 Webhook payload 不能提供 `prompt`、`systemPrompt`、`agent`、`workDir`、`env` 或执行预算。外部字段只填已经定义好的模板。例如 GitHub Issue：
+
+请求体必须是一个 JSON 对象，并原样由调用方通过 POST 发送。顶层字段可以直接作为模板变量使用；完整请求体同时保存在 `payload` 和 `body` 下，供嵌套路径读取。例如请求体 `{"repo":"agentdeck","commit":{"sha":"abc123"}}` 可以写成 `{{repo}}` 和 `{{payload.commit.sha}}`。
 
 - `deliveryId`：只用于去重，不拆分任务线；
 - 一个 Webhook 触发器固定一条任务线；不同业务需要并行处理时，应建立不同触发器；

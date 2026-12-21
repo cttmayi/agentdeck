@@ -447,7 +447,7 @@ import ListRow from '../components/ListRow.svelte'
                   ? a.instructions.slice(0, 48) + (a.instructions.length > 48 ? '…' : '')
                   : $t('agents.noInstructions')}
               </span>
-              <span class="agent-notes-meta">
+              <span class="agent-notes-meta list-row-sub-fixed">
                 <!--
                   ★★ D335：数"真挂着的"（库里还在的引用 + 独有技能），不再数引用条数。
                   原来数 `skillIds.length`：老工作区里技能生成者指着两条已删的 vendor 记录，
@@ -647,10 +647,6 @@ import ListRow from '../components/ListRow.svelte'
   .mem-count {
     color: var(--text-faint);
   }
-  .agent-notes-meta {
-    flex-shrink: 0;
-  }
-
   /* ══════════════ 环境问题 ══════════════ */
 
   .env-issues {

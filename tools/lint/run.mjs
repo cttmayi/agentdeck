@@ -42,6 +42,7 @@ import { check as deadExports } from './checks/dead-exports.mjs'
 import { check as probeFactUnused } from './checks/probe-fact-unused.mjs'
 import { check as probeSelectors } from './checks/probe-selectors.mjs'
 import { check as labelLayout } from './checks/label-layout.mjs'
+import { check as listRowSub } from './checks/list-row-sub.mjs'
 import { check as pairField } from './checks/pair-field.mjs'
 import { check as selectSizing } from './checks/select-sizing.mjs'
 import { createHash } from 'node:crypto'
@@ -176,6 +177,7 @@ for (const result of results) {
 const extraFindings = [
   ...(await probeSelectors()),
   ...(await labelLayout()),
+  ...(await listRowSub()),
   ...(await pairField()),
   ...(await selectSizing()),
   ...(await deadExports()),

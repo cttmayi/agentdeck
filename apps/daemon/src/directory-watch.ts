@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants, watch, type BigIntStats, type FSWatcher } from 'node:fs'
 import { copyFile, lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, relative } from 'node:path'
 import { atomicWrite, ensureDir } from '@agentdeck/store-file'
 import type {
   TriggerDirectoryAction,
@@ -11,6 +10,7 @@ import type {
 } from './schedules.ts'
 import { directoryGroupFor, matchesDirectoryInclude } from './trigger-model.ts'
 import { triggerDirPath } from './triggers-dirs.ts'
+import { resolvePathInput } from './path-input.ts'
 
 type DirectorySource = Extract<TriggerSource, { kind: 'directory' }>
 
@@ -197,12 +197,7 @@ export function directoryDeltaHasChanges(delta: DirectoryDelta): boolean {
 }
 
 export function expandUserPath(path: string): string {
-  const trimmed = path.trim()
-  if (trimmed === '~') return homedir()
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return join(homedir(), trimmed.slice(2))
-  }
-  return resolve(trimmed)
+  return resolvePathInput(path.trim())
 }
 
 export function directoryWorkDirFor(root: string, relativeDirectory: string): string | null {
@@ -220,7 +215,7 @@ export function directoryWorkDirFor(root: string, relativeDirectory: string): st
   if (segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..')) {
     return null
   }
-  return resolve(expandedRoot, ...segments)
+  return resolvePathInput(segments.join('/'), { base: expandedRoot })
 }
 
 export function directoryWatchStatePath(dataDir: string, triggerId: string): string {

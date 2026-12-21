@@ -48,7 +48,8 @@
   `executable-check.ts`）；适配器是平台无关的。
 - ❌ 适配器（`packages/agent-{codex,claude,generic}/src`）里不许出现
   `process.platform` / `isWindows`。
-- 机器检查：见 `tests/platform-compat.test.ts`。
+- 机器检查：`agentdeck/platform-read` 拦适配器读取平台；`tests/platform-compat.test.ts`
+  拦 terminate / `taskkill` 纪律。
 - 反例参考（合法分支）：`store-file/fs-utils.ts`（win32 的 rename 重试——
   POSIX 不会因"目标被打开"失败）、`apps/daemon` 的 `/api/fs/reveal`
   （macOS `open` / Windows `explorer.exe` / Linux `xdg-open`）——
@@ -56,6 +57,17 @@
 
 ## 4. 路径：拼用 `join()`，对外统一 `/`
 
+- ✅ **外部路径输入先经 `apps/daemon/src/path-input.ts`**：HTTP 请求、配置、CLI 和文件内容
+  里的路径，在判断绝对性、展开 `~`、拼进真实路径之前用 `normalizeUserPathInput()` /
+  `isAbsolutePathInput()` / `resolvePathInput()`。平台是注入参数，测试可在 macOS 上钉住
+  Windows 语义。
+- ✅ Windows 的 `/C:/…`、`\\C:\\…` 先去掉盘符前多余分隔符，再交给 `win32.resolve()`；
+  否则会把 `D:\\C:\\…` 当成真实路径。`~` 与盘符前缀只能在统一入口解释一次。
+- ✅ 已归一路径之后的内部 containment / 目录拼接仍可用 `node:path`；不要把它粗暴地替换成
+  外部输入解析。
+- 机器检查：`agentdeck/path-input-boundary` 拦 daemon 入口重新手写盘符、`~` 或直接把原始
+  路径交给 `resolve` / `isAbsolute`；报错指向统一入口。`tests/path-input-boundary.test.ts`
+  用 D482/D484/D506/D545 的历史形状验证会红，`apps/daemon/src/path-input.test.ts` 钉住行为。
 - ✅ 拼接路径用 `node:path` 的 `join()`；**对外契约**（素材 relPath、URL、日志里的路径）
   一律 `/` 分隔；测试断言路径时用 `[/\\]` 兼容 Windows 反斜杠。
 - 示例：`crystallize-e2e.test.ts` 的

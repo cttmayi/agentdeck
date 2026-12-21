@@ -242,6 +242,10 @@ test('模板能读取事件 payload、嵌套字段和调度变量，缺值时关
     'agentdeck @ 2026-12-19',
   )
   assert.equal(
+    renderTriggerTemplate('{{eventType}} {{eventId}}', eventTemplateContext(event)),
+    'issue.updated evt-1',
+  )
+  assert.equal(
     stableEventId('source-1', { type: 'article', dedupeKey: 'a1' }),
     stableEventId('source-1', { type: 'article', dedupeKey: 'a1' }),
   )

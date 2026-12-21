@@ -97,6 +97,11 @@ const DIRECTORY_TRIGGER_VARIABLES: readonly TriggerTemplateVariable[] = [
   { name: 'files', hint: '本组当前匹配的文件列表' },
 ]
 
+const EVENT_TRIGGER_VARIABLES: readonly TriggerTemplateVariable[] = [
+  { name: 'eventType', hint: '本次事件类型' },
+  { name: 'eventId', hint: '本次事件 ID' },
+]
+
 const DEFINITIONS_BY_KIND = new Map(
   TRIGGER_SOURCE_DEFINITIONS.map((definition) => [definition.kind, definition]),
 )
@@ -159,8 +164,30 @@ export function triggerTitleTemplateFromUi(template: string): string {
 
 export function triggerTemplateVariables(
   kind: ScheduleSourceKind,
+  collectorEnabled = false,
 ): readonly TriggerTemplateVariable[] {
-  return kind === 'directory'
-    ? [...COMMON_TRIGGER_VARIABLES, ...DIRECTORY_TRIGGER_VARIABLES]
-    : COMMON_TRIGGER_VARIABLES
+  if (kind === 'directory') {
+    return [...COMMON_TRIGGER_VARIABLES, ...DIRECTORY_TRIGGER_VARIABLES]
+  }
+  if (kind === 'webhook' || (kind === 'schedule' && collectorEnabled)) {
+    return [...COMMON_TRIGGER_VARIABLES, ...EVENT_TRIGGER_VARIABLES]
+  }
+  return COMMON_TRIGGER_VARIABLES
+}
+
+/** 默认模板在界面里显示为空，由占位文字说明默认值。 */
+export function triggerTaskTemplateToUi(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? ''
+  return trimmed === '' || trimmed === DEFAULT_TRIGGER_TASK_TEMPLATE ? '' : value ?? ''
+}
+
+export function triggerTaskPlaceholderKey(
+  kind: ScheduleSourceKind,
+  collectorEnabled = false,
+): WebTextId {
+  if (kind === 'directory') return 'schedules.taskPlaceholderDirectory'
+  if (kind === 'webhook' || (kind === 'schedule' && collectorEnabled)) {
+    return 'schedules.taskPlaceholderEvent'
+  }
+  return 'schedules.taskPlaceholder'
 }

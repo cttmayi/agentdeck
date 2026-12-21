@@ -5995,6 +5995,155 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         })()
 
         /*
+         * ★ 2026-12（使用者："触发器页 Item 很多显示重叠，拉窄更明显"）。
+         *
+         * 副行的 flex 子项都会收缩，但徽标缩窄后文字仍按原宽度画出去；长路径/长
+         * webhook 地址没有省略号，会和相邻元信息叠在一起。这里把列表栏压到可拖的
+         * 最小宽度 240px，真造一条长 webhook 与一条带「下次」的定时触发器，逐项量：
+         *   ① 子项盒子不越出副行、相邻子项不重叠；
+         *   ② 徽标不收缩、内容不溢出；
+         *   ③ 所有被截断的文本都真的是 hidden + ellipsis。
+         */
+        facts['schedules.narrowSubItems'] = await (async () => {
+          const execId = new URLSearchParams(location.search).get('chainExecutor') ?? ''
+          if (!execId) {
+            errors.push('narrowSubItems：拿不到夹具执行者 id')
+            return null
+          }
+          const fixtures = [
+            { name: '探针窄副行 Webhook', source: { kind: 'webhook' } },
+            { name: '探针窄副行定时', cron: '*/5 * * * *' },
+          ]
+          const createdIds = []
+          for (const fixture of fixtures) {
+            const res = await f.contentWindow.fetch('/api/schedules', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                ...fixture,
+                executorType: 'agent',
+                executorId: execId,
+                taskText: 'x',
+                enabled: true,
+              }),
+            })
+            if (res.status === 201) createdIds.push((await res.json()).id)
+            else errors.push(`narrowSubItems：造夹具失败（HTTP ${res.status}）`)
+          }
+          const cleanup = async () => {
+            for (const id of createdIds) {
+              await f.contentWindow.fetch(`/api/schedules/${encodeURIComponent(id)}`, {
+                method: 'DELETE',
+              })
+            }
+          }
+          if (createdIds.length !== fixtures.length) {
+            await cleanup()
+            return null
+          }
+
+          f.contentWindow.location.hash = '#/chat'
+          await until(() => !d().querySelector('.detail-pane'))
+          f.contentWindow.location.hash = '#/schedules'
+          await untilNet(
+            () =>
+              fixtures.every((fixture) =>
+                [...d().querySelectorAll('.sched-row')].some((row) =>
+                  text(row)?.includes(fixture.name),
+                ),
+              ),
+            60,
+          )
+          await wait(200)
+
+          const prevFrameWidth = f.style.width
+          f.style.width = '1280px'
+          const rows = fixtures.map((fixture) =>
+            [...d().querySelectorAll('.sched-row')].find((row) =>
+              text(row)?.includes(fixture.name),
+            ),
+          )
+          const split = rows[0]?.closest('.split-layout')
+          if (!split || rows.some((row) => !row)) {
+            errors.push(`narrowSubItems：找不到夹具行（${rows.filter(Boolean).length}/${rows.length}）`)
+            f.style.width = prevFrameWidth
+            await cleanup()
+            return null
+          }
+          const prevListWidth = split.style.getPropertyValue('--list-w')
+          split.style.setProperty('--list-w', '240px')
+          await wait(100)
+
+          const px = (n) => Math.round(n * 10) / 10
+          const rect = (el) => {
+            const b = el.getBoundingClientRect()
+            return { left: px(b.left), right: px(b.right), width: px(b.width) }
+          }
+          const inspected = rows.map((row, i) => {
+            const sub = row?.querySelector('.sched-sub')
+            if (!sub) return { name: fixtures[i].name, missing: true }
+            const direct = [...sub.children]
+            const groups = [direct]
+            for (const child of direct) {
+              if (child.matches('.list-row-sub-group, .sched-last')) {
+                groups.push([...child.children])
+              }
+            }
+            const boxes = groups.map((group) => {
+              const parent = group === direct ? sub : group[0]?.parentElement
+              const parentBox = parent ? parent.getBoundingClientRect() : sub.getBoundingClientRect()
+              const rects = group.map(rect)
+              return {
+                contained: rects.every(
+                  (box) => box.left >= parentBox.left - 1 && box.right <= parentBox.right + 1,
+                ),
+                overlap: rects.some(
+                  (box, index) => index > 0 && box.left < rects[index - 1].right - 1,
+                ),
+              }
+            })
+            const cells = groups.flat().map((el) => {
+              const c = getComputedStyle(el)
+              const fixed = el.matches('.badge, .entity-id')
+              return {
+                cls: String(el.className).split(/\s+/).slice(0, 2).join(' '),
+                scrollWidth: el.scrollWidth,
+                clientWidth: el.clientWidth,
+                overflowX: c.overflowX,
+                textOverflow: c.textOverflow,
+                flexShrink: c.flexShrink,
+                fixed,
+                container: el.matches('.list-row-sub-group, .sched-last'),
+              }
+            })
+            const fixedBad = cells.filter(
+              (c) => c.fixed && (c.flexShrink !== '0' || c.scrollWidth > c.clientWidth + 1),
+            )
+            const clipped = cells.filter(
+              (c) => !c.fixed && !c.container && c.scrollWidth > c.clientWidth + 1,
+            )
+            const textBad = clipped.filter(
+              (c) => c.overflowX !== 'hidden' || c.textOverflow !== 'ellipsis',
+            )
+            return {
+              name: fixtures[i].name,
+              subWidth: px(sub.getBoundingClientRect().width),
+              contained: boxes.every((b) => b.contained),
+              overlap: boxes.some((b) => b.overlap),
+              overflowing: clipped.length,
+              fixedBad: fixedBad.map((c) => c.cls),
+              textBad: textBad.map((c) => c.cls),
+            }
+          })
+
+          if (prevListWidth) split.style.setProperty('--list-w', prevListWidth)
+          else split.style.removeProperty('--list-w')
+          f.style.width = prevFrameWidth
+          await cleanup()
+          return { listWidth: 240, rows: inspected }
+        })()
+
+        /*
          * ★ D296：**定时任务的短 id**——列表行与栏头副题各一份。
          *   夹具**自己造、量完就删**（这一页的夹具都是"随用随删"的，前面那些段落
          *   已经把列表清过好几轮，不能指望列表里恰好有别人留下的东西）。
@@ -10340,6 +10489,173 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             往上翻不抢: stayedPut,
             滚回底又跟上: followedAgain,
             末态距底: Math.round(gap()),
+          }
+        })()
+
+        facts['chat.independentScroll'] = await (async () => {
+          let extraConversationId = ''
+          const stream = () => d().querySelector('.chat-split-main')
+          const gap = () => {
+            const el = stream()
+            return el === null ? -1 : el.scrollHeight - el.scrollTop - el.clientHeight
+          }
+          const rowFor = (title) =>
+            [...d().querySelectorAll('.conv-row')].find(
+              (row) => text(row.querySelector('.conv-title')) === title,
+            ) ?? null
+          const openRow = async (title, id) => {
+            const row = rowFor(title)
+            if (row === null) return false
+            click(row.querySelector('.list-row-main'))
+            const switched = await until(
+              () => stream()?.dataset.chatConversationId === id,
+              80,
+            )
+            await wait(250)
+            return switched
+          }
+          const scrollTo = async (fraction) => {
+            const el = stream()
+            if (el === null) return { top: -1, max: 0 }
+            const max = Math.max(0, el.scrollHeight - el.clientHeight)
+            const target = Math.max(40, Math.min(max - 80, Math.floor(max * fraction)))
+            el.scrollTop = target
+            el.dispatchEvent(new Event('scroll', { bubbles: false }))
+            await wait(180)
+            return { top: el.scrollTop, max }
+          }
+          const list = () =>
+            f.contentWindow.fetch('/api/conversations').then((res) => res.json())
+          const conversation = (id) =>
+            f.contentWindow
+              .fetch(`/api/conversations/${encodeURIComponent(id)}`)
+              .then((res) => res.json())
+          const longTurnCount = (detail) =>
+            (detail?.turns ?? []).filter(
+              (turn) =>
+                typeof turn?.output === 'string' && turn.output.includes('探针夹具：'),
+            ).length
+          const ensureLongTurns = async (id, wanted) => {
+            const detail = await conversation(id)
+            let count = longTurnCount(detail)
+            while (count < wanted) {
+              const before = count
+              const res = await f.contentWindow.fetch(
+                `/api/conversations/${encodeURIComponent(id)}/turns`,
+                {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ text: '探针：独立滚动长回复 PROBE-CHAT-LONG' }),
+                },
+              )
+              if (res.status === 429) {
+                await wait(150)
+                continue
+              }
+              if (!res.ok) return false
+              for (let attempt = 0; attempt < 80; attempt += 1) {
+                const next = await conversation(id)
+                count = longTurnCount(next)
+                if (count > before) break
+                await wait(150)
+              }
+              if (count === before) return false
+            }
+            return true
+          }
+
+          try {
+            const items = (await list()).items ?? []
+            const first = items.find((item) => item.workDir === chatFilesWorkDir)
+            if (!first) return { 原因: '找不到自动滚动夹具对话' }
+            if (!(await ensureLongTurns(first.id, 3))) {
+              return { 原因: '原对话的长回复没有跑出来' }
+            }
+
+            const createdRes = await f.contentWindow.fetch('/api/conversations', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                agentId: first.agentId,
+                title: '探针：独立滚动 B',
+              }),
+            })
+            const created = await createdRes.json().catch(() => null)
+            extraConversationId = created?.conversation?.id ?? ''
+            if (extraConversationId === '') return { 原因: '第二条长对话没有建出来' }
+            if (!(await ensureLongTurns(extraConversationId, 3))) {
+              return { 原因: '第二条长对话没有跑出来' }
+            }
+
+            f.contentWindow.dispatchEvent(new Event('focus'))
+            await until(() => rowFor('探针：独立滚动 B') !== null, 60)
+            if (!(await openRow('探针：独立滚动 B', extraConversationId))) {
+              return { 原因: '首次打开第二条对话失败' }
+            }
+            const bOpenedAtBottom = gap() <= 8
+
+            if (!(await openRow(first.title, first.id))) return { 原因: '切回原对话失败' }
+
+            const aPosition = await scrollTo(0.25)
+            if (aPosition.max < 160) return { 原因: '原对话不足以滚动' }
+            const aMiddle = aPosition.top
+
+            if (!(await openRow('探针：独立滚动 B', extraConversationId))) {
+              return { 原因: '切到第二条对话失败' }
+            }
+            const bPosition = await scrollTo(0.55)
+            if (bPosition.max < 160) return { 原因: '第二条对话不足以滚动' }
+            const bMiddle = bPosition.top
+
+            if (!(await openRow(first.title, first.id))) return { 原因: '切回 A 失败' }
+            const aRestoredTop = stream()?.scrollTop ?? -1
+
+            if (!(await openRow('探针：独立滚动 B', extraConversationId))) {
+              return { 原因: '切回 B 失败' }
+            }
+            const bRestoredTop = stream()?.scrollTop ?? -1
+
+            const bEl = stream()
+            bEl.scrollTop = bEl.scrollHeight
+            bEl.dispatchEvent(new Event('scroll', { bubbles: false }))
+            await wait(120)
+            const bAtBottom = gap() <= 8
+
+            if (!(await openRow(first.title, first.id))) return { 原因: 'B 贴底后切回 A 失败' }
+            const aStayedIndependent = stream()?.scrollTop ?? -1
+
+            if (!(await openRow('探针：独立滚动 B', extraConversationId))) {
+              return { 原因: '最后切回 B 失败' }
+            }
+
+            return {
+              可滚: aPosition.max >= 160 && bPosition.max >= 160,
+              首次打开B在底部: bOpenedAtBottom,
+              切回A恢复位置: Math.abs(aRestoredTop - aMiddle) <= 2,
+              切回B恢复位置: Math.abs(bRestoredTop - bMiddle) <= 2,
+              B贴底后不把A带走: Math.abs(aStayedIndependent - aMiddle) <= 2,
+              B贴底操作成功: bAtBottom,
+              切回B仍贴底: gap() <= 8,
+              A位置: Math.round(aMiddle),
+              B位置: Math.round(bMiddle),
+              切换后A位置: Math.round(aRestoredTop),
+              切换后B位置: Math.round(bRestoredTop),
+              A未被贴底带走后的位置: Math.round(aStayedIndependent),
+              末态距底: Math.round(gap()),
+            }
+          } finally {
+            if (extraConversationId !== '') {
+              const first = (await list().catch(() => ({ items: [] }))).items?.find(
+                (item) => item.workDir === chatFilesWorkDir,
+              )
+              if (first) await openRow(first.title, first.id)
+              await f.contentWindow.fetch(
+                `/api/conversations/${encodeURIComponent(extraConversationId)}`,
+                { method: 'DELETE' },
+              )
+              f.contentWindow.dispatchEvent(new Event('focus'))
+              await wait(400)
+            }
           }
         })()
 

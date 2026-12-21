@@ -30,7 +30,8 @@
  * 因为在一次发行版里"没有提交号"是正常的，不是缺陷。
  */
 import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
+import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 import { repoFile } from './repo-root.ts'
 
 /** 显示出来的提交号长度（与 `git log --oneline` 的默认短号一致）。 */
@@ -112,7 +113,8 @@ async function gitDirOf(root: string): Promise<string | null> {
   const target = /^gitdir:\s*(.+)$/m.exec(info)?.[1]?.trim()
   if (target === undefined) return null
   // 里面写的是相对这个文件的路径（`../.git/worktrees/xxx`）
-  return isAbsolute(target) ? target : join(root, target)
+  const normalized = normalizePathInput(target)
+  return isAbsolutePathInput(normalized) ? normalized : join(root, normalized)
 }
 
 /** 版本号：根 `package.json`。读不到 / 解析不了都是 `null`（不猜一个假版本）。 */

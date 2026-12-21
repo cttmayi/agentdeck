@@ -50,6 +50,10 @@ export const schedulesText = {
     en: 'Configure the source and trigger conditions here; task mapping and execution are configured below.',
   },
   'schedules.directoryRoot': { zh: '监听目录', en: 'Watched directory' },
+  'schedules.directoryRootHint': {
+    zh: '递归监听此目录及子目录中的文件变化。',
+    en: 'Watches this directory and its subdirectories recursively.',
+  },
   'schedules.directoryRootPlaceholder': { zh: '如：~/agentdeck-inbox/bugs', en: 'e.g. ~/agentdeck-inbox/bugs' },
   'schedules.directoryInclude': { zh: '文件匹配', en: 'File match' },
   'schedules.directoryIncludeHint': {
@@ -115,11 +119,31 @@ export const schedulesText = {
   'schedules.directoryWatchUnavailable': { zh: '状态暂时不可用', en: 'Status unavailable' },
   'schedules.directoryWatchReason': { zh: '原因：{error}', en: 'Reason: {error}' },
   'schedules.webhookEventHeader': { zh: '事件类型请求头', en: 'Event type header' },
+  'schedules.webhookEventHeaderHint': {
+    zh: '读取事件类型；缺失时依次回退到请求体 type、action、webhook.received。',
+    en: 'Event type; falls back to body type, action, then webhook.received.',
+  },
   'schedules.webhookDeliveryHeader': { zh: '投递 ID 请求头', en: 'Delivery ID header' },
+  'schedules.webhookDeliveryHeaderHint': {
+    zh: '用于投递去重；缺失时回退到请求体 id，最后按请求体哈希生成。',
+    en: 'Used for delivery deduplication; falls back to body id, then a body hash.',
+  },
   'schedules.webhookSignatureHeader': { zh: '签名请求头', en: 'Signature header' },
+  'schedules.webhookSignatureHeaderHint': {
+    zh: '设置密钥后，在此头按原始请求体的 HMAC-SHA256 验签。',
+    en: 'With a secret, verifies HMAC-SHA256 of the raw body from this header.',
+  },
   'schedules.webhookSecretEnv': { zh: '签名密钥环境变量', en: 'Secret environment variable' },
+  'schedules.webhookSecretEnvHint': {
+    zh: '环境变量名，不是密钥；留空不验签。',
+    en: 'Environment variable name, not the secret; empty skips verification.',
+  },
   'schedules.webhookSecretPlaceholder': { zh: '留空则不验签', en: 'Leave empty to skip signatures' },
   'schedules.webhookUrl': { zh: '接收地址', en: 'Endpoint' },
+  'schedules.webhookUrlHint': {
+    zh: '外部系统向此处 POST JSON 对象即可触发。',
+    en: 'External systems trigger this with a POST body containing a JSON object.',
+  },
   'schedules.webhookGuideTitle': { zh: '触发代码', en: 'Trigger from code' },
   'schedules.webhookGuideReady': { zh: '可接收请求', en: 'Ready for requests' },
   'schedules.webhookGuideIntro': {
@@ -186,11 +210,27 @@ export const schedulesText = {
   'schedules.collectorDirect': { zh: '直接触发', en: 'Trigger directly' },
   'schedules.collectorScript': { zh: '脚本采集', en: 'Collector script' },
   'schedules.scriptCommand': { zh: '采集命令', en: 'Collector command' },
+  'schedules.scriptCommandHint': {
+    zh: '直接运行程序，不经过 shell；退出码 0 时读取 stdout 中的 JSON 事件。',
+    en: 'Runs directly without a shell; exit code 0 queues JSON events from stdout.',
+  },
   'schedules.scriptCommandPlaceholder': { zh: '如：node scripts/monitor.mjs', en: 'e.g. node scripts/monitor.mjs' },
   'schedules.scriptArgs': { zh: '命令参数', en: 'Arguments' },
+  'schedules.scriptArgsHint': {
+    zh: '每行一个参数，原样传入。',
+    en: 'One argument per line, passed unchanged.',
+  },
   'schedules.scriptArgsPlaceholder': { zh: '每行一个参数', en: 'One argument per line' },
   'schedules.scriptTimeoutMs': { zh: '执行超时（毫秒）', en: 'Timeout (ms)' },
+  'schedules.scriptTimeoutHint': {
+    zh: '超时后终止命令；默认 30000 毫秒。',
+    en: 'Terminates the command on timeout; defaults to 30000 ms.',
+  },
   'schedules.scriptCwd': { zh: '脚本工作目录', en: 'Script working directory' },
+  'schedules.scriptCwdHint': {
+    zh: '命令的工作目录；留空使用 daemon 当前目录。',
+    en: 'Command working directory; empty uses the daemon directory.',
+  },
   'schedules.scriptCwdPlaceholder': { zh: '留空则使用 daemon 工作目录', en: 'Empty uses the daemon working directory' },
   'schedules.titleTemplateLabel': { zh: '新任务标题模板', en: 'New task title template' },
   'schedules.titleTemplateHint': {
@@ -256,7 +296,18 @@ export const schedulesText = {
   'schedules.humanLabel': { zh: '人话', en: 'Plain words' },
   'schedules.nextUnavailable': { zh: '保存后计算', en: 'computed on save' },
   'schedules.taskLabel': { zh: '新建任务模板', en: 'New task template' },
-  'schedules.taskPlaceholder': { zh: '抓取竞品本周更新，按固定模板写成简报：\n1. 读上一期简报确定增量范围\n2. 抓取各竞品 changelog / 发布页\n3. 输出固定格式的简报', en: 'Grab this week\'s competitor updates:\n1. Read last week\'s report for the delta\n2. Fetch changelogs / release pages\n3. Write the report' },
+  'schedules.taskPlaceholder': {
+    zh: '例如：整理 {{date}} 的竞品更新并输出简报。\n变量会在触发时替换；展开后可点击插入，留空时默认使用 {{name}}。',
+    en: 'e.g. Summarize {{date}}\'s competitor updates as a brief.\nVariables are replaced on trigger; expand the editor to insert them, or leave empty to use {{name}}.',
+  },
+  'schedules.taskPlaceholderDirectory': {
+    zh: '例如：处理 {{relativeDirectory}} 中发生变化的文件：{{files}}。\n变量会在触发时替换；展开后可点击插入，留空时默认使用 {{name}}。',
+    en: 'e.g. Handle changed files in {{relativeDirectory}}: {{files}}.\nVariables are replaced on trigger; expand the editor to insert them, or leave empty to use {{name}}.',
+  },
+  'schedules.taskPlaceholderEvent': {
+    zh: '例如：处理 {{eventType}} 事件 {{eventId}}，请求体为 {{payload}}。\n顶层字段 repo 写成 {{repo}}，嵌套字段写成 {{payload.commit.sha}}；展开后可点击插入，留空时默认使用 {{name}}。',
+    en: 'e.g. Handle {{eventType}} event {{eventId}} with body {{payload}}.\nReference a top-level repo field as {{repo}} and a nested field as {{payload.commit.sha}}. Expand to insert variables, or leave empty to use {{name}}.',
+  },
   'schedules.continueTaskLabel': { zh: '延续任务模板（可选）', en: 'Continuation template (optional)' },
   'schedules.continueTaskPlaceholder': { zh: '说明这次新增了什么，以及接下来要继续处理什么。', en: 'Describe what changed this time and what to do next.' },
   'schedules.continueTaskHint': { zh: '留空时沿用新建任务模板。', en: 'Empty reuses the new-task template.' },
@@ -265,8 +316,8 @@ export const schedulesText = {
    *   变量只给内容」——括号里的例子与「标题自己写」都是在解释机制。收成一句怎么用。
    */
   'schedules.varsHint': {
-    zh: '点一下插入变量；目录触发还提供文件变化字段。',
-    en: 'Click to insert a variable; directory triggers also expose file changes.',
+    zh: '点一下插入变量；目录触发提供文件变化字段，Webhook 和采集器提供事件类型、事件 ID。',
+    en: 'Click to insert a variable; directory triggers expose file changes, while webhooks and collectors expose event type and event ID.',
   },
   'schedules.workDirMode': { zh: '工作目录', en: 'Work directory' },
   'schedules.workDirModeTriggerDirectory': {
@@ -297,6 +348,10 @@ export const schedulesText = {
     en: 'Assigned when the task first runs',
   },
   'schedules.executorLabel': { zh: '执行者', en: 'Executor' },
+  'schedules.executorHint': {
+    zh: '触发后由所选智能体执行，或启动所选编排。',
+    en: 'Runs the selected agent or starts the selected workflow.',
+  },
   /*
    * ⚠️ 2026-11（S3）：`schedules.executorAgent` / `executorGroup`（「一个智能体 /
    *   一个智能体组」切换）随组退场删——定时任务只能选一个具体 agent。

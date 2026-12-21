@@ -106,7 +106,10 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
    适配器**自己 terminate 之后不许读进程退出码**（Windows 上 `taskkill /T /F`
    留下 exitCode=1，把成功误判成失败，提交 f79ee99）；适配器不许读
    `process.platform`、不许自己 spawn `taskkill`（收进程只许在
-   `process-tree.ts` 一处）——`tests/platform-compat.test.ts` 机器检查着这三条。
+   `process-tree.ts` 一处）——`tests/platform-compat.test.ts` 与
+   `agentdeck/platform-read` 机器检查着这些边界。HTTP、配置、CLI、文件内容里的外部路径
+   先经 `apps/daemon/src/path-input.ts`，不要在入口各自解释盘符、`~` 或绝对性；
+   `agentdeck/path-input-boundary` 机器检查着。
 10. **界面改动的沟通与布局纪律**（使用者拍板写入，见
     [`docs/design/operations-discipline.md`](docs/design/operations-discipline.md) §8）：
     - 用户描述现状 / 问「为什么」时，先复述理解或先解释，**不默认动手改**；
@@ -128,12 +131,14 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 文档里的 `pnpm run` 必须存在 | `tools/lint/checks/docs-pnpm-script.mjs`，由 `pnpm run lint` 执行；历史/反例必须写在同一行的理由里 |
 | 测试临时目录只用仓库内 `.cache/test-tmp` | `tests/test-safety.test.ts`（不许 `tmpdir()`，不许递归删危险目录） |
 | 适配器不读 `process.platform`、不自己 `taskkill`、terminate 后不读退出码 | `tests/platform-compat.test.ts` |
+| 外部路径输入统一经 `apps/daemon/src/path-input.ts` 解释 | `agentdeck/path-input-boundary` 拦 daemon 入口绕过统一入口（含 `node:path` 默认/命名空间导入）；`tests/path-input-boundary.test.ts` 用 D482/D484/D506/D545 的真实旧写法红检；`apps/daemon/src/path-input.test.ts` 钉住跨平台行为 |
 | 触发器创建的任务来源与 run trigger 必须来自同一次 `triggerOriginOf()` 判断 | `apps/daemon/src/trigger-origin.ts` 对 `IssueSource` / `RunTrigger` 做穷尽映射；`schedules.test.ts`、`workflow-from-task.test.ts` 覆盖三类触发的落盘；`trigger-origin.test.ts`、`startup-reconcile.test.ts` 覆盖旧数据启动修复；前端 `task-run.ts` 的闭合映射随协议枚举变化而报错 |
 | `scripts/` 的外部命令不直连 `child_process` | `agentdeck/portable-command`（禁止脚本绕过 `scripts/run-command.mjs`）；`tests/portable-command.test.ts` 用真实历史错误验证规则 |
 | 控件样式不走令牌之外的自定义 | `tests/ui-style.test.ts`、`pnpm run lint` 的样式规则 |
 | 表单标签的竖排间距只归 `.field`，全局裸 `label` 不拥有外边距 | `tools/lint/checks/label-layout.mjs`（`pnpm run lint`）禁止共享 CSS 给裸 `label` / `label > 控件` 写竖排 margin；`tests/label-layout-guard.test.ts` 用 FileViewer 事故原写法红检；布局探针 `chat.fileViewerLargeToolbarAligned` 实测工具栏中线 |
 | 带说明的表单字段必须用 `.field-head`：标签与说明同一行、控件下一行，不能竖排成三行 | `agentdeck/field-head`（`pnpm run lint` 扫描所有 `.svelte` 模板）禁止 `.field` 里直接写 `<label>` + 控件 + 说明；`tests/field-head-guard.test.ts` 用触发器旧写法与条件分支写法红检；布局探针 `schedules.compactFieldHeads` 实测标签与说明齐平 |
 | 并排字段只用共享 `.pair-field`：两列等宽、同一行等高、窄屏单列、单字段占整行，PromptField 拉伸填满 | `tools/lint/checks/pair-field.mjs`（随 `pnpm run lint`）禁止组件复制字段栅格、另写 flex 两列或覆盖等高/间距/PromptField 契约，并锁定 `app.css` 的共享规则；`tests/pair-field-guard.test.ts` 用历史写法红检；布局探针 `schedules.taskTemplatesSideBySide`、`schedules.denseLayout` 实测等宽等高和窄栏退化 |
+| 列表副行直接子项必须声明收缩契约：固定块不收缩，长文本用 `.ellipsis`，复合元信息用 `.list-row-sub-group` | `agentdeck/list-row-sub`（ESLint + `pnpm run lint` 附加检查）检查每个 `.list-row-sub` 及其条件分支、复合分组的直接子项，并锁定 `app.css` 的固定块/分组规则、禁止组件覆盖；`tests/list-row-sub-guard.test.ts` 用 D142/D190 与触发器窄栏重叠的真实旧写法红检；布局探针 `schedules.narrowSubItems` 实测 240px 下不越界、不重叠、徽标不收缩且截断使用省略号 |
 | 原生下拉的宽度只由共享控件规则决定 | `packages/ui/src/styles/app.css` 默认 `max-content`；`tools/lint/checks/select-sizing.mjs`（`pnpm run lint`）禁止组件局部定宽并锁住基础默认；`tests/select-sizing-guard.test.ts` 用 D535 与 `5.2em` 两起历史事故红检 |
 | 持久化实体不许把“缺字段”和 `null` 同时声明为合法空值 | `agentdeck/persisted-nullable-optional`（`pnpm run lint`）禁止无登记地写 `.nullable().optional()`；缺键有独立语义时由 store 打开边界迁移并改为必填 `nullable()`，同义例外必须写理由、审批人与到期日；`tests/persisted-nullable-optional-guard.test.ts` 用未读状态事故原写法红检 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |

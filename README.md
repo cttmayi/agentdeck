@@ -213,6 +213,8 @@ worktree 里现场安装依赖、构建再安装，适合安装未发布版本�
 - **升级安装版**可以在「关于」页检查并安装发布版，也可以再跑一次 `pnpm run install:app`；两条路都只动全局安装目录，**不碰**任何一个频道的数据；
   dev 频道的数据在 `~/.agentdeck/dev/` 下，装/升/卸安装版都不会碰它。
 
+`dev` 频道每次启动都会检查默认启用的「开发版目录测试触发器」和「开发版 Webhook 测试触发器」。目录监听目录位于 `<dataDir>/dev-trigger-fixtures/directory`；两条触发器删除后当次运行不会补回，下次重启 daemon 时自动重新安装，已有记录不会覆盖使用者做过的修改。
+
 `--profile` 是**旗标级**的：它压过 `~/.agentdeck/settings.json` 里的 `dataDir`/`workRoot` 等
 （否则那份文件里写死一个路径，`--profile dev` 就静默失效）。优先级：
 **显式旗标 > `--profile` > 设置文件 > 内置默认**。

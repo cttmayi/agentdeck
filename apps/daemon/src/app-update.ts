@@ -11,6 +11,7 @@ import {
   type AppPackageManifest,
 } from './app-update-archive.ts'
 import type { AppUpdatePlan } from './app-update-swap.ts'
+import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 import { readVersionInfo } from './version-info.ts'
 
 export const DEFAULT_APP_UPDATE_FEED =
@@ -605,10 +606,14 @@ export class AppUpdateManager {
     this.#assertNotBusy()
     this.#assertNotRestarting()
     this.#assertToken(operationToken)
-    if (typeof archivePathInput !== 'string' || !isAbsolute(archivePathInput)) {
+    if (typeof archivePathInput !== 'string') {
       throw new AppUpdateRequestError('archive_invalid', 400, '本地安装包路径必须是绝对路径。', this.getState())
     }
-    if (!archivePathInput.toLowerCase().endsWith('.tgz')) {
+    const archivePath = normalizePathInput(archivePathInput)
+    if (!isAbsolutePathInput(archivePath)) {
+      throw new AppUpdateRequestError('archive_invalid', 400, '本地安装包路径必须是绝对路径。', this.getState())
+    }
+    if (!archivePath.toLowerCase().endsWith('.tgz')) {
       throw new AppUpdateRequestError('archive_invalid', 400, '本地安装包必须是 .tgz 文件。', this.getState())
     }
     this.#assertNoActiveRuns()
@@ -618,14 +623,14 @@ export class AppUpdateManager {
     let stagingRoot: string | null = null
     let transactionDir: string | null = null
     try {
-      const info = await stat(archivePathInput)
+      const info = await stat(archivePath)
       if (!info.isFile() || info.size <= 0 || info.size > MAX_ARCHIVE_BYTES) {
         throw new AppUpdateArchiveError('invalid_package', '本地安装包不存在、不是文件或大小不合法')
       }
       const transaction = await this.#createTransaction()
       transactionDir = transaction.transactionDir
       stagingRoot = transaction.stagingRoot
-      await this.#prepareAndLaunch(null, archivePathInput, transaction)
+      await this.#prepareAndLaunch(null, archivePath, transaction)
       const installedVersion = this.#state.latestVersion ?? this.#state.currentVersion
       this.#state = {
         ...this.#state,

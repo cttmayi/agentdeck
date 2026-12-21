@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   OFFICE_FILE_EXTENSIONS,
   canOpenFileWithDefaultApp,
@@ -10,6 +10,7 @@ import {
 //   随动作能力一起删掉）。它在这里的用途与工具包无关——是"这台机器上到底有没有
 //   那个打开目录的命令"，所以搬进了 `executable.ts`。
 import { findExecutable } from './executable.ts'
+import { isAbsolutePathInput, normalizeUserPathInput } from './path-input.ts'
 
 
 /**
@@ -152,8 +153,8 @@ export interface RevealInput {
 export async function revealInFileManager(input: RevealInput): Promise<RevealResult> {
   const platform = input.platform ?? process.platform
   const env = input.env ?? process.env
-  const asked = input.path.trim()
-  if (!isAbsolute(asked)) {
+  const asked = normalizeUserPathInput(input.path.trim(), { platform })
+  if (!isAbsolutePathInput(asked, platform)) {
     return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
   }
 
@@ -210,8 +211,8 @@ export function revealFileCommandFor(
 export async function revealFileInFileManager(input: RevealInput): Promise<RevealResult> {
   const platform = input.platform ?? process.platform
   const env = input.env ?? process.env
-  const asked = input.path.trim()
-  if (!isAbsolute(asked)) {
+  const asked = normalizeUserPathInput(input.path.trim(), { platform })
+  if (!isAbsolutePathInput(asked, platform)) {
     return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
   }
   let real: string
@@ -289,8 +290,8 @@ export interface OpenWithDefaultAppInput extends RevealInput {
 export async function openWithDefaultApp(input: OpenWithDefaultAppInput): Promise<RevealResult> {
   const platform = input.platform ?? process.platform
   const env = input.env ?? process.env
-  const asked = input.path.trim()
-  if (!isAbsolute(asked)) {
+  const asked = normalizeUserPathInput(input.path.trim(), { platform })
+  if (!isAbsolutePathInput(asked, platform)) {
     return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
   }
   const allowed = input.category === undefined ? opensExternally(asked) : canOpenFileWithDefaultApp(input.category)

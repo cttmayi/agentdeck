@@ -468,7 +468,7 @@
                 <span class="wf-title ellipsis" title={w.name}>{w.name}</span>
                 <span class="list-row-sub wf-sub">
                   <span class="badge">{$t(sourceKey(w))}</span>
-                  <span class="faint"
+                  <span class="faint ellipsis"
                     >{$t('workflows.updated', { time: relativeTime(w.updatedAt, Date.now()) })}</span
                   >
                   <!-- ★ D296：短 id（点一下复制完整 id）——与聊天/任务同一格 -->
@@ -748,12 +748,6 @@
   }
   /* ⚠️ 2026-11（D142）：`.wf-sub` 的声明删了——统一走 app.css 的 `.list-row-sub`
      （基线对齐）。原来这里是 `align-items: center`，而这一行开头就是一枚「来源」徽标。 */
-  /* ⚠️ 与定时任务页 `.sched-sub > *` 同一条教训（那一页量到过：长 cron 人话把行
-     撑宽、省略号不生效）：flex 子项默认 `min-width: auto` 不收缩，子项里那段
-     "更新于 x 分钟前"变长时会把整行顶出去。子项可收缩，截断才真的发生。 */
-  .wf-sub > * {
-    min-width: 0;
-  }
   /* 模板卡：名字 + 一句话说明（使用者："给实际有用的编排"——那就要让人一眼看出它做什么） */
   .wf-tpl-row {
     display: grid;

@@ -54,6 +54,8 @@ import type { WebTextId } from '@agentdeck/i18n'
     triggerTemplateVariables,
     triggerSourceDefinition,
     triggerSourceDefaults,
+    triggerTaskPlaceholderKey,
+    triggerTaskTemplateToUi,
     triggerTitleTemplateFromUi,
     triggerTitleTemplateToUi,
     triggerTitleVariables,
@@ -201,10 +203,17 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
 
   $: sourceDefinition = triggerSourceDefinition(formSourceKind)
-  $: templateVars = triggerTemplateVariables(formSourceKind).map((variable) => ({
+  $: templateVars = triggerTemplateVariables(
+    formSourceKind,
+    formSourceKind === 'schedule' && formCollectorEnabled,
+  ).map((variable) => ({
     label: varLabel(variable.name),
     title: variable.hint,
   }))
+  $: taskPlaceholderKey = triggerTaskPlaceholderKey(
+    formSourceKind,
+    formSourceKind === 'schedule' && formCollectorEnabled,
+  )
   $: titleVars = triggerTitleVariables(formSourceKind, formDirectoryGroupBy).map((name) =>
     titleVarLabel(name),
   )
@@ -412,7 +421,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       s.name,
       s.enabled,
       scheduleCronToForm(s.source?.kind === 'schedule' ? s.source.cron : s.cron),
-      s.taskText.trim() === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : s.taskText,
+      triggerTaskTemplateToUi(s.taskText),
       s.continueTaskText ?? '',
       `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`,
       s.resumeMode,
@@ -449,7 +458,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       name,
       enabled,
       formNow,
-      taskText,
+      triggerTaskTemplateToUi(taskText),
       continueTaskText,
       agentId,
       resume,
@@ -481,7 +490,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formName = ''
     formEnabled = true
     form = defaultScheduleForm()
-    formTaskText = DEFAULT_TRIGGER_TASK_TEMPLATE
+    formTaskText = ''
     formContinueTaskText = ''
     formAgentId = `a:${$effectiveDefaultAgentId ?? executorAgents[0]?.id ?? ''}`
     formWorkDir = ''
@@ -518,8 +527,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formSourceKind = source.kind
     formCollectorEnabled = collector !== null
     form = scheduleCronToForm(source.kind === 'schedule' ? source.cron : s.cron)
-    formTaskText =
-      s.taskText.trim() === '' ? DEFAULT_TRIGGER_TASK_TEMPLATE : s.taskText
+    formTaskText = triggerTaskTemplateToUi(s.taskText)
     formContinueTaskText = s.continueTaskText ?? ''
     formAgentId = `${s.executorType === 'workflow' ? 'w:' : 'a:'}${s.executorId}`
     formWorkDir = s.workDir ?? ''
@@ -977,15 +985,19 @@ import type { WebTextId } from '@agentdeck/i18n'
               <span class="sched-title ellipsis">{s.name}</span>
               <span class="list-row-sub sched-sub">
                 <span class="badge">{$t(triggerSourceDefinition(s.sourceKind).labelKey)}</span>
-                <span class="sched-cron">{s.humanCron}</span>
+                <span class="sched-cron ellipsis">{s.humanCron}</span>
                 {#if s.enabled && s.nextRunAt !== null}
-                  <span class="sched-next">{$t('schedules.next')} {relativeTime(s.nextRunAt, Date.now())}</span>
+                  <span class="sched-next ellipsis"
+                    >{$t('schedules.next')} {relativeTime(s.nextRunAt, Date.now())}</span
+                  >
                 {:else if !s.enabled}
-                  <span class="faint">{$t('schedules.disabled')}</span>
+                  <span class="faint ellipsis">{$t('schedules.disabled')}</span>
                 {/if}
                 {#if s.lastTriggerAt !== null && s.records.length > 0}
-                  <span class="sched-last">
-                    {$t('schedules.last')} {relativeTime(s.lastTriggerAt, Date.now())}
+                  <span class="sched-last list-row-sub-group">
+                    <span class="ellipsis"
+                      >{$t('schedules.last')} {relativeTime(s.lastTriggerAt, Date.now())}</span
+                    >
                     {#if s.records[0]!.status !== 'triggered'}
                       <span class="badge {recordBadgeClass(s.records[0]!.status)}">
                         {$t(recordStatusKey(s.records[0]!.status))}
@@ -1322,8 +1334,12 @@ import type { WebTextId } from '@agentdeck/i18n'
           {#if formSourceKind === 'schedule' && formCollectorEnabled}
             <div class="pair-field">
               <div class="field">
-                <label>{$t('schedules.scriptCommand')}</label>
+                <div class="field-head">
+                  <label for="sched-script-command">{$t('schedules.scriptCommand')}</label>
+                  <p class="hint">{$t('schedules.scriptCommandHint')}</p>
+                </div>
                 <input
+                  id="sched-script-command"
                   type="text"
                   bind:value={formScriptCommand}
                   placeholder={$t('schedules.scriptCommandPlaceholder')}
@@ -1332,8 +1348,12 @@ import type { WebTextId } from '@agentdeck/i18n'
                 />
               </div>
               <div class="field">
-                <label>{$t('schedules.scriptCwd')}</label>
+                <div class="field-head">
+                  <label for="sched-script-cwd">{$t('schedules.scriptCwd')}</label>
+                  <p class="hint">{$t('schedules.scriptCwdHint')}</p>
+                </div>
                 <input
+                  id="sched-script-cwd"
                   type="text"
                   bind:value={formScriptCwd}
                   placeholder={$t('schedules.scriptCwdPlaceholder')}
@@ -1344,23 +1364,38 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
             <div class="pair-field">
               <div class="field">
-                <label>{$t('schedules.scriptArgs')}</label>
+                <div class="field-head">
+                  <label for="sched-script-args">{$t('schedules.scriptArgs')}</label>
+                  <p class="hint">{$t('schedules.scriptArgsHint')}</p>
+                </div>
                 <textarea
+                  id="sched-script-args"
                   rows="3"
                   bind:value={formScriptArgs}
                   placeholder={$t('schedules.scriptArgsPlaceholder')}
                 ></textarea>
               </div>
               <div class="field">
-                <label>{$t('schedules.scriptTimeoutMs')}</label>
-                <input type="number" min="1000" bind:value={formScriptTimeoutMs} />
+                <div class="field-head">
+                  <label for="sched-script-timeout">{$t('schedules.scriptTimeoutMs')}</label>
+                  <p class="hint">{$t('schedules.scriptTimeoutHint')}</p>
+                </div>
+                <input
+                  id="sched-script-timeout"
+                  type="number"
+                  min="1000"
+                  bind:value={formScriptTimeoutMs}
+                />
               </div>
             </div>
           {/if}
 
           {#if formSourceKind === 'directory'}
           <div class="field">
-            <label for="sched-directory-root">{$t('schedules.directoryRoot')}</label>
+            <div class="field-head">
+              <label for="sched-directory-root">{$t('schedules.directoryRoot')}</label>
+              <p class="hint">{$t('schedules.directoryRootHint')}</p>
+            </div>
             <div class="field-row">
               <input
                 id="sched-directory-root"
@@ -1431,22 +1466,53 @@ import type { WebTextId } from '@agentdeck/i18n'
           {:else if formSourceKind === 'webhook'}
             <div class="pair-field">
               <div class="field">
-                <label>{$t('schedules.webhookEventHeader')}</label>
-                <input type="text" bind:value={formWebhookEventHeader} autocomplete="off" spellcheck="false" />
+                <div class="field-head">
+                  <label for="sched-webhook-event-header">{$t('schedules.webhookEventHeader')}</label>
+                  <p class="hint">{$t('schedules.webhookEventHeaderHint')}</p>
+                </div>
+                <input
+                  id="sched-webhook-event-header"
+                  type="text"
+                  bind:value={formWebhookEventHeader}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
               </div>
               <div class="field">
-                <label>{$t('schedules.webhookDeliveryHeader')}</label>
-                <input type="text" bind:value={formWebhookDeliveryHeader} autocomplete="off" spellcheck="false" />
+                <div class="field-head">
+                  <label for="sched-webhook-delivery-header">{$t('schedules.webhookDeliveryHeader')}</label>
+                  <p class="hint">{$t('schedules.webhookDeliveryHeaderHint')}</p>
+                </div>
+                <input
+                  id="sched-webhook-delivery-header"
+                  type="text"
+                  bind:value={formWebhookDeliveryHeader}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
               </div>
             </div>
             <div class="pair-field">
               <div class="field">
-                <label>{$t('schedules.webhookSignatureHeader')}</label>
-                <input type="text" bind:value={formWebhookSignatureHeader} autocomplete="off" spellcheck="false" />
+                <div class="field-head">
+                  <label for="sched-webhook-signature-header">{$t('schedules.webhookSignatureHeader')}</label>
+                  <p class="hint">{$t('schedules.webhookSignatureHeaderHint')}</p>
+                </div>
+                <input
+                  id="sched-webhook-signature-header"
+                  type="text"
+                  bind:value={formWebhookSignatureHeader}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
               </div>
               <div class="field">
-                <label>{$t('schedules.webhookSecretEnv')}</label>
+                <div class="field-head">
+                  <label for="sched-webhook-secret-env">{$t('schedules.webhookSecretEnv')}</label>
+                  <p class="hint">{$t('schedules.webhookSecretEnvHint')}</p>
+                </div>
                 <input
+                  id="sched-webhook-secret-env"
                   type="text"
                   bind:value={formWebhookSecretEnv}
                   placeholder={$t('schedules.webhookSecretPlaceholder')}
@@ -1457,7 +1523,10 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
           {#if editRow?.webhookUrl}
             <div class="field">
-              <label>{$t('schedules.webhookUrl')}</label>
+              <div class="field-head">
+                <label>{$t('schedules.webhookUrl')}</label>
+                <p class="hint">{$t('schedules.webhookUrlHint')}</p>
+              </div>
               <code>{editRow.webhookUrl}</code>
             </div>
           {/if}
@@ -1597,7 +1666,7 @@ import type { WebTextId } from '@agentdeck/i18n'
                 bind:value={formTaskText}
                 label={$t('schedules.taskLabel')}
                 vars={templateVars}
-                placeholder={$t('schedules.taskPlaceholder')}
+                placeholder={$t(taskPlaceholderKey)}
                 rows={6}
               />
             </div>
@@ -1623,8 +1692,11 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
           <!-- 交给谁：一个执行者（智能体或编排，二者平级）。 -->
           <div class="field">
-            <label>{$t('schedules.executorLabel')}</label>
-            <select bind:value={formAgentId}>
+            <div class="field-head">
+              <label for="sched-executor">{$t('schedules.executorLabel')}</label>
+              <p class="hint">{$t('schedules.executorHint')}</p>
+            </div>
+            <select id="sched-executor" bind:value={formAgentId}>
               <!-- ★★ D384 修正：两组都有分组名——只给编排加小字，读起来像"人是默认、编排是特例"，
                    而它们是平级的两种"交给谁"。 -->
               <optgroup label={$t('schedules.executorAgentGroup')}>
@@ -1868,11 +1940,6 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   .sched-next {
     color: var(--text-dim);
-  }
-  .sched-last {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
   }
   /* 启用开关（与设置抽屉同一形态） */
   :global(.switch) {

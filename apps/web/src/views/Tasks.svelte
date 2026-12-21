@@ -991,12 +991,12 @@
         <!-- 只显示标签**之外**的信息（`note`）：「待审查」后面再跟一句
              「等待审核」是重复，使用者点名要去掉的就是它。 -->
         {#if info.noteId}
-          <span class="faint fs-xs">{$t(info.noteId)}</span>
+          <span class="faint fs-xs ellipsis">{$t(info.noteId)}</span>
         {/if}
         <!-- ⚠️ 2026-11（D124）：这里原来是「返工 N 次」那枚标记。返工退场 ⇒
              不再有返工 run，"这个任务审了不止一轮"这件事也就不存在了。 -->
-        <span class="faint fs-xs">{agentName(issue.assignee?.id ?? null)}</span>
-        <span class="faint fs-xs" title={absoluteTime(issue.updatedAt)}>{relativeTime(issue.updatedAt, now)}</span>
+        <span class="faint fs-xs ellipsis">{agentName(issue.assignee?.id ?? null)}</span>
+        <span class="faint fs-xs ellipsis" title={absoluteTime(issue.updatedAt)}>{relativeTime(issue.updatedAt, now)}</span>
         <!-- ★ D289：短 id（点一下复制完整 id）——使用者要能"说一个任务"给我分析 -->
         <EntityId id={issue.id} />
       </span>

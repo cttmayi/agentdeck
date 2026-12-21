@@ -40,6 +40,7 @@
 
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
+import { resolvePathInput } from './path-input.ts'
 import { ulid } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
 import type { Attachment, ChatTurn, QuotedConversation } from '@agentdeck/protocol'
@@ -239,8 +240,8 @@ export async function writeAttachment(input: {
     }
   }
 
-  const dir = resolve(workDir, FILES_DIR)
-  const root = resolve(workDir)
+  const dir = resolvePathInput(FILES_DIR, { base: workDir })
+  const root = resolvePathInput(workDir)
   if (!dir.startsWith(`${root}${sep}`)) {
     return { ok: false, code: 'unsafe_target', error: `落点跑出了工作目录：${FILES_DIR}` }
   }

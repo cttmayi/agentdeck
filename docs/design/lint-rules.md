@@ -134,6 +134,32 @@ el.dataset['data-enhanced']                // ❌ 实际是 data-data-enhanced
 （`ui-style.md` 那条"白名单只会变长"）。所以只钉纪律明说的那一块，其余留给 review。
 `tools/` 不受第 2 条约束（探针在 Windows 上要自己收 Chrome），它不是产品代码。
 
+### `agentdeck/path-input-boundary` —— 外部路径输入只能经 `path-input.ts` 解释
+
+**拦的是什么**：请求、配置、CLI 和文件内容里的路径，被各个入口各自判断绝对性、展开 `~`
+或处理 Windows 盘符前缀。同一条链已经坏过四次：D482（`scripts\\tts.py`）、D484（`C:\\…`
+全路径）、D506（另一入口把 `~` 当相对路径）、D545（`/C:/…`、`\\C:\\…` 进入
+`win32.resolve()` 后拼成 `D:\\C:\\…`）。根因不是某处漏了一个 `replace`，而是“什么是
+绝对路径、`~` 去哪、盘符怎么归一”没有单一所有者。
+
+**架构先行**：`apps/daemon/src/path-input.ts` 统一定义
+`normalizePathInput()`、`normalizeUserPathInput()`、`expandHomePathInput()`、
+`isAbsolutePathInput()`、`resolvePathInput()`，并可注入平台供非 Windows 主机测试。
+daemon 的外部路径入口都先经过它；目录 containment 一类内部运算仍可继续使用
+`node:path`，不需要为了遵守规则把内部字符串也改道。
+
+**静态规则**只扫 `apps/daemon/src/**/*.ts`（统一入口自身与测试除外）：
+
+- 原始外部路径表达式直接进入从 `node:path` 导入的 `resolve()` / `isAbsolute()`（含
+  `import path from 'node:path'`、`import * as path from 'node:path'`）就报错；
+- 在别处复制 `~` 展开或 Windows 盘符前缀正则就报错；
+- 已经由统一入口产生的结果、以及 `resolve(base, rel)` 这类内部运算不报错；
+- 报错直接点名 `apps/daemon/src/path-input.ts` 和对应替代函数，不依赖逐行白名单。
+
+**验证**：`tests/path-input-boundary.test.ts` 用 D482/D484/D506/D545 的真实旧形状证明规则
+会红，并钉住统一入口与内部 `resolve` 不误报；`apps/daemon/src/path-input.test.ts` 钉住
+Windows 盘符、`~` 与 POSIX 行为。历史豁免没有总开关——统一入口是允许重复解释的唯一位置。
+
 ### `agentdeck/portable-command` —— scripts 的外部命令必须走跨平台入口
 
 挡的是"macOS 上一切正常、Windows 上才失败"的子进程调用：Windows 的 `pnpm` / `npm` 和
@@ -426,6 +452,39 @@ daemon 每次重启都会把所有历史终态标成未读。修复 `d7f0b85d` �
 这条规则没有页面级豁免：页面确实需要新的网络形态时，把入口加到领域模块并让页面调用它，
 不要让单个组件重新持有一份可写 HTTP。`tests/web-command-boundary.test.ts` 用历史误写法
 证明规则会报错，也证明 `readApi` 与领域模块仍能工作。
+
+### `agentdeck/list-row-sub` —— 列表副行必须声明固定块、截断文字或复合分组
+
+这不是一次样式遗漏。D142 把六个列表页的副行收成共享 `.list-row-sub` 时，为了允许
+省略号，给所有直接子项写了 `min-width: 0`；D190 又把“要截断的长文字”统一成
+`.ellipsis`。两次都只规定了成功写法，没有机器检查谁必须截断、谁不能被压窄。结果是
+页面继续各写一半：Workflows 复制过 `.wf-sub > * { min-width: 0 }`，Schedules 的
+“最近时间 + 状态”又自建了 inline-flex。列表栏拉到 240px 时，徽标跟着长 cron、路径
+或时间一起收缩，徽标里的文字却仍按原宽绘制，直接盖到后面的元信息上——这是同一类
+错误第三次出现（D142 → D190 → D546）。
+
+- **结构层**：`packages/ui/src/styles/app.css` 是唯一所有者。`.list-row-sub` 负责
+  flex、基线对齐和单行裁切；`.badge`、`.entity-id`、`.list-row-sub-fixed` 固定不收缩；
+  长文字用 `.ellipsis`；多个必须一起排的短项用 `.list-row-sub-group` 包住，外层可收缩，
+  内部文字继续走同一契约。页面只保留这一页多出来的形状。
+- **模板层**：`tools/lint/rules/list-row-sub.mjs`（ESLint 规则）递归检查每个
+  `.list-row-sub`、条件分支和 `.list-row-sub-group` 的直接内容。裸文字、未分类的元素都
+  会报错，并直接给出 `.ellipsis` / `.list-row-sub-fixed` / `.list-row-sub-group` 的替代
+  写法；徽标与 `EntityId` 自动识别为固定块。
+- **共享 CSS / 局部覆盖层**：`tools/lint/checks/list-row-sub.mjs` 随 `pnpm run lint`
+  锁定 `app.css` 的完整契约，并禁止组件局部把 `.badge`、`.entity-id`、
+  `.list-row-sub-fixed` 或 `.list-row-sub-group` 的弹性几何改回去。
+- **红绿测试**：`tests/list-row-sub-guard.test.ts` 用 Schedules 的长 cron / 时间 /
+  状态组、Chat 的裸文字、Agents 的未分类元信息块和旧共享 CSS 做红检；合法组合与当前
+  `app.css` 做绿检。规则若失效会先咬住这些真实历史形状，而不是只验证自己造的新夹具。
+- **真实浏览器层**：`schedules.narrowSubItems` 在 240px 列表栏里造长 Webhook 与定时
+  触发器，量子项不越界、不重叠、徽标不收缩、被截断文字确实是 `overflow: hidden` +
+  `text-overflow: ellipsis`。
+
+CSS 无法知道任意 Svelte 子元素的语义（该截断还是必须保原宽），静态语法也无法证明最终
+像素不重叠；所以这里同时保留模板契约、共享 CSS 锁和真实浏览器几何判据。新增副行项
+时不要另写局部 flex 或 `min-width`，按报错选择 `.ellipsis`、`.list-row-sub-fixed` 或
+`.list-row-sub-group`。
 
 ## 4. 加一条新规则的清单
 

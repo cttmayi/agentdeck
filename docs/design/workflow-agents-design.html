@@ -1627,6 +1627,23 @@ hr {
   min-width: 0;
 }
 
+/* 徽标、短 id 与整块固定元信息不能跟着长文字一起缩：盒子被压窄后，
+   文字仍从原宽度画出去，会叠到后面的元信息上。长文本自己挂 `.ellipsis`。 */
+.list-row-sub .badge,
+.list-row-sub .entity-id,
+.list-row-sub > .list-row-sub-fixed {
+  flex-shrink: 0;
+}
+
+/* 副行里的复合元信息（例如「最近时间 + 状态徽标」）共用这一层：
+   容器可以收缩，内部的长文字走 `.ellipsis`，徽标仍由上面的规则保持原宽。 */
+.list-row-sub > .list-row-sub-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
 /* ★ 2026-11（D141）：**行与行之间的发丝线**——不 hover、不选中时也看得见分界。
    改之前靠 `.list-stack` 的 4px 空隙分段，而空隙在静止状态什么也读不出来
    （使用者："列表的内容只有选中才有框，没选择的时候，看不清楚分界"）。
