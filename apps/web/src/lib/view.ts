@@ -1,6 +1,10 @@
 import { writable } from 'svelte/store'
 import type { WebTextId } from '@agentdeck/i18n'
 import {
+  setPlatformManagerDraftIntent,
+  type PlatformDesignTarget,
+} from './platform-manager.ts'
+import {
   CREATE_HASH,
   LEGACY_WORKFLOW_RUN_RE,
   VIEWS,
@@ -130,15 +134,8 @@ export const wfAgent = writable<{ workflowId: string; agentId: string } | null>(
 /*
  * 一次性意图（"切到某一页并选中 / 展开那一条"）搬去了 `focus-intent.ts`（2026-11，D330）：
  * 这个文件一被 import 就会读 `location.hash`，而那条意图是纯状态——单独一份才测得了。
+ * 平台管理者的入口意图也放在 `platform-manager.ts`：那里不读地址，测试可以直接钉住。
  */
-
-/**
- * ★ D324：`'drafter'`（技能生成者）与另外两个生成者并列——三条入口都靠**聊天**问清楚再产出，
- * 只是产物不同（岗位卡 / 编排代码 / 技能）。
- */
-export const pickChatAgentIntent = writable<
-  'workflow-maker' | 'drafter' | 'agent-maker' | null
->(null)
 
 /** 读地址 → 写 store。地址是唯一出处，store 只是它的投影。 */
 function syncRoute(): void {
@@ -173,6 +170,11 @@ export function go(next: ViewName): void {
   syncRoute()
 }
 
+export function openPlatformManager(target: PlatformDesignTarget | null = null): void {
+  setPlatformManagerDraftIntent(target)
+  go('chat')
+}
+
 /**
  * 进「建任务」那一栏（`#/tasks/new`）。
  *
@@ -204,7 +206,7 @@ export function goSchedEdit(id: string): void {
 /*
  * ⚠️ D333：这里原来是 `goCrystallize(runId)`——"进沉淀页并选中一条"（`#/crystallize/<runId>`）。
  *   沉淀页退场 ⇒ 用一个"跳到一个不存在的页"的函数毫无意义，删掉。聊天页/任务页那两颗
- *   「沉淀技能」入口也一起删了，它们的替代是技能页的「AI 生成…」（`pickChatAgentIntent`）。
+ *   「沉淀技能」入口也一起删了，它们的替代是各页的「AI 生成…」（`openPlatformManager`）。
  */
 
 /** 任务详情里选中的任务；null = 显示列表/看板。 */

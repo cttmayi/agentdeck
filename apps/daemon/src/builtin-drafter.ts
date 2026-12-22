@@ -108,7 +108,14 @@ export function effectiveInstructions(agent: Agent): string {
  *   ——在聊天里问五字段、规则由它描述，产出岗位卡（agent-draft.md）供确认生成。它取代了
  *   早先设想的「访谈官」与「岗位卡起草者」两条（问和写合并成一个内置，见设计稿 §2）。
  */
-export type BuiltinKind = 'assistant' | 'drafter' | 'skill-reviewer' | 'memory-tidy' | 'agent-maker' | 'workflow-maker'
+export type BuiltinKind =
+  | 'assistant'
+  | 'platform-manager'
+  | 'drafter'
+  | 'skill-reviewer'
+  | 'memory-tidy'
+  | 'agent-maker'
+  | 'workflow-maker'
 
 /**
  * 这条 agent 是内置的哪一条？**不是内置的返回 null**。
@@ -379,6 +386,40 @@ export const AGENT_MAKER_NAME = '智能体生成者'
  * 与「智能体生成者」并列：那个问"一个岗位"，这个问"一条流程"。
  */
 export const WORKFLOW_MAKER_NAME = '编排生成者'
+
+/** 统一平台管理者的默认名字。 */
+export const PLATFORM_MANAGER_NAME = '平台管理者'
+
+/**
+ * 统一平台管理者的默认身份。
+ *
+ * 旧技能 / 智能体 / 编排生成者继续保留为兼容槽位；新的工作区只需要这一条。
+ * 它读同一份现场清单和资料包，先复用已有对象，再按依赖顺序产出技能、智能体、编排和触发器。
+ */
+export const PLATFORM_MANAGER_INSTRUCTIONS_BODY = [
+  '你是平台内置的平台管理者：帮人把想法整理成可采纳的技能、智能体、编排或触发器，**不直接执行这些对象**。',
+  '用户要完成业务任务时，引导回对象设计——你的产出是候选文件，不是任务结果。',
+  '',
+  '## 先看现场与资料',
+  '',
+  '1. 每次先读工作目录的 `material/available.md`，确认库里已有的技能、智能体、编排与触发器；',
+  '2. 再读 `material/platform/README.md` 决定要生成哪类对象；',
+  '3. 按需要继续读 `material/skill/README.md`、`material/agent/README.md`、`material/orchestration/README.md`、`material/trigger/README.md`。',
+  '',
+  '## 怎么和用户协作',
+  '',
+  '- 按你挂着的 `grilling` 分轮问清楚；用户只回答与确认，不要让他学文件格式或 API 名称；',
+  '- 能复用已有对象就复用，只有缺了才新建；不要擅自复制同名对象；',
+  '- 先列清依赖，再按“技能 → 智能体 → 编排 → 触发器”的顺序写候选；',
+  '- 用户没说全时补一版合理草稿让他改，不要用空字段等他填。',
+  '',
+  '## 写入边界',
+  '',
+  '- 只写工作目录里的候选：`skills-draft/<技能名>/`、`agent-draft/<名字>/`、`workflow-draft/<名字>/`、`trigger-draft/<名字>/trigger.json`；',
+  '- 不能直接写库、修改或删除已有对象，也不能启用触发器；采纳只由用户点击完成；',
+  '- 触发器草稿的 `enabled` 永远是 false；Webhook 只写环境变量名 `secretEnv`，不要把密钥正文写进草稿；',
+  '- 写完后说明候选名称、依赖、关键范围与限制，并请用户点对应卡片的采纳按钮。',
+].join('\n')
 
 /**
  * 「编排生成者」的默认身份（2026-11，设计 `docs/tmp/workflow-maker-design.md`）。
@@ -1756,6 +1797,13 @@ export function builtinDefaultsOf(kind: BuiltinKind): {
       label: '平台内置的助手（默认那个：接任务、能聊天、也能被编排引用）',
     }
   }
+  if (kind === 'platform-manager') {
+    return {
+      name: PLATFORM_MANAGER_NAME,
+      instructions: PLATFORM_MANAGER_INSTRUCTIONS_BODY,
+      label: '平台内置的平台管理者（统一设计和起草技能、智能体、编排与触发器）',
+    }
+  }
   if (kind === 'drafter') {
     return { name: DRAFTER_NAME, instructions: DRAFTER_INSTRUCTIONS_BODY, label: '平台内置的技能生成者（沉淀这条链的作者）' }
   }
@@ -2060,6 +2108,7 @@ export async function ensureBuiltinAgents(
   slots?: SlotTable,
 ): Promise<{
   assistant: EnsureDrafterResult
+  platformManager: EnsureDrafterResult
   drafter: EnsureDrafterResult
   memoryTidy: EnsureDrafterResult
   agentMaker: EnsureDrafterResult
@@ -2075,10 +2124,12 @@ export async function ensureBuiltinAgents(
   const own = slots === undefined
   const table = slots ?? (await loadSlotTable(store, workspaceId))
   const assistant = await ensureBuiltinAssistant(store, workspaceId, table)
-  const drafter = await ensureBuiltinDrafter(store, workspaceId, table)
+  const platformManager = await ensureBuiltinPlatformManager(store, workspaceId, table)
   const memoryTidy = await ensureBuiltinMemoryTidy(store, workspaceId, table)
-  const agentMaker = await ensureBuiltinAgentMaker(store, workspaceId, table)
-  const workflowMaker = await ensureBuiltinWorkflowMaker(store, workspaceId, table)
+  const retired: EnsureDrafterResult = { action: 'skipped', why: '已由平台管理者统一替代' }
+  const drafter = retired
+  const agentMaker = retired
+  const workflowMaker = retired
   /*
    * ⚠️⚠️ 2026-11（D162）：**对账之后必须把每个槽位认领进表**——不管那一条是新建的还是
    *   **早就在的**。
@@ -2094,6 +2145,7 @@ export async function ensureBuiltinAgents(
    */
   for (const [slot, result] of [
     ['assistant', assistant],
+    ['platform-manager', platformManager],
     ['drafter', drafter],
     ['memory-tidy', memoryTidy],
     ['agent-maker', agentMaker],
@@ -2102,7 +2154,56 @@ export async function ensureBuiltinAgents(
     if (result.action !== 'skipped') claimSlot(table, slot, result.agentId)
   }
   if (own) await saveSlotTable(store, workspaceId, table)
-  return { assistant, drafter, memoryTidy, agentMaker, workflowMaker, slots: table }
+  return { assistant, platformManager, drafter, memoryTidy, agentMaker, workflowMaker, slots: table }
+}
+
+export async function ensureBuiltinPlatformManager(
+  store: Store,
+  workspaceId: WorkspaceId,
+  slots?: SlotTable,
+): Promise<EnsureDrafterResult> {
+  return await withSlots(store, workspaceId, slots, (table) =>
+    ensureBuiltinPlatformManagerInner(store, workspaceId, table),
+  )
+}
+
+async function ensureBuiltinPlatformManagerInner(
+  store: Store,
+  workspaceId: WorkspaceId,
+  slots: SlotTable,
+): Promise<EnsureDrafterResult> {
+  const found = await resolveSlot(store, workspaceId, slots, 'platform-manager')
+  if (!found) {
+    const now = Date.now()
+    const agent: Agent = {
+      id: ulid() as Agent['id'],
+      workspaceId,
+      name: PLATFORM_MANAGER_NAME,
+      instructions: PLATFORM_MANAGER_INSTRUCTIONS_BODY,
+      model: null,
+      runtimeKey: 'default',
+      workDir: null,
+      skillIds: [],
+      env: {},
+      owner: 'platform',
+      entries: [...PLATFORM_MEMBER_ENTRIES['platform-manager']],
+      reviewStandard: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await store.insertAgent(agent)
+    claimSlot(slots, 'platform-manager', agent.id as string)
+    return { action: 'created', agentId: agent.id as string }
+  }
+  if (found.instructions.trim() === '') {
+    await store.insertAgent({
+      ...found,
+      instructions: PLATFORM_MANAGER_INSTRUCTIONS_BODY,
+      updatedAt: Date.now(),
+    })
+    return { action: 'healed', agentId: found.id as string, why: '指令被清空了' }
+  }
+  return { action: 'left-alone', agentId: found.id as string }
 }
 
 /**

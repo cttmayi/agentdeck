@@ -197,15 +197,15 @@ describe('智能体生成者（agent-maker）的对账（2026-11 设计定稿 §
     })
   })
 
-  test('★ 全量对账**四件套**都建出来（ensureBuiltinAgents 的返回形状）', async () => {
+  test('★ 全量对账建出默认三条，旧生成器槽位保持空（ensureBuiltinAgents 的返回形状）', async () => {
     await withStore(async (store) => {
       const result = await ensureBuiltinAgents(store, WS)
-      assert.equal(result.drafter.action, 'created')
+      assert.equal(result.assistant.action, 'created')
+      assert.equal(result.platformManager.action, 'created')
       assert.equal(result.memoryTidy.action, 'created')
-      assert.equal(result.agentMaker.action, 'created')
-      // ★ 2026-11（D144）：这一条原来叫"三件套"——D135 加了「编排生成者」之后没跟上，
-      //   于是"新内置有没有被建出来"这件事没人守。
-      assert.equal(result.workflowMaker.action, 'created')
+      assert.equal(result.drafter.action, 'skipped')
+      assert.equal(result.agentMaker.action, 'skipped')
+      assert.equal(result.workflowMaker.action, 'skipped')
       const all = await store.listAgents(WS)
       /*
        * ★ 2026-11（D154）：认人走槽位表（记录上不再有岗位字段）。`all` 仍拿来看
@@ -213,14 +213,12 @@ describe('智能体生成者（agent-maker）的对账（2026-11 设计定稿 §
        */
       for (const [slot, label] of [
         ['assistant', '助手'],
-        ['drafter', '起草者'],
+        ['platform-manager', '平台管理者'],
         ['memory-tidy', '记忆整理者'],
-        ['agent-maker', '智能体生成者'],
-        ['workflow-maker', '编排生成者'],
       ] as const) {
         assert.ok(await platformMemberOf(store, WS, slot), `${label}要在`)
       }
-      assert.equal(all.filter((a) => a.owner === 'platform').length, 5, '平台上正好五条（D161 含助手）')
+      assert.equal(all.filter((a) => a.owner === 'platform').length, 3, '平台上正好三条（含助手）')
     })
   })
 
@@ -241,6 +239,7 @@ describe('智能体生成者（agent-maker）的对账（2026-11 设计定稿 §
        */
       const perMember = {
         assistant: result.assistant,
+        platformManager: result.platformManager,
         drafter: result.drafter,
         memoryTidy: result.memoryTidy,
         agentMaker: result.agentMaker,
@@ -408,7 +407,7 @@ describe('接口层：内置条目各按各的岗位回答（审核者已下线�
    * ⚠️ 2026-11（D160）：「恢复成默认值」那条接口整条删掉了（使用者定）⇒ 依赖它的用例
    *   一并删除。这类"坏记录"现在由**启动对账**接手（半内置按用户记录处理并点名）。
    */
-  test('★★★ 已下线的内置审核者**可以删**；起草者仍然铁律不可删', async () => {
+  test('★★★ 已下线的内置审核者**可以删**；平台管理者仍然铁律不可删', async () => {
     // ★ 分批第 192 批（使用者：「审核者（内置）是否已经没有用了」）。
     //   实测它当时是**走不掉的一行**：内置 ⇒ 只读（改不了）、`skill-reviewer` ⇒ 没有默认值
     //   （恢复 409）、内置 ⇒ 删不了（400），而 409 那句文案还写着"可以在智能体页删掉"。
@@ -416,14 +415,14 @@ describe('接口层：内置条目各按各的岗位回答（审核者已下线�
     const seeded = await seedLegacyReviewer()
     await withDaemon(seeded.dir, async (url) => {
       // ★ 2026-11（D154）：接口算好发下 `slot`，按它认人（记录上不再有 builtinKind）
-      const drafter = (await agentsOf(url)).find((a) => a.slot === 'drafter')!
-      const refused = await fetch(`${url}/api/agents/${drafter.id}`, { method: 'DELETE' })
+      const manager = (await agentsOf(url)).find((a) => a.slot === 'platform-manager')!
+      const refused = await fetch(`${url}/api/agents/${manager.id}`, { method: 'DELETE' })
       const refusedText = await refused.text()
       assert.equal(refused.status, 400, refusedText)
       assert.equal(
         (JSON.parse(refusedText) as { code?: string }).code,
         'builtin_agent_not_deletable',
-        '起草者必须仍然不可删（沉淀这条路永远要有它）',
+        '平台管理者必须仍然不可删（平台统一生成入口需要它）',
       )
 
       const ok = await fetch(`${url}/api/agents/${seeded.id}`, { method: 'DELETE' })
@@ -433,8 +432,8 @@ describe('接口层：内置条目各按各的岗位回答（审核者已下线�
         !(await agentsOf(url)).some((a) => a.id === seeded.id),
         '删掉之后列表里不该再有它',
       )
-      // 起草者还在（删一条不能顺手影响另一条内置）
-      assert.ok((await agentsOf(url)).some((a) => a.slot === 'drafter'))
+      // 平台管理者还在（删一条不能顺手影响另一条内置）
+      assert.ok((await agentsOf(url)).some((a) => a.slot === 'platform-manager'))
     })
   })
 

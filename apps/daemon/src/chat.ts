@@ -204,6 +204,8 @@ export async function submitChatTurn(
      * 落盘发生在 attach 那一刻（`POST …/attachments`），这里只把路径带到投递层。
      */
     attachments?: readonly Attachment[]
+    /** 现场清单需要读取已有编排与触发器；daemon 路由会传入。 */
+    dataDir?: string
     log?: { info?: (message: string) => void; warn?: (message: string) => void }
   },
 ): Promise<ChatTurnOutcome> {
@@ -252,7 +254,13 @@ export async function submitChatTurn(
    * 失败只告警：清单是辅助，缺了最多让它多问一句，对话必须照常能说。
    */
   if (wantsAvailable) {
-    await writeAvailabilityMaterial({ workDir: dir, store, workspaceId: conversation.workspaceId, now })
+    await writeAvailabilityMaterial({
+      workDir: dir,
+      store,
+      workspaceId: conversation.workspaceId,
+      ...(opts?.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
+      now,
+    })
       .then((summary) => log?.info?.(summarizeAvailable(summary)))
       .catch((err: unknown) => {
         log?.warn?.(

@@ -9,6 +9,7 @@ import {
   type AdoptRequest,
 } from './adopt.ts'
 import { agents, skills } from './stores.ts'
+import { scheduleList } from './schedules.ts'
 import { workflowList as workflows } from './workflows.ts'
 
 /*
@@ -181,6 +182,14 @@ describe('★ 写动作成功后的列表重拉（operations-discipline §8.6）
       postBody: { skill: { id: 'S-NEW' } },
       newId: 'S-NEW',
       read: () => get(skills),
+    },
+    {
+      endpoint: 'trigger-adopt',
+      getPath: '/api/triggers',
+      payload: { items: [{ id: 'T-NEW', name: '新触发器' }] },
+      postBody: { schedule: { id: 'T-NEW' } },
+      newId: 'T-NEW',
+      read: () => get(scheduleList).data,
     },
   ]
 

@@ -159,6 +159,7 @@ export function parseUserEntries(
  * 见 `PLATFORM_MEMBER_ENTRIES` 下面那句。
  */
 export const PLATFORM_MEMBER_PLAIN_ENTRIES: Record<BuiltinKind, readonly MemberEntry[]> = {
+  'platform-manager': ['chat'],
   /*
    * ★ D324：**技能生成者也接了 `chat`**。从前它是空的（它只在沉淀那条链上被平台叫起，
    *   使用者没有入口找它）；现在技能页「AI 生成…」把人和它一起送到聊天页，
@@ -203,6 +204,7 @@ function memberEntries(kind: BuiltinKind): readonly MemberEntry[] {
  */
 export const PLATFORM_MEMBER_ENTRIES: Record<BuiltinKind, readonly MemberEntry[]> = {
   assistant: memberEntries('assistant'),
+  'platform-manager': memberEntries('platform-manager'),
   drafter: memberEntries('drafter'),
   'memory-tidy': memberEntries('memory-tidy'),
   'agent-maker': memberEntries('agent-maker'),

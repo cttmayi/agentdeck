@@ -52,10 +52,7 @@ export const skillsText = {
    *   那页自己的标题与页签词条在 `install.ts`（`install.title` / `tabSkills` /
    *   `tabAgents`）。
    */
-  /**
-   * ★★ D324：技能页的「AI 生成…」——与编排页那颗同一个规格：把人送到聊天页，
-   * 执行者选中**技能生成者**，由它问清楚再写候选。
-   */
+  // 技能、智能体、编排、触发器四页共用平台管理者入口；目标由调用方传入。
   'skills.aiDraftAction': { zh: 'AI 生成…', en: 'Generate with AI' },
   /*
    * ⚠️ 这里原来有 `skills.dirHint`（「目录」那一节的说明）——D264 起展开行**直接就是目录树**，

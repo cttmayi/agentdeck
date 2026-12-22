@@ -26,11 +26,12 @@ describe('一次性意图：读一次就清', () => {
   })
 
   test('★ 另一页来读：拿不到 id，也**不清掉**（否则那一页还没挂载，它的定位就静默丢了）', () => {
-    setFocusIntent('workflows', 'W1')
+    setFocusIntent('triggers', 'T1')
     assert.equal(takeFocusIntent('agents'), null)
     assert.equal(takeFocusIntent('skills'), null)
     // 还是那一份，目标页来了照样读得到
-    assert.equal(takeFocusIntent('workflows'), 'W1')
+    assert.equal(takeFocusIntent('workflows'), null)
+    assert.equal(takeFocusIntent('triggers'), 'T1')
   })
 
   test('再写一次覆盖旧的（一格就是一份意图，人一次只从一处跳过来）', () => {

@@ -28,7 +28,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** 资料包（与 `docs/material/` 下的目录同名）。 */
-export type MaterialPack = 'orchestration' | 'agent' | 'skill'
+export type MaterialPack = 'platform' | 'orchestration' | 'agent' | 'skill' | 'trigger'
 
 /** 工作目录里资料根的名字（`<工作目录>/material`）。 */
 export const MATERIAL_DIR = 'material'
@@ -38,9 +38,11 @@ const BUNDLED_ROOT = fileURLToPath(new URL('../catalog/material/', import.meta.u
 
 /** 这一包当前的身份模板（写进 `material/README.md` 的索引行，人一眼看得出"这次做哪一类"）。 */
 const PACK_LABEL: Record<MaterialPack, string> = {
+  platform: '平台总览（给「平台管理者」）',
   orchestration: '编排写法（给「编排生成者」）',
   agent: '智能体写法（给「智能体生成者」）',
   skill: '技能写法（给「技能生成者」）',
+  trigger: '触发器写法（给「平台管理者」）',
 }
 
 export interface SeedMaterialOptions {
@@ -155,6 +157,9 @@ async function readVersion(path: string): Promise<string> {
  * ⚠️ 返回空数组 = 这个 agent 不是生成者，**什么都不写**（普通对话的工作目录不该多出 `material/`）。
  */
 export function materialPackForSlot(slot: string | null | undefined): MaterialPack[] {
+  if (slot === 'platform-manager') {
+    return ['platform', 'skill', 'agent', 'orchestration', 'trigger']
+  }
   if (slot === 'workflow-maker') return ['orchestration', 'agent', 'skill']
   if (slot === 'agent-maker') return ['agent', 'skill']
   // ★ D324：聊天里造技能同样要读 skill 那包资料（骨架与入库前定检都在里面）

@@ -23,8 +23,8 @@ import { ensureBuiltinAgents } from './builtin-drafter.ts'
 
 const SERVER_SRC = new URL('./server.ts', import.meta.url)
 
-describe('★ 动作注册表：四行，id 唯一，执行者都是平台成员', () => {
-  test('三个动作都在，id 不重复', () => {
+describe('★ 动作注册表：五行，id 唯一，执行者都是平台成员', () => {
+  test('五个动作都在，id 不重复', () => {
     /*
      * ⚠️ 2026-11（D155）：原来是五个——`agent-draft` 删了（**死接口**：没有任何代码产出
      *   那种 run；"写岗位卡"发生在普通聊天 run 里）。删掉它之后，两个生成者都只有
@@ -34,8 +34,10 @@ describe('★ 动作注册表：四行，id 唯一，执行者都是平台成员
      */
     assert.deepEqual(PLATFORM_ACTION_IDS, [
       'memory-tidy',
+      'skill-commit',
       'agent-commit',
       'workflow-commit',
+      'trigger-commit',
     ])
     assert.equal(new Set(PLATFORM_ACTION_IDS).size, PLATFORM_ACTION_IDS.length)
   })
@@ -133,7 +135,9 @@ describe('★★★ 表与代码两张皮：每一行声明的路由/路径都�
     const src = await readFile(SERVER_SRC, 'utf8')
     const agentMaker = await readFile(new URL('./agent-maker.ts', import.meta.url), 'utf8')
     const workflowMaker = await readFile(new URL('./workflow-maker.ts', import.meta.url), 'utf8')
-    const pool = src + agentMaker + workflowMaker
+    const skillMaker = await readFile(new URL('./skill-maker.ts', import.meta.url), 'utf8')
+    const triggerDraft = await readFile(new URL('./trigger-draft.ts', import.meta.url), 'utf8')
+    const pool = src + agentMaker + workflowMaker + skillMaker + triggerDraft
     for (const action of PLATFORM_ACTIONS) {
       const produce = action.produce
       if (produce === null) continue // 产出不是文件（"整理记忆"那条）

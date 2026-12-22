@@ -18,6 +18,8 @@ import { ulid } from '@agentdeck/protocol'
 import { AVAILABLE_FILE, summarizeAvailable, wantsAvailability, writeAvailabilityMaterial } from './material-available.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
 import { ensureBuiltinAgents } from './builtin-drafter.ts'
+import { saveSchedule, type Schedule } from './schedules.ts'
+import { saveWorkflow, type Workflow } from './workflows.ts'
 import { ensureTestWorkspace } from './testing/test-workspace.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -36,7 +38,7 @@ after(async () => {
 })
 
 describe('writeAvailabilityMaterial：这次的现场清单', () => {
-  test('★★★ 列出可用的人（不含平台成员）、技能名与说明，并单独点名不可引用的平台成员', async () => {
+  test('★★★ 列出可用的人、技能名与说明，并排除没有编排接入点的成员', async () => {
     await ensureBuiltinAgents(store, WS)
     const now = Date.now()
     // 一个普通执行者：可被编排引用
@@ -119,7 +121,65 @@ describe('writeAvailabilityMaterial：这次的现场清单', () => {
     assert.equal(typeof summarizeAvailable(summary), 'string')
   })
 
-  test('★ 哪个槽位要清单：只有生成者', () => {
+  test('★★ 列出当前工作区已有的编排和触发器，不混入其他工作区', async () => {
+    const now = Date.now()
+    const OTHER = wsId('ws-d273-other')
+    await ensureTestWorkspace(store, OTHER)
+    const workflow = (id: string, workspaceId: typeof WS, name: string): Workflow => ({
+      id,
+      workspaceId,
+      name,
+      code: 'await flow([], "{{task}}")',
+      source: 'manual',
+      templateKey: null,
+      inlineAgents: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+    const schedule = (
+      id: string,
+      workspaceId: typeof WS,
+      name: string,
+    ): Schedule => ({
+      id,
+      workspaceId,
+      name,
+      enabled: true,
+      cron: '0 * * * *',
+      executorType: 'agent',
+      executorId: 'assistant',
+      taskText: '巡检',
+      workDir: null,
+      resumeMode: 'fresh',
+      createdAt: now,
+      updatedAt: now,
+      triggerCount: 0,
+      lastRunId: null,
+      lastTriggerAt: null,
+      records: [],
+    })
+    await saveWorkflow(dir, workflow('wf-current', WS, '本区编排'))
+    await saveWorkflow(dir, workflow('wf-other', OTHER, '别区编排'))
+    await saveSchedule(dir, schedule('trig-current', WS, '本区触发器'))
+    await saveSchedule(dir, schedule('trig-other', OTHER, '别区触发器'))
+
+    const workDir = join(dir, 'chat-available-scope')
+    const summary = await writeAvailabilityMaterial({
+      workDir,
+      store,
+      workspaceId: WS,
+      dataDir: dir,
+      now,
+    })
+    const text = await readFile(join(workDir, MATERIAL_DIR, AVAILABLE_FILE), 'utf8')
+    assert.deepEqual(summary.workflows, ['本区编排'])
+    assert.deepEqual(summary.triggers, ['本区触发器'])
+    assert.ok(text.includes('本区编排') && text.includes('本区触发器'))
+    assert.ok(!text.includes('别区编排') && !text.includes('别区触发器'))
+  })
+
+  test('★ 哪个槽位要清单：平台管理者和兼容生成器', () => {
+    assert.equal(wantsAvailability('platform-manager'), true)
     assert.equal(wantsAvailability('workflow-maker'), true)
     assert.equal(wantsAvailability('agent-maker'), true)
     assert.equal(wantsAvailability('drafter'), false, '起草者的输入是素材，不是"库里有什么人"')

@@ -17,11 +17,16 @@
  */
 
 import { ApiError, api as realApi, type CandidateProblem } from './api.ts'
+import { loadSchedules } from './schedules.ts'
 import { loadAgents, loadSkills } from './stores.ts'
 import { loadWorkflows } from './workflows.ts'
 
-/** 共用这一段的三种入库端点（值就是路径最后那一段）。 */
-export type AdoptEndpoint = 'agent-adopt' | 'workflow-adopt' | 'skill-adopt'
+/** 共用这一段的入库端点（值就是路径最后那一段）。 */
+export type AdoptEndpoint =
+  | 'agent-adopt'
+  | 'workflow-adopt'
+  | 'skill-adopt'
+  | 'trigger-adopt'
 
 /** 调用的最小形状（测试注入假实现用；默认走真的 `api()`）。 */
 export type AdoptRequest = (
@@ -41,6 +46,7 @@ const RELOAD_AFTER_ADOPT: Record<AdoptEndpoint, () => Promise<unknown>> = {
   'agent-adopt': loadAgents,
   'workflow-adopt': loadWorkflows,
   'skill-adopt': loadSkills,
+  'trigger-adopt': loadSchedules,
 }
 
 export interface AdoptArgs {

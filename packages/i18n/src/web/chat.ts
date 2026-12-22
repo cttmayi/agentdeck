@@ -23,6 +23,33 @@ export const chatText = {
    *    删的时候探针也加了判据：三页栏头带里**都不许有 h2**（`skeleton.headsTitleless`）。
    */
   'chat.newConversation': { zh: '新建对话', en: 'New conversation' },
+  'chat.platformManager.entry': { zh: '平台管理者', en: 'Platform manager' },
+  'chat.platformManager.target': { zh: '正在设计：{target}', en: 'Designing: {target}' },
+  'chat.platformManager.targetUnset': { zh: '正在设计：任意对象', en: 'Designing: anything' },
+  'chat.platformManager.targetSkill': { zh: '技能', en: 'Skill' },
+  'chat.platformManager.targetAgent': { zh: '智能体', en: 'Agent' },
+  'chat.platformManager.targetWorkflow': { zh: '编排', en: 'Workflow' },
+  'chat.platformManager.targetTrigger': { zh: '触发器', en: 'Trigger' },
+  'chat.platformManager.placeholderAny': {
+    zh: '描述想生成的对象或要调整的流程…（Enter 发送，Shift+Enter 换行）',
+    en: 'Describe what to design or change… (Enter to send, Shift+Enter for a new line)',
+  },
+  'chat.platformManager.placeholderSkill': {
+    zh: '描述想生成的技能…（Enter 发送，Shift+Enter 换行）',
+    en: 'Describe the skill to generate… (Enter to send, Shift+Enter for a new line)',
+  },
+  'chat.platformManager.placeholderAgent': {
+    zh: '描述想生成的智能体…（Enter 发送，Shift+Enter 换行）',
+    en: 'Describe the agent to generate… (Enter to send, Shift+Enter for a new line)',
+  },
+  'chat.platformManager.placeholderWorkflow': {
+    zh: '描述想生成的编排…（Enter 发送，Shift+Enter 换行）',
+    en: 'Describe the workflow to generate… (Enter to send, Shift+Enter for a new line)',
+  },
+  'chat.platformManager.placeholderTrigger': {
+    zh: '描述想生成的触发器…（Enter 发送，Shift+Enter 换行）',
+    en: 'Describe the trigger to generate… (Enter to send, Shift+Enter for a new line)',
+  },
   /**
    * 栏头带（D63 加计数搜索、D64 去掉标题后）：与任务/智能体**完全同款**的
    * 「计数 + 搜索」。计数数的是**当前显示**的条数（过滤之后）。
@@ -858,4 +885,14 @@ export const chatText = {
   },
   'chat.agentAdopt': { zh: '生成智能体', en: 'Create agent' },
   'chat.agentAdopted': { zh: '已生成智能体「{name}」', en: 'Created agent “{name}”' },
+  'chat.trReadyTitle': { zh: '已生成触发器「{name}」', en: 'Trigger drafted: “{name}”' },
+  'chat.trBlockedTitle': { zh: '还不能采纳：「{name}」', en: 'Not adoptable yet: “{name}”' },
+  'chat.trMeta': {
+    zh: '{source} · {executor} · {behavior} · {workDir}',
+    en: '{source} · {executor} · {behavior} · {workDir}',
+  },
+  'chat.trSourceMissing': { zh: '来源无效', en: 'Invalid source' },
+  'chat.trExecutorMissing': { zh: '执行者未设置', en: 'Executor not set' },
+  'chat.trAdopt': { zh: '采纳触发器', en: 'Add trigger' },
+  'chat.trAdopted': { zh: '已采纳触发器「{name}」', en: 'Added “{name}” to triggers' },
 } as const satisfies TextCatalog

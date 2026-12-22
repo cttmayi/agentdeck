@@ -25,14 +25,15 @@ import { resolveLocalPath } from '@agentdeck/skill-source'
 import { agentSkillOwner } from '@agentdeck/domain'
 import type { Agent, Conversation, Skill } from '@agentdeck/protocol'
 import { loadInjectableSkills } from './agent-injectable-skills.ts'
-import { platformMemberOf } from './platform-slots.ts'
+import { platformMemberOf, type PlatformSlot } from './platform-slots.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
-import { DRAFTER_INSTRUCTIONS } from './builtin-drafter.ts'
+import { DRAFTER_INSTRUCTIONS, ensureBuiltinDrafter } from './builtin-drafter.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   BUILTIN_EXCLUSIVE_SKILLS,
   VENDORED_DRAFT_SKILL_NAMES,
   VENDORED_SKILLS,
+  alignBuiltinExclusiveSkills,
   pruneDanglingSkillRefs,
   retireLibraryVendoredDraftSkills,
   vendorSkillDir,
@@ -91,16 +92,22 @@ async function workspaceOf(store: DaemonHandle['store']) {
   return ws
 }
 
-async function drafterIdOf(store: DaemonHandle['store']): Promise<Agent['id']> {
+async function memberIdOf(
+  store: DaemonHandle['store'],
+  slot: PlatformSlot = 'platform-manager',
+): Promise<Agent['id']> {
   const ws = await workspaceOf(store)
-  const drafter = await platformMemberOf(store, ws.id, 'drafter')
-  assert.ok(drafter, '要有技能生成者')
-  return drafter.id as Agent['id']
+  const member = await platformMemberOf(store, ws.id, slot)
+  assert.ok(member, `要有内置成员 ${slot}`)
+  return member.id as Agent['id']
 }
 
-/** 技能生成者身上独有技能的名字（升序）。 */
-async function exclusiveNames(store: DaemonHandle['store']): Promise<string[]> {
-  const owner = agentSkillOwner(await drafterIdOf(store))
+/** 内置成员身上独有技能的名字（升序）；默认看平台管理者。 */
+async function exclusiveNames(
+  store: DaemonHandle['store'],
+  slot: PlatformSlot = 'platform-manager',
+): Promise<string[]> {
+  const owner = agentSkillOwner(await memberIdOf(store, slot))
   return (await store.listExclusiveSkills(owner)).map((s) => s.name).sort()
 }
 
@@ -130,27 +137,25 @@ describe('vendored 技能：内容读得出', () => {
   })
 })
 
-describe('D288：启动对账把它们写成技能生成者的独有技能', () => {
+describe('D288：启动对账把它们写成内置成员的独有技能', () => {
   test('★★★ 全新工作区：两份都在独有技能里（含支持文件），技能库里一条都没有', async () => {
     const d = await openDaemon()
     try {
       /*
-       * ⚠️ D334：这里原来比的是 `VENDORED_DRAFT_SKILL_NAMES`（"曾经作为库技能装过的那两份"）——
-       *   那是**退役名单**，只是因为当时"挂上去的恰好等于那份名单"才凑巧成立。起草者多了
-       *   `grilling` 之后两者不再相等 ⇒ 拿真正的唯一来源（`BUILTIN_EXCLUSIVE_SKILLS.drafter`）
-       *   去比，别再让一条退役名单兼职当"它现在挂什么"。
+       * 平台管理者是统一生成入口，默认只挂 skill-creator 与 grilling；
+       * 旧技能生成者的 distilly 仍保留在显式兼容槽位里，不进入新工作区。
        */
       assert.deepEqual(
         await exclusiveNames(d.daemon.store),
-        [...BUILTIN_EXCLUSIVE_SKILLS.drafter].sort(),
+        [...BUILTIN_EXCLUSIVE_SKILLS['platform-manager']].sort(),
       )
-      const owner = agentSkillOwner(await drafterIdOf(d.daemon.store))
-      const distilly = (await d.daemon.store.listExclusiveSkills(owner)).find(
-        (s) => s.name === 'distilly',
+      const owner = agentSkillOwner(await memberIdOf(d.daemon.store))
+      const skillCreator = (await d.daemon.store.listExclusiveSkills(owner)).find(
+        (s) => s.name === 'skill-creator',
       )!
       assert.ok(
-        Object.keys(distilly.files).length > 60,
-        `distilly 的支持文件要整份搬进来（现在 ${String(Object.keys(distilly.files).length)} 个）`,
+        Object.keys(skillCreator.files).length > 10,
+        `skill-creator 的支持文件要整份搬进来（现在 ${String(Object.keys(skillCreator.files).length)} 个）`,
       )
       const ws = await workspaceOf(d.daemon.store)
       const library = (await d.daemon.store.listSkills(ws.id)).map((s) => s.name)
@@ -183,7 +188,7 @@ describe('D288：启动对账把它们写成技能生成者的独有技能', () 
       // ⚠️ D334：同上——比唯一来源，不比退役名单
       assert.deepEqual(
         await exclusiveNames(second.store),
-        [...BUILTIN_EXCLUSIVE_SKILLS.drafter].sort(),
+        [...BUILTIN_EXCLUSIVE_SKILLS['platform-manager']].sort(),
       )
       assert.ok(
         !infos.some((m) => m.includes('独有技能已对齐')),
@@ -200,9 +205,9 @@ describe('D288：启动对账把它们写成技能生成者的独有技能', () 
     const d = await openDaemon()
     const { dataDir, workRoot } = d
     try {
-      const owner = agentSkillOwner(await drafterIdOf(d.daemon.store))
+      const owner = agentSkillOwner(await memberIdOf(d.daemon.store))
       // 模拟"目录被改过 / 停在上一个版本"
-      await d.daemon.store.writeExclusiveSkill(owner, 'distilly', '# 我手改过的版本\n', {
+      await d.daemon.store.writeExclusiveSkill(owner, 'skill-creator', '# 我手改过的版本\n', {
         '手写的.md': 'x',
       })
       await d.daemon.close()
@@ -220,7 +225,7 @@ describe('D288：启动对账把它们写成技能生成者的独有技能', () 
       })
       try {
         const after = (await again.store.listExclusiveSkills(owner)).find(
-          (s) => s.name === 'distilly',
+          (s) => s.name === 'skill-creator',
         )!
         assert.ok(after.body.length > 500, '正文要回到 vendor 那份')
         assert.ok(!('手写的.md' in after.files), '改出来的幽灵文件要被整份重写抹掉')
@@ -345,16 +350,16 @@ describe('D335：智能体页那行「N 个技能」说的是"真挂着的"', ()
    *   ① 服务端给的 `skillCount` = 库里还在的引用 + 独有技能（列表与详情同一口径）；
    *   ② 悬空引用在启动时被摘掉（`pruneDanglingSkillRefs`），所以那个数不会再被空气撑大。
    */
-  test('★★★ 技能生成者：列表与详情都报 3（三条独有技能），不是引用条数', async () => {
+  test('★★★ 平台管理者：列表与详情都报 2（两条独有技能），不是引用条数', async () => {
     const d = await openDaemon()
     try {
       const list = (await (await fetch(`${d.daemon.url}/api/agents`)).json()) as {
         agents: Array<{ id: string; slot?: string | null; skillCount?: number; exclusiveSkillCount?: number }>
       }
-      const row = list.agents.find((a) => a.slot === 'drafter')
-      assert.ok(row, '要有技能生成者')
-      assert.equal(row.exclusiveSkillCount, 3, '三条独有技能（D334 起是 distilly + skill-creator + grilling）')
-      assert.equal(row.skillCount, 3, '总数 = 库引用 0 + 独有 3')
+      const row = list.agents.find((a) => a.slot === 'platform-manager')
+      assert.ok(row, '要有平台管理者')
+      assert.equal(row.exclusiveSkillCount, 2, '两条独有技能：skill-creator + grilling')
+      assert.equal(row.skillCount, 2, '总数 = 库引用 0 + 独有 2')
 
       const one = (await (await fetch(`${d.daemon.url}/api/agents/${row.id}`)).json()) as {
         skillCount?: number
@@ -400,23 +405,23 @@ describe('D335：智能体页那行「N 个技能」说的是"真挂着的"', ()
 })
 
 describe('D288：注入时支持文件跟着下去', () => {
-  test('★★★ 起草注入带 distilly 的 tools/（不是只剩一个 SKILL.md）', async () => {
+  test('★★★ 平台管理者注入带 skill-creator 的支持文件（不是只剩一个 SKILL.md）', async () => {
     const d = await openDaemon()
     try {
       const ws = await workspaceOf(d.daemon.store)
-      const drafterId = await drafterIdOf(d.daemon.store)
+      const managerId = await memberIdOf(d.daemon.store)
       const payloads = await loadInjectableSkills(d.daemon.store, {
         workspaceId: ws.id,
         libraryIds: [],
-        exclusive: agentSkillOwner(drafterId),
+        exclusive: agentSkillOwner(managerId),
       })
-      const distilly = payloads.find((p) => p.ref.name === 'distilly')
-      assert.ok(distilly, '要有 distilly')
-      const files = Object.keys(distilly.files ?? {})
-      assert.ok(files.length > 60, `支持文件要一起注入（现在 ${String(files.length)} 个）`)
+      const skillCreator = payloads.find((p) => p.ref.name === 'skill-creator')
+      assert.ok(skillCreator, '要有 skill-creator')
+      const files = Object.keys(skillCreator.files ?? {})
+      assert.ok(files.length > 10, `支持文件要一起注入（现在 ${String(files.length)} 个）`)
       assert.ok(
-        files.some((f) => f.startsWith('tools/')),
-        'tools/ 下的工具文件要跟着（distilly 的写入器就在这儿）',
+        files.some((f) => f.startsWith('scripts/')),
+        'scripts/ 下的工具文件要跟着',
       )
     } finally {
       await closeDaemon(d)
@@ -430,51 +435,64 @@ test('★★ 独有技能真的落在磁盘上（人能打开看）', async () =
     const dirs = await readdir(`${d.dataDir}/agents`)
     let found = false
     for (const dir of dirs) {
-      if (await exists(`${d.dataDir}/agents/${dir}/skills/distilly/SKILL.md`)) found = true
+      if (await exists(`${d.dataDir}/agents/${dir}/skills/skill-creator/SKILL.md`)) found = true
     }
-    assert.ok(found, 'SKILL.md 要落在 agents/<目录>/skills/distilly/ 下')
+    assert.ok(found, 'SKILL.md 要落在 agents/<目录>/skills/skill-creator/ 下')
   } finally {
     await closeDaemon(d)
   }
 })
 
 describe('D290：每个内置成员挂各自的随包技能（名单只有一份）', () => {
-  test('★★★ 起草者有 distilly + skill-creator + grilling；**助手与两个生成者都有 grilling**', async () => {
+  test('★★★ 平台管理者有 skill-creator + grilling；助手有 grilling；旧生成器不再默认创建', async () => {
     const d = await openDaemon()
     try {
       const ws = await workspaceOf(d.daemon.store)
-      const namesOf = async (kind: 'drafter' | 'assistant' | 'agent-maker' | 'workflow-maker') => {
-        const agent = await platformMemberOf(d.daemon.store, ws.id, kind)
-        assert.ok(agent, `要有「${kind}」`)
-        const list = await d.daemon.store.listExclusiveSkills(
-          agentSkillOwner(agent.id as Agent['id']),
-        )
-        return list.map((s) => s.name).sort()
-      }
-      /*
-       * ★★ D334（使用者："技能生成者还缺了一个 grilling，另外需要些说明，沉淀的时候用
-       *   distilly，新生成用 skill-creator"）：起草者原来只有两份参考技能、**没有问法**
-       *   ——于是三条造东西的路里最常用的那条反而"上来就写文件"。另外两个生成者都是
-       *   "先分轮问清楚、人点头再写"（D291），这里补齐。
-       *
-       * ⚠️ 挂技能与改身份/资料是**一件事**（D291 的纪律）：这条判据红了，说明只做了一半。
-       */
-      assert.deepEqual(await namesOf('drafter'), ['distilly', 'grilling', 'skill-creator'])
-      assert.deepEqual(await namesOf('assistant'), ['grilling'], '助手挂 grilling（把计划问清楚）')
-      /*
-       * ★ D291：两个生成者也挂——但它们**自己的访谈细则已经删掉/改成指路**（身份与
-       *   资料包里都写着"怎么问听 grilling"）。这两件事必须同时成立，`material` 那边
-       *   由 `material-sync.test.ts` 与 D291 的文档盯着。
-       */
-      assert.deepEqual(await namesOf('agent-maker'), ['grilling'], '智能体生成者也挂（问法归 grilling）')
-      assert.deepEqual(await namesOf('workflow-maker'), ['grilling'], '同上')
-      // 名单本身（`BUILTIN_EXCLUSIVE_SKILLS`）是唯一来源
-      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.assistant], ['grilling'])
-      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS['agent-maker']], ['grilling'])
       assert.deepEqual(
-        [...BUILTIN_EXCLUSIVE_SKILLS.drafter],
-        ['distilly', 'skill-creator', 'grilling'],
-        'D334：起草者三份（两份写法参考 + 一份问法）',
+        await exclusiveNames(d.daemon.store),
+        ['grilling', 'skill-creator'],
+        '平台管理者读统一资料包，默认挂 skill-creator 与 grilling',
+      )
+      assert.deepEqual(await exclusiveNames(d.daemon.store, 'assistant'), ['grilling'])
+      for (const kind of ['drafter', 'agent-maker', 'workflow-maker'] as const) {
+        assert.equal(await platformMemberOf(d.daemon.store, ws.id, kind), null, `${kind} 不应默认创建`)
+      }
+      // 名单本身（`BUILTIN_EXCLUSIVE_SKILLS`）是唯一来源
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS['platform-manager']], ['skill-creator', 'grilling'])
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.assistant], ['grilling'])
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS.drafter], ['distilly', 'skill-creator', 'grilling'])
+      assert.deepEqual([...BUILTIN_EXCLUSIVE_SKILLS['agent-maker']], ['grilling'])
+    } finally {
+      await closeDaemon(d)
+    }
+  })
+
+  test('★★ 显式兼容旧技能生成者时仍对齐 distilly + skill-creator + grilling', async () => {
+    const d = await openDaemon()
+    try {
+      const ws = await workspaceOf(d.daemon.store)
+      const created = await ensureBuiltinDrafter(d.daemon.store, ws.id)
+      assert.equal(created.action, 'created')
+      const drafter = await platformMemberOf(d.daemon.store, ws.id, 'drafter')
+      assert.ok(drafter)
+      const aligned = await alignBuiltinExclusiveSkills({
+        store: d.daemon.store,
+        agentId: drafter.id as Agent['id'],
+        names: BUILTIN_EXCLUSIVE_SKILLS.drafter,
+      })
+      assert.deepEqual(aligned.written.slice().sort(), ['distilly', 'grilling', 'skill-creator'])
+
+      const owner = agentSkillOwner(drafter.id as Agent['id'])
+      const payloads = await loadInjectableSkills(d.daemon.store, {
+        workspaceId: ws.id,
+        libraryIds: [],
+        exclusive: owner,
+      })
+      const distilly = payloads.find((p) => p.ref.name === 'distilly')
+      assert.ok(distilly, '旧槽位仍能拿到 distilly')
+      assert.ok(
+        Object.keys(distilly.files ?? {}).some((file) => file.startsWith('tools/')),
+        'distilly 的 tools/ 支持文件也要跟着注入',
       )
     } finally {
       await closeDaemon(d)

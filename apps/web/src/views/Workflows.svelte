@@ -46,7 +46,7 @@
     workflowList as workflows,
     workflowState,
   } from '../lib/workflows.ts'
-  import { pickChatAgentIntent, showToast, wfAgent, workflowRun } from '../lib/view.ts'
+  import { openPlatformManager, showToast, wfAgent, workflowRun } from '../lib/view.ts'
   import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -185,22 +185,9 @@
     return Promise.all([loadWorkflows(), loadWorkflowRuns()]).then(() => {})
   }
 
-  /**
-   * 「AI 生成…」：跳到聊天页开一个新对话，执行者选中**编排生成者**（D135）。
-   *
-   * ⚠️ 为什么不在这里弹一个"你想做什么"的框：生成是**聊出来的**（要来回问几次），
-   *   所以入口把用户送到聊天页，让生成者按它自己的套路问——与"智能体生成者"同一形态。
-   *   聊天页那边靠一次性意图 `pickChatAgentIntent` 预选执行者，并在 `onMount` 时
-   *   直接进起草态（否则有历史对话的机器上会落在旧对话上，像"点了没反应"）。
-   */
+  // 「AI 生成…」统一交给平台管理者；目标只决定入口预选和提示，不单独起生成器。
   function startAiDraft(): void {
-    /*
-     * ⚠️ 顺序要紧：**先**置意图、**再**改 hash。反过来写通常也能work，但那是靠
-     *   "hashchange 异步派发"这个平台细节——真被同步派发时聊天页的 `onMount` 会读到
-     *   空意图，表现为"点了没反应"（代码看起来两行都对，最难查的一类）。
-     */
-    pickChatAgentIntent.set('workflow-maker')
-    location.hash = '#/chat'
+    openPlatformManager('workflow')
   }
 
   /** 选一条：进编辑（与"选中即编辑"同一条：没有查看态）。 */

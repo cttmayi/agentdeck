@@ -57,7 +57,13 @@ describe('★ 平台成员判据：读 owner，老数据才回退到 builtin + �
   })
 
   test('认得出的岗位 ⇒ 平台成员（老响应没有 owner 的那条路）', () => {
-    for (const kind of ['drafter', 'memory-tidy', 'agent-maker', 'workflow-maker'] as const) {
+    for (const kind of [
+      'platform-manager',
+      'drafter',
+      'memory-tidy',
+      'agent-maker',
+      'workflow-maker',
+    ] as const) {
       const a = agent({ builtin: true, builtinKind: kind })
       assert.equal(isPlatformMember(a), true, kind)
       assert.equal(isHalfBuiltinAgent(a), false, kind)
@@ -105,17 +111,23 @@ describe('★ 平台动作接入点：显示出来，且认不出的也照样显
   test('服务端给的 entries 里 action 那些按原顺序出来，各带一条文案键', () => {
     const maker = agent({
       owner: 'platform',
-      entries: ['chat', 'action:agent-commit', 'action:workflow-commit'],
+      entries: [
+        'chat',
+        'action:agent-commit',
+        'action:workflow-commit',
+        'action:trigger-commit',
+      ],
     })
     const rows = actionEntriesOf(maker)
     assert.deepEqual(
       rows.map((r) => r.id),
-      ['agent-commit', 'workflow-commit'],
+      ['agent-commit', 'workflow-commit', 'trigger-commit'],
       '只挑 action: 那几条，顺序照服务端给的',
     )
     assert.deepEqual(rows.map((r) => r.labelKey), [
       'agents.actionAgentCommit',
       'agents.actionWorkflowCommit',
+      'agents.actionTriggerCommit',
     ])
     assert.equal(rows[0]!.raw, 'action:agent-commit', '原始值要留着（界面挂在 title 上）')
   })

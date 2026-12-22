@@ -167,15 +167,15 @@ describe('★ 独有技能 API（D111）', () => {
         agents: Array<{ id: string; builtin?: boolean; builtinKind?: string; slot?: string | null }>
       }
       // ⚠️ 2026-11（S4）：判据从角色换成**内置岗位**。
-      const drafter = agents.agents.find((a) => a.slot === 'drafter')!
-      const put = await fetch(`${url}/api/agents/${drafter.id}/skills/x`, {
+      const manager = agents.agents.find((a) => a.slot === 'platform-manager')!
+      const put = await fetch(`${url}/api/agents/${manager.id}/skills/x`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body: goodBody('x') }),
       })
       assert.equal(put.status, 400)
       assert.equal(((await put.json()) as { code?: string }).code, 'builtin_agent_readonly')
-      const del = await fetch(`${url}/api/agents/${drafter.id}/skills/whatever`, {
+      const del = await fetch(`${url}/api/agents/${manager.id}/skills/whatever`, {
         method: 'DELETE',
       })
       assert.equal(del.status, 400)
@@ -186,14 +186,13 @@ describe('★ 独有技能 API（D111）', () => {
        *   `material/agent/`）。所以这里从"断言那三条在"改成"断言它一条都没有"——
        *   那条旧断言正是"D111 播种"这条路的产物，随退役一起改向。
        */
-      const maker = agents.agents.find((a) => a.slot === 'agent-maker')!
-      const list = (await (await fetch(`${url}/api/agents/${maker.id}/skills`)).json()) as {
+      const list = (await (await fetch(`${url}/api/agents/${manager.id}/skills`)).json()) as {
         skills: Array<{ name: string }>
       }
       assert.deepEqual(
         list.skills.map((s) => s.name).sort(),
         [],
-        '生成者不再有平台播种的独有技能（写法在 material/agent/）',
+        '这一轮关闭随包技能时，平台管理者没有库技能或播种技能',
       )
     })
   })

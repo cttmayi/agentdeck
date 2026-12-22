@@ -1,6 +1,6 @@
 # 编排写法（material/orchestration）
 
-给「编排生成者」。**先读本页，再读 `principles.md`，最后读 `api.md`。**
+给「平台管理者」。**先读本页，再读 `principles.md`，最后读 `api.md`。**
 
 
 | 文件 | 什么时候读 |

@@ -75,7 +75,7 @@ async function writeCandidate(workDir: string, dirName: string): Promise<void> {
   )
 }
 
-describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生成智能体）', () => {
+describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预检 → 生成智能体）', () => {
   test('★★ 一条链走通：资料在、候选在、入库成、同名 409、非生成者 400', async () => {
     const dataDir = await makeTempDir('agent-autogen')
     const workRoot = await makeTempDir('agent-autogen-work')
@@ -103,9 +103,13 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
       const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
         agents: Array<{ id: string; name: string; instructions?: string }>
       }
-      const maker = agents.agents.find((a) => a.name === '智能体生成者')
-      assert.ok(maker, '启动对账应当建出「智能体生成者」')
+      const maker = agents.agents.find((a) => a.name === '平台管理者')
+      assert.ok(maker, '启动对账应当建出「平台管理者」')
       // ① 身份只留"先读资料"的指针（写法细节在资料里）
+      assert.ok(
+        (maker.instructions ?? '').includes('material/platform/README.md'),
+        '身份里要指向平台总览',
+      )
       assert.ok(
         (maker.instructions ?? '').includes('material/agent/README.md'),
         '身份里要指向资料包',
@@ -251,7 +255,7 @@ describe('★ D256：智能体生成者（资料落盘 → 候选预检 → 生�
       assert.ok((conflict.error ?? '').includes('改个名'), '要说清怎么办：改名或先删旧的')
 
       // ④ 非生成者的对话：400
-      const other = agents.agents.find((a) => a.name !== '智能体生成者')
+      const other = agents.agents.find((a) => a.name === '助手')
       assert.ok(other)
       const otherConv = (await (
         await fetch(`${daemon.url}/api/conversations`, {

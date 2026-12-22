@@ -465,13 +465,13 @@ describe('★ 默认智能体：设 / 取消 / 只认执行者', () => {
       const list = (await (await fetch(`${url}/api/agents`)).json()) as {
         agents: Array<{ id: string; builtinKind?: string; slot?: string | null }>
       }
-      const drawer = list.agents.find((a) => a.slot === 'drafter')
-      assert.ok(drawer, '启动对账要建出内置起草者')
+      const manager = list.agents.find((a) => a.slot === 'platform-manager')
+      assert.ok(manager, '启动对账要建出平台管理者')
 
       const res = await fetch(`${url}/api/agents/default`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ agentId: drawer.id }),
+        body: JSON.stringify({ agentId: manager.id }),
       })
       assert.equal(res.status, 400)
       const body = (await res.json()) as { error: string; code?: string }

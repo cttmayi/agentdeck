@@ -61,14 +61,18 @@ export const USER_ENTRY_LABEL_KEYS: Record<
  *    同时在这里加一行文案——少加一处就是类型错误（不会静默显示成空徽标）。
  */
 export const ACTION_ENTRY_LABEL_KEYS: Record<
-  'memory-tidy' | 'agent-commit' | 'workflow-commit',
+  'memory-tidy' | 'skill-commit' | 'agent-commit' | 'workflow-commit' | 'trigger-commit',
   | 'agents.actionMemoryTidy'
+  | 'agents.actionSkillCommit'
   | 'agents.actionAgentCommit'
   | 'agents.actionWorkflowCommit'
+  | 'agents.actionTriggerCommit'
 > = {
   'memory-tidy': 'agents.actionMemoryTidy',
+  'skill-commit': 'agents.actionSkillCommit',
   'agent-commit': 'agents.actionAgentCommit',
   'workflow-commit': 'agents.actionWorkflowCommit',
+  'trigger-commit': 'agents.actionTriggerCommit',
 }
 
 /** 一个平台成员身上的**动作接入点**（服务端给的 entries 里 `action:` 那些，保持原顺序）。 */
@@ -109,6 +113,7 @@ export function hasAnyEntry(picked: readonly string[]): boolean {
 
 /** 认得出的平台成员岗位（与 daemon 的 `PLATFORM_MEMBER_ENTRIES` 同一套键）。 */
 const KNOWN_BUILTIN_KINDS = new Set([
+  'platform-manager',
   'drafter',
   'skill-reviewer',
   'memory-tidy',

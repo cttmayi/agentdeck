@@ -92,6 +92,26 @@ export function hasEarlierChatTurns(
   return reported === true
 }
 
+export type ChatActivationAction = 'none' | 'draft-intent' | 'initialize'
+
+/**
+ * 聊天页每次真正显示出来时该做什么。
+ *
+ * 聊天页为了保留长对话会常驻挂载，所以正常历史只初始化一次；但「AI 生成…」
+ * 是在别的页面里写下意图、再切回聊天页的，必须**优先于**“已经初始化过”的
+ * 守卫消费，否则第二次进入聊天页只会继续停在旧对话上。
+ */
+export function chatActivationAction(opts: {
+  mounted: boolean
+  active: boolean
+  initialized: boolean
+  hasDraftIntent: boolean
+}): ChatActivationAction {
+  if (!opts.mounted || !opts.active) return 'none'
+  if (opts.hasDraftIntent) return 'draft-intent'
+  return opts.initialized ? 'none' : 'initialize'
+}
+
 /**
  * 「新对话」那个下拉里的一项。
  *
@@ -164,7 +184,12 @@ export type DraftPick = {
  *    必须一起改：那边放行、这边不给选项 ⇒ 界面上"它明明能聊却选不到"；反过来
  *    ⇒ 选得到、发出去被 400 打回。两处都写**等值集合**，不写"不是起草者"这种排除式。
  */
-export const CHAT_CAPABLE_BUILTIN_KINDS = ['agent-maker', 'workflow-maker', 'drafter'] as const
+export const CHAT_CAPABLE_BUILTIN_KINDS = [
+  'platform-manager',
+  'agent-maker',
+  'workflow-maker',
+  'drafter',
+] as const
 
 /**
  * ★ 2026-11（D152）：**能不能当对话执行者**——界面侧**唯一**的那句话。

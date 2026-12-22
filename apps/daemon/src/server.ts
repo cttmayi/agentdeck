@@ -209,9 +209,17 @@ import {
   legacySlotOf,
   loadSlotTable,
   platformMemberOf,
+  resolveSlot,
   slotOf,
   slotOfAgent,
+  type PlatformSlot,
 } from './platform-slots.ts'
+import {
+  readTriggerCandidate,
+  readTriggerCandidates,
+  triggerCandidateView,
+  type TriggerExecutorLookup,
+} from './trigger-draft.ts'
 import {
   USER_ENTRIES,
   canBeDispatched,
@@ -6347,6 +6355,42 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const customTitleTemplateFromBody = (value: unknown): string | null =>
       typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 
+    const persistNewSchedule = async (schedule: Schedule): Promise<void> => {
+      schedules.push(schedule)
+      syncScheduleJob(schedule)
+      await saveSchedule(options.dataDir, schedule)
+      try {
+        await syncDirectoryRuntime(schedule)
+      } catch (error) {
+        warn(`触发器 ${schedule.id} 的目录监听启动失败：${String(error)}`)
+      }
+    }
+
+    const conversationUsesAnySlot = async (
+      conversationId: ConversationId,
+      allowed: readonly PlatformSlot[],
+    ): Promise<boolean> => {
+      const conversation = await store.getConversation(conversationId)
+      if (conversation === null || conversation.workspaceId !== workspaceId) return false
+      const table = await loadSlotTable(store, workspaceId)
+      for (const slot of allowed) {
+        const agent = await resolveSlot(store, workspaceId, table, slot)
+        if (agent !== null && agent.id === conversation.agentId) return true
+      }
+      return false
+    }
+
+    const triggerExecutorLookup: TriggerExecutorLookup = async (type, id) => {
+      if (type === 'agent') {
+        const agent = await store.getAgentById(id as AgentId)
+        if (agent === null || agent.workspaceId !== workspaceId) return null
+        return { name: String(agent.name), dispatchable: canBeDispatched(agent) }
+      }
+      const workflow = workflowById(id)
+      if (workflow === undefined || workflow.workspaceId !== workspaceId) return null
+      return { name: workflow.name, dispatchable: true }
+    }
+
     if (req.method === 'GET' && path === '/api/schedules') {
       sendJson(res, 200, { items: schedules.map(scheduleView) })
       return
@@ -6535,15 +6579,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         lastTriggerAt: null,
         records: [],
       }
-      schedules.push(schedule)
-      syncScheduleJob(schedule)
-      // ★ D225：落盘是**这一条**（`schedules/<id>/`：配置 + task.md + 记录）
-      await saveSchedule(options.dataDir, schedule)
-      try {
-        await syncDirectoryRuntime(schedule)
-      } catch (error) {
-        warn(`触发器 ${schedule.id} 的目录监听启动失败：${String(error)}`)
-      }
+      await persistNewSchedule(schedule)
       sendJson(res, 201, scheduleView(schedule))
       return
     }
@@ -8371,7 +8407,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 201, { conversation, turn: null, runId: null, failure: null })
         return
       }
-      const out = await submitChatTurn(store, executor, conversation, agent, text, now, workRoot)
+      const out = await submitChatTurn(store, executor, conversation, agent, text, now, workRoot, {
+        dataDir: options.dataDir,
+      })
       sendJson(res, 201, out)
       return
     }
@@ -8709,6 +8747,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 与上面那两份同一套：界面画卡片，入库那一刻服务端重新校验。
          */
         let skillCandidates: Awaited<ReturnType<typeof readSkillCandidates>> = []
+        let triggerCandidates: Awaited<ReturnType<typeof readTriggerCandidates>> = []
         {
           const dir = resolveWorkDir({
             requested: conversation.workDir,
@@ -8721,6 +8760,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             () => [],
           )
           skillCandidates = await readSkillCandidates(dir).catch(() => [])
+          triggerCandidates = await readTriggerCandidates(dir, triggerExecutorLookup).catch(() => [])
         }
         sendJson(res, 200, {
           conversation,
@@ -8731,6 +8771,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           agentCandidates: agentCandidates.map(agentCandidateView),
           workflowCandidates,
           skillCandidates,
+          triggerCandidates: triggerCandidates.map(triggerCandidateView),
         })
         return
       }
@@ -8974,11 +9015,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
-      const makerSlots = await loadSlotTable(store, workspaceId)
-      const makerAgentId = makerSlots['agent-maker'] ?? null
-      if (makerAgentId === null || (conversation.agentId as string) !== makerAgentId) {
+      if (!(await conversationUsesAnySlot(id, ['platform-manager', 'agent-maker']))) {
         sendJson(res, 400, {
-          error: '只有「智能体生成者」的对话能生成智能体（这条对话的执行者不是它）',
+          error: '只有「平台管理者」或旧「智能体生成者」的对话能生成智能体',
           code: 'agent_adopt_not_maker',
         })
         return
@@ -9096,12 +9135,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
-      // ★ 只有编排生成者的对话能入库（判据是**槽位表**，D154）
-      const wfSlots = await loadSlotTable(store, workspaceId)
-      const makerId = wfSlots['workflow-maker'] ?? null
-      if (makerId === null || (conversation.agentId as string) !== makerId) {
+      if (!(await conversationUsesAnySlot(id, ['platform-manager', 'workflow-maker']))) {
         sendJson(res, 400, {
-          error: '只有「编排生成者」的对话能收编排（这条对话的执行者不是它）',
+          error: '只有「平台管理者」或旧「编排生成者」的对话能收编排',
           code: 'workflow_adopt_not_maker',
         })
         return
@@ -9261,11 +9297,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        */
       const via: 'draft' | 'scan' = body?.via === 'scan' ? 'scan' : 'draft'
       if (via === 'draft') {
-        const skillSlots = await loadSlotTable(store, workspaceId)
-        const makerId = skillSlots['drafter'] ?? null
-        if (makerId === null || (conversation.agentId as string) !== makerId) {
+        if (!(await conversationUsesAnySlot(id, ['platform-manager', 'drafter']))) {
           sendJson(res, 400, {
-            error: '只有「技能生成者」的对话能收技能（这条对话的执行者不是它）',
+            error: '只有「平台管理者」或旧「技能生成者」的对话能收技能',
             code: 'skill_adopt_not_maker',
           })
           return
@@ -9359,6 +9393,104 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    /*
+     * 平台管理者（统一生成）：触发器候选 → 采纳为停用触发器。
+     *
+     *   GET  …/trigger-candidates   预检（界面刷新用；对话详情也带一份）
+     *   POST …/trigger-adopt        { dir } —— 重新校验并走统一创建路径
+     *
+     * 草稿里的 enabled 一律忽略：采纳只创建对象，启用仍由用户明确操作。
+     */
+    const triggerCandidatesMatch = /^\/api\/conversations\/([^/]+)\/trigger-candidates$/.exec(path)
+    if (req.method === 'GET' && triggerCandidatesMatch) {
+      const id = triggerCandidatesMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const dir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const candidates = await readTriggerCandidates(dir, triggerExecutorLookup)
+      sendJson(res, 200, { candidates: candidates.map(triggerCandidateView) })
+      return
+    }
+
+    const triggerAdoptMatch = /^\/api\/conversations\/([^/]+)\/trigger-adopt$/.exec(path)
+    if (req.method === 'POST' && triggerAdoptMatch) {
+      const id = triggerAdoptMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      if (!(await conversationUsesAnySlot(id, ['platform-manager']))) {
+        sendJson(res, 400, {
+          error: '只有「平台管理者」的对话能采纳触发器草稿',
+          code: 'trigger_adopt_not_manager',
+        })
+        return
+      }
+      const body = (await readJsonBody(req)) as { dir?: unknown }
+      const dirName = typeof body?.dir === 'string' ? body.dir : ''
+      if (dirName.trim() === '') {
+        sendJson(res, 400, {
+          error: '需要 dir（候选目录名）',
+          code: 'trigger_candidate_required',
+        })
+        return
+      }
+      const workDir = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      const candidate = await readTriggerCandidate(workDir, dirName, triggerExecutorLookup)
+      const draft = candidate.draft
+      if (draft === null || candidate.problems.some((problem) => problem.level === 'error')) {
+        sendJson(res, 400, {
+          error: '这条触发器草稿还收不了',
+          code: 'trigger_candidate_invalid',
+          problems: candidate.problems,
+          candidate: triggerCandidateView(candidate),
+        })
+        return
+      }
+      const now = Date.now()
+      const schedule: Schedule = {
+        id: ulid(),
+        workspaceId,
+        name: draft.name,
+        enabled: false,
+        cron: draft.source.kind === 'schedule' ? draft.source.cron : '',
+        source: draft.source,
+        correlationKey: draft.correlationKey,
+        whenBusy: draft.whenBusy,
+        titleTemplate: draft.titleTemplate,
+        executorType: draft.executorType,
+        executorId: draft.executorId,
+        taskText: draft.taskText,
+        continueTaskText: draft.continueTaskText,
+        workDir: draft.workDir,
+        workDirMode: draft.workDirMode,
+        resumeMode: draft.resumeMode,
+        createdAt: now,
+        updatedAt: now,
+        triggerCount: 0,
+        lastRunId: null,
+        lastTriggerAt: null,
+        records: [],
+      }
+      await persistNewSchedule(schedule)
+      sendJson(res, 201, { schedule: scheduleView(schedule) })
+      return
+    }
+
     // ── 说一轮 ──
     const turnsMatch = /^\/api\/conversations\/([^/]+)\/turns$/.exec(path)
     if (turnsMatch) {
@@ -9418,6 +9550,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         Date.now(),
         workRoot,
         {
+          dataDir: options.dataDir,
           // ★ D337：这一轮的附件（已在上面的 `verifyAttachments` 校验过）
           attachments: attached.attachments,
           // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）

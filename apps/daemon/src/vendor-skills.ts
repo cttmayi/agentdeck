@@ -50,6 +50,7 @@ export const VENDORED_SKILLS = [
  *   · 加一份技能 = 往 `pins.json` 加一条 + 这里加一行 + `pnpm run sync:vendor`。
  */
 export const BUILTIN_EXCLUSIVE_SKILLS: Record<BuiltinKind, readonly string[]> = {
+  'platform-manager': ['skill-creator', 'grilling'],
   /**
    * 起草：`distilly` + `skill-creator` 是它写 skill 的参考（D269/D288），
    * `grilling` 是把要求问清楚的那一份（★ D334）。

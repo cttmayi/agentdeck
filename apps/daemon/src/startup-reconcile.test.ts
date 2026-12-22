@@ -37,7 +37,7 @@ async function withStore<T>(fn: (store: FileStore) => Promise<T>): Promise<T> {
 }
 
 describe('★ 计划本身：所有步骤都在，依赖都指向前面的步骤', () => {
-  test('十步一个不少，id 不重复', () => {
+  test('十一步一个不少，id 不重复', () => {
     const ids = RECONCILE_PLAN.map((s) => s.id)
     assert.deepEqual(ids, [
       // ★ D281：旧 run 补结果摘要（功能不再依赖日志）——放最前，它只碰 store 与日志
@@ -49,6 +49,7 @@ describe('★ 计划本身：所有步骤都在，依赖都指向前面的步骤
       'builtin-exclusive-skills',
       'agent-maker-skill-retire',
       'workflow-maker-skill-retire',
+      'legacy-generators-retire',
       'agent-legacy-cleanup',
       'platform-member-fields',
       'workflow-refs-scan',
@@ -96,12 +97,12 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
     })
   })
 
-  test('★ 四个内置成员都在，而且都带上了 owner + entries', async () => {
+  test('★ 三个默认内置成员都在，而且都带上了 owner + entries', async () => {
     await withStore(async (store) => {
       await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
       const agents = await store.listAgents(WS)
       const platform = agents.filter((a) => a.owner === 'platform')
-      assert.equal(platform.length, 5, `平台成员该有 5 个（含助手），实际 ${platform.map((a) => a.name).join('、')}`)
+      assert.equal(platform.length, 3, `平台成员该有 3 个（含助手），实际 ${platform.map((a) => a.name).join('、')}`)
       for (const a of platform) {
         assert.ok(Array.isArray(a.entries), `${String(a.name)} 没有 entries`)
         assert.ok((a.entries ?? []).length > 0, `${String(a.name)} 一个接入点都没有`)
@@ -115,15 +116,6 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
             ['chat', 'task', 'workflow'],
             '助手：三项入口全开（唯一一个）',
           )
-          continue
-        }
-        /*
-         * ⚠️ D333：「技能生成者」现在也**没有** `action:` 了——沉淀起草那条动作退场，
-         *   它只剩 `chat`（造技能在聊天里，收进去走 `/api/conversations/:id/skill-adopt`）。
-         *   于是"没有 action"从一个例外变成两个例外，这里按名字点名，其余仍旧必须有。
-         */
-        if (String(a.name) === '技能生成者') {
-          assert.deepEqual([...(a.entries ?? [])].sort(), ['chat'], '技能生成者：只有聊天入口')
           continue
         }
         assert.ok(
@@ -177,13 +169,13 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
   test('★★ 启动对账把平台成员的 entries 对齐注册表；用户的 entries 不碰', async () => {
     await withStore(async (store) => {
       await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
-      const maker = (await store.listAgents(WS)).find((a) => a.name === '智能体生成者')!
-      // 造一份"过期"的接入点（老版本写进去的，含已删除的 agent-draft）
-      await store.insertAgent({ ...maker, entries: ['chat', 'action:agent-draft', 'action:agent-commit'] })
+      const manager = (await store.listAgents(WS)).find((a) => a.name === '平台管理者')!
+      // 造一份"过期"的接入点，对账要把它补全到注册表当前值
+      await store.insertAgent({ ...manager, entries: ['chat', 'action:agent-commit'] })
       // 用户智能体：他自己勾的，绝不能被"对齐"掉
       const mine = {
-        ...maker,
-        id: 'mine-1' as typeof maker.id,
+        ...manager,
+        id: 'mine-1' as typeof manager.id,
         name: '我的智能体',
         owner: 'user' as const,
         entries: ['chat'],
@@ -193,9 +185,15 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       await reconcileStartup({ store, workspaceId: WS, triggers: [], workflows: [], info: () => {}, warn: () => {} })
       const after = await store.listAgents(WS)
       assert.deepEqual(
-        after.find((a) => a.id === maker.id)!.entries,
-        ['chat', 'action:agent-commit'],
-        '平台成员的接入点要对齐注册表（agent-draft 已经删了）',
+        after.find((a) => a.id === manager.id)!.entries,
+        [
+          'chat',
+          'action:skill-commit',
+          'action:agent-commit',
+          'action:workflow-commit',
+          'action:trigger-commit',
+        ],
+        '平台管理者的接入点要对齐注册表',
       )
       assert.deepEqual(
         after.find((a) => a.id === mine.id)!.entries,
@@ -213,7 +211,7 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
       //    并断言它**一个字节都没被动过**——"只报不改"。
       const workflows = [
         // ★ D267：用**当前**默认名（内置成员不可被编排引用 ⇒ 必须被点名）
-        { name: '老编排', code: "await flow([agent('技能生成者')], '{{task}}')" },
+        { name: '老编排', code: "await flow([agent('平台管理者')], '{{task}}')" },
       ]
       const snapshot = JSON.stringify(workflows)
       await reconcileStartup({

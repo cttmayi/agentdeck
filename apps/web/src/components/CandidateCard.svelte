@@ -2,16 +2,16 @@
   /**
    * **聊天里的一张「候选」卡片**（2026-11，D327）。
    *
-   * 三张候选卡片（智能体 / 编排 / 技能）原来是同一张图纸抄了三遍：一样的头
+   * 四类候选卡片（智能体 / 编排 / 技能 / 触发器）原来是同一张图纸各抄一遍：一样的头
    * （标题 + 打开目录 + 收进）、一样的 meta、一样的 problems 清单、一样的错误行，
    * 连 `<style>` 都逐字相同（编排与技能只差类名前缀）。使用者问
    * 「这个生成的流程是通用化代码吗」——结论是"图纸通用、实现各抄一份"，于是收成一份。
    *
    * 分工：
    *   · **这里**只管"一张候选卡片长什么样、按什么条件可收"（外观在 `app.css` 的 `.cand-*`）；
-   *   · **三个调用方**（`ChatAgentCandidates` / `ChatWorkflowCandidates` /
-   *     `ChatSkillCandidates`）只管"候选是什么形状、怎么入库"，把标题 / meta / 摘要 /
-   *     problems 算好后传进来。
+   *   · **四个调用方**（`ChatAgentCandidates` / `ChatWorkflowCandidates` /
+   *     `ChatSkillCandidates` / `ChatTriggerCandidates`）只管"候选是什么形状、怎么入库"，
+   *     把标题 / meta / 摘要 / problems 算好后传进来。
    *
    * ⚠️ 三种同名策略**故意不在这里**：编排可覆盖、技能分"装的东西不许覆盖 / 自己提炼的
    *   问一句"、智能体完全不覆盖——那是各自的业务，抽进壳里会长出一个 `switch(kind)`。
@@ -22,8 +22,8 @@
   import { t } from '../lib/i18n.ts'
   import type { CandidateProblem } from '../lib/api.ts'
 
-  /** 哪一族候选（决定钩子名：`agent` / `wf` / `sk`）。 */
-  export let kind: 'agent' | 'wf' | 'sk'
+  /** 哪一族候选（决定钩子名：`agent` / `wf` / `sk` / `trigger`）。 */
+  export let kind: 'agent' | 'wf' | 'sk' | 'trigger'
   /** 候选目录名（入库时原样传回；也当钩子值）。 */
   export let dir = ''
   /** 可收时那一行字（"已生成智能体「X」"这类）。 */

@@ -33,6 +33,8 @@ import type { WorkspaceId } from '@agentdeck/protocol'
 import type { Store } from '@agentdeck/domain'
 import { canBeReferencedByWorkflow } from './platform-member.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
+import { loadSchedules } from './schedules.ts'
+import { loadWorkflows } from './workflows.ts'
 
 /** 清单文件名（与本文件同级，落在 `material/` 下）。 */
 export const AVAILABLE_FILE = 'available.md'
@@ -42,6 +44,8 @@ export interface AvailableOptions {
   workDir: string
   store: Store
   workspaceId: WorkspaceId
+  /** 读取已有编排与触发器时使用；旧调用不传时这两段保持为空。 */
+  dataDir?: string
   now?: number
 }
 
@@ -50,6 +54,10 @@ export interface AvailableSummary {
   agents: string[]
   /** 技能（名字）。 */
   skills: string[]
+  /** 已有编排（名字）。 */
+  workflows: string[]
+  /** 已有触发器（名字）。 */
+  triggers: string[]
   /**
    * **没勾「编排」接入点**、因而没进清单的人数（D276：判据只看接入点，不针对某一类成员）。
    * 留着是为了日志能说清"排除了几个"。
@@ -75,6 +83,18 @@ function oneLine(text: string | undefined, max = 60): string {
 export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise<AvailableSummary> {
   const agents = await opts.store.listAgents(opts.workspaceId)
   const skills = await opts.store.listSkills(opts.workspaceId)
+  const workflows =
+    opts.dataDir === undefined
+      ? []
+      : (await loadWorkflows(opts.dataDir)).workflows.filter(
+          (workflow) => workflow.workspaceId === opts.workspaceId,
+        )
+  const triggers =
+    opts.dataDir === undefined
+      ? []
+      : (await loadSchedules(opts.dataDir)).schedules.filter(
+          (schedule) => schedule.workspaceId === opts.workspaceId,
+        )
   const now = opts.now ?? Date.now()
 
   /*
@@ -92,10 +112,10 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
   const blockedCount = agents.length - usable.length
 
   const lines: string[] = [
-    '# 这次的现场：可用的人与技能（平台在起对话前覆盖写）',
+    '# 这次的现场：已有对象（平台在起对话前覆盖写）',
     '',
     '> 这一份**不是**手写资料，是平台按**此刻的库**生成的清单（每次对话前覆盖写）。',
-    '> 它回答一件事：**手头已经有什么**（能让 `agent(\'名字\')` 引用的，与技能库里有的）。',
+    '> 它回答一件事：**手头已经有什么**，供平台管理者优先复用，而不是重复新建。',
     '> 用不用、缺不缺，由你在计划里说清（见下）。',
     '',
     '## 可以写进编排的人（`agent(\'名字\')`）',
@@ -131,6 +151,37 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
     lines.push('')
   }
 
+  lines.push(
+    '## 已有编排（触发器可通过 `executorId` 直接指向它们）',
+    '',
+  )
+  if (workflows.length === 0) {
+    lines.push('- （还没有编排）', '')
+  } else {
+    for (const workflow of workflows) {
+      const summary = (workflow.summary ?? '').trim()
+      lines.push(
+        `- \`${workflow.name}\` · id \`${workflow.id}\`${summary === '' ? '' : ` —— ${summary}`}`,
+      )
+    }
+    lines.push('')
+  }
+
+  lines.push(
+    '## 已有触发器（先判断是否应修改现有对象，不要擅自重复创建）',
+    '',
+  )
+  if (triggers.length === 0) {
+    lines.push('- （还没有触发器）', '')
+  } else {
+    for (const trigger of triggers) {
+      lines.push(
+        `- \`${trigger.name}\` · ${trigger.enabled ? '启用' : '停用'} · ${trigger.source?.kind ?? 'schedule'}`,
+      )
+    }
+    lines.push('')
+  }
+
   lines.push(`落盘时间：${new Date(now).toISOString()}`, '')
 
   const target = join(opts.workDir, MATERIAL_DIR)
@@ -140,6 +191,8 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
   return {
     agents: usable.map((a) => a.name),
     skills: skills.map((s) => s.name),
+    workflows: workflows.map((w) => w.name),
+    triggers: triggers.map((t) => t.name),
     excluded: blockedCount,
   }
 }
@@ -151,10 +204,10 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
  * 是两件事：资料是**写法**，清单是**现场**；今天两者恰好同时为真，将来未必。
  */
 export function wantsAvailability(slot: string | null | undefined): boolean {
-  return slot === 'workflow-maker' || slot === 'agent-maker'
+  return slot === 'platform-manager' || slot === 'workflow-maker' || slot === 'agent-maker'
 }
 
 /** 给日志/测试的一句话（"清单里 N 个人、M 个技能"）。 */
 export function summarizeAvailable(summary: AvailableSummary): string {
-  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能（另有 ${summary.excluded} 个没勾「编排」接入点，不列进清单）`
+  return `现场清单：${summary.agents.length} 个可引用的人、${summary.skills.length} 个技能、${summary.workflows.length} 条编排、${summary.triggers.length} 条触发器（另有 ${summary.excluded} 个没勾「编排」接入点，不列进清单）`
 }

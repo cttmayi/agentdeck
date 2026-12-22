@@ -41,6 +41,8 @@
 
 import type { BuiltinKind } from './builtin-drafter.ts'
 import { AGENT_DRAFT_DIR } from './agent-maker.ts'
+import { SKILL_DRAFT_DIR } from './skill-maker.ts'
+import { TRIGGER_DRAFT_DIR } from './trigger-draft.ts'
 import { WORKFLOW_DRAFT_DIR } from './workflow-maker.ts'
 
 /* ══════════════════════════════════════════════════════════════════
@@ -112,8 +114,10 @@ export type PlatformAction = {
 
 export type PlatformActionId =
   | 'memory-tidy'
+  | 'skill-commit'
   | 'agent-commit'
   | 'workflow-commit'
+  | 'trigger-commit'
 
 /**
  * 五个动作的**唯一清单**。
@@ -160,8 +164,23 @@ export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
    *   **起草发生在聊天里，不是一条独立的平台动作。**
    */
   {
+    id: 'skill-commit',
+    member: 'platform-manager',
+    startFrom: { page: 'chat', where: '「收进技能库」' },
+    material: ['material/skill'],
+    produce: { dir: SKILL_DRAFT_DIR },
+    adopt: {
+      route: '/api/conversations/:id/skill-adopt',
+      steps: [
+        '平台管理者或旧技能生成者的对话才能采纳草稿（扫描入口不限制）',
+        '候选技能目录通过结构校验与机械定检',
+        '同名外部技能不覆盖；自己提炼的同名技能先确认再替换',
+      ],
+    },
+  },
+  {
     id: 'agent-commit',
-    member: 'agent-maker',
+    member: 'platform-manager',
     startFrom: { page: 'chat', where: '「生成智能体」' },
     // ★ D256：素材 = 平台每次对话前覆盖写的「写法资料包」（`material/agent/`）
     material: ['material/agent'],
@@ -179,7 +198,7 @@ export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
   },
   {
     id: 'workflow-commit',
-    member: 'workflow-maker',
+    member: 'platform-manager',
     startFrom: { page: 'chat', where: '「确认采纳编排」' },
     // ★ D255：素材 = 平台每次对话前覆盖写的「写法资料包」（`material/orchestration/`）
     material: ['material/orchestration'],
@@ -192,6 +211,21 @@ export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
         'main.js 语法通过（`AsyncFunction` 只构造不调用，与引擎同一条路）',
         "`agent('名字')` 只认本候选 `agents/` 下有的名字；`gate/flow/parallel/loop/route` 之外不许出现别的标识符调用",
         '每个内建智能体的 instructions.md 非空；同名编排先问人要不要覆盖',
+      ],
+    },
+  },
+  {
+    id: 'trigger-commit',
+    member: 'platform-manager',
+    startFrom: { page: 'chat', where: '「采纳触发器」' },
+    material: ['material/trigger'],
+    produce: { dir: TRIGGER_DRAFT_DIR },
+    adopt: {
+      route: '/api/conversations/:id/trigger-adopt',
+      steps: [
+        '只有平台管理者的对话能采纳触发器草稿',
+        '来源、工作目录模式、执行者与 Webhook 环境变量名全部校验',
+        '采纳后创建为停用状态，再由用户确认是否启用',
       ],
     },
   },

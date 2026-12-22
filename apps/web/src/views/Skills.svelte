@@ -12,7 +12,7 @@
     updateSkill,
   } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
-  import { pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { openPlatformManager, showToast } from '../lib/view.ts'
   import { takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
@@ -191,21 +191,13 @@
   //   与智能体页一致。原来这里 primary 排在最后，于是"装一个技能"在顶栏里
   //   是最右边那个，而"智能体"那页最主要那个在最左边：同一排按钮，两页两种读法。
   $: setPageActions('skills', [
-    /**
-     * ★★ D324：与编排页那颗「AI 生成…」同一个规格（使用者："仿照编排生成者在聊天界面
-     *   生成编排的过程"）：生成是**聊出来的**（要来回问几次），所以入口把你送到聊天页，
-     *   执行者预选成**技能生成者**，由它按自己的套路问。
-     *
-     * ⚠️ 顺序要紧：**先**置意图、**再**改 hash（反过来靠的是 hashchange 异步派发这个
-     *   平台细节；真被同步派发时聊天页读到空意图，表现是"点了没反应"）。
-     */
+    // 「AI 生成…」统一交给平台管理者；目标只决定入口预选和提示，不单独起生成器。
     {
       id: 'ai',
       label: $t('skills.aiDraftAction'),
       kind: 'ghost',
       onActivate: () => {
-        pickChatAgentIntent.set('drafter')
-        location.hash = '#/chat'
+        openPlatformManager('skill')
       },
     },
     {

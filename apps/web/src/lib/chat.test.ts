@@ -3,6 +3,7 @@ import { agentMemoryEnabled } from './chat.ts'
 import { describe, test } from 'node:test'
 import {
   applyChoice,
+  chatActivationAction,
   chatFilesState,
   canChatAgent,
   conversationListStatus,
@@ -18,6 +19,49 @@ import {
 import type { Agent, Skill } from './api.ts'
 
 describe('聊天的纯逻辑', () => {
+  test('★ 常驻聊天页再次显示时，AI 生成意图优先于已初始化守卫', () => {
+    assert.equal(
+      chatActivationAction({
+        mounted: true,
+        active: true,
+        initialized: true,
+        hasDraftIntent: true,
+      }),
+      'draft-intent',
+      '长对话已经初始化过，也必须从别的页面「AI 生成…」进入起草态',
+    )
+    assert.equal(
+      chatActivationAction({
+        mounted: true,
+        active: true,
+        initialized: true,
+        hasDraftIntent: false,
+      }),
+      'none',
+      '普通切回聊天页继续保留当前长对话，不重新加载',
+    )
+    assert.equal(
+      chatActivationAction({
+        mounted: true,
+        active: true,
+        initialized: false,
+        hasDraftIntent: false,
+      }),
+      'initialize',
+      '首次进入聊天页才装载历史对话',
+    )
+    assert.equal(
+      chatActivationAction({
+        mounted: true,
+        active: false,
+        initialized: false,
+        hasDraftIntent: true,
+      }),
+      'none',
+      '隐藏时常驻聊天页不抢着消费意图',
+    )
+  })
+
   /*
    * ★ D294：这里原来有一条"终态那一列与协议逐项相同"的判据（读协议源码对的）。
    *   终态现在**全站只有一份**（`lib/run-status.ts`），那条判据的意图搬到
@@ -185,12 +229,22 @@ describe('新对话的下拉：skill 是执行者的另一条入口', () => {
     )
   })
 
-  test('★ 2026-11：智能体生成者（agent-maker）能出现在下拉里——它是唯一能聊天的内置岗位', () => {
-    // 与 memory-tidy / drafter / skill-reviewer 相反：生成者的全部工作就是聊天，
-    // 判据写**等值**（`builtinKind === undefined || === 'agent-maker'`），不写 !==。
+  test('★ 平台管理者与兼容保留的生成者都能出现在下拉里', () => {
+    const withManager = [
+      ...executors,
+      agent('p1', '平台管理者', [], 'platform-manager'),
+    ]
+    assert.equal(
+      executorChoices(withManager, skills, null, true).some((c) => c.value === 'agent:p1'),
+      true,
+      '平台管理者要在下拉里',
+    )
     const withMaker = [...executors, agent('m1', '智能体生成者', [], 'agent-maker')]
-    const out = executorChoices(withMaker, skills, null, true)
-    assert.equal(out.some((c) => c.value === 'agent:m1'), true, '智能体生成者要在下拉里')
+    assert.equal(
+      executorChoices(withMaker, skills, null, true).some((c) => c.value === 'agent:m1'),
+      true,
+      '兼容保留的智能体生成者仍要能进入旧对话',
+    )
     // 其它内置岗位仍然进不来（起草者 / 记忆整理者）
     const withTidy = [...executors, agent('t1', '记忆整理者', [], 'memory-tidy')]
     const out2 = executorChoices(withTidy, skills, null, true)
@@ -411,12 +465,14 @@ describe('★ 能聊天 = 接入点里有 chat（一处定义，三处都读它�
     assert.equal(executorChoices([taskOnly], [], null, true).length, 0)
   })
 
-  test('★ 老 daemon（没有 entries）按内置岗位名单兜底：三个生成者能聊，记忆整理者不能', () => {
+  test('★ 老 daemon（没有 entries）按内置岗位名单兜底：平台管理者与生成者能聊，记忆整理者不能', () => {
+    const manager = { id: 'p1', name: 'p1', skillIds: [], builtin: true, builtinKind: 'platform-manager' } as unknown as Agent
     const maker = { id: 'm1', name: 'm1', skillIds: [], builtin: true, builtinKind: 'agent-maker' } as unknown as Agent
     // ★ D324：技能生成者也在名单里（技能页「AI 生成…」要在老 daemon 上也能进聊天页造技能）
     const drafter = { id: 'd1', name: 'd1', skillIds: [], builtin: true, builtinKind: 'drafter' } as unknown as Agent
     const tidy = { id: 't1', name: 't1', skillIds: [], builtin: true, builtinKind: 'memory-tidy' } as unknown as Agent
     const plain = { id: 'p1', name: 'p1', skillIds: [] } as unknown as Agent
+    assert.equal(canChatAgent(manager), true)
     assert.equal(canChatAgent(maker), true)
     assert.equal(canChatAgent(drafter), true)
     assert.equal(canChatAgent(tidy), false, '记忆整理者没有 chat 接入点')

@@ -1,4 +1,4 @@
-# 编排代码怎么写（给「编排生成者」的 playbook）
+# 编排代码怎么写（给「平台管理者」的 playbook）
 
 > **先读这一份再动笔。** 这里是"现在这一版的写法"，与 `packages/orchestration/src/primitives.ts`
 > 同源；设计细节与契约见仓库里的 `docs/reference/orchestration-api.md`。

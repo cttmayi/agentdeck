@@ -26,6 +26,7 @@
   import ChatAgentCandidates from '../components/ChatAgentCandidates.svelte'
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
+  import ChatTriggerCandidates from '../components/ChatTriggerCandidates.svelte'
   import AttachmentChips from '../components/AttachmentChips.svelte'
   import {
     readApi,
@@ -47,6 +48,7 @@
     applyChoice,
     canChatAgent,
     chatFilesState,
+    chatActivationAction,
     conversationListStatus,
     executorChoices,
     isTurnRunning,
@@ -55,6 +57,14 @@
     stripMemoryPrefix,
     type DraftPick,
   } from '../lib/chat.ts'
+  import {
+    platformDesignTargetLabelKey,
+    platformManagerAgentId,
+    platformManagerDraftIntent,
+    platformManagerPlaceholderKey,
+    takePlatformManagerDraftIntent,
+    type PlatformDesignTarget,
+  } from '../lib/platform-manager.ts'
   import { memberLabel } from '../lib/members.ts'
   /*
    * ★ 2026-12：内置斜杠命令（`/kb` 这类）的**界面侧纯逻辑**。
@@ -69,7 +79,7 @@
     type SlashCommandInfo,
   } from '../lib/slash.ts'
   import { get } from 'svelte/store'
-  import { pickChatAgentIntent, showToast } from '../lib/view.ts'
+  import { openPlatformManager, showToast } from '../lib/view.ts'
   import { DRAFT_NEW, clearDraft, readDraft, writeDraft } from '../lib/chat-draft.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
   import { absolutePathForReveal } from '../lib/file-view.ts'
@@ -239,6 +249,7 @@
    * 由 `applyChoice` 算（纯函数、有测试），界面不写第二份判断。
    */
   let draftPick: DraftPick = { agentId: '', skillId: '' }
+  let draftDesignTarget: PlatformDesignTarget | null = null
   // ── 右栏底部那一栏「工作目录的文件」──
   /** 默认**收起**：头部那一行常驻并写出条数，值不值得点开由使用者判断。 */
   /**
@@ -788,6 +799,7 @@
   }
 
   $: wfCandidates = detail?.workflowCandidates ?? []
+  $: triggerCandidates = detail?.triggerCandidates ?? []
   /**
    * ★ 2026-11（D263，使用者："聊天中不会自动往下滚动呢（建议如果滚动条在最下面，
    *   有新消息就要自动往下滚动）"）：**贴着底就走，滚上去了就别抢**。
@@ -994,7 +1006,7 @@
   /*
    * ⚠️ D333：这里原来有一对 `crystallizeRunId` / `crystallizeEnabled` 派生值——对话头那颗
    *   「沉淀技能」按钮的可用条件与源 run。沉淀退场 ⇒ 按钮、派生值、`goCrystallize` 一起删；
-   *   造技能现在只有一条路：技能页「AI 生成…」→ 聊天里跟技能生成者说 → 卡片上「收进技能库」。
+   *   造技能现在统一走各页「AI 生成…」→ 平台管理者 → 卡片上「收进技能库」。
    */
 
   /*
@@ -1384,6 +1396,13 @@
     $effectiveDefaultAgentId ?? null,
     skillsCarrySupported,
   )
+  $: draftPlatformManagerId = platformManagerAgentId($agents)
+  $: draftIsPlatformManager =
+    draftPick.agentId !== '' && draftPick.agentId === draftPlatformManagerId
+  $: composerPlaceholderKey =
+    drafting && draftIsPlatformManager
+      ? platformManagerPlaceholderKey(draftDesignTarget)
+      : ('chat.placeholder' as const)
   /** 被这个旧 daemon 挡住、因此没进选项的那些 skill（页面上要点名说出来）。 */
   $: heldBackSkills = skillsHeldBackByDaemon($agents, $skills, skillsCarrySupported)
   $: agentChoices = draftChoices.filter((c) => c.kind === 'agent')
@@ -1459,24 +1478,28 @@
 
   let chatMounted = false
   let chatInitialized = false
+  let chatDraftIntentLoading = false
 
-  /** 首次真正进入聊天页时才装载对话；常驻但隐藏时不能抢着加载长历史。 */
-  function initializeChat(): void {
-    if (!chatMounted || !active || chatInitialized) return
+  /** 常驻但隐藏时不加载；再次显示时仍优先消费「AI 生成…」的一次性意图。 */
+  function initializeChat(hasDraftIntent: boolean): void {
+    const action = chatActivationAction({
+      mounted: chatMounted,
+      active,
+      initialized: chatInitialized,
+      hasDraftIntent,
+    })
+    if (action === 'none') return
     chatInitialized = true
-    /*
-     * ★ 2026-11（D135）：带着"跟某个内置生成者聊"的意图进来的（编排页「AI 生成…」）
-     *   ⇒ **直接进起草态**，别再打开上一轮那个对话。
-     *
-     * ⚠️ 第一版只在 `startDrafting()` 里读这个意图，于是"有历史对话的机器"上点了
-     *   「AI 生成…」只会落在**旧对话**上——意图一直挂着，直到使用者自己手点
-     *   「新对话」才生效。那正是"入口在、但没有代码路径让它发生"这一类缺陷：
-     *   页面上什么都不报错，只是没反应。
-     */
-    if (get(pickChatAgentIntent) !== null) {
+    if (action === 'draft-intent') {
+      if (chatDraftIntentLoading) return
+      chatDraftIntentLoading = true
       void (async () => {
-        if ($conversations.length === 0) await loadConversations()
-        startDrafting()
+        try {
+          if ($conversations.length === 0) await loadConversations()
+          if (active) startDrafting()
+        } finally {
+          chatDraftIntentLoading = false
+        }
       })()
       return
     }
@@ -1503,10 +1526,10 @@
     /* 右栏收/展是显示偏好：记着上次的（与主题、栏宽同一个口径）。 */
     filesRailOpen = readFilesRail()
     chatMounted = true
-    initializeChat()
+    initializeChat(get(platformManagerDraftIntent) !== null)
   })
 
-  $: if (chatMounted && active) initializeChat()
+  $: if (chatMounted && active) initializeChat($platformManagerDraftIntent !== null)
 
   /**
    * ★★ D220：**建出这条 item，不发第一句**。
@@ -1542,6 +1565,7 @@
   }
 
   function startDrafting(): void {
+    chatSettingsOpen = false
     drafting = true
     errorText = ''
     /*
@@ -1559,22 +1583,12 @@
     //   连同它的 live run 一起（与 `select()` 切对话时清 `chatLiveRunId` 同一规矩）。
     chatDetail.set(null)
     chatLiveRunId.set(null)
-    /*
-     * ★ 2026-11（D135）：别的页可能带着"跟某个内置生成者聊"的意图过来
-     *   （编排页的「AI 生成…」⇒ `pickChatAgentIntent`）。这里读一次并**清空**
-     *   （一次性意图）：否则下一次手点「新对话」还会被它抢走执行者。
-     *   ⚠️ 找不到那个内置岗位就照旧选默认——一个入口不该让整页失灵。
-     */
-    const intent = get(pickChatAgentIntent)
-    pickChatAgentIntent.set(null)
-    const intentAgent =
-      intent === null
-        ? null
-        : /* ★ 2026-11（D154）：按**槽位**找（服务端算好的 `slot`），不再读记录上的老字段 */
-          ($agents.find((a) => a.slot === intent) ?? null)
-    const first = intentAgent?.id ?? $effectiveDefaultAgentId ?? executors[0]?.id ?? ''
+    const intent = takePlatformManagerDraftIntent()
+    const managerId = intent === null ? null : platformManagerAgentId($agents)
+    const first = managerId ?? $effectiveDefaultAgentId ?? executors[0]?.id ?? ''
     draftChoice = first === '' ? '' : `agent:${first}`
     draftPick = { agentId: first, skillId: '' }
+    draftDesignTarget = managerId === null ? null : (intent?.target ?? null)
   }
 
   /**
@@ -1601,6 +1615,15 @@
       icon: 'plus' as const,
       disabled: drafting,
       onActivate: startDrafting,
+    },
+    // 聊天页自己的全局入口：进入平台管理者新建对话。
+    {
+      id: 'platform-manager',
+      label: $t('chat.platformManager.entry'),
+      kind: 'secondary' as const,
+      onActivate: () => {
+        openPlatformManager()
+      },
     },
     /**
      * ★ 分批第 262 批（使用者："把『整理成记忆』的按钮移动到『沉淀技能』的左侧"）：
@@ -1651,7 +1674,9 @@
   function onDraftChoice(event: Event): void {
     const value = (event.currentTarget as HTMLSelectElement).value
     draftChoice = value
-    draftPick = applyChoice(value, draftChoices, draftPick, $effectiveDefaultAgentId ?? null)
+    const next = applyChoice(value, draftChoices, draftPick, $effectiveDefaultAgentId ?? null)
+    draftPick = next
+    if (next.agentId !== draftPlatformManagerId) draftDesignTarget = null
   }
 
   async function refresh(): Promise<void> {
@@ -2496,6 +2521,20 @@
           <div class="detail-head">
             <div class="detail-head-main">
               <h2>{$t('chat.newConversation')}</h2>
+              {#if draftIsPlatformManager}
+                <p
+                  class="detail-sub"
+                  data-platform-manager-target={draftDesignTarget ?? 'any'}
+                >
+                  {#if draftDesignTarget === null}
+                    {$t('chat.platformManager.targetUnset')}
+                  {:else}
+                    {$t('chat.platformManager.target', {
+                      target: $t(platformDesignTargetLabelKey(draftDesignTarget)),
+                    })}
+                  {/if}
+                </p>
+              {/if}
             </div>
             <div class="detail-actions">
               <button
@@ -2956,6 +2995,16 @@
             }}
           />
         {/if}
+        {#if triggerCandidates.length > 0}
+          <ChatTriggerCandidates
+            conversationId={$activeConversationId ?? ''}
+            candidates={triggerCandidates}
+            onadopted={(schedule) => {
+              setFocusIntent('triggers', schedule.id)
+              location.hash = '#/triggers'
+            }}
+          />
+        {/if}
         <!--
           ★★ D492：扫描出来的候选（`via="scan"` ⇒ 入库传 path、库名取 frontmatter）。
           ⚠️ 只在**扫到了东西**时挂：空结果 / 撞上限的回执走 toast，不在消息流里留一行。
@@ -3241,7 +3290,7 @@
         {/if}
           <ChatComposer
             bind:value={input}
-            placeholder={$t('chat.placeholder')}
+            placeholder={$t(composerPlaceholderKey)}
             disabled={runningTurn !== null}
             sendLabel={$t('chat.send')}
             sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}

@@ -81,6 +81,7 @@
     if (id === 'tasks' && $creating && !(await leaveCreate())) return
     go(id)
   }
+
 </script>
 
 <nav class="sidebar">

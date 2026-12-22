@@ -33,11 +33,20 @@ import type { WebTextId } from '@agentdeck/i18n'
     setScheduleEnabled,
     triggerSchedule,
   } from '../lib/schedules.ts'
-  import { go, goSchedCreate, goSchedEdit, schedForm, selectedIssueId, showToast } from '../lib/view.ts'
+  import {
+    go,
+    goSchedCreate,
+    goSchedEdit,
+    openPlatformManager,
+    schedForm,
+    selectedIssueId,
+    showToast,
+  } from '../lib/view.ts'
   import { executorCandidates } from '../lib/newtask-chain.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { relativeTime } from '../lib/time.ts'
   import { paneResize } from '../lib/pane-resize.ts'
+  import { focusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import DirPicker from '../components/DirPicker.svelte'
   import DirSection from '../components/DirSection.svelte'
   import WebhookGuide from '../components/WebhookGuide.svelte'
@@ -117,6 +126,14 @@ import type { WebTextId } from '@agentdeck/i18n'
   let selectedId: string | null = null
   $: list = $scheduleList.data
   $: if (selectedId && !list.some((schedule) => schedule.id === selectedId)) selectedId = null
+  $: if ($focusIntent?.page === 'triggers') {
+    const wanted = $focusIntent.id
+    if (list.some((schedule) => schedule.id === wanted)) {
+      selectedId = wanted
+      if ($schedForm !== null) schedForm.set(null)
+      takeFocusIntent('triggers')
+    }
+  }
 
   // ── 表单 ──
   // ★ 2026-11：「在不在表单、编辑谁」在**全局 store**（$schedForm）——
@@ -333,6 +350,15 @@ import type { WebTextId } from '@agentdeck/i18n'
   //    label 复用 createTitle（与 agents 同一个做法：按钮 = 它打开的面板标题，
   //    同一句话只有一个出处）
   $: setPageActions('triggers', [
+    // 「AI 生成…」统一交给平台管理者；目标只决定入口预选和提示，不单独起生成器。
+    {
+      id: 'ai',
+      label: $t('schedules.aiDraftAction'),
+      kind: 'ghost',
+      onActivate: () => {
+        openPlatformManager('trigger')
+      },
+    },
     {
       id: 'new',
       label: $t('schedules.createTitle'),

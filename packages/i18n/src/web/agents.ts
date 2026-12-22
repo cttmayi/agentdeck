@@ -231,12 +231,7 @@ export const agentsText = {
    *    原来的键名带 `listHint`（左栏清单上方那段提示），搬走之后名字会指错地方，
    *    所以一并改名为 `pickOneRole*`。
    */
-  /*
-   * ★ D324：三个生成者各有一颗**同款入口**（编排页 / 技能页 / 这一页），词条也同款。
-   *   为什么入口长在"新建"旁边而不是并进「新建智能体」：生成是**聊出来的**（要来回问几次），
-   *   而「新建」是**手填**。两种起步方式在界面上各占一颗，人一眼看得出"我现在要的是哪种"
-   *   ——这一页原来只有手填那条路，同一族功能长了两副样子（使用者点出来的不对称）。
-   */
+  // 技能、智能体、编排、触发器四页共用平台管理者入口；目标由调用方传入。
   'agents.aiDraftAction': { zh: 'AI 生成…', en: 'Generate with AI' },
   'agents.settingsButton': { zh: '设置', en: 'Settings' },
   'agents.settingsTitle': {
@@ -432,8 +427,8 @@ export const agentsText = {
    */
   'agents.newPlatformMember': { zh: '新建平台成员', en: 'New platform member' },
   'agents.newPlatformMemberTitle': {
-    zh: '平台成员由平台出厂播种（起草 / 整理记忆 / 生成智能体 / 生成编排各一条），不能在这里新建。用「新建智能体」造出来的是你自己的智能体。',
-    en: 'Platform members are seeded by the platform (drafter / memory tidy / agent maker / workflow maker). Use “New agent” to create your own.',
+    zh: '平台成员由平台出厂播种（助手 / 平台管理者 / 记忆整理者），不能在这里新建。用「新建智能体」造出来的是你自己的智能体。',
+    en: 'Platform members are seeded by the platform (assistant / platform manager / memory tidy). Use “New agent” to create your own.',
   },
   /*
    * ★ 2026-11（D147）：**半内置**（`builtin: true` 但认不出是哪一条）的标记。
@@ -457,8 +452,10 @@ export const agentsText = {
   // ⚠️ D333：原来还有一条 `agents.actionSkillDraft`（「起草技能」——沉淀起草那条动作的徽标名），
   //   随 `skill-draft` 动作退场一起删。
   'agents.actionMemoryTidy': { zh: '整理记忆', en: 'Tidy memory' },
+  'agents.actionSkillCommit': { zh: '确认收进技能库', en: 'Confirm skill' },
   'agents.actionAgentCommit': { zh: '确认生成智能体', en: 'Confirm new agent' },
   'agents.actionWorkflowCommit': { zh: '确认采纳编排', en: 'Confirm workflow' },
+  'agents.actionTriggerCommit': { zh: '确认采纳触发器', en: 'Confirm trigger' },
   'agents.entryTask': { zh: '任务', en: 'Tasks' },
   'agents.entryWorkflow': { zh: '编排', en: 'Workflows' },
   /** 一个都不勾时的提示（这是**拒绝**的理由，不是说明文字——所以它跟着校验走）。 */

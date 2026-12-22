@@ -10,6 +10,8 @@
 export const schedulesText = {
   'schedules.navTitle': { zh: '触发器', en: 'Triggers' },
   'schedules.navHint': { zh: '事件触发', en: 'From events' },
+  // 技能、智能体、编排、触发器四页共用平台管理者入口；目标由调用方传入。
+  'schedules.aiDraftAction': { zh: 'AI 生成…', en: 'Generate with AI' },
   'schedules.titleHint': { zh: '触发器启动的任务在「任务」页查看', en: 'Tasks started by a trigger show up in Tasks' },
   // ⚠️ 2026-11（D136）：`schedules.listTitle`（「所有定时任务」）删了——栏头带
   // 按 D61~D66 **不带标题**（页名已经在顶栏，栏标题与它一字不差时就是噪音）。

@@ -454,6 +454,24 @@ export interface WorkflowCandidate {
   codeLines: number
 }
 
+/** 平台管理者生成的一条触发器候选；采纳后固定创建为停用状态。 */
+export interface TriggerCandidate {
+  dir: string
+  absDir: string
+  name: string
+  summary: string
+  sourceKind: ScheduleSourceKind | null
+  executorType: 'agent' | 'workflow' | null
+  executorId: string
+  executorName: string
+  workDirMode: ScheduleWorkDirMode
+  workDir: string | null
+  resumeMode: ScheduleResumeMode
+  whenBusy: ScheduleBusyPolicy
+  enabled: false
+  problems: CandidateProblem[]
+}
+
 /**
  * 编排内嵌智能体（只在编排里有效，不占智能体页——D234 落成 `workflows/<id>/agents/<名字>/`）。
  *
@@ -559,7 +577,14 @@ export interface Agent {
    */
   builtin?: boolean
   /** **平台内置岗位**（只有内置的有；用户建的 agent 没有）。见上面那条说明。 */
-  builtinKind?: 'drafter' | 'skill-reviewer' | 'memory-tidy' | 'agent-maker' | 'workflow-maker'
+  builtinKind?:
+    | 'assistant'
+    | 'platform-manager'
+    | 'drafter'
+    | 'skill-reviewer'
+    | 'memory-tidy'
+    | 'agent-maker'
+    | 'workflow-maker'
   /**
    * ★ 2026-11（D154）：**它占哪个出厂槽位**（服务端按工作区的槽位表算好发下来）。
    *
@@ -567,7 +592,7 @@ export interface Agent {
    *   "是不是平台的"= `owner`、"是哪一条"= 这张 `slot`。界面上凡是"显示这是哪一条
    *   出厂成员"的地方读 `slot`；**能力判断仍然只读 `owner` / `entries`**。
    */
-  slot?: 'drafter' | 'memory-tidy' | 'agent-maker' | 'workflow-maker' | null
+  slot?: 'assistant' | 'platform-manager' | 'drafter' | 'memory-tidy' | 'agent-maker' | 'workflow-maker' | null
   /**
    * 2026-11（D145）：**归属**——`platform` 只读/不可删，`user` 自由。
    * 界面判断"能不能改/删"只读它，不再看 `builtin`。

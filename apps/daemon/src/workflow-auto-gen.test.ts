@@ -56,7 +56,7 @@ interface Json {
   [k: string]: unknown
 }
 
-describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到端）', () => {
+describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检 → 收进编排库）', () => {
   test('★★ 一条链走通：资料在、候选在、入库成、同名 409、覆盖同 id、非生成者 400', async () => {
     const dataDir = await makeTempDir('wf-autogen')
     const workRoot = await makeTempDir('wf-autogen-work')
@@ -84,12 +84,16 @@ describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到�
       const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
         agents: Array<{ id: string; name: string; instructions?: string }>
       }
-      const maker = agents.agents.find((a) => a.name === '编排生成者')
-      assert.ok(maker, '启动对账应当建出「编排生成者」')
+      const maker = agents.agents.find((a) => a.name === '平台管理者')
+      assert.ok(maker, '启动对账应当建出「平台管理者」')
       /*
        * ① 身份里不再有 API 清单，只有"先读资料"的指针
        *   （使用者：「由于 workflow 的代码形式会经常变化，最好以资料的形式动态输入」）。
        */
+      assert.ok(
+        (maker.instructions ?? '').includes('material/platform/README.md'),
+        '身份里要指向平台总览',
+      )
       assert.ok(
         (maker.instructions ?? '').includes('material/orchestration/README.md'),
         '身份里要指向资料包',
@@ -207,7 +211,7 @@ describe('★ D255：资料落盘 → 候选预检 → 收进编排库（端到�
       assert.equal(list.items.filter((w) => w['name'] === '周报流水线').length, 1)
 
       // ④ 非生成者的对话：400（不替别的 agent 背书）
-      const other = agents.agents.find((a) => a.name !== '编排生成者')
+      const other = agents.agents.find((a) => a.name === '助手')
       assert.ok(other)
       const otherConv = (await (
         await fetch(`${daemon.url}/api/conversations`, {

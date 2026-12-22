@@ -19,11 +19,11 @@ import { get, writable } from 'svelte/store'
  *
  * ⚠️ 为什么不用地址（`#/agents?select=…`）：本应用刻意不做 query 路由，且这**不是状态**
  *   而是"下一步要做什么"；用完即弃的东西写进地址反而会让"分享链接"带上别人的意图。
- * ⚠️ 与 `pickChatAgentIntent` 的区别：那个说的是"进聊天页时预选哪个生成者"（进的是
- *   聊天页、预选的是岗位），这个说的是"落到某一页时定位到哪一条记录"。两者都一次性，
+ * ⚠️ 与平台管理者入口意图的区别：那个说的是"进聊天页并指定设计目标"，这个说的是
+ *    "落到某一页时定位到哪一条记录"。两者都一次性，
  *   但**消费方不同**（聊天页 vs 三个列表页），所以不并成一个。
  */
-export type FocusPage = 'agents' | 'workflows' | 'skills'
+export type FocusPage = 'agents' | 'workflows' | 'skills' | 'triggers'
 
 /** 那一份意图（一格就够：人一次只从一处跳过来）。 */
 export const focusIntent = writable<FocusIntent | null>(null)

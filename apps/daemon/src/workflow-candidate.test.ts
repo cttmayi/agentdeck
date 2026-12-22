@@ -243,6 +243,13 @@ describe('资料落盘（material）', () => {
    * 所以它要三包；智能体生成者也写配套技能，所以它要两包。
    */
   test('★★ 哪几类生成者读哪几包：按"它写什么"发（编排生成者三包）', () => {
+    assert.deepEqual(materialPackForSlot('platform-manager'), [
+      'platform',
+      'skill',
+      'agent',
+      'orchestration',
+      'trigger',
+    ])
     assert.deepEqual(materialPackForSlot('workflow-maker'), ['orchestration', 'agent', 'skill'])
     assert.deepEqual(materialPackForSlot('agent-maker'), ['agent', 'skill'])
     /*

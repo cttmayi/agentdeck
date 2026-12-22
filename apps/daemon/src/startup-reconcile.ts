@@ -21,7 +21,7 @@
  * 炸，也不要安静地跑出一个半对账的状态。
  *
  * ══════════════════════════════════════════════════════════════════
- * 边界：这里只做"补"与"报"，不做"删"
+ * 边界：这里只做"补"、"报"与已退役内置岗位的清理
  * ══════════════════════════════════════════════════════════════════
  *
  * 每一步的幂等性由它自己的模块保证（那几处各有测试）。这个函数只负责
@@ -42,6 +42,7 @@ import {
 } from './builtin-drafter.ts'
 import { retireAgentMakerPlatformSkills } from './agent-maker-skills.ts'
 import { retireWorkflowMakerPlatformSkill } from './workflow-maker-skill-retire.ts'
+import { isRetiredGeneratorSlot, retireLegacyGeneratorAgents } from './legacy-generators.ts'
 import { runAgentLegacyCleanupOnce } from './agent-legacy-cleanup.ts'
 import { migrateMemoryEnabledDefaults } from './memory.ts'
 import {
@@ -87,6 +88,7 @@ export function builtinAccountingRows(
   return [
     // ★ 2026-11（D161）：默认那个（唯一一个三项接入点全开的成员）
     ['内置助手', builtin.assistant, '默认那个：接任务、能聊天、也能被编排引用'],
+    ['平台管理者', builtin.platformManager, '统一起草技能、智能体、编排与触发器'],
     ['内置起草者', builtin.drafter, '沉淀这条链用的'],
     ['内置记忆整理者', builtin.memoryTidy, '「整理记忆」用的'],
     ['内置智能体生成者', builtin.agentMaker, '「确认生成智能体」用的'],
@@ -106,6 +108,7 @@ export type ReconcileStepId =
   | 'builtin-exclusive-skills'
   | 'agent-maker-skill-retire'
   | 'workflow-maker-skill-retire'
+  | 'legacy-generators-retire'
   | 'agent-legacy-cleanup'
   | 'platform-member-fields'
   | 'workflow-refs-scan'
@@ -124,10 +127,8 @@ export type ReconcileStepId =
  */
 const BUILTIN_KINDS_WITH_IDENTITY = [
   'assistant',
-  'drafter',
+  'platform-manager',
   'memory-tidy',
-  'agent-maker',
-  'workflow-maker',
 ] as const satisfies readonly BuiltinKind[]
 
 export const RECONCILE_PLAN: ReadonlyArray<{
@@ -176,6 +177,11 @@ export const RECONCILE_PLAN: ReadonlyArray<{
      *   这一步只删**这个名字**的独有技能（使用者自己造的不动），幂等。
      */
     what: '编排生成者的旧平台技能（orchestration-authoring）退役',
+  },
+  {
+    id: 'legacy-generators-retire',
+    needs: ['builtin-agents', 'agent-maker-skill-retire', 'workflow-maker-skill-retire'],
+    what: '删除已并入平台管理者的旧生成器智能体及槽位',
   },
   {
     id: 'agent-legacy-cleanup',
@@ -451,8 +457,12 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
         [BuiltinKind, readonly string[]]
       >) {
         if (names.length === 0) continue
+        if (isRetiredGeneratorSlot(kind)) continue
+        const slot = kind as PlatformSlot
+        // 新工作区只启用默认三条；旧生成器槽位为空时不再反复报"找不到"。
+        if (slots[slot] === undefined) continue
         // `skill-reviewer` 没有槽位（已下线）⇒ 这份清单里它永远是空的，不会走到这里
-        const agent = await platformMemberOf(store, workspaceId, kind as PlatformSlot)
+        const agent = await platformMemberOf(store, workspaceId, slot)
         if (agent === null) {
           warn(`找不到「${kind}」这个内置成员，这一轮没法把随包技能对齐成它的独有技能`)
           continue
@@ -499,6 +509,13 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
        */
       const out = await retireWorkflowMakerPlatformSkill(store, workspaceId)
       if (out.removed) info('编排生成者的旧平台技能已退役（orchestration-authoring）')
+    },
+
+    'legacy-generators-retire': async () => {
+      const out = await retireLegacyGeneratorAgents(store, workspaceId)
+      if (out.removed.length > 0) {
+        info(`已删除冗余内置生成器：${out.removed.map((item) => item.name).join('、')}`)
+      }
     },
 
     'agent-legacy-cleanup': async () => {

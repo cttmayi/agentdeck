@@ -39,6 +39,7 @@ import {
   ensureBuiltinAgents,
   ensureBuiltinDrafter,
   ensureBuiltinMemoryTidy,
+  PLATFORM_MANAGER_NAME,
   MEMORY_TIDY_INSTRUCTIONS_BODY,
   MEMORY_TIDY_INSTRUCTIONS_V1,
   MEMORY_TIDY_INSTRUCTIONS_V4,
@@ -227,7 +228,7 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
   })
 
   test('★★★ 记录里存的是"拼好的整段"（老形态）也能被认出来——判据不能只比拼装后', async () => {
-    const { ensureBuiltinAgents } = await import('./builtin-drafter.ts')
+    const { ensureBuiltinWorkflowMaker } = await import('./builtin-drafter.ts')
     const { WORKFLOW_MAKER_INSTRUCTIONS_BODY, WORKFLOW_MAKER_INSTRUCTIONS_HISTORY } = await import(
       './builtin-drafter.ts'
     )
@@ -235,7 +236,7 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
     const { wsId } = await import('@agentdeck/domain/testing')
     const WS3 = wsId('ws-d273-form')
     await ensureTestWorkspace(store, WS3)
-    await ensureBuiltinAgents(store, WS3)
+    await ensureBuiltinWorkflowMaker(store, WS3)
     const maker = (await platformMemberOf(store, WS3, 'workflow-maker'))!
     const historical = WORKFLOW_MAKER_INSTRUCTIONS_HISTORY[1]!
     await store.insertAgent({
@@ -245,7 +246,7 @@ describe('ensureBuiltinDrafter：建 / 幂等 / 自愈', () => {
       updatedAt: Date.now(),
     })
 
-    const out = await ensureBuiltinAgents(store, WS3)
+    const out = await ensureBuiltinWorkflowMaker(store, WS3)
     const after = (await platformMemberOf(store, WS3, 'workflow-maker'))!
     assert.equal(
       after.instructions,
@@ -487,23 +488,25 @@ describe('ensureBuiltinMemoryTidy：建 / 幂等 / 自愈', () => {
     assert.match(after.instructions, /我自己加的一条/)
   })
 
-  test('★★ `ensureBuiltinAgents` 四条一起对账，并把槽位表写回去', async () => {
+  test('★★ `ensureBuiltinAgents` 对账默认三条，并把槽位表写回去', async () => {
     const WS3 = wsId('ws-both')
     await ensureTestWorkspace(store, WS3)
     const table = await loadSlotTable(store, WS3)
     const out = await ensureBuiltinAgents(store, WS3, table)
     await saveSlotTable(store, WS3, table)
-    assert.equal(out.drafter.action, 'created')
+    assert.equal(out.assistant.action, 'created')
+    assert.equal(out.platformManager.action, 'created')
     assert.equal(out.memoryTidy.action, 'created')
-    assert.equal(out.agentMaker.action, 'created')
-    assert.equal(out.workflowMaker.action, 'created')
-    // 四个槽位都认领上了
-    assert.equal(Object.keys(table).length, 5)
-    assert.equal((await platformMemberOf(store, WS3, 'drafter'))?.name, DRAFTER_NAME)
+    assert.equal(out.drafter.action, 'skipped')
+    assert.equal(out.agentMaker.action, 'skipped')
+    assert.equal(out.workflowMaker.action, 'skipped')
+    // 默认三条都认领上了
+    assert.equal(Object.keys(table).length, 3)
+    assert.equal((await platformMemberOf(store, WS3, 'platform-manager'))?.name, PLATFORM_MANAGER_NAME)
     assert.equal((await platformMemberOf(store, WS3, 'memory-tidy'))?.name, MEMORY_TIDY_NAME)
-    // 平台上正好四条（没有多出来的）
+    // 平台上正好三条（没有多出来的）
     const platform = (await store.listAgents(WS3)).filter((a) => a.owner === 'platform')
-    assert.equal(platform.length, 5)
+    assert.equal(platform.length, 3)
   })
 })
 
@@ -525,34 +528,34 @@ describe('★★★ 幂等：反复对账，平台上永远只有那几条', () 
    *   由启动对账 `alignDrafterExclusiveSkills` 对齐（见 `vendor-skills.test.ts`）。
    */
 
-  test('ensureBuiltinAgents 跑五遍 ⇒ 五个槽位指向同五条记录，且没有多出来的', async () => {
+  test('ensureBuiltinAgents 跑五遍 ⇒ 三个默认槽位指向同三条记录，且没有多出来的', async () => {
     const WS_MANY = wsId('ws-many-idempotent')
     await ensureTestWorkspace(store, WS_MANY)
     const first = await ensureBuiltinAgents(store, WS_MANY)
     const firstIds = Object.values(first.slots).sort()
     for (let i = 0; i < 4; i += 1) {
       const again = await ensureBuiltinAgents(store, WS_MANY)
-      assert.equal(again.drafter.action, 'left-alone')
+      assert.equal(again.platformManager.action, 'left-alone')
       assert.deepEqual(Object.values(again.slots).sort(), firstIds, '槽位指向的 id 不许变')
     }
     const platform = (await store.listAgents(WS_MANY)).filter((a) => a.owner === 'platform')
-    assert.equal(platform.length, 5, `平台上正好五条（D161 含助手），实际 ${platform.length} 条`)
+    assert.equal(platform.length, 3, `平台上正好三条（含助手），实际 ${platform.length} 条`)
   })
 
-  test('★ 槽位表被清空再跑一次 ⇒ 只补**缺的那五条**（旧记录原样留着，不重复建）', async () => {
+  test('★ 槽位表被清空再跑一次 ⇒ 只补**缺的那三条**（旧记录原样留着，不重复建）', async () => {
     const WS_RESET = wsId('ws-reset-idempotent')
     await ensureTestWorkspace(store, WS_RESET)
     await ensureBuiltinAgents(store, WS_RESET)
     await saveSlotTable(store, WS_RESET, {})
     await ensureBuiltinAgents(store, WS_RESET)
     const platform = (await store.listAgents(WS_RESET)).filter((a) => a.owner === 'platform')
-    // 表清空 = 认不出 ⇒ 每条各建一条新的（4 旧 + 4 新）。旧的不删（使用者的数据）。
-    assert.equal(platform.length, 10, '新补五条；旧的那五条原样留着')
+    // 表清空 = 认不出 ⇒ 每条各建一条新的（3 旧 + 3 新）。旧的不删（使用者的数据）。
+    assert.equal(platform.length, 6, '新补三条；旧的那三条原样留着')
     // 再跑一遍就不再增长（表已经认领好了）
     await ensureBuiltinAgents(store, WS_RESET)
     assert.equal(
       (await store.listAgents(WS_RESET)).filter((a) => a.owner === 'platform').length,
-      10,
+      6,
       '认领之后就稳住，不再增长',
     )
   })

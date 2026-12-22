@@ -94,17 +94,22 @@ describe('接入点 entries：谁能叫它（多选）', () => {
     assert.equal(canBeDispatched(drafter), false, '平台成员默认不接业务任务')
     assert.equal(canBeReferencedByWorkflow(drafter), false, '平台成员默认不进编排候选')
 
-    /*
-     * 多选的最小证据：生成者**既是聊天入口**，又有一个动作。
-     * ⚠️ 2026-11（D155）：原来这里还断言 `action:agent-draft`——那是**死接口**（没有任何
-     *   代码产出 `agent-draft` 这种 run，"写岗位卡"发生在普通聊天 run 里），已删。
-     *   于是两个生成者都只有**一个**动作（各自的"采纳"）。
-     */
     const maker = member({ name: 'm', builtin: true, builtinKind: 'agent-maker' })
     assert.equal(canChat(maker), true)
-    assert.equal(canBeCalledByAction(maker, 'agent-commit'), true)
-    assert.deepEqual(entriesOf(maker), ['chat', 'action:agent-commit'])
+    assert.deepEqual(entriesOf(maker), ['chat'], '旧生成器只保留聊天入口；新工作流由平台管理者承接')
     assert.equal(canBeDispatched(maker), false)
+
+    const manager = member({ name: 'pm', builtin: true, builtinKind: 'platform-manager' })
+    assert.equal(canChat(manager), true)
+    assert.equal(canBeDispatched(manager), false)
+    assert.deepEqual(entriesOf(manager), [
+      'chat',
+      'action:skill-commit',
+      'action:agent-commit',
+      'action:workflow-commit',
+      'action:trigger-commit',
+    ])
+    assert.equal(canBeCalledByAction(manager, 'trigger-commit'), true)
   })
 
   test('★ 显式 entries 覆盖出厂表；值域外的值被丢掉（封闭值域）', () => {
@@ -116,8 +121,15 @@ describe('接入点 entries：谁能叫它（多选）', () => {
     for (const id of MEMBER_ACTION_IDS) assert.equal(isMemberEntry(`action:${id}`), true)
   })
 
-  test('★ 四条出厂成员都有声明（加一条成员时表里必须有）', () => {
-    for (const kind of ['drafter', 'memory-tidy', 'agent-maker', 'workflow-maker'] as const) {
+  test('★ 六条出厂成员都有声明（加一条成员时表里必须有）', () => {
+    for (const kind of [
+      'assistant',
+      'platform-manager',
+      'drafter',
+      'memory-tidy',
+      'agent-maker',
+      'workflow-maker',
+    ] as const) {
       assert.ok(Array.isArray(PLATFORM_MEMBER_ENTRIES[kind]), `${kind} 要有声明`)
     }
   })
@@ -167,7 +179,7 @@ describe('迁移：把推导结果写进数据（幂等、不删老字段、半�
       assert.deepEqual(again.halfBuiltin, [], '也不该再点名（它已经有 owner 了）')
 
       // ★ 出厂成员本身不带老字段（新记录只写 owner + entries）
-      const fresh = (await store.listAgents(WS)).find((a) => a.name === '技能生成者')!
+      const fresh = (await store.listAgents(WS)).find((a) => a.name === '平台管理者')!
       assert.equal(fresh.owner, 'platform')
       assert.equal(
         (fresh as { builtin?: boolean }).builtin,
@@ -192,18 +204,18 @@ describe('上线前的体检：现有编排里引用平台成员的，启动时�
       await store.insertAgent(member({ name: '撰稿员' }))
       const workflows = [
         { name: '好的', code: "await flow([agent('撰稿员')], '{{task}}')" },
-        { name: '坏的', code: "await flow([agent('技能生成者')], '{{task}}')" },
+        { name: '坏的', code: "await flow([agent('平台管理者')], '{{task}}')" },
         { name: '拼出来的', code: 'await flow(名单.map((n) => agent(n)), "{{task}}")' },
       ]
       const stale = await platformMemberRefsInWorkflows(store, WS, workflows)
       assert.equal(stale.length, 1, `只该有"坏的"那一条：${JSON.stringify(stale)}`)
       assert.match(stale[0]!, /坏的/)
-      assert.match(stale[0]!, /技能生成者/, '要点名是谁')
+      assert.match(stale[0]!, /平台管理者/, '要点名是谁')
 
       // 采纳校验用的名单与引擎同一句判据：平台成员不在里面
       const names = workflowReferenceableNames(await store.listAgents(WS))
       assert.ok(names.includes('撰稿员'))
-      assert.ok(!names.includes('技能生成者'))
+      assert.ok(!names.includes('平台管理者'))
     } finally {
       await store.close()
       await cleanup(dir)

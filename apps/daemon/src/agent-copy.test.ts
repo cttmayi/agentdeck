@@ -140,9 +140,9 @@ describe('★★ 名字唯一：新建与改名都查（点名是哪一条）', 
 
   test('★★ 详情带 rawInstructions：是**原文**（复制预填要用它，不能拿组装后的全文）', async () => {
     await withDaemon(async (url) => {
-      const drafter = (await agentsOf(url)).find((a) => a.slot === 'drafter')!
+      const manager = (await agentsOf(url)).find((a) => a.slot === 'platform-manager')!
       const detail = (await json<{ instructions: string; rawInstructions?: string }>(
-        `${url}/api/agents/${drafter.id}`,
+        `${url}/api/agents/${manager.id}`,
       )) as never as { instructions: string; rawInstructions?: string }
       assert.ok(detail.rawInstructions, '详情要给原文')
       assert.equal(
@@ -196,7 +196,12 @@ describe('★ 内置助手：三项入口 + 默认智能体', () => {
         '所有内置成员的名字都不再带后缀',
       )
       const platform = agents.filter((a) => a.owner === 'platform')
-      assert.equal(platform.length, 5)
+      assert.equal(platform.length, 3, '默认只创建助手、平台管理者和记忆整理者')
+      assert.deepEqual(
+        platform.map((a) => a.slot).sort(),
+        ['assistant', 'memory-tidy', 'platform-manager'],
+        '旧生成者保留兼容槽位，但新工作区不再默认创建',
+      )
       assert.ok(
         platform.every((a) => typeof a.slot === 'string' && a.slot !== ''),
         '每一条都有槽位（名字变了，身份没变）',
@@ -252,8 +257,8 @@ describe('★ 平台成员（含内置助手）可以被设成默认', () => {
  * 兜底找到的 —— 找到了却**从不写进表**。于是：① 名字迁移（去「（内置）」后缀）遍历表
  * ⇒ 那几条永远不改名；② `alignMemberEntries` 同理；③ 每次启动都靠老字段兜底。
  */
-describe('★ 老工作区：已有的成员被认领进槽位表，名字与接入点随之对齐', () => {
-  test('★★ 四条老形态记录 + 无默认 ⇒ 对账后：名字去后缀、槽位全在、默认是助手', async () => {
+describe('★ 老工作区：旧生成器被平台管理者替换', () => {
+  test('★★ 四条老形态记录 + 无默认 ⇒ 对账后：旧生成器删除、保留成员对齐、默认是助手', async () => {
     const dir = await makeTempDir('agent-legacy-slot-claim')
     const now = Date.now()
     const { FileStore } = await import('@agentdeck/store-file')
@@ -311,20 +316,18 @@ describe('★ 老工作区：已有的成员被认领进槽位表，名字与接
         defaultAgentId: string | null
       }>(`${d.url}/api/agents`)
 
-      assert.equal(
-        agents.some((a) => String(a.name).includes('（内置）')),
-        false,
-        `所有内置成员的名字都不该再带后缀（实际：${agents.map((a) => a.name).join('、')}）`,
+      assert.deepEqual(
+        agents
+          .filter((a) => a.owner === 'platform')
+          .map((a) => a.slot)
+          .sort(),
+        ['assistant', 'memory-tidy', 'platform-manager'],
+        '旧的三个生成器应删除，只保留助手、记忆整理者和平台管理者',
       )
-      for (const [name, slot] of [
-        // ★ D267：改名后这里必须是新默认名（旧默认名只在"老数据认领"那一档出现）
-        ['技能生成者', 'drafter'],
-        ['记忆整理者', 'memory-tidy'],
-        ['智能体生成者', 'agent-maker'],
-        ['编排生成者', 'workflow-maker'],
-      ] as const) {
-        assert.equal(agents.find((a) => a.name === name)?.slot, slot, `${name} 的槽位`)
-      }
+      assert.equal(agents.find((a) => a.slot === 'memory-tidy')?.name, '记忆整理者')
+      assert.equal(agents.some((a) => a.name === '技能生成者'), false)
+      assert.equal(agents.some((a) => a.name === '智能体生成者'), false)
+      assert.equal(agents.some((a) => a.name === '编排生成者'), false)
       const assistant = agents.find((a) => a.slot === 'assistant')
       assert.ok(assistant, '老工作区也要补建内置助手')
       assert.equal(defaultAgentId, assistant.id, '还没有默认 ⇒ 对账把它设成助手')

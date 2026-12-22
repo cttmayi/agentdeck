@@ -16,6 +16,7 @@ import {
   type WorkflowCandidate,
   type AgentCandidate,
   type SkillCandidate,
+  type TriggerCandidate,
   type Issue,
   type LocalSkillDirsState,
   type RunSummary,
@@ -170,6 +171,8 @@ export interface ChatDetail {
    * 与候选编排/候选智能体同一张图纸；点「收进技能库」才入库。
    */
   skillCandidates?: SkillCandidate[]
+  /** 平台管理者生成的触发器候选。 */
+  triggerCandidates?: TriggerCandidate[]
 }
 
 /** 全部对话，最近说过话的在前（顺序由服务端定，界面不重排）。 */
