@@ -407,6 +407,22 @@ export function fileUrl(base: string, entry: Pick<WorkDirFile, 'path'>): string 
   return `${base}/file?path=${encodeURIComponent(entry.path)}`
 }
 
+/**
+ * 交给浏览器直接渲染的地址（HTML iframe / 新标签页）。
+ *
+ * 普通 `/file?path=…` 把文件路径放进查询参数，浏览器会把 HTML 里的
+ * `assets/a.png` 解析成 `${base}/assets/a.png`，丢掉文件所在目录。对话与 run
+ * 有保留目录层级的 `/file/<path>` 路由；其它 scope 暂时仍走查询参数。
+ */
+export function fileBrowserUrl(base: string, entry: Pick<WorkDirFile, 'path'>): string {
+  if (!base.startsWith('/api/conversations/') && !base.startsWith('/api/runs/')) {
+    return fileUrl(base, entry)
+  }
+  const normalized = entry.path.replace(/\\/g, '/')
+  const encodedPath = normalized.split('/').map((segment) => encodeURIComponent(segment)).join('/')
+  return `${base}/file/${encodedPath}`
+}
+
 /** CSV 表格最多显示多少行/列——超出的部分明说截断了，不假装全在。 */
 export const CSV_MAX_ROWS = 200
 export const CSV_MAX_COLS = 30

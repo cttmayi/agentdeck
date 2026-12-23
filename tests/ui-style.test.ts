@@ -1525,3 +1525,12 @@ test('★★ `FileViewer` 的 base 必须是接口基址（D464：传磁盘路�
   }
   assert.deepEqual(bad, [], '传的不是接口基址：' + bad.join(' | '))
 })
+
+test('FileViewer 固定使用最宽档，不再按文件类别忽宽忽窄', async () => {
+  const source = await readFile(join(REPO_ROOT, 'apps/web/src/components/FileViewer.svelte'), 'utf8')
+  assert.match(
+    source,
+    /<Modal\b[\s\S]*?\bsize="full"[\s\S]*?>/,
+    'FileViewer 的尺寸要固定为 full（min(120rem, 88vw)），不要按 kind 切回 74rem 的 wide',
+  )
+})

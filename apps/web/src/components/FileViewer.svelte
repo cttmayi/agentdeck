@@ -64,6 +64,7 @@
     fileKindOf,
     faceForOpening,
     fillsViewerHeight,
+    fileBrowserUrl,
     fileUrl,
     showsFaceSwitch,
     mediaFailureReason,
@@ -849,21 +850,19 @@
 {/snippet}
 
 <!--
-  ★★ 2026-12（使用者："我点开 README.md 阅读，觉得窄了一点"）：**读文的文件用最宽那一档**。
+  ★★ FileViewer 统一使用最宽档 `full`（`min(120rem, 88vw)`）。
 
-  `wide` 的上限是 74rem（1184px），那是"两栏挑选 / 快速看一眼"的尺寸；而 README 这类
-  是要**读**的——与关于页的指南阅读器、聊天的一轮完整流水同一类，所以走 `full`
-  （`min(120rem, 88vw)`，高 84vh）。其余类型（代码、JSON、CSV、HTML、媒体、二进制）
-  维持 `wide`：它们的宽度需求是"看得下最长的行"，不是"读得舒服"。
+  以前只有 Markdown / 纯文本走 `full`，代码、JSON、HTML、PDF、图片、音视频都被压到
+  `wide` 的 74rem（1184px）；同一查看器只因文件类别不同就忽宽忽窄，长行和画布尤其憋屈。
+  这些文件都需要尽量多的横向空间，所以不再按类别切档。
 
-  ⚠️ 宽度上限仍由 `app.css` 的 `.modal.wide` / `.modal.full` 两档定义（不在这里写裸宽度），
-     正文那侧只补一条"每行多长"的阅读上限（见下面 `.fv-md` 那一段）。
+  ⚠️ 宽度上限由 `app.css` 的 `.modal.full` 定义，不在这里写裸宽度。
 -->
 <svelte:window onkeydown={onKeydown} />
 
 <Modal
   open={viewed !== null}
-  size={kind === 'markdown' || kind === 'text' ? 'full' : 'wide'}
+  size="full"
   fillBody={textFaceFills}
   fillHeight={textFaceFills}
   ariaLabel={viewed?.name ?? ''}
@@ -958,7 +957,7 @@
         </button>
       {/if}
         {#if !readonlyLines}
-          <a class="btn btn--ghost" href={fileUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
+          <a class="btn btn--ghost" href={fileBrowserUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
             {$t('files.openTab')}
           </a>
         {/if}
@@ -1025,7 +1024,7 @@
         class="fv-frame"
         title={parts.name}
         sandbox="allow-scripts"
-        src={fileUrl(base, viewed)}
+        src={fileBrowserUrl(base, viewed)}
         data-file-frame
       ></iframe>
     {:else if kind === 'pdf'}

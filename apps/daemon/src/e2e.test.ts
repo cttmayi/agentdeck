@@ -948,6 +948,9 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
       // 假装 agent 在跑的时候画了张图、写了一份报告
       await writeFile(join(work, 'report.md'), '# 报告\n\n做完了。', 'utf8')
       await writeFile(join(work, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>', 'utf8')
+      await mkdir(join(work, 'doc', 'assets'), { recursive: true })
+      await writeFile(join(work, 'doc', 'page.html'), '<img src="assets/figure.png">', 'utf8')
+      await writeFile(join(work, 'doc', 'assets', 'figure.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 
       const runId = ulid() as RunId
       const outsideFile = join(dataDir, `outside-${runId}.md`)
@@ -1004,6 +1007,17 @@ describe('★ 工作目录文件接口（任务详情右边那一栏）', () => 
         '★ 绝不能加 allow-same-origin —— 加了就把"agent 写的页面反过来操作 daemon"那条路接回去了',
       )
       assert.equal(fileRes.headers.get('x-content-type-options'), 'nosniff')
+
+      const htmlUrl = `${d.url}/api/runs/${runId}/file/doc/page.html`
+      const htmlRes = await fetch(htmlUrl)
+      assert.equal(htmlRes.status, 200)
+      assert.match(htmlRes.headers.get('content-type') ?? '', /text\/html/)
+      const relativeUrl = new URL('assets/figure.png', htmlUrl)
+      assert.equal(relativeUrl.pathname, `/api/runs/${runId}/file/doc/assets/figure.png`)
+      const relativeRes = await fetch(relativeUrl)
+      assert.equal(relativeRes.status, 200, 'run 的 HTML 相对图片也要能取回')
+      assert.equal(relativeRes.headers.get('content-type'), 'image/png')
+      await relativeRes.arrayBuffer()
 
       // ── D544：读不再夹在 workDir 里；写入仍只存在于受 scope 约束的 /api/fs ──
       const outsideRes = await fetch(

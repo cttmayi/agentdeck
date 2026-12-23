@@ -11,6 +11,7 @@ import {
   fillsViewerHeight,
   showsFaceSwitch,
   extOf,
+  fileBrowserUrl,
   fileKindOf,
   fileUrl,
   mediaFailureReason,
@@ -373,6 +374,22 @@ describe('文件查看器：原文的呈现', () => {
     assert.equal(
       fileUrl('/api/conversations/c1', { path: 'out/我的 文件.md' }),
       '/api/conversations/c1/file?path=out%2F%E6%88%91%E7%9A%84%20%E6%96%87%E4%BB%B6.md',
+    )
+  })
+
+  test('浏览器渲染的地址保留目录层级，HTML 的相对资源才能落在同一目录下', () => {
+    assert.equal(
+      fileBrowserUrl('/api/conversations/c1', { path: 'doc/我的 页面.html' }),
+      '/api/conversations/c1/file/doc/%E6%88%91%E7%9A%84%20%E9%A1%B5%E9%9D%A2.html',
+    )
+    assert.equal(
+      fileBrowserUrl('/api/runs/r1', { path: '/Users/ling/doc/page.html' }),
+      '/api/runs/r1/file//Users/ling/doc/page.html',
+    )
+    assert.equal(
+      fileBrowserUrl('/api/fs/skill:demo', { path: 'doc/page.html' }),
+      '/api/fs/skill:demo/file?path=doc%2Fpage.html',
+      '还没有目录路由的 scope 继续走原来的查询参数地址',
     )
   })
 })

@@ -320,6 +320,7 @@ import {
   UnsafePathError,
   WORK_FILE_HEADERS,
   MAX_EXISTS,
+  decodeWorkFileRoutePath,
   existingReadPaths,
   listWorkDir,
   inspectWorkFile,
@@ -8423,10 +8424,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 守卫、上限、Content-Type、CSP 全在 `workdir-files.ts` 与上面那两个
     // `sendWork*` 里——这条路由只负责回答"这个对话的目录是哪个"。
     const conversationFilesMatch =
-      /^\/api\/conversations\/([^/]+)\/(files|file-lines|file|open-plan|open)$/.exec(path)
+      /^\/api\/conversations\/([^/]+)\/(?:(files|file-lines|file|open-plan|open)|file\/(.+))$/.exec(path)
     if (conversationFilesMatch) {
       const id = conversationFilesMatch[1] as ConversationId
-      const sub = conversationFilesMatch[2]
+      const routedPath = conversationFilesMatch[3]
+      const sub = routedPath === undefined ? conversationFilesMatch[2] : 'file'
       const conversation = await store.getConversation(id)
       // 别的 workspace 的对话一律当"不存在"（404）——与上面那条同一口径。
       if (!conversation || conversation.workspaceId !== workspaceId) {
@@ -8473,7 +8475,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 405, { error: '不支持的方法' })
           return
         }
-        await sendWorkFile(res, req, dir, url.searchParams.get('path') ?? '', policy)
+        const relPath =
+          routedPath === undefined
+            ? url.searchParams.get('path') ?? ''
+            : decodeWorkFileRoutePath(routedPath)
+        if (relPath === null) {
+          sendJson(res, 400, { error: '文件路径编码不合法' })
+          return
+        }
+        await sendWorkFile(res, req, dir, relPath, policy)
         return
       }
       if (sub === 'open-plan') {
@@ -10969,10 +10979,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      */
 
     const runMatch =
-      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file-lines|file|exists|open-plan|open))?$/.exec(path)
+      /^\/api\/runs\/([^/]+)(?:\/(events|cancel|artifacts|messages|files|file-lines|file|exists|open-plan|open)|\/file\/(.+))?$/.exec(path)
     if (runMatch) {
       const runId = runMatch[1] as RunId
-      const sub = runMatch[2]
+      const routedPath = runMatch[3]
+      const sub = runMatch[2] ?? (routedPath === undefined ? undefined : 'file')
 
       if (req.method === 'GET' && sub === undefined) {
         const run = await store.getRun(runId)
@@ -11061,7 +11072,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (!run.workDir) return sendJson(res, 404, { error: '这条 run 没有工作目录' })
 
         const policy = fileOpenPolicyOf(await store.getWorkspace(workspaceId))
-        await sendWorkFile(res, req, run.workDir, url.searchParams.get('path') ?? '', policy)
+        const relPath =
+          routedPath === undefined
+            ? url.searchParams.get('path') ?? ''
+            : decodeWorkFileRoutePath(routedPath)
+        if (relPath === null) {
+          sendJson(res, 400, { error: '文件路径编码不合法' })
+          return
+        }
+        await sendWorkFile(res, req, run.workDir, relPath, policy)
         return
       }
 

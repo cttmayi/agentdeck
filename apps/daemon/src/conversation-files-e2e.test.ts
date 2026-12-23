@@ -434,6 +434,43 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
   })
 
+  test('★★ HTML 走保留目录的地址后，相对图片和 Range 视频都从同目录解析', async () => {
+    const conv = await makeConversation()
+    await mkdir(join(conv.dir, 'doc', 'assets'), { recursive: true })
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+    const video = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
+    await writeFile(join(conv.dir, 'doc', 'page.html'), '<img src="assets/figure.png"><video src="assets/demo.mp4"></video>')
+    await writeFile(join(conv.dir, 'doc', 'assets', 'figure.png'), image)
+    await writeFile(join(conv.dir, 'doc', 'assets', 'demo.mp4'), video)
+
+    const htmlUrl = `${daemon.url}/api/conversations/${conv.id}/file/doc/page.html`
+    const page = await fetch(htmlUrl)
+    assert.equal(page.status, 200)
+    assert.match(page.headers.get('content-type') ?? '', /text\/html/)
+    const csp = page.headers.get('content-security-policy') ?? ''
+    assert.match(csp, /sandbox allow-scripts/)
+    assert.equal(/allow-same-origin/.test(csp), false, '目录 URL 也不能放开同源')
+    assert.match(csp, /img-src[^;]*http:\/\/127\.0\.0\.1:\*/i, '本地相对图片要获准加载')
+    assert.match(csp, /media-src[^;]*http:\/\/127\.0\.0\.1:\*/i, 'HTML 里的本地视频要获准播放')
+
+    const imageUrl = new URL('assets/figure.png', htmlUrl)
+    assert.equal(imageUrl.pathname, `/api/conversations/${conv.id}/file/doc/assets/figure.png`)
+    const imageRes = await fetch(imageUrl)
+    assert.equal(imageRes.status, 200)
+    assert.equal(imageRes.headers.get('content-type'), 'image/png')
+    assert.ok(Buffer.from(await imageRes.arrayBuffer()).equals(image))
+
+    const videoRes = await fetch(new URL('assets/demo.mp4', htmlUrl), {
+      headers: { range: 'bytes=4-11' },
+    })
+    assert.equal(videoRes.status, 206, '目录 URL 也要复用流式媒体的 Range 路径')
+    assert.equal(videoRes.headers.get('content-range'), 'bytes 4-11/32')
+    assert.ok(Buffer.from(await videoRes.arrayBuffer()).equals(video.subarray(4, 12)))
+
+    const ambiguous = await fetch(`${daemon.url}/api/conversations/${conv.id}/file/doc%2Fpage.html`)
+    assert.equal(ambiguous.status, 400, '编码后的分隔符不能混进一个路径段')
+  })
+
   test('★ 媒体：不带 Range 时回 200 + accept-ranges（浏览器据此知道能 seek）', async () => {
     const conv = await makeConversation()
     // 一段"视频"：内容是不是真视频不影响这条路由的性质（类型按后缀给）

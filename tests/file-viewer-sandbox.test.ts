@@ -53,6 +53,16 @@ describe('FileViewer 的 iframe 沙箱边界', () => {
     assert.match(tag, /sandbox="allow-scripts"/, `HTML 的 iframe 少了 sandbox="allow-scripts"：${tag}`)
   })
 
+  test('HTML 的 iframe 用保留目录层级的地址（否则相对图片会被解析成接口根下的错误路径）', () => {
+    const branch = branchOf(source, "kind === 'html'")
+    const tag = branch.slice(branch.indexOf('<iframe'), branch.indexOf('></iframe>'))
+    assert.match(
+      tag,
+      /src=\{fileBrowserUrl\(base, viewed\)\}/,
+      `HTML 的 iframe 必须走 fileBrowserUrl，实际标签：${tag}`,
+    )
+  })
+
   test('整份文件不许出现 allow-same-origin（硬约束：那条路一接回去就等于放开 daemon）', () => {
     // 注释里在反复说"绝不要加"，所以先剥掉注释（`<!-- -->` / `/* */` / `//`）再看代码
     const code = source

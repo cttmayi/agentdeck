@@ -452,6 +452,29 @@ export function fileOpenBlockedMessage(plan: FileOpenPlan): string {
   return '这个文件当前不能进入 FileViewer。'
 }
 
+/**
+ * 把 `/file/<path>` 的路径段还原成工作目录接口使用的 path。
+ *
+ * 每个路径段单独解码，并拒绝把编码后的 `/`、`\` 塞进同一段：这条路由的价值是让
+ * 浏览器按普通 URL 目录规则解析 HTML 的相对资源，路径分隔符必须留在段边界上。
+ * 开头的空段保留下来，这样 `/file//Users/…` 仍能表示绝对路径。
+ */
+export function decodeWorkFileRoutePath(rawPath: string): string | null {
+  if (rawPath === '') return null
+  const parts: string[] = []
+  for (const raw of rawPath.split('/')) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(raw)
+    } catch {
+      return null
+    }
+    if (decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) return null
+    parts.push(decoded)
+  }
+  return parts.join('/')
+}
+
 /** 只返回允许在 FileViewer 中读取的文件；其它去向由路由转成明确的打开计划。 */
 export async function openWorkFile(
   workDir: string,
@@ -823,7 +846,9 @@ async function readHead(fullPath: string, bytes = SNIFF_BYTES): Promise<Uint8Arr
  *   - ⚠️ **绝不要加 `allow-same-origin`**：加上它就等于把上面那条断掉的路接回去。
  *     测试里专门钉了这一条。
  *   - 资源指令放宽到 `'unsafe-inline'` 与 `https:`：离线单文件页面里的样式与
- *     内联脚本是常态，而它们在这个隔离里已经拿不到我们的数据。
+ *     内联脚本是常态，而它们在这个隔离里已经拿不到我们的数据；
+ *   - HTML 里的本地图片和音视频走同一条 loopback 接口。iframe 仍是不透明源，所以
+ *     不能指望 `'self'` 匹配；这里只列三个回环 Host，不放开任意 HTTP 来源。
  *
  * 残留的能力（已知且接受）：不透明源里的脚本**仍能发出请求**（只是读不到响应）。
  * 这对本机 daemon 不是新增威胁——任何网站都能这么干（回环地址 + 无 CSRF 令牌），
@@ -835,7 +860,8 @@ export const WORK_FILE_HEADERS: Record<string, string> = {
     "default-src 'none'",
     "script-src 'unsafe-inline' https:",
     "style-src 'unsafe-inline' https: data:",
-    'img-src data: blob: https:',
+    'img-src data: blob: https: http://127.0.0.1:* http://localhost:* http://[::1]:*',
+    'media-src data: blob: https: http://127.0.0.1:* http://localhost:* http://[::1]:*',
     'font-src data: https:',
     'connect-src https:',
   ].join('; '),

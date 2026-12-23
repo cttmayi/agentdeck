@@ -11,6 +11,7 @@ import {
   UnsafePathError,
   contentTypeFor,
   contentTypeFromBytes,
+  decodeWorkFileRoutePath,
   existingReadPaths,
   SNIFF_BYTES,
   isStreamableType,
@@ -667,6 +668,24 @@ describe('★ D507 / D544：一批路径存在的判断与 FileViewer 读取同�
       assert.equal(got['~/__agentdeck_no_such_file__.md'], false, '本机不存在的 `~` 文件仍答 false')
     } finally {
       await cleanup(base)
+    }
+  })
+})
+
+describe('保留目录层级的文件 URL', () => {
+  test('按路径段解码，并保留绝对路径开头的空段', () => {
+    assert.equal(decodeWorkFileRoutePath('doc/assets/a%20b.png'), 'doc/assets/a b.png')
+    assert.equal(decodeWorkFileRoutePath('doc/%E5%9B%BE.png'), 'doc/图.png')
+    assert.equal(
+      decodeWorkFileRoutePath('/Users/ling/doc/page.html'),
+      '/Users/ling/doc/page.html',
+      '`/file//Users/…` 里的开头空段必须保留，否则绝对路径会变成工作目录相对路径',
+    )
+  })
+
+  test('空路径、坏编码和藏在段内的分隔符都拒绝', () => {
+    for (const bad of ['', 'doc%2Fpage.html', 'doc%5Cpage.html', 'doc%00.html', 'bad%ZZ']) {
+      assert.equal(decodeWorkFileRoutePath(bad), null, `应拒绝：${bad}`)
     }
   })
 })
