@@ -244,8 +244,8 @@
    */
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
-  /** 文本原文面、代码渲染面和 JSON 渲染面共用同一档高度；十六进制与其它预览面仍按内容限高。 */
-  $: textFaceFills =
+  /** 文本原文面、代码/JSON/HTML 渲染面共用同一档高度；十六进制与其它预览面仍按内容限高。 */
+  $: contentFillsViewer =
     viewed !== null && fillsViewerHeight(kind, face, readonlyLines, viewed.path)
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
@@ -832,7 +832,7 @@
 {/snippet}
 
 {#snippet linedText(attr: 'data-raw-text' | 'data-plain-text' | 'data-json-text')}
-  <div class="fv-code" class:fv-code-fill={textFaceFills}>
+  <div class="fv-code fv-fillable">
     {@render lineGutter()}
     <pre class="fv-pre fv-code-body" {...{ [attr]: '' }}>{#each lines as line, i (i)}<span
           class="fv-line"
@@ -843,7 +843,7 @@
 {/snippet}
 
 {#snippet highlightedText()}
-  <div class="fv-code" class:fv-code-fill={textFaceFills}>
+  <div class="fv-code fv-fillable">
     {@render lineGutter()}
     <pre class="fv-pre fv-code-body">{@html highlighted}</pre>
   </div>
@@ -863,8 +863,8 @@
 <Modal
   open={viewed !== null}
   size="full"
-  fillBody={textFaceFills}
-  fillHeight={textFaceFills}
+  fillBody={contentFillsViewer}
+  fillHeight={contentFillsViewer}
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
@@ -1000,7 +1000,7 @@
       {#if canEdit}
         <!-- ★ D245：原文面**直接可编辑**（没有"编辑态"），保存走 `PUT ${base}/file` -->
         <textarea
-          class="fv-pre fv-edit"
+          class="fv-pre fv-edit fv-fillable"
           data-raw-editor
           bind:value={edited}
           spellcheck="false"
@@ -1021,7 +1021,7 @@
           打开"完全同一套属性（理由见文件顶上的注释与 workdir-files.ts）。
       -->
       <iframe
-        class="fv-frame"
+        class="fv-frame fv-fillable"
         title={parts.name}
         sandbox="allow-scripts"
         src={fileBrowserUrl(base, viewed)}
@@ -1047,7 +1047,7 @@
         `tests/file-viewer-sandbox.test.ts` 钉着"PDF 的 iframe 不许出现 sandbox"。
       -->
       <iframe
-        class="fv-frame"
+        class="fv-frame fv-fillable"
         title={parts.name}
         src={fileUrl(base, viewed)}
         data-file-frame
@@ -1228,26 +1228,16 @@
    *
    * `height: 100%` 曾以为能拿到正文区高度，但浮层本身按内容撑高时，父高度并没有被
    * 确定下来，百分比最终仍落回内容高度。现在由 `Modal` 同时给浮层确定高度、把正文
-   * 变成 flex 列（`fillHeight` + `fillBody`），文本域再用 `flex: 1` 吃剩余空间。
-   * `min-height` 留着当兜底；`resize: none` 是因为拖动会把"吃满正文"重新改坏。
+   * 变成 flex 列（`fillHeight` + `fillBody`），所有可填满面共用下面 `.fv-fillable`
+   * 那一条规则。`min-height` 留着当兜底；`resize: none` 是因为拖动会把"吃满正文"改坏。
    */
   textarea.fv-edit {
     width: 100%;
-    flex: 1 1 0;
     min-height: 12rem;
     height: auto;
     /* `textarea` 默认是 inline-block：行盒的基线间隙会让它比 100% 高几个像素，
        于是正文区凭空多出一条滚动条（实测 `正文区 scroll: true`） */
     display: block;
-    /*
-     * ★★ D519 追加（使用者："还是不满呢"）：**`max-height` 必须放开**。
-     *
-     * 文本域同时带着 `.fv-pre`，于是继承了只读那一档的 `max-height: 62vh`（913 高的窗口
-     * ⇒ 566px），而浮层正文区有 679px ⇒ 底下仍然空着 ~110px。只读那一档要 62vh 是
-     * "别让一段长代码霸屏"；可编辑这一档要的是"**整块**给我改"，所以上限跟着浮层走
-     * （`flex: 1` 已经把它绑定到正文区高度上了）。
-     */
-    max-height: none;
     box-sizing: border-box;
     resize: none;
     border: 1px solid var(--line);
@@ -1271,6 +1261,22 @@
     tab-size: 2;
   }
 
+  /*
+   * ★★ FileViewer 的“撑满”只认这一个机制（D519 之后统一收口）：
+   *   · Modal 的 fillBody + fillHeight 由 `contentFillsViewer` 同一次决定；
+   *   · 正文里会撑满的主体统一标 `.fv-fillable`；
+   *   · 是否填满的类别登记在 `FILLS_RENDERED_VIEWER`，新增 FileKind 时类型检查会提醒。
+   *
+   * 以前代码面、原文面、HTML iframe 各自复制 flex 规则，已经连续漏了三次；不要把
+   * `max-height: 62vh` / `height: 62vh` 的覆盖再写回单个分支。
+   */
+  :global(.modal-body.fill-body) > .fv-fillable {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    height: auto;
+  }
+
   /* 行号栏：单独一列，不去改高亮后的 HTML（按行切 HTML 会把标签切坏） */
   .fv-code {
     display: flex;
@@ -1283,12 +1289,6 @@
     padding: var(--sp-3);
     overflow: auto;
     max-height: 62vh;
-  }
-
-  .fv-code-fill {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
   }
 
   .fv-gutter {

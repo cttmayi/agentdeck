@@ -284,11 +284,13 @@ describe('文件查看器：两面', () => {
     assert.equal(rawFaceIsHex('markdown', 'a.md'), false)
   })
 
-  test('★ 代码与 JSON 的渲染面和文本原文面共用同一档高度', () => {
+  test('★ 代码、JSON、HTML 的渲染面和文本原文面共用同一档高度', () => {
     assert.equal(fillsViewerHeight('code', 'rendered', false), true)
     assert.equal(fillsViewerHeight('code', 'raw', false), true)
     assert.equal(fillsViewerHeight('json', 'rendered', false), true)
     assert.equal(fillsViewerHeight('json', 'raw', false), true)
+    assert.equal(fillsViewerHeight('html', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('html', 'raw', false), true)
     assert.equal(fillsViewerHeight('markdown', 'rendered', false), false)
     assert.equal(fillsViewerHeight('binary', 'raw', false), false)
     assert.equal(fillsViewerHeight('image', 'raw', false, 'a.png'), false)

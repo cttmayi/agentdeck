@@ -486,6 +486,33 @@ CSS 无法知道任意 Svelte 子元素的语义（该截断还是必须保原�
 时不要另写局部 flex 或 `min-width`，按报错选择 `.ellipsis`、`.list-row-sub-fixed` 或
 `.list-row-sub-group`。
 
+### `agentdeck/file-viewer-fill` —— FileViewer 撑满高度只能走统一机制
+
+FileViewer 的“撑满正文”已经连续漏过三次：可编辑原文面被 `.fv-pre` 的 `62vh` 卡住；
+代码与 JSON 渲染面各自复制了一套 `flex` 高度规则；HTML iframe 又退回固定 `62vh`。
+每次只修当前分支，下一种预览面仍然会重新决定一次“要不要撑满”。根因不是某条 CSS
+写错，而是多个内容分支都能自行拥有高度策略。
+
+- **架构层**：所有需要撑满的主体统一挂 `.fv-fillable`，共享选择器
+  `:global(.modal-body.fill-body) > .fv-fillable` 一次负责 `flex`、`min-height`、
+  `max-height` 和 `height`。分支样式不再复制这套规则，旧的 `fv-code-fill` /
+  `fv-frame-fill` 已删除。
+- **类型层**：`FileKind` 通过 `Record<FileKind, boolean>` 映射到渲染面是否撑满。新增
+  文件类别时 TypeScript 强制作者明确表态，不能靠漏写一个 `if` 蒙混过去。
+- **CI 层**：`tools/lint/checks/file-viewer-fill.mjs` 随 `pnpm run lint` 检查 Modal 的
+  `fillBody` 与 `fillHeight` 必须绑定同一个 `fillsViewerHeight()` 结果，代码 / JSON、
+  原文编辑器和 iframe 都必须带 `.fv-fillable`，并锁定共享高度规则。报错直接给出完整
+  合法写法；旧分支类名会被当成迁移遗漏拦下。
+- **红检层**：`tests/file-viewer-fill-guard.test.ts` 当前组件做绿检，用 HTML iframe
+  固定 `62vh`、缺少共享机制的历史写法做红检，证明规则会咬住真实事故形状。
+- **浏览器层**：`chat.fileViewerHtmlFillsViewer` 在真 Chrome 打开 `page.html`，直接量
+  iframe 与 `.modal-body` 可用高度的差值，超过 2px 即失败。源码里有类名、有 `flex`
+  都不等于最终铺满，这一条才是用户能看到的像素判据。
+
+布局最终高度由浏览器约束系统决定，类型与静态 lint 无法单独证明像素铺满；所以这里保留
+类型穷尽、统一模板接线、历史红检和真实浏览器几何判据。新增可撑满的内容面时，先在
+`FILLS_RENDERED_VIEWER` 表态，再挂 `.fv-fillable`，不要写新的 `fv-*-fill` 规则。
+
 ## 4. 加一条新规则的清单
 
 1. 在 `tools/lint/rules/<kebab-case>.mjs` 写规则，**文件头用中文写清"拦的是什么缺陷、

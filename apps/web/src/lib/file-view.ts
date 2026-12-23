@@ -307,7 +307,27 @@ export function rawFaceIsHex(kind: FileKind, path = ''): boolean {
   return false
 }
 
-/** 文本面是否要撑满浮层正文；代码与 JSON 的渲染面也必须和原文面同高。 */
+/**
+ * 渲染面是否撑满浮层正文。
+ *
+ * 每个 `FileKind` 都必须在这里明确表态：新增一种文件类别时，`Record` 会让类型检查
+ * 先失败，避免继续靠某个分支碰巧记起 62vh 上限。
+ */
+const FILLS_RENDERED_VIEWER: Record<FileKind, boolean> = {
+  markdown: false,
+  html: true,
+  image: false,
+  video: false,
+  audio: false,
+  pdf: false,
+  json: true,
+  csv: false,
+  code: true,
+  text: false,
+  binary: false,
+}
+
+/** 内容面是否要撑满浮层正文；代码、JSON 与 HTML iframe 也必须和原文面同高。 */
 export function fillsViewerHeight(
   kind: FileKind,
   face: FileFace,
@@ -316,7 +336,7 @@ export function fillsViewerHeight(
 ): boolean {
   if (readonlyLines) return true
   if (face === 'raw') return !rawFaceIsHex(kind, path)
-  return kind === 'code' || kind === 'json'
+  return FILLS_RENDERED_VIEWER[kind]
 }
 
 /**

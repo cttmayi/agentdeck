@@ -45,6 +45,7 @@ import { check as labelLayout } from './checks/label-layout.mjs'
 import { check as listRowSub } from './checks/list-row-sub.mjs'
 import { check as pairField } from './checks/pair-field.mjs'
 import { check as selectSizing } from './checks/select-sizing.mjs'
+import { check as fileViewerFill } from './checks/file-viewer-fill.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -180,6 +181,7 @@ const extraFindings = [
   ...(await listRowSub()),
   ...(await pairField()),
   ...(await selectSizing()),
+  ...(await fileViewerFill()),
   ...(await deadExports()),
   ...(await probeFactUnused()),
   ...(await dNumberUnique()),

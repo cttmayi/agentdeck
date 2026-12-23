@@ -12431,6 +12431,36 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerHtmlFillsViewer'] = await (async () => {
+          /*
+           * HTML 与原文 / 代码 / JSON 同属 FileViewer 的“撑满主体”：只写 `.fv-fillable`
+           * 或只看源码里有 flex 都不够，必须量最终像素。旧实现把 iframe 钉在 62vh，
+           * 浮层正文明明还有一截时，页面只能占上半屏；同一类问题已经反复出现三次。
+           */
+          if (!(await fvOpenFile('page.html'))) return false
+          const body = d().querySelector('.modal-body')
+          const frame = d().querySelector('iframe[data-file-frame]')
+          if (!body || !frame) {
+            errors.push('打开 HTML 后找不到 FileViewer 正文或 iframe')
+            await fvClose()
+            return false
+          }
+          const style = f.contentWindow.getComputedStyle(body)
+          const available =
+            body.clientHeight -
+            Number.parseFloat(style.paddingTop) -
+            Number.parseFloat(style.paddingBottom)
+          const actual = frame.getBoundingClientRect().height
+          await fvClose()
+          if (Math.abs(actual - available) > 2) {
+            errors.push(
+              `HTML iframe 没有吃满 FileViewer 正文：正文可用 ${Math.round(available)}px，iframe ${Math.round(actual)}px`,
+            )
+            return false
+          }
+          return true
+        })()
+
         facts['chat.fileViewerPdfFrame'] = await (async () => {
           /*
            * ★★ D503：PDF 的 iframe **不许带 `sandbox` 属性**，而服务端那条 CSP 必须照旧。

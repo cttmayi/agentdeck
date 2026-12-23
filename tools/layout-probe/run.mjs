@@ -5223,6 +5223,13 @@ const CHECKS = [
   },
   {
     view: '聊天',
+    key: 'chat.fileViewerHtmlFillsViewer',
+    label:
+      '★★★ HTML 预览的 iframe 高度等于 FileViewer 正文可用高度——源码里写了撑满类不够，旧实现退回 62vh 时会在真浏览器里当场变红',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
     key: 'chat.fileViewerPdfFrame',
     label:
       '★★★ PDF 的 iframe **没有** `sandbox` 属性（带上它 Chrome 的内置阅读器就不启动，点开是一块灰），而响应那条 `sandbox` 的 CSP 照旧——两条一起才是实测能渲染的那一组（D503：六种组合量过，只去 CSP 仍然空白）',
