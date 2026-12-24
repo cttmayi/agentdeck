@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { access, constants, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -56,6 +57,36 @@ export interface WritableProbeDeps {
   platform?: NodeJS.Platform
   /** 真的写一次并删掉。默认实现见 `probeWrite`。 */
   writeProbe?: (path: string) => Promise<void>
+}
+
+export interface GitProbeResult {
+  available: boolean
+  version: string | null
+}
+
+export function probeGit(): Promise<GitProbeResult> {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (data: Buffer) => (out += String(data)))
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolve({ available: false, version: null })
+    }, 2000)
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve({ available: false, version: null })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code !== 0) {
+        resolve({ available: false, version: null })
+        return
+      }
+      const matched = /^git version (.+)$/m.exec(out.trim())
+      resolve({ available: true, version: matched?.[1] ?? out.trim() ?? null })
+    })
+  })
 }
 
 /**

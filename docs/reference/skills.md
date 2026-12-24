@@ -108,7 +108,7 @@ my-skill/
   **另一个根** `~/.agentdeck/skills-mine/<名字>/`（git 化 + 平台自动 commit），与安装根
   **物理分离**——安装的重装覆盖语义不能碰自己的资产；同名冲突时自己的优先。
   ⚠️ D333：产出它们的那条链（"聊天沉淀 / 沉淀页"）已经整条退场，现在**只有一条路**：
-  技能页「AI 生成…」→ 跟「技能生成者」聊 → 候选卡片「收进技能库」（`skill-adopt.ts`
+  技能页「AI 生成…」→ 跟「平台管理者」聊 → 候选卡片「收进技能库」（`skill-adopt.ts`
   写 `source: 'mine'` + `sourceRef: mine:<名字>`）。`docs/design/skill-crystallization.md`
   只作历史参考。
 

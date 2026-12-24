@@ -26,7 +26,12 @@ import {
   fallbackWorkRoot,
   migrateLegacyWorkRoot,
 } from './workdir.ts'
-import type { SandboxMode } from '@agentdeck/agent-core'
+import {
+  SANDBOX_PRESETS,
+  parseSandboxMode,
+  sandboxPresetFor,
+  type SandboxMode,
+} from '@agentdeck/agent-core'
 import { DEFAULT_GITHUB_PROXY, resolveGithubProxy } from '@agentdeck/skill-source'
 import type { LocalSkillDirCandidate } from './local-skill-dirs.ts'
 import { APP_UPDATE_READY_ENV } from './app-update-swap.ts'
@@ -155,7 +160,7 @@ interface CliOptions {
   githubToken: string | null
 }
 
-const SANDBOX_MODES: readonly SandboxMode[] = ['none', 'workdir-write']
+const SANDBOX_PRESETS_HELP = SANDBOX_PRESETS.map((preset) => preset.id).join(' | ')
 
 /**
  * 命令行旗标的**唯一真相**。
@@ -352,10 +357,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   // 沙箱模式**严格校验**：写错了就报错退出，而不是悄悄退回 none。
   // 一个拼错的 --sandbox 参数不该让使用者以为沙箱开着。
   const sandboxRaw = values['sandbox']
-  const sandboxMode = (sandboxRaw ?? 'none') as SandboxMode
-  if (!SANDBOX_MODES.includes(sandboxMode)) {
+  const sandboxMode = sandboxRaw === undefined ? 'none' : parseSandboxMode(String(sandboxRaw))
+  if (sandboxMode === null) {
     throw new Error(
-      `--sandbox 取值不合法：${String(sandboxRaw)}（可选：${SANDBOX_MODES.join(' | ')}）`,
+      `--sandbox 取值不合法：${String(sandboxRaw)}（可选档位：${SANDBOX_PRESETS_HELP}；兼容值：none | workdir-write）`,
     )
   }
 
@@ -443,11 +448,12 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         + ~/agentdeck-workspace-dev。开发版与安装版同时跑就用它。
       --no-open         启动后不自动打开浏览器
       --serve-only      只起服务，不打开浏览器（等价于 --no-open）
-      --sandbox <模式>  none（默认）| workdir-write
-                        只允许写工作目录。**只在 macOS/Linux 上可用**，
-                        且**不是安全边界**——它挡误操作，不挡对手。
-                        开启后若缺工具（sandbox-exec / bwrap），起 run 时会
-                        明确报错，不会静默退回无沙箱。
+      --sandbox <档位>  ${SANDBOX_PRESETS_HELP}（默认 unrestricted）
+                        unrestricted 以 daemon 用户的完整权限执行；
+                        workspace-write 只允许写工作目录、临时目录与 CLI 状态目录。
+                        这不是安全边界，只挡误操作；仅支持 macOS/Linux。
+                        缺工具（sandbox-exec / bwrap）时起 run 会明确报错，
+                        不会静默退回无限制执行。兼容旧值 none / workdir-write。
       --executable <路径>  覆盖 CLI 可执行文件路径（探测与执行共用同一个值）
       --runtime-key <key>  用哪个 runtime 起服务（默认 claude）
       --work-root <路径>   工作区根目录（默认 ~/agentdeck-workspace）
@@ -881,7 +887,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   process.stdout.write(
     options.sandboxMode === 'none'
       ? '  沙箱：未启用 —— run 以当前用户的完整权限执行（NG7）\n\n'
-      : `  沙箱：${options.sandboxMode} —— 只允许写工作目录；⚠️ 不是安全边界\n\n`,
+      : `  执行权限档位：${sandboxPresetFor(options.sandboxMode).label} —— 只允许写工作目录与临时目录；⚠️ 不是安全边界\n\n`,
   )
   process.stdout.write('按 Ctrl-C 停止。\n')
 

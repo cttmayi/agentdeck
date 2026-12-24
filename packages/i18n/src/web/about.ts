@@ -98,14 +98,26 @@ export const aboutText = {
     en: 'the work directory stays local; what agents write into outputs/reports reaches remote (summaries only)',
   },
 
-  // ── ⑤ 诊断（默认折叠：排查"两边都不报错"的版本错位用）──
-  'about.diagnostics': { zh: '诊断', en: 'Diagnostics' },
+  // ── ⑤ 健康与诊断 ──
+  'about.diagnostics': { zh: '健康与诊断', en: 'Health & diagnostics' },
   /*
    * ⚠️ D428：这条 `diagnosticsNote` 原来是折叠块的 `summary`（"界面与 daemon 是两份产物——
    *   这两条回答…"）。它解释的是**为什么值得展开看**，而这一块本身在"诊断"标题下面、默认
    *   折叠；展开就看见两个版本号。删：折叠标题改成一句中性的"版本与构建"。
    */
   'about.diagnosticsSummary': { zh: '版本与构建', en: 'Version and build' },
+  'about.healthRefresh': { zh: '重新检查', en: 'Check again' },
+  'about.healthRefreshing': { zh: '正在检查…', en: 'Checking…' },
+  'about.healthCopy': { zh: '复制报告', en: 'Copy report' },
+  'about.healthCopied': { zh: '已复制', en: 'Copied' },
+  'about.healthCopyFailed': { zh: '复制失败', en: 'Copy failed' },
+  'about.healthLoadFailed': { zh: '健康检查失败：{message}', en: 'Health check failed: {message}' },
+  'about.healthStatusOk': { zh: '正常', en: 'Healthy' },
+  'about.healthStatusWarning': { zh: '有警告', en: 'Warnings' },
+  'about.healthStatusError': { zh: '有错误', en: 'Errors' },
+  'about.healthCheckAction': { zh: '处理：', en: 'Fix: ' },
+  'about.healthReportSummary': { zh: '完整诊断报告', en: 'Complete diagnostic report' },
+  'about.healthExecution': { zh: '执行权限：{label}', en: 'Execution access: {label}' },
   /*
    * ★★ D497：这一块里现在有**三个**版本，名字必须各自说清是什么（混成一个就是
    * "两个版本号对不上，但不知道对不上的是哪一个"）：

@@ -25,6 +25,12 @@
   } from '../lib/app-update.ts'
   import { errorMessage } from '../lib/command.ts'
   import { fetchDataBackup } from '../lib/data-backup.ts'
+  import {
+    SYSTEM_HEALTH_CAPABILITY,
+    fetchSystemHealth,
+    type HealthStatus,
+    type SystemHealthReport,
+  } from '../lib/system-health.ts'
   import GuideReader from '../components/GuideReader.svelte'
 
   /** CLI 一行：命令 + 版本 + 可用性徽标（罗列侦测到的，不强调"当前"）。 */
@@ -66,6 +72,11 @@
   let backupBusy = false
   let backupStatus = ''
   let backupError = ''
+  let health: SystemHealthReport | null = null
+  let healthLoading = false
+  let healthError = ''
+  let healthBootstrapped = false
+  let healthCopied: '' | 'copied' | 'failed' = ''
 
   onDestroy(() => {
     disposed = true
@@ -73,9 +84,45 @@
 
   $: updateCapable = $identity?.capabilities?.includes(APP_UPGRADE_CAPABILITY) === true
   $: backupCapable = $identity?.capabilities?.includes('data-backup') === true
+  $: healthCapable = $identity?.capabilities?.includes(SYSTEM_HEALTH_CAPABILITY) === true
   $: if (updateCapable && !updateBootstrapped) {
     updateBootstrapped = true
     void loadAppUpdateState()
+  }
+  $: if (healthCapable && !healthBootstrapped) {
+    healthBootstrapped = true
+    void refreshHealth()
+  }
+
+  function healthStatusLabel(status: HealthStatus): string {
+    if (status === 'error') return tx('about.healthStatusError')
+    if (status === 'warning') return tx('about.healthStatusWarning')
+    return tx('about.healthStatusOk')
+  }
+
+  async function refreshHealth(): Promise<void> {
+    if (healthLoading) return
+    healthLoading = true
+    healthError = ''
+    healthCopied = ''
+    try {
+      const next = await fetchSystemHealth()
+      if (!disposed) health = next
+    } catch (err) {
+      if (!disposed) healthError = tx('about.healthLoadFailed', { message: errorMessage(err) })
+    } finally {
+      if (!disposed) healthLoading = false
+    }
+  }
+
+  async function copyHealthReport(): Promise<void> {
+    if (health === null) return
+    try {
+      await navigator.clipboard.writeText(health.text)
+      healthCopied = 'copied'
+    } catch {
+      healthCopied = 'failed'
+    }
   }
 
   function sleep(ms: number): Promise<void> {
@@ -522,12 +569,67 @@
     </div>
   </section>
 
-  <!-- ⑤ 诊断（默认折叠：排查版本错位才看） -->
+  <!-- ⑤ 健康与诊断 -->
   <section class="main-panel" data-ab-diagnostics>
     <header class="main-panel-head">
       <h2>{$t('about.diagnostics')}</h2>
     </header>
     <div class="main-panel-body">
+      {#if healthCapable}
+        <div class="ab-health-head">
+          {#if health}
+            <span
+              class="badge"
+              class:good={health.status === 'ok'}
+              class:warn={health.status === 'warning'}
+              class:bad={health.status === 'error'}
+            >{healthStatusLabel(health.status)}</span>
+          {/if}
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={healthLoading}
+            onclick={() => void refreshHealth()}
+          >{healthLoading ? $t('about.healthRefreshing') : $t('about.healthRefresh')}</button>
+          <button
+            type="button"
+            class="btn btn--link"
+            disabled={health === null}
+            onclick={() => void copyHealthReport()}
+          >{$t('about.healthCopy')}</button>
+          {#if healthCopied === 'copied'}<span class="badge good">{$t('about.healthCopied')}</span>{/if}
+          {#if healthCopied === 'failed'}<span class="badge bad">{$t('about.healthCopyFailed')}</span>{/if}
+        </div>
+        {#if healthError}
+          <p class="ab-health-error" role="alert">{healthError}</p>
+        {/if}
+        {#if health}
+          <p class="ab-health-execution">{$t('about.healthExecution', { label: health.execution.label })}</p>
+          <ul class="ab-health-checks" aria-live="polite">
+            {#each health.checks as check (check.id)}
+              <li class:ab-health-check--error={check.status === 'error'}>
+                <span
+                  class="badge badge--sm"
+                  class:good={check.status === 'ok'}
+                  class:warn={check.status === 'warning'}
+                  class:bad={check.status === 'error'}
+                >{healthStatusLabel(check.status)}</span>
+                <span class="ab-health-check-copy">
+                  <strong>{check.title}</strong>
+                  <span>{check.detail}</span>
+                  {#if check.action}
+                    <span class="ab-health-check-action">{$t('about.healthCheckAction')}{check.action}</span>
+                  {/if}
+                </span>
+              </li>
+            {/each}
+          </ul>
+          <details class="ab-health-report">
+            <summary>{$t('about.healthReportSummary')}</summary>
+            <pre>{health.text}</pre>
+          </details>
+        {/if}
+      {/if}
       <details>
         <summary class="hint" style="cursor:pointer">{$t('about.diagnosticsSummary')}</summary>
         {#if id.version}
@@ -608,7 +710,11 @@
     border-bottom: 1px solid var(--line);
   }
   .ab-row:last-child { border-bottom: 0; }
-  .ab-k { color: var(--text-dim); white-space: nowrap; }
+  .ab-k {
+    color: var(--text-dim);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .ab-v { text-align: right; word-break: break-all; }
   .ab-v code {
     background: var(--surface-2);
@@ -690,6 +796,66 @@
   .ab-issues li.ab-issue--err { border-left-color: var(--bad); }
   .ab-issue-subj { font-weight: 600; }
   .ab-issue-act { color: var(--text-dim); font-size: var(--fs-xs); margin-top: var(--sp-1); }
+  .ab-health-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+  }
+  .ab-health-execution {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    margin: 0 0 var(--sp-2);
+  }
+  .ab-health-error {
+    color: var(--bad);
+    font-size: var(--fs-sm);
+    margin: var(--sp-2) 0;
+  }
+  .ab-health-checks {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .ab-health-checks li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--good);
+    border-radius: var(--radius-md);
+  }
+  .ab-health-checks li.ab-health-check--error { border-left-color: var(--bad); }
+  .ab-health-check-copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    min-width: 0;
+    font-size: var(--fs-sm);
+  }
+  .ab-health-check-action {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  .ab-health-report { margin-bottom: var(--sp-3); }
+  .ab-health-report summary,
+  .main-panel-body details > summary { cursor: pointer; }
+  .ab-health-report pre {
+    margin: var(--sp-2) 0 0;
+    padding: var(--sp-3);
+    max-height: 320px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+    font-size: var(--fs-xs);
+  }
   .ab-chip {
     display: inline-block;
     font-size: var(--fs-2xs);

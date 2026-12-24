@@ -48,6 +48,43 @@ export type SandboxMode =
    */
   | 'workdir-write'
 
+export interface SandboxPreset {
+  id: 'unrestricted' | 'workspace-write'
+  mode: SandboxMode
+  label: string
+  description: string
+  securityBoundary: false
+}
+
+export const SANDBOX_PRESETS: readonly SandboxPreset[] = [
+  {
+    id: 'unrestricted',
+    mode: 'none',
+    label: '无限制',
+    description: '以 daemon 用户的完整权限执行，可读写该用户可及的文件。',
+    securityBoundary: false,
+  },
+  {
+    id: 'workspace-write',
+    mode: 'workdir-write',
+    label: '仅工作目录可写',
+    description: '限制任务进程写入工作目录、临时目录和 CLI 状态目录；只防误操作，不是安全边界。',
+    securityBoundary: false,
+  },
+]
+
+export function parseSandboxMode(value: string): SandboxMode | null {
+  if (value === 'none' || value === 'unrestricted') return 'none'
+  if (value === 'workdir-write' || value === 'workspace-write') return 'workdir-write'
+  return null
+}
+
+export function sandboxPresetFor(mode: SandboxMode): SandboxPreset {
+  const matched = SANDBOX_PRESETS.find((preset) => preset.mode === mode)
+  if (matched === undefined) throw new Error(`没有对应的执行权限档位：${mode}`)
+  return matched
+}
+
 export interface SandboxProbeResult {
   mode: SandboxMode
   /** 这个平台上有没有可用的沙箱工具。 */

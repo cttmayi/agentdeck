@@ -278,7 +278,7 @@ argv 第 3 段（过禁改表过滤）。**它今天没有任何写入入口**�
 |---|---|---|
 | 形态 | 每次 `execute()` spawn 一个 `codex app-server --listen stdio://`，run 结束 terminate | daemon 起一个常驻 app-server，所有 codex run 复用，多线程多路复用 |
 | 与现有 `AgentBackend` 契约 | **完全贴合**：execute 拥有整个进程生命周期（同 claude/generic） | 需要新的共享服务生命周期（启动时机、崩溃重启、断线重连、-32001 背压重试） |
-| 平台沙箱（`--sandbox workdir-write`） | ✅ 能包住整个 per-run 进程 | ❌ 包不住共享进程（只能靠 codex 每线程 sandbox） |
+| 平台执行权限档位（`--sandbox workspace-write`） | ✅ 能包住整个 per-run 进程 | ❌ 包不住共享进程（只能靠 codex 每线程 sandbox） |
 | 故障隔离 | ✅ 一个 run 崩不影响别的 | ⚠️ server 崩 = 所有 codex run 一起断 |
 | 审计/进程归属 | ✅ 一条 run 一个进程，argv 干净 | 多 run 共享一个 argv，靠 thread_id 区分 |
 | 启动成本 | +一次 app-server 启动（~数百 ms，相对分钟级 run 可忽略） | 无 |

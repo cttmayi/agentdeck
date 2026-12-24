@@ -30,7 +30,7 @@
 | 8 | **argv 脱敏**（令牌类参数写审计前替换成 `***`） | 审计文件里落明文密钥 | argv 里的**非**令牌类敏感内容（路径、提示词原文就是会记的） | `packages/domain/src/audit/record.ts` 的 `redactArgv` |
 | 9 | **任务隔离 hook**（claude runtime）：受管 `CLAUDE_CONFIG_DIR` 里的 `settings.json` 写 `hooks`，工具执行前跑 `pre-tool-use.py`，目标路径在工作目录之外就 **deny** | **意外越界**：agent 自己"多走一步"、改到工作目录外面的东西。结构化工具全拦，Bash 按**命令文本**拦明显的 `..` / `~` / 外部绝对路径 | 铁了心要逃逸的对手（换一种写法、自己写个脚本跑）；**并且 codex runtime 没有这套 hook** | `apps/daemon/src/run-hooks/pre-tool-use.py`、`apps/daemon/src/run-hooks/claude-config.ts` |
 | 10 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
-| 11 | **可选沙箱 `--sandbox workdir-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
+| 11 | **可选执行权限档位 `--sandbox workspace-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
 | 12 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
 | 13 | **远端侧**：必须 HTTPS、登录用 token、**CORS 收窄到回环来源**（解析后的 hostname 全等，防 `127.0.0.1.evil.com`）、**先认证再判路由**（未登录访问未知端点 401 而非 404）、非回环来源触发同步与改目录一律 **403** | 跨源调用远端、端点探测 | 远端服务方本身（见 §4 的信任边界） | `apps/remote/src/server.ts` |
 
@@ -46,7 +46,7 @@
 | **回环绑定 + `Host` 校验** | **不是鉴权**。daemon **没有 token、没有口令** | 信任模型是"本机这个用户"：任何能连 `127.0.0.1:4517` 的本机进程都能操作全部接口。它不是设计漏洞，是**范围决定**——要鉴权就得先有"谁在用这台机器"的概念 |
 | **任务隔离 hook**（`pre-tool-use.py`） | **不是沙箱** | 它只拦 claude 的**结构化工具**；Bash 只按命令文本看，`bash -c "cd /"` 这类换写法能绕；codex runtime 根本没有这套东西。而且它**依赖受管配置复制成功**——失败时明说"本次没有拦截"，也就是**这一次真的没有** |
 | **任务边界那段文本** | **不是防线** | 2026-11 使用者拍板：那段已**从平台强制内容里拔掉**（需要就写在**模版**里，使用者可编辑）。**硬拦截不依赖文本**——这正是为什么拔掉它是安全的 |
-| **`--sandbox workdir-write`** | **不是安全边界** | 它不是容器也不是 microVM；同一用户下别的进程照样能碰同一个工作目录；macOS 的 `sandbox-exec` 已被 Apple 标注 deprecated。它挡的是**这条进程树自己**越界 |
+| **`--sandbox workspace-write`** | **不是安全边界** | 它不是容器也不是 microVM；同一用户下别的进程照样能碰同一个工作目录；macOS 的 `sandbox-exec` 已被 Apple 标注 deprecated。它挡的是**这条进程树自己**越界 |
 | **端口固定（4517 / 4518）** | **不是安全措施**（是可用性决定） | 随机端口会让"重启后地址变了"而地址会被写进书签与配置 |
 | **`/health` 不含敏感信息** | **不是鉴权** | 它只是"别让健康检查变成信息泄露" |
 | **审计链** | **不证明内容** | 它记的是"跑过什么、用了哪个 CLI 版本与 argv、用了哪个**标识与来源**的 skill"——**不记 skill 内容指纹**，所以不能证明那份 skill 里当时写了什么 |

@@ -590,6 +590,9 @@ export const Capability = {
    * `GET /api/maintenance/backup` 存在，可下载带清单和 SHA-256 的完整数据备份。
    */
   DataBackup: 'data-backup',
+
+  /** `GET /api/maintenance/health` 存在，可返回结构化健康检查和可复制诊断报告。 */
+  SystemHealth: 'system-health',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

@@ -52,7 +52,7 @@
 | `--profile <名字>` | `default` | **频道**（D540）：一处推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口，`default` 的落点与上面几行的缺省值逐字相同。`dev` ⇒ 端口 **4519** + `~/.agentdeck/dev/**` + `~/agentdeck-workspace-dev`；自造名字的端口由名字算**稳定**值（4520–4619）。它是**旗标级**的（压过 `settings.json` 里的同名项）。数据目录里会写 `channel.json`：频道不符时**自动派生拒绝启动**、显式 `--data-dir` 只警告；库比当前版本新也警告（迁移不可逆） |
 | `--no-open` | 默认会打开浏览器 | 启动后不自动打开浏览器 |
 | `--serve-only` | — | 只起服务、不打开浏览器（等价于 `--no-open`） |
-| `--sandbox <none\|workdir-write>` | `none` | 只允许写工作目录。**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无沙箱。写法错 ⇒ 启动即报错（不悄悄退回 `none`） |
+| `--sandbox <unrestricted\|workspace-write>` | `unrestricted` | `unrestricted` 以 daemon 用户的完整权限执行；`workspace-write` 只允许写工作目录、系统临时目录与 CLI 状态目录。后者**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无限制执行。写法错 ⇒ 启动即报错；兼容旧值 `none` / `workdir-write` |
 | `--verify-runtime <key\|all>` | — | **只探测并报告** CLI 的版本验证状态，不起服务。它不会替你宣称"已验证" |
 | `--doctor <key>` | — | 这台机器上这个 runtime 到底能不能通（目前只有 `codex`）：环境与代码页、可执行文件与起法、CLI 版本输出的**原始字节**（UTF-8 / GBK 两种读法）、`~/.codex` 配置编码、真跑一遍复制逻辑、再起一次 `codex app-server` 握手。**只读、免费** |
 | `--backup <路径>` | — | 离线把整个数据目录打成带清单与逐文件 SHA-256 的 `.tar.gz`，不起服务；排除 `lock` 与 `tmp/`。工作区、外部技能根和语音目录另行备份 |
@@ -154,7 +154,7 @@
 - **端口被占用**：`EADDRINUSE` ⇒ 一行明说端口号并提示用 `--port`。**不会静默换端口。**
 - **锁被占**：另一个 daemon 正在用同一个数据目录 ⇒ 起不来。要并行跑两份就各用各的 `--data-dir`。
 - **`--` 出现在参数里** ⇒ 直接报错。这一条不是洁癖：`--data-dir` 被悄悄忽略会让 daemon
-  **写到别的目录**去；`--sandbox workdir-write` 被悄悄忽略会让**沙箱根本没开**而你以为被保护着
+  **写到别的目录**去；`--sandbox workspace-write` 被悄悄忽略会让**沙箱根本没开**而你以为被保护着
   ——"把安全感本身变成假的"是本项目反复在防的那类失败。
 - 起不来的第一现场是 **stderr**，然后是 `logs/daemon/daemon-YYYY-MM-DD.log`。
 
@@ -302,7 +302,7 @@ agentdeck --restore ~/agentdeck-data-2026-12-25.tar.gz
 - [`../design/design.md`](../design/design.md) §14。
 
 运维上只记三条：daemon 默认只监听回环地址；**页面与接口同源**（所以没有"跨源放宽"这种东西）；
-`--sandbox workdir-write` 是**缓解**、不是边界。
+`--sandbox workspace-write` 是**缓解**、不是边界；默认的 `unrestricted` 不启用这层缓解。
 
 ---
 

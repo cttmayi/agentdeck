@@ -383,21 +383,28 @@ worktree 里现场安装依赖、构建再安装，适合安装未发布版本�
 
 **把 daemon 当作「你自己」来运行。** 它不是一个受限的执行环境。
 
-### 可选沙箱（`--sandbox workdir-write`）
+### 执行权限档位（默认 `unrestricted`）
+
+默认档位是 `unrestricted`：run 以启动 daemon 的 OS 用户完整权限执行。需要减少误写时，
+可以显式选择 `workspace-write`：
 
 ```bash
-pnpm run daemon --sandbox workdir-write
+pnpm run daemon --sandbox workspace-write
 ```
 
 注意这里**没有** `-- --sandbox`：那个写法会让 `--sandbox` 被当成位置参数而**静默失效**——沙箱根本没开，而你以为开了（见上文「`--` 是个坑」）。
 
-它**只允许写工作目录**，读不受限（agent 本来就要读 CLI 安装位置、`node_modules`、语言工具链）。**它仍然不是安全边界**，请把这句话读完整：
+`workspace-write` 限制 agent 进程写入工作目录、系统临时目录和 CLI 自己的状态目录；读不受限
+（agent 本来就要读 CLI 安装位置、`node_modules`、语言工具链）。**它仍然不是安全边界**，请把这句话读完整：
 
 - 它不是容器，也不是 microVM；同一个用户下的其他进程照样能碰到同一个工作目录；
 - 它挡的是**这条进程树自己越界**——即 agent 自作主张动了工作目录之外的东西这类意外与误操作；
 - 它挡不住一个铁了心要逃逸的对手。macOS 上的 `sandbox-exec` 已被 Apple 标注为 deprecated。
 
 **宁可失败，不可静默降级**：开了沙箱却拿不到工具（`sandbox-exec` / `bwrap`）时，daemon 会**明确报错**，而不是「那就直接跑吧」。静默降级会让你在**以为自己被保护着**的情况下裸奔——那种失败比「功能没做」严重得多，因为它把安全感本身变成了假的。
+
+旧参数值 `none` / `workdir-write` 继续兼容；新界面、帮助与诊断统一使用
+`unrestricted` / `workspace-write`。
 
 更彻底的隔离请用**专用 Unix 用户 → 容器 → 独立 VM**。这三种都不在本项目范围内。
 

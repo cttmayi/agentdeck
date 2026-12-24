@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.ts'
+
   /**
    * **已挂的附件 chips**（D337 起；★ D339 只留 chips，入口挪进材料区栏头）。
    *
@@ -39,16 +41,21 @@
 {#if items.length > 0}
   <p class="attach-chips" data-attach-chips>
     {#each items as att (att.id)}
-      <span class="attach-chip" data-attach-chip={att.kind} title="还没发送——点 × 取消">
+      <span class="attach-chip" data-attach-chip={att.kind} title={$t('chat.attachPending')}>
         <span class="attach-chip-k"
-          >{att.kind === 'quote' ? '引用' : att.kind === 'dir' ? '目录' : '文件'}</span
+          >{att.kind === 'quote'
+            ? $t('chat.attachKindQuote')
+            : att.kind === 'dir'
+              ? $t('chat.attachKindDir')
+              : $t('chat.attachKindFile')}</span
         >
         <span class="attach-chip-t ellipsis">{att.label}</span>
         <button
           type="button"
           class="btn btn--icon btn--quiet attach-chip-x"
           data-attach-remove={att.id}
-          title="移除"
+          title={$t('chat.attachRemove', { label: att.label })}
+          aria-label={$t('chat.attachRemove', { label: att.label })}
           onclick={() => onremove(att.id)}
         >
           ×

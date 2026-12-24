@@ -66,6 +66,8 @@ describe('daemon 命令行解析', () => {
   test('★ 沙箱模式只能是已知取值，拼错必须报错', () => {
     assert.equal(parseCliArgs(['--sandbox', 'workdir-write']).sandboxMode, 'workdir-write')
     assert.equal(parseCliArgs(['--sandbox', 'none']).sandboxMode, 'none')
+    assert.equal(parseCliArgs(['--sandbox', 'workspace-write']).sandboxMode, 'workdir-write')
+    assert.equal(parseCliArgs(['--sandbox', 'unrestricted']).sandboxMode, 'none')
     // 一个拼错的 --sandbox 参数不该让使用者以为沙箱开着
     assert.throws(() => parseCliArgs(['--sandbox', 'workdir-writee']), /不合法/)
     assert.throws(() => parseCliArgs(['--sandbox', 'true']), /不合法/)

@@ -151,7 +151,13 @@
           <span class="pe-head-name ellipsis">{title}</span>
         </div>
         <div class="pe-head-right">
-          <button type="button" class="pe-close" title={$t('common.close')} onclick={cancel}>✕</button>
+          <button
+            type="button"
+            class="pe-close"
+            title={$t('common.close')}
+            aria-label={$t('common.close')}
+            onclick={cancel}
+          >✕</button>
         </div>
       </header>
 

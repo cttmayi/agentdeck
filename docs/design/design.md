@@ -5211,7 +5211,7 @@ GET /api/catalog → catalog.skills[]（每次请求重扫）
 | ~~R9~~ | ~~`stateless` 槽位加了但没用起来~~ | **已解决**：改成三态 `sessionState: 'stateful' \| 'stateless' \| 'unknown'`（二态的 `undefined` 同时承担了"有会话"和"不知道"两个意思，会逼着没验证过的 runtime 二选一撒谎）。执行器按它决定是否恢复，三种状态的**措辞不同**——"确认不支持"与"没验证过"需要的后续动作不一样。见 §15.7 ③ |
 | **R10** | **`FR-CLI-07` 的版本范围：机制已就位，但 `verifiedWith` 是空的** | 已实现 `versions: { range, verifiedWith, onMismatch }` + `checkVersionSupport()` + `--verify-runtime` 命令，并把判定结果接进 `/api/identity` 与页面。**关键设计**：`verifiedWith` 为空的一行被如实报成 `undeclared`（未声明），而不是"支持"——需求写着"以实际版本验证，**不得凭文档推断**"，而填一个范围字符串就宣称支持，正是该需求要防的事，且**比不填更有害**（看起来像验证过了）。<br>**仍未完成的部分**：本仓库的测试禁止调用真实 CLI（NFR-T-01，**2026-11 D304 起有机器护栏**，`packages/agent-core/src/real-cli-guard.ts`），所以没有任何人端到端跑通过真实 Claude Code，`verifiedWith` 只能留空。`--verify-runtime` 把"探测"自动化了（免费、无副作用），但**刻意不替你填那个数组**——探测到版本号只证明二进制在那儿，不证明字段名对得上。让命令去填，等于把"没验证"伪装成"验证过了" |
 | **R11** | **`blockedArgs` 的值语法是 POSIX 专属** | `withValue` 靠"下一个 token 不以 `-` 开头"判定。Windows 风格 `/flag:value` 覆盖不到。当前没踩到只因 generic 刻意用了长旗标 |
-| **R12** | **可选沙箱不是安全边界** | `--sandbox workdir-write` 只在 macOS（`sandbox-exec`）与 Linux（`bwrap`）上可用，且 `sandbox-exec` 已被 Apple 标注为 deprecated。它挡误操作，不挡对手。**不可用时会明确报错而不是静默降级**——静默降级会让人在以为自己被保护着的情况下裸奔。README 与安全文档必须连这段一起说 |
+| **R12** | **可选执行权限档位不是安全边界** | `--sandbox workspace-write` 只在 macOS（`sandbox-exec`）与 Linux（`bwrap`）上可用，且 `sandbox-exec` 已被 Apple 标注为 deprecated。它挡误操作，不挡对手。**不可用时会明确报错而不是静默降级**——静默降级会让人在以为自己被保护着的情况下裸奔。旧值 `none` / `workdir-write` 继续兼容；README 与安全文档必须连这段一起说 |
 | **R13** | **"支持 N 个 runtime"的成本尚未真正降到 O(1)** | `apps/daemon/src/runtime-registry.ts` 是描述符→适配器的唯一装配点，所以"接一个新适配器包"要在那里加一行。这是**一次性**的，不是"每个用到 backend 的地方各加 if"（后者才是 FR-CLI-47 要防的）。但它确实还不是纯粹的"加一行数据" |
 
 ---

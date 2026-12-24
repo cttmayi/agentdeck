@@ -770,8 +770,10 @@ CLI 不会把它当成一个技能）。清理时读的是**这份清单**——
 
 ### 6.5 沙箱：可选，且**不是安全边界**
 
-`packages/agent-core/src/sandbox.ts`：`--sandbox workdir-write` 只允许写工作目录，
-读不受限（agent 本来就要读 CLI 安装位置、`node_modules`、语言工具链）。
+`packages/agent-core/src/sandbox.ts`：默认档位 `unrestricted` 以 daemon 用户的完整权限执行；
+可选档位 `workspace-write` 只允许写工作目录、临时目录与 CLI 状态目录，读不受限
+（agent 本来就要读 CLI 安装位置、`node_modules`、语言工具链）。旧值 `none` / `workdir-write`
+继续兼容。
 macOS 用 `sandbox-exec`，Linux 用 `bwrap`。
 
 **宁可失败，不可静默降级**：开了沙箱却拿不到工具时，daemon 会**明确报错**，
@@ -827,7 +829,7 @@ http.createServer(handle).listen(port, '127.0.0.1') // ⑭ 只绑回环
 - **`close()` 的顺序是** `server.closeAllConnections()` → `server.close()` →
   `executor.shutdown()` → `store.close()`：执行器必须先于 store 关，
   否则 run 会在 store 已关之后继续写。
-- **启动横幅每次都报沙箱状态**：未启用时明说"以当前用户完整权限执行（NG7）"——
+- **启动横幅每次都报执行权限档位**：`unrestricted` 时明说"以当前用户完整权限执行（NG7）"——
   不说这句，使用者会默认以为自己被保护着。
 - **`applyDeadActionCleanup` 只删"永远不可能成立"的动作名**（工具包卸载之后留在
   agent 配置里的死名字），而且**不静默**：写日志 + 发通知。
@@ -1676,7 +1678,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 
 | 项 | 现状 | 影响 |
 |---|---|---|
-| **不做沙箱隔离**（NG7） | 默认 run 以启动 daemon 的 OS 用户完整权限执行 | 明确的范围决定，**不是待办**。`--sandbox workdir-write` 是可选缓解，**不是安全边界** |
+| **不做沙箱隔离**（NG7） | 默认 `unrestricted` run 以启动 daemon 的 OS 用户完整权限执行 | 明确的范围决定，**不是待办**。`--sandbox workspace-write` 是可选缓解，**不是安全边界** |
 | ~~脚本动作执行器不做沙箱~~ | ⚠️ **已退场（2026-11，D123）**：脚本动作执行器（`script-executor.ts`）与整张动作表一起删了，这条开口不存在了。**进程怎么起**只剩 `packages/agent-core/src/spawn-target.ts` 一处 | — |
 | **INV-14 / 15 / 16（回路边界）** | ⚠️ **三条现在都是零生产路径**（2026-11，D123 / D125 / D297 逐条核对）：INV-14（深度）当年唯一的生产路径是 `autoChainReview`，它随审核退场删除；INV-15（环检测）从来没有生产调用点；INV-16（`derivedFrom`）的写入者 D41 就删了。`Run.derivedFrom` / `Run.chainDepth` **两个字段还在**（老记录里还有这个键，删了整条读不出来），但**没有任何代码读它们**。逐条见 §4.3 | **这条不变量本身仍然成立**（"会自我维持的派生环迟早烧光额度"）。将来任何"run 能派生 run"的能力上线前，必须先把边界与"派生打标"接上——现在接回去是**从零开始**，不是"边界已经在那儿"。两份 README 原先把它说成"在写库之前强制校验"，已按实情改过 |
 | ~~`TERMINAL_RUN_STATUSES` 有 4 份定义~~ **（2026-11 已收口，D294）** | 现在只剩**两份**：`packages/protocol/src/enums.ts`（官方，daemon 直接 import 它的 `isTerminalRunStatus`，16 处调用）与 `apps/web/src/lib/run-status.ts`（前端不 import protocol，这一份是没法避免的"抄"，但全站只此一份）。`tests/terminal-status.test.ts` 三条判据钉着：三元组只许出现在指定的三处（出现新的即红并点名）、两份逐项相同、协议那个判定必须有真实调用点。刻意保留的两处"看着像、其实不是同一件事"：状态机转移表与 `reconcile.ts` 的 `NON_TERMINAL_RUN_STATUSES` |

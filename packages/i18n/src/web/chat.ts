@@ -222,6 +222,11 @@ export const chatText = {
   'chat.attachFile': { zh: '传文件', en: 'Upload file' },
   'chat.attachDir': { zh: '传目录', en: 'Upload folder' },
   'chat.attaching': { zh: '上传中…', en: 'Uploading…' },
+  'chat.attachPending': { zh: '还没发送——点 × 取消', en: 'Not sent yet — click × to cancel' },
+  'chat.attachRemove': { zh: '移除 {label}', en: 'Remove {label}' },
+  'chat.attachKindQuote': { zh: '引用', en: 'Quote' },
+  'chat.attachKindFile': { zh: '文件', en: 'File' },
+  'chat.attachKindDir': { zh: '目录', en: 'Folder' },
   'chat.quoteTurnLine': { zh: '第 {n} 轮', en: 'Turn {n}' },
   'chat.quotedBlock': { zh: '这一轮引用了', en: 'Quoted for this turn' },
 

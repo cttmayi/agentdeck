@@ -189,7 +189,6 @@ import {
 } from './agent-package-update.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
-import { readGuideDoc, readGuideIndex } from './guide-docs.ts'
 import {
   readSkillCandidate,
   readSkillCandidateAtPath,
@@ -337,8 +336,12 @@ import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './w
 import { readVersionInfo } from './version-info.ts'
 import { readJsonBody, readRawBody, sendJson } from './http-io.ts'
 import { handleMaintenanceRoutes } from './maintenance-routes.ts'
+import { handleAppUpdateRoutes } from './app-update-routes.ts'
+import { handleGuideRoutes } from './guide-routes.ts'
+import { probeGit } from './environment.ts'
+import { collectHealthReport } from './health-report.ts'
+import { handleHealthRoutes } from './health-routes.ts'
 import {
-  AppUpdateRequestError,
   createAppUpdateManager,
   type AppUpdateManager,
   type DaemonAppUpdateOptions,
@@ -1558,38 +1561,8 @@ function parseEnvMap(
  * ⚠️ 别再把它加回来：一旦 skill 又能声明动作，"谁能改状态"就又有了第二个出处。
  */
 
-/**
- * 探测本机 git（「关于」页显示；2026-12 起 GitHub 安装走 git 部分检出）。
- *
- * 本地命令、无网络、2 秒超时——spawn 的不是 agent CLI，不碰 NFR-T-01 那条线；
- * 夹具 daemon 不注入 `gitProbe` 时也照常真跑（本机装没装 git 是这台机器的事实）。
- */
-function probeGit(): Promise<{ available: boolean; version: string | null }> {
-  return new Promise((resolve) => {
-    const child = spawn('git', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = ''
-    child.stdout.on('data', (d: Buffer) => (out += String(d)))
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      resolve({ available: false, version: null })
-    }, 2000)
-    child.on('error', () => {
-      clearTimeout(timer)
-      resolve({ available: false, version: null })
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      if (code === 0) {
-        const m = /^git version (.+)$/m.exec(out.trim())
-        resolve({ available: true, version: m ? (m[1] ?? null) : out.trim() || null })
-      } else {
-        resolve({ available: false, version: null })
-      }
-    })
-  })
-}
-
 export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle> {
+  const startedAt = Date.now()
   const warn = options.onWarn ?? ((m: string) => console.warn(`[warn] ${m}`))
   const info = options.onInfo ?? ((m: string) => console.log(m))
 
@@ -3407,6 +3380,37 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     if (
+      await handleHealthRoutes({
+        req,
+        res,
+        path,
+        collect: async () => {
+          const versionInfo = await readVersionInfo()
+          return collectHealthReport({
+            backend,
+            descriptor,
+            store,
+            dataDir: options.dataDir,
+            workDir: options.workRoot ?? fallbackWorkRoot(options.dataDir),
+            skillsDir: skillsRoot,
+            protocolVersion: LOCAL_PROTOCOL_VERSION,
+            version: versionInfo.version,
+            commit: versionInfo.commit,
+            webBuild: await webBuildId(),
+            sandboxMode: options.sandboxMode ?? 'none',
+            activeRunCount: executor.activeCount,
+            startedAt,
+            debug: options.debug === true,
+            appUpdate: appUpdateManager?.getState() ?? null,
+            ...(options.gitProbe === undefined ? {} : { gitProbe: options.gitProbe }),
+          })
+        },
+      })
+    ) {
+      return
+    }
+
+    if (
       await handleMaintenanceRoutes({
         req,
         res,
@@ -3478,24 +3482,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * GitHub 上也能读），打进构建产物就等于多了一份要同步的副本。只读、无副作用，
      * 所以不需要权限校验（与静态产物同级）。
      */
-    if (req.method === 'GET' && path === '/api/docs') {
-      sendJson(res, 200, await readGuideIndex())
-      return
-    }
-    const guideDocMatch = /^\/api\/docs\/([^/]+)$/.exec(path)
-    if (req.method === 'GET' && guideDocMatch) {
-      const slug = decodeURIComponent(guideDocMatch[1] ?? '')
-      const doc = await readGuideDoc(slug)
-      if (doc === null) {
-        sendJson(res, 404, {
-          error: `没有这篇指南：${slug}`,
-          code: 'guide_doc_missing',
-        })
-        return
-      }
-      sendJson(res, 200, doc)
-      return
-    }
+    if (await handleGuideRoutes({ req, res, path })) return
 
     if (req.method === 'GET' && path === '/api/identity') {
       const device = await store.getDevice()
@@ -3721,87 +3708,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           //   界面继续用旧看板，且不发工作台请求。
           Capability.IssueWorkbench,
           Capability.DataBackup,
+          Capability.SystemHealth,
           ...(appUpdateManager ? [Capability.AppUpgrade] : []),
         ],
       })
       return
     }
 
-    if (path.startsWith('/api/app-update')) {
-      if (appUpdateManager === null) {
-        sendJson(res, 404, { error: '这个 daemon 没有启用应用内升级。' })
-        return
-      }
-      const token = req.headers['x-agentdeck-update-token']
-      const operationToken = Array.isArray(token) ? token[0] : token
-      const sendUpdateError = (err: AppUpdateRequestError): void => {
-        sendJson(res, err.status, { ...appUpdateManager.getState(), error: { code: err.code, message: err.message } })
-      }
-      const restartAfterResponse = (): void => {
-        let requested = false
-        const request = (): void => {
-          if (requested) return
-          requested = true
-          clearTimeout(fallback)
-          try {
-            appUpdateManager.requestRestart()
-          } catch (err) {
-            warn(`请求重启以应用更新失败：${String(err)}`)
-          }
-        }
-        const fallback = setTimeout(request, 1_000)
-        fallback.unref()
-        res.once('finish', request)
-        res.once('close', request)
-      }
-
-      if (req.method === 'GET' && path === '/api/app-update') {
-        sendJson(res, 200, appUpdateManager.getState())
-        return
-      }
-
-      if (req.method === 'POST' && path === '/api/app-update/check') {
-        try {
-          sendJson(res, 200, await appUpdateManager.check(operationToken))
-        } catch (err) {
-          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
-          else throw err
-        }
-        return
-      }
-
-      if (req.method === 'POST' && path === '/api/app-update/install') {
-        try {
-          const state = await appUpdateManager.install(operationToken)
-          restartAfterResponse()
-          sendJson(res, 202, state)
-        } catch (err) {
-          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
-          else throw err
-        }
-        return
-      }
-
-      if (req.method === 'POST' && path === '/api/app-update/install-local') {
-        try {
-          const body = (await readJsonBody(req)) as { path?: unknown }
-          if (typeof body.path !== 'string') {
-            sendJson(res, 400, { ...appUpdateManager.getState(), error: { code: 'archive_invalid', message: '需要 path' } })
-            return
-          }
-          const state = await appUpdateManager.installLocal(body.path, operationToken)
-          restartAfterResponse()
-          sendJson(res, 202, state)
-        } catch (err) {
-          if (err instanceof AppUpdateRequestError) sendUpdateError(err)
-          else throw err
-        }
-        return
-      }
-
-      sendJson(res, 405, { error: '不支持的方法' })
-      return
-    }
+    if (
+      await handleAppUpdateRoutes({
+        req,
+        res,
+        path,
+        manager: appUpdateManager,
+        onRestartError: (error) => warn(`请求重启以应用更新失败：${String(error)}`),
+      })
+    ) return
 
     /**
      * ══════════════════════════════════════════════════════════════════

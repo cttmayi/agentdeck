@@ -489,8 +489,8 @@ claude 退化为 **Bash + curl** 抓网页调研——执行在本地，任何�
 
 `cwd` = 工作目录；`env` = `{...process.env, ...agent.env}`。
 
-**可选沙箱**（`--sandbox workdir-write`）在 argv 拼好后包一层，放行**两个**目录：
-run 的工作目录 + **CLI 自己的状态目录**（`~/.claude`；不放行后者会让 Bash 工具全程
+**可选执行权限档位**（`--sandbox workspace-write`）在 argv 拼好后包一层，放行
+run 的工作目录、系统临时目录与 **CLI 自己的状态目录**（`~/.claude`；不放行后者会让 Bash 工具全程
 EPERM，而且那个故障看起来像"工作目录没建成功"，指向完全错误的方向）：
 
 ```
