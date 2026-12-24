@@ -7,18 +7,34 @@ import {
   StoredFileOpenPolicy,
   classifyFileOpen,
   defaultFileOpenPolicy,
+  isProbablyUtf8Text,
   normalizeFileOpenPolicy,
   planFileOpen,
 } from './file-open-policy.ts'
 
 const text = new TextEncoder().encode('plain text\n')
 const nul = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00])
+const invalidUtf8 = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])
 
 describe('文件打开策略：分类', () => {
   test('无后缀与未知后缀的文本不是二进制', () => {
     assert.equal(classifyFileOpen({ path: 'LICENSE', contentType: 'text/plain', head: text }), 'text')
     assert.equal(classifyFileOpen({ path: 'notes.qqq', contentType: 'text/plain', head: text }), 'text')
     assert.equal(classifyFileOpen({ path: 'README.md', contentType: 'text/plain', head: text }), 'document')
+  })
+
+  test('★ 文本声明也不能掩盖非 UTF-8 二进制：NUL 或非法序列都按二进制', () => {
+    assert.equal(isProbablyUtf8Text(text), true)
+    assert.equal(isProbablyUtf8Text(nul), false)
+    assert.equal(isProbablyUtf8Text(invalidUtf8), false)
+    assert.equal(
+      classifyFileOpen({ path: 'notes.txt', contentType: 'text/plain', head: invalidUtf8 }),
+      'binary',
+    )
+    assert.equal(
+      classifyFileOpen({ path: 'large.log', contentType: 'text/plain', head: invalidUtf8 }),
+      'binary',
+    )
   })
 
   test('二进制、办公文档、可执行文件先于文本兜底', () => {

@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const FILE = 'apps/web/src/components/FileViewer.svelte'
+const FILE_LINES = 'apps/web/src/components/FileLinesView.svelte'
+const MODAL = 'packages/ui/src/components/Modal.svelte'
 const RULE = 'agentdeck/file-viewer-fill'
 const MESSAGE =
   'FileViewer 的撑满高度走统一入口：Modal 的 fillBody/fillHeight 绑定同一个 `fillsViewerHeight` 结果，' +
@@ -145,6 +147,41 @@ export function scanFileViewerSource(text, file = FILE) {
 
   requireFillable(openingTags(code, 'iframe'), file, text, findings, 'iframe 预览面')
 
+  requireFillable(
+    openingTags(code, 'div').filter(({ tag }) => staticClasses(tag).has('fv-image')),
+    file,
+    text,
+    findings,
+    '图片承载面',
+  )
+
+  requireFillable(
+    openingTags(code, 'div').filter(({ tag }) => {
+      const classes = staticClasses(tag)
+      return classes.has('fv-media') && !classes.has('fv-audio-controls')
+    }),
+    file,
+    text,
+    findings,
+    '视频承载面',
+  )
+
+  requireFillable(
+    openingTags(code, 'div').filter(({ tag }) => staticClasses(tag).has('fv-table-wrap')),
+    file,
+    text,
+    findings,
+    'CSV 表格承载面',
+  )
+
+  requireFillable(
+    openingTags(code, 'pre').filter(({ tag }) => staticClasses(tag).has('fv-hex')),
+    file,
+    text,
+    findings,
+    '十六进制承载面',
+  )
+
   const shared = /:global\(\s*\.modal-body\.fill-body\s*\)\s*>\s*\.fv-fillable\s*\{([\s\S]*?)\}/.exec(code)
   if (shared === null) {
     findings.push(
@@ -172,7 +209,52 @@ export function scanFileViewerSource(text, file = FILE) {
   return findings
 }
 
+/**
+ * Modal 的底栏必须按插槽存在与否渲染。
+ *
+ * `.modal-foot` 自带内距与边框，空着渲染也会从正文抢走 25px；FileViewer 又把正文里的
+ * 内容面精确铺到 `.modal-body` 可用高度内，于是整只弹窗底部多出一条空白。这个缺陷不
+ * 在 FileViewer 的 CSS 里，单扫 FileViewer 永远抓不到，所以把 Modal 的结构也纳入同一规则。
+ */
+export function scanModalFooterSource(text, file = MODAL) {
+  const findings = []
+  const code = maskComments(text)
+  const foot = /\bclass\s*=\s*(['"])[^'"]*\bmodal-foot\b[^'"]*\1/.exec(code)
+  if (foot === null) return findings
+  const before = code.slice(0, foot.index)
+  const guarded = /\{#if\s+\$\$slots\.foot\s*\}(?:(?!\{\/if\})[\s\S])*$/.test(before)
+  if (!guarded) {
+    findings.push(
+      finding(
+        file,
+        text,
+        foot.index,
+        'Modal 会在没有 footer 插槽时渲染空 `.modal-foot`，从正文偷走内距和边框高度',
+      ),
+    )
+  }
+  return findings
+}
+
+/**
+ * 超大文件的只读按行视图也是 FileViewer 的正文主体。
+ *
+ * 它由子组件渲染，所以 FileViewer 自己的模板扫描看不到根节点；只靠子组件里的
+ * `flex: 1 1 0` 会在共享高度规则变化时悄悄漂掉。根节点必须同样进入 `.fv-fillable`
+ * 入口，由同一条 `:global(.modal-body.fill-body) > .fv-fillable` 规则统一负责。
+ */
+export function scanFileLinesViewSource(text, file = FILE_LINES) {
+  const findings = []
+  const code = maskComments(text)
+  const roots = openingTags(code, 'div').filter(({ tag }) => staticClasses(tag).has('fv-lines'))
+  requireFillable(roots, file, text, findings, '大文件只读行视图')
+  return findings
+}
+
 export async function check() {
-  const absolute = join(ROOT, FILE)
-  return scanFileViewerSource(readFileSync(absolute, 'utf8'), FILE)
+  return [
+    ...scanFileViewerSource(readFileSync(join(ROOT, FILE), 'utf8'), FILE),
+    ...scanFileLinesViewSource(readFileSync(join(ROOT, FILE_LINES), 'utf8'), FILE_LINES),
+    ...scanModalFooterSource(readFileSync(join(ROOT, MODAL), 'utf8'), MODAL),
+  ]
 }

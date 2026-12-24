@@ -19,10 +19,11 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import {
   execCheckHasFailure,
   execCheckFailures,
+  normalizeSkillRelativePath,
   runSkillExecCheck,
   runSkillExecCheckOnFiles,
   summarizeExecCheck,
@@ -216,6 +217,12 @@ describe('脚本语法（只解析，不执行）', () => {
 })
 
 describe('引用的支持文件 / 占位符 / 吞错写法', () => {
+  test('★★★ D550：Windows 相对路径先归一成 `/`，否则 `scripts\\a.py` 会被误判成引用缺失', () => {
+    const raw = win32.relative('C:\\skills\\sample', 'C:\\skills\\sample\\scripts\\a.py')
+    assert.equal(raw, 'scripts\\a.py', '先钉住 Windows 的 relative() 确实给反斜杠')
+    assert.equal(normalizeSkillRelativePath(raw, '\\'), 'scripts/a.py')
+  })
+
   test('引用了不存在的 scripts/x.py ⇒ 报不通过（执行者照做会读不到）', async () => {
     const dir = await makeSkill('ref-missing', {
       'SKILL.md': `${GOOD_SKILL}\n支持文件见 \`scripts/extract-html.py\`。\n`,

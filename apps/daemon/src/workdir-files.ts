@@ -6,6 +6,7 @@ import {
   FILE_VIEWER_FULL_TEXT_MAX_BYTES,
   classifyFileOpen,
   defaultFileOpenPolicy,
+  isProbablyUtf8Text,
   planFileOpen,
   type FileOpenPlan,
   type FileOpenPolicy,
@@ -771,11 +772,11 @@ const BINARY_EXTS = new Set([
  * 那句提示的错不在措辞，在**把"我不认识"当成了"它是二进制"**。现在认不出来
  * 只是 `null`，由 `contentTypeFromBytes` 去**看前 512 字节**再回答：
  *   有 NUL 字节 ⇒ `application/octet-stream`（真二进制，这个判断是有依据的）；
- *   没有 NUL     ⇒ `text/plain`（文本文件里不会有 NUL，压缩/可执行/图片里到处都是）。
+ *   NUL + 合法 UTF-8 ⇒ `text/plain`；凡出现 NUL 或非法 UTF-8 ⇒ `application/octet-stream`。
  *
  * ⚠️ 白名单仍然**优先于**内容：`.py` 里塞二进制也还是按 text/plain 声明——
- *    那一层兜底在界面侧（`file-view.ts` 的 `refineKind`：解出来带 NUL 就翻成
- *    二进制）。两处各管一段，不要在这里重复实现。
+ *    那一层兜底在界面侧（`file-view.ts` 的 `refineKind`：原始字节含 NUL 或不是
+ *    合法 UTF-8 就翻成二进制）。两处各管一段，不要在这里重复实现。
  */
 export function contentTypeFor(name: string): string | null {
   const base = name.slice(name.lastIndexOf('/') + 1).slice(name.lastIndexOf('\\') + 1)
@@ -792,9 +793,11 @@ export function contentTypeFor(name: string): string | null {
 /** 嗅探读多少字节。小到不影响打开大文件，又足够撞见 NUL。 */
 export const SNIFF_BYTES = 512
 
-/** 只看字节：有 NUL ⇒ 二进制，没有 ⇒ 文本。 */
+/** 只看字节：NUL 或非法 UTF-8 ⇒ 二进制，其余 ⇒ 文本。 */
 export function sniffContentType(head: Uint8Array): string {
-  return head.includes(0) ? 'application/octet-stream' : 'text/plain; charset=utf-8'
+  return isProbablyUtf8Text(head)
+    ? 'text/plain; charset=utf-8'
+    : 'application/octet-stream'
 }
 
 /**

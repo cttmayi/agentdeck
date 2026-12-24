@@ -283,7 +283,7 @@
   })
 </script>
 
-<div class="fv-lines">
+<div class="fv-lines fv-fillable">
   <div class="fv-lines-bar">
     <span class="fv-lines-mode" data-file-lines-mode>{$t('files.largeFileReadonly')}</span>
     <form class="fv-lines-jump" onsubmit={(event) => void submitJump(event)}>

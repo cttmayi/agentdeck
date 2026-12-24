@@ -39,7 +39,7 @@
  */
 
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 /** 一项定检结果的性质。`note` = 只陈述事实、不判好坏（判定留给审核者）。 */
 export type ExecCheckStatus = 'ok' | 'fail' | 'skipped' | 'note'
@@ -115,7 +115,19 @@ function splitFences(text: string): { code: string; prose: string } {
   return { code: code.join('\n'), prose: prose.join('\n') }
 }
 
-/** 文件树（相对路径、已排序、跳过 `SKIP_DIRS`）。 */
+/**
+ * 技能内部一律用 `/` 表示相对路径。
+ *
+ * ★★ D550（使用者："我扫描技能，发现有扫描到，但入库的时候说引用脚本文件，但没有发现脚本文件"）：
+ * Windows 的 `path.relative()` 返回 `scripts\\run.py`，而 SKILL.md 的引用总是 `scripts/run.py`。
+ * 两者直接比较必然误报缺失，`startsWith('scripts/')` 也会把脚本整类漏掉。这里是文件枚举
+ * 进入所有定检逻辑前的唯一出口，先按当前宿主的分隔符归一，后面的比较只认 `/`。
+ */
+export function normalizeSkillRelativePath(relPath: string, separator: string = sep): string {
+  return relPath.split(separator).join('/')
+}
+
+/** 文件树（相对路径统一为 `/`、已排序、跳过 `SKIP_DIRS`）。 */
 async function listFiles(root: string): Promise<string[]> {
   const out: string[] = []
   const walk = async (dir: string): Promise<void> => {
@@ -126,7 +138,7 @@ async function listFiles(root: string): Promise<string[]> {
         await walk(join(dir, entry.name))
         continue
       }
-      out.push(relative(root, join(dir, entry.name)))
+      out.push(normalizeSkillRelativePath(relative(root, join(dir, entry.name))))
     }
   }
   await walk(root).catch(() => undefined)

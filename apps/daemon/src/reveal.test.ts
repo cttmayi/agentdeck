@@ -72,10 +72,10 @@ describe('「打开」：三个平台起什么命令', () => {
     })
   })
 
-  test('★★ Windows ⇒ `explorer.exe <dir>`（⚠️ 成功也回 1，所以判据只能是"起没起来"）', () => {
+  test('★★ Windows ⇒ `explorer.exe /n, <dir>`（强制新窗口；成功也回 1，所以判据只能是"起没起来"）', () => {
     assert.deepEqual(revealCommandFor('win32', 'C:\\work\\repo'), {
       command: 'explorer.exe',
-      args: ['C:\\work\\repo'],
+      args: ['/n,', 'C:\\work\\repo'],
     })
   })
 
@@ -358,6 +358,30 @@ test('★★★ D488：Windows 上起进程**不许带** `detached` / `windowsHi
     const mac = fakeSpawn()
     await revealInFileManager({ path: target, platform: 'darwin', spawnImpl: mac.spawn, find: noFind })
     assert.deepEqual(mac.spawnOptions, [{ stdio: 'ignore', detached: true, windowsHide: true }])
+  } finally {
+    await cleanup(dir)
+  }
+})
+
+test('★★★ D549：Windows 打开目录要**强制新建窗口**，路径里的空格与 `&` 仍原样作为一个 argv', async () => {
+  const dir = await makeTempDir('reveal-win-new-window')
+  const target = join(dir, 'My Projects & Stuff')
+  await mkdir(target, { recursive: true })
+  try {
+    const fake = fakeSpawn()
+    const r = await revealInFileManager({
+      path: target,
+      platform: 'win32',
+      spawnImpl: fake.spawn,
+      find: async () => 'C:/Windows/explorer.exe',
+    })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(fake.calls.length, 1)
+    const call = fake.calls[0]
+    assert.equal(call?.command, 'C:/Windows/explorer.exe')
+    assert.equal(call?.args.length, 2, '开关与路径必须保持为两个独立 argv，不能拼成一条命令')
+    assert.equal(call?.args[0], '/n,')
+    assert.equal(call?.args[1], r.path, '带空格与 & 的目录必须原样传给 Explorer')
   } finally {
     await cleanup(dir)
   }

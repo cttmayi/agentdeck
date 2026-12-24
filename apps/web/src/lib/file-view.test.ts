@@ -20,7 +20,7 @@ import {
   hasFace,
   hexDump,
   languageOf,
-  looksBinaryText,
+  looksBinaryBytes,
   parseCsv,
   rawFaceIsHex,
   refineKind,
@@ -30,6 +30,8 @@ import {
   splitPath,
 } from './file-view.ts'
 import { HIGHLIGHT_LANGUAGE_EXTENSIONS } from './highlight-languages.ts'
+
+const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
 
 /**
  * 查看器的判据。
@@ -91,23 +93,26 @@ describe('文件查看器：按什么看', () => {
     assert.equal(extOf('UPPER.MD'), '.md', '大小写不影响判定')
   })
 
-  test('★ 内容的判据：解出来带 NUL ⇒ 它其实是二进制（扩展名骗不了人）', () => {
-    assert.equal(looksBinaryText('普通的文本\n第二行'), false)
-    assert.equal(looksBinaryText('PK\u0003\u0004\u0000\u0000'), true)
+  test('★ 字节判据：NUL 或非法 UTF-8 ⇒ 二进制（扩展名骗不了人）', () => {
+    assert.equal(looksBinaryBytes(utf8('普通的文本\n第二行')), false)
+    assert.equal(looksBinaryBytes(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00])), true)
+    // GBK「中文」：不含 NUL，但按 UTF-8 解码非法，不能静默显示成乱码
+    assert.equal(looksBinaryBytes(new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])), true)
   })
 
-  test('★ refineKind：NUL 降级只对文本类生效，image/pdf 是服务端的明确表态', () => {
+  test('★ refineKind：字节降级只对文本类生效，image/pdf 是服务端的明确表态', () => {
     // 回归：PNG 按 UTF-8 解出来必然带 NUL，绝不能把 image 降级成 binary——
     //   那正是"PNG 显示成原文、不能看图"这个 bug 的来源。
-    assert.equal(refineKind('image', 'PNG\u0000\u0000\u0000IHDR'), 'image')
-    assert.equal(refineKind('image', ''), 'image')
-    assert.equal(refineKind('pdf', '%PDF\u0000\u0000'), 'pdf')
+    assert.equal(refineKind('image', utf8('PNG\u0000\u0000\u0000IHDR')), 'image')
+    assert.equal(refineKind('image', new Uint8Array()), 'image')
+    assert.equal(refineKind('pdf', utf8('%PDF\u0000\u0000')), 'pdf')
     // 文本类照旧：叫 .txt 实为 zip 的，还是会被识破
-    assert.equal(refineKind('text', 'PK\u0003\u0004\u0000\u0000'), 'binary')
-    assert.equal(refineKind('code', 'PK\u0003\u0004\u0000\u0000'), 'binary')
-    assert.equal(refineKind('markdown', '干净的文本\n第二行'), 'markdown')
+    assert.equal(refineKind('text', utf8('PK\u0003\u0004\u0000\u0000')), 'binary')
+    assert.equal(refineKind('code', utf8('PK\u0003\u0004\u0000\u0000')), 'binary')
+    assert.equal(refineKind('markdown', new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])), 'binary')
+    assert.equal(refineKind('markdown', utf8('干净的文本\n第二行')), 'markdown')
     // 已经是 binary 的不动
-    assert.equal(refineKind('binary', '任何内容'), 'binary')
+    assert.equal(refineKind('binary', utf8('任何内容')), 'binary')
   })
 })
 
@@ -255,12 +260,12 @@ describe('文件查看器：两面', () => {
     }
   })
 
-  test('★ 音视频不参与"解出来像不像二进制"（与 image / pdf 同一个理由）', () => {
+  test('★ 音视频不参与"字节像不像二进制"（与 image / pdf 同一个理由）', () => {
     // 一段 mp4 按 UTF-8 解出来必然带 NUL；拿这个去判断会把它误伤成二进制
-    assert.equal(refineKind('video', '\u0000\u0000'), 'video')
-    assert.equal(refineKind('audio', '\u0000\u0000'), 'audio')
+    assert.equal(refineKind('video', new Uint8Array([0, 0])), 'video')
+    assert.equal(refineKind('audio', new Uint8Array([0, 0])), 'audio')
     // 文本那一档照旧
-    assert.equal(refineKind('text', 'a\u0000b'), 'binary')
+    assert.equal(refineKind('text', utf8('a\u0000b')), 'binary')
   })
 
   test('原文面是 hex 还是文本：二进制与位图是 hex，SVG 是文本', () => {
@@ -284,17 +289,21 @@ describe('文件查看器：两面', () => {
     assert.equal(rawFaceIsHex('markdown', 'a.md'), false)
   })
 
-  test('★ 代码、JSON、HTML 的渲染面和文本原文面共用同一档高度', () => {
+  test('★ 有独立承载面的预览都撑满，Markdown 正文与音频控制条保持内容高度', () => {
     assert.equal(fillsViewerHeight('code', 'rendered', false), true)
     assert.equal(fillsViewerHeight('code', 'raw', false), true)
     assert.equal(fillsViewerHeight('json', 'rendered', false), true)
     assert.equal(fillsViewerHeight('json', 'raw', false), true)
     assert.equal(fillsViewerHeight('html', 'rendered', false), true)
     assert.equal(fillsViewerHeight('html', 'raw', false), true)
+    assert.equal(fillsViewerHeight('pdf', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('image', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('video', 'rendered', false), true)
+    assert.equal(fillsViewerHeight('csv', 'rendered', false), true)
     assert.equal(fillsViewerHeight('markdown', 'rendered', false), false)
-    assert.equal(fillsViewerHeight('binary', 'raw', false), false)
-    assert.equal(fillsViewerHeight('image', 'raw', false, 'a.png'), false)
-    assert.equal(fillsViewerHeight('image', 'raw', false, 'a.svg'), true)
+    assert.equal(fillsViewerHeight('audio', 'rendered', false), false)
+    assert.equal(fillsViewerHeight('binary', 'raw', false), true)
+    assert.equal(fillsViewerHeight('image', 'raw', false), true)
     assert.equal(fillsViewerHeight('text', 'raw', true), true)
   })
 })

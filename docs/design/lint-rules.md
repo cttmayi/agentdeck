@@ -488,26 +488,36 @@ CSS 无法知道任意 Svelte 子元素的语义（该截断还是必须保原�
 
 ### `agentdeck/file-viewer-fill` —— FileViewer 撑满高度只能走统一机制
 
-FileViewer 的“撑满正文”已经连续漏过三次：可编辑原文面被 `.fv-pre` 的 `62vh` 卡住；
-代码与 JSON 渲染面各自复制了一套 `flex` 高度规则；HTML iframe 又退回固定 `62vh`。
-每次只修当前分支，下一种预览面仍然会重新决定一次“要不要撑满”。根因不是某条 CSS
-写错，而是多个内容分支都能自行拥有高度策略。
+FileViewer 的“撑满正文”已经连续漏过四次：可编辑原文面被 `.fv-pre` 的 `62vh` 卡住；
+代码与 JSON 渲染面各自复制了一套 `flex` 高度规则；HTML iframe 又退回固定 `62vh`；
+第四次还发现 Modal 在调用方没有 footer 插槽时仍渲染带内距与边框的空 `.modal-foot`，
+并且 PDF / 图片 / 视频 / CSV / 十六进制分支还在按内容限高；超大文件只读行的子组件
+根节点也绕开了共享入口。根因不是某条 CSS 写错，而是多个内容分支自行拥有高度策略，
+弹窗的外层高度槽也没有结构约束。
 
 - **架构层**：所有需要撑满的主体统一挂 `.fv-fillable`，共享选择器
   `:global(.modal-body.fill-body) > .fv-fillable` 一次负责 `flex`、`min-height`、
   `max-height` 和 `height`。分支样式不再复制这套规则，旧的 `fv-code-fill` /
-  `fv-frame-fill` 已删除。
+  `fv-frame-fill` 已删除。`Modal` 的 `.modal-foot` 由 `{#if $$slots.foot}` 独占：
+  调用方没交 footer 时，这一层根本不存在，不会从正文偷走 25px。
 - **类型层**：`FileKind` 通过 `Record<FileKind, boolean>` 映射到渲染面是否撑满。新增
-  文件类别时 TypeScript 强制作者明确表态，不能靠漏写一个 `if` 蒙混过去。
+  文件类别时 TypeScript 强制作者明确表态，不能靠漏写一个 `if` 蒙混过去。口径是“有没有
+  独立承载框”：代码、JSON、HTML、PDF、图片、视频、CSV 撑满；Markdown 正文与音频控制条
+  按内容高度；原文面（包括十六进制）统一撑满。
 - **CI 层**：`tools/lint/checks/file-viewer-fill.mjs` 随 `pnpm run lint` 检查 Modal 的
   `fillBody` 与 `fillHeight` 必须绑定同一个 `fillsViewerHeight()` 结果，代码 / JSON、
-  原文编辑器和 iframe 都必须带 `.fv-fillable`，并锁定共享高度规则。报错直接给出完整
-  合法写法；旧分支类名会被当成迁移遗漏拦下。
+  原文编辑器、iframe、图片、视频、CSV、十六进制和超大文件只读行都必须带
+  `.fv-fillable`，锁定共享高度规则，并禁止 `.modal-foot` 脱离 `$$slots.foot`
+  无条件渲染。报错直接给出完整合法写法；旧分支类名会被当成迁移遗漏拦下。
 - **红检层**：`tests/file-viewer-fill-guard.test.ts` 当前组件做绿检，用 HTML iframe
-  固定 `62vh`、缺少共享机制的历史写法做红检，证明规则会咬住真实事故形状。
+  固定 `62vh`、缺少共享机制、Modal 无条件渲染空底栏、只读行只靠自身 `flex` 的历史
+  写法做红检，证明规则会咬住真实事故形状。
 - **浏览器层**：`chat.fileViewerHtmlFillsViewer` 在真 Chrome 打开 `page.html`，直接量
-  iframe 与 `.modal-body` 可用高度的差值，超过 2px 即失败。源码里有类名、有 `flex`
-  都不等于最终铺满，这一条才是用户能看到的像素判据。
+  无空 `.modal-foot`、头 + 正文填满弹窗、iframe 与 `.modal-body` 可用高度的差值；
+  `chat.fileViewerPdfFrame` 另外量 PDF iframe 也必须铺满正文；
+  `chat.fileViewerFillableSurfaces` 再逐个打开 HTML / PDF / CSV / 图片 / 源码 / 十六进制 /
+  超大文件只读行 / 视频，按 flex 余量算应得高度并量最终像素。源码里有类名、有 `flex`
+  都不等于最终铺满，这些才是用户能看到的像素判据。
 
 布局最终高度由浏览器约束系统决定，类型与静态 lint 无法单独证明像素铺满；所以这里保留
 类型穷尽、统一模板接线、历史红检和真实浏览器几何判据。新增可撑满的内容面时，先在

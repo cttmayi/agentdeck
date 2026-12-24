@@ -12440,18 +12440,33 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (!(await fvOpenFile('page.html'))) return false
           const body = d().querySelector('.modal-body')
           const frame = d().querySelector('iframe[data-file-frame]')
-          if (!body || !frame) {
+          const dialog = body?.closest('.modal') ?? null
+          const head = dialog?.querySelector('.modal-head') ?? null
+          if (!body || !frame || !dialog || !head) {
             errors.push('打开 HTML 后找不到 FileViewer 正文或 iframe')
             await fvClose()
             return false
           }
+          const foot = dialog.querySelector('.modal-foot')
           const style = f.contentWindow.getComputedStyle(body)
           const available =
             body.clientHeight -
             Number.parseFloat(style.paddingTop) -
             Number.parseFloat(style.paddingBottom)
           const actual = frame.getBoundingClientRect().height
+          const shellHeight = head.getBoundingClientRect().height + body.getBoundingClientRect().height
+          const dialogHeight = dialog.clientHeight
           await fvClose()
+          if (foot !== null) {
+            errors.push('FileViewer 没有 footer 插槽，却渲染了空 .modal-foot，从正文偷走了高度')
+            return false
+          }
+          if (Math.abs(shellHeight - dialogHeight) > 2) {
+            errors.push(
+              `FileViewer 的头 + 正文没有填满弹窗：列高 ${Math.round(shellHeight)}px，弹窗内高 ${Math.round(dialogHeight)}px`,
+            )
+            return false
+          }
           if (Math.abs(actual - available) > 2) {
             errors.push(
               `HTML iframe 没有吃满 FileViewer 正文：正文可用 ${Math.round(available)}px，iframe ${Math.round(actual)}px`,
@@ -12472,14 +12487,21 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *   ① iframe 上没有 `sandbox`；
            *   ② 响应仍然带 `sandbox` 的 CSP（不透明源没丢）。
            *   两条同时成立，才是实测能渲染的那一组。
-           */
+          */
           if (!(await fvOpenFile('夹具.pdf'))) return false
+          const body = d().querySelector('.modal-body')
           const frame = d().querySelector('iframe[data-file-frame]')
-          if (!frame) {
+          if (!body || !frame) {
             errors.push('PDF 的「渲染」面里没有 iframe——PDF 只能交给浏览器内置阅读器画')
             await fvClose()
             return false
           }
+          const bodyStyle = f.contentWindow.getComputedStyle(body)
+          const available =
+            body.clientHeight -
+            Number.parseFloat(bodyStyle.paddingTop) -
+            Number.parseFloat(bodyStyle.paddingBottom)
+          const actual = frame.getBoundingClientRect().height
           const sandbox = frame.getAttribute('sandbox')
           if (sandbox !== null) {
             errors.push(
@@ -12496,6 +12518,12 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const csp = res.headers.get('content-security-policy') ?? ''
           await res.arrayBuffer()
           await fvClose()
+          if (Math.abs(actual - available) > 2) {
+            errors.push(
+              `PDF iframe 没有吃满 FileViewer 正文：正文可用 ${Math.round(available)}px，iframe ${Math.round(actual)}px`,
+            )
+            return false
+          }
           if (!/application\/pdf/.test(type)) {
             errors.push(`PDF 响应的 content-type 是「${type}」，不是 application/pdf`)
             return false
@@ -12507,21 +12535,99 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
 
+        facts['chat.fileViewerFillableSurfaces'] = await (async () => {
+          /*
+           * 高度问题已经反复出现在不同分支：代码 / 原文 / iframe / 图片 / 视频 / CSV /
+           * 十六进制 / 超大文件只读行。只钉一两种文件，下一种承载面仍可能退回 62vh。
+           *
+           * 这里逐个打开真实产物，按 flex 布局算正文里“去掉非撑满兄弟后还剩多少”，
+           * 再量承载面的最终像素。公式包含兄弟元素的外边距和 row-gap，所以带说明文字
+           * 的二进制面与超大源码面也量的是实际可用余量，不是把整只正文硬套给每个元素。
+           */
+          const cases = [
+            ['page.html', 'iframe[data-file-frame]'],
+            ['夹具.pdf', 'iframe[data-file-frame]'],
+            ['table.csv', '.fv-table-wrap'],
+            ['tall.svg', '.fv-image'],
+            ['long.c', '.fv-code'],
+            ['big.py', '.fv-code'],
+            ['blob.bin', '.fv-pre[data-hex]'],
+            ['large-lines.txt', '.fv-lines'],
+            ['clip.webm', '.fv-media'],
+          ]
+          for (const [file, selector] of cases) {
+            if (!(await fvOpenFile(file))) return false
+            const body = d().querySelector('.modal-body.fill-body')
+            const surface = body?.querySelector(selector) ?? null
+            if (!body || !surface) {
+              errors.push(`「${file}」找不到要量的撑满承载面（${selector}）`)
+              await fvClose()
+              return false
+            }
+            const bodyStyle = f.contentWindow.getComputedStyle(body)
+            const contentHeight =
+              body.clientHeight -
+              Number.parseFloat(bodyStyle.paddingTop) -
+              Number.parseFloat(bodyStyle.paddingBottom)
+            const children = [...body.children]
+            const fillables = children.filter((el) => el.classList.contains('fv-fillable'))
+            const rowGap = Number.parseFloat(bodyStyle.rowGap) || 0
+            const outerHeight = (el) => {
+              const style = f.contentWindow.getComputedStyle(el)
+              return (
+                el.getBoundingClientRect().height +
+                Number.parseFloat(style.marginTop) +
+                Number.parseFloat(style.marginBottom)
+              )
+            }
+            const occupiedByOtherChildren = children
+              .filter((el) => el !== surface)
+              .reduce((sum, el) => sum + outerHeight(el), 0)
+            const expected =
+              contentHeight -
+              occupiedByOtherChildren -
+              Math.max(0, children.length - 1) * rowGap
+            const actual = outerHeight(surface)
+            await fvClose()
+            if (fillables.length !== 1 || fillables[0] !== surface) {
+              errors.push(`「${file}」应该恰好有一个撑满承载面，实际 ${fillables.length} 个`)
+              return false
+            }
+            if (actual <= 0 || Math.abs(actual - expected) > 2) {
+              errors.push(
+                `「${file}」没有吃满正文余量：应得 ${Math.round(expected)}px，实际 ${Math.round(actual)}px`,
+              )
+              return false
+            }
+          }
+          return true
+        })()
+
         facts['chat.fileViewerBinaryIsHex'] = await (async () => {
-          if (!(await fvOpenFile('blob.bin'))) return false
-          const hex = d().querySelector('pre[data-hex]')?.textContent ?? ''
-          const hasRawText = d().querySelector('.fv-pre[data-raw-text]') !== null
-          const notice = text(d().querySelector('.fv-note'))
-          await fvClose()
-          if (hasRawText) {
-            errors.push('二进制文件被当文本渲染了（那会是一屏替换字符）')
-            return false
+          const cases = [
+            ['blob.bin', '50 4b 03 04'],
+            ['legacy-bytes.qqq', 'd6 d0 ce c4'],
+          ]
+          for (const [file, expectedHex] of cases) {
+            if (!(await fvOpenFile(file))) return false
+            const hex = d().querySelector('pre[data-hex]')?.textContent ?? ''
+            const hasRawText = d().querySelector('.fv-pre[data-raw-text]') !== null
+            const notice = text(d().querySelector('.fv-note'))
+            await fvClose()
+            if (hasRawText) {
+              errors.push(`「${file}」被当文本渲染了（那会是一屏替换字符）`)
+              return false
+            }
+            if (!hex.includes(expectedHex)) {
+              errors.push(`「${file}」十六进制里看不到夹具字节（量到的是「${hex.slice(0, 40)}」）`)
+              return false
+            }
+            if (notice.length === 0) {
+              errors.push(`「${file}」作为二进制没有显示说明`)
+              return false
+            }
           }
-          if (!hex.includes('50 4b 03 04')) {
-            errors.push(`十六进制里看不到夹具的字节（量到的是「${hex.slice(0, 40)}」）`)
-            return false
-          }
-          return notice.length > 0
+          return true
         })()
 
         /*

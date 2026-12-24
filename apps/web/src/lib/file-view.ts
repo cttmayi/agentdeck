@@ -167,11 +167,11 @@ function codeLanguageOf(path: string): string | null {
  *    Markdown 与普通文本，所以文本这一类必须再按扩展名细分。
  *
  * ⚠️ `application/octet-stream` 是服务端的**表态**："这是二进制"，而且在 2026-11
- *    （D308）之后这句话**是有依据的**——服务端认不出后缀时会读前 512 字节，只有撞见
- *    NUL 字节才这么答（以前是"认不出 ⇒ 一律 octet-stream"，于是纯文本的 `.toml` /
- *    `Makefile` 也被当成二进制，使用者看到的是「这不是文本」）。
+ *    （D308）之后这句话**是有依据的**——服务端认不出后缀时会读前 512 字节，只有碰到
+ *    NUL 或非法 UTF-8 才这么答（以前是"认不出 ⇒ 一律 octet-stream"，于是纯文本的
+ *    `.toml` / `Makefile` 也被当成二进制，使用者看到的是「这不是文本」）。
  *    所以它优先于扩展名：一个叫 `.py` 但内容是二进制的东西，按二进制处理才对
- *    （白名单仍优先于字节，这一层由本文件的 `refineKind` 用 NUL 判据兜住）。
+ *    （白名单仍优先于字节，这一层由本文件的 `refineKind` 用字节判据兜住）。
  */
 export function fileKindOf(contentType: string, path: string): FileKind {
   const type = contentType.split(';')[0]!.trim().toLowerCase()
@@ -203,14 +203,21 @@ export function fileKindOf(contentType: string, path: string): FileKind {
 }
 
 /**
- * 解出来的文本**其实是二进制**吗？
+ * 这份字节看起来是二进制吗？
  *
  * 扩展名会说谎（有人把 zip 命名成 `.txt`），而那时把它当文本渲染会得到一屏
- * 替换字符——使用者看到的是"文件坏了"，而不是"这不是文本"。判据用 NUL 字节：
- * 真正的文本文件里不会有它，而压缩/可执行/图片里到处都是。
+ * 替换字符——使用者看到的是"文件坏了"，而不是"这不是文本"。判据与服务端一致：
+ * 含 NUL，或不能以 UTF-8 完整解码。只看 NUL 会漏掉无 NUL 的二进制片段，也会把
+ * GBK 等非 UTF-8 文本静默显示成乱码。
  */
-export function looksBinaryText(text: string): boolean {
-  return text.includes('\u0000')
+export function looksBinaryBytes(bytes: Uint8Array): boolean {
+  if (bytes.includes(0)) return true
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return false
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -221,10 +228,10 @@ export function looksBinaryText(text: string): boolean {
  * 带 NUL**，拿"内容像不像文本"去判断，只会把图片误伤成二进制——那正是
  * "PNG 显示成原文"这个 bug 的来源。
  */
-export function refineKind(kind: FileKind, text: string): FileKind {
+export function refineKind(kind: FileKind, bytes: Uint8Array): FileKind {
   if (kind === 'binary' || kind === 'image' || kind === 'video') return kind
   if (kind === 'audio' || kind === 'pdf') return kind
-  return looksBinaryText(text) ? 'binary' : kind
+  return looksBinaryBytes(bytes) ? 'binary' : kind
 }
 
 /**
@@ -311,31 +318,38 @@ export function rawFaceIsHex(kind: FileKind, path = ''): boolean {
  * 渲染面是否撑满浮层正文。
  *
  * 每个 `FileKind` 都必须在这里明确表态：新增一种文件类别时，`Record` 会让类型检查
- * 先失败，避免继续靠某个分支碰巧记起 62vh 上限。
+ * 先失败，避免继续靠某个分支碰巧记起 62vh 上限。判断口径是“这一面有没有一块自己的
+ * 承载框（iframe / 画布 / 表格 / 代码框）”：有就吃满正文，没有就让正文自然滚动。
+ * Markdown 属于后者；音频只有一根控制条，也不该占满整块正文。
  */
 const FILLS_RENDERED_VIEWER: Record<FileKind, boolean> = {
   markdown: false,
   html: true,
-  image: false,
-  video: false,
+  image: true,
+  video: true,
   audio: false,
-  pdf: false,
+  pdf: true,
   json: true,
-  csv: false,
+  csv: true,
   code: true,
   text: false,
   binary: false,
 }
 
-/** 内容面是否要撑满浮层正文；代码、JSON 与 HTML iframe 也必须和原文面同高。 */
+/**
+ * 主内容面是否要撑满浮层正文。
+ *
+ * 原文面（含图片 / 二进制的十六进制承载框）无论内容多少都吃满；渲染面按上表表态。
+ * 这里不再接收路径：各 FileKind 的“这一面长什么样”已经够了，调用方再补一次分支判断
+ * 会让 HTML / PDF、代码 / 普通文本重新分叉。
+ */
 export function fillsViewerHeight(
   kind: FileKind,
   face: FileFace,
   readonlyLines: boolean,
-  path = '',
 ): boolean {
   if (readonlyLines) return true
-  if (face === 'raw') return !rawFaceIsHex(kind, path)
+  if (face === 'raw') return true
   return FILLS_RENDERED_VIEWER[kind]
 }
 

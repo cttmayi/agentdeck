@@ -133,9 +133,17 @@
       <slot />
     </div>
 
-    <div class="modal-foot">
-      <slot name="foot" />
-    </div>
+    <!--
+      ★★ D551：没有 footer 插槽时不许留下空底栏。
+      `.modal-foot` 自带 12px 上下内距与边框，即使里面什么都没有也会从正文那里偷走 25px；
+      FileViewer 的 iframe / 代码面高度明明等于 `.modal-body`，整只弹窗却仍在底部多出一条空白。
+      结构由这里负责：调用方没交 footer 时，这一层根本不存在。
+    -->
+    {#if $$slots.foot}
+      <div class="modal-foot">
+        <slot name="foot" />
+      </div>
+    {/if}
   </div>
   </div>
 {/if}

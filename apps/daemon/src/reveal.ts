@@ -92,7 +92,7 @@ async function launchDetached(
  * ══════════════════════════════════════════════════════════════════
  *
  *   macOS    `open <dir>`：最规矩的一条。
- *   Windows  `explorer.exe <dir>`：
+ *   Windows  `explorer.exe /n, <dir>`：
  *            ⚠️ **成功也回退出码 1**（它把"窗口已经交出去了"当成非零）。所以这里
  *            绝不能用退出码判断成败——判断依据只能是"进程起没起来"。
  *   Linux    `xdg-open <dir>`：桌面环境才有；纯命令行/容器里它多半不存在（这时给一句
@@ -131,7 +131,15 @@ export function revealCommandFor(
   dir: string,
 ): { command: string; args: string[] } {
   if (platform === 'darwin') return { command: 'open', args: [dir] }
-  if (platform === 'win32') return { command: 'explorer.exe', args: [dir] }
+  if (platform === 'win32') {
+    /*
+     * ★★ D549（使用者："在 windows 上打开目录，目录是可以开启，但它不会弹出来"）：
+     * 原来只传目录，Explorer 会复用已有窗口；窗口可能留在浏览器后方、最小化或任务栏里，
+     * 看起来就像没有打开。`/n,` 要求 Explorer 新建窗口，和 `/select,` 一样把开关与路径分成
+     * 两个 argv；路径仍由 Node 负责引用，不经过 shell。
+     */
+    return { command: 'explorer.exe', args: ['/n,', dir] }
+  }
   return { command: 'xdg-open', args: [dir] }
 }
 

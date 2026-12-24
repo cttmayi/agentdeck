@@ -115,6 +115,26 @@ export type FileOpenReason =
   | 'executable'
 export type FileViewerMode = 'full' | 'readonly-lines'
 
+/**
+ * 这段字节是否看起来是 UTF-8 文本。
+ *
+ * 判据与技能文件读取保持一致：合法的可编辑文本不能含 NUL，也不能在按 UTF-8 解码时
+ * 遇到非法序列。只看 NUL 会把大量无 NUL 的二进制片段（以及 GBK 等非 UTF-8 文本）
+ * 错当成文本，界面随后只能显示一屏替换字符。
+ *
+ * 服务端只读文件头 512 字节，最后一个多字节字符可能恰好被截断；`stream` 允许这段
+ * 合法的未完成序列，但不放过已经确定非法的字节。
+ */
+export function isProbablyUtf8Text(bytes: Uint8Array): boolean {
+  if (bytes.includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export interface FileOpenPlan {
   category: FileOpenCategory
   action: FileOpenAction
@@ -274,7 +294,7 @@ function extensionOf(path: string): string {
  * 将“路径 + 服务端内容类型 + 开头字节”收敛成一个打开类别。
  *
  * “认不出后缀”不是“二进制”：没有后缀或未知后缀的文本会被嗅成 text/*，仍按文本策略
- * 处理。只有内容类型明确为 octet-stream，或文本内容里出现 NUL，才落到二进制。
+ * 处理。内容类型明确为 octet-stream，或文本声明的字节含 NUL / 非法 UTF-8，都落到二进制。
  */
 export function classifyFileOpen(input: {
   path: string
@@ -299,7 +319,7 @@ export function classifyFileOpen(input: {
     type === 'application/x-sh' ||
     type === 'application/x-shellscript'
   if (textual) {
-    if (input.head?.includes(0)) return 'binary'
+    if (input.head !== undefined && !isProbablyUtf8Text(input.head)) return 'binary'
     return DOCUMENT_EXTS.has(ext) ? 'document' : 'text'
   }
 

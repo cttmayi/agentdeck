@@ -5225,14 +5225,21 @@ const CHECKS = [
     view: '聊天',
     key: 'chat.fileViewerHtmlFillsViewer',
     label:
-      '★★★ HTML 预览的 iframe 高度等于 FileViewer 正文可用高度——源码里写了撑满类不够，旧实现退回 62vh 时会在真浏览器里当场变红',
+      '★★★ FileViewer 没有底栏时绝不渲染空 `.modal-foot`，头 + 正文填满整只弹窗，HTML iframe 高度等于正文可用高度——源码里写了类名不够，旧实现会在真浏览器里少 25px 或退回 62vh',
     ok: (v) => v === true,
   },
   {
     view: '聊天',
     key: 'chat.fileViewerPdfFrame',
     label:
-      '★★★ PDF 的 iframe **没有** `sandbox` 属性（带上它 Chrome 的内置阅读器就不启动，点开是一块灰），而响应那条 `sandbox` 的 CSP 照旧——两条一起才是实测能渲染的那一组（D503：六种组合量过，只去 CSP 仍然空白）',
+      '★★★ PDF 的 iframe **没有** `sandbox` 属性（带上它 Chrome 的内置阅读器就不启动，点开是一块灰），响应那条 `sandbox` 的 CSP 照旧，而且 iframe 吃满 FileViewer 正文——三件一起才是能用且高度一致的那一组（D503：六种组合量过，只去 CSP 仍然空白）',
+    ok: (v) => v === true,
+  },
+  {
+    view: '聊天',
+    key: 'chat.fileViewerFillableSurfaces',
+    label:
+      '★★★ 所有标成撑满的预览面都在真浏览器里吃满正文剩余高度：HTML / PDF / CSV / 图片 / 源码 / 十六进制 / 超大文件只读行 / 视频；空底栏之外还检查整条 flex 高度链，避免下一类承载面再次停在 62vh',
     ok: (v) => v === true,
   },
   {
@@ -5245,7 +5252,7 @@ const CHECKS = [
     view: '聊天',
     key: 'chat.fileViewerBinaryIsHex',
     label:
-      '★★ 二进制不当文本渲染：只有说明 + 前若干字节的十六进制（当文本渲染得到的是一屏替换字符，看起来像文件坏了）',
+      '★★ 二进制不当文本渲染：NUL 文件与“无 NUL、非法 UTF-8”的文件都只给说明 + 十六进制（后者被当文本会得到一屏替换字符）',
     ok: (v) => v === true,
   },
   {
@@ -8000,6 +8007,17 @@ try {
     )
     put('config.json', '{\n  "name": "probe",\n  "count": 2,\n  "nested": {\n    "ok": true\n  }\n}\n')
     put(
+      'table.csv',
+      ['name,count,note', ...Array.from({ length: 20 }, (_, i) => `row-${i + 1},${i + 1},ok`)].join('\n') +
+        '\n',
+    )
+    put(
+      'tall.svg',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="3000">' +
+        '<rect width="100%" height="100%" fill="#234"/>' +
+        '<text x="20" y="40" fill="white">tall fixture</text></svg>',
+    )
+    put(
       'long.c',
       Array.from({ length: 120 }, (_, i) => `int value_${i + 1} = ${i + 1};`).join('\n') + '\n',
     )
@@ -8008,6 +8026,8 @@ try {
       fs.chmodSync(path.join(chatFilesDir, 'run.sh'), 0o755)
     }
     put('blob.bin', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x41, 0x42, 0x00, 0xff]))
+    // 没有 NUL、但不是合法 UTF-8 的二进制：只看 NUL 的旧判据会把它交给文本面
+    put('legacy-bytes.qqq', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
     /*
      * ★ D503：一份**真 PDF**（最小可渲染的那种：一页 + 一个黑块）。
      *   判据量的是"PDF 的 iframe 不带 `sandbox` 属性 + 服务端那条 CSP 照旧"——

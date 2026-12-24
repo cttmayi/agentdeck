@@ -858,7 +858,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
 | **工作区设定** | | |
 | PUT | `/api/workspace/locale` | 界面语言（`zh` / `en`，挂在 workspace 上，D39） |
 | PATCH | `/api/workspace/memory-prefixes` | **记忆触发词**（全局一份，分批第 240 批）：全量替换 `{prefixes}`，空数组 = 关掉这个功能 |
-| POST | `/api/fs/reveal` | **在系统文件管理器里打开一个目录**（分批第 234 批；「工作目录的文件」栏头那颗「打开」）：`macOS` → `open`、`Windows` → `explorer.exe`、`Linux` → `xdg-open`；只收**绝对路径**、只开**目录**（先 `realpath` 再 `stat`），argv 直传**不进 shell**。没有桌面环境（Linux 上 `xdg-open` 不在）⇒ `409 no_opener` 并给出那条路径让人自己 `cd` |
+| POST | `/api/fs/reveal` | **在系统文件管理器里打开一个目录**（分批第 234 批；「工作目录的文件」栏头那颗「打开」）：`macOS` → `open`、`Windows` → `explorer.exe /n, <目录>`（D549：强制新窗口，避免复用窗口留在后面）、`Linux` → `xdg-open`；只收**绝对路径**、只开**目录**（先 `realpath` 再 `stat`），argv 直传**不进 shell**。没有桌面环境（Linux 上 `xdg-open` 不在）⇒ `409 no_opener` 并给出那条路径让人自己 `cd` |
 | GET | `/api/fs/dirs` | **目录浏览**（一次一层，分批第 229 批）：「新建对话 / 新建任务」的工作目录改成**点着选**。只回名字与类型（`dir` / `file`），**不读任何文件内容、不写任何东西**；`path` 省略 = 家目录，`~` 会展开，先 `realpath` 再列（链接目录的「上一级」才是真的上一级）；失败按码分（`not_found` 404 / `denied` 403 / `not_a_dir`、`not_absolute` 400）。浏览器给不了绝对路径（`webkitdirectory` 只有相对路径），所以这一步只能在 daemon 这一侧 |
 | **第一句话模版** | | |
 | GET/PUT | `/api/first-sentence/templates` | 2026-10 三框：变量对照表（十一条，带块归属）+ 每条链路的三个默认框（① 框架 / ② 身份 / ③ 任务）+ 当前生效的九框；返回的是**迁移后**的样子并带 `adjustments`（按 kind × block）。PUT 是 PATCH 语义：未传的块不动 |
@@ -893,7 +893,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
 | POST | `/api/agents/{id}/memory-consolidate` | 「合并同类」：读**它的全部记忆**起一条分析 run（`subject.type: 'memory-consolidate'`）⇒ 202 `{consolidateRunId}`；不足两条 ⇒ 400 `not_enough_memory` |
 | GET | `/api/agents/{id}/memory-consolidate/{runId}` | 轮询结果（形状与 `memory-tidy` 同） |
 | GET | `/api/conversations/{id}/files` | 这个对话工作目录的文件树（一次一层；D49 ⑪） |
-| GET | `/api/conversations/{id}/file` | 某个文件的内容（查看器用；相对路径从工作目录解析，任意本机路径按 daemon 的 OS 权限读取；带 NUL 就按二进制）。⚠️ 2026-10：**音视频**（`video/*` / `audio/*`）走另一条发法——不读进内存、认 `Range`（206 / 416）、带 `accept-ranges`，上限也从 8MB 换到 2GB |
+| GET | `/api/conversations/{id}/file` | 某个文件的内容（查看器用；相对路径从工作目录解析，任意本机路径按 daemon 的 OS 权限读取；未知后缀按前 512 字节判断，含 NUL 或非法 UTF-8 就按二进制）。⚠️ 2026-10：**音视频**（`video/*` / `audio/*`）走另一条发法——不读进内存、认 `Range`（206 / 416）、带 `accept-ranges`，上限也从 8MB 换到 2GB |
 | GET | `/api/conversations/{id}/agent-draft` | **智能体生成者的草稿**（D109）：读工作目录 `agent-draft/agent-draft.md` + 配套技能草稿（`agent-draft/skill/<名字>/SKILL.md`）。对话详情另带 `hasAgentDraft`（按钮**条件出现**，不置灰） |
 | POST | `/api/conversations/{id}/agent-commit` | **确认生成智能体**：先沉淀配套技能（进新智能体的**独有目录**，不进共享技能池），再建智能体并挂上它们；响应如实带 `exclusiveSlugs`。只有**智能体生成者**的对话能采纳（`agent_commit_not_maker`） |
 | GET | `/api/conversations/{id}/workflow-draft` | **编排生成者的草稿**（D135）：读工作目录 `workflow-draft/workflow-draft.md`（frontmatter `name`/`summary` + 正文即代码，```js 围栏会剥掉）。解析失败**照样 200**，带 `parseError`——界面据此说清哪里不对。对话详情另带 `hasWorkflowDraft` |
@@ -984,7 +984,7 @@ CLI，消耗真实额度。这条错误当场被测试抓到了（`apps/daemon/s
   **先摘出结构、再转义剩下的文字、最后拼我们自己的标签**。原始 HTML 一律不认、
   链接只允许 `http(s)`/`mailto`、图片地址必须经调用方映射。
 - **「打开」那颗按钮（`POST /api/fs/reveal`，分批第 234 批）只起系统命令**：`open` /
-  `explorer.exe` / `xdg-open`，argv 直传（**不拼 shell**——路径里带空格与 `&` 是常态），
+  `explorer.exe /n,` / `xdg-open`，argv 直传（**不拼 shell**——路径里带空格与 `&` 是常态），
   只接受绝对路径、只开目录。它比"提交任意 run"窄得多（后者才是在任意目录里跑任意代码），
   而"我能不能在本机文件管理器里看到这个目录"本身不需要新权限。
 - **目录浏览（`GET /api/fs/dirs`，分批第 229 批）只给名字与类型**：它读的是**工作目录之外**
@@ -1408,7 +1408,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | `chat.ts` | 214 | 聊天的纯逻辑：终态那一列（有测试**读协议源码**把它钉上，抄的东西会腐烂）、"正在跑"看状态而不是看界面记没记住，以及"新对话"那个下拉的选项（`executorChoices` / `applyChoice`——**skill 是执行者的另一条入口**：只认执行者、多人挂同一个 skill 时优先平台默认执行者、**没人挂的也能选**（绑当前执行者 + 由对话自己带着）、选没人挂的那条时不许把执行者换掉、以及"工作目录那一栏该不该画"（`chatFilesState`：草稿态 / 旧 daemon / 正常）） |
 | `time.ts` | 45 | **相对时间与完整时间戳的唯一出处**（`relativeTime` / `absoluteTime`）：列表一律显示相对时间、准确时间放 `title`。⚠️ 这两个函数原来住在 `chat.ts` 里——而时间格式化跟聊天没关系，结果每个页面各写一份（任务列表只到天、技能/工具表到分钟、聊天与智能体列表干脆不显示）。⚠️ 相对时间那四条词条也随之从 `chat.*` 提到 `common.*` |
 | `confirm.ts` | 74 | **平台自己的确认框**（`askConfirm` → `Promise<boolean>`），取代 `window.confirm`：浏览器那个是浏览器 chrome（位置、样式、语言都归它管，还会阻塞整个 JS 线程，在部分 webview 里干脆被忽略）。命令式是因为四处调用点（删对话 / 删任务 / 卸技能 / 卸工具包）要的是同一件事；全局只有一个待答请求，后来的把前一个按**取消**收场（否则那个 `await` 永久挂起） |
-| `file-view.ts` | 412 | 文件查看器的判据：按 content-type 与扩展名分类（⚠️ 服务端 2026-11（D308）起**认不出的后缀会读前 512 字节**，只有撞见 NUL 才回 `application/octet-stream`——所以界面这一层可以把它当成"确实是二进制"的表态）（⚠️ 2026-10 加了音视频，含"老 daemon 回 octet-stream 时按后缀补上"那一档）、默认看哪一面、**取字节还是交给播放器**（`previewMode`）、着色阈值（256KB）、语言映射（认不出给 null，绝不 `highlightAuto`）、十六进制、CSV 拆表（RFC4180 最小集）。全部纯函数、有测试——写在模板里的分支只能靠手点界面验证，而"Markdown 被当纯文本显示"**不报错**。⚠️ 2026-11（D309）：`showsFaceSwitch` 决定标题栏上画不画【渲染｜原文】——纯文本（`text`）两面逐字相同，不画，且默认落在原文面（编辑框那一面） |
+| `file-view.ts` | 412 | 文件查看器的判据：按 content-type 与扩展名分类（⚠️ 服务端 2026-11（D308）起**认不出的后缀会读前 512 字节**，含 NUL 或非法 UTF-8 才回 `application/octet-stream`——所以界面这一层可以把它当成"确实是二进制"的表态；界面也在**解码前**按同一字节判据兜底）（⚠️ 2026-10 加了音视频，含"老 daemon 回 octet-stream 时按后缀补上"那一档）、默认看哪一面、**取字节还是交给播放器**（`previewMode`）、着色阈值（256KB）、语言映射（认不出给 null，绝不 `highlightAuto`）、十六进制、CSV 拆表（RFC4180 最小集）。全部纯函数、有测试——写在模板里的分支只能靠手点界面验证，而"Markdown 被当纯文本显示"**不报错**。⚠️ 2026-11（D309）：`showsFaceSwitch` 决定标题栏上画不画【渲染｜原文】——纯文本（`text`）两面逐字相同，不画，且默认落在原文面（编辑框那一面） |
 | `tool-view.ts` / `workdir-view.ts` / `skill-catalog.ts` / `view.ts` / `locale.ts` / `i18n.ts` | 124 / 100 / 235 / 110 / 34 / 68 | 视图模型、目录版本比较（安装/更新/退回）、路由与本地化 |
 
 **SSE 的处理不在 `src/lib/`，而在 `src/components/RunLog.svelte`**（590 行）。
@@ -1605,7 +1605,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | ~~审核收口~~ | ⚠️ **已退场（2026-11，D125 / D295）**：`apps/daemon/src/review.ts` 与 `review-standard.ts`（+ 它的测试）整份删除。"跑完这一次"的收口现在就是 `apps/daemon/src/executor.ts` 的收尾 |
 | **人的两个出路**（D47；D125 之后只剩这两件） | ①「反馈」= **不落任何记录**，就是派一条新的执行 run（`resumeFromRunId` 指向上一条跑完的 run）：界面 `apps/web/src/views/Tasks.svelte` 的 `canDecide` / `feedbackReady` / `feedback()` → `sendFollowUp()`；②「放弃 / 恢复」= 改任务状态（放弃会顺手取消正在跑的 run）：daemon `apps/daemon/src/server.ts` 的 `/^\/api\/issues\/([^/]+)\/(abandon|reopen)$/` + 界面 `canAbandon` / `setAbandoned()`。**锚点判据只有一处**：`apps/web/src/lib/pipeline.ts` 的 `stageOf`（`finished ?? humanOnExecute`，以及 `abandoned` 那层覆盖）；词条在 `packages/i18n/src/web/tasks.ts`。⚠️ 第三件「人工裁决」（`POST /api/runs/{id}/human-verdict` + `canHostHumanVerdict`）随 D125 退场，界面上 2026-10 就没有入口 |
 | ~~动作执行 / 脚本进程~~ | ⚠️ **已退场（2026-11，D123）**：`apps/daemon/src/actions.ts` / `script-executor.ts` 整份删除。**进程怎么起**现在只在 `packages/agent-core/src/spawn-target.ts`（exec 什么）+ `process-tree.ts`（怎么收）两处 |
-| 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
+| 工作目录分配 / 文件读取 | `apps/daemon/src/workdir.ts` / `workdir-files.ts`；**目录选择框**（列磁盘目录，纯读）`apps/daemon/src/fs-browse.ts` + 界面 `apps/web/src/components/DirPicker.svelte`（「新对话」与「新建任务」各挂一次）；**在系统文件管理器里打开目录**（`open` / `explorer.exe /n,` / `xdg-open`）`apps/daemon/src/reveal.ts` + 栏头那颗按钮在 `packages/ui` 的 `FootFiles`（聊天页与沉淀页共用） |
 | 重启对账 | run 那一层 `apps/daemon/src/reconcile.ts`；**编排运行那一层**在 `apps/daemon/src/workflows.ts` 的 `reconcileInterruptedWorkflowRun`（D415：`running` / `paused` / `waiting-human` 一律标 `failed` 并写清理由）。★ D420：**夹具专用**开关 `--keep-interrupted-workflows`（`DaemonOptions.keepInterruptedWorkflows`）跳过这一步——探针要先落一条「等人确认」的夹具再重启 daemon，对账会抢先把夹具标失败；真实 daemon 永远不带。第二道闸在同一处：`confirm` / `reject` 路由**先看 `gateWaiters` 有没有人等着**，没有就 400 一个字段都不改（否则就是 D415 那个假成功） |
 | **技能草稿的读与判**（一棵含 `SKILL.md` 的目录树；D329） | `apps/daemon/src/skill-draft.ts`：读树（`readSkillDirTree`，跳二进制/超限/太深并**带原因**）、拆 frontmatter（`parseSkillMd`）、列出"哪里不对"（`checkSkillMd`）；**名字规则**只在 `packages/skill-source/src/skill-source.ts`（`isValidSkillName` / `assertValidSkillName` / `SKILL_NAME_PATTERN`）。**轻重归各流**：聊天候选 `apps/daemon/src/skill-candidate.ts`（预检 ⇒ 只拦没有正文/名字不合规）、智能体的配套技能 `apps/daemon/src/agent-candidate.ts`（跟着智能体入库 ⇒ 一条不对就拦）；⚠️ **已退场（D333）**：沉淀那一档"要发布入库 ⇒ 全都拦"的 `~~apps/daemon/src/crystallize-artifacts.ts~~` 随沉淀整条链删除。那条差是**有意的**，`apps/daemon/src/skill-draft.test.ts` 钉着 |
 | 更新 skill（D429） | `apps/daemon/src/skill-update.ts`（`sourceRef` → 来源规格 → `resolveSkillSource` 再取一次 → 逐文件比 → 不一样就覆盖）+ `server.ts` 的 `POST /api/skills/:id/update`（`/api/skills` 的 `updatable` 也由它算）+ 界面 `Skills.svelte` 的 `data-skill-update` 那颗按钮 |

@@ -136,7 +136,7 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
        * 所以没有「渲染」这一面」。根因是服务端只查一张很小的扩展名表，认不出就当二进制——
        * 于是一个**纯文本**的 `.qqq`（或者 `.toml` / `Makefile` / `.env`）被画成一屏十六进制。
        *
-       * 这两条判据成对：同样的后缀，内容有 NUL 才是二进制，没有就是文本。
+       * 这两条判据成对：同样的后缀，内容含 NUL 或非法 UTF-8 才是二进制，否则是文本。
        * 只量其中一条的话，"一律当文本"或"一律当二进制"都能通过。
        */
       const putText = await fetch(`${base}/file`, {
@@ -179,6 +179,16 @@ describe('★ D254：scope 的文件接口发原始字节', () => {
         binRes.headers.get('content-type'),
         'application/octet-stream',
         '带 NUL 字节 ⇒ 二进制，界面会给十六进制那一面',
+      )
+
+      await writeFile(join(agentDir, 'legacy-text.qqq'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
+      const invalidUtf8Res = await fetch(
+        `${base}/file?path=${encodeURIComponent('legacy-text.qqq')}`,
+      )
+      assert.equal(
+        invalidUtf8Res.headers.get('content-type'),
+        'application/octet-stream',
+        '没有 NUL、但不是合法 UTF-8 的字节也必须按二进制处理',
       )
 
       await writeFile(

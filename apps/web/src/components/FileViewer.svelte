@@ -244,9 +244,9 @@
    */
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
-  /** 文本原文面、代码/JSON/HTML 渲染面共用同一档高度；十六进制与其它预览面仍按内容限高。 */
+  /** 有独立承载面的预览统一吃满正文；Markdown 正文与音频控制条保持内容高度。 */
   $: contentFillsViewer =
-    viewed !== null && fillsViewerHeight(kind, face, readonlyLines, viewed.path)
+    viewed !== null && fillsViewerHeight(kind, face, readonlyLines)
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
    *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
@@ -389,12 +389,11 @@
       raw = buf
       bytes = buf.length
       contentType = res.headers.get('content-type') ?? ''
-      kind = fileKindOf(contentType, target.path)
-      text = new TextDecoder('utf-8', { fatal: false }).decode(buf)
-      // 扩展名会说谎：解出来带 NUL 就说明它其实是二进制——但**只对文本类问**
-      // 这个问题（image / pdf 是服务端的明确表态，PNG 解出来必然带 NUL）。
-      // 见 file-view.ts 的 `refineKind`。
-      kind = refineKind(kind, text)
+      // 扩展名会说谎：字节含 NUL 或不是合法 UTF-8 就说明它其实是二进制——但**只对
+      // 文本类问**这个问题（image / pdf 是服务端的明确表态，PNG 天然不是 UTF-8）。
+      // 判定必须在解码之前基于原始字节完成，否则非法序列已经被替换成 U+FFFD。
+      kind = refineKind(fileKindOf(contentType, target.path), buf)
+      text = kind === 'binary' ? '' : new TextDecoder('utf-8', { fatal: false }).decode(buf)
       // ★ D245：编辑缓冲与只读文本**同一刻**同步——漏了这一行，原文面是空的、
       //   dirty 恒真（"没改动也提示"就是这个）
       edited = text
@@ -986,7 +985,7 @@
           ? $t('files.imageRawNotice', { type: contentType === '' ? '?' : contentType })
           : $t('files.binaryNotice', { type: contentType === '' ? '?' : contentType })}
       </div>
-      <pre class="fv-pre fv-hex" data-hex>{hexDump(raw)}</pre>
+      <pre class="fv-pre fv-hex fv-fillable" data-hex>{hexDump(raw)}</pre>
       <p class="faint fs-xs">{$t('files.hexPeek', { bytes: String(HEX_PEEK_BYTES) })}</p>
     {:else if face === 'raw'}
       <!--
@@ -1058,7 +1057,7 @@
         `preload="metadata"`：先只拿头部拿到时长/尺寸，别一打开就下整段。
         `playsinline`：手机上不要一按就全屏抢走整个页面。
       -->
-      <div class="fv-media">
+      <div class="fv-media fv-fillable">
         <!--
           ⚠️ a11y lint 要求 `<video>` 带 `<track kind="captions">`。这里**不能**加：
               那是 agent 产出的一段视频，我们手里没有任何字幕轨——塞一个空 track
@@ -1086,7 +1085,7 @@
         {/if}
       </div>
     {:else if shownKind === 'audio'}
-      <div class="fv-media">
+      <div class="fv-media fv-audio-controls">
         <audio
           class="fv-audio"
           controls
@@ -1104,7 +1103,7 @@
         {/if}
       </div>
     {:else if kind === 'image'}
-      <div class="fv-image">
+      <div class="fv-image fv-fillable">
         <img src={fileUrl(base, viewed)} alt={parts.name} data-file-image />
       </div>
     {:else if kind === 'json'}
@@ -1124,7 +1123,7 @@
         {@render linedText('data-json-text')}
       {/if}
     {:else if kind === 'csv'}
-      <div class="table-wrap fv-table-wrap">
+      <div class="table-wrap fv-table-wrap fv-fillable">
         <table class="fv-table" data-csv-table>
           <tbody>
             {#each csvView.rows as row, i (i)}
@@ -1351,6 +1350,7 @@
   .fv-image {
     display: flex;
     justify-content: center;
+    align-items: center;
     background: var(--bg);
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -1359,7 +1359,7 @@
 
   .fv-image img {
     max-width: 100%;
-    max-height: 62vh;
+    max-height: 100%;
     object-fit: contain;
   }
 
@@ -1386,8 +1386,11 @@
 
   .fv-video {
     width: 100%;
-    max-height: 62vh;
+    max-height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
     display: block;
+    object-fit: contain;
   }
 
   .fv-audio {

@@ -52,7 +52,8 @@
   拦 terminate / `taskkill` 纪律。
 - 反例参考（合法分支）：`store-file/fs-utils.ts`（win32 的 rename 重试——
   POSIX 不会因"目标被打开"失败）、`apps/daemon` 的 `/api/fs/reveal`
-  （macOS `open` / Windows `explorer.exe` / Linux `xdg-open`）——
+  （macOS `open` / Windows `explorer.exe /n, <目录>` / Linux `xdg-open`；Windows 的
+  `/n,` 避免复用已有窗口导致“打开了却没弹出来”）——
   它们**不在**适配器里，且各有注释说明为什么需要分支。
 
 ## 4. 路径：拼用 `join()`，对外统一 `/`

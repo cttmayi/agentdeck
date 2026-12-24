@@ -397,7 +397,7 @@ describe('Content-Type', () => {
     }
   })
 
-  test('★★ 认不出的后缀：看前 512 字节里有没有 NUL（这才是"二进制"的依据）', () => {
+  test('★★ 认不出的后缀：看前 512 字节是否像合法 UTF-8 文本', () => {
     // 用 `.qqq`：一个**确实不在表里**的后缀。开始我写的 `.zig` 会在补表之后变成
     // 白名单命中（白名单优先于内容），那条判据就不再量"嗅探"了——当场红过一次。
     const textBytes = new TextEncoder().encode('[package]\nname = "x"\n')
@@ -405,6 +405,14 @@ describe('Content-Type', () => {
     // 真二进制：PNG 的魔数开头就带 NUL
     const binBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
     assert.equal(contentTypeFromBytes('a.qqq', binBytes), 'application/octet-stream')
+    // 不含 NUL 的不合法 UTF-8 同样是二进制；只看 NUL 会把它交给前端显示成乱码
+    const invalidUtf8 = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])
+    assert.equal(contentTypeFromBytes('a.qqq', invalidUtf8), 'application/octet-stream')
+    // 512 字节可能恰好截断一个合法多字节字符，不能因此把真的 UTF-8 文本翻成二进制
+    assert.equal(
+      contentTypeFromBytes('a.qqq', new Uint8Array([0x61, 0xe4, 0xb8])),
+      'text/plain; charset=utf-8',
+    )
     // 白名单**优先**于内容：`.py` 里塞二进制也按文本声明——兜底在界面侧（refineKind）
     assert.equal(contentTypeFromBytes('a.py', binBytes), 'text/plain; charset=utf-8')
     // 空文件：什么都读不到 ⇒ 文本（空文件就是一行都没有的文本，不是二进制）
