@@ -11,3 +11,4 @@ export { RunRegistry, replayMessagesSince, type RunEventInput } from './registry
 export { Semaphore } from './semaphore.ts'
 export { WorkDirLocks } from './workdir-locks.ts'
 export { DEFAULT_PORT, DEFAULT_DATA_DIR, parseCliArgs, HELP } from './cli.ts'
+export { createDataBackup, restoreDataBackup, verifyDataBackup } from './data-backup.ts'

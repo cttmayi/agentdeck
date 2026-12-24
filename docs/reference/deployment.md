@@ -41,7 +41,7 @@
 
 ---
 
-## 3. daemon 的参数表（20 个旗标 + 一个位置子命令）
+## 3. daemon 的参数表
 
 `agentdeck [daemon start] [选项]`——`daemon start` 是可写可不写的（省略等同）。
 
@@ -55,6 +55,8 @@
 | `--sandbox <none\|workdir-write>` | `none` | 只允许写工作目录。**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无沙箱。写法错 ⇒ 启动即报错（不悄悄退回 `none`） |
 | `--verify-runtime <key\|all>` | — | **只探测并报告** CLI 的版本验证状态，不起服务。它不会替你宣称"已验证" |
 | `--doctor <key>` | — | 这台机器上这个 runtime 到底能不能通（目前只有 `codex`）：环境与代码页、可执行文件与起法、CLI 版本输出的**原始字节**（UTF-8 / GBK 两种读法）、`~/.codex` 配置编码、真跑一遍复制逻辑、再起一次 `codex app-server` 握手。**只读、免费** |
+| `--backup <路径>` | — | 离线把整个数据目录打成带清单与逐文件 SHA-256 的 `.tar.gz`，不起服务；排除 `lock` 与 `tmp/`。工作区、外部技能根和语音目录另行备份 |
+| `--restore <路径>` | — | 先校验备份清单、文件大小和 SHA-256，再替换数据目录；要求 daemon 已停止。原数据目录会移走保留，便于手动回退 |
 | `--executable <路径>` | — | 覆盖 CLI 可执行文件路径。**探测与执行共用同一个值**（否则"探测的是 A、跑的是 B"） |
 | `--runtime-key <key>` | `claude` | 用哪个 runtime 起服务 |
 | `--work-root <路径>` | `~/agentdeck-workspace` | 任务工作目录的根。**可见**是刻意的：产物要用 Finder 打开、要 `cd` 进去；藏在数据目录里等于找不到 |
@@ -257,14 +259,26 @@ pnpm run build:web    # 界面是构建产物；不跑就会拿到旧界面（da
 数据目录不需要你手动迁移：**存储层自己带迁移账本**（`data/migrations.json`，一次性迁移跑过就记账），
 daemon 启动时对账。别在升级中途手工改 `db/` 里的文件。
 
-**备份**：停掉 daemon（保证 `lock` 与追加写落定），然后**整个拷数据目录**：
+**完整数据备份**：安装版的「关于 → 存储与目录」可以直接下载数据目录备份。命令行等价写法：
 
 ```bash
-cp -a ~/.agentdeck/data ~/agentdeck-backup-$(date +%F)
+agentdeck --backup ~/agentdeck-data-$(date +%F).tar.gz
 ```
 
-`db/` + `agents/` + `meta.json` 是必须的；`logs/` 可跳。工作目录与技能根、提炼技能根是
-**另外三处**，要备份就一起备份（提炼技能根本身是 git 仓库，`git push` 也是一条路）。
+备份包含数据目录里的 `db/`、`agents/`、`triggers/`、`workflows/`、`workflow-runs/`、`meta.json`
+等运行数据，排除单进程锁 `lock` 和临时目录 `tmp/`。归档带清单及逐文件 SHA-256，下载后仍应把
+备份文件放到受控位置；它没有加密。工作目录与技能根、提炼技能根是**另外三处**，要备份就一起
+备份（提炼技能根本身是 git 仓库，`git push` 也是一条路）。
+
+**恢复**：先停止 daemon，再运行：
+
+```bash
+agentdeck --restore ~/agentdeck-data-2026-12-25.tar.gz
+```
+
+恢复会先完整校验归档，拒绝路径穿越、链接、重复文件和清单外文件；校验失败不碰当前数据。
+校验通过后，原数据目录移到同级的 `*.pre-restore-*` 保留，再把备份恢复到位。确认新数据可用后，
+再由使用者手动删除旧目录。
 
 **换机器 / 搬盘**：把数据目录搬过去，用 `--data-dir` 指到新位置即可（`--work-root` 同理）。
 ⚠️ **不要直接把旧机器的 `lock` 拷到"正在运行"的新机器上**——它是单进程锁。

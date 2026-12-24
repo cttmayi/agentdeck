@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { spawn } from 'node:child_process'
 import { Cron } from 'croner'
 import type { AddressInfo } from 'node:net'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
@@ -335,6 +335,7 @@ import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
 import { resolvePathInput } from './path-input.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
+import { createDataBackup } from './data-backup.ts'
 import {
   AppUpdateRequestError,
   createAppUpdateManager,
@@ -3479,6 +3480,38 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       sendJson(res, 200, { ok: true, ...out })
       return
     }
+    if (req.method === 'GET' && path === '/api/maintenance/backup') {
+      if (executor.activeCount > 0) {
+        sendJson(res, 409, {
+          error: '仍有任务在运行，请等它们结束后再下载完整备份。',
+          code: 'tasks_running',
+        })
+        return
+      }
+      const backupDir = join(options.dataDir, 'tmp', 'maintenance')
+      await mkdir(backupDir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const version = (await readVersionInfo()).version ?? 'unknown'
+      const archivePath = join(backupDir, `agentdeck-data-${version}-${stamp}.tar.gz`)
+      const summary = await createDataBackup({
+        dataDir: options.dataDir,
+        archivePath,
+        applicationVersion: version,
+      })
+      res.writeHead(200, {
+        'content-type': 'application/gzip',
+        'content-length': String(summary.archiveBytes),
+        'content-disposition': `attachment; filename="agentdeck-data-${version}-${stamp}.tar.gz"`,
+        'cache-control': 'no-store',
+        'x-agentdeck-backup-sha256': summary.archiveSha256,
+      })
+      try {
+        await pipeline(createReadStream(summary.archivePath), res)
+      } finally {
+        await rm(summary.archivePath, { force: true }).catch(() => undefined)
+      }
+      return
+    }
 
     if (req.method === 'POST' && path === '/api/workdirs/allocate') {
       const allocated = await allocateWorkDir({
@@ -3781,6 +3814,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           // ★ 2026-12：任务工作台（完整列表 + 已读/确认游标）。旧 daemon 没有这两组路由，
           //   界面继续用旧看板，且不发工作台请求。
           Capability.IssueWorkbench,
+          Capability.DataBackup,
           ...(appUpdateManager ? [Capability.AppUpgrade] : []),
         ],
       })

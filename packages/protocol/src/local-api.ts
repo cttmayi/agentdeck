@@ -585,6 +585,11 @@ export const Capability = {
    * `/api/app-update*` 存在（应用内检查、下载并替换安装版）。
    */
   AppUpgrade: 'app-upgrade',
+
+  /**
+   * `GET /api/maintenance/backup` 存在，可下载带清单和 SHA-256 的完整数据备份。
+   */
+  DataBackup: 'data-backup',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

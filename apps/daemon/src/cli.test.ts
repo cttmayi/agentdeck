@@ -37,6 +37,17 @@ describe('daemon 命令行解析', () => {
     const options = parseCliArgs([])
     assert.equal(options.port, DEFAULT_PORT)
     assert.equal(options.sandboxMode, 'none')
+    assert.equal(options.backupPath, null)
+    assert.equal(options.restorePath, null)
+  })
+
+  test('备份与恢复是互斥的离线动作', () => {
+    assert.equal(parseCliArgs(['--backup', '/tmp/a.tar.gz']).backupPath, '/tmp/a.tar.gz')
+    assert.equal(parseCliArgs(['--restore', '/tmp/a.tar.gz']).restorePath, '/tmp/a.tar.gz')
+    assert.throws(
+      () => parseCliArgs(['--backup', '/tmp/a.tar.gz', '--restore', '/tmp/b.tar.gz']),
+      /不能同时使用/,
+    )
   })
 
   test('★ 出现 `--` 时**报错**，而不是静默忽略后面所有选项', () => {

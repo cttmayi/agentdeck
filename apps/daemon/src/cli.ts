@@ -31,6 +31,7 @@ import { DEFAULT_GITHUB_PROXY, resolveGithubProxy } from '@agentdeck/skill-sourc
 import type { LocalSkillDirCandidate } from './local-skill-dirs.ts'
 import { APP_UPDATE_READY_ENV } from './app-update-swap.ts'
 import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
+import { createDataBackup, restoreDataBackup } from './data-backup.ts'
 
 /**
  * CLI 入口。
@@ -60,6 +61,10 @@ interface CliOptions {
   verifyRuntime: string | null
   /** `--doctor <key>`：只读自检（目前只有 codex），不起服务。 */
   doctor: string | null
+  /** `--backup <路径>`：离线打包数据目录，不起服务。 */
+  backupPath: string | null
+  /** `--restore <路径>`：校验并恢复离线备份，要求 daemon 未占用数据目录。 */
+  restorePath: string | null
   /**
    * 覆盖 CLI 可执行文件路径。
    *
@@ -186,6 +191,8 @@ export const CLI_OPTIONS = {
   sandbox: { type: 'string' },
   'verify-runtime': { type: 'string' },
   doctor: { type: 'string' },
+  backup: { type: 'string' },
+  restore: { type: 'string' },
   executable: { type: 'string' },
   'runtime-key': { type: 'string' },
   'work-root': { type: 'string' },
@@ -353,6 +360,11 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   }
 
   const verifyRaw = values['verify-runtime']
+  const backupPath = typeof values['backup'] === 'string' ? values['backup'] : null
+  const restorePath = typeof values['restore'] === 'string' ? values['restore'] : null
+  if (backupPath !== null && restorePath !== null) {
+    throw new Error('--backup 与 --restore 不能同时使用')
+  }
 
   const pick = (flagValue: unknown, derivedValue: string, fileValue: string | null | undefined): string =>
     typeof flagValue === 'string'
@@ -372,6 +384,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     sandboxMode,
     verifyRuntime: typeof verifyRaw === 'string' ? verifyRaw : null,
     doctor: typeof values['doctor'] === 'string' ? values['doctor'] : null,
+    backupPath,
+    restorePath,
     executablePath: typeof values['executable'] === 'string' ? values['executable'] : null,
     runtimeKey: typeof values['runtime-key'] === 'string' ? values['runtime-key'] : null,
     workRoot: pick(values['work-root'], derived.workRoot, fileSettings.workRoot),
@@ -486,6 +500,13 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         编码（BOM / UTF-16）、真跑一遍复制逻辑（落临时目录）、
                         再起一次「codex app-server」做 initialize 握手。
                         **只读、免费**：不跑 turn、不改你的配置、不碰受管目录。
+      --backup <路径>
+                        离线把整个数据目录打成可校验的 .tar.gz，不起服务。
+                        包含 db、agents、triggers、workflows、workflow-runs 等数据，
+                        排除 lock 与 tmp/；工作区和外部技能目录按文档另行备份。
+      --restore <路径>
+                        校验备份清单、每个文件的大小与 SHA-256 后恢复数据目录。
+                        必须先停止 daemon；原数据目录会移走保留，供手动回退。
   -h, --help            显示本帮助
 
 说明：
@@ -606,6 +627,53 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return probed ? 0 : 1
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
+      return 2
+    }
+  }
+
+  if (options.backupPath !== null || options.restorePath !== null) {
+    try {
+      const version = ((): string | null => {
+        try {
+          const raw = readFileSync(repoFile('package.json'), 'utf8')
+          const value = (JSON.parse(raw) as { version?: unknown }).version
+          return typeof value === 'string' ? value : null
+        } catch {
+          return null
+        }
+      })()
+      if (options.backupPath !== null) {
+        const summary = await createDataBackup({
+          dataDir: options.dataDir,
+          archivePath: options.backupPath,
+          applicationVersion: version,
+        })
+        process.stdout.write(
+          `✓ 已备份 ${summary.fileCount} 个文件（${summary.totalBytes} 字节）\n` +
+            `  归档：${summary.archivePath}\n` +
+            `  SHA-256：${summary.archiveSha256}\n` +
+            (summary.skipped.length === 0
+              ? ''
+              : `  ⚠️ 跳过 ${summary.skipped.length} 个符号链接/特殊文件：${summary.skipped
+                  .map((item) => item.path)
+                  .join(', ')}\n`),
+        )
+        return 0
+      }
+      const restored = await restoreDataBackup({
+        archivePath: options.restorePath!,
+        dataDir: options.dataDir,
+      })
+      process.stdout.write(
+        `✓ 已恢复 ${restored.restoredFiles} 个文件（${restored.restoredBytes} 字节）\n` +
+          `  数据目录：${restored.dataDir}\n` +
+          (restored.previousDataDir === null
+            ? ''
+            : `  原目录已保留：${restored.previousDataDir}\n`),
+      )
+      return 0
+    } catch (err) {
+      process.stderr.write(`备份/恢复失败：${err instanceof Error ? err.message : String(err)}\n`)
       return 2
     }
   }

@@ -24,6 +24,7 @@
     type AppUpdateState,
   } from '../lib/app-update.ts'
   import { errorMessage } from '../lib/command.ts'
+  import { fetchDataBackup } from '../lib/data-backup.ts'
   import GuideReader from '../components/GuideReader.svelte'
 
   /** CLI 一行：命令 + 版本 + 可用性徽标（罗列侦测到的，不强调"当前"）。 */
@@ -62,12 +63,16 @@
   let localUpdateOpen = false
   let localPackagePath = ''
   let disposed = false
+  let backupBusy = false
+  let backupStatus = ''
+  let backupError = ''
 
   onDestroy(() => {
     disposed = true
   })
 
   $: updateCapable = $identity?.capabilities?.includes(APP_UPGRADE_CAPABILITY) === true
+  $: backupCapable = $identity?.capabilities?.includes('data-backup') === true
   $: if (updateCapable && !updateBootstrapped) {
     updateBootstrapped = true
     void loadAppUpdateState()
@@ -111,6 +116,29 @@
       if (!disposed) updateError = tx('about.updateRequestFailed', { message: errorMessage(err) })
     } finally {
       if (!disposed) updateBusy = false
+    }
+  }
+
+  async function downloadBackup(): Promise<void> {
+    if (backupBusy) return
+    backupBusy = true
+    backupStatus = ''
+    backupError = ''
+    try {
+      const downloaded = await fetchDataBackup()
+      const url = URL.createObjectURL(downloaded.blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = downloaded.filename
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      backupStatus = tx('about.backupDone')
+    } catch (err) {
+      backupError = tx('about.backupFailed', { message: errorMessage(err) })
+    } finally {
+      backupBusy = false
     }
   }
 
@@ -448,6 +476,22 @@
       {/if}
       {#if id.skillsDir}
         <div class="ab-row"><span class="ab-k">{$t('about.skillsDir')}</span><span class="ab-v"><code>{id.skillsDir}</code></span></div>
+      {/if}
+      {#if backupCapable}
+        <div class="ab-row" data-ab-backup>
+          <span class="ab-k">{$t('about.backup')}</span>
+          <span class="ab-v">
+            <button
+              type="button"
+              class="btn btn--secondary btn--sm"
+              disabled={backupBusy}
+              onclick={() => void downloadBackup()}
+            >{backupBusy ? $t('about.backupDownloading') : $t('about.backupDownload')}</button>
+            {#if backupStatus}<span class="badge good">{backupStatus}</span>{/if}
+            {#if backupError}<span class="badge bad">{backupError}</span>{/if}
+          </span>
+        </div>
+        <p class="ab-note" data-ab-backup-note>{$t('about.backupNote')}</p>
       {/if}
       <div class="ab-row">
         <span class="ab-k">{$t('about.sync')}</span>
