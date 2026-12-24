@@ -5,17 +5,23 @@ on:
     tags:
       - 'v*.*.*'
 
-permissions:
-  contents: write
-
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: release gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+
   release:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -29,10 +35,8 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run build:web
-      - run: pnpm run bundle:package --skip-web
 
-      - name: Build release metadata
+      - name: Validate tag matches package version
         shell: bash
         run: |
           set -euo pipefail
@@ -41,6 +45,24 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match package version v${VERSION}" >&2
             exit 1
           fi
+
+      - run: pnpm run build:web
+      - run: pnpm run bundle:package --skip-web
+
+      - name: Verify staged package installs and starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          pnpm run verify:release -- \
+            --tarball ".cache/package-stage/agentdeck-${VERSION}.tgz" \
+            --version "${VERSION}"
+
+      - name: Build release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
           node scripts/release-assets.mjs \
             --tarball ".cache/package-stage/agentdeck-${VERSION}.tgz" \
             --output ".cache/release-assets" \

@@ -148,11 +148,14 @@
 - `tools/layout-probe` 把应用放进同源 iframe，用真实浏览器驱动并读取计算样式、元素几何和滚动结果。判据不仅检查元素存在，还检查宽高、是否在视口内、`elementFromPoint` 命中、滚动同步等可见性事实。
 - 例如文件查看器的原文面同时量两件事：原文块高度等于浮层正文可用高度；滚动正文后，行号列与正文中的同一行移动距离一致。前者防止下方留白，后者防止越滚越错行。
 - `tools/remote-ui-probe` 对远端管理页做同样的事。
+- `tools/browser-core-probe` 只检查稳定的核心契约（路由挂载、页名、溢出、顶栏、聊天 DOM 保留、远端安装表单与翻译），不依赖会漂移的旧夹具。
 - 探针的选择器和事实本身也有静态检查：`probe-selectors` 防止探针查询已经退场的类名；`probe-fact-unused` 防止量出来的事实没人读。
 
 **谁在检查**：探针脚本启动真实 Chrome/Chromium 与 daemon，读取 DOM 和计算结果并逐条断言，失败时以非零码退出。
 
-**触发方式**：改界面或布局后运行 `pnpm run build:web` 和 `pnpm run probe:layout`；发版时可加 `--with-probe`。它**故意不在** `pnpm run check` 和 CI 中，因为那会让所有测试依赖本机安装浏览器与可启动 daemon。
+**触发方式**：PR 与发布门禁运行 `pnpm run probe:core`；改界面或布局后本地也先跑它。完整历史探针
+`pnpm run probe:layout` / `probe:remote` 由 `.github/workflows/probes.yml` 每天定时运行，用于继续
+暴露夹具和页面漂移。它们**故意不在** `pnpm run check` 中，因为那会让本地单测依赖浏览器与可启动 daemon。
 
 **边界**：只量写进探针的状态和视口；没有覆盖的页面、尺寸或交互仍然只能靠人工验证。
 
@@ -163,7 +166,8 @@
 本仓库的落点：
 
 - `pnpm run check` 固定顺序执行 `lint → typecheck → test`；前一段失败，后一段不会开始。
-- `.github/workflows/check.yml` 在 push / pull request 上构建 Web 产物，再在多平台、多 Node 版本上执行 `pnpm run check`。
+- `.github/workflows/check.yml` 在 push / pull request 上构建 Web 产物，在多平台、多 Node 版本上执行 `pnpm run check`，并运行真 Chrome 的 `probe:core` 与 Windows 真 OS 的 `windows:smoke`。
+- `.github/workflows/release.yml` 在 tag 发布时复用 `check.yml` 作为门禁；门禁通过后先构建安装包，再临时安装、启动并检查 `/health` 与静态页面，全部通过才创建和发布 Release。
 - `scripts/release.mjs` 先执行 `pnpm run check` 和 `pnpm run build:web`，并解析测试汇总行（`tests / pass / fail`）；读不到汇总或存在失败就退出，且一个字节都不写。通过后才统一修改 18 个 `package.json`、更新 `CHANGELOG.md`、创建提交和 `vX.Y.Z` tag。它没有 `--skip-check`。
 - 发版脚本自身也有测试（`scripts/release.test.mjs`），防止门禁本身被改坏。
 

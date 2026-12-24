@@ -18,9 +18,11 @@
 | **pnpm** | 仓库是 pnpm workspaces | 同上 |
 | **`pnpm run build:web` 跑过一次** | 界面是**构建产物、不进版本库**。没构建时 daemon 起得来但页面是空白，它会在日志里明说 | 同上 |
 | 至少一个 agent CLI（`claude` / `codex`） | run 就是"起一个 CLI、喂第一句话" | [`../runtime/runtime-framework.md`](../runtime/runtime-framework.md) |
-| 平台 | macOS / Linux 是第一公民；Windows 已按 2026-10 审计修过，但**"在真 Windows 上量一遍"还没做** | [`windows-compat.md`](./windows-compat.md) |
+| 平台 | macOS / Linux 是第一公民；Windows 由 CI 的 `windows:smoke` 在真 Windows 上覆盖目录列举、真实目录监听与 Explorer 命令约束 | [`windows-compat.md`](./windows-compat.md) |
 
-`pnpm run probe:layout`（界面探针）另需**真 Chrome**——它是开发工具，不是部署依赖。
+`pnpm run probe:core`（PR / 发布门禁里的稳定核心界面冒烟）与完整的 `probe:layout` /
+`probe:remote` 另需**真 Chrome**——它们是开发与 CI 工具，不是部署依赖。完整探针由
+`.github/workflows/probes.yml` 每天定时运行，用于暴露历史夹具与界面漂移，不阻塞发布。
 
 ---
 
@@ -229,9 +231,14 @@ pnpm run install:release --github-proxy     # 下载走 GitHub 加速器
 继续用 `pnpm run install:app --tag <版本>`。
 
 **发布与清理**：`pnpm run release <patch|minor|major|x.y.z>` 会验证、改版本、提交并打本地
-tag，但不会 push；只有把 `vX.Y.Z` tag 推到 GitHub 才触发 `.github/workflows/release.yml`
-构建并发布 Release。发布后工作流会保留最近 10 个正式版与 3 个预发布版，自动删除更旧的
-Release 和对应 tag；GitHub 当前 latest、草稿和非版本 tag 不删除。手动查看或清理用：
+tag，但不会 push；只有把 `vX.Y.Z` tag 推到 GitHub 才触发 `.github/workflows/release.yml`。
+发布工作流先通过可复用的 `check.yml` 稳定门禁：Ubuntu/Windows × Node 22.17/24 的
+lint、类型检查与全量测试，加上 Ubuntu 真 Chrome 的 `probe:core` 与 Windows 真 OS 的
+`windows:smoke`。完整历史探针由 `probes.yml` 每天定时运行，不作为发布硬门禁。门禁通过后
+才构建安装包，并在临时前缀里执行一次真实 npm 安装、`agentdeck --help`、daemon `/health`
+与静态界面冒烟；任何一步失败都不会创建或发布 Release。发布后工作流会
+保留最近 10 个正式版与 3 个预发布版，自动删除更旧的 Release 和对应 tag；GitHub 当前
+latest、草稿和非版本 tag 不删除。手动查看或清理用：
 
 ```bash
 pnpm run releases list                 # 查看版本、保留与待删状态

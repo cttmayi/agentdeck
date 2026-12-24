@@ -27,12 +27,15 @@
     "sync-skills": "node scripts/node-entry.mjs tools/skill-catalog-sync/src/cli.ts",
     "build:web": "pnpm --filter @agentdeck/web run build && pnpm --filter @agentdeck/remote-web run build",
     "bundle:package": "node scripts/bundle-package.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
     "install:app": "node scripts/install-app.mjs",
     "install:release": "node scripts/install-release.mjs",
     "dev:web": "pnpm --filter @agentdeck/web run dev",
+    "probe:core": "node tools/browser-core-probe/run.mjs",
     "probe:layout": "node tools/layout-probe/run.mjs",
     "build:remote-web": "pnpm --filter @agentdeck/remote-web run build",
-    "probe:remote": "node tools/remote-ui-probe/run.mjs"
+    "probe:remote": "node tools/remote-ui-probe/run.mjs",
+    "windows:smoke": "node scripts/node-entry.mjs scripts/windows-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -19,7 +19,10 @@ pnpm run probe:layout -- --keep
 ```
 
 它**不在 `pnpm run check` 里**，这是有意的：它需要真的 Chrome 和一个真的 daemon，塞进
-测试套件就等于让所有测试依赖"这台机器装了浏览器"（NFR-T-01 那条线反过来走）。改布局时跑它。
+测试套件就等于让所有测试依赖"这台机器装了浏览器"（NFR-T-01 那条线反过来走）。改布局时跑它；
+完整探针依赖会漂移的历史夹具，因此由 `.github/workflows/probes.yml` 每天定时运行，用来继续
+暴露漂移，不作为 PR / 发布硬门禁。稳定的核心契约由 `pnpm run probe:core` 在门禁里把关。
+定时运行失败时会保留 `.cache/layout-probe/report.json`、`dump.html` 与 `chrome.err` 供排查。
 
 > ⚠️ **两种"看不出来"的坏法，290 批一次撞上两条**（都在 `chat.voiceButton` 里钉住了）：
 > ① **存在 ≠ 看得见**：浮层挂在错的定位祖先上，跑到了屏幕外——DOM 里有、`textContent`

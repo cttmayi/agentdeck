@@ -1,4 +1,4 @@
-# 三平台兼容：真 OS 上跑同一套 check（分批第 227 批）
+# 三平台兼容与稳定门禁：真 OS 上跑同一套 check，再跑真 Chrome 核心冒烟与 Windows 真 OS 冒烟。
 #
 # ══════════════════════════════════════════════════════════════════
 # 为什么需要它（开发机是 macOS）
@@ -11,12 +11,11 @@
 # 但有一层注入测不到：**真的 `cmd.exe` / 真的 PATH 查找 / 真的 `taskkill /T`**。
 # 这一层只在真 Windows 上存在。GitHub 的 windows-latest 就是最便宜的那台机器。
 #
-# ⚠️ 第一次跑**预期会红几条**，那些红本身就是交付物：它们是"在 Windows 上会说错话/
-#    走错路"的清单（已知一类：诊断文案里写死了 `apt install` / `brew install`）。
-#    修的方向是**把平台注入进那些构造函数**，而不是给测试加 skip。
-#
 # ⚠️ 不要给单个测试加 `skip: process.platform === 'win32'`：那等于把"Windows 上行为
 #    不同"变成"Windows 上不检查"，而这类差异**只会越来越多、不会自己消失**。
+#
+# 完整历史探针（probe:layout / probe:remote）依赖会漂移的夹具，不放进 PR 与发布门禁；
+# 它们由 probes.yml 每天定时运行，本文件只保留稳定的核心浏览器冒烟。
 
 name: check
 
@@ -25,6 +24,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: check-${{ github.ref }}
@@ -75,3 +75,66 @@ jobs:
       - run: pnpm run build:web
 
       - run: pnpm run check
+
+  browser-core-smoke:
+    name: browser core smoke (ubuntu · node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.6.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:web
+
+      - name: Run stable browser core smoke
+        run: pnpm run probe:core
+
+      - name: Upload browser core diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-core-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .cache/browser-core-probe/report.json
+            .cache/browser-core-probe/daemon.dom.html
+            .cache/browser-core-probe/daemon.chrome.err
+            .cache/browser-core-probe/remote.dom.html
+            .cache/browser-core-probe/remote.chrome.err
+            .cache/browser-core-probe/daemon.log
+            .cache/browser-core-probe/remote.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows-smoke:
+    name: windows real OS smoke (windows · node 24)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.6.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Verify Windows directory listing, watching, and Explorer command
+        run: pnpm run windows:smoke

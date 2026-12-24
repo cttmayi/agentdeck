@@ -4,6 +4,10 @@
 pnpm run probe:remote          # 需要真 Chrome；不在 `check` 里（它要起一个真服务）
 ```
 
+完整探针由 `.github/workflows/probes.yml` 每天在 Ubuntu 真 Chrome 上连同 `probe:layout` 一起
+运行，用来继续暴露夹具与界面漂移；PR / 发布门禁只跑稳定的 `probe:core`。定时运行失败时会
+上传 `.cache/remote-ui-probe/report.json`、`dump.html` 与 `chrome.err`。
+
 起一个**一次性远端服务**（数据目录是夹具、同步工具是假脚本、**绝不联网**），把
 `probe.html` 塞进 `apps/remote/web/dist/`（同源才能量 iframe 里的东西），用无头 Chrome
 跑一遍，读回 JSON，逐条断言。

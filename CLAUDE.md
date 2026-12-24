@@ -36,11 +36,14 @@ pnpm run test             # 只跑测试
 pnpm run test:watch       # 监听模式
 pnpm run dev:web          # 界面开发模式：Vite(5173) 把 /api 代理到 daemon(4517)，改代码热更新
 
-pnpm run probe:layout     # daemon 界面布局检查（真 Chrome + 真 daemon，改布局后跑，不在 check 里）
-pnpm run probe:remote     # 远端管理页布局检查（不在 check 里）
+pnpm run probe:core       # PR / 发布门禁：真 Chrome 下的稳定核心界面冒烟
+pnpm run windows:smoke    # PR / 发布门禁：Windows 真 OS 目录列表、监听与 Explorer 冒烟
+pnpm run probe:layout     # daemon 界面完整布局检查（每日定时 / 手动，不进 PR 门禁）
+pnpm run probe:remote     # 远端管理页完整检查（每日定时 / 手动，不进 PR 门禁）
+pnpm run verify:release -- --tarball <tgz> --version <版本>  # 临时安装并启动发布包
 
 pnpm run release patch    # 发一版：改 18 个 package.json 的版本号 + 写 CHANGELOG + 提交 + 打 tag vX.Y.Z（D497）
-                          # 不跑测试——发版前自己跑 pnpm run check；--dry-run / --no-git 可选
+                          # 先跑 check + build:web；--with-probe 可加浏览器探针；--dry-run / --no-git 可选
 ```
 
 **发版节奏（2026-12 使用者拍板）：手动，且 agent 要在每批改动收尾时提议。**
@@ -92,7 +95,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 4. **`erasableSyntaxOnly: true`**：不能用 TS 的 `enum` / `namespace` / 构造函数参数属性（`constructor(readonly x: string)` 这类需要 tsc 生成代码的写法被禁）。后端直接跑 `.ts`，没有编译步骤。
 5. **不要留死接口**：本仓库最常见的缺陷是"字段/接口/界面都在，就是没有代码路径让它发生"。留一处死接口，早晚有人以为它生效了。
 6. **交给 CLI 的只有「第一句话」**（D29）：由 `packages/agent-core/src/first-sentence.ts` 一处组装（**两块**：① 设定（框架+身份）/ ② 任务 —— ★ D360 起三块并成两块，块边界 = 投递通道），整块进 run 日志。要往里面加东西就加在那一个函数里——**不要另开投递通道**，也不要写 CLI 认识的项目记忆文件名。
-7. **界面改动要过 `svelte-check`**（`pnpm run check` 已含，`tsc` 看不见 `.svelte` 模板）；改布局再跑 `pnpm run probe:layout`。
+7. **界面改动要过 `svelte-check`**（`pnpm run check` 已含，`tsc` 看不见 `.svelte` 模板）；改布局至少过 PR 门禁的 `pnpm run probe:core`，涉及旧夹具或深层交互再跑完整 `pnpm run probe:layout`。
 8. **改界面之前的四件事**（详见 [`docs/README.md`](docs/README.md)；样式规则见
    [`docs/design/ui-style.md`](docs/design/ui-style.md)——**控件长什么样只有一处定义**
    （`packages/ui/src/styles/app.css`），页面只决定"放什么、放在哪"）：
@@ -143,7 +146,7 @@ apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 | 原生下拉的宽度只由共享控件规则决定 | `packages/ui/src/styles/app.css` 默认 `max-content`；`tools/lint/checks/select-sizing.mjs`（`pnpm run lint`）禁止组件局部定宽并锁住基础默认；`tests/select-sizing-guard.test.ts` 用 D535 与 `5.2em` 两起历史事故红检 |
 | 持久化实体不许把“缺字段”和 `null` 同时声明为合法空值 | `agentdeck/persisted-nullable-optional`（`pnpm run lint`）禁止无登记地写 `.nullable().optional()`；缺键有独立语义时由 store 打开边界迁移并改为必填 `nullable()`，同义例外必须写理由、审批人与到期日；`tests/persisted-nullable-optional-guard.test.ts` 用未读状态事故原写法红检 |
 | 文档相对链接与决策编号必须存在 | `agentdeck/docs-relative-link`、`agentdeck/docs-d-number`、`agentdeck/docs-pnpm-script`（附加检查，随 `pnpm run lint` 跑） |
-| 发版前必须完整验证，且没有 `--skip-check` | `scripts/release.mjs`（先验证再改号；读不到测试汇总行就抛） |
+| 发版必须过稳定门禁，且安装包必须真实可装可启动 | `.github/workflows/release.yml` 通过 `gate` 复用 `check.yml`（含真 Chrome `probe:core` 与 Windows 真 OS `windows:smoke`），并在创建 Release 前运行 `scripts/verify-release.mjs`；完整历史探针由 `.github/workflows/probes.yml` 每天定时运行；`scripts/ci-workflows.test.mjs` 锁定这些接线 |
 | 页面/组件只读，写动作和写后刷新归领域命令 | `agentdeck/web-command-boundary`（禁止页面导入 `api` 或直连浏览器网络 API）；`tests/web-command-boundary.test.ts` |
 
 ## 文档与现状

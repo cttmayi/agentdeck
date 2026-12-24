@@ -143,8 +143,10 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 | `pnpm run build:web` | 构建**两个**前端：daemon 界面 → `apps/web/dist/`、远端管理页 → `apps/remote/web/dist/`（都已 gitignore） |
 | `pnpm run build:remote-web` | 只构建远端管理页（`apps/remote/web/dist/`） |
 | `pnpm run dev:web` | 界面开发模式（5173 → 代理到 4517） |
-| `pnpm run probe:layout` | **daemon 界面的布局检查**（557 项）：用真浏览器量布局并断言。改过界面布局时跑；需要先 `build:web`，**不在 `check` 里**（它要真 Chrome + 真 daemon）——见 `../tools/layout-probe/README.md` |
-| `pnpm run probe:remote` | **远端管理页的界面检查**（21 项）：起一次性远端服务（夹具数据、假同步工具、不联网）用真 Chrome 量。改过远端页时跑，**不在 `check` 里**——见 `../tools/remote-ui-probe/README.md` |
+| `pnpm run probe:core` | **稳定核心界面冒烟**：真 Chrome 下量 daemon 九个路由与 remote 两个路由的挂载、页名、溢出、顶栏、安装表单、翻译与聊天 DOM 保留。它在 PR / 发布门禁里跑；需要先 `build:web` |
+| `pnpm run windows:smoke` | **Windows 真 OS 冒烟**：在 Windows CI 上真起 daemon，验证带空格与 `&` 的目录列举、真实递归目录监听和 Explorer 新建窗口参数约束 |
+| `pnpm run probe:layout` | **daemon 界面完整布局检查**：用真浏览器量旧夹具与深层交互并断言。改过界面布局时按需跑；需要先 `build:web`，由每日定时 `probes.yml` 运行，不在 PR / 发布硬门禁里——见 `../tools/layout-probe/README.md` |
+| `pnpm run probe:remote` | **远端管理页完整检查**：起一次性远端服务（夹具数据、假同步工具、不联网）用真 Chrome 量。由每日定时 `probes.yml` 运行，不在 PR / 发布硬门禁里——见 `../tools/remote-ui-probe/README.md` |
 | `pnpm run cli --doctor codex` | **codex 通不通**（只读、免费、可整段粘贴）：环境与 `chcp` 代码页 / CLI 起法（direct·shim·cmd）/ `--version` 的**原始字节**（hex + UTF-8 + GBK，乱码就看这个）/ `~/.codex` 两个配置文件的 BOM·UTF-16 / 复制演练（落临时目录、逐字节比对）/ `codex app-server` 的 `initialize` 握手。不跑 turn（不花额度），**不在 `check` 里**——见 `./reference/windows-compat.md` |
 | `node apps/daemon/src/cli.ts --verify-runtime all` | 查看 CLI 版本验证状态（FR-CLI-07），不起服务。⚠️ 所有 `pnpm run <入口>` 命令都先过 `scripts/node-entry.mjs` 那层版本守卫（上面"开发环境"一节），直接敲 `node apps/…/cli.ts` 则**绕过**它 |
 | `pnpm run sync-skills` | **推荐技能目录的同步工具**：抓清单里的 GitHub 技能写进公共目录（跑一次就退出，**不是**服务；参数 `--dry-run` / `--out` / `--manifest`）。⚠️ 要联网、会撞 GitHub 匿名限额（60 次/小时；**实测一条大技能就 11 次**——`pptx` 52 个文件、9 个目录 ⇒ 列目录 10 次 + 取版本 1 次，所以 12 条在匿名下装不下一整轮）。**第一条失败就停**、**1 小时内抓过的不再下载**、已抓到的进**断点目录**。**记不住选项就敲 `pnpm run sync-skills --help`**（只读、无副作用）——见 `../tools/skill-catalog-sync/README.md` |
@@ -593,7 +595,8 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 4. **`erasableSyntaxOnly: true`**：不能用 TS 的 `enum` / `namespace` / 构造函数参数属性
    （`constructor(readonly x: string)` 这类需要 tsc 生成代码的写法被禁）。
 5. **界面的验证方式**：`tsc` 看不见 `.svelte` 模板，所以界面改动要过 `svelte-check`
-   （`pnpm run check` 里已包含），改布局再跑 `pnpm run probe:layout`。
+   （`pnpm run check` 里已包含）；改布局至少过 `pnpm run probe:core`，涉及旧夹具或深层
+   交互再跑完整 `pnpm run probe:layout`。
 6. **不要留死接口**：这个仓库最常见的缺陷是"字段 / 接口 / 界面都在，就是没有代码路径让它发生"。
    留下一处死接口，早晚会有人以为它生效了。
 7. **交给 CLI 的只有「第一句话」**（D29；**2026-09 起它由三块组装**：① 框架（模版）/ ② 身份（「指令」）/ ③ 任务——投递分 A/B 两档，档位记在 `Run.deliveryMode` 上；**2026-10 起三块各有一个模版框**：② 用 `{{identity}}`、③ 用 `{{task}}` 摆放，默认框 = 平台默认逐字不变）：它由 `packages/agent-core/src/first-sentence.ts`
@@ -678,7 +681,8 @@ UI 一直复杂到"需要组件化与路由"才换的——那次切换只动了
    ⚠️ **绝不要加 `allow-same-origin`**——加上它等于把上面那条断掉的路接回去。测试里专门钉着。
 3. **布局类的缺陷类型检查看不见**："两栏有没有真的并排"、"窄屏返回按钮有没有出现"、
    `.main:has(> .split-layout)` 有没有生效——这些只有浏览器量得出来。
-   改布局用 `tools/layout-probe/`（`pnpm run probe:layout`）。
+   改布局先过稳定核心冒烟（`pnpm run probe:core`）；旧夹具与深层交互用
+   `tools/layout-probe/`（`pnpm run probe:layout`）。
 
 ---
 
