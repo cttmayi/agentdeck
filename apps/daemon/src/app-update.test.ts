@@ -17,7 +17,13 @@ import {
   type AppUpdateManagerConfig,
   type PreparedAppUpdateHelper,
 } from './app-update.ts'
-import { appPackageEntries, writeTgz } from './testing/app-update.ts'
+import {
+  appPackageEntries,
+  createSignedReleaseFeed,
+  signedReleaseResponse,
+  TEST_RELEASE_TRUSTED_KEYS,
+  writeTgz,
+} from './testing/app-update.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 function managerConfig(root: string, overrides: Partial<AppUpdateManagerConfig> = {}): AppUpdateManagerConfig {
@@ -28,6 +34,7 @@ function managerConfig(root: string, overrides: Partial<AppUpdateManagerConfig> 
     dataDir: join(root, 'data'),
     protectedPaths: [],
     activeRunCount: () => 0,
+    trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
     requestRestart: () => {},
     ...overrides,
   }
@@ -37,18 +44,10 @@ function isUpdateError(code: string) {
   return (err: unknown) => err instanceof AppUpdateRequestError && err.code === code
 }
 
-function feedFor(version: string, sha256: string, size: number): Response {
-  return new Response(
-    JSON.stringify({
-      schemaVersion: 1,
-      version,
-      tag: `v${version}`,
-      package: `agentdeck-${version}.tgz`,
-      sha256,
-      size,
-    }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  )
+function feedFor(url: string, version: string, sha256: string, size: number): Response {
+  const response = signedReleaseResponse(url, createSignedReleaseFeed(version, sha256, size))
+  if (response === null) throw new Error(`测试更新请求不该访问：${url}`)
+  return response
 }
 
 describe('app update core', () => {
@@ -86,23 +85,93 @@ describe('app update core', () => {
   })
 
   test('更新源请求沿 --github-proxy，安装包 URL 固定在更新源同目录', async () => {
-    let requested = ''
+    const requested: string[] = []
     const fetchImpl: typeof fetch = async (input) => {
-      requested = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      return feedFor('0.8.1', 'a'.repeat(64), 100)
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      requested.push(url)
+      return feedFor(url, '0.8.1', 'a'.repeat(64), 100)
     }
     const result = await fetchAppUpdateManifest({
       feedUrl: 'https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json',
       githubProxy: 'https://proxy.example',
       fetchImpl,
+      trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
     })
     assert.equal(
-      requested,
+      requested[0],
       'https://proxy.example/https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json',
+    )
+    assert.equal(
+      requested[1],
+      'https://proxy.example/https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json.sig',
     )
     assert.equal(
       result.assetUrl,
       'https://github.com/cttmayi/agentdeck/releases/latest/download/agentdeck-0.8.1.tgz',
+    )
+  })
+
+  test('更新清单在解析前验证签名，篡改、未知密钥和缺签名都拒绝', async () => {
+    const original = createSignedReleaseFeed('0.8.1', 'a'.repeat(64), 100)
+    const fetchSigned = (
+      feed: ReturnType<typeof createSignedReleaseFeed>,
+      signatureStatus = 200,
+    ): typeof fetch => async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('latest.json.sig') && signatureStatus !== 200) {
+        return new Response('missing', { status: signatureStatus })
+      }
+      return signedReleaseResponse(url, feed) ?? assert.fail(`不认识的测试 URL：${url}`)
+    }
+    const verified = await fetchAppUpdateManifest({
+      feedUrl: 'https://updates.example/latest.json',
+      fetchImpl: fetchSigned(original),
+      trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
+    })
+    assert.equal(verified.manifest.version, '0.8.1')
+    assert.equal(verified.signingKeyId, 'agentdeck-test-release')
+
+    const tamperedManifest = await fetchAppUpdateManifest({
+      feedUrl: 'https://updates.example/latest.json',
+      fetchImpl: fetchSigned({ ...original, manifestText: original.manifestText.replace('100', '101') }),
+      trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
+    }).then(
+      () => assert.fail('篡改后的清单不应通过验签'),
+      (error: unknown) => error,
+    )
+    assert.ok(tamperedManifest instanceof AppUpdateManifestError)
+    assert.match(tamperedManifest.message, /签名校验失败/)
+
+    const signature = JSON.parse(original.signatureText) as { signature: string }
+    signature.signature = `${signature.signature.startsWith('A') ? 'B' : 'A'}${signature.signature.slice(1)}`
+    const tamperedSignature = await fetchAppUpdateManifest({
+      feedUrl: 'https://updates.example/latest.json',
+      fetchImpl: fetchSigned({ ...original, signatureText: JSON.stringify(signature) }),
+      trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
+    }).then(
+      () => assert.fail('篡改后的签名不应通过验签'),
+      (error: unknown) => error,
+    )
+    assert.ok(tamperedSignature instanceof AppUpdateManifestError)
+    assert.match(tamperedSignature.message, /签名校验失败/)
+
+    await assert.rejects(
+      () =>
+        fetchAppUpdateManifest({
+          feedUrl: 'https://updates.example/latest.json',
+          fetchImpl: fetchSigned(createSignedReleaseFeed('0.8.1', 'a'.repeat(64), 100, { keyId: 'unknown' })),
+          trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
+        }),
+      /不受信任的签名密钥/,
+    )
+    await assert.rejects(
+      () =>
+        fetchAppUpdateManifest({
+          feedUrl: 'https://updates.example/latest.json',
+          fetchImpl: fetchSigned(original, 404),
+          trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
+        }),
+      /缺少 latest\.json\.sig/,
     )
   })
 
@@ -133,7 +202,10 @@ describe('app update core', () => {
         () => manager.check('wrong-token'),
         isUpdateError('invalid_token'),
       )
-      const fetchImpl: typeof fetch = async () => feedFor('0.8.1', 'a'.repeat(64), 100)
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        return feedFor(url, '0.8.1', 'a'.repeat(64), 100)
+      }
       const withFetch = new AppUpdateManager(
         managerConfig(root, { fetchImpl, activeRunCount: () => runs }),
       )
@@ -160,9 +232,10 @@ describe('app update core', () => {
       const digest = createHash('sha256').update(archive).digest('hex')
       const fetchImpl: typeof fetch = async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-        return url.endsWith('latest.json')
-          ? feedFor('0.8.1', digest, archive.byteLength)
-          : new Response(archive, { status: 200 })
+        return (
+          signedReleaseResponse(url, createSignedReleaseFeed('0.8.1', digest, archive.byteLength)) ??
+          new Response(archive, { status: 200 })
+        )
       }
       const capture: { value: PreparedAppUpdateHelper | null } = { value: null }
       const manager = new AppUpdateManager(
@@ -221,7 +294,11 @@ describe('app update core', () => {
       let launched = false
       const fetchImpl: typeof fetch = async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-        if (url.endsWith('latest.json')) return feedFor('0.8.1', digest, archive.byteLength)
+        const feed = signedReleaseResponse(
+          url,
+          createSignedReleaseFeed('0.8.1', digest, archive.byteLength),
+        )
+        if (feed !== null) return feed
         running = 1
         return new Response(archive, { status: 200 })
       }
@@ -255,14 +332,17 @@ describe('app update core', () => {
       for (const mismatch of ['size', 'checksum'] as const) {
         const fetchImpl: typeof fetch = async (input) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-          if (url.endsWith('latest.json')) {
-            return feedFor(
+          const feed = signedReleaseResponse(
+            url,
+            createSignedReleaseFeed(
               '0.8.1',
-              mismatch === 'checksum' ? 'f'.repeat(64) : createHash('sha256').update(archive).digest('hex'),
+              mismatch === 'checksum'
+                ? 'f'.repeat(64)
+                : createHash('sha256').update(archive).digest('hex'),
               mismatch === 'size' ? archive.byteLength + 1 : archive.byteLength,
-            )
-          }
-          return new Response(archive, { status: 200 })
+            ),
+          )
+          return feed ?? new Response(archive, { status: 200 })
         }
         const manager = new AppUpdateManager(managerConfig(root, { fetchImpl }))
         const checked = await manager.check(manager.getState().operationToken)

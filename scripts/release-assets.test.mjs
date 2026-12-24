@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, test } from 'node:test'
@@ -9,6 +9,7 @@ import {
   releaseAssetNames,
   writeReleaseAssets,
 } from './release-assets.mjs'
+import { verifyReleaseManifestSignature } from './release-signing.mjs'
 
 function tempDir() {
   const root = path.join(process.cwd(), '.cache', 'test-tmp')
@@ -22,6 +23,7 @@ describe('release assets', () => {
     assert.deepEqual(names, {
       packageName: 'agentdeck-0.8.0.tgz',
       latestName: 'latest.json',
+      signatureName: 'latest.json.sig',
       checksumsName: 'SHA256SUMS.txt',
     })
     const sha256 = 'a'.repeat(64)
@@ -74,17 +76,52 @@ describe('release assets', () => {
     const tgz = path.join(dir, 'agentdeck-0.8.0.tgz')
     fs.writeFileSync(tgz, 'release-bytes')
     const output = path.join(dir, 'out')
-    const written = writeReleaseAssets({ tarball: tgz, output, tag: 'v0.8.0', version: '0.8.0' })
+    const keyPair = generateKeyPairSync('ed25519')
+    const privateKeyPem = keyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const publicKeyPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const written = writeReleaseAssets({
+      tarball: tgz,
+      output,
+      tag: 'v0.8.0',
+      version: '0.8.0',
+      signingKeyPem: privateKeyPem,
+    })
     const sha = createHash('sha256').update('release-bytes').digest('hex')
-    const latestText = fs.readFileSync(written.latestTarget, 'utf8')
-    const latest = JSON.parse(latestText)
+    const latestBytes = fs.readFileSync(written.latestTarget)
+    const latest = JSON.parse(latestBytes.toString('utf8'))
     assert.equal(latest.version, '0.8.0')
     assert.equal(latest.sha256, sha)
     assert.equal(latest.size, Buffer.byteLength('release-bytes'))
     assert.equal(fs.readFileSync(written.packageTarget, 'utf8'), 'release-bytes')
+    const verified = verifyReleaseManifestSignature(
+      latestBytes,
+      Buffer.from(fs.readFileSync(written.signatureTarget, 'utf8')),
+      [{ keyId: 'agentdeck-release-2026-12', publicKeyPem }],
+    )
+    assert.equal(verified.keyId, 'agentdeck-release-2026-12')
     const checksums = fs.readFileSync(written.checksumsTarget, 'utf8')
     assert.match(checksums, new RegExp(`${sha}  agentdeck-0\\.8\\.0\\.tgz`))
-    const latestSha = createHash('sha256').update(latestText).digest('hex')
+    const latestSha = createHash('sha256').update(latestBytes).digest('hex')
     assert.match(checksums, new RegExp(`${latestSha}  latest\\.json`))
+    const signatureSha = createHash('sha256').update(fs.readFileSync(written.signatureTarget)).digest('hex')
+    assert.match(checksums, new RegExp(`${signatureSha}  latest\\.json\\.sig`))
+    assert.equal(fs.readFileSync(written.signatureTarget, 'utf8').includes(privateKeyPem), false)
+  })
+
+  test('缺少签名私钥时拒绝生成发布资产', () => {
+    const dir = tempDir()
+    const tgz = path.join(dir, 'agentdeck-0.8.0.tgz')
+    fs.writeFileSync(tgz, 'release-bytes')
+    assert.throws(
+      () =>
+        writeReleaseAssets({
+          tarball: tgz,
+          output: path.join(dir, 'out'),
+          tag: 'v0.8.0',
+          version: '0.8.0',
+          signingKeyPem: '',
+        }),
+      /签名私钥/,
+    )
   })
 })

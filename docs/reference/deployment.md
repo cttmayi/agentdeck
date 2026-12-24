@@ -228,9 +228,11 @@ pnpm run install:release --dry-run          # 只读清单，不下载、不安�
 pnpm run install:release --github-proxy     # 下载走 GitHub 加速器
 ```
 
-`install:release` 不要求本机有 git，也不会在本地构建；它下载 Release 中的预构建包，按
-`latest.json` 校验大小和 SHA-256，再交给 `npm i -g`。如果要求从某个 git tag 的源码现场构建，
-继续用 `pnpm run install:app --tag <版本>`。
+`install:release` 不要求本机有 git，也不会在本地构建；它先用内置公钥验证 `latest.json.sig`
+对 `latest.json` 原始字节的 Ed25519 签名，通过后才解析清单，再按清单校验安装包大小和
+SHA-256，最后交给 `npm i -g`。缺少签名、签名不匹配或使用未内置的 keyId 都直接拒绝。应用内
+更新走同一条信任链。如果要求从某个 git tag 的源码现场构建，继续用
+`pnpm run install:app --tag <版本>`。
 
 **发布与清理**：`pnpm run release <patch|minor|major|x.y.z>` 会验证、改版本、提交并打本地
 tag，但不会 push；只有把 `vX.Y.Z` tag 推到 GitHub 才触发 `.github/workflows/release.yml`。
@@ -247,6 +249,12 @@ pnpm run releases list                 # 查看版本、保留与待删状态
 pnpm run releases prune                # 预览删除计划，不执行
 GH_TOKEN=... pnpm run releases prune --apply
 ```
+
+发布清单由工作流环境里的 `AGENTDECK_RELEASE_SIGNING_KEY` 签名。维护者在 GitHub 仓库的
+`Settings → Secrets and variables → Actions` 配置同名 secret，内容为 Ed25519 PKCS#8 私钥；
+私钥不能进入仓库、构建产物或发布资产。签名公钥和 keyId 内置在 daemon 与命令行安装器里，
+轮换时必须先发布包含新公钥的客户端。`latest.json.sig` 覆盖 `latest.json` 的原始字节，清单
+再覆盖安装包的 SHA-256 与大小，因此第三方镜像无法替换清单或安装包。
 
 **升级开发版**（代码更新）：
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, test } from 'node:test'
@@ -33,11 +33,29 @@ function manifestFor(bytes, version = '0.8.0') {
   }
 }
 
-function jsonResponse(payload, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'content-type': 'application/json' },
+const releaseKeyPair = generateKeyPairSync('ed25519')
+const TEST_RELEASE_KEY_ID = 'agentdeck-test-release'
+const TEST_TRUSTED_KEYS = [
+  {
+    keyId: TEST_RELEASE_KEY_ID,
+    publicKeyPem: releaseKeyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+  },
+]
+
+function signedReleaseFetch(manifest, options = {}) {
+  const signedManifestText = options.signedManifestText ?? JSON.stringify(manifest, null, 2)
+  const manifestText = options.manifestText ?? signedManifestText
+  const signatureText = JSON.stringify({
+    schemaVersion: 1,
+    algorithm: 'ed25519',
+    keyId: TEST_RELEASE_KEY_ID,
+    signature: sign(null, Buffer.from(signedManifestText), releaseKeyPair.privateKey).toString('base64'),
   })
+  return async (url) =>
+    new Response(url.endsWith('latest.json.sig') ? signatureText : manifestText, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
 }
 
 describe('Release 版本与地址', () => {
@@ -98,19 +116,75 @@ describe('Release 清单与下载校验', () => {
     const bytes = Buffer.from('manifest')
     const manifest = manifestFor(Buffer.from('package-bytes'))
     const seen = []
+    const signedFetch = signedReleaseFetch(manifest)
     const fetchImpl = async (url, init) => {
       seen.push({ url, headers: init.headers })
-      return jsonResponse(manifest)
+      return signedFetch(url)
     }
-    await fetchReleaseManifest({ fetchImpl })
-    await fetchReleaseManifest({ version: 'v0.8.0', proxy: 'https://mirror.example', fetchImpl })
+    const latest = await fetchReleaseManifest({ trustedKeys: TEST_TRUSTED_KEYS, fetchImpl })
+    await fetchReleaseManifest({
+      version: 'v0.8.0',
+      proxy: 'https://mirror.example',
+      trustedKeys: TEST_TRUSTED_KEYS,
+      fetchImpl,
+    })
     assert.equal(seen[0].url, 'https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json')
     assert.equal(
       seen[1].url,
+      'https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json.sig',
+    )
+    assert.equal(
+      seen[2].url,
       'https://mirror.example/https://github.com/cttmayi/agentdeck/releases/download/v0.8.0/latest.json',
     )
-    assert.equal(seen[1].headers.authorization, undefined)
+    assert.equal(
+      seen[3].url,
+      'https://mirror.example/https://github.com/cttmayi/agentdeck/releases/download/v0.8.0/latest.json.sig',
+    )
+    assert.equal(seen[2].headers.authorization, undefined)
+    assert.equal(latest.signingKeyId, TEST_RELEASE_KEY_ID)
     assert.ok(bytes.byteLength > 0)
+  })
+
+  test('manifest 或签名被篡改、缺少签名时拒绝解析清单', async () => {
+    const manifest = manifestFor(Buffer.from('package-bytes'))
+    const signedFetch = signedReleaseFetch(manifest, {
+      manifestText: JSON.stringify({ ...manifest, size: manifest.size + 1 }, null, 2),
+    })
+    await assert.rejects(
+      () => fetchReleaseManifest({ trustedKeys: TEST_TRUSTED_KEYS, fetchImpl: signedFetch }),
+      /签名校验失败/,
+    )
+    const validFetch = signedReleaseFetch(manifest)
+    await assert.rejects(
+      () =>
+        fetchReleaseManifest({
+          trustedKeys: TEST_TRUSTED_KEYS,
+          fetchImpl: async (url) =>
+            url.endsWith('latest.json.sig')
+              ? new Response(
+                  JSON.stringify({
+                    schemaVersion: 1,
+                    algorithm: 'ed25519',
+                    signature: Buffer.alloc(64).toString('base64'),
+                  }),
+                  { status: 200 },
+                )
+              : validFetch(url),
+        }),
+      /缺少 keyId/,
+    )
+    await assert.rejects(
+      () =>
+        fetchReleaseManifest({
+          trustedKeys: TEST_TRUSTED_KEYS,
+          fetchImpl: async (url) =>
+            url.endsWith('latest.json.sig')
+              ? new Response('missing', { status: 404 })
+              : validFetch(url),
+        }),
+      /找不到 Release 清单签名/,
+    )
   })
 
   test('下载后落盘、校验缓存命中，--force 会重新下载', async () => {

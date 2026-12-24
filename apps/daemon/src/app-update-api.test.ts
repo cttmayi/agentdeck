@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Capability } from '@agentdeck/protocol'
 import { startDaemon } from './server.ts'
-import { appPackageEntries, writeTgz } from './testing/app-update.ts'
+import {
+  appPackageEntries,
+  createSignedReleaseFeed,
+  signedReleaseResponse,
+  TEST_RELEASE_TRUSTED_KEYS,
+  writeTgz,
+} from './testing/app-update.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const backend = {
@@ -96,25 +102,13 @@ describe('app update HTTP boundary', () => {
     await writeTgz(tgz, appPackageEntries('0.8.1'))
     const archive = await readFile(tgz)
     const digest = createHash('sha256').update(archive).digest('hex')
+    const signedFeed = createSignedReleaseFeed('0.8.1', digest, archive.byteLength)
     let running = 0
     let restartRequested = false
 
     const fetchImpl: typeof fetch = async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url.endsWith('latest.json')) {
-        return new Response(
-          JSON.stringify({
-            schemaVersion: 1,
-            version: '0.8.1',
-            tag: 'v0.8.1',
-            package: 'agentdeck-0.8.1.tgz',
-            sha256: digest,
-            size: archive.byteLength,
-          }),
-          { status: 200 },
-        )
-      }
-      return new Response(archive, { status: 200 })
+      return signedReleaseResponse(url, signedFeed) ?? new Response(archive, { status: 200 })
     }
 
     const daemon = await startDaemon({
@@ -131,6 +125,7 @@ describe('app update HTTP boundary', () => {
         installRoot,
         feedUrl: 'https://updates.example/latest.json',
         fetchImpl,
+        trustedReleaseKeys: TEST_RELEASE_TRUSTED_KEYS,
         activeRunCount: () => running,
         requestRestart: () => {
           restartRequested = true

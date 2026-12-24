@@ -149,18 +149,19 @@ async function main() {
   if (proxy !== null) {
     console.log(
       `⚠️ GitHub 下载走加速器：${new URL(proxy).hostname}。它是第三方，能看也能改转发内容；` +
-        '清单与安装包都经过它，SHA-256 只用于发现损坏，不构成来源签名。',
+        '发布清单会验证 Ed25519 签名，安装包再核对清单声明的 SHA-256。',
     )
   }
 
   console.log(version === null ? '读取最新 Release 清单 …' : `读取 Release v${version} 清单 …`)
-  const { manifest, assetUrl } = await fetchReleaseManifest({ version, proxy })
+  const { manifest, assetUrl, signingKeyId } = await fetchReleaseManifest({ version, proxy })
   console.log(
     [
       `  Release：${manifest.tag}`,
       `  安装包：${manifest.package}`,
       `  大小：${manifest.size} 字节`,
       `  SHA-256：${manifest.sha256}`,
+      `  发布签名：${signingKeyId}`,
     ].join('\n'),
   )
   if (args.dryRun) {

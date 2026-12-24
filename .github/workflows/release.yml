@@ -60,6 +60,8 @@ jobs:
 
       - name: Build release metadata
         shell: bash
+        env:
+          AGENTDECK_RELEASE_SIGNING_KEY: ${{ secrets.AGENTDECK_RELEASE_SIGNING_KEY }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
@@ -84,6 +86,7 @@ jobs:
           gh release upload "${TAG}" \
             ".cache/release-assets/agentdeck-${VERSION}.tgz" \
             ".cache/release-assets/latest.json" \
+            ".cache/release-assets/latest.json.sig" \
             ".cache/release-assets/SHA256SUMS.txt" \
             --clobber
 

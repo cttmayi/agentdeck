@@ -12,12 +12,17 @@ import {
 } from './app-update-archive.ts'
 import type { AppUpdatePlan } from './app-update-swap.ts'
 import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
+import {
+  TRUSTED_RELEASE_KEYS,
+  verifyReleaseManifestSignature,
+} from './release-signing.ts'
 import { readVersionInfo } from './version-info.ts'
 
 export const DEFAULT_APP_UPDATE_FEED =
   'https://github.com/cttmayi/agentdeck/releases/latest/download/latest.json'
 
 const MAX_FEED_BYTES = 64 * 1024
+const MAX_SIGNATURE_BYTES = 16 * 1024
 const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 const FEED_TIMEOUT_MS = 30_000
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
@@ -111,6 +116,7 @@ export interface DaemonAppUpdateOptions {
   feedUrl?: string
   githubProxy?: string | null
   fetchImpl?: typeof fetch
+  trustedReleaseKeys?: ReadonlyArray<{ keyId: string; publicKeyPem: string }>
   activeRunCount?: () => number
   /** 升级不能覆盖或踩到的目录（数据/工作区/技能等）。 */
   protectedPaths?: readonly string[]
@@ -278,7 +284,8 @@ export async function fetchAppUpdateManifest(options: {
   feedUrl?: string
   githubProxy?: string | null
   fetchImpl?: typeof fetch
-}): Promise<{ manifest: AppUpdateManifest; assetUrl: string }> {
+  trustedReleaseKeys?: ReadonlyArray<{ keyId: string; publicKeyPem: string }>
+}): Promise<{ manifest: AppUpdateManifest; assetUrl: string; signingKeyId: string }> {
   const feedUrl = resolveHttpUrl(options.feedUrl ?? DEFAULT_APP_UPDATE_FEED, '更新源')
   const target = githubRequestTarget(feedUrl, options.githubProxy ?? null)
   const fetchImpl = options.fetchImpl ?? fetch
@@ -288,6 +295,35 @@ export async function fetchAppUpdateManifest(options: {
   })
   if (!response.ok) throw new Error(`更新源返回 HTTP ${response.status}`)
   const bytes = await readBoundedResponse(response, MAX_FEED_BYTES, 'latest.json')
+  const signatureUrl = new URL(feedUrl)
+  signatureUrl.pathname = `${signatureUrl.pathname}.sig`
+  const signatureTarget = githubRequestTarget(signatureUrl.href, options.githubProxy ?? null)
+  const signatureResponse = await fetchImpl(signatureTarget.url, {
+    headers: { accept: 'application/json', 'user-agent': 'AgentDeck' },
+    signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+  })
+  if (!signatureResponse.ok) {
+    throw new AppUpdateManifestError(
+      signatureResponse.status === 404
+        ? '更新源缺少 latest.json.sig，拒绝未签名的发布清单'
+        : `读取 Release 清单签名失败：HTTP ${signatureResponse.status}`,
+    )
+  }
+  const signatureBytes = await readBoundedResponse(
+    signatureResponse,
+    MAX_SIGNATURE_BYTES,
+    'latest.json.sig',
+  )
+  let verification: { keyId: string }
+  try {
+    verification = verifyReleaseManifestSignature(
+      bytes,
+      signatureBytes,
+      options.trustedReleaseKeys ?? TRUSTED_RELEASE_KEYS,
+    )
+  } catch (error) {
+    throw new AppUpdateManifestError(`更新清单验签失败：${errorMessage(error)}`)
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(bytes.toString('utf8')) as unknown
@@ -295,7 +331,11 @@ export async function fetchAppUpdateManifest(options: {
     throw new AppUpdateManifestError(`latest.json 不是合法 JSON：${String(err)}`)
   }
   const manifest = parseAppUpdateManifest(parsed)
-  return { manifest, assetUrl: new URL(manifest.package, feedUrl).href }
+  return {
+    manifest,
+    assetUrl: new URL(manifest.package, feedUrl).href,
+    signingKeyId: verification.keyId,
+  }
 }
 
 async function downloadUpdatePackage(options: {
@@ -520,6 +560,9 @@ export class AppUpdateManager {
         ...(this.#config.feedUrl ? { feedUrl: this.#config.feedUrl } : {}),
         githubProxy: this.#config.githubProxy ?? null,
         ...(this.#config.fetchImpl ? { fetchImpl: this.#config.fetchImpl } : {}),
+        ...(this.#config.trustedReleaseKeys
+          ? { trustedReleaseKeys: this.#config.trustedReleaseKeys }
+          : {}),
       })
       this.#manifest = fetched.manifest
       this.#assetUrl = fetched.assetUrl

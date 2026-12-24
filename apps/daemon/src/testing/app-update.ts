@@ -1,7 +1,66 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { createGzip } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { pack as tarPack } from 'tar-stream'
+
+export const TEST_RELEASE_KEY_ID = 'agentdeck-test-release'
+const testReleaseKeyPair = generateKeyPairSync('ed25519')
+export const TEST_RELEASE_TRUSTED_KEYS = [
+  {
+    keyId: TEST_RELEASE_KEY_ID,
+    publicKeyPem: testReleaseKeyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+  },
+]
+
+export interface SignedReleaseFeed {
+  manifestText: string
+  signatureText: string
+}
+
+export function createSignedReleaseFeed(
+  version: string,
+  sha256: string,
+  size: number,
+  options: { manifestText?: string; keyId?: string } = {},
+): SignedReleaseFeed {
+  const manifestText =
+    options.manifestText ??
+    JSON.stringify({
+      schemaVersion: 1,
+      version,
+      tag: `v${version}`,
+      package: `agentdeck-${version}.tgz`,
+      sha256,
+      size,
+    })
+  const signature = sign(null, Buffer.from(manifestText), testReleaseKeyPair.privateKey).toString('base64')
+  return {
+    manifestText,
+    signatureText: JSON.stringify({
+      schemaVersion: 1,
+      algorithm: 'ed25519',
+      keyId: options.keyId ?? TEST_RELEASE_KEY_ID,
+      signature,
+    }),
+  }
+}
+
+export function signedReleaseResponse(url: string, feed: SignedReleaseFeed): Response | null {
+  if (url.endsWith('latest.json.sig')) {
+    return new Response(feed.signatureText, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+  if (url.endsWith('latest.json')) {
+    return new Response(feed.manifestText, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+  return null
+}
 
 export interface TestTarEntry {
   name: string

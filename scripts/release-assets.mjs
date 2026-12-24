@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { signReleaseManifest } from './release-signing.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -11,6 +12,7 @@ export function releaseAssetNames(version) {
   return {
     packageName: `agentdeck-${version}.tgz`,
     latestName: 'latest.json',
+    signatureName: 'latest.json.sig',
     checksumsName: 'SHA256SUMS.txt',
   }
 }
@@ -42,22 +44,35 @@ function sha256File(file) {
 }
 
 function parseArgs(argv) {
-  const out = { tarball: null, output: null, tag: null }
+  const out = { tarball: null, output: null, tag: null, signingKeyFile: null }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--') continue
     if (arg === '--tarball') out.tarball = argv[++i] ?? null
     else if (arg === '--output') out.output = argv[++i] ?? null
     else if (arg === '--tag') out.tag = argv[++i] ?? null
+    else if (arg === '--signing-key-file') out.signingKeyFile = argv[++i] ?? null
     else throw new Error(`不认识的参数：${arg}`)
   }
   if (out.tarball === null || out.output === null) {
-    throw new Error('用法：node scripts/release-assets.mjs --tarball <tgz> --output <dir> [--tag vX.Y.Z]')
+    throw new Error(
+      '用法：node scripts/release-assets.mjs --tarball <tgz> --output <dir> ' +
+        '[--tag vX.Y.Z] [--signing-key-file <pem>]',
+    )
   }
   return out
 }
 
-export function writeReleaseAssets({ tarball, output, tag, version }) {
+function signingKeyFromEnvironment(file, environmentValue) {
+  if (file !== null && file !== undefined) return fs.readFileSync(path.resolve(file), 'utf8')
+  const value = String(environmentValue ?? '').trim()
+  if (value === '') {
+    throw new Error('缺少 Release 签名私钥：设置 AGENTDECK_RELEASE_SIGNING_KEY 或传 --signing-key-file')
+  }
+  return value.replaceAll('\\n', '\n')
+}
+
+export function writeReleaseAssets({ tarball, output, tag, version, signingKeyPem }) {
   const absoluteTarball = path.resolve(tarball)
   const absoluteOutput = path.resolve(output)
   const info = fs.statSync(absoluteTarball)
@@ -77,18 +92,23 @@ export function writeReleaseAssets({ tarball, output, tag, version }) {
     size: info.size,
   })
   const latestText = `${JSON.stringify(latest, null, 2)}\n`
+  const latestBytes = Buffer.from(latestText)
+  const signatureText = signReleaseManifest(latestBytes, signingKeyPem)
 
   const packageTarget = path.join(absoluteOutput, names.packageName)
   const latestTarget = path.join(absoluteOutput, names.latestName)
+  const signatureTarget = path.join(absoluteOutput, names.signatureName)
   const checksumsTarget = path.join(absoluteOutput, names.checksumsName)
   fs.copyFileSync(absoluteTarball, packageTarget)
   fs.writeFileSync(latestTarget, latestText, 'utf8')
+  fs.writeFileSync(signatureTarget, signatureText, 'utf8')
   const checksums = buildChecksums([
     { name: names.packageName, sha256 },
-    { name: names.latestName, sha256: createHash('sha256').update(latestText).digest('hex') },
+    { name: names.latestName, sha256: createHash('sha256').update(latestBytes).digest('hex') },
+    { name: names.signatureName, sha256: createHash('sha256').update(signatureText).digest('hex') },
   ])
   fs.writeFileSync(checksumsTarget, checksums, 'utf8')
-  return { packageTarget, latestTarget, checksumsTarget }
+  return { packageTarget, latestTarget, signatureTarget, checksumsTarget }
 }
 
 function main() {
@@ -97,8 +117,17 @@ function main() {
     const rootPackage = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
     const version = rootPackage.version
     const tag = args.tag ?? `v${version}`
-    const written = writeReleaseAssets({ tarball: args.tarball, output: args.output, tag, version })
-    process.stdout.write(`${written.packageTarget}\n${written.latestTarget}\n${written.checksumsTarget}\n`)
+    const signingKeyPem = signingKeyFromEnvironment(args.signingKeyFile, process.env['AGENTDECK_RELEASE_SIGNING_KEY'])
+    const written = writeReleaseAssets({
+      tarball: args.tarball,
+      output: args.output,
+      tag,
+      version,
+      signingKeyPem,
+    })
+    process.stdout.write(
+      `${written.packageTarget}\n${written.latestTarget}\n${written.signatureTarget}\n${written.checksumsTarget}\n`,
+    )
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
     process.exit(1)

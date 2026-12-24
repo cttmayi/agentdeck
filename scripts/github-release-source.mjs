@@ -2,11 +2,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { TRUSTED_RELEASE_KEYS, verifyReleaseManifestSignature } from './release-signing.mjs'
 
 export const RELEASE_REPOSITORY = 'cttmayi/agentdeck'
 export const DEFAULT_GITHUB_PROXY = 'https://gh-proxy.org'
 export const MAX_RELEASE_ARCHIVE_BYTES = 256 * 1024 * 1024
 export const MAX_RELEASE_MANIFEST_BYTES = 64 * 1024
+export const MAX_RELEASE_SIGNATURE_BYTES = 16 * 1024
 
 const RELEASE_VERSION =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -182,6 +184,7 @@ export async function fetchReleaseManifest(options = {}) {
       : normalizeReleaseVersion(options.version)
   const proxy = options.proxy ?? null
   const fetchImpl = options.fetchImpl ?? fetch
+  const trustedKeys = options.trustedKeys ?? TRUSTED_RELEASE_KEYS
   const manifestUrl = `${releaseDownloadBase(requestedVersion)}/latest.json`
   const response = await fetchImpl(githubRequestUrl(manifestUrl, proxy), {
     headers: { accept: 'application/json', 'user-agent': 'AgentDeck' },
@@ -195,6 +198,29 @@ export async function fetchReleaseManifest(options = {}) {
     )
   }
   const bytes = await readBoundedResponse(response, MAX_RELEASE_MANIFEST_BYTES, 'latest.json')
+  const signatureUrl = `${manifestUrl}.sig`
+  const signatureResponse = await fetchImpl(githubRequestUrl(signatureUrl, proxy), {
+    headers: { accept: 'application/json', 'user-agent': 'AgentDeck' },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!signatureResponse.ok) {
+    throw new ReleaseSourceError(
+      signatureResponse.status === 404
+        ? `找不到 Release 清单签名：${signatureUrl}`
+        : `读取 Release 清单签名失败：HTTP ${signatureResponse.status}`,
+    )
+  }
+  const signatureBytes = await readBoundedResponse(
+    signatureResponse,
+    MAX_RELEASE_SIGNATURE_BYTES,
+    'latest.json.sig',
+  )
+  let verified
+  try {
+    verified = verifyReleaseManifestSignature(bytes, signatureBytes, trustedKeys)
+  } catch (error) {
+    throw new ReleaseSourceError(error instanceof Error ? error.message : String(error))
+  }
   let parsed
   try {
     parsed = JSON.parse(bytes.toString('utf8'))
@@ -205,6 +231,7 @@ export async function fetchReleaseManifest(options = {}) {
   return {
     manifest,
     assetUrl: `${releaseDownloadBase(manifest.version)}/${manifest.package}`,
+    signingKeyId: verified.keyId,
   }
 }
 
