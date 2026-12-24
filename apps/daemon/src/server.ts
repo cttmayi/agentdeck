@@ -335,7 +335,8 @@ import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
 import { resolvePathInput } from './path-input.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
-import { createDataBackup } from './data-backup.ts'
+import { readJsonBody, readRawBody, sendJson } from './http-io.ts'
+import { handleMaintenanceRoutes } from './maintenance-routes.ts'
 import {
   AppUpdateRequestError,
   createAppUpdateManager,
@@ -415,7 +416,6 @@ import {
  */
 
 /** 请求体上限（FR-BRIDGE-16）。 */
-const MAX_BODY_BYTES = 8 * 1024 * 1024
 
 function memoryAnalysisSnapshotPath(dir: string, runId: string): string | null {
   if (!/^[A-Za-z0-9_-]+$/.test(runId)) return null
@@ -904,15 +904,6 @@ export interface DaemonHandle {
   close(): Promise<void>
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
-  })
-  res.end(payload)
-}
-
 /**
  * 把某一层工作目录发出去（`GET …/files`）。
  *
@@ -1148,31 +1139,6 @@ async function performFileOpenAction(
     return
   }
   sendJson(res, 200, { ok: true, path: result.path })
-}
-
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    const buf = chunk as Buffer
-    size += buf.length
-    if (size > MAX_BODY_BYTES) throw new Error('请求体超过上限')
-    chunks.push(buf)
-  }
-  if (size === 0) return {}
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
-}
-
-async function readRawBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    const buf = chunk as Buffer
-    size += buf.length
-    if (size > maxBytes) throw new Error('请求体超过上限')
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks)
 }
 
 /*
@@ -3440,76 +3406,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
-    /*
-     * **手动压一次日志**（D227，2026-11）。
-     *
-     * 为什么有这条：压缩平时只在**开库时**自动跑一次；而"想立刻把这 4 MB 的
-     *   `skill.jsonl` 压掉"不该逼人重启 daemon（重启会打断正在跑的 agent）。
-     *
-     * ⚠️ 只有 daemon 自己能安全地压：它在**活着的 `JsonlLog` 上**调 `compact()`
-     *   （关掉追加句柄 → 写快照 → 删日志，之后再写会自动重建文件）。外部脚本直接
-     *   改这些文件则会让追加句柄指向已被删除的 inode，重启后数据就没了。
-     *
-     * 判据与开库时同一套，所以"按一下"不会压本来不该压的集合；返回体把压了哪几个、
-     * 省了多少、现存几条都报出来（界面暂时没有按钮，这是运维入口）。
-     */
-    if (req.method === 'GET' && path === '/api/maintenance/storage') {
-      sendJson(res, 200, await store.logStorage())
-      return
-    }
-    if (req.method === 'POST' && path === '/api/maintenance/compact') {
-      const compacted = await store.compactNow()
-      sendJson(res, 200, {
-        ok: true,
-        compacted,
-        freed: compacted.reduce((n, r) => n + Math.max(0, r.before - r.after), 0),
-      })
-      return
-    }
-    /**
-     * ★★ D379：**清掉孤儿消息流**（`logs/…/runs/<runId>.jsonl` 里 run 记录已经不在的那些）。
-     *
-     * 只回收字节：**run 记录、成本统计、审计链一个都不动**（D373 对使用者的承诺是
-     * "执行记录会留着"；而"那一轮的流水"在 run 记录都没了之后没有任何界面会去读）。
-     * 带 `?dryRun=1` 就只数不删（界面先报"能省多少"）。
-     */
-    if (req.method === 'POST' && path === '/api/maintenance/prune-streams') {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const dryRun = url.searchParams.get('dryRun') === '1'
-      const out = await store.pruneOrphanMessageLogs({ dryRun })
-      sendJson(res, 200, { ok: true, ...out })
-      return
-    }
-    if (req.method === 'GET' && path === '/api/maintenance/backup') {
-      if (executor.activeCount > 0) {
-        sendJson(res, 409, {
-          error: '仍有任务在运行，请等它们结束后再下载完整备份。',
-          code: 'tasks_running',
-        })
-        return
-      }
-      const backupDir = join(options.dataDir, 'tmp', 'maintenance')
-      await mkdir(backupDir, { recursive: true })
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const version = (await readVersionInfo()).version ?? 'unknown'
-      const archivePath = join(backupDir, `agentdeck-data-${version}-${stamp}.tar.gz`)
-      const summary = await createDataBackup({
+    if (
+      await handleMaintenanceRoutes({
+        req,
+        res,
+        path,
         dataDir: options.dataDir,
-        archivePath,
-        applicationVersion: version,
+        activeRunCount: () => executor.activeCount,
+        store,
       })
-      res.writeHead(200, {
-        'content-type': 'application/gzip',
-        'content-length': String(summary.archiveBytes),
-        'content-disposition': `attachment; filename="agentdeck-data-${version}-${stamp}.tar.gz"`,
-        'cache-control': 'no-store',
-        'x-agentdeck-backup-sha256': summary.archiveSha256,
-      })
-      try {
-        await pipeline(createReadStream(summary.archivePath), res)
-      } finally {
-        await rm(summary.archivePath, { force: true }).catch(() => undefined)
-      }
+    ) {
       return
     }
 
