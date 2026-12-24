@@ -33,6 +33,7 @@ import {
   type Schedule,
 } from './schedules.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+import { savePendingEvent } from './trigger-runtime.ts'
 
 
 // ────────────────────────────────────────────────────────────────
@@ -490,6 +491,28 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     const created = await postJson('/api/schedules', { name: 'a', cron: '0 9 * * *', executorType: 'agent', executorId: executorAgentId, taskText: '  ' })
     assert.equal(created.status, 201)
     assert.equal((created.body as { taskText: string }).taskText, '{{name}}')
+    const scheduleId = (created.body as { id: string }).id
+
+    await savePendingEvent(dataDir, scheduleId, {
+      id: 'evt_pending-count',
+      sourceId: scheduleId,
+      type: 'recovery.test',
+      receivedAt: Date.now(),
+      occurredAt: Date.now(),
+      correlationKey: 'schedule',
+      payload: {},
+      queuedAt: Date.now(),
+      attempts: 0,
+      nextAttemptAt: Date.now() + 60_000,
+    })
+    const listed = (await json('/api/schedules')).body as {
+      items: Array<{ id: string; pendingEventCount: number }>
+    }
+    assert.equal(listed.items.find((item) => item.id === scheduleId)?.pendingEventCount, 1)
+    const pendingDetail = (await json(`/api/schedules/${scheduleId}`)).body as {
+      schedule: { pendingEventCount: number }
+    }
+    assert.equal(pendingDetail.schedule.pendingEventCount, 1)
 
     const patched = await patchJson(`/api/schedules/${(created.body as { id: string }).id}`, {
       taskText: '',
@@ -566,9 +589,17 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
         const t = await postJson(`/api/schedules/${sched.id}/trigger`, {})
         assert.equal(t.status, 200, `第 ${i + 1} 次触发失败：${JSON.stringify(t.body)}`)
         const record = (t.body as {
-          records: Array<{ runId: string | null; issueId: string | null; status: string }>
+          records: Array<{
+            runId: string | null
+            issueId: string | null
+            status: string
+            trace?: { source?: string; attempt?: number; dispatchDurationMs?: number }
+          }>
         }).records[0]
         assert.ok(record && record.runId, `第 ${i + 1} 次要产生 run：${JSON.stringify(t.body)}`)
+        assert.equal(record.trace?.source, 'schedule')
+        assert.equal(record.trace?.attempt, 1)
+        assert.ok((record.trace?.dispatchDurationMs ?? -1) >= 0)
         runIds.push(record.runId)
         issueIds.push(record.issueId!)
         await waitForTerminal(record.runId)
@@ -952,6 +983,24 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     assert.equal(duplicateResponse.status, 202)
     const duplicateBody = (await duplicateResponse.json()) as { duplicate?: boolean }
     assert.equal(duplicateBody.duplicate, true)
+    const duplicateState = (await json(`/api/triggers/${trigger.id}`)).body as {
+      schedule: {
+        records: Array<{
+          status: string
+          eventId?: string
+          note?: string | null
+          trace?: { source?: string; dedupe?: string }
+        }>
+      }
+    }
+    const duplicateRecord = duplicateState.schedule.records.find(
+      (record) => record.status === 'ignored',
+    )
+    assert.ok(duplicateRecord, '重复投递也要在触发记录中留下证据')
+    assert.equal(duplicateRecord.eventId, firstBody.eventId)
+    assert.equal(duplicateRecord.trace?.source, 'webhook')
+    assert.equal(duplicateRecord.trace?.dedupe, 'duplicate-processed')
+    assert.match(duplicateRecord.note ?? '', /此前已经处理/)
 
     const secondResponse = await send('delivery-2', '第二次', 'another-repo')
     assert.equal(secondResponse.status, 202)
@@ -975,7 +1024,11 @@ describe('定时任务整链（建 → 触发 → run → 记录）', () => {
     const secondRun = (await json(`/api/runs/${secondRecord.runId}`)).body as { trigger?: string }
     assert.equal(firstRun.trigger, 'webhook')
     assert.equal(secondRun.trigger, 'webhook')
-    assert.equal(secondState.records.length, 2, '已处理过的投递不能再生成记录或运行')
+    assert.equal(
+      secondState.records.filter((record) => record.status === 'triggered').length,
+      2,
+      '重复投递不能再次生成运行',
+    )
   })
 
   test('Webhook 停用时返回 404', async () => {

@@ -460,10 +460,17 @@ test('目录监听按组稳定：同组文件顺序变化只提交一次，并�
     harness.emit({ type: 'change', path: 'BUG-1/b.log' })
     harness.clock.advance(29_000)
     assert.equal(harness.deltas.length, 0, '第二个文件变化后整组窗口重新计时')
+    assert.equal(harness.runtime.status().pendingGroups, 1)
+    assert.equal(harness.runtime.status().stabilityRemainingMs, 1_000)
 
     harness.clock.advance(1_000)
     await waitFor('同组稳定增量', () => harness.deltas.length === 1)
     const delta = harness.deltas[0]!
+    assert.equal(delta.detectedAt, 1_020_000)
+    assert.equal(delta.stableAt, 1_050_000)
+    assert.equal(delta.stabilityWaitMs, 30_000)
+    assert.equal(delta.listener, 'filesystem')
+    assert.ok(delta.scanDurationMs >= 0)
     assert.equal(delta.correlationKey, 'BUG-1')
     assert.deepEqual(
       delta.added.map((file) => file.relativePath),
@@ -471,6 +478,11 @@ test('目录监听按组稳定：同组文件顺序变化只提交一次，并�
     )
     assert.deepEqual(delta.changed, [])
     assert.deepEqual(delta.removed, [])
+    await waitFor('稳定组已结算', () => harness.runtime.status().pendingGroups === 0)
+    assert.equal(harness.runtime.status().listener, 'filesystem')
+    assert.equal(harness.runtime.status().pendingGroups, 0)
+    assert.equal(harness.runtime.status().stabilityRemainingMs, 0)
+    assert.ok(harness.runtime.status().lastScanAt !== null)
   } finally {
     await cleanup(dir)
   }

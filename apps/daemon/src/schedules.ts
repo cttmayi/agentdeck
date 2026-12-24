@@ -90,6 +90,20 @@ export interface TriggerRuntimeState {
   }
 }
 
+/** 一条触发记录的可诊断过程；旧记录没有这一段，界面按结果本身展示。 */
+export interface TriggerTrace {
+  source?: TriggerSourceKind
+  receivedAt?: number
+  detectedAt?: number
+  stableAt?: number
+  stabilityWaitMs?: number
+  scanDurationMs?: number
+  listener?: 'filesystem' | 'none'
+  dedupe?: 'accepted' | 'duplicate-pending' | 'duplicate-processed'
+  attempt?: number
+  dispatchDurationMs?: number
+}
+
 /** 一次触发的记录（"这个定时任务干过什么"的索引，对应任务页里那次 run）。 */
 export interface ScheduleRecord {
   /** 触发时刻。 */
@@ -105,6 +119,7 @@ export interface ScheduleRecord {
   eventId?: string
   eventType?: string
   correlationKey?: string
+  trace?: TriggerTrace
 }
 
 /** 定时任务（到点的任务生成器）。 */

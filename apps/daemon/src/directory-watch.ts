@@ -35,7 +35,11 @@ export interface DirectoryDelta {
   correlationKey: string
   generation: number
   revision: number
+  detectedAt: number
   stableAt: number
+  stabilityWaitMs: number
+  scanDurationMs: number
+  listener: 'filesystem' | 'none'
   files: StableDirectoryFile[]
   added: StableDirectoryFile[]
   changed: StableDirectoryFile[]
@@ -79,6 +83,11 @@ export interface DirectoryWatchStatus {
   state: DirectoryWatchStatusName
   error: string | null
   updatedAt: number
+  listener: 'filesystem' | 'none'
+  lastScanAt: number | null
+  lastScanDurationMs: number | null
+  pendingGroups: number
+  stabilityRemainingMs: number
 }
 
 export interface DirectoryWatcher {
@@ -558,6 +567,8 @@ export class DirectoryWatchRuntime {
   private statusState: DirectoryWatchStatusName
   private statusError: string | null = null
   private statusUpdatedAt: number
+  private lastScanAt: number | null = null
+  private lastScanDurationMs: number | null = null
   private statePersistPending = false
   private stateRecoveryError: string | null = null
 
@@ -571,10 +582,21 @@ export class DirectoryWatchRuntime {
   }
 
   status(): DirectoryWatchStatus {
+    const now = this.scheduler.now()
+    const dirtyGroups = [...this.groups.values()].filter((group) => group.dirty)
     return {
       state: this.statusState,
       error: this.statusError,
       updatedAt: this.statusUpdatedAt,
+      listener: this.watcher !== null && this.watcherProblem === null ? 'filesystem' : 'none',
+      lastScanAt: this.lastScanAt,
+      lastScanDurationMs: this.lastScanDurationMs,
+      pendingGroups: dirtyGroups.length,
+      stabilityRemainingMs: dirtyGroups.reduce(
+        (remaining, group) =>
+          Math.max(remaining, group.lastActivityAt + this.options.source.settleMs - now),
+        0,
+      ),
     }
   }
 
@@ -958,7 +980,7 @@ export class DirectoryWatchRuntime {
   }
 
   private async reconcileAll(): Promise<void> {
-    const snapshot = await snapshotAll(this.options.source, this.root)
+    const snapshot = await this.measuredSnapshot(() => snapshotAll(this.options.source, this.root))
     const grouped = new Map<string, StableDirectoryFile[]>()
     for (const file of snapshot.files) {
       const list = grouped.get(file.correlationKey) ?? []
@@ -992,6 +1014,15 @@ export class DirectoryWatchRuntime {
     await this.persistPendingState()
   }
 
+  private async measuredSnapshot<T>(scan: () => Promise<T>): Promise<T> {
+    const startedAt = this.scheduler.now()
+    const result = await scan()
+    const endedAt = this.scheduler.now()
+    this.lastScanAt = endedAt
+    this.lastScanDurationMs = Math.max(0, endedAt - startedAt)
+    return result
+  }
+
   private async persistPendingState(): Promise<void> {
     if (!this.statePersistPending || this.state === null) return
     await writeDirectoryWatchState(this.options.dataDir, this.options.triggerId, this.state)
@@ -1015,7 +1046,9 @@ export class DirectoryWatchRuntime {
       return
     }
     const version = group.version
-    const files = await snapshotGroup(this.options.source, this.root, group.key)
+    const files = await this.measuredSnapshot(() =>
+      snapshotGroup(this.options.source, this.root, group.key),
+    )
     if (this.closing || this.groups.get(group.key) !== group) return
     if (group.version !== version) {
       group.observed = filesToMap(files)
@@ -1073,7 +1106,11 @@ export class DirectoryWatchRuntime {
       correlationKey: key,
       generation: this.state.generation,
       revision,
+      detectedAt: group.lastActivityAt,
       stableAt,
+      stabilityWaitMs: Math.max(0, stableAt - group.lastActivityAt),
+      scanDurationMs: this.lastScanDurationMs ?? 0,
+      listener: this.watcher !== null && this.watcherProblem === null ? 'filesystem' : 'none',
       files,
       added,
       changed,

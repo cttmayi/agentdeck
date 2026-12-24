@@ -869,6 +869,47 @@ import type { WebTextId } from '@agentdeck/i18n'
     return tx('schedules.recordFailed', { note: record.note ?? '?' })
   }
 
+  function secondsText(ms: number): string {
+    const seconds = Math.max(0, ms) / 1000
+    return Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1)
+  }
+
+  function recordTraceParts(record: ScheduleRecordView): string[] {
+    const trace = record.trace
+    if (trace === undefined) return []
+    const parts: string[] = []
+    if (trace.detectedAt !== undefined) parts.push(tx('schedules.traceDetected'))
+    if (trace.stableAt !== undefined) {
+      parts.push(
+        tx('schedules.traceStable', {
+          seconds: secondsText(trace.stabilityWaitMs ?? 0),
+        }),
+      )
+    }
+    if (trace.listener === 'filesystem') parts.push(tx('schedules.traceListener'))
+    if (trace.scanDurationMs !== undefined) {
+      parts.push(tx('schedules.traceScan', { ms: String(Math.round(trace.scanDurationMs)) }))
+    }
+    if (trace.dedupe === 'accepted') parts.push(tx('schedules.traceAccepted'))
+    if (trace.dedupe === 'duplicate-pending') {
+      parts.push(tx('schedules.traceDuplicatePending'))
+    }
+    if (trace.dedupe === 'duplicate-processed') {
+      parts.push(tx('schedules.traceDuplicateProcessed'))
+    }
+    if (trace.attempt !== undefined) {
+      parts.push(tx('schedules.traceAttempt', { n: String(trace.attempt) }))
+    }
+    if (trace.dispatchDurationMs !== undefined) {
+      parts.push(
+        tx('schedules.traceDispatch', {
+          ms: String(Math.round(trace.dispatchDurationMs)),
+        }),
+      )
+    }
+    return parts
+  }
+
   // 预设五档：每天 / 每周 / 每月 / 间隔 / 自定义（2026-11 v8 定型——
   // 「工作日」并入「每周」做一键快捷，不再单独占一档，避免与每周多选重复）
   const FREQS: Array<{ key: ScheduleFreq; label: WebTextId }> = [
@@ -1866,9 +1907,48 @@ import type { WebTextId } from '@agentdeck/i18n'
                     })}
                   </span>
                 {/if}
+                {#if s.directoryWatch.listener !== undefined}
+                  <span class="faint">
+                    · {$t('schedules.directoryWatchListener')}：{s.directoryWatch.listener ===
+                    'filesystem'
+                      ? $t('schedules.directoryWatchFilesystem')
+                      : $t('schedules.directoryWatchNone')}
+                  </span>
+                {/if}
+                {#if s.directoryWatch.lastScanDurationMs !== undefined &&
+                  s.directoryWatch.lastScanDurationMs !== null}
+                  <span class="faint">
+                    · {$t('schedules.directoryWatchScan', {
+                      ms: String(Math.round(s.directoryWatch.lastScanDurationMs)),
+                    })}
+                  </span>
+                {/if}
+                {#if (s.directoryWatch.pendingGroups ?? 0) > 0}
+                  <span class="faint">
+                    · {$t('schedules.directoryWatchPendingGroups', {
+                      n: String(s.directoryWatch.pendingGroups),
+                    })}
+                  </span>
+                {/if}
+                {#if (s.directoryWatch.stabilityRemainingMs ?? 0) > 0}
+                  <span class="faint">
+                    · {$t('schedules.directoryWatchRemaining', {
+                      seconds: secondsText(s.directoryWatch.stabilityRemainingMs ?? 0),
+                    })}
+                  </span>
+                {/if}
               {:else}
                 <span class="faint">{$t('schedules.directoryWatchUnavailable')}</span>
               {/if}
+            </p>
+          {/if}
+          {#if (s.pendingEventCount ?? 0) > 0}
+            <p class="hint">
+              <span class="badge blocked">
+                {$t('schedules.directoryWatchQueue', {
+                  n: String(s.pendingEventCount),
+                })}
+              </span>
             </p>
           {/if}
         </div>
@@ -1900,7 +1980,8 @@ import type { WebTextId } from '@agentdeck/i18n'
                 </tr>
               </thead>
               <tbody>
-                {#each s.records as record (record.triggeredAt)}
+                {#each s.records as record, index (`${record.triggeredAt}-${record.eventId ?? record.runId ?? index}`)}
+                  {@const traceParts = recordTraceParts(record)}
                   <tr>
                     <td class="mono">{absoluteStamp(record.triggeredAt)}</td>
                     <td class="mono faint">{record.runId ? shortId(record.runId) : '—'}</td>
@@ -1909,7 +1990,12 @@ import type { WebTextId } from '@agentdeck/i18n'
                         {$t(recordStatusKey(record.status))}
                       </span>
                     </td>
-                    <td class="muted">{recordResult(record)}</td>
+                    <td class="muted">
+                      <span>{recordResult(record)}</span>
+                      {#if traceParts.length > 0}
+                        <span class="trigger-trace"> {traceParts.join(' → ')}</span>
+                      {/if}
+                    </td>
                     <td>
                       {#if record.issueId}
                         <button type="button" class="btn btn--link btn--sm" onclick={() => viewRun(record)}>
@@ -2194,6 +2280,12 @@ import type { WebTextId } from '@agentdeck/i18n'
   }
   .directory-advanced summary {
     cursor: pointer;
+  }
+  .trigger-trace {
+    display: block;
+    margin-top: var(--sp-1);
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
   }
   /* 右栏（容器）窄于 600px 时两列放不下 ⇒ 落回单列（freq-picker/weekday-picker
      本来就是 flex-wrap，单列形态和旧版一样不难看） */

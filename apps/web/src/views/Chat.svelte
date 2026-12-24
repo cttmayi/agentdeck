@@ -18,6 +18,7 @@
     isChatScrollAtBottom,
     type ChatScrollMetrics,
   } from '../lib/chat-scroll.ts'
+  import { ChatRenderCache } from '../lib/chat-render-cache.ts'
   import { paneResize } from '../lib/pane-resize.ts'
   import FileViewer from '../components/FileViewer.svelte'
   import DirPicker from '../components/DirPicker.svelte'
@@ -312,6 +313,15 @@
   let pathVerifyTick = 0
   let pathVerifyTimer: ReturnType<typeof setTimeout> | null = null
   let pathVerifyPending = false
+  const markdownCache = new ChatRenderCache((input) => {
+    const hrefOf = (href: string): string =>
+      /^https?:/i.test(href) ? href : `/api/runs/${input.runId}/file?path=${encodeURIComponent(href)}`
+    return renderMarkdown(input.source, {
+      html: input.htmlMode,
+      resolveAsset: hrefOf,
+      filePaths: { href: hrefOf, missing: isMissingPath },
+    })
+  })
 
   /** 这些路径里，哪个已知**不存在**（只答"确认没有"的那种；没查过的照旧可点）。 */
   function isMissingPath(rel: string): boolean {
@@ -2137,14 +2147,11 @@
      * （`onBubbleClick` 拦下来，改用 `FileViewer` 打开）——所以这里的 `href` 只是
      * 一个"看起来像真链接"的兜底（右键复制、或 JS 没跑起来时仍然有意义）。
      */
-    const hrefOf = (href: string): string =>
-      /^https?:/i.test(href) ? href : `/api/runs/${turn.runId}/file?path=${encodeURIComponent(href)}`
-    return renderMarkdown(turn.output, {
-      html: $markdownHtmlMode,
-      resolveAsset: hrefOf,
-      // ★ D463：正文里的文件路径（行内代码 + 普通文字）也做成可点
-      // ★ D466：查过且确认为否的，渲染成不可点的淡化样式
-      filePaths: { href: hrefOf, missing: isMissingPath },
+    return markdownCache.get(`${turn.conversationId}:${turn.id}`, {
+      source: turn.output,
+      runId: turn.runId,
+      htmlMode: $markdownHtmlMode,
+      pathVerifyVersion: verifyTick,
     })
   }
 
@@ -2827,7 +2834,7 @@
           {/if}
         {/if}
         {#each activeTurns as turn (turn.id)}
-          <article class="turn">
+          <article class="turn" class:turn--deferred={activeTurns.length > 80}>
             <!--
               ★★ D343（使用者：气泡内顶部）：**这一轮带了哪些料**做成气泡里的**引用块**——
               像微信/Telegram 的引用回复：先"引用了什么"，再是你的原话。
@@ -4015,6 +4022,12 @@
     flex-direction: column;
     gap: var(--sp-1);
     min-width: 0;
+  }
+
+  /* 展开很多历史轮次时，屏外消息交给浏览器按需布局；短对话不受这条规则影响。 */
+  .turn--deferred {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 220px;
   }
 
   .who {

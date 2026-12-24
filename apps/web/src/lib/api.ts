@@ -1310,6 +1310,12 @@ export interface ScheduleDirectoryWatchStatus {
   state: ScheduleDirectoryWatchStatusName
   error: string | null
   updatedAt: number
+  /** 新 daemon 会说明是系统文件监听还是不可用；老 daemon 缺省。 */
+  listener?: 'filesystem' | 'none'
+  lastScanAt?: number | null
+  lastScanDurationMs?: number | null
+  pendingGroups?: number
+  stabilityRemainingMs?: number
 }
 
 export type ScheduleSource =
@@ -1370,6 +1376,8 @@ export interface ScheduleView {
   webhookUrl: string | null
   /** 仅目录来源有值；其它来源为 null。 */
   directoryWatch: ScheduleDirectoryWatchStatus | null
+  /** 已入队但仍未完成提交的事件数（旧 daemon 缺省）。 */
+  pendingEventCount?: number
   /** 触发记录（最近 N 条，新的在前；列表返回就带着，详情页直接读）。 */
   records: ScheduleRecordView[]
 }
@@ -1382,6 +1390,23 @@ export interface ScheduleRecordView {
   issueId: string | null
   status: ScheduleRecordStatus
   note: string | null
+  eventId?: string
+  eventType?: string
+  correlationKey?: string
+  trace?: ScheduleRecordTrace
+}
+
+export interface ScheduleRecordTrace {
+  source?: ScheduleSourceKind
+  receivedAt?: number
+  detectedAt?: number
+  stableAt?: number
+  stabilityWaitMs?: number
+  scanDurationMs?: number
+  listener?: 'filesystem' | 'none'
+  dedupe?: 'accepted' | 'duplicate-pending' | 'duplicate-processed'
+  attempt?: number
+  dispatchDurationMs?: number
 }
 
 export interface ScheduleCreateInput {

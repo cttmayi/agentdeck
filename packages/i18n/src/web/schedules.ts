@@ -120,6 +120,28 @@ export const schedulesText = {
   'schedules.directoryWatchCheckedAt': { zh: '最近检查 {time}', en: 'Checked {time}' },
   'schedules.directoryWatchUnavailable': { zh: '状态暂时不可用', en: 'Status unavailable' },
   'schedules.directoryWatchReason': { zh: '原因：{error}', en: 'Reason: {error}' },
+  'schedules.directoryWatchListener': { zh: '监听方式', en: 'Listener' },
+  'schedules.directoryWatchFilesystem': {
+    zh: '系统文件监听（无周期扫描）',
+    en: 'OS file watch (no periodic scan)',
+  },
+  'schedules.directoryWatchNone': { zh: '未启用实时监听', en: 'Live watch disabled' },
+  'schedules.directoryWatchScan': {
+    zh: '最近扫描 {ms} ms',
+    en: 'Last scan {ms} ms',
+  },
+  'schedules.directoryWatchPendingGroups': {
+    zh: '{n} 个组等待稳定',
+    en: '{n} groups settling',
+  },
+  'schedules.directoryWatchRemaining': {
+    zh: '剩余稳定等待 {seconds} s',
+    en: '{seconds} s stability wait remaining',
+  },
+  'schedules.directoryWatchQueue': {
+    zh: '{n} 个事件等待提交',
+    en: '{n} events waiting to dispatch',
+  },
   'schedules.webhookEventHeader': { zh: '事件类型请求头', en: 'Event type header' },
   'schedules.webhookEventHeaderHint': {
     zh: '读取事件类型；缺失时依次回退到请求体 type、action、webhook.received。',
@@ -416,6 +438,27 @@ export const schedulesText = {
   'schedules.recordSkipped': { zh: '跳过（上次仍在进行）', en: 'Skipped (previous run still going)' },
   'schedules.recordIgnored': { zh: '重复事件，已忽略', en: 'Duplicate event ignored' },
   'schedules.recordFailed': { zh: '发起失败：{note}', en: 'Failed: {note}' },
+  'schedules.traceDetected': { zh: '已检测', en: 'Detected' },
+  'schedules.traceStable': {
+    zh: '组稳定（等待 {seconds} s）',
+    en: 'Group stable ({seconds} s wait)',
+  },
+  'schedules.traceScan': { zh: '扫描 {ms} ms', en: 'Scan {ms} ms' },
+  'schedules.traceListener': { zh: '系统文件监听', en: 'OS file watch' },
+  'schedules.traceAccepted': { zh: '通过去重', en: 'Dedupe passed' },
+  'schedules.traceDuplicatePending': {
+    zh: '重复事件：仍在待处理队列',
+    en: 'Duplicate: still pending',
+  },
+  'schedules.traceDuplicateProcessed': {
+    zh: '重复事件：此前已处理',
+    en: 'Duplicate: already processed',
+  },
+  'schedules.traceAttempt': { zh: '第 {n} 次尝试', en: 'Attempt {n}' },
+  'schedules.traceDispatch': {
+    zh: '投递 {ms} ms',
+    en: 'Dispatch {ms} ms',
+  },
   'schedules.required': { zh: '必填', en: 'required' },
   'schedules.createdToast': { zh: '触发器已保存', en: 'Trigger saved' },
   'schedules.deletedToast': { zh: '触发器已删除', en: 'Trigger deleted' },

@@ -103,6 +103,7 @@ import {
   type TriggerBusyPolicy,
   type TriggerCollector,
   type TriggerSource,
+  type TriggerTrace,
 } from './schedules.ts'
 import { ensureDevDefaultTriggers } from './dev-default-triggers.ts'
 import {
@@ -3189,6 +3190,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         attempts: 0,
       }
       if (await pendingEventExists(options.dataDir, trigger.id, event.id)) {
+        await recordIgnoredTriggerEvent(
+          trigger,
+          event,
+          'duplicate-pending',
+          '同一 Webhook 投递已在待处理队列中，未重复入队',
+        )
         sendJson(res, 202, { accepted: false, duplicate: true, eventId: event.id })
         return
       }
@@ -3197,8 +3204,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         entry.checkpoint.processedEventIds.includes(event.id),
       )
       if (alreadyProcessed) {
+        await recordIgnoredTriggerEvent(
+          trigger,
+          event,
+          'duplicate-processed',
+          '同一 Webhook 投递此前已经处理，未重复触发',
+        )
         sendJson(res, 202, { accepted: false, duplicate: true, eventId: event.id })
         return
+      }
+      event.trace = {
+        source: 'webhook',
+        receivedAt: event.receivedAt,
+        dedupe: 'accepted',
       }
       await savePendingEvent(options.dataDir, trigger.id, event)
       queueMicrotask(() => void triggerSourceRef?.(trigger))
@@ -6345,6 +6363,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
     }
 
+    const triggerPendingCount = async (s: Schedule): Promise<number> => {
+      const pending = await listPendingEvents(options.dataDir, s.id)
+      return pending.events.length
+    }
+
     const sourceFromBody = (
       body: Record<string, unknown>,
       fallback: Schedule | null,
@@ -6393,7 +6416,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     if (req.method === 'GET' && path === '/api/schedules') {
-      sendJson(res, 200, { items: schedules.map(scheduleView) })
+      sendJson(res, 200, {
+        items: await Promise.all(
+          schedules.map(async (s) => ({
+            ...scheduleView(s),
+            pendingEventCount: await triggerPendingCount(s),
+          })),
+        ),
+      })
       return
     }
     // ★ 表单里「下次」行的实时预览（2026-11 v8 定型）：前端把当前 cron 发来，
@@ -6425,7 +6455,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 404, { error: '定时任务不存在', code: 'schedule_not_found' })
         return
       }
-      sendJson(res, 200, { schedule: scheduleView(s), records: s.records })
+      sendJson(res, 200, {
+        schedule: { ...scheduleView(s), pendingEventCount: await triggerPendingCount(s) },
+        records: s.records,
+      })
       return
     }
     if (req.method === 'POST' && path === '/api/schedules') {
@@ -10105,12 +10138,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   function triggerEventRecordFields(
     event: TriggerEvent | undefined,
-  ): Partial<Pick<ScheduleRecord, 'eventId' | 'eventType' | 'correlationKey'>> {
-    if (event === undefined) return {}
+    source: TriggerSource['kind'],
+    dispatchStartedAt: number,
+    attempt = 1,
+  ): Partial<Pick<ScheduleRecord, 'eventId' | 'eventType' | 'correlationKey' | 'trace'>> {
+    const trace: TriggerTrace = {
+      ...(event?.trace ?? {}),
+      source,
+      receivedAt: event?.receivedAt ?? dispatchStartedAt,
+      attempt,
+      dispatchDurationMs: Math.max(0, Date.now() - dispatchStartedAt),
+    }
+    if (event === undefined) return { trace }
     return {
       eventId: event.id,
       eventType: event.type,
       ...(event.correlationKey !== undefined ? { correlationKey: event.correlationKey } : {}),
+      trace,
     }
   }
 
@@ -10213,9 +10257,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return historicalRun?.workDir?.trim() ?? null
   }
 
-  async function fireSchedule(s: Schedule, event?: TriggerEvent): Promise<TriggerFireResult> {
+  async function fireSchedule(
+    s: Schedule,
+    event?: TriggerEvent | PendingTriggerEvent,
+  ): Promise<TriggerFireResult> {
     const now = Date.now()
     const source = sourceOf(s)
+    const attempt =
+      event !== undefined && 'attempts' in event && typeof event.attempts === 'number'
+        ? event.attempts + 1
+        : 1
+    const recordEventFields = (): Partial<
+      Pick<ScheduleRecord, 'eventId' | 'eventType' | 'correlationKey' | 'trace'>
+    > => triggerEventRecordFields(event, source.kind, now, attempt)
     const origin = triggerOriginOf(s)
     const directSchedule = source.kind === 'schedule' && source.collector === null
     const correlationKey = directSchedule
@@ -10239,7 +10293,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         issueId: previousBinding?.taskId ?? null,
         status: 'skipped',
         note: '同一任务线程的上一次运行仍在进行，本次按策略跳过',
-        ...triggerEventRecordFields(event),
+        ...recordEventFields(),
       })
       s.updatedAt = now
       await saveScheduleRuntime(options.dataDir, s)
@@ -10277,7 +10331,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           issueId: previousIssue?.id ?? null,
           status: 'failed',
           note: '无法从触发事件计算工作目录',
-          ...triggerEventRecordFields(event),
+          ...recordEventFields(),
         })
         s.updatedAt = now
         await saveScheduleRuntime(options.dataDir, s)
@@ -10321,8 +10375,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       vars,
     ).trim()
     const issueTitle = renderedTitle !== '' ? renderedTitle : fallbackTitle || s.name
-    const eventFields = triggerEventRecordFields(event)
-
     try {
       if (s.executorType === 'workflow') {
         const wf = workflowById(s.executorId)
@@ -10334,7 +10386,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             issueId: continuationIssue?.id ?? null,
             status: 'failed',
             note,
-            ...eventFields,
+            ...recordEventFields(),
           })
           s.updatedAt = now
           await saveScheduleRuntime(options.dataDir, s)
@@ -10379,7 +10431,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           issueId: issue.id,
           status: 'triggered',
           note: `${continuationIssue ? '延续' : '新建'} · 编排「${wf.name}」`,
-          ...eventFields,
+          ...recordEventFields(),
         })
         s.triggerCount += 1
         s.lastRunId = null
@@ -10401,7 +10453,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           issueId: continuationIssue?.id ?? null,
           status: 'failed',
           note,
-          ...eventFields,
+          ...recordEventFields(),
         })
         s.updatedAt = now
         await saveScheduleRuntime(options.dataDir, s)
@@ -10465,7 +10517,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         note: accepted
           ? null
           : `提交失败（${out.status}）：${extractSubmitError(out.body)}`,
-        ...eventFields,
+        ...recordEventFields(),
       })
       s.triggerCount += 1
       if (accepted) {
@@ -10492,7 +10544,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         issueId: continuationIssue?.id ?? null,
         status: 'failed',
         note,
-        ...eventFields,
+        ...recordEventFields(),
       })
       s.updatedAt = now
       await saveScheduleRuntime(options.dataDir, s)
@@ -10511,19 +10563,61 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     s: Schedule,
     event: TriggerEvent,
   ): Promise<'queued' | 'ignored'> {
-    if (
-      (await pendingEventExists(options.dataDir, s.id, event.id)) ||
-      (await eventAlreadyProcessed(s, event))
-    ) {
+    const pendingDuplicate = await pendingEventExists(options.dataDir, s.id, event.id)
+    const processedDuplicate = pendingDuplicate ? false : await eventAlreadyProcessed(s, event)
+    if (pendingDuplicate || processedDuplicate) {
+      await recordIgnoredTriggerEvent(
+        s,
+        event,
+        pendingDuplicate ? 'duplicate-pending' : 'duplicate-processed',
+        pendingDuplicate
+          ? '同一事件已在待处理队列中，未重复入队'
+          : '同一事件此前已经处理并写入检查点，未重复触发',
+      )
       return 'ignored'
     }
+    const source = sourceOf(s)
     const pending: PendingTriggerEvent = {
       ...event,
+      trace: {
+        ...(event.trace ?? {}),
+        source: source.kind,
+        receivedAt: event.receivedAt,
+        dedupe: 'accepted',
+      },
       queuedAt: Date.now(),
       attempts: 0,
     }
     await savePendingEvent(options.dataDir, s.id, pending)
     return 'queued'
+  }
+
+  async function recordIgnoredTriggerEvent(
+    s: Schedule,
+    event: TriggerEvent,
+    dedupe: 'duplicate-pending' | 'duplicate-processed',
+    note: string,
+  ): Promise<void> {
+    const now = Date.now()
+    const source = sourceOf(s)
+    pushScheduleRecord(s, {
+      triggeredAt: now,
+      runId: null,
+      issueId: null,
+      status: 'ignored',
+      note,
+      eventId: event.id,
+      eventType: event.type,
+      ...(event.correlationKey !== undefined ? { correlationKey: event.correlationKey } : {}),
+      trace: {
+        ...(event.trace ?? {}),
+        source: source.kind,
+        receivedAt: event.receivedAt,
+        dedupe,
+      },
+    })
+    s.updatedAt = now
+    await saveScheduleRuntime(options.dataDir, s)
   }
 
   async function pendingSubmissionOutcome(
@@ -10671,6 +10765,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   async function publishDirectoryDelta(s: Schedule, delta: DirectoryDelta): Promise<void> {
     const source = sourceOf(s)
     if (source.kind !== 'directory') return
+    const receivedAt = Date.now()
     const event: TriggerEvent = {
       id: stableEventId(s.id, {
         dedupeKey: `${delta.generation}:${delta.correlationKey}:${delta.revision}`,
@@ -10680,10 +10775,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }),
       sourceId: s.id,
       type: 'directory.files.stable',
-      receivedAt: Date.now(),
-      occurredAt: Date.now(),
+      receivedAt,
+      occurredAt: delta.detectedAt,
       correlationKey: delta.correlationKey,
       contentFingerprint: delta.contentFingerprint,
+      trace: {
+        source: 'directory',
+        receivedAt,
+        detectedAt: delta.detectedAt,
+        stableAt: delta.stableAt,
+        stabilityWaitMs: delta.stabilityWaitMs,
+        scanDurationMs: delta.scanDurationMs,
+        listener: delta.listener,
+      },
       payload: {
         ...directoryEventPayload(source, delta),
         stableRevision: delta.revision,

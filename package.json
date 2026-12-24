@@ -35,6 +35,7 @@
     "probe:layout": "node tools/layout-probe/run.mjs",
     "build:remote-web": "pnpm --filter @agentdeck/remote-web run build",
     "probe:remote": "node tools/remote-ui-probe/run.mjs",
+    "bench:chat": "node scripts/node-entry.mjs tools/chat-bench/src/benchmark.ts",
     "windows:smoke": "node scripts/node-entry.mjs scripts/windows-smoke.mjs"
   },
   "devDependencies": {

@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   Schedule,
   ScheduleWorkDirMode,
+  TriggerTrace,
   TriggerDirectoryGroupBy,
   TriggerSource,
   TriggerSourceKind,
@@ -22,6 +23,8 @@ export interface TriggerEvent {
   contentFingerprint?: string
   dedupeKey?: string
   payload: Record<string, unknown>
+  /** 来源过程留给触发记录诊断；不进入用户模板，避免内部字段污染事件正文。 */
+  trace?: TriggerTrace
 }
 
 export interface TriggerEventDraft {
@@ -32,6 +35,7 @@ export interface TriggerEventDraft {
   contentFingerprint?: string
   dedupeKey?: string
   payload?: Record<string, unknown>
+  trace?: TriggerTrace
 }
 
 export function sourceOf(
