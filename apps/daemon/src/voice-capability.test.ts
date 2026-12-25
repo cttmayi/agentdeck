@@ -29,7 +29,7 @@ function modelStates(overrides: Record<string, Partial<{ present: boolean; looks
     const patch = overrides[id] ?? {}
     return {
       id,
-      dir: `${asrRoot}/models/${id}`,
+      dir: join(asrRoot, 'models', id),
       present: patch.present ?? true,
       looksValid: patch.looksValid ?? true,
       bytes: patch.bytes ?? 200_000_000,

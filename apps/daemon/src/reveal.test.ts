@@ -208,11 +208,13 @@ describe('「打开」：失败要说清是哪一种', () => {
     await cleanup(dir)
   })
 
-  test('★★ 没有桌面环境（`xdg-open` 不存在）⇒ `no_opener`，而且**一句话能照做**（给出路径让人自己 cd）', async () => {
+  test('★★ 没有可用打开命令（`xdg-open` / `explorer.exe` 不存在）⇒ `no_opener`，而且**一句话能照做**', async () => {
     const dir = await makeTempDir('reveal-noopener')
     const r = await revealInFileManager({
       path: dir,
       platform: realPathPlatform,
+      // Windows 的 explorer.exe 有系统目录兜底；把兜底根也指到空处，才是真的“找不到命令”。
+      env: { SystemRoot: join(dir, 'missing-system-root') },
       spawnImpl: fakeSpawn().spawn,
       find: async () => null,
     })
@@ -233,6 +235,7 @@ describe('「打开」：失败要说清是哪一种', () => {
     const r = await revealInFileManager({
       path: dir,
       platform: realPathPlatform,
+      env: { SystemRoot: join(dir, 'missing-system-root') },
       spawnImpl: fake.spawn,
       find: async () => null,
     })

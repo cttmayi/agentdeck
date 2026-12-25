@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { modelsDirOf } from './paths.ts'
 import { ASR_MODELS, modelState, type ModelState } from './models.ts'
 import { probeSherpaModule } from './transcriber.ts'
@@ -135,7 +136,7 @@ export async function probeVoiceCapability(deps: CapabilityDeps): Promise<VoiceC
       id: spec.id,
       role: spec.role,
       label: spec.label,
-      dir: state?.dir ?? `${modelsDirOf(deps.asrRoot)}/${spec.id}`,
+      dir: state?.dir ?? join(modelsDirOf(deps.asrRoot), spec.id),
       present: state?.present ?? false,
       looksValid: state?.looksValid ?? false,
       hashOk: state?.hashOk ?? null,

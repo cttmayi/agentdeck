@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { cleanup, makeTempDir } from '../testing/tmp.ts'
 
@@ -395,15 +395,18 @@ describe('★ 分批第 57/58 批：宿主级技能禁用（skills.config）', (
  */
 describe('★ 分批第 60 批：按工作目录分 CODEX_HOME', () => {
   test('★★★ codexHomeFor：同一工作目录给同一份，不同目录给不同份，且都在根下面', () => {
-    const a1 = codexHomeFor('/data/codex-home', '/ws/issue-1')
-    const a2 = codexHomeFor('/data/codex-home', '/ws/issue-1')
-    const b = codexHomeFor('/data/codex-home', '/ws/issue-2')
+    const root = join('data', 'codex-home')
+    const workA = join('ws', 'issue-1')
+    const workB = join('ws', 'issue-2')
+    const a1 = codexHomeFor(root, workA)
+    const a2 = codexHomeFor(root, workA)
+    const b = codexHomeFor(root, workB)
     assert.equal(a1, a2, '同一目录必须复用同一份（resume 与状态都靠它稳定）')
     assert.notEqual(a1, b, '不同目录必须分开——这就是竞争被结构性消除的原因')
-    assert.ok(a1.startsWith('/data/codex-home/'), a1)
-    assert.match(a1.slice('/data/codex-home/'.length), /^[0-9a-f]{16}$/u)
+    assert.equal(dirname(a1), root, a1)
+    assert.match(basename(a1), /^[0-9a-f]{16}$/u)
     // 绝不放进工作目录本身（那里 agent 能读，会漏 auth.json 的 key）
-    assert.ok(!a1.startsWith('/ws/'), 'CODEX_HOME 不许落在工作目录里面')
+    assert.ok(!a1.startsWith(`${workA}${sep}`), 'CODEX_HOME 不许落在工作目录里面')
   })
 
   test('★★★ 两条并行的 run（不同工作目录）各自有信任段，互不覆盖', async () => {
@@ -425,10 +428,12 @@ describe('★ 分批第 60 批：按工作目录分 CODEX_HOME', () => {
 
     const one = await readFile(join(home1, 'config.toml'), 'utf8')
     const two = await readFile(join(home2, 'config.toml'), 'utf8')
-    assert.ok(one.includes(ws1), '第一份里要有它自己的信任段')
-    assert.ok(!one.includes(ws2), '第一份里不许出现别人的目录（这正是全局一份时的 bug）')
-    assert.ok(two.includes(ws2))
-    assert.ok(!two.includes(ws1))
+    const tomlWs1 = ws1.replace(/\\/g, '\\\\')
+    const tomlWs2 = ws2.replace(/\\/g, '\\\\')
+    assert.ok(one.includes(tomlWs1), '第一份里要有它自己的信任段')
+    assert.ok(!one.includes(tomlWs2), '第一份里不许出现别人的目录（这正是全局一份时的 bug）')
+    assert.ok(two.includes(tomlWs2))
+    assert.ok(!two.includes(tomlWs1))
   })
 
   test('★★ pruneCodexHomes：只清自己命名的目录、保留最近 N 份、当前这份永不删', async () => {

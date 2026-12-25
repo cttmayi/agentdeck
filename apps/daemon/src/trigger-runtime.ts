@@ -201,8 +201,9 @@ export async function listPendingEvents(
   const errors: string[] = []
   for (const name of names) {
     if (!name.endsWith('.json')) continue
+    const path = join(pendingEventsDir(dir, triggerId), name)
     try {
-      const raw = await readJsonOrNull<unknown>(join(pendingEventsDir(dir, triggerId), name))
+      const raw = JSON.parse(await readFile(path, 'utf8')) as unknown
       if (
         raw === null ||
         typeof raw !== 'object' ||
@@ -215,6 +216,7 @@ export async function listPendingEvents(
       }
       events.push(raw as PendingTriggerEvent)
     } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
       errors.push(`${name} 读不出来：${String(error)}`)
     }
   }

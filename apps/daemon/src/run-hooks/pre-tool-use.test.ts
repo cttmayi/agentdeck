@@ -239,7 +239,10 @@ test('★★★ 分批第 76 批：hook 写进**受管配置目录**，不再写
       assert.ok(entry.matcher.includes(tool), `matcher 要含 ${tool}`)
     }
     assert.equal(entry.hooks[0]!.type, 'command')
-    assert.ok(entry.hooks[0]!.command.includes(MANAGED_HOOK_SCRIPT_REL), '命令指向受管目录里的脚本')
+    assert.ok(
+      entry.hooks[0]!.command.includes(JSON.stringify(hook.scriptPath)),
+      '命令指向受管目录里的脚本',
+    )
     assert.ok(entry.hooks[0]!.timeout > 0)
   } finally {
     await cleanup(configDir)
