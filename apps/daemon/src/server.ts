@@ -341,6 +341,7 @@ import { handleGuideRoutes } from './guide-routes.ts'
 import { probeGit } from './environment.ts'
 import { collectHealthReport } from './health-report.ts'
 import { handleHealthRoutes } from './health-routes.ts'
+import { handleVoiceRoutes } from './voice-routes.ts'
 import {
   createAppUpdateManager,
   type AppUpdateManager,
@@ -3725,145 +3726,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       })
     ) return
 
-    /**
-     * ══════════════════════════════════════════════════════════════════
-     * ★ 分批第 277 批：离线口述（语音）的路由
-     * ══════════════════════════════════════════════════════════════════
-     *
-     * 三条纪律，与这一块的其他接口刻意不同：
-     *
-     * ① **这里没有任何写库的路由**：`POST /api/voice/sessions/{id}/stop` 只把音频变成
-     *    文本，**不写 store、不建 run、不碰 skill、不建链接**。使用者定的是"保存与
-     *    链接由上层 SKILL 控制"——在代码里就是"这一块不认识 store"。
-     * ② **识别结果只回给调用方**，谁都不会替它发送：页面拿到 `text` 之后是回填输入框
-     *    还是发给某人，是上层的事（`outputMode` 也在上层）。
-     * ③ **音频不落盘**：帧只活在会话对象的内存里，结束就丢。没有"临时 wav"这种
-     *    中间文件——那种文件一旦有了，就会有人去读它、忘记删它。
-     */
-    if (path === '/api/voice/capability' && req.method === 'GET') {
-      try {
-        sendJson(res, 200, await voice.capability())
-      } catch (err) {
-        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
-      }
-      return
-    }
-
-    if (path === '/api/voice/settings') {
-      if (req.method === 'GET') {
-        sendJson(res, 200, await voice.settings())
-        return
-      }
-      if (req.method === 'PATCH') {
-        sendJson(res, 200, await voice.updateSettings(await readJsonBody(req)))
-        return
-      }
-    }
-
-    /**
-     * 两个模型包各自在本地的状态。
-     *
-     * ★ 为什么单独一条（而不是塞进 capability）：设置页要**列出两个包**（各自多大、
-     *   在不在、目录在哪），而 capability 只回答"整条链能不能用"。两件事分开，界面
-     *   才不必为了画一行"缺哪个包"去猜。
-     *
-     * ⚠️ 换引擎之后**没有 `current` / `default`** 了：不再让使用者选档（流式出预览、
-     *   离线出定稿，两个都必须有）。旧接口那两个字段随之删掉——留着就是死字段。
-     */
-    if (path === '/api/voice/models' && req.method === 'GET') {
-      sendJson(res, 200, { models: await voice.modelCatalog() })
-      return
-    }
-
-    /**
-     * 下载进度（分批第 282 批）。
-     *
-     * ★ 轮询而不是 SSE：一次下载最多几十秒，而这条要跨过"页面刚打开"与"刚点下载"
-     *   两种时刻——轮询不怕丢首帧，也不给 daemon 多条长连接。
-     */
-    if (path === '/api/voice/models/progress' && req.method === 'GET') {
-      sendJson(res, 200, { progress: voice.modelDownloadProgress() })
-      return
-    }
-
-    /**
-     * 下载两个模型包（首次使用那一次）。
-     *
-     * ⚠️ 请求体**不再有 `model`**：两个包都要（见 `/api/voice/models` 那段）。一次请求
-     *   把两个都备齐，界面只需一个"下载"按钮。
-     * ⚠️ 返回数组（每个包一条），因为进度与来源要**分包**说清：一个包走代理下成了、
-     *   另一个回落官方，使用者才知道下次该改哪个镜像。
-     */
-    if (path === '/api/voice/models/ensure' && req.method === 'POST') {
-      try {
-        const results = await voice.ensureModels()
-        sendJson(res, 200, {
-          models: results.map((result) => ({
-            modelId: result.modelId,
-            dir: result.dir,
-            bytes: result.bytes,
-            downloaded: result.downloaded,
-            hashOk: result.hashOk,
-            // 用的是哪条上游（回退到镜像时界面要说出来，别让人以为下的是官方的）
-            ...(result.source === undefined ? {} : { source: result.source }),
-          })),
-        })
-      } catch (err) {
-        // 下载失败是**使用者能修的问题**（换镜像 / 网络），不是 500
-        sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) })
-      }
-      return
-    }
-
-    if (path === '/api/voice/sessions' && req.method === 'POST') {
-      try {
-        /**
-         * ⚠️ 请求体**不再有 `context.conversationId`**（286 批那个字段随 `initialPrompt`
-         *   一起退场：引擎不接受提示词，抽出来的词无处可去，见 `voice/vocab.ts` 文件头）。
-         *   页面仍旧只关心"开一次录音"。
-         */
-        sendJson(res, 201, await voice.startSession())
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        // 已经在录 ⇒ 409：这是"状态冲突"，不是参数错
-        sendJson(res, message.includes('已经有一次录音') ? 409 : 400, { error: message })
-      }
-      return
-    }
-
-    const voiceSessionMatch = /^\/api\/voice\/sessions\/([^/]+)(\/(stop|cancel))?$/.exec(path)
-    if (voiceSessionMatch !== null) {
-      const sessionId = decodeURIComponent(voiceSessionMatch[1] as string)
-      const action = voiceSessionMatch[3]
-      if (action === undefined && req.method === 'GET') {
-        const snapshot = voice.getSession(sessionId)
-        if (snapshot === null) {
-          sendJson(res, 404, { error: `没有这个录音会话（${sessionId}）——它可能已经过期了` })
-          return
-        }
-        sendJson(res, 200, snapshot)
-        return
-      }
-      if (action === 'stop' && req.method === 'POST') {
-        const snapshot = await voice.stopSession(sessionId)
-        if (snapshot === null) {
-          sendJson(res, 404, { error: `没有这个录音会话（${sessionId}）` })
-          return
-        }
-        // 202：转写在后台跑，页面接着轮询同一个 id 就会看到 done
-        sendJson(res, 202, snapshot)
-        return
-      }
-      if (action === 'cancel' && req.method === 'POST') {
-        const snapshot = voice.cancelSession(sessionId)
-        if (snapshot === null) {
-          sendJson(res, 404, { error: `没有这个录音会话（${sessionId}）` })
-          return
-        }
-        sendJson(res, 200, snapshot)
-        return
-      }
-    }
+    if (await handleVoiceRoutes({ req, res, path, voice })) return
 
     // ── agents / issues（M0 看板需要的最小 CRUD）──
     if (req.method === 'GET' && path === '/api/agents') {
