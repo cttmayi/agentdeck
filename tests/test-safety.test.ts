@@ -225,8 +225,14 @@ describe('★ Windows 起进程：verbatim 旗标只有一个出口（spawnPlanF
       reason: '起的是 `process.execPath`（node 自己）',
     },
     {
-      file: join('daemon', 'src', 'server.ts'),
+      file: join('daemon', 'src', 'environment.ts'),
       reason: '`probeGit`（D525）：只跑一次 `git --version` 探测 git 装没装（系统工具、无网络、2 秒超时）',
+    },
+    {
+      file: join('daemon', 'src', 'server.ts'),
+      reason:
+        '命令型触发器按配置的 argv 直接执行采集器（`shell: false`、不拼 shell 命令）；' +
+        '采集器需要拿到原始 stdout/stderr 与超时终止',
     },
     {
       file: join('daemon', 'src', 'app-update.ts'),
