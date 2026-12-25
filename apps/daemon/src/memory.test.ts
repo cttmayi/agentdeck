@@ -522,6 +522,7 @@ describe('记忆接口（HTTP 层）', () => {
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -739,6 +740,7 @@ describe('「整理成记忆」：真的分析整段对话（分批第 243 批�
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     const terminalState: string[] = []
     try {
@@ -1005,6 +1007,7 @@ describe('「整理成记忆」：真的分析整段对话（分批第 243 批�
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const waitFor = async (check: () => Promise<boolean>, what: string): Promise<void> => {
@@ -1294,6 +1297,7 @@ describe('记忆总开关：关掉之后**不带入**第一句话（分批第 24
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1403,6 +1407,7 @@ describe('记忆：真的进了第一句话（端到端）', () => {
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1497,6 +1502,7 @@ describe('来源原话：记下来、按它查重（分批第 252 批）', () =>
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1554,6 +1560,7 @@ describe('忘掉 / 合并：`forget` 与多条 `replaces`（分批第 260 批）
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1681,6 +1688,7 @@ describe('替换：`replaces` = 旧记忆的新版（分批第 251 批）', () =
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1752,6 +1760,7 @@ describe('重复：整理两次 / 手工重复提交（分批第 250 批）', ()
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1823,6 +1832,7 @@ describe('记忆总开关：关掉之后写不进去、但删得掉', () => {
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {
@@ -1944,6 +1954,7 @@ describe('记忆总开关：关掉之后写不进去、但删得掉', () => {
         },
       } as never,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const created = await fetch(`${d.url}/api/agents`, {

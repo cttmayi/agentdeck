@@ -49,6 +49,7 @@ describe('app update HTTP boundary', () => {
       backend,
       installVendorSkills: false,
       onWarn: () => {},
+      onInfo: () => {},
     })
     try {
       const identity = await call<{ capabilities: string[] }>(daemon.url, '/api/identity')
@@ -71,6 +72,7 @@ describe('app update HTTP boundary', () => {
       backend,
       installVendorSkills: false,
       onWarn: () => {},
+      onInfo: () => {},
       appUpdate: {
         currentVersion: '0.8.0',
         mode: 'development',
@@ -119,6 +121,7 @@ describe('app update HTTP boundary', () => {
       backend,
       installVendorSkills: false,
       onWarn: () => {},
+      onInfo: () => {},
       appUpdate: {
         currentVersion: '0.8.0',
         mode: 'installed',

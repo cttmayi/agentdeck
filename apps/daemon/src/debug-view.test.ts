@@ -38,6 +38,7 @@ async function identityOf(options: { debug?: boolean }): Promise<{ debug?: boole
     backend: fixtureBackend,
     ...(options.debug ? { debug: true } : {}),
     onWarn: () => {},
+    onInfo: () => {},
   })
   try {
     return (await (await fetch(`${d.url}/api/identity`)).json()) as { debug?: boolean }

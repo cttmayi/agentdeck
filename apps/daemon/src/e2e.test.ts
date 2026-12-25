@@ -2134,10 +2134,10 @@ class ChattyStderrBackend implements AgentBackend {
  * 开头的行（命令行）与结尾的行（退出码）之间隔着整个执行过程。
  * 断言结尾的行就必须等到它真的出现。
  */
-async function waitForText(runId: string, pattern: RegExp): Promise<string> {
+async function waitForText(runId: string, pattern: RegExp, baseUrl: string = daemon.url): Promise<string> {
   for (let i = 0; i < 400; i += 1) {
     const out = (await (
-      await fetch(`${daemon.url}/api/runs/${runId}/messages`)
+      await fetch(`${baseUrl}/api/runs/${runId}/messages`)
     ).json()) as { messages: Array<{ content: string }> }
     const text = out.messages.map((m) => m.content).join('\n')
     if (pattern.test(text)) return text
@@ -2709,11 +2709,8 @@ describe('★ 日志要说清沙箱**到底开没开**', () => {
           limits: { maxTurns: null, timeoutMs: null },
         }),
       })
-      await new Promise((r) => setTimeout(r, 300))
-      const out = (await (
-        await fetch(`${d.url}/api/runs/${runId}/messages`)
-      ).json()) as { messages: Array<{ content: string }> }
-      const text = out.messages.map((m) => m.content).join('\n')
+      await waitForText(runId, /命令行：/, d.url)
+      const text = await waitForText(runId, /沙箱：/, d.url)
 
       // 假后端不真的走沙箱，所以这里只验证**管道**：命令行与沙箱状态
       // 都被如实上报到了日志里（真包装由 agent-core 的沙箱测试覆盖）。
