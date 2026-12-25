@@ -3,6 +3,14 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.10] - 2026-12-26
+
+**验证**：`pnpm run check + build:web` 全绿（**3208** 条测试，0 失败）。
+
+- fix: include target path when no file manager opener exists
+- fix: unblock remaining Windows checks
+- fix: stabilize Windows release checks
+
 ## [0.9.9] - 2026-12-25
 
 **验证**：`pnpm run check + build:web` 全绿（**3207** 条测试，0 失败）。
