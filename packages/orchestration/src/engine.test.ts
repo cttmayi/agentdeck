@@ -372,15 +372,34 @@ test('★ 结果按输入顺序放回（不是完成顺序）——`runWithLimit
    * 为什么要单独量：`const [甲, 乙] = await parallel(...)` 靠的就是"按输入顺序"，
    * 而编排跑完之后从外面看不到那份 `Reply[]`（`executeWorkflow` 只回 run）。
    * 第一版在 `parallel` 那条用例里读 `run.result` —— 那个字段不存在，断言恒成立（假绿）。
-   */
+  */
   const { runWithLimit } = await import('./primitives.ts')
   const order: string[] = []
-  const out = await runWithLimit([3, 1, 2], 3, async (n) => {
-    // 数字越大等越久 ⇒ 完成顺序是 1,2,3，而结果必须仍是 [3,1,2]
-    await new Promise((r) => setTimeout(r, n * 4))
+  const gates = new Map<number, Promise<void>>()
+  const started = new Map<number, Promise<void>>()
+  const finished = new Map<number, Promise<void>>()
+  const release = new Map<number, () => void>()
+  const start = new Map<number, () => void>()
+  const finish = new Map<number, () => void>()
+  for (const n of [3, 1, 2]) {
+    gates.set(n, new Promise((resolve) => release.set(n, resolve)))
+    started.set(n, new Promise((resolve) => start.set(n, resolve)))
+    finished.set(n, new Promise((resolve) => finish.set(n, resolve)))
+  }
+  const pending = runWithLimit([3, 1, 2], 3, async (n) => {
+    start.get(n)?.()
+    await gates.get(n)
     order.push(String(n))
+    finish.get(n)?.()
     return `done-${n}`
   })
+  await Promise.all(started.values())
+  // 一只一只放行：完成顺序被确定性钉成 1,2,3，而结果仍须是输入顺序 [3,1,2]。
+  for (const n of [1, 2, 3]) {
+    release.get(n)?.()
+    await finished.get(n)
+  }
+  const out = await pending
   assert.deepEqual(out, ['done-3', 'done-1', 'done-2'], '结果按输入顺序放回')
   assert.deepEqual(order, ['1', '2', '3'], '（对照）完成顺序确实被打乱了，这条判据才有意义')
   // limit 不生效时会把所有都放出去，所以还要量一次上限
