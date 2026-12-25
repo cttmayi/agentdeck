@@ -149,11 +149,16 @@ export class AppendHandle {
     return this.#handle
   }
 
-  /** 追加一个换行结尾的记录。写入是串行的——由调用方的锁保证。 */
-  async appendLine(line: string): Promise<void> {
+  /** 追加一个换行结尾的记录，返回实际写入的字节数。 */
+  async appendLine(line: string): Promise<number> {
     const handle = await this.#open()
-    await handle.write(`${line}\n`)
+    const result = await handle.write(`${line}\n`)
     if (this.#fsync) await handle.sync()
+    return result.bytesWritten
+  }
+
+  async sync(): Promise<void> {
+    if (this.#handle) await this.#handle.sync()
   }
 
   async close(): Promise<void> {

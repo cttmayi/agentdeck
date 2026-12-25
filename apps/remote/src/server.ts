@@ -592,19 +592,30 @@ export class RemoteService {
 
   async ingest(accountId: string, records: IngestRecord[]): Promise<{ accepted: number }> {
     await this.#load()
+    const existing = new Set(
+      this.#records
+        .filter((record) => record.accountId === accountId)
+        .map((record) => `${record.kind}\u0000${record.digest}`),
+    )
+    let accepted = 0
     for (const r of records) {
-      this.#records.push({
+      const record: IngestRecord = {
         ...r,
         accountId,
         digest: r.digest || digestOf({ kind: r.kind, at: r.occurredAt }),
         occurredAt: r.occurredAt || this.#now().toISOString(),
-      })
+      }
+      const key = `${record.kind}\u0000${record.digest}`
+      if (existing.has(key)) continue
+      existing.add(key)
+      this.#records.push(record)
+      accepted += 1
     }
     const tail = this.#records.slice(-5000)
     this.#records.length = 0
     this.#records.push(...tail)
     await this.#persist()
-    return { accepted: records.length }
+    return { accepted }
   }
 
   async stats(accountId: string): Promise<Record<string, unknown>> {

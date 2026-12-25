@@ -36,7 +36,7 @@
   import { t, tx } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
   import { readApi, type Workflow, type WorkflowTemplate } from '../lib/api.ts'
-  import { agents } from '../lib/stores.ts'
+  import { agents, loadAgents } from '../lib/stores.ts'
   import {
     deleteWorkflow,
     loadWorkflows,
@@ -114,13 +114,16 @@
 
   // 模板清单（「从模板」入口的数据源）
   let templates: WorkflowTemplate[] = []
-  onMount(async () => {
-    try {
-      templates =
-        (await readApi<{ items: WorkflowTemplate[] }>('/api/workflows/templates')).items ?? []
-    } catch {
-      // 拿不到模板不炸：新建时留空代码手写即可
-    }
+  onMount(() => {
+    void Promise.all([loadWorkflows(), loadWorkflowRuns(), loadAgents()])
+    void (async () => {
+      try {
+        templates =
+          (await readApi<{ items: WorkflowTemplate[] }>('/api/workflows/templates')).items ?? []
+      } catch {
+        // 拿不到模板不炸：新建时留空代码手写即可
+      }
+    })()
   })
 
   let selectedId: string | null = null

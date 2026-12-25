@@ -10,7 +10,7 @@
    *    `nodeVersion` / `workDir` 等新键 ⇒ 对应行隐藏（见 `api.ts` 的注释）。
    *   安全边界是静态产品文案（提炼自根 README「安全边界」，原文是必读）。
    */
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { identity, loadIdentity, syncStatus } from '../lib/stores.ts'
   import { t, tx } from '../lib/i18n.ts'
   import type { RuntimeView } from '../lib/api.ts'
@@ -32,6 +32,10 @@
     type SystemHealthReport,
   } from '../lib/system-health.ts'
   import GuideReader from '../components/GuideReader.svelte'
+
+  onMount(() => {
+    void loadIdentity()
+  })
 
   /** CLI 一行：命令 + 版本 + 可用性徽标（罗列侦测到的，不强调"当前"）。 */
   function cliLine(rt: RuntimeView): { cmd: string; version: string | null; state: string; ok: boolean } {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import {
     agents,
     agentsState,
@@ -210,6 +210,10 @@ import ListRow from '../components/ListRow.svelte'
    *    与普通代码不同——svelte-check 会如实报出来，tsc 根本看不到这些行。
    */
   $: envIssues = $identity?.environment?.issues ?? []
+
+  onMount(() => {
+    void Promise.all([loadAgents(), loadIdentity()])
+  })
 
   function refresh(): void {
     void Promise.all([loadAgents(), loadIdentity()])

@@ -1,5 +1,5 @@
 import { renderText, webText } from '@agentdeck/i18n'
-import { isLoggedIn, remote } from './remote.ts'
+import { getRemoteUrl, getToken, isLoggedIn, remote } from './remote.ts'
 import { api } from './api.ts'
 import { currentLocale } from './locale.ts'
 
@@ -17,7 +17,10 @@ import { currentLocale } from './locale.ts'
  */
 
 const QUEUE_KEY = 'agentdeck.report-queue'
+const SENT_KEY = 'agentdeck.report-sent'
 const QUEUE_LIMIT = 500
+const SENT_LIMIT = 5_000
+const REPORT_BATCH_SIZE = 500
 
 export const DEFAULT_POLL_INTERVAL_MS = 60_000
 export const MIN_POLL_INTERVAL_MS = 10_000
@@ -86,11 +89,92 @@ export function readQueue(): unknown[] {
   }
 }
 
+function digestText(text: string): string {
+  let digest = 5381
+  for (let index = 0; index < text.length; index += 1) {
+    digest = ((digest << 5) + digest + text.charCodeAt(index)) >>> 0
+  }
+  return digest.toString(16)
+}
+
+function recordKey(record: unknown): string {
+  if (record !== null && typeof record === 'object' && !Array.isArray(record)) {
+    const value = record as Record<string, unknown>
+    const digest = value['digest']
+    if (typeof digest === 'string' && digest !== '') {
+      const kind = typeof value['kind'] === 'string' ? value['kind'] : ''
+      return `digest:${kind}:${digest}`
+    }
+  }
+  try {
+    return `json:${JSON.stringify(record)}`
+  } catch {
+    return `value:${String(record)}`
+  }
+}
+
+function uniqueRecords(records: readonly unknown[]): unknown[] {
+  const byKey = new Map<string, unknown>()
+  for (const record of records) {
+    const key = recordKey(record)
+    if (byKey.has(key)) byKey.delete(key)
+    byKey.set(key, record)
+  }
+  return [...byKey.values()]
+}
+
+function writeQueue(records: readonly unknown[]): void {
+  const queue = records.slice(-QUEUE_LIMIT)
+  if (queue.length === 0) localStorage.removeItem(QUEUE_KEY)
+  else localStorage.setItem(QUEUE_KEY, JSON.stringify(queue))
+}
+
+function currentSyncScope(): string {
+  return `v1:${digestText(`${getRemoteUrl()}\n${getToken()}`)}`
+}
+
+function readSentKeys(): string[] {
+  try {
+    const raw = localStorage.getItem(SENT_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as { scope?: unknown; keys?: unknown }
+    if (
+      parsed.scope !== currentSyncScope() ||
+      !Array.isArray(parsed.keys) ||
+      parsed.keys.some((key) => typeof key !== 'string')
+    ) {
+      return []
+    }
+    return parsed.keys as string[]
+  } catch {
+    return []
+  }
+}
+
+function rememberSent(records: readonly unknown[]): void {
+  const byKey = new Map<string, string>()
+  for (const key of readSentKeys()) {
+    if (byKey.has(key)) byKey.delete(key)
+    byKey.set(key, key)
+  }
+  for (const record of records) {
+    const key = recordKey(record)
+    if (byKey.has(key)) byKey.delete(key)
+    byKey.set(key, key)
+  }
+  localStorage.setItem(
+    SENT_KEY,
+    JSON.stringify({
+      scope: currentSyncScope(),
+      keys: [...byKey.values()].slice(-SENT_LIMIT),
+    }),
+  )
+}
+
 export function enqueue(records: unknown[]): number {
-  const queue = [...readQueue(), ...records]
-  const trimmed = queue.slice(-QUEUE_LIMIT)
-  localStorage.setItem(QUEUE_KEY, JSON.stringify(trimmed))
-  return trimmed.length
+  const queue = uniqueRecords([...readQueue(), ...records]).slice(-QUEUE_LIMIT)
+  writeQueue(queue)
+  return queue.length
 }
 
 export function clearQueue(): void {
@@ -108,21 +192,16 @@ export function collectRecords(
   issues: Array<{ id: string; status: string; updatedAt?: number }>,
   runs: Array<{ runId: string; status: string; queuedAt?: number }>,
 ): Array<Record<string, unknown>> {
-  const digest = (text: string): string => {
-    let h = 5381
-    for (let i = 0; i < text.length; i += 1) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0
-    return `djb2:${h.toString(16)}`
-  }
   return [
     ...runs.map((r) => ({
       kind: 'run',
-      digest: digest(`${r.runId}:${r.status}`),
+      digest: `djb2:${digestText(`${r.runId}:${r.status}`)}`,
       conclusion: r.status,
       occurredAt: new Date(r.queuedAt ?? Date.now()).toISOString(),
     })),
     ...issues.map((i) => ({
       kind: 'action',
-      digest: digest(`${i.id}:${i.status}`),
+      digest: `djb2:${digestText(`${i.id}:${i.status}`)}`,
       actionType: `issue.${i.status}`,
       occurredAt: new Date(i.updatedAt ?? Date.now()).toISOString(),
     })),
@@ -173,17 +252,29 @@ export async function runSyncCycle(options: {
   const settings = readSyncSettings(options.settings)
 
   if (settings.reportingEnabled) {
+    const sent = new Set(readSentKeys())
+    const pending = uniqueRecords([...readQueue(), ...(options.records ?? [])]).filter(
+      (record) => !sent.has(recordKey(record)),
+    )
+    let nextIndex = 0
+    let reported = 0
     try {
-      const payload = [...readQueue(), ...(options.records ?? [])]
-      if (payload.length > 0) {
-        await remote.ingestRecords(payload)
-        clearQueue()
-        status.reported = payload.length
-        status.queued = 0
+      while (nextIndex < pending.length) {
+        const batch = pending.slice(nextIndex, nextIndex + REPORT_BATCH_SIZE)
+        await remote.ingestRecords(batch)
+        rememberSent(batch)
+        reported += batch.length
+        nextIndex += batch.length
       }
+      writeQueue([])
+      status.reported = reported
+      status.queued = 0
     } catch (err) {
       // ★ 失败就暂存：不暂存的话，"远端抖了一下"等于那段时间的记录永久丢失
-      status.queued = enqueue(options.records ?? [])
+      const unsent = pending.slice(nextIndex)
+      writeQueue(unsent)
+      status.reported = reported
+      status.queued = Math.min(unsent.length, QUEUE_LIMIT)
       // 这句会显示在设置抽屉与侧栏（`syncStatus.error`），所以要跟着界面语言走
       status.error = renderText(webText, 'err.reportFailed', currentLocale(), {
         count: status.queued,

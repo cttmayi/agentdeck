@@ -1,16 +1,17 @@
-# Windows 兼容性：现状、缺口与修法（2026-10 审计）
+# Windows 兼容性：现状、缺口与修法（2026-10 审计；2026-12 状态更新）
 
 > 👤 **给开发者看的一份平台审计**。使用者的安装说明在仓库根 [`../../README.md`](../../README.md)。
 > 这份文件回答一件事：**在 Windows 上这个项目能不能跑、跑起来会缺什么、要改哪里。**
 >
-> ⚠️ **先说口径**：这份报告是**读代码 + 在这台 macOS 上做的可移植性实测**得出的，
-> **没有在真 Windows 上跑过**（这台机器没有 Windows，也没有可用的 Windows 容器/虚拟机）。
-> 每条都标了 `[量到]`（我实际跑出来/打印出来的）或 `[判断]`（读代码推出来的，需要真机确认）。
-> 最后一节「没量到的」把边界说清楚了——不要把它当成"已经在 Windows 上验过"。
+> ⚠️ **口径**：正文保留了 2026-10 首次审计时的 `[量到]` / `[判断]` 标记，用来看每条结论当时怎么得来。
+> **当前验证状态**看下面「现在的状态」与「当前验证入口」：仓库已经有 `windows-latest` 的持续集成，
+> Node 22 / 24 矩阵跑完整 `pnpm run check`，另有 `windows:smoke` 在真 Windows runner 上启动 daemon，
+> 覆盖目录列举、真实递归监听和 Explorer 命令约束。CI 是否通过以对应 GitHub Actions run 为准。
+> 用户本机安装的 agent CLI、Explorer 窗口是否肉眼弹出、最长路径和真实硬件输入仍不属于自动覆盖。
 
 ---
 
-## 现在的状态（2026-10，A / B / D 三级已修完）
+## 现在的状态（2026-12，A / B / D 三级已修完）
 
 | 部分 | 状态 |
 |---|---|
@@ -21,25 +22,31 @@
 | 跑测试 | **已修**（A3）：假 CLI 的包装在 Windows 上是 npm 垫片形状的 `.cmd`，那 61 条不再会红 |
 | 起的命令（`pnpm run daemon` 等） | **已修**（B1）：入口前面有一层 `.mjs` 版本守卫，Node 不够时给的是一句能照做的话，不是 `ERR_UNKNOWN_FILE_EXTENSION` |
 | 布局探针 | **已修**（D）：Windows 上也找得到浏览器（含 Edge 兜底），收尾用 `taskkill /T /F` |
-| ✅ **真机上量过一次** | **量过了（2026-10-26，使用者自己的 Windows 机器）**：量到的是 **A4**（`.cmd`/`.bat` 起不来的那一格，见下）。其余 `[判断]` 项仍需在真机上逐条确认——见「没量到的」 |
+| 自动验证 | GitHub Actions 在 `windows-latest` 上用 Node 22.17 / 24 跑 `pnpm run check`；单独的 `windows-smoke` 在真 Windows runner 上启动 daemon，验证带空格与 `&` 的目录、真实目录监听和 `explorer.exe` 参数 |
+| 用户真机 | 2026-10-26 已由使用者在自己的 Windows 机器上量到 A4；本机 agent CLI、凭据和肉眼可见的 Explorer 弹窗仍需在用户环境里做最后验收 |
 
 > **一句话**：审计当时"会拦住真跑任务"的三条（A 级）与"能跑但会误导人"的八条（B 级）
-> 都已经改完，改动随四份提交进库；**剩下的唯一一件事是在真 Windows 上跑一遍**，
-> 把那几条 `[判断]` 变成 `[量到]`。哪几条还只是判断，见本文最后的「没量到的」。
+> 都已经改完；后续又补上了 Windows CI 矩阵与真实 OS 冒烟。自动门禁覆盖可复现的进程、文件与目录行为，
+> 用户机器上的 CLI 安装、认证、图形界面和长路径仍按本文最后「没量到的」做手工确认。
 
 ---
 
-## 下一步（新对话从这里接）
+## 当前验证入口
 
-只剩一件事：**在一台真 Windows 上验一次**。按这个顺序做，出问题时下面有定位办法。
+自动门禁已经落在 `.github/workflows/check.yml`：
+
+- `check (windows-latest · node 22.17 / 24)`：构建 Web 并跑完整 `pnpm run check`；
+- `windows real OS smoke (windows · node 24)`：运行 `pnpm run windows:smoke`，真起 daemon，验目录列举、递归监听与 Explorer 命令参数。
+
+需要在用户自己的 Windows 环境复现问题时，再按下面做手工定位：
 
 ```powershell
-# ① 拿代码（这台开发机连不上 github.com，所以是自包含 bundle；见「最小验收清单」）
-git clone /path/to/agentdeck-all.bundle agentdeck ; cd agentdeck
+# ① 拿代码
+git clone <repository-url> agentdeck ; cd agentdeck
 pnpm install ; pnpm run build:web
 
-# ② 一次跑完最省事的一步：它同时验 A1 与 A3（真起进程、比对进程实际收到的 argv）
-pnpm run test                        # 期望 1855/0
+# ② 跑本机完整门禁
+pnpm run check
 
 # ③ 再验"真跑一条任务"（界面上建一条，让它跑一次）
 pnpm run daemon
@@ -108,7 +115,7 @@ pnpm run cli --doctor codex
 | **D** | 探针在 Windows 上也找得到浏览器（Chrome 三个常见位置 + **Edge** 兜底），收尾用 `taskkill /T /F` 而不是 `pkill`（Chrome 的子进程杀掉父进程后还活着、还占着 profile） | `tools/layout-probe/run.mjs` |
 | **B10** | 入口判据从"比 basename"改成"比**完整文件 URL**"（`pathToFileURL(argv1).href === import.meta.url`）——daemon 与同步工具的 `main()` 才真的会被调用。旧判据（`import.meta.url.endsWith(argv1.split('/').pop())`）在 Windows 上**永远 false**（`argv[1]` 是反斜杠，`split('/')` 切不开）⇒ **daemon 静默不启动**（终端里只剩版本守卫那行提示，什么都不发生） | `apps/daemon/src/cli.ts`、`tools/skill-catalog-sync/src/cli.ts` 的 `isDirectInvocation()` + 判据 |
 
-⚠️ **这些改动没有在真 Windows 上跑过**（本机是 macOS）。哪些是量到的、哪些还只是判断：
+⚠️ **首批改动提交时还没跑过真 Windows**（当时开发机是 macOS）；后来已补上 CI 与真实 OS 冒烟。当时哪些是量到的、哪些还只是判断：
 
 - **量到**：垫片解析与平台判断（21 条判据，夹具是**逐字抄的真 npm 垫片**）、假 CLI 包装的两种形状
   （含"我们的解析器认得出我们造的包装"这条往返）、候选扩展名（拿 Windows 默认 PATHEXT 当输入）、
@@ -562,7 +569,7 @@ pnpm run probe:layout -- --dry-run 2>$null | Select-String -Pattern 'chrome'
 
 ## 没量到的（诚实清单）
 
-1. **真 Windows 上的一次完整跑通**——这份报告里所有 `[判断]` 都没有真机证据。
+1. **用户环境中的一次完整跑通**——CI 已覆盖自动门禁和受控的 Windows 冒烟，但没有替用户安装并认证真实 agent CLI，也没有替人确认 Explorer 窗口肉眼可见。
 2. **`.cmd` 垫片能否原样转发参数**（中文、空格）：A1 已经选了"解开垫片"这条路（参数不经 shell），
    所以这条已经**在我们这侧**绕开了；真机上要量的是"解开之后 exec 得起来吗"。
    仓库里现成的手段：`FAKE_ARGV_ECHO_FILE` 会把进程**实际收到**的 argv 落盘 ⇒
@@ -571,7 +578,7 @@ pnpm run probe:layout -- --dry-run 2>$null | Select-String -Pattern 'chrome'
 4. **Defender / 索引器对 `rename` 的干扰面**（B6 的频率，是"偶发"还是"经常"）。
 5. **长路径（MAX_PATH 260）**：工作目录默认在 `%USERPROFILE%\agentdeck-workspace\…`，够短；
    但技能与工具物化会再往下几层（`.claude/skills/<slug>/templates/…`）。没量过临界点。
-6. **探针在 Windows 上的可行性**（Chrome 路径、`taskkill`、`ffmpeg` 的 PATH）。
+6. **完整布局探针在 Windows 上的可行性**（Chrome 路径、`taskkill`、`ffmpeg` 的 PATH；稳定门禁只跑核心冒烟与 Windows 环境冒烟）。
 ### 12.96 Windows：`.cmd` 被当成一条带引号路径起——先补仓库级判据（分批第 226 批，2026-11；使用者报）
 
 使用者：「我发现 windows 兼容问题，说是把 `codex.cmd app-server --stdio` 当做一个带引号的完整程序
@@ -652,10 +659,11 @@ pnpm run probe:layout -- --dry-run 2>$null | Select-String -Pattern 'chrome'
 | 起进程失败 | 同步 throw 与异步 `'error'` 事件**两条都翻成人话**（`describeSpawnError` 认 ENOENT/EACCES/EINVAL） |
 | `stream-parser` | 只吃 `transport.push(line)` 的行；字段全部防御性提取，取不到降级不抛 |
 
-### 仍然只能在真 Windows 上量的（没变）
+### 由真 Windows CI 执行的三条（无法在 macOS 上替代）
 
 `.cmd` 真机 exec 得起来吗、`cmd.exe` 的引号规则在真机上是否如文档所写、`taskkill /T`
-在"我们成了 node 的父进程"之后是否照样收掉整棵树——这三条写在上面 A4 那节里。
+在"我们成了 node 的父进程"之后是否照样收掉整棵树——这三条只在真 Windows 上有意义；
+现在由 `windows-latest` 上的完整 `check` 持续执行。
 
 ---
 

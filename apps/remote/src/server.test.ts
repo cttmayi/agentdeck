@@ -293,6 +293,19 @@ describe('远端服务（M3）', () => {
     assert.equal(accepted.status, 202)
     assert.deepEqual(accepted.body, { accepted: 3 })
 
+    const retried = await call('/api/records', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        records: [
+          { kind: 'verdict', digest: 'd1', conclusion: 'pass', occurredAt: '2024-01-01T00:00:00.000Z' },
+          { kind: 'verdict', digest: 'd2', conclusion: 'fail', occurredAt: '2024-01-02T00:00:00.000Z' },
+        ],
+      }),
+    })
+    assert.equal(retried.status, 202)
+    assert.deepEqual(retried.body, { accepted: 0 }, '响应丢失后的重试不能重复计数')
+
     const stats = await call('/api/stats', { token })
     const s = stats.body as {
       total: number

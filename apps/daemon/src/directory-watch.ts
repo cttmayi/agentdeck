@@ -21,6 +21,7 @@ const ROOT_RETRY_MS = 5000
 const ERROR_RETRY_MS = 5000
 const WATCHER_RETRY_MIN_MS = 1000
 const WATCHER_RETRY_MAX_MS = 30_000
+const SCAN_CONCURRENCY = 16
 
 export interface StableDirectoryFile {
   relativePath: string
@@ -163,6 +164,26 @@ function posixPath(path: string): string {
 
 function sortedFiles(files: readonly StableDirectoryFile[]): StableDirectoryFile[] {
   return [...files].sort((left, right) => left.relativePath.localeCompare(right.relativePath))
+}
+
+async function mapLimit<T>(
+  items: readonly T[],
+  concurrency: number,
+  work: (item: T) => Promise<void>,
+): Promise<void> {
+  let nextIndex = 0
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      for (;;) {
+        const index = nextIndex
+        nextIndex += 1
+        if (index >= items.length) return
+        await work(items[index] as T)
+      }
+    },
+  )
+  await Promise.all(workers)
 }
 
 function filesToMap(files: readonly StableDirectoryFile[]): Record<string, string> {
@@ -442,33 +463,41 @@ async function walkMatchingFiles(
     throw error
   }
 
-  const walk = async (current: string, depth: number): Promise<void> => {
-    let entries
-    try {
-      entries = await readdir(current, { withFileTypes: true })
-    } catch (error) {
-      const code = errorCode(error)
-      if (code === 'ENOENT' || code === 'ENOTDIR') return
-      throw error
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
-      const absolutePath = join(current, entry.name)
-      if (entry.isDirectory()) {
-        if (depth < maxDepth) await walk(absolutePath, depth + 1)
-        continue
+  const matchedPaths: string[] = []
+  let directories = [{ path: start, depth: 0 }]
+  while (directories.length > 0) {
+    const nextDirectories: Array<{ path: string; depth: number }> = []
+    await mapLimit(directories, SCAN_CONCURRENCY, async ({ path: current, depth }) => {
+      let entries
+      try {
+        entries = await readdir(current, { withFileTypes: true })
+      } catch (error) {
+        const code = errorCode(error)
+        if (code === 'ENOENT' || code === 'ENOTDIR') return
+        throw error
       }
-      if (!entry.isFile()) continue
-      const relativePath = posixPath(relative(root, absolutePath))
-      if (!matchesDirectoryInclude(relativePath, source.include)) continue
-      const group = directoryGroupFor(relativePath, source.groupBy)
-      if (groupKey !== null && group.correlationKey !== groupKey) continue
-      const file = await statFile(root, absolutePath, source.groupBy)
-      if (file !== null) files.push(file)
-    }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+        const absolutePath = join(current, entry.name)
+        if (entry.isDirectory()) {
+          if (depth < maxDepth) nextDirectories.push({ path: absolutePath, depth: depth + 1 })
+          continue
+        }
+        if (!entry.isFile()) continue
+        const relativePath = posixPath(relative(root, absolutePath))
+        if (!matchesDirectoryInclude(relativePath, source.include)) continue
+        const group = directoryGroupFor(relativePath, source.groupBy)
+        if (groupKey !== null && group.correlationKey !== groupKey) continue
+        matchedPaths.push(absolutePath)
+      }
+    })
+    directories = nextDirectories
   }
 
-  await walk(start, 0)
+  await mapLimit(matchedPaths, SCAN_CONCURRENCY, async (absolutePath) => {
+    const file = await statFile(root, absolutePath, source.groupBy)
+    if (file !== null) files.push(file)
+  })
   return sortedFiles(files)
 }
 

@@ -5,6 +5,7 @@
   import { openRunEventStream } from '../lib/run-events.ts'
 
   export let runId: string
+  export let active: boolean = true
   export let onterminal: (status: string) => void = () => {}
   /**
    * ★ run 的**状态变化**（2026-10-21 加，起因是一次实测）。
@@ -329,6 +330,7 @@
   let connectedRunId: string | null = null
 
   function connect(id: string): void {
+    if (!active) return
     close()
     // 从组件自己的游标接着要。首次是 -1 ⇒ 服务端补发全部历史（FR-BRIDGE-04）。
     source = openRunEventStream(id, lastSeq)
@@ -508,11 +510,11 @@
    *（daemon 没起来时不打空转）。
    */
   function scheduleReconnect(): void {
-    if (!live) return
+    if (!live || !active) return
     cancelRetry()
     retryTimer = setTimeout(() => {
       retryTimer = null
-      if (live) connect(runId)
+      if (live && active) connect(runId)
     }, retryMs)
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
   }
@@ -532,6 +534,13 @@
     retryMs = INITIAL_RETRY_MS
     stick = true // 新的一条 run：从底部开始跟
     cancelRetry()
+    if (active) connect(runId)
+  }
+
+  $: if (!active) {
+    cancelRetry()
+    close()
+  } else if (runId && connectedRunId === runId && live && source === null) {
     connect(runId)
   }
 

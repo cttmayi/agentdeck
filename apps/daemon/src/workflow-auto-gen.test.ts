@@ -12,8 +12,8 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  *
  *   ① **资料落盘**：给编排生成者起一轮对话之后，工作目录里有 `material/orchestration/`
  *      （使用者：写法要"以资料的形式动态输入到工作目录"）；
- *   ② **预检**：工作目录里出现候选（`workflow-draft/<名字>/`）时，对话详情带上
- *      `workflowCandidates`（界面据此画卡片）；
+ *   ② **预检**：工作目录里出现候选（`workflow-draft/<名字>/`）时，独立候选接口返回
+ *      `workflowCandidates`（界面据此画卡片，消息详情不等待目录扫描）；
  *   ③ **入库**：`POST …/workflow-adopt` 把目录搬成一条编排（`source: 'ai'`、`apiVersion`、
  *      `origin`），同名先 409，带覆盖意图才替换；
  *   ④ **只有生成者的对话能入库**：别的 agent 的对话一律 400——不替任何人背书。
@@ -139,7 +139,7 @@ describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检
       const tool = join(seeded, 'tools', 'check.mjs')
       assert.ok(existsSync(tool), 'material/orchestration/tools/check.mjs 要随资料落盘')
 
-      // ② 铺一个候选 ⇒ 对话详情带 workflowCandidates
+      // ② 铺一个候选 ⇒ 独立候选接口返回 workflowCandidates
       await writeCandidate(workDir, '周报流水线')
       // ★ D397：生成者就是这样自查的——在工作目录里跑那份工具（干净的候选 ⇒ 退出码 0）
       const checkOut = (() => {
@@ -156,7 +156,10 @@ describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检
       })()
       assert.ok(checkOut.includes('没查出问题'), `干净的候选应当通过：\n${checkOut}`)
       const detail = (await (await fetch(`${daemon.url}/api/conversations/${convId}`)).json()) as Json
-      const candidates = detail['workflowCandidates'] as Array<Json>
+      assert.equal('workflowCandidates' in detail, false)
+      const candidates = ((await (
+        await fetch(`${daemon.url}/api/conversations/${convId}/workflow-candidates`)
+      ).json()) as { candidates: Array<Json> }).candidates
       assert.equal(candidates.length, 1)
       assert.equal(candidates[0]?.['name'], '周报流水线')
       assert.equal((candidates[0]?.['problems'] as unknown[]).length, 0, '这条候选应当是干净的')

@@ -1,34 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, type Component } from 'svelte'
   import Topbar from './components/Topbar.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import InboxDrawer from './components/InboxDrawer.svelte'
   import { ConfirmDialog } from '@agentdeck/ui/components'
   import { t } from './lib/i18n.ts'
-  import Chat from './views/Chat.svelte'
-  import Tasks from './views/Tasks.svelte'
-  import Agents from './views/Agents.svelte'
-  import Skills from './views/Skills.svelte'
-  import Install from './views/Install.svelte'
-  import Schedules from './views/Schedules.svelte'
-  import Workflows from './views/Workflows.svelte'
-  import About from './views/About.svelte'
-  import Settings from './views/Settings.svelte'
-  import { dismissToast, openDrawer, toast, view } from './lib/view.ts'
+  import { dismissToast, openDrawer, toast, view, type ViewName } from './lib/view.ts'
   import {
     loadAgents,
     loadIdentity,
     loadInbox,
-    loadIssues,
     loadConversations,
-    loadRuns,
-    loadSkills,
-    loadWorkbench,
     snapshot,
     syncStatus,
   } from './lib/stores.ts'
-  import { loadWorkflows, loadWorkflowRuns } from './lib/workflows.ts'
-  import { startSyncLoop } from './lib/sync.ts'
+  import { collectRecords, startSyncLoop } from './lib/sync.ts'
   import { remote } from './lib/remote.ts'
 
   /**
@@ -39,44 +25,57 @@
    */
 
   let settings: Record<string, unknown> | null = null
+  let routeComponent: Component | null = null
+  let requestedView: ViewName | '' = ''
+  let routeRequest = 0
+  let chatRequested = false
+  let chatAgentsRequested = false
+  let chatComponent: Component | null = null
+
+  const routeLoaders: Record<Exclude<ViewName, 'chat'>, () => Promise<{ default: Component }>> = {
+    tasks: () => import('./views/Tasks.svelte'),
+    agents: () => import('./views/Agents.svelte'),
+    skills: () => import('./views/Skills.svelte'),
+    install: () => import('./views/Install.svelte'),
+    triggers: () => import('./views/Schedules.svelte'),
+    workflows: () => import('./views/Workflows.svelte'),
+    settings: () => import('./views/Settings.svelte'),
+    about: () => import('./views/About.svelte'),
+  }
+
+  $: if ($view === 'chat') {
+    if (!chatRequested) {
+      chatRequested = true
+      void import('./views/Chat.svelte').then((module) => {
+        chatComponent = module.default
+      })
+    }
+  } else if ($view !== requestedView) {
+    const requested = $view
+    const request = ++routeRequest
+    requestedView = requested
+    routeComponent = null
+    void routeLoaders[requested]().then((module) => {
+      if (request === routeRequest) routeComponent = module.default
+    })
+  }
+
+  // 聊天页自己按需打开当前对话；智能体清单供新对话选择执行者，首次进入聊天时再取。
+  $: if ($view === 'chat' && !chatAgentsRequested) {
+    chatAgentsRequested = true
+    void loadAgents()
+  }
 
   onMount(() => {
-    // 首屏数据。**并行**取，不要串起来等——串行时任何一个慢接口都会让
-    // 整个首屏白着。
-    void Promise.all([
-      // 工作台只有新版 daemon 才有：先认身份，再在能力存在时取，旧 daemon 上不发请求。
-      loadIdentity().then(() => loadWorkbench()),
-      loadIssues(),
-      loadAgents(),
-      loadSkills(),
-      loadRuns(),
-      loadInbox(),
-      // 对话列表也在首屏取：它是侧边栏第一项的页面，晚一步到会闪一下空态。
-      loadConversations(),
-      // 编排（2026-11）：定义列表 + 运行实例（任务列表的编排徽标、编排页历史都要）。
-      loadWorkflows(),
-      loadWorkflowRuns(),
-    ])
+    // 外壳只取全局壳层必需的数据；各业务页进入时再拉自己的清单。
+    void Promise.all([loadIdentity(), loadInbox()])
 
     // 同步循环独立于本机功能：远端挂了只影响侧边栏那一行状态
     const loop = startSyncLoop({
       getSettings: () => settings,
       getRecords: () => {
         const { issues, runs } = snapshot()
-        return [
-          ...runs.map((r) => ({
-            kind: 'run',
-            digest: `djb2:${r.runId}`,
-            conclusion: r.status,
-            occurredAt: new Date(r.queuedAt).toISOString(),
-          })),
-          ...issues.map((i) => ({
-            kind: 'action',
-            digest: `djb2:${i.id}`,
-            actionType: `issue.${i.status}`,
-            occurredAt: new Date(i.updatedAt).toISOString(),
-          })),
-        ]
+        return collectRecords(issues, runs)
       },
       onStatus: (s) => {
         syncStatus.set(s)
@@ -120,44 +119,24 @@
         正在跑时还要重连日志流，页面会明显卡住。隐藏而不是卸载，保留已渲染的
         消息、文件树和 RunLog 连接；其他页面仍按视图正常挂载/销毁。
     -->
-    <div
-      class="view-keepalive"
-      class:is-active={$view === 'chat'}
-      aria-hidden={$view !== 'chat'}
-    >
-      <Chat active={$view === 'chat'} />
-    </div>
+    {#if chatComponent}
+      <div
+        class="view-keepalive"
+        class:is-active={$view === 'chat'}
+        aria-hidden={$view !== 'chat'}
+      >
+        <svelte:component this={chatComponent} active={$view === 'chat'} />
+      </div>
+    {/if}
 
-    {#if $view === 'tasks'}
-      <Tasks />
-    {:else if $view === 'agents'}
-      <Agents />
-    <!-- ⚠️ 2026-11（S3）：这里原来是「智能体组」页（D70）。组退场、页面删了。 -->
-    {:else if $view === 'skills'}
-      <Skills />
-    <!-- ★ 安装（2026-12，使用者立项）：装技能和智能体的独立一页（从技能页拆出来）。 -->
-    {:else if $view === 'install'}
-      <Install />
-    <!-- ⚠️ D333：这里原来是沉淀页（D80 三轮的独立视图）。沉淀整条退场、视图名一起删，
-         所以这一格不再有分支（未知地址由 `parseHash` 回落「任务」）。 -->
-    {:else if $view === 'triggers'}
-      <!-- ★ 触发器：统一管理会启动任务的各种来源。
-           左栏 = 触发器列表，右栏 = 新建表单 / 详情（含触发记录）。 -->
-      <Schedules />
-    {:else if $view === 'workflows'}
-      <!-- ★ 编排（2026-11，使用者立项）：代码控制的多智能体流程。
-           定义页在这里；`$workflowRun` 非空时右主区画「编排任务页」（子路由）。 -->
-      <Workflows />
-    <!-- ⚠️ 2026-11（D132）：这里原来是「编排任务」页（全部编排运行的列表）。
-         删掉——编排的运行在任务页里按编排分组列着，点开就是同一个运行画面。 -->
-    {:else if $view === 'settings'}
-      <!-- ★ 设置（2026-11，使用者立项）：从右侧抽屉改主窗口视图——
-           主题/语言/默认运行时/成本/远端能力全在这页。 -->
-      <Settings />
-    {:else if $view === 'about'}
-      <!-- ★ 关于（2026-11，使用者立项）：版本 · 环境 · 边界。
-           收拢散在各处的诊断信息（侧栏底部状态块 / 设置抽屉诊断折叠区）。 -->
-      <About />
+    {#if $view === 'chat'}
+      {#if chatComponent === null}
+        <div class="view-loading" aria-busy="true"></div>
+      {/if}
+    {:else if routeComponent !== null}
+      <svelte:component this={routeComponent} />
+    {:else}
+      <div class="view-loading" aria-busy="true"></div>
     {/if}
     <!--
       ⚠️ 2026-11（D123）：这里原来还有一个 `{:else} <Tools />`（工具包页）。

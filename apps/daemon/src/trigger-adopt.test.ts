@@ -70,14 +70,18 @@ describe('平台管理者触发器候选：预检、采纳与停用', () => {
 
       const detail = (await (
         await fetch(`${daemon.url}/api/conversations/${conversationId}`)
+      ).json()) as Record<string, unknown>
+      assert.equal('triggerCandidates' in detail, false)
+      const candidates = ((await (
+        await fetch(`${daemon.url}/api/conversations/${conversationId}/trigger-candidates`)
       ).json()) as {
-        triggerCandidates: Array<Record<string, unknown>>
-      }
-      assert.equal(detail.triggerCandidates.length, 1)
-      assert.equal(detail.triggerCandidates[0]?.['dir'], 'daily')
-      assert.equal(detail.triggerCandidates[0]?.['enabled'], false)
-      assert.equal(detail.triggerCandidates[0]?.['sourceKind'], 'schedule')
-      assert.equal('draft' in detail.triggerCandidates[0]!, false, '候选视图不暴露内部草稿')
+        candidates: Array<Record<string, unknown>>
+      }).candidates
+      assert.equal(candidates.length, 1)
+      assert.equal(candidates[0]?.['dir'], 'daily')
+      assert.equal(candidates[0]?.['enabled'], false)
+      assert.equal(candidates[0]?.['sourceKind'], 'schedule')
+      assert.equal('draft' in candidates[0]!, false, '候选视图不暴露内部草稿')
 
       const adopt = await fetch(
         `${daemon.url}/api/conversations/${conversationId}/trigger-adopt`,

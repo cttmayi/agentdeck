@@ -14,6 +14,7 @@
     issueWorkbenchSupported,
     issues,
     issuesState,
+    loadAgents,
     loadIssues,
     loadRuns,
     loadWorkbench,
@@ -39,7 +40,11 @@
     stageShortId,
   } from '../lib/pipeline.ts'
   import { groupTasks } from '../lib/task-groups.ts'
-  import { workflowRunList as workflowRuns, loadWorkflowRuns } from '../lib/workflows.ts'
+  import {
+    workflowRunList as workflowRuns,
+    loadWorkflows,
+    loadWorkflowRuns,
+  } from '../lib/workflows.ts'
   import {
     cancelRun,
     confirmResult,
@@ -377,6 +382,7 @@
   }
 
   onMount(() => {
+    void Promise.all([loadAgents(), loadSkills(), loadWorkflows()])
     taskSync = createTaskSync({
       refresh,
       isVisible: () => document.visibilityState === 'visible',

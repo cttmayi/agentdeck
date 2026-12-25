@@ -444,6 +444,45 @@ test('目录元数据指纹只编码文件系统元数据，不读取文件内�
   )
 })
 
+test('批量目录扫描保持 include、分组与路径排序，不因并发读取改变结果', async () => {
+  const dir = await makeTempDir('trigger-watch-parallel-scan')
+  try {
+    const root = join(dir, 'inbox')
+    await mkdir(join(root, 'A'), { recursive: true })
+    await mkdir(join(root, 'B', 'nested'), { recursive: true })
+    const expected: string[] = []
+    for (let index = 0; index < 12; index += 1) {
+      const name = `f${String(index).padStart(2, '0')}.log`
+      await writeFile(join(root, 'A', name), `${name}\n`)
+      expected.push(`A/${name}`)
+    }
+    for (let index = 12; index < 24; index += 1) {
+      const name = `f${String(index).padStart(2, '0')}.log`
+      await writeFile(join(root, 'B', 'nested', name), `${name}\n`)
+      expected.push(`B/nested/${name}`)
+    }
+    await writeFile(join(root, 'B', 'ignored.txt'), 'not matched\n')
+    await writeFile(join(root, 'B', '.hidden.log'), 'hidden\n')
+
+    const harness = createWatchHarness(root, dir, {
+      source: { include: ['**/*.log'], groupBy: 'all' },
+    })
+    try {
+      await harness.runtime.start()
+      harness.clock.advance(30_000)
+      await waitFor('批量目录稳定', () => harness.deltas.length === 1)
+      assert.deepEqual(
+        harness.deltas[0]?.files.map((file) => file.relativePath),
+        [...expected].sort((left, right) => left.localeCompare(right)),
+      )
+    } finally {
+      harness.runtime.stop()
+    }
+  } finally {
+    await cleanup(dir)
+  }
+})
+
 test('目录监听按组稳定：同组文件顺序变化只提交一次，并重置整组窗口', async () => {
   const dir = await makeTempDir('trigger-watch-group')
   try {

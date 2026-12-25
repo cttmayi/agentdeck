@@ -8492,54 +8492,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 执行器按 subject 算出来的 `chat-<对话 id>`。这里**不去猜**：直接报
          * 最近那一轮 run 的真实 workDir，没有就报 null（界面显示"还没跑过"）。
          */
-        /**
-         * ★ D256：**候选智能体**（工作目录 `agent-draft/<岗位名>/` 里那些，带校验结果）。
-         * 界面拿它画聊天里那张卡片（名字 / 配套技能几条 / 能不能收 / 哪一条不对）。
-         */
-        /*
-         * ★★ D536：发出去的是**卡片视图**（去掉全部正文与支持文件内容）——多技能
-         *   智能体的候选（60 条技能 / 5 MB）不该让每次打开对话都传 5 MB，
-         *   而卡片只用得到「名字 / 描述 / 支持文件几个」。入库时服务端自己重读磁盘。
-         */
-        let agentCandidates: Awaited<ReturnType<typeof readAgentCandidates>> = []
-        /**
-         * ★★ D255：**候选编排**（工作目录 `workflow-draft/<名字>/` 里那些，带校验结果）。
-         *
-         * 界面拿它画聊天里那张卡片（名字 / 几个人 / 能不能收 / 哪一条不对），
-         * 和旧按钮一样是"按条件出现"，只是条件从"有没有一份 md"变成"有没有候选目录"。
-         * ⚠️ 预检只是**省一次往返**：入库那一刻服务端会重新校验（不信任界面）。
-         */
-        let workflowCandidates: Awaited<ReturnType<typeof readCandidates>> = []
-        /**
-         * ★ D324：**候选技能**（工作目录 `skills-draft/<技能名>/` 里那些，带校验结果）。
-         * 与上面那两份同一套：界面画卡片，入库那一刻服务端重新校验。
-         */
-        let skillCandidates: Awaited<ReturnType<typeof readSkillCandidates>> = []
-        let triggerCandidates: Awaited<ReturnType<typeof readTriggerCandidates>> = []
-        {
-          const dir = resolveWorkDir({
-            requested: conversation.workDir,
-            subject: { type: 'conversation', id: conversation.id },
-            fallbackId: conversation.id,
-            workRoot,
-          }).path
-          agentCandidates = await readAgentCandidates(dir).catch(() => [])
-          workflowCandidates = await readCandidates(dir, await workflowReferenceNames()).catch(
-            () => [],
-          )
-          skillCandidates = await readSkillCandidates(dir).catch(() => [])
-          triggerCandidates = await readTriggerCandidates(dir, triggerExecutorLookup).catch(() => [])
-        }
         sendJson(res, 200, {
           conversation,
           turns: view,
           hasEarlier: page.hasEarlier,
           totalTurns: page.totalTurns,
           workDir: conversation.workDir ?? lastRun?.workDir ?? null,
-          agentCandidates: agentCandidates.map(agentCandidateView),
-          workflowCandidates,
-          skillCandidates,
-          triggerCandidates: triggerCandidates.map(triggerCandidateView),
         })
         return
       }
@@ -8746,7 +8704,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * （`agent-draft/<岗位名>/`：`agent.json` + `instructions.md` + `skills/…`），
      * 平台预检、人点一下才入库。
      *
-     *   GET  …/agent-candidates   预检（界面刷新用；对话详情里也带一份）
+     *   GET  …/agent-candidates   预检（聊天页打开/刷新对话时按需取）
      *   POST …/agent-adopt        { dir } —— 校验 + 建智能体 + 把配套技能落成它的独有技能
      *
      * 旧的 `agent-draft.md`（岗位卡 md）/ `agent-commit`（解析 md 后落库）**已删除**：
@@ -8868,7 +8826,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      *
      * 所以只有两条路：
      *
-     *   GET  …/workflow-candidates   预检（界面刷新用；对话详情里也带一份）
+     *   GET  …/workflow-candidates   预检（聊天页打开/刷新对话时按需取）
      *   POST …/workflow-adopt        { dir, overwrite?, existingId? } —— 校验 + 搬目录 + 补字段
      *
      * 旧的 `workflow-draft`（草稿 md）/ `workflow-commit`（解析 md 后落库）**已删除**：
@@ -8985,7 +8943,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
      * 与「候选编排」同一套形状（D255）：生成者把候选写成**存储的形状**（聊天工作目录
      * `skills-draft/<技能名>/`），人看过之后点一次按钮才入库。
      *
-     *   GET  …/skill-candidates   预检（界面刷新用；对话详情里也带一份）
+     *   GET  …/skill-candidates   预检（聊天页打开/刷新对话时按需取）
      *   POST …/skill-adopt        { dir, overwrite?, existingId? } —— 校验 + 落库 + git
      *
      * ⚠️ 只有「技能生成者」的对话能入库（判据是**槽位表**，与智能体生成者/编排生成者同一条）：
@@ -9164,7 +9122,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     /*
      * 平台管理者（统一生成）：触发器候选 → 采纳为停用触发器。
      *
-     *   GET  …/trigger-candidates   预检（界面刷新用；对话详情也带一份）
+     *   GET  …/trigger-candidates   预检（聊天页打开/刷新对话时按需取）
      *   POST …/trigger-adopt        { dir } —— 重新校验并走统一创建路径
      *
      * 草稿里的 enabled 一律忽略：采纳只创建对象，启用仍由用户明确操作。

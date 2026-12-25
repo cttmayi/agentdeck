@@ -102,6 +102,7 @@
   import {
     activeConversationId,
     agents,
+    chatCandidates,
     chatDetail,
     chatLiveRunId,
     conversations,
@@ -186,7 +187,7 @@
   let seenAttempt = ''
 
   function scheduleRunPolling(): void {
-    if (chatPageDestroyed || runPollTimer !== null) return
+    if (!active || chatPageDestroyed || runPollTimer !== null) return
     if (!get(conversations).some((conversation) => conversation.running)) return
     runPollTimer = setTimeout(() => {
       runPollTimer = null
@@ -194,7 +195,12 @@
     }, 2000)
   }
 
-  $: if ($conversations.some((conversation) => conversation.running)) scheduleRunPolling()
+  $: if (active && $conversations.some((conversation) => conversation.running)) {
+    scheduleRunPolling()
+  } else if (runPollTimer !== null) {
+    clearTimeout(runPollTimer)
+    runPollTimer = null
+  }
 
   async function markActiveConversationSeen(): Promise<void> {
     if (
@@ -752,7 +758,7 @@
    * ★★ D324：**候选技能**（技能生成者在聊天里写下的 `skills-draft/<技能名>/`）。
    * 与候选编排同一套：卡片画"写成了什么"，顶栏那颗按钮才是动作。
    */
-  $: skCandidates = detail?.skillCandidates ?? []
+  $: skCandidates = $chatCandidates.skillCandidates
 
   /**
    * ★★ D492：**扫描出来的候选**（人点「扫描技能」才有）。
@@ -808,8 +814,8 @@
     skScanned = []
   }
 
-  $: wfCandidates = detail?.workflowCandidates ?? []
-  $: triggerCandidates = detail?.triggerCandidates ?? []
+  $: wfCandidates = $chatCandidates.workflowCandidates
+  $: triggerCandidates = $chatCandidates.triggerCandidates
   /**
    * ★ 2026-11（D263，使用者："聊天中不会自动往下滚动呢（建议如果滚动条在最下面，
    *   有新消息就要自动往下滚动）"）：**贴着底就走，滚上去了就别抢**。
@@ -2893,6 +2899,7 @@
                 </div>
                 <RunLog
                   runId={turn.runId}
+                  {active}
                   onterminal={() => {
                     // 一轮跑完顺手把目录那一栏重取一次：它这一轮多半写了点什么
                     if (active) {
@@ -2967,10 +2974,10 @@
           替代原来栏头那颗「确认生成智能体」按钮 + 可改的岗位卡面板：产物是文件，
           人要看着文件决定收不收；点「生成智能体」直接入库并跳到智能体编辑页。
         -->
-        {#if detail?.agentCandidates && detail.agentCandidates.length > 0}
+        {#if $chatCandidates.agentCandidates.length > 0}
           <ChatAgentCandidates
             conversationId={$activeConversationId ?? ''}
-            candidates={detail.agentCandidates}
+            candidates={$chatCandidates.agentCandidates}
             onadopted={(a) => {
               // 一次性意图：智能体页挂载时拿它选中刚生成的那条
               setFocusIntent('agents', a.id)

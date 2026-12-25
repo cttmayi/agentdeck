@@ -409,6 +409,10 @@ class WorkspaceStore {
   readonly blobs: BlobStore
 
   readonly #messages = new Map<string, MessageLog>()
+  #runsById: Array<Run & { id: string }> | null = null
+  #runsNewestFirst: Array<Run & { id: string }> | null = null
+  #chatTurnsByConversation: Map<ConversationId, Array<ChatTurn & { id: string }>> | null = null
+  #conversationRunSummaries: ConversationRunSummary[] | null = null
 
   #opened = false
 
@@ -501,6 +505,98 @@ class WorkspaceStore {
   }
   inbox(): JsonlLog<InboxItem> {
     return this.log('inbox') as unknown as JsonlLog<InboxItem>
+  }
+
+  invalidateRunQueries(): void {
+    this.#runsById = null
+    this.#runsNewestFirst = null
+    this.#conversationRunSummaries = null
+  }
+
+  invalidateChatTurnQueries(): void {
+    this.#chatTurnsByConversation = null
+    this.#conversationRunSummaries = null
+  }
+
+  runsById(): readonly (Run & { id: string })[] {
+    if (this.#runsById === null) {
+      this.#runsById = this.run()
+        .all()
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    }
+    return this.#runsById
+  }
+
+  runsNewestFirst(): readonly (Run & { id: string })[] {
+    if (this.#runsNewestFirst === null) {
+      this.#runsNewestFirst = [...this.runsById()].sort(
+        (a, b) => b.queuedAt - a.queuedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      )
+    }
+    return this.#runsNewestFirst
+  }
+
+  chatTurnsFor(conversationId: ConversationId): readonly (ChatTurn & { id: string })[] {
+    if (this.#chatTurnsByConversation === null) {
+      const grouped = new Map<ConversationId, Array<ChatTurn & { id: string }>>()
+      for (const turn of this.chatTurn().all()) {
+        const list = grouped.get(turn.conversationId) ?? []
+        list.push(turn)
+        grouped.set(turn.conversationId, list)
+      }
+      for (const list of grouped.values()) list.sort((a, b) => a.seq - b.seq)
+      this.#chatTurnsByConversation = grouped
+    }
+    return this.#chatTurnsByConversation.get(conversationId) ?? []
+  }
+
+  conversationRunSummaries(): readonly ConversationRunSummary[] {
+    if (this.#conversationRunSummaries !== null) return this.#conversationRunSummaries
+    const running = new Set<ConversationId>()
+    for (const run of this.runsById()) {
+      if (run.subject.type !== 'conversation' || isTerminalRunStatus(run.status)) continue
+      running.add(run.subject.id as ConversationId)
+    }
+
+    const latest = new Map<
+      ConversationId,
+      { turnId: ChatTurn['id']; seq: number; status: TerminalRunStatus }
+    >()
+    for (const turn of this.chatTurn().all()) {
+      let status: TerminalRunStatus | null = null
+      if (!turn.runId) {
+        if (turn.error !== null) status = 'failed'
+      } else {
+        const run = this.run().get(turn.runId)
+        if (
+          run &&
+          run.subject.type === 'conversation' &&
+          run.subject.id === turn.conversationId &&
+          isTerminalRunStatus(run.status)
+        ) {
+          status = run.status
+        }
+      }
+      if (status === null) continue
+      const current = latest.get(turn.conversationId)
+      if (current === undefined || turn.seq >= current.seq) {
+        latest.set(turn.conversationId, { turnId: turn.id, seq: turn.seq, status })
+      }
+    }
+
+    const ids = new Set<ConversationId>([...running, ...latest.keys()])
+    this.#conversationRunSummaries = [...ids]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((conversationId) => {
+        const terminal = latest.get(conversationId)
+        return {
+          conversationId,
+          running: running.has(conversationId),
+          latestTerminalTurnId: terminal?.turnId ?? null,
+          latestTerminalStatus: terminal?.status ?? null,
+        }
+      })
+    return this.#conversationRunSummaries
   }
 
   async open(): Promise<void> {
@@ -2271,54 +2367,7 @@ export class FileStore implements Store {
     workspaceId: WorkspaceId,
   ): Promise<ConversationRunSummary[]> {
     const ws = await this.#ws(workspaceId)
-    const running = new Set<ConversationId>()
-    for (const run of ws.run().all()) {
-      if (run.subject.type !== 'conversation' || isTerminalRunStatus(run.status)) continue
-      running.add(run.subject.id as ConversationId)
-    }
-
-    const latest = new Map<
-      ConversationId,
-      { turnId: ChatTurn['id']; seq: number; status: TerminalRunStatus }
-    >()
-    for (const turn of ws.chatTurn().all()) {
-      let status: TerminalRunStatus | null = null
-      if (!turn.runId) {
-        if (turn.error !== null) status = 'failed'
-      } else {
-        const run = ws.run().get(turn.runId)
-        if (
-          run &&
-          run.subject.type === 'conversation' &&
-          run.subject.id === turn.conversationId &&
-          isTerminalRunStatus(run.status)
-        ) {
-          status = run.status
-        }
-      }
-      if (status === null) continue
-      const current = latest.get(turn.conversationId)
-      if (current === undefined || turn.seq >= current.seq) {
-        latest.set(turn.conversationId, {
-          turnId: turn.id,
-          seq: turn.seq,
-          status,
-        })
-      }
-    }
-
-    const ids = new Set<ConversationId>([...running, ...latest.keys()])
-    return [...ids]
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      .map((conversationId) => {
-        const terminal = latest.get(conversationId)
-        return {
-          conversationId,
-          running: running.has(conversationId),
-          latestTerminalTurnId: terminal?.turnId ?? null,
-          latestTerminalStatus: terminal?.status ?? null,
-        }
-      })
+    return [...ws.conversationRunSummaries()]
   }
 
   async insertConversation(conversation: Conversation): Promise<void> {
@@ -2356,24 +2405,24 @@ export class FileStore implements Store {
   }
 
   async listChatTurns(conversationId: ConversationId): Promise<ChatTurn[]> {
-    const out: ChatTurn[] = []
     for (const ws of this.#stores.values()) {
-      for (const t of ws.chatTurn().all()) {
-        if (t.conversationId === conversationId) out.push(t)
-      }
+      const turns = ws.chatTurnsFor(conversationId)
+      if (turns.length > 0) return [...turns]
     }
-    // ★ 按 seq 排，不按写入顺序也不按时间：seq 是"使用者眼里的第几轮"。
-    //   回看时**顺序错了比少了更糟**——少一条看得出来，错一条看不出来。
-    return out.sort((a, b) => a.seq - b.seq)
+    return []
   }
 
   async insertChatTurn(turn: ChatTurn): Promise<void> {
     const ws = await this.#ws(turn.workspaceId)
     await ws.mutex.run(() => ws.chatTurn().put(turn))
+    ws.invalidateChatTurnQueries()
   }
 
   async lastChatTurnWithRun(conversationId: ConversationId): Promise<ChatTurn | null> {
-    const turns = await this.listChatTurns(conversationId)
+    const ws = [...this.#stores.values()].find((candidate) =>
+      candidate.conversation().has(conversationId),
+    )
+    const turns = ws?.chatTurnsFor(conversationId) ?? []
     // 从后往前走：最后一轮可能因为没抢到并发槽位而没有 run（那是合法状态），
     // 此时"上一轮是谁"要往回再找一条——否则聊天会莫名其妙丢掉上文。
     for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -2391,9 +2440,8 @@ export class FileStore implements Store {
         // ★ 先删轮次再删对话。反过来的话，中途失败会留下一堆**指向不存在对话**
         //   的轮次——而那种记录没有任何入口能看见（列表按对话走），
         //   却会在下次"我到底说了什么"的时候对不上。
-        for (const t of ws.chatTurn().all()) {
-          if (t.conversationId === id) await ws.chatTurn().del(t.id)
-        }
+        for (const t of [...ws.chatTurnsFor(id)]) await ws.chatTurn().del(t.id)
+        ws.invalidateChatTurnQueries()
         await ws.conversation().del(id)
       })
       return true
@@ -2435,13 +2483,11 @@ export class FileStore implements Store {
         await ws.chatTurn().del(t.id)
       }
     }
+    ws.invalidateChatTurnQueries()
     for (const convId of affected) {
       const conv = ws.conversation().get(convId)
       if (!conv) continue
-      const count = ws
-        .chatTurn()
-        .all()
-        .filter((t) => t.conversationId === convId).length
+      const count = ws.chatTurnsFor(convId).length
       await ws.conversation().patch(convId, { turnCount: count, updatedAt: Date.now() })
     }
     /*
@@ -2469,6 +2515,7 @@ export class FileStore implements Store {
     await removeQuietly(ws.runOutcomePath(id))
     // ⑥ run 记录本体
     await ws.run().del(id)
+    ws.invalidateRunQueries()
   }
 
   /**
@@ -2526,29 +2573,34 @@ export class FileStore implements Store {
 
   async listRuns(q: RunQuery): Promise<Page<Run>> {
     const ws = await this.#ws(q.workspaceId)
-    let items = ws.run().all()
-    if (q.status?.length) {
-      const wanted = new Set<string>(q.status)
-      items = items.filter((r) => wanted.has(r.status))
-    }
-    if (q.agentId) items = items.filter((r) => r.agentId === q.agentId)
-    // ★ 分批第 72 批：`order: 'desc'` = **最近的一页**（见 `RunQuery.order` 的注释）。
-    //   按 `queuedAt` 排（同一毫秒再按 id 反序），**不给游标**——理由写在端口那边。
-    //
-    //   ⚠️ 这里不能复用 `paginate`：它按 id 升序、并用 id 当游标。把 desc 硬塞进去
-    //     就会得到"id 最小的那几条"（恰恰是最老的）。
+    const wanted = q.status?.length ? new Set<string>(q.status) : null
+    const matches = (run: Run): boolean =>
+      (wanted === null || wanted.has(run.status)) && (!q.agentId || run.agentId === q.agentId)
+    const limit = q.limit ?? 50
+    const items: Run[] = []
     if (q.order === 'desc') {
-      const sorted = [...items].sort(
-        (a, b) => b.queuedAt - a.queuedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
-      )
-      return { items: sorted.slice(0, q.limit ?? 50), nextCursor: null }
+      for (const run of ws.runsNewestFirst()) {
+        if (!matches(run)) continue
+        items.push(run)
+        if (items.length >= limit) break
+      }
+      return { items, nextCursor: null }
     }
-    return paginate(items, q)
+    for (const run of ws.runsById()) {
+      if (q.cursor && run.id <= q.cursor) continue
+      if (!matches(run)) continue
+      if (items.length === limit) {
+        return { items, nextCursor: items[items.length - 1]!.id }
+      }
+      items.push(run)
+    }
+    return { items, nextCursor: null }
   }
 
   async insertRun(run: Run): Promise<void> {
     const ws = await this.#ws(run.workspaceId)
     await ws.mutex.run(() => ws.run().put(run))
+    ws.invalidateRunQueries()
   }
 
   /**
@@ -2575,6 +2627,7 @@ export class FileStore implements Store {
         if (current.status !== expect) return false
         assertRunTransition(expect, next)
         await ws.run().patch(id, { ...pruneUndefined(patch), status: next })
+        ws.invalidateRunQueries()
         return true
       })
     }
@@ -2583,7 +2636,7 @@ export class FileStore implements Store {
 
   async findRunHoldingWorkDir(workDir: string, excludeRunId?: RunId): Promise<Run | null> {
     for (const ws of this.#stores.values()) {
-      for (const r of ws.run().all()) {
+      for (const r of ws.runsById()) {
         if (r.workDir !== workDir) continue
         if (excludeRunId && r.id === excludeRunId) continue
         if (isActiveRun(r)) return r
@@ -2594,7 +2647,7 @@ export class FileStore implements Store {
 
   async findActiveRunForSubjectAgent(subject: SubjectRef, agentId: AgentId): Promise<Run | null> {
     for (const ws of this.#stores.values()) {
-      for (const r of ws.run().all()) {
+      for (const r of ws.runsById()) {
         if (r.agentId !== agentId) continue
         if (r.subject.type !== subject.type || r.subject.id !== subject.id) continue
         if (isActiveRun(r)) return r

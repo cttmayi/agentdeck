@@ -134,6 +134,113 @@ describe('★ 上报队列：失败要暂存，且不能无限涨', () => {
     assert.equal(queue[queue.length - 1]?.digest, 'd599', '最新的必须在')
     sync.clearQueue()
   })
+
+  test('同一摘要重复入队时只保留最新一条', () => {
+    sync.clearQueue()
+    sync.enqueue([{ kind: 'run', digest: 'same', conclusion: 'queued' }])
+    sync.enqueue([{ kind: 'run', digest: 'same', conclusion: 'completed' }])
+    const queue = sync.readQueue() as Array<{ digest: string; conclusion: string }>
+    assert.equal(queue.length, 1)
+    assert.equal(queue[0]?.conclusion, 'completed')
+    sync.clearQueue()
+  })
+})
+
+describe('★ 增量上报：确认后才推进，失败可重试', () => {
+  async function withIngest(
+    ingest: (records: unknown[]) => Promise<unknown>,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const { remote } = await import('./remote.ts')
+    const original = remote.ingestRecords
+    remote.ingestRecords = ingest
+    try {
+      await work()
+    } finally {
+      remote.ingestRecords = original
+    }
+  }
+
+  function loginForTest(): void {
+    store.clear()
+    store.set('agentdeck.remote-token', 'sync-test-token')
+  }
+
+  test('成功确认的记录下一轮不再重发，新摘要仍会发送', async () => {
+    loginForTest()
+    const calls: unknown[][] = []
+    await withIngest(async (records) => {
+      calls.push(records)
+      return { accepted: records.length }
+    }, async () => {
+      const first = { kind: 'run', digest: 'run-1', conclusion: 'completed' }
+      const firstStatus = await sync.runSyncCycle({ records: [first] })
+      assert.equal(firstStatus.reported, 1)
+      assert.equal(firstStatus.queued, 0)
+
+      const duplicateStatus = await sync.runSyncCycle({ records: [first] })
+      assert.equal(duplicateStatus.reported, 0)
+      assert.equal(calls.length, 1, '已确认摘要不能再次发送')
+
+      const second = { kind: 'run', digest: 'run-2', conclusion: 'completed' }
+      const nextStatus = await sync.runSyncCycle({ records: [first, second] })
+      assert.equal(nextStatus.reported, 1)
+      assert.deepEqual(
+        (calls[1] as Array<{ digest: string }>).map((record) => record.digest),
+        ['run-2'],
+      )
+    })
+  })
+
+  test('发送失败不推进游标，恢复后只补交一份且队列自动清空', async () => {
+    loginForTest()
+    let shouldFail = true
+    const calls: unknown[][] = []
+    await withIngest(async (records) => {
+      calls.push(records)
+      if (shouldFail) throw new Error('远端暂不可用')
+      return { accepted: records.length }
+    }, async () => {
+      const record = { kind: 'action', digest: 'issue-1', actionType: 'issue.done' }
+      const failed = await sync.runSyncCycle({ records: [record] })
+      assert.equal(failed.reported, 0)
+      assert.equal(failed.queued, 1)
+      assert.match(failed.error ?? '', /远端暂不可用/)
+      assert.equal(sync.readQueue().length, 1)
+
+      shouldFail = false
+      const recovered = await sync.runSyncCycle({ records: [record] })
+      assert.equal(recovered.reported, 1)
+      assert.equal(recovered.queued, 0)
+      assert.equal(sync.readQueue().length, 0)
+      assert.equal(calls.length, 2, '失败与恢复各尝试一次')
+
+      const settled = await sync.runSyncCycle({ records: [record] })
+      assert.equal(settled.reported, 0)
+      assert.equal(calls.length, 2, '恢复确认后不能再次发送')
+    })
+  })
+
+  test('大批量按批发送，批次确认后逐批推进游标', async () => {
+    loginForTest()
+    const calls: unknown[][] = []
+    await withIngest(async (records) => {
+      calls.push(records)
+      return { accepted: records.length }
+    }, async () => {
+      const records = Array.from({ length: 501 }, (_, index) => ({
+        kind: 'run',
+        digest: `batch-${index}`,
+      }))
+      const status = await sync.runSyncCycle({ records })
+      assert.equal(status.reported, 501)
+      assert.deepEqual(calls.map((batch) => batch.length), [500, 1])
+
+      const settled = await sync.runSyncCycle({ records })
+      assert.equal(settled.reported, 0)
+      assert.equal(calls.length, 2)
+    })
+  })
 })
 
 describe('★ 上报内容：结构上拿不到正文', () => {

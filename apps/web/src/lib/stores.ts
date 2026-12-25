@@ -155,24 +155,23 @@ export interface ChatDetail {
   /** 这个对话共有多少轮；列表里的 turnCount 仍代表服务端保存的总轮数。 */
   totalTurns?: number
   workDir: string | null
-  /**
-   * ★ 2026-11（D255）：聊天工作目录里的**候选编排**（`workflow-draft/<名字>/`）＋ 预检结果。
-   * 界面据此画聊天里那张卡（能不能收 / 几个人 / 哪一条不对），点「收进编排库」才入库。
-   * 旧的 `hasWorkflowDraft`（草稿 md 在不在）已随之删掉。
-   */
-  workflowCandidates?: WorkflowCandidate[]
-  /**
-   * ★ 2026-11（D256）：聊天工作目录里的**候选智能体**（`agent-draft/<岗位名>/`）＋ 预检结果。
-   * 与候选编排同一张图纸；点「生成智能体」才入库（建智能体 + 配套技能）。
-   */
-  agentCandidates?: AgentCandidate[]
-  /**
-   * ★ D324：聊天工作目录里的**候选技能**（`skills-draft/<技能名>/`）＋ 预检结果。
-   * 与候选编排/候选智能体同一张图纸；点「收进技能库」才入库。
-   */
-  skillCandidates?: SkillCandidate[]
-  /** 平台管理者生成的触发器候选。 */
-  triggerCandidates?: TriggerCandidate[]
+}
+
+/** 聊天工作目录里的四类候选。与消息详情分开取，打开/刷新对话时按需并行加载。 */
+export interface ChatCandidates {
+  workflowCandidates: WorkflowCandidate[]
+  agentCandidates: AgentCandidate[]
+  skillCandidates: SkillCandidate[]
+  triggerCandidates: TriggerCandidate[]
+}
+
+function emptyChatCandidates(): ChatCandidates {
+  return {
+    workflowCandidates: [],
+    agentCandidates: [],
+    skillCandidates: [],
+    triggerCandidates: [],
+  }
 }
 
 /** 全部对话，最近说过话的在前（顺序由服务端定，界面不重排）。 */
@@ -189,6 +188,9 @@ export const activeConversationId = writable<string | null>(null)
  * "顺序就是内容"的界面——拼错了看不出来，只觉得它答非所问。
  */
 export const chatDetail = writable<ChatDetail | null>(null)
+
+/** 当前对话的候选卡片数据；按对话轮换，不阻塞消息首屏。 */
+export const chatCandidates = writable<ChatCandidates>(emptyChatCandidates())
 
 /**
  * 正在被围观的那条 run（只有它走 SSE 流式）。
@@ -450,6 +452,7 @@ const CHAT_TURN_PAGE_SIZE = 30
 
 let openConversationRequest = 0
 let earlierConversationRequest = 0
+let chatCandidatesRequest = 0
 
 function conversationDetailUrl(id: string, beforeSeq?: number): string {
   const search = new URLSearchParams({ limit: String(CHAT_TURN_PAGE_SIZE) })
@@ -467,10 +470,41 @@ function normalizeChatDetail(detail: ChatDetail): ChatDetail {
   }
 }
 
+export async function loadChatCandidates(id: string): Promise<void> {
+  const request = ++chatCandidatesRequest
+  try {
+    const [agent, workflow, skill, trigger] = await Promise.all([
+      api<{ candidates?: AgentCandidate[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/agent-candidates`,
+      ),
+      api<{ candidates?: WorkflowCandidate[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/workflow-candidates`,
+      ),
+      api<{ candidates?: SkillCandidate[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/skill-candidates`,
+      ),
+      api<{ candidates?: TriggerCandidate[] }>(
+        `/api/conversations/${encodeURIComponent(id)}/trigger-candidates`,
+      ),
+    ])
+    if (request !== chatCandidatesRequest || get(activeConversationId) !== id) return
+    chatCandidates.set({
+      agentCandidates: agent.candidates ?? [],
+      workflowCandidates: workflow.candidates ?? [],
+      skillCandidates: skill.candidates ?? [],
+      triggerCandidates: trigger.candidates ?? [],
+    })
+  } catch {
+    // 候选是附加卡片；扫描失败不能影响消息本身，下一次刷新自然重试。
+  }
+}
+
 /** 打开一个对话：只拉最近一页回看数据。 */
 export async function openConversation(id: string): Promise<ChatDetail | null> {
   const request = ++openConversationRequest
   earlierConversationRequest += 1
+  chatCandidatesRequest += 1
+  chatCandidates.set(emptyChatCandidates())
   loading.update((l) => ({ ...l, chatDetail: true, chatEarlier: false }))
   loadError.update((e) => ({ ...e, chatDetail: '', chatEarlier: '' }))
   try {
@@ -478,6 +512,7 @@ export async function openConversation(id: string): Promise<ChatDetail | null> {
     if (request !== openConversationRequest) return null
     chatDetail.set(detail)
     activeConversationId.set(id)
+    void loadChatCandidates(id)
     return detail
   } catch (err) {
     if (request === openConversationRequest) {
@@ -512,6 +547,7 @@ export async function refreshConversation(id: string): Promise<ChatDetail | null
         hasEarlier: hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier),
       }
     })
+    void loadChatCandidates(id)
     return get(chatDetail)
   } catch (err) {
     if (get(activeConversationId) === id) {
@@ -722,6 +758,8 @@ export async function deleteConversation(id: string): Promise<void> {
   if (get(activeConversationId) === id) {
     activeConversationId.set(null)
     chatDetail.set(null)
+    chatCandidatesRequest += 1
+    chatCandidates.set(emptyChatCandidates())
     chatLiveRunId.set(null)
   }
   await loadConversations()

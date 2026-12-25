@@ -10,7 +10,7 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  * **智能体生成者整条链**（2026-11，D256）——与 D255（编排）同一张图纸，端到端钉四件事：
  *
  *   ① **资料落盘**：给智能体生成者起一轮对话之后，工作目录里有 `material/agent/`；
- *   ② **预检**：出现候选（`agent-draft/<岗位名>/`）时，对话详情带上 `agentCandidates`；
+ *   ② **预检**：出现候选（`agent-draft/<岗位名>/`）时，独立候选接口返回 `agentCandidates`；
  *   ③ **入库**：`POST …/agent-adopt` 建智能体 + 把配套技能落成它的**独有技能**；
  *   ④ **同名不覆盖 + 只有生成者的对话能入库**：409 / 400，两句原话都要说清楚。
  *
@@ -145,10 +145,13 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
       assert.ok(existsSync(join(workDir, 'material', 'agent', 'shape.md')), 'material/agent/shape.md 要落盘')
       assert.ok(existsSync(join(workDir, 'material', 'agent', 'norms.md')), 'norms.md 要落盘')
 
-      // ② 候选 → 对话详情
+      // ② 候选 → 独立候选接口（消息详情不再携带目录扫描结果）
       await writeCandidate(workDir, '会议纪要助理')
       const detail = (await (await fetch(`${daemon.url}/api/conversations/${convId}`)).json()) as Record<string, unknown>
-      const candidates = detail['agentCandidates'] as Array<Record<string, unknown>>
+      assert.equal('agentCandidates' in detail, false)
+      const candidates = ((await (
+        await fetch(`${daemon.url}/api/conversations/${convId}/agent-candidates`)
+      ).json()) as { candidates: Array<Record<string, unknown>> }).candidates
       assert.equal(candidates.length, 1)
       assert.equal(candidates[0]?.['name'], '会议纪要助理')
       assert.equal((candidates[0]?.['skills'] as unknown[]).length, 1)
@@ -281,7 +284,11 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
       const otherDetail = (await (
         await fetch(`${daemon.url}/api/conversations/${otherConv.conversation.id}`)
       ).json()) as Record<string, unknown>
-      assert.equal((otherDetail['agentCandidates'] as unknown[]).length, 0)
+      assert.equal('agentCandidates' in otherDetail, false)
+      const otherCandidates = ((await (
+        await fetch(`${daemon.url}/api/conversations/${otherConv.conversation.id}/agent-candidates`)
+      ).json()) as { candidates: unknown[] }).candidates
+      assert.equal(otherCandidates.length, 0)
     } finally {
       await daemon.close()
       await cleanup(dataDir)

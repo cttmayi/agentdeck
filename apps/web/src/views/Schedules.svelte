@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import ListPane from '../components/ListPane.svelte'
 import MainArea from '../components/MainArea.svelte'
 import EntityId from '../components/EntityId.svelte'
@@ -22,8 +22,8 @@ import ListRow from '../components/ListRow.svelte'
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
 import type { WebTextId } from '@agentdeck/i18n'
-  import { agents, effectiveDefaultAgentId } from '../lib/stores.ts'
-  import { workflowList as workflows } from '../lib/workflows.ts'
+  import { agents, effectiveDefaultAgentId, loadAgents } from '../lib/stores.ts'
+  import { loadWorkflows, workflowList as workflows } from '../lib/workflows.ts'
   import {
     deleteSchedule as deleteScheduleCommand,
     loadSchedules,
@@ -286,7 +286,9 @@ import type { WebTextId } from '@agentdeck/i18n'
   let previewError = ''
   let previewTimer: ReturnType<typeof setTimeout> | null = null
 
-  void loadSchedules()
+  onMount(() => {
+    void Promise.all([loadSchedules(), loadAgents(), loadWorkflows()])
+  })
 
   /*
    * 执行者候选（与 NewTaskForm 同一套判据：`role === 'executor'`）。
