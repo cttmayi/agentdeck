@@ -1,7 +1,7 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import {
   AsyncQueue,
   type AgentBackend,
@@ -12,6 +12,11 @@ import {
 import type { RunId } from '@agentdeck/protocol'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+function isStrictlyInside(parent: string, candidate: string): boolean {
+  const rel = relative(parent, candidate)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
 
 /**
  * 运行时个人配置隔离的**失败语义**与**技能落点**（分批第 75 批）。
@@ -464,7 +469,7 @@ describe('★ 分批第 75 批：隔离生效时照旧复制 + 重定向（默�
       const expected = runHomeDirFor(h.configDir, work, agentId)
       const subtree = workDirHomeFor(h.configDir, work)
       const home = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
-      assert.ok(home.startsWith(`${subtree}/`), `★ 受管 home 必须在工作目录那棵子树下：${home}`)
+      assert.ok(isStrictlyInside(subtree, home), `★ 受管 home 必须在工作目录那棵子树下：${home}`)
       assert.equal(home, expected, '★ D404：home 按 run 分（键 = run id）')
       assert.equal(
         await exists(join(home, 'settings.json')),
@@ -488,9 +493,9 @@ describe('★ 分批第 75 批：隔离生效时照旧复制 + 重定向（默�
       const work = await makeTempDir('iso-codex-on-work')
       const on = await runOnce(h, work)
       const codexHome = h.backend.seenEnv['CODEX_HOME'] ?? ''
-      assert.ok(codexHome.startsWith(`${h.configDir}/`), `★ CODEX_HOME 必须在受管根下面：${codexHome}`)
+      assert.ok(isStrictlyInside(h.configDir, codexHome), `★ CODEX_HOME 必须在受管根下面：${codexHome}`)
       // ★ D404：`<root>/<工作目录哈希16>/<homeKey>`——每个 run 一份
-      assert.match(codexHome, /\/[0-9a-f]{16}\/[A-Za-z0-9_-]+$/u, '目录 = 工作目录哈希 + run 键')
+      assert.match(codexHome, /[\\/][0-9a-f]{16}[\\/][A-Za-z0-9_-]+$/u, '目录 = 工作目录哈希 + run 键')
       assert.match(
         await readFile(join(codexHome, 'auth.json'), 'utf8'),
         /OPENAI_API_KEY/u,
@@ -628,7 +633,7 @@ describe('★ 分批第 77 批：claude 也按工作目录分（技能与 hook �
       await runOnce(h, b, [], { agentId })
       const homeB = h.backend.seenEnv['CLAUDE_CONFIG_DIR'] ?? ''
       assert.notEqual(homeB, homeA, '两个工作目录必须分开')
-      assert.ok(homeB.startsWith(`${workDirHomeFor(h.configDir, b)}/`))
+      assert.ok(isStrictlyInside(workDirHomeFor(h.configDir, b), homeB))
 
       // ③ 不同 agent、同一个目录 → 两份 home（它们的技能/设置不同）
       await runOnce(h, a, [], { agentId: 'a-other-agent' })

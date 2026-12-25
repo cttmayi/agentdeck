@@ -608,7 +608,7 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
       assert.match(
         backend.skillsTargetAtExecute,
         // ★ D404：受管 home = `<root>/<工作目录哈希16>/<run 键>`，技能在它下面的 skills/
-        /codex-config\/[0-9a-f]{16}\/[A-Za-z0-9_-]+\/skills$/u,
+        /codex-config[\\/][0-9a-f]{16}[\\/][A-Za-z0-9_-]+[\\/]skills$/u,
         `★ 技能该写进受管 CODEX_HOME：${backend.skillsTargetAtExecute}`,
       )
       assert.deepEqual(
@@ -702,7 +702,7 @@ describe('★ 第三个 runtime（service 形状）：整条 daemon 跑在 codex
       // ③ 注入发生在 execute 之前：假后端当场快照到了 `<CODEX_HOME>/agents/`
       assert.match(
         backend.subagentsTargetAtExecute,
-        /codex-config\/[0-9a-f]{16}\/[A-Za-z0-9_-]+\/agents$/u,
+        /codex-config[\\/][0-9a-f]{16}[\\/][A-Za-z0-9_-]+[\\/]agents$/u,
         `★ subagent 定义该写进受管 CODEX_HOME：${backend.subagentsTargetAtExecute}`,
       )
       // .toml 是 codex 的格式 ⇒ 注入；.md 是 claude 的格式 ⇒ 跳过

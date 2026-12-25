@@ -106,7 +106,11 @@ export function hasKnowledgeBase(workDir: string): boolean {
 function wikiHasPages(kbDir: string): boolean {
   try {
     const entries = readdirSync(join(kbDir, KB_WIKI_DIR), { recursive: true, withFileTypes: true })
-    return entries.some((e) => e.isFile() && e.name.endsWith('.md') && e.name !== 'index.md' && e.name !== 'log.md')
+    return entries.some((e) => {
+      if (!e.isFile() || !e.name.toLowerCase().endsWith('.md')) return false
+      const name = e.name.toLowerCase()
+      return name !== 'index.md' && name !== 'log.md'
+    })
   } catch {
     return false
   }

@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   CHANNEL_FILE,
@@ -25,16 +25,16 @@ import {
   writeChannel,
 } from './profile.ts'
 
-const HOME = '/Users/someone'
+const HOME = resolve('/Users/someone')
 
 describe('★★ D540：一个频道推出全部落点', () => {
   test('★ default 的落点与以前逐字相同（不惊动现有数据）', () => {
     const p = profilePaths(DEFAULT_PROFILE, HOME)
-    assert.equal(p.dataDir, '/Users/someone/.agentdeck/data')
-    assert.equal(p.workRoot, '/Users/someone/agentdeck-workspace')
-    assert.equal(p.skillsRoot, '/Users/someone/.agentdeck/skills')
-    assert.equal(p.skillsMineRoot, '/Users/someone/.agentdeck/skills-mine')
-    assert.equal(p.asrRoot, '/Users/someone/.agentdeck/asr')
+    assert.equal(p.dataDir, join(HOME, '.agentdeck', 'data'))
+    assert.equal(p.workRoot, join(HOME, 'agentdeck-workspace'))
+    assert.equal(p.skillsRoot, join(HOME, '.agentdeck', 'skills'))
+    assert.equal(p.skillsMineRoot, join(HOME, '.agentdeck', 'skills-mine'))
+    assert.equal(p.asrRoot, join(HOME, '.agentdeck', 'asr'))
     assert.equal(p.port, 4517)
   })
 
@@ -50,8 +50,8 @@ describe('★★ D540：一个频道推出全部落点', () => {
 
   test('★ 工作区不藏进点目录（使用者要 cd 进去）', () => {
     const v = profilePaths('dev', HOME)
-    assert.equal(v.workRoot, '/Users/someone/agentdeck-workspace-dev')
-    assert.equal(v.dataDir, '/Users/someone/.agentdeck/dev/data')
+    assert.equal(v.workRoot, join(HOME, 'agentdeck-workspace-dev'))
+    assert.equal(v.dataDir, join(HOME, '.agentdeck', 'dev', 'data'))
   })
 
   test('★ 自造频道：端口稳定（同一名字永远同一个端口）、落在 4520..4619', () => {

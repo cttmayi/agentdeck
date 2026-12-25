@@ -16,7 +16,7 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  * ★ 两条都**钉住 platform**，理由见函数头部那段注释。
  */
 
-test('findExecutable：POSIX 上按 PATH 找、且**看可执行位**', async () => {
+test('findExecutable：POSIX 上按 PATH 找、且**看可执行位**', { skip: process.platform === 'win32' }, async () => {
   const dir = await makeTempDir('executable-path')
   const empty = await makeTempDir('executable-path-empty')
   try {
@@ -37,7 +37,7 @@ test('findExecutable：POSIX 上按 PATH 找、且**看可执行位**', async ()
 test('★★ findExecutable：Windows 上按 PATHEXT 逐扩展名找（裸名找不到 `.cmd`）', async () => {
   const dir = await makeTempDir('executable-path-win')
   try {
-    await writeFile(join(dir, 'codex.cmd'), '@echo off\n', 'utf8')
+    await writeFile(join(dir, 'codex.CMD'), '@echo off\n', 'utf8')
     /**
      * 裸名 `codex` 在 Windows 上要能靠 PATHEXT 找到 codex.cmd。
      *
@@ -48,9 +48,9 @@ test('★★ findExecutable：Windows 上按 PATHEXT 逐扩展名找（裸名找
     const same = (got: string | null, want: string): boolean =>
       got !== null && got.toLowerCase() === want.toLowerCase()
 
-    assert.ok(same(await findExecutable('codex', { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 'win32'), join(dir, 'codex.cmd')))
+    assert.ok(same(await findExecutable('codex', { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 'win32'), join(dir, 'codex.CMD')))
     // 不带 PATHEXT 时用默认那三档，同样找得到
-    assert.ok(same(await findExecutable('codex', { PATH: dir }, 'win32'), join(dir, 'codex.cmd')))
+    assert.ok(same(await findExecutable('codex', { PATH: dir }, 'win32'), join(dir, 'codex.CMD')))
     // 而 POSIX 语义下这个名字不存在（没有任何扩展名可补）
     assert.equal(await findExecutable('codex', { PATH: dir }, 'linux'), null)
   } finally {
@@ -75,10 +75,9 @@ test('★★★ D483：命令**自己带扩展名**时不再补 PATHEXT（`explo
       'explorer.exe 应当按原名命中（不能拼成 explorer.exe.EXE）',
     )
     // 裸名那条老分支不能因此坏掉
-    await writeFile(join(dir, 'codex.cmd'), '@echo off\n', 'utf8')
-    assert.ok(same(await findExecutable('codex', { PATH: dir, PATHEXT: '.CMD' }, 'win32'), join(dir, 'codex.cmd')))
+    await writeFile(join(dir, 'codex.CMD'), '@echo off\n', 'utf8')
+    assert.ok(same(await findExecutable('codex', { PATH: dir, PATHEXT: '.CMD' }, 'win32'), join(dir, 'codex.CMD')))
   } finally {
     await cleanup(dir)
   }
 })
-

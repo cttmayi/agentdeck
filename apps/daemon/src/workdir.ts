@@ -1,7 +1,8 @@
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Run, SubjectRef } from '@agentdeck/protocol'
+import { isAbsolutePathInput, resolvePathInput } from './path-input.ts'
 
 /**
  * 工作目录的解析（D27）。
@@ -487,10 +488,20 @@ export async function migrateLegacyWorkRoot(input: {
 }): Promise<'moved' | 'skipped' | 'failed'> {
   const info = input.onInfo ?? ((): void => {})
   const warn = input.onWarn ?? ((): void => {})
-  const { legacyRoot, workRoot } = input
+  const legacyRoot = resolvePathInput(input.legacyRoot)
+  const workRoot = resolvePathInput(input.workRoot)
 
   // 同一个目录（或者新根就在旧根里面）就别动——搬了等于把它挪进自己
-  if (legacyRoot === workRoot || workRoot.startsWith(`${legacyRoot}/`)) return 'skipped'
+  const newWithinOld = relative(legacyRoot, workRoot)
+  if (
+    legacyRoot === workRoot ||
+    (newWithinOld !== '' &&
+      newWithinOld !== '..' &&
+      !newWithinOld.startsWith(`..${sep}`) &&
+      !isAbsolutePathInput(newWithinOld))
+  ) {
+    return 'skipped'
+  }
 
   let legacyEntries: string[]
   try {
@@ -511,10 +522,10 @@ export async function migrateLegacyWorkRoot(input: {
   }
 
   try {
-    await mkdir(workRoot, { recursive: true })
+    await mkdir(dirname(workRoot), { recursive: true })
     // 新根刚才可能是"存在但是空的"，rename 到一个已存在的空目录在 POSIX 下
     // 会失败（ENOTEMPTY/EEXIST 视实现），所以先把它去掉
-    if (targetEntries !== null) await rmdir(workRoot).catch(() => undefined)
+    if (targetEntries !== null) await rmdir(workRoot)
     await rename(legacyRoot, workRoot)
   } catch (err) {
     // ⚠️ 这里只警告、**不删源**：搬不动就维持原样，旧目录仍然可用

@@ -108,7 +108,7 @@ describe('★ 分批第 64 批：两个 runtime 一条逻辑', () => {
     assert.deepEqual(codex.notes, [], '正常态不该有多余的 notes')
   })
 
-  test('★★★ 删除/清理也按策略走：codex 真删、claude 无操作', async () => {
+  test('★★★ 删除/清理也按策略走：两个 runtime 都清掉对应 home', async () => {
     const dataDir = await makeTempDir('rc-forget')
     const work = join(dataDir, 'ws')
     await mkdir(work, { recursive: true })

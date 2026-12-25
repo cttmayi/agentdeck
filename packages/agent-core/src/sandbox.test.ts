@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { join } from 'node:path'
 import {
   SandboxUnavailableError,
   cliStateDir,
@@ -186,7 +187,7 @@ describe('★ 沙箱必须放行 CLI 自己的状态目录', () => {
    * 最后一定会被人关掉，等于零。
    */
   test('★ cliStateDir 从描述表的 stateDir 取（单一来源）', () => {
-    assert.deepEqual(cliStateDir({ stateDir: '.claude' }, '/home/u'), ['/home/u/.claude'])
+    assert.deepEqual(cliStateDir({ stateDir: '.claude' }, '/home/u'), [join('/home/u', '.claude')])
     assert.deepEqual(cliStateDir({}, '/home/u'), [], '没声明就不加——不是所有 CLI 都有状态目录')
   })
 

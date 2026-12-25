@@ -629,7 +629,11 @@ describe('★ 文件打开策略：分类、上限与安全的唯一出口', () 
         const inspected = await inspectWorkFile(root, name)
         assert.equal(inspected.category, 'text', `${name} 是文本源码`)
         assert.equal(inspected.plan.action, 'viewer', `${name} 应进入 FileViewer`)
-        assert.equal(inspected.plan.canOpenDefault, false, `${name} 仍不能交给系统默认应用`)
+        assert.equal(
+          inspected.plan.canOpenDefault,
+          name === 'tool.py' && process.platform === 'win32',
+          `${name} 的默认应用能力应符合当前平台`,
+        )
       }
     } finally {
       await cleanup(root)

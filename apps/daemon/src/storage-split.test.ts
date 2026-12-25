@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { AsyncQueue } from '@agentdeck/agent-core'
 import { ulid } from '@agentdeck/protocol'
 import { startDaemon, type DaemonHandle } from './server.ts'
@@ -188,7 +188,8 @@ test('★★★ 一条 run 跑完：结果进 db/、流水进 logs/，删掉 log
 
     // ── ② logs/ 只许有消息流与审计（这条是"别再把功能塞进 logs/"的唯一判据）──
     const stale = (await readdir(join(dataDir, 'logs', 'workspaces', wsId), { recursive: true }))
-      .filter((p) => typeof p === 'string' && p.endsWith('.jsonl'))
+      .filter((p): p is string => typeof p === 'string' && p.endsWith('.jsonl'))
+      .map((p) => p.split(sep).join('/'))
       // `readdir(recursive)` 给的是相对路径（`runs/x.jsonl`），别写成绝对路径的正则
       .filter((p) => !/^runs\/[^/]+\.jsonl$/.test(p) && p !== 'audit/audit.jsonl')
     assert.deepEqual(stale, [], `logs/ 里出现了不认识的文件：${stale.join('、')}`)

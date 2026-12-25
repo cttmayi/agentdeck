@@ -1,7 +1,7 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import {
   AsyncQueue,
   type AgentBackend,
@@ -19,6 +19,11 @@ import { stubRuntimeBackend } from './testing/stub-runtime.ts'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { workDirHomeFor } from './run-hooks/managed-home.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+function isStrictlyInside(parent: string, candidate: string): boolean {
+  const rel = relative(parent, candidate)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
 
 /**
  * 端到端：真的起一个 daemon、真的走 HTTP 与 SSE。
@@ -333,15 +338,31 @@ let daemon: DaemonHandle
 let backend: FakeBackend
 let issueId: string
 
+async function makeUserConfigSources(root: string): Promise<{
+  claudeSettingsSource: string
+  codexConfigSource: string
+}> {
+  const claudeSettingsSource = join(root, 'user-claude', 'settings.json')
+  const codexConfigSource = join(root, 'user-codex')
+  await mkdir(join(root, 'user-claude'), { recursive: true })
+  await mkdir(codexConfigSource, { recursive: true })
+  await writeFile(claudeSettingsSource, JSON.stringify({ env: {} }), 'utf8')
+  await writeFile(join(codexConfigSource, 'auth.json'), '{"OPENAI_API_KEY":"sk-fake"}\n', 'utf8')
+  await writeFile(join(codexConfigSource, 'config.toml'), 'model = "fake"\n', 'utf8')
+  return { claudeSettingsSource, codexConfigSource }
+}
+
 before(async () => {
   dir = await makeTempDir('e2e-data')
   workDir = await makeTempDir('e2e-work')
   backend = new FakeBackend()
+  const userConfig = await makeUserConfigSources(dir)
   daemon = await startDaemon({
     dataDir: dir,
     port: 0, // 让内核分配，避免测试互相抢端口
     fsync: false,
     backend,
+    ...userConfig,
     onWarn: () => {},
     onInfo: () => {},
   })
@@ -1531,7 +1552,8 @@ describe('★ claude 个人配置隔离（D78）：CLAUDE_CONFIG_DIR 传下去�
       assert.ok(hookEntry, '受管 settings.json 必须带 PreToolUse hook（任务隔离靠它硬拦截）')
       assert.match(hookEntry.matcher, /Bash/u, '要拦 Bash（实测它会 ls .. 看兄弟任务目录）')
       assert.ok(
-        hookEntry.hooks[0]!.command.includes(join('agentdeck-hooks', 'pre-tool-use.py')),
+        hookEntry.hooks[0]!.command ===
+          `python3 ${JSON.stringify(join(claudeHome, 'agentdeck-hooks', 'pre-tool-use.py'))}`,
         `hook 命令要指向受管目录里的脚本：${hookEntry.hooks[0]!.command}`,
       )
       await stat(join(claudeHome, 'agentdeck-hooks', 'pre-tool-use.py')).then(
@@ -1745,18 +1767,20 @@ describe('★ codex 个人配置隔离（2026-10，D78 的 codex 版）：CODEX_
        */
       const codexHome = b.seenEnv['CODEX_HOME'] ?? ''
       assert.ok(
-        codexHome.startsWith(`${configDir}/`),
+        isStrictlyInside(configDir, codexHome),
         `★ CODEX_HOME 必须在受管根下面（codex 靠它隔离用户级 skill）：${codexHome}`,
       )
       // ★ D404：`<root>/<工作目录哈希16>/<run id>`——每个 run 一份
-      assert.match(codexHome, /\/[0-9a-f]{16}\/[A-Za-z0-9_-]+$/u, '目录 = 工作目录哈希 + run 键')
+      assert.match(codexHome, /[\\/][0-9a-f]{16}[\\/][A-Za-z0-9_-]+$/u, '目录 = 工作目录哈希 + run 键')
       const auth = JSON.parse(await readFile(join(codexHome, 'auth.json'), 'utf8')) as {
         OPENAI_API_KEY: string
       }
       assert.equal(auth.OPENAI_API_KEY, 'sk-fake', '受管 auth.json 必须带着源认证（key 不丢）')
       const toml = await readFile(join(codexHome, 'config.toml'), 'utf8')
       assert.match(toml, /model_providers\.local/, '受管 config.toml 必须整份 copy（端点不丢）')
-      assert.equal((await stat(join(codexHome, 'auth.json'))).mode & 0o777, 0o600, '有 key 的文件只给属主读')
+      if (process.platform !== 'win32') {
+        assert.equal((await stat(join(codexHome, 'auth.json'))).mode & 0o777, 0o600, '有 key 的文件只给属主读')
+      }
     } finally {
       await d.close()
       await cleanup(work)
@@ -1819,7 +1843,7 @@ describe('★ codex 个人配置隔离（2026-10，D78 的 codex 版）：CODEX_
 
       const codexHome = b.seenEnv['CODEX_HOME'] ?? ''
       assert.ok(
-        codexHome.startsWith(`${configDir}/`),
+        isStrictlyInside(configDir, codexHome),
         '★ 平台注入的 CODEX_HOME 必须覆盖 agent 自定义的同名 env——隔离是平台强制的',
       )
       assert.notEqual(codexHome, '/evil/user-config', 'agent 想指到别处不许得逞')
@@ -1989,7 +2013,7 @@ describe('端到端：自动分配的工作目录落在「给 daemon 的那个�
 
       const run = (await (await fetch(`${d.url}/api/runs/${runId}`)).json()) as { workDir: string }
       assert.ok(
-        run.workDir.startsWith(`${dataDir}/`),
+        isStrictlyInside(dataDir, run.workDir),
         `★ 兜底必须待在数据目录内：${run.workDir}`,
       )
 
@@ -2418,8 +2442,9 @@ describe('★ 失败原因码要说对人该去哪儿查', () => {
     // "环境/基础设施问题"会把人往查 CLI 与权限的方向带。
     const dir = await makeTempDir('e2e-injectfail')
     const dataDir = await makeTempDir('e2e-injectfaildata')
+    const userConfig = await makeUserConfigSources(dataDir)
     const d = await startDaemon({
-      dataDir, port: 0, fsync: false, backend: new FakeBackend(),
+      dataDir, port: 0, fsync: false, backend: new FakeBackend(), ...userConfig,
       onWarn: () => {}, onInfo: () => {},
     })
     try {

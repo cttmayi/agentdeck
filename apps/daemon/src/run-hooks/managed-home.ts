@@ -23,7 +23,7 @@
 
 import { createHash } from 'node:crypto'
 import { readdir, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 /** 受管目录的名字：工作目录路径的 sha256 前 16 位（同一目录永远同一份）。 */
 const HOME_NAME_RE = /^[0-9a-f]{16}$/u
@@ -99,7 +99,12 @@ export async function pruneWorkDirHomes(
   ours.sort((a, b) => b.at - a.at)
   const removed: string[] = []
   for (const stale of ours.slice(Math.max(0, keep - 1))) {
-    if (await rm(stale.path, { recursive: true, force: true }).then(() => true, () => false)) {
+    if (
+      await rm(stale.path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
       removed.push(stale.path)
     }
   }
@@ -120,10 +125,10 @@ export async function removeWorkDirHome(
   workDir: string,
 ): Promise<{ removed: boolean; path: string }> {
   const path = workDirHomeFor(rootDir, workDir)
-  if (!HOME_NAME_RE.test(path.slice(path.lastIndexOf('/') + 1))) {
+  if (!HOME_NAME_RE.test(basename(path))) {
     return { removed: false, path }
   }
-  const removed = await rm(path, { recursive: true, force: true }).then(
+  const removed = await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).then(
     () => true,
     () => false,
   )

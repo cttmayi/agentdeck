@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -439,7 +439,7 @@ describe('资料里的技能例子：目录名与 name 都是 kebab-case 且一�
     const dirs = [...(await skillDirs(AGENT_ROOT)), ...(await skillDirs(SKILLS_ROOT))]
     assert.ok(dirs.length >= 2, `两个包里都要有例子（现在 ${String(dirs.length)} 份）`)
     for (const dir of dirs) {
-      const dirName = dir.split('/').pop() ?? ''
+      const dirName = basename(dir)
       const md = await readFile(join(dir, 'SKILL.md'), 'utf8')
       const name = /^---\s*$[\s\S]*?^name:\s*(.+)$/m.exec(md)?.[1]?.trim() ?? ''
       assert.match(dirName, KEBAB, `${dirName}：目录名必须是 kebab-case`)

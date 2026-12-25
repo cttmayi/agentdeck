@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { agentCandidateView, readAgentCandidate, readAgentCandidates } from './agent-candidate.ts'
 
@@ -107,7 +107,8 @@ describe('候选智能体预检（agent-candidate）', () => {
     assert.deepEqual(out.skills, [])
     assert.equal(out.problems.filter((p) => p.level === 'error').length, 0, JSON.stringify(out.problems))
     assert.ok(out.instructionsChars > 0)
-    assert.ok(out.absDir.endsWith(`agent-draft/${dir}`))
+    assert.equal(basename(out.absDir), dir)
+    assert.equal(basename(dirname(out.absDir)), 'agent-draft')
     await cleanup(root)
   })
 

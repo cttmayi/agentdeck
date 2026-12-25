@@ -91,7 +91,7 @@ describe('★ 插件密钥（FR-PLUGIN-11）', () => {
     assert.match(secretRaw, /super-secret-value/, '它应当在专门的密钥文件里')
   })
 
-  test('★ 密钥文件权限是 0600 —— 同机其他用户读不到', async () => {
+  test('★ 密钥文件权限是 0600 —— 同机其他用户读不到', { skip: process.platform === 'win32' }, async () => {
     const store = new PluginStore(dir)
     await store.setSecret('mode-test', 'k', 'v')
     const info = await stat(join(dir, 'plugins.secrets.json'))
@@ -102,7 +102,7 @@ describe('★ 插件密钥（FR-PLUGIN-11）', () => {
     )
   })
 
-  test('★ 第二次写入之后权限**仍然**是 0600', async () => {
+  test('★ 第二次写入之后权限**仍然**是 0600', { skip: process.platform === 'win32' }, async () => {
     // `writeFile` 的 mode 只在**创建**时生效。少了那次显式 chmod，
     // 第二次写入之后权限就回到默认值了——而第一次的测试是绿的。
     const store = new PluginStore(dir)

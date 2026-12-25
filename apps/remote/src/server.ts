@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { spawn } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { extname, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
@@ -1033,7 +1033,7 @@ export class RemoteService {
       // 编码坏了就按原样试；反正下面还有"必须在目录内"那道闸
     }
     const root = resolve(webDir)
-    const wanted = normalize(decoded).replace(/^\/+/, '')
+    const wanted = decoded.replace(/\\/g, '/').replace(/^\/+/, '')
     const target = resolve(root, wanted)
     // ★ 判据只有一条：**解析之后**必须仍在 root 里。前缀比较用 sep 收尾，
     //   否则 `/a/bc` 会被误判成在 `/a/b` 之内。

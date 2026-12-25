@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { loadPluginDirectory, resolveInPluginDir } from './loader.ts'
 
@@ -115,12 +115,15 @@ describe('★ entry 必须留在插件目录内（陌生人写的字符串）', 
   })
 
   test('绝对路径被拒绝', () => {
-    assert.throws(() => resolveInPluginDir('/a/plugins/b', '/etc/passwd'), /绝对路径/)
+    const absoluteEntry = resolve(`${join('a', 'plugins', 'b')}`, 'passwd')
+    assert.equal(isAbsolute(absoluteEntry), true)
+    assert.throws(() => resolveInPluginDir(join('a', 'plugins', 'b'), absoluteEntry), /绝对路径/)
   })
 
   test('目录内的正常相对路径通过', () => {
-    const full = resolveInPluginDir('/a/plugins/b', 'sub/index.mjs')
-    assert.equal(full, '/a/plugins/b/sub/index.mjs')
+    const pluginDir = join('a', 'plugins', 'b')
+    const full = resolveInPluginDir(pluginDir, join('sub', 'index.mjs'))
+    assert.equal(full, resolve(pluginDir, 'sub', 'index.mjs'))
   })
 
   test('★ 逃逸的 entry 只让这个插件失败，不影响其他插件', async () => {

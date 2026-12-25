@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 /**
  * 仓库级的**界面风格**静态检查（分批第 301 批）。
@@ -40,7 +40,7 @@ const SHAPE_PROPS =
 async function walk(dir: string): Promise<string[]> {
   const out: string[] = []
   for (const entry of await readdir(join(REPO_ROOT, dir), { withFileTypes: true })) {
-    const rel = join(dir, entry.name)
+    const rel = join(dir, entry.name).split(sep).join('/')
     if (entry.isDirectory()) {
       if (entry.name === 'dist' || entry.name === 'node_modules') continue
       out.push(...(await walk(rel)))

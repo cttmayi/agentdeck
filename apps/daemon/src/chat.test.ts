@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import type { Store } from '@agentdeck/domain'
 import {
   makeAgent,
@@ -135,7 +136,7 @@ function makeFakes(opts: FakeOptions = {}) {
   }
 }
 
-const WORK_ROOT = '/tmp/work'
+const WORK_ROOT = resolve(process.cwd(), '.cache', 'test-tmp', 'chat-unit')
 
 describe('说一轮：一轮 = 一条 run', () => {
   test('★ 先记下"我说了这句话"，再去建 run（顺序是刻意的）', async () => {
@@ -175,7 +176,7 @@ describe('说一轮：一轮 = 一条 run', () => {
   test('目录：没设过就自动分配 chat-<对话 id>（**通过 `workDir` 字段，不写进正文**）', async () => {
     const f = makeFakes()
     await submitChatTurn(f.store, f.executor, f.conversation, f.agent, '你好', 1, WORK_ROOT)
-    assert.equal(f.submitted!.workDir, `${WORK_ROOT}/chat-c1`)
+    assert.equal(f.submitted!.workDir, join(WORK_ROOT, 'chat-c1'))
     // ⚠️ 这条断言原来量的是"正文里写着那个目录"，那是模版时代的形状。
     //    现在目录走 `workDir` 字段（= CLI 的 cwd），正文里**没有**它——
     //    所以这里反过来钉住"正文里不该再出现目录"：出现就说明模版又回来了。

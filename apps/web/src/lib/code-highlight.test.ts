@@ -237,10 +237,9 @@ describe('编排代码高亮', () => {
     ]
     const 材料 = await (async () => {
       const { readdir, readFile } = await import('node:fs/promises')
-      const { join } = await import('node:path')
       const dir = new URL('../../../../docs/material/orchestration/examples/', import.meta.url)
       const 名 = (await readdir(dir)).filter((n) => n.endsWith('.js')).sort()
-      return Promise.all(名.map((n) => readFile(join(dir.pathname, n), 'utf8')))
+      return Promise.all(名.map((n) => readFile(new URL(n, dir), 'utf8')))
     })()
     const 全语料 = [...片段, ...材料]
 

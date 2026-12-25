@@ -19,5 +19,5 @@ export async function makeTempDir(prefix = 'generic'): Promise<string> {
 }
 
 export async function cleanup(dir: string): Promise<void> {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 }

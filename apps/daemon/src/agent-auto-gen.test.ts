@@ -225,7 +225,9 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
         '★ 配套技能里的脚本要跟着入库（智能体放得了脚本）',
       )
       // .sh 还要带可执行位（D388 的那条规则在这里同样生效）
-      await access(join(skillDirOnDisk, 'scripts', 'run.sh'), fsConstants.X_OK)
+      if (process.platform !== 'win32') {
+        await access(join(skillDirOnDisk, 'scripts', 'run.sh'), fsConstants.X_OK)
+      }
       /*
        * ★★ D536：自带 subagent 定义落到 `agents/<目录>/agents/`（与安装路径 D530 同一处，
        * run 时由执行器按扩展名分流注入受管 home）。

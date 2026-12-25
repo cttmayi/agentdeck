@@ -17,7 +17,7 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { lstat, mkdir, readdir, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { applyWorkDirCleanup, planWorkDirCleanup, platformPathsIn } from './workdir-cleanup.ts'
 import { managedPathsFor } from './workdir-files.ts'
@@ -39,14 +39,10 @@ async function makeWorkDir(name: string, files: readonly string[]): Promise<stri
   await mkdir(dir, { recursive: true })
   for (const rel of files) {
     const p = join(dir, rel)
-    await mkdir(dirnameOf(p), { recursive: true })
+    await mkdir(dirname(p), { recursive: true })
     await writeFile(p, 'x', 'utf8')
   }
   return dir
-}
-
-function dirnameOf(p: string): string {
-  return p.slice(0, p.lastIndexOf('/')) || '.'
 }
 
 const exists = (p: string): Promise<boolean> =>
@@ -275,7 +271,11 @@ describe('HTTP：预告 + 真删', () => {
     await withDaemon(async ({ url, workRoot }) => {
       const withOutput = await createConversation(url, null, '有产出')
       const outDir = withOutput.dir
-      assert.ok(outDir.startsWith(workRoot), '自动分配的那个目录应该在 workRoot 下面')
+      const rel = relative(workRoot, outDir)
+      assert.ok(
+        rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel),
+        '自动分配的那个目录应该在 workRoot 下面',
+      )
       await mkdir(join(outDir, 'attachments'), { recursive: true })
       await writeFile(join(outDir, 'attachments', 'a.md'), 'x', 'utf8')
       await writeFile(join(outDir, 'report.html'), 'x', 'utf8')

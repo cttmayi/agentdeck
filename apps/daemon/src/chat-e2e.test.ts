@@ -146,12 +146,16 @@ async function createExecutor(name: string): Promise<string> {
 
 before(async () => {
   dataDir = await makeTempDir('chat-e2e-data')
+  const claudeSettingsSource = join(dataDir, 'user-claude', 'settings.json')
+  await mkdir(join(dataDir, 'user-claude'), { recursive: true })
+  await writeFile(claudeSettingsSource, JSON.stringify({ env: {} }), 'utf8')
   backend = new RecordingBackend()
   daemon = await startDaemon({
     dataDir,
     port: 0,
     fsync: false,
     backend,
+    claudeSettingsSource,
     onWarn: () => {},
     onInfo: () => {},
   })
@@ -189,7 +193,9 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     for (const artifact of ['# 任务', '## 护栏', '## 要做的事', '第一句话', '请用简体中文回答']) {
       assert.ok(!sent.includes(artifact), `正文里不该出现 ${artifact}`)
     }
-    /**
+  })
+
+  /**
    * ★★★ D337：**带附件的那一轮**——④ 块里有清单（带落地路径），③ 仍是那一句话。
    *
    * ⚠️ 这条守的是一个真实缺陷的形状：`attachmentViewsOf()` 那一行曾经漏在计划里，
@@ -234,17 +240,19 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.doesNotMatch(backend.seenSystem.at(-1) ?? '', /需求\.md/, '④ 不进系统提示')
   })
 
-  // 智能体自己的「指令」也不在这条路上（它按任务场景写的，套进来正好把要去掉的语气带回来）
-    /**
-     * ⚠️ 这一条**被决定推翻了**（2026-09）：聊天里**也发** agent 的「指令」（②）。
-     *
-     * 原话是"①② 在聊天里也发"。在此之前聊天里技能注入照旧、指令却静默失效——
-     * 同一个 agent 在两条路上"性格"不同，而使用者感觉不到为什么。
-     * 现在 ② 在**系统提示**里（A 档），所以逐字投递的性质不变（见上面那条断言）：
-     * `prompt` 里仍然只有使用者那句话。
-     */
-    // ⚠️ 注意：**逐字那一条断言仍然成立**（`sent` 就是使用者那句话，一个字不多）。
-    //    ② 走的是**系统提示**那一半，所以它不在 `sent` 里、也不该在。
+  /**
+   * ⚠️ 这一条**被决定推翻了**（2026-09）：聊天里**也发** agent 的「指令」（②）。
+   *
+   * 原话是"①② 在聊天里也发"。在此之前聊天里技能注入照旧、指令却静默失效——
+   * 同一个 agent 在两条路上"性格"不同，而使用者感觉不到为什么。
+   * 现在 ② 在**系统提示**里（A 档），所以逐字投递的性质不变：
+   * `prompt` 里仍然只有使用者那句话。
+   */
+  test('★★ 聊天也发智能体指令，但不混入任务模板', async () => {
+    const created = await postJson('/api/conversations', { agentId, text: '确认一下系统提示' })
+    assert.equal(created.status, 201)
+    await waitForTerminal((created.body as { turn: { runId: string } }).turn.runId)
+
     assert.equal(
       backend.seenSystem.at(-1)?.includes('你是一个严谨的协作者'),
       true,
@@ -258,6 +266,7 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
       /^# 任务$|^## 护栏$|ALPHA_VERDICT/m,
       '★ 聊天用的是**自己那份 ① 框架**——任务那份的标题、护栏与判决契约不该灌进聊天',
     )
+    assert.equal(backend.seen.at(-1), '确认一下系统提示', '② 走系统提示，投递正文仍然逐字')
   })
 
   test('★ 工作目录走的是 `workDir` 字段（CLI 的 cwd），**不写进正文**', async () => {

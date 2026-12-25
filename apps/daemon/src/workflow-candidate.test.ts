@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { MATERIAL_DIR, materialPackForSlot, seedMaterial } from './material-seed.ts'
 import {
@@ -418,7 +418,8 @@ describe('候选编排预检（workflow-candidate）', () => {
     assert.deepEqual(out.agents.map((a) => a.name), ['写作员'])
     assert.equal(out.problems.filter((p) => p.level === 'error').length, 0, JSON.stringify(out.problems))
     assert.ok(out.codeLines > 0)
-    assert.ok(out.absDir.endsWith('workflow-draft/周报流水线'))
+    assert.equal(basename(out.absDir), '周报流水线')
+    assert.equal(basename(dirname(out.absDir)), 'workflow-draft')
     await cleanup(root)
   })
 

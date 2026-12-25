@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { describe, test } from 'node:test'
 import type { Skill, WorkspaceId } from '@agentdeck/protocol'
 import {
@@ -220,13 +220,16 @@ describe('★ 内置候选目录', () => {
    * ⚠️ 想恢复就把它加回 `localSkillDirCandidates()`（那里留着怎么改的注释）。
    */
   test('绝对路径，且 id 稳定', () => {
-    const list = localSkillDirCandidates('/home/tester')
+    const home = join(process.cwd(), 'tester-home')
+    const list = localSkillDirCandidates(home)
     assert.deepEqual(
       list.map((c) => c.id),
       ['claude', 'codex', 'agents'],
     )
     for (const c of list) {
-      assert.ok(c.path.startsWith('/home/tester/'), `${c.id} 应当是绝对路径`)
+      const rel = relative(home, c.path)
+      assert.equal(isAbsolute(c.path), true, `${c.id} 应当是绝对路径`)
+      assert.ok(rel !== '' && !rel.startsWith('..') && !isAbsolute(rel), `${c.id} 应当位于家目录下`)
     }
   })
 })

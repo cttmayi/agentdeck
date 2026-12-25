@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
@@ -24,9 +24,11 @@ import {
  */
 describe('推荐清单：默认值 vs 配置文件', () => {
   test('★ 配置就放在内容目录旁边（一起搬走时不拆散）', () => {
+    const root = join(parse(process.cwd()).root, 'data', 'remote')
+    const catalogDir = join(root, 'catalog-skills')
     assert.equal(
-      configPathFor('/data/remote/catalog-skills'),
-      `/data/remote/${CONFIG_FILE_NAME}`,
+      configPathFor(catalogDir),
+      join(root, CONFIG_FILE_NAME),
     )
   })
 

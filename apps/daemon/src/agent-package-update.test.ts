@@ -294,18 +294,22 @@ describe('★ 智能体实体包：来源身份落库 + 检查更新', () => {
     })
   })
 
-  test('★ 包内脚本从 +x 变回 644 也算"改了"', async () => {
-    await withDaemon(async (url, dir) => {
-      const pkg = await writePackage(dir)
-      const script = join(pkg, 'skills', 'plan', 'run.sh')
-      await writeFile(script, 'echo hi')
-      await chmod(script, 0o755)
-      const { agent } = await installPackage(url, pkg)
-      await chmod(script, 0o644)
-      const result = await checkUpdate(url, agent.id)
-      assert.equal(result.status, 200)
-      assert.equal(result.body['changed'], true)
-      assert.deepEqual(result.body['modified'], ['skills/plan/run.sh'])
-    })
-  })
+  test(
+    '★ 包内脚本从 +x 变回 644 也算"改了"',
+    { skip: process.platform === 'win32' },
+    async () => {
+      await withDaemon(async (url, dir) => {
+        const pkg = await writePackage(dir)
+        const script = join(pkg, 'skills', 'plan', 'run.sh')
+        await writeFile(script, 'echo hi')
+        await chmod(script, 0o755)
+        const { agent } = await installPackage(url, pkg)
+        await chmod(script, 0o644)
+        const result = await checkUpdate(url, agent.id)
+        assert.equal(result.status, 200)
+        assert.equal(result.body['changed'], true)
+        assert.deepEqual(result.body['modified'], ['skills/plan/run.sh'])
+      })
+    },
+  )
 })

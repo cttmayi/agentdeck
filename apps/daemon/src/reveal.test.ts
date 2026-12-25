@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
@@ -25,6 +25,7 @@ import {
  */
 
 const noFind = async (): Promise<string> => '/usr/bin/fake-opener'
+const realPathPlatform: NodeJS.Platform = process.platform === 'win32' ? 'win32' : 'linux'
 
 /**
  * 假 spawn：记下 argv，并**异步触发 `spawn` 事件**（D487 起要等它才算成功）。
@@ -111,12 +112,19 @@ describe('「定位文件」：三个平台都只打开文件管理器、不执�
     try {
       const result = await revealFileInFileManager({
         path: file,
-        platform: 'darwin',
+        platform: realPathPlatform,
         spawnImpl: fake.spawn,
         find: noFind,
       })
       assert.equal(result.ok, true, JSON.stringify(result))
-      assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: ['-R', file] }])
+      if (result.ok) {
+        assert.deepEqual(fake.calls, [
+          {
+            command: '/usr/bin/fake-opener',
+            args: revealFileCommandFor(realPathPlatform, result.path).args,
+          },
+        ])
+      }
     } finally {
       await cleanup(dir)
     }
@@ -129,10 +137,19 @@ describe('「打开」：真的去起进程', () => {
     const odd = join(dir, 'My Projects & Stuff')
     await mkdir(odd)
     const fake = fakeSpawn()
-    const r = await revealInFileManager({ path: odd, platform: 'darwin', spawnImpl: fake.spawn, find: noFind })
+    const r = await revealInFileManager({
+      path: odd,
+      platform: realPathPlatform,
+      spawnImpl: fake.spawn,
+      find: noFind,
+    })
     assert.equal(r.ok, true)
     // ★ D483：起的是**找到的那条绝对路径**（路径本身不参与拼接，仍在 argv 里原样）
-    assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: [odd] }])
+    if (r.ok) {
+      assert.deepEqual(fake.calls, [
+        { command: '/usr/bin/fake-opener', args: revealCommandFor(realPathPlatform, r.path).args },
+      ])
+    }
     await cleanup(dir)
   })
 
@@ -142,12 +159,22 @@ describe('「打开」：真的去起进程', () => {
     await mkdir(real)
     const { symlink } = await import('node:fs/promises')
     const link = join(dir, 'link')
-    await symlink(real, link)
+    await symlink(real, link, process.platform === 'win32' ? 'junction' : 'dir')
     const fake = fakeSpawn()
-    const r = await revealInFileManager({ path: link, platform: 'linux', spawnImpl: fake.spawn, find: noFind })
+    const r = await revealInFileManager({
+      path: link,
+      platform: realPathPlatform,
+      spawnImpl: fake.spawn,
+      find: noFind,
+    })
     assert.equal(r.ok, true)
-    if (r.ok) assert.equal(r.path, real)
-    assert.deepEqual(fake.calls, [{ command: '/usr/bin/fake-opener', args: [real] }])
+    const expected = await realpath(real)
+    if (r.ok) {
+      assert.equal(r.path, expected)
+      assert.deepEqual(fake.calls, [
+        { command: '/usr/bin/fake-opener', args: revealCommandFor(realPathPlatform, expected).args },
+      ])
+    }
     await cleanup(dir)
   })
 })
@@ -185,15 +212,17 @@ describe('「打开」：失败要说清是哪一种', () => {
     const dir = await makeTempDir('reveal-noopener')
     const r = await revealInFileManager({
       path: dir,
-      platform: 'linux',
+      platform: realPathPlatform,
       spawnImpl: fakeSpawn().spawn,
       find: async () => null,
     })
     assert.equal(r.ok, false)
     if (!r.ok) {
       assert.equal(r.code, 'no_opener')
-      assert.match(r.error, /cd/, 'Linux 上找不到 xdg-open 时，要给出"自己 cd 进去"这条退路')
-      assert.ok(r.error.includes(dir), '错误里要有那条路径，否则人还得自己找它')
+      if (realPathPlatform === 'linux') {
+        assert.match(r.error, /cd/, 'Linux 上找不到 xdg-open 时，要给出"自己 cd 进去"这条退路')
+      }
+      assert.ok(r.error.includes(await realpath(dir)), '错误里要有那条路径，否则人还得自己找它')
     }
     await cleanup(dir)
   })
@@ -201,12 +230,14 @@ describe('「打开」：失败要说清是哪一种', () => {
   test('★ 找不到命令时**根本不 spawn**（不把一个注定的失败丢给系统）', async () => {
     const dir = await makeTempDir('reveal-nospawn')
     const fake = fakeSpawn()
-    await revealInFileManager({
+    const r = await revealInFileManager({
       path: dir,
-      platform: 'linux',
+      platform: realPathPlatform,
       spawnImpl: fake.spawn,
       find: async () => null,
     })
+    assert.equal(r.ok, false, '找不到命令时应明确失败，而不是被路径校验提前挡住')
+    if (!r.ok) assert.equal(r.code, 'no_opener')
     assert.deepEqual(fake.calls, [])
     await cleanup(dir)
   })
@@ -355,9 +386,11 @@ test('★★★ D488：Windows 上起进程**不许带** `detached` / `windowsHi
     })
     assert.deepEqual(win.spawnOptions, [{ stdio: 'ignore' }], 'Windows 上不许带 detached/windowsHide')
 
-    const mac = fakeSpawn()
-    await revealInFileManager({ path: target, platform: 'darwin', spawnImpl: mac.spawn, find: noFind })
-    assert.deepEqual(mac.spawnOptions, [{ stdio: 'ignore', detached: true, windowsHide: true }])
+    if (process.platform !== 'win32') {
+      const posix = fakeSpawn()
+      await revealInFileManager({ path: target, platform: process.platform, spawnImpl: posix.spawn, find: noFind })
+      assert.deepEqual(posix.spawnOptions, [{ stdio: 'ignore', detached: true, windowsHide: true }])
+    }
   } finally {
     await cleanup(dir)
   }

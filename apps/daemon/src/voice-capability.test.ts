@@ -149,7 +149,10 @@ describe('模型包那几环', () => {
     })
     assert.equal(capability.available, false)
     assert.match(capability.reason, /不完整/)
-    assert.match(capability.reason, /models\/x-asr-480ms/, '要给出目录，人才能去看/删')
+    assert.ok(
+      capability.reason.includes(join('models', 'x-asr-480ms')),
+      '要给出目录，人才能去看/删',
+    )
     assert.match(capability.reason, /删掉/)
   })
 
@@ -184,6 +187,6 @@ describe('模型包那几环', () => {
       ASR_MODELS.length,
     )
     assert.equal(capability.mic, 'unknown')
-    assert.equal(capability.paths.models, '/Users/ling/.agentdeck/asr/models')
+    assert.equal(capability.paths.models, join('/Users/ling/.agentdeck/asr', 'models'))
   })
 })

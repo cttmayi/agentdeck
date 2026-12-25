@@ -176,25 +176,29 @@ describe('来源：本地目录', () => {
     }
   })
 
-  test('★ 作者 chmod +x 过的脚本：装进来时 executable 名单里有它（真机实测踩过）', async () => {
-    const dir = await makeSkillDir({
-      'SKILL.md': '# 带脚本的技能',
-      'scripts/probe.sh': 'echo hi',
-      'notes.txt': '这不是脚本',
-    })
-    try {
-      await chmod(join(dir, 'scripts/probe.sh'), 0o755)
-      const r = await resolveLocalPath(dir)
-      assert.deepEqual(
-        r.executable,
-        ['scripts/probe.sh'],
-        '★ 源文件带 +x ⇒ 名单里必须有它——否则注入到工作目录后变回 644，' +
-          '模型 `./scripts/probe.sh` 会 permission denied（真 claude / 真 codex 都这样）',
-      )
-    } finally {
-      await cleanup(dir)
-    }
-  })
+  test(
+    '★ 作者 chmod +x 过的脚本：装进来时 executable 名单里有它（真机实测踩过）',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const dir = await makeSkillDir({
+        'SKILL.md': '# 带脚本的技能',
+        'scripts/probe.sh': 'echo hi',
+        'notes.txt': '这不是脚本',
+      })
+      try {
+        await chmod(join(dir, 'scripts/probe.sh'), 0o755)
+        const r = await resolveLocalPath(dir)
+        assert.deepEqual(
+          r.executable,
+          ['scripts/probe.sh'],
+          '★ 源文件带 +x ⇒ 名单里必须有它——否则注入到工作目录后变回 644，' +
+            '模型 `./scripts/probe.sh` 会 permission denied（真 claude / 真 codex 都这样）',
+        )
+      } finally {
+        await cleanup(dir)
+      }
+    },
+  )
 
   test('★ 来源说不清可执行位时按扩展名兜底（GitHub 不保留 mode）', async () => {
     const dir = await makeSkillDir({
@@ -664,7 +668,9 @@ describe('★ resolveGithubTree：实体包（git 部分检出）', () => {
     assert.equal(r.files['skills/plan/blob.bin'], undefined, '二进制跳过、不进 files')
     assert.equal(r.ignored.some((i) => /二进制/.test(i.reason)), true)
     // ★ git 检出保留 mode ⇒ 可执行位是真实 stat 到的（不再需要扩展名兜底）
-    assert.deepEqual(r.executable, ['skills/plan/run.sh'])
+    if (process.platform !== 'win32') {
+      assert.deepEqual(r.executable, ['skills/plan/run.sh'])
+    }
     assert.equal(r.sourceRef, 'github:o/r@main:agents/w/A')
     assert.equal(r.resolvedFrom, 'o/r@main:agents/w/A')
   })
@@ -993,26 +999,30 @@ describe('★ 顶层目录按 SKILL.md 提及与否取舍（分批第 185 批；
 })
 
 describe('★ 本地实体包（resolveLocalTree——智能体包那条路；GitHub 实体包见上面「resolveGithubTree：实体包（git 部分检出）」describe）', () => {
-  test('★ 本地目录：全部文本文件 + stat 到的可执行位（D388 同一做法）', async () => {
-    const dir = await makeTempDir('tree-local')
-    const agentDir = join(dir, 'agents', 'writer')
-    await mkdir(join(agentDir, 'skills', 'plan'), { recursive: true })
-    await writeFile(join(agentDir, 'agent.json'), '{"name":"写作员"}')
-    await writeFile(join(agentDir, 'instructions.md'), '你是写作员。')
-    await writeFile(join(agentDir, 'skills', 'plan', 'SKILL.md'), '# 计划')
-    await mkdir(join(agentDir, 'scripts'))
-    await writeFile(join(agentDir, 'scripts', 'run.sh'), 'echo hi')
-    await chmod(join(agentDir, 'scripts', 'run.sh'), 0o755)
-    try {
-      const r = await resolveLocalTree(agentDir)
-      assert.equal(r.files['agent.json'], '{"name":"写作员"}')
-      assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
-      assert.deepEqual(r.executable, ['scripts/run.sh'])
-      assert.equal(r.sourceRef, `path:${agentDir}`)
-    } finally {
-      await cleanup(dir)
-    }
-  })
+  test(
+    '★ 本地目录：全部文本文件 + stat 到的可执行位（D388 同一做法）',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const dir = await makeTempDir('tree-local')
+      const agentDir = join(dir, 'agents', 'writer')
+      await mkdir(join(agentDir, 'skills', 'plan'), { recursive: true })
+      await writeFile(join(agentDir, 'agent.json'), '{"name":"写作员"}')
+      await writeFile(join(agentDir, 'instructions.md'), '你是写作员。')
+      await writeFile(join(agentDir, 'skills', 'plan', 'SKILL.md'), '# 计划')
+      await mkdir(join(agentDir, 'scripts'))
+      await writeFile(join(agentDir, 'scripts', 'run.sh'), 'echo hi')
+      await chmod(join(agentDir, 'scripts', 'run.sh'), 0o755)
+      try {
+        const r = await resolveLocalTree(agentDir)
+        assert.equal(r.files['agent.json'], '{"name":"写作员"}')
+        assert.equal(r.files['skills/plan/SKILL.md'], '# 计划')
+        assert.deepEqual(r.executable, ['scripts/run.sh'])
+        assert.equal(r.sourceRef, `path:${agentDir}`)
+      } finally {
+        await cleanup(dir)
+      }
+    },
+  )
 
   test('★ 本地路径指向文件 ⇒ 拒绝（与 GitHub 那条同一句）', async () => {
     const dir = await makeTempDir('tree-file')

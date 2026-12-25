@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readFile, readdir } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /**
  * ★ D294：**终态那一列只能有两份**（协议一份、Web 一份），且必须逐项相同。
@@ -34,7 +35,7 @@ import { join, relative } from 'node:path'
  *   ③ 协议那个判定函数**有真实调用点**（不许再退回"零引用"）。
  */
 
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** 扫描范围：真正进产物的源码（`dist/`、`node_modules`、`.cache` 都不在里面）。 */
 const SCAN_ROOTS = ['apps', 'packages', 'tools']
@@ -116,7 +117,7 @@ describe('D294：终态那一列只有两处（且两处逐项相同）', () => 
     const offenders: string[] = []
     for (const root of SCAN_ROOTS) {
       for (const file of await walk(join(ROOT, root))) {
-        const rel = relative(ROOT, file)
+        const rel = relative(ROOT, file).split(sep).join('/')
         if (rel.endsWith('.test.ts') || ALLOWED.has(rel)) continue
         const lits = exactTerminalLiterals(await readFile(file, 'utf8'))
         if (lits.length > 0) offenders.push(`${rel} → ${lits[0]!.replace(/\s+/g, ' ')}`)
@@ -143,7 +144,7 @@ describe('D294：终态那一列只有两处（且两处逐项相同）', () => 
     const callers: string[] = []
     for (const root of SCAN_ROOTS) {
       for (const file of await walk(join(ROOT, root))) {
-        const rel = relative(ROOT, file)
+        const rel = relative(ROOT, file).split(sep).join('/')
         if (rel === 'packages/protocol/src/enums.ts') continue
         // 只算**调用**（`isTerminalRunStatus(`），不算注释里提到它
         if (/isTerminalRunStatus\s*\(/.test(stripComments(await readFile(file, 'utf8')))) callers.push(rel)

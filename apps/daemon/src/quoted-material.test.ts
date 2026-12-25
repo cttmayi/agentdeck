@@ -263,9 +263,8 @@ describe('引用素材：落盘（attachments/quoted/，D337 起不再占 materi
      *   可读版头部要写出**原对话的工作目录**，而且**不复制**里面的任何文件。
      */
     assert.match(readable, /原对话的工作目录：`/, '头部要写出原对话的工作目录')
-    assert.match(
-      readable,
-      new RegExp(`原对话的工作目录：\`[^\`]*/chat-conv-a\``),
+    assert.ok(
+      readable.includes(`原对话的工作目录：\`${join(WORK_ROOT, 'chat-conv-a')}\``),
       '没指定目录的对话，那条路径就是自动分配的 <workRoot>/chat-<id>',
     )
     assert.match(readable, /读不到就如实说读不到/, '要提醒它那个目录可能已被清理')

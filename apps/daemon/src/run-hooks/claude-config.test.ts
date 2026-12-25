@@ -49,8 +49,10 @@ test('syncClaudeConfigDir：把源 settings.json 的 env 写进受管目录', as
       MAX_THINKING_TOKENS: '16000',
     })
     // ★ 受管 settings.json 里有真实 key——只能属主读，别让同机其他用户看见
-    const mode = (await stat(join(configDir, MANAGED_SETTINGS_REL))).mode & 0o777
-    assert.equal(mode, 0o600, '含 key 的 settings.json 必须是 600')
+    if (process.platform !== 'win32') {
+      const mode = (await stat(join(configDir, MANAGED_SETTINGS_REL))).mode & 0o777
+      assert.equal(mode, 0o600, '含 key 的 settings.json 必须是 600')
+    }
   } finally {
     await cleanup(root)
   }

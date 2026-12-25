@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -80,7 +80,7 @@ test('★ 存档键只有一个前缀：`agentdeck.pane.<name>`（老键只在�
         continue
       }
       if (!/\.(svelte|ts)$/.test(entry.name)) continue
-      const rel = full.slice(ROOT.length + 1)
+      const rel = full.slice(ROOT.length + 1).split(sep).join('/')
       if (rel === 'apps/web/src/lib/pane-resize.ts') continue
       const text = readFileSync(full, 'utf8')
       for (const needle of ["agentdeck.pane.", "agentdeck.listW.", "agentdeck.crystallize.artifactW"]) {

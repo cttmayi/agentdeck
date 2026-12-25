@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { basename, dirname } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
@@ -34,22 +33,26 @@ import {
  */
 
 const SUBJECT = { type: 'issue' as const, id: '01M2ABC' }
+const WORK_ROOT = resolve('/work')
+const SHORT_ROOT = resolve('/w')
+const REQUESTED = resolve('/my/repo')
+const AGENT_DEFAULT = resolve('/agent/dir')
 
 describe('★ 目录解析的优先级', () => {
   test('★ 都不给时自动分配，且按**任务**分目录', () => {
     const r = resolveWorkDir({
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: SUBJECT,
       fallbackId: '01M2RUN',
     })
     assert.equal(r.origin, 'auto')
-    assert.equal(r.path, '/work/issue-01M2ABC', '按 subject 分，不是按 runId')
+    assert.equal(r.path, join(WORK_ROOT, 'issue-01M2ABC'), '按 subject 分，不是按 runId')
     assert.match(r.explanation, /每个任务一个独立目录/)
   })
 
   test('★ 同一任务的不同 run 得到**同一个**目录（重试才看得见上次的文件）', () => {
-    const a = resolveWorkDir({ workRoot: '/work', subject: SUBJECT, fallbackId: 'run-1' })
-    const b = resolveWorkDir({ workRoot: '/work', subject: SUBJECT, fallbackId: 'run-2' })
+    const a = resolveWorkDir({ workRoot: WORK_ROOT, subject: SUBJECT, fallbackId: 'run-1' })
+    const b = resolveWorkDir({ workRoot: WORK_ROOT, subject: SUBJECT, fallbackId: 'run-2' })
     assert.equal(
       a.path,
       b.path,
@@ -58,20 +61,20 @@ describe('★ 目录解析的优先级', () => {
   })
 
   test('不同任务得到不同目录', () => {
-    const a = resolveWorkDir({ workRoot: '/work', subject: { type: 'issue', id: 'A' }, fallbackId: 'x' })
-    const b = resolveWorkDir({ workRoot: '/work', subject: { type: 'issue', id: 'B' }, fallbackId: 'y' })
+    const a = resolveWorkDir({ workRoot: WORK_ROOT, subject: { type: 'issue', id: 'A' }, fallbackId: 'x' })
+    const b = resolveWorkDir({ workRoot: WORK_ROOT, subject: { type: 'issue', id: 'B' }, fallbackId: 'y' })
     assert.notEqual(a.path, b.path)
   })
 
   test('显式指定的目录优先级最高', () => {
     const r = resolveWorkDir({
-      requested: '/my/repo',
-      agentDefault: '/agent/dir',
-      workRoot: '/work',
+      requested: REQUESTED,
+      agentDefault: AGENT_DEFAULT,
+      workRoot: WORK_ROOT,
       subject: SUBJECT,
       fallbackId: 'x',
     })
-    assert.equal(r.path, '/my/repo')
+    assert.equal(r.path, REQUESTED)
     assert.equal(r.origin, 'requested')
   })
 
@@ -88,40 +91,40 @@ describe('★ 目录解析的优先级', () => {
     // agent 配了默认目录就把它钉在那儿，那条配置会把审核变成"读一份转述"。
     // 冲突不会静默——执行器会往 run 日志里写一句说明。
     const r = resolveWorkDir({
-      inheritFrom: '/work/issue-A',
-      agentDefault: '/agent/dir',
-      workRoot: '/work',
+      inheritFrom: join(WORK_ROOT, 'issue-A'),
+      agentDefault: AGENT_DEFAULT,
+      workRoot: WORK_ROOT,
       subject: { type: 'run', id: '01M2RUN' },
       fallbackId: 'x',
     })
-    assert.equal(r.path, '/work/issue-A')
+    assert.equal(r.path, join(WORK_ROOT, 'issue-A'))
     assert.equal(r.origin, 'inherited')
     assert.match(r.explanation, /看得见/)
   })
 
   test('显式指定仍然压过继承（使用者说要哪个就是哪个）', () => {
     const r = resolveWorkDir({
-      requested: '/my/repo',
-      inheritFrom: '/work/issue-A',
-      workRoot: '/work',
+      requested: REQUESTED,
+      inheritFrom: join(WORK_ROOT, 'issue-A'),
+      workRoot: WORK_ROOT,
       subject: { type: 'run', id: '01M2RUN' },
       fallbackId: 'x',
     })
-    assert.equal(r.path, '/my/repo')
+    assert.equal(r.path, REQUESTED)
     assert.equal(r.origin, 'requested')
   })
 
   test('继承值是空白 / 没有可继承的 ⇒ 退回原来的优先级（不留下一个空目录名）', () => {
     const blank = resolveWorkDir({
       inheritFrom: '   ',
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: { type: 'run', id: '01M2RUN' },
       fallbackId: 'x',
     })
     assert.equal(blank.origin, 'auto')
 
     const none = resolveWorkDir({
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: { type: 'run', id: '01M2RUN' },
       fallbackId: 'x',
     })
@@ -130,12 +133,12 @@ describe('★ 目录解析的优先级', () => {
 
   test('★ agent 配置的默认目录仍然有效 —— 那是**显式选择**，不是兜底', () => {
     const r = resolveWorkDir({
-      agentDefault: '/agent/dir',
-      workRoot: '/work',
+      agentDefault: AGENT_DEFAULT,
+      workRoot: WORK_ROOT,
       subject: SUBJECT,
       fallbackId: 'x',
     })
-    assert.equal(r.path, '/agent/dir')
+    assert.equal(r.path, AGENT_DEFAULT)
     assert.equal(r.origin, 'agent-default')
   })
 
@@ -143,7 +146,7 @@ describe('★ 目录解析的优先级', () => {
     const r = resolveWorkDir({
       requested: '   ',
       agentDefault: '',
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: SUBJECT,
       fallbackId: 'x',
     })
@@ -152,21 +155,21 @@ describe('★ 目录解析的优先级', () => {
 
   test('subject 缺失时用 fallbackId，不炸', () => {
     const r = resolveWorkDir({
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: undefined as never,
       fallbackId: '01M2RUN',
     })
-    assert.equal(r.path, '/work/run-01M2RUN')
+    assert.equal(r.path, join(WORK_ROOT, 'run-01M2RUN'))
   })
 
   test('三类 subject 有各自前缀（ls 时一眼看出是哪类对象）', () => {
     assert.equal(
-      resolveWorkDir({ workRoot: '/w', subject: { type: 'report', id: 'R' }, fallbackId: 'x' }).path,
-      '/w/report-R',
+      resolveWorkDir({ workRoot: SHORT_ROOT, subject: { type: 'report', id: 'R' }, fallbackId: 'x' }).path,
+      join(SHORT_ROOT, 'report-R'),
     )
     assert.equal(
-      resolveWorkDir({ workRoot: '/w', subject: { type: 'run', id: 'N' }, fallbackId: 'x' }).path,
-      '/w/run-N',
+      resolveWorkDir({ workRoot: SHORT_ROOT, subject: { type: 'run', id: 'N' }, fallbackId: 'x' }).path,
+      join(SHORT_ROOT, 'run-N'),
     )
   })
 })
@@ -178,15 +181,16 @@ describe('★ id 会拼进文件系统，所以必须防御', () => {
     //（导入的历史数据、第三方写入的引用），一个没被过滤的 ../ 就会让
     // 工作目录跑到别的地方去。
     const r = resolveWorkDir({
-      workRoot: '/work',
+      workRoot: WORK_ROOT,
       subject: { type: 'issue', id: '../../etc' },
       fallbackId: 'x',
     })
     // 断言**性质**而不是下划线的个数——数个数是脆的，而且没意义：
     // 真正要保证的是"它老老实实待在 workRoot 底下"。
     assert.ok(!r.path.includes('..'), `解析结果里不能有 ..：${r.path}`)
-    assert.ok(r.path.startsWith('/work/'), `必须待在 workRoot 底下：${r.path}`)
-    assert.equal(r.path.split('/').length, 3, '不能多出层级')
+    const rel = relative(WORK_ROOT, r.path)
+    assert.ok(rel !== '' && !rel.startsWith('..') && !isAbsolute(rel), `必须待在 workRoot 底下：${r.path}`)
+    assert.equal(rel.split(/[\\/]/).length, 1, '不能多出层级')
     assert.ok(r.path.endsWith('etc'), '可读的部分保留下来')
   })
 
@@ -287,12 +291,10 @@ describe('★ 工作目录根：可见的那一个，和自洽的兜底', () => 
     // 之内，**任何一处忘了传 workRoot 的测试**都不可能污染真实环境。
     //
     // 这是个结构性的保证，不是靠"记得传"。故意拿几个非常规 dataDir 试。
-    for (const dataDir of ['/tmp/x', '/home/u/.agentdeck/data', '.cache/dev/daemon-data']) {
+    for (const dataDir of [resolve('/tmp/x'), resolve('/home/u/.agentdeck/data'), '.cache/dev/daemon-data']) {
       const root = fallbackWorkRoot(dataDir)
-      assert.ok(
-        root.startsWith(`${dataDir}/`),
-        `★ 兜底根必须在数据目录之内：${dataDir} ⇒ ${root}`,
-      )
+      const rel = relative(resolve(dataDir), resolve(root))
+      assert.ok(rel !== '' && !rel.startsWith('..') && !isAbsolute(rel), `★ 兜底根必须在数据目录之内：${dataDir} ⇒ ${root}`)
     }
   })
 
@@ -484,7 +486,7 @@ describe('★ 旧工作目录的一次性迁移', () => {
  * 反向也要钉住：**别把使用者的目录认成我们的**（那会被当成"可以删的家"）。
  */
 describe('★★ D376：是不是平台分配的目录', () => {
-  const root = join('/tmp', 'ws-root')
+  const root = resolve('/tmp', 'ws-root')
   const ulid1 = '01M8K2GYJ6X50YP9H4Q1RRZEC2'
 
   test('平台起的那两种名字（chat / issue）且就在 workRoot 下一层 ⇒ 是', () => {

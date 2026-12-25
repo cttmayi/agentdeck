@@ -22,6 +22,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { stat } from 'node:fs/promises'
+import { basename, isAbsolute, relative } from 'node:path'
 import type {
   AgentBackend,
   AgentMessage,
@@ -146,12 +147,13 @@ describe('★★ D496：自动目录的名字与归属', () => {
       const conversation = (created.body as { conversation: { id: string; workDir: string | null } })
         .conversation
       assert.ok(conversation.workDir, 'D496：自动分配的目录也要落库（不再靠 id 推导）')
-      const name = conversation.workDir.split('/').pop() ?? ''
+      const name = basename(conversation.workDir)
       assert.match(name, STAMP_NAME, `目录名应当是 chat-<17 位数字>，实际 ${name}`)
       // ⚠️ 反过来钉住"没在按 id 推导"：名字里不许出现对话 id
       assert.ok(!name.includes(conversation.id), '名字里不该再有对象 id')
       assert.equal((await stat(conversation.workDir)).isDirectory(), true)
-      assert.ok(conversation.workDir.startsWith(workRoot))
+      const rel = relative(workRoot, conversation.workDir)
+      assert.ok(rel !== '' && !rel.startsWith('..') && !isAbsolute(rel))
     })
   })
 
@@ -208,7 +210,7 @@ describe('★★ D496：自动目录的名字与归属', () => {
       assert.equal(created.status, 201)
       const issue = created.body as { id: string; workDir: string | null }
       assert.ok(issue.workDir, 'D496：任务也把目录记下来（`Issue.workDir`）')
-      const name = issue.workDir.split('/').pop() ?? ''
+      const name = basename(issue.workDir)
       assert.match(name, ISSUE_NAME, `目录名应当是 issue-<17 位数字>，实际 ${name}`)
       assert.equal((await stat(issue.workDir)).isDirectory(), true)
     })

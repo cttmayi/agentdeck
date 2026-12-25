@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import test from 'node:test'
 import {
   daemonSmokeArgs,
@@ -35,26 +36,28 @@ test('verify:release 按平台定位临时 npm 安装产物', () => {
 })
 
 test('verify:release 的 daemon 冒烟参数不使用使用者默认目录且不自动开浏览器', () => {
-  const args = daemonSmokeArgs({ root: '/tmp/smoke', port: 4599, executable: '/usr/bin/node' })
+  const root = path.join(path.parse(process.cwd()).root, 'tmp', 'smoke')
+  const executable = path.join(root, 'node')
+  const args = daemonSmokeArgs({ root, port: 4599, executable })
   assert.deepEqual(args, [
     '--port',
     '4599',
     '--data-dir',
-    '/tmp/smoke/data',
+    path.join(root, 'data'),
     '--work-root',
-    '/tmp/smoke/workspaces',
+    path.join(root, 'workspaces'),
     '--skills-root',
-    '/tmp/smoke/skills',
+    path.join(root, 'skills'),
     '--skills-mine-root',
-    '/tmp/smoke/skills-mine',
+    path.join(root, 'skills-mine'),
     '--asr-root',
-    '/tmp/smoke/asr',
+    path.join(root, 'asr'),
     '--settings',
-    '/tmp/smoke/settings.json',
+    path.join(root, 'settings.json'),
     '--no-open',
     '--runtime-key',
     'generic',
     '--executable',
-    '/usr/bin/node',
+    executable,
   ])
 })

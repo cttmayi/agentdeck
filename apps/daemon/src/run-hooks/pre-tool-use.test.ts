@@ -14,10 +14,10 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
-import { delimiter } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { cleanup, makeTempDir } from '../testing/tmp.ts'
 import { installManagedRunHook, MANAGED_HOOK_SCRIPT_REL } from './inject.ts'
 
@@ -38,7 +38,7 @@ function resolvePython(): string {
     for (const dir of pathValue.split(delimiter)) {
       if (dir === '') continue
       for (const ext of exts) {
-        const candidate = `${dir}${dir.endsWith('\\') || dir.endsWith('/') ? '' : '/'}${name}${ext}`
+        const candidate = join(dir, `${name}${ext}`)
         try {
           accessSync(candidate, constants.F_OK)
           return candidate
@@ -53,7 +53,7 @@ function resolvePython(): string {
 }
 
 const pythonPath = resolvePython()
-const hookScript = new URL('./pre-tool-use.py', import.meta.url).pathname
+const hookScript = fileURLToPath(new URL('./pre-tool-use.py', import.meta.url))
 
 /** 用平台上的 Python 跑 hook 脚本：写 stdin、收 stdout。execFile 没有 input 选项。 */
 function decide(

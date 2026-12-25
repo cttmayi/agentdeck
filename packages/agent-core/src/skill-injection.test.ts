@@ -179,7 +179,7 @@ function countKeys(content: string, key: string): number {
 
 describe('技能路径', () => {
   test('落在 CLI 原生目录下（靠摆对目录被发现，不靠喂提示词）', () => {
-    assert.equal(skillPath('.claude/skills', 'sec-vuln'), '.claude/skills/sec-vuln/SKILL.md')
+    assert.equal(skillPath('.claude/skills', 'sec-vuln'), join('.claude/skills', 'sec-vuln', 'SKILL.md'))
   })
 })
 
@@ -435,47 +435,55 @@ describe('★ 技能在工作目录里的去留：按落盘的归属清单对账
     }
   })
 
-  test('★★ 技能里的脚本注下去要带可执行位（2026-11 真机实测踩过）', async () => {
-    const dir = await tmp()
-    try {
-      await syncInjectedSkills(dir, '.claude/skills', [
-        {
-          name: 'with-script',
-          content: '# 带脚本',
-          files: {
-            'scripts/probe.sh': 'echo hi',
-            'reference.md': '参考资料',
+  test(
+    '★★ 技能里的脚本注下去要带可执行位（2026-11 真机实测踩过）',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const dir = await tmp()
+      try {
+        await syncInjectedSkills(dir, '.claude/skills', [
+          {
+            name: 'with-script',
+            content: '# 带脚本',
+            files: {
+              'scripts/probe.sh': 'echo hi',
+              'reference.md': '参考资料',
+            },
           },
-        },
-      ])
-      const script = join(dir, '.claude', 'skills', 'with-script', 'scripts', 'probe.sh')
-      // ★ 不是"文件在"，是"能直接执行"：真 claude / 真 codex 上都实测过
-      //   `./scripts/probe.sh` 报 permission denied（`writeFile` 默认 644），
-      //   模型只好改写 `sh scripts/probe.sh`。这一条红了就是那个缺陷回来了。
-      await access(script, fsConstants.X_OK)
-      const ref = join(dir, '.claude', 'skills', 'with-script', 'reference.md')
-      await assert.rejects(() => access(ref, fsConstants.X_OK), '文档不该被标成可执行')
-    } finally {
-      await cleanup(dir)
-    }
-  })
+        ])
+        const script = join(dir, '.claude', 'skills', 'with-script', 'scripts', 'probe.sh')
+        // ★ 不是"文件在"，是"能直接执行"：真 claude / 真 codex 上都实测过
+        //   `./scripts/probe.sh` 报 permission denied（`writeFile` 默认 644），
+        //   模型只好改写 `sh scripts/probe.sh`。这一条红了就是那个缺陷回来了。
+        await access(script, fsConstants.X_OK)
+        const ref = join(dir, '.claude', 'skills', 'with-script', 'reference.md')
+        await assert.rejects(() => access(ref, fsConstants.X_OK), '文档不该被标成可执行')
+      } finally {
+        await cleanup(dir)
+      }
+    },
+  )
 
-  test('★ 名单里点名（作者 chmod +x 过的自定义脚本名）也照办', async () => {
-    const dir = await tmp()
-    try {
-      await syncInjectedSkills(dir, '.claude/skills', [
-        {
-          name: 'custom-name',
-          content: '# 自定义脚本名',
-          files: { 'bin/run-it': '#!/bin/sh\necho ok' },
-          executable: ['bin/run-it'],
-        },
-      ])
-      await access(join(dir, '.claude', 'skills', 'custom-name', 'bin', 'run-it'), fsConstants.X_OK)
-    } finally {
-      await cleanup(dir)
-    }
-  })
+  test(
+    '★ 名单里点名（作者 chmod +x 过的自定义脚本名）也照办',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const dir = await tmp()
+      try {
+        await syncInjectedSkills(dir, '.claude/skills', [
+          {
+            name: 'custom-name',
+            content: '# 自定义脚本名',
+            files: { 'bin/run-it': '#!/bin/sh\necho ok' },
+            executable: ['bin/run-it'],
+          },
+        ])
+        await access(join(dir, '.claude', 'skills', 'custom-name', 'bin', 'run-it'), fsConstants.X_OK)
+      } finally {
+        await cleanup(dir)
+      }
+    },
+  )
 })
 
 // ⚠️ 这里原来还有一整块「工具包在工作目录里的去留（D42）」，连同

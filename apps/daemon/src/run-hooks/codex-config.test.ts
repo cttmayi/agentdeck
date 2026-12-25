@@ -58,8 +58,10 @@ test('syncCodexConfigDir：把源 ~/.codex 的 auth.json 与 config.toml copy �
 
     // ★ 两个文件都有真实 key：只给属主读
     for (const name of ['auth.json', 'config.toml']) {
-      const mode = (await stat(join(configDir, name))).mode & 0o777
-      assert.equal(mode, 0o600, `${name} 应为 600（有 key）`)
+      if (process.platform !== 'win32') {
+        const mode = (await stat(join(configDir, name))).mode & 0o777
+        assert.equal(mode, 0o600, `${name} 应为 600（有 key）`)
+      }
     }
   } finally {
     await cleanup(root)
@@ -177,7 +179,8 @@ describe('★ 分批第 55 批：项目级配置的门（trusted）', () => {
     )
     const written = await readFile(join(configDir, 'config.toml'), 'utf8')
     assert.match(written, /trust_level = "trusted"/u)
-    assert.ok(written.includes(workDir), '受管 config.toml 里要指向这次的工作目录')
+    const tomlWorkDir = workDir.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    assert.ok(written.includes(tomlWorkDir), '受管 config.toml 里要指向这次的工作目录')
     assert.ok(written.startsWith('model = "gpt-5"'), '使用者那份配置要在（复制语义不变）')
 
     // 再来一轮同一个目录 ⇒ 不许出现第二段（否则 codex 起不来）
@@ -185,7 +188,7 @@ describe('★ 分批第 55 批：项目级配置的门（trusted）', () => {
     assert.equal(again.ok, true)
     const serialized = await readFile(join(configDir, 'config.toml'), 'utf8')
     assert.equal(
-      serialized.split(`[projects."${workDir}"]`).length - 1,
+      serialized.split(`[projects."${tomlWorkDir}"]`).length - 1,
       1,
       '同一个项目的 trust 段只能有一段',
     )

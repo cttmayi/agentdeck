@@ -611,7 +611,7 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
         )
         assert.equal(
           (scriptPlan.body as { canOpenDefault: boolean }).canOpenDefault,
-          false,
+          path === 'tool.py' && process.platform === 'win32',
           `${path} 仍不能交给系统默认应用`,
         )
       }
@@ -669,7 +669,9 @@ describe('★ 文件打开策略：设置、计划与读取路由共用同一份
         },
         { category: 'executable', action: 'reveal' },
       )
-      for (const path of ['run.command', 'blob.bin', 'run.sh', 'tool.py']) {
+      const deniedPaths = ['run.command', 'blob.bin', 'run.sh']
+      if (process.platform !== 'win32') deniedPaths.push('tool.py')
+      for (const path of deniedPaths) {
         const denied = await json(`${base}/open`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },

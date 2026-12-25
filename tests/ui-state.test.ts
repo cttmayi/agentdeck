@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -34,7 +34,7 @@ function files(dir: string, out: string[] = []): string[] {
 }
 
 const sources = files(SRC).map((full) => ({
-  rel: full.slice(ROOT.length + 1),
+  rel: full.slice(ROOT.length + 1).split(sep).join('/'),
   text: readFileSync(full, 'utf8'),
 }))
 
