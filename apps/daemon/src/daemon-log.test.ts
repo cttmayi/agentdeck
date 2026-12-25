@@ -34,7 +34,7 @@ test('★ 文件名按本地日期切、行带 ISO 时间戳', () => {
   assert.equal(daemonLogFileName(at), 'daemon-2026-11-25.log')
   assert.equal(
     formatDaemonLogLine(at, '随包技能已装进库：distilly'),
-    '[2026-11-25T01:30:00.000Z] 随包技能已装进库：distilly\n',
+    `[${new Date(at).toISOString()}] 随包技能已装进库：distilly\n`,
   )
 })
 
@@ -48,8 +48,16 @@ test('★★ 写进去的每一行都带时间戳，且**按调用顺序**落盘
     // ⚠️ 等的是**第二行**：`eventually` 一看到目标文本就返回，只等第一行的话
     //   第二行可能还没落盘（全量并发跑时真的红过一次）
     const text = await eventually(log.path, '环境有问题')
-    assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] 存储已分层：集合 12 个文件 → db\/$/m)
-    assert.match(text, /^\[2026-11-25T01:30:00\.000Z\] ⚠️ 环境有问题：~\/\.claude 不可写$/m)
+    const stamp = new Date(now()).toISOString()
+    const lines = text.split('\n')
+    assert.ok(
+      lines.includes(`[${stamp}] 存储已分层：集合 12 个文件 → db/`),
+      `第一行的时间戳或正文不对：${JSON.stringify(text.slice(0, 200))}`,
+    )
+    assert.ok(
+      lines.includes(`[${stamp}] ⚠️ 环境有问题：~/.claude 不可写`),
+      `第二行的时间戳或正文不对：${JSON.stringify(text.slice(0, 200))}`,
+    )
     /*
      * ★ 顺序也要钉住（D293 顺带修的真缺陷）：这两行是**同一个时间戳**，所以"按内容
      *   排得出来"只能靠写入顺序。原来 `info()` 里是 `void appendFile(...)`，两次紧挨着
