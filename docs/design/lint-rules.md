@@ -321,7 +321,7 @@ workspace 里）、测试照样绿（测试就是这么跑的），只有"以后
 |---|---|---|
 | `agentdeck/probe-fact-unused` | 探针量了但没有任何判据引用的事实 | **80 条 → 0**（58 条纯测量直接删、5 条"带副作用"的去掉 `facts[...] =` 只留语句、其余折进合成事实的算在用）。`run.mjs` 自己记过这个教训（D150："三个事实在探针里躺了很久，没有任何判据读它们"），而**那三个至今仍然没人读**。⚠️ **不能机械删除**：第一版把 63 条整句删掉，结果 `probe:layout` 的"窄屏两态"当场变红——因为其中 5 条是**探针步骤机的一部分**（`facts['schedules.formSurvivesNav'] = await (async () => { click(newBtn); …; if (cancel) click(cancel) })()`：量一次"开表单再取消"，副作用是它把界面留回了干净状态）。删掉赋值就删掉了那几步 ⇒ 后面的判据看到的是另一个界面。所以判据是 **RHS 里有没有 `await`/`click`/`until`/`fetch`/`focus`**：有就只去掉赋值、保留语句；⚠️ 口径还要认"折进合成事实里"的用法（`agents.localSkillAdopt = { 装之前没有: facts['agents.localSkillWasNew'] }`），否则大半是误报 |
 | `agentdeck/d-number-unique` | §16 里同一个编号定义两次 | 0 存量（485 个定义）。撞号的后果是"按编号查文档会查到另一件事"，而代码里的引用会静默指向错的那条——与 `d-number`（引用必须存在）配成一对 |
-| `agentdeck/docs-relative-link` | 文档里的相对链接必须存在 | **修掉 1 处**（`docs/README.md` → `./architecture.md`，实际在 `./design/`）。⚠️ 必须跳过**围栏代码块与行内代码**：文档里大量出现 `` `[名字](相对路径)` `` 这种"示范写法"，第一版 5 条里有 4 条是误报 |
+| `agentdeck/docs-relative-link` | 正式文档里的相对链接必须存在，且不能指向未入库的 `docs/tmp/` | **修掉 1 处**（`docs/README.md` → `./architecture.md`，实际在 `./design/`）。CI 曾暴露 17 处正式文档链接指向本机存在、但被 `.gitignore` 排除的 `docs/tmp/`；现在即使目标在本机存在也直接报错，并提示迁入正式文档后再引用。⚠️ 必须跳过**围栏代码块与行内代码**：文档里大量出现 `` `[名字](相对路径)` `` 这种"示范写法"，第一版 5 条里有 4 条是误报 |
 | `agentdeck/i18n-dead-key` | 词表里定了但没人用的词条 | **删掉 3 条**（`agents.rename` / `chat.quoteAttached` / `schedules.title`，最后一条与 `schedules.navTitle` 同文重复）。⚠️ 必须认**动态拼接**：`$t(\`tpl.settings.hint.${block}.before\`)` 与 `` `term.runStatus.${status}` `` 这类写法让 17 条"死词条"里的 14 条其实是活的 |
 
 ### 第九批：三条收口规则

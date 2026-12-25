@@ -33,6 +33,11 @@
  *    而"可追溯"就成了空话（`deliveredBytes` 的注释原话）。
  */
 
+import { isAbsolute, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
+
 /** 投递组装的定义处。 */
 const HOME = 'packages/agent-core/src/first-sentence.ts'
 /** 唯一允许调用投递组装的地方（daemon 的装配点）+ 测试。 */
@@ -48,8 +53,10 @@ const ASSEMBLY = 'apps/daemon/src/executor.ts'
  */
 const ALLOW_MARKER = 'first-sentence-allow'
 
-function normalize(filename) {
-  return filename.split('\\').join('/').replace(/^.*?\/job\/agentdeck\//, '')
+export function normalize(filename, root = ROOT) {
+  const repoRoot = resolve(root)
+  const absolute = isAbsolute(filename) ? filename : resolve(repoRoot, filename)
+  return relative(repoRoot, absolute).split('\\').join('/')
 }
 
 /** @type {import('eslint').Rule.RuleModule} */

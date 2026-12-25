@@ -12,24 +12,23 @@
  * 文件挪了位置或改名，链接就静默指向 404。而文档的读者是**下一个接手的人**——他按链接
  * 点过去扑空，只会以为自己找错了地方（与 `d-number` 那条同一个病）。
  *
- * 判据：`docs` 目录下所有 `.md` 里 `](…)` 的相对路径（`./`、`../`、或以 `.md` 结尾的同目录写法）
- * 解析之后必须存在。`#anchor`、`http(s)`、`mailto:` 一律不看。
- *
- * 当前只有 1 处（`docs/README.md` → `./architecture.md`，实际在 `./design/`），已就地修好。
+ * 判据：`docs` 目录下所有正式 `.md` 里 `](…)` 的相对路径（`./`、`../`、或以 `.md` 结尾的
+ * 同目录写法）解析之后必须存在，而且不能落进未入库的 `docs/tmp/`。`#anchor`、`http(s)`、
+ * `mailto:` 一律不看。
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
-function markdownFiles(dir, out = []) {
+function markdownFiles(dir, out = [], skipped = new Set()) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name)
+    const full = resolve(dir, entry.name)
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules') continue
-      markdownFiles(full, out)
+      if (entry.name === 'node_modules' || skipped.has(full)) continue
+      markdownFiles(full, out, skipped)
       continue
     }
     if (entry.name.endsWith('.md')) out.push(full)
@@ -37,10 +36,17 @@ function markdownFiles(dir, out = []) {
   return out
 }
 
-export async function check() {
+function isWithin(parent, candidate) {
+  const rel = relative(parent, candidate)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+export function checkDocs(root = ROOT) {
   const findings = []
-  for (const file of markdownFiles(join(ROOT, 'docs'))) {
-    const rel = file.slice(ROOT.length + 1).split('\\').join('/')
+  const docsRoot = resolve(root, 'docs')
+  const tmpRoot = resolve(docsRoot, 'tmp')
+  for (const file of markdownFiles(docsRoot, [], new Set([tmpRoot]))) {
+    const rel = relative(root, file).split(sep).join('/')
     const lines = readFileSync(file, 'utf8').split('\n')
     let inFence = false
     lines.forEach((rawLine, index) => {
@@ -63,6 +69,18 @@ export async function check() {
         const [pathPart] = target.split('#')
         if (pathPart === undefined || pathPart === '') continue
         const resolved = resolve(dirname(file), pathPart)
+        if (isWithin(tmpRoot, resolved)) {
+          findings.push({
+            rule: 'agentdeck/docs-relative-link',
+            file: rel,
+            line: index + 1,
+            snippet: target,
+            message:
+              `正式文档不能引用未入库的 \`docs/tmp/\` 文档（\`${target}\`）→ ` +
+              '删除该引用；内容确实属于正式规则时，先把它迁入已纳入版本控制的文档',
+          })
+          continue
+        }
         if (existsSync(resolved)) continue
         findings.push({
           rule: 'agentdeck/docs-relative-link',
@@ -78,4 +96,8 @@ export async function check() {
     })
   }
   return findings
+}
+
+export async function check() {
+  return checkDocs()
 }
