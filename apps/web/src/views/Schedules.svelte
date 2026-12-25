@@ -1207,8 +1207,9 @@ import type { WebTextId } from '@agentdeck/i18n'
             <h4>{$t('schedules.sectionBasic')}</h4>
           </div>
           <div class="field">
-            <label>{$t('schedules.nameLabel')}</label>
+            <label for="sched-name">{$t('schedules.nameLabel')}</label>
             <input
+              id="sched-name"
               type="text"
               bind:value={formName}
               placeholder={$t('schedules.namePlaceholder')}
@@ -1218,10 +1219,11 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="field">
             <div class="enabled-row">
               <div>
-                <label>{$t('schedules.enabledTitle')}</label>
+                <label for="sched-enabled">{$t('schedules.enabledTitle')}</label>
                 <p class="hint">{$t('schedules.enabledHint')}</p>
               </div>
               <button
+                id="sched-enabled"
                 type="button"
                 class="switch {formEnabled ? 'on' : ''}"
                 aria-label={$t('schedules.enabledTitle')}
@@ -1253,10 +1255,14 @@ import type { WebTextId } from '@agentdeck/i18n'
             {#if formSourceKind === 'schedule'}
               <div class="field">
                 <div class="field-head">
-                  <label>{$t('schedules.collectorMode')}</label>
+                  <span class="field-label">{$t('schedules.collectorMode')}</span>
                   <p class="hint">{$t('schedules.collectorModeHint')}</p>
                 </div>
-                <div class="source-toggle">
+                <div
+                  class="source-toggle"
+                  role="group"
+                  aria-label={$t('schedules.collectorMode')}
+                >
                   <button
                     type="button"
                     class:active={!formCollectorEnabled}
@@ -1279,7 +1285,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
           {#if sourceDefinition.usesCron}
           <div class="field">
-            <label>{$t('schedules.whenLabel')}</label>
+            <label for="sched-time-hour">{$t('schedules.whenLabel')}</label>
             <div class="schedule-source-layout">
               <div class="schedule-controls">
                 <!-- 2026-11（使用者："时间显示里'分'不见了"）：原生 type=time 控件
@@ -1287,6 +1293,7 @@ import type { WebTextId } from '@agentdeck/i18n'
                      form.time 仍是 "HH:MM"（schedule-cron 只认这个格式），拆/合在此处。 -->
                 <div class="schedule-time">
                   <input
+                    id="sched-time-hour"
                     type="number"
                     min={0}
                     max={23}
@@ -1496,10 +1503,15 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
             <div class="field">
               <div class="field-head">
-                <label>{$t('schedules.directoryActions')}</label>
+                <span class="field-label">{$t('schedules.directoryActions')}</span>
                 <p class="hint">{$t('schedules.directoryActionsHint')}</p>
               </div>
-              <div class="chip-row" data-directory-actions>
+              <div
+                class="chip-row"
+                data-directory-actions
+                role="group"
+                aria-label={$t('schedules.directoryActions')}
+              >
                 {#each DIRECTORY_ACTION_OPTIONS as option (option.key)}
                   <button
                     type="button"
@@ -1591,7 +1603,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           {#if editRow?.webhookUrl}
             <div class="field">
               <div class="field-head">
-                <label>{$t('schedules.webhookUrl')}</label>
+                <span class="field-label">{$t('schedules.webhookUrl')}</span>
                 <p class="hint">{$t('schedules.webhookUrlHint')}</p>
               </div>
               <code>{editRow.webhookUrl}</code>
@@ -1606,7 +1618,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           {#if formSourceKind === 'directory'}
             <div class="field" data-trigger-grouping>
               <div class="field-head">
-                <label>{$t('schedules.groupingLabel')}</label>
+                <span class="field-label">{$t('schedules.groupingLabel')}</span>
                 <p class="hint">{$t('schedules.groupingHint')}</p>
               </div>
               <div
@@ -1652,7 +1664,7 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="pair-field">
             <div class="field" data-group-behavior>
               <div class="field-head">
-                <label>{$t('schedules.groupBehaviorLabel')}</label>
+                <span class="field-label">{$t('schedules.groupBehaviorLabel')}</span>
                 <p class="hint">{$t('schedules.groupBehaviorHint')}</p>
               </div>
               <div
@@ -1684,10 +1696,10 @@ import type { WebTextId } from '@agentdeck/i18n'
 
             <div class="field" data-when-busy>
               <div class="field-head">
-                <label>{$t('schedules.whenBusyLabel')}</label>
+                <label for="sched-when-busy">{$t('schedules.whenBusyLabel')}</label>
                 <p class="hint">{$t('schedules.whenBusyHint')}</p>
               </div>
-              <select bind:value={formWhenBusy}>
+              <select id="sched-when-busy" bind:value={formWhenBusy}>
                 <option value="queue">{$t('schedules.whenBusyQueue')}</option>
                 <option value="skip">{$t('schedules.whenBusySkip')}</option>
               </select>
@@ -1726,10 +1738,11 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="pair-field" data-task-templates>
             <div class="field">
               <div class="field-head">
-                <label>{$t('schedules.taskLabel')}</label>
+                <label for="sched-task-template">{$t('schedules.taskLabel')}</label>
                 <p class="hint">{$t('schedules.varsHint')}</p>
               </div>
               <PromptField
+                id="sched-task-template"
                 bind:value={formTaskText}
                 label={$t('schedules.taskLabel')}
                 vars={templateVars}
@@ -1740,10 +1753,11 @@ import type { WebTextId } from '@agentdeck/i18n'
 
             <div class="field" class:field-inactive={formResume !== 'resume'}>
               <div class="field-head">
-                <label>{$t('schedules.continueTaskLabel')}</label>
+                <label for="sched-continue-task-template">{$t('schedules.continueTaskLabel')}</label>
                 <p class="hint">{$t('schedules.continueTaskHint')}</p>
               </div>
               <PromptField
+                id="sched-continue-task-template"
                 bind:value={formContinueTaskText}
                 label={$t('schedules.continueTaskLabel')}
                 vars={templateVars}
@@ -1792,7 +1806,7 @@ import type { WebTextId } from '@agentdeck/i18n'
 
           <div class="field" data-workdir-mode>
             <div class="field-head">
-              <label>{$t('schedules.workDirMode')}</label>
+              <span class="field-label">{$t('schedules.workDirMode')}</span>
               <p class="hint">{$t('schedules.workDirModeSwitchHint')}</p>
             </div>
             <div

@@ -2847,7 +2847,8 @@ textarea:focus {
 
 textarea { resize: vertical; min-height: 4rem; }
 
-label {
+label,
+.field-label {
   display: block;
   font-size: var(--fs-sm);
   color: var(--text-dim);
@@ -2872,7 +2873,8 @@ label {
 }
 
 .field--flush { margin-bottom: 0; }
-.field > label {
+.field > label,
+.field > .field-label {
   display: block;
   margin-bottom: var(--sp-1);
   font-size: var(--fs-sm);
@@ -2886,7 +2888,8 @@ label {
   gap: var(--sp-2);
   min-width: 0;
 }
-.field-head > label {
+.field-head > label,
+.field-head > .field-label {
   flex: 0 0 auto;
   margin-bottom: 0;
   font-size: var(--fs-sm);

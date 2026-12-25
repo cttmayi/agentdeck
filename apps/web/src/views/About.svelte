@@ -607,7 +607,10 @@
           <p class="ab-health-execution">{$t('about.healthExecution', { label: health.execution.label })}</p>
           <ul class="ab-health-checks" aria-live="polite">
             {#each health.checks as check (check.id)}
-              <li class:ab-health-check--error={check.status === 'error'}>
+              <li
+                class:ab-health-check--warning={check.status === 'warning'}
+                class:ab-health-check--error={check.status === 'error'}
+              >
                 <span
                   class="badge badge--sm"
                   class:good={check.status === 'ok'}
@@ -831,6 +834,7 @@
     border-radius: var(--radius-md);
   }
   .ab-health-checks li.ab-health-check--error { border-left-color: var(--bad); }
+  .ab-health-checks li.ab-health-check--warning { border-left-color: var(--warn); }
   .ab-health-check-copy {
     display: flex;
     flex-direction: column;

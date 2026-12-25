@@ -107,6 +107,7 @@
       type="button"
       class="prompt-expand"
       title={$t('editor.expand')}
+      aria-label={$t('editor.expand')}
       onclick={() => (editorOpen = true)}
     >⛶</button>
   {/if}

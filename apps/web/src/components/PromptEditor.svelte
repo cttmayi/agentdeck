@@ -136,15 +136,9 @@
 
 {#if open}
   <!-- 点遮罩 = 取消（与 Esc 一致：不改原值） -->
-  <div
-    class="pe-overlay"
-    role="dialog"
-    aria-modal="true"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) cancel()
-    }}
-  >
-    <div class="pe-panel">
+  <div class="pe-overlay">
+    <div class="pe-backdrop" role="presentation" onclick={cancel}></div>
+    <div class="pe-panel" role="dialog" aria-modal="true" aria-label={title} tabindex="-1">
       <header class="pe-head">
         <div class="pe-head-title">
           <span class="pe-head-mark">✎</span>
@@ -173,6 +167,7 @@
             class="pe-textarea mono"
             bind:this={ta}
             bind:value={draft}
+            aria-label={title}
             onscroll={syncScroll}
             spellcheck="false"
           ></textarea>
@@ -209,13 +204,19 @@
     position: fixed;
     inset: 0;
     z-index: 60;
-    background: rgba(0, 0, 0, 0.5);
     display: flex;
     align-items: center;
     justify-content: center;
   }
+  .pe-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+  }
 
   .pe-panel {
+    position: relative;
+    z-index: 1;
     /* 宽度留视口边距（2026-11 用户："右边边框不见了"——92vw + 深阴影在窄窗下
        右缘被阴影吞掉）：calc(100vw - 48px) 保证两侧各留 24px，边框必然可见 */
     width: min(880px, calc(100vw - 48px));
