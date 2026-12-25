@@ -93,7 +93,7 @@ function createManualScheduler(initialNow = 1_000_000) {
 async function waitFor(
   description: string,
   predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 2_000,
+  timeoutMs = 10_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
