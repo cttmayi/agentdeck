@@ -196,7 +196,7 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
       error:
         platform === 'linux'
           ? `这台机器上没有 ${command}（多半是没有桌面环境）。可以直接在终端里 cd 进去：${real}`
-          : `找不到用来打开目录的命令（${command}）`,
+          : `找不到用来打开目录的命令（${command}）。目录是：${real}`,
     }
   }
 
