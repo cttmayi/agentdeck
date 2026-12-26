@@ -18,7 +18,7 @@
    * 要改就打开目录改，或让模型接着聊。
    */
   import { t } from '../lib/i18n.ts'
-  import type { Skill, SkillCandidate } from '../lib/api.ts'
+  import type { ExecCheckItem, Skill, SkillCandidate } from '../lib/api.ts'
   import { revealPath } from '../lib/file-actions.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -39,10 +39,75 @@
   export let via: 'draft' | 'scan' = 'draft'
   /** 落库之后（页面负责跳转到技能页并展开那一条）。 */
   export let onadopted: (skill: Skill) => void = () => {}
+  /** 把逐项定检问题交给当前助手修改；返回是否已完成并刷新到最新候选。 */
+  export let onfix: (prompt: string) => Promise<boolean> = async () => false
 
   /** 正在收的那一条（`dir`）与它的报错——都在组件里（动作也在这里，状态不该跑两层）。 */
   let busyDir = ''
-  let errorByDir: Record<string, string> = {}
+  let fixingDir = ''
+  let hiddenByPath: Record<string, boolean> = {}
+  let errorByDir: Record<string, { message: string; items: ExecCheckItem[] }> = {}
+
+  $: visibleCandidates = candidates.filter((candidate) => hiddenByPath[candidate.path] !== true)
+
+  function setHidden(path: string, hidden: boolean): void {
+    if (hidden) {
+      hiddenByPath = { ...hiddenByPath, [path]: true }
+      return
+    }
+    const next = { ...hiddenByPath }
+    delete next[path]
+    hiddenByPath = next
+  }
+
+  function emptyError(): { message: string; items: ExecCheckItem[] } {
+    return { message: '', items: [] }
+  }
+
+  /** 刚入库复核出来的问题优先；没有时用扫描/预检时已经算好的结果。 */
+  function failureItemsFor(c: SkillCandidate): ExecCheckItem[] {
+    const fresh = errorByDir[c.path]?.items ?? []
+    return fresh.length > 0 ? fresh : (c.execFailures ?? [])
+  }
+
+  function blockingProblems(c: SkillCandidate): SkillCandidate['problems'] {
+    return c.problems.filter((problem) => problem.level === 'error')
+  }
+
+  function blockingProblemCount(c: SkillCandidate): number {
+    return blockingProblems(c).length + failureItemsFor(c).length
+  }
+
+  function currentFixPrompt(c: SkillCandidate): string {
+    const problems = blockingProblems(c)
+    const failures = failureItemsFor(c)
+    const lines = [
+      ...problems.map((problem) => `- ${problem.message}`),
+      ...failures.map((item) => `- ${item.target}：${item.detail}`),
+    ]
+    if (lines.length === 0) return ''
+    if (failures.length > 0) {
+      return $t('chat.skFixPrompt', {
+        name: c.name,
+        path: c.path,
+        items: lines.join('\n'),
+      })
+    }
+    return $t('chat.skFixCandidatePrompt', {
+      name: c.name,
+      path: c.path,
+      items: lines.join('\n'),
+    })
+  }
+
+  function cardError(c: SkillCandidate): string {
+    const fresh = errorByDir[c.path]
+    if (fresh !== undefined && fresh.message !== '') return fresh.message
+    const localCount = c.execFailures?.length ?? 0
+    return localCount > 0
+      ? $t('chat.skExecCheckFailed', { n: String(localCount) })
+      : ''
+  }
 
   /** 打开候选目录（打不开只提示一句，不是"生成失败"）。 */
   async function reveal(absDir: string): Promise<void> {
@@ -71,7 +136,7 @@
     if (busyDir !== '') return
     // 键用 `path`：扫描可能在不同目录里找到同名技能，光靠 `dir` 会互相覆盖忙碌态
     busyDir = c.path
-    errorByDir = { ...errorByDir, [c.path]: '' }
+    errorByDir = { ...errorByDir, [c.path]: emptyError() }
     const out = await adoptCandidate<{ skill: Skill }>({
       conversationId,
       endpoint: 'skill-adopt',
@@ -91,8 +156,18 @@
         if (ok) await adopt(c, out.existingId)
         return
       }
-      // `skill_name_installed` 与其余失败都只是"把原话说给人看"
-      errorByDir = { ...errorByDir, [c.path]: out.message }
+      if (out.code === 'exec_check_failed' && out.items.length > 0) {
+        errorByDir = {
+          ...errorByDir,
+          [c.path]: {
+            message: $t('chat.skExecCheckFailed', { n: String(out.items.length) }),
+            items: out.items,
+          },
+        }
+      } else {
+        // `skill_name_installed` 与其余失败都只是"把原话说给人看"
+        errorByDir = { ...errorByDir, [c.path]: { message: out.message, items: [] } }
+      }
       return
     }
     // 列表重拉已收进 `adoptCandidate()`（唯一入库入口），这里只负责 toast 与跳页。
@@ -100,11 +175,30 @@
     onadopted(out.body.skill)
   }
 
+  async function fix(c: SkillCandidate): Promise<void> {
+    if (busyDir !== '' || fixingDir !== '') return
+    const hadFreshFailure = (errorByDir[c.path]?.items.length ?? 0) > 0
+    const prompt = currentFixPrompt(c)
+    if (prompt === '') return
+    fixingDir = c.path
+    setHidden(c.path, true)
+    let accepted = false
+    try {
+      accepted = await onfix(prompt)
+    } finally {
+      fixingDir = ''
+      setHidden(c.path, false)
+    }
+    if (accepted && hadFreshFailure) {
+      errorByDir = { ...errorByDir, [c.path]: emptyError() }
+    }
+  }
+
 </script>
 
-{#if candidates.length > 0}
+{#if visibleCandidates.length > 0}
   <div class="cand-cards" data-sk-candidates>
-    {#each candidates as c (c.path)}
+    {#each visibleCandidates as c (c.path)}
       <CandidateCard
         kind="sk"
         dir={c.dir}
@@ -122,11 +216,16 @@
         summary={c.description}
         problems={c.problems}
         busy={busyDir === c.path}
-        error={errorByDir[c.path] ?? ''}
+        fixing={fixingDir === c.path}
+        error={cardError(c)}
+        failureItems={failureItemsFor(c)}
+        fixLabel={$t('chat.skFix', { n: String(blockingProblemCount(c)) })}
+        fixBusyLabel={$t('chat.skFixing')}
         openDirLabel={$t('chat.skOpenDir')}
         adoptLabel={$t('chat.skAdopt')}
         onopen={() => void reveal(c.absDir)}
         onadopt={() => void adopt(c)}
+        onfix={() => void fix(c)}
       />
     {/each}
   </div>

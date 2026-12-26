@@ -7,6 +7,7 @@ import { FileStore } from '@agentdeck/store-file'
 import type { WorkspaceId } from '@agentdeck/protocol'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { adoptSkillCandidate } from './skill-adopt.ts'
+import { readSkillCandidate } from './skill-candidate.ts'
 
 /**
  * **把候选技能收进技能库**（2026-11，D324）。
@@ -132,6 +133,40 @@ describe('入库：候选 → skills-mine/<名字>/', () => {
       assert.ok(out.items.length > 0, '要列出没过的项')
       assert.deepEqual(await store.listSkills(WS), [], '定检没过就不许留下半条技能')
       assert.equal(existsSync(join(dataDir, 'skills-mine', 'weekly-digest')), false)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('★★ 扫描预检通过后文件又变坏 ⇒ 入库仍重新定检并拒绝', async () => {
+    const root = await makeTempDir('sk-adopt-recheck')
+    try {
+      const { workDir, dataDir, store } = await staging(root)
+      const scratchDir = join(dataDir, 'tmp')
+      const before = await readSkillCandidate(workDir, 'weekly-digest', { scratchDir })
+      assert.deepEqual(before.execFailures, [], '预检时这份候选是干净的')
+
+      await writeFile(
+        join(workDir, 'skills-draft', 'weekly-digest', 'SKILL.md'),
+        GOOD_SKILL.replace('1. 收集', '先运行 `scripts/missing.sh`。\n\n1. 收集'),
+        'utf8',
+      )
+      const out = await adoptSkillCandidate({
+        store,
+        dataDir,
+        workDir,
+        dir: 'weekly-digest',
+        workspaceId: WS,
+        conversationId: 'conv-1',
+        skillsMineRoot: join(dataDir, 'skills-mine'),
+        scratchDir,
+      })
+      assert.equal(out.ok, false, JSON.stringify(out))
+      if (out.ok) return
+      assert.equal(out.reason, 'exec_check', '不能只信任扫描时的旧结果')
+      if (out.reason !== 'exec_check') return
+      assert.ok(out.items.some((item) => item.target === 'scripts/missing.sh'))
+      assert.deepEqual(await store.listSkills(WS), [])
     } finally {
       await cleanup(root)
     }

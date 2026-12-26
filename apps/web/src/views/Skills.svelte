@@ -12,7 +12,7 @@
     updateSkill,
   } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
-  import { openPlatformManager, showToast } from '../lib/view.ts'
+  import { go, openPlatformManager, showToast } from '../lib/view.ts'
   import { takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
@@ -395,11 +395,29 @@
   <div class="skeleton"></div>
   <div class="skeleton"></div>
 {:else if $skillsState.error}
-  <div class="notice bad">{$skillsState.error}</div>
+  <div class="notice bad empty-recovery">
+    <span>{$skillsState.error}</span>
+    <button
+      type="button"
+      class="btn btn--secondary btn--sm"
+      disabled={$skillsState.loading}
+      onclick={() => void loadSkills()}
+    >{$t('common.retry')}</button>
+  </div>
 {:else if $skills.length === 0}
   <div class="empty">
     <strong>{$t('skills.emptyTitle')}</strong>
-    {$t('skills.emptyHint')}
+    <p class="faint fs-xs">{$t('skills.emptyHint')}</p>
+    <button
+      type="button"
+      class="btn btn--primary btn--sm"
+      onclick={() => openPlatformManager('skill')}
+    >{$t('skills.aiDraftAction')}</button>
+    <button
+      type="button"
+      class="btn btn--secondary btn--sm"
+      onclick={() => go('install')}
+    >{$t('skills.emptyInstallAction')}</button>
     <!-- ⚠️ D428：这里原来还拼着"判断依据不在这里——它写在审核者的「指令」里"，删（审核者
          已退场）。 -->
   </div>
@@ -431,6 +449,7 @@
     {#snippet rows()}
       {#each groupedSkills as entry, i (entry.skill.id)}
           {@const s = entry.skill}
+          {@const description = s.description?.trim() ?? ''}
           {@const prev = groupedSkills[i - 1]}
           {#if i === 0 || !prev || prev.group !== entry.group}
             <tr class="group-head">
@@ -450,27 +469,28 @@
           -->
           <tr data-skill-row={s.id} data-skill-open={expanded === s.id ? '' : undefined}>
             <td>
-              <!-- ★ 与工具页同一个做法：展开入口从行尾挪到首格 chevron——
-                   行尾那格只留卸载（和"为什么不能卸"的说明）。真按钮：
-                   tab 能到、读屏器能读、aria-expanded 能报状态。 -->
-              <!-- D69.8：chevron + name 包进 flex（.row-title）——列一窄内联元素
-                   会折行（table 是 width:100%），flex 永不折行 -->
-              <div class="row-title">
-                <ExpandToggle
-                  expanded={expanded === s.id}
-                  labelExpand={$t('skills.viewStandard')}
-                  labelCollapse={$t('skills.collapseStandard')}
-                  onclick={() => (expanded = expanded === s.id ? null : s.id)}
-                />
-                <!--
-                  ★★ D430：说明挂在这里（悬停看），不再单独占一列；短码（`EntityId`）删掉。
-                  ⚠️ 名字本身**不改字**：`<code>` 里只有 `s.name`（探针按它取名字，界面也靠
-                     "名字=目录名=引用键" 说清一条技能，D236）。
-                  ⚠️ 没有说明时**不给空 title**（空 tooltip 比没有更奇怪）。
-                -->
-                <code class="skill-name" title={s.description ?? undefined} data-skill-name
-                  >{s.name}</code
-                >
+              <div class="skill-title-block">
+                <!-- ★ 与工具页同一个做法：展开入口从行尾挪到首格 chevron——
+                     行尾那格只留卸载（和"为什么不能卸"的说明）。真按钮：
+                     tab 能到、读屏器能读、aria-expanded 能报状态。 -->
+                <!-- D69.8：chevron + name 包进 flex（.row-title）——列一窄内联元素
+                     会折行（table 是 width:100%），flex 永不折行 -->
+                <div class="row-title">
+                  <ExpandToggle
+                    expanded={expanded === s.id}
+                    labelExpand={$t('skills.viewStandard')}
+                    labelCollapse={$t('skills.collapseStandard')}
+                    onclick={() => (expanded = expanded === s.id ? null : s.id)}
+                  />
+                  <code class="skill-name" title={description || undefined} data-skill-name
+                    >{s.name}</code
+                  >
+                </div>
+                {#if description !== ''}
+                  <span class="skill-desc ellipsis" title={description} data-skill-desc
+                    >{description}</span
+                  >
+                {/if}
               </div>
             </td>
             <!--
@@ -610,8 +630,17 @@
         <div class="notice bad">{dirError}</div>
       {/if}
       {#if $loadError['localSkillScan']}
+        {@const localScanError = $loadError['localSkillScan']}
         <!-- ★ 读不到就说读不到：静默给一张空表会让人以为"那几个目录里没有技能" -->
-        <div class="notice bad">{$loadError['localSkillScan']}</div>
+        <div class="notice bad empty-recovery">
+          <span>{localScanError}</span>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={$loading['localSkillScan']}
+            onclick={() => void loadLocalSkillScan()}
+          >{$t('common.retry')}</button>
+        </div>
       {:else if $loading['localSkillScan'] && $localSkillScan.skills.length === 0}
         <div class="skeleton"></div>
       {:else}
@@ -636,18 +665,34 @@
           {#snippet rows()}
             {#if $localSkillScan.skills.length === 0}
               <tr>
-                <td colspan="4"><p class="faint fs-xs" style="margin:0">{$t('skills.localSectionEmpty')}</p></td>
+                <td colspan="4">
+                  <div class="empty empty--flush local-empty">
+                    <strong>{$t('skills.localSectionEmpty')}</strong>
+                    <button
+                      type="button"
+                      class="btn btn--secondary btn--sm"
+                      onclick={() => go('install')}
+                    >{$t('skills.emptyInstallAction')}</button>
+                  </div>
+                </td>
               </tr>
             {/if}
             {#each $localSkillScan.skills as entry (entry.name)}
+              {@const description = entry.description?.trim() ?? ''}
               <tr data-local-skill={entry.name}>
                 <td>
-                  <!-- ★ D430：作者的用途说明挂在名字上（悬停看），不再单独占一列 -->
-                  <code
-                    class="skill-name"
-                    title={entry.description ?? undefined}
-                    data-local-skill-name>{entry.name}</code
-                  >
+                  <div class="skill-title-block local-skill-title">
+                    <code
+                      class="skill-name"
+                      title={description || undefined}
+                      data-local-skill-name>{entry.name}</code
+                    >
+                    {#if description !== ''}
+                      <span class="skill-desc ellipsis" title={description} data-local-skill-desc
+                        >{description}</span
+                      >
+                    {/if}
+                  </div>
                 </td>
                 <!-- ⚠️ D430：说明那一格删了（说明挂在名字的 title 上，见上）。 -->
                 <!--
@@ -804,7 +849,25 @@
     padding: 0;
     font-size: var(--fs-base);
     font-weight: 600;
+    line-height: 1.2;
     color: var(--text);
+  }
+
+  .skill-title-block {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .skill-desc {
+    display: block;
+    max-width: 26rem;
+    margin-left: 1.35rem;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: 1.2;
+  }
+  .local-skill-title .skill-desc {
+    margin-left: 0;
   }
 
   /*

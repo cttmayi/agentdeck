@@ -3918,6 +3918,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           if (row === null) return null
           const nameEl = row.querySelector('[data-skill-name]')
           const nameTitle = nameEl?.getAttribute('title') ?? null
+          const descEl = row.querySelector('[data-skill-desc]')
           const rowText = text(row) ?? ''
           /*
            * ⚠️ "没有说明的不给空 title"这一条**不能用夹具里随便哪一行去量**：`probe-mine`
@@ -3937,6 +3938,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return {
             名字上有title: nameTitle,
             标题里是整句说明: (nameTitle ?? '').includes('探针夹具的说明'),
+            名称下方有说明: (text(descEl) ?? '').includes('探针夹具的说明'),
+            说明是独立一行: !!descEl && !!nameEl && descEl.getBoundingClientRect().top > nameEl.getBoundingClientRect().top,
+            说明单行省略: !!descEl && descEl.scrollHeight <= descEl.clientHeight + 1,
             行里看得见说明: rowText.includes('探针夹具的说明'),
             无说明的那条: bare === null ? null : String(bare.name),
             无说明那条给了title: bareName === null ? null : bareName.getAttribute('title'),
@@ -3961,6 +3965,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const aligns = []
           for (const [i, td] of [...row.children].entries()) {
             const box =
+              td.querySelector('.skill-title-block') ??
               td.querySelector('.row-title') ??
               td.querySelector('[data-skill-source]') ??
               td.querySelector('.row-actions') ??
@@ -4123,7 +4128,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             //   主操作跟着表单走（"主操作必须看得见"的意图不变，位置变了）
             // ★ 主操作在**路径/GitHub**子页签里（默认页签是清单，先切过去再量）
             const pathTabBtn = [...(skillTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
-              /路径/.test(text(b)),
+              /链接|GitHub|包目录/.test(text(b)),
             )
             if (pathTabBtn) {
               click(pathTabBtn)
@@ -4137,6 +4142,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               }
               return text(btn)
             })
+            facts['install.sourceClarity'] = {
+              去技能页: (text(page.querySelector('[data-install-local-skills-link]')) ?? '').trim(),
+              本机目录提示: (text(page.querySelector('[data-install-link-hint]')) ?? '').trim(),
+              路径页签: pathTabBtn ? (text(pathTabBtn) ?? '').trim() : null,
+            }
             // ══════════════ 远端目录子页签的状态链（2026-10 使用者报过的那条）══════════════
             // 与旧面板同一条判据、同一个环境无关的写法：四种状态（远端不可用 / 未登录 /
             // 目录为空 / 表）至少有一种在渲染；「远端不可用」出现时冒号后必须有真实错误。
@@ -4263,13 +4273,25 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
              * ★★ D430：这一张表同样去掉「说明」列（使用者定了"两处都改"），说明挂到
              *   **技能名**的 `title` 上；「本机目录」那列留着（它就是这一段"从哪儿来"）。
              */
+            const describedLocalRow = rowEls().find((row) => {
+              const desc = text(row.querySelector('[data-local-skill-desc]')) ?? ''
+              return desc.trim() !== ''
+            })
+            const describedLocalDesc = describedLocalRow
+              ? (text(describedLocalRow.querySelector('[data-local-skill-desc]')) ?? '').trim()
+              : ''
             facts['skills.localColumns'] = {
               表头: [...(localSection().querySelector('thead')?.querySelectorAll('th') ?? [])].map(
                 (th) => (text(th) ?? '').trim(),
               ),
               名字上有title:
-                rowEls()[0]?.querySelector('[data-local-skill-name]')?.getAttribute('title') ?? null,
-              行里看得见说明: (text(localSection()) ?? '').includes('探针夹具的说明'),
+                describedLocalRow
+                  ?.querySelector('[data-local-skill-name]')
+                  ?.getAttribute('title') ?? null,
+              名称下方有说明: describedLocalDesc !== '',
+              行里看得见说明:
+                describedLocalDesc !== '' &&
+                (text(localSection()) ?? '').includes(describedLocalDesc),
             }
 
             // 判据要的是"界面 == 接口"这个组合形状（名字逐条、顺序一致）
@@ -4398,8 +4420,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               for (const cell of rows.map((r) => r.querySelector('td'))) {
                 if (!cell) continue
                 const tops = new Set()
-                for (const child of cell.children) {
-                  tops.add(Math.round(child.getBoundingClientRect().top))
+                for (const node of cell.querySelectorAll(
+                  '[data-skill-name], [data-skill-desc], [data-entity-id]',
+                )) {
+                  tops.add(Math.round(node.getBoundingClientRect().top))
                 }
                 lines.push(tops.size)
               }
@@ -4867,6 +4891,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           facts['shell.navItemCount'] = d().querySelectorAll('.sidebar .nav-item').length
           facts['shell.navLastItem'] =
             probeNavTitles.length > 0 ? probeNavTitles[probeNavTitles.length - 1] : null
+          facts['shell.navGroups'] = [...d().querySelectorAll('.sidebar .nav-group')].map((group) => ({
+            标题: (text(group.querySelector('.nav-group-title')) ?? '').trim(),
+            项目: [...group.querySelectorAll('.nav-title')].map((el) => (text(el) ?? '').trim()),
+          }))
           // ★ 2026-11（使用者：左栏减半 + 辅助文字不超过 1 行）：侧栏**标题与辅助文字**
           //   都必须是一行且放得下（scrollWidth ≤ clientWidth）。省略是兜底不是常态。
           facts['shell.navHintsOneLineAndFit'] = (() => {
@@ -4926,6 +4954,19 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         f.contentWindow.location.hash = '#/schedules'
         await until(() => !!d().querySelector('.detail-pane'))
         await wait(300)
+        const openScheduleMoreSettings = async () => {
+          const more = d().querySelector('.detail-pane details.more-settings')
+          if (!more) {
+            errors.push('触发器表单找不到「更多设置」折叠区')
+            return false
+          }
+          if (!more.open) {
+            const summary = more.querySelector('summary')
+            if (summary) click(summary)
+            await until(() => more.open, 40)
+          }
+          return more.open
+        }
         facts['schedules.mainPaneWidth'] = await (async () => {
           const right = d().querySelector('.detail-pane')
           if (!right) {
@@ -4966,11 +5007,24 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const nameField = !!d().querySelector('.detail-pane input[type=text]')
           const timeField = d().querySelectorAll('.detail-pane .schedule-time input').length === 2
           const resultRows = d().querySelectorAll('.detail-pane .schedule-result-row').length
-          if (freq !== 5 || !expandBtn || inlineVars !== 0 || !nameField || !timeField || resultRows !== 3) {
+          const more = d().querySelector('.detail-pane details.more-settings')
+          const moreClosed = !!more && !more.open
+          const taskTemplateVisible = !!d().querySelector('.detail-pane [data-task-templates] textarea')
+          if (freq !== 5 || !expandBtn || inlineVars !== 0 || !nameField || !timeField || resultRows !== 3 || !moreClosed || !taskTemplateVisible) {
             errors.push(`表单不完整：预设键 ${freq}/5、展开按钮 ${expandBtn}、主表单变量 ${inlineVars}/0、名字框 ${nameField}、时间行 ${timeField}、结果区三行 ${resultRows}/3`)
             return false
           }
           return true
+        })()
+        facts['schedules.progressiveDisclosure'] = await (async () => {
+          const more = d().querySelector('.detail-pane details.more-settings')
+          const summary = more?.querySelector('summary')
+          const taskField = d().querySelector('.detail-pane [data-task-templates]')
+          return {
+            默认收起: !!more && !more.open,
+            摘要: (text(summary) ?? '').trim(),
+            任务模板不在折叠区: !!taskField && !!more && !more.contains(taskField),
+          }
         })()
         facts['schedules.taskTemplateDefaultAndErrorClear'] = await (async () => {
           const label = [...d().querySelectorAll('.schedule-form-body label')].find(
@@ -4985,7 +5039,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             errors.push('taskTemplateDefaultAndErrorClear：找不到新建任务模板、名字框或保存按钮')
             return false
           }
-          const initialDefault = taskInput.value === '{{name}}'
+          const initialDefault =
+            taskInput.value === '' && (taskInput.getAttribute('placeholder') ?? '').includes('{{name}}')
           const originalName = nameInput.value
           const put = (el, value) => {
             el.value = value
@@ -5003,7 +5058,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           await wait(80)
           if (!initialDefault || !requiredShown || !cleared) {
             errors.push(
-              `taskTemplateDefaultAndErrorClear：默认值 ${initialDefault}、出现必填 ${requiredShown}、输入后清除 ${cleared}`,
+              `taskTemplateDefaultAndErrorClear：空值使用默认说明 ${initialDefault}、出现必填 ${requiredShown}、输入后清除 ${cleared}`,
             )
             return false
           }
@@ -5268,6 +5323,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return ok
         })()
         facts['schedules.routingDefaults'] = await (async () => {
+          await openScheduleMoreSettings()
           const buttons = [
             ...d().querySelectorAll('.detail-pane [data-group-behavior] .source-toggle button'),
           ]
@@ -5326,8 +5382,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return true
         })()
         facts['schedules.compactFieldHeads'] = await (async () => {
+          await openScheduleMoreSettings()
           const heads = [...d().querySelectorAll('.schedule-form-body .field-head')]
-          const expected = [
+          const required = [
             '到点后',
             '每组处理方式',
             '忙时处理',
@@ -5336,15 +5393,16 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             '延续任务模板（可选）',
             '工作目录',
           ]
-          const labels = heads.map((head) => text(head.querySelector('label')))
-          if (JSON.stringify(labels) !== JSON.stringify(expected)) {
+          const labels = heads.map((head) => text(head.querySelector('label, .field-label')))
+          const missing = required.filter((label) => !labels.includes(label))
+          if (missing.length > 0) {
             errors.push(
-              `compactFieldHeads：字段头顺序不对（应 ${JSON.stringify(expected)}，实际 ${JSON.stringify(labels)}）`,
+              `compactFieldHeads：缺少关键字段头 ${JSON.stringify(missing)}（实际 ${JSON.stringify(labels)}）`,
             )
             return false
           }
           const rows = heads.map((head) => {
-            const label = head.querySelector('label')
+            const label = head.querySelector('label, .field-label')
             const hint = head.querySelector('.hint')
             if (!label || !hint) return null
             const labelRect = label.getBoundingClientRect()
@@ -5365,10 +5423,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // ⚠️ 必须放在表单开着的时候（cancelCloses 之前）；formPresets 交互完
         //    form 的 freq 可能停在 weekly/monthly——label 位置与预设无关。
         facts['schedules.compactGrid'] = await (async () => {
-          const behaviorLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
+          await openScheduleMoreSettings()
+          const behaviorLbl = [...d().querySelectorAll('.schedule-form-body label, .schedule-form-body .field-label')].find(
             (l) => text(l) === '每组处理方式',
           )
-          const busyLbl = [...d().querySelectorAll('.schedule-form-body label')].find(
+          const busyLbl = [...d().querySelectorAll('.schedule-form-body label, .schedule-form-body .field-label')].find(
             (l) => text(l) === '忙时处理',
           )
           if (!behaviorLbl || !busyLbl) {
@@ -5389,8 +5448,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return Math.abs(behaviorX - busyX) > 80
         })()
 
-        // 两个任务模板并排成两列；各自仍可点 ⛶ 展开成完整编辑器。
+        // 新建任务模板始终在主表单；延续任务模板收在「更多设置」里。
         facts['schedules.taskTemplatesSideBySide'] = await (async () => {
+          const more = d().querySelector('.detail-pane details.more-settings')
           const newLbl = [...d().querySelectorAll('.schedule-form-body label')].find((l) =>
             text(l).startsWith('新建任务模板'),
           )
@@ -5409,28 +5469,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             errors.push('taskTemplatesSideBySide：找不到新建/延续任务字段')
             return false
           }
-          const sameRow = Math.abs(newField.top - continueField.top) <= 2
-          const leftToRight = continueField.left >= newField.right - 1
-          const pair = newFieldEl?.closest('.pair-field') ?? null
-          const samePair =
-            !!pair &&
-            continueFieldEl !== null &&
-            pair === continueFieldEl.closest('.pair-field')
-          const equalWidth = Math.abs(newField.width - continueField.width) <= 2
-          const newTextarea = newFieldEl.querySelector('textarea')?.getBoundingClientRect()
-          const continueTextarea = continueFieldEl
-            .querySelector('textarea')
-            ?.getBoundingClientRect()
-          const equalHeight =
-            samePair &&
-            equalWidth &&
-            Math.abs(newField.height - continueField.height) <= 2 &&
-            !!newTextarea &&
-            !!continueTextarea &&
-            Math.abs(newTextarea.height - continueTextarea.height) <= 2
-          if (!sameRow || !leftToRight || !samePair || !equalHeight) {
+          const newOutsideMore = !more?.contains(newFieldEl)
+          const continueInsideMore = !!more?.contains(continueFieldEl)
+          await openScheduleMoreSettings()
+          const newStillVisible = newFieldEl.getBoundingClientRect().width > 0
+          const continueVisible = continueFieldEl.getBoundingClientRect().width > 0
+          if (!newOutsideMore || !continueInsideMore || !newStillVisible || !continueVisible) {
             errors.push(
-              `taskTemplatesSideBySide：同一行 ${sameRow}、延续模板在右 ${leftToRight}、同一个 .pair-field ${samePair}、等宽 ${equalWidth}、等高 ${equalHeight}（字段 ${newField.width}/${continueField.width} × ${newField.height}/${continueField.height}，输入框 ${newTextarea?.height ?? 0}/${continueTextarea?.height ?? 0}）`,
+              `taskTemplatesSideBySide：新建在主表单 ${newOutsideMore}、延续在更多设置 ${continueInsideMore}、展开后均可见 ${newStillVisible}/${continueVisible}`,
             )
             return false
           }
@@ -5439,8 +5485,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // 重新排版后的短项必须真的共用一行，不能只靠删字段凑高度。
         facts['schedules.denseLayout'] = await (async () => {
+          await openScheduleMoreSettings()
           const fieldByLabel = (label) =>
-            [...d().querySelectorAll('.schedule-form-body label')]
+            [...d().querySelectorAll('.schedule-form-body label, .schedule-form-body .field-label')]
               .find((el) => text(el) === label)
               ?.closest('.field')
           const sideBySide = (left, right) => {
@@ -5453,10 +5500,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const controls = when?.querySelector('.schedule-controls')
           const result = when?.querySelector('.schedule-result')
           const scheduleRow = sideBySide(controls, result)
-          const taskRow = sideBySide(
-            fieldByLabel('新建任务模板'),
-            fieldByLabel('延续任务模板（可选）'),
-          )
+          const taskFieldsAvailable =
+            !!fieldByLabel('新建任务模板') && !!fieldByLabel('延续任务模板（可选）')
           const executorField = fieldByLabel('执行者')
           const workDirField = fieldByLabel('工作目录')
           const executionStacked =
@@ -5476,6 +5521,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           click(directoryBtn)
           await wait(120)
+          await openScheduleMoreSettings()
           const include = fieldByLabel('文件匹配')
           const actions = fieldByLabel('文件变化')
           const groupButtons = [
@@ -5567,6 +5613,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const noPreviewCopy = !bodyText.includes('事件示例') && !bodyText.includes('事件预览')
           const directoryRows =
             sideBySide(include, actions) &&
+            taskFieldsAvailable &&
             directoryGroupOrder &&
             directoryBehaviorOrder &&
             directoryWorkDirOrder &&
@@ -5638,7 +5685,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             narrowSourceColumns === 1
           if (
             !scheduleRow ||
-            !taskRow ||
+            !taskFieldsAvailable ||
             !executionStacked ||
             !directoryRows ||
             !scheduleUnified ||
@@ -5646,7 +5693,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             !narrowCollapses
           ) {
             errors.push(
-              `denseLayout：时间/结果 ${scheduleRow}、任务模板 ${taskRow}、执行顺序 ${executionStacked}、统一目录设置 ${directoryRows}（分组 ${JSON.stringify(groupTexts)} / 处理 ${JSON.stringify(behaviorTexts)} / 工作目录 ${JSON.stringify(workDirTexts)} / 默认跟随 ${directoryFollowDefault} / 顶层子目录标题 ${topSubFreshTitle} / 顶层目录标题 ${allFreshTitle} / 每文件标题 ${fileFreshTitle} / 延续标题可编辑 ${resumeTitleEditable} / 固定目录 ${fixedWorkDirVisible} / 自动分配 ${autoWorkDirHint}）、定时统一 ${scheduleUnified}、Hook 统一 ${hookUnified}、窄栏退化 ${narrowCollapses}`,
+              `denseLayout：时间/结果 ${scheduleRow}、任务模板可用 ${taskFieldsAvailable}、执行顺序 ${executionStacked}、统一目录设置 ${directoryRows}（分组 ${JSON.stringify(groupTexts)} / 处理 ${JSON.stringify(behaviorTexts)} / 工作目录 ${JSON.stringify(workDirTexts)} / 默认跟随 ${directoryFollowDefault} / 顶层子目录标题 ${topSubFreshTitle} / 顶层目录标题 ${allFreshTitle} / 每文件标题 ${fileFreshTitle} / 延续标题可编辑 ${resumeTitleEditable} / 固定目录 ${fixedWorkDirVisible} / 自动分配 ${autoWorkDirHint}）、定时统一 ${scheduleUnified}、Hook 统一 ${hookUnified}、窄栏退化 ${narrowCollapses}`,
             )
             return false
           }
@@ -5880,7 +5927,11 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             el.value = v
             el.dispatchEvent(new Event('input', { bubbles: true }))
           }
-          const expand = d().querySelector('.detail-pane .prompt-expand')
+          const taskTemplate = () => d().querySelector('#sched-task-template')
+          const taskExpand = () =>
+            taskTemplate()?.closest('.field-prompt')?.querySelector('.prompt-expand')
+          const taskTemplateValue = () => taskTemplate()?.value ?? ''
+          const expand = taskExpand()
           if (!expand) {
             errors.push('promptEditor：表单里没有「⛶ 展开」按钮')
             return false
@@ -5898,16 +5949,17 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           pv(bigTa, before + '\n不该有的草稿')
           click(d().querySelector('.detail-pane .pe-actions .btn--ghost'))
           await until(() => !d().querySelector('.detail-pane .pe-panel'), 40)
-          const afterCancel = d().querySelector('.detail-pane .field-prompt textarea').value
+          const afterCancel = taskTemplateValue()
           if (afterCancel !== before) {
             errors.push(`promptEditor：取消后原值变了：${afterCancel} vs ${before}`)
             return false
           }
           // 保存：改动生效 + 变量插入
-          click(expand)
+          click(taskExpand())
           await until(() => !!d().querySelector('.detail-pane .pe-panel'), 40)
           const ta2 = d().querySelector('.detail-pane .pe-textarea')
-          pv(ta2, before + '\n正式草稿')
+          const draft = before === '' ? '正式草稿' : `${before}\n正式草稿`
+          pv(ta2, draft)
           click(d().querySelectorAll('.detail-pane .pe-toolbar .pe-var-chip')[0])
           // ⚠️ Svelte 5 的 DOM 更新在微任务 flush——点完 chip 立即读 value 拿到的是
           //   旧值（踩过：插入后 "\n正式草稿" 没有 {{date}}）。等一拍再读。
@@ -5915,14 +5967,14 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const withVar = d().querySelector('.detail-pane .pe-textarea').value
           click(d().querySelector('.detail-pane .pe-actions .btn--primary'))
           await until(() => !d().querySelector('.detail-pane .pe-panel'), 40)
-          const afterSave = d().querySelector('.detail-pane .field-prompt textarea').value
-          if (!afterSave.includes(before + '\n正式草稿') || !withVar.includes('{{date}}')) {
+          const afterSave = taskTemplateValue()
+          if (afterSave !== withVar || !afterSave.includes(draft) || !afterSave.includes('{{date}}')) {
             errors.push(`promptEditor：保存/插入不对：before=${JSON.stringify(before)}、保存后 ${JSON.stringify(afterSave)}、插入后 ${JSON.stringify(withVar)}`)
             return false
           }
           // ★ 2026-11（使用者："刚编辑完，点开，里面是空的，重新打开又是好的"）：
           //   保存后**立刻**重开弹层，内容必须在（第一次打开空 = 快照没落上）
-          click(expand)
+          click(taskExpand())
           await until(() => !!d().querySelector('.detail-pane .pe-panel'), 40)
           const reopenValue = d().querySelector('.detail-pane .pe-textarea').value
           click(d().querySelector('.detail-pane .pe-actions .btn--ghost'))
@@ -6421,12 +6473,18 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         // 所以下面量的不是"某一页长什么样"，而是**它有没有照着规范来**——
         // 每一条都对着规范里的一句话，而不是对着实现里的某个类名。
         f.contentWindow.location.hash = '#/workflows'
-        await until(() => !!d().querySelector('.list-pane') && !!d().querySelector('.detail-pane'), 60)
+        const activeWfShell = () => d().querySelector('.main > :not(.view-keepalive).split-layout')
+        const activeWfList = () =>
+          d().querySelector('.main > :not(.view-keepalive) .list-pane')
+        const activeWfPane = () =>
+          d().querySelector('.main > :not(.view-keepalive) .detail-pane') ??
+          d().querySelector('.main > .detail-pane')
+        await until(() => !!activeWfList() && !!activeWfPane(), 60)
         await wait(300)
 
         // ① 主从两栏并排（与任务/智能体同一副骨架）
         facts['workflows.mainPaneWidth'] = await (async () => {
-          const right = d().querySelector('.detail-pane')
+          const right = activeWfPane()
           if (!right) {
             errors.push('编排页右栏 .detail-pane 不存在')
             return -1
@@ -6436,9 +6494,9 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           return w
         })()
         facts['workflows.twoPanes'] = (() => {
-          const left = d().querySelector('.list-pane')
-          const right = d().querySelector('.detail-pane')
-          const shell = d().querySelector('.split-layout')
+          const left = activeWfList()
+          const right = activeWfPane()
+          const shell = activeWfShell()
           if (!left || !right || !shell) return null
           const a = left.getBoundingClientRect()
           const b = right.getBoundingClientRect()
@@ -6467,8 +6525,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
 
         // ④ 右栏空态：没选中时给"选一个"，不是一片空白
         facts['workflows.rightEmpty'] = (() => {
-          const shell = d().querySelector('.split-layout')
-          const empty = d().querySelector('.detail-pane .empty')
+          const shell = activeWfShell()
+          const empty = activeWfPane()?.querySelector('.empty')
           return {
             withDetail: !!shell && shell.className.includes('with-detail'),
             text: empty ? (text(empty.querySelector('strong')) ?? '').trim() : null,
@@ -6486,11 +6544,28 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           click(btn)
           const ok = await until(
-            () => !!d().querySelector('.detail-pane input#wf-name') && !!d().querySelector('.detail-pane textarea#wf-code'),
+            () =>
+              !!d().querySelector('.detail-pane input#wf-name') &&
+              d().querySelectorAll('.detail-pane .wf-tpl-row button').length > 0,
             60,
           )
-          const shell = d().querySelector('.split-layout')
+          const shell = activeWfShell()
           const tplBtns = d().querySelectorAll('.detail-pane .wf-tpl-row button').length
+          const withDetail = !!shell && shell.className.includes('with-detail')
+          const disclosure = d().querySelector('.detail-pane .form-disclosure')
+          const advancedDefaultClosed = !!disclosure && !disclosure.open
+          const firstTemplate = d().querySelector('.detail-pane .wf-tpl-row button')
+          if (firstTemplate) {
+            click(firstTemplate)
+            await wait(100)
+          }
+          const slotSelects = d().querySelectorAll('.detail-pane [data-workflow-agent-slots] select').length
+          if (disclosure && !disclosure.open) {
+            const summary = disclosure.querySelector('summary')
+            if (summary) click(summary)
+            await until(() => disclosure.open && !!d().querySelector('.detail-pane textarea#wf-code'), 60)
+          }
+          const codeInput = !!d().querySelector('.detail-pane textarea#wf-code')
           // ★ D253：新建态的「目录」一节**在、但置灰**（编排还没建出来，没有目录可看）
           const dirBtnNew = d().querySelector('.detail-pane [data-dir] .dir-head')
           // 收尾：返回列表（否则后面的行结构会量在"新建"那屏上）
@@ -6503,8 +6578,10 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           await wait(200)
           return {
             nameInput: ok,
-            codeInput: !!d().querySelector('.detail-pane textarea#wf-code'),
-            withDetail: !!shell && shell.className.includes('with-detail'),
+            advancedDefaultClosed,
+            slotSelects,
+            codeInput,
+            withDetail,
             templates: tplBtns,
             // ★ D253：新建态的「目录」一节**在、但置灰**（编排还没建出来，没有目录可看）
             有目录一节: dirBtnNew !== null,
@@ -6713,7 +6790,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const ok = await until(() => !!d().querySelector('.detail-pane textarea#wf-code'), 60)
           if (!ok) return null
           const area = d().querySelector('.detail-pane textarea#wf-code')
-          const shell = d().querySelector('.split-layout')
+          const shell = activeWfShell()
           const labels = [...d().querySelectorAll('.detail-pane .detail-actions button')].map(
             (b) => (text(b) ?? '').trim(),
           )
@@ -6723,6 +6800,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const saveBtn = [...d().querySelectorAll('.detail-pane .detail-actions button')].find(
             (b) => (text(b) ?? '').trim() === '保存',
           )
+          const disclosure = d().querySelector('.detail-pane .form-disclosure')
+          const recentRun = d().querySelector('.detail-pane [data-workflow-recent-run]')
           // ★ D253：每类实体都能打开自己的目录（编排 / 定时任务 / 技能共用 DirSection）
           const dirBtn = d().querySelector('.detail-pane [data-dir] .dir-head')
           // 点开它，等真的列出文件（`workflow:<id>` scope 的后端解析要被量到，不能只看按钮在）
@@ -6739,6 +6818,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
             名字格有值: (nameInput?.value ?? '') !== '',
             有取消: labels.includes('取消'),
             保存初始置灰: saveBtn?.disabled === true,
+            高级编辑默认展开: !!disclosure?.open,
+            最近运行: (text(recentRun) ?? '').trim(),
             有目录一节: dirBtn !== null,
             目录可展开: dirBtn?.disabled === false,
             目录展开了文件: dirFiles,
@@ -6980,7 +7061,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
            *   `[data-agent-entries]`、`.skill-box`。**没有**自造控件的痕迹才算"一致"。
            */
           const ok = await until(() => !!d().querySelector('[data-wf-agent-back]'), 60)
-          const pane = d().querySelector('.detail-pane')
+          const pane = activeWfPane()
           const entryInputs = [...(pane?.querySelectorAll('[data-agent-entries] input') ?? [])]
           // ★ D254：展开「目录」→ 点开 instructions.md → 读查看器里的字（量完按 Esc 关掉）
           let viewerText = ''
@@ -7146,7 +7227,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           click(add)
           const ok = await until(() => !!d().querySelector('[data-agent-create]'), 60)
           if (!ok) return { 打开: false }
-          const pane = d().querySelector('.detail-pane')
+          const pane = activeWfPane()
           const entryInputs = [...pane.querySelectorAll('[data-agent-entries] input')]
           const create = d().querySelector('[data-agent-create]')
           return {
@@ -7345,21 +7426,26 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         //    （改之前 `.with-detail` 恒写 ⇒ 窄屏一进来整页空白、也没有出口）
         facts['workflows.narrow'] = await (async () => {
           // 前提：**先选中一条**（窄屏的"选中态"才量得到；没选中时窄屏应该显示列表）
-          const firstRow = d().querySelector('.list-pane .wf-row')
+          const firstRow = activeWfList()?.querySelector('.wf-row')
           if (!firstRow) return null
           click(firstRow.querySelector('.list-row-main') ?? firstRow)
           await until(
-            () => (d().querySelector('.split-layout')?.className ?? '').includes('with-detail'),
+            () => (activeWfShell()?.className ?? '').includes('with-detail'),
             60,
           )
           f.style.width = '800px'
           await wait(400)
           const cs = (sel) => {
-            const el = d().querySelector(sel)
+            const el =
+              sel === '.list-pane'
+                ? activeWfList()
+                : sel === '.detail-pane'
+                  ? activeWfPane()
+                  : d().querySelector(sel)
             return el === null ? null : getComputedStyle(el).display
           }
           // 选中态（此刻右栏正开着一条）
-          const back = d().querySelector('.detail-pane .back-to-list')
+          const back = activeWfPane()?.querySelector('.back-to-list')
           const selectedState = {
             左栏: cs('.list-pane'),
             右栏: cs('.detail-pane'),
@@ -7371,7 +7457,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const emptyState = {
             点返回后左栏: cs('.list-pane'),
             点返回后右栏: cs('.detail-pane'),
-            withDetail: (d().querySelector('.split-layout')?.className ?? '').includes('with-detail'),
+            withDetail: (activeWfShell()?.className ?? '').includes('with-detail'),
           }
           f.style.width = ''
           await wait(300)
@@ -14543,13 +14629,13 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         facts['chat.skCandidateBlocked'] = await (async () => {
           const bad = skCardOf(SK_BAD_DIR)
-          if (bad === null) return { 两张卡: false, 收不了那行: false, 置灰: false, 原因: '', 列了错: false }
-          const btn = bad.querySelector(`[data-sk-adopt="${SK_BAD_DIR}"]`)
+          if (bad === null) return { 两张卡: false, 收不了那行: false, 可修复: false, 原因: '', 列了错: false }
+          const fixBtn = bad.querySelector(`[data-sk-fix="${SK_BAD_DIR}"]`)
           return {
             两张卡: skCardOf(SK_DIR) !== null && skCardOf(SK_BAD_DIR) !== null,
             收不了那行: (text(bad.querySelector('[data-sk-candidate-name]')) ?? '').includes('还收不了'),
-            置灰: btn !== null && btn.disabled === true,
-            原因: (btn?.getAttribute('title') ?? '').trim(),
+            可修复: fixBtn !== null && fixBtn.disabled === false && (text(fixBtn) ?? '').includes('修'),
+            原因: (text(bad.querySelector('[data-sk-problems]')) ?? '').trim(),
             列了错: bad.querySelectorAll('.cand-problem--bad').length > 0,
           }
         })()

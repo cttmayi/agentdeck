@@ -16,7 +16,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { SKILL_SCAN_LIMITS, scanSkillDirs } from './skill-scan.ts'
-import { readSkillCandidateAtPath } from './skill-candidate.ts'
+import { readSkillCandidateAtPath, scanSkillCandidates } from './skill-candidate.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /** 在 `<root>/<rel>/SKILL.md` 放一份最小可用的技能（名字由 frontmatter 给）。 */
@@ -175,6 +175,36 @@ describe('★★ D492：扫描入的候选——库名取 frontmatter，不看�
       const candidate = await readSkillCandidateAtPath(root, 'with-evals')
       assert.deepEqual(candidate.files, ['scripts/run.sh'], '只有真支持文件进 files')
       assert.deepEqual(candidate.excluded, ['evals'], 'evals 整棵要**列出来**（说清没入库）')
+    } finally {
+      await cleanup(root)
+    }
+  })
+})
+
+describe('★★ 扫描时候选就带机械定检结果', () => {
+  test('坏候选不牵连其他候选，结果顺序稳定', async () => {
+    const root = await makeTempDir('skill-scan-exec')
+    try {
+      await putSkill(root, 'a-good', 'good-skill')
+      await putSkill(root, 'z-bad', 'bad-skill')
+      await writeFile(
+        join(root, 'z-bad', 'SKILL.md'),
+        '---\nname: bad-skill\ndescription: 缺文件\n---\n\n执行 `scripts/missing.sh`。\n',
+        'utf8',
+      )
+      const result = await scanSkillCandidates(root, { scratchDir: join(root, 'scratch') })
+      assert.deepEqual(
+        result.candidates.map((candidate) => candidate.path),
+        ['a-good', 'z-bad'],
+        '并发检查后仍按扫描顺序返回',
+      )
+      assert.deepEqual(result.candidates[0]!.execFailures, [], '好候选不受坏候选影响')
+      assert.ok(
+        result.candidates[1]!.execFailures.some(
+          (item) => item.kind === 'referenced_file' && item.target === 'scripts/missing.sh',
+        ),
+        '坏候选在扫描时就带回机械定检失败',
+      )
     } finally {
       await cleanup(root)
     }

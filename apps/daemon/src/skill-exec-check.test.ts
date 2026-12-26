@@ -223,7 +223,7 @@ describe('引用的支持文件 / 占位符 / 吞错写法', () => {
     assert.equal(normalizeSkillRelativePath(raw, '\\'), 'scripts/a.py')
   })
 
-  test('引用了不存在的 scripts/x.py ⇒ 报不通过（执行者照做会读不到）', async () => {
+  test('引用了不存在的 scripts/x.py ⇒ 报不通过，并指出引用位置和两种修法', async () => {
     const dir = await makeSkill('ref-missing', {
       'SKILL.md': `${GOOD_SKILL}\n支持文件见 \`scripts/extract-html.py\`。\n`,
       'references/extraction.md': '见 `scripts/extract-html.py` 与 `templates/notes.md`。\n',
@@ -231,6 +231,11 @@ describe('引用的支持文件 / 占位符 / 吞错写法', () => {
     const report = await runSkillExecCheck(dir)
     const bad = find(report, 'referenced_file').filter((i) => i.status === 'fail')
     assert.deepEqual(bad.map((i) => i.target).sort(), ['scripts/extract-html.py', 'templates/notes.md'])
+    const fromSkill = bad.find((i) => i.target === 'scripts/extract-html.py')
+    assert.match(fromSkill?.detail ?? '', /SKILL\.md:\d+ 引用了这个文件/)
+    assert.match(fromSkill?.detail ?? '', /补进技能包/)
+    assert.match(fromSkill?.detail ?? '', /项目已有文件/)
+    assert.doesNotMatch(fromSkill?.detail ?? '', /执行者照做会读不到/)
   })
 
   test('引用的文件都在 ⇒ 一条通过（不要每个引用报一条，判决会淹掉）', async () => {

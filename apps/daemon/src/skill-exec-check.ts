@@ -305,24 +305,35 @@ async function checkScripts(
  * 只认"看起来是本 skill 内的相对路径"（`scripts/`、`references/`、`templates/` 开头 + 带后缀），
  * 这样不会把正文里的 `~/xxx`、URL、别人的技能名当成本地文件。
  */
-async function checkReferences(root: string, files: string[], texts: string[]): Promise<ExecCheckItem[]> {
+async function checkReferences(
+  files: readonly string[],
+  docs: readonly { path: string; text: string }[],
+): Promise<ExecCheckItem[]> {
   const items: ExecCheckItem[] = []
-  const found = new Set<string>()
-  for (const text of texts) {
-    for (const m of text.matchAll(/(?:^|[\s`(])((?:scripts|references|templates)\/[\w./-]+\.[a-z0-9]+)/g)) {
+  const found = new Map<string, { path: string; line: number }>()
+  for (const doc of docs) {
+    for (const m of doc.text.matchAll(/(?:^|[\s`(])((?:scripts|references|templates)\/[\w./-]+\.[a-z0-9]+)/g)) {
       const path = m[1]
       // `noUncheckedIndexedAccess`：捕获组按下标访问是 `string | undefined`；
       // 判空而不是 `!`——真拿不到就跳过（少一条检查，不能让整轮定检崩）。
-      if (path !== undefined) found.add(path)
+      if (path !== undefined && !found.has(path)) {
+        const offset = m.index + m[0].indexOf(path)
+        found.set(path, {
+          path: doc.path,
+          line: doc.text.slice(0, offset).split('\n').length,
+        })
+      }
     }
   }
-  const missing = [...found].filter((p) => !files.includes(p))
-  for (const p of missing) {
+  const missing = [...found].filter(([path]) => !files.includes(path))
+  for (const [path, source] of missing) {
     items.push({
       kind: 'referenced_file',
-      target: p,
+      target: path,
       status: 'fail',
-      detail: '正文引用了这个文件，但产出目录里没有它（执行者照做会读不到）',
+      detail:
+        `${source.path}:${source.line} 引用了这个文件，但技能包里没有它。` +
+        '如果它是技能自带文件，请补进技能包；如果这里只是在描述项目已有文件，请改成明确的条件说明。',
     })
   }
   if (missing.length === 0) {
@@ -413,10 +424,11 @@ export async function runSkillExecCheck(skillDir: string, io?: ExecCheckIo): Pro
   items.push(...checkSkeleton(main))
 
   const docFiles = ['SKILL.md', ...files.filter((f) => f.startsWith('references/') && f.endsWith('.md'))]
-  const texts: string[] = []
-  for (const f of docFiles) texts.push((await readText(f)) ?? '')
+  const docs: { path: string; text: string }[] = []
+  for (const f of docFiles) docs.push({ path: f, text: (await readText(f)) ?? '' })
+  const texts = docs.map((doc) => doc.text)
 
-  items.push(...(await checkReferences(skillDir, files, texts)))
+  items.push(...(await checkReferences(files, docs)))
   docFiles.forEach((f, i) => items.push(...checkPlaceholders(f, texts[i] ?? '')))
   items.push(...checkErrorSwallowing(docFiles, texts))
   items.push(...(await checkScripts(skillDir, files, run)))

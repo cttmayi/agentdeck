@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { inbox, loading, loadError, markInboxRead } from '../lib/stores.ts'
+  import { inbox, loading, loadError, loadInbox, markInboxRead } from '../lib/stores.ts'
+  import { go, selectedIssueId } from '../lib/view.ts'
+  import type { InboxItem } from '../lib/api.ts'
   import { t } from '../lib/i18n.ts'
   import type { WebTextId } from '@agentdeck/i18n'
 
@@ -18,6 +20,11 @@
     info: 'inbox.severityInfo',
   }
 
+  const TYPE_LABEL: Record<string, WebTextId> = {
+    'run.resume_rejected': 'inbox.typeResumeRejected',
+    'run.interrupted_by_restart': 'inbox.typeRunInterrupted',
+  }
+
   /**
    * 标记已读失败时的那句话。
    *
@@ -26,14 +33,30 @@
    *   （那条还在，看起来只是没反应），使用者只会反复点。
    */
   let actionError = ''
+  let pendingId = ''
 
   async function markRead(id: string): Promise<void> {
+    if (pendingId !== '') return
     actionError = ''
+    pendingId = id
     try {
       await markInboxRead(id)
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err)
+    } finally {
+      pendingId = ''
     }
+  }
+
+  function openAndHandle(item: InboxItem): void {
+    if (item.issueId === null) return
+    actionError = ''
+    selectedIssueId.set(item.issueId)
+    go('tasks')
+    onclose()
+    void markInboxRead(item.id).catch((err) => {
+      actionError = err instanceof Error ? err.message : String(err)
+    })
   }
 </script>
 
@@ -52,7 +75,13 @@
       <div class="skeleton"></div>
       <div class="skeleton"></div>
     {:else if $loadError['inbox']}
-      <div class="notice bad">{$loadError['inbox']}</div>
+      {@const inboxError = $loadError['inbox']}
+      <div class="notice bad empty-recovery">
+        <span>{inboxError}</span>
+        <button type="button" class="btn btn--secondary btn--sm" onclick={() => void loadInbox()}>
+          {$t('common.retry')}
+        </button>
+      </div>
     {:else if $inbox.length === 0}
       <div class="empty">
         <strong>{$t('inbox.emptyTitle')}</strong>
@@ -61,28 +90,49 @@
     {:else}
       {#each $inbox as item (item.id)}
         {@const severityId = SEVERITY_LABEL[item.severity]}
+        {@const typeId = TYPE_LABEL[item.type] ?? 'inbox.typeUpdate'}
         <article class="notice" style="margin-bottom:var(--sp-2);flex-direction:column">
-          <div style="display:flex;gap:var(--sp-2);align-items:center;width:100%">
+          <div class="inbox-meta" style="display:flex;gap:var(--sp-2);align-items:center;width:100%">
             <span class="badge {item.severity === 'action_required' ? 'blocked' : 'in_review'}">
               {severityId ? $t(severityId) : item.severity}
             </span>
-            <span class="faint fs-xs mono">{item.type}</span>
-            <!-- 2026-10（紧凑性）：「标为已读」不再独占一行——并入第一行靠右 -->
-            <button
-              type="button"
-              class="btn btn--ghost btn--sm"
-              style="margin-left:auto"
-              onclick={() => markRead(item.id)}
-            >
-              {$t('inbox.markRead')}
-            </button>
+            <span class="faint fs-xs">{$t(typeId)}</span>
           </div>
           <strong style="color:var(--text)">{item.title}</strong>
           {#if item.body}
             <p class="hint" style="white-space:pre-wrap;margin:0">{item.body}</p>
           {/if}
+          <div class="inbox-actions">
+            {#if item.issueId !== null}
+              <button
+                type="button"
+                class="btn btn--primary btn--sm"
+                onclick={() => openAndHandle(item)}
+              >
+                {$t('inbox.openAction')}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={pendingId !== ''}
+              onclick={() => void markRead(item.id)}
+            >
+              {$t('inbox.markRead')}
+            </button>
+          </div>
         </article>
       {/each}
     {/if}
   </div>
 </aside>
+
+<style>
+  .inbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    justify-content: flex-end;
+  }
+
+</style>

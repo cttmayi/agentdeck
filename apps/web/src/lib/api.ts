@@ -307,6 +307,13 @@ export interface CandidateProblem {
   message: string
 }
 
+export interface ExecCheckItem {
+  kind: string
+  target: string
+  status: 'ok' | 'fail' | 'skipped' | 'note'
+  detail: string
+}
+
 export type WorkflowCandidateProblem = CandidateProblem
 
 export interface WorkflowCandidateAgent {
@@ -343,6 +350,8 @@ export interface SkillCandidate {
   /** 除 SKILL.md 之外的支持文件（相对路径）。 */
   files: string[]
   problems: SkillCandidateProblem[]
+  /** 机械定检里会拦住入库的项；旧版 daemon 可能不带这个字段。 */
+  execFailures?: ExecCheckItem[]
   /** 绝对路径（"打开目录"用）。 */
   absDir: string
   /** `scan` 模式：读到了但按规则不入库的东西（`evals/` 这类评测产物）。 */

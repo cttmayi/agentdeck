@@ -219,6 +219,13 @@ import ListRow from '../components/ListRow.svelte'
     void Promise.all([loadAgents(), loadIdentity()])
   }
 
+  function startCreate(): void {
+    createPrefill = null
+    creating = true
+    settingsOpen = false
+    selectedId = null
+  }
+
   /**
    * 顶栏那一排动作（机制见 `lib/page-actions.ts`）。
    *
@@ -244,13 +251,7 @@ import ListRow from '../components/ListRow.svelte'
       kind: 'primary',
       icon: 'plus',
       disabled: creating,
-      onActivate: () => {
-        // ★ 2026-11（D164）：从"新建"进来就是**空表单**（复制来的预填要清掉）
-        createPrefill = null
-        creating = true
-        settingsOpen = false
-        selectedId = null
-      },
+      onActivate: startCreate,
     },
     /**
      * ★ 2026-11（D147）：**置灰的「新建平台成员」**（设计稿 §7 画过、一期没做）。
@@ -350,12 +351,18 @@ import ListRow from '../components/ListRow.svelte'
     onFilter={(v) => (filter = v)}
     loading={$agentsState.loading && $agents.length === 0}
     loadError={$agentsState.error}
+    onRetry={() => void Promise.all([loadAgents(), loadIdentity()])}
+    retryLabel={$t('common.retry')}
     empty={$agents.length === 0}
     emptyTitle={$t('agents.emptyTitle')}
     emptyHint={$t('agents.emptyHint')}
+    onEmptyAction={startCreate}
+    emptyActionLabel={$t('agents.newTitle')}
     emptyFiltered={$agents.length > 0 && visibleAgents.length === 0}
     emptyFilteredTitle={$t('agents.emptyFiltered')}
     emptyFilteredHint={$t('agents.emptyFilteredHint')}
+    onClearFiltered={() => (filter = '')}
+    clearFilteredLabel={$t('common.clearFilter')}
   >
     {#snippet top()}
       {#if envIssues.length > 0}

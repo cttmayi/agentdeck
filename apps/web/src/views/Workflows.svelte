@@ -44,8 +44,12 @@
     saveWorkflow,
     startWorkflowRun,
     workflowList as workflows,
+    workflowRunList as workflowRuns,
     workflowState,
   } from '../lib/workflows.ts'
+  import { workflowRunStatusClass, workflowRunStatusKey } from '../lib/run-status.ts'
+  import { hasEntry } from '../lib/members.ts'
+  import { extractAgentSlots, replaceAgentSlot } from '../lib/workflow-template.ts'
   import { openPlatformManager, showToast, wfAgent, workflowRun } from '../lib/view.ts'
   import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
@@ -75,6 +79,9 @@
   let formTemplateKey: string | null = null
   let formError = ''
   let busy = false
+  let advancedOpen = false
+  let templateAgentSlots: string[] = []
+  let selectedAgentSlots: Record<string, string> = {}
 
   /**
    * ★ D293：**任务输入**的两格（`workflow.json` 的 `input`）。
@@ -140,9 +147,27 @@
   let filter = ''
 
   $: selected = $workflows.find((w) => w.id === selectedId) ?? null
+  $: recentRun = selected
+    ? ([...$workflowRuns]
+        .filter((run) => run.workflowId === selected!.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null)
+    : null
   $: visible = filter.trim() === ''
     ? $workflows
     : $workflows.filter((w) => w.name.toLowerCase().includes(filter.trim().toLowerCase()))
+  $: workflowAgents = $agents.filter((agent) => hasEntry(agent, 'workflow'))
+  $: currentAgentSlots = extractAgentSlots(formCode)
+  $: agentSlotSelections = templateAgentSlots.map((slot) => ({
+    slot,
+    selected: selectedAgentSlots[slot] ?? '',
+  }))
+  $: unresolvedAgentSlots = agentSlotSelections
+    .filter(({ slot, selected }) =>
+      selected.trim() === ''
+        ? currentAgentSlots.includes(slot)
+        : selected !== slot && currentAgentSlots.includes(slot),
+    )
+    .map(({ slot }) => slot)
   /**
    * 右栏是否有东西（窄屏据此决定"列表让位"）。
    *
@@ -196,6 +221,7 @@
   /** 选一条：进编辑（与"选中即编辑"同一条：没有查看态）。 */
   function selectOne(w: Workflow): void {
     creating = false
+    advancedOpen = true
     selectedId = w.id
     formName = w.name
     formCode = w.code
@@ -203,6 +229,8 @@
     // ★ D293：`input` 回填（缺省 = auto + 空说明，也就是"没写这一项"）
     formTask = w.input?.task ?? 'auto'
     formHint = w.input?.hint ?? ''
+    templateAgentSlots = []
+    selectedAgentSlots = {}
     formError = ''
     runOpen = false
   }
@@ -231,6 +259,7 @@
   /** 左栏的「新建」：右栏切成空白表单（主操作在顶栏，这里由它调）。 */
   function startCreate(): void {
     creating = true
+    advancedOpen = false
     selectedId = null
     formName = ''
     formCode = ''
@@ -238,6 +267,8 @@
     // ★ D293：新建态回到"没写这一项"（= 自动），不要把上一条的档位带过来
     formTask = 'auto'
     formHint = ''
+    templateAgentSlots = []
+    selectedAgentSlots = {}
     formError = ''
     runOpen = false
   }
@@ -252,7 +283,9 @@
    *   看起来又成了"点了没反应"（假按钮的另一半是同一种病）。
    */
   $: wfDirty = creating
-    ? formName.trim() !== '' && formCode.trim() !== ''
+    ? formName.trim() !== '' &&
+      formCode.trim() !== '' &&
+      unresolvedAgentSlots.length === 0
     : selected !== null &&
       (formName !== selected.name ||
         formCode !== selected.code ||
@@ -269,6 +302,21 @@
   function pickTemplate(tpl: WorkflowTemplate): void {
     formTemplateKey = tpl.key
     formCode = tpl.code
+    templateAgentSlots = extractAgentSlots(tpl.code)
+    selectedAgentSlots = Object.fromEntries(
+      templateAgentSlots.map((slot) => [
+        slot,
+        workflowAgents.some((agent) => agent.name === slot) ? slot : '',
+      ]),
+    )
+    formError = ''
+  }
+
+  function chooseAgentSlot(slot: string, agentName: string): void {
+    const previous = selectedAgentSlots[slot] ?? ''
+    const from = previous.trim() === '' ? slot : previous
+    selectedAgentSlots = { ...selectedAgentSlots, [slot]: agentName }
+    formCode = replaceAgentSlot(formCode, from, agentName.trim() === '' ? slot : agentName)
     formError = ''
   }
 
@@ -281,7 +329,14 @@
       return
     }
     if (formCode.trim() === '') {
+      advancedOpen = true
       formError = tx('workflows.codeRequired')
+      return
+    }
+    if (unresolvedAgentSlots.length > 0) {
+      formError = tx('workflows.agentSlotRequired', {
+        names: unresolvedAgentSlots.join(', '),
+      })
       return
     }
     busy = true
@@ -388,6 +443,7 @@
       runOpen = false
       runPrompt = ''
       runWorkDir = ''
+      void loadWorkflowRuns()
       // 跳运行画面（子路由：`#/workflows/run/<runId>`）；返回按钮回定义页
       location.hash = `#/workflows/run/${result.run.id}`
     } catch (err) {
@@ -449,6 +505,12 @@
       emptyFiltered={$workflows.length > 0 && visible.length === 0}
       emptyFilteredTitle={$t('workflows.emptyFiltered')}
       emptyFilteredHint={$t('workflows.emptyFilteredHint')}
+      onRetry={() => void refresh()}
+      retryLabel={$t('common.retry')}
+      onEmptyAction={startCreate}
+      emptyActionLabel={$t('workflows.new')}
+      onClearFiltered={() => (filter = '')}
+      clearFilteredLabel={$t('common.clearFilter')}
     >
       {#snippet rows()}
         <ul class="list-stack">
@@ -507,7 +569,11 @@
           type="button"
           class="btn btn--primary"
           disabled={busy || !wfDirty}
-          title={wfDirty ? '' : $t('workflows.saveNothing')}
+          title={unresolvedAgentSlots.length > 0
+            ? $t('workflows.agentSlotRequired', { names: unresolvedAgentSlots.join(', ') })
+            : wfDirty
+              ? ''
+              : $t('workflows.saveNothing')}
           onclick={() => void save()}
         >
           {$t('workflows.save')}
@@ -536,12 +602,10 @@
 
       {#snippet body()}
         {#if creating}
-          <!--
-            从模板起步：模板 → 名字 → 代码。
-            ★ 2026-11 使用者："这些都是简单编排，并没有实际用途，建议给实际有用的编排"
-              ⇒ 模板改成**真实场景**（周报流水线 / 写完自动复查 / 并行调研 / 批量改造 /
-              发布前检查），每张卡带一句"它做什么"，点一下就把代码填进下面的编辑器。
-          -->
+          <div class="wf-setup" data-workflow-setup>
+            <strong>{$t('workflows.setupTitle')}</strong>
+            <p class="hint">{$t('workflows.setupHint')}</p>
+          </div>
           <div class="wf-tpl-row">
             {#each templates as tpl (tpl.key)}
               <button
@@ -557,13 +621,6 @@
         {/if}
 
         {#if detailOpen}
-          <!--
-            ★ D250：「名字」这一格**编辑态也要有**。它原来包在 `{#if creating}` 里
-            （只有新建时能填），于是编排**建成之后改不了名**：`formName` 从库里载入、
-            `save()` 也会把它发出去，可界面上根本没有输入点——一个"数据在、界面没有"的
-            典型缺陷（这类东西在本仓库是明令禁止的，见 CLAUDE.md 硬约束第 5 条）。
-            现在它和「代码」一样两态都在：新建时在模板行下面，编辑时在代码上面。
-          -->
           <div class="field">
             <label for="wf-name">{$t('workflows.nameLabel')}</label>
             <input
@@ -574,50 +631,112 @@
               autocomplete="off"
             />
           </div>
-          <div class="field">
-            <label for="wf-code">{$t('workflows.codeLabel')}</label>
-            <!-- ★ 2026-11 使用者："编排代码的显示需要有代码高亮等专业编辑" ⇒ CodeEditor
-                 （语法高亮 + 行号 + Tab 缩进；零依赖，见组件顶部说明） -->
-            <CodeEditor
-              id="wf-code"
-              bind:value={formCode}
-              rows={creating ? 12 : 16}
-              placeholder={$t('workflows.codePlaceholder')}
-              ariaLabel={$t('workflows.codeLabel')}
-            />
-          </div>
-          <!--
-            ★ D293（承接 D292）：**任务输入**。
-            「发起运行」对话框里要不要显示「任务描述」、空着能不能发起，由这两格决定。
-            「自动」不是第三档设置，而是**推导**：扫代码里有没有 `{{task}}`——有就要填、
-            没有就不显示。代码是唯一真相，所以它是缺省；另三档只在推导不成立时才写。
-            ⚠️ 「不显示」与代码里的 `{{task}}` 只能留一个（服务端 400 `workflow_input_conflict`；
-              否则发起时那段字会静默变空串，出一个坏任务）。
-          -->
-          <div class="pair-field">
-            <div class="field">
-              <label for="wf-task-mode">{$t('workflows.taskInputLabel')}</label>
-              <select id="wf-task-mode" bind:value={formTask}>
-                {#each TASK_MODES as mode (mode)}
-                  <option value={mode}>{$t(TASK_MODE_LABELS[mode])}</option>
+
+          {#if selected && !creating}
+            <div class="wf-recent" data-workflow-recent-run>
+              <div class="wf-recent-main">
+                <span class="wf-recent-label">{$t('workflows.recentRun')}</span>
+                {#if recentRun}
+                  <span
+                    class="badge {workflowRunStatusClass(recentRun.status)}"
+                    data-workflow-recent-run-status
+                  >{$t(workflowRunStatusKey(recentRun.status))}</span>
+                  <span class="faint"
+                    >{relativeTime(recentRun.updatedAt, Date.now())}</span
+                  >
+                {:else}
+                  <span class="faint">{$t('workflows.noRecentRun')}</span>
+                {/if}
+              </div>
+              {#if recentRun}
+                <a class="btn btn--ghost btn--sm" href={`#/workflows/run/${recentRun.id}`}>
+                  {$t('workflows.viewRecentRun')}
+                </a>
+              {/if}
+            </div>
+          {/if}
+
+          {#if creating && templateAgentSlots.length > 0}
+            <div class="wf-slots" data-workflow-agent-slots>
+              <div class="field-head">
+                <span class="field-label">{$t('workflows.agentSlotsLabel')}</span>
+                <p class="hint">{$t('workflows.agentSlotsHint')}</p>
+              </div>
+              <div class="wf-slot-grid">
+                {#each templateAgentSlots as slot, index (slot)}
+                  <div class="field">
+                    <label for={`wf-agent-slot-${index}`}
+                      >{$t('workflows.agentSlotLabel', { name: slot })}</label
+                    >
+                    <select
+                      id={`wf-agent-slot-${index}`}
+                      value={selectedAgentSlots[slot] ?? ''}
+                      onchange={(event) => chooseAgentSlot(slot, event.currentTarget.value)}
+                    >
+                      <option value="">{$t('workflows.agentSlotPlaceholder')}</option>
+                      {#each workflowAgents as agent (agent.id)}
+                        <option value={agent.name}>{agent.name}</option>
+                      {/each}
+                    </select>
+                  </div>
                 {/each}
-              </select>
+              </div>
+              {#if unresolvedAgentSlots.length > 0}
+                <p class="hint wf-slot-pending">
+                  {$t('workflows.agentSlotRequired', {
+                    names: unresolvedAgentSlots.join(', '),
+                  })}
+                </p>
+              {/if}
+              {#if workflowAgents.length === 0}
+                <p class="hint">{$t('workflows.agentSlotNoAgents')}</p>
+              {/if}
             </div>
-            <div class="field">
-              <label for="wf-task-hint">{$t('workflows.taskHintLabel')}</label>
-              <input
-                id="wf-task-hint"
-                type="text"
-                bind:value={formHint}
-                placeholder={$t('workflows.taskHintPlaceholder')}
-                maxlength="200"
-                autocomplete="off"
-              />
-            </div>
-          </div>
+          {/if}
+
           {#if formError}
             <div class="notice bad">{formError}</div>
           {/if}
+
+          <details class="form-disclosure" bind:open={advancedOpen}>
+            <summary>
+              <span class="form-disclosure-title">{$t('workflows.advancedEdit')}</span>
+              <span class="form-disclosure-hint">{$t('workflows.advancedEditHint')}</span>
+            </summary>
+            <div class="form-disclosure-body">
+              <div class="field">
+                <label for="wf-code">{$t('workflows.codeLabel')}</label>
+                <CodeEditor
+                  id="wf-code"
+                  bind:value={formCode}
+                  rows={creating ? 12 : 16}
+                  placeholder={$t('workflows.codePlaceholder')}
+                  ariaLabel={$t('workflows.codeLabel')}
+                />
+              </div>
+              <div class="pair-field">
+                <div class="field">
+                  <label for="wf-task-mode">{$t('workflows.taskInputLabel')}</label>
+                  <select id="wf-task-mode" bind:value={formTask}>
+                    {#each TASK_MODES as mode (mode)}
+                      <option value={mode}>{$t(TASK_MODE_LABELS[mode])}</option>
+                    {/each}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="wf-task-hint">{$t('workflows.taskHintLabel')}</label>
+                  <input
+                    id="wf-task-hint"
+                    type="text"
+                    bind:value={formHint}
+                    placeholder={$t('workflows.taskHintPlaceholder')}
+                    maxlength="200"
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+            </div>
+          </details>
 
           <!--
             ★ D237：本编排的内建智能体（列表 + 入口）。点「新建 / 编辑」跳到编辑页
@@ -646,14 +765,6 @@
           {:else if selected}
             <DirSection base={`/api/fs/workflow:${selected.id}`} hint={$t('workflows.dirHint')} />
           {/if}
-
-          <!--
-            ⚠️ 2026-11 使用者："去掉『运行历史』的显示"
-              这一段原来是"该编排跑过的运行"列表。删掉的理由：编排的每一次运行**都是
-              一条任务**，在「任务」页里按编排分组列着、点开就是同一个运行画面——
-              同一批数据在编排页再列一遍，只会让人分不清该看哪儿（与 D132 删「编排任务」
-              页同一条理由）。运行状态在任务页看，这里只管定义。
-          -->
         {/if}
       {/snippet}
     </MainArea>
@@ -772,5 +883,60 @@
   .wf-tpl-summary {
     color: var(--text-faint);
     font-size: var(--fs-xs);
+  }
+  .wf-setup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-bottom: var(--sp-3);
+  }
+  .wf-setup p {
+    margin: 0;
+  }
+  .wf-recent {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .wf-recent-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .wf-recent-label {
+    font-weight: 600;
+  }
+  .wf-slots {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .wf-slots .field-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+  .wf-slots .field-head p {
+    margin: 0;
+  }
+  .wf-slot-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--sp-3);
+  }
+  .wf-slot-pending {
+    margin: 0;
+    color: var(--warn, var(--text-dim));
   }
 </style>

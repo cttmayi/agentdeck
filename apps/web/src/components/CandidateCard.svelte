@@ -20,7 +20,7 @@
    *   让三个调用方各写一份（那又是三次同步）。
    */
   import { t } from '../lib/i18n.ts'
-  import type { CandidateProblem } from '../lib/api.ts'
+  import type { CandidateProblem, ExecCheckItem } from '../lib/api.ts'
 
   /** 哪一族候选（决定钩子名：`agent` / `wf` / `sk` / `trigger`）。 */
   export let kind: 'agent' | 'wf' | 'sk' | 'trigger'
@@ -37,14 +37,24 @@
   export let busy = false
   /** 这一条收失败的错（空串 = 没错）。 */
   export let error = ''
+  /** 机械定检的逐项问题；空数组时继续显示普通错误行。 */
+  export let failureItems: ExecCheckItem[] = []
+  export let fixLabel = ''
+  export let fixBusyLabel = ''
+  export let fixing = false
   export let openDirLabel = ''
   export let adoptLabel = ''
 
   export let onopen: () => void = () => {}
   export let onadopt: () => void = () => {}
+  export let onfix: () => void = () => {}
 
-  $: blocked = problems.some((p) => p.level === 'error')
-  $: firstError = problems.find((p) => p.level === 'error')?.message ?? ''
+  $: blocked = problems.some((p) => p.level === 'error') || failureItems.length > 0
+  $: firstError =
+    problems.find((p) => p.level === 'error')?.message ??
+    (failureItems[0] === undefined
+      ? ''
+      : `${failureItems[0].target}：${failureItems[0].detail}`)
 
   /*
    * 属性名只能是静态的（Svelte 的模板里不能写 `data-{kind}-candidate`），
@@ -57,6 +67,7 @@
   $: adoptAttrs = { [`data-${kind}-adopt`]: dir }
   $: problemsAttrs = { [`data-${kind}-problems`]: '' }
   $: errorAttrs = { [`data-${kind}-adopt-error`]: '' }
+  $: fixAttrs = { [`data-${kind}-fix`]: dir }
 </script>
 
 <section class="cand-card" class:cand-card--blocked={blocked} {...cardAttrs}>
@@ -70,14 +81,24 @@
       >{openDirLabel}</button
     >
     <!-- ★ D214：有**确定错**时置灰（不拿掉），原因写进 `title` -->
-    <button
-      type="button"
-      class="btn btn--primary btn--sm"
-      {...adoptAttrs}
-      disabled={blocked || busy}
-      title={blocked ? firstError : ''}
-      onclick={onadopt}
-    >{busy ? $t('common.saving') : adoptLabel}</button>
+    {#if (failureItems.length > 0 || blocked) && fixLabel !== ''}
+      <button
+        type="button"
+        class="btn btn--primary btn--sm"
+        {...fixAttrs}
+        disabled={busy || fixing}
+        onclick={onfix}
+      >{fixing ? fixBusyLabel : fixLabel}</button>
+    {:else}
+      <button
+        type="button"
+        class="btn btn--primary btn--sm"
+        {...adoptAttrs}
+        disabled={blocked || busy}
+        title={blocked ? firstError : ''}
+        onclick={onadopt}
+      >{busy ? $t('common.saving') : adoptLabel}</button>
+    {/if}
   </header>
   <p class="cand-card-meta" {...metaAttrs}>{meta}</p>
   <p class="cand-card-summary faint fs-xs">{summary}</p>
@@ -91,7 +112,21 @@
       {/each}
     </ul>
   {/if}
-  {#if error !== ''}
-    <p class="notice bad" {...errorAttrs}>{error}</p>
+  {#if error !== '' || failureItems.length > 0}
+    <div {...errorAttrs}>
+      {#if error !== ''}
+        <p class="notice bad">{error}</p>
+      {/if}
+      {#if failureItems.length > 0}
+        <ul class="cand-problems">
+          {#each failureItems as item, index (`${item.target}:${index}`)}
+            <li class="cand-problem--bad">
+              <div class="mono">{item.target}</div>
+              <div>{item.detail}</div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
   {/if}
 </section>

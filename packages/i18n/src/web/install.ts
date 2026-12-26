@@ -25,8 +25,20 @@ export const installText = {
   // ★ 大页签：先选**装什么**（两条接口、两个库，是最该分清楚的一件事）。
   'install.tabSkills': { zh: '技能', en: 'Skills' },
   'install.tabAgents': { zh: '智能体', en: 'Agents' },
+  'install.chooseSource': { zh: '选择安装来源', en: 'Choose an install source' },
+  'install.tabLink': { zh: '链接 / GitHub / 包目录', en: 'Link / GitHub / package folder' },
+  'install.openSkills': { zh: '去技能页', en: 'Go to Skills' },
+  'install.linkHint': {
+    zh: '粘贴 GitHub 地址，或指向已有技能包；本机工具目录里的技能请到「技能 → 本机目录里的技能」收进。',
+    en: 'Paste a GitHub address or point to an existing skill package. To import skills found in local tool folders, use Skills → local tool folders.',
+  },
   // 智能体页签的空态（与"没取到清单"是两件事：取不到由 `skills.listLoadFailed` 负责）。
   'install.agentsEmpty': { zh: '清单里没有智能体条目', en: 'The list has no agent entries' },
+  'install.agentsEmptyHint': {
+    zh: '可以到「链接 / GitHub / 包目录」页签粘贴智能体包地址。',
+    en: 'Go to the Link / GitHub / package folder tab and paste an agent package address.',
+  },
+  'install.goLinkAction': { zh: '从链接安装', en: 'Install from a link' },
   // ── 智能体实体包「检查更新」（2026-12）：实体包装过的条目才出现 ────
   // 只比不写：没变化 toast「已是最新」；有变化弹确认（列出三类差异）→ 覆盖重装。
   'install.agentCheckUpdate': { zh: '检查更新', en: 'Check for updates' },

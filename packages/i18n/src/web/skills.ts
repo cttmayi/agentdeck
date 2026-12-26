@@ -59,7 +59,6 @@ export const skillsText = {
    *   没有再折一次的题头，那句说明也就没了去处；词条随界面一起删（死词条有测试盯着）。
    */
 
-  'skills.tabPath': { zh: '从路径 / GitHub 安装', en: 'Install from a path / GitHub' },
   'skills.tabRemote': { zh: '从远端目录安装', en: 'Install from the remote catalog' },
   /*
    * ★ 第一个页签（2026-12 使用者拍板：清单排第一、作为默认）：一份**仓库自带**的
@@ -215,6 +214,7 @@ export const skillsText = {
     zh: '技能是执行者干活时参考的资料包（可安装、带版本、可带支持文件）。',
     en: 'A skill is a reference pack the executor consults while working (installable, versioned, optionally with support files).',
   },
+  'skills.emptyInstallAction': { zh: '去安装技能', en: 'Install a skill' },
   /*
    * ⚠️ D428：这里原来有两段拼成的一句空态文案（`emptyAuditStrong`「判断依据不在这里」+
    *   `emptyAuditAfter`「——它写在**审核者**的「指令」里（智能体页 → 点开那个审核者）」）。

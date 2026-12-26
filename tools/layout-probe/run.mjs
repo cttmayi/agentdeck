@@ -1999,19 +1999,19 @@ const CHECKS = [
    * 只有摆一条真错的在旁边才补得上。
    *
    * 量四件：① 两张卡都在（错的那张没被藏起来）；② 错的那张标题写「还收不了」；
-   * ③ 它的收进按钮真 `disabled`；④ 原因写在按钮 `title` 上（置灰而不说 = 坏了）。
+   * ③ 主按钮提供可点的「让助手修」；④ 原因真的列在卡片上。
    */
   {
     view: '聊天',
     key: 'chat.skCandidateBlocked',
     label:
       '★★★ 有**确定错**的候选（目录名大写、不合 kebab）：卡片照样画出来，标题写「还收不了」，' +
-      '那颗「收进技能库」**置灰**且原因写在按钮上',
+      '主按钮提供可点的「让助手修」，原因完整列在卡片上',
     ok: (v) =>
       !!v &&
       v['两张卡'] === true &&
       v['收不了那行'] === true &&
-      v['置灰'] === true &&
+      v['可修复'] === true &&
       String(v['原因']).includes('不合规') &&
       v['列了错'] === true,
     show: (v) => JSON.stringify(v),
@@ -2619,7 +2619,7 @@ const CHECKS = [
      *   说明挂到技能名的 `title` 上；「本机目录」那列留着（这一段"从哪儿来"就是它）。
      *   量三件：表头 4 列且不含「说明」、名字上有 `title`、行里不再平铺说明。
      */
-    label: '★★ 本机目录那段也去掉「说明」列（4 列，含「目录」），说明挂在技能名的 `title` 上',
+    label: '★★ 本机目录那段仍为 4 列（含「目录」），用途说明显示在技能名下方，完整内容也保留在 `title` 上',
     ok: (v) =>
       !!v &&
       Array.isArray(v.表头) &&
@@ -2628,7 +2628,10 @@ const CHECKS = [
       // ⚠️ 这一列的表头实际叫「目录」（`skills.colLocalDir`）——不是「本机目录」，
       //    第一版按主表那种叫法写，判据红在一个字上（值时对、名字错）。
       v.表头.includes('目录') &&
-      v.行里看得见说明 === false,
+      typeof v.名字上有title === 'string' &&
+      v.名字上有title.length > 0 &&
+      v.名称下方有说明 === true &&
+      v.行里看得见说明 === true,
     show: (v) => JSON.stringify(v),
   },
   {
@@ -2647,13 +2650,13 @@ const CHECKS = [
      *      `--debug` 起的（短码只在 `--debug` 下画，D349）⇒ "没有"是真没有，不是没开 debug。
      */
     label:
-      '★★★ 技能行第一格只有**一行**（名字），且整张主表里**没有短码**' +
-      '（D430：来源进了自己的列、短码删掉；推翻 D425 的两行形状）',
+      '★★★ 技能行第一格最多两行（名字 + 用途说明），且整张主表里**没有短码**',
     ok: (v) =>
       !!v &&
       Array.isArray(v['行数']) &&
       v['行数'].length >= 1 &&
-      v['行数'].every((n) => typeof n === 'number' && n === 1) &&
+      v['行数'].every((n) => typeof n === 'number' && n >= 1 && n <= 2) &&
+      v['行数'].some((n) => n === 2) &&
       v['短码个数'] === 0,
     show: (v) =>
       v === null || v === undefined
@@ -2716,7 +2719,7 @@ const CHECKS = [
      * 按钮却正好居中）。
      * ⚠️ 量**结果**（内容块的几何中心），不量类名；`vertical-align` 只作诊断一并记下。
      */
-    label: '★★ 技能行四格的**内容中线**都与行中线重合（≤1px）——紧凑行只有一行内容，顶对齐会各偏各的',
+    label: '★★ 技能行四格的内容块（含名称与说明两行）都与行中线重合（≤1px）',
     ok: (v) =>
       !!v &&
       Array.isArray(v['格子对齐']) &&
@@ -2788,27 +2791,26 @@ const CHECKS = [
      * 看着像还留着第二行的位置。现在换成紧凑表格变体（内距 8 ⇒ 47px）。
      *
      * 量三件，都量**真盒子**：
-     *   ① 主表每条技能行都不高于 48px（47 + 亚像素）；
-     *   ② 同一页的**行高一致**（最高 − 最低 ≤ 1px）——D431 之前本机目录那段有一条
-     *      66px（"同名在别处也有 N 份"另起一行），正是使用者看到的那一截；
-     *   ③ 本机目录那段也 ≤48px 且一致。
+     *   ① 主表每条技能行都不高于 50px（最多两行：名称 + 用途说明）；
+     *   ② 同一页的行高保持在同一档（最高 − 最低 ≤ 2px）——没有说明的行不额外留空行，
+     *      会有约 1px 的自然高度差；
+     *   ③ 本机目录那段也 ≤50px 且保持同一档。
      * ⚠️ 底线不是 64px 那条 `--list-row-min-h`：那是**列表栏**的骨架。数据表的行高由
      *    内距 + 内容（按钮 30px）决定，本来就比列表栏紧——两套骨架各管各的。
      */
     label:
-      '★★★ 技能页两张表的行高都 ≤48px 且**页内一致**（紧凑变体：内距 8 + 按钮 30）' +
-      '——每行只剩一行字了，不该还留着第二行的空',
+      '★★★ 技能页两张表采用紧凑的双行说明布局：行高 ≤50px 且各自行内一致',
     ok: (v) =>
       !!v &&
       Array.isArray(v.每行) &&
       v.每行.length >= 1 &&
-      v.每行.every((h) => typeof h === 'number' && h <= 48) &&
+      v.每行.every((h) => typeof h === 'number' && h <= 50) &&
       typeof v.最高 === 'number' &&
       typeof v.最低 === 'number' &&
-      v.最高 - v.最低 <= 1 &&
+      v.最高 - v.最低 <= 2 &&
       Array.isArray(v.本机段行高) &&
-      v.本机段行高.every((h) => typeof h === 'number' && h <= 48) &&
-      (v.本机段行高.length < 2 || Math.max(...v.本机段行高) - Math.min(...v.本机段行高) <= 1),
+      v.本机段行高.every((h) => typeof h === 'number' && h <= 50) &&
+      (v.本机段行高.length < 2 || Math.max(...v.本机段行高) - Math.min(...v.本机段行高) <= 2),
     show: (v) =>
       v === null || v === undefined
         ? 'null'
@@ -3004,12 +3006,14 @@ const CHECKS = [
      * 没有说明的技能**不给空 title**（空 tooltip 比没有更奇怪）。
      */
     label:
-      '★★ 说明挂在**技能名**的 `title` 上（悬停才看），行里不再平铺说明；' +
-      '没有说明的那条**不给**空 title',
+      '★★ 用途说明显示在技能名下方一行、超出省略，完整内容保留在 `title` 上；没有说明的那条不生成空行或空 title',
     ok: (v) =>
       !!v &&
       v.标题里是整句说明 === true &&
-      v.行里看得见说明 === false &&
+      v.名称下方有说明 === true &&
+      v.说明是独立一行 === true &&
+      v.说明单行省略 === true &&
+      v.行里看得见说明 === true &&
       // 无说明那行：`null` = 库里一条没有说明的都没有（量不到），不算失败
       (v.无说明那条给了title === null || v.无说明那条给了title === false),
     show: (v) => JSON.stringify(v),
@@ -3080,9 +3084,20 @@ const CHECKS = [
     // ⚠️ 原来是技能页安装面板里的 3 个（路径/GitHub · 远端目录 · 本地清单）——D426 把
     //   「从本地安装」挪到主列表下方、页签回到 3；2026-12 整块搬进独立页的技能大页签，
     //   数目不变。数目正是"有没有人多塞一个页签/少一个"的判据。
-    label: '★ 技能大页签里三个来源子页签都在（清单 · 路径/GitHub · 远端目录）',
+    label: '★ 技能大页签里三个来源子页签都在（清单 · 链接/GitHub/包目录 · 远端目录）',
     ok: (v) => v === 3,
     show: (v) => `${v} 个`,
+  },
+  {
+    view: '技能 / 安装',
+    key: 'install.sourceClarity',
+    label: '★★ 安装页说明了本机目录与普通安装的区别，并提供「去技能页」入口',
+    ok: (v) =>
+      !!v &&
+      v.去技能页 === '去技能页' &&
+      /链接/.test(String(v.路径页签)) &&
+      /本机/.test(String(v.本机目录提示)),
+    show: (v) => JSON.stringify(v),
   },
   {
     view: '技能 / 安装',
@@ -3206,6 +3221,18 @@ const CHECKS = [
     show: (v) => (Array.isArray(v) ? v.join(' → ') : String(v)),
   },
   {
+    view: '外壳',
+    key: 'shell.navGroups',
+    label: '★★ 侧边导航按「日常使用 / 扩展与自动化 / 系统」三组排列，原九项顺序保持不变',
+    ok: (v) =>
+      JSON.stringify(v?.map?.((group) => group.标题)) ===
+        JSON.stringify(['日常使用', '扩展与自动化', '系统']) &&
+      JSON.stringify(v?.[0]?.项目) === JSON.stringify(['聊天', '任务', '智能体']) &&
+      JSON.stringify(v?.[1]?.项目) === JSON.stringify(['技能', '安装', '触发器', '编排']) &&
+      JSON.stringify(v?.[2]?.项目) === JSON.stringify(['设置', '关于']),
+    show: (v) => JSON.stringify(v),
+  },
+  {
     view: '关于（2026-11）',
     key: 'about.sections',
     label: '★ 关于页六个区齐全（应用/运行环境/存储/安全/诊断/文档）',
@@ -3315,6 +3342,14 @@ const CHECKS = [
   { view: '定时任务（D115）', key: 'schedules.createFormOpens',
     label: '★ 点「新建触发器」表单真出现（标题 + 5 个预设键 + 结果区三行 + 名字框 + 时间行，主表单不铺变量 chips）',
     ok: (v) => v === true },
+  { view: '定时任务（D115）', key: 'schedules.progressiveDisclosure',
+    label: '★★ 新建触发器默认只显示主流程：新建任务模板始终可见，低频高级项收在「更多设置」里',
+    ok: (v) =>
+      !!v &&
+      v.默认收起 === true &&
+      /更多设置/.test(String(v.摘要)) &&
+      v.任务模板不在折叠区 === true,
+    show: (v) => JSON.stringify(v) },
   { view: '定时任务（D115）', key: 'schedules.promptEditorDirectoryVars',
     label: '★★ 目录来源的大编辑器弹层里显示全部 9 个变量，且默认/矮视口/窄矮视口下都落在面板与视口内、可点击',
     ok: (v) => v === true },
@@ -3325,7 +3360,7 @@ const CHECKS = [
     label: '★★ 触发器设置按「基本信息 → 触发源 → 事件到任务 → 任务内容 → 执行」固定五段排列——防来源字段重新混进路由或执行区',
     ok: (v) => v === true },
   { view: '定时任务（D115）', key: 'schedules.taskTemplateDefaultAndErrorClear',
-    label: '★★ 新建任务模板默认填入 {{name}}；出现必填提示后修改字段会立即清掉旧提示',
+    label: '★★ 新建任务模板留空时说明会使用 {{name}}；出现必填提示后修改字段会立即清掉旧提示',
     ok: (v) => v === true },
   { view: '定时任务（D115）', key: 'schedules.routingDefaults',
     label: '★★ 标题模板默认清空，按来源、分组和每组处理方式动态显示默认占位值且始终可编辑；事件到任务默认「每次新建任务」，延续任务模板锁定，切到「延续同一个任务」后默认标题跟随变化、延续任务模板启用',
@@ -3334,10 +3369,10 @@ const CHECKS = [
     label: '★★ 带说明的字段用「标签 + 说明」同一行、控件下一行，不再把标签/控件/说明竖向堆成三行',
     ok: (v) => v === true },
   { view: '定时任务（D115）', key: 'schedules.taskTemplatesSideBySide',
-    label: '★★ 「新建任务模板」与「延续任务模板（可选）」并排成等宽等高的两列——长文本可展开编辑，默认页压缩表单高度',
+    label: '★★ 「新建任务模板」始终在主表单，低频的「延续任务模板（可选）」收在「更多设置」里，展开后仍可编辑',
     ok: (v) => v === true },
   { view: '定时任务（D115）', key: 'schedules.denseLayout',
-    label: '★★ 触发器表单宽栏保留成对短字段并排（时间与结果、任务模板、每组处理与忙时策略），目录分组与标题变量联动、工作目录三态统一，窄栏自动退回单列',
+    label: '★★ 触发器表单宽栏保留成对短字段并排（时间与结果、文件匹配与变化、每组处理与忙时策略），目录分组与标题变量联动、工作目录三态统一，窄栏自动退回单列',
     ok: (v) => v === true },
   {
     view: '定时任务（D115）',
@@ -3587,11 +3622,13 @@ const CHECKS = [
     view: '编排',
     key: 'workflows.createOpened',
     label:
-      '★★ 点顶栏「新建」⇒ 右栏塌出表单（名字框 + 代码框 + 从模板那排），`.with-detail` 跟着加上；'
-      + '「目录」一节在但**置灰**（还没有目录可看，D253）',
+      '★★ 新建编排先显示场景模板与执行者槽位，高级代码区默认收起；`.with-detail` 跟着加上，'
+      + '「目录」一节在但置灰',
     ok: (v) =>
       !!v &&
       v.nameInput === true &&
+      v.advancedDefaultClosed === true &&
+      v.slotSelects >= 1 &&
       v.codeInput === true &&
       v.withDetail === true &&
       v.templates >= 1 &&
@@ -3661,6 +3698,10 @@ const CHECKS = [
       // ★ D251：与智能体编辑页同一排布与判据——次操作「取消」在、没改动时「保存」置灰
       v['有取消'] === true &&
       v['保存初始置灰'] === true &&
+      v['高级编辑默认展开'] === true &&
+      typeof v['最近运行'] === 'string' &&
+      v['最近运行'].includes('最近运行') &&
+      (v['最近运行'].includes('还没有运行过') || v['最近运行'].includes('查看本次运行')) &&
       // ★ D253：编排也有自己的「目录」一节，而且点开**真的列出文件**（不是空目录/404）
       v['有目录一节'] === true &&
       v['目录可展开'] === true &&

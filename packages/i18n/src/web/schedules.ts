@@ -47,6 +47,11 @@ export const schedulesText = {
   'schedules.sectionRouting': { zh: '事件到任务', en: 'Event to task' },
   'schedules.sectionTask': { zh: '任务内容', en: 'Task content' },
   'schedules.sectionExecution': { zh: '执行', en: 'Execution' },
+  'schedules.moreSettings': { zh: '更多设置', en: 'More settings' },
+  'schedules.moreSettingsHint': {
+    zh: '文件匹配、Webhook 请求头、分组、续跑与标题模板等高级项',
+    en: 'Advanced options including file matching, webhook headers, grouping, resumed runs and title templates',
+  },
   'schedules.sourceHint': {
     zh: '这里设置触发来源和触发条件；任务转换与执行在下面设置。',
     en: 'Configure the source and trigger conditions here; task mapping and execution are configured below.',
@@ -96,10 +101,6 @@ export const schedulesText = {
   'schedules.directoryGroupFileHint': {
     zh: '每个匹配文件各自一组。',
     en: 'Each matching file is its own group.',
-  },
-  'schedules.directoryAdvanced': {
-    zh: '高级：文件稳定等待',
-    en: 'Advanced: settle delay',
   },
   'schedules.directorySettleMs': { zh: '稳定等待（s）', en: 'Settle delay (s)' },
   'schedules.directorySettleHint': {

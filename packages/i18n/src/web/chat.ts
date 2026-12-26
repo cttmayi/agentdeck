@@ -66,6 +66,7 @@ export const chatText = {
     zh: '选一个执行者，说第一句话——对话就从那句话开始。',
     en: 'Pick an executor and say the first thing — the conversation starts there.',
   },
+  'chat.startAction': { zh: '开始聊天', en: 'Start a chat' },
   'chat.noSelection': { zh: '左边选一个对话，或者新建一个。', en: 'Pick a conversation on the left, or start a new one.' },
   'chat.turnCount': { zh: '{count} 轮', en: '{count} turn(s)' },
   'chat.neverUsed': { zh: '还没说过话', en: 'Nothing said yet' },
@@ -837,6 +838,25 @@ export const chatText = {
     en: 'Body {lines} lines · {n} support files{names}',
   },
   'chat.skAdopt': { zh: '收进技能库', en: 'Add to skills' },
+  'chat.skExecCheckFailed': {
+    zh: '还有 {n} 处要改，改好才能入库',
+    en: '{n} issues to fix before adding',
+  },
+  'chat.skFix': { zh: '让助手修这 {n} 项', en: 'Ask assistant to fix {n}' },
+  'chat.skFixing': { zh: '助手修改中…', en: 'Assistant is fixing…' },
+  'chat.skFixBusy': { zh: '先等当前回复结束', en: 'Wait for the current reply to finish' },
+  'chat.skFixDraft': {
+    zh: '输入框里已有内容，请先发送或清空',
+    en: 'Send or clear your draft first',
+  },
+  'chat.skFixPrompt': {
+    zh: '请修改候选技能「{name}」（{path}），解决入库前检查发现的问题。\n\n要求：\n- 只修改这个技能包内部，不要用工作目录里的文件兜底。\n- 如果引用的文件属于技能本身，请补进技能包；如果这里只是在描述项目已有的文件，请把正文改成明确的条件说明。\n- 名称不合规时，按提示改成合规名称，并确认修改后仍能从当前聊天目录找到候选技能。\n\n问题：\n{items}',
+    en: 'Fix the candidate skill “{name}” ({path}) so it passes the pre-adoption checks.\n\nRules:\n- Change only files inside this skill package. Do not fall back to files in the working directory.\n- If a referenced file belongs to the skill, add it to the package. If the text only describes a file that may exist in the project, rewrite it as a conditional instruction.\n- For an invalid name, use a valid name as instructed and make sure the candidate is still discoverable from this chat’s working directory.\n\nIssues:\n{items}',
+  },
+  'chat.skFixCandidatePrompt': {
+    zh: '请修改候选技能「{name}」（{path}），解决入库前预检发现的问题。\n\n要求：\n- 只修复下面这些问题，保留技能原本的用途。\n- 名称不合规时，按提示改成合规名称，并确认修改后仍能从当前聊天目录找到候选技能。\n\n问题：\n{items}',
+    en: 'Fix the candidate skill “{name}” ({path}) so it passes the pre-adoption check.\n\nRules:\n- Fix only the issues below and preserve the skill’s purpose.\n- For an invalid name, use a valid name as instructed and make sure the candidate is still discoverable from this chat’s working directory.\n\nIssues:\n{items}',
+  },
   /**
    * ★★ D492（使用者："或许可以有一个按钮，可以扫描当前目录下的 skill"）：扫描入口。
    *

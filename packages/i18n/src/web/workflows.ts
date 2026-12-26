@@ -48,6 +48,34 @@ export const workflowsText = {
    *   随之删——留着是死词条。运行状态在「任务」页看（编排的每次运行都是一条任务）。
    */
   'workflows.templatesLabel': { zh: '从模板', en: 'From template' },
+  'workflows.setupTitle': { zh: '开始使用', en: 'Set up' },
+  'workflows.setupHint': {
+    zh: '先选一个现成场景，再改名字；步骤和智能体都在“高级编辑”里。',
+    en: 'Pick a ready-made scenario and name it. Steps and agents live under “Advanced edit”.',
+  },
+  'workflows.advancedEdit': { zh: '高级编辑（代码与任务输入）', en: 'Advanced edit (code and task input)' },
+  'workflows.advancedEditHint': {
+    zh: '需要更换步骤或调整运行方式时再展开。',
+    en: 'Open this only when you need to change steps or how the run asks for input.',
+  },
+  'workflows.agentSlotsLabel': { zh: '选择执行者', en: 'Choose agents' },
+  'workflows.agentSlotsHint': {
+    zh: '模板里的每个智能体都可以直接换成你自己的。',
+    en: 'Each agent used by the template can be replaced with one of yours.',
+  },
+  'workflows.agentSlotLabel': { zh: '「{name}」的执行智能体', en: 'Agent for “{name}”' },
+  'workflows.agentSlotPlaceholder': { zh: '选择智能体…', en: 'Choose an agent…' },
+  'workflows.agentSlotRequired': {
+    zh: '请先为这些模板智能体选择执行者：{names}',
+    en: 'Choose an agent before continuing: {names}',
+  },
+  'workflows.agentSlotNoAgents': {
+    zh: '还没有可加入编排的智能体，请先到智能体页创建。',
+    en: 'No agents can be used in workflows yet. Create one on the Agents page first.',
+  },
+  'workflows.recentRun': { zh: '最近运行', en: 'Latest run' },
+  'workflows.viewRecentRun': { zh: '查看本次运行', en: 'View this run' },
+  'workflows.noRecentRun': { zh: '还没有运行过', en: 'Not run yet' },
   /*
    * ★ 2026-11 使用者："这些都是简单编排，并没有实际用途，建议给实际有用的编排"。
    *   模板换成五个**真实场景**（见 `apps/daemon/src/workflows.ts` 的 `WORKFLOW_TEMPLATES`），

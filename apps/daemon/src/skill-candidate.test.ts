@@ -72,6 +72,7 @@ describe('候选技能：读目录 + 校验（D324）', () => {
         '正常的一份不许被拦',
       )
       assert.equal(c.problems.length, 0, '正常的一份连提示都不该有')
+      assert.deepEqual(c.execFailures, [], '不传 scratchDir 时不做机械定检，字段保持空数组')
       assert.ok(c.absDir.startsWith(join(dir, 'work')), 'absDir 要能递给操作系统（绝对路径）')
     } finally {
       await cleanup(dir)
@@ -124,6 +125,61 @@ describe('候选技能：读目录 + 校验（D324）', () => {
     }
   })
 
+  test('★★ 传了 scratchDir ⇒ 缺引用与脚本语法错在候选阶段就报出来', async () => {
+    const dir = await makeTempDir('skill-candidate-exec')
+    try {
+      await makeDraft(dir, 'broken-skill', {
+        'SKILL.md': [
+          '---',
+          'name: broken-skill',
+          'description: 预检机械问题',
+          '---',
+          '',
+          '先运行 `scripts/missing.sh`。',
+          '',
+        ].join('\n'),
+        'scripts/broken.js': 'function (\n',
+      })
+      const c = await readSkillCandidate(wsDir(dir), 'broken-skill', {
+        scratchDir: join(dir, 'scratch'),
+      })
+      assert.deepEqual(c.problems.filter((p) => p.level === 'error'), [])
+      assert.ok(
+        c.execFailures.some((item) => item.kind === 'referenced_file' && item.target === 'scripts/missing.sh'),
+        'SKILL.md 引用的技能内文件不存在，扫描时就要拦住',
+      )
+      assert.ok(
+        c.execFailures.some((item) => item.kind === 'script_syntax' && item.target === 'scripts/broken.js'),
+        '脚本语法错，扫描时就要拦住',
+      )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 机械定检已把缺 description 判成阻断项时，不再重复列一条 warn', async () => {
+    const dir = await makeTempDir('skill-candidate-desc-exec')
+    try {
+      await makeDraft(dir, 'no-desc', {
+        'SKILL.md': '---\nname: no-desc\n---\n\n正文\n',
+      })
+      const c = await readSkillCandidate(wsDir(dir), 'no-desc', {
+        scratchDir: join(dir, 'scratch'),
+      })
+      assert.deepEqual(
+        c.problems.filter((p) => p.message.includes('description')),
+        [],
+      )
+      assert.ok(
+        c.execFailures.some(
+          (item) => item.kind === 'skeleton' && item.detail.includes('description'),
+        ),
+      )
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
   test('★★ 二进制不让它悄悄进库：读树时跳过并记一句（候选卡片上列成提示）', async () => {
     const dir = await makeTempDir('skill-candidate-bin')
     try {
@@ -149,11 +205,12 @@ describe('候选技能：读目录 + 校验（D324）', () => {
       await makeDraft(dir, 'zeta', { 'SKILL.md': GOOD_SKILL })
       await makeDraft(dir, 'alpha', { 'SKILL.md': GOOD_SKILL })
       assert.deepEqual(await listSkillCandidateDirs(wsDir(dir)), ['alpha', 'zeta'])
-      const all = await readSkillCandidates(wsDir(dir))
+      const all = await readSkillCandidates(wsDir(dir), { scratchDir: join(dir, 'scratch') })
       assert.deepEqual(
         all.map((c) => c.name),
         ['alpha', 'zeta'],
       )
+      assert.ok(all.every((candidate) => candidate.execFailures.length === 0))
       // 工作目录里根本没有 `skills-draft/` ⇒ 空数组（"还没有生成产物" ≠ 出错）
       const empty = await makeTempDir('skill-candidate-none')
       try {

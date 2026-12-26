@@ -6,7 +6,7 @@
     agents,
     skills,
   } from '../lib/stores.ts'
-  import { showToast } from '../lib/view.ts'
+  import { go, showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
   import { isLoggedIn } from '../lib/remote.ts'
@@ -117,6 +117,11 @@
     result = null
     note = []
     agentInstallNote = ''
+  }
+
+  function goLinkTab(): void {
+    tab = 'path'
+    resetFeedback()
   }
 
   async function runInstall(fn: () => Promise<InstallResult>): Promise<void> {
@@ -544,6 +549,20 @@
       </button>
     </div>
 
+    <div class="install-lead">
+      <span class="faint fs-xs">{$t('install.chooseSource')}</span>
+      {#if kindTab === 'skills'}
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          data-install-local-skills-link
+          onclick={() => go('skills')}
+        >
+          {$t('install.openSkills')}
+        </button>
+      {/if}
+    </div>
+
     {#if kindTab === 'skills'}
       <!-- ══════════ 技能：三个来源（清单、路径/GitHub、远端目录）——清单排第一、默认 ══════════ -->
       <div class="tabs">
@@ -567,7 +586,7 @@
             resetFeedback()
           }}
         >
-          {$t('skills.tabPath')}
+          {$t('install.tabLink')}
         </button>
         <button
           type="button"
@@ -583,6 +602,9 @@
       </div>
 
       {#if tab === 'path'}
+        <div class="notice" data-install-link-hint>
+          <span class="fs-xs">{$t('install.linkHint')}</span>
+        </div>
         <div class="field">
           <label for="skill-source">{$t('skills.pathLabel')}</label>
           <input
@@ -613,7 +635,7 @@
       {:else if tab === 'remote'}
         <div class="field">
           {#if $remoteError}
-            <div class="notice bad">
+            <div class="notice bad empty-recovery">
               <!-- ⚠️ 曾经这里写的是 `{#if remoteError}`（**裸的 store 对象**，恒为真）：
                    于是这条"远端不可用"**无条件**显示，冒号后面还空着（因为压根没有错误）
                    ——使用者明明已经把远端起起来了，却一直被告知"远端不可用"
@@ -621,10 +643,17 @@
                    让下面的空态**永远走不到**，中间那个"未登录"分支也成了死代码。
                    改成订阅值（`$remoteError`）之后三个状态才真的分开。
                    ⚠️ 机器检查：`tests/web-template-stores.test.ts` 会抓这类裸用。 -->
-              {$t('skills.remoteUnavailable', { error: $remoteError })}
-              <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-                {$t('skills.remoteDownBefore')}<strong>{$t('skills.remoteDownStrong')}</strong>{$t('skills.remoteDownAfter')}
-              </p>
+              <div>
+                {$t('skills.remoteUnavailable', { error: $remoteError })}
+                <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
+                  {$t('skills.remoteDownBefore')}<strong>{$t('skills.remoteDownStrong')}</strong>{$t('skills.remoteDownAfter')}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                onclick={() => void refreshRemote()}
+              >{$t('common.retry')}</button>
             </div>
           {:else if !isLoggedIn()}
             <div class="notice warn">
@@ -710,7 +739,10 @@
             -->
             <div class="empty">
               <strong>{$t('skills.remoteEmpty')}</strong>
-              {$t('skills.remoteEmptyHint')}
+              <p class="faint fs-xs">{$t('skills.remoteEmptyHint')}</p>
+              <button type="button" class="btn btn--primary btn--sm" onclick={goLinkTab}>
+                {$t('install.goLinkAction')}
+              </button>
             </div>
           {/if}
         </div>
@@ -739,8 +771,14 @@
             <!-- ★ 清单**本身**坏掉（读不了 / 不是 JSON / 顶层格式不对）时 daemon 返回
                  非 2xx。那是一处配置错误，必须把原文显示出来，而不是给一张空表——
                  空表会让使用者以为"清单里就是没有东西"。 -->
-            <div class="notice bad">
-              {$t('skills.listLoadFailed', { error: skillListError })}
+            <div class="notice bad empty-recovery">
+              <span>{$t('skills.listLoadFailed', { error: skillListError })}</span>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                disabled={skillListLoading}
+                onclick={() => void loadSkillListOnce({ refresh: true })}
+              >{$t('common.retry')}</button>
             </div>
           {:else if skillListLoading && skillList === null}
             <div class="skeleton"></div>
@@ -828,7 +866,10 @@
               <!-- 空态：问到了，清单里现在就是没有条目（与"没取到"是两回事）。 -->
               <div class="empty">
                 <strong>{$t('skills.listEmpty')}</strong>
-                {$t('skills.listEmptyHint')}
+                <p class="faint fs-xs">{$t('skills.listEmptyHint')}</p>
+                <button type="button" class="btn btn--secondary btn--sm" onclick={goLinkTab}>
+                  {$t('install.goLinkAction')}
+                </button>
               </div>
             {/if}
 
@@ -937,7 +978,7 @@
             resetFeedback()
           }}
         >
-          {$t('skills.tabPath')}
+          {$t('install.tabLink')}
         </button>
       </div>
 
@@ -985,8 +1026,14 @@
             </button>
           </div>
           {#if skillListError}
-            <div class="notice bad">
-              {$t('skills.listLoadFailed', { error: skillListError })}
+            <div class="notice bad empty-recovery">
+              <span>{$t('skills.listLoadFailed', { error: skillListError })}</span>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                disabled={skillListLoading}
+                onclick={() => void loadSkillListOnce({ refresh: true })}
+              >{$t('common.retry')}</button>
             </div>
           {:else if skillListLoading && skillList === null}
             <div class="skeleton"></div>
@@ -1059,6 +1106,10 @@
               <!-- 空态：清单里没有智能体条目（"没取到"由上面的红字负责）。 -->
               <div class="empty">
                 <strong>{$t('install.agentsEmpty')}</strong>
+                <p class="faint fs-xs">{$t('install.agentsEmptyHint')}</p>
+                <button type="button" class="btn btn--secondary btn--sm" onclick={goLinkTab}>
+                  {$t('install.goLinkAction')}
+                </button>
               </div>
             {/if}
 
@@ -1080,6 +1131,14 @@
 </section>
 
 <style>
+  .install-lead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    margin: calc(var(--sp-2) * -1) 0 var(--sp-2);
+  }
+
   /* 页签与清单段的样式与技能页同一套（那是它们的诞生地，见 Skills.svelte 的
      style 块——这里是"同一控件换了个宿主"，不是新画一套）。 */
   .tabs {

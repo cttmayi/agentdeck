@@ -16,7 +16,12 @@
  *   改动别人的东西；覆盖一条编排会连带它的内建智能体）——统一只会把风险摊平。
  */
 
-import { ApiError, api as realApi, type CandidateProblem } from './api.ts'
+import {
+  ApiError,
+  api as realApi,
+  type CandidateProblem,
+  type ExecCheckItem,
+} from './api.ts'
 import { loadSchedules } from './schedules.ts'
 import { loadAgents, loadSkills } from './stores.ts'
 import { loadWorkflows } from './workflows.ts'
@@ -82,7 +87,32 @@ export type AdoptResult<T> =
       existingId: string
       /** 给使用者看的一句（服务端原话优先）。 */
       message: string
+      /** 机械定检逐项失败；其它失败为空数组。 */
+      items: ExecCheckItem[]
     }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseExecCheckItems(value: unknown): ExecCheckItem[] {
+  if (!Array.isArray(value)) return []
+  const items: ExecCheckItem[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const { kind, target, status, detail } = entry
+    if (
+      typeof kind !== 'string' ||
+      typeof target !== 'string' ||
+      typeof detail !== 'string' ||
+      (status !== 'ok' && status !== 'fail' && status !== 'skipped' && status !== 'note')
+    ) {
+      continue
+    }
+    items.push({ kind, target, status, detail })
+  }
+  return items
+}
 
 export async function adoptCandidate<T = unknown>(args: AdoptArgs): Promise<AdoptResult<T>> {
   const request: AdoptRequest =
@@ -115,16 +145,16 @@ export async function adoptCandidate<T = unknown>(args: AdoptArgs): Promise<Adop
      *   · `*_name_taken`      ⇒ 库里那条是你自己造的（问一句"覆盖吗"，带 `existingId` 重发）。
      * 其余失败（校验不过 / 服务端 500）就是"把原话说给人看"。
      */
-    const apiBody =
-      err instanceof ApiError && err.status === 409
-        ? (err.body as { code?: unknown; existing?: { id?: unknown } } | null)
-        : null
+    const apiBody = err instanceof ApiError && isRecord(err.body) ? err.body : null
+    const code = typeof apiBody?.code === 'string' ? apiBody.code : ''
+    const existing = isRecord(apiBody?.existing) ? apiBody.existing : null
     return {
       ok: false,
       status: err instanceof ApiError ? err.status : null,
-      code: typeof apiBody?.code === 'string' ? apiBody.code : '',
-      existingId: typeof apiBody?.existing?.id === 'string' ? apiBody.existing.id : '',
+      code,
+      existingId: typeof existing?.id === 'string' ? existing.id : '',
       message: err instanceof Error ? err.message : String(err),
+      items: code === 'exec_check_failed' ? parseExecCheckItems(apiBody?.items) : [],
     }
   }
 }

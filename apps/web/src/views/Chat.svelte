@@ -19,6 +19,7 @@
     type ChatScrollMetrics,
   } from '../lib/chat-scroll.ts'
   import { ChatRenderCache } from '../lib/chat-render-cache.ts'
+  import { isTerminalRunStatus } from '../lib/run-status.ts'
   import {
     chatTurnWindow as computeChatTurnWindow,
     type ChatTurnWindow,
@@ -116,6 +117,7 @@
     expandSlashTurn,
     identity,
     loadConversations,
+    loadChatCandidates,
     loadEarlierConversation,
     loadError,
     loadSlashCommands,
@@ -776,13 +778,14 @@
   let skScanBusy = false
 
   /** 扫描当前工作目录（只读；只报"扫到几个 / 撞没撞上限"，不解析文案）。 */
-  async function scanSkills(): Promise<void> {
-    if (skScanBusy) return
+  async function scanSkills(announce = true): Promise<boolean> {
+    if (skScanBusy) return false
     const id = $activeConversationId ?? ''
-    if (id === '') return
+    if (id === '') return false
     skScanBusy = true
     try {
       const out = await scanSkillCandidates(id)
+      if (get(activeConversationId) !== id) return false
       skScanned = out.candidates
       /*
        * ★★ D492（使用者："不需要提示『这个目录里没有 SKILL.md（扫了 0 个目录）』在聊天页，
@@ -803,11 +806,13 @@
           : $t('chat.skScanLimit', {
               limit: $t(`chat.skScanLimit.${out.scanned.hitLimit}` as 'chat.skScanLimit.depth'),
             })
-      showToast(`${base}${limit}`)
+      if (announce) showToast(`${base}${limit}`)
+      return true
     } catch (err) {
       // 扫描失败 ≠ 没有技能：如实说一句（否则那颗按钮看起来像坏了）
-      skScanned = []
+      if (get(activeConversationId) === id) skScanned = []
       showToast(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       skScanBusy = false
     }
@@ -2062,6 +2067,48 @@
     }
   }
 
+  async function waitForRun(runId: string, conversationId: string): Promise<boolean> {
+    while (get(activeConversationId) === conversationId) {
+      try {
+        const run = await readApi<{ status?: string }>(
+          `/api/runs/${encodeURIComponent(runId)}`,
+        )
+        if (isTerminalRunStatus(run.status)) {
+          return get(activeConversationId) === conversationId
+        }
+      } catch {
+        // 网络抖动时继续等，不能把仍在运行的助手当成已经结束。
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    return false
+  }
+
+  async function fixSkillCandidate(
+    prompt: string,
+    source: 'draft' | 'scan',
+  ): Promise<boolean> {
+    if (runningTurn !== null || sending) {
+      showToast($t('chat.skFixBusy'))
+      return false
+    }
+    if (input.trim() !== '') {
+      showToast($t('chat.skFixDraft'))
+      return false
+    }
+    const conversationId = get(activeConversationId)
+    if (conversationId === null) return false
+    input = prompt
+    await send()
+    if (errorText !== '' || get(activeConversationId) !== conversationId) return false
+    const runId = get(chatLiveRunId)
+    if (runId === null) return false
+    if (!(await waitForRun(runId, conversationId))) return false
+    return source === 'scan'
+      ? await scanSkills(false)
+      : await loadChatCandidates(conversationId)
+  }
+
   /**
    * ★ 分批第 278 批：把**识别出来的文字**放进输入框。
    *
@@ -2471,12 +2518,18 @@
     onFilter={(v) => (chatFilter = v)}
     loading={($loading.conversations && $conversations.length === 0) ?? false}
     loadError={$loadError.conversations ?? null}
+    onRetry={() => void loadConversations()}
+    retryLabel={$t('common.retry')}
     empty={$conversations.length === 0}
     emptyTitle={$t('chat.empty')}
     emptyHint={$t('chat.emptyHint')}
+    onEmptyAction={startDrafting}
+    emptyActionLabel={$t('chat.startAction')}
     emptyFiltered={visibleConversations.length === 0}
     emptyFilteredTitle={$t('chat.emptyFiltered')}
     emptyFilteredHint={$t('chat.emptyFilteredHint')}
+    onClearFiltered={() => (chatFilter = '')}
+    clearFilteredLabel={$t('common.clearFilter')}
   >
     {#snippet rows()}
       <ul class="list-stack conv-list">
@@ -3136,6 +3189,7 @@
           <ChatSkillCandidates
             conversationId={$activeConversationId ?? ''}
             candidates={skCandidates}
+            onfix={(prompt) => fixSkillCandidate(prompt, 'draft')}
             onadopted={(sk) => {
               // 一次性意图：技能页挂载时拿它展开刚入库的那一行
               setFocusIntent('skills', sk.id)
@@ -3162,6 +3216,7 @@
             conversationId={$activeConversationId ?? ''}
             candidates={skScanned}
             via="scan"
+            onfix={(prompt) => fixSkillCandidate(prompt, 'scan')}
             onadopted={(sk) => {
               setFocusIntent('skills', sk.id)
               location.hash = '#/skills'

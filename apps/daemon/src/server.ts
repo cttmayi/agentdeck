@@ -8973,7 +8973,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const scanned = await scanSkillCandidates(dir).catch(() => ({
+      const scratchDir = join(options.dataDir, 'tmp')
+      const scanned = await scanSkillCandidates(dir, { scratchDir }).catch(() => ({
         candidates: [],
         scanned: { dirs: 0, hitLimit: null },
       }))
@@ -8995,7 +8996,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      sendJson(res, 200, { candidates: await readSkillCandidates(dir) })
+      sendJson(res, 200, {
+        candidates: await readSkillCandidates(dir, { scratchDir: join(options.dataDir, 'tmp') }),
+      })
       return
     }
 

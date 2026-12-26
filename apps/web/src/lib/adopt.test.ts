@@ -108,6 +108,33 @@ describe('候选入库的那一下（三张卡片共用的那一段）', () => {
     assert.equal(!out.ok && out.message, '库里已有一条从远端装的同名技能')
   })
 
+  test('400 机械定检：逐项问题原样保留，界面不用再拆一长段话', async () => {
+    const items = [
+      {
+        kind: 'referenced_file',
+        target: 'templates/post.html',
+        status: 'fail' as const,
+        detail: 'SKILL.md:26 引用了这个文件，但技能包里没有它。',
+      },
+    ]
+    const { request } = fakeRequest({
+      error: new ApiError(
+        '机械定检没过（1 项），这些都是确定性问题，改好再入库：templates/post.html：缺少文件',
+        400,
+        { code: 'exec_check_failed', items },
+      ),
+    })
+    const out = await adoptCandidate({
+      conversationId: 'C1',
+      endpoint: 'skill-adopt',
+      dir: 'html-article',
+      request,
+    })
+    assert.equal(out.ok, false)
+    assert.equal(!out.ok && out.code, 'exec_check_failed')
+    assert.deepEqual(!out.ok && out.items, items)
+  })
+
   test('409「自己造的同名」：同样是 409，但码不同——两种情形分得开', async () => {
     const { request } = fakeRequest({
       error: new ApiError('同名', 409, conflictBody('skill_name_taken', 'S7')),

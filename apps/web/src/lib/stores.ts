@@ -470,7 +470,7 @@ function normalizeChatDetail(detail: ChatDetail): ChatDetail {
   }
 }
 
-export async function loadChatCandidates(id: string): Promise<void> {
+export async function loadChatCandidates(id: string): Promise<boolean> {
   const request = ++chatCandidatesRequest
   try {
     const [agent, workflow, skill, trigger] = await Promise.all([
@@ -487,15 +487,17 @@ export async function loadChatCandidates(id: string): Promise<void> {
         `/api/conversations/${encodeURIComponent(id)}/trigger-candidates`,
       ),
     ])
-    if (request !== chatCandidatesRequest || get(activeConversationId) !== id) return
+    if (request !== chatCandidatesRequest || get(activeConversationId) !== id) return false
     chatCandidates.set({
       agentCandidates: agent.candidates ?? [],
       workflowCandidates: workflow.candidates ?? [],
       skillCandidates: skill.candidates ?? [],
       triggerCandidates: trigger.candidates ?? [],
     })
+    return true
   } catch {
     // 候选是附加卡片；扫描失败不能影响消息本身，下一次刷新自然重试。
+    return false
   }
 }
 

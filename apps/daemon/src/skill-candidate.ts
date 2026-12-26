@@ -17,6 +17,10 @@
  *
  * 其余一律 `warn`：frontmatter 的 name 与目录名不一致（注入侧会改写成目录名，D236）、
  * 没有 description（模型挑技能的信号弱了）、有二进制文件（库只收文本，会跳过它）。
+ *
+ * ★★ 基础预检通过后，传入 `scratchDir` 的调用还会跑与入库同一份**机械定检**：脚本语法、
+ * 引用文件是否存在等确定性问题不再等到点「收进技能库」才第一次出现，而是直接放进
+ * `execFailures`，由候选卡片当成阻断项显示出来。
  */
 
 import { readdir, stat } from 'node:fs/promises'
@@ -27,6 +31,11 @@ import { scanSkillDirs, type SkillScanLimit } from './skill-scan.ts'
 import { SKILL_DRAFT_DIR } from './skill-maker.ts'
 // ★★ D329：读树 / 拆 frontmatter / 名字规则都收进共用的一份（与沉淀那边的产物预检同一份）
 import { checkSkillMd, readSkillDirTree } from './skill-draft.ts'
+import {
+  execCheckFailures,
+  runSkillExecCheckOnFiles,
+  type ExecCheckItem,
+} from './skill-exec-check.ts'
 
 /** 一条问题：`error` 挡住入库，`warn` 只提示。 */
 export interface SkillCandidateProblem {
@@ -63,6 +72,8 @@ export interface SkillCandidate {
   /** 除 `SKILL.md` 之外的支持文件（相对路径；界面靠它说"还带了什么"）。 */
   files: string[]
   problems: SkillCandidateProblem[]
+  /** 机械定检里会拦住入库的项；没有传 `scratchDir` 时为空。 */
+  execFailures: ExecCheckItem[]
   /** 绝对路径（"打开目录"用；不含它界面就没法把文件夹递给操作系统）。 */
   absDir: string
   /**
@@ -82,9 +93,38 @@ export interface SkillDraftTree {
   skipped: Record<string, string>
 }
 
+export interface SkillCandidateReadOptions {
+  /** 机械定检的临时目录；传入后，预检就与入库走同一道闸。 */
+  scratchDir?: string
+}
+
 /** 支持文件最多扫这么多层（生成者写的目录不该更深；防一条坏候选把磁盘走穿）。 */
 /** 单个支持文件的字节上限（与 `skill-source` 的 `MAX_SUPPORT_FILE_BYTES` 同一量级）。 */
 const MAX_SUPPORT_BYTES = 512 * 1024
+
+/** 一次最多并发查几条候选：有界，不让脚本解析器把扫描拖成串行或瞬间打满机器。 */
+const CANDIDATE_CHECK_CONCURRENCY = 4
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = []
+  let cursor = 0
+  async function worker(): Promise<void> {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      const item = items[index]
+      if (item === undefined) return
+      results[index] = await mapper(item)
+    }
+  }
+  const workerCount = Math.min(limit, items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  return results
+}
 
 /** 一个候选 = 一个**目录**（`skills-draft/xxx.md` 那种散文件不算）。 */
 export async function listSkillCandidateDirs(workDir: string): Promise<string[]> {
@@ -162,6 +202,7 @@ async function readSkillCandidateCore(
   workDir: string,
   relPath: string,
   mode: SkillCandidateMode,
+  opts: SkillCandidateReadOptions,
 ): Promise<SkillCandidate> {
   const absDir = join(workDir, relPath)
   const problems: SkillCandidateProblem[] = []
@@ -175,7 +216,8 @@ async function readSkillCandidateCore(
   const tree = await readSkillDraftTree(absDir, mode)
   /*
    * ★★ D329：`checkSkillMd` 给出"哪里不对"的清单，**轻重在这里定**——这一族只认两条
-   * 硬错（没有正文 / 目录名不合规），frontmatter 的 name 与 description 都只是提示👇。
+   * 基础硬错（没有正文 / 目录名不合规）；frontmatter 缺 description 由机械定检拦，
+   * 没有启用机械定检时才退成提示👇。
    * 为什么与沉淀那边不同：那边是"要发布入库"的产物，这边是预检，且**技能名以目录名为准**
    * （D236 注入侧会改写 frontmatter），所以 frontmatter 缺 name 不影响能不能收。
    */
@@ -211,14 +253,47 @@ async function readSkillCandidateCore(
       message: `SKILL.md 里写的 name 是「${meta.name}」，与目录名「${name}」不一致（入库以目录名为准）`,
     })
   }
-  if (meta.description === '') {
+  for (const [rel, why] of Object.entries(tree.skipped)) {
+    problems.push({ level: 'warn', message: `${rel} 没带上（${why}）` })
+  }
+
+  /*
+   * 基础硬错已经会让入库停在 invalid；此时不重复跑机械定检（入库本身也不会跑到那一步）。
+   * 基础检查通过时，预检和入库共用同一份机械定检，缺引用、脚本语法错等问题直接出现在卡片上。
+   * 没写 description 在机械定检里是 fail，因此只在定检没跑时保留原来的 warn，避免同一问题
+   * 同时显示为“提示”和“阻断”。
+  */
+  const scratchDir = opts.scratchDir
+  const hasBlockingProblem = problems.some((problem) => problem.level === 'error')
+  const shouldRunExecCheck = scratchDir !== undefined && !hasBlockingProblem
+  if (meta.description === '' && !shouldRunExecCheck) {
     problems.push({
       level: 'warn',
       message: 'SKILL.md 的 frontmatter 没写 description——模型挑技能靠这句话，缺了它就靠猜',
     })
   }
-  for (const [rel, why] of Object.entries(tree.skipped)) {
-    problems.push({ level: 'warn', message: `${rel} 没带上（${why}）` })
+
+  let execFailures: ExecCheckItem[] = []
+  if (shouldRunExecCheck) {
+    try {
+      const report = await runSkillExecCheckOnFiles(
+        { 'SKILL.md': tree.body, ...tree.files },
+        { scratchDir },
+      )
+      execFailures = execCheckFailures(report)
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      problems.push({
+        level: 'warn',
+        message: `机械定检没跑成（${reason}）——这次没有完整检查，入库前还会再查一遍`,
+      })
+      if (meta.description === '') {
+        problems.push({
+          level: 'warn',
+          message: 'SKILL.md 的 frontmatter 没写 description——模型挑技能靠这句话，缺了它就靠猜',
+        })
+      }
+    }
   }
 
   return {
@@ -229,6 +304,7 @@ async function readSkillCandidateCore(
     bodyLines: tree.body === '' ? 0 : tree.body.split(/\r?\n/).length,
     files,
     problems,
+    execFailures,
     absDir,
     // `scan` 模式里被规则挡下的那些（`evals/` 之类）；`draft` 模式恒为空
     /*
@@ -243,16 +319,21 @@ async function readSkillCandidateCore(
 }
 
 /** 老入口（`draft`）：`skills-draft/<目录名>/`，行为与 D324 逐字相同。 */
-export async function readSkillCandidate(workDir: string, dir: string): Promise<SkillCandidate> {
-  return readSkillCandidateCore(workDir, `${SKILL_DRAFT_DIR}/${dir}`, 'draft')
+export async function readSkillCandidate(
+  workDir: string,
+  dir: string,
+  opts: SkillCandidateReadOptions = {},
+): Promise<SkillCandidate> {
+  return readSkillCandidateCore(workDir, `${SKILL_DRAFT_DIR}/${dir}`, 'draft', opts)
 }
 
 /** 新入口（`scan`）：工作目录里**任意位置**的一个技能目录（D492）。 */
 export async function readSkillCandidateAtPath(
   workDir: string,
   relPath: string,
+  opts: SkillCandidateReadOptions = {},
 ): Promise<SkillCandidate> {
-  return readSkillCandidateCore(workDir, relPath, 'scan')
+  return readSkillCandidateCore(workDir, relPath, 'scan', opts)
 }
 
 /**
@@ -263,18 +344,20 @@ export async function readSkillCandidateAtPath(
  *      软链逃逸；安全边界只许有一份实现）；
  *   ② 逐条预检，坏一条不牵连别的（`readSkillCandidateCore` 不抛错）。
  */
-export async function scanSkillCandidates(workDir: string): Promise<{
+export async function scanSkillCandidates(
+  workDir: string,
+  opts: SkillCandidateReadOptions = {},
+): Promise<{
   candidates: SkillCandidate[]
   scanned: { dirs: number; hitLimit: SkillScanLimit }
 }> {
   const scan = await scanSkillDirs(workDir)
-  const candidates: SkillCandidate[] = []
-  for (const relPath of scan.paths) {
+  const candidates = await mapLimit(scan.paths, CANDIDATE_CHECK_CONCURRENCY, async (relPath) => {
     try {
       await resolveWorkFilePath(workDir, relPath)
     } catch (err) {
       // 扫描出来的路径本该都在工作目录内；这一条是留给"扫描期间目录被换掉/软链"的
-      candidates.push({
+      return {
         dir: relPath.split('/').pop() ?? relPath,
         path: relPath,
         name: '',
@@ -282,20 +365,21 @@ export async function scanSkillCandidates(workDir: string): Promise<{
         bodyLines: 0,
         files: [],
         problems: [{ level: 'error', message: err instanceof Error ? err.message : String(err) }],
+        execFailures: [],
         absDir: join(workDir, relPath),
         excluded: [],
-      })
-      continue
+      } satisfies SkillCandidate
     }
-    candidates.push(await readSkillCandidateAtPath(workDir, relPath))
-  }
+    return readSkillCandidateAtPath(workDir, relPath, opts)
+  })
   return { candidates, scanned: scan }
 }
 
 /** 列出所有候选（按目录名排序，与界面上的顺序一致）。 */
-export async function readSkillCandidates(workDir: string): Promise<SkillCandidate[]> {
+export async function readSkillCandidates(
+  workDir: string,
+  opts: SkillCandidateReadOptions = {},
+): Promise<SkillCandidate[]> {
   const dirs = await listSkillCandidateDirs(workDir)
-  const out: SkillCandidate[] = []
-  for (const dir of dirs) out.push(await readSkillCandidate(workDir, dir))
-  return out
+  return mapLimit(dirs, CANDIDATE_CHECK_CONCURRENCY, (dir) => readSkillCandidate(workDir, dir, opts))
 }

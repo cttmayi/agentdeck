@@ -279,6 +279,40 @@ describe('渲染常见语法', () => {
     assert.match(ol, /<ol>\n<li>a<\/li>\n<li>b<\/li>\n<\/ol>/)
   })
 
+  test('★ 有序项带续写段落时仍是一个列表，不会每项都从 1 重数', () => {
+    const html = renderMarkdown([
+      '1. **通知应该直达事项**',
+      '   用户读完仍要自己去找。',
+      '',
+      '   应当直接打开对应任务。',
+      '',
+      '2. **运行中也能继续写**',
+      '   不必等回答结束再输入。',
+      '',
+      '   可以先写好下一句。',
+    ].join('\n'), opts)
+
+    assert.equal((html.match(/<ol>/g) ?? []).length, 1)
+    assert.equal((html.match(/<\/ol>/g) ?? []).length, 1)
+    assert.equal((html.match(/<li>/g) ?? []).length, 2)
+    assert.match(html, /<strong>通知应该直达事项<\/strong>/)
+    assert.match(html, /<p>应当直接打开对应任务。<\/p>/)
+    assert.match(html, /<strong>运行中也能继续写<\/strong>/)
+  })
+
+  test('★ 空行分隔的同型编号项仍连续编号，所有源编号都写 1 也可以', () => {
+    const html = renderMarkdown('1. a\n\n1. b\n\n1. c', opts)
+    assert.equal((html.match(/<ol>/g) ?? []).length, 1)
+    assert.equal((html.match(/<li>/g) ?? []).length, 3)
+    assert.equal(html.includes('start='), false)
+  })
+
+  test('有序列表保留作者指定的起始编号', () => {
+    const html = renderMarkdown('6. 第六项\n7. 第七项', opts)
+    assert.match(html, /^<ol start="6">/)
+    assert.equal((html.match(/<li>/g) ?? []).length, 2)
+  })
+
   test('★ 连续两段之间列表标签要闭合（不能漏 </ul>）', () => {
     const html = renderMarkdown('- a\n\n普通段落', opts)
     assert.equal((html.match(/<ul>/g) ?? []).length, 1)

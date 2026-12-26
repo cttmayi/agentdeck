@@ -631,6 +631,33 @@ function renderInline(text: string, options: MarkdownOptions): string {
 
 const FENCE = /^\s*```(\w*)\s*$/
 
+type ListKind = 'ul' | 'ol'
+
+interface ListMarker {
+  indent: number
+  kind: ListKind
+  number: number | null
+  content: string
+}
+
+/** 一行是不是列表项；返回的缩进/类型只用于把同一层级的项归成一个列表。 */
+function listMarkerAt(line: string): ListMarker | null {
+  const match = /^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/.exec(line)
+  if (match === null) return null
+  const indentText = match[1] ?? ''
+  const marker = match[2] ?? ''
+  return {
+    indent: indentText.replace(/\t/g, '    ').length,
+    kind: /^\d/.test(marker) ? 'ol' : 'ul',
+    number: /^\d/.test(marker) ? Number.parseInt(marker, 10) : null,
+    content: match[3] ?? '',
+  }
+}
+
+function leadingIndentOf(line: string): number {
+  return (/^[ \t]*/.exec(line)?.[0] ?? '').replace(/\t/g, '    ').length
+}
+
 export function renderMarkdown(source: string, options: MarkdownOptions = {}): string {
   // ★ 默认档 = 白名单（2026-11 使用者："默认改成白名单"）。白名单档页面里
   //   仍不出现来自输入的真 HTML，所以默认开不碰安全底线；显式传 `off` 才
@@ -640,21 +667,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
   const html: string[] = []
 
   let i = 0
-  /** 列表是否开着——`ul`/`ol` 要配对，不能每行开一个 */
-  let listOpen: 'ul' | 'ol' | null = null
-
-  const closeList = (): void => {
-    if (listOpen) {
-      html.push(`</${listOpen}>`)
-      listOpen = null
-    }
-  }
-  const openList = (kind: 'ul' | 'ol'): void => {
-    if (listOpen === kind) return
-    closeList()
-    html.push(`<${kind}>`)
-    listOpen = kind
-  }
 
   while (i < lines.length) {
     const line = lines[i]!
@@ -662,7 +674,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
     // ── 围栏代码块 ──
     const fence = FENCE.exec(line)
     if (fence) {
-      closeList()
       const lang = fence[1] ?? ''
       const body: string[] = []
       i += 1
@@ -678,7 +689,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
 
     // ── 表格：表头 | 分隔行 | 数据行 ──
     if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1]!) && lines[i + 1]!.includes('-')) {
-      closeList()
       const cellsOf = (row: string): string[] =>
         row
           .trim()
@@ -708,14 +718,12 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
 
     // ── 空行 ──
     if (line.trim() === '') {
-      closeList()
       i += 1
       continue
     }
 
     // ── 水平线 ──
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
-      closeList()
       html.push('<hr>')
       i += 1
       continue
@@ -724,7 +732,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
     // ── 标题 ──
     const heading = /^(#{1,4})\s+(.*)$/.exec(line)
     if (heading) {
-      closeList()
       const level = heading[1]!.length
       html.push(`<h${level}>${renderInline(heading[2]!, options)}</h${level}>`)
       i += 1
@@ -733,7 +740,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
 
     // ── 引用（连续行合成一个 blockquote）──
     if (/^\s*>\s?/.test(line)) {
-      closeList()
       const body: string[] = []
       while (i < lines.length && /^\s*>\s?/.test(lines[i]!)) {
         body.push(lines[i]!.replace(/^\s*>\s?/, ''))
@@ -744,23 +750,80 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
     }
 
     // ── 列表 ──
-    const bullet = /^\s*[-*+]\s+(.*)$/.exec(line)
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line)
-    if (bullet) {
-      openList('ul')
-      html.push(`<li>${renderInline(bullet[1]!, options)}</li>`)
-      i += 1
-      continue
-    }
-    if (numbered) {
-      openList('ol')
-      html.push(`<li>${renderInline(numbered[1]!, options)}</li>`)
-      i += 1
+    const firstItem = listMarkerAt(line)
+    if (firstItem !== null) {
+      const baseIndent = firstItem.indent
+      const kind = firstItem.kind
+      // 每项由若干段落组成，每段再由若干行组成。空行只有在下一条仍是列表项时
+      // 才分隔项；后面若还是缩进内容，它就是这一项里的段落间距。
+      const items: string[][][] = []
+      let paragraphs: string[][] | null = null
+      let j = i
+
+      while (j < lines.length) {
+        const current = lines[j]!
+        const marker = listMarkerAt(current)
+
+        if (marker !== null && marker.indent === baseIndent) {
+          if (marker.kind !== kind) break
+          paragraphs = [[marker.content]]
+          items.push(paragraphs)
+          j += 1
+          continue
+        }
+
+        if (current.trim() === '') {
+          let next = j + 1
+          while (next < lines.length && lines[next]!.trim() === '') next += 1
+          if (next >= lines.length) {
+            j = next
+            break
+          }
+
+          const nextMarker = listMarkerAt(lines[next]!)
+          if (nextMarker !== null && nextMarker.indent === baseIndent) {
+            j = next
+            if (nextMarker.kind === kind) continue
+            break
+          }
+
+          if (paragraphs !== null && leadingIndentOf(lines[next]!) > baseIndent) {
+            paragraphs.push([])
+            j = next
+            continue
+          }
+
+          j = next
+          break
+        }
+
+        if (paragraphs !== null && leadingIndentOf(current) > baseIndent) {
+          paragraphs[paragraphs.length - 1]!.push(current.trimStart())
+          j += 1
+          continue
+        }
+
+        break
+      }
+
+      const start = firstItem.number !== null && firstItem.number !== 1 ? ` start="${firstItem.number}"` : ''
+      html.push(`<${kind}${start}>`)
+      for (const item of items) {
+        const itemParagraphs = item
+          .map((paragraph) => paragraph.join('\n'))
+          .filter((paragraph) => paragraph.trim() !== '')
+        if (itemParagraphs.length === 1 && item[0]!.length === 1) {
+          html.push(`<li>${renderInline(itemParagraphs[0]!, options)}</li>`)
+        } else {
+          html.push(`<li>${itemParagraphs.map((paragraph) => `<p>${renderInline(paragraph, options)}</p>`).join('')}</li>`)
+        }
+      }
+      html.push(`</${kind}>`)
+      i = j
       continue
     }
 
     // ── 普通段落：把连续的非空行合成一段（Markdown 的软换行）──
-    closeList()
     const para: string[] = []
     while (
       i < lines.length &&
@@ -780,8 +843,6 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
       .join('\n')
     html.push(`<p>${renderInline(text, options)}</p>`)
   }
-
-  closeList()
   // 白名单档的 `<br>` 占位在这里换成渲染器自己的 `<br>`（页面里的 `<br>` 只
   // 可能是渲染器生成的——占位符在转义之后才出现，输入里的 `<br>` 早已是文字）
   return html.join('\n').split(BR_PLACEHOLDER).join('<br>')

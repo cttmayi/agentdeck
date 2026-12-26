@@ -197,6 +197,7 @@ import type { WebTextId } from '@agentdeck/i18n'
   let formTitleCustom = false
   let formWhenBusy: ScheduleBusyPolicy = 'skip'
   let formSourceDraft = ''
+  let advancedOpen = false
 
   function titleDefaultUi(
     kind: ScheduleSourceKind,
@@ -543,6 +544,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     formTitleCustom = false
     formTitleTemplate = ''
     formWhenBusy = defaults.whenBusy
+    advancedOpen = false
     formError = ''
     formErrorDraftKey = ''
   }
@@ -591,6 +593,26 @@ import type { WebTextId } from '@agentdeck/i18n'
     formTitleCustom = customTitle !== ''
     formTitleTemplate = customTitle !== '' ? triggerTitleTemplateToUi(customTitle) : ''
     formWhenBusy = s.whenBusy ?? sourceDefaults.whenBusy
+    const directoryActions =
+      source.kind === 'directory'
+        ? ALL_DIRECTORY_ACTIONS.filter((action) => source.actions?.includes(action) ?? true)
+        : []
+    advancedOpen =
+      collector !== null ||
+      formResume === 'resume' ||
+      customTitle !== '' ||
+      (s.continueTaskText?.trim() ?? '') !== '' ||
+      formWhenBusy !== sourceDefaults.whenBusy ||
+      (source.kind === 'directory' &&
+        (source.include.join('\n').trim() !== DEFAULT_DIRECTORY_INCLUDE_TEXT.trim() ||
+          directoryActions.join(',') !== ALL_DIRECTORY_ACTIONS.join(',') ||
+          normalizeDirectoryGroupBy(source.groupBy) !== 'top-subdirectory' ||
+          millisecondsToSecondsInput(source.settleMs) !== DEFAULT_DIRECTORY_SETTLE_SECONDS)) ||
+      (source.kind === 'webhook' &&
+        (source.eventHeader !== 'x-event-type' ||
+          source.deliveryHeader !== 'x-delivery-id' ||
+          source.signatureHeader !== 'x-hub-signature-256' ||
+          (source.secretEnv ?? '').trim() !== ''))
   }
 
   function setSourceKind(kind: ScheduleSourceKind): void {
@@ -612,6 +634,7 @@ import type { WebTextId } from '@agentdeck/i18n'
     if (formWhenBusy === previous.whenBusy) formWhenBusy = next.whenBusy
     if (formResume === previous.resumeMode) formResume = next.resumeMode
     formCollectorEnabled = enabled
+    if (enabled) advancedOpen = true
   }
 
   function toggleDirectoryAction(action: ScheduleDirectoryAction): void {
@@ -711,6 +734,7 @@ import type { WebTextId } from '@agentdeck/i18n'
       return
     }
     if (source.kind === 'schedule' && source.collector && source.collector.command === '') {
+      advancedOpen = true
       setFormError(tx('schedules.scriptCommand') + '…' + tx('schedules.required'))
       return
     }
@@ -1032,12 +1056,18 @@ import type { WebTextId } from '@agentdeck/i18n'
     onFilter={(v) => (filter = v)}
     loading={$scheduleList.loading && list.length === 0}
     loadError={$scheduleList.error}
+    onRetry={() => void loadSchedules()}
+    retryLabel={$t('common.retry')}
     empty={list.length === 0}
     emptyTitle={$t('schedules.empty')}
     emptyHint={$t('schedules.emptyHint')}
+    onEmptyAction={openCreate}
+    emptyActionLabel={$t('schedules.createTitle')}
     emptyFiltered={list.length > 0 && visible.length === 0}
     emptyFilteredTitle={$t('schedules.emptyFiltered')}
     emptyFilteredHint={$t('schedules.emptyFilteredHint')}
+    onClearFiltered={() => (filter = '')}
+    clearFilteredLabel={$t('common.clearFilter')}
   >
     {#snippet rows()}
       <ul class="list-stack">
@@ -1238,50 +1268,19 @@ import type { WebTextId } from '@agentdeck/i18n'
           <div class="form-section">
             <h4>{$t('schedules.sectionSource')}</h4>
           </div>
-          <div class="pair-field">
-            <div class="field">
-              <div class="source-toggle">
-                {#each TRIGGER_SOURCE_DEFINITIONS as definition (definition.kind)}
-                  <button
-                    type="button"
-                    class:active={formSourceKind === definition.kind}
-                    onclick={() => setSourceKind(definition.kind)}
-                  >
-                    {$t(definition.labelKey)}
-                  </button>
-                {/each}
-              </div>
-              <p class="hint">{$t('schedules.sourceHint')}</p>
-            </div>
-
-            {#if formSourceKind === 'schedule'}
-              <div class="field">
-                <div class="field-head">
-                  <span class="field-label">{$t('schedules.collectorMode')}</span>
-                  <p class="hint">{$t('schedules.collectorModeHint')}</p>
-                </div>
-                <div
-                  class="source-toggle"
-                  role="group"
-                  aria-label={$t('schedules.collectorMode')}
+          <div class="field">
+            <div class="source-toggle">
+              {#each TRIGGER_SOURCE_DEFINITIONS as definition (definition.kind)}
+                <button
+                  type="button"
+                  class:active={formSourceKind === definition.kind}
+                  onclick={() => setSourceKind(definition.kind)}
                 >
-                  <button
-                    type="button"
-                    class:active={!formCollectorEnabled}
-                    onclick={() => setCollectorEnabled(false)}
-                  >
-                    {$t('schedules.collectorDirect')}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={formCollectorEnabled}
-                    onclick={() => setCollectorEnabled(true)}
-                  >
-                    {$t('schedules.collectorScript')}
-                  </button>
-                </div>
-              </div>
-            {/if}
+                  {$t(definition.labelKey)}
+                </button>
+              {/each}
+            </div>
+            <p class="hint">{$t('schedules.sourceHint')}</p>
           </div>
 
           <!-- 表单式调度：预设五档 + 时间 + 结果区三行（cron 永远可见，改任何一侧实时同步） -->
@@ -1407,7 +1406,80 @@ import type { WebTextId } from '@agentdeck/i18n'
           </div>
           {/if}
 
-          {#if formSourceKind === 'schedule' && formCollectorEnabled}
+          {#if formSourceKind === 'directory'}
+            <div class="field">
+              <div class="field-head">
+                <label for="sched-directory-root">{$t('schedules.directoryRoot')}</label>
+                <p class="hint">{$t('schedules.directoryRootHint')}</p>
+              </div>
+              <div class="field-row">
+                <input
+                  id="sched-directory-root"
+                  type="text"
+                  bind:value={formDirectoryRoot}
+                  placeholder={$t('schedules.directoryRootPlaceholder')}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  data-sched-directory-root-browse
+                  onclick={() => (directoryPickerOpen = true)}
+                >{$t('dirs.browse')}</button>
+              </div>
+              <DirPicker bind:open={directoryPickerOpen} bind:value={formDirectoryRoot} />
+            </div>
+          {/if}
+
+          {#if formSourceKind === 'webhook' && editRow?.webhookUrl}
+            <div class="field">
+              <div class="field-head">
+                <span class="field-label">{$t('schedules.webhookUrl')}</span>
+                <p class="hint">{$t('schedules.webhookUrlHint')}</p>
+              </div>
+              <code>{editRow.webhookUrl}</code>
+            </div>
+          {/if}
+
+          <div class="form-section">
+            <h4>{$t('schedules.sectionRouting')}</h4>
+          </div>
+
+          <details class="form-disclosure more-settings" bind:open={advancedOpen} data-more-settings>
+            <summary>
+              <span class="form-disclosure-title">{$t('schedules.moreSettings')}</span>
+              <span class="form-disclosure-hint">{$t('schedules.moreSettingsHint')}</span>
+            </summary>
+            <div class="form-disclosure-body">
+          {#if formSourceKind === 'schedule'}
+            <div class="field">
+              <div class="field-head">
+                <span class="field-label">{$t('schedules.collectorMode')}</span>
+                <p class="hint">{$t('schedules.collectorModeHint')}</p>
+              </div>
+              <div
+                class="source-toggle"
+                role="group"
+                aria-label={$t('schedules.collectorMode')}
+              >
+                <button
+                  type="button"
+                  class:active={!formCollectorEnabled}
+                  onclick={() => setCollectorEnabled(false)}
+                >
+                  {$t('schedules.collectorDirect')}
+                </button>
+                <button
+                  type="button"
+                  class:active={formCollectorEnabled}
+                  onclick={() => setCollectorEnabled(true)}
+                >
+                  {$t('schedules.collectorScript')}
+                </button>
+              </div>
+            </div>
+            {#if formCollectorEnabled}
             <div class="pair-field">
               <div class="field">
                 <div class="field-head">
@@ -1466,30 +1538,7 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
           {/if}
 
-          {#if formSourceKind === 'directory'}
-          <div class="field">
-            <div class="field-head">
-              <label for="sched-directory-root">{$t('schedules.directoryRoot')}</label>
-              <p class="hint">{$t('schedules.directoryRootHint')}</p>
-            </div>
-            <div class="field-row">
-              <input
-                id="sched-directory-root"
-                type="text"
-                bind:value={formDirectoryRoot}
-                placeholder={$t('schedules.directoryRootPlaceholder')}
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button
-                type="button"
-                class="btn btn--ghost"
-                data-sched-directory-root-browse
-                onclick={() => (directoryPickerOpen = true)}
-              >{$t('dirs.browse')}</button>
-            </div>
-            <DirPicker bind:open={directoryPickerOpen} bind:value={formDirectoryRoot} />
-          </div>
+          {:else if formSourceKind === 'directory'}
           <div class="pair-field">
             <div class="field">
               <div class="field-head">
@@ -1527,22 +1576,17 @@ import type { WebTextId } from '@agentdeck/i18n'
               </div>
             </div>
           </div>
-          <div class="directory-advanced">
-            <details class="form-advanced">
-              <summary class="hint">{$t('schedules.directoryAdvanced')}</summary>
-              <div class="field">
-                <div class="field-head">
-                  <label for="sched-directory-settle">{$t('schedules.directorySettleMs')}</label>
-                  <p class="hint">{$t('schedules.directorySettleHint')}</p>
-                </div>
-                <input
-                  id="sched-directory-settle"
-                  type="number"
-                  min="0"
-                  bind:value={formDirectorySettleSeconds}
-                />
-              </div>
-            </details>
+          <div class="field">
+            <div class="field-head">
+              <label for="sched-directory-settle">{$t('schedules.directorySettleMs')}</label>
+              <p class="hint">{$t('schedules.directorySettleHint')}</p>
+            </div>
+            <input
+              id="sched-directory-settle"
+              type="number"
+              min="0"
+              bind:value={formDirectorySettleSeconds}
+            />
           </div>
           {:else if formSourceKind === 'webhook'}
             <div class="pair-field">
@@ -1602,20 +1646,7 @@ import type { WebTextId } from '@agentdeck/i18n'
                 />
               </div>
             </div>
-          {#if editRow?.webhookUrl}
-            <div class="field">
-              <div class="field-head">
-                <span class="field-label">{$t('schedules.webhookUrl')}</span>
-                <p class="hint">{$t('schedules.webhookUrlHint')}</p>
-              </div>
-              <code>{editRow.webhookUrl}</code>
-            </div>
           {/if}
-          {/if}
-
-          <div class="form-section">
-            <h4>{$t('schedules.sectionRouting')}</h4>
-          </div>
 
           {#if formSourceKind === 'directory'}
             <div class="field" data-trigger-grouping>
@@ -1731,43 +1762,46 @@ import type { WebTextId } from '@agentdeck/i18n'
             </div>
           </div>
 
+          <div
+            class="field"
+            class:field-inactive={formResume !== 'resume'}
+            data-continue-task-template
+          >
+            <div class="field-head">
+              <label for="sched-continue-task-template">{$t('schedules.continueTaskLabel')}</label>
+              <p class="hint">{$t('schedules.continueTaskHint')}</p>
+            </div>
+            <PromptField
+              id="sched-continue-task-template"
+              bind:value={formContinueTaskText}
+              label={$t('schedules.continueTaskLabel')}
+              vars={templateVars}
+              placeholder={$t('schedules.continueTaskPlaceholder')}
+              rows={6}
+              locked={formResume !== 'resume'}
+            />
+          </div>
+            </div>
+          </details>
+
           <div class="form-section">
             <h4>{$t('schedules.sectionTask')}</h4>
           </div>
-          <!-- 要做什么：与「新建任务」同一个框、同一套模板。2026-11（使用者：
-               模板可能写很长）：PromptField 控件（小框 + 右下角「⛶」展开大编辑器，
-               变量 chips 在弹层底部、插到光标处，按触发源显示当前可用字段）。 -->
-          <div class="pair-field" data-task-templates>
-            <div class="field">
-              <div class="field-head">
-                <label for="sched-task-template">{$t('schedules.taskLabel')}</label>
-                <p class="hint">{$t('schedules.varsHint')}</p>
-              </div>
-              <PromptField
-                id="sched-task-template"
-                bind:value={formTaskText}
-                label={$t('schedules.taskLabel')}
-                vars={templateVars}
-                placeholder={$t(taskPlaceholderKey)}
-                rows={6}
-              />
+          <!-- 要做什么：与「新建任务」同一个框、同一套模板。模板可能写很长，所以用
+               PromptField：小框 + 右下角「⛶」展开大编辑器，变量 chips 按来源显示。 -->
+          <div class="field" data-task-templates>
+            <div class="field-head">
+              <label for="sched-task-template">{$t('schedules.taskLabel')}</label>
+              <p class="hint">{$t('schedules.varsHint')}</p>
             </div>
-
-            <div class="field" class:field-inactive={formResume !== 'resume'}>
-              <div class="field-head">
-                <label for="sched-continue-task-template">{$t('schedules.continueTaskLabel')}</label>
-                <p class="hint">{$t('schedules.continueTaskHint')}</p>
-              </div>
-              <PromptField
-                id="sched-continue-task-template"
-                bind:value={formContinueTaskText}
-                label={$t('schedules.continueTaskLabel')}
-                vars={templateVars}
-                placeholder={$t('schedules.continueTaskPlaceholder')}
-                rows={6}
-                locked={formResume !== 'resume'}
-              />
-            </div>
+            <PromptField
+              id="sched-task-template"
+              bind:value={formTaskText}
+              label={$t('schedules.taskLabel')}
+              vars={templateVars}
+              placeholder={$t(taskPlaceholderKey)}
+              rows={6}
+            />
           </div>
 
           <div class="form-section">
@@ -2293,9 +2327,6 @@ import type { WebTextId } from '@agentdeck/i18n'
     color: var(--text-dim);
     font-size: var(--fs-xs);
     padding: 0.15rem 0.55rem;
-  }
-  .directory-advanced summary {
-    cursor: pointer;
   }
   .trigger-trace {
     display: block;

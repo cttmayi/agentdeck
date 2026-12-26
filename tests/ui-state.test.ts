@@ -123,7 +123,7 @@ test('★★ 读失败一律渲染成正文里的 `.notice`（不是灰字、也
     assert.ok(source, `${rel} 不存在`)
     assert.match(
       source.text,
-      /class="notice bad">\{loadError\}/,
+      /class="notice bad(?: [^"]*)?">\s*<span>\{loadError\}<\/span>/,
       `${rel} 里 \`{loadError}\` 必须渲染成 \`.notice bad\``,
     )
   }

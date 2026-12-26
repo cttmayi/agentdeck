@@ -834,6 +834,12 @@
     resetWorkbenchScroll()
   }
 
+  function clearWorkbenchFilters(): void {
+    setWorkbenchFilter('all')
+    setWorkbenchTimeRange('all')
+    setWorkbenchSearch('')
+  }
+
   async function openWorkbenchTask(issueId: string): Promise<void> {
     const issue = issueById(issueId)
     if (!issue) return
@@ -1359,7 +1365,15 @@
             <div class="skeleton"></div>
             <div class="skeleton"></div>
           {:else if $workbenchState.error && $workbench.length === 0}
-            <div class="notice bad">{$workbenchState.error}</div>
+            <div class="notice bad empty-recovery">
+              <span>{$workbenchState.error}</span>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                disabled={$workbenchState.loading}
+                onclick={() => void loadWorkbench()}
+              >{$t('common.retry')}</button>
+            </div>
           {:else if workbenchView.groups.length === 0}
             {@const filtered =
               workbenchFilter !== 'all' ||
@@ -1369,11 +1383,32 @@
               <strong
                 >{filtered ? $t('tasks.emptyFiltered') : $t('tasks.empty')}</strong
               >
-              {filtered ? $t('tasks.workbenchEmptyHint') : $t('tasks.emptyHint')}
+              <p class="faint fs-xs">
+                {filtered ? $t('tasks.workbenchEmptyHint') : $t('tasks.emptyHint')}
+              </p>
+              {#if filtered}
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm"
+                  onclick={clearWorkbenchFilters}
+                >{$t('common.clearFilter')}</button>
+              {:else}
+                <button type="button" class="btn btn--primary btn--sm" onclick={startCreate}>
+                  {$t('shell.navNewTask')}
+                </button>
+              {/if}
             </div>
           {:else}
             {#if $workbenchState.error}
-              <div class="notice bad workbench-error">{$workbenchState.error}</div>
+              <div class="notice bad empty-recovery workbench-error">
+                <span>{$workbenchState.error}</span>
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm"
+                  disabled={$workbenchState.loading}
+                  onclick={() => void loadWorkbench()}
+                >{$t('common.retry')}</button>
+              </div>
             {/if}
             {#each workbenchView.groups as group (group.key)}
               <section
@@ -1528,11 +1563,32 @@
           <div class="skeleton"></div>
           <div class="skeleton"></div>
         {:else if $issuesState.error}
-          <div class="notice bad">{$issuesState.error}</div>
+          <div class="notice bad empty-recovery">
+            <span>{$issuesState.error}</span>
+            <button
+              type="button"
+              class="btn btn--secondary btn--sm"
+              disabled={$issuesState.loading}
+              onclick={() => void loadIssues()}
+            >{$t('common.retry')}</button>
+          </div>
         {:else if visible.length === 0}
           <div class="empty">
             <strong>{filter ? $t('tasks.emptyFiltered') : $t('tasks.empty')}</strong>
-            {filter ? $t('tasks.emptyFilteredHint') : $t('tasks.emptyHint')}
+            <p class="faint fs-xs">
+              {filter ? $t('tasks.emptyFilteredHint') : $t('tasks.emptyHint')}
+            </p>
+            {#if filter}
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                onclick={() => (filter = '')}
+              >{$t('common.clearFilter')}</button>
+            {:else}
+              <button type="button" class="btn btn--primary btn--sm" onclick={startCreate}>
+                {$t('shell.navNewTask')}
+              </button>
+            {/if}
           </div>
         {:else}
           <div class="board">
@@ -1584,9 +1640,13 @@
       onFilter={(v) => (filter = v)}
       loading={$issuesState.loading && $issues.length === 0}
       loadError={$issuesState.error}
+      onRetry={() => void loadIssues()}
+      retryLabel={$t('common.retry')}
       empty={stageCol === 'all' && !filter && visible.length === 0}
       emptyTitle={$t('tasks.empty')}
       emptyHint={$t('tasks.emptyHint')}
+      onEmptyAction={startCreate}
+      emptyActionLabel={$t('shell.navNewTask')}
       emptyFiltered={(stageCol !== 'all' || filter !== '') && visible.length === 0}
       emptyFilteredTitle={
         filter !== ''
@@ -1596,6 +1656,11 @@
       emptyFilteredHint={
         filter !== '' ? $t('tasks.emptyFilteredHint') : $t('tasks.emptyStageHint')
       }
+      onClearFiltered={() => {
+        filter = ''
+        stageCol = 'all'
+      }}
+      clearFilteredLabel={$t('common.clearFilter')}
     >
       {#snippet top()}
         <!-- ★ 2026-11：状态筛选 chips + 分组/平铺切换。

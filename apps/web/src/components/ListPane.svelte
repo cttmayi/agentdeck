@@ -31,9 +31,15 @@
     empty,
     emptyTitle,
     emptyHint,
+    onEmptyAction,
+    emptyActionLabel,
     emptyFiltered,
     emptyFilteredTitle,
     emptyFilteredHint,
+    onClearFiltered,
+    clearFilteredLabel,
+    onRetry,
+    retryLabel,
     top,
     loadingSkeleton,
     rows,
@@ -49,9 +55,15 @@
     empty: boolean
     emptyTitle: string
     emptyHint: string
+    onEmptyAction?: () => void
+    emptyActionLabel?: string
     emptyFiltered: boolean
     emptyFilteredTitle: string
     emptyFilteredHint: string
+    onClearFiltered?: () => void
+    clearFilteredLabel?: string
+    onRetry?: () => void
+    retryLabel?: string
     top?: Snippet
     loadingSkeleton?: Snippet
     rows: Snippet
@@ -82,17 +94,28 @@
         <div class="skeleton skeleton--block"></div>
       {/if}
     {:else if loadError}
-      <p class="notice bad">{loadError}</p>
+      <div class="notice bad empty-recovery">
+        <span>{loadError}</span>
+        {#if onRetry && retryLabel}
+          <button type="button" class="btn btn--secondary btn--sm" onclick={onRetry}>{retryLabel}</button>
+        {/if}
+      </div>
     {:else if empty}
       <div class="empty">
         <strong>{emptyTitle}</strong>
         <p class="faint fs-xs">{emptyHint}</p>
+        {#if onEmptyAction && emptyActionLabel}
+          <button type="button" class="btn btn--primary btn--sm" onclick={onEmptyAction}>{emptyActionLabel}</button>
+        {/if}
       </div>
     {:else if emptyFiltered}
       <!-- 有东西、但搜索一个都没命中：说"还没有"是假话——两种空态必须分开说 -->
       <div class="empty">
         <strong>{emptyFilteredTitle}</strong>
         <p class="faint fs-xs">{emptyFilteredHint}</p>
+        {#if onClearFiltered && clearFilteredLabel}
+          <button type="button" class="btn btn--secondary btn--sm" onclick={onClearFiltered}>{clearFilteredLabel}</button>
+        {/if}
       </div>
     {:else}
       {#if readyTop}{@render readyTop()}{/if}
