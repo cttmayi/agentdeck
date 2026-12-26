@@ -6,6 +6,7 @@ import {
   HEX_PEEK_BYTES,
   HIGHLIGHT_MAX_BYTES,
   absolutePathForReveal,
+  pathForCopy,
   defaultFace,
   faceForOpening,
   fillsViewerHeight,
@@ -494,6 +495,23 @@ describe('★★ D505：文档里的相对链接 ⇒ 相对工作目录的路径
 
   test('Windows 的反斜杠也认', () => {
     assert.equal(resolveRelativePath('a/b/', '..\\c.md'), 'a/c.md')
+  })
+})
+
+describe('FileViewer：复制路径', () => {
+  test('有工作目录时复制绝对路径，并规范化相对路径', () => {
+    assert.equal(pathForCopy('/Users/ling/project/', './src/../README.md'), '/Users/ling/project/README.md')
+    assert.equal(pathForCopy('C:\\work', 'docs\\guide.md'), 'C:\\work/docs/guide.md')
+  })
+
+  test('本身已是绝对路径或主目录路径时原样复制', () => {
+    assert.equal(pathForCopy('/work', '/Users/x/docs/notes.md'), '/Users/x/docs/notes.md')
+    assert.equal(pathForCopy('/work', '~/docs/notes.md'), '~/docs/notes.md')
+  })
+
+  test('还不知道工作目录时退回相对路径', () => {
+    assert.equal(pathForCopy('', './docs/../README.md'), 'README.md')
+    assert.equal(pathForCopy('/work', ''), '')
   })
 })
 

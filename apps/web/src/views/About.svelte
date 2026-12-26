@@ -25,6 +25,9 @@
   } from '../lib/app-update.ts'
   import { errorMessage } from '../lib/command.ts'
   import { fetchDataBackup } from '../lib/data-backup.ts'
+  import { revealPath } from '../lib/file-actions.ts'
+  import { setFocusIntent } from '../lib/focus-intent.ts'
+  import { go, showToast } from '../lib/view.ts'
   import {
     SYSTEM_HEALTH_CAPABILITY,
     fetchSystemHealth,
@@ -81,6 +84,7 @@
   let healthError = ''
   let healthBootstrapped = false
   let healthCopied: '' | 'copied' | 'failed' = ''
+  let copiedDirectory = ''
 
   onDestroy(() => {
     disposed = true
@@ -191,6 +195,31 @@
     } finally {
       backupBusy = false
     }
+  }
+
+  async function copyDirectory(path: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(path)
+      copiedDirectory = path
+      setTimeout(() => {
+        if (copiedDirectory === path) copiedDirectory = ''
+      }, 2500)
+    } catch {
+      showToast(tx('about.copyFailed'))
+    }
+  }
+
+  async function openDirectory(path: string): Promise<void> {
+    try {
+      await revealPath(path)
+    } catch (err) {
+      showToast(errorMessage(err))
+    }
+  }
+
+  function openSyncSettings(): void {
+    setFocusIntent('settings', 'account')
+    go('settings')
   }
 
   async function followInstall(pending: Promise<AppUpdateState>): Promise<AppUpdateState> {
@@ -520,13 +549,52 @@
     </header>
     <div class="main-panel-body">
       {#if id.workDir}
-        <div class="ab-row"><span class="ab-k">{$t('about.workDir')}</span><span class="ab-v"><code>{id.workDir}</code></span></div>
+        <div class="ab-row ab-dir-row">
+          <span class="ab-k">{$t('about.workDir')}</span>
+          <span class="ab-v ab-dir-value">
+            <code>{id.workDir}</code>
+            <span class="ab-dir-actions">
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void copyDirectory(id.workDir!)}>
+                {copiedDirectory === id.workDir ? $t('common.copied') : $t('about.copyPath')}
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void openDirectory(id.workDir!)}>
+                {$t('about.openFolder')}
+              </button>
+            </span>
+          </span>
+        </div>
       {/if}
       {#if id.dataDir}
-        <div class="ab-row"><span class="ab-k">{$t('about.dataDir')}</span><span class="ab-v"><code>{id.dataDir}</code></span></div>
+        <div class="ab-row ab-dir-row">
+          <span class="ab-k">{$t('about.dataDir')}</span>
+          <span class="ab-v ab-dir-value">
+            <code>{id.dataDir}</code>
+            <span class="ab-dir-actions">
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void copyDirectory(id.dataDir!)}>
+                {copiedDirectory === id.dataDir ? $t('common.copied') : $t('about.copyPath')}
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void openDirectory(id.dataDir!)}>
+                {$t('about.openFolder')}
+              </button>
+            </span>
+          </span>
+        </div>
       {/if}
       {#if id.skillsDir}
-        <div class="ab-row"><span class="ab-k">{$t('about.skillsDir')}</span><span class="ab-v"><code>{id.skillsDir}</code></span></div>
+        <div class="ab-row ab-dir-row">
+          <span class="ab-k">{$t('about.skillsDir')}</span>
+          <span class="ab-v ab-dir-value">
+            <code>{id.skillsDir}</code>
+            <span class="ab-dir-actions">
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void copyDirectory(id.skillsDir!)}>
+                {copiedDirectory === id.skillsDir ? $t('common.copied') : $t('about.copyPath')}
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void openDirectory(id.skillsDir!)}>
+                {$t('about.openFolder')}
+              </button>
+            </span>
+          </span>
+        </div>
       {/if}
       {#if backupCapable}
         <div class="ab-row" data-ab-backup>
@@ -539,24 +607,41 @@
               onclick={() => void downloadBackup()}
             >{backupBusy ? $t('about.backupDownloading') : $t('about.backupDownload')}</button>
             {#if backupStatus}<span class="badge good">{backupStatus}</span>{/if}
-            {#if backupError}<span class="badge bad">{backupError}</span>{/if}
           </span>
         </div>
+        {#if backupError}
+          <div class="notice bad ab-recovery" role="alert" data-ab-backup-error>
+            <span>{backupError}</span>
+            <button type="button" class="btn btn--secondary btn--sm" onclick={() => void downloadBackup()}>
+              {$t('common.tryAgain')}
+            </button>
+          </div>
+        {/if}
         <p class="ab-note" data-ab-backup-note>{$t('about.backupNote')}</p>
       {/if}
-      <div class="ab-row">
-        <span class="ab-k">{$t('about.sync')}</span>
-        <span class="ab-v">
-          {#if $syncStatus?.error}
-            {$t('about.syncError')}
-          {:else if $syncStatus}
-            {$t('about.syncReported', { n: $syncStatus.reported })}
-            {#if $syncStatus.queued > 0}· {$t('about.syncQueued', { n: $syncStatus.queued })}{/if}
-          {:else}
-            {$t('about.syncNever')}
-          {/if}
-        </span>
-      </div>
+      {#if $syncStatus?.error}
+        <div class="notice warn ab-recovery" role="alert" data-ab-sync-error>
+          <div>
+            <strong>{$t('about.syncError')}</strong>
+            <p class="fs-xs" style="margin:var(--sp-1) 0 0">{$syncStatus.error}</p>
+          </div>
+          <button type="button" class="btn btn--secondary btn--sm" onclick={openSyncSettings}>
+            {$t('about.openSyncSettings')}
+          </button>
+        </div>
+      {:else}
+        <div class="ab-row">
+          <span class="ab-k">{$t('about.sync')}</span>
+          <span class="ab-v">
+            {#if $syncStatus}
+              {$t('about.syncReported', { n: $syncStatus.reported })}
+              {#if $syncStatus.queued > 0}· {$t('about.syncQueued', { n: $syncStatus.queued })}{/if}
+            {:else}
+              {$t('about.syncNever')}
+            {/if}
+          </span>
+        </div>
+      {/if}
     </div>
   </section>
 
@@ -747,6 +832,25 @@
   .ab-update-detail {
     color: var(--text-dim);
     font-size: var(--fs-xs);
+  }
+  .ab-dir-value {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .ab-dir-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--sp-1);
+  }
+  .ab-recovery {
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin-top: var(--sp-2);
   }
   .ab-update-error {
     color: var(--bad);

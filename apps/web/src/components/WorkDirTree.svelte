@@ -158,6 +158,12 @@
     }
   }
 
+  async function retryLoad(): Promise<void> {
+    if (loading.has('')) return
+    error = ''
+    await load('')
+  }
+
   /** 展开/收起一个目录。展开时如果还没取过它的子项，就去取一层。 */
   function toggleDir(entry: WorkDirFile): void {
     const next = new Set(expanded)
@@ -189,10 +195,18 @@
 </script>
 
 {#if error}
-  <div class="notice bad">
-    {$t('files.error')}
-    <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{error}</p>
-    <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{$t('files.errorHint')}</p>
+  <div class="notice bad empty-recovery">
+    <div>
+      {$t('files.error')}
+      <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{error}</p>
+      <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{$t('files.errorHint')}</p>
+    </div>
+    <button
+      type="button"
+      class="btn btn--secondary btn--sm"
+      disabled={loading.has('')}
+      onclick={() => void retryLoad()}
+    >{$t('common.retry')}</button>
   </div>
 {:else if !ready}
   <div class="skeleton"></div>

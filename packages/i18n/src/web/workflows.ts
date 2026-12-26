@@ -191,9 +191,14 @@ export const workflowsText = {
   'workflows.promptHint': { zh: '这段描述会替换步骤任务里的 {{task}} 占位符', en: 'This description replaces {{task}} placeholders in steps' },
   /** ★ D292：必填时主按钮置灰的理由（"置灰必须写清为什么"）。 */
   'workflows.promptRequired': { zh: '这条编排要用到任务描述', en: 'This workflow needs a task description' },
+  'workflows.runSavesChanges': {
+    zh: '运行前会先保存当前对名称、代码和任务输入的修改。',
+    en: 'Your unsaved changes to the name, code and task input will be saved before this run starts.',
+  },
   'workflows.workDirLabel': { zh: '工作目录', en: 'Work directory' },
   'workflows.workDirAuto': { zh: '自动分配', en: 'Auto-assign' },
   'workflows.startRun': { zh: '发起', en: 'Start' },
+  'workflows.saveAndStart': { zh: '保存并运行', en: 'Save and run' },
 
   // ── 运行画面（`#/workflows/run/<runId>`）──
   'workflows.runBack': { zh: '返回编排', en: 'Back to workflows' },

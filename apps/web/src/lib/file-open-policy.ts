@@ -19,6 +19,8 @@ export interface FileOpenPolicy {
 
 export const FILE_OPEN_MAX_BYTES = 1024 ** 4
 export const FILE_VIEWER_FULL_TEXT_MAX_BYTES = 8 * 1024 * 1024
+/** 与 protocol 中的写回上限保持一致。 */
+export const FILE_VIEWER_EDIT_MAX_BYTES = 256 * 1024
 export const FILE_VIEWER_READONLY_DEFAULT_MAX_BYTES = 512 * 1024 * 1024
 
 export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = {

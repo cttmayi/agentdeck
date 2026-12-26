@@ -24,7 +24,7 @@ import { get, writable } from 'svelte/store'
  *    "落到某一页时定位到哪一条记录或页签"。两者都一次性，
  *   但**消费方不同**（聊天页 vs 列表页与安装页），所以不并成一个。
  */
-export type FocusPage = 'agents' | 'workflows' | 'skills' | 'triggers' | 'install'
+export type FocusPage = 'agents' | 'workflows' | 'skills' | 'triggers' | 'install' | 'settings'
 
 /** 那一份意图（一格就够：人一次只从一处跳过来）。 */
 export const focusIntent = writable<FocusIntent | null>(null)

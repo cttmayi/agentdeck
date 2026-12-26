@@ -1,7 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { atomicWrite } from '@agentdeck/store-file'
-import type { FileOpenPolicy } from '@agentdeck/protocol'
+import { FILE_VIEWER_EDIT_MAX_BYTES, type FileOpenPolicy } from '@agentdeck/protocol'
 import {
   isPathWithinDirectory,
   listWorkDir,
@@ -98,8 +98,6 @@ export async function readScopeFile(
   return readFile(file.path)
 }
 
-const TEXT_MAX = 256 * 1024
-
 function normalizeWritePath(rel: string): string {
   if (rel === '' || rel.includes('\0')) throw new Error('路径不合法')
   const normalized = rel.replace(/\\/g, '/')
@@ -159,7 +157,9 @@ async function resolveScopeWritePath(dir: string, rel: string): Promise<string> 
  * `.json` / `.jsonl` 必须能 parse、原子写。**没有按文件名的白名单黑名单**。
  */
 export async function writeScopeFile(dir: string, rel: string, text: string): Promise<void> {
-  if (Buffer.byteLength(text, 'utf8') > TEXT_MAX) throw new Error(`超过大小上限（${TEXT_MAX} 字节）`)
+  if (Buffer.byteLength(text, 'utf8') > FILE_VIEWER_EDIT_MAX_BYTES) {
+    throw new Error(`超过大小上限（${FILE_VIEWER_EDIT_MAX_BYTES} 字节）`)
+  }
   const abs = await resolveScopeWritePath(dir, rel)
   if (rel.endsWith('.jsonl')) {
     text.split('\n').forEach((line, i) => {

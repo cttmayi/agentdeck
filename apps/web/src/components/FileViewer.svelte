@@ -69,6 +69,7 @@
     showsFaceSwitch,
     mediaFailureReason,
     mediaKindOf,
+    pathForCopy,
     previewMode,
     hexDump,
     languageOf,
@@ -90,7 +91,10 @@
     revealPath,
     saveTextFile,
   } from '../lib/file-actions.ts'
-  import type { FileOpenPlan } from '../lib/file-open-policy.ts'
+  import {
+    FILE_VIEWER_EDIT_MAX_BYTES,
+    type FileOpenPlan,
+  } from '../lib/file-open-policy.ts'
   import { showToast } from '../lib/view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import FileLinesView from './FileLinesView.svelte'
@@ -161,17 +165,27 @@
 
   let loading = false
   /** 能不能写由 daemon 的打开计划决定；前端不再按路径或 base 猜。 */
+  $: editBlockedBySize =
+    base.startsWith('/api/fs/') &&
+    viewed !== null &&
+    openPlan !== null &&
+    planPath === viewed.path &&
+    openPlan.canWrite &&
+    openPlan.sizeBytes > FILE_VIEWER_EDIT_MAX_BYTES &&
+    !readonlyLines
   $: canEdit =
     base.startsWith('/api/fs/') &&
     viewed !== null &&
     openPlan !== null &&
     planPath === viewed.path &&
     openPlan.canWrite &&
+    !editBlockedBySize &&
     !readonlyLines
   let edited = ''
   let saving = false
   let saveError = ''
   $: dirty = canEdit && edited !== text
+  $: editedTooLarge = canEdit && new TextEncoder().encode(edited).byteLength > FILE_VIEWER_EDIT_MAX_BYTES
   let error = ''
   /** 原始字节——二进制那一面要用它（十六进制）。 */
   let raw = new Uint8Array()
@@ -191,6 +205,7 @@
   let noHighlight: '' | 'tooBig' | 'unknownLanguage' = ''
   let jsonBroken = false
   let copied = ''
+  let pathCopied = ''
   /**
    * 播放器报错了吗。
    *
@@ -210,6 +225,7 @@
   let mediaReason: 'unsupportedByDaemon' | 'unsupportedByBrowser' = 'unsupportedByBrowser'
 
   $: parts = viewed === null ? { dir: '', name: '' } : splitPath(viewed.path)
+  $: pathToCopy = viewed === null ? '' : pathForCopy(workDir, viewed.path)
   /** 原文按行拆开——行号槽、逐行高亮都用它（`text` 是解码后的文本）。 */
   $: lines = text === '' ? [] : text.split('\n')
 
@@ -271,6 +287,8 @@
     bytes = 0
     highlighted = ''
     error = ''
+    copied = ''
+    pathCopied = ''
     openPlan = null
     planPath = ''
     readonlyLines = false
@@ -338,6 +356,7 @@
     noHighlight = ''
     jsonBroken = false
     copied = ''
+    pathCopied = ''
     mediaFailed = false
     mediaReason = 'unsupportedByBrowser'
 
@@ -799,6 +818,17 @@
     setTimeout(() => (copied = ''), 2500)
   }
 
+  async function copyViewedPath(): Promise<void> {
+    if (pathToCopy === '') return
+    try {
+      await navigator.clipboard.writeText(pathToCopy)
+      pathCopied = $t('files.copied')
+    } catch {
+      pathCopied = $t('files.copyFailed')
+    }
+    setTimeout(() => (pathCopied = ''), 2500)
+  }
+
   async function openCurrentExternally(): Promise<void> {
     if (viewed === null || openPlan === null || planPath !== viewed.path || openingExternal) return
     openingExternal = true
@@ -883,7 +913,7 @@
       {#if canGoBack}
         <button
           type="button"
-          class="btn btn--ghost btn--sm"
+          class="btn btn--ghost"
           data-fv-back
           title={$t('files.backHint')}
           onclick={() => void goBack()}
@@ -895,12 +925,14 @@
         的原因（实测：内容 55px 高，而右侧控件只有 32px，右边下半截空着）。
         完整路径仍在 `title` 里（悬停可见）。
       -->
-      {#if parts.dir !== ''}
-        <span class="fv-path mono faint fs-xs ellipsis" title={viewed.path}>{parts.dir}</span>
-      {/if}
-      {#if sizeText !== ''}
-        <span class="faint fs-xs" data-file-bytes>{sizeText}</span>
-      {/if}
+      <div class="fv-group fv-meta">
+        {#if parts.dir !== ''}
+          <span class="fv-path mono faint fs-xs ellipsis" title={viewed.path}>{parts.dir}</span>
+        {/if}
+        {#if sizeText !== ''}
+          <span class="fv-size faint fs-xs" data-file-bytes>{sizeText}</span>
+        {/if}
+      </div>
       <!--
         两面切换。只有一种面时不画按钮（二进制没有渲染面、PDF 没有可读的原文面）
         ——画一个点了没反应的按钮，比不画更坏。图片两面都有：SVG 的「原文」是
@@ -909,7 +941,7 @@
         切换器不传达任何信息。判据在 file-view.ts 的 showsFaceSwitch。
       -->
       {#if canSwitchFace}
-        <span class="fv-toggle" role="group">
+        <span class="source-toggle" role="group">
           <button
             type="button"
             class:active={face === 'rendered'}
@@ -926,51 +958,82 @@
           >{$t('files.faceRaw')}</button>
         </span>
       {/if}
+      {#if canEdit && !readonlyLines && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
+        <div class="fv-group">
+          <button
+            type="button"
+            class="btn btn--primary"
+            data-fv-save
+            disabled={!dirty || saving || editedTooLarge}
+            onclick={() => void saveText()}
+          >{saving ? $t('common.saving') : $t('common.save')}</button>
+        </div>
+      {/if}
       <!--
+        两个复制操作放在同一组：它们都用剪贴板，单独散落在标题栏两侧会让操作层级显得凌乱。
         ⚠️ 「复制原文」只在**真有原文**时才画（`raw` 非空）。音视频那一档一个字节都
            没下载（见文件顶上那一段）⇒ 画出来点一下只会复制到一个空串，那比不画更坏。
       -->
-      {#if canEdit && !readonlyLines && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
-        <button
-          type="button"
-          class="btn btn--primary"
-          data-fv-save
-          disabled={!dirty || saving}
-          onclick={() => void saveText()}
-        >{saving ? $t('common.saving') : $t('common.save')}</button>
+      {#if pathToCopy !== '' || raw.length > 0}
+        <div class="fv-group">
+          {#if pathToCopy !== ''}
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-copy-path
+              title={pathToCopy}
+              onclick={() => void copyViewedPath()}
+            >{pathCopied === '' ? $t('files.copyPath') : pathCopied}</button>
+          {/if}
+          {#if raw.length > 0}
+            <button type="button" class="btn btn--ghost" onclick={() => void copyRaw()} data-copy-raw>
+              {copied === '' ? $t('files.copyRaw') : copied}
+            </button>
+          {/if}
+        </div>
       {/if}
-      {#if raw.length > 0}
-        <button type="button" class="btn btn--ghost" onclick={() => void copyRaw()} data-copy-raw>
-          {copied === '' ? $t('files.copyRaw') : copied}
-        </button>
+      {#if (openPlan !== null && planPath === viewed.path) || !readonlyLines}
+        <div class="fv-group">
+          {#if openPlan !== null && planPath === viewed.path}
+            <button
+              type="button"
+              class="btn btn--ghost"
+              data-open-external
+              disabled={openingExternal}
+              onclick={() => void openCurrentExternally()}
+            >
+              {$t(openPlan.canOpenDefault ? 'files.openDefaultApp' : 'files.revealInFileManager')}
+            </button>
+          {/if}
+          {#if !readonlyLines}
+            <a class="btn btn--ghost" href={fileBrowserUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
+              {$t('files.openTab')}
+            </a>
+          {/if}
+        </div>
       {/if}
-      {#if openPlan !== null && planPath === viewed.path}
-        <button
-          type="button"
-          class="btn btn--ghost"
-          data-open-external
-          disabled={openingExternal}
-          onclick={() => void openCurrentExternally()}
-        >
-          {$t(openPlan.canOpenDefault ? 'files.openDefaultApp' : 'files.revealInFileManager')}
-        </button>
-      {/if}
-        {#if !readonlyLines}
-          <a class="btn btn--ghost" href={fileBrowserUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
-            {$t('files.openTab')}
-          </a>
-        {/if}
     {/if}
   </div>
 
   {#if viewed !== null}
+    {#if editBlockedBySize}
+      <div class="notice fv-note" data-fv-edit-too-large>
+        {$t('files.editTooLarge', { bytes: humanSize(FILE_VIEWER_EDIT_MAX_BYTES) })}
+      </div>
+    {/if}
     {#if error !== ''}
-      <div class="notice bad">
-        {$t('files.viewError')}
-        <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{error}</p>
+      <div class="notice bad fv-state" role="alert">
+        <div>
+          <strong>{$t('files.viewError')}</strong>
+          <p class="faint fs-xs fv-state-detail">{error}</p>
+        </div>
       </div>
     {:else if loading}
-      <div class="skeleton"></div>
+      <div class="fv-loading" aria-busy="true">
+        <div class="skeleton skeleton--block"></div>
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
     {:else if readonlyLines}
       {#key `${viewed.path}:${navLine ?? ''}`}
         <FileLinesView base={base} path={viewed.path} initialLine={navLine} />
@@ -980,13 +1043,13 @@
         原文面是十六进制：二进制文件，以及位图（.png/.jpg/…）——按字节看没有
         可读文本，hex 就是对得上号的证据。SVG 不进来（它的原文是源码文本）。
       -->
-      <div class="fv-note faint fs-xs">
+      <div class="notice fv-note">
         {kind === 'image'
           ? $t('files.imageRawNotice', { type: contentType === '' ? '?' : contentType })
           : $t('files.binaryNotice', { type: contentType === '' ? '?' : contentType })}
       </div>
       <pre class="fv-pre fv-hex fv-fillable" data-hex>{hexDump(raw)}</pre>
-      <p class="faint fs-xs">{$t('files.hexPeek', { bytes: String(HEX_PEEK_BYTES) })}</p>
+      <p class="faint fs-xs fv-caption">{$t('files.hexPeek', { bytes: String(HEX_PEEK_BYTES) })}</p>
     {:else if face === 'raw'}
       <!--
         原文：解出来的文本原样显示。不着色、不重排——这一面存在的全部意义就是
@@ -1005,7 +1068,12 @@
           spellcheck="false"
         ></textarea>
         {#if saveError}
-          <div class="notice bad" data-fv-save-error>{saveError}</div>
+          <div class="notice bad fv-notice-after" role="alert" data-fv-save-error>{saveError}</div>
+        {/if}
+        {#if editedTooLarge}
+          <div class="notice warn fv-notice-after" role="alert" data-fv-edit-now-too-large>
+            {$t('files.editNowTooLarge', { bytes: humanSize(FILE_VIEWER_EDIT_MAX_BYTES) })}
+          </div>
         {/if}
       {:else}
         {@render linedText('data-raw-text')}
@@ -1108,13 +1176,13 @@
       </div>
     {:else if kind === 'json'}
       {#if jsonBroken}
-        <div class="fv-note faint fs-xs">{$t('files.jsonBroken')}</div>
+        <div class="notice warn fv-note">{$t('files.jsonBroken')}</div>
       {/if}
       {#if highlighted !== ''}
         {@render highlightedText()}
       {:else}
         {#if noHighlight !== ''}
-          <div class="fv-note faint fs-xs">
+          <div class="notice fv-note">
             {noHighlight === 'tooBig'
               ? $t('files.noHighlightTooBig', { bytes: sizeText })
               : $t('files.noHighlightUnknown')}
@@ -1141,7 +1209,7 @@
         </table>
       </div>
       {#if csvView.truncated}
-        <p class="faint fs-xs">{$t('files.csvTruncated', { cols: String(CSV_MAX_COLS) })}</p>
+        <p class="faint fs-xs fv-caption">{$t('files.csvTruncated', { cols: String(CSV_MAX_COLS) })}</p>
       {/if}
     {:else}
       <!-- 代码与纯文本 -->
@@ -1149,7 +1217,7 @@
         {@render highlightedText()}
       {:else}
         {#if noHighlight !== ''}
-          <div class="fv-note faint fs-xs">
+          <div class="notice fv-note">
             {noHighlight === 'tooBig'
               ? $t('files.noHighlightTooBig', { bytes: sizeText })
               : $t('files.noHighlightUnknown')}
@@ -1182,38 +1250,48 @@
    *   `app.css` 的 `.modal-head-actions`），所以不再有自己的一条分隔线、也不再需要
    *   `.fv-spacer` 把控件推到右边——对齐交给那一条全局规则。
    */
+  :global(.modal-head:has(> .fv-bar)) {
+    align-items: center;
+  }
+
+  :global(.modal-head:has(> .fv-bar) > .modal-head-title) {
+    flex: 1 1 12rem;
+    min-width: 8rem;
+  }
+
   .fv-bar {
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
+    justify-content: flex-end;
+    gap: var(--sp-2) var(--sp-3);
     flex-wrap: wrap;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .fv-group {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .fv-meta {
+    flex: 0 1 auto;
+    max-width: 100%;
   }
 
   /* 目录那一截：能截断（全文在 `title` 里），但别把控件挤到看不见 */
   .fv-path {
     max-width: 18rem;
+    min-width: 0;
   }
 
-  .fv-toggle {
-    display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-
-  .fv-toggle button {
-    background: transparent;
-    border: 0;
-    border-radius: var(--radius-none);
-    padding: var(--sp-1) var(--sp-3);
-    color: var(--text-dim);
-    cursor: pointer;
-    font: inherit;
-  }
-
-  .fv-toggle button.active {
-    background: var(--bg);
-    color: var(--text);
+  .fv-size {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   /* ★ D245：原文面的可编辑版——与只读 `.fv-pre` 同一套度量（等宽/行高/内距），
@@ -1241,7 +1319,7 @@
     resize: none;
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--bg);
     color: var(--text);
   }
 
@@ -1402,8 +1480,38 @@
     color: var(--on-screen);
   }
 
+  .fv-state {
+    align-items: flex-start;
+  }
+
+  .fv-state strong {
+    display: block;
+    font-weight: 600;
+  }
+
+  .fv-state-detail {
+    margin: var(--sp-1) 0 0;
+  }
+
+  .fv-loading {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+  }
+
   .fv-note {
-    margin-bottom: var(--sp-2);
+    margin-bottom: var(--sp-3);
+    flex: 0 0 auto;
+  }
+
+  .fv-notice-after {
+    margin-top: var(--sp-2);
+    flex: 0 0 auto;
+  }
+
+  .fv-caption {
+    margin: var(--sp-2) 0 0;
+    flex: 0 0 auto;
   }
 
   /*

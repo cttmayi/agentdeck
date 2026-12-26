@@ -19,6 +19,11 @@ import type { TextCatalog } from '../text.ts'
 export const settingsText = {
   // ★ 2026-11（使用者立项）：设置从右侧抽屉改为**主窗口视图**（侧栏「设置」项）。
   'settings.navTitle': { zh: '设置', en: 'Settings' },
+  'settings.navLabel': { zh: '设置分类', en: 'Settings sections' },
+  'settings.navAppearance': { zh: '外观与布局', en: 'Appearance & layout' },
+  'settings.navRuntime': { zh: '运行', en: 'Runtime' },
+  'settings.navData': { zh: '数据与存储', en: 'Data & storage' },
+  'settings.navAccount': { zh: '账号与同步', en: 'Account & sync' },
   // ⚠️ 侧栏减半纪律：辅助文字 4–6 个字、一行放得下。
   'settings.navHint': { zh: '主题 · 语言', en: 'Theme · language' },
   /*
@@ -371,6 +376,7 @@ export const settingsText = {
   },
   'inbox.markRead': { zh: '标为已读', en: 'Mark as read' },
   'inbox.openAction': { zh: '查看并处理', en: 'Open and handle' },
+  'inbox.openTask': { zh: '打开任务', en: 'Open task' },
   'inbox.typeResumeRejected': { zh: '会话恢复被拒绝', en: 'Session resume rejected' },
   'inbox.typeRunInterrupted': { zh: '执行被重启中断', en: 'Run interrupted by restart' },
   'inbox.typeUpdate': { zh: '状态更新', en: 'Status update' },

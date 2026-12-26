@@ -9,7 +9,7 @@
    * ⚠️ 远端能力区保持原来的容错：远端挂了只让那一段显示提示，成本与审计
    *    导出照常工作。
    */
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
   import {
     doLogin,
@@ -26,7 +26,7 @@
   import { readSyncSettings, writeReportingEnabled } from '../lib/sync.ts'
   import { remote } from '../lib/remote.ts'
   import { go, showToast } from '../lib/view.ts'
-  import { setFocusIntent } from '../lib/focus-intent.ts'
+  import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import {
     clearSignInReturn,
     peekSignInReturn,
@@ -95,6 +95,31 @@
     { value: 'allowlist', labelId: 'settings.markdownHtmlAllowlist' },
     { value: 'raw', labelId: 'settings.markdownHtmlRaw' },
   ] as const satisfies ReadonlyArray<{ value: MarkdownHtmlMode; labelId: string }>
+
+  type SettingsSection = 'appearance' | 'runtime' | 'data' | 'account'
+  const SETTINGS_NAV = [
+    { id: 'appearance', target: 'settings-general', labelId: 'settings.navAppearance' },
+    { id: 'runtime', target: 'settings-runtime', labelId: 'settings.navRuntime' },
+    { id: 'data', target: 'settings-workdirs', labelId: 'settings.navData' },
+    { id: 'account', target: 'settings-remote', labelId: 'settings.navAccount' },
+  ] as const satisfies ReadonlyArray<{ id: SettingsSection; target: string; labelId: WebTextId }>
+
+  let activeSettingsSection: SettingsSection = 'appearance'
+
+  async function focusSettingsSection(section: string): Promise<void> {
+    const entry = SETTINGS_NAV.find((candidate) => candidate.id === section)
+    if (entry === undefined) return
+    activeSettingsSection = entry.id
+    await tick()
+    document.getElementById(entry.target)?.scrollIntoView({ block: 'start' })
+  }
+
+  async function consumeSettingsFocus(): Promise<void> {
+    const section = takeFocusIntent('settings')
+    if (section !== null) await focusSettingsSection(section)
+  }
+
+  $: if ($focusIntent?.page === 'settings') void consumeSettingsFocus()
 
 
   /*
@@ -310,6 +335,7 @@
 
   onMount(async () => {
     if (peekSignInReturn() === 'install-remote') {
+      activeSettingsSection = 'account'
       requestAnimationFrame(() => {
         document.querySelector('[data-set-remote]')?.scrollIntoView({ block: 'start' })
         document.querySelector<HTMLInputElement>('#set-email')?.focus()
@@ -397,10 +423,21 @@
      那段话是把下面卡片名再念一遍。
 -->
 <div class="card-grid">
+  <nav class="settings-nav" aria-label={$t('settings.navLabel')}>
+    {#each SETTINGS_NAV as item (item.id)}
+      <button
+        type="button"
+        class="btn btn--ghost btn--sm settings-nav-item"
+        class:active={activeSettingsSection === item.id}
+        aria-current={activeSettingsSection === item.id ? 'location' : undefined}
+        onclick={() => void focusSettingsSection(item.id)}
+      >{$t(item.labelId)}</button>
+    {/each}
+  </nav>
   <!-- ══════════ 通用 ══════════ -->
   <!-- ★ D174：外壳用 `.main-panel`（与三个设置面板同一个壳，见 ui-style.md §2 "主区面板"），
        原来是页面私有的 `.set-card`（边框还误用了填充档 `--surface-2`）。 -->
-  <section class="main-panel" data-set-general>
+  <section class="main-panel settings-anchor" id="settings-general" data-set-general>
     <header class="main-panel-head">
       <h2>{$t('settings.general')}</h2>
     </header>
@@ -486,7 +523,7 @@
     </section>
 
     <!-- 全局 runtime 默认值（agent 记 'default' 时用它；三级解析） -->
-    <section class="drawer-section" data-default-runtime>
+    <section class="drawer-section settings-anchor" id="settings-runtime" data-default-runtime>
       <h3>{$t('settings.defaultRuntime')}</h3>
       <div class="field">
         <label for="set-default-runtime">{$t('settings.defaultRuntimeLabel')}</label>
@@ -540,7 +577,7 @@
   <!-- ══════════ 布局 ══════════ -->
   <!-- ★ D176（使用者选的那件事）：宽度原来只有"拖过才知道能拖"，拖坏了也没有回去的路。
        这一节把**全部可拖的位置**列出来，并给"恢复默认"（删存档，不是写一个新数字进去）。 -->
-  <section class="main-panel" data-set-layout>
+  <section class="main-panel" id="settings-layout" data-set-layout>
     <header class="main-panel-head">
       <h2>{$t('settings.layoutHeading')}</h2>
       {#if layout.some((row) => row.width !== null)}
@@ -591,7 +628,7 @@
     ⚠️ `/api/costs` 没有变成死接口：`apps/cli` 与 `apps/mcp` 各有一个消费者；
       每次 run 的「用量：输入/输出/成本」那一行也还在 run 明细里。
   -->
-  <section class="main-panel" data-set-logs>
+  <section class="main-panel" id="settings-logs" data-set-logs>
     <header class="main-panel-head">
       <h2>{$t('settings.logsHeading')}</h2>
     </header>
@@ -690,7 +727,7 @@
       人要的），代价是磁盘上会攒下没有入口的目录——界面不列、日志不写，只有 `ls` 才看得见。
       这张卡把"记录已删、目录还在"的清单如实列出来，删不删由使用者勾：平台不替人删文件。
   -->
-  <section class="main-panel" data-set-workdirs>
+  <section class="main-panel settings-anchor" id="settings-workdirs" data-set-workdirs>
     <header class="main-panel-head">
       <h2>{$t('settings.workdirHeading')}</h2>
     </header>
@@ -782,7 +819,7 @@
   </section>
 
   <!-- ══════════ 文件打开 ══════════ -->
-  <section class="main-panel" data-set-file-open>
+  <section class="main-panel" id="settings-file-open" data-set-file-open>
     <header class="main-panel-head">
       <h2>{$t('settings.fileOpenHeading')}</h2>
     </header>
@@ -792,7 +829,7 @@
   </section>
 
   <!-- ══════════ 远端能力 ══════════ -->
-  <section class="main-panel" data-set-remote>
+  <section class="main-panel settings-anchor" id="settings-remote" data-set-remote>
     <header class="main-panel-head">
       <h2>{$t('settings.remoteSection')}</h2>
       {#if $remoteError}
@@ -901,6 +938,25 @@
   }
   [data-set-file-open] {
     grid-column: 1 / -1;
+  }
+  .settings-nav {
+    grid-column: 1 / -1;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    padding: var(--sp-2) 0;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-nav-item.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .settings-anchor {
+    scroll-margin-top: var(--sp-8);
   }
   /* 最后一列（恢复默认）贴右缘：每行的按钮竖着对齐，不跟着位置名长短跑 */
   .layout-action {

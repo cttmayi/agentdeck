@@ -48,15 +48,24 @@
     }
   }
 
-  function openAndHandle(item: InboxItem): void {
-    if (item.issueId === null) return
+  function handleItem(item: InboxItem): void {
+    const issueId = item.issueId ?? item.relatedRuns?.find((run) => run.issueId !== null)?.issueId ?? null
+    if (issueId !== null) openIssue(item.id, issueId)
+  }
+
+  function openIssue(inboxId: string, issueId: string): void {
     actionError = ''
-    selectedIssueId.set(item.issueId)
+    selectedIssueId.set(issueId)
     go('tasks')
     onclose()
-    void markInboxRead(item.id).catch((err) => {
+    void markInboxRead(inboxId).catch((err) => {
       actionError = err instanceof Error ? err.message : String(err)
     })
+  }
+
+  function openRelatedIssue(inboxId: string, issueId: string | null): void {
+    if (issueId === null) return
+    openIssue(inboxId, issueId)
   }
 </script>
 
@@ -102,12 +111,28 @@
           {#if item.body}
             <p class="hint" style="white-space:pre-wrap;margin:0">{item.body}</p>
           {/if}
+          {#if item.relatedRuns && item.relatedRuns.length > 0}
+            <ul class="inbox-related">
+              {#each item.relatedRuns as related (related.runId)}
+                <li>
+                  <span class="ellipsis" title={related.title}>{related.title}</span>
+                  {#if related.issueId !== null}
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--sm"
+                      onclick={() => openRelatedIssue(item.id, related.issueId)}
+                    >{$t('inbox.openTask')}</button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
           <div class="inbox-actions">
-            {#if item.issueId !== null}
+            {#if item.issueId !== null || item.relatedRuns?.some((run) => run.issueId !== null)}
               <button
                 type="button"
                 class="btn btn--primary btn--sm"
-                onclick={() => openAndHandle(item)}
+                onclick={() => handleItem(item)}
               >
                 {$t('inbox.openAction')}
               </button>
@@ -133,6 +158,26 @@
     flex-wrap: wrap;
     gap: var(--sp-2);
     justify-content: flex-end;
+  }
+
+  .inbox-related {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .inbox-related li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    min-width: 0;
+    padding: var(--sp-1) 0;
+    border-top: 1px solid var(--line);
   }
 
 </style>

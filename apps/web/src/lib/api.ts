@@ -1204,6 +1204,11 @@ export interface InboxItem {
   body: string
   issueId: string | null
   runId: string | null
+  relatedRuns?: Array<{
+    issueId: string | null
+    runId: string
+    title: string
+  }>
   createdAt: number
 }
 

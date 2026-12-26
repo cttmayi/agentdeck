@@ -592,3 +592,9 @@ export function absolutePathForReveal(workDir: string, rel: string): string {
   if (workDir === '') return ''
   return `${workDir.replace(/[\\/]+$/, '')}/${target}`
 }
+
+export function pathForCopy(workDir: string, rel: string): string {
+  const target = resolveRelativePath('', rel)
+  if (target === '') return ''
+  return absolutePathForReveal(workDir, target) || target
+}

@@ -26,8 +26,21 @@ export const installText = {
   'install.tabSkills': { zh: '技能', en: 'Skills' },
   'install.tabAgents': { zh: '智能体', en: 'Agents' },
   'install.chooseSource': { zh: '选择安装来源', en: 'Choose an install source' },
+  'install.sourceListHint': {
+    zh: '从推荐清单里挑一个直接安装',
+    en: 'Pick one from the recommended catalog',
+  },
+  'install.sourceLinkHint': {
+    zh: '粘贴 GitHub 地址或本机包目录',
+    en: 'Paste a GitHub URL or local package folder',
+  },
+  'install.sourceRemoteHint': {
+    zh: '使用已登录账号可访问的远端目录',
+    en: 'Use the remote catalog available to your account',
+  },
+  'install.managedHint': { zh: '已经装好的技能在技能页管理。', en: 'Manage installed skills on the Skills page.' },
   'install.tabLink': { zh: '链接 / GitHub / 包目录', en: 'Link / GitHub / package folder' },
-  'install.openSkills': { zh: '去技能页', en: 'Go to Skills' },
+  'install.openSkills': { zh: '管理已安装的技能', en: 'Manage installed skills' },
   'install.linkHint': {
     zh: '粘贴 GitHub 地址，或指向已有技能包；本机工具目录里的技能请到「技能 → 本机目录里的技能」收进。',
     en: 'Paste a GitHub address or point to an existing skill package. To import skills found in local tool folders, use Skills → local tool folders.',

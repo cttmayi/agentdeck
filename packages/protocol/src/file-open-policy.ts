@@ -13,6 +13,8 @@ export type FileOpenGroup = (typeof FILE_OPEN_GROUP_KEYS)[number]
 export const FILE_OPEN_MAX_BYTES = 1024 ** 4
 /** 完整文本查看器的上限；超过后是否仍可阅读由 `largeFileMode` 决定。 */
 export const FILE_VIEWER_FULL_TEXT_MAX_BYTES = 8 * 1024 * 1024
+/** 文件查看器把编辑内容写回磁盘时的上限。 */
+export const FILE_VIEWER_EDIT_MAX_BYTES = 256 * 1024
 export const FILE_VIEWER_READONLY_DEFAULT_MAX_BYTES = 512 * 1024 * 1024
 
 export const FILE_OPEN_LARGE_FILE_MODES = ['default-app', 'viewer-readonly'] as const

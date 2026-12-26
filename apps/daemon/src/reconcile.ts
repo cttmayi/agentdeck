@@ -1,5 +1,13 @@
 import { DomainError, DomainErrorCode, type Store } from '@agentdeck/domain'
-import { ulid, type InboxItem, type Run, type RunId, type WorkspaceId } from '@agentdeck/protocol'
+import {
+  ulid,
+  type InboxItem,
+  type InboxRelatedRun,
+  type Issue,
+  type Run,
+  type RunId,
+  type WorkspaceId,
+} from '@agentdeck/protocol'
 
 /**
  * 重启后的遗留 run 处置（FR-RUNTIME-11）。
@@ -144,7 +152,22 @@ export async function reconcileInterruptedRuns(
       stuck.some((s) => s.id === i.runId),
     )
     if (actuallyInterrupted.length > 0) {
-      await store.appendInboxItem(noticeFor(workspaceId, actuallyInterrupted.length, now()))
+      const relatedRuns: InboxRelatedRun[] = []
+      for (const entry of actuallyInterrupted) {
+        const run = stuck.find((candidate) => candidate.id === entry.runId)
+        if (run === undefined) continue
+        const issue = run.subject.type === 'issue'
+          ? await store.getIssue(run.subject.id as Issue['id'])
+          : null
+        relatedRuns.push({
+          issueId: issue?.id ?? null,
+          runId: run.id,
+          title: clipRelatedRunTitle(issue?.title ?? fallbackRunTitle(run)),
+        })
+      }
+      await store.appendInboxItem(
+        noticeFor(workspaceId, actuallyInterrupted.length, relatedRuns, now()),
+      )
       result.notices += 1
     }
   }
@@ -163,6 +186,7 @@ export async function reconcileInterruptedRuns(
 function noticeFor(
   workspaceId: WorkspaceId,
   count: number,
+  relatedRuns: InboxRelatedRun[],
   now: number,
 ): InboxItem {
   return {
@@ -180,7 +204,18 @@ function noticeFor(
       `旧记录仍然保留可查。`,
     issueId: null,
     runId: null,
+    relatedRuns,
     read: false,
     createdAt: now,
   }
+}
+
+function fallbackRunTitle(run: Run): string {
+  if (run.subject.type === 'conversation') return `对话执行 ${run.id.slice(-6)}`
+  if (run.kind === 'execute') return `任务执行 ${run.id.slice(-6)}`
+  return `后台执行 ${run.id.slice(-6)}`
+}
+
+function clipRelatedRunTitle(title: string): string {
+  return title.length <= 200 ? title : title.slice(0, 200)
 }

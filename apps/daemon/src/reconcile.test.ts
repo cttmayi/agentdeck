@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { FileStore } from '@agentdeck/store-file'
-import { ulid, type Run } from '@agentdeck/protocol'
+import { ulid, type Issue, type Run } from '@agentdeck/protocol'
 import { assertReconcileTransition, reconcileInterruptedRuns } from './reconcile.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -168,6 +168,11 @@ describe('★ 收口上次遗留的非终态 run', () => {
     //    **要解释为什么接不上**。
     assert.match(inbox[0]!.body, /接不上|没有存到盘上/, '要解释为什么不能续跑')
     assert.match(inbox[0]!.body, /重新发起/, '要给出可行动的下一步')
+    assert.equal(inbox[0]!.relatedRuns?.length, 5, '汇总通知仍要逐项交出受影响执行')
+    assert.ok(
+      inbox[0]!.relatedRuns?.every((run) => run.runId !== '' && run.title !== ''),
+      '每一项都要有可点击的执行标识与人能看懂的名字',
+    )
 
     await s.close()
     await cleanup(d)
@@ -182,6 +187,62 @@ describe('★ 收口上次遗留的非终态 run', () => {
     const result = await reconcileInterruptedRuns({ store: s })
     assert.deepEqual(result.interrupted, [])
     assert.equal(result.notices, 0)
+
+    await s.close()
+    await cleanup(d)
+  })
+
+  test('超长任务标题只截取到通知入口上限，不能让整条通知写入失败', async () => {
+    const d = await makeTempDir('reconcile-long-title')
+    const s = await FileStore.open({ dataDir: d, fsync: false })
+    const W = 'ws_long_title' as Run['workspaceId']
+    await s.insertWorkspace({ executeTemplate: '', reviewTemplate: '',
+    chatTemplate: '', defaultAgentId: null, locale: 'zh', id: W, name: 'w', createdAt: 1, updatedAt: 1 })
+    const issueId = ulid() as Issue['id']
+    await s.insertIssue({
+      id: issueId,
+      workspaceId: W,
+      title: '长'.repeat(500),
+      description: '',
+      status: 'todo',
+      priority: 'none',
+      assignee: null,
+      labels: [],
+      createdAt: 1,
+      updatedAt: 1,
+      source: null,
+      workDir: null,
+      lastSeenExecuteRunId: null,
+      confirmedExecuteRunId: null,
+      confirmedAt: null,
+    })
+    await s.insertRun({
+      id: ulid() as Run['id'],
+      workspaceId: W,
+      kind: 'execute',
+      status: 'queued',
+      agentId: 'ag' as never,
+      subject: { type: 'issue', id: issueId },
+      trigger: 'assignment',
+      derivedFrom: null,
+      chainDepth: 0,
+      skillRefs: [],
+      workDir: '/w',
+      waitReason: null,
+      sessionId: null,
+      attempt: 1,
+      maxAttempts: 2,
+      failureReason: null,
+      usage: null,
+      queuedAt: 1,
+      dispatchedAt: null,
+      startedAt: null,
+      finishedAt: null,
+    })
+
+    await reconcileInterruptedRuns({ store: s })
+    const inbox = await s.listInboxItems({ workspaceId: W, limit: 50 })
+    assert.equal(inbox[0]?.relatedRuns?.[0]?.title.length, 200)
 
     await s.close()
     await cleanup(d)

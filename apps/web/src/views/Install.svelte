@@ -561,26 +561,14 @@
       </button>
     </div>
 
-    <div class="install-lead">
-      <span class="faint fs-xs">{$t('install.chooseSource')}</span>
-      {#if kindTab === 'skills'}
-        <button
-          type="button"
-          class="btn btn--ghost btn--sm"
-          data-install-local-skills-link
-          onclick={() => go('skills')}
-        >
-          {$t('install.openSkills')}
-        </button>
-      {/if}
-    </div>
-
     {#if kindTab === 'skills'}
-      <!-- ══════════ 技能：三个来源（清单、路径/GitHub、远端目录）——清单排第一、默认 ══════════ -->
-      <div class="tabs">
+      <!-- ══════════ 技能：安装来源用卡片直接说明，不再叠第二层页签 ══════════ -->
+      <p class="hint fs-sm install-source-lead">{$t('install.chooseSource')}</p>
+      <div class="install-source-grid" role="group" aria-label={$t('install.chooseSource')}>
         <button
           type="button"
-          class={tab === 'list' ? 'tab active' : 'tab'}
+          class="btn btn--ghost install-source-card"
+          class:active={tab === 'list'}
           onclick={() => {
             tab = 'list'
             resetFeedback()
@@ -588,28 +576,44 @@
             //   要新的内容点表头那颗「刷新」。
           }}
         >
-          {$t('skills.tabList')}
+          <strong>{$t('skills.tabList')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceListHint')}</span>
         </button>
         <button
           type="button"
-          class={tab === 'path' ? 'tab active' : 'tab'}
+          class="btn btn--ghost install-source-card"
+          class:active={tab === 'path'}
           onclick={() => {
             tab = 'path'
             resetFeedback()
           }}
         >
-          {$t('install.tabLink')}
+          <strong>{$t('install.tabLink')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceLinkHint')}</span>
         </button>
         <button
           type="button"
-          class={tab === 'remote' ? 'tab active' : 'tab'}
+          class="btn btn--ghost install-source-card"
+          class:active={tab === 'remote'}
           onclick={() => {
             tab = 'remote'
             resetFeedback()
             void refreshRemote()
           }}
         >
-          {$t('skills.tabRemote')}
+          <strong>{$t('skills.tabRemote')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceRemoteHint')}</span>
+        </button>
+      </div>
+      <div class="install-manage">
+        <span class="hint fs-xs">{$t('install.managedHint')}</span>
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          data-install-local-skills-link
+          onclick={() => go('skills')}
+        >
+          {$t('install.openSkills')}
         </button>
       </div>
 
@@ -974,30 +978,35 @@
         </p>
       {/if}
     {:else}
-      <!-- ══════════ 智能体：来源子页签（清单 / 路径·GitHub）══════════
+      <!-- ══════════ 智能体：来源卡片（清单 / 路径·GitHub）══════════
            ★ 2026-12 使用者拍板「可统一的都统一」：补上手输来源（推翻此前
            "智能体先不做手输来源"的暂缓）。清单排第一、默认——与技能页签
            同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。 -->
-      <div class="tabs">
+      <p class="hint fs-sm install-source-lead">{$t('install.chooseSource')}</p>
+      <div class="install-source-grid install-source-grid--agents" role="group" aria-label={$t('install.chooseSource')}>
         <button
           type="button"
-          class={agentTab === 'list' ? 'tab active' : 'tab'}
+          class="btn btn--ghost install-source-card"
+          class:active={agentTab === 'list'}
           onclick={() => {
             agentTab = 'list'
             resetFeedback()
           }}
         >
-          {$t('skills.tabList')}
+          <strong>{$t('skills.tabList')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceListHint')}</span>
         </button>
         <button
           type="button"
-          class={agentTab === 'path' ? 'tab active' : 'tab'}
+          class="btn btn--ghost install-source-card"
+          class:active={agentTab === 'path'}
           onclick={() => {
             agentTab = 'path'
             resetFeedback()
           }}
         >
-          {$t('install.tabLink')}
+          <strong>{$t('install.tabLink')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceLinkHint')}</span>
         </button>
       </div>
 
@@ -1150,12 +1159,37 @@
 </section>
 
 <style>
-  .install-lead {
+  .install-source-lead {
+    margin: 0 0 var(--sp-2);
+  }
+  .install-source-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+  }
+  .install-source-grid--agents {
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  }
+  .install-source-card {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--sp-1);
+    width: 100%;
+    text-align: left;
+    white-space: normal;
+  }
+  .install-source-card.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .install-manage {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: var(--sp-2);
-    margin: calc(var(--sp-2) * -1) 0 var(--sp-2);
+    margin-bottom: var(--sp-3);
   }
 
   /* 页签与清单段的样式与技能页同一套（那是它们的诞生地，见 Skills.svelte 的

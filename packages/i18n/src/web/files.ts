@@ -56,6 +56,7 @@ export const filesText = {
    */
   'files.faceRendered': { zh: '渲染', en: 'Rendered' },
   'files.faceRaw': { zh: '原文', en: 'Raw' },
+  'files.copyPath': { zh: '复制路径', en: 'Copy path' },
   'files.copyRaw': { zh: '复制原文', en: 'Copy raw' },
   'files.copied': { zh: '已复制', en: 'Copied' },
   'files.copyFailed': { zh: '复制不了（浏览器不给）', en: 'Could not copy' },
@@ -159,6 +160,14 @@ export const filesText = {
   'files.noHighlightTooBig': {
     zh: '文件太大（{bytes}），不做语法着色——原文照旧完整显示。',
     en: 'Too large to highlight ({bytes}) — the raw text is still complete.',
+  },
+  'files.editTooLarge': {
+    zh: '这份文件超过 {bytes} 的编辑上限，因此以只读方式打开。',
+    en: 'This file exceeds the {bytes} edit limit, so it opens read-only.',
+  },
+  'files.editNowTooLarge': {
+    zh: '修改后的内容超过 {bytes}，请缩短后再保存。',
+    en: 'The edited text exceeds {bytes}. Shorten it before saving.',
   },
   'files.noHighlightUnknown': {
     zh: '认不出这是什么语言，不做语法着色（宁可不着色，也不给它配一套错的）。',

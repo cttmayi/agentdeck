@@ -4,11 +4,17 @@
   import Icon from './Icon.svelte'
   import { VIEW_TITLE_KEYS, go, openDrawer, view } from '../lib/view.ts'
   import { actionsFor, pageActions } from '../lib/page-actions.ts'
+  import { setFocusIntent } from '../lib/focus-intent.ts'
   import {
     remoteAccount,
     remoteError,
     remoteLoggedIn,
   } from '../lib/remote-store.ts'
+
+  function openAccountSettings(): void {
+    setFocusIntent('settings', 'account')
+    go('settings')
+  }
 
   /**
    * 顶栏。
@@ -195,7 +201,7 @@
       <button
         type="button"
         class="btn btn--ghost account"
-        onclick={() => go('settings')}
+        onclick={openAccountSettings}
         title={$remoteAccount?.email ?? ''}
       >
         <span class="avatar">{$remoteAccount?.displayName?.slice(0, 1)?.toUpperCase() ?? '?'}</span>
@@ -207,7 +213,7 @@
       <button
         type="button"
         class="btn btn--ghost login"
-        onclick={() => go('settings')}
+        onclick={openAccountSettings}
         title={$remoteError || $t('shell.signInHint')}
       >
         {$remoteError ? $t('shell.signInRemoteDown') : $t('shell.signIn')}

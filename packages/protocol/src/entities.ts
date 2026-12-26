@@ -1731,6 +1731,14 @@ export type SkillInstall = z.infer<typeof SkillInstall>
 export const InboxSeverity = z.enum(['action_required', 'attention', 'info'])
 export type InboxSeverity = z.infer<typeof InboxSeverity>
 
+/** 一条汇总通知里可以逐项打开的受影响执行。 */
+export const InboxRelatedRun = z.object({
+  issueId: IssueId.nullable(),
+  runId: RunId,
+  title: z.string().min(1).max(200),
+})
+export type InboxRelatedRun = z.infer<typeof InboxRelatedRun>
+
 export const InboxItem = z.object({
   id: Ulid,
   workspaceId: WorkspaceId,
@@ -1742,6 +1750,8 @@ export const InboxItem = z.object({
   /** 相关对象（可空）。 */
   issueId: IssueId.nullable(),
   runId: RunId.nullable(),
+  /** 汇总通知里的逐项入口；老记录没有这个字段。 */
+  relatedRuns: z.array(InboxRelatedRun).optional(),
   read: z.boolean(),
   createdAt: EpochMs,
 })

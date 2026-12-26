@@ -413,23 +413,51 @@
    *   放在打开那一刻而不是 `$:` 里：`selected` 变了但对话框没开时没必要重算。
    */
   function openRun(): void {
-    runTaskInput = selected?.taskInput ?? { mode: 'required', hint: '' }
+    if (selected !== null) {
+      const mode = formTask === 'auto'
+        ? (formCode.includes('{{task}}') ? 'required' : 'none')
+        : formTask
+      runTaskInput = { mode, hint: formHint.trim() }
+    } else {
+      runTaskInput = { mode: 'required', hint: '' }
+    }
     runOpen = true
   }
 
   async function startRun(): Promise<void> {
     if (runBusy || !selectedId) return
     runError = ''
+    const name = formName.trim()
+    if (name === '') {
+      runError = tx('workflows.nameRequired')
+      return
+    }
+    if (formCode.trim() === '') {
+      runError = tx('workflows.codeRequired')
+      return
+    }
+    if (unresolvedAgentSlots.length > 0) {
+      runError = tx('workflows.agentSlotRequired', {
+        names: unresolvedAgentSlots.join(', '),
+      })
+      return
+    }
     runBusy = true
     try {
-      // ★ 运行用**已保存的代码**（daemon 按 workflowId 读库）——编辑器里有未保存的
-      //   改动（formCode !== selected.code）先保存再运行。2026-11 使用者实操踩过：
-      //   把模板默认节点「组A」改成自己的组名后没点「保存」直接点「运行」，跑的是
-      //   旧代码、报「组A 不存在」——界面看起来"运行没按我写的来"。
-      const definition =
-        selected && formCode !== selected.code
-          ? { name: formName.trim(), code: formCode, input: formTask === 'auto' && formHint.trim() === '' ? null : { task: formTask, ...(formHint.trim() === '' ? {} : { hint: formHint.trim() }) } }
-          : undefined
+      // daemon 按 workflowId 读库。只要编辑器里有任何未保存改动，就把当前这一份
+      // 完整定义先写回去再运行——姓名、代码和任务输入必须来自同一个版本。
+      const definition = selected && wfDirty
+        ? {
+            name,
+            code: formCode,
+            input: formTask === 'auto' && formHint.trim() === ''
+              ? null
+              : {
+                  task: formTask,
+                  ...(formHint.trim() === '' ? {} : { hint: formHint.trim() }),
+                },
+          }
+        : undefined
       const result = await startWorkflowRun({
         workflowId: selectedId,
         prompt: runPrompt,
@@ -778,6 +806,9 @@
     closeLabel={$t('common.close')}
     onclose={() => (runOpen = false)}
   >
+    {#if wfDirty}
+      <div class="notice" data-wf-run-save-notice>{$t('workflows.runSavesChanges')}</div>
+    {/if}
     {#if runTaskInput.mode !== 'none'}
       <div class="field">
         <div class="field-head">
@@ -832,7 +863,7 @@
           : ''}
         onclick={() => void startRun()}
       >
-        {$t('workflows.startRun')}
+        {wfDirty ? $t('workflows.saveAndStart') : $t('workflows.startRun')}
       </button>
     </svelte:fragment>
   </Modal>
