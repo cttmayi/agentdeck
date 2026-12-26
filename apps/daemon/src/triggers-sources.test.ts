@@ -151,6 +151,15 @@ function createWatchHarness(
     )
     return next
   }
+  const whenIdle = async (): Promise<void> => {
+    for (;;) {
+      const tail = lockTail
+      await new Promise<void>((resolvePromise) => setImmediate(resolvePromise))
+      await tail
+      await new Promise<void>((resolvePromise) => setImmediate(resolvePromise))
+      if (tail === lockTail) return
+    }
+  }
   const runtime = new DirectoryWatchRuntime({
     dataDir,
     triggerId: 'watch-test',
@@ -170,6 +179,7 @@ function createWatchHarness(
     clock,
     deltas,
     watchers,
+    whenIdle,
     emit(event: DirectoryWatchEvent): void {
       assert.ok(activeWatcher, '没有活动中的目录监听器')
       activeWatcher.onEvent(event)
@@ -587,10 +597,9 @@ test('目录动作筛选不提交未选动作，删除稳定后只产生删除�
     })
     await harness.runtime.start()
     harness.clock.advance(30_000)
-    await waitFor('初始稳定基线落盘', async () => {
-      const state = await readDirectoryWatchState(dir, 'watch-test')
-      return state?.groups['BUG-9'] !== undefined
-    })
+    await harness.whenIdle()
+    const state = await readDirectoryWatchState(dir, 'watch-test')
+    assert.ok(state?.groups['BUG-9'], '初始稳定基线应已落盘')
     assert.equal(harness.deltas.length, 0, '未选择“新增”时不产生触发事件')
 
     await rm(file)
@@ -865,11 +874,8 @@ test('目录稳定状态与线程 checkpoint 独立保存', async () => {
     const harness = createWatchHarness(root, dir, { source: { settleMs: 0 } })
     await harness.runtime.start()
     harness.clock.advance(0)
-    await waitFor('首次稳定增量落盘', async () => {
-      if (harness.deltas.length !== 1) return false
-      const state = await readDirectoryWatchState(dir, 'watch-test')
-      return state?.groups['BUG-7']?.files['BUG-7/app.log'] !== undefined
-    })
+    await harness.whenIdle()
+    assert.equal(harness.deltas.length, 1)
 
     const watchState = await readDirectoryWatchState(dir, 'watch-test')
     assert.ok(watchState?.groups['BUG-7']?.files['BUG-7/app.log'])
@@ -988,19 +994,19 @@ test('同一 generation、组和 revision 的重试生成相同事件标识，�
     await writeFile(join(root, 'BUG-10', 'app.log'), 'idempotent\n')
     harness.emit({ type: 'change', path: 'BUG-10/app.log' })
     harness.clock.advance(0)
-    await waitFor('第一次稳定提交失败', () => attempted.length === 1)
+    await harness.whenIdle()
+    assert.equal(attempted.length, 1)
 
     harness.clock.advance(5_000)
-    await waitFor('同一增量重试', () => attempted.length === 2)
+    await harness.whenIdle()
+    assert.equal(attempted.length, 2)
     assert.equal(attempted[0]!.generation, attempted[1]!.generation)
     assert.equal(attempted[0]!.correlationKey, attempted[1]!.correlationKey)
     assert.equal(attempted[0]!.revision, attempted[1]!.revision)
     assert.equal(eventIds[0], eventIds[1])
     assert.equal(accepted.size, 1)
-    await waitFor('重试后基线落盘', async () => {
-      const state = await readDirectoryWatchState(dir, 'watch-test')
-      return state?.groups['BUG-10']?.revision === 1
-    })
+    const state = await readDirectoryWatchState(dir, 'watch-test')
+    assert.equal(state?.groups['BUG-10']?.revision, 1)
   } finally {
     await cleanup(dir)
   }
