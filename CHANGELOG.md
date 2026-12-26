@@ -3,6 +3,12 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.16] - 2026-12-27
+
+**验证**：`pnpm run check + build:web` 全绿（**3249** 条测试，0 失败）。
+
+- feat: improve recovery flows and file viewer usability
+
 ## [0.9.15] - 2026-12-26
 
 **验证**：`pnpm run check + build:web` 全绿（**3245** 条测试，0 失败）。
