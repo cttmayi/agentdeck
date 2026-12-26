@@ -74,7 +74,16 @@ jobs:
       # 与 `--doctor` 之类的入口需要干净的初始状态，先构建一次省得后面各自处理。
       - run: pnpm run build:web
 
-      - run: pnpm run check
+      - name: Run pnpm run check
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .cache
+          pnpm run check 2>&1 | tee .cache/check-output.log
+
+      - name: Report check failure
+        if: failure()
+        run: node scripts/annotate-check-failure.mjs .cache/check-output.log
 
   browser-core-smoke:
     name: browser core smoke (ubuntu · node 24)
