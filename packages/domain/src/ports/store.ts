@@ -567,6 +567,21 @@ export interface Store {
 
   /** 读这条 run 的结果摘要（没写过 ⇒ null：老 run / 还在跑 / 已被清理）。 */
   readRunOutcome(runId: RunId): Promise<RunOutcome | null>
+
+  /**
+   * 列出当前工作区里**需要补结果摘要的终态 run**，按 id 升序、最多 `limit` 条。
+   *
+   * 候选只有两种：完全没有摘要；或者老摘要还没有 `toolCount`（以及摘要损坏）。
+   * 这是启动对账专用的便宜查询——调用方不该先拉全部 run，再逐条探测摘要在不在。
+   * `afterRunId` 是排他游标：只返回 id 严格大于它的候选，供超大批次持续收敛。
+   * 返回的只是候选，不是“所有 run”；没有候选时直接是空数组。
+   */
+  listRunsNeedingOutcome(
+    workspaceId: WorkspaceId,
+    limit: number,
+    afterRunId?: RunId,
+  ): Promise<Run[]>
+
   /** 该 run 已产生到第几号消息——页面据此决定补齐起点。 */
   lastRunMessageSeq(runId: RunId): Promise<number>
 

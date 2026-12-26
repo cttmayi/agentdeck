@@ -241,6 +241,116 @@ describe('★ 增量上报：确认后才推进，失败可重试', () => {
       assert.equal(calls.length, 2)
     })
   })
+
+  test('实体水位不会被后续 5000 条摘要挤出，旧实体同状态不再重发', async () => {
+    loginForTest()
+    const calls: unknown[][] = []
+    await withIngest(async (records) => {
+      calls.push(records)
+      return { accepted: records.length }
+    }, async () => {
+      const runs = Array.from({ length: 5002 }, (_, index) => ({
+        runId: `run-${index + 1}`,
+        status: 'completed',
+        queuedAt: 1700000000000 + index,
+      }))
+      const records = sync.collectRecords([], runs)
+      const first = await sync.runSyncCycle({ records })
+      assert.equal(first.reported, 5002)
+      assert.equal(calls.length, 11)
+
+      const duplicate = await sync.runSyncCycle({ records: [records[0]!] })
+      assert.equal(duplicate.reported, 0)
+      assert.equal(calls.length, 11, '第 1 条实体已经被后续 5000 条挤出旧摘要窗口')
+    })
+  })
+
+  test('同一实体状态变化继续上报，回到旧状态也按最近水位判断', async () => {
+    loginForTest()
+    const calls: unknown[][] = []
+    await withIngest(async (records) => {
+      calls.push(records)
+      return { accepted: records.length }
+    }, async () => {
+      const done = sync.collectRecords(
+        [{ id: 'issue-1', status: 'done', updatedAt: 1700000000000 }],
+        [],
+      )
+      const reopened = sync.collectRecords(
+        [{ id: 'issue-1', status: 'open', updatedAt: 1700000001000 }],
+        [],
+      )
+      const doneAgain = sync.collectRecords(
+        [{ id: 'issue-1', status: 'done', updatedAt: 1700000002000 }],
+        [],
+      )
+
+      assert.equal((await sync.runSyncCycle({ records: done })).reported, 1)
+      assert.equal((await sync.runSyncCycle({ records: reopened })).reported, 1)
+      assert.equal((await sync.runSyncCycle({ records: doneAgain })).reported, 1)
+      assert.equal((await sync.runSyncCycle({ records: doneAgain })).reported, 0)
+      assert.equal(calls.length, 3)
+    })
+  })
+
+  test('水位字段只留在本机，发往远端的仍是原来的摘要形状', async () => {
+    loginForTest()
+    let outgoing: Array<Record<string, unknown>> = []
+    await withIngest(async (records) => {
+      outgoing = records as Array<Record<string, unknown>>
+      return { accepted: records.length }
+    }, async () => {
+      const records = sync.collectRecords(
+        [{ id: 'issue-1', status: 'done' }],
+        [{ runId: 'run-1', status: 'completed' }],
+      )
+      assert.equal((await sync.runSyncCycle({ records })).reported, 2)
+    })
+    assert.equal(outgoing.length, 2)
+    for (const record of outgoing) {
+      assert.equal('_agentdeckEntity' in record, false)
+      assert.equal('_agentdeckState' in record, false)
+    }
+  })
+})
+
+describe('旧版摘要窗口升级到实体水位', () => {
+  test('旧版已确认的摘要迁成水位，升级后的第一轮不重发', async () => {
+    store.clear()
+    store.set('agentdeck.remote-token', 'sync-test-token')
+    const records = sync.collectRecords(
+      [{ id: 'issue-1', status: 'done', updatedAt: 1700000000000 }],
+      [],
+    )
+    const record = records[0]!
+    const digest = (text: string): string => {
+      let value = 5381
+      for (let index = 0; index < text.length; index += 1) {
+        value = ((value << 5) + value + text.charCodeAt(index)) >>> 0
+      }
+      return value.toString(16)
+    }
+    const scope = `v1:${digest(`http://127.0.0.1:4518\nsync-test-token`)}`
+    store.set(
+      'agentdeck.report-sent',
+      JSON.stringify({ scope, keys: [`digest:${String(record['kind'])}:${String(record['digest'])}`] }),
+    )
+
+    let calls = 0
+    const { remote } = await import('./remote.ts')
+    const original = remote.ingestRecords
+    remote.ingestRecords = async (sent) => {
+      calls += 1
+      return { accepted: sent.length }
+    }
+    try {
+      const status = await sync.runSyncCycle({ records })
+      assert.equal(status.reported, 0)
+      assert.equal(calls, 0)
+    } finally {
+      remote.ingestRecords = original
+    }
+  })
 })
 
 describe('★ 上报内容：结构上拿不到正文', () => {

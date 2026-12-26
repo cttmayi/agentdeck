@@ -764,6 +764,23 @@ const NAMED_SQL = {
      ON CONFLICT(run_id) DO UPDATE SET json = excluded.json`,
   runOutcomeSelect: `SELECT json FROM run_outcome WHERE run_id = ?`,
   runOutcomeDelete: `DELETE FROM run_outcome WHERE run_id = ?`,
+  /*
+   * 启动对账的候选查询：缺失、JSON 损坏、还是老摘要没有数字型 `toolCount`，都算待补。
+   * 用 CASE 包住 `json_type` 是有意的——SQLite 的布尔表达式不承诺按从左到右短路，
+   * 直接对坏 JSON 调 `json_type` 会让整次启动对账失败，而不是把这条当作候选修掉。
+   */
+  runOutcomeRepairList: `SELECT r.json FROM run AS r
+     LEFT JOIN run_outcome AS o ON o.run_id = r.id
+     WHERE r.workspace_id = ?1
+       AND r.status IN (SELECT value FROM json_each(?4))
+       AND (?3 IS NULL OR r.id > ?3)
+       AND CASE
+       WHEN o.run_id IS NULL THEN 1
+       WHEN json_valid(o.json) = 0 THEN 1
+       WHEN json_type(o.json, '$.toolCount') IN ('integer', 'real') THEN 0
+       ELSE 1
+     END = 1
+     ORDER BY r.id LIMIT ?2`,
 
   // ── 内容寻址 ──
   blobPut: `INSERT INTO blob(ref, bytes) VALUES(?, ?) ON CONFLICT(ref) DO NOTHING`,
@@ -1769,6 +1786,22 @@ export class SqliteStore implements Store {
       | undefined
     if (!row) return null
     return JSON.parse(row.json) as RunOutcome
+  }
+
+  async listRunsNeedingOutcome(
+    workspaceId: WorkspaceId,
+    limit: number,
+    afterRunId?: RunId,
+  ): Promise<Run[]> {
+    const max = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+    if (max === 0) return []
+    const rows = this.#named('runOutcomeRepairList').all({
+      1: workspaceId as string,
+      2: max,
+      3: afterRunId === undefined ? null : (afterRunId as string),
+      4: JSON.stringify(TERMINAL_RUN_STATUSES),
+    }) as { json: string }[]
+    return rows.map((row) => JSON.parse(row.json) as Run)
   }
 
   /**

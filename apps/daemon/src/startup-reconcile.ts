@@ -55,7 +55,7 @@ import {
   pruneDanglingSkillRefs,
   retireLibraryVendoredDraftSkills,
 } from './vendor-skills.ts'
-import { backfillRunOutcomes } from './run-outcome-backfill.ts'
+import { backfillRunOutcomes, type BackfillResult } from './run-outcome-backfill.ts'
 import type { Schedule } from './schedules.ts'
 import { repairTriggerOrigins } from './trigger-origin.ts'
 import {
@@ -228,6 +228,8 @@ export type ReconcileResult = {
   steps: readonly ReconcileStepId[]
   /** 内置成员对账的原始结果（测试与调用方可能要它）。 */
   builtin: Awaited<ReturnType<typeof ensureBuiltinAgents>>
+  /** 同步完成的第一批结果；仍有候选时由 daemon 从这里继续后台 drain。 */
+  runOutcomeBackfill: BackfillResult
 }
 
 /**
@@ -240,6 +242,7 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
   const installVendorSkills = deps.installVendorSkills !== false
   const done = new Set<ReconcileStepId>()
   let builtin: ReconcileResult['builtin'] | null = null
+  let runOutcomeBackfill: ReconcileResult['runOutcomeBackfill'] | null = null
   /** 对账认领过的槽位表（后面的步骤要用它认人，见 `drafter-skill-mount`）。 */
   let slots: SlotTable = {}
 
@@ -253,10 +256,12 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
        * 也就是说：不补的话，"删掉 logs/ 不影响功能"这句话**只对新 run 成立**，
        * 老历史一删就空——那正是这次要拆掉的那种半截承诺。
        *
-       * 判据便宜（内存里过一遍 run 列表 + 每条一次 stat），所以**不门账本**：
-       * 补过之后全部命中、等于一次 no-op；而从备份恢复一份老数据时它还能再补一次。
+       * 存储层的候选查询只返回缺摘要（或缺 `toolCount`）的 run，所以**不门账本**：
+       * 补过之后候选为空、等于一次 no-op；而从备份恢复一份老数据时它还能再补一次。
        */
-      const { backfilled, failed } = await backfillRunOutcomes(store, workspaceId)
+      const result = await backfillRunOutcomes(store, workspaceId)
+      runOutcomeBackfill = result
+      const { backfilled, failed } = result
       if (backfilled > 0) {
         info(`旧 run 的结果摘要已补齐：${String(backfilled)} 条（此后功能读摘要，不再依赖日志）`)
       }
@@ -589,5 +594,8 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
     // 计划里没有 builtin-agents 这一步就说明计划被改坏了
     throw new Error('启动对账：没有跑「内置成员对账」——RECONCILE_PLAN 被改坏了')
   }
-  return { steps: ran, builtin }
+  if (runOutcomeBackfill === null) {
+    throw new Error('启动对账：没有跑「旧 run 补结果摘要」——RECONCILE_PLAN 被改坏了')
+  }
+  return { steps: ran, builtin, runOutcomeBackfill }
 }

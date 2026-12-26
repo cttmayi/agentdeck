@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -130,6 +130,48 @@ export function evaluateDaemonFacts(facts) {
       ...(facts.chat?.hiddenOnOtherPage === true ? [] : ['非聊天页仍显示聊天页']),
       ...(facts.chat?.reactivated === true ? [] : ['返回后聊天页没有重新激活']),
       ...(facts.chat?.preservedAfterReturn === true ? [] : ['返回聊天页后不是原来的节点']),
+    ]),
+    makeCheck('daemon 242 轮聊天完整加载但仍只挂载视口附近轮次', [
+      ...(facts.chatWindow?.ready === true ? [] : ['242 轮聊天夹具没有就绪']),
+      ...(facts.chatWindow?.full?.slots === 242 ? [] : [`只加载了 ${facts.chatWindow?.full?.slots ?? 0}/242 轮`]),
+      ...(facts.chatWindow?.full?.hasEarlier === false ? [] : ['加载完后仍声称还有更早轮次']),
+      ...(facts.chatWindow?.full?.mounted > 0 && facts.chatWindow.full.mounted <= 24
+        ? []
+        : [`实际挂载 ${facts.chatWindow?.full?.mounted ?? 0} 轮，窗口应限制在 1–24 轮`]),
+      ...(facts.chatWindow?.full?.placeholders > 0 ? [] : ['剩余轮次没有使用占位节点']),
+    ]),
+    makeCheck('daemon 加载更早聊天轮次时保持滚动锚点', (() => {
+      const steps = Array.isArray(facts.chatWindow?.loadEarlier) ? facts.chatWindow.loadEarlier : []
+      const failures = []
+      if (steps.length !== 8) failures.push(`应分 8 次加载完全部轮次，实际 ${steps.length} 次`)
+      for (const [index, step] of steps.entries()) {
+        if (step.loaded !== true) failures.push(`第 ${index + 1} 次没有完成`)
+        if (typeof step.anchorDelta !== 'number' || step.anchorDelta > 24) {
+          failures.push(`第 ${index + 1} 次锚点跳动 ${String(step.anchorDelta)}px`)
+        }
+      }
+      return failures
+    })()),
+    makeCheck('daemon 242 轮聊天在顶部、中部、底部都按窗口切换', [1, 121, 242].flatMap((seq) => {
+      const item = facts.chatWindow?.positions?.[String(seq)]
+      const failures = []
+      if (item?.scrolled !== true) failures.push(`第 ${seq} 轮滚动未完成`)
+      if (item?.position?.mounted !== true || item?.position?.visible !== true) {
+        failures.push(`第 ${seq} 轮没有进入可见窗口`)
+      }
+      if (typeof item?.mounted !== 'number' || item.mounted > 24) {
+        failures.push(`第 ${seq} 轮位置挂载 ${String(item?.mounted)} 轮`)
+      }
+      return failures
+    })),
+    makeCheck('daemon 聊天切页返回后恢复该对话的滚动位置', [
+      ...(facts.chatWindow?.crossPage?.restored === true ? [] : ['滚动位置没有恢复']),
+      ...(typeof facts.chatWindow?.crossPage?.topDelta === 'number' && facts.chatWindow.crossPage.topDelta <= 4
+        ? []
+        : [`scrollTop 偏差 ${String(facts.chatWindow?.crossPage?.topDelta)}px`]),
+      ...(typeof facts.chatWindow?.crossPage?.offsetDelta === 'number' && facts.chatWindow.crossPage.offsetDelta <= 8
+        ? []
+        : [`第 121 轮视口偏移 ${String(facts.chatWindow?.crossPage?.offsetDelta)}px`]),
     ]),
     makeCheck('daemon 浏览器运行期间没有探针错误', Array.isArray(facts.errors) && facts.errors.length === 0
       ? []
@@ -399,6 +441,21 @@ async function runDaemonSuite(chrome) {
   }
   const settingsPath = path.join(serviceRoot, 'settings.json')
   fs.writeFileSync(settingsPath, '{}\n')
+  const seeded = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, 'scripts', 'node-entry.mjs'),
+      path.join(ROOT, 'tools', 'browser-core-probe', 'seed-chat.ts'),
+      dataDir,
+    ],
+    { cwd: ROOT, encoding: 'utf8' },
+  )
+  if (seeded.status !== 0) {
+    throw new Error(
+      `242 轮聊天夹具写入失败（exit=${String(seeded.status)}）\n` +
+        `${seeded.stderr ?? ''}${seeded.stdout ?? ''}`,
+    )
+  }
   const port = await freePort()
   const baseUrl = `http://127.0.0.1:${String(port)}`
   const service = startNodeEntry(

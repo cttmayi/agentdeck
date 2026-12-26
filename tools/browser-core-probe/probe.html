@@ -19,6 +19,10 @@ const ROUTES = {
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+function reportProgress(stage, details = {}) {
+  document.getElementById('out').textContent = JSON.stringify({ done: false, stage, ...details })
+}
+
 async function until(predicate, timeoutMs = 12_000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -175,9 +179,211 @@ function measureRoute(frame, width, route, expectedIndex, initialNavLabels) {
   }
 }
 
+const CHAT_TURN_MARKER = /核心探针第 (\d{3}) 轮/
+
+function chatStream(doc) {
+  return doc.querySelector('.chat-split-main')
+}
+
+function chatTurnSeq(element) {
+  const matched = CHAT_TURN_MARKER.exec(textOf(element))
+  return matched ? Number(matched[1]) : null
+}
+
+function mountedChatTurns(doc) {
+  return [...doc.querySelectorAll('.chat-turn-slot > .turn')]
+}
+
+function mountedTurnFor(doc, seq) {
+  return mountedChatTurns(doc).find((turn) => chatTurnSeq(turn) === seq) ?? null
+}
+
+function chatWindowSnapshot(doc) {
+  const stream = chatStream(doc)
+  const slots = [...doc.querySelectorAll('.chat-turn-slot')]
+  const mounted = mountedChatTurns(doc)
+  return {
+    slots: slots.length,
+    mounted: mounted.length,
+    placeholders: doc.querySelectorAll('.chat-turn-slot > .turn-placeholder').length,
+    mountedMarkers: mounted.map(chatTurnSeq).filter((seq) => seq !== null),
+    hasEarlier: !!doc.querySelector('[data-load-earlier]'),
+    scrollTop: stream ? Math.round(stream.scrollTop) : null,
+    scrollHeight: stream ? Math.round(stream.scrollHeight) : null,
+    clientHeight: stream ? Math.round(stream.clientHeight) : null,
+  }
+}
+
+function mountedTurnPosition(doc, seq) {
+  const stream = chatStream(doc)
+  const turn = mountedTurnFor(doc, seq)
+  if (!stream || !turn) return { mounted: false, visible: false, offset: null }
+  const streamRect = stream.getBoundingClientRect()
+  const turnRect = turn.getBoundingClientRect()
+  return {
+    mounted: true,
+    visible: turnRect.bottom > streamRect.top + 1 && turnRect.top < streamRect.bottom - 1,
+    offset: Math.round(turnRect.top - streamRect.top),
+  }
+}
+
+async function settleLayout(count = 2) {
+  await Promise.resolve()
+  await wait(50 * count)
+}
+
+function setChatScroll(win, stream, top) {
+  const max = Math.max(0, stream.scrollHeight - stream.clientHeight)
+  stream.scrollTop = Math.max(0, Math.min(max, top))
+  stream.dispatchEvent(new win.Event('scroll'))
+}
+
+async function scrollChatTurnIntoView(frame, seq) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const doc = frame.contentDocument
+    const win = frame.contentWindow
+    const stream = chatStream(doc)
+    const target = mountedTurnFor(doc, seq) ?? doc.querySelectorAll('.chat-turn-slot')[seq - 1]
+    if (!stream || !target) return false
+    const streamRect = stream.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const contentTop = targetRect.top - streamRect.top + stream.scrollTop
+    setChatScroll(win, stream, contentTop - stream.clientHeight / 2 + targetRect.height / 2)
+    await settleLayout(2)
+    if (!await until(() => mountedTurnFor(doc, seq) !== null, 8_000)) return false
+    if (mountedTurnPosition(doc, seq).visible) return true
+  }
+  return false
+}
+
+function visibleChatAnchor(doc) {
+  const stream = chatStream(doc)
+  if (!stream) return null
+  const streamRect = stream.getBoundingClientRect()
+  for (const turn of mountedChatTurns(doc)) {
+    const seq = chatTurnSeq(turn)
+    if (seq === null) continue
+    const rect = turn.getBoundingClientRect()
+    if (rect.bottom > streamRect.top + 1 && rect.top < streamRect.bottom - 1) {
+      return { seq, offset: Math.round(rect.top - streamRect.top) }
+    }
+  }
+  return null
+}
+
+async function collectChatWindow(wide) {
+  const doc = wide.contentDocument
+  const win = wide.contentWindow
+  const result = {
+    ready: false,
+    initial: null,
+    loadEarlier: [],
+    full: null,
+    positions: {},
+    crossPage: null,
+  }
+
+  result.ready = await until(() => {
+    const snapshot = chatWindowSnapshot(doc)
+    return snapshot.slots === 30 && snapshot.mounted > 0 && snapshot.hasEarlier
+  }, 12_000)
+  reportProgress('chat-window-ready', {
+    ready: result.ready,
+    snapshot: chatWindowSnapshot(doc),
+  })
+  if (!result.ready) return result
+
+  const stream = chatStream(doc)
+  setChatScroll(win, stream, stream.scrollHeight)
+  await settleLayout(2)
+  result.initial = chatWindowSnapshot(doc)
+
+  for (let step = 0; step < 12; step += 1) {
+    if (!doc.querySelector('[data-load-earlier]')) break
+    const before = chatWindowSnapshot(doc)
+    const anchor = visibleChatAnchor(doc)
+    const button = doc.querySelector('[data-load-earlier]')
+    button.click()
+    const loaded = await until(() => chatWindowSnapshot(doc).slots > before.slots, 8_000)
+    await settleLayout(3)
+    const after = chatWindowSnapshot(doc)
+    const anchorAfter = anchor === null ? null : mountedTurnPosition(doc, anchor.seq)
+    result.loadEarlier.push({
+      beforeSlots: before.slots,
+      afterSlots: after.slots,
+      mounted: after.mounted,
+      anchorSeq: anchor?.seq ?? null,
+      anchorOffsetBefore: anchor?.offset ?? null,
+      anchorOffsetAfter: anchorAfter?.offset ?? null,
+      anchorDelta:
+        anchor === null || anchorAfter?.offset == null
+          ? null
+          : Math.abs(anchorAfter.offset - anchor.offset),
+      loaded,
+    })
+    reportProgress('chat-window-load-earlier', {
+      step,
+      slots: after.slots,
+      mounted: after.mounted,
+      loaded,
+    })
+    if (!loaded) break
+  }
+
+  result.full = chatWindowSnapshot(doc)
+
+  for (const seq of [1, 121, 242]) {
+    const scrolled = await scrollChatTurnIntoView(wide, seq)
+    const snapshot = chatWindowSnapshot(doc)
+    result.positions[String(seq)] = {
+      scrolled,
+      position: mountedTurnPosition(doc, seq),
+      mounted: snapshot.mounted,
+      mountedMarkers: snapshot.mountedMarkers,
+      slots: snapshot.slots,
+      scrollTop: snapshot.scrollTop,
+    }
+    reportProgress('chat-window-position', {
+      seq,
+      scrolled,
+      mounted: snapshot.mounted,
+    })
+  }
+
+  await scrollChatTurnIntoView(wide, 121)
+  const beforeNavigation = chatStream(doc).scrollTop
+  const beforePosition = mountedTurnPosition(doc, 121)
+  await navigate(wide, 'tasks', 1)
+  await navigate(wide, 'chat', 0)
+  const restored = await until(() => {
+    const current = chatStream(doc)?.scrollTop
+    return current !== undefined && Math.abs(current - beforeNavigation) <= 4 && mountedTurnFor(doc, 121) !== null
+  }, 8_000)
+  const afterPosition = mountedTurnPosition(doc, 121)
+  result.crossPage = {
+    restored,
+    beforeTop: Math.round(beforeNavigation),
+    afterTop: Math.round(chatStream(doc)?.scrollTop ?? -1),
+    topDelta: Math.abs(Math.round((chatStream(doc)?.scrollTop ?? -1) - beforeNavigation)),
+    beforePosition,
+    afterPosition,
+    offsetDelta:
+      beforePosition.offset === null || afterPosition.offset === null
+        ? null
+        : Math.abs(afterPosition.offset - beforePosition.offset),
+  }
+  reportProgress('chat-window-cross-page', {
+    restored: result.crossPage.restored,
+    topDelta: result.crossPage.topDelta,
+    offsetDelta: result.crossPage.offsetDelta,
+  })
+  return result
+}
+
 async function collectDaemon() {
   const frames = []
   for (const width of WIDTHS) frames.push(await loadFrame(width))
+  reportProgress('frames-loaded', { mounted: frames.map((item) => item.mounted) })
   const facts = { appFilled: frames.every((item) => item.mounted), routes: [], chat: {} }
   for (const { frame, width } of frames) {
     const doc = frame.contentDocument
@@ -185,8 +391,10 @@ async function collectDaemon() {
     for (const [index, route] of ROUTES.daemon.entries()) {
       await navigate(frame, route, index)
       facts.routes.push(measureRoute(frame, width, route, index, initialNavLabels))
+      reportProgress('routes', { width, route })
     }
   }
+  reportProgress('chat-preservation-start')
 
   const wide = frames[0].frame
   const doc = wide.contentDocument
@@ -214,6 +422,7 @@ async function collectDaemon() {
       backKeepalive.getAttribute('aria-hidden') !== 'true'
     facts.chat.preservedAfterReturn = sentinel.isConnected && !!backKeepalive?.contains(sentinel)
   }
+  facts.chatWindow = await collectChatWindow(wide)
   facts.errors = frames.flatMap(({ frame }) => frame.contentWindow.__coreProbeErrors ?? [])
   return facts
 }
@@ -237,6 +446,7 @@ async function collectRemote() {
 async function main() {
   try {
     if (!Array.isArray(ROUTES[suite])) throw new Error(`unknown probe suite: ${String(suite)}`)
+    reportProgress('starting', { suite })
     const facts = suite === 'daemon' ? await collectDaemon() : await collectRemote()
     document.getElementById('out').textContent = JSON.stringify({ done: true, suite, ...facts })
   } catch (error) {

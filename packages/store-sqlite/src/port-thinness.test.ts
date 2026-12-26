@@ -431,6 +431,53 @@ async function scenario(store: Store): Promise<unknown[]> {
     return (await store.getRun(runId('r6')))?.waitReason
   })
 
+  // ── 结果摘要的启动对账候选 ──
+  await rec('outcome.needing.initial', async () =>
+    (await store.listRunsNeedingOutcome(WS_A, 2)).map((r) => r.id),
+  )
+  await store.writeRunOutcome(runId('r1'), {
+    finalText: '完成',
+    taskBlock: null,
+    toolCount: 1,
+    savedAt: 10,
+  })
+  await store.writeRunOutcome(runId('r5'), {
+    finalText: '完成',
+    taskBlock: null,
+    toolCount: 1,
+    savedAt: 10,
+  })
+  await store.insertRun(makeRun({ id: 'r7', workspaceId: WS_A, agentId: 'a1', status: 'completed' }))
+  await store.insertRun(makeRun({ id: 'r8', workspaceId: WS_A, agentId: 'a1', status: 'failed' }))
+  await store.insertRun(makeRun({ id: 'r9', workspaceId: WS_B, agentId: 'a1', status: 'completed' }))
+  await store.writeRunOutcome(runId('r7'), {
+    finalText: '老摘要没有工具次数',
+    taskBlock: null,
+    savedAt: 20,
+  } as never)
+  await rec('outcome.needing.legacyAndMissing', async () =>
+    (await store.listRunsNeedingOutcome(WS_A, 2)).map((r) => r.id),
+  )
+  await rec('outcome.needing.page', async () =>
+    (await store.listRunsNeedingOutcome(WS_A, 1)).map((r) => r.id),
+  )
+  await rec('outcome.needing.afterCursor', async () =>
+    (await store.listRunsNeedingOutcome(WS_A, 2, runId('r7'))).map((r) => r.id),
+  )
+  await store.writeRunOutcome(runId('r7'), {
+    finalText: '老摘要没有工具次数',
+    taskBlock: null,
+    toolCount: 0,
+    savedAt: 20,
+  })
+  await rec('outcome.needing.afterRepair', async () =>
+    (await store.listRunsNeedingOutcome(WS_A, 2)).map((r) => r.id),
+  )
+  await rec('outcome.needing.otherWorkspace', async () =>
+    (await store.listRunsNeedingOutcome(WS_B, 2)).map((r) => r.id),
+  )
+  await rec('outcome.needing.zeroLimit', () => store.listRunsNeedingOutcome(WS_A, 0))
+
   // ── Issue 的 CAS ──
   await rec('issueCas.ok', () =>
     store.transitionIssue(
@@ -873,6 +920,13 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
     assert.deepEqual(got.get('listRuns.cursorFilteredOut'), { ids: ['r2', 'r3'], nextCursor: null })
     assert.deepEqual(got.get('listRuns.cursorBeyondAll'), { ids: [], nextCursor: null })
     assert.deepEqual(got.get('listRuns.cursorBeforeAll'), { ids: ['r1', 'r2'], nextCursor: 'r2' })
+    assert.deepEqual(got.get('outcome.needing.initial'), ['r1', 'r5'])
+    assert.deepEqual(got.get('outcome.needing.legacyAndMissing'), ['r7', 'r8'])
+    assert.deepEqual(got.get('outcome.needing.page'), ['r7'])
+    assert.deepEqual(got.get('outcome.needing.afterCursor'), ['r8'])
+    assert.deepEqual(got.get('outcome.needing.afterRepair'), ['r8'])
+    assert.deepEqual(got.get('outcome.needing.otherWorkspace'), ['r9'])
+    assert.deepEqual(got.get('outcome.needing.zeroLimit'), [])
   })
 })
 

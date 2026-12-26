@@ -449,6 +449,12 @@ class WorkspaceStore {
     return join(this.#root, 'runs', `${String(runId)}.json`)
   }
 
+  /** 结果摘要目录里现有的文件名（一次 `readdir`，供启动对账跳过不存在的文件）。 */
+  async runOutcomeNames(): Promise<Set<string>> {
+    const names = await readdir(join(this.#root, 'runs')).catch(() => [] as string[])
+    return new Set(names)
+  }
+
   /** 这条 run 的**消息流**（日志）：`logs/workspaces/<ws>/runs/<runId>.jsonl`。 */
   messageLogPath(runId: RunId): string {
     return join(this.#logsRoot, 'runs', `${String(runId)}.jsonl`)
@@ -2685,6 +2691,37 @@ export class FileStore implements Store {
   async readRunOutcome(runId: RunId): Promise<RunOutcome | null> {
     const ws = await this.#findWorkspaceOfRun(runId)
     return readJsonOrNull<RunOutcome>(ws.runOutcomePath(runId))
+  }
+
+  async listRunsNeedingOutcome(
+    workspaceId: WorkspaceId,
+    limit: number,
+    afterRunId?: RunId,
+  ): Promise<Run[]> {
+    const max = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+    if (max === 0) return []
+    const ws = await this.#ws(workspaceId)
+    const names = await ws.runOutcomeNames()
+    const candidates: Run[] = []
+    const after = afterRunId === undefined ? null : String(afterRunId)
+
+    for (const run of ws.runsById()) {
+      if (after !== null && run.id <= after) continue
+      if (!isTerminalRunStatus(run.status)) continue
+      if (names.has(`${String(run.id)}.json`)) {
+        let existing: RunOutcome | null
+        try {
+          existing = await readJsonOrNull<RunOutcome>(ws.runOutcomePath(run.id))
+        } catch {
+          // 摘要文件损坏时与原端口读法一致：当作缺失，让启动对账从消息流重建。
+          existing = null
+        }
+        if (existing !== null && typeof existing.toolCount === 'number') continue
+      }
+      candidates.push(run)
+      if (candidates.length >= max) break
+    }
+    return candidates
   }
 
   async lastRunMessageSeq(runId: RunId): Promise<number> {

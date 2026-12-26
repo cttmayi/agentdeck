@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks'
 import { selectChatTurnPage } from '../../../apps/daemon/src/chat-turn-page.ts'
 import { ChatRenderCache, type ChatRenderInput } from '../../../apps/web/src/lib/chat-render-cache.ts'
+import { chatTurnWindow } from '../../../apps/web/src/lib/chat-window.ts'
 import { renderMarkdown } from '../../../apps/web/src/lib/markdown.ts'
 
 interface Turn {
@@ -18,6 +19,8 @@ interface Result {
   warmRender30Ms: number
   streamingOneTurnMs: number
   warmLoadedWindowMs: number
+  windowPlanMs: number
+  mountedTurns1000: number
   heapGrowthMiB: number
 }
 
@@ -27,6 +30,8 @@ const BUDGETS = {
   warmRender30Ms: 50,
   streamingOneTurnMs: 100,
   warmLoadedWindowMs: 150,
+  windowPlanMs: 5,
+  mountedTurns1000: 24,
   heapGrowthMiB: 128,
 }
 
@@ -74,6 +79,34 @@ function renderAll(
   return bytes
 }
 
+function median(values: readonly number[]): number {
+  const ordered = [...values].sort((left, right) => left - right)
+  return ordered[Math.floor(ordered.length / 2)] ?? 0
+}
+
+function measureWindowPlan(count: number): { ms: number; mounted: number } {
+  const heightAt = (index: number): number => 240 + ((index * 97) % 4) * 60
+  const scrollTop = Math.floor(count * 0.75) * 316
+  const state = chatTurnWindow({
+    count,
+    scrollTop,
+    viewportHeight: 900,
+    heightAt,
+  })
+  const samples = Array.from({ length: 25 }, () => {
+    const startedAt = performance.now()
+    const next = chatTurnWindow({
+      count,
+      scrollTop,
+      viewportHeight: 900,
+      heightAt,
+    })
+    if (next.mountedCount !== state.mountedCount) throw new Error('窗口计划出现非确定性结果')
+    return performance.now() - startedAt
+  })
+  return { ms: median(samples), mounted: state.mountedCount }
+}
+
 function runBenchmark(count: number): Result {
   const heapBefore = process.memoryUsage().heapUsed
   const turns = sampleTurns(count)
@@ -106,6 +139,7 @@ function runBenchmark(count: number): Result {
   const rendersAfterHistory = renderCount
   const warmHistory = measure(() => renderAll(cache, loadedWindow))
   if (renderCount !== rendersAfterHistory) throw new Error('已加载窗口的缓存没有命中')
+  const windowPlan = measureWindowPlan(count)
   const heapGrowth = Math.max(0, process.memoryUsage().heapUsed - heapBefore) / 1024 / 1024
   return {
     turns: count,
@@ -114,6 +148,8 @@ function runBenchmark(count: number): Result {
     warmRender30Ms: warm.ms,
     streamingOneTurnMs: streaming.ms,
     warmLoadedWindowMs: warmHistory.ms,
+    windowPlanMs: windowPlan.ms,
+    mountedTurns1000: windowPlan.mounted,
     heapGrowthMiB: heapGrowth,
   }
 }

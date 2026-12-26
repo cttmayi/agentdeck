@@ -19,6 +19,10 @@
     type ChatScrollMetrics,
   } from '../lib/chat-scroll.ts'
   import { ChatRenderCache } from '../lib/chat-render-cache.ts'
+  import {
+    chatTurnWindow as computeChatTurnWindow,
+    type ChatTurnWindow,
+  } from '../lib/chat-window.ts'
   import { paneResize } from '../lib/pane-resize.ts'
   import FileViewer from '../components/FileViewer.svelte'
   import DirPicker from '../components/DirPicker.svelte'
@@ -844,6 +848,101 @@
   let refreshWhenVisible = false
   const scrollPositions = new ChatScrollPositions()
 
+  /*
+   * 长对话窗口化（242 轮不再挂 242 份完整内容 DOM）。
+   *
+   * 数据仍然全部留在 store 里，界面只为视口附近创建消息节点；其余轮次是等高占位，
+   * 所以“加载更早”、滚动位置和搜索都还是以完整列表为坐标。已经挂载过的轮次会记下
+   * 真实高度，下一次经过同一段时占位不会从 180px 跳成另一种估算值。
+   *
+   * 运行中的轮次由纯逻辑强制挂载：`RunLog` 卸载会断开它的 SSE，不能把“滚走看旧消息”
+   * 变成“停止观察仍在执行的日志”。
+   */
+  let chatTurnListEl: HTMLElement | null = null
+  let chatTurnScrollTop = 0
+  let chatTurnViewportHeight = 0
+  let chatTurnHeightRevision = 0
+  let chatTurnWindowFrame: number | null = null
+  let chatTurnWindowTimer: number | null = null
+  let chatTurnSizeObserver: ResizeObserver | null = null
+  let chatTurnWindowState: ChatTurnWindow = { mounted: [], heights: [], mountedCount: 0 }
+  const chatTurnHeights = new Map<string, number>()
+  const chatTurnObservedIds = new Map<Element, string>()
+
+  function recordChatTurnHeight(id: string, height: number): void {
+    if (id === '' || !Number.isFinite(height) || height <= 0) return
+    const previous = chatTurnHeights.get(id)
+    if (previous !== undefined && Math.abs(previous - height) < 0.5) return
+    chatTurnHeights.delete(id)
+    chatTurnHeights.set(id, height)
+    while (chatTurnHeights.size > 2000) {
+      const oldest = chatTurnHeights.keys().next().value
+      if (oldest === undefined) break
+      chatTurnHeights.delete(oldest)
+    }
+    chatTurnHeightRevision += 1
+    // 轮次被 Markdown / 图片异步撑高后，容器相对列表的滚动位置也变了；同一帧重新采样，
+    // 否则窗口会拿旧的 scrollTop 计算，跳一段后误把视口内的轮次换成占位。
+    scheduleChatTurnWindow()
+  }
+
+  function measureChatTurn(node: HTMLElement, initialId: string) {
+    let currentId = initialId
+    const measure = (): void => {
+      recordChatTurnHeight(currentId, node.getBoundingClientRect().height)
+    }
+    if (typeof ResizeObserver === 'undefined') {
+      measure()
+      return {
+        update(nextId: string) {
+          currentId = nextId
+          measure()
+        },
+        destroy() {},
+      }
+    }
+    if (chatTurnSizeObserver === null) {
+      chatTurnSizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const id = chatTurnObservedIds.get(entry.target)
+          if (id !== undefined) recordChatTurnHeight(id, entry.target.getBoundingClientRect().height)
+        }
+      })
+    }
+    chatTurnObservedIds.set(node, currentId)
+    chatTurnSizeObserver.observe(node)
+    measure()
+    return {
+      update(nextId: string) {
+        currentId = nextId
+        chatTurnObservedIds.set(node, nextId)
+        measure()
+      },
+      destroy() {
+        chatTurnSizeObserver?.unobserve(node)
+        chatTurnObservedIds.delete(node)
+      },
+    }
+  }
+
+  function refreshChatTurnWindow(): void {
+    if (chatTurnWindowFrame !== null) cancelAnimationFrame(chatTurnWindowFrame)
+    if (chatTurnWindowTimer !== null) clearTimeout(chatTurnWindowTimer)
+    chatTurnWindowFrame = null
+    chatTurnWindowTimer = null
+    if (!active || streamEl === null || chatTurnListEl === null) return
+    const containerTop = streamEl.getBoundingClientRect().top
+    const listTop = chatTurnListEl.getBoundingClientRect().top
+    chatTurnScrollTop = Math.max(0, containerTop - listTop)
+    chatTurnViewportHeight = Math.max(0, streamEl.clientHeight)
+  }
+
+  function scheduleChatTurnWindow(): void {
+    if (!active || chatTurnWindowFrame !== null || chatTurnWindowTimer !== null) return
+    chatTurnWindowFrame = requestAnimationFrame(refreshChatTurnWindow)
+    chatTurnWindowTimer = setTimeout(refreshChatTurnWindow, 50)
+  }
+
   function scrollMetrics(el: HTMLElement): ChatScrollMetrics {
     return {
       scrollTop: el.scrollTop,
@@ -866,6 +965,7 @@
     const current = scrollMetrics(el)
     stickToBottom = isChatScrollAtBottom(current)
     scrollPositions.remember(id, current, stickToBottom)
+    scheduleChatTurnWindow()
     if (stickToBottom) void markActiveConversationSeen()
   }
 
@@ -923,6 +1023,7 @@
     const el = streamEl
     if (settled && el !== null && (el.dataset.chatConversationId ?? '') === id) {
       scrollPositions.remember(id, scrollMetrics(el), stickToBottom)
+      refreshChatTurnWindow()
       if (stickToBottom) void markActiveConversationSeen()
     }
   }
@@ -970,7 +1071,10 @@
       }
       const observer = new MutationObserver(followIfStuck)
       observer.observe(el, { childList: true, subtree: true, characterData: true })
-      const resizeObserver = new ResizeObserver(followIfStuck)
+      const resizeObserver = new ResizeObserver(() => {
+        followIfStuck()
+        scheduleChatTurnWindow()
+      })
       resizeObserver.observe(el)
       el.addEventListener('scroll', onStreamScroll, { passive: true })
       streamWatchersOff = () => {
@@ -1015,6 +1119,18 @@
    * 页面这边只剩"落库之后跳哪一页"：卡片回调 `onadopted`。
    */
   $: activeTurns = detail?.turns ?? []
+  $: chatTurnWindowState = computeChatTurnWindow({
+    count: activeTurns.length,
+    scrollTop: chatTurnScrollTop,
+    viewportHeight: chatTurnViewportHeight,
+    heightAt: (index) => chatTurnHeights.get(activeTurns[index]?.id ?? ''),
+    pinnedAt: (index) => {
+      const turn = activeTurns[index]
+      return turn !== undefined && isTurnRunning(turn)
+    },
+    revision: chatTurnHeightRevision,
+  })
+  $: if (active && activeTurns.length > 0) scheduleChatTurnWindow()
   $: activeConversation = detail?.conversation ?? null
   $: liveTurn = activeTurns.find((turn) => turn.runId === $chatLiveRunId) ?? null
   $: runningTurn =
@@ -1675,6 +1791,10 @@
       clearTimeout(runPollTimer)
       runPollTimer = null
     }
+    if (chatTurnWindowFrame !== null) cancelAnimationFrame(chatTurnWindowFrame)
+    if (chatTurnWindowTimer !== null) clearTimeout(chatTurnWindowTimer)
+    chatTurnSizeObserver?.disconnect()
+    chatTurnObservedIds.clear()
     streamWatchersOff?.()
     clearPageActions('chat')
   })
@@ -1728,6 +1848,7 @@
     if (streamEl !== null && get(chatDetail)?.conversation.id === current.conversation.id) {
       streamEl.scrollTop = previousTop + (streamEl.scrollHeight - previousHeight)
       scrollPositions.remember(current.conversation.id, scrollMetrics(streamEl), false)
+      refreshChatTurnWindow()
     }
   }
 
@@ -2839,8 +2960,16 @@
             <p class="notice bad">{$loadError.chatEarlier}</p>
           {/if}
         {/if}
-        {#each activeTurns as turn (turn.id)}
-          <article class="turn" class:turn--deferred={activeTurns.length > 80}>
+        <div class="chat-turn-list" bind:this={chatTurnListEl}>
+        {#each activeTurns as turn, turnIndex (turn.id)}
+          <div
+            class="chat-turn-slot"
+            style:height={chatTurnWindowState.mounted[turnIndex]
+              ? undefined
+              : `${chatTurnWindowState.heights[turnIndex] ?? 180}px`}
+          >
+          {#if chatTurnWindowState.mounted[turnIndex]}
+          <article class="turn" use:measureChatTurn={turn.id}>
             <!--
               ★★ D343（使用者：气泡内顶部）：**这一轮带了哪些料**做成气泡里的**引用块**——
               像微信/Telegram 的引用回复：先"引用了什么"，再是你的原话。
@@ -2955,7 +3084,12 @@
               {/if}
             {/if}
           </article>
+          {:else}
+            <span class="turn-placeholder" data-chat-turn-placeholder={turn.id} aria-hidden="true"></span>
+          {/if}
+          </div>
         {/each}
+        </div>
 
         {#if pendingText !== ''}
           <article class="turn">
@@ -4031,10 +4165,20 @@
     min-width: 0;
   }
 
-  /* 展开很多历史轮次时，屏外消息交给浏览器按需布局；短对话不受这条规则影响。 */
-  .turn--deferred {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 220px;
+  .chat-turn-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+
+  .chat-turn-slot {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .turn-placeholder {
+    display: block;
+    width: 100%;
   }
 
   .who {

@@ -204,6 +204,7 @@ import { bundledMaterialVersion } from './material-seed.ts'
 import { VENDORED_DRAFT_SKILL_NAMES } from './vendor-skills.ts'
 import { slugForAgentName } from '@agentdeck/store-file'
 import { builtinAccountingRows, reconcileStartup } from './startup-reconcile.ts'
+import { drainRunOutcomeBackfill } from './run-outcome-backfill.ts'
 import {
   SLOT_LABELS,
   legacySlotOf,
@@ -2472,6 +2473,29 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    *   **错方向的解释比没有解释更费人**——使用者会照着那句话去改错地方。
    */
 
+  // ══════════════════════════════════════════════════════════════════
+  // ★ 先收口上次遗留的 run，**再**跑启动对账（FR-RUNTIME-11）
+  // ══════════════════════════════════════════════════════════════════
+  //
+  // 顺序不能反：结果摘要只给终态 run 补；上次留下 running 等陈旧状态的 run 必须先
+  // 被标成 failed，才会进入后面按游标推进的候选集。收口与对账都在起 HTTP 服务前完成。
+  //
+  // 收口**只能标记失败**，不能续跑：执行所需的 prompt / 技能正文 / 限额
+  // 是随 HTTP 请求来的，没有落盘（`Run` 实体里只有 `skillRefs` 这类引用）。
+  // 假装能续跑会跑出一个内容不对的东西，而且看起来一切正常——比明确失败糟得多。
+  try {
+    const reconciled = await reconcileInterruptedRuns({ store })
+    if (reconciled.interrupted.length > 0) {
+      warn(
+        `上次退出时有 ${reconciled.interrupted.length} 个 run 没结束，` +
+          `已标记为中断（daemon_restarted）。它们无法续跑——执行所需的信息没有落盘。`,
+      )
+    }
+  } catch (err) {
+    // 收口失败不该阻止 daemon 启动，但必须可见：留着会导致"永远在途"的假象
+    warn(`收口遗留 run 失败（可能留下显示为"进行中"的陈旧记录）：${String(err)}`)
+  }
+
   /*
    * ★ 2026-11（D149）：八段"每次启动都要做一次"的事收进了一个函数（`reconcileStartup`）。
    *
@@ -2480,7 +2504,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
    * 那句"清了谁"随之消失，`agent-legacy-cleanup.test.ts` 当场抓过）。现在顺序是
    * **数据**（`RECONCILE_PLAN` 的 `needs`），有判据、也有运行时自检。
    */
-  await reconcileStartup({
+  const reconcileResult = await reconcileStartup({
     store,
     workspaceId,
     triggers: schedules,
@@ -2551,30 +2575,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   )
   if (!envReport.ok) {
     warn(renderEnvironmentReport(envReport))
-  }
-
-  // ══════════════════════════════════════════════════════════════════
-  // ★ 先收口上次遗留的 run，**再**起 HTTP 服务（FR-RUNTIME-11）
-  // ══════════════════════════════════════════════════════════════════
-  //
-  // 顺序不能反：run 的状态是持久化的，所以上次退出时还在跑的 run 会留在
-  // `running` 这类非终态上。若先起服务，页面立刻就能读到那些陈旧状态并
-  // 显示成"进行中"——而它们永远不会再有结果。
-  //
-  // 收口**只能标记失败**，不能续跑：执行所需的 prompt / 技能正文 / 限额
-  // 是随 HTTP 请求来的，没有落盘（`Run` 实体里只有 `skillRefs` 这类引用）。
-  // 假装能续跑会跑出一个内容不对的东西，而且看起来一切正常——比明确失败糟得多。
-  try {
-    const reconciled = await reconcileInterruptedRuns({ store })
-    if (reconciled.interrupted.length > 0) {
-      warn(
-        `上次退出时有 ${reconciled.interrupted.length} 个 run 没结束，` +
-          `已标记为中断（daemon_restarted）。它们无法续跑——执行所需的信息没有落盘。`,
-      )
-    }
-  } catch (err) {
-    // 收口失败不该阻止 daemon 启动，但必须可见：留着会导致"永远在途"的假象
-    warn(`收口遗留 run 失败（可能留下显示为"进行中"的陈旧记录）：${String(err)}`)
   }
 
   /*
@@ -11151,6 +11151,35 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
+  let outcomeBackfillAbort: AbortController | null = null
+  let outcomeBackfillTask: Promise<void> | null = null
+  if (reconcileResult.runOutcomeBackfill.remaining > 0) {
+    const controller = new AbortController()
+    outcomeBackfillAbort = controller
+    outcomeBackfillTask = drainRunOutcomeBackfill(store, workspaceId, {
+      ...(reconcileResult.runOutcomeBackfill.lastRunId === null
+        ? {}
+        : { afterRunId: reconcileResult.runOutcomeBackfill.lastRunId }),
+      signal: controller.signal,
+    })
+      .then((result) => {
+        if (result.backfilled > 0) {
+          info(
+            `后台已补齐旧 run 的结果摘要：${String(result.backfilled)} 条` +
+              `（${String(result.batches)} 批）`,
+          )
+        }
+        if (result.failed > 0) {
+          warn(
+            `${String(result.failed)} 条旧 run 的结果摘要仍没补上` +
+              '（它们的最后结果仍要靠日志读）',
+          )
+        }
+      })
+      .catch((err) => {
+        warn(`后台补齐旧 run 结果摘要失败：${String(err)}`)
+      })
+  }
   const triggerPendingDrainTimer = setInterval(() => {
     if (triggersClosing || triggerPendingDrainTask || !triggerPendingDrainRef) return
     const task = triggerPendingDrainRef().finally(() => {
@@ -11169,6 +11198,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     skillsMineRoot,
     asrRoot: voiceRoot,
     async close() {
+      outcomeBackfillAbort?.abort()
       triggersClosing = true
       // 先停定时任务的 croner job：它们的内部 interval 挂着会让进程退出等
       // 不到"所有定时器清空"（node:test 会报 Promise pending、CLI 停止会卡住）。
@@ -11190,6 +11220,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   顺序反过来的话，run 会在 store 已关之后继续写——写不进去，
       //   或者更糟：进程退出时留下一个"看起来在执行"的 run。
       await executor.shutdown()
+      if (outcomeBackfillTask !== null) await outcomeBackfillTask
 
       // ★ 分批第 277 批：把麦克风与两个语音引擎（流式 + 离线）一起放掉——sherpa 的识别器
       //   与它映射进来的 ONNX 权重合计两百多 MiB，不等进程退出才还：daemon 是"随时可停

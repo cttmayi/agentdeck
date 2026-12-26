@@ -111,6 +111,65 @@ describe('★★ D379：孤儿消息流', () => {
   })
 })
 
+describe('启动对账的结果摘要候选', () => {
+  test('只返回缺失、损坏或老格式的摘要；完整摘要直接跳过', async () => {
+    const d = await makeTempDir('outcome-repair')
+    const W = wsId('ws-outcome-repair')
+    try {
+      const s = await FileStore.open({ dataDir: d, fsync: false })
+      await s.insertWorkspace({
+        executeTemplate: '',
+        reviewTemplate: '',
+        chatTemplate: '',
+        defaultAgentId: null,
+        locale: 'zh',
+        id: W,
+        name: 'w',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      for (const id of ['r-complete', 'r-corrupt', 'r-legacy', 'r-missing']) {
+        await s.insertRun(makeRun({ id, workspaceId: W, agentId: 'a1', status: 'completed' }))
+      }
+      await s.insertRun(makeRun({ id: 'r-active', workspaceId: W, agentId: 'a1', status: 'running' }))
+      await s.writeRunOutcome(runId('r-complete'), {
+        finalText: '完整',
+        taskBlock: null,
+        toolCount: 2,
+        savedAt: 1,
+      })
+      await s.writeRunOutcome(runId('r-legacy'), {
+        finalText: '老格式',
+        taskBlock: null,
+        savedAt: 2,
+      } as never)
+      const runsDir = join(d, 'db', 'workspaces', String(W), 'runs')
+      await mkdir(runsDir, { recursive: true })
+      await writeFile(join(runsDir, 'r-corrupt.json'), '{', 'utf8')
+
+      assert.deepEqual(
+        (await s.listRunsNeedingOutcome(W, 10)).map((run) => run.id),
+        ['r-corrupt', 'r-legacy', 'r-missing'],
+      )
+      assert.deepEqual(
+        (await s.listRunsNeedingOutcome(W, 2)).map((run) => run.id),
+        ['r-corrupt', 'r-legacy'],
+      )
+      assert.deepEqual(
+        (await s.listRunsNeedingOutcome(W, 10, runId('r-corrupt'))).map((run) => run.id),
+        ['r-legacy', 'r-missing'],
+      )
+      assert.deepEqual(
+        (await s.listRunsNeedingOutcome(W, 10, runId('r-legacy'))).map((run) => run.id),
+        ['r-missing'],
+      )
+      await s.close()
+    } finally {
+      await cleanup(d)
+    }
+  })
+})
+
 describe('工作台结果游标', () => {
   function legacyIssue(id: string, over: Partial<Issue> = {}): Issue {
     return {

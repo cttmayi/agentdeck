@@ -17,10 +17,13 @@ import { currentLocale } from './locale.ts'
  */
 
 const QUEUE_KEY = 'agentdeck.report-queue'
-const SENT_KEY = 'agentdeck.report-sent'
+const LEGACY_SENT_KEY = 'agentdeck.report-sent'
+const WATERMARKS_KEY = 'agentdeck.report-watermarks'
 const QUEUE_LIMIT = 500
-const SENT_LIMIT = 5_000
+const STATELESS_SENT_LIMIT = 5_000
 const REPORT_BATCH_SIZE = 500
+const RECORD_ENTITY_FIELD = '_agentdeckEntity'
+const RECORD_STATE_FIELD = '_agentdeckState'
 
 export const DEFAULT_POLL_INTERVAL_MS = 60_000
 export const MIN_POLL_INTERVAL_MS = 10_000
@@ -133,9 +136,9 @@ function currentSyncScope(): string {
   return `v1:${digestText(`${getRemoteUrl()}\n${getToken()}`)}`
 }
 
-function readSentKeys(): string[] {
+function readLegacySentKeys(): string[] {
   try {
-    const raw = localStorage.getItem(SENT_KEY)
+    const raw = localStorage.getItem(LEGACY_SENT_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw) as { scope?: unknown; keys?: unknown }
     if (
@@ -151,24 +154,137 @@ function readSentKeys(): string[] {
   }
 }
 
+interface SyncLedger {
+  entities: Map<string, string>
+  statelessKeys: string[]
+}
+
+function readSyncLedger(): SyncLedger {
+  const empty: SyncLedger = { entities: new Map(), statelessKeys: [] }
+  try {
+    const raw = localStorage.getItem(WATERMARKS_KEY)
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as {
+      scope?: unknown
+      entities?: unknown
+      statelessKeys?: unknown
+    }
+    if (parsed.scope !== currentSyncScope() || !Array.isArray(parsed.entities)) return empty
+    const entities = new Map<string, string>()
+    for (const entry of parsed.entities) {
+      if (
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === 'string' &&
+        entry[0] !== '' &&
+        typeof entry[1] === 'string' &&
+        entry[1] !== ''
+      ) {
+        entities.set(entry[0], entry[1])
+      }
+    }
+    const statelessKeys = Array.isArray(parsed.statelessKeys)
+      ? parsed.statelessKeys.filter((key): key is string => typeof key === 'string' && key !== '')
+      : []
+    return { entities, statelessKeys }
+  } catch {
+    return empty
+  }
+}
+
+function writeSyncLedger(ledger: SyncLedger): void {
+  let entities = [...ledger.entities.entries()]
+  const statelessKeys = ledger.statelessKeys.slice(-STATELESS_SENT_LIMIT)
+  while (true) {
+    try {
+      localStorage.setItem(
+        WATERMARKS_KEY,
+        JSON.stringify({
+          scope: currentSyncScope(),
+          entities,
+          statelessKeys,
+        }),
+      )
+      return
+    } catch {
+      // localStorage 配额没有标准错误形状。正常情况不设固定窗口；只有确实写不下时，
+      // 才按实体最旧一半收缩，保留最近成功同步的水位，避免整个账本丢失。
+      if (entities.length <= 1) return
+      entities = entities.slice(Math.ceil(entities.length / 2))
+    }
+  }
+}
+
+function recordIdentity(record: unknown): { entity: string; state: string } | null {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return null
+  const value = record as Record<string, unknown>
+  const entity = value[RECORD_ENTITY_FIELD]
+  const state = value[RECORD_STATE_FIELD]
+  if (typeof entity !== 'string' || entity === '' || typeof state !== 'string' || state === '') {
+    return null
+  }
+  return { entity, state }
+}
+
+function rememberEntity(ledger: SyncLedger, entity: string, state: string): void {
+  ledger.entities.delete(entity)
+  ledger.entities.set(entity, state)
+}
+
+/**
+ * 旧版只有 5000 条摘要键，带不动“实体 -> 最后状态”。升级后的第一轮拿当前快照与旧键
+ * 对照：命中旧键的实体直接迁成水位，不重复发一次；旧键本身保持只读，不再继续缩短。
+ */
+function importLegacyWatermarks(ledger: SyncLedger, records: readonly unknown[]): boolean {
+  const legacy = new Set(readLegacySentKeys())
+  if (legacy.size === 0) return false
+  let changed = false
+  for (const record of records) {
+    const identity = recordIdentity(record)
+    if (identity === null || ledger.entities.has(identity.entity)) continue
+    if (!legacy.has(recordKey(record))) continue
+    rememberEntity(ledger, identity.entity, identity.state)
+    changed = true
+  }
+  return changed
+}
+
+function isRecordAlreadySynced(record: unknown, ledger: SyncLedger, legacy: Set<string>): boolean {
+  const identity = recordIdentity(record)
+  if (identity !== null) return ledger.entities.get(identity.entity) === identity.state
+  const key = recordKey(record)
+  return ledger.statelessKeys.includes(key) || legacy.has(key)
+}
+
 function rememberSent(records: readonly unknown[]): void {
+  const ledger = readSyncLedger()
   const byKey = new Map<string, string>()
-  for (const key of readSentKeys()) {
+  for (const key of ledger.statelessKeys) {
     if (byKey.has(key)) byKey.delete(key)
     byKey.set(key, key)
   }
   for (const record of records) {
-    const key = recordKey(record)
-    if (byKey.has(key)) byKey.delete(key)
-    byKey.set(key, key)
+    const identity = recordIdentity(record)
+    if (identity !== null) {
+      rememberEntity(ledger, identity.entity, identity.state)
+    } else {
+      const key = recordKey(record)
+      if (byKey.has(key)) byKey.delete(key)
+      byKey.set(key, key)
+    }
   }
-  localStorage.setItem(
-    SENT_KEY,
-    JSON.stringify({
-      scope: currentSyncScope(),
-      keys: [...byKey.values()].slice(-SENT_LIMIT),
-    }),
-  )
+  ledger.statelessKeys = [...byKey.values()].slice(-STATELESS_SENT_LIMIT)
+  writeSyncLedger(ledger)
+}
+
+function withoutSyncWatermarks(record: unknown): unknown {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return record
+  const value = record as Record<string, unknown>
+  if (!(RECORD_ENTITY_FIELD in value) && !(RECORD_STATE_FIELD in value)) return record
+  const outgoing = { ...value }
+  delete outgoing[RECORD_ENTITY_FIELD]
+  delete outgoing[RECORD_STATE_FIELD]
+  return outgoing
 }
 
 export function enqueue(records: unknown[]): number {
@@ -193,18 +309,28 @@ export function collectRecords(
   runs: Array<{ runId: string; status: string; queuedAt?: number }>,
 ): Array<Record<string, unknown>> {
   return [
-    ...runs.map((r) => ({
-      kind: 'run',
-      digest: `djb2:${digestText(`${r.runId}:${r.status}`)}`,
-      conclusion: r.status,
-      occurredAt: new Date(r.queuedAt ?? Date.now()).toISOString(),
-    })),
-    ...issues.map((i) => ({
-      kind: 'action',
-      digest: `djb2:${digestText(`${i.id}:${i.status}`)}`,
-      actionType: `issue.${i.status}`,
-      occurredAt: new Date(i.updatedAt ?? Date.now()).toISOString(),
-    })),
+    ...runs.map((r) => {
+      const digest = `djb2:${digestText(`${r.runId}:${r.status}`)}`
+      return {
+        kind: 'run',
+        digest,
+        conclusion: r.status,
+        occurredAt: new Date(r.queuedAt ?? Date.now()).toISOString(),
+        [RECORD_ENTITY_FIELD]: `run:${digestText(r.runId)}`,
+        [RECORD_STATE_FIELD]: digest,
+      }
+    }),
+    ...issues.map((i) => {
+      const digest = `djb2:${digestText(`${i.id}:${i.status}`)}`
+      return {
+        kind: 'action',
+        digest,
+        actionType: `issue.${i.status}`,
+        occurredAt: new Date(i.updatedAt ?? Date.now()).toISOString(),
+        [RECORD_ENTITY_FIELD]: `issue:${digestText(i.id)}`,
+        [RECORD_STATE_FIELD]: digest,
+      }
+    }),
   ]
 }
 
@@ -252,16 +378,17 @@ export async function runSyncCycle(options: {
   const settings = readSyncSettings(options.settings)
 
   if (settings.reportingEnabled) {
-    const sent = new Set(readSentKeys())
-    const pending = uniqueRecords([...readQueue(), ...(options.records ?? [])]).filter(
-      (record) => !sent.has(recordKey(record)),
-    )
+    const ledger = readSyncLedger()
+    const allRecords = uniqueRecords([...readQueue(), ...(options.records ?? [])])
+    if (importLegacyWatermarks(ledger, allRecords)) writeSyncLedger(ledger)
+    const legacy = new Set(readLegacySentKeys())
+    const pending = allRecords.filter((record) => !isRecordAlreadySynced(record, ledger, legacy))
     let nextIndex = 0
     let reported = 0
     try {
       while (nextIndex < pending.length) {
         const batch = pending.slice(nextIndex, nextIndex + REPORT_BATCH_SIZE)
-        await remote.ingestRecords(batch)
+        await remote.ingestRecords(batch.map(withoutSyncWatermarks))
         rememberSent(batch)
         reported += batch.length
         nextIndex += batch.length

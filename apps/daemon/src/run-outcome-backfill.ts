@@ -19,7 +19,9 @@
  *   ① **只补缺字段**：已有摘要保留原值，只给老摘要补上后加的 `toolCount`；
  *   ② **不覆盖正文、不猜正文**：日志已被清理时不伪造回复；已有摘要只补工具次数 0，
  *      与删除日志后的回看结果一致；
- *   ③ **便宜**：判据是内存里过一遍 run 列表 + 每条一次 stat；补完就永久 no-op。
+ *   ③ **便宜**：候选查询只挑真正缺摘要（或缺后加的 `toolCount`）的 run；补完就
+ *      永久 no-op。存储适配器分别用联表查询和摘要目录索引，不再把全部 run 拉出来
+ *      逐条读一遍。
  */
 
 import type { Store } from '@agentdeck/domain'
@@ -34,35 +36,57 @@ export type BackfillResult = {
   backfilled: number
   /** 想补但没补上的条数（消息流读不出来）。 */
   failed: number
-  /** 还有多少条留着下一轮（超过 `BATCH_LIMIT` 时）。 */
+  /** 是否还有下一批：1 表示游标之后仍有候选，0 表示已扫完。 */
   remaining: number
+  /** 本批实际处理到的最后一条候选；失败候选也会推进到这里，避免永久堵住队列。 */
+  lastRunId: RunId | null
+}
+
+export type DrainRunOutcomeBackfillResult = {
+  backfilled: number
+  failed: number
+  batches: number
+}
+
+export type DrainRunOutcomeBackfillOptions = {
+  limit?: number
+  now?: () => number
+  afterRunId?: RunId
+  signal?: AbortSignal
+  yieldBetweenBatches?: () => Promise<void>
 }
 
 export async function backfillRunOutcomes(
   store: Store,
   workspaceId: WorkspaceId,
-  opts: { limit?: number; now?: () => number } = {},
+  opts: {
+    limit?: number
+    now?: () => number
+    afterRunId?: RunId
+    signal?: AbortSignal
+  } = {},
 ): Promise<BackfillResult> {
-  const limit = opts.limit ?? BATCH_LIMIT
+  const requestedLimit = opts.limit ?? BATCH_LIMIT
+  const limit = Number.isFinite(requestedLimit) ? Math.max(0, Math.floor(requestedLimit)) : 0
+  if (limit === 0) return { backfilled: 0, failed: 0, remaining: 0, lastRunId: null }
   const now = opts.now ?? Date.now
-  // 全量 run（列表接口是分页的，这里要的就是"所有还缺摘要的"）
-  const page = await store.listRuns({ workspaceId, limit: 100_000 })
+  // 多取一条只为判断"是否还有下一批"，不把整库 run 连同正文搬进内存。
+  const candidates = await store.listRunsNeedingOutcome(workspaceId, limit + 1, opts.afterRunId)
+  const batch = candidates.slice(0, limit)
   let backfilled = 0
   let failed = 0
-  let examined = 0
-  let remaining = 0
-  for (const run of page.items) {
-    if (examined >= limit) {
-      remaining += 1
-      continue
-    }
+  let processed = 0
+  let lastRunId: RunId | null = null
+  for (const run of batch) {
+    if (opts.signal?.aborted) break
+    lastRunId = run.id
+    processed += 1
     /*
      * ⚠️ 判"有没有摘要"要看 store 怎么说，而不是自己拼路径：写/读两边必须同一个来源，
      *   否则"看起来缺"与"其实有"会在这里分叉（文件适配器一条路径、sqlite 一张表）。
      */
     const existing = await store.readRunOutcome(run.id).catch(() => null)
     if (existing !== null && typeof existing.toolCount === 'number') continue
-    examined += 1
     let messages
     try {
       messages = await store.listRunMessages(run.id)
@@ -98,5 +122,59 @@ export async function backfillRunOutcomes(
       failed += 1
     }
   }
-  return { backfilled, failed, remaining }
+  return {
+    backfilled,
+    failed,
+    remaining: processed < candidates.length ? 1 : 0,
+    lastRunId,
+  }
+}
+
+/**
+ * 持续按游标扫完当前工作区的候选。
+ *
+ * 启动对账先同步处理一批，让最常见的库不增加启动等待；超过一批时由 daemon 在后台
+ * 调用这里。批次之间让出事件循环，避免一次大迁移把 HTTP/SSE 卡住；收到关闭信号时
+ * 在当前候选处理完后停下。游标只覆盖本轮启动；消息流缺失的失败候选仍会被越过，
+ * 下次启动会从头发重新尝试一遍（日志可能已从备份恢复）。
+ */
+export async function drainRunOutcomeBackfill(
+  store: Store,
+  workspaceId: WorkspaceId,
+  opts: DrainRunOutcomeBackfillOptions = {},
+): Promise<DrainRunOutcomeBackfillResult> {
+  let afterRunId = opts.afterRunId
+  let backfilled = 0
+  let failed = 0
+  let batches = 0
+  const yieldBetweenBatches =
+    opts.yieldBetweenBatches ??
+    (() => new Promise<void>((resolve) => setImmediate(resolve)))
+
+  while (!isAborted(opts.signal)) {
+    const result = await backfillRunOutcomes(store, workspaceId, {
+      ...(opts.limit === undefined ? {} : { limit: opts.limit }),
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+      ...(afterRunId === undefined ? {} : { afterRunId }),
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    })
+    batches += 1
+    backfilled += result.backfilled
+    failed += result.failed
+    if (result.lastRunId === null || result.remaining === 0) break
+    if (lastRunIdUnchanged(afterRunId, result.lastRunId)) break
+    afterRunId = result.lastRunId
+    if (isAborted(opts.signal)) break
+    await yieldBetweenBatches()
+  }
+
+  return { backfilled, failed, batches }
+}
+
+function lastRunIdUnchanged(afterRunId: RunId | undefined, lastRunId: RunId): boolean {
+  return afterRunId !== undefined && String(afterRunId) === String(lastRunId)
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
 }
