@@ -103,9 +103,10 @@ export const skillsText = {
   },
   'skills.notSignedIn': { zh: '还没有登录远端账号。', en: 'You are not signed in to the remote account yet.' },
   'skills.notSignedInHint': {
-    zh: '目录是公开的，但登录后才会用你的账号去取。可以在顶栏的「远端」里登录；或者直接用「从路径 / GitHub 安装」。',
-    en: 'The catalog is public, but it is fetched with your account only once you sign in. Sign in under "Remote" in the top bar; or just use "Install from a path / GitHub".',
+    zh: '目录是公开的，但登录后才会用你的账号去取。登录完成后会自动回到这里并重新加载；也可以直接用「从路径 / GitHub 安装」。',
+    en: 'The catalog is public, but it is fetched with your account only once you sign in. You will return here and reload automatically after signing in; or just use "Install from a path / GitHub".',
   },
+  'skills.goSignIn': { zh: '去登录', en: 'Sign in' },
   /**
    * ★★ D460：那颗「刷新」是安装清单**唯一**的重取入口（进页取一次，切页签不取）。
    * ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……这些说明文字"）：

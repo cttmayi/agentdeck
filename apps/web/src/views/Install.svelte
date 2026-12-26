@@ -7,6 +7,8 @@
     skills,
   } from '../lib/stores.ts'
   import { go, showToast } from '../lib/view.ts'
+  import { takeFocusIntent } from '../lib/focus-intent.ts'
+  import { setSignInReturn } from '../lib/sign-in-return.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
   import { isLoggedIn } from '../lib/remote.ts'
@@ -117,6 +119,11 @@
     result = null
     note = []
     agentInstallNote = ''
+  }
+
+  function goSignIn(): void {
+    setSignInReturn('install-remote')
+    go('settings')
   }
 
   function goLinkTab(): void {
@@ -500,6 +507,11 @@
   $: agentList = (skillList?.entries ?? []).filter((e) => e.kind === 'agent')
 
   onMount(() => {
+    const returnTarget = takeFocusIntent('install')
+    if (returnTarget === 'remote') {
+      kindTab = 'skills'
+      tab = 'remote'
+    }
     // ★ 进页取一次清单（daemon 侧有进程内缓存；切页签不再取，表头「刷新」是唯一重取入口）
     void loadSkillListOnce()
     // ★ 已安装状态按 $skills / $agents 判：这两个 store 由技能页 / 智能体页负责拉，
@@ -507,7 +519,7 @@
     void loadSkills()
     void loadAgents()
     // ★ 远端目录页签：进页顺手拉一次（远端可能没起、或者刚登录，看到的应当是当下状态）
-    if (!isLoggedIn() || $remoteCatalog === null) void refreshRemote()
+    if (returnTarget !== 'remote' && (!isLoggedIn() || $remoteCatalog === null)) void refreshRemote()
   })
 </script>
 
@@ -656,11 +668,18 @@
               >{$t('common.retry')}</button>
             </div>
           {:else if !isLoggedIn()}
-            <div class="notice warn">
-              {$t('skills.notSignedIn')}
-              <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-                {$t('skills.notSignedInHint')}
-              </p>
+            <div class="notice warn empty-recovery" data-install-sign-in>
+              <div>
+                {$t('skills.notSignedIn')}
+                <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
+                  {$t('skills.notSignedInHint')}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                onclick={goSignIn}
+              >{$t('skills.goSignIn')}</button>
             </div>
           {/if}
 

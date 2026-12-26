@@ -34,6 +34,12 @@ describe('一次性意图：读一次就清', () => {
     assert.equal(takeFocusIntent('triggers'), 'T1')
   })
 
+  test('安装页回来的远端目录意图也只消费一次', () => {
+    setFocusIntent('install', 'remote')
+    assert.equal(takeFocusIntent('install'), 'remote')
+    assert.equal(takeFocusIntent('install'), null)
+  })
+
   test('再写一次覆盖旧的（一格就是一份意图，人一次只从一处跳过来）', () => {
     setFocusIntent('agents', 'A1')
     setFocusIntent('skills', 'S1')

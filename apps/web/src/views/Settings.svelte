@@ -9,7 +9,7 @@
    * ⚠️ 远端能力区保持原来的容错：远端挂了只让那一段显示提示，成本与审计
    *    导出照常工作。
    */
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
   import {
     doLogin,
@@ -25,7 +25,13 @@
   import { identity, syncStatus } from '../lib/stores.ts'
   import { readSyncSettings, writeReportingEnabled } from '../lib/sync.ts'
   import { remote } from '../lib/remote.ts'
-  import { showToast } from '../lib/view.ts'
+  import { go, showToast } from '../lib/view.ts'
+  import { setFocusIntent } from '../lib/focus-intent.ts'
+  import {
+    clearSignInReturn,
+    peekSignInReturn,
+    takeSignInReturn,
+  } from '../lib/sign-in-return.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { LOCALES, LOCALE_LABEL, isLocale, type Locale, type WebTextId } from '@agentdeck/i18n'
   import { locale, setLocale, t, tx } from '../lib/i18n.ts'
@@ -99,15 +105,27 @@
    * 界面自己不猜大小：**压完必须重新拉一次**（写动作成功后界面要跟着数据走）。
    */
   let logStorage: LogStorage | null = null
+  let logStorageLoading = true
+  let logStorageError = ''
+  let storageActionError: { action: 'compact' | 'prune'; message: string } | null = null
   let compacting = false
   let pruningStreams = false
 
+  function errorText(err: unknown): string {
+    return err instanceof Error ? err.message : String(err)
+  }
+
   async function loadLogStorage(): Promise<void> {
+    logStorageLoading = true
+    logStorageError = ''
+    storageActionError = null
     try {
       logStorage = await loadMaintenanceStorage()
-    } catch {
-      // 拿不到就不显示这一行（不打扰：成本与审计导出照常）
+    } catch (err) {
       logStorage = null
+      logStorageError = errorText(err)
+    } finally {
+      logStorageLoading = false
     }
   }
 
@@ -120,6 +138,7 @@
    */
   async function pruneStreams(): Promise<void> {
     pruningStreams = true
+    storageActionError = null
     try {
       const result = await pruneOrphanStreams()
       if (!result.ok) throw new Error(result.error)
@@ -134,7 +153,7 @@
             })
       showToast(result.warning === null ? message : `${message}；${result.warning}`)
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
+      storageActionError = { action: 'prune', message: errorText(err) }
     } finally {
       pruningStreams = false
     }
@@ -142,6 +161,7 @@
 
   async function compactLogs(): Promise<void> {
     compacting = true
+    storageActionError = null
     try {
       const result = await compactLogStorage()
       if (!result.ok) throw new Error(result.error)
@@ -153,7 +173,7 @@
           : tx('settings.compacted', { size: humanSize(out.freed) })
       showToast(result.warning === null ? message : `${message}；${result.warning}`)
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
+      storageActionError = { action: 'compact', message: errorText(err) }
     } finally {
       compacting = false
     }
@@ -172,19 +192,27 @@
    * ★ 被拒的那些（服务端每道闸都可能拒）连原因一起显示，不静默吞。
    */
   let orphanScan: WorkDirOrphanScan | null = null
+  let orphanScanLoading = true
+  let orphanScanError = ''
   let orphanPicked: string[] = []
   let orphanRefused: Array<{ name: string; why: string }> = []
+  let orphanActionError = ''
   let cleaningWorkdirs = false
 
   async function loadOrphans(): Promise<void> {
+    orphanScanLoading = true
+    orphanScanError = ''
+    orphanActionError = ''
     try {
       orphanScan = await loadWorkDirOrphans()
       // 已经不在清单里的勾选要丢掉，否则删完之后旧的勾还挂着
       const names = new Set(orphanScan.items.map((i) => i.name))
       orphanPicked = orphanPicked.filter((n) => names.has(n))
-    } catch {
-      // 拿不到就不显示这一张（与日志占用同一个容错口径：不打扰别的设置）
+    } catch (err) {
       orphanScan = null
+      orphanScanError = errorText(err)
+    } finally {
+      orphanScanLoading = false
     }
   }
 
@@ -217,6 +245,7 @@
     if (!ok) return
     cleaningWorkdirs = true
     orphanRefused = []
+    orphanActionError = ''
     try {
       const result = await deleteWorkDirOrphans(orphanPicked)
       if (!result.ok) throw new Error(result.error)
@@ -240,7 +269,7 @@
       if (result.warning !== null) messages.push(result.warning)
       if (messages.length > 0) showToast(messages.join('；'))
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err))
+      orphanActionError = errorText(err)
     } finally {
       cleaningWorkdirs = false
     }
@@ -280,11 +309,19 @@
   }
 
   onMount(async () => {
+    if (peekSignInReturn() === 'install-remote') {
+      requestAnimationFrame(() => {
+        document.querySelector('[data-set-remote]')?.scrollIntoView({ block: 'start' })
+        document.querySelector<HTMLInputElement>('#set-email')?.focus()
+      })
+    }
     await loadLogStorage()
     await loadOrphans()
     await refreshRemote()
     await loadReporting()
   })
+
+  onDestroy(() => clearSignInReturn())
 
   async function submitLogin(register: boolean): Promise<void> {
     try {
@@ -294,6 +331,11 @@
       showToast(register ? tx('settings.registeredAndSignedIn') : tx('settings.signedIn'))
       // 刚登录：上报开关那一格的值只有现在才读得到
       await loadReporting()
+      const returnTo = takeSignInReturn()
+      if (returnTo === 'install-remote') {
+        setFocusIntent('install', 'remote')
+        go('install')
+      }
     } catch (err) {
       remoteError.set(err instanceof Error ? err.message : String(err))
     }
@@ -597,6 +639,39 @@
           >
         </div>
       {/if}
+      {#if storageActionError}
+        <div class="notice bad empty-recovery" data-set-storage-action-error role="alert">
+          <span>
+            {$t(
+              storageActionError.action === 'compact'
+                ? 'settings.compactFailed'
+                : 'settings.pruneFailed',
+              { error: storageActionError.message },
+            )}
+          </span>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={compacting || pruningStreams}
+            onclick={() => {
+              if (storageActionError?.action === 'compact') void compactLogs()
+              else if (storageActionError?.action === 'prune') void pruneStreams()
+            }}
+          >{$t('common.tryAgain')}</button>
+        </div>
+      {/if}
+    {:else if logStorageError}
+      <div class="notice bad empty-recovery" data-set-storage-error role="alert">
+        <span>{$t('settings.logStorageLoadFailed', { error: logStorageError })}</span>
+        <button
+          type="button"
+          class="btn btn--secondary btn--sm"
+          disabled={logStorageLoading}
+          onclick={() => void loadLogStorage()}
+        >{$t('common.retry')}</button>
+      </div>
+    {:else if logStorageLoading}
+      <div class="skeleton" data-set-storage-loading></div>
     {/if}
 
     <!-- 审计导出是**下载**，不是页面内渲染——用链接让浏览器走原生下载语义 -->
@@ -620,8 +695,18 @@
       <h2>{$t('settings.workdirHeading')}</h2>
     </header>
     <div class="main-panel-body">
-      {#if !orphanScan}
-        <div class="skeleton"></div>
+      {#if orphanScanError}
+        <div class="notice bad empty-recovery" data-workdir-error role="alert">
+          <span>{$t('settings.workdirLoadFailed', { error: orphanScanError })}</span>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            disabled={orphanScanLoading}
+            onclick={() => void loadOrphans()}
+          >{$t('common.retry')}</button>
+        </div>
+      {:else if !orphanScan}
+        <div class="skeleton" data-workdir-loading></div>
       {:else if orphanScan.items.length === 0}
         <p class="hint" data-workdir-none>{$t('settings.workdirNone')}</p>
       {:else}
@@ -675,6 +760,17 @@
             >{cleaningWorkdirs ? $t('settings.compacting') : $t('settings.workdirClean')}</button
           >
         </div>
+        {#if orphanActionError}
+          <div class="notice bad empty-recovery" data-workdir-action-error role="alert">
+            <span>{$t('settings.workdirCleanFailed', { error: orphanActionError })}</span>
+            <button
+              type="button"
+              class="btn btn--secondary btn--sm"
+              disabled={cleaningWorkdirs || orphanPicked.length === 0}
+              onclick={() => void cleanOrphans()}
+            >{$t('common.tryAgain')}</button>
+          </div>
+        {/if}
         {#if orphanRefused.length > 0}
           {#each orphanRefused as r (r.name)}
             <p class="hint bad">{$t('settings.workdirRefused', { name: r.name, why: r.why })}</p>

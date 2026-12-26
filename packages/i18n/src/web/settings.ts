@@ -194,6 +194,10 @@ export const settingsText = {
    * **删了不影响功能**）。界面把两个数分开报，人才知道"哪一边可以删"。
    */
   'settings.logUsage': { zh: '数据 {data} · 日志 {logs}', en: 'Data {data} · logs {logs}' },
+  'settings.logStorageLoadFailed': {
+    zh: '日志与存储信息加载失败：{error}',
+    en: 'Could not load log and storage details: {error}',
+  },
   'settings.compactLogs': { zh: '压缩', en: 'Compact' },
   'settings.compacting': { zh: '压缩中…', en: 'Compacting…' },
   'settings.compactHint': {
@@ -202,6 +206,7 @@ export const settingsText = {
   },
   'settings.compacted': { zh: '已压缩，省下 {size}', en: 'Compacted — freed {size}' },
   'settings.compactNothing': { zh: '没有需要压缩的日志', en: 'Nothing to compact' },
+  'settings.compactFailed': { zh: '压缩日志失败：{error}', en: 'Could not compact logs: {error}' },
   /*
    * ★ D379：**孤儿消息流**（`logs/…/runs/*.jsonl` 里 run 记录已经不在的那些）。
    * 一句话说清"多少、多大"，按钮说清"删什么"——删的只是那一轮的流水，记录还在。
@@ -224,6 +229,10 @@ export const settingsText = {
     zh: '没有没人认领的消息流',
     en: 'No orphaned message streams',
   },
+  'settings.pruneFailed': {
+    zh: '清理消息流失败：{error}',
+    en: 'Could not clean up message streams: {error}',
+  },
   /*
    * ★ D373：孤儿工作目录清理。
    *
@@ -233,6 +242,10 @@ export const settingsText = {
    * ⚠️ 不写解释段落（使用者口径）：清单本身 + 一句"这些目录的对话已删"就够了。
    */
   'settings.workdirHeading': { zh: '工作目录', en: 'Work directories' },
+  'settings.workdirLoadFailed': {
+    zh: '工作目录加载失败：{error}',
+    en: 'Could not load work directories: {error}',
+  },
   'settings.workdirOrphans': {
     zh: '对应记录已删、目录还在：{count} 个 · {size}',
     en: 'Records gone, directories still here: {count} · {size}',
@@ -248,6 +261,10 @@ export const settingsText = {
     en: 'Delete these {count} directories ({size})? The files inside will be gone for good.',
   },
   'settings.workdirCleaned': { zh: '已删 {count} 个目录，腾出 {size}', en: 'Deleted {count} directories — freed {size}' },
+  'settings.workdirCleanFailed': {
+    zh: '删除目录失败：{error}',
+    en: 'Could not delete directories: {error}',
+  },
   'settings.workdirRefused': { zh: '{name}：{why}', en: '{name}: {why}' },
   'settings.workdirHint': {
     zh: '这些目录的对话或任务已经删了，平台不会再用到它们。删除前请确认里面没有要留的产出。',

@@ -43,6 +43,7 @@ export const commonText = {
   'common.creating': { zh: '创建中…', en: 'Creating…' },
   'common.refresh': { zh: '刷新', en: 'Refresh' },
   'common.retry': { zh: '重新加载', en: 'Reload' },
+  'common.tryAgain': { zh: '重试', en: 'Try again' },
   'common.clearFilter': { zh: '清除搜索', en: 'Clear search' },
   'common.uninstall': { zh: '卸载', en: 'Uninstall' },
   'common.uninstalling': { zh: '卸载中…', en: 'Uninstalling…' },
