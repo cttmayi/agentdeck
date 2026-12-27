@@ -65,6 +65,7 @@ async function collectTestFiles(dir: string, out: string[] = []): Promise<string
     if (
       entry.name === 'node_modules' ||
       entry.name === '.git' ||
+      entry.name === '.cache' ||
       entry.name === 'ref' ||
       entry.name === 'data'
     )
