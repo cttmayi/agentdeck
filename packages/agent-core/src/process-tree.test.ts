@@ -237,4 +237,33 @@ describe('★★ D120：U+2028/U+2029 不许被当成换行（真机 9 条 run �
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  test('★★ 32MB 单帧必须在几秒内切出来（旧实现是 O(n²)，60MB 要 48s）', async () => {
+    const dir = await makeTempDir()
+    try {
+      const lines: string[] = []
+      const bytes = 32 * 1024 * 1024
+      const script =
+        'const pad = "x".repeat(Number(process.env.BYTES));' +
+        'process.stdout.write(JSON.stringify({ id: 2, result: { text: pad } }) + "\\n")'
+      const startedAt = Date.now()
+      const handle = spawnProcessTree({
+        command: process.execPath,
+        args: ['-e', script],
+        cwd: dir,
+        env: { ...process.env, BYTES: String(bytes) },
+        onStdoutLine: (line) => lines.push(line),
+      })
+      await handle.exited
+      const elapsedMs = Date.now() - startedAt
+      assert.equal(lines.length, 1, '整帧应是一行')
+      assert.equal((JSON.parse(lines[0]!) as { result: { text: string } }).result.text.length, bytes)
+      assert.ok(
+        elapsedMs < 8000,
+        `32MB 单帧切行耗时 ${elapsedMs}ms：>=8s 说明又退回了逐块扫描整行（O(n²)）`,
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -128,25 +128,33 @@ function pipeLines(stream: Readable, onLine: (line: string) => void): void {
   // 按字符串收（不是按 Buffer）：多字节字符正好卡在块边界时，`setEncoding` 的
   // StringDecoder 会把它补齐；自己 `toString()` 会把一个 UTF-8 字符劈成两半。
   stream.setEncoding('utf8')
-  let pending = ''
+  // ★ 不能把整行累积成一个字符串再每次 `indexOf('\n')`：大帧（codex 的
+  //   `thread/resume` 会把整段会话历史带回来，实测 273MB rollout）每来 64KB
+  //   就从头扫一遍已收内容，是 O(n²)，60MB 单帧光切行就要 ~48s，直接撞上
+  //   60s RPC 超时，超时杀掉进程后又只留下半截帧（表现为一条"帧不可解析"）。
+  //   改为只扫新 chunk、把片段留给行结束时一次 join。
+  let parts: string[] = []
+  const emit = (tail: string): void => {
+    if (tail !== '') parts.push(tail)
+    const line = parts.length === 1 ? parts[0]! : parts.join('')
+    parts = []
+    onLine(line.endsWith('\r') ? line.slice(0, -1) : line)
+  }
   stream.on('data', (chunk: string) => {
-    pending += chunk
-    let index = pending.indexOf('\n')
+    let start = 0
+    let index = chunk.indexOf('\n')
     while (index >= 0) {
-      let line = pending.slice(0, index)
-      pending = pending.slice(index + 1)
-      if (line.endsWith('\r')) line = line.slice(0, -1)
-      onLine(line)
-      index = pending.indexOf('\n')
+      emit(chunk.slice(start, index))
+      start = index + 1
+      index = chunk.indexOf('\n', start)
     }
+    if (start < chunk.length) parts.push(chunk.slice(start))
   })
   // 没有换行符收尾的最后一行也要吐出来——`readline` 也是这么做的，
   // 少了它，"CLI 只写了半行就退出"时那一行会静默消失（日志尾行丢失）。
   stream.on('end', () => {
-    if (pending === '') return
-    const line = pending.endsWith('\r') ? pending.slice(0, -1) : pending
-    pending = ''
-    onLine(line)
+    if (parts.length === 0) return
+    emit('')
   })
 }
 
