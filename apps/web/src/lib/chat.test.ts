@@ -7,6 +7,7 @@ import {
   chatFilesState,
   canChatAgent,
   conversationListStatus,
+  earlierChatCursor,
   executorChoices,
   hasEarlierChatTurns,
   isTurnRunning,
@@ -152,6 +153,13 @@ describe('聊天的纯逻辑', () => {
     assert.equal(hasEarlierChatTurns(242, 242, true), false)
     assert.equal(hasEarlierChatTurns(10, undefined, true), true)
     assert.equal(hasEarlierChatTurns(10, undefined, undefined), false)
+  })
+
+  test('最新回复锚点不会成为向前翻页游标，也不会因刷新丢掉已展开的游标', () => {
+    assert.equal(earlierChatCursor([{ seq: 8 }, { seq: 41 }], true, 41), 41)
+    assert.equal(earlierChatCursor([{ seq: 8 }, { seq: 41 }], true, 41, 11), 11)
+    assert.equal(earlierChatCursor([{ seq: 1 }], true, undefined), 1)
+    assert.equal(earlierChatCursor([{ seq: 8 }], false, 41, 11), null)
   })
 
 })

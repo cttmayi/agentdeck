@@ -33,8 +33,13 @@
   import ChatWorkflowCandidates from '../components/ChatWorkflowCandidates.svelte'
   import ChatSkillCandidates from '../components/ChatSkillCandidates.svelte'
   import ChatTriggerCandidates from '../components/ChatTriggerCandidates.svelte'
+  import ChatTeamProposal from '../components/ChatTeamProposal.svelte'
+  import ChatTeamChange from '../components/ChatTeamChange.svelte'
+  import ChatTeamMessage from '../components/ChatTeamMessage.svelte'
+  import ChatTeamRail from '../components/ChatTeamRail.svelte'
   import AttachmentChips from '../components/AttachmentChips.svelte'
   import {
+    ApiError,
     readApi,
     scanSkillCandidates,
     type Agent,
@@ -42,6 +47,8 @@
     type ChatTurnView,
     type Conversation,
     type SkillCandidate,
+    type SystemChatTurnView,
+    type TeamChatTurnView,
     type WorkDirFile,
   } from '../lib/api.ts'
   import { t, tx } from '../lib/i18n.ts'
@@ -103,6 +110,29 @@
   } from '../lib/memory.ts'
   import { attachConversation, type ConversationAttachmentInput } from '../lib/chat-actions.ts'
   import { openFileByPlan, revealPath } from '../lib/file-actions.ts'
+  import {
+    approveTeamChange,
+    cancelTeam,
+    confirmTeam,
+    confirmTeamMessageUndelivered,
+    declineTeamChange,
+    endTeam,
+    fetchConversationTeams,
+    fetchTeam,
+    fetchTeamWorktreeReadiness,
+    latestEndedTeamState,
+    makeTeamProposalReadOnly,
+    pendingTeamChange,
+    pendingTeamState,
+    teamGroupStats,
+    teamLeadReplyNeedsBinding,
+    teamNeedsPolling,
+    teamNeedsWorkspaceRecovery,
+    teamPendingTaskCount,
+    teamProposalDecisionSignature,
+    visibleTeamState,
+    type TeamState,
+  } from '../lib/team.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
     activeConversationId,
@@ -241,12 +271,580 @@
     if (!active) return
     void refreshConversationList()
     void markActiveConversationSeen()
+    if (teamConversationId !== '') void refreshTeams(teamConversationId)
   }
 
   function onChatVisibilityChange(): void {
     if (!active || document.visibilityState !== 'visible') return
     void refreshConversationList()
     void markActiveConversationSeen()
+    if (teamConversationId !== '') void refreshTeams(teamConversationId)
+  }
+
+  function clearTeamPolling(): void {
+    if (teamPollTimer !== null) {
+      clearTimeout(teamPollTimer)
+      teamPollTimer = null
+    }
+  }
+
+  function isTeamTurn(turn: ChatTurnView): turn is TeamChatTurnView {
+    return turn.origin?.kind === 'team'
+  }
+
+  function isSystemTurn(turn: ChatTurnView): turn is SystemChatTurnView {
+    return turn.origin?.kind === 'system'
+  }
+
+  function isLeadTeamReply(turn: ChatTurnView): turn is TeamChatTurnView {
+    return isTeamTurn(turn) && turn.origin.recipient.kind === 'lead' && turn.runId !== null
+  }
+
+  interface ChatRenderRow {
+    key: string
+    team: boolean
+    turns: ChatTurnView[]
+  }
+
+  function buildChatRenderRows(turns: ChatTurnView[]): ChatRenderRow[] {
+    const rows: ChatRenderRow[] = []
+    for (let index = 0; index < turns.length; index += 1) {
+      const turn = turns[index]!
+      if (!isTeamTurn(turn)) {
+        rows.push({ key: turn.id, team: false, turns: [turn] })
+        continue
+      }
+      const grouped = [turn]
+      let cursor = index + 1
+      while (cursor < turns.length) {
+        const candidate = turns[cursor]!
+        if (!isTeamTurn(candidate) || candidate.origin.teamId !== turn.origin.teamId) break
+        grouped.push(candidate)
+        cursor += 1
+      }
+      rows.push({ key: `team-process:${turn.id}`, team: true, turns: grouped })
+      index = cursor - 1
+    }
+    return rows
+  }
+
+  function scheduleTeamPolling(): void {
+    if (!teamSupported || !active || chatPageDestroyed || teamPollTimer !== null || teamRequestInFlight) return
+    if (teamConversationId === '' || !teamNeedsPolling(teamStates)) return
+    teamPollTimer = setTimeout(() => {
+      teamPollTimer = null
+      void refreshTeams(teamConversationId)
+    }, 2000)
+  }
+
+  function syncTeamConversation(conversationId: string): void {
+    if (conversationId === teamConversationId) return
+    teamConversationId = conversationId
+    railModeTeamId = ''
+    railMode = 'files'
+    collaborationRailOpen = false
+    teamLoadedConversation = ''
+    teamStates = []
+    teamLoadError = ''
+    teamActionBusyId = ''
+    teamActionKind = ''
+    teamDeliveryBusyId = ''
+    teamErrors = {}
+    teamWorktreeIssues = {}
+    teamReadOnlyReviews = {}
+    teamWorktreePreflightKeys = {}
+    teamChangeBusyId = ''
+    teamChangeAction = ''
+    teamChangeErrors = {}
+    teamEndingId = ''
+    teamRelaunchBusyId = ''
+    viewedEndedTeamId = ''
+    teamRequestConversation = ''
+    teamRequestInFlight = false
+    teamChatRefreshQueuedFor = ''
+    teamRequestSeq += 1
+    clearTeamPolling()
+  }
+
+  function teamStateSignature(states: TeamState[]): string {
+    return states
+      .map((state) => `${state.id}:${state.revision}:${state.team?.status ?? state.proposal.status}`)
+      .sort()
+      .join('|')
+  }
+
+  async function refreshTeamTimeline(conversationId: string): Promise<void> {
+    if (conversationId === '' || conversationId !== teamConversationId || !active) return
+    if (teamChatRefreshRunning) {
+      teamChatRefreshQueuedFor = conversationId
+      return
+    }
+    teamChatRefreshRunning = true
+    try {
+      await refreshConversation(conversationId)
+    } finally {
+      teamChatRefreshRunning = false
+      const queued = teamChatRefreshQueuedFor
+      teamChatRefreshQueuedFor = ''
+      if (queued !== '' && queued === teamConversationId && active) {
+        void refreshTeamTimeline(queued)
+      }
+    }
+  }
+
+  function replaceTeamState(updated: TeamState): void {
+    teamRequestSeq += 1
+    teamRequestConversation = ''
+    teamRequestInFlight = false
+    clearTeamPolling()
+    const existing = teamStates.some((state) => state.id === updated.id)
+    teamStates = existing
+      ? teamStates.map((state) => (state.id === updated.id ? updated : state))
+      : [...teamStates, updated]
+    teamLoadedConversation = teamConversationId
+    scheduleTeamPolling()
+  }
+
+  async function refreshTeams(conversationId = teamConversationId): Promise<void> {
+    if (!teamSupported) {
+      teamStates = []
+      teamLoadError = ''
+      teamLoadedConversation = conversationId
+      return
+    }
+    if (
+      conversationId === '' ||
+      conversationId !== teamConversationId ||
+      !active ||
+      chatPageDestroyed ||
+      (teamRequestInFlight && teamRequestConversation === conversationId)
+    ) {
+      return
+    }
+    const seq = ++teamRequestSeq
+    teamRequestConversation = conversationId
+    teamRequestInFlight = true
+    try {
+      const previousSignature = teamStateSignature(teamStates)
+      const next = await fetchConversationTeams(conversationId)
+      if (
+        seq !== teamRequestSeq ||
+        conversationId !== teamConversationId ||
+        !active ||
+        chatPageDestroyed
+      ) {
+        return
+      }
+      const timelineChanged = previousSignature !== teamStateSignature(next)
+      teamStates = next
+      const pending = pendingTeamState(next)
+      if (pending !== null) void preflightTeamWorktree(pending)
+      const firstLoad = teamLoadedConversation !== conversationId
+      const preferred = visibleTeamState(next)
+      if (firstLoad || (preferred?.id ?? '') !== railModeTeamId) {
+        railModeTeamId = preferred?.id ?? ''
+        if (
+          preferred !== null &&
+          (preferred.proposal.status === 'pending' || preferred.team?.status === 'active')
+        ) {
+          railMode = 'collaboration'
+          collaborationRailOpen = preferred.team === null
+        } else if (preferred === null) {
+          railMode = 'files'
+          collaborationRailOpen = false
+        }
+      }
+      teamLoadedConversation = conversationId
+      teamLoadError = ''
+      if (
+        timelineChanged ||
+        teamLeadReplyNeedsBinding(next, get(chatDetail)?.turns ?? [])
+      ) {
+        void refreshTeamTimeline(conversationId)
+      }
+    } catch (err) {
+      if (seq === teamRequestSeq && conversationId === teamConversationId && active) {
+        teamLoadError = err instanceof Error ? err.message : String(err)
+      }
+    } finally {
+      if (seq === teamRequestSeq) {
+        teamRequestInFlight = false
+        scheduleTeamPolling()
+      }
+    }
+  }
+
+  function teamErrorText(error: unknown, stop = false): string {
+    if (stop && error instanceof ApiError) {
+      const code = (error.body as { code?: unknown } | null)?.code
+      if (code === 'team_stop_pending') return $t('chat.team.endPending')
+    }
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  function teamErrorCode(error: unknown): string {
+    if (!(error instanceof ApiError)) return ''
+    const code = (error.body as { code?: unknown } | null)?.code
+    return typeof code === 'string' ? code : ''
+  }
+
+  function teamStateForMessage(messageId: string): TeamState | null {
+    return (
+      teamStates.find((state) => state.messages.some((message) => message.id === messageId)) ?? null
+    )
+  }
+
+  type WorkspaceFixResult = { ok: true } | { ok: false; message: string }
+
+  async function sendWorkspaceFixToLead(
+    title: string,
+    error: unknown,
+    mode: 'prepare' | 'inspect' = 'inspect',
+  ): Promise<WorkspaceFixResult> {
+    if (runningTurn !== null || sending) {
+      return { ok: false, message: $t('chat.team.worktreeFixBusy') }
+    }
+    if (input.trim() !== '' || pending.length > 0) {
+      return { ok: false, message: $t('chat.team.worktreeFixDraft') }
+    }
+
+    const conversationId = get(activeConversationId)
+    if (conversationId === null) {
+      return { ok: false, message: teamErrorText(error) }
+    }
+    const prompt = $t(mode === 'prepare'
+      ? 'chat.team.worktreePreparePrompt'
+      : 'chat.team.worktreeFixPrompt', {
+      title,
+      reason: teamErrorText(error),
+    })
+    teamActionKind = mode === 'prepare' ? 'prepare' : 'inspect'
+    input = prompt
+    await send()
+    if (errorText !== '' || get(activeConversationId) !== conversationId || input === prompt) {
+      if (get(activeConversationId) === conversationId && input === prompt) input = ''
+      return {
+        ok: false,
+        message: errorText !== '' ? errorText : $t('chat.team.worktreeFixUnresolved'),
+      }
+    }
+    const runId = get(chatLiveRunId)
+    if (runId === null || !(await waitForRun(runId, conversationId))) {
+      return { ok: false, message: $t('chat.team.worktreeFixUnresolved') }
+    }
+    return { ok: true }
+  }
+
+  async function confirmTeamProposal(state: TeamState): Promise<void> {
+    if (teamActionBusyId !== '' || teamEndingId !== '' || teamDeliveryBusyId !== '') return
+    teamActionBusyId = state.id
+    teamActionKind = 'confirm'
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+    try {
+      replaceTeamState(await confirmTeam(state.id))
+      teamReadOnlyReviews = { ...teamReadOnlyReviews, [state.id]: false }
+      await refresh()
+    } catch (err) {
+      if (teamErrorCode(err) === 'team_worktree_not_ready') {
+        teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: teamErrorText(err) }
+      } else {
+        teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamActionBusyId === state.id) {
+        teamActionBusyId = ''
+        teamActionKind = ''
+      }
+    }
+  }
+
+  async function preflightTeamWorktree(state: TeamState, force = false): Promise<void> {
+    if (state.proposal.status !== 'pending' || state.team !== null) return
+    const key = `${state.id}:${state.revision}`
+    if (!force && teamWorktreePreflightKeys[key] !== undefined) return
+    teamWorktreePreflightKeys = { ...teamWorktreePreflightKeys, [key]: 'checking' }
+    try {
+      const readiness = await fetchTeamWorktreeReadiness(state.id)
+      const current = teamStates.find((candidate) => candidate.id === state.id)
+      if (current?.revision !== state.revision) return
+      teamWorktreePreflightKeys = {
+        ...teamWorktreePreflightKeys,
+        [key]: readiness.ready ? 'ready' : 'blocked',
+      }
+      if (!readiness.ready) {
+        teamWorktreeIssues = {
+          ...teamWorktreeIssues,
+          [state.id]: readiness.reason ?? $t('chat.team.worktreeStalled'),
+        }
+      } else {
+        teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+      }
+    } catch {
+      teamWorktreePreflightKeys = Object.fromEntries(
+        Object.entries(teamWorktreePreflightKeys).filter(([candidate]) => candidate !== key),
+      )
+    }
+  }
+
+  async function prepareTeamProposalWorktree(state: TeamState): Promise<void> {
+    if (teamActionBusyId !== '' || teamEndingId !== '' || teamDeliveryBusyId !== '') return
+    const reason = teamWorktreeIssues[state.id] ?? $t('chat.team.worktreeStalled')
+    const approved = await askConfirm({
+      title: $t('chat.team.worktreePrepareConfirmTitle'),
+      message: $t('chat.team.worktreePrepareConfirmMessage'),
+      confirmLabel: $t('chat.team.worktreePrepareConfirmLabel'),
+    })
+    if (!approved) return
+
+    teamActionBusyId = state.id
+    teamActionKind = 'prepare'
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    const before = teamProposalDecisionSignature(state)
+    try {
+      const fix = await sendWorkspaceFixToLead(state.proposal.title, reason, 'prepare')
+      if (!fix.ok) {
+        teamErrors = { ...teamErrors, [state.id]: fix.message }
+        return
+      }
+      const updated = await fetchTeam(state.id)
+      replaceTeamState(updated)
+      if (teamProposalDecisionSignature(updated) !== before) {
+        teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+        teamReadOnlyReviews = { ...teamReadOnlyReviews, [state.id]: false }
+        teamErrors = { ...teamErrors, [state.id]: $t('chat.team.worktreeChanged') }
+        return
+      }
+      if (updated.proposal.status !== 'pending' || updated.team !== null) return
+      try {
+        replaceTeamState(await confirmTeam(state.id))
+        teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+        teamReadOnlyReviews = { ...teamReadOnlyReviews, [state.id]: false }
+        await refresh()
+      } catch (err) {
+        if (teamErrorCode(err) === 'team_worktree_not_ready') {
+          teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: teamErrorText(err) }
+        } else {
+          teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+        }
+        void refreshTeams(teamConversationId)
+      }
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamActionBusyId === state.id) {
+        teamActionBusyId = ''
+        teamActionKind = ''
+      }
+    }
+  }
+
+  async function inspectTeamWorkspace(state: TeamState, reason?: string): Promise<void> {
+    if (teamActionBusyId !== '' || teamEndingId !== '' || teamDeliveryBusyId !== '') return
+    teamActionBusyId = state.id
+    teamActionKind = 'inspect'
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    const before = teamProposalDecisionSignature(state)
+    try {
+      const fix = await sendWorkspaceFixToLead(
+        state.proposal.title,
+        reason ?? teamWorktreeIssues[state.id] ?? $t('chat.team.worktreeStalled'),
+        'inspect',
+      )
+      if (!fix.ok) {
+        teamErrors = { ...teamErrors, [state.id]: fix.message }
+        return
+      }
+      const updated = await fetchTeam(state.id)
+      replaceTeamState(updated)
+      if (teamProposalDecisionSignature(updated) !== before) {
+        teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+        teamReadOnlyReviews = { ...teamReadOnlyReviews, [state.id]: false }
+        teamErrors = { ...teamErrors, [state.id]: $t('chat.team.worktreeChanged') }
+      } else {
+        await preflightTeamWorktree(updated, true)
+      }
+      await refresh()
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamActionBusyId === state.id) {
+        teamActionBusyId = ''
+        teamActionKind = ''
+      }
+    }
+  }
+
+  async function makeProposalReadOnly(state: TeamState): Promise<void> {
+    if (teamActionBusyId !== '' || teamEndingId !== '' || teamDeliveryBusyId !== '') return
+    teamActionBusyId = state.id
+    teamActionKind = 'readonly'
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    try {
+      replaceTeamState(await makeTeamProposalReadOnly(state.id))
+      teamWorktreeIssues = { ...teamWorktreeIssues, [state.id]: '' }
+      teamReadOnlyReviews = { ...teamReadOnlyReviews, [state.id]: true }
+      await refresh()
+      showToast($t('chat.team.worktreeReadOnlyDone'))
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamActionBusyId === state.id) {
+        teamActionBusyId = ''
+        teamActionKind = ''
+      }
+    }
+  }
+
+  async function cancelTeamProposal(state: TeamState): Promise<void> {
+    if (teamActionBusyId !== '' || teamEndingId !== '' || teamDeliveryBusyId !== '') return
+    teamActionBusyId = state.id
+    teamActionKind = 'cancel'
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    try {
+      replaceTeamState(await cancelTeam(state.id))
+      await refresh()
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamActionBusyId === state.id) {
+        teamActionBusyId = ''
+        teamActionKind = ''
+      }
+    }
+  }
+
+  async function resolveTeamChange(
+    state: TeamState,
+    changeId: string,
+    action: 'approve' | 'decline',
+  ): Promise<void> {
+    if (teamChangeBusyId !== '') return
+    teamChangeBusyId = changeId
+    teamChangeAction = action
+    teamChangeErrors = { ...teamChangeErrors, [changeId]: '' }
+    try {
+      const updated = action === 'approve'
+        ? await approveTeamChange(state.id, changeId)
+        : await declineTeamChange(state.id, changeId)
+      replaceTeamState(updated)
+      await refresh()
+      showToast($t(action === 'approve'
+        ? 'chat.team.changeApproved'
+        : 'chat.team.changeDeclined'))
+    } catch (err) {
+      teamChangeErrors = {
+        ...teamChangeErrors,
+        [changeId]: teamErrorCode(err) === 'team_worktree_not_ready'
+          ? $t('chat.team.worktreeChangeBlocked')
+          : teamErrorText(err),
+      }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamChangeBusyId === changeId) {
+        teamChangeBusyId = ''
+        teamChangeAction = ''
+      }
+    }
+  }
+
+  async function endActiveTeam(state: TeamState): Promise<void> {
+    if (teamEndingId !== '' || teamActionBusyId !== '' || teamDeliveryBusyId !== '') return
+    const approved = await askConfirm({
+      title: $t('chat.team.endConfirmTitle'),
+      message: $t('chat.team.endConfirmMessage'),
+      confirmLabel: $t('chat.team.endConfirmLabel'),
+      danger: true,
+    })
+    if (!approved) return
+    teamEndingId = state.id
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    try {
+      replaceTeamState(await endTeam(state.id))
+      viewedEndedTeamId = ''
+      railMode = 'files'
+      collaborationRailOpen = false
+      await refresh()
+      showToast($t('chat.team.ended'))
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err, true) }
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamEndingId === state.id) teamEndingId = ''
+    }
+  }
+
+  function viewEndedTeam(state: TeamState): void {
+    viewedEndedTeamId = state.id
+    railMode = 'collaboration'
+    collaborationRailOpen = true
+  }
+
+  async function relaunchTeam(state: TeamState): Promise<void> {
+    if (runningTurn !== null || sending) {
+      showToast($t('chat.team.relaunchBusyToast'))
+      return
+    }
+    if (input.trim() !== '' || pending.length > 0) {
+      showToast($t('chat.team.relaunchDraftToast'))
+      return
+    }
+    const conversationId = get(activeConversationId)
+    if (conversationId === null) return
+    const prompt = $t('chat.team.relaunchPrompt', { title: state.proposal.title })
+    teamRelaunchBusyId = state.id
+    input = prompt
+    try {
+      await send()
+      const failed =
+        get(activeConversationId) !== conversationId || input === prompt || errorText !== ''
+      if (failed) {
+        if (input === prompt) input = ''
+        showToast($t('chat.team.relaunchFailed'))
+      }
+    } finally {
+      if (teamRelaunchBusyId === state.id) teamRelaunchBusyId = ''
+    }
+  }
+
+  async function confirmUndelivered(messageId: string): Promise<void> {
+    if (teamActionBusyId !== '' || teamDeliveryBusyId !== '' || teamEndingId !== '') return
+    const approved = await askConfirm({
+      title: $t('chat.team.deliveryConfirmTitle'),
+      message: $t('chat.team.deliveryConfirmMessage'),
+      confirmLabel: $t('chat.team.deliveryConfirmLabel'),
+      danger: true,
+    })
+    if (!approved) return
+    if (teamActionBusyId !== '' || teamDeliveryBusyId !== '' || teamEndingId !== '') return
+    const state = teamStateForMessage(messageId)
+    const before = state?.messages.find((message) => message.id === messageId)
+    if (state === null || before?.state !== 'delivery_unknown') {
+      void refreshTeams(teamConversationId)
+      return
+    }
+    teamDeliveryBusyId = messageId
+    teamErrors = { ...teamErrors, [state.id]: '' }
+    try {
+      const updated = await confirmTeamMessageUndelivered(state.id, messageId)
+      const after = updated.messages.find((message) => message.id === messageId)
+      const restored =
+        before.acceptedRunId !== null && after?.acceptedRunId === before.acceptedRunId
+      replaceTeamState(updated)
+      await refresh()
+      showToast($t(restored ? 'chat.team.deliveryRestored' : 'chat.team.deliveryRetried'))
+    } catch (err) {
+      teamErrors = { ...teamErrors, [state.id]: teamErrorText(err) }
+      showToast(teamErrorText(err))
+      void refreshTeams(teamConversationId)
+    } finally {
+      if (teamDeliveryBusyId === messageId) teamDeliveryBusyId = ''
+    }
   }
   /**
    * 下拉里当前选的那一项，值是 `agent:<id>` / `skill:<id>`。
@@ -296,6 +894,37 @@
   let filesTick = 0
   /** 顶层有几项——由 `WorkDirTree` 报上来（列表住在它那里）。 */
   let filesCount = 0
+
+  // ── 动态团队：聊天时间线与右侧协作面板 ──
+  let teamStates: TeamState[] = []
+  let teamConversationId = ''
+  let teamLoadedConversation = ''
+  let teamPollTimer: ReturnType<typeof setTimeout> | null = null
+  let teamRequestSeq = 0
+  let teamRequestConversation = ''
+  let teamRequestInFlight = false
+  let teamChatRefreshRunning = false
+  let teamChatRefreshQueuedFor = ''
+  let teamLoadError = ''
+  let teamActionBusyId = ''
+  let teamActionKind: 'confirm' | 'prepare' | 'inspect' | 'readonly' | 'cancel' | '' = ''
+  let teamDeliveryBusyId = ''
+  let teamErrors: Record<string, string> = {}
+  let teamWorktreeIssues: Record<string, string> = {}
+  let teamReadOnlyReviews: Record<string, boolean> = {}
+  let teamWorktreePreflightKeys: Record<string, string> = {}
+  let teamChangeBusyId = ''
+  let teamChangeAction: 'approve' | 'decline' | 'fix' | '' = ''
+  let teamChangeErrors: Record<string, string> = {}
+  let teamEndingId = ''
+  let teamRelaunchBusyId = ''
+  let railMode: 'collaboration' | 'files' = 'files'
+  let railModeTeamId = ''
+  let viewedEndedTeamId = ''
+  let collaborationRailOpen = false
+  let workspaceRecoveryPromptedTeamId = ''
+  let railNeedsWorkspaceRecovery = false
+  let teamSupported = false
   /**
    * ★★ D463（使用者："里面有很多路径……只显示路径，不能点击打开，有点不方便"）：
    * 正文里点一个文件路径 ⇒ 用**应用内的** `FileViewer` 打开它（不是浏览器新标签页）。
@@ -749,6 +1378,19 @@
   $: agentNames = new Map(
     $agents.map((a) => [a.id as string, memberLabel(a, $t('agents.builtinNameSuffix'))]),
   )
+  $: agentChoiceLabels = new Map<string, string>(
+    $agents.map((agent) => {
+      const name = agentNames.get(agent.id) ?? '—'
+      if (!teamSupported) return [agent.id as string, name]
+      const hint =
+        agent.teamLeadEnabled === true
+          ? $t('chat.agentTeamLeadHint')
+          : agent.teamMemberEnabled !== false
+            ? $t('chat.agentTeamMemberHint')
+            : ''
+      return [agent.id as string, hint === '' ? name : `${name} · ${hint}`]
+    }),
+  )
 
   $: detail = $chatDetail
   /**
@@ -1109,6 +1751,7 @@
       refreshWhenVisible = false
       filesTick += 1
       await refresh()
+      await refreshTeams(teamConversationId)
     }
     await tick()
     if (!active) return
@@ -1124,19 +1767,74 @@
    * 页面这边只剩"落库之后跳哪一页"：卡片回调 `onadopted`。
    */
   $: activeTurns = detail?.turns ?? []
+  $: chatRenderRows = buildChatRenderRows(activeTurns)
   $: chatTurnWindowState = computeChatTurnWindow({
-    count: activeTurns.length,
+    count: chatRenderRows.length,
     scrollTop: chatTurnScrollTop,
     viewportHeight: chatTurnViewportHeight,
-    heightAt: (index) => chatTurnHeights.get(activeTurns[index]?.id ?? ''),
+    heightAt: (index) => chatTurnHeights.get(chatRenderRows[index]?.key ?? ''),
     pinnedAt: (index) => {
-      const turn = activeTurns[index]
-      return turn !== undefined && isTurnRunning(turn)
+      const row = chatRenderRows[index]
+      return row !== undefined && row.turns.some((turn) => isTurnRunning(turn))
     },
     revision: chatTurnHeightRevision,
   })
-  $: if (active && activeTurns.length > 0) scheduleChatTurnWindow()
+  $: if (active && chatRenderRows.length > 0) scheduleChatTurnWindow()
   $: activeConversation = detail?.conversation ?? null
+  $: teamSupported = ($identity?.capabilities ?? []).includes('team-collaboration')
+  $: activeTeamState = visibleTeamState(teamStates)
+  $: latestEndedTeam = latestEndedTeamState(teamStates)
+  $: if (activeTeamState !== null && viewedEndedTeamId !== '') viewedEndedTeamId = ''
+  $: railDisplayTeam =
+    activeTeamState ??
+    (viewedEndedTeamId === ''
+      ? null
+      : teamStates.find((state) => state.id === viewedEndedTeamId) ?? null)
+  $: railNeedsWorkspaceRecovery =
+    activeTeamState !== null && teamNeedsWorkspaceRecovery(activeTeamState, Date.now())
+  $: if (
+    activeTeamState !== null &&
+    railNeedsWorkspaceRecovery &&
+    workspaceRecoveryPromptedTeamId !== activeTeamState.id
+  ) {
+    workspaceRecoveryPromptedTeamId = activeTeamState.id
+    railMode = 'collaboration'
+    collaborationRailOpen = true
+  }
+  $: if (
+    workspaceRecoveryPromptedTeamId !== '' &&
+    (activeTeamState === null ||
+      activeTeamState.members.every((member) => member.status !== 'provisioning'))
+  ) {
+    workspaceRecoveryPromptedTeamId = ''
+  }
+  $: pendingTeam = pendingTeamState(teamStates)
+  $: if (pendingTeam !== null && viewedEndedTeamId !== '') viewedEndedTeamId = ''
+  $: pendingChange =
+    activeTeamState !== null && activeTeamState.team?.status === 'active'
+      ? pendingTeamChange(activeTeamState)
+      : null
+  $: railHasTeam = railDisplayTeam !== null
+  $: railTeamGroupCount =
+    railDisplayTeam === null
+      ? 0
+      : railDisplayTeam.groups.length || railDisplayTeam.proposal.groups.length
+  $: railTeamGroup =
+    railDisplayTeam !== null && railTeamGroupCount === 1
+      ? railDisplayTeam.groups[0] ?? railDisplayTeam.proposal.groups[0] ?? null
+      : null
+  $: railPendingCount =
+    railDisplayTeam === null
+      ? 0
+      : railTeamGroup !== null
+        ? teamGroupStats(railDisplayTeam, railTeamGroup.id).waiting
+        : teamPendingTaskCount(railDisplayTeam)
+  $: pendingTeamAnchorTurnId =
+    pendingTeam === null
+      ? ''
+      : ([...activeTurns]
+          .reverse()
+          .find((turn) => turn.origin?.kind !== 'team' && turn.origin?.kind !== 'system')?.id ?? '')
   $: liveTurn = activeTurns.find((turn) => turn.runId === $chatLiveRunId) ?? null
   $: runningTurn =
     activeTurns.find((turn) => isTurnRunning(turn)) ?? null
@@ -1606,9 +2304,21 @@
    *   · `full`——展开（默认）；
    *   · `tab`——收起成一条竖条（点它再展开）。
    */
+  $: effectiveRailMode =
+    railHasTeam && railMode === 'collaboration'
+      ? 'collaboration'
+      : railHasTeam && filesState === 'hidden'
+        ? 'collaboration'
+        : 'files'
+  $: railExpanded =
+    railHasTeam && effectiveRailMode === 'collaboration'
+      ? collaborationRailOpen
+      : filesRailOpen
   $: showFilesRail =
-    !chatSettingsOpen && activeConversation !== null && filesState !== 'hidden'
-      ? filesRailOpen
+    !chatSettingsOpen &&
+    activeConversation !== null &&
+    (railHasTeam || filesState !== 'hidden')
+      ? railExpanded
         ? 'full'
         : 'tab'
       : 'none'
@@ -1616,6 +2326,22 @@
   let chatMounted = false
   let chatInitialized = false
   let chatDraftIntentLoading = false
+
+  $: if (chatMounted) {
+    const conversationId = activeConversation?.id ?? ''
+    if (conversationId !== teamConversationId) syncTeamConversation(conversationId)
+  }
+  $: if (
+    chatMounted &&
+    active &&
+    teamSupported &&
+    teamConversationId !== '' &&
+    teamLoadedConversation !== teamConversationId &&
+    !teamRequestInFlight
+  ) {
+    void refreshTeams(teamConversationId)
+  }
+  $: if (chatMounted && active && teamSupported && teamConversationId !== '') scheduleTeamPolling()
 
   /** 常驻但隐藏时不加载；再次显示时仍优先消费「AI 生成…」的一次性意图。 */
   function initializeChat(hasDraftIntent: boolean): void {
@@ -1801,6 +2527,9 @@
     chatTurnSizeObserver?.disconnect()
     chatTurnObservedIds.clear()
     streamWatchersOff?.()
+    clearTeamPolling()
+    teamRequestSeq += 1
+    teamRequestInFlight = false
     clearPageActions('chat')
   })
 
@@ -1847,7 +2576,10 @@
     if (streamEl !== null) {
       scrollPositions.remember(current.conversation.id, scrollMetrics(streamEl), false)
     }
-    const loaded = await loadEarlierConversation(current.conversation.id, first.seq)
+    const loaded = await loadEarlierConversation(
+      current.conversation.id,
+      current.earlierBeforeSeq ?? first.seq,
+    )
     if (!loaded) return
     await tick()
     if (streamEl !== null && get(chatDetail)?.conversation.id === current.conversation.id) {
@@ -2504,6 +3236,133 @@
 
 </script>
 
+{#snippet agentReply(turn: ChatTurnView)}
+  {#if turn.runId !== null}
+    {#if isTurnRunning(turn)}
+      <div class="who faint fs-xs">
+        {agentOfActive?.name ?? '—'} · {$t('chat.running')}
+        <button type="button" class="btn btn--ghost stop" onclick={() => void stop(turn.runId!)}>
+          {$t('chat.stop')}
+        </button>
+      </div>
+      <RunLog
+        runId={turn.runId}
+        {active}
+        onterminal={() => {
+          if (active) {
+            filesTick += 1
+            void refresh()
+            void refreshTeams(teamConversationId)
+          } else {
+            refreshWhenVisible = true
+          }
+        }}
+      />
+    {:else}
+      <div class="who faint fs-xs">
+        {agentOfActive?.name ?? '—'}
+        {#if turn.toolCount > 0}· {$t('chat.toolsUsed', { count: turn.toolCount })}{/if}
+        {#if turn.durationMs !== null}
+          · {$t('chat.duration', { seconds: Math.round(turn.durationMs / 1000) })}
+        {/if}
+        <button
+          type="button"
+          class="btn btn--link btn--quiet"
+          data-turn-detail={turn.id}
+          onclick={() => (detailRunId = turn.runId ?? '')}
+        >{$t('chat.turnDetail')}</button>
+      </div>
+      {#if turn.output}
+        <div
+          class="bubble-link-host"
+          use:enhanceMarkdownAction={pathVerifyTick}
+          onclick={onBubbleClick}
+        >
+          <ChatBubble role="agent" html={renderedFor(turn, pathVerifyTick)} />
+        </div>
+      {:else if turn.status !== null && turn.status !== 'completed'}
+        <p class="notice bad">
+          {$t(`term.runStatus.${turn.status}` as WebTextId)}
+        </p>
+      {:else}
+        <p class="faint fs-xs">{$t('chat.noOutput')}</p>
+      {/if}
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet regularTurn(turn: ChatTurnView)}
+  {#if isSystemTurn(turn)}
+    <section class="card team-system-turn" data-system-turn={turn.id}>
+      <div class="team-system-turn-head">
+        <span class="badge badge--outline">{$t('chat.systemNotice')}</span>
+        <span class="faint fs-xs">{turn.origin.component}</span>
+      </div>
+      <p>{turn.systemText}</p>
+    </section>
+  {:else}
+    <!--
+      ★★ D343（使用者：气泡内顶部）：**这一轮带了哪些料**做成气泡里的**引用块**——
+      像微信/Telegram 的引用回复：先"引用了什么"，再是你的原话。
+      ★ D320：它必须看得见，否则"它怎么会知道别的对话里的事"在回看时无从对号。
+      ⚠️ 位置沿革：D320/D321 在气泡之上 → D342 挪到气泡之下 → D343 挪进气泡顶部。
+        三次都是"同一条信息该摆在哪儿"的判断，最后落在"它属于这条消息"。
+      ⚠️ 这一块是**平台写的注脚**：`user-select: none`（不能被拖选复制成"你说的话"）。
+    -->
+    <ChatBubble role="user" who={$t('chat.you')} text={turn.userText ?? ''}>
+      {#snippet head()}
+      {#if (turn.attachments ?? []).length > 0}
+        <p class="quoted-note" data-quoted-note>
+          <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
+          <span class="quoted-note-t">
+            {#each turn.attachments ?? [] as att (att.id)}
+              {#if att.kind === 'quote' && att.source.conversationId !== undefined}
+                {#if $conversations.some((c) => c.id === att.source.conversationId)}
+                  <button
+                    type="button"
+                    class="btn btn--link btn--quiet"
+                    data-quoted-jump={att.source.conversationId}
+                    onclick={() => void select(att.source.conversationId ?? '')}
+                  >{att.label}</button>
+                {:else}
+                  <span data-quoted-gone>{att.label}{$t('chat.quotedSourceGone')}</span>
+                {/if}
+              {:else}
+                <span data-attachment-name>{att.label}</span>
+              {/if}
+            {/each}
+          </span>
+        </p>
+      {/if}
+      {/snippet}
+    </ChatBubble>
+
+    {#if turn.error !== null}
+      <p class="notice warn">
+        <strong>{$t('chat.turnFailed')}</strong>
+        — {turn.error}
+      </p>
+    {/if}
+
+    {@render agentReply(turn)}
+    {#if pendingTeam !== null && turn.id === pendingTeamAnchorTurnId}
+      <ChatTeamProposal
+        state={pendingTeam}
+        agents={$agents}
+        busyAction={teamActionBusyId === pendingTeam.id ? teamActionKind : ''}
+        error={teamErrors[pendingTeam.id] ?? ''}
+        worktreeIssue={teamWorktreeIssues[pendingTeam.id] ?? ''}
+        readOnlyReview={teamReadOnlyReviews[pendingTeam.id] ?? false}
+        onconfirm={() => void confirmTeamProposal(pendingTeam)}
+        onprepare={() => void prepareTeamProposalWorktree(pendingTeam)}
+        onreadonly={() => void makeProposalReadOnly(pendingTeam)}
+        oninspect={() => void inspectTeamWorkspace(pendingTeam)}
+        oncancel={() => void cancelTeamProposal(pendingTeam)}
+      />
+    {/if}
+  {/if}
+{/snippet}
+
 <div
   class="split-layout"
   data-list-key="chat"
@@ -2903,7 +3762,9 @@
               {#each agentChoices as choice (choice.value)}
                 <!-- ★ 2026-11（D165）：内置成员在下拉里补「（内置）」标识（使用者要求）；
                      而没有 chat 入口的根本不出现（原来是显示 + 置灰，本批改回不显示）。 -->
-                <option value={choice.value}>{agentNames.get(choice.agentId) ?? '—'}</option>
+                <option value={choice.value}
+                  >{agentChoiceLabels.get(choice.agentId) ?? agentNames.get(choice.agentId) ?? '—'}</option
+                >
               {/each}
             </optgroup>
             {#if skillChoices.length > 0}
@@ -3014,134 +3875,76 @@
           {/if}
         {/if}
         <div class="chat-turn-list" bind:this={chatTurnListEl}>
-        {#each activeTurns as turn, turnIndex (turn.id)}
+        {#each chatRenderRows as row, rowIndex (row.key)}
           <div
             class="chat-turn-slot"
-            style:height={chatTurnWindowState.mounted[turnIndex]
+            style:height={chatTurnWindowState.mounted[rowIndex]
               ? undefined
-              : `${chatTurnWindowState.heights[turnIndex] ?? 180}px`}
+              : `${chatTurnWindowState.heights[rowIndex] ?? 180}px`}
           >
-          {#if chatTurnWindowState.mounted[turnIndex]}
-          <article class="turn" use:measureChatTurn={turn.id}>
-            <!--
-              ★★ D343（使用者：气泡内顶部）：**这一轮带了哪些料**做成气泡里的**引用块**——
-              像微信/Telegram 的引用回复：先"引用了什么"，再是你的原话。
-              ★ D320：它必须看得见，否则"它怎么会知道别的对话里的事"在回看时无从对号。
-              ⚠️ 位置沿革：D320/D321 在气泡之上 → D342 挪到气泡之下 → D343 挪进气泡顶部。
-                三次都是"同一条信息该摆在哪儿"的判断，最后落在"它属于这条消息"。
-              ⚠️ 这一块是**平台写的注脚**：`user-select: none`（不能被拖选复制成"你说的话"）。
-            -->
-            <ChatBubble role="user" who={$t('chat.you')} text={turn.userText}>
-              {#snippet head()}
-              {#if (turn.attachments ?? []).length > 0}
-                <p class="quoted-note" data-quoted-note>
-                  <span class="quoted-note-k">{$t('chat.quotedBlock')}</span>
-                  <span class="quoted-note-t">
-                    {#each turn.attachments ?? [] as att (att.id)}
-                      {#if att.kind === 'quote' && att.source.conversationId !== undefined}
-                        <!--
-                          ★ D321：出处**点得回去**。源对话被删了就只写「源对话已删除」——
-                          块本身留着（素材是证据），但那条路已经不存在了。
-                        -->
-                        {#if $conversations.some((c) => c.id === att.source.conversationId)}
-                          <button
-                            type="button"
-                            class="btn btn--link btn--quiet"
-                            data-quoted-jump={att.source.conversationId}
-                            onclick={() => void select(att.source.conversationId ?? '')}
-                          >{att.label}</button>
-                        {:else}
-                          <span data-quoted-gone>{att.label}{$t('chat.quotedSourceGone')}</span>
-                        {/if}
-                      {:else}
-                        <!-- 文件 / 目录：只写名字（落地路径在 chips 的 title 上） -->
-                        <span data-attachment-name>{att.label}</span>
-                      {/if}
-                    {/each}
-                  </span>
-                </p>
-              {/if}
-              {/snippet}
-            </ChatBubble>
-
-            {#if turn.error !== null}
-              <p class="notice warn">
-                <strong>{$t('chat.turnFailed')}</strong>
-                — {turn.error}
-              </p>
-            {/if}
-
-            {#if turn.runId !== null}
-              {#if isTurnRunning(turn)}
-                <div class="who faint fs-xs">
-                  {agentOfActive?.name ?? '—'} · {$t('chat.running')}
-                  <button type="button" class="btn btn--ghost stop" onclick={() => void stop(turn.runId!)}>
-                    {$t('chat.stop')}
-                  </button>
-                </div>
-                <RunLog
-                  runId={turn.runId}
-                  {active}
-                  onterminal={() => {
-                    // 一轮跑完顺手把目录那一栏重取一次：它这一轮多半写了点什么
-                    if (active) {
-                      filesTick += 1
-                      void refresh()
-                    } else {
-                      refreshWhenVisible = true
-                    }
-                  }}
-                />
-              {:else}
-                <div class="who faint fs-xs">
-                  {agentOfActive?.name ?? '—'}
-                  {#if turn.toolCount > 0}· {$t('chat.toolsUsed', { count: turn.toolCount })}{/if}
-                  {#if turn.durationMs !== null}
-                    · {$t('chat.duration', { seconds: Math.round(turn.durationMs / 1000) })}
-                  {/if}
-                  <!--
-                    ★ D351：入口放在**这一行元信息**里，不放气泡正文——
-                      · 气泡里是已渲染的 Markdown，塞按钮会被读成"答复的一部分"，
-                        拖选复制这段回答时它的文字也会被一起带走；
-                      · 这行本来就是"这一轮的属性"（谁说的 / 用了几个工具 / 多久），
-                        过程属于同一类东西，而"这段回答"不是。
-                      · 跑着的时候本来就在下面直接显示着过程（`RunLog`），所以这里
-                        只在**已经跑完**那一支出现——正是"过程消失"的那一格。
-                  -->
-                  <button
-                    type="button"
-                    class="btn btn--link btn--quiet"
-                    data-turn-detail={turn.id}
-                    onclick={() => (detailRunId = turn.runId ?? '')}
-                  >{$t('chat.turnDetail')}</button>
-                </div>
-                {#if turn.output}
-                  <!-- ★ D463：正文里的文件路径可点（事件委托；`display: contents` 不改变排版） -->
-                  <div
-                    class="bubble-link-host"
-                    use:enhanceMarkdownAction={pathVerifyTick}
-                    onclick={onBubbleClick}
-                  >
-                    <ChatBubble role="agent" html={renderedFor(turn, pathVerifyTick)} />
+          {#if chatTurnWindowState.mounted[rowIndex]}
+            {#if row.team}
+              <article class="turn team-process-row" use:measureChatTurn={row.key}>
+                <section
+                  class="team-process-section"
+                  data-team-process-section={row.key}
+                  aria-label={$t('chat.team.executionProcess')}
+                >
+                  <div class="team-process-overline">{$t('chat.team.executionProcess')}</div>
+                  <div class="team-process-steps">
+                    <ChatTeamMessage
+                      turns={row.turns.filter(isTeamTurn)}
+                      states={teamStates}
+                      deliveryBusyId={teamDeliveryBusyId}
+                      onconfirmundelivered={(messageId) => void confirmUndelivered(messageId)}
+                    />
                   </div>
-                {:else if turn.status !== null && turn.status !== 'completed'}
-                  <!-- ★ 状态走词表（`term.runStatus.*`），**不摊协议英文值**：
-                       原来这里直接显示 `failed` / `cancelled`，中文界面上
-                       是一串英文。与任务详情的执行记录徽标同一套词条。 -->
-                  <p class="notice bad">
-                    {$t(`term.runStatus.${turn.status}` as WebTextId)}
-                  </p>
-                {:else}
-                  <p class="faint fs-xs">{$t('chat.noOutput')}</p>
-                {/if}
-              {/if}
+                </section>
+                {#each row.turns as replyTurn (replyTurn.id)}
+                  {#if isLeadTeamReply(replyTurn)}
+                    <div class="team-process-reply">
+                      {@render agentReply(replyTurn)}
+                    </div>
+                  {/if}
+                {/each}
+              </article>
+            {:else}
+              {@const turn = row.turns[0]!}
+              <article class="turn" use:measureChatTurn={row.key}>
+                {@render regularTurn(turn)}
+              </article>
             {/if}
-          </article>
           {:else}
-            <span class="turn-placeholder" data-chat-turn-placeholder={turn.id} aria-hidden="true"></span>
+            <span class="turn-placeholder" data-chat-turn-placeholder={row.key} aria-hidden="true"></span>
           {/if}
           </div>
         {/each}
+        {#if pendingTeam !== null && pendingTeamAnchorTurnId === ''}
+          <ChatTeamProposal
+            state={pendingTeam}
+            agents={$agents}
+            busyAction={teamActionBusyId === pendingTeam.id ? teamActionKind : ''}
+            error={teamErrors[pendingTeam.id] ?? ''}
+            worktreeIssue={teamWorktreeIssues[pendingTeam.id] ?? ''}
+            readOnlyReview={teamReadOnlyReviews[pendingTeam.id] ?? false}
+            onconfirm={() => void confirmTeamProposal(pendingTeam)}
+            onprepare={() => void prepareTeamProposalWorktree(pendingTeam)}
+            onreadonly={() => void makeProposalReadOnly(pendingTeam)}
+            oninspect={() => void inspectTeamWorkspace(pendingTeam)}
+            oncancel={() => void cancelTeamProposal(pendingTeam)}
+          />
+        {/if}
+        {#if pendingChange !== null && activeTeamState !== null}
+          <ChatTeamChange
+            state={activeTeamState}
+            change={pendingChange}
+            agents={$agents}
+            busyAction={teamChangeBusyId === pendingChange.id ? teamChangeAction : ''}
+            error={teamChangeErrors[pendingChange.id] ?? ''}
+            onapprove={() => void resolveTeamChange(activeTeamState, pendingChange.id, 'approve')}
+            ondecline={() => void resolveTeamChange(activeTeamState, pendingChange.id, 'decline')}
+          />
+        {/if}
         </div>
 
         {#if pendingText !== ''}
@@ -3255,42 +4058,145 @@
             type="button"
             class="files-tab"
             data-files-rail-open
-            title={$t('files.railExpand')}
-            onclick={() => setFilesRail(true)}
+            data-rail-collapsed-mode={effectiveRailMode}
+            title={railNeedsWorkspaceRecovery
+              ? $t('chat.team.worktreeStalled')
+              : effectiveRailMode === 'collaboration' && railDisplayTeam !== null
+                ? railTeamGroup !== null
+                  ? $t('chat.team.taskPendingCountTitle', {
+                      group: railTeamGroup.name,
+                      count: String(railPendingCount),
+                    })
+                  : $t('chat.team.railPendingTitle', { count: String(railPendingCount) })
+              : $t('files.railExpand')}
+            onclick={() => {
+              if (railNeedsWorkspaceRecovery) {
+                railMode = 'collaboration'
+                collaborationRailOpen = true
+              } else if (railHasTeam && effectiveRailMode === 'collaboration') {
+                collaborationRailOpen = true
+              } else {
+                setFilesRail(true)
+              }
+            }}
           >
-            <span class="files-tab-text ellipsis">‹ {$t('files.heading')}{filesCount > 0 ? ` · ${String(filesCount)}` : ''}</span>
+            {#if effectiveRailMode === 'collaboration' && railDisplayTeam !== null}
+              <span class="files-tab-text ellipsis">‹ {railTeamGroup?.name ?? $t('chat.team.tabCollaboration')}</span>
+              <span
+                class="files-tab-count"
+                class:files-tab-count--warn={railNeedsWorkspaceRecovery}
+              >{railNeedsWorkspaceRecovery ? '!' : railPendingCount}</span>
+            {:else}
+              <span class="files-tab-text ellipsis">
+                ‹ {#if railHasTeam}
+                  {$t('chat.team.tabFiles')}{#if filesCount > 0} · {filesCount}{/if}
+                {:else}
+                  {$t('files.heading')}{#if filesCount > 0} · {filesCount}{/if}
+                {/if}
+              </span>
+              {#if railNeedsWorkspaceRecovery}
+                <span class="files-tab-count files-tab-count--warn">!</span>
+              {/if}
+            {/if}
           </button>
         {:else}
           <div class="col-head">
-            <h4>{$t('files.heading')}</h4>
-            <div class="files-rail-acts">
-              <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
-                {$t('files.refresh')}
-              </button>
-              <!--
-                ★ 2026-12（使用者："那个『打开』放刷新的旁边，另外不需要显示路径名了，
-                  现在也显示不全"）：路径那一行整行删掉——它在这个宽度里永远是省略号，
-                  而"哪个目录"用「打开」的 `title` 就够了（悬停能看全，点了就在系统里打开）。
-              -->
-              {#if actualWorkDir !== null}
+            {#if railHasTeam}
+              <div class="rail-mode-switch" role="tablist" aria-label={$t('chat.team.railTitle')}>
                 <button
                   type="button"
-                  class="btn btn--ghost btn--sm"
-                  data-files-reveal
-                  title={`${$t('dirs.revealTitle')}：${actualWorkDir}`}
-                  onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
-                >
+                  class="btn {effectiveRailMode === 'collaboration'
+                    ? 'btn--secondary'
+                    : 'btn--ghost'} btn--sm"
+                  data-rail-mode="collaboration"
+                  aria-pressed={effectiveRailMode === 'collaboration'}
+                  onclick={() => {
+                    railMode = 'collaboration'
+                    collaborationRailOpen = true
+                  }}
+                >{$t('chat.team.tabCollaboration')}</button>
+                {#if filesState !== 'hidden'}
+                  <button
+                    type="button"
+                    class="btn {effectiveRailMode === 'files' ? 'btn--secondary' : 'btn--ghost'} btn--sm"
+                    data-rail-mode="files"
+                    aria-pressed={effectiveRailMode === 'files'}
+                    onclick={() => {
+                      railMode = 'files'
+                      setFilesRail(true)
+                    }}
+                  >{$t('chat.team.tabFiles')}</button>
+                {/if}
+              </div>
+            {:else}
+              <h4>{$t('files.heading')}</h4>
+            {/if}
+            <div class="files-rail-acts">
+              {#if effectiveRailMode === 'files'}
+                {#if latestEndedTeam !== null && pendingTeam === null}
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    data-team-view-history={latestEndedTeam.id}
+                    onclick={() => viewEndedTeam(latestEndedTeam)}
+                  >{$t('chat.team.historyEntry')}</button>
+                {/if}
+                <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
+                  {$t('files.refresh')}
+                </button>
+                <!--
+                  ★ 2026-12（使用者："那个『打开』放刷新的旁边，另外不需要显示路径名了，
+                    现在也显示不全"）：路径那一行整行删掉——它在这个宽度里永远是省略号，
+                    而"哪个目录"用「打开」的 `title` 就够了（悬停能看全，点了就在系统里打开）。
+                -->
+                {#if actualWorkDir !== null}
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    data-files-reveal
+                    title={`${$t('dirs.revealTitle')}：${actualWorkDir}`}
+                    onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+                  >
+                {/if}
               {/if}
               <button
                 type="button"
                 class="btn btn--ghost btn--sm"
                 data-files-rail-close
                 title={$t('files.railCollapse')}
-                onclick={() => setFilesRail(false)}>»</button
+                onclick={() => {
+                  if (railHasTeam && effectiveRailMode === 'collaboration') {
+                    collaborationRailOpen = false
+                  } else {
+                    setFilesRail(false)
+                  }
+                }}>»</button
               >
             </div>
           </div>
-              {#if runningTurn !== null}
+          {#if effectiveRailMode === 'collaboration' && railDisplayTeam !== null}
+            <ChatTeamRail
+              state={railDisplayTeam}
+              agents={$agents}
+              ending={activeTeamState !== null && teamEndingId === activeTeamState.id}
+              preparing={activeTeamState !== null && teamActionBusyId === activeTeamState.id}
+              error={teamErrors[railDisplayTeam.id] ?? ''}
+              loadError={teamLoadError}
+              canRelaunch={activeTeamState === null &&
+                teamSupported &&
+                agentOfActive?.teamLeadEnabled === true}
+              relaunching={teamRelaunchBusyId === railDisplayTeam.id}
+              onend={() => {
+                if (activeTeamState !== null) void endActiveTeam(activeTeamState)
+              }}
+              onprepare={() => {
+                if (activeTeamState !== null) void inspectTeamWorkspace(activeTeamState)
+              }}
+              onrelaunch={() => void relaunchTeam(railDisplayTeam)}
+              onretry={() => void refreshTeams(teamConversationId)}
+            />
+          {:else}
+          {#if runningTurn !== null}
             <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
           {/if}
           {#if filesState === 'unsupported'}
@@ -3304,7 +4210,8 @@
               />
             </div>
           {/if}
-              <!--
+          {/if}
+          <!--
             ★ 栏底只留三颗「往里加材料」的入口（「打开」已搬到上面路径那一行）。
               D339 的原话（"『打开』后面紧跟着『引用对话』"）说的是它们**是一组**——
               现在这一组是这三颗，打开与路径同组。
@@ -4229,6 +5136,63 @@
   .chat-turn-slot {
     flex: 0 0 auto;
     min-width: 0;
+  }
+
+  .team-process-section {
+    position: relative;
+    min-width: 0;
+  }
+
+  .team-process-overline {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+  }
+
+  .team-process-steps {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+
+  .team-process-reply {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-top: var(--sp-2);
+  }
+
+  .team-system-turn {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+  }
+
+  .team-system-turn-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .team-system-turn p {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .rail-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
   }
 
   .turn-placeholder {

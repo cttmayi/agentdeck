@@ -463,8 +463,10 @@
 .files-tab {
   flex: 1 1 auto;
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: var(--sp-2);
   border: 0;
   background: var(--surface-2);
   color: var(--text-dim);
@@ -478,9 +480,33 @@
 }
 /* 竖排：收起之后它得"看得见是什么、有几项" */
 .files-tab-text {
+  min-height: 0;
+  overflow: hidden;
   writing-mode: vertical-rl;
   font-size: var(--fs-xs);
   max-height: 100%;
+}
+
+.files-tab-count {
+  display: grid;
+  min-width: 1.4rem;
+  min-height: 1.4rem;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0 var(--sp-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.files-tab-count--warn {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+  background: color-mix(in srgb, var(--warn) 16%, var(--surface));
+  color: var(--warn);
 }
 
 .files-rail-acts {

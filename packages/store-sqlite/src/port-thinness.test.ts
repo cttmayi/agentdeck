@@ -9,6 +9,7 @@ import {
   makeIssue,
   makeRun,
   makeSkill,
+  makeTeamState,
   runId,
   skillId,
   wsId,
@@ -739,6 +740,34 @@ async function scenario(store: Store): Promise<unknown[]> {
     cursorFields(await store.markIssueResultViewed('no-such-issue' as never, 'rc2' as never)),
   )
 
+  // ── Team aggregate ──
+  const teamA = makeTeamState({ id: 'team-a', workspaceId: WS_A })
+  const teamB = makeTeamState({ id: 'team-b', workspaceId: WS_B })
+  await rec('team.getEmpty', () => store.getTeamState('team-a' as never))
+  await store.insertTeamState(teamA)
+  await store.insertTeamState(teamB)
+  await rec('team.get', () => store.getTeamState('team-a' as never))
+  await rec('team.listA', async () =>
+    (await store.listTeamStates(WS_A)).map((state) => ({ id: state.id, revision: state.revision })),
+  )
+  await rec('team.listB', async () =>
+    (await store.listTeamStates(WS_B)).map((state) => ({ id: state.id, revision: state.revision })),
+  )
+  await rec('team.cas.stale', () =>
+    store.updateTeamState('team-a' as never, 99, { ...teamA, revision: 100 }),
+  )
+  await rec('team.cas.missing', () =>
+    store.updateTeamState('team-missing' as never, 1, makeTeamState({ id: 'team-missing', workspaceId: WS_A })),
+  )
+  await rec('team.cas.ok', () =>
+    store.updateTeamState('team-a' as never, 1, {
+      ...teamA,
+      revision: 2,
+      proposal: { ...teamA.proposal, status: 'confirmed', confirmedAt: 123 },
+    }),
+  )
+  await rec('team.afterCas', () => store.getTeamState('team-a' as never))
+
   await rec('formatVersion.last', () => store.formatVersion())
   await rec('listWorkspaceIds.last', () => store.listWorkspaceIds())
 
@@ -814,6 +843,14 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
       'issueResult.get',
       'issueResult.confirmEarlierCompleted',
       'issueResult.missingIssue',
+      'team.getEmpty',
+      'team.get',
+      'team.listA',
+      'team.listB',
+      'team.cas.stale',
+      'team.cas.missing',
+      'team.cas.ok',
+      'team.afterCas',
     ]) {
       assert.ok(labels.has(required), `差分脚本缺少关键步骤：${required}`)
     }
@@ -873,6 +910,17 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
       updatedAt: 4242,
     })
     assert.deepEqual(got.get('issueResult.confirm.idempotent'), got.get('issueResult.confirm'))
+    assert.deepEqual(got.get('team.cas.stale'), false, '旧 revision 不得覆盖 TeamState')
+    assert.deepEqual(got.get('team.cas.missing'), false, '不存在的团队不得被 CAS 创建')
+    assert.deepEqual(got.get('team.cas.ok'), true)
+    assert.deepEqual(
+      {
+        revision: (got.get('team.afterCas') as { revision: number }).revision,
+        status: (got.get('team.afterCas') as { proposal: { status: string } }).proposal.status,
+      },
+      { revision: 2, status: 'confirmed' },
+      '成功推进后读到的必须确实是下一版',
+    )
     assert.deepEqual(got.get('issueResult.get'), got.get('issueResult.confirm'))
     assert.equal(
       got.get('issueResult.confirmEarlierCompleted'),
@@ -927,6 +975,43 @@ describe('差分契约：SQLite 适配器与文件适配器行为一致（FR-STO
     assert.deepEqual(got.get('outcome.needing.afterRepair'), ['r8'])
     assert.deepEqual(got.get('outcome.needing.otherWorkspace'), ['r9'])
     assert.deepEqual(got.get('outcome.needing.zeroLimit'), [])
+  })
+})
+
+describe('Team 聚合重开后仍可恢复', () => {
+  test('两套 Store 都在 close/open 后保留 revision 与完整聚合', async () => {
+    for (const kind of ['file', 'sqlite'] as const) {
+      const dir = await makeTempDir(`team-reopen-${kind}`)
+      try {
+        let store: Store = kind === 'file'
+          ? await FileStore.open({ dataDir: dir, fsync: false })
+          : await SqliteStore.open({ dataDir: dir, fsync: false })
+        await store.insertWorkspace({
+          executeTemplate: '',
+          reviewTemplate: '',
+          chatTemplate: '',
+          defaultAgentId: null,
+          locale: 'zh',
+          id: WS_A,
+          name: 'A',
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        await store.insertTeamState(makeTeamState({ id: `team-${kind}`, workspaceId: WS_A, revision: 7 }))
+        await store.close()
+
+        store = kind === 'file'
+          ? await FileStore.open({ dataDir: dir, fsync: false })
+          : await SqliteStore.open({ dataDir: dir, fsync: false })
+        const restored = await store.getTeamState(`team-${kind}` as never)
+        assert.equal(restored?.revision, 7, `${kind}: 重开后 revision 丢失`)
+        assert.equal(restored?.proposal.title, '协作方案', `${kind}: 重开后聚合内容丢失`)
+        assert.equal((await store.listTeamStates(WS_A)).length, 1, `${kind}: 重开后无法按 workspace 枚举`)
+        await store.close()
+      } finally {
+        await cleanup(dir)
+      }
+    }
   })
 })
 

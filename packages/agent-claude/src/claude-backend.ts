@@ -64,7 +64,7 @@ export class ClaudeBackend extends LineStreamBackendBase<ClaudeStreamParser> {
   protected override buildLaunch(opts: ExecOptions): LineStreamLaunch & {
     dropped: readonly DroppedArg[]
   } {
-    const append: string[] = []
+    const append: string[] = [...(opts.managedAppend ?? [])]
     if (opts.systemPrompt !== undefined && opts.systemPrompt !== '') {
       const flag = this.descriptor.systemPrompt?.flag
       if (!flag) {

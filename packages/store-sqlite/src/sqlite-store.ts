@@ -40,10 +40,12 @@ import type {
   SkillId,
   SubjectRef,
   TerminalRunStatus,
+  TeamId,
+  TeamState,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
-import { TERMINAL_RUN_STATUSES, cleanAgent } from '@agentdeck/protocol'
+import { TERMINAL_RUN_STATUSES, cleanAgent, normalizeChatTurn } from '@agentdeck/protocol'
 
 /**
  * SQLite 存储适配器 —— `Store` 端口的 v2 实现（`node:sqlite`）。
@@ -194,6 +196,7 @@ const ENTITY_TABLES = [
    */
   'conversation',
   'chat_turn',
+  'team',
   'run',
   /*
    * ⚠️ 2026-11（D125）：这里原来有 `'verdict'` 表（判决记录）。判决退场 ⇒ 不再建
@@ -215,7 +218,7 @@ type EntityTable = (typeof ENTITY_TABLES)[number]
 const GENERAL_PUT_TABLES = ENTITY_TABLES
 
 /** 需要"按 workspace 列举"的表（端口里只有这几张有这种列法）。 */
-const WORKSPACE_LIST_TABLES = ['agent', 'memory', 'skill'] as const
+const WORKSPACE_LIST_TABLES = ['agent', 'memory', 'skill', 'team'] as const
 
 const ALL_TABLES = [
   'meta',
@@ -378,6 +381,15 @@ const SCHEMA = [
    * 的轮次"降到"有 run 的那几轮"。一个对话几百轮时这不是小事。
    */
   `CREATE INDEX IF NOT EXISTS chat_turn_with_run ON chat_turn(conversation_id, run_id, seq)`,
+
+  // 团队聚合：一次 revision 推进整份状态，子实体不拆表，避免半提交。
+  `CREATE TABLE IF NOT EXISTS team (
+     id TEXT PRIMARY KEY,
+     workspace_id TEXT NOT NULL,
+     json TEXT NOT NULL,
+     revision INTEGER GENERATED ALWAYS AS (json_extract(json, '$.revision')) VIRTUAL
+   )`,
+  `CREATE INDEX IF NOT EXISTS team_workspace ON team(workspace_id)`,
 
   /*
    * ⚠️ 2026-11（D125）：这里原来是 `report` 表与它的 `report_dedup` 唯一索引——
@@ -542,6 +554,7 @@ const NAMED_SQL = {
   // ── Issue 的 CAS：注意没有状态机校验，与文件适配器一致 ──
   issueGet: `SELECT json, status FROM issue WHERE id = ?`,
   issueCas: `UPDATE issue SET json = ? WHERE id = ? AND status = ?`,
+  teamCas: `UPDATE team SET json = ? WHERE id = ? AND revision = ?`,
 
   /**
    * ── 列表：游标是"上一页最后一条的 id"，`id > ?` 即"从它之后开始" ──
@@ -1552,7 +1565,7 @@ export class SqliteStore implements Store {
     const rows = this.#named('chatTurnsByConversation').all(conversationId as string) as {
       json: string
     }[]
-    return rows.map((r) => JSON.parse(r.json) as ChatTurn)
+    return rows.map((r) => normalizeChatTurn(JSON.parse(r.json)))
   }
 
   async insertChatTurn(turn: ChatTurn): Promise<void> {
@@ -1560,11 +1573,10 @@ export class SqliteStore implements Store {
   }
 
   async lastChatTurnWithRun(conversationId: ConversationId): Promise<ChatTurn | null> {
-    return this.#parse<ChatTurn>(
-      this.#named('chatTurnLastWithRun').get(conversationId as string) as
-        | { json: string }
-        | undefined,
-    )
+    const row = this.#named('chatTurnLastWithRun').get(conversationId as string) as
+      | { json: string }
+      | undefined
+    return row === undefined ? null : normalizeChatTurn(JSON.parse(row.json))
   }
 
   /**
@@ -1588,6 +1600,29 @@ export class SqliteStore implements Store {
     this.#named('chatTurnsDeleteByConversation').run(cur.workspaceId as string, id as string)
     this.#stmt('del:conversation').run(id as string)
     return true
+  }
+
+  // ── Team ──
+
+  async getTeamState(id: TeamId): Promise<TeamState | null> {
+    return this.#getEntity<TeamState>('team', id as string)
+  }
+
+  async listTeamStates(workspaceId: WorkspaceId): Promise<TeamState[]> {
+    return this.#listByWorkspace<TeamState>('team', workspaceId)
+  }
+
+  async insertTeamState(state: TeamState): Promise<void> {
+    this.#putEntity('team', state.id as string, state.workspaceId, state)
+  }
+
+  async updateTeamState(
+    id: TeamId,
+    expectedRevision: number,
+    next: TeamState,
+  ): Promise<boolean> {
+    const result = this.#named('teamCas').run(JSON.stringify(next), id as string, expectedRevision)
+    return result.changes === 1
   }
 
   /**

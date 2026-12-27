@@ -41,6 +41,7 @@ export const RunTrigger = z.enum([
   'assignment', // 在任务页提交或继续一条任务
   'mention', // 评论里 @
   'chat', // 对话
+  'team', // 多 Agent 团队消息
   'schedule', // 定时
   'directory', // 目录触发
   'webhook', // Webhook 触发
@@ -51,6 +52,77 @@ export const RunTrigger = z.enum([
   'verdict_action', // 上一步判决触发的动作派生
 ])
 export type RunTrigger = z.infer<typeof RunTrigger>
+
+// ─────────────────────────────────────────────────────────────
+// Team
+// ─────────────────────────────────────────────────────────────
+
+export const TeamStatus = z.enum(['active', 'completed', 'cancelled', 'failed'])
+export type TeamStatus = z.infer<typeof TeamStatus>
+
+export const TeamProposalStatus = z.enum(['pending', 'confirmed', 'cancelled'])
+export type TeamProposalStatus = z.infer<typeof TeamProposalStatus>
+
+export const TeamChangeStatus = z.enum(['pending', 'approved', 'declined', 'cancelled'])
+export type TeamChangeStatus = z.infer<typeof TeamChangeStatus>
+
+export const TeamTaskAccess = z.enum(['read-only', 'write'])
+export type TeamTaskAccess = z.infer<typeof TeamTaskAccess>
+
+export const TeamWorkerPermissionMode = z.enum(['inherit', 'auto', 'bypass'])
+export type TeamWorkerPermissionMode = z.infer<typeof TeamWorkerPermissionMode>
+
+export const TeamMemberStatus = z.enum([
+  'provisioning',
+  'idle',
+  'running',
+  'done',
+  'error',
+  'archived',
+])
+export type TeamMemberStatus = z.infer<typeof TeamMemberStatus>
+
+export const TeamMemberSegmentStatus = z.enum(['provisioning', 'ready', 'retired', 'failed'])
+export type TeamMemberSegmentStatus = z.infer<typeof TeamMemberSegmentStatus>
+
+export const TeamWorktreePolicy = z.enum(['inherit', 'explicit', 'git-worktree'])
+export type TeamWorktreePolicy = z.infer<typeof TeamWorktreePolicy>
+
+export const TeamMessageKind = z.enum(['instruction', 'report', 'system'])
+export type TeamMessageKind = z.infer<typeof TeamMessageKind>
+
+export const TeamMessageOutcome = z.enum(['progress', 'done', 'failed', 'blocked'])
+export type TeamMessageOutcome = z.infer<typeof TeamMessageOutcome>
+
+export const TeamMessageDelivery = z.enum(['queue', 'steer'])
+export type TeamMessageDelivery = z.infer<typeof TeamMessageDelivery>
+
+export const TeamMessageState = z.enum([
+  'held',
+  'queued',
+  'delivering',
+  'accepted',
+  'cancelled',
+  'failed',
+  'delivery_unknown',
+])
+export type TeamMessageState = z.infer<typeof TeamMessageState>
+
+export const TeamReportBodyFormat = z.enum(['text/markdown', 'application/json'])
+export type TeamReportBodyFormat = z.infer<typeof TeamReportBodyFormat>
+
+export const DeliveryReceiptKind = z.enum([
+  'create',
+  'send',
+  'steer',
+  'interrupt',
+  'queue-control',
+  'archive',
+])
+export type DeliveryReceiptKind = z.infer<typeof DeliveryReceiptKind>
+
+export const DeliveryReceiptOutcome = z.enum(['ok', 'queued', 'steered', 'rejected', 'unknown'])
+export type DeliveryReceiptOutcome = z.infer<typeof DeliveryReceiptOutcome>
 
 // ─────────────────────────────────────────────────────────────
 /*

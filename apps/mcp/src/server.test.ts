@@ -5,6 +5,7 @@ import {
   TOOLS,
   findTool,
   handleRequest,
+  teamToolsForRole,
   toolsList,
 } from './server.ts'
 
@@ -214,4 +215,223 @@ describe('工具调用', () => {
    *   ⚠️ 第二条守的是**输入校验在客户端也做一遍**这条纪律（空批次不许发出去），
    *   那条纪律对现在还在的写工具同样成立。
    */
+})
+
+function teamDaemon(role: 'lead' | 'worker') {
+  const calls: { path: string; init?: RequestInit }[] = []
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = String(input).replace('http://127.0.0.1:4517', '')
+    calls.push({ path, ...(init ? { init } : {}) })
+    const body =
+      path === '/api/team/mcp/context'
+        ? {
+            role,
+            workspaceId: 'ws-1',
+            ...(role === 'lead' ? { conversationId: 'conv-1' } : { memberId: 'member-1', segmentId: 'seg-1' }),
+            teamId: 'team-1',
+            runId: 'run-1',
+            state: { id: 'team-1' },
+          }
+        : { ok: true, path }
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }) as unknown as typeof fetch
+  return {
+    calls,
+    ctx: { daemonUrl: 'http://127.0.0.1:4517', fetchImpl, teamToken: 'team-secret-token' },
+  }
+}
+
+describe('团队角色工具', () => {
+  test('Lead 只能看到负责人工具，且上下文请求携带 Bearer 凭据', async () => {
+    const { calls, ctx } = teamDaemon('lead')
+    const res = await handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx)
+    const names = (res?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)
+    assert.deepEqual(names, [
+      'propose_team',
+      'update_team_proposal',
+      'cancel_team_proposal',
+      'list_available_agents',
+      'get_team',
+      'send_to_group',
+      'send_to_member',
+      'add_team_member',
+      'request_team_change',
+      'read_report',
+      'end_team',
+    ])
+    assert.equal(calls[0]?.path, '/api/team/mcp/context')
+    assert.equal(
+      new Headers(calls[0]?.init?.headers).get('authorization'),
+      'Bearer team-secret-token',
+    )
+  })
+
+  test('Worker 只能看到成员工具，不能看到负责人工具', async () => {
+    const { ctx } = teamDaemon('worker')
+    const res = await handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx)
+    const names = (res?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)
+    assert.deepEqual(names, ['get_my_task', 'send_to_lead', 'read_team_report'])
+  })
+
+  test('没有团队令牌时保持原来的只读工具，不请求团队上下文', async () => {
+    const { calls, ctx } = fakeDaemon()
+    const res = await handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx)
+    const names = (res?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)
+    assert.deepEqual(names, TOOLS.map((tool) => tool.name))
+    assert.equal(calls.length, 0)
+  })
+
+  test('向工作组派发会构造 recipient，并拒绝调用方夹带身份字段', async () => {
+    const { calls, ctx } = teamDaemon('lead')
+    await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'send_to_group',
+          arguments: { groupId: 'frontend', body: '实现登录页' },
+        },
+      },
+      ctx,
+    )
+    const send = calls.find((call) => call.path === '/api/team/mcp/send')
+    assert.ok(send)
+    assert.equal(send.init?.method, 'POST')
+    assert.deepEqual(JSON.parse(String(send.init?.body)), {
+      recipient: { kind: 'group', groupId: 'frontend' },
+      body: '实现登录页',
+    })
+
+    const forged = await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'send_to_group',
+          arguments: { groupId: 'frontend', body: 'x', runId: 'other-run' },
+        },
+      },
+      ctx,
+    )
+    const result = forged?.result as { isError?: boolean; content: { text: string }[] }
+    assert.equal(result.isError, true)
+    assert.match(result.content[0]?.text ?? '', /不接受参数/)
+  })
+
+  test('修改方案使用令牌上下文里的团队，不接受 teamId 参数', async () => {
+    const { calls, ctx } = teamDaemon('lead')
+    await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'update_team_proposal', arguments: { title: '新标题' } },
+      },
+      ctx,
+    )
+    assert.ok(calls.some((call) => call.path === '/api/team/mcp/proposals/team-1'))
+    const forged = await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'update_team_proposal', arguments: { teamId: 'other' } },
+      },
+      ctx,
+    )
+    assert.equal((forged?.result as { isError?: boolean }).isError, true)
+  })
+
+  test('申请协作变更使用令牌身份，不接受 teamId 或 runId 参数', async () => {
+    const { calls, ctx } = teamDaemon('lead')
+    const input = {
+      reason: '需要独立验证工作区',
+      summary: '新增一个只读验证工作组',
+      groups: [{
+        id: 'verification',
+        name: '验证组',
+        agentId: 'worker-agent',
+        memberCount: 1,
+        concurrencyLimit: 1,
+        access: 'read-only',
+        worktreePolicy: 'inherit',
+      }],
+    }
+    await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'request_team_change', arguments: input },
+      },
+      ctx,
+    )
+    const change = calls.find((call) => call.path === '/api/team/mcp/changes')
+    assert.ok(change)
+    assert.equal(change.init?.method, 'POST')
+    assert.deepEqual(JSON.parse(String(change.init?.body)), input)
+
+    for (const forgedField of ['teamId', 'runId']) {
+      const forged = await handleRequest(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'request_team_change',
+            arguments: { reason: '越权', summary: '试图伪造身份', [forgedField]: 'other' },
+          },
+        },
+        ctx,
+      )
+      const result = forged?.result as { isError?: boolean; content: { text: string }[] }
+      assert.equal(result.isError, true)
+      assert.match(result.content[0]?.text ?? '', /不接受参数/)
+    }
+  })
+
+  test('Worker 汇报使用当前运行身份，拒绝伪造 sender 或 runId', async () => {
+    const { calls, ctx } = teamDaemon('worker')
+    await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'send_to_lead',
+          arguments: { body: '已完成', outcome: 'done' },
+        },
+      },
+      ctx,
+    )
+    const report = calls.find((call) => call.path === '/api/team/mcp/reports')
+    assert.deepEqual(JSON.parse(String(report?.init?.body)), {
+      body: '已完成',
+      outcome: 'done',
+    })
+    const forged = await handleRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'send_to_lead',
+          arguments: { body: 'x', outcome: 'done', sender: { kind: 'lead' } },
+        },
+      },
+      ctx,
+    )
+    assert.equal((forged?.result as { isError?: boolean }).isError, true)
+  })
+
+  test('团队工具的 schema 全部闭合，且不含调用方身份字段', () => {
+    for (const tool of [...teamToolsForRole('lead'), ...teamToolsForRole('worker')]) {
+      assert.equal(tool.inputSchema['additionalProperties'], false, tool.name)
+    }
+  })
 })

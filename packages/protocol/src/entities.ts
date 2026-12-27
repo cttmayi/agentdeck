@@ -5,12 +5,27 @@ import {
   ArtifactKind,
   AuthorType,
   CommentType,
+  DeliveryReceiptKind,
+  DeliveryReceiptOutcome,
   IssuePriority,
   IssueStatus,
   RunFailureReason,
   RunKind,
   RunStatus,
   RunTrigger,
+  TeamMemberSegmentStatus,
+  TeamMemberStatus,
+  TeamMessageDelivery,
+  TeamMessageKind,
+  TeamMessageOutcome,
+  TeamMessageState,
+  TeamChangeStatus,
+  TeamProposalStatus,
+  TeamReportBodyFormat,
+  TeamStatus,
+  TeamTaskAccess,
+  TeamWorkerPermissionMode,
+  TeamWorktreePolicy,
 } from './enums.ts'
 import {
   ActionId,
@@ -27,6 +42,18 @@ import {
   RunId,
   RuntimeId,
   SkillId,
+  TeamBatchId,
+  TeamChangeId,
+  TeamExecutionProfileRevisionId,
+  TeamGroupId,
+  TeamId,
+  TeamMemberId,
+  TeamMessageId,
+  TeamOperationId,
+  TeamProposalId,
+  TeamReportId,
+  TeamSegmentId,
+  TeamTaskId,
   Ulid,
   VerdictId,
   WorkspaceId,
@@ -780,10 +807,25 @@ export const Agent = z.object({
     })
     .optional(),
 
+  /**
+   * 协作能力。两项能力彼此独立：可被借作成员，不等于可以组织其他成员。
+   * 老记录缺省：参与协作开启；组织协作关闭，避免升级后专业智能体突然获得组队权限。
+   */
+  teamMemberEnabled: z.boolean().optional(),
+  teamLeadEnabled: z.boolean().optional(),
+
   createdAt: EpochMs,
   updatedAt: EpochMs,
 })
 export type Agent = z.infer<typeof Agent>
+
+export function teamMemberEnabledOf(agent: Pick<Agent, 'teamMemberEnabled'> | null): boolean {
+  return agent?.teamMemberEnabled !== false
+}
+
+export function teamLeadEnabledOf(agent: Pick<Agent, 'teamLeadEnabled'> | null): boolean {
+  return agent?.teamLeadEnabled === true
+}
 
 // ─────────────────────────────────────────────────────────────
 // AgentMemory（分批第 240 批）：一个智能体"攒下来的经验"
@@ -1005,6 +1047,46 @@ export type Comment = z.infer<typeof Comment>
 // ─────────────────────────────────────────────────────────────
 // Conversation / ChatTurn（聊天场景）
 // ─────────────────────────────────────────────────────────────
+
+export const TeamParty = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('lead') }),
+  z.object({ kind: z.literal('member'), memberId: TeamMemberId }),
+  z.object({ kind: z.literal('group'), groupId: TeamGroupId }),
+  z.object({ kind: z.literal('system'), component: z.string().min(1).max(100) }),
+])
+export type TeamParty = z.infer<typeof TeamParty>
+
+export const HumanTurnOrigin = z.object({
+  kind: z.literal('human'),
+  userId: z.string().min(1).optional(),
+})
+export type HumanTurnOrigin = z.infer<typeof HumanTurnOrigin>
+
+export const TeamTurnOrigin = z.object({
+  kind: z.literal('team'),
+  teamId: TeamId,
+  messageId: TeamMessageId,
+  messageKind: TeamMessageKind,
+  sender: TeamParty,
+  recipient: TeamParty,
+  outcome: TeamMessageOutcome.nullable(),
+  reportId: TeamReportId.nullable(),
+})
+export type TeamTurnOrigin = z.infer<typeof TeamTurnOrigin>
+
+export const SystemTurnOrigin = z.object({
+  kind: z.literal('system'),
+  component: z.string().min(1).max(100),
+  reason: z.string().min(1).max(500),
+})
+export type SystemTurnOrigin = z.infer<typeof SystemTurnOrigin>
+
+export const TurnOrigin = z.discriminatedUnion('kind', [
+  HumanTurnOrigin,
+  TeamTurnOrigin,
+  SystemTurnOrigin,
+])
+export type TurnOrigin = z.infer<typeof TurnOrigin>
 
 /**
  * Conversation：一个**对话**（聊天场景的容器）。
@@ -1242,14 +1324,12 @@ export type AttachmentSource = z.infer<typeof AttachmentSource>
  *
  * `seq` 是这个对话内的序号（1 开始），用来把轮次与（可能缺失的）run 排序。
  */
-export const ChatTurn = z.object({
+const ChatTurnBase = z.object({
   id: ChatTurnId,
   workspaceId: WorkspaceId,
   conversationId: ConversationId,
   /** 对话内序号，从 1 开始，单调递增。 */
   seq: z.number().int().positive(),
-  /** 使用者说的那一句（原文，不加工）。 */
-  userText: z.string().min(1),
   /**
    * 这一轮对应的 run。
    *
@@ -1278,7 +1358,387 @@ export const ChatTurn = z.object({
    */
   quotedTurns: z.array(QuotedConversation).optional(),
 })
-export type ChatTurn = z.infer<typeof ChatTurn>
+
+export const HumanChatTurn = ChatTurnBase.extend({
+  origin: HumanTurnOrigin,
+  /** 使用者说的那一句（原文，不加工）。 */
+  userText: z.string().min(1),
+  teamMessageId: z.never().optional(),
+  systemText: z.never().optional(),
+})
+export type HumanChatTurn = z.infer<typeof HumanChatTurn>
+
+export const TeamChatTurn = ChatTurnBase.extend({
+  origin: TeamTurnOrigin,
+  userText: z.never().optional(),
+  teamMessageId: TeamMessageId,
+  systemText: z.never().optional(),
+})
+export type TeamChatTurn = z.infer<typeof TeamChatTurn>
+
+export const SystemChatTurn = ChatTurnBase.extend({
+  origin: SystemTurnOrigin,
+  userText: z.never().optional(),
+  teamMessageId: z.never().optional(),
+  systemText: z.string().min(1),
+})
+export type SystemChatTurn = z.infer<typeof SystemChatTurn>
+
+export const ChatTurn = z.union([TeamChatTurn, SystemChatTurn, HumanChatTurn])
+export type ChatTurn = HumanChatTurn | TeamChatTurn | SystemChatTurn
+
+export function isHumanChatTurn(
+  turn: ChatTurn,
+): turn is Extract<ChatTurn, { origin: HumanTurnOrigin }> {
+  return turn.origin.kind === 'human'
+}
+
+export function humanTextOf(turn: ChatTurn): string | null {
+  return isHumanChatTurn(turn) ? turn.userText : null
+}
+
+export function isSystemChatTurn(turn: ChatTurn): turn is SystemChatTurn {
+  return turn.origin.kind === 'system'
+}
+
+/** 历史 Turn 没有 origin；只有在读取边界补成 human，新写入必须显式带来源。 */
+export function normalizeChatTurn(value: unknown): ChatTurn {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>
+    if (!Object.prototype.hasOwnProperty.call(record, 'origin') && typeof record['userText'] === 'string') {
+      return ChatTurn.parse({ ...record, origin: { kind: 'human' } })
+    }
+  }
+  return ChatTurn.parse(value)
+}
+
+// ─────────────────────────────────────────────────────────────
+// Team
+// ─────────────────────────────────────────────────────────────
+
+const teamLimit = z.number().int().positive().max(64)
+
+export const Team = z
+  .object({
+    id: TeamId,
+    workspaceId: WorkspaceId,
+    leadConversationId: ConversationId,
+    title: z.string().min(1).max(120),
+    status: TeamStatus,
+    workerPermissionMode: TeamWorkerPermissionMode,
+    softLimit: teamLimit,
+    hardLimit: teamLimit,
+    idleReleaseMs: z.number().int().positive(),
+    createdAt: EpochMs,
+    endedAt: EpochMs.nullable(),
+    endReason: z.string().max(500).nullable(),
+  })
+  .superRefine((team, ctx) => {
+    if (team.softLimit > team.hardLimit) {
+      ctx.addIssue({ code: 'custom', path: ['softLimit'], message: 'softLimit must not exceed hardLimit' })
+    }
+  })
+export type Team = z.infer<typeof Team>
+
+export const TeamProposalGroup = z.object({
+  id: TeamGroupId,
+  name: z.string().min(1).max(40),
+  agentId: AgentId,
+  memberCount: z.number().int().min(1).max(16),
+  concurrencyLimit: z.number().int().min(1).max(16),
+  access: TeamTaskAccess,
+  worktreePolicy: TeamWorktreePolicy,
+})
+export type TeamProposalGroup = z.infer<typeof TeamProposalGroup>
+
+export const TeamProposalTask = z.object({
+  id: TeamTaskId,
+  targetGroupId: TeamGroupId,
+  title: z.string().min(1).max(120),
+  instruction: z.string().min(1).max(20_000),
+  access: TeamTaskAccess,
+  delivery: TeamMessageDelivery,
+})
+export type TeamProposalTask = z.infer<typeof TeamProposalTask>
+
+export const TeamChangeGroupPatch = z.object({
+  groupId: TeamGroupId,
+  capacity: z.number().int().min(1).max(16).optional(),
+  concurrencyLimit: z.number().int().min(1).max(16).optional(),
+  access: TeamTaskAccess.optional(),
+  worktreePolicy: TeamWorktreePolicy.optional(),
+})
+export type TeamChangeGroupPatch = z.infer<typeof TeamChangeGroupPatch>
+
+export const TeamChangeMember = z.object({
+  agentId: AgentId,
+  groupId: TeamGroupId,
+  count: z.number().int().min(1).max(16).default(1),
+  displayName: z.string().min(1).max(64).optional(),
+  role: z.string().min(1).max(32).optional(),
+  label: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).optional(),
+})
+export type TeamChangeMember = z.infer<typeof TeamChangeMember>
+
+export const TeamChangeInstruction = z.object({
+  recipient: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('group'), groupId: TeamGroupId }),
+    z.object({ kind: z.literal('member'), memberId: TeamMemberId }),
+  ]),
+  body: z.string().min(1).max(1_000_000),
+  delivery: TeamMessageDelivery.default('queue'),
+  replyToMessageId: TeamMessageId.optional(),
+  correlationId: z.string().min(1).max(200).optional(),
+  summary: z.string().max(2000).optional(),
+  attachmentRefs: z.array(z.string().min(1)).optional(),
+  taskAccess: TeamTaskAccess.optional(),
+})
+export type TeamChangeInstruction = z.infer<typeof TeamChangeInstruction>
+
+export const TeamChange = z.object({
+  id: TeamChangeId,
+  teamId: TeamId,
+  status: TeamChangeStatus,
+  reason: z.string().min(1).max(500),
+  summary: z.string().min(1).max(2000),
+  /** 新增工作组；其成员会按 memberCount 一并创建。 */
+  groups: z.array(TeamProposalGroup),
+  /** 对已确认工作组容量、并发、权限或工作区策略的调整。 */
+  groupPatches: z.array(TeamChangeGroupPatch),
+  /** 向已有工作组加入成员。容量不足时在批准后自动扩到实际人数。 */
+  members: z.array(TeamChangeMember).max(16),
+  maxConcurrentMembers: teamLimit.optional(),
+  workerPermissionMode: TeamWorkerPermissionMode.optional(),
+  /** 等待这次范围变更批准后才投递的任务。 */
+  instruction: TeamChangeInstruction.nullable(),
+  createdAt: EpochMs,
+  resolvedAt: EpochMs.nullable(),
+})
+export type TeamChange = z.infer<typeof TeamChange>
+
+export const TeamProposal = z
+  .object({
+    id: TeamProposalId,
+    workspaceId: WorkspaceId,
+    teamId: TeamId,
+    leadConversationId: ConversationId,
+    leadAgentId: AgentId,
+    title: z.string().min(1).max(120),
+    summary: z.string().min(1).max(4000),
+    groups: z.array(TeamProposalGroup).min(1).max(16),
+    tasks: z.array(TeamProposalTask).max(64),
+    workerPermissionMode: TeamWorkerPermissionMode,
+    maxConcurrentMembers: teamLimit,
+    status: TeamProposalStatus,
+    createdAt: EpochMs,
+    confirmedAt: EpochMs.nullable(),
+    cancelledAt: EpochMs.nullable(),
+  })
+  .superRefine((proposal, ctx) => {
+    const groupIds = new Set<string>()
+    for (const group of proposal.groups) {
+      if (groupIds.has(group.id)) {
+        ctx.addIssue({ code: 'custom', path: ['groups'], message: 'duplicate team group id' })
+      }
+      groupIds.add(group.id)
+      if (group.concurrencyLimit > group.memberCount) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['groups'],
+          message: 'group concurrencyLimit must not exceed memberCount',
+        })
+      }
+      if (group.access === 'write' && group.worktreePolicy !== 'git-worktree') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['groups'],
+          message: 'writable team groups must use isolated git worktrees',
+        })
+      }
+    }
+    for (const task of proposal.tasks) {
+      if (!groupIds.has(task.targetGroupId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tasks'],
+          message: 'team task targets an unknown group',
+        })
+      }
+    }
+  })
+export type TeamProposal = z.infer<typeof TeamProposal>
+
+export const TeamGroup = z.object({
+  id: TeamGroupId,
+  teamId: TeamId,
+  name: z.string().min(1).max(40),
+  agentId: AgentId,
+  capacity: z.number().int().min(1).max(16),
+  concurrencyLimit: z.number().int().min(1).max(16),
+  access: TeamTaskAccess,
+  worktreePolicy: TeamWorktreePolicy,
+  createdAt: EpochMs,
+})
+export type TeamGroup = z.infer<typeof TeamGroup>
+
+export const TeamMember = z.object({
+  id: TeamMemberId,
+  teamId: TeamId,
+  agentId: AgentId,
+  groupId: TeamGroupId.nullable(),
+  displayName: z.string().min(1).max(64),
+  role: z.string().min(1).max(32),
+  label: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/, 'invalid team member label'),
+  status: TeamMemberStatus,
+  currentSegmentId: TeamSegmentId.nullable(),
+  focused: z.boolean(),
+  queuePaused: z.boolean(),
+  idleSince: EpochMs.nullable(),
+  archivedAt: EpochMs.nullable(),
+  createdAt: EpochMs,
+  updatedAt: EpochMs,
+})
+export type TeamMember = z.infer<typeof TeamMember>
+
+export const TeamWorktree = z.object({
+  id: z.string().min(1),
+  teamId: TeamId,
+  memberId: TeamMemberId,
+  repoRoot: z.string().min(1),
+  path: z.string().min(1),
+  branch: z.string().min(1),
+  baseCommit: z.string().regex(/^[0-9a-f]{7,64}$/, 'must pin a commit'),
+  dirty: z.boolean(),
+  status: z.enum(['ready', 'removed', 'failed']).optional(),
+  createdAt: EpochMs,
+})
+export type TeamWorktree = z.infer<typeof TeamWorktree>
+
+export const TeamExecutionProfileRevision = z.object({
+  id: TeamExecutionProfileRevisionId,
+  teamId: TeamId,
+  agentId: AgentId,
+  source: z.enum(['agent', 'explicit', 'template']),
+  runtimeKey: z.string().min(1),
+  model: z.string().min(1).nullable(),
+  provider: z.string().min(1).nullable(),
+  effort: z.string().min(1).nullable(),
+  fast: z.union([z.boolean(), z.literal('ultrafast')]),
+  permissionMode: TeamWorkerPermissionMode,
+  worktreePolicy: TeamWorktreePolicy,
+  workDir: z.string().min(1).nullable(),
+  createdAt: EpochMs,
+})
+export type TeamExecutionProfileRevision = z.infer<typeof TeamExecutionProfileRevision>
+
+export const TeamMemberSegment = z.object({
+  id: TeamSegmentId,
+  memberId: TeamMemberId,
+  generation: z.number().int().positive(),
+  profileRevisionId: TeamExecutionProfileRevisionId,
+  agentId: AgentId,
+  conversationId: ConversationId,
+  workDir: z.string().min(1),
+  runtimeKey: z.string().min(1),
+  model: z.string().min(1).nullable(),
+  provider: z.string().min(1).nullable(),
+  effort: z.string().min(1).nullable(),
+  fast: z.union([z.boolean(), z.literal('ultrafast')]),
+  worktreeId: z.string().min(1).nullable(),
+  status: TeamMemberSegmentStatus,
+  createdAt: EpochMs,
+  retiredAt: EpochMs.nullable(),
+})
+export type TeamMemberSegment = z.infer<typeof TeamMemberSegment>
+
+export const TeamMessage = z.object({
+  id: TeamMessageId,
+  clientMessageId: z.string().min(1).max(200),
+  teamId: TeamId,
+  sender: TeamParty,
+  recipient: TeamParty,
+  messageKind: TeamMessageKind,
+  outcome: TeamMessageOutcome.nullable(),
+  replyToMessageId: TeamMessageId.nullable(),
+  correlationId: z.string().min(1).max(200).nullable(),
+  body: z.string().min(1).max(1_000_000),
+  bodyFormat: TeamReportBodyFormat,
+  summary: z.string().max(2000).nullable(),
+  reportId: TeamReportId.nullable(),
+  /** 该任务允许只读共享检出还是必须独占 worktree；老消息缺省时沿用所属工作组策略。 */
+  taskAccess: TeamTaskAccess.optional(),
+  attachmentRefs: z.array(z.string().min(1)),
+  requestedDelivery: TeamMessageDelivery,
+  state: TeamMessageState,
+  queuePosition: z.number().int().nonnegative(),
+  revision: z.number().int().positive(),
+  acceptedRunId: RunId.nullable(),
+  acceptedSegmentId: TeamSegmentId.nullable(),
+  acceptedRunOutcome: z.enum(['completed', 'failed', 'cancelled']).optional(),
+  queueReason: z.string().max(500).nullable(),
+  claimToken: z.string().min(1).nullable(),
+  claimExpiresAt: EpochMs.nullable(),
+  createdAt: EpochMs,
+  acceptedAt: EpochMs.nullable(),
+  cancelledAt: EpochMs.nullable(),
+  failedAt: EpochMs.nullable(),
+})
+export type TeamMessage = z.infer<typeof TeamMessage>
+
+export const TeamReport = z.object({
+  id: TeamReportId,
+  teamId: TeamId,
+  memberId: TeamMemberId,
+  messageId: TeamMessageId,
+  body: z.string().min(1).max(8_000_000),
+  bodyFormat: TeamReportBodyFormat,
+  byteLength: z.number().int().positive(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  createdAt: EpochMs,
+})
+export type TeamReport = z.infer<typeof TeamReport>
+
+export const DeliveryReceipt = z.object({
+  operationId: TeamOperationId,
+  kind: DeliveryReceiptKind,
+  outcome: DeliveryReceiptOutcome,
+  messageId: TeamMessageId.optional(),
+  batchId: TeamBatchId.optional(),
+  runId: RunId.optional(),
+  queuedPosition: z.number().int().nonnegative().optional(),
+  fallbackReason: z.string().optional(),
+  reason: z.string().optional(),
+})
+export type DeliveryReceipt = z.infer<typeof DeliveryReceipt>
+
+export const TeamRunSource = z.object({
+  origin: TeamTurnOrigin,
+  teamMessageId: TeamMessageId,
+  executionProfileRevisionId: TeamExecutionProfileRevisionId.nullable(),
+})
+export type TeamRunSource = z.infer<typeof TeamRunSource>
+
+/**
+ * 一次协作的持久化聚合。方案确认前 `team === null` 且成员、工作组、worktree 全为空；
+ * 确认后所有状态在同一聚合内推进，避免"成员已建但团队没建"这类半提交。
+ */
+export const TeamState = z.object({
+  id: TeamId,
+  workspaceId: WorkspaceId,
+  revision: z.number().int().positive(),
+  proposal: TeamProposal,
+  team: Team.nullable(),
+  groups: z.array(TeamGroup),
+  members: z.array(TeamMember),
+  profiles: z.array(TeamExecutionProfileRevision),
+  segments: z.array(TeamMemberSegment),
+  worktrees: z.array(TeamWorktree),
+  messages: z.array(TeamMessage),
+  reports: z.array(TeamReport),
+  /** 老状态没有这个字段；缺省视为没有待确认变更。 */
+  changes: z.array(TeamChange).optional(),
+})
+export type TeamState = z.infer<typeof TeamState>
 
 // ─────────────────────────────────────────────────────────────
 /*
@@ -1508,6 +1968,8 @@ export const Run = z.object({
    * 缺省就是"当时没有记录"，读取方不得从当前任务补造。
    */
   inputText: z.string().optional(),
+  /** Team 触发的 Run 保留不可变来源；模型输入由消息重放，不写入 inputText。 */
+  teamSource: TeamRunSource.optional(),
   /** 由哪个 action 派生；根 run 为 null。 */
   derivedFrom: ActionId.nullable(),
   /** 链路深度，用于 INV-14。 */

@@ -66,6 +66,44 @@ export type ConversationId = z.infer<typeof ConversationId>
 
 export const ChatTurnId = z.string().brand<'ChatTurnId'>()
 export type ChatTurnId = z.infer<typeof ChatTurnId>
+
+export const TeamId = z.string().brand<'TeamId'>()
+export type TeamId = z.infer<typeof TeamId>
+
+export const TeamProposalId = z.string().brand<'TeamProposalId'>()
+export type TeamProposalId = z.infer<typeof TeamProposalId>
+
+export const TeamChangeId = z.string().brand<'TeamChangeId'>()
+export type TeamChangeId = z.infer<typeof TeamChangeId>
+
+export const TeamGroupId = z.string().brand<'TeamGroupId'>()
+export type TeamGroupId = z.infer<typeof TeamGroupId>
+
+export const TeamTaskId = z.string().brand<'TeamTaskId'>()
+export type TeamTaskId = z.infer<typeof TeamTaskId>
+
+export const TeamBatchId = z.string().brand<'TeamBatchId'>()
+export type TeamBatchId = z.infer<typeof TeamBatchId>
+
+export const TeamMemberId = z.string().brand<'TeamMemberId'>()
+export type TeamMemberId = z.infer<typeof TeamMemberId>
+
+export const TeamExecutionProfileRevisionId = z
+  .string()
+  .brand<'TeamExecutionProfileRevisionId'>()
+export type TeamExecutionProfileRevisionId = z.infer<typeof TeamExecutionProfileRevisionId>
+
+export const TeamSegmentId = z.string().brand<'TeamSegmentId'>()
+export type TeamSegmentId = z.infer<typeof TeamSegmentId>
+
+export const TeamMessageId = z.string().brand<'TeamMessageId'>()
+export type TeamMessageId = z.infer<typeof TeamMessageId>
+
+export const TeamReportId = z.string().brand<'TeamReportId'>()
+export type TeamReportId = z.infer<typeof TeamReportId>
+
+export const TeamOperationId = z.string().brand<'TeamOperationId'>()
+export type TeamOperationId = z.infer<typeof TeamOperationId>
 export const RuntimeId = z.string().brand<'RuntimeId'>()
 export type RuntimeId = z.infer<typeof RuntimeId>
 

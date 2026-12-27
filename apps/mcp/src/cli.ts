@@ -43,7 +43,16 @@ function write(response: JsonRpcResponse): void {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const urlIdx = argv.indexOf('--daemon-url')
-  const daemonUrl = (urlIdx === -1 ? DEFAULT_DAEMON_URL : argv[urlIdx + 1]) ?? DEFAULT_DAEMON_URL
+  const inlineUrl = argv.find((arg) => arg.startsWith('--daemon-url='))
+  const argUrl =
+    urlIdx === -1
+      ? inlineUrl?.slice('--daemon-url='.length)
+      : argv[urlIdx + 1]
+  const daemonUrl =
+    argUrl?.trim() ||
+    process.env.AGENTDECK_DAEMON_URL?.trim() ||
+    DEFAULT_DAEMON_URL
+  const teamToken = process.env.AGENTDECK_TEAM_TOKEN?.trim() || undefined
 
   // ★ 只允许连回环：MCP 不该成为"借本机之手访问别处"的跳板。
   let parsed: URL
@@ -63,7 +72,7 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
-  logStderr(`已启动，daemon = ${daemonUrl}`)
+  logStderr(`已启动，daemon = ${daemonUrl}${teamToken ? '（团队协作身份）' : ''}`)
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
 
@@ -88,7 +97,10 @@ async function main(): Promise<void> {
         return
       }
       try {
-        const response = await handleRequest(req, { daemonUrl })
+        const response = await handleRequest(req, {
+          daemonUrl,
+          ...(teamToken ? { teamToken } : {}),
+        })
         if (response) write(response)
       } catch (err) {
         // 兜底：任何漏网的异常都必须变成一条响应，不能让客户端一直等

@@ -464,6 +464,25 @@ export const agentsText = {
     en: 'Keep at least one entry point.',
     /* ★ D428：后半句"一个都没有的智能体，哪个入口都叫不动它"是解释，删掉。 */
   },
+  'agents.collaborationLabel': { zh: '协作能力', en: 'Collaboration' },
+  'agents.teamMemberEnabled': { zh: '可作为成员参与协作', en: 'Can join as a team member' },
+  'agents.teamMemberHint': {
+    zh: '允许负责人把你选进工作组；你的指令、技能和权限保持不变。',
+    en: 'Lets a lead include you in a work group while keeping your instructions, skills and permissions.',
+  },
+  'agents.teamLeadEnabled': { zh: '可组织协作', en: 'Can lead collaboration' },
+  'agents.teamLeadHint': {
+    zh: '任务适合拆分时，可以提出协作方案；只有你确认后才会创建成员并运行。',
+    en: 'When a task benefits from parallel work, propose a team; members are created and start only after you confirm.',
+  },
+  'agents.collaborationNotice': {
+    zh: '“可组织协作”只开放平台协作工具，不会把其他智能体的专业能力复制给负责人。',
+    en: 'Leading adds the platform collaboration tools only; it does not copy other agents’ specialist abilities.',
+  },
+  'agents.collaborationClaudeOnly': {
+    zh: '当前只有 Claude CLI 支持协作能力；使用其他 CLI 时，这两项会自动关闭。',
+    en: 'Collaboration currently requires Claude CLI. Both options are turned off for other CLIs.',
+  },
   'agents.runtimeFieldLabel': { zh: 'CLI', en: 'CLI' },
   'agents.runtimeUnverified': {
     zh: '（没核对过）',

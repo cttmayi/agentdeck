@@ -348,6 +348,9 @@ export abstract class LineStreamBackendBase<P extends LineStreamParserLike>
       model: opts.model ?? null,
       maxTurns: opts.maxTurns ?? null,
       resumeSessionId: opts.resumeSessionId ?? null,
+      ...(opts.runtimePermissionMode === undefined
+        ? {}
+        : { runtimePermissionMode: opts.runtimePermissionMode }),
       userArgs: opts.customArgs ?? [],
       ...(this.disallowOptionalTools(opts) ? { disallowOptionalTools: true } : {}),
       managedAppend: append,

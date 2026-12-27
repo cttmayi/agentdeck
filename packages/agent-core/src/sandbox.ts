@@ -47,6 +47,13 @@ export type SandboxMode =
    * （真正的秘密不在可读文件里，而在"能不能往回传"）。
    */
   | 'workdir-write'
+  /**
+   * 工作目录只读，只放行平台显式指定的 CLI 状态目录、临时目录和附加目录。
+   *
+   * 这类运行仍能读工作目录，却不能就地创建、修改或删除文件；只读团队任务使用它，
+   * 避免系统提示词的约束被绕过。
+   */
+  | 'read-only'
 
 export interface SandboxPreset {
   id: 'unrestricted' | 'workspace-write'
@@ -239,7 +246,14 @@ export async function planSandbox(input: PlanSandboxInput): Promise<SandboxPlan>
     throw new SandboxUnavailableError(probe.reason ?? '沙箱不可用')
   }
 
-  const writable = [input.workDir, ...(input.extraWritableDirs ?? [])]
+  const writable = input.mode === 'read-only'
+    ? [...(input.extraWritableDirs ?? [])]
+    : [input.workDir, ...(input.extraWritableDirs ?? [])]
+  const writableAudit = writable.length === 0
+    ? '工作目录与附加目录均不可写；仅放行系统运行必需的设备与临时目录'
+    : input.mode === 'read-only'
+      ? `工作目录不可写；仅允许写入 ${writable.join(', ')}、系统运行必需的设备与临时目录`
+      : `允许写入 ${writable.join(', ')}`
 
   if (probe.tool === 'sandbox-exec') {
     return {
@@ -247,7 +261,7 @@ export async function planSandbox(input: PlanSandboxInput): Promise<SandboxPlan>
       command: 'sandbox-exec',
       args: ['-p', macosProfile(writable), input.command, ...input.args],
       appliedDescription:
-        `sandbox-exec：允许写入 ${writable.join(', ')}；读取不受限；` +
+        `sandbox-exec：${writableAudit}；读取不受限；` +
         `⚠️ 这不是安全边界（NG7），只挡误操作`,
     }
   }
@@ -274,7 +288,7 @@ export async function planSandbox(input: PlanSandboxInput): Promise<SandboxPlan>
     command: 'bwrap',
     args,
     appliedDescription:
-      `bwrap：根文件系统只读，仅允许写入 ${writable.join(', ')}；` +
+      `bwrap：根文件系统只读，${writableAudit}；` +
       `⚠️ 这不是安全边界（NG7），只挡误操作`,
   }
 }
@@ -306,7 +320,7 @@ function macosProfile(writable: readonly string[]): string {
     // 关掉"写到别处"。注意这是**最后一条匹配生效**的语义之外的口径：
     // SBPL 里 allow 优先，所以这里同时要显式拒绝，不能只靠 allow 的缺席。
     '(deny file-write*)',
-    `(allow file-write* ${writes})`,
+    ...(writes === '' ? [] : [`(allow file-write* ${writes})`]),
     // /dev 下的东西是终端、随机数等运行必需品，锁掉会让进程直接起不来
     '(allow file-write* (subpath "/dev"))',
     // 系统临时目录：很多工具链默认往这里写

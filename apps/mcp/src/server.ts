@@ -1,4 +1,5 @@
 import { ulid } from '@agentdeck/protocol'
+import type { TeamMcpContextResponse } from '@agentdeck/protocol'
 
 /**
  * 对外 MCP server（M4、FR-INTEG-01）。
@@ -69,6 +70,10 @@ export interface McpTool {
 export interface ToolContext {
   daemonUrl: string
   fetchImpl?: typeof fetch
+  /** 团队运行由平台注入；只从环境读取，不进入 argv 或日志。 */
+  teamToken?: string
+  /** 由 `handleRequest` 通过 Bearer token 解析出的角色上下文，调用方不需要填写。 */
+  teamContext?: TeamMcpContextResponse
 }
 
 /** 调 daemon 的本机接口。 */
@@ -78,11 +83,16 @@ async function daemonApi(
   init: RequestInit = {},
 ): Promise<unknown> {
   const doFetch = ctx.fetchImpl ?? fetch
+  const headers = new Headers(init.headers)
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json')
+  if (ctx.teamToken && !headers.has('authorization')) {
+    headers.set('authorization', `Bearer ${ctx.teamToken}`)
+  }
   let res: Response
   try {
     res = await doFetch(`${ctx.daemonUrl}${path}`, {
       ...init,
-      headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+      headers,
     })
   } catch (err) {
     // 把"daemon 没起来"与"请求出错"分开报——这两件事的处置完全不同
@@ -92,7 +102,14 @@ async function daemonApi(
     )
   }
   const text = await res.text()
-  const body = text ? JSON.parse(text) : null
+  let body: unknown = null
+  if (text !== '') {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = { raw: text.slice(0, 500) }
+    }
+  }
   if (!res.ok) {
     throw new Error((body as { error?: string } | null)?.error ?? `${res.status} ${res.statusText}`)
   }
@@ -102,6 +119,471 @@ async function daemonApi(
 const str = (v: unknown, field: string): string => {
   if (typeof v !== 'string' || v === '') throw new Error(`${field} 必须是非空字符串`)
   return v
+}
+
+function exactArgs(args: Record<string, unknown>, allowed: readonly string[]): void {
+  const extra = Object.keys(args).filter((key) => !allowed.includes(key))
+  if (extra.length > 0) {
+    throw new Error(`不接受参数：${extra.join(', ')}。身份由平台凭据推导，不能由调用方填写`)
+  }
+}
+
+function enumArg(
+  value: unknown,
+  allowed: readonly string[],
+  field: string,
+): string {
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new Error(`${field} 只能是 ${allowed.join(' / ')}`)
+  }
+  return value
+}
+
+const TEAM_PROPOSAL_PROPERTIES = {
+  title: { type: 'string', description: '协作方案标题（1–120 字符）' },
+  summary: { type: 'string', description: '为什么需要协作以及目标（1–4000 字符）' },
+  groups: {
+    type: 'array',
+    minItems: 1,
+    maxItems: 16,
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        agentId: { type: 'string' },
+        memberCount: { type: 'integer', minimum: 1, maximum: 16 },
+        concurrencyLimit: { type: 'integer', minimum: 1, maximum: 16 },
+        access: { type: 'string', enum: ['read-only', 'write'] },
+        worktreePolicy: { type: 'string', enum: ['inherit', 'explicit', 'git-worktree'] },
+      },
+      required: ['id', 'name', 'agentId', 'memberCount', 'concurrencyLimit', 'access', 'worktreePolicy'],
+      additionalProperties: false,
+    },
+  },
+  tasks: {
+    type: 'array',
+    maxItems: 64,
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        targetGroupId: { type: 'string' },
+        title: { type: 'string' },
+        instruction: { type: 'string' },
+        access: { type: 'string', enum: ['read-only', 'write'] },
+        delivery: { type: 'string', enum: ['queue', 'steer'] },
+      },
+      required: ['id', 'targetGroupId', 'title', 'instruction', 'access', 'delivery'],
+      additionalProperties: false,
+    },
+  },
+  workerPermissionMode: { type: 'string', enum: ['inherit', 'auto', 'bypass'] },
+  maxConcurrentMembers: { type: 'integer', minimum: 1, maximum: 64 },
+} as const
+
+const TEAM_PROPOSAL_KEYS = Object.keys(TEAM_PROPOSAL_PROPERTIES)
+
+const INSTRUCTION_PROPERTIES = {
+  body: { type: 'string', description: '要交给成员的任务或补充要求' },
+  delivery: { type: 'string', enum: ['queue', 'steer'], description: '默认持久排队' },
+  replyToMessageId: { type: 'string', description: '回复哪一条已派发任务；对工作组回复时会回到原执行成员' },
+  correlationId: { type: 'string' },
+  summary: { type: 'string' },
+  attachmentRefs: { type: 'array', items: { type: 'string' } },
+  taskAccess: { type: 'string', enum: ['read-only', 'write'] },
+} as const
+
+const TEAM_CHANGE_PROPERTIES = {
+  reason: { type: 'string', description: '为什么现有授权范围不够，必须让用户确认（1–500 字符）' },
+  summary: { type: 'string', description: '批准后会发生的具体变化（1–2000 字符）' },
+  groups: {
+    type: 'array',
+    maxItems: 16,
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        agentId: { type: 'string' },
+        memberCount: { type: 'integer', minimum: 1, maximum: 16 },
+        concurrencyLimit: { type: 'integer', minimum: 1, maximum: 16 },
+        access: { type: 'string', enum: ['read-only', 'write'] },
+        worktreePolicy: { type: 'string', enum: ['inherit', 'explicit', 'git-worktree'] },
+      },
+      required: ['id', 'name', 'agentId', 'memberCount', 'concurrencyLimit', 'access', 'worktreePolicy'],
+      additionalProperties: false,
+    },
+  },
+  groupPatches: {
+    type: 'array',
+    maxItems: 16,
+    items: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        capacity: { type: 'integer', minimum: 1, maximum: 16 },
+        concurrencyLimit: { type: 'integer', minimum: 1, maximum: 16 },
+        access: { type: 'string', enum: ['read-only', 'write'] },
+        worktreePolicy: { type: 'string', enum: ['inherit', 'explicit', 'git-worktree'] },
+      },
+      required: ['groupId'],
+      additionalProperties: false,
+    },
+  },
+  members: {
+    type: 'array',
+    maxItems: 16,
+    items: {
+      type: 'object',
+      properties: {
+        agentId: { type: 'string' },
+        groupId: { type: 'string' },
+        count: { type: 'integer', minimum: 1, maximum: 16 },
+        displayName: { type: 'string' },
+        role: { type: 'string' },
+        label: { type: 'string' },
+      },
+      required: ['agentId', 'groupId'],
+      additionalProperties: false,
+    },
+  },
+  maxConcurrentMembers: { type: 'integer', minimum: 1, maximum: 64 },
+  instruction: {
+    type: 'object',
+    description: '批准后再入队并派发的任务；批准前不会执行',
+    properties: {
+      recipient: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['group', 'member'] },
+          groupId: { type: 'string' },
+          memberId: { type: 'string' },
+        },
+        required: ['kind'],
+        additionalProperties: false,
+      },
+      ...INSTRUCTION_PROPERTIES,
+    },
+    required: ['recipient', 'body'],
+    additionalProperties: false,
+  },
+} as const
+
+const TEAM_CHANGE_KEYS = Object.keys(TEAM_CHANGE_PROPERTIES)
+
+function instructionBody(args: Record<string, unknown>): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    body: str(args['body'], 'body'),
+    ...(args['delivery'] === undefined
+      ? {}
+      : { delivery: enumArg(args['delivery'], ['queue', 'steer'], 'delivery') }),
+    ...(args['replyToMessageId'] === undefined
+      ? {}
+      : { replyToMessageId: str(args['replyToMessageId'], 'replyToMessageId') }),
+    ...(args['correlationId'] === undefined
+      ? {}
+      : { correlationId: str(args['correlationId'], 'correlationId') }),
+    ...(args['summary'] === undefined ? {} : { summary: str(args['summary'], 'summary') }),
+    ...(args['taskAccess'] === undefined
+      ? {}
+      : {
+          taskAccess: enumArg(
+            args['taskAccess'],
+            ['read-only', 'write'],
+            'taskAccess',
+          ),
+        }),
+  }
+  if (args['attachmentRefs'] !== undefined) {
+    if (!Array.isArray(args['attachmentRefs'])) throw new Error('attachmentRefs 必须是字符串数组')
+    body['attachmentRefs'] = args['attachmentRefs'].map((item, index) =>
+      str(item, `attachmentRefs[${index}]`),
+    )
+  }
+  return body
+}
+
+const TEAM_LEAD_TOOLS: readonly McpTool[] = [
+  {
+    name: 'propose_team',
+    description:
+      '在当前对话提出协作方案。用户确认前不会创建成员或启动 Worker；只有需要并行、隔离或不同专业能力时才使用。',
+    inputSchema: {
+      type: 'object',
+      properties: TEAM_PROPOSAL_PROPERTIES,
+      required: ['title', 'summary', 'groups', 'tasks', 'workerPermissionMode', 'maxConcurrentMembers'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, TEAM_PROPOSAL_KEYS)
+      return daemonApi(ctx, '/api/team/mcp/proposals', {
+        method: 'POST',
+        body: JSON.stringify(args),
+      })
+    },
+  },
+  {
+    name: 'update_team_proposal',
+    description: '修改当前对话里尚未确认的协作方案；只传需要变化的字段。',
+    inputSchema: {
+      type: 'object',
+      properties: TEAM_PROPOSAL_PROPERTIES,
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, TEAM_PROPOSAL_KEYS)
+      const teamId = ctx.teamContext?.teamId
+      if (!teamId) throw new Error('当前对话没有可修改的协作方案')
+      return daemonApi(ctx, `/api/team/mcp/proposals/${encodeURIComponent(teamId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      })
+    },
+  },
+  {
+    name: 'cancel_team_proposal',
+    description: '取消当前对话里尚未确认的协作方案。确认前没有任何成员或运行，取消不会删除历史记录。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(args, ctx) {
+      exactArgs(args, [])
+      const teamId = ctx.teamContext?.teamId
+      if (!teamId) throw new Error('当前对话没有可取消的协作方案')
+      return daemonApi(ctx, `/api/team/mcp/proposals/${encodeURIComponent(teamId)}/cancel`, {
+        method: 'POST',
+      })
+    },
+  },
+  {
+    name: 'list_available_agents',
+    description:
+      '列出本工作区已有智能体及其协作能力。优先选择 teamMemberEnabled 为 true 且 runtime 支持的智能体。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(args, ctx) {
+      exactArgs(args, [])
+      return daemonApi(ctx, '/api/team/mcp/agents')
+    },
+  },
+  {
+    name: 'get_team',
+    description: '读取当前对话的团队状态：方案、工作组、成员、队列、汇报与运行状态。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(args, ctx) {
+      exactArgs(args, [])
+      return { state: ctx.teamContext?.state ?? null }
+    },
+  },
+  {
+    name: 'send_to_group',
+    description:
+      '向一个工作组派发任务。平台会在成员池里选具体成员；同一条任务只会交给一个成员。若任务需要写入尚未授权的只读工作组，会生成待用户确认的协作变更，不会提前入队。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        ...INSTRUCTION_PROPERTIES,
+      },
+      required: ['groupId', 'body'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['groupId', ...Object.keys(INSTRUCTION_PROPERTIES)])
+      return daemonApi(ctx, '/api/team/mcp/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient: { kind: 'group', groupId: str(args['groupId'], 'groupId') },
+          ...instructionBody(args),
+        }),
+      })
+    },
+  },
+  {
+    name: 'send_to_member',
+    description:
+      '向指定成员派发任务或追问；成员才会真正执行并提交汇报。写入任务超出成员所在工作组当前范围时会生成待确认变更。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        memberId: { type: 'string' },
+        ...INSTRUCTION_PROPERTIES,
+      },
+      required: ['memberId', 'body'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['memberId', ...Object.keys(INSTRUCTION_PROPERTIES)])
+      return daemonApi(ctx, '/api/team/mcp/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient: { kind: 'member', memberId: str(args['memberId'], 'memberId') },
+          ...instructionBody(args),
+        }),
+      })
+    },
+  },
+  {
+    name: 'add_team_member',
+    description:
+      '向已有工作组加入一名已有智能体。确认容量内会立即加入；容量已满时会自动生成待用户确认的扩容变更。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agentId: { type: 'string' },
+        groupId: { type: 'string' },
+        displayName: { type: 'string' },
+        role: { type: 'string' },
+        label: { type: 'string' },
+      },
+      required: ['agentId', 'groupId'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['agentId', 'groupId', 'displayName', 'role', 'label'])
+      const body: Record<string, unknown> = {
+        agentId: str(args['agentId'], 'agentId'),
+        groupId: str(args['groupId'], 'groupId'),
+      }
+      if (args['displayName'] !== undefined) body['displayName'] = str(args['displayName'], 'displayName')
+      if (args['role'] !== undefined) body['role'] = str(args['role'], 'role')
+      if (args['label'] !== undefined) body['label'] = str(args['label'], 'label')
+      return daemonApi(ctx, '/api/team/mcp/members', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    },
+  },
+  {
+    name: 'request_team_change',
+    description:
+      '申请超出当前已确认授权范围的协作变更：新增工作组、扩员、调整并发/访问权限/worktree 策略，或附带一项批准后才执行的任务。你只能提交申请，不能自行批准；用户批准前不会创建成员、切换工作区或投递任务。',
+    inputSchema: {
+      type: 'object',
+      properties: TEAM_CHANGE_PROPERTIES,
+      required: ['reason', 'summary'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, TEAM_CHANGE_KEYS)
+      if (args['reason'] === undefined || args['summary'] === undefined) {
+        throw new Error('request_team_change 需要 reason 和 summary')
+      }
+      return daemonApi(ctx, '/api/team/mcp/changes', {
+        method: 'POST',
+        body: JSON.stringify(args),
+      })
+    },
+  },
+  {
+    name: 'read_report',
+    description: '读取团队成员提交的汇报正文。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: { reportId: { type: 'string' } },
+      required: ['reportId'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['reportId'])
+      return daemonApi(
+        ctx,
+        `/api/team/mcp/reports/${encodeURIComponent(str(args['reportId'], 'reportId'))}`,
+      )
+    },
+  },
+  {
+    name: 'end_team',
+    description: '结束当前协作。只停止后续委派和执行，不删除成员、汇报、运行记录或产物。',
+    inputSchema: {
+      type: 'object',
+      properties: { reason: { type: 'string' } },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['reason'])
+      return daemonApi(ctx, '/api/team/mcp/end', {
+        method: 'POST',
+        body: JSON.stringify(args['reason'] === undefined ? {} : { reason: str(args['reason'], 'reason') }),
+      })
+    },
+  },
+]
+
+const TEAM_WORKER_TOOLS: readonly McpTool[] = [
+  {
+    name: 'get_my_task',
+    description: '读取本次运行接手的团队任务与可信任务信封。只读。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(args, ctx) {
+      exactArgs(args, [])
+      return daemonApi(ctx, '/api/team/mcp/task')
+    },
+  },
+  {
+    name: 'send_to_lead',
+    description: '向负责人提交本次任务的结果或进度。只能汇报当前运行接手的任务。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        body: { type: 'string' },
+        outcome: { type: 'string', enum: ['progress', 'done', 'failed', 'blocked'] },
+        replyToMessageId: { type: 'string' },
+        summary: { type: 'string' },
+        bodyFormat: { type: 'string', enum: ['text/markdown', 'application/json'] },
+        attachmentRefs: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['body', 'outcome'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['body', 'outcome', 'replyToMessageId', 'summary', 'bodyFormat', 'attachmentRefs'])
+      const body: Record<string, unknown> = {
+        body: str(args['body'], 'body'),
+        outcome: enumArg(args['outcome'], ['progress', 'done', 'failed', 'blocked'], 'outcome'),
+      }
+      if (args['replyToMessageId'] !== undefined) {
+        body['replyToMessageId'] = str(args['replyToMessageId'], 'replyToMessageId')
+      }
+      if (args['summary'] !== undefined) body['summary'] = str(args['summary'], 'summary')
+      if (args['bodyFormat'] !== undefined) {
+        body['bodyFormat'] = enumArg(
+          args['bodyFormat'],
+          ['text/markdown', 'application/json'],
+          'bodyFormat',
+        )
+      }
+      if (args['attachmentRefs'] !== undefined) {
+        if (!Array.isArray(args['attachmentRefs'])) throw new Error('attachmentRefs 必须是字符串数组')
+        body['attachmentRefs'] = args['attachmentRefs'].map((item, index) =>
+          str(item, `attachmentRefs[${index}]`),
+        )
+      }
+      return daemonApi(ctx, '/api/team/mcp/reports', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    },
+  },
+  {
+    name: 'read_team_report',
+    description: '读取当前团队里的汇报正文。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: { reportId: { type: 'string' } },
+      required: ['reportId'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      exactArgs(args, ['reportId'])
+      return daemonApi(
+        ctx,
+        `/api/team/mcp/reports/${encodeURIComponent(str(args['reportId'], 'reportId'))}`,
+      )
+    },
+  },
+]
+
+export function teamToolsForRole(role: 'lead' | 'worker'): readonly McpTool[] {
+  return role === 'lead' ? TEAM_LEAD_TOOLS : TEAM_WORKER_TOOLS
 }
 
 export const TOOLS: McpTool[] = [
@@ -195,13 +677,37 @@ export function findTool(name: string): McpTool | undefined {
 }
 
 /** MCP 的 tools/list 载荷。 */
-export function toolsList(): { tools: Array<Omit<McpTool, 'run'>> } {
+export function toolsList(
+  source: readonly McpTool[] = TOOLS,
+): { tools: Array<Omit<McpTool, 'run'>> } {
   return {
-    tools: TOOLS.map((t) => ({
+    tools: source.map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
     })),
+  }
+}
+
+async function resolveActiveTools(
+  ctx: ToolContext,
+): Promise<{ tools: readonly McpTool[]; ctx: ToolContext }> {
+  if (ctx.teamToken === undefined || ctx.teamToken.trim() === '') {
+    return { tools: TOOLS, ctx }
+  }
+  const context = await daemonApi(ctx, '/api/team/mcp/context')
+  if (
+    context === null ||
+    typeof context !== 'object' ||
+    (context as { role?: unknown }).role !== 'lead' &&
+      (context as { role?: unknown }).role !== 'worker'
+  ) {
+    throw new Error('daemon 返回了无法识别的团队身份')
+  }
+  const teamContext = context as TeamMcpContextResponse
+  return {
+    tools: teamToolsForRole(teamContext.role),
+    ctx: { ...ctx, teamContext },
   }
 }
 
@@ -243,26 +749,46 @@ export async function handleRequest(
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} }
 
-    case 'tools/list':
-      return { jsonrpc: '2.0', id, result: toolsList() }
+    case 'tools/list': {
+      try {
+        const active = await resolveActiveTools(ctx)
+        return { jsonrpc: '2.0', id, result: toolsList(active.tools) }
+      } catch (err) {
+        return errorResponse(
+          id,
+          -32000,
+          err instanceof Error ? err.message : String(err),
+        )
+      }
+    }
 
     case 'tools/call': {
       const name = params['name']
       if (typeof name !== 'string') {
         return errorResponse(id, -32602, 'tools/call 需要 name')
       }
-      const tool = findTool(name)
+      let active: { tools: readonly McpTool[]; ctx: ToolContext }
+      try {
+        active = await resolveActiveTools(ctx)
+      } catch (err) {
+        return errorResponse(
+          id,
+          -32000,
+          err instanceof Error ? err.message : String(err),
+        )
+      }
+      const tool = active.tools.find((candidate) => candidate.name === name)
       if (!tool) {
         // 未知工具名要说清楚有哪些可用——别的 agent 只能靠这句话纠错
         return errorResponse(
           id,
           -32602,
-          `未知工具 ${name}。可用：${TOOLS.map((t) => t.name).join(', ')}`,
+          `未知工具 ${name}。可用：${active.tools.map((t) => t.name).join(', ')}`,
         )
       }
       const args = (params['arguments'] ?? {}) as Record<string, unknown>
       try {
-        const out = await tool.run(args, ctx)
+        const out = await tool.run(args, active.ctx)
         return {
           jsonrpc: '2.0',
           id,

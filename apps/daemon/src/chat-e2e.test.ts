@@ -485,6 +485,7 @@ describe('GET /api/conversations/:id：轮次分页', () => {
         workspaceId: conversation.workspaceId as never,
         conversationId: conversation.id as never,
         seq,
+        origin: { kind: 'human' },
         userText: `第 ${seq} 轮`,
         runId: null,
         createdAt: seq,

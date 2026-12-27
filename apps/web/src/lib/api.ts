@@ -628,6 +628,10 @@ export interface Agent {
    *    （写成后者会让所有现存智能体在界面上显示"关着"，而它们的记忆一直在用）。
    */
   memoryEnabled?: boolean
+  /** 可作为团队成员参与协作；老记录缺省按开启处理。 */
+  teamMemberEnabled?: boolean
+  /** 可发起协作并承担 Lead；专业智能体默认关闭。 */
+  teamLeadEnabled?: boolean
   /** ★ 分批第 240 批：详情接口带的**记忆**（列表接口不给正文，只给 `memoryCount`）。 */
   memory?: MemoryEntryView[]
   /** 列表接口给的记忆条数（左栏那行小字）。 */
@@ -1056,18 +1060,36 @@ export interface ConversationListItem extends Conversation {
   } | null
 }
 
-/**
- * 对话里的一轮 + 回看它需要的几样东西。
- *
- * 后面那四样（`output` / `status` / `toolCount` / `durationMs`）**不是**存储里的
- * 字段，是服务端拼出来的视图：智能体的回复本来就住在它那条 run 的 messages 里，
- * 不另存一份。见 `GET /api/conversations/:id` 那段说明。
- */
-export interface ChatTurnView {
+export type TeamParty =
+  | { kind: 'lead' }
+  | { kind: 'member'; memberId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'system'; component: string }
+
+export type TeamMessageKind = 'instruction' | 'report' | 'system'
+export type TeamMessageOutcome = 'progress' | 'done' | 'failed' | 'blocked'
+
+export interface TeamTurnOrigin {
+  kind: 'team'
+  teamId: string
+  messageId: string
+  messageKind: TeamMessageKind
+  sender: TeamParty
+  recipient: TeamParty
+  outcome: TeamMessageOutcome | null
+  reportId: string | null
+}
+
+export interface SystemTurnOrigin {
+  kind: 'system'
+  component: string
+  reason: string
+}
+
+interface ChatTurnViewBase {
   id: string
   conversationId: string
   seq: number
-  userText: string
   runId: string | null
   createdAt: number
   error: string | null
@@ -1084,6 +1106,36 @@ export interface ChatTurnView {
   toolCount: number
   durationMs: number | null
 }
+
+export interface HumanChatTurnView extends ChatTurnViewBase {
+  /** 老 daemon 不返回 origin；读取时按人类消息兼容。 */
+  origin?: { kind: 'human'; userId?: string }
+  userText: string
+  teamMessageId?: never
+  systemText?: never
+}
+
+export interface TeamChatTurnView extends ChatTurnViewBase {
+  origin: TeamTurnOrigin
+  userText?: never
+  teamMessageId: string
+  systemText?: never
+}
+
+export interface SystemChatTurnView extends ChatTurnViewBase {
+  origin: SystemTurnOrigin
+  userText?: never
+  teamMessageId?: never
+  systemText: string
+}
+
+/**
+ * 对话里的一轮 + 回看它需要的几样东西。
+ *
+ * 人类原话、团队消息和平台提示共用时间线，但来源结构互斥；团队与平台轮次没有
+ * `userText`，界面必须先按 `origin.kind` 分支，不能把它们伪装成用户气泡。
+ */
+export type ChatTurnView = HumanChatTurnView | TeamChatTurnView | SystemChatTurnView
 
 /**
  * 一个附件（★ D337，与 `@agentdeck/protocol` 的 `Attachment` 同形）。

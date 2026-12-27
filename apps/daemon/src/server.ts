@@ -59,6 +59,8 @@ import {
   FileOpenPolicy,
   normalizeFileOpenPolicy,
   isTerminalRunStatus,
+  humanTextOf,
+  isHumanChatTurn,
   ulid,
   type Agent,
   type AgentId,
@@ -313,6 +315,8 @@ import {
   summarizeExecCheck,
 } from './skill-exec-check.ts'
 import { RunExecutor } from './executor.ts'
+import { TeamService } from './team-service.ts'
+import { handleTeamRoutes } from './team-routes.ts'
 import { reconcileInterruptedRuns } from './reconcile.ts'
 import { checkEnvironment, renderEnvironmentReport } from './environment.ts'
 import { fallbackSkillsRoot, fallbackWorkRoot } from './workdir.ts'
@@ -485,7 +489,7 @@ async function collectConversationTidyEvidence(
   existingMemory: number,
 ): Promise<TidyEvidenceSnapshot> {
   const evidenceTurns: TidyEvidenceTurn[] = await Promise.all(
-    turns.map(async (turn) => ({
+    turns.filter(isHumanChatTurn).map(async (turn) => ({
       seq: turn.seq,
       userText: turn.userText,
       messages: turn.runId === null ? [] : await store.listRunMessages(turn.runId),
@@ -2314,6 +2318,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const registry = new RunRegistry()
   const locks = new WorkDirLocks()
   const semaphore = new Semaphore(options.maxConcurrentRuns ?? 20)
+  let resolveTeamDaemonUrl!: (url: string) => void
+  const teamDaemonUrl = new Promise<string>((resolveUrl) => {
+    resolveTeamDaemonUrl = resolveUrl
+  })
+  const teamRuntime: {
+    service: TeamService | null
+    prepareRun: (run: Run) => Promise<Awaited<ReturnType<TeamService['prepareRun']>>>
+    runFinished: (run: Run) => Promise<void>
+  } = {
+    service: null,
+    prepareRun: async (run) => (teamRuntime.service ? await teamRuntime.service.prepareRun(run) : null),
+    runFinished: async (run) => {
+      if (teamRuntime.service) await teamRuntime.service.runFinished(run)
+    },
+  }
 
   // ⚠️ 2026-11（D123）：这里原来有三样东西——`createScriptExecutor`（起工具包脚本的
   //   进程）、交给它的 `ActionRunner`（判决触发动作）与包装那两者的装配。**动作能力
@@ -2403,6 +2422,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     ...(options.sandboxMode && options.sandboxMode !== 'none'
       ? { sandbox: { mode: options.sandboxMode } }
       : {}),
+    teamHooks: teamRuntime,
     onWarn: warn,
     },
     {
@@ -2455,6 +2475,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const probe2 = await backend.probe()
 
   const workspaceId = await bootstrap(store, info)
+  const teamService = new TeamService({
+    store,
+    workspaceId,
+    workRoot,
+    defaultRuntimeKey: runtimeKey,
+    daemonUrl: async () => await teamDaemonUrl,
+    submitRun: async (request, trigger, internalOptions) =>
+      await executor.submit(request, trigger, internalOptions),
+    cancelRun: async (runId) => await executor.cancel(runId),
+    warn,
+    info,
+  })
+  teamRuntime.service = teamService
 
 
   // ══════════════════════════════════════════════════════════════════
@@ -3211,6 +3244,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    if (await handleTeamRoutes(req, res, path, { service: teamService })) return
+
     // ── GET /api/identity ──
     /**
      * ★ 分批第 229 批：目录浏览——「新建对话 / 新建任务」那个工作目录输入框
@@ -3710,6 +3745,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           Capability.IssueWorkbench,
           Capability.DataBackup,
           Capability.SystemHealth,
+          Capability.TeamCollaboration,
           ...(appUpdateManager ? [Capability.AppUpgrade] : []),
         ],
       })
@@ -4464,6 +4500,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         //   ⚠️ 白名单漏了它 ⇒ 带着这个字段的请求会被 400 拒绝（"不认识的字段"），
         //      而界面上看不出原因。这条白名单就是"新建能配什么"的唯一清单。
         'memoryEnabled',
+        'teamMemberEnabled',
+        'teamLeadEnabled',
         /*
          * ★ 2026-11（D146）：**接入点**（`chat` / `task` / `workflow`）。
          *   以前它只能由服务端按"是不是内置"推出来，界面上一个字都看不到——
@@ -4589,6 +4627,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
 
+      for (const key of ['teamMemberEnabled', 'teamLeadEnabled'] as const) {
+        if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+          sendJson(res, 400, { error: `${key} 必须是 true / false` })
+          return
+        }
+      }
+
 
       /**
        * ★ 分批第 47 批：**新建时预填默认工作守则**（只在指令为空时）。
@@ -4640,6 +4685,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         reviewStandard: standardCheck.value,
         // ★ 2026-11（D146）：显式落库（不再只靠 `entriesOf()` 的回退把三项还给它）
         entries: entriesCheck.value,
+        teamMemberEnabled: body['teamMemberEnabled'] !== false,
+        teamLeadEnabled: body['teamLeadEnabled'] === true,
         /*
          * ⚠️ 2026-11（S3）：这里原来落 `ownerGroupId`（私有归属）。组退场 ⇒ 不落。
          */
@@ -5039,6 +5086,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           'memory',
           // ★ 分批第 245 批：记忆功能的总开关（关掉之后不带入、不能手写、不能整理）
           'memoryEnabled',
+          'teamMemberEnabled',
+          'teamLeadEnabled',
           /*
            * ★ 2026-11（D146）：接入点可改。
            *   ⚠️ 平台成员在**上面那道只读闸**就被拒了，走不到这里——所以"谁能改自己的
@@ -5157,6 +5206,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           }
           patch.memoryEnabled = body['memoryEnabled']
         }
+
+        for (const key of ['teamMemberEnabled', 'teamLeadEnabled'] as const) {
+          if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+            sendJson(res, 400, { error: `${key} 必须是 true / false` })
+            return
+          }
+        }
+        if (body['teamMemberEnabled'] !== undefined) patch.teamMemberEnabled = body['teamMemberEnabled'] as boolean
+        if (body['teamLeadEnabled'] !== undefined) patch.teamLeadEnabled = body['teamLeadEnabled'] as boolean
 
         if (body['env'] !== undefined) {
           const envCheck = parseEnvMap(body['env'])
@@ -5371,6 +5429,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (workspace?.defaultAgentId === agentId) {
           sendJson(res, 400, {
             error: `「${current.name}」是「新建任务的默认智能体」——先把它换成另一个执行者，再删。`,
+          })
+          return
+        }
+        const liveTeams = (await store.listTeamStates(workspaceId)).filter(
+          (state) =>
+            (state.proposal.status === 'pending' && state.team === null) ||
+            state.team?.status === 'active',
+        )
+        const blockingTeam = liveTeams.find(
+          (state) =>
+            state.proposal.groups.some((group) => group.agentId === agentId) ||
+            state.members.some((member) => member.agentId === agentId),
+        )
+        if (blockingTeam) {
+          sendJson(res, 409, {
+            error: `「${current.name}」正在参与协作「${blockingTeam.proposal.title}」——先结束或取消这次协作，再删除智能体。`,
+            code: 'agent_in_team',
           })
           return
         }
@@ -7992,12 +8067,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     if (req.method === 'GET' && path === '/api/conversations') {
-      const [conversations, runSummaries] = await Promise.all([
+      const [conversations, runSummaries, teamStates] = await Promise.all([
         store.listConversations(workspaceId),
         store.listConversationRunSummaries(workspaceId),
+        store.listTeamStates(workspaceId),
       ])
+      const memberConversationIds = new Set(
+        teamStates.flatMap((state) =>
+          state.segments.map((segment) => segment.conversationId),
+        ),
+      )
+      const visibleConversations = conversations.filter(
+        (conversation) => !memberConversationIds.has(conversation.id),
+      )
       const summaries = new Map(runSummaries.map((summary) => [summary.conversationId, summary]))
-      const items: ConversationListItem[] = conversations.map((conversation) => {
+      const items: ConversationListItem[] = visibleConversations.map((conversation) => {
         const summary = summaries.get(conversation.id)
         const terminalTurnId = summary?.latestTerminalTurnId ?? null
         const terminalStatus = summary?.latestTerminalStatus ?? null
@@ -8166,9 +8250,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 201, { conversation, turn: null, runId: null, failure: null })
         return
       }
-      const out = await submitChatTurn(store, executor, conversation, agent, text, now, workRoot, {
-        dataDir: options.dataDir,
-      })
+      const out = await teamService.withConversationWrite(conversation.id, () =>
+        submitChatTurn(store, executor, conversation, agent, text, now, workRoot, {
+          dataDir: options.dataDir,
+        }),
+      )
       sendJson(res, 201, out)
       return
     }
@@ -8497,6 +8583,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           turns: view,
           hasEarlier: page.hasEarlier,
           totalTurns: page.totalTurns,
+          earlierBeforeSeq: page.earlierBeforeSeq,
           workDir: conversation.workDir ?? lastRun?.workDir ?? null,
         })
         return
@@ -8634,6 +8721,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
 
       if (req.method === 'DELETE') {
+        const liveTeams = (await store.listTeamStates(conversation.workspaceId)).filter(
+          (state) =>
+            (state.proposal.status === 'pending' && state.team === null) ||
+            state.team?.status === 'active',
+        )
+        const blockingTeam = liveTeams.find(
+          (state) =>
+            state.proposal.leadConversationId === id ||
+            state.segments.some((segment) => segment.conversationId === id),
+        )
+        if (blockingTeam) {
+          sendJson(res, 409, {
+            error: `这个对话正在用于协作「${blockingTeam.proposal.title}」——先结束或取消这次协作，再删除对话。`,
+            code: 'conversation_in_team',
+          })
+          return
+        }
         /**
          * ★ 分批第 61 批：删之前**先把工作目录算出来**（对话记录里可能没存 workDir，
          * 走与出 run 时同一个 `resolveWorkDir`），删完再顺手清掉它那份 CODEX_HOME
@@ -9270,21 +9374,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
-      const out = await submitChatTurn(
-        store,
-        executor,
-        conversation,
-        agent,
-        text,
-        Date.now(),
-        workRoot,
-        {
-          dataDir: options.dataDir,
-          // ★ D337：这一轮的附件（已在上面的 `verifyAttachments` 校验过）
-          attachments: attached.attachments,
-          // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
-          log: { info: (m) => info(m), warn: (m) => warn(m) },
-        },
+      const out = await teamService.withConversationWrite(conversation.id, () =>
+        submitChatTurn(
+          store,
+          executor,
+          conversation,
+          agent,
+          text,
+          Date.now(),
+          workRoot,
+          {
+            dataDir: options.dataDir,
+            // ★ D337：这一轮的附件（已在上面的 `verifyAttachments` 校验过）
+            attachments: attached.attachments,
+            // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
+            log: { info: (m) => info(m), warn: (m) => warn(m) },
+          },
+        ),
       )
       if (out.failure === 'no_capacity') {
         res.setHeader('retry-after', String(Math.ceil((out.retryAfterMs ?? 2000) / 1000)))
@@ -9362,7 +9468,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
          * 核对出处要用**人说过的话**（分批第 244 批）：候选里 `from` 那段原话必须能在
          * 某一句人的发言里找到，否则标成"对不上"（界面默认不勾）。
          */
-        const liveHumanTexts = (await store.listChatTurns(conversationId)).map((t) => t.userText)
+        const liveHumanTexts = (await store.listChatTurns(conversationId))
+          .map(humanTextOf)
+          .filter((text): text is string => text !== null)
         const humanTexts = snapshot
           ? snapshot.evidence.items.filter((item) => item.source === 'human').map((item) => item.text)
           : liveHumanTexts
@@ -9567,8 +9675,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           })
           return
         }
+        const humanTurns = turns.filter(isHumanChatTurn)
         const tidyTurns = []
-        for (const turn of turns) {
+        for (const turn of humanTurns) {
           let output: string | null = null
           if (turn.runId) {
             // ★ D281：每轮的输出就是那条 run 的终稿（结果摘要），不再读流水
@@ -9610,7 +9719,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           directions,
           focus,
           evidence,
-          subjectTexts: [conversation.title, ...turns.slice(0, 1).map((turn) => turn.userText)].map(
+          subjectTexts: [
+            conversation.title,
+            ...humanTurns.slice(0, 1).map((turn) => turn.userText),
+          ].map(
             redactSecrets,
           ),
           createdAt: Date.now(),
@@ -10700,8 +10812,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        *   留着它等于让外部客户自己填一个相同的值 ⇒ 两条不同任务"共享"一把锁 ⇒
        *   绕过"同一目录不同任务串行"这条保证（而它防的正是两个任务同时写同一批文件）。
        */
-      const { taskId: _ignoredTaskId, ...safeBody } = body
+      const {
+        taskId: _ignoredTaskId,
+        teamSource: _ignoredTeamSource,
+        ...safeBody
+      } = body as SubmitRunRequest & { teamSource?: unknown }
       void _ignoredTaskId
+      void _ignoredTeamSource
       const submitted = await submitRunRequest(safeBody, 'api')
       for (const [name, value] of submitted.headers) res.setHeader(name, value)
       sendJson(res, submitted.status, submitted.body)
@@ -11134,7 +11251,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 起不来就得把已经占下的资源还回去——主要是数据目录的**单进程锁**。
     // 不还的话，使用者改个端口重启会撞上"数据已被另一个进程占用"，
     // 而那个"另一个进程"其实正是刚刚失败的自己。错误信息会把人带偏。
+    teamService.beginShutdown()
     await executor.shutdown(0).catch(() => undefined)
+    await teamService.close().catch(() => undefined)
     await store.close().catch(() => undefined)
 
     const code = (err as NodeJS.ErrnoException).code
@@ -11154,6 +11273,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
+  resolveTeamDaemonUrl(url)
+  try {
+    await teamService.recover(workspaceId)
+  } catch (error) {
+    warn(`恢复团队协作状态失败：${error instanceof Error ? error.message : String(error)}`)
+  }
   let outcomeBackfillAbort: AbortController | null = null
   let outcomeBackfillTask: Promise<void> | null = null
   if (reconcileResult.runOutcomeBackfill.remaining > 0) {
@@ -11203,6 +11328,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     async close() {
       outcomeBackfillAbort?.abort()
       triggersClosing = true
+      teamService.beginShutdown()
       // 先停定时任务的 croner job：它们的内部 interval 挂着会让进程退出等
       // 不到"所有定时器清空"（node:test 会报 Promise pending、CLI 停止会卡住）。
       for (const job of scheduleJobs.values()) job.stop()
@@ -11223,6 +11349,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   顺序反过来的话，run 会在 store 已关之后继续写——写不进去，
       //   或者更糟：进程退出时留下一个"看起来在执行"的 run。
       await executor.shutdown()
+      await teamService.close()
       if (outcomeBackfillTask !== null) await outcomeBackfillTask
 
       // ★ 分批第 277 批：把麦克风与两个语音引擎（流式 + 离线）一起放掉——sherpa 的识别器

@@ -4,6 +4,7 @@ import type {
   Issue,
   ChatTurn,
   ChatTurnId,
+  HumanChatTurn,
   Conversation,
   ConversationId,
   IssueId,
@@ -11,6 +12,10 @@ import type {
   RunId,
   Skill,
   SkillId,
+  TeamGroupId,
+  TeamId,
+  TeamProposalId,
+  TeamState,
   WorkspaceId,
 } from '@agentdeck/protocol'
 
@@ -139,14 +144,15 @@ export function makeChatTurn(
   // ⚠️ `conversationId` 要从 `Partial<ChatTurn>` 里**摘掉**再交叉：不摘的话
   //    交集会变成 `ConversationId & string`，调用方传普通字符串就编译不过——
   //    而夹具的整个意义就是"测试里不必为品牌类型写一堆解析"。
-  over: Omit<Partial<ChatTurn>, 'id' | 'conversationId'> & {
+  over: Omit<Partial<HumanChatTurn>, 'id' | 'conversationId'> & {
     id: string
     conversationId: string
   },
-): ChatTurn {
+): HumanChatTurn {
   return {
     workspaceId: wsId(),
     seq: 1,
+    origin: { kind: 'human' },
     userText: '你好',
     runId: null,
     createdAt: T0,
@@ -176,5 +182,58 @@ export function makeIssue(over: Omit<Partial<Issue>, 'id'> & { id: string }): Is
     confirmedAt: null,
     ...over,
     id: issueId(over.id),
+  }
+}
+
+export function makeTeamState(
+  over: Omit<Partial<TeamState>, 'id' | 'proposal'> & {
+    id: string
+    proposal?: Partial<TeamState['proposal']>
+  },
+): TeamState {
+  const id = over.id as TeamId
+  const workspaceId = over.workspaceId ?? wsId()
+  const proposal: TeamState['proposal'] = {
+    id: `proposal-${over.id}` as TeamProposalId,
+    workspaceId,
+    teamId: id,
+    leadConversationId: conversationId('lead-conversation'),
+    leadAgentId: agentId('lead-agent'),
+    title: '协作方案',
+    summary: '把工作拆给多个成员完成',
+    groups: [
+      {
+        id: `group-${over.id}` as TeamGroupId,
+        name: '实现组',
+        agentId: agentId('worker-agent'),
+        memberCount: 1,
+        concurrencyLimit: 1,
+        access: 'read-only',
+        worktreePolicy: 'inherit',
+      },
+    ],
+    tasks: [],
+    workerPermissionMode: 'inherit',
+    maxConcurrentMembers: 1,
+    status: 'pending',
+    createdAt: T0,
+    confirmedAt: null,
+    cancelledAt: null,
+    ...over.proposal,
+  }
+  return {
+    workspaceId,
+    revision: 1,
+    team: null,
+    groups: [],
+    members: [],
+    profiles: [],
+    segments: [],
+    worktrees: [],
+    messages: [],
+    reports: [],
+    ...over,
+    id,
+    proposal,
   }
 }

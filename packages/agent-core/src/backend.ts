@@ -87,6 +87,11 @@ export interface ExecOptions {
   maxTurns?: number | null
   /** 会话恢复。恢复失败要能被识别出来（FR-CLI-06）。 */
   resumeSessionId?: string | null
+  /**
+   * 平台受管的 runtime 权限模式。缺省沿用 runtime 描述表中的基础参数；
+   * 当前由团队 Worker 的权限选择写入。
+   */
+  runtimePermissionMode?: string
   /** 额外环境变量（在任务级覆盖之后应用）。 */
   env?: Record<string, string>
   /**
@@ -99,6 +104,11 @@ export interface ExecOptions {
    *    无从校验；详见 `docs/runtime/codex-runtime-design.md` §3.4）。
    */
   customArgs?: readonly string[]
+  /**
+   * 平台受管追加参数。与用户 customArgs 分开，最后写入 argv，不能由用户配置覆盖。
+   * 当前用于 Team 运行的 `--mcp-config` 与 `--strict-mcp-config`。
+   */
+  managedAppend?: readonly string[]
   /**
    * ★ 是否把 runtime 声明在 `disallowedToolsOptional` 里的工具一并禁掉
    * （2026-10，D77：workspace 的 WebSearch 开关，`webSearchEnabled === false`）。

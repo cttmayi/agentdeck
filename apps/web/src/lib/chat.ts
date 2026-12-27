@@ -92,6 +92,26 @@ export function hasEarlierChatTurns(
   return reported === true
 }
 
+/**
+ * 向前翻页的游标不能直接取已加载列表的第一项：长团队过程会把最近一次负责人回复固定在
+ * 较早的轮次上，首页因此可能同时包含那个锚点和最近一段连续轮次。服务端会另外给出真正
+ * 尚未加载区间的上界；刷新已展开的历史时保留更靠前的游标，避免重复下载中间页。
+ */
+export function earlierChatCursor(
+  turns: readonly Pick<ChatTurnView, 'seq'>[],
+  hasEarlier: boolean,
+  reportedCursor: number | null | undefined,
+  previousCursor?: number | null,
+): number | null {
+  if (!hasEarlier) return null
+  const valid = [previousCursor, reportedCursor].filter(
+    (cursor): cursor is number =>
+      typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor > 0,
+  )
+  if (valid.length > 0) return Math.min(...valid)
+  return turns[0]?.seq ?? null
+}
+
 export type ChatActivationAction = 'none' | 'draft-intent' | 'initialize'
 
 /**

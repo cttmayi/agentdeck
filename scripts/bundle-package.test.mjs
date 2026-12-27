@@ -57,7 +57,10 @@ describe('★★ D538：包里那份 package.json', () => {
     assert.equal(manifest.name, 'agentdeck')
     assert.equal(manifest.version, '0.6.0')
     assert.equal(manifest.type, 'module')
-    assert.deepEqual(manifest.bin, { agentdeck: 'dist/agentdeck.mjs' })
+    assert.deepEqual(manifest.bin, {
+      agentdeck: 'dist/agentdeck.mjs',
+      'agentdeck-mcp': 'dist/agentdeck-mcp.mjs',
+    })
     assert.equal(manifest.engines.node, '>=22.6', '与仓库根同一条：node 要能跑 .ts')
     for (const f of ['dist', 'catalog', 'docs/guide', 'README.md']) {
       assert.ok(manifest.files.includes(f), `files 里缺少 ${f}`)
@@ -75,9 +78,10 @@ describe('★★ D538：包里那份 package.json', () => {
 })
 
 describe('应用内更新：安装包里必须带自包含助手', () => {
-  test('daemon 与更新助手分别 bundle 到 dist 下', () => {
+  test('daemon、MCP 与更新助手分别 bundle 到 dist 下', () => {
     assert.deepEqual(bundleTargets(), [
       { entry: 'apps/daemon/src/cli.ts', outfile: 'dist/agentdeck.mjs' },
+      { entry: 'apps/mcp/src/cli.ts', outfile: 'dist/agentdeck-mcp.mjs' },
       { entry: 'apps/daemon/src/app-update-helper.ts', outfile: 'dist/agentdeck-update.mjs' },
     ])
   })

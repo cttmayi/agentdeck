@@ -116,6 +116,15 @@ describe('app update archive', () => {
         () => extractAppPackage(noCatalog, join(dir, 'no-catalog-stage')),
         archiveError('invalid_package'),
       )
+
+      const noMcp = join(dir, 'no-mcp.tgz')
+      await writeTgz(noMcp, [
+        ...appPackageEntries('0.8.1').filter((entry) => !entry.name.endsWith('agentdeck-mcp.mjs')),
+      ])
+      await assert.rejects(
+        () => extractAppPackage(noMcp, join(dir, 'no-mcp-stage')),
+        archiveError('invalid_package'),
+      )
     } finally {
       await cleanup(dir)
     }

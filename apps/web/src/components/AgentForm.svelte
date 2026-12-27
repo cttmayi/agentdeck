@@ -108,6 +108,8 @@
         skillIds: string[]
         runtimeKey: string
         entries: string[]
+        teamMemberEnabled: boolean
+        teamLeadEnabled: boolean
       }
     | undefined = undefined
   /** 新建成功后（父组件决定切到哪儿）。 */
@@ -128,6 +130,8 @@
         skillIds: string[]
         runtimeKey: string
         entries: string[]
+        teamMemberEnabled: boolean
+        teamLeadEnabled: boolean
       }) => void)
     | undefined = undefined
 
@@ -306,6 +310,8 @@
      *    而它们的记忆其实一直在用——那种不一致比没有开关更糟。
      */
     memoryEnabled: agent.memoryEnabled !== false,
+    teamMemberEnabled: agent.teamMemberEnabled !== false,
+    teamLeadEnabled: agent.teamLeadEnabled === true,
     /**
      * ★ 2026-11（D146）：**入口**（对话 / 任务 / 编排）。
      *
@@ -558,6 +564,8 @@
       runtimeKey: prefill?.runtimeKey ?? 'default',
       // 新建时还没有实体，记忆无处可存 ⇒ 恒关（那一格在新建态是置灰的）
       memoryEnabled: false,
+      teamMemberEnabled: prefill?.teamMemberEnabled ?? true,
+      teamLeadEnabled: prefill?.teamLeadEnabled ?? false,
       entries: prefill?.entries?.length
         ? [...prefill.entries]
         : scope.kind === 'workflow'
@@ -704,6 +712,18 @@
    * **看着能改、实际改不了**，还有可能反过来（服务端拒、界面放行）。
    */
   $: readOnly = isPlatformMember(agent)
+  $: effectiveRuntimeKey =
+    draft.runtimeKey === 'default'
+      ? ($identity?.defaultRuntimeKey?.trim() || $identity?.currentRuntime || '')
+      : draft.runtimeKey
+  $: collaborationRuntimeKnown = effectiveRuntimeKey !== ''
+  $: collaborationRuntimeSupported = effectiveRuntimeKey === 'claude'
+  $: collaborationRuntimeLocked =
+    collaborationRuntimeKnown && !collaborationRuntimeSupported
+  $: if (collaborationRuntimeLocked) {
+    draft.teamMemberEnabled = false
+    draft.teamLeadEnabled = false
+  }
   /**
    * 已下线的内置审核者（`skill-reviewer`）：它现在是**普通智能体**（`owner: 'user'`，
    * 能改能删），所以徽标只负责说清"它是那条已下线流程留下的"——不再代表只读。
@@ -758,6 +778,14 @@
     // ★ 分批第 245 批：总开关变了才发（保存语义与「指令」一致：一份表单一次提交）
     if (dr.memoryEnabled !== (ag.memoryEnabled !== false)) {
       patch['memoryEnabled'] = dr.memoryEnabled
+    }
+    const teamMemberEnabled = collaborationRuntimeLocked ? false : dr.teamMemberEnabled
+    const teamLeadEnabled = collaborationRuntimeLocked ? false : dr.teamLeadEnabled
+    if (teamMemberEnabled !== (ag.teamMemberEnabled !== false)) {
+      patch['teamMemberEnabled'] = teamMemberEnabled
+    }
+    if (teamLeadEnabled !== (ag.teamLeadEnabled === true)) {
+      patch['teamLeadEnabled'] = teamLeadEnabled
     }
     if (dr.skillIds.slice().sort().join() !== ag.skillIds.slice().sort().join())
       patch['skillIds'] = dr.skillIds
@@ -904,6 +932,8 @@
             runtimeKey: draft.runtimeKey,
             reviewStandard: draft.reviewStandard,
             entries: draft.entries,
+            teamMemberEnabled: collaborationRuntimeLocked ? false : draft.teamMemberEnabled,
+            teamLeadEnabled: collaborationRuntimeLocked ? false : draft.teamLeadEnabled,
           })
         }
         showToast(tx('agents.created'))
@@ -1176,6 +1206,8 @@
         skillIds: string[]
         runtimeKey: string
         entries?: string[]
+        teamMemberEnabled?: boolean
+        teamLeadEnabled?: boolean
       }>(`/api/agents/${encodeURIComponent(agent.id)}`)
       oncopy?.({
         name: detail.name,
@@ -1184,6 +1216,8 @@
         runtimeKey: detail.runtimeKey,
         // 副本是普通智能体：入口只取它**能配**的那三项（`action:` 不属于它）
         entries: (detail.entries ?? []).filter((e) => ['chat', 'task', 'workflow'].includes(e)),
+        teamMemberEnabled: detail.teamMemberEnabled !== false,
+        teamLeadEnabled: detail.teamLeadEnabled === true,
       })
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -1896,6 +1930,54 @@
           {/if}
         </section>
 
+        {#if !isWf}
+          <section class="cell collab-cell" data-agent-collaboration>
+            <span class="cell-label">{$t('agents.collaborationLabel')}</span>
+            <div class="collab-options" class:locked={readOnly || collaborationRuntimeLocked}>
+              <label class="collab-option">
+                <input
+                  type="checkbox"
+                  data-team-member-enabled
+                  bind:checked={draft.teamMemberEnabled}
+                  disabled={readOnly || collaborationRuntimeLocked}
+                  title={readOnly
+                    ? $t('agents.builtinReadOnly')
+                    : collaborationRuntimeLocked
+                      ? $t('agents.collaborationClaudeOnly')
+                      : $t('agents.teamMemberHint')}
+                />
+                <span>
+                  <strong>{$t('agents.teamMemberEnabled')}</strong>
+                  <small>{$t('agents.teamMemberHint')}</small>
+                </span>
+              </label>
+              <label class="collab-option">
+                <input
+                  type="checkbox"
+                  data-team-lead-enabled
+                  bind:checked={draft.teamLeadEnabled}
+                  disabled={readOnly || collaborationRuntimeLocked}
+                  title={readOnly
+                    ? $t('agents.builtinReadOnly')
+                    : collaborationRuntimeLocked
+                      ? $t('agents.collaborationClaudeOnly')
+                      : $t('agents.teamLeadHint')}
+                />
+                <span>
+                  <strong>{$t('agents.teamLeadEnabled')}</strong>
+                  <small>{$t('agents.teamLeadHint')}</small>
+                </span>
+              </label>
+            </div>
+            {#if collaborationRuntimeLocked}
+              <p class="hint warn collab-notice" data-collaboration-runtime-warning>
+                {$t('agents.collaborationClaudeOnly')}
+              </p>
+            {/if}
+            <p class="hint collab-notice">{$t('agents.collaborationNotice')}</p>
+          </section>
+        {/if}
+
         <!--
           ══════════ 记忆（分批第 240 批）══════════
           ★ 位置（分批第 254 批调整）：**在「指令 | 技能」那一对之后，整行宽**。
@@ -2274,6 +2356,60 @@
 
   .entry-picker.locked .entry-option input {
     cursor: not-allowed;
+  }
+
+  .cell.collab-cell {
+    grid-column: 1 / -1;
+  }
+
+  .collab-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2) var(--sp-4);
+  }
+
+  .collab-option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .collab-option input {
+    width: auto;
+    margin-top: 0.2rem;
+  }
+
+  .collab-option span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .collab-option strong {
+    color: var(--text);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  .collab-option small {
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+    line-height: 1.45;
+  }
+
+  .collab-options.locked .collab-option {
+    cursor: default;
+  }
+
+  .collab-options.locked input {
+    cursor: not-allowed;
+  }
+
+  .collab-notice {
+    margin: 0;
   }
 
   /* 平台动作徽标那一排（D153）：与勾选框同一格，一行放得下就一行 */

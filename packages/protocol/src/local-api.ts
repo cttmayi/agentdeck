@@ -12,7 +12,16 @@ import {
  *   用的就是它。审核 run 与判决一起退场，那份投影字段删了。
  */
 import { AgentId, BlobRef, RunId, SkillId, Ulid, VerdictId } from './ids.ts'
-import { Attachment, EpochMs, Issue, CrystallizeTargetRef, SkillRef, SubjectRef, TokenUsage } from './entities.ts'
+import {
+  Attachment,
+  EpochMs,
+  Issue,
+  CrystallizeTargetRef,
+  SkillRef,
+  SubjectRef,
+  TeamRunSource,
+  TokenUsage,
+} from './entities.ts'
 
 /**
  * 本地接口契约（daemon ↔ 同源页面）。
@@ -445,6 +454,7 @@ export const ListRunsResponse = z.object({
       agentId: AgentId,
       /** 创建时的来源。老记录的 trigger 曾被写死成 assignment，须结合 inputText 判断是否可信。 */
       trigger: RunTrigger.optional(),
+      teamSource: TeamRunSource.optional(),
       /** 原始输入快照；缺省表示这条老 run 没有记录过输入。 */
       inputText: z.string().optional(),
       workDir: z.string().nullable(),
@@ -593,6 +603,9 @@ export const Capability = {
 
   /** `GET /api/maintenance/health` 存在，可返回结构化健康检查和可复制诊断报告。 */
   SystemHealth: 'system-health',
+
+  /** Team 提案、确认、团队面板与受管 MCP 协作工具存在。 */
+  TeamCollaboration: 'team-collaboration',
 } as const
 
 /** `POST /skills` —— 页面下载好 skill 后交给 daemon 落盘。 */

@@ -108,6 +108,7 @@ async function seedTurn(conversationId: string, seq: number, text: string): Prom
     workspaceId: WS,
     conversationId: conversationId as Conversation['id'],
     seq,
+    origin: { kind: 'human' },
     userText: text,
     runId: `run-${conversationId}-${seq}` as never,
     createdAt: seq,

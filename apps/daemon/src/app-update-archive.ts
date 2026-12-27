@@ -33,7 +33,10 @@ export class AppUpdateArchiveError extends Error {
 export interface AppPackageManifest {
   name: 'agentdeck'
   version: string
-  bin: { agentdeck: 'dist/agentdeck.mjs' }
+  bin: {
+    agentdeck: 'dist/agentdeck.mjs'
+    'agentdeck-mcp': 'dist/agentdeck-mcp.mjs'
+  }
 }
 
 export interface ExtractedAppPackage {
@@ -189,12 +192,18 @@ export async function verifyAppPackageRoot(packageRoot: string): Promise<Extract
   if (
     bin === null ||
     typeof bin !== 'object' ||
-    (bin as Record<string, unknown>)['agentdeck'] !== 'dist/agentdeck.mjs'
+    (bin as Record<string, unknown>)['agentdeck'] !== 'dist/agentdeck.mjs' ||
+    (bin as Record<string, unknown>)['agentdeck-mcp'] !== 'dist/agentdeck-mcp.mjs'
   ) {
-    throw new AppUpdateArchiveError('invalid_package', '安装包的 agentdeck 入口不正确')
+    throw new AppUpdateArchiveError('invalid_package', '安装包的 agentdeck / agentdeck-mcp 入口不正确')
   }
 
-  for (const relative of ['dist/agentdeck.mjs', 'dist/agentdeck-update.mjs', 'dist/index.html']) {
+  for (const relative of [
+    'dist/agentdeck.mjs',
+    'dist/agentdeck-mcp.mjs',
+    'dist/agentdeck-update.mjs',
+    'dist/index.html',
+  ]) {
     const info = await stat(join(packageRoot, ...relative.split('/'))).catch(() => null)
     if (info === null || !info.isFile()) {
       throw new AppUpdateArchiveError('invalid_package', `安装包缺少必要文件：${relative}`)
@@ -212,7 +221,10 @@ export async function verifyAppPackageRoot(packageRoot: string): Promise<Extract
     manifest: {
       name: 'agentdeck',
       version: record['version'],
-      bin: { agentdeck: 'dist/agentdeck.mjs' },
+      bin: {
+        agentdeck: 'dist/agentdeck.mjs',
+        'agentdeck-mcp': 'dist/agentdeck-mcp.mjs',
+      },
     },
   }
 }

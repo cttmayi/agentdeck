@@ -85,6 +85,11 @@ export interface ManagedFlags {
    * 避免出现"表里一个值、拼参数用另一个值"的静默不一致。
    */
   resume: string
+  /**
+   * 权限模式参数名。只有支持非交互权限模式的 CLI 才声明；团队 Worker 选择
+   * 自动确认或跳过确认时，用它改写平台基础参数里的默认值。
+   */
+  permissionMode?: string
 }
 
 /**
@@ -533,7 +538,7 @@ export const CLAUDE_DESCRIPTOR: CliRuntimeDescriptor = {
   blockedArgs: CLAUDE_BLOCKED_ARGS,
   // 显式写出来而不是靠缺省：第二个 runtime 就在隔壁，缺省值会让"这是谁的选择"
   // 变得看不出来。DEFAULT_MANAGED_FLAGS 的值与这里逐字相同。
-  managedFlags: DEFAULT_MANAGED_FLAGS,
+  managedFlags: { ...DEFAULT_MANAGED_FLAGS, permissionMode: '--permission-mode' },
 }
 
 /**
@@ -847,6 +852,7 @@ export function loadRuntimeDescriptor(keyOrDescriptor: string | RuntimeDescripto
       maxTurns: flags.maxTurns,
       // 与 `resume.flag` 对齐：两者是同一件事的两个视图
       resume: resumeFlag || flags.resume,
+      ...(flags.permissionMode === undefined ? {} : { permissionMode: flags.permissionMode }),
     },
   }
 }

@@ -56,6 +56,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Store } from '@agentdeck/domain'
 import type { ChatTurn, Conversation, QuotedConversation, WorkspaceId } from '@agentdeck/protocol'
+import { humanTextOf, isHumanChatTurn, isSystemChatTurn } from '@agentdeck/protocol'
 import { formatRunMessages, type RunMessageView } from './run-text.ts'
 import { resolveWorkDir } from './workdir.ts'
 
@@ -146,11 +147,12 @@ function renderRawTurn(params: {
   body: string
 }): string {
   const { title, conversationId, turn, body } = params
+  const input = turnOriginText(turn)
   return (
     `# 《${title}》· 第 ${turn.seq} 轮（原始记录）\n\n` +
     `> 这一段来自**另一个对话**（\`${conversationId}\`），是引用进来的素材。\n` +
     `> 它**不是**你在这个对话里说过的话——写依据时按这个出处说。\n\n` +
-    `## 使用者\n\n${turn.userText}\n\n` +
+    `## ${input.label}\n\n${input.text}\n\n` +
     `## 执行记录\n\n${body === '' ? '（这一轮没有消息）' : body}\n`
   )
 }
@@ -196,13 +198,13 @@ function splitTurnMessages(messages: RunMessageView[]): {
  */
 function renderReadableTurn(params: {
   seq: number
-  userText: string
+  input: { label: string; text: string }
   answer: string
   tools: { calls: number; results: number; byName: Array<[string, number]> }
   rawRel: string
 }): string {
-  const { seq, userText, answer, tools, rawRel } = params
-  const lines: string[] = [`## 第 ${seq} 轮`, '', `**使用者**：${userText}`, '']
+  const { seq, input, answer, tools, rawRel } = params
+  const lines: string[] = [`## 第 ${seq} 轮`, '', `**${input.label}**：${input.text}`, '']
   lines.push('**回答**：', '', answer === '' ? '（这一轮没有文字回答：只跑了工具，或者没跑起来）' : answer, '')
   if (tools.calls > 0) {
     const top = tools.byName
@@ -217,6 +219,19 @@ function renderReadableTurn(params: {
     )
   }
   return lines.join('\n')
+}
+
+function turnOriginText(turn: ChatTurn): { label: string; text: string } {
+  if (isHumanChatTurn(turn)) return { label: '使用者', text: turn.userText }
+  if (isSystemChatTurn(turn)) return { label: '平台提示', text: turn.systemText }
+  const sender =
+    turn.origin.sender.kind === 'member'
+      ? turn.origin.sender.memberId
+      : turn.origin.sender.kind
+  return {
+    label: `团队消息 · ${sender}`,
+    text: `（正文以 TeamMessage ${turn.teamMessageId} 为准，不冒充使用者原话。）`,
+  }
 }
 
 /** 一份素材片段（`relPath` 相对 `material/`）。 */
@@ -330,6 +345,7 @@ export async function quotedMaterialPieces(
         })
         continue
       }
+      if (ref.mode === 'userOnly' && !isHumanChatTurn(turn)) continue
       const { answer, tools } = await (async () => {
         if (turn.runId === null) {
           return { answer: '（这一轮没有跑起来）', tools: { calls: 0, results: 0, byName: [] } }
@@ -355,12 +371,13 @@ export async function quotedMaterialPieces(
         text: renderRawTurn({ title: ref.title, conversationId, turn, body }),
       })
       const rawRel = rawPathOf(ref, seq)
+      const input = turnOriginText(turn)
       turnBlocks.push({
         seq,
         text:
           ref.mode === 'userOnly'
-            ? `## 第 ${seq} 轮\n\n**使用者**：${turn.userText}\n`
-            : renderReadableTurn({ seq, userText: turn.userText, answer, tools, rawRel }),
+            ? `## 第 ${seq} 轮\n\n**${input.label}**：${humanTextOf(turn) ?? input.text}\n`
+            : renderReadableTurn({ seq, input, answer, tools, rawRel }),
       })
     }
     blocks.push({ ref, turnBlocks, omitted: [], sourceWorkDir })

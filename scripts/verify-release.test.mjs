@@ -2,12 +2,22 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import {
+  REQUIRED_PACKAGE_FILES,
   daemonSmokeArgs,
   installedCommandPath,
   installedPackageDirectory,
   parseVerifyReleaseArgs,
   versionFromTarball,
 } from './verify-release.mjs'
+
+test('verify:release 要求安装包带 daemon、MCP 和更新助手入口', () => {
+  assert.deepEqual(REQUIRED_PACKAGE_FILES, [
+    'dist/agentdeck.mjs',
+    'dist/agentdeck-mcp.mjs',
+    'dist/agentdeck-update.mjs',
+    'dist/index.html',
+  ])
+})
 
 test('verify:release 参数必须带安装包，并接受版本与 --keep', () => {
   assert.deepEqual(parseVerifyReleaseArgs(['--tarball', 'agentdeck-0.9.6.tgz', '--keep']), {

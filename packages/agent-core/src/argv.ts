@@ -28,6 +28,12 @@ export interface BuildArgvInput {
   model?: string | null
   maxTurns?: number | null
   resumeSessionId?: string | null
+  /**
+   * 平台受管的 runtime 权限模式，例如团队 Worker 的 `auto` 或
+   * `bypassPermissions`。它会改写 runtime 基础参数里的默认值，而不是追加
+   * 一个重复旗标；使用者的自定义参数仍然会被禁改表过滤。
+   */
+  runtimePermissionMode?: string
   /** 使用者的自定义参数——会被过滤。 */
   userArgs?: readonly string[]
   /**
@@ -69,6 +75,19 @@ export function buildArgv(input: BuildArgvInput): BuildArgvResult {
 
   // 1. 平台基础参数
   argv.push(...runtime.baseArgs)
+
+  // 1.1 平台按运行选择的权限模式：改写基础参数中的权威值，避免重复旗标。
+  if (input.runtimePermissionMode) {
+    if (!flags.permissionMode) {
+      throw new Error(`runtime「${runtime.key}」不支持受管权限模式`)
+    }
+    const flagIdx = argv.indexOf(flags.permissionMode)
+    if (flagIdx >= 0 && flagIdx + 1 < argv.length) {
+      argv[flagIdx + 1] = input.runtimePermissionMode
+    } else {
+      argv.push(flags.permissionMode, input.runtimePermissionMode)
+    }
+  }
 
   // ★ 可选禁集（D77）：workspace 关掉 WebSearch 时，把 `disallowedToolsOptional`
   //    （WebSearch/WebFetch）并进 `--disallowedTools` 的值。在基础参数 push 之后

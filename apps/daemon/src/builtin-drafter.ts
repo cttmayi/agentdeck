@@ -2486,6 +2486,8 @@ async function ensureBuiltinAssistantInner(
       env: {},
       owner: 'platform',
       entries: [...PLATFORM_MEMBER_ENTRIES['assistant']],
+      teamMemberEnabled: true,
+      teamLeadEnabled: true,
       reviewStandard: null,
       createdAt: now,
       updatedAt: now,
@@ -2494,9 +2496,19 @@ async function ensureBuiltinAssistantInner(
     claimSlot(slots, 'assistant', agent.id as string)
     return { action: 'created', agentId: agent.id as string }
   }
-  if (found.instructions.trim() === '') {
-    await store.insertAgent({ ...found, instructions: ASSISTANT_INSTRUCTIONS, updatedAt: Date.now() })
-    return { action: 'healed', agentId: found.id as string, why: '指令被清空了' }
+  const next = { ...found }
+  const reasons: string[] = []
+  if (next.instructions.trim() === '') {
+    next.instructions = ASSISTANT_INSTRUCTIONS
+    reasons.push('指令被清空了')
+  }
+  if (next.teamLeadEnabled !== true) {
+    next.teamLeadEnabled = true
+    reasons.push('补齐默认的组织协作能力')
+  }
+  if (reasons.length > 0) {
+    await store.insertAgent({ ...next, updatedAt: Date.now() })
+    return { action: 'healed', agentId: found.id as string, why: reasons.join('；') }
   }
   return { action: 'left-alone', agentId: found.id as string }
 }

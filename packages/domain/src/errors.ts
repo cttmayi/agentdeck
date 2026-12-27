@@ -22,6 +22,8 @@
 export const DomainErrorCode = {
   /** 状态机非法转移。 */
   IllegalTransition: 'ILLEGAL_TRANSITION',
+  /** 团队聚合不变量被破坏（容量、权限、目标或消息规则）。 */
+  TeamRule: 'TEAM_RULE',
 } as const
 
 export type DomainErrorCode = (typeof DomainErrorCode)[keyof typeof DomainErrorCode]
@@ -51,5 +53,12 @@ export class IllegalTransitionError extends DomainError {
       { entity, from, to },
     )
     this.name = 'IllegalTransitionError'
+  }
+}
+
+export class TeamRuleError extends DomainError {
+  constructor(rule: string, message: string, details: Record<string, unknown> = {}) {
+    super(DomainErrorCode.TeamRule, message, { rule, ...details })
+    this.name = 'TeamRuleError'
   }
 }

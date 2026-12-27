@@ -202,6 +202,18 @@ describe('argv 组装（FR-CLI-04）', () => {
     assert.ok(argv.indexOf('--foo') < argv.indexOf('--settings'))
   })
 
+  test('★ 受管权限模式改写基础参数，不追加重复旗标', () => {
+    const { argv } = buildArgv({
+      runtime: CLAUDE_DESCRIPTOR,
+      runtimePermissionMode: 'auto',
+      userArgs: ['--permission-mode', 'bypassPermissions', '--foo'],
+    })
+    assert.equal(argv.filter((arg) => arg === '--permission-mode').length, 1)
+    assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'auto')
+    assert.equal(argv.filter((arg) => arg === 'bypassPermissions').length, 0)
+    assert.ok(argv.includes('--foo'))
+  })
+
   test('首版 managedAppend 为空也不影响', () => {
     const { argv } = buildArgv({ runtime: CLAUDE_DESCRIPTOR })
     assert.deepEqual(argv, [...CLAUDE_DESCRIPTOR.baseArgs])

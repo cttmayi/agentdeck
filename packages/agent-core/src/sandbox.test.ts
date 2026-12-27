@@ -148,6 +148,35 @@ describe('沙箱包装的形状', () => {
     assert.match(plan.args.join(' '), /--bind \/tmp\/build-cache \/tmp\/build-cache/)
   })
 
+  test('只读模式不放行工作目录，但仍放行显式的 CLI 状态目录', async () => {
+    const mac = await planSandbox({
+      mode: 'read-only',
+      command: 'claude',
+      args: ['-p', '检查'],
+      workDir: '/work/shared',
+      extraWritableDirs: ['/home/u/.claude'],
+      platform: 'darwin',
+      hasTool: always,
+    })
+    const profile = mac.args[1] ?? ''
+    assert.doesNotMatch(profile, /subpath "\/work\/shared"/, '共享工作目录必须保持只读')
+    assert.match(profile, /subpath "\/home\/u\/\.claude"/, 'CLI 自身状态目录仍需可写')
+    assert.match(mac.appliedDescription, /工作目录不可写/)
+
+    const linux = await planSandbox({
+      mode: 'read-only',
+      command: 'claude',
+      args: ['-p', '检查'],
+      workDir: '/work/shared',
+      extraWritableDirs: ['/home/u/.claude'],
+      platform: 'linux',
+      hasTool: always,
+    })
+    const args = linux.args.join(' ')
+    assert.doesNotMatch(args, /--bind \/work\/shared \/work\/shared/, '共享工作目录必须保持只读')
+    assert.match(args, /--bind \/home\/u\/\.claude \/home\/u\/\.claude/)
+  })
+
   test('★ 审计描述里必须带上"这不是安全边界"，而不只是说用了什么工具', async () => {
     for (const platform of ['darwin', 'linux'] as const) {
       const plan = await planSandbox({

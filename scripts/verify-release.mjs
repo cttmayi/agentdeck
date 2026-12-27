@@ -9,6 +9,12 @@ import { runCommand, spawnCommand } from './run-command.mjs'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
 const START_TIMEOUT_MS = 45_000
+export const REQUIRED_PACKAGE_FILES = [
+  'dist/agentdeck.mjs',
+  'dist/agentdeck-mcp.mjs',
+  'dist/agentdeck-update.mjs',
+  'dist/index.html',
+]
 
 export function parseVerifyReleaseArgs(argv) {
   const out = { tarball: null, version: null, keep: false, help: false }
@@ -244,7 +250,7 @@ async function main() {
         `安装后的包身份不对：${String(installedManifest.name)}@${String(installedManifest.version)}`,
       )
     }
-    for (const relative of ['dist/agentdeck.mjs', 'dist/agentdeck-update.mjs', 'dist/index.html']) {
+    for (const relative of REQUIRED_PACKAGE_FILES) {
       if (!fs.existsSync(path.join(packageDir, relative))) {
         throw new Error(`安装包缺少运行文件：${relative}`)
       }

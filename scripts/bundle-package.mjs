@@ -84,12 +84,13 @@ export function stagedResources() {
 }
 
 /**
- * 需要 bundle 的两个 Node 入口。更新助手必须和 daemon 一样是**自包含单文件**：
+ * 需要 bundle 的三个 Node 入口。更新助手必须和 daemon 一样是**自包含单文件**：
  * 它要在旧安装被移走之后运行，不能依赖安装目录或仓库里的任何模块。
  */
 export function bundleTargets() {
   return [
     { entry: 'apps/daemon/src/cli.ts', outfile: 'dist/agentdeck.mjs' },
+    { entry: 'apps/mcp/src/cli.ts', outfile: 'dist/agentdeck-mcp.mjs' },
     { entry: 'apps/daemon/src/app-update-helper.ts', outfile: 'dist/agentdeck-update.mjs' },
   ]
 }
@@ -107,7 +108,10 @@ export function packageManifest({ version, description }) {
     description,
     type: 'module',
     license: 'Apache-2.0',
-    bin: { agentdeck: 'dist/agentdeck.mjs' },
+    bin: {
+      agentdeck: 'dist/agentdeck.mjs',
+      'agentdeck-mcp': 'dist/agentdeck-mcp.mjs',
+    },
     files: ['dist', 'catalog', 'docs/guide', 'README.md', 'LICENSE'],
     engines: { node: '>=22.6' },
     /**

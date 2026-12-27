@@ -77,6 +77,7 @@ import {
 import { verifySentText } from './rpc-log.ts'
 import type { RunRegistry } from './registry.ts'
 import type { Semaphore } from './semaphore.ts'
+import type { InternalRunOptions, TeamPreparedRun, TeamRuntimeHooks } from './team-run.ts'
 import type { WorkDirLocks } from './workdir-locks.ts'
 
 /**
@@ -177,6 +178,8 @@ export interface ExecutorDeps {
    *   与这次 run 的产出无关，也不该影响成败——钩子抛错只记日志，不改 run 状态。
    */
   onRunFinished?: (run: Run) => Promise<void>
+  /** 多 Agent 团队运行钩子：可信身份、受管 MCP 配置与终态收口。 */
+  teamHooks?: TeamRuntimeHooks
   /**
    * 可选沙箱（M4）。缺省 = 不包装。
    *
@@ -367,7 +370,11 @@ export class RunExecutor {
   }
 
   /** 幂等：同一个 `runId` 重复提交只受理一次（FR-BRIDGE-07）。 */
-  async submit(req: SubmitRunRequest, trigger: RunTrigger): Promise<SubmitOutcome> {
+  async submit(
+    req: SubmitRunRequest,
+    trigger: RunTrigger,
+    options?: InternalRunOptions,
+  ): Promise<SubmitOutcome> {
     const { store, registry, semaphore } = this.#deps
     const now = this.#now()
 
@@ -440,7 +447,9 @@ export class RunExecutor {
       subject: req.subject,
       // 来源由服务端入口决定并显式传入；这里不再猜，也不接受外部请求体自报。
       trigger,
-      inputText: req.prompt,
+      ...(options?.teamSource === undefined
+        ? { inputText: req.prompt }
+        : { teamSource: options.teamSource }),
       derivedFrom: (req.derivedFrom ?? null) as Run['derivedFrom'],
       chainDepth: req.chainDepth ?? 0,
       skillRefs: (req.skills ?? []).map((s) => s.ref),
@@ -743,8 +752,31 @@ export class RunExecutor {
     const runtime = await this.#runtimeFor(run)
 
 
-    const { store, registry, locks, semaphore } = this.#deps
+    const { store, registry, locks, semaphore, teamHooks } = this.#deps
     const runId = run.id
+
+    let prepared: TeamPreparedRun | null = null
+    if (teamHooks) {
+      try {
+        prepared = await teamHooks.prepareRun(run)
+      } catch (err) {
+        await this.#finish(runId, 'failed', null, {
+          reason: 'infra_error',
+          message: err instanceof Error ? err.message : String(err),
+        })
+        semaphore.release()
+        return
+      }
+    }
+
+    const cleanupPrepared = async (): Promise<void> => {
+      if (!prepared) return
+      try {
+        await prepared.cleanup()
+      } catch (err) {
+        this.#deps.onWarn?.(`run ${runId} 的团队运行清理失败：${String(err)}`)
+      }
+    }
 
     /*
      * ★★ D405（使用者："还是应该 run 的时候去持锁，记录一个任务 ID，如果有相同 ID 的 run
@@ -770,9 +802,13 @@ export class RunExecutor {
         '这次没有运行时配置隔离 ⇒ 本任务的并行分支改为串行（技能/配置会共用到工作目录）',
       )
     }
-    const lock = locks.acquire(run.workDir!, taskId, runId)
+    let lockHeld = false
+    const lock = prepared?.sharedReadOnly
+      ? null
+      : locks.acquire(run.workDir!, taskId, runId)
     const waitedFrom = this.#now()
-    if (!lock.acquired) {
+    if (lock?.acquired) lockHeld = true
+    if (lock && !lock.acquired) {
       /*
        * ★ 排队也要说一声。原来这条路径**完全静默**（只有状态变了）：
        *   使用者看到 run 卡在那儿不动，日志里却一句话都没有。
@@ -843,9 +879,11 @@ export class RunExecutor {
             `${describeWaiters()}）。这个上限是**配置出来的**（缺省不限）——可稍后重试，` +
             '或者取消排队中的这条 run。',
         })
+        await cleanupPrepared()
         semaphore.release()
         return
       }
+      lockHeld = true
       await store.transitionRun(runId, 'waiting_local_directory', 'queued')
       await this.#note(
         runId,
@@ -982,6 +1020,8 @@ export class RunExecutor {
       } catch (err) {
         this.#deps.onWarn?.(`移除注入的技能失败：${String(err)}`)
       }
+
+      await cleanupPrepared()
 
       // 任务隔离 hook 的收尾**没有了**（分批第 76 批）：它现在常驻在受管
       // `CLAUDE_CONFIG_DIR/settings.json` 里，工作目录里从来没有它，自然也不用摘。
@@ -1369,7 +1409,13 @@ export class RunExecutor {
        *   准备投递的身份（`{id,name,instructions}`）。用它比"跑起来之后再去库里查"更准
        *   ——agent 在排队期间被改了指令的话，这条 run 该用它被提交时的版本。
        */
-      const agentInstructions = agentConfig?.instructions ?? req.agentRef.instructions ?? null
+      const agentInstructions = [
+        prepared?.guidance,
+        agentConfig?.instructions ?? req.agentRef.instructions ?? null,
+      ]
+        .filter((part): part is string => part !== null && part !== undefined && part.trim() !== '')
+        .join('\n\n') || null
+      const deliveryPrompt = prepared?.prompt ?? req.prompt
 
       // ★ 第一句话的模版是**全局配置**（D32），挂在 workspace 上：一次设定，
       //   所有 agent 都按它来。空 = 平台默认。
@@ -1556,7 +1602,7 @@ export class RunExecutor {
               kind: 'chat',
               runId,
               subject: req.subject,
-              prompt: req.prompt,
+              prompt: deliveryPrompt,
               skills: skillsBrief,
               // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
               skillRoot: skillRootDir,
@@ -1586,7 +1632,7 @@ export class RunExecutor {
               kind: 'execute',
               runId,
               subject: req.subject,
-              prompt: req.prompt,
+              prompt: deliveryPrompt,
               skills: skillsBrief,
               // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
               skillRoot: skillRootDir,
@@ -1816,6 +1862,9 @@ export class RunExecutor {
         model: agentConfig?.model ?? null,
         maxTurns: req.limits.maxTurns,
         resumeSessionId: resume.sessionId,
+        ...(prepared?.runtimePermissionMode === undefined
+          ? {}
+          : { runtimePermissionMode: prepared.runtimePermissionMode }),
         // ★ D77：workspace 关掉 WebSearch 时把 WebSearch/WebFetch 禁掉（服务端
         //   工具在第三方端点会幻觉）。缺省（没这个字段 / 老数据）= 开 = 不禁。
         disallowOptionalTools: workspace?.webSearchEnabled === false,
@@ -1828,12 +1877,16 @@ export class RunExecutor {
         //   ★ codex 的 `CODEX_HOME` 同款注入（D78 的 codex 版）。
         env: {
           ...(agentConfig?.env ?? {}),
+          ...(prepared?.env ?? {}),
           /**
            * ★ 分批第 64 批：**一份**取值（`syncRuntimeConfig()` 算出来的），不再按 runtime 各写一行——
            * 两行分开写时的失败模式是"claude 加了新 env、codex 那行忘了加"。
            */
           ...(runtimeConfigEnv ?? {}),
         },
+        ...(prepared && prepared.managedAppend.length > 0
+          ? { managedAppend: prepared.managedAppend }
+          : {}),
         /**
          * ★ 分批第 44 批：把 service 形状 runtime 的 JSON-RPC 摘要写进运行日志。
          *
@@ -1931,7 +1984,21 @@ export class RunExecutor {
             stderrTruncated += 1
           }
         },
-        ...(this.#deps.sandbox ? { sandbox: this.#deps.sandbox } : {}),
+        ...(
+          prepared?.sandbox
+            ? {
+                sandbox: {
+                  ...prepared.sandbox,
+                  extraWritableDirs: [
+                    ...(prepared.sandbox.extraWritableDirs ?? []),
+                    ...(managedRuntimeHome === null ? [] : [managedRuntimeHome]),
+                  ],
+                },
+              }
+            : this.#deps.sandbox
+              ? { sandbox: this.#deps.sandbox }
+              : {}
+        ),
       })
 
       let sessionCancellation: Promise<void> | null = null
@@ -2243,7 +2310,7 @@ export class RunExecutor {
       // 兜底：失败路径同样不能在使用者目录里留下痕迹（FR-CLI-27/29）
       await cleanup()
       this.#running.delete(runId)
-      locks.release(run.workDir!, taskId, runId)
+      if (lockHeld) locks.release(run.workDir!, taskId, runId)
       semaphore.release()
     }
   }
@@ -2399,6 +2466,13 @@ export class RunExecutor {
     }
 
     registry.emit(runId, { t: 'terminal', status: terminal, result, error })
+    if (run && this.#deps.teamHooks) {
+      try {
+        await this.#deps.teamHooks.runFinished(run)
+      } catch (err) {
+        this.#deps.onWarn?.(`run ${runId} 的团队终态收口失败：${String(err)}`)
+      }
+    }
   }
 
   /** 取消。终止进程树（Unix 整组、Windows 进程树）。 */

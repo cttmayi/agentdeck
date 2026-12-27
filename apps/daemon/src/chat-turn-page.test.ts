@@ -14,6 +14,7 @@ describe('对话轮次分页', () => {
       turns,
       hasEarlier: false,
       totalTurns: 70,
+      earlierBeforeSeq: null,
     })
   })
 
@@ -22,6 +23,31 @@ describe('对话轮次分页', () => {
     assert.deepEqual(page.turns.map((turn) => turn.seq), Array.from({ length: 30 }, (_, i) => i + 41))
     assert.equal(page.hasEarlier, true)
     assert.equal(page.totalTurns, 70)
+    assert.equal(page.earlierBeforeSeq, 41)
+  })
+
+  test('最新一页始终带回最近一次 run 的结果，并保留正确的向前翻页游标', () => {
+    const withRun = turns.map((turn, index) => ({
+      ...turn,
+      runId: index === 7 ? 'run-latest-output' : null,
+    }))
+    const page = selectChatTurnPage(withRun, { limit: 30, beforeSeq: null })
+    assert.deepEqual(page.turns.map((turn) => turn.seq), [
+      8,
+      ...Array.from({ length: 30 }, (_, index) => index + 41),
+    ])
+    assert.equal(page.hasEarlier, true)
+    assert.equal(page.earlierBeforeSeq, 41)
+
+    const earlier = selectChatTurnPage(withRun, {
+      limit: 30,
+      beforeSeq: page.earlierBeforeSeq!,
+    })
+    assert.deepEqual(
+      earlier.turns.map((turn) => turn.seq),
+      Array.from({ length: 30 }, (_, index) => index + 11),
+    )
+    assert.equal(earlier.earlierBeforeSeq, 11)
   })
 
   test('beforeSeq 严格向前翻页，游标本身不重复返回', () => {
@@ -40,6 +66,7 @@ describe('对话轮次分页', () => {
       turns: [],
       hasEarlier: false,
       totalTurns: 70,
+      earlierBeforeSeq: null,
     })
   })
 })

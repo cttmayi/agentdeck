@@ -33,7 +33,12 @@ import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 // ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
 import type { SlashCommandInfo } from './slash.ts'
 import { createRemoteResource, type RemoteLoadResult } from './remote-resource.ts'
-import { hasEarlierChatTurns, latestTerminalTurnId, mergeChatTurns } from './chat.ts'
+import {
+  earlierChatCursor,
+  hasEarlierChatTurns,
+  latestTerminalTurnId,
+  mergeChatTurns,
+} from './chat.ts'
 
 /**
  * 全局状态。
@@ -154,6 +159,8 @@ export interface ChatDetail {
   hasEarlier?: boolean
   /** 这个对话共有多少轮；列表里的 turnCount 仍代表服务端保存的总轮数。 */
   totalTurns?: number
+  /** 下一次向前读取时应使用的轮次上界，避免把首页固定的最新回复锚点当作游标。 */
+  earlierBeforeSeq?: number | null
   workDir: string | null
 }
 
@@ -462,11 +469,14 @@ function conversationDetailUrl(id: string, beforeSeq?: number): string {
 
 function normalizeChatDetail(detail: ChatDetail): ChatDetail {
   const turns = mergeChatTurns([], detail.turns)
+  const totalTurns = detail.totalTurns ?? turns.length
+  const hasEarlier = hasEarlierChatTurns(turns.length, detail.totalTurns, detail.hasEarlier)
   return {
     ...detail,
     turns,
-    totalTurns: detail.totalTurns ?? turns.length,
-    hasEarlier: hasEarlierChatTurns(turns.length, detail.totalTurns, detail.hasEarlier),
+    totalTurns,
+    hasEarlier,
+    earlierBeforeSeq: earlierChatCursor(turns, hasEarlier, detail.earlierBeforeSeq),
   }
 }
 
@@ -541,12 +551,20 @@ export async function refreshConversation(id: string): Promise<ChatDetail | null
     chatDetail.update((current) => {
       if (current?.conversation.id !== id) return current
       const turns = mergeChatTurns(current.turns, page.turns)
+      const totalTurns = page.totalTurns ?? turns.length
+      const hasEarlier = hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier)
       return {
         ...current,
         ...page,
         turns,
-        totalTurns: page.totalTurns ?? turns.length,
-        hasEarlier: hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier),
+        totalTurns,
+        hasEarlier,
+        earlierBeforeSeq: earlierChatCursor(
+          turns,
+          hasEarlier,
+          page.earlierBeforeSeq,
+          current.earlierBeforeSeq,
+        ),
       }
     })
     void loadChatCandidates(id)
@@ -585,12 +603,20 @@ export async function loadEarlierConversation(id: string, beforeSeq: number): Pr
     chatDetail.update((latest) => {
       if (latest?.conversation.id !== id) return latest
       const turns = mergeChatTurns(latest.turns, page.turns)
+      const totalTurns = page.totalTurns ?? turns.length
+      const hasEarlier = hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier)
       applied = true
       return {
         ...latest,
         turns,
-        totalTurns: page.totalTurns ?? turns.length,
-        hasEarlier: hasEarlierChatTurns(turns.length, page.totalTurns, page.hasEarlier),
+        totalTurns,
+        hasEarlier,
+        earlierBeforeSeq: earlierChatCursor(
+          turns,
+          hasEarlier,
+          page.earlierBeforeSeq,
+          latest.earlierBeforeSeq,
+        ),
       }
     })
     return applied
@@ -866,6 +892,8 @@ export async function createAgent(input: {
    *   不传 = 服务端按三项全开落库（与 `entriesOf()` 对用户记录的回退一致）。
    */
   entries?: string[]
+  teamMemberEnabled?: boolean
+  teamLeadEnabled?: boolean
   /**
    * ⚠️ 2026-10：这里原来还有 **`allowedActions` / `actionParams` / `debugActions`**
    *    三个"行动权限"字段（D40 收口时它们是审核者身上的配置）。**整个能力从
@@ -892,6 +920,10 @@ export async function createAgent(input: {
       runtimeKey: input.runtimeKey,
       reviewStandard: input.reviewStandard ?? null,
       ...(input.entries !== undefined ? { entries: input.entries } : {}),
+      ...(input.teamMemberEnabled !== undefined
+        ? { teamMemberEnabled: input.teamMemberEnabled }
+        : {}),
+      ...(input.teamLeadEnabled !== undefined ? { teamLeadEnabled: input.teamLeadEnabled } : {}),
     }),
   })
   await loadAgents()

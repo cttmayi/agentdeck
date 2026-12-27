@@ -23,6 +23,8 @@ import type {
   SkillId,
   SubjectRef,
   TerminalRunStatus,
+  TeamId,
+  TeamState,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
@@ -486,6 +488,20 @@ export interface Store {
    *    run 等于把"这次对话真的发生过"这件事一起删了。
    */
   deleteConversation(id: ConversationId): Promise<boolean>
+
+  // ── Team ──
+
+  /** 按团队聚合读取协作状态；普通对话没有团队记录时返回 null。 */
+  getTeamState(id: TeamId): Promise<TeamState | null>
+  /** 按工作区列出团队聚合，保持创建顺序。 */
+  listTeamStates(workspaceId: WorkspaceId): Promise<TeamState[]>
+  /** 首次写入一个协作聚合。 */
+  insertTeamState(state: TeamState): Promise<void>
+  /**
+   * 仅当当前 revision 等于 expectedRevision 时写入下一状态。
+   * 返回 false 表示团队不存在或已被其它写入推进。
+   */
+  updateTeamState(id: TeamId, expectedRevision: number, next: TeamState): Promise<boolean>
 
   /**
    * 删掉一条 run **连同它派生的一切**：消息流、artifacts，以及**引用它的对话

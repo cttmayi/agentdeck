@@ -5,6 +5,7 @@ export {
   findTool,
   handleRequest,
   newRequestId,
+  teamToolsForRole,
   toolsList,
 } from './server.ts'
 export type { JsonRpcRequest, JsonRpcResponse, McpTool, ToolContext } from './server.ts'

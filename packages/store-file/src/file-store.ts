@@ -39,10 +39,12 @@ import type {
   SkillId,
   SubjectRef,
   TerminalRunStatus,
+  TeamId,
+  TeamState,
   Workspace,
   WorkspaceId,
 } from '@agentdeck/protocol'
-import { cleanAgent, isTerminalRunStatus, ulid } from '@agentdeck/protocol'
+import { cleanAgent, isTerminalRunStatus, normalizeChatTurn, ulid } from '@agentdeck/protocol'
 import { BlobStore } from './blobs.ts'
 import {
   atomicWrite,
@@ -145,6 +147,9 @@ const COLLECTIONS = [
   // 见 `Conversation` 上面那段）。
   'conversation',
   'chat-turn',
+  // 动态多 Agent 团队的持久化聚合。整个团队一次 revision 推进，避免成员、
+  // 队列与运行关联分散在半提交状态里。
+  'team',
   'run',
   /*
    * ⚠️ 2026-11（D125）：这里原来有 `'report'` 集合（第三方报告）。报告摄取退场 ⇒
@@ -503,6 +508,9 @@ class WorkspaceStore {
   chatTurn(): JsonlLog<ChatTurn & { id: string }> {
     return this.log('chat-turn') as unknown as JsonlLog<ChatTurn & { id: string }>
   }
+  team(): JsonlLog<TeamState & { id: string }> {
+    return this.log('team') as unknown as JsonlLog<TeamState & { id: string }>
+  }
   artifact(): JsonlLog<Artifact & { id: string }> {
     return this.log('artifact') as unknown as JsonlLog<Artifact & { id: string }>
   }
@@ -545,7 +553,8 @@ class WorkspaceStore {
   chatTurnsFor(conversationId: ConversationId): readonly (ChatTurn & { id: string })[] {
     if (this.#chatTurnsByConversation === null) {
       const grouped = new Map<ConversationId, Array<ChatTurn & { id: string }>>()
-      for (const turn of this.chatTurn().all()) {
+      for (const raw of this.chatTurn().all()) {
+        const turn = normalizeChatTurn(raw) as ChatTurn & { id: string }
         const list = grouped.get(turn.conversationId) ?? []
         list.push(turn)
         grouped.set(turn.conversationId, list)
@@ -2453,6 +2462,40 @@ export class FileStore implements Store {
       return true
     }
     return false
+  }
+
+  // ── Team ──
+
+  async getTeamState(id: TeamId): Promise<TeamState | null> {
+    for (const ws of this.#stores.values()) {
+      const state = ws.team().get(id)
+      if (state) return state
+    }
+    return null
+  }
+
+  async listTeamStates(workspaceId: WorkspaceId): Promise<TeamState[]> {
+    const ws = await this.#ws(workspaceId)
+    return [...ws.team().all()]
+  }
+
+  async insertTeamState(state: TeamState): Promise<void> {
+    const ws = await this.#ws(state.workspaceId)
+    await ws.mutex.run(() => ws.team().put(state))
+  }
+
+  async updateTeamState(
+    id: TeamId,
+    expectedRevision: number,
+    next: TeamState,
+  ): Promise<boolean> {
+    const ws = await this.#ws(next.workspaceId)
+    return ws.mutex.run(async () => {
+      const current = ws.team().get(id)
+      if (!current || current.revision !== expectedRevision) return false
+      await ws.team().put(next)
+      return true
+    })
   }
 
   /**

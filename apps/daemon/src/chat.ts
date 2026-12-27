@@ -290,6 +290,7 @@ export async function submitChatTurn(
     workspaceId: conversation.workspaceId,
     conversationId: conversation.id,
     seq,
+    origin: { kind: 'human' },
     userText: text,
     runId: null,
     createdAt: now,
