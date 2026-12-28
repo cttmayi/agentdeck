@@ -17,3 +17,16 @@ stage and retry according to the repository's retry policy instead of treating t
 `pnpm run release ... --no-git` is an incomplete local operation and may be used only when the user
 explicitly asks to change versions without committing or tagging; it does not satisfy a complete
 release request.
+
+## Platform Compatibility Rules
+
+These rules are enforced in code or CI; do not rely on remembering them during review.
+
+| Rule | Enforced by |
+| --- | --- |
+| Treat paths from requests, config, CLI, or files as external input; normalize them only through `apps/daemon/src/path-input.ts`. | `agentdeck/path-input-boundary`, `tests/path-input-boundary.test.ts` |
+| Judge internal directory containment only with `@agentdeck/path-containment`; never copy `relative(...).startsWith('..')` or hard-code `/` / `\`. | `agentdeck/path-containment`, `tests/path-containment.test.ts`, `packages/path-containment/src/index.test.ts` |
+| Keep runtime adapters platform-neutral; pass `platform` as an injected value and keep OS process/tree handling in its shared owner. | `agentdeck/platform-read`, `tests/platform-compat.test.ts` |
+| Run external commands from repository scripts through `scripts/run-command.mjs`, because Windows resolves `.cmd` shims differently. | `agentdeck/portable-command`, `tests/portable-command.test.ts` |
+| Create Git repositories in daemon tests with `initializeGitRepository()` so host CRLF and identity settings cannot leak into the result. | `tests/platform-compat.test.ts`, `apps/daemon/src/testing/git.test.ts` |
+| Keep the cross-platform gate on Ubuntu and Windows, Node 22 and 24, and run the same `pnpm run check` command used locally. | `.github/workflows/check.yml`, `scripts/ci-workflows.test.mjs` |

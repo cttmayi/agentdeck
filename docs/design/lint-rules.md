@@ -145,8 +145,8 @@ el.dataset['data-enhanced']                // ❌ 实际是 data-data-enhanced
 **架构先行**：`apps/daemon/src/path-input.ts` 统一定义
 `normalizePathInput()`、`normalizeUserPathInput()`、`expandHomePathInput()`、
 `isAbsolutePathInput()`、`resolvePathInput()`，并可注入平台供非 Windows 主机测试。
-daemon 的外部路径入口都先经过它；目录 containment 一类内部运算仍可继续使用
-`node:path`，不需要为了遵守规则把内部字符串也改道。
+daemon 的外部路径入口都先经过它；目录 containment 一类内部关系另由
+`@agentdeck/path-containment` 统一判断，不需要也不允许为了遵守规则把外部输入解析搬过去。
 
 **静态规则**只扫 `apps/daemon/src/**/*.ts`（统一入口自身与测试除外）：
 
@@ -159,6 +159,30 @@ daemon 的外部路径入口都先经过它；目录 containment 一类内部运
 **验证**：`tests/path-input-boundary.test.ts` 用 D482/D484/D506/D545 的真实旧形状证明规则
 会红，并钉住统一入口与内部 `resolve` 不误报；`apps/daemon/src/path-input.test.ts` 钉住
 Windows 盘符、`~` 与 POSIX 行为。历史豁免没有总开关——统一入口是允许重复解释的唯一位置。
+
+### `agentdeck/path-containment` —— 内部目录边界只能使用共享包
+
+**拦的是什么**：生产代码手写 `relative(root, candidate).startsWith('..')`，或拿字符串前缀、
+硬编码分隔符判断一个路径是否在目录内。同一份实现曾散在 workdir 文件、更新包、备份、
+worktree、孤儿清理和 remote 插件加载六处：macOS/Linux 全绿，Windows 才暴露盘符、反斜杠、
+大小写与 `/work` ↔ `/workspace` 的差异。每次只修一个副本，下一个副本就会再坏。
+
+**架构先行**：`packages/path-containment` 是唯一所有者，导出
+`isPathWithinDirectory()`、`isStrictPathWithinDirectory()`、`relativeInsideDirectory()` 和
+`pathsOverlap()`。平台默认取宿主机，也可显式注入，所以 macOS/Linux 的测试能直接验证
+`win32` 分支。共享包不依赖任何内部包，daemon 与 remote 可共同使用，不会破坏依赖方向。
+
+**静态规则**扫 `apps/` 与 `packages/` 的产品源码：
+
+- 对 `relative(...)` 的结果做 `startsWith('..')` 或与 `'..'` 比较就报错；
+- `import path from 'node:path'`、`import * as path from 'node:path'` 和具名 `relative`
+  都要覆盖，不能靠换一种导入方式绕过；
+- 报错直接点名 `@agentdeck/path-containment` 和对应替代函数，不依赖逐行白名单；
+- 测试文件可以为了断言展示文本而调用 `relative()`；唯一产品豁免是共享包自身的实现。
+
+**验证**：`tests/path-containment.test.ts` 用迁移前的真实写法证明规则会红，并钉住默认导入
+与直接调用不会漏报；`packages/path-containment/src/index.test.ts` 钉住 POSIX/Windows
+相等目录、父子目录、前缀相似目录、父目录、`..name` 合法目录、不同盘符和重叠判断。
 
 ### `agentdeck/portable-command` —— scripts 的外部命令必须走跨平台入口
 

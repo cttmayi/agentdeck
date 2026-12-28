@@ -64,11 +64,16 @@
   Windows 语义。
 - ✅ Windows 的 `/C:/…`、`\\C:\\…` 先去掉盘符前多余分隔符，再交给 `win32.resolve()`；
   否则会把 `D:\\C:\\…` 当成真实路径。`~` 与盘符前缀只能在统一入口解释一次。
-- ✅ 已归一路径之后的内部 containment / 目录拼接仍可用 `node:path`；不要把它粗暴地替换成
-  外部输入解析。
+- ✅ 已归一路径之后的**内部目录 containment** 必须使用 `@agentdeck/path-containment`：
+  `isPathWithinDirectory()` / `isStrictPathWithinDirectory()` / `relativeInsideDirectory()` /
+  `pathsOverlap()`。它按平台选用 `posix` 或 `win32` 语义，并允许测试注入平台；不要再用
+  `relative(...).startsWith('..')` 或硬编码 `/`、`\` 自己判断。外部路径输入仍先走
+  `path-input.ts`，两者职责不同：前者解释“用户给的字符串”，后者判断“两个已解析路径的关系”。
 - 机器检查：`agentdeck/path-input-boundary` 拦 daemon 入口重新手写盘符、`~` 或直接把原始
-  路径交给 `resolve` / `isAbsolute`；报错指向统一入口。`tests/path-input-boundary.test.ts`
-  用 D482/D484/D506/D545 的历史形状验证会红，`apps/daemon/src/path-input.test.ts` 钉住行为。
+  路径交给 `resolve` / `isAbsolute`；`agentdeck/path-containment` 拦生产代码重新手写目录
+  边界判断。两条规则的报错都指向唯一入口。`tests/path-input-boundary.test.ts` 与
+  `tests/path-containment.test.ts` 用真实历史形状证明会红，`packages/path-containment/src/index.test.ts`
+  在 macOS/Linux 上直接钉住 Windows 盘符、大小写、反斜杠和 `..name` 目录语义。
 - ✅ 拼接路径用 `node:path` 的 `join()`；**对外契约**（素材 relPath、URL、日志里的路径）
   一律 `/` 分隔；测试断言路径时用 `[/\\]` 兼容 Windows 反斜杠。
 - 示例：`crystallize-e2e.test.ts` 的
@@ -140,6 +145,25 @@
   （`.sh` / `.bash` / `.command`；`node x.mjs` / `python x.py` 本来不需要执行位，刻意不覆盖）。
   判据：`skill-exec.test.ts` / `skill-source.test.ts` / `skill-injection.test.ts` / `skills-install.test.ts`。
   **状态仍然建议放固定工作目录**（技能目录会被对账/卸载清掉），但那与"脚本能不能跑"是两件事。
+
+## 11. Git 测试仓库：不继承宿主机的换行配置
+
+Windows CI 曾多次出现“缺陷只在 CI 上存在、macOS 全绿”的假失败。根因之一是测试自己
+`git init` 出临时仓库后直接提交，继承了 Windows runner 的 `core.autocrlf`；同一段
+文本在 checkout/worktree 后变成 CRLF，断言看到的就不是 LF。`cbf608e5` 只给
+`team-worktree.test.ts` 补了一次，`team-service.test.ts` 的另一套夹具仍留着同一形状，
+说明这不是某条用例的问题，而是“Git 测试仓库怎么造”没有单一入口。
+
+- ✅ daemon 测试需要仓库时，统一调用
+  `apps/daemon/src/testing/git.ts` 的 `initializeGitRepository()`。它同时：
+  用 `GIT_CONFIG_GLOBAL=devNull` 与 `GIT_CONFIG_NOSYSTEM=1` 隔离宿主配置，
+  设置提交身份，并在仓库内固定 `core.autocrlf=false`、`core.eol=lf`。
+- 机器检查：`apps/daemon/src/testing/git.test.ts` 钉住仓库配置和提交内容；
+  `tests/platform-compat.test.ts` 扫描 `apps/daemon/src/**/*.test.ts`，禁止再写裸
+  `git init` / `execFileSync('git', ['init', ...])`，报错直接点名共享夹具。
+
+新增会创建 Git 仓库的测试时，先把它的特殊需求加进共享夹具，不要在测试文件里复制一份；
+否则下一次宿主 Git 配置差异仍只会先在 Windows CI 上炸。
 
 ## 怎么新增一个平台分支
 
