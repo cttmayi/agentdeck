@@ -28,6 +28,7 @@ export type RunStatus = z.infer<typeof RunStatus>
 
 export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as const
 export type TerminalRunStatus = (typeof TERMINAL_RUN_STATUSES)[number]
+export const TerminalRunStatusSchema = z.enum(TERMINAL_RUN_STATUSES)
 
 export const isTerminalRunStatus = (s: RunStatus): s is TerminalRunStatus =>
   (TERMINAL_RUN_STATUSES as readonly string[]).includes(s)

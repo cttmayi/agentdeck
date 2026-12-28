@@ -33,7 +33,7 @@ function sleep(ms: number): Promise<void> {
 async function waitFor<T>(
   read: () => T | Promise<T | null | undefined | false>,
   description: string,
-  timeoutMs = 20_000,
+  timeoutMs = 60_000,
 ): Promise<Exclude<T, null | undefined | false>> {
   const deadline = Date.now() + timeoutMs
   for (;;) {

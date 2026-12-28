@@ -74,9 +74,9 @@
           <div class="team-proposal-group-copy">
             <div class="team-proposal-group-title">
               <strong>{group.name}</strong>
-              <span>{$t('chat.team.groupBasedOn', { name: agentName(group.agentId) })}</span>
+              <span class="ellipsis">{$t('chat.team.groupBasedOn', { name: agentName(group.agentId) })}</span>
             </div>
-            <p>
+            <p class="ellipsis">
               {$t('chat.team.groupCapacity', {
                 members: String(group.memberCount),
                 concurrency: String(group.concurrencyLimit),
@@ -289,9 +289,6 @@
 
   .team-proposal-group-title span {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-proposal-group-title span,
@@ -302,11 +299,7 @@
   .team-proposal-group-copy p {
     margin: 0;
     flex: 0 0 auto;
-    max-width: 100%;
-    overflow: hidden;
     font-size: var(--fs-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-proposal-tasks summary {

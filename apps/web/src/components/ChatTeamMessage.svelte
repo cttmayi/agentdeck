@@ -189,9 +189,9 @@
           <span class="task-state {taskStatusClass(thread.status)}">
             {$t(taskStatusKey(thread.status))}
           </span>
-          <span class="task-title" title={entryText(thread.rootEntry)}>{taskTitle(thread)}</span>
+          <span class="task-title ellipsis" title={entryText(thread.rootEntry)}>{taskTitle(thread)}</span>
           <span class="task-meta">
-            <span class="task-owner" title={executionLabel(thread)}>{executionLabel(thread)}</span>
+            <span class="task-owner ellipsis" title={executionLabel(thread)}>{executionLabel(thread)}</span>
             <span class="task-separator" aria-hidden="true">·</span>
             <span class="task-time" title={exactTime(thread.eventAt)}>{taskTimeLabel(thread)}</span>
           </span>
@@ -232,7 +232,7 @@
                       {index === 0 ? $t('chat.team.kindInstruction') : $t('chat.team.taskFollowUp')}
                     </span>
                     {#if entry.message.summary}
-                      <strong>{truncateText(compactText(entry.message.summary), 100)}</strong>
+                      <strong class="ellipsis">{truncateText(compactText(entry.message.summary), 100)}</strong>
                     {/if}
                     <span class="record-time" title={exactTime(entry.message.createdAt)}>
                       {clockTime(entry.message.createdAt)}
@@ -267,8 +267,8 @@
                             ? $t('chat.team.taskSystemRecord')
                             : $t('chat.team.taskReportRecord')}
                         </span>
-                        <span class="task-history-title">{reportSummary(entry)}</span>
-                        <span class="task-history-meta">
+                        <span class="task-history-title ellipsis">{reportSummary(entry)}</span>
+                        <span class="task-history-meta ellipsis">
                           {partyLabel(entry.view.sender)} · {clockTime(entry.message.createdAt)}
                         </span>
                         <svg class="chevron chevron--small" viewBox="0 0 24 24" aria-hidden="true">
@@ -313,9 +313,9 @@
       <details class="process-card task-card task-card--record" data-team-worker-report>
         <summary class="task-summary">
           <span class="task-state is-muted">{kindLabel(view.lookup.message.messageKind)}</span>
-          <span class="task-title" title={compactText(view.body)}>{recordTitle(view)}</span>
+          <span class="task-title ellipsis" title={compactText(view.body)}>{recordTitle(view)}</span>
           <span class="task-meta">
-            <span class="task-owner">{partyLabel(view.sender)}</span>
+            <span class="task-owner ellipsis">{partyLabel(view.sender)}</span>
             <span class="task-separator" aria-hidden="true">·</span>
             <span class="task-time" title={exactTime(view.lookup.message.createdAt)}>
               {clockTime(view.lookup.message.createdAt)}
@@ -350,7 +350,7 @@
     <div class="team-process-step" data-team-message={part.id} data-team-message-state="missing">
       <div class="process-card task-card task-card--missing">
         <span class="task-state is-muted">{kindLabel(part.messageKind)}</span>
-        <span class="task-title">{$t('chat.team.messageUnavailable')}</span>
+        <span class="task-title ellipsis">{$t('chat.team.messageUnavailable')}</span>
       </div>
     </div>
   {/if}
@@ -405,7 +405,7 @@
     border-radius: var(--radius-pill);
     background: var(--surface-2);
     color: var(--text-dim);
-    font-size: 10px;
+    font-size: var(--fs-2xs);
     font-weight: 750;
     line-height: 1.65;
     white-space: nowrap;
@@ -429,12 +429,9 @@
   .task-title {
     min-width: 0;
     flex: 1 1 auto;
-    overflow: hidden;
     font-size: var(--fs-base);
     font-weight: 650;
     line-height: 1.45;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .task-meta {
@@ -452,8 +449,6 @@
 
   .task-owner {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .task-separator,
@@ -577,10 +572,7 @@
 
   .task-record-head strong {
     min-width: 0;
-    overflow: hidden;
     color: var(--text-dim);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .record-kind {
@@ -611,20 +603,14 @@
   .task-history-title {
     min-width: 0;
     flex: 1 1 auto;
-    overflow: hidden;
     color: var(--text-dim);
     font-size: var(--fs-sm);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .task-history-meta {
     flex: 0 1 auto;
-    overflow: hidden;
     color: var(--text-faint);
     font-size: var(--fs-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .task-history-item > .task-markdown {
@@ -639,21 +625,7 @@
     margin-top: var(--sp-2);
   }
 
-  @media (max-width: 760px) {
-    .task-meta {
-      max-width: 42%;
-    }
-
-    .task-owner {
-      max-width: 150px;
-    }
-
-    .task-history-meta {
-      display: none;
-    }
-  }
-
-  @media (max-width: 560px) {
+  @media (width < 48rem) {
     .task-summary {
       padding: 9px 10px;
     }
@@ -665,6 +637,10 @@
 
     .task-meta {
       max-width: 36%;
+    }
+
+    .task-history-meta {
+      display: none;
     }
 
     .task-delivery-unknown {

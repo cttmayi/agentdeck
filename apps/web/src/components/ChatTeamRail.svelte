@@ -116,7 +116,7 @@
   <details class="team-rail-member" data-team-member={member.id}>
     <summary class="team-rail-member-summary">
       <span class="team-rail-member-head">
-        <strong class="team-rail-member-name" title={member.displayName}>{member.displayName}</strong>
+        <strong class="team-rail-member-name ellipsis" title={member.displayName}>{member.displayName}</strong>
         <span class="team-rail-member-summary-end">
           <span class="badge {memberStatusClass(member.status)}">
             {$t(memberStatusKey(member.status))}
@@ -252,7 +252,7 @@
             <summary class="team-rail-group-summary">
               <span class="team-rail-group-row">
                 <span class="team-rail-group-title">
-                  <strong title={group.name}>{group.name}</strong>
+                  <strong class="ellipsis" title={group.name}>{group.name}</strong>
                   <span class="badge badge--outline">{$t(accessKey(group.access))}</span>
                 </span>
                 <span class="team-rail-group-summary-end">
@@ -447,9 +447,6 @@
 
   .team-rail-group-title strong {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-rail-group-summary-end {
@@ -488,15 +485,6 @@
 
   .team-rail-pending.has-pending strong {
     color: var(--accent);
-  }
-
-  .team-rail-group-line {
-    display: block;
-    min-width: 0;
-    margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-rail-group-chevron {
@@ -563,9 +551,6 @@
 
   .team-rail-member-name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-rail-member-summary-end {
@@ -596,9 +581,6 @@
     display: block;
     min-width: 0;
     margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-rail-member-details {

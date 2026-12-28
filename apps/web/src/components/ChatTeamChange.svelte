@@ -98,9 +98,9 @@
                 <div class="team-change-group-info">
                   <div class="team-change-group-title">
                     <strong>{group.name}</strong>
-                    <span>{$t('chat.team.groupBasedOn', { name: agentName(group.agentId) })}</span>
+                    <span class="ellipsis">{$t('chat.team.groupBasedOn', { name: agentName(group.agentId) })}</span>
                   </div>
-                  <p>
+                  <p class="ellipsis">
                     {$t('chat.team.groupCapacity', {
                       members: String(group.memberCount),
                       concurrency: String(group.concurrencyLimit),
@@ -374,9 +374,6 @@
 
   .team-change-group-title span {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-change-group-title span,
@@ -388,10 +385,6 @@
 
   .team-change-group-info > p {
     flex: 0 0 auto;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .team-change-list {

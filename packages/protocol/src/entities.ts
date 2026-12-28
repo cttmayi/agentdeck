@@ -26,6 +26,7 @@ import {
   TeamTaskAccess,
   TeamWorkerPermissionMode,
   TeamWorktreePolicy,
+  TerminalRunStatusSchema,
 } from './enums.ts'
 import {
   ActionId,
@@ -1674,7 +1675,7 @@ export const TeamMessage = z.object({
   revision: z.number().int().positive(),
   acceptedRunId: RunId.nullable(),
   acceptedSegmentId: TeamSegmentId.nullable(),
-  acceptedRunOutcome: z.enum(['completed', 'failed', 'cancelled']).optional(),
+  acceptedRunOutcome: TerminalRunStatusSchema.optional(),
   queueReason: z.string().max(500).nullable(),
   claimToken: z.string().min(1).nullable(),
   claimExpiresAt: EpochMs.nullable(),
