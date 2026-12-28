@@ -3,6 +3,13 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.21] - 2026-12-29
+
+**验证**：`pnpm run check + build:web` 全绿（**3354** 条测试，0 失败）。
+
+- feat: protect macOS task CLI sessions from throttling
+- fix: retry transient GitHub release failures
+
 ## [0.9.20] - 2026-12-28
 
 **验证**：`pnpm run check + build:web` 全绿（**3332** 条测试，0 失败）。
