@@ -119,6 +119,57 @@ describe('GitHub API 读写边界', () => {
     assert.equal(latest, null)
   })
 
+  test('临时 5xx 与连接中断会自动重试，重试期间每次都有独立请求', async () => {
+    const sleeps = []
+    let retries = 0
+    let calls = 0
+    const latest = await fetchLatestRelease({
+      fetchImpl: async () => {
+        calls += 1
+        if (calls === 1) return new Response('', { status: 503 })
+        if (calls === 2) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+        return jsonResponse(release('0.9.20'))
+      },
+      retryOptions: {
+        maxAttempts: 4,
+        baseDelayMs: 10,
+        maxDelayMs: 100,
+        random: () => 0,
+        sleep: async (delayMs) => sleeps.push(delayMs),
+        onRetry: () => {
+          retries += 1
+        },
+      },
+    })
+    assert.equal(latest.tag_name, 'v0.9.20')
+    assert.equal(calls, 3)
+    assert.equal(retries, 2)
+    assert.deepEqual(sleeps, [10, 20])
+  })
+
+  test('认证错误是确定性失败，不重试也不等待', async () => {
+    let calls = 0
+    let retries = 0
+    await assert.rejects(
+      fetchLatestRelease({
+        fetchImpl: async () => {
+          calls += 1
+          return new Response('', { status: 401 })
+        },
+        retryOptions: {
+          maxAttempts: 5,
+          onRetry: () => {
+            retries += 1
+          },
+          sleep: async () => {},
+        },
+      }),
+      /HTTP 401/,
+    )
+    assert.equal(calls, 1)
+    assert.equal(retries, 0)
+  })
+
   test('删除先删 Release 再删远端 tag；任何一步失败都上报', async () => {
     const calls = []
     await deleteGithubRelease({
@@ -142,11 +193,34 @@ describe('GitHub API 读写边界', () => {
         token: 'secret',
         fetchImpl: async (url) => {
           if (url.includes('/releases/')) return new Response(null, { status: 204 })
-          return new Response(null, { status: 500 })
+          return new Response(null, { status: 403 })
         },
       }),
       /Release v0\.1\.0 已删除，但 tag 删除失败/,
     )
+  })
+
+  test('删除是幂等操作：5xx 后重试，服务端已删除时的 404 也算成功', async () => {
+    const statuses = [503, 204, 502, 204]
+    const calls = []
+    await deleteGithubRelease({
+      id: '42',
+      tag: 'v0.1.0',
+      token: 'secret',
+      fetchImpl: async (url, init) => {
+        calls.push({ url, method: init.method })
+        return new Response(null, { status: statuses.shift() })
+      },
+      retryOptions: {
+        maxAttempts: 3,
+        baseDelayMs: 1,
+        maxDelayMs: 1,
+        random: () => 0,
+        sleep: async () => {},
+      },
+    })
+    assert.equal(calls.length, 4)
+    assert.ok(calls.every((call) => call.method === 'DELETE'))
   })
 
   test('删除计划逐项执行；一项失败不会阻止其余项，也不会碰保留项', async () => {

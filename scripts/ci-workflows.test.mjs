@@ -72,6 +72,14 @@ test('release workflow 必须等待完整门禁，且先验证安装包再创建
       releaseWorkflow.indexOf('Create draft release and upload assets'),
     '安装与启动冒烟必须排在发布之前',
   )
+  assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release create/)
+  assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release upload/)
+  assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release edit/)
+  assert.doesNotMatch(
+    releaseWorkflow,
+    /^\s+gh release (?:create|upload|edit)/m,
+    'Release 网络操作必须经过有限重试包装器',
+  )
   assert.doesNotMatch(
     releaseWorkflow,
     /^permissions:\n  contents: write/m,

@@ -263,6 +263,7 @@ worktree 里现场安装依赖、构建再安装，适合安装未发布版本�
 
 - `pnpm run release patch|minor|major|x.y.z` 先跑完整检查，再改版本号、更新 `CHANGELOG.md`、提交并打本地 `vX.Y.Z` tag；**它不会自动 push**。
 - 把 `vX.Y.Z` tag push 到 GitHub 才会触发发布工作流；普通分支提交不会发布。工作流核对 tag 与根 `package.json` 版本，构建并上传 `agentdeck-X.Y.Z.tgz`、`latest.json`、`latest.json.sig`、`SHA256SUMS.txt`，创建 GitHub Release。仓库 Actions secret `AGENTDECK_RELEASE_SIGNING_KEY` 保存 Ed25519 发布私钥；未配置时工作流拒绝生成发布资产。
+- Release 管理 API 与发布工作流里的 `gh release` 网络请求遇到临时断线、超时、408/429/5xx 时会自动重试，默认最多尝试 5 次并做 2/4/8/16 秒指数退避；不使用代理。401/403、版本不一致和资产校验失败属于确定性错误，不会重试。
 - `pnpm run releases list` 查看现有 Release 与当前策略下的保留/待删状态；`pnpm run releases prune` 默认只预览，加 `--apply` 才删除。默认保留最近 10 个正式版与 3 个预发布版，GitHub 当前 latest、草稿和非版本 tag 永不删除。
 - 发布工作流在新版发布后自动执行同一清理策略；删除旧版时默认一并删除远端 tag，加 `--keep-tags` 可保留 tag。
 

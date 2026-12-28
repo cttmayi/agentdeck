@@ -244,6 +244,10 @@ lint、类型检查与全量测试，加上 Ubuntu 真 Chrome 的 `probe:core` �
 保留最近 10 个正式版与 3 个预发布版，自动删除更旧的 Release 和对应 tag；GitHub 当前
 latest、草稿和非版本 tag 不删除。手动查看或清理用：
 
+发布流程使用直连 GitHub，不启用代理。Release 管理 API 与工作流中的 `gh release`
+遇到临时断线、超时或 HTTP 408/429/5xx 时会自动重试，默认最多尝试 5 次，按
+2/4/8/16 秒退避；认证/权限错误、版本不一致和资产校验失败不重试。
+
 ```bash
 pnpm run releases list                 # 查看版本、保留与待删状态
 pnpm run releases prune                # 预览删除计划，不执行

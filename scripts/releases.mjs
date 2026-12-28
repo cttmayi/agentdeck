@@ -22,6 +22,7 @@ import {
   parseReleaseVersion,
   releaseTag,
 } from './github-release-source.mjs'
+import { isRetryableHttpStatus, retryOperation } from './retry.mjs'
 
 export const DEFAULT_KEEP_STABLE = 10
 export const DEFAULT_KEEP_PRERELEASE = 3
@@ -178,33 +179,49 @@ function apiHeaders(token) {
   return headers
 }
 
-async function apiJson(url, { token = null, fetchImpl = fetch, allowNotFound = false } = {}) {
-  const response = await fetchImpl(url, {
-    headers: apiHeaders(token),
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (allowNotFound && response.status === 404) return null
-  if (!response.ok) {
-    const hint = response.status === 401 || response.status === 403 || response.status === 404
-      ? '（检查令牌的 Contents 读写权限，或 GitHub API 限额）'
-      : ''
-    throw new ReleaseManagementError(`GitHub Release API 请求失败：HTTP ${response.status}${hint}`)
-  }
-  const payload = await response.json()
-  if (!Array.isArray(payload) && (payload === null || typeof payload !== 'object')) {
-    throw new ReleaseManagementError('GitHub Release API 返回了无法识别的数据')
-  }
-  return payload
+function markHttpStatus(error, status) {
+  error.status = status
+  error.retryable = isRetryableHttpStatus(status)
+  return error
+}
+
+async function apiJson(
+  url,
+  { token = null, fetchImpl = fetch, allowNotFound = false, retryOptions = {} } = {},
+) {
+  return retryOperation(async () => {
+    const response = await fetchImpl(url, {
+      headers: apiHeaders(token),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (allowNotFound && response.status === 404) return null
+    if (!response.ok) {
+      const hint = response.status === 401 || response.status === 403 || response.status === 404
+        ? '（检查令牌的 Contents 读写权限，或 GitHub API 限额）'
+        : ''
+      throw markHttpStatus(
+        new ReleaseManagementError(`GitHub Release API 请求失败：HTTP ${response.status}${hint}`),
+        response.status,
+      )
+    }
+    const payload = await response.json()
+    if (!Array.isArray(payload) && (payload === null || typeof payload !== 'object')) {
+      throw new ReleaseManagementError('GitHub Release API 返回了无法识别的数据')
+    }
+    return payload
+  }, retryOptions)
 }
 
 export async function listGithubReleases(options = {}) {
   const token = options.token ?? null
   const fetchImpl = options.fetchImpl ?? fetch
+  const retryOptions = options.retryOptions ?? {}
   const releases = []
   for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
     const payload = await apiJson(`${API_BASE}/releases?per_page=${PAGE_SIZE}&page=${page}`, {
       token,
       fetchImpl,
+      retryOptions,
     })
     if (!Array.isArray(payload)) throw new ReleaseManagementError('GitHub Release API 返回值不是数组')
     releases.push(...payload)
@@ -223,17 +240,23 @@ export async function fetchLatestRelease(options = {}) {
     token: options.token ?? null,
     fetchImpl: options.fetchImpl ?? fetch,
     allowNotFound: true,
+    retryOptions: options.retryOptions ?? {},
   })
 }
 
-async function deleteApiObject(url, token, fetchImpl) {
-  const response = await fetchImpl(url, {
-    method: 'DELETE',
-    headers: apiHeaders(token),
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (response.status === 204 || response.status === 404) return
-  throw new ReleaseManagementError(`删除失败：HTTP ${response.status}`)
+async function deleteApiObject(url, token, fetchImpl, retryOptions) {
+  await retryOperation(async () => {
+    const response = await fetchImpl(url, {
+      method: 'DELETE',
+      headers: apiHeaders(token),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (response.status === 204 || response.status === 404) return
+    throw markHttpStatus(
+      new ReleaseManagementError(`删除失败：HTTP ${response.status}`),
+      response.status,
+    )
+  }, retryOptions)
 }
 
 export async function deleteGithubRelease({
@@ -242,14 +265,25 @@ export async function deleteGithubRelease({
   token,
   cleanupTag = true,
   fetchImpl = fetch,
+  retryOptions = {},
 }) {
   if (!token) throw new ReleaseManagementError('删除 Release 需要 GH_TOKEN 或 GITHUB_TOKEN')
   if (id === null || typeof id !== 'string' || id === '') throw new Error('缺少 Release id')
-  await deleteApiObject(`${API_BASE}/releases/${encodeURIComponent(id)}`, token, fetchImpl)
+  await deleteApiObject(
+    `${API_BASE}/releases/${encodeURIComponent(id)}`,
+    token,
+    fetchImpl,
+    retryOptions,
+  )
   if (!cleanupTag) return
   const encodedTag = tag.split('/').map(encodeURIComponent).join('/')
   try {
-    await deleteApiObject(`${API_BASE}/git/refs/tags/${encodedTag}`, token, fetchImpl)
+    await deleteApiObject(
+      `${API_BASE}/git/refs/tags/${encodedTag}`,
+      token,
+      fetchImpl,
+      retryOptions,
+    )
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     throw new ReleaseManagementError(`Release ${tag} 已删除，但 tag 删除失败：${detail}`)
@@ -308,12 +342,25 @@ function helpText() {
     '删除需要环境变量 GH_TOKEN 或 GITHUB_TOKEN，且令牌要有 Contents 读写权限。',
     'GitHub 当前 latest 的 Release、草稿和非 vX.Y.Z 形式的 tag 永远不会被删除。',
     '版本管理直接读取 GitHub API，不使用第三方 GitHub 加速器。',
+    '临时网络故障与 408/429/5xx 会最多尝试 5 次；认证、权限和校验错误不重试。',
   ].join('\n')
 }
 
 function tokenFromEnvironment() {
   const value = process.env['GH_TOKEN'] ?? process.env['GITHUB_TOKEN'] ?? ''
   return value.trim() === '' ? null : value.trim()
+}
+
+function consoleRetryOptions() {
+  return {
+    onRetry({ error, nextAttempt, maxAttempts, delayMs }) {
+      const reason = error instanceof Error ? error.message : String(error)
+      console.error(
+        `GitHub 网络请求失败，${String(Math.ceil(delayMs / 1000))} 秒后重试` +
+          `（下一次 ${String(nextAttempt)}/${String(maxAttempts)}）：${reason}`,
+      )
+    },
+  }
 }
 
 async function main() {
@@ -329,8 +376,9 @@ async function main() {
       'prune --apply 需要 GH_TOKEN 或 GITHUB_TOKEN（需要 Contents 读写权限）。可先运行 list 或去掉 --apply 预览。',
     )
   }
-  const latest = await fetchLatestRelease({ token: apply ? token : null })
-  const releases = await listGithubReleases({ token: apply ? token : null })
+  const retryOptions = consoleRetryOptions()
+  const latest = await fetchLatestRelease({ token: apply ? token : null, retryOptions })
+  const releases = await listGithubReleases({ token: apply ? token : null, retryOptions })
   const plan = planReleasePrune(releases, {
     keepStable: args.keepStable,
     keepPrerelease: args.keepPrerelease,
@@ -356,6 +404,7 @@ async function main() {
       tag: release.tag,
       token,
       cleanupTag: !args.keepTags,
+      retryOptions,
     }),
   )
   for (const release of result.deleted) {
