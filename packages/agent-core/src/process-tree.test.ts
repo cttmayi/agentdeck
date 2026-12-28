@@ -66,6 +66,84 @@ describe('进程句柄的诊断面（NFR-P-05 的补充，不是替代）', () =
   })
 })
 
+class SpawnEventChild extends EventEmitter {
+  readonly stdout = null
+  readonly stderr = null
+  readonly stdin = null
+  readonly pid = 2468
+}
+
+class ProtectionHelper extends EventEmitter {
+  unref(): this {
+    return this
+  }
+}
+
+describe('任务会话的 macOS 保护接入', () => {
+  test('收到 spawn 事件后才按真实 CLI PID 启动保护', () => {
+    const child = new SpawnEventChild()
+    const helperCalls: Array<{ command: string; args: readonly string[] }> = []
+    const handle = spawnProcessTree({
+      command: process.execPath,
+      args: ['cli.js'],
+      cwd: process.cwd(),
+      env: process.env,
+      taskSession: true,
+      resolveTarget: () => ({
+        command: process.execPath,
+        args: ['cli.js'],
+        via: 'direct',
+        verbatimArguments: false,
+      }),
+      spawnImpl: (() => child as never) as never,
+      taskProtection: {
+        platform: 'darwin',
+        spawn: ((command: string, args: readonly string[]) => {
+          helperCalls.push({ command, args })
+          return new ProtectionHelper() as never
+        }) as never,
+        isProcessAlive: () => true,
+      },
+    })
+
+    assert.equal(helperCalls.length, 0, 'spawn 尚未确认成功，不能提前启动保护')
+    child.emit('spawn')
+    assert.equal(handle.pid, 2468)
+    assert.deepEqual(helperCalls, [
+      { command: '/usr/bin/caffeinate', args: ['-i', '-w', '2468'] },
+      { command: '/usr/sbin/taskpolicy', args: ['-t', '3', '-l', '3', '-p', '2468'] },
+    ])
+  })
+
+  test('普通辅助进程没有 taskSession 标记时不启动保护', () => {
+    const child = new SpawnEventChild()
+    let protectionStarts = 0
+    spawnProcessTree({
+      command: process.execPath,
+      args: ['--version'],
+      cwd: process.cwd(),
+      env: process.env,
+      resolveTarget: () => ({
+        command: process.execPath,
+        args: ['--version'],
+        via: 'direct',
+        verbatimArguments: false,
+      }),
+      spawnImpl: (() => child as never) as never,
+      taskProtection: {
+        platform: 'darwin',
+        spawn: (() => {
+          protectionStarts += 1
+          return new ProtectionHelper() as never
+        }) as never,
+      },
+    })
+
+    child.emit('spawn')
+    assert.equal(protectionStarts, 0)
+  })
+})
+
 
 /**
  * ★ 分批第 43 批：`.cmd` / `.bat` 在真 Windows 上起不来 —— 缺的是 `windowsVerbatimArguments`。

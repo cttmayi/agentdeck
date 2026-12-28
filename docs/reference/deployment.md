@@ -210,6 +210,20 @@ WantedBy=default.target
 ⚠️ 跑成服务之后**不要开浏览器**（`--serve-only`），也别把 `probe:layout` 之类的开发命令
 塞进常驻单元。
 
+**macOS 长时间任务保护**
+
+在 macOS 上，daemon 会为真正执行任务的 Codex、Claude 或 Generic CLI 自动开启两项保护，
+不需要额外开关，也不需要管理员权限：
+
+- `caffeinate -i -w <CLI PID>` 只在任务 CLI 存活期间阻止空闲系统睡眠，不点亮显示器，
+  CLI 退出后自动结束；
+- `taskpolicy -t 3 -l 3 -p <CLI PID>` 把任务进程固定在系统默认的用户任务档位，
+  避免它因 daemon 处于后台而落入较低的后台调度档位。
+
+保护只绑定任务 CLI 的 PID。浏览器、daemon 本身，以及 `--version`、doctor、技能扫描等
+辅助进程都不会触发保护；多个并发任务各自绑定自己的 PID，最后一个任务退出后系统恢复
+正常睡眠。AgentDeck 不修改 `pmset`，也不会长期让 Mac 保持唤醒。
+
 ---
 
 ## 7. 升级、备份、迁移

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import type { EventEmitter } from 'node:events'
 import type { Readable } from 'node:stream'
 import { resolveSpawnTarget, spawnPlanFor } from './spawn-target.ts'
+import { startTaskProtection, type TaskProtectionRuntime } from './macos-task-protection.ts'
 
 /**
  * 进程树管理（NFR-P-05）。
@@ -45,6 +46,12 @@ export interface SpawnInput {
   onStderrLine?: (line: string) => void
   /** 任何输出都调用——用于活性判定（FR-RUN-08 的判据）。 */
   onActivity?: () => void
+  /**
+   * 只有真实任务 CLI 会话才设为 true。probe、doctor、skill-mine 等辅助进程不触发保护。
+   */
+  taskSession?: boolean
+  /** macOS 任务保护的可注入运行时；正常任务只需留空。 */
+  taskProtection?: TaskProtectionRuntime
   /**
    * 测试缝：换成别的 `spawn`（默认 `node:child_process` 的）。
    * 用来在 macOS 上断言"我们真的把 `windowsVerbatimArguments` 传下去了"。
@@ -182,6 +189,13 @@ export function spawnProcessTree(input: SpawnInput): ProcessHandle {
     windowsHide: true,
     ...plan.options,
   })
+
+  if (input.taskSession === true) {
+    child.once('spawn', () => {
+      if (child.pid === undefined) return
+      startTaskProtection(child.pid, input.taskProtection)
+    })
+  }
 
   let lastActivity = Date.now()
   const touch = (): void => {

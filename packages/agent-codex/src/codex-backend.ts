@@ -352,6 +352,12 @@ export class CodexBackend extends ServiceBackendBase {
           opts.onStderrLine?.(line)
         },
         onActivity: opts.onActivity ?? (() => {}),
+        taskSession: true,
+        taskProtection: {
+          ...(this.#options.onWarn
+            ? { onWarning: (message) => this.#options.onWarn?.(message) }
+            : {}),
+        },
       })
       // 异步 `'error'` 事件（spawn 失败走 Node 常规路径）——捞回来给 #buildResult
       handle.process.once('error', (err: Error) => {
@@ -835,4 +841,3 @@ function describeCodexFailure(
  * `index.ts` 导出到包外——正好是 `executable-check.ts` 头注释里点名要消灭的那种
  * "同一件事两个判据、改的时候要一起改"的安排。删掉。
  */
-

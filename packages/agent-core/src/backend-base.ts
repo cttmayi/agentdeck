@@ -261,6 +261,10 @@ export abstract class LineStreamBackendBase<P extends LineStreamParserLike>
         opts.onStderrLine?.(line)
       },
       onActivity: opts.onActivity ?? (() => {}),
+      taskSession: true,
+      taskProtection: {
+        ...(this.options.onWarn ? { onWarning: (message) => this.options.onWarn?.(message) } : {}),
+      },
     })
 
     // ⚠️ 两个错误出口都要接住，漏一个就会出现"失败原因指向错地方"：
