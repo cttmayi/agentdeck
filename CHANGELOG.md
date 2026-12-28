@@ -3,6 +3,16 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.20] - 2026-12-28
+
+**验证**：`pnpm run check + build:web` 全绿（**3332** 条测试，0 失败）。
+
+- fix: isolate team MCP configs per daemon
+- fix: satisfy release checks
+- test: skip generated cache in safety scan
+- chore: remove unused team copy keys
+- feat: add multi-agent team collaboration
+
 ## [0.9.19] - 2026-12-27
 
 **验证**：`pnpm run lint`、根 `tsconfig.json` 类型检查、`pnpm run build:web` 通过；`process-tree` / `codex-backend` / `jsonrpc-transport` 共 **46** 条测试全过。全量 `pnpm run check` 被既有未跟踪 WIP `apps/web/src/lib/team.test.ts` 的类型错误挡住（与本版无关）。
