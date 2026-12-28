@@ -36,7 +36,7 @@ export const KB_CHECK_SCRIPT = `#!/usr/bin/env node
  * 退出码永远是 0：它是提醒，不是闸门。读不到的东西会原样说"读不了"，不会瞎猜。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -158,7 +158,8 @@ for (const entry of entries) {
     must.push('[MISSING]（索引里有、盘上没这个文件；**别删那一行**，先确认）：' + toRel(entry.abs))
     continue
   }
-  const inside = !relative(WIKI, entry.abs).startsWith('..')
+  const rel = relative(WIKI, entry.abs)
+  const inside = rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
   if (!inside) must.push('索引链接指到 wiki/ 之外：' + entry.raw)
 }
 

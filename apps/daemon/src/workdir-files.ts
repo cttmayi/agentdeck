@@ -1,6 +1,7 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import {
   DEFAULT_FILE_OPEN_POLICY,
   FILE_VIEWER_FULL_TEXT_MAX_BYTES,
@@ -280,12 +281,6 @@ export class UnsafePathError extends Error {
     super(message)
     this.name = 'UnsafePathError'
   }
-}
-
-/** candidate 是否等于 root 或位于 root 之下（按路径分隔符，不按字符串前缀猜）。 */
-export function isPathWithinDirectory(root: string, candidate: string): boolean {
-  const rel = relative(resolve(root), resolve(candidate))
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
 }
 
 /**

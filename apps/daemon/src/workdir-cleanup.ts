@@ -33,7 +33,8 @@
  * 而不是念一句"可能会删"），`applyWorkDirCleanup()` 才动手。
  */
 import { lstat, readdir, rm } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { isStrictPathWithinDirectory } from '@agentdeck/path-containment'
 import { ATTACHMENTS_DIR } from './attachments.ts'
 import { MATERIAL_DIR } from './material-seed.ts'
 import { resolvePathInput } from './path-input.ts'
@@ -172,8 +173,7 @@ export async function planWorkDirCleanup(args: {
     // 描述表给的都该是相对路径；真出现绝对路径 / `..` 的，宁可不删
     if (isAbsolute(rel) || rel === '' || rel.startsWith('..')) continue
     const path = join(workDir, rel)
-    const inside = relative(workDir, resolve(path))
-    if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) continue
+    if (!isStrictPathWithinDirectory(workDir, path)) continue
     if (await lstat(path).catch(() => null)) plan.platformPaths.push(rel)
   }
 

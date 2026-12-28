@@ -1,6 +1,7 @@
 import { mkdir, readdir, rename, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, join } from 'node:path'
+import { isPathWithinDirectory, relativeInsideDirectory } from '@agentdeck/path-containment'
 import type { Run, SubjectRef } from '@agentdeck/protocol'
 import { isAbsolutePathInput, resolvePathInput } from './path-input.ts'
 
@@ -127,10 +128,9 @@ export const ULID_NAME_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
 export const PLATFORM_WORK_DIR_RE = /^(chat|issue)-(\d{17}|[0-9A-HJKMNP-TV-Z]{26})$/i
 
 export function isPlatformAllocatedWorkDir(path: string, workRoot: string): boolean {
-  const root = resolve(workRoot)
-  const rel = relative(root, resolve(path))
-  // `..` / 绝对路径（不同盘符时 `relative` 会回绝对路径）/ 多一层 ⇒ 不是我们分配的
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false
+  const rel = relativeInsideDirectory(workRoot, path)
+  // `null`（在 root 外或不同盘符）/ root 自己 / 多一层 ⇒ 不是我们分配的
+  if (rel === null || rel === '') return false
   if (rel.includes('/') || rel.includes('\\')) return false
   return PLATFORM_WORK_DIR_RE.test(rel)
 }
@@ -492,14 +492,7 @@ export async function migrateLegacyWorkRoot(input: {
   const workRoot = resolvePathInput(input.workRoot)
 
   // 同一个目录（或者新根就在旧根里面）就别动——搬了等于把它挪进自己
-  const newWithinOld = relative(legacyRoot, workRoot)
-  if (
-    legacyRoot === workRoot ||
-    (newWithinOld !== '' &&
-      newWithinOld !== '..' &&
-      !newWithinOld.startsWith(`..${sep}`) &&
-      !isAbsolutePathInput(newWithinOld))
-  ) {
+  if (isPathWithinDirectory(legacyRoot, workRoot)) {
     return 'skipped'
   }
 

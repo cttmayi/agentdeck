@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { access, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import type { TeamId, TeamMemberId, TeamWorktree } from '@agentdeck/protocol'
 
 const execFileAsync = promisify(execFile)
@@ -118,8 +119,7 @@ export async function ensureTeamWorktree(
   const identity = await inspectTeamRepository(input.sourceWorkDir, runner)
   const path = teamWorktreePath(input.workRoot, input.teamId, input.memberId)
   const branch = teamWorktreeBranch(input.teamId, input.memberId)
-  const rel = relative(identity.repoRoot, path)
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+  if (isPathWithinDirectory(identity.repoRoot, path)) {
     throw new TeamWorktreeError(
       'invalid-path',
       `团队 worktree 不能放在源仓库内部；请选择独立的工作根目录：${path}`,

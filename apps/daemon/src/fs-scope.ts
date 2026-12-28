@@ -1,13 +1,9 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import { atomicWrite } from '@agentdeck/store-file'
 import { FILE_VIEWER_EDIT_MAX_BYTES, type FileOpenPolicy } from '@agentdeck/protocol'
-import {
-  isPathWithinDirectory,
-  listWorkDir,
-  openWorkFile,
-  type ManagedPaths,
-} from './workdir-files.ts'
+import { listWorkDir, openWorkFile, type ManagedPaths } from './workdir-files.ts'
 
 import { workflowsRoot } from './workflows-dirs.ts'
 

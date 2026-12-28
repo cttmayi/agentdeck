@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip, createGzip } from 'node:zlib'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import { acquireLock } from '@agentdeck/store-file'
 import { extract as tarExtract, pack as tarPack } from 'tar-stream'
 import { resolvePathInput } from './path-input.ts'
@@ -83,11 +84,6 @@ export interface DataBackupArchiveLimits {
 
 function randomSuffix(): string {
   return randomBytes(6).toString('hex')
-}
-
-function isInside(root: string, candidate: string): boolean {
-  const rel = relative(resolve(root), resolve(candidate))
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
 }
 
 function safeArchivePath(rawName: string): string {
@@ -330,7 +326,7 @@ async function extractAndVerifyBackup(
         }
         const archivePath = safeArchivePath(header.name)
         const target = join(destinationRoot, ...archivePath.split('/'))
-        if (!isInside(destinationRoot, target)) {
+        if (!isPathWithinDirectory(destinationRoot, target)) {
           throw new DataBackupError('unsafe_path', `备份包路径越出目标目录：${header.name}`)
         }
         if (header.type === 'directory') {

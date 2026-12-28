@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { appendFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isStrictPathWithinDirectory } from '@agentdeck/path-containment'
 
 export const APP_UPDATE_READY_ENV = 'AGENTDECK_UPDATE_READY_FILE'
 
@@ -60,11 +61,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function isStrictChild(parent: string, candidate: string): boolean {
-  const rel = relative(resolve(parent), resolve(candidate))
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel)
-}
-
 export async function waitForProcessExit(pid: number, timeoutMs = 60_000, pollMs = 100): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (true) {
@@ -106,16 +102,16 @@ export function validateAppUpdatePlan(raw: unknown): AppUpdatePlan {
       throw new Error(`更新计划的 ${key} 必须是绝对路径`)
     }
   }
-  if (!isStrictChild(join(value['dataDir'] as string, 'app-update'), value['transactionDir'] as string)) {
+  if (!isStrictPathWithinDirectory(join(value['dataDir'] as string, 'app-update'), value['transactionDir'] as string)) {
     throw new Error('更新计划的事务目录必须位于数据目录的 app-update 下')
   }
-  if (!isStrictChild(value['dataDir'] as string, value['logPath'] as string)) {
+  if (!isStrictPathWithinDirectory(value['dataDir'] as string, value['logPath'] as string)) {
     throw new Error('更新计划的日志必须位于数据目录内')
   }
-  if (!isStrictChild(value['dataDir'] as string, value['resultPath'] as string)) {
+  if (!isStrictPathWithinDirectory(value['dataDir'] as string, value['resultPath'] as string)) {
     throw new Error('更新计划的结果文件必须位于数据目录内')
   }
-  if (!isStrictChild(value['transactionDir'] as string, value['readyPath'] as string)) {
+  if (!isStrictPathWithinDirectory(value['transactionDir'] as string, value['readyPath'] as string)) {
     throw new Error('更新计划的就绪标记必须位于事务目录内')
   }
   const installRoot = resolve(value['installRoot'] as string)

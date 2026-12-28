@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isStrictPathWithinDirectory } from '@agentdeck/path-containment'
 import {
   loadPlugins,
   validateManifest,
@@ -187,8 +188,7 @@ export function resolveInPluginDir(dir: string, entry: string): string {
   }
   const base = resolve(dir)
   const full = resolve(base, entry)
-  const rel = relative(base, full)
-  if (rel === '' || rel.startsWith('..') || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (!isStrictPathWithinDirectory(base, full)) {
     throw new Error(`entry 越出了插件目录：${entry}`)
   }
   return full

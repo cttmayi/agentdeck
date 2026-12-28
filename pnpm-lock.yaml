@@ -56,6 +56,9 @@ importers:
       '@agentdeck/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
+      '@agentdeck/path-containment':
+        specifier: workspace:*
+        version: link:../../packages/path-containment
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -102,6 +105,9 @@ importers:
 
   apps/remote:
     dependencies:
+      '@agentdeck/path-containment':
+        specifier: workspace:*
+        version: link:../../packages/path-containment
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -227,6 +233,8 @@ importers:
       '@agentdeck/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/path-containment: {}
 
   packages/protocol:
     dependencies:

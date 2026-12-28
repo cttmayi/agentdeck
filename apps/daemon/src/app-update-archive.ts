@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative as nativeRelative, resolve as nativeResolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { posix } from 'node:path'
 import { createGunzip } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { extract as tarExtract } from 'tar-stream'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 
 export const APP_UPDATE_MAX_ENTRIES = 20_000
 export const APP_UPDATE_MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
@@ -70,11 +71,6 @@ function packageRelativePath(rawName: string): string {
   return relative
 }
 
-function isInside(root: string, candidate: string): boolean {
-  const rel = nativeRelative(nativeResolve(root), nativeResolve(candidate))
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
-}
-
 export interface AppUpdateArchiveLimits {
   maxEntries: number
   maxExtractedBytes: number
@@ -119,7 +115,7 @@ export async function extractAppPackage(
         }
         const relative = packageRelativePath(header.name)
         const target = relative === '' ? packageRoot : join(packageRoot, ...relative.split('/'))
-        if (!isInside(packageRoot, target)) {
+        if (!isPathWithinDirectory(packageRoot, target)) {
           throw new AppUpdateArchiveError('unsafe_path', `压缩包路径越出目标目录：${header.name}`)
         }
         if (relative === '') {

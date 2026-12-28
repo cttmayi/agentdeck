@@ -1,0 +1,10 @@
+{
+  "name": "@agentdeck/path-containment",
+  "version": "0.9.21",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

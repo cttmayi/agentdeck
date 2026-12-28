@@ -50,6 +50,7 @@ const ALLOWED = {
   // 最底层：不依赖任何内部包
   'packages/protocol': [],
   'packages/i18n': [],
+  'packages/path-containment': [],
   // domain 只认识 protocol——**不认识任何存储实现**（存储是端口，见 ports/store.ts）
   'packages/domain': ['protocol'],
   // agent-core 依赖 protocol 但**不依赖 domain**（脱敏只能有一份：适配器如实上报命令行，
@@ -72,7 +73,7 @@ const ALLOWED = {
   'apps/daemon': '*',
   // web 的 `server/` 是 daemon 托管静态产物用的（`exports` 只开了这一处）
   'apps/web': ['i18n', 'ui'],
-  'apps/remote': ['i18n', 'protocol', 'skill-source', 'ui'],
+  'apps/remote': ['i18n', 'path-containment', 'protocol', 'skill-source', 'ui'],
   'apps/cli': ['protocol'],
   'apps/mcp': ['protocol'],
 }

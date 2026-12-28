@@ -2,8 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { access, copyFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPathWithinDirectory, pathsOverlap } from '@agentdeck/path-containment'
 import { githubRequestTarget } from '@agentdeck/skill-source'
 import {
   AppUpdateArchiveError,
@@ -395,15 +396,6 @@ async function downloadUpdatePackage(options: {
     throw new AppUpdateArchiveError('checksum_mismatch', `安装包 SHA-256 不匹配：期望 ${options.manifest.sha256}，实得 ${digest}`)
   }
   await rename(temporary, options.destination)
-}
-
-export function isPathInside(parent: string, candidate: string): boolean {
-  const rel = relative(resolve(parent), resolve(candidate))
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel))
-}
-
-function pathsOverlap(left: string, right: string): boolean {
-  return isPathInside(left, right) || isPathInside(right, left)
 }
 
 export function detectInstallLayout(moduleUrl: string = import.meta.url): {

@@ -69,6 +69,7 @@ const AGENTDECK_RULES = {
   'agentdeck/interval-cleanup': 'error',
   'agentdeck/store-unsubscribe': 'error',
   'agentdeck/platform-read': 'error',
+  'agentdeck/path-containment': 'error',
   'agentdeck/path-input-boundary': 'error',
   'agentdeck/persisted-nullable-optional': 'error',
   'agentdeck/portable-command': 'error',

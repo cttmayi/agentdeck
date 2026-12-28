@@ -52,7 +52,8 @@
  *       两票都要否，宽一点更安全（多留一个目录的成本远小于删错）。
  */
 import { lstat, readdir, rm } from 'node:fs/promises'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { relativeInsideDirectory } from '@agentdeck/path-containment'
 
 import { ULID_NAME_RE, WORK_DIR_STAMP_RE } from './workdir.ts'
 
@@ -300,8 +301,8 @@ export async function removeWorkDirOrphans(args: {
     }
     const path = join(workRoot, raw)
     // 必须仍在 workRoot 之内（`join` + 单段名已经保证了，这里把不变量钉死）
-    const rel = relative(workRoot, path)
-    if (rel === '' || rel.startsWith('..') || rel.includes('/')) {
+    const rel = relativeInsideDirectory(workRoot, path)
+    if (rel === null || rel === '' || rel.includes('/') || rel.includes('\\')) {
       out.refused.push({ name: raw, why: '路径越界' })
       continue
     }
