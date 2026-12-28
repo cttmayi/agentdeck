@@ -42,6 +42,17 @@ test('check workflow 是稳定可复用门禁，只跑核心浏览器冒烟与 W
   assert.ok(runCommands(windows).includes('pnpm run windows:smoke'))
 })
 
+test('check workflow 固定覆盖 Ubuntu/Windows 与 Node 22/24 的最低支持矩阵', () => {
+  const check = jobBlock(checkWorkflow, 'check')
+  assert.ok(check, '缺少跨平台 check job')
+  assert.match(check, /runs-on: \$\{\{ matrix\.os \}\}/)
+  assert.match(check, /- os: ubuntu-latest\s+node: '22\.17\.0'/)
+  assert.match(check, /- os: windows-latest\s+node: '22\.17\.0'/)
+  assert.match(check, /- os: ubuntu-latest\s+node: '24'/)
+  assert.match(check, /- os: windows-latest\s+node: '24'/)
+  assert.match(check, /pnpm run check/)
+})
+
 test('完整历史探针每天定时运行，两套都跑完后再决定失败', () => {
   assert.match(probesWorkflow, /^  schedule:/m)
   assert.match(probesWorkflow, /^  workflow_dispatch:/m)
