@@ -41,6 +41,7 @@ async function repository(): Promise<{ root: string; workRoot: string; baseCommi
   await mkdir(repo, { recursive: true })
   await mkdir(workRoot, { recursive: true })
   git(['init', '-b', 'main'], repo)
+  git(['config', 'core.autocrlf', 'false'], repo)
   await writeFile(join(repo, 'README.md'), 'base\n')
   git(['add', 'README.md'], repo)
   git(['commit', '-m', 'base'], repo)

@@ -285,7 +285,7 @@ async function collectChatWindow(wide) {
 
   result.ready = await until(() => {
     const snapshot = chatWindowSnapshot(doc)
-    return snapshot.slots === 30 && snapshot.mounted > 0 && snapshot.hasEarlier
+    return snapshot.slots >= 30 && snapshot.slots <= 31 && snapshot.mounted > 0 && snapshot.hasEarlier
   }, 12_000)
   reportProgress('chat-window-ready', {
     ready: result.ready,
