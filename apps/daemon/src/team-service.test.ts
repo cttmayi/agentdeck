@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { FileStore } from '@agentdeck/store-file'
@@ -149,6 +149,7 @@ async function createHarness(
     store: options.storeWrap ? options.storeWrap(store) : store,
     workspaceId: WORKSPACE_ID,
     workRoot: join(dir, 'work'),
+    teamMcpConfigRoot: join(dir, 'team-mcp'),
     defaultRuntimeKey: 'claude',
     daemonUrl: async () => 'http://127.0.0.1:1',
     submitRun: options.submitRun ?? defaultSubmit,
@@ -781,6 +782,59 @@ test('只读任务准备为共享检出并启用可执行的只读沙箱', async
     await prepared.cleanup()
   } finally {
     await disposeHarness(harness)
+  }
+})
+
+test('清理过期 MCP 配置时不会影响其他 daemon 正在使用的配置', async () => {
+  let first: ServiceHarness | null = null
+  first = await createHarness({
+    submitRun: async (request, _trigger, options) => {
+      if (!options?.teamSource) throw new Error('缺少可信团队来源')
+      await first!.store.insertRun(submittedRun(request, options.teamSource, 'queued'))
+      return {
+        kind: 'accepted',
+        runId: request.runId,
+        acceptedAt: 10_000,
+        deduplicated: false,
+      }
+    },
+  })
+  const second = await createHarness()
+  try {
+    const pending = await first.service.proposeTeam(first.leadIdentity, proposal({
+      tasks: [
+        {
+          id: 'task-mcp-root' as never,
+          targetGroupId: GROUP_ID,
+          title: '准备 MCP 配置',
+          instruction: '读取自己的 MCP 配置',
+          access: 'read-only',
+          delivery: 'queue',
+        },
+      ],
+    }))
+    const confirmed = await first.service.confirmTeam(pending.id)
+    const message = confirmed.messages.find((candidate) => candidate.messageKind === 'instruction')
+    assert.ok(message?.acceptedRunId)
+    const run = await first.store.getRun(message.acceptedRunId)
+    assert.ok(run)
+    const prepared = await first.service.prepareRun(run)
+    assert.ok(prepared)
+    const flag = prepared.managedAppend?.indexOf('--mcp-config') ?? -1
+    assert.ok(flag >= 0)
+    const configPath = prepared.managedAppend?.[flag + 1]
+    assert.ok(configPath)
+
+    await second.service.recover(WORKSPACE_ID)
+
+    const config = JSON.parse(await readFile(configPath, 'utf8')) as {
+      mcpServers?: { agentdeck?: unknown }
+    }
+    assert.ok(config.mcpServers?.agentdeck)
+    await prepared.cleanup()
+  } finally {
+    await disposeHarness(first)
+    await disposeHarness(second)
   }
 })
 

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { access, chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type {
   Agent,
@@ -102,6 +101,7 @@ export interface TeamServiceDeps {
   store: Store
   workspaceId?: WorkspaceId
   workRoot: string
+  teamMcpConfigRoot: string
   defaultRuntimeKey: string
   now?: () => number
   daemonUrl: () => Promise<string>
@@ -2101,7 +2101,7 @@ export class TeamService {
   async #writeMcpConfig(token: string, runId: RunId): Promise<{ path: string; cleanup: () => Promise<void> }> {
     const daemonUrl = await this.#deps.daemonUrl()
     const invocation = await this.#mcpInvocation()
-    const root = join(tmpdir(), 'agentdeck-team-mcp')
+    const root = this.#deps.teamMcpConfigRoot
     await mkdir(root, { recursive: true, mode: 0o700 })
     const dir = await mkdtemp(join(root, `run-${hashId(runId)}-`))
     await chmod(dir, 0o700)
@@ -2129,7 +2129,7 @@ export class TeamService {
   }
 
   async #cleanupStaleMcpConfigs(): Promise<void> {
-    const root = join(tmpdir(), 'agentdeck-team-mcp')
+    const root = this.#deps.teamMcpConfigRoot
     let entries: string[]
     try {
       entries = await readdir(root)

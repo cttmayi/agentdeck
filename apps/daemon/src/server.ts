@@ -2479,6 +2479,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     store,
     workspaceId,
     workRoot,
+    teamMcpConfigRoot: join(options.dataDir, 'team-mcp'),
     defaultRuntimeKey: runtimeKey,
     daemonUrl: async () => await teamDaemonUrl,
     submitRun: async (request, trigger, internalOptions) =>
