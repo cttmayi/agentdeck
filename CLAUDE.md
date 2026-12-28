@@ -46,6 +46,19 @@ pnpm run release patch    # 发一版：改 18 个 package.json 的版本号 + �
                           # 先跑 check + build:web；--with-probe 可加浏览器探针；--dry-run / --no-git 可选
 ```
 
+**完整发版（硬规则）**：使用者说「升版本 / 发版 / 发布」或同意版本建议时，指的是**完整
+GitHub Release 流程**，不是只改本地版本号。`pnpm run release ...` 只完成本地的验证、改号、
+提交与 tag；之后必须继续：
+
+1. `git push origin main` 推送版本提交；
+2. `git push origin vX.Y.Z` 推送 tag，触发 `.github/workflows/release.yml`；
+3. 等待并确认 release workflow 成功；
+4. 确认 GitHub Release 已发布（不是 draft）且资产齐全。
+
+任一步失败都要如实报告停在哪一步并按仓库的 retry 策略处理，不能把本地改号或本地提交说成
+“已发版”。`--no-git` 只用于使用者明确要求“只改号、不提交、不打 tag”的情形，不能用于正常
+发版。
+
 **发版节奏（2026-12 使用者拍板）：手动，且 agent 要在每批改动收尾时提议。**
 不是"每次提交都涨"：版本号是**发布信号**，自动涨等于没有信号（每次变 = 每次都没意义）。
 所以每批交付结束时说一句「建议发 `0.x.0`（minor）/ `0.x.y`（patch）」，**使用者点头才跑**
