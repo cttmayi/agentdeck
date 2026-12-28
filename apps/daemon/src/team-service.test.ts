@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -33,6 +32,7 @@ import type { LeadTeamTokenIdentity, WorkerTeamTokenIdentity } from './team-toke
 import { readChatTurnSummary } from './chat-turn-summary.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { ensureTestWorkspace } from './testing/test-workspace.ts'
+import { initializeGitRepository } from './testing/git.ts'
 
 const WORKSPACE_ID = wsId('ws-team-service')
 const LEAD_AGENT_ID = agentId('lead-agent')
@@ -179,28 +179,6 @@ async function createHarness(
   }
 }
 
-function git(args: readonly string[], cwd: string): string {
-  return execFileSync('git', [...args], {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'AgentDeck Test',
-      GIT_AUTHOR_EMAIL: 'agentdeck@example.test',
-      GIT_COMMITTER_NAME: 'AgentDeck Test',
-      GIT_COMMITTER_EMAIL: 'agentdeck@example.test',
-    },
-  }).trim()
-}
-
-async function initializeRepository(path: string): Promise<void> {
-  await mkdir(path, { recursive: true })
-  git(['init', '-b', 'main'], path)
-  await writeFile(join(path, 'README.md'), 'base\n')
-  git(['add', 'README.md'], path)
-  git(['commit', '-m', 'base'], path)
-}
-
 async function disposeHarness(harness: ServiceHarness): Promise<void> {
   await harness.service.close()
   await harness.store.close()
@@ -342,7 +320,7 @@ test('需要 worktree 时在确认前检查 Git 基线，修复后可继续确�
     assert.equal(blocked?.team, null)
     assert.equal(blocked?.members.length, 0)
 
-    await initializeRepository(workDir)
+    await initializeGitRepository(workDir)
     assert.deepEqual(
       await harness.service.pendingProposalWorktreeReadiness(pending.id),
       { ready: true, reason: null },
@@ -444,7 +422,7 @@ test('批准需要 worktree 的协作变更前检查 Git 基线，修复前保�
     assert.equal(blocked?.worktrees.length, 0)
 
     const repo = join(harness.dir, 'repo')
-    await initializeRepository(repo)
+    await initializeGitRepository(repo)
     await harness.store.updateConversation(LEAD_CONVERSATION_ID, { workDir: repo })
     const approved = await harness.service.approveChange(pending.id as TeamId, changeId)
     assert.equal(approved.change.status, 'approved')
@@ -983,7 +961,7 @@ test('只读组收到写任务先生成变更，批准后切换新 worktree 与�
   harness = await createHarness()
   try {
     const repo = join(harness.dir, 'repo')
-    await initializeRepository(repo)
+    await initializeGitRepository(repo)
     await harness.store.updateConversation(LEAD_CONVERSATION_ID, { workDir: repo })
 
     const pending = await harness.service.proposeTeam(harness.leadIdentity, proposal())

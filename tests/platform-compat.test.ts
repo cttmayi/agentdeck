@@ -49,6 +49,33 @@ async function collectTsFiles(dir: string, out: string[] = []): Promise<string[]
   return out
 }
 
+async function collectTestFiles(dir: string, out: string[] = []): Promise<string[]> {
+  const entries = await readdir(join(REPO_ROOT, dir), { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue
+    const rel = `${dir}/${entry.name}`
+    if (entry.isDirectory()) await collectTestFiles(rel, out)
+    else if (entry.name.endsWith('.test.ts')) out.push(rel)
+  }
+  return out
+}
+
+function rawGitInitLines(source: string): number[] {
+  const patterns = [
+    /\bgit\s*\(\s*\[\s*['"]init['"]/g,
+    /\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*['"]git['"][\s\S]{0,300}?\[\s*['"]init['"]/g,
+    /\bexecSync\s*\(\s*['"`]git\s+init\b/g,
+  ]
+  const lines = new Set<number>()
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      const before = source.slice(0, match.index ?? 0)
+      lines.add(before.split('\n').length)
+    }
+  }
+  return [...lines].sort((left, right) => left - right)
+}
+
 describe('★ 平台兼容：适配器不许写平台分支（Windows ≠ macOS 咬过一次，见 platform-compat.md）', () => {
   test('★★ 适配器里不许出现 "terminate 之后捞退出码" 的反模式（.exited.catch(）', async () => {
     /*
@@ -112,5 +139,26 @@ describe('★ 平台兼容：适配器不许写平台分支（Windows ≠ macOS 
     const treeSource = await readFile(join(REPO_ROOT, PROCESS_TREE_FILE), 'utf8')
     assert.ok(/spawn\(\s*['"]taskkill/.test(treeSource), 'process-tree.ts 的 taskkill 分支不许消失')
     assert.deepEqual(offenders, [], '适配器不许自己 spawn taskkill（见 platform-compat.md §2）')
+  })
+
+  test('★★ Git 测试仓库必须经共享夹具隔离宿主的 CRLF 配置', async () => {
+    const offenders: string[] = []
+    for (const file of await collectTestFiles(join('apps', 'daemon', 'src'))) {
+      const source = await readFile(join(REPO_ROOT, file), 'utf8')
+      for (const line of rawGitInitLines(source)) {
+        offenders.push(`${file}:${line}`)
+      }
+    }
+
+    assert.deepEqual(
+      offenders,
+      [],
+      '测试里不要直接 git init；改用 apps/daemon/src/testing/git.ts 的 initializeGitRepository()，它会关闭宿主 core.autocrlf 并固定 LF',
+    )
+    assert.deepEqual(rawGitInitLines("git(['init', '-b', 'main'], repo)"), [1])
+    assert.deepEqual(
+      rawGitInitLines("execFileSync('git', ['init', '-b', 'main'], { cwd: repo })"),
+      [1],
+    )
   })
 })

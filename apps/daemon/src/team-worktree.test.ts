@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
@@ -12,6 +11,7 @@ import {
   teamWorktreePath,
 } from './team-worktree.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+import { git, initializeGitRepository } from './testing/git.ts'
 
 const roots: string[] = []
 
@@ -19,33 +19,14 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => cleanup(root)))
 })
 
-function git(args: readonly string[], cwd: string): string {
-  return execFileSync('git', [...args], {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'AgentDeck Test',
-      GIT_AUTHOR_EMAIL: 'agentdeck@example.test',
-      GIT_COMMITTER_NAME: 'AgentDeck Test',
-      GIT_COMMITTER_EMAIL: 'agentdeck@example.test',
-    },
-  }).trim()
-}
-
 async function repository(): Promise<{ root: string; workRoot: string; baseCommit: string }> {
   const root = await makeTempDir('team-worktree')
   roots.push(root)
   const repo = join(root, 'repo')
   const workRoot = join(root, 'work')
-  await mkdir(repo, { recursive: true })
   await mkdir(workRoot, { recursive: true })
-  git(['init', '-b', 'main'], repo)
-  git(['config', 'core.autocrlf', 'false'], repo)
-  await writeFile(join(repo, 'README.md'), 'base\n')
-  git(['add', 'README.md'], repo)
-  git(['commit', '-m', 'base'], repo)
-  return { root, workRoot, baseCommit: git(['rev-parse', 'HEAD'], repo) }
+  const baseCommit = await initializeGitRepository(repo)
+  return { root, workRoot, baseCommit }
 }
 
 describe('Team Git worktree', () => {
