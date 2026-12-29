@@ -102,12 +102,6 @@
     }
   }
 
-  function permissionList(items: string[]): string {
-    return items.length === 0
-      ? $t('triggers.none')
-      : items.join($t('triggers.listSeparator'))
-  }
-
   function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
   }
@@ -564,7 +558,6 @@
     ? []
     : Object.entries(selected.schema.properties ?? {})
   $: hasComplexConfig = configFields.some(([, schema]) => isComplexSchema(schema))
-  $: runtimeMetrics = selected?.runtime.metrics ?? {}
   $: autoRecoveryCount = selected?.runtime.autoRecoveryCount ?? selected?.runtime.restartCount ?? 0
   $: hasInvalidJson = advancedDirty || Object.values(configJsonErrors).some((error) => error !== '')
   $: hasUnsavedEdits = configDirty || advancedDirty
@@ -765,37 +758,6 @@
           </div>
         {/if}
 
-        <details class="runtime-details">
-          <summary>
-            <span>{$t('triggers.runtimeDetails')}</span>
-            <small>{$t('triggers.runtimeDetailsHint')}</small>
-          </summary>
-          <div class="runtime-grid">
-            <span>{$t('triggers.startedAt')}</span>
-            <strong>{selected.runtime.startedAt === null ? $t('triggers.notAvailable') : formatClock(selected.runtime.startedAt, now)}</strong>
-            <span>{$t('triggers.consecutiveStartFailures')}</span>
-            <strong>{selected.runtime.consecutiveStartFailures}</strong>
-            <span>{$t('triggers.lastExitCode')}</span>
-            <strong>{selected.runtime.lastExitCode === null ? $t('triggers.notAvailable') : selected.runtime.lastExitCode}</strong>
-            <span>{$t('triggers.nextRecovery')}</span>
-            <strong>{selected.runtime.nextRestartAt === null ? $t('triggers.notAvailable') : formatClock(selected.runtime.nextRestartAt, now)}</strong>
-            <span>{$t('triggers.process')}</span>
-            <strong>{selected.runtime.pid === null ? $t('triggers.notAvailable') : `PID ${selected.runtime.pid}`}</strong>
-            <span>{$t('triggers.runId')}</span>
-            <code>{selected.runtime.runId ?? $t('triggers.notAvailable')}</code>
-          </div>
-          <div class="runtime-log-block">
-            <strong>{$t('triggers.recentLog')}</strong>
-            <pre>{selected.runtime.logTail ? selected.runtime.logTail : $t('triggers.noLog')}</pre>
-          </div>
-          {#if Object.keys(runtimeMetrics).length > 0}
-            <div class="runtime-log-block">
-              <strong>{$t('triggers.metrics')}</strong>
-              <pre>{JSON.stringify(runtimeMetrics, null, 2)}</pre>
-            </div>
-          {/if}
-        </details>
-
         <section class="detail-section">
           <div class="section-head">
             <div><h3>{$t('triggers.configTitle')}</h3><p>{$t('triggers.configHint', { revision: selected.configRevision })}</p></div>
@@ -889,14 +851,6 @@
           {/if}
         </section>
 
-        <section class="detail-section permissions-section">
-          <div class="section-head"><div><h3>{$t('triggers.boundaryTitle')}</h3><p>{$t('triggers.boundaryHint', { entry: 'node src/index.mjs' })}</p></div></div>
-          <div class="permission-row">
-            <span>{$t('triggers.externalNetwork')}</span><strong>{permissionList(selected.manifest.permissions.network)}</strong>
-            <span>{$t('triggers.secrets')}</span><strong>{permissionList(selected.manifest.permissions.secrets)}</strong>
-            <span>{$t('triggers.filesystem')}</span><strong>{$t('triggers.fileOnly')}</strong>
-          </div>
-        </section>
       </div>
       {#if hasUnsavedEdits}
         <footer class="save-bar" class:invalid={hasInvalidJson}>
@@ -1046,16 +1000,6 @@
   .health-strip strong { font-size: var(--fs-base); font-weight: 600; }
   .health-strip small { color: var(--text-faint); font-size: var(--fs-2xs); line-height: 1.35; }
   .detail-section { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-3); background: var(--surface); }
-  .runtime-details { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--bg); }
-  .runtime-details summary { display: flex; align-items: baseline; gap: var(--sp-2); cursor: pointer; list-style-position: inside; }
-  .runtime-details summary span { font-size: var(--fs-sm); font-weight: 600; }
-  .runtime-details summary small { color: var(--text-dim); font-size: var(--fs-2xs); }
-  .runtime-grid { display: grid; grid-template-columns: minmax(9rem, auto) minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-2); font-size: var(--fs-xs); }
-  .runtime-grid span { color: var(--text-dim); }
-  .runtime-grid strong, .runtime-grid code { min-width: 0; overflow-wrap: anywhere; }
-  .runtime-log-block { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); }
-  .runtime-log-block strong { font-size: var(--fs-sm); }
-  .runtime-log-block pre { margin: 0; max-height: 14rem; overflow: auto; padding: 0.65rem; border-radius: var(--radius); background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .section-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
   .section-head p { margin: 2px 0 0; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   .section-actions, .section-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
@@ -1083,9 +1027,6 @@
   .delivery-main span { color: var(--text-dim); font-size: var(--fs-2xs); }
   .delivery-main .delivery-error { color: var(--bad); }
   .delivery-main .delivery-reason { color: var(--text-dim); }
-  .permissions-section { background: var(--bg); }
-  .permission-row { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-sm); }
-  .permission-row span { color: var(--text-dim); }
   .detail-empty { height: 100%; min-height: 10rem; }
   .compact-empty { min-height: 4rem; }
   .badge--good { color: var(--good); }
