@@ -191,14 +191,15 @@ async function installService(
   await writeFile(
     join(packageDir, 'manifest.json'),
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       id,
       name: `测试服务 ${id}`,
       version: '1.0.0',
       description: '运行时测试。',
       configSchema: 'config.schema.json',
       permissions: { network: [], secrets: [], filesystem: 'service-data' },
-      triggers: [{ key: 'tick', name: '到点', description: '提交一次请求。' }],
+      executors: [{ key: 'default', name: '默认执行者', description: '执行触发任务。' }],
+      triggers: [{ key: 'tick', name: '到点', description: '提交一次请求。', executor: 'default' }],
     }),
     'utf8',
   )
@@ -296,11 +297,25 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
       workDir,
       enabled: true,
     }]
-    const triggers = [{ key: 'tick', enabled: true, bindingId: 'default' }]
+    const routingAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
+      triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
+    })
+    assert.equal(routingAttempt.status, 400)
+    assert.match(routingAttempt.body.error, /不支持更新字段：triggers/)
+    const undeclaredSlotAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
+      bindings: [...binding, {
+        id: 'user-added',
+        name: '用户新增槽位',
+        agentId: agents.defaultAgentId,
+        workDir,
+        enabled: true,
+      }],
+    })
+    assert.equal(undeclaredSlotAttempt.status, 422)
+    assert.match(undeclaredSlotAttempt.body.error, /未由服务 manifest 声明/)
     for (const id of ['idempotent', 'invalid-token', 'missing-run']) {
       const patched = await patchJson(daemon, `/api/trigger-services/${id}`, {
         bindings: binding,
-        triggers,
         enabled: true,
       })
       assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -360,7 +375,6 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
         workDir,
         enabled: true,
       }],
-      triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
       enabled: true,
     })
     assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -421,7 +435,6 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
         workDir,
         enabled: true,
       }],
-      triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
       enabled: true,
     })
     assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -555,14 +568,15 @@ setInterval(() => void heartbeat(), 500)
 `
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: 'auto-recovery',
     name: '自动恢复测试',
     version: '1.0.0',
     description: '验证累计恢复次数。',
     configSchema: 'config.schema.json',
     permissions: { network: [], secrets: [], filesystem: 'service-data' },
-    triggers: [{ key: 'tick', name: '到点', description: '测试触发点。' }],
+    executors: [{ key: 'default', name: '默认执行者', description: '执行触发任务。' }],
+    triggers: [{ key: 'tick', name: '到点', description: '测试触发点。', executor: 'default' }],
   }), 'utf8')
   await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
     type: 'object',

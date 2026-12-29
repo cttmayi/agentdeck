@@ -38,7 +38,6 @@ interface InstallDefaults {
   enabled?: boolean
   config?: Record<string, unknown>
   bindings?: TriggerExecutorBinding[]
-  triggerBindings?: Record<string, string>
 }
 
 interface NewDelivery {
@@ -63,83 +62,86 @@ function isService(value: unknown): value is TriggerService {
   )
 }
 
-function validateBindings(bindings: unknown): TriggerExecutorBinding[] {
+function bindingValue(value: unknown, fallbackEnabled: boolean): Pick<TriggerExecutorBinding, 'agentId' | 'workDir' | 'enabled'> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { agentId: '', workDir: '', enabled: fallbackEnabled }
+  }
+  const raw = value as Record<string, unknown>
+  return {
+    agentId: typeof raw['agentId'] === 'string' ? raw['agentId'].trim() : '',
+    workDir: typeof raw['workDir'] === 'string' ? raw['workDir'].trim() : '',
+    enabled: typeof raw['enabled'] === 'boolean' ? raw['enabled'] : fallbackEnabled,
+  }
+}
+
+function synchronizeBindings(
+  manifest: TriggerServiceManifest,
+  value: unknown,
+): TriggerExecutorBinding[] {
+  const candidates = Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object' && !Array.isArray(item))
+    : []
+  const byId = new Map(candidates.map((item) => [String(item['id'] ?? ''), item]))
+  const legacy = candidates.find((item) => item['enabled'] === true) ?? candidates[0]
+  return manifest.executors.map((executor, index) => {
+    const source = byId.get(executor.key)
+      ?? (manifest.executors.length === 1 && index === 0 ? legacy : undefined)
+    return {
+      id: executor.key,
+      name: executor.name,
+      ...bindingValue(source, false),
+    }
+  })
+}
+
+function validateBindings(
+  bindings: unknown,
+  manifest: TriggerServiceManifest,
+): TriggerExecutorBinding[] {
   if (!Array.isArray(bindings)) throw new TriggerServiceValidationError('bindings 必须是数组')
+  const executors = new Map(manifest.executors.map((executor) => [executor.key, executor]))
   const seen = new Set<string>()
-  return bindings.map((item, index) => {
+  const configured = new Map<string, TriggerExecutorBinding>()
+  for (const [index, item] of bindings.entries()) {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
       throw new TriggerServiceValidationError(`bindings[${index}] 必须是对象`)
     }
     const value = item as Record<string, unknown>
     const id = typeof value['id'] === 'string' ? value['id'].trim() : ''
-    const name = typeof value['name'] === 'string' ? value['name'].trim() : ''
     const agentId = typeof value['agentId'] === 'string' ? value['agentId'].trim() : ''
     const workDir = typeof value['workDir'] === 'string' ? value['workDir'].trim() : ''
     const enabled = value['enabled']
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id)) {
       throw new TriggerServiceValidationError(`bindings[${index}].id 不合规`)
     }
-    if (seen.has(id)) throw new TriggerServiceValidationError(`执行者配置 id「${id}」重复`)
+    if (seen.has(id)) throw new TriggerServiceValidationError(`执行者槽位「${id}」重复`)
     seen.add(id)
-    if (name === '' || name.length > 100) throw new TriggerServiceValidationError(`执行者配置「${id}」需要 1 到 100 个字符的名称`)
-    if (agentId === '') throw new TriggerServiceValidationError(`执行者配置「${name}」还没有选择执行者`)
-    if (workDir === '' || workDir.length > 4000) throw new TriggerServiceValidationError(`执行者配置「${name}」需要有效的工作目录`)
-    if (typeof enabled !== 'boolean') throw new TriggerServiceValidationError(`执行者配置「${name}」的 enabled 必须是布尔值`)
-    return { id, name, agentId, workDir, enabled }
+    const executor = executors.get(id)
+    if (executor === undefined) {
+      throw new TriggerServiceValidationError(`执行者槽位「${id}」未由服务 manifest 声明`)
+    }
+    if (agentId === '') throw new TriggerServiceValidationError(`执行者「${executor.name}」还没有选择执行智能体`)
+    if (workDir === '' || workDir.length > 4000) throw new TriggerServiceValidationError(`执行者「${executor.name}」需要有效的工作目录`)
+    if (typeof enabled !== 'boolean') throw new TriggerServiceValidationError(`执行者「${executor.name}」的 enabled 必须是布尔值`)
+    configured.set(id, { id, name: executor.name, agentId, workDir, enabled })
+  }
+  return manifest.executors.map((executor) => {
+    const binding = configured.get(executor.key)
+    if (binding === undefined) {
+      throw new TriggerServiceValidationError(`缺少服务声明的执行者槽位「${executor.name}」`)
+    }
+    return binding
   })
-}
-
-function validateTriggers(
-  service: Pick<TriggerService, 'manifest' | 'bindings'>,
-  value: unknown,
-): TriggerPointState[] {
-  if (!Array.isArray(value)) throw new TriggerServiceValidationError('triggers 必须是数组')
-  const declared = new Map(service.manifest.triggers.map((trigger) => [trigger.key, trigger]))
-  const seen = new Set<string>()
-  const bindingIds = new Set(service.bindings.map((binding) => binding.id))
-  const states = value.map((item, index): TriggerPointState => {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-      throw new TriggerServiceValidationError(`triggers[${index}] 必须是对象`)
-    }
-    const raw = item as Record<string, unknown>
-    const key = typeof raw['key'] === 'string' ? raw['key'] : ''
-    if (!declared.has(key)) throw new TriggerServiceValidationError(`服务没有声明触发点「${key || '(空)'}」`)
-    if (seen.has(key)) throw new TriggerServiceValidationError(`触发点「${key}」重复`)
-    seen.add(key)
-    if (raw['enabled'] !== undefined && typeof raw['enabled'] !== 'boolean') {
-      throw new TriggerServiceValidationError(`触发点「${key}」的 enabled 必须是布尔值`)
-    }
-    const bindingId = raw['bindingId'] === null || raw['bindingId'] === undefined ? null : String(raw['bindingId'])
-    if (bindingId !== null && !bindingIds.has(bindingId)) {
-      throw new TriggerServiceValidationError(`触发点「${key}」引用了不存在的执行者配置「${bindingId}」`)
-    }
-    return { key, enabled: true, bindingId }
-  })
-  return activeTriggerStates({ ...service, triggers: states })
 }
 
 function activeTriggerStates(
-  service: Pick<TriggerService, 'manifest' | 'bindings' | 'triggers'>,
+  service: Pick<TriggerService, 'manifest'>,
 ): TriggerPointState[] {
-  const previous = new Map<string, TriggerPointState>()
-  for (const trigger of service.triggers as unknown[]) {
-    if (trigger === null || typeof trigger !== 'object' || Array.isArray(trigger)) continue
-    const raw = trigger as Record<string, unknown>
-    if (typeof raw['key'] === 'string' && !previous.has(raw['key'])) {
-      previous.set(raw['key'], {
-        key: raw['key'],
-        enabled: true,
-        bindingId: typeof raw['bindingId'] === 'string' ? raw['bindingId'] : null,
-      })
-    }
-  }
-  const bindingIds = new Set(service.bindings.map((binding) => binding.id))
   return service.manifest.triggers.map((trigger) => {
-    const bindingId = previous.get(trigger.key)?.bindingId ?? null
     return {
       key: trigger.key,
       enabled: true,
-      bindingId: bindingId !== null && bindingIds.has(bindingId) ? bindingId : null,
+      bindingId: trigger.executor,
     }
   })
 }
@@ -194,6 +196,7 @@ export class TriggerServiceStore {
       const loaded: TriggerService = {
         ...persisted,
         manifest,
+        bindings: synchronizeBindings(manifest, persisted.bindings),
         schema,
         config,
         rollbackConfig,
@@ -283,8 +286,7 @@ export class TriggerServiceStore {
         )
       }
     }
-    const bindings = validateBindings(existing?.bindings ?? defaults.bindings ?? [])
-    const previousTriggers = new Map((existing?.triggers ?? []).map((trigger) => [trigger.key, trigger]))
+    const bindings = synchronizeBindings(manifest, existing?.bindings ?? defaults.bindings ?? [])
     const service: TriggerService = {
       id: manifest.id,
       manifest,
@@ -298,14 +300,7 @@ export class TriggerServiceStore {
       bindings,
       triggers: [],
     }
-    service.triggers = validateTriggers(service, manifest.triggers.map((trigger) => {
-      const previous = previousTriggers.get(trigger.key)
-      return {
-        key: trigger.key,
-        enabled: true,
-        bindingId: previous?.bindingId ?? defaults.triggerBindings?.[trigger.key] ?? null,
-      }
-    }))
+    service.triggers = activeTriggerStates(service)
     await this.serialize(manifest.id, async () => {
       const dir = this.serviceDir(manifest.id)
       if (existing === null) {
@@ -394,14 +389,13 @@ export class TriggerServiceStore {
     enabled?: boolean
     config?: unknown
     bindings?: unknown
-    triggers?: unknown
     rollback?: boolean
   }): Promise<TriggerService> {
     return this.serialize(id, async () => {
       const current = this.services.get(id)
       if (current === undefined) throw new TriggerServiceValidationError('触发服务不存在')
       const next = structuredClone(current)
-      if (patch.bindings !== undefined) next.bindings = validateBindings(patch.bindings)
+      if (patch.bindings !== undefined) next.bindings = validateBindings(patch.bindings, next.manifest)
       if (patch.config !== undefined) {
         if (patch.config === null || typeof patch.config !== 'object' || Array.isArray(patch.config)) {
           throw new TriggerServiceValidationError('config 必须是 JSON 对象')
@@ -417,10 +411,7 @@ export class TriggerServiceStore {
         next.rollbackConfig = structuredClone(current.config)
         next.configRevision = current.configRevision + 1
       }
-      if (patch.triggers !== undefined) next.triggers = validateTriggers(next, patch.triggers)
-      else if (patch.bindings !== undefined) {
-        next.triggers = activeTriggerStates(next)
-      }
+      if (patch.bindings !== undefined) next.triggers = activeTriggerStates(next)
       if (patch.enabled !== undefined) {
         if (typeof patch.enabled !== 'boolean') throw new TriggerServiceValidationError('enabled 必须是布尔值')
         if (patch.enabled) {

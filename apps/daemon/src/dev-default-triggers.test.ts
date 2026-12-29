@@ -202,7 +202,7 @@ test('触发服务卸载后会停止进程并从列表移除', async () => {
   }
 })
 
-test('模拟触发通过绑定补全执行者并进入任务页，投递保留关联', async () => {
+test('模拟触发通过 manifest 指定槽位选择执行者并进入任务页，投递保留关联', async () => {
   const dataDir = await makeTempDir('simulate-trigger-service')
   let daemon: DaemonHandle | null = null
   try {

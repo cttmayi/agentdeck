@@ -132,8 +132,21 @@
   function hydrate(service: TriggerService): void {
     selected = service
     draftConfig = structuredClone(service.config)
-    draftBindings = structuredClone(service.bindings)
-    draftTriggers = structuredClone(service.triggers)
+    draftBindings = service.manifest.executors.map((executor) => {
+      const binding = service.bindings.find((item) => item.id === executor.key)
+      return {
+        id: executor.key,
+        name: executor.name,
+        agentId: binding?.agentId ?? '',
+        workDir: binding?.workDir ?? '',
+        enabled: binding?.enabled ?? false,
+      }
+    })
+    draftTriggers = service.manifest.triggers.map((trigger) => ({
+      key: trigger.key,
+      enabled: true,
+      bindingId: trigger.executor,
+    }))
     configDirty = false
     planDirty = false
     advancedMode = false
@@ -372,7 +385,7 @@
       return
     }
     if (planDirty) {
-      const incomplete = draftBindings.find((item) => item.name.trim() === '' || item.agentId === '' || item.workDir.trim() === '')
+      const incomplete = draftBindings.find((item) => item.agentId === '' || item.workDir.trim() === '')
       if (incomplete !== undefined) {
         showToast($t('triggers.savePlanIncomplete'))
         return
@@ -384,10 +397,7 @@
     try {
       const updated = await patchTriggerService(selected.id, {
         ...(configDirty ? { config: draftConfig } : {}),
-        ...(planDirty ? {
-          bindings: draftBindings,
-          ...(selected.manifest.triggers.length > 1 ? { triggers: draftTriggers } : {}),
-        } : {}),
+        ...(planDirty ? { bindings: draftBindings } : {}),
       })
       services = services.map((item) => item.id === updated.id ? { ...item, ...updated } : item)
       hydrate(updated)
@@ -413,36 +423,8 @@
     }
   }
 
-  function addBinding(): void {
-    if (selected === null) return
-    const first = draftBindings[0]
-    const agent = $agents.find((item) => item.id === first?.agentId) ?? $agents[0]
-    draftBindings = [
-      ...draftBindings,
-      {
-        id: `binding-${Date.now().toString(36)}`,
-        name: $t('triggers.bindingDefaultName', { n: draftBindings.length + 1 }),
-        agentId: agent?.id ?? '',
-        workDir: first?.workDir ?? '',
-        enabled: true,
-      },
-    ]
-    planDirty = true
-  }
-
-  function removeBinding(id: string): void {
-    draftBindings = draftBindings.filter((item) => item.id !== id)
-    draftTriggers = draftTriggers.map((item) => item.bindingId === id ? { ...item, bindingId: null } : item)
-    planDirty = true
-  }
-
   function updateBinding(id: string, patch: Partial<TriggerExecutorBinding>): void {
     draftBindings = draftBindings.map((item) => item.id === id ? { ...item, ...patch } : item)
-    planDirty = true
-  }
-
-  function updateTrigger(key: string, patch: Partial<TriggerPointState>): void {
-    draftTriggers = draftTriggers.map((item) => item.key === key ? { ...item, ...patch } : item)
     planDirty = true
   }
 
@@ -576,22 +558,13 @@
     return selected?.manifest.triggers.find((item) => item.key === key)
   }
 
-  function bindingsForPoint(): TriggerExecutorBinding[] {
-    return draftBindings.filter((binding) => binding.enabled)
-  }
-
-  function routingSelection(point: TriggerPointState): string {
-    return point.bindingId !== null
-      && draftBindings.some((binding) => binding.id === point.bindingId && binding.enabled)
-      ? point.bindingId
-      : ''
-  }
-
   function draftBindingForPoint(point: TriggerPointState): TriggerExecutorBinding | null {
-    const primary = draftBindings.find((binding) => binding.enabled) ?? null
-    if (selected === null || selected.manifest.triggers.length === 1) return primary
-    if (point.bindingId === null) return primary
-    return draftBindings.find((binding) => binding.id === point.bindingId && binding.enabled) ?? primary
+    if (point.bindingId === null) return null
+    const binding = draftBindings.find((item) => item.id === point.bindingId)
+    if (binding === undefined || !binding.enabled || binding.agentId === '' || binding.workDir.trim() === '') {
+      return null
+    }
+    return binding
   }
 
   function simulateDisabledReason(point: TriggerPointState): string {
@@ -920,72 +893,56 @@
         <section class="detail-section">
           <div class="section-head">
             <div><h3>{$t('triggers.bindingsTitle')}</h3><p>{$t('triggers.bindingsHint')}</p></div>
-            <div class="section-actions">
-              {#if draftTriggers.length === 1}
-                {#each draftTriggers as point (point.key)}
-                  {@const simulateReason = simulateDisabledReason(point)}
-                  <button
-                    type="button"
-                    class="btn btn--secondary btn--sm"
-                    onclick={() => void simulate(point.key)}
-                    disabled={busy || simulateReason !== ''}
-                    title={simulateReason || undefined}
-                  >{$t('triggers.simulateOnce')}</button>
-                {/each}
-              {/if}
-              <button type="button" class="btn btn--secondary btn--sm" onclick={addBinding}>{$t('triggers.addBinding')}</button>
-            </div>
           </div>
           <div class="binding-list">
-            {#each draftBindings as binding (binding.id)}
+            {#each selected.manifest.executors as executor (executor.key)}
+              {@const binding = draftBindings.find((item) => item.id === executor.key) ?? { id: executor.key, name: executor.name, agentId: '', workDir: '', enabled: false }}
               <article class="binding-card">
-                <div class="pair-field">
-                  <label class="field"><span class="field-label">{$t('triggers.businessName')}</span><input bind:value={binding.name} oninput={() => (planDirty = true)} /></label>
-                  <label class="field"><span class="field-label">{$t('triggers.executorAgent')}</span><select class="select--full" bind:value={binding.agentId} onchange={() => (planDirty = true)}><option value="">{$t('triggers.chooseAgent')}</option>{#each $agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
-                  <label class="field wide"><span class="field-label">{$t('triggers.allowedWorkDir')}</span><input bind:value={binding.workDir} oninput={() => (planDirty = true)} /></label>
-                  <label class="field checkbox-field"><input type="checkbox" bind:checked={binding.enabled} onchange={() => (planDirty = true)} /><span>{$t('triggers.allowBinding')}</span></label>
+                <div class="binding-heading">
+                  <strong>{executor.name}</strong>
+                  <code>{executor.key}</code>
+                  {#if executor.description}<span>{executor.description}</span>{/if}
                 </div>
-                <button type="button" class="btn btn--ghost btn--sm danger-text" onclick={() => removeBinding(binding.id)} disabled={draftBindings.length === 1}>{$t('triggers.remove')}</button>
+                <div class="pair-field binding-fields">
+                  <label class="field"><span class="field-label">{$t('triggers.executorAgent')}</span><select class="select--full" value={binding.agentId} onchange={(event) => updateBinding(binding.id, { agentId: event.currentTarget.value })}><option value="">{$t('triggers.chooseAgent')}</option>{#each $agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
+                  <label class="field wide"><span class="field-label">{$t('triggers.allowedWorkDir')}</span><input value={binding.workDir} oninput={(event) => updateBinding(binding.id, { workDir: event.currentTarget.value })} /></label>
+                  <label class="field checkbox-field"><input type="checkbox" checked={binding.enabled} onchange={(event) => updateBinding(binding.id, { enabled: event.currentTarget.checked })} /><span>{$t('triggers.allowBinding')}</span></label>
+                </div>
               </article>
             {/each}
           </div>
         </section>
 
-        {#if draftTriggers.length > 1}
-          <details class="advanced-routing">
-            <summary>
-              <span>{$t('triggers.advancedRoutingTitle')}</span>
-              <small>{$t('triggers.advancedRoutingCount', { count: draftTriggers.length })}</small>
-            </summary>
-            <p class="advanced-routing-hint">{$t('triggers.advancedRoutingHint')}</p>
-            <div class="trigger-list">
-              {#each draftTriggers as point (point.key)}
-                {@const meta = triggerMeta(point.key)}
-                {@const simulateReason = simulateDisabledReason(point)}
-                <article class="trigger-card">
-                  <div class="trigger-copy">
-                    <div class="trigger-title">
-                      <strong>{meta?.name ?? point.key}</strong>
-                      <code>{point.key}</code>
-                    </div>
-                    <p>{meta?.description ?? $t('triggers.triggerFallback')}</p>
+        <section class="detail-section">
+          <div class="section-head">
+            <div><h3>{$t('triggers.triggerMappingTitle')}</h3><p>{$t('triggers.triggerMappingHint')}</p></div>
+          </div>
+          <div class="trigger-list">
+            {#each draftTriggers as point (point.key)}
+              {@const meta = triggerMeta(point.key)}
+              {@const executor = selected.manifest.executors.find((item) => item.key === point.bindingId)}
+              {@const simulateReason = simulateDisabledReason(point)}
+              <article class="trigger-card">
+                <div class="trigger-copy">
+                  <div class="trigger-title">
+                    <strong>{meta?.name ?? point.key}</strong>
+                    <code>{point.key}</code>
                   </div>
-                  <div class="trigger-controls">
-                    <label class="field">
-                      <span class="field-label">{$t('triggers.bindingSelect')}</span>
-                      <select class="select--full" value={routingSelection(point)} onchange={(event) => updateTrigger(point.key, { bindingId: event.currentTarget.value || null })}>
-                        <option value="">{$t('triggers.automaticBinding')}</option>
-                        {#each bindingsForPoint() as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
-                      </select>
-                    </label>
-                    <button type="button" class="btn btn--secondary btn--sm" onclick={() => void simulate(point.key)} disabled={busy || simulateReason !== ''} title={simulateReason || undefined}>{$t('triggers.simulateOnce')}</button>
-                    {#if simulateReason !== ''}<span class="action-hint">{simulateReason}</span>{/if}
+                  <p>{meta?.description ?? $t('triggers.triggerFallback')}</p>
+                </div>
+                <div class="trigger-controls">
+                  <div class="trigger-slot">
+                    <span class="field-label">{$t('triggers.triggerExecutor')}</span>
+                    <strong>{executor?.name ?? point.bindingId ?? $t('triggers.executorSlotUnknown')}</strong>
+                    {#if point.bindingId}<code>{point.bindingId}</code>{/if}
                   </div>
-                </article>
-              {/each}
-            </div>
-          </details>
-        {/if}
+                  <button type="button" class="btn btn--secondary btn--sm" onclick={() => void simulate(point.key)} disabled={busy || simulateReason !== ''} title={simulateReason || undefined}>{$t('triggers.simulateOnce')}</button>
+                  {#if simulateReason !== ''}<span class="action-hint">{simulateReason}</span>{/if}
+                </div>
+              </article>
+            {/each}
+          </div>
+        </section>
 
         <section class="detail-section">
           <div class="section-head">
@@ -1199,14 +1156,12 @@
   .config-guidance { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 7%, var(--bg)); color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
   .field-error { color: var(--bad); font-size: var(--fs-xs); margin: 0.4rem 0 0; }
   .binding-list, .trigger-list { display: grid; gap: var(--sp-2); }
-  .binding-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) 3.4rem var(--sp-2) var(--sp-2); background: var(--bg); }
-  .binding-card > button { position: absolute; top: 0.5rem; right: 0.5rem; }
-  .danger-text { color: var(--bad); }
-  .advanced-routing { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--bg); }
-  .advanced-routing summary { display: flex; align-items: baseline; gap: var(--sp-2); cursor: pointer; }
-  .advanced-routing summary span { font-size: var(--fs-sm); font-weight: 600; }
-  .advanced-routing summary small { color: var(--text-dim); font-size: var(--fs-2xs); }
-  .advanced-routing-hint { margin: var(--sp-1) 0 var(--sp-2); color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
+  .binding-card { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2); background: var(--bg); }
+  .binding-heading { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+  .binding-heading strong { font-size: var(--fs-sm); white-space: nowrap; }
+  .binding-heading code { color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
+  .binding-heading span { min-width: 0; overflow: hidden; color: var(--text-dim); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+  .binding-fields { margin-top: var(--sp-2); }
   .trigger-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 22rem); gap: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2); }
   .trigger-copy { min-width: 0; }
   .trigger-title { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
@@ -1215,6 +1170,9 @@
   .trigger-card p { margin: 0.15rem 0 0; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   .trigger-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.55rem; align-items: end; }
   .trigger-controls .btn { align-self: end; }
+  .trigger-slot { display: flex; align-items: baseline; gap: 0.45rem; min-width: 0; }
+  .trigger-slot strong { min-width: 0; overflow: hidden; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+  .trigger-slot code { color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
   .trigger-controls .action-hint { grid-column: 1 / -1; justify-self: end; color: var(--text-dim); font-size: var(--fs-2xs); text-align: right; }
   .delivery-table { display: grid; gap: 0.1rem; }
   .delivery-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; border-top: 1px solid var(--line); }

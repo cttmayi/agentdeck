@@ -37,6 +37,7 @@ export interface TriggerCandidate {
   version: string
   summary: string
   permissions: TriggerServiceManifest['permissions'] | null
+  executors: TriggerServiceManifest['executors']
   triggers: TriggerServiceManifest['triggers']
   configFieldCount: number
   enabled: false
@@ -76,6 +77,7 @@ export async function readTriggerCandidate(
       version: '',
       summary: '',
       permissions: null,
+      executors: [],
       triggers: [],
       configFieldCount: 0,
       enabled: false,
@@ -122,6 +124,7 @@ export async function readTriggerCandidate(
     version: manifest?.version ?? '',
     summary: manifest?.description ?? '',
     permissions: manifest?.permissions ?? null,
+    executors: manifest?.executors ?? [],
     triggers: manifest?.triggers ?? [],
     configFieldCount: Object.keys(schema?.properties ?? {}).length,
     enabled: false,

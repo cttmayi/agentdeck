@@ -479,7 +479,8 @@ export interface TriggerCandidate {
     secrets: string[]
     filesystem: string
   } | null
-  triggers: Array<{ key: string; name: string; description: string }>
+  executors: Array<{ key: string; name: string; description: string }>
+  triggers: Array<{ key: string; name: string; description: string; executor: string }>
   configFieldCount: number
   enabled: false
   problems: CandidateProblem[]

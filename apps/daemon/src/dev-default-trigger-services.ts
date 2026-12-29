@@ -54,7 +54,6 @@ export async function ensureDevDefaultTriggerServices(
       task: '这是 AgentDeck 开发版定时服务产生的测试任务。请简短确认已收到，并报告当前时间。',
     },
     bindings: [defaultBinding('开发版默认定时执行者', input.executorId, timerWorkDir)],
-    triggerBindings: { tick: 'default' },
   })
   if (timer.installed) installedIds.push(timer.service.id)
   const directory = await input.store.installPackage(join(CATALOG_ROOT, DEV_DIRECTORY_SERVICE_ID), {
@@ -71,7 +70,6 @@ export async function ensureDevDefaultTriggerServices(
       task: 'AgentDeck 开发版目录监控发现以下文件变化：\n\n{{files}}\n\n请简短确认已收到，并说明这些变化。',
     },
     bindings: [defaultBinding('开发版默认目录执行者', input.executorId, directoryRoot)],
-    triggerBindings: { 'files-changed': 'default' },
   })
   if (directory.installed) installedIds.push(directory.service.id)
   return { installedIds }

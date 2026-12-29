@@ -75,7 +75,8 @@ export interface TriggerService {
     version: string
     description: string
     permissions: { network: string[]; secrets: string[]; filesystem: string }
-    triggers: Array<{ key: string; name: string; description: string }>
+    executors: Array<{ key: string; name: string; description: string }>
+    triggers: Array<{ key: string; name: string; description: string; executor: string }>
   }
   schema: TriggerConfigSchema
   enabled: boolean
@@ -112,7 +113,6 @@ export async function patchTriggerService(
     enabled?: boolean
     config?: Record<string, unknown>
     bindings?: TriggerExecutorBinding[]
-    triggers?: TriggerPointState[]
     rollback?: boolean
   },
 ): Promise<TriggerService> {

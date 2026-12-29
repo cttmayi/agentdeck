@@ -17,14 +17,15 @@ import {
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const manifest = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: 'config-test',
   name: '配置测试服务',
   version: '1.0.0',
   description: '用于验证配置与安装规则。',
   configSchema: 'config.schema.json',
   permissions: { network: [], secrets: [], filesystem: 'service-data' },
-  triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。' }],
+  executors: [{ key: 'tick-executor', name: '到点执行者', description: '处理到点任务。' }],
+  triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: 'tick-executor' }],
 }
 
 async function writePackage(
@@ -85,43 +86,71 @@ test('服务 manifest 与请求不允许携带执行者选择', () => {
   if (!rejected.ok) assert.match(rejected.error, /不能指定执行者/)
 })
 
-test('单入口自动使用第一份已启用执行者，多入口路由可单独指定', () => {
-  const singleManifest = parseTriggerServiceManifest(manifest)
-  const bindings = [
-    { id: 'paused', name: '暂停配置', agentId: 'agent-a', workDir: '/tmp/a', enabled: false },
-    { id: 'primary', name: '主配置', agentId: 'agent-b', workDir: '/tmp/b', enabled: true },
-    { id: 'review', name: '审查配置', agentId: 'agent-c', workDir: '/tmp/c', enabled: true },
-  ]
-  const single = resolveTriggerExecutorBinding({
-    manifest: singleManifest,
-    bindings,
-    triggers: [{ key: 'tick', enabled: false, bindingId: 'paused' }],
-  }, 'tick')
-  assert.equal(single?.id, 'primary')
-
-  const multiManifest = parseTriggerServiceManifest({
+test('每个触发入口只解析到服务声明的唯一执行者槽位', () => {
+  const routedManifest = parseTriggerServiceManifest({
     ...manifest,
+    executors: [
+      { key: 'tick-executor', name: '到点执行者', description: '' },
+      { key: 'review-executor', name: '审查执行者', description: '' },
+    ],
     triggers: [
-      { key: 'tick', name: '到点', description: '提交一次任务。' },
-      { key: 'review', name: '审查', description: '提交一次审查。' },
+      { key: 'tick', name: '到点', description: '提交一次任务。', executor: 'tick-executor' },
+      { key: 'review', name: '审查', description: '提交一次审查。', executor: 'review-executor' },
     ],
   })
+  const bindings = [
+    { id: 'tick-executor', name: '到点执行者', agentId: 'agent-a', workDir: '/tmp/a', enabled: false },
+    { id: 'review-executor', name: '审查执行者', agentId: 'agent-b', workDir: '/tmp/b', enabled: true },
+  ]
   assert.equal(resolveTriggerExecutorBinding({
-    manifest: multiManifest,
+    manifest: routedManifest,
     bindings,
-    triggers: [
-      { key: 'tick', enabled: true, bindingId: null },
-      { key: 'review', enabled: false, bindingId: 'review' },
-    ],
-  }, 'tick')?.id, 'primary')
+  }, 'tick'), null)
   assert.equal(resolveTriggerExecutorBinding({
-    manifest: multiManifest,
+    manifest: routedManifest,
     bindings,
-    triggers: [
-      { key: 'tick', enabled: true, bindingId: null },
-      { key: 'review', enabled: false, bindingId: 'review' },
-    ],
-  }, 'review')?.id, 'review')
+  }, 'review')?.id, 'review-executor')
+
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, executors: [] }),
+    /至少需要声明一个执行者/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({
+      ...manifest,
+      triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: 'missing' }],
+    }),
+    /引用了未声明的执行者/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({
+      ...manifest,
+      triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: ['tick-executor'] }],
+    }),
+    /必须是服务声明的执行者 key/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({
+      ...manifest,
+      executors: [
+        ...manifest.executors,
+        { key: 'unused', name: '未使用执行者', description: '' },
+      ],
+    }),
+    /没有被触发点使用/,
+  )
+})
+
+test('旧版 manifest 会迁移为一个 default 执行者槽位', () => {
+  const legacy = parseTriggerServiceManifest({
+    ...manifest,
+    schemaVersion: 1,
+    executors: undefined,
+    triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。' }],
+  })
+  assert.equal(legacy.schemaVersion, 2)
+  assert.deepEqual(legacy.executors.map((executor) => executor.key), ['default'])
+  assert.equal(legacy.triggers[0]?.executor, 'default')
 })
 
 test('配置结构校验类型与范围，并能读取 schema 默认值', () => {
@@ -151,26 +180,46 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
     assert.equal(installed.installed, true)
     assert.equal(installed.service.enabled, false)
     assert.deepEqual(installed.service.config, { timeoutSeconds: 10 })
-    assert.deepEqual(installed.service.triggers, [{ key: 'tick', enabled: true, bindingId: null }])
+    assert.deepEqual(installed.service.triggers, [{ key: 'tick', enabled: true, bindingId: 'tick-executor' }])
+    assert.deepEqual(installed.service.bindings, [{
+      id: 'tick-executor',
+      name: '到点执行者',
+      agentId: '',
+      workDir: '',
+      enabled: false,
+    }])
 
     const routed = await store.patchService('config-test', {
       bindings: [{
-        id: 'primary',
-        name: '主配置',
+        id: 'tick-executor',
+        name: '界面名称不会覆盖 manifest',
         agentId: 'agent-1',
         workDir: '/tmp/work',
         enabled: true,
       }],
-      triggers: [{ key: 'tick', enabled: false, bindingId: 'primary' }],
     })
-    assert.deepEqual(routed.triggers, [{ key: 'tick', enabled: true, bindingId: 'primary' }])
+    assert.deepEqual(routed.triggers, [{ key: 'tick', enabled: true, bindingId: 'tick-executor' }])
     assert.deepEqual(routed.bindings, [{
-      id: 'primary',
-      name: '主配置',
+      id: 'tick-executor',
+      name: '到点执行者',
       agentId: 'agent-1',
       workDir: '/tmp/work',
       enabled: true,
     }])
+
+    await assert.rejects(
+      store.patchService('config-test', {
+        bindings: [{
+          id: 'user-added',
+          name: '用户新增槽位',
+          agentId: 'agent-1',
+          workDir: '/tmp/work',
+          enabled: true,
+        }],
+      }),
+      (error: unknown) =>
+        error instanceof TriggerServiceValidationError && error.message.includes('未由服务 manifest 声明'),
+    )
 
     await assert.rejects(
       store.patchService('config-test', { enabled: true }),

@@ -1,15 +1,22 @@
 import type { RunId } from '@agentdeck/protocol'
 
-export const TRIGGER_SERVICE_MANIFEST_VERSION = 1
+export const TRIGGER_SERVICE_MANIFEST_VERSION = 2
 
-export interface TriggerServiceManifestTrigger {
+export interface TriggerServiceManifestExecutor {
   key: string
   name: string
   description: string
 }
 
+export interface TriggerServiceManifestTrigger {
+  key: string
+  name: string
+  description: string
+  executor: string
+}
+
 export interface TriggerServiceManifest {
-  schemaVersion: 1
+  schemaVersion: 2
   id: string
   name: string
   version: string
@@ -20,6 +27,7 @@ export interface TriggerServiceManifest {
     secrets: string[]
     filesystem: 'service-data'
   }
+  executors: TriggerServiceManifestExecutor[]
   triggers: TriggerServiceManifestTrigger[]
 }
 
@@ -102,14 +110,14 @@ export interface TriggerService {
 }
 
 export function resolveTriggerExecutorBinding(
-  service: Pick<TriggerService, 'manifest' | 'bindings' | 'triggers'>,
+  service: Pick<TriggerService, 'manifest' | 'bindings'>,
   triggerKey: string,
 ): TriggerExecutorBinding | null {
-  const primary = service.bindings.find((binding) => binding.enabled) ?? null
-  if (service.manifest.triggers.length === 1) return primary
-  const point = service.triggers.find((trigger) => trigger.key === triggerKey)
-  if (point?.bindingId === null || point?.bindingId === undefined) return primary
-  return service.bindings.find((binding) => binding.id === point.bindingId && binding.enabled) ?? primary
+  const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
+  if (trigger === undefined) return null
+  return service.bindings.find(
+    (binding) => binding.id === trigger.executor && binding.enabled,
+  ) ?? null
 }
 
 export type TriggerServiceParseResult<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -156,11 +164,13 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
     'description',
     'configSchema',
     'permissions',
+    'executors',
     'triggers',
   ])
   const extra = Object.keys(raw).filter((key) => !allowed.has(key))
   if (extra.length > 0) throw new Error(`manifest.json 不支持字段：${extra.join('、')}`)
-  if (raw['schemaVersion'] !== TRIGGER_SERVICE_MANIFEST_VERSION) {
+  const schemaVersion = raw['schemaVersion']
+  if (schemaVersion !== 1 && schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION) {
     throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}`)
   }
   const id = safeServiceId(raw['id'])
@@ -186,14 +196,55 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
   if (permissionsRaw['filesystem'] !== undefined && permissionsRaw['filesystem'] !== 'service-data') {
     throw new Error('manifest.permissions.filesystem 第一版只能是 service-data')
   }
+  const legacy = schemaVersion === 1
+  const executors: TriggerServiceManifestExecutor[] = []
+  if (legacy) {
+    executors.push({
+      key: 'default',
+      name: '默认执行者',
+      description: '服务声明的默认执行者。',
+    })
+  } else {
+    if (!Array.isArray(raw['executors']) || raw['executors'].length === 0) {
+      throw new Error('manifest.executors 至少需要声明一个执行者')
+    }
+    const seenExecutors = new Set<string>()
+    for (const [index, item] of raw['executors'].entries()) {
+      if (!isRecord(item)) throw new Error(`manifest.executors[${index}] 必须是对象`)
+      const executorExtra = Object.keys(item).filter(
+        (key) => !['key', 'name', 'description'].includes(key),
+      )
+      if (executorExtra.length > 0) {
+        throw new Error(`manifest.executors[${index}] 不支持字段：${executorExtra.join('、')}`)
+      }
+      const key = text(item['key'], `manifest.executors[${index}].key`, 100)
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) {
+        throw new Error(`执行者 key「${key}」只能使用字母、数字、点、下划线和连字符`)
+      }
+      if (seenExecutors.has(key)) throw new Error(`执行者 key「${key}」重复`)
+      seenExecutors.add(key)
+      executors.push({
+        key,
+        name: text(item['name'], `manifest.executors[${index}].name`, 100),
+        description: text(
+          item['description'] ?? '',
+          `manifest.executors[${index}].description`,
+          1000,
+          true,
+        ),
+      })
+    }
+  }
   if (!Array.isArray(raw['triggers']) || raw['triggers'].length === 0) {
     throw new Error('manifest.triggers 至少需要声明一个触发点')
   }
   const seen = new Set<string>()
+  const executorKeys = new Set(executors.map((executor) => executor.key))
+  const referencedExecutors = new Set<string>()
   const triggers = raw['triggers'].map((item, index): TriggerServiceManifestTrigger => {
     if (!isRecord(item)) throw new Error(`manifest.triggers[${index}] 必须是对象`)
     const triggerExtra = Object.keys(item).filter(
-      (key) => !['key', 'name', 'description'].includes(key),
+      (key) => !['key', 'name', 'description', 'executor'].includes(key),
     )
     if (triggerExtra.length > 0) {
       throw new Error(`manifest.triggers[${index}] 不支持字段：${triggerExtra.join('、')}`)
@@ -204,13 +255,44 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
     }
     if (seen.has(key)) throw new Error(`触发点 key「${key}」重复`)
     seen.add(key)
+    const rawExecutor = item['executor']
+    let executor: string
+    if (legacy) {
+      executor = 'default'
+    } else {
+      if (typeof rawExecutor !== 'string' || rawExecutor.trim() === '') {
+        throw new Error(`manifest.triggers[${index}].executor 必须是服务声明的执行者 key`)
+      }
+      executor = rawExecutor.trim()
+      if (!executorKeys.has(executor)) {
+        throw new Error(`触发点「${key}」引用了未声明的执行者「${executor}」`)
+      }
+    }
+    referencedExecutors.add(executor)
     return {
       key,
       name: text(item['name'], `manifest.triggers[${index}].name`, 100),
       description: text(item['description'], `manifest.triggers[${index}].description`, 1000),
+      executor,
     }
   })
-  return { schemaVersion: 1, id, name, version, description, configSchema, permissions, triggers }
+  if (!legacy) {
+    const unused = executors.filter((executor) => !referencedExecutors.has(executor.key))
+    if (unused.length > 0) {
+      throw new Error(`manifest.executors 中的执行者没有被触发点使用：${unused.map((item) => item.key).join('、')}`)
+    }
+  }
+  return {
+    schemaVersion: 2,
+    id,
+    name,
+    version,
+    description,
+    configSchema,
+    permissions,
+    executors,
+    triggers,
+  }
 }
 
 export function parseTriggerConfigSchema(raw: unknown): TriggerConfigSchema {

@@ -9879,8 +9879,12 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return runtime.authorize(serviceId, authorization.slice('Bearer '.length), runId)
   }
 
-  async function normalizeTriggerServiceBindings(raw: unknown): Promise<TriggerExecutorBinding[]> {
+  async function normalizeTriggerServiceBindings(
+    raw: unknown,
+    manifest: TriggerService['manifest'],
+  ): Promise<TriggerExecutorBinding[]> {
     if (!Array.isArray(raw)) throw new TriggerServiceValidationError('bindings 必须是数组')
+    const executors = new Map(manifest.executors.map((executor) => [executor.key, executor]))
     const output: unknown[] = []
     for (const item of raw) {
       if (item === null || typeof item !== 'object' || Array.isArray(item)) {
@@ -9888,12 +9892,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         continue
       }
       const source = item as Record<string, unknown>
+      const id = typeof source['id'] === 'string' ? source['id'].trim() : ''
+      const executor = executors.get(id)
+      if (executor === undefined) {
+        throw new TriggerServiceValidationError(`执行者槽位「${id || '(空)'}」未由服务 manifest 声明`)
+      }
       const copy: Record<string, unknown> = { ...source }
       if (typeof source['agentId'] === 'string' && source['agentId'].trim() !== '') {
         const agent = await store.getAgentById(source['agentId'] as AgentId)
         if (agent === null || !canBeDispatched(agent)) {
           throw new TriggerServiceValidationError(
-            `执行者配置「${String(source['name'] ?? source['id'] ?? '')}」选择的智能体不存在或不可派发`,
+            `执行者槽位「${executor.name}」选择的智能体不存在或不可派发`,
           )
         }
       }
@@ -9907,12 +9916,34 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return output as TriggerExecutorBinding[]
   }
 
+  function triggerBindingUnavailable(
+    service: TriggerService,
+    triggerKey: string,
+  ): { code: 'trigger_not_bound' | 'binding_disabled'; error: string } | null {
+    const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
+    const executor = service.manifest.executors.find((item) => item.key === trigger?.executor)
+    const binding = service.bindings.find((item) => item.id === trigger?.executor)
+    if (binding === undefined || binding.agentId.trim() === '' || binding.workDir.trim() === '') {
+      return {
+        code: 'trigger_not_bound',
+        error: `请先为执行者槽位「${executor?.name ?? trigger?.executor ?? triggerKey}」配置智能体和工作目录`,
+      }
+    }
+    if (!binding.enabled) {
+      return {
+        code: 'binding_disabled',
+        error: `请先启用触发入口对应的执行者槽位「${executor?.name ?? binding.name}」`,
+      }
+    }
+    return null
+  }
+
   function triggerServiceWorkDir(binding: TriggerExecutorBinding, requested: string | undefined): string {
     const root = resolvePathInput(binding.workDir)
     const candidate = requested === undefined ? root : resolvePathInput(requested)
     if (!isPathWithinDirectory(root, candidate)) {
       throw new TriggerServiceValidationError(
-        `建议的工作目录不在执行者配置「${binding.name}」允许的范围「${root}」内`,
+        `建议的工作目录不在执行者槽位「${binding.name}」允许的范围「${root}」内`,
       )
     }
     return candidate
@@ -9946,7 +9977,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (binding === undefined || !binding.enabled || resolved?.id !== binding.id) {
         await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
           state: 'failed',
-          error: '执行者配置已停用、删除或已改由其他配置处理',
+          error: '触发入口对应的执行者槽位已停用或服务配置已变更',
           queueReason: null,
         })
         return
@@ -10146,7 +10177,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       if (req.method === 'PATCH' && action === undefined) {
         const body = triggerServiceJsonObject(await readJsonBody(req))
-        const allowed = new Set(['enabled', 'config', 'bindings', 'triggers', 'rollback'])
+        const allowed = new Set(['enabled', 'config', 'bindings', 'rollback'])
         const extra = Object.keys(body).filter((key) => !allowed.has(key))
         if (extra.length > 0) {
           return sendJson(res, 400, { error: `不支持更新字段：${extra.join('、')}` })
@@ -10154,11 +10185,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const patch: Parameters<TriggerServiceStore['patchService']>[1] = {
           ...(body['enabled'] === undefined ? {} : { enabled: body['enabled'] as boolean }),
           ...(body['config'] === undefined ? {} : { config: body['config'] }),
-          ...(body['triggers'] === undefined ? {} : { triggers: body['triggers'] }),
           ...(body['rollback'] === true ? { rollback: true } : {}),
         }
         if (body['bindings'] !== undefined) {
-          patch.bindings = await normalizeTriggerServiceBindings(body['bindings'])
+          patch.bindings = await normalizeTriggerServiceBindings(body['bindings'], service.manifest)
         }
         const updated = await triggerServiceStore.patchService(serviceId, patch)
         if (triggerServiceRuntime !== null) {
@@ -10212,9 +10242,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         const binding = resolveTriggerExecutorBinding(service, request.triggerKey)
         if (binding === null) {
-          return sendJson(res, 409, service.bindings.length === 0
-            ? { code: 'trigger_not_bound', error: '请先为服务添加执行者配置' }
-            : { code: 'binding_disabled', error: '请至少启用一份执行者配置' })
+          return sendJson(res, 409, triggerBindingUnavailable(service, request.triggerKey)!)
         }
         let workDir: string
         try {
@@ -10261,9 +10289,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (trigger === undefined) return sendJson(res, 404, { error: '触发点不存在' })
         const binding = resolveTriggerExecutorBinding(service, triggerKey)
         if (binding === null) {
-          return sendJson(res, 409, service.bindings.length === 0
-            ? { code: 'trigger_not_bound', error: '请先为服务添加执行者配置' }
-            : { code: 'binding_disabled', error: '请至少启用一份执行者配置' })
+          return sendJson(res, 409, triggerBindingUnavailable(service, triggerKey)!)
         }
         const raw = triggerServiceJsonObject(await readJsonBody(req))
         const requestId = `simulate-${ulid()}`

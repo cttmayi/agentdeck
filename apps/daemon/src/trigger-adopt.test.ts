@@ -15,14 +15,15 @@ async function writeServiceDraft(
   await writeFile(
     join(root, 'manifest.json'),
     JSON.stringify(options.manifest ?? {
-      schemaVersion: 1,
+      schemaVersion: 2,
       id: 'daily-check',
       name: '每日巡检',
       version: '1.0.0',
       description: '每天检查需要处理的业务。',
       configSchema: 'config.schema.json',
       permissions: { network: ['example.com'], secrets: ['CHECK_TOKEN'], filesystem: 'service-data' },
-      triggers: [{ key: 'due', name: '到达检查时间', description: '每天提交一次检查。' }],
+      executors: [{ key: 'daily-executor', name: '每日执行者', description: '执行每日巡检。' }],
+      triggers: [{ key: 'due', name: '到达检查时间', description: '每天提交一次检查。', executor: 'daily-executor' }],
     }),
     'utf8',
   )
@@ -44,7 +45,7 @@ async function writeServiceDraft(
 }
 
 describe('平台管理者触发服务候选：预检与安装', () => {
-  test('合法服务包可安装为停用且未绑定执行者的服务，非平台管理者与坏包不能安装', async () => {
+  test('合法服务包可安装为停用并暴露 manifest 声明的执行者槽位，非平台管理者与坏包不能安装', async () => {
     const dataDir = await makeTempDir('trigger-adopt')
     const workRoot = await makeTempDir('trigger-adopt-work')
     const daemon = await startDaemon({
@@ -99,6 +100,7 @@ describe('平台管理者触发服务候选：预检与安装', () => {
       assert.equal(candidates[0]?.['dir'], 'daily')
       assert.equal(candidates[0]?.['id'], 'daily-check')
       assert.equal(candidates[0]?.['enabled'], false)
+      assert.equal((candidates[0]?.['executors'] as unknown[] | undefined)?.length, 1)
       assert.equal('draft' in candidates[0]!, false, '候选视图不暴露内部草稿')
 
       const adopt = await fetch(
@@ -122,8 +124,14 @@ describe('平台管理者触发服务候选：预检与安装', () => {
       }
       assert.equal(installed.service.id, 'daily-check')
       assert.equal(installed.service.enabled, false)
-      assert.deepEqual(installed.service.bindings, [])
-      assert.equal(installed.service.triggers[0]?.bindingId, null)
+      assert.deepEqual(installed.service.bindings, [{
+        id: 'daily-executor',
+        name: '每日执行者',
+        agentId: '',
+        workDir: '',
+        enabled: false,
+      }])
+      assert.equal(installed.service.triggers[0]?.bindingId, 'daily-executor')
       assert.equal(installed.service.config['endpoint'], 'https://example.com')
 
       const listed = (await (await fetch(`${daemon.url}/api/trigger-services`)).json()) as {
