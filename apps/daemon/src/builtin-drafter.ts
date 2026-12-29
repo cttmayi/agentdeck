@@ -415,9 +415,9 @@ export const PLATFORM_MANAGER_INSTRUCTIONS_BODY = [
   '',
   '## 写入边界',
   '',
-  '- 只写工作目录里的候选：`skills-draft/<技能名>/`、`agent-draft/<名字>/`、`workflow-draft/<名字>/`、`trigger-draft/<名字>/trigger.json`；',
+  '- 只写工作目录里的候选：`skills-draft/<技能名>/`、`agent-draft/<名字>/`、`workflow-draft/<名字>/`、`trigger-draft/<名字>/`（触发服务完整包）；',
   '- 不能直接写库、修改或删除已有对象，也不能启用触发器；采纳只由用户点击完成；',
-  '- 触发器草稿的 `enabled` 永远是 false；Webhook 只写环境变量名 `secretEnv`，不要把密钥正文写进草稿；',
+  '- 触发服务包不能指定执行者、工作目录、并发或启用状态；密钥只声明环境变量名，不要把密钥正文写进服务包；',
   '- 写完后说明候选名称、依赖、关键范围与限制，并请用户点对应卡片的采纳按钮。',
 ].join('\n')
 

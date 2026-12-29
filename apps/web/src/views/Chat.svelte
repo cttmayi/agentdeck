@@ -4004,8 +4004,8 @@
           <ChatTriggerCandidates
             conversationId={$activeConversationId ?? ''}
             candidates={triggerCandidates}
-            onadopted={(schedule) => {
-              setFocusIntent('triggers', schedule.id)
+            onadopted={(service) => {
+              setFocusIntent('triggers', service.id)
               location.hash = '#/triggers'
             }}
           />

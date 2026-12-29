@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["directory", "recursive", "ignoreHidden", "settleSeconds", "pollSeconds", "title", "task"],
+  "properties": {
+    "directory": {
+      "type": "string",
+      "title": "监听目录",
+      "description": "要监听的本机目录绝对路径。",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "recursive": {
+      "type": "boolean",
+      "title": "包含子目录",
+      "description": "开启后递归监听子目录中的文件。"
+    },
+    "ignoreHidden": {
+      "type": "boolean",
+      "title": "忽略隐藏文件",
+      "description": "忽略点号开头的文件和目录。"
+    },
+    "settleSeconds": {
+      "type": "integer",
+      "title": "稳定等待（秒）",
+      "description": "文件变化保持这么久后才提交任务。",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "pollSeconds": {
+      "type": "integer",
+      "title": "检查间隔（秒）",
+      "description": "服务多久扫描一次目录。",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "includeExtensions": {
+      "type": "array",
+      "title": "包含的扩展名",
+      "description": "只处理这些扩展名；留空表示包含所有文件。",
+      "items": { "type": "string", "minLength": 1, "maxLength": 20 },
+      "maxItems": 100
+    },
+    "correlationKey": {
+      "type": "string",
+      "title": "关联键",
+      "description": "用于后续扩展关联同一目录任务的固定键。",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "title": {
+      "type": "string",
+      "title": "任务标题",
+      "description": "任务标题，可使用 {{files}} 插入变化文件名。",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "task": {
+      "type": "string",
+      "title": "任务说明",
+      "description": "交给执行者的任务正文，可使用 {{files}} 插入变化文件列表。",
+      "minLength": 1,
+      "maxLength": 100000
+    }
+  }
+}

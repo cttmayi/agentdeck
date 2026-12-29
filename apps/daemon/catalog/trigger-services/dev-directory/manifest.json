@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "dev-directory",
+  "name": "开发版目录监控",
+  "version": "1.0.0",
+  "description": "监听一个目录，在新增、修改或删除文件稳定后提交一次测试任务。",
+  "configSchema": "config.schema.json",
+  "permissions": {
+    "network": [],
+    "secrets": [],
+    "filesystem": "service-data"
+  },
+  "triggers": [
+    {
+      "key": "files-changed",
+      "name": "目录文件变化",
+      "description": "目录中的文件变化稳定后提交一次任务。"
+    }
+  ]
+}

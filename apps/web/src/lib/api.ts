@@ -224,6 +224,7 @@ export type IssueSource =
   | { kind: 'schedule'; scheduleId: string; scheduleName: string }
   | { kind: 'directory'; triggerId: string; triggerName: string }
   | { kind: 'webhook'; triggerId: string; triggerName: string }
+  | { kind: 'service'; serviceId: string; serviceName: string; triggerKey: string }
   | { kind: 'workflow'; workflowId: string; workflowName: string }
 
 export interface Issue {
@@ -463,20 +464,21 @@ export interface WorkflowCandidate {
   codeLines: number
 }
 
-/** 平台管理者生成的一条触发器候选；采纳后固定创建为停用状态。 */
+/** 平台管理者生成的一条触发服务候选；安装后固定为停用状态。 */
 export interface TriggerCandidate {
   dir: string
   absDir: string
+  id: string
   name: string
+  version: string
   summary: string
-  sourceKind: ScheduleSourceKind | null
-  executorType: 'agent' | 'workflow' | null
-  executorId: string
-  executorName: string
-  workDirMode: ScheduleWorkDirMode
-  workDir: string | null
-  resumeMode: ScheduleResumeMode
-  whenBusy: ScheduleBusyPolicy
+  permissions: {
+    network: string[]
+    secrets: string[]
+    filesystem: string
+  } | null
+  triggers: Array<{ key: string; name: string; description: string }>
+  configFieldCount: number
   enabled: false
   problems: CandidateProblem[]
 }

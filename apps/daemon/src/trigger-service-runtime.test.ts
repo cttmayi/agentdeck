@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  AsyncQueue,
+  type AgentBackend,
+  type AgentMessage,
+  type AgentSession,
+  type ExecOptions,
+} from '@agentdeck/agent-core'
+import { startDaemon, type DaemonHandle } from './server.ts'
+import { TriggerServiceStore } from './trigger-services-store.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'resume' | 'busy-skip'
+
+const serviceScript = `import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const control = process.env.AGENTDECK_CONTROL_URL
+const serviceId = process.env.AGENTDECK_SERVICE_ID
+const token = process.env.AGENTDECK_SERVICE_TOKEN
+const runId = process.env.AGENTDECK_SERVICE_RUN_ID
+const heartbeatMs = Number(process.env.AGENTDECK_HEARTBEAT_INTERVAL_MS ?? 15000)
+const dataDir = process.env.AGENTDECK_SERVICE_DATA_DIR
+const config = JSON.parse(await readFile(process.env.AGENTDECK_SERVICE_CONFIG, 'utf8'))
+
+async function send(action, body, headers = {}) {
+  const response = await fetch(\`\${control}/api/trigger-services/\${serviceId}/\${action}\`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: \`Bearer \${token}\`,
+      'x-agentdeck-run-id': runId,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+await send('heartbeat', { state: 'running', message: '测试服务正常' })
+const request = {
+  requestId: 'same-request',
+  triggerKey: 'tick',
+  occurredAt: new Date().toISOString(),
+  title: '同一请求只创建一个任务',
+  task: '请确认这条幂等请求。',
+}
+const report = []
+if (config.mode === 'idempotent') {
+  for (let index = 0; index < 2; index += 1) {
+    report.push(await send('requests', request, { 'idempotency-key': request.requestId }))
+  }
+} else if (config.mode === 'invalid-token') {
+  report.push(await send('requests', request, {
+    'idempotency-key': request.requestId,
+    authorization: 'Bearer wrong-token',
+  }))
+} else if (config.mode === 'missing-run') {
+  const response = await fetch(\`\${control}/api/trigger-services/\${serviceId}/requests\`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: \`Bearer \${token}\`,
+      'idempotency-key': request.requestId,
+    },
+    body: JSON.stringify(request),
+  })
+  report.push({ status: response.status, body: await response.json().catch(() => null) })
+} else if (config.mode === 'resume') {
+  for (let index = 0; index < 2; index += 1) {
+    const next = {
+      ...request,
+      requestId: \`resume-\${index}\`,
+      correlationKey: 'same-correlation',
+      execution: {
+        resumeMode: 'resume',
+        workDir: index === 0 ? config.firstWorkDir : config.secondWorkDir,
+      },
+    }
+    report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+  }
+} else if (config.mode === 'busy-skip') {
+  const pending = [0, 1].map((index) => {
+    const next = {
+      ...request,
+      requestId: \`busy-\${index}\`,
+      execution: { whenBusy: 'skip' },
+    }
+    return send('requests', next, { 'idempotency-key': next.requestId })
+  })
+  report.push(...await Promise.all(pending))
+}
+await writeFile(join(dataDir, 'report.json'), JSON.stringify(report), 'utf8')
+setInterval(() => void send('heartbeat', { state: 'running', message: '测试服务正常' }), heartbeatMs)
+`
+
+function fakeBackend(delayMs = 0): AgentBackend {
+  return {
+    key: 'claude',
+    protocol: 'stream-json',
+    rejectDetectable: true,
+    async probe() {
+      return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
+    },
+    async execute(_opts: ExecOptions): Promise<AgentSession> {
+      const queue = new AsyncQueue<AgentMessage>()
+      queue.push({ type: 'text', content: '已收到。' })
+      queue.close()
+      const result = {
+        status: 'completed' as const,
+        output: '已收到。',
+        durationMs: delayMs,
+        sessionId: `trigger-service-${String(Date.now())}`,
+        usage: { inputTokens: 1, outputTokens: 1, costUsdMicros: 0, costSource: 'provider' as const },
+        exitCode: 0,
+      }
+      return {
+        messages: queue,
+        result: delayMs === 0
+          ? Promise.resolve(result)
+          : new Promise((resolve) => setTimeout(() => resolve(result), delayMs)),
+        async cancel() {
+          queue.close()
+        },
+        lastActivityAt: () => Date.now(),
+      }
+    },
+  } as never
+}
+
+async function installService(
+  dataDir: string,
+  id: string,
+  mode: Mode,
+  extraConfig: Record<string, unknown> = {},
+): Promise<void> {
+  const packageDir = join(dataDir, 'test-packages', id)
+  await mkdir(join(packageDir, 'src'), { recursive: true })
+  await writeFile(
+    join(packageDir, 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      name: `测试服务 ${id}`,
+      version: '1.0.0',
+      description: '运行时测试。',
+      configSchema: 'config.schema.json',
+      permissions: { network: [], secrets: [], filesystem: 'service-data' },
+      triggers: [{ key: 'tick', name: '到点', description: '提交一次请求。' }],
+    }),
+    'utf8',
+  )
+  await writeFile(
+    join(packageDir, 'config.schema.json'),
+    JSON.stringify({
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'resume', 'busy-skip'] },
+        firstWorkDir: { type: 'string' },
+        secondWorkDir: { type: 'string' },
+      },
+    }),
+    'utf8',
+  )
+  await writeFile(join(packageDir, 'src', 'index.mjs'), serviceScript, 'utf8')
+  const store = new TriggerServiceStore(dataDir)
+  await store.init()
+  await store.installPackage(packageDir, { enabled: false, config: { mode, ...extraConfig } })
+}
+
+async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await read()
+    if (value !== null) return value
+    if (Date.now() > deadline) throw new Error('等待条件超时')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+async function patchJson(
+  daemon: DaemonHandle,
+  path: string,
+  body: unknown,
+): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${daemon.url}${path}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+async function readReport(dataDir: string, id: string): Promise<Array<{ status: number; body: any }> | null> {
+  const raw = await readFile(
+    join(dataDir, 'trigger-services', id, 'data', 'report.json'),
+    'utf8',
+  ).catch(() => null)
+  if (raw === null || raw.trim() === '') return null
+  try {
+    return JSON.parse(raw) as Array<{ status: number; body: any }>
+  } catch {
+    return null
+  }
+}
+
+test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂等', async () => {
+  const dataDir = await makeTempDir('trigger-service-runtime')
+  const workDir = await makeTempDir('trigger-service-runtime-work')
+  await installService(dataDir, 'idempotent', 'idempotent')
+  await installService(dataDir, 'invalid-token', 'invalid-token')
+  await installService(dataDir, 'missing-run', 'missing-run')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    const binding = [{
+      id: 'default',
+      name: '默认执行者',
+      agentId: agents.defaultAgentId,
+      workDir,
+      maxConcurrent: 1,
+      enabled: true,
+    }]
+    const triggers = [{ key: 'tick', enabled: true, bindingId: 'default' }]
+    for (const id of ['idempotent', 'invalid-token', 'missing-run']) {
+      const patched = await patchJson(daemon, `/api/trigger-services/${id}`, {
+        bindings: binding,
+        triggers,
+        enabled: true,
+      })
+      assert.equal(patched.status, 200, JSON.stringify(patched.body))
+    }
+
+    const report = (id: string) => waitFor(() => readReport(dataDir, id))
+
+    const idempotent = await report('idempotent')
+    assert.deepEqual(idempotent.map((item) => item.status), [202, 200])
+    assert.equal(idempotent[1]?.body.duplicate, true)
+    const issues = (await (await fetch(`${daemon.url}/api/issues`)).json()) as {
+      items: Array<{ source: { kind: string; serviceId?: string } | null }>
+    }
+    assert.equal(
+      issues.items.filter((item) => item.source?.kind === 'service' && item.source.serviceId === 'idempotent').length,
+      1,
+    )
+
+    const invalidToken = await report('invalid-token')
+    assert.equal(invalidToken[0]?.status, 401)
+    assert.equal(invalidToken[0]?.body.code, 'unauthorized')
+
+    const missingRun = await report('missing-run')
+    assert.equal(missingRun[0]?.status, 409)
+    assert.equal(missingRun[0]?.body.code, 'stale_run')
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(workDir)
+  }
+})
+
+test('resume 请求按关联键复用任务与原工作目录', async () => {
+  const dataDir = await makeTempDir('trigger-service-resume')
+  const workDir = await makeTempDir('trigger-service-resume-work')
+  const firstWorkDir = join(workDir, 'first')
+  const secondWorkDir = join(workDir, 'second')
+  await installService(dataDir, 'resume', 'resume', { firstWorkDir, secondWorkDir })
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    const patched = await patchJson(daemon, '/api/trigger-services/resume', {
+      bindings: [{
+        id: 'default',
+        name: '默认执行者',
+        agentId: agents.defaultAgentId,
+        workDir,
+        maxConcurrent: 2,
+        enabled: true,
+      }],
+      triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
+      enabled: true,
+    })
+    assert.equal(patched.status, 200, JSON.stringify(patched.body))
+
+    const report = await waitFor(() => readReport(dataDir, 'resume'))
+    assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
+    assert.equal(report[1]?.body.issueId, report[0]?.body.issueId)
+
+    const issues = (await (await fetch(`${daemon.url}/api/issues`)).json()) as {
+      items: Array<{ id: string }>
+    }
+    const matchingIssues = issues.items.filter((item) => item.id === report[0]?.body.issueId)
+    assert.equal(matchingIssues.length, 1)
+
+    const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ runId: string; workDir: string | null }>
+    }
+    const resumedRuns = runs.runs.filter(
+      (run) => run.runId === report[0]?.body.runId || run.runId === report[1]?.body.runId,
+    )
+    assert.equal(resumedRuns.length, 2)
+    assert.deepEqual(new Set(resumedRuns.map((run) => run.workDir)), new Set([firstWorkDir]))
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(workDir)
+  }
+})
+
+test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行', async () => {
+  const dataDir = await makeTempDir('trigger-service-busy-skip')
+  const workDir = await makeTempDir('trigger-service-busy-skip-work')
+  await installService(dataDir, 'busy-skip', 'busy-skip')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(800),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    const patched = await patchJson(daemon, '/api/trigger-services/busy-skip', {
+      bindings: [{
+        id: 'default',
+        name: '默认执行者',
+        agentId: agents.defaultAgentId,
+        workDir,
+        maxConcurrent: 1,
+        enabled: true,
+      }],
+      triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
+      enabled: true,
+    })
+    assert.equal(patched.status, 200, JSON.stringify(patched.body))
+
+    const report = await waitFor(() => readReport(dataDir, 'busy-skip'))
+    assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
+    assert.deepEqual(
+      report.map((item) => item.body.state).sort(),
+      ['accepted', 'failed'],
+      JSON.stringify(report),
+    )
+    const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(runs.runs.filter((run) => run.trigger === 'service').length, 1)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(workDir)
+  }
+})
+
+test('自动恢复成功后保留累计恢复次数，同时清零当前退避计数', async () => {
+  const dataDir = await makeTempDir('trigger-service-auto-recovery')
+  const packageDir = await makeTempDir('trigger-service-auto-recovery-package')
+  const script = `import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const marker = join(process.env.AGENTDECK_SERVICE_DATA_DIR, 'started-once')
+try {
+  await readFile(marker)
+} catch {
+  await writeFile(marker, '1')
+  process.exit(1)
+}
+
+const control = process.env.AGENTDECK_CONTROL_URL
+const serviceId = process.env.AGENTDECK_SERVICE_ID
+const token = process.env.AGENTDECK_SERVICE_TOKEN
+const runId = process.env.AGENTDECK_SERVICE_RUN_ID
+async function heartbeat() {
+  await fetch(\`\${control}/api/trigger-services/\${serviceId}/heartbeat\`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: \`Bearer \${token}\`,
+      'x-agentdeck-run-id': runId,
+    },
+    body: JSON.stringify({ state: 'running' }),
+  })
+}
+await heartbeat()
+setInterval(() => void heartbeat(), 500)
+`
+  await mkdir(join(packageDir, 'src'), { recursive: true })
+  await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'auto-recovery',
+    name: '自动恢复测试',
+    version: '1.0.0',
+    description: '验证累计恢复次数。',
+    configSchema: 'config.schema.json',
+    permissions: { network: [], secrets: [], filesystem: 'service-data' },
+    triggers: [{ key: 'tick', name: '到点', description: '测试触发点。' }],
+  }), 'utf8')
+  await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
+    type: 'object',
+    additionalProperties: false,
+    properties: {},
+  }), 'utf8')
+  await writeFile(join(packageDir, 'src', 'index.mjs'), script, 'utf8')
+  const store = new TriggerServiceStore(dataDir)
+  await store.init()
+  await store.installPackage(packageDir)
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const patched = await patchJson(daemon, '/api/trigger-services/auto-recovery', { enabled: true })
+    assert.equal(patched.status, 200, JSON.stringify(patched.body))
+    const runtime = await waitFor(async () => {
+      const response = await fetch(`${daemon!.url}/api/trigger-services/auto-recovery`)
+      const detail = await response.json() as {
+        runtime: { state: string; autoRecoveryCount: number; restartCount: number; lastHeartbeatAt: number | null }
+      }
+      return detail.runtime.state === 'running'
+        && detail.runtime.lastHeartbeatAt !== null
+        && detail.runtime.autoRecoveryCount >= 1
+        ? detail.runtime
+        : null
+    }, 12_000)
+    assert.equal(runtime.autoRecoveryCount, 1)
+    assert.equal(runtime.restartCount, 0)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})

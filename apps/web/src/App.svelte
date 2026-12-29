@@ -37,7 +37,7 @@
     agents: () => import('./views/Agents.svelte'),
     skills: () => import('./views/Skills.svelte'),
     install: () => import('./views/Install.svelte'),
-    triggers: () => import('./views/Schedules.svelte'),
+    triggers: () => import('./views/TriggerServices.svelte'),
     workflows: () => import('./views/Workflows.svelte'),
     settings: () => import('./views/Settings.svelte'),
     about: () => import('./views/About.svelte'),

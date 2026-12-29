@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join, resolve } from 'node:path'
+import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import {
   ALL_KINDS,
   BLOCK_LABELS,
@@ -107,7 +108,17 @@ import {
   type TriggerSource,
   type TriggerTrace,
 } from './schedules.ts'
-import { ensureDevDefaultTriggers } from './dev-default-triggers.ts'
+import { legacyDevDefaultTriggerIds } from './dev-default-triggers.ts'
+import { ensureDevDefaultTriggerServices } from './dev-default-trigger-services.ts'
+import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
+import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
+import {
+  parseTriggerServiceRequest,
+  type TriggerDelivery,
+  type TriggerExecutorBinding,
+  type TriggerService,
+  type TriggerServiceRequest,
+} from './trigger-service-model.ts'
 import {
   DirectoryWatchRuntime,
   directoryWorkDirFor,
@@ -221,7 +232,6 @@ import {
   readTriggerCandidate,
   readTriggerCandidates,
   triggerCandidateView,
-  type TriggerExecutorLookup,
 } from './trigger-draft.ts'
 import {
   USER_ENTRIES,
@@ -1680,6 +1690,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   //   内存数组仍是运行期权威（routes 与 fire 都改它），落盘是**逐条**写。
   const schLoaded = await loadSchedules(options.dataDir)
   const schedules: Schedule[] = schLoaded.schedules
+  const triggerServiceStore = new TriggerServiceStore(options.dataDir)
+  await triggerServiceStore.init()
   /*
    * 迁移与读盘的问题要说出来。旧实现是 `catch { return [] }`——文件坏了就表现为
    * "一条定时任务都没有"，而**定时任务没了 = 到点什么都不再发生**：
@@ -1802,6 +1814,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   let startDirectoryRuntimesRef: (() => Promise<void>) | undefined
   let triggersClosing = false
   let triggerSourceRef: ((s: Schedule, opts?: { manual?: boolean }) => Promise<void>) | undefined
+  let triggerServiceRuntime: TriggerServiceRuntime | null = null
+  let triggerServiceDrainRef: (() => Promise<void>) | undefined
+  let triggerServiceDrainRunning = false
 
   /** 让某个 schedule 的 croner job 与它当前状态一致（新建/启停/更新后调用）。 */
   function syncScheduleJob(s: Schedule): void {
@@ -2562,26 +2577,26 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     if (executor === null || !canBeDispatched(executor)) {
       warn('开发版默认触发器未安装：没有可派发任务的默认智能体')
     } else {
-      const ensured = await ensureDevDefaultTriggers({
+      const ensured = await ensureDevDefaultTriggerServices({
         profile: options.profile,
         dataDir: options.dataDir,
-        existing: schedules,
-        workspaceId,
         executorId: executor.id,
+        store: triggerServiceStore,
       })
-      for (const id of ensured.removedIds) {
+      for (const id of ensured.installedIds) {
+        const installed = triggerServiceStore.get(id)
+        if (installed !== null) info(`已安装开发版触发服务「${installed.manifest.name}」`)
+      }
+      for (const id of legacyDevDefaultTriggerIds(schedules)) {
         const index = schedules.findIndex((schedule) => schedule.id === id)
-        if (index !== -1) schedules.splice(index, 1)
+        if (index === -1) continue
+        schedules.splice(index, 1)
         scheduleJobs.get(id)?.stop()
         scheduleJobs.delete(id)
         directoryRuntimes.get(id)?.stop()
         directoryRuntimes.delete(id)
-        info('已移除旧版开发默认定时测试触发器')
-      }
-      for (const schedule of ensured.installed) {
-        schedules.push(schedule)
-        syncScheduleJob(schedule)
-        info(`已安装开发版默认触发器「${schedule.name}」`)
+        await removeSchedule(options.dataDir, id)
+        info('已移除改用程序触发服务的旧版开发默认触发器')
       }
     }
   }
@@ -2734,6 +2749,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       triggerSourceRef = runTriggerSource
       triggerPendingDrainRef = drainAllTriggerPending
       startDirectoryRuntimesRef = startDirectoryRuntimes
+      triggerServiceDrainRef = drainTriggerServiceDeliveries
       return
     }
     if (res === undefined) throw new Error('请求处理缺少响应对象')
@@ -3068,6 +3084,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         : requestPath.startsWith('/api/triggers/')
           ? `/api/schedules/${requestPath.slice('/api/triggers/'.length)}`
           : requestPath
+
+    if (requestPath === '/api/trigger-services' || requestPath.startsWith('/api/trigger-services/')) {
+      await handleTriggerServiceRoutes(req, res, requestPath, url)
+      return
+    }
 
     const webhookMatch = /^\/api\/webhooks\/([^/]+)$/.exec(path)
     if (webhookMatch) {
@@ -6205,17 +6226,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return false
     }
 
-    const triggerExecutorLookup: TriggerExecutorLookup = async (type, id) => {
-      if (type === 'agent') {
-        const agent = await store.getAgentById(id as AgentId)
-        if (agent === null || agent.workspaceId !== workspaceId) return null
-        return { name: String(agent.name), dispatchable: canBeDispatched(agent) }
-      }
-      const workflow = workflowById(id)
-      if (workflow === undefined || workflow.workspaceId !== workspaceId) return null
-      return { name: workflow.name, dispatchable: true }
-    }
-
     if (req.method === 'GET' && path === '/api/schedules') {
       sendJson(res, 200, {
         items: await Promise.all(
@@ -9249,7 +9259,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const candidates = await readTriggerCandidates(dir, triggerExecutorLookup)
+      const candidates = await readTriggerCandidates(dir)
       sendJson(res, 200, { candidates: candidates.map(triggerCandidateView) })
       return
     }
@@ -9284,7 +9294,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         fallbackId: conversation.id,
         workRoot,
       }).path
-      const candidate = await readTriggerCandidate(workDir, dirName, triggerExecutorLookup)
+      const candidate = await readTriggerCandidate(workDir, dirName)
       const draft = candidate.draft
       if (draft === null || candidate.problems.some((problem) => problem.level === 'error')) {
         sendJson(res, 400, {
@@ -9295,33 +9305,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
-      const now = Date.now()
-      const schedule: Schedule = {
-        id: ulid(),
-        workspaceId,
-        name: draft.name,
-        enabled: false,
-        cron: draft.source.kind === 'schedule' ? draft.source.cron : '',
-        source: draft.source,
-        correlationKey: draft.correlationKey,
-        whenBusy: draft.whenBusy,
-        titleTemplate: draft.titleTemplate,
-        executorType: draft.executorType,
-        executorId: draft.executorId,
-        taskText: draft.taskText,
-        continueTaskText: draft.continueTaskText,
-        workDir: draft.workDir,
-        workDirMode: draft.workDirMode,
-        resumeMode: draft.resumeMode,
-        createdAt: now,
-        updatedAt: now,
-        triggerCount: 0,
-        lastRunId: null,
-        lastTriggerAt: null,
-        records: [],
+      const installed = await triggerServiceStore.installPackage(
+        draft.packageDir,
+        { enabled: false },
+        { replace: triggerServiceStore.get(draft.manifest.id) !== null },
+      )
+      if (installed.updated && triggerServiceRuntime !== null) {
+        await triggerServiceRuntime.restart(installed.service.id, '服务包已更新')
       }
-      await persistNewSchedule(schedule)
-      sendJson(res, 201, { schedule: scheduleView(schedule) })
+      sendJson(res, installed.updated ? 200 : 201, {
+        service: triggerServicePayload(installed.service, false),
+        updated: installed.updated,
+      })
       return
     }
 
@@ -9773,6 +9768,513 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
   /** 提交 run 的统一校验与提交：只返回结果、不写 HTTP。 */
+  function triggerServiceJsonObject(raw: unknown): Record<string, unknown> {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new TriggerServiceValidationError('请求体必须是 JSON 对象')
+    }
+    return raw as Record<string, unknown>
+  }
+
+  function triggerServiceHeader(req: IncomingMessage, name: string): string | null {
+    const value = req.headers[name.toLowerCase()]
+    return Array.isArray(value) ? value[0] ?? null : value ?? null
+  }
+
+  function serviceRuntimeView(serviceId: string) {
+    return triggerServiceRuntime?.get(serviceId) ?? {
+      serviceId,
+      state: 'stopped' as const,
+      runId: null,
+      pid: null,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      lastCheckCompletedAt: null,
+      nextCheckAt: null,
+      reportedState: null,
+      message: null,
+      metrics: {},
+      missedHeartbeats: 0,
+      restartCount: 0,
+      consecutiveStartFailures: 0,
+      nextRestartAt: null,
+      lastExitCode: null,
+      lastError: null,
+      logTail: '',
+    }
+  }
+
+  function triggerServicePayload(service: TriggerService, includeDeliveries: boolean) {
+    const deliveries = triggerServiceStore.listDeliveries(service.id)
+    const latestDelivery = deliveries[0]
+    const runtime = serviceRuntimeView(service.id)
+    return {
+      ...service,
+      runtime,
+      lastDeliveryAt: latestDelivery?.receivedAt ?? null,
+      recentError:
+        latestDelivery?.state === 'failed'
+          ? latestDelivery.error ?? '最近一次投递失败'
+          : runtime.lastError,
+      ...(includeDeliveries ? { deliveries: deliveries.slice(0, 100) } : {}),
+    }
+  }
+
+  function serviceAuthorization(req: IncomingMessage, serviceId: string) {
+    const runtime = triggerServiceRuntime
+    if (runtime === null) {
+      return {
+        ok: false as const,
+        status: 409 as const,
+        code: 'service_unavailable' as const,
+        error: '触发服务运行时尚未就绪',
+      }
+    }
+    const authorization = triggerServiceHeader(req, 'authorization') ?? ''
+    if (!authorization.startsWith('Bearer ')) {
+      return {
+        ok: false as const,
+        status: 401 as const,
+        code: 'unauthorized' as const,
+        error: '缺少服务运行 token',
+      }
+    }
+    const runId = triggerServiceHeader(req, 'x-agentdeck-run-id')
+    if (runId === null || runId.trim() === '') {
+      return {
+        ok: false as const,
+        status: 409 as const,
+        code: 'stale_run' as const,
+        error: '缺少 X-AgentDeck-Run-Id',
+      }
+    }
+    return runtime.authorize(serviceId, authorization.slice('Bearer '.length), runId)
+  }
+
+  async function normalizeTriggerServiceBindings(raw: unknown): Promise<TriggerExecutorBinding[]> {
+    if (!Array.isArray(raw)) throw new TriggerServiceValidationError('bindings 必须是数组')
+    const output: unknown[] = []
+    for (const item of raw) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        output.push(item)
+        continue
+      }
+      const source = item as Record<string, unknown>
+      const copy: Record<string, unknown> = { ...source }
+      if (typeof source['agentId'] === 'string' && source['agentId'].trim() !== '') {
+        const agent = await store.getAgentById(source['agentId'] as AgentId)
+        if (agent === null || !canBeDispatched(agent)) {
+          throw new TriggerServiceValidationError(
+            `执行者配置「${String(source['name'] ?? source['id'] ?? '')}」选择的智能体不存在或不可派发`,
+          )
+        }
+      }
+      if (typeof source['workDir'] === 'string' && source['workDir'].trim() !== '') {
+        const workDir = resolvePathInput(source['workDir'].trim())
+        copy['workDir'] = workDir
+        await mkdir(workDir, { recursive: true })
+      }
+      output.push(copy)
+    }
+    return output as TriggerExecutorBinding[]
+  }
+
+  function triggerServiceWorkDir(binding: TriggerExecutorBinding, requested: string | undefined): string {
+    const root = resolvePathInput(binding.workDir)
+    const candidate = requested === undefined ? root : resolvePathInput(requested)
+    if (!isPathWithinDirectory(root, candidate)) {
+      throw new TriggerServiceValidationError(
+        `建议的工作目录不在执行者配置「${binding.name}」允许的范围「${root}」内`,
+      )
+    }
+    return candidate
+  }
+
+  async function drainTriggerServiceDelivery(deliveryId: string): Promise<void> {
+    const initial = triggerServiceStore.listQueuedDeliveries().find((item) => item.id === deliveryId)
+    if (initial === undefined) return
+    await withTriggerLock(`trigger-service-dispatch:${initial.serviceId}`, async () => {
+      const queued = triggerServiceStore.listQueuedDeliveries().find((item) => item.id === deliveryId)
+      if (queued === undefined) return
+      const service = triggerServiceStore.get(queued.serviceId)
+      if (service === null || !service.enabled) {
+        await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
+          state: 'failed',
+          error: '触发服务已停用',
+          queueReason: null,
+        })
+        return
+      }
+      const triggerPoint = service.triggers.find((item) => item.key === queued.triggerKey)
+      const binding = service.bindings.find((item) => item.id === queued.bindingId)
+      if (triggerPoint === undefined || !triggerPoint.enabled) {
+        await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
+          state: 'failed',
+          error: '触发点已停用或不存在',
+          queueReason: null,
+        })
+        return
+      }
+      if (binding === undefined || !binding.enabled || triggerPoint.bindingId !== binding.id) {
+        await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
+          state: 'failed',
+          error: '执行者配置已停用、删除或已从该触发点移除',
+          queueReason: null,
+        })
+        return
+      }
+      let active = 0
+      for (const item of triggerServiceStore.listDeliveries(service.id)) {
+        if (item.id === queued.id || item.bindingId !== binding.id || item.state !== 'accepted' || item.runId === null) {
+          continue
+        }
+        const run = await store.getRun(item.runId)
+        if (run !== null && !isTerminalRunStatus(run.status)) active += 1
+      }
+      if (active >= binding.maxConcurrent) {
+        if (queued.request.execution?.whenBusy === 'skip') {
+          await triggerServiceStore.updateDelivery(service.id, queued.id, {
+            state: 'failed',
+            error: `并发上限 ${binding.maxConcurrent} 已满，按触发请求策略跳过`,
+            queueReason: null,
+          })
+          return
+        }
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          queueReason: `并发上限 ${binding.maxConcurrent} 已满，等待空闲执行位`,
+        })
+        return
+      }
+      const agent = await store.getAgentById(binding.agentId as AgentId)
+      if (agent === null || !canBeDispatched(agent)) {
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          state: 'failed',
+          error: '绑定的执行智能体不存在或不可派发',
+          queueReason: null,
+        })
+        return
+      }
+      const now = Date.now()
+      let issue = queued.issueId === null ? null : await store.getIssue(queued.issueId as Issue['id'])
+      if (
+        issue === null &&
+        queued.request.execution?.resumeMode === 'resume' &&
+        queued.request.correlationKey !== undefined
+      ) {
+        const prior = triggerServiceStore.listDeliveries(service.id).find(
+          (item) =>
+            item.id !== queued.id &&
+            item.issueId !== null &&
+            item.request.correlationKey === queued.request.correlationKey,
+        )
+        if (prior?.issueId !== undefined && prior.issueId !== null) {
+          const priorIssue = await store.getIssue(prior.issueId as Issue['id'])
+          if (priorIssue?.workspaceId === workspaceId) issue = priorIssue
+        }
+      }
+      let workDir: string
+      try {
+        workDir = triggerServiceWorkDir(binding, issue?.workDir ?? queued.workDir)
+        await mkdir(workDir, { recursive: true })
+      } catch (error) {
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          state: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+          queueReason: null,
+        })
+        return
+      }
+      const runId = queued.runId ?? (ulid() as RunId)
+      if (issue === null) {
+        issue = {
+          id: ulid() as Issue['id'],
+          workspaceId,
+          title: queued.request.title.slice(0, 500),
+          description: queued.request.task,
+          status: 'todo',
+          priority: 'none',
+          assignee: { type: 'agent', id: agent.id },
+          labels: [],
+          createdAt: now,
+          updatedAt: now,
+          source: {
+            kind: 'service',
+            serviceId: service.id,
+            serviceName: service.manifest.name,
+            triggerKey: queued.triggerKey,
+          },
+          workDir,
+          lastSeenExecuteRunId: null,
+          confirmedExecuteRunId: null,
+          confirmedAt: null,
+        }
+        await store.insertIssue(issue)
+      }
+      await triggerServiceStore.updateDelivery(service.id, queued.id, {
+        issueId: issue.id,
+        runId,
+        attempts: queued.attempts + 1,
+        queueReason: null,
+        error: null,
+      })
+      const submitted = await submitRunRequest({
+        runId,
+        kind: 'execute',
+        agentRef: { id: agent.id, name: agent.name, instructions: agent.instructions },
+        subject: { type: 'issue', id: issue.id },
+        prompt: queued.request.task,
+        workDir,
+        limits: { maxTurns: null, timeoutMs: null },
+      }, 'service')
+      if (submitted.status >= 200 && submitted.status < 300) {
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          state: 'accepted',
+          issueId: issue.id,
+          runId,
+          error: null,
+          queueReason: null,
+        })
+        return
+      }
+      await triggerServiceStore.updateDelivery(service.id, queued.id, {
+        state: submitted.status === 429 ? 'queued' : 'failed',
+        issueId: issue.id,
+        runId,
+        error: submitted.status === 429 ? null : `提交失败（${submitted.status}）：${extractSubmitError(submitted.body)}`,
+        queueReason: submitted.status === 429 ? '平台当前没有执行位，等待重试' : null,
+      })
+    })
+  }
+
+  async function drainTriggerServiceDeliveries(): Promise<void> {
+    if (triggersClosing || triggerServiceDrainRunning) return
+    triggerServiceDrainRunning = true
+    try {
+      for (const delivery of triggerServiceStore.listQueuedDeliveries()) {
+        await drainTriggerServiceDelivery(delivery.id).catch((error: unknown) => {
+          warn(`触发服务投递 ${delivery.id} 派发失败：${String(error)}`)
+        })
+      }
+    } finally {
+      triggerServiceDrainRunning = false
+    }
+  }
+
+  async function handleTriggerServiceRoutes(
+    req: IncomingMessage,
+    res: ServerResponse,
+    requestPath: string,
+    url: URL,
+  ): Promise<void> {
+    try {
+      if (requestPath === '/api/trigger-services') {
+        if (req.method === 'GET') {
+          return sendJson(res, 200, {
+            services: triggerServiceStore.list().map((service) => triggerServicePayload(service, false)),
+          })
+        }
+        if (req.method === 'PATCH') {
+          const body = triggerServiceJsonObject(await readJsonBody(req))
+          const extra = Object.keys(body).filter((key) => key !== 'enabled')
+          if (extra.length > 0) {
+            return sendJson(res, 400, { error: `不支持更新字段：${extra.join('、')}` })
+          }
+          if (typeof body['enabled'] !== 'boolean') {
+            return sendJson(res, 400, { error: 'enabled 必须是布尔值' })
+          }
+          const enabled = body['enabled']
+          await triggerServiceStore.setAllEnabled(enabled)
+          if (triggerServiceRuntime !== null) await triggerServiceRuntime.sync()
+          return sendJson(res, 200, {
+            services: triggerServiceStore.list().map((service) => triggerServicePayload(service, false)),
+          })
+        }
+        return sendJson(res, 405, { error: '这个地址只接受 GET 或 PATCH' })
+      }
+      const match = /^\/api\/trigger-services\/([^/]+)(?:\/(heartbeat|requests|restart|rollback|simulate\/([^/]+)))?$/.exec(requestPath)
+      if (match === null) return sendJson(res, 404, { error: '未知的触发服务路径' })
+      const serviceId = decodeURIComponent(match[1]!)
+      const action = match[2]
+      const simulateKey = match[3] === undefined ? undefined : decodeURIComponent(match[3])
+      const service = triggerServiceStore.get(serviceId)
+      if (service === null) return sendJson(res, 404, { error: '触发服务不存在' })
+
+      if (req.method === 'GET' && action === undefined) {
+        return sendJson(res, 200, triggerServicePayload(service, true))
+      }
+      if (req.method === 'DELETE' && action === undefined) {
+        if (triggerServiceRuntime !== null) await triggerServiceRuntime.stop(serviceId)
+        await triggerServiceStore.removeService(serviceId)
+        res.writeHead(204)
+        res.end()
+        return
+      }
+      if (req.method === 'PATCH' && action === undefined) {
+        const body = triggerServiceJsonObject(await readJsonBody(req))
+        const allowed = new Set(['enabled', 'config', 'bindings', 'triggers', 'rollback'])
+        const extra = Object.keys(body).filter((key) => !allowed.has(key))
+        if (extra.length > 0) {
+          return sendJson(res, 400, { error: `不支持更新字段：${extra.join('、')}` })
+        }
+        const patch: Parameters<TriggerServiceStore['patchService']>[1] = {
+          ...(body['enabled'] === undefined ? {} : { enabled: body['enabled'] as boolean }),
+          ...(body['config'] === undefined ? {} : { config: body['config'] }),
+          ...(body['triggers'] === undefined ? {} : { triggers: body['triggers'] }),
+          ...(body['rollback'] === true ? { rollback: true } : {}),
+        }
+        if (body['bindings'] !== undefined) {
+          patch.bindings = await normalizeTriggerServiceBindings(body['bindings'])
+        }
+        const updated = await triggerServiceStore.patchService(serviceId, patch)
+        if (triggerServiceRuntime !== null) {
+          if (body['config'] !== undefined || body['rollback'] === true) {
+            await triggerServiceRuntime.restart(serviceId, '配置已保存，服务已重启')
+          } else {
+            await triggerServiceRuntime.sync()
+          }
+        }
+        return sendJson(res, 200, triggerServicePayload(updated, true))
+      }
+
+      if (action === 'heartbeat') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '心跳只接受 POST' })
+        const authorized = serviceAuthorization(req, serviceId)
+        if (!authorized.ok) return sendJson(res, authorized.status, { code: authorized.code, error: authorized.error })
+        const token = (triggerServiceHeader(req, 'authorization') ?? '').slice('Bearer '.length)
+        const runId = triggerServiceHeader(req, 'x-agentdeck-run-id') ?? ''
+        const result = triggerServiceRuntime!.heartbeat(serviceId, token, runId, await readJsonBody(req))
+        return result.ok
+          ? sendJson(res, 200, { ok: true, runtime: result.view })
+          : sendJson(res, result.status, { code: result.code, error: result.error })
+      }
+
+      if (action === 'requests') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '触发请求只接受 POST' })
+        const authorized = serviceAuthorization(req, serviceId)
+        if (!authorized.ok) return sendJson(res, authorized.status, { code: authorized.code, error: authorized.error })
+        const parsed = parseTriggerServiceRequest(await readJsonBody(req))
+        if (!parsed.ok) return sendJson(res, 422, { code: 'invalid_request', error: parsed.error })
+        const request = parsed.value
+        const idempotencyKey = triggerServiceHeader(req, 'idempotency-key')
+        if (idempotencyKey === null || idempotencyKey.trim() === '' || idempotencyKey !== request.requestId) {
+          return sendJson(res, 422, {
+            code: 'invalid_request',
+            error: 'Idempotency-Key 必须存在且与 requestId 相同',
+          })
+        }
+        const trigger = service.manifest.triggers.find((item) => item.key === request.triggerKey)
+        if (trigger === undefined) {
+          return sendJson(res, 404, { code: 'trigger_not_declared', error: `服务没有声明触发点「${request.triggerKey}」` })
+        }
+        const existing = triggerServiceStore.findDelivery(serviceId, request.triggerKey, request.requestId)
+        if (existing !== null) {
+          return sendJson(res, 200, {
+            deliveryId: existing.id,
+            state: existing.state,
+            duplicate: true,
+            delivery: existing,
+          })
+        }
+        const point = service.triggers.find((item) => item.key === request.triggerKey)
+        if (point === undefined || point.bindingId === null) {
+          return sendJson(res, 409, { code: 'trigger_not_bound', error: `触发点「${trigger.name}」还没有选择执行者配置` })
+        }
+        const binding = service.bindings.find((item) => item.id === point.bindingId)
+        if (!point.enabled || binding === undefined || !binding.enabled) {
+          return sendJson(res, 409, { code: 'binding_disabled', error: '触发点或选用的执行者配置已停用' })
+        }
+        let workDir: string
+        try {
+          workDir = triggerServiceWorkDir(binding, request.execution?.workDir)
+        } catch (error) {
+          return sendJson(res, 422, {
+            code: 'invalid_request',
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        const delivery = await triggerServiceStore.appendDelivery({
+          serviceId,
+          request,
+          idempotencyKey,
+          binding,
+          workDir,
+        })
+        await drainTriggerServiceDelivery(delivery.id)
+        const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
+        return sendJson(res, 202, {
+          deliveryId: fresh.id,
+          state: fresh.state,
+          issueId: fresh.issueId,
+          runId: fresh.runId,
+          queueReason: fresh.queueReason,
+        })
+      }
+
+      if (action === 'restart' || action === 'rollback') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '这个操作只接受 POST' })
+        if (action === 'rollback') {
+          await triggerServiceStore.patchService(serviceId, { rollback: true })
+        }
+        if (triggerServiceRuntime !== null) {
+          await triggerServiceRuntime.restart(serviceId, action === 'rollback' ? '配置已回滚，服务已重启' : '手动重启服务')
+        }
+        return sendJson(res, 200, triggerServicePayload(triggerServiceStore.get(serviceId)!, true))
+      }
+
+      if (action?.startsWith('simulate/')) {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '模拟触发只接受 POST' })
+        const triggerKey = simulateKey ?? ''
+        const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
+        if (trigger === undefined) return sendJson(res, 404, { error: '触发点不存在' })
+        const point = service.triggers.find((item) => item.key === triggerKey)
+        const binding = service.bindings.find((item) => item.id === point?.bindingId)
+        if (point === undefined || point.bindingId === null || binding === undefined) {
+          return sendJson(res, 409, { code: 'trigger_not_bound', error: '请先为触发点选择执行者配置' })
+        }
+        if (!point.enabled || !binding.enabled) {
+          return sendJson(res, 409, { code: 'binding_disabled', error: '触发点或执行者配置已停用' })
+        }
+        const raw = triggerServiceJsonObject(await readJsonBody(req))
+        const requestId = `simulate-${ulid()}`
+        const request: TriggerServiceRequest = {
+          requestId,
+          triggerKey,
+          occurredAt: new Date().toISOString(),
+          correlationKey: `simulate:${triggerKey}`,
+          title: typeof raw['title'] === 'string' && raw['title'].trim() !== ''
+            ? raw['title'].trim().slice(0, 500)
+            : `模拟触发：${trigger.name}`,
+          task: typeof raw['task'] === 'string' && raw['task'].trim() !== ''
+            ? raw['task'].trim().slice(0, 100_000)
+            : `这是对触发服务「${service.manifest.name}」的模拟触发。请简短确认已收到，并说明你看到的是「${trigger.description}」。`,
+          data: { simulated: true, triggerKey },
+        }
+        const delivery = await triggerServiceStore.appendDelivery({
+          serviceId,
+          request,
+          idempotencyKey: requestId,
+          binding,
+          workDir: triggerServiceWorkDir(binding, undefined),
+        })
+        await drainTriggerServiceDelivery(delivery.id)
+        const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
+        return sendJson(res, 202, {
+          deliveryId: fresh.id,
+          state: fresh.state,
+          issueId: fresh.issueId,
+          runId: fresh.runId,
+          queueReason: fresh.queueReason,
+        })
+      }
+
+      return sendJson(res, 405, { error: '不支持的方法' })
+    } catch (error) {
+      if (error instanceof TriggerServiceValidationError) {
+        return sendJson(res, 422, { code: 'invalid_request', error: error.message })
+      }
+      return sendJson(res, 500, { error: `触发服务操作失败：${error instanceof Error ? error.message : String(error)}` })
+    }
+  }
+
   async function submitRunRequest(
     body: SubmitRunRequest,
     trigger: RunTrigger,
@@ -11275,6 +11777,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
   resolveTeamDaemonUrl(url)
+  triggerServiceRuntime = new TriggerServiceRuntime({
+    store: triggerServiceStore,
+    controlUrl: url,
+    nodePath: options.scriptRuntimePath ?? process.execPath,
+  })
+  try {
+    await triggerServiceRuntime.startAll()
+  } catch (error) {
+    warn(`触发服务启动失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+  const triggerServiceDrainTimer = setInterval(() => {
+    if (!triggerServiceDrainRef) return
+    void triggerServiceDrainRef()
+  }, 1_000)
+  triggerServiceDrainTimer.unref()
   try {
     await teamService.recover(workspaceId)
   } catch (error) {
@@ -11336,6 +11853,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       scheduleJobs.clear()
       for (const runtime of directoryRuntimes.values()) runtime.stop()
       directoryRuntimes.clear()
+      clearInterval(triggerServiceDrainTimer)
+      await triggerServiceRuntime?.close()
       clearInterval(triggerPendingDrainTimer)
       if (triggerPendingDrainTask) await triggerPendingDrainTask
       while (triggerLocks.size > 0) {

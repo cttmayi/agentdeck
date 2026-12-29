@@ -40,6 +40,8 @@ function groupOfSource(
       return { key: `directory:${source.triggerId}`, name: source.triggerName }
     case 'webhook':
       return { key: `webhook:${source.triggerId}`, name: source.triggerName }
+    case 'service':
+      return { key: `service:${source.serviceId}`, name: source.serviceName }
     case 'workflow':
       return { key: `workflow:${source.workflowId}`, name: source.workflowName }
     default: {

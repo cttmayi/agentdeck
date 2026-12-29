@@ -162,6 +162,7 @@ export const tasksText = {
   'tasks.sourceSchedule': { zh: '定时任务', en: 'Schedule' },
   'tasks.sourceDirectory': { zh: '目录触发', en: 'Directory' },
   'tasks.sourceWebhook': { zh: 'Webhook', en: 'Webhook' },
+  'tasks.sourceService': { zh: '程序触发', en: 'Trigger service' },
   'tasks.sourceWorkflow': { zh: '编排', en: 'Workflow' },
   'tasks.sourceApi': { zh: 'API', en: 'API' },
   'tasks.sourceInternal': { zh: '平台内部', en: 'Internal' },

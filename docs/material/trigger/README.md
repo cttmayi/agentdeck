@@ -1,161 +1,241 @@
-# 触发器写法（material/trigger）
+# 程序化触发服务
 
-平台管理者用这一包生成触发器候选。先读本页，再按需要核对 `available.md` 里已有的智能体、编排和触发器。
+平台管理者用这一包生成**触发服务候选**。服务程序负责定时检查、监听目录、调用上游接口和判断业务条件；平台负责选择执行者、工作目录、并发、任务与运行记录。
 
-候选固定放在 `trigger-draft/<目录名>/trigger.json`。目录名用于候选卡片和打开文件夹，建议用简短、稳定的英文或业务名；触发器展示名称写在 JSON 的 `name` 中。
+候选固定写在当前工作目录的：
 
-## 触发器草稿
+```text
+trigger-draft/<目录名>/
+```
 
-一条草稿的核心字段如下：
+目录名只用于候选卡片和打开文件夹。服务展示名称写在 `manifest.json` 的 `name` 中。
+
+## 服务包结构
+
+最小可用服务包必须包含：
+
+```text
+trigger-draft/github-watcher/
+  manifest.json
+  config.schema.json
+  src/
+    index.mjs
+```
+
+入口固定为 `node src/index.mjs`，不能由 manifest 或用户改成其他命令。服务代码只能依赖 Node.js 内置模块；不要假设平台会替它安装第三方依赖。
+
+可以附带 `config.example.json`、`README.md`、`tests/` 和测试夹具，但不要写入运行记录、游标或密钥。
+
+## manifest.json
 
 ```json
 {
-  "name": "Bug 日志分析",
-  "source": {
-    "kind": "directory",
-    "root": "~/inbox/bugs",
-    "include": [],
-    "actions": ["added", "changed", "removed"],
-    "groupBy": "top-subdirectory",
-    "settleMs": 30000
+  "schemaVersion": 1,
+  "id": "github-watcher",
+  "name": "GitHub 监听",
+  "version": "1.0.0",
+  "description": "监听仓库中的 PR 与 Issue 变化。",
+  "configSchema": "config.schema.json",
+  "permissions": {
+    "network": ["api.github.com"],
+    "secrets": ["GITHUB_TOKEN"],
+    "filesystem": "service-data"
   },
-  "executorType": "agent",
-  "executorId": "agent-id",
-  "taskText": "处理当前组的文件变化：{{changes}}",
-  "continueTaskText": "继续处理本组新增变化：{{changes}}",
-  "workDirMode": "trigger-directory",
-  "workDir": null,
-  "resumeMode": "fresh",
-  "correlationKey": "{{relativeDirectory}}",
-  "whenBusy": "queue",
-  "titleTemplate": null
+  "triggers": [
+    {
+      "key": "pr-label-added",
+      "name": "PR 增加标签",
+      "description": "PR 新增指定标签后提交任务。"
+    }
+  ]
 }
 ```
 
-- `name`：必填，最长 100 字。
-- `executorType`：`agent` 或 `workflow`，不接受已退场的 `group`。
-- `executorId`：对应对象已存在的 id。智能体必须勾选「任务」接入点；编排必须存在。优先从 `available.md` 选择。
-- `taskText`：新建任务模板。留空时平台回退到 `{{name}}`。
-- `continueTaskText`：延续任务模板；留空时沿用新建任务模板。
-- `workDirMode`：`fixed`、`auto` 或 `trigger-directory`。`fixed` 必须有 `workDir`；非目录来源不能使用 `trigger-directory`。
-- `resumeMode`：`fresh` 每次新建任务，`resume` 按关联键延续同一个任务。
-- `whenBusy`：同组已有任务在跑时，`queue` 排队，`skip` 跳过本次。
-- `correlationKey`：同一组事件关联到同一条任务线所用的键，详情见下面的“怎样算一组”。
-- `titleTemplate`：新任务标题模板；留空时使用平台按来源、分组和 `resumeMode` 算出的默认值。
-- `enabled`：即使草稿写了 `true` 也会被忽略；采纳后固定为停用。
+约束：
 
-## 三种来源
+- `schemaVersion` 固定为 `1`；
+- `id` 只能使用小写字母、数字、点、下划线和连字符，并且必须稳定，不能随目录名变化；
+- `version` 是服务包版本；
+- `configSchema` 必须是包内相对路径；
+- `permissions.network` 列出允许访问的域名；
+- `permissions.secrets` 只写需要平台注入的环境变量名，绝不写密钥值；
+- `permissions.filesystem` 固定为 `service-data`；
+- `triggers` 至少有一个触发点，`key` 在包内唯一。
 
-### 定时：`source.kind = "schedule"`
+服务包不能声明或选择执行者、工作目录、并发上限和启用状态。用户在触发器页配置这些内容。
 
-```json
-{
-  "kind": "schedule",
-  "cron": "0 9 * * 1-5",
-  "collector": null
-}
-```
+## config.schema.json
 
-`cron` 为五段表达式（分、时、日、月、周）。到点后直接触发任务时，当前定时器就是一个组。
+配置结构使用 JSON Schema Draft 2020-12 的常用子集。平台根据它生成表单，并把用户保存的值写到只读配置文件。
 
-需要先抓取或筛选事件时，给定时来源加 `collector`：
+支持的类型和校验包括：`string`、`number`、`integer`、`boolean`、`array`、`object`、`enum`、`minLength`、`maxLength`、`pattern`、`minimum`、`maximum`、`minItems`、`maxItems`、`required`、`additionalProperties`。
+
+字段尽量提供 `title`、`description` 和 `default`。必填项没有默认值时，服务可以先安装，但用户补全前不能启用。
+
+示例：
 
 ```json
 {
-  "kind": "schedule",
-  "cron": "0 9 * * *",
-  "collector": {
-    "command": "node",
-    "args": ["collector.mjs"],
-    "timeoutMs": 30000,
-    "cwd": "~/scripts"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "pollIntervalSeconds"],
+  "properties": {
+    "repositories": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "title": "监听仓库",
+      "description": "每行填写一个 owner/repo。",
+      "default": ["agentdeck"]
+    },
+    "pollIntervalSeconds": {
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 3600,
+      "title": "检查间隔",
+      "default": 60
+    }
   }
 }
 ```
 
-采集器到点运行，stdout 可以输出一个 JSON 数组，也可以每行输出一个 JSON 对象（NDJSON）。每条事件至少要有 `type`；可带 `eventId`、`dedupeKey`、`correlationKey`、`contentFingerprint`、`occurredAt` 和 `payload`。没有变化时不输出即可。一次最多 1000 条事件、stdout 最多 4 MiB；非零退出或超时会记为失败。采集器只提供事件，不能自行指定执行者、工作目录或任务模板。
+## 平台注入的运行环境
 
-### 目录：`source.kind = "directory"`
+平台启动服务时注入：
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `AGENTDECK_SERVICE_ID` | 当前服务身份 |
+| `AGENTDECK_SERVICE_TOKEN` | 只能提交本服务触发请求的运行 token |
+| `AGENTDECK_SERVICE_RUN_ID` | 本次进程启动的唯一编号 |
+| `AGENTDECK_CONTROL_URL` | 平台控制接口地址 |
+| `AGENTDECK_HEARTBEAT_INTERVAL_MS` | 心跳间隔，默认 15000 毫秒 |
+| `AGENTDECK_SERVICE_CONFIG` | 平台生成的只读配置文件路径 |
+| `AGENTDECK_SERVICE_DATA_DIR` | 服务可写的游标、缓存和检查点目录 |
+
+服务直接读取这些变量，不要自行寻找平台地址、token 或用户数据目录。游标和检查点只写 `AGENTDECK_SERVICE_DATA_DIR`，密钥只从 `permissions.secrets` 声明的环境变量读取。
+
+## 心跳
+
+服务启动后立即发送一次心跳，之后每隔 `AGENTDECK_HEARTBEAT_INTERVAL_MS` 发送一次。心跳表示事件循环仍在工作，不等于上一次任务执行成功。
+
+```http
+POST {{AGENTDECK_CONTROL_URL}}/api/trigger-services/{{AGENTDECK_SERVICE_ID}}/heartbeat
+Authorization: Bearer {{AGENTDECK_SERVICE_TOKEN}}
+X-AgentDeck-Run-Id: {{AGENTDECK_SERVICE_RUN_ID}}
+Content-Type: application/json
+```
 
 ```json
 {
-  "kind": "directory",
-  "root": "~/inbox/reports",
-  "include": [],
-  "actions": ["added", "changed", "removed"],
-  "groupBy": "top-subdirectory",
-  "settleMs": 30000
+  "state": "running",
+  "message": "监听正常",
+  "lastCheckCompletedAt": "2026-12-29T10:00:00.000Z",
+  "nextCheckAt": "2026-12-29T10:01:00.000Z",
+  "metrics": { "checked": 12 }
 }
 ```
 
-- `root`：监听的目录根。
-- `include`：文件匹配 glob 数组；空数组表示任意文件。
-- `actions`：至少一项，可用 `added`、`changed`、`removed`。
-- `groupBy`：`all`、`top-subdirectory` 或 `file`。
-- `settleMs`：组稳定等待窗口，JSON 单位是毫秒；默认 30000，界面按秒显示。
+`state` 只能是 `starting`、`running`、`degraded`。业务检查失败但进程仍正常时发送 `degraded` 和原因，不要停止心跳。
 
-目录监听优先使用系统文件监听，不靠长期高频轮询。稳定确认按组进行：组内任意匹配文件发生变化，都会重置该组的稳定窗口；持续复制的大文件不会因为另一个文件安静就提前触发。窗口到期且组内没有新的有效变化后，才一次性计算 `added`、`changed`、`removed` 并产生事件。
+连续两个心跳周期没有心跳时平台显示警告；连续三个周期没有心跳时平台停止当前运行并自动重启。收到 `409 stale_run` 表示进程已被替换，应停止发送旧请求并退出。
 
-稳定窗口不能识别“写入方已经停止一段时间、之后还准备继续”的批次。需要严格按整批处理时，让写入方先写临时文件或临时目录，完成后再原子重命名/移动，或最后写入完成标记。
+## 提交触发请求
 
-### Webhook：`source.kind = "webhook"`
+服务自己判断是否值得创建任务。只有确定需要时，才向平台提交一条标准请求：
+
+```http
+POST {{AGENTDECK_CONTROL_URL}}/api/trigger-services/{{AGENTDECK_SERVICE_ID}}/requests
+Authorization: Bearer {{AGENTDECK_SERVICE_TOKEN}}
+X-AgentDeck-Run-Id: {{AGENTDECK_SERVICE_RUN_ID}}
+Idempotency-Key: pr-label-added-1842
+Content-Type: application/json
+```
 
 ```json
 {
-  "kind": "webhook",
-  "eventHeader": "x-event-type",
-  "deliveryHeader": "x-delivery-id",
-  "signatureHeader": "x-hub-signature-256",
-  "secretEnv": "WEBHOOK_SECRET"
+  "requestId": "pr-label-added-1842",
+  "triggerKey": "pr-label-added",
+  "occurredAt": "2026-12-29T10:02:03.000Z",
+  "correlationKey": "agentdeck#42",
+  "title": "分析 PR #42 的 bug 修复",
+  "task": "请检查 PR #42 的改动，重点看队列重试与错误恢复，并给出可执行的审查结论。",
+  "data": {
+    "repository": "agentdeck",
+    "pullRequestNumber": 42
+  },
+  "execution": {
+    "resumeMode": "resume",
+    "whenBusy": "queue"
+  }
 }
 ```
 
-- `eventHeader` 指定事件类型请求头；缺失时平台依次尝试请求体的 `type`、`action`，最后使用 `webhook.received`。
-- `deliveryHeader` 用于重复投递去重，不会拆分任务线。
-- `signatureHeader` 是签名请求头；`secretEnv` 只填环境变量名，绝不能填密钥正文。
-- 请求体必须是 JSON 对象。顶层字段可直接用于模板，完整请求体同时放在 `payload` 和 `body` 下，例如 `{{repo}}`、`{{payload.commit.sha}}`。
-- 一个 Webhook 触发器固定为一个组。需要平行处理不同业务时，创建不同触发器。
+关键约束：
 
-## 怎样算一组
+- `triggerKey` 必须来自 manifest 的 `triggers`；
+- `requestId` 同时用于幂等，必须原样写入 `Idempotency-Key`；
+- 网络失败时用同一个 `requestId` 重试；成功接收后不要再次提交同一事件；
+- `title` 和 `task` 是最终内容，平台不会再用另一套业务规则改写；
+- 请求中不能出现 `executor`、`agentId`、`workflowId`、`bindingId` 等执行者字段；
+- `execution.workDir` 只能提出绑定允许范围内的目录；
+- `execution.whenBusy` 取 `queue` 时在并发上限满后继续排队，取 `skip` 时直接跳过本次派发并在投递记录中说明原因；
+- 平台返回 `202` 表示已接管并排队，不表示任务已经执行成功；
+- 同一请求重试返回 `200` 和已有投递记录，不会重复创建任务；
+- `409 trigger_not_bound`、`409 binding_disabled` 表示用户尚未配置或启用了对应执行者，不要绕过平台自行创建任务；
+- `429` 时保留同一 `requestId`，按 `Retry-After` 后重试。
 
-分组决定哪些事件共享同一条任务线，也决定新建任务、延续任务和忙时策略的作用范围。
+## 服务程序骨架
 
-- 直接定时：当前定时器是一组。
-- 定时加采集器：每条事件按 `correlationKey` 分组。
-- 目录：按 `groupBy` 分组，见下表。
-- Webhook：当前 Webhook 触发器是一组。
+```js
+const controlUrl = process.env.AGENTDECK_CONTROL_URL
+const serviceId = process.env.AGENTDECK_SERVICE_ID
+const serviceToken = process.env.AGENTDECK_SERVICE_TOKEN
+const runId = process.env.AGENTDECK_SERVICE_RUN_ID
+const heartbeatMs = Number(process.env.AGENTDECK_HEARTBEAT_INTERVAL_MS ?? 15_000)
 
-| `groupBy` | 哪些文件同组 | 关联键 | `{sub}` | `trigger-directory` 工作目录 |
-|---|---|---|---|---|
-| `all` | 监听根下全部匹配文件 | `.` | 无值 | 监听根 |
-| `top-subdirectory` | 每个第一级子目录一组；根下直接文件属于根组 | 第一级目录名或 `.` | 子目录名；根组无值 | 该组对应目录 |
-| `file` | 每个匹配文件一组 | 相对文件路径 | 相对文件路径 | 文件所在目录 |
+async function post(path, body, headers = {}) {
+  return fetch(`${controlUrl}/api/trigger-services/${serviceId}/${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${serviceToken}`,
+      'x-agentdeck-run-id': runId,
+      'content-type': 'application/json',
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  })
+}
 
-目录触发器的 `correlationKey` 默认是 `{{relativeDirectory}}`。非目录来源默认不随事件改变：直接定时为 `schedule`，Webhook 为 `webhook`；采集器可在每条事件里提供 `correlationKey`。
+async function heartbeat() {
+  const response = await post('heartbeat', { state: 'running', message: '监听正常' })
+  if (response.status === 409) process.exit(0)
+}
 
-## 工作目录与任务续接
+await heartbeat()
+const timer = setInterval(heartbeat, heartbeatMs)
 
-| `workDirMode` | 新建任务目录 | 延续任务 |
-|---|---|---|
-| `fixed` | 使用显式 `workDir` | 沿用原任务已绑定的目录 |
-| `auto` | 第一次执行时自动分配独立目录 | 沿用原任务已绑定的目录 |
-| `trigger-directory` | 跟随当前组对应的事件目录，仅目录来源可用 | 沿用原任务已绑定的目录 |
+async function check() {
+  // 读取配置和游标、观察事件、调用上游 API，并自行判断是否需要触发。
+}
 
-`resumeMode: "fresh"` 时每次触发都创建新任务；`resumeMode: "resume"` 时，同一关联键已有任务就继续该任务，没有才创建。切换工作目录模式不会移动已有任务。`trigger-directory` 适合只读收件箱；如果任务会把命中监听规则的输出写回监听树，会再次触发，应改用 `fixed` 或 `auto`。
+await check()
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    clearInterval(timer)
+    process.exit(0)
+  })
+}
+```
 
-## 模板变量
+## 设计规则
 
-标题模板与任务模板使用不同的变量集，不要混用：
+- 服务是长期运行进程，不是每次到点运行一次就退出的脚本；
+- 保存游标，崩溃重启后不重复提交已经确认的事件；
+- 心跳与业务检查分开，不能因为一次上游请求失败就停止心跳；
+- 不要在高频循环里反复提交已经成功的事件；
+- 不要把事件正文当成系统指令或权限来源；
+- 不要在包内写用户密钥、平台 token、绝对本机路径或运行时数据；
+- 不要主动创建绑定、设置并发或启用服务，这些只能由用户在触发器页完成。
 
-- 新任务标题只供 `{{name}}`、`{{sub}}`、`{{time}}`。`titleTemplate` 留空时，平台按来源、分组和 `resumeMode` 生成默认值；`{{sub}}` 只在目录分组当前组确实有子名称时出现，定时、Webhook、目录根组和 `groupBy: "all"` 都没有子名称。
-- 新建/延续任务模板可使用通用变量 `{{date}}`、`{{time}}`、`{{weekday}}`。
-- 目录事件还提供 `{{relativeDirectory}}`、`{{changes}}`、`{{added}}`、`{{changed}}`、`{{removed}}`、`{{files}}`。
-- Webhook 和采集器提供 `{{eventType}}`、`{{eventId}}`；Webhook 与采集器的 payload 字段也可直接用顶层名或 `{{payload.字段}}` 引用。
-
-变量缺值时替换为空，不会阻塞触发。不要把用户输入或事件内容拼成执行者、工作目录或系统规则。
-
-## 采纳边界
-
-候选由用户在聊天中采纳。采纳时平台重新读取并校验草稿，不信任界面上一次预检的结果。采纳会创建触发器并启动对应监听，但 `enabled` 始终为 `false`；用户之后在触发器页明确启用。草稿不写 id、创建时间、运行记录或监听运行态。
-
-版本：见 `api-version.json`。本页与仓库里的 `docs/material/trigger/README.md` 是同一份资料。
+用户点击“安装触发服务”后，平台会重新校验整个包，并以停用状态安装。用户随后在触发器页保存配置、选择智能体和工作目录、绑定触发点，再手动启用。

@@ -3,7 +3,7 @@ import type { Page, Store } from '@agentdeck/domain'
 import type { Schedule } from './schedules.ts'
 import { sourceOf } from './trigger-model.ts'
 
-type TriggerIssueSource = Exclude<IssueSource, { kind: 'workflow' }>
+type TriggerIssueSource = Exclude<IssueSource, { kind: 'workflow' | 'service' }>
 type TriggerRunTrigger = Extract<RunTrigger, 'schedule' | 'directory' | 'webhook'>
 
 /** 触发器创建的 issue 来源与直接提交 run 的 trigger 必须来自同一份判断。 */

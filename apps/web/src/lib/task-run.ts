@@ -12,6 +12,7 @@ const SOURCE_KEYS: Record<string, WebTextId | null> = {
   schedule: 'tasks.sourceSchedule',
   directory: 'tasks.sourceDirectory',
   webhook: 'tasks.sourceWebhook',
+  service: 'tasks.sourceService',
   workflow: 'tasks.sourceWorkflow',
   api: 'tasks.sourceApi',
   internal: 'tasks.sourceInternal',
@@ -23,6 +24,7 @@ const ISSUE_SOURCE_KEYS: Record<IssueSource['kind'], WebTextId> = {
   schedule: 'tasks.sourceSchedule',
   directory: 'tasks.sourceDirectory',
   webhook: 'tasks.sourceWebhook',
+  service: 'tasks.sourceService',
   workflow: 'tasks.sourceWorkflow',
 }
 

@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  parseTriggerConfigSchema,
+  parseTriggerServiceManifest,
+  parseTriggerServiceRequest,
+  triggerConfigDefaults,
+  validateTriggerConfig,
+} from './trigger-service-model.ts'
+import {
+  TriggerServiceStore,
+  TriggerServiceValidationError,
+} from './trigger-services-store.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
+
+const manifest = {
+  schemaVersion: 1,
+  id: 'config-test',
+  name: '配置测试服务',
+  version: '1.0.0',
+  description: '用于验证配置与安装规则。',
+  configSchema: 'config.schema.json',
+  permissions: { network: [], secrets: [], filesystem: 'service-data' },
+  triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。' }],
+}
+
+async function writePackage(
+  root: string,
+  options: { id?: string; version?: string; defaultEndpoint?: boolean } = {},
+): Promise<void> {
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, 'manifest.json'), JSON.stringify({
+    ...manifest,
+    id: options.id ?? manifest.id,
+    version: options.version ?? manifest.version,
+  }), 'utf8')
+  await writeFile(
+    join(root, 'config.schema.json'),
+    JSON.stringify({
+      type: 'object',
+      additionalProperties: false,
+      required: options.defaultEndpoint === true ? [] : ['endpoint'],
+      properties: {
+        endpoint: {
+          type: 'string',
+          minLength: 1,
+          title: '服务地址',
+          ...(options.defaultEndpoint === true ? { default: 'https://default.example' } : {}),
+        },
+        timeoutSeconds: { type: 'integer', minimum: 1, maximum: 60, default: 10 },
+      },
+    }),
+    'utf8',
+  )
+  await writeFile(join(root, 'src', 'index.mjs'), 'setInterval(() => {}, 1000)\n', 'utf8')
+}
+
+test('服务 manifest 与请求不允许携带执行者选择', () => {
+  assert.equal(parseTriggerServiceManifest(manifest).id, 'config-test')
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, executorId: 'agent-1' }),
+    /不支持字段：executorId/,
+  )
+
+  const parsed = parseTriggerServiceRequest({
+    requestId: 'req-1',
+    triggerKey: 'tick',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+  })
+  assert.equal(parsed.ok, true)
+  const rejected = parseTriggerServiceRequest({
+    requestId: 'req-2',
+    triggerKey: 'tick',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+    agentId: 'agent-1',
+  })
+  assert.equal(rejected.ok, false)
+  if (!rejected.ok) assert.match(rejected.error, /不能指定执行者/)
+})
+
+test('配置结构校验类型与范围，并能读取 schema 默认值', () => {
+  const schema = parseTriggerConfigSchema({
+    type: 'object',
+    required: ['endpoint'],
+    properties: {
+      endpoint: { type: 'string', minLength: 1 },
+      timeoutSeconds: { type: 'integer', minimum: 1, maximum: 60, default: 10 },
+    },
+  })
+  assert.deepEqual(triggerConfigDefaults(schema), { timeoutSeconds: 10 })
+  assert.deepEqual(validateTriggerConfig(schema, {}), ['$.endpoint 为必填项'])
+  assert.deepEqual(validateTriggerConfig(schema, { endpoint: 'ok', timeoutSeconds: 0 }), [
+    '$.timeoutSeconds 不能小于 1',
+  ])
+})
+
+test('服务可先安装为停用，启用前必须补全配置，配置可回滚到上一版', async () => {
+  const dataDir = await makeTempDir('trigger-service-store')
+  const packageDir = await makeTempDir('trigger-service-package')
+  try {
+    await writePackage(packageDir)
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    const installed = await store.installPackage(packageDir)
+    assert.equal(installed.installed, true)
+    assert.equal(installed.service.enabled, false)
+    assert.deepEqual(installed.service.config, { timeoutSeconds: 10 })
+
+    await assert.rejects(
+      store.patchService('config-test', { enabled: true }),
+      (error: unknown) =>
+        error instanceof TriggerServiceValidationError &&
+        error.message.includes('endpoint 为必填项'),
+    )
+
+    const first = await store.patchService('config-test', {
+      config: { endpoint: 'https://one.example', timeoutSeconds: 10 },
+    })
+    assert.equal(first.configRevision, 2)
+    assert.equal(first.rollbackConfig?.['endpoint'], undefined)
+
+    const second = await store.patchService('config-test', {
+      config: { endpoint: 'https://two.example', timeoutSeconds: 20 },
+    })
+    assert.equal(second.configRevision, 3)
+    assert.equal(second.rollbackConfig?.['endpoint'], 'https://one.example')
+
+    const rolledBack = await store.patchService('config-test', { rollback: true })
+    assert.equal(rolledBack.configRevision, 4)
+    assert.equal(rolledBack.config['endpoint'], 'https://one.example')
+    assert.equal(rolledBack.rollbackConfig?.['endpoint'], 'https://two.example')
+
+    const enabled = await store.patchService('config-test', { enabled: true })
+    assert.equal(enabled.enabled, true)
+  } finally {
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('全部开启会先校验全部服务，失败时不会留下半开启状态', async () => {
+  const dataDir = await makeTempDir('trigger-service-bulk-store')
+  const invalidPackage = await makeTempDir('trigger-service-bulk-invalid')
+  const validPackage = await makeTempDir('trigger-service-bulk-valid')
+  try {
+    await writePackage(invalidPackage)
+    await writePackage(validPackage, { id: 'config-valid', defaultEndpoint: true })
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    await store.installPackage(invalidPackage)
+    await store.installPackage(validPackage)
+
+    await assert.rejects(
+      store.setAllEnabled(true),
+      (error: unknown) =>
+        error instanceof TriggerServiceValidationError && error.message.includes('未开启任何服务'),
+    )
+    assert.deepEqual(store.list().map((service) => service.enabled), [false, false])
+
+    await store.patchService('config-test', {
+      config: { endpoint: 'https://ready.example', timeoutSeconds: 10 },
+    })
+    assert.deepEqual((await store.setAllEnabled(true)).map((service) => service.enabled), [true, true])
+    await store.removeService('config-valid')
+    assert.equal(store.get('config-valid'), null)
+  } finally {
+    await cleanup(dataDir)
+    await cleanup(invalidPackage)
+    await cleanup(validPackage)
+  }
+})
+
+test('重新安装同 id 服务包会更新代码并保留用户配置和启用状态', async () => {
+  const dataDir = await makeTempDir('trigger-service-update-store')
+  const packageDir = await makeTempDir('trigger-service-update-package')
+  try {
+    await writePackage(packageDir, { version: '1.0.0' })
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    await store.installPackage(packageDir)
+    await store.patchService('config-test', {
+      config: { endpoint: 'https://keep.example', timeoutSeconds: 10 },
+      enabled: true,
+    })
+
+    await writePackage(packageDir, { version: '2.0.0' })
+    const updated = await store.installPackage(packageDir, {}, { replace: true })
+    assert.equal(updated.updated, true)
+    assert.equal(updated.installed, false)
+    assert.equal(updated.service.manifest.version, '2.0.0')
+    assert.equal(updated.service.enabled, true)
+    assert.equal(updated.service.config['endpoint'], 'https://keep.example')
+  } finally {
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})

@@ -5,18 +5,46 @@ import { describe, test } from 'node:test'
 import { startDaemon } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
-async function writeTriggerDraft(
+async function writeServiceDraft(
   workDir: string,
   dir: string,
-  value: Record<string, unknown>,
+  options: { manifest?: Record<string, unknown>; entry?: boolean } = {},
 ): Promise<void> {
-  const base = join(workDir, 'trigger-draft', dir)
-  await mkdir(base, { recursive: true })
-  await writeFile(join(base, 'trigger.json'), JSON.stringify(value), 'utf8')
+  const root = join(workDir, 'trigger-draft', dir)
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(
+    join(root, 'manifest.json'),
+    JSON.stringify(options.manifest ?? {
+      schemaVersion: 1,
+      id: 'daily-check',
+      name: '每日巡检',
+      version: '1.0.0',
+      description: '每天检查需要处理的业务。',
+      configSchema: 'config.schema.json',
+      permissions: { network: ['example.com'], secrets: ['CHECK_TOKEN'], filesystem: 'service-data' },
+      triggers: [{ key: 'due', name: '到达检查时间', description: '每天提交一次检查。' }],
+    }),
+    'utf8',
+  )
+  await writeFile(
+    join(root, 'config.schema.json'),
+    JSON.stringify({
+      type: 'object',
+      additionalProperties: false,
+      required: ['endpoint'],
+      properties: {
+        endpoint: { type: 'string', title: '检查地址', default: 'https://example.com' },
+      },
+    }),
+    'utf8',
+  )
+  if (options.entry !== false) {
+    await writeFile(join(root, 'src', 'index.mjs'), '// service\n', 'utf8')
+  }
 }
 
-describe('平台管理者触发器候选：预检、采纳与停用', () => {
-  test('合法草稿可采纳为停用触发器，非平台管理者与非法草稿都不能入库', async () => {
+describe('平台管理者触发服务候选：预检与安装', () => {
+  test('合法服务包可安装为停用且未绑定执行者的服务，非平台管理者与坏包不能安装', async () => {
     const dataDir = await makeTempDir('trigger-adopt')
     const workRoot = await makeTempDir('trigger-adopt-work')
     const daemon = await startDaemon({
@@ -59,28 +87,18 @@ describe('平台管理者触发器候选：预检、采纳与停用', () => {
       const workDir = created.conversation.workDir
       assert.ok(workDir, '对话应当有工作目录')
 
-      await writeTriggerDraft(workDir, 'daily', {
-        name: '每日巡检',
-        enabled: true,
-        source: { kind: 'schedule', cron: '0 9 * * *' },
-        executorType: 'agent',
-        executorId: assistant.id,
-        titleTemplate: '{{name}} - {{time}}',
-      })
-
+      await writeServiceDraft(workDir, 'daily')
       const detail = (await (
         await fetch(`${daemon.url}/api/conversations/${conversationId}`)
       ).json()) as Record<string, unknown>
       assert.equal('triggerCandidates' in detail, false)
       const candidates = ((await (
         await fetch(`${daemon.url}/api/conversations/${conversationId}/trigger-candidates`)
-      ).json()) as {
-        candidates: Array<Record<string, unknown>>
-      }).candidates
+      ).json()) as { candidates: Array<Record<string, unknown>> }).candidates
       assert.equal(candidates.length, 1)
       assert.equal(candidates[0]?.['dir'], 'daily')
+      assert.equal(candidates[0]?.['id'], 'daily-check')
       assert.equal(candidates[0]?.['enabled'], false)
-      assert.equal(candidates[0]?.['sourceKind'], 'schedule')
       assert.equal('draft' in candidates[0]!, false, '候选视图不暴露内部草稿')
 
       const adopt = await fetch(
@@ -93,29 +111,38 @@ describe('平台管理者触发器候选：预检、采纳与停用', () => {
       )
       const adoptBody = await adopt.text()
       assert.equal(adopt.status, 201, adoptBody)
-      const adopted = JSON.parse(adoptBody) as {
-        schedule: {
+      const installed = JSON.parse(adoptBody) as {
+        service: {
           id: string
-          name: string
           enabled: boolean
-          sourceKind: string
-          workDirMode: string
-          titleTemplate: string | null
+          bindings: unknown[]
+          triggers: Array<{ key: string; bindingId: string | null }>
+          config: Record<string, unknown>
         }
       }
-      assert.equal(adopted.schedule.name, '每日巡检')
-      assert.equal(adopted.schedule.enabled, false, '草稿里的 enabled 必须被忽略')
-      assert.equal(adopted.schedule.sourceKind, 'schedule')
-      assert.equal(adopted.schedule.workDirMode, 'auto')
-      assert.equal(adopted.schedule.titleTemplate, '{{name}} - {{time}}')
+      assert.equal(installed.service.id, 'daily-check')
+      assert.equal(installed.service.enabled, false)
+      assert.deepEqual(installed.service.bindings, [])
+      assert.equal(installed.service.triggers[0]?.bindingId, null)
+      assert.equal(installed.service.config['endpoint'], 'https://example.com')
 
-      const listed = (await (await fetch(`${daemon.url}/api/triggers`)).json()) as {
-        items: Array<{ id: string; name: string; enabled: boolean }>
+      const listed = (await (await fetch(`${daemon.url}/api/trigger-services`)).json()) as {
+        services: Array<{ id: string; enabled: boolean }>
       }
-      const saved = listed.items.find((item) => item.id === adopted.schedule.id)
-      assert.ok(saved, '采纳后的触发器应出现在触发器列表')
-      assert.equal(saved.name, '每日巡检')
-      assert.equal(saved.enabled, false)
+      assert.equal(listed.services.find((service) => service.id === 'daily-check')?.enabled, false)
+
+      const updated = await fetch(
+        `${daemon.url}/api/conversations/${conversationId}/trigger-adopt`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ dir: 'daily' }),
+        },
+      )
+      const updatedBody = (await updated.json()) as { updated?: boolean; service?: { id: string } }
+      assert.equal(updated.status, 200)
+      assert.equal(updatedBody.updated, true)
+      assert.equal(updatedBody.service?.id, 'daily-check')
 
       const other = (await (
         await fetch(`${daemon.url}/api/conversations`, {
@@ -135,11 +162,18 @@ describe('平台管理者触发器候选：预检、采纳与停用', () => {
       assert.equal(denied.status, 400)
       assert.equal(((await denied.json()) as { code?: string }).code, 'trigger_adopt_not_manager')
 
-      await writeTriggerDraft(workDir, 'bad', {
-        name: '坏草稿',
-        source: { kind: 'webhook', secretEnv: 'super-secret-value' },
-        executorType: 'agent',
-        executorId: assistant.id,
+      await writeServiceDraft(workDir, 'bad', {
+        manifest: {
+          schemaVersion: 1,
+          id: 'bad',
+          name: '坏服务',
+          version: '1.0.0',
+          description: '不能指定执行者。',
+          configSchema: 'config.schema.json',
+          permissions: [],
+          triggers: [{ key: 'due', name: '到点', description: '触发。' }],
+          executorId: 'agent-1',
+        },
       })
       const invalid = await fetch(
         `${daemon.url}/api/conversations/${conversationId}/trigger-adopt`,
@@ -155,18 +189,12 @@ describe('平台管理者触发器候选：预检、采纳与停用', () => {
         problems?: Array<{ message: string }>
       }
       assert.equal(invalidBody.code, 'trigger_candidate_invalid')
-      assert.ok(
-        invalidBody.problems?.some((problem) => problem.message.includes('只能写环境变量名')),
-      )
+      assert.ok(invalidBody.problems?.some((problem) => problem.message.includes('不支持字段')))
 
-      const afterInvalid = (await (await fetch(`${daemon.url}/api/triggers`)).json()) as {
-        items: Array<{ name: string }>
+      const afterInvalid = (await (await fetch(`${daemon.url}/api/trigger-services`)).json()) as {
+        services: Array<{ id: string }>
       }
-      assert.equal(
-        afterInvalid.items.filter((item) => item.name === '坏草稿').length,
-        0,
-        '非法草稿不能留下半条记录',
-      )
+      assert.equal(afterInvalid.services.some((service) => service.id === 'bad'), false)
     } finally {
       await daemon.close()
       await cleanup(dataDir)

@@ -1,44 +1,71 @@
 import assert from 'node:assert/strict'
-import { stat } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import {
+  AsyncQueue,
+  type AgentBackend,
+  type AgentMessage,
+  type AgentSession,
+  type ExecOptions,
+} from '@agentdeck/agent-core'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import {
-  DEV_DEFAULT_DIRECTORY_TASK,
-  DEV_DEFAULT_DIRECTORY_TRIGGER_ID,
-  DEV_DEFAULT_DIRECTORY_TRIGGER_NAME,
-  DEV_DEFAULT_WEBHOOK_TASK,
-  DEV_DEFAULT_WEBHOOK_TRIGGER_ID,
-  DEV_DEFAULT_WEBHOOK_TRIGGER_NAME,
+  DEV_DIRECTORY_SERVICE_ID,
+  DEV_TIMER_SERVICE_ID,
   devDefaultDirectoryRoot,
-} from './dev-default-triggers.ts'
-import { stubRuntimeBackend } from './testing/stub-runtime.ts'
+} from './dev-default-trigger-services.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
-interface TriggerView {
+interface ServiceView {
   id: string
-  name: string
   enabled: boolean
-  sourceKind: string
-  source: Record<string, unknown>
-  executorType: string
-  executorId: string
-  taskText: string
-  titleTemplate: string | null
-  workDirMode: string
-  createdAt: number
-  webhookUrl: string | null
+  manifest: { name: string; triggers: Array<{ key: string; name: string }> }
+  bindings: Array<{ id: string; agentId: string; workDir: string; maxConcurrent: number }>
+  triggers: Array<{ key: string; enabled: boolean; bindingId: string | null }>
+  config: Record<string, unknown>
+  runtime: { state: string; runId: string | null; lastHeartbeatAt: number | null }
+  deliveries?: Array<{ state: string; issueId: string | null; runId: string | null; requestId?: string }>
 }
 
-async function startTestDaemon(
-  dataDir: string,
-  profile?: string,
-): Promise<DaemonHandle> {
+function fakeBackend(): AgentBackend {
+  return {
+    key: 'claude',
+    protocol: 'stream-json',
+    rejectDetectable: true,
+    async probe() {
+      return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
+    },
+    async execute(_opts: ExecOptions): Promise<AgentSession> {
+      const queue = new AsyncQueue<AgentMessage>()
+      queue.push({ type: 'text', content: '已收到。' })
+      queue.close()
+      return {
+        messages: queue,
+        result: Promise.resolve({
+          status: 'completed',
+          output: '已收到。',
+          durationMs: 1,
+          sessionId: `service-${String(Date.now())}`,
+          usage: { inputTokens: 1, outputTokens: 1, costUsdMicros: 0, costSource: 'provider' },
+          exitCode: 0,
+        }),
+        async cancel() {
+          queue.close()
+        },
+        lastActivityAt: () => Date.now(),
+      }
+    },
+  } as never
+}
+
+async function startTestDaemon(dataDir: string, profile?: string): Promise<DaemonHandle> {
   return startDaemon({
     dataDir,
     ...(profile === undefined ? {} : { profile }),
     port: 0,
     fsync: false,
-    backend: stubRuntimeBackend('claude'),
+    backend: fakeBackend(),
     onWarn: () => {},
     onInfo: () => {},
   })
@@ -48,164 +75,193 @@ async function request(
   daemon: DaemonHandle,
   path: string,
   init?: RequestInit,
-): Promise<{ status: number; body: unknown }> {
+): Promise<{ status: number; body: any }> {
   const response = await fetch(`${daemon.url}${path}`, init)
   return { status: response.status, body: await response.json().catch(() => null) }
 }
 
-async function listTriggers(daemon: DaemonHandle): Promise<TriggerView[]> {
-  const response = await request(daemon, '/api/triggers')
+async function listServices(daemon: DaemonHandle): Promise<ServiceView[]> {
+  const response = await request(daemon, '/api/trigger-services')
   assert.equal(response.status, 200)
-  return (response.body as { items: TriggerView[] }).items
+  return response.body.services as ServiceView[]
 }
 
-function triggerById(triggers: readonly TriggerView[], id: string): TriggerView {
-  const trigger = triggers.find((item) => item.id === id)
-  assert.ok(trigger, `缺少默认触发器 ${id}`)
-  return trigger
+async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 8_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await read()
+    if (value !== null) return value
+    if (Date.now() > deadline) throw new Error('等待条件超时')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
 }
 
-test('dev 启动安装目录和 Webhook 默认触发器，不安装定时默认项', async () => {
-  const dataDir = await makeTempDir('dev-default-triggers')
+test('dev 启动安装定时器与目录监控两个程序触发服务，并替换旧测试触发器', async () => {
+  const dataDir = await makeTempDir('dev-default-trigger-services')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
     const agents = await request(daemon, '/api/agents')
     assert.equal(agents.status, 200)
-    const defaultAgentId = (agents.body as { defaultAgentId: string }).defaultAgentId
-    const installed = await listTriggers(daemon)
-    assert.equal(installed.length, 2)
-    assert.equal(installed.some((item) => item.sourceKind === 'schedule'), false)
-
-    const directory = triggerById(installed, DEV_DEFAULT_DIRECTORY_TRIGGER_ID)
-    assert.equal(directory.name, DEV_DEFAULT_DIRECTORY_TRIGGER_NAME)
+    const defaultAgentId = agents.body.defaultAgentId as string
+    const services = await listServices(daemon)
+    assert.deepEqual(services.map((item) => item.id).sort(), [DEV_DIRECTORY_SERVICE_ID, DEV_TIMER_SERVICE_ID])
+    const timer = services.find((item) => item.id === DEV_TIMER_SERVICE_ID)!
+    const directory = services.find((item) => item.id === DEV_DIRECTORY_SERVICE_ID)!
+    assert.equal(timer.enabled, true)
     assert.equal(directory.enabled, true)
-    assert.equal(directory.sourceKind, 'directory')
-    assert.equal(directory.executorType, 'agent')
-    assert.equal(directory.executorId, defaultAgentId)
-    assert.equal(directory.taskText, DEV_DEFAULT_DIRECTORY_TASK)
-    assert.equal(directory.titleTemplate, null)
-    assert.equal(directory.workDirMode, 'trigger-directory')
-    assert.equal(directory.source['root'], devDefaultDirectoryRoot(dataDir))
-    assert.deepEqual(directory.source['include'], [])
-    assert.deepEqual(directory.source['actions'], ['added', 'changed', 'removed'])
-    assert.equal(directory.source['groupBy'], 'top-subdirectory')
-    assert.equal(directory.source['settleMs'], 30_000)
-    assert.equal((await stat(devDefaultDirectoryRoot(dataDir))).isDirectory(), true)
+    assert.deepEqual(timer.manifest.triggers.map((item) => item.key), ['tick'])
+    assert.deepEqual(directory.manifest.triggers.map((item) => item.key), ['files-changed'])
+    assert.equal(timer.bindings[0]?.agentId, defaultAgentId)
+    assert.equal(directory.bindings[0]?.agentId, defaultAgentId)
+    assert.equal(directory.config['directory'], devDefaultDirectoryRoot(dataDir))
+    assert.equal((await request(daemon, '/api/triggers')).body.items.length, 0)
 
-    const webhook = triggerById(installed, DEV_DEFAULT_WEBHOOK_TRIGGER_ID)
-    assert.equal(webhook.name, DEV_DEFAULT_WEBHOOK_TRIGGER_NAME)
-    assert.equal(webhook.enabled, true)
-    assert.equal(webhook.sourceKind, 'webhook')
-    assert.equal(webhook.executorType, 'agent')
-    assert.equal(webhook.executorId, defaultAgentId)
-    assert.equal(webhook.taskText, DEV_DEFAULT_WEBHOOK_TASK)
-    assert.equal(webhook.titleTemplate, null)
-    assert.equal(webhook.workDirMode, 'auto')
-    assert.equal(webhook.source['eventHeader'], 'x-event-type')
-    assert.equal(webhook.source['deliveryHeader'], 'x-delivery-id')
-    assert.equal(webhook.source['signatureHeader'], 'x-hub-signature-256')
-    assert.equal(webhook.source['secretEnv'], null)
-    assert.equal(webhook.webhookUrl, `/api/webhooks/${DEV_DEFAULT_WEBHOOK_TRIGGER_ID}`)
+    const running = await waitFor(async () => {
+      const current = await listServices(daemon!)
+      return current.every((item) => item.runtime.state === 'running' && item.runtime.lastHeartbeatAt !== null)
+        ? current
+        : null
+    })
+    assert.equal(new Set(running.map((item) => item.runtime.runId)).size, 2)
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
   }
 })
 
-test('dev 默认触发器保留修改，已有记录不会被重启覆盖', async () => {
-  const dataDir = await makeTempDir('dev-default-trigger-modify')
+test('非 dev 频道不自动安装测试触发服务', async () => {
+  const dataDir = await makeTempDir('non-dev-trigger-services')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startTestDaemon(dataDir)
+    assert.deepEqual(await listServices(daemon), [])
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
+test('触发服务整体开关可以一次暂停并恢复全部服务', async () => {
+  const dataDir = await makeTempDir('bulk-trigger-services')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
-    const installed = await listTriggers(daemon)
-    const directoryCreatedAt = triggerById(installed, DEV_DEFAULT_DIRECTORY_TRIGGER_ID).createdAt
-    const webhookCreatedAt = triggerById(installed, DEV_DEFAULT_WEBHOOK_TRIGGER_ID).createdAt
+    await waitFor(async () => {
+      const current = await listServices(daemon!)
+      return current.every((item) => item.runtime.state === 'running' && item.runtime.lastHeartbeatAt !== null)
+        ? current
+        : null
+    })
 
-    await daemon.close()
-    daemon = await startTestDaemon(dataDir, 'dev')
-    let kept = await listTriggers(daemon)
-    assert.equal(kept.length, 2)
-    assert.equal(
-      triggerById(kept, DEV_DEFAULT_DIRECTORY_TRIGGER_ID).createdAt,
-      directoryCreatedAt,
-      '已存在的默认触发器不能重复写入',
-    )
-    assert.equal(
-      triggerById(kept, DEV_DEFAULT_WEBHOOK_TRIGGER_ID).createdAt,
-      webhookCreatedAt,
-      '已存在的默认触发器不能重复写入',
-    )
-
-    const renamed = await request(daemon, `/api/triggers/${DEV_DEFAULT_DIRECTORY_TRIGGER_ID}`, {
+    const paused = await request(daemon, '/api/trigger-services', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '我改过的目录触发器' }),
+      body: JSON.stringify({ enabled: false }),
     })
-    assert.equal(renamed.status, 200)
-    await daemon.close()
+    assert.equal(paused.status, 200)
+    assert.ok((paused.body.services as ServiceView[]).every((item) => item.enabled === false && item.runtime.state === 'stopped'))
 
-    daemon = await startTestDaemon(dataDir, 'dev')
-    kept = await listTriggers(daemon)
-    assert.equal(kept.length, 2)
-    assert.equal(
-      triggerById(kept, DEV_DEFAULT_DIRECTORY_TRIGGER_ID).name,
-      '我改过的目录触发器',
-    )
+    const resumed = await request(daemon, '/api/trigger-services', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
+    assert.equal(resumed.status, 200)
+    assert.ok((resumed.body.services as ServiceView[]).every((item) => item.enabled === true))
+    await waitFor(async () => {
+      const current = await listServices(daemon!)
+      return current.every((item) => item.runtime.state === 'running' && item.runtime.lastHeartbeatAt !== null)
+        ? current
+        : null
+    })
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
   }
 })
 
-test('单个默认触发器删除后当次不补装，dev 重启只补回缺失的那一条', async () => {
-  const dataDir = await makeTempDir('dev-default-trigger-delete')
+test('触发服务卸载后会停止进程并从列表移除', async () => {
+  const dataDir = await makeTempDir('uninstall-trigger-service')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
-    const originalDirectory = triggerById(
-      await listTriggers(daemon),
-      DEV_DEFAULT_DIRECTORY_TRIGGER_ID,
-    )
-    const removed = await request(daemon, `/api/triggers/${DEV_DEFAULT_WEBHOOK_TRIGGER_ID}`, {
+    await waitFor(async () => {
+      const current = await listServices(daemon!)
+      return current.every((item) => item.runtime.state === 'running') ? current : null
+    })
+    const removed = await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`, {
       method: 'DELETE',
     })
-    assert.equal(removed.status, 200)
-    assert.equal(
-      (await listTriggers(daemon)).some((item) => item.id === DEV_DEFAULT_WEBHOOK_TRIGGER_ID),
-      false,
-    )
-    await daemon.close()
-
-    daemon = await startTestDaemon(dataDir, 'dev')
-    const reinstalled = await listTriggers(daemon)
-    assert.equal(reinstalled.length, 2)
-    assert.equal(
-      triggerById(reinstalled, DEV_DEFAULT_WEBHOOK_TRIGGER_ID).name,
-      DEV_DEFAULT_WEBHOOK_TRIGGER_NAME,
-    )
-    assert.equal(
-      triggerById(reinstalled, DEV_DEFAULT_DIRECTORY_TRIGGER_ID).createdAt,
-      originalDirectory.createdAt,
-    )
+    assert.equal(removed.status, 204)
+    const remaining = await listServices(daemon)
+    assert.equal(remaining.some((item) => item.id === DEV_TIMER_SERVICE_ID), false)
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
   }
 })
 
-test('default 与其他频道不安装开发版默认触发器', async () => {
-  for (const profile of [undefined, 'custom'] as const) {
-    const dataDir = await makeTempDir('non-dev-default-trigger')
-    let daemon: DaemonHandle | null = null
-    try {
-      daemon = await startTestDaemon(dataDir, profile)
-      const triggers = await listTriggers(daemon)
-      assert.equal(triggers.some((item) => item.id === DEV_DEFAULT_DIRECTORY_TRIGGER_ID), false)
-      assert.equal(triggers.some((item) => item.id === DEV_DEFAULT_WEBHOOK_TRIGGER_ID), false)
-    } finally {
-      await daemon?.close()
-      await cleanup(dataDir)
-    }
+test('模拟触发通过绑定补全执行者并进入任务页，投递保留关联', async () => {
+  const dataDir = await makeTempDir('simulate-trigger-service')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startTestDaemon(dataDir, 'dev')
+    const simulated = await request(
+      daemon,
+      `/api/trigger-services/${DEV_TIMER_SERVICE_ID}/simulate/tick`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: '模拟定时任务', task: '请确认模拟服务已触发。' }),
+      },
+    )
+    assert.equal(simulated.status, 202)
+    assert.equal(simulated.body.state, 'accepted')
+    assert.ok(simulated.body.issueId)
+    assert.ok(simulated.body.runId)
+    const detail = await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`)
+    assert.equal(detail.status, 200)
+    const delivery = (detail.body.deliveries as ServiceView['deliveries'])?.[0]
+    assert.equal(delivery?.state, 'accepted')
+    assert.equal(delivery?.issueId, simulated.body.issueId)
+    const issues = await request(daemon, '/api/issues')
+    assert.equal(issues.status, 200)
+    const issue = (issues.body.items as Array<{ id: string; source: unknown }>).find(
+      (item) => item.id === simulated.body.issueId,
+    )
+    assert.deepEqual(issue?.source, {
+      kind: 'service',
+      serviceId: DEV_TIMER_SERVICE_ID,
+      serviceName: '开发版定时测试',
+      triggerKey: 'tick',
+    })
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
+test('目录监控服务真的观察文件变化并产生已接受投递', async () => {
+  const dataDir = await makeTempDir('directory-trigger-service')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startTestDaemon(dataDir, 'dev')
+    await waitFor(async () => {
+      const service = (await listServices(daemon!)).find((item) => item.id === DEV_DIRECTORY_SERVICE_ID)
+      return service?.runtime.state === 'running' ? service : null
+    })
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    await writeFile(join(devDefaultDirectoryRoot(dataDir), 'trigger-me.txt'), 'hello')
+    const delivery = await waitFor(async () => {
+      const detail = await request(daemon!, `/api/trigger-services/${DEV_DIRECTORY_SERVICE_ID}`)
+      const found = (detail.body.deliveries as Array<{ state: string; requestId: string; issueId: string | null }>)
+        ?.find((item) => item.state === 'accepted' && item.issueId !== null)
+      return found ?? null
+    }, 12_000)
+    assert.match(delivery.requestId, /^directory-/)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
   }
 })

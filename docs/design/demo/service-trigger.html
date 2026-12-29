@@ -1,0 +1,2803 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>服务触发器 · 交互 Demo</title>
+    <style>
+      :root {
+        --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+        --bg: #edf1f6;
+        --chrome: #f8f9fb;
+        --surface: #ffffff;
+        --surface-2: #f2f5f8;
+        --surface-hover: #e8eef6;
+        --line: #d9dfe7;
+        --line-strong: #c0c9d6;
+        --text: #1c2430;
+        --text-dim: #566273;
+        --text-faint: #7e8999;
+        --accent: #2c63bd;
+        --accent-strong: #22539f;
+        --accent-soft: color-mix(in srgb, var(--accent) 10%, white);
+        --good: #157457;
+        --good-soft: color-mix(in srgb, var(--good) 10%, white);
+        --warn: #97610d;
+        --warn-soft: color-mix(in srgb, var(--warn) 11%, white);
+        --bad: #b83c3c;
+        --bad-soft: color-mix(in srgb, var(--bad) 9%, white);
+        --purple: #6652b0;
+        --purple-soft: color-mix(in srgb, var(--purple) 10%, white);
+        --shadow-1: 0 1px 2px rgba(20, 31, 48, 0.07);
+        --shadow-2: 0 18px 52px rgba(20, 31, 48, 0.2);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 1180px;
+        margin: 0;
+        color: var(--text);
+        background: var(--bg);
+        font-family: var(--font);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      button,
+      input,
+      select,
+      textarea {
+        color: inherit;
+        font: inherit;
+      }
+
+      button,
+      select,
+      input[type='checkbox'] {
+        cursor: pointer;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--accent) 70%, white);
+        outline-offset: 1px;
+      }
+
+      .app {
+        display: grid;
+        grid-template-columns: 202px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        padding: 17px 12px 14px;
+        border-right: 1px solid var(--line);
+        background: var(--chrome);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 3px 8px 18px;
+        font-weight: 750;
+        letter-spacing: -0.01em;
+      }
+
+      .brand-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 29px;
+        height: 29px;
+        border-radius: 8px;
+        color: white;
+        background: linear-gradient(145deg, #4276cc, #22539f);
+        box-shadow: 0 3px 9px rgba(34, 83, 159, 0.25);
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .nav-group-label {
+        margin: 9px 9px 5px;
+        color: var(--text-faint);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+      }
+
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 7px 9px;
+        border: 0;
+        border-radius: 7px;
+        color: var(--text-dim);
+        background: transparent;
+        text-align: left;
+        font-size: 13px;
+        font-weight: 560;
+      }
+
+      .nav-item + .nav-item {
+        margin-top: 1px;
+      }
+
+      .nav-item:hover {
+        color: var(--text);
+        background: var(--surface-hover);
+      }
+
+      .nav-item.active {
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+        font-weight: 700;
+      }
+
+      .nav-icon {
+        display: inline-flex;
+        width: 17px;
+        justify-content: center;
+        color: inherit;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 800;
+      }
+
+      .side-spacer {
+        flex: 1;
+      }
+
+      .daemon-card {
+        padding: 9px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.68);
+      }
+
+      .daemon-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--text-dim);
+        font-size: 11px;
+        font-weight: 650;
+      }
+
+      .status-dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--text-faint);
+        flex: 0 0 auto;
+      }
+
+      .status-dot.good {
+        background: var(--good);
+        box-shadow: 0 0 0 3px var(--good-soft);
+      }
+
+      .status-dot.warn {
+        background: var(--warn);
+        box-shadow: 0 0 0 3px var(--warn-soft);
+      }
+
+      .status-dot.bad {
+        background: var(--bad);
+        box-shadow: 0 0 0 3px var(--bad-soft);
+      }
+
+      .daemon-card small {
+        display: block;
+        margin-top: 3px;
+        color: var(--text-faint);
+        font-size: 9px;
+      }
+
+      .main {
+        min-width: 0;
+        padding: 22px 27px 38px;
+        background:
+          radial-gradient(circle at 100% 0%, #dfe9f7 0, transparent 34rem),
+          var(--bg);
+      }
+
+      .page-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 14px;
+      }
+
+      .eyebrow {
+        margin-bottom: 4px;
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 750;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 0 0 4px;
+        font-size: 23px;
+        line-height: 1.25;
+      }
+
+      .lede {
+        max-width: 800px;
+        margin: 0;
+        color: var(--text-dim);
+        font-size: 13px;
+      }
+
+      .demo-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border: 1px solid color-mix(in srgb, var(--purple) 24%, var(--line));
+        border-radius: 999px;
+        color: var(--purple);
+        background: var(--purple-soft);
+        font-size: 11px;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+
+      .flow {
+        display: grid;
+        grid-template-columns: auto 20px auto 20px auto 20px auto minmax(0, 1fr);
+        align-items: center;
+        gap: 7px;
+        margin-bottom: 14px;
+        padding: 10px 13px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.72);
+        box-shadow: var(--shadow-1);
+      }
+
+      .flow-step {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--text-dim);
+        background: var(--surface);
+        font-size: 11px;
+        font-weight: 620;
+        white-space: nowrap;
+      }
+
+      .flow-step.done {
+        border-color: color-mix(in srgb, var(--good) 25%, var(--line));
+        color: var(--good);
+        background: var(--good-soft);
+      }
+
+      .flow-step.active {
+        border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+      }
+
+      .flow-arrow {
+        color: var(--text-faint);
+        text-align: center;
+        font-size: 11px;
+      }
+
+      .flow-note {
+        overflow: hidden;
+        padding-left: 10px;
+        border-left: 1px solid var(--line);
+        color: var(--text-faint);
+        font-size: 11px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .flow-note strong {
+        color: var(--text-dim);
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: 274px minmax(0, 1fr);
+        gap: 14px;
+        align-items: start;
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--surface);
+        box-shadow: var(--shadow-1);
+      }
+
+      .service-column {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .column-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 11px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .column-head h2 {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 720;
+        letter-spacing: 0.01em;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 30px;
+        padding: 5px 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 7px;
+        color: var(--text-dim);
+        background: var(--surface);
+        font-size: 12px;
+        font-weight: 620;
+        transition: 120ms ease;
+      }
+
+      .btn:hover:not(:disabled) {
+        color: var(--text);
+        border-color: #aeb9c8;
+        background: var(--surface-2);
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.48;
+      }
+
+      .btn-primary {
+        border-color: var(--accent);
+        color: white;
+        background: var(--accent);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        color: white;
+        border-color: var(--accent-strong);
+        background: var(--accent-strong);
+      }
+
+      .btn-soft {
+        border-color: transparent;
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+      }
+
+      .btn-soft:hover:not(:disabled) {
+        color: var(--accent-strong);
+        border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+        background: color-mix(in srgb, var(--accent) 14%, white);
+      }
+
+      .btn-small {
+        min-height: 26px;
+        padding: 3px 8px;
+        font-size: 11px;
+      }
+
+      .candidate-card {
+        margin: 9px;
+        padding: 10px;
+        border: 1px solid color-mix(in srgb, var(--purple) 22%, var(--line));
+        border-radius: 8px;
+        background: linear-gradient(145deg, color-mix(in srgb, var(--purple) 7%, white), white 75%);
+      }
+
+      .candidate-kicker {
+        color: var(--purple);
+        font-size: 10px;
+        font-weight: 750;
+        letter-spacing: 0.05em;
+      }
+
+      .candidate-title {
+        margin: 3px 0 2px;
+        font-size: 13px;
+        font-weight: 720;
+      }
+
+      .candidate-copy {
+        margin: 0 0 8px;
+        color: var(--text-dim);
+        font-size: 11px;
+        line-height: 1.45;
+      }
+
+      .service-list {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 7px;
+      }
+
+      .service-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        width: 100%;
+        padding: 8px 9px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        text-align: left;
+        background: transparent;
+      }
+
+      .service-item:hover {
+        background: var(--surface-2);
+      }
+
+      .service-item.active {
+        border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+        background: var(--accent-soft);
+      }
+
+      .service-glyph {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 29px;
+        height: 29px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--accent-strong);
+        background: white;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 800;
+        flex: 0 0 auto;
+      }
+
+      .service-item.active .service-glyph {
+        border-color: color-mix(in srgb, var(--accent) 25%, var(--line));
+      }
+
+      .service-item-body {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .service-item-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 690;
+      }
+
+      .service-item-sub {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 2px;
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .side-note {
+        padding: 10px 11px 12px;
+        color: var(--text-faint);
+        font-size: 10px;
+        line-height: 1.5;
+      }
+
+      .detail-column {
+        min-width: 0;
+      }
+
+      .hero {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 15px 17px 14px;
+      }
+
+      .hero-main {
+        display: flex;
+        min-width: 0;
+        gap: 12px;
+      }
+
+      .hero-glyph {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 38px;
+        height: 38px;
+        border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+        border-radius: 10px;
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 800;
+        flex: 0 0 auto;
+      }
+
+      .hero h2 {
+        margin: 0 0 2px;
+        font-size: 17px;
+        line-height: 1.3;
+      }
+
+      .hero-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        color: var(--text-faint);
+        font-size: 11px;
+      }
+
+      .hero-description {
+        margin: 7px 0 0;
+        color: var(--text-dim);
+        font-size: 12px;
+      }
+
+      .hero-actions {
+        display: flex;
+        flex: 0 0 auto;
+        gap: 7px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 7px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        color: var(--text-dim);
+        background: var(--surface-2);
+        font-size: 10px;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+
+      .badge.good {
+        border-color: color-mix(in srgb, var(--good) 22%, var(--line));
+        color: var(--good);
+        background: var(--good-soft);
+      }
+
+      .badge.warn {
+        border-color: color-mix(in srgb, var(--warn) 22%, var(--line));
+        color: var(--warn);
+        background: var(--warn-soft);
+      }
+
+      .badge.bad {
+        border-color: color-mix(in srgb, var(--bad) 22%, var(--line));
+        color: var(--bad);
+        background: var(--bad-soft);
+      }
+
+      .badge.accent {
+        border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+      }
+
+      .stat-row {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 1px solid var(--line);
+        background: color-mix(in srgb, var(--surface-2) 50%, white);
+      }
+
+      .stat {
+        padding: 10px 14px;
+        border-right: 1px solid var(--line);
+      }
+
+      .stat:last-child {
+        border-right: 0;
+      }
+
+      .stat-label {
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .stat-value {
+        margin-top: 2px;
+        font-size: 13px;
+        font-weight: 680;
+      }
+
+      .tabs {
+        display: flex;
+        gap: 2px;
+        margin-top: 12px;
+        padding: 0 7px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .tab {
+        padding: 9px 11px 8px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        color: var(--text-dim);
+        background: transparent;
+        font-size: 12px;
+        font-weight: 620;
+      }
+
+      .tab:hover {
+        color: var(--text);
+      }
+
+      .tab.active {
+        color: var(--accent-strong);
+        border-bottom-color: var(--accent);
+        font-weight: 720;
+      }
+
+      .tab-count {
+        margin-left: 5px;
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .panel {
+        padding: 15px 17px 17px;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 12px;
+      }
+
+      .section-head h3 {
+        margin: 0 0 2px;
+        font-size: 13px;
+        font-weight: 720;
+      }
+
+      .section-head p {
+        margin: 0;
+        color: var(--text-faint);
+        font-size: 11px;
+      }
+
+      .checklist {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        margin-bottom: 14px;
+        padding: 9px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface-2);
+      }
+
+      .check {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+
+      .check::before {
+        content: '✓';
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        color: white;
+        background: var(--good);
+        font-size: 9px;
+        font-weight: 800;
+      }
+
+      .check.warn::before {
+        content: '!';
+        background: var(--warn);
+      }
+
+      .config-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 13px 16px;
+      }
+
+      .field {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field.wide {
+        grid-column: 1 / -1;
+      }
+
+      .field-label-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .field-label {
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .field-key {
+        color: var(--text-faint);
+        font-family: var(--font-mono);
+        font-size: 9px;
+      }
+
+      .field-help {
+        color: var(--text-faint);
+        font-size: 10px;
+        line-height: 1.45;
+      }
+
+      .input,
+      .select,
+      .textarea {
+        width: 100%;
+        border: 1px solid var(--line-strong);
+        border-radius: 7px;
+        color: var(--text);
+        background: white;
+        font-size: 12px;
+      }
+
+      .input,
+      .select {
+        height: 33px;
+        padding: 5px 9px;
+      }
+
+      .textarea {
+        min-height: 84px;
+        padding: 8px 9px;
+        resize: vertical;
+        line-height: 1.5;
+      }
+
+      .code-area {
+        min-height: 280px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        tab-size: 2;
+      }
+
+      .switch-field {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface-2);
+      }
+
+      .switch-copy strong {
+        display: block;
+        font-size: 12px;
+      }
+
+      .switch-copy small {
+        display: block;
+        margin-top: 2px;
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .switch {
+        position: relative;
+        display: inline-flex;
+        width: 36px;
+        height: 20px;
+        flex: 0 0 auto;
+      }
+
+      .switch input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+      }
+
+      .switch-track {
+        width: 36px;
+        height: 20px;
+        border-radius: 999px;
+        background: #c5ceda;
+        transition: 140ms ease;
+      }
+
+      .switch-track::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: white;
+        box-shadow: 0 1px 3px rgba(20, 31, 48, 0.25);
+        transition: 140ms ease;
+      }
+
+      .switch input:checked + .switch-track {
+        background: var(--accent);
+      }
+
+      .switch input:checked + .switch-track::after {
+        transform: translateX(16px);
+      }
+
+      .form-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        margin-top: 15px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+
+      .dirty-state {
+        color: var(--text-faint);
+        font-size: 11px;
+      }
+
+      .dirty-state.dirty {
+        color: var(--warn);
+        font-weight: 650;
+      }
+
+      .actions {
+        display: flex;
+        gap: 7px;
+      }
+
+      .json-error {
+        display: none;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border: 1px solid color-mix(in srgb, var(--bad) 22%, var(--line));
+        border-radius: 7px;
+        color: var(--bad);
+        background: var(--bad-soft);
+        font-size: 11px;
+      }
+
+      .json-error.visible {
+        display: block;
+      }
+
+      .trigger-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .trigger-card {
+        padding: 12px 13px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: white;
+      }
+
+      .trigger-card.bound {
+        border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+      }
+
+      .trigger-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .trigger-title {
+        margin: 0 0 2px;
+        font-size: 12px;
+        font-weight: 720;
+      }
+
+      .trigger-key {
+        color: var(--text-faint);
+        font-family: var(--font-mono);
+        font-size: 10px;
+      }
+
+      .trigger-desc {
+        margin: 5px 0 10px;
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+
+      .ownership {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-bottom: 10px;
+      }
+
+      .chip {
+        padding: 2px 6px;
+        border-radius: 5px;
+        color: var(--text-dim);
+        background: var(--surface-2);
+        font-size: 10px;
+      }
+
+      .chip.service {
+        color: var(--purple);
+        background: var(--purple-soft);
+      }
+
+      .chip.platform {
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+      }
+
+      .binding-grid {
+        display: grid;
+        grid-template-columns: 1.3fr 1.4fr 0.7fr auto;
+        gap: 9px;
+        align-items: end;
+      }
+
+      .binding-grid-config {
+        grid-template-columns: 0.8fr 1.2fr 1.35fr 0.7fr;
+      }
+
+      .trigger-route-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px;
+        align-items: end;
+        margin-top: 10px;
+      }
+
+      .subsection-title {
+        margin: 18px 0 8px;
+        color: var(--text-dim);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+      }
+
+      .binding-field label {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--text-faint);
+        font-size: 10px;
+        font-weight: 620;
+      }
+
+      .binding-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .trigger-controls {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .binding-note {
+        margin-top: 8px;
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .danger-text {
+        color: var(--bad);
+      }
+
+      .info-banner {
+        margin-bottom: 12px;
+        padding: 9px 11px;
+        border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+        border-radius: 8px;
+        color: var(--text-dim);
+        background: var(--accent-soft);
+        font-size: 11px;
+        line-height: 1.55;
+      }
+
+      .info-banner strong {
+        color: var(--accent-strong);
+      }
+
+      .permission-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .permission-card {
+        padding: 11px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface-2);
+      }
+
+      .permission-card h4 {
+        margin: 0 0 6px;
+        color: var(--text-dim);
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .permission-card code,
+      .permission-card span {
+        display: inline-block;
+        margin: 2px 4px 2px 0;
+        padding: 2px 6px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        color: var(--text);
+        background: white;
+        font-family: var(--font-mono);
+        font-size: 10px;
+      }
+
+      .activity-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 12px;
+        padding: 10px 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface-2);
+      }
+
+      .activity-toolbar strong {
+        display: block;
+        font-size: 12px;
+      }
+
+      .activity-toolbar small {
+        color: var(--text-faint);
+        font-size: 10px;
+      }
+
+      .deliveries {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .delivery {
+        display: grid;
+        grid-template-columns: 82px minmax(0, 1fr) 120px;
+        gap: 10px;
+        align-items: start;
+        padding: 10px 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+
+      .delivery-time {
+        color: var(--text-faint);
+        font-family: var(--font-mono);
+        font-size: 10px;
+      }
+
+      .delivery-title {
+        margin: 0 0 2px;
+        font-size: 12px;
+        font-weight: 680;
+      }
+
+      .delivery-meta {
+        color: var(--text-faint);
+        font-size: 10px;
+        line-height: 1.55;
+      }
+
+      .delivery-meta code {
+        font-family: var(--font-mono);
+      }
+
+      .delivery-status {
+        text-align: right;
+      }
+
+      .empty {
+        padding: 26px 14px;
+        border: 1px dashed var(--line-strong);
+        border-radius: 9px;
+        color: var(--text-faint);
+        text-align: center;
+        font-size: 12px;
+      }
+
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: rgba(17, 26, 40, 0.42);
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal {
+        width: min(760px, calc(100vw - 48px));
+        max-height: calc(100vh - 48px);
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: white;
+        box-shadow: var(--shadow-2);
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px 18px 13px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .modal-head h3 {
+        margin: 0 0 3px;
+        font-size: 16px;
+      }
+
+      .modal-head p {
+        margin: 0;
+        color: var(--text-faint);
+        font-size: 11px;
+      }
+
+      .icon-btn {
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 7px;
+        color: var(--text-faint);
+        background: transparent;
+        font-size: 17px;
+      }
+
+      .icon-btn:hover {
+        color: var(--text);
+        background: var(--surface-2);
+      }
+
+      .modal-body {
+        padding: 15px 18px 17px;
+      }
+
+      .modal-section + .modal-section {
+        margin-top: 14px;
+      }
+
+      .modal-section h4 {
+        margin: 0 0 6px;
+        color: var(--text-dim);
+        font-size: 11px;
+        font-weight: 720;
+      }
+
+      .manifest-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .manifest-fact {
+        padding: 8px 9px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface-2);
+        font-size: 11px;
+      }
+
+      .manifest-fact span {
+        display: block;
+        color: var(--text-faint);
+        font-size: 9px;
+      }
+
+      .trigger-preview {
+        margin: 0;
+        padding: 11px 12px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: #dce6f5;
+        background: #1d2735;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+      }
+
+      .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 16px;
+        padding-top: 13px;
+        border-top: 1px solid var(--line);
+      }
+
+      .result-box {
+        display: none;
+        margin-bottom: 12px;
+        padding: 10px 11px;
+        border: 1px solid color-mix(in srgb, var(--good) 24%, var(--line));
+        border-radius: 8px;
+        background: var(--good-soft);
+        font-size: 11px;
+      }
+
+      .result-box.visible {
+        display: block;
+      }
+
+      .result-box strong {
+        color: var(--good);
+      }
+
+      .health-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 16px;
+        align-items: center;
+        margin-bottom: 13px;
+        padding: 12px 13px;
+        border: 1px solid color-mix(in srgb, var(--good) 24%, var(--line));
+        border-radius: 9px;
+        background: color-mix(in srgb, var(--good-soft) 68%, white);
+      }
+
+      .health-panel.warn {
+        border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+        background: color-mix(in srgb, var(--warn-soft) 60%, white);
+      }
+
+      .health-panel.bad {
+        border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
+        background: color-mix(in srgb, var(--bad-soft) 62%, white);
+      }
+
+      .health-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .health-age {
+        margin-left: auto;
+        color: var(--text-faint);
+        font-size: 10px;
+        font-weight: 550;
+      }
+
+      .health-detail {
+        margin-top: 4px;
+        color: var(--text-dim);
+        font-size: 10px;
+        line-height: 1.55;
+      }
+
+      .health-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .toast-stack {
+        position: fixed;
+        right: 22px;
+        bottom: 22px;
+        z-index: 80;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .toast {
+        max-width: 420px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--text);
+        background: white;
+        box-shadow: var(--shadow-2);
+        font-size: 12px;
+      }
+
+      .toast.good {
+        border-color: color-mix(in srgb, var(--good) 24%, var(--line));
+      }
+
+      .toast.warn {
+        border-color: color-mix(in srgb, var(--warn) 24%, var(--line));
+      }
+
+      .toast.bad {
+        border-color: color-mix(in srgb, var(--bad) 24%, var(--line));
+      }
+
+      @media (max-width: 1040px) {
+        body {
+          min-width: 960px;
+        }
+
+        .workspace {
+          grid-template-columns: 240px minmax(0, 1fr);
+        }
+
+        .binding-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">AD</span>
+          <span>AgentDeck</span>
+        </div>
+        <div class="nav-group-label">工作区</div>
+        <button class="nav-item"><span class="nav-icon">↗</span>任务</button>
+        <button class="nav-item"><span class="nav-icon">◌</span>聊天</button>
+        <button class="nav-item"><span class="nav-icon">⌘</span>编排</button>
+        <button class="nav-item"><span class="nav-icon">◎</span>智能体</button>
+        <button class="nav-item active"><span class="nav-icon">⚡</span>触发器</button>
+        <button class="nav-item"><span class="nav-icon">✦</span>技能</button>
+        <div class="nav-group-label">平台</div>
+        <button class="nav-item"><span class="nav-icon">⚙</span>设置</button>
+        <div class="side-spacer"></div>
+        <div class="daemon-card">
+          <div class="daemon-line"><span class="status-dot good"></span>Daemon 运行中</div>
+          <small>1 个服务运行 · 1 个触发点已启用</small>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">Triggers · Service Runtime</div>
+            <h1>服务触发器</h1>
+            <p class="lede">
+              服务程序负责连接外部系统并把业务判断变成触发请求；平台负责执行者、配置、权限和可靠投递。
+            </p>
+          </div>
+          <span class="demo-pill">● 交互原型 · 数据仅在本页演示</span>
+        </div>
+
+        <div class="flow">
+          <span class="flow-step done">1 平台管理者起草</span>
+          <span class="flow-arrow">→</span>
+          <span class="flow-step active">2 安装并审权限</span>
+          <span class="flow-arrow">→</span>
+          <span class="flow-step active">3 配置与绑定</span>
+          <span class="flow-arrow">→</span>
+          <span class="flow-step active">4 运行与投递</span>
+          <span class="flow-note"><strong>服务</strong>不选择执行者；<strong>平台</strong>补执行者并限制工作目录与并发。</span>
+        </div>
+
+        <div class="workspace">
+          <section class="service-column">
+            <div class="card">
+              <div class="column-head">
+                <h2>服务</h2>
+                <button class="btn btn-small" id="candidateButton">查看候选</button>
+              </div>
+              <div class="candidate-card">
+                <div class="candidate-kicker">平台管理者 · 新候选</div>
+                <div class="candidate-title">RSS 文章摘要</div>
+                <p class="candidate-copy">监听订阅源并提交新文章触发请求。等待安装、配置和服务级执行者绑定。</p>
+                <button class="btn btn-small btn-soft" id="reviewCandidateButton">审核候选</button>
+              </div>
+              <div class="service-list" id="serviceList"></div>
+            </div>
+            <div class="card">
+              <div class="side-note">
+                <strong>边界</strong><br />
+                服务决定“是否要触发”和“任务内容”；平台只接受已声明触发点，并补上用户绑定的执行者。
+              </div>
+            </div>
+          </section>
+
+          <section class="detail-column">
+            <div class="card hero" id="hero"></div>
+            <div class="card" style="margin-top: 12px">
+              <div class="tabs" id="tabs"></div>
+              <div class="panel" id="panel"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" id="candidateModal" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="candidateTitle">
+        <div class="modal-head">
+          <div>
+            <h3 id="candidateTitle">审核平台管理者候选</h3>
+            <p>安装前确认服务会访问什么、需要什么配置、会声明哪些触发点。</p>
+          </div>
+          <button class="icon-btn" data-close="candidateModal" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-section">
+            <h4>服务包</h4>
+            <div class="manifest-grid">
+              <div class="manifest-fact"><span>服务 ID</span>rss-digest</div>
+              <div class="manifest-fact"><span>平台固定入口</span>`node src/index.mjs`</div>
+              <div class="manifest-fact"><span>版本</span>0.1.0 · 平台管理者生成</div>
+              <div class="manifest-fact"><span>文件</span>manifest.json · config.schema.json · src/</div>
+            </div>
+          </div>
+          <div class="modal-section">
+            <h4>权限与密钥</h4>
+            <div class="ownership">
+              <span class="chip platform">网络：配置里的订阅源域名</span>
+              <span class="chip platform">密钥：RSS_PROXY_TOKEN（可选）</span>
+              <span class="chip platform">文件：只写服务数据目录</span>
+            </div>
+          </div>
+          <div class="modal-section">
+            <h4>配置结构</h4>
+            <div class="ownership">
+              <span class="chip service">feeds · 订阅源列表</span>
+              <span class="chip service">digestTime · 汇总时间</span>
+              <span class="chip service">maxItems · 每次最多文章数</span>
+              <span class="chip service">language · 输出语言</span>
+            </div>
+          </div>
+          <div class="modal-section">
+            <h4>声明的触发点</h4>
+            <div class="ownership">
+              <span class="chip service">new-article · 发现未处理的新文章</span>
+            </div>
+            <div class="info-banner" style="margin: 8px 0 0">
+              服务只提交触发请求；是否执行、由哪个执行者执行、能用哪些目录，由服务中选用的执行者配置决定。
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" data-close="candidateModal">取消</button>
+            <button class="btn btn-primary" id="installCandidateButton">确认安装</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="simulateModal" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="simulateTitle">
+        <div class="modal-head">
+          <div>
+            <h3 id="simulateTitle">模拟服务提交触发请求</h3>
+            <p>这就是服务程序调用平台接口时发送的请求体。</p>
+          </div>
+          <button class="icon-btn" data-close="simulateModal" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <pre class="trigger-preview" id="simulatePreview"></pre>
+          <div class="info-banner" style="margin: 12px 0 0">
+            注意：请求里<strong>没有执行者</strong>。请求头携带当前运行编号，平台会拒绝失联或旧进程的请求；受理时再按触发点选用的执行者配置补上执行者。
+          </div>
+          <div class="modal-actions">
+            <button class="btn" data-close="simulateModal">取消</button>
+            <button class="btn btn-primary" id="sendSimulationButton">发送请求</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toasts"></div>
+
+    <script>
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+
+      const serviceCatalog = {
+        github: {
+          id: 'github-watcher',
+          name: 'GitHub 监听',
+          glyph: 'GH',
+          version: '1.2.0',
+          summary: '监听仓库中的 PR 与 Issue 变化，由服务程序判断是否值得触发。',
+          source: '已安装 · 由平台管理者生成',
+          status: 'running',
+          revision: 7,
+          health: {
+            state: 'healthy',
+            runId: 'run-gh-7f2a19',
+            intervalSeconds: 15,
+            missed: 0,
+            lastSeenSecondsAgo: 4,
+            lastCheckCompletedAt: '12:04:10',
+            nextCheckAt: '12:05:10',
+            message: '已检查 2 个仓库，没有待处理事件',
+          },
+          schema: {
+            repositories: {
+              type: 'array',
+              title: '监听仓库',
+              description: '每行填写一个 owner/repo。',
+              default: ['agentdeck'],
+            },
+            label: {
+              type: 'string',
+              title: '只看这个标签',
+              description: '只有带该标签的 PR 才会请求触发。',
+              default: 'bug',
+            },
+            pollIntervalSeconds: {
+              type: 'integer',
+              title: '检查间隔',
+              description: '单位是秒，范围 15–3600。',
+              minimum: 15,
+              maximum: 3600,
+              default: 60,
+            },
+            includeDrafts: {
+              type: 'boolean',
+              title: '包含草稿 PR',
+              description: '开启后，草稿 PR 也会进入服务判断。',
+              default: false,
+            },
+          },
+          config: {
+            repositories: ['agentdeck'],
+            label: 'bug',
+            pollIntervalSeconds: 60,
+            includeDrafts: false,
+          },
+          bindings: [
+            {
+              id: 'pr-review',
+              name: 'PR 审核',
+              executorType: 'workflow',
+              executorId: 'wf-pr-triage',
+              allowedWorkDir: '/Users/ling/repos/agentdeck',
+              concurrencyLimit: 2,
+              enabled: true,
+            },
+            {
+              id: 'mention-reply',
+              name: '评论回复',
+              executorType: 'agent',
+              executorId: 'reviewer',
+              allowedWorkDir: '/Users/ling/repos/agentdeck',
+              concurrencyLimit: 1,
+              enabled: true,
+            },
+          ],
+          triggers: [
+            {
+              key: 'pr-labeled-bug',
+              name: 'PR 新增 bug 标签',
+              description: 'PR 带有配置中的标签且尚未关闭时提交请求。',
+              bindingId: 'pr-review',
+              enabled: true,
+              serviceProvides: ['标题', '任务正文', '关联键', '目录建议'],
+              platformAdds: ['执行者', '并发上限', '目录边界'],
+              sample: {
+                correlationKey: 'agentdeck#42',
+                title: '分析 PR #42 的 bug 修复',
+                task: '请检查 PR #42 的改动，重点看队列重试与错误恢复，并给出可执行的审查结论。',
+                data: { repository: 'agentdeck', pullRequestNumber: 42, label: 'bug' },
+                execution: { workDir: '/Users/ling/repos/agentdeck', resumeMode: 'resume', whenBusy: 'queue' },
+              },
+            },
+            {
+              key: 'issue-mentioned',
+              name: 'Issue 提及助手',
+              description: 'Issue 新评论中出现 @agentdeck 时提交请求。',
+              bindingId: 'mention-reply',
+              enabled: true,
+              serviceProvides: ['标题', '任务正文', '关联键', '评论正文'],
+              platformAdds: ['执行者', '并发上限', '目录边界'],
+              sample: {
+                correlationKey: 'agentdeck#87',
+                title: '回复 Issue #87 中的助手提及',
+                task: '根据 Issue #87 的上下文回复最新评论，并说明处理方案。',
+                data: { repository: 'agentdeck', issueNumber: 87, mention: '@agentdeck' },
+                execution: { workDir: '/Users/ling/repos/agentdeck', resumeMode: 'resume', whenBusy: 'queue' },
+              },
+            },
+          ],
+          permissions: {
+            network: ['api.github.com'],
+            secrets: ['GITHUB_TOKEN'],
+            filesystem: '只写服务数据目录',
+          },
+          deliveries: [
+            {
+              id: 'dlv-8f1c21',
+              time: '12:04:18',
+              triggerKey: 'pr-labeled-bug',
+              status: 'accepted',
+              title: '分析 PR #42 的 bug 修复',
+              executor: 'PR 诊断编排',
+              linkedTask: 'task-0193',
+              detail: '服务提出 resume + queue；平台在目录与并发范围内接受。',
+            },
+            {
+              id: 'dlv-8f0bd4',
+              time: '11:43:02',
+              triggerKey: 'pr-labeled-bug',
+              status: 'accepted',
+              title: '分析 PR #39 的页面抖动',
+              executor: 'PR 诊断编排',
+              linkedTask: 'task-0188',
+              detail: '已按关联键 agentdeck#39 延续同一任务线。',
+            },
+          ],
+        },
+        rss: {
+          id: 'rss-digest',
+          name: 'RSS 文章摘要',
+          glyph: 'RS',
+          version: '0.1.0',
+          summary: '读取订阅源，把新文章整理成一次摘要任务；业务筛选放在服务程序里。',
+          source: '平台管理者生成候选',
+          status: 'stopped',
+          revision: 0,
+          installed: false,
+          health: {
+            state: 'stopped',
+            runId: null,
+            intervalSeconds: 15,
+            missed: 0,
+            lastSeenSecondsAgo: null,
+            lastCheckCompletedAt: '',
+            nextCheckAt: '',
+            message: '服务尚未启动',
+          },
+          schema: {
+            feeds: {
+              type: 'array',
+              title: '订阅源',
+              description: '每行一个 RSS 或 Atom 地址。',
+              default: ['https://example.com/feed.xml'],
+            },
+            digestTime: {
+              type: 'time',
+              title: '汇总时间',
+              description: '服务按这个本地时间检查并提交请求。',
+              default: '09:00',
+            },
+            maxItems: {
+              type: 'integer',
+              title: '每次最多文章数',
+              description: '超过后分批提交，范围 1–20。',
+              minimum: 1,
+              maximum: 20,
+              default: 5,
+            },
+            language: {
+              type: 'enum',
+              title: '摘要语言',
+              description: '任务正文使用哪种语言。',
+              default: 'zh',
+              options: [
+                ['zh', '简体中文'],
+                ['en', 'English'],
+              ],
+            },
+          },
+          config: {
+            feeds: ['https://example.com/feed.xml'],
+            digestTime: '09:00',
+            maxItems: 5,
+            language: 'zh',
+          },
+          bindings: [
+            {
+              id: 'default',
+              name: '默认执行者',
+              executorType: '',
+              executorId: '',
+              allowedWorkDir: '',
+              concurrencyLimit: 1,
+              enabled: false,
+            },
+          ],
+          triggers: [
+            {
+              key: 'new-article',
+              name: '发现未处理的新文章',
+              description: '服务比对已读状态，只对真正新增的文章提交摘要请求。',
+              bindingId: 'default',
+              enabled: false,
+              serviceProvides: ['文章筛选', '标题', '任务正文', '关联键'],
+              platformAdds: ['执行者', '工作目录边界', '并发上限'],
+              sample: {
+                correlationKey: 'feed:openai:news-2026-12-29',
+                title: '汇总 3 篇新文章',
+                task: '请阅读新增的 3 篇文章，按主题整理成一份中文摘要，并标明原文链接。',
+                data: { feed: 'example.com/feed.xml', articles: 3, language: 'zh' },
+                execution: { resumeMode: 'fresh', whenBusy: 'queue' },
+              },
+            },
+          ],
+          permissions: {
+            network: ['配置中的订阅源域名'],
+            secrets: ['RSS_PROXY_TOKEN（可选）'],
+            filesystem: '只写服务数据目录',
+          },
+          deliveries: [],
+        },
+      }
+
+      const executors = {
+        github: [
+          { value: '', label: '请选择执行者' },
+          { value: 'workflow:wf-pr-triage', label: 'PR 诊断编排（工作流）' },
+          { value: 'agent:reviewer', label: '代码审查助手（智能体）' },
+        ],
+        rss: [
+          { value: '', label: '请选择执行者' },
+          { value: 'workflow:wf-rss-digest', label: '文章摘要编排（工作流）' },
+          { value: 'agent:writer', label: '研究助手（智能体）' },
+        ],
+      }
+
+      const state = {
+        selectedService: 'github',
+        tab: 'config',
+        advanced: false,
+        dirty: false,
+        drafts: {
+          github: clone(serviceCatalog.github.config),
+          rss: clone(serviceCatalog.rss.config),
+        },
+        jsonError: '',
+        simulateTrigger: null,
+        lastResult: null,
+      }
+
+      const $ = (selector) => document.querySelector(selector)
+      const $$ = (selector) => [...document.querySelectorAll(selector)]
+
+      function currentService() {
+        return serviceCatalog[state.selectedService]
+      }
+
+      function currentDraft() {
+        return state.drafts[state.selectedService]
+      }
+
+      function bindingForTrigger(service, trigger) {
+        return service.bindings.find((binding) => binding.id === trigger.bindingId) || null
+      }
+
+      function bindingReady(binding) {
+        return Boolean(binding && binding.executorId)
+      }
+
+      function healthMeta(service) {
+        if (service.status !== 'running') return { label: '未运行', tone: '', dot: '' }
+        if (service.health.state === 'unresponsive') return { label: '心跳超时', tone: 'bad', dot: 'bad' }
+        if (service.health.state === 'degraded') return { label: '运行中 · 降级', tone: 'warn', dot: 'warn' }
+        return { label: '运行正常', tone: 'good', dot: 'good' }
+      }
+
+      function heartbeatAge(service) {
+        const age = service.health.lastSeenSecondsAgo
+        if (service.status !== 'running' || age === null) return '尚未收到'
+        if (service.health.state === 'unresponsive') return `已失联 ${age} 秒`
+        return `${age} 秒前`
+      }
+
+      function statusMeta(service) {
+        if (!service.installed && service.id !== 'github-watcher') {
+          return { label: '候选未安装', tone: 'warn', dot: 'warn' }
+        }
+        if (service.status === 'running') return healthMeta(service)
+        if (service.status === 'restarting') return { label: '重启中', tone: 'warn', dot: 'warn' }
+        if (service.status === 'error') return { label: '启动失败', tone: 'bad', dot: 'bad' }
+        return { label: '已停用', tone: '', dot: '' }
+      }
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+          .replaceAll("'", '&#39;')
+      }
+
+      function toast(message, tone = '') {
+        const item = document.createElement('div')
+        item.className = `toast ${tone}`
+        item.textContent = message
+        $('#toasts').append(item)
+        setTimeout(() => item.remove(), 3600)
+      }
+
+      function setModal(id, open) {
+        $(`#${id}`).classList.toggle('open', open)
+        $(`#${id}`).setAttribute('aria-hidden', String(!open))
+      }
+
+      function renderServiceList() {
+        const services = Object.entries(serviceCatalog).filter(([, service]) => service.installed !== false)
+        $('#serviceList').innerHTML = services
+          .map(([key, service]) => {
+            const meta = statusMeta(service)
+            const enabled = service.triggers.filter((trigger) => trigger.enabled).length
+            return `
+              <button class="service-item ${state.selectedService === key ? 'active' : ''}" data-service="${key}">
+                <span class="service-glyph">${service.glyph}</span>
+                <span class="service-item-body">
+                  <span class="service-item-title">${escapeHtml(service.name)}</span>
+                  <span class="service-item-sub">
+                    <span class="status-dot ${meta.dot}"></span>${meta.label} · ${enabled} 个触发点启用
+                  </span>
+                </span>
+              </button>
+            `
+          })
+          .join('')
+      }
+
+      function renderHero() {
+        const service = currentService()
+        const meta = statusMeta(service)
+        const enabled = service.triggers.filter((trigger) => trigger.enabled).length
+        const boundCount = service.bindings.filter(bindingReady).length
+        const health = healthMeta(service)
+        const last = service.deliveries[0]
+        $('#hero').innerHTML = `
+          <div class="hero-main">
+            <span class="hero-glyph">${service.glyph}</span>
+            <div>
+              <h2>${escapeHtml(service.name)}</h2>
+              <div class="hero-meta">
+                <span class="badge ${meta.tone}"><span class="status-dot ${meta.dot}"></span>${meta.label}</span>
+                <span>版本 ${escapeHtml(service.version)}</span>
+                <span>·</span>
+                <span>${escapeHtml(service.source)}</span>
+                ${service.revision ? `<span>·</span><span>配置 r${service.revision}</span>` : ''}
+                ${service.status === 'running' ? `<span>·</span><span>最近心跳 ${escapeHtml(heartbeatAge(service))}</span>` : ''}
+              </div>
+              <p class="hero-description">${escapeHtml(service.summary)}</p>
+            </div>
+          </div>
+          <div class="hero-actions">
+            <button class="btn btn-small" data-action="restart">${service.status === 'running' ? '重启' : '启动服务'}</button>
+            <button class="btn btn-small" data-action="logs">查看日志</button>
+          </div>
+        `
+        const hero = $('#hero')
+        hero.classList.add('card')
+        const statRow = document.createElement('div')
+        statRow.className = 'stat-row'
+        statRow.style.gridColumn = '1 / -1'
+        statRow.innerHTML = `
+          <div class="stat"><div class="stat-label">心跳</div><div class="stat-value">${health.label}</div></div>
+          <div class="stat"><div class="stat-label">执行者</div><div class="stat-value">${boundCount} / ${service.bindings.length} 已配置</div></div>
+          <div class="stat"><div class="stat-label">触发点</div><div class="stat-value">${enabled} / ${service.triggers.length} 已启用</div></div>
+          <div class="stat"><div class="stat-label">最近投递</div><div class="stat-value">${last ? escapeHtml(last.time) : '尚无'}</div></div>
+        `
+        hero.append(statRow)
+      }
+
+      function renderTabs() {
+        const service = currentService()
+        const tabs = [
+          ['config', '配置', ''],
+          ['triggers', '触发点', service.triggers.length],
+          ['permissions', '权限', ''],
+          ['activity', '运行记录', service.deliveries.length],
+        ]
+        $('#tabs').innerHTML = tabs
+          .map(
+            ([key, label, count]) => `
+              <button class="tab ${state.tab === key ? 'active' : ''}" data-tab="${key}">
+                ${label}${count !== '' ? `<span class="tab-count">${count}</span>` : ''}
+              </button>
+            `,
+          )
+          .join('')
+      }
+
+      function fieldValue(draft, schema, key) {
+        return draft[key] ?? schema.default ?? ''
+      }
+
+      function renderConfigField(key, schema, draft) {
+        const value = fieldValue(draft, schema, key)
+        const wide = schema.type === 'array' || schema.type === 'time' ? 'wide' : ''
+        const label = `
+          <div class="field-label-row">
+            <label class="field-label" for="field-${key}">${escapeHtml(schema.title)}</label>
+            <code class="field-key">${escapeHtml(key)}</code>
+          </div>
+          <div class="field-help">${escapeHtml(schema.description || '')}</div>
+        `
+        if (schema.type === 'boolean') {
+          return `
+            <div class="field ${wide}">
+              <div class="switch-field">
+                <div class="switch-copy">
+                  <strong>${escapeHtml(schema.title)}</strong>
+                  <small>${escapeHtml(schema.description || '')}</small>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-field="${key}" data-kind="boolean" ${value ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          `
+        }
+        if (schema.type === 'array') {
+          const lines = Array.isArray(value) ? value.join('\n') : ''
+          return `
+            <div class="field ${wide}">
+              ${label}
+              <textarea class="textarea" id="field-${key}" data-field="${key}" data-kind="array" placeholder="每行一项">${escapeHtml(lines)}</textarea>
+            </div>
+          `
+        }
+        if (schema.type === 'enum') {
+          return `
+            <div class="field ${wide}">
+              ${label}
+              <select class="select" id="field-${key}" data-field="${key}" data-kind="string">
+                ${schema.options
+                  .map(
+                    ([optionValue, optionLabel]) =>
+                      `<option value="${escapeHtml(optionValue)}" ${value === optionValue ? 'selected' : ''}>${escapeHtml(optionLabel)}</option>`,
+                  )
+                  .join('')}
+              </select>
+            </div>
+          `
+        }
+        const inputType = schema.type === 'integer' ? 'number' : schema.type === 'time' ? 'time' : 'text'
+        const min = schema.minimum !== undefined ? `min="${schema.minimum}"` : ''
+        const max = schema.maximum !== undefined ? `max="${schema.maximum}"` : ''
+        return `
+          <div class="field ${wide}">
+            ${label}
+            <input class="input" id="field-${key}" type="${inputType}" data-field="${key}" data-kind="${schema.type}" value="${escapeHtml(value)}" ${min} ${max} />
+          </div>
+        `
+      }
+
+      function configCheck(service, config = currentDraft()) {
+        const problems = []
+        for (const [key, schema] of Object.entries(service.schema)) {
+          const value = config[key]
+          if (schema.type === 'array') {
+            if (!Array.isArray(value) || value.length === 0) problems.push(`${schema.title}不能为空`)
+          } else if (schema.type === 'integer') {
+            if (typeof value !== 'number' || !Number.isFinite(value)) problems.push(`${schema.title}必须是数字`)
+            else if (schema.minimum !== undefined && value < schema.minimum) problems.push(`${schema.title}不能小于 ${schema.minimum}`)
+            else if (schema.maximum !== undefined && value > schema.maximum) problems.push(`${schema.title}不能大于 ${schema.maximum}`)
+          } else if (schema.type === 'boolean') {
+            if (typeof value !== 'boolean') problems.push(`${schema.title}必须是开关值`)
+          } else if (typeof value !== 'string' || value.trim() === '') {
+            problems.push(`${schema.title}不能为空`)
+          }
+        }
+        return problems
+      }
+
+      function renderConfigPanel() {
+        const service = currentService()
+        const draft = currentDraft()
+        const problems = configCheck(service, draft)
+        const bound = service.triggers.every((trigger) => bindingReady(bindingForTrigger(service, trigger)))
+        const health = healthMeta(service)
+        const checks = [
+          ['配置有效', problems.length === 0],
+          ['触发点执行者已配置', bound],
+          [health.label, health.tone === 'good'],
+        ]
+        return `
+          <div class="section-head">
+            <div>
+              <h3>配置文件</h3>
+              <p>由 config.schema.json 生成。平台保存配置值，并以只读文件交给服务。</p>
+            </div>
+            <div class="actions">
+              <button class="btn btn-small" data-action="${state.advanced ? 'back-form' : 'open-json'}">
+                ${state.advanced ? '返回表单' : '高级 JSON'}
+              </button>
+            </div>
+          </div>
+          <div class="checklist">
+            ${checks
+              .map(([label, ok]) => `<span class="check ${ok ? '' : 'warn'}">${escapeHtml(label)}</span>`)
+              .join('')}
+          </div>
+          ${
+            state.advanced
+              ? `
+                <textarea class="textarea code-area" id="advancedJson" spellcheck="false">${escapeHtml(JSON.stringify(draft, null, 2))}</textarea>
+                <div class="json-error ${state.jsonError ? 'visible' : ''}" id="jsonError">${escapeHtml(state.jsonError)}</div>
+                <div class="form-actions">
+                  <span class="dirty-state">高级模式直接编辑 config.json；应用前会按 schema 校验。</span>
+                  <div class="actions">
+                    <button class="btn btn-primary btn-small" data-action="apply-json">校验并应用到表单</button>
+                  </div>
+                </div>
+              `
+              : `
+                <div class="config-grid">
+                  ${Object.entries(service.schema)
+                    .map(([key, schema]) => renderConfigField(key, schema, draft))
+                    .join('')}
+                </div>
+                <div class="form-actions">
+                  <span class="dirty-state ${state.dirty ? 'dirty' : ''}" id="dirtyState">
+                    ${state.dirty ? '有未保存修改 · 保存后服务会重启' : `当前配置 r${service.revision} · 已保存`}
+                  </span>
+                  <div class="actions">
+                    <button class="btn btn-small" data-action="reset" ${state.dirty ? '' : 'disabled'}>放弃修改</button>
+                    <button class="btn btn-primary btn-small" data-action="save" ${state.dirty && problems.length === 0 && service.status !== 'restarting' ? '' : 'disabled'}>保存并重启</button>
+                  </div>
+                </div>
+              `
+          }
+        `
+      }
+
+      function renderTriggerPanel() {
+        const service = currentService()
+        const options = executors[state.selectedService] || []
+        const bindingCards = service.bindings
+          .map((binding) => {
+            const bound = bindingReady(binding)
+            const selectValue = bound ? `${binding.executorType}:${binding.executorId}` : ''
+            return `
+              <article class="trigger-card ${bound ? 'bound' : ''}">
+                <div class="trigger-head">
+                  <div>
+                    <h4 class="trigger-title">${escapeHtml(binding.name)}</h4>
+                    <p class="trigger-desc">一份可复用的执行配置；可被一个或多个触发点选用。</p>
+                  </div>
+                  <div class="binding-actions">
+                    <label class="switch" title="启用这份执行配置">
+                      <input type="checkbox" data-binding-id="${escapeHtml(binding.id)}" data-service-binding="enabled" ${binding.enabled ? 'checked' : ''} ${bound ? '' : 'disabled'} />
+                      <span class="switch-track"></span>
+                    </label>
+                    ${service.bindings.length > 1 ? `<button class="btn btn-small" data-action="remove-binding" data-binding-id="${escapeHtml(binding.id)}">删除</button>` : ''}
+                  </div>
+                </div>
+                <div class="binding-grid binding-grid-config">
+                  <div class="binding-field">
+                    <label for="binding-name-${escapeHtml(binding.id)}">配置名称</label>
+                    <input class="input" id="binding-name-${escapeHtml(binding.id)}" data-binding-id="${escapeHtml(binding.id)}" data-binding-prop="name" value="${escapeHtml(binding.name)}" placeholder="例如 PR 审核" />
+                  </div>
+                  <div class="binding-field">
+                    <label for="binding-executor-${escapeHtml(binding.id)}">执行者</label>
+                    <select class="select" id="binding-executor-${escapeHtml(binding.id)}" data-binding-id="${escapeHtml(binding.id)}" data-service-binding="executor">
+                      ${options
+                        .map(
+                          (option) =>
+                            `<option value="${escapeHtml(option.value)}" ${option.value === selectValue ? 'selected' : ''}>${escapeHtml(option.label)}</option>`,
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <div class="binding-field">
+                    <label for="binding-workdir-${escapeHtml(binding.id)}">允许的工作目录</label>
+                    <input class="input" id="binding-workdir-${escapeHtml(binding.id)}" data-binding-id="${escapeHtml(binding.id)}" data-service-binding="workdir" value="${escapeHtml(binding.allowedWorkDir)}" placeholder="自动分配或固定目录" />
+                  </div>
+                  <div class="binding-field">
+                    <label for="binding-limit-${escapeHtml(binding.id)}">并发上限</label>
+                    <input class="input" id="binding-limit-${escapeHtml(binding.id)}" type="number" min="1" max="10" data-binding-id="${escapeHtml(binding.id)}" data-service-binding="limit" value="${binding.concurrencyLimit}" />
+                  </div>
+                </div>
+                <div class="binding-note">
+                  ${bound ? '这份配置已就绪；平台会用其中指定的执行者、目录和并发上限。' : '<span class="danger-text">先选择执行者，触发点才能使用这份配置。</span>'}
+                </div>
+              </article>
+            `
+          })
+          .join('')
+        const triggerCards = service.triggers
+          .map((trigger, index) => {
+            const binding = bindingForTrigger(service, trigger)
+            const ready = bindingReady(binding) && binding.enabled
+            const assignedName = binding ? binding.name : '未分配'
+            return `
+              <article class="trigger-card ${trigger.enabled && ready ? 'bound' : ''}">
+                <div class="trigger-head">
+                  <div>
+                    <h4 class="trigger-title">${escapeHtml(trigger.name)}</h4>
+                    <code class="trigger-key">${escapeHtml(trigger.key)}</code>
+                    <p class="trigger-desc">${escapeHtml(trigger.description)}</p>
+                  </div>
+                  <span class="badge ${trigger.enabled && ready ? 'good' : ''}">${trigger.enabled && ready ? '已启用' : trigger.enabled ? '执行配置未就绪' : '已停用'}</span>
+                </div>
+                <div class="ownership">
+                  ${trigger.serviceProvides.map((item) => `<span class="chip service">服务：${escapeHtml(item)}</span>`).join('')}
+                  ${trigger.platformAdds.map((item) => `<span class="chip platform">平台：${escapeHtml(item)}</span>`).join('')}
+                </div>
+                <div class="trigger-route-grid">
+                  <div class="binding-field">
+                    <label for="trigger-binding-${index}">使用执行者配置</label>
+                    <select class="select" id="trigger-binding-${index}" data-trigger-binding="${index}">
+                      ${service.bindings
+                        .map(
+                          (item) =>
+                            `<option value="${escapeHtml(item.id)}" ${item.id === trigger.bindingId ? 'selected' : ''}>${escapeHtml(item.name)}${bindingReady(item) ? '' : '（未配置执行者）'}</option>`,
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <div class="trigger-controls">
+                    <label class="switch" title="启用触发点">
+                      <input type="checkbox" data-trigger="${index}" data-binding="enabled" ${trigger.enabled ? 'checked' : ''} ${ready ? '' : 'disabled'} />
+                      <span class="switch-track"></span>
+                    </label>
+                    <button class="btn btn-small btn-soft" data-action="simulate" data-trigger-index="${index}">模拟一次</button>
+                  </div>
+                </div>
+                <div class="binding-note">
+                  由「${escapeHtml(assignedName)}」执行${binding && binding.executorId ? `：${escapeHtml(binding.executorId)}` : ''}
+                </div>
+              </article>
+            `
+          })
+          .join('')
+        return `
+          <div class="section-head">
+            <div>
+              <h3>执行者与触发点</h3>
+              <p>服务可以配置多个执行者；每个触发点选用其中一份，服务请求里仍然不带执行者。</p>
+            </div>
+            <div class="actions">
+              <button class="btn btn-small btn-soft" data-action="add-binding">添加执行者</button>
+            </div>
+          </div>
+          <div class="info-banner">
+            服务提交<strong>标题、任务正文和关联键</strong>；平台按触发点选择的<strong>执行者配置</strong>补上执行者，并校验目录与并发。
+          </div>
+          <div class="subsection-title">执行者配置</div>
+          <div class="trigger-list">${bindingCards}</div>
+          <div class="subsection-title">触发点</div>
+          <div class="trigger-list">${triggerCards}</div>
+        `
+      }
+
+      function renderPermissionsPanel() {
+        const service = currentService()
+        return `
+          <div class="section-head">
+            <div>
+              <h3>权限与运行边界</h3>
+              <p>候选安装时已经确认。manifest 只是声明，真正的限制由平台运行时实施。</p>
+            </div>
+          </div>
+          <div class="permission-list">
+            <div class="permission-card">
+              <h4>对外网络</h4>
+              ${service.permissions.network.map((item) => `<code>${escapeHtml(item)}</code>`).join('')}
+            </div>
+            <div class="permission-card">
+              <h4>密钥注入</h4>
+              ${service.permissions.secrets.map((item) => `<code>${escapeHtml(item)}</code>`).join('')}
+            </div>
+            <div class="permission-card">
+              <h4>文件系统</h4>
+              <span>${escapeHtml(service.permissions.filesystem)}</span>
+            </div>
+            <div class="permission-card">
+              <h4>平台托管运行</h4>
+              <span>平台固定执行 <code>node src/index.mjs</code>，不由用户或服务配置。</span>
+            </div>
+            <div class="permission-card">
+              <h4>心跳与健康</h4>
+              <span>每 ${service.health.intervalSeconds} 秒上报一次；连续 2 次缺失预警，连续 3 次缺失判定失联并重启。</span>
+            </div>
+          </div>
+          <div class="info-banner" style="margin-top: 13px">
+            密钥的正文不会出现在配置文件、日志或接口响应中。服务只读配置，自己的游标与缓存写到单独的数据目录。
+          </div>
+        `
+      }
+
+      function renderHealthPanel(service) {
+        const health = service.health
+        const meta = healthMeta(service)
+        let actions = ''
+        if (service.status === 'running') {
+          if (health.state !== 'healthy') {
+            actions += '<button class="btn btn-small" data-action="health-recover">恢复心跳</button>'
+          }
+          if (health.state !== 'unresponsive') {
+            actions += '<button class="btn btn-small btn-soft" data-action="health-timeout">演示：心跳超时</button>'
+          }
+          if (health.state === 'healthy') {
+            actions += '<button class="btn btn-small btn-soft" data-action="health-degrade">演示：业务降级</button>'
+          }
+        }
+        return `
+          <div class="health-panel ${meta.tone}">
+            <div>
+              <div class="health-head">
+                <span class="status-dot ${meta.dot}"></span>
+                ${escapeHtml(meta.label)}
+                <span class="health-age">最近心跳：${escapeHtml(heartbeatAge(service))}</span>
+              </div>
+              <div class="health-detail">
+                ${health.runId ? `当前运行：<code>${escapeHtml(health.runId)}</code> · ` : ''}
+                平台每 ${health.intervalSeconds} 秒期待一次心跳；当前连续未收到 ${health.missed} 次，达到 3 次会停止接受该运行的触发并按退避策略重启。
+              </div>
+              <div class="health-detail">
+                服务报告：${escapeHtml(health.message)}
+                ${health.lastCheckCompletedAt ? ` · 上次业务检查 ${escapeHtml(health.lastCheckCompletedAt)}` : ''}
+                ${health.nextCheckAt ? ` · 下次约 ${escapeHtml(health.nextCheckAt)}` : ''}
+              </div>
+            </div>
+            <div class="health-actions">${actions}</div>
+          </div>
+        `
+      }
+
+      function renderActivityPanel() {
+        const service = currentService()
+        const rows = service.deliveries
+        return `
+          <div class="section-head">
+            <div>
+              <h3>运行记录</h3>
+              <p>这里记录服务提交的触发请求，以及平台是否接受、拒绝或创建任务。</p>
+            </div>
+          </div>
+          ${renderHealthPanel(service)}
+          <div class="activity-toolbar">
+            <div>
+              <strong>模拟一条触发请求</strong>
+              <small>请求体不包含执行者；平台按触发点选用的执行者配置补充。</small>
+            </div>
+            <button class="btn btn-primary btn-small" data-action="simulate" data-trigger-index="0">选择触发点并模拟</button>
+          </div>
+          <div class="result-box ${state.lastResult ? 'visible' : ''}">
+            ${
+              state.lastResult
+                ? `<strong>${escapeHtml(state.lastResult.heading)}</strong><br />${escapeHtml(state.lastResult.copy)}`
+                : ''
+            }
+          </div>
+          ${
+            rows.length === 0
+              ? '<div class="empty">还没有触发记录。先配置执行者并分配给触发点，再发送一条模拟请求。</div>'
+              : `<div class="deliveries">
+                  ${rows
+                    .map(
+                      (delivery) => `
+                        <div class="delivery">
+                          <div class="delivery-time">${escapeHtml(delivery.time)}<br />${escapeHtml(delivery.id)}</div>
+                          <div>
+                            <div class="delivery-title">${escapeHtml(delivery.title)}</div>
+                            <div class="delivery-meta">
+                              <code>${escapeHtml(delivery.triggerKey)}</code> ·
+                              ${delivery.executor ? `执行者 ${escapeHtml(delivery.executor)}` : '没有执行者'} ·
+                              ${delivery.linkedTask ? `任务 ${escapeHtml(delivery.linkedTask)}` : '未创建任务'}<br />
+                              ${escapeHtml(delivery.detail)}
+                            </div>
+                          </div>
+                          <div class="delivery-status">
+                            <span class="badge ${delivery.status === 'accepted' ? 'good' : 'bad'}">${delivery.status === 'accepted' ? '已接受' : '已拒绝'}</span>
+                          </div>
+                        </div>
+                      `,
+                    )
+                    .join('')}
+                </div>`
+          }
+        `
+      }
+
+      function renderPanel() {
+        if (state.tab === 'config') $('#panel').innerHTML = renderConfigPanel()
+        else if (state.tab === 'triggers') $('#panel').innerHTML = renderTriggerPanel()
+        else if (state.tab === 'permissions') $('#panel').innerHTML = renderPermissionsPanel()
+        else $('#panel').innerHTML = renderActivityPanel()
+      }
+
+      function renderAll() {
+        renderServiceList()
+        renderHero()
+        renderTabs()
+        renderPanel()
+      }
+
+      function serviceIdOfExecutor(value) {
+        if (!value) return { executorType: '', executorId: '' }
+        const [executorType, ...rest] = value.split(':')
+        return { executorType, executorId: rest.join(':') }
+      }
+
+      function updateDraftField(element) {
+        const key = element.dataset.field
+        const kind = element.dataset.kind
+        const schema = currentService().schema[key]
+        const draft = currentDraft()
+        if (kind === 'boolean') draft[key] = element.checked
+        else if (kind === 'array') draft[key] = element.value.split('\n').map((line) => line.trim()).filter(Boolean)
+        else if (kind === 'integer') draft[key] = Number(element.value)
+        else draft[key] = element.value
+        state.dirty = JSON.stringify(draft) !== JSON.stringify(currentService().config)
+        const dirty = $('#dirtyState')
+        if (dirty) {
+          dirty.textContent = state.dirty ? '有未保存修改 · 保存后服务会重启' : `当前配置 r${currentService().revision} · 已保存`
+          dirty.classList.toggle('dirty', state.dirty)
+        }
+        const save = document.querySelector('[data-action="save"]')
+        const reset = document.querySelector('[data-action="reset"]')
+        const problems = configCheck(currentService(), draft)
+        if (save) save.disabled = !state.dirty || problems.length > 0 || currentService().status === 'restarting'
+        if (reset) reset.disabled = !state.dirty
+      }
+
+      function updateExecutorBinding(element) {
+        const service = currentService()
+        const binding = service.bindings.find((item) => item.id === element.dataset.bindingId)
+        if (!binding) return
+        const kind = element.dataset.serviceBinding
+        if (kind === 'executor') {
+          const parsed = serviceIdOfExecutor(element.value)
+          binding.executorType = parsed.executorType
+          binding.executorId = parsed.executorId
+          if (!binding.executorId) {
+            binding.enabled = false
+            service.triggers
+              .filter((trigger) => trigger.bindingId === binding.id)
+              .forEach((trigger) => {
+                trigger.enabled = false
+              })
+          }
+        } else if (kind === 'workdir') {
+          binding.allowedWorkDir = element.value
+        } else if (kind === 'limit') {
+          binding.concurrencyLimit = Math.min(10, Math.max(1, Number(element.value) || 1))
+        } else if (kind === 'enabled') {
+          binding.enabled = element.checked && binding.executorId !== ''
+        }
+        renderAll()
+      }
+
+      function updateTriggerBinding(index, element) {
+        const service = currentService()
+        const trigger = service.triggers[index]
+        trigger.bindingId = element.value
+        const binding = bindingForTrigger(service, trigger)
+        trigger.enabled = trigger.enabled && bindingReady(binding) && Boolean(binding.enabled)
+        renderAll()
+      }
+
+      function updateTriggerEnabled(index, element) {
+        const service = currentService()
+        const trigger = service.triggers[index]
+        const binding = bindingForTrigger(service, trigger)
+        trigger.enabled = element.checked && bindingReady(binding) && Boolean(binding.enabled)
+        renderAll()
+      }
+
+      function updateHealthState(nextState) {
+        const service = currentService()
+        const health = service.health
+        if (!health || service.status !== 'running') return
+        if (nextState === 'degraded') {
+          health.state = 'degraded'
+          health.missed = 0
+          health.lastSeenSecondsAgo = 3
+          health.message = '上游接口暂时不可用；服务仍在重试，心跳保持正常'
+          toast('服务仍在运行，但业务检查已降级', 'warn')
+        } else if (nextState === 'unresponsive') {
+          health.state = 'unresponsive'
+          health.missed = 3
+          health.lastSeenSecondsAgo = 45
+          health.message = '连续 3 次未收到心跳；平台已停止接受该运行的触发请求'
+          toast('平台判定服务失联，正在准备重启', 'bad')
+        } else {
+          health.state = 'healthy'
+          health.missed = 0
+          health.lastSeenSecondsAgo = 1
+          const now = new Date()
+          health.lastCheckCompletedAt = now.toTimeString().slice(0, 8)
+          health.nextCheckAt = new Date(now.getTime() + 60_000).toTimeString().slice(0, 8)
+          health.message = '服务已重新上报心跳，检查循环恢复'
+          toast('心跳已恢复，平台重新接受触发请求', 'good')
+        }
+        renderAll()
+      }
+
+      function markHealthy(service, message) {
+        const now = new Date()
+        service.health = {
+          state: 'healthy',
+          runId: `run-${service.id}-${Date.now().toString(36)}`,
+          intervalSeconds: service.health?.intervalSeconds || 15,
+          missed: 0,
+          lastSeenSecondsAgo: 0,
+          lastCheckCompletedAt: now.toTimeString().slice(0, 8),
+          nextCheckAt: new Date(now.getTime() + 60_000).toTimeString().slice(0, 8),
+          message,
+        }
+      }
+
+      function addBinding() {
+        const service = currentService()
+        const ordinal = service.bindings.length + 1
+        service.bindings.push({
+          id: `binding-${Date.now().toString(36)}-${ordinal}`,
+          name: `执行者 ${ordinal}`,
+          executorType: '',
+          executorId: '',
+          allowedWorkDir: '',
+          concurrencyLimit: 1,
+          enabled: false,
+        })
+        renderAll()
+      }
+
+      function removeBinding(id) {
+        const service = currentService()
+        if (service.bindings.length <= 1) return
+        service.bindings = service.bindings.filter((binding) => binding.id !== id)
+        const fallback = service.bindings[0]
+        service.triggers
+          .filter((trigger) => trigger.bindingId === id)
+          .forEach((trigger) => {
+            trigger.bindingId = fallback.id
+            trigger.enabled = trigger.enabled && bindingReady(fallback) && fallback.enabled
+          })
+        renderAll()
+      }
+
+      function requestForTrigger(service, trigger) {
+        const now = new Date()
+        const stamp = now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
+        const prefix = service.id === 'github-watcher' ? 'gh' : 'rss'
+        const sample = trigger.sample
+        return {
+          requestId: `${prefix}-delivery-${stamp}`,
+          triggerKey: trigger.key,
+          occurredAt: now.toISOString(),
+          correlationKey: sample.correlationKey,
+          title: sample.title,
+          task: sample.task,
+          data: sample.data,
+          execution: sample.execution,
+        }
+      }
+
+      function openSimulate(index) {
+        const service = currentService()
+        const trigger = service.triggers[index]
+        if (!trigger) return
+        state.simulateTrigger = { serviceKey: state.selectedService, triggerIndex: index }
+        $('#simulatePreview').textContent = JSON.stringify(requestForTrigger(service, trigger), null, 2)
+        setModal('simulateModal', true)
+      }
+
+      function sendSimulation() {
+        const selected = state.simulateTrigger
+        if (!selected) return
+        const service = serviceCatalog[selected.serviceKey]
+        const trigger = service.triggers[selected.triggerIndex]
+        const request = requestForTrigger(service, trigger)
+        const binding = bindingForTrigger(service, trigger)
+        const now = new Date()
+        const time = now.toTimeString().slice(0, 8)
+        const id = `dlv-${Math.random().toString(16).slice(2, 8)}`
+        const rejected =
+          service.status !== 'running' ||
+          service.health.state === 'unresponsive' ||
+          !binding ||
+          !binding.executorId ||
+          !binding.enabled ||
+          !trigger.enabled
+        if (rejected) {
+          let detail = '平台已拒绝这次请求。'
+          if (service.status !== 'running') detail = '服务尚未运行；请先启动服务。'
+          else if (service.health.state === 'unresponsive') detail = '409 service_unavailable：服务心跳超时，平台已停止接受这次运行提交的触发。'
+          else if (!binding) detail = '409 trigger_not_bound：这个触发点还没有选用执行者配置。'
+          else if (!binding.executorId) detail = '409 trigger_not_bound：选用的执行者配置还没有选择执行者。'
+          else if (!binding.enabled) detail = '409 binding_disabled：选用的执行者配置已被用户停用。'
+          else if (!trigger.enabled) detail = '409 binding_disabled：这个触发点已被用户停用。'
+          service.deliveries.unshift({
+            id,
+            time,
+            triggerKey: trigger.key,
+            status: 'rejected',
+            title: request.title,
+            executor: '',
+            linkedTask: '',
+            detail,
+          })
+          state.lastResult = { heading: '平台拒绝了触发请求', copy: detail }
+          toast(detail, 'warn')
+        } else {
+          const executorName =
+            (executors[selected.serviceKey] || []).find(
+              (item) => item.value === `${binding.executorType}:${binding.executorId}`,
+            )?.label || binding.executorId
+          const taskId = `task-${String(200 + service.deliveries.length).padStart(4, '0')}`
+          const detail = `服务提供标题、任务与关联键；平台按「${binding.name}」补充执行者「${executorName}」，按 ${binding.concurrencyLimit} 并发上限入队。`
+          service.deliveries.unshift({
+            id,
+            time,
+            triggerKey: trigger.key,
+            status: 'accepted',
+            title: request.title,
+            executor: executorName,
+            linkedTask: taskId,
+            detail,
+          })
+          state.lastResult = {
+            heading: '202 Accepted · 平台已接管触发请求',
+            copy: `${detail} 投递编号 ${id}，已创建任务 ${taskId}。`,
+          }
+          toast('平台已受理，执行者由选用的执行者配置补充', 'good')
+        }
+        setModal('simulateModal', false)
+        state.tab = 'activity'
+        state.lastResult && toast(state.lastResult.heading, rejected ? 'warn' : 'good')
+        renderAll()
+      }
+
+      function installCandidate() {
+        serviceCatalog.rss.installed = true
+        serviceCatalog.rss.status = 'stopped'
+        serviceCatalog.rss.source = '已安装 · 由平台管理者生成'
+        serviceCatalog.rss.revision = 1
+        state.selectedService = 'rss'
+        state.tab = 'config'
+        state.dirty = false
+        setModal('candidateModal', false)
+        toast('服务已安装为停用状态，请检查配置并为触发点配置执行者', 'good')
+        renderAll()
+      }
+
+      function saveConfig() {
+        const service = currentService()
+        const draft = currentDraft()
+        const problems = configCheck(service, draft)
+        if (problems.length > 0) {
+          toast(problems[0], 'bad')
+          return
+        }
+        service.config = clone(draft)
+        service.revision += 1
+        state.dirty = false
+        if (service.status === 'running') {
+          service.status = 'restarting'
+          renderAll()
+          toast('配置已保存，服务正在重启', 'good')
+          const selected = state.selectedService
+          const revision = service.revision
+          setTimeout(() => {
+            const target = serviceCatalog[selected]
+            if (target.revision !== revision) return
+            target.status = 'running'
+            markHealthy(target, '已用新配置启动，检查循环正常')
+            renderAll()
+            toast('服务已用新配置重新启动', 'good')
+          }, 1300)
+        } else {
+          service.status = 'running'
+          markHealthy(service, '服务已使用保存的配置启动，等待首次检查')
+          renderAll()
+          toast(`配置 r${service.revision} 已保存，服务已启动`, 'good')
+        }
+      }
+
+      function resetDraft() {
+        state.drafts[state.selectedService] = clone(currentService().config)
+        state.dirty = false
+        state.jsonError = ''
+        renderPanel()
+      }
+
+      function applyJson() {
+        const service = currentService()
+        const text = $('#advancedJson').value
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('顶层必须是一个 JSON 对象')
+          }
+          const problems = configCheck(service, parsed)
+          if (problems.length > 0) throw new Error(problems.join('；'))
+          state.drafts[state.selectedService] = parsed
+          state.dirty = JSON.stringify(parsed) !== JSON.stringify(service.config)
+          state.jsonError = ''
+          state.advanced = false
+          renderPanel()
+          toast('JSON 已校验并回填到表单', 'good')
+        } catch (error) {
+          state.jsonError = `JSON 校验失败：${error instanceof Error ? error.message : String(error)}`
+          const errorBox = $('#jsonError')
+          if (errorBox) {
+            errorBox.textContent = state.jsonError
+            errorBox.classList.add('visible')
+          }
+        }
+      }
+
+      function restartService() {
+        const service = currentService()
+        if (service.status === 'running' && service.health.state !== 'unresponsive') {
+          toast('当前服务已运行；修改配置后保存会自动重启', '')
+          return
+        }
+        service.status = 'running'
+        markHealthy(service, '平台已创建新的运行，服务心跳恢复')
+        renderAll()
+        toast(`${service.name} 已启动`, 'good')
+      }
+
+      document.addEventListener('click', (event) => {
+        const target = event.target.closest('button')
+        if (!target) return
+        if (target.dataset.service) {
+          state.selectedService = target.dataset.service
+          state.tab = 'config'
+          state.advanced = false
+          state.jsonError = ''
+          state.dirty = JSON.stringify(currentDraft()) !== JSON.stringify(currentService().config)
+          state.lastResult = null
+          renderAll()
+          return
+        }
+        if (target.dataset.tab) {
+          state.tab = target.dataset.tab
+          state.advanced = false
+          renderAll()
+          return
+        }
+        if (target.dataset.close) {
+          setModal(target.dataset.close, false)
+          return
+        }
+        const action = target.dataset.action
+        if (action === 'open-json') {
+          state.advanced = true
+          state.jsonError = ''
+          renderPanel()
+        } else if (action === 'back-form') {
+          state.advanced = false
+          state.jsonError = ''
+          renderPanel()
+        } else if (action === 'apply-json') {
+          applyJson()
+        } else if (action === 'reset') {
+          resetDraft()
+        } else if (action === 'save') {
+          saveConfig()
+        } else if (action === 'add-binding') {
+          addBinding()
+        } else if (action === 'remove-binding') {
+          removeBinding(target.dataset.bindingId)
+        } else if (action === 'health-timeout') {
+          updateHealthState('unresponsive')
+        } else if (action === 'health-degrade') {
+          updateHealthState('degraded')
+        } else if (action === 'health-recover') {
+          updateHealthState('healthy')
+        } else if (action === 'simulate') {
+          openSimulate(Number(target.dataset.triggerIndex))
+        } else if (action === 'restart') {
+          restartService()
+        } else if (action === 'logs') {
+          toast('演示版：正式界面会在底部打开服务日志抽屉', '')
+        }
+      })
+
+      document.addEventListener('input', (event) => {
+        const element = event.target
+        if (element.dataset.field) updateDraftField(element)
+        if (element.dataset.bindingProp) {
+          const binding = currentService().bindings.find((item) => item.id === element.dataset.bindingId)
+          if (binding) binding[element.dataset.bindingProp] = element.value
+        }
+        if (element.dataset.serviceBinding && element.dataset.serviceBinding !== 'enabled') {
+          const binding = currentService().bindings.find((item) => item.id === element.dataset.bindingId)
+          if (!binding) return
+          if (element.dataset.serviceBinding === 'workdir') binding.allowedWorkDir = element.value
+          if (element.dataset.serviceBinding === 'limit') binding.concurrencyLimit = Math.min(10, Math.max(1, Number(element.value) || 1))
+        }
+      })
+
+      document.addEventListener('change', (event) => {
+        const element = event.target
+        if (element.dataset.bindingProp === 'name') {
+          renderAll()
+        } else if (element.dataset.serviceBinding) {
+          updateExecutorBinding(element)
+        } else if (element.dataset.triggerBinding !== undefined) {
+          updateTriggerBinding(Number(element.dataset.triggerBinding), element)
+        } else if (element.dataset.trigger && element.dataset.binding === 'enabled') {
+          const index = Number(element.dataset.trigger)
+          updateTriggerEnabled(index, element)
+        }
+      })
+
+      $('#candidateButton').addEventListener('click', () => setModal('candidateModal', true))
+      $('#reviewCandidateButton').addEventListener('click', () => setModal('candidateModal', true))
+      $('#installCandidateButton').addEventListener('click', installCandidate)
+      $('#sendSimulationButton').addEventListener('click', sendSimulation)
+
+      $$('.modal-backdrop').forEach((backdrop) => {
+        backdrop.addEventListener('click', (event) => {
+          if (event.target === backdrop) backdrop.classList.remove('open')
+        })
+      })
+
+      state.drafts.github = clone(serviceCatalog.github.config)
+      serviceCatalog.github.installed = true
+      renderAll()
+    </script>
+  </body>
+</html>

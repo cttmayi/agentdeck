@@ -979,6 +979,12 @@ export const IssueSource = z.discriminatedUnion('kind', [
     triggerId: z.string(),
     triggerName: z.string(),
   }),
+  z.object({
+    kind: z.literal('service'),
+    serviceId: z.string(),
+    serviceName: z.string(),
+    triggerKey: z.string(),
+  }),
   // ★ 2026-11：编排任务（任务 = 编排运行实例；列表按此识别"来自编排"）。
   z.object({
     kind: z.literal('workflow'),

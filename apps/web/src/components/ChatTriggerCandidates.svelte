@@ -1,15 +1,14 @@
 <script lang="ts">
-  import type { ScheduleView, TriggerCandidate } from '../lib/api.ts'
+  import type { TriggerCandidate } from '../lib/api.ts'
   import { adoptCandidate } from '../lib/adopt.ts'
   import { revealPath } from '../lib/file-actions.ts'
   import { t } from '../lib/i18n.ts'
-  import { triggerSourceDefinition } from '../lib/trigger-source-definitions.ts'
   import { showToast } from '../lib/view.ts'
   import CandidateCard from './CandidateCard.svelte'
 
   export let conversationId = ''
   export let candidates: TriggerCandidate[] = []
-  export let onadopted: (schedule: ScheduleView) => void = () => {}
+  export let onadopted: (service: { id: string }) => void = () => {}
 
   let busyDir = ''
   let errorByDir: Record<string, string> = {}
@@ -28,7 +27,7 @@
     if (busyDir !== '') return
     busyDir = candidate.dir
     errorByDir = { ...errorByDir, [candidate.dir]: '' }
-    const out = await adoptCandidate<{ schedule: ScheduleView }>({
+    const out = await adoptCandidate<{ service: { id: string; manifest: { name: string } }; updated?: boolean }>({
       conversationId,
       endpoint: 'trigger-adopt',
       dir: candidate.dir,
@@ -38,30 +37,24 @@
       errorByDir = { ...errorByDir, [candidate.dir]: out.message }
       return
     }
-    showToast($t('chat.trAdopted', { name: out.body.schedule.name }))
-    onadopted(out.body.schedule)
+    showToast($t(out.body.updated === true ? 'chat.trUpdated' : 'chat.trAdopted', {
+      name: out.body.service.manifest.name,
+    }))
+    onadopted(out.body.service)
   }
 
-  function sourceLabel(candidate: TriggerCandidate): string {
-    return candidate.sourceKind === null
-      ? $t('chat.trSourceMissing')
-      : $t(triggerSourceDefinition(candidate.sourceKind).labelKey)
-  }
-
-  function behaviorLabel(candidate: TriggerCandidate): string {
-    return $t(
-      candidate.resumeMode === 'resume'
-        ? 'schedules.groupBehaviorResume'
-        : 'schedules.groupBehaviorFresh',
-    )
-  }
-
-  function workDirLabel(candidate: TriggerCandidate): string {
-    if (candidate.workDirMode === 'fixed') return $t('schedules.workDirModeFixed')
-    if (candidate.workDirMode === 'trigger-directory') {
-      return $t('schedules.workDirModeTriggerDirectory')
+  function permissionLabel(candidate: TriggerCandidate): string {
+    const permissions = candidate.permissions
+    if (permissions === null) return $t('chat.trPermissionsNone')
+    const parts: string[] = []
+    if (permissions.network.length > 0) {
+      parts.push($t('chat.trPermissionNetwork', { items: permissions.network.join(', ') }))
     }
-    return $t('schedules.workDirModeAuto')
+    if (permissions.secrets.length > 0) {
+      parts.push($t('chat.trPermissionSecrets', { items: permissions.secrets.join(', ') }))
+    }
+    parts.push($t('chat.trPermissionFilesystem'))
+    return parts.join(' · ')
   }
 </script>
 
@@ -74,12 +67,11 @@
         readyTitle={$t('chat.trReadyTitle', { name: candidate.name })}
         blockedTitle={$t('chat.trBlockedTitle', { name: candidate.name })}
         meta={$t('chat.trMeta', {
-          source: sourceLabel(candidate),
-          executor: candidate.executorName || candidate.executorId || $t('chat.trExecutorMissing'),
-          behavior: behaviorLabel(candidate),
-          workDir: workDirLabel(candidate),
+          version: candidate.version,
+          triggers: candidate.triggers.length,
+          fields: candidate.configFieldCount,
         })}
-        summary={candidate.summary}
+        summary={`${candidate.summary} · ${$t('chat.trPermissions', { permissions: permissionLabel(candidate) })}`}
         problems={candidate.problems}
         busy={busyDir === candidate.dir}
         error={errorByDir[candidate.dir] ?? ''}

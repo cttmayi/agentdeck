@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["everySeconds", "initialDelaySeconds", "title", "task"],
+  "properties": {
+    "everySeconds": {
+      "type": "integer",
+      "title": "触发间隔（秒）",
+      "description": "两次定时触发之间的秒数。",
+      "minimum": 5,
+      "maximum": 86400
+    },
+    "initialDelaySeconds": {
+      "type": "integer",
+      "title": "启动后等待（秒）",
+      "description": "服务启动后等待多久再产生第一次触发。",
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "title": {
+      "type": "string",
+      "title": "任务标题",
+      "description": "每次触发创建的任务标题。",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "task": {
+      "type": "string",
+      "title": "任务说明",
+      "description": "每次触发交给执行者的任务正文。",
+      "minLength": 1,
+      "maxLength": 100000
+    }
+  }
+}

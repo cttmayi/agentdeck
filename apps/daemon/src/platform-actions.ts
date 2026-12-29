@@ -217,15 +217,15 @@ export const PLATFORM_ACTIONS: readonly PlatformAction[] = [
   {
     id: 'trigger-commit',
     member: 'platform-manager',
-    startFrom: { page: 'chat', where: '「采纳触发器」' },
+    startFrom: { page: 'chat', where: '「安装触发服务」' },
     material: ['material/trigger'],
     produce: { dir: TRIGGER_DRAFT_DIR },
     adopt: {
       route: '/api/conversations/:id/trigger-adopt',
       steps: [
-        '只有平台管理者的对话能采纳触发器草稿',
-        '来源、工作目录模式、执行者与 Webhook 环境变量名全部校验',
-        '采纳后创建为停用状态，再由用户确认是否启用',
+        '只有平台管理者的对话能安装触发服务包',
+        'manifest、配置结构、固定入口与包内路径全部校验',
+        '安装后为停用状态且不绑定执行者，再由用户配置并启用',
       ],
     },
   },

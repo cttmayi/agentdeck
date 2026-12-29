@@ -16,6 +16,7 @@ import { skillsText } from './skills.ts'
 import { tasksText } from './tasks.ts'
 import { templatesText } from './templates.ts'
 import { termsText } from './terms.ts'
+import { triggerServicesText } from './trigger-services.ts'
 import { workflowsText } from './workflows.ts'
 
 /**
@@ -56,6 +57,7 @@ export const webText = {
   ...schedulesText,
   ...settingsText,
   ...templatesText,
+  ...triggerServicesText,
   ...newtaskText,
   ...runsText,
   ...errorsText,
@@ -68,4 +70,3 @@ export const webText = {
 } as const satisfies TextCatalog
 
 export type WebTextId = keyof typeof webText
-
