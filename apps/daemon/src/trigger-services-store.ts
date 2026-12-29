@@ -59,7 +59,6 @@ interface NewDelivery {
   serviceId: string
   request: TriggerServiceRequest
   idempotencyKey: string
-  agentField: string
   agentId: string
   agentName: string
 }
@@ -188,7 +187,7 @@ export class TriggerServiceStore {
   async installPackage(
     sourceDir: string,
     defaults: InstallDefaults = {},
-    options: { replace?: boolean } = {},
+    options: { replace?: boolean; preserveDeliveries?: boolean } = {},
   ): Promise<{ service: TriggerService; installed: boolean; updated: boolean }> {
     const manifestRaw = JSON.parse(await readFile(join(sourceDir, 'manifest.json'), 'utf8')) as unknown
     const manifest = parseTriggerServiceManifest(manifestRaw)
@@ -274,7 +273,7 @@ export class TriggerServiceStore {
         }
       }
       this.services.set(service.id, service)
-      this.deliveries.set(service.id, [])
+      if (options.preserveDeliveries !== true) this.deliveries.set(service.id, [])
     })
     return {
       service: this.get(manifest.id)!,
@@ -425,7 +424,6 @@ export class TriggerServiceStore {
         idempotencyKey: input.idempotencyKey,
         receivedAt: now,
         request: structuredClone(input.request),
-        agentField: input.agentField,
         agentId: input.agentId,
         agentName: input.agentName,
         state: 'queued',

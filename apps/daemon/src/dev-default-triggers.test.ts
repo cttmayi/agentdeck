@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
@@ -118,6 +118,11 @@ test('dev 启动安装定时器与目录监控两个程序触发服务，并替�
     assert.equal('bindings' in directory, false)
     assert.equal('triggers' in directory, false)
     assert.equal(directory.config['directory'], devDefaultDirectoryRoot(dataDir))
+    const timerSource = await readFile(
+      join(dataDir, 'trigger-services', DEV_TIMER_SERVICE_ID, 'package', 'src', 'index.mjs'),
+      'utf8',
+    )
+    assert.match(timerSource, /execution: \{ agentId: config\.agent \}/)
     assert.equal((await request(daemon, '/api/triggers')).body.items.length, 0)
 
     const running = await waitFor(async () => {

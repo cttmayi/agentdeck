@@ -99,7 +99,7 @@ async function deliverDueTick() {
         title: config.title,
         task: config.task,
         data: { scheduledFor: pending.occurredAt, slot: pending.slot },
-        execution: { agentField: 'agent' },
+        execution: { agentId: config.agent },
       },
       { 'idempotency-key': pending.requestId },
     )

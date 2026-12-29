@@ -48,7 +48,7 @@ export interface TriggerServiceRequest {
   task: string
   data?: Record<string, unknown>
   execution: {
-    agentField: string
+    agentId: string
     workDir?: string
     resumeMode?: 'new' | 'resume'
     whenBusy?: 'skip' | 'queue'
@@ -62,7 +62,6 @@ export interface TriggerDelivery {
   idempotencyKey: string
   receivedAt: number
   request: TriggerServiceRequest
-  agentField: string
   agentId: string
   agentName: string
   state: TriggerDeliveryState
@@ -87,7 +86,7 @@ export interface TriggerService {
   rollbackConfig: Record<string, unknown> | null
 }
 
-export type TriggerAgentFieldResolution =
+export type TriggerConfiguredAgentResolution =
   | { ok: true; field: TriggerAgentConfigField; agentId: string }
   | { ok: false; code: 'agent_field_invalid' | 'agent_not_configured'; error: string }
 
@@ -101,19 +100,19 @@ export function triggerAgentConfigFields(
   ))
 }
 
-export function resolveTriggerAgentField(
+export function resolveTriggerConfiguredAgent(
   service: Pick<TriggerService, 'schema' | 'config'>,
-  agentField: string,
-): TriggerAgentFieldResolution {
-  const field = triggerAgentConfigFields(service.schema).find((item) => item.key === agentField)
+  fieldKey: string,
+): TriggerConfiguredAgentResolution {
+  const field = triggerAgentConfigFields(service.schema).find((item) => item.key === fieldKey)
   if (field === undefined) {
     return {
       ok: false,
       code: 'agent_field_invalid',
-      error: `execution.agentField「${agentField}」不是服务声明的智能体配置项`,
+      error: `配置项「${fieldKey}」不是服务声明的智能体配置项`,
     }
   }
-  const value = service.config[agentField]
+  const value = service.config[fieldKey]
   if (typeof value !== 'string' || value.trim() === '') {
     return {
       ok: false,
@@ -335,7 +334,6 @@ const EXECUTOR_FIELDS = [
   'executorId',
   'executorType',
   'agent',
-  'agentId',
   'workflow',
   'workflowId',
   'binding',
@@ -346,6 +344,13 @@ const EXECUTOR_FIELDS = [
   'slot',
   'slotId',
 ]
+
+const REQUEST_EXECUTION_FIELDS = new Set([
+  'agentId',
+  'workDir',
+  'resumeMode',
+  'whenBusy',
+])
 
 const REQUEST_FIELDS = new Set([
   'requestId',
@@ -360,9 +365,12 @@ const REQUEST_FIELDS = new Set([
 function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<TriggerServiceRequest> {
   try {
     if (!isRecord(raw)) throw new Error('请求体必须是 JSON 对象')
+    if ('agentId' in raw || 'workDir' in raw || 'resumeMode' in raw || 'whenBusy' in raw) {
+      throw new Error('智能体和工作目录等执行参数必须放在 execution 对象内')
+    }
     const forbidden = EXECUTOR_FIELDS.filter((field) => field in raw)
     if (forbidden.length > 0) {
-      throw new Error(`触发请求不能指定智能体或触发入口：${forbidden.join('、')}`)
+      throw new Error(`触发请求不支持旧执行者或触发入口字段：${forbidden.join('、')}`)
     }
     const extra = Object.keys(raw).filter((field) => !REQUEST_FIELDS.has(field))
     if (extra.length > 0) throw new Error(`触发请求不支持字段：${extra.join('、')}`)
@@ -385,10 +393,10 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
           })()
     if (!isRecord(raw['execution'])) throw new Error('execution 必须是 JSON 对象')
     const executionExtra = Object.keys(raw['execution']).filter(
-      (key) => !['agentField', 'workDir', 'resumeMode', 'whenBusy'].includes(key),
+      (key) => !REQUEST_EXECUTION_FIELDS.has(key),
     )
     if (executionExtra.length > 0) throw new Error(`execution 不支持字段：${executionExtra.join('、')}`)
-    const agentField = text(raw['execution']['agentField'], 'execution.agentField', 100)
+    const agentId = text(raw['execution']['agentId'], 'execution.agentId', 200)
     let workDir: string | undefined
     if (raw['execution']['workDir'] !== undefined) {
       const candidate = text(raw['execution']['workDir'], 'execution.workDir', 4000).trim()
@@ -407,7 +415,7 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
       throw new Error('execution.whenBusy 只能是 skip 或 queue')
     }
     const execution: TriggerServiceRequest['execution'] = {
-      agentField,
+      agentId,
       ...(workDir === undefined ? {} : { workDir }),
       ...(resumeMode === undefined ? {} : { resumeMode }),
       ...(whenBusy === undefined ? {} : { whenBusy }),

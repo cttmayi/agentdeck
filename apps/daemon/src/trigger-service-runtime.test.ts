@@ -57,7 +57,7 @@ const request = {
   occurredAt: new Date().toISOString(),
   title: '同一请求只创建一个任务',
   task: '请确认这条幂等请求。',
-  execution: { agentField: 'agent' },
+  execution: { agentId: config.agent },
 }
 const report = []
 if (config.mode === 'idempotent') {
@@ -84,7 +84,7 @@ if (config.mode === 'idempotent') {
   const next = {
     ...request,
     requestId: 'relative-workdir',
-    execution: { agentField: 'agent', workDir: 'relative/path' },
+    execution: { agentId: config.agent, workDir: 'relative/path' },
   }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'resume') {
@@ -94,7 +94,7 @@ if (config.mode === 'idempotent') {
       requestId: \`resume-\${index}\`,
       correlationKey: 'same-correlation',
       execution: {
-        agentField: 'agent',
+        agentId: config.agent,
         resumeMode: 'resume',
         workDir: index === 0 ? config.firstWorkDir : config.secondWorkDir,
       },
@@ -106,7 +106,7 @@ if (config.mode === 'idempotent') {
     const next = {
       ...request,
       requestId: \`busy-\${index}\`,
-      execution: { agentField: 'agent', whenBusy: 'skip' },
+      execution: { agentId: config.agent, whenBusy: 'skip' },
     }
     return send('requests', next, { 'idempotency-key': next.requestId })
   })
@@ -118,13 +118,17 @@ if (config.mode === 'idempotent') {
   const next = { ...request, requestId: \`invalid-field-\${serviceId}\`, execution: { agentField: 'missing' } }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'unconfigured') {
-  const next = { ...request, requestId: \`unconfigured-\${serviceId}\` }
+  const next = { ...request, requestId: \`unconfigured-\${serviceId}\`, execution: {} }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'unavailable-agent') {
   const next = { ...request, requestId: \`unavailable-\${serviceId}\` }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'direct-agent') {
-  const next = { ...request, requestId: \`direct-\${serviceId}\`, agentId: 'agent-direct' }
+  const next = {
+    ...request,
+    requestId: \`direct-\${serviceId}\`,
+    execution: { agentId: config.directAgentId },
+  }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 }
 await writeFile(join(dataDir, 'report.json'), JSON.stringify(report), 'utf8')
@@ -255,6 +259,7 @@ async function installService(
           ],
         },
         agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
+        directAgentId: { type: 'string' },
         firstWorkDir: { type: 'string' },
         secondWorkDir: { type: 'string' },
       },
@@ -400,7 +405,7 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
   }
 })
 
-test('平台按配置项解析智能体，旧触发入口和未配置智能体都会明确失败', async () => {
+test('触发请求直接指定智能体，缺失、旧字段和不可用智能体都会明确失败', async () => {
   const dataDir = await makeTempDir('trigger-service-agent-resolution')
   await installService(dataDir, 'invalid-field', 'invalid-field')
   await installService(dataDir, 'unconfigured', 'unconfigured')
@@ -425,21 +430,32 @@ test('平台按配置项解析智能体，旧触发入口和未配置智能体�
     const unavailable = await configureAgent(daemon, 'unavailable-agent', 'agent-does-not-exist')
     assert.equal(unavailable.status, 200, JSON.stringify(unavailable.body))
     assert.equal((await patchJson(daemon, '/api/trigger-services/unavailable-agent', { enabled: true })).status, 200)
-    assert.equal((await configureAgent(daemon, 'direct-agent', agents.defaultAgentId)).status, 200)
+    const directConfig = await patchJson(daemon, '/api/trigger-services/direct-agent', {
+      config: {
+        mode: 'direct-agent',
+        agent: 'agent-does-not-exist',
+        directAgentId: agents.defaultAgentId,
+      },
+    })
+    assert.equal(directConfig.status, 200, JSON.stringify(directConfig.body))
     assert.equal((await patchJson(daemon, '/api/trigger-services/direct-agent', { enabled: true })).status, 200)
 
     const invalidField = await waitFor(() => readReport(dataDir, 'invalid-field'))
-    assert.equal(invalidField[0]?.status, 409)
-    assert.equal(invalidField[0]?.body.code, 'agent_field_invalid')
+    assert.equal(invalidField[0]?.status, 422)
+    assert.match(invalidField[0]?.body.error, /execution 不支持字段：agentField/)
     const unconfigured = await waitFor(() => readReport(dataDir, 'unconfigured'))
-    assert.equal(unconfigured[0]?.status, 409)
-    assert.equal(unconfigured[0]?.body.code, 'agent_not_configured')
+    assert.equal(unconfigured[0]?.status, 422)
+    assert.match(unconfigured[0]?.body.error, /execution\.agentId/)
     const unavailableAgent = await waitFor(() => readReport(dataDir, 'unavailable-agent'))
     assert.equal(unavailableAgent[0]?.status, 409)
     assert.equal(unavailableAgent[0]?.body.code, 'agent_unavailable')
     const directAgent = await waitFor(() => readReport(dataDir, 'direct-agent'))
-    assert.equal(directAgent[0]?.status, 422)
-    assert.match(directAgent[0]?.body.error, /不能指定智能体或触发入口/)
+    assert.equal(directAgent[0]?.status, 202, JSON.stringify(directAgent))
+    const directDetail = await fetch(`${daemon.url}/api/trigger-services/direct-agent`).then((response) => response.json()) as {
+      deliveries: Array<{ agentId: string; agentName: string }>
+    }
+    assert.equal(directDetail.deliveries[0]?.agentId, agents.defaultAgentId)
+    assert.equal(directDetail.deliveries[0]?.agentName, '助手')
   } finally {
     await daemon?.close()
     await cleanup(dataDir)

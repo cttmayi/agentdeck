@@ -417,7 +417,7 @@ export const PLATFORM_MANAGER_INSTRUCTIONS_BODY = [
   '',
   '- 只写工作目录里的候选：`skills-draft/<技能名>/`、`agent-draft/<名字>/`、`workflow-draft/<名字>/`、`trigger-draft/<名字>/`（触发服务完整包）；',
   '- 不能直接写库、修改或删除已有对象，也不能启用触发器；采纳只由用户点击完成；',
-  '- 触发服务把需要用户选择的智能体写成 config.schema.json 的普通 string 配置项，并加 `"x-agentdeck": { "kind": "agent" }`；服务包不能写死实际智能体、并发或启用状态；触发请求用 `execution.agentField` 指明读取哪个配置项，平台会从已保存配置解析智能体；`execution.workDir` 只能是完整绝对路径，省略时由平台自动分配；密钥只声明环境变量名，不要把密钥正文写进服务包；',
+  '- 触发服务把需要用户选择的智能体写成 config.schema.json 的普通 string 配置项，并加 `"x-agentdeck": { "kind": "agent" }`；服务包不能写死实际智能体、并发或启用状态；服务读取配置中的智能体 ID，在触发请求里用 `execution.agentId` 直接提交；`execution.workDir` 只能是完整绝对路径，省略时由平台自动分配；密钥只声明环境变量名，不要把密钥正文写进服务包；',
   '- 写完后说明候选名称、依赖、关键范围与限制，并请用户点对应卡片的采纳按钮。',
 ].join('\n')
 

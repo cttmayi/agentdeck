@@ -50,7 +50,6 @@ export interface TriggerDelivery {
   state: 'queued' | 'accepted' | 'failed'
   issueId: string | null
   runId: string | null
-  agentField: string
   agentId: string
   agentName: string
   error: string | null

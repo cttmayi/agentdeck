@@ -6,7 +6,7 @@ import {
   parseTriggerConfigSchema,
   parseTriggerServiceManifest,
   parseTriggerServiceRequest,
-  resolveTriggerAgentField,
+  resolveTriggerConfiguredAgent,
   triggerAgentConfigFields,
   triggerConfigDefaults,
   validateTriggerConfig,
@@ -69,7 +69,7 @@ async function writePackage(
   await writeFile(join(root, 'src', 'index.mjs'), 'setInterval(() => {}, 1000)\n', 'utf8')
 }
 
-test('服务 manifest 不再接受槽位或触发入口，请求只引用配置项', () => {
+test('服务 manifest 不接受槽位或触发入口，触发请求直接指定智能体', () => {
   assert.equal(parseTriggerServiceManifest(manifest).id, 'config-test')
   assert.throws(
     () => parseTriggerServiceManifest({ ...manifest, executorId: 'agent-1' }),
@@ -89,10 +89,10 @@ test('服务 manifest 不再接受槽位或触发入口，请求只引用配置�
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { agentField: 'agent' },
+    execution: { agentId: 'agent-1' },
   })
   assert.equal(parsed.ok, true)
-  if (parsed.ok) assert.equal(parsed.value.execution.agentField, 'agent')
+  if (parsed.ok) assert.equal(parsed.value.execution.agentId, 'agent-1')
 
   const absoluteWorkDir = process.platform === 'win32' ? 'C:\\work' : '/tmp/work'
   const withWorkDir = parseTriggerServiceRequest({
@@ -100,7 +100,7 @@ test('服务 manifest 不再接受槽位或触发入口，请求只引用配置�
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { agentField: 'agent', workDir: absoluteWorkDir },
+    execution: { agentId: 'agent-1', workDir: absoluteWorkDir },
   })
   assert.equal(withWorkDir.ok, true)
   if (withWorkDir.ok) {
@@ -112,20 +112,20 @@ test('服务 manifest 不再接受槽位或触发入口，请求只引用配置�
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { agentField: 'agent', workDir: 'relative/work' },
+    execution: { agentId: 'agent-1', workDir: 'relative/work' },
   })
   assert.equal(relativeWorkDir.ok, false)
   if (!relativeWorkDir.ok) assert.match(relativeWorkDir.error, /完整绝对路径/)
 
-  const directAgent = parseTriggerServiceRequest({
+  const topLevelAgent = parseTriggerServiceRequest({
     requestId: 'req-2',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
     agentId: 'agent-1',
   })
-  assert.equal(directAgent.ok, false)
-  if (!directAgent.ok) assert.match(directAgent.error, /不能指定智能体或触发入口/)
+  assert.equal(topLevelAgent.ok, false)
+  if (!topLevelAgent.ok) assert.match(topLevelAgent.error, /必须放在 execution 对象内/)
 
   const oldTrigger = parseTriggerServiceRequest({
     requestId: 'req-5',
@@ -135,20 +135,20 @@ test('服务 manifest 不再接受槽位或触发入口，请求只引用配置�
     task: '请检查任务。',
   })
   assert.equal(oldTrigger.ok, false)
-  if (!oldTrigger.ok) assert.match(oldTrigger.error, /不能指定智能体或触发入口/)
+  if (!oldTrigger.ok) assert.match(oldTrigger.error, /不支持旧执行者或触发入口字段/)
 
   const executionAgent = parseTriggerServiceRequest({
     requestId: 'req-6',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { agentField: 'agent', agent: 'agent-1' },
+    execution: { agentId: 'agent-1', agentField: 'agent' },
   })
   assert.equal(executionAgent.ok, false)
-  if (!executionAgent.ok) assert.match(executionAgent.error, /execution 不支持字段：agent/)
+  if (!executionAgent.ok) assert.match(executionAgent.error, /execution 不支持字段：agentField/)
 })
 
-test('schema 用普通配置项声明智能体，平台按 agentField 从已保存配置解析', () => {
+test('schema 用普通配置项声明智能体，解析器从配置值读取实际智能体', () => {
   const schema = parseTriggerConfigSchema({
     type: 'object',
     properties: {
@@ -170,13 +170,13 @@ test('schema 用普通配置项声明智能体，平台按 agentField 从已保�
     [['primaryAgent', '主智能体'], ['reviewAgent', '复核智能体']],
   )
   const service = { schema, config: { primaryAgent: 'agent-a' } }
-  assert.deepEqual(resolveTriggerAgentField(service, 'primaryAgent'), {
+  assert.deepEqual(resolveTriggerConfiguredAgent(service, 'primaryAgent'), {
     ok: true,
     field: triggerAgentConfigFields(schema)[0],
     agentId: 'agent-a',
   })
-  assert.equal(resolveTriggerAgentField(service, 'threshold').ok, false)
-  assert.equal(resolveTriggerAgentField(service, 'reviewAgent').ok, false)
+  assert.equal(resolveTriggerConfiguredAgent(service, 'threshold').ok, false)
+  assert.equal(resolveTriggerConfiguredAgent(service, 'reviewAgent').ok, false)
 
   assert.throws(
     () => parseTriggerConfigSchema({

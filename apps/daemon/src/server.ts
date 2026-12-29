@@ -114,7 +114,7 @@ import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import {
   parseTriggerServiceRequest,
-  resolveTriggerAgentField,
+  resolveTriggerConfiguredAgent,
   triggerAgentConfigFields,
   type TriggerDelivery,
   type TriggerService,
@@ -9880,24 +9880,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return runtime.authorize(serviceId, authorization.slice('Bearer '.length), runId)
   }
 
-  async function resolveTriggerAgentSelection(service: TriggerService, agentField: string) {
-    const resolved = resolveTriggerAgentField(service, agentField)
-    if (!resolved.ok) {
-      return { ok: false as const, status: 409 as const, code: resolved.code, error: resolved.error }
-    }
-    const agent = await store.getAgentById(resolved.agentId as AgentId)
+  async function resolveTriggerAgentSelection(agentId: string) {
+    const agent = await store.getAgentById(agentId as AgentId)
     if (agent === null || !canBeDispatched(agent)) {
       return {
         ok: false as const,
         status: 409 as const,
         code: 'agent_unavailable' as const,
-        error: `配置项「${resolved.field.label}」选择的智能体不存在或不可派发`,
+        error: `触发请求指定的智能体「${agentId}」不存在或不可派发`,
       }
     }
     return {
       ok: true as const,
-      agentField: resolved.field.key,
-      agentFieldLabel: resolved.field.label,
       agentId: agent.id,
       agentName: agent.name,
     }
@@ -9927,19 +9921,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
-      const selected = await resolveTriggerAgentSelection(service, queued.request.execution?.agentField ?? '')
+      const selected = await resolveTriggerAgentSelection(queued.request.execution?.agentId ?? queued.agentId)
       if (!selected.ok) {
         await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
           state: 'failed',
           error: selected.error,
-          queueReason: null,
-        })
-        return
-      }
-      if (selected.agentId !== queued.agentId) {
-        await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
-          state: 'failed',
-          error: `配置项「${selected.agentFieldLabel}」已更换智能体，请按新配置重新触发`,
           queueReason: null,
         })
         return
@@ -10191,7 +10177,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (!service.enabled) {
           return sendJson(res, 409, { code: 'service_disabled', error: '触发服务已停用' })
         }
-        const selected = await resolveTriggerAgentSelection(service, request.execution.agentField)
+        const selected = await resolveTriggerAgentSelection(request.execution.agentId)
         if (!selected.ok) {
           return sendJson(res, selected.status, { code: selected.code, error: selected.error })
         }
@@ -10199,7 +10185,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           serviceId,
           request,
           idempotencyKey,
-          agentField: selected.agentField,
           agentId: selected.agentId,
           agentName: selected.agentName,
         })
@@ -10243,7 +10228,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             error: '服务配置没有声明可选择的智能体',
           })
         }
-        const selected = await resolveTriggerAgentSelection(service, agentField)
+        const configured = resolveTriggerConfiguredAgent(service, agentField)
+        if (!configured.ok) {
+          return sendJson(res, 409, { code: configured.code, error: configured.error })
+        }
+        const selected = await resolveTriggerAgentSelection(configured.agentId)
         if (!selected.ok) {
           return sendJson(res, selected.status, { code: selected.code, error: selected.error })
         }
@@ -10258,14 +10247,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           task: typeof raw['task'] === 'string' && raw['task'].trim() !== ''
             ? raw['task'].trim().slice(0, 100_000)
             : `这是对触发服务「${service.manifest.name}」的模拟请求。请简短确认已收到，并说明服务当前可以正常派发任务。`,
-          data: { simulated: true, agentField },
-          execution: { agentField },
+          data: { simulated: true },
+          execution: { agentId: selected.agentId },
         }
         const delivery = await triggerServiceStore.appendDelivery({
           serviceId,
           request,
           idempotencyKey: requestId,
-          agentField: selected.agentField,
           agentId: selected.agentId,
           agentName: selected.agentName,
         })

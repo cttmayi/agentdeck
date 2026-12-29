@@ -35,7 +35,7 @@ export async function ensureDevDefaultTriggerServices(
       title: '开发版定时测试触发',
       task: '这是 AgentDeck 开发版定时服务产生的测试任务。请简短确认已收到，并报告当前时间。',
     },
-  })
+  }, { replace: true, preserveDeliveries: true })
   if (timer.installed) installedIds.push(timer.service.id)
   const directory = await input.store.installPackage(join(CATALOG_ROOT, DEV_DIRECTORY_SERVICE_ID), {
     enabled: true,
@@ -51,7 +51,7 @@ export async function ensureDevDefaultTriggerServices(
       title: '开发版目录变化测试：{{files}}',
       task: 'AgentDeck 开发版目录监控发现以下文件变化：\n\n{{files}}\n\n请简短确认已收到，并说明这些变化。',
     },
-  })
+  }, { replace: true, preserveDeliveries: true })
   if (directory.installed) installedIds.push(directory.service.id)
   return { installedIds }
 }
