@@ -51,8 +51,8 @@
     },
     "correlationKey": {
       "type": "string",
-      "title": "关联键",
-      "description": "用于后续扩展关联同一目录任务的固定键。",
+      "title": "任务关联键",
+      "description": "同一监听目录的事件使用这个稳定键归入同一个任务。",
       "minLength": 1,
       "maxLength": 200
     },

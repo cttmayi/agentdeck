@@ -93,6 +93,8 @@
         return $t('triggers.deliveryQueued')
       case 'accepted':
         return $t('triggers.deliveryAccepted')
+      case 'skipped':
+        return $t('triggers.deliverySkipped')
       case 'failed':
         return $t('triggers.deliveryFailed')
       default:
@@ -505,7 +507,7 @@
       showToast(
         result.state === 'accepted'
           ? $t('triggers.simulationCreatedToast')
-          : result.queueReason ?? $t('triggers.simulationQueuedToast'),
+          : result.skipReason ?? result.queueReason ?? $t('triggers.simulationQueuedToast'),
       )
       await refreshLive()
     } catch (error) {
@@ -875,7 +877,8 @@
                   <strong class="ellipsis">{delivery.request.title}</strong>
                     <span>{relativeTime(delivery.receivedAt, now)} · {delivery.agentName || delivery.agentId}</span>
                     {#if delivery.error}<span class="delivery-error">{delivery.error}</span>{/if}
-                    {#if delivery.queueReason}<span class="delivery-error">{delivery.queueReason}</span>{/if}
+                    {#if delivery.queueReason}<span class="delivery-reason">{delivery.queueReason}</span>{/if}
+                    {#if delivery.skipReason}<span class="delivery-reason">{delivery.skipReason}</span>{/if}
                   </div>
                   {#if delivery.issueId !== null}
                     <button type="button" class="btn btn--ghost btn--sm" onclick={() => openIssue(delivery.issueId!)}>{$t('triggers.viewTask')}</button>
@@ -1073,11 +1076,13 @@
   .delivery-row:first-child { border-top: 0; }
   .delivery-state { font-size: var(--fs-2xs); border-radius: var(--radius-pill); padding: 0.18rem 0.45rem; background: var(--surface-2); color: var(--text-dim); }
   .delivery-state.accepted { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
+  .delivery-state.skipped { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
   .delivery-state.failed { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
   .delivery-main { display: grid; gap: 0.15rem; min-width: 0; }
   .delivery-main strong { font-size: var(--fs-sm); }
   .delivery-main span { color: var(--text-dim); font-size: var(--fs-2xs); }
   .delivery-main .delivery-error { color: var(--bad); }
+  .delivery-main .delivery-reason { color: var(--text-dim); }
   .permissions-section { background: var(--bg); }
   .permission-row { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-sm); }
   .permission-row span { color: var(--text-dim); }

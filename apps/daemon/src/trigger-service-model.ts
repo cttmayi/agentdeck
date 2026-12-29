@@ -38,21 +38,29 @@ export interface TriggerAgentConfigField {
   schema: TriggerConfigSchema
 }
 
-export type TriggerDeliveryState = 'queued' | 'accepted' | 'failed'
+export type TriggerDeliveryState = 'queued' | 'accepted' | 'skipped' | 'failed'
 
 export interface TriggerServiceRequest {
   requestId: string
   occurredAt: string
-  correlationKey?: string
+  taskKey?: string
   title: string
   task: string
   data?: Record<string, unknown>
   execution: {
     agentId: string
     workDir?: string
-    resumeMode?: 'new' | 'resume'
     whenBusy?: 'skip' | 'queue'
   }
+}
+
+export interface TriggerTaskLink {
+  workspaceId: string
+  taskKey: string
+  issueId: string
+  workDir: string
+  createdAt: number
+  updatedAt: number
 }
 
 export interface TriggerDelivery {
@@ -69,6 +77,7 @@ export interface TriggerDelivery {
   runId: RunId | null
   error: string | null
   queueReason: string | null
+  skipReason: string | null
   attempts: number
   updatedAt: number
 }
@@ -348,14 +357,13 @@ const EXECUTOR_FIELDS = [
 const REQUEST_EXECUTION_FIELDS = new Set([
   'agentId',
   'workDir',
-  'resumeMode',
   'whenBusy',
 ])
 
 const REQUEST_FIELDS = new Set([
   'requestId',
   'occurredAt',
-  'correlationKey',
+  'taskKey',
   'title',
   'task',
   'data',
@@ -365,8 +373,14 @@ const REQUEST_FIELDS = new Set([
 function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<TriggerServiceRequest> {
   try {
     if (!isRecord(raw)) throw new Error('请求体必须是 JSON 对象')
-    if ('agentId' in raw || 'workDir' in raw || 'resumeMode' in raw || 'whenBusy' in raw) {
+    if ('agentId' in raw || 'workDir' in raw || 'whenBusy' in raw) {
       throw new Error('智能体和工作目录等执行参数必须放在 execution 对象内')
+    }
+    if ('correlationKey' in raw) {
+      throw new Error('correlationKey 已移除；需要续接同一任务时请改用 taskKey')
+    }
+    if ('resumeMode' in raw) {
+      throw new Error('resumeMode 已移除；传入 taskKey 会续接该稳定业务对象对应的任务')
     }
     const forbidden = EXECUTOR_FIELDS.filter((field) => field in raw)
     if (forbidden.length > 0) {
@@ -377,10 +391,10 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
     const requestId = text(raw['requestId'], 'requestId', 200)
     const occurredAt = text(raw['occurredAt'], 'occurredAt', 80)
     if (!Number.isFinite(Date.parse(occurredAt))) throw new Error('occurredAt 必须是 ISO 8601 时间')
-    const correlationKey =
-      raw['correlationKey'] === undefined
+    const taskKey =
+      raw['taskKey'] === undefined
         ? undefined
-        : text(raw['correlationKey'], 'correlationKey', 500)
+        : text(raw['taskKey'], 'taskKey', 500).trim()
     const title = text(raw['title'], 'title', 500)
     const task = text(raw['task'], 'task', 100_000)
     const data =
@@ -392,6 +406,9 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
             return raw['data']
           })()
     if (!isRecord(raw['execution'])) throw new Error('execution 必须是 JSON 对象')
+    if ('resumeMode' in raw['execution']) {
+      throw new Error('execution.resumeMode 已移除；传入 taskKey 会续接该稳定业务对象对应的任务')
+    }
     const executionExtra = Object.keys(raw['execution']).filter(
       (key) => !REQUEST_EXECUTION_FIELDS.has(key),
     )
@@ -406,10 +423,6 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
       }
       workDir = normalized
     }
-    const resumeMode = raw['execution']['resumeMode']
-    if (resumeMode !== undefined && resumeMode !== 'new' && resumeMode !== 'resume') {
-      throw new Error('execution.resumeMode 只能是 new 或 resume')
-    }
     const whenBusy = raw['execution']['whenBusy']
     if (whenBusy !== undefined && whenBusy !== 'skip' && whenBusy !== 'queue') {
       throw new Error('execution.whenBusy 只能是 skip 或 queue')
@@ -417,7 +430,6 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
     const execution: TriggerServiceRequest['execution'] = {
       agentId,
       ...(workDir === undefined ? {} : { workDir }),
-      ...(resumeMode === undefined ? {} : { resumeMode }),
       ...(whenBusy === undefined ? {} : { whenBusy }),
     }
     return {
@@ -425,7 +437,7 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
       value: {
         requestId,
         occurredAt,
-        ...(correlationKey === undefined ? {} : { correlationKey }),
+        ...(taskKey === undefined ? {} : { taskKey }),
         title,
         task,
         ...(data === undefined ? {} : { data }),

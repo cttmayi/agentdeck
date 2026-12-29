@@ -14,6 +14,7 @@ import {
   type TriggerDelivery,
   type TriggerService,
   type TriggerServiceRequest,
+  type TriggerTaskLink,
 } from './trigger-service-model.ts'
 
 const MAX_DELIVERIES = 200
@@ -79,6 +80,7 @@ export class TriggerServiceStore {
   readonly root: string
   private readonly services = new Map<string, TriggerService>()
   private readonly deliveries = new Map<string, TriggerDelivery[]>()
+  private readonly taskLinks = new Map<string, TriggerTaskLink[]>()
   private readonly queues = new Map<string, Promise<void>>()
   private loaded = false
 
@@ -108,6 +110,7 @@ export class TriggerServiceStore {
       if (service === null) continue
       this.services.set(service.id, service)
       this.deliveries.set(service.id, await this.readDeliveries(service.id))
+      this.taskLinks.set(service.id, await this.readTaskLinks(service.id))
     }
     this.loaded = true
   }
@@ -318,6 +321,7 @@ export class TriggerServiceStore {
       await rm(this.serviceDir(id), { recursive: true, force: true })
       this.services.delete(id)
       this.deliveries.delete(id)
+      this.taskLinks.delete(id)
     })
   }
 
@@ -365,9 +369,15 @@ export class TriggerServiceStore {
     return join(this.serviceDir(id), 'deliveries.json')
   }
 
+  private taskLinksPath(id: string): string {
+    return join(this.serviceDir(id), 'task-links.json')
+  }
+
   private async readDeliveries(id: string): Promise<TriggerDelivery[]> {
     const raw = await readJsonOrNull<unknown>(this.deliveryPath(id)).catch(() => null)
-    return Array.isArray(raw) ? raw as TriggerDelivery[] : []
+    return Array.isArray(raw)
+      ? (raw as TriggerDelivery[]).map((item) => ({ ...item, skipReason: item.skipReason ?? null }))
+      : []
   }
 
   private async persistDeliveries(id: string): Promise<void> {
@@ -382,8 +392,63 @@ export class TriggerServiceStore {
     await atomicWrite(this.deliveryPath(id), `${JSON.stringify(retained, null, 2)}\n`)
   }
 
+  private async readTaskLinks(id: string): Promise<TriggerTaskLink[]> {
+    const raw = await readJsonOrNull<unknown>(this.taskLinksPath(id)).catch(() => null)
+    if (!Array.isArray(raw)) return []
+    return raw.filter((item): item is TriggerTaskLink => {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) return false
+      const link = item as Partial<TriggerTaskLink>
+      return typeof link.workspaceId === 'string'
+        && typeof link.taskKey === 'string'
+        && typeof link.issueId === 'string'
+        && typeof link.workDir === 'string'
+        && typeof link.createdAt === 'number'
+        && typeof link.updatedAt === 'number'
+    })
+  }
+
+  private async persistTaskLinks(id: string): Promise<void> {
+    await atomicWrite(
+      this.taskLinksPath(id),
+      `${JSON.stringify(this.taskLinks.get(id) ?? [], null, 2)}\n`,
+    )
+  }
+
   listDeliveries(id: string): TriggerDelivery[] {
     return (this.deliveries.get(id) ?? []).map((item) => structuredClone(item))
+  }
+
+  getTaskLink(serviceId: string, workspaceId: string, taskKey: string): TriggerTaskLink | null {
+    const found = (this.taskLinks.get(serviceId) ?? []).find(
+      (item) => item.workspaceId === workspaceId && item.taskKey === taskKey,
+    )
+    return found ? structuredClone(found) : null
+  }
+
+  async saveTaskLink(serviceId: string, link: TriggerTaskLink): Promise<TriggerTaskLink> {
+    return this.serialize(`task-links:${serviceId}`, async () => {
+      const values = this.taskLinks.get(serviceId) ?? []
+      const index = values.findIndex(
+        (item) => item.workspaceId === link.workspaceId && item.taskKey === link.taskKey,
+      )
+      if (index === -1) values.push(structuredClone(link))
+      else values[index] = structuredClone(link)
+      this.taskLinks.set(serviceId, values)
+      await this.persistTaskLinks(serviceId)
+      return structuredClone(link)
+    })
+  }
+
+  async deleteTaskLink(serviceId: string, workspaceId: string, taskKey: string): Promise<void> {
+    await this.serialize(`task-links:${serviceId}`, async () => {
+      const values = this.taskLinks.get(serviceId) ?? []
+      const next = values.filter(
+        (item) => item.workspaceId !== workspaceId || item.taskKey !== taskKey,
+      )
+      if (next.length === values.length) return
+      this.taskLinks.set(serviceId, next)
+      await this.persistTaskLinks(serviceId)
+    })
   }
 
   getDelivery(id: string, deliveryId: string): TriggerDelivery | null {
@@ -431,6 +496,7 @@ export class TriggerServiceStore {
         runId: null,
         error: null,
         queueReason: '等待平台派发',
+        skipReason: null,
         attempts: 0,
         updatedAt: now,
       }
@@ -443,7 +509,9 @@ export class TriggerServiceStore {
   async updateDelivery(
     serviceId: string,
     deliveryId: string,
-    patch: Partial<Pick<TriggerDelivery, 'state' | 'issueId' | 'runId' | 'error' | 'queueReason' | 'attempts'>>,
+    patch: Partial<Pick<TriggerDelivery,
+      'state' | 'issueId' | 'runId' | 'error' | 'queueReason' | 'skipReason' | 'attempts'
+    >>,
   ): Promise<TriggerDelivery> {
     return this.serialize(`deliveries:${serviceId}`, async () => {
       const values = this.deliveries.get(serviceId) ?? []

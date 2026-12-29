@@ -18,7 +18,11 @@ type Mode =
   | 'invalid-token'
   | 'missing-run'
   | 'relative'
-  | 'resume'
+  | 'task-key'
+  | 'task-serial'
+  | 'task-skip'
+  | 'task-workdir-conflict'
+  | 'task-agent-switch'
   | 'busy-skip'
   | 'single'
   | 'invalid-field'
@@ -87,17 +91,58 @@ if (config.mode === 'idempotent') {
     execution: { agentId: config.agent, workDir: 'relative/path' },
   }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
-} else if (config.mode === 'resume') {
+} else if (config.mode === 'task-key') {
   for (let index = 0; index < 2; index += 1) {
     const next = {
       ...request,
-      requestId: \`resume-\${index}\`,
-      correlationKey: 'same-correlation',
+      requestId: \`task-key-\${index}\`,
+      taskKey: 'github:acme/app:pr:42',
+      execution: { agentId: config.agent },
+    }
+    report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+  }
+} else if (config.mode === 'task-serial') {
+  const pending = [0, 1].map((index) => {
+    const next = {
+      ...request,
+      requestId: \`serial-\${index}\`,
+      taskKey: 'github:acme/app:pr:42',
+      execution: { agentId: config.agent, whenBusy: 'queue' },
+    }
+    return send('requests', next, { 'idempotency-key': next.requestId })
+  })
+  report.push(...await Promise.all(pending))
+} else if (config.mode === 'task-skip') {
+  const pending = [0, 1].map((index) => {
+    const next = {
+      ...request,
+      requestId: \`task-skip-\${index}\`,
+      taskKey: 'github:acme/app:pr:42',
+      execution: { agentId: config.agent, whenBusy: 'skip' },
+    }
+    return send('requests', next, { 'idempotency-key': next.requestId })
+  })
+  report.push(...await Promise.all(pending))
+} else if (config.mode === 'task-workdir-conflict') {
+  for (let index = 0; index < 2; index += 1) {
+    const next = {
+      ...request,
+      requestId: \`conflict-\${index}\`,
+      taskKey: 'github:acme/app:pr:42',
       execution: {
         agentId: config.agent,
-        resumeMode: 'resume',
         workDir: index === 0 ? config.firstWorkDir : config.secondWorkDir,
       },
+    }
+    report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+  }
+} else if (config.mode === 'task-agent-switch') {
+  for (let index = 0; index < 2; index += 1) {
+    const next = {
+      ...request,
+      requestId: \`switch-\${index}\`,
+      taskKey: 'github:acme/app:pr:42',
+      execution: { agentId: index === 0 ? config.agent : config.secondAgent },
     }
     report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
   }
@@ -249,7 +294,11 @@ async function installService(
             'invalid-token',
             'missing-run',
             'relative',
-            'resume',
+            'task-key',
+            'task-serial',
+            'task-skip',
+            'task-workdir-conflict',
+            'task-agent-switch',
             'busy-skip',
             'single',
             'invalid-field',
@@ -259,6 +308,7 @@ async function installService(
           ],
         },
         agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
+        secondAgent: { type: 'string' },
         directAgentId: { type: 'string' },
         firstWorkDir: { type: 'string' },
         secondWorkDir: { type: 'string' },
@@ -462,12 +512,9 @@ test('触发请求直接指定智能体，缺失、旧字段和不可用智能�
   }
 })
 
-test('resume 请求按关联键复用任务与原工作目录', async () => {
-  const dataDir = await makeTempDir('trigger-service-resume')
-  const workDir = await makeTempDir('trigger-service-resume-work')
-  const firstWorkDir = join(workDir, 'first')
-  const secondWorkDir = join(workDir, 'second')
-  await installService(dataDir, 'resume', 'resume', { firstWorkDir, secondWorkDir })
+test('稳定 taskKey 复用同一任务并追加新的运行', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-key')
+  await installService(dataDir, 'task-key', 'task-key')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startDaemon({
@@ -481,34 +528,205 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
     const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
       defaultAgentId: string
     }
-    assert.equal((await configureAgent(daemon, 'resume', agents.defaultAgentId)).status, 200)
-    const patched = await patchJson(daemon, '/api/trigger-services/resume', {
+    assert.equal((await configureAgent(daemon, 'task-key', agents.defaultAgentId)).status, 200)
+    const patched = await patchJson(daemon, '/api/trigger-services/task-key', {
       enabled: true,
     })
     assert.equal(patched.status, 200, JSON.stringify(patched.body))
 
-    const report = await waitFor(() => readReport(dataDir, 'resume'))
+    const report = await waitFor(() => readReport(dataDir, 'task-key'))
     assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
-    assert.equal(report[1]?.body.issueId, report[0]?.body.issueId)
+    assert.equal(report[1]?.body.taskId, report[0]?.body.taskId)
+    assert.notEqual(report[1]?.body.runId, report[0]?.body.runId)
+    await waitFor(async () => {
+      const detail = await fetch(`${daemon!.url}/api/trigger-services/task-key`).then((response) => response.json()) as {
+        deliveries?: Array<{ state: string }>
+      }
+      return detail.deliveries?.every((item) => item.state === 'accepted') === true ? true : null
+    }, 4_000)
 
     const issues = (await (await fetch(`${daemon.url}/api/issues`)).json()) as {
       items: Array<{ id: string }>
     }
-    const matchingIssues = issues.items.filter((item) => item.id === report[0]?.body.issueId)
+    const matchingIssues = issues.items.filter((item) => item.id === report[0]?.body.taskId)
     assert.equal(matchingIssues.length, 1)
 
     const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
-      runs: Array<{ runId: string; workDir: string | null }>
+      runs: Array<{ subject: { type: string; id: string } }>
     }
-    const resumedRuns = runs.runs.filter(
-      (run) => run.runId === report[0]?.body.runId || run.runId === report[1]?.body.runId,
+    const taskRuns = runs.runs.filter(
+      (run) => run.subject.type === 'issue' && run.subject.id === report[0]?.body.taskId,
     )
-    assert.equal(resumedRuns.length, 2)
-    assert.deepEqual(new Set(resumedRuns.map((run) => run.workDir)), new Set([firstWorkDir]))
+    assert.equal(taskRuns.length, 2)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
+test('同一 taskKey 的运行串行，前一轮未结束时后续事件等待', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-serial')
+  await installService(dataDir, 'task-serial', 'task-serial')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(600),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    assert.equal((await configureAgent(daemon, 'task-serial', agents.defaultAgentId)).status, 200)
+    assert.equal((await patchJson(daemon, '/api/trigger-services/task-serial', { enabled: true })).status, 200)
+
+    const report = await waitFor(() => readReport(dataDir, 'task-serial'))
+    assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
+    assert.deepEqual(report.map((item) => item.body.state).sort(), ['accepted', 'queued'])
+    assert.equal(report[0]?.body.taskId, report[1]?.body.taskId)
+    const firstRuns = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(firstRuns.runs.filter((run) => run.trigger === 'service').length, 1)
+
+    await waitFor(async () => {
+      const detail = await fetch(`${daemon!.url}/api/trigger-services/task-serial`).then((response) => response.json()) as {
+        deliveries?: Array<{ state: string }>
+      }
+      return detail.deliveries?.every((item) => item.state === 'accepted') === true ? true : null
+    }, 4_000)
+    const secondRuns = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(secondRuns.runs.filter((run) => run.trigger === 'service').length, 2)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
+test('同一任务仍在运行时 whenBusy=skip 会记为 skipped', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-skip')
+  await installService(dataDir, 'task-skip', 'task-skip')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(800),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    assert.equal((await configureAgent(daemon, 'task-skip', agents.defaultAgentId)).status, 200)
+    assert.equal((await patchJson(daemon, '/api/trigger-services/task-skip', { enabled: true })).status, 200)
+
+    const report = await waitFor(() => readReport(dataDir, 'task-skip'))
+    assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
+    assert.deepEqual(report.map((item) => item.body.state).sort(), ['accepted', 'skipped'])
+    const skipped = report.find((item) => item.body.state === 'skipped')
+    assert.match(skipped?.body.skipReason ?? '', /该任务仍有运行/)
+    const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(runs.runs.filter((run) => run.trigger === 'service').length, 1)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
+test('同一 taskKey 后续请求不能静默更换工作目录', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-workdir')
+  const workDir = await makeTempDir('trigger-service-task-workdir-root')
+  const firstWorkDir = join(workDir, 'first')
+  const secondWorkDir = join(workDir, 'second')
+  await installService(dataDir, 'task-workdir-conflict', 'task-workdir-conflict', {
+    firstWorkDir,
+    secondWorkDir,
+  })
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    assert.equal((await configureAgent(daemon, 'task-workdir-conflict', agents.defaultAgentId)).status, 200)
+    assert.equal((await patchJson(daemon, '/api/trigger-services/task-workdir-conflict', { enabled: true })).status, 200)
+
+    const report = await waitFor(() => readReport(dataDir, 'task-workdir-conflict'))
+    assert.deepEqual(report.map((item) => item.status), [202, 409], JSON.stringify(report))
+    assert.equal(report[1]?.body.code, 'task_workdir_mismatch')
+    assert.match(report[1]?.body.error, /已固定工作目录/)
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
     await cleanup(workDir)
+  }
+})
+
+test('同一任务可以由不同智能体继续，任务负责人更新为最近执行者', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-agent-switch')
+  await installService(dataDir, 'task-agent-switch', 'task-agent-switch')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    const created = await fetch(`${daemon.url}/api/agents`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '第二轮执行者' }),
+    })
+    const secondAgent = await created.json() as { id: string }
+    const configured = await patchJson(daemon, '/api/trigger-services/task-agent-switch', {
+      config: {
+        mode: 'task-agent-switch',
+        agent: agents.defaultAgentId,
+        secondAgent: secondAgent.id,
+      },
+    })
+    assert.equal(configured.status, 200, JSON.stringify(configured.body))
+    assert.equal((await patchJson(daemon, '/api/trigger-services/task-agent-switch', { enabled: true })).status, 200)
+
+    const report = await waitFor(() => readReport(dataDir, 'task-agent-switch'))
+    assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
+    assert.equal(report[0]?.body.taskId, report[1]?.body.taskId)
+    await waitFor(async () => {
+      const detail = await fetch(`${daemon!.url}/api/trigger-services/task-agent-switch`).then((response) => response.json()) as {
+        deliveries?: Array<{ state: string }>
+      }
+      return detail.deliveries?.every((item) => item.state === 'accepted') === true ? true : null
+    }, 4_000)
+    const issues = (await (await fetch(`${daemon.url}/api/issues`)).json()) as {
+      items: Array<{ id: string; assignee: { type: string; id: string } }>
+    }
+    const issue = issues.items.find((item) => item.id === report[0]?.body.taskId)
+    assert.deepEqual(issue?.assignee, { type: 'agent', id: secondAgent.id })
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
   }
 })
 
@@ -544,9 +762,11 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
     assert.deepEqual(report.map((item) => item.status), [202, 202], JSON.stringify(report))
     assert.deepEqual(
       report.map((item) => item.body.state).sort(),
-      ['accepted', 'failed'],
+      ['accepted', 'skipped'],
       JSON.stringify(report),
     )
+    const skipped = report.find((item) => item.body.state === 'skipped')
+    assert.match(skipped?.body.skipReason ?? '', /并发上限/)
     const runs = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
       runs: Array<{ trigger: string }>
     }

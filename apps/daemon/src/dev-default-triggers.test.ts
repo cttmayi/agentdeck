@@ -226,17 +226,17 @@ test('服务级模拟触发从配置读取智能体并进入任务页，投递�
     )
     assert.equal(simulated.status, 202)
     assert.equal(simulated.body.state, 'accepted')
-    assert.ok(simulated.body.issueId)
+    assert.ok(simulated.body.taskId)
     assert.ok(simulated.body.runId)
     const detail = await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`)
     assert.equal(detail.status, 200)
     const delivery = (detail.body.deliveries as ServiceView['deliveries'])?.[0]
     assert.equal(delivery?.state, 'accepted')
-    assert.equal(delivery?.issueId, simulated.body.issueId)
+    assert.equal(delivery?.issueId, simulated.body.taskId)
     const issues = await request(daemon, '/api/issues')
     assert.equal(issues.status, 200)
     const issue = (issues.body.items as Array<{ id: string; source: unknown }>).find(
-      (item) => item.id === simulated.body.issueId,
+      (item) => item.id === simulated.body.taskId,
     )
     assert.deepEqual(issue?.source, {
       kind: 'service',

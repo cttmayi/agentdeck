@@ -166,6 +166,7 @@ export const triggerServicesText = {
   'triggers.unsavedSwitchDiscard': { zh: '放弃并切换', en: 'Discard and switch' },
   'triggers.deliveryQueued': { zh: '排队中', en: 'Queued' },
   'triggers.deliveryAccepted': { zh: '已接受', en: 'Accepted' },
+  'triggers.deliverySkipped': { zh: '已跳过', en: 'Skipped' },
   'triggers.deliveryFailed': { zh: '失败', en: 'Failed' },
   'triggers.configMustObject': { zh: '配置必须是一个 JSON 对象', en: 'Configuration must be a JSON object' },
   'triggers.configSavedToast': { zh: '配置已保存，服务已重启', en: 'Configuration saved and service restarted' },

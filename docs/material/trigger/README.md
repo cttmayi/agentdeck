@@ -55,7 +55,7 @@ trigger-draft/github-watcher/
 - `permissions.filesystem` 固定为 `service-data`；
 - manifest 不再包含 `executors` 或 `triggers`；需要用户选择智能体时，在 `config.schema.json` 里声明普通字符串配置项，并加上 `"x-agentdeck": { "kind": "agent" }`。
 
-一个服务可以声明一个或多个智能体配置项，由服务程序决定每次请求使用哪一项。智能体选择就是普通配置，没有单独的槽位、触发入口或执行者开关。服务包不能写死实际智能体、并发或启用状态；用户保存的配置值就是实际智能体 ID，服务读取后通过 `execution.agentId` 直接提交。工作目录也不属于配置项，每条触发请求可以提供完整绝对路径，也可以省略后由平台自动分配。所有触发服务共享设置页的一个全局并发上限。
+一个服务可以声明一个或多个智能体配置项，由服务程序决定每次请求使用哪一项。智能体选择就是普通配置，没有单独的槽位、触发入口或执行者开关。服务包不能写死实际智能体、并发或启用状态；用户保存的配置值就是实际智能体 ID，服务读取后通过 `execution.agentId` 直接提交。工作目录也不属于配置项，每条触发请求可以提供完整绝对路径，也可以省略后由平台自动分配。服务用可选的 `taskKey` 表达长期业务对象：相同 `taskKey` 始终归入同一个任务，不同事件追加新的运行。所有触发服务共享设置页的一个全局并发上限。
 
 ## config.schema.json
 
@@ -157,7 +157,7 @@ Content-Type: application/json
 {
   "requestId": "pr-label-added-1842",
   "occurredAt": "2026-12-29T10:02:03.000Z",
-  "correlationKey": "agentdeck#42",
+  "taskKey": "github:agentdeck/agentdeck:pr:42",
   "title": "分析 PR #42 的 bug 修复",
   "task": "请检查 PR #42 的改动，重点看队列重试与错误恢复，并给出可执行的审查结论。",
   "data": {
@@ -166,7 +166,6 @@ Content-Type: application/json
   },
   "execution": {
     "agentId": "01M9T4AXS26BS7AZ8PQ3NJE685",
-    "resumeMode": "resume",
     "whenBusy": "queue"
   }
 }
@@ -175,16 +174,49 @@ Content-Type: application/json
 关键约束：
 
 - `execution.agentId` 必填，是触发程序希望执行本次任务的真实智能体 ID；平台会确认它存在且当前可派发；
-- `requestId` 同时用于幂等，必须原样写入 `Idempotency-Key`；
+- `requestId` 是一次事件的身份，同时用于幂等，必须原样写入 `Idempotency-Key`；每条新事件都要换新的 `requestId`；
+- `taskKey` 是长期业务对象的稳定身份，例如 `github:agentdeck/agentdeck:pr:42`。同一服务内，第一次遇到一个 `taskKey` 时创建任务，后续请求向同一任务追加运行；
+- 一次性的独立事件省略 `taskKey`，平台每次创建新任务；不要把一次性事件塞进相同 `taskKey`，也不要把每条事件唯一的 `requestId` 当作 `taskKey`；
+- 任务关联由平台独立持久化，不依赖投递记录保留数量；删除任务后，下一次相同 `taskKey` 会重新创建任务；
+- 同一 `taskKey` 下的运行严格串行，上一轮未结束时不会并发修改同一任务目录；
 - 网络失败时用同一个 `requestId` 重试；成功接收后不要再次提交同一事件；
 - `title` 和 `task` 是最终内容，平台不会再用另一套业务规则改写；
-- 不能发送旧的 `executor`、`triggerKey`、`bindingId` 等槽位或触发入口字段；
-- `execution.workDir` 如果提供，必须是服务已经解析好的完整绝对路径；不能发送相对路径。省略时平台为本次任务自动分配工作目录；
-- `execution.whenBusy` 取 `queue` 时在平台全局并发上限满后继续排队，取 `skip` 时直接跳过本次派发并在投递记录中说明原因；
-- 平台返回 `202` 表示已接管并排队，不表示任务已经执行成功；
-- 同一请求重试返回 `200` 和已有投递记录，不会重复创建任务；
+- 不能发送旧的 `correlationKey`、`resumeMode`，也不能发送旧的 `executor`、`triggerKey`、`bindingId` 等槽位或触发入口字段；
+- `execution.workDir` 如果提供，必须是服务已经解析好的完整绝对路径；不能发送相对路径。省略时平台为新任务自动分配目录。任务第一次建立后目录固定，后续请求发送不同绝对路径会返回 `409 task_workdir_mismatch`，不会静默换目录；
+- `execution.whenBusy` 取 `queue` 时，在全局并发上限已满或同一任务仍有运行时等待；取 `skip` 时跳过本次派发并记为 `skipped`，不会记成失败；
+- `execution.agentId` 属于本次运行，不属于任务。同一 `taskKey` 可以由不同智能体继续执行，任务的当前负责人更新为最近执行者，历史运行保持不变；
+- “继续同一任务”只复用任务记录和工作目录，不会恢复上一次 CLI 模型会话；
+- 平台返回 `202` 表示请求已接管；响应中的 `state` 可能是 `accepted`、`queued` 或 `skipped`，并不表示任务已经执行成功；
+- 同一请求重试返回 `200` 和已有投递结果，不会重复创建任务；
 - `409 agent_unavailable` 表示 `execution.agentId` 对应的智能体不存在或当前不可派发；修正服务配置或由用户重新选择；
 - `429` 时保留同一 `requestId`，按 `Retry-After` 后重试。
+
+成功响应：
+
+```json
+{
+  "deliveryId": "svd_01M9T5BQ9V5T3C6D8E7F9G0H1J",
+  "state": "accepted",
+  "taskId": "01M9T5BQ0P2Q3R4S5T6V7W8X9Y",
+  "runId": "01M9T5BQ0P2Q3R4S5T6V7W8X9Z",
+  "queueReason": null,
+  "skipReason": null
+}
+```
+
+投递状态：
+
+| 状态 | 含义 |
+| --- | --- |
+| `accepted` | 已创建运行 |
+| `queued` | 等待全局或同任务执行位 |
+| `skipped` | 按 `whenBusy: "skip"` 主动跳过，原因在 `skipReason` |
+| `failed` | 平台校验或派发失败，原因在投递记录中 |
+
+两种典型策略：
+
+- PR 评论、Issue 更新：固定 `taskKey`，`whenBusy: "queue"`，保证每个事件最终都在同一个任务中处理；
+- 周期健康检查：固定 `taskKey`，`whenBusy: "skip"`，上一轮未结束时直接跳过本轮，避免堆积。
 
 ## 服务程序骨架
 

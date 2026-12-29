@@ -95,7 +95,7 @@ async function deliverDueTick() {
       {
         requestId: pending.requestId,
         occurredAt: pending.occurredAt,
-        correlationKey: 'dev-timer',
+        taskKey: 'dev-timer',
         title: config.title,
         task: config.task,
         data: { scheduledFor: pending.occurredAt, slot: pending.slot },

@@ -87,12 +87,16 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   const parsed = parseTriggerServiceRequest({
     requestId: 'req-1',
     occurredAt: '2026-12-29T10:00:00.000Z',
+    taskKey: 'github:acme/app:pr:42',
     title: '检查任务',
     task: '请检查任务。',
     execution: { agentId: 'agent-1' },
   })
   assert.equal(parsed.ok, true)
-  if (parsed.ok) assert.equal(parsed.value.execution.agentId, 'agent-1')
+  if (parsed.ok) {
+    assert.equal(parsed.value.execution.agentId, 'agent-1')
+    assert.equal(parsed.value.taskKey, 'github:acme/app:pr:42')
+  }
 
   const absoluteWorkDir = process.platform === 'win32' ? 'C:\\work' : '/tmp/work'
   const withWorkDir = parseTriggerServiceRequest({
@@ -146,6 +150,27 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   })
   assert.equal(executionAgent.ok, false)
   if (!executionAgent.ok) assert.match(executionAgent.error, /execution 不支持字段：agentField/)
+
+  const oldCorrelation = parseTriggerServiceRequest({
+    requestId: 'req-7',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    correlationKey: 'github:acme/app:pr:42',
+    title: '检查任务',
+    task: '请检查任务。',
+    execution: { agentId: 'agent-1' },
+  })
+  assert.equal(oldCorrelation.ok, false)
+  if (!oldCorrelation.ok) assert.match(oldCorrelation.error, /correlationKey 已移除.*taskKey/)
+
+  const oldResume = parseTriggerServiceRequest({
+    requestId: 'req-8',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+    execution: { agentId: 'agent-1', resumeMode: 'resume' },
+  })
+  assert.equal(oldResume.ok, false)
+  if (!oldResume.ok) assert.match(oldResume.error, /execution\.resumeMode 已移除.*taskKey/)
 })
 
 test('schema 用普通配置项声明智能体，解析器从配置值读取实际智能体', () => {
@@ -254,6 +279,60 @@ test('服务配置保存所选智能体，启用前校验完整配置且不暴�
 
     const enabled = await store.patchService('config-test', { enabled: true })
     assert.equal(enabled.enabled, true)
+  } finally {
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('taskKey 任务关联独立持久化，超过投递记录保留上限后仍然存在', async () => {
+  const dataDir = await makeTempDir('trigger-service-task-links')
+  const packageDir = await makeTempDir('trigger-service-task-links-package')
+  try {
+    await writePackage(packageDir)
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    await store.installPackage(packageDir)
+    await store.saveTaskLink('config-test', {
+      workspaceId: 'workspace-1',
+      taskKey: 'github:acme/app:pr:42',
+      issueId: 'issue-42',
+      workDir: process.platform === 'win32' ? 'C:\\work' : '/workspace/app',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    for (let index = 0; index < 205; index += 1) {
+      const delivery = await store.appendDelivery({
+        serviceId: 'config-test',
+        idempotencyKey: `request-${index}`,
+        agentId: 'agent-1',
+        agentName: '助手',
+        request: {
+          requestId: `request-${index}`,
+          occurredAt: '2026-12-29T10:00:00.000Z',
+          taskKey: 'github:acme/app:pr:42',
+          title: `事件 ${index}`,
+          task: '处理事件。',
+          execution: { agentId: 'agent-1' },
+        },
+      })
+      await store.updateDelivery('config-test', delivery.id, {
+        state: 'accepted',
+        queueReason: null,
+      })
+    }
+    assert.equal(store.listDeliveries('config-test').length, 200)
+
+    const reloaded = new TriggerServiceStore(dataDir)
+    await reloaded.init()
+    assert.deepEqual(reloaded.getTaskLink('config-test', 'workspace-1', 'github:acme/app:pr:42'), {
+      workspaceId: 'workspace-1',
+      taskKey: 'github:acme/app:pr:42',
+      issueId: 'issue-42',
+      workDir: process.platform === 'win32' ? 'C:\\work' : '/workspace/app',
+      createdAt: 1,
+      updatedAt: 1,
+    })
   } finally {
     await cleanup(dataDir)
     await cleanup(packageDir)

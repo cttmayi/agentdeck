@@ -139,7 +139,7 @@ async function deliverPending() {
       {
         requestId: pending.requestId,
         occurredAt: pending.occurredAt,
-        correlationKey: config.correlationKey || 'directory',
+        taskKey: config.correlationKey || 'directory',
         title: render(config.title, files),
         task: render(config.task, files || '（没有文件名）'),
         data: { directory: config.directory, changes: pending.changes },

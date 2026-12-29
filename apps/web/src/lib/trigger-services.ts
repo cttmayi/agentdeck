@@ -47,13 +47,14 @@ export interface TriggerDelivery {
   title?: string
   request: { title: string; task: string; occurredAt: string; data?: Record<string, unknown> }
   receivedAt: number
-  state: 'queued' | 'accepted' | 'failed'
+  state: 'queued' | 'accepted' | 'skipped' | 'failed'
   issueId: string | null
   runId: string | null
   agentId: string
   agentName: string
   error: string | null
   queueReason: string | null
+  skipReason: string | null
   attempts: number
 }
 
@@ -122,7 +123,14 @@ export async function deleteTriggerService(id: string): Promise<void> {
 export async function simulateTriggerService(
   id: string,
   input: { title?: string; task?: string } = {},
-): Promise<{ deliveryId: string; state: string; issueId: string | null; runId: string | null; queueReason: string | null }> {
+): Promise<{
+  deliveryId: string
+  state: string
+  taskId: string | null
+  runId: string | null
+  queueReason: string | null
+  skipReason: string | null
+}> {
   return api(`/api/trigger-services/${encodeURIComponent(id)}/simulate`, {
     method: 'POST',
     body: JSON.stringify(input),

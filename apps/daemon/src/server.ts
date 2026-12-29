@@ -9906,6 +9906,33 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return resolvePathInput(normalized)
   }
 
+  function triggerServiceWorkDirConflict(
+    requested: string | undefined,
+    existing: string | null,
+  ): boolean {
+    if (requested === undefined || existing === null) return false
+    return triggerServiceRequestWorkDir(requested) !== resolvePathInput(existing)
+  }
+
+  function triggerServiceResponse(delivery: TriggerDelivery, duplicate = false) {
+    return {
+      deliveryId: delivery.id,
+      state: delivery.state,
+      taskId: delivery.issueId,
+      runId: delivery.runId,
+      queueReason: delivery.queueReason,
+      skipReason: delivery.skipReason,
+      ...(duplicate ? { duplicate: true } : {}),
+    }
+  }
+
+  async function triggerIssueHasActiveRun(issueId: Issue['id']): Promise<boolean> {
+    for (const run of await listAllRuns(store, workspaceId)) {
+      if (!isTerminalRunStatus(run.status) && await runBelongsToIssue(store, run, issueId)) return true
+    }
+    return false
+  }
+
   async function drainTriggerServiceDelivery(deliveryId: string): Promise<void> {
     const initial = triggerServiceStore.listQueuedDeliveries().find((item) => item.id === deliveryId)
     if (initial === undefined) return
@@ -9941,9 +9968,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (active >= limit) {
         if (queued.request.execution?.whenBusy === 'skip') {
           await triggerServiceStore.updateDelivery(service.id, queued.id, {
-            state: 'failed',
-            error: `全局触发并发上限 ${limit} 已满，按触发请求策略跳过`,
+            state: 'skipped',
+            error: null,
             queueReason: null,
+            skipReason: `全局触发并发上限 ${limit} 已满，按触发请求策略跳过`,
           })
           return
         }
@@ -9956,21 +9984,49 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (agent === null) return
       const now = Date.now()
       let issue = queued.issueId === null ? null : await store.getIssue(queued.issueId as Issue['id'])
+      const taskKey = queued.request.taskKey
+      let taskLink = taskKey === undefined
+        ? null
+        : triggerServiceStore.getTaskLink(service.id, workspaceId, taskKey)
+      if (taskLink !== null) {
+        issue = await store.getIssue(taskLink.issueId as Issue['id'])
+      }
+      if (taskLink !== null && (issue === null || issue.workspaceId !== workspaceId)) {
+        await triggerServiceStore.deleteTaskLink(service.id, workspaceId, taskKey!)
+        taskLink = null
+        issue = null
+      }
       if (
-        issue === null &&
-        queued.request.execution?.resumeMode === 'resume' &&
-        queued.request.correlationKey !== undefined
+        taskKey !== undefined
+        && issue !== null
+        && triggerServiceWorkDirConflict(queued.request.execution?.workDir, issue.workDir)
       ) {
-        const prior = triggerServiceStore.listDeliveries(service.id).find(
-          (item) =>
-            item.id !== queued.id &&
-            item.issueId !== null &&
-            item.request.correlationKey === queued.request.correlationKey,
-        )
-        if (prior?.issueId !== undefined && prior.issueId !== null) {
-          const priorIssue = await store.getIssue(prior.issueId as Issue['id'])
-          if (priorIssue?.workspaceId === workspaceId) issue = priorIssue
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          state: 'failed',
+          issueId: issue.id,
+          error: `task_workdir_mismatch：任务 ${issue.id} 已固定工作目录 ${issue.workDir}`,
+          queueReason: null,
+          skipReason: null,
+        })
+        return
+      }
+      if (taskKey !== undefined && issue !== null && await triggerIssueHasActiveRun(issue.id)) {
+        if (queued.request.execution?.whenBusy === 'skip') {
+          await triggerServiceStore.updateDelivery(service.id, queued.id, {
+            state: 'skipped',
+            issueId: issue.id,
+            error: null,
+            queueReason: null,
+            skipReason: '该任务仍有运行，按触发请求策略跳过',
+          })
+          return
         }
+        await triggerServiceStore.updateDelivery(service.id, queued.id, {
+          issueId: issue.id,
+          queueReason: '该任务仍有运行，等待上一轮结束',
+          skipReason: null,
+        })
+        return
       }
       let workDir: string
       try {
@@ -10011,11 +10067,31 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         await store.insertIssue(issue)
       }
+      if (taskKey !== undefined) {
+        await triggerServiceStore.saveTaskLink(service.id, {
+          workspaceId,
+          taskKey,
+          issueId: issue.id,
+          workDir,
+          createdAt: taskLink?.createdAt ?? now,
+          updatedAt: now,
+        })
+      }
+      if (
+        issue.assignee === null
+        || issue.assignee.type !== 'agent'
+        || issue.assignee.id !== agent.id
+      ) {
+        await store.transitionIssue(issue.id, issue.status, issue.status, {
+          assignee: { type: 'agent', id: agent.id },
+        })
+      }
       await triggerServiceStore.updateDelivery(service.id, queued.id, {
         issueId: issue.id,
         runId,
         attempts: queued.attempts + 1,
         queueReason: null,
+        skipReason: null,
         error: null,
       })
       const submitted = await submitRunRequest({
@@ -10034,6 +10110,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           runId,
           error: null,
           queueReason: null,
+          skipReason: null,
         })
         return
       }
@@ -10043,6 +10120,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         runId,
         error: submitted.status === 429 ? null : `提交失败（${submitted.status}）：${extractSubmitError(submitted.body)}`,
         queueReason: submitted.status === 429 ? '平台当前没有执行位，等待重试' : null,
+        skipReason: null,
       })
     })
   }
@@ -10167,15 +10245,24 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         const existing = triggerServiceStore.findDelivery(serviceId, request.requestId)
         if (existing !== null) {
-          return sendJson(res, 200, {
-            deliveryId: existing.id,
-            state: existing.state,
-            duplicate: true,
-            delivery: existing,
-          })
+          return sendJson(res, 200, triggerServiceResponse(existing, true))
         }
         if (!service.enabled) {
           return sendJson(res, 409, { code: 'service_disabled', error: '触发服务已停用' })
+        }
+        if (request.taskKey !== undefined && request.execution.workDir !== undefined) {
+          const taskLink = triggerServiceStore.getTaskLink(serviceId, workspaceId, request.taskKey)
+          if (taskLink !== null) {
+            const linkedIssue = await store.getIssue(taskLink.issueId as Issue['id'])
+            if (linkedIssue === null || linkedIssue.workspaceId !== workspaceId) {
+              await triggerServiceStore.deleteTaskLink(serviceId, workspaceId, request.taskKey)
+            } else if (triggerServiceWorkDirConflict(request.execution.workDir, linkedIssue.workDir)) {
+              return sendJson(res, 409, {
+                code: 'task_workdir_mismatch',
+                error: `taskKey 对应的任务已固定工作目录 ${linkedIssue.workDir}`,
+              })
+            }
+          }
         }
         const selected = await resolveTriggerAgentSelection(request.execution.agentId)
         if (!selected.ok) {
@@ -10190,13 +10277,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         await drainTriggerServiceDelivery(delivery.id)
         const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
-        return sendJson(res, 202, {
-          deliveryId: fresh.id,
-          state: fresh.state,
-          issueId: fresh.issueId,
-          runId: fresh.runId,
-          queueReason: fresh.queueReason,
-        })
+        if (fresh.state === 'failed' && fresh.error?.startsWith('task_workdir_mismatch：')) {
+          return sendJson(res, 409, {
+            code: 'task_workdir_mismatch',
+            error: fresh.error.replace(/^task_workdir_mismatch：/, ''),
+          })
+        }
+        return sendJson(res, 202, triggerServiceResponse(fresh))
       }
 
       if (action === 'restart' || action === 'rollback') {
@@ -10240,7 +10327,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const request: TriggerServiceRequest = {
           requestId,
           occurredAt: new Date().toISOString(),
-          correlationKey: `simulate:${service.id}`,
           title: typeof raw['title'] === 'string' && raw['title'].trim() !== ''
             ? raw['title'].trim().slice(0, 500)
             : `模拟触发：${service.manifest.name}`,
@@ -10259,13 +10345,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         await drainTriggerServiceDelivery(delivery.id)
         const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
-        return sendJson(res, 202, {
-          deliveryId: fresh.id,
-          state: fresh.state,
-          issueId: fresh.issueId,
-          runId: fresh.runId,
-          queueReason: fresh.queueReason,
-        })
+        return sendJson(res, 202, triggerServiceResponse(fresh))
       }
 
       return sendJson(res, 405, { error: '不支持的方法' })
