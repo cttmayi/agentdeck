@@ -110,17 +110,42 @@ function validateTriggers(
     if (!declared.has(key)) throw new TriggerServiceValidationError(`服务没有声明触发点「${key || '(空)'}」`)
     if (seen.has(key)) throw new TriggerServiceValidationError(`触发点「${key}」重复`)
     seen.add(key)
-    if (typeof raw['enabled'] !== 'boolean') throw new TriggerServiceValidationError(`触发点「${key}」的 enabled 必须是布尔值`)
+    if (raw['enabled'] !== undefined && typeof raw['enabled'] !== 'boolean') {
+      throw new TriggerServiceValidationError(`触发点「${key}」的 enabled 必须是布尔值`)
+    }
     const bindingId = raw['bindingId'] === null || raw['bindingId'] === undefined ? null : String(raw['bindingId'])
     if (bindingId !== null && !bindingIds.has(bindingId)) {
       throw new TriggerServiceValidationError(`触发点「${key}」引用了不存在的执行者配置「${bindingId}」`)
     }
-    return { key, enabled: raw['enabled'], bindingId }
+    return { key, enabled: true, bindingId }
   })
-  for (const key of declared.keys()) {
-    if (!seen.has(key)) states.push({ key, enabled: true, bindingId: null })
+  return activeTriggerStates({ ...service, triggers: states })
+}
+
+function activeTriggerStates(
+  service: Pick<TriggerService, 'manifest' | 'bindings' | 'triggers'>,
+): TriggerPointState[] {
+  const previous = new Map<string, TriggerPointState>()
+  for (const trigger of service.triggers as unknown[]) {
+    if (trigger === null || typeof trigger !== 'object' || Array.isArray(trigger)) continue
+    const raw = trigger as Record<string, unknown>
+    if (typeof raw['key'] === 'string' && !previous.has(raw['key'])) {
+      previous.set(raw['key'], {
+        key: raw['key'],
+        enabled: true,
+        bindingId: typeof raw['bindingId'] === 'string' ? raw['bindingId'] : null,
+      })
+    }
   }
-  return states
+  const bindingIds = new Set(service.bindings.map((binding) => binding.id))
+  return service.manifest.triggers.map((trigger) => {
+    const bindingId = previous.get(trigger.key)?.bindingId ?? null
+    return {
+      key: trigger.key,
+      enabled: true,
+      bindingId: bindingId !== null && bindingIds.has(bindingId) ? bindingId : null,
+    }
+  })
 }
 
 export class TriggerServiceStore {
@@ -170,14 +195,15 @@ export class TriggerServiceStore {
       const config = await readJsonOrNull<Record<string, unknown>>(this.configPath(id))
       if (config === null) throw new Error('config.json 缺失')
       const rollbackConfig = await readJsonOrNull<Record<string, unknown>>(join(this.serviceDir(id), 'rollback.json'))
-      const service: TriggerService = {
+      const loaded: TriggerService = {
         ...persisted,
         manifest,
         schema,
         config,
         rollbackConfig,
       }
-      return isService(service) ? service : null
+      if (!isService(loaded)) return null
+      return { ...loaded, triggers: activeTriggerStates(loaded) }
     } catch {
       return null
     }
@@ -263,7 +289,6 @@ export class TriggerServiceStore {
     }
     const bindings = validateBindings(existing?.bindings ?? defaults.bindings ?? [])
     const previousTriggers = new Map((existing?.triggers ?? []).map((trigger) => [trigger.key, trigger]))
-    const fallbackBindingId = bindings.find((binding) => binding.enabled)?.id ?? bindings[0]?.id ?? null
     const service: TriggerService = {
       id: manifest.id,
       manifest,
@@ -279,19 +304,11 @@ export class TriggerServiceStore {
     }
     service.triggers = validateTriggers(service, manifest.triggers.map((trigger) => {
       const previous = previousTriggers.get(trigger.key)
-      return previous === undefined
-        ? {
-            key: trigger.key,
-            enabled: true,
-            bindingId: defaults.triggerBindings?.[trigger.key] ?? fallbackBindingId,
-          }
-        : {
-            key: trigger.key,
-            enabled: previous.enabled,
-            bindingId: previous.bindingId !== null && bindings.some((binding) => binding.id === previous.bindingId)
-              ? previous.bindingId
-              : fallbackBindingId,
-          }
+      return {
+        key: trigger.key,
+        enabled: true,
+        bindingId: previous?.bindingId ?? defaults.triggerBindings?.[trigger.key] ?? null,
+      }
     }))
     await this.serialize(manifest.id, async () => {
       const dir = this.serviceDir(manifest.id)
@@ -406,13 +423,7 @@ export class TriggerServiceStore {
       }
       if (patch.triggers !== undefined) next.triggers = validateTriggers(next, patch.triggers)
       else if (patch.bindings !== undefined) {
-        next.triggers = next.triggers.map((trigger) => ({
-          ...trigger,
-          bindingId:
-            trigger.bindingId !== null && next.bindings.some((binding) => binding.id === trigger.bindingId)
-              ? trigger.bindingId
-              : next.bindings.find((binding) => binding.enabled)?.id ?? next.bindings[0]?.id ?? null,
-        }))
+        next.triggers = activeTriggerStates(next)
       }
       if (patch.enabled !== undefined) {
         if (typeof patch.enabled !== 'boolean') throw new TriggerServiceValidationError('enabled 必须是布尔值')

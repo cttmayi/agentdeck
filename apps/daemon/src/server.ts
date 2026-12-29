@@ -114,6 +114,7 @@ import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import {
   parseTriggerServiceRequest,
+  resolveTriggerExecutorBinding,
   type TriggerDelivery,
   type TriggerExecutorBinding,
   type TriggerService,
@@ -9904,20 +9905,20 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
-      const triggerPoint = service.triggers.find((item) => item.key === queued.triggerKey)
       const binding = service.bindings.find((item) => item.id === queued.bindingId)
-      if (triggerPoint === undefined || !triggerPoint.enabled) {
+      const resolved = resolveTriggerExecutorBinding(service, queued.triggerKey)
+      if (!service.manifest.triggers.some((item) => item.key === queued.triggerKey)) {
         await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
           state: 'failed',
-          error: '触发点已停用或不存在',
+          error: '服务已不再声明这个触发入口',
           queueReason: null,
         })
         return
       }
-      if (binding === undefined || !binding.enabled || triggerPoint.bindingId !== binding.id) {
+      if (binding === undefined || !binding.enabled || resolved?.id !== binding.id) {
         await triggerServiceStore.updateDelivery(queued.serviceId, queued.id, {
           state: 'failed',
-          error: '执行者配置已停用、删除或已从该触发点移除',
+          error: '执行者配置已停用、删除或已改由其他配置处理',
           queueReason: null,
         })
         return
@@ -10174,13 +10175,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             delivery: existing,
           })
         }
-        const point = service.triggers.find((item) => item.key === request.triggerKey)
-        if (point === undefined || point.bindingId === null) {
-          return sendJson(res, 409, { code: 'trigger_not_bound', error: `触发点「${trigger.name}」还没有选择执行者配置` })
-        }
-        const binding = service.bindings.find((item) => item.id === point.bindingId)
-        if (!point.enabled || binding === undefined || !binding.enabled) {
-          return sendJson(res, 409, { code: 'binding_disabled', error: '触发点或选用的执行者配置已停用' })
+        const binding = resolveTriggerExecutorBinding(service, request.triggerKey)
+        if (binding === null) {
+          return sendJson(res, 409, service.bindings.length === 0
+            ? { code: 'trigger_not_bound', error: '请先为服务添加执行者配置' }
+            : { code: 'binding_disabled', error: '请至少启用一份执行者配置' })
         }
         let workDir: string
         try {
@@ -10225,13 +10224,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         const triggerKey = simulateKey ?? ''
         const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
         if (trigger === undefined) return sendJson(res, 404, { error: '触发点不存在' })
-        const point = service.triggers.find((item) => item.key === triggerKey)
-        const binding = service.bindings.find((item) => item.id === point?.bindingId)
-        if (point === undefined || point.bindingId === null || binding === undefined) {
-          return sendJson(res, 409, { code: 'trigger_not_bound', error: '请先为触发点选择执行者配置' })
-        }
-        if (!point.enabled || !binding.enabled) {
-          return sendJson(res, 409, { code: 'binding_disabled', error: '触发点或执行者配置已停用' })
+        const binding = resolveTriggerExecutorBinding(service, triggerKey)
+        if (binding === null) {
+          return sendJson(res, 409, service.bindings.length === 0
+            ? { code: 'trigger_not_bound', error: '请先为服务添加执行者配置' }
+            : { code: 'binding_disabled', error: '请至少启用一份执行者配置' })
         }
         const raw = triggerServiceJsonObject(await readJsonBody(req))
         const requestId = `simulate-${ulid()}`

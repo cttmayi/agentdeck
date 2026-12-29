@@ -103,6 +103,17 @@ export interface TriggerService {
   triggers: TriggerPointState[]
 }
 
+export function resolveTriggerExecutorBinding(
+  service: Pick<TriggerService, 'manifest' | 'bindings' | 'triggers'>,
+  triggerKey: string,
+): TriggerExecutorBinding | null {
+  const primary = service.bindings.find((binding) => binding.enabled) ?? null
+  if (service.manifest.triggers.length === 1) return primary
+  const point = service.triggers.find((trigger) => trigger.key === triggerKey)
+  if (point?.bindingId === null || point?.bindingId === undefined) return primary
+  return service.bindings.find((binding) => binding.id === point.bindingId && binding.enabled) ?? primary
+}
+
 export type TriggerServiceParseResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

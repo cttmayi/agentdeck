@@ -6,6 +6,7 @@ import {
   parseTriggerConfigSchema,
   parseTriggerServiceManifest,
   parseTriggerServiceRequest,
+  resolveTriggerExecutorBinding,
   triggerConfigDefaults,
   validateTriggerConfig,
 } from './trigger-service-model.ts'
@@ -84,6 +85,45 @@ test('服务 manifest 与请求不允许携带执行者选择', () => {
   if (!rejected.ok) assert.match(rejected.error, /不能指定执行者/)
 })
 
+test('单入口自动使用第一份已启用执行者，多入口路由可单独指定', () => {
+  const singleManifest = parseTriggerServiceManifest(manifest)
+  const bindings = [
+    { id: 'paused', name: '暂停配置', agentId: 'agent-a', workDir: '/tmp/a', maxConcurrent: 1, enabled: false },
+    { id: 'primary', name: '主配置', agentId: 'agent-b', workDir: '/tmp/b', maxConcurrent: 2, enabled: true },
+    { id: 'review', name: '审查配置', agentId: 'agent-c', workDir: '/tmp/c', maxConcurrent: 1, enabled: true },
+  ]
+  const single = resolveTriggerExecutorBinding({
+    manifest: singleManifest,
+    bindings,
+    triggers: [{ key: 'tick', enabled: false, bindingId: 'paused' }],
+  }, 'tick')
+  assert.equal(single?.id, 'primary')
+
+  const multiManifest = parseTriggerServiceManifest({
+    ...manifest,
+    triggers: [
+      { key: 'tick', name: '到点', description: '提交一次任务。' },
+      { key: 'review', name: '审查', description: '提交一次审查。' },
+    ],
+  })
+  assert.equal(resolveTriggerExecutorBinding({
+    manifest: multiManifest,
+    bindings,
+    triggers: [
+      { key: 'tick', enabled: true, bindingId: null },
+      { key: 'review', enabled: false, bindingId: 'review' },
+    ],
+  }, 'tick')?.id, 'primary')
+  assert.equal(resolveTriggerExecutorBinding({
+    manifest: multiManifest,
+    bindings,
+    triggers: [
+      { key: 'tick', enabled: true, bindingId: null },
+      { key: 'review', enabled: false, bindingId: 'review' },
+    ],
+  }, 'review')?.id, 'review')
+})
+
 test('配置结构校验类型与范围，并能读取 schema 默认值', () => {
   const schema = parseTriggerConfigSchema({
     type: 'object',
@@ -111,6 +151,20 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
     assert.equal(installed.installed, true)
     assert.equal(installed.service.enabled, false)
     assert.deepEqual(installed.service.config, { timeoutSeconds: 10 })
+    assert.deepEqual(installed.service.triggers, [{ key: 'tick', enabled: true, bindingId: null }])
+
+    const routed = await store.patchService('config-test', {
+      bindings: [{
+        id: 'primary',
+        name: '主配置',
+        agentId: 'agent-1',
+        workDir: '/tmp/work',
+        maxConcurrent: 1,
+        enabled: true,
+      }],
+      triggers: [{ key: 'tick', enabled: false, bindingId: 'primary' }],
+    })
+    assert.deepEqual(routed.triggers, [{ key: 'tick', enabled: true, bindingId: 'primary' }])
 
     await assert.rejects(
       store.patchService('config-test', { enabled: true }),
