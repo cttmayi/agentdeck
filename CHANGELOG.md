@@ -3,6 +3,29 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.22] - 2026-12-30
+
+**验证**：`pnpm run check + build:web` 全绿（**3379** 条测试，0 失败）。
+
+- refactor: remove trigger service simulation
+- refactor: simplify trigger service details
+- refactor: redesign trigger request task association
+- fix: accept execution agentId in trigger requests
+- refactor: move trigger agent selection into service config
+- fix: pass trigger workdirs at request time
+- feat: declare trigger executor slots in service manifest
+- fix: expose trigger concurrency on trigger page
+- feat: use global trigger concurrency limit
+- fix: simplify trigger service routing
+- fix: unify trigger service save action
+- style: tighten trigger service layout
+- feat: add programmatic trigger services
+- docs: commit completed features by default
+- docs: record platform compatibility guardrails
+- test: lock supported platform matrix
+- test: isolate git fixtures from host line endings
+- fix: centralize cross-platform path containment
+
 ## [0.9.21] - 2026-12-29
 
 **验证**：`pnpm run check + build:web` 全绿（**3354** 条测试，0 失败）。
