@@ -210,45 +210,6 @@ test('触发服务卸载后会停止进程并从列表移除', async () => {
   }
 })
 
-test('服务级模拟触发从配置读取智能体并进入任务页，投递保留关联', async () => {
-  const dataDir = await makeTempDir('simulate-trigger-service')
-  let daemon: DaemonHandle | null = null
-  try {
-    daemon = await startTestDaemon(dataDir, 'dev')
-    const simulated = await request(
-      daemon,
-      `/api/trigger-services/${DEV_TIMER_SERVICE_ID}/simulate`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: '模拟定时任务', task: '请确认模拟服务已触发。' }),
-      },
-    )
-    assert.equal(simulated.status, 202)
-    assert.equal(simulated.body.state, 'accepted')
-    assert.ok(simulated.body.taskId)
-    assert.ok(simulated.body.runId)
-    const detail = await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`)
-    assert.equal(detail.status, 200)
-    const delivery = (detail.body.deliveries as ServiceView['deliveries'])?.[0]
-    assert.equal(delivery?.state, 'accepted')
-    assert.equal(delivery?.issueId, simulated.body.taskId)
-    const issues = await request(daemon, '/api/issues')
-    assert.equal(issues.status, 200)
-    const issue = (issues.body.items as Array<{ id: string; source: unknown }>).find(
-      (item) => item.id === simulated.body.taskId,
-    )
-    assert.deepEqual(issue?.source, {
-      kind: 'service',
-      serviceId: DEV_TIMER_SERVICE_ID,
-      serviceName: '开发版定时测试',
-    })
-  } finally {
-    await daemon?.close()
-    await cleanup(dataDir)
-  }
-})
-
 test('目录监控服务真的观察文件变化并产生已接受投递', async () => {
   const dataDir = await makeTempDir('directory-trigger-service')
   let daemon: DaemonHandle | null = null

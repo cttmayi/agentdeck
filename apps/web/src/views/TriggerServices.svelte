@@ -14,7 +14,6 @@
     patchTriggerService,
     restartTriggerService,
     setAllTriggerServices,
-    simulateTriggerService,
     type TriggerConfigSchema,
     type TriggerService,
   } from '../lib/trigger-services.ts'
@@ -493,39 +492,9 @@
     }
   }
 
-  async function simulate(): Promise<void> {
-    if (selected === null || busy) return
-    busy = true
-    try {
-      const result = await simulateTriggerService(selected.id)
-      showToast(
-        result.state === 'accepted'
-          ? $t('triggers.simulationCreatedToast')
-          : result.skipReason ?? result.queueReason ?? $t('triggers.simulationQueuedToast'),
-      )
-      await refreshLive()
-    } catch (error) {
-      showToast(message(error))
-    } finally {
-      busy = false
-    }
-  }
-
   function openIssue(issueId: string): void {
     selectedIssueId.set(issueId)
     go('tasks')
-  }
-
-  function simulateDisabledReason(): string {
-    if (selected === null) return $t('triggers.simulateDisabledService')
-    if (selected.migrationError !== null) return selected.migrationError
-    if (!selected.enabled) return $t('triggers.simulateDisabledService')
-    const fields = configFields.filter(([, schema]) => isAgentField(schema))
-    if (fields.length === 0 || fields.every(([key]) => {
-      const value = selected?.config[key]
-      return typeof value !== 'string' || value.trim() === ''
-    })) return $t('triggers.simulateDisabledAgentMissing')
-    return ''
   }
 
   $: matchingServices = services.filter((service) => {
@@ -719,13 +688,6 @@
             disabled={busy || selected.migrationError !== null}
             aria-label={$t('triggers.toggleAria')}
           ></button>
-          <button
-            type="button"
-            class="btn btn--secondary btn--sm"
-            onclick={() => void simulate()}
-            disabled={busy || simulateDisabledReason() !== ''}
-            title={simulateDisabledReason() || undefined}
-          >{$t('triggers.simulateOnce')}</button>
           <button type="button" class="btn btn--secondary btn--sm" onclick={() => void restartService()} disabled={busy || !selected.enabled}>{$t('triggers.restart')}</button>
           <button type="button" class="btn btn--ghost btn--sm" onclick={updateWithAi} disabled={busy}>{$t('triggers.updateWithAi')}</button>
           <button type="button" class="btn btn--ghost btn--sm danger-text" onclick={() => void uninstallService()} disabled={busy}>{$t('triggers.uninstall')}</button>
@@ -762,6 +724,15 @@
           <div class="section-head">
             <div><h3>{$t('triggers.configTitle')}</h3><p>{$t('triggers.configHint', { revision: selected.configRevision })}</p></div>
             <div class="section-actions">
+              {#if hasUnsavedEdits}
+                <button
+                  type="button"
+                  class="btn btn--primary btn--sm"
+                  onclick={() => void saveChanges()}
+                  disabled={busy || hasInvalidJson}
+                  title={hasInvalidJson ? $t('triggers.saveBarInvalidHint') : $t('triggers.saveBarRestartHint')}
+                >{$t('triggers.saveChanges')}</button>
+              {/if}
               <button type="button" class="btn btn--ghost btn--sm" onclick={() => void toggleAdvanced()}>
                 {advancedMode ? $t('triggers.backToForm') : $t('triggers.advancedJson')}
               </button>
@@ -852,23 +823,6 @@
         </section>
 
       </div>
-      {#if hasUnsavedEdits}
-        <footer class="save-bar" class:invalid={hasInvalidJson}>
-          <span class="save-bar-note">
-            {#if hasInvalidJson}
-              {$t('triggers.saveBarInvalidHint')}
-            {:else}
-              {$t('triggers.saveBarRestartHint')}
-            {/if}
-          </span>
-          <button
-            type="button"
-            class="btn btn--primary btn--sm"
-            onclick={() => void saveChanges()}
-            disabled={busy || hasInvalidJson}
-          >{$t('triggers.saveChanges')}</button>
-        </footer>
-      {/if}
     {/if}
   </main>
 </div>
@@ -991,9 +945,6 @@
   .detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
   .switch-state { color: var(--text-dim); font-size: var(--fs-2xs); }
   .detail-scroll { overflow: auto; padding: var(--sp-3); display: grid; gap: var(--sp-3); align-content: start; }
-  .save-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); background: var(--surface); }
-  .save-bar-note { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
-  .save-bar.invalid .save-bar-note { color: var(--bad); }
   .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
   .health-strip > div { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--bg); display: grid; gap: 2px; }
   .health-strip span { color: var(--text-dim); font-size: var(--fs-2xs); }

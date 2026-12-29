@@ -119,20 +119,3 @@ export async function restartTriggerService(id: string): Promise<TriggerService>
 export async function deleteTriggerService(id: string): Promise<void> {
   await api<void>(`/api/trigger-services/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
-
-export async function simulateTriggerService(
-  id: string,
-  input: { title?: string; task?: string } = {},
-): Promise<{
-  deliveryId: string
-  state: string
-  taskId: string | null
-  runId: string | null
-  queueReason: string | null
-  skipReason: string | null
-}> {
-  return api(`/api/trigger-services/${encodeURIComponent(id)}/simulate`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  })
-}

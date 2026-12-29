@@ -110,9 +110,6 @@ export const triggerServicesText = {
   'triggers.saveBarRestartHint': { zh: '保存后将重启服务', en: 'Saving will restart the service' },
   'triggers.saveChanges': { zh: '保存更改', en: 'Save changes' },
   'triggers.chooseAgent': { zh: '请选择', en: 'Choose an agent' },
-  'triggers.simulateOnce': { zh: '模拟一次', en: 'Simulate once' },
-  'triggers.simulateDisabledService': { zh: '先开启触发服务，才能模拟', en: 'Enable the trigger service before simulating' },
-  'triggers.simulateDisabledAgentMissing': { zh: '请先在配置中选择智能体', en: 'Choose an agent in the configuration first' },
   'triggers.deliveryTitle': { zh: '投递记录', en: 'Deliveries' },
   'triggers.deliveryHint': {
     zh: '服务发出的请求、平台接受结果，以及对应的任务。',
@@ -153,6 +150,4 @@ export const triggerServicesText = {
   'triggers.allServicesEnabledToast': { zh: '已开启全部触发服务', en: 'All trigger services enabled' },
   'triggers.allServicesPausedToast': { zh: '已暂停全部触发服务', en: 'All trigger services paused' },
   'triggers.serviceRestartedToast': { zh: '服务已重新启动', en: 'Service restarted' },
-  'triggers.simulationCreatedToast': { zh: '已创建模拟任务', en: 'Simulated task created' },
-  'triggers.simulationQueuedToast': { zh: '模拟请求已进入队列', en: 'Simulated request queued' },
 } as const satisfies TextCatalog

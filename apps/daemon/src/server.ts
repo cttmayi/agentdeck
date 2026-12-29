@@ -114,8 +114,6 @@ import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import {
   parseTriggerServiceRequest,
-  resolveTriggerConfiguredAgent,
-  triggerAgentConfigFields,
   type TriggerDelivery,
   type TriggerService,
   type TriggerServiceRequest,
@@ -10177,7 +10175,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         return sendJson(res, 405, { error: '这个地址只接受 GET 或 PATCH' })
       }
-      const match = /^\/api\/trigger-services\/([^/]+)(?:\/(heartbeat|requests|restart|rollback|simulate))?$/.exec(requestPath)
+      const match = /^\/api\/trigger-services\/([^/]+)(?:\/(heartbeat|requests|restart|rollback))?$/.exec(requestPath)
       if (match === null) return sendJson(res, 404, { error: '未知的触发服务路径' })
       const serviceId = decodeURIComponent(match[1]!)
       const action = match[2]
@@ -10295,57 +10293,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           await triggerServiceRuntime.restart(serviceId, action === 'rollback' ? '配置已回滚，服务已重启' : '手动重启服务')
         }
         return sendJson(res, 200, triggerServicePayload(triggerServiceStore.get(serviceId)!, true))
-      }
-
-      if (action === 'simulate') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: '模拟触发只接受 POST' })
-        if (!service.enabled) {
-          return sendJson(res, 409, { code: 'service_disabled', error: '请先开启触发服务，再模拟' })
-        }
-        const raw = triggerServiceJsonObject(await readJsonBody(req))
-        const fields = triggerAgentConfigFields(service.schema)
-        const defaultField = fields.find((field) => {
-          const value = service.config[field.key]
-          return typeof value === 'string' && value.trim() !== ''
-        }) ?? fields[0]
-        const agentField = defaultField?.key ?? ''
-        if (agentField === '') {
-          return sendJson(res, 409, {
-            code: 'agent_field_invalid',
-            error: '服务配置没有声明可选择的智能体',
-          })
-        }
-        const configured = resolveTriggerConfiguredAgent(service, agentField)
-        if (!configured.ok) {
-          return sendJson(res, 409, { code: configured.code, error: configured.error })
-        }
-        const selected = await resolveTriggerAgentSelection(configured.agentId)
-        if (!selected.ok) {
-          return sendJson(res, selected.status, { code: selected.code, error: selected.error })
-        }
-        const requestId = `simulate-${ulid()}`
-        const request: TriggerServiceRequest = {
-          requestId,
-          occurredAt: new Date().toISOString(),
-          title: typeof raw['title'] === 'string' && raw['title'].trim() !== ''
-            ? raw['title'].trim().slice(0, 500)
-            : `模拟触发：${service.manifest.name}`,
-          task: typeof raw['task'] === 'string' && raw['task'].trim() !== ''
-            ? raw['task'].trim().slice(0, 100_000)
-            : `这是对触发服务「${service.manifest.name}」的模拟请求。请简短确认已收到，并说明服务当前可以正常派发任务。`,
-          data: { simulated: true },
-          execution: { agentId: selected.agentId },
-        }
-        const delivery = await triggerServiceStore.appendDelivery({
-          serviceId,
-          request,
-          idempotencyKey: requestId,
-          agentId: selected.agentId,
-          agentName: selected.agentName,
-        })
-        await drainTriggerServiceDelivery(delivery.id)
-        const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
-        return sendJson(res, 202, triggerServiceResponse(fresh))
       }
 
       return sendJson(res, 405, { error: '不支持的方法' })
