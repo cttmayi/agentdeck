@@ -40,7 +40,6 @@ export interface TriggerExecutorBinding {
   name: string
   agentId: string
   workDir: string
-  maxConcurrent: number
   enabled: boolean
 }
 
@@ -79,7 +78,6 @@ export interface TriggerDelivery {
   bindingName: string
   agentId: string
   workDir: string
-  maxConcurrent: number
   state: TriggerDeliveryState
   issueId: string | null
   runId: RunId | null

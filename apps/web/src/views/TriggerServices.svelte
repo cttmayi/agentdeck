@@ -422,7 +422,6 @@
         name: $t('triggers.bindingDefaultName', { n: draftBindings.length + 1 }),
         agentId: agent?.id ?? '',
         workDir: first?.workDir ?? '',
-        maxConcurrent: 1,
         enabled: true,
       },
     ]
@@ -906,7 +905,6 @@
                   <label class="field"><span class="field-label">{$t('triggers.businessName')}</span><input bind:value={binding.name} oninput={() => (planDirty = true)} /></label>
                   <label class="field"><span class="field-label">{$t('triggers.executorAgent')}</span><select class="select--full" bind:value={binding.agentId} onchange={() => (planDirty = true)}><option value="">{$t('triggers.chooseAgent')}</option>{#each $agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
                   <label class="field wide"><span class="field-label">{$t('triggers.allowedWorkDir')}</span><input bind:value={binding.workDir} oninput={() => (planDirty = true)} /></label>
-                  <label class="field"><span class="field-label">{$t('triggers.concurrencyLimit')}</span><input type="number" min="1" max="100" bind:value={binding.maxConcurrent} oninput={() => (planDirty = true)} /></label>
                   <label class="field checkbox-field"><input type="checkbox" bind:checked={binding.enabled} onchange={() => (planDirty = true)} /><span>{$t('triggers.allowBinding')}</span></label>
                 </div>
                 <button type="button" class="btn btn--ghost btn--sm danger-text" onclick={() => removeBinding(binding.id)} disabled={draftBindings.length === 1}>{$t('triggers.remove')}</button>

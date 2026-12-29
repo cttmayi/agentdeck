@@ -21,7 +21,7 @@ interface ServiceView {
   id: string
   enabled: boolean
   manifest: { name: string; triggers: Array<{ key: string; name: string }> }
-  bindings: Array<{ id: string; agentId: string; workDir: string; maxConcurrent: number }>
+  bindings: Array<{ id: string; agentId: string; workDir: string }>
   triggers: Array<{ key: string; enabled: boolean; bindingId: string | null }>
   config: Record<string, unknown>
   runtime: { state: string; runId: string | null; lastHeartbeatAt: number | null }

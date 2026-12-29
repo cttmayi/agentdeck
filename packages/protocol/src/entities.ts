@@ -219,6 +219,14 @@ export const Workspace = z.object({
   defaultRuntimeKey: z.string().optional(),
 
   /**
+   * 程序化触发服务全局同时运行上限。
+   *
+   * 只统计触发服务创建且尚未结束的任务；服务进程本身、聊天任务、手动任务和尚未派发的
+   * 队列都不占这个额度。缺省 3，避免升级时改变现有安装的行为太多。
+   */
+  triggerMaxConcurrentRuns: z.number().int().min(1).max(100).default(3).optional(),
+
+  /**
    * 沉淀 skill 时**起草 ↔ 审核自动循环**的轮次上限（2026-10-23，分批第 23 批）。
    *
    * 使用者原话：「我每次点反馈……多次循环，太麻烦。是否可以有设定可以 N 次，直到 PASS」。

@@ -13,7 +13,7 @@ import { startDaemon, type DaemonHandle } from './server.ts'
 import { TriggerServiceStore } from './trigger-services-store.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
-type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'resume' | 'busy-skip'
+type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'resume' | 'busy-skip' | 'single'
 
 const serviceScript = `import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -92,6 +92,9 @@ if (config.mode === 'idempotent') {
     return send('requests', next, { 'idempotency-key': next.requestId })
   })
   report.push(...await Promise.all(pending))
+} else if (config.mode === 'single') {
+  const next = { ...request, requestId: \`single-\${serviceId}\` }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 }
 await writeFile(join(dataDir, 'report.json'), JSON.stringify(report), 'utf8')
 setInterval(() => void send('heartbeat', { state: 'running', message: '测试服务正常' }), heartbeatMs)
@@ -131,6 +134,52 @@ function fakeBackend(delayMs = 0): AgentBackend {
   } as never
 }
 
+function gatedBackend(): { backend: AgentBackend; release: () => void } {
+  const pending = new Set<() => void>()
+  const backend = {
+    key: 'claude',
+    protocol: 'stream-json',
+    rejectDetectable: true,
+    async probe() {
+      return { available: true, command: 'claude', cliVersion: '0.0.0-fake' }
+    },
+    async execute(_opts: ExecOptions): Promise<AgentSession> {
+      const queue = new AsyncQueue<AgentMessage>()
+      queue.push({ type: 'text', content: '已收到。' })
+      queue.close()
+      const result = {
+        status: 'completed' as const,
+        output: '已收到。',
+        durationMs: 1,
+        sessionId: `trigger-service-${String(Date.now())}`,
+        usage: { inputTokens: 1, outputTokens: 1, costUsdMicros: 0, costSource: 'provider' as const },
+        exitCode: 0,
+      }
+      let finish!: () => void
+      const settled = new Promise<typeof result>((resolve) => {
+        finish = () => resolve(result)
+        pending.add(finish)
+      })
+      return {
+        messages: queue,
+        result: settled,
+        async cancel() {
+          queue.close()
+          finish()
+        },
+        lastActivityAt: () => Date.now(),
+      }
+    },
+  } as never
+  return {
+    backend,
+    release() {
+      for (const finish of [...pending]) finish()
+      pending.clear()
+    },
+  }
+}
+
 async function installService(
   dataDir: string,
   id: string,
@@ -159,7 +208,7 @@ async function installService(
       type: 'object',
       required: ['mode'],
       properties: {
-        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'resume', 'busy-skip'] },
+        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'resume', 'busy-skip', 'single'] },
         firstWorkDir: { type: 'string' },
         secondWorkDir: { type: 'string' },
       },
@@ -189,6 +238,19 @@ async function patchJson(
 ): Promise<{ status: number; body: any }> {
   const response = await fetch(`${daemon.url}${path}`, {
     method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+async function putJson(
+  daemon: DaemonHandle,
+  path: string,
+  body: unknown,
+): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${daemon.url}${path}`, {
+    method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -232,7 +294,6 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
       name: '默认执行者',
       agentId: agents.defaultAgentId,
       workDir,
-      maxConcurrent: 1,
       enabled: true,
     }]
     const triggers = [{ key: 'tick', enabled: true, bindingId: 'default' }]
@@ -297,7 +358,6 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
         name: '默认执行者',
         agentId: agents.defaultAgentId,
         workDir,
-        maxConcurrent: 2,
         enabled: true,
       }],
       triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
@@ -347,13 +407,18 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
     const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
       defaultAgentId: string
     }
+    const concurrency = await fetch(`${daemon.url}/api/workspace/trigger-concurrency`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ limit: 1 }),
+    })
+    assert.equal(concurrency.status, 200)
     const patched = await patchJson(daemon, '/api/trigger-services/busy-skip', {
       bindings: [{
         id: 'default',
         name: '默认执行者',
         agentId: agents.defaultAgentId,
         workDir,
-        maxConcurrent: 1,
         enabled: true,
       }],
       triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
@@ -376,6 +441,83 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
     await daemon?.close()
     await cleanup(dataDir)
     await cleanup(workDir)
+  }
+})
+
+test('触发服务共享全局并发上限，提高上限后排队投递继续派发', async () => {
+  const dataDir = await makeTempDir('trigger-service-global-concurrency')
+  const workDirA = await makeTempDir('trigger-service-global-concurrency-a')
+  const workDirB = await makeTempDir('trigger-service-global-concurrency-b')
+  await installService(dataDir, 'global-a', 'single')
+  await installService(dataDir, 'global-b', 'single')
+  const gate = gatedBackend()
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: gate.backend,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const limit = await putJson(daemon, '/api/workspace/trigger-concurrency', { limit: 1 })
+    assert.equal(limit.status, 200, JSON.stringify(limit.body))
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    for (const [id, workDir] of [['global-a', workDirA], ['global-b', workDirB]] as const) {
+      const configured = await patchJson(daemon, `/api/trigger-services/${id}`, {
+        bindings: [{
+          id: 'default',
+          name: '默认执行者',
+          agentId: agents.defaultAgentId,
+          workDir,
+          enabled: true,
+        }],
+      })
+      assert.equal(configured.status, 200, JSON.stringify(configured.body))
+      assert.equal('maxConcurrent' in configured.body.bindings[0], false)
+    }
+    assert.equal((await patchJson(daemon, '/api/trigger-services/global-a', { enabled: true })).status, 200)
+    assert.equal((await patchJson(daemon, '/api/trigger-services/global-b', { enabled: true })).status, 200)
+
+    const [reportA, reportB] = await Promise.all([
+      waitFor(() => readReport(dataDir, 'global-a')),
+      waitFor(() => readReport(dataDir, 'global-b')),
+    ])
+    assert.deepEqual(reportA.map((item) => item.status), [202], JSON.stringify(reportA))
+    assert.deepEqual(reportB.map((item) => item.status), [202], JSON.stringify(reportB))
+    assert.deepEqual(
+      [reportA[0]?.body.state, reportB[0]?.body.state].sort(),
+      ['accepted', 'queued'],
+    )
+    const firstRuns = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(firstRuns.runs.filter((run) => run.trigger === 'service').length, 1)
+
+    const raised = await putJson(daemon, '/api/workspace/trigger-concurrency', { limit: 2 })
+    assert.equal(raised.status, 200, JSON.stringify(raised.body))
+    await waitFor(async () => {
+      const [a, b] = (await Promise.all([
+        fetch(`${daemon!.url}/api/trigger-services/global-a`).then((res) => res.json()),
+        fetch(`${daemon!.url}/api/trigger-services/global-b`).then((res) => res.json()),
+      ])) as Array<{ deliveries?: Array<{ state: string }> }>
+      return a?.deliveries?.[0]?.state === 'accepted' && b?.deliveries?.[0]?.state === 'accepted'
+        ? true
+        : null
+    }, 3_000)
+    const secondRuns = (await (await fetch(`${daemon.url}/api/runs`)).json()) as {
+      runs: Array<{ trigger: string }>
+    }
+    assert.equal(secondRuns.runs.filter((run) => run.trigger === 'service').length, 2)
+  } finally {
+    gate.release()
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(workDirA)
+    await cleanup(workDirB)
   }
 })
 

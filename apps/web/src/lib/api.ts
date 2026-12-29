@@ -162,6 +162,8 @@ export interface Identity {
    * **空串 = 跟随侦测**（`currentRuntime` 那个），不是一个具体值。
    */
   defaultRuntimeKey?: string
+  /** 程序化触发服务的全局同时运行上限；老 daemon 不带这个键。 */
+  triggerMaxConcurrentRuns?: number
   runtimes: RuntimeView[]
   /**
    * daemon 的能力标志（`apps/daemon/src/server.ts` 的 `GET /api/identity`）。

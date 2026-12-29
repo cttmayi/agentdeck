@@ -42,7 +42,6 @@ export interface TriggerExecutorBinding {
   name: string
   agentId: string
   workDir: string
-  maxConcurrent: number
   enabled: boolean
 }
 

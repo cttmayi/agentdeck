@@ -20,6 +20,7 @@ export interface WorkspaceCommands {
   setDefaultRuntime: (runtimeKey: string) => Promise<CommandResult<string>>
   setHiddenSkillDirs: (hidden: readonly string[]) => Promise<CommandResult<string[]>>
   setFileOpenPolicy: (policy: FileOpenPolicy) => Promise<CommandResult<FileOpenPolicy>>
+  setTriggerConcurrency: (limit: number) => Promise<CommandResult<number>>
 }
 
 export function createWorkspaceCommands(dependencies: WorkspaceDependencies): WorkspaceCommands {
@@ -83,7 +84,25 @@ export function createWorkspaceCommands(dependencies: WorkspaceDependencies): Wo
     }
   }
 
-  return { setMemoryPrefixes, setDefaultRuntime, setHiddenSkillDirs, setFileOpenPolicy }
+  async function setTriggerConcurrency(limit: number): Promise<CommandResult<number>> {
+    try {
+      const result = await dependencies.request<{ limit: number }>(
+        '/api/workspace/trigger-concurrency',
+        { method: 'PUT', body: JSON.stringify({ limit }) },
+      )
+      return { ok: true, value: result.limit, warning: await refreshIdentity() }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  }
+
+  return {
+    setMemoryPrefixes,
+    setDefaultRuntime,
+    setHiddenSkillDirs,
+    setFileOpenPolicy,
+    setTriggerConcurrency,
+  }
 }
 
 const commands = createWorkspaceCommands({ request: api, loadIdentity, loadLocalSkillScan })
@@ -92,3 +111,4 @@ export const setMemoryPrefixes = commands.setMemoryPrefixes
 export const setDefaultRuntime = commands.setDefaultRuntime
 export const setHiddenSkillDirs = commands.setHiddenSkillDirs
 export const setFileOpenPolicy = commands.setFileOpenPolicy
+export const setTriggerConcurrency = commands.setTriggerConcurrency

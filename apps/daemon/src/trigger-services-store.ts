@@ -75,7 +75,6 @@ function validateBindings(bindings: unknown): TriggerExecutorBinding[] {
     const name = typeof value['name'] === 'string' ? value['name'].trim() : ''
     const agentId = typeof value['agentId'] === 'string' ? value['agentId'].trim() : ''
     const workDir = typeof value['workDir'] === 'string' ? value['workDir'].trim() : ''
-    const maxConcurrent = value['maxConcurrent']
     const enabled = value['enabled']
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id)) {
       throw new TriggerServiceValidationError(`bindings[${index}].id 不合规`)
@@ -85,11 +84,8 @@ function validateBindings(bindings: unknown): TriggerExecutorBinding[] {
     if (name === '' || name.length > 100) throw new TriggerServiceValidationError(`执行者配置「${id}」需要 1 到 100 个字符的名称`)
     if (agentId === '') throw new TriggerServiceValidationError(`执行者配置「${name}」还没有选择执行者`)
     if (workDir === '' || workDir.length > 4000) throw new TriggerServiceValidationError(`执行者配置「${name}」需要有效的工作目录`)
-    if (typeof maxConcurrent !== 'number' || !Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 100) {
-      throw new TriggerServiceValidationError(`执行者配置「${name}」的并发上限必须是 1 到 100 的整数`)
-    }
     if (typeof enabled !== 'boolean') throw new TriggerServiceValidationError(`执行者配置「${name}」的 enabled 必须是布尔值`)
-    return { id, name, agentId, workDir, maxConcurrent, enabled }
+    return { id, name, agentId, workDir, enabled }
   })
 }
 
@@ -484,6 +480,13 @@ export class TriggerServiceStore {
       .map((item) => structuredClone(item))
   }
 
+  listAcceptedDeliveries(): TriggerDelivery[] {
+    return [...this.deliveries.values()]
+      .flat()
+      .filter((item) => item.state === 'accepted' && item.runId !== null)
+      .map((item) => structuredClone(item))
+  }
+
   async appendDelivery(input: NewDelivery): Promise<TriggerDelivery> {
     return this.serialize(`deliveries:${input.serviceId}`, async () => {
       const existing = this.findDelivery(input.serviceId, input.request.triggerKey, input.request.requestId)
@@ -501,7 +504,6 @@ export class TriggerServiceStore {
         bindingName: input.binding.name,
         agentId: input.binding.agentId,
         workDir: input.workDir,
-        maxConcurrent: input.binding.maxConcurrent,
         state: 'queued',
         issueId: null,
         runId: null,

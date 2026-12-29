@@ -30,7 +30,6 @@ function defaultBinding(name: string, executorId: string, workDir: string): Trig
     name,
     agentId: executorId,
     workDir,
-    maxConcurrent: 1,
     enabled: true,
   }
 }

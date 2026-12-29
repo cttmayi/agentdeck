@@ -55,7 +55,7 @@
     type LogStorage,
     type WorkDirOrphanScan,
   } from '../lib/maintenance.ts'
-  import { setDefaultRuntime } from '../lib/workspace.ts'
+  import { setDefaultRuntime, setTriggerConcurrency } from '../lib/workspace.ts'
   import FileOpenPolicySettings from '../components/FileOpenPolicySettings.svelte'
 
   /** 设定页要列出的 runtime（身份接口给的那份清单） */
@@ -66,6 +66,18 @@
    * 也不要显示一个猜的值。
    */
   $: detectedRuntime = $identity?.currentRuntime ?? '?'
+
+  async function saveTriggerConcurrency(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement
+    const result = await setTriggerConcurrency(Number(input.value))
+    if (!result.ok) {
+      showToast(result.error)
+      input.value = String($identity?.triggerMaxConcurrentRuns ?? 3)
+      return
+    }
+    input.value = String(result.value)
+    if (result.warning !== null) showToast(result.warning)
+  }
 
   const THEME_CHOICES = [
     { value: 'light', labelId: 'settings.themeLight' },
@@ -543,6 +555,22 @@
             <option value={key}>{key}</option>
           {/each}
         </select>
+      </div>
+    </section>
+
+    <section class="drawer-section" data-trigger-concurrency>
+      <h3>{$t('settings.triggerConcurrency')}</h3>
+      <div class="field">
+        <label for="set-trigger-concurrency">{$t('settings.triggerConcurrencyLabel')}</label>
+        <input
+          id="set-trigger-concurrency"
+          type="number"
+          min="1"
+          max="100"
+          step="1"
+          value={$identity?.triggerMaxConcurrentRuns ?? 3}
+          onchange={(event) => void saveTriggerConcurrency(event)}
+        />
       </div>
     </section>
 

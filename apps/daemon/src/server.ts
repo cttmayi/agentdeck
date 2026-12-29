@@ -1349,6 +1349,8 @@ async function readWorkspaceSettings(
   webSearchEnabled: boolean
   /** 全局 runtime 默认值（2026-10 第 ⑦ 条）：空串 = 跟随启动时侦测到的那个。 */
   defaultRuntimeKey: string
+  /** 程序化触发服务全局同时运行上限。 */
+  triggerMaxConcurrentRuns: number
   /** ★ 分批第 187 批：GitHub 加速器（空串 = 直连）。 */
   githubProxy: string
   /** 审核者能不能**真跑**草稿里的脚本（§10.5 第 ③ 条）。老数据 ⇒ 默认开。 */
@@ -1381,6 +1383,7 @@ async function readWorkspaceSettings(
     locale: workspace?.locale ?? DEFAULT_LOCALE,
     webSearchEnabled: workspace?.webSearchEnabled ?? true,
     defaultRuntimeKey: workspace?.defaultRuntimeKey ?? '',
+    triggerMaxConcurrentRuns: workspace?.triggerMaxConcurrentRuns ?? 3,
     // 老数据没有这个键 ⇒ 开（与 `webSearchEnabled` 同一条规矩）
     allowReviewerScriptRun: workspace?.allowReviewerScriptRun ?? true,
     // ★ 分批第 187 批：GitHub 加速器（空串 = 直连）
@@ -1818,6 +1821,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   let triggerServiceRuntime: TriggerServiceRuntime | null = null
   let triggerServiceDrainRef: (() => Promise<void>) | undefined
   let triggerServiceDrainRunning = false
+  let triggerServiceDrainRequested = false
 
   /** 让某个 schedule 的 croner job 与它当前状态一致（新建/启停/更新后调用）。 */
   function syncScheduleJob(s: Schedule): void {
@@ -3675,6 +3679,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         //   空串的语义是**跟随侦测**——界面必须能把这句话说出来，否则使用者会以为
         //   "没设过"等于"没有默认值"。
         defaultRuntimeKey: settings.defaultRuntimeKey,
+        // 设置页据此显示全局触发任务并发上限；所有触发服务共用这一份额度。
+        triggerMaxConcurrentRuns: settings.triggerMaxConcurrentRuns,
         // §10.5 第 ③ 条：界面上要能看到并关掉"审核者真执行草稿脚本"
         allowReviewerScriptRun: settings.allowReviewerScriptRun,
         // ★ 分批第 187 批：设置页要能读到当前值（空串 = 直连）
@@ -4017,6 +4023,28 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       await store.insertWorkspace({ ...workspace, defaultRuntimeKey: trimmed, updatedAt: Date.now() })
       sendJson(res, 200, { runtimeKey: trimmed, detected: runtimeKey })
+      return
+    }
+
+    if (req.method === 'PUT' && path === '/api/workspace/trigger-concurrency') {
+      const body = (await readJsonBody(req)) as Record<string, unknown>
+      const limit = body['limit']
+      if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        sendJson(res, 400, { error: '触发任务并发上限必须是 1 到 100 的整数' })
+        return
+      }
+      const workspace = await store.getWorkspace(workspaceId)
+      if (!workspace) {
+        sendJson(res, 404, { error: `workspace 不存在：${workspaceId}` })
+        return
+      }
+      await store.insertWorkspace({
+        ...workspace,
+        triggerMaxConcurrentRuns: limit,
+        updatedAt: Date.now(),
+      })
+      void drainTriggerServiceDeliveries()
+      sendJson(res, 200, { limit })
       return
     }
 
@@ -9893,7 +9921,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   async function drainTriggerServiceDelivery(deliveryId: string): Promise<void> {
     const initial = triggerServiceStore.listQueuedDeliveries().find((item) => item.id === deliveryId)
     if (initial === undefined) return
-    await withTriggerLock(`trigger-service-dispatch:${initial.serviceId}`, async () => {
+    await withTriggerLock('trigger-service-dispatch:global', async () => {
       const queued = triggerServiceStore.listQueuedDeliveries().find((item) => item.id === deliveryId)
       if (queued === undefined) return
       const service = triggerServiceStore.get(queued.serviceId)
@@ -9923,25 +9951,25 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
+      const limit = (await readWorkspaceSettings(store, workspaceId)).triggerMaxConcurrentRuns
       let active = 0
-      for (const item of triggerServiceStore.listDeliveries(service.id)) {
-        if (item.id === queued.id || item.bindingId !== binding.id || item.state !== 'accepted' || item.runId === null) {
-          continue
-        }
+      for (const item of triggerServiceStore.listAcceptedDeliveries()) {
+        if (item.id === queued.id || item.runId === null) continue
         const run = await store.getRun(item.runId)
         if (run !== null && !isTerminalRunStatus(run.status)) active += 1
+        if (active >= limit) break
       }
-      if (active >= binding.maxConcurrent) {
+      if (active >= limit) {
         if (queued.request.execution?.whenBusy === 'skip') {
           await triggerServiceStore.updateDelivery(service.id, queued.id, {
             state: 'failed',
-            error: `并发上限 ${binding.maxConcurrent} 已满，按触发请求策略跳过`,
+            error: `全局触发并发上限 ${limit} 已满，按触发请求策略跳过`,
             queueReason: null,
           })
           return
         }
         await triggerServiceStore.updateDelivery(service.id, queued.id, {
-          queueReason: `并发上限 ${binding.maxConcurrent} 已满，等待空闲执行位`,
+          queueReason: `全局触发并发上限 ${limit} 已满，等待空闲执行位`,
         })
         return
       }
@@ -10047,14 +10075,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   }
 
   async function drainTriggerServiceDeliveries(): Promise<void> {
-    if (triggersClosing || triggerServiceDrainRunning) return
+    if (triggersClosing) return
+    if (triggerServiceDrainRunning) {
+      triggerServiceDrainRequested = true
+      return
+    }
     triggerServiceDrainRunning = true
     try {
-      for (const delivery of triggerServiceStore.listQueuedDeliveries()) {
-        await drainTriggerServiceDelivery(delivery.id).catch((error: unknown) => {
-          warn(`触发服务投递 ${delivery.id} 派发失败：${String(error)}`)
-        })
-      }
+      do {
+        triggerServiceDrainRequested = false
+        for (const delivery of triggerServiceStore.listQueuedDeliveries()) {
+          await drainTriggerServiceDelivery(delivery.id).catch((error: unknown) => {
+            warn(`触发服务投递 ${delivery.id} 派发失败：${String(error)}`)
+          })
+        }
+      } while (triggerServiceDrainRequested && !triggersClosing)
     } finally {
       triggerServiceDrainRunning = false
     }

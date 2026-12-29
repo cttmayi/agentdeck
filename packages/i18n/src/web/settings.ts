@@ -51,6 +51,8 @@ export const settingsText = {
   'settings.defaultRuntime': { zh: 'Agent CLI（runtime）', en: 'Agent CLI (runtime)' },
   'settings.defaultRuntimeLabel': { zh: '默认 CLI', en: 'Default CLI' },
   'settings.defaultRuntimeAuto': { zh: '自动侦测（当前 {key}）', en: 'Auto-detect (now {key})' },
+  'settings.triggerConcurrency': { zh: '触发服务', en: 'Trigger services' },
+  'settings.triggerConcurrencyLabel': { zh: '同时运行的任务上限', en: 'Concurrent task limit' },
 
   // ── 文件打开策略 ──
   'settings.fileOpenHeading': { zh: '文件打开', en: 'File opening' },

@@ -88,9 +88,9 @@ test('服务 manifest 与请求不允许携带执行者选择', () => {
 test('单入口自动使用第一份已启用执行者，多入口路由可单独指定', () => {
   const singleManifest = parseTriggerServiceManifest(manifest)
   const bindings = [
-    { id: 'paused', name: '暂停配置', agentId: 'agent-a', workDir: '/tmp/a', maxConcurrent: 1, enabled: false },
-    { id: 'primary', name: '主配置', agentId: 'agent-b', workDir: '/tmp/b', maxConcurrent: 2, enabled: true },
-    { id: 'review', name: '审查配置', agentId: 'agent-c', workDir: '/tmp/c', maxConcurrent: 1, enabled: true },
+    { id: 'paused', name: '暂停配置', agentId: 'agent-a', workDir: '/tmp/a', enabled: false },
+    { id: 'primary', name: '主配置', agentId: 'agent-b', workDir: '/tmp/b', enabled: true },
+    { id: 'review', name: '审查配置', agentId: 'agent-c', workDir: '/tmp/c', enabled: true },
   ]
   const single = resolveTriggerExecutorBinding({
     manifest: singleManifest,
@@ -159,12 +159,18 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
         name: '主配置',
         agentId: 'agent-1',
         workDir: '/tmp/work',
-        maxConcurrent: 1,
         enabled: true,
       }],
       triggers: [{ key: 'tick', enabled: false, bindingId: 'primary' }],
     })
     assert.deepEqual(routed.triggers, [{ key: 'tick', enabled: true, bindingId: 'primary' }])
+    assert.deepEqual(routed.bindings, [{
+      id: 'primary',
+      name: '主配置',
+      agentId: 'agent-1',
+      workDir: '/tmp/work',
+      enabled: true,
+    }])
 
     await assert.rejects(
       store.patchService('config-test', { enabled: true }),
