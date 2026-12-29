@@ -1,5 +1,17 @@
 # AgentDeck Agent Rules
 
+## Default Commit Rule
+
+When the user asks to implement or fix a focused feature and the relevant validation passes, commit
+that feature's changes by default instead of waiting for a separate「提交」instruction.
+
+- Stage and commit only the files that belong to the completed feature; preserve unrelated dirty
+  worktree changes for their own commits.
+- Do not commit when validation fails or when unrelated existing changes are mixed into the same
+  files and cannot be separated safely; report the blocker instead.
+- A default commit is local only. Version bumps, tags, pushes, and GitHub Releases still require an
+  explicit request and follow the Release Rule below.
+
 ## Release Rule
 
 When the user says「升版本」/「发版」/「发布」or explicitly approves a version bump, treat it as the
