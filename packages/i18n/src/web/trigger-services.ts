@@ -9,6 +9,11 @@ export const triggerServicesText = {
   'triggers.searchPlaceholder': { zh: '搜索触发服务', en: 'Search trigger services' },
   'triggers.aiDraftAction': { zh: 'AI 生成…', en: 'Generate with AI' },
   'triggers.allServices': { zh: '全部触发服务', en: 'All trigger services' },
+  'triggers.globalLimit': { zh: '同时运行的任务上限', en: 'Concurrent task limit' },
+  'triggers.globalLimitHint': {
+    zh: '所有触发服务共用；只统计已提交且尚未结束的触发任务。',
+    en: 'Shared by all trigger services; counts only submitted trigger tasks that have not ended.',
+  },
   'triggers.allEnabledCount': {
     zh: '全部开启 · {count} 个服务',
     en: 'All on · {count} services',

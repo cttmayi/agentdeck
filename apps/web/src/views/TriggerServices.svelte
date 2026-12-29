@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
   import { askConfirm } from '../lib/confirm.ts'
-  import { agents, loadAgents } from '../lib/stores.ts'
+  import { agents, identity, loadAgents } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
   import { go, openPlatformManager, selectedIssueId, showToast } from '../lib/view.ts'
   import { relativeTime } from '../lib/time.ts'
@@ -20,6 +20,7 @@
     type TriggerPointState,
     type TriggerService,
   } from '../lib/trigger-services.ts'
+  import { setTriggerConcurrency } from '../lib/workspace.ts'
 
   let services: TriggerService[] = []
   let selected: TriggerService | null = null
@@ -38,6 +39,7 @@
   let loading = true
   let loadError = ''
   let busy = false
+  let concurrencySaving = false
   let filter = ''
   let attentionOnly = false
   let now = Date.now()
@@ -486,6 +488,24 @@
     }
   }
 
+  async function saveGlobalConcurrency(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement
+    if (concurrencySaving) return
+    concurrencySaving = true
+    try {
+      const result = await setTriggerConcurrency(Number(input.value))
+      if (!result.ok) {
+        showToast(result.error)
+        input.value = String($identity?.triggerMaxConcurrentRuns ?? 3)
+        return
+      }
+      input.value = String(result.value)
+      if (result.warning !== null) showToast(result.warning)
+    } finally {
+      concurrencySaving = false
+    }
+  }
+
   async function uninstallService(): Promise<void> {
     if (selected === null || busy) return
     const service = selected
@@ -674,6 +694,24 @@
         </div>
       </div>
     {/if}
+    <label
+      class="global-limit-row"
+      for="trigger-global-concurrency"
+      title={$t('triggers.globalLimitHint')}
+      data-trigger-concurrency
+    >
+      <span>{$t('triggers.globalLimit')}</span>
+      <input
+        id="trigger-global-concurrency"
+        type="number"
+        min="1"
+        max="100"
+        step="1"
+        value={$identity?.triggerMaxConcurrentRuns ?? 3}
+        onchange={(event) => void saveGlobalConcurrency(event)}
+        disabled={loading || concurrencySaving}
+      />
+    </label>
     <div class="service-search-row">
       <input bind:value={filter} placeholder={$t('triggers.searchPlaceholder')} autocomplete="off" />
       <label class="inline-check attention-filter"><input type="checkbox" bind:checked={attentionOnly} /><span>{$t('triggers.filterAttention')}</span></label>
@@ -1047,6 +1085,20 @@
   .global-control-text span { color: var(--text-dim); font-size: var(--fs-2xs); white-space: nowrap; }
   .global-control-action { display: flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; }
   .global-control-action span { color: var(--text-dim); font-size: var(--fs-2xs); white-space: nowrap; }
+  .global-limit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    margin: 0 var(--sp-3) var(--sp-2);
+    color: var(--text-dim);
+    font-size: var(--fs-2xs);
+  }
+  .global-limit-row input {
+    width: 4rem;
+    min-width: 0;
+    text-align: right;
+  }
   .switch {
     width: 2.2rem;
     height: 1.25rem;
