@@ -310,6 +310,10 @@
   }
 
   function openAdvanced(): void {
+    if (selected !== null) {
+      initializeJsonFieldDrafts(draftConfig, selected.schema)
+      configDirty = JSON.stringify(draftConfig) !== JSON.stringify(selected.config)
+    }
     advancedText = JSON.stringify(draftConfig, null, 2)
     advancedError = ''
     advancedDirty = false
@@ -337,35 +341,52 @@
     else openAdvanced()
   }
 
-  function applyAdvanced(): void {
+  function updateAdvanced(value: string): void {
+    advancedText = value
     try {
-      const parsed = JSON.parse(advancedText) as unknown
+      const parsed = JSON.parse(value) as unknown
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error($t('triggers.configMustObject'))
       }
       draftConfig = parsed as Record<string, unknown>
       if (selected !== null) initializeJsonFieldDrafts(draftConfig, selected.schema)
-      configDirty = true
+      configDirty = selected === null || JSON.stringify(parsed) !== JSON.stringify(selected.config)
       advancedDirty = false
-      advancedMode = false
       advancedError = ''
     } catch (error) {
+      advancedDirty = true
       advancedError = message(error)
     }
   }
 
-  async function saveConfig(): Promise<void> {
+  async function saveChanges(): Promise<void> {
     if (selected === null || busy) return
+    if (advancedDirty) {
+      showToast($t('triggers.fixJsonErrors'))
+      return
+    }
     if (hasJsonFieldErrors()) {
       showToast($t('triggers.fixJsonErrors'))
       return
     }
+    if (planDirty) {
+      const incomplete = draftBindings.find((item) => item.name.trim() === '' || item.agentId === '' || item.workDir.trim() === '')
+      if (incomplete !== undefined) {
+        showToast($t('triggers.savePlanIncomplete'))
+        return
+      }
+    }
+    if (!configDirty && !planDirty) return
+    const savesConfig = configDirty
     busy = true
     try {
-      const updated = await patchTriggerService(selected.id, { config: draftConfig })
+      const updated = await patchTriggerService(selected.id, {
+        ...(configDirty ? { config: draftConfig } : {}),
+        ...(planDirty ? { bindings: draftBindings, triggers: draftTriggers } : {}),
+      })
       services = services.map((item) => item.id === updated.id ? { ...item, ...updated } : item)
       hydrate(updated)
-      showToast($t('triggers.configSavedToast'))
+      showToast(savesConfig ? $t('triggers.configSavedToast') : $t('triggers.planSavedToast'))
     } catch (error) {
       showToast(message(error))
     } finally {
@@ -420,28 +441,6 @@
   function updateTrigger(key: string, patch: Partial<TriggerPointState>): void {
     draftTriggers = draftTriggers.map((item) => item.key === key ? { ...item, ...patch } : item)
     planDirty = true
-  }
-
-  async function savePlan(): Promise<void> {
-    if (selected === null || busy) return
-    const incomplete = draftBindings.find((item) => item.name.trim() === '' || item.agentId === '' || item.workDir.trim() === '')
-    if (incomplete !== undefined) {
-      showToast($t('triggers.savePlanIncomplete'))
-      return
-    }
-    busy = true
-    try {
-      const updated = await patchTriggerService(selected.id, {
-        bindings: draftBindings,
-        triggers: draftTriggers,
-      })
-      hydrate(updated)
-      showToast($t('triggers.planSavedToast'))
-    } catch (error) {
-      showToast(message(error))
-    } finally {
-      busy = false
-    }
   }
 
   async function toggleService(): Promise<void> {
@@ -602,6 +601,8 @@
   $: hasComplexConfig = configFields.some(([, schema]) => isComplexSchema(schema))
   $: runtimeMetrics = selected?.runtime.metrics ?? {}
   $: autoRecoveryCount = selected?.runtime.autoRecoveryCount ?? selected?.runtime.restartCount ?? 0
+  $: hasInvalidJson = advancedDirty || Object.values(configJsonErrors).some((error) => error !== '')
+  $: hasUnsavedEdits = configDirty || planDirty || advancedDirty
 
   $: if ($focusIntent?.page === 'triggers') void applyFocusIntent()
 
@@ -824,12 +825,8 @@
             </div>
           {/if}
           {#if advancedMode}
-            <textarea class="code-editor" bind:value={advancedText} oninput={() => (advancedDirty = true)} spellcheck="false" aria-label={$t('triggers.jsonConfigAria')}></textarea>
+            <textarea class="code-editor" bind:value={advancedText} oninput={(event) => updateAdvanced(event.currentTarget.value)} spellcheck="false" aria-label={$t('triggers.jsonConfigAria')}></textarea>
             {#if advancedError}<p class="field-error">{advancedError}</p>{/if}
-            <div class="section-foot">
-              <button type="button" class="btn btn--secondary btn--sm" onclick={applyAdvanced}>{$t('triggers.applyToForm')}</button>
-              <button type="button" class="btn btn--ghost btn--sm" onclick={() => void closeAdvanced()}>{$t('common.cancel')}</button>
-            </div>
           {:else}
             <div class="pair-field">
               {#each configFields as [key, schema] (key)}
@@ -866,10 +863,6 @@
                   {/if}
                 </label>
               {/each}
-            </div>
-            <div class="section-foot">
-              {#if configDirty}<span class="dirty-note">{$t('triggers.unsaved')}</span>{/if}
-              <button type="button" class="btn btn--primary btn--sm" onclick={() => void saveConfig()} disabled={busy || !configDirty || hasJsonFieldErrors()}>{$t('triggers.saveConfigRestart')}</button>
             </div>
           {/if}
         </section>
@@ -918,10 +911,6 @@
               </article>
             {/each}
           </div>
-          <div class="section-foot">
-            {#if planDirty}<span class="dirty-note">{$t('triggers.planUnsaved')}</span>{/if}
-            <button type="button" class="btn btn--primary btn--sm" onclick={() => void savePlan()} disabled={busy || !planDirty}>{$t('triggers.savePlan')}</button>
-          </div>
         </section>
 
         <section class="detail-section">
@@ -959,6 +948,25 @@
           </div>
         </section>
       </div>
+      {#if hasUnsavedEdits}
+        <footer class="save-bar" class:invalid={hasInvalidJson}>
+          <span class="save-bar-note">
+            {#if hasInvalidJson}
+              {$t('triggers.saveBarInvalidHint')}
+            {:else if configDirty}
+              {$t('triggers.saveBarRestartHint')}
+            {:else}
+              {$t('triggers.saveBarPlanHint')}
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="btn btn--primary btn--sm"
+            onclick={() => void saveChanges()}
+            disabled={busy || hasInvalidJson}
+          >{$t('triggers.saveChanges')}</button>
+        </footer>
+      {/if}
     {/if}
   </main>
 </div>
@@ -1067,6 +1075,9 @@
   .detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
   .switch-state { color: var(--text-dim); font-size: var(--fs-2xs); }
   .detail-scroll { overflow: auto; padding: var(--sp-3); display: grid; gap: var(--sp-3); align-content: start; }
+  .save-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); background: var(--surface); }
+  .save-bar-note { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
+  .save-bar.invalid .save-bar-note { color: var(--bad); }
   .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
   .health-strip > div { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--bg); display: grid; gap: 2px; }
   .health-strip span { color: var(--text-dim); font-size: var(--fs-2xs); }
@@ -1099,7 +1110,6 @@
   .field-json { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.45; resize: vertical; }
   .config-guidance { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 7%, var(--bg)); color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
   .field-error { color: var(--bad); font-size: var(--fs-xs); margin: 0.4rem 0 0; }
-  .dirty-note { color: var(--warn); font-size: var(--fs-xs); margin-right: auto; }
   .binding-list, .trigger-list { display: grid; gap: var(--sp-2); }
   .binding-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) 3.4rem var(--sp-2) var(--sp-2); background: var(--bg); }
   .binding-card > button { position: absolute; top: 0.5rem; right: 0.5rem; }
