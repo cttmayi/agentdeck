@@ -6,7 +6,8 @@ import {
   parseTriggerConfigSchema,
   parseTriggerServiceManifest,
   parseTriggerServiceRequest,
-  resolveTriggerExecutorBinding,
+  resolveTriggerAgentField,
+  triggerAgentConfigFields,
   triggerConfigDefaults,
   validateTriggerConfig,
 } from './trigger-service-model.ts'
@@ -17,20 +18,23 @@ import {
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const manifest = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'config-test',
   name: '配置测试服务',
   version: '1.0.0',
   description: '用于验证配置与安装规则。',
   configSchema: 'config.schema.json',
   permissions: { network: [], secrets: [], filesystem: 'service-data' },
-  executors: [{ key: 'tick-executor', name: '到点执行者', description: '处理到点任务。' }],
-  triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: 'tick-executor' }],
 }
 
 async function writePackage(
   root: string,
-  options: { id?: string; version?: string; defaultEndpoint?: boolean } = {},
+  options: {
+    id?: string
+    version?: string
+    defaultEndpoint?: boolean
+    defaultAgent?: boolean
+  } = {},
 ): Promise<void> {
   await mkdir(join(root, 'src'), { recursive: true })
   await writeFile(join(root, 'manifest.json'), JSON.stringify({
@@ -43,8 +47,14 @@ async function writePackage(
     JSON.stringify({
       type: 'object',
       additionalProperties: false,
-      required: options.defaultEndpoint === true ? [] : ['endpoint'],
+      required: ['agent', 'endpoint'],
       properties: {
+        agent: {
+          type: 'string',
+          title: '智能体',
+          'x-agentdeck': { kind: 'agent' },
+          ...(options.defaultAgent === true ? { default: 'agent-default' } : {}),
+        },
         endpoint: {
           type: 'string',
           minLength: 1,
@@ -59,121 +69,129 @@ async function writePackage(
   await writeFile(join(root, 'src', 'index.mjs'), 'setInterval(() => {}, 1000)\n', 'utf8')
 }
 
-test('服务 manifest 与请求不允许携带执行者选择', () => {
+test('服务 manifest 不再接受槽位或触发入口，请求只引用配置项', () => {
   assert.equal(parseTriggerServiceManifest(manifest).id, 'config-test')
   assert.throws(
     () => parseTriggerServiceManifest({ ...manifest, executorId: 'agent-1' }),
     /不支持字段：executorId/,
   )
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, executors: [] }),
+    /不再支持 executors 或 triggers/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 2 }),
+    /schemaVersion 必须是 3/,
+  )
 
   const parsed = parseTriggerServiceRequest({
     requestId: 'req-1',
-    triggerKey: 'tick',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
+    execution: { agentField: 'agent' },
   })
   assert.equal(parsed.ok, true)
+  if (parsed.ok) assert.equal(parsed.value.execution.agentField, 'agent')
+
   const absoluteWorkDir = process.platform === 'win32' ? 'C:\\work' : '/tmp/work'
-  const withAbsoluteWorkDir = parseTriggerServiceRequest({
+  const withWorkDir = parseTriggerServiceRequest({
     requestId: 'req-3',
-    triggerKey: 'tick',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { workDir: absoluteWorkDir },
+    execution: { agentField: 'agent', workDir: absoluteWorkDir },
   })
-  assert.equal(withAbsoluteWorkDir.ok, true)
-  if (withAbsoluteWorkDir.ok) {
-    assert.equal(withAbsoluteWorkDir.value.execution?.workDir, absoluteWorkDir)
+  assert.equal(withWorkDir.ok, true)
+  if (withWorkDir.ok) {
+    assert.equal(withWorkDir.value.execution.workDir, absoluteWorkDir)
   }
+
   const relativeWorkDir = parseTriggerServiceRequest({
     requestId: 'req-4',
-    triggerKey: 'tick',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
-    execution: { workDir: 'relative/work' },
+    execution: { agentField: 'agent', workDir: 'relative/work' },
   })
   assert.equal(relativeWorkDir.ok, false)
   if (!relativeWorkDir.ok) assert.match(relativeWorkDir.error, /完整绝对路径/)
-  const rejected = parseTriggerServiceRequest({
+
+  const directAgent = parseTriggerServiceRequest({
     requestId: 'req-2',
-    triggerKey: 'tick',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
     task: '请检查任务。',
     agentId: 'agent-1',
   })
-  assert.equal(rejected.ok, false)
-  if (!rejected.ok) assert.match(rejected.error, /不能指定执行者/)
+  assert.equal(directAgent.ok, false)
+  if (!directAgent.ok) assert.match(directAgent.error, /不能指定智能体或触发入口/)
+
+  const oldTrigger = parseTriggerServiceRequest({
+    requestId: 'req-5',
+    triggerKey: 'tick',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+  })
+  assert.equal(oldTrigger.ok, false)
+  if (!oldTrigger.ok) assert.match(oldTrigger.error, /不能指定智能体或触发入口/)
+
+  const executionAgent = parseTriggerServiceRequest({
+    requestId: 'req-6',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+    execution: { agentField: 'agent', agent: 'agent-1' },
+  })
+  assert.equal(executionAgent.ok, false)
+  if (!executionAgent.ok) assert.match(executionAgent.error, /execution 不支持字段：agent/)
 })
 
-test('每个触发入口只解析到服务声明的唯一执行者槽位', () => {
-  const routedManifest = parseTriggerServiceManifest({
-    ...manifest,
-    executors: [
-      { key: 'tick-executor', name: '到点执行者', description: '' },
-      { key: 'review-executor', name: '审查执行者', description: '' },
-    ],
-    triggers: [
-      { key: 'tick', name: '到点', description: '提交一次任务。', executor: 'tick-executor' },
-      { key: 'review', name: '审查', description: '提交一次审查。', executor: 'review-executor' },
-    ],
+test('schema 用普通配置项声明智能体，平台按 agentField 从已保存配置解析', () => {
+  const schema = parseTriggerConfigSchema({
+    type: 'object',
+    properties: {
+      primaryAgent: {
+        type: 'string',
+        title: '主智能体',
+        'x-agentdeck': { kind: 'agent' },
+      },
+      reviewAgent: {
+        type: 'string',
+        title: '复核智能体',
+        'x-agentdeck': { kind: 'agent' },
+      },
+      threshold: { type: 'integer', title: '阈值' },
+    },
   })
-  const bindings = [
-    { id: 'tick-executor', name: '到点执行者', agentId: 'agent-a', enabled: false },
-    { id: 'review-executor', name: '审查执行者', agentId: 'agent-b', enabled: true },
-  ]
-  assert.equal(resolveTriggerExecutorBinding({
-    manifest: routedManifest,
-    bindings,
-  }, 'tick'), null)
-  assert.equal(resolveTriggerExecutorBinding({
-    manifest: routedManifest,
-    bindings,
-  }, 'review')?.id, 'review-executor')
+  assert.deepEqual(
+    triggerAgentConfigFields(schema).map((field) => [field.key, field.label]),
+    [['primaryAgent', '主智能体'], ['reviewAgent', '复核智能体']],
+  )
+  const service = { schema, config: { primaryAgent: 'agent-a' } }
+  assert.deepEqual(resolveTriggerAgentField(service, 'primaryAgent'), {
+    ok: true,
+    field: triggerAgentConfigFields(schema)[0],
+    agentId: 'agent-a',
+  })
+  assert.equal(resolveTriggerAgentField(service, 'threshold').ok, false)
+  assert.equal(resolveTriggerAgentField(service, 'reviewAgent').ok, false)
 
   assert.throws(
-    () => parseTriggerServiceManifest({ ...manifest, executors: [] }),
-    /至少需要声明一个执行者/,
+    () => parseTriggerConfigSchema({
+      type: 'object',
+      properties: { agent: { type: 'string', 'x-agentdeck': { kind: 'worker' } } },
+    }),
+    /kind 只能是 agent/,
   )
   assert.throws(
-    () => parseTriggerServiceManifest({
-      ...manifest,
-      triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: 'missing' }],
+    () => parseTriggerConfigSchema({
+      type: 'object',
+      properties: { agent: { type: 'integer', 'x-agentdeck': { kind: 'agent' } } },
     }),
-    /引用了未声明的执行者/,
+    /type 必须是 string/,
   )
-  assert.throws(
-    () => parseTriggerServiceManifest({
-      ...manifest,
-      triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。', executor: ['tick-executor'] }],
-    }),
-    /必须是服务声明的执行者 key/,
-  )
-  assert.throws(
-    () => parseTriggerServiceManifest({
-      ...manifest,
-      executors: [
-        ...manifest.executors,
-        { key: 'unused', name: '未使用执行者', description: '' },
-      ],
-    }),
-    /没有被触发点使用/,
-  )
-})
-
-test('旧版 manifest 会迁移为一个 default 执行者槽位', () => {
-  const legacy = parseTriggerServiceManifest({
-    ...manifest,
-    schemaVersion: 1,
-    executors: undefined,
-    triggers: [{ key: 'tick', name: '到点', description: '提交一次任务。' }],
-  })
-  assert.equal(legacy.schemaVersion, 2)
-  assert.deepEqual(legacy.executors.map((executor) => executor.key), ['default'])
-  assert.equal(legacy.triggers[0]?.executor, 'default')
 })
 
 test('配置结构校验类型与范围，并能读取 schema 默认值', () => {
@@ -192,7 +210,7 @@ test('配置结构校验类型与范围，并能读取 schema 默认值', () => 
   ])
 })
 
-test('服务可先安装为停用，启用前必须补全配置，配置可回滚到上一版', async () => {
+test('服务配置保存所选智能体，启用前校验完整配置且不暴露槽位或触发入口', async () => {
   const dataDir = await makeTempDir('trigger-service-store')
   const packageDir = await makeTempDir('trigger-service-package')
   try {
@@ -203,83 +221,95 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
     assert.equal(installed.installed, true)
     assert.equal(installed.service.enabled, false)
     assert.deepEqual(installed.service.config, { timeoutSeconds: 10 })
-    assert.deepEqual(installed.service.triggers, [{ key: 'tick', enabled: true, bindingId: 'tick-executor' }])
-    assert.deepEqual(installed.service.bindings, [{
-      id: 'tick-executor',
-      name: '到点执行者',
-      agentId: '',
-      enabled: false,
-    }])
-
-    const routed = await store.patchService('config-test', {
-      bindings: [{
-        id: 'tick-executor',
-        name: '界面名称不会覆盖 manifest',
-        agentId: 'agent-1',
-        enabled: true,
-      }],
-    })
-    assert.deepEqual(routed.triggers, [{ key: 'tick', enabled: true, bindingId: 'tick-executor' }])
-    assert.deepEqual(routed.bindings, [{
-      id: 'tick-executor',
-      name: '到点执行者',
-      agentId: 'agent-1',
-      enabled: true,
-    }])
-
-    await assert.rejects(
-      store.patchService('config-test', {
-        bindings: [{
-          id: 'tick-executor',
-          name: '到点执行者',
-          agentId: 'agent-1',
-          workDir: '/tmp/work',
-          enabled: true,
-        }],
-      }),
-      (error: unknown) =>
-        error instanceof TriggerServiceValidationError && error.message.includes('不再接受 workDir'),
-    )
-
-    await assert.rejects(
-      store.patchService('config-test', {
-        bindings: [{
-          id: 'user-added',
-          name: '用户新增槽位',
-          agentId: 'agent-1',
-          enabled: true,
-        }],
-      }),
-      (error: unknown) =>
-        error instanceof TriggerServiceValidationError && error.message.includes('未由服务 manifest 声明'),
-    )
+    assert.equal('bindings' in installed.service, false)
+    assert.equal('triggers' in installed.service, false)
 
     await assert.rejects(
       store.patchService('config-test', { enabled: true }),
       (error: unknown) =>
         error instanceof TriggerServiceValidationError &&
+        error.message.includes('agent 为必填项') &&
         error.message.includes('endpoint 为必填项'),
     )
 
     const first = await store.patchService('config-test', {
-      config: { endpoint: 'https://one.example', timeoutSeconds: 10 },
+      config: { agent: 'agent-1', endpoint: 'https://one.example', timeoutSeconds: 10 },
     })
     assert.equal(first.configRevision, 2)
+    assert.equal(first.config['agent'], 'agent-1')
     assert.equal(first.rollbackConfig?.['endpoint'], undefined)
+    assert.equal('bindings' in first, false)
 
     const second = await store.patchService('config-test', {
-      config: { endpoint: 'https://two.example', timeoutSeconds: 20 },
+      config: { agent: 'agent-2', endpoint: 'https://two.example', timeoutSeconds: 20 },
     })
     assert.equal(second.configRevision, 3)
-    assert.equal(second.rollbackConfig?.['endpoint'], 'https://one.example')
+    assert.equal(second.rollbackConfig?.['agent'], 'agent-1')
 
     const rolledBack = await store.patchService('config-test', { rollback: true })
     assert.equal(rolledBack.configRevision, 4)
+    assert.equal(rolledBack.config['agent'], 'agent-1')
     assert.equal(rolledBack.config['endpoint'], 'https://one.example')
-    assert.equal(rolledBack.rollbackConfig?.['endpoint'], 'https://two.example')
+    assert.equal(rolledBack.rollbackConfig?.['agent'], 'agent-2')
 
     const enabled = await store.patchService('config-test', { enabled: true })
     assert.equal(enabled.enabled, true)
+  } finally {
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('旧版已安装服务保持可见但停用，重新安装新包后完成替换', async () => {
+  const dataDir = await makeTempDir('trigger-service-legacy')
+  const packageDir = await makeTempDir('trigger-service-legacy-package')
+  try {
+    const legacyDir = join(dataDir, 'trigger-services', 'legacy-service')
+    await mkdir(join(legacyDir, 'package'), { recursive: true })
+    await writeFile(join(legacyDir, 'service.json'), JSON.stringify({
+      id: 'legacy-service',
+      manifest: {
+        schemaVersion: 2,
+        id: 'legacy-service',
+        name: '旧版服务',
+        version: '1.0.0',
+        description: '旧协议。',
+        configSchema: 'config.schema.json',
+        permissions: { network: [], secrets: [], filesystem: 'service-data' },
+        executors: [{ key: 'default', name: '默认执行者', description: '' }],
+        triggers: [{ key: 'tick', name: '到点', description: '', executor: 'default' }],
+      },
+      schema: { type: 'object', properties: { endpoint: { type: 'string' } } },
+      installedAt: 1,
+      updatedAt: 1,
+      enabled: true,
+      configRevision: 1,
+    }), 'utf8')
+    await writeFile(join(legacyDir, 'config.json'), JSON.stringify({ endpoint: 'https://old.example' }), 'utf8')
+
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    const legacy = store.get('legacy-service')
+    assert.ok(legacy)
+    assert.equal(legacy.enabled, false)
+    assert.match(legacy.migrationError ?? '', /旧版触发服务/)
+    assert.equal('bindings' in legacy, false)
+    assert.equal('triggers' in legacy, false)
+    await assert.rejects(
+      store.patchService('legacy-service', { enabled: true }),
+      (error: unknown) => error instanceof TriggerServiceValidationError && error.message.includes('旧版触发服务'),
+    )
+
+    await writePackage(packageDir, { id: 'legacy-service' })
+    const replaced = await store.installPackage(packageDir, {
+      enabled: false,
+      config: { agent: 'agent-1', endpoint: 'https://new.example' },
+    })
+    assert.equal(replaced.installed, true)
+    assert.equal(replaced.updated, true)
+    assert.equal(replaced.service.migrationError, null)
+    assert.equal(replaced.service.manifest.schemaVersion, 3)
+    assert.equal(replaced.service.config['agent'], 'agent-1')
   } finally {
     await cleanup(dataDir)
     await cleanup(packageDir)
@@ -292,7 +322,7 @@ test('全部开启会先校验全部服务，失败时不会留下半开启状�
   const validPackage = await makeTempDir('trigger-service-bulk-valid')
   try {
     await writePackage(invalidPackage)
-    await writePackage(validPackage, { id: 'config-valid', defaultEndpoint: true })
+    await writePackage(validPackage, { id: 'config-valid', defaultEndpoint: true, defaultAgent: true })
     const store = new TriggerServiceStore(dataDir)
     await store.init()
     await store.installPackage(invalidPackage)
@@ -306,7 +336,7 @@ test('全部开启会先校验全部服务，失败时不会留下半开启状�
     assert.deepEqual(store.list().map((service) => service.enabled), [false, false])
 
     await store.patchService('config-test', {
-      config: { endpoint: 'https://ready.example', timeoutSeconds: 10 },
+      config: { agent: 'agent-1', endpoint: 'https://ready.example', timeoutSeconds: 10 },
     })
     assert.deepEqual((await store.setAllEnabled(true)).map((service) => service.enabled), [true, true])
     await store.removeService('config-valid')
@@ -327,7 +357,7 @@ test('重新安装同 id 服务包会更新代码并保留用户配置和启用�
     await store.init()
     await store.installPackage(packageDir)
     await store.patchService('config-test', {
-      config: { endpoint: 'https://keep.example', timeoutSeconds: 10 },
+      config: { agent: 'agent-1', endpoint: 'https://keep.example', timeoutSeconds: 10 },
       enabled: true,
     })
 
@@ -337,6 +367,7 @@ test('重新安装同 id 服务包会更新代码并保留用户配置和启用�
     assert.equal(updated.installed, false)
     assert.equal(updated.service.manifest.version, '2.0.0')
     assert.equal(updated.service.enabled, true)
+    assert.equal(updated.service.config['agent'], 'agent-1')
     assert.equal(updated.service.config['endpoint'], 'https://keep.example')
   } finally {
     await cleanup(dataDir)

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "id": "dev-directory",
   "name": "开发版目录监控",
   "version": "1.0.0",
@@ -9,20 +9,5 @@
     "network": [],
     "secrets": [],
     "filesystem": "service-data"
-  },
-  "executors": [
-    {
-      "key": "default",
-      "name": "开发版默认目录执行者",
-      "description": "执行目录监控入口提交的任务。"
-    }
-  ],
-  "triggers": [
-    {
-      "key": "files-changed",
-      "name": "目录文件变化",
-      "description": "目录中的文件变化稳定后提交一次任务。",
-      "executor": "default"
-    }
-  ]
+  }
 }

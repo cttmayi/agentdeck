@@ -1,23 +1,10 @@
 import type { RunId } from '@agentdeck/protocol'
 import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 
-export const TRIGGER_SERVICE_MANIFEST_VERSION = 2
-
-export interface TriggerServiceManifestExecutor {
-  key: string
-  name: string
-  description: string
-}
-
-export interface TriggerServiceManifestTrigger {
-  key: string
-  name: string
-  description: string
-  executor: string
-}
+export const TRIGGER_SERVICE_MANIFEST_VERSION = 3
 
 export interface TriggerServiceManifest {
-  schemaVersion: 2
+  schemaVersion: 3
   id: string
   name: string
   version: string
@@ -28,8 +15,6 @@ export interface TriggerServiceManifest {
     secrets: string[]
     filesystem: 'service-data'
   }
-  executors: TriggerServiceManifestExecutor[]
-  triggers: TriggerServiceManifestTrigger[]
 }
 
 export interface TriggerConfigSchema {
@@ -42,32 +27,28 @@ export interface TriggerConfigSchema {
   additionalProperties?: boolean
   items?: TriggerConfigSchema
   enum?: unknown[]
+  'x-agentdeck'?: {
+    kind: 'agent'
+  }
 }
 
-export interface TriggerExecutorBinding {
-  id: string
-  name: string
-  agentId: string
-  enabled: boolean
-}
-
-export interface TriggerPointState {
+export interface TriggerAgentConfigField {
   key: string
-  enabled: boolean
-  bindingId: string | null
+  label: string
+  schema: TriggerConfigSchema
 }
 
 export type TriggerDeliveryState = 'queued' | 'accepted' | 'failed'
 
 export interface TriggerServiceRequest {
   requestId: string
-  triggerKey: string
   occurredAt: string
   correlationKey?: string
   title: string
   task: string
   data?: Record<string, unknown>
-  execution?: {
+  execution: {
+    agentField: string
     workDir?: string
     resumeMode?: 'new' | 'resume'
     whenBusy?: 'skip' | 'queue'
@@ -77,14 +58,13 @@ export interface TriggerServiceRequest {
 export interface TriggerDelivery {
   id: string
   serviceId: string
-  triggerKey: string
   requestId: string
   idempotencyKey: string
   receivedAt: number
   request: TriggerServiceRequest
-  bindingId: string
-  bindingName: string
+  agentField: string
   agentId: string
+  agentName: string
   state: TriggerDeliveryState
   issueId: string | null
   runId: RunId | null
@@ -98,25 +78,50 @@ export interface TriggerService {
   id: string
   manifest: TriggerServiceManifest
   schema: TriggerConfigSchema
+  migrationError: string | null
   installedAt: number
   updatedAt: number
   enabled: boolean
   configRevision: number
   config: Record<string, unknown>
   rollbackConfig: Record<string, unknown> | null
-  bindings: TriggerExecutorBinding[]
-  triggers: TriggerPointState[]
 }
 
-export function resolveTriggerExecutorBinding(
-  service: Pick<TriggerService, 'manifest' | 'bindings'>,
-  triggerKey: string,
-): TriggerExecutorBinding | null {
-  const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
-  if (trigger === undefined) return null
-  return service.bindings.find(
-    (binding) => binding.id === trigger.executor && binding.enabled,
-  ) ?? null
+export type TriggerAgentFieldResolution =
+  | { ok: true; field: TriggerAgentConfigField; agentId: string }
+  | { ok: false; code: 'agent_field_invalid' | 'agent_not_configured'; error: string }
+
+export function triggerAgentConfigFields(
+  schema: TriggerConfigSchema,
+): TriggerAgentConfigField[] {
+  return Object.entries(schema.properties ?? {}).flatMap(([key, field]) => (
+    isTriggerAgentConfigField(field)
+      ? [{ key, label: field.title ?? key, schema: field }]
+      : []
+  ))
+}
+
+export function resolveTriggerAgentField(
+  service: Pick<TriggerService, 'schema' | 'config'>,
+  agentField: string,
+): TriggerAgentFieldResolution {
+  const field = triggerAgentConfigFields(service.schema).find((item) => item.key === agentField)
+  if (field === undefined) {
+    return {
+      ok: false,
+      code: 'agent_field_invalid',
+      error: `execution.agentField「${agentField}」不是服务声明的智能体配置项`,
+    }
+  }
+  const value = service.config[agentField]
+  if (typeof value !== 'string' || value.trim() === '') {
+    return {
+      ok: false,
+      code: 'agent_not_configured',
+      error: `请先在配置项「${field.label}」中选择智能体`,
+    }
+  }
+  return { ok: true, field, agentId: value.trim() }
 }
 
 export type TriggerServiceParseResult<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -153,8 +158,33 @@ function safeServiceId(value: unknown): string {
   return id
 }
 
+function isTriggerAgentConfigField(schema: TriggerConfigSchema): boolean {
+  return schema['x-agentdeck']?.kind === 'agent'
+}
+
+function validateAgentConfigExtensions(schema: TriggerConfigSchema, path: string): void {
+  if (schema['x-agentdeck'] !== undefined) {
+    if (!isRecord(schema['x-agentdeck'])) {
+      throw new Error(`${path}.x-agentdeck 必须是对象`)
+    }
+    if (schema['x-agentdeck']['kind'] !== 'agent') {
+      throw new Error(`${path}.x-agentdeck.kind 只能是 agent`)
+    }
+    if (!schemaTypes(schema).includes('string')) {
+      throw new Error(`${path} 声明为智能体配置项时 type 必须是 string`)
+    }
+  }
+  for (const [key, property] of Object.entries(schema.properties ?? {})) {
+    validateAgentConfigExtensions(property, `${path}.properties.${key}`)
+  }
+  if (schema.items !== undefined) validateAgentConfigExtensions(schema.items, `${path}.items`)
+}
+
 export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifest {
   if (!isRecord(raw)) throw new Error('manifest.json 必须是 JSON 对象')
+  if ('executors' in raw || 'triggers' in raw) {
+    throw new Error('manifest.json 不再支持 executors 或 triggers；请在 config.schema.json 中声明智能体配置项')
+  }
   const allowed = new Set([
     'schemaVersion',
     'id',
@@ -163,13 +193,11 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
     'description',
     'configSchema',
     'permissions',
-    'executors',
-    'triggers',
   ])
   const extra = Object.keys(raw).filter((key) => !allowed.has(key))
   if (extra.length > 0) throw new Error(`manifest.json 不支持字段：${extra.join('、')}`)
   const schemaVersion = raw['schemaVersion']
-  if (schemaVersion !== 1 && schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION) {
+  if (schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION) {
     throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}`)
   }
   const id = safeServiceId(raw['id'])
@@ -195,102 +223,14 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
   if (permissionsRaw['filesystem'] !== undefined && permissionsRaw['filesystem'] !== 'service-data') {
     throw new Error('manifest.permissions.filesystem 第一版只能是 service-data')
   }
-  const legacy = schemaVersion === 1
-  const executors: TriggerServiceManifestExecutor[] = []
-  if (legacy) {
-    executors.push({
-      key: 'default',
-      name: '默认执行者',
-      description: '服务声明的默认执行者。',
-    })
-  } else {
-    if (!Array.isArray(raw['executors']) || raw['executors'].length === 0) {
-      throw new Error('manifest.executors 至少需要声明一个执行者')
-    }
-    const seenExecutors = new Set<string>()
-    for (const [index, item] of raw['executors'].entries()) {
-      if (!isRecord(item)) throw new Error(`manifest.executors[${index}] 必须是对象`)
-      const executorExtra = Object.keys(item).filter(
-        (key) => !['key', 'name', 'description'].includes(key),
-      )
-      if (executorExtra.length > 0) {
-        throw new Error(`manifest.executors[${index}] 不支持字段：${executorExtra.join('、')}`)
-      }
-      const key = text(item['key'], `manifest.executors[${index}].key`, 100)
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) {
-        throw new Error(`执行者 key「${key}」只能使用字母、数字、点、下划线和连字符`)
-      }
-      if (seenExecutors.has(key)) throw new Error(`执行者 key「${key}」重复`)
-      seenExecutors.add(key)
-      executors.push({
-        key,
-        name: text(item['name'], `manifest.executors[${index}].name`, 100),
-        description: text(
-          item['description'] ?? '',
-          `manifest.executors[${index}].description`,
-          1000,
-          true,
-        ),
-      })
-    }
-  }
-  if (!Array.isArray(raw['triggers']) || raw['triggers'].length === 0) {
-    throw new Error('manifest.triggers 至少需要声明一个触发点')
-  }
-  const seen = new Set<string>()
-  const executorKeys = new Set(executors.map((executor) => executor.key))
-  const referencedExecutors = new Set<string>()
-  const triggers = raw['triggers'].map((item, index): TriggerServiceManifestTrigger => {
-    if (!isRecord(item)) throw new Error(`manifest.triggers[${index}] 必须是对象`)
-    const triggerExtra = Object.keys(item).filter(
-      (key) => !['key', 'name', 'description', 'executor'].includes(key),
-    )
-    if (triggerExtra.length > 0) {
-      throw new Error(`manifest.triggers[${index}] 不支持字段：${triggerExtra.join('、')}`)
-    }
-    const key = text(item['key'], `manifest.triggers[${index}].key`, 100)
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) {
-      throw new Error(`触发点 key「${key}」只能使用字母、数字、点、下划线和连字符`)
-    }
-    if (seen.has(key)) throw new Error(`触发点 key「${key}」重复`)
-    seen.add(key)
-    const rawExecutor = item['executor']
-    let executor: string
-    if (legacy) {
-      executor = 'default'
-    } else {
-      if (typeof rawExecutor !== 'string' || rawExecutor.trim() === '') {
-        throw new Error(`manifest.triggers[${index}].executor 必须是服务声明的执行者 key`)
-      }
-      executor = rawExecutor.trim()
-      if (!executorKeys.has(executor)) {
-        throw new Error(`触发点「${key}」引用了未声明的执行者「${executor}」`)
-      }
-    }
-    referencedExecutors.add(executor)
-    return {
-      key,
-      name: text(item['name'], `manifest.triggers[${index}].name`, 100),
-      description: text(item['description'], `manifest.triggers[${index}].description`, 1000),
-      executor,
-    }
-  })
-  if (!legacy) {
-    const unused = executors.filter((executor) => !referencedExecutors.has(executor.key))
-    if (unused.length > 0) {
-      throw new Error(`manifest.executors 中的执行者没有被触发点使用：${unused.map((item) => item.key).join('、')}`)
-    }
-  }
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id,
     name,
     version,
     description,
     configSchema,
     permissions,
-    executors,
-    triggers,
   }
 }
 
@@ -299,7 +239,9 @@ export function parseTriggerConfigSchema(raw: unknown): TriggerConfigSchema {
   if (raw['type'] !== 'object' && !Array.isArray(raw['type'])) {
     throw new Error('config.schema.json 顶层 type 必须是 object')
   }
-  return raw as TriggerConfigSchema
+  const schema = raw as TriggerConfigSchema
+  validateAgentConfigExtensions(schema, '$')
+  return schema
 }
 
 export function triggerConfigDefaults(schema: TriggerConfigSchema): Record<string, unknown> {
@@ -399,17 +341,32 @@ const EXECUTOR_FIELDS = [
   'binding',
   'bindingId',
   'groupId',
+  'trigger',
+  'triggerKey',
+  'slot',
+  'slotId',
 ]
+
+const REQUEST_FIELDS = new Set([
+  'requestId',
+  'occurredAt',
+  'correlationKey',
+  'title',
+  'task',
+  'data',
+  'execution',
+])
 
 function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<TriggerServiceRequest> {
   try {
     if (!isRecord(raw)) throw new Error('请求体必须是 JSON 对象')
     const forbidden = EXECUTOR_FIELDS.filter((field) => field in raw)
     if (forbidden.length > 0) {
-      throw new Error(`触发请求不能指定执行者：${forbidden.join('、')}`)
+      throw new Error(`触发请求不能指定智能体或触发入口：${forbidden.join('、')}`)
     }
+    const extra = Object.keys(raw).filter((field) => !REQUEST_FIELDS.has(field))
+    if (extra.length > 0) throw new Error(`触发请求不支持字段：${extra.join('、')}`)
     const requestId = text(raw['requestId'], 'requestId', 200)
-    const triggerKey = text(raw['triggerKey'], 'triggerKey', 100)
     const occurredAt = text(raw['occurredAt'], 'occurredAt', 80)
     if (!Number.isFinite(Date.parse(occurredAt))) throw new Error('occurredAt 必须是 ISO 8601 时间')
     const correlationKey =
@@ -426,47 +383,45 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
             if (JSON.stringify(raw['data']).length > 256 * 1024) throw new Error('data 不能超过 256 KiB')
             return raw['data']
           })()
-    let execution: TriggerServiceRequest['execution']
-    if (raw['execution'] !== undefined) {
-      if (!isRecord(raw['execution'])) throw new Error('execution 必须是 JSON 对象')
-      const extra = Object.keys(raw['execution']).filter(
-        (key) => !['workDir', 'resumeMode', 'whenBusy'].includes(key),
-      )
-      if (extra.length > 0) throw new Error(`execution 不支持字段：${extra.join('、')}`)
-      let workDir: string | undefined
-      if (raw['execution']['workDir'] !== undefined) {
-        const candidate = text(raw['execution']['workDir'], 'execution.workDir', 4000).trim()
-        const normalized = normalizePathInput(candidate)
-        if (!isAbsolutePathInput(normalized)) {
-          throw new Error('execution.workDir 必须是完整绝对路径')
-        }
-        workDir = normalized
+    if (!isRecord(raw['execution'])) throw new Error('execution 必须是 JSON 对象')
+    const executionExtra = Object.keys(raw['execution']).filter(
+      (key) => !['agentField', 'workDir', 'resumeMode', 'whenBusy'].includes(key),
+    )
+    if (executionExtra.length > 0) throw new Error(`execution 不支持字段：${executionExtra.join('、')}`)
+    const agentField = text(raw['execution']['agentField'], 'execution.agentField', 100)
+    let workDir: string | undefined
+    if (raw['execution']['workDir'] !== undefined) {
+      const candidate = text(raw['execution']['workDir'], 'execution.workDir', 4000).trim()
+      const normalized = normalizePathInput(candidate)
+      if (!isAbsolutePathInput(normalized)) {
+        throw new Error('execution.workDir 必须是完整绝对路径')
       }
-      const resumeMode = raw['execution']['resumeMode']
-      if (resumeMode !== undefined && resumeMode !== 'new' && resumeMode !== 'resume') {
-        throw new Error('execution.resumeMode 只能是 new 或 resume')
-      }
-      const whenBusy = raw['execution']['whenBusy']
-      if (whenBusy !== undefined && whenBusy !== 'skip' && whenBusy !== 'queue') {
-        throw new Error('execution.whenBusy 只能是 skip 或 queue')
-      }
-      execution = {
-        ...(workDir === undefined ? {} : { workDir }),
-        ...(resumeMode === undefined ? {} : { resumeMode }),
-        ...(whenBusy === undefined ? {} : { whenBusy }),
-      }
+      workDir = normalized
+    }
+    const resumeMode = raw['execution']['resumeMode']
+    if (resumeMode !== undefined && resumeMode !== 'new' && resumeMode !== 'resume') {
+      throw new Error('execution.resumeMode 只能是 new 或 resume')
+    }
+    const whenBusy = raw['execution']['whenBusy']
+    if (whenBusy !== undefined && whenBusy !== 'skip' && whenBusy !== 'queue') {
+      throw new Error('execution.whenBusy 只能是 skip 或 queue')
+    }
+    const execution: TriggerServiceRequest['execution'] = {
+      agentField,
+      ...(workDir === undefined ? {} : { workDir }),
+      ...(resumeMode === undefined ? {} : { resumeMode }),
+      ...(whenBusy === undefined ? {} : { whenBusy }),
     }
     return {
       ok: true,
       value: {
         requestId,
-        triggerKey,
         occurredAt,
         ...(correlationKey === undefined ? {} : { correlationKey }),
         title,
         task,
         ...(data === undefined ? {} : { data }),
-        ...(execution === undefined ? {} : { execution }),
+        execution,
       },
     }
   } catch (error) {

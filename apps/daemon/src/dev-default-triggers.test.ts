@@ -20,9 +20,8 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
 interface ServiceView {
   id: string
   enabled: boolean
-  manifest: { name: string; triggers: Array<{ key: string; name: string }> }
-  bindings: Array<{ id: string; agentId: string }>
-  triggers: Array<{ key: string; enabled: boolean; bindingId: string | null }>
+  manifest: { name: string }
+  schema: { properties?: Record<string, Record<string, unknown>> }
   config: Record<string, unknown>
   runtime: { state: string; runId: string | null; lastHeartbeatAt: number | null }
   deliveries?: Array<{ state: string; issueId: string | null; runId: string | null; requestId?: string }>
@@ -110,12 +109,14 @@ test('dev 启动安装定时器与目录监控两个程序触发服务，并替�
     const directory = services.find((item) => item.id === DEV_DIRECTORY_SERVICE_ID)!
     assert.equal(timer.enabled, true)
     assert.equal(directory.enabled, true)
-    assert.deepEqual(timer.manifest.triggers.map((item) => item.key), ['tick'])
-    assert.deepEqual(directory.manifest.triggers.map((item) => item.key), ['files-changed'])
-    assert.equal(timer.bindings[0]?.agentId, defaultAgentId)
-    assert.equal(directory.bindings[0]?.agentId, defaultAgentId)
-    assert.equal('workDir' in timer.bindings[0]!, false)
-    assert.equal('workDir' in directory.bindings[0]!, false)
+    assert.equal(timer.config['agent'], defaultAgentId)
+    assert.equal(directory.config['agent'], defaultAgentId)
+    assert.deepEqual(timer.schema.properties?.['agent']?.['x-agentdeck'], { kind: 'agent' })
+    assert.deepEqual(directory.schema.properties?.['agent']?.['x-agentdeck'], { kind: 'agent' })
+    assert.equal('bindings' in timer, false)
+    assert.equal('triggers' in timer, false)
+    assert.equal('bindings' in directory, false)
+    assert.equal('triggers' in directory, false)
     assert.equal(directory.config['directory'], devDefaultDirectoryRoot(dataDir))
     assert.equal((await request(daemon, '/api/triggers')).body.items.length, 0)
 
@@ -204,14 +205,14 @@ test('触发服务卸载后会停止进程并从列表移除', async () => {
   }
 })
 
-test('模拟触发通过 manifest 指定槽位选择执行者并进入任务页，投递保留关联', async () => {
+test('服务级模拟触发从配置读取智能体并进入任务页，投递保留关联', async () => {
   const dataDir = await makeTempDir('simulate-trigger-service')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
     const simulated = await request(
       daemon,
-      `/api/trigger-services/${DEV_TIMER_SERVICE_ID}/simulate/tick`,
+      `/api/trigger-services/${DEV_TIMER_SERVICE_ID}/simulate`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -236,7 +237,6 @@ test('模拟触发通过 manifest 指定槽位选择执行者并进入任务页�
       kind: 'service',
       serviceId: DEV_TIMER_SERVICE_ID,
       serviceName: '开发版定时测试',
-      triggerKey: 'tick',
     })
   } finally {
     await daemon?.close()

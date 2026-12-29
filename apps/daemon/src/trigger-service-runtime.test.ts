@@ -13,7 +13,18 @@ import { startDaemon, type DaemonHandle } from './server.ts'
 import { TriggerServiceStore } from './trigger-services-store.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
-type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'relative' | 'resume' | 'busy-skip' | 'single'
+type Mode =
+  | 'idempotent'
+  | 'invalid-token'
+  | 'missing-run'
+  | 'relative'
+  | 'resume'
+  | 'busy-skip'
+  | 'single'
+  | 'invalid-field'
+  | 'unconfigured'
+  | 'unavailable-agent'
+  | 'direct-agent'
 
 const serviceScript = `import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -43,10 +54,10 @@ async function send(action, body, headers = {}) {
 await send('heartbeat', { state: 'running', message: '测试服务正常' })
 const request = {
   requestId: 'same-request',
-  triggerKey: 'tick',
   occurredAt: new Date().toISOString(),
   title: '同一请求只创建一个任务',
   task: '请确认这条幂等请求。',
+  execution: { agentField: 'agent' },
 }
 const report = []
 if (config.mode === 'idempotent') {
@@ -73,7 +84,7 @@ if (config.mode === 'idempotent') {
   const next = {
     ...request,
     requestId: 'relative-workdir',
-    execution: { workDir: 'relative/path' },
+    execution: { agentField: 'agent', workDir: 'relative/path' },
   }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'resume') {
@@ -83,6 +94,7 @@ if (config.mode === 'idempotent') {
       requestId: \`resume-\${index}\`,
       correlationKey: 'same-correlation',
       execution: {
+        agentField: 'agent',
         resumeMode: 'resume',
         workDir: index === 0 ? config.firstWorkDir : config.secondWorkDir,
       },
@@ -94,13 +106,25 @@ if (config.mode === 'idempotent') {
     const next = {
       ...request,
       requestId: \`busy-\${index}\`,
-      execution: { whenBusy: 'skip' },
+      execution: { agentField: 'agent', whenBusy: 'skip' },
     }
     return send('requests', next, { 'idempotency-key': next.requestId })
   })
   report.push(...await Promise.all(pending))
 } else if (config.mode === 'single') {
   const next = { ...request, requestId: \`single-\${serviceId}\` }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+} else if (config.mode === 'invalid-field') {
+  const next = { ...request, requestId: \`invalid-field-\${serviceId}\`, execution: { agentField: 'missing' } }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+} else if (config.mode === 'unconfigured') {
+  const next = { ...request, requestId: \`unconfigured-\${serviceId}\` }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+} else if (config.mode === 'unavailable-agent') {
+  const next = { ...request, requestId: \`unavailable-\${serviceId}\` }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
+} else if (config.mode === 'direct-agent') {
+  const next = { ...request, requestId: \`direct-\${serviceId}\`, agentId: 'agent-direct' }
   report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 }
 await writeFile(join(dataDir, 'report.json'), JSON.stringify(report), 'utf8')
@@ -198,15 +222,13 @@ async function installService(
   await writeFile(
     join(packageDir, 'manifest.json'),
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 3,
       id,
       name: `测试服务 ${id}`,
       version: '1.0.0',
       description: '运行时测试。',
       configSchema: 'config.schema.json',
       permissions: { network: [], secrets: [], filesystem: 'service-data' },
-      executors: [{ key: 'default', name: '默认执行者', description: '执行触发任务。' }],
-      triggers: [{ key: 'tick', name: '到点', description: '提交一次请求。', executor: 'default' }],
     }),
     'utf8',
   )
@@ -216,7 +238,23 @@ async function installService(
       type: 'object',
       required: ['mode'],
       properties: {
-        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'relative', 'resume', 'busy-skip', 'single'] },
+        mode: {
+          type: 'string',
+          enum: [
+            'idempotent',
+            'invalid-token',
+            'missing-run',
+            'relative',
+            'resume',
+            'busy-skip',
+            'single',
+            'invalid-field',
+            'unconfigured',
+            'unavailable-agent',
+            'direct-agent',
+          ],
+        },
+        agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
         firstWorkDir: { type: 'string' },
         secondWorkDir: { type: 'string' },
       },
@@ -250,6 +288,19 @@ async function patchJson(
     body: JSON.stringify(body),
   })
   return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+async function configureAgent(
+  daemon: DaemonHandle,
+  id: string,
+  agentId: string,
+): Promise<{ status: number; body: any }> {
+  const detail = await fetch(`${daemon.url}/api/trigger-services/${id}`).then((response) => response.json()) as {
+    config: Record<string, unknown>
+  }
+  return patchJson(daemon, `/api/trigger-services/${id}`, {
+    config: { ...detail.config, agent: agentId },
+  })
 }
 
 async function putJson(
@@ -297,30 +348,23 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
     const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
       defaultAgentId: string
     }
-    const binding = [{
-      id: 'default',
-      name: '默认执行者',
-      agentId: agents.defaultAgentId,
-      enabled: true,
-    }]
-    const routingAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
+    const triggerAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
       triggers: [{ key: 'tick', enabled: true, bindingId: 'default' }],
     })
-    assert.equal(routingAttempt.status, 400)
-    assert.match(routingAttempt.body.error, /不支持更新字段：triggers/)
-    const undeclaredSlotAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
-      bindings: [...binding, {
-        id: 'user-added',
-        name: '用户新增槽位',
-        agentId: agents.defaultAgentId,
-        enabled: true,
-      }],
+    assert.equal(triggerAttempt.status, 400)
+    assert.match(triggerAttempt.body.error, /不支持更新字段：triggers/)
+    const bindingAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
+      bindings: [{ id: 'default', agentId: agents.defaultAgentId, enabled: true }],
     })
-    assert.equal(undeclaredSlotAttempt.status, 422)
-    assert.match(undeclaredSlotAttempt.body.error, /未由服务 manifest 声明/)
+    assert.equal(bindingAttempt.status, 400)
+    assert.match(bindingAttempt.body.error, /不支持更新字段：bindings/)
     for (const id of ['idempotent', 'invalid-token', 'missing-run', 'relative']) {
+      const configured = await configureAgent(daemon, id, agents.defaultAgentId)
+      assert.equal(configured.status, 200, JSON.stringify(configured.body))
+      assert.equal(configured.body.config.agent, agents.defaultAgentId)
+      assert.equal('bindings' in configured.body, false)
+      assert.equal('triggers' in configured.body, false)
       const patched = await patchJson(daemon, `/api/trigger-services/${id}`, {
-        bindings: binding,
         enabled: true,
       })
       assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -356,6 +400,52 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
   }
 })
 
+test('平台按配置项解析智能体，旧触发入口和未配置智能体都会明确失败', async () => {
+  const dataDir = await makeTempDir('trigger-service-agent-resolution')
+  await installService(dataDir, 'invalid-field', 'invalid-field')
+  await installService(dataDir, 'unconfigured', 'unconfigured')
+  await installService(dataDir, 'unavailable-agent', 'unavailable-agent')
+  await installService(dataDir, 'direct-agent', 'direct-agent')
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
+      defaultAgentId: string
+    }
+    for (const id of ['invalid-field', 'unconfigured']) {
+      assert.equal((await patchJson(daemon, `/api/trigger-services/${id}`, { enabled: true })).status, 200)
+    }
+    const unavailable = await configureAgent(daemon, 'unavailable-agent', 'agent-does-not-exist')
+    assert.equal(unavailable.status, 200, JSON.stringify(unavailable.body))
+    assert.equal((await patchJson(daemon, '/api/trigger-services/unavailable-agent', { enabled: true })).status, 200)
+    assert.equal((await configureAgent(daemon, 'direct-agent', agents.defaultAgentId)).status, 200)
+    assert.equal((await patchJson(daemon, '/api/trigger-services/direct-agent', { enabled: true })).status, 200)
+
+    const invalidField = await waitFor(() => readReport(dataDir, 'invalid-field'))
+    assert.equal(invalidField[0]?.status, 409)
+    assert.equal(invalidField[0]?.body.code, 'agent_field_invalid')
+    const unconfigured = await waitFor(() => readReport(dataDir, 'unconfigured'))
+    assert.equal(unconfigured[0]?.status, 409)
+    assert.equal(unconfigured[0]?.body.code, 'agent_not_configured')
+    const unavailableAgent = await waitFor(() => readReport(dataDir, 'unavailable-agent'))
+    assert.equal(unavailableAgent[0]?.status, 409)
+    assert.equal(unavailableAgent[0]?.body.code, 'agent_unavailable')
+    const directAgent = await waitFor(() => readReport(dataDir, 'direct-agent'))
+    assert.equal(directAgent[0]?.status, 422)
+    assert.match(directAgent[0]?.body.error, /不能指定智能体或触发入口/)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+  }
+})
+
 test('resume 请求按关联键复用任务与原工作目录', async () => {
   const dataDir = await makeTempDir('trigger-service-resume')
   const workDir = await makeTempDir('trigger-service-resume-work')
@@ -375,13 +465,8 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
     const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
       defaultAgentId: string
     }
+    assert.equal((await configureAgent(daemon, 'resume', agents.defaultAgentId)).status, 200)
     const patched = await patchJson(daemon, '/api/trigger-services/resume', {
-      bindings: [{
-        id: 'default',
-        name: '默认执行者',
-        agentId: agents.defaultAgentId,
-        enabled: true,
-      }],
       enabled: true,
     })
     assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -433,13 +518,8 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
       body: JSON.stringify({ limit: 1 }),
     })
     assert.equal(concurrency.status, 200)
+    assert.equal((await configureAgent(daemon, 'busy-skip', agents.defaultAgentId)).status, 200)
     const patched = await patchJson(daemon, '/api/trigger-services/busy-skip', {
-      bindings: [{
-        id: 'default',
-        name: '默认执行者',
-        agentId: agents.defaultAgentId,
-        enabled: true,
-      }],
       enabled: true,
     })
     assert.equal(patched.status, 200, JSON.stringify(patched.body))
@@ -483,16 +563,12 @@ test('触发服务共享全局并发上限，提高上限后排队投递继续�
     }
     for (const id of ['global-a', 'global-b']) {
       const configured = await patchJson(daemon, `/api/trigger-services/${id}`, {
-        bindings: [{
-          id: 'default',
-          name: '默认执行者',
-          agentId: agents.defaultAgentId,
-          enabled: true,
-        }],
+        config: { mode: 'single', agent: agents.defaultAgentId },
       })
       assert.equal(configured.status, 200, JSON.stringify(configured.body))
-      assert.equal('maxConcurrent' in configured.body.bindings[0], false)
-      assert.equal('workDir' in configured.body.bindings[0], false)
+      assert.equal(configured.body.config.agent, agents.defaultAgentId)
+      assert.equal('bindings' in configured.body, false)
+      assert.equal('triggers' in configured.body, false)
     }
     assert.equal((await patchJson(daemon, '/api/trigger-services/global-a', { enabled: true })).status, 200)
     assert.equal((await patchJson(daemon, '/api/trigger-services/global-b', { enabled: true })).status, 200)
@@ -568,20 +644,20 @@ setInterval(() => void heartbeat(), 500)
 `
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 2,
+    schemaVersion: 3,
     id: 'auto-recovery',
     name: '自动恢复测试',
     version: '1.0.0',
     description: '验证累计恢复次数。',
     configSchema: 'config.schema.json',
     permissions: { network: [], secrets: [], filesystem: 'service-data' },
-    executors: [{ key: 'default', name: '默认执行者', description: '执行触发任务。' }],
-    triggers: [{ key: 'tick', name: '到点', description: '测试触发点。', executor: 'default' }],
   }), 'utf8')
   await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
     type: 'object',
     additionalProperties: false,
-    properties: {},
+    properties: {
+      agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
+    },
   }), 'utf8')
   await writeFile(join(packageDir, 'src', 'index.mjs'), script, 'utf8')
   const store = new TriggerServiceStore(dataDir)

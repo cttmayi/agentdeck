@@ -94,12 +94,12 @@ async function deliverDueTick() {
       `/api/trigger-services/${encodeURIComponent(serviceId)}/requests`,
       {
         requestId: pending.requestId,
-        triggerKey: 'tick',
         occurredAt: pending.occurredAt,
         correlationKey: 'dev-timer',
         title: config.title,
         task: config.task,
         data: { scheduledFor: pending.occurredAt, slot: pending.slot },
+        execution: { agentField: 'agent' },
       },
       { 'idempotency-key': pending.requestId },
     )

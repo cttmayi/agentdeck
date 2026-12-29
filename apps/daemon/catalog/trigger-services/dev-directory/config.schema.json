@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["directory", "recursive", "ignoreHidden", "settleSeconds", "pollSeconds", "title", "task"],
+  "required": ["agent", "directory", "recursive", "ignoreHidden", "settleSeconds", "pollSeconds", "title", "task"],
   "properties": {
+    "agent": {
+      "type": "string",
+      "title": "执行智能体",
+      "description": "选择目录变化任务使用的智能体。",
+      "minLength": 1,
+      "x-agentdeck": { "kind": "agent" }
+    },
     "directory": {
       "type": "string",
       "title": "监听目录",

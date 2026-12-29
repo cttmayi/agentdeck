@@ -226,7 +226,7 @@ export type IssueSource =
   | { kind: 'schedule'; scheduleId: string; scheduleName: string }
   | { kind: 'directory'; triggerId: string; triggerName: string }
   | { kind: 'webhook'; triggerId: string; triggerName: string }
-  | { kind: 'service'; serviceId: string; serviceName: string; triggerKey: string }
+  | { kind: 'service'; serviceId: string; serviceName: string }
   | { kind: 'workflow'; workflowId: string; workflowName: string }
 
 export interface Issue {
@@ -479,9 +479,8 @@ export interface TriggerCandidate {
     secrets: string[]
     filesystem: string
   } | null
-  executors: Array<{ key: string; name: string; description: string }>
-  triggers: Array<{ key: string; name: string; description: string; executor: string }>
   configFieldCount: number
+  agentFieldCount: number
   enabled: false
   problems: CandidateProblem[]
 }

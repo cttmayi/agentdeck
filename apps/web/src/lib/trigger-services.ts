@@ -1,6 +1,7 @@
 import { api } from './api.ts'
 
 export interface TriggerConfigSchema {
+  [key: string]: unknown
   type?: string | string[]
   title?: string
   description?: string
@@ -13,6 +14,9 @@ export interface TriggerConfigSchema {
   maximum?: number
   minLength?: number
   maxLength?: number
+  'x-agentdeck'?: {
+    kind?: string
+  }
 }
 
 export interface TriggerServiceRuntime {
@@ -37,22 +41,8 @@ export interface TriggerServiceRuntime {
   logTail: string
 }
 
-export interface TriggerExecutorBinding {
-  id: string
-  name: string
-  agentId: string
-  enabled: boolean
-}
-
-export interface TriggerPointState {
-  key: string
-  enabled: boolean
-  bindingId: string | null
-}
-
 export interface TriggerDelivery {
   id: string
-  triggerKey: string
   requestId: string
   title?: string
   request: { title: string; task: string; occurredAt: string; data?: Record<string, unknown> }
@@ -60,7 +50,9 @@ export interface TriggerDelivery {
   state: 'queued' | 'accepted' | 'failed'
   issueId: string | null
   runId: string | null
-  bindingName: string
+  agentField: string
+  agentId: string
+  agentName: string
   error: string | null
   queueReason: string | null
   attempts: number
@@ -74,16 +66,13 @@ export interface TriggerService {
     version: string
     description: string
     permissions: { network: string[]; secrets: string[]; filesystem: string }
-    executors: Array<{ key: string; name: string; description: string }>
-    triggers: Array<{ key: string; name: string; description: string; executor: string }>
   }
   schema: TriggerConfigSchema
+  migrationError: string | null
   enabled: boolean
   configRevision: number
   config: Record<string, unknown>
   rollbackConfig: Record<string, unknown> | null
-  bindings: TriggerExecutorBinding[]
-  triggers: TriggerPointState[]
   runtime: TriggerServiceRuntime
   deliveries?: TriggerDelivery[]
   lastDeliveryAt: number | null
@@ -111,7 +100,6 @@ export async function patchTriggerService(
   patch: {
     enabled?: boolean
     config?: Record<string, unknown>
-    bindings?: TriggerExecutorBinding[]
     rollback?: boolean
   },
 ): Promise<TriggerService> {
@@ -132,12 +120,11 @@ export async function deleteTriggerService(id: string): Promise<void> {
   await api<void>(`/api/trigger-services/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-export async function simulateTriggerPoint(
+export async function simulateTriggerService(
   id: string,
-  triggerKey: string,
   input: { title?: string; task?: string } = {},
 ): Promise<{ deliveryId: string; state: string; issueId: string | null; runId: string | null; queueReason: string | null }> {
-  return api(`/api/trigger-services/${encodeURIComponent(id)}/simulate/${encodeURIComponent(triggerKey)}`, {
+  return api(`/api/trigger-services/${encodeURIComponent(id)}/simulate`, {
     method: 'POST',
     body: JSON.stringify(input),
   })

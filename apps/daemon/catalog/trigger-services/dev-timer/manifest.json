@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "id": "dev-timer",
   "name": "开发版定时测试",
   "version": "1.0.0",
@@ -9,20 +9,5 @@
     "network": [],
     "secrets": [],
     "filesystem": "service-data"
-  },
-  "executors": [
-    {
-      "key": "default",
-      "name": "开发版默认定时执行者",
-      "description": "执行定时测试入口提交的任务。"
-    }
-  ],
-  "triggers": [
-    {
-      "key": "tick",
-      "name": "定时触发",
-      "description": "到达配置的间隔后提交一次任务。",
-      "executor": "default"
-    }
-  ]
+  }
 }

@@ -68,8 +68,7 @@
         blockedTitle={$t('chat.trBlockedTitle', { name: candidate.name })}
         meta={$t('chat.trMeta', {
           version: candidate.version,
-          executors: candidate.executors.length,
-          triggers: candidate.triggers.length,
+          agents: candidate.agentFieldCount,
           fields: candidate.configFieldCount,
         })}
         summary={`${candidate.summary} · ${$t('chat.trPermissions', { permissions: permissionLabel(candidate) })}`}

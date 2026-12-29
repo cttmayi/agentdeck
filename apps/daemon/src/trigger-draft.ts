@@ -12,6 +12,7 @@ import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import {
   parseTriggerConfigSchema,
   parseTriggerServiceManifest,
+  triggerAgentConfigFields,
   type TriggerConfigSchema,
   type TriggerServiceManifest,
 } from './trigger-service-model.ts'
@@ -37,9 +38,8 @@ export interface TriggerCandidate {
   version: string
   summary: string
   permissions: TriggerServiceManifest['permissions'] | null
-  executors: TriggerServiceManifest['executors']
-  triggers: TriggerServiceManifest['triggers']
   configFieldCount: number
+  agentFieldCount: number
   enabled: false
   problems: TriggerCandidateProblem[]
   draft: TriggerCandidateDraft | null
@@ -77,9 +77,8 @@ export async function readTriggerCandidate(
       version: '',
       summary: '',
       permissions: null,
-      executors: [],
-      triggers: [],
       configFieldCount: 0,
+      agentFieldCount: 0,
       enabled: false,
       problems: [{ level: 'error', message: '触发服务候选目录名无效' }],
       draft: null,
@@ -124,9 +123,8 @@ export async function readTriggerCandidate(
     version: manifest?.version ?? '',
     summary: manifest?.description ?? '',
     permissions: manifest?.permissions ?? null,
-    executors: manifest?.executors ?? [],
-    triggers: manifest?.triggers ?? [],
     configFieldCount: Object.keys(schema?.properties ?? {}).length,
+    agentFieldCount: schema === null ? 0 : triggerAgentConfigFields(schema).length,
     enabled: false,
     problems,
     draft: valid ? { manifest: manifest!, schema: schema!, packageDir: absDir } : null,

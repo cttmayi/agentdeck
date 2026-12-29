@@ -15,15 +15,13 @@ async function writeServiceDraft(
   await writeFile(
     join(root, 'manifest.json'),
     JSON.stringify(options.manifest ?? {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: 'daily-check',
       name: '每日巡检',
       version: '1.0.0',
       description: '每天检查需要处理的业务。',
       configSchema: 'config.schema.json',
       permissions: { network: ['example.com'], secrets: ['CHECK_TOKEN'], filesystem: 'service-data' },
-      executors: [{ key: 'daily-executor', name: '每日执行者', description: '执行每日巡检。' }],
-      triggers: [{ key: 'due', name: '到达检查时间', description: '每天提交一次检查。', executor: 'daily-executor' }],
     }),
     'utf8',
   )
@@ -35,6 +33,7 @@ async function writeServiceDraft(
       required: ['endpoint'],
       properties: {
         endpoint: { type: 'string', title: '检查地址', default: 'https://example.com' },
+        agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
       },
     }),
     'utf8',
@@ -45,7 +44,7 @@ async function writeServiceDraft(
 }
 
 describe('平台管理者触发服务候选：预检与安装', () => {
-  test('合法服务包可安装为停用并暴露 manifest 声明的执行者槽位，非平台管理者与坏包不能安装', async () => {
+  test('合法服务包可安装为停用并把智能体选择留在普通配置中，非平台管理者与坏包不能安装', async () => {
     const dataDir = await makeTempDir('trigger-adopt')
     const workRoot = await makeTempDir('trigger-adopt-work')
     const daemon = await startDaemon({
@@ -100,7 +99,10 @@ describe('平台管理者触发服务候选：预检与安装', () => {
       assert.equal(candidates[0]?.['dir'], 'daily')
       assert.equal(candidates[0]?.['id'], 'daily-check')
       assert.equal(candidates[0]?.['enabled'], false)
-      assert.equal((candidates[0]?.['executors'] as unknown[] | undefined)?.length, 1)
+      assert.equal(candidates[0]?.['configFieldCount'], 2)
+      assert.equal(candidates[0]?.['agentFieldCount'], 1)
+      assert.equal('executors' in candidates[0]!, false)
+      assert.equal('triggers' in candidates[0]!, false)
       assert.equal('draft' in candidates[0]!, false, '候选视图不暴露内部草稿')
 
       const adopt = await fetch(
@@ -117,21 +119,14 @@ describe('平台管理者触发服务候选：预检与安装', () => {
         service: {
           id: string
           enabled: boolean
-          bindings: unknown[]
-          triggers: Array<{ key: string; bindingId: string | null }>
           config: Record<string, unknown>
         }
       }
       assert.equal(installed.service.id, 'daily-check')
       assert.equal(installed.service.enabled, false)
-      assert.deepEqual(installed.service.bindings, [{
-        id: 'daily-executor',
-        name: '每日执行者',
-        agentId: '',
-        enabled: false,
-      }])
-      assert.equal(installed.service.triggers[0]?.bindingId, 'daily-executor')
       assert.equal(installed.service.config['endpoint'], 'https://example.com')
+      assert.equal('bindings' in installed.service, false)
+      assert.equal('triggers' in installed.service, false)
 
       const listed = (await (await fetch(`${daemon.url}/api/trigger-services`)).json()) as {
         services: Array<{ id: string; enabled: boolean }>
@@ -171,13 +166,13 @@ describe('平台管理者触发服务候选：预检与安装', () => {
 
       await writeServiceDraft(workDir, 'bad', {
         manifest: {
-          schemaVersion: 1,
+          schemaVersion: 3,
           id: 'bad',
           name: '坏服务',
           version: '1.0.0',
           description: '不能指定执行者。',
           configSchema: 'config.schema.json',
-          permissions: [],
+          permissions: { network: [], secrets: [], filesystem: 'service-data' },
           triggers: [{ key: 'due', name: '到点', description: '触发。' }],
           executorId: 'agent-1',
         },
@@ -196,7 +191,7 @@ describe('平台管理者触发服务候选：预检与安装', () => {
         problems?: Array<{ message: string }>
       }
       assert.equal(invalidBody.code, 'trigger_candidate_invalid')
-      assert.ok(invalidBody.problems?.some((problem) => problem.message.includes('不支持字段')))
+      assert.ok(invalidBody.problems?.some((problem) => problem.message.includes('不再支持 executors 或 triggers')))
 
       const afterInvalid = (await (await fetch(`${daemon.url}/api/trigger-services`)).json()) as {
         services: Array<{ id: string }>

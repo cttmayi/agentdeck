@@ -915,8 +915,8 @@ export const chatText = {
   'chat.trReadyTitle': { zh: '已生成触发服务「{name}」', en: 'Trigger service drafted: “{name}”' },
   'chat.trBlockedTitle': { zh: '还不能安装：「{name}」', en: 'Not installable yet: “{name}”' },
   'chat.trMeta': {
-    zh: 'v{version} · {executors} 个执行者槽位 · {triggers} 个触发点 · {fields} 项配置',
-    en: 'v{version} · {executors} executor slots · {triggers} triggers · {fields} config fields',
+    zh: 'v{version} · {fields} 项配置 · {agents} 个智能体选择项',
+    en: 'v{version} · {fields} config fields · {agents} agent selectors',
   },
   'chat.trPermissions': { zh: '权限：{permissions}', en: 'Permissions: {permissions}' },
   'chat.trPermissionsNone': { zh: '无额外权限', en: 'No extra permissions' },
@@ -925,12 +925,12 @@ export const chatText = {
   'chat.trPermissionFilesystem': { zh: '服务数据目录', en: 'service data only' },
   'chat.trAdopt': { zh: '安装触发服务', en: 'Install trigger service' },
   'chat.trAdopted': {
-    zh: '已安装触发服务「{name}」，请到触发器页配置执行者槽位后启用',
-    en: 'Installed trigger service “{name}”; configure its executor slots on Triggers before enabling it',
+    zh: '已安装触发服务「{name}」，请到触发器页编辑配置后启用',
+    en: 'Installed trigger service “{name}”; edit its configuration on Triggers before enabling it',
   },
   'chat.trUpdated': {
-    zh: '已更新触发服务「{name}」，原有配置和执行者设置已保留',
-    en: 'Updated trigger service “{name}”; its configuration and executor settings were preserved',
+    zh: '已更新触发服务「{name}」，原有配置已保留',
+    en: 'Updated trigger service “{name}”; its configuration was preserved',
   },
 
   'chat.team.proposalPending': { zh: '等待确认', en: 'Awaiting approval' },

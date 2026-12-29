@@ -10,15 +10,13 @@ import {
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const manifest = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'inbox-watcher',
   name: '收件箱监听',
   version: '1.0.0',
   description: '发现新文件后提交触发请求。',
   configSchema: 'config.schema.json',
   permissions: { network: [], secrets: [], filesystem: 'service-data' },
-  executors: [{ key: 'file-executor', name: '文件执行者', description: '处理文件变化。' }],
-  triggers: [{ key: 'changed', name: '文件变化', description: '文件出现或变化。', executor: 'file-executor' }],
 }
 
 const schema = {
@@ -26,6 +24,7 @@ const schema = {
   additionalProperties: false,
   properties: {
     directory: { type: 'string', title: '监听目录' },
+    agent: { type: 'string', title: '智能体', 'x-agentdeck': { kind: 'agent' } },
   },
 }
 
@@ -52,10 +51,10 @@ test('触发服务候选读取 manifest、配置结构和固定入口', async ()
     assert.equal(candidate.name, '收件箱监听')
     assert.equal(candidate.version, '1.0.0')
     assert.equal(candidate.summary, '发现新文件后提交触发请求。')
-    assert.equal(candidate.executors[0]?.key, 'file-executor')
-    assert.equal(candidate.triggers[0]?.key, 'changed')
-    assert.equal(candidate.triggers[0]?.executor, 'file-executor')
-    assert.equal(candidate.configFieldCount, 1)
+    assert.equal(candidate.configFieldCount, 2)
+    assert.equal(candidate.agentFieldCount, 1)
+    assert.equal('executors' in candidate, false)
+    assert.equal('triggers' in candidate, false)
     assert.deepEqual(candidate.problems, [])
     assert.ok(candidate.draft)
     assert.equal('draft' in triggerCandidateView(candidate), false)
