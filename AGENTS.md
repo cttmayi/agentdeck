@@ -30,6 +30,24 @@ stage and retry according to the repository's retry policy instead of treating t
 explicitly asks to change versions without committing or tagging; it does not satisfy a complete
 release request.
 
+## UI Density Rule
+
+Default every new or changed interface to compact, information-first density.
+
+- Keep the primary object and primary action visible in the first viewport. Put helper copy, runtime
+  diagnostics, advanced settings, and secondary metadata on one compact line, in a tooltip, or in
+  a collapsed disclosure.
+- Do not give repeated status, explanatory text, or empty states their own full-height row. Search
+  and filters should share a row when they fit; list cards normally fit in two or three compact
+  lines.
+- Reuse the spacing tokens and frame rules in `docs/design/ui-style.md`. Do not add larger local
+  padding to compensate for an unclear hierarchy.
+- When a page still needs to scroll, keep persistent headers and controls compact rather than
+  letting them consume the working area.
+
+This is a judgment rule; review the changed page at its normal desktop size in addition to automated
+checks.
+
 ## Platform Compatibility Rules
 
 These rules are enforced in code or CI; do not rely on remembering them during review.
