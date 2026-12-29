@@ -74,6 +74,29 @@ test('服务 manifest 与请求不允许携带执行者选择', () => {
     task: '请检查任务。',
   })
   assert.equal(parsed.ok, true)
+  const absoluteWorkDir = process.platform === 'win32' ? 'C:\\work' : '/tmp/work'
+  const withAbsoluteWorkDir = parseTriggerServiceRequest({
+    requestId: 'req-3',
+    triggerKey: 'tick',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+    execution: { workDir: absoluteWorkDir },
+  })
+  assert.equal(withAbsoluteWorkDir.ok, true)
+  if (withAbsoluteWorkDir.ok) {
+    assert.equal(withAbsoluteWorkDir.value.execution?.workDir, absoluteWorkDir)
+  }
+  const relativeWorkDir = parseTriggerServiceRequest({
+    requestId: 'req-4',
+    triggerKey: 'tick',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    title: '检查任务',
+    task: '请检查任务。',
+    execution: { workDir: 'relative/work' },
+  })
+  assert.equal(relativeWorkDir.ok, false)
+  if (!relativeWorkDir.ok) assert.match(relativeWorkDir.error, /完整绝对路径/)
   const rejected = parseTriggerServiceRequest({
     requestId: 'req-2',
     triggerKey: 'tick',
@@ -99,8 +122,8 @@ test('每个触发入口只解析到服务声明的唯一执行者槽位', () =>
     ],
   })
   const bindings = [
-    { id: 'tick-executor', name: '到点执行者', agentId: 'agent-a', workDir: '/tmp/a', enabled: false },
-    { id: 'review-executor', name: '审查执行者', agentId: 'agent-b', workDir: '/tmp/b', enabled: true },
+    { id: 'tick-executor', name: '到点执行者', agentId: 'agent-a', enabled: false },
+    { id: 'review-executor', name: '审查执行者', agentId: 'agent-b', enabled: true },
   ]
   assert.equal(resolveTriggerExecutorBinding({
     manifest: routedManifest,
@@ -185,7 +208,6 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
       id: 'tick-executor',
       name: '到点执行者',
       agentId: '',
-      workDir: '',
       enabled: false,
     }])
 
@@ -194,7 +216,6 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
         id: 'tick-executor',
         name: '界面名称不会覆盖 manifest',
         agentId: 'agent-1',
-        workDir: '/tmp/work',
         enabled: true,
       }],
     })
@@ -203,9 +224,22 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
       id: 'tick-executor',
       name: '到点执行者',
       agentId: 'agent-1',
-      workDir: '/tmp/work',
       enabled: true,
     }])
+
+    await assert.rejects(
+      store.patchService('config-test', {
+        bindings: [{
+          id: 'tick-executor',
+          name: '到点执行者',
+          agentId: 'agent-1',
+          workDir: '/tmp/work',
+          enabled: true,
+        }],
+      }),
+      (error: unknown) =>
+        error instanceof TriggerServiceValidationError && error.message.includes('不再接受 workDir'),
+    )
 
     await assert.rejects(
       store.patchService('config-test', {
@@ -213,7 +247,6 @@ test('服务可先安装为停用，启用前必须补全配置，配置可回�
           id: 'user-added',
           name: '用户新增槽位',
           agentId: 'agent-1',
-          workDir: '/tmp/work',
           enabled: true,
         }],
       }),

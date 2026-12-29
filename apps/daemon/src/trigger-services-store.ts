@@ -45,7 +45,6 @@ interface NewDelivery {
   request: TriggerServiceRequest
   idempotencyKey: string
   binding: TriggerExecutorBinding
-  workDir: string
 }
 
 function isService(value: unknown): value is TriggerService {
@@ -62,14 +61,13 @@ function isService(value: unknown): value is TriggerService {
   )
 }
 
-function bindingValue(value: unknown, fallbackEnabled: boolean): Pick<TriggerExecutorBinding, 'agentId' | 'workDir' | 'enabled'> {
+function bindingValue(value: unknown, fallbackEnabled: boolean): Pick<TriggerExecutorBinding, 'agentId' | 'enabled'> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return { agentId: '', workDir: '', enabled: fallbackEnabled }
+    return { agentId: '', enabled: fallbackEnabled }
   }
   const raw = value as Record<string, unknown>
   return {
     agentId: typeof raw['agentId'] === 'string' ? raw['agentId'].trim() : '',
-    workDir: typeof raw['workDir'] === 'string' ? raw['workDir'].trim() : '',
     enabled: typeof raw['enabled'] === 'boolean' ? raw['enabled'] : fallbackEnabled,
   }
 }
@@ -109,8 +107,10 @@ function validateBindings(
     const value = item as Record<string, unknown>
     const id = typeof value['id'] === 'string' ? value['id'].trim() : ''
     const agentId = typeof value['agentId'] === 'string' ? value['agentId'].trim() : ''
-    const workDir = typeof value['workDir'] === 'string' ? value['workDir'].trim() : ''
     const enabled = value['enabled']
+    if ('workDir' in value) {
+      throw new TriggerServiceValidationError('执行者槽位不再接受 workDir；工作目录必须由触发请求提供')
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id)) {
       throw new TriggerServiceValidationError(`bindings[${index}].id 不合规`)
     }
@@ -121,9 +121,8 @@ function validateBindings(
       throw new TriggerServiceValidationError(`执行者槽位「${id}」未由服务 manifest 声明`)
     }
     if (agentId === '') throw new TriggerServiceValidationError(`执行者「${executor.name}」还没有选择执行智能体`)
-    if (workDir === '' || workDir.length > 4000) throw new TriggerServiceValidationError(`执行者「${executor.name}」需要有效的工作目录`)
     if (typeof enabled !== 'boolean') throw new TriggerServiceValidationError(`执行者「${executor.name}」的 enabled 必须是布尔值`)
-    configured.set(id, { id, name: executor.name, agentId, workDir, enabled })
+    configured.set(id, { id, name: executor.name, agentId, enabled })
   }
   return manifest.executors.map((executor) => {
     const binding = configured.get(executor.key)
@@ -494,7 +493,6 @@ export class TriggerServiceStore {
         bindingId: input.binding.id,
         bindingName: input.binding.name,
         agentId: input.binding.agentId,
-        workDir: input.workDir,
         state: 'queued',
         issueId: null,
         runId: null,

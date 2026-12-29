@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFile, readdir, stat, writeFile, mkdir, rename } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const serviceId = process.env.AGENTDECK_SERVICE_ID
 const token = process.env.AGENTDECK_SERVICE_TOKEN
@@ -125,6 +125,13 @@ function render(template, files) {
 
 async function deliverPending() {
   if (pending === null) return
+  const configuredWorkDir = String(config.directory ?? '').trim()
+  if (!isAbsolute(configuredWorkDir)) {
+    lastError = '监听目录必须是完整绝对路径'
+    console.error(lastError)
+    return
+  }
+  const workDir = resolve(configuredWorkDir)
   const files = pending.changes.map((change) => `${change.action}:${change.path}`).join('\n')
   try {
     const { response, payload } = await post(
@@ -137,6 +144,7 @@ async function deliverPending() {
         title: render(config.title, files),
         task: render(config.task, files || '（没有文件名）'),
         data: { directory: config.directory, changes: pending.changes },
+        execution: { workDir },
       },
       { 'idempotency-key': pending.requestId },
     )

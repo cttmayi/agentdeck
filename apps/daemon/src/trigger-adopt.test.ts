@@ -128,7 +128,6 @@ describe('平台管理者触发服务候选：预检与安装', () => {
         id: 'daily-executor',
         name: '每日执行者',
         agentId: '',
-        workDir: '',
         enabled: false,
       }])
       assert.equal(installed.service.triggers[0]?.bindingId, 'daily-executor')

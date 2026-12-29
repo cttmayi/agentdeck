@@ -16,20 +16,15 @@ interface DevDefaultTriggerServicesInput {
   store: TriggerServiceStore
 }
 
-export function devDefaultTimerWorkDir(dataDir: string): string {
-  return join(dataDir, 'dev-trigger-fixtures', 'timer')
-}
-
 export function devDefaultDirectoryRoot(dataDir: string): string {
   return join(dataDir, 'dev-trigger-fixtures', 'directory')
 }
 
-function defaultBinding(name: string, executorId: string, workDir: string): TriggerExecutorBinding {
+function defaultBinding(name: string, executorId: string): TriggerExecutorBinding {
   return {
     id: 'default',
     name,
     agentId: executorId,
-    workDir,
     enabled: true,
   }
 }
@@ -38,12 +33,8 @@ export async function ensureDevDefaultTriggerServices(
   input: DevDefaultTriggerServicesInput,
 ): Promise<{ installedIds: string[] }> {
   if (input.profile !== 'dev') return { installedIds: [] }
-  const timerWorkDir = devDefaultTimerWorkDir(input.dataDir)
   const directoryRoot = devDefaultDirectoryRoot(input.dataDir)
-  await Promise.all([
-    mkdir(timerWorkDir, { recursive: true }),
-    mkdir(directoryRoot, { recursive: true }),
-  ])
+  await mkdir(directoryRoot, { recursive: true })
   const installedIds: string[] = []
   const timer = await input.store.installPackage(join(CATALOG_ROOT, DEV_TIMER_SERVICE_ID), {
     enabled: true,
@@ -53,7 +44,7 @@ export async function ensureDevDefaultTriggerServices(
       title: '开发版定时测试触发',
       task: '这是 AgentDeck 开发版定时服务产生的测试任务。请简短确认已收到，并报告当前时间。',
     },
-    bindings: [defaultBinding('开发版默认定时执行者', input.executorId, timerWorkDir)],
+    bindings: [defaultBinding('开发版默认定时执行者', input.executorId)],
   })
   if (timer.installed) installedIds.push(timer.service.id)
   const directory = await input.store.installPackage(join(CATALOG_ROOT, DEV_DIRECTORY_SERVICE_ID), {
@@ -69,7 +60,7 @@ export async function ensureDevDefaultTriggerServices(
       title: '开发版目录变化测试：{{files}}',
       task: 'AgentDeck 开发版目录监控发现以下文件变化：\n\n{{files}}\n\n请简短确认已收到，并说明这些变化。',
     },
-    bindings: [defaultBinding('开发版默认目录执行者', input.executorId, directoryRoot)],
+    bindings: [defaultBinding('开发版默认目录执行者', input.executorId)],
   })
   if (directory.installed) installedIds.push(directory.service.id)
   return { installedIds }

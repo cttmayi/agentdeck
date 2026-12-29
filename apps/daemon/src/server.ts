@@ -347,7 +347,7 @@ import {
   managedPathsFor,
 } from './workdir-files.ts'
 import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
-import { resolvePathInput } from './path-input.ts'
+import { isAbsolutePathInput, normalizePathInput, resolvePathInput } from './path-input.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
 import { readJsonBody, readRawBody, sendJson } from './http-io.ts'
@@ -9897,6 +9897,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (executor === undefined) {
         throw new TriggerServiceValidationError(`执行者槽位「${id || '(空)'}」未由服务 manifest 声明`)
       }
+      if ('workDir' in source) {
+        throw new TriggerServiceValidationError('执行者槽位不再接受 workDir；工作目录必须由触发请求提供')
+      }
       const copy: Record<string, unknown> = { ...source }
       if (typeof source['agentId'] === 'string' && source['agentId'].trim() !== '') {
         const agent = await store.getAgentById(source['agentId'] as AgentId)
@@ -9905,11 +9908,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             `执行者槽位「${executor.name}」选择的智能体不存在或不可派发`,
           )
         }
-      }
-      if (typeof source['workDir'] === 'string' && source['workDir'].trim() !== '') {
-        const workDir = resolvePathInput(source['workDir'].trim())
-        copy['workDir'] = workDir
-        await mkdir(workDir, { recursive: true })
       }
       output.push(copy)
     }
@@ -9923,10 +9921,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const trigger = service.manifest.triggers.find((item) => item.key === triggerKey)
     const executor = service.manifest.executors.find((item) => item.key === trigger?.executor)
     const binding = service.bindings.find((item) => item.id === trigger?.executor)
-    if (binding === undefined || binding.agentId.trim() === '' || binding.workDir.trim() === '') {
+    if (binding === undefined || binding.agentId.trim() === '') {
       return {
         code: 'trigger_not_bound',
-        error: `请先为执行者槽位「${executor?.name ?? trigger?.executor ?? triggerKey}」配置智能体和工作目录`,
+        error: `请先为执行者槽位「${executor?.name ?? trigger?.executor ?? triggerKey}」选择智能体`,
       }
     }
     if (!binding.enabled) {
@@ -9938,15 +9936,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return null
   }
 
-  function triggerServiceWorkDir(binding: TriggerExecutorBinding, requested: string | undefined): string {
-    const root = resolvePathInput(binding.workDir)
-    const candidate = requested === undefined ? root : resolvePathInput(requested)
-    if (!isPathWithinDirectory(root, candidate)) {
-      throw new TriggerServiceValidationError(
-        `建议的工作目录不在执行者槽位「${binding.name}」允许的范围「${root}」内`,
-      )
+  function triggerServiceRequestWorkDir(requested: string | undefined): string | null {
+    if (requested === undefined) return null
+    const normalized = normalizePathInput(requested.trim())
+    if (!isAbsolutePathInput(normalized)) {
+      throw new TriggerServiceValidationError('execution.workDir 必须是完整绝对路径')
     }
-    return candidate
+    return resolvePathInput(normalized)
   }
 
   async function drainTriggerServiceDelivery(deliveryId: string): Promise<void> {
@@ -10033,7 +10029,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       let workDir: string
       try {
-        workDir = triggerServiceWorkDir(binding, issue?.workDir ?? queued.workDir)
+        workDir = issue?.workDir
+          ?? triggerServiceRequestWorkDir(queued.request.execution?.workDir)
+          ?? await issueWorkDirFor(null, now)
         await mkdir(workDir, { recursive: true })
       } catch (error) {
         await triggerServiceStore.updateDelivery(service.id, queued.id, {
@@ -10244,21 +10242,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (binding === null) {
           return sendJson(res, 409, triggerBindingUnavailable(service, request.triggerKey)!)
         }
-        let workDir: string
-        try {
-          workDir = triggerServiceWorkDir(binding, request.execution?.workDir)
-        } catch (error) {
-          return sendJson(res, 422, {
-            code: 'invalid_request',
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
         const delivery = await triggerServiceStore.appendDelivery({
           serviceId,
           request,
           idempotencyKey,
           binding,
-          workDir,
         })
         await drainTriggerServiceDelivery(delivery.id)
         const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery
@@ -10311,7 +10299,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           request,
           idempotencyKey: requestId,
           binding,
-          workDir: triggerServiceWorkDir(binding, undefined),
         })
         await drainTriggerServiceDelivery(delivery.id)
         const fresh = triggerServiceStore.getDelivery(serviceId, delivery.id) ?? delivery

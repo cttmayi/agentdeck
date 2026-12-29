@@ -127,12 +127,11 @@ export const triggerServicesText = {
   'triggers.saveChanges': { zh: '保存更改', en: 'Save changes' },
   'triggers.bindingsTitle': { zh: '执行者槽位', en: 'Executor slots' },
   'triggers.bindingsHint': {
-    zh: '槽位数量与用途由服务定义；这里只为每个槽位选择智能体、工作目录和启用状态。',
-    en: 'The service defines each slot and its purpose; choose the agent, working directory, and enabled state here.',
+    zh: '槽位数量与用途由服务定义；按槽位说明选择已安装智能体。工作目录由触发请求提供完整绝对路径，未提供时平台自动分配。',
+    en: 'The service defines each slot and its purpose; choose an installed agent based on the description. Triggers provide a complete absolute working directory or omit it for automatic allocation.',
   },
   'triggers.executorAgent': { zh: '执行智能体', en: 'Executor agent' },
   'triggers.chooseAgent': { zh: '请选择', en: 'Choose an agent' },
-  'triggers.allowedWorkDir': { zh: '允许的工作目录', en: 'Allowed working directory' },
   'triggers.allowBinding': { zh: '启用这个槽位', en: 'Enable this slot' },
   'triggers.triggerFallback': { zh: '服务声明的触发入口', en: 'Trigger point declared by the service' },
   'triggers.triggerMappingTitle': { zh: '触发入口', en: 'Trigger entries' },
@@ -191,8 +190,8 @@ export const triggerServicesText = {
     en: 'Restored the previous configuration and restarted the service',
   },
   'triggers.savePlanIncomplete': {
-    zh: '请为每个执行者槽位选择智能体并填写工作目录',
-    en: 'Choose an agent and working directory for every executor slot',
+    zh: '请为每个执行者槽位选择智能体',
+    en: 'Choose an agent for every executor slot',
   },
   'triggers.planSavedToast': {
     zh: '执行者槽位已保存',

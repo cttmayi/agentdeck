@@ -21,7 +21,7 @@ interface ServiceView {
   id: string
   enabled: boolean
   manifest: { name: string; triggers: Array<{ key: string; name: string }> }
-  bindings: Array<{ id: string; agentId: string; workDir: string }>
+  bindings: Array<{ id: string; agentId: string }>
   triggers: Array<{ key: string; enabled: boolean; bindingId: string | null }>
   config: Record<string, unknown>
   runtime: { state: string; runId: string | null; lastHeartbeatAt: number | null }
@@ -114,6 +114,8 @@ test('dev 启动安装定时器与目录监控两个程序触发服务，并替�
     assert.deepEqual(directory.manifest.triggers.map((item) => item.key), ['files-changed'])
     assert.equal(timer.bindings[0]?.agentId, defaultAgentId)
     assert.equal(directory.bindings[0]?.agentId, defaultAgentId)
+    assert.equal('workDir' in timer.bindings[0]!, false)
+    assert.equal('workDir' in directory.bindings[0]!, false)
     assert.equal(directory.config['directory'], devDefaultDirectoryRoot(dataDir))
     assert.equal((await request(daemon, '/api/triggers')).body.items.length, 0)
 
@@ -260,6 +262,11 @@ test('目录监控服务真的观察文件变化并产生已接受投递', async
       return found ?? null
     }, 12_000)
     assert.match(delivery.requestId, /^directory-/)
+    const issues = await request(daemon!, '/api/issues')
+    const issue = (issues.body.items as Array<{ id: string; workDir: string | null }>).find(
+      (item) => item.id === delivery.issueId,
+    )
+    assert.equal(issue?.workDir, devDefaultDirectoryRoot(dataDir))
   } finally {
     await daemon?.close()
     await cleanup(dataDir)

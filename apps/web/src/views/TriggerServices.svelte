@@ -138,7 +138,6 @@
         id: executor.key,
         name: executor.name,
         agentId: binding?.agentId ?? '',
-        workDir: binding?.workDir ?? '',
         enabled: binding?.enabled ?? false,
       }
     })
@@ -385,7 +384,7 @@
       return
     }
     if (planDirty) {
-      const incomplete = draftBindings.find((item) => item.agentId === '' || item.workDir.trim() === '')
+      const incomplete = draftBindings.find((item) => item.agentId === '')
       if (incomplete !== undefined) {
         showToast($t('triggers.savePlanIncomplete'))
         return
@@ -561,7 +560,7 @@
   function draftBindingForPoint(point: TriggerPointState): TriggerExecutorBinding | null {
     if (point.bindingId === null) return null
     const binding = draftBindings.find((item) => item.id === point.bindingId)
-    if (binding === undefined || !binding.enabled || binding.agentId === '' || binding.workDir.trim() === '') {
+    if (binding === undefined || !binding.enabled || binding.agentId === '') {
       return null
     }
     return binding
@@ -896,7 +895,7 @@
           </div>
           <div class="binding-list">
             {#each selected.manifest.executors as executor (executor.key)}
-              {@const binding = draftBindings.find((item) => item.id === executor.key) ?? { id: executor.key, name: executor.name, agentId: '', workDir: '', enabled: false }}
+              {@const binding = draftBindings.find((item) => item.id === executor.key) ?? { id: executor.key, name: executor.name, agentId: '', enabled: false }}
               <article class="binding-card">
                 <div class="binding-heading">
                   <strong>{executor.name}</strong>
@@ -905,7 +904,6 @@
                 </div>
                 <div class="pair-field binding-fields">
                   <label class="field"><span class="field-label">{$t('triggers.executorAgent')}</span><select class="select--full" value={binding.agentId} onchange={(event) => updateBinding(binding.id, { agentId: event.currentTarget.value })}><option value="">{$t('triggers.chooseAgent')}</option>{#each $agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
-                  <label class="field wide"><span class="field-label">{$t('triggers.allowedWorkDir')}</span><input value={binding.workDir} oninput={(event) => updateBinding(binding.id, { workDir: event.currentTarget.value })} /></label>
                   <label class="field checkbox-field"><input type="checkbox" checked={binding.enabled} onchange={(event) => updateBinding(binding.id, { enabled: event.currentTarget.checked })} /><span>{$t('triggers.allowBinding')}</span></label>
                 </div>
               </article>

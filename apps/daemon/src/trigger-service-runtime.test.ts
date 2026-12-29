@@ -13,7 +13,7 @@ import { startDaemon, type DaemonHandle } from './server.ts'
 import { TriggerServiceStore } from './trigger-services-store.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
-type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'resume' | 'busy-skip' | 'single'
+type Mode = 'idempotent' | 'invalid-token' | 'missing-run' | 'relative' | 'resume' | 'busy-skip' | 'single'
 
 const serviceScript = `import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -69,6 +69,13 @@ if (config.mode === 'idempotent') {
     body: JSON.stringify(request),
   })
   report.push({ status: response.status, body: await response.json().catch(() => null) })
+} else if (config.mode === 'relative') {
+  const next = {
+    ...request,
+    requestId: 'relative-workdir',
+    execution: { workDir: 'relative/path' },
+  }
+  report.push(await send('requests', next, { 'idempotency-key': next.requestId }))
 } else if (config.mode === 'resume') {
   for (let index = 0; index < 2; index += 1) {
     const next = {
@@ -209,7 +216,7 @@ async function installService(
       type: 'object',
       required: ['mode'],
       properties: {
-        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'resume', 'busy-skip', 'single'] },
+        mode: { type: 'string', enum: ['idempotent', 'invalid-token', 'missing-run', 'relative', 'resume', 'busy-skip', 'single'] },
         firstWorkDir: { type: 'string' },
         secondWorkDir: { type: 'string' },
       },
@@ -273,10 +280,10 @@ async function readReport(dataDir: string, id: string): Promise<Array<{ status: 
 
 test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂等', async () => {
   const dataDir = await makeTempDir('trigger-service-runtime')
-  const workDir = await makeTempDir('trigger-service-runtime-work')
   await installService(dataDir, 'idempotent', 'idempotent')
   await installService(dataDir, 'invalid-token', 'invalid-token')
   await installService(dataDir, 'missing-run', 'missing-run')
+  await installService(dataDir, 'relative', 'relative')
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startDaemon({
@@ -294,7 +301,6 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
       id: 'default',
       name: '默认执行者',
       agentId: agents.defaultAgentId,
-      workDir,
       enabled: true,
     }]
     const routingAttempt = await patchJson(daemon, '/api/trigger-services/idempotent', {
@@ -307,13 +313,12 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
         id: 'user-added',
         name: '用户新增槽位',
         agentId: agents.defaultAgentId,
-        workDir,
         enabled: true,
       }],
     })
     assert.equal(undeclaredSlotAttempt.status, 422)
     assert.match(undeclaredSlotAttempt.body.error, /未由服务 manifest 声明/)
-    for (const id of ['idempotent', 'invalid-token', 'missing-run']) {
+    for (const id of ['idempotent', 'invalid-token', 'missing-run', 'relative']) {
       const patched = await patchJson(daemon, `/api/trigger-services/${id}`, {
         bindings: binding,
         enabled: true,
@@ -341,10 +346,13 @@ test('服务请求鉴权拒绝错误 token 与缺失 runId，并保持请求幂�
     const missingRun = await report('missing-run')
     assert.equal(missingRun[0]?.status, 409)
     assert.equal(missingRun[0]?.body.code, 'stale_run')
+
+    const relative = await report('relative')
+    assert.equal(relative[0]?.status, 422)
+    assert.match(relative[0]?.body.error, /完整绝对路径/)
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
-    await cleanup(workDir)
   }
 })
 
@@ -372,7 +380,6 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
         id: 'default',
         name: '默认执行者',
         agentId: agents.defaultAgentId,
-        workDir,
         enabled: true,
       }],
       enabled: true,
@@ -406,7 +413,6 @@ test('resume 请求按关联键复用任务与原工作目录', async () => {
 
 test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行', async () => {
   const dataDir = await makeTempDir('trigger-service-busy-skip')
-  const workDir = await makeTempDir('trigger-service-busy-skip-work')
   await installService(dataDir, 'busy-skip', 'busy-skip')
   let daemon: DaemonHandle | null = null
   try {
@@ -432,7 +438,6 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
         id: 'default',
         name: '默认执行者',
         agentId: agents.defaultAgentId,
-        workDir,
         enabled: true,
       }],
       enabled: true,
@@ -453,14 +458,11 @@ test('达到并发上限时 whenBusy=skip 的触发不会创建第二条运行',
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
-    await cleanup(workDir)
   }
 })
 
 test('触发服务共享全局并发上限，提高上限后排队投递继续派发', async () => {
   const dataDir = await makeTempDir('trigger-service-global-concurrency')
-  const workDirA = await makeTempDir('trigger-service-global-concurrency-a')
-  const workDirB = await makeTempDir('trigger-service-global-concurrency-b')
   await installService(dataDir, 'global-a', 'single')
   await installService(dataDir, 'global-b', 'single')
   const gate = gatedBackend()
@@ -479,18 +481,18 @@ test('触发服务共享全局并发上限，提高上限后排队投递继续�
     const agents = (await (await fetch(`${daemon.url}/api/agents`)).json()) as {
       defaultAgentId: string
     }
-    for (const [id, workDir] of [['global-a', workDirA], ['global-b', workDirB]] as const) {
+    for (const id of ['global-a', 'global-b']) {
       const configured = await patchJson(daemon, `/api/trigger-services/${id}`, {
         bindings: [{
           id: 'default',
           name: '默认执行者',
           agentId: agents.defaultAgentId,
-          workDir,
           enabled: true,
         }],
       })
       assert.equal(configured.status, 200, JSON.stringify(configured.body))
       assert.equal('maxConcurrent' in configured.body.bindings[0], false)
+      assert.equal('workDir' in configured.body.bindings[0], false)
     }
     assert.equal((await patchJson(daemon, '/api/trigger-services/global-a', { enabled: true })).status, 200)
     assert.equal((await patchJson(daemon, '/api/trigger-services/global-b', { enabled: true })).status, 200)
@@ -529,8 +531,6 @@ test('触发服务共享全局并发上限，提高上限后排队投递继续�
     gate.release()
     await daemon?.close()
     await cleanup(dataDir)
-    await cleanup(workDirA)
-    await cleanup(workDirB)
   }
 })
 

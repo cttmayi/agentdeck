@@ -1,4 +1,5 @@
 import type { RunId } from '@agentdeck/protocol'
+import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 
 export const TRIGGER_SERVICE_MANIFEST_VERSION = 2
 
@@ -47,7 +48,6 @@ export interface TriggerExecutorBinding {
   id: string
   name: string
   agentId: string
-  workDir: string
   enabled: boolean
 }
 
@@ -85,7 +85,6 @@ export interface TriggerDelivery {
   bindingId: string
   bindingName: string
   agentId: string
-  workDir: string
   state: TriggerDeliveryState
   issueId: string | null
   runId: RunId | null
@@ -434,10 +433,15 @@ function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<Tri
         (key) => !['workDir', 'resumeMode', 'whenBusy'].includes(key),
       )
       if (extra.length > 0) throw new Error(`execution 不支持字段：${extra.join('、')}`)
-      const workDir =
-        raw['execution']['workDir'] === undefined
-          ? undefined
-          : text(raw['execution']['workDir'], 'execution.workDir', 4000)
+      let workDir: string | undefined
+      if (raw['execution']['workDir'] !== undefined) {
+        const candidate = text(raw['execution']['workDir'], 'execution.workDir', 4000).trim()
+        const normalized = normalizePathInput(candidate)
+        if (!isAbsolutePathInput(normalized)) {
+          throw new Error('execution.workDir 必须是完整绝对路径')
+        }
+        workDir = normalized
+      }
       const resumeMode = raw['execution']['resumeMode']
       if (resumeMode !== undefined && resumeMode !== 'new' && resumeMode !== 'resume') {
         throw new Error('execution.resumeMode 只能是 new 或 resume')

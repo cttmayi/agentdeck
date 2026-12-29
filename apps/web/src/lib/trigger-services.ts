@@ -41,7 +41,6 @@ export interface TriggerExecutorBinding {
   id: string
   name: string
   agentId: string
-  workDir: string
   enabled: boolean
 }
 
