@@ -1,7 +1,13 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { devNull } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+const EMPTY_GIT_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'agentdeck-git-config-'))
+const EMPTY_GIT_CONFIG = join(EMPTY_GIT_CONFIG_DIR, 'config')
+writeFileSync(EMPTY_GIT_CONFIG, '')
+process.once('exit', () => rmSync(EMPTY_GIT_CONFIG_DIR, { recursive: true, force: true }))
 
 const TEST_ENV = {
   ...process.env,
@@ -9,7 +15,7 @@ const TEST_ENV = {
   GIT_AUTHOR_EMAIL: 'agentdeck@example.test',
   GIT_COMMITTER_NAME: 'AgentDeck Test',
   GIT_COMMITTER_EMAIL: 'agentdeck@example.test',
-  GIT_CONFIG_GLOBAL: devNull,
+  GIT_CONFIG_GLOBAL: EMPTY_GIT_CONFIG,
   GIT_CONFIG_NOSYSTEM: '1',
 }
 

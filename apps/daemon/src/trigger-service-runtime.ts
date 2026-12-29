@@ -115,6 +115,14 @@ function optionalTimestamp(value: unknown, field: string): number | null {
   throw new Error(`${field} 必须是 ISO 时间或毫秒时间戳`)
 }
 
+async function closeWriteStream(stream: WriteStream | null): Promise<void> {
+  if (stream === null || stream.closed) return
+  await new Promise<void>((resolve) => {
+    stream.once('close', resolve)
+    stream.end()
+  })
+}
+
 export class TriggerServiceRuntime {
   private readonly store: TriggerServiceStore
   private readonly controlUrl: string
@@ -346,17 +354,19 @@ export class TriggerServiceRuntime {
     entry.nextRestartAt = null
     if (entry.restartTimer !== null) clearTimeout(entry.restartTimer)
     entry.restartTimer = null
+    const logStream = entry.logStream
+    entry.logStream = null
     const child = entry.child
     if (child === null) {
       entry.child = null
       entry.pid = null
-      entry.logStream?.end()
-      entry.logStream = null
+      await closeWriteStream(logStream)
       return
     }
     await child.terminate(5_000)
     if (entry.child === child) entry.child = null
     entry.pid = null
+    await closeWriteStream(logStream)
   }
 
   async restart(serviceId: string, reason = '手动重启'): Promise<void> {

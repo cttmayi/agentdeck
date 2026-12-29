@@ -221,17 +221,24 @@ export function spawnProcessTree(input: SpawnInput): ProcessHandle {
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
 
+  const waitForExit = (timeoutMs: number): Promise<void> => {
+    let timer: NodeJS.Timeout | undefined
+    return Promise.race([
+      exited.then(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+      }),
+    ]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
+  }
+
   let terminated = false
 
   const killTree = (signal: NodeJS.Signals): void => {
     const pid = child.pid
     if (pid === undefined) return
-
-    if (isWindows) {
-      // Windows 上 kill(pid) 不作用于子进程树
-      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true })
-      return
-    }
 
     try {
       // 负 pid = 整个进程组
@@ -267,8 +274,17 @@ export function spawnProcessTree(input: SpawnInput): ProcessHandle {
       if (child.exitCode !== null || child.signalCode !== null) return
 
       if (isWindows) {
-        // taskkill 本身就带 /F，温和阶段没有意义
-        killTree('SIGTERM')
+        const pid = child.pid
+        if (pid === undefined) return
+        await new Promise<void>((resolve) => {
+          const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          })
+          killer.once('error', () => resolve())
+          killer.once('close', () => resolve())
+        })
+        await waitForExit(graceMs + 500)
         return
       }
 
@@ -277,7 +293,7 @@ export function spawnProcessTree(input: SpawnInput): ProcessHandle {
       const timer = setTimeout(() => killTree('SIGKILL'), graceMs)
       timer.unref?.()
       try {
-        await Promise.race([exited, new Promise((r) => setTimeout(r, graceMs + 500))])
+        await waitForExit(graceMs + 500)
       } finally {
         clearTimeout(timer)
       }

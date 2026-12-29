@@ -7,6 +7,7 @@
 
 **验证**：`pnpm run check + build:web` 全绿（**3379** 条测试，0 失败）。
 
+- fix: stabilize Windows release checks
 - refactor: remove trigger service simulation
 - refactor: simplify trigger service details
 - refactor: redesign trigger request task association

@@ -59,7 +59,11 @@ describe('进程句柄的诊断面（NFR-P-05 的补充，不是替代）', () =
       })
       assert.equal(typeof handle.pid, 'number')
       await handle.terminate(500)
-      await handle.exited
+      const exitedBeforeReturn = await Promise.race([
+        handle.exited.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200)),
+      ])
+      assert.equal(exitedBeforeReturn, true, 'terminate 返回时进程应已结束')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
