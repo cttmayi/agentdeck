@@ -314,9 +314,9 @@
               list: result.ignored.map((i) => `${i.path}（${i.reason}）`).join('、'),
             })
           : ''
-      // ★ 写动作成功之后立即重拉受影响的数据：$agents 不刷新，列表上这颗按钮
-      //    会一直显示「安装」，使用者以为没装上（operations-discipline §8）。
-      await loadAgents()
+      // 智能体包可能把本地缺失的共享技能一并装进技能库；两边都要刷新，
+      // 否则智能体已安装，但技能页仍显示没有该技能。
+      await Promise.all([loadAgents(), loadSkills()])
     } catch (err) {
       // 409 name_taken = 本机已有同目录智能体（名字对不上也算，见 installAgentFromList）。
       // 弹确认（拒绝 / 覆盖）；确认了带 overwrite 重试，否则把服务端原文亮出来。
