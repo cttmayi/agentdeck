@@ -227,8 +227,15 @@ const LINE_SUFFIX_RE = /^([\s\S]*?)((?::\d+(?::\d+)?)|(?:#L\d+(?:-L?\d+)?))$/
 function splitLineSuffix(text: string): { path: string; suffix: string; line: number | null } {
   const m = LINE_SUFFIX_RE.exec(text)
   if (m === null) return { path: text, suffix: '', line: null }
-  const digits = /\d+/.exec(m[2] ?? '')
-  return { path: m[1] ?? '', suffix: m[2] ?? '', line: digits === null ? null : Number(digits[0]) }
+  const suffix = m[2] ?? ''
+  /**
+   * `文件路径:1` 常常就是文件名本身的一部分（尤其是版本号、副本名），不能再把它
+   * 当成“跳到第一行”。地址仍然去掉后缀，以免文件不存在；但不携带行号，FileViewer
+   * 就会停在默认的渲染视图。显式的 `#L1` 与其它行号后缀保持原有行为。
+   */
+  if (suffix === ':1') return { path: m[1] ?? '', suffix, line: null }
+  const digits = /\d+/.exec(suffix)
+  return { path: m[1] ?? '', suffix, line: digits === null ? null : Number(digits[0]) }
 }
 
 /**

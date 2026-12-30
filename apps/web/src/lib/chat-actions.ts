@@ -11,6 +11,36 @@ export type ConversationAttachmentInput =
       files: Array<{ name: string; base64: string }>
     }
 
+export type ConversationCommandShell = 'shell' | 'powershell' | 'cmd'
+
+export interface ConversationCommandResult {
+  command: string
+  shell: ConversationCommandShell
+  cwd: string
+  exitCode: number | null
+  signal: string | null
+  stdout: string
+  stderr: string
+  error: string | null
+  timedOut: boolean
+  truncated: boolean
+  durationMs: number
+}
+
+export async function runConversationCommand(
+  conversationId: string,
+  command: string,
+  shell: ConversationCommandShell,
+): Promise<ConversationCommandResult> {
+  return await api<ConversationCommandResult>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/command`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ command, shell }),
+    },
+  )
+}
+
 export async function attachConversation(
   conversationId: string,
   input: ConversationAttachmentInput,

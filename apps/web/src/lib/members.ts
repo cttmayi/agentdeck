@@ -33,19 +33,19 @@ export const USER_ENTRY_CHOICES = ['chat', 'task', 'workflow'] as const
 export type UserEntry = (typeof USER_ENTRY_CHOICES)[number]
 
 /**
- * 每个入口的**文案键**（字面量写全，`$t()` 的入参是封闭联合类型——拼字符串拼不出来）。
- *
- * 与 `USER_ENTRY_CHOICES` 同序，两处改动要一起改：新增一个入口时，这里少写一行就是
- * 类型错误（不会静默降级成一个空标签）。
+ * 界面只展示两项入口：聊天与任务共用一个“聊天和任务”开关，编排单独一项。
+ * 存储仍保留 `chat` / `task` 两个原值，已有只开了其中一项的记录不会被悄悄扩权。
  */
-export const USER_ENTRY_LABEL_KEYS: Record<
-  UserEntry,
-  'agents.entryChat' | 'agents.entryTask' | 'agents.entryWorkflow'
-> = {
-  chat: 'agents.entryChat',
-  task: 'agents.entryTask',
-  workflow: 'agents.entryWorkflow',
-}
+export const USER_ENTRY_GROUPS = [
+  { id: 'chatTask', entries: ['chat', 'task'], labelKey: 'agents.entryChatTask' },
+  { id: 'workflow', entries: ['workflow'], labelKey: 'agents.entryWorkflow' },
+] as const satisfies ReadonlyArray<{
+  id: string
+  entries: readonly UserEntry[]
+  labelKey: 'agents.entryChatTask' | 'agents.entryWorkflow'
+}>
+
+export type UserEntryGroupId = (typeof USER_ENTRY_GROUPS)[number]['id']
 
 /**
  * 平台动作接入点的**展示名**（2026-11，D153）。
@@ -109,6 +109,26 @@ export function memberLabel(agent: Agent, builtinSuffix: string): string {
 /** 一个都没勾 = 哪个入口都叫不动它；界面据此禁掉「创建 / 保存」。 */
 export function hasAnyEntry(picked: readonly string[]): boolean {
   return USER_ENTRY_CHOICES.some((e) => picked.includes(e))
+}
+
+export function hasEntryGroup(entries: readonly string[], groupId: UserEntryGroupId): boolean {
+  const group = USER_ENTRY_GROUPS.find((item) => item.id === groupId)
+  return group !== undefined && group.entries.some((entry) => entries.includes(entry))
+}
+
+export function toggleEntryGroup(
+  entries: readonly string[],
+  groupId: UserEntryGroupId,
+  enabled: boolean,
+): UserEntry[] {
+  const group = USER_ENTRY_GROUPS.find((item) => item.id === groupId)
+  if (group === undefined) return USER_ENTRY_CHOICES.filter((entry) => entries.includes(entry))
+  const groupEntries = new Set<string>(group.entries)
+  const hasSome = group.entries.some((entry) => entries.includes(entry))
+  return USER_ENTRY_CHOICES.filter((entry) => {
+    if (groupEntries.has(entry)) return enabled && (hasSome ? entries.includes(entry) : true)
+    return entries.includes(entry)
+  })
 }
 
 /** 认得出的平台成员岗位（与 daemon 的 `PLATFORM_MEMBER_ENTRIES` 同一套键）。 */

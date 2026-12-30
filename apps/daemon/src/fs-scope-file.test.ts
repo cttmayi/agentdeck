@@ -3,7 +3,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { startDaemon } from './server.ts'
-import { writeScopeFile } from './fs-scope.ts'
+import { dirOfScope, parseScope, writeScopeFile } from './fs-scope.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -32,6 +32,18 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  * 另外顺带钉住写：`PUT` 之后 `GET` 能读到刚写进去的正文（保存写回磁盘那条路）。
  */
 describe('★ D254：scope 的文件接口发原始字节', () => {
+  test('触发器服务解析到它自己的完整存储目录', async () => {
+    const scope = parseScope('trigger-service:timer')
+    assert.deepEqual(scope, { kind: 'trigger-service', triggerId: 'timer' })
+    const dir = await dirOfScope(scope!, {
+      dataDir: '/data',
+      skillsRoot: '/skills',
+      agentDirNameOf: async () => null,
+      workflowAgent: async () => null,
+    })
+    assert.equal(dir, join('/data', 'trigger-services', 'timer'))
+  })
+
   test('★★ GET 发文件本身（不是 {text,bytes} 信封）＋带 nosniff/CSP；PUT 后读得回', async () => {
     const dataDir = await makeTempDir('fs-scope-file')
     const workRoot = await makeTempDir('fs-scope-file-work')

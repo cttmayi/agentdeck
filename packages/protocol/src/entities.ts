@@ -1207,6 +1207,8 @@ export const Conversation = z.object({
    *   老记录没有这个键，`.default(null)` 解析成未置顶。
    */
   pinnedAt: EpochMs.nullable().default(null),
+  /** 临时会话不进入聊天列表；省略等同于普通会话。 */
+  ephemeral: z.boolean().optional(),
   /**
    * 轮次计数。
    *

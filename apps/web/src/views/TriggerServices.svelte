@@ -20,6 +20,8 @@
     type TriggerService,
   } from '../lib/trigger-services.ts'
   import { setTriggerConcurrency } from '../lib/workspace.ts'
+  import { readWorkDir } from '../lib/file-actions.ts'
+  import DirSection from '../components/DirSection.svelte'
 
   let services: TriggerService[] = []
   let selected: TriggerService | null = null
@@ -507,8 +509,17 @@
     }
   }
 
-  function updateWithAi(): void {
-    openPlatformManager('trigger')
+  async function updateWithAi(): Promise<void> {
+    if (selected === null || busy) return
+    busy = true
+    try {
+      const workDir = await readWorkDir(`/api/fs/trigger-service:${selected.id}`)
+      openPlatformManager('trigger', { workDir, ephemeral: true })
+    } catch (error) {
+      showToast(message(error))
+    } finally {
+      busy = false
+    }
   }
 
   async function restartService(): Promise<void> {
@@ -770,7 +781,7 @@
             aria-label={$t('triggers.toggleAria')}
           ></button>
           <button type="button" class="btn btn--secondary btn--sm" onclick={() => void restartService()} disabled={busy || !selected.enabled || !selectedDependencyReady}>{$t('triggers.restart')}</button>
-          <button type="button" class="btn btn--ghost btn--sm" onclick={updateWithAi} disabled={busy}>{$t('triggers.updateWithAi')}</button>
+          <button type="button" class="btn btn--ghost btn--sm" onclick={() => void updateWithAi()} disabled={busy}>{$t('triggers.updateWithAi')}</button>
           <button type="button" class="btn btn--ghost btn--sm danger-text" onclick={() => void uninstallService()} disabled={busy}>{$t('triggers.uninstall')}</button>
         </div>
       </header>
@@ -942,6 +953,12 @@
             </div>
           {/if}
         </section>
+
+        <DirSection
+          base={`/api/fs/trigger-service:${selected.id}`}
+          title={$t('triggers.directoryTitle')}
+          hint={$t('triggers.directoryHint')}
+        />
 
       </div>
     {/if}

@@ -43,12 +43,51 @@ import { t } from './locale.ts'
  */
 const DONE_ATTR = 'data-enhanced'
 
+export type ShellBlockKind = 'shell' | 'powershell' | 'cmd'
+
+const SHELL_BLOCK_KINDS: Record<string, ShellBlockKind> = {
+  sh: 'shell',
+  bash: 'shell',
+  zsh: 'shell',
+  fish: 'shell',
+  powershell: 'powershell',
+  pwsh: 'powershell',
+  cmd: 'cmd',
+  bat: 'cmd',
+  shellscript: 'shell',
+}
+
+export function shellBlockKindForLanguage(language: string): ShellBlockKind | null {
+  return SHELL_BLOCK_KINDS[language.trim().toLowerCase()] ?? null
+}
+
 function isDone(el: HTMLElement): boolean {
   return el.getAttribute(DONE_ATTR) === '1'
 }
 
 function markDone(el: HTMLElement): void {
   el.setAttribute(DONE_ATTR, '1')
+}
+
+function addCommandAction(pre: HTMLElement, language: string): void {
+  if (pre.closest('[data-command-execution]') === null) return
+  const shell = shellBlockKindForLanguage(language)
+  if (shell === null || pre.nextElementSibling?.classList.contains('code-command-bar') === true) {
+    return
+  }
+  const bar = document.createElement('div')
+  bar.className = 'code-command-bar'
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'btn btn--secondary btn--sm'
+  button.dataset['commandRun'] = shell
+  button.textContent = get(t)('markdown.runCommand')
+  button.title = get(t)('markdown.runCommandHint')
+  bar.append(button)
+  const block = document.createElement('div')
+  block.className = 'code-command-block'
+  pre.insertAdjacentElement('beforebegin', block)
+  block.append(pre, bar)
 }
 
 /**
@@ -187,6 +226,7 @@ export async function enhanceMarkdown(root: HTMLElement | null): Promise<void> {
       await renderMermaid(pre, code.textContent ?? '')
       continue
     }
+    addCommandAction(pre, lang)
     // ① 其余语言：上色（认不出就保持原样，那一块本来就该是纯文本）
     const html = await highlightCode(code.textContent ?? '', lang.toLowerCase())
     if (html !== null) code.innerHTML = html

@@ -647,6 +647,8 @@ export async function startConversation(input: {
   /** 省略 = 只建 item，不发第一句。 */
   text?: string
   workDir?: string
+  /** 临时聊天：不进入聊天列表。 */
+  ephemeral?: boolean
   /**
    * 这个对话额外带的 skill。
    *
@@ -667,6 +669,7 @@ export async function startConversation(input: {
         agentId: input.agentId,
         ...(input.text !== undefined ? { text: input.text } : {}),
         ...(input.workDir ? { workDir: input.workDir } : {}),
+        ...(input.ephemeral === true ? { ephemeral: true } : {}),
         ...(input.skillIds && input.skillIds.length > 0 ? { skillIds: input.skillIds } : {}),
       }),
     },

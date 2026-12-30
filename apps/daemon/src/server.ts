@@ -40,6 +40,7 @@ import {
   type Store,
 } from '@agentdeck/domain'
 import { installSkillPayloads } from './skill-install.ts'
+import { runChatCommand, type ChatCommandShell } from './chat-command.ts'
 import {
   canUpdateSkill,
   SkillUpdateError,
@@ -8203,7 +8204,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         ),
       )
       const visibleConversations = conversations.filter(
-        (conversation) => !memberConversationIds.has(conversation.id),
+        (conversation) =>
+          conversation.ephemeral !== true && !memberConversationIds.has(conversation.id),
       )
       const summaries = new Map(runSummaries.map((summary) => [summary.conversationId, summary]))
       const items: ConversationListItem[] = visibleConversations.map((conversation) => {
@@ -8256,6 +8258,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         workDir?: unknown
         text?: unknown
         skillIds?: unknown
+        ephemeral?: unknown
       }
       const agentIdRaw = typeof body?.agentId === 'string' ? body.agentId : ''
       if (agentIdRaw === '') {
@@ -8359,6 +8362,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
               ? ''
               : titleFromText(text),
         workDir: chatWorkDir,
+        ...(body.ephemeral === true ? { ephemeral: true } : {}),
         createdAt: now,
         updatedAt: now,
         lastTurnAt: null,
@@ -8381,6 +8385,32 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }),
       )
       sendJson(res, 201, out)
+      return
+    }
+
+    const conversationCommandMatch = /^\/api\/conversations\/([^/]+)\/command$/.exec(path)
+    if (req.method === 'POST' && conversationCommandMatch) {
+      const id = conversationCommandMatch[1] as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const body = (await readJsonBody(req)) as { command?: unknown; shell?: unknown }
+      const command = typeof body.command === 'string' ? body.command.trim() : ''
+      if (command === '') {
+        sendJson(res, 400, { error: '需要 command', code: 'command_required' })
+        return
+      }
+      const shell: ChatCommandShell =
+        body.shell === 'powershell' || body.shell === 'cmd' ? body.shell : 'shell'
+      const cwd = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      sendJson(res, 200, await runChatCommand({ command, cwd, shell }))
       return
     }
 
@@ -8440,6 +8470,27 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       if (sub === 'file') {
+        if (req.method === 'PUT') {
+          const body = (await readJsonBody(req)) as { path?: unknown; text?: unknown }
+          const rel =
+            routedPath === undefined
+              ? typeof body.path === 'string'
+                ? body.path
+                : ''
+              : decodeWorkFileRoutePath(routedPath)
+          const text = typeof body.text === 'string' ? body.text : null
+          if (rel === null || rel.trim() === '' || text === null) {
+            sendJson(res, 400, { error: '需要 path 与 text', code: 'bad_input' })
+            return
+          }
+          try {
+            await writeScopeFile(dir, rel, text)
+            sendJson(res, 200, { ok: true })
+          } catch (err) {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+          }
+          return
+        }
         if (req.method !== 'GET') {
           sendJson(res, 405, { error: '不支持的方法' })
           return
@@ -8460,7 +8511,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           sendJson(res, 405, { error: '不支持的方法' })
           return
         }
-        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy)
+        await sendFileOpenPlan(res, dir, url.searchParams.get('path') ?? '', policy, {
+          allowWrite: true,
+        })
         return
       }
       if (req.method !== 'POST') {

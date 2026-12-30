@@ -588,6 +588,15 @@ describe('★★ D465：路径带行号后缀时只打开文件本身', () => {
     assert.deepEqual(seen, ['skills-draft/x/SKILL.md'])
     assert.match(out, /<\/a>:1/)
   })
+
+  test('`path:1` 只去后缀，不再标记为第一行', () => {
+    const out = renderMarkdown('`skills-draft/x/SKILL.md:1`', {
+      html: 'off',
+      filePaths: { href: (rel) => `#${rel}` },
+    })
+    assert.match(out, /data-file-path="skills-draft\/x\/SKILL\.md"/)
+    assert.doesNotMatch(out, /data-file-line=/)
+  })
 })
 
 describe('★★ D466 / D509：确认不存在的路径不可点', () => {

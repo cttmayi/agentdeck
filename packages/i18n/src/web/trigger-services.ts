@@ -52,7 +52,9 @@ export const triggerServicesText = {
   },
   'triggers.toggleAria': { zh: '启用或停止触发服务', en: 'Enable or stop trigger service' },
   'triggers.restart': { zh: '重启服务', en: 'Restart service' },
-  'triggers.updateWithAi': { zh: 'AI 更新服务', en: 'Update with AI' },
+  'triggers.updateWithAi': { zh: 'AI 编辑', en: 'Edit with AI' },
+  'triggers.directoryTitle': { zh: '目录', en: 'Directory' },
+  'triggers.directoryHint': { zh: '查看并编辑服务文件', en: 'View and edit service files' },
   'triggers.uninstall': { zh: '卸载服务', en: 'Uninstall service' },
   'triggers.confirmUninstallTitle': { zh: '卸载「{name}」？', en: 'Uninstall “{name}”?' },
   'triggers.confirmUninstallBody': {

@@ -28,14 +28,23 @@ const PLATFORM_DESIGN_COPY = {
 
 export interface PlatformManagerDraftIntent {
   target: PlatformDesignTarget | null
+  workDir?: string
+  ephemeral?: boolean
 }
 
 const draftIntent = writable<PlatformManagerDraftIntent | null>(null)
 
 export const platformManagerDraftIntent = readonly(draftIntent)
 
-export function setPlatformManagerDraftIntent(target: PlatformDesignTarget | null = null): void {
-  draftIntent.set({ target })
+export function setPlatformManagerDraftIntent(
+  target: PlatformDesignTarget | null = null,
+  options: { workDir?: string; ephemeral?: boolean } = {},
+): void {
+  draftIntent.set({
+    target,
+    ...(options.workDir === undefined ? {} : { workDir: options.workDir }),
+    ...(options.ephemeral === true ? { ephemeral: true } : {}),
+  })
 }
 
 export function hasPlatformManagerDraftIntent(): boolean {

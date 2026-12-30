@@ -4,9 +4,11 @@ import type { Agent } from './api.ts'
 import {
   actionEntriesOf,
   agentEntries,
+  hasEntryGroup,
   hasEntry,
   isHalfBuiltinAgent,
   isPlatformMember,
+  toggleEntryGroup,
 } from './members.ts'
 
 /**
@@ -97,6 +99,14 @@ describe('★ 接入点兜底：与上面的判据同一份口径', () => {
     const a = agent({ owner: 'user', entries: ['workflow'] })
     assert.equal(hasEntry(a, 'workflow'), true)
     assert.equal(hasEntry(a, 'task'), false, '「能不能派活」与「能不能被编排引用」是两件事')
+  })
+
+  test('界面合并“聊天和任务”，底层仍只修改这一组里的原值', () => {
+    assert.deepEqual(toggleEntryGroup(['workflow'], 'chatTask', true), ['chat', 'task', 'workflow'])
+    assert.deepEqual(toggleEntryGroup(['chat', 'task', 'workflow'], 'chatTask', false), ['workflow'])
+    assert.deepEqual(toggleEntryGroup(['task'], 'chatTask', true), ['task'], '只开任务的老记录不被悄悄扩权')
+    assert.equal(hasEntryGroup(['task'], 'chatTask'), true)
+    assert.equal(hasEntryGroup(['workflow'], 'chatTask'), false)
   })
 })
 

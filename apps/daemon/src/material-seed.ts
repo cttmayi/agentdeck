@@ -36,6 +36,10 @@ export const MATERIAL_DIR = 'material'
 /** 随包分发的那份资料（`apps/daemon/catalog/material/`）。 */
 const BUNDLED_ROOT = fileURLToPath(new URL('../catalog/material/', import.meta.url))
 
+export function bundledMaterialRoot(): string {
+  return BUNDLED_ROOT
+}
+
 /** 这一包当前的身份模板（写进 `material/README.md` 的索引行，人一眼看得出"这次做哪一类"）。 */
 const PACK_LABEL: Record<MaterialPack, string> = {
   platform: '平台总览（给「平台管理者」）',

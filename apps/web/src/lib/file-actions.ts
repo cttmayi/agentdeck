@@ -1,4 +1,4 @@
-import { api } from './api.ts'
+import { api, type WorkDirListing } from './api.ts'
 import type { FileLinesPage } from './file-lines.ts'
 import type { FileOpenPlan } from './file-open-policy.ts'
 
@@ -24,6 +24,11 @@ export function readFileLines(
     count: String(count),
   })
   return api<FileLinesPage>(`${base}/file-lines?${query.toString()}`, { method: 'GET' })
+}
+
+export async function readWorkDir(base: string): Promise<string> {
+  const listing = await api<WorkDirListing>(`${base}/files`, { method: 'GET' })
+  return listing.workDir
 }
 
 export async function saveTextFile(base: string, path: string, text: string): Promise<void> {

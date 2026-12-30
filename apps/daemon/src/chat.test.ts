@@ -1,5 +1,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Store } from '@agentdeck/domain'
 import {
@@ -14,6 +16,8 @@ import {
 import type { ChatTurn, Conversation, Run, Skill, SubmitRunRequest } from '@agentdeck/protocol'
 import { submitChatTurn, titleFromText, TITLE_MAX } from './chat.ts'
 import type { RunExecutor } from './executor.ts'
+import { bundledMaterialRoot } from './material-seed.ts'
+import type { PlatformSlot } from './platform-slots.ts'
 
 // ══════════════════════════════════════════════════════════════════
 // 标题
@@ -65,6 +69,8 @@ interface FakeOptions {
   conversationSkillIds?: string[] | null
   /** ★ D220：对话的标题。`''` = 空对话（「创建对话」造的那种，还没命名）。 */
   conversationTitle?: string
+  slot?: PlatformSlot
+  ephemeral?: boolean
 }
 
 /** 只实现这条路径真正用到的那几个方法——不是为了模拟存储，是为了钉住调用顺序。 */
@@ -86,6 +92,7 @@ function makeFakes(opts: FakeOptions = {}) {
     ...(opts.conversationTitle === undefined ? {} : { title: opts.conversationTitle }),
     workDir: opts.conversationWorkDir ?? null,
     ...(opts.conversationSkillIds ? { skillIds: opts.conversationSkillIds.map((id) => skillId(id)) } : {}),
+    ...(opts.ephemeral === true ? { ephemeral: true } : {}),
   })
   if (opts.conversationSkillIds === null) {
     // 老记录：这个键在 JSON 里根本不存在（`Conversation.skillIds` 是后加的）
@@ -106,6 +113,10 @@ function makeFakes(opts: FakeOptions = {}) {
       return { ...conversation, ...patch } as Conversation
     },
     listSkills: async () => opts.skills ?? [],
+    listAgents: async () => [],
+    getWorkspace: async () => ({
+      platformSlots: opts.slot === undefined ? {} : { [opts.slot]: agent.id },
+    }),
     // ★ 2026-11（D111）：独有技能（agents/<id>/skills/ 文件）。聊天路径（注入）会读它，
     //   这里默认空（夹具不造独有技能——共享 ∪ 独有那条线由 agent-maker 的整链测试钉住）。
     listExclusiveSkills: async () => [],
@@ -347,5 +358,45 @@ describe('说一轮：一轮 = 一条 run', () => {
     assert.equal(out.turn.seq, 8)
     assert.equal(out.turn.conversationId, 'c1')
     assert.equal(out.turn.workspaceId, wsId())
+  })
+
+  test('平台管理者直接引用随包资料与现场清单，不向工作目录复制 material/', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentdeck-chat-platform-manager-'))
+    try {
+      const workDir = join(root, 'workspace')
+      const dataDir = join(root, 'data')
+      await mkdir(workDir)
+      const f = makeFakes({
+        slot: 'platform-manager',
+        conversationWorkDir: workDir,
+        ephemeral: true,
+      })
+      await submitChatTurn(
+        f.store,
+        f.executor,
+        f.conversation,
+        f.agent,
+        '修改这个对象',
+        1,
+        WORK_ROOT,
+        { dataDir },
+      )
+
+      assert.deepEqual(await readdir(workDir), [])
+      const available = join(
+        dataDir,
+        'runtime',
+        'platform-manager',
+        f.conversation.workspaceId,
+        'available.md',
+      )
+      assert.match(await readFile(available, 'utf8'), /已有对象/)
+      const instructions = f.submitted!.agentRef.instructions ?? ''
+      assert.ok(instructions.includes(bundledMaterialRoot()))
+      assert.ok(instructions.includes(available))
+      assert.match(instructions, /本次是原地编辑/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

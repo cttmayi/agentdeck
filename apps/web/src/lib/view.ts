@@ -170,8 +170,11 @@ export function go(next: ViewName): void {
   syncRoute()
 }
 
-export function openPlatformManager(target: PlatformDesignTarget | null = null): void {
-  setPlatformManagerDraftIntent(target)
+export function openPlatformManager(
+  target: PlatformDesignTarget | null = null,
+  options: { workDir?: string; ephemeral?: boolean } = {},
+): void {
+  setPlatformManagerDraftIntent(target, options)
   go('chat')
 }
 

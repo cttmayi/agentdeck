@@ -63,6 +63,19 @@ describe('平台管理者入口', () => {
     assert.deepEqual(takePlatformManagerDraftIntent(), { target: null })
   })
 
+  test('AI 编辑意图携带存储目录与临时会话标记', () => {
+    resetPlatformManagerDraftIntent()
+    setPlatformManagerDraftIntent('agent', {
+      workDir: '/tmp/agents/a1',
+      ephemeral: true,
+    })
+    assert.deepEqual(takePlatformManagerDraftIntent(), {
+      target: 'agent',
+      workDir: '/tmp/agents/a1',
+      ephemeral: true,
+    })
+  })
+
   test('优先按新槽位识别平台管理者，老 daemon 缺槽位时回退岗位字段', () => {
     const manager = agent('manager', { slot: 'platform-manager', owner: 'platform' })
     const legacy = agent('legacy', { builtin: true, builtinKind: 'platform-manager' })

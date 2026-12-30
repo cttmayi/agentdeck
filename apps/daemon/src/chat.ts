@@ -1,4 +1,5 @@
 import type { Store } from '@agentdeck/domain'
+import { join } from 'node:path'
 import type {
   Agent,
   ChatTurn,
@@ -15,9 +16,10 @@ import type { RunExecutor } from './executor.ts'
 import { resolveWorkDir } from './workdir.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
 import { effectiveInstructions } from './builtin-drafter.ts'
-import { materialPackForSlot, seedMaterial } from './material-seed.ts'
+import { bundledMaterialRoot, materialPackForSlot, seedMaterial } from './material-seed.ts'
 // ★ D273：现场清单（库里此刻有哪些人 / 哪些技能）——生成者对话起 run 前覆盖写
 import {
+  AVAILABLE_FILE,
   summarizeAvailable,
   wantsAvailability,
   writeAvailabilityMaterial,
@@ -245,7 +247,29 @@ export async function submitChatTurn(
   // ★ D259：一个生成者可能读**几包**（编排生成者也自己写内建智能体与技能）
   const packs = materialPackForSlot(slot)
   const wantsAvailable = wantsAvailability(slot)
-  if (packs.length > 0) {
+  if (slot === 'platform-manager') {
+    if (opts?.dataDir !== undefined) {
+      const materialDir = join(
+        opts.dataDir,
+        'runtime',
+        'platform-manager',
+        conversation.workspaceId,
+      )
+      await writeAvailabilityMaterial({
+        materialDir,
+        store,
+        workspaceId: conversation.workspaceId,
+        dataDir: opts.dataDir,
+        now,
+      })
+        .then((summary) => log?.info?.(summarizeAvailable(summary)))
+        .catch((err: unknown) => {
+          log?.warn?.(
+            `现场清单没写出来（这次它只能靠问用户）：${err instanceof Error ? err.message : String(err)}`,
+          )
+        })
+    }
+  } else if (packs.length > 0) {
     await seedMaterial({ workDir: dir, packs, now, availability: wantsAvailable }).catch(() => false)
   }
   /*
@@ -253,7 +277,7 @@ export async function submitChatTurn(
    * **现场清单**——库里此刻有哪些能被编排引用的人、有哪些技能，覆盖写进 `material/available.md`。
    * 失败只告警：清单是辅助，缺了最多让它多问一句，对话必须照常能说。
    */
-  if (wantsAvailable) {
+  if (wantsAvailable && slot !== 'platform-manager') {
     await writeAvailabilityMaterial({
       workDir: dir,
       store,
@@ -268,6 +292,38 @@ export async function submitChatTurn(
         )
       })
   }
+
+  const runtimeInstructions =
+    slot === 'platform-manager'
+      ? [
+          effectiveInstructions(agent),
+          '',
+          '## 本轮直接引用的资料路径',
+          '',
+          `- 随包资料根目录：\`${bundledMaterialRoot()}\``,
+          ...(opts?.dataDir === undefined
+            ? []
+            : [
+                `- 现场清单：\`${join(
+                  opts.dataDir,
+                  'runtime',
+                  'platform-manager',
+                  conversation.workspaceId,
+                  AVAILABLE_FILE,
+                )}\``,
+              ]),
+          '- 以上是直接引用；不要复制到工作目录。',
+          ...(conversation.ephemeral === true
+            ? [
+                '',
+                '## 本次是原地编辑',
+                '',
+                '- 使用者从对象的「AI 编辑」入口打开了一个已有存储目录。直接读取并修改当前工作目录里的目标文件，不要另建 draft，也不要复制到别处。',
+                '- 只改使用者要求的内容，保留无关文件和字段；完成后说明改了哪些文件。',
+              ]
+            : []),
+        ].join('\n')
+      : effectiveInstructions(agent)
 
   const seq = maxSeq(await store.listChatTurns(conversation.id)) + 1
   /*
@@ -308,7 +364,7 @@ export async function submitChatTurn(
     agentRef: {
       id: agent.id,
       name: agent.name,
-      instructions: effectiveInstructions(agent),
+      instructions: runtimeInstructions,
     },
     skills: await loadTurnSkills(store, agent, conversation.skillIds ?? []),
     // ★ 这一轮属于一个**对话**，不属于任务。报告摄取只认 issue/report/run，

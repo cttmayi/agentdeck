@@ -1,6 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultFileOpenPolicy, type FileOpenPolicy } from '@agentdeck/protocol'
 import {
@@ -418,7 +418,7 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     )
     assert.equal(plan.status, 200)
     assert.equal((plan.body as { action?: string }).action, 'viewer')
-    assert.equal((plan.body as { canWrite?: boolean }).canWrite, false, '对话入口本来就没有写接口')
+    assert.equal((plan.body as { canWrite?: boolean }).canWrite, false, '指向目录外的软链不能写')
   })
 
   test('★ 读文件：内容对，而且带着 sandbox 的 CSP（agent 写的 html 不能在这个源里跑脚本）', async () => {
@@ -432,6 +432,75 @@ describe('D49 ⑩：对话的工作目录（聊天右栏底部那一栏）', () 
     const csp = res.headers.get('content-security-policy') ?? ''
     assert.match(csp, /sandbox/, `CSP 要带 sandbox，实际：${csp}`)
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  })
+
+  test('★ 从聊天页的文件栏打开后可以保存回原文件', async () => {
+    const conv = await makeConversation()
+    await writeFile(join(conv.dir, 'note.md'), '# 旧内容\n', 'utf8')
+    const plan = await json(`/api/conversations/${conv.id}/open-plan?path=note.md`)
+    assert.equal(plan.status, 200)
+    assert.equal((plan.body as { canWrite?: boolean }).canWrite, true)
+
+    const saved = await json(`/api/conversations/${conv.id}/file`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: 'note.md', text: '# 新内容\n' }),
+    })
+    assert.equal(saved.status, 200, JSON.stringify(saved.body))
+    assert.equal(await readFile(join(conv.dir, 'note.md'), 'utf8'), '# 新内容\n')
+
+    const denied = await json(`/api/conversations/${conv.id}/file`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: '../outside.md', text: 'x' }),
+    })
+    assert.equal(denied.status, 400)
+  })
+
+  test('聊天里的命令在对话工作目录执行，并返回完整结果', async () => {
+    const conv = await makeConversation()
+    await writeFile(
+      join(conv.dir, 'command.cjs'),
+      "require('node:fs').writeFileSync('command-cwd.txt', 'ok')\n",
+      'utf8',
+    )
+    const ok = await postJson(`/api/conversations/${conv.id}/command`, {
+      command: 'node command.cjs',
+      shell: 'shell',
+    })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    const result = ok.body as { exitCode: number | null; cwd: string; stdout: string; stderr: string }
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.cwd, conv.dir)
+    assert.equal(await readFile(join(conv.dir, 'command-cwd.txt'), 'utf8'), 'ok')
+
+    await writeFile(
+      join(conv.dir, 'failed.cjs'),
+      "console.error('failed-output'); process.exit(3)\n",
+      'utf8',
+    )
+    const failed = await postJson(`/api/conversations/${conv.id}/command`, {
+      command: 'node failed.cjs',
+      shell: 'shell',
+    })
+    assert.equal(failed.status, 200)
+    assert.equal((failed.body as { exitCode: number | null }).exitCode, 3)
+    assert.match((failed.body as { stderr: string }).stderr, /failed-output/)
+
+    assert.equal((await postJson(`/api/conversations/${conv.id}/command`, { command: ' ' })).status, 400)
+  })
+
+  test('临时会话不进入聊天列表', async () => {
+    const created = await postJson('/api/conversations', {
+      agentId,
+      ephemeral: true,
+      workDir: await makeTempDir('conv-files-ephemeral'),
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const id = (created.body as { conversation: { id: string } }).conversation.id
+    const listed = await json('/api/conversations')
+    const items = (listed.body as { items: Array<{ id: string }> }).items
+    assert.equal(items.some((item) => item.id === id), false)
   })
 
   test('★★ HTML 走保留目录的地址后，相对图片和 Range 视频都从同目录解析', async () => {

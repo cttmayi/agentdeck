@@ -276,6 +276,7 @@ export const agentsText = {
   /** ★ 2026-11（D159）：「设为默认」成功之后的反馈（它从行内搬进栏头，反馈跟着来这儿）。 */
   /** ★ 2026-11（D160）：**复制**——替掉了「恢复成默认值」与「改为普通智能体」两颗按钮。 */
   'agents.copy': { zh: '复制', en: 'Duplicate' },
+  'agents.editWithAi': { zh: 'AI 编辑', en: 'Edit with AI' },
   'agents.copyTitle': {
     zh: '复制成一份自建智能体：填进新建表单（指令 / CLI / 技能 / 入口都带过来），点「创建」才保存——想反悔点取消即可',
     en: 'Duplicate into a new draft: instructions, CLI, skills and entry points are filled in; nothing is saved until you press “Create”.',
@@ -440,7 +441,7 @@ export const agentsText = {
     zh: '这条记录带着「平台内置」标记，但认不出是哪一条平台成员（多半是手改过数据或老版本写坏的）。它按你自己的智能体处理：可以改，也可以删。',
     en: 'This record is flagged as platform-builtin but matches no known platform member. Treat it as your own agent: editable and deletable.',
   },
-  'agents.entryChat': { zh: '对话', en: 'Chat' },
+  'agents.entryChatTask': { zh: '聊天和任务', en: 'Chat and tasks' },
   /*
    * ★ 2026-11（D153）：**平台动作**接入点的名字（`action:<id>`）。
    *
@@ -456,7 +457,6 @@ export const agentsText = {
   'agents.actionAgentCommit': { zh: '确认生成智能体', en: 'Confirm new agent' },
   'agents.actionWorkflowCommit': { zh: '确认采纳编排', en: 'Confirm workflow' },
   'agents.actionTriggerCommit': { zh: '确认采纳触发器', en: 'Confirm trigger' },
-  'agents.entryTask': { zh: '任务', en: 'Tasks' },
   'agents.entryWorkflow': { zh: '编排', en: 'Workflows' },
   /** 一个都不勾时的提示（这是**拒绝**的理由，不是说明文字——所以它跟着校验走）。 */
   'agents.entriesEmpty': {
@@ -466,23 +466,8 @@ export const agentsText = {
   },
   'agents.collaborationLabel': { zh: '协作能力', en: 'Collaboration' },
   'agents.teamMemberEnabled': { zh: '可作为成员参与协作', en: 'Can join as a team member' },
-  'agents.teamMemberHint': {
-    zh: '允许负责人把你选进工作组；你的指令、技能和权限保持不变。',
-    en: 'Lets a lead include you in a work group while keeping your instructions, skills and permissions.',
-  },
   'agents.teamLeadEnabled': { zh: '可组织协作', en: 'Can lead collaboration' },
-  'agents.teamLeadHint': {
-    zh: '任务适合拆分时，可以提出协作方案；只有你确认后才会创建成员并运行。',
-    en: 'When a task benefits from parallel work, propose a team; members are created and start only after you confirm.',
-  },
-  'agents.collaborationNotice': {
-    zh: '“可组织协作”只开放平台协作工具，不会把其他智能体的专业能力复制给负责人。',
-    en: 'Leading adds the platform collaboration tools only; it does not copy other agents’ specialist abilities.',
-  },
-  'agents.collaborationClaudeOnly': {
-    zh: '当前只有 Claude CLI 支持协作能力；使用其他 CLI 时，这两项会自动关闭。',
-    en: 'Collaboration currently requires Claude CLI. Both options are turned off for other CLIs.',
-  },
+  'agents.collaborationUnavailable': { zh: '当前 CLI 不支持协作', en: 'Collaboration unavailable for this CLI' },
   'agents.runtimeFieldLabel': { zh: 'CLI', en: 'CLI' },
   'agents.runtimeUnverified': {
     zh: '（没核对过）',

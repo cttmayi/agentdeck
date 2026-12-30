@@ -1043,6 +1043,8 @@ export interface Conversation {
    *    `pinnedAt != null` 或 `pinnedAt ?? null`）。
    */
   pinnedAt?: number | null
+  /** 临时会话不出现在聊天列表。 */
+  ephemeral?: boolean
   /**
    * 已经看过的最后一条终态轮次。与列表里的 `unreadResult` 比较；老 daemon 不返回时
    * 按 `null` 处理。

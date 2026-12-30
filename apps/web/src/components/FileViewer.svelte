@@ -166,7 +166,6 @@
   let loading = false
   /** 能不能写由 daemon 的打开计划决定；前端不再按路径或 base 猜。 */
   $: editBlockedBySize =
-    base.startsWith('/api/fs/') &&
     viewed !== null &&
     openPlan !== null &&
     planPath === viewed.path &&
@@ -174,7 +173,6 @@
     openPlan.sizeBytes > FILE_VIEWER_EDIT_MAX_BYTES &&
     !readonlyLines
   $: canEdit =
-    base.startsWith('/api/fs/') &&
     viewed !== null &&
     openPlan !== null &&
     planPath === viewed.path &&

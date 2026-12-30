@@ -30,8 +30,8 @@
   // ★ D280：**这一页不再装技能**（安装入口只剩「沉淀设置」里那个"装回"）——随包那两份
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
   import { readApi, type Workflow } from '../lib/api.ts'
-  import { showToast } from '../lib/view.ts'
-  import { openFileByPlan } from '../lib/file-actions.ts'
+  import { openPlatformManager, showToast } from '../lib/view.ts'
+  import { openFileByPlan, readWorkDir } from '../lib/file-actions.ts'
   import { subagentConflictOf } from '../lib/subagents.ts'
   import {
     createWorkflowAgent,
@@ -47,12 +47,14 @@
   import { previewAgentMemoryPrompt, saveMemories } from '../lib/memory.ts'
   import {
     USER_ENTRY_CHOICES,
-    USER_ENTRY_LABEL_KEYS,
+    USER_ENTRY_GROUPS,
     actionEntriesOf,
     agentEntries,
     hasAnyEntry,
+    hasEntryGroup,
     hasEntry,
     isPlatformMember,
+    toggleEntryGroup,
   } from '../lib/members.ts'
 
   /**
@@ -160,6 +162,20 @@
 
   let busy = false
   let error = ''
+
+  async function editWithAi(): Promise<void> {
+    if (busy || isNew || readOnly || !dirBase) return
+    busy = true
+    error = ''
+    try {
+      const workDir = await readWorkDir(dirBase)
+      openPlatformManager('agent', { workDir, ephemeral: true })
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    } finally {
+      busy = false
+    }
+  }
 
   /**
    * ★★ D426：这张表单里**勾上的「本机目录里的技能」**（还没进库的那些）。
@@ -1583,6 +1599,14 @@
         >{$t('agents.setDefault')}</button>
       {/if}
       {#if !isNew}
+      <button
+        type="button"
+        class="btn btn--secondary"
+        data-agent-ai-edit
+        disabled={busy || readOnly}
+        title={readOnly ? $t('agents.builtinReadOnly') : ''}
+        onclick={() => void editWithAi()}
+      >{$t('agents.editWithAi')}</button>
       <!-- ★ 2026-11（D160）：**复制**（平台成员与自建都能用；想改内置就改副本）。 -->
       <button
         type="button"
@@ -1895,17 +1919,23 @@
         <section class="cell entry-cell" data-agent-entries>
           <span class="cell-label">{$t('agents.entriesLabel')}</span>
           <div class="entry-picker" class:locked={readOnly || isWf}>
-            {#each USER_ENTRY_CHOICES as entry (entry)}
+            {#each USER_ENTRY_GROUPS as group (group.id)}
               <label class="entry-option">
                 <input
                   type="checkbox"
-                  value={entry}
-                  data-entry={entry}
-                  bind:group={draft.entries}
+                  data-entry-group={group.id}
+                  checked={hasEntryGroup(draft.entries ?? [], group.id)}
+                  onchange={(event) => {
+                    draft.entries = toggleEntryGroup(
+                      draft.entries ?? [],
+                      group.id,
+                      event.currentTarget.checked,
+                    )
+                  }}
                   disabled={readOnly || isWf}
                   title={isWf ? $t('workflows.agentsEntryLockedHint') : readOnly ? $t('agents.builtinReadOnly') : ''}
                 />
-                <span>{$t(USER_ENTRY_LABEL_KEYS[entry])}</span>
+                <span>{$t(group.labelKey)}</span>
               </label>
             {/each}
           </div>
@@ -1943,12 +1973,11 @@
                   title={readOnly
                     ? $t('agents.builtinReadOnly')
                     : collaborationRuntimeLocked
-                      ? $t('agents.collaborationClaudeOnly')
-                      : $t('agents.teamMemberHint')}
+                      ? $t('agents.collaborationUnavailable')
+                      : ''}
                 />
                 <span>
                   <strong>{$t('agents.teamMemberEnabled')}</strong>
-                  <small>{$t('agents.teamMemberHint')}</small>
                 </span>
               </label>
               <label class="collab-option">
@@ -1960,21 +1989,14 @@
                   title={readOnly
                     ? $t('agents.builtinReadOnly')
                     : collaborationRuntimeLocked
-                      ? $t('agents.collaborationClaudeOnly')
-                      : $t('agents.teamLeadHint')}
+                      ? $t('agents.collaborationUnavailable')
+                      : ''}
                 />
                 <span>
                   <strong>{$t('agents.teamLeadEnabled')}</strong>
-                  <small>{$t('agents.teamLeadHint')}</small>
                 </span>
               </label>
             </div>
-            {#if collaborationRuntimeLocked}
-              <p class="hint warn collab-notice" data-collaboration-runtime-warning>
-                {$t('agents.collaborationClaudeOnly')}
-              </p>
-            {/if}
-            <p class="hint collab-notice">{$t('agents.collaborationNotice')}</p>
           </section>
         {/if}
 

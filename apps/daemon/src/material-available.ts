@@ -39,15 +39,19 @@ import { loadWorkflows } from './workflows.ts'
 /** 清单文件名（与本文件同级，落在 `material/` 下）。 */
 export const AVAILABLE_FILE = 'available.md'
 
-export interface AvailableOptions {
-  /** 工作目录（对话的目录）。 */
-  workDir: string
+interface AvailableOptionsBase {
   store: Store
   workspaceId: WorkspaceId
   /** 读取已有编排与触发器时使用；旧调用不传时这两段保持为空。 */
   dataDir?: string
   now?: number
 }
+
+export type AvailableOptions = AvailableOptionsBase &
+  (
+    | { workDir: string; materialDir?: never }
+    | { materialDir: string; workDir?: never }
+  )
 
 export interface AvailableSummary {
   /** 可以写进编排的人（名字）。 */
@@ -184,7 +188,9 @@ export async function writeAvailabilityMaterial(opts: AvailableOptions): Promise
 
   lines.push(`落盘时间：${new Date(now).toISOString()}`, '')
 
-  const target = join(opts.workDir, MATERIAL_DIR)
+  const target =
+    opts.materialDir ?? (opts.workDir === undefined ? '' : join(opts.workDir, MATERIAL_DIR))
+  if (target === '') throw new Error('缺少现场清单输出目录')
   await mkdir(target, { recursive: true })
   await writeFile(join(target, AVAILABLE_FILE), lines.join('\n'), 'utf8')
 

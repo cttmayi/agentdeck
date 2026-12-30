@@ -20,6 +20,7 @@
   } from '../lib/chat-scroll.ts'
   import { ChatRenderCache } from '../lib/chat-render-cache.ts'
   import { isTerminalRunStatus } from '../lib/run-status.ts'
+  import { runConversationCommand } from '../lib/chat-actions.ts'
   import {
     chatTurnWindow as computeChatTurnWindow,
     type ChatTurnWindow,
@@ -1175,6 +1176,7 @@
    * 详情页只读）。空字符串 = 平台自动分配。
    */
   let draftWorkDir = ''
+  let draftEphemeral = false
   /** 「浏览…」那颗按钮开的目录选择框（分批第 229 批；与输入框共享一个值，见模板）。 */
   let dirPickerOpen = false
   /**
@@ -2417,6 +2419,7 @@
         agentId: draftPick.agentId,
         ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
         ...(draftPick.skillId === '' ? {} : { skillIds: [draftPick.skillId] }),
+        ...(draftEphemeral ? { ephemeral: true } : {}),
       })
       drafting = false
       input = ''
@@ -2452,6 +2455,8 @@
     draftChoice = first === '' ? '' : `agent:${first}`
     draftPick = { agentId: first, skillId: '' }
     draftDesignTarget = managerId === null ? null : (intent?.target ?? null)
+    draftWorkDir = intent?.workDir ?? ''
+    draftEphemeral = intent?.ephemeral === true
   }
 
   /**
@@ -2642,6 +2647,7 @@
           // 空 = 平台自动分配：**不传** `workDir`（`exactOptionalPropertyTypes`
           // 下显式传 undefined 是非法的；省略才是"没设"）。
           ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
+          ...(draftEphemeral ? { ephemeral: true } : {}),
         })
         drafting = false
         input = ''
@@ -3070,6 +3076,12 @@
    */
   function onBubbleClick(event: MouseEvent): void {
     const target = event.target as Element | null
+    const commandButton = target?.closest('[data-command-run]') as HTMLButtonElement | null
+    if (commandButton !== null) {
+      event.preventDefault()
+      void runDisplayedCommand(commandButton)
+      return
+    }
     const link = target?.closest('[data-file-path]') as HTMLElement | null
     if (link === null) return
     const rel = link.dataset['filePath'] ?? ''
@@ -3103,6 +3115,63 @@
       }
     }
     void openPath(link, rel)
+  }
+
+  async function runDisplayedCommand(button: HTMLButtonElement): Promise<void> {
+    const conversation = activeConversation
+    const bar = button.parentElement
+    const pre = bar?.previousElementSibling
+    const code = pre?.querySelector('code')
+    const command = code?.textContent?.trim() ?? ''
+    const shell = button.dataset['commandRun']
+    if (
+      conversation === null ||
+      bar === null ||
+      command === '' ||
+      (shell !== 'shell' && shell !== 'powershell' && shell !== 'cmd') ||
+      button.dataset['commandState'] === 'running'
+    ) {
+      return
+    }
+    bar.querySelector('.code-command-result')?.remove()
+    const resultView = document.createElement('div')
+    resultView.className = 'code-command-result'
+    resultView.setAttribute('aria-live', 'polite')
+    bar.insertAdjacentElement('afterend', resultView)
+    button.dataset['commandState'] = 'running'
+    button.disabled = true
+    button.textContent = $t('markdown.runCommandRunning')
+    try {
+      const result = await runConversationCommand(conversation.id, command, shell)
+      const succeeded = result.exitCode === 0 && !result.timedOut && result.error === null
+      const lines = [
+        `${$t(succeeded ? 'markdown.runCommandDone' : 'markdown.runCommandFailed')}${
+          result.exitCode === null
+            ? ''
+            : ` · ${$t('markdown.runCommandExit', { code: result.exitCode })}`
+        }`,
+      ]
+      if (result.error !== null) lines.push(result.error)
+      const output = [result.stdout.trimEnd(), result.stderr.trimEnd()]
+        .filter((part) => part !== '')
+        .join('\n')
+      if (output !== '') lines.push(output)
+      else if (succeeded) lines.push($t('markdown.runCommandNoOutput'))
+      if (result.truncated) lines.push($t('markdown.runCommandTruncated'))
+      resultView.dataset['state'] = succeeded ? 'success' : 'failed'
+      resultView.textContent = lines.join('\n\n')
+    } catch (error) {
+      resultView.dataset['state'] = 'failed'
+      resultView.textContent = `${$t('markdown.runCommandFailed')}\n\n${
+        error instanceof Error ? error.message : String(error)
+      }`
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false
+        button.textContent = $t('markdown.runCommand')
+        button.dataset['commandState'] = 'done'
+      }
+    }
   }
 
   /** 按 daemon 给出的打开计划处理一条相对路径；进入查看器时带行号照旧跳行。 */
@@ -3275,6 +3344,7 @@
       {#if turn.output}
         <div
           class="bubble-link-host"
+          data-command-execution="1"
           use:enhanceMarkdownAction={pathVerifyTick}
           onclick={onBubbleClick}
         >
