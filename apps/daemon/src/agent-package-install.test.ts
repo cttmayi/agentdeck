@@ -391,4 +391,86 @@ describe('★ 智能体实体包安装（远端 payload 路）', () => {
       )
     })
   })
+
+  test('installs missing shared skills into the library and attaches them to the agent', async () => {
+    await withDaemon(async (url, dir) => {
+      const res = await installAgent(url, {
+        source: {
+          kind: 'payload',
+          name: '分析员',
+          files: {
+            'agent.json': JSON.stringify({
+              name: '分析员',
+              sharedSkills: ['research', 'notes'],
+            }),
+            'instructions.md': '先查资料，再做结论。',
+            'skills/research/SKILL.md': '# 调研\n\n核对一手来源。',
+            'skills/research/references/checklist.md': '逐条核对。',
+            'skills/notes/SKILL.md': '# 笔记',
+            'skills/private/SKILL.md': '# 私有方法',
+          },
+          sourceRef: 'remote:分析员',
+        },
+        name: '分析员',
+      })
+
+      assert.equal(res.status, 201)
+      const agent = res.body['agent'] as { id: string; skillIds: string[] }
+      const library = (await (await fetch(`${url}/api/skills`)).json()) as {
+        skills: Array<{ id: string; name: string; body: string; files?: Record<string, string> }>
+      }
+      assert.deepEqual(library.skills.map((skill) => skill.name).sort(), ['notes', 'research'])
+      assert.deepEqual(
+        new Set(agent.skillIds),
+        new Set(library.skills.map((skill) => skill.id)),
+      )
+      const research = library.skills.find((skill) => skill.name === 'research')
+      assert.match(research?.body ?? '', /核对一手来源/)
+      assert.equal(research?.files?.['references/checklist.md'], '逐条核对。')
+      await assert.rejects(() =>
+        readFile(join(dir, 'agents', '分析员', 'skills', 'research', 'SKILL.md'), 'utf8'),
+      )
+      assert.equal(
+        await readFile(join(dir, 'agents', '分析员', 'skills', 'private', 'SKILL.md'), 'utf8'),
+        '# 私有方法',
+      )
+    })
+  })
+
+  test('reuses an existing local skill with the same name without overwriting it', async () => {
+    await withDaemon(async (url) => {
+      const installed = (await (
+        await fetch(`${url}/api/skills`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ skills: [{ name: 'research', body: '# 本地版本' }] }),
+        })
+      ).json()) as { installed: Array<{ id: string }> }
+      const localId = installed.installed[0]!.id
+
+      const res = await installAgent(url, {
+        source: {
+          kind: 'payload',
+          name: '分析员',
+          files: {
+            'agent.json': JSON.stringify({ name: '分析员', sharedSkills: ['research'] }),
+            'instructions.md': '先查资料，再做结论。',
+            'skills/research/SKILL.md': '# 远端版本',
+          },
+          sourceRef: 'remote:分析员',
+        },
+        name: '分析员',
+      })
+
+      assert.equal(res.status, 201)
+      const agent = res.body['agent'] as { skillIds: string[] }
+      assert.deepEqual(agent.skillIds, [localId])
+      const library = (await (await fetch(`${url}/api/skills`)).json()) as {
+        skills: Array<{ id: string; name: string; body: string }>
+      }
+      assert.equal(library.skills.length, 1)
+      assert.equal(library.skills[0]?.id, localId)
+      assert.equal(library.skills[0]?.body, '# 本地版本')
+    })
+  })
 })

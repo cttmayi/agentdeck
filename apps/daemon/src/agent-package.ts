@@ -7,9 +7,9 @@
  *
  *   一个目录 = 一个智能体：
  *
- *     agents/<名字>/agent.json            ← 结构化（包里**只**带 name；见下）
+ *     agents/<名字>/agent.json            ← 结构化（name + 可选 sharedSkills；见下）
  *     agents/<名字>/instructions.md      ← 指令正文（组装前；**必需**——空身份装进来不干活）
- *     agents/<名字>/skills/<技能名>/      ← 它独有的技能（SKILL.md + 支持文件，可执行位保留）
+ *     agents/<名字>/skills/<技能名>/      ← 随包技能（SKILL.md + 支持文件，可执行位保留）
  *     agents/<名字>/agents/<定义>.toml|md ← 它自带的 subagent 定义（D530：.toml=codex / .md=claude）
  *     agents/<名字>/<支持文件/脚本…>      ← 正文之外的东西（D288/D388 同款待遇）
  *
@@ -20,14 +20,16 @@
  * 什么随包、什么不随包（本机专属字段在装的时候填）
  * ══════════════════════════════════════════════════════════════════
  *
- *   随包：`name`、`instructions.md`、独有技能、**自带 subagent 定义**、支持文件。
+ *   随包：`name`、`instructions.md`、技能（`sharedSkills` 列出的同步进本地技能库，
+ *   其余落成独有技能）、**自带 subagent 定义**、支持文件。
  *   不随包（装了也是骗人的）：
  *     · `id` / `workspaceId` —— 本机新 ULID / 本机工作区；
  *     · `runtimeKey` —— 跟随全局默认 CLI（`'default'`，与新建智能体同一语义）；
  *     · `model` —— null（跟随本机全局模型配置）；
  *     · `memoryEnabled` —— false（与「新建的智能体」同一默认，分批第 259 批）；
  *     · `memory.jsonl` —— **包里有也不装**（记忆是本机专属，只有人能写）；
- *     · `workDir` / `skillIds` —— null / []（独有技能是文件资产，不进技能库）。
+ *     · `workDir` —— null；`skillIds` —— 按 `sharedSkills` 对账到本机技能 id
+ *       （已有同名技能直接复用，缺的才安装；旧包没有该字段时仍为空）。
  *
  * ══════════════════════════════════════════════════════════════════
  * 名字只算一处（v2 的对账版）
@@ -61,6 +63,7 @@ import {
   type GitExec,
 } from '@agentdeck/skill-source'
 import { slugForAgentName } from '@agentdeck/store-file'
+import { installSkillPayloads } from './skill-install.ts'
 import { USER_ENTRIES } from './platform-member.ts'
 
 /** 安装失败时的结构化错误（界面按 code 分支；`name_taken` 走确认框）。 */
@@ -81,7 +84,7 @@ export interface AgentPackageOutcome {
   ignored: Array<{ path: string; reason: string }>
   resolvedFrom: string
   sourceRef: string
-  /** 随包装成独有技能的那些技能名。 */
+  /** 随包携带的那些技能名（共享库技能会同步进技能库，其余落成独有技能）。 */
   includedSkills: Array<{ name: string }>
   /** 随包装成自带 subagent 定义的那些文件名（D530）。 */
   includedSubagents: Array<{ name: string }>
@@ -189,6 +192,21 @@ export async function installAgentPackage(input: {
       '包里没有 instructions.md（或它是空的）。指令正文是一个智能体的身份，空身份装进来也不会干活。',
     )
   }
+  const sharedSkillsField = (parsed as { sharedSkills?: unknown }).sharedSkills
+  let sharedSkillNames: string[] = []
+  if (sharedSkillsField !== undefined) {
+    if (
+      !Array.isArray(sharedSkillsField) ||
+      sharedSkillsField.some((value) => typeof value !== 'string' || value.trim() === '') ||
+      new Set(sharedSkillsField).size !== sharedSkillsField.length
+    ) {
+      throw new AgentPackageError(
+        'bad_shared_skills',
+        'agent.json 的 sharedSkills 必须是不重复的非空技能名数组。',
+      )
+    }
+    sharedSkillNames = sharedSkillsField as string[]
+  }
 
   // ── 3. 校验包内技能（skills/<名字>/SKILL.md——与库技能同一关）──
   const bundled: BundledSkill[] = []
@@ -225,6 +243,17 @@ export async function installAgentPackage(input: {
       throw new AgentPackageError('bad_bundled_skill', `包内技能 ${skillName} 不合格：${message}`)
     }
   }
+  const bundledByName = new Map(bundled.map((skill) => [skill.name, skill]))
+  for (const name of sharedSkillNames) {
+    if (!bundledByName.has(name)) {
+      throw new AgentPackageError(
+        'bad_shared_skills',
+        `agent.json 声明了共享技能「${name}」，但包里没有 skills/${name}/SKILL.md。`,
+      )
+    }
+  }
+  const sharedNames = new Set(sharedSkillNames)
+  const exclusiveBundled = bundled.filter((skill) => !sharedNames.has(skill.name))
 
   // ── 3b. 校验包内 subagent 定义（agents/<名字>.toml|md——D530）──
   //   只认**顶层**文件：codex/claude 的加载器都是"目录下每个文件 = 一个 agent"，
@@ -258,8 +287,42 @@ export async function installAgentPackage(input: {
     )
   }
 
-  // ── 5. 落盘：本机字段在装的时候填（见文件头"什么不随包"）──
+  // ── 4b. 共享库技能：本地缺的同步安装；已有同名技能只复用、不覆盖 ──
   const now = Date.now()
+  const librarySkillIdByName = new Map(
+    (await store.listSkills(workspaceId)).map((skill) => [skill.name, skill.id as string]),
+  )
+  const missingSharedSkills = bundled.filter(
+    (skill) => sharedNames.has(skill.name) && !librarySkillIdByName.has(skill.name),
+  )
+  if (missingSharedSkills.length > 0) {
+    const installed = await installSkillPayloads({
+      store,
+      workspaceId,
+      payloads: missingSharedSkills.map((skill) => ({
+        name: skill.name,
+        body: skill.body,
+        files: skill.files,
+        executable: skill.executable,
+        source: 'remote',
+      })),
+      overwrite: false,
+      now,
+    })
+    if (installed.skipped.length > 0) {
+      const skipped = installed.skipped[0]!
+      throw new AgentPackageError(
+        'bad_shared_skills',
+        `共享技能「${skipped.name}」没能同步安装：${skipped.reason}`,
+      )
+    }
+    for (const skill of installed.installed) {
+      librarySkillIdByName.set(skill.name, skill.id as string)
+    }
+  }
+  const sharedSkillIds = sharedSkillNames.map((name) => librarySkillIdByName.get(name)!)
+
+  // ── 5. 落盘：本机字段在装的时候填（见文件头"什么不随包"）──
   const agent: Agent = {
     /*
      * ★ D532（实测订正）：覆盖重装**必须复用旧记录的 id**。
@@ -278,7 +341,7 @@ export async function installAgentPackage(input: {
     model: null,
     runtimeKey: 'default',
     workDir: null,
-    skillIds: [],
+    skillIds: sharedSkillIds as Agent['skillIds'],
     env: {},
     reviewStandard: null,
     entries: [...USER_ENTRIES],
@@ -314,7 +377,7 @@ export async function installAgentPackage(input: {
   if (clash !== null) {
     const oldOwner = agentSkillOwner(clash.id)
     const existingSkillNames = await store.listExclusiveSkillNames(oldOwner)
-    const bundledNames = new Set(bundled.map((s) => s.name))
+    const bundledNames = new Set(exclusiveBundled.map((s) => s.name))
     for (const oldName of existingSkillNames) {
       if (!bundledNames.has(oldName)) await store.removeExclusiveSkill(oldOwner, oldName)
     }
@@ -325,8 +388,8 @@ export async function installAgentPackage(input: {
     }
   }
 
-  // 包内技能装成**新智能体**的独有技能（不进技能库、skillIds 留空——文件资产）
-  for (const skill of bundled) {
+  // 包内未声明为共享库技能的条目装成新智能体的独有技能（文件资产，不进技能库）。
+  for (const skill of exclusiveBundled) {
     await store.writeExclusiveSkill(
       agentSkillOwner(agent.id),
       skill.name,

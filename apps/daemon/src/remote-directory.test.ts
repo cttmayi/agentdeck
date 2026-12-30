@@ -150,4 +150,49 @@ describe('remote directory packages', () => {
     const serialized = JSON.stringify(packageData)
     assert.doesNotMatch(serialized, /SECRET_TOKEN|private workdir|private-model|private-runtime|shared-skill/)
   })
+
+  test('agent package carries library skills attached through skillIds', async () => {
+    const shared = skill({
+      id: 'shared-skill',
+      name: 'research',
+      body: '# Research',
+      files: { 'references/checklist.md': 'Check sources.' },
+      executable: ['scripts/search.sh'],
+    })
+    const store = fakeStore({
+      skills: [shared],
+      agents: [agent({ id: 'a1', name: 'Analyst', instructions: '# Analyst' })],
+      exclusiveSkills: [skill({ id: 'owned-skill', name: 'analysis', body: '# Analysis' })],
+    })
+
+    const directory = await listRemoteDirectory(store, workspaceId)
+    assert.equal(directory.agents[0]?.skillCount, 2)
+
+    const packageData = await readRemoteAgentPackage(store, workspaceId, 'Analyst')
+    assert.ok(packageData)
+    assert.deepEqual(JSON.parse(packageData.files['agent.json']!), {
+      name: 'Analyst',
+      sharedSkills: ['research'],
+    })
+    assert.equal(packageData.files['skills/research/SKILL.md'], '# Research')
+    assert.equal(
+      packageData.files['skills/research/references/checklist.md'],
+      'Check sources.',
+    )
+    assert.equal(packageData.files['skills/analysis/SKILL.md'], '# Analysis')
+    assert.deepEqual(packageData.executable, ['skills/research/scripts/search.sh'])
+  })
+
+  test('an exclusive skill with the same name shadows the attached library skill', async () => {
+    const store = fakeStore({
+      skills: [skill({ id: 'shared-skill', name: 'research', body: '# Library' })],
+      agents: [agent({ id: 'a1', name: 'Analyst', instructions: '# Analyst' })],
+      exclusiveSkills: [skill({ id: 'owned-skill', name: 'research', body: '# Exclusive' })],
+    })
+
+    const packageData = await readRemoteAgentPackage(store, workspaceId, 'Analyst')
+    assert.ok(packageData)
+    assert.deepEqual(JSON.parse(packageData.files['agent.json']!), { name: 'Analyst' })
+    assert.equal(packageData.files['skills/research/SKILL.md'], '# Exclusive')
+  })
 })

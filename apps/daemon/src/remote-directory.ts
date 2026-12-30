@@ -89,6 +89,7 @@ export async function listRemoteDirectory(
     store.listAgents(workspaceId),
   ])
 
+  const skillsById = new Map(skills.map((skill) => [skill.id as string, skill]))
   const agentSummaries: RemoteAgentSummary[] = []
   for (const agent of uniqueByName(agents.filter(packageableAgent))) {
     const owner = agentSkillOwner(agent.id)
@@ -96,10 +97,13 @@ export async function listRemoteDirectory(
       store.listExclusiveSkillNames(owner),
       store.listExclusiveSubagentNames(owner),
     ])
+    const attachedLibraryNames = agent.skillIds
+      .map((id) => skillsById.get(id as string)?.name)
+      .filter((name): name is string => name !== undefined)
     agentSummaries.push({
       name: agent.name,
       description: agentDescription(agent.instructions),
-      skillCount: skillNames.length,
+      skillCount: new Set([...attachedLibraryNames, ...skillNames]).size,
       subagentCount: subagentNames.length,
     })
   }
@@ -143,27 +147,54 @@ export async function readRemoteAgentPackage(
   if (agent === undefined) return null
 
   const owner = agentSkillOwner(agent.id)
-  const [skills, subagentNames] = await Promise.all([
+  const [librarySkills, exclusiveSkills, subagentNames] = await Promise.all([
+    store.listSkills(workspaceId),
     store.listExclusiveSkills(owner),
     store.listExclusiveSubagentNames(owner),
   ])
 
-  const files: Record<string, string> = {
-    'agent.json': `${JSON.stringify({ name: agent.name }, null, 2)}\n`,
-    'instructions.md': agent.instructions,
-  }
+  const files: Record<string, string> = { 'instructions.md': agent.instructions }
   const executable: string[] = []
+  const exclusiveNames = new Set(exclusiveSkills.map((skill) => skill.name))
 
-  for (const skill of [...skills].sort((left, right) => left.name.localeCompare(right.name))) {
+  const writeSkill = (skill: {
+    name: string
+    body: string
+    files?: Record<string, string>
+    executable?: string[]
+  }): void => {
     const prefix = `skills/${skill.name}`
     files[`${prefix}/SKILL.md`] = skill.body
-    for (const [relPath, content] of Object.entries(skill.files).sort(([left], [right]) =>
+    for (const [relPath, content] of Object.entries(skill.files ?? {}).sort(([left], [right]) =>
       left.localeCompare(right),
     )) {
       files[`${prefix}/${relPath}`] = content
     }
-    for (const relPath of skill.executable) executable.push(`${prefix}/${relPath}`)
+    for (const relPath of skill.executable ?? []) executable.push(`${prefix}/${relPath}`)
   }
+  for (const skill of [...exclusiveSkills].sort((left, right) =>
+    left.name.localeCompare(right.name),
+  )) {
+    writeSkill(skill)
+  }
+
+  const libraryById = new Map(librarySkills.map((skill) => [skill.id as string, skill]))
+  const sharedSkills = [
+    ...new Map(
+      agent.skillIds
+        .map((id) => libraryById.get(id as string))
+        .filter((skill): skill is Skill => skill !== undefined)
+        .filter((skill) => !exclusiveNames.has(skill.name))
+        .map((skill) => [skill.name, skill] as const),
+    ).values(),
+  ].sort((left, right) => left.name.localeCompare(right.name))
+  for (const skill of sharedSkills) writeSkill(skill)
+
+  const manifest = {
+    name: agent.name,
+    ...(sharedSkills.length > 0 ? { sharedSkills: sharedSkills.map((skill) => skill.name) } : {}),
+  }
+  files['agent.json'] = `${JSON.stringify(manifest, null, 2)}\n`
 
   for (const fileName of [...subagentNames].sort()) {
     const content = await store.getExclusiveSubagent(owner, fileName)
