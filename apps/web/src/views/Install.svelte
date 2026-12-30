@@ -17,6 +17,12 @@
     refreshRemote,
   } from '../lib/remote-store.ts'
   import { remoteDirectory } from '../lib/remote.ts'
+  import {
+    buildInstallAgentCatalog,
+    buildInstallSkillCatalog,
+    filterInstallCatalog,
+    type InstallCatalogFilter,
+  } from '../lib/install-catalog.ts'
   import { catalogEntryState, agentCatalogEntryState } from '../lib/skill-catalog.ts'
   import { fetchSkillList, type SkillListEntry, type SkillListResult } from '../lib/skill-list.ts'
   import { t, tx } from '../lib/i18n.ts'
@@ -46,31 +52,16 @@
    *   这样"装一个智能体"不会被几十条技能淹没（技能与智能体走两条不同的接口、
    *   装进两个不同的库，是最该分清楚的一件事）。
    *
-   * ★ 技能页签内部沿用技能页原来的三个来源页签（清单、路径/GitHub、远端目录——
-   *   2026-12 使用者拍板清单排第一、作为默认）；
-   *   智能体页签现在只有「从清单装」一条路（手输来源等以后）。
+   * 每个种类下只分两个入口：目录安装（本地清单与远端目录合并）和链接/GitHub/
+   * 包目录。来源是目录里的筛选条件，不再要求使用者先按来源换页。
    */
   /** 大页签：装什么。 */
   let kindTab: 'skills' | 'agents' = 'skills'
-  /**
-   * 技能页签里的来源页签。
-   * ⚠️ D426：类型里原来还有 `'dirs'`（「从本地安装」页签）。那个页签整条删掉了——
-   *   那一段现在在**技能页主列表下方**（同一屏），与安装无关。
-   */
-  /**
-   * 技能页签的三个来源子页签。
-   * ★ 2026-12（使用者拍板）：「从清单安装」排**第一**、作为默认——清单（catalog v2 起
-   *   是实体目录）是最常用的一条路，进页就该直接看见它。
-   */
-  let tab: 'list' | 'path' | 'remote' = 'list'
+  let tab: 'catalog' | 'path' = 'catalog'
   let sourceInput = ''
   let nameInput = ''
-  /**
-   * 智能体页签的来源子页签（2026-12 使用者拍板"可统一的都统一"：给智能体补上
-   * 手输来源，推翻此前"智能体先不做手输来源"的暂缓）。清单排第一、默认——
-   * 与技能页签同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。
-   */
-  let agentTab: 'list' | 'path' | 'remote' = 'list'
+  let agentTab: 'catalog' | 'path' = 'catalog'
+  let catalogSource: InstallCatalogFilter = 'all'
   let agentSourceInput = ''
   let agentNameInput = ''
   /**
@@ -127,6 +118,7 @@
     errorHint = null
     result = null
     note = []
+    pageError = ''
     agentInstallNote = ''
   }
 
@@ -436,6 +428,16 @@
     }
   }
 
+  function checkAgentCatalogUpdate(name: string): void {
+    const entry = agentCatalogAll.find(
+      (candidate) => candidate.source === 'local' && candidate.name === name,
+    )
+    const local = $agents.find((agent) => agent.name === name)
+    if (entry?.local && local?.packageRef) {
+      void checkAgentPackageUpdateRow(entry.local, local)
+    }
+  }
+
   /**
    * 取安装清单。
    *
@@ -461,35 +463,14 @@
     }
   }
 
+  async function refreshCatalog(): Promise<void> {
+    await Promise.all([loadSkillListOnce({ refresh: true }), refreshRemote()])
+  }
+
   /**
-   * ══════════════════════════════════════════════════════════════════
-   * 「本地清单」按 category 分组、可折叠（默认折叠）
-   * ══════════════════════════════════════════════════════════════════
-   *
-   * ★ 类别 id 是清单里的**机器值**（英文，如 `software`）。**先显示哪一组**是
-   *   界面的事，所以顺序写死在这里；**显示名**在词表里（`skills.cat*`，D39）。
-   *   认不出的 id（清单比界面新、加了新类别）排到最后、按字母序，并**原样显示
-   *   那个 id**——显示一个英文 id 好过把它悄悄丢掉。
+   * 类别 id 是清单里的机器值（英文，如 `software`），显示名在 `skills.cat*` 词条里。
+   * 统一目录不再按类别折叠，但每行仍保留类别，避免合并来源后丢掉原有信息。
    */
-  const CATEGORY_ORDER = [
-    'software',
-    'docs',
-    'slides',
-    /**
-     * ★★ D456（使用者："一个 SKILL 可以在多个类里……你可以根据此特性重新考虑分类"）：
-     *   **视觉与品牌**单独成组。原来 `canvas-design`（海报/封面/信息图）与
-     *   `brand-guidelines`（品牌规范）挤在「写作、创意 & 媒体」里，`theme-factory`
-     *   （配色主题）挤在「幻灯片」里——三条都是"给产物套视觉规范"，却因为产物不同
-     *   分在三处。**有了多组归属**之后它们可以同时出现在自己真正的归属和产物组里。
-     */
-    'visual',
-    'research',
-    'planning',
-    'persona',
-    'writing',
-    'security',
-    'other',
-  ]
   // ⚠️ 写成 `as const`：`tx` 只接受词表里**真的有**的键（字面量联合），
   //    `Record<string, string>` 会退化成 `string` 而被它拒。
   const CATEGORY_KEYS = {
@@ -509,85 +490,52 @@
     return key ? tx(key) : id
   }
 
-  interface SkillGroup {
-    id: string
-    entries: SkillListEntry[]
-  }
-
-  /**
-   * 把清单条目按 `categories` 分组，按 `CATEGORY_ORDER` 排、未知的垫底。
-   *
-   * ★★ D456：一条条目**可以进多个组**（`pptx` 既是 Office 格式、又是演示产物）。
-   *   同一条在几个组里就出现几次——这是事实，不是重复。
-   *   ⚠️ D457（使用者："不用写「也在：🎨 视觉与品牌」，没必要"）：条目上**不**标
-   *   别的组名。
-   *
-   * ⚠️ 组内顺序 = 清单里的顺序（`entries` 是原数组），所以"某条在每组里排第几"
-   *   由清单自己决定，不在这里排序。
-   */
-  function groupSkillList(entries: SkillListEntry[]): SkillGroup[] {
-    const byCat = new Map<string, SkillListEntry[]>()
-    for (const e of entries) {
-      for (const cat of e.categories) {
-        const list = byCat.get(cat)
-        if (list) list.push(e)
-        else byCat.set(cat, [e])
-      }
-    }
-    const known = CATEGORY_ORDER.filter((c) => byCat.has(c))
-    const unknown = [...byCat.keys()].filter((c) => !CATEGORY_ORDER.includes(c)).sort()
-    return [...known, ...unknown].map((id) => ({ id, entries: byCat.get(id)! }))
-  }
-
-  /**
-   * 哪几组是展开的——**默认全折叠**（空对象）。
-   *
-   * ⚠️ 这一页是 **legacy 反应式**（用 `let` + `$:`，没有 runes）：改这个对象要
-   *    **整体重新赋值**（`{ ...openCats, [id]: … }`）才会触发重渲染，就地改属性
-   *    不会。这也是它写成对象而不是 `Set` 的原因（`Set` 就地增删同样不触发）。
-   */
-  let openCats: Record<string, boolean> = {}
-  function toggleCat(id: string): void {
-    openCats = { ...openCats, [id]: !openCats[id] }
-  }
-  // ★ v2：技能条目（kind 缺省 = skill）走类别折叠；智能体条目（kind=agent）平铺。
-  //   两个大页签各取各的（智能体页签只显示 agentList）。
-  $: skillGroups = groupSkillList((skillList?.entries ?? []).filter((e) => e.kind !== 'agent'))
-  $: agentList = (skillList?.entries ?? []).filter((e) => e.kind === 'agent')
+  $: skillCatalogAll = buildInstallSkillCatalog(
+    skillList?.entries ?? [],
+    $remoteCatalog?.skills ?? [],
+    $remoteUrlValue,
+  )
+  $: agentCatalogAll = buildInstallAgentCatalog(
+    skillList?.entries ?? [],
+    $remoteCatalog?.agents ?? [],
+    $remoteUrlValue,
+  )
+  $: skillCatalog = filterInstallCatalog(skillCatalogAll, catalogSource)
+  $: agentCatalog = filterInstallCatalog(agentCatalogAll, catalogSource)
+  $: catalogLoading =
+    catalogSource === 'local'
+      ? skillListLoading && skillList === null
+      : catalogSource === 'remote'
+        ? $remoteLoading && $remoteCatalog === null
+        : (skillListLoading && skillList === null) ||
+          ($remoteLoading && $remoteCatalog === null)
 
   onMount(() => {
     const returnTarget = takeFocusIntent('install')
     if (returnTarget === 'remote') {
       kindTab = 'skills'
-      tab = 'remote'
+      tab = 'catalog'
+      catalogSource = 'remote'
     }
-    // ★ 进页取一次清单（daemon 侧有进程内缓存；切页签不再取，表头「刷新」是唯一重取入口）
+    // 进页取一次本地清单，并在后台刷新远端目录；切换来源筛选不重新发请求。
     void loadSkillListOnce()
+    void refreshRemote()
     // ★ 已安装状态按 $skills / $agents 判：这两个 store 由技能页 / 智能体页负责拉，
     //   这里不能假设使用者先去过那两页，所以进页各拉一次。
     void loadSkills()
     void loadAgents()
-    if ($remoteCatalog === null && (tab === 'remote' || agentTab === 'remote')) {
-      void refreshRemote()
-    }
   })
 </script>
 
 <section class="pane detail-pane" aria-label={$t('install.title')} data-install>
-  <!-- ★ 页面级错误（智能体装到一半撞名、使用者点「拒绝」）亮在页面顶部：它是在
-     这一页触发的事，就该在这一页看见（与技能页的卸载错误同一位置）。 -->
   {#if pageError}
     <div class="notice bad">{pageError}</div>
   {/if}
-  <!-- 智能体安装的「没装进来的东西」：warn 色（不是错误，装是成功的），
-       与技能页结果区的 ignored 明细同一个精神——少了什么必须看得见。 -->
   {#if agentInstallNote}
     <div class="notice warn">{agentInstallNote}</div>
   {/if}
 
   <div class="pane-body detail-scroll">
-    <!-- ★ 大页签：先选**装什么**（技能 / 智能体）——两条接口、两个库，
-         是这个页面最该分清楚的一件事。 -->
     <div class="tabs">
       <button
         type="button"
@@ -612,27 +560,26 @@
     </div>
 
     {#if kindTab === 'skills'}
-      <!-- ══════════ 技能：安装来源用卡片直接说明，不再叠第二层页签 ══════════ -->
       <p class="hint fs-sm install-source-lead">{$t('install.chooseSource')}</p>
       <div class="install-source-grid" role="group" aria-label={$t('install.chooseSource')}>
         <button
           type="button"
           class="btn btn--ghost install-source-card"
-          class:active={tab === 'list'}
+          class:active={tab === 'catalog'}
+          data-install-catalog-entry="skills"
           onclick={() => {
-            tab = 'list'
+            tab = 'catalog'
             resetFeedback()
-            // ★ D460：切页签**不取**（进页时已经取过一次，daemon 侧也有缓存）；
-            //   要新的内容点表头那颗「刷新」。
           }}
         >
-          <strong>{$t('skills.tabList')}</strong>
-          <span class="faint fs-xs">{$t('install.sourceListHint')}</span>
+          <strong>{$t('install.tabCatalog')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceCatalogHint')}</span>
         </button>
         <button
           type="button"
           class="btn btn--ghost install-source-card"
           class:active={tab === 'path'}
+          data-install-path-entry="skills"
           onclick={() => {
             tab = 'path'
             resetFeedback()
@@ -640,19 +587,6 @@
         >
           <strong>{$t('install.tabLink')}</strong>
           <span class="faint fs-xs">{$t('install.sourceLinkHint')}</span>
-        </button>
-        <button
-          type="button"
-          class="btn btn--ghost install-source-card"
-          class:active={tab === 'remote'}
-          onclick={() => {
-            tab = 'remote'
-            resetFeedback()
-            void refreshRemote()
-          }}
-        >
-          <strong>{$t('skills.tabRemote')}</strong>
-          <span class="faint fs-xs">{$t('install.sourceRemoteHint')}</span>
         </button>
       </div>
       <div class="install-manage">
@@ -677,7 +611,7 @@
             id="skill-source"
             bind:value={sourceInput}
             placeholder={$t('skills.sourcePlaceholder')}
-            onkeydown={(e) => e.key === 'Enter' && submitPath()}
+            onkeydown={(event) => event.key === 'Enter' && submitPath()}
           />
           <p class="faint fs-xs">
             {$t('skills.pathHintBefore')}<strong>{$t('skills.pathHintStrong')}</strong>{$t('skills.pathHintMid')}<strong>{$t('skills.pathHintSupportStrong')}</strong>{$t('skills.pathHintAfter')}
@@ -689,8 +623,6 @@
           <input id="skill-name" bind:value={nameInput} placeholder="my-skill" />
         </div>
 
-        <!-- ★ 主操作在**表单末尾**（这一页没有栏头）：与旧面板"栏头右侧那颗按钮"
-             同一个动作、同一个回执，只是位置跟着独立页的结构走。 -->
         <button
           type="button"
           class="btn btn--primary"
@@ -698,103 +630,54 @@
           disabled={busy}
           onclick={submitPath}
         >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
-      {:else if tab === 'remote'}
+      {:else}
         <div class="field">
-          <div class="field-row list-toolbar">
-            <span class="hint fs-xs" title={$remoteUrlValue}>{$remoteUrlValue}</span>
-            <span></span>
-            <button type="button" class="btn btn--ghost btn--sm" onclick={() => go('settings')}>
-              {$t('install.remoteSettings')}
-            </button>
-            <button
-              type="button"
-              class="btn btn--ghost btn--sm"
-              disabled={$remoteLoading}
-              onclick={() => void refreshRemote()}
-            >{$remoteLoading ? $t('install.remoteLoading') : $t('install.remoteRefresh')}</button>
-          </div>
-          {#if $remoteError}
-            <div class="notice bad empty-recovery">
-              <span>{$t('skills.remoteUnavailable', { error: $remoteError })}</span>
+          <div class="field-row list-toolbar catalog-toolbar">
+            <div class="catalog-filter" role="group" aria-label={$t('install.sourceFilter')}>
               <button
                 type="button"
-                class="btn btn--secondary btn--sm"
-                onclick={() => void refreshRemote()}
-              >{$t('common.retry')}</button>
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'all'}
+                aria-pressed={catalogSource === 'all'}
+                data-catalog-source="all"
+                onclick={() => (catalogSource = 'all')}
+              >{$t('install.sourceAll')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'local'}
+                aria-pressed={catalogSource === 'local'}
+                data-catalog-source="local"
+                onclick={() => (catalogSource = 'local')}
+              >{$t('install.sourceLocal')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'remote'}
+                aria-pressed={catalogSource === 'remote'}
+                data-catalog-source="remote"
+                onclick={() => (catalogSource = 'remote')}
+              >{$t('install.sourceRemote')}</button>
             </div>
-          {:else if $remoteLoading && $remoteCatalog === null}
-            <div class="skeleton"></div>
-          {:else if $remoteCatalog && $remoteCatalog.skills.length > 0}
-            <Table
-              tableClass="table--tight"
-              columns={[
-                { label: $t('skills.colName') },
-                { label: $t('skills.colVersion') },
-                { label: $t('skills.colSummary') },
-                { label: '', ariaLabel: $t('skills.colActions') },
-              ]}
-            >
-              {#snippet rows()}
-                {#each $remoteCatalog.skills as s (s.name)}
-                    {@const local = $skills.find((x) => x.name === s.name)}
-                    {@const state = catalogEntryState(local, { name: s.name, version: s.version })}
-                    <tr>
-                      <td>
-                        <code>{s.name}</code>
-                        <div class="faint fs-xs">{$t('install.remoteFileCount', { count: s.fileCount })}</div>
-                      </td>
-                      <td class="faint fs-xs">{s.version ? `v${s.version}` : $t('common.noVersion')}</td>
-                      <td class="faint fs-xs">{s.description ?? '—'}</td>
-                      <td>
-                        <button
-                          type="button"
-                          class={state.action === 'update' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
-                          disabled={busy || state.disabled}
-                          title={$t(state.hintId, state.hintParams)}
-                          onclick={() => installFromCatalog(s.name)}
-                        >
-                          {$t(state.labelId, state.labelParams)}
-                        </button>
-                      </td>
-                    </tr>
-                {/each}
-              {/snippet}
-            </Table>
-          {:else if !$remoteError}
-            <div class="empty">
-              <strong>{$t('install.remoteEmptySkills')}</strong>
-              <button type="button" class="btn btn--primary btn--sm" onclick={() => go('settings')}>
-                {$t('install.remoteSettings')}
-              </button>
-            </div>
-          {/if}
-        </div>
-      {:else}
-        <!-- 本地清单：读的是 daemon 自带的一份「安装方法」JSON（可编辑）。
-             ★ 与远端目录不同，这里**不需要**远端服务 / 同步工具 / 登录。 -->
-        <div class="field">
-          <!--
-            ★★ D460：这颗「刷新」是**唯一**的重取入口（切页签不取；daemon 侧一个进程
-            只取一次，除非刷新）。取失败时它照样在，所以它同时是"重试"的入口。
-            ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……
-            这些说明文字"）：那一句**删掉了**——清单从哪来不是使用者要读的信息。
-          -->
-          <div class="field-row list-toolbar">
+            <span class="catalog-toolbar-spacer"></span>
+            <span class="hint fs-xs ellipsis catalog-remote-url" title={$remoteUrlValue}>{$remoteUrlValue}</span>
             <button
               type="button"
               class="btn btn--ghost btn--sm"
-              disabled={skillListLoading}
-              data-refresh-list
-              onclick={() => void loadSkillListOnce({ refresh: true })}
-            >
-              {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
-            </button>
+              data-catalog-settings
+              onclick={() => go('settings')}
+            >{$t('install.remoteSettings')}</button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={skillListLoading || $remoteLoading}
+              data-refresh-catalog
+              onclick={() => void refreshCatalog()}
+            >{skillListLoading || $remoteLoading ? $t('install.catalogLoading') : $t('install.catalogRefresh')}</button>
           </div>
-          {#if skillListError}
-            <!-- ★ 清单**本身**坏掉（读不了 / 不是 JSON / 顶层格式不对）时 daemon 返回
-                 非 2xx。那是一处配置错误，必须把原文显示出来，而不是给一张空表——
-                 空表会让使用者以为"清单里就是没有东西"。 -->
-            <div class="notice bad empty-recovery">
+
+          {#if catalogSource !== 'remote' && skillListError}
+            <div class="notice bad empty-recovery" data-catalog-error="local">
               <span>{$t('skills.listLoadFailed', { error: skillListError })}</span>
               <button
                 type="button"
@@ -803,137 +686,108 @@
                 onclick={() => void loadSkillListOnce({ refresh: true })}
               >{$t('common.retry')}</button>
             </div>
-          {:else if skillListLoading && skillList === null}
-            <div class="skeleton"></div>
-          {:else if skillList}
-            {#if skillGroups.length > 0}
-              <Table
-                tableClass="table--tight"
-                columns={[
-                  { label: $t('skills.colName') },
-                  { label: $t('skills.colSource') },
-                  { label: $t('skills.colSummary') },
-                  { label: '', ariaLabel: $t('skills.colActions') },
-                ]}
-              >
-                {#snippet rows()}
-                  <!-- 按类别分组、每组一个可折叠的标题行（默认折叠）。`skillGroups`
-                       是 `$:` 响应式的，`null` 不收窄也没关系（它不是 null）。 -->
-                  {#each skillGroups as group (group.id)}
-                    <tr class="cat-row">
-                      <td colspan="4">
-                        <!-- 整行一个**真按钮**：tab 能到、读屏器能读、`aria-expanded`
-                             报折叠状态——与表格的 `ExpandToggle`、`FoldSection` 同一纪律。 -->
-                        <button
-                          type="button"
-                          class="cat-toggle"
-                          aria-expanded={openCats[group.id] ?? false}
-                          onclick={() => toggleCat(group.id)}
-                        >
-                          <span class="chevron" aria-hidden="true">{openCats[group.id] ? '▾' : '▸'}</span>
-                          <span class="cat-label">{catLabel(group.id)}</span>
-                          <span class="faint fs-xs cat-count">{group.entries.length}</span>
-                        </button>
-                      </td>
-                    </tr>
-                    {#if openCats[group.id]}
-                      {#each group.entries as e (e.name)}
-                        {@const local = $skills.find((x) => x.name === e.name)}
-                        {@const state = catalogEntryState(local, { name: e.name, version: null })}
-                        <tr>
-                          <td>
-                            <!--
-                              ★★ D452（使用者："名字重复，比如 frontend-design 下面还有一个
-                                 frontend-design"）：这里原来有两行——`<code>{e.name}</code>`
-                                 加一行 `<div>{e.name}</div>`。它是 D236 那次改名的**残留**。
-                                 删掉第二行，不拿别的字段顶上：清单里那条中文标题**根本到不了
-                                 界面**（`skill-list.ts` 的 `toEntry` 只把 URL/path 推出来的
-                                 机器名交给前端），所以这里没有"本该显示什么"可补。
-                            -->
-                            <code>{e.name}</code>
-                          </td>
-                          <td>
-                            <!-- ★ 来源是**安装方法**本身（GitHub 链接或本地路径），原样显示：
-                                 使用者要能核对"我点的这条到底从哪儿装"。长链接单行省略，
-                                 全文在 title 里。 -->
-                            <span class="faint fs-xs list-source ellipsis" title={e.source.value}>{e.source.value}</span>
-                          </td>
-                          <td class="faint fs-xs">
-                            {e.summary}
-                            <!-- ⚠️ 装完还得自己配的东西必须**在装之前**说（如某个 API key）。 -->
-                            {#if e.needs}
-                              <div class="warn fs-xs">{e.needs}</div>
-                            {/if}
-                          </td>
-                          <td>
-                            <!-- 按钮上的字与那句说明都由 `catalogEntryState` 给**键**，
-                                 所以这里必须用 `$t` 渲染：切语言时这一列要跟着变。
-                                 ★★ D452：这一列的「本地」版本列删了（使用者："去掉「本地」列"）。 -->
-                            <button
-                              type="button"
-                              class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                              disabled={busy || state.disabled}
-                              title={$t(state.hintId, state.hintParams)}
-                              onclick={() => installFromList(e)}
-                            >
-                              {$t(state.labelId, state.labelParams)}
-                            </button>
-                          </td>
-                        </tr>
-                      {/each}
-                    {/if}
-                  {/each}
-                {/snippet}
-              </Table>
-            {:else}
-              <!-- 空态：问到了，清单里现在就是没有条目（与"没取到"是两回事）。 -->
-              <div class="empty">
-                <strong>{$t('skills.listEmpty')}</strong>
-                <p class="faint fs-xs">{$t('skills.listEmptyHint')}</p>
-                <button type="button" class="btn btn--secondary btn--sm" onclick={goSkillPathTab}>
-                  {$t('install.goLinkAction')}
-                </button>
-              </div>
-            {/if}
+          {/if}
+          {#if catalogSource !== 'local' && $remoteError}
+            <div class="notice bad empty-recovery" data-catalog-error="remote">
+              <span>{$t('skills.remoteUnavailable', { error: $remoteError })}</span>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                disabled={$remoteLoading}
+                onclick={() => void refreshRemote()}
+              >{$t('common.retry')}</button>
+            </div>
+          {/if}
 
-            {#if skillList.skipped.length > 0}
-              <!-- ★ 明确**没**列出来的条目及原因：静默跳过是这类功能最容易让人困惑的
-                   地方（"我清单里写了 12 条，怎么只有 11 条"）。 -->
-              <p class="warn fs-xs" style="margin-top:var(--sp-2)">
-                {$t('skills.listSkipped', {
-                  list: skillList.skipped.map((s) => `${s.path}（${s.reason}）`).join('、'),
-                })}
-              </p>
-            {/if}
+          {#if skillCatalog.length > 0}
+            <Table
+              tableClass="table--tight"
+              columns={[
+                { label: $t('skills.colName') },
+                { label: $t('skills.colSource') },
+                { label: $t('skills.colSummary') },
+                { label: '', ariaLabel: $t('skills.colActions') },
+              ]}
+            >
+              {#snippet rows()}
+                {#each skillCatalog as item (item.key)}
+                  {@const local = $skills.find((skill) => skill.name === item.name)}
+                  {@const state = catalogEntryState(local, {
+                    name: item.name,
+                    version: item.version,
+                  })}
+                  <tr data-catalog-item={item.key}>
+                    <td>
+                      <code>{item.name}</code>
+                      {#if item.remote}
+                        <div class="faint fs-xs">
+                          {item.version ? `v${item.version}` : $t('common.noVersion')}
+                          {#if item.fileCount !== null}
+                            · {$t('install.remoteFileCount', { count: item.fileCount })}
+                          {/if}
+                        </div>
+                      {:else if item.categories.length > 0}
+                        <div class="faint fs-xs">{item.categories.map(catLabel).join(' · ')}</div>
+                      {/if}
+                    </td>
+                    <td>
+                      <span class="catalog-source-tag">
+                        {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
+                      </span>
+                      <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                    </td>
+                    <td class="faint fs-xs">
+                      {item.summary || '—'}
+                      {#if item.needs}
+                        <div class="warn fs-xs">{item.needs}</div>
+                      {/if}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
+                        disabled={busy || state.disabled}
+                        title={$t(state.hintId, state.hintParams)}
+                        onclick={() => item.local ? installFromList(item.local) : installFromCatalog(item.name)}
+                      >{$t(state.labelId, state.labelParams)}</button>
+                    </td>
+                  </tr>
+                {/each}
+              {/snippet}
+            </Table>
+          {:else if catalogLoading}
+            <div class="skeleton"></div>
+          {:else if !((catalogSource !== 'remote' && skillListError) || (catalogSource !== 'local' && $remoteError))}
+            <div class="empty">
+              <strong>{$t('install.catalogEmptySkills')}</strong>
+              <p class="faint fs-xs">{$t('install.catalogEmptyHint')}</p>
+              <button type="button" class="btn btn--secondary btn--sm" onclick={goSkillPathTab}>
+                {$t('install.goLinkAction')}
+              </button>
+            </div>
+          {/if}
+
+          {#if (skillList?.skipped.length ?? 0) > 0 && catalogSource !== 'remote'}
+            <p class="warn fs-xs" style="margin-top:var(--sp-2)">
+              {$t('skills.listSkipped', {
+                list: skillList?.skipped.map((entry) => `${entry.path}（${entry.reason}）`).join('、') ?? '',
+              })}
+            </p>
           {/if}
         </div>
-      {/if}
 
-      <div class="field">
-        <label class="action-chip">
-          <input type="checkbox" bind:checked={overwrite} />
-          {$t('skills.overwriteLabel')}
-        </label>
-        <!-- ⚠️ D461：这里原来有一段 `skills.overwriteHint`（"默认不勾：同名一律拒绝写入……
-             确实要用新版本顶掉旧的才勾上"），按使用者要求删——勾选项自己的名字
-             （「允许替换同名的技能（会覆盖已有那个的内容）」）已经把后果说完了。 -->
-      </div>
-
-      {#if tab === 'path'}
-        <p class="faint fs-xs" style="margin:0">{$t('skills.pathFootHint')}</p>
-      {:else if tab === 'remote'}
-        <p class="faint fs-xs" style="margin:0">{$t('skills.remoteFootHint')}</p>
-      {:else}
-        <!-- ⚠️ D428：这一页签原来还有一行 `skills.listFootHint`（怎么展开分组、按钮在哪、
-             装的时候现去 GitHub 取），删。 -->
+        <div class="field">
+          <label class="action-chip">
+            <input type="checkbox" bind:checked={overwrite} />
+            {$t('skills.overwriteLabel')}
+          </label>
+        </div>
       {/if}
 
       {#if errorMessage}
         <div class="notice bad" style="margin-top:var(--sp-3)">
           <strong>{$t('skills.failedTitle')}</strong>
           <p style="margin:var(--sp-2) 0 0">{errorMessage}</p>
-          <!-- 错误码认不出来时 `installErrorHintMessage()` 给的是 `null`（= 没有建议
-               可说，词表里也没有一条空词条），所以这里什么都不显示，而不是显示半句。 -->
           {#if errorHint}<p class="faint fs-xs" style="margin:var(--sp-2) 0 0">{renderInstallMessage(errorHint, (id, params) => $t(id, params))}</p>{/if}
         </div>
       {/if}
@@ -941,24 +795,17 @@
       {#if result}
         <div class="notice {result.installed.length > 0 ? 'good' : 'warn'}" style="margin-top:var(--sp-3)">
           <strong>{result.installed.length > 0 ? $t('skills.installedTitle') : $t('skills.noChangesTitle')}</strong>
-          <!-- 几段话按原顺序拼起来即可（`；` 这些标点已经在各条词条里）。插值里有
-               **列表**（已装的 name、被忽略的文件），由 `renderInstallMessage()`
-               按渲染方语言取 `install.listSeparator` 连接——所以传进去的是 `$t`：
-               分隔符跟着语言走，这几行也才会跟着语言重渲染。 -->
           <p style="margin:var(--sp-2) 0 0">{#each note as message (message)}{renderInstallMessage(message, (id, params) => $t(id, params))}{/each}</p>
-
-          <!-- ★ 装了什么、什么没装，都要列出来。只说"安装完成"会让使用者以为
-               拿到了完整的技能，而实际可能只装了 SKILL.md。 -->
           {#if result.included.length > 0}
             <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
               {$t('skills.includedCount', { count: result.included.length })}
-              {#each result.included as f (f.path)}<code>{f.path}</code>{/each}
+              {#each result.included as file (file.path)}<code>{file.path}</code>{/each}
             </p>
           {/if}
           {#if result.ignored.length > 0}
             <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
               {$t('skills.ignoredHeading')}
-              {#each result.ignored as i (i.path)}<code>{i.path}</code>{$t('install.ignoredReason', { reason: i.reason })}{/each}
+              {#each result.ignored as ignored (ignored.path)}<code>{ignored.path}</code>{$t('install.ignoredReason', { reason: ignored.reason })}{/each}
             </p>
           {/if}
           {#if result.sourceRef}
@@ -966,40 +813,27 @@
           {/if}
         </div>
       {/if}
-
-      <!-- ★ 这一档怎么做的一句说明（非手输档才有；与反馈挨着，见 D244）。 -->
-      {#if tab !== 'path'}
-        <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-          {#if tab === 'remote'}
-            {$t('skills.remoteFootNote')}
-          {:else}
-            {$t('skills.listFootNote')}
-          {/if}
-        </p>
-      {/if}
     {:else}
-      <!-- ══════════ 智能体：来源卡片（清单 / 路径·GitHub）══════════
-           ★ 2026-12 使用者拍板「可统一的都统一」：补上手输来源（推翻此前
-           "智能体先不做手输来源"的暂缓）。清单排第一、默认——与技能页签
-           同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。 -->
       <p class="hint fs-sm install-source-lead">{$t('install.chooseSource')}</p>
-      <div class="install-source-grid install-source-grid--agents" role="group" aria-label={$t('install.chooseSource')}>
+      <div class="install-source-grid" role="group" aria-label={$t('install.chooseSource')}>
         <button
           type="button"
           class="btn btn--ghost install-source-card"
-          class:active={agentTab === 'list'}
+          class:active={agentTab === 'catalog'}
+          data-install-catalog-entry="agents"
           onclick={() => {
-            agentTab = 'list'
+            agentTab = 'catalog'
             resetFeedback()
           }}
         >
-          <strong>{$t('skills.tabList')}</strong>
-          <span class="faint fs-xs">{$t('install.sourceListHint')}</span>
+          <strong>{$t('install.tabCatalog')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceCatalogHint')}</span>
         </button>
         <button
           type="button"
           class="btn btn--ghost install-source-card"
           class:active={agentTab === 'path'}
+          data-install-path-entry="agents"
           onclick={() => {
             agentTab = 'path'
             resetFeedback()
@@ -1007,19 +841,6 @@
         >
           <strong>{$t('install.tabLink')}</strong>
           <span class="faint fs-xs">{$t('install.sourceLinkHint')}</span>
-        </button>
-        <button
-          type="button"
-          class="btn btn--ghost install-source-card"
-          class:active={agentTab === 'remote'}
-          onclick={() => {
-            agentTab = 'remote'
-            resetFeedback()
-            void refreshRemote()
-          }}
-        >
-          <strong>{$t('skills.tabRemote')}</strong>
-          <span class="faint fs-xs">{$t('install.sourceRemoteHint')}</span>
         </button>
       </div>
 
@@ -1030,7 +851,7 @@
             id="agent-source"
             bind:value={agentSourceInput}
             placeholder={$t('skills.sourcePlaceholder')}
-            onkeydown={(e) => e.key === 'Enter' && submitAgentPath()}
+            onkeydown={(event) => event.key === 'Enter' && submitAgentPath()}
           />
           <p class="faint fs-xs">{$t('install.agentPathHint')}</p>
         </div>
@@ -1044,8 +865,6 @@
           />
         </div>
 
-        <!-- ★ 主操作在表单末尾（与技能页签同一位置同一形状）。名字可留空：
-             留空 = 按包内 agent.json 的名字（手输来源没有清单声明名可以对账）。 -->
         <button
           type="button"
           class="btn btn--primary"
@@ -1053,21 +872,54 @@
           disabled={busy}
           onclick={submitAgentPath}
         >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
-      {:else if agentTab === 'list'}
+      {:else}
         <div class="field">
-          <div class="field-row list-toolbar">
+          <div class="field-row list-toolbar catalog-toolbar">
+            <div class="catalog-filter" role="group" aria-label={$t('install.sourceFilter')}>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'all'}
+                aria-pressed={catalogSource === 'all'}
+                data-catalog-source="all"
+                onclick={() => (catalogSource = 'all')}
+              >{$t('install.sourceAll')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'local'}
+                aria-pressed={catalogSource === 'local'}
+                data-catalog-source="local"
+                onclick={() => (catalogSource = 'local')}
+              >{$t('install.sourceLocal')}</button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                class:active={catalogSource === 'remote'}
+                aria-pressed={catalogSource === 'remote'}
+                data-catalog-source="remote"
+                onclick={() => (catalogSource = 'remote')}
+              >{$t('install.sourceRemote')}</button>
+            </div>
+            <span class="catalog-toolbar-spacer"></span>
+            <span class="hint fs-xs ellipsis catalog-remote-url" title={$remoteUrlValue}>{$remoteUrlValue}</span>
             <button
               type="button"
               class="btn btn--ghost btn--sm"
-              disabled={skillListLoading}
-              data-refresh-list
-              onclick={() => void loadSkillListOnce({ refresh: true })}
-            >
-              {skillListLoading ? $t('skills.listRefreshing') : $t('skills.listRefresh')}
-            </button>
+              data-catalog-settings
+              onclick={() => go('settings')}
+            >{$t('install.remoteSettings')}</button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={skillListLoading || $remoteLoading}
+              data-refresh-catalog
+              onclick={() => void refreshCatalog()}
+            >{skillListLoading || $remoteLoading ? $t('install.catalogLoading') : $t('install.catalogRefresh')}</button>
           </div>
-          {#if skillListError}
-            <div class="notice bad empty-recovery">
+
+          {#if catalogSource !== 'remote' && skillListError}
+            <div class="notice bad empty-recovery" data-catalog-error="local">
               <span>{$t('skills.listLoadFailed', { error: skillListError })}</span>
               <button
                 type="button"
@@ -1076,167 +928,101 @@
                 onclick={() => void loadSkillListOnce({ refresh: true })}
               >{$t('common.retry')}</button>
             </div>
-          {:else if skillListLoading && skillList === null}
-            <div class="skeleton"></div>
-          {:else if skillList}
-            {#if agentList.length > 0}
-              <Table
-                tableClass="table--tight"
-                columns={[
-                  { label: $t('skills.colName') },
-                  { label: $t('skills.colSource') },
-                  { label: $t('skills.colSummary') },
-                  { label: '', ariaLabel: $t('skills.colActions') },
-                ]}
-              >
-                {#snippet rows()}
-                  {#each agentList as e (e.name)}
-                    {@const local = $agents.find((a) => a.name === e.name)}
-                    {@const state = agentCatalogEntryState(local, { name: e.name })}
-                    <tr>
-                      <td><code>{e.name}</code></td>
-                      <td>
-                        <!-- ★ entity 条目显示清单里的写法（`agents/写作员`），
-                             url/path 条目显示安装方法本身——两种都让人核对"从哪装"。 -->
-                        <span
-                          class="faint fs-xs list-source ellipsis"
-                          title={e.entityPath ?? e.source.value}
-                        >
-                          {e.entityPath ?? e.source.value}
-                        </span>
-                      </td>
-                      <td class="faint fs-xs">
-                        {e.summary}
-                        {#if e.needs}
-                          <div class="warn fs-xs">{e.needs}</div>
-                        {/if}
-                      </td>
-                      <td>
-                        <!-- ★ 2026-12：实体包装过的条目（`packageRef` 有）多一颗
-                             「检查更新」——照来源再取一次、逐文件比包内容，只比不写；
-                             有变化弹确认 → 覆盖重装（保留记忆）。手建智能体没有
-                             packageRef，不出现（与技能页"不是来源装的就没有更新"同规矩）。 -->
-                        <div class="action-cell">
-                          <button
-                            type="button"
-                            class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                            disabled={busy || state.disabled}
-                            title={$t(state.hintId, state.hintParams)}
-                            onclick={() => void installAgentFromList(e)}
-                          >
-                            {$t(state.labelId, state.labelParams)}
-                          </button>
-                          {#if local?.packageRef}
-                            <button
-                              type="button"
-                              class="btn btn--ghost btn--sm"
-                              disabled={busy}
-                              title={$t('install.agentCheckUpdateHint')}
-                              onclick={() => void checkAgentPackageUpdateRow(e, local)}
-                            >
-                              {$t('install.agentCheckUpdate')}
-                            </button>
-                          {/if}
-                        </div>
-                      </td>
-                    </tr>
-                  {/each}
-                {/snippet}
-              </Table>
-            {:else}
-              <!-- 空态：清单里没有智能体条目（"没取到"由上面的红字负责）。 -->
-              <div class="empty">
-                <strong>{$t('install.agentsEmpty')}</strong>
-                <p class="faint fs-xs">{$t('install.agentsEmptyHint')}</p>
-                <button type="button" class="btn btn--secondary btn--sm" onclick={goAgentPathTab}>
-                  {$t('install.goLinkAction')}
-                </button>
-              </div>
-            {/if}
-
-            {#if skillList.skipped.length > 0}
-              <p class="warn fs-xs" style="margin-top:var(--sp-2)">
-                {$t('skills.listSkipped', {
-                  list: skillList.skipped.map((s) => `${s.path}（${s.reason}）`).join('、'),
-                })}
-              </p>
-            {/if}
           {/if}
-        </div>
-      {:else}
-        <div class="field">
-          <div class="field-row list-toolbar">
-            <span class="hint fs-xs" title={$remoteUrlValue}>{$remoteUrlValue}</span>
-            <span></span>
-            <button type="button" class="btn btn--ghost btn--sm" onclick={() => go('settings')}>
-              {$t('install.remoteSettings')}
-            </button>
-            <button
-              type="button"
-              class="btn btn--ghost btn--sm"
-              disabled={$remoteLoading}
-              onclick={() => void refreshRemote()}
-            >{$remoteLoading ? $t('install.remoteLoading') : $t('install.remoteRefresh')}</button>
-          </div>
-          {#if $remoteError}
-            <div class="notice bad empty-recovery">
+          {#if catalogSource !== 'local' && $remoteError}
+            <div class="notice bad empty-recovery" data-catalog-error="remote">
               <span>{$t('skills.remoteUnavailable', { error: $remoteError })}</span>
               <button
                 type="button"
                 class="btn btn--secondary btn--sm"
+                disabled={$remoteLoading}
                 onclick={() => void refreshRemote()}
               >{$t('common.retry')}</button>
             </div>
-          {:else if $remoteLoading && $remoteCatalog === null}
-            <div class="skeleton"></div>
-          {:else if $remoteCatalog && $remoteCatalog.agents.length > 0}
+          {/if}
+
+          {#if agentCatalog.length > 0}
             <Table
               tableClass="table--tight"
               columns={[
                 { label: $t('skills.colName') },
+                { label: $t('skills.colSource') },
                 { label: $t('skills.colSummary') },
                 { label: '', ariaLabel: $t('skills.colActions') },
               ]}
             >
               {#snippet rows()}
-                {#each $remoteCatalog.agents as a (a.name)}
-                  {@const state = agentCatalogEntryState($agents.find((x) => x.name === a.name), { name: a.name })}
-                  <tr>
+                {#each agentCatalog as item (item.key)}
+                  {@const local = $agents.find((agent) => agent.name === item.name)}
+                  {@const state = agentCatalogEntryState(local, { name: item.name })}
+                  <tr data-catalog-item={item.key}>
                     <td>
-                      <code>{a.name}</code>
-                      <div class="faint fs-xs">
-                        {$t('install.remoteAgentContents', {
-                          skills: a.skillCount,
-                          subagents: a.subagentCount,
-                        })}
-                      </div>
+                      <code>{item.name}</code>
+                      {#if item.remote}
+                        <div class="faint fs-xs">
+                          {$t('install.remoteAgentContents', {
+                            skills: item.remote.skillCount,
+                            subagents: item.remote.subagentCount,
+                          })}
+                        </div>
+                      {/if}
                     </td>
-                    <td class="faint fs-xs">{a.description || '—'}</td>
                     <td>
-                      <button
-                        type="button"
-                        class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
-                        disabled={busy || state.disabled}
-                        title={$t(state.hintId, state.hintParams)}
-                        onclick={() => void installAgentFromRemote(a.name)}
-                      >{$t(state.labelId, state.labelParams)}</button>
+                      <span class="catalog-source-tag">
+                        {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
+                      </span>
+                      <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                    </td>
+                    <td class="faint fs-xs">
+                      {item.summary || '—'}
+                      {#if item.needs}
+                        <div class="warn fs-xs">{item.needs}</div>
+                      {/if}
+                    </td>
+                    <td>
+                      <div class="action-cell">
+                        <button
+                          type="button"
+                          class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
+                          disabled={busy || state.disabled}
+                          title={$t(state.hintId, state.hintParams)}
+                          onclick={() => item.local ? void installAgentFromList(item.local) : void installAgentFromRemote(item.name)}
+                        >{$t(state.labelId, state.labelParams)}</button>
+                        {#if item.local && local?.packageRef}
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--sm"
+                            disabled={busy}
+                            title={$t('install.agentCheckUpdateHint')}
+                            onclick={() => checkAgentCatalogUpdate(item.name)}
+                          >{$t('install.agentCheckUpdate')}</button>
+                        {/if}
+                      </div>
                     </td>
                   </tr>
                 {/each}
               {/snippet}
             </Table>
-          {:else if !$remoteError}
+          {:else if catalogLoading}
+            <div class="skeleton"></div>
+          {:else if !((catalogSource !== 'remote' && skillListError) || (catalogSource !== 'local' && $remoteError))}
             <div class="empty">
-              <strong>{$t('install.remoteEmptyAgents')}</strong>
-              <button type="button" class="btn btn--primary btn--sm" onclick={() => go('settings')}>
-                {$t('install.remoteSettings')}
+              <strong>{$t('install.catalogEmptyAgents')}</strong>
+              <p class="faint fs-xs">{$t('install.catalogEmptyHint')}</p>
+              <button type="button" class="btn btn--secondary btn--sm" onclick={goAgentPathTab}>
+                {$t('install.goLinkAction')}
               </button>
             </div>
           {/if}
+
+          {#if (skillList?.skipped.length ?? 0) > 0 && catalogSource !== 'remote'}
+            <p class="warn fs-xs" style="margin-top:var(--sp-2)">
+              {$t('skills.listSkipped', {
+                list: skillList?.skipped.map((entry) => `${entry.path}（${entry.reason}）`).join('、') ?? '',
+              })}
+            </p>
+          {/if}
         </div>
-        <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-          {$t('skills.remoteFootNote')}
-        </p>
       {/if}
     {/if}
   </div>
@@ -1251,9 +1037,6 @@
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     gap: var(--sp-2);
     margin-bottom: var(--sp-2);
-  }
-  .install-source-grid--agents {
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   }
   .install-source-card {
     flex-direction: column;
@@ -1326,6 +1109,43 @@
     margin-bottom: var(--sp-2);
   }
 
+  .catalog-toolbar {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+
+  .catalog-filter {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+
+  .catalog-filter .active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--text);
+  }
+
+  .catalog-toolbar-spacer {
+    flex: 1;
+  }
+
+  .catalog-remote-url {
+    max-width: 18rem;
+  }
+
+  .catalog-source-tag {
+    display: inline-block;
+    margin-right: var(--sp-1);
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+  }
+
   /* 本地清单的「来源」列：一条 GitHub 链接或本地路径可能很长。单行省略、全文在
      title 里——列表是用来扫的，一行被撑成十行就扫不动了。 */
   .list-source {
@@ -1335,29 +1155,4 @@
     vertical-align: bottom;
   }
 
-  /* 本地清单：类别标题行（可折叠）。整行一个按钮，撑满宽度——点哪儿都行，
-     不用瞄准那个小箭头。 */
-  .cat-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    width: 100%;
-    background: none;
-    border: none;
-    border-radius: var(--radius-none);
-    padding: var(--sp-2) 0;
-    color: var(--text);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-  .cat-toggle:hover { color: var(--accent); }
-  .cat-label { flex: 1; }
-  /* 类别标题行与上面的组、与下面展开出来的行都要分得开：上边框 + 一层底色。
-     底色用 `color-mix` 随主题自适应（与全站的扁平化描边同一套做法）。 */
-  .cat-row td {
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-    border-top: 1px solid var(--line);
-  }
 </style>

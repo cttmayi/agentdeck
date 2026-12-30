@@ -160,8 +160,8 @@ export async function readRemoteAgentPackage(
   const writeSkill = (skill: {
     name: string
     body: string
-    files?: Record<string, string>
-    executable?: string[]
+    files?: Record<string, string> | undefined
+    executable?: string[] | undefined
   }): void => {
     const prefix = `skills/${skill.name}`
     files[`${prefix}/SKILL.md`] = skill.body

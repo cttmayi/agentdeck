@@ -832,7 +832,7 @@ export interface DaemonOptions {
   }
   voiceModelStateOf?: (asrRoot: string, modelId: string) => Promise<ModelState | null>
   /**
-   * 「安装清单」在哪：**url 或本地路径**（技能页「从清单安装」读的那份 JSON）。
+   * 「安装清单」在哪：**url 或本地路径**（安装页「从目录安装」读取的本地来源 JSON）。
    *
    * ★★ D460：缺省是**仓库根 `data/catalog/skills.json` 的 GitHub raw 地址**
    * （`DEFAULT_SKILL_LIST_URL`）——数据从主代码里分离出去了，daemon 不再从包内读它。

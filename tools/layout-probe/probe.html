@@ -4108,28 +4108,23 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               }
               return text(first)
             })
-            // ★ 技能页签：三个来源子页签（路径/GitHub、远端目录、本地清单）
-            const skillTabs = [...page.querySelectorAll('.tabs')][1] ?? null
-            facts['install.sourceTabCount'] = skillTabs
-              ? skillTabs.querySelectorAll('.tab').length
-              : -1
-            if (!skillTabs || skillTabs.querySelectorAll('.tab').length !== 3) {
-              errors.push('技能页签里应该有 3 个来源子页签（路径/GitHub、远端目录、本地清单）')
+            // ★ 每个种类只保留两个安装入口：目录安装、链接/GitHub/包目录。
+            const sourceEntries = page.querySelectorAll('.install-source-card')
+            facts['install.sourceEntryCount'] = sourceEntries.length
+            if (sourceEntries.length !== 2) {
+              errors.push('安装来源应该恰好两个入口（从目录安装、链接/GitHub/包目录）')
             }
-            // ★ 2026-12（使用者拍板）：清单排第一、作为默认页签。
-            facts['install.listTabActiveFirst'] = need('默认停在「从清单安装」子页签', () => {
-              const first = skillTabs?.querySelector('.tab')
-              if (!first || !first.classList.contains('active')) {
-                throw new Error('第一个子页签（从清单安装）应该默认激活')
+            const catalogEntryBtn = page.querySelector('[data-install-catalog-entry="skills"]')
+            facts['install.catalogEntryActiveFirst'] = need('默认停在「从目录安装」入口', () => {
+              if (!catalogEntryBtn || !catalogEntryBtn.classList.contains('active')) {
+                throw new Error('「从目录安装」应该默认激活')
               }
-              return text(first)
+              return text(catalogEntryBtn)
             })
             // ★ 主操作（「检查并安装」）在**路径**子页签里——这一页没有栏头，
             //   主操作跟着表单走（"主操作必须看得见"的意图不变，位置变了）
             // ★ 主操作在**路径/GitHub**子页签里（默认页签是清单，先切过去再量）
-            const pathTabBtn = [...(skillTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
-              /链接|GitHub|包目录/.test(text(b)),
-            )
+            const pathTabBtn = page.querySelector('[data-install-path-entry="skills"]')
             if (pathTabBtn) {
               click(pathTabBtn)
               await wait(300)
@@ -4147,21 +4142,23 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
               本机目录提示: (text(page.querySelector('[data-install-link-hint]')) ?? '').trim(),
               路径页签: pathTabBtn ? (text(pathTabBtn) ?? '').trim() : null,
             }
-            // ══════════════ 远端目录子页签的状态链（2026-10 使用者报过的那条）══════════════
+            // ══════════════ 统一目录里远端来源的状态链（2026-10 使用者报过的那条）══════════════
             // 与旧面板同一条判据、同一个环境无关的写法：四种状态（远端不可用 / 未登录 /
             // 目录为空 / 表）至少有一种在渲染；「远端不可用」出现时冒号后必须有真实错误。
-            const remoteTabBtn = [...(skillTabs?.querySelectorAll('.tab') ?? [])].find((b) =>
-              /远端/.test(text(b)),
-            )
+            if (catalogEntryBtn) {
+              click(catalogEntryBtn)
+              await wait(300)
+            }
+            const remoteTabBtn = page.querySelector('[data-catalog-source="remote"]')
             if (!remoteTabBtn) {
-              errors.push('技能页签里找不到「远端目录」子页签')
+              errors.push('统一目录里找不到「远端目录」来源筛选')
             } else {
               click(remoteTabBtn)
               await wait(600)
               facts['install.remoteUnavailableLabel'] = need(
                 '「远端不可用」那句提示（出现时冒号后必须有真实错误）',
                 () => {
-                  const bad = page.querySelector('.notice.bad')
+                  const bad = page.querySelector('[data-catalog-error="remote"]')
                   if (!bad) return '(没有出现，正常)'
                   const hint = bad.querySelector('p')
                   const label = (text(bad) || '').replace(hint ? text(hint) || '' : '', '').trim()

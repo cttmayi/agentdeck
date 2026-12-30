@@ -59,15 +59,6 @@ export const skillsText = {
    *   没有再折一次的题头，那句说明也就没了去处；词条随界面一起删（死词条有测试盯着）。
    */
 
-  'skills.tabRemote': { zh: '从远端目录安装', en: 'Install from the remote catalog' },
-  /*
-   * ★ 第一个页签（2026-12 使用者拍板：清单排第一、作为默认）：一份**仓库自带**的
-   *   JSON 清单，每条写一个安装方法（GitHub 链接或本地路径）。它**不需要**远端服务、
-   *   同步工具或登录——点一下由 daemon 现去取。
-   *   ⚠️ 2026-12 按使用者要求从「从本地清单安装」改短成「从清单安装」——清单
-   *     （catalog v2 起是实体目录）已经不"本地"独占了，页签名不该带那个限定。
-   */
-  'skills.tabList': { zh: '从清单安装', en: 'Install from the list' },
   'skills.pathLabel': {
     zh: '本地目录的绝对路径，或 GitHub 链接',
     en: 'Absolute path of a local directory, or a GitHub link',
@@ -98,14 +89,6 @@ export const skillsText = {
     zh: '远端目录连接失败：{error}',
     en: 'Could not connect to the remote directory: {error}',
   },
-  /**
-   * ★★ D460：那颗「刷新」是安装清单**唯一**的重取入口（进页取一次，切页签不取）。
-   * ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……这些说明文字"）：
-   *   与它配套的那句"清单从哪来"删掉了——清单从哪儿取不是使用者要读的信息。
-   */
-  'skills.listRefresh': { zh: '刷新', en: 'Refresh' },
-  'skills.listRefreshing': { zh: '刷新中…', en: 'Refreshing…' },
-  'skills.colVersion': { zh: '版本', en: 'Version' },
   'skills.colSummary': { zh: '说明', en: 'Summary' },
   /*
    * ★★ D452（使用者："去掉「本地」列"）：这里原来有三条只服务那一列的词条
@@ -124,22 +107,6 @@ export const skillsText = {
     zh: '允许替换同名的技能（会覆盖已有那个的内容）',
     en: 'Allow replacing a skill with the same name (this overwrites the existing one)',
   },
-  'skills.pathFootHint': {
-    zh: '填好上面的来源，点右下角「检查并安装」。',
-    en: 'Fill in the source above, then click "Check and install" at the bottom right.',
-  },
-  'skills.remoteFootHint': {
-    zh: '选一个条目，点它右侧的按钮把它装进来。',
-    en: 'Pick an entry and click the button on its right to install it.',
-  },
-
-  // ── 本地清单（第三个页签）──
-  /*
-   * ⚠️ D428：安装面板底部这三条页脚提示（`pathFootHint` / `remoteFootHint` / `listFootHint`）
-   *   里的 `listFootHint` 是一条**操作说明写成句子**的典型：分组怎么展开、按钮在右边、
-   *   装的时候现去 GitHub 取。删它——同族的另外两条（`pathFootHint`/`remoteFootHint`）
-   *   留着，因为它们说的是各自的输入框要填什么。
-   */
   /**
    * 类别名（分组折叠区的标题）。
    *
@@ -165,11 +132,6 @@ export const skillsText = {
   /** ★★ D456：视觉与品牌单独成组（画布设计 / 品牌规范 / 主题工厂）。 */
   'skills.catVisual': { zh: '🎨 视觉与品牌', en: '🎨 Visual & brand' },
   'skills.catOther': { zh: '📦 其它', en: '📦 Other' },
-  'skills.listEmpty': { zh: '本地清单里没有条目', en: 'The local list has no entries' },
-  'skills.listEmptyHint': {
-    zh: '清单文件里现在没有可安装的条目（可能被改空了，或每一条都写得不合法）。',
-    en: 'The list file has no installable entries right now (it may have been emptied, or every entry is invalid).',
-  },
   /**
    * 清单**本身**坏掉（读不了 / 不是 JSON / 顶层格式不对）。
    * ⚠️ 与"清单是空的"必须分开：那是"读到了，里面就是没有"，这是"根本没读到"——
@@ -181,11 +143,6 @@ export const skillsText = {
    * ⚠️ 必须说出来：静默跳过会让"我写了 12 条怎么只有 11 条"无从解释。
    */
   'skills.listSkipped': { zh: '没列出来的条目：{list}', en: 'Entries not listed: {list}' },
-  'skills.listFootNote': {
-    zh: '上面每一条右侧的按钮就是安装入口。清单是仓库自带的，改它即可增删条目。',
-    en: 'The button on the right of each row above is the install entry point. The list ships with the repo; edit it to add or remove entries.',
-  },
-
   'skills.failedTitle': { zh: '没有装上', en: 'Not installed' },
   'skills.installedTitle': { zh: '已安装', en: 'Installed' },
   'skills.noChangesTitle': { zh: '没有改动', en: 'No changes' },
@@ -194,11 +151,6 @@ export const skillsText = {
   'skills.source': { zh: '来源：{ref}', en: 'Source: {ref}' },
   'skills.installing': { zh: '正在检查并安装…', en: 'Checking and installing…' },
   'skills.installCheck': { zh: '检查并安装', en: 'Check and install' },
-  'skills.remoteFootNote': {
-    zh: '上面每一条右侧的按钮就是安装入口。',
-    en: 'The button on the right of each row above is the install entry point.',
-  },
-
   'skills.listTitle': { zh: '已安装的技能', en: 'Installed skills' },
   'skills.listCount': { zh: '{n} 个', en: '{n} total' },
   'skills.emptyTitle': { zh: '还没有技能', en: 'No skills yet' },

@@ -138,7 +138,7 @@ interface CliOptions {
    */
   debug: boolean
   /**
-   * 换一份「安装清单」（技能页「从清单安装」读的那份 JSON）。
+   * 换一份「安装清单」（安装页「从目录安装」读取的本地来源 JSON）。
    *
    * 缺省是仓库根 `data/catalog/skills.json` 的 GitHub raw 地址（D460：数据与主程序分离，
    * 跟随 `--github-proxy`）；给本地路径则直接读盘、不联网——见 `skill-list.ts`。
@@ -467,8 +467,8 @@ export const HELP = `agentdeck —— 本机 AI 工作台
                         里面放「源与路径」：skillsCatalogUrl / githubToken /
                         asrModelBase / dataDir / workRoot / skillsRoot /
                         skillsMineRoot。优先级：旗标 > 环境变量 > 该文件 > 默认值。
-      --skills-catalog <url|path>  「安装清单」从哪儿取（技能页「从清单安装」
-                        读的那份 JSON）。默认取本仓库 GitHub 上的
+      --skills-catalog <url|path>  「安装清单」从哪儿取（安装页「从目录安装」
+                        读取的本地来源 JSON）。默认取本仓库 GitHub 上的
                         data/catalog/skills.json（raw 地址，**跟随 --github-proxy**）；
                         给本地路径则直接读盘、不联网（开发/测试用这个）。
       --github-proxy [地址] 从 GitHub 装 skill、取上面那份清单、下载语音模型时走**加速器**

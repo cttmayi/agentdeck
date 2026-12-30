@@ -3034,11 +3034,11 @@ const CHECKS = [
   //     install.noBackdrop）；
   //   · 主结构按"装什么"分两个大页签（技能 / 智能体），默认技能（install.kindTabCount /
   //     install.skillTabActiveFirst）；
-  //   · 技能页签内三个来源子页签还在（路径/GitHub · 远端目录 · 本地清单）
-  //     （install.sourceTabCount），主操作「检查并安装」跟着表单走、可见
+  //   · 每个种类只保留两个入口（目录安装 · 链接/GitHub/包目录）
+  //     （install.sourceEntryCount），主操作「检查并安装」跟着表单走、可见
   //     （install.submitVisible）——原来那条"主操作在栏头"的位置意图在独立页里
   //     变成了"主操作看得见"；
-  //   · 远端目录状态链（2026-10 那个"裸用 store"的 bug）在子页签里原样守着
+  //   · 远端来源状态链（2026-10 那个"裸用 store"的 bug）在统一目录里原样守着
   //     （install.remoteUnavailableLabel / install.remoteStates）；
   //   · 智能体大页签必须有个落脚点（清单表 / 空态 / 取不到的红字都算，探针环境
   //     可能取不到清单——install.agentsLanding）。
@@ -3073,19 +3073,15 @@ const CHECKS = [
   },
   {
     view: '技能 / 安装',
-    key: 'install.listTabActiveFirst',
-    // ★ 2026-12（使用者拍板）：「从清单安装」排第一、作为默认——清单是最常用的一条路。
-    label: '★ 默认停在「从清单安装」子页签（清单排第一）',
-    ok: (v) => v === '从清单安装',
+    key: 'install.catalogEntryActiveFirst',
+    label: '★ 默认停在「从目录安装」入口',
+    ok: (v) => v === '从目录安装',
   },
   {
     view: '技能 / 安装',
-    key: 'install.sourceTabCount',
-    // ⚠️ 原来是技能页安装面板里的 3 个（路径/GitHub · 远端目录 · 本地清单）——D426 把
-    //   「从本地安装」挪到主列表下方、页签回到 3；2026-12 整块搬进独立页的技能大页签，
-    //   数目不变。数目正是"有没有人多塞一个页签/少一个"的判据。
-    label: '★ 技能大页签里三个来源子页签都在（清单 · 链接/GitHub/包目录 · 远端目录）',
-    ok: (v) => v === 3,
+    key: 'install.sourceEntryCount',
+    label: '★ 技能大页签只保留两个入口（从目录安装 · 链接/GitHub/包目录）',
+    ok: (v) => v === 2,
     show: (v) => `${v} 个`,
   },
   {
@@ -3120,7 +3116,7 @@ const CHECKS = [
     key: 'install.remoteStates',
     // ⚠️ 那条 bug 同时把"未登录"与"目录为空"两个状态压成了死代码，而界面上
     //   看不出少了东西（"整页只有一句提示"也像正常）。所以这里钉"四种里至少有一种"。
-    label: '★ 远端目录子页签的状态至少渲染出一种（不可用 / 未登录 / 空 / 表）',
+    label: '★ 远端目录来源的状态至少渲染出一种（不可用 / 刷新中 / 空 / 表）',
     ok: (v) => typeof v === 'string' && v !== '',
   },
   {

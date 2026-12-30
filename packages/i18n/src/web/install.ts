@@ -26,24 +26,23 @@ export const installText = {
   'install.tabSkills': { zh: '技能', en: 'Skills' },
   'install.tabAgents': { zh: '智能体', en: 'Agents' },
   'install.chooseSource': { zh: '选择安装来源', en: 'Choose an install source' },
-  'install.sourceListHint': {
-    zh: '从推荐清单里挑一个直接安装',
-    en: 'Pick one from the recommended catalog',
+  'install.tabCatalog': { zh: '从目录安装', en: 'Install from catalog' },
+  'install.sourceCatalogHint': {
+    zh: '本地清单与远端目录',
+    en: 'Local list and remote directory',
   },
   'install.sourceLinkHint': {
     zh: '粘贴 GitHub 地址或本机包目录',
     en: 'Paste a GitHub URL or local package folder',
   },
-  'install.sourceRemoteHint': {
-    zh: '从另一台 AgentDeck 的远端目录下载',
-    en: 'Download from another AgentDeck remote directory',
-  },
+  'install.sourceFilter': { zh: '筛选目录来源', en: 'Filter catalog sources' },
+  'install.sourceAll': { zh: '全部', en: 'All' },
+  'install.sourceLocal': { zh: '本地清单', en: 'Local list' },
+  'install.sourceRemote': { zh: '远端目录', en: 'Remote directory' },
   'install.remoteSettings': { zh: '远端目录设置', en: 'Remote directory settings' },
-  'install.remoteLoading': { zh: '正在刷新…', en: 'Refreshing…' },
-  'install.remoteRefresh': { zh: '刷新目录', en: 'Refresh catalog' },
+  'install.catalogLoading': { zh: '正在刷新…', en: 'Refreshing…' },
+  'install.catalogRefresh': { zh: '刷新目录', en: 'Refresh catalog' },
   'install.remoteFileCount': { zh: '{count} 个支持文件', en: '{count} support files' },
-  'install.remoteEmptySkills': { zh: '远端目录里没有技能', en: 'No skills in the remote directory' },
-  'install.remoteEmptyAgents': { zh: '远端目录里没有智能体', en: 'No agents in the remote directory' },
   'install.remoteAgentContents': {
     zh: '{skills} 个技能 · {subagents} 个子智能体',
     en: '{skills} skills · {subagents} subagents',
@@ -55,11 +54,11 @@ export const installText = {
     zh: '粘贴 GitHub 地址，或指向已有技能包；本机工具目录里的技能请到「技能 → 本机目录里的技能」收进。',
     en: 'Paste a GitHub address or point to an existing skill package. To import skills found in local tool folders, use Skills → local tool folders.',
   },
-  // 智能体页签的空态（与"没取到清单"是两件事：取不到由 `skills.listLoadFailed` 负责）。
-  'install.agentsEmpty': { zh: '清单里没有智能体条目', en: 'The list has no agent entries' },
-  'install.agentsEmptyHint': {
-    zh: '可以到「链接 / GitHub / 包目录」页签粘贴智能体包地址。',
-    en: 'Go to the Link / GitHub / package folder tab and paste an agent package address.',
+  'install.catalogEmptySkills': { zh: '没有可安装的技能', en: 'No installable skills' },
+  'install.catalogEmptyAgents': { zh: '没有可安装的智能体', en: 'No installable agents' },
+  'install.catalogEmptyHint': {
+    zh: '换个来源筛选，或直接粘贴链接 / 包目录安装。',
+    en: 'Try another source filter, or paste a link or package folder instead.',
   },
   'install.goLinkAction': { zh: '从链接安装', en: 'Install from a link' },
   // ── 智能体实体包「检查更新」（2026-12）：实体包装过的条目才出现 ────
