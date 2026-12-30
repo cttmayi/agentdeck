@@ -30,6 +30,20 @@ stage and retry according to the repository's retry policy instead of treating t
 explicitly asks to change versions without committing or tagging; it does not satisfy a complete
 release request.
 
+## API Version Rule
+
+Any bump of an external API or protocol version requires the user's explicit approval before the
+version is changed.
+
+- This includes API `protocolVersion` values, trigger-service protocol versions, and other contract
+  or schema versions that define how external clients or service programs call AgentDeck.
+- Approval must come from the user directly. Do not infer it from a feature request, the Default
+  Commit Rule, or a request to bump the product release version.
+- If a requested change appears to require an API version bump, stop before editing the version and
+  ask the user how to proceed.
+
+Product release versions, tags, pushes, and GitHub Releases remain governed by the Release Rule.
+
 ## UI Density Rule
 
 Default every new or changed interface to compact, information-first density.
