@@ -34,8 +34,8 @@ export const errorsText = {
     en: ' (reason: {reason})',
   },
   'err.remoteUnreachable': {
-    zh: '连不上另一台 AgentDeck 的远端目录（{base}）。请确认对方已用 pnpm run remote 启动，并检查地址',
-    en: 'Cannot reach the remote directory on the other AgentDeck instance ({base}). Make sure it is running with pnpm run remote and check the address',
+    zh: '连不上另一台 AgentDeck 的远端目录（{base}）',
+    en: 'Cannot reach the remote directory on the other AgentDeck instance ({base}).',
   },
   /*
    * ⚠️ 2026-11（D125）：`err.fetchPendingFailed` 随报告摄取的拉取半段一起删。
