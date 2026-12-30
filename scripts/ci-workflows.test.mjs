@@ -82,6 +82,7 @@ test('release workflow 必须等待完整门禁，且先验证安装包再创建
   )
   assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release create/)
   assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release upload/)
+  assert.match(releaseWorkflow, /\.cache\/release-assets\/agentdeck\.tgz/)
   assert.match(releaseWorkflow, /node scripts\/gh-retry\.mjs release edit/)
   assert.doesNotMatch(
     releaseWorkflow,

@@ -231,6 +231,13 @@ SHA-256，再原子替换程序目录，保留 `node_modules`、数据、工作�
 `pnpm run install:app` 从源码 tag 构建安装。命令行直接安装已发布版本也可以：
 
 ```bash
+npm install -g https://github.com/cttmayi/agentdeck/releases/latest/download/agentdeck.tgz
+```
+
+固定地址 `agentdeck.tgz` 与对应版本的 `agentdeck-<版本>.tgz` 内容相同，始终指向最新正式版。
+需要锁定版本时，从该 Release 直接下载带版本号的安装包。源码仓库内还可以：
+
+```bash
 pnpm run install:release                    # 最新正式版
 pnpm run install:release --version 0.7.8    # 指定版本（包括预发布版）
 pnpm run install:release --dry-run          # 只读清单，不下载、不安装

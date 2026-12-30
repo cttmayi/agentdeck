@@ -11,6 +11,7 @@ const ROOT = path.resolve(HERE, '..')
 export function releaseAssetNames(version) {
   return {
     packageName: `agentdeck-${version}.tgz`,
+    stablePackageName: 'agentdeck.tgz',
     latestName: 'latest.json',
     signatureName: 'latest.json.sig',
     checksumsName: 'SHA256SUMS.txt',
@@ -96,19 +97,22 @@ export function writeReleaseAssets({ tarball, output, tag, version, signingKeyPe
   const signatureText = signReleaseManifest(latestBytes, signingKeyPem)
 
   const packageTarget = path.join(absoluteOutput, names.packageName)
+  const stablePackageTarget = path.join(absoluteOutput, names.stablePackageName)
   const latestTarget = path.join(absoluteOutput, names.latestName)
   const signatureTarget = path.join(absoluteOutput, names.signatureName)
   const checksumsTarget = path.join(absoluteOutput, names.checksumsName)
   fs.copyFileSync(absoluteTarball, packageTarget)
+  fs.copyFileSync(absoluteTarball, stablePackageTarget)
   fs.writeFileSync(latestTarget, latestText, 'utf8')
   fs.writeFileSync(signatureTarget, signatureText, 'utf8')
   const checksums = buildChecksums([
     { name: names.packageName, sha256 },
+    { name: names.stablePackageName, sha256 },
     { name: names.latestName, sha256: createHash('sha256').update(latestBytes).digest('hex') },
     { name: names.signatureName, sha256: createHash('sha256').update(signatureText).digest('hex') },
   ])
   fs.writeFileSync(checksumsTarget, checksums, 'utf8')
-  return { packageTarget, latestTarget, signatureTarget, checksumsTarget }
+  return { packageTarget, stablePackageTarget, latestTarget, signatureTarget, checksumsTarget }
 }
 
 function main() {
@@ -126,7 +130,7 @@ function main() {
       signingKeyPem,
     })
     process.stdout.write(
-      `${written.packageTarget}\n${written.latestTarget}\n${written.signatureTarget}\n${written.checksumsTarget}\n`,
+      `${written.packageTarget}\n${written.stablePackageTarget}\n${written.latestTarget}\n${written.signatureTarget}\n${written.checksumsTarget}\n`,
     )
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)

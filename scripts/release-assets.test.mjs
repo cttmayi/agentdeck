@@ -18,10 +18,11 @@ function tempDir() {
 }
 
 describe('release assets', () => {
-  test('固定产出三个资产名，latest.json 的 schema 可供应用内更新读取', () => {
+  test('固定产出资产名，latest.json 的 schema 可供应用内更新读取', () => {
     const names = releaseAssetNames('0.8.0')
     assert.deepEqual(names, {
       packageName: 'agentdeck-0.8.0.tgz',
+      stablePackageName: 'agentdeck.tgz',
       latestName: 'latest.json',
       signatureName: 'latest.json.sig',
       checksumsName: 'SHA256SUMS.txt',
@@ -93,6 +94,7 @@ describe('release assets', () => {
     assert.equal(latest.sha256, sha)
     assert.equal(latest.size, Buffer.byteLength('release-bytes'))
     assert.equal(fs.readFileSync(written.packageTarget, 'utf8'), 'release-bytes')
+    assert.equal(fs.readFileSync(written.stablePackageTarget, 'utf8'), 'release-bytes')
     const verified = verifyReleaseManifestSignature(
       latestBytes,
       Buffer.from(fs.readFileSync(written.signatureTarget, 'utf8')),
@@ -101,6 +103,7 @@ describe('release assets', () => {
     assert.equal(verified.keyId, 'agentdeck-release-2026-12')
     const checksums = fs.readFileSync(written.checksumsTarget, 'utf8')
     assert.match(checksums, new RegExp(`${sha}  agentdeck-0\\.8\\.0\\.tgz`))
+    assert.match(checksums, new RegExp(`${sha}  agentdeck\\.tgz`))
     const latestSha = createHash('sha256').update(latestBytes).digest('hex')
     assert.match(checksums, new RegExp(`${latestSha}  latest\\.json`))
     const signatureSha = createHash('sha256').update(fs.readFileSync(written.signatureTarget)).digest('hex')

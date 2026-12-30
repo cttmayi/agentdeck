@@ -85,6 +85,7 @@ jobs:
           node scripts/gh-retry.mjs release create "${TAG}" "${FLAGS[@]}"
           node scripts/gh-retry.mjs release upload "${TAG}" \
             ".cache/release-assets/agentdeck-${VERSION}.tgz" \
+            ".cache/release-assets/agentdeck.tgz" \
             ".cache/release-assets/latest.json" \
             ".cache/release-assets/latest.json.sig" \
             ".cache/release-assets/SHA256SUMS.txt" \
