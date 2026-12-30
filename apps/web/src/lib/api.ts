@@ -474,6 +474,8 @@ export interface TriggerCandidate {
   name: string
   version: string
   summary: string
+  runtime: 'node' | 'python' | null
+  dependencyFile: string | null
   permissions: {
     network: string[]
     secrets: string[]

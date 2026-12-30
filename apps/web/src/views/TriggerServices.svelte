@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
+  import { ApiError } from '../lib/api.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { agents, identity, loadAgents } from '../lib/stores.ts'
   import { clearPageActions, setPageActions } from '../lib/page-actions.ts'
@@ -10,6 +11,7 @@
   import {
     deleteTriggerService,
     getTriggerService,
+    installTriggerDependencies,
     listTriggerServices,
     patchTriggerService,
     restartTriggerService,
@@ -30,6 +32,7 @@
   let advancedDirty = false
   let advancedText = ''
   let advancedError = ''
+  let showDependencyLog = false
   let loading = true
   let loadError = ''
   let busy = false
@@ -76,6 +79,32 @@
     return ''
   }
 
+  function dependencyReady(service: TriggerService): boolean {
+    return service.environment.dependencyState === 'none'
+      || service.environment.dependencyState === 'ready'
+  }
+
+  function dependencyLabel(state: TriggerService['environment']['dependencyState']): string {
+    switch (state) {
+      case 'none':
+        return $t('triggers.dependenciesNone')
+      case 'required':
+        return $t('triggers.dependenciesRequired')
+      case 'installing':
+        return $t('triggers.dependenciesInstalling')
+      case 'ready':
+        return $t('triggers.dependenciesReady')
+      case 'failed':
+        return $t('triggers.dependenciesFailed')
+    }
+  }
+
+  function runtimeLabel(service: TriggerService): string {
+    return service.manifest.runtime === 'python'
+      ? $t('triggers.runtimePython')
+      : $t('triggers.runtimeNode')
+  }
+
   function needsAttention(service: TriggerService): boolean {
     const state = service.runtime.state
     return service.recentError !== null
@@ -84,6 +113,8 @@
       || state === 'warning'
       || state === 'restarting'
       || (service.enabled && state === 'stopped')
+      || service.environment.dependencyState === 'required'
+      || service.environment.dependencyState === 'failed'
   }
 
   function deliveryLabel(state: string): string {
@@ -127,6 +158,7 @@
     advancedDirty = false
     advancedText = ''
     advancedError = ''
+    showDependencyLog = false
     initializeJsonFieldDrafts(service.config, service.schema)
   }
 
@@ -138,6 +170,7 @@
     advancedDirty = false
     advancedText = ''
     advancedError = ''
+    showDependencyLog = false
     configJsonText = {}
     configJsonErrors = {}
   }
@@ -492,6 +525,48 @@
     }
   }
 
+  function failedServiceFromError(error: unknown): TriggerService | null {
+    if (!(error instanceof ApiError) || error.body === null || typeof error.body !== 'object') {
+      return null
+    }
+    const service = (error.body as { service?: unknown }).service
+    if (service === null || typeof service !== 'object') return null
+    const candidate = service as Partial<TriggerService>
+    return typeof candidate.id === 'string'
+      && typeof candidate.enabled === 'boolean'
+      && candidate.environment !== undefined
+      ? candidate as TriggerService
+      : null
+  }
+
+  async function installDependencies(): Promise<void> {
+    if (selected === null || busy || selected.environment.dependencyFile === null) return
+    const serviceId = selected.id
+    busy = true
+    showDependencyLog = false
+    selected = {
+      ...selected,
+      environment: {
+        ...selected.environment,
+        dependencyState: 'installing',
+        lastError: null,
+      },
+    }
+    try {
+      const updated = await installTriggerDependencies(serviceId)
+      if (selectedId === serviceId) selected = updated
+      await refreshList()
+      showToast($t('triggers.dependenciesInstalledToast'))
+    } catch (error) {
+      const failed = failedServiceFromError(error)
+      if (failed !== null && selectedId === serviceId) selected = failed
+      await refreshList().catch(() => undefined)
+      showToast(message(error))
+    } finally {
+      busy = false
+    }
+  }
+
   function openIssue(issueId: string): void {
     selectedIssueId.set(issueId)
     go('tasks')
@@ -512,6 +587,7 @@
   $: allEnabled = services.length > 0 && enabledCount === services.length
   $: anyEnabled = enabledCount > 0
   $: mixedEnabled = anyEnabled && !allEnabled
+  $: allToggleBlocked = !allEnabled && services.some((service) => !service.enabled && !dependencyReady(service))
 
   $: setPageActions('triggers', [
     {
@@ -530,6 +606,7 @@
   $: autoRecoveryCount = selected?.runtime.autoRecoveryCount ?? selected?.runtime.restartCount ?? 0
   $: hasInvalidJson = advancedDirty || Object.values(configJsonErrors).some((error) => error !== '')
   $: hasUnsavedEdits = configDirty || advancedDirty
+  $: selectedDependencyReady = selected === null || dependencyReady(selected)
 
   $: if ($focusIntent?.page === 'triggers') void applyFocusIntent()
 
@@ -560,7 +637,7 @@
       <button type="button" class="btn btn--ghost btn--sm" onclick={() => void loadAll()} disabled={loading}>{$t('common.refresh')}</button>
     </header>
     {#if services.length > 1}
-      <div class="global-control" class:mixed={mixedEnabled} title={$t('triggers.allToggleHint')}>
+      <div class="global-control" class:mixed={mixedEnabled} title={allToggleBlocked ? $t('triggers.allToggleDependenciesMissing') : $t('triggers.allToggleHint')}>
         <div class="global-control-text">
           <strong>{$t('triggers.allServices')}</strong>
           <span>
@@ -574,7 +651,7 @@
           </span>
         </div>
         <div class="global-control-action">
-          <span>{allEnabled ? $t('triggers.allTogglePause') : $t('triggers.allToggleEnable')}</span>
+          <span>{allEnabled ? $t('triggers.allTogglePause') : allToggleBlocked ? $t('triggers.allToggleDependenciesMissing') : $t('triggers.allToggleEnable')}</span>
           <button
             type="button"
             class="switch"
@@ -584,7 +661,7 @@
             aria-checked={allEnabled ? 'true' : mixedEnabled ? 'mixed' : 'false'}
             aria-label={$t('triggers.allToggleAria')}
             onclick={() => void toggleAllServices()}
-            disabled={busy || loading}
+            disabled={busy || loading || allToggleBlocked}
           ></button>
         </div>
       </div>
@@ -645,7 +722,11 @@
             <span class="service-desc">{service.manifest.description}</span>
             <span class="service-meta">
               <span>{stateLabel(visualState(service))}</span>
+              <span>{runtimeLabel(service)}</span>
               <span>v{service.manifest.version}</span>
+              {#if service.environment.dependencyState === 'required' || service.environment.dependencyState === 'failed'}
+                <span class="service-dependency">{dependencyLabel(service.environment.dependencyState)}</span>
+              {/if}
               {#if service.lastDeliveryAt !== null}
                 <span>{$t('triggers.recentDelivery', { time: relativeTime(service.lastDeliveryAt, now) })}</span>
               {/if}
@@ -685,16 +766,56 @@
             role="switch"
             aria-checked={selected.enabled}
             onclick={() => void toggleService()}
-            disabled={busy || selected.migrationError !== null}
+            disabled={busy || selected.migrationError !== null || (!selected.enabled && !selectedDependencyReady)}
             aria-label={$t('triggers.toggleAria')}
           ></button>
-          <button type="button" class="btn btn--secondary btn--sm" onclick={() => void restartService()} disabled={busy || !selected.enabled}>{$t('triggers.restart')}</button>
+          <button type="button" class="btn btn--secondary btn--sm" onclick={() => void restartService()} disabled={busy || !selected.enabled || !selectedDependencyReady}>{$t('triggers.restart')}</button>
           <button type="button" class="btn btn--ghost btn--sm" onclick={updateWithAi} disabled={busy}>{$t('triggers.updateWithAi')}</button>
           <button type="button" class="btn btn--ghost btn--sm danger-text" onclick={() => void uninstallService()} disabled={busy}>{$t('triggers.uninstall')}</button>
         </div>
       </header>
 
       <div class="detail-scroll">
+        <section class="runtime-strip" title={$t('triggers.dependenciesIsolatedHint')}>
+          <div class="runtime-meta">
+            <span class="runtime-kind">{runtimeLabel(selected)}</span>
+            <span class="runtime-separator">·</span>
+            <span>{$t('triggers.dependencies')}</span>
+            <strong class:runtime-error={selected.environment.dependencyState === 'failed'}>
+              {dependencyLabel(selected.environment.dependencyState)}
+            </strong>
+            {#if selected.environment.dependencyFile !== null}
+              <code>{selected.environment.dependencyFile}</code>
+            {/if}
+          </div>
+          <div class="runtime-actions">
+            {#if selected.environment.dependencyFile !== null}
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                onclick={() => void installDependencies()}
+                disabled={busy || selected.environment.dependencyState === 'installing'}
+              >
+                {selected.environment.dependencyState === 'installing'
+                  ? $t('triggers.dependenciesInstalling')
+                  : selected.environment.dependencyState === 'ready'
+                    ? $t('triggers.reinstallDependencies')
+                    : $t('triggers.installDependencies')}
+              </button>
+            {/if}
+            {#if selected.environment.lastError || selected.environment.logTail}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                aria-expanded={showDependencyLog}
+                onclick={() => { showDependencyLog = !showDependencyLog }}
+              >{$t('triggers.dependencyLog')}</button>
+            {/if}
+          </div>
+          {#if showDependencyLog}
+            <pre class="dependency-log">{selected.environment.lastError ? `${selected.environment.lastError}\n` : ''}{selected.environment.logTail || $t('triggers.dependencyLogEmpty')}</pre>
+          {/if}
+        </section>
         <section class="health-strip">
           <div title={$t('triggers.heartbeatHint')}>
             <span>{$t('triggers.heartbeatRecent')}</span>
@@ -713,10 +834,10 @@
           <div><span>{$t('triggers.missedHeartbeats')}</span><strong>{$t('triggers.missedHeartbeatsValue', { count: selected.runtime.missedHeartbeats })}</strong></div>
           <div><span>{$t('triggers.autoRecovery')}</span><strong>{$t('triggers.autoRecoveryValue', { count: autoRecoveryCount })}</strong></div>
         </section>
-        {#if selected.migrationError || selected.runtime.lastError || selected.runtime.message}
-          <div class="notice" class:bad={selected.runtime.state === 'failed' || selected.runtime.state === 'degraded'}>
+        {#if selected.migrationError || selected.environment.lastError || selected.runtime.lastError || selected.runtime.message}
+          <div class="notice" class:bad={selected.runtime.state === 'failed' || selected.runtime.state === 'degraded' || selected.environment.dependencyState === 'failed'}>
             <strong>{selected.migrationError ? $t('triggers.serviceIssue') : selected.runtime.state === 'degraded' ? $t('triggers.serviceIssue') : $t('triggers.runtimeNotice')}</strong>
-            <span>{selected.migrationError ?? selected.runtime.lastError ?? selected.runtime.message}</span>
+            <span>{selected.migrationError ?? selected.environment.lastError ?? selected.runtime.lastError ?? selected.runtime.message}</span>
           </div>
         {/if}
 
@@ -930,6 +1051,7 @@
   .service-card-top { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
   .service-desc { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   .service-meta { display: flex; flex-wrap: nowrap; gap: var(--sp-2); overflow: hidden; color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
+  .service-dependency { color: var(--warn); }
   .service-error { color: var(--bad); font-size: var(--fs-2xs); }
   .status-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--text-faint); flex: 0 0 auto; }
   .status-dot.good { background: var(--good); }
@@ -945,6 +1067,24 @@
   .detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
   .switch-state { color: var(--text-dim); font-size: var(--fs-2xs); }
   .detail-scroll { overflow: auto; padding: var(--sp-3); display: grid; gap: var(--sp-3); align-content: start; }
+  .runtime-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--sp-2) var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+  }
+  .runtime-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; min-width: 0; color: var(--text-dim); font-size: var(--fs-2xs); }
+  .runtime-meta strong { color: var(--text); font-weight: 600; }
+  .runtime-meta .runtime-error { color: var(--bad); }
+  .runtime-kind { color: var(--text); font-weight: 600; }
+  .runtime-separator { color: var(--text-faint); }
+  .runtime-meta code { padding: 0.08rem 0.3rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-dim); font-family: var(--font-mono); }
+  .runtime-actions { display: flex; align-items: center; gap: var(--sp-2); }
+  .dependency-log { grid-column: 1 / -1; max-height: 10rem; margin: 0; padding: var(--sp-2); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-dim); font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
   .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
   .health-strip > div { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--bg); display: grid; gap: 2px; }
   .health-strip span { color: var(--text-dim); font-size: var(--fs-2xs); }
@@ -985,6 +1125,7 @@
   .badge--bad { color: var(--bad); }
   @media (width < 72rem) {
     .trigger-services { grid-template-columns: minmax(16rem, 20rem) minmax(28rem, 1fr); overflow-x: auto; }
+    .runtime-strip { grid-template-columns: 1fr; }
     .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

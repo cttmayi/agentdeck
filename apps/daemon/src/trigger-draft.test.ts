@@ -31,14 +31,27 @@ const schema = {
 async function writeServiceCandidate(
   workDir: string,
   dir: string,
-  options: { manifest?: unknown; schema?: unknown; entry?: string | null } = {},
+  options: {
+    manifest?: unknown
+    schema?: unknown
+    entry?: string | null
+    requirements?: string
+  } = {},
 ): Promise<void> {
   const root = join(workDir, 'trigger-draft', dir)
   await mkdir(join(root, 'src'), { recursive: true })
   await writeFile(join(root, 'manifest.json'), JSON.stringify(options.manifest ?? manifest), 'utf8')
   await writeFile(join(root, 'config.schema.json'), JSON.stringify(options.schema ?? schema), 'utf8')
   if (options.entry !== null) {
-    await writeFile(join(root, 'src', 'index.mjs'), options.entry ?? '// service\n', 'utf8')
+    const runtime = (options.manifest ?? manifest) as { runtime?: unknown }
+    await writeFile(
+      join(root, 'src', runtime.runtime === 'python' ? 'main.py' : 'index.mjs'),
+      options.entry ?? '// service\n',
+      'utf8',
+    )
+  }
+  if (options.requirements !== undefined) {
+    await writeFile(join(root, 'requirements.txt'), options.requirements, 'utf8')
   }
 }
 
@@ -82,6 +95,36 @@ test('候选校验拒绝缺入口、坏配置结构与非包内 schema 路径', 
     const escape = await readTriggerCandidate(workDir, 'escape')
     assert.equal(escape.draft, null)
     assert.ok(escape.problems.some((problem) => problem.message.includes('configSchema')))
+  } finally {
+    await cleanup(workDir)
+  }
+})
+
+test('Python 候选使用固定 main.py 入口并显示 requirements.txt', async () => {
+  const workDir = await makeTempDir('trigger-service-python-candidate')
+  try {
+    const pythonManifest = {
+      ...manifest,
+      schemaVersion: 4,
+      id: 'python-watcher',
+      name: 'Python 监听',
+      runtime: 'python',
+    }
+    await writeServiceCandidate(workDir, 'python', {
+      manifest: pythonManifest,
+      requirements: 'demo==1.0.0\n',
+    })
+    const candidate = await readTriggerCandidate(workDir, 'python')
+    assert.equal(candidate.runtime, 'python')
+    assert.equal(candidate.dependencyFile, 'requirements.txt')
+    assert.deepEqual(candidate.problems, [])
+
+    await writeServiceCandidate(workDir, 'python-no-entry', {
+      manifest: { ...pythonManifest, id: 'python-no-entry' },
+      entry: null,
+    })
+    const missing = await readTriggerCandidate(workDir, 'python-no-entry')
+    assert.ok(missing.problems.some((problem) => problem.message.includes('src/main.py')))
   } finally {
     await cleanup(workDir)
   }

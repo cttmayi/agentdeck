@@ -65,6 +65,7 @@ export interface TriggerService {
     name: string
     version: string
     description: string
+    runtime: 'node' | 'python'
     permissions: { network: string[]; secrets: string[]; filesystem: string }
   }
   schema: TriggerConfigSchema
@@ -73,6 +74,13 @@ export interface TriggerService {
   configRevision: number
   config: Record<string, unknown>
   rollbackConfig: Record<string, unknown> | null
+  environment: {
+    dependencyState: 'none' | 'required' | 'installing' | 'ready' | 'failed'
+    dependencyFile: string | null
+    installedAt: number | null
+    lastError: string | null
+    logTail: string
+  }
   runtime: TriggerServiceRuntime
   deliveries?: TriggerDelivery[]
   lastDeliveryAt: number | null
@@ -114,6 +122,16 @@ export async function restartTriggerService(id: string): Promise<TriggerService>
     method: 'POST',
     body: '{}',
   })
+}
+
+export async function installTriggerDependencies(id: string): Promise<TriggerService> {
+  return api<TriggerService>(
+    `/api/trigger-services/${encodeURIComponent(id)}/dependencies/install`,
+    {
+      method: 'POST',
+      body: '{}',
+    },
+  )
 }
 
 export async function deleteTriggerService(id: string): Promise<void> {

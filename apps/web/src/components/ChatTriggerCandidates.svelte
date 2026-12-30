@@ -70,7 +70,10 @@
           version: candidate.version,
           agents: candidate.agentFieldCount,
           fields: candidate.configFieldCount,
-        })}
+          runtime: candidate.runtime === 'python' ? 'Python' : 'Node.js',
+        }) + (candidate.dependencyFile === null
+          ? ''
+          : $t('chat.trMetaDependency', { file: candidate.dependencyFile }))}
         summary={`${candidate.summary} · ${$t('chat.trPermissions', { permissions: permissionLabel(candidate) })}`}
         problems={candidate.problems}
         busy={busyDir === candidate.dir}

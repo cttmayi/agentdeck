@@ -10,6 +10,7 @@ import {
   type ExecOptions,
 } from '@agentdeck/agent-core'
 import { startDaemon, type DaemonHandle } from './server.ts'
+import { TriggerPythonInterpreter } from './trigger-service-environment.ts'
 import { TriggerServiceStore } from './trigger-services-store.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
@@ -924,6 +925,275 @@ setInterval(() => void heartbeat(), 500)
     }, 12_000)
     assert.equal(runtime.autoRecoveryCount, 1)
     assert.equal(runtime.restartCount, 0)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('Python 服务没有第三方依赖时直接使用平台解释器启动', async (context) => {
+  const pythonPath = await new TriggerPythonInterpreter().resolve().catch(() => null)
+  if (pythonPath === null) {
+    context.skip('当前环境没有 Python 3.11+')
+    return
+  }
+  const dataDir = await makeTempDir('trigger-service-python-no-deps')
+  const packageDir = await makeTempDir('trigger-service-python-no-deps-package')
+  await mkdir(join(packageDir, 'src'), { recursive: true })
+  await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
+    schemaVersion: 4,
+    id: 'python-no-deps',
+    name: 'Python 无依赖测试',
+    version: '1.0.0',
+    description: '验证无依赖 Python 服务启动。',
+    configSchema: 'config.schema.json',
+    runtime: 'python',
+    permissions: { network: [], secrets: [], filesystem: 'service-data' },
+  }), 'utf8')
+  await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
+    type: 'object',
+    additionalProperties: false,
+    properties: {},
+  }), 'utf8')
+  await writeFile(join(packageDir, 'src', 'main.py'), `
+import json
+import os
+import time
+import urllib.request
+
+control = os.environ['AGENTDECK_CONTROL_URL']
+service_id = os.environ['AGENTDECK_SERVICE_ID']
+token = os.environ['AGENTDECK_SERVICE_TOKEN']
+run_id = os.environ['AGENTDECK_SERVICE_RUN_ID']
+body = json.dumps({'state': 'running', 'message': 'Python entry active'}).encode()
+headers = {
+    'content-type': 'application/json',
+    'authorization': f'Bearer {token}',
+    'x-agentdeck-run-id': run_id,
+}
+while True:
+    request = urllib.request.Request(
+        f'{control}/api/trigger-services/{service_id}/heartbeat',
+        data=body,
+        headers=headers,
+        method='POST',
+    )
+    try:
+        urllib.request.urlopen(request, timeout=2).read()
+    except Exception:
+        pass
+    time.sleep(0.5)
+`, 'utf8')
+  const store = new TriggerServiceStore(dataDir)
+  await store.init()
+  await store.installPackage(packageDir)
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      pythonRuntimePath: pythonPath,
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    assert.equal((await patchJson(daemon, '/api/trigger-services/python-no-deps', { enabled: true })).status, 200)
+    const detail = await waitFor(async () => {
+      const response = await fetch(`${daemon!.url}/api/trigger-services/python-no-deps`)
+      const value = await response.json() as {
+        environment: { dependencyState: string }
+        runtime: {
+          state: string
+          lastHeartbeatAt: number | null
+          message: string | null
+          lastError: string | null
+          logTail: string
+        }
+      }
+      if (value.runtime.state === 'failed' || value.runtime.state === 'restarting') {
+        throw new Error(JSON.stringify(value.runtime))
+      }
+      return value.runtime.state === 'running' && value.runtime.lastHeartbeatAt !== null ? value : null
+    })
+    assert.equal(detail.environment.dependencyState, 'none')
+    assert.equal(detail.runtime.message, 'Python entry active')
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('依赖状态声称已就绪但 .venv 缺失时，运行时明确失败并要求重装', async () => {
+  const dataDir = await makeTempDir('trigger-service-missing-venv')
+  const packageDir = await makeTempDir('trigger-service-missing-venv-package')
+  await mkdir(join(packageDir, 'src'), { recursive: true })
+  await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
+    schemaVersion: 4,
+    id: 'missing-python-env',
+    name: '缺失 Python 环境',
+    version: '1.0.0',
+    description: '验证缺失虚拟环境。',
+    configSchema: 'config.schema.json',
+    runtime: 'python',
+    permissions: { network: [], secrets: [], filesystem: 'service-data' },
+  }), 'utf8')
+  await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
+    type: 'object',
+    additionalProperties: false,
+    properties: {},
+  }), 'utf8')
+  await writeFile(join(packageDir, 'requirements.txt'), 'demo==1.0.0\n', 'utf8')
+  await writeFile(join(packageDir, 'src', 'main.py'), 'raise SystemExit(1)\n', 'utf8')
+  const store = new TriggerServiceStore(dataDir)
+  await store.init()
+  const installed = await store.installPackage(packageDir)
+  await store.updateEnvironment('missing-python-env', {
+    ...installed.service.environment,
+    dependencyState: 'ready',
+    installedAt: Date.now(),
+  })
+  await store.patchService('missing-python-env', { enabled: true })
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const detail = await fetch(`${daemon.url}/api/trigger-services/missing-python-env`).then((response) => response.json()) as {
+      environment: { dependencyState: string; lastError: string | null }
+      runtime: { state: string; lastError: string | null }
+    }
+    assert.equal(detail.runtime.state, 'failed')
+    assert.equal(detail.environment.dependencyState, 'failed')
+    assert.match(detail.environment.lastError ?? '', /独立依赖环境已缺失或损坏/)
+    assert.match(detail.runtime.lastError ?? '', /独立依赖环境已缺失或损坏/)
+  } finally {
+    await daemon?.close()
+    await cleanup(dataDir)
+    await cleanup(packageDir)
+  }
+})
+
+test('依赖安装接口隔离安装，重启启用中的服务且只重装本服务环境', async () => {
+  const dataDir = await makeTempDir('trigger-service-install-api')
+  const packageDir = await makeTempDir('trigger-service-install-api-package')
+  await mkdir(join(packageDir, 'src'), { recursive: true })
+  await mkdir(join(packageDir, 'vendor', 'local-library'), { recursive: true })
+  await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
+    schemaVersion: 4,
+    id: 'install-api',
+    name: '依赖安装接口测试',
+    version: '1.0.0',
+    description: '验证安装接口。',
+    configSchema: 'config.schema.json',
+    runtime: 'node',
+    permissions: { network: [], secrets: [], filesystem: 'service-data' },
+  }), 'utf8')
+  await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
+    type: 'object',
+    additionalProperties: false,
+    properties: {},
+  }), 'utf8')
+  await writeFile(join(packageDir, 'package.json'), JSON.stringify({
+    name: 'install-api',
+    private: true,
+    dependencies: { 'local-library': 'file:./vendor/local-library' },
+  }), 'utf8')
+  await writeFile(join(packageDir, 'vendor', 'local-library', 'package.json'), JSON.stringify({
+    name: 'local-library',
+    version: '1.0.0',
+    main: 'index.cjs',
+  }), 'utf8')
+  await writeFile(
+    join(packageDir, 'vendor', 'local-library', 'index.cjs'),
+    'module.exports = { message: "isolated dependency" }\n',
+    'utf8',
+  )
+  await writeFile(join(packageDir, 'src', 'index.mjs'), `
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+const library = require('local-library')
+const control = process.env.AGENTDECK_CONTROL_URL
+const serviceId = process.env.AGENTDECK_SERVICE_ID
+const token = process.env.AGENTDECK_SERVICE_TOKEN
+const runId = process.env.AGENTDECK_SERVICE_RUN_ID
+async function heartbeat() {
+  await fetch(\`\${control}/api/trigger-services/\${serviceId}/heartbeat\`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: \`Bearer \${token}\`,
+      'x-agentdeck-run-id': runId,
+    },
+    body: JSON.stringify({ state: 'running', message: library.message }),
+  })
+}
+void heartbeat().then(() => setInterval(() => void heartbeat(), 500))
+`, 'utf8')
+  const store = new TriggerServiceStore(dataDir)
+  await store.init()
+  await store.installPackage(packageDir)
+  let daemon: DaemonHandle | null = null
+  try {
+    daemon = await startDaemon({
+      dataDir,
+      port: 0,
+      fsync: false,
+      backend: fakeBackend(),
+      onWarn: () => {},
+      onInfo: () => {},
+    })
+    const installResponse = await fetch(`${daemon.url}/api/trigger-services/install-api/dependencies/install`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(installResponse.status, 200)
+    const installed = await installResponse.json() as {
+      enabled: boolean
+      environment: { dependencyState: string }
+    }
+    assert.equal(installed.enabled, false)
+    assert.equal(installed.environment.dependencyState, 'ready')
+    assert.equal((await patchJson(daemon, '/api/trigger-services/install-api', { enabled: true })).status, 200)
+    const first = await waitFor(async () => {
+      const detail = await fetch(`${daemon!.url}/api/trigger-services/install-api`).then((response) => response.json()) as {
+        runtime: { state: string; runId: string | null; message: string | null }
+      }
+      return detail.runtime.state === 'running' && detail.runtime.runId !== null ? detail.runtime : null
+    })
+    assert.equal(first.message, 'isolated dependency')
+
+    const reinstallResponse = await fetch(`${daemon.url}/api/trigger-services/install-api/dependencies/install`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(reinstallResponse.status, 200)
+    const reinstalled = await reinstallResponse.json() as {
+      enabled: boolean
+      environment: { dependencyState: string }
+    }
+    assert.equal(reinstalled.enabled, true)
+    assert.equal(reinstalled.environment.dependencyState, 'ready')
+    const second = await waitFor(async () => {
+      const detail = await fetch(`${daemon!.url}/api/trigger-services/install-api`).then((response) => response.json()) as {
+        runtime: { state: string; runId: string | null; message: string | null }
+      }
+      return detail.runtime.state === 'running'
+        && detail.runtime.runId !== null
+        && detail.runtime.runId !== first.runId
+        ? detail.runtime
+        : null
+    })
+    assert.equal(second.message, 'isolated dependency')
   } finally {
     await daemon?.close()
     await cleanup(dataDir)

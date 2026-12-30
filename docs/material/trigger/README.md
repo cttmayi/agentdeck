@@ -12,17 +12,23 @@ trigger-draft/<目录名>/
 
 ## 服务包结构
 
-最小可用服务包必须包含：
+服务必须选择 Node.js 或 Python 3.11+ 运行时。两种运行时都包含：
 
 ```text
 trigger-draft/github-watcher/
   manifest.json
   config.schema.json
-  src/
-    index.mjs
+  src/                  Node 用 index.mjs，Python 用 main.py
 ```
 
-入口固定为 `node src/index.mjs`，不能由 manifest 或用户改成其他命令。服务代码只能依赖 Node.js 内置模块；不要假设平台会替它安装第三方依赖。
+入口由运行时固定，不能由 manifest 或用户改成其他命令：Node.js 执行 `node src/index.mjs`，Python 执行 `python src/main.py`。
+
+服务可以使用平台共享的 Node.js 或 Python 3.11+，也可以声明第三方依赖：
+
+- Node.js 服务把依赖写在根目录的 `package.json`，平台安装到该服务自己的 `node_modules/`；
+- Python 服务把依赖写在根目录的 `requirements.txt`，平台安装到该服务自己的 `.venv/`；
+- 没有第三方依赖时不生成依赖声明文件，使用运行时内置能力；
+- 平台统一安装依赖，服务运行时不得调用 npm、pip 或自行安装、升级软件包。
 
 可以附带 `config.example.json`、`README.md`、`tests/` 和测试夹具，但不要写入运行记录、游标或密钥。
 
@@ -30,12 +36,13 @@ trigger-draft/github-watcher/
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "id": "github-watcher",
   "name": "GitHub 监听",
   "version": "1.0.0",
   "description": "监听仓库中的 PR 与 Issue 变化。",
   "configSchema": "config.schema.json",
+  "runtime": "node",
   "permissions": {
     "network": ["api.github.com"],
     "secrets": ["GITHUB_TOKEN"],
@@ -46,7 +53,8 @@ trigger-draft/github-watcher/
 
 约束：
 
-- `schemaVersion` 固定为 `3`；
+- `schemaVersion` 固定为 `4`；
+- `runtime` 只能是 `node` 或 `python`；
 - `id` 只能使用小写字母、数字、点、下划线和连字符，并且必须稳定，不能随目录名变化；
 - `version` 是服务包版本；
 - `configSchema` 必须是包内相对路径；
@@ -55,7 +63,22 @@ trigger-draft/github-watcher/
 - `permissions.filesystem` 固定为 `service-data`；
 - manifest 不再包含 `executors` 或 `triggers`；需要用户选择智能体时，在 `config.schema.json` 里声明普通字符串配置项，并加上 `"x-agentdeck": { "kind": "agent" }`。
 
+旧版 `schemaVersion: 3` 服务包仍可读取，并视为 Node.js；新生成的候选一律使用 `schemaVersion: 4`。平台仍兼容 v3 只是为了已有服务，不是新候选的写法。
+
 一个服务可以声明一个或多个智能体配置项，由服务程序决定每次请求使用哪一项。智能体选择就是普通配置，没有单独的槽位、触发入口或执行者开关。服务包不能写死实际智能体、并发或启用状态；用户保存的配置值就是实际智能体 ID，服务读取后通过 `execution.agentId` 直接提交。工作目录也不属于配置项，每条触发请求可以提供完整绝对路径，也可以省略后由平台自动分配。服务用可选的 `taskKey` 表达长期业务对象：相同 `taskKey` 始终归入同一个任务，不同事件追加新的运行。所有触发服务共享设置页的一个全局并发上限。
+
+## 依赖安装与隔离
+
+平台共享 Node.js 和 Python 3.11+ 运行时，但每个服务拥有独立依赖环境：
+
+| 运行时 | 依赖声明 | 独立环境 | 安装命令来源 |
+| --- | --- | --- | --- |
+| Node.js | `package.json` | `node_modules/` | `npm install --omit=dev` |
+| Python | `requirements.txt` | `.venv/` | `.venv` 内的 `python -m pip install` |
+
+平台在用户点击「安装依赖」时执行安装，不修改系统、全局或 AgentDeck 自身环境。安装依赖后，用户确认配置并手动启用服务；有第三方依赖但未安装、正在安装或安装失败的服务不能启用。服务运行时不会继承全局 `NODE_PATH`、`PYTHONPATH`、`PYTHONUSERBASE` 等依赖路径；Python 还会禁用用户级 site-packages，避免误用本机已装包。
+
+安装失败时，触发器页会显示失败原因和安装日志，服务保持停用；修正依赖声明或网络问题后点击「重新安装」即可。平台更新服务包时会删除旧独立环境，新版需要重新安装依赖，不会复用可能不匹配的 `node_modules/` 或 `.venv/`。卸载服务时，它的代码、配置、数据以及独立依赖环境一起删除。
 
 ## config.schema.json
 
@@ -114,7 +137,7 @@ trigger-draft/github-watcher/
 | `AGENTDECK_SERVICE_CONFIG` | 平台生成的只读配置文件路径 |
 | `AGENTDECK_SERVICE_DATA_DIR` | 服务可写的游标、缓存和检查点目录 |
 
-服务直接读取这些变量，不要自行寻找平台地址、token 或用户数据目录。游标和检查点只写 `AGENTDECK_SERVICE_DATA_DIR`，密钥只从 `permissions.secrets` 声明的环境变量读取。
+服务直接读取这些变量，不要自行寻找平台地址、token 或用户数据目录。游标和检查点只写 `AGENTDECK_SERVICE_DATA_DIR`，密钥只从 `permissions.secrets` 声明的环境变量读取。依赖必须来自服务自己的独立环境，不要读取全局安装位置。
 
 ## 心跳
 
@@ -219,6 +242,8 @@ Content-Type: application/json
 - 周期健康检查：固定 `taskKey`，`whenBusy: "skip"`，上一轮未结束时直接跳过本轮，避免堆积。
 
 ## 服务程序骨架
+
+Node.js 服务入口固定为 `src/index.mjs`；Python 服务入口固定为 `src/main.py`。下面的协议骨架以 Node.js 为例，Python 服务实现同一组请求即可：
 
 ```js
 const controlUrl = process.env.AGENTDECK_CONTROL_URL

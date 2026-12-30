@@ -70,7 +70,20 @@ async function writePackage(
 }
 
 test('服务 manifest 不接受槽位或触发入口，触发请求直接指定智能体', () => {
-  assert.equal(parseTriggerServiceManifest(manifest).id, 'config-test')
+  const legacy = parseTriggerServiceManifest(manifest)
+  assert.equal(legacy.id, 'config-test')
+  assert.equal(legacy.schemaVersion, 4)
+  assert.equal(legacy.runtime, 'node')
+  const python = parseTriggerServiceManifest({
+    ...manifest,
+    schemaVersion: 4,
+    runtime: 'python',
+  })
+  assert.equal(python.runtime, 'python')
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 4 }),
+    /manifest.runtime 只能是 node 或 python/,
+  )
   assert.throws(
     () => parseTriggerServiceManifest({ ...manifest, executorId: 'agent-1' }),
     /不支持字段：executorId/,
@@ -81,7 +94,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   )
   assert.throws(
     () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 2 }),
-    /schemaVersion 必须是 3/,
+    /schemaVersion 必须是 4/,
   )
 
   const parsed = parseTriggerServiceRequest({
@@ -387,7 +400,7 @@ test('旧版已安装服务保持可见但停用，重新安装新包后完成�
     assert.equal(replaced.installed, true)
     assert.equal(replaced.updated, true)
     assert.equal(replaced.service.migrationError, null)
-    assert.equal(replaced.service.manifest.schemaVersion, 3)
+    assert.equal(replaced.service.manifest.schemaVersion, 4)
     assert.equal(replaced.service.config['agent'], 'agent-1')
   } finally {
     await cleanup(dataDir)

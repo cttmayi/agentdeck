@@ -5,6 +5,13 @@ import { spawnProcessTree, type ProcessHandle } from '@agentdeck/agent-core'
 import { join } from 'node:path'
 import { ensureDir } from '@agentdeck/store-file'
 import type { TriggerServiceStore } from './trigger-services-store.ts'
+import { triggerServiceEntrypoint } from './trigger-service-model.ts'
+import {
+  TriggerPythonInterpreter,
+  isolatedTriggerServiceEnvironment,
+  triggerServiceEnvironmentPresent,
+  triggerServicePythonExecutable,
+} from './trigger-service-environment.ts'
 
 export type TriggerServiceProcessState =
   | 'stopped'
@@ -51,6 +58,9 @@ interface RuntimeOptions {
   store: TriggerServiceStore
   controlUrl: string
   nodePath?: string
+  pythonPath?: string
+  pythonInterpreter?: TriggerPythonInterpreter
+  platform?: NodeJS.Platform
   heartbeatIntervalMs?: number
   startupGraceMs?: number
   monitorIntervalMs?: number
@@ -127,6 +137,8 @@ export class TriggerServiceRuntime {
   private readonly store: TriggerServiceStore
   private readonly controlUrl: string
   private readonly nodePath: string
+  private readonly platform: NodeJS.Platform
+  private readonly pythonInterpreter: TriggerPythonInterpreter
   private readonly heartbeatIntervalMs: number
   private readonly startupGraceMs: number
   private readonly monitorIntervalMs: number
@@ -139,6 +151,11 @@ export class TriggerServiceRuntime {
     this.store = options.store
     this.controlUrl = options.controlUrl.replace(/\/+$/, '')
     this.nodePath = options.nodePath ?? process.execPath
+    this.platform = options.platform ?? process.platform
+    this.pythonInterpreter = options.pythonInterpreter
+      ?? new TriggerPythonInterpreter(
+        options.pythonPath === undefined ? {} : { pythonPath: options.pythonPath },
+      )
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
     this.startupGraceMs = options.startupGraceMs ?? Math.max(45_000, this.heartbeatIntervalMs * 3)
     this.monitorIntervalMs = options.monitorIntervalMs ?? 1_000
@@ -222,6 +239,31 @@ export class TriggerServiceRuntime {
     const entry = this.entry(serviceId)
     if (entry.child !== null || entry.restartTimer !== null) return
     if (entry.state === 'failed') return
+    const packageDir = this.store.packageDir(serviceId)
+    const environmentReady = await triggerServiceEnvironmentPresent(
+      packageDir,
+      service.manifest,
+      service.environment,
+      this.platform,
+    )
+    if (!environmentReady) {
+      const missingInstalledEnvironment = service.environment.dependencyState === 'ready'
+      const message = missingInstalledEnvironment
+        ? '服务独立依赖环境已缺失或损坏，请重新安装依赖'
+        : service.environment.dependencyState === 'failed'
+          ? service.environment.lastError ?? '运行依赖安装失败，请重新安装依赖'
+          : '运行依赖尚未安装，请先在触发器页安装依赖'
+      if (missingInstalledEnvironment) {
+        await this.store.updateEnvironment(serviceId, {
+          ...service.environment,
+          dependencyState: 'failed',
+          installedAt: null,
+          lastError: message,
+        })
+      }
+      this.failBeforeStart(entry, message)
+      return
+    }
     const runId = `svr_${randomUUID()}`
     const token = `svt_${randomBytes(32).toString('base64url')}`
     const runDir = join(this.store.serviceDir(serviceId), 'runs', runId)
@@ -257,22 +299,40 @@ export class TriggerServiceRuntime {
       logStream.write(text)
       entry.logTail = `${entry.logTail}${text}`.slice(-12_000)
     }
+    let command: string
+    let args: string[]
+    try {
+      if (service.manifest.runtime === 'node') {
+        command = this.nodePath
+        args = [triggerServiceEntrypoint('node')]
+      } else {
+        command = service.environment.dependencyState === 'ready'
+          ? triggerServicePythonExecutable(packageDir, this.platform)
+          : await this.pythonInterpreter.resolve()
+        args = [triggerServiceEntrypoint('python')]
+      }
+    } catch (error) {
+      logStream.end()
+      entry.logStream = null
+      this.failBeforeStart(entry, error instanceof Error ? error.message : String(error))
+      return
+    }
+    const processEnvironment = isolatedTriggerServiceEnvironment({
+      AGENTDECK_SERVICE_ID: serviceId,
+      AGENTDECK_SERVICE_TOKEN: token,
+      AGENTDECK_SERVICE_RUN_ID: runId,
+      AGENTDECK_CONTROL_URL: this.controlUrl,
+      AGENTDECK_HEARTBEAT_INTERVAL_MS: String(this.heartbeatIntervalMs),
+      AGENTDECK_SERVICE_CONFIG: configPath,
+      AGENTDECK_SERVICE_DATA_DIR: dataDir,
+    })
     let child: ProcessHandle
     try {
       child = spawnProcessTree({
-        command: this.nodePath,
-        args: ['src/index.mjs'],
-        cwd: this.store.packageDir(serviceId),
-        env: {
-          ...process.env,
-          AGENTDECK_SERVICE_ID: serviceId,
-          AGENTDECK_SERVICE_TOKEN: token,
-          AGENTDECK_SERVICE_RUN_ID: runId,
-          AGENTDECK_CONTROL_URL: this.controlUrl,
-          AGENTDECK_HEARTBEAT_INTERVAL_MS: String(this.heartbeatIntervalMs),
-          AGENTDECK_SERVICE_CONFIG: configPath,
-          AGENTDECK_SERVICE_DATA_DIR: dataDir,
-        },
+        command,
+        args,
+        cwd: packageDir,
+        env: processEnvironment,
         onStdoutLine: (line) => append(`${line}\n`),
         onStderrLine: (line) => append(`${line}\n`),
       })
@@ -318,6 +378,12 @@ export class TriggerServiceRuntime {
     entry.lastError = error instanceof Error ? error.message : String(error)
     entry.state = entry.consecutiveStartFailures >= 3 ? 'failed' : 'restarting'
     if (entry.state === 'restarting') this.scheduleRestart(entry)
+  }
+
+  private failBeforeStart(entry: RuntimeEntry, message: string): void {
+    entry.state = 'failed'
+    entry.consecutiveStartFailures = 3
+    entry.lastError = message
   }
 
   private scheduleRestart(entry: RuntimeEntry, reason?: string): void {

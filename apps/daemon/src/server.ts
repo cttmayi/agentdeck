@@ -112,6 +112,7 @@ import { legacyDevDefaultTriggerIds } from './dev-default-triggers.ts'
 import { ensureDevDefaultTriggerServices } from './dev-default-trigger-services.ts'
 import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
+import { TriggerDependencyManager } from './trigger-service-environment.ts'
 import {
   parseTriggerServiceRequest,
   type TriggerDelivery,
@@ -679,6 +680,8 @@ export interface DaemonOptions {
    * 测试里钉死一个已知解释器；部署上把解释器与 daemon 分开钉。
    */
   scriptRuntimePath?: string
+  /** 跑 Python 触发服务时使用的 Python 3.11+；缺省自动查找 python3 / python。 */
+  pythonRuntimePath?: string
   port: number
   fsync?: boolean
   /** 覆盖可执行文件路径（测试用）。 */
@@ -1817,6 +1820,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   let triggersClosing = false
   let triggerSourceRef: ((s: Schedule, opts?: { manual?: boolean }) => Promise<void>) | undefined
   let triggerServiceRuntime: TriggerServiceRuntime | null = null
+  let triggerServiceDependencies: TriggerDependencyManager | null = null
   let triggerServiceDrainRef: (() => Promise<void>) | undefined
   let triggerServiceDrainRunning = false
   let triggerServiceDrainRequested = false
@@ -10175,7 +10179,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         return sendJson(res, 405, { error: '这个地址只接受 GET 或 PATCH' })
       }
-      const match = /^\/api\/trigger-services\/([^/]+)(?:\/(heartbeat|requests|restart|rollback))?$/.exec(requestPath)
+      const match = /^\/api\/trigger-services\/([^/]+)(?:\/(heartbeat|requests|restart|rollback|dependencies\/install))?$/.exec(requestPath)
       if (match === null) return sendJson(res, 404, { error: '未知的触发服务路径' })
       const serviceId = decodeURIComponent(match[1]!)
       const action = match[2]
@@ -10184,6 +10188,36 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
       if (req.method === 'GET' && action === undefined) {
         return sendJson(res, 200, triggerServicePayload(service, true))
+      }
+      if (action === 'dependencies/install') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '这个操作只接受 POST' })
+        if (service.environment.dependencyFile === null) {
+          return sendJson(res, 409, { code: 'no_dependencies', error: '这个服务没有声明需要安装的依赖' })
+        }
+        if (triggerServiceDependencies === null) {
+          return sendJson(res, 503, { error: '触发服务依赖管理尚未就绪' })
+        }
+        const wasEnabled = service.enabled
+        if (wasEnabled) await triggerServiceStore.patchService(serviceId, { enabled: false })
+        if (triggerServiceRuntime !== null) await triggerServiceRuntime.stop(serviceId)
+        try {
+          await triggerServiceDependencies.install(serviceId, { force: true })
+          if (wasEnabled) {
+            await triggerServiceStore.patchService(serviceId, { enabled: true })
+            if (triggerServiceRuntime !== null) {
+              await triggerServiceRuntime.restart(serviceId, '依赖安装完成，重新启动服务')
+            }
+          }
+          return sendJson(res, 200, triggerServicePayload(triggerServiceStore.get(serviceId)!, true))
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (triggerServiceRuntime !== null) await triggerServiceRuntime.sync()
+          return sendJson(res, 422, {
+            code: 'dependency_install_failed',
+            error: message,
+            service: triggerServicePayload(triggerServiceStore.get(serviceId)!, true),
+          })
+        }
       }
       if (req.method === 'DELETE' && action === undefined) {
         if (triggerServiceRuntime !== null) await triggerServiceRuntime.stop(serviceId)
@@ -10204,7 +10238,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ...(body['config'] === undefined ? {} : { config: body['config'] }),
           ...(body['rollback'] === true ? { rollback: true } : {}),
         }
-        const updated = await triggerServiceStore.patchService(serviceId, patch)
+        await triggerServiceStore.patchService(serviceId, patch)
         if (triggerServiceRuntime !== null) {
           if (body['config'] !== undefined || body['rollback'] === true) {
             await triggerServiceRuntime.restart(serviceId, '配置已保存，服务已重启')
@@ -10212,7 +10246,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             await triggerServiceRuntime.sync()
           }
         }
-        return sendJson(res, 200, triggerServicePayload(updated, true))
+        return sendJson(res, 200, triggerServicePayload(triggerServiceStore.get(serviceId)!, true))
       }
 
       if (action === 'heartbeat') {
@@ -11806,10 +11840,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
   resolveTeamDaemonUrl(url)
+  triggerServiceDependencies = new TriggerDependencyManager(
+    triggerServiceStore,
+    options.pythonRuntimePath === undefined ? {} : { pythonPath: options.pythonRuntimePath },
+  )
   triggerServiceRuntime = new TriggerServiceRuntime({
     store: triggerServiceStore,
     controlUrl: url,
     nodePath: options.scriptRuntimePath ?? process.execPath,
+    pythonInterpreter: triggerServiceDependencies.pythonInterpreter(),
   })
   try {
     await triggerServiceRuntime.startAll()

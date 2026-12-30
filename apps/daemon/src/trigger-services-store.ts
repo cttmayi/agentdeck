@@ -9,13 +9,16 @@ import {
   parseTriggerServiceManifest,
   TRIGGER_SERVICE_MANIFEST_VERSION,
   triggerConfigDefaults,
+  triggerServiceEntrypoint,
   validateTriggerConfig,
   type TriggerConfigSchema,
   type TriggerDelivery,
   type TriggerService,
+  type TriggerServiceEnvironment,
   type TriggerServiceRequest,
   type TriggerTaskLink,
 } from './trigger-service-model.ts'
+import { detectTriggerServiceEnvironment } from './trigger-service-environment.ts'
 
 const MAX_DELIVERIES = 200
 
@@ -29,7 +32,16 @@ interface PersistedService {
   updatedAt: number
   enabled: boolean
   configRevision: number
+  environment?: TriggerServiceEnvironment
 }
+
+const PACKAGE_ENV_ENTRIES = new Set([
+  'node_modules',
+  '.venv',
+  '.npm-cache',
+  '.pip-cache',
+  '__pycache__',
+])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -48,7 +60,40 @@ function legacyManifestForDisplay(value: unknown): unknown {
   const { executors: _executors, triggers: _triggers, ...manifest } = value
   void _executors
   void _triggers
-  return { ...manifest, schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION }
+  return { ...manifest, schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION, runtime: 'node' }
+}
+
+function persistedEnvironment(value: unknown): TriggerServiceEnvironment | null {
+  if (!isRecord(value)) return null
+  const state = value['dependencyState']
+  if (state !== 'none' && state !== 'required' && state !== 'installing'
+    && state !== 'ready' && state !== 'failed') return null
+  const file = value['dependencyFile']
+  if (file !== null && typeof file !== 'string') return null
+  const installedAt = value['installedAt']
+  if (installedAt !== null && (typeof installedAt !== 'number' || !Number.isFinite(installedAt))) return null
+  const lastError = value['lastError']
+  if (lastError !== null && typeof lastError !== 'string') return null
+  const logTail = typeof value['logTail'] === 'string' ? value['logTail'] : ''
+  return {
+    dependencyState: state === 'installing' ? 'required' : state,
+    dependencyFile: file,
+    installedAt,
+    lastError,
+    logTail,
+  }
+}
+
+async function copyPackageContents(sourceDir: string, targetDir: string): Promise<void> {
+  await ensureDir(targetDir)
+  const entries = await readdir(sourceDir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (PACKAGE_ENV_ENTRIES.has(entry.name)) continue
+    await cp(join(sourceDir, entry.name), join(targetDir, entry.name), {
+      recursive: true,
+      force: true,
+    })
+  }
 }
 
 interface InstallDefaults {
@@ -128,6 +173,8 @@ export class TriggerServiceStore {
       const config = await readJsonOrNull<Record<string, unknown>>(this.configPath(id))
       if (config === null) throw new Error('config.json 缺失')
       const rollbackConfig = await readJsonOrNull<Record<string, unknown>>(join(this.serviceDir(id), 'rollback.json'))
+      const environment = persistedEnvironment(persisted.environment)
+        ?? await detectTriggerServiceEnvironment(this.packageDir(id), manifest.runtime)
       const loaded: TriggerService = {
         id: persisted.id,
         manifest,
@@ -141,6 +188,7 @@ export class TriggerServiceStore {
         configRevision: persisted.configRevision,
         config,
         rollbackConfig,
+        environment,
       }
       if (!isService(loaded)) return null
       return loaded
@@ -178,6 +226,7 @@ export class TriggerServiceStore {
       updatedAt: service.updatedAt,
       enabled: service.enabled,
       configRevision: service.configRevision,
+      environment: service.environment,
     }
     await atomicWrite(join(dir, 'service.json'), `${JSON.stringify(persisted, null, 2)}\n`)
     await atomicWrite(this.configPath(service.id), `${JSON.stringify(service.config, null, 2)}\n`)
@@ -199,11 +248,18 @@ export class TriggerServiceStore {
       throw new TriggerServiceValidationError('配置 schema 必须位于服务包内')
     }
     const schema = parseTriggerConfigSchema(JSON.parse(await readFile(schemaPath, 'utf8')) as unknown)
-    const entry = join(sourceDir, 'src', 'index.mjs')
+    const entryRelative = triggerServiceEntrypoint(manifest.runtime)
+    const entry = join(sourceDir, entryRelative)
     const entryStat = await stat(entry).catch(() => null)
     if (entryStat === null || !entryStat.isFile()) {
-      throw new TriggerServiceValidationError('服务包缺少固定入口 src/index.mjs')
+      throw new TriggerServiceValidationError(`服务包缺少固定入口 ${entryRelative}`)
     }
+    const environment = await detectTriggerServiceEnvironment(sourceDir, manifest.runtime)
+      .catch((error: unknown) => {
+        throw new TriggerServiceValidationError(
+          `依赖声明无效：${error instanceof Error ? error.message : String(error)}`,
+        )
+      })
     const existing = this.get(manifest.id)
     const legacyExisting = existing?.migrationError != null
     const reusable = legacyExisting ? null : existing
@@ -228,6 +284,9 @@ export class TriggerServiceStore {
         )
       }
     }
+    const requestedEnabled = reusable?.enabled ?? defaults.enabled ?? false
+    const environmentReady = environment.dependencyState === 'none'
+      || environment.dependencyState === 'ready'
     const service: TriggerService = {
       id: manifest.id,
       manifest,
@@ -235,10 +294,11 @@ export class TriggerServiceStore {
       migrationError: null,
       installedAt: existing?.installedAt ?? Date.now(),
       updatedAt: Date.now(),
-      enabled: reusable?.enabled ?? defaults.enabled ?? false,
+      enabled: requestedEnabled && environmentReady,
       configRevision: reusable?.configRevision ?? 1,
       config: structuredClone(config),
       rollbackConfig: reusable === null ? null : structuredClone(reusable.rollbackConfig),
+      environment,
     }
     await this.serialize(manifest.id, async () => {
       const dir = this.serviceDir(manifest.id)
@@ -246,7 +306,7 @@ export class TriggerServiceStore {
         const staged = `${dir}.installing-${randomUUID()}`
         await ensureDir(staged)
         try {
-          await cp(sourceDir, join(staged, 'package'), { recursive: true, force: true })
+          await copyPackageContents(sourceDir, join(staged, 'package'))
           await rm(dir, { recursive: true, force: true })
           await rename(staged, dir)
           await this.persistService(service)
@@ -259,7 +319,7 @@ export class TriggerServiceStore {
         const staged = join(dir, `.package-staged-${randomUUID()}`)
         const active = join(dir, 'package')
         const backup = join(dir, `.package-backup-${randomUUID()}`)
-        await cp(sourceDir, staged, { recursive: true, force: true })
+        await copyPackageContents(sourceDir, staged)
         try {
           await rename(active, backup)
           await rename(staged, active)
@@ -292,7 +352,13 @@ export class TriggerServiceStore {
         .filter((service) => !service.enabled)
         .flatMap((service) => {
           const errors = validateTriggerConfig(service.schema, service.config)
-          return errors.length === 0 ? [] : [`${service.manifest.name}：${errors.join('；')}`]
+          const issues = [...errors]
+          if (service.environment.dependencyState === 'required'
+            || service.environment.dependencyState === 'installing'
+            || service.environment.dependencyState === 'failed') {
+            issues.push('请先安装运行依赖')
+          }
+          return issues.length === 0 ? [] : [`${service.manifest.name}：${issues.join('；')}`]
         })
       if (blockers.length > 0) {
         throw new TriggerServiceValidationError(`有服务配置不完整，未开启任何服务：${blockers.join(' | ')}`)
@@ -355,9 +421,30 @@ export class TriggerServiceStore {
         if (patch.enabled) {
           const errors = validateTriggerConfig(next.schema, next.config)
           if (errors.length > 0) throw new TriggerServiceValidationError(errors.join('；'))
+          if (next.environment.dependencyState === 'required'
+            || next.environment.dependencyState === 'installing'
+            || next.environment.dependencyState === 'failed') {
+            throw new TriggerServiceValidationError('请先安装运行依赖，再启用服务')
+          }
         }
         next.enabled = patch.enabled
       }
+      next.updatedAt = Date.now()
+      await this.persistService(next)
+      this.services.set(id, next)
+      return this.get(id)!
+    })
+  }
+
+  async updateEnvironment(
+    id: string,
+    environment: TriggerServiceEnvironment,
+  ): Promise<TriggerService> {
+    return this.serialize(id, async () => {
+      const current = this.services.get(id)
+      if (current === undefined) throw new TriggerServiceValidationError('触发服务不存在')
+      const next = structuredClone(current)
+      next.environment = structuredClone(environment)
       next.updatedAt = Date.now()
       await this.persistService(next)
       this.services.set(id, next)

@@ -915,9 +915,10 @@ export const chatText = {
   'chat.trReadyTitle': { zh: '已生成触发服务「{name}」', en: 'Trigger service drafted: “{name}”' },
   'chat.trBlockedTitle': { zh: '还不能安装：「{name}」', en: 'Not installable yet: “{name}”' },
   'chat.trMeta': {
-    zh: 'v{version} · {fields} 项配置 · {agents} 个智能体选择项',
-    en: 'v{version} · {fields} config fields · {agents} agent selectors',
+    zh: 'v{version} · {runtime} · {fields} 项配置 · {agents} 个智能体选择项',
+    en: 'v{version} · {runtime} · {fields} config fields · {agents} agent selectors',
   },
+  'chat.trMetaDependency': { zh: ' · 依赖 {file}', en: ' · requires {file}' },
   'chat.trPermissions': { zh: '权限：{permissions}', en: 'Permissions: {permissions}' },
   'chat.trPermissionsNone': { zh: '无额外权限', en: 'No extra permissions' },
   'chat.trPermissionNetwork': { zh: '网络访问 {items}', en: 'network {items}' },

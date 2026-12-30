@@ -1,15 +1,38 @@
 import type { RunId } from '@agentdeck/protocol'
 import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
 
-export const TRIGGER_SERVICE_MANIFEST_VERSION = 3
+export const TRIGGER_SERVICE_MANIFEST_VERSION = 4
+
+export type TriggerServiceRuntimeKind = 'node' | 'python'
+
+export const TRIGGER_SERVICE_ENTRYPOINTS: Record<TriggerServiceRuntimeKind, string> = {
+  node: 'src/index.mjs',
+  python: 'src/main.py',
+}
+
+export type TriggerServiceDependencyState =
+  | 'none'
+  | 'required'
+  | 'installing'
+  | 'ready'
+  | 'failed'
+
+export interface TriggerServiceEnvironment {
+  dependencyState: TriggerServiceDependencyState
+  dependencyFile: string | null
+  installedAt: number | null
+  lastError: string | null
+  logTail: string
+}
 
 export interface TriggerServiceManifest {
-  schemaVersion: 3
+  schemaVersion: 4
   id: string
   name: string
   version: string
   description: string
   configSchema: string
+  runtime: TriggerServiceRuntimeKind
   permissions: {
     network: string[]
     secrets: string[]
@@ -93,6 +116,7 @@ export interface TriggerService {
   configRevision: number
   config: Record<string, unknown>
   rollbackConfig: Record<string, unknown> | null
+  environment: TriggerServiceEnvironment
 }
 
 export type TriggerConfiguredAgentResolution =
@@ -188,6 +212,18 @@ function validateAgentConfigExtensions(schema: TriggerConfigSchema, path: string
   if (schema.items !== undefined) validateAgentConfigExtensions(schema.items, `${path}.items`)
 }
 
+function triggerRuntime(value: unknown, required: boolean): TriggerServiceRuntimeKind {
+  if (value === undefined && !required) return 'node'
+  if (value !== 'node' && value !== 'python') {
+    throw new Error('manifest.runtime 只能是 node 或 python')
+  }
+  return value
+}
+
+export function triggerServiceEntrypoint(runtime: TriggerServiceRuntimeKind): string {
+  return TRIGGER_SERVICE_ENTRYPOINTS[runtime]
+}
+
 export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifest {
   if (!isRecord(raw)) throw new Error('manifest.json 必须是 JSON 对象')
   if ('executors' in raw || 'triggers' in raw) {
@@ -200,14 +236,19 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
     'version',
     'description',
     'configSchema',
+    'runtime',
     'permissions',
   ])
   const extra = Object.keys(raw).filter((key) => !allowed.has(key))
   if (extra.length > 0) throw new Error(`manifest.json 不支持字段：${extra.join('、')}`)
   const schemaVersion = raw['schemaVersion']
-  if (schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION) {
-    throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}`)
+  if (schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION && schemaVersion !== 3) {
+    throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}（仍兼容 3）`)
   }
+  if (schemaVersion === 3 && raw['runtime'] !== undefined) {
+    throw new Error('manifest.schemaVersion 3 不能声明 runtime；请升级到 4')
+  }
+  const runtime = triggerRuntime(raw['runtime'], schemaVersion === TRIGGER_SERVICE_MANIFEST_VERSION)
   const id = safeServiceId(raw['id'])
   const name = text(raw['name'], 'manifest.name', 100)
   const version = text(raw['version'], 'manifest.version', 40)
@@ -232,12 +273,13 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
     throw new Error('manifest.permissions.filesystem 第一版只能是 service-data')
   }
   return {
-    schemaVersion: 3,
+    schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION,
     id,
     name,
     version,
     description,
     configSchema,
+    runtime,
     permissions,
   }
 }
