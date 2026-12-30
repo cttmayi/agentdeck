@@ -11,11 +11,7 @@
     loadIdentity,
     loadInbox,
     loadConversations,
-    snapshot,
-    syncStatus,
   } from './lib/stores.ts'
-  import { collectRecords, startSyncLoop } from './lib/sync.ts'
-  import { remote } from './lib/remote.ts'
 
   /**
    * 应用外壳。
@@ -24,7 +20,6 @@
    * 具体内容全在各视图里——外壳一旦开始懂业务，改一个视图就要读整个外壳。
    */
 
-  let settings: Record<string, unknown> | null = null
   let routeComponent: Component | null = null
   let requestedView: ViewName | '' = ''
   let routeRequest = 0
@@ -69,28 +64,6 @@
   onMount(() => {
     // 外壳只取全局壳层必需的数据；各业务页进入时再拉自己的清单。
     void Promise.all([loadIdentity(), loadInbox()])
-
-    // 同步循环独立于本机功能：远端挂了只影响侧边栏那一行状态
-    const loop = startSyncLoop({
-      getSettings: () => settings,
-      getRecords: () => {
-        const { issues, runs } = snapshot()
-        return collectRecords(issues, runs)
-      },
-      onStatus: (s) => {
-        syncStatus.set(s)
-        // 远端设定里可能带同步配置，每轮读一次 ⇒ 改完**立即生效**，不要求重启
-        void remote
-          .settings()
-          .then((v) => {
-            settings = v
-          })
-          .catch(() => undefined)
-      },
-    })
-
-    // 两个抽屉共用一个遮罩与 Esc 关闭——分别处理迟早会漏一个
-    return () => loop.stop()
   })
 
   function closeDrawer(): void {

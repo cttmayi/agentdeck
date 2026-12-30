@@ -11,7 +11,7 @@
    *   安全边界是静态产品文案（提炼自根 README「安全边界」，原文是必读）。
    */
   import { onDestroy, onMount } from 'svelte'
-  import { identity, loadIdentity, syncStatus } from '../lib/stores.ts'
+  import { identity, loadIdentity } from '../lib/stores.ts'
   import { t, tx } from '../lib/i18n.ts'
   import type { RuntimeView } from '../lib/api.ts'
   import {
@@ -26,7 +26,6 @@
   import { errorMessage } from '../lib/command.ts'
   import { fetchDataBackup } from '../lib/data-backup.ts'
   import { revealPath } from '../lib/file-actions.ts'
-  import { setFocusIntent } from '../lib/focus-intent.ts'
   import { go, showToast } from '../lib/view.ts'
   import {
     SYSTEM_HEALTH_CAPABILITY,
@@ -215,11 +214,6 @@
     } catch (err) {
       showToast(errorMessage(err))
     }
-  }
-
-  function openSyncSettings(): void {
-    setFocusIntent('settings', 'account')
-    go('settings')
   }
 
   async function followInstall(pending: Promise<AppUpdateState>): Promise<AppUpdateState> {
@@ -618,29 +612,6 @@
           </div>
         {/if}
         <p class="ab-note" data-ab-backup-note>{$t('about.backupNote')}</p>
-      {/if}
-      {#if $syncStatus?.error}
-        <div class="notice warn ab-recovery" role="alert" data-ab-sync-error>
-          <div>
-            <strong>{$t('about.syncError')}</strong>
-            <p class="fs-xs" style="margin:var(--sp-1) 0 0">{$syncStatus.error}</p>
-          </div>
-          <button type="button" class="btn btn--secondary btn--sm" onclick={openSyncSettings}>
-            {$t('about.openSyncSettings')}
-          </button>
-        </div>
-      {:else}
-        <div class="ab-row">
-          <span class="ab-k">{$t('about.sync')}</span>
-          <span class="ab-v">
-            {#if $syncStatus}
-              {$t('about.syncReported', { n: $syncStatus.reported })}
-              {#if $syncStatus.queued > 0}· {$t('about.syncQueued', { n: $syncStatus.queued })}{/if}
-            {:else}
-              {$t('about.syncNever')}
-            {/if}
-          </span>
-        </div>
       {/if}
     </div>
   </section>

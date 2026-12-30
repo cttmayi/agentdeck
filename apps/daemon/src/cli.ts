@@ -349,7 +349,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
    * 读失败会抛（坏 JSON / 类型不对），由外层打印；"不认识的键"只警告不拦启动。
    */
   const settingsPath =
-    typeof values['settings'] === 'string' ? values['settings'] : DEFAULT_SETTINGS_FILE
+    typeof values['settings'] === 'string' ? values['settings'] : derived.settingsPath
   const fileSettings = readSettingsFile(settingsPath, (message) => process.stderr.write(`[警告] ${message}\n`))
 
   const dataDirRaw = values['data-dir']

@@ -27,7 +27,7 @@
 | 3. 运行时校验 | 运行中的产品代码：Zod、CAS、守卫函数、入口守卫 | 执行到输入、状态或危险动作边界时 | 数据进入系统或状态变化时当场拒绝；把「写入失败」与「写入成功但刷新失败」分开报告 | 只有执行到的路径才触发；没设校验的边界仍然会漏 |
 | 4. 静态规则 | ESLint 自写规则、`tools/lint/checks/*` 的 Node 脚本、`tools/lint/run.mjs` 的汇总与棘轮 | `pnpm run lint`（`check` 第一段）、CI | 解析 AST 或跨文件语料，发现已知错误模式就报错；报错点名替代写法；基线只许变短 | 只能看静态形状，不能证明运行时行为；基线里的存量仍是债务 |
 | 5. 行为测试 | `node --test` 的断言 | `pnpm run test`（`check` 第三段）、CI 四平台 | 把用户可见行为、契约和跨文件不变量写成可执行断言 | 只覆盖写出来的案例；条件假的测试会制造「已经安全」的错觉 |
-| 6. 真实环境探针 | Chrome/Chromium、构建后的界面、真实 daemon；`tools/layout-probe` 与 `tools/remote-ui-probe` | 改界面后手动跑；发版时可加 `--with-probe` | 驱动真实应用并量 DOM 几何、可见性、滚动和交互，不只检查元素存在 | 不在 `pnpm run check` 和 CI 中；没有写进探针的测量项不会检查 |
+| 6. 真实环境探针 | Chrome/Chromium、构建后的界面、真实 daemon；`tools/layout-probe` | 改界面后手动跑；发版时可加 `--with-probe` | 驱动真实应用并量 DOM 几何、可见性、滚动和交互，不只检查元素存在 | 不在 `pnpm run check` 和 CI 中；没有写进探针的测量项不会检查 |
 | 7. 交付门禁 | `pnpm run check` 链、GitHub Actions、`scripts/release.mjs` | push/PR；执行发版命令时 | 任一子命令非零退出就停；发版脚本还要读到测试汇总行，失败前不写版本号 | 绿灯只证明这些命令跑过了，不证明不存在未知缺陷 |
 
 `CLAUDE.md` 里的「规则与强制点」表是索引，不是第八层。文档、决策记录和人工审查承载判断，但不会让构建自动失败，所以不算机器护栏。
@@ -147,14 +147,13 @@
 
 - `tools/layout-probe` 把应用放进同源 iframe，用真实浏览器驱动并读取计算样式、元素几何和滚动结果。判据不仅检查元素存在，还检查宽高、是否在视口内、`elementFromPoint` 命中、滚动同步等可见性事实。
 - 例如文件查看器的原文面同时量两件事：原文块高度等于浮层正文可用高度；滚动正文后，行号列与正文中的同一行移动距离一致。前者防止下方留白，后者防止越滚越错行。
-- `tools/remote-ui-probe` 对远端管理页做同样的事。
 - `tools/browser-core-probe` 只检查稳定的核心契约（路由挂载、页名、溢出、顶栏、聊天 DOM 保留、远端安装表单与翻译），不依赖会漂移的旧夹具。
 - 探针的选择器和事实本身也有静态检查：`probe-selectors` 防止探针查询已经退场的类名；`probe-fact-unused` 防止量出来的事实没人读。
 
 **谁在检查**：探针脚本启动真实 Chrome/Chromium 与 daemon，读取 DOM 和计算结果并逐条断言，失败时以非零码退出。
 
 **触发方式**：PR 与发布门禁运行 `pnpm run probe:core`；改界面或布局后本地也先跑它。完整历史探针
-`pnpm run probe:layout` / `probe:remote` 由 `.github/workflows/probes.yml` 每天定时运行，用于继续
+`pnpm run probe:layout` 由 `.github/workflows/probes.yml` 每天定时运行，用于继续
 暴露夹具和页面漂移。它们**故意不在** `pnpm run check` 中，因为那会让本地单测依赖浏览器与可启动 daemon。
 
 **边界**：只量写进探针的状态和视口；没有覆盖的页面、尺寸或交互仍然只能靠人工验证。
@@ -223,7 +222,7 @@
 - **没有统一的架构检查器**。结构层的很多价值来自 API 形状和删除旁路，机器只能检查其中落成编译器、运行时或 lint 的部分。
 - **lint 不做语义证明**。它能抓稳定形状，不能说明一段合法代码是否满足业务意图；基线中的存量也不会主动消失。
 - **测试只证明已有案例**。缺少反面用例时，一个看似通过的套件仍然可能漏掉真实错误。
-- **布局探针不随每次检查运行**。`probe:layout` 与 `probe:remote` 需要浏览器和真实 daemon，当前只在改界面时手动运行，或用 `--with-probe` 加进发版验证。
+- **布局探针不随每次检查运行**。`probe:layout` 需要浏览器和真实 daemon，当前只在改界面时手动运行，或用 `--with-probe` 加进发版验证。
 - **没有 pre-commit 钩子**。本地提交不会自动触发检查；真正的服务端门禁是 push/PR 上的 CI，落在地上的门禁是 `scripts/release.mjs`。
 - **交付门禁不等于正确性证明**。它只说明 lint、类型检查、测试和构建当时通过了。
 
@@ -236,7 +235,6 @@
 | 平台兼容的规则与事故背景 | [`platform-compat.md`](./platform-compat.md) |
 | 界面规则与令牌边界 | [`ui-style.md`](./ui-style.md) |
 | 界面布局探针的用法与判据 | [`tools/layout-probe/README.md`](../../tools/layout-probe/README.md) |
-| 远端界面探针 | [`tools/remote-ui-probe/README.md`](../../tools/remote-ui-probe/README.md) |
 | lint 配置与自写规则 | [`eslint.config.js`](../../eslint.config.js)、[`tools/lint/run.mjs`](../../tools/lint/run.mjs) |
 | 发版门禁 | [`scripts/release.mjs`](../../scripts/release.mjs) |
 | CI 矩阵 | [`.github/workflows/check.yml`](../../.github/workflows/check.yml) |

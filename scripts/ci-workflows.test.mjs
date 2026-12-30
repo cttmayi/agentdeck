@@ -28,7 +28,6 @@ test('check workflow 是稳定可复用门禁，只跑核心浏览器冒烟与 W
   assert.match(core, /runs-on: ubuntu-latest/)
   assert.ok(runCommands(core).includes('pnpm run probe:core'))
   assert.ok(!runCommands(core).includes('pnpm run probe:layout'), '完整 layout 探针不能进入 PR 门禁')
-  assert.ok(!runCommands(core).includes('pnpm run probe:remote'), '完整 remote 探针不能进入 PR 门禁')
   assert.match(core, /if: failure\(\)/)
   assert.match(core, /\.cache\/browser-core-probe\/report\.json/)
   assert.ok(
@@ -53,22 +52,20 @@ test('check workflow 固定覆盖 Ubuntu/Windows 与 Node 22/24 的最低支持�
   assert.match(check, /pnpm run check/)
 })
 
-test('完整历史探针每天定时运行，两套都跑完后再决定失败', () => {
+test('完整历史探针每天定时运行', () => {
   assert.match(probesWorkflow, /^  schedule:/m)
   assert.match(probesWorkflow, /^  workflow_dispatch:/m)
   const probes = jobBlock(probesWorkflow, 'probes')
   assert.ok(probes, '缺少 probes job')
-  assert.equal((probes.match(/continue-on-error: true/g) ?? []).length, 2)
+  assert.equal((probes.match(/continue-on-error: true/g) ?? []).length, 1)
   assert.ok(runCommands(probes).includes('pnpm run probe:layout'))
-  assert.ok(runCommands(probes).includes('pnpm run probe:remote'))
-  assert.match(probes, /steps\.layout\.outcome == 'failure' \|\| steps\.remote\.outcome == 'failure'/)
+  assert.ok(!runCommands(probes).includes('pnpm run probe:remote'))
+  assert.match(probes, /steps\.layout\.outcome == 'failure'/)
   assert.match(probes, /\.cache\/layout-probe\/report\.json/)
-  assert.match(probes, /\.cache\/remote-ui-probe\/report\.json/)
   assert.ok(
-    probes.indexOf('pnpm run probe:layout') < probes.indexOf('pnpm run probe:remote') &&
-      probes.indexOf('pnpm run probe:remote') < probes.indexOf('Upload full probe diagnostics') &&
+    probes.indexOf('pnpm run probe:layout') < probes.indexOf('Upload full probe diagnostics') &&
       probes.indexOf('Upload full probe diagnostics') < probes.indexOf('Report full probe failures'),
-    '两套完整探针、诊断上传与最终失败必须按顺序排列',
+    '完整探针、诊断上传与最终失败必须按顺序排列',
   )
 })
 

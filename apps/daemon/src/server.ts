@@ -199,6 +199,11 @@ import {
   AgentPackageUpdateError,
   checkAgentPackageUpdate,
 } from './agent-package-update.ts'
+import {
+  listRemoteDirectory,
+  readRemoteAgentPackage,
+  readRemoteSkillPackage,
+} from './remote-directory.ts'
 import { adoptCandidate } from './workflow-adopt.ts'
 // ★ D324：技能生成者在聊天里产出的候选（工作目录 `skills-draft/<技能名>/`）
 import {
@@ -1248,8 +1253,8 @@ function parseInstallSource(
     if (typeof name !== 'string' || name.trim() === '') {
       return { ok: false, error: 'source.kind=payload 需要非空的 name' }
     }
-    if (typeof body !== 'string') {
-      return { ok: false, error: 'source.kind=payload 需要 body（字符串）' }
+    if (body !== undefined && typeof body !== 'string') {
+      return { ok: false, error: 'source.body 必须是字符串' }
     }
     const files = obj['files']
     if (files !== undefined && files !== null) {
@@ -1259,6 +1264,14 @@ function parseInstallSource(
       for (const [k, v] of Object.entries(files as Record<string, unknown>)) {
         if (typeof v !== 'string') return { ok: false, error: `source.files['${k}'] 必须是字符串` }
       }
+    }
+    const executable = obj['executable']
+    if (
+      executable !== undefined &&
+      executable !== null &&
+      (!Array.isArray(executable) || executable.some((value) => typeof value !== 'string'))
+    ) {
+      return { ok: false, error: 'source.executable 必须是字符串数组' }
     }
     const sourceRef = obj['sourceRef']
     const version = obj['version']
@@ -1270,8 +1283,9 @@ function parseInstallSource(
       spec: {
         kind: 'payload',
         name: name.trim(),
-        body,
+        ...(typeof body === 'string' ? { body } : {}),
         ...(files ? { files: files as Record<string, string> } : {}),
+        ...(Array.isArray(executable) ? { executable: executable as string[] } : {}),
         sourceRef: typeof sourceRef === 'string' && sourceRef ? sourceRef : `remote:${name.trim()}`,
         version: typeof version === 'string' ? version : null,
       },
@@ -1279,6 +1293,21 @@ function parseInstallSource(
   }
 
   return { ok: false, error: 'source.kind 必须是 path / url / payload 之一' }
+}
+
+function isLoopbackPageOrigin(origin: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  return (
+    parsed.protocol === 'http:' &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+  )
 }
 
 /*
@@ -3091,6 +3120,60 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           ? `/api/schedules/${requestPath.slice('/api/triggers/'.length)}`
           : requestPath
 
+    if (
+      options.profile === 'remote' &&
+      (requestPath === '/api/remote-directory' ||
+        requestPath.startsWith('/api/remote-directory/'))
+    ) {
+      const origin = req.headers.origin
+      if (typeof origin === 'string' && origin !== '' && !isLoopbackPageOrigin(origin)) {
+        sendJson(res, 403, { error: '远端下载目录只允许本机页面访问' })
+        return
+      }
+      if (typeof origin === 'string' && origin !== '') {
+        res.setHeader('Access-Control-Allow-Origin', origin)
+        res.setHeader('Vary', 'Origin')
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      if (req.method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: '远端下载目录只接受 GET' })
+        return
+      }
+      if (requestPath === '/api/remote-directory') {
+        sendJson(res, 200, await listRemoteDirectory(store, workspaceId))
+        return
+      }
+      const match = /^\/api\/remote-directory\/(skills|agents)\/(.+)$/.exec(requestPath)
+      if (match === null) {
+        sendJson(res, 404, { error: '远端目录条目不存在' })
+        return
+      }
+      let entryName: string
+      try {
+        entryName = decodeURIComponent(match[2]!)
+      } catch {
+        sendJson(res, 400, { error: '条目名编码不合法' })
+        return
+      }
+      const item =
+        match[1] === 'skills'
+          ? await readRemoteSkillPackage(store, workspaceId, entryName)
+          : await readRemoteAgentPackage(store, workspaceId, entryName)
+      if (item === null) {
+        sendJson(res, 404, { error: '远端目录条目不存在或不可下载' })
+        return
+      }
+      sendJson(res, 200, item)
+      return
+    }
+
     if (requestPath === '/api/trigger-services' || requestPath.startsWith('/api/trigger-services/')) {
       await handleTriggerServiceRoutes(req, res, requestPath, url)
       return
@@ -4757,8 +4840,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     // 与 `POST /api/skills/install` 同一套取包边界（`skill-source` 的出网白名单与
     // 限额），差别只在"装成什么"：技能进技能库，智能体进智能体目录。
     //
-    // ⚠️ `payload` 形态（远端目录条目那种"内容已抓好交过来"）**不收**：远端目录
-    //   目前只收技能；智能体包只有 url / path 两种来源。
     if (req.method === 'POST' && path === '/api/agents/install') {
       const body = (await readJsonBody(req)) as Record<string, unknown>
       const source = parseInstallSource(body['source'])
@@ -4766,14 +4847,17 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { error: source.error })
         return
       }
-      if (source.spec.kind === 'payload') {
-        sendJson(res, 400, { error: '智能体实体包只支持 url / path 两种来源（payload 形态只收技能）' })
-        return
-      }
       const pkgSource =
-        source.spec.kind === 'url'
-          ? { kind: 'url' as const, value: source.spec.url }
-          : { kind: 'path' as const, value: source.spec.path }
+        source.spec.kind === 'payload'
+          ? {
+              kind: 'payload' as const,
+              value: source.spec.sourceRef,
+              files: source.spec.files ?? {},
+              ...(source.spec.executable ? { executable: source.spec.executable } : {}),
+            }
+          : source.spec.kind === 'url'
+            ? { kind: 'url' as const, value: source.spec.url }
+            : { kind: 'path' as const, value: source.spec.path }
       // 清单条目声明的名字（可选）：给了就与包里的 agent.json.name 对账
       // （名字即身份，界面拿它判断"装没装过"，装出来的名字必须与它逐字相同）。
       let declaredName: string | null = null

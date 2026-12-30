@@ -131,6 +131,8 @@ export function installRemoteEntry(input: {
    *   daemon 收这个字段（`POST /api/skills` 的 payload 路），并**再校验一遍**。
    */
   files?: Record<string, string>
+  /** 支持文件里需要恢复可执行位的相对路径。 */
+  executable?: string[]
   /** 目录给的版本——落库后界面才能判断"已安装 / 可更新"。取不到时是 null。 */
   version: string | null
   sourceRef: string
@@ -142,6 +144,9 @@ export function installRemoteEntry(input: {
       name: input.name,
       body: input.body,
       ...(input.files && Object.keys(input.files).length > 0 ? { files: input.files } : {}),
+      ...(input.executable && input.executable.length > 0
+        ? { executable: input.executable }
+        : {}),
       version: input.version,
       sourceRef: input.sourceRef,
     },

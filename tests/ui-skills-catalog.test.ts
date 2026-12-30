@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * 安装页那**三张安装清单表**（从远端目录 / 从本地清单·技能 / 从本地清单·智能体）的形状（D452）。
+ * 安装页那**四张安装清单表**（技能远端目录 / 智能体远端目录 / 本地清单·技能 /
+ * 本地清单·智能体）的形状（D452）。
  *
  * ⚠️ 2026-12：安装从技能页搬到了**独立一页**（`Install.svelte`，见使用者立项），
  *    这些表跟着搬走；技能页只剩已安装列表的两张表（主表 / 本机目录）。
@@ -50,14 +51,14 @@ test('★★ 本地清单的名字格只印一次名字（D452：D236 改名留�
   assert.equal(hits, 1, `名字格附近出现了 ${hits} 次 {e.name}——同一个名字被印了多遍`)
 })
 
-test('★★ 安装页三张表 + 技能页两张表都走紧凑档（D452：行高 47px 而不是 55px）', () => {
+test('★★ 安装页四张表 + 技能页两张表都走紧凑档（D452：行高 47px 而不是 55px）', () => {
   /**
    * 使用者原话："高度太高，不紧凑"。主表与「本机目录里的技能」早就用
    * `tableClass="table--tight"`（D431 紧凑变体：单元格竖内距 8px），
    * 唯独这些安装清单表还是默认的 12px——同页两张表两种行高。
    *
    * ★ v2：本地清单按 kind 分两段（技能段 + 智能体段），各有一张表；
-   *   2026-12 起它们和远端目录表一起在「安装」页（`Install.svelte`，3 张），
+   *   2026-12 起它们和技能、智能体两张远端目录表一起在「安装」页（`Install.svelte`，4 张），
    *   技能页只剩已安装列表两张（主表 / 本机目录）。判据钉的是"每张都紧凑"。
    */
   const tablesOf = (path: string) =>
@@ -65,8 +66,8 @@ test('★★ 安装页三张表 + 技能页两张表都走紧凑档（D452：行
   const installTables = tablesOf(INSTALL)
   assert.equal(
     installTables.length,
-    3,
-    `安装页应该有 3 张表（远端目录 / 本地清单·技能 / 本地清单·智能体），实得 ${installTables.length}`,
+    4,
+    `安装页应该有 4 张表（技能远端目录 / 智能体远端目录 / 本地清单·技能 / 本地清单·智能体），实得 ${installTables.length}`,
   )
   const withoutTightInstall = installTables.filter((t) => !t.includes('tableClass="table--tight"'))
   assert.deepEqual(

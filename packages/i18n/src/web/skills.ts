@@ -94,19 +94,10 @@ export const skillsText = {
   'skills.nameLabel': { zh: '名字（留空则用目录名）', en: 'Name (empty = use the directory name)' },
   'skills.colName': { zh: '技能', en: 'Skill' },
 
-  'skills.remoteUnavailable': { zh: '远端不可用：{error}', en: 'Remote unavailable: {error}' },
-  'skills.remoteDownBefore': { zh: '远端目录在', en: 'The remote catalog runs in ' },
-  'skills.remoteDownStrong': { zh: '另一个进程', en: 'another process' },
-  'skills.remoteDownAfter': {
-    zh: '上（默认 127.0.0.1:4518）。它没起来不影响本机——也可以直接用左边那个页签从 GitHub 或本地路径装。',
-    en: ' (default 127.0.0.1:4518). It being down does not affect this machine — you can also use the tab on the left to install from GitHub or a local path.',
+  'skills.remoteUnavailable': {
+    zh: '远端目录连接失败：{error}',
+    en: 'Could not connect to the remote directory: {error}',
   },
-  'skills.notSignedIn': { zh: '还没有登录远端账号。', en: 'You are not signed in to the remote account yet.' },
-  'skills.notSignedInHint': {
-    zh: '目录是公开的，但登录后才会用你的账号去取。登录完成后会自动回到这里并重新加载；也可以直接用「从路径 / GitHub 安装」。',
-    en: 'The catalog is public, but it is fetched with your account only once you sign in. You will return here and reload automatically after signing in; or just use "Install from a path / GitHub".',
-  },
-  'skills.goSignIn': { zh: '去登录', en: 'Sign in' },
   /**
    * ★★ D460：那颗「刷新」是安装清单**唯一**的重取入口（进页取一次，切页签不取）。
    * ⚠️ D461（使用者："去掉『清单来自仓库的 data/catalog/skills.json』……这些说明文字"）：
@@ -362,17 +353,6 @@ export const skillsText = {
    * 「内容不完整」：维护者在清单里声明了 exclude，所以有几个文件**没有**装进来。
    * ⚠️ 必须在装之前就看得见——装了的东西少了零件而界面上不说，跑起来才知道。
    */
-  'skills.remoteIncomplete': {
-    // ⚠️ 说"项"而不是"个文件"：维护者写的排除图案可以是**整目录**（`docs/**`），
-    //    那时被剪掉的是那一棵子树，报出来的也是目录。
-    zh: '内容不完整：跳过了 {count} 项（清单里声明的排除）',
-    en: 'Incomplete: {count} item(s) skipped (declared exclusions)',
-  },
-  'skills.remoteEmpty': { zh: '远端目录里现在没有条目', en: 'The remote catalog has no entries right now' },
-  'skills.remoteEmptyHint': {
-    zh: '维护者还没同步推荐清单（或清单是空的）。要装东西可以直接在上面那一栏填 GitHub 链接。',
-    en: 'The maintainer has not synced the recommended list yet (or it is empty). You can install from a GitHub link in the tab above.',
-  },
   'skills.confirmUninstallTitle': { zh: '卸载「{slug}」', en: 'Uninstall "{slug}"' },
   'skills.confirmUninstallBody': {
     zh: '工作目录里的技能副本会在下一次 run 开始时同步掉。',

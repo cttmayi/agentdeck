@@ -1,7 +1,7 @@
 # 完整浏览器探针：每天定时跑一次，暴露历史夹具与界面漂移。
 #
 # 这些探针依赖旧页面结构与固定夹具，不适合作为 PR / 发布硬门禁；稳定核心契约由
-# check.yml 里的 probe:core 把关。这里两套探针都继续跑，避免一条失败遮住另一条。
+# check.yml 里的 probe:core 把关。
 
 name: full-browser-probes
 
@@ -53,13 +53,8 @@ jobs:
         continue-on-error: true
         run: pnpm run probe:layout
 
-      - name: Probe full remote UI
-        id: remote
-        continue-on-error: true
-        run: pnpm run probe:remote
-
       - name: Upload full probe diagnostics
-        if: steps.layout.outcome == 'failure' || steps.remote.outcome == 'failure'
+        if: steps.layout.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: full-browser-probes-${{ github.run_id }}-${{ github.run_attempt }}
@@ -67,15 +62,12 @@ jobs:
             .cache/layout-probe/report.json
             .cache/layout-probe/dump.html
             .cache/layout-probe/chrome.err
-            .cache/remote-ui-probe/report.json
-            .cache/remote-ui-probe/dump.html
-            .cache/remote-ui-probe/chrome.err
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Report full probe failures
-        if: steps.layout.outcome == 'failure' || steps.remote.outcome == 'failure'
+        if: steps.layout.outcome == 'failure'
         shell: bash
         run: |
-          echo "完整探针出现漂移：layout=${{ steps.layout.outcome }} remote=${{ steps.remote.outcome }}" >&2
+          echo "完整探针出现漂移：layout=${{ steps.layout.outcome }}" >&2
           exit 1

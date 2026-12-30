@@ -35,6 +35,7 @@ describe('★★ D540：一个频道推出全部落点', () => {
     assert.equal(p.skillsRoot, join(HOME, '.agentdeck', 'skills'))
     assert.equal(p.skillsMineRoot, join(HOME, '.agentdeck', 'skills-mine'))
     assert.equal(p.asrRoot, join(HOME, '.agentdeck', 'asr'))
+    assert.equal(p.settingsPath, join(HOME, '.agentdeck', 'settings.json'))
     assert.equal(p.port, 4517)
   })
 
@@ -46,6 +47,18 @@ describe('★★ D540：一个频道推出全部落点', () => {
     assert.notEqual(v.skillsRoot, d.skillsRoot, '技能根会互相踩，必须分开')
     assert.notEqual(v.port, d.port, '端口一样就起不来')
     assert.equal(v.port, 4519, 'dev 固定 4519（与 remote 的 4518 不撞）')
+  })
+
+
+  test('★★ remote 是完整隔离的内置服务频道', () => {
+    const r = profilePaths('remote', HOME)
+    assert.equal(r.port, 4518)
+    assert.equal(r.dataDir, join(HOME, '.agentdeck', 'remote', 'data'))
+    assert.equal(r.workRoot, join(HOME, 'agentdeck-workspace-remote'))
+    assert.equal(r.skillsRoot, join(HOME, '.agentdeck', 'remote', 'skills'))
+    assert.equal(r.skillsMineRoot, join(HOME, '.agentdeck', 'remote', 'skills-mine'))
+    assert.equal(r.asrRoot, join(HOME, '.agentdeck', 'remote', 'asr'))
+    assert.equal(r.settingsPath, join(HOME, '.agentdeck', 'remote', 'settings.json'))
   })
 
   test('★ 工作区不藏进点目录（使用者要 cd 进去）', () => {

@@ -31,7 +31,7 @@ const REPO_ROOT = join(import.meta.dirname, '..')
 const APP_CSS = 'packages/ui/src/styles/app.css'
 
 /** 扫描范围：两个前端 app 的组件 + 设计系统本身。`ref/` 是上游材料，不扫。 */
-const STYLE_ROOTS = ['apps/web/src', 'apps/remote/web/src', 'packages/ui/src']
+const STYLE_ROOTS = ['apps/web/src', 'packages/ui/src']
 
 /** 全局控件族的"形状"属性：组件里改到这些就是重画了一个控件。 */
 const SHAPE_PROPS =

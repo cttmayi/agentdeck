@@ -10,20 +10,18 @@ import { resolveManifest } from './manifest-config.ts'
 import { syncRecommendedSkills } from './skills-sync.ts'
 
 /**
- * 推荐技能目录的**同步工具**（独立命令，不属于远端服务、也不属于 daemon）。
+ * 推荐技能目录的**同步工具**（独立命令，不属于 daemon）。
  *
  * ══════════════════════════════════════════════════════════════════
- * 为什么是一个独立工具，而不是远端的子命令
+ * 为什么是一个独立工具
  * ══════════════════════════════════════════════════════════════════
  *
- * 2026-10 定案（A 案，接 D50）：抓取这件事与"远端服务在跑"没有关系——远端只做
- * 三件与技能目录有关的事：**读盘、校验、返回**（`GET /api/catalog`）。它不联网、
- * 不知道 GitHub、也没有抓取代码。抓取是**维护时刻的动作**：要联网、要过 GitHub
- * 的限额、还可能因为上游改了目录名而失败，这些都不该混进"服务在跑"这条路径里。
+ * 2026-10 定案（A 案，接 D50）：抓取是维护时刻的动作，不属于 daemon 的运行时路径。
+ * 它会联网、消耗 GitHub 配额，也可能因为上游改了目录名而失败，因此保持为可独立运行的
+ * 构建/发布工具。
  *
- * 两边**只靠一个目录**相连：本工具把内容写进一个目录，远端服务从那个目录读。
- * 没有共享代码、没有共享数据目录常量（`--out` 说了算）、没有互相 import。
- * 所以这个工具可以脱离远端单独跑，远端也可以完全没有它。
+ * 产出目录就是交付物。AgentDeck 的 `remote` 频道现在直接导出本机已安装技能，
+ * 不再读取这里生成的公共目录。
  *
  * ══════════════════════════════════════════════════════════════════
  * 配额：一次同步要花多少次 GitHub API 调用
@@ -51,7 +49,7 @@ import { syncRecommendedSkills } from './skills-sync.ts'
  *   pnpm run sync-skills                      # 抓取并替换目录
  *   pnpm run sync-skills --dry-run            # 逐条真抓一遍，但不写盘
  *   pnpm run sync-skills --refresh            # 忽略复用窗口，全部重新下载
- *   pnpm run sync-skills --out <目录>          # 写到别处（远端用 --data-dir 时必须给）
+ *   pnpm run sync-skills --out <目录>          # 写到别处
  *   pnpm run sync-skills --manifest <文件>     # 换一份清单（显式指定，不转存）
  *   pnpm run sync-skills --github-proxy <地址>  # 走 GitHub 加速器（默认不用，见下）
  *
@@ -78,7 +76,7 @@ import { syncRecommendedSkills } from './skills-sync.ts'
  * 其实是半截"的条目，而维护者以为同步成功了）。
  */
 
-/** 远端服务默认读的那个目录——**约定，不是 import**（见文件头）。 */
+/** 独立目录工具的默认输出位置（保留旧路径以保持现有脚本兼容）。 */
 function defaultOutDir(): string {
   return join(homedir(), '.agentdeck', 'remote', 'catalog-skills')
 }
@@ -228,11 +226,10 @@ async function runSyncSkills(argv: readonly string[]): Promise<void> {
         //    自相矛盾的话（2026-10 实测撞到）。
         `（新抓 ${report.items.length - report.reused.length - report.fromCheckpoint.length} 条）\n`,
   )
-  // ★ 白纸黑字写出写到了哪儿：远端服务用 `--data-dir` 改了数据目录时，它读的
-  //   就不是这里——那会表现为"界面里目录是空的"，而两个进程都不觉得自己错了。
+  // ★ 白纸黑字写出写到了哪儿，调用者不必再读源码确认默认输出位置。
   if (!dryRun) {
     process.stdout.write(
-      `远端服务默认读的就是这个目录；它若用 --data-dir，你这里也要用 --out 指到那儿。\n`,
+      `这是独立目录工具的默认输出位置；需要发布到别处时可用 --out 指定。\n`,
     )
   }
 }
@@ -266,8 +263,7 @@ export const BOOL_FLAGS = ['--dry-run', '--refresh', '--help'] as const
  * 帮助文本。
  *
  * ⚠️ 里面**不许出现本工具不认识的旗标**（连举例都不行）：`cli.test.ts` 会把
- *    这里出现的每个 `--flag` 拿去找参数表对账。所以"远端服务那个数据目录开关"
- *    这类别家的旗标只能写成白话（"远端服务若改了数据目录"），不能写 `--data-dir`。
+ *    这里出现的每个 `--flag` 拿去找参数表对账。
  */
 export const HELP = `推荐技能目录的同步工具（独立命令，不是服务）
 
@@ -281,8 +277,7 @@ export const HELP = `推荐技能目录的同步工具（独立命令，不是�
 选项：
   --dry-run              逐条真抓一遍，但**一个字都不写**（检查清单里的链接还有没有效）
   --refresh              忽略"1 小时内抓过"与断点目录，全部重新下载
-  --out <路径>           内容落到哪（默认远端服务默认读的那个目录；
-                         远端服务若改了数据目录，这里要用本选项指到那儿）
+  --out <路径>           内容落到哪（默认 ~/.agentdeck/remote/catalog-skills）
   --manifest <文件>      换一份清单（默认是本工具自带的那份 recommended-skills.json）
                          清单里每条可写 include/exclude（相对技能目录的 glob）——
                          仓库混着营销素材/测试产物时用；被排除的会逐个列出来
@@ -297,7 +292,7 @@ export const HELP = `推荐技能目录的同步工具（独立命令，不是�
 几条要记得的：
   · **第一条失败就停**（撞限额时后面每条都是同一句话），已抓到的进**断点目录**；
   · **1 小时内抓过的不再下载**；断点那份跨小时也留着（花过配额的不丢）；
-  · 内容只落一个目录，**不进代码仓库**；远端服务只读那个目录，它自己不抓取；
+  · 内容只落一个目录，**不进代码仓库**；
   · 开销 ≈ 每条技能的目录数 + 2 次 API 调用（实测：pptx 一条 11 次、research 4 次），
     匿名限额是 60 次/小时——清单大时用加速器或令牌。
 
@@ -344,7 +339,7 @@ function assertKnownArgs(argv: readonly string[]): void {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2)
 
-  // ★ `--` 直接拒绝，与 `apps/cli/src/args.ts`、`apps/remote/src/cli.ts` 同一道闸。
+  // ★ `--` 直接拒绝，与 `apps/cli/src/args.ts` 同一道闸。
   //   在这里它其实**不会坏事**（参数是按名字找的，不是按位置：`--  --dry-run`
   //   照样会被认出来）——那也要拒：仓库里只有一条口径，一处拒一处忍才是最坑的
   //   那种不一致（使用者得记住"哪个命令能吃 --"）。

@@ -9,29 +9,18 @@
    * ⚠️ 远端能力区保持原来的容错：远端挂了只让那一段显示提示，成本与审计
    *    导出照常工作。
    */
-  import { onDestroy, onMount, tick } from 'svelte'
-  import { getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
+  import { onMount, tick } from 'svelte'
+  import { DEFAULT_REMOTE_URL, getRemoteUrl, setRemoteUrl } from '../lib/remote.ts'
   import {
-    doLogin,
-    doLogout,
-    doRegister,
     refreshRemote,
-    remoteAccount,
     remoteCatalog,
     remoteError,
-    remoteLoggedIn,
+    remoteLoading,
     remoteUrlValue,
   } from '../lib/remote-store.ts'
-  import { identity, syncStatus } from '../lib/stores.ts'
-  import { readSyncSettings, writeReportingEnabled } from '../lib/sync.ts'
-  import { remote } from '../lib/remote.ts'
+  import { identity } from '../lib/stores.ts'
   import { go, showToast } from '../lib/view.ts'
-  import { focusIntent, setFocusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
-  import {
-    clearSignInReturn,
-    peekSignInReturn,
-    takeSignInReturn,
-  } from '../lib/sign-in-return.ts'
+  import { focusIntent, takeFocusIntent } from '../lib/focus-intent.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { LOCALES, LOCALE_LABEL, isLocale, type Locale, type WebTextId } from '@agentdeck/i18n'
   import { locale, setLocale, t, tx } from '../lib/i18n.ts'
@@ -97,23 +86,18 @@
   ] as const satisfies ReadonlyArray<{ value: PalettePref; labelId: string }>
 
   /** 上报开关的两档（D306）：与同页另两处 `.theme-picker` 同形 */
-  const REPORTING_CHOICES = [
-    { value: true, labelId: 'settings.reportingOn' },
-    { value: false, labelId: 'settings.reportingOff' },
-  ] as const satisfies ReadonlyArray<{ value: boolean; labelId: WebTextId }>
-
   const MARKDOWN_HTML_CHOICES = [
     { value: 'off', labelId: 'settings.markdownHtmlOff' },
     { value: 'allowlist', labelId: 'settings.markdownHtmlAllowlist' },
     { value: 'raw', labelId: 'settings.markdownHtmlRaw' },
   ] as const satisfies ReadonlyArray<{ value: MarkdownHtmlMode; labelId: string }>
 
-  type SettingsSection = 'appearance' | 'runtime' | 'data' | 'account'
+  type SettingsSection = 'appearance' | 'runtime' | 'data' | 'remote'
   const SETTINGS_NAV = [
     { id: 'appearance', target: 'settings-general', labelId: 'settings.navAppearance' },
     { id: 'runtime', target: 'settings-runtime', labelId: 'settings.navRuntime' },
     { id: 'data', target: 'settings-workdirs', labelId: 'settings.navData' },
-    { id: 'account', target: 'settings-remote', labelId: 'settings.navAccount' },
+    { id: 'remote', target: 'settings-remote', labelId: 'settings.remoteSection' },
   ] as const satisfies ReadonlyArray<{ id: SettingsSection; target: string; labelId: WebTextId }>
 
   let activeSettingsSection: SettingsSection = 'appearance'
@@ -312,9 +296,6 @@
     }
   }
 
-  let email = ''
-  let password = ''
-
   /**
    * ★ D176：布局那一节的行——**全部可拖的位置** + 它现在存下来的宽度。
    * 位置清单只在一处（`lib/pane-resize.ts` 的 `LIST_PANES`，那边有判据盯着与视图
@@ -346,85 +327,14 @@
   }
 
   onMount(async () => {
-    if (peekSignInReturn() === 'install-remote') {
-      activeSettingsSection = 'account'
-      requestAnimationFrame(() => {
-        document.querySelector('[data-set-remote]')?.scrollIntoView({ block: 'start' })
-        document.querySelector<HTMLInputElement>('#set-email')?.focus()
-      })
-    }
     await loadLogStorage()
     await loadOrphans()
     await refreshRemote()
-    await loadReporting()
   })
 
-  onDestroy(() => clearSignInReturn())
-
-  async function submitLogin(register: boolean): Promise<void> {
-    try {
-      if (register) await doRegister(email, password)
-      else await doLogin(email, password)
-      password = ''
-      showToast(register ? tx('settings.registeredAndSignedIn') : tx('settings.signedIn'))
-      // 刚登录：上报开关那一格的值只有现在才读得到
-      await loadReporting()
-      const returnTo = takeSignInReturn()
-      if (returnTo === 'install-remote') {
-        setFocusIntent('install', 'remote')
-        go('install')
-      }
-    } catch (err) {
-      remoteError.set(err instanceof Error ? err.message : String(err))
-    }
-  }
-
   async function saveRemoteUrl(): Promise<void> {
-    setRemoteUrl($remoteUrlValue.trim())
+    setRemoteUrl($remoteUrlValue.trim() || DEFAULT_REMOTE_URL)
     await refreshRemote()
-  }
-
-  /*
-   * 上报开关（D306）。
-   *
-   * 权威那份在**远端**（账号设定里的 `reportingEnabled`），所以这里不存"本地设定"：
-   * 每次都去远端读、写完之后**回读**（`writeReportingEnabled` 的注释里写了为什么）。
-   * `reportingValue === null` = 还不知道（未登录 / 读取失败 / 正在读）——
-   * 这时两档都**不选中**，宁可显示"不知道"，也不猜一个值出来。
-   */
-  let reportingValue: boolean | null = null
-  let reportingBusy = false
-
-  async function loadReporting(): Promise<void> {
-    if (!$remoteLoggedIn) {
-      reportingValue = null
-      return
-    }
-    reportingBusy = true
-    try {
-      reportingValue = readSyncSettings(await remote.settings()).reportingEnabled
-    } catch (err) {
-      // 远端挂了只让这一格显示"不知道"，错误留给卡片头上那条（与登录失败同一个去处）
-      reportingValue = null
-      remoteError.set(err instanceof Error ? err.message : String(err))
-    } finally {
-      reportingBusy = false
-    }
-  }
-
-  async function chooseReporting(enabled: boolean): Promise<void> {
-    if (reportingBusy) return
-    reportingBusy = true
-    try {
-      reportingValue = await writeReportingEnabled(remote, enabled)
-      // ★ 写完之后界面跟着数据走：那一行「上报已关闭」不用等到下一个同步周期才出现
-      //   （"改完了界面没变"会被当成没生效——这一条已经踩过三次，见 CLAUDE.md 硬约束 10）
-      syncStatus.update((s) => (s ? { ...s, skippedReporting: !reportingValue } : s))
-    } catch (err) {
-      remoteError.set(err instanceof Error ? err.message : String(err))
-    } finally {
-      reportingBusy = false
-    }
   }
 </script>
 
@@ -863,88 +773,44 @@
       {#if $remoteError}
         <span class="bad fs-xs">{$remoteError}</span>
       {:else if $remoteCatalog}
-        <span class="faint fs-xs">{$t('settings.connected', { url: getRemoteUrl() })}</span>
+        <span class="faint fs-xs">
+          {$t('settings.connected', { url: getRemoteUrl() })}
+          · {$remoteCatalog.skills.length} / {$remoteCatalog.agents.length}
+        </span>
       {/if}
     </header>
     <div class="main-panel-body">
-
-    {#if !$remoteLoggedIn}
       <p class="hint">
-        {$t('settings.remoteProcessBefore')}<strong>{$t('settings.remoteProcessStrong')}</strong>{$t('settings.remoteProcessAfter')}
+        {$t('settings.remoteDirectoryHint')}
       </p>
-      <form onsubmit={(e) => { e.preventDefault(); void submitLogin(false) }}>
-        <div class="field">
-          <label for="set-email">{$t('settings.email')}</label>
-          <input id="set-email" bind:value={email} type="email" required autocomplete="username" />
-        </div>
-        <div class="field">
-          <label for="set-password">{$t('settings.password')}</label>
-          <input id="set-password" bind:value={password} type="password" required autocomplete="current-password" />
-        </div>
-        <div class="field-row">
-          <button type="submit" class="btn btn--primary">{$t('settings.signIn')}</button>
-          <button type="button" class="btn btn--secondary" onclick={() => void submitLogin(true)}>{$t('settings.register')}</button>
-        </div>
-      </form>
-      <!-- 保存按钮与地址输入框同排（原抽屉 2026-10 紧凑性） -->
       <div class="field">
         <label for="set-remote-url">{$t('settings.remoteUrl')}</label>
         <div class="field-row">
           <input id="set-remote-url" bind:value={$remoteUrlValue} />
-          <button type="button" class="btn btn--secondary" onclick={saveRemoteUrl}>
+          <button
+            type="button"
+            class="btn btn--secondary"
+            disabled={$remoteLoading}
+            onclick={() => void saveRemoteUrl()}
+          >
             {$t('settings.saveUrl')}
           </button>
         </div>
       </div>
-    {:else}
-      <p>{$t('settings.signedInAs')}<strong>{$remoteAccount?.displayName}</strong> <span class="faint">{$remoteAccount?.email}</span></p>
-      <button type="button" class="btn btn--secondary" onclick={doLogout}>{$t('settings.signOut')}</button>
-    {/if}
-
-    <h4>{$t('settings.syncHeading')}</h4>
-    {#if $syncStatus?.error}
-      <div class="notice warn">{$syncStatus.error}</div>
-    {:else if $syncStatus}
-      <p class="faint fs-xs">
-        {$t('settings.syncReported', { count: $syncStatus.reported })}
-        {#if $syncStatus.queued > 0}{$t('settings.syncQueued', { count: $syncStatus.queued })}{/if}
-        {#if $syncStatus.skippedReporting}{$t('settings.syncReportingOff')}{/if}
-      </p>
-      {#if $syncStatus.warnings.length > 0}
-        <ul class="plain fs-xs">
-          {#each $syncStatus.warnings as w}
-            <li><code>{w.plugin}</code>：<span class="bad">{w.reason}</span></li>
-          {/each}
-        </ul>
+      {#if $remoteError}
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          disabled={$remoteLoading}
+          onclick={() => void refreshRemote()}
+        >{$t('common.retry')}</button>
+      {:else if $remoteCatalog}
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          onclick={() => go('install')}
+        >{$t('settings.openRemoteCatalog')}</button>
       {/if}
-    {/if}
-    <p class="hint">
-      <strong>{$t('settings.reportingStrong1')}</strong>{$t('settings.reportingAfter1')}<strong>{$t('settings.reportingStrong2')}</strong>{$t('settings.reportingMid1')}<strong>{$t('settings.reportingStrong3')}</strong>{$t('settings.reportingMid2')}<strong>{$t('settings.reportingStrong4')}</strong>{$t('settings.reportingMid3')}<br />
-      {$t('settings.reportingAfter2')}<strong>{$t('settings.reportingStrong5')}</strong>{$t('settings.reportingEnd')}
-    </p>
-    <!--
-      ★ D306：关闭上报的入口（原来**没有界面**——只能手写 curl 去 PUT 远端设定，
-         而文档一直写着"可以关"）。
-      ★ 只在登录后出现：这份设定存在**远端账号**上，没登录就没有可写的对象。
-      ★ 用 `.theme-picker`（同页「主题」「Markdown HTML」那两处同一个控件族）：
-         两档 boolean 的选择在这个页面上一直是这个形状，别再新造一种。
-    -->
-    {#if $remoteLoggedIn}
-      <div class="theme-picker" role="radiogroup" aria-label={$t('settings.reportingHeading')} data-reporting>
-        {#each REPORTING_CHOICES as c (c.value)}
-          <button
-            type="button"
-            class:active={reportingValue === c.value}
-            role="radio"
-            aria-checked={reportingValue === c.value}
-            disabled={reportingBusy}
-            onclick={() => void chooseReporting(c.value)}
-          >
-            {$t(c.labelId)}
-          </button>
-        {/each}
-      </div>
-    {/if}
     </div>
   </section>
 </div>

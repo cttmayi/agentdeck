@@ -55,6 +55,7 @@ import {
   assertValidSkillName,
   resolveGithubTree,
   resolveLocalTree,
+  resolvePayloadTree,
   resolvePayloadEntry,
   type ResolvedTree,
   type GitExec,
@@ -105,7 +106,15 @@ interface BundledSkill {
 export async function installAgentPackage(input: {
   store: Store
   workspaceId: WorkspaceId
-  source: { kind: 'url'; value: string } | { kind: 'path'; value: string }
+  source:
+    | { kind: 'url'; value: string }
+    | { kind: 'path'; value: string }
+    | {
+        kind: 'payload'
+        value: string
+        files: Record<string, string>
+        executable?: string[]
+      }
   declaredName: string | null
   overwrite: boolean
   gitExec?: GitExec
@@ -117,18 +126,25 @@ export async function installAgentPackage(input: {
 
   // ── 1. 取包（抓取规则在 @agentdeck/skill-source 一处）──
   const tree: ResolvedTree =
-    source.kind === 'url'
-      ? await resolveGithubTree(source.value, {
-          ...(input.gitExec ? { gitExec: input.gitExec } : {}),
-          // ★ 可选依赖按"给了才给"展开（exactOptionalPropertyTypes 下
-          //   直接传 undefined 是编译错误）。git 走加速器（前缀模式）或直连，
-          //   配了 githubProxy 就带（与清单抓取同一份工作区设置）。
-          ...(input.githubToken !== null ? { githubToken: input.githubToken } : {}),
-          ...(input.githubProxy !== undefined && input.githubProxy !== null
-            ? { githubProxy: input.githubProxy }
-            : {}),
+    source.kind === 'payload'
+      ? resolvePayloadTree({
+          files: source.files,
+          executable: source.executable ?? [],
+          sourceRef: source.value,
+          resolvedFrom: `远端目录：${source.value.split('@')[0]}`,
         })
-      : await resolveLocalTree(source.value)
+      : source.kind === 'url'
+        ? await resolveGithubTree(source.value, {
+            ...(input.gitExec ? { gitExec: input.gitExec } : {}),
+            // ★ 可选依赖按"给了才给"展开（exactOptionalPropertyTypes 下
+            //   直接传 undefined 是编译错误）。git 走加速器（前缀模式）或直连，
+            //   配了 githubProxy 就带（与清单抓取同一份工作区设置）。
+            ...(input.githubToken !== null ? { githubToken: input.githubToken } : {}),
+            ...(input.githubProxy !== undefined && input.githubProxy !== null
+              ? { githubProxy: input.githubProxy }
+              : {}),
+          })
+        : await resolveLocalTree(source.value)
 
   // ── 2. 校验包形状（缺什么当场说清，不静默）──
   const rawAgent = tree.files['agent.json']
@@ -268,11 +284,18 @@ export async function installAgentPackage(input: {
     entries: [...USER_ENTRIES],
     // ★ 2026-12：**来源身份随包落库**（`packageRef`）——「检查更新」照它再取一次。
     //   覆盖重装时跟着新包更新（`insertAgent` 整条覆盖）。手建/内置的智能体没有。
-    packageRef: {
-      source: source.kind === 'url' ? { kind: 'url', value: source.value } : { kind: 'path', value: source.value },
-      sourceRef: tree.sourceRef,
-      installedAt: now,
-    },
+    ...(source.kind === 'payload'
+      ? {}
+      : {
+          packageRef: {
+            source:
+              source.kind === 'url'
+                ? { kind: 'url' as const, value: source.value }
+                : { kind: 'path' as const, value: source.value },
+            sourceRef: tree.sourceRef,
+            installedAt: now,
+          },
+        }),
     // ★ 覆盖时保留旧记录的创建时间（它不是包内容，是"这条记录何时进来"）。
     createdAt: clash !== null ? clash.createdAt : now,
     updatedAt: now,

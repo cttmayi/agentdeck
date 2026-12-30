@@ -67,12 +67,6 @@ export const aboutText = {
     zh: '包含数据目录内的数据库、智能体文件、触发器、编排与运行记录；不含工作区和外部技能目录。恢复前须停止 daemon，再运行 agentdeck --restore <备份文件>。',
     en: 'Includes the database, agent files, triggers, workflows and runs under the data directory. Workspaces and external skill roots are separate. Stop the daemon before running agentdeck --restore <backup>.',
   },
-  'about.sync': { zh: '远端同步', en: 'Remote sync' },
-  'about.syncNever': { zh: '尚未上报', en: 'never synced' },
-  'about.syncError': { zh: '同步出错', en: 'sync error' },
-  'about.openSyncSettings': { zh: '打开同步设置', en: 'Open sync settings' },
-  'about.syncReported': { zh: '上次上报 {n} 条', en: '{n} reported last time' },
-  'about.syncQueued': { zh: '队列 {n}', en: '{n} queued' },
   'about.unknown': { zh: '未知', en: 'unknown' },
 
   // ── ④ 安全边界（三行要点，原文在根 README「安全边界」）──
@@ -98,8 +92,8 @@ export const aboutText = {
    *   把 agent 的产出统一说成"产出 / 报告"。
    */
   'about.securityVerdictValue': {
-    zh: '工作目录不出本机；agent 写进产出 / 报告的内容会回到远端（只上报摘要）',
-    en: 'the work directory stays local; what agents write into outputs/reports reaches remote (summaries only)',
+    zh: '工作目录、会话与运行数据留在本机；远端目录只读导出已安装技能和用户智能体，不导出密钥或运行配置',
+    en: 'Work directories, sessions and run data stay local; the remote directory only exports installed skills and user agents, without keys or runtime configuration',
   },
 
   // ── ⑤ 健康与诊断 ──

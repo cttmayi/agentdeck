@@ -61,6 +61,30 @@ export function installAgentPackage(input: {
   })
 }
 
+export function installRemoteAgentPackage(input: {
+  name: string
+  files: Record<string, string>
+  executable?: string[]
+  overwrite?: boolean
+}): Promise<AgentInstallResult> {
+  return api<AgentInstallResult>('/api/agents/install', {
+    method: 'POST',
+    body: JSON.stringify({
+      source: {
+        kind: 'payload',
+        name: input.name,
+        files: input.files,
+        ...(input.executable && input.executable.length > 0
+          ? { executable: input.executable }
+          : {}),
+        sourceRef: `remote:${input.name}`,
+      },
+      name: input.name,
+      ...(input.overwrite ? { overwrite: true } : {}),
+    }),
+  })
+}
+
 export function checkAgentPackageUpdate(agentId: string): Promise<AgentPackageUpdateResult> {
   return api<AgentPackageUpdateResult>(
     `/api/agents/${encodeURIComponent(agentId)}/package/check-update`,

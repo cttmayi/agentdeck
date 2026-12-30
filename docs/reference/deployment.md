@@ -1,7 +1,7 @@
 # 运行与运维参考（部署）
 
 > 面向"把 agentdeck 跑起来、让它常驻、出事时知道去哪看"的人。
-> 一句话：**一个进程（daemon）托管页面与接口，另两个（remote / mcp）都是可选的**，端口固定、
+> 一句话：**一个 daemon 托管页面与接口；remote 目录是同一 daemon 的独立频道，mcp 是可选的客户端服务**，端口固定、
 > 目录固定、失败大声说。
 >
 > 状态（2026-11）：参数表与端口由 `tests/doc-deployment.test.ts` 对着 `apps/daemon/src/cli.ts`
@@ -20,18 +20,18 @@
 | 至少一个 agent CLI（`claude` / `codex`） | run 就是"起一个 CLI、喂第一句话" | [`../runtime/runtime-framework.md`](../runtime/runtime-framework.md) |
 | 平台 | macOS / Linux 是第一公民；Windows 由 CI 的 `windows:smoke` 在真 Windows 上覆盖目录列举、真实目录监听与 Explorer 命令约束 | [`windows-compat.md`](./windows-compat.md) |
 
-`pnpm run probe:core`（PR / 发布门禁里的稳定核心界面冒烟）与完整的 `probe:layout` /
-`probe:remote` 另需**真 Chrome**——它们是开发与 CI 工具，不是部署依赖。完整探针由
+`pnpm run probe:core`（PR / 发布门禁里的稳定核心界面冒烟）与完整的 `probe:layout`
+另需**真 Chrome**——它们是开发与 CI 工具，不是部署依赖。完整探针由
 `.github/workflows/probes.yml` 每天定时运行，用于暴露历史夹具与界面漂移，不阻塞发布。
 
 ---
 
-## 2. 三个进程、两个端口
+## 2. 两个频道、两个端口
 
 | 进程 | 起法 | 端口 | 是什么 |
 |---|---|---|---|
 | **daemon**（必起） | `pnpm run daemon` | **4517**（固定） | 唯一持有权威数据的那一个：它托管页面（同源）+ 接口 + SSE，并 spawn agent CLI |
-| remote（可选） | `pnpm run remote` | **4518**（固定） | 账号 / 设定 / 公共目录 / 统计。**不存使用者的 payload** |
+| remote 目录（可选） | `pnpm run remote` | **4518**（固定） | 同一个 daemon 的 `remote` profile：数据、工作区、技能与设置独立；复用标准界面，向另一台实例提供已安装技能与用户智能体下载 |
 | cli / mcp（可选） | `pnpm run cli …` / `pnpm run mcp` | 无（客户端） | daemon 的 HTTP 客户端，不共享生命周期；权限边界与页面一致 |
 
 - **端口是固定的，被占用时大声失败**（`EADDRINUSE` ⇒ 明说"可用 `--port` 指定别的端口"）。
@@ -49,7 +49,7 @@
 |---|---|---|
 | `-p`, `--port <端口>` | `4517` | 本地端口。被占用时**报错而不是换端口**。`pnpm run daemon -- --port …` 里的 `--` 会被 pnpm 传进来，**必须去掉**（程序会直接报错） |
 | `--data-dir <路径>` | `~/.agentdeck/data` | 数据目录（**唯一的根**：锁、db、logs、agents…）。`--work-root` 等缺省值都跟着它确定 |
-| `--profile <名字>` | `default` | **频道**（D540）：一处推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口，`default` 的落点与上面几行的缺省值逐字相同。`dev` ⇒ 端口 **4519** + `~/.agentdeck/dev/**` + `~/agentdeck-workspace-dev`；自造名字的端口由名字算**稳定**值（4520–4619）。它是**旗标级**的（压过 `settings.json` 里的同名项）。数据目录里会写 `channel.json`：频道不符时**自动派生拒绝启动**、显式 `--data-dir` 只警告；库比当前版本新也警告（迁移不可逆） |
+| `--profile <名字>` | `default` | **频道**（D540）：一处推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口，`default` 的落点与上面几行的缺省值逐字相同。`remote` ⇒ 端口 **4518** + `~/.agentdeck/remote/**` + `~/agentdeck-workspace-remote`；`dev` ⇒ 端口 **4519** + `~/.agentdeck/dev/**` + `~/agentdeck-workspace-dev`；自造名字的端口由名字算**稳定**值（4520–4619）。它是**旗标级**的（压过 `settings.json` 里的同名项）。数据目录里会写 `channel.json`：频道不符时**自动派生拒绝启动**、显式 `--data-dir` 只警告；库比当前版本新也警告（迁移不可逆） |
 | `--no-open` | 默认会打开浏览器 | 启动后不自动打开浏览器 |
 | `--serve-only` | — | 只起服务、不打开浏览器（等价于 `--no-open`） |
 | `--sandbox <unrestricted\|workspace-write>` | `unrestricted` | `unrestricted` 以 daemon 用户的完整权限执行；`workspace-write` 只允许写工作目录、系统临时目录与 CLI 状态目录。后者**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无限制执行。写法错 ⇒ 启动即报错；兼容旧值 `none` / `workdir-write` |
@@ -115,14 +115,9 @@
 `workspaces.json` 且已有界面入口）、`--github-proxy`（设置页有入口，两处都能改就会有两处判据）、
 以及夹具专用旗标（`--skill-scan-dirs` / `--allow-builtin-edits` / `--keep-interrupted-workflows`）。
 
-### remote 的参数面（6 个，其余一律拒绝）
-
-`--port`（默认 **4518**）、`--data-dir`、`--web-dir`（管理页产物）、`--sync-tool`（脚本）、
-`--manifest`（推荐清单的配置，默认数据目录下那份）、`--github-proxy`。
-
-⚠️ 它**不做子命令分派**：任何没看懂的 token 从前都会让它继续往下走、最后"服务起来了"
-——看起来像成功。现在**点名拒绝**（老写法 `pnpm run remote sync-skills` 会被告知改用
-`pnpm run sync-skills`）。`--` 同样直接报错。
+`remote` 不是独立程序，也没有另一套 CLI 参数。`pnpm run remote` 等价于
+`--profile remote`，使用上面的同一张 daemon 参数表；端口缺省为 **4518**，且数据、
+工作区、技能和设置目录都与 `default` 分开。
 
 ---
 
@@ -344,7 +339,7 @@ agentdeck --restore ~/agentdeck-data-2026-12-25.tar.gz
 | 想改 | 去哪 |
 |---|---|
 | daemon 的参数面 / 缺省值 / 帮助文本 | `apps/daemon/src/cli.ts`（`CLI_OPTIONS` / `parseCliArgs` / `HELP` / `DEFAULT_PORT`） |
-| remote 的参数面（拒绝多余参数） | `apps/remote/src/cli.ts` |
+| `remote` 频道的目录、端口与设置路径 | `apps/daemon/src/profile.ts`（`profilePaths` / `profilePort`） |
 | 启动自检（哪些路径要可写） | `apps/daemon/src/environment.ts`（`checkEnvironment`） |
 | daemon 日志（按天切、留几天、写入串行） | `apps/daemon/src/daemon-log.ts` |
 | 缺省目录（工作 / 技能 / 提炼 / 语音） | `apps/daemon/src/workdir.ts`（`defaultWorkRoot` / `defaultSkillsRoot` / `defaultSkillsMineRoot` / `defaultAsrRoot`）+ 核心层兜底 `fallback*` |

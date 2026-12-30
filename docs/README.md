@@ -55,7 +55,7 @@
 | [`./design/storage-layout.md`](./design/storage-layout.md) | **落盘格式（存储地图）** —— 五个根（数据目录 / 安装技能 / 提炼技能 / 语音 / 工作目录）各自放什么、**「一个实体 = 一个目录」的形状**（`agent.json` 不含指令、正文在 `instructions.md`、权威唯一）、记忆的权威与镜像、**编排的现状与目录化目标**、run 消息流、集合白名单与历史残留、写盘与迁移纪律、谁钉着这些形状 | — |
 | [`./runtime/pipeline.md`](./runtime/pipeline.md) | **一次 run 的完整流程**（⚠️ 2026-11 D125 之后只剩"执行"这一种 run，"审核"那几节已标过期）—— 参考手册：受理 → 准备 → 命令行 → 输入 → 收尾；失败原因码、去哪儿看全过程、已知的坑 | — |
 | [`./reference/security.md`](./reference/security.md) | **安全边界清单与风险披露** —— 只做别处没做的两件事：**13 条防线逐条列出「挡住什么 / 挡不住什么」**（回环绑定 + Host 白名单、同源、工作目录文件的 CSP、Markdown 先转义、路径守卫、argv 脱敏、任务隔离 hook、装技能的出网白名单、远端侧…）、**7 条「不是防线」**（回环绑定不是鉴权、hook 不是沙箱、`--sandbox` 不是边界、任务边界文本不是防线…），以及**风险披露**（以你启动 daemon 的那个 OS 用户完整权限执行、数据三处出网、「代码不出本机」只对工作目录成立、暴露到回环之外即远程代码执行、同源之后的残余风险）与**加新功能时的三个问题 + 四条硬纪律**；判据 `tests/doc-security.test.ts` 钉四条事实（含「CSP 字面量里不许有 allow-same-origin」） | — |
-| [`./reference/deployment.md`](./reference/deployment.md) | **运行与运维参考（部署）** —— 前置条件（Node ≥ 22.6 / 必须跑过一次 `build:web` / 至少一个 agent CLI）、三个进程与两个**固定**端口（daemon 4517 / remote 4518，被占用时大声失败而不是自动换）、**daemon 的 17 个旗标一张表**（含 `--sandbox` 为什么不是安全边界、`--` 为什么会被直接拒绝）、remote 的 6 个旗标、**五个目录「删了会怎样」**（`db/` 是真数据、`logs/` 只为排查、`lock` 是单进程锁）、启动自检与「起不来读哪一句」、systemd / launchd 常驻示例、升级、备份与迁移、故障速查；参数表与端口由 `tests/doc-deployment.test.ts` 对着 `CLI_OPTIONS` 逐个比对 | — |
+| [`./reference/deployment.md`](./reference/deployment.md) | **运行与运维参考（部署）** —— 前置条件（Node ≥ 22.6 / 必须跑过一次 `build:web` / 至少一个 agent CLI）、daemon 的两个固定频道端口（4517 / remote 4518，被占用时大声失败而不是自动换）、**daemon 参数一张表**（含 `--sandbox` 为什么不是安全边界、`--` 为什么会被直接拒绝）、**五个目录「删了会怎样」**（`db/` 是真数据、`logs/` 只为排查、`lock` 是单进程锁）、启动自检与「起不来读哪一句」、systemd / launchd 常驻示例、升级、备份与迁移、故障速查；参数表与端口由 `tests/doc-deployment.test.ts` 对着 `CLI_OPTIONS` 逐个比对 | — |
 | [`./reference/cli.md`](./reference/cli.md) | **命令行参考手册（`agentdeck`）** —— 它是 daemon 的**客户端**（不 import daemon 任何模块）；15 条命令一张表（每条都对到接口）、默认 JSON / `--human`、**退出码 0/1/2/3 各管什么**与脚本该怎么分支、`--` 与 `-h` 两个坑、**权限边界**（不许提交任意 run / 写 skill / 改 agent 配置）、加一条命令要动的四处；与代码的一致性由 `apps/cli/src/cli.test.ts`（命令集 / 帮助文本）与 `tests/doc-cli-commands.test.ts`（这份手册的命令表与退出码）钉着 | — |
 | [`./reference/skills.md`](./reference/skills.md) | **Skill 参考手册** —— 一个 skill 由什么构成、来源（本机目录 / GitHub / 推荐清单；界面另有「本地清单」页签与列表下方「本机目录里的技能」那一段两个**入口**）、**装进来正文与支持文件落成真文件（`~/.agentdeck/skills/<slug>/`，磁盘为准）而 `log/skill.jsonl` 只留索引**（**没有例外**）、注入到工作目录的哪、frontmatter 会被怎么改写、限额与常见坑 | — |
 | [`./material/README.md`](./material/README.md) | **「生成资料」的唯一手写源（material）** —— 平台管理者、编排、智能体、技能与触发器五包的写法资料：人在这里读，平台把它原样复制进工作目录给生成者读（**人和 LLM 看到的是同一份**）。同步产物在 `apps/daemon/catalog/material/`（`pnpm run sync:material`，`tests/material-sync.test.ts` 逐字节盯着）；设计见 [`./design/workflow-auto-gen.md`](./design/workflow-auto-gen.md) | — |
@@ -88,10 +88,10 @@
 | 入口 | 说明 |
 |---|---|
 | `apps/daemon` | 本机 daemon：托管界面与本地接口。**全部权威数据在本机** |
+| `apps/daemon`（`remote` profile） | 同一个 daemon 的独立频道，使用隔离目录与 4518 端口；复用标准 UI，向本机页面提供已安装技能与用户智能体的只读下载目录 |
 | `apps/web` | Web UI（Vite + Svelte 5）。产物是纯静态文件，由 daemon 托管；它**不能单独跑**（`dev:web` 只是把 `/api` 代理到 daemon） |
 | `apps/cli` | **命令行**：daemon 的客户端。默认 JSON 输出、退出码有含义，供人与 agent 驱动 |
 | `apps/mcp` | **对外 MCP server**：stdio JSON-RPC，供其他 agent 驱动 |
-| `apps/remote` | **远端服务**：账号 / 设定 / 公共目录 / 第三方查询 / 记录统计 |
 
 > ⚠️ 三者（CLI、MCP、页面）走**同一套** HTTP 接口，因此权限边界也一致：
 > 都不提供"提交任意 run"——那接受任意 `workDir` 并在其中启动子进程，
@@ -141,17 +141,15 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 |---|---|
 | `pnpm run check` | **typecheck + 全量测试**（提交前跑这个） |
 | `pnpm run test` | 只跑测试；`pnpm run test:watch` 监听模式 |
-| `pnpm run build:web` | 构建**两个**前端：daemon 界面 → `apps/web/dist/`、远端管理页 → `apps/remote/web/dist/`（都已 gitignore） |
-| `pnpm run build:remote-web` | 只构建远端管理页（`apps/remote/web/dist/`） |
+| `pnpm run build:web` | 构建 daemon 界面 → `apps/web/dist/`（gitignore）；`remote` 频道复用这一份界面 |
 | `pnpm run dev:web` | 界面开发模式（5173 → 代理到 4517） |
-| `pnpm run probe:core` | **稳定核心界面冒烟**：真 Chrome 下量 daemon 九个路由与 remote 两个路由的挂载、页名、溢出、顶栏、安装表单、翻译与聊天 DOM 保留。它在 PR / 发布门禁里跑；需要先 `build:web` |
+| `pnpm run probe:core` | **稳定核心界面冒烟**：真 Chrome 下量 daemon 核心路由的挂载、页名、溢出、顶栏、安装表单、翻译与聊天 DOM 保留。它在 PR / 发布门禁里跑；需要先 `build:web` |
 | `pnpm run windows:smoke` | **Windows 真 OS 冒烟**：在 Windows CI 上真起 daemon，验证带空格与 `&` 的目录列举、真实递归目录监听和 Explorer 新建窗口参数约束 |
 | `pnpm run probe:layout` | **daemon 界面完整布局检查**：用真浏览器量旧夹具与深层交互并断言。改过界面布局时按需跑；需要先 `build:web`，由每日定时 `probes.yml` 运行，不在 PR / 发布硬门禁里——见 `../tools/layout-probe/README.md` |
-| `pnpm run probe:remote` | **远端管理页完整检查**：起一次性远端服务（夹具数据、假同步工具、不联网）用真 Chrome 量。由每日定时 `probes.yml` 运行，不在 PR / 发布硬门禁里——见 `../tools/remote-ui-probe/README.md` |
 | `pnpm run cli --doctor codex` | **codex 通不通**（只读、免费、可整段粘贴）：环境与 `chcp` 代码页 / CLI 起法（direct·shim·cmd）/ `--version` 的**原始字节**（hex + UTF-8 + GBK，乱码就看这个）/ `~/.codex` 两个配置文件的 BOM·UTF-16 / 复制演练（落临时目录、逐字节比对）/ `codex app-server` 的 `initialize` 握手。不跑 turn（不花额度），**不在 `check` 里**——见 `./reference/windows-compat.md` |
 | `node apps/daemon/src/cli.ts --verify-runtime all` | 查看 CLI 版本验证状态（FR-CLI-07），不起服务。⚠️ 所有 `pnpm run <入口>` 命令都先过 `scripts/node-entry.mjs` 那层版本守卫（上面"开发环境"一节），直接敲 `node apps/…/cli.ts` 则**绕过**它 |
 | `pnpm run sync-skills` | **推荐技能目录的同步工具**：抓清单里的 GitHub 技能写进公共目录（跑一次就退出，**不是**服务；参数 `--dry-run` / `--out` / `--manifest`）。⚠️ 要联网、会撞 GitHub 匿名限额（60 次/小时；**实测一条大技能就 11 次**——`pptx` 52 个文件、9 个目录 ⇒ 列目录 10 次 + 取版本 1 次，所以 12 条在匿名下装不下一整轮）。**第一条失败就停**、**1 小时内抓过的不再下载**、已抓到的进**断点目录**。**记不住选项就敲 `pnpm run sync-skills --help`**（只读、无副作用）——见 `../tools/skill-catalog-sync/README.md` |
-| `pnpm run remote` / `mcp` / `cli <命令>` | 另外三个入口。推荐清单的**配置文件**在数据目录下（`recommended-skills.json`）：第一次跑同步时由工具把内置默认转存过去，`--manifest <文件>` 可另指一份（D54）。⚠️ `remote` 起来之后 **http://127.0.0.1:4518/** 就是**管理页**（技能目录，D51/D52；⚠️ 工具目录随 D123 退场）：能看、能**重新同步**、能**手动装一条技能**（填 GitHub 链接）、能**卸载本地装的那条**（同步来的要改清单再同步）；`--web-dir` / `--sync-tool` 可换产物目录与同步工具 |
+| `pnpm run remote` / `mcp` / `cli <命令>` | 另外三个入口。`remote` 等价于 daemon 的 `--profile remote`，使用独立目录与 **http://127.0.0.1:4518/**，复用标准界面；另一实例在「安装 → 远端目录」下载这里已安装的技能和用户智能体。推荐技能同步工具的配置仍在数据目录下，`--manifest <文件>` 可另指一份（D54） |
 
 ---
 
@@ -497,7 +495,7 @@ pnpm run dev:web            # 界面开发模式：Vite(5173) 把 /api 代理到
 | **Windows 兼容性**（2026-10 审计，2026-12 更新） | A / B / D 三级已修完；Windows CI 在 `windows-latest` 跑 Node 22/24 完整门禁，`windows:smoke` 覆盖真实目录监听与 Explorer 命令约束；用户本机 agent CLI、认证与图形界面仍做手工最后验收 | [`./reference/windows-compat.md`](./reference/windows-compat.md) 的「现在的状态」+「当前验证入口」 |
 | 展示页面支持音视频 | 已做完（daemon 认 `video/*`/`audio/*` + 支持 `Range`；查看器就地播放） | `./design/design.md` §15.58 |
 | **离线语音口述**（2026-11 起，✅ 引擎已换代 = D419） | **整条链已落地**：引擎换成 sherpa-onx / X-ASR（**流式 480ms 出预览 + 离线逐句出定稿**），采集在 daemon（Silero VAD），输入框**边录边长字**，识别完只回填、不发送。设置里只剩灵敏度 / 降噪 / 输出方式 + 两个模型包的状态与下载；**词典/替换表整层已退场**（2026-12 使用者："替换没用"——不提高听辨、只追着错法跑；含 `vocab.json` 与 `/api/voice/vocab`）。**稿面整理一层已加**（D422）：`voice/normalize/` 把 `百分之四十五`→`45%`、`Q 四`→`Q4`、`二十五亿美元`→`25亿美元`、`A I`→`AI`，**只动形态不改词**（依据是一次真人录音对账：字错率 8.5%，而真听错只有 3 处、全是专有名词）。**探针两条旧红已修**（D420）：GateCard 夹具被自己的重启对账杀掉（现在夹具 daemon 带 `--keep-interrupted-workflows`）、编辑器行号列与值同拍变化时丢同步。**还差**：任务输入条接同一颗按钮 | [`./reference/voice-dictation.md`](./reference/voice-dictation.md)（§12 是"换引擎换掉了什么"、§14 是"还没做"） |
-| 远端管理页（技能目录） | 已做完（含常驻探针 `pnpm run probe:remote`，21 项） | `./srs/requirements.md` §16 的 D51–D55 |
+| 远端管理页（技能目录） | 已淘汰；独立页面与独立应用已删除，改为 daemon 的 `remote` profile 复用标准界面。历史决策见 D51–D55 | `./reference/deployment.md` §2 |
 | **界面风格统一**（2026-11，分批 297–315，✅ 收口） | 297 只读审计 → 298 按钮族收口 + 167 个 `<button>` 迁移 → 299 裸字号/圆角→令牌 → 300 修 20 个未定义 CSS 变量 + 文案 → 301 静态护栏 `tests/ui-style.test.ts` → 302/304 裸内距三屏收敛 + 差异视图抽 `.diff-view` 族 → 303 跨页一致性判据（探针 615→618）→ 305 `.badge--outline` → 306 `em`/`5px` 清零 → 307 表格 `.table` 入口 → 308 混排行底对齐 + 追加动作用 `+` → 309 同类复查 → 310/311/312 列表与栏头一律「标题一行 + 辅助信息一行」→ 313 聊天栏头并入 `.detail-head` 骨架 → 314/315 标题与副标题字色显式钉死。**规则文档** [`./design/ui-style.md`](./design/ui-style.md)；**体检与逐条账** [`./design/style-audit.md`](./design/style-audit.md)。判据：`check` 2469 / `probe:layout` 618 / `probe:remote` 27 | 见两份文档 |
 | **文档对账**（2026-10） | 已做完（只改文档、没动代码）：把「链路深度上限与环检测」被说成硬不变量的两处 README 改回实情；给 `architecture.md` 的「完整路由表」补上**整段漏掉的 `/api/agent-groups` 5 条**并修掉 `POST /api/agents` 的过时字段；术语表的「行动权限」落点从 agent 改到**智能体组**；§14 补上本轮新查到的几处开口 | `./design/architecture.md` §4.3 / §7.2 / §13 / §14；本文件下面那节「架构与不变量」 |
 | **布局探针重对齐（S6）** | ✅ **已完成**（S2–S5 之后的一次**重量**）：界面少了三个视图（组 / 工具 / 判决）与三步链，探针里 118 条判据的宿主没了 ⇒ **按意图逐条重量**（工具/组/审核标准/迁移/老信息清理 96 条删、新建任务与设置按新契约改写、看板三列→两列、状态筛选重写成"各档互不重叠且合计等于「全部」"），当前 **551 项全绿 / 0 红 / 0 探针错误**。顺手抓到两个**真缺陷**：设置页那个「审核」模版页签（点了保存什么都不发生——daemon 早就不认 `review` 这一档）与两条死词条。另一次历史：全局 194 红 → **0 红**，当前 **618 项全绿 / 0 探针错误**（含 P2 技能「历史」那一节的 11 条；「沉淀成 Agent」的 5 条随功能在第 191 批一起删了，第 193 批又补了 3 条「起草那一轮在说人话」）。过程中一共**量到 3 个真缺陷并当场修掉**：① 保存后草稿没跟服务端走（界面看不见并进去的正文）② 同一次保存把刚清掉的老字段写回来 ③ **改已有的组保存必然 400**（`id` 混进 PATCH body）。其余的红都是四类：断言住在**已经不存在的宿主**上、界面**重做过**、断言**滞后**（数字/顺序）、以及探针**等错了**（虚拟时间）——三类教训写在 `probe.html` / `run.mjs` 的注释里 | [`tools/layout-probe/README.md`](../tools/layout-probe/README.md)（现状 + 历史那 7 段怎么过期的 + 四类病因） |

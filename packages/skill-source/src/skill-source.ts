@@ -1452,14 +1452,84 @@ export async function resolveLocalTree(inputPath: string, sourceRef: string | nu
 // 来源③：远端目录交过来的条目
 // ─────────────────────────────────────────────────────────────
 
+/** 包内相对路径必须是规范 POSIX 形状，不能借分隔符或 `..` 逃出包根。 */
+function isSafePackagePath(value: string): boolean {
+  if (value === '' || value.startsWith('/') || value.includes('\\') || value.includes('\0')) {
+    return false
+  }
+  return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+}
+
 /**
- * 远端目录那条来源。
+ * 接收远端程序已经取好的完整内容包。
  *
- * daemon 不向 agentdeck 的远端服务发请求（D20），所以这条路仍然是
- * **页面把内容取好交过来**。但"必须有 SKILL.md"这一关一样要过：条目里的
- * `files['SKILL.md']` 优先，没有就要求 `body` 非空——`body` 的定义本来就是
- * "SKILL.md 的内容"。
+ * 页面与 daemon 之间的 payload 仍是外部输入，所以路径、文本大小和总量必须在这里
+ * 统一重验；技能安装和智能体安装共用这一关，不能因为传输通道不同而放宽。
  */
+export function resolvePayloadTree(input: {
+  files: Record<string, string>
+  executable?: readonly string[] | null
+  sourceRef: string
+  resolvedFrom?: string
+}): ResolvedTree {
+  const files: Record<string, string> = {}
+  const executable: string[] = []
+  const executableNames = new Set(input.executable ?? [])
+  let total = 0
+
+  for (const [relPath, text] of Object.entries(input.files)) {
+    if (!isSafePackagePath(relPath)) {
+      throw new SkillSourceError(
+        'bad_input',
+        `内容包里的文件路径不合法：${relPath}`,
+        '文件路径必须是包内的相对路径，不能是绝对路径，也不能包含上级目录。',
+      )
+    }
+    const bytes = Buffer.byteLength(text, 'utf8')
+    if (bytes > MAX_SUPPORT_FILE_BYTES) {
+      throw new SkillSourceError(
+        'too_large',
+        `文件 ${relPath} 有 ${bytes} 字节，超过单文件上限 ${MAX_SUPPORT_FILE_BYTES}。`,
+      )
+    }
+    total += bytes
+    if (total > MAX_TOTAL_BYTES) {
+      throw new SkillSourceError(
+        'too_large',
+        `所有文件加起来 ${total} 字节，超过总量上限 ${MAX_TOTAL_BYTES}。`,
+      )
+    }
+    // 用 defineProperty 写入，避免外部 JSON 里的 `__proto__` 触发普通对象的原型 setter。
+    Object.defineProperty(files, relPath, {
+      value: text,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+    if (executableNames.has(relPath)) executable.push(relPath)
+  }
+
+  if (Object.keys(files).length > MAX_FILES) {
+    throw new SkillSourceError(
+      'too_many_files',
+      `文件太多：共 ${Object.keys(files).length} 个，上限 ${MAX_FILES} 个。`,
+    )
+  }
+
+  const topLevelNames = [
+    ...new Set(Object.keys(files).map((relPath) => relPath.split('/')[0]!)),
+  ].sort()
+  return {
+    files,
+    executable,
+    ignored: [],
+    excluded: [],
+    resolvedFrom: input.resolvedFrom ?? `内容包：${input.sourceRef}`,
+    sourceRef: input.sourceRef,
+    topLevelNames,
+  }
+}
+
 export function resolvePayloadEntry(input: {
   name: string
   body: string
@@ -1475,7 +1545,6 @@ export function resolvePayloadEntry(input: {
 }): ResolvedSkillSource {
   const filesIn = { ...(input.files ?? {}) }
   const fromFiles = filesIn['SKILL.md']
-  delete filesIn['SKILL.md']
   const body = fromFiles ?? input.body
 
   if (typeof body !== 'string' || body.trim() === '') {
@@ -1486,24 +1555,21 @@ export function resolvePayloadEntry(input: {
     )
   }
 
-  const others: CollectedFile[] = []
-  const declaredExec = new Set(input.executable ?? [])
-  for (const [relPath, text] of Object.entries(filesIn)) {
-    // 远端内容是外部输入：不许用 `..` 或绝对路径跑到技能目录外面去
-    if (relPath.includes('..') || relPath.startsWith('/')) {
-      throw new SkillSourceError(
-        'bad_input',
-        `远端条目的支持文件路径不合法：${relPath}`,
-        '支持文件必须待在技能目录里面。',
-      )
-    }
-    others.push({
+  const tree = resolvePayloadTree({
+    files: filesIn,
+    executable: input.executable ?? [],
+    sourceRef: input.sourceRef,
+    resolvedFrom: `远端目录：${input.name}`,
+  })
+  const executable = new Set(tree.executable)
+  const others: CollectedFile[] = Object.entries(tree.files)
+    .filter(([relPath]) => relPath !== 'SKILL.md')
+    .map(([relPath, text]) => ({
       relPath,
       bytes: Buffer.byteLength(text, 'utf8'),
       text,
-      ...(declaredExec.has(relPath) ? { executable: true } : {}),
-    })
-  }
+      ...(executable.has(relPath) ? { executable: true } : {}),
+    }))
 
   const name = input.nameOverride ?? toSkillName(input.name)
   assertValidSkillName(name, `远端条目给的 name 是「${input.name}」。`)
@@ -1513,7 +1579,7 @@ export function resolvePayloadEntry(input: {
     {
       name,
       sourceRef: input.sourceRef,
-      resolvedFrom: `远端目录：${input.name}`,
+      resolvedFrom: tree.resolvedFrom,
       emptyDirNames: [],
     },
   )
@@ -1534,8 +1600,11 @@ export type SkillSourceSpec =
   | {
       kind: 'payload'
       name: string
-      body: string
+      /** SKILL.md 的正文；也可以把正文放在 `files['SKILL.md']` 里。 */
+      body?: string
       files?: Record<string, string> | null
+      /** `files` 中需要保持可执行位的相对路径。 */
+      executable?: string[] | null
       sourceRef: string
       /** 远端目录给的版本——不参与"能不能装"，只用于界面判断"是否已装/可更新"。 */
       version?: string | null
@@ -1553,7 +1622,11 @@ export async function resolveSkillSource(
     case 'url':
       return resolveGithubUrl(spec.url, options, deps)
     case 'payload':
-      return resolvePayloadEntry({ ...spec, nameOverride: options.name ?? null })
+      return resolvePayloadEntry({
+        ...spec,
+        body: spec.body ?? '',
+        nameOverride: options.name ?? null,
+      })
   }
 }
 

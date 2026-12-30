@@ -26,28 +26,26 @@
 
 ### 1.1 运行时拓扑
 
-三个进程 + 一个静态产物。**浏览器是唯一的远端通道**，daemon 不向远端服务发请求。
+一个可选的 `remote` 频道 + 一个静态产物。浏览器只把用户主动选择的内容包交给本机
+daemon 安装；下载源就是另一个使用隔离目录的 AgentDeck daemon。daemon 不向 AgentDeck
+的远端服务同步数据。
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ 浏览器（页面由 daemon 托管 ⇒ 与 daemon 同源）                                 │
 │                                                                              │
 │   apps/web 构建产物（静态文件，apps/web/dist/）                               │
-│     ├── 同源  ──▶  http://127.0.0.1:4517/api/*        ← 全部权威数据与操作    │
-│     └── 跨源  ──▶  http://127.0.0.1:4518/api/*        ← 账号/设定/目录/统计   │
+│     ├── 同源  ──▶  http://127.0.0.1:4517/api/*                  ← 本机权威数据 │
+│     └── 按需跨源 ─▶ http://127.0.0.1:4518/api/remote-directory*  ← 只读下载    │
 └──────────────────────────────────────────────────────────────────────────────┘
         ▲                                                    ▲
         │ 托管静态文件 + 本地接口                             │ 页面直连
-        │                                                    │
+        │                                                    │ GET + 回环 Origin
 ┌───────┴──────────────────────────────┐        ┌────────────┴──────────────────┐
-│ apps/daemon  本机 daemon（4517）      │        │ apps/remote  远端服务（4518） │
-│                                      │        │                               │
-│ · 托管 Web UI（apps/web/dist）        │        │ · 账号注册/登录               │
-│ · 全部权威数据（FileStore）           │        │ · 用户设定                    │
-│ · 执行 run（spawn agent CLI）        │        │ · 公共工具包目录              │
-│ · 审核收口 → 判决 → 动作              │        │ · 第三方查询转发              │
-│ · 脚本动作执行（工具包）              │        │ · 记录/统计接收               │
-│ · SSE 实时流                          │        │ · 插件系统                    │
+│ apps/daemon  default profile（4517）  │        │ 同一 daemon 的 remote profile │
+│ · 托管标准 Web UI                    │◀──────▶│ （4518，数据/工作区/技能隔离） │
+│ · 本机权威数据与任务执行              │  安装  │ · 复用标准 Web UI             │
+│ · 接收下载包并再次校验                │        │ · 只读导出技能与用户智能体     │
 └───────┬──────────────────────────────┘        └───────────────────────────────┘
         │ spawn（以启动 daemon 的 OS 用户身份）
         ▼
@@ -65,10 +63,10 @@
 
 | 部件 | 拥有什么 | 不做什么 |
 |---|---|---|
-| **daemon** | 全部权威数据、run 执行、审核收口、动作执行、审计 | 不向远端服务发请求（唯一例外：从 GitHub/本地路径装 skill 时自己下载，见 §9.3） |
-| **页面（web）** | 视图与交互；**代 daemon 与远端通信** | 不持有权威状态；不能单独跑（`dev:web` 只是把 `/api` 代理到 daemon） |
-| **远端（remote）** | 账号、设定、公共工具包目录、**推荐技能目录**（只读一个目录，见 §11.3）、**管理页**（`apps/remote/web`，只读 + 重新同步按钮）、第三方查询转发、记录统计 | 不存**使用者的**任何 payload（prompt / 报告 / 日志只上报摘要）；**不抓取技能**（不碰 `api.github.com`、没有一行抓取代码）；不经手安装；权威记录不在它那里。⚠️ 公共技能目录里的**第三方内容**是它唯一会存的第三方文件——那是"目录"这件事的代价，所以内容落在一个目录里、不进代码仓库，清单里只有 URL 与自写说明（D50） |
-| **共用 UI**（`packages/ui/`） | 设计令牌 + 基础组件样式（`src/styles/app.css`）+ 主题判定（`src/theme.ts`） | 不含任何页面与数据逻辑：daemon 界面与远端管理页都 import 它，"风格相似"靠这个而不是靠各抄一份 |
+| **daemon** | 全部权威数据、run 执行、审核收口、动作执行、审计；`remote` 频道还提供只读下载目录 | 不向远端服务发请求（唯一例外：从 GitHub/本地路径装技能时自己下载，见 §9.3） |
+| **页面（web）** | 视图与交互；按用户操作从另一 AgentDeck 的下载目录取包，再交给本机 daemon 安装 | 不持有权威状态；不能单独跑（`dev:web` 只是把 `/api` 代理到 daemon） |
+| **`remote` 频道** | 同一个 daemon 的独立 profile：隔离目录与 4518 端口，复用标准 UI；只读导出已安装技能和用户智能体 | 不保存账号或同步记录；不导出会话、记忆、环境变量、工作目录、密钥、runtime/model 配置；不经手安装 |
+| **界面组件**（`packages/ui/`） | 设计令牌 + 基础组件样式（`src/styles/app.css`）+ 主题判定（`src/theme.ts`） | 不含任何页面与数据逻辑：标准 daemon UI 与 `remote` 频道共用这一份样式基础 |
 | **同步工具**（`tools/skill-catalog-sync/`） | 读推荐清单、联网抓 GitHub、校验、**原子替换**目录 | 不是服务、不监听端口、不知道谁是使用者；与远端服务**只有目录这一条约定**，没有代码依赖（2026-10 A 案，见 §11.3） |
 | **CLI / MCP** | 无状态客户端 | 不提供"提交任意 run"（那等于开放代码执行入口，见 §7.4） |
 
@@ -77,11 +75,11 @@
 | 项 | 默认值 | 定义处 |
 |---|---|---|
 | daemon 端口 | **4517** | `apps/daemon/src/cli.ts` 的 `DEFAULT_PORT` |
-| 远端端口 | **4518** | `apps/remote/src/cli.ts` |
+| `remote` 频道端口 | **4518** | `apps/daemon/src/profile.ts` |
 | Vite 开发端口 | 5173（`/api` 代理到 4517） | `apps/web/vite.config.ts` |
 | 数据目录 | `~/.agentdeck/data` | `apps/daemon/src/cli.ts` 的 `DEFAULT_DATA_DIR` |
 | 工作目录根 | `~/agentdeck-workspace` | `apps/daemon/src/workdir.ts` 的 `defaultWorkRoot()` |
-| 远端数据目录 | `~/.agentdeck/remote` | `apps/remote/src/cli.ts` |
+| `remote` 频道目录 | `~/.agentdeck/remote` | `apps/daemon/src/profile.ts` |
 
 端口是**固定**的：被占用时 daemon **大声失败**，不静默换端口——随机端口意味着"重启后
 地址变了"，而地址会被写进书签与配置里，漂移比端口冲突更难排查。
@@ -122,7 +120,6 @@ agentdeck/
 │   ├── daemon/       本机服务：Web UI 托管 + 全部本地接口 + 调度与执行（执行 / 聊天 /
 │   │                 编排的每个节点 / 定时任务，全部同构；D333 之后没有"沉淀起草"这一类）
 │   ├── web/          Web UI（Svelte 5 + Vite 6）——产物是纯静态文件
-│   ├── remote/       远端服务（账号 / 设定 / 公共**技能**目录 / 统计；不存使用者 payload）
 │   ├── cli/          命令行客户端（daemon 的客户端，见 `../reference/cli.md`）
 │   └── mcp/          对外 MCP server（stdio，5 个只读工具）
 ├── packages/
@@ -138,13 +135,12 @@ agentdeck/
 │   ├── orchestration/ 编排：用代码把多次 run 串起来（模板 / 步骤 / 内建智能体）
 │   ├── skill-source/ 装技能的唯一出网边界：https + GitHub 主机白名单 + 每跳重校验
 │   └── i18n/         界面词表（中/英）+ 机器值的标签映射
-├── packages/ui/      两个前端共用的设计系统（令牌 + 基础组件样式 + 主题判定）
+├── packages/ui/      daemon 界面与 `remote` 频道共用的设计系统（令牌 + 基础组件样式 + 主题判定）
 ├── docs/             文档（本文在其中）
 ├── tools/            独立工具（不属于任何 app 的运行时）
 │   ├── layout-probe/    界面布局探针（真浏览器量布局）
-│   ├── skill-catalog-sync/ 推荐技能目录的同步工具（抓 GitHub 写目录，远端服务只读它）
+│   ├── skill-catalog-sync/ 推荐技能目录的同步工具（抓 GitHub 写目录）
 │   ├── ui-demo/         文档里内嵌 `app.css` 的同步工具（`tests/ui-style.test.ts` 逐字盯着）
-│   └── remote-ui-probe/    远端管理页的界面探针（真浏览器量布局并断言）
 ├── tests/            仓库级自动检查（如"测试里不许出现 tmpdir()"）
 └── ref/              上游行为分析材料（参考输入，**不是本项目文档**）
 ```
@@ -157,7 +153,7 @@ protocol  ←  domain  ←  store-file / store-sqlite
     └──────────┴────  agent-core  ←  agent-claude / agent-generic / agent-codex
                             ↑
                       apps/daemon ──▶ apps/web(静态产物)
-                      apps/remote / apps/cli / apps/mcp
+                      apps/cli / apps/mcp
 ```
 
 已核验的事实：
@@ -1303,7 +1299,7 @@ my-tool/
 |---|---|---|
 | 本地目录路径 | **daemon** | 页面读不到本地目录，所以这条路必须由 daemon 走 |
 | GitHub 链接 | **daemon** | 见下 |
-| 远端公共目录 | 页面 | 远端只列内容、**不经手安装**，装由本机做并再校验一遍 |
+| 另一实例的远端目录 | 页面 | `remote` 频道只读导出内容、**不经手安装**；本机 daemon 安装时再次校验路径、文件数与大小 |
 
 ⚠️ 技能页列表下方那一段「本机目录里的技能」（扫 `~/.claude` / `~/.codex` / `~/.agents` 那三个目录，
 D426 之前是安装面板里的一个页签）**不是第四种来源**：
@@ -1325,11 +1321,13 @@ D426 之前是安装面板里的一个页签）**不是第四种来源**：
 并把那个目录里实际有什么列出来。大小写不对（`skill.md`）会单独提醒：
 macOS 上能碰巧读到，Linux 上不行。
 
-### 9.4 加一个远端插件
+### 9.4 修改远端下载目录
 
-`apps/remote/src/plugins.ts` + `plugin-store.ts` + `loader.ts`：插件声明
-`PluginCapability`（`login` / `third-party`），可被逐账号启停
-（`POST /api/plugins/{name}/enable|disable`）。
+目录生成在 `apps/daemon/src/remote-directory.ts`，HTTP 边界在
+`apps/daemon/src/server.ts`。只有 `profile === 'remote'` 才开放
+`/api/remote-directory*`；只接受回环页面的 Origin，非回环请求返回 403。
+目录只导出已安装技能与用户智能体，不打包会话、记忆、环境变量、工作目录、
+密钥、runtime/model 配置或本地来源路径。
 
 ---
 
@@ -1436,9 +1434,25 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 
 ---
 
-## 11. 远端服务
+## 11. `remote` 下载目录
 
-`apps/remote/src/server.ts`（771 行），默认端口 4518。
+独立 `apps/remote` 已删除。`pnpm run remote` 现在启动同一个 daemon 的
+`--profile remote`，端口 4518，数据、工作区、技能与设置目录全部隔离；它复用标准
+Web UI，并在「安装 → 远端目录」提供只读下载。接口只有：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/remote-directory` | 已安装技能与用户智能体的摘要清单 |
+| GET | `/api/remote-directory/skills/<name>` | 一个技能的完整可搬运内容包 |
+| GET | `/api/remote-directory/agents/<name>` | 一个用户智能体的指令、私有技能与 subagent |
+
+只有 `profile === 'remote'` 才开放这些路由；非回环 Origin 返回 403，响应禁止缓存。
+缓存中不导出会话、记忆、环境变量、工作目录、密钥、runtime/model 配置或本地来源路径。
+安装端仍把 payload 当外部输入，统一重验包内路径、文件数、单文件大小与总量。
+
+### 11.1 已淘汰的独立 remote 设计（仅作历史）
+
+以下记录描述已经删除的独立进程、账号、同步和管理页，不再是当前实现或操作指引。`apps/remote/src/server.ts`（771 行），默认端口 4518。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -1450,7 +1464,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | POST | `/api/catalog/skills/sync` | 触发一次同步：把独立工具当**子进程**跑（服务不 import 抓取代码）；**单飞**（跑着再点回 409）；**非回环 Origin 一律 403**（浏览器对简单请求不做预检，光靠 CORS 拦不住）。202 = 已开始 |
 | POST | `/api/catalog/skills/local` | **手动装一条技能**进远端目录的**本地层**（`<dataDir>/catalog-skills-local`，D52）：复用与 daemon 同一份取包规则（只允许 GitHub、必须有 `SKILL.md`）；**撞名一律 409**（不覆盖）；**非回环 Origin 403**。201 = 装上了 |
 | DELETE | `/api/catalog/skills/local/<名字>` | **卸载**（只对本地层）：同步来的那条会 **409 拒绝**并把替代路径写清楚（改清单 → 重新同步）；不在本地层 ⇒ 404 |
-| GET | 其它路径 | **管理页静态文件**（`apps/remote/web/dist`，D51）：未知路径回 `index.html`（hash 路由兜底）；`resolve` 之后必须仍在页面目录内（穿越不出去，有测试）；产物没构建时回一句"先跑 `pnpm run build:remote-web`"而不是 404 |
+| GET | 其它路径 | `remote` 频道复用标准 daemon Web UI；独立远端管理页已删除，不再构建 |
 | GET | `/api/me` | 账号 + 插件清单（⚠️ 2026-10 起**界面上没有展示它的地方**了，见 D56；接口本身仍然如实——FR-PLUGIN-10） |
 | GET/PUT | `/api/settings` | 用户设定（含 `reportingEnabled`） |
 | GET | ~~`/api/pending`~~ | ⚠️ 2026-11（D125）：报告摄取退场，这个口子删了——页面不再从远端拉"待处理项" |
@@ -1459,7 +1473,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | GET | `/api/stats` | 统计 |
 | POST | `/api/plugins/{name}/enable` 与 `.../disable` | 插件启停 |
 
-### 11.1 数据归属：同步**不经过 daemon**
+#### 旧设计：数据归属与同步
 
 ```
 远端 → 页面 → 本机 daemon     取回待处理项，投给 daemon 走审核流程
@@ -1473,7 +1487,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 关闭上报 = **设置页「上报给远端」选「关」**（写远端设定 `reportingEnabled: false`；这个入口 2026-10 随 D56 撤掉、2026-11 由 D306 装回），关闭后本机功能**完整可用**；
 远端整体不可达时同样如此。
 
-### 11.2 存储与安全
+#### 旧设计：存储与安全
 
 | 文件 | 内容 | 说明 |
 |---|---|---|
@@ -1500,7 +1514,7 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 - ⚠️ 当前有**几个端点没有 Web 消费者**：`/api/third-party/query`、`/api/stats`、
   `/api/plugins/{name}/secrets`。它们是给别的客户端预留的接口面。
 
-### 11.3 公共目录与插件
+#### 旧设计：公共目录与插件
 
 - **工具包**目录落在 `apps/remote/catalog/tools/<slug>/`（`tool.json` + `TOOL.md` + `scripts/`），
   由 `catalog.ts` 读取。四个示例包：`hello-tool`（最简形）、`example-notify`（枚举 + 布尔 +
@@ -1632,10 +1646,10 @@ daemon 的静态服务**不做 SPA 回退**，`/tasks` 这样的路径会真的 
 | **语音口述（离线 ASR）**（D419 换代之后） | `apps/daemon/src/voice/`：落点 `paths.ts`；**两个模型包**（下载/解包/锁定比字节数与词表哈希）`models.ts`；**引擎端口 + sherpa-onx 实现**（流式 480ms 出预览、离线逐句定稿，懒加载）`transcriber.ts`；采集 `capture.ts`（decibri + Silero VAD，16 kHz Int16 帧）；会话状态机 `session.ts`（预览 + 逐句定稿 + 单句 15 s 上限 + 空闲 8 s 收工）；排版与句间拼接 `text.ts`（**不改词**，只动空格与全半角）；**稿面整理** `normalize/`（D422：`numerals.ts` 中文数字解析器 + `index.ts` 规则注册表 `RULES`，把 `百分之四十五`→`45%`、`Q 四`→`Q4`、`二十五亿美元`→`25亿美元`、`A I`→`AI`；**只动形态不改词**，收尾时整段一遍，契约见文件头与手册 §7.1）；选项 `settings.ts`（~~`vocab.ts` 替换表~~ 整层退场：2026-12 使用者"替换没用"，理由见 voice-dictation §7）；能力探测 `capability.ts`（四环归因、不弹权限窗）；装配 `service.ts`。界面 `apps/web/src/components/{VoiceButton,ChatSettings}.svelte` + 直播预览接线 `apps/web/src/views/Chat.svelte`。**手册** `docs/reference/voice-dictation.md` |
 | 界面视图 / 组件 | `apps/web/src/views/` / `components/` |
 | 界面文案（中/英） | `packages/i18n/src/web/` |
-| 远端接口 / 插件 | `apps/remote/src/server.ts` / `plugins.ts` |
+| `remote` 下载目录 | `apps/daemon/src/remote-directory.ts` / `apps/daemon/src/server.ts`（只有 `remote` profile 开放；回环 Origin；禁止缓存） |
 | 命令行 / MCP 工具集 | `apps/cli/src/commands.ts`（命令表）与 `apps/cli/src/args.ts`（帮助文本 / 参数解析 / 退出码在 `main.ts`）/ `apps/mcp/src/server.ts`（`TOOLS`）；**手册** `docs/reference/cli.md`（命令表、走哪个接口、退出码怎么分支、为什么它不许提交任意 run），与代码的一致性由 `apps/cli/src/cli.test.ts` + `tests/doc-cli-commands.test.ts` 钉着 |
-| **安全边界是哪几条、哪些不是** | 防线落点：`apps/daemon/src/server.ts`（回环绑定 / `isAllowedHost` / `MAX_BODY_BYTES`）、`apps/daemon/src/workdir-files.ts`（`WORK_FILE_HEADERS` 的 CSP 与 FileViewer 可读路径）、`apps/daemon/src/fs-scope.ts`（写入仍按真实路径夹在 scope 内）、`apps/web/src/lib/markdown.ts`、`packages/domain/src/audit/record.ts`（`redactArgv`）、`apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}`、`packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`）、`apps/remote/src/server.ts`（CORS / 403 / 先认证再判路由）；**手册** `docs/reference/security.md`（13 条防线 + 7 条不是防线 + 风险披露），四条事实由 `tests/doc-security.test.ts` 钉着 |
-| **怎么起 / 怎么常驻 / 起不来查哪** | 参数面 `apps/daemon/src/cli.ts`（`CLI_OPTIONS` / `HELP` / `DEFAULT_PORT`）与 `apps/remote/src/cli.ts`；自检 `apps/daemon/src/environment.ts`；日志 `apps/daemon/src/daemon-log.ts`；缺省目录 `apps/daemon/src/workdir.ts`；**手册** `docs/reference/deployment.md`（端口、17 个旗标、五个目录删了会怎样、systemd / launchd、故障速查），与代码的一致性由 `tests/doc-deployment.test.ts` 钉着 |
+| **安全边界是哪几条、哪些不是** | 防线落点：`apps/daemon/src/server.ts`（回环绑定 / `isAllowedHost` / `MAX_BODY_BYTES` / 远端目录回环 Origin 与 403）、`apps/daemon/src/workdir-files.ts`（`WORK_FILE_HEADERS` 的 CSP 与 FileViewer 可读路径）、`apps/daemon/src/fs-scope.ts`（写入仍按真实路径夹在 scope 内）、`apps/web/src/lib/markdown.ts`、`packages/domain/src/audit/record.ts`（`redactArgv`）、`apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}`、`packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS` 与 payload 包边界）；**手册** `docs/reference/security.md`（防线 + 不是防线 + 风险披露），关键事实由 `tests/doc-security.test.ts` 钉着 |
+| **怎么起 / 怎么常驻 / 起不来查哪** | 参数面 `apps/daemon/src/cli.ts`（`CLI_OPTIONS` / `HELP` / `DEFAULT_PORT`）；频道目录与端口由 `apps/daemon/src/profile.ts` 决定；自检 `apps/daemon/src/environment.ts`；日志 `apps/daemon/src/daemon-log.ts`；缺省目录 `apps/daemon/src/workdir.ts`；**手册** `docs/reference/deployment.md`（端口、参数、目录、systemd / launchd、故障速查），与代码的一致性由 `tests/doc-deployment.test.ts` 钉着 |
 
 ### 13.1 谁钉住了什么（改之前先跑这些）
 

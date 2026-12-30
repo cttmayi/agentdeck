@@ -23,7 +23,6 @@ export const settingsText = {
   'settings.navAppearance': { zh: '外观与布局', en: 'Appearance & layout' },
   'settings.navRuntime': { zh: '运行', en: 'Runtime' },
   'settings.navData': { zh: '数据与存储', en: 'Data & storage' },
-  'settings.navAccount': { zh: '账号与同步', en: 'Account & sync' },
   // ⚠️ 侧栏减半纪律：辅助文字 4–6 个字、一行放得下。
   'settings.navHint': { zh: '主题 · 语言', en: 'Theme · language' },
   /*
@@ -294,80 +293,19 @@ export const settingsText = {
   },
 
   // ── 远端能力 ──
-  'settings.remoteSection': { zh: '远端能力', en: 'Remote capabilities' },
-  'settings.connected': { zh: '已连接 {url}', en: 'Connected to {url}' },
-  'settings.remoteProcessBefore': { zh: '远端服务是', en: 'The remote service is ' },
-  'settings.remoteProcessStrong': { zh: '另一个进程', en: 'a separate process' },
-  'settings.remoteProcessAfter': {
-    zh: '，由这个页面直接连它。本机服务自己不向远端发任何请求——所以远端关掉了，本机照样能用。',
-    en: ', which this page talks to directly. The local service never sends requests to the remote itself — turn the remote off and everything local still works.',
+  'settings.remoteSection': { zh: '远端目录', en: 'Remote directory' },
+  'settings.remoteDirectoryHint': {
+    zh: '连接另一个 AgentDeck 的 4518 端口，在安装页下载它已安装的技能和用户智能体。',
+    en: 'Connect to another AgentDeck instance on port 4518 to download its installed skills and user agents from the Install page.',
   },
-  'settings.email': { zh: '邮箱', en: 'Email' },
-  'settings.password': { zh: '口令（至少 8 位）', en: 'Password (at least 8 characters)' },
-  'settings.signIn': { zh: '登录', en: 'Sign in' },
-  'settings.register': { zh: '注册', en: 'Register' },
+  'settings.connected': { zh: '已连接 {url}', en: 'Connected to {url}' },
+  'settings.openRemoteCatalog': { zh: '打开远端目录', en: 'Open remote catalog' },
   'settings.remoteUrl': { zh: '远端地址', en: 'Remote URL' },
   'settings.saveUrl': { zh: '保存地址并重连', en: 'Save URL and reconnect' },
-  'settings.signedInAs': { zh: '已登录：', en: 'Signed in: ' },
-  'settings.signOut': { zh: '退出登录', en: 'Sign out' },
-
-
-
   /** 模版还没从服务端读回来时，提交按钮为什么点不动。 */
   'settings.kitNotLoaded': { zh: '模版还没读回来，稍等一下', en: 'The template has not loaded yet — one moment' },
 
-  'settings.syncHeading': { zh: '同步状态', en: 'Sync status' },
-  'settings.syncReported': { zh: '已上报 {count}', en: 'Reported {count}' },
-  'settings.syncQueued': { zh: '· 暂存 {count} 条待补交', en: '· {count} queued for resubmission' },
-  /*
-   * ⚠️ 2026-11（D125）：`settings.syncFetched`（"取回 N 条待处理项"）随报告摄取的
-   *   拉取半段一起删——同步现在只有一个方向（往外上报）。
-   */
-  'settings.syncReportingOff': { zh: '· 上报已关闭', en: '· reporting is off' },
-  'settings.reportingStrong1': { zh: '上报范围与证据边界', en: 'Reporting scope and evidence boundary' },
-  'settings.reportingAfter1': { zh: '：页面定期把', en: ': the page periodically sends ' },
-  'settings.reportingStrong2': { zh: '摘要', en: 'summaries' },
-  'settings.reportingMid1': {
-    zh: '送到你配置的远端服务——执行的用量与状态、任务的状态变更。',
-    en: ' to the remote service you configured — run usage and status, and task status changes.',
-  },
-  'settings.reportingStrong3': { zh: '不包含', en: 'It does not include' },
-  /** ⚠️ 原文是 `prompt 正文`（2026-09 改写成使用者的话：交给模型的那段东西）。 */
-  'settings.reportingMid2': {
-    zh: ' 交给模型的指令原文、代码、报告原文。远端那份副本',
-    en: ' the instructions sent to the model, code or report text. The remote copy ',
-  },
-  'settings.reportingStrong4': { zh: '不具证据效力', en: 'has no evidential force' },
-  /** ⚠️ 原文结尾是 `本机 daemon 里`——"daemon" 是产品内部的名字，界面上一律说「本机」。 */
-  'settings.reportingMid3': {
-    zh: '，权威记录在这台机器上。',
-    en: '; the authoritative record is on this machine.',
-  },
-  /*
-   * ★ 2026-11（D306）：下面这三条是**关掉上报的入口**（`Settings.svelte` 里那个两档选择器）。
-   *
-   * 这一段文案换过三次写法，每次都跟着"入口在哪"变（教训：**一句话里写着"去哪儿改"，
-   * 那个地方就必须真的存在**）：2026-09 把配置键当句子用（「上报可以用 reportingEnabled: false
-   * 关闭」）——对读界面的人那不是"一个我能点的地方"，是个键名；2026-10 演变成「去接口
-   * PUT /api/settings，界面上暂无入口」——诚实，但**等于承认无路可走**；2026-11 开关装回了
-   * 界面，所以原来那条 `reportingBefore2`（"怎么关"）**整条删除**，不再用文字指路。
-   */
-  'settings.reportingHeading': { zh: '上报给远端', en: 'Report to the remote' },
-  'settings.reportingOn': { zh: '开', en: 'On' },
-  'settings.reportingOff': { zh: '关', en: 'Off' },
-  /**
-   * ⚠️ 这一句原本接着 `reportingBefore2` 往下写（开头带一个分号）。那条删掉之后它单独成句。
-   */
-  'settings.reportingAfter2': {
-    zh: '关掉之后本机功能完整可用。远端不可达时记录会',
-    en: 'With it off, everything local still works. When the remote is unreachable, records are ',
-  },
-  'settings.reportingStrong5': { zh: '本地暂存、恢复后补交', en: 'queued locally and resubmitted once it is back' },
-  'settings.reportingEnd': { zh: '。', en: '.' },
-
   // ── 命令式文案：toast / 就地状态（事件回调里用 `tx`）──
-  'settings.registeredAndSignedIn': { zh: '已注册并登录', en: 'Registered and signed in' },
-  'settings.signedIn': { zh: '已登录', en: 'Signed in' },
 
   // ── 通知抽屉（`InboxDrawer.svelte`）──
   'inbox.title': { zh: '通知', en: 'Inbox' },

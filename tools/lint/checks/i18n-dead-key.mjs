@@ -16,7 +16,7 @@
  *
  * 口径（只报"**没有任何引用**"，不敢报"用得少"）：
  *
- *   · 使用语料 = `apps/web/src`、`apps/remote/web/src`、`packages/ui/src` 的 `.ts` / `.svelte`；
+ *   · 使用语料 = `apps/web/src`、`packages/ui/src` 的 `.ts` / `.svelte`；
  *   · ① 字面引用：语料里出现 `'键名'`（含 `t('…')` / `$t('…')` / `labelId: '…'` 各种写法）；
  *   · ② **动态拼接也算在用**：仓库里有 `$t(\`tpl.settings.hint.${block}.before\`)`、
  *     `` `term.runStatus.${status}` `` 这种写法——所以只要键的某个**前缀**在语料里以
@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const TABLE_DIR = 'packages/i18n/src/web'
-const USE_ROOTS = ['apps/web/src', 'apps/remote/web/src', 'packages/ui/src']
+const USE_ROOTS = ['apps/web/src', 'packages/ui/src']
 
 function filesUnder(dir, exts, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

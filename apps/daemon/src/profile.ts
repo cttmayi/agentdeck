@@ -41,6 +41,7 @@ export interface ProfilePaths {
   skillsRoot: string
   skillsMineRoot: string
   asrRoot: string
+  settingsPath: string
   port: number
 }
 
@@ -57,6 +58,7 @@ export const DEFAULT_PROFILE = 'default'
  */
 export const PROFILE_PORTS: Readonly<Record<string, number>> = {
   default: 4517,
+  remote: 4518,
   dev: 4519,
 }
 
@@ -93,6 +95,7 @@ export function profilePaths(profile: string, home = homedir()): ProfilePaths {
       skillsRoot: join(home, '.agentdeck', 'skills'),
       skillsMineRoot: join(home, '.agentdeck', 'skills-mine'),
       asrRoot: join(home, '.agentdeck', 'asr'),
+      settingsPath: join(home, '.agentdeck', 'settings.json'),
       port,
     }
   }
@@ -105,6 +108,10 @@ export function profilePaths(profile: string, home = homedir()): ProfilePaths {
     skillsRoot: join(base, 'skills'),
     skillsMineRoot: join(base, 'skills-mine'),
     asrRoot: join(base, 'asr'),
+    settingsPath:
+      profile === 'remote'
+        ? join(base, 'settings.json')
+        : join(home, '.agentdeck', 'settings.json'),
     port,
   }
 }

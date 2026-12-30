@@ -34,16 +34,8 @@ export const errorsText = {
     en: ' (reason: {reason})',
   },
   'err.remoteUnreachable': {
-    zh: '连不上远端服务（{base}）。请确认它已经启动：pnpm run remote',
-    en: 'Cannot reach the remote service ({base}). Please make sure it is running: pnpm run remote',
-  },
-  'err.sessionExpired': {
-    zh: '登录已失效，请重新登录',
-    en: 'Your sign-in has expired. Please sign in again.',
-  },
-  'err.reportFailed': {
-    zh: '上报失败（已本地暂存 {count} 条，下轮补交）：{reason}',
-    en: 'Reporting failed ({count} record(s) buffered locally, will retry next round): {reason}',
+    zh: '连不上另一台 AgentDeck 的远端目录（{base}）。请确认对方已用 pnpm run remote 启动，并检查地址',
+    en: 'Cannot reach the remote directory on the other AgentDeck instance ({base}). Make sure it is running with pnpm run remote and check the address',
   },
   /*
    * ⚠️ 2026-11（D125）：`err.fetchPendingFailed` 随报告摄取的拉取半段一起删。

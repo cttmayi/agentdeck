@@ -14,8 +14,8 @@
 # ⚠️ 不要给单个测试加 `skip: process.platform === 'win32'`：那等于把"Windows 上行为
 #    不同"变成"Windows 上不检查"，而这类差异**只会越来越多、不会自己消失**。
 #
-# 完整历史探针（probe:layout / probe:remote）依赖会漂移的夹具，不放进 PR 与发布门禁；
-# 它们由 probes.yml 每天定时运行，本文件只保留稳定的核心浏览器冒烟。
+# 完整历史探针（probe:layout）依赖会漂移的夹具，不放进 PR 与发布门禁；
+# 它由 probes.yml 每天定时运行，本文件只保留稳定的核心浏览器冒烟。
 
 name: check
 
@@ -118,10 +118,7 @@ jobs:
             .cache/browser-core-probe/report.json
             .cache/browser-core-probe/daemon.dom.html
             .cache/browser-core-probe/daemon.chrome.err
-            .cache/browser-core-probe/remote.dom.html
-            .cache/browser-core-probe/remote.chrome.err
             .cache/browser-core-probe/daemon.log
-            .cache/browser-core-probe/remote.log
           if-no-files-found: ignore
           retention-days: 7
 

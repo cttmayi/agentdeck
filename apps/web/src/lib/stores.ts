@@ -27,7 +27,6 @@ import {
   type TaskWorkbenchItem,
   type TaskWorkbenchResponse,
 } from './api.ts'
-import type { SyncStatus } from './sync.ts'
 import { setLocaleFromIdentity } from './i18n.ts'
 import { resolveEffectiveDefaultAgentId } from './default-agent.ts'
 // ★ 2026-12：斜杠命令清单的条目形状（纯逻辑在 `lib/slash.ts`，这里只搬数据）
@@ -211,8 +210,6 @@ export const inbox = writable<InboxItem[]>([])
 /** 数据加载状态：用来区分"还没有数据"与"还在加载"——两者都显示空白是错的。 */
 export const loading = writable<Record<string, boolean>>({})
 export const loadError = writable<Record<string, string>>({})
-
-export const syncStatus = writable<SyncStatus | null>(null)
 
 /**
  * 第一句话模版的变量表与默认模版（D32）。
@@ -984,9 +981,4 @@ export async function deleteExclusiveSkill(agentId: string, name: string): Promi
   await api(`/api/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
-}
-
-/** 当前数据快照，供同步循环收集摘要用。 */
-export function snapshot(): { issues: Issue[]; runs: RunSummary[] } {
-  return { issues: get(issues), runs: get(runs) }
 }

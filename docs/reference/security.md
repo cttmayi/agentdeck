@@ -32,7 +32,7 @@
 | 10 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
 | 11 | **可选执行权限档位 `--sandbox workspace-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
 | 12 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
-| 13 | **远端侧**：必须 HTTPS、登录用 token、**CORS 收窄到回环来源**（解析后的 hostname 全等，防 `127.0.0.1.evil.com`）、**先认证再判路由**（未登录访问未知端点 401 而非 404）、非回环来源触发同步与改目录一律 **403** | 跨源调用远端、端点探测 | 远端服务方本身（见 §4 的信任边界） | `apps/remote/src/server.ts` |
+| 13 | **远端下载目录**：只有 daemon 的 `remote` profile 开放；只接受 GET 与回环 HTTP Origin，非回环来源返回 **403**，响应带 `no-store` | 其他网页跨源读取或修改本机下载目录 | 本机进程（它本来就能直接连回环接口）；CORS 不是鉴权 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts`；`apps/daemon/src/remote-directory-api.test.ts` |
 
 ---
 
@@ -62,28 +62,26 @@
 - **不做凭据代理**：agent 能读到 `~/.ssh`、`~/.aws`、`git` 配置里的东西，也能用你在
   `gh` / `git` 里的登录态去推送。这是"当作你自己"的直接后果。
 
-**数据流向**（三处出网，各自不同）
+**数据流向**（三处边界，各自不同）
 
 1. **agent 的模型调用**：你交给它的内容会离开本机。"**代码不出本机**"这条只对**工作目录**成立
    ——agent 读到的、写进回复的内容，**会回到远端模型**。
-2. **daemon 自己**：只在"从本地路径 / GitHub 链接装技能"时出网（见 §2 第 13 条）。
-   它**不向 agentdeck 远端服务发任何请求**。
-3. **页面**：同时连着本机 daemon 与远端服务（跨源）。上报的只有**摘要**（用量、状态变更），
-   **不含** prompt 正文、代码、报告原文。**关闭入口在界面上**：设置页 →「远端能力」→ 登录后
-   那行「上报给远端」选「关」（写远端账号设定 `reportingEnabled: false`；D306 装回来的，
-   在此之前只有 `PUT /api/settings` 一条路）。关闭后本机功能完整可用。
+2. **daemon 自己**：只在从 GitHub 安装技能或下载模型/清单时出网；下载边界见
+   `packages/skill-source/src/skill-source.ts`。它**不向账号、统计或同步服务上报数据**。
+3. **`remote` 频道**：它不主动出网，只在 4518 上用标准 UI 和下载接口提供内容。下载包只含
+   已安装技能与用户智能体；不包含会话、记忆、环境变量、工作目录、密钥或 runtime/model 配置。
+   SKILL 文件与智能体指令会按原文导出，平台**不做密钥扫描**，所以用户自己写进正文的秘密仍会
+   随之导出；启动前应检查内容。
 
-另有两处与本进程无关的出网：**同步工具** `pnpm run sync-skills` 抓 GitHub；
-**远端服务**转发第三方查询。
+**下载包的信任边界**
 
-**远端记录的信任边界**
-
-| | 权威性 | 能怎么用 |
+| 对象 | 权威性 | 能怎么用 |
 |---|---|---|
-| **本地审计链** | ✅ 权威 | 合规证据、可追溯 |
-| **远端记录副本** | 来源可鉴权的**副本**（HTTPS + 账号 + token，传输途中不可篡改） | 查看历史、统计、跨机器同步 |
+| **本机 daemon 的存储与审计** | ✅ 权威 | 运行、审计与恢复的依据 |
+| **`remote` 下载包** | **传输内容，不是可信代码** | 安装端会重验包内路径、文件数、大小与结构，但不会证明脚本或指令安全 |
 
-但**内容完整性取决于远端服务方**——管理员可以改数据。所以**合规级证据以本地为准**。
+下载目录提供的是用户主动选择的可搬运内容。技能中的脚本可执行文件、智能体指令和 subagent
+定义会改变安装后智能体的行为；接收方应只从自己信任的 AgentDeck 实例下载。
 
 **一旦暴露到回环之外，这些就是远程代码执行**
 
@@ -103,7 +101,7 @@
 
 **三个问题**（按顺序问，任一答不上就别写"安全"两个字）：
 
-1. **这条数据从哪来、到哪去？** 只在本机 / 上报摘要 / 直接出网——三选一，出网的那条要能说清
+1. **这条数据从哪来、到哪去？** 只在本机 / 用户触发的直接下载 / 暴露给另一个本机页面——三选一，后两条要能说清
    主机白名单与大小上限。
 2. **这个入口能不能从回环以外够到？能不能被 agent 自己调（MCP / CLI）？**
    回环内 = 与"本机进程本来就能做"同一档；**进了 MCP 或 CLI** = agent 会自己调，权限边界换了，
@@ -129,8 +127,9 @@
 - **daemon 无鉴权**：本机信任模型（§3 第一行）。
 - **codex runtime 没有任务隔离 hook**：那套 `PreToolUse` 是 claude 的概念。
 - **审计不记 skill 内容指纹**：只能确认"用了哪个标识与来源的 skill"，**不能证明其内容**。
-- **远端副本不具证据效力**（§4）。
-- ~~**`reportingEnabled` 的关闭入口界面上没有**~~（2026-10 撤掉了 D56；**2026-11（D306）装回界面**，所以这一条不再是开口）。
+- **`remote` 下载目录无账号或 token**：它沿用本机信任模型；回环 Origin 检查只限制浏览器跨源，
+  不挡本机进程。目录只应在需要取包的机器上启动，并在用完后停止。
+- **下载包不做秘密扫描**：用户写入 SKILL.md、指令或支持文件的内容会按原文导出。
 
 ---
 
@@ -158,7 +157,7 @@
 | 任务隔离 hook | `apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}` | `apps/daemon/src/run-hooks/*.test.ts` |
 | 允许/不允许的出网主机 | `packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`） | `packages/skill-source/src/*.test.ts` |
 | CLI / MCP 不开放执行入口 | `apps/cli/src/commands.ts`、`apps/mcp/src/server.ts` | `apps/cli/src/cli.test.ts`、`apps/mcp/src/server.test.ts` |
-| 远端来源与 403 | `apps/remote/src/server.ts` | `apps/remote/src/server.test.ts` |
+| `remote` 下载目录与 403 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts` | `apps/daemon/src/remote-directory-api.test.ts`、`apps/daemon/src/remote-directory.test.ts` |
 | 这份文档本身 | — | `tests/doc-security.test.ts`：路径都在、CSP 字面量、"如实披露"那三句不能少 |
 
 **哪些没被机器钉住**（诚实清单）：本文的**风险披露口径**是判断，不是判据；"§3 那七条不是防线"

@@ -44,7 +44,7 @@
 | 技能（安装的） | `~/.agentdeck/skills` | 每个技能的 `SKILL.md` + 支持文件 | 使用者会想打开看、想改 |
 | 技能（提炼的） | `~/.agentdeck/skills-mine` | `source: 'mine'` 的技能正文，**同时是一个 git 仓库** | 提炼的和安装的**物理分离**（D80："不应该混在一起"），且要能回退 |
 | 语音 | `~/.agentdeck/asr` | `settings.json`、`models/`、`models.lock.json` | 模型几百 MiB、设置是人会去调的东西，人要看得见（第 277 批；~~`vocab.json`~~ 随替换表整层退场，见 voice-dictation §7） |
-| 远端服务 | `~/.agentdeck/remote` | `remote.json`、`catalog-skills/`、`catalog-skills-local/` | 远端服务的库（账号/设定/公共目录），**不存使用者 payload** |
+| `remote` 频道 | `~/.agentdeck/remote/` | `data/`、`skills/`、`skills-mine/`、`asr/`、`settings.json`；工作区根为 `~/agentdeck-workspace-remote/` | 与 default 完全隔离；下载目录实时从该频道自己的已安装内容生成，不复制另一实例的数据 |
 | 工作目录 | `~/agentdeck-workspace/<类型>-<id>/` | agent 的真实产出 | 刻意**不隐藏**：agent 写的东西要能在 Finder 里直接翻（§12） |
 
 > 核心层的兜底值都在数据目录之内（`<dataDir>/skills`、`<dataDir>/asr`……），

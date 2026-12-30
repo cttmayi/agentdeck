@@ -61,10 +61,6 @@ export const shellText = {
 
   'shell.inbox': { zh: '通知', en: 'Inbox' },
   'shell.settings': { zh: '设置', en: 'Settings' },
-  'shell.signedIn': { zh: '已登录', en: 'Signed in' },
-  'shell.signIn': { zh: '登录', en: 'Sign in' },
-  'shell.signInRemoteDown': { zh: '登录（远端不可用）', en: 'Sign in (remote unavailable)' },
-  'shell.signInHint': { zh: '登录远端以使用目录、待办拉取与上报', en: 'Sign in to use the catalog, todo pull and reporting' },
   /**
    * ── 顶栏里紧跟页名的那排：当前这一页的动作（2026-09 改版）──
    *

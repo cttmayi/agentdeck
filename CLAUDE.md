@@ -24,7 +24,7 @@ pnpm run build:web        # clone 后必做一次：界面是构建产物，daem
 pnpm run daemon           # 本机 daemon（核心，必起）→ http://127.0.0.1:4517
 pnpm run daemon:dev       # 开发频道（D540）：4519 + ~/.agentdeck/dev/** + ~/agentdeck-workspace-dev
                           # 与安装版同时跑时用它——两边的数据/工作区/技能根/端口全分开
-pnpm run remote           # 远端服务（可选）→ http://127.0.0.1:4518（根路径即管理页）
+pnpm run remote           # 远端目录（可选）→ http://127.0.0.1:4518（daemon 的 remote profile）
 pnpm run mcp              # 对外 MCP server（可选，stdio）
 pnpm run cli status       # CLI（可选，daemon 的客户端，daemon 要在跑）
 pnpm run sync-skills      # 推荐技能目录同步工具（可选，跑一次就退出）
@@ -39,7 +39,6 @@ pnpm run dev:web          # 界面开发模式：Vite(5173) 把 /api 代理到 d
 pnpm run probe:core       # PR / 发布门禁：真 Chrome 下的稳定核心界面冒烟
 pnpm run windows:smoke    # PR / 发布门禁：Windows 真 OS 目录列表、监听与 Explorer 冒烟
 pnpm run probe:layout     # daemon 界面完整布局检查（每日定时 / 手动，不进 PR 门禁）
-pnpm run probe:remote     # 远端管理页完整检查（每日定时 / 手动，不进 PR 门禁）
 pnpm run verify:release -- --tarball <tgz> --version <版本>  # 临时安装并启动发布包
 
 pnpm run release patch    # 发一版：改 18 个 package.json 的版本号 + 写 CHANGELOG + 提交 + 打 tag vX.Y.Z（D497）
@@ -79,13 +78,13 @@ GitHub Release 流程**，不是只改本地版本号。`pnpm run release ...` �
 ```
 浏览器（页面由 daemon 托管 ⇒ 同源）
   ├─ 同源 →  http://127.0.0.1:4517/api/*   全部权威数据与操作（daemon）
-  └─ 跨源 →  http://127.0.0.1:4518/api/*   账号/设定/目录/统计（remote）
+  └─ 跨源 →  http://127.0.0.1:4518/api/remote-directory*   从另一台 AgentDeck 下载技能/智能体
 daemon ──spawn──▶ agent CLI（claude / codex / generic），工作目录 ~/agentdeck-workspace/
 apps/cli、apps/mcp 是 daemon 的 HTTP 客户端，不共享生命周期
 ```
 
 - **`apps/daemon`** 是唯一的装配点：认识所有包，其他 app 都不认识 daemon 内部模块。它持有全部权威数据（默认 `store-file`）、调度与执行 run（执行 / 聊天 / 沉淀起草 / 编排 / 定时任务）、SSE 实时流。（⚠️ 2026-11：审核收口与工具包动作已退场，见上面 D122–D129。）
-- **`apps/web`**（Svelte 5 + Vite 6）产物是纯静态文件，**不能单独跑**。**`apps/remote`** 只存账号/设定/公共目录/统计，不存使用者 payload（prompt/报告/日志只上报摘要）。
+- **`apps/web`**（Svelte 5 + Vite 6）产物是纯静态文件，**不能单独跑**。`remote` 是 daemon 的独立频道，复用它和同一套 Web UI；远端下载目录只导出已安装技能与用户智能体的可搬运文件。
 - **CLI / MCP / 页面走同一套 HTTP 接口**，因此权限边界一致：都**不提供"提交任意 run"**——那接受任意 `workDir` 并 spawn 子进程，等于开放代码执行入口。
 
 **依赖方向单向无环**：`protocol ← domain ←（store-* / agent-core ← agent-*）`，apps 在最上层。`protocol` 不依赖任何内部包；`domain` 只依赖 `protocol`，不认识任何存储实现（存储是端口 `packages/domain/src/ports/store.ts`）。`agent-core` 依赖 `protocol` 但**不依赖 `domain`**（脱敏只能有一份：适配器只如实上报命令行，脱敏由调用方用 domain 的 `redactArgv` 做）。

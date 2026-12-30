@@ -354,3 +354,41 @@ describe('★ 智能体实体包安装（本地 path 路）', () => {
     }
   })
 })
+
+describe('★ 智能体实体包安装（远端 payload 路）', () => {
+  test('downloads complete package without saving an unusable local package source', async () => {
+    await withDaemon(async (url, dir) => {
+      const res = await installAgent(url, {
+        source: {
+          kind: 'payload',
+          name: '写作员',
+          files: {
+            'agent.json': '{"name":"写作员"}',
+            'instructions.md': '来自远端目录。',
+            'skills/plan/SKILL.md': '# 计划',
+            'skills/plan/scripts/check.sh': '#!/bin/sh\n',
+          },
+          executable: ['skills/plan/scripts/check.sh'],
+          sourceRef: 'remote:写作员',
+        },
+        name: '写作员',
+      })
+
+      assert.equal(res.status, 201)
+      const agent = res.body['agent'] as Record<string, unknown>
+      assert.equal(agent['name'], '写作员')
+      assert.equal(agent['packageRef'], undefined)
+      assert.equal(
+        await readFile(join(dir, 'agents', '写作员', 'instructions.md'), 'utf8'),
+        '来自远端目录。',
+      )
+      assert.equal(
+        await readFile(
+          join(dir, 'agents', '写作员', 'skills', 'plan', 'scripts', 'check.sh'),
+          'utf8',
+        ),
+        '#!/bin/sh\n',
+      )
+    })
+  })
+})

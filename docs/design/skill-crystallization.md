@@ -1742,7 +1742,7 @@ completed 的 review run 过 §4.3 的门槛（否则「开始沉淀」按不动
     （素材是起草请求时 `collectMaterial` 写的），画一行"0 个文件"就是一格死 UI
   · `crystal.targetStartButton = "开始沉淀"`、`targetPageFits = true`（文档 880 = 视口 880）
 
-另外跑了 `pnpm run probe:remote`：**27 项全绿**（这一轮没动远端管理页，跑它是为了确认没有连带影响）。
+另外跑了 `pnpm run probe:remote`：**27 项全绿**（这一轮没动远端管理页，跑它是为了确认没有连带影响；该独立页面与脚本已删）。
 
 **决策记录**：`docs/srs/requirements.md` §16 加了 **D83**（这一轮的界面重排：四屏的 tab 划分、
 结论条并成一条、步骤条 4 → 3 步，覆盖 D82 那一轮记的 4 步），并把三条口径写清：

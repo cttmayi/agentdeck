@@ -8,14 +8,19 @@
   } from '../lib/stores.ts'
   import { go, showToast } from '../lib/view.ts'
   import { takeFocusIntent } from '../lib/focus-intent.ts'
-  import { setSignInReturn } from '../lib/sign-in-return.ts'
   import { askConfirm } from '../lib/confirm.ts'
-  import { remoteCatalog, remoteError, refreshRemote } from '../lib/remote-store.ts'
-  import { isLoggedIn } from '../lib/remote.ts'
+  import {
+    remoteCatalog,
+    remoteError,
+    remoteLoading,
+    remoteUrlValue,
+    refreshRemote,
+  } from '../lib/remote-store.ts'
+  import { remoteDirectory } from '../lib/remote.ts'
   import { catalogEntryState, agentCatalogEntryState } from '../lib/skill-catalog.ts'
   import { fetchSkillList, type SkillListEntry, type SkillListResult } from '../lib/skill-list.ts'
   import { t, tx } from '../lib/i18n.ts'
-  import { Table, SourceRef } from '@agentdeck/ui/components'
+  import { Table } from '@agentdeck/ui/components'
   import {
     InstallError,
     describeInstallMessages,
@@ -27,7 +32,11 @@
     type InstallResult,
   } from '../lib/skill-install.ts'
   import { ApiError } from '../lib/api.ts'
-  import { checkAgentPackageUpdate, installAgentPackage } from '../lib/agent-install.ts'
+  import {
+    checkAgentPackageUpdate,
+    installAgentPackage,
+    installRemoteAgentPackage,
+  } from '../lib/agent-install.ts'
 
   /**
    * 安装（2026-12，使用者立项）：装技能和智能体的**独立一页**。
@@ -61,7 +70,7 @@
    * 手输来源，推翻此前"智能体先不做手输来源"的暂缓）。清单排第一、默认——
    * 与技能页签同一拍板（"从清单安装"是最常用的一条路，进页就该直接看见它）。
    */
-  let agentTab: 'list' | 'path' = 'list'
+  let agentTab: 'list' | 'path' | 'remote' = 'list'
   let agentSourceInput = ''
   let agentNameInput = ''
   /**
@@ -121,13 +130,13 @@
     agentInstallNote = ''
   }
 
-  function goSignIn(): void {
-    setSignInReturn('install-remote')
-    go('settings')
+  function goSkillPathTab(): void {
+    tab = 'path'
+    resetFeedback()
   }
 
-  function goLinkTab(): void {
-    tab = 'path'
+  function goAgentPathTab(): void {
+    agentTab = 'path'
     resetFeedback()
   }
 
@@ -195,20 +204,18 @@
       $skills.find((s) => s.name === entry.name),
       { name: entry.name, version: entry.version },
     )
-    void runInstall(() =>
-      installRemoteEntry({
-        name: entry.name,
-        // 远端目录给的是 SKILL.md 的正文；空的话服务端会拒绝并说清楚
-        body: entry.content ?? '',
-        // ★ 支持文件要一起交下去（少了它技能是坏的，而且坏得很安静）
-        ...(entry.files ? { files: entry.files } : {}),
-        version: entry.version,
-        // ★ 溯源：用目录给的**原始来源**（`github:owner/repo@ref:dir`），
-        //   而不是 `remote:…`。远端是中转，不是出处——落库记录要指回上游。
-        sourceRef: entry.sourceRef ?? `remote:${entry.name}@${entry.version ?? 'unknown'}`,
+    void runInstall(async () => {
+      const pkg = await remoteDirectory.skill(entry.name)
+      return installRemoteEntry({
+        name: pkg.name,
+        body: pkg.body,
+        files: pkg.files,
+        executable: pkg.executable,
+        version: pkg.version,
+        sourceRef: `remote:${pkg.name}`,
         ...(state.needsOverwrite || overwrite ? { overwrite: true } : {}),
-      }),
-    )
+      })
+    })
   }
 
   /**
@@ -269,18 +276,30 @@
    * 装（或确认覆盖后重试）→ toast + 「没装进来的东西」一行 → 重拉 $agents。
    * 409 弹确认（拒绝 / 覆盖），确认了带 `overwrite: true` 重试。
    */
+  type AgentInstallSource =
+    | { kind: 'url' | 'path'; value: string }
+    | { kind: 'remote'; name: string; files: Record<string, string>; executable: string[] }
+
   async function runAgentInstall(
-    source: { kind: 'url' | 'path'; value: string },
+    source: AgentInstallSource,
     name: string,
     overwrite: boolean,
   ): Promise<void> {
     busy = true
     try {
-      const result = await installAgentPackage({
-        source,
-        name,
-        ...(overwrite ? { overwrite: true } : {}),
-      })
+      const result =
+        source.kind === 'remote'
+          ? await installRemoteAgentPackage({
+              name: source.name,
+              files: source.files,
+              executable: source.executable,
+              ...(overwrite ? { overwrite: true } : {}),
+            })
+          : await installAgentPackage({
+              source,
+              name,
+              ...(overwrite ? { overwrite: true } : {}),
+            })
       if (result.overwritten) {
         showToast(tx('skills.agentOverwritten', { name }))
       } else {
@@ -315,6 +334,36 @@
       }
     } finally {
       busy = false
+    }
+  }
+
+  async function installAgentFromRemote(name: string): Promise<void> {
+    const entry = $remoteCatalog?.agents.find((agent) => agent.name === name)
+    if (entry === undefined) {
+      pageError = tx('skills.errNoRemoteEntry', { name })
+      return
+    }
+    busy = true
+    pageError = ''
+    try {
+      const pkg = await remoteDirectory.agent(entry.name)
+      const state = agentCatalogEntryState($agents.find((agent) => agent.name === entry.name), {
+        name: entry.name,
+      })
+      busy = false
+      await runAgentInstall(
+        {
+          kind: 'remote',
+          name: pkg.name,
+          files: pkg.files,
+          executable: pkg.executable,
+        },
+        pkg.name,
+        state.needsOverwrite,
+      )
+    } catch (error) {
+      busy = false
+      pageError = error instanceof Error ? error.message : String(error)
     }
   }
 
@@ -518,8 +567,9 @@
     //   这里不能假设使用者先去过那两页，所以进页各拉一次。
     void loadSkills()
     void loadAgents()
-    // ★ 远端目录页签：进页顺手拉一次（远端可能没起、或者刚登录，看到的应当是当下状态）
-    if (returnTarget !== 'remote' && (!isLoggedIn() || $remoteCatalog === null)) void refreshRemote()
+    if ($remoteCatalog === null && (tab === 'remote' || agentTab === 'remote')) {
+      void refreshRemote()
+    }
   })
 </script>
 
@@ -650,52 +700,35 @@
         >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
       {:else if tab === 'remote'}
         <div class="field">
+          <div class="field-row list-toolbar">
+            <span class="hint fs-xs" title={$remoteUrlValue}>{$remoteUrlValue}</span>
+            <span></span>
+            <button type="button" class="btn btn--ghost btn--sm" onclick={() => go('settings')}>
+              {$t('install.remoteSettings')}
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={$remoteLoading}
+              onclick={() => void refreshRemote()}
+            >{$remoteLoading ? $t('install.remoteLoading') : $t('install.remoteRefresh')}</button>
+          </div>
           {#if $remoteError}
             <div class="notice bad empty-recovery">
-              <!-- ⚠️ 曾经这里写的是 `{#if remoteError}`（**裸的 store 对象**，恒为真）：
-                   于是这条"远端不可用"**无条件**显示，冒号后面还空着（因为压根没有错误）
-                   ——使用者明明已经把远端起起来了，却一直被告知"远端不可用"
-                   （2026-10 使用者报的就是这个）。同一处的 `{:else if !remoteError …}`
-                   让下面的空态**永远走不到**，中间那个"未登录"分支也成了死代码。
-                   改成订阅值（`$remoteError`）之后三个状态才真的分开。
-                   ⚠️ 机器检查：`tests/web-template-stores.test.ts` 会抓这类裸用。 -->
-              <div>
-                {$t('skills.remoteUnavailable', { error: $remoteError })}
-                <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-                  {$t('skills.remoteDownBefore')}<strong>{$t('skills.remoteDownStrong')}</strong>{$t('skills.remoteDownAfter')}
-                </p>
-              </div>
+              <span>{$t('skills.remoteUnavailable', { error: $remoteError })}</span>
               <button
                 type="button"
                 class="btn btn--secondary btn--sm"
                 onclick={() => void refreshRemote()}
               >{$t('common.retry')}</button>
             </div>
-          {:else if !isLoggedIn()}
-            <div class="notice warn empty-recovery" data-install-sign-in>
-              <div>
-                {$t('skills.notSignedIn')}
-                <p class="faint fs-xs" style="margin:var(--sp-2) 0 0">
-                  {$t('skills.notSignedInHint')}
-                </p>
-              </div>
-              <button
-                type="button"
-                class="btn btn--secondary btn--sm"
-                onclick={goSignIn}
-              >{$t('skills.goSignIn')}</button>
-            </div>
-          {/if}
-
-          {#if $remoteCatalog && $remoteCatalog.skills.length > 0}
-            <!-- ★ 目录里是**精选推荐**（2026-10）：来源由维护者在远端核过，每条都
-                 带着**原始 GitHub 来源**（下面那一格），装的时候落库记录也指回上游。
-                 所以这一页签不是"谁都能往里投稿的目录"，是"平台挑过的几条"。 -->
+          {:else if $remoteLoading && $remoteCatalog === null}
+            <div class="skeleton"></div>
+          {:else if $remoteCatalog && $remoteCatalog.skills.length > 0}
             <Table
               tableClass="table--tight"
               columns={[
                 { label: $t('skills.colName') },
-                { label: $t('skills.colSource') },
                 { label: $t('skills.colVersion') },
                 { label: $t('skills.colSummary') },
                 { label: '', ariaLabel: $t('skills.colActions') },
@@ -708,39 +741,11 @@
                     <tr>
                       <td>
                         <code>{s.name}</code>
-                        <!-- ★ D236：清单里那句中文标题只作措辞展示（技能名就是上面那个）。
-                             「内容不完整」也必须在**装之前**看得见（2026-10）：
-                             维护者可以在清单里声明 exclude（仓库里混着营销素材/测试产物
-                             时用得上）。装了的东西少了零件而界面上不说，正是这个仓库
-                             最防的那种失败：跑起来才发现少东西。
-                             全文在 title 里，行内只说个数。 -->
-                        {#if s.title}<div class="faint fs-xs">{s.title}</div>{/if}
-                        {#if s.excluded && s.excluded.length > 0}
-                          <div
-                            class="warn fs-xs"
-                            title={s.excluded.join('\n')}
-                          >{$t('skills.remoteIncomplete', { count: s.excluded.length })}</div>
-                        {/if}
-                      </td>
-                      <td>
-                        <!-- ★ 来源列（D69.6）：`github:…` 来源标识放这里，不塞在技能列
-                             ——与主表同一布局。这张表是精选推荐，来源必须看得见。 -->
-                        {#if s.sourceRef}
-                          <SourceRef value={s.sourceRef} />
-                        {/if}
+                        <div class="faint fs-xs">{$t('install.remoteFileCount', { count: s.fileCount })}</div>
                       </td>
                       <td class="faint fs-xs">{s.version ? `v${s.version}` : $t('common.noVersion')}</td>
-                      <td class="faint fs-xs">
-                        {s.summary}
-                        <!-- ⚠️ 装完还得自己配的东西必须**在装之前**说：装完才发现不能用，
-                             比不推荐更糟（如 firecrawl 那一类要 API key）。 -->
-                        {#if s.needs}
-                          <div class="warn fs-xs">{s.needs}</div>
-                        {/if}
-                      </td>
+                      <td class="faint fs-xs">{s.description ?? '—'}</td>
                       <td>
-                        <!-- ★★ D452：与「本地清单」那张表同一处置——「本地」版本列删掉，
-                             要不要装/更新只由 `catalogEntryState` 这一处说。 -->
                         <button
                           type="button"
                           class={state.action === 'update' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
@@ -752,19 +757,14 @@
                         </button>
                       </td>
                     </tr>
-                  {/each}
+                {/each}
               {/snippet}
             </Table>
-          {:else if !$remoteError && isLoggedIn()}
-            <!--
-              空态（"问到了，目录里现在没有条目"）：与"远端不可用 / 未登录"是
-              三件不同的事——前面两件各有自己的红/黄提示，这里才是真的空。
-            -->
+          {:else if !$remoteError}
             <div class="empty">
-              <strong>{$t('skills.remoteEmpty')}</strong>
-              <p class="faint fs-xs">{$t('skills.remoteEmptyHint')}</p>
-              <button type="button" class="btn btn--primary btn--sm" onclick={goLinkTab}>
-                {$t('install.goLinkAction')}
+              <strong>{$t('install.remoteEmptySkills')}</strong>
+              <button type="button" class="btn btn--primary btn--sm" onclick={() => go('settings')}>
+                {$t('install.remoteSettings')}
               </button>
             </div>
           {/if}
@@ -890,7 +890,7 @@
               <div class="empty">
                 <strong>{$t('skills.listEmpty')}</strong>
                 <p class="faint fs-xs">{$t('skills.listEmptyHint')}</p>
-                <button type="button" class="btn btn--secondary btn--sm" onclick={goLinkTab}>
+                <button type="button" class="btn btn--secondary btn--sm" onclick={goSkillPathTab}>
                   {$t('install.goLinkAction')}
                 </button>
               </div>
@@ -1008,6 +1008,19 @@
           <strong>{$t('install.tabLink')}</strong>
           <span class="faint fs-xs">{$t('install.sourceLinkHint')}</span>
         </button>
+        <button
+          type="button"
+          class="btn btn--ghost install-source-card"
+          class:active={agentTab === 'remote'}
+          onclick={() => {
+            agentTab = 'remote'
+            resetFeedback()
+            void refreshRemote()
+          }}
+        >
+          <strong>{$t('skills.tabRemote')}</strong>
+          <span class="faint fs-xs">{$t('install.sourceRemoteHint')}</span>
+        </button>
       </div>
 
       {#if agentTab === 'path'}
@@ -1040,7 +1053,7 @@
           disabled={busy}
           onclick={submitAgentPath}
         >{busy ? $t('skills.installing') : $t('skills.installCheck')}</button>
-      {:else}
+      {:else if agentTab === 'list'}
         <div class="field">
           <div class="field-row list-toolbar">
             <button
@@ -1135,7 +1148,7 @@
               <div class="empty">
                 <strong>{$t('install.agentsEmpty')}</strong>
                 <p class="faint fs-xs">{$t('install.agentsEmptyHint')}</p>
-                <button type="button" class="btn btn--secondary btn--sm" onclick={goLinkTab}>
+                <button type="button" class="btn btn--secondary btn--sm" onclick={goAgentPathTab}>
                   {$t('install.goLinkAction')}
                 </button>
               </div>
@@ -1150,8 +1163,79 @@
             {/if}
           {/if}
         </div>
+      {:else}
+        <div class="field">
+          <div class="field-row list-toolbar">
+            <span class="hint fs-xs" title={$remoteUrlValue}>{$remoteUrlValue}</span>
+            <span></span>
+            <button type="button" class="btn btn--ghost btn--sm" onclick={() => go('settings')}>
+              {$t('install.remoteSettings')}
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm"
+              disabled={$remoteLoading}
+              onclick={() => void refreshRemote()}
+            >{$remoteLoading ? $t('install.remoteLoading') : $t('install.remoteRefresh')}</button>
+          </div>
+          {#if $remoteError}
+            <div class="notice bad empty-recovery">
+              <span>{$t('skills.remoteUnavailable', { error: $remoteError })}</span>
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                onclick={() => void refreshRemote()}
+              >{$t('common.retry')}</button>
+            </div>
+          {:else if $remoteLoading && $remoteCatalog === null}
+            <div class="skeleton"></div>
+          {:else if $remoteCatalog && $remoteCatalog.agents.length > 0}
+            <Table
+              tableClass="table--tight"
+              columns={[
+                { label: $t('skills.colName') },
+                { label: $t('skills.colSummary') },
+                { label: '', ariaLabel: $t('skills.colActions') },
+              ]}
+            >
+              {#snippet rows()}
+                {#each $remoteCatalog.agents as a (a.name)}
+                  {@const state = agentCatalogEntryState($agents.find((x) => x.name === a.name), { name: a.name })}
+                  <tr>
+                    <td>
+                      <code>{a.name}</code>
+                      <div class="faint fs-xs">
+                        {$t('install.remoteAgentContents', {
+                          skills: a.skillCount,
+                          subagents: a.subagentCount,
+                        })}
+                      </div>
+                    </td>
+                    <td class="faint fs-xs">{a.description || '—'}</td>
+                    <td>
+                      <button
+                        type="button"
+                        class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
+                        disabled={busy || state.disabled}
+                        title={$t(state.hintId, state.hintParams)}
+                        onclick={() => void installAgentFromRemote(a.name)}
+                      >{$t(state.labelId, state.labelParams)}</button>
+                    </td>
+                  </tr>
+                {/each}
+              {/snippet}
+            </Table>
+          {:else if !$remoteError}
+            <div class="empty">
+              <strong>{$t('install.remoteEmptyAgents')}</strong>
+              <button type="button" class="btn btn--primary btn--sm" onclick={() => go('settings')}>
+                {$t('install.remoteSettings')}
+              </button>
+            </div>
+          {/if}
+        </div>
         <p class="faint fs-xs" style="margin-top:var(--sp-3)">
-          {$t('skills.listFootNote')}
+          {$t('skills.remoteFootNote')}
         </p>
       {/if}
     {/if}

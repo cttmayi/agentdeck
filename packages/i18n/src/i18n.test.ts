@@ -3,7 +3,6 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { LOCALES, LOCALE_LABEL, isLocale } from './locale.ts'
 import { placeholdersOf, renderText, type TextCatalog } from './text.ts'
-import { remoteText, type RemoteTextId } from './remote/index.ts'
 import { webText, type WebTextId } from './web/index.ts'
 
 /**
@@ -27,19 +26,8 @@ import { webText, type WebTextId } from './web/index.ts'
  */
 type AssertLiteralKeys = string extends WebTextId ? never : true
 
-/** 同一条件对**远端管理页**的词表再钉一次（`remoteText` 也可能退化成 string）。 */
-type AssertRemoteLiteralKeys = string extends RemoteTextId ? never : true
-
-/**
- * 有词表的**两个前端**。
- *
- * 2026-10 加了第二个前端（远端的技能/工具管理页，跑在 4518 上），它有自己的
- * 命名空间 `remote/`。下面所有守卫**对两者一视同仁**（循环跑两遍），而不是给
- * 新前端再抄一套检查——那种抄法迟早只改一边。
- */
 const NAMESPACES = [
   { label: 'daemon 界面', dir: './web/', text: webText as TextCatalog, minTables: 10 },
-  { label: '远端管理页', dir: './remote/', text: remoteText as TextCatalog, minTables: 4 },
 ] as const
 
 /**
@@ -75,8 +63,7 @@ async function loadCatalogs(
 describe('D39：界面词表', () => {
   test('★ 词条键仍然是字面量联合（拼错键名必须是编译错误）', () => {
     const pinned: AssertLiteralKeys = true
-    const pinnedRemote: AssertRemoteLiteralKeys = true
-    assert.equal(pinned && pinnedRemote, true)
+    assert.equal(pinned, true)
   })
 
   for (const ns of NAMESPACES) {
@@ -223,8 +210,6 @@ describe('D39：界面词表', () => {
  *      `` $t(`term.conclusion.${v.conclusion}`) `` 这种写法（状态 / 枚举值直接拼），
  *      这类词条**没有字面量**，是"扫不到"而不是"没人用"。把两者混为一谈，
  *      结果是删掉一批正在界面上的词条（那比留着死词条严重得多）。
- *   另一处假阳性来自**只扫了一个前端**：远端管理页的界面源码在 `apps/remote/web/src/`
- *   （不在 `apps/remote/src/`），只扫后者会把整个 `remote.*` 判死。
  */
 
 /** 扫出来的源码全文 + 由它推出的动态命名空间前缀。 */

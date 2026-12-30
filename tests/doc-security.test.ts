@@ -95,39 +95,17 @@ describe('★ 安全边界文档（docs/reference/security.md）', () => {
     }
   })
 
-  test('★★ 「关掉上报」这件事：文档指的入口必须真的在界面上（D306）', () => {
-    /*
-     * ★ 这条判据的来由是一个**持续了半年的假话**：D56（2026-10）把设置抽屉里几节撤掉时，
-     * 顺手把「上报开关」那句话改成"界面上暂无入口"——诚实，但等于承认**无路可走**；
-     * 而 README 一直承诺"可以关"。真正的入口只有手写 `curl -X PUT …/api/settings`。
-     * D306 把开关装回设置页，于是两个地方必须**同时**成立：界面上有那个控件、文档指着它。
-     *
-     * 反过来也成立：哪天有人把那个控件删了，这条会红——逼着"删界面"与"改文档"一起发生，
-     * 而不是又留下一句指向不存在之处的指引（这正是 D56 那次踩的坑）。
-     */
-    const settingsView = fs.readFileSync(
-      path.join(ROOT, 'apps', 'web', 'src', 'views', 'Settings.svelte'),
-      'utf8',
-    )
-    assert.match(settingsView, /data-reporting/, '设置页里没有上报开关（`data-reporting` 那个选择器）')
-    assert.match(
-      settingsView,
-      /writeReportingEnabled/,
-      '开关必须走"写进远端再回读"那条路（`writeReportingEnabled`）——直接改本地状态是假的',
-    )
+  test('★★ remote 下载目录的边界在文档与路由里一致', () => {
+    assert.match(md, /只有.*`remote`.*profile.*开放/, '文档没有说明下载目录只在 remote 频道开放')
+    assert.match(md, /非回环.*403/, '文档没有说明非回环 Origin 会被拒绝')
+    assert.match(md, /不包含会话、记忆、环境变量、工作目录、密钥/, '文档没有列清下载包不包含的私有数据')
+    assert.match(md, /不做密钥扫描/, '文档没有披露正文里用户自写的秘密仍会导出')
 
-    const rootReadme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
-    for (const [name, text] of [
-      ['docs/reference/security.md', md],
-      ['README.md', rootReadme],
-    ] as const) {
-      assert.equal(
-        /界面上(暂无|没有)(这个)?入口/.test(text),
-        false,
-        `${name} 又写回"界面上没有入口"了，但设置页上那个开关还在（两处必须说同一句话）`,
-      )
-      assert.match(text, /设置页/, `${name} 没有指到"设置页"上的那个开关，等于没说清怎么关`)
-    }
+    const server = fs.readFileSync(path.join(ROOT, 'apps', 'daemon', 'src', 'server.ts'), 'utf8')
+    assert.match(server, /options\.profile === 'remote'/, '远端目录路由没有绑定 remote 频道')
+    assert.match(server, /requestPath === '\/api\/remote-directory'/, '文档所指的远端目录路由不存在')
+    assert.match(server, /!isLoopbackPageOrigin\(origin\)/, '远端目录路由没有检查页面 Origin')
+    assert.match(server, /sendJson\(res, 403/, '非回环来源没有 403 拒绝路径')
   })
 
   test('★★ 「如实披露」里那三句话还在（不许被悄悄删掉）', () => {

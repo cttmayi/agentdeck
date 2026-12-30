@@ -73,7 +73,6 @@ const ALLOWED = {
   'apps/daemon': '*',
   // web 的 `server/` 是 daemon 托管静态产物用的（`exports` 只开了这一处）
   'apps/web': ['i18n', 'ui'],
-  'apps/remote': ['i18n', 'path-containment', 'protocol', 'skill-source', 'ui'],
   'apps/cli': ['protocol'],
   'apps/mcp': ['protocol'],
 }

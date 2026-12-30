@@ -24,7 +24,6 @@ export const DAEMON_ROUTES = [
   'settings',
   'about',
 ]
-export const REMOTE_ROUTES = ['skills', 'tools']
 export const CORE_WIDTHS = [1280, 760]
 
 const green = (text) => `\x1b[32m${text}\x1b[0m`
@@ -179,73 +178,6 @@ export function evaluateDaemonFacts(facts) {
   ]
 }
 
-export function evaluateRemoteFacts(facts) {
-  if (!facts || typeof facts !== 'object' || typeof facts.probeError === 'string') {
-    return [makeCheck('remote 探针内部无异常', [facts?.probeError ?? '没有收到探针事实'])]
-  }
-  const expectedCount = CORE_WIDTHS.length * REMOTE_ROUTES.length
-  const routeFacts = Array.isArray(facts.routes) ? facts.routes : []
-  const missing = [...REMOTE_ROUTES.keys()].flatMap((index) =>
-    CORE_WIDTHS.flatMap((width) => {
-      const route = REMOTE_ROUTES[index]
-      return routeFacts.some((entry) => entry.width === width && entry.route === route)
-        ? []
-        : [`${width}px/${route}`]
-    }),
-  )
-  const skillsRoutes = routeFacts.filter((item) => item.route === 'skills')
-  const installFailure = skillsRoutes.some(
-    (item) => item.installFormPresent === true && item.installUrlPresent === true,
-  ) && skillsRoutes.length === CORE_WIDTHS.length
-    ? []
-    : ['宽窄视口下都找不到安装表单']
-  return [
-    makeCheck('remote 页面挂载且全部路由可见', [
-      ...(facts.appFilled === true ? [] : ['#app 没有内容']),
-      ...(routeFacts.length === expectedCount ? [] : [`只量到 ${routeFacts.length}/${expectedCount} 个路由`]),
-      ...(missing.length === 0 ? [] : [`缺少 ${missing.join(', ')}`]),
-      ...allRouteFailures(
-        facts,
-        REMOTE_ROUTES,
-        (item) => item.navCount === REMOTE_ROUTES.length && item.activeIndex === item.expectedIndex && item.pageVisible === true,
-        '没有挂到对应侧栏项或主区不可见',
-      ),
-    ]),
-    makeCheck('remote 每个页面恰好一个 h1，且与侧栏选中项一致', allRouteFailures(
-      facts,
-      REMOTE_ROUTES,
-      (item) => item.h1Count === 1 && item.pageName !== '' && item.pageName === item.navLabel,
-      '页名与侧栏不一致',
-    )),
-    makeCheck('remote 宽窄视口均无页面级横向溢出', allRouteFailures(
-      facts,
-      REMOTE_ROUTES,
-      (item) => item.documentOverflow <= 2 && item.mainOverflow !== null && item.mainOverflow <= 2,
-      '横向溢出',
-    )),
-    makeCheck('remote 顶栏保持单行、控件尺寸紧凑', allRouteFailures(
-      facts,
-      REMOTE_ROUTES,
-      (item) =>
-        item.topbar?.present === true &&
-        item.topbar.overflow <= 1 &&
-        item.topbar.singleRow === true &&
-        item.topbar.controls.every((control) => control.height > 0 && control.height <= 36 && control.width > 0 && control.width <= 220),
-      '顶栏换行、溢出或控件过大',
-    )),
-    makeCheck('remote 安装表单存在', installFailure),
-    makeCheck('remote 页面没有未翻译键名', allRouteFailures(
-      facts,
-      REMOTE_ROUTES,
-      (item) => Array.isArray(item.untranslatedKeys) && item.untranslatedKeys.length === 0,
-      '出现 remote.* 原文',
-    )),
-    makeCheck('remote 浏览器运行期间没有探针错误', Array.isArray(facts.errors) && facts.errors.length === 0
-      ? []
-      : [`errors=${JSON.stringify(facts.errors ?? null)}`]),
-  ]
-}
-
 export function findChrome(env = process.env, platform = process.platform, exists = fs.existsSync) {
   if (env['CHROME']) return exists(env['CHROME']) ? env['CHROME'] : null
   const candidates = [
@@ -287,7 +219,7 @@ function newestSourceMtime() {
       }
     }
   }
-  for (const relative of ['apps/web/src', 'apps/remote/web/src', 'packages/ui/src', 'packages/i18n/src']) {
+  for (const relative of ['apps/web/src', 'packages/ui/src', 'packages/i18n/src']) {
     walk(path.join(ROOT, relative))
   }
   return { newest, newestFile }
@@ -295,7 +227,7 @@ function newestSourceMtime() {
 
 function checkBuildFreshness(allowStale) {
   const { newest, newestFile } = newestSourceMtime()
-  for (const relative of ['apps/web/dist/index.html', 'apps/remote/web/dist/index.html']) {
+  for (const relative of ['apps/web/dist/index.html']) {
     const file = path.join(ROOT, relative)
     if (!fs.existsSync(file)) throw new Error(`${relative} 不存在；先运行 pnpm run build:web`)
     if (!allowStale && fs.statSync(file).mtimeMs < newest) {
@@ -491,34 +423,6 @@ async function runDaemonSuite(chrome) {
   }
 }
 
-async function runRemoteSuite(chrome) {
-  const serviceRoot = path.join(SCRATCH, 'remote')
-  const dataDir = path.join(serviceRoot, 'data')
-  fs.mkdirSync(dataDir, { recursive: true })
-  const syncTool = path.join(serviceRoot, 'fake-sync-tool.mjs')
-  fs.writeFileSync(syncTool, "console.log('core-probe-fake-sync')\n")
-  const port = await freePort()
-  const baseUrl = `http://127.0.0.1:${String(port)}`
-  const service = startNodeEntry(
-    'remote',
-    'apps/remote/src/cli.ts',
-    ['--port', String(port), '--data-dir', dataDir, '--sync-tool', syncTool],
-    path.join(SCRATCH, 'remote.log'),
-  )
-  try {
-    await waitForHealth(`${baseUrl}/api/health`, service)
-    return await runChromeSuite({
-      suite: 'remote',
-      chrome,
-      baseUrl,
-      distDir: path.join(ROOT, 'apps', 'remote', 'web', 'dist'),
-      profileDir: path.join(SCRATCH, 'remote-chrome-profile'),
-    })
-  } finally {
-    await stopChild(service.child, service.state)
-  }
-}
-
 function printChecks(checks) {
   let failed = 0
   for (const check of checks) {
@@ -543,7 +447,7 @@ async function main() {
   fs.rmSync(SCRATCH, { recursive: true, force: true })
   fs.mkdirSync(SCRATCH, { recursive: true })
 
-  const suites = { daemon: null, remote: null }
+  const suites = { daemon: null }
   const infrastructureErrors = []
   const checks = []
 
@@ -555,15 +459,6 @@ async function main() {
     infrastructureErrors.push(`daemon: ${message}`)
     checks.push({ name: 'daemon 浏览器核心冒烟启动', ok: false, detail: message })
   }
-  try {
-    suites.remote = await runRemoteSuite(chrome)
-    checks.push(...evaluateRemoteFacts(suites.remote.facts))
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    infrastructureErrors.push(`remote: ${message}`)
-    checks.push({ name: 'remote 浏览器核心冒烟启动', ok: false, detail: message })
-  }
-
   const reportPath = path.join(SCRATCH, 'report.json')
   fs.writeFileSync(
     reportPath,

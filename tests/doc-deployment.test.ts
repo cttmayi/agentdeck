@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, test } from 'node:test'
 
 import { CLI_OPTIONS, DEFAULT_PORT } from '../apps/daemon/src/cli.ts'
+import { profilePort } from '../apps/daemon/src/profile.ts'
 
 /*
  * ★ 2026-11（D302）：**部署手册的参数表与端口必须真的和代码一致**。
@@ -17,16 +18,15 @@ import { CLI_OPTIONS, DEFAULT_PORT } from '../apps/daemon/src/cli.ts'
  *   ① 手册 §3 的参数表与 `CLI_OPTIONS` 的键**逐个相同**（多一个 = 教人写会失效的旗标；
  *      少一个 = 读者以为不能配）；
  *   ② 手册里写的 daemon 端口与 `DEFAULT_PORT` 相同；
- *   ③ 手册里写的 remote 端口与 `apps/remote/src/cli.ts` 的 `DEFAULT_REMOTE_PORT` 相同。
+ *   ③ 手册里写的 remote 频道端口与 `profilePort('remote')` 相同。
  */
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const DOC = path.join(ROOT, 'docs', 'reference', 'deployment.md')
-const REMOTE_CLI = path.join(ROOT, 'apps', 'remote', 'src', 'cli.ts')
 
 /** 手册 §3 的参数表第一格：`| \`-p\`, \`--port <端口>\` | …` —— 取所有 `--xxx` 形式的旗标。 */
 function documentedFlags(md: string): string[] {
-  const section = md.slice(md.indexOf('## 3. daemon 的参数表'), md.indexOf('### remote 的参数面'))
+  const section = md.slice(md.indexOf('## 3. daemon 的参数表'), md.indexOf('## 4. 五个目录'))
   const out = new Set<string>()
   for (const line of section.split('\n')) {
     if (!line.trim().startsWith('|')) continue
@@ -80,9 +80,7 @@ describe('★ 部署手册（docs/reference/deployment.md）', () => {
       new RegExp(`\\*\\*${String(DEFAULT_PORT)}\\*\\*`),
       `手册里没有把 daemon 的缺省端口写成 **${String(DEFAULT_PORT)}**（加粗的写法是"这是代码里的值"的记号）`,
     )
-    const remoteSrc = fs.readFileSync(REMOTE_CLI, 'utf8')
-    const remotePort = /const DEFAULT_REMOTE_PORT = (\d+)/.exec(remoteSrc)?.[1]
-    assert.ok(remotePort, 'remote 的 cli.ts 里找不到 `DEFAULT_REMOTE_PORT`')
+    const remotePort = String(profilePort('remote'))
     assert.match(
       md,
       new RegExp(`\\*\\*${remotePort}\\*\\*`),
