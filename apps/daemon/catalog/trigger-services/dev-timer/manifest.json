@@ -1,10 +1,12 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 5,
+  "protocolVersion": 1,
   "id": "dev-timer",
   "name": "开发版定时测试",
   "version": "1.0.0",
   "description": "按固定间隔向 AgentDeck 提交一次测试任务，用于验证服务型触发器。",
   "configSchema": "config.schema.json",
+  "runtime": "node",
   "permissions": {
     "network": [],
     "secrets": [],

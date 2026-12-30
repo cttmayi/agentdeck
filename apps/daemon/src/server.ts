@@ -114,11 +114,10 @@ import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import { TriggerDependencyManager } from './trigger-service-environment.ts'
 import {
-  parseTriggerServiceRequest,
-  type TriggerDelivery,
   type TriggerService,
   type TriggerServiceRequest,
 } from './trigger-service-model.ts'
+import { triggerServiceProtocol } from './trigger-service-protocol.ts'
 import {
   DirectoryWatchRuntime,
   directoryWorkDirFor,
@@ -9916,18 +9915,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     return triggerServiceRequestWorkDir(requested) !== resolvePathInput(existing)
   }
 
-  function triggerServiceResponse(delivery: TriggerDelivery, duplicate = false) {
-    return {
-      deliveryId: delivery.id,
-      state: delivery.state,
-      taskId: delivery.issueId,
-      runId: delivery.runId,
-      queueReason: delivery.queueReason,
-      skipReason: delivery.skipReason,
-      ...(duplicate ? { duplicate: true } : {}),
-    }
-  }
-
   async function triggerIssueHasActiveRun(issueId: Issue['id']): Promise<boolean> {
     for (const run of await listAllRuns(store, workspaceId)) {
       if (!isTerminalRunStatus(run.status) && await runBelongsToIssue(store, run, issueId)) return true
@@ -10265,7 +10252,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         if (req.method !== 'POST') return sendJson(res, 405, { error: '触发请求只接受 POST' })
         const authorized = serviceAuthorization(req, serviceId)
         if (!authorized.ok) return sendJson(res, authorized.status, { code: authorized.code, error: authorized.error })
-        const parsed = parseTriggerServiceRequest(await readJsonBody(req))
+        let protocol: ReturnType<typeof triggerServiceProtocol>
+        try {
+          protocol = triggerServiceProtocol(authorized.protocolVersion)
+        } catch (error) {
+          return sendJson(res, 409, {
+            code: 'unsupported_protocol',
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        const parsed = protocol.parseRequest(await readJsonBody(req))
         if (!parsed.ok) return sendJson(res, 422, { code: 'invalid_request', error: parsed.error })
         const request = parsed.value
         const idempotencyKey = triggerServiceHeader(req, 'idempotency-key')
@@ -10277,7 +10273,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
         const existing = triggerServiceStore.findDelivery(serviceId, request.requestId)
         if (existing !== null) {
-          return sendJson(res, 200, triggerServiceResponse(existing, true))
+          return sendJson(res, 200, protocol.encodeResponse(existing, true))
         }
         if (!service.enabled) {
           return sendJson(res, 409, { code: 'service_disabled', error: '触发服务已停用' })
@@ -10315,7 +10311,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             error: fresh.error.replace(/^task_workdir_mismatch：/, ''),
           })
         }
-        return sendJson(res, 202, triggerServiceResponse(fresh))
+        return sendJson(res, 202, protocol.encodeResponse(fresh))
       }
 
       if (action === 'restart' || action === 'rollback') {

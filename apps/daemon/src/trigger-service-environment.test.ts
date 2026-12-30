@@ -22,7 +22,8 @@ async function writePackage(root: string, options: PackageOptions = {}): Promise
   const runtime = options.runtime ?? 'node'
   await mkdir(join(root, 'src'), { recursive: true })
   await writeFile(join(root, 'manifest.json'), JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
+    protocolVersion: 1,
     id: 'dependency-service',
     name: '依赖隔离测试',
     version: '1.0.0',

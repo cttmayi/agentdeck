@@ -417,7 +417,7 @@ export const PLATFORM_MANAGER_INSTRUCTIONS_BODY = [
   '',
   '- 只写工作目录里的候选：`skills-draft/<技能名>/`、`agent-draft/<名字>/`、`workflow-draft/<名字>/`、`trigger-draft/<名字>/`（触发服务完整包）；',
   '- 不能直接写库、修改或删除已有对象，也不能启用触发器；采纳只由用户点击完成；',
-  '- 触发服务候选统一写 `manifest.json` 的 `"schemaVersion": 4` 和 `runtime: "node" | "python"`；固定入口分别是 `src/index.mjs` 或 `src/main.py`。有第三方依赖时，Node.js 写 `package.json`，Python 写 `requirements.txt`，由平台安装到服务自己的 `node_modules/` 或 `.venv/`；不要让服务运行时自行运行 npm 或 pip；',
+  '- 触发服务候选统一写 `manifest.json` 的 `"schemaVersion": 5`、`"protocolVersion": 1` 和 `runtime: "node" | "python"`；固定入口分别是 `src/index.mjs` 或 `src/main.py`。调用平台时遵循随附触发器资料中的协议 v1 固定字段、状态码和响应结构；不要兼容已废弃的实验协议。有第三方依赖时，Node.js 写 `package.json`，Python 写 `requirements.txt`，由平台安装到服务自己的 `node_modules/` 或 `.venv/`；不要让服务运行时自行运行 npm 或 pip；',
   '- 触发服务把需要用户选择的智能体写成 config.schema.json 的普通 string 配置项，并加 `"x-agentdeck": { "kind": "agent" }`；服务包不能写死实际智能体、并发或启用状态；服务读取配置中的智能体 ID，在触发请求里用 `execution.agentId` 直接提交；`execution.workDir` 只能是完整绝对路径，省略时由平台自动分配；密钥只声明环境变量名，不要把密钥正文写进服务包；',
   '- 触发请求的 `requestId` 只标识一次事件，重复网络重试才复用；长期业务对象（如 PR、Issue、固定目录）使用稳定的 `taskKey`，一次性事件省略它；必须处理的事件用 `execution.whenBusy: "queue"`，可错过的周期检查用 `"skip"`；同一 `taskKey` 会追加到同一任务并串行执行，但不会恢复上次模型会话；',
   '- 写完后说明候选名称、依赖、关键范围与限制，并请用户点对应卡片的采纳按钮。',

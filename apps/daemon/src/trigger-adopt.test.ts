@@ -15,12 +15,14 @@ async function writeServiceDraft(
   await writeFile(
     join(root, 'manifest.json'),
     JSON.stringify(options.manifest ?? {
-      schemaVersion: 3,
+      schemaVersion: 5,
+      protocolVersion: 1,
       id: 'daily-check',
       name: '每日巡检',
       version: '1.0.0',
       description: '每天检查需要处理的业务。',
       configSchema: 'config.schema.json',
+      runtime: 'node',
       permissions: { network: ['example.com'], secrets: ['CHECK_TOKEN'], filesystem: 'service-data' },
     }),
     'utf8',
@@ -166,12 +168,14 @@ describe('平台管理者触发服务候选：预检与安装', () => {
 
       await writeServiceDraft(workDir, 'bad', {
         manifest: {
-          schemaVersion: 3,
+          schemaVersion: 5,
+          protocolVersion: 1,
           id: 'bad',
           name: '坏服务',
           version: '1.0.0',
           description: '不能指定执行者。',
           configSchema: 'config.schema.json',
+          runtime: 'node',
           permissions: { network: [], secrets: [], filesystem: 'service-data' },
           triggers: [{ key: 'due', name: '到点', description: '触发。' }],
           executorId: 'agent-1',

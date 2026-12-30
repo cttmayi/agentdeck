@@ -7,6 +7,10 @@ import { ensureDir } from '@agentdeck/store-file'
 import type { TriggerServiceStore } from './trigger-services-store.ts'
 import { triggerServiceEntrypoint } from './trigger-service-model.ts'
 import {
+  triggerServiceProtocol,
+  type TriggerServiceProtocolVersion,
+} from './trigger-service-protocol.ts'
+import {
   TriggerPythonInterpreter,
   isolatedTriggerServiceEnvironment,
   triggerServiceEnvironmentPresent,
@@ -45,6 +49,7 @@ export interface TriggerServiceRuntimeView {
 }
 
 interface RuntimeEntry extends TriggerServiceRuntimeView {
+  protocolVersion: TriggerServiceProtocolVersion | null
   token: string | null
   child: ProcessHandle | null
   logStream: WriteStream | null
@@ -70,6 +75,7 @@ interface RuntimeOptions {
 export type TriggerServiceAuthorization = {
   ok: true
   runId: string
+  protocolVersion: TriggerServiceProtocolVersion
 } | {
   ok: false
   status: 401 | 409
@@ -98,6 +104,7 @@ function emptyEntry(serviceId: string): RuntimeEntry {
     lastExitCode: null,
     lastError: null,
     logTail: '',
+    protocolVersion: null,
     token: null,
     child: null,
     logStream: null,
@@ -112,17 +119,6 @@ function constantTimeEquals(expected: string, actual: string): boolean {
   const left = Buffer.from(expected)
   const right = Buffer.from(actual)
   return left.length === right.length && timingSafeEqual(left, right)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function optionalTimestamp(value: unknown, field: string): number | null {
-  if (value === undefined || value === null) return null
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value)
-  if (typeof value === 'string' && Number.isFinite(Date.parse(value))) return Date.parse(value)
-  throw new Error(`${field} 必须是 ISO 时间或毫秒时间戳`)
 }
 
 async function closeWriteStream(stream: WriteStream | null): Promise<void> {
@@ -239,6 +235,13 @@ export class TriggerServiceRuntime {
     const entry = this.entry(serviceId)
     if (entry.child !== null || entry.restartTimer !== null) return
     if (entry.state === 'failed') return
+    let protocolVersion: TriggerServiceProtocolVersion
+    try {
+      protocolVersion = triggerServiceProtocol(service.protocolVersion).version
+    } catch (error) {
+      this.failBeforeStart(entry, error instanceof Error ? error.message : String(error))
+      return
+    }
     const packageDir = this.store.packageDir(serviceId)
     const environmentReady = await triggerServiceEnvironmentPresent(
       packageDir,
@@ -277,6 +280,7 @@ export class TriggerServiceRuntime {
     const entryGeneration = entry.generation + 1
     entry.generation = entryGeneration
     entry.runId = runId
+    entry.protocolVersion = protocolVersion
     entry.token = token
     entry.state = 'starting'
     entry.pid = null
@@ -353,6 +357,7 @@ export class TriggerServiceRuntime {
       entry.child = null
       entry.pid = null
       entry.runId = null
+      entry.protocolVersion = null
       entry.token = null
       entry.lastExitCode = code
       entry.logStream?.end()
@@ -416,6 +421,7 @@ export class TriggerServiceRuntime {
     entry.intentionalStop = true
     entry.state = 'stopped'
     entry.runId = null
+    entry.protocolVersion = null
     entry.token = null
     entry.nextRestartAt = null
     if (entry.restartTimer !== null) clearTimeout(entry.restartTimer)
@@ -488,10 +494,10 @@ export class TriggerServiceRuntime {
     if (entry.token === null || !constantTimeEquals(entry.token, token)) {
       return { ok: false, status: 401, code: 'unauthorized', error: '服务运行 token 无效' }
     }
-    if (entry.runId === null || entry.runId !== runId) {
+    if (entry.runId === null || entry.runId !== runId || entry.protocolVersion === null) {
       return { ok: false, status: 409, code: 'stale_run', error: '这是旧服务进程的请求，当前运行已被替换' }
     }
-    return { ok: true, runId: entry.runId }
+    return { ok: true, runId: entry.runId, protocolVersion: entry.protocolVersion }
   }
 
   heartbeat(
@@ -502,29 +508,29 @@ export class TriggerServiceRuntime {
   ): { ok: true; view: TriggerServiceRuntimeView } | { ok: false; status: 400 | 401 | 409; code: string; error: string } {
     const authorized = this.authorize(serviceId, token, runId)
     if (!authorized.ok) return authorized
+    let protocol: ReturnType<typeof triggerServiceProtocol>
     try {
-      if (!isRecord(raw)) throw new Error('心跳必须是 JSON 对象')
-      const state = raw['state']
-      if (state !== 'starting' && state !== 'running' && state !== 'degraded') {
-        throw new Error('state 只能是 starting、running 或 degraded')
+      protocol = triggerServiceProtocol(authorized.protocolVersion)
+    } catch (error) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'unsupported_protocol',
+        error: error instanceof Error ? error.message : String(error),
       }
-      const message = raw['message'] === undefined || raw['message'] === null
-        ? null
-        : typeof raw['message'] === 'string'
-          ? raw['message'].slice(0, 2000)
-          : (() => { throw new Error('message 必须是字符串') })()
-      const metrics = raw['metrics'] === undefined ? {} : raw['metrics']
-      if (!isRecord(metrics) || JSON.stringify(metrics).length > 16 * 1024) {
-        throw new Error('metrics 必须是小于 16 KiB 的 JSON 对象')
-      }
+    }
+    try {
+      const parsed = protocol.parseHeartbeat(raw)
+      if (!parsed.ok) throw new Error(parsed.error)
+      const heartbeat = parsed.value
       const entry = this.entry(serviceId)
       const now = Date.now()
       entry.lastHeartbeatAt = now
-      entry.lastCheckCompletedAt = optionalTimestamp(raw['lastCheckCompletedAt'], 'lastCheckCompletedAt')
-      entry.nextCheckAt = optionalTimestamp(raw['nextCheckAt'], 'nextCheckAt')
-      entry.reportedState = state
-      entry.message = message
-      entry.metrics = structuredClone(metrics)
+      entry.lastCheckCompletedAt = heartbeat.lastCheckCompletedAt
+      entry.nextCheckAt = heartbeat.nextCheckAt
+      entry.reportedState = heartbeat.state
+      entry.message = heartbeat.message
+      entry.metrics = heartbeat.metrics
       entry.missedHeartbeats = 0
       entry.nextRestartAt = null
       if (!entry.healthyOnce) {
@@ -532,7 +538,7 @@ export class TriggerServiceRuntime {
         entry.consecutiveStartFailures = 0
         entry.restartCount = 0
       }
-      entry.state = state === 'degraded' ? 'degraded' : 'running'
+      entry.state = heartbeat.state === 'degraded' ? 'degraded' : 'running'
       entry.lastError = null
       return { ok: true, view: this.get(serviceId) }
     } catch (error) {

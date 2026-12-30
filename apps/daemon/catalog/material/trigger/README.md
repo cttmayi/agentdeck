@@ -12,7 +12,7 @@ trigger-draft/<目录名>/
 
 ## 服务包结构
 
-服务必须选择 Node.js 或 Python 3.11+ 运行时。两种运行时都包含：
+服务必须选择 Node.js 或 Python 运行时。两种运行时都包含：
 
 ```text
 trigger-draft/github-watcher/
@@ -23,7 +23,7 @@ trigger-draft/github-watcher/
 
 入口由运行时固定，不能由 manifest 或用户改成其他命令：Node.js 执行 `node src/index.mjs`，Python 执行 `python src/main.py`。
 
-服务可以使用平台共享的 Node.js 或 Python 3.11+，也可以声明第三方依赖：
+服务可以使用平台共享的 Node.js 或 Python，也可以声明第三方依赖：
 
 - Node.js 服务把依赖写在根目录的 `package.json`，平台安装到该服务自己的 `node_modules/`；
 - Python 服务把依赖写在根目录的 `requirements.txt`，平台安装到该服务自己的 `.venv/`；
@@ -36,7 +36,8 @@ trigger-draft/github-watcher/
 
 ```json
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
+  "protocolVersion": 1,
   "id": "github-watcher",
   "name": "GitHub 监听",
   "version": "1.0.0",
@@ -53,7 +54,8 @@ trigger-draft/github-watcher/
 
 约束：
 
-- `schemaVersion` 固定为 `4`；
+- `schemaVersion` 固定为 `5`，表示服务包结构格式；
+- `protocolVersion` 固定为 `1`，表示服务调用平台的接口协议；它和 `schemaVersion` 分开管理；
 - `runtime` 只能是 `node` 或 `python`；
 - `id` 只能使用小写字母、数字、点、下划线和连字符，并且必须稳定，不能随目录名变化；
 - `version` 是服务包版本；
@@ -63,13 +65,15 @@ trigger-draft/github-watcher/
 - `permissions.filesystem` 固定为 `service-data`；
 - manifest 不再包含 `executors` 或 `triggers`；需要用户选择智能体时，在 `config.schema.json` 里声明普通字符串配置项，并加上 `"x-agentdeck": { "kind": "agent" }`。
 
-旧版 `schemaVersion: 3` 服务包仍可读取，并视为 Node.js；新生成的候选一律使用 `schemaVersion: 4`。平台仍兼容 v3 只是为了已有服务，不是新候选的写法。
+当前版本不兼容此前的实验性服务包。缺少 `protocolVersion` 或使用旧 `schemaVersion` 的包不能安装；已经安装的旧包会保持可见但停用，并提示重新生成。
+
+从协议 v1 开始，AgentDeck 升级必须保持已发布服务包可用。以后如果需要破坏性修改调用方式，只能新增 v2 并继续保留 v1，不能原地改变 v1 的字段、状态码或响应结构。平台根据安装记录里的协议版本选择处理逻辑，服务不需要给地址加 `/v1`，也不需要自行判断平台版本。若安装记录使用了当前平台尚未支持的协议版本，服务会保持停用，并提示升级 AgentDeck 或重新生成服务包。
 
 一个服务可以声明一个或多个智能体配置项，由服务程序决定每次请求使用哪一项。智能体选择就是普通配置，没有单独的槽位、触发入口或执行者开关。服务包不能写死实际智能体、并发或启用状态；用户保存的配置值就是实际智能体 ID，服务读取后通过 `execution.agentId` 直接提交。工作目录也不属于配置项，每条触发请求可以提供完整绝对路径，也可以省略后由平台自动分配。服务用可选的 `taskKey` 表达长期业务对象：相同 `taskKey` 始终归入同一个任务，不同事件追加新的运行。所有触发服务共享设置页的一个全局并发上限。
 
 ## 依赖安装与隔离
 
-平台共享 Node.js 和 Python 3.11+ 运行时，但每个服务拥有独立依赖环境：
+平台共享 Node.js 和 Python 运行时，但每个服务拥有独立依赖环境。平台不固定 Node.js 或 Python 的精确小版本；升级运行时后如果服务的独立依赖环境缺失或损坏，界面会要求重新安装：
 
 | 运行时 | 依赖声明 | 独立环境 | 安装命令来源 |
 | --- | --- | --- | --- |

@@ -1,10 +1,12 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 5,
+  "protocolVersion": 1,
   "id": "dev-directory",
   "name": "开发版目录监控",
   "version": "1.0.0",
   "description": "监听一个目录，在新增、修改或删除文件稳定后提交一次测试任务。",
   "configSchema": "config.schema.json",
+  "runtime": "node",
   "permissions": {
     "network": [],
     "secrets": [],

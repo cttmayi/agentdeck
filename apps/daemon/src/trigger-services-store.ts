@@ -18,6 +18,11 @@ import {
   type TriggerServiceRequest,
   type TriggerTaskLink,
 } from './trigger-service-model.ts'
+import {
+  TRIGGER_SERVICE_PROTOCOL_VERSIONS,
+  TRIGGER_SERVICE_PROTOCOL_VERSION,
+  type TriggerServiceProtocolVersion,
+} from './trigger-service-protocol.ts'
 import { detectTriggerServiceEnvironment } from './trigger-service-environment.ts'
 
 const MAX_DELIVERIES = 200
@@ -27,6 +32,7 @@ export class TriggerServiceValidationError extends Error {}
 interface PersistedService {
   id: string
   manifest: unknown
+  protocolVersion?: TriggerServiceProtocolVersion
   schema: unknown
   installedAt: number
   updatedAt: number
@@ -47,20 +53,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isLegacyManifest(value: unknown): boolean {
-  if (!isRecord(value)) return false
-  return value.schemaVersion === 1
-    || value.schemaVersion === 2
+function manifestIncompatibility(
+  value: unknown,
+  persistedProtocolVersion: unknown,
+): string | null {
+  if (!isRecord(value)) return null
+  if (
+    value['schemaVersion'] !== TRIGGER_SERVICE_MANIFEST_VERSION
     || 'executors' in value
     || 'triggers' in value
+    || persistedProtocolVersion === undefined
+  ) {
+    return '旧版触发服务与新协议不兼容，已停用；请重新生成并安装服务包。'
+  }
+  const protocolVersion = value['protocolVersion']
+  if (protocolVersion !== persistedProtocolVersion) {
+    return '服务包声明的协议版本与安装记录不一致，已停用；请重新安装服务包。'
+  }
+  if (
+    typeof protocolVersion !== 'number'
+    || !TRIGGER_SERVICE_PROTOCOL_VERSIONS.includes(protocolVersion as TriggerServiceProtocolVersion)
+  ) {
+    return `当前平台不支持触发服务协议版本 ${String(protocolVersion)}，已停用；请升级 AgentDeck 或重新生成服务包。`
+  }
+  return null
 }
 
-function legacyManifestForDisplay(value: unknown): unknown {
+function incompatibleManifestForDisplay(value: unknown): unknown {
   if (!isRecord(value)) return value
   const { executors: _executors, triggers: _triggers, ...manifest } = value
   void _executors
   void _triggers
-  return { ...manifest, schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION, runtime: 'node' }
+  return {
+    ...manifest,
+    schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION,
+    protocolVersion: TRIGGER_SERVICE_PROTOCOL_VERSION,
+    runtime: manifest['runtime'] === 'python' ? 'python' : 'node',
+  }
 }
 
 function persistedEnvironment(value: unknown): TriggerServiceEnvironment | null {
@@ -164,9 +193,14 @@ export class TriggerServiceStore {
     try {
       const persisted = await readJsonOrNull<PersistedService>(join(this.serviceDir(id), 'service.json'))
       if (persisted === null) return null
-      const legacy = isLegacyManifest(persisted.manifest)
+      const incompatibility = manifestIncompatibility(
+        persisted.manifest,
+        persisted.protocolVersion,
+      )
       const manifest = parseTriggerServiceManifest(
-        legacy ? legacyManifestForDisplay(persisted.manifest) : persisted.manifest,
+        incompatibility === null
+          ? persisted.manifest
+          : incompatibleManifestForDisplay(persisted.manifest),
       )
       if (manifest.id !== id) throw new Error('service.json 的身份与目录不一致')
       const schema = parseTriggerConfigSchema(persisted.schema)
@@ -178,13 +212,12 @@ export class TriggerServiceStore {
       const loaded: TriggerService = {
         id: persisted.id,
         manifest,
+        protocolVersion: manifest.protocolVersion,
         schema,
-        migrationError: legacy
-          ? '旧版触发服务与新接口不兼容，已停用；请重新生成并安装服务包。'
-          : null,
+        migrationError: incompatibility,
         installedAt: persisted.installedAt,
         updatedAt: persisted.updatedAt,
-        enabled: legacy ? false : persisted.enabled,
+        enabled: incompatibility === null ? persisted.enabled : false,
         configRevision: persisted.configRevision,
         config,
         rollbackConfig,
@@ -221,6 +254,7 @@ export class TriggerServiceStore {
     const persisted: PersistedService = {
       id: service.id,
       manifest: service.manifest,
+      protocolVersion: service.protocolVersion,
       schema: service.schema,
       installedAt: service.installedAt,
       updatedAt: service.updatedAt,
@@ -290,6 +324,7 @@ export class TriggerServiceStore {
     const service: TriggerService = {
       id: manifest.id,
       manifest,
+      protocolVersion: manifest.protocolVersion,
       schema,
       migrationError: null,
       installedAt: existing?.installedAt ?? Date.now(),

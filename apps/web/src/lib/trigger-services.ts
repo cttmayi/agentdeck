@@ -61,6 +61,8 @@ export interface TriggerDelivery {
 export interface TriggerService {
   id: string
   manifest: {
+    schemaVersion: 5
+    protocolVersion: 1
     id: string
     name: string
     version: string
@@ -68,6 +70,7 @@ export interface TriggerService {
     runtime: 'node' | 'python'
     permissions: { network: string[]; secrets: string[]; filesystem: string }
   }
+  protocolVersion: 1
   schema: TriggerConfigSchema
   migrationError: string | null
   enabled: boolean

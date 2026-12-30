@@ -10,12 +10,14 @@ import {
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const manifest = {
-  schemaVersion: 3,
+  schemaVersion: 5,
+  protocolVersion: 1,
   id: 'inbox-watcher',
   name: '收件箱监听',
   version: '1.0.0',
   description: '发现新文件后提交触发请求。',
   configSchema: 'config.schema.json',
+  runtime: 'node',
   permissions: { network: [], secrets: [], filesystem: 'service-data' },
 }
 
@@ -105,7 +107,6 @@ test('Python 候选使用固定 main.py 入口并显示 requirements.txt', async
   try {
     const pythonManifest = {
       ...manifest,
-      schemaVersion: 4,
       id: 'python-watcher',
       name: 'Python 监听',
       runtime: 'python',

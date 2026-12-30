@@ -5,12 +5,12 @@ import { test } from 'node:test'
 import {
   parseTriggerConfigSchema,
   parseTriggerServiceManifest,
-  parseTriggerServiceRequest,
   resolveTriggerConfiguredAgent,
   triggerAgentConfigFields,
   triggerConfigDefaults,
   validateTriggerConfig,
 } from './trigger-service-model.ts'
+import { parseTriggerServiceRequestV1 } from './trigger-service-protocol.ts'
 import {
   TriggerServiceStore,
   TriggerServiceValidationError,
@@ -18,12 +18,14 @@ import {
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const manifest = {
-  schemaVersion: 3,
+  schemaVersion: 5,
+  protocolVersion: 1,
   id: 'config-test',
   name: '配置测试服务',
   version: '1.0.0',
   description: '用于验证配置与安装规则。',
   configSchema: 'config.schema.json',
+  runtime: 'node',
   permissions: { network: [], secrets: [], filesystem: 'service-data' },
 }
 
@@ -70,18 +72,18 @@ async function writePackage(
 }
 
 test('服务 manifest 不接受槽位或触发入口，触发请求直接指定智能体', () => {
-  const legacy = parseTriggerServiceManifest(manifest)
-  assert.equal(legacy.id, 'config-test')
-  assert.equal(legacy.schemaVersion, 4)
-  assert.equal(legacy.runtime, 'node')
+  const parsedManifest = parseTriggerServiceManifest(manifest)
+  assert.equal(parsedManifest.id, 'config-test')
+  assert.equal(parsedManifest.schemaVersion, 5)
+  assert.equal(parsedManifest.protocolVersion, 1)
+  assert.equal(parsedManifest.runtime, 'node')
   const python = parseTriggerServiceManifest({
     ...manifest,
-    schemaVersion: 4,
     runtime: 'python',
   })
   assert.equal(python.runtime, 'python')
   assert.throws(
-    () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 4 }),
+    () => parseTriggerServiceManifest({ ...manifest, runtime: undefined }),
     /manifest.runtime 只能是 node 或 python/,
   )
   assert.throws(
@@ -94,10 +96,22 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   )
   assert.throws(
     () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 2 }),
-    /schemaVersion 必须是 4/,
+    /schemaVersion 必须是 5/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, schemaVersion: 4, protocolVersion: undefined }),
+    /schemaVersion 必须是 5/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, protocolVersion: undefined }),
+    /protocolVersion 必须是当前支持的协议版本：1/,
+  )
+  assert.throws(
+    () => parseTriggerServiceManifest({ ...manifest, protocolVersion: 2 }),
+    /protocolVersion 必须是当前支持的协议版本：1/,
   )
 
-  const parsed = parseTriggerServiceRequest({
+  const parsed = parseTriggerServiceRequestV1({
     requestId: 'req-1',
     occurredAt: '2026-12-29T10:00:00.000Z',
     taskKey: 'github:acme/app:pr:42',
@@ -112,7 +126,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   }
 
   const absoluteWorkDir = process.platform === 'win32' ? 'C:\\work' : '/tmp/work'
-  const withWorkDir = parseTriggerServiceRequest({
+  const withWorkDir = parseTriggerServiceRequestV1({
     requestId: 'req-3',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
@@ -124,7 +138,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
     assert.equal(withWorkDir.value.execution.workDir, absoluteWorkDir)
   }
 
-  const relativeWorkDir = parseTriggerServiceRequest({
+  const relativeWorkDir = parseTriggerServiceRequestV1({
     requestId: 'req-4',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
@@ -134,7 +148,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   assert.equal(relativeWorkDir.ok, false)
   if (!relativeWorkDir.ok) assert.match(relativeWorkDir.error, /完整绝对路径/)
 
-  const topLevelAgent = parseTriggerServiceRequest({
+  const topLevelAgent = parseTriggerServiceRequestV1({
     requestId: 'req-2',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
@@ -144,7 +158,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   assert.equal(topLevelAgent.ok, false)
   if (!topLevelAgent.ok) assert.match(topLevelAgent.error, /必须放在 execution 对象内/)
 
-  const oldTrigger = parseTriggerServiceRequest({
+  const oldTrigger = parseTriggerServiceRequestV1({
     requestId: 'req-5',
     triggerKey: 'tick',
     occurredAt: '2026-12-29T10:00:00.000Z',
@@ -154,7 +168,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   assert.equal(oldTrigger.ok, false)
   if (!oldTrigger.ok) assert.match(oldTrigger.error, /不支持旧执行者或触发入口字段/)
 
-  const executionAgent = parseTriggerServiceRequest({
+  const executionAgent = parseTriggerServiceRequestV1({
     requestId: 'req-6',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
@@ -164,7 +178,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   assert.equal(executionAgent.ok, false)
   if (!executionAgent.ok) assert.match(executionAgent.error, /execution 不支持字段：agentField/)
 
-  const oldCorrelation = parseTriggerServiceRequest({
+  const oldCorrelation = parseTriggerServiceRequestV1({
     requestId: 'req-7',
     occurredAt: '2026-12-29T10:00:00.000Z',
     correlationKey: 'github:acme/app:pr:42',
@@ -175,7 +189,7 @@ test('服务 manifest 不接受槽位或触发入口，触发请求直接指定�
   assert.equal(oldCorrelation.ok, false)
   if (!oldCorrelation.ok) assert.match(oldCorrelation.error, /correlationKey 已移除.*taskKey/)
 
-  const oldResume = parseTriggerServiceRequest({
+  const oldResume = parseTriggerServiceRequestV1({
     requestId: 'req-8',
     occurredAt: '2026-12-29T10:00:00.000Z',
     title: '检查任务',
@@ -352,7 +366,7 @@ test('taskKey 任务关联独立持久化，超过投递记录保留上限后仍
   }
 })
 
-test('旧版已安装服务保持可见但停用，重新安装新包后完成替换', async () => {
+test('旧实验版服务保持可见但停用，重新生成协议 v1 服务包后完成替换', async () => {
   const dataDir = await makeTempDir('trigger-service-legacy')
   const packageDir = await makeTempDir('trigger-service-legacy-package')
   try {
@@ -361,15 +375,14 @@ test('旧版已安装服务保持可见但停用，重新安装新包后完成�
     await writeFile(join(legacyDir, 'service.json'), JSON.stringify({
       id: 'legacy-service',
       manifest: {
-        schemaVersion: 2,
+        schemaVersion: 4,
         id: 'legacy-service',
         name: '旧版服务',
         version: '1.0.0',
-        description: '旧协议。',
+        description: '旧实验协议。',
         configSchema: 'config.schema.json',
+        runtime: 'node',
         permissions: { network: [], secrets: [], filesystem: 'service-data' },
-        executors: [{ key: 'default', name: '默认执行者', description: '' }],
-        triggers: [{ key: 'tick', name: '到点', description: '', executor: 'default' }],
       },
       schema: { type: 'object', properties: { endpoint: { type: 'string' } } },
       installedAt: 1,
@@ -385,8 +398,7 @@ test('旧版已安装服务保持可见但停用，重新安装新包后完成�
     assert.ok(legacy)
     assert.equal(legacy.enabled, false)
     assert.match(legacy.migrationError ?? '', /旧版触发服务/)
-    assert.equal('bindings' in legacy, false)
-    assert.equal('triggers' in legacy, false)
+    assert.equal(legacy.protocolVersion, 1)
     await assert.rejects(
       store.patchService('legacy-service', { enabled: true }),
       (error: unknown) => error instanceof TriggerServiceValidationError && error.message.includes('旧版触发服务'),
@@ -400,11 +412,53 @@ test('旧版已安装服务保持可见但停用，重新安装新包后完成�
     assert.equal(replaced.installed, true)
     assert.equal(replaced.updated, true)
     assert.equal(replaced.service.migrationError, null)
-    assert.equal(replaced.service.manifest.schemaVersion, 4)
+    assert.equal(replaced.service.manifest.schemaVersion, 5)
+    assert.equal(replaced.service.protocolVersion, 1)
     assert.equal(replaced.service.config['agent'], 'agent-1')
+    const reloaded = new TriggerServiceStore(dataDir)
+    await reloaded.init()
+    assert.equal(reloaded.get('legacy-service')?.protocolVersion, 1)
   } finally {
     await cleanup(dataDir)
     await cleanup(packageDir)
+  }
+})
+
+test('安装记录中的未来协议版本保持可见但不会按当前协议运行', async () => {
+  const dataDir = await makeTempDir('trigger-service-future-protocol')
+  try {
+    const serviceDir = join(dataDir, 'trigger-services', 'future-service')
+    await mkdir(join(serviceDir, 'package'), { recursive: true })
+    await writeFile(join(serviceDir, 'service.json'), JSON.stringify({
+      id: 'future-service',
+      protocolVersion: 2,
+      manifest: {
+        schemaVersion: 5,
+        protocolVersion: 2,
+        id: 'future-service',
+        name: '未来协议服务',
+        version: '1.0.0',
+        description: '需要更新平台才能运行。',
+        configSchema: 'config.schema.json',
+        runtime: 'node',
+        permissions: { network: [], secrets: [], filesystem: 'service-data' },
+      },
+      schema: { type: 'object', properties: {} },
+      installedAt: 1,
+      updatedAt: 1,
+      enabled: true,
+      configRevision: 1,
+    }), 'utf8')
+    await writeFile(join(serviceDir, 'config.json'), '{}\n', 'utf8')
+
+    const store = new TriggerServiceStore(dataDir)
+    await store.init()
+    const future = store.get('future-service')
+    assert.ok(future)
+    assert.equal(future.enabled, false)
+    assert.match(future.migrationError ?? '', /不支持触发服务协议版本 2/)
+  } finally {
+    await cleanup(dataDir)
   }
 })
 

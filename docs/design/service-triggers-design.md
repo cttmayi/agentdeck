@@ -50,8 +50,6 @@
 
 平台在普通配置表单中把它渲染成智能体下拉框，保存的值就是本机智能体 ID。一个服务可以按需要声明一个或多个这样的配置项，由服务程序决定每次请求使用哪一项。没有单独的执行者开关、槽位列表或触发入口列表；服务级开关控制整个服务，配置项是否完整由 schema 的 `required` 决定。
 
-工作目录只出现在具体触发请求里：带了就按完整绝对路径使用，没带就由平台为这次任务自动分配。服务可以在请求里提出工作目录、续接或忙时策略；平台拒绝相对路径。所有触发服务共享设置页里的一个全局同时运行上限；上限只统计触发服务创建且尚未结束的任务，不统计服务进程、聊天任务、手动任务或排队记录。
-
 服务可以在请求里提出工作目录、续接或忙时策略。`execution.workDir` 必须是完整绝对路径；平台不会把相对路径解释成当前目录。所有触发服务共享设置页里的一个全局同时运行上限；上限只统计触发服务创建且尚未结束的任务，不统计服务进程、聊天任务、手动任务或排队记录。
 
 ## 服务包结构
@@ -72,7 +70,8 @@ services/github-watcher/
 
 ```json
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
+  "protocolVersion": 1,
   "id": "github-watcher",
   "name": "GitHub 监听",
   "version": "1.2.0",
@@ -87,14 +86,18 @@ services/github-watcher/
 }
 ```
 
-`runtime` 只能选择 `node` 或 `python`。平台共享 Node.js 和 Python 3.11+ 运行时，但不让服务依赖全局安装的包：
+`runtime` 只能选择 `node` 或 `python`。平台共享 Node.js 和 Python 运行时，但不固定精确小版本，也不让服务依赖全局安装的包：
 
 | 运行时 | 固定入口 | 依赖声明 | 每服务独立环境 |
 | --- | --- | --- | --- |
 | `node` | `node src/index.mjs` | `package.json` | `node_modules/` |
 | `python` | `python src/main.py` | `requirements.txt` | `.venv/` |
 
-入口由运行时固定，不由用户配置，也不能由 manifest 声明任意启动命令；缺少固定入口的服务包不能安装。平台只兼容读取旧版 `schemaVersion: 3` 并视为 Node.js，新候选统一生成 `schemaVersion: 4`。
+入口由运行时固定，不由用户配置，也不能由 manifest 声明任意启动命令；缺少固定入口的服务包不能安装。新服务包统一使用 `schemaVersion: 5` 和 `protocolVersion: 1`，不再兼容此前的实验性包。
+
+`schemaVersion` 管理服务包结构，`protocolVersion` 管理服务调用平台的接口协议，两者不能混为一个版本号。平台把协议版本保存到服务安装记录，并在每次启动服务时把它绑定到新的 `runId`；该运行的心跳和请求处理都使用绑定的版本，避免更新服务包时新旧进程混用协议。URL 不带版本号，因为服务通过平台注入的固定地址访问，不需要猜测平台版本。
+
+协议 v1 是兼容承诺的起点。后续 AgentDeck 升级必须保留 v1 的字段、状态码和响应结构；破坏性修改只能登记为 v2，并继续提供 v1 适配器。当前平台不支持的协议版本不会猜测执行：新包拒绝安装，已有记录保持可见但停用，并提示升级平台或重新生成服务包。共享 Node.js 或 Python 升级后若独立依赖环境损坏，平台提示用户重装，而不是固定解释器的精确版本。
 
 依赖文件只在确实使用第三方包时提供。平台从触发器页执行安装，而不是让服务在运行时运行 npm 或 pip：Node.js 使用 `npm install --omit=dev` 装到服务的 `node_modules/`，Python 创建服务的 `.venv/` 后在环境内用 `python -m pip install -r requirements.txt`。安装只影响该服务目录。
 
@@ -230,7 +233,7 @@ Content-Type: application/json
 
 这里刻意区分“进程挂了”和“服务在运行但业务暂时降级”：GitHub 短时不可用不应该导致服务被反复杀死，服务应在继续发送心跳的同时报告 `degraded`；只有运行循环本身失去响应时才按心跳超时处理。
 
-每次启动都会生成新的 `runId`。心跳和触发请求都必须携带当前运行的 `runId`；平台收到旧进程的心跳或请求时返回 `409 stale_run`，不会把旧进程的残留信号当成新进程健康。平台收到 `unresponsive` 状态后停止接收该运行的触发请求；已有任务和投递记录保留，恢复后的新运行继续从服务的数据目录恢复游标。
+每次启动都会生成新的 `runId`。心跳和触发请求都必须携带当前运行的 `runId`；平台收到旧进程的心跳或请求时返回 `409 stale_run`，不会把旧进程的残留信号当成新进程健康。心跳超时后平台停止接收该运行的触发请求；已有任务和投递记录保留，恢复后的新运行继续从服务的数据目录恢复游标。
 
 心跳超时后的自动恢复采用退避：2 秒、10 秒、30 秒；连续 3 次启动仍失败后进入「启动失败」，不再无限重启。用户可以在服务详情点击「重试启动」，平台创建新的 `runId` 并重新开始宽限期。
 
@@ -252,7 +255,7 @@ Content-Type: application/json
 {
   "requestId": "gh-delivery-7f1d2c",
   "occurredAt": "2026-12-29T12:04:18Z",
-  "correlationKey": "agentdeck#42",
+  "taskKey": "repository:agentdeck/agentdeck:pr:42",
   "title": "分析 PR #42 的 bug 修复",
   "task": "请检查 PR #42 的改动，重点看队列重试与错误恢复，并给出可执行的审查结论。",
   "data": {
@@ -263,7 +266,6 @@ Content-Type: application/json
   "execution": {
     "agentId": "01M9T4AXS26BS7AZ8PQ3NJE685",
     "workDir": "/Users/ling/repos/agentdeck",
-    "resumeMode": "resume",
     "whenBusy": "queue"
   }
 }
@@ -271,9 +273,11 @@ Content-Type: application/json
 
 协议约束：
 
+- 平台按服务安装记录中的 `protocolVersion` 选择解析器；本接口是协议 v1，固定字段不能因内部重构而变更；
 - 请求必须携带当前运行的 `runId`；平台不接受已失联或已被替换的旧进程提交请求；
 - `execution.agentId` 必填，由触发程序直接指定；平台确认该智能体仍存在且可派发；
 - `requestId` 同时作为幂等键；服务网络失败后用同一个值重试；
+- `taskKey` 是长期业务对象的稳定身份；相同值续接同一任务，不包含 `correlationKey` 或 `resumeMode`；
 - `task` 是服务已经组装好的最终任务正文，平台不再执行另一套业务条件或模板；
 - `execution.workDir` 如果存在，必须是完整绝对路径；相对路径返回 `422 invalid_request`。省略时平台自动分配工作目录；
 - `execution.whenBusy` 为 `queue` 时等待全局触发并发额度，为 `skip` 时在额度已满时跳过本次派发，并在投递记录中保留原因；
@@ -289,6 +293,7 @@ Content-Type: application/json
 | `409 service_disabled` | 服务已停用 |
 | `409 stale_run` | 请求来自旧进程；平台当前运行已有新的 `runId` |
 | `409 service_unavailable` | 服务已被判定心跳超时，正在恢复或被停用 |
+| `409 unsupported_protocol` | 安装记录使用的协议版本不受当前平台支持 |
 | `422 invalid_request` | 字段缺失、超限或格式错误 |
 | `429 rate_limited` | 触发频率超过平台限制，服务应按 `Retry-After` 重试 |
 
@@ -303,7 +308,7 @@ Content-Type: application/json
 3. 按 `(serviceId, requestId)` 去重；
 4. 确认 `execution.agentId` 对应的智能体存在且可派发；不存在、已删除或不可派发时直接拒绝；
 5. 校验请求中的 `execution.workDir`：存在时必须是绝对路径；省略时在创建新任务时由平台分配。续接已有任务时沿用该任务的目录；
-6. 将请求与校验结果合并成内部投递记录：服务负责标题、任务、关联键、数据、智能体 ID 和可选目录，平台记录实际智能体名称用于展示；
+6. 将请求与校验结果合并成内部投递记录：服务负责标题、任务、`taskKey`、数据、智能体 ID 和可选目录，平台记录实际智能体名称用于展示；
 7. 应用平台全局触发并发限制，持久化记录，再创建任务或向同一任务线追加 Run；
 8. 返回投递编号，后续状态与普通任务一致。
 

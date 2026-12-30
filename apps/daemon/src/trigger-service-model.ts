@@ -1,7 +1,10 @@
 import type { RunId } from '@agentdeck/protocol'
-import { isAbsolutePathInput, normalizePathInput } from './path-input.ts'
+import {
+  parseTriggerServiceProtocolVersion,
+  type TriggerServiceProtocolVersion,
+} from './trigger-service-protocol.ts'
 
-export const TRIGGER_SERVICE_MANIFEST_VERSION = 4
+export const TRIGGER_SERVICE_MANIFEST_VERSION = 5
 
 export type TriggerServiceRuntimeKind = 'node' | 'python'
 
@@ -26,7 +29,8 @@ export interface TriggerServiceEnvironment {
 }
 
 export interface TriggerServiceManifest {
-  schemaVersion: 4
+  schemaVersion: 5
+  protocolVersion: TriggerServiceProtocolVersion
   id: string
   name: string
   version: string
@@ -108,6 +112,7 @@ export interface TriggerDelivery {
 export interface TriggerService {
   id: string
   manifest: TriggerServiceManifest
+  protocolVersion: TriggerServiceProtocolVersion
   schema: TriggerConfigSchema
   migrationError: string | null
   installedAt: number
@@ -155,8 +160,6 @@ export function resolveTriggerConfiguredAgent(
   }
   return { ok: true, field, agentId: value.trim() }
 }
-
-export type TriggerServiceParseResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -212,8 +215,7 @@ function validateAgentConfigExtensions(schema: TriggerConfigSchema, path: string
   if (schema.items !== undefined) validateAgentConfigExtensions(schema.items, `${path}.items`)
 }
 
-function triggerRuntime(value: unknown, required: boolean): TriggerServiceRuntimeKind {
-  if (value === undefined && !required) return 'node'
+function triggerRuntime(value: unknown): TriggerServiceRuntimeKind {
   if (value !== 'node' && value !== 'python') {
     throw new Error('manifest.runtime 只能是 node 或 python')
   }
@@ -231,6 +233,7 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
   }
   const allowed = new Set([
     'schemaVersion',
+    'protocolVersion',
     'id',
     'name',
     'version',
@@ -242,13 +245,11 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
   const extra = Object.keys(raw).filter((key) => !allowed.has(key))
   if (extra.length > 0) throw new Error(`manifest.json 不支持字段：${extra.join('、')}`)
   const schemaVersion = raw['schemaVersion']
-  if (schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION && schemaVersion !== 3) {
-    throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}（仍兼容 3）`)
+  if (schemaVersion !== TRIGGER_SERVICE_MANIFEST_VERSION) {
+    throw new Error(`manifest.schemaVersion 必须是 ${TRIGGER_SERVICE_MANIFEST_VERSION}；旧版服务包请重新生成`)
   }
-  if (schemaVersion === 3 && raw['runtime'] !== undefined) {
-    throw new Error('manifest.schemaVersion 3 不能声明 runtime；请升级到 4')
-  }
-  const runtime = triggerRuntime(raw['runtime'], schemaVersion === TRIGGER_SERVICE_MANIFEST_VERSION)
+  const protocolVersion = parseTriggerServiceProtocolVersion(raw['protocolVersion'])
+  const runtime = triggerRuntime(raw['runtime'])
   const id = safeServiceId(raw['id'])
   const name = text(raw['name'], 'manifest.name', 100)
   const version = text(raw['version'], 'manifest.version', 40)
@@ -274,6 +275,7 @@ export function parseTriggerServiceManifest(raw: unknown): TriggerServiceManifes
   }
   return {
     schemaVersion: TRIGGER_SERVICE_MANIFEST_VERSION,
+    protocolVersion,
     id,
     name,
     version,
@@ -379,116 +381,3 @@ export function validateTriggerConfig(
   }
   return errors
 }
-
-const EXECUTOR_FIELDS = [
-  'executor',
-  'executorId',
-  'executorType',
-  'agent',
-  'workflow',
-  'workflowId',
-  'binding',
-  'bindingId',
-  'groupId',
-  'trigger',
-  'triggerKey',
-  'slot',
-  'slotId',
-]
-
-const REQUEST_EXECUTION_FIELDS = new Set([
-  'agentId',
-  'workDir',
-  'whenBusy',
-])
-
-const REQUEST_FIELDS = new Set([
-  'requestId',
-  'occurredAt',
-  'taskKey',
-  'title',
-  'task',
-  'data',
-  'execution',
-])
-
-function parseTriggerServiceRequest(raw: unknown): TriggerServiceParseResult<TriggerServiceRequest> {
-  try {
-    if (!isRecord(raw)) throw new Error('请求体必须是 JSON 对象')
-    if ('agentId' in raw || 'workDir' in raw || 'whenBusy' in raw) {
-      throw new Error('智能体和工作目录等执行参数必须放在 execution 对象内')
-    }
-    if ('correlationKey' in raw) {
-      throw new Error('correlationKey 已移除；需要续接同一任务时请改用 taskKey')
-    }
-    if ('resumeMode' in raw) {
-      throw new Error('resumeMode 已移除；传入 taskKey 会续接该稳定业务对象对应的任务')
-    }
-    const forbidden = EXECUTOR_FIELDS.filter((field) => field in raw)
-    if (forbidden.length > 0) {
-      throw new Error(`触发请求不支持旧执行者或触发入口字段：${forbidden.join('、')}`)
-    }
-    const extra = Object.keys(raw).filter((field) => !REQUEST_FIELDS.has(field))
-    if (extra.length > 0) throw new Error(`触发请求不支持字段：${extra.join('、')}`)
-    const requestId = text(raw['requestId'], 'requestId', 200)
-    const occurredAt = text(raw['occurredAt'], 'occurredAt', 80)
-    if (!Number.isFinite(Date.parse(occurredAt))) throw new Error('occurredAt 必须是 ISO 8601 时间')
-    const taskKey =
-      raw['taskKey'] === undefined
-        ? undefined
-        : text(raw['taskKey'], 'taskKey', 500).trim()
-    const title = text(raw['title'], 'title', 500)
-    const task = text(raw['task'], 'task', 100_000)
-    const data =
-      raw['data'] === undefined
-        ? undefined
-        : (() => {
-            if (!isRecord(raw['data'])) throw new Error('data 必须是 JSON 对象')
-            if (JSON.stringify(raw['data']).length > 256 * 1024) throw new Error('data 不能超过 256 KiB')
-            return raw['data']
-          })()
-    if (!isRecord(raw['execution'])) throw new Error('execution 必须是 JSON 对象')
-    if ('resumeMode' in raw['execution']) {
-      throw new Error('execution.resumeMode 已移除；传入 taskKey 会续接该稳定业务对象对应的任务')
-    }
-    const executionExtra = Object.keys(raw['execution']).filter(
-      (key) => !REQUEST_EXECUTION_FIELDS.has(key),
-    )
-    if (executionExtra.length > 0) throw new Error(`execution 不支持字段：${executionExtra.join('、')}`)
-    const agentId = text(raw['execution']['agentId'], 'execution.agentId', 200)
-    let workDir: string | undefined
-    if (raw['execution']['workDir'] !== undefined) {
-      const candidate = text(raw['execution']['workDir'], 'execution.workDir', 4000).trim()
-      const normalized = normalizePathInput(candidate)
-      if (!isAbsolutePathInput(normalized)) {
-        throw new Error('execution.workDir 必须是完整绝对路径')
-      }
-      workDir = normalized
-    }
-    const whenBusy = raw['execution']['whenBusy']
-    if (whenBusy !== undefined && whenBusy !== 'skip' && whenBusy !== 'queue') {
-      throw new Error('execution.whenBusy 只能是 skip 或 queue')
-    }
-    const execution: TriggerServiceRequest['execution'] = {
-      agentId,
-      ...(workDir === undefined ? {} : { workDir }),
-      ...(whenBusy === undefined ? {} : { whenBusy }),
-    }
-    return {
-      ok: true,
-      value: {
-        requestId,
-        occurredAt,
-        ...(taskKey === undefined ? {} : { taskKey }),
-        title,
-        task,
-        ...(data === undefined ? {} : { data }),
-        execution,
-      },
-    }
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
-}
-
-export { parseTriggerServiceRequest }

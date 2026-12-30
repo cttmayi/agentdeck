@@ -272,12 +272,14 @@ async function installService(
   await writeFile(
     join(packageDir, 'manifest.json'),
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 5,
+      protocolVersion: 1,
       id,
       name: `测试服务 ${id}`,
       version: '1.0.0',
       description: '运行时测试。',
       configSchema: 'config.schema.json',
+      runtime: 'node',
       permissions: { network: [], secrets: [], filesystem: 'service-data' },
     }),
     'utf8',
@@ -881,12 +883,14 @@ setInterval(() => void heartbeat(), 500)
 `
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 3,
+    schemaVersion: 5,
+    protocolVersion: 1,
     id: 'auto-recovery',
     name: '自动恢复测试',
     version: '1.0.0',
     description: '验证累计恢复次数。',
     configSchema: 'config.schema.json',
+    runtime: 'node',
     permissions: { network: [], secrets: [], filesystem: 'service-data' },
   }), 'utf8')
   await writeFile(join(packageDir, 'config.schema.json'), JSON.stringify({
@@ -942,7 +946,8 @@ test('Python 服务没有第三方依赖时直接使用平台解释器启动', a
   const packageDir = await makeTempDir('trigger-service-python-no-deps-package')
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
+    protocolVersion: 1,
     id: 'python-no-deps',
     name: 'Python 无依赖测试',
     version: '1.0.0',
@@ -1031,7 +1036,8 @@ test('依赖状态声称已就绪但 .venv 缺失时，运行时明确失败并�
   const packageDir = await makeTempDir('trigger-service-missing-venv-package')
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
+    protocolVersion: 1,
     id: 'missing-python-env',
     name: '缺失 Python 环境',
     version: '1.0.0',
@@ -1087,7 +1093,8 @@ test('依赖安装接口隔离安装，重启启用中的服务且只重装本�
   await mkdir(join(packageDir, 'src'), { recursive: true })
   await mkdir(join(packageDir, 'vendor', 'local-library'), { recursive: true })
   await writeFile(join(packageDir, 'manifest.json'), JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
+    protocolVersion: 1,
     id: 'install-api',
     name: '依赖安装接口测试',
     version: '1.0.0',
