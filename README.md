@@ -34,12 +34,6 @@ AgentDeck 可在 macOS、Linux 和 Windows 上运行。Windows 的已知限制�
 npm install -g https://github.com/cttmayi/agentdeck/releases/latest/download/agentdeck.tgz
 ```
 
-不需要语音功能时，可以加 `--omit=optional`，安装过程只需要访问 GitHub：
-
-```bash
-npm install -g --omit=optional https://github.com/cttmayi/agentdeck/releases/latest/download/agentdeck.tgz
-```
-
 这条地址始终指向最新正式版，升级时重跑同一条命令即可。需要安装指定版本时，再从 [GitHub Releases](https://github.com/cttmayi/agentdeck/releases) 下载对应的 `agentdeck-X.Y.Z.tgz`。
 
 > 不要执行 `npm install -g agentdeck`。npm registry 里的同名包不是这个项目。
