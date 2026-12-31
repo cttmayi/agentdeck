@@ -20,7 +20,12 @@
   } from '../lib/chat-scroll.ts'
   import { ChatRenderCache } from '../lib/chat-render-cache.ts'
   import { isTerminalRunStatus } from '../lib/run-status.ts'
-  import { runConversationCommand } from '../lib/chat-actions.ts'
+  import {
+    loadCommandProcess,
+    openCommandProcessManager,
+    startCommandProcess,
+    type CommandProcessView,
+  } from '../lib/command-processes.ts'
   import {
     chatTurnWindow as computeChatTurnWindow,
     type ChatTurnWindow,
@@ -3119,6 +3124,48 @@
     void openPath(link, rel)
   }
 
+  function commandStatusText(process: CommandProcessView): string {
+    if (process.status === 'running') return $t('markdown.runCommandRunning')
+    if (process.status === 'succeeded') return $t('markdown.runCommandDone')
+    if (process.status === 'cancelled') return $t('markdown.runCommandCancelled')
+    if (process.status === 'timed-out') return $t('markdown.runCommandTimedOut')
+    return $t('markdown.runCommandFailed')
+  }
+
+  function renderCommandResult(container: HTMLDivElement, process: CommandProcessView): void {
+    const lines = [
+      `${commandStatusText(process)}${
+        process.exitCode === null
+          ? ''
+          : ` · ${$t('markdown.runCommandExit', { code: process.exitCode })}`
+      }`,
+    ]
+    if (process.error !== null) lines.push(process.error)
+    const output = [process.stdout.trimEnd(), process.stderr.trimEnd()]
+      .filter((part) => part !== '')
+      .join('\n')
+    if (output !== '') lines.push(output)
+    else if (process.status === 'succeeded') lines.push($t('markdown.runCommandNoOutput'))
+    if (process.truncated) lines.push($t('markdown.runCommandTruncated'))
+
+    container.textContent = ''
+    container.dataset['state'] =
+      process.status === 'succeeded'
+        ? 'success'
+        : process.status === 'running'
+          ? 'running'
+          : 'failed'
+    const text = document.createElement('div')
+    text.className = 'code-command-output'
+    text.textContent = lines.join('\n\n')
+    const manage = document.createElement('button')
+    manage.type = 'button'
+    manage.className = 'btn btn--link btn--sm'
+    manage.textContent = $t('markdown.runCommandOpenManager')
+    manage.addEventListener('click', () => openCommandProcessManager(process.id))
+    container.append(text, manage)
+  }
+
   async function runDisplayedCommand(button: HTMLButtonElement): Promise<void> {
     const conversation = activeConversation
     const bar = button.parentElement
@@ -3146,24 +3193,31 @@
     button.disabled = true
     button.textContent = $t('markdown.runCommandRunning')
     try {
-      const result = await runConversationCommand(conversation.id, command, shell)
-      const succeeded = result.exitCode === 0 && !result.timedOut && result.error === null
-      const lines = [
-        `${$t(succeeded ? 'markdown.runCommandDone' : 'markdown.runCommandFailed')}${
-          result.exitCode === null
-            ? ''
-            : ` · ${$t('markdown.runCommandExit', { code: result.exitCode })}`
-        }`,
-      ]
-      if (result.error !== null) lines.push(result.error)
-      const output = [result.stdout.trimEnd(), result.stderr.trimEnd()]
-        .filter((part) => part !== '')
-        .join('\n')
-      if (output !== '') lines.push(output)
-      else if (succeeded) lines.push($t('markdown.runCommandNoOutput'))
-      if (result.truncated) lines.push($t('markdown.runCommandTruncated'))
-      resultView.dataset['state'] = succeeded ? 'success' : 'failed'
-      resultView.textContent = lines.join('\n\n')
+      let process = await startCommandProcess(conversation.id, command, shell)
+      renderCommandResult(resultView, process)
+      while (process.status === 'running' && block.isConnected) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1_000))
+        if (!block.isConnected) break
+        try {
+          process = await loadCommandProcess(process.id)
+          renderCommandResult(resultView, process)
+        } catch (error) {
+          const text = document.createElement('div')
+          text.className = 'code-command-output'
+          text.textContent = `${commandStatusText(process)}\n\n${
+            error instanceof Error ? error.message : String(error)
+          }`
+          const manage = document.createElement('button')
+          manage.type = 'button'
+          manage.className = 'btn btn--link btn--sm'
+          manage.textContent = $t('markdown.runCommandOpenManager')
+          manage.addEventListener('click', () => openCommandProcessManager(process.id))
+          resultView.textContent = ''
+          resultView.dataset['state'] = 'failed'
+          resultView.append(text, manage)
+          break
+        }
+      }
     } catch (error) {
       resultView.dataset['state'] = 'failed'
       resultView.textContent = `${$t('markdown.runCommandFailed')}\n\n${

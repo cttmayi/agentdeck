@@ -2,6 +2,7 @@
   import { unreadCount } from '../lib/stores.ts'
   import { t } from '../lib/i18n.ts'
   import Icon from './Icon.svelte'
+  import CommandProcessManager from './CommandProcessManager.svelte'
   import { VIEW_TITLE_KEYS, go, openDrawer, view } from '../lib/view.ts'
   import { actionsFor, pageActions } from '../lib/page-actions.ts'
 
@@ -171,6 +172,7 @@
          和左边那一排页面动作一样重。图标 + tooltip 是顶栏控件该有的样子：
          一眼是控件，hover 才说明是哪个。icon 只做装饰（`aria-hidden`），
          名字由 `aria-label` 给读屏器。 -->
+    <CommandProcessManager />
     <button
       type="button"
       class="btn btn--ghost btn--icon"

@@ -40,7 +40,11 @@ import {
   type Store,
 } from '@agentdeck/domain'
 import { installSkillPackPayloads, installSkillPayloads } from './skill-install.ts'
-import { runChatCommand, type ChatCommandShell } from './chat-command.ts'
+import {
+  ChatCommandManager,
+  runChatCommand,
+  type ChatCommandShell,
+} from './chat-command.ts'
 import {
   canUpdateSkill,
   SkillUpdateError,
@@ -2742,6 +2746,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         activeRunCount: options.appUpdate.activeRunCount ?? (() => executor.activeCount),
       })
     : null
+
+  const chatCommands = new ChatCommandManager()
 
   // ── Host 校验：防 DNS rebinding ──
   const server = createServer((req, res) => {
@@ -8481,6 +8487,86 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       return
     }
 
+    if (path === '/api/command-processes' && req.method === 'GET') {
+      sendJson(res, 200, {
+        items: chatCommands.list(),
+        runningCount: chatCommands.runningCount(),
+      })
+      return
+    }
+
+    if (path === '/api/command-processes' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        conversationId?: unknown
+        command?: unknown
+        shell?: unknown
+      }
+      const conversationId = typeof body.conversationId === 'string' ? body.conversationId : ''
+      const command = typeof body.command === 'string' ? body.command.trim() : ''
+      if (conversationId === '') {
+        sendJson(res, 400, { error: '需要 conversationId', code: 'conversation_id_required' })
+        return
+      }
+      if (command === '') {
+        sendJson(res, 400, { error: '需要 command', code: 'command_required' })
+        return
+      }
+      const conversation = await store.getConversation(conversationId as ConversationId)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const shell: ChatCommandShell =
+        body.shell === 'powershell' || body.shell === 'cmd' ? body.shell : 'shell'
+      const cwd = resolveWorkDir({
+        requested: conversation.workDir,
+        subject: { type: 'conversation', id: conversation.id },
+        fallbackId: conversation.id,
+        workRoot,
+      }).path
+      sendJson(
+        res,
+        202,
+        chatCommands.start({
+          conversationId: conversation.id,
+          conversationTitle: conversation.title,
+          command,
+          shell,
+          cwd,
+        }),
+      )
+      return
+    }
+
+    const commandProcessMatch = /^\/api\/command-processes\/([^/]+)(?:\/(cancel))?$/.exec(path)
+    if (commandProcessMatch) {
+      const processId = commandProcessMatch[1] as string
+      if (commandProcessMatch[2] === 'cancel') {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: '这个地址只接受 POST' })
+          return
+        }
+        const cancelled = await chatCommands.cancel(processId)
+        if (cancelled === null) {
+          sendJson(res, 404, { error: '进程不存在' })
+          return
+        }
+        sendJson(res, 200, cancelled)
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: '这个地址只接受 GET' })
+        return
+      }
+      const process = chatCommands.get(processId)
+      if (process === null) {
+        sendJson(res, 404, { error: '进程不存在' })
+        return
+      }
+      sendJson(res, 200, process)
+      return
+    }
+
     const conversationCommandMatch = /^\/api\/conversations\/([^/]+)\/command$/.exec(path)
     if (req.method === 'POST' && conversationCommandMatch) {
       const id = conversationCommandMatch[1] as ConversationId
@@ -12154,6 +12240,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       while (triggerLocks.size > 0) {
         await Promise.allSettled([...triggerLocks.values()])
       }
+      await chatCommands.close()
       // 先断开所有连接：`server.close()` 会等现有连接自然结束，而页面的
       // keep-alive 与 SSE 长连接可能挂很久——那会让"停止 daemon"看起来卡住。
       server.closeAllConnections()

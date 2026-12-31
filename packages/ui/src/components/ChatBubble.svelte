@@ -200,5 +200,8 @@
 
   .bubble.markdown :global(.code-command-block > pre) {
     padding-right: 5.5rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
 </style>

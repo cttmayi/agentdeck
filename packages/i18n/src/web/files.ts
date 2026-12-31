@@ -157,6 +157,9 @@ export const filesText = {
   'markdown.runCommandExit': { zh: '退出码 {code}', en: 'exit code {code}' },
   'markdown.runCommandNoOutput': { zh: '命令已完成，没有输出。', en: 'Completed with no output.' },
   'markdown.runCommandTruncated': { zh: '输出过长，只显示末尾一部分。', en: 'Output was long; only the tail is shown.' },
+  'markdown.runCommandCancelled': { zh: '命令已终止', en: 'Command cancelled' },
+  'markdown.runCommandTimedOut': { zh: '命令已超时并停止', en: 'Command timed out and stopped' },
+  'markdown.runCommandOpenManager': { zh: '进程管理', en: 'Processes' },
   'files.jsonBroken': {
     zh: '这份 JSON 解析不了，按原文显示——不替它猜一个结构出来。',
     en: 'This JSON does not parse, so it is shown raw rather than guessing a structure.',
