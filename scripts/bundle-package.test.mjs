@@ -18,18 +18,28 @@ describe('★★ D538：资源怎么摆（包里不能是仓库目录树的镜�
    * `repoFile('docs','guide',…)` 全都自然指对。这条判据红了 = 装出来的包会在运行时报
    * "资源找不到"，而源仓库里一切正常（最难查的那种）。
    */
-  test('四个资源按包内相对路径摆，不是仓库里的原路径', () => {
+  test('六个资源按包内相对路径摆，不是仓库里的原路径', () => {
     const items = stagedResources()
     const byTo = new Map(items.map((i) => [i.to, i.from]))
     assert.equal(byTo.get('dist'), 'apps/web/dist', '界面产物 → <包>/dist/（web 服务读 ../dist/）')
     assert.equal(
       byTo.get('dist/pre-tool-use.py'),
       'apps/daemon/src/run-hooks/pre-tool-use.py',
-      '钩子脚本 → <包>/dist/（inject 读 ./pre-tool-use.py）',
+      'Claude 钩子脚本 → <包>/dist/（inject 读 ./pre-tool-use.py）',
+    )
+    assert.equal(
+      byTo.get('dist/codex-pre-tool-use.py'),
+      'apps/daemon/src/run-hooks/codex-pre-tool-use.py',
+      'Codex 钩子脚本 → <包>/dist/（inject 读 ./codex-pre-tool-use.py）',
+    )
+    assert.equal(
+      byTo.get('dist/hook_policy.py'),
+      'apps/daemon/src/run-hooks/hook_policy.py',
+      '共享路径策略 → <包>/dist/（两个 adapter 都 import 它）',
     )
     assert.equal(byTo.get('catalog'), 'apps/daemon/catalog', 'material/vendor → <包>/catalog/')
     assert.equal(byTo.get('docs/guide'), 'docs/guide', '使用指南 → <包>/docs/guide/')
-    assert.equal(items.length, 4)
+    assert.equal(items.length, 6)
   })
 
   test('每一项都指明是目录还是文件（拷错类型不会静默成功）', () => {

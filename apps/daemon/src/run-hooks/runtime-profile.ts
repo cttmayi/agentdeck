@@ -290,7 +290,8 @@ export class CodexProfile extends RuntimeProfile {
       notes.push(
         `⚠️ codex 个人配置隔离未生效（${sync.reason ?? '未知原因'}）——` +
           '本次 run **直接用你自己的 ~/.codex 配置**（不复制、不重定向）；' +
-          '代价是 agent 能看到并使用你的用户级 skill（如 browser-use）。',
+          '代价是 agent 能看到并使用你的用户级 skill（如 browser-use），' +
+          '而且**本次没有任务隔离拦截**（PreToolUse hook 住在受管 CODEX_HOME 里）。',
       )
       return {
         ok: false,
@@ -320,6 +321,7 @@ export class CodexProfile extends RuntimeProfile {
     const facts: string[] = [
       `codex 个人配置隔离：已启用受管配置目录（${sync.configDir}）`,
       `CODEX_HOME 下用户级 skill 不可见，已同步 ${sync.copied.join('、')}`,
+      ...(sync.hookScript === null ? [] : ['任务隔离 hook 已装']),
     ]
     if (sync.hostSkillsDisabled.length > 0) {
       facts.push(
@@ -346,6 +348,11 @@ export class CodexProfile extends RuntimeProfile {
           `codex 项目级 config：\`.codex/config.toml\` 会加载（指纹 ${sync.trustedProjectConfigHash}）。`,
         )
       }
+    }
+    if (sync.hookScript === null) {
+      notes.push(
+        '⚠️ 任务隔离 hook 没装上：这次**没有越界路径拦截**（PreToolUse hook 住在受管 CODEX_HOME 里）。',
+      )
     }
     return {
       ok: true,

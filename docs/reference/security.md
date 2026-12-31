@@ -4,7 +4,7 @@
 > **使用者要接受哪些风险**。原理与威胁模型的叙述不在这里重复——它在根
 > [`README.md`](../../README.md) 的「安全边界」与 [`../design/design.md`](../design/design.md) §14。
 >
-> 状态（2026-11）：清单里的每条都指到代码与判据；不一致由 `tests/doc-security.test.ts` 部分钉着
+> 状态（2026-12）：清单里的每条都指到代码与判据；不一致由 `tests/doc-security.test.ts` 部分钉着
 > （见 §8 末尾的"哪些没被机器钉住"）。
 
 ---
@@ -28,11 +28,18 @@
 | 6 | **FileViewer 读写分离的路径边界**：读取由 `resolveReadablePath` 按 daemon 的 OS 用户权限放开本机路径；写入由 `writeScopeFile` 只收 scope 内相对路径，并在 `realpath` 后夹回 scope，`canWrite` 也只由 daemon 下发 | **写入**越界：`..`、绝对路径、软链父目录与软链目标逃逸；前端不能自行把 scope 外文件变成可写 | 工作目录外文件的**读取**（D544 明确允许）；OS 用户本来就无权读的文件；绕过 HTTP 直接改盘的其他进程 | `apps/daemon/src/workdir-files.ts`、`apps/daemon/src/fs-scope.ts`；`apps/daemon/src/fs-scope-file.test.ts` |
 | 7 | **请求体上限**（8 MB） | 打爆内存的巨型请求 | —— | `apps/daemon/src/server.ts` 的 `MAX_BODY_BYTES` |
 | 8 | **argv 脱敏**（令牌类参数写审计前替换成 `***`） | 审计文件里落明文密钥 | argv 里的**非**令牌类敏感内容（路径、提示词原文就是会记的） | `packages/domain/src/audit/record.ts` 的 `redactArgv` |
-| 9 | **任务隔离 hook**（claude runtime）：受管 `CLAUDE_CONFIG_DIR` 里的 `settings.json` 写 `hooks`，工具执行前跑 `pre-tool-use.py`，目标路径在工作目录之外就 **deny** | **意外越界**：agent 自己"多走一步"、改到工作目录外面的东西。结构化工具全拦，Bash 按**命令文本**拦明显的 `..` / `~` / 外部绝对路径 | 铁了心要逃逸的对手（换一种写法、自己写个脚本跑）；**并且 codex runtime 没有这套 hook** | `apps/daemon/src/run-hooks/pre-tool-use.py`、`apps/daemon/src/run-hooks/claude-config.ts` |
+| 9 | **任务隔离 hook**（Claude 与 Codex）：受管 `CLAUDE_CONFIG_DIR/settings.json` 与受管 `CODEX_HOME/hooks.json` 在工具执行前调用各自 adapter，共用 `hook_policy.py` 判断允许的读写根 | **意外越界**：agent 自己"多走一步"、改到工作目录外面的东西。结构化文件工具检查解析后的真实路径；Bash 按**命令文本**拦明显的 `..` / `~` / 外部绝对路径 | 铁了心要逃逸的对手（shell 变量拼接、脚本内动态路径等换写法）；它**不是沙箱** | `apps/daemon/src/run-hooks/hook_policy.py`、`apps/daemon/src/run-hooks/pre-tool-use.py`、`apps/daemon/src/run-hooks/codex-pre-tool-use.py`、`apps/daemon/src/run-hooks/claude-config.ts`、`apps/daemon/src/run-hooks/codex-config.ts` |
 | 10 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
 | 11 | **可选执行权限档位 `--sandbox workspace-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
 | 12 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
 | 13 | **远端下载目录**：只有 daemon 的 `remote` profile 开放；只接受 GET 与回环 HTTP Origin，非回环来源返回 **403**，响应带 `no-store` | 其他网页跨源读取或修改本机下载目录 | 本机进程（它本来就能直接连回环接口）；CORS 不是鉴权 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts`；`apps/daemon/src/remote-directory-api.test.ts` |
+
+### 2.1 任务隔离 hook 的放行边界
+
+- **可读写**：本次任务的工作目录，以及受管配置目录下的 `skills/`（技能脚本需要运行）。
+- **只读**：受管配置目录下的 `agents/`，以及 `AGENTDECK_PLATFORM_READ_ROOTS` 声明的平台资料根。
+- **可执行**：当前 `PATH` 与标准系统工具目录中的可执行文件；不表示这些目录里的普通文件都可读。
+- **拒绝**：家目录、父目录/相邻任务目录、工作区外普通文件、受管配置里的密钥/配置，以及解析后逃出边界的软链。
 
 ---
 
@@ -44,7 +51,7 @@
 | 东西 | 它**不是**什么 | 为什么 |
 |---|---|---|
 | **回环绑定 + `Host` 校验** | **不是鉴权**。daemon **没有 token、没有口令** | 信任模型是"本机这个用户"：任何能连 `127.0.0.1:4517` 的本机进程都能操作全部接口。它不是设计漏洞，是**范围决定**——要鉴权就得先有"谁在用这台机器"的概念 |
-| **任务隔离 hook**（`pre-tool-use.py`） | **不是沙箱** | 它只拦 claude 的**结构化工具**；Bash 只按命令文本看，`bash -c "cd /"` 这类换写法能绕；codex runtime 根本没有这套东西。而且它**依赖受管配置复制成功**——失败时明说"本次没有拦截"，也就是**这一次真的没有** |
+| **任务隔离 hook**（`hook_policy.py` + 两个 adapter） | **不是沙箱** | 它只拦 runtime 送入 matcher 的结构化工具；Bash 只按命令文本看，shell 变量拼接、脚本内动态路径等换写法能绕。而且它**依赖受管配置复制成功**——失败时明说"本次没有拦截"，也就是**这一次真的没有** |
 | **任务边界那段文本** | **不是防线** | 2026-11 使用者拍板：那段已**从平台强制内容里拔掉**（需要就写在**模版**里，使用者可编辑）。**硬拦截不依赖文本**——这正是为什么拔掉它是安全的 |
 | **`--sandbox workspace-write`** | **不是安全边界** | 它不是容器也不是 microVM；同一用户下别的进程照样能碰同一个工作目录；macOS 的 `sandbox-exec` 已被 Apple 标注 deprecated。它挡的是**这条进程树自己**越界 |
 | **端口固定（4517 / 4518）** | **不是安全措施**（是可用性决定） | 随机端口会让"重启后地址变了"而地址会被写进书签与配置 |
@@ -125,7 +132,7 @@
 - **不做文件系统沙箱、容器 / microVM、凭据代理**（NG7，明确的范围决定）。更彻底的隔离请用
   **专用 Unix 用户 → 容器 → 独立 VM**——三种都不在本项目范围内。
 - **daemon 无鉴权**：本机信任模型（§3 第一行）。
-- **codex runtime 没有任务隔离 hook**：那套 `PreToolUse` 是 claude 的概念。
+- **任务隔离 hook 仍不是沙箱**：Claude 与 Codex 都依赖可识别的结构化路径和 Bash 文本检查，不能替代 OS 级隔离。
 - **审计不记 skill 内容指纹**：只能确认"用了哪个标识与来源的 skill"，**不能证明其内容**。
 - **`remote` 下载目录无账号或 token**：它沿用本机信任模型；回环 Origin 检查只限制浏览器跨源，
   不挡本机进程。目录只应在需要取包的机器上启动，并在用完后停止。
@@ -154,7 +161,7 @@
 | Markdown 先转义 | `apps/web/src/lib/markdown.ts` | `apps/web/src/lib/markdown.test.ts` |
 | FileViewer 读取 / scope 写入边界 | `apps/daemon/src/workdir-files.ts`（`resolveReadablePath` / `inspectWorkFile.canWrite`）、`apps/daemon/src/fs-scope.ts`（`resolveScopeWritePath`） | `apps/daemon/src/workdir-files.test.ts`、`apps/daemon/src/fs-scope-file.test.ts`、`tests/file-open-routing.test.ts` |
 | argv 脱敏 | `packages/domain/src/audit/record.ts`（`redactArgv`） | `packages/domain/src/audit/*.test.ts` |
-| 任务隔离 hook | `apps/daemon/src/run-hooks/{pre-tool-use.py,claude-config.ts,runtime-profile.ts}` | `apps/daemon/src/run-hooks/*.test.ts` |
+| 任务隔离 hook | `apps/daemon/src/run-hooks/{hook_policy.py,pre-tool-use.py,codex-pre-tool-use.py,claude-config.ts,codex-config.ts,runtime-profile.ts}` | `apps/daemon/src/run-hooks/*.test.ts` |
 | 允许/不允许的出网主机 | `packages/skill-source/src/skill-source.ts`（`ALLOWED_HOSTS`） | `packages/skill-source/src/*.test.ts` |
 | CLI / MCP 不开放执行入口 | `apps/cli/src/commands.ts`、`apps/mcp/src/server.ts` | `apps/cli/src/cli.test.ts`、`apps/mcp/src/server.test.ts` |
 | `remote` 下载目录与 403 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts` | `apps/daemon/src/remote-directory-api.test.ts`、`apps/daemon/src/remote-directory.test.ts` |

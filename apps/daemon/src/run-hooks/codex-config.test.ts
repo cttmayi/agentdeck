@@ -23,12 +23,14 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   )
 import {
+  codexHookTrustHash,
   codexHomeFor,
   findSkillFiles,
   removeCodexHomeFor,
   pruneCodexHomes,
   syncCodexConfigDir,
   withBundledSkillsDisabled,
+  withCodexHookTrust,
   withHostSkillsDisabled,
   withTrustedProject,
 } from './codex-config.ts'
@@ -50,11 +52,25 @@ test('syncCodexConfigDir：把源 ~/.codex 的 auth.json 与 config.toml copy �
     const result = await syncCodexConfigDir(configDir, source)
     assert.equal(result.ok, true, '正常同步应成功')
     assert.deepEqual(result.copied, ['auth.json', 'config.toml'])
+    assert.ok(result.hookScript, '任务隔离 hook 脚本要装进受管 CODEX_HOME')
+    assert.ok(result.hooksPath, 'hooks.json 要写进受管 CODEX_HOME')
+    assert.match(result.hookTrustHash ?? '', /^sha256:[0-9a-f]{64}$/u)
+
+    const hooksFile = JSON.parse(await readFile(join(configDir, 'hooks.json'), 'utf8')) as {
+      hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> }
+    }
+    assert.match(hooksFile.hooks.PreToolUse[0]!.matcher, /apply_patch/u)
+    assert.ok(hooksFile.hooks.PreToolUse[0]!.hooks[0]!.command.includes(result.hookScript!))
 
     const auth = JSON.parse(await readFile(join(configDir, 'auth.json'), 'utf8')) as { OPENAI_API_KEY: string }
     assert.equal(auth.OPENAI_API_KEY, 'sk-test-456')
     const toml = await readFile(join(configDir, 'config.toml'), 'utf8')
     assert.match(toml, /base_url = "http:\/\/127\.0\.0\.1:8080"/, 'config.toml 整份 copy（端点不能丢）')
+    assert.ok(
+      toml.includes(`[hooks.state."${result.hooksPath}:pre_tool_use:0:0"]`),
+      '受管 config.toml 要信任自己生成的 hook',
+    )
+    assert.ok(toml.includes(`trusted_hash = "${result.hookTrustHash}"`))
 
     // ★ 两个文件都有真实 key：只给属主读
     for (const name of ['auth.json', 'config.toml']) {
@@ -272,7 +288,26 @@ describe('★ 分批第 56 批：关掉 codex 自带的 system skills', () => {
       '这时平台没关掉那一组，"已关闭"的话会说谎 ⇒ 交给调用方如实说',
     )
     const written = await readFile(join(configDir, 'config.toml'), 'utf8')
-    assert.equal(written, '[skills.bundled]\nenabled = true\n')
+    assert.match(written, /^\[skills\.bundled\]\nenabled = true\n/u)
+    assert.match(written, /\[hooks\.state\.".*hooks\.json:pre_tool_use:0:0"\]/u)
+  })
+})
+
+describe('Codex hook 信任指纹', () => {
+  test('规范化 identity 的 sha256 与 Codex 0.157.1 hooks/list 一致', () => {
+    assert.equal(
+      codexHookTrustHash('python3 "/tmp/hook.py"', 'Bash', 10),
+      'sha256:4d769a3fb8edba9debbea9b96768b74886fd5f5563f446c4e565d8b64a03dc7c',
+    )
+  })
+
+  test('withCodexHookTrust 更新已有条目且重复调用不漂移', () => {
+    const key = '/tmp/codex-home/hooks.json:pre_tool_use:0:0'
+    const existing = `[hooks.state."${key}"]\ntrusted_hash = "sha256:old"\nenabled = true\n`
+    const updated = withCodexHookTrust(existing, key, 'sha256:new')
+    assert.match(updated.text, /trusted_hash = "sha256:new"/u)
+    assert.match(updated.text, /enabled = true/u)
+    assert.equal(withCodexHookTrust(updated.text, key, 'sha256:new').text, updated.text)
   })
 })
 

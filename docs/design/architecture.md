@@ -1630,7 +1630,7 @@ Web UI，并在「安装 → 远端目录」提供只读下载。接口只有：
 | **内置斜杠命令**（D435） | 注册表 + 展开 `apps/daemon/src/slash/index.ts`（`SLASH_COMMANDS` 一行一条 + `matchSlashCommand` / `expandSlash`）；**一条命令一个目录**——`slash/kb/index.ts`（后缀参数 + 命令本体）、`slash/kb/template.ts`（那段话的唯一出处）；路由在 `apps/daemon/src/server.ts`（`GET /api/slash` / `POST /api/slash/expand`），能力标志 `Capability.SlashCommands`；界面 `apps/web/src/lib/slash.ts`（弹不弹/选中/插入的纯逻辑）+ `views/Chat.svelte`（弹层与发送）。⚠️ 平台做的**只是算术**（2026-12 使用者两次修订）：判"有没有库"（一次 `existsSync`）+ 走目录算 `sha256` 前 8 位 + 比对三类变化（`slash/kb/state.ts`），状态落在 `<资料目录>/.agentdeck/kb/state.json`（平台写、机器真相；`index.md` 退回"给人看的表"且**以它为准**——被打断那一轮的安全阀写在文案里）；**三个文件各管一件事**（2026-12 使用者：「`index.md` 主要用于索引，就不承担是否变化等角色」）：`state.json` = 变化、`index.md` = 索引（目录结构 + 页表 + 跳过，**不记指纹/大小/时间**）、页头 `Sources`+`Witnessed` = 覆盖与版本（安全阀也挂在页上）；差集分**四档**（新增 / 变更 / 删除（盘上真没了）/ **范围外**（盘上还在、只是不在这次后缀里，不算删除）），**后缀参数空着 ⇒ 沿用账本里上次的口径**（`/kb txt` 之后 `/kb` 仍是 txt）；**不读文件内容、不写页、不校验产出**；文案里**不带绝对路径**（进程 cwd 就是工作目录）。界线：**算术归代码，取舍归智能体** |
 | runtime 描述表（加 runtime） | `packages/agent-core/src/runtime-table.ts` + `apps/daemon/src/runtime-registry.ts` |
 | 技能 / 工具注入与清理 | `packages/agent-core/src/skill-injection.ts` |
-| **任务隔离（引导 + 拦截，D76）** | 引导：`packages/agent-core/src/first-sentence.ts` 的 ③ 任务块无条件追加「任务边界」；拦截：`apps/daemon/src/run-hooks/pre-tool-use.py` 的 PreToolUse hook（结构化路径全拦、Bash 只拦明显越界）。★ **2026-10 分批第 76 批：hook 不再写进任务工作目录**，而是由 `claude-config.ts` 随受管 `CLAUDE_CONFIG_DIR/settings.json` 一起装（`env` / `enabledPlugins` / `hooks` 同一个写点，脚本落 `<受管目录>/agentdeck-hooks/`）——工作目录里没有平台文件；隔离没生效（自动退回）时这轮就没有拦截，note 会明说。见 §4.3.34 |
+| **任务隔离（拦截，D76）** | `apps/daemon/src/run-hooks/hook_policy.py` 提供两个 runtime 共用的访问策略；Claude 的 `pre-tool-use.py` 与 Codex 的 `codex-pre-tool-use.py` 只负责各自的协议输出。hook 不写进任务工作目录，分别随受管 `CLAUDE_CONFIG_DIR/settings.json` 与 `CODEX_HOME/hooks.json` 常驻；隔离没生效（自动退回）时这轮就没有拦截，note 会明说。见 §4.3.34 |
 | **技能内容落盘 / 回读 / 迁移** | `packages/store-file/src/skill-files.ts`（`<skillsRoot>/<名字>/`）+ `file-store.ts` 的 `insertSkill` / `#hydrate` / `#migrateSkillsToDisk`；路径兜底 `apps/daemon/src/workdir.ts`（`defaultSkillsRoot` / `fallbackSkillsRoot`），CLI `--skills-root` 在 `apps/daemon/src/cli.ts` |
 | **技能脚本的可执行位**（D388） | 判据只有一处：`packages/protocol/src/skill-exec.ts` 的 `isExecutableSkillFile`（名单优先，`.sh`/`.bash`/`.command` 兜底）。名单来源：装技能时 `stat` 源文件（`packages/skill-source/src/skill-source.ts` 的 `collectLocal`）→ `Skill.executable`；mode 落盘/回读在 `skill-files.ts`，注入时补位在 `skill-injection.ts` 的 `writeSkill` |
 | 沙箱 | `packages/agent-core/src/sandbox.ts` |
@@ -2886,7 +2886,7 @@ claude 19 + generic 64 + codex 45 条适配器测试全绿（含"可执行文件
 run-hooks/runtime-profile.ts
   RuntimeProfile（基类：默认值 + 公共方法）
     ├── ClaudeProfile   不按工作目录分、不扫宿主级、受管 settings 里带任务隔离 hook、写入器 = settings.json
-    ├── CodexProfile    按工作目录分、扫宿主级、无 hook、写入器 = config.toml
+    ├── CodexProfile    按工作目录分、扫宿主级、受管 home 里带任务隔离 hook、写入器 = config.toml + hooks.json
     └── GenericProfile  显式"不做隔离"（以前是 executor 里没写它 ⇒ 隐式的"漏了"）
 ```
 
@@ -2916,7 +2916,7 @@ executor 里两处 hook 判断改成 `profileFor(key)?.injectsRunHooks() === tru
 | --- | --- |
 | 三个 runtime 各是一个子类、都继承同一个基类、未知 runtime ⇒ null | `runtime-profile.test.ts` |
 | **差异全在 `isolation()` 的返回里**（claude 全局一份不扫宿主级 / codex 按工作目录分且要扫 / generic 明确 null） | 同上 |
-| 任务隔离 hook 只有 claude 有（分批第 76 批起随受管 settings 装，不再单独注入） | `runtime-config-isolation.test.ts` / `e2e.test.ts` |
+| 任务隔离 hook 对 Claude 与 Codex 都随受管配置安装，共用访问策略（2026-12 起） | `runtime-config-isolation.test.ts` / `e2e.test.ts` / `run-hooks/*.test.ts` |
 | 每条差异都有 `why`（说不出理由的差异不许存在） | 同上 |
 | 原有行为一条不变 | 全量 **2193 全绿** |
 

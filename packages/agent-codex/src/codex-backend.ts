@@ -252,7 +252,10 @@ export class CodexBackend extends ServiceBackendBase {
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
     // ★ service 形状：没有 run 级 argv，不拼 buildArgv——baseArgs 就是启动参数。
-    const launchArgs = [...this.#descriptor.baseArgs]
+    const launchArgs = [
+      ...this.#descriptor.baseArgs,
+      ...(typeof opts.env?.['CODEX_HOME'] === 'string' ? ['--enable', 'hooks'] : []),
+    ]
 
     // ★ customArgs 对 service 没有语义（设计稿 §3.4）：收到就警告，不得静默。
     if (opts.customArgs && opts.customArgs.length > 0) {

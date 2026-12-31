@@ -390,6 +390,34 @@ describe('★ 分批第 44 批：JSON-RPC 摘要要报给调用方（service 形
 })
 
 describe('CodexBackend（codex app-server 适配器，假 server 上整链跑通）', () => {
+  test('受管 CODEX_HOME 启动时显式启用 hooks，覆盖用户配置里的关闭项', async () => {
+    const workDir = await makeTempDir('codex-enable-hooks')
+    const { backend, env } = makeBackend({
+      scenario: 'ok',
+      extraEnv: { CODEX_HOME: join(workDir, 'managed-codex-home') },
+    })
+    try {
+      const argvReported: string[] = []
+      await run(
+        backend,
+        execOpts({
+          workDir,
+          env,
+          onCommandLine: ({ argv }) => argvReported.push(...argv),
+        }),
+      )
+      assert.deepEqual(argvReported, [
+        fake.executablePath,
+        'app-server',
+        '--stdio',
+        '--enable',
+        'hooks',
+      ])
+    } finally {
+      await cleanup(workDir)
+    }
+  })
+
   test('★ ok：completed、流式消息、CLI 报告的模型、用量、会话 id、命令行如实上报', async () => {
     const { backend, env, echoFile } = makeBackend({ scenario: 'ok' })
     const workDir = await makeTempDir('codex-work')

@@ -38,9 +38,10 @@
  */
 
 import { createHash } from 'node:crypto'
-import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { copyIfChanged, copyWithRetry, readConfigText, writeConfigTextUtf8 } from './config-file.ts'
+import { installManagedCodexRunHook } from './inject.ts'
 
 /** 受管配置目录里 codex 读的文件（相对 configDir）。 */
 export const CODEX_CONFIG_FILES = ['auth.json', 'config.toml'] as const
@@ -90,6 +91,12 @@ export interface CodexConfigSyncResult {
   hostSkillsDisabled: string[]
   /** 使用者自己在 config 里已经写过开关的（我们不碰他的取值）。 */
   hostSkillsAlreadyListed: string[]
+  /** 受管 CODEX_HOME 里的任务隔离 hook；null = 没有安装。 */
+  hookScript: string | null
+  /** Codex 用来执行 hook 的 hooks.json 路径。 */
+  hooksPath: string | null
+  /** 写进 config.toml 的当前 hook 指纹，供审计与测试。 */
+  hookTrustHash: string | null
 }
 
 /**
@@ -149,6 +156,63 @@ export function withTrustedProject(
 /** TOML 基本字符串的转义：`\` 与 `"` 两个字符就够（其余原样）。 */
 function escapeTomlBasicString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+/**
+ * 写进 Codex config.toml 的 hook 信任状态。
+ *
+ * Codex 只执行 `trusted_hash` 与规范化 identity 当前值完全一致的 hook。同一个
+ * key 已存在时更新它，避免用户原始配置里恰好带同名段时写出重复 TOML 表。
+ */
+export function withCodexHookTrust(
+  configText: string,
+  hookKey: string,
+  trustedHash: string,
+): { text: string; added: boolean } {
+  const header = `[hooks.state."${escapeTomlBasicString(hookKey)}"]`
+  const lines = configText.split('\n')
+  const headerIndex = lines.findIndex((line) => line.trim() === header)
+  if (headerIndex !== -1) {
+    let endIndex = lines.length
+    for (let index = headerIndex + 1; index < lines.length; index += 1) {
+      if (lines[index]!.trimStart().startsWith('[')) {
+        endIndex = index
+        break
+      }
+    }
+    const hashLine = `trusted_hash = "${escapeTomlBasicString(trustedHash)}"`
+    const existingIndex = lines
+      .slice(headerIndex + 1, endIndex)
+      .findIndex((line) => /^\s*trusted_hash\s*=/.test(line))
+    if (existingIndex !== -1) {
+      lines[headerIndex + 1 + existingIndex] = hashLine
+    } else {
+      lines.splice(headerIndex + 1, 0, hashLine)
+    }
+    return { text: lines.join('\n'), added: false }
+  }
+  const trimmed = configText.endsWith('\n') ? configText : `${configText}\n`
+  return {
+    text: `${trimmed}\n${header}\ntrusted_hash = "${escapeTomlBasicString(trustedHash)}"\n`,
+    added: true,
+  }
+}
+
+/**
+ * Codex 对单个 hook handler 计算当前指纹。字段保持规范化后的顺序与值，
+ * 与 `hooks/list` 暴露的 `currentHash` 同源：默认布尔值也会进入 identity。
+ */
+export function codexHookTrustHash(
+  command: string,
+  matcher: string,
+  timeout: number,
+): string {
+  const identity = {
+    event_name: 'pre_tool_use',
+    hooks: [{ async: false, command, timeout, type: 'command' }],
+    matcher,
+  }
+  return `sha256:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`
 }
 
 /**
@@ -416,8 +480,22 @@ export async function syncCodexConfigDir(
       bundledSkills: 'already-configured',
       hostSkillsDisabled: [],
       hostSkillsAlreadyListed: [],
+      hookScript: null,
+      hooksPath: null,
+      hookTrustHash: null,
     }
   }
+
+  const hook = await installManagedCodexRunHook(configDir)
+  const canonicalHooksPath = await realpath(hook.hooksPath)
+  const hookTrustKey = `${canonicalHooksPath}:pre_tool_use:0:0`
+  const hookEntry = hook.hooks.PreToolUse[0]!
+  const hookCommand = hookEntry.hooks[0]!
+  const hookTrustHash = codexHookTrustHash(
+    hookCommand.command,
+    hookEntry.matcher,
+    hookCommand.timeout,
+  )
 
   // ── 读一次（按真实编码解）、改三处、写一次（UTF-8）──
   //
@@ -479,6 +557,12 @@ export async function syncCodexConfigDir(
     hostSkillsAlreadyListed = patched.alreadyListed
   }
 
+  const trustedHook = withCodexHookTrust(text, hookTrustKey, hookTrustHash)
+  if (trustedHook.text !== text) {
+    text = trustedHook.text
+    dirty = true
+  }
+
   if (dirty) await writeConfigTextUtf8(configPath, text)
 
   return {
@@ -491,5 +575,8 @@ export async function syncCodexConfigDir(
     bundledSkills,
     hostSkillsDisabled,
     hostSkillsAlreadyListed,
+    hookScript: hook.scriptPath,
+    hooksPath: canonicalHooksPath,
+    hookTrustHash,
   }
 }

@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { cleanup, makeTempDir } from '../testing/tmp.ts'
@@ -139,6 +139,7 @@ test('hook 决策矩阵：Bash 只拦明显越界', async () => {
     const cases: Array<[string, string]> = [
       ['pwd', 'allow'],
       ['ls -la', 'allow'],
+      ['/usr/bin/env true', 'allow'],
       ['find . -type f | head', 'allow'],
       ['curl -s https://example.com', 'allow'], // URL 不是绝对路径
       ['curl -o doc/out.html https://example.com', 'allow'], // 相对落点
@@ -154,6 +155,72 @@ test('hook 决策矩阵：Bash 只拦明显越界', async () => {
     }
   } finally {
     // 决策矩阵不涉及落点：临时目录由 cleanup 在外面删
+  }
+})
+
+test('Bash 放行 PATH 中的绝对可执行文件，但不放行工作区外脚本', async () => {
+  const root = await makeTempDir('run-hooks-executable')
+  const outside = await makeTempDir('run-hooks-outside-script')
+  const toolDir = join(outside, 'bin')
+  try {
+    await mkdir(toolDir, { recursive: true })
+    const toolName = process.platform === 'win32' ? 'agentdeck-tool.cmd' : 'agentdeck-tool'
+    const trustedTool = join(toolDir, toolName)
+    const outsideScript = join(outside, 'script.sh')
+    await writeFile(trustedTool, '#!/bin/sh\nexit 0\n', 'utf8')
+    await writeFile(outsideScript, '#!/bin/sh\nexit 0\n', 'utf8')
+    if (process.platform !== 'win32') {
+      await chmod(trustedTool, 0o755)
+      await chmod(outsideScript, 0o755)
+    }
+
+    const path = `${toolDir}${delimiter}${process.env['PATH'] ?? ''}`
+    assert.equal(
+      (await decide('Bash', { command: trustedTool }, root, hookScript, { PATH: path })).decision,
+      'allow',
+    )
+    assert.equal((await decide('Bash', { command: outsideScript }, root)).decision, 'deny')
+  } finally {
+    await cleanup(root)
+    await cleanup(outside)
+  }
+})
+
+test('Bash 对带空格的允许路径按完整参数判定，不截断成外部路径', async () => {
+  const root = await makeTempDir('run-hooks-space-paths')
+  const workDir = join(root, 'work space')
+  const outsideDir = join(root, 'outside space')
+  const platformDir = join(root, 'platform material')
+  try {
+    await mkdir(workDir, { recursive: true })
+    await mkdir(outsideDir, { recursive: true })
+    await mkdir(platformDir, { recursive: true })
+    const workFile = join(workDir, 'note file.txt')
+    const outsideFile = join(outsideDir, 'secret file.txt')
+    const materialFile = join(platformDir, 'guide file.md')
+    await writeFile(workFile, 'ok\n', 'utf8')
+    await writeFile(outsideFile, 'secret\n', 'utf8')
+    await writeFile(materialFile, '# guide\n', 'utf8')
+    const platformEnv = { AGENTDECK_PLATFORM_READ_ROOTS: JSON.stringify([platformDir]) }
+
+    assert.equal(
+      (await decide('Bash', { command: `cat "${workFile}"` }, workDir)).decision,
+      'allow',
+      '工作目录内的空格路径应可读取',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `cat "${materialFile}"` }, workDir, hookScript, platformEnv))
+        .decision,
+      'allow',
+      '平台只读资料的空格路径应可读取',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `cat "${outsideFile}"` }, workDir)).decision,
+      'deny',
+      '完整解析外部空格路径后仍应拒绝',
+    )
+  } finally {
+    await cleanup(root)
   }
 })
 

@@ -24,6 +24,8 @@
  *
  *   <包>/dist/agentdeck.mjs        ← bundle（入口）
  *   <包>/dist/pre-tool-use.py      ← `inject.ts` 的 `./pre-tool-use.py`
+ *   <包>/dist/codex-pre-tool-use.py ← Codex PreToolUse adapter
+ *   <包>/dist/hook_policy.py       ← 两个 adapter 共用的目录策略
  *   <包>/dist/index.html|assets/** ← `apps/web/server` 的 `../dist/`
  *   <包>/catalog/{material,vendor} ← `../catalog/…`
  *   <包>/docs/guide/**             ← `repoFile('docs','guide',…)`
@@ -78,6 +80,16 @@ export function stagedResources() {
   return [
     { from: 'apps/web/dist', to: 'dist', kind: 'dir' },
     { from: 'apps/daemon/src/run-hooks/pre-tool-use.py', to: 'dist/pre-tool-use.py', kind: 'file' },
+    {
+      from: 'apps/daemon/src/run-hooks/codex-pre-tool-use.py',
+      to: 'dist/codex-pre-tool-use.py',
+      kind: 'file',
+    },
+    {
+      from: 'apps/daemon/src/run-hooks/hook_policy.py',
+      to: 'dist/hook_policy.py',
+      kind: 'file',
+    },
     { from: 'apps/daemon/catalog', to: 'catalog', kind: 'dir' },
     { from: 'docs/guide', to: 'docs/guide', kind: 'dir' },
   ]

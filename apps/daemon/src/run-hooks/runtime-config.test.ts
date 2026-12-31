@@ -100,6 +100,7 @@ describe('★ 分批第 64 批：两个 runtime 一条逻辑', () => {
     assert.match(codex.summary, /codex 个人配置隔离：已启用受管配置目录/u)
     assert.match(codex.summary, /宿主级技能已禁用 1 个/u, '★ 宿主技能禁用的事实要在一行里看得见')
     assert.match(codex.summary, /自带 skills 已关/u)
+    assert.match(codex.summary, /任务隔离 hook 已装/u)
     /*
      * ★ D362：摘要用 ` · ` 拼接——钉一下格式，免得哪天某段少写一个空格，
      *   整行变成 `config.toml· 宿主级技能…` 那种读不顺的长串。
