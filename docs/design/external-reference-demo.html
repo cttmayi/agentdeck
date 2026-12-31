@@ -412,15 +412,17 @@
         font-size: 11px;
       }
       .external-paths { flex: 0 0 auto; border-top: 1px solid var(--line); background: var(--surface); }
+      .external-head { display: flex; align-items: center; min-height: 39px; background: var(--panel); }
       .external-toggle {
         display: flex;
+        min-width: 0;
+        flex: 1;
         align-items: center;
         gap: 7px;
-        width: 100%;
         min-height: 39px;
         padding: 0 11px;
         border: 0;
-        background: var(--panel);
+        background: transparent;
         color: var(--text);
         text-align: left;
         cursor: pointer;
@@ -430,6 +432,25 @@
       .external-summary { flex: 1; color: var(--text-faint); font-size: 11px; }
       .external-chevron { color: var(--text-faint); transition: transform .15s ease; }
       .external-paths.collapsed .external-chevron { transform: rotate(-90deg); }
+      .external-add-button { flex: 0 0 auto; margin-right: 5px; }
+      .external-add-form { padding: 8px 10px; border-top: 1px solid var(--line); background: var(--panel); }
+      .external-paths.collapsed .external-add-form { display: none; }
+      .add-path-row { display: flex; gap: 6px; }
+      .add-path-input {
+        min-width: 0;
+        flex: 1;
+        min-height: 29px;
+        padding: 0 8px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        outline: none;
+        background: var(--surface);
+        color: var(--text);
+        font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .add-path-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+      .add-path-feedback { margin: 6px 1px 0; color: var(--text-faint); font-size: 11px; }
+      .add-path-feedback.error { color: var(--bad); }
       .external-body { max-height: 235px; overflow: auto; border-top: 1px solid var(--line); }
       .external-paths.collapsed .external-body { display: none; }
       .external-path {
@@ -548,9 +569,9 @@
     <div class="demo-bar">
       <span class="demo-title">AgentDeck</span>
       <span class="demo-badge">DEMO</span>
-      <span class="muted">对话中的路径自动加入白名单</span>
+      <span class="muted">发送时校验路径，也可手动添加</span>
       <span class="demo-spacer"></span>
-      <span class="demo-label">点击发送即可扫描输入框</span>
+      <span class="demo-label">只加入真实存在的路径</span>
       <button class="btn btn--sm" id="resetDemo">重新载入</button>
       <button class="icon-btn" id="themeToggle" title="切换亮暗色" aria-label="切换亮暗色">◐</button>
     </div>
@@ -603,7 +624,7 @@
 
         <footer class="composer-zone">
           <div class="composer">
-            <textarea id="messageInput" aria-label="消息">再读一下 ~/Documents/市场报告/2026Q4 和 /tmp/exports/landscape.csv，帮我更新结论。</textarea>
+            <textarea id="messageInput" aria-label="消息">再读一下 ~/Documents/市场报告/2026Q4 和 /tmp/exports/landscape.csv；如果有 /tmp/exports/not-ready.csv 也一起看。</textarea>
             <div class="send-col"><button class="btn btn--primary" id="sendMessage">发送</button></div>
           </div>
         </footer>
@@ -636,12 +657,36 @@
           <p>需要补充 <code>渠道复盘.md</code> 中的成交周期数据，并对照访谈摘要做一次交叉验证。</p>
         </article>
         <section class="external-paths" id="externalPanel" aria-label="工作区外的路径">
-          <button class="external-toggle" id="externalToggle" aria-expanded="true">
-            <span>▱</span>
-            <strong>工作区外的路径</strong>
-            <span class="external-summary" id="externalSummary">2 个 · 2 只读 · 0 读写</span>
-            <span class="external-chevron">⌄</span>
-          </button>
+          <div class="external-head">
+            <button class="external-toggle" id="externalToggle" aria-expanded="true">
+              <span>▱</span>
+              <strong>工作区外的路径</strong>
+              <span class="external-summary" id="externalSummary">2 个 · 2 只读 · 0 读写</span>
+              <span class="external-chevron">⌄</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm external-add-button"
+              id="manualAddToggle"
+              aria-expanded="false"
+              aria-controls="manualAddForm"
+            >＋ 添加</button>
+          </div>
+          <div class="external-add-form hidden" id="manualAddForm">
+            <div class="add-path-row">
+              <input
+                class="add-path-input"
+                id="manualPathInput"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="要添加的文件或目录路径"
+                placeholder="输入文件的完整路径，如 /tmp/exports/data.csv"
+              />
+              <button class="btn btn--primary btn--sm" id="manualAddSubmit" type="button">检查并添加</button>
+            </div>
+            <p class="add-path-feedback hidden" id="manualAddFeedback" role="status" aria-live="polite"></p>
+          </div>
           <div class="external-body" id="externalBody"></div>
         </section>
       </aside>
@@ -657,6 +702,11 @@
       const externalToggle = document.querySelector('#externalToggle')
       const externalBody = document.querySelector('#externalBody')
       const externalSummary = document.querySelector('#externalSummary')
+      const manualAddToggle = document.querySelector('#manualAddToggle')
+      const manualAddForm = document.querySelector('#manualAddForm')
+      const manualPathInput = document.querySelector('#manualPathInput')
+      const manualAddSubmit = document.querySelector('#manualAddSubmit')
+      const manualAddFeedback = document.querySelector('#manualAddFeedback')
       const toast = document.querySelector('#toast')
       const viewerFilePath = '~/Documents/产品资料/竞品分析.md'
 
@@ -664,8 +714,10 @@
         ['~/Documents/产品资料/竞品分析.md', 'file'],
         ['/Users/ling/Downloads/客户访谈', 'directory'],
         ['~/Documents/市场报告/2026Q4', 'directory'],
-        ['/tmp/exports/landscape.csv', 'file']
+        ['/tmp/exports/landscape.csv', 'file'],
+        ['\\\\server\\share\\客户 资料\\report.csv', 'file']
       ])
+      const missingPaths = new Set(['/tmp/exports/not-ready.csv', '\\\\files\\offline\\q4.xlsx'])
       const whitelist = [
         { path: '~/Documents/产品资料/竞品分析.md', kind: 'file', mode: 'read' },
         { path: '/Users/ling/Downloads/客户访谈', kind: 'directory', mode: 'read' }
@@ -679,23 +731,68 @@
         toastTimer = setTimeout(() => toast.classList.remove('show'), 1600)
       }
 
+      function trimBarePath(value) {
+        return value.replace(/[.,;:!?\])}]+$/u, '')
+      }
+
       function detectPaths(text) {
         const found = []
-        for (const match of text.matchAll(/(?:~\/|\/)[^\s`"'，。；、,;:!?！？)）\]】<>]+/g)) {
-          const path = match[0].replace(/[.:]+$/, '')
-          if (path && !found.includes(path)) found.push(path)
+        const quotedSpans = []
+        const quoted = /(["'`])((?:~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/]|\/(?!\/))[^"'`\n]*?)\1/gu
+        const bare = /(?:^|[\s([{=,:（【「『])((?:~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/]|\/(?!\/))[^\s<>"'`;|&，。；：！？、（）【】]+)/gu
+        for (const match of text.matchAll(quoted)) {
+          const value = match[2]?.trim() ?? ''
+          if (!value) continue
+          const index = match.index ?? 0
+          found.push({ index, value })
+          quotedSpans.push([index, index + match[0].length])
         }
-        return found
+        for (const match of text.matchAll(bare)) {
+          const value = trimBarePath(match[1] ?? '')
+          if (!value) continue
+          const index = (match.index ?? 0) + match[0].indexOf(match[1])
+          if (quotedSpans.some(([start, end]) => index >= start && index < end)) continue
+          found.push({ index, value })
+        }
+        return [...found]
+          .sort((left, right) => left.index - right.index)
+          .map((item) => item.value)
+          .filter((path, index, paths) => paths.indexOf(path) === index)
       }
 
       function kindOf(path) {
         if (knownKinds.has(path)) return knownKinds.get(path)
-        const last = path.split('/').filter(Boolean).at(-1) ?? ''
+        const last = path.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
         return /\.[A-Za-z0-9]{1,8}$/.test(last) ? 'file' : 'directory'
       }
 
       function nameOf(path) {
-        return path.split('/').filter(Boolean).at(-1) ?? path
+        return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+      }
+
+      function pathExists(path) {
+        return !missingPaths.has(path)
+      }
+
+      function isSupportedAbsolutePath(path) {
+        return (
+          path.startsWith('/') ||
+          path.startsWith('~/') ||
+          /^[A-Za-z]:[\\/]/.test(path) ||
+          /^\\\\[^\\/\s]+[\\/]/.test(path)
+        )
+      }
+
+      function normalizeManualPath(raw) {
+        let path = raw.trim()
+        if (
+          path.length >= 2 &&
+          ((path.startsWith('"') && path.endsWith('"')) ||
+            (path.startsWith("'") && path.endsWith("'")))
+        ) {
+          path = path.slice(1, -1).trim()
+        }
+        return path
       }
 
       function modeLabel(mode) {
@@ -707,7 +804,7 @@
         if (whitelist.length === 0) {
           const empty = document.createElement('div')
           empty.className = 'empty-paths'
-          empty.textContent = '发送消息后，其中的路径会出现在这里'
+          empty.textContent = '发送消息或手动添加路径后会出现在这里'
           externalBody.append(empty)
         }
         for (const entry of whitelist) {
@@ -810,7 +907,7 @@
         messages.append(wrapper)
       }
 
-      function appendScanResult(mentioned, added) {
+      function appendScanResult(mentioned, added, missing) {
         const wrapper = document.createElement('div')
         wrapper.className = 'message'
         const avatar = document.createElement('div')
@@ -828,13 +925,23 @@
         const strong = document.createElement('strong')
         strong.textContent = mentioned.length === 0
           ? '没有发现路径'
-          : added.length > 0
-            ? `已加入 ${added.length} 个外部路径`
-            : '提到的路径已在白名单中'
+          : missing.length > 0 && added.length > 0
+            ? `已加入 ${added.length} 个，跳过 ${missing.length} 个不存在的路径`
+            : missing.length > 0
+              ? `${missing.length} 个路径不存在，未加入`
+              : added.length > 0
+                ? `已加入 ${added.length} 个外部路径`
+                : '提到的路径已在白名单中'
         const files = document.createElement('span')
         files.className = 'tool-files'
         files.textContent = mentioned.length > 0
-          ? mentioned.map(nameOf).join('、')
+          ? [
+              ...added.map((path) => `${nameOf(path)} 已加入`),
+              ...missing.map((path) => `${nameOf(path)} 不存在`),
+              ...mentioned
+                .filter((path) => !added.includes(path) && !missing.includes(path))
+                .map((path) => `${nameOf(path)} 已在列表`)
+            ].join(' · ')
           : '本次输入未修改权限'
         row.append(mark, strong, files)
         body.append(meta, row)
@@ -847,26 +954,91 @@
         if (!text) return
         const mentioned = detectPaths(text)
         const added = []
+        const missing = []
         for (const path of mentioned) {
+          if (!pathExists(path)) {
+            missing.push(path)
+            continue
+          }
           if (!whitelist.some((entry) => entry.path === path)) {
             whitelist.unshift({ path, kind: kindOf(path), mode: 'read' })
             added.push(path)
           }
         }
         appendUserMessage(text)
-        appendScanResult(mentioned, added)
+        appendScanResult(mentioned, added, missing)
         externalPanel.classList.remove('collapsed')
         externalToggle.setAttribute('aria-expanded', 'true')
         renderPaths(added)
         updateViewerPermission()
         messageInput.value = ''
         messages.scrollTop = messages.scrollHeight
-        showToast(added.length > 0 ? `已加入 ${added.length} 个外部路径` : '没有新增外部路径')
+        showToast(
+          missing.length > 0
+            ? `已加入 ${added.length} 个，${missing.length} 个路径不存在`
+            : added.length > 0
+              ? `已加入 ${added.length} 个外部路径`
+              : '没有新增外部路径'
+        )
+      }
+
+      function setManualFeedback(message = '', error = false) {
+        manualAddFeedback.textContent = message
+        manualAddFeedback.classList.toggle('hidden', message === '')
+        manualAddFeedback.classList.toggle('error', error)
+      }
+
+      function setManualAddOpen(open) {
+        manualAddForm.classList.toggle('hidden', !open)
+        manualAddToggle.setAttribute('aria-expanded', String(open))
+        manualAddToggle.textContent = open ? '收起' : '＋ 添加'
+        if (open) {
+          if (externalPanel.classList.contains('collapsed')) {
+            externalPanel.classList.remove('collapsed')
+            externalToggle.setAttribute('aria-expanded', 'true')
+          }
+          manualPathInput.focus()
+        } else {
+          setManualFeedback()
+        }
+      }
+
+      function addManualPath() {
+        const path = normalizeManualPath(manualPathInput.value)
+        if (!path || !isSupportedAbsolutePath(path)) {
+          setManualFeedback('请输入文件或目录的完整路径。', true)
+          manualPathInput.focus()
+          return
+        }
+        if (!pathExists(path)) {
+          setManualFeedback('路径不存在，未加入白名单。', true)
+          return
+        }
+        if (whitelist.some((entry) => entry.path === path)) {
+          setManualFeedback('这个路径已经在白名单中。')
+          return
+        }
+        whitelist.unshift({ path, kind: kindOf(path), mode: 'read' })
+        renderPaths([path])
+        updateViewerPermission()
+        manualPathInput.value = ''
+        setManualAddOpen(false)
+        showToast(`${nameOf(path)} 已加入，默认只读`)
       }
 
       externalToggle.addEventListener('click', () => {
         const collapsed = externalPanel.classList.toggle('collapsed')
         externalToggle.setAttribute('aria-expanded', String(!collapsed))
+      })
+      manualAddToggle.addEventListener('click', () => {
+        setManualAddOpen(manualAddForm.classList.contains('hidden'))
+      })
+      manualAddSubmit.addEventListener('click', addManualPath)
+      manualPathInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          addManualPath()
+        }
       })
       sendMessage.addEventListener('click', sendFromInput)
       document.querySelector('#copyPath').addEventListener('click', async () => {

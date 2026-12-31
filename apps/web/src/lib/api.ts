@@ -1048,7 +1048,7 @@ export interface Conversation {
    *    `pinnedAt != null` 或 `pinnedAt ?? null`）。
    */
   pinnedAt?: number | null
-  /** 使用者在对话里提到过的工作区外路径；客户端不能直接新增，只能修改权限。 */
+  /** 使用者在对话里提到或手动添加的工作区外路径。 */
   externalPaths?: Array<{ path: string; mode: 'read' | 'write' }>
   /** 临时会话不出现在聊天列表。 */
   ephemeral?: boolean

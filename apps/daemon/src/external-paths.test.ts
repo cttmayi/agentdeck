@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   extractMentionedPaths,
-  mergeMentionedPaths,
+  mergeExistingMentionedPaths,
+  pathExists,
   type ExternalPathAccess,
 } from './external-paths.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 describe('用户提到的外部路径', () => {
   test('提取绝对路径和家目录路径，并清掉句末标点', () => {
@@ -35,17 +39,49 @@ describe('用户提到的外部路径', () => {
     )
   })
 
-  test('新路径默认只读，重复提及不会把已有读写降级', () => {
+  test('新路径默认只读，重复提及不会把已有读写降级，不存在的路径不加入', async () => {
     const existing: ExternalPathAccess[] = [{ path: '/data/input.csv', mode: 'write' }]
     assert.deepEqual(
-      mergeMentionedPaths(existing, ['/data/input.csv', '/data/output.csv'], {
-        platform: 'darwin',
-      }),
-      [
-        { path: '/data/input.csv', mode: 'write' },
-        { path: '/data/output.csv', mode: 'read' },
-      ],
+      await mergeExistingMentionedPaths(
+        existing,
+        ['/data/input.csv', '/data/output.csv', '/data/missing.csv'],
+        {
+          platform: 'darwin',
+          pathExists: async (path) => path === '/data/output.csv',
+        },
+      ),
+      {
+        paths: [
+          { path: '/data/input.csv', mode: 'write' },
+          { path: '/data/output.csv', mode: 'read' },
+        ],
+        scan: { added: ['/data/output.csv'], missing: ['/data/missing.csv'] },
+      },
     )
+  })
+
+  test('存在性检查区分文件和目录，不存在时返回 false', async () => {
+    const root = await makeTempDir('external-path-exists')
+    try {
+      const file = join(root, 'result.csv')
+      const dir = join(root, '资料')
+      await writeFile(file, 'ok', 'utf8')
+      await mkdir(dir)
+      assert.equal(await pathExists(file), true)
+      assert.equal(await pathExists(dir), true)
+      assert.equal(await pathExists(join(root, 'missing.csv')), false)
+    } finally {
+      await cleanup(root)
+    }
+  })
+
+  test('路径检查超时后按不存在处理，不能阻塞聊天发送', async () => {
+    const result = await pathExists('\\\\server\\share\\report.csv', {
+      platform: 'win32',
+      timeoutMs: 5,
+      stat: () => new Promise(() => {}),
+    })
+    assert.equal(result, false)
   })
 
   test('Windows 盘符路径按注入的平台归一', () => {

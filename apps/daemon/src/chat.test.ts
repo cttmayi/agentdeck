@@ -196,20 +196,27 @@ describe('说一轮：一轮 = 一条 run', () => {
     assert.equal(f.submitted!.prompt, '你好')
   })
 
-  test('发送前把明确提到的外部路径写进对话；再次提到读写路径不降级', async () => {
+  test('发送前只加入存在的明确外部路径；再次提到读写路径不降级', async () => {
     const fresh = makeFakes({ conversationWorkDir: '/repo/app' })
+    const checkPath = async (path: string): Promise<boolean> =>
+      path !== '/tmp/missing.csv'
     const first = await submitChatTurn(
       fresh.store,
       fresh.executor,
       fresh.conversation,
       fresh.agent,
-      '看一下 /tmp/output.csv，再读 /repo/app/inside.md',
+      '看一下 /tmp/output.csv，再看 /tmp/missing.csv，再读 /repo/app/inside.md',
       1,
       WORK_ROOT,
+      { externalPathExists: checkPath },
     )
     assert.deepEqual(first.conversation.externalPaths, [
       { path: '/tmp/output.csv', mode: 'read' },
     ])
+    assert.deepEqual(first.externalPathScan, {
+      added: ['/tmp/output.csv'],
+      missing: ['/tmp/missing.csv'],
+    })
     assert.deepEqual(fresh.patches[0]!.externalPaths, first.conversation.externalPaths)
     assert.equal(
       fresh.patches.filter((patch) => 'externalPaths' in patch).length,
@@ -229,6 +236,7 @@ describe('说一轮：一轮 = 一条 run', () => {
       '继续更新 /tmp/output.csv',
       2,
       WORK_ROOT,
+      { externalPathExists: checkPath },
     )
     assert.deepEqual(second.conversation.externalPaths, [
       { path: '/tmp/output.csv', mode: 'write' },

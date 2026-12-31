@@ -223,17 +223,25 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     const externalDir = await makeTempDir('chat-external-paths')
     try {
       const externalFile = join(externalDir, 'result.csv')
+      const missingFile = join(externalDir, 'missing.csv')
+      const manualFile = join(externalDir, 'manual.csv')
       await writeFile(externalFile, 'a,b\n1,2\n', 'utf8')
+      await writeFile(manualFile, 'x,y\n3,4\n', 'utf8')
       const created = await postJson('/api/conversations', {
         agentId,
-        text: `读取 ${externalFile}`,
+        text: `读取 ${externalFile} 和 ${missingFile}`,
       })
       assert.equal(created.status, 201, JSON.stringify(created.body))
       const first = created.body as {
         conversation: { id: string; externalPaths: Array<{ path: string; mode: string }> }
         turn: { runId: string }
+        externalPathScan: { added: string[]; missing: string[] }
       }
       assert.deepEqual(first.conversation.externalPaths, [{ path: externalFile, mode: 'read' }])
+      assert.deepEqual(first.externalPathScan, {
+        added: [externalFile],
+        missing: [missingFile],
+      })
       await waitForTerminal(first.turn.runId)
       assert.deepEqual(
         JSON.parse(backend.seenEnvs.at(-1)?.['AGENTDECK_EXTERNAL_PATH_POLICIES'] ?? '[]'),
@@ -247,6 +255,24 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
       })
       assert.equal(unknown.status, 404, '客户端不能绕过发送扫描直接新增路径')
 
+      const missing = await postJson(`/api/conversations/${first.conversation.id}/external-paths`, {
+        path: missingFile,
+      })
+      assert.equal(missing.status, 422, JSON.stringify(missing.body))
+      assert.equal((missing.body as { code?: string }).code, 'external_path_missing')
+
+      const manual = await postJson(`/api/conversations/${first.conversation.id}/external-paths`, {
+        path: manualFile,
+      })
+      assert.equal(manual.status, 201, JSON.stringify(manual.body))
+      assert.deepEqual(
+        (manual.body as { conversation: { externalPaths: unknown } }).conversation.externalPaths,
+        [
+          { path: externalFile, mode: 'read' },
+          { path: manualFile, mode: 'read' },
+        ],
+      )
+
       const changed = await json(`/api/conversations/${first.conversation.id}/external-paths`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
@@ -255,7 +281,25 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
       assert.equal(changed.status, 200, JSON.stringify(changed.body))
       assert.deepEqual(
         (changed.body as { externalPaths: unknown }).externalPaths,
-        [{ path: externalFile, mode: 'write' }],
+        [
+          { path: externalFile, mode: 'write' },
+          { path: manualFile, mode: 'read' },
+        ],
+      )
+
+      const duplicate = await postJson(
+        `/api/conversations/${first.conversation.id}/external-paths`,
+        { path: externalFile },
+      )
+      assert.equal(duplicate.status, 200, JSON.stringify(duplicate.body))
+      assert.equal((duplicate.body as { added?: boolean }).added, false)
+      assert.deepEqual(
+        (duplicate.body as { conversation: { externalPaths: unknown } }).conversation.externalPaths,
+        [
+          { path: externalFile, mode: 'write' },
+          { path: manualFile, mode: 'read' },
+        ],
+        '手动再次添加不能把已有读写降回只读',
       )
 
       const next = await postJson(`/api/conversations/${first.conversation.id}/turns`, {
@@ -266,7 +310,10 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
       await waitForTerminal(nextTurn.runId)
       assert.deepEqual(
         JSON.parse(backend.seenEnvs.at(-1)?.['AGENTDECK_EXTERNAL_PATH_POLICIES'] ?? '[]'),
-        [{ path: externalFile, mode: 'write' }],
+        [
+          { path: externalFile, mode: 'write' },
+          { path: manualFile, mode: 'read' },
+        ],
       )
     } finally {
       await cleanup(externalDir)

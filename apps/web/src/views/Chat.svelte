@@ -142,6 +142,7 @@
   } from '../lib/team.ts'
   import { Modal } from '@agentdeck/ui/components'
   import {
+    addConversationExternalPath,
     activeConversationId,
     agents,
     chatCandidates,
@@ -2603,6 +2604,19 @@
     }
   }
 
+  function reportExternalPathScan(scan?: { added: string[]; missing: string[] }): void {
+    if (scan === undefined) return
+    const added = scan.added.length
+    const missing = scan.missing.length
+    if (added > 0 && missing > 0) {
+      showToast($t('files.externalPathScanAddedAndMissing', { added, missing }))
+    } else if (added > 0) {
+      showToast($t('files.externalPathScanAdded', { count: added }))
+    } else if (missing > 0) {
+      showToast($t('files.externalPathScanMissing', { count: missing }))
+    }
+  }
+
   async function send(): Promise<void> {
     const text = input.trim()
     if (text === '' || sending) return
@@ -2660,6 +2674,7 @@
         })
         drafting = false
         input = ''
+        reportExternalPathScan(out.externalPathScan)
         if (isCommand) {
           const expanded = await expandSlashTurn(out.conversation.id, text)
           if (expanded.name !== null && expanded.prompt === '') {
@@ -2676,6 +2691,7 @@
            */
           const body = expanded.name === null ? text : expanded.prompt
           const turn = await sendChatTurn(out.conversation.id, body)
+          reportExternalPathScan(turn.externalPathScan)
           chatLiveRunId.set(turn.runId)
           if (turn.runId === null) errorText = turn.turn.error ?? $t('chat.turnFailed')
           await refresh()
@@ -2781,6 +2797,7 @@
       const committed = await commitPending(id)
       if (committed.length > 0) filesTick += 1
       const out = await sendChatTurn(id, toSend, committed)
+      reportExternalPathScan(out.externalPathScan)
       pending = []
       chatLiveRunId.set(out.runId)
       if (out.runId === null) {
@@ -4373,13 +4390,16 @@
             </div>
           {/if}
           {/if}
-          {#if (activeConversation?.externalPaths ?? []).length > 0}
+          {#if activeConversation !== null}
             <ChatExternalPaths
               paths={activeConversation?.externalPaths ?? []}
               onchange={(path, mode) =>
                 setConversationExternalPathMode(activeConversation?.id ?? '', path, mode).then(
                   () => undefined,
                 )}
+              onadd={(path) =>
+                addConversationExternalPath(activeConversation?.id ?? '', path)
+              }
             />
           {/if}
           <!--

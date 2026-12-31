@@ -1,3 +1,4 @@
+import { stat as fsStat } from 'node:fs/promises'
 import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import type { Conversation } from '@agentdeck/protocol'
 import { isAbsolutePathInput, normalizeUserPathInput, resolvePathInput } from './path-input.ts'
@@ -9,6 +10,20 @@ export interface MentionedPathOptions {
   homeDir?: string
   workDir?: string
 }
+
+export interface ExternalPathScan {
+  added: string[]
+  missing: string[]
+}
+
+export interface PathExistsOptions {
+  platform?: NodeJS.Platform
+  timeoutMs?: number
+  stat?: (path: string) => Promise<unknown>
+}
+
+const UNC_TIMEOUT_MS = 800
+const PATH_TIMEOUT_MS = 2000
 
 const QUOTED_PATH = /(["'`])((?:~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/]|\/(?!\/))[^"'`\n]*?)\1/gu
 const BARE_PATH =
@@ -75,15 +90,38 @@ export function externalPathKey(path: string, platform: NodeJS.Platform = proces
   return pathKey(path, platform)
 }
 
-/** 新提到的是只读；重复提到已有项不改它的权限，尤其不能把读写降回只读。 */
-export function mergeMentionedPaths(
+export async function pathExists(path: string, options: PathExistsOptions = {}): Promise<boolean> {
+  const platform = options.platform ?? process.platform
+  const timeoutMs =
+    options.timeoutMs ??
+    (platform === 'win32' && path.startsWith('\\\\') ? UNC_TIMEOUT_MS : PATH_TIMEOUT_MS)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const probe = (options.stat ?? fsStat)(path).then(
+    () => true,
+    () => false,
+  )
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs)
+  })
+  try {
+    return await Promise.race([probe, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/** 新提到且真实存在的是只读；已授权的路径不改权限，也不存在的路径不加入。 */
+export async function mergeExistingMentionedPaths(
   existing: readonly ExternalPathAccess[],
   mentioned: readonly string[],
-  options: Pick<MentionedPathOptions, 'platform' | 'workDir'> = {},
-): ExternalPathAccess[] {
+  options: Pick<MentionedPathOptions, 'platform' | 'workDir'> & {
+    pathExists?: (path: string) => Promise<boolean>
+  } = {},
+): Promise<{ paths: ExternalPathAccess[]; scan: ExternalPathScan }> {
   const platform = options.platform ?? process.platform
   const merged = [...existing]
   const seen = new Set(existing.map((item) => pathKey(item.path, platform)))
+  const candidates: string[] = []
   for (const path of mentioned) {
     if (options.workDir !== undefined && isPathWithinDirectory(options.workDir, path, platform)) {
       continue
@@ -91,9 +129,23 @@ export function mergeMentionedPaths(
     const key = pathKey(path, platform)
     if (seen.has(key)) continue
     seen.add(key)
-    merged.push({ path, mode: 'read' })
+    candidates.push(path)
   }
-  return merged
+  const check = options.pathExists ?? pathExists
+  const checked = await Promise.all(
+    candidates.map(async (path) => ({ path, exists: await check(path) })),
+  )
+  const added: string[] = []
+  const missing: string[] = []
+  for (const item of checked) {
+    if (item.exists) {
+      merged.push({ path: item.path, mode: 'read' })
+      added.push(item.path)
+    } else {
+      missing.push(item.path)
+    }
+  }
+  return { paths: merged, scan: { added, missing } }
 }
 
 export function externalPathPolicyEnv(paths: readonly ExternalPathAccess[]): string {

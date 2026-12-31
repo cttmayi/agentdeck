@@ -25,7 +25,11 @@ import {
   writeAvailabilityMaterial,
 } from './material-available.ts'
 import { loadSlotTable, slotOfAgent } from './platform-slots.ts'
-import { extractMentionedPaths, mergeMentionedPaths } from './external-paths.ts'
+import {
+  extractMentionedPaths,
+  mergeExistingMentionedPaths,
+  type ExternalPathScan,
+} from './external-paths.ts'
 
 
 /**
@@ -76,6 +80,7 @@ export interface ChatTurnOutcome {
   conversation: Conversation
   turn: ChatTurn
   runId: RunId | null
+  externalPathScan: ExternalPathScan
   /**
    * 没跑起来时的种类；跑起来了是 `null`。
    *
@@ -210,6 +215,7 @@ export async function submitChatTurn(
     /** 现场清单需要读取已有编排与触发器；daemon 路由会传入。 */
     dataDir?: string
     log?: { info?: (message: string) => void; warn?: (message: string) => void }
+    externalPathExists?: (path: string) => Promise<boolean>
   },
 ): Promise<ChatTurnOutcome> {
   const log = opts?.log
@@ -236,11 +242,17 @@ export async function submitChatTurn(
   }).path
 
   const existingExternalPaths = conversation.externalPaths ?? []
-  const externalPaths = mergeMentionedPaths(
+  const mergedExternalPaths = await mergeExistingMentionedPaths(
     existingExternalPaths,
     extractMentionedPaths(text, { workDir: dir }),
-    { workDir: dir },
+    {
+      workDir: dir,
+      ...(opts?.externalPathExists === undefined
+        ? {}
+        : { pathExists: opts.externalPathExists }),
+    },
   )
+  const { paths: externalPaths, scan: externalPathScan } = mergedExternalPaths
   const externalPathsChanged = externalPaths.length !== existingExternalPaths.length
   if (externalPathsChanged) {
     await store.updateConversation(conversation.id, { externalPaths, updatedAt: now })
@@ -466,6 +478,7 @@ export async function submitChatTurn(
     conversation: { ...updatedConversation, externalPaths },
     turn: finalTurn,
     runId: failure === null ? runId : null,
+    externalPathScan,
     failure,
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   }

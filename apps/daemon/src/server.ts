@@ -271,7 +271,7 @@ import type { CaptureFactory } from './voice/capture.ts'
 import type { SessionLimits } from './voice/session.ts'
 import type { VoiceEngineLoader } from './voice/transcriber.ts'
 import { submitChatTurn, titleFromText } from './chat.ts'
-import { externalPathKey } from './external-paths.ts'
+import { externalPathKey, pathExists } from './external-paths.ts'
 import { resolveQuotedTurns } from './quoted-material.ts'
 import {
   attachmentsOf,
@@ -356,7 +356,12 @@ import {
   managedPathsFor,
 } from './workdir-files.ts'
 import { WorkFileLinesError, readWorkFileLines } from './workdir-lines.ts'
-import { isAbsolutePathInput, normalizePathInput, resolvePathInput } from './path-input.ts'
+import {
+  isAbsolutePathInput,
+  normalizePathInput,
+  normalizeUserPathInput,
+  resolvePathInput,
+} from './path-input.ts'
 import { allocateWorkDir, isPlatformAllocatedWorkDir, resolveWorkDir } from './workdir.ts'
 import { readVersionInfo } from './version-info.ts'
 import { readJsonBody, readRawBody, sendJson } from './http-io.ts'
@@ -8852,13 +8857,67 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
 
     const externalPathsMatch = /^\/api\/conversations\/([^/]+)\/external-paths$/.exec(path)
-    if (req.method === 'PATCH' && externalPathsMatch) {
+    if (
+      externalPathsMatch &&
+      (req.method === 'POST' || req.method === 'PATCH')
+    ) {
       const id = decodeURIComponent(externalPathsMatch[1]!) as ConversationId
       const conversation = await store.getConversation(id)
       if (!conversation || conversation.workspaceId !== workspaceId) {
         sendJson(res, 404, { error: '对话不存在' })
         return
       }
+
+      if (req.method === 'POST') {
+        const body = (await readJsonBody(req)) as { path?: unknown }
+        if (typeof body?.path !== 'string' || body.path.trim() === '') {
+          sendJson(res, 400, { error: 'path 必须是非空的完整路径', code: 'external_path_invalid' })
+          return
+        }
+        const rawPath = body.path.trim()
+        const normalizedPath = normalizeUserPathInput(rawPath)
+        if (!isAbsolutePathInput(normalizedPath)) {
+          sendJson(res, 400, { error: 'path 必须是绝对路径', code: 'external_path_invalid' })
+          return
+        }
+        const target = resolvePathInput(rawPath)
+        const dir = resolveWorkDir({
+          requested: conversation.workDir,
+          subject: { type: 'conversation', id: conversation.id },
+          fallbackId: conversation.id,
+          workRoot,
+        }).path
+        if (isPathWithinDirectory(dir, target)) {
+          sendJson(res, 400, {
+            error: '这个路径已经在工作目录里，不需要加入外部路径',
+            code: 'external_path_inside_workdir',
+          })
+          return
+        }
+        if (!(await pathExists(target))) {
+          sendJson(res, 422, {
+            error: '路径不存在，未加入白名单。',
+            code: 'external_path_missing',
+          })
+          return
+        }
+        const existing = conversation.externalPaths ?? []
+        if (existing.some((item) => externalPathKey(item.path) === externalPathKey(target))) {
+          sendJson(res, 200, { conversation, added: false })
+          return
+        }
+        const updated = await store.updateConversation(id, {
+          externalPaths: [...existing, { path: target, mode: 'read' }],
+          updatedAt: Date.now(),
+        })
+        if (!updated) {
+          sendJson(res, 404, { error: '对话不存在' })
+          return
+        }
+        sendJson(res, 201, { conversation: updated, added: true })
+        return
+      }
+
       const body = (await readJsonBody(req)) as { path?: unknown; mode?: unknown }
       if (typeof body?.path !== 'string' || !isAbsolutePathInput(body.path)) {
         sendJson(res, 400, { error: 'path 必须是绝对路径', code: 'external_path_invalid' })

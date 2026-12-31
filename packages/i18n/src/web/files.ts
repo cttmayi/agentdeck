@@ -24,6 +24,47 @@ export const filesText = {
     zh: '权限没有改成，请稍后再试。',
     en: 'Could not change the permission. Try again.',
   },
+  'files.externalPathAdd': { zh: '添加', en: 'Add' },
+  'files.externalPathClose': { zh: '收起', en: 'Close' },
+  'files.externalPathInput': { zh: '文件或目录路径', en: 'File or directory path' },
+  'files.externalPathPlaceholder': {
+    zh: '输入完整路径',
+    en: 'Enter a full path',
+  },
+  'files.externalPathSubmit': { zh: '检查并添加', en: 'Check & add' },
+  'files.externalPathChecking': { zh: '检查中…', en: 'Checking…' },
+  'files.externalPathInvalid': {
+    zh: '请输入文件或目录的完整路径。',
+    en: 'Enter a full file or directory path.',
+  },
+  'files.externalPathMissing': {
+    zh: '路径不存在，未加入白名单。',
+    en: 'The path does not exist, so it was not added.',
+  },
+  'files.externalPathInside': {
+    zh: '这个路径已经在工作目录里，不需要添加。',
+    en: 'This path is already inside the work directory.',
+  },
+  'files.externalPathAlready': {
+    zh: '这个路径已经在白名单中。',
+    en: 'This path is already allowed.',
+  },
+  'files.externalPathAddFailed': {
+    zh: '添加失败，请稍后再试。',
+    en: 'Could not add the path. Try again.',
+  },
+  'files.externalPathScanAdded': {
+    zh: '已加入 {count} 个外部路径',
+    en: 'Added {count} external path(s)',
+  },
+  'files.externalPathScanMissing': {
+    zh: '{count} 个路径不存在，未加入',
+    en: '{count} path(s) do not exist and were not added',
+  },
+  'files.externalPathScanAddedAndMissing': {
+    zh: '已加入 {added} 个；{missing} 个不存在，未加入',
+    en: 'Added {added}; {missing} did not exist and were not added',
+  },
   /*
    * ★ 2026-12：这一栏从"栏脚折叠面板"改成**右侧一列**，于是多了收/展两颗。
    * 名字用「收起这一栏 / 展开这一栏」而不是「收起」——它说明收的是**哪一栏**，

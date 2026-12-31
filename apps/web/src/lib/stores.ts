@@ -656,11 +656,17 @@ export async function startConversation(input: {
    * 选那个人"，执行者自己就带着它，不需要在这里再传一遍。省略 = 不带。
    */
   skillIds?: string[]
-}): Promise<{ conversation: Conversation; turn: ChatTurnView | null; runId: string | null }> {
+}): Promise<{
+  conversation: Conversation
+  turn: ChatTurnView | null
+  runId: string | null
+  externalPathScan?: { added: string[]; missing: string[] }
+}> {
   const out = await api<{
     conversation: Conversation
     turn: ChatTurnView | null
     runId: string | null
+    externalPathScan?: { added: string[]; missing: string[] }
   }>(
     '/api/conversations',
     {
@@ -689,14 +695,41 @@ export async function sendChatTurn(
   conversationId: string,
   text: string,
   attachments?: readonly Attachment[],
-): Promise<{ turn: ChatTurnView; runId: string | null }> {
+): Promise<{
+  turn: ChatTurnView
+  runId: string | null
+  externalPathScan?: { added: string[]; missing: string[] }
+}> {
   const body: Record<string, unknown> = { text }
   if (attachments !== undefined && attachments.length > 0) body['attachments'] = attachments
-  const out = await api<{ turn: ChatTurnView; runId: string | null }>(
+  const out = await api<{
+    turn: ChatTurnView
+    runId: string | null
+    externalPathScan?: { added: string[]; missing: string[] }
+  }>(
     `/api/conversations/${conversationId}/turns`,
     { method: 'POST', body: JSON.stringify(body) },
   )
   return out
+}
+
+export async function addConversationExternalPath(
+  conversationId: string,
+  path: string,
+): Promise<boolean> {
+  const out = await api<{ conversation: Conversation; added: boolean }>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/external-paths`,
+    { method: 'POST', body: JSON.stringify({ path }) },
+  )
+  chatDetail.update((detail) =>
+    detail?.conversation.id === conversationId
+      ? { ...detail, conversation: out.conversation }
+      : detail,
+  )
+  conversations.update((items) =>
+    items.map((item) => (item.id === conversationId ? { ...item, ...out.conversation } : item)),
+  )
+  return out.added
 }
 
 /** 调整一个已被对话引用的工作区外路径权限；只有 daemon 已记录的路径可改。 */
