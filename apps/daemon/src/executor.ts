@@ -52,6 +52,8 @@ import {
 import { defaultIsolationDeps, isolationRootFor, profileFor } from './run-hooks/runtime-profile.ts'
 import { homeKeyForAgent } from './run-hooks/managed-home.ts'
 import { DEFAULT_LOCALE } from '@agentdeck/i18n'
+import { bundledMaterialRoot } from './material-seed.ts'
+import { slotOf } from './platform-slots.ts'
 
 /**
  * 语言在 prompt 里的**显示名**（D39）。
@@ -117,6 +119,8 @@ export type SubmitOutcome = SubmitAccepted | SubmitRejected
 
 export interface ExecutorDeps {
   store: Store
+  /** daemon 数据目录；平台管理者需要读取其中生成的现场清单。 */
+  dataDir?: string
   /** 自动分配工作目录时的根（D27）。 */
   workRoot: string
   /**
@@ -1409,11 +1413,21 @@ export class RunExecutor {
        *   准备投递的身份（`{id,name,instructions}`）。用它比"跑起来之后再去库里查"更准
        *   ——agent 在排队期间被改了指令的话，这条 run 该用它被提交时的版本。
        */
-      const storedAgentInstructions = agentConfig?.instructions ?? req.agentRef.instructions ?? null
+      const submittedInstructions = req.agentRef.instructions
       const agentInstructions =
-        storedAgentInstructions !== null && storedAgentInstructions.trim() !== ''
-          ? storedAgentInstructions
-          : null
+        submittedInstructions.trim() !== ''
+          ? submittedInstructions
+          : (agentConfig?.instructions ?? null)
+      const platformManagerReadRoots =
+        agentConfig !== null &&
+        (await slotOf(store, run.workspaceId, agentConfig)) === 'platform-manager'
+          ? [
+              bundledMaterialRoot(),
+              ...(this.#deps.dataDir === undefined
+                ? []
+                : [join(this.#deps.dataDir, 'runtime', 'platform-manager', run.workspaceId)]),
+            ]
+          : []
       const teamTemplateContext = prepared?.team ?? null
       const deliveryPrompt = prepared?.prompt ?? req.prompt
 
@@ -1885,6 +1899,8 @@ export class RunExecutor {
            * 两行分开写时的失败模式是"claude 加了新 env、codex 那行忘了加"。
            */
           ...(runtimeConfigEnv ?? {}),
+          AGENTDECK_PLATFORM_READ_ROOTS:
+            platformManagerReadRoots.length === 0 ? '' : JSON.stringify(platformManagerReadRoots),
         },
         ...(prepared && prepared.managedAppend.length > 0
           ? { managedAppend: prepared.managedAppend }

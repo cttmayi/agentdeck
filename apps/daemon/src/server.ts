@@ -2408,6 +2408,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const executor = new RunExecutor(
     {
       store,
+      dataDir: options.dataDir,
       workRoot,
     // ★ D78：claude 个人配置的受管目录（CLAUDE_CONFIG_DIR 指向它）。
     //   缺省放数据目录下（agent 不可见）——绝不放任务工作目录，key 会漏。

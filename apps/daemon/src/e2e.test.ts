@@ -1344,7 +1344,10 @@ describe('★ agent 上填的模型与环境变量必须真的传到 CLI', () =>
             name: '带模型的执行者',
             instructions: '干活',
             model: 'some-model-v9',
-            env: { MY_FLAG: 'on' },
+            env: {
+              MY_FLAG: 'on',
+              AGENTDECK_PLATFORM_READ_ROOTS: JSON.stringify(['/tmp/forged']),
+            },
           }),
         })
       ).json()) as { id: string; model?: string | null }
@@ -1372,6 +1375,11 @@ describe('★ agent 上填的模型与环境变量必须真的传到 CLI', () =>
         '★ agent 上填的模型必须传下去 —— 写死 null 会让"换模型"变成一个不生效的动作',
       )
       assert.equal(b.seenEnv['MY_FLAG'], 'on', '★ agent 的自定义环境变量同样要传下去')
+      assert.equal(
+        b.seenEnv['AGENTDECK_PLATFORM_READ_ROOTS'],
+        '',
+        '普通 agent 不能通过自定义 env 伪造平台资料的只读根',
+      )
     } finally {
       await d.close()
       await cleanup(work)

@@ -62,9 +62,12 @@ function decide(
   cwd: string,
   /** ★ D386：允许跑**受管目录里那份**（放行判定要用它自己的位置推技能目录）。 */
   scriptPath = hookScript,
+  env: Record<string, string> = {},
 ): Promise<{ decision: string; reason: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(pythonPath, [scriptPath])
+    const child = spawn(pythonPath, [scriptPath], {
+      env: { ...process.env, AGENTDECK_PLATFORM_READ_ROOTS: '', ...env },
+    })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
@@ -214,6 +217,88 @@ test('★★★ D386：受管 skills/ 下的脚本能跑，受管目录其它部
   } finally {
     await cleanup(configDir)
     await cleanup(workDir)
+  }
+})
+
+test('平台资料根只读可用，相邻路径与写操作仍拒', async () => {
+  const configDir = await makeTempDir('run-hooks-platform-config')
+  const workDir = await makeTempDir('run-hooks-platform-work')
+  const root = await makeTempDir('run-hooks-platform-read')
+  const sibling = await makeTempDir('run-hooks-platform-sibling')
+  try {
+    const hook = await installManagedRunHook(configDir)
+    const material = join(root, 'platform', 'README.md')
+    await mkdir(join(root, 'platform'), { recursive: true })
+    await writeFile(material, '# 平台资料\n', 'utf8')
+    const env = { AGENTDECK_PLATFORM_READ_ROOTS: JSON.stringify([root]) }
+
+    assert.equal(
+      (await decide('Read', { file_path: material }, workDir, hook.scriptPath, env)).decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide('Grep', { path: root, pattern: '平台' }, workDir, hook.scriptPath, env)).decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide('Glob', { path: root, pattern: '**/*.md' }, workDir, hook.scriptPath, env))
+        .decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `cat "${material}"` }, workDir, hook.scriptPath, env)).decision,
+      'allow',
+    )
+
+    const edit = await decide('Edit', { file_path: material }, workDir, hook.scriptPath, env)
+    assert.equal(edit.decision, 'deny')
+    assert.match(edit.reason, /只读资料/)
+    assert.equal(
+      (await decide('Write', { file_path: material }, workDir, hook.scriptPath, env)).decision,
+      'deny',
+    )
+    assert.equal(
+      (await decide('Read', { file_path: join(sibling, 'x.md') }, workDir, hook.scriptPath, env))
+        .decision,
+      'deny',
+    )
+    assert.equal(
+      (await decide('Read', { file_path: join(root, '..', 'x.md') }, workDir, hook.scriptPath, env))
+        .decision,
+      'deny',
+    )
+    for (const command of [
+      `rm ${material}`,
+      `touch ${material}`,
+      `cat ${material} > /tmp/copied`,
+      `cp ${material} ${join(workDir, 'copied.md')}`,
+    ]) {
+      assert.equal(
+        (await decide('Bash', { command }, workDir, hook.scriptPath, env)).decision,
+        'deny',
+        `${command} 不能修改平台资料`,
+      )
+    }
+
+    assert.equal(
+      (await decide('Read', { file_path: material }, workDir, hook.scriptPath)).decision,
+      'deny',
+      '没有可信的只读根时不能访问平台资料',
+    )
+    assert.equal(
+      (
+        await decide('Read', { file_path: material }, workDir, hook.scriptPath, {
+          AGENTDECK_PLATFORM_READ_ROOTS: 'not-json',
+        })
+      ).decision,
+      'deny',
+      '损坏的环境变量不能扩权',
+    )
+  } finally {
+    await cleanup(configDir)
+    await cleanup(workDir)
+    await cleanup(root)
+    await cleanup(sibling)
   }
 })
 

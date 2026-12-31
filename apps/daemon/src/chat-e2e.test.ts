@@ -13,6 +13,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
+import { bundledMaterialRoot } from './material-seed.ts'
 
 /**
  * ══════════════════════════════════════════════════════════════════
@@ -44,6 +45,7 @@ class RecordingBackend implements AgentBackend {
   /** 每次投递的系统提示（①②）——任务那条路有，聊天那条路是空串。 */
   seenSystem: string[] = []
   seenWorkDirs: Array<string | undefined> = []
+  seenEnvs: Array<Record<string, string>> = []
   /**
    * ★★ D522：**投递那一刻**，第一句话给的技能根目录里到底有什么（目录名清单）。
    *
@@ -59,6 +61,7 @@ class RecordingBackend implements AgentBackend {
 
   async execute(opts: ExecOptions): Promise<AgentSession> {
     this.seen.push(opts.prompt)
+    this.seenEnvs.push({ ...(opts.env ?? {}) })
     /*
      * ★ D533：默认模版不再给"技能正文根目录"那一行（codex/claude 自己注入词表），
      *   所以这里从**受管 CLAUDE_CONFIG_DIR** 拼出技能落点——它才是注入真正写到的地方
@@ -179,6 +182,43 @@ after(async () => {
 })
 
 describe('D49 端到端：聊天投递的就是那句话', () => {
+  test('平台管理者聊天拿到资料绝对路径，只读根也随运行环境送达', async () => {
+    const listed = await json('/api/agents')
+    const manager = (
+      listed.body as { agents: Array<{ id: string; slot?: string | null }> }
+    ).agents.find((agent) => agent.slot === 'platform-manager')
+    assert.ok(manager, '启动对账应有平台管理者')
+
+    const created = await postJson('/api/conversations', {
+      agentId: manager.id,
+      text: '先看看当前可用的资料',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const { conversation, turn } = created.body as {
+      conversation: { id: string; workspaceId: string }
+      turn: { runId: string }
+    }
+    await waitForTerminal(turn.runId)
+
+    const delivered = [backend.seenSystem.at(-1) ?? '', backend.seen.at(-1) ?? ''].join('\n\n')
+    const available = join(
+      dataDir,
+      'runtime',
+      'platform-manager',
+      conversation.workspaceId,
+      'available.md',
+    )
+    assert.ok(delivered.includes(bundledMaterialRoot()), '随包资料根目录必须进入实际指令')
+    assert.ok(delivered.includes(available), '现场清单绝对路径必须进入实际指令')
+    assert.match(delivered, /不要复制到工作目录/)
+
+    const rawRoots = backend.seenEnvs.at(-1)?.['AGENTDECK_PLATFORM_READ_ROOTS']
+    assert.ok(rawRoots, '平台管理者运行必须获得只读资料根')
+    const roots = JSON.parse(rawRoots) as string[]
+    assert.ok(roots.includes(bundledMaterialRoot()))
+    assert.ok(roots.includes(join(dataDir, 'runtime', 'platform-manager', conversation.workspaceId)))
+  })
+
   test('★★ 交给 CLI 的**逐字**就是使用者那句话：没有 # 任务、没有护栏、没有元信息', async () => {
     const text = '看下 build 为什么挂了？\n第二行原样保留'
     const created = await postJson('/api/conversations', { agentId, text })
