@@ -1214,6 +1214,20 @@ export const Conversation = z.object({
    *   老记录没有这个键，`.default(null)` 解析成未置顶。
    */
   pinnedAt: EpochMs.nullable().default(null),
+  /**
+   * 使用者在对话里明确提到的外部路径，以及这次对话允许对它们做什么。
+   *
+   * 路径由 daemon 扫描用户输入后写入，不接受客户端直接新增；界面只能调整已有项的
+   * 权限。省略默认空列表，兼容添加这个字段之前保存的对话。
+   */
+  externalPaths: z
+    .array(
+      z.object({
+        path: z.string().min(1),
+        mode: z.enum(['read', 'write']),
+      }),
+    )
+    .optional(),
   /** 临时会话不进入聊天列表；省略等同于普通会话。 */
   ephemeral: z.boolean().optional(),
   /**

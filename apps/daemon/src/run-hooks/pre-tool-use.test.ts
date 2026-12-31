@@ -66,7 +66,12 @@ function decide(
 ): Promise<{ decision: string; reason: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(pythonPath, [scriptPath], {
-      env: { ...process.env, AGENTDECK_PLATFORM_READ_ROOTS: '', ...env },
+      env: {
+        ...process.env,
+        AGENTDECK_PLATFORM_READ_ROOTS: '',
+        AGENTDECK_EXTERNAL_PATH_POLICIES: '',
+        ...env,
+      },
     })
     let stdout = ''
     let stderr = ''
@@ -183,6 +188,75 @@ test('Bash 放行 PATH 中的绝对可执行文件，但不放行工作区外脚
   } finally {
     await cleanup(root)
     await cleanup(outside)
+  }
+})
+
+test('对话明确引用的外部路径按只读/读写执行，白名单外仍拒绝', async () => {
+  const root = await makeTempDir('run-hooks-external-root')
+  const workDir = await makeTempDir('run-hooks-external-work')
+  const homeDir = await makeTempDir('run-hooks-external-home')
+  const readDir = join(root, 'read')
+  const writeDir = join(root, 'write')
+  const outsideDir = join(root, 'outside')
+  try {
+    await mkdir(readDir, { recursive: true })
+    await mkdir(writeDir, { recursive: true })
+    await mkdir(outsideDir, { recursive: true })
+    const readPath = join(readDir, 'input.csv')
+    const writePath = join(writeDir, 'output.csv')
+    const homeFile = join(homeDir, 'note.txt')
+    await writeFile(readPath, 'read\n', 'utf8')
+    await writeFile(writePath, 'write\n', 'utf8')
+    await writeFile(homeFile, 'home\n', 'utf8')
+    const env = {
+      AGENTDECK_EXTERNAL_PATH_POLICIES: JSON.stringify([
+        { path: readDir, mode: 'read' },
+        { path: writeDir, mode: 'write' },
+        { path: homeFile, mode: 'read' },
+      ]),
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+    }
+
+    assert.equal(
+      (await decide('Read', { file_path: readPath }, workDir, hookScript, env)).decision,
+      'allow',
+    )
+    const readOnlyEdit = await decide('Edit', { file_path: readPath }, workDir, hookScript, env)
+    assert.equal(readOnlyEdit.decision, 'deny')
+    assert.match(readOnlyEdit.reason, /只读路径/u)
+    assert.equal(
+      (await decide('Bash', { command: `cat "${readPath}"` }, workDir, hookScript, env)).decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `touch "${readPath}"` }, workDir, hookScript, env)).decision,
+      'deny',
+      'Bash 写入外部只读路径也必须被拦住',
+    )
+    assert.equal(
+      (await decide('Edit', { file_path: writePath }, workDir, hookScript, env)).decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `cat ~/note.txt` }, workDir, hookScript, env)).decision,
+      'allow',
+      '白名单内展开后的 ~ 路径可读',
+    )
+    assert.equal(
+      (await decide('Bash', { command: `cat ~/outside.txt` }, workDir, hookScript, env)).decision,
+      'deny',
+      '白名单外展开后的 ~ 路径仍拒绝',
+    )
+    assert.equal(
+      (await decide('Read', { file_path: join(outsideDir, 'secret.txt') }, workDir, hookScript, env))
+        .decision,
+      'deny',
+    )
+  } finally {
+    await cleanup(root)
+    await cleanup(workDir)
+    await cleanup(homeDir)
   }
 })
 
@@ -323,6 +397,16 @@ test('平台资料根只读可用，相邻路径与写操作仍拒', async () =>
     assert.equal(
       (await decide('Write', { file_path: material }, workDir, hook.scriptPath, env)).decision,
       'deny',
+    )
+    assert.equal(
+      (
+        await decide('Write', { file_path: material }, workDir, hook.scriptPath, {
+          ...env,
+          AGENTDECK_EXTERNAL_PATH_POLICIES: JSON.stringify([{ path: root, mode: 'write' }]),
+        })
+      ).decision,
+      'deny',
+      '外部路径的读写权限不能覆盖平台资料的只读保护',
     )
     assert.equal(
       (await decide('Read', { file_path: join(sibling, 'x.md') }, workDir, hook.scriptPath, env))

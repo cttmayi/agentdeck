@@ -53,6 +53,7 @@ function decide(
       env: {
         ...process.env,
         AGENTDECK_PLATFORM_READ_ROOTS: '',
+        AGENTDECK_EXTERNAL_PATH_POLICIES: '',
         CODEX_HOME: '',
         ...env,
       },
@@ -108,6 +109,41 @@ test('Codex 受管 hook 写入 CODEX_HOME，允许时保持静默', async () => 
   } finally {
     await cleanup(configDir)
     await cleanup(workDir)
+  }
+})
+
+test('Codex hook 同样执行对话外部路径的只读/读写权限', async () => {
+  const configDir = await makeTempDir('codex-hook-external-config')
+  const workDir = await makeTempDir('codex-hook-external-work')
+  const externalDir = await makeTempDir('codex-hook-external-files')
+  try {
+    const hook = await installManagedCodexRunHook(configDir)
+    const readPath = join(externalDir, 'input.csv')
+    const writePath = join(externalDir, 'output.csv')
+    await writeFile(readPath, 'read\n', 'utf8')
+    await writeFile(writePath, 'write\n', 'utf8')
+    const env = {
+      AGENTDECK_EXTERNAL_PATH_POLICIES: JSON.stringify([
+        { path: readPath, mode: 'read' },
+        { path: writePath, mode: 'write' },
+      ]),
+    }
+    assert.equal(
+      (await decide(hook.scriptPath, 'Read', { file_path: readPath }, workDir, env)).decision,
+      'allow',
+    )
+    assert.equal(
+      (await decide(hook.scriptPath, 'Write', { file_path: readPath }, workDir, env)).decision,
+      'deny',
+    )
+    assert.equal(
+      (await decide(hook.scriptPath, 'Write', { file_path: writePath }, workDir, env)).decision,
+      'allow',
+    )
+  } finally {
+    await cleanup(configDir)
+    await cleanup(workDir)
+    await cleanup(externalDir)
   }
 })
 

@@ -71,6 +71,7 @@ interface FakeOptions {
   conversationTitle?: string
   slot?: PlatformSlot
   ephemeral?: boolean
+  externalPaths?: Conversation['externalPaths']
 }
 
 /** 只实现这条路径真正用到的那几个方法——不是为了模拟存储，是为了钉住调用顺序。 */
@@ -93,6 +94,7 @@ function makeFakes(opts: FakeOptions = {}) {
     workDir: opts.conversationWorkDir ?? null,
     ...(opts.conversationSkillIds ? { skillIds: opts.conversationSkillIds.map((id) => skillId(id)) } : {}),
     ...(opts.ephemeral === true ? { ephemeral: true } : {}),
+    ...(opts.externalPaths === undefined ? {} : { externalPaths: opts.externalPaths }),
   })
   if (opts.conversationSkillIds === null) {
     // 老记录：这个键在 JSON 里根本不存在（`Conversation.skillIds` 是后加的）
@@ -192,6 +194,46 @@ describe('说一轮：一轮 = 一条 run', () => {
     //    现在目录走 `workDir` 字段（= CLI 的 cwd），正文里**没有**它——
     //    所以这里反过来钉住"正文里不该再出现目录"：出现就说明模版又回来了。
     assert.equal(f.submitted!.prompt, '你好')
+  })
+
+  test('发送前把明确提到的外部路径写进对话；再次提到读写路径不降级', async () => {
+    const fresh = makeFakes({ conversationWorkDir: '/repo/app' })
+    const first = await submitChatTurn(
+      fresh.store,
+      fresh.executor,
+      fresh.conversation,
+      fresh.agent,
+      '看一下 /tmp/output.csv，再读 /repo/app/inside.md',
+      1,
+      WORK_ROOT,
+    )
+    assert.deepEqual(first.conversation.externalPaths, [
+      { path: '/tmp/output.csv', mode: 'read' },
+    ])
+    assert.deepEqual(fresh.patches[0]!.externalPaths, first.conversation.externalPaths)
+    assert.equal(
+      fresh.patches.filter((patch) => 'externalPaths' in patch).length,
+      1,
+      '已在提交 run 前落盘，后面那条收尾 patch 不再重复写',
+    )
+
+    const writable = makeFakes({
+      conversationWorkDir: '/repo/app',
+      externalPaths: [{ path: '/tmp/output.csv', mode: 'write' }],
+    })
+    const second = await submitChatTurn(
+      writable.store,
+      writable.executor,
+      writable.conversation,
+      writable.agent,
+      '继续更新 /tmp/output.csv',
+      2,
+      WORK_ROOT,
+    )
+    assert.deepEqual(second.conversation.externalPaths, [
+      { path: '/tmp/output.csv', mode: 'write' },
+    ])
+    assert.equal(writable.patches.some((patch) => 'externalPaths' in patch), false)
   })
 
   test('设过目录就用设过的（"把它接进我的仓库"）', async () => {

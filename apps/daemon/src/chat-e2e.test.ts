@@ -219,6 +219,60 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.ok(roots.includes(join(dataDir, 'runtime', 'platform-manager', conversation.workspaceId)))
   })
 
+  test('提到的外部路径会落盘并进入运行环境，右侧改读写后再次提及不会降级', async () => {
+    const externalDir = await makeTempDir('chat-external-paths')
+    try {
+      const externalFile = join(externalDir, 'result.csv')
+      await writeFile(externalFile, 'a,b\n1,2\n', 'utf8')
+      const created = await postJson('/api/conversations', {
+        agentId,
+        text: `读取 ${externalFile}`,
+      })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      const first = created.body as {
+        conversation: { id: string; externalPaths: Array<{ path: string; mode: string }> }
+        turn: { runId: string }
+      }
+      assert.deepEqual(first.conversation.externalPaths, [{ path: externalFile, mode: 'read' }])
+      await waitForTerminal(first.turn.runId)
+      assert.deepEqual(
+        JSON.parse(backend.seenEnvs.at(-1)?.['AGENTDECK_EXTERNAL_PATH_POLICIES'] ?? '[]'),
+        [{ path: externalFile, mode: 'read' }],
+      )
+
+      const unknown = await json(`/api/conversations/${first.conversation.id}/external-paths`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: join(externalDir, 'not-mentioned.csv'), mode: 'write' }),
+      })
+      assert.equal(unknown.status, 404, '客户端不能绕过发送扫描直接新增路径')
+
+      const changed = await json(`/api/conversations/${first.conversation.id}/external-paths`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: externalFile, mode: 'write' }),
+      })
+      assert.equal(changed.status, 200, JSON.stringify(changed.body))
+      assert.deepEqual(
+        (changed.body as { externalPaths: unknown }).externalPaths,
+        [{ path: externalFile, mode: 'write' }],
+      )
+
+      const next = await postJson(`/api/conversations/${first.conversation.id}/turns`, {
+        text: `继续整理 ${externalFile}`,
+      })
+      assert.equal(next.status, 202, JSON.stringify(next.body))
+      const nextTurn = next.body as { runId: string }
+      await waitForTerminal(nextTurn.runId)
+      assert.deepEqual(
+        JSON.parse(backend.seenEnvs.at(-1)?.['AGENTDECK_EXTERNAL_PATH_POLICIES'] ?? '[]'),
+        [{ path: externalFile, mode: 'write' }],
+      )
+    } finally {
+      await cleanup(externalDir)
+    }
+  })
+
   test('★★ 交给 CLI 的**逐字**就是使用者那句话：没有 # 任务、没有护栏、没有元信息', async () => {
     const text = '看下 build 为什么挂了？\n第二行原样保留'
     const created = await postJson('/api/conversations', { agentId, text })

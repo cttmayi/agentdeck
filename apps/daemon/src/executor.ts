@@ -32,6 +32,7 @@ import { assertRunTransition, buildAuditRecord, redactArgv, agentSkillOwner, typ
 import type { SandboxOptions } from '@agentdeck/agent-core'
 import {
   ulid,
+  type ConversationId,
   type Issue,
   type Run,
   type RunFailure,
@@ -54,6 +55,7 @@ import { homeKeyForAgent } from './run-hooks/managed-home.ts'
 import { DEFAULT_LOCALE } from '@agentdeck/i18n'
 import { bundledMaterialRoot } from './material-seed.ts'
 import { slotOf } from './platform-slots.ts'
+import { externalPathPolicyEnv } from './external-paths.ts'
 
 /**
  * 语言在 prompt 里的**显示名**（D39）。
@@ -1428,6 +1430,12 @@ export class RunExecutor {
                 : [join(this.#deps.dataDir, 'runtime', 'platform-manager', run.workspaceId)]),
             ]
           : []
+      const externalPathPolicies =
+        run.subject.type === 'conversation'
+          ? (
+              (await store.getConversation(run.subject.id as ConversationId))?.externalPaths ?? []
+            )
+          : []
       const teamTemplateContext = prepared?.team ?? null
       const deliveryPrompt = prepared?.prompt ?? req.prompt
 
@@ -1901,6 +1909,8 @@ export class RunExecutor {
           ...(runtimeConfigEnv ?? {}),
           AGENTDECK_PLATFORM_READ_ROOTS:
             platformManagerReadRoots.length === 0 ? '' : JSON.stringify(platformManagerReadRoots),
+          AGENTDECK_EXTERNAL_PATH_POLICIES:
+            externalPathPolicyEnv(externalPathPolicies),
         },
         ...(prepared && prepared.managedAppend.length > 0
           ? { managedAppend: prepared.managedAppend }

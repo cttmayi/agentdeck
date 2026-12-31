@@ -1536,6 +1536,7 @@ export class SqliteStore implements Store {
         | 'lastSeenTerminalTurnId'
         | 'pinnedAt'
         | 'turnCount'
+        | 'externalPaths'
       >
     >,
   ): Promise<Conversation | null> {

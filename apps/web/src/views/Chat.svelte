@@ -44,6 +44,7 @@
   import ChatTeamMessage from '../components/ChatTeamMessage.svelte'
   import ChatTeamRail from '../components/ChatTeamRail.svelte'
   import AttachmentChips from '../components/AttachmentChips.svelte'
+  import ChatExternalPaths from '../components/ChatExternalPaths.svelte'
   import {
     ApiError,
     readApi,
@@ -163,6 +164,7 @@
     refreshConversation,
     renameConversation,
     sendChatTurn,
+    setConversationExternalPathMode,
     setConversationPinned,
     skills,
     startConversation,
@@ -4370,6 +4372,15 @@
               />
             </div>
           {/if}
+          {/if}
+          {#if (activeConversation?.externalPaths ?? []).length > 0}
+            <ChatExternalPaths
+              paths={activeConversation?.externalPaths ?? []}
+              onchange={(path, mode) =>
+                setConversationExternalPathMode(activeConversation?.id ?? '', path, mode).then(
+                  () => undefined,
+                )}
+            />
           {/if}
           <!--
             ★ 栏底只留三颗「往里加材料」的入口（「打开」已搬到上面路径那一行）。

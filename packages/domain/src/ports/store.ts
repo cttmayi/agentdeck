@@ -466,6 +466,7 @@ export interface Store {
         | 'lastSeenTerminalTurnId'
         | 'pinnedAt'
         | 'turnCount'
+        | 'externalPaths'
       >
     >,
   ): Promise<Conversation | null>

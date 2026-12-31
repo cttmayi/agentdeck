@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 
 PLATFORM_READ_ROOTS_ENV = "AGENTDECK_PLATFORM_READ_ROOTS"
+EXTERNAL_PATH_POLICIES_ENV = "AGENTDECK_EXTERNAL_PATH_POLICIES"
 READ_ONLY_BASH_COMMANDS = {
     "bat",
     "cat",
@@ -37,6 +38,13 @@ WINDOWS_ABSOLUTE_PATH_RE = re.compile(
 QUOTED_ABSOLUTE_PATHS = (
     re.compile(r'"((?:[A-Za-z]:[\\/]|/)[^"]*)"'),
     re.compile(r"'((?:[A-Za-z]:[\\/]|/)[^']*)'"),
+)
+QUOTED_USER_PATHS = (
+    re.compile(r'"((?:~[\\/]|\$HOME/|\$\{HOME\}/|(?:[A-Za-z]:[\\/]|/))[^"]*)"'),
+    re.compile(r"'((?:~[\\/]|\$HOME/|\$\{HOME\}/|(?:[A-Za-z]:[\\/]|/))[^']*)'"),
+)
+USER_PATH_RE = re.compile(
+    r"(?:^|[\s;|&()\"'=])((?:~[\\/]|\$HOME/|\$\{HOME\}/)[^\s;|&()\"']+)"
 )
 
 
@@ -108,6 +116,8 @@ class AccessPolicy:
     writable_roots: tuple[str, ...]
     managed_read_only_roots: tuple[str, ...]
     platform_read_roots: tuple[str, ...]
+    external_read_roots: tuple[str, ...]
+    external_write_roots: tuple[str, ...]
 
     def resolve(self, path: str) -> str:
         absolute = path if os.path.isabs(path) else os.path.join(self.cwd_root, path)
@@ -115,7 +125,10 @@ class AccessPolicy:
 
     def is_writable(self, path: str) -> bool:
         resolved = self.resolve(path)
-        writable = any(_within(root, resolved) for root in self.writable_roots)
+        writable = any(
+            _within(root, resolved)
+            for root in (*self.writable_roots, *self.external_write_roots)
+        )
         read_only = any(
             _within(root, resolved)
             for root in (*self.managed_read_only_roots, *self.platform_read_roots)
@@ -128,6 +141,8 @@ class AccessPolicy:
             *self.writable_roots,
             *self.managed_read_only_roots,
             *self.platform_read_roots,
+            *self.external_read_roots,
+            *self.external_write_roots,
         )
         return any(_within(root, resolved) for root in roots)
 
@@ -138,6 +153,14 @@ class AccessPolicy:
     def in_platform_read_only(self, path: str) -> bool:
         resolved = self.resolve(path)
         return any(_within(root, resolved) for root in self.platform_read_roots)
+
+    def in_external_read_only(self, path: str) -> bool:
+        resolved = self.resolve(path)
+        if any(_within(root, resolved) for root in self.writable_roots):
+            return False
+        return any(_within(root, resolved) for root in self.external_read_roots) and not any(
+            _within(root, resolved) for root in self.external_write_roots
+        )
 
 
 def _config_homes(script_file: str, env_names: tuple[str, ...]) -> list[str]:
@@ -173,6 +196,33 @@ def _platform_read_roots() -> list[str]:
     return roots
 
 
+def _external_path_policies() -> tuple[list[str], list[str]]:
+    raw = os.environ.get(EXTERNAL_PATH_POLICIES_ENV, "")
+    if raw == "":
+        return [], []
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return [], []
+    if not isinstance(parsed, list):
+        return [], []
+    read_roots: list[str] = []
+    write_roots: list[str] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        mode = item.get("mode")
+        if not isinstance(path, str) or not os.path.isabs(path):
+            continue
+        canonical = _canonical(path)
+        if mode == "write":
+            write_roots.append(canonical)
+        elif mode == "read":
+            read_roots.append(canonical)
+    return list(_unique(read_roots)), list(_unique(write_roots))
+
+
 def load_access_policy(
     script_file: str,
     config_home_env_names: tuple[str, ...],
@@ -192,11 +242,14 @@ def load_access_policy(
         if root is not None
     ]
     cwd_root = _canonical(cwd)
+    external_read_roots, external_write_roots = _external_path_policies()
     return AccessPolicy(
         cwd_root=cwd_root,
         writable_roots=_unique([cwd_root, *skill_roots]),
         managed_read_only_roots=_unique(agent_roots),
         platform_read_roots=_unique(_platform_read_roots()),
+        external_read_roots=_unique(external_read_roots),
+        external_write_roots=_unique(external_write_roots),
     )
 
 
@@ -209,6 +262,8 @@ def _write_denial(path: str, policy: AccessPolicy) -> str:
         return f"越界：{path} 是只读资料（平台资料不能被修改）"
     if policy.in_managed_read_only(path):
         return f"越界：{path} 是只读的受管运行时文件（不能修改）"
+    if policy.in_external_read_only(path):
+        return f"越界：{path} 是工作区外只读路径（可在右侧改为读写）"
     return f"越界：{path} 在工作目录之外（任务隔离：只在自己的工作目录里活动）"
 
 
@@ -236,36 +291,53 @@ def _trusted_executable(path: str) -> bool:
     return any(directory in _trusted_executable_directories() for directory in reserved)
 
 
+def _expand_user_path(path: str) -> str:
+    if path.startswith("~/"):
+        return os.path.join(os.path.expanduser("~"), path[2:])
+    if path.startswith("~\\"):
+        return os.path.join(os.path.expanduser("~"), path[2:])
+    if path.startswith("$HOME/"):
+        return os.path.join(os.path.expanduser("~"), path[6:])
+    if path.startswith("${HOME}/"):
+        return os.path.join(os.path.expanduser("~"), path[8:])
+    return path
+
+
 def _absolute_paths(command: str) -> list[str]:
     found: list[tuple[int, int, str]] = []
     quoted_spans: list[tuple[int, int]] = []
-    for pattern in QUOTED_ABSOLUTE_PATHS:
+    for pattern in (*QUOTED_ABSOLUTE_PATHS, *QUOTED_USER_PATHS):
         for match in pattern.finditer(command):
             found.append((match.start(1), match.end(1), match.group(1)))
             quoted_spans.append((match.start(), match.end()))
-    for pattern in (ABSOLUTE_PATH_RE, WINDOWS_ABSOLUTE_PATH_RE):
+    for pattern in (ABSOLUTE_PATH_RE, WINDOWS_ABSOLUTE_PATH_RE, USER_PATH_RE):
         for match in pattern.finditer(command):
             start, end = match.start(1), match.end(1)
             if any(start < quoted_end and end > quoted_start for quoted_start, quoted_end in quoted_spans):
                 continue
             found.append((start, end, match.group(1)))
-    return [path for _, _, path in sorted(found)]
+    return [_expand_user_path(path) for _, _, path in sorted(found)]
 
 
 def _evaluate_bash(command: str, policy: AccessPolicy) -> str | None:
     bad: list[str] = []
     if re.search(r"(^|[\s;|&()])(\.\./|\.\.\s|\.\.$)", command):
         bad.append("父目录 `..`")
-    if "${HOME}" in command or re.search(r"(^|[\s;|&()])~(/|\s|$)", command):
-        bad.append("家目录 `~`")
+    if re.search(r"(^|[\s;|&()])~(?![\\/])", command):
+        bad.append("家目录 `~` 需写成明确的子路径")
+    if re.search(r"\$\{HOME\}(?!/)|\$HOME(?!/)", command):
+        bad.append("`$HOME` 需写成明确的子路径")
 
     touches_platform_material = PLATFORM_READ_ROOTS_ENV in command
     touches_managed_read_only = False
+    touches_external_read_only = False
     for path in _absolute_paths(command):
         if policy.in_platform_read_only(path):
             touches_platform_material = True
         elif policy.in_managed_read_only(path):
             touches_managed_read_only = True
+        elif policy.in_external_read_only(path):
+            touches_external_read_only = True
         elif not policy.is_readable(path) and not _trusted_executable(path):
             bad.append(f"绝对路径 {path}")
 
@@ -274,6 +346,8 @@ def _evaluate_bash(command: str, policy: AccessPolicy) -> str | None:
             bad.append("平台资料只能读取")
         if touches_managed_read_only:
             bad.append("受管运行时文件只能读取")
+        if touches_external_read_only:
+            bad.append("工作区外路径只能读取")
     if bad:
         return "越界：" + "、".join(dict.fromkeys(bad)) + "（任务隔离：只在自己的工作目录里活动）"
     return None

@@ -271,6 +271,7 @@ import type { CaptureFactory } from './voice/capture.ts'
 import type { SessionLimits } from './voice/session.ts'
 import type { VoiceEngineLoader } from './voice/transcriber.ts'
 import { submitChatTurn, titleFromText } from './chat.ts'
+import { externalPathKey } from './external-paths.ts'
 import { resolveQuotedTurns } from './quoted-material.ts'
 import {
   attachmentsOf,
@@ -8468,6 +8469,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         lastTurnAt: null,
         lastSeenTerminalTurnId: null,
         pinnedAt: null,
+        externalPaths: [],
         turnCount: 0,
       }
       await store.insertConversation(conversation)
@@ -8846,6 +8848,47 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       const { auto, plans } = await cleanupPlansOf(previewConversation)
       sendJson(res, 200, { auto, plans })
+      return
+    }
+
+    const externalPathsMatch = /^\/api\/conversations\/([^/]+)\/external-paths$/.exec(path)
+    if (req.method === 'PATCH' && externalPathsMatch) {
+      const id = decodeURIComponent(externalPathsMatch[1]!) as ConversationId
+      const conversation = await store.getConversation(id)
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      const body = (await readJsonBody(req)) as { path?: unknown; mode?: unknown }
+      if (typeof body?.path !== 'string' || !isAbsolutePathInput(body.path)) {
+        sendJson(res, 400, { error: 'path 必须是绝对路径', code: 'external_path_invalid' })
+        return
+      }
+      const requestedMode = body?.mode
+      if (requestedMode !== 'read' && requestedMode !== 'write') {
+        sendJson(res, 400, { error: 'mode 只能是 read 或 write', code: 'external_mode_invalid' })
+        return
+      }
+      const mode: 'read' | 'write' = requestedMode
+      const target = resolvePathInput(body.path)
+      const targetKey = externalPathKey(target)
+      const existing = conversation.externalPaths ?? []
+      if (!existing.some((item) => externalPathKey(item.path) === targetKey)) {
+        sendJson(res, 404, { error: '这个路径还没有被当前对话引用', code: 'external_path_unknown' })
+        return
+      }
+      const next = existing.map((item) =>
+        externalPathKey(item.path) === targetKey ? { ...item, mode } : item,
+      )
+      const updated = await store.updateConversation(id, {
+        externalPaths: next,
+        updatedAt: Date.now(),
+      })
+      if (!updated) {
+        sendJson(res, 404, { error: '对话不存在' })
+        return
+      }
+      sendJson(res, 200, updated)
       return
     }
 

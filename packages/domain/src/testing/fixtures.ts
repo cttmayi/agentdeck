@@ -134,6 +134,7 @@ export function makeConversation(
     lastTurnAt: null,
     lastSeenTerminalTurnId: null,
     pinnedAt: null,
+    externalPaths: [],
     turnCount: 0,
     ...over,
     id: conversationId(over.id),

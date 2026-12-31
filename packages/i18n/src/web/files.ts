@@ -13,6 +13,17 @@ export const filesText = {
   },
   'files.discardChanges': { zh: '丢弃并关闭', en: 'Discard & close' },
   'files.heading': { zh: '工作目录的文件', en: 'Files in the work directory' },
+  'files.externalPaths': { zh: '工作区外的路径', en: 'Paths outside the workspace' },
+  'files.externalPathRead': { zh: '只读', en: 'Read' },
+  'files.externalPathWrite': { zh: '读写', en: 'Write' },
+  'files.externalPathMode': {
+    zh: '修改 {path} 的权限',
+    en: 'Change access for {path}',
+  },
+  'files.externalPathError': {
+    zh: '权限没有改成，请稍后再试。',
+    en: 'Could not change the permission. Try again.',
+  },
   /*
    * ★ 2026-12：这一栏从"栏脚折叠面板"改成**右侧一列**，于是多了收/展两颗。
    * 名字用「收起这一栏 / 展开这一栏」而不是「收起」——它说明收的是**哪一栏**，

@@ -25,6 +25,7 @@ import {
   writeAvailabilityMaterial,
 } from './material-available.ts'
 import { loadSlotTable, slotOfAgent } from './platform-slots.ts'
+import { extractMentionedPaths, mergeMentionedPaths } from './external-paths.ts'
 
 
 /**
@@ -233,6 +234,18 @@ export async function submitChatTurn(
     fallbackId: conversation.id,
     workRoot,
   }).path
+
+  const existingExternalPaths = conversation.externalPaths ?? []
+  const externalPaths = mergeMentionedPaths(
+    existingExternalPaths,
+    extractMentionedPaths(text, { workDir: dir }),
+    { workDir: dir },
+  )
+  const externalPathsChanged = externalPaths.length !== existingExternalPaths.length
+  if (externalPathsChanged) {
+    await store.updateConversation(conversation.id, { externalPaths, updatedAt: now })
+  }
+  const conversationForRun: Conversation = { ...conversation, externalPaths }
 
   /*
    * ★ D255：**生成者对话每次起 run 之前，把「写法资料」覆盖写进工作目录**。
@@ -447,10 +460,10 @@ export async function submitChatTurn(
       updatedAt: now,
       turnCount: seq,
       ...titlePatch,
-    })) ?? conversation
+    })) ?? conversationForRun
 
   return {
-    conversation: updatedConversation,
+    conversation: { ...updatedConversation, externalPaths },
     turn: finalTurn,
     runId: failure === null ? runId : null,
     failure,

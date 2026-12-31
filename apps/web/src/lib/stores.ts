@@ -699,6 +699,27 @@ export async function sendChatTurn(
   return out
 }
 
+/** 调整一个已被对话引用的工作区外路径权限；只有 daemon 已记录的路径可改。 */
+export async function setConversationExternalPathMode(
+  conversationId: string,
+  path: string,
+  mode: 'read' | 'write',
+): Promise<Conversation> {
+  const updated = await api<Conversation>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/external-paths`,
+    { method: 'PATCH', body: JSON.stringify({ path, mode }) },
+  )
+  chatDetail.update((detail) =>
+    detail?.conversation.id === conversationId
+      ? { ...detail, conversation: updated }
+      : detail,
+  )
+  conversations.update((items) =>
+    items.map((item) => (item.id === conversationId ? { ...item, ...updated } : item)),
+  )
+  return updated
+}
+
 /**
  * 内置斜杠命令的清单（`GET /api/slash`）。
  *

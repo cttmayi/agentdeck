@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentDeck · 对话路径自动加入白名单</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7f9;
+        --surface: #ffffff;
+        --surface-2: #e2e7ee;
+        --surface-hover: #e6e9ef;
+        --panel: #eceef2;
+        --line: #d2d8e1;
+        --line-strong: #bfc7d2;
+        --text: #1d232c;
+        --text-dim: #4f5865;
+        --text-faint: #5d6676;
+        --accent: #2560ba;
+        --accent-soft: #eaf2ff;
+        --good: #12714f;
+        --good-soft: #e8f5ef;
+        --warn: #8a5a0c;
+        --warn-soft: #fff5de;
+        --bad: #bd2f2f;
+        --bad-soft: #fff0ef;
+        --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.08);
+        --shadow-2: 0 12px 32px rgba(16, 24, 40, 0.16);
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #0f1115;
+        --surface: #161920;
+        --surface-2: #232936;
+        --surface-hover: #222733;
+        --panel: #0b0d11;
+        --line: #2b3240;
+        --line-strong: #3b4354;
+        --text: #e6e9ef;
+        --text-dim: #a2abbb;
+        --text-faint: #8a93a2;
+        --accent: #5aa9f5;
+        --accent-soft: #152c43;
+        --good: #4ec9a0;
+        --good-soft: #102a24;
+        --warn: #e0b04a;
+        --warn-soft: #302611;
+        --bad: #f2716a;
+        --bad-soft: #341a1b;
+        --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+        --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.5);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      }
+      button, textarea, input { font: inherit; }
+      button { color: inherit; }
+      .demo-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 42px;
+        padding: 0 18px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .demo-title { font-weight: 650; }
+      .demo-badge {
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .08em;
+      }
+      .demo-spacer { flex: 1; }
+      .demo-label { color: var(--text-faint); font-size: 12px; }
+      .segmented {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface);
+      }
+      .segmented button {
+        border: 0;
+        border-radius: 5px;
+        padding: 4px 9px;
+        background: transparent;
+        color: var(--text-dim);
+        cursor: pointer;
+      }
+      .segmented button.active { background: var(--surface-2); color: var(--text); }
+      .icon-btn {
+        width: 30px;
+        height: 30px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface);
+        cursor: pointer;
+      }
+      .workspace {
+        display: grid;
+        grid-template-columns: 146px minmax(430px, 1fr) minmax(320px, 40%);
+        width: min(1380px, calc(100vw - 32px));
+        height: calc(100vh - 70px);
+        min-height: 610px;
+        margin: 14px auto;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow-1);
+      }
+      .rail {
+        padding: 12px 8px;
+        border-right: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .brand { padding: 3px 8px 14px; font-weight: 700; }
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 32px;
+        padding: 0 9px;
+        border-radius: 6px;
+        color: var(--text-dim);
+      }
+      .nav-item.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+      .nav-mark {
+        display: grid;
+        width: 18px;
+        height: 18px;
+        place-items: center;
+        border: 1px solid currentColor;
+        border-radius: 5px;
+        font-size: 10px;
+      }
+      .chat { display: flex; min-width: 0; flex-direction: column; }
+      .chat-head, .file-head {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 48px;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .chat-head strong, .file-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--good);
+      }
+      .muted { color: var(--text-faint); }
+      .messages {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 18px 20px 22px;
+      }
+      .message { display: flex; gap: 10px; margin-bottom: 18px; }
+      .avatar {
+        display: grid;
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 7px;
+        background: var(--accent);
+        color: white;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .message-body { min-width: 0; max-width: 94%; }
+      .message-meta { margin-bottom: 4px; color: var(--text-faint); font-size: 11px; }
+      .message-copy { color: var(--text); }
+      .user-message { justify-content: flex-end; }
+      .user-message .message-body { max-width: 82%; }
+      .user-bubble {
+        padding: 8px 11px;
+        border-radius: 10px 10px 3px 10px;
+        background: var(--surface-2);
+      }
+      .tool-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+        padding: 6px 9px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--panel);
+        color: var(--text-dim);
+      }
+      .tool-row strong { color: var(--text); font-weight: 600; }
+      .tool-files { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .answer p { margin: 0 0 9px; }
+      .answer ol { margin: 4px 0 0; padding-left: 20px; }
+      .answer li { margin: 5px 0; }
+      .source-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 10px;
+        color: var(--text-faint);
+        font-size: 12px;
+      }
+      .source-line button {
+        border: 0;
+        padding: 0;
+        background: none;
+        color: var(--accent);
+        cursor: pointer;
+      }
+      .blocked-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin-top: 8px;
+        padding: 10px 11px;
+        border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
+        border-radius: 8px;
+        background: var(--warn-soft);
+      }
+      .blocked-icon {
+        display: grid;
+        width: 23px;
+        height: 23px;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 50%;
+        background: var(--warn);
+        color: var(--surface);
+        font-size: 12px;
+        font-weight: 800;
+      }
+      .blocked-card strong { display: block; color: var(--text); }
+      .blocked-card p { margin: 2px 0 8px; color: var(--text-dim); }
+      .blocked-card button { margin-top: 1px; }
+      .composer-zone {
+        flex-shrink: 0;
+        padding: 10px 14px 12px;
+        border-top: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .reference-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 30px;
+        margin-bottom: 7px;
+        overflow-x: auto;
+      }
+      .reference-label { flex: 0 0 auto; color: var(--text-faint); font-size: 11px; }
+      .reference-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 27px;
+        flex: 0 0 auto;
+        padding: 0 8px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--panel);
+      }
+      .reference-chip .folder { color: var(--warn); }
+      .reference-chip .path-name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .reference-chip .readonly { color: var(--text-faint); font-size: 11px; }
+      .reference-chip button {
+        display: grid;
+        width: 17px;
+        height: 17px;
+        padding: 0;
+        place-items: center;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--text-faint);
+        cursor: pointer;
+      }
+      .reference-chip button:hover { background: var(--surface-2); color: var(--text); }
+      .add-reference {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 27px;
+        flex: 0 0 auto;
+        padding: 0 8px;
+        border: 1px dashed var(--line-strong);
+        border-radius: 7px;
+        background: transparent;
+        color: var(--text-dim);
+        cursor: pointer;
+      }
+      .add-reference:hover, .add-reference:focus-visible { border-color: var(--accent); color: var(--accent); }
+      .composer {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+      }
+      .composer textarea {
+        width: 100%;
+        min-height: 58px;
+        max-height: 132px;
+        flex: 1;
+        resize: none;
+        padding: 9px 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 8px;
+        outline: none;
+        background: var(--surface);
+        color: var(--text);
+      }
+      .composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+      .send-col { display: flex; align-items: stretch; }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 30px;
+        padding: 0 11px;
+        border: 1px solid var(--line-strong);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--text);
+        cursor: pointer;
+      }
+      .btn:hover { background: var(--surface-hover); }
+      .btn--primary { border-color: var(--accent); background: var(--accent); color: white; }
+      .btn--primary:hover { background: var(--accent); filter: brightness(.96); }
+      .btn--sm { min-height: 27px; padding: 0 8px; font-size: 12px; }
+      .btn--ghost { border-color: transparent; background: transparent; color: var(--text-dim); }
+      .file-viewer {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        border-left: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .file-head { padding-right: 10px; }
+      .file-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--warn-soft);
+        color: var(--warn);
+        font-size: 10px;
+        font-weight: 650;
+      }
+      .file-badge.writable { background: var(--good-soft); color: var(--good); }
+      .file-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 38px;
+        padding: 0 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .file-path {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        color: var(--text-faint);
+        font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .readonly-note {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+      .readonly-note b { color: var(--text); }
+      .document {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 22px 24px;
+      }
+      .document h1 { margin: 0 0 8px; font-size: 19px; line-height: 1.3; }
+      .document h2 { margin: 20px 0 7px; font-size: 14px; }
+      .document p, .document li { color: var(--text-dim); }
+      .document ul { padding-left: 19px; }
+      .document code { padding: 1px 4px; border-radius: 4px; background: var(--panel); color: var(--text); }
+      .file-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 42px;
+        padding: 0 10px;
+        border-top: 1px solid var(--line);
+        color: var(--text-faint);
+        font-size: 11px;
+      }
+      .external-paths { flex: 0 0 auto; border-top: 1px solid var(--line); background: var(--surface); }
+      .external-toggle {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        min-height: 39px;
+        padding: 0 11px;
+        border: 0;
+        background: var(--panel);
+        color: var(--text);
+        text-align: left;
+        cursor: pointer;
+      }
+      .external-toggle:hover { background: var(--surface-hover); }
+      .external-toggle strong { font-weight: 650; }
+      .external-summary { flex: 1; color: var(--text-faint); font-size: 11px; }
+      .external-chevron { color: var(--text-faint); transition: transform .15s ease; }
+      .external-paths.collapsed .external-chevron { transform: rotate(-90deg); }
+      .external-body { max-height: 235px; overflow: auto; border-top: 1px solid var(--line); }
+      .external-paths.collapsed .external-body { display: none; }
+      .external-path {
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 10px;
+      }
+      .external-path + .external-path { border-top: 1px solid var(--line); }
+      .external-path.just-added { animation: path-added 1.2s ease; }
+      @keyframes path-added { from { background: var(--accent-soft); } to { background: transparent; } }
+      .path-icon { display: grid; width: 23px; height: 23px; place-items: center; border-radius: 6px; background: var(--warn-soft); color: var(--warn); font-size: 11px; }
+      .path-icon.file { background: var(--surface-2); color: var(--text-dim); }
+      .external-path-copy { min-width: 0; }
+      .external-path-copy strong { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+      .external-path-copy code { display: block; overflow: hidden; color: var(--text-faint); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+      .permission-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+      .permission-switch button { min-height: 25px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text-faint); cursor: pointer; }
+      .permission-switch button:hover { color: var(--text); }
+      .permission-switch button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
+      .permission-switch button[data-mode="write"].active { background: var(--warn-soft); color: var(--warn); }
+      .empty-paths { padding: 18px 12px; color: var(--text-faint); text-align: center; }
+      dialog {
+        width: min(720px, calc(100vw - 32px));
+        max-height: calc(100vh - 32px);
+        padding: 0;
+        overflow: hidden;
+        border: 1px solid var(--line-strong);
+        border-radius: 11px;
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: var(--shadow-2);
+      }
+      dialog::backdrop { background: rgba(8, 12, 20, .42); }
+      dialog[open] { display: flex; flex-direction: column; }
+      .dialog-head { display: flex; align-items: center; padding: 13px 15px; border-bottom: 1px solid var(--line); }
+      .dialog-head strong { flex: 1; }
+      .dialog-body { padding: 0 15px 12px; }
+      .directory-browser { display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 390px; }
+      .place-pane { padding: 10px; border-right: 1px solid var(--line); background: var(--panel); }
+      .place-title { margin: 5px 7px 7px; color: var(--text-faint); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+      .place-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 7px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); text-align: left; cursor: pointer; }
+      .place-item:hover, .place-item.active { background: var(--surface-2); color: var(--text); }
+      .browser-main { display: flex; min-width: 0; flex-direction: column; }
+      .browser-toolbar { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+      .back-btn { width: 28px; height: 28px; padding: 0; }
+      .breadcrumbs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
+      .breadcrumbs button { min-width: 0; max-width: 120px; overflow: hidden; padding: 2px 4px; border: 0; border-radius: 4px; background: none; color: var(--text-dim); text-overflow: ellipsis; cursor: pointer; }
+      .breadcrumbs button:last-child { color: var(--text); font-weight: 600; }
+      .breadcrumbs button:hover { background: var(--surface-hover); }
+      .breadcrumbs span { color: var(--text-faint); }
+      .search-box { display: flex; align-items: center; gap: 5px; width: 190px; height: 29px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); }
+      .search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+      .search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); }
+      .browser-list { flex: 1; min-height: 0; overflow: auto; padding: 7px; }
+      .dir-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 16px; align-items: center; gap: 7px; width: 100%; min-height: 35px; padding: 4px 7px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+      .dir-row:hover { background: var(--surface-hover); }
+      .dir-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+      .dir-icon { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 6px; background: var(--surface-2); color: var(--text-dim); font-size: 10px; }
+      .dir-icon.folder { background: var(--warn-soft); color: var(--warn); }
+      .dir-copy { min-width: 0; }
+      .dir-copy strong { display: block; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+      .dir-copy span { display: block; overflow: hidden; color: var(--text-faint); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+      .dir-meta { color: var(--text-faint); font-size: 11px; }
+      .dir-arrow { color: var(--text-faint); text-align: right; }
+      .browser-empty { display: grid; min-height: 160px; place-items: center; color: var(--text-faint); }
+      .list-summary { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 10px; border-top: 1px solid var(--line); color: var(--text-faint); font-size: 10px; }
+      .selection-preview { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+      .selection-preview .dir-icon { flex: 0 0 auto; }
+      .selection-copy { min-width: 0; flex: 1; }
+      .selection-copy strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .selection-copy span { display: block; overflow: hidden; color: var(--text-faint); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+      .permission-note {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+        padding: 8px 9px;
+        border-radius: 7px;
+        background: var(--accent-soft);
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+      .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 15px; border-top: 1px solid var(--line); }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 20px;
+        z-index: 5;
+        transform: translate(-50%, 14px);
+        padding: 7px 11px;
+        border-radius: 7px;
+        background: var(--text);
+        color: var(--surface);
+        opacity: 0;
+        pointer-events: none;
+        transition: .18s ease;
+      }
+      .toast.show { transform: translate(-50%, 0); opacity: 1; }
+      .hidden { display: none !important; }
+      @media (max-width: 1000px) {
+        .workspace { grid-template-columns: 70px minmax(420px, 1fr) minmax(300px, 42%); }
+        .rail .nav-label, .rail .brand { display: none; }
+        .nav-item { justify-content: center; }
+      }
+      @media (max-width: 780px) {
+        .workspace { grid-template-columns: minmax(0, 1fr); height: auto; }
+        .rail { display: none; }
+        .file-viewer { min-height: 480px; border-top: 1px solid var(--line); border-left: 0; }
+        .chat { min-height: 620px; }
+        .demo-label { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="demo-bar">
+      <span class="demo-title">AgentDeck</span>
+      <span class="demo-badge">DEMO</span>
+      <span class="muted">对话中的路径自动加入白名单</span>
+      <span class="demo-spacer"></span>
+      <span class="demo-label">点击发送即可扫描输入框</span>
+      <button class="btn btn--sm" id="resetDemo">重新载入</button>
+      <button class="icon-btn" id="themeToggle" title="切换亮暗色" aria-label="切换亮暗色">◐</button>
+    </div>
+
+    <div class="workspace">
+      <aside class="rail" aria-label="主导航">
+        <div class="brand">AgentDeck</div>
+        <div class="nav-item"><span class="nav-mark">聊</span><span class="nav-label">聊天</span></div>
+        <div class="nav-item"><span class="nav-mark">任</span><span class="nav-label">任务</span></div>
+        <div class="nav-item"><span class="nav-mark">智</span><span class="nav-label">智能体</span></div>
+        <div class="nav-item"><span class="nav-mark">技</span><span class="nav-label">技能</span></div>
+        <div class="nav-item"><span class="nav-mark">触</span><span class="nav-label">触发器</span></div>
+      </aside>
+
+      <main class="chat">
+        <header class="chat-head">
+          <span class="status-dot"></span>
+          <strong>竞品资料整理</strong>
+          <span class="muted">· 当前对话</span>
+        </header>
+
+        <section class="messages" id="messages">
+          <div class="message user-message">
+            <div class="message-body">
+              <div class="user-bubble">看一下 ~/Documents/产品资料/竞品分析.md，并结合 /Users/ling/Downloads/客户访谈 里的反馈。</div>
+            </div>
+          </div>
+
+          <div class="message">
+            <div class="avatar">A</div>
+            <div class="message-body answer">
+              <div class="message-meta">助手 · 刚刚</div>
+              <div class="tool-row">
+                <span>✓</span>
+                <strong>已加入 2 个外部路径</strong>
+                <span class="tool-files">发送后自动扫描，默认只读</span>
+              </div>
+              <p>三个最值得关注的结论：</p>
+              <ol>
+                <li><strong>价格不是主要差异点。</strong>客户更在意部署速度和能否直接接入现有流程。</li>
+                <li><strong>中型客户流失发生在试用第二周。</strong>问题集中在首次导入和历史数据迁移。</li>
+                <li><strong>渠道更愿意推可独立交付的产品。</strong>需要完整能力和清楚的失败边界。</li>
+              </ol>
+              <div class="source-line">
+                来源：<button>竞品分析.md</button><span>· 权限可在右下角调整</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer-zone">
+          <div class="composer">
+            <textarea id="messageInput" aria-label="消息">再读一下 ~/Documents/市场报告/2026Q4 和 /tmp/exports/landscape.csv，帮我更新结论。</textarea>
+            <div class="send-col"><button class="btn btn--primary" id="sendMessage">发送</button></div>
+          </div>
+        </footer>
+      </main>
+
+      <aside class="file-viewer" aria-label="文件查看器">
+        <header class="file-head">
+          <strong>竞品分析.md</strong>
+          <span class="file-badge" id="fileBadge">只读</span>
+          <span class="demo-spacer"></span>
+          <button class="btn btn--ghost btn--sm hidden" id="editFile">编辑</button>
+          <button class="btn btn--ghost btn--sm" id="copyPath">复制路径</button>
+        </header>
+        <div class="file-toolbar">
+          <span class="file-path" id="viewerPath">~/Documents/产品资料/竞品分析.md</span>
+        </div>
+        <div class="readonly-note" id="viewerPermission">
+          <span>只读</span><b>工作区外的文件</b><span>· 当前对话可读取，不可修改或执行</span>
+        </div>
+        <article class="document">
+          <h1>竞品分析</h1>
+          <p>调研时间：2026-12 · 样本：12 家正在评估协作工具的团队</p>
+          <h2>结论</h2>
+          <ul>
+            <li>客户把“首次导入”视为产品能力，而不是迁移成本。</li>
+            <li>价格敏感度低于权限边界和失败可恢复性。</li>
+            <li>试用第二周的留存，与能否接入已有目录强相关。</li>
+          </ul>
+          <h2>待验证</h2>
+          <p>需要补充 <code>渠道复盘.md</code> 中的成交周期数据，并对照访谈摘要做一次交叉验证。</p>
+        </article>
+        <section class="external-paths" id="externalPanel" aria-label="工作区外的路径">
+          <button class="external-toggle" id="externalToggle" aria-expanded="true">
+            <span>▱</span>
+            <strong>工作区外的路径</strong>
+            <span class="external-summary" id="externalSummary">2 个 · 2 只读 · 0 读写</span>
+            <span class="external-chevron">⌄</span>
+          </button>
+          <div class="external-body" id="externalBody"></div>
+        </section>
+      </aside>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite">已复制路径</div>
+
+    <script>
+      const messages = document.querySelector('#messages')
+      const messageInput = document.querySelector('#messageInput')
+      const sendMessage = document.querySelector('#sendMessage')
+      const externalPanel = document.querySelector('#externalPanel')
+      const externalToggle = document.querySelector('#externalToggle')
+      const externalBody = document.querySelector('#externalBody')
+      const externalSummary = document.querySelector('#externalSummary')
+      const toast = document.querySelector('#toast')
+      const viewerFilePath = '~/Documents/产品资料/竞品分析.md'
+
+      const knownKinds = new Map([
+        ['~/Documents/产品资料/竞品分析.md', 'file'],
+        ['/Users/ling/Downloads/客户访谈', 'directory'],
+        ['~/Documents/市场报告/2026Q4', 'directory'],
+        ['/tmp/exports/landscape.csv', 'file']
+      ])
+      const whitelist = [
+        { path: '~/Documents/产品资料/竞品分析.md', kind: 'file', mode: 'read' },
+        { path: '/Users/ling/Downloads/客户访谈', kind: 'directory', mode: 'read' }
+      ]
+      let toastTimer
+
+      function showToast(text) {
+        toast.textContent = text
+        toast.classList.add('show')
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 1600)
+      }
+
+      function detectPaths(text) {
+        const found = []
+        for (const match of text.matchAll(/(?:~\/|\/)[^\s`"'，。；、,;:!?！？)）\]】<>]+/g)) {
+          const path = match[0].replace(/[.:]+$/, '')
+          if (path && !found.includes(path)) found.push(path)
+        }
+        return found
+      }
+
+      function kindOf(path) {
+        if (knownKinds.has(path)) return knownKinds.get(path)
+        const last = path.split('/').filter(Boolean).at(-1) ?? ''
+        return /\.[A-Za-z0-9]{1,8}$/.test(last) ? 'file' : 'directory'
+      }
+
+      function nameOf(path) {
+        return path.split('/').filter(Boolean).at(-1) ?? path
+      }
+
+      function modeLabel(mode) {
+        return mode === 'write' ? '读写' : '只读'
+      }
+
+      function renderPaths(freshPaths = []) {
+        externalBody.replaceChildren()
+        if (whitelist.length === 0) {
+          const empty = document.createElement('div')
+          empty.className = 'empty-paths'
+          empty.textContent = '发送消息后，其中的路径会出现在这里'
+          externalBody.append(empty)
+        }
+        for (const entry of whitelist) {
+          const row = document.createElement('div')
+          row.className = `external-path${freshPaths.includes(entry.path) ? ' just-added' : ''}`
+          row.dataset.path = entry.path
+
+          const icon = document.createElement('span')
+          icon.className = `path-icon${entry.kind === 'file' ? ' file' : ''}`
+          icon.textContent = entry.kind === 'directory' ? '▱' : '▤'
+
+          const copy = document.createElement('span')
+          copy.className = 'external-path-copy'
+          const name = document.createElement('strong')
+          name.textContent = nameOf(entry.path)
+          const path = document.createElement('code')
+          path.textContent = entry.path
+          path.title = entry.path
+          copy.append(name, path)
+
+          const permission = document.createElement('span')
+          permission.className = 'permission-switch'
+          permission.setAttribute('role', 'group')
+          permission.setAttribute('aria-label', `${nameOf(entry.path)} 权限`)
+          for (const mode of ['read', 'write']) {
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.dataset.mode = mode
+            button.className = entry.mode === mode ? 'active' : ''
+            button.textContent = modeLabel(mode)
+            button.addEventListener('click', () => {
+              entry.mode = mode
+              renderPaths()
+              updateViewerPermission()
+              showToast(`${nameOf(entry.path)} 已改为${modeLabel(mode)}`)
+            })
+            permission.append(button)
+          }
+
+          row.append(icon, copy, permission)
+          externalBody.append(row)
+        }
+        const readCount = whitelist.filter((entry) => entry.mode === 'read').length
+        const writeCount = whitelist.length - readCount
+        externalSummary.textContent = `${whitelist.length} 个 · ${readCount} 只读 · ${writeCount} 读写`
+      }
+
+      function effectiveViewerMode() {
+        let matched = null
+        for (const entry of whitelist) {
+          const exact = viewerFilePath === entry.path
+          const inside = entry.kind === 'directory' && viewerFilePath.startsWith(`${entry.path}/`)
+          if ((exact || inside) && (!matched || entry.path.length > matched.path.length)) matched = entry
+        }
+        return matched?.mode ?? null
+      }
+
+      function updateViewerPermission() {
+        const mode = effectiveViewerMode()
+        const badge = document.querySelector('#fileBadge')
+        const note = document.querySelector('#viewerPermission')
+        const edit = document.querySelector('#editFile')
+        if (mode === 'write') {
+          badge.textContent = '读写'
+          badge.classList.add('writable')
+          edit.classList.remove('hidden')
+          note.replaceChildren()
+          const first = document.createElement('span')
+          first.textContent = '读写'
+          const strong = document.createElement('b')
+          strong.textContent = '工作区外的文件'
+          const rest = document.createElement('span')
+          rest.textContent = '· 当前对话可以修改此文件'
+          note.append(first, strong, rest)
+        } else if (mode === 'read') {
+          badge.textContent = '只读'
+          badge.classList.remove('writable')
+          edit.classList.add('hidden')
+          note.replaceChildren()
+          const first = document.createElement('span')
+          first.textContent = '只读'
+          const strong = document.createElement('b')
+          strong.textContent = '工作区外的文件'
+          const rest = document.createElement('span')
+          rest.textContent = '· 当前对话可读取，不可修改或执行'
+          note.append(first, strong, rest)
+        }
+      }
+
+      function appendUserMessage(text) {
+        const wrapper = document.createElement('div')
+        wrapper.className = 'message user-message'
+        const body = document.createElement('div')
+        body.className = 'message-body'
+        const bubble = document.createElement('div')
+        bubble.className = 'user-bubble'
+        bubble.textContent = text
+        body.append(bubble)
+        wrapper.append(body)
+        messages.append(wrapper)
+      }
+
+      function appendScanResult(mentioned, added) {
+        const wrapper = document.createElement('div')
+        wrapper.className = 'message'
+        const avatar = document.createElement('div')
+        avatar.className = 'avatar'
+        avatar.textContent = 'A'
+        const body = document.createElement('div')
+        body.className = 'message-body answer'
+        const meta = document.createElement('div')
+        meta.className = 'message-meta'
+        meta.textContent = '系统 · 刚刚'
+        const row = document.createElement('div')
+        row.className = 'tool-row'
+        const mark = document.createElement('span')
+        mark.textContent = mentioned.length > 0 ? '✓' : '·'
+        const strong = document.createElement('strong')
+        strong.textContent = mentioned.length === 0
+          ? '没有发现路径'
+          : added.length > 0
+            ? `已加入 ${added.length} 个外部路径`
+            : '提到的路径已在白名单中'
+        const files = document.createElement('span')
+        files.className = 'tool-files'
+        files.textContent = mentioned.length > 0
+          ? mentioned.map(nameOf).join('、')
+          : '本次输入未修改权限'
+        row.append(mark, strong, files)
+        body.append(meta, row)
+        wrapper.append(avatar, body)
+        messages.append(wrapper)
+      }
+
+      function sendFromInput() {
+        const text = messageInput.value.trim()
+        if (!text) return
+        const mentioned = detectPaths(text)
+        const added = []
+        for (const path of mentioned) {
+          if (!whitelist.some((entry) => entry.path === path)) {
+            whitelist.unshift({ path, kind: kindOf(path), mode: 'read' })
+            added.push(path)
+          }
+        }
+        appendUserMessage(text)
+        appendScanResult(mentioned, added)
+        externalPanel.classList.remove('collapsed')
+        externalToggle.setAttribute('aria-expanded', 'true')
+        renderPaths(added)
+        updateViewerPermission()
+        messageInput.value = ''
+        messages.scrollTop = messages.scrollHeight
+        showToast(added.length > 0 ? `已加入 ${added.length} 个外部路径` : '没有新增外部路径')
+      }
+
+      externalToggle.addEventListener('click', () => {
+        const collapsed = externalPanel.classList.toggle('collapsed')
+        externalToggle.setAttribute('aria-expanded', String(!collapsed))
+      })
+      sendMessage.addEventListener('click', sendFromInput)
+      document.querySelector('#copyPath').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(viewerFilePath) } catch {}
+        showToast('已复制路径')
+      })
+      document.querySelector('#editFile').addEventListener('click', () => showToast('演示：文件已进入可编辑状态'))
+      document.querySelector('#themeToggle').addEventListener('click', () => {
+        const root = document.documentElement
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
+      })
+      document.querySelector('#resetDemo').addEventListener('click', () => location.reload())
+      document.querySelector('.source-line button').addEventListener('click', () => {
+        externalPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+      renderPaths()
+      updateViewerPermission()
+    </script>
+  </body>
+</html>

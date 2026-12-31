@@ -2406,6 +2406,7 @@ export class FileStore implements Store {
         | 'lastSeenTerminalTurnId'
         | 'pinnedAt'
         | 'turnCount'
+        | 'externalPaths'
       >
     >,
   ): Promise<Conversation | null> {
