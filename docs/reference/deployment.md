@@ -129,6 +129,14 @@
 pnpm run remote --allow-lan --no-open
 ```
 
+使用已安装版本时，运行同等的命令：
+
+```bash
+agentdeck --profile remote --allow-lan --no-open
+```
+
+安装版没有 `remote` 子命令。上面的命令要求安装包包含 `--allow-lan`。
+
 - 服务器本机浏览器仍打开 `http://127.0.0.1:4518`，看到完整界面。
 - 在远端 4517 的设置中把「远端地址」设为 `http://<服务器局域网 IPv4>:4518`。
 - 4517 使用这个地址请求 `/api/remote-directory`，不会打开 4518 的页面。远端浏览器
