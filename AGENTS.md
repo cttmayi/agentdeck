@@ -62,6 +62,23 @@ Default every new or changed interface to compact, information-first density.
 This is a judgment rule; review the changed page at its normal desktop size in addition to automated
 checks.
 
+## Web UI Build Rule
+
+Any change that affects the browser bundle, including `apps/web`, `packages/ui`, and web-facing
+`packages/i18n` code, is not complete until `pnpm run build:web` succeeds after the final source
+edit.
+
+- `pnpm run lint`, `pnpm run typecheck`, Svelte checks, and source tests do not produce
+  `apps/web/dist`.
+- A daemon started with `--profile dev` serves `apps/web/dist`; changing Svelte or CSS source without
+  building leaves the running UI on the previous bundle.
+- After building, verify the daemon-served page or asset reflects the change when the UI is being
+  reviewed locally. A browser hard refresh is part of the local check when the old bundle is still
+  loaded.
+
+CI and release workflows may build the web bundle independently, but they do not replace the local
+build required before reporting a UI change as complete.
+
 ## Platform Compatibility Rules
 
 These rules are enforced in code or CI; do not rely on remembering them during review.
