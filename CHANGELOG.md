@@ -3,6 +3,23 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.24] - 2026-12-31
+
+**验证**：`pnpm run check + build:web` 全绿（**3300** 条测试，0 失败）。
+
+- test: stabilize codex concurrency gate
+- fix: restore release validation gate
+- feat: add installable skill packs
+- fix: restore line numbers in editable file viewer
+- fix: render file links with line one normally
+- fix: disable dev triggers and preserve html anchors
+- docs: require local web UI builds
+- fix: expose FileViewer edit action
+- feat: improve chat and editor workflows
+- docs: remove optional install variant
+- feat: publish stable install package name
+- docs: simplify user-facing README
+
 ## [0.9.23] - 2026-12-31
 
 **验证**：`pnpm run check + build:web` 全绿（**3272** 条测试，0 失败）。
