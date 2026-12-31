@@ -3,6 +3,30 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.25] - 2027-01-01
+
+**验证**：`pnpm run check + build:web` 全绿（**3336** 条测试，0 失败）。
+
+- fix: align command process UI with style rules
+- docs: show installed LAN share command
+- docs: clarify LAN remote directory sharing
+- fix: restrict LAN peers to remote directory
+- feat: share remote directory on LAN
+- feat: namespace skill-pack slash commands
+- feat: group installed skills by skill pack
+- feat: remove authorized external chat paths
+- feat: validate external chat paths before authorizing
+- feat: support Windows UNC paths in chat access
+- feat: authorize external paths mentioned in chat
+- feat: add task isolation hooks for codex
+- fix: allow platform manager to read referenced material
+- fix: migrate legacy platform manager guidance
+- feat: centralize team guidance behind template tag
+- fix: finish voice input before sending chat
+- feat: manage chat command processes globally
+- fix: place chat command action inside code block
+- fix: compact install catalog rows
+
 ## [0.9.24] - 2026-12-31
 
 **验证**：`pnpm run check + build:web` 全绿（**3300** 条测试，0 失败）。
