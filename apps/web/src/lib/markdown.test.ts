@@ -670,6 +670,13 @@ describe('★★ D467：行号随链接一起交给页面（FileViewer 靠它跳
     assert.doesNotMatch(renderMarkdown('`a/b.md`', opts), /data-file-line/)
   })
 
+  test('行内代码里的 HTML 锚点保留为渲染页片段', () => {
+    const out = renderMarkdown('`link-test.html#section`', opts)
+    assert.match(out, /data-file-path="link-test\.html"/)
+    assert.match(out, /data-file-fragment="#section"/)
+    assert.doesNotMatch(out, /data-file-line=/)
+  })
+
   test('普通文字里的 `path:7` 也带行号（链接只包路径，`:7` 留在外面）', () => {
     const out = renderMarkdown('见 raw/a.md:7', opts)
     assert.match(out, /data-file-line="7"/)
@@ -727,6 +734,20 @@ describe('★★ D469：markdown 链接里的相对路径并入同一套（应�
     const out = renderMarkdown('[说明](vault/AGENTS.md:12)', opts())
     assert.match(out, /data-file-line="12"/)
     assert.match(out, /path=vault%2FAGENTS\.md"/)
+  })
+
+  test('HTML 的 #L 是渲染页锚点，不是源码行号', () => {
+    const out = renderMarkdown('[第 10 行](link-test.html#L10)', opts())
+    assert.match(out, /data-file-path="link-test\.html"/)
+    assert.match(out, /data-file-fragment="#L10"/)
+    assert.doesNotMatch(out, /data-file-line=/)
+    assert.doesNotMatch(out, /link-test\.html%23L10/)
+  })
+
+  test('HTML 的普通锚点也随链接交给渲染页', () => {
+    const out = renderMarkdown('[结果](reports/index.html#result)', opts())
+    assert.match(out, /data-file-path="reports\/index\.html"/)
+    assert.match(out, /data-file-fragment="#result"/)
   })
 
   test('[说明](SKILL.md:5) 也要认——**不能被当成协议**（`字母+点+冒号` 那条老判据会误杀）', () => {

@@ -163,8 +163,11 @@ function fileLinkHtml(
    *     那句提示是成立的）。
    */
   authored = false,
+  /** HTML 渲染页里的片段（例如 `page.html#L40`）；传给 FileViewer 的 iframe。 */
+  fragment: string | null = null,
 ): string {
   const lineAttr = line === null ? '' : ` data-file-line="${String(line)}"`
+  const fragmentAttr = fragment === null ? '' : ` data-file-fragment="${escapeHtml(fragment)}"`
   const dirAttr = dir ? ' data-file-dir="1"' : ''
   if (filePaths.missing?.(path) === true) {
     // ★ D509：我们自己猜出来的路径不批注——原样显示（`innerHtml` 已经是转义好的）
@@ -175,7 +178,7 @@ function fileLinkHtml(
     )
   }
   return (
-    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr}${dirAttr} target="_blank" rel="noreferrer noopener">` +
+    `<a class="file-link" href="${escapeHtml(hrefOverride ?? filePaths.href(path))}" data-file-path="${escapeHtml(path)}"${lineAttr}${fragmentAttr}${dirAttr} target="_blank" rel="noreferrer noopener">` +
     `${innerHtml}</a>`
   )
 }
@@ -236,6 +239,30 @@ function splitLineSuffix(text: string): { path: string; suffix: string; line: nu
   if (suffix === ':1') return { path: m[1] ?? '', suffix, line: null }
   const digits = /\d+/.exec(suffix)
   return { path: m[1] ?? '', suffix, line: digits === null ? null : Number(digits[0]) }
+}
+
+const HTML_FILE_RE = /\.(?:html?|xhtml)$/i
+
+/**
+ * HTML 链接里的 hash 是渲染页的锚点，不是源码行号。
+ *
+ * 例：`report.html#L40` 应当打开渲染页并把 `#L40` 交给 iframe；`SKILL.md#L40`
+ * 仍按代码行号打开原文。两条语义不能混用，否则 HTML 页面里的导航会进入源码面。
+ */
+function splitFileTarget(text: string): {
+  path: string
+  suffix: string
+  line: number | null
+  fragment: string | null
+} {
+  const hash = text.indexOf('#')
+  if (hash > 0) {
+    const path = text.slice(0, hash)
+    if (HTML_FILE_RE.test(path)) {
+      return { path, suffix: text.slice(hash), line: null, fragment: text.slice(hash) }
+    }
+  }
+  return { ...splitLineSuffix(text), fragment: null }
 }
 
 /**
@@ -480,12 +507,21 @@ function renderInline(text: string, options: MarkdownOptions): string {
       const candidate = codePathCandidate(code)
       if (candidate !== null) {
         // ★ D465：`…/SKILL.md:1` 里的 `:1` 是行号，不是文件名的一部分
-        const { path, line } = splitLineSuffix(candidate)
+        const { path, line, fragment } = splitFileTarget(candidate)
         // ★ D485：行内代码是**有定界符**的，路径里可以有空格
         if (path !== '' && isRelativeFilePath(path, true)) {
           // ★ D482：地址/候选一律 `/`，**显示保留原文**（Windows 上看到的还是 `\`）
           return stash(
-            fileLinkHtml(normalizeSeparators(path), `<code>${escapeHtml(code)}</code>`, options.filePaths, line),
+            fileLinkHtml(
+              normalizeSeparators(path),
+              `<code>${escapeHtml(code)}</code>`,
+              options.filePaths,
+              line,
+              null,
+              false,
+              false,
+              fragment,
+            ),
           )
         }
       }
@@ -523,7 +559,7 @@ function renderInline(text: string, options: MarkdownOptions): string {
     // ★ D469：用白名单判"外部协议"（不能用宽松的 `字母+点+冒号` 那条：`SKILL.md:5` 也满足）
     const external = URL_SCHEMES.test(safe)
     if (options.filePaths && !external && !safe.startsWith('#')) {
-      const { path, line } = splitLineSuffix(safe)
+      const { path, line, fragment } = splitFileTarget(safe)
       /**
        * ★ 2026-12（使用者："有个链接 pstack-zh，无效"）：**目录链接**。
        *
@@ -579,7 +615,7 @@ function renderInline(text: string, options: MarkdownOptions): string {
         // ★ D482：`\` 归一成 `/`（作者在 Windows 上写的 `vault\a.md` 也要能打开）
         const normalized = normalizeSeparators(path)
         const href = options.resolveAsset ? options.resolveAsset(normalized) : null
-        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, line, href, false, true))
+        return stash(fileLinkHtml(normalized, escapeHtml(label), options.filePaths, line, href, false, true, fragment))
       }
     }
     // ★ D469：`#anchor` 是**本页跳转**——不再被映射成 `/file?path=#…`（那是 404），
@@ -868,7 +904,7 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
 export function candidateFilePaths(text: string): string[] {
   const hits: Array<{ at: number; path: string }> = []
   const push = (raw: string, at: number, allowSpaces = false): void => {
-    const { path } = splitLineSuffix(raw)
+    const { path } = splitFileTarget(raw)
     // ★ D482：候选与渲染同一套口径（`\` 归一成 `/`），否则同一条路径会被查两次、或查错
     if (isRelativeFilePath(path, allowSpaces)) hits.push({ at, path: normalizeSeparators(path.trim()) })
   }

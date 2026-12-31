@@ -95,7 +95,7 @@ async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 8_000): Pro
   }
 }
 
-test('dev 启动安装定时器与目录监控两个程序触发服务，并替换旧测试触发器', async () => {
+test('dev 启动安装定时器与目录监控两个程序触发服务，但默认保持关闭', async () => {
   const dataDir = await makeTempDir('dev-default-trigger-services')
   let daemon: DaemonHandle | null = null
   try {
@@ -107,8 +107,12 @@ test('dev 启动安装定时器与目录监控两个程序触发服务，并替�
     assert.deepEqual(services.map((item) => item.id).sort(), [DEV_DIRECTORY_SERVICE_ID, DEV_TIMER_SERVICE_ID])
     const timer = services.find((item) => item.id === DEV_TIMER_SERVICE_ID)!
     const directory = services.find((item) => item.id === DEV_DIRECTORY_SERVICE_ID)!
-    assert.equal(timer.enabled, true)
-    assert.equal(directory.enabled, true)
+    assert.equal(timer.enabled, false)
+    assert.equal(directory.enabled, false)
+    assert.equal(timer.runtime.state, 'stopped')
+    assert.equal(directory.runtime.state, 'stopped')
+    assert.equal(timer.runtime.runId, null)
+    assert.equal(directory.runtime.runId, null)
     assert.equal(timer.config['agent'], defaultAgentId)
     assert.equal(directory.config['agent'], defaultAgentId)
     assert.deepEqual(timer.schema.properties?.['agent']?.['x-agentdeck'], { kind: 'agent' })
@@ -124,14 +128,6 @@ test('dev 启动安装定时器与目录监控两个程序触发服务，并替�
     )
     assert.match(timerSource, /execution: \{ agentId: config\.agent \}/)
     assert.equal((await request(daemon, '/api/triggers')).body.items.length, 0)
-
-    const running = await waitFor(async () => {
-      const current = await listServices(daemon!)
-      return current.every((item) => item.runtime.state === 'running' && item.runtime.lastHeartbeatAt !== null)
-        ? current
-        : null
-    })
-    assert.equal(new Set(running.map((item) => item.runtime.runId)).size, 2)
   } finally {
     await daemon?.close()
     await cleanup(dataDir)
@@ -155,6 +151,13 @@ test('触发服务整体开关可以一次暂停并恢复全部服务', async ()
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
+    const enabled = await request(daemon, '/api/trigger-services', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
+    assert.equal(enabled.status, 200)
+    assert.ok((enabled.body.services as ServiceView[]).every((item) => item.enabled === true))
     await waitFor(async () => {
       const current = await listServices(daemon!)
       return current.every((item) => item.runtime.state === 'running' && item.runtime.lastHeartbeatAt !== null)
@@ -194,9 +197,16 @@ test('触发服务卸载后会停止进程并从列表移除', async () => {
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
+    await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
     await waitFor(async () => {
       const current = await listServices(daemon!)
-      return current.every((item) => item.runtime.state === 'running') ? current : null
+      return current.find((item) => item.id === DEV_TIMER_SERVICE_ID)?.runtime.state === 'running'
+        ? current
+        : null
     })
     const removed = await request(daemon, `/api/trigger-services/${DEV_TIMER_SERVICE_ID}`, {
       method: 'DELETE',
@@ -215,6 +225,11 @@ test('目录监控服务真的观察文件变化并产生已接受投递', async
   let daemon: DaemonHandle | null = null
   try {
     daemon = await startTestDaemon(dataDir, 'dev')
+    await request(daemon, `/api/trigger-services/${DEV_DIRECTORY_SERVICE_ID}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
     await waitFor(async () => {
       const service = (await listServices(daemon!)).find((item) => item.id === DEV_DIRECTORY_SERVICE_ID)
       return service?.runtime.state === 'running' ? service : null

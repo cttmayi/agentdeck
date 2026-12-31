@@ -940,6 +940,8 @@
   let pathViewer: WorkDirFile | null = null
   /** ★ D467：这次点进来的路径带的行号（`null` = 不跳）。 */
   let pathViewerLine: number | null = null
+  /** HTML 链接里的页面片段；只有渲染页会用到它。 */
+  let pathViewerFragment: string | null = null
   let openingPath = ''
   /**
    * ★★ D466：正文里那些路径**到底在不在工作目录里**。
@@ -3182,10 +3184,12 @@
     try {
       const lineRaw = link.dataset['fileLine']
       const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
+      const fragmentRaw = link.dataset['fileFragment'] ?? ''
       const base = `/api/conversations/${conversation.id}`
       const plan = await openFileByPlan(base, rel, () => {
         if (activeConversation?.id !== conversation.id) return
         pathViewerLine = Number.isInteger(line) && line !== null && line > 0 ? line : null
+        pathViewerFragment = fragmentRaw.startsWith('#') ? fragmentRaw : null
         pathViewer = {
           path: rel,
           name: rel.split('/').pop() ?? rel,
@@ -4344,10 +4348,12 @@
             base={`/api/conversations/${activeConversation.id}`}
             entry={pathViewer}
             focusLine={pathViewerLine}
+            focusFragment={pathViewerFragment}
             workDir={actualWorkDir ?? ''}
             onclose={() => {
               pathViewer = null
               pathViewerLine = null
+              pathViewerFragment = null
             }}
           />
         {/if}

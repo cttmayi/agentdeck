@@ -58,8 +58,8 @@ describe('FileViewer 的 iframe 沙箱边界', () => {
     const tag = branch.slice(branch.indexOf('<iframe'), branch.indexOf('></iframe>'))
     assert.match(
       tag,
-      /src=\{fileBrowserUrl\(base, viewed\)\}/,
-      `HTML 的 iframe 必须走 fileBrowserUrl，实际标签：${tag}`,
+      /src=\{`\$\{fileBrowserUrl\(base, viewed\)\}\$\{navFragment \?\? ''\}`\}/,
+      `HTML 的 iframe 必须走 fileBrowserUrl 并保留片段，实际标签：${tag}`,
     )
   })
 

@@ -27,7 +27,7 @@ export async function ensureDevDefaultTriggerServices(
   await mkdir(directoryRoot, { recursive: true })
   const installedIds: string[] = []
   const timer = await input.store.installPackage(join(CATALOG_ROOT, DEV_TIMER_SERVICE_ID), {
-    enabled: true,
+    enabled: false,
     config: {
       agent: input.executorId,
       everySeconds: 60,
@@ -38,7 +38,7 @@ export async function ensureDevDefaultTriggerServices(
   }, { replace: true, preserveDeliveries: true })
   if (timer.installed) installedIds.push(timer.service.id)
   const directory = await input.store.installPackage(join(CATALOG_ROOT, DEV_DIRECTORY_SERVICE_ID), {
-    enabled: true,
+    enabled: false,
     config: {
       agent: input.executorId,
       directory: directoryRoot,

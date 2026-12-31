@@ -110,6 +110,8 @@
    * 以及滚到那一行并高亮。
    */
   export let focusLine: number | null = null
+  /** HTML 渲染页要跳到的片段（例如 `#L40`）；Markdown/代码的行号仍走 `focusLine`。 */
+  export let focusFragment: string | null = null
   /** 要看的那个文件；`null` = 关着。 */
   export let entry: WorkDirFile | null = null
   export let onclose: () => void = () => {}
@@ -140,12 +142,15 @@
   let viewed: WorkDirFile | null = null
   /** 当前这一份要跳到第几行（`null` = 不跳）。来源是父组件的 `focusLine` 或链接里的 `:129`。 */
   let navLine: number | null = null
+  /** 当前 HTML 渲染页要保留的 URL 片段（`null` = 无片段）。 */
+  let navFragment: string | null = null
   interface NavFrame {
     entry: WorkDirFile
     /** 离开时的滚动位置——不存它，"回到 README.md"只是又打开一次，不是回到原处。 */
     scrollTop: number
     face: FileFace
     line: number | null
+    fragment: string | null
     plan: FileOpenPlan | null
   }
   /** 走过的路（栈底是父组件打开的那一份）。 */
@@ -160,6 +165,7 @@
     entryFromParent = entry
     viewed = entry
     navLine = focusLine
+    navFragment = focusFragment
     navStack = []
     restore = null
   }
@@ -692,7 +698,7 @@
    * 而接口按**工作目录**解析（`resolveRelativePath`，纯函数、有测试）。
    * 路径能不能读由 daemon 判；`..`、绝对路径与 `~` 都照常交给服务端。
    */
-  async function navigateTo(rel: string, line: number | null): Promise<void> {
+  async function navigateTo(rel: string, line: number | null, fragment: string | null = null): Promise<void> {
     if (navigating) return
     const target = resolveRelativePath(parts.dir, rel)
     if (target === '') return
@@ -714,11 +720,19 @@
     if (viewed !== null) {
       navStack = [
         ...navStack,
-        { entry: viewed, scrollTop: modalBody()?.scrollTop ?? 0, face, line: navLine, plan: openPlan },
+        {
+          entry: viewed,
+          scrollTop: modalBody()?.scrollTop ?? 0,
+          face,
+          line: navLine,
+          fragment: navFragment,
+          plan: openPlan,
+        },
       ]
     }
     restore = null
     navLine = line
+    navFragment = fragment
     openPlan = plan
     planPath = target
     viewed = {
@@ -740,6 +754,7 @@
     navStack = navStack.slice(0, -1)
     restore = frame
     navLine = frame.line
+    navFragment = frame.fragment
     openPlan = frame.plan
     planPath = frame.plan === null ? '' : frame.entry.path
     viewed = frame.entry
@@ -785,7 +800,12 @@
     }
     const lineRaw = link.dataset['fileLine']
     const line = lineRaw === undefined ? null : Number.parseInt(lineRaw, 10)
-    void navigateTo(rel, Number.isInteger(line) && line !== null && line > 0 ? line : null)
+    const fragment = link.dataset['fileFragment'] ?? null
+    void navigateTo(
+      rel,
+      Number.isInteger(line) && line !== null && line > 0 ? line : null,
+      fragment === null || fragment.startsWith('#') ? fragment : null,
+    )
   }
 
   /** `Cmd+[` / `Ctrl+[` / `Alt+←` 回退（与浏览器的返回肌肉记忆一致）。 */
@@ -1115,7 +1135,7 @@
         class="fv-frame fv-fillable"
         title={parts.name}
         sandbox="allow-scripts"
-        src={fileBrowserUrl(base, viewed)}
+        src={`${fileBrowserUrl(base, viewed)}${navFragment ?? ''}`}
         data-file-frame
       ></iframe>
     {:else if kind === 'pdf'}
