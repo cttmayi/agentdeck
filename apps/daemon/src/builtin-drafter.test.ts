@@ -39,12 +39,17 @@ import {
   ensureBuiltinAgents,
   ensureBuiltinDrafter,
   ensureBuiltinMemoryTidy,
+  ensureBuiltinPlatformManager,
+  PLATFORM_MANAGER_INSTRUCTIONS_BODY,
+  PLATFORM_MANAGER_INSTRUCTIONS_HISTORY,
+  PLATFORM_MANAGER_INSTRUCTIONS_V1,
   PLATFORM_MANAGER_NAME,
   MEMORY_TIDY_INSTRUCTIONS_BODY,
   MEMORY_TIDY_INSTRUCTIONS_V1,
   MEMORY_TIDY_INSTRUCTIONS_V4,
   MEMORY_TIDY_NAME,
 } from './builtin-drafter.ts'
+import { withConduct } from './agent-conduct.ts'
 import { loadSlotTable, platformMemberOf, saveSlotTable } from './platform-slots.ts'
 import { ensureTestWorkspace } from './testing/test-workspace.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -507,6 +512,31 @@ describe('ensureBuiltinMemoryTidy：建 / 幂等 / 自愈', () => {
     // 平台上正好三条（没有多出来的）
     const platform = (await store.listAgents(WS3)).filter((a) => a.owner === 'platform')
     assert.equal(platform.length, 3)
+  })
+
+  test('★★ 平台管理者的历史身份会被自动升级，不再引用工作目录里的 material/', async () => {
+    assert.ok(PLATFORM_MANAGER_INSTRUCTIONS_HISTORY.includes(PLATFORM_MANAGER_INSTRUCTIONS_V1))
+    assert.ok(PLATFORM_MANAGER_INSTRUCTIONS_V1.includes('工作目录的 `material/available.md`'))
+
+    const forms = [
+      { instructions: PLATFORM_MANAGER_INSTRUCTIONS_V1, instructionsAssembled: false },
+      { instructions: withConduct(PLATFORM_MANAGER_INSTRUCTIONS_V1), instructionsAssembled: true },
+    ]
+    for (const [index, form] of forms.entries()) {
+      const historicalWorkspace = wsId(`ws-platform-manager-history-${index}`)
+      await ensureTestWorkspace(store, historicalWorkspace)
+      await ensureBuiltinAgents(store, historicalWorkspace)
+      const found = (await platformMemberOf(store, historicalWorkspace, 'platform-manager'))!
+      await store.insertAgent({ ...found, ...form, updatedAt: Date.now() })
+
+      const result = await ensureBuiltinPlatformManager(store, historicalWorkspace)
+      assert.equal(result.action, 'healed')
+      const after = (await platformMemberOf(store, historicalWorkspace, 'platform-manager'))!
+      assert.equal(after.instructions, PLATFORM_MANAGER_INSTRUCTIONS_BODY)
+      assert.equal(after.instructionsAssembled, false)
+      assert.match(after.instructions, /每轮提供的「现场清单」绝对路径/)
+      assert.doesNotMatch(after.instructions, /工作目录的 `material\/available\.md`/)
+    }
   })
 })
 
