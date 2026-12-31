@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { startDaemon } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
@@ -142,6 +144,57 @@ describe('★★ D513：技能即命令', () => {
           text: '/poteto-mode x',
         })
         assert.equal(miss.body?.name, null, '不命中 ⇒ 原样发送')
+      }
+    })
+  })
+
+  test('技能包成员的斜杠命令必须带包 ID', async () => {
+    await withDaemon(async (url) => {
+      const fixture = await makeTempDir('skill-pack-command')
+      try {
+        const pack = join(fixture, 'pack')
+        await mkdir(join(pack, 'brainstorming'), { recursive: true })
+        await writeFile(join(pack, 'brainstorming', 'SKILL.md'), BODY('brainstorming'))
+
+        const installed = await post(url, '/api/skill-packs/install', {
+          packId: 'sample-pack',
+          name: 'Sample Pack',
+          source: { kind: 'path', path: pack },
+        })
+        assert.equal(installed.status, 201)
+        const skill = ((installed.body?.['installed'] ?? []) as Array<{ id: string }>)[0]
+        assert.ok(skill)
+
+        const { agentId, conversationId } = await seedAgentAndConversation(url, '技能包命令持有者')
+        const assigned = await json(url, `/api/agents/${agentId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ skillIds: [skill.id] }),
+        })
+        assert.equal(assigned.status, 200)
+
+        const list = await json(url, `/api/slash?conversationId=${conversationId}`)
+        const items = (list.body?.['items'] ?? []) as Array<{ name: string; kind?: string }>
+        assert.ok(
+          items.some((item) => item.name === 'sample-pack:brainstorming' && item.kind === 'skill'),
+          '技能包成员要用 包ID:技能名 注册命令',
+        )
+
+        const expanded = await post(url, '/api/slash/expand', {
+          conversationId,
+          text: '/sample-pack:brainstorming 分析这个方案',
+        })
+        assert.equal(expanded.body?.['name'], 'sample-pack:brainstorming')
+        assert.match(String(expanded.body?.['prompt']), /按技能 `brainstorming` 的那套走/)
+        assert.match(String(expanded.body?.['prompt']), /`brainstorming\/SKILL\.md`/)
+
+        const unqualified = await post(url, '/api/slash/expand', {
+          conversationId,
+          text: '/brainstorming 分析这个方案',
+        })
+        assert.equal(unqualified.body?.['name'], null)
+      } finally {
+        await cleanup(fixture)
       }
     })
   })

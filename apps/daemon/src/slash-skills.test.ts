@@ -80,4 +80,14 @@ describe('★★ D513 / D522：技能命令', () => {
     assert.equal(matchCommand('/poteto-mode 干活', table)?.args, '干活')
     assert.equal(matchCommand('/kb', table), null, '内置不在会话表里 ⇒ 由全局表接住')
   })
+
+  test('技能包成员的斜杠命令用包 ID 命名，展开仍指向成员自己的正文', async () => {
+    const cmd = skillCommand('brainstorming', '先把想法问清楚', 'superpowers')
+    assert.equal(cmd.name, 'superpowers:brainstorming')
+    assert.equal(cmd.usage, '/superpowers:brainstorming')
+    assert.equal(cmd.kind, 'skill')
+    assert.equal((await cmd.build('分析这个方案', { workDir: '/x' })).includes('`brainstorming/SKILL.md`'), true)
+    assert.equal(matchCommand('/superpowers:brainstorming 分析这个方案', [cmd])?.args, '分析这个方案')
+    assert.equal(matchCommand('/brainstorming 分析这个方案', [cmd]), null)
+  })
 })

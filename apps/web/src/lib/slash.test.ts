@@ -103,6 +103,22 @@ describe('slashSuggestions：弹哪几行', () => {
       ['kb'],
     )
   })
+
+  test('技能包命令用 `包:技能` 作为完整命令词', () => {
+    const packCommands: readonly SlashCommandInfo[] = [
+      {
+        name: 'superpowers:brainstorming',
+        usage: '/superpowers:brainstorming',
+        kind: 'skill',
+      },
+    ]
+    assert.deepEqual(
+      slashSuggestions('/superpowers:', packCommands).map((command) => command.name),
+      ['superpowers:brainstorming'],
+    )
+    assert.equal(slashWordComplete('/superpowers:brainstorming', packCommands), true)
+    assert.equal(insertSlashCommand('/superpowers:b', 'superpowers:brainstorming'), '/superpowers:brainstorming ')
+  })
 })
 
 describe('slashWordComplete：这一下回车算发送还是算选中', () => {

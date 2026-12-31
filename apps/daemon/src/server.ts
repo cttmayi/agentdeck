@@ -2289,7 +2289,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const exclusive = await Promise.all(
       exclusiveNames.map(async (name) => {
         const body = (await store.getExclusiveSkill(owner, name)) ?? ''
-        return { name, description: extractSkillMeta(body).description ?? null }
+        return { name, description: extractSkillMeta(body).description ?? null, skillPack: undefined }
       }),
     )
     const seen = new Set<string>()
@@ -2299,7 +2299,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       seen.add(key)
       return true
     })
-    return [...builtin, ...skills.map((s) => skillCommand(s.name, s.description))]
+    return [
+      ...builtin,
+      ...skills.map((s) => skillCommand(s.name, s.description, s.skillPack?.id)),
+    ]
   }
 
   /**

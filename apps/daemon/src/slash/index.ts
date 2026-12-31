@@ -92,10 +92,15 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [kbCommand]
  * 名字（命令词）由闭包持有——技能命令**不进全局表**（那是纯函数匹配用的，
  * 读会话才知道有哪些技能），它属于"这个对话的命令表"（daemon 的 `commandsFor`）。
  */
-export function skillCommand(name: string, description?: string | null): SlashCommand {
+export function skillCommand(
+  name: string,
+  description?: string | null,
+  skillPackId?: string | null,
+): SlashCommand {
+  const commandName = skillPackId ? `${skillPackId}:${name}` : name
   return {
-    name,
-    usage: '/' + name,
+    name: commandName,
+    usage: '/' + commandName,
     kind: 'skill',
     ...(description ? { description } : {}),
     async build(args: string): Promise<string> {
