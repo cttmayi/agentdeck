@@ -102,7 +102,7 @@
   import { openPlatformManager, showToast } from '../lib/view.ts'
   import { DRAFT_NEW, clearDraft, readDraft, writeDraft } from '../lib/chat-draft.ts'
   import { setFocusIntent } from '../lib/focus-intent.ts'
-  import { absolutePathForReveal } from '../lib/file-view.ts'
+  import { absolutePathForReveal, fileKindOf, runMarkdownHrefUrl } from '../lib/file-view.ts'
   import { askConfirm } from '../lib/confirm.ts'
   import { absoluteTime, relativeTime } from '../lib/time.ts'
   import type { WebTextId } from '@agentdeck/i18n'
@@ -969,10 +969,13 @@
   const markdownCache = new ChatRenderCache((input) => {
     const hrefOf = (href: string): string =>
       /^https?:/i.test(href) ? href : `/api/runs/${input.runId}/file?path=${encodeURIComponent(href)}`
+    const fileHrefOf = (href: string): string =>
+      input.runId === null ? hrefOf(href) : runMarkdownHrefUrl(input.runId, href)
     return renderMarkdown(input.source, {
       html: input.htmlMode,
-      resolveAsset: hrefOf,
-      filePaths: { href: hrefOf, missing: isMissingPath },
+      resolveAsset: (href: string): string =>
+        fileKindOf('text/plain', href) === 'markdown' ? fileHrefOf(href) : hrefOf(href),
+      filePaths: { href: fileHrefOf, missing: isMissingPath },
     })
   })
 
@@ -4652,6 +4655,7 @@
       title={$t('chat.turnDetailTitle')}
       size="full"
       fillBody
+      fillHeight
       closeLabel={$t('common.close')}
       ariaLabel={$t('chat.turnDetailTitle')}
       onclose={() => (detailRunId = '')}

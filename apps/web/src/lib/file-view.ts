@@ -436,6 +436,105 @@ export function hexDump(bytes: Uint8Array, max = HEX_PEEK_BYTES): string {
   return lines.join('\n')
 }
 
+const FILE_VIEWER_BASE_PARAM = 'fileBase'
+const FILE_VIEWER_PATH_PARAM = 'filePath'
+const URL_SLASH = String.fromCharCode(47)
+const FILE_API_ROOT = `${URL_SLASH}api${URL_SLASH}`
+const FS_API_ROOT = `${FILE_API_ROOT}fs${URL_SLASH}`
+
+/** 应用内文件查看器的独立页面地址。原始文件接口仍供 iframe、媒体与直接下载使用。 */
+export function standaloneFileViewerUrl(base: string, path: string): string {
+  const query = new URLSearchParams({
+    [FILE_VIEWER_BASE_PARAM]: base,
+    [FILE_VIEWER_PATH_PARAM]: path,
+  })
+  return `${URL_SLASH}?${query.toString()}`
+}
+
+export interface StandaloneFileViewerLink {
+  base: string
+  path: string
+}
+
+function isLowerFileScopeCharacter(char: string): boolean {
+  const code = char.charCodeAt(0)
+  return (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || char === '-'
+}
+
+function isPlainFileScopeId(value: string, maxLength = 64): boolean {
+  if (value.length === 0 || value.length > maxLength) return false
+  for (const char of value) {
+    const code = char.charCodeAt(0)
+    const letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+    const number = code >= 48 && code <= 57
+    if (!letter && !number && char !== '_' && char !== '-') return false
+  }
+  return true
+}
+
+function isStandaloneFileBase(base: string): boolean {
+  for (const kind of ['runs', 'conversations']) {
+    const prefix = `${FILE_API_ROOT}${kind}${URL_SLASH}`
+    if (base.startsWith(prefix)) return isPlainFileScopeId(base.slice(prefix.length), 128)
+  }
+  if (!base.startsWith(FS_API_ROOT)) return false
+  const scope = base.slice(FS_API_ROOT.length)
+  const separator = scope.indexOf(':')
+  if (separator <= 0) return false
+  const kind = scope.slice(0, separator)
+  const rest = scope.slice(separator + 1)
+  if (kind === 'skill') {
+    return (
+      rest.length >= 1 &&
+      rest.length <= 63 &&
+      [...rest].every(isLowerFileScopeCharacter) &&
+      rest[0] !== '-'
+    )
+  }
+  if (kind === 'wf-agent') {
+    const parts = rest.split(URL_SLASH)
+    return parts.length === 2 && parts.every((part) => isPlainFileScopeId(part))
+  }
+  return (
+    ['agent', 'workflow', 'trigger', 'trigger-service', 'schedule'].includes(kind) &&
+    isPlainFileScopeId(rest)
+  )
+}
+
+/** 从独立页面的查询串还原文件范围；只接受文件查看器实际使用的 API 基址。 */
+export function parseStandaloneFileViewerSearch(search: string): StandaloneFileViewerLink | null {
+  const query = new URLSearchParams(search)
+  const base = query.get(FILE_VIEWER_BASE_PARAM)
+  const path = query.get(FILE_VIEWER_PATH_PARAM)
+  if (base === null || path === null || path === '' || path.includes('\0') || !isStandaloneFileBase(base)) {
+    return null
+  }
+  return { base, path }
+}
+
+/** “在新标签页打开”的目标：Markdown 进应用查看器，其余文件交给浏览器原生能力。 */
+export function fileTabUrl(base: string, path: string): string {
+  if (fileKindOf('text/plain', path) === 'markdown') {
+    return standaloneFileViewerUrl(base, path)
+  }
+  return fileBrowserUrl(base, { path })
+}
+
+export function runFileLinkUrl(runId: string, path: string): string {
+  return fileTabUrl(`${FILE_API_ROOT}runs${URL_SLASH}${runId}`, path)
+}
+
+function hasMarkdownReferenceScheme(href: string): boolean {
+  const separator = href.indexOf(':')
+  if (separator <= 0) return false
+  return ['http', 'https', 'mailto', 'tel'].includes(href.slice(0, separator).toLowerCase())
+}
+
+export function runMarkdownHrefUrl(runId: string, href: string): string {
+  if (href.startsWith('#') || hasMarkdownReferenceScheme(href)) return href
+  return runFileLinkUrl(runId, href)
+}
+
 /** 给「新标签页打开」用的地址（界面里唯一直接拼 URL 的地方）。 */
 export function fileUrl(base: string, entry: Pick<WorkDirFile, 'path'>): string {
   return `${base}/file?path=${encodeURIComponent(entry.path)}`

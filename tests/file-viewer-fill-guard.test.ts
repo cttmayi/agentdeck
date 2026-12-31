@@ -9,6 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, '..')
 const VIEWER = path.join(ROOT, 'apps', 'web', 'src', 'components', 'FileViewer.svelte')
 const LINES_VIEW = path.join(ROOT, 'apps', 'web', 'src', 'components', 'FileLinesView.svelte')
 const MODAL = path.join(ROOT, 'packages', 'ui', 'src', 'components', 'Modal.svelte')
+const APP_CSS = path.join(ROOT, 'packages', 'ui', 'src', 'styles', 'app.css')
 
 describe('FileViewer 高度护栏', () => {
   test('当前 FileViewer 通过统一撑满机制', () => {
@@ -70,5 +71,18 @@ describe('FileViewer 高度护栏', () => {
     const findings = scanFileLinesViewSource(historical, 'FileLinesView.svelte')
     assert.equal(findings.length, 1)
     assert.match(findings[0].message, /大文件只读行视图/)
+  })
+
+  test('full 弹窗按内容取高；只有显式 fillHeight 的查看器固定为 84vh', () => {
+    const css = readFileSync(APP_CSS, 'utf8')
+    const fullStart = css.indexOf('.modal.full {')
+    const fullEnd = css.indexOf('}', fullStart)
+    const fullRule = css.slice(fullStart, fullEnd).split('\n').map((line) => line.trim())
+    assert.ok(fullRule.includes('max-height: 84vh;'))
+    assert.ok(!fullRule.includes('height: 84vh;'))
+    const filledStart = css.indexOf('.modal.fill-height {')
+    const filledEnd = css.indexOf('}', filledStart)
+    const filledRule = css.slice(filledStart, filledEnd).split('\n').map((line) => line.trim())
+    assert.ok(filledRule.includes('height: 84vh;'))
   })
 })

@@ -13,6 +13,8 @@ import {
   showsFaceSwitch,
   extOf,
   fileBrowserUrl,
+  fileTabUrl,
+  runMarkdownHrefUrl,
   fileKindOf,
   fileUrl,
   mediaFailureReason,
@@ -29,6 +31,8 @@ import {
   isHomePath,
   shouldHighlight,
   splitPath,
+  standaloneFileViewerUrl,
+  parseStandaloneFileViewerSearch,
 } from './file-view.ts'
 import { HIGHLIGHT_LANGUAGE_EXTENSIONS } from './highlight-languages.ts'
 
@@ -402,6 +406,35 @@ describe('文件查看器：原文的呈现', () => {
       fileBrowserUrl('/api/fs/skill:demo', { path: 'doc/page.html' }),
       '/api/fs/skill:demo/file?path=doc%2Fpage.html',
       '还没有目录路由的 scope 继续走原来的查询参数地址',
+    )
+  })
+
+  test('Markdown 的新标签页进入应用查看器，HTML 仍交给浏览器直接打开', () => {
+    const slash = String.fromCharCode(47)
+    const base = ['', 'api', 'runs', 'r1'].join(slash)
+    assert.equal(
+      fileTabUrl(base, 'doc/readme.md'),
+      standaloneFileViewerUrl(base, 'doc/readme.md'),
+    )
+    assert.equal(fileTabUrl(base, 'doc/page.html'), fileBrowserUrl(base, { path: 'doc/page.html' }))
+    assert.equal(runMarkdownHrefUrl('r1', 'doc/readme.md'), standaloneFileViewerUrl(base, 'doc/readme.md'))
+    assert.equal(runMarkdownHrefUrl('r1', 'mailto:a@example.com'), 'mailto:a@example.com')
+  })
+
+  test('独立查看器地址能还原文件范围，并拒绝不属于文件 API 的基址', () => {
+    const slash = String.fromCharCode(47)
+    const base = ['', 'api', 'conversations', 'c1'].join(slash)
+    const url = standaloneFileViewerUrl(base, 'doc/说明.md')
+    const search = url.slice(url.indexOf('?'))
+    assert.deepEqual(parseStandaloneFileViewerSearch(search), {
+      base,
+      path: 'doc/说明.md',
+    })
+    assert.equal(
+      parseStandaloneFileViewerSearch(
+        `?fileBase=${encodeURIComponent(['', 'api', 'runs', 'r1', 'delete'].join(slash))}&filePath=a.md`,
+      ),
+      null,
     )
   })
 })

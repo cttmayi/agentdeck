@@ -3,6 +3,7 @@
   import Topbar from './components/Topbar.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import InboxDrawer from './components/InboxDrawer.svelte'
+  import StandaloneFileViewer from './components/StandaloneFileViewer.svelte'
   import { ConfirmDialog } from '@agentdeck/ui/components'
   import { t } from './lib/i18n.ts'
   import { dismissToast, openDrawer, toast, view, type ViewName } from './lib/view.ts'
@@ -120,6 +121,8 @@
 
   </main>
 </div>
+
+<StandaloneFileViewer></StandaloneFileViewer>
 
 {#if $openDrawer}
   <div class="drawer-backdrop" onclick={closeDrawer} role="presentation"></div>

@@ -65,6 +65,7 @@
     faceForOpening,
     fillsViewerHeight,
     fileBrowserUrl,
+    fileTabUrl,
     fileUrl,
     hasFace,
     showsFaceSwitch,
@@ -543,6 +544,7 @@
       return href
     }
     const target = resolveRelativePath(parts.dir, href)
+    if (fileKindOf('text/plain', target) === 'markdown') return fileTabUrl(base, target)
     return target === '' ? href : `${base}/file?path=${encodeURIComponent(target)}`
   }
 
@@ -1067,7 +1069,7 @@
             </button>
           {/if}
           {#if !readonlyLines}
-            <a class="btn btn--ghost" href={fileBrowserUrl(base, viewed)} target="_blank" rel="noreferrer noopener">
+            <a class="btn btn--ghost" href={fileTabUrl(base, viewed.path)} target="_blank" rel="noreferrer noopener">
               {$t('files.openTab')}
             </a>
           {/if}
