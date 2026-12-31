@@ -59,6 +59,7 @@ test('★★ 文本入口和 FileViewer 的“用默认方式打开”都由服�
   assert.match(viewer, /readFileOpenPlan\(/)
   assert.match(viewer, /performFileOpen\(/)
   assert.match(viewer, /data-open-external/)
+  assert.match(viewer, /data-fv-edit/, '渲染视图必须提供明确的编辑入口')
 })
 
 test('★★ FileViewer 读写权限只由 daemon 决定，前端不得按路径自行拒绝或放行', () => {

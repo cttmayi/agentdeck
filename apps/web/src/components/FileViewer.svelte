@@ -66,6 +66,7 @@
     fillsViewerHeight,
     fileBrowserUrl,
     fileUrl,
+    hasFace,
     showsFaceSwitch,
     mediaFailureReason,
     mediaKindOf,
@@ -179,9 +180,16 @@
     openPlan.canWrite &&
     !editBlockedBySize &&
     !readonlyLines
+  $: canEditText =
+    canEdit &&
+    !loading &&
+    viewed !== null &&
+    hasFace(kind, 'raw') &&
+    !rawFaceIsHex(kind, viewed.path)
   let edited = ''
   let saving = false
   let saveError = ''
+  let editorElement: HTMLTextAreaElement | null = null
   $: dirty = canEdit && edited !== text
   $: editedTooLarge = canEdit && new TextEncoder().encode(edited).byteLength > FILE_VIEWER_EDIT_MAX_BYTES
   let error = ''
@@ -806,6 +814,13 @@
     }
   }
 
+  async function startEditing(): Promise<void> {
+    if (!canEditText || face === 'raw') return
+    face = 'raw'
+    await tick()
+    editorElement?.focus()
+  }
+
   async function copyRaw(): Promise<void> {
     try {
       await navigator.clipboard.writeText(text)
@@ -956,7 +971,17 @@
           >{$t('files.faceRaw')}</button>
         </span>
       {/if}
-      {#if canEdit && !readonlyLines && face === 'raw' && !rawFaceIsHex(kind, viewed.path)}
+      {#if canEditText && face !== 'raw'}
+        <div class="fv-group">
+          <button
+            type="button"
+            class="btn btn--secondary"
+            data-fv-edit
+            onclick={() => void startEditing()}
+          >{$t('common.edit')}</button>
+        </div>
+      {/if}
+      {#if canEditText && face === 'raw'}
         <div class="fv-group">
           <button
             type="button"
@@ -1062,6 +1087,7 @@
         <textarea
           class="fv-pre fv-edit fv-fillable"
           data-raw-editor
+          bind:this={editorElement}
           bind:value={edited}
           spellcheck="false"
         ></textarea>
