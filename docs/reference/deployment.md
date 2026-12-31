@@ -50,6 +50,7 @@
 | `-p`, `--port <端口>` | `4517` | 本地端口。被占用时**报错而不是换端口**。`pnpm run daemon -- --port …` 里的 `--` 会被 pnpm 传进来，**必须去掉**（程序会直接报错） |
 | `--data-dir <路径>` | `~/.agentdeck/data` | 数据目录（**唯一的根**：锁、db、logs、agents…）。`--work-root` 等缺省值都跟着它确定 |
 | `--profile <名字>` | `default` | **频道**（D540）：一处推出数据目录 / 工作区 / 技能根 / 提炼根 / 语音根 / 端口，`default` 的落点与上面几行的缺省值逐字相同。`remote` ⇒ 端口 **4518** + `~/.agentdeck/remote/**` + `~/agentdeck-workspace-remote`；`dev` ⇒ 端口 **4519** + `~/.agentdeck/dev/**` + `~/agentdeck-workspace-dev`；自造名字的端口由名字算**稳定**值（4520–4619）。它是**旗标级**的（压过 `settings.json` 里的同名项）。数据目录里会写 `channel.json`：频道不符时**自动派生拒绝启动**、显式 `--data-dir` 只警告；库比当前版本新也警告（迁移不可逆） |
+| `--allow-lan` | 关 | 只允许配合 `--profile remote` 使用。它让 4518 监听 `0.0.0.0`，但只把 `/api/remote-directory` 的 GET/OPTIONS 开放给局域网；其他接口仍只接受服务器回环访问。另一台机器的 4517 可在设置里填 `http://<服务器局域网 IP>:4518` |
 | `--no-open` | 默认会打开浏览器 | 启动后不自动打开浏览器 |
 | `--serve-only` | — | 只起服务、不打开浏览器（等价于 `--no-open`） |
 | `--sandbox <unrestricted\|workspace-write>` | `unrestricted` | `unrestricted` 以 daemon 用户的完整权限执行；`workspace-write` 只允许写工作目录、系统临时目录与 CLI 状态目录。后者**只在 macOS/Linux 可用**，且**不是安全边界**——它挡误操作，不挡对手。缺工具（`sandbox-exec` / `bwrap`）时**起 run 报错**，不静默退回无限制执行。写法错 ⇒ 启动即报错；兼容旧值 `none` / `workdir-write` |
@@ -118,6 +119,13 @@
 `remote` 不是独立程序，也没有另一套 CLI 参数。`pnpm run remote` 等价于
 `--profile remote`，使用上面的同一张 daemon 参数表；端口缺省为 **4518**，且数据、
 工作区、技能和设置目录都与 `default` 分开。
+
+局域网内直接共享只读目录时，在服务器运行 `pnpm run remote --allow-lan --no-open`，再把另一台
+机器的 4517 的「远端地址」设为 `http://<服务器局域网 IP>:4518`。这个开关不会开放
+运行任务等写接口。
+
+macOS 开启系统防火墙时，还要允许运行 daemon 的 Node 解释器接收传入连接。否则防火墙
+会在 TCP 已连接后丢弃请求，表现成访问局域网 IP 一直转圈。
 
 ---
 

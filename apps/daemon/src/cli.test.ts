@@ -83,6 +83,11 @@ describe('daemon 命令行解析', () => {
     const options = parseCliArgs(['daemon', 'start'])
     assert.equal(options.port, DEFAULT_PORT)
   })
+
+  test('--allow-lan 只能用于 remote 频道', () => {
+    assert.equal(parseCliArgs(['--profile', 'remote', '--allow-lan']).allowLan, true)
+    assert.throws(() => parseCliArgs(['--allow-lan']), /--profile remote/)
+  })
 })
 
 describe('★ 频道（--profile）派生的落点真的接进 CLI', () => {

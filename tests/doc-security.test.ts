@@ -106,6 +106,8 @@ describe('★ 安全边界文档（docs/reference/security.md）', () => {
     assert.match(server, /requestPath === '\/api\/remote-directory'/, '文档所指的远端目录路由不存在')
     assert.match(server, /!isLoopbackPageOrigin\(origin\)/, '远端目录路由没有检查页面 Origin')
     assert.match(server, /sendJson\(res, 403/, '非回环来源没有 403 拒绝路径')
+    assert.match(md, /--allow-lan/, '文档没有说明局域网远端目录的显式开关')
+    assert.match(server, /options\.allowLan === true/, '服务端没有把 --allow-lan 绑定到请求边界')
   })
 
   test('★★ 「如实披露」里那三句话还在（不许被悄悄删掉）', () => {

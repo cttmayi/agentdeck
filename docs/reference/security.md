@@ -32,7 +32,7 @@
 | 10 | **隔离未生效时明说，不静默**：复制受管配置失败 ⇒ 退回用你自己的配置 ⇒ 那条 note 会写明"**本次没有任务隔离拦截**" | 把"以为被保护着"变成不可能的（这是本项目反复在防的那类失败） | —— | `apps/daemon/src/run-hooks/runtime-profile.ts` |
 | 11 | **可选执行权限档位 `--sandbox workspace-write`**（macOS `sandbox-exec` / Linux `bwrap`） | 这条进程树**自己**越界写工作目录之外的地方 | 同一用户下的其他进程；一个铁了心的对手。**它不是安全边界（见 §3）** | `apps/daemon/src/cli.ts` 的 `--sandbox` 校验；缺工具时**起 run 报错** |
 | 12 | **装技能的出网边界**：只允许 https、只允许 GitHub 的几个主机（`github.com` / `raw.githubusercontent.com` / `api.github.com`），**每一跳跳转都重新校验主机**，并限大小 / 文件数 / 超时 | 把本机服务变成"访问任意地址"的代理 | 那几个主机上被投毒的内容（它拿到什么就装什么） | `packages/skill-source/src/skill-source.ts` 的 `ALLOWED_HOSTS` |
-| 13 | **远端下载目录**：只有 daemon 的 `remote` profile 开放；只接受 GET 与回环 HTTP Origin，非回环来源返回 **403**，响应带 `no-store` | 其他网页跨源读取或修改本机下载目录 | 本机进程（它本来就能直接连回环接口）；CORS 不是鉴权 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts`；`apps/daemon/src/remote-directory-api.test.ts` |
+| 13 | **远端下载目录**：只有 daemon 的 `remote` profile 开放；默认只接受 GET 与回环 HTTP Origin，非回环来源返回 **403**。显式启用 `--allow-lan` 后，只把该目录的 GET/OPTIONS 开放给局域网 Host 与内网 HTTP Origin；响应带 `no-store` | 其他网页跨源读取或修改本机下载目录 | 本机进程（它本来就能直接连回环接口）；CORS 不是鉴权；开启 `--allow-lan` 后局域网客户端可读取用户主动放进目录的技能与智能体内容 | `apps/daemon/src/server.ts`、`apps/daemon/src/remote-directory.ts`、`apps/daemon/src/remote-directory-api.test.ts` |
 
 ### 2.1 任务隔离 hook 的放行边界
 
@@ -90,11 +90,14 @@
 下载目录提供的是用户主动选择的可搬运内容。技能中的脚本可执行文件、智能体指令和 subagent
 定义会改变安装后智能体的行为；接收方应只从自己信任的 AgentDeck 实例下载。
 
-**一旦暴露到回环之外，这些就是远程代码执行**
+**一旦把整个 daemon 暴露到回环之外，这些就是远程代码执行**
 
 `POST /api/runs`（接受任意 `workDir` 并 spawn 子进程）在回环上是"本机进程本来就能做的事"，
 一旦经**隧道 / 内网穿透 / 反向代理**暴露出去，它就是**任意代码执行**。要对外暴露，先加 token
 与单次预算上限——那是另一次决定。
+
+`remote` 频道的 `--allow-lan` 只开放 `/api/remote-directory` 的只读请求，其他接口仍是
+403。它是局域网共享目录的窄入口，不是公开整个 daemon 的开关。
 
 **同源之后的残余风险（如实写）**
 

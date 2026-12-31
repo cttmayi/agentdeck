@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { startDaemon, type DaemonOptions } from './server.ts'
@@ -16,7 +17,7 @@ const backend = {
   },
 } as never
 
-async function start(root: string, profile?: string) {
+async function start(root: string, profile?: string, allowLan = false) {
   const options: DaemonOptions = {
     dataDir: join(root, 'data'),
     workRoot: join(root, 'work'),
@@ -27,8 +28,34 @@ async function start(root: string, profile?: string) {
     onWarn: () => {},
     onInfo: () => {},
     ...(profile === undefined ? {} : { profile }),
+    ...(allowLan ? { allowLan: true } : {}),
   }
   return startDaemon(options)
+}
+
+async function requestWithHost(
+  url: string,
+  host: string,
+  init: { method?: string; headers?: Record<string, string> } = {},
+): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
+  const target = new URL(url)
+  return await new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: target.pathname,
+        method: init.method ?? 'GET',
+        headers: { ...init.headers, Host: host },
+      },
+      (response) => {
+        response.resume()
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers }))
+      },
+    )
+    request.on('error', reject)
+    request.end()
+  })
 }
 
 describe('remote directory HTTP boundary', () => {
@@ -76,6 +103,56 @@ describe('remote directory HTTP boundary', () => {
         assert.equal(denied.status, 403)
         assert.equal(denied.headers.get('access-control-allow-origin'), null)
       }
+
+      const lanDenied = await requestWithHost(
+        `${daemon.url}/api/remote-directory`,
+        `192.168.1.20:${daemon.port}`,
+      )
+      assert.equal(lanDenied.status, 403)
+    } finally {
+      await daemon.close()
+      await cleanup(root)
+    }
+  })
+
+  test('--allow-lan opens only the remote directory to private LAN clients', async () => {
+    const root = await makeTempDir('remote-directory-lan')
+    const daemon = await start(root, 'remote', true)
+    try {
+      const lanHost = `192.168.1.20:${daemon.port}`
+      const allowed = await requestWithHost(`${daemon.url}/api/remote-directory`, lanHost, {
+        headers: { Origin: 'http://192.168.1.10:4517' },
+      })
+      assert.equal(allowed.status, 200)
+      assert.equal(
+        allowed.headers['access-control-allow-origin'],
+        'http://192.168.1.10:4517',
+      )
+
+      const preflight = await requestWithHost(`${daemon.url}/api/remote-directory`, lanHost, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'http://127.0.0.1:4517',
+          'Access-Control-Request-Method': 'GET',
+        },
+      })
+      assert.equal(preflight.status, 204)
+      assert.equal(preflight.headers['access-control-allow-origin'], 'http://127.0.0.1:4517')
+
+      const writeDenied = await requestWithHost(`${daemon.url}/api/remote-directory`, lanHost, {
+        method: 'POST',
+      })
+      assert.equal(writeDenied.status, 405)
+
+      const otherApiDenied = await requestWithHost(`${daemon.url}/api/identity`, lanHost)
+      assert.equal(otherApiDenied.status, 403)
+
+      const publicOriginDenied = await requestWithHost(
+        `${daemon.url}/api/remote-directory`,
+        lanHost,
+        { headers: { Origin: 'https://example.com' } },
+      )
+      assert.equal(publicOriginDenied.status, 403)
     } finally {
       await daemon.close()
       await cleanup(root)

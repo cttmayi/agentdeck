@@ -56,6 +56,8 @@ interface CliOptions {
   dataDir: string
   open: boolean
   serveOnly: boolean
+  /** 只允许 remote 频道把只读远端目录开放到局域网。 */
+  allowLan: boolean
   /** 可选沙箱模式（M4）。 */
   sandboxMode: SandboxMode
   /**
@@ -190,6 +192,7 @@ export const CLI_OPTIONS = {
    * `default` 的落点与以前逐字相同（不惊动现有数据）。详见 `profile.ts` 文件头。
    */
   profile: { type: 'string' },
+  'allow-lan': { type: 'boolean' },
   'data-dir': { type: 'string' },
   'no-open': { type: 'boolean' },
   'serve-only': { type: 'boolean' },
@@ -334,6 +337,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   }
   const derived = profilePaths(profile)
   const profileGiven = profile !== DEFAULT_PROFILE
+  const allowLan = values['allow-lan'] === true
+  if (allowLan && profile !== 'remote') {
+    throw new Error('--allow-lan 只能配合 --profile remote 使用')
+  }
 
   const portRaw = values['port']
   const port =
@@ -386,6 +393,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     dataDir: pick(dataDirRaw, derived.dataDir, fileSettings.dataDir),
     open: values['no-open'] !== true,
     serveOnly: values['serve-only'] === true,
+    allowLan,
     sandboxMode,
     verifyRuntime: typeof verifyRaw === 'string' ? verifyRaw : null,
     doctor: typeof values['doctor'] === 'string' ? values['doctor'] : null,
@@ -446,6 +454,8 @@ export const HELP = `agentdeck —— 本机 AI 工作台
       --profile <名字>  频道：一处推出数据目录/工作区/技能根/语音根/端口（D540）。
                         default = 上面这些默认值；dev = 4519 + ~/.agentdeck/dev/**
                         + ~/agentdeck-workspace-dev。开发版与安装版同时跑就用它。
+      --allow-lan       只对 remote 频道有效：让 4518 在局域网提供只读远端目录；
+                        其他接口仍只允许服务器本机访问。
       --no-open         启动后不自动打开浏览器
       --serve-only      只起服务，不打开浏览器（等价于 --no-open）
       --sandbox <档位>  ${SANDBOX_PRESETS_HELP}（默认 unrestricted）
@@ -815,6 +825,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       dataDir: options.dataDir,
       profile: options.profile,
       port: options.port,
+      ...(options.allowLan ? { allowLan: true } : {}),
       sandboxMode: options.sandboxMode,
       ...(options.executablePath ? { executablePath: options.executablePath } : {}),
       ...(options.runtimeKey ? { runtimeKey: options.runtimeKey } : {}),

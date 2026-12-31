@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { spawn } from 'node:child_process'
 import { Cron } from 'croner'
-import type { AddressInfo } from 'node:net'
+import { isIPv4, type AddressInfo } from 'node:net'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -690,6 +690,8 @@ export interface DaemonOptions {
   dataDir: string
   /** 启动频道；只有 dev 频道会补装开发版默认触发器。 */
   profile?: string
+  /** 仅 remote 频道可用：监听局域网，但只开放只读远端目录。 */
+  allowLan?: boolean
   /**
    * 跑脚本动作时用的 **node 解释器路径**（D40）。
    *
@@ -1624,6 +1626,9 @@ function parseEnvMap(
  */
 
 export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle> {
+  if (options.allowLan && options.profile !== 'remote') {
+    throw new Error('allowLan 只能用于 remote 频道')
+  }
   const startedAt = Date.now()
   const warn = options.onWarn ?? ((m: string) => console.warn(`[warn] ${m}`))
   const info = options.onInfo ?? ((m: string) => console.log(m))
@@ -3120,18 +3125,27 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         }
     const url = new URL(req.url ?? '/', 'http://localhost')
     const host = req.headers.host ?? ''
+    const requestPath = url.pathname
+    const remoteDirectoryPath =
+      requestPath === '/api/remote-directory' || requestPath.startsWith('/api/remote-directory/')
+    const allowLanRemoteDirectory =
+      options.allowLan === true && options.profile === 'remote' && remoteDirectoryPath
 
     // 只有本机来源可用。攻击者能让域名解析到 127.0.0.1，但改不了 Host。
-    if (!isAllowedHost(host, server.address() as AddressInfo | null)) {
+    if (
+      !isAllowedHost(host, server.address() as AddressInfo | null) &&
+      !(allowLanRemoteDirectory && isAllowedLanHost(host, server.address() as AddressInfo | null))
+    ) {
       sendJson(res, 403, {
-        error: `拒绝访问：Host 头 ${JSON.stringify(host)} 不在允许列表内（只接受回环地址）`,
+        error: `拒绝访问：Host 头 ${JSON.stringify(host)} 不在允许列表内${
+          allowLanRemoteDirectory ? '（只接受回环或局域网私有 IPv4 地址）' : '（只接受回环地址）'
+        }`,
       })
       return
     }
 
     // 触发器是定时任务的上位模型；新界面走 `/api/triggers`，旧接口与旧客户端
     // 继续走 `/api/schedules`。两条地址只在这里归一，下面只有一套路由实现。
-    const requestPath = url.pathname
     const path =
       requestPath === '/api/triggers'
         ? '/api/schedules'
@@ -3145,8 +3159,18 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         requestPath.startsWith('/api/remote-directory/'))
     ) {
       const origin = req.headers.origin
-      if (typeof origin === 'string' && origin !== '' && !isLoopbackPageOrigin(origin)) {
-        sendJson(res, 403, { error: '远端下载目录只允许本机页面访问' })
+      if (
+        typeof origin === 'string' &&
+        origin !== '' &&
+        !isLoopbackPageOrigin(origin) &&
+        !(options.allowLan === true && isLanPageOrigin(origin))
+      ) {
+        sendJson(res, 403, {
+          error:
+            options.allowLan === true
+              ? '远端下载目录只允许本机或局域网页面访问'
+              : '远端下载目录只允许本机页面访问',
+        })
         return
       }
       if (typeof origin === 'string' && origin !== '') {
@@ -12254,7 +12278,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       }
       server.once('error', onError)
       server.once('listening', onListening)
-      server.listen(options.port, '127.0.0.1')
+      server.listen(options.port, options.allowLan ? '0.0.0.0' : '127.0.0.1')
     })
   } catch (err) {
     // 起不来就得把已经占下的资源还回去——主要是数据目录的**单进程锁**。
@@ -12410,6 +12434,42 @@ export function isAllowedHost(host: string, address: AddressInfo | null): boolea
   if (port === undefined) return true
   const hostPort = host.match(/:(\d+)$/)?.[1]
   return hostPort === undefined || Number(hostPort) === port
+}
+
+function isPrivateIpv4(hostname: string): boolean {
+  if (!isIPv4(hostname)) return false
+  const [a, b] = hostname.split('.').map(Number)
+  return (
+    a === 10 ||
+    a === 127 ||
+    (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b !== undefined && b >= 64 && b <= 127)
+  )
+}
+
+function isAllowedLanHost(host: string, address: AddressInfo | null): boolean {
+  const bare = host.replace(/:\d+$/, '')
+  if (!isPrivateIpv4(bare)) return false
+  if (address?.port === undefined) return true
+  const hostPort = host.match(/:(\d+)$/)?.[1]
+  return hostPort === undefined || Number(hostPort) === address.port
+}
+
+function isLanPageOrigin(origin: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  return (
+    parsed.protocol === 'http:' &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    isPrivateIpv4(parsed.hostname)
+  )
 }
 
 /** 首次启动时准备一个可用的 workspace 与默认 agent。 */
