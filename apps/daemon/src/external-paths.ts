@@ -10,9 +10,9 @@ export interface MentionedPathOptions {
   workDir?: string
 }
 
-const QUOTED_PATH = /(["'`])((?:~[\\/]|[A-Za-z]:[\\/]|\/(?!\/))[^"'`\n]*?)\1/gu
+const QUOTED_PATH = /(["'`])((?:~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/]|\/(?!\/))[^"'`\n]*?)\1/gu
 const BARE_PATH =
-  /(?:^|[\s([{=,:（【「『])((?:~[\\/]|[A-Za-z]:[\\/]|\/(?!\/))[^\s<>"'`;|&，。；：！？、（）【】]+)/gu
+  /(?:^|[\s([{=,:（【「『])((?:~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/]|\/(?!\/))[^\s<>"'`;|&，。；：！？、（）【】]+)/gu
 
 function trimUnquotedPath(value: string): string {
   return value.replace(/[.,;:!?\])}]+$/u, '')

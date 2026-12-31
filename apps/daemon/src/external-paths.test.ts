@@ -57,4 +57,21 @@ describe('用户提到的外部路径', () => {
       ['C:\\客户 资料\\report.csv'],
     )
   })
+
+  test('Windows UNC 网络路径支持无空格和引号内的空格路径', () => {
+    const barePath = '\\\\server\\share\\report.csv'
+    const spacedPath = '\\\\files\\team\\客户 资料\\report.csv'
+    assert.deepEqual(
+      extractMentionedPaths(`读取 ${barePath}，再看 "${spacedPath}"。`, {
+        platform: 'win32',
+        homeDir: 'C:\\Users\\demo',
+      }),
+      [barePath, spacedPath],
+    )
+  })
+
+  test('UNC 路径只按 Windows 路径语义识别', () => {
+    const uncPath = '\\\\server\\share\\report.csv'
+    assert.deepEqual(extractMentionedPaths(`读取 ${uncPath}`, { platform: 'darwin' }), [])
+  })
 })

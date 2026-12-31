@@ -35,9 +35,12 @@ ABSOLUTE_PATH_RE = re.compile(r"(?:^|[\s;|&()\"'=])(/[^\s;|&()\"']+)")
 WINDOWS_ABSOLUTE_PATH_RE = re.compile(
     r"(?:^|[\s;|&()\"'=])([A-Za-z]:[\\/][^\s;|&()\"']+)"
 )
+WINDOWS_UNC_PATH_RE = re.compile(
+    r"(?:^|[\s;|&()\"'=])(\\\\[^\\/\s]+[\\/][^\s;|&()\"']+)"
+)
 QUOTED_ABSOLUTE_PATHS = (
-    re.compile(r'"((?:[A-Za-z]:[\\/]|/)[^"]*)"'),
-    re.compile(r"'((?:[A-Za-z]:[\\/]|/)[^']*)'"),
+    re.compile(r'"((?:\\\\[^\\/\s]+[\\/]|[A-Za-z]:[\\/]|/)[^"]*)"'),
+    re.compile(r"'((?:\\\\[^\\/\s]+[\\/]|[A-Za-z]:[\\/]|/)[^']*)'"),
 )
 QUOTED_USER_PATHS = (
     re.compile(r'"((?:~[\\/]|\$HOME/|\$\{HOME\}/|(?:[A-Za-z]:[\\/]|/))[^"]*)"'),
@@ -310,7 +313,7 @@ def _absolute_paths(command: str) -> list[str]:
         for match in pattern.finditer(command):
             found.append((match.start(1), match.end(1), match.group(1)))
             quoted_spans.append((match.start(), match.end()))
-    for pattern in (ABSOLUTE_PATH_RE, WINDOWS_ABSOLUTE_PATH_RE, USER_PATH_RE):
+    for pattern in (ABSOLUTE_PATH_RE, WINDOWS_ABSOLUTE_PATH_RE, WINDOWS_UNC_PATH_RE, USER_PATH_RE):
         for match in pattern.finditer(command):
             start, end = match.start(1), match.end(1)
             if any(start < quoted_end and end > quoted_start for quoted_start, quoted_end in quoted_spans):
