@@ -163,6 +163,7 @@
     markConversationSeen,
     openConversation,
     refreshConversation,
+    removeConversationExternalPath,
     renameConversation,
     sendChatTurn,
     setConversationExternalPathMode,
@@ -4399,6 +4400,9 @@
                 )}
               onadd={(path) =>
                 addConversationExternalPath(activeConversation?.id ?? '', path)
+              }
+              onremove={(path) =>
+                removeConversationExternalPath(activeConversation?.id ?? '', path)
               }
             />
           {/if}

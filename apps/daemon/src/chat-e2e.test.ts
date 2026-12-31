@@ -315,6 +315,41 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
           { path: manualFile, mode: 'read' },
         ],
       )
+
+      const removed = await json(`/api/conversations/${first.conversation.id}/external-paths`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: manualFile }),
+      })
+      assert.equal(removed.status, 200, JSON.stringify(removed.body))
+      assert.equal((removed.body as { removed?: boolean }).removed, true)
+      assert.deepEqual(
+        (removed.body as { conversation: { externalPaths: unknown } }).conversation.externalPaths,
+        [{ path: externalFile, mode: 'write' }],
+      )
+
+      const removedAgain = await json(
+        `/api/conversations/${first.conversation.id}/external-paths`,
+        {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: manualFile }),
+        },
+      )
+      assert.equal(removedAgain.status, 200, JSON.stringify(removedAgain.body))
+      assert.equal((removedAgain.body as { removed?: boolean }).removed, false)
+
+      const afterRemove = await postJson(`/api/conversations/${first.conversation.id}/turns`, {
+        text: '继续检查',
+      })
+      assert.equal(afterRemove.status, 202, JSON.stringify(afterRemove.body))
+      const afterRemoveTurn = afterRemove.body as { runId: string }
+      await waitForTerminal(afterRemoveTurn.runId)
+      assert.deepEqual(
+        JSON.parse(backend.seenEnvs.at(-1)?.['AGENTDECK_EXTERNAL_PATH_POLICIES'] ?? '[]'),
+        [{ path: externalFile, mode: 'write' }],
+        '移除后的路径不能再进入后续运行环境',
+      )
     } finally {
       await cleanup(externalDir)
     }

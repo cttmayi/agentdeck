@@ -11,9 +11,12 @@
   export let paths: readonly ExternalPath[]
   export let onchange: (path: string, mode: 'read' | 'write') => Promise<void>
   export let onadd: (path: string) => Promise<boolean>
+  export let onremove: (path: string) => Promise<boolean>
   let open = true
   let modeBusy = ''
   let modeError = ''
+  let removeBusy = ''
+  let removeError = ''
   let addOpen = false
   let adding = false
   let draftPath = ''
@@ -101,7 +104,13 @@
   }
 
   async function change(path: string, mode: 'read' | 'write') {
-    if (modeBusy !== '' || paths.find((item) => item.path === path)?.mode === mode) return
+    if (
+      modeBusy !== '' ||
+      removeBusy !== '' ||
+      paths.find((item) => item.path === path)?.mode === mode
+    ) {
+      return
+    }
     modeBusy = path
     modeError = ''
     try {
@@ -110,6 +119,19 @@
       modeError = $t('files.externalPathError')
     } finally {
       modeBusy = ''
+    }
+  }
+
+  async function remove(path: string) {
+    if (modeBusy !== '' || removeBusy !== '') return
+    removeBusy = path
+    removeError = ''
+    try {
+      await onremove(path)
+    } catch {
+      removeError = $t('files.externalPathRemoveFailed')
+    } finally {
+      removeBusy = ''
     }
   }
 </script>
@@ -167,6 +189,9 @@
     {#if modeError !== ''}
       <p class="external-error" role="alert">{modeError}</p>
     {/if}
+    {#if removeError !== ''}
+      <p class="external-error" role="alert">{removeError}</p>
+    {/if}
     {#if paths.length > 0}
       <div class="external-list">
         {#each paths as item (item.path)}
@@ -181,7 +206,7 @@
                 type="button"
                 class:active={item.mode === 'read'}
                 aria-pressed={item.mode === 'read'}
-                disabled={modeBusy !== ''}
+                disabled={modeBusy !== '' || removeBusy !== ''}
                 data-external-mode="read"
                 onclick={() => void change(item.path, 'read')}
               >{$t('files.externalPathRead')}</button>
@@ -189,11 +214,20 @@
                 type="button"
                 class:active={item.mode === 'write'}
                 aria-pressed={item.mode === 'write'}
-                disabled={modeBusy !== ''}
+                disabled={modeBusy !== '' || removeBusy !== ''}
                 data-external-mode="write"
                 onclick={() => void change(item.path, 'write')}
               >{$t('files.externalPathWrite')}</button>
             </div>
+            <button
+              type="button"
+              class="external-remove"
+              disabled={modeBusy !== '' || removeBusy !== ''}
+              aria-label={$t('files.externalPathRemoveLabel', { path: item.path })}
+              title={$t('files.externalPathRemove')}
+              data-external-remove
+              onclick={() => void remove(item.path)}
+            >{$t('files.externalPathRemove')}</button>
           </div>
         {/each}
       </div>
@@ -294,6 +328,26 @@
 
   .view-switch {
     flex: 0 0 auto;
+  }
+
+  .external-remove {
+    flex: none;
+    padding: 0 var(--sp-1);
+    border: 0;
+    background: transparent;
+    color: var(--text-faint);
+    font: inherit;
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+  }
+
+  .external-remove:hover:not(:disabled) {
+    color: var(--bad);
+  }
+
+  .external-remove:disabled {
+    cursor: default;
+    opacity: 0.5;
   }
 
   .external-error,

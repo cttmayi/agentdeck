@@ -8859,7 +8859,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const externalPathsMatch = /^\/api\/conversations\/([^/]+)\/external-paths$/.exec(path)
     if (
       externalPathsMatch &&
-      (req.method === 'POST' || req.method === 'PATCH')
+      (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE')
     ) {
       const id = decodeURIComponent(externalPathsMatch[1]!) as ConversationId
       const conversation = await store.getConversation(id)
@@ -8915,6 +8915,31 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           return
         }
         sendJson(res, 201, { conversation: updated, added: true })
+        return
+      }
+
+      if (req.method === 'DELETE') {
+        const body = (await readJsonBody(req)) as { path?: unknown }
+        if (typeof body?.path !== 'string' || !isAbsolutePathInput(body.path)) {
+          sendJson(res, 400, { error: 'path 必须是绝对路径', code: 'external_path_invalid' })
+          return
+        }
+        const targetKey = externalPathKey(resolvePathInput(body.path))
+        const existing = conversation.externalPaths ?? []
+        const next = existing.filter((item) => externalPathKey(item.path) !== targetKey)
+        if (next.length === existing.length) {
+          sendJson(res, 200, { conversation, removed: false })
+          return
+        }
+        const updated = await store.updateConversation(id, {
+          externalPaths: next,
+          updatedAt: Date.now(),
+        })
+        if (!updated) {
+          sendJson(res, 404, { error: '对话不存在' })
+          return
+        }
+        sendJson(res, 200, { conversation: updated, removed: true })
         return
       }
 

@@ -53,6 +53,15 @@ export const filesText = {
     zh: '添加失败，请稍后再试。',
     en: 'Could not add the path. Try again.',
   },
+  'files.externalPathRemove': { zh: '移除', en: 'Remove' },
+  'files.externalPathRemoveLabel': {
+    zh: '移除 {path}',
+    en: 'Remove {path}',
+  },
+  'files.externalPathRemoveFailed': {
+    zh: '路径没有移除，请稍后再试。',
+    en: 'Could not remove the path. Try again.',
+  },
   'files.externalPathScanAdded': {
     zh: '已加入 {count} 个外部路径',
     en: 'Added {count} external path(s)',

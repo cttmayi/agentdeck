@@ -455,7 +455,7 @@
       .external-paths.collapsed .external-body { display: none; }
       .external-path {
         display: grid;
-        grid-template-columns: 24px minmax(0, 1fr) auto;
+        grid-template-columns: 24px minmax(0, 1fr) auto auto;
         gap: 8px;
         align-items: center;
         padding: 8px 10px;
@@ -473,6 +473,8 @@
       .permission-switch button:hover { color: var(--text); }
       .permission-switch button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
       .permission-switch button[data-mode="write"].active { background: var(--warn-soft); color: var(--warn); }
+      .external-path-remove { padding: 3px 4px; border: 0; background: transparent; color: var(--text-faint); font-size: 11px; cursor: pointer; }
+      .external-path-remove:hover { color: var(--bad); }
       .empty-paths { padding: 18px 12px; color: var(--text-faint); text-align: center; }
       dialog {
         width: min(720px, calc(100vw - 32px));
@@ -844,7 +846,20 @@
             permission.append(button)
           }
 
-          row.append(icon, copy, permission)
+          const remove = document.createElement('button')
+          remove.type = 'button'
+          remove.className = 'external-path-remove'
+          remove.textContent = '移除'
+          remove.setAttribute('aria-label', `移除 ${entry.path}`)
+          remove.addEventListener('click', () => {
+            const index = whitelist.findIndex((item) => item.path === entry.path)
+            if (index >= 0) whitelist.splice(index, 1)
+            renderPaths()
+            updateViewerPermission()
+            showToast(`${nameOf(entry.path)} 已移除`)
+          })
+
+          row.append(icon, copy, permission, remove)
           externalBody.append(row)
         }
         const readCount = whitelist.filter((entry) => entry.mode === 'read').length

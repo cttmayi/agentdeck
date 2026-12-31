@@ -732,6 +732,25 @@ export async function addConversationExternalPath(
   return out.added
 }
 
+export async function removeConversationExternalPath(
+  conversationId: string,
+  path: string,
+): Promise<boolean> {
+  const out = await api<{ conversation: Conversation; removed: boolean }>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/external-paths`,
+    { method: 'DELETE', body: JSON.stringify({ path }) },
+  )
+  chatDetail.update((detail) =>
+    detail?.conversation.id === conversationId
+      ? { ...detail, conversation: out.conversation }
+      : detail,
+  )
+  conversations.update((items) =>
+    items.map((item) => (item.id === conversationId ? { ...item, ...out.conversation } : item)),
+  )
+  return out.removed
+}
+
 /** 调整一个已被对话引用的工作区外路径权限；只有 daemon 已记录的路径可改。 */
 export async function setConversationExternalPathMode(
   conversationId: string,
