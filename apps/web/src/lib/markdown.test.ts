@@ -582,11 +582,19 @@ describe('★★ D465：路径带行号后缀时只打开文件本身', () => {
     assert.deepEqual(seen, ['a/b.md', 'a/b.md'])
   })
 
-  test('普通文字里的 `path:1`：链接只包住路径，行号留在外面（本来就不会进地址）', () => {
+  test('普通文字里的 `path:1` 不跳源码行，`path:2` 仍跳转', () => {
     const seen: string[] = []
-    const out = renderMarkdown('主技能：skills-draft/x/SKILL.md:1', opts(seen))
-    assert.deepEqual(seen, ['skills-draft/x/SKILL.md'])
-    assert.match(out, /<\/a>:1/)
+    const out = renderMarkdown(
+      '主技能：skills-draft/x/SKILL.md:1；另一处：skills-draft/x/SKILL.md:2',
+      opts(seen),
+    )
+    assert.deepEqual(seen, ['skills-draft/x/SKILL.md', 'skills-draft/x/SKILL.md'])
+    const links = [...out.matchAll(/<a[^>]*data-file-path="skills-draft\/x\/SKILL\.md"[^>]*>/g)].map(
+      (match) => match[0],
+    )
+    assert.equal(links.length, 2)
+    assert.doesNotMatch(links[0]!, /data-file-line=/)
+    assert.match(links[1]!, /data-file-line="2"/)
   })
 
   test('`path:1` 只去后缀，不再标记为第一行', () => {

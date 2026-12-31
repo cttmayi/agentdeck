@@ -644,13 +644,14 @@ function renderInline(text: string, options: MarkdownOptions): string {
        * ★ D467：普通文字里紧跟的 `:129` 也是行号（与行内代码那条同一套后缀规则）。
        * 它**不进链接文字**（链接照旧只包路径），只随 `data-file-line` 交给页面。
        */
-      const after = /^:(\d+)/.exec(work.slice(at + whole.length))
+      const suffix = /^:\d+(?::\d+)?/.exec(work.slice(at + whole.length))?.[0] ?? ''
+      const { line } = splitLineSuffix(`${whole}${suffix}`)
       return stash(
         fileLinkHtml(
           normalizeSeparators(whole),
           escapeHtml(whole),
           linkify,
-          after === null ? null : Number(after[1]),
+          line,
         ),
       )
     })
