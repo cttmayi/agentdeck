@@ -5,6 +5,7 @@ import {
   agentCatalogEntryState,
   catalogEntryState,
   compareVersions,
+  skillPackCatalogEntryState,
   type CatalogEntryState,
 } from './skill-catalog.ts'
 
@@ -205,5 +206,30 @@ describe('agentCatalogEntryState', () => {
     const s = agentCatalogEntryState({ name: '别的人' }, { name: '写作员' })
     assert.equal(s.action, 'install')
     assert.equal(s.needsOverwrite, false)
+  })
+})
+
+describe('skillPackCatalogEntryState', () => {
+  test('没有包成员 ⇒ 安装，并说明会一次写入全部成员', () => {
+    const state = skillPackCatalogEntryState(undefined, {
+      packId: 'superpowers',
+      name: 'Superpowers',
+    })
+    assert.equal(state.action, 'install')
+    assert.equal(state.needsOverwrite, false)
+    assert.match(hintOf(state), /一次写入它的全部技能/)
+  })
+
+  test('已有同 packId 的成员 ⇒ 已安装', () => {
+    const state = skillPackCatalogEntryState(
+      {
+        name: 'brainstorming',
+        skillPack: { id: 'superpowers', name: 'Superpowers' },
+      },
+      { packId: 'superpowers', name: 'Superpowers' },
+    )
+    assert.equal(state.action, 'installed')
+    assert.equal(state.disabled, true)
+    assert.equal(hintOf(state), '技能包「Superpowers」已安装。')
   })
 })

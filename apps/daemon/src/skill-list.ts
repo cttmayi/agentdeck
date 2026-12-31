@@ -82,7 +82,9 @@ const ManifestItem = z.object({
    * `agent.json.name` 与它对账，不一致**当场拒绝**（同一个"名字只算一处"的
    * 不变量，只是把"算"换成了"对账"）。
    */
-  kind: z.enum(['skill', 'agent']).optional(),
+  kind: z.enum(['skill', 'skill-pack', 'agent']).optional(),
+  /** 技能包的稳定机器 ID；发布者定义，用来把成员收成不可拆分的整体。 */
+  packId: z.string().min(1).optional(),
   /**
    * ★ v2：**实体目录**（本仓库内的相对路径，如 `skills/pptx`、`agents/写作员`）。
    *
@@ -126,14 +128,16 @@ export type SkillListSource =
   | { kind: 'url'; value: string }
   | { kind: 'path'; value: string }
 
-/** ★ v2：这条清单条目是什么。 */
-export type SkillListEntryKind = 'skill' | 'agent'
+/** 这条清单条目是什么。 */
+export type SkillListEntryKind = 'skill' | 'skill-pack' | 'agent'
 
 export interface SkillListEntry {
   /** 由取包规则算出（见文件头）；智能体条目 = 清单声明的 name（见 ManifestItem.kind）。 */
   name: string
   /** ★ v2：技能 / 智能体。界面据此分两段列出。 */
   kind: SkillListEntryKind
+  /** 技能包的稳定 ID；只有 kind=skill-pack 时有值。 */
+  packId: string | null
   summary: string
   /**
    * ★ v2：实体目录在清单里的写法（如 `skills/pptx`）。有它时界面"来源"列
@@ -303,7 +307,7 @@ function toEntry(
     const issues = parsed.error.issues.map((i) => `${i.path.map(String).join('.') || '(根)'}：${i.message}`)
     return { path: `#${index + 1}`, reason: `条目格式不对（${issues.join('；')}）` }
   }
-  const { name, url, path, entity, kind, summary, needs } = parsed.data
+  const { name, url, path, entity, kind, packId, summary, needs } = parsed.data
   const label = name
   const given = [url, path, entity].filter((v) => v !== undefined)
   if (given.length !== 1) {
@@ -341,12 +345,22 @@ function toEntry(
       if (trimmed === '' || trimmed.length > 100) {
         return { path: label, reason: `智能体名字不合法（非空且 ≤ 100 字符）：「${trimmed}」` }
       }
+    } else if (kind === 'skill-pack') {
+      if (packId === undefined) {
+        return { path: label, reason: '技能包必须声明 packId' }
+      }
+      assertValidSkillName(packId, `技能包 ID「${packId}」不合规。`)
+      entryName = name.trim()
+      if (entryName === '' || entryName.length > 100) {
+        return { path: label, reason: `技能包显示名不合法（非空且 ≤ 100 字符）：「${entryName}」` }
+      }
     } else {
       assertValidSkillName(entryName, `来源名是「${url ?? path ?? entity}」，收敛后是「${entryName}」。`)
     }
     return {
       name: entryName,
       kind: kind ?? 'skill',
+      packId: kind === 'skill-pack' ? packId! : null,
       summary: summary ?? '',
       entityPath,
       categories: categoriesOf(parsed.data),

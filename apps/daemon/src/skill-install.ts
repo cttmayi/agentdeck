@@ -1,88 +1,113 @@
 /**
  * 安装内核：**多条安装路径共用这一份**。
  *
- * ══════════════════════════════════════════════════════════════════
- * 为什么必须抽出来，而不是在各处各写一遍
- * ══════════════════════════════════════════════════════════════════
- *
- * "同名怎么办"是一条**安全规则**：同名一律拒绝写入，避免"下载顺手覆盖了
- * 你自己的东西"；要替换必须显式说。抽出来之前只有批量那个接口有这条规则，
- * 新加的"从路径安装"如果各写一份，两边迟早会不一致——而那种不一致的表现是
- * "从远端装会被拒、从 GitHub 装会静默覆盖"，属于最难发现的一类。
- *
- * ★ D280：它现在有**三条**调用路径（批量 payload / 从路径或 GitHub / 从 vendor 目录），
- *   而且第三条要在**启动对账**里被调用（随包那两份技能要自动装好）——所以它不能住在
- *   `server.ts`（那会让"启动"依赖"HTTP 服务模块"）。搬到这里之后，"装成什么"只有一处定义。
+ * 同名冲突、SKILL.md 校验、支持文件与可执行位的处理都只在这里。普通批量安装保持
+ * 原有的逐条结果；技能包走 `installSkillPackPayloads`，先整体校验，再开始写入。
  */
 import { extractSkillMeta } from '@agentdeck/agent-core'
 import type { Store } from '@agentdeck/domain'
 import { ulid, type Skill, type WorkspaceId } from '@agentdeck/protocol'
 import { resolvePayloadEntry } from '@agentdeck/skill-source'
 
+type InstallPayload = Partial<Skill> & { name?: string }
+
+interface InstallSkip {
+  name: string
+  reason: string
+  existingSource: string
+}
+
+interface PreparedSkill {
+  name: string
+  payload: InstallPayload
+  validated: ReturnType<typeof resolvePayloadEntry>
+  clash: Skill | undefined
+}
+
+function validatePayload(payload: InstallPayload): PreparedSkill | InstallSkip {
+  const name = typeof payload.name === 'string' ? payload.name : ''
+  if (name === '') {
+    return { name: '(空)', reason: 'name 是 skill 的权威标识，不能为空', existingSource: '' }
+  }
+  try {
+    return {
+      name,
+      payload,
+      validated: resolvePayloadEntry({
+        name,
+        body: typeof payload.body === 'string' ? payload.body : '',
+        files: payload.files ?? null,
+        executable: Array.isArray(payload.executable) ? payload.executable : null,
+        sourceRef: payload.sourceRef ?? `remote:${name}`,
+      }),
+      clash: undefined,
+    }
+  } catch (err) {
+    return {
+      name,
+      existingSource: '',
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+function makeSkill(input: {
+  prepared: PreparedSkill
+  workspaceId: WorkspaceId
+  now: number
+  skillPack: Skill['skillPack']
+}): Skill {
+  const { prepared, workspaceId, now, skillPack } = input
+  const { name, payload, validated, clash } = prepared
+  return {
+    id: (clash?.id ?? payload.id ?? (ulid() as Skill['id'])) as Skill['id'],
+    workspaceId,
+    name,
+    ...(skillPack ? { skillPack } : {}),
+    description: payload.description ?? extractSkillMeta(validated.body).description ?? null,
+    body: validated.body,
+    ...(Object.keys(validated.files).length > 0 ? { files: validated.files } : {}),
+    ...(validated.executable && validated.executable.length > 0
+      ? { executable: validated.executable }
+      : {}),
+    verdictSchemaVersion: 1,
+    source: payload.source === 'local' ? 'local' : 'remote',
+    sourceRef: payload.sourceRef ?? null,
+    version: payload.version ?? null,
+    createdAt: clash?.createdAt ?? now,
+    updatedAt: now,
+  }
+}
+
 /**
- * 把一批候选写进技能库：**校验 → 同名判 → 落库**。
+ * 把一批候选写进技能库：校验 → 同名判 → 落库。
  *
- * 入参里的 `payload` 是"还没校验过的形状"（可能来自 HTTP 请求体、可能来自本地目录扫描），
- * 所以函数内部一律当成运行时的任意 JSON 处理。
+ * 普通批量接口保留“能装几条就装几条”的原有行为；技能包使用下面的整体安装内核。
  */
 export async function installSkillPayloads(input: {
   store: Store
   workspaceId: WorkspaceId
-  payloads: Array<Partial<Skill> & { name?: string }>
+  payloads: InstallPayload[]
   overwrite: boolean
   now: number
-}): Promise<{
-  installed: Skill[]
-  skipped: Array<{ name: string; reason: string; existingSource: string }>
-}> {
-  const { store, workspaceId, payloads, overwrite, now } = input
+  preserveSkillPack?: boolean
+}): Promise<{ installed: Skill[]; skipped: InstallSkip[] }> {
+  const { store, workspaceId, payloads, overwrite, now, preserveSkillPack = false } = input
   const existing = await store.listSkills(workspaceId)
-  const byName = new Map(existing.map((s) => [s.name, s]))
+  const byName = new Map(existing.map((skill) => [skill.name, skill]))
   const installed: Skill[] = []
-  const skipped: Array<{ name: string; reason: string; existingSource: string }> = []
+  const skipped: InstallSkip[] = []
 
   for (const payload of payloads) {
-    const name = typeof payload.name === 'string' ? payload.name : ''
-    if (name === '') {
-      skipped.push({ name: '(空)', reason: 'name 是 skill 的权威标识，不能为空', existingSource: '' })
+    const checked = validatePayload(payload)
+    if (!('payload' in checked)) {
+      skipped.push(checked)
       continue
     }
-
-    // ══════════════════════════════════════════════════════════════════
-    // ★ 在这里过一遍"这确实是一个技能"——两个接口**同一关**
-    // ══════════════════════════════════════════════════════════════════
-    //
-    // 这条校验原来只在"从路径/GitHub 安装"那条路上（`resolvePayloadEntry`），
-    // 而批量接口（设置抽屉里那个「安装」）**直接收下**：一个 `body: ''` 的条目
-    // 会被原样写进库——装进去的技能永远不会生效，而界面显示"已安装"。
-    //
-    // 抽到内核里做，是因为"从哪装"不该改变"装成什么"：批量那条路同样要满足
-    // 「有 SKILL.md 的内容」「限额之内」。README 上那句"两条路都要过同一关"
-    // 在此之前**只对其中一条成立**。
-    let validated
-    try {
-      validated = resolvePayloadEntry({
-        name,
-        body: typeof payload.body === 'string' ? payload.body : '',
-        files: payload.files ?? null,
-        // ★ 来源（本地目录）已经 stat 出来的可执行位要让"这确实是脚本"这条信息
-        //   跟着落库；不给时 `resolvePayloadEntry` 按扩展名兜底。
-        executable: Array.isArray(payload.executable) ? payload.executable : null,
-        sourceRef: payload.sourceRef ?? `remote:${name}`,
-      })
-    } catch (err) {
-      skipped.push({
-        name,
-        existingSource: '',
-        reason: err instanceof Error ? err.message : String(err),
-      })
-      continue
-    }
-
-    const clash = byName.get(name)
+    const clash = byName.get(checked.name)
     if (clash && !overwrite) {
       skipped.push({
-        name,
+        name: checked.name,
         existingSource: clash.source,
         reason:
           `已有同名 skill（来源：${clash.source}）。` +
@@ -91,48 +116,87 @@ export async function installSkillPayloads(input: {
       })
       continue
     }
-
-    const skill: Skill = {
-      // 同名替换时**复用原 id**：否则会留下一条永远没人引用的孤儿记录
-      id: (clash?.id ?? payload.id ?? (ulid() as Skill['id'])) as Skill['id'],
+    checked.clash = clash
+    const skill = makeSkill({
+      prepared: checked,
       workspaceId,
-      name,
-      // ★ payload 给了就用 payload 的；没有就从 SKILL.md frontmatter 解析
-      //   （作者写的那句用途说明）。都没有才是真的"没有说明"。
-      description: payload.description ?? extractSkillMeta(validated.body).description ?? null,
-      // 用**校验过的**正文与支持文件，而不是原始入参：规范化（比如 frontmatter
-      // 里的 name 与 name 对齐）在 `resolvePayloadEntry` 那边已经做过了
-      body: validated.body,
-      // 支持文件要落库，否则"装进来了但注入时只有 SKILL.md"——
-      // 那种技能是坏的，而且坏得很安静
-      ...(Object.keys(validated.files).length > 0 ? { files: validated.files } : {}),
-      // ★ 可执行位名单（见 `Skill.executable`）：装进来时从源文件 stat 到的 +
-      //   扩展名兜底。少了它，作者 `chmod +x` 过的脚本注入后变回 644。
-      ...(validated.executable && validated.executable.length > 0
-        ? { executable: validated.executable }
-        : {}),
-      verdictSchemaVersion: 1,
-      // ⚠️ 这里原来写 `allowedActions`（默认 `['comment.create']`）。D40 收口之后
-      //    **skill 没有这个字段了**——动作权限一度搬到智能体组，2026-11（D123）又
-      //    随整个动作能力退场消失；安装 skill 从头到尾不收、也不写动作配置。
-      //    老客户端在 source/payload 或批量条目里传了它会被忽略（不是"装错了"，
-      //    只是那一项不再属于 skill）；写回它反而会让实体多出一个协议里没有的键。
-      // ★ 缺省是 `remote`：批量这条路本来就是"页面从远端目录下载好交过来"。
-      //   把默认值反过来会让"下载来的"默认冒充"使用者自有的"，而 FR-AGENT-10
-      //   正是靠这个字段判断"本地内容会不会因远端变化而改变"。
-      //   显式声明 `local` 的调用方（从本地路径/GitHub 装的）不受影响。
-      source: payload.source === 'local' ? 'local' : 'remote',
-      sourceRef: payload.sourceRef ?? null,
-      // 版本如实落库：界面靠它判断"已安装 / 可更新"
-      version: payload.version ?? null,
-      createdAt: clash?.createdAt ?? now,
-      updatedAt: now,
-    }
+      now,
+      skillPack: preserveSkillPack ? checked.clash?.skillPack : undefined,
+    })
     await store.insertSkill(skill)
-    byName.set(name, skill)
+    byName.set(skill.name, skill)
     installed.push(skill)
   }
 
   return { installed, skipped }
 }
 
+/**
+ * 整体安装一个技能包。全部成员先校验、查重、查冲突；任一项失败都返回零安装。
+ * 写入阶段若存储抛错，回滚本次已经写入的成员，尽量不留下半包。
+ */
+export async function installSkillPackPayloads(input: {
+  store: Store
+  workspaceId: WorkspaceId
+  payloads: InstallPayload[]
+  pack: { id: string; name: string }
+  overwrite: boolean
+  now: number
+}): Promise<{ installed: Skill[]; skipped: InstallSkip[] }> {
+  const { store, workspaceId, payloads, pack, overwrite, now } = input
+  const existing = await store.listSkills(workspaceId)
+  const byName = new Map(existing.map((skill) => [skill.name, skill]))
+  const prepared: PreparedSkill[] = []
+  const skipped: InstallSkip[] = []
+  const incomingNames = new Set<string>()
+
+  for (const payload of payloads) {
+    const checked = validatePayload(payload)
+    if (!('payload' in checked)) {
+      skipped.push(checked)
+      continue
+    }
+    if (incomingNames.has(checked.name)) {
+      skipped.push({
+        name: checked.name,
+        existingSource: '',
+        reason: `技能包「${pack.name}」里出现了重复的 Skill 名「${checked.name}」。`,
+      })
+      continue
+    }
+    incomingNames.add(checked.name)
+    const clash = byName.get(checked.name)
+    if (clash && !overwrite) {
+      skipped.push({
+        name: checked.name,
+        existingSource: clash.source,
+        reason: `已有同名 skill（来源：${clash.source}）。为了避免半包覆盖，整个技能包都没有安装。`,
+      })
+      continue
+    }
+    checked.clash = clash
+    prepared.push(checked)
+  }
+
+  if (skipped.length > 0) return { installed: [], skipped }
+
+  const installed: Skill[] = []
+  try {
+    for (const member of prepared) {
+      const skill = makeSkill({ prepared: member, workspaceId, now, skillPack: pack })
+      await store.insertSkill(skill)
+      installed.push(skill)
+    }
+  } catch (err) {
+    for (const skill of installed.reverse()) {
+      const previous = byName.get(skill.name)
+      if (previous && previous.id === skill.id) {
+        await store.insertSkill(previous).catch(() => {})
+      } else {
+        await store.deleteSkill(skill.id).catch(() => {})
+      }
+    }
+    throw err
+  }
+  return { installed, skipped: [] }
+}

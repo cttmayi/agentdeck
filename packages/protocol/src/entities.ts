@@ -367,6 +367,13 @@ export const Skill = z.object({
   name: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, '技能名必须是 kebab-case（与目录名一致）'),
+  /** 来源定义的技能包身份；普通独立技能没有这个字段。 */
+  skillPack: z
+    .object({
+      id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, '技能包 ID 必须是 kebab-case'),
+      name: z.string().min(1).max(100),
+    })
+    .optional(),
   description: z.string().max(2000).nullable(),
   /** SKILL.md 的正文（人可读的审核标准）。 */
   body: z.string(),

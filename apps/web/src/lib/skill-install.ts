@@ -70,9 +70,9 @@ export class InstallError extends Error {
   }
 }
 
-async function post(body: unknown): Promise<InstallResult> {
+async function post(body: unknown, endpoint = '/api/skills/install'): Promise<InstallResult> {
   try {
-    return await api<InstallResult>('/api/skills/install', {
+    return await api<InstallResult>(endpoint, {
       method: 'POST',
       body: JSON.stringify(body),
     })
@@ -117,6 +117,28 @@ export function installFromPathOrUrl(input: {
     ...(input.name ? { name: input.name } : {}),
     ...(input.overwrite ? { overwrite: true } : {}),
   })
+}
+
+/** 安装来源定义的技能包；daemon 会先校验全部成员，再作为一个整体写入。 */
+export function installSkillPackFromPathOrUrl(input: {
+  packId: string
+  name: string
+  kind: 'path' | 'url'
+  value: string
+  overwrite?: boolean
+}): Promise<InstallResult> {
+  return post(
+    {
+      packId: input.packId,
+      name: input.name,
+      source:
+        input.kind === 'path'
+          ? { kind: 'path', path: input.value }
+          : { kind: 'url', url: input.value },
+      ...(input.overwrite ? { overwrite: true } : {}),
+    },
+    '/api/skill-packs/install',
+  )
 }
 
 /** 把远端目录里的一个条目交给 daemon 装。 */

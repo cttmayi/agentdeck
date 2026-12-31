@@ -39,7 +39,7 @@ import {
   isExecuteRunForIssue,
   type Store,
 } from '@agentdeck/domain'
-import { installSkillPayloads } from './skill-install.ts'
+import { installSkillPackPayloads, installSkillPayloads } from './skill-install.ts'
 import { runChatCommand, type ChatCommandShell } from './chat-command.ts'
 import {
   canUpdateSkill,
@@ -413,10 +413,12 @@ import {
   describeSource,
   resolveLocalPath,
   resolvePayloadEntry,
+  resolveSkillPackSource,
   resolveSkillSource,
   assertValidSkillName,
   type GitExec,
   type ResolvedSkillSource,
+  type SkillPackSourceSpec,
   type SkillSourceSpec,
 } from '@agentdeck/skill-source'
 
@@ -7823,6 +7825,97 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       //   那一段（同样不能等缓存自然过期）。
       localSkillScanCache = null
       sendJson(res, 200, { removed, name: skill.name })
+      return
+    }
+
+    if (req.method === 'POST' && path === '/api/skill-packs/install') {
+      const raw = (await readJsonBody(req)) as Record<string, unknown>
+      const source = parseInstallSource(raw['source'])
+      if (!source.ok) {
+        sendJson(res, 400, { error: source.error })
+        return
+      }
+      if (source.spec.kind === 'payload') {
+        sendJson(res, 400, { error: '技能包必须从 GitHub 或本机目录安装' })
+        return
+      }
+
+      const packId = typeof raw['packId'] === 'string' ? raw['packId'].trim() : ''
+      const packName = typeof raw['name'] === 'string' ? raw['name'].trim() : packId
+      if (packId === '' || packName === '' || packName.length > 100) {
+        sendJson(res, 400, { error: '技能包需要 packId，以及非空且不超过 100 字符的 name' })
+        return
+      }
+      try {
+        assertValidSkillName(packId, `技能包 ID「${packId}」不合规。`)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+        return
+      }
+
+      try {
+        const workspace = await store.getWorkspace(workspaceId)
+        const resolved = await resolveSkillPackSource(source.spec as SkillPackSourceSpec, {
+          ...(options.gitExec ? { gitExec: options.gitExec } : {}),
+          githubToken: options.githubToken ?? process.env['AGENTDECK_GITHUB_TOKEN'] ?? null,
+          ...(workspace?.githubProxy ? { githubProxy: workspace.githubProxy } : {}),
+        })
+        const outcome = await installSkillPackPayloads({
+          store,
+          workspaceId,
+          payloads: resolved.skills.map((skill) => ({
+            name: skill.name,
+            description: extractSkillMeta(skill.body).description ?? null,
+            body: skill.body,
+            files: skill.files,
+            ...(skill.executable && skill.executable.length > 0
+              ? { executable: skill.executable }
+              : {}),
+            source: 'local',
+            sourceRef: skill.sourceRef,
+            version: null,
+          })),
+          pack: { id: packId, name: packName },
+          overwrite: raw['overwrite'] === true,
+          now: Date.now(),
+        })
+
+        if (outcome.installed.length === 0 && outcome.skipped.length > 0) {
+          sendJson(res, 409, {
+            error: outcome.skipped.map((item) => `${item.name}：${item.reason}`).join('；'),
+            code: 'skill_pack_conflict',
+            installed: [],
+            skipped: outcome.skipped,
+          })
+          return
+        }
+
+        localSkillScanCache = null
+        sendJson(res, 201, {
+          ...outcome,
+          resolvedFrom: resolved.resolvedFrom,
+          source: 'local',
+          sourceRef: resolved.sourceRef,
+          included: resolved.skills.flatMap((skill) =>
+            skill.included.map((file) => ({
+              path: `${skill.name}/${file.path}`,
+              bytes: file.bytes,
+            })),
+          ),
+          ignored: resolved.ignored,
+        })
+      } catch (err) {
+        if (err instanceof SkillSourceError) {
+          sendJson(res, 400, {
+            error: err.message,
+            code: err.code,
+            detail: err.detail,
+            source: describeSource(source.spec),
+          })
+          return
+        }
+        throw err
+      }
       return
     }
 

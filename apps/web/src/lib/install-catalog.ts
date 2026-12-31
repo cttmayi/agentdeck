@@ -7,6 +7,8 @@ export type InstallCatalogFilter = 'all' | InstallCatalogSource
 export interface InstallSkillCatalogItem {
   key: string
   source: InstallCatalogSource
+  kind: 'skill' | 'skill-pack'
+  packId: string | null
   name: string
   summary: string
   needs: string | null
@@ -42,10 +44,12 @@ export function buildInstallSkillCatalog(
   remoteUrl: string,
 ): InstallSkillCatalogItem[] {
   const local = localEntries
-    .filter((entry) => entry.kind === 'skill')
+    .filter((entry) => entry.kind === 'skill' || entry.kind === 'skill-pack')
     .map((entry): InstallSkillCatalogItem => ({
       key: `local:${entry.name}:${entry.source.kind}:${entry.source.value}`,
       source: 'local',
+      kind: entry.kind === 'skill-pack' ? 'skill-pack' : 'skill',
+      packId: entry.packId ?? null,
       name: entry.name,
       summary: entry.summary,
       needs: entry.needs,
@@ -59,6 +63,8 @@ export function buildInstallSkillCatalog(
   const remote = remoteEntries.map((entry): InstallSkillCatalogItem => ({
     key: `remote:${entry.name}`,
     source: 'remote',
+    kind: 'skill',
+    packId: null,
     name: entry.name,
     summary: entry.description ?? '',
     needs: null,

@@ -301,3 +301,33 @@ export function agentCatalogEntryState(
     needsOverwrite: false,
   })
 }
+
+export interface LocalSkillPackLike {
+  name: string
+  skillPack?: { id: string; name: string }
+}
+
+/** 技能包在安装清单里只有“安装 / 已安装”两态；任一成员在库里就视为整包已装。 */
+export function skillPackCatalogEntryState(
+  local: LocalSkillPackLike | undefined,
+  entry: { packId: string; name: string },
+): CatalogEntryState {
+  if (!local || local.skillPack?.id !== entry.packId) {
+    return makeState({
+      action: 'install',
+      labelId: 'install.actionInstall',
+      hintId: 'install.skillPackNotInstalledHint',
+      hintParams: { name: entry.name },
+      disabled: false,
+      needsOverwrite: false,
+    })
+  }
+  return makeState({
+    action: 'installed',
+    labelId: 'install.actionInstalled',
+    hintId: 'install.skillPackInstalledHint',
+    hintParams: { name: entry.name },
+    disabled: true,
+    needsOverwrite: false,
+  })
+}

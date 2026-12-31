@@ -1449,6 +1449,154 @@ export async function resolveLocalTree(inputPath: string, sourceRef: string | nu
 }
 
 // ─────────────────────────────────────────────────────────────
+// 技能包：发布者定义的原子 Skill 集合
+// ─────────────────────────────────────────────────────────────
+
+export interface ResolvedSkillPackSource {
+  /** 包根来源标识。每个成员还会在这个值后追加自己的目录名。 */
+  sourceRef: string
+  /** 人可读的包根位置。 */
+  resolvedFrom: string
+  /** 包内全部成员；空数组会直接报错，不产出半包。 */
+  skills: ResolvedSkillSource[]
+  /** 包里明确没有作为 Skill 收进来的项。 */
+  ignored: Array<{ path: string; reason: string }>
+}
+
+export type SkillPackSourceSpec =
+  | Extract<SkillSourceSpec, { kind: 'path' }>
+  | Extract<SkillSourceSpec, { kind: 'url' }>
+
+/**
+ * 从本地目录解析一个技能包：包根本身不是 Skill，直属一级目录才是成员。
+ *
+ * 只收带 SKILL.md 的直属目录；其他文件或目录记录为 ignored。任一成员自身不合法时
+ * 整包失败——不在解析阶段留下“看起来可以装”的半包。
+ */
+export async function resolveLocalSkillPack(
+  inputPath: string,
+  sourceRef: string | null = null,
+): Promise<ResolvedSkillPackSource> {
+  const expanded = expandHome(inputPath)
+  if (!isAbsolute(expanded)) {
+    throw new SkillSourceError(
+      'bad_input',
+      `路径必须是绝对路径：${inputPath}`,
+      '相对路径取决于 daemon 是从哪个目录启动的，同一个路径可能指向完全不同的地方。',
+    )
+  }
+  let info
+  try {
+    info = await stat(expanded)
+  } catch {
+    throw new SkillSourceError('not_found', `路径不存在：${expanded}`)
+  }
+  if (!info.isDirectory()) {
+    throw new SkillSourceError('not_a_directory', `技能包必须是一个目录：${expanded}`)
+  }
+  return collectSkillPack(expanded, sourceRef?.trim() || `path:${expanded}`, expanded)
+}
+
+/** 从 GitHub 目录解析一个技能包；边界、限额与 git 取包规则和单 Skill 完全一致。 */
+export async function resolveGithubSkillPack(
+  url: string,
+  deps: ResolveDeps = {},
+): Promise<ResolvedSkillPackSource> {
+  const target = parseGithubUrl(url)
+  if (target.file !== null) {
+    throw new SkillSourceError(
+      'unsupported_url',
+      `这个链接指向的是一个文件，不是技能包目录：${url}`,
+      '技能包链接应指向包含多个技能目录的父目录。',
+    )
+  }
+  const checkedOut = await gitCheckoutTree(target, deps)
+  try {
+    const sourceRef =
+      `github:${target.owner}/${target.repo}@${target.ref ?? 'default'}` +
+      `${target.dir ? `:${target.dir}` : ''}`
+    const resolvedFrom =
+      `${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}` +
+      `${target.dir ? `:${target.dir}` : ':（仓库根）'}`
+    return await collectSkillPack(checkedOut.dir, sourceRef, resolvedFrom)
+  } finally {
+    await checkedOut.cleanup()
+  }
+}
+
+/** 解析界面/清单传来的技能包来源。payload 不是目录来源，因此不属于技能包契约。 */
+export async function resolveSkillPackSource(
+  spec: SkillPackSourceSpec,
+  deps: ResolveDeps = {},
+): Promise<ResolvedSkillPackSource> {
+  return spec.kind === 'path'
+    ? resolveLocalSkillPack(spec.path, spec.sourceRef ?? null)
+    : resolveGithubSkillPack(spec.url, deps)
+}
+
+async function collectSkillPack(
+  root: string,
+  sourceRef: string,
+  resolvedFrom: string,
+): Promise<ResolvedSkillPackSource> {
+  let entries
+  try {
+    entries = await readdir(root, { withFileTypes: true })
+  } catch (err) {
+    throw new SkillSourceError(
+      'not_a_directory',
+      `技能包目录读不了：${resolvedFrom}`,
+      err instanceof Error ? err.message : String(err),
+    )
+  }
+
+  const skills: ResolvedSkillSource[] = []
+  const ignored: Array<{ path: string; reason: string }> = []
+  const names = new Set<string>()
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (entry.isSymbolicLink()) {
+      ignored.push({ path: entry.name, reason: '符号链接，未跟随' })
+      continue
+    }
+    if (!entry.isDirectory()) continue
+    const dir = join(root, entry.name)
+    try {
+      const skillMd = await stat(join(dir, 'SKILL.md'))
+      if (!skillMd.isFile()) {
+        ignored.push({ path: `${entry.name}/`, reason: 'SKILL.md 不是普通文件' })
+        continue
+      }
+    } catch {
+      ignored.push({ path: `${entry.name}/`, reason: '目录内没有 SKILL.md，未作为技能安装' })
+      continue
+    }
+
+    const skill = await resolveLocalPath(dir, { sourceRef: `${sourceRef}/${entry.name}` })
+    if (names.has(skill.name)) {
+      throw new SkillSourceError(
+        'bad_input',
+        `技能包内有两个同名技能「${skill.name}」：${resolvedFrom}`,
+        '每个成员的目录名与 SKILL.md name 必须让安装后的 Skill 名唯一。',
+      )
+    }
+    names.add(skill.name)
+    skills.push(skill)
+    for (const item of skill.ignored) {
+      ignored.push({ path: `${entry.name}/${item.path}`, reason: item.reason })
+    }
+  }
+
+  if (skills.length === 0) {
+    throw new SkillSourceError(
+      'missing_skill_md',
+      `这里没有直属技能目录：${resolvedFrom}`,
+      '技能包目录的一级子目录里应当有 SKILL.md。',
+    )
+  }
+  return { sourceRef, resolvedFrom, skills, ignored }
+}
+
+// ─────────────────────────────────────────────────────────────
 // 来源③：远端目录交过来的条目
 // ─────────────────────────────────────────────────────────────
 

@@ -32,7 +32,7 @@ export interface SkillListSource {
  * 两种装法不同（`POST /api/skills/install` vs `POST /api/agents/install`），
  * 界面按它分两段列出、点安装时各走各的接口。
  */
-export type SkillListEntryKind = 'skill' | 'agent'
+export type SkillListEntryKind = 'skill' | 'skill-pack' | 'agent'
 
 /**
  * 一条清单条目。
@@ -51,6 +51,8 @@ export interface SkillListEntry {
    */
   name: string
   kind: SkillListEntryKind
+  /** 技能包的稳定 ID；只有 kind=skill-pack 时有值。 */
+  packId?: string | null
   summary: string
   /**
    * ★ v2：实体目录在清单里的写法（如 `skills/meeting-notes`）；url/path 条目为 null。

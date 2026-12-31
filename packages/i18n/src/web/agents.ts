@@ -213,6 +213,10 @@ export const agentsText = {
   // `noAutoReview`、`workDirLabel`（默认工作目录）、`workDirPlaceholder` 随设置
   // 一起删了——审核走智能体组；工作目录是任务级的。协议字段原样保留。
   'agents.attachedSkillsLabel': { zh: '挂载的技能', en: 'Attached skills' },
+  'agents.skillPackOption': {
+    zh: '{name} · {count} 个技能',
+    en: '{name} · {count} skills',
+  },
   'agents.runtimeCurrent': { zh: '{key}（当前）', en: '{key} (current)' },
 
   // ── Agents.svelte：清单 ──

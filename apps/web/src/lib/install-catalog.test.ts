@@ -65,3 +65,20 @@ test('merges agent catalogs and filters each source independently', () => {
   )
   assert.equal(filterInstallCatalog(merged, 'all').length, 2)
 })
+
+test('技能包进入技能安装目录并保留包身份', () => {
+  const catalog = buildInstallSkillCatalog(
+    [
+      localEntry({
+        name: 'Superpowers',
+        kind: 'skill-pack',
+        packId: 'superpowers',
+      }),
+    ],
+    [],
+    'http://127.0.0.1:4518',
+  )
+  assert.equal(catalog[0]?.kind, 'skill-pack')
+  assert.equal(catalog[0]?.packId, 'superpowers')
+  assert.equal(catalog[0]?.name, 'Superpowers')
+})

@@ -31,6 +31,11 @@ skill 是**给执行者干活时参考的资料/方法包**。它**不是**判�
 所以：**skill 挂给执行者**（`Agent.skillIds`），**判断依据与权限配给审核者**。skill 对审核者
 只是可选的参考/支持文件。
 
+**技能包**是来源发布者定义的 Skill 集合，不是平台按分类临时拼出来的分组。包根的一级直属
+目录里，每个含 `SKILL.md` 的目录都是一个成员；安装时整包校验、整包写入，任一成员校验失败
+或同名冲突都会得到零写入。智能体配置页把已安装的技能包显示成一个选项，勾选或取消会同时
+加入或移除全部成员；运行时仍按普通 Skill 逐条注入，不生成一份合并后的巨型 `SKILL.md`。
+
 ---
 
 ## 1. 一个 skill 由什么构成
@@ -48,6 +53,7 @@ my-skill/
 | `description` | 一句话用途（可空）。会被补进注入文件的 frontmatter `description`——CLI 的清单里它**是唯一的用途信号**，缺了技能基本不会被主动选用 |
 | `body` | `SKILL.md` 正文 |
 | `files` | 支持文件：相对路径 → 文本内容（可选） |
+| `skillPack` | 来源定义的技能包身份 `{ id, name }`（可选）；普通独立技能没有这个字段 |
 | `source` / `sourceRef` | 从哪儿来的（见 §4 的形状表） |
 | `version` | 远端目录给的那个版本，没有就是 `null` |
 | `verdictSchemaVersion` | **引用**平台内置的判决 schema 版本（`VERDICT_SCHEMA_VERSION`），不是自定义 schema——skill 不定义判决长什么样 |
@@ -152,7 +158,8 @@ my-skill/
 | **另一实例的远端目录** | `source.kind = 'payload'`（页面从 AgentDeck 的 `remote` 频道取好交过来） | `remote:<技能名>` | 页面 → daemon 再校验路径、文件数、大小与结构 |
 | **本地技能目录**（§6） | 装的时候走的也是**本机目录**那条路（`source.kind = 'path'` + 一个来源标记），只是由技能页下方「本机目录里的技能」那一段**扫到后逐条装/由智能体勾选收编** | `localdir:<绝对路径>` | daemon 直接读盘 |
 
-界面上的独立「安装」页先按种类分为**技能 / 智能体**，每个种类只保留两个入口：
+界面上的独立「安装」页先按种类分为**技能 / 智能体**；技能目录里的条目再区分
+**技能 / 技能包**，智能体目录标为**智能体**。每个种类只保留两个入口：
 
 1. **从目录安装** = 本地清单与远端目录放在同一张表里。来源筛选可切换全部 / 本地清单 /
    远端目录；同名条目按来源分别保留，不静默合并。远端连接失败时只显示简短错误与重试，
@@ -162,7 +169,9 @@ my-skill/
 
 技能页列表下方另有「本机目录里的技能」（扫别的 AI 工具的技能目录，逐条装/收编，见 §6）。
 「本地清单」本身是一份仓库数据（`data/catalog/skills.json`），每条写一个**安装方法**
-（GitHub 链接或本地路径）。类别标签仍显示在名称下方，但不再按类别分组或折叠。每条可带
+（GitHub 链接或本地路径）。默认清单收敛为 2 个技能包（`Superpowers`、`pstack`）和
+8 个独立技能（`research`、`grilling`、`xlsx`、`docx`、`pdf`、`pptx`、`eli5`、
+`asd-ste100-skill`）。类别标签仍显示在名称下方，但不再按类别分组或折叠。每条可带
 一个 `category`——它是**机器值**（英文 id，如 `software` / `docs`），显示名在词表里
 （`skills.cat*`，D39：机器值一个字都不翻）。没写 `category` 的条目归入 `other`。
    - ⚠️ **合集类仓库（redis / vercel-labs / MiniMax / getsentry 之类）要指到具体子目录**：
@@ -173,9 +182,9 @@ my-skill/
 > 不用登录**——把一批安装方法固化成一份可点列表（`GET /api/skills/install-list`）。
 > 清单可用 `--skills-catalog <路径>` 换一份（清单**本身**坏掉时接口明确报错，不给空表；
 > 单条坏掉只进 `skipped` 并列出原因）。
-> ⚠️ 它**不声明技能名**——名字由取包规则从 URL / 目录算出（与真正装的时候逐字相同），
-> 清单声明的名字一旦与重算的不一致，界面会拿错名字去比"装没装过"，把已装的显示成「安装」。
-> （清单里那句中文标题叫 `title`，只是措辞，不是技能名。）
+> 普通技能条目的 `name` 是显示标题；真正落库的技能名由取包规则从 URL / 目录算出，和安装时
+> 使用同一套规则。技能包条目的 `name` 是显示名，`packId` 是稳定身份，成员安装后都保留这个
+> 身份，供智能体选择器把成员重新聚合为一个不可拆分的选项。
 > ⚠️ 经 url 安装会把那个仓库的**整棵树**拉下来（清单不带 `exclude` 修剪语义——那是推荐
 > 清单才有的），只在限额内。它与推荐清单（`tools/skill-catalog-sync/recommended-skills.json`）
 > 是**两份各自独立的文件**，不承诺同步。
@@ -445,8 +454,8 @@ fireworks-tech-graph：234 个文本文件、2.4 MB 文本），旧上限（64 �
 | 注入（写文件、归属清单、冲突、清理） | `packages/agent-core/src/skill-injection.ts` |
 | frontmatter 归一化 | 同上（`normalizeSkillFrontmatter`） |
 | 工作目录怎么算出来的 | `apps/daemon/src/workdir.ts`（`defaultWorkRoot`、`resolveWorkDir`） |
-| 接口 | `apps/daemon/src/server.ts`：`GET/POST /api/skills`、`POST /api/skills/install`、`DELETE /api/skills/:id`、`GET /api/skills/local-dirs`（只读发现）、`GET /api/skills/install-list` |
+| 接口 | `apps/daemon/src/server.ts`：`GET/POST /api/skills`、`POST /api/skills/install`、`POST /api/skill-packs/install`、`DELETE /api/skills/:id`、`GET /api/skills/local-dirs`（只读发现）、`GET /api/skills/install-list` |
 | 落在磁盘上的布局 | `packages/store-file/src/file-store.ts`（文件头有完整目录树） |
 | 技能内容落盘 / 回读 / 删目录 | `packages/store-file/src/skill-files.ts`（`<skillsRoot>/<名字>/`）；`FileStore.open` 里的 `#migrateSkillsToDisk` 负责老记录一次性迁移 |
 | 运行时怎么投递技能 | `packages/agent-core/src/runtime-table.ts`（每个 runtime 的 `skills` 字段） |
-| 测试 | `packages/skill-source/src/skill-source.test.ts`、`packages/store-file/src/file-store.test.ts`（落盘/回读/卸载/迁移，含老 `localdir:` 记录迁移落盘）、`apps/daemon/src/skills-install.test.ts`（装进来的文件真落在 skillsRoot 下、磁盘为准、`path` 来源带 `sourceRef`）、`apps/daemon/src/local-skill-dirs.test.ts`（扫描）、`apps/daemon/src/skills-local-dirs-api.test.ts`（扫描 → 安装 → 落盘 → 挂给智能体；同名合并取最近改过的、藏起来就不列、装完不再列）、`apps/daemon/src/skill-list.test.ts`、`apps/daemon/src/skills-install-list-api.test.ts`、`packages/agent-core/src/skill-injection.test.ts`（空正文守卫） |
+| 测试 | `packages/skill-source/src/skill-source.test.ts`、`packages/store-file/src/file-store.test.ts`（落盘/回读/卸载/迁移，含老 `localdir:` 记录迁移落盘）、`apps/daemon/src/skills-install.test.ts`（装进来的文件真落在 skillsRoot 下、磁盘为准、`path` 来源带 `sourceRef`）、`apps/daemon/src/skill-pack-install.test.ts`（整包写入与冲突零写入）、`apps/daemon/src/local-skill-dirs.test.ts`（扫描）、`apps/daemon/src/skills-local-dirs-api.test.ts`（扫描 → 安装 → 落盘 → 挂给智能体；同名合并取最近改过的、藏起来就不列、装完不再列）、`apps/daemon/src/skill-list.test.ts`、`apps/daemon/src/skills-install-list-api.test.ts`、`packages/agent-core/src/skill-injection.test.ts`（空正文守卫） |

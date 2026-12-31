@@ -27,6 +27,12 @@
   import { askConfirm } from '../lib/confirm.ts'
   import { installFromPathOrUrl } from '../lib/skill-install.ts'
   import { t, tx } from '../lib/i18n.ts'
+  import {
+    buildSkillPickerOptions,
+    isSkillOptionSelected,
+    toggleSkillOption as nextSkillSelection,
+    type SkillPickerOption,
+  } from '../lib/skill-packs.ts'
   // ★ D280：**这一页不再装技能**（安装入口只剩「沉淀设置」里那个"装回"）——随包那两份
   //   现在由启动对账自动装好并挂上，见技能那一格的注释。
   import { readApi, type Workflow } from '../lib/api.ts'
@@ -1276,19 +1282,13 @@
    *   `skillIds` 是空的——照旧列"库里全部候选"会画出一列**一个都没勾**的勾选框，
    *   而那一格问的其实是"它挂了什么"。候选清单只对**能勾的人**有意义。
    */
-  $: shownSkills = readOnly ? pickableSkills.filter((s) => agent.skillIds.includes(s.id)) : pickableSkills
+  $: selectedSkillIds = readOnly ? agent.skillIds : draft.skillIds
+  $: shownSkillOptions = buildSkillPickerOptions(pickableSkills, selectedSkillIds, readOnly)
 
-  /** 这一条在不在"已挂载"里（只读态的事实 = `agent.skillIds`，可写态 = 草稿）。 */
-  function isMounted(id: string): boolean {
-    return (readOnly ? agent.skillIds : draft.skillIds).includes(id)
-  }
-
-  /** 勾上/取消一条库技能（只改草稿；只读态根本点不动）。 */
-  function toggleSkill(id: string): void {
+  /** 勾上/取消一条库技能或整个技能包（只改草稿；只读态根本点不动）。 */
+  function toggleSkillOption(option: SkillPickerOption): void {
     if (readOnly) return
-    draft.skillIds = isMounted(id)
-      ? draft.skillIds.filter((one) => one !== id)
-      : [...draft.skillIds, id]
+    draft.skillIds = nextSkillSelection(option, draft.skillIds)
   }
 
   /**
@@ -1775,18 +1775,22 @@
               现在**用同一个 `.skill-picker`**、同一套选项，只是勾选框 `disabled`：
               勾着的就是平台替它挂的。骨架对齐 + "它挂了什么"仍然一眼看得见。
           -->
-          {#if shownSkills.length > 0 || localPickable.length > 0}
+          {#if shownSkillOptions.length > 0 || localPickable.length > 0}
             <div class="skill-picker" class:locked={readOnly} data-skill-picker-locked={readOnly}>
-              {#each shownSkills as s (s.id)}
+              {#each shownSkillOptions as option (option.key)}
                 <label class="skill-option">
                   <input
                     type="checkbox"
-                    value={s.id}
-                    checked={isMounted(s.id)}
+                    value={option.key}
+                    checked={isSkillOptionSelected(option, selectedSkillIds)}
                     disabled={readOnly}
-                    onchange={() => toggleSkill(s.id)}
+                    onchange={() => toggleSkillOption(option)}
                   />
-                  <span title={s.localDir ?? s.name}>{s.name}</span>
+                  <span title={option.name}>
+                    {option.kind === 'skill-pack'
+                      ? $t('agents.skillPackOption', { name: option.name, count: option.skillIds.length })
+                      : option.name}
+                  </span>
                 </label>
               {/each}
               {#if !readOnly}

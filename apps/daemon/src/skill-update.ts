@@ -293,6 +293,7 @@ export async function updateSkillFromSource(input: {
       },
     ],
     overwrite: true,
+    preserveSkillPack: true,
     now,
   })
 

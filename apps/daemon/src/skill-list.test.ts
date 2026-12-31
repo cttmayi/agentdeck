@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { SKILL_LIST_SCHEMA, defaultSkillListPath, fetchSkillList, loadSkillList } from './skill-list.ts'
+import { repoFile } from './repo-root.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
@@ -104,6 +105,63 @@ describe('★ 本地安装清单：name 与取包规则逐字相同', () => {
     } finally {
       await cleanup(dir)
     }
+  })
+})
+
+describe('技能包清单条目', () => {
+  test('技能包保留显示名，同时携带稳定 packId', async () => {
+    const dir = await makeTempDir('skill-list-pack')
+    try {
+      const result = await withManifest(
+        dir,
+        manifest([
+          {
+            name: 'Superpowers',
+            kind: 'skill-pack',
+            packId: 'superpowers',
+            url: 'https://github.com/obra/superpowers/tree/main/skills',
+          },
+        ]),
+        (path) => loadSkillList(path),
+      )
+      assert.equal(result.skipped.length, 0)
+      assert.deepEqual(result.entries[0], {
+        name: 'Superpowers',
+        kind: 'skill-pack',
+        packId: 'superpowers',
+        summary: '',
+        entityPath: null,
+        categories: ['other'],
+        origin: 'community',
+        needs: null,
+        source: {
+          kind: 'url',
+          value: 'https://github.com/obra/superpowers/tree/main/skills',
+        },
+      })
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('仓库默认清单只保留确认的 10 项', async () => {
+    const result = await loadSkillList(repoFile('data', 'catalog', 'skills.json'))
+    assert.equal(result.skipped.length, 0)
+    assert.deepEqual(
+      result.entries.map((entry) => [entry.name, entry.kind, entry.packId]),
+      [
+        ['Superpowers', 'skill-pack', 'superpowers'],
+        ['pstack', 'skill-pack', 'pstack'],
+        ['research', 'skill', null],
+        ['grilling', 'skill', null],
+        ['xlsx', 'skill', null],
+        ['docx', 'skill', null],
+        ['pdf', 'skill', null],
+        ['pptx', 'skill', null],
+        ['eli5', 'skill', null],
+        ['asd-ste100-skill', 'skill', null],
+      ],
+    )
   })
 })
 
@@ -263,6 +321,8 @@ describe('★ 仓库自带的那份清单本身必须是好的', () => {
         // ★ v2：智能体条目的名字就是装完之后的名字（名字即身份，D164），
         //   不走技能名的机器名收敛（中文名是合法的智能体名）
         assert.ok(e.name.trim().length > 0 && e.name.length <= 100, `${e.name} 的智能体名字不合法`)
+      } else if (e.kind === 'skill-pack') {
+        assert.match(e.packId ?? '', /^[a-z0-9][a-z0-9-]{0,62}$/, `${e.name} 的 packId 不合法`)
       } else {
         assert.match(e.name, /^[a-z0-9][a-z0-9-]{0,62}$/, `${e.name} 的 name 不合法`)
       }

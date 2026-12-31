@@ -23,7 +23,11 @@
     filterInstallCatalog,
     type InstallCatalogFilter,
   } from '../lib/install-catalog.ts'
-  import { catalogEntryState, agentCatalogEntryState } from '../lib/skill-catalog.ts'
+  import {
+    catalogEntryState,
+    agentCatalogEntryState,
+    skillPackCatalogEntryState,
+  } from '../lib/skill-catalog.ts'
   import { fetchSkillList, type SkillListEntry, type SkillListResult } from '../lib/skill-list.ts'
   import { t, tx } from '../lib/i18n.ts'
   import { Table } from '@agentdeck/ui/components'
@@ -33,6 +37,7 @@
     installErrorHintMessage,
     installFromPathOrUrl,
     installRemoteEntry,
+    installSkillPackFromPathOrUrl,
     renderInstallMessage,
     type InstallMessage,
     type InstallResult,
@@ -222,6 +227,27 @@
    *   界面不自己拼"要不要 overwrite"（那正是最容易写错的地方）。
    */
   function installFromList(entry: SkillListEntry): void {
+    if (entry.kind === 'skill-pack') {
+      if (!entry.packId) {
+        errorMessage = `技能包「${entry.name}」缺少 packId`
+        return
+      }
+      const local = $skills.find((skill) => skill.skillPack?.id === entry.packId)
+      const state = skillPackCatalogEntryState(local, {
+        packId: entry.packId,
+        name: entry.name,
+      })
+      void runInstall(() =>
+        installSkillPackFromPathOrUrl({
+          packId: entry.packId!,
+          name: entry.name,
+          kind: entry.source.kind,
+          value: entry.source.value,
+          ...(state.needsOverwrite || overwrite ? { overwrite: true } : {}),
+        }),
+      )
+      return
+    }
     const state = catalogEntryState($skills.find((s) => s.name === entry.name), {
       name: entry.name,
       version: null,
@@ -711,14 +737,18 @@
             >
               {#snippet rows()}
                 {#each skillCatalog as item (item.key)}
-                  {@const local = $skills.find((skill) => skill.name === item.name)}
-                  {@const state = catalogEntryState(local, {
-                    name: item.name,
-                    version: item.version,
-                  })}
+                  {@const local = item.packId
+                    ? $skills.find((skill) => skill.skillPack?.id === item.packId)
+                    : $skills.find((skill) => skill.name === item.name)}
+                  {@const state = item.packId
+                    ? skillPackCatalogEntryState(local, { packId: item.packId, name: item.name })
+                    : catalogEntryState(local, { name: item.name, version: item.version })}
                   <tr data-catalog-item={item.key}>
                     <td>
                       <code>{item.name}</code>
+                      <div class="faint fs-xs">
+                        {$t(item.kind === 'skill-pack' ? 'install.typeSkillPack' : 'install.typeSkill')}
+                      </div>
                       {#if item.remote}
                         <div class="faint fs-xs">
                           {item.version ? `v${item.version}` : $t('common.noVersion')}
@@ -958,6 +988,7 @@
                   <tr data-catalog-item={item.key}>
                     <td>
                       <code>{item.name}</code>
+                      <div class="faint fs-xs">{$t('install.typeAgent')}</div>
                       {#if item.remote}
                         <div class="faint fs-xs">
                           {$t('install.remoteAgentContents', {

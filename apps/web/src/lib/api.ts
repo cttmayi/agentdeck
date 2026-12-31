@@ -896,6 +896,11 @@ export interface Skill {
   id: string
   /** 技能名（= 目录名 = `SKILL.md` 的 `name`，D236）。 */
   name: string
+  /** 来源定义的技能包身份；普通独立技能没有这个字段。 */
+  skillPack?: {
+    id: string
+    name: string
+  }
   description: string | null
   /** SKILL.md 的正文。 */
   body: string

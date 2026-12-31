@@ -25,6 +25,9 @@ export const installText = {
   // ★ 大页签：先选**装什么**（两条接口、两个库，是最该分清楚的一件事）。
   'install.tabSkills': { zh: '技能', en: 'Skills' },
   'install.tabAgents': { zh: '智能体', en: 'Agents' },
+  'install.typeSkill': { zh: '技能', en: 'Skill' },
+  'install.typeSkillPack': { zh: '技能包', en: 'Skill pack' },
+  'install.typeAgent': { zh: '智能体', en: 'Agent' },
   'install.chooseSource': { zh: '选择安装来源', en: 'Choose an install source' },
   'install.tabCatalog': { zh: '从目录安装', en: 'Install from catalog' },
   'install.sourceCatalogHint': {
@@ -51,8 +54,8 @@ export const installText = {
   'install.tabLink': { zh: '链接 / GitHub / 包目录', en: 'Link / GitHub / package folder' },
   'install.openSkills': { zh: '管理已安装的技能', en: 'Manage installed skills' },
   'install.linkHint': {
-    zh: '粘贴 GitHub 地址，或指向已有技能包；本机工具目录里的技能请到「技能 → 本机目录里的技能」收进。',
-    en: 'Paste a GitHub address or point to an existing skill package. To import skills found in local tool folders, use Skills → local tool folders.',
+    zh: '粘贴 GitHub 地址，或指向已有技能目录；本机工具目录里的技能请到「技能 → 本机目录里的技能」收进。',
+    en: 'Paste a GitHub address or point to an existing skill folder. To import skills found in local tool folders, use Skills → local tool folders.',
   },
   'install.catalogEmptySkills': { zh: '没有可安装的技能', en: 'No installable skills' },
   'install.catalogEmptyAgents': { zh: '没有可安装的智能体', en: 'No installable agents' },
@@ -137,6 +140,14 @@ export const installText = {
   'install.agentInstalledHint': {
     zh: '本机已装了「{name}」。',
     en: '{name} is already installed on this machine.',
+  },
+  'install.skillPackNotInstalledHint': {
+    zh: '技能包「{name}」尚未安装；安装时会一次写入它的全部技能。',
+    en: 'The skill pack "{name}" is not installed; installing writes all of its skills at once.',
+  },
+  'install.skillPackInstalledHint': {
+    zh: '技能包「{name}」已安装。',
+    en: 'The skill pack "{name}" is installed.',
   },
   // 两个版本号认不出新旧时**不猜大小**，把两个字符串都摆出来让人自己看。
   'install.updateUnknownHint': {

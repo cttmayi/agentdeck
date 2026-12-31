@@ -18,7 +18,9 @@ import {
   parseGithubProxy,
   parseGithubUrl,
   resolveGithubTree,
+  resolveGithubSkillPack,
   resolveGithubUrl,
+  resolveLocalSkillPack,
   resolveLocalPath,
   resolveLocalTree,
   resolveGithubProxy,
@@ -1031,6 +1033,55 @@ describe('★ 本地实体包（resolveLocalTree——智能体包那条路；Gi
     try {
       const err = await expectSourceError(() => resolveLocalTree(filePath), 'not_a_directory')
       assert.match(err.message, /既不是文件也不是目录/)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+})
+
+describe('★ 技能包：来源定义的直属 Skill 集合', () => {
+  test('本地技能包只收直属 SKILL.md 目录，并为成员保留来源身份', async () => {
+    const dir = await makeTempDir('skill-pack-local')
+    try {
+      await mkdir(join(dir, 'alpha', 'scripts'), { recursive: true })
+      await mkdir(join(dir, 'beta'), { recursive: true })
+      await mkdir(join(dir, 'notes'), { recursive: true })
+      await writeFile(join(dir, 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: A\n---\nA')
+      await writeFile(join(dir, 'alpha', 'scripts', 'run.sh'), 'echo alpha')
+      await writeFile(join(dir, 'beta', 'SKILL.md'), '---\nname: beta\ndescription: B\n---\nB')
+      await writeFile(join(dir, 'notes', 'README.md'), 'not a skill')
+
+      const pack = await resolveLocalSkillPack(dir)
+      assert.deepEqual(pack.skills.map((skill) => skill.name), ['alpha', 'beta'])
+      assert.equal(pack.skills[0]?.files['scripts/run.sh'], 'echo alpha')
+      assert.equal(pack.skills[0]?.sourceRef, `path:${dir}/alpha`)
+      assert.equal(pack.ignored.some((item) => item.path === 'notes/'), true)
+      assert.equal(pack.ignored.some((item) => item.path === 'notes/README.md'), false)
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('GitHub 技能包与单 Skill 共用 git 部分检出和成员校验', async () => {
+    const gh = fakeGitCheckout({
+      'alpha/SKILL.md': '---\nname: alpha\ndescription: A\n---\nA',
+      'beta/SKILL.md': '---\nname: beta\ndescription: B\n---\nB',
+      'notes/README.md': 'ignored',
+    })
+    const pack = await resolveGithubSkillPack(
+      'https://github.com/o/r/tree/main/skills',
+      { gitExec: gh.exec },
+    )
+    assert.deepEqual(pack.skills.map((skill) => skill.name), ['alpha', 'beta'])
+    assert.equal(pack.sourceRef, 'github:o/r@main:skills')
+    assert.equal(pack.skills[0]?.sourceRef, 'github:o/r@main:skills/alpha')
+  })
+
+  test('完全没有成员目录时明确拒绝，不产出空技能包', async () => {
+    const dir = await makeTempDir('skill-pack-empty')
+    try {
+      await writeFile(join(dir, 'README.md'), 'hello')
+      await expectSourceError(() => resolveLocalSkillPack(dir), 'missing_skill_md')
     } finally {
       await cleanup(dir)
     }
