@@ -1379,6 +1379,9 @@ describe('界面风格护栏（规则见 docs/design/ui-style.md）', () => {
       // ★ 2026-12：聊天页右栏**收起后的竖条**（`.files-tab`）。整条竖栏是"这一栏在不在"，
       //   不是"要做一件事的话"；形状由 app.css 的 `.files-tab` 那一节定。
       'files-tab',
+      // ★ 2026-12：命令进程表的一行（`.process-toggle`）。它会展开详情并带状态与摘要，
+      //   是整行折叠头，与 `.fold-head` / `.file-row` 同一族。
+      'process-toggle',
     ]
     /**
      * 一条 class 属性可能长这样（Svelte 里很常见）：

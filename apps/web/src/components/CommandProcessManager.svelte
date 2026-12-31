@@ -188,8 +188,8 @@
             >
               <span class="process-dot" aria-hidden="true"></span>
               <span class="process-summary">
-                <code class="process-command">{process.command}</code>
-                <span class="process-meta">
+                <code class="process-command ellipsis">{process.command}</code>
+                <span class="process-meta ellipsis">
                   {process.conversationTitle || '—'} · PID {process.pid ?? '—'} · {displayDuration(
                     process.startedAt,
                     process.endedAt,
@@ -358,16 +358,8 @@
     min-width: 0;
   }
 
-  .process-command,
-  .process-meta {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .process-command {
     display: block;
-    max-width: 100%;
     padding: 0;
     border: 0;
     background: transparent;
@@ -458,7 +450,7 @@
     font-size: var(--fs-xs);
   }
 
-  @media (max-width: 34rem) {
+  @media (width < 48rem) {
     .process-toggle {
       grid-template-columns: auto minmax(0, 1fr);
     }

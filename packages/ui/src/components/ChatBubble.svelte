@@ -201,7 +201,7 @@
   .bubble.markdown :global(.code-command-block > pre) {
     padding-right: 5.5rem;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--radius-none);
     background: transparent;
   }
 </style>
