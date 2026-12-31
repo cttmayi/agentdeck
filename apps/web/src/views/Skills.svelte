@@ -26,6 +26,7 @@
     type InstallMessage,
   } from '../lib/skill-install.ts'
   import type { LocalSkillCandidate, Skill } from '../lib/api.ts'
+  import { buildSkillLibrarySections } from '../lib/skill-packs.ts'
   import { setHiddenSkillDirs } from '../lib/workspace.ts'
 
   /**
@@ -38,29 +39,76 @@
    *   （组配置页的 ③ 行动也删了）；这条说法只剩历史意义。
    */
   let expanded: string | null = null
+  let expandedPacks: string[] = []
   // ── D80：列表分组（我提炼的 / 安装的）+ 遮蔽标注 ──
   /**
    * 双根之后列表要分组（设计 §1.1）：mine（我提炼的）在前、安装的在后，各自按
    * updatedAt 倒序。遮蔽标注：安装的 name 若已有提炼版（注入时提炼版优先，
    * 见 daemon `loadAgentSkills`），在行尾点破"被你的版本遮蔽"。
    */
-  /**
-   * 表里的两组：我提炼的 / 安装的。
-   *
-   * ★ D265：原来每条还带一个 `shadowed`（装的那条被我的同名版本遮蔽 ⇒ 注入不生效），
-   *   用来画一枚「被你的版本遮蔽」徽标——「来源」那一列删掉之后它没有地方显示了。
-   *   这是**真的丢了信息**（行为没变，界面上看不出来了），已在 D265 里记为待定：
-   *   要它回来就放到别处（例如名字旁边一行小字），不要再长回一列徽标。
-   */
+  type SkillTableRow =
+    | {
+        kind: 'skill'
+        key: string
+        group: 'mine' | 'installed'
+        nested: boolean
+        skill: Skill
+      }
+    | {
+        kind: 'skill-pack'
+        key: string
+        group: 'installed'
+        skillPack: { id: string; name: string }
+        skills: Skill[]
+        updatedAt: number
+      }
+
+  $: skillLibrary = buildSkillLibrarySections($skills)
   $: groupedSkills = [
-    ...$skills
-      .filter((s) => s.source === 'mine')
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((s) => ({ skill: s, group: 'mine' as const })),
-    ...$skills
-      .filter((s) => s.source !== 'mine')
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((s) => ({ skill: s, group: 'installed' as const })),
+    ...skillLibrary.mine.map(
+      (skill): SkillTableRow => ({
+        kind: 'skill',
+        key: `skill:${skill.id}`,
+        group: 'mine',
+        nested: false,
+        skill,
+      }),
+    ),
+    ...skillLibrary.installed.flatMap((entry): SkillTableRow[] => {
+      if (entry.kind === 'skill') {
+        return [
+          {
+            kind: 'skill',
+            key: entry.key,
+            group: 'installed',
+            nested: false,
+            skill: entry.skill,
+          },
+        ]
+      }
+      const rows: SkillTableRow[] = [
+        {
+          kind: 'skill-pack',
+          key: entry.key,
+          group: 'installed',
+          skillPack: entry.skillPack,
+          skills: entry.skills,
+          updatedAt: entry.updatedAt,
+        },
+      ]
+      if (expandedPacks.includes(entry.skillPack.id)) {
+        for (const skill of entry.skills) {
+          rows.push({
+            kind: 'skill',
+            key: `${entry.key}:${skill.id}`,
+            group: 'installed',
+            nested: true,
+            skill,
+          })
+        }
+      }
+      return rows
+    }),
   ]
   /**
    * ★★ D433：本机目录那段「跳过」那一行里**要说**的条目。
@@ -113,6 +161,26 @@
             ? $t('skills.sourceLocal')
             : $t('skills.sourceRemote')
     return { text: value, title: value }
+  }
+
+  function sourceLineOfPack(installed: readonly Skill[]): { text: string; title: string } {
+    const lines = [...new Set(installed.map((skill) => sourceLineOf(skill).text))]
+    if (lines.length === 0) return { text: '', title: '' }
+    if (lines.length === 1) return { text: lines[0]!, title: lines[0]! }
+    let common = lines[0]!
+    for (const line of lines.slice(1)) {
+      while (common !== '' && !line.startsWith(common)) common = common.slice(0, -1)
+    }
+    const value = /[\\/]$/.test(common)
+      ? common.replace(/[\\/]+$/, '')
+      : common.slice(0, Math.max(common.lastIndexOf('/'), common.lastIndexOf('\\')))
+    return { text: value || lines[0]!, title: value || lines[0]! }
+  }
+
+  function togglePack(id: string): void {
+    expandedPacks = expandedPacks.includes(id)
+      ? expandedPacks.filter((item) => item !== id)
+      : [...expandedPacks, id]
   }
 
 
@@ -219,7 +287,6 @@
    *   改动都能被看见。）
    */
   onMount(() => {
-    void loadSkills()
     // ★ D426：「本机目录里的技能」那一段现在就在同一屏（列表下方），所以跟着一起拉
     void loadLocalSkillScan()
     /*
@@ -228,7 +295,14 @@
      *   新入库的那条在列表里，不展开就"看不出刚才那一下干了什么"）。
      */
     const want = takeFocusIntent('skills')
-    if (want !== null) expanded = want
+    void loadSkills().then(() => {
+      if (want === null) return
+      expanded = want
+      const target = $skills.find((skill) => skill.id === want)
+      if (target?.skillPack && !expandedPacks.includes(target.skillPack.id)) {
+        expandedPacks = [...expandedPacks, target.skillPack.id]
+      }
+    })
   })
 
   onDestroy(() => clearPageActions('skills'))
@@ -447,9 +521,7 @@
     tableClass="table--tight"
   >
     {#snippet rows()}
-      {#each groupedSkills as entry, i (entry.skill.id)}
-          {@const s = entry.skill}
-          {@const description = s.description?.trim() ?? ''}
+      {#each groupedSkills as entry, i (entry.key)}
           {@const prev = groupedSkills[i - 1]}
           {#if i === 0 || !prev || prev.group !== entry.group}
             <tr class="group-head">
@@ -462,12 +534,19 @@
               </td>
             </tr>
           {/if}
+          {#if entry.kind === 'skill'}
+          {@const s = entry.skill}
+          {@const description = s.description?.trim() ?? ''}
           <!--
             ★ D324：行上有两个探针钩子（`data-skill-row` = 这一行的技能 id；展开时多一个
             `data-skill-open`）。聊天里「收进技能库」会带着一次性意图跳过来并**展开那一行**
             ——"展开了没有"只能靠 DOM 量（布局类缺陷类型检查看不见）。
           -->
-          <tr data-skill-row={s.id} data-skill-open={expanded === s.id ? '' : undefined}>
+          <tr
+            class:nested-skill={entry.nested}
+            data-skill-row={s.id}
+            data-skill-open={expanded === s.id ? '' : undefined}
+          >
             <td>
               <div class="skill-title-block">
                 <!-- ★ 与工具页同一个做法：展开入口从行尾挪到首格 chevron——
@@ -568,6 +647,39 @@
                   <WorkDirTree base={`/api/fs/skill:${s.name}`} reloadKey={`skill:${s.name}`} />
                 </div>
               </td>
+            </tr>
+          {/if}
+          {:else}
+            {@const open = expandedPacks.includes(entry.skillPack.id)}
+            {@const source = sourceLineOfPack(entry.skills)}
+            <tr
+              class="skill-pack-row"
+              data-skill-pack-row={entry.skillPack.id}
+              data-skill-pack-open={open ? '' : undefined}
+            >
+              <td>
+                <div class="skill-title-block">
+                  <div class="row-title">
+                    <ExpandToggle
+                      expanded={open}
+                      labelExpand={$t('skills.expandSkillPack')}
+                      labelCollapse={$t('skills.collapseSkillPack')}
+                      onclick={() => togglePack(entry.skillPack.id)}
+                    />
+                    <span class="skill-pack-name" data-skill-pack-name>{entry.skillPack.name}</span>
+                  </div>
+                  <span class="skill-pack-meta ellipsis" data-skill-pack-meta>
+                    {$t('skills.skillPackMeta', { count: entry.skills.length })}
+                  </span>
+                </div>
+              </td>
+              <td class="faint fs-xs">
+                <span class="ellipsis" title={source.title} data-skill-pack-source>{source.text}</span>
+              </td>
+              <td class="faint fs-xs" title={absoluteTime(entry.updatedAt)}
+                >{relativeTime(entry.updatedAt, now)}</td
+              >
+              <td></td>
             </tr>
           {/if}
     {/each}
@@ -853,6 +965,13 @@
     color: var(--text);
   }
 
+  .skill-pack-name {
+    font-size: var(--fs-base);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text);
+  }
+
   .skill-title-block {
     display: flex;
     flex-direction: column;
@@ -865,6 +984,17 @@
     color: var(--text-dim);
     font-size: var(--fs-xs);
     line-height: 1.2;
+  }
+  .skill-pack-meta {
+    display: block;
+    max-width: 26rem;
+    margin-left: 1.35rem;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: 1.2;
+  }
+  .nested-skill td:first-child {
+    padding-left: var(--sp-4);
   }
   .local-skill-title .skill-desc {
     margin-left: 0;

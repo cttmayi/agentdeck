@@ -11,6 +11,73 @@ export interface SkillPickerOption {
   skillIds: string[]
 }
 
+export interface SkillLibraryMember extends SkillPackMember {
+  source: 'local' | 'remote' | 'mine'
+  updatedAt: number
+}
+
+export type SkillLibraryEntry<T extends SkillLibraryMember> =
+  | { kind: 'skill'; key: string; updatedAt: number; skill: T }
+  | {
+      kind: 'skill-pack'
+      key: string
+      updatedAt: number
+      skillPack: { id: string; name: string }
+      skills: T[]
+    }
+
+/** 技能页把「安装的」技能包收成一条可展开的包，独立技能仍各占一行。 */
+export function buildSkillLibrarySections<T extends SkillLibraryMember>(
+  skills: readonly T[],
+): { mine: T[]; installed: SkillLibraryEntry<T>[] } {
+  const mine = skills
+    .filter((skill) => skill.source === 'mine')
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+  const packs = new Map<string, { name: string; skills: T[]; updatedAt: number }>()
+  const installed: SkillLibraryEntry<T>[] = []
+
+  for (const skill of skills) {
+    if (skill.source === 'mine') continue
+    if (!skill.skillPack) {
+      installed.push({
+        kind: 'skill',
+        key: `skill:${skill.id}`,
+        updatedAt: skill.updatedAt,
+        skill,
+      })
+      continue
+    }
+    const pack = packs.get(skill.skillPack.id) ?? {
+      name: skill.skillPack.name,
+      skills: [],
+      updatedAt: skill.updatedAt,
+    }
+    pack.skills.push(skill)
+    if (skill.updatedAt > pack.updatedAt) {
+      pack.updatedAt = skill.updatedAt
+      pack.name = skill.skillPack.name
+    }
+    packs.set(skill.skillPack.id, pack)
+  }
+
+  for (const [id, pack] of packs) {
+    installed.push({
+      kind: 'skill-pack',
+      key: `skill-pack:${id}`,
+      updatedAt: pack.updatedAt,
+      skillPack: { id, name: pack.name },
+      skills: [...pack.skills].sort((left, right) => left.name.localeCompare(right.name)),
+    })
+  }
+
+  return {
+    mine,
+    installed: [...installed].sort(
+      (left, right) => right.updatedAt - left.updatedAt || left.key.localeCompare(right.key),
+    ),
+  }
+}
+
 export function buildSkillPickerOptions(
   skills: readonly SkillPackMember[],
   mountedIds: readonly string[],

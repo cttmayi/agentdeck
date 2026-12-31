@@ -26,6 +26,12 @@ export const skillsText = {
   'skills.changeDeleted': { zh: '删除', en: 'deleted' },
   'skills.groupMine': { zh: '我提炼的', en: 'Mine' },
   'skills.groupInstalled': { zh: '安装的', en: 'Installed' },
+  'skills.skillPackMeta': {
+    zh: '技能包 · {count} 个技能',
+    en: 'Skill pack · {count} skills',
+  },
+  'skills.expandSkillPack': { zh: '展开技能包', en: 'Expand skill pack' },
+  'skills.collapseSkillPack': { zh: '收起技能包', en: 'Collapse skill pack' },
   /** D266：这条技能是提炼出来的（名字下面那行小字用；分组标题另有 `groupMine`）。 */
   'skills.mineBadge': { zh: '我提炼的', en: 'mine' },
   /**
