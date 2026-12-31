@@ -78,3 +78,17 @@ describe('FileViewer 的 iframe 沙箱边界', () => {
     )
   })
 })
+
+describe('FileViewer 可编辑原文的行号', () => {
+  test('可编辑分支保留行号槽，并随文本域滚动同步', () => {
+    const branch = branchOf(source, "face === 'raw'")
+    assert.match(branch, /\{@render lineGutter\(\)\}/, '可编辑原文不能绕开行号槽')
+    assert.match(branch, /data-raw-editor/, '原文面仍应直接可编辑')
+    assert.match(branch, /onscroll=\{syncEditorScroll\}/, '文本域滚动后要同步行号槽')
+    assert.match(
+      source,
+      /\$: gutterLines = face === 'raw' && canEdit/,
+      '编辑区增删行时，行号数量要以编辑缓冲为准',
+    )
+  })
+})

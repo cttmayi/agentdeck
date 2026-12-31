@@ -196,6 +196,7 @@
   let saving = false
   let saveError = ''
   let editorElement: HTMLTextAreaElement | null = null
+  let editorGutterElement: HTMLPreElement | null = null
   $: dirty = canEdit && edited !== text
   $: editedTooLarge = canEdit && new TextEncoder().encode(edited).byteLength > FILE_VIEWER_EDIT_MAX_BYTES
   let error = ''
@@ -240,6 +241,14 @@
   $: pathToCopy = viewed === null ? '' : pathForCopy(workDir, viewed.path)
   /** 原文按行拆开——行号槽、逐行高亮都用它（`text` 是解码后的文本）。 */
   $: lines = text === '' ? [] : text.split('\n')
+  /** 可编辑原文以编辑缓冲为准，增删行时行号槽同步变化。 */
+  $: gutterLines = face === 'raw' && canEdit ? (edited === '' ? [] : edited.split('\n')) : lines
+
+  function syncEditorScroll(): void {
+    if (editorElement !== null && editorGutterElement !== null) {
+      editorGutterElement.scrollTop = editorElement.scrollTop
+    }
+  }
 
   /**
    * 跳到 `focusLine`：高亮那一行（`data-fv-line`）并滚到视野中间。
@@ -250,6 +259,15 @@
   async function jumpToFocusLine(): Promise<void> {
     if (navLine === null) return
     await tick()
+    if (face === 'raw' && canEdit && editorElement !== null) {
+      const lineHeight = Number.parseFloat(getComputedStyle(editorElement).lineHeight) || 18
+      editorElement.scrollTop = Math.max(
+        0,
+        (navLine - 1) * lineHeight - (editorElement.clientHeight - lineHeight) / 2,
+      )
+      syncEditorScroll()
+      return
+    }
     const el = document.querySelector(`[data-fv-line="${navLine}"]`)
     el?.scrollIntoView({ block: 'center' })
   }
@@ -885,12 +903,12 @@
   槽与正文同高，所以把槽滚到中间，正文那一行也在中间。
 -->
 {#snippet lineGutter()}
-  <pre class="fv-gutter" aria-hidden="true">{#each lines as _line, i (i)}<span
+  <pre class="fv-gutter" aria-hidden="true" bind:this={editorGutterElement}>{#each gutterLines as _line, i (i)}<span
           class="fv-gutter-line"
           class:is-focus={navLine === i + 1}
           data-fv-line={i + 1}
           >{i + 1}</span
-        >{#if i < lines.length - 1}{'\n'}{/if}{/each}</pre>
+        >{#if i < gutterLines.length - 1}{'\n'}{/if}{/each}</pre>
 {/snippet}
 
 {#snippet linedText(attr: 'data-raw-text' | 'data-plain-text' | 'data-json-text')}
@@ -1104,13 +1122,18 @@
       -->
       {#if canEdit}
         <!-- ★ D245：原文面**直接可编辑**（没有"编辑态"），保存走 `PUT ${base}/file` -->
-        <textarea
-          class="fv-pre fv-edit fv-fillable"
-          data-raw-editor
-          bind:this={editorElement}
-          bind:value={edited}
-          spellcheck="false"
-        ></textarea>
+        <div class="fv-code fv-raw-editor fv-fillable">
+          {@render lineGutter()}
+          <textarea
+            class="fv-pre fv-edit fv-raw-editor-input fv-fillable"
+            data-raw-editor
+            bind:this={editorElement}
+            bind:value={edited}
+            onscroll={syncEditorScroll}
+            spellcheck="false"
+            wrap="off"
+          ></textarea>
+        </div>
         {#if saveError}
           <div class="notice bad fv-notice-after" role="alert" data-fv-save-error>{saveError}</div>
         {/if}
@@ -1438,6 +1461,31 @@
     border: 0;
     border-radius: var(--radius-none);
     background: transparent;
+  }
+
+  /* 可编辑原文仍用同一只行号槽；文本域自己滚动，行号槽由 onscroll 同步。 */
+  .fv-raw-editor {
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .fv-raw-editor .fv-gutter {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  textarea.fv-raw-editor-input {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    resize: none;
+    overflow: auto;
   }
 
   /**
