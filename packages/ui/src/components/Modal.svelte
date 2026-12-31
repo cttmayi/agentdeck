@@ -34,7 +34,7 @@
    * 宽度，按内容选（`app.css` 里有这三档的出处）：
    *   · `default` 42rem：装一栏内容（表格、清单）；
    *   · `wide` 74rem：装**两栏**（左挑右配，比如行动权限）；
-   *   · `full` 94rem/98vw：**要读的东西**（聊天里"这一轮的过程"那种长流水）——
+   *   · `full`：**要读的东西**（聊天里"这一轮的过程"那种长流水）——宽高都固定，
    *     一行常常是"调用工具 + 命令 + 一屏输出"，窄一档就全在折行（D352）。
    */
   export let size: 'default' | 'wide' | 'full' = 'default'
@@ -45,15 +45,6 @@
    * 而算高了会溢出、算矮了留白。设了之后 `.modal-body` 变成 flex 列容器。
    */
   export let fillBody = false
-  /**
-   * ★ 给浮层一个确定高度，供 `fillBody` 里的内容吃满剩余空间。
-   *
-   * `fillBody` 只把正文改成 flex 列；浮层自身若仍按内容撑高，正文里写 `flex: 1`
-   * 也没有可分配的空间。两者分开是因为有的调用方只需要正文是 flex 容器，却自己给
-   * 内部内容钉了高度（目录选择器）；需要「整个浮层固定高 + 内容吃满」的调用方把
-   * 两颗都打开。
-   */
-  export let fillHeight = false
   export let ariaLabel = ''
   export let closeLabel = ''
   export let onclose: () => void = () => {}
@@ -99,7 +90,6 @@
     class="modal"
     class:wide={size === 'wide'}
     class:full={size === 'full'}
-    class:fill-height={fillHeight}
     role="dialog"
     aria-modal="true"
     aria-label={ariaLabel || title}

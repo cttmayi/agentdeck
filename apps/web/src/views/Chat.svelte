@@ -4655,7 +4655,6 @@
       title={$t('chat.turnDetailTitle')}
       size="full"
       fillBody
-      fillHeight
       closeLabel={$t('common.close')}
       ariaLabel={$t('chat.turnDetailTitle')}
       onclose={() => (detailRunId = '')}
@@ -5434,7 +5433,7 @@
     /* ★★ D353：**不再自己定高**（D352 写的是 `min(76vh, 46rem)`，而那个 `46rem` 上限
        在任何高于 968px 的窗口里都先到 —— 于是窗口再高，框也只有 736px 高，看起来
        "只有整屏一半"，正是使用者报的样子）。
-       现在由弹窗给确定高度（`.modal.full` = 92vh），这一层吃剩下的全部：
+       现在由弹窗给确定高度（`.modal.full` = 84vh），这一层吃剩下的全部：
        `flex: 1` + `min-height: 0` 是标准写法，`Modal fillBody` 负责把正文变成 flex 容器。
        ⚠️ 里面的 `.log` 才是唯一滚的那个；这一层和 `.modal-body` 都不许滚。 */
     flex: 1;

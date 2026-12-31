@@ -4,6 +4,8 @@ import path from 'node:path'
 import { describe, test } from 'node:test'
 // @ts-expect-error 本地 .mjs 附加检查没有单独生成声明文件
 import { scanFileLinesViewSource, scanFileViewerSource, scanModalFooterSource } from '../tools/lint/checks/file-viewer-fill.mjs'
+// @ts-expect-error 本地 .mjs 附加检查没有单独生成声明文件
+import { scanModalHeightCss, scanModalHeightSource } from '../tools/lint/checks/modal-height.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const VIEWER = path.join(ROOT, 'apps', 'web', 'src', 'components', 'FileViewer.svelte')
@@ -28,14 +30,28 @@ describe('FileViewer 高度护栏', () => {
       [],
       '大文件只读行视图绕开了统一 .fv-fillable 入口',
     )
+    assert.deepEqual(
+      scanModalHeightCss(
+        readFileSync(APP_CSS, 'utf8'),
+        'packages/ui/src/styles/app.css',
+        true,
+      ),
+      [],
+      'full 弹窗的外层高度又离开了共享 size 契约',
+    )
+    assert.deepEqual(
+      scanModalHeightSource(readFileSync(MODAL, 'utf8'), 'packages/ui/src/components/Modal.svelte'),
+      [],
+      '已经删除的 fillHeight 开关又回到了 Modal 组件',
+    )
   })
 
   test('拒绝 D519 之后的真实旧写法：代码分支自带 fill 类、HTML iframe 仍固定 62vh', () => {
     const historical = `
       <script>
-        $: textFaceFills = viewed !== null && fillsViewerHeight(kind, face, readonlyLines)
+        $: textFaceFills = viewed !== null && fillsViewerBody(kind, face, readonlyLines)
       </script>
-      <Modal size="full" fillBody={textFaceFills} fillHeight={textFaceFills}>
+      <Modal size="full" fillBody={textFaceFills}>
         <div class="fv-code" class:fv-code-fill={textFaceFills}></div>
         <iframe class="fv-frame" data-file-frame></iframe>
       </Modal>
@@ -73,16 +89,38 @@ describe('FileViewer 高度护栏', () => {
     assert.match(findings[0].message, /大文件只读行视图/)
   })
 
-  test('full 弹窗按内容取高；只有显式 fillHeight 的查看器固定为 84vh', () => {
-    const css = readFileSync(APP_CSS, 'utf8')
-    const fullStart = css.indexOf('.modal.full {')
-    const fullEnd = css.indexOf('}', fullStart)
-    const fullRule = css.slice(fullStart, fullEnd).split('\n').map((line) => line.trim())
-    assert.ok(fullRule.includes('max-height: 84vh;'))
-    assert.ok(!fullRule.includes('height: 84vh;'))
-    const filledStart = css.indexOf('.modal.fill-height {')
-    const filledEnd = css.indexOf('}', filledStart)
-    const filledRule = css.slice(filledStart, filledEnd).split('\n').map((line) => line.trim())
-    assert.ok(filledRule.includes('height: 84vh;'))
+  test('拒绝 e1bbbe30 的真实旧写法：full 改成 max-height，再用 fillHeight 补救', () => {
+    const historical = `
+      .modal.full {
+        max-height: 84vh;
+        width: min(120rem, 88vw);
+      }
+      .modal.fill-height {
+        height: 84vh;
+      }
+    `
+    const findings = scanModalHeightCss(
+      historical,
+      'packages/ui/src/styles/app.css',
+      true,
+    )
+    assert.ok(findings.length >= 3)
+    assert.ok(findings.some((one: { message: string }) => one.message.includes('max-height: 84vh')))
+    assert.ok(findings.some((one: { message: string }) => one.message.includes('缺少唯一的高度声明')))
+    assert.ok(findings.some((one: { message: string }) => one.message.includes('.modal.fill-height')))
+  })
+
+  test('拒绝局部样式越过 size 改写 full 弹窗高度', () => {
+    const historical = '.content :global(.modal.full) { height: auto; }'
+    const findings = scanModalHeightCss(historical, 'apps/web/src/components/FileViewer.svelte')
+    assert.equal(findings.length, 1)
+    assert.ok(findings[0].message.includes('局部样式不能改 full 弹窗的外层高度'))
+  })
+
+  test('拒绝调用方重新传入已删除的 fillHeight 开关', () => {
+    const historical = '<Modal size="full" fillBody fillHeight></Modal>'
+    const findings = scanModalHeightSource(historical, 'apps/web/src/components/FileViewer.svelte')
+    assert.equal(findings.length, 1)
+    assert.ok(findings[0].message.includes('已删除的 Modal `fillHeight` 开关'))
   })
 })

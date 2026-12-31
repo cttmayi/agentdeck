@@ -143,7 +143,6 @@
   title={$t('tasks.viewProcess')}
   size="full"
   fillBody
-  fillHeight
   closeLabel={$t('common.close')}
   ariaLabel={$t('tasks.viewProcess')}
   onclose={() => (detailOpen = false)}

@@ -46,6 +46,7 @@ import { check as listRowSub } from './checks/list-row-sub.mjs'
 import { check as pairField } from './checks/pair-field.mjs'
 import { check as selectSizing } from './checks/select-sizing.mjs'
 import { check as fileViewerFill } from './checks/file-viewer-fill.mjs'
+import { check as modalHeight } from './checks/modal-height.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -182,6 +183,7 @@ const extraFindings = [
   ...(await pairField()),
   ...(await selectSizing()),
   ...(await fileViewerFill()),
+  ...(await modalHeight()),
   ...(await deadExports()),
   ...(await probeFactUnused()),
   ...(await dNumberUnique()),

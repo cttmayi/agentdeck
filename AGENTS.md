@@ -62,6 +62,14 @@ Default every new or changed interface to compact, information-first density.
 This is a judgment rule; review the changed page at its normal desktop size in addition to automated
 checks.
 
+## Modal Height Rules
+
+These rules are enforced in code or CI; do not rely on remembering them during review.
+
+| Rule | Enforced by |
+| --- | --- |
+| `Modal` outer height belongs to `size`; `size="full"` is always 84vh. Content branches may use `fillBody` for internal layout, but cannot choose or override the outer height. | `.modal.full` in `packages/ui/src/styles/app.css` owns the fixed height; `Modal.svelte` exposes no height switch; `agentdeck/modal-height` in `pnpm run lint` rejects `fillHeight`, `max-height`, and local `.modal.full` height overrides; `tests/file-viewer-fill-guard.test.ts` replays the `e1bbbe30` regression. |
+
 ## Web UI Build Rule
 
 Any change that affects the browser bundle, including `apps/web`, `packages/ui`, and web-facing

@@ -9,7 +9,7 @@ import {
   pathForCopy,
   defaultFace,
   faceForOpening,
-  fillsViewerHeight,
+  fillsViewerBody,
   showsFaceSwitch,
   extOf,
   fileBrowserUrl,
@@ -294,22 +294,22 @@ describe('文件查看器：两面', () => {
     assert.equal(rawFaceIsHex('markdown', 'a.md'), false)
   })
 
-  test('★ 有独立承载面的预览都撑满，Markdown 正文与音频控制条保持内容高度', () => {
-    assert.equal(fillsViewerHeight('code', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('code', 'raw', false), true)
-    assert.equal(fillsViewerHeight('json', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('json', 'raw', false), true)
-    assert.equal(fillsViewerHeight('html', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('html', 'raw', false), true)
-    assert.equal(fillsViewerHeight('pdf', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('image', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('video', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('csv', 'rendered', false), true)
-    assert.equal(fillsViewerHeight('markdown', 'rendered', false), false)
-    assert.equal(fillsViewerHeight('audio', 'rendered', false), false)
-    assert.equal(fillsViewerHeight('binary', 'raw', false), true)
-    assert.equal(fillsViewerHeight('image', 'raw', false), true)
-    assert.equal(fillsViewerHeight('text', 'raw', true), true)
+  test('★ 有独立承载面的预览都撑满正文，Markdown 正文与音频控制条不占 flex 余量', () => {
+    assert.equal(fillsViewerBody('code', 'rendered', false), true)
+    assert.equal(fillsViewerBody('code', 'raw', false), true)
+    assert.equal(fillsViewerBody('json', 'rendered', false), true)
+    assert.equal(fillsViewerBody('json', 'raw', false), true)
+    assert.equal(fillsViewerBody('html', 'rendered', false), true)
+    assert.equal(fillsViewerBody('html', 'raw', false), true)
+    assert.equal(fillsViewerBody('pdf', 'rendered', false), true)
+    assert.equal(fillsViewerBody('image', 'rendered', false), true)
+    assert.equal(fillsViewerBody('video', 'rendered', false), true)
+    assert.equal(fillsViewerBody('csv', 'rendered', false), true)
+    assert.equal(fillsViewerBody('markdown', 'rendered', false), false)
+    assert.equal(fillsViewerBody('audio', 'rendered', false), false)
+    assert.equal(fillsViewerBody('binary', 'raw', false), true)
+    assert.equal(fillsViewerBody('image', 'raw', false), true)
+    assert.equal(fillsViewerBody('text', 'raw', true), true)
   })
 })
 

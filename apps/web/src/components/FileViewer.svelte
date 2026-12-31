@@ -63,7 +63,7 @@
     absolutePathForReveal,
     fileKindOf,
     faceForOpening,
-    fillsViewerHeight,
+    fillsViewerBody,
     fileBrowserUrl,
     fileTabUrl,
     fileUrl,
@@ -291,9 +291,9 @@
    */
   $: mediaKind = viewed === null ? null : mediaKindOf(viewed.path)
   $: shownKind = mediaKind ?? kind
-  /** 有独立承载面的预览统一吃满正文；Markdown 正文与音频控制条保持内容高度。 */
-  $: contentFillsViewer =
-    viewed !== null && fillsViewerHeight(kind, face, readonlyLines)
+  /** 有独立承载面的预览吃满正文余量；不会改变弹窗本身固定的外层高度。 */
+  $: contentFillsViewerBody =
+    viewed !== null && fillsViewerBody(kind, face, readonlyLines)
   /*
    * ★ D309：只有**两面都真有东西**时才画切换器（`showsFaceSwitch`）。纯文本的
    *   「渲染」面与「原文」面逐字相同，画一个切了也不变的按钮是噪声——使用者的原话
@@ -945,8 +945,7 @@
 <Modal
   open={viewed !== null}
   size="full"
-  fillBody={contentFillsViewer}
-  fillHeight={contentFillsViewer}
+  fillBody={contentFillsViewerBody}
   ariaLabel={viewed?.name ?? ''}
   onclose={() => void requestClose()}
   title={parts.name}
@@ -1374,8 +1373,9 @@
    *
    * `height: 100%` 曾以为能拿到正文区高度，但浮层本身按内容撑高时，父高度并没有被
    * 确定下来，百分比最终仍落回内容高度。现在由 `Modal` 同时给浮层确定高度、把正文
-   * 变成 flex 列（`fillHeight` + `fillBody`），所有可填满面共用下面 `.fv-fillable`
-   * 那一条规则。`min-height` 留着当兜底；`resize: none` 是因为拖动会把"吃满正文"改坏。
+   * 变成 flex 列（`fillBody`），所有可填满面共用下面 `.fv-fillable` 那一条规则。
+   * 外层固定高由 `size="full"` 独占，查看器不按原文 / Markdown 分支改弹窗高度。
+   * `min-height` 留着当兜底；`resize: none` 是因为拖动会把"吃满正文"改坏。
    */
   textarea.fv-edit {
     width: 100%;
@@ -1409,9 +1409,9 @@
 
   /*
    * ★★ FileViewer 的“撑满”只认这一个机制（D519 之后统一收口）：
-   *   · Modal 的 fillBody + fillHeight 由 `contentFillsViewer` 同一次决定；
+   *   · Modal 的 fillBody 由 `contentFillsViewerBody` 决定，只影响正文内部；
    *   · 正文里会撑满的主体统一标 `.fv-fillable`；
-   *   · 是否填满的类别登记在 `FILLS_RENDERED_VIEWER`，新增 FileKind 时类型检查会提醒。
+   *   · 是否填满正文余量的类别登记在 `FILLS_RENDERED_VIEWER_BODY`，新增 FileKind 时类型检查会提醒。
    *
    * 以前代码面、原文面、HTML iframe 各自复制 flex 规则，已经连续漏了三次；不要把
    * `max-height: 62vh` / `height: 62vh` 的覆盖再写回单个分支。

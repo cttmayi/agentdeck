@@ -322,7 +322,7 @@ export function rawFaceIsHex(kind: FileKind, path = ''): boolean {
  * 承载框（iframe / 画布 / 表格 / 代码框）”：有就吃满正文，没有就让正文自然滚动。
  * Markdown 属于后者；音频只有一根控制条，也不该占满整块正文。
  */
-const FILLS_RENDERED_VIEWER: Record<FileKind, boolean> = {
+const FILLS_RENDERED_VIEWER_BODY: Record<FileKind, boolean> = {
   markdown: false,
   html: true,
   image: true,
@@ -337,20 +337,20 @@ const FILLS_RENDERED_VIEWER: Record<FileKind, boolean> = {
 }
 
 /**
- * 主内容面是否要撑满浮层正文。
+ * 主内容面是否要撑满浮层正文的剩余空间。
  *
  * 原文面（含图片 / 二进制的十六进制承载框）无论内容多少都吃满；渲染面按上表表态。
  * 这里不再接收路径：各 FileKind 的“这一面长什么样”已经够了，调用方再补一次分支判断
  * 会让 HTML / PDF、代码 / 普通文本重新分叉。
  */
-export function fillsViewerHeight(
+export function fillsViewerBody(
   kind: FileKind,
   face: FileFace,
   readonlyLines: boolean,
 ): boolean {
   if (readonlyLines) return true
   if (face === 'raw') return true
-  return FILLS_RENDERED_VIEWER[kind]
+  return FILLS_RENDERED_VIEWER_BODY[kind]
 }
 
 /**

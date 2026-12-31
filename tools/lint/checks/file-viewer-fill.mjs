@@ -4,11 +4,11 @@
  * 同一类缺陷已经出现过三次：可编辑原文被 `.fv-pre` 的 62vh 卡住、代码/JSON 渲染面
  * 各抄一套 `fv-code-fill`、HTML iframe 又漏了撑满规则。每次都只是给当前分支补一条
  * CSS，下一种内容出现时继续漏。现在高度只有一个入口：
- *   · Modal 的 `fillBody` / `fillHeight` 由同一个判断表达式控制；
+ *   · Modal 的 `fillBody` 由正文撑满判断控制，外层高度归 `size="full"`；
  *   · 需要撑满的主体统一标 `.fv-fillable`；
  *   · 共享选择器统一压过 62vh，并负责 flex / min-height / max-height / height。
  *
- * `fillsViewerHeight` 的 `Record<FileKind, boolean>` 已经让新增文件类别必须做决定；
+ * `fillsViewerBody` 的 `Record<FileKind, boolean>` 已经让新增文件类别必须做决定；
  * 这条检查守住模板接线，防止重新冒出按分支命名的 `fv-xxx-fill`。
  */
 
@@ -22,7 +22,7 @@ const FILE_LINES = 'apps/web/src/components/FileLinesView.svelte'
 const MODAL = 'packages/ui/src/components/Modal.svelte'
 const RULE = 'agentdeck/file-viewer-fill'
 const MESSAGE =
-  'FileViewer 的撑满高度走统一入口：Modal 的 fillBody/fillHeight 绑定同一个 `fillsViewerHeight` 结果，' +
+  'FileViewer 的正文撑满走统一入口：Modal 的 fillBody 由 `fillsViewerBody` 决定，外层高度由 `size="full"` 独占；' +
   '主体加 `.fv-fillable`，共享规则写 `:global(.modal-body.fill-body) > .fv-fillable { flex: 1 1 0; min-height: 0; max-height: none; height: auto; }`；' +
   '不要新增 `fv-code-fill` / `fv-frame-fill` 这类按分支复制的类'
 
@@ -99,41 +99,29 @@ export function scanFileViewerSource(text, file = FILE) {
 
   const modal = openingTags(code, 'Modal')[0]
   const fillBody = modal === undefined ? null : /\bfillBody=\{([^}]*)\}/.exec(modal.tag)
-  const fillHeight = modal === undefined ? null : /\bfillHeight=\{([^}]*)\}/.exec(modal.tag)
-  if (fillBody === null || fillHeight === null) {
+  if (fillBody === null) {
     findings.push(
       finding(
         file,
         text,
         modal?.start ?? 0,
-        'Modal 没有同时绑定 fillBody 与 fillHeight',
+        'Modal 没有绑定 fillBody',
       ),
     )
   } else {
     const bodyExpression = (fillBody[1] ?? '').trim()
-    const heightExpression = (fillHeight[1] ?? '').trim()
-    if (bodyExpression === '' || bodyExpression !== heightExpression) {
-      findings.push(
-        finding(
-          file,
-          text,
-          modal?.start ?? 0,
-          `fillBody={${bodyExpression}} 与 fillHeight={${heightExpression}} 不是同一个判断`,
-        ),
-      )
-    }
     const escapedExpression = bodyExpression.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const declaration = new RegExp(`\\$:\\s*${escapedExpression}\\s*=`).exec(code)
     if (
       declaration === null ||
-      !code.slice(declaration.index, declaration.index + 500).includes('fillsViewerHeight(')
+      !code.slice(declaration.index, declaration.index + 500).includes('fillsViewerBody(')
     ) {
       findings.push(
         finding(
           file,
           text,
           modal?.start ?? 0,
-          `${bodyExpression || '填满判断'} 没有由 fillsViewerHeight() 计算`,
+          `${bodyExpression || '正文撑满判断'} 没有由 fillsViewerBody() 计算`,
         ),
       )
     }

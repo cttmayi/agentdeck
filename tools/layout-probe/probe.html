@@ -12360,8 +12360,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
         facts['chat.fileViewerCodeFacesSameHeight'] = await (async () => {
           /*
            * 代码的渲染面以前被 `.fv-code { max-height: 62vh }` 卡住，而原文面已经
-           * 吃满 84vh 的浮层，所以来回切面时高度会突然跳一大截。现在两面共用
-           * `.fv-code-fill` 和 Modal 的 fillBody/fillHeight；同时再量一次长代码的
+           * 吃满 84vh 的浮层，所以来回切面时高度会突然跳一大截。现在外层高度由
+           * Modal 的 full 档位独占，两面共用 `.fv-fillable`；同时再量一次长代码的
            * 行号是否跟随正文滚动，保证“同高”不是靠各自滚出来的错觉。
            */
           if (!(await chatOpenFixtureConversation())) return false
