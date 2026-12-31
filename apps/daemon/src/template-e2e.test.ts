@@ -270,6 +270,7 @@ describe('D32：第一句话模版是全局配置（接口与写入口）', () =
       // ★ D436：这个工作目录里有没有知识库（只有聊天那一档的 ① 用得上）
       'knowledgeBase',
       'identity',
+      'teamGuidance',
       'attachments',
       'task',
     ])

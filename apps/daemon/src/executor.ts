@@ -1409,12 +1409,12 @@ export class RunExecutor {
        *   准备投递的身份（`{id,name,instructions}`）。用它比"跑起来之后再去库里查"更准
        *   ——agent 在排队期间被改了指令的话，这条 run 该用它被提交时的版本。
        */
-      const agentInstructions = [
-        prepared?.guidance,
-        agentConfig?.instructions ?? req.agentRef.instructions ?? null,
-      ]
-        .filter((part): part is string => part !== null && part !== undefined && part.trim() !== '')
-        .join('\n\n') || null
+      const storedAgentInstructions = agentConfig?.instructions ?? req.agentRef.instructions ?? null
+      const agentInstructions =
+        storedAgentInstructions !== null && storedAgentInstructions.trim() !== ''
+          ? storedAgentInstructions
+          : null
+      const teamTemplateContext = prepared?.team ?? null
       const deliveryPrompt = prepared?.prompt ?? req.prompt
 
       // ★ 第一句话的模版是**全局配置**（D32），挂在 workspace 上：一次设定，
@@ -1607,6 +1607,7 @@ export class RunExecutor {
               // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
               skillRoot: skillRootDir,
               instructions: agentInstructions,
+              team: teamTemplateContext,
               memory: memoryItems,
               language,
               /*
@@ -1637,6 +1638,7 @@ export class RunExecutor {
               // ★★ D522：技能正文根目录（模型要靠它去读 SKILL.md，见 first-sentence 那段注释）
               skillRoot: skillRootDir,
               instructions: agentInstructions,
+              team: teamTemplateContext,
               memory: memoryItems,
               language,
               // ★ D337：附件清单（第 ④ 块）——任务的 run 也走同一条投递

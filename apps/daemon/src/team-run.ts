@@ -1,9 +1,9 @@
 import type { Run, TeamRunSource } from '@agentdeck/protocol'
-import type { SandboxOptions } from '@agentdeck/agent-core'
+import type { SandboxOptions, TeamTemplateContext } from '@agentdeck/agent-core'
 
 export interface TeamPreparedRun {
-  /** 平台角色说明；执行器会把它放在 agent instructions 之前。 */
-  guidance: string
+  /** 协作角色上下文；执行器通过一句话模版的 `{{teamGuidance}}` 注入平台协议。 */
+  team?: TeamTemplateContext | null
   /** Team 消息重放出的可信信封；null 表示保留原本的人类消息正文。 */
   prompt: string | null
   /** 仅交给 MCP 子进程或运行时的非敏感环境变量。 */

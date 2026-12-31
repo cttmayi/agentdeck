@@ -755,8 +755,24 @@ test('只读任务准备为共享检出并启用可执行的只读沙箱', async
 
     const prepared = await harness.service.prepareRun(run)
     assert.ok(prepared)
+    assert.deepEqual(prepared.team, { role: 'worker', readOnly: true })
     assert.equal(prepared.sharedReadOnly, true)
     assert.deepEqual(prepared.sandbox, { mode: 'read-only' })
+    await prepared.cleanup()
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
+test('普通 Lead 运行只向模版传协作角色，不直接拼接提示词', async () => {
+  const harness = await createHarness()
+  try {
+    const run = await harness.store.getRun(LEAD_RUN_ID)
+    assert.ok(run)
+    const prepared = await harness.service.prepareRun(run)
+    assert.ok(prepared)
+    assert.deepEqual(prepared.team, { role: 'lead' })
+    assert.equal(prepared.prompt, null)
     await prepared.cleanup()
   } finally {
     await disposeHarness(harness)

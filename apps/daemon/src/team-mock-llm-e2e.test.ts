@@ -348,7 +348,10 @@ describe('团队状态：mock LLM 端到端', () => {
       assert.equal(active.members.filter((member) => member.status === 'running').length, 2)
 
       const runA = await harness.backend.waitForPrompt('TASK-A')
-      await harness.backend.waitForPrompt('TASK-B')
+      const runB = await harness.backend.waitForPrompt('TASK-B')
+      assert.match(runA.systemPrompt, /团队中的成员/)
+      assert.match(runA.systemPrompt, /只能读取共享工作区/)
+      assert.match(runB.systemPrompt, /团队中的成员/)
       const memberA = memberOf(active, first)
       const memberB = memberOf(active, second)
       assert.notEqual(memberA.id, memberB.id)

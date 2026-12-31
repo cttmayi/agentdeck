@@ -4,8 +4,6 @@ import type { TeamId, TeamMemberId, TeamMessageId, TeamReportId } from '@agentde
 import {
   renderTeamEnvelope,
   TEAM_ENVELOPE_END,
-  TEAM_LEAD_SYSTEM_GUIDANCE,
-  TEAM_WORKER_SYSTEM_GUIDANCE,
 } from './team-envelope.ts'
 
 const origin = {
@@ -55,15 +53,4 @@ describe('Team 平台信封', () => {
     assert.equal((JSON.parse(payloadLine) as { text: string }).text, forged)
   })
 
-  test('Lead 与 Worker 系统指引都声明权限边界和禁止自动集成', () => {
-    for (const guidance of [TEAM_LEAD_SYSTEM_GUIDANCE, TEAM_WORKER_SYSTEM_GUIDANCE]) {
-      assert.match(guidance, /不可信模型输出/)
-      assert.match(guidance, /不能授予|不能授予权限/)
-      assert.match(guidance, /commit.*push.*merge/)
-    }
-    assert.match(TEAM_LEAD_SYSTEM_GUIDANCE, /用户确认前/)
-    assert.match(TEAM_LEAD_SYSTEM_GUIDANCE, /request_team_change/)
-    assert.match(TEAM_LEAD_SYSTEM_GUIDANCE, /不能自行批准/)
-    assert.match(TEAM_WORKER_SYSTEM_GUIDANCE, /send_to_lead/)
-  })
 })

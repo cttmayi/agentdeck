@@ -614,6 +614,84 @@ describe('第一句话：默认模版', () => {
   })
 })
 
+describe('第一句话：协作角色', () => {
+  test('默认模版只放一个平台标签，不展开协作协议正文', () => {
+    for (const kind of ['execute', 'chat'] as const) {
+      const setting = DEFAULT_TEMPLATES[kind].setting ?? ''
+      assert.equal((setting.match(/\{\{teamGuidance\}\}/g) ?? []).length, 1)
+      assert.doesNotMatch(setting, /AgentDeck 团队负责人|AgentDeck 团队中的成员|request_team_change/)
+    }
+  })
+
+  test('普通运行不展开，负责人拿到完整协议，成员只拿到精简平台协议', () => {
+    const ordinary = buildBlocks(SAMPLE_CHAT_INPUT).setting
+    assert.doesNotMatch(ordinary, /AgentDeck 团队负责人|AgentDeck 团队中的成员/)
+
+    const lead = buildBlocks({ ...SAMPLE_CHAT_INPUT, team: { role: 'lead' } }).setting
+    assert.match(lead, /AgentDeck 团队负责人（Lead）/)
+    assert.match(lead, /用户确认前/)
+    assert.match(lead, /request_team_change/)
+    assert.match(lead, /验收标准和范围边界由你在任务说明中写清/)
+    assert.match(lead, /不可信模型输出/)
+    assert.match(lead, /不得自动 commit、push、merge/)
+    assert.doesNotMatch(lead, /团队中的成员/)
+
+    const worker = buildBlocks({
+      ...SAMPLE_CHAT_INPUT,
+      team: { role: 'worker', readOnly: false },
+    }).setting
+    assert.match(worker, /AgentDeck 团队中的成员/)
+    assert.match(worker, /send_to_lead/)
+    assert.match(worker, /不得自动 commit、push、merge/)
+    assert.doesNotMatch(worker, /团队负责人（Lead）|request_team_change|用户确认前/)
+    assert.doesNotMatch(worker, /只能读取共享工作区/)
+
+    const readOnly = buildBlocks({
+      ...SAMPLE_CHAT_INPUT,
+      team: { role: 'worker', readOnly: true },
+    }).setting
+    assert.match(readOnly, /只能读取共享工作区/)
+    assert.match(readOnly, /不能修改、创建或删除/)
+  })
+
+  test('标签控制协议位置，但用户模版删掉标签也不会删掉平台协议', () => {
+    const placed = buildBlocks({
+      ...SAMPLE_CHAT_INPUT,
+      team: { role: 'lead' },
+      template: { setting: 'BEFORE\n\n{{teamGuidance}}\n\n{{identity}}\n\nAFTER' },
+    }).setting
+    assert.ok(placed.indexOf('BEFORE') < placed.indexOf('AgentDeck 团队负责人（Lead）'))
+    assert.ok(placed.indexOf('AgentDeck 团队负责人（Lead）') < placed.indexOf('你是一个'))
+    assert.ok(placed.indexOf('你是一个') < placed.indexOf('AFTER'))
+    assert.equal((placed.match(/AgentDeck 团队负责人（Lead）/g) ?? []).length, 1)
+
+    const blocks = buildBlocks({
+      ...SAMPLE_CHAT_INPUT,
+      team: { role: 'lead' },
+      template: { setting: '## 我的设定\n\n{{identity}}' },
+    })
+    assert.match(blocks.setting, /你是一个/)
+    assert.match(blocks.setting, /AgentDeck 团队负责人（Lead）/)
+    assert.equal((blocks.setting.match(/AgentDeck 团队负责人（Lead）/g) ?? []).length, 1)
+  })
+
+  test('teamGuidance 只能直接放置一次，不能进入条件段或任务框', () => {
+    assert.equal(
+      validateTemplate('chat', 'setting', '{{#teamGuidance}}x{{/teamGuidance}}').ok,
+      false,
+    )
+    assert.equal(
+      validateTemplate('chat', 'setting', '{{#knowledgeBase}}{{teamGuidance}}{{/knowledgeBase}}').ok,
+      false,
+    )
+    assert.equal(
+      validateTemplate('chat', 'setting', '{{teamGuidance}}\n{{teamGuidance}}').ok,
+      false,
+    )
+    assert.equal(validateTemplate('chat', 'task', '{{teamGuidance}}\n{{task}}').ok, false)
+  })
+})
+
 // ══════════════════════════════════════════════════════════════════
 // 校验：退役变量要被"专门拒绝"
 // ══════════════════════════════════════════════════════════════════
@@ -760,11 +838,13 @@ describe('第一句话：模版校验（坏模版进不了库）', () => {
         // ★ D436：这个目录里有没有知识库（只有聊天那一档用得上）
         'knowledgeBase',
         'identity',
+        // 平台维护的单值标签；普通运行渲染为空，协作运行按真实角色展开
+        'teamGuidance',
         // ★ D340：附件清单是 ③ 任务块的第二个变量（D337 时短暂当过"第 ④ 块"）
         'attachments',
         'task',
       ],
-      '① 的框架七条 + {{identity}} + ② 的 {{attachments}} / {{task}} = 十条（★ D360 起只有两块；D522 加了 skillRoot）',
+      '① 的框架变量 + {{identity}} + 平台协作协议 + ② 的 {{attachments}} / {{task}}（★ D360 起只有两块；D522 加了 skillRoot）',
     )
     // 每条声明都属于一个块（两块）
     for (const v of TEMPLATE_VARIABLES) {

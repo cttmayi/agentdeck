@@ -73,7 +73,7 @@ import {
 import type { SubmitOutcome } from './executor.ts'
 import type { InternalRunOptions, TeamPreparedRun } from './team-run.ts'
 import { TeamTokenRegistry, type LeadTeamTokenIdentity, type TeamTokenIdentity, type WorkerTeamTokenIdentity } from './team-tokens.ts'
-import { TEAM_LEAD_SYSTEM_GUIDANCE, TEAM_WORKER_SYSTEM_GUIDANCE, renderTeamEnvelope } from './team-envelope.ts'
+import { renderTeamEnvelope } from './team-envelope.ts'
 import {
   TeamWorktreeError,
   ensureTeamWorktree,
@@ -82,9 +82,6 @@ import {
 import { effectiveInstructions } from './builtin-drafter.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
 import { repoFile } from './repo-root.ts'
-
-const READ_ONLY_TEAM_GUIDANCE =
-  '本成员当前只能读取共享工作区；不要修改、创建或删除共享工作区里的文件。'
 
 function runtimePermissionModeFor(mode: TeamWorkerPermissionMode): string | undefined {
   if (mode === 'auto') return 'auto'
@@ -1830,9 +1827,7 @@ export class TeamService {
         delivery: message.requestedDelivery,
       })
       return {
-        guidance: [TEAM_WORKER_SYSTEM_GUIDANCE, access === 'read-only' ? READ_ONLY_TEAM_GUIDANCE : null]
-          .filter((line): line is string => line !== null)
-          .join('\n'),
+        team: { role: 'worker', readOnly: access === 'read-only' },
         prompt: envelope,
         env: {},
         managedAppend: ['--strict-mcp-config', '--mcp-config', config.path],
@@ -1875,7 +1870,7 @@ export class TeamService {
     try {
       const config = await this.#writeMcpConfig(token.token, run.id)
       return {
-        guidance: TEAM_LEAD_SYSTEM_GUIDANCE,
+        team: { role: 'lead' },
         prompt: renderTeamEnvelope({
           origin: source.origin,
           replyToMessageId: message.replyToMessageId,
@@ -1913,7 +1908,7 @@ export class TeamService {
     try {
       const config = await this.#writeMcpConfig(token.token, run.id)
       return {
-        guidance: TEAM_LEAD_SYSTEM_GUIDANCE,
+        team: { role: 'lead' },
         prompt: null,
         env: {},
         managedAppend: ['--strict-mcp-config', '--mcp-config', config.path],
