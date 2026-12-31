@@ -26,7 +26,7 @@
  * cwd；turn/start 的 input 文本），而不是断言我们对协议的猜测。
  */
 
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const SCENARIO = process.env['FAKE_SCENARIO'] ?? 'ok'
@@ -59,10 +59,27 @@ const echoFile = process.env['FAKE_RPC_ECHO_FILE']
 const timelineFile = process.env['FAKE_TIMELINE_FILE']
 /** `initialize` 回话前故意等一会儿（让"串行窗口"宽到能量出来）。 */
 const INIT_DELAY_MS = Number(process.env['FAKE_INIT_DELAY_MS'] ?? 0)
+/** `initialize` 前等到时间线里出现这么多支已启动的进程，供并发断言做确定性握手。 */
+const INIT_WAIT_FOR_STARTS = Number(process.env['FAKE_INIT_WAIT_FOR_STARTS'] ?? 0)
 
 function appendTimeline(tag: string): void {
   if (!timelineFile) return
   appendFileSync(timelineFile, `${JSON.stringify({ pid: process.pid, tag, at: Date.now() })}\n`, 'utf8')
+}
+
+function observedStarts(): number {
+  if (!timelineFile) return 0
+  try {
+    const pids = new Set<number>()
+    for (const line of readFileSync(timelineFile, 'utf8').split('\n')) {
+      if (line.trim() === '') continue
+      const entry = JSON.parse(line) as { pid?: unknown; tag?: unknown }
+      if (entry.tag === 'start' && typeof entry.pid === 'number') pids.add(entry.pid)
+    }
+    return pids.size
+  } catch {
+    return 0
+  }
 }
 
 // 版本探测（`probe()` 会调 detectVersion）必须**早返回**：否则剧本的帧会
@@ -430,6 +447,18 @@ rl.on('line', (line) => {
           )
           process.exitCode = 1
           setTimeout(() => process.exit(1), 30)
+          break
+        }
+        if (INIT_WAIT_FOR_STARTS > 0) {
+          const waitForStarts = (): void => {
+            if (observedStarts() >= INIT_WAIT_FOR_STARTS) {
+              appendTimeline('initialize')
+              respond(id, { userAgent: 'codex/0.0.0-fake' })
+              return
+            }
+            setTimeout(waitForStarts, 10)
+          }
+          waitForStarts()
           break
         }
         if (INIT_DELAY_MS > 0) {

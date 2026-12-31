@@ -747,8 +747,12 @@ describe('★★★ D414：同一受管 home 的启动要串行（首次建库�
     try {
       const { backend, env } = makeBackend({
         scenario: 'ok',
-        // 缩短不必要，但要保证"回话"晚于"启动"到能量出来
-        extraEnv: { FAKE_TIMELINE_FILE: timelineFile, FAKE_INIT_DELAY_MS: '250' },
+        extraEnv: {
+          FAKE_TIMELINE_FILE: timelineFile,
+          ...(sameHome
+            ? { FAKE_INIT_DELAY_MS: '1000' }
+            : { FAKE_INIT_WAIT_FOR_STARTS: '2' }),
+        },
       })
       const optsA = execOpts({ workDir: workDirA, env: { ...env, CODEX_HOME: homeA } })
       const optsB = execOpts({ workDir: workDirB, env: { ...env, CODEX_HOME: homeB } })
