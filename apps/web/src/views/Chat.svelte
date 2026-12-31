@@ -2889,6 +2889,8 @@
   let voiceMode: VoiceOutputMode = 'input'
   let pendingVoiceSend: { text: string } | null = null
   let pendingVoiceTimer: ReturnType<typeof setTimeout> | null = null
+  let voiceButton: VoiceButton | null = null
+  let finishingVoiceForSend = false
 
   /** 清掉待发送的定时器（撤销 / 改字 / 卸载都走它，免得两颗定时器同时到点）。 */
   function cancelPendingVoiceSend(): void {
@@ -3004,6 +3006,34 @@
       const box = document.querySelector<HTMLTextAreaElement>('.pane-foot [data-composer] textarea')
       box?.focus()
     })
+  }
+
+  /**
+   * 从输入条发送：语音还没收尾时，先把停止和定稿做完，再发送合并后的草稿。
+   *
+   * 这一段必须放在 `send()` 外面：`send()` 也被斜杠命令和技能修复等路径调用，
+   * 那些程序化发送不需要等一次与它们无关的口述。输入条上的点击与 Enter 都走这里。
+   */
+  async function sendFromComposer(): Promise<void> {
+    if (sending || finishingVoiceForSend) return
+    const voice = voiceButton
+    if (voice === null) {
+      await send()
+      return
+    }
+    finishingVoiceForSend = true
+    try {
+      // 手动发送优先：先取消上一段口述留下的自动发送，避免定稿后再发第二次。
+      cancelPendingVoiceSend()
+      pendingVoiceSend = null
+      await voice.finish()
+      // 定稿回调可能刚为这次口述排了自动发送；这次要立刻发，倒计时不该再留一轮。
+      cancelPendingVoiceSend()
+      pendingVoiceSend = null
+      await send()
+    } finally {
+      finishingVoiceForSend = false
+    }
   }
 
   /*
@@ -4533,11 +4563,15 @@
           <ChatComposer
             bind:value={input}
             placeholder={$t(composerPlaceholderKey)}
-            disabled={runningTurn !== null}
+            disabled={runningTurn !== null || finishingVoiceForSend}
             sendLabel={$t('chat.send')}
-            sendDisabledTitle={runningTurn !== null ? $t('chat.sendWhileRunning') : $t('chat.sendNotReady')}
+            sendDisabledTitle={runningTurn !== null
+              ? $t('chat.sendWhileRunning')
+              : finishingVoiceForSend
+                ? $t('chat.voiceTranscribingTitle')
+                : $t('chat.sendNotReady')}
             normalize={normalizeSlashPrefix}
-            onsend={() => void send()}
+            onsend={() => void sendFromComposer()}
           >
           <!--
             ★ 分批第 278 批：**语音按钮**走输入条的 `extra`（右边那一组里，紧挨着回形针
@@ -4554,6 +4588,7 @@
               ★ onlive：录音期间把"已定稿 + 当前这句"实时交给输入框（边录边长字）。
             -->
             <VoiceButton
+              bind:this={voiceButton}
               onlive={(live) => (live === null ? clearVoiceLive() : applyVoiceLive(live))}
               ontext={(text) => insertDictation(text)}
             />

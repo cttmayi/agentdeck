@@ -96,6 +96,7 @@
     if (sessionId !== '') {
       void cancelVoiceSession(sessionId).catch(() => {})
     }
+    settleFinish()
   })
 
   // 状态外泄给调用方（页面可据此做点别的）
@@ -110,6 +111,20 @@
     }
   }
 
+  /** 等一次正在收尾的识别结束；发送动作靠它保证拿到最终文本后才继续。 */
+  let finishWaiters: Array<() => void> = []
+  let stopRequest: Promise<void> | null = null
+
+  function settleFinish(): void {
+    const waiters = finishWaiters
+    finishWaiters = []
+    for (const resolve of waiters) resolve()
+  }
+
+  function waitForFinish(): Promise<void> {
+    return new Promise((resolve) => finishWaiters.push(resolve))
+  }
+
   let sessionId = $state('')
 
   /** 轮询会话状态：录音时拿电平/时长/预览，结束后拿结果。 */
@@ -120,6 +135,7 @@
         void (async () => {
           try {
             const snap = await readVoiceSession(id)
+            if (sessionId !== id) return
             elapsedMs = snap.elapsedMs
             level = snap.level
             if (snap.state === 'recording') {
@@ -144,6 +160,9 @@
             } else if (snap.state === 'failed') {
               showToast(snap.error ?? $t('chat.voiceFailedNoReason'))
             }
+            stopRequest = null
+            // 必须排在 ontext 后面：调用方 await 完这里时，输入框已经拿到最终文本。
+            settleFinish()
             // cancelled：什么都不做（人反悔的那条路，不该再弹什么）
           } catch {
             stopPolling()
@@ -151,6 +170,8 @@
             phase = 'idle'
             onlive?.(null)
             showToast($t('chat.voiceLost'))
+            stopRequest = null
+            settleFinish()
           }
         })(),
       200,
@@ -172,6 +193,7 @@
     try {
       const body = await startVoiceSession()
       sessionId = body.id
+      stopRequest = null
       phase = 'recording'
       elapsedMs = 0
       level = 0
@@ -184,14 +206,33 @@
   }
 
   async function stop(): Promise<void> {
-    if (sessionId === '') return
+    const id = sessionId
+    if (id === '') return
     phase = 'transcribing'
-    try {
-      await stopVoiceSession(sessionId)
-    } catch {
-      // 停不下来也别卡住界面：轮询会把它带向终态
+    if (stopRequest === null) {
+      stopRequest = (async () => {
+        try {
+          await stopVoiceSession(id)
+        } catch {
+          // 停不下来也别卡住界面：轮询会把它带向终态
+        }
+        if (sessionId === id) poll(id)
+      })()
     }
-    poll(sessionId)
+    await stopRequest
+  }
+
+  /**
+   * 结束当前这段语音，并等到最终识别文本已经交给调用方。
+   *
+   * 这是给“说话还没结束时点发送”用的：录音中会先请求结束，定稿中则只等待；
+   * 重复调用共用同一次停止请求，不会发出两份停止请求，也不会提前发送实时预览。
+   */
+  export async function finish(): Promise<void> {
+    if (sessionId === '') return
+    const finished = waitForFinish()
+    if (phase === 'recording') void stop()
+    await finished
   }
 
   async function cancel(): Promise<void> {
@@ -203,11 +244,13 @@
     level = 0
     onlive?.(null)
     await cancelVoiceSession(id).catch(() => {})
+    stopRequest = null
+    settleFinish()
   }
 
   function onclick(): void {
     if (phase === 'recording') {
-      void stop()
+      void finish()
       return
     }
     if (phase === 'idle') void start()
