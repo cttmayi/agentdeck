@@ -108,6 +108,7 @@ describe('★ 安全边界文档（docs/reference/security.md）', () => {
     assert.match(server, /sendJson\(res, 403/, '非回环来源没有 403 拒绝路径')
     assert.match(md, /--allow-lan/, '文档没有说明局域网远端目录的显式开关')
     assert.match(server, /options\.allowLan === true/, '服务端没有把 --allow-lan 绑定到请求边界')
+    assert.match(server, /isAllowedLanPeerRequest\(req\.socket\.remoteAddress/, '服务端没有检查真实 TCP 来源地址')
   })
 
   test('★★ 「如实披露」里那三句话还在（不许被悄悄删掉）', () => {

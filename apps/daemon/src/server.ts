@@ -3128,6 +3128,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     const requestPath = url.pathname
     const remoteDirectoryPath =
       requestPath === '/api/remote-directory' || requestPath.startsWith('/api/remote-directory/')
+    if (
+      options.allowLan === true &&
+      !isAllowedLanPeerRequest(req.socket.remoteAddress, requestPath)
+    ) {
+      sendJson(res, 403, {
+        error: '开启 --allow-lan 后，其他机器只允许访问远端下载目录',
+      })
+      return
+    }
     const allowLanRemoteDirectory =
       options.allowLan === true && options.profile === 'remote' && remoteDirectoryPath
 
@@ -12470,6 +12479,18 @@ function isLanPageOrigin(origin: string): boolean {
     parsed.password === '' &&
     isPrivateIpv4(parsed.hostname)
   )
+}
+
+export function isLoopbackSocketAddress(address: string | undefined): boolean {
+  if (address === undefined) return false
+  if (address === '::1' || address === '::ffff:127.0.0.1') return true
+  return isIPv4(address) && address.startsWith('127.')
+}
+
+export function isAllowedLanPeerRequest(remoteAddress: string | undefined, requestPath: string): boolean {
+  if (remoteAddress === undefined || remoteAddress === '') return false
+  if (isLoopbackSocketAddress(remoteAddress)) return true
+  return requestPath === '/api/remote-directory' || requestPath.startsWith('/api/remote-directory/')
 }
 
 /** 首次启动时准备一个可用的 workspace 与默认 agent。 */

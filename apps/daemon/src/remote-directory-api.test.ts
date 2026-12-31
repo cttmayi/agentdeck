@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { startDaemon, type DaemonOptions } from './server.ts'
+import {
+  isAllowedLanPeerRequest,
+  isLoopbackSocketAddress,
+  startDaemon,
+  type DaemonOptions,
+} from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 const backend = {
@@ -59,6 +64,18 @@ async function requestWithHost(
 }
 
 describe('remote directory HTTP boundary', () => {
+  test('LAN peers are restricted by their real TCP address, not the Host header', () => {
+    assert.equal(isAllowedLanPeerRequest('192.168.1.10', '/api/remote-directory'), true)
+    assert.equal(isAllowedLanPeerRequest('192.168.1.10', '/api/remote-directory/skills/a'), true)
+    assert.equal(isAllowedLanPeerRequest('192.168.1.10', '/api/identity'), false)
+    assert.equal(isAllowedLanPeerRequest('192.168.1.10', '/api/runs'), false)
+    assert.equal(isAllowedLanPeerRequest('127.0.0.1', '/api/identity'), true)
+    assert.equal(isAllowedLanPeerRequest(undefined, '/api/remote-directory'), false)
+    assert.equal(isLoopbackSocketAddress('127.0.0.2'), true)
+    assert.equal(isLoopbackSocketAddress('::ffff:127.0.0.1'), true)
+    assert.equal(isLoopbackSocketAddress('::1'), true)
+  })
+
   test('the route exists only in the remote profile', async () => {
     const root = await makeTempDir('remote-directory-off')
     const daemon = await start(root)
