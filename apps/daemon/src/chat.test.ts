@@ -1,7 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Store } from '@agentdeck/domain'
 import {
@@ -18,6 +17,7 @@ import { submitChatTurn, titleFromText, TITLE_MAX } from './chat.ts'
 import type { RunExecutor } from './executor.ts'
 import { bundledMaterialRoot } from './material-seed.ts'
 import type { PlatformSlot } from './platform-slots.ts'
+import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 // ══════════════════════════════════════════════════════════════════
 // 标题
@@ -361,7 +361,7 @@ describe('说一轮：一轮 = 一条 run', () => {
   })
 
   test('平台管理者直接引用随包资料与现场清单，不向工作目录复制 material/', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'agentdeck-chat-platform-manager-'))
+    const root = await makeTempDir('chat-platform-manager')
     try {
       const workDir = join(root, 'workspace')
       const dataDir = join(root, 'data')
@@ -396,7 +396,7 @@ describe('说一轮：一轮 = 一条 run', () => {
       assert.ok(instructions.includes(available))
       assert.match(instructions, /本次是原地编辑/)
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await cleanup(root)
     }
   })
 })

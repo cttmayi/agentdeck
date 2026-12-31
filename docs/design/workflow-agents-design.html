@@ -4156,6 +4156,44 @@ a > button { width: 100%; }
     padding: 0;
   }
 
+.markdown .code-command-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2);
+  margin: 1em 0;
+}
+
+.markdown .code-command-block > pre {
+  min-width: 0;
+  margin: 0;
+}
+
+.markdown .code-command-bar {
+  display: flex;
+  align-items: flex-start;
+}
+
+.markdown .code-command-result {
+  grid-column: 1 / -1;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 14rem;
+}
+
+.markdown .code-command-result[data-state='failed'] {
+  border-color: var(--bad);
+  color: var(--text);
+}
+
 /**
  * ★★ D472：代码块上色（highlight.js 的 `.hljs-*` 类）与 ```mermaid 图。
  *

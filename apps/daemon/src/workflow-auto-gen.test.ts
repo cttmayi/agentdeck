@@ -4,14 +4,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { bundledMaterialRoot } from './material-seed.ts'
 import { startDaemon } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 
 /**
  * **编排生成者的整条链**（2026-11，D255）——端到端钉四件事：
  *
- *   ① **资料落盘**：给编排生成者起一轮对话之后，工作目录里有 `material/orchestration/`
- *      （使用者：写法要"以资料的形式动态输入到工作目录"）；
+ *   ① **资料引用**：平台管理者直接引用随包资料与现场清单，不把它们复制进工作目录；
  *   ② **预检**：工作目录里出现候选（`workflow-draft/<名字>/`）时，独立候选接口返回
  *      `workflowCandidates`（界面据此画卡片，消息详情不等待目录扫描）；
  *   ③ **入库**：`POST …/workflow-adopt` 把目录搬成一条编排（`source: 'ai'`、`apiVersion`、
@@ -56,8 +56,8 @@ interface Json {
   [k: string]: unknown
 }
 
-describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检 → 收进编排库）', () => {
-  test('★★ 一条链走通：资料在、候选在、入库成、同名 409、覆盖同 id、非生成者 400', async () => {
+describe('★ D255：平台管理者生成编排（资料引用 → 候选预检 → 收进编排库）', () => {
+  test('★★ 一条链走通：资料可引用、候选在、入库成、同名 409、覆盖同 id、非生成者 400', async () => {
     const dataDir = await makeTempDir('wf-autogen')
     const workRoot = await makeTempDir('wf-autogen-work')
     const daemon = await startDaemon({
@@ -86,17 +86,14 @@ describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检
       }
       const maker = agents.agents.find((a) => a.name === '平台管理者')
       assert.ok(maker, '启动对账应当建出「平台管理者」')
-      /*
-       * ① 身份里不再有 API 清单，只有"先读资料"的指针
-       *   （使用者：「由于 workflow 的代码形式会经常变化，最好以资料的形式动态输入」）。
-       */
+      // ① 身份里不再有 API 清单；资料路径由每轮上下文直接引用
       assert.ok(
-        (maker.instructions ?? '').includes('material/platform/README.md'),
-        '身份里要指向平台总览',
+        (maker.instructions ?? '').includes('「现场清单」绝对路径'),
+        '身份里要告诉管理者每轮会提供现场清单',
       )
       assert.ok(
-        (maker.instructions ?? '').includes('material/orchestration/README.md'),
-        '身份里要指向资料包',
+        (maker.instructions ?? '').includes('「资料根目录」下的 `platform/README.md`'),
+        '身份里要告诉管理者每轮会提供资料根目录',
       )
       assert.ok(
         !(maker.instructions ?? '').includes('reuseOutput'),
@@ -110,7 +107,9 @@ describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ agentId: maker.id, text: '' }),
         })
-      ).json()) as { conversation: { id: string; workDir: string | null } }
+      ).json()) as {
+        conversation: { id: string; workDir: string | null; workspaceId: string }
+      }
       const convId = created.conversation.id
       /*
        * ★ D496：目录名是创建时间戳，**拼不出来**——用接口回给的那个。
@@ -125,26 +124,26 @@ describe('★ D255：平台管理者生成编排（资料落盘 → 候选预检
       })
       assert.equal(turn.status, 202, '这一轮要真的跑起来（假后端）')
 
-      // ① 资料落盘到工作目录
+      // ① 资料与现场清单直接引用；平台管理者的工作目录不复制 material/
       const workDir = convDir
-      const seeded = join(workDir, 'material', 'orchestration')
-      assert.ok(existsSync(join(seeded, 'api.md')), 'material/orchestration/api.md 要落盘')
-      assert.ok(existsSync(join(seeded, 'api-version.json')), 'api-version.json 要落盘')
-      const index = await readFile(join(workDir, 'material', 'README.md'), 'utf8')
-      assert.ok(index.includes('orchestration'), '索引里写明这次是哪一包')
-      /*
-       * ★★ D397：**自查工具随资料一起落盘**，而且**在工作目录里真的能跑**
-       *   （生成者就是在这个位置调它：`node material/orchestration/tools/check.mjs …`）。
-       */
-      const tool = join(seeded, 'tools', 'check.mjs')
-      assert.ok(existsSync(tool), 'material/orchestration/tools/check.mjs 要随资料落盘')
+      assert.equal(existsSync(join(workDir, 'material')), false, '平台管理者不复制资料包')
+      const available = join(
+        dataDir,
+        'runtime',
+        'platform-manager',
+        created.conversation.workspaceId,
+        'available.md',
+      )
+      assert.ok(existsSync(available), '现场清单应直接写到平台运行目录')
+      const tool = join(bundledMaterialRoot(), 'orchestration', 'tools', 'check.mjs')
+      assert.ok(existsSync(tool), '随包资料里必须有编排自查工具')
 
       // ② 铺一个候选 ⇒ 独立候选接口返回 workflowCandidates
       await writeCandidate(workDir, '周报流水线')
-      // ★ D397：生成者就是这样自查的——在工作目录里跑那份工具（干净的候选 ⇒ 退出码 0）
+      // ★ D397：生成者直接运行随包自查工具（干净的候选 ⇒ 退出码 0）
       const checkOut = (() => {
         try {
-          return execFileSync(process.execPath, ['material/orchestration/tools/check.mjs', 'workflow-draft/周报流水线'], {
+          return execFileSync(process.execPath, [tool, 'workflow-draft/周报流水线'], {
             cwd: workDir,
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'pipe'],

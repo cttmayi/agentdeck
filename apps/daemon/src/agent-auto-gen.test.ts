@@ -9,7 +9,7 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
 /**
  * **智能体生成者整条链**（2026-11，D256）——与 D255（编排）同一张图纸，端到端钉四件事：
  *
- *   ① **资料落盘**：给智能体生成者起一轮对话之后，工作目录里有 `material/agent/`；
+ *   ① **资料引用**：平台管理者直接引用随包资料与现场清单，不把它们复制进工作目录；
  *   ② **预检**：出现候选（`agent-draft/<岗位名>/`）时，独立候选接口返回 `agentCandidates`；
  *   ③ **入库**：`POST …/agent-adopt` 建智能体 + 把配套技能落成它的**独有技能**；
  *   ④ **同名不覆盖 + 只有生成者的对话能入库**：409 / 400，两句原话都要说清楚。
@@ -75,8 +75,8 @@ async function writeCandidate(workDir: string, dirName: string): Promise<void> {
   )
 }
 
-describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预检 → 生成智能体）', () => {
-  test('★★ 一条链走通：资料在、候选在、入库成、同名 409、非生成者 400', async () => {
+describe('★ D256：平台管理者生成智能体（资料引用 → 候选预检 → 生成智能体）', () => {
+  test('★★ 一条链走通：资料可引用、候选在、入库成、同名 409、非生成者 400', async () => {
     const dataDir = await makeTempDir('agent-autogen')
     const workRoot = await makeTempDir('agent-autogen-work')
     const daemon = await startDaemon({
@@ -105,14 +105,14 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
       }
       const maker = agents.agents.find((a) => a.name === '平台管理者')
       assert.ok(maker, '启动对账应当建出「平台管理者」')
-      // ① 身份只留"先读资料"的指针（写法细节在资料里）
+      // ① 身份只留"先看现场与资料"的指针（具体路径由每轮上下文直接引用）
       assert.ok(
-        (maker.instructions ?? '').includes('material/platform/README.md'),
-        '身份里要指向平台总览',
+        (maker.instructions ?? '').includes('「现场清单」绝对路径'),
+        '身份里要告诉管理者每轮会提供现场清单',
       )
       assert.ok(
-        (maker.instructions ?? '').includes('material/agent/README.md'),
-        '身份里要指向资料包',
+        (maker.instructions ?? '').includes('「资料根目录」下的 `platform/README.md`'),
+        '身份里要告诉管理者每轮会提供资料根目录',
       )
       assert.ok(
         !(maker.instructions ?? '').includes('agent-draft.md'),
@@ -125,7 +125,9 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ agentId: maker.id, text: '' }),
         })
-      ).json()) as { conversation: { id: string; workDir: string | null } }
+      ).json()) as {
+        conversation: { id: string; workDir: string | null; workspaceId: string }
+      }
       const convId = created.conversation.id
       /*
        * ★ D496：目录名是创建时间戳，**拼不出来**——用接口回给的那个。
@@ -140,10 +142,18 @@ describe('★ D256：平台管理者生成智能体（资料落盘 → 候选预
       })
       assert.equal(turn.status, 202)
 
-      // ① 资料落盘
+      // ① 资料与现场清单直接引用；平台管理者的工作目录不复制 material/
       const workDir = convDir
-      assert.ok(existsSync(join(workDir, 'material', 'agent', 'shape.md')), 'material/agent/shape.md 要落盘')
-      assert.ok(existsSync(join(workDir, 'material', 'agent', 'norms.md')), 'norms.md 要落盘')
+      assert.equal(existsSync(join(workDir, 'material')), false, '平台管理者不复制资料包')
+      const available = join(
+        dataDir,
+        'runtime',
+        'platform-manager',
+        created.conversation.workspaceId,
+        'available.md',
+      )
+      assert.ok(existsSync(available), '现场清单应直接写到平台运行目录')
+      assert.match(await readFile(available, 'utf8'), /已有对象/)
 
       // ② 候选 → 独立候选接口（消息详情不再携带目录扫描结果）
       await writeCandidate(workDir, '会议纪要助理')
