@@ -886,6 +886,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   process.stdout.write(
     `\nAgentDeck 已就绪\n` +
       (options.profile === DEFAULT_PROFILE ? '' : `  频道：${options.profile}\n`) +
+      (options.allowLan
+        ? '  共享：局域网只读远端目录；其他接口只允许服务器本机\n'
+        : '') +
       `  地址：${daemon.url}\n  数据：${options.dataDir}\n` +
       `  工作目录：${daemon.workRoot}\n  技能目录：${daemon.skillsRoot}\n` +
       `  提炼技能目录：${daemon.skillsMineRoot}\n` +
