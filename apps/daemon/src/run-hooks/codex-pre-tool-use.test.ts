@@ -100,7 +100,9 @@ test('Codex 受管 hook 写入 CODEX_HOME，允许时保持静默', async () => 
     assert.match(config.hooks.PreToolUse[0]!.matcher, /Bash/u)
     assert.match(config.hooks.PreToolUse[0]!.matcher, /apply_patch/u)
     assert.match(config.hooks.PreToolUse[0]!.matcher, /view_image/u)
-    assert.ok(config.hooks.PreToolUse[0]!.hooks[0]!.command.includes(hook.scriptPath))
+    assert.ok(
+      config.hooks.PreToolUse[0]!.hooks[0]!.command.includes(JSON.stringify(hook.scriptPath)),
+    )
     assert.deepEqual(await readdir(workDir), [], 'hook 不写任务工作目录')
 
     const allowed = await decide(hook.scriptPath, 'Bash', { command: 'pwd' }, workDir)

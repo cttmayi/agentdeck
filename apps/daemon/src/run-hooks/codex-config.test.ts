@@ -60,7 +60,11 @@ test('syncCodexConfigDir：把源 ~/.codex 的 auth.json 与 config.toml copy �
       hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> }
     }
     assert.match(hooksFile.hooks.PreToolUse[0]!.matcher, /apply_patch/u)
-    assert.ok(hooksFile.hooks.PreToolUse[0]!.hooks[0]!.command.includes(result.hookScript!))
+    assert.ok(
+      hooksFile.hooks.PreToolUse[0]!.hooks[0]!.command.includes(
+        JSON.stringify(result.hookScript!),
+      ),
+    )
 
     const auth = JSON.parse(await readFile(join(configDir, 'auth.json'), 'utf8')) as { OPENAI_API_KEY: string }
     assert.equal(auth.OPENAI_API_KEY, 'sk-test-456')

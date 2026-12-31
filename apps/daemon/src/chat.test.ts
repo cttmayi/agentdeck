@@ -197,25 +197,28 @@ describe('说一轮：一轮 = 一条 run', () => {
   })
 
   test('发送前只加入存在的明确外部路径；再次提到读写路径不降级', async () => {
-    const fresh = makeFakes({ conversationWorkDir: '/repo/app' })
+    const workDir = resolve('/repo/app')
+    const outputPath = resolve('/tmp/output.csv')
+    const missingPath = resolve('/tmp/missing.csv')
+    const fresh = makeFakes({ conversationWorkDir: workDir })
     const checkPath = async (path: string): Promise<boolean> =>
-      path !== '/tmp/missing.csv'
+      path !== missingPath
     const first = await submitChatTurn(
       fresh.store,
       fresh.executor,
       fresh.conversation,
       fresh.agent,
-      '看一下 /tmp/output.csv，再看 /tmp/missing.csv，再读 /repo/app/inside.md',
+      `看一下 ${outputPath}，再看 ${missingPath}，再读 ${join(workDir, 'inside.md')}`,
       1,
       WORK_ROOT,
       { externalPathExists: checkPath },
     )
     assert.deepEqual(first.conversation.externalPaths, [
-      { path: '/tmp/output.csv', mode: 'read' },
+      { path: outputPath, mode: 'read' },
     ])
     assert.deepEqual(first.externalPathScan, {
-      added: ['/tmp/output.csv'],
-      missing: ['/tmp/missing.csv'],
+      added: [outputPath],
+      missing: [missingPath],
     })
     assert.deepEqual(fresh.patches[0]!.externalPaths, first.conversation.externalPaths)
     assert.equal(
@@ -225,21 +228,21 @@ describe('说一轮：一轮 = 一条 run', () => {
     )
 
     const writable = makeFakes({
-      conversationWorkDir: '/repo/app',
-      externalPaths: [{ path: '/tmp/output.csv', mode: 'write' }],
+      conversationWorkDir: workDir,
+      externalPaths: [{ path: outputPath, mode: 'write' }],
     })
     const second = await submitChatTurn(
       writable.store,
       writable.executor,
       writable.conversation,
       writable.agent,
-      '继续更新 /tmp/output.csv',
+      `继续更新 ${outputPath}`,
       2,
       WORK_ROOT,
       { externalPathExists: checkPath },
     )
     assert.deepEqual(second.conversation.externalPaths, [
-      { path: '/tmp/output.csv', mode: 'write' },
+      { path: outputPath, mode: 'write' },
     ])
     assert.equal(writable.patches.some((patch) => 'externalPaths' in patch), false)
   })

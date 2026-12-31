@@ -144,7 +144,9 @@ test('hook 决策矩阵：Bash 只拦明显越界', async () => {
     const cases: Array<[string, string]> = [
       ['pwd', 'allow'],
       ['ls -la', 'allow'],
-      ['/usr/bin/env true', 'allow'],
+      ...(process.platform === 'win32'
+        ? []
+        : [['/usr/bin/env true', 'allow'] as [string, string]]),
       ['find . -type f | head', 'allow'],
       ['curl -s https://example.com', 'allow'], // URL 不是绝对路径
       ['curl -o doc/out.html https://example.com', 'allow'], // 相对落点

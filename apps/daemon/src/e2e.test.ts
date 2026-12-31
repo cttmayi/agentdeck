@@ -1559,9 +1559,10 @@ describe('★ claude 个人配置隔离（D78）：CLAUDE_CONFIG_DIR 传下去�
       const hookEntry = written.hooks?.PreToolUse?.[0]
       assert.ok(hookEntry, '受管 settings.json 必须带 PreToolUse hook（任务隔离靠它硬拦截）')
       assert.match(hookEntry.matcher, /Bash/u, '要拦 Bash（实测它会 ls .. 看兄弟任务目录）')
+      const python = process.platform === 'win32' ? 'python' : 'python3'
       assert.ok(
         hookEntry.hooks[0]!.command ===
-          `python3 ${JSON.stringify(join(claudeHome, 'agentdeck-hooks', 'pre-tool-use.py'))}`,
+          `${python} ${JSON.stringify(join(claudeHome, 'agentdeck-hooks', 'pre-tool-use.py'))}`,
         `hook 命令要指向受管目录里的脚本：${hookEntry.hooks[0]!.command}`,
       )
       await stat(join(claudeHome, 'agentdeck-hooks', 'pre-tool-use.py')).then(
