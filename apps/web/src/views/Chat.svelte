@@ -3122,6 +3122,7 @@
   async function runDisplayedCommand(button: HTMLButtonElement): Promise<void> {
     const conversation = activeConversation
     const bar = button.parentElement
+    const block = bar?.closest('.code-command-block') ?? null
     const pre = bar?.previousElementSibling
     const code = pre?.querySelector('code')
     const command = code?.textContent?.trim() ?? ''
@@ -3129,17 +3130,18 @@
     if (
       conversation === null ||
       bar === null ||
+      block === null ||
       command === '' ||
       (shell !== 'shell' && shell !== 'powershell' && shell !== 'cmd') ||
       button.dataset['commandState'] === 'running'
     ) {
       return
     }
-    bar.querySelector('.code-command-result')?.remove()
+    block.querySelector('.code-command-result')?.remove()
     const resultView = document.createElement('div')
     resultView.className = 'code-command-result'
     resultView.setAttribute('aria-live', 'polite')
-    bar.insertAdjacentElement('afterend', resultView)
+    block.append(resultView)
     button.dataset['commandState'] = 'running'
     button.disabled = true
     button.textContent = $t('markdown.runCommandRunning')

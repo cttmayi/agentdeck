@@ -4119,25 +4119,26 @@ a > button { width: 100%; }
   }
 
 .markdown .code-command-block {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--sp-2);
+  position: relative;
   margin: 1em 0;
 }
 
 .markdown .code-command-block > pre {
+  width: 100%;
   min-width: 0;
   margin: 0;
+  padding-right: 5.5rem;
 }
 
 .markdown .code-command-bar {
-  display: flex;
-  align-items: flex-start;
+  position: absolute;
+  z-index: 1;
+  top: var(--sp-2);
+  right: var(--sp-2);
 }
 
 .markdown .code-command-result {
-  grid-column: 1 / -1;
+  margin-top: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);

@@ -197,4 +197,8 @@
     padding: var(--sp-2);
     overflow-x: auto;
   }
+
+  .bubble.markdown :global(.code-command-block > pre) {
+    padding-right: 5.5rem;
+  }
 </style>
