@@ -37,11 +37,13 @@ test('★★ 统一目录的名字格只印一次名字（D452：D236 改名留�
   const end = text.indexOf('{:else}', start)
   const row = text.slice(start, end > 0 ? end : start + 4000)
   const rowStart = row.indexOf('<tr data-catalog-item')
-  const cellStart = row.indexOf('<td>', rowStart)
-  const cellEnd = row.indexOf('</td>', cellStart)
+  const cellTag = /<td(?:\s[^>]*)?>/.exec(row.slice(rowStart))
+  const cellStart = cellTag ? rowStart + cellTag.index : -1
+  const cellEnd = cellStart >= 0 ? row.indexOf('</td>', cellStart) : -1
   assert.ok(rowStart >= 0 && cellStart >= 0 && cellEnd > cellStart, '名字格边界找不到')
   const cell = row.slice(cellStart, cellEnd).replace(/<!--[\s\S]*?-->/g, '')
-  const hits = (cell.match(/\{item\.name\}/g) ?? []).length
+  const visibleText = cell.replace(/<[^>]*>/g, '')
+  const hits = (visibleText.match(/\{item\.name\}/g) ?? []).length
   assert.equal(hits, 1, `名字格出现了 ${hits} 次 {item.name}——同一个名字被印了多遍`)
 })
 
@@ -62,7 +64,9 @@ test('★★ 安装页两张统一目录表 + 技能页两张表都走紧凑档�
     2,
     `安装页应该有 2 张表（统一技能目录 / 统一智能体目录），实得 ${installTables.length}`,
   )
-  const withoutTightInstall = installTables.filter((t) => !t.includes('tableClass="table--tight"'))
+  const hasTightClass = (table: string) =>
+    /tableClass="(?:[^"]*\s)?table--tight(?:\s[^"]*)?"/.test(table)
+  const withoutTightInstall = installTables.filter((table) => !hasTightClass(table))
   assert.deepEqual(
     withoutTightInstall,
     [],
@@ -74,7 +78,7 @@ test('★★ 安装页两张统一目录表 + 技能页两张表都走紧凑档�
     2,
     `技能页应该有 2 张表（主表 / 本机目录），实得 ${skillsTables.length}`,
   )
-  const withoutTightSkills = skillsTables.filter((t) => !t.includes('tableClass="table--tight"'))
+  const withoutTightSkills = skillsTables.filter((table) => !hasTightClass(table))
   assert.deepEqual(
     withoutTightSkills,
     [],

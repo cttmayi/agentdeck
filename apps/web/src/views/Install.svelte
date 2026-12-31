@@ -727,7 +727,7 @@
 
           {#if skillCatalog.length > 0}
             <Table
-              tableClass="table--tight"
+              tableClass="table--tight catalog-table"
               columns={[
                 { label: $t('skills.colName') },
                 { label: $t('skills.colSource') },
@@ -743,36 +743,36 @@
                   {@const state = item.packId
                     ? skillPackCatalogEntryState(local, { packId: item.packId, name: item.name })
                     : catalogEntryState(local, { name: item.name, version: item.version })}
+                  {@const detail = item.remote
+                    ? `${item.version ? `v${item.version}` : $t('common.noVersion')}${item.fileCount === null ? '' : ` · ${$t('install.remoteFileCount', { count: item.fileCount })}`}`
+                    : item.categories.map(catLabel).join(' · ')}
                   <tr data-catalog-item={item.key}>
-                    <td>
-                      <code>{item.name}</code>
-                      <div class="faint fs-xs">
-                        {$t(item.kind === 'skill-pack' ? 'install.typeSkillPack' : 'install.typeSkill')}
-                      </div>
-                      {#if item.remote}
-                        <div class="faint fs-xs">
-                          {item.version ? `v${item.version}` : $t('common.noVersion')}
-                          {#if item.fileCount !== null}
-                            · {$t('install.remoteFileCount', { count: item.fileCount })}
-                          {/if}
+                    <td class="catalog-item-cell">
+                      <div class="catalog-item-main">
+                        <div class="catalog-item-title">
+                          <code class="catalog-item-name ellipsis" title={item.name}>{item.name}</code>
+                          <span class="catalog-item-kind">{$t(item.kind === 'skill-pack' ? 'install.typeSkillPack' : 'install.typeSkill')}</span>
                         </div>
-                      {:else if item.categories.length > 0}
-                        <div class="faint fs-xs">{item.categories.map(catLabel).join(' · ')}</div>
-                      {/if}
+                        {#if detail}
+                          <div class="catalog-item-meta faint fs-xs ellipsis" title={detail}>{detail}</div>
+                        {/if}
+                      </div>
                     </td>
-                    <td>
-                      <span class="catalog-source-tag">
-                        {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
-                      </span>
-                      <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                    <td class="catalog-source-cell">
+                      <div class="catalog-source-line">
+                        <span class="catalog-source-tag">
+                          {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
+                        </span>
+                        <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                      </div>
                     </td>
-                    <td class="faint fs-xs">
-                      {item.summary || '—'}
+                    <td class="catalog-summary-cell faint fs-xs">
+                      <div class="ellipsis" title={item.summary || '—'}>{item.summary || '—'}</div>
                       {#if item.needs}
                         <div class="warn fs-xs">{item.needs}</div>
                       {/if}
                     </td>
-                    <td>
+                    <td class="catalog-action-cell">
                       <button
                         type="button"
                         class={state.action === 'install' ? 'btn btn--secondary btn--sm' : 'btn btn--sm'}
@@ -973,7 +973,7 @@
 
           {#if agentCatalog.length > 0}
             <Table
-              tableClass="table--tight"
+              tableClass="table--tight catalog-table"
               columns={[
                 { label: $t('skills.colName') },
                 { label: $t('skills.colSource') },
@@ -985,32 +985,39 @@
                 {#each agentCatalog as item (item.key)}
                   {@const local = $agents.find((agent) => agent.name === item.name)}
                   {@const state = agentCatalogEntryState(local, { name: item.name })}
+                  {@const detail = item.remote
+                    ? $t('install.remoteAgentContents', {
+                        skills: item.remote.skillCount,
+                        subagents: item.remote.subagentCount,
+                      })
+                    : ''}
                   <tr data-catalog-item={item.key}>
-                    <td>
-                      <code>{item.name}</code>
-                      <div class="faint fs-xs">{$t('install.typeAgent')}</div>
-                      {#if item.remote}
-                        <div class="faint fs-xs">
-                          {$t('install.remoteAgentContents', {
-                            skills: item.remote.skillCount,
-                            subagents: item.remote.subagentCount,
-                          })}
+                    <td class="catalog-item-cell">
+                      <div class="catalog-item-main">
+                        <div class="catalog-item-title">
+                          <code class="catalog-item-name ellipsis" title={item.name}>{item.name}</code>
+                          <span class="catalog-item-kind">{$t('install.typeAgent')}</span>
                         </div>
-                      {/if}
+                        {#if detail}
+                          <div class="catalog-item-meta faint fs-xs ellipsis" title={detail}>{detail}</div>
+                        {/if}
+                      </div>
                     </td>
-                    <td>
-                      <span class="catalog-source-tag">
-                        {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
-                      </span>
-                      <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                    <td class="catalog-source-cell">
+                      <div class="catalog-source-line">
+                        <span class="catalog-source-tag">
+                          {item.source === 'local' ? $t('install.sourceLocal') : $t('install.sourceRemote')}
+                        </span>
+                        <span class="faint fs-xs list-source ellipsis" title={item.sourceDetail}>{item.sourceDetail}</span>
+                      </div>
                     </td>
-                    <td class="faint fs-xs">
-                      {item.summary || '—'}
+                    <td class="catalog-summary-cell faint fs-xs">
+                      <div class="ellipsis" title={item.summary || '—'}>{item.summary || '—'}</div>
                       {#if item.needs}
                         <div class="warn fs-xs">{item.needs}</div>
                       {/if}
                     </td>
-                    <td>
+                    <td class="catalog-action-cell">
                       <div class="action-cell">
                         <button
                           type="button"
@@ -1168,7 +1175,6 @@
 
   .catalog-source-tag {
     display: inline-block;
-    margin-right: var(--sp-1);
     padding: 0 var(--sp-2);
     border: 1px solid var(--line);
     border-radius: var(--radius-pill);
@@ -1177,13 +1183,72 @@
     white-space: nowrap;
   }
 
+  .catalog-item-main {
+    min-width: 0;
+  }
+
+  .catalog-item-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+
+  .catalog-item-name {
+    font-weight: 600;
+  }
+
+  .catalog-item-kind {
+    flex: 0 0 auto;
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+
+  .catalog-item-meta {
+    display: block;
+    margin-top: 2px;
+  }
+
+  .catalog-source-line {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  :global(.catalog-table) {
+    table-layout: fixed;
+    min-width: 52rem;
+  }
+
+  /* 固定各列宽度，让长名称、来源和摘要各自在列内省略，而不是把最后的操作列
+     推到横向滚动区外。 */
+  .catalog-item-cell {
+    width: 25%;
+  }
+
+  .catalog-source-cell {
+    width: 27%;
+  }
+
+  .catalog-action-cell {
+    width: 5.5rem;
+    white-space: nowrap;
+  }
+
   /* 本地清单的「来源」列：一条 GitHub 链接或本地路径可能很长。单行省略、全文在
      title 里——列表是用来扫的，一行被撑成十行就扫不动了。 */
   .list-source {
     /* D191：截断三条收进全局 `.ellipsis`（markup 已带） */
-    display: inline-block;
-    max-width: 20rem;
-    vertical-align: bottom;
+    display: block;
+    flex: 1 1 auto;
+    max-width: 100%;
   }
 
 </style>
