@@ -70,8 +70,9 @@ test('syncCodexConfigDir：把源 ~/.codex 的 auth.json 与 config.toml copy �
     assert.equal(auth.OPENAI_API_KEY, 'sk-test-456')
     const toml = await readFile(join(configDir, 'config.toml'), 'utf8')
     assert.match(toml, /base_url = "http:\/\/127\.0\.0\.1:8080"/, 'config.toml 整份 copy（端点不能丢）')
+    const hookTrustKey = `${result.hooksPath}:pre_tool_use:0:0`
     assert.ok(
-      toml.includes(`[hooks.state."${result.hooksPath}:pre_tool_use:0:0"]`),
+      toml.includes(`[hooks.state.${JSON.stringify(hookTrustKey)}]`),
       '受管 config.toml 要信任自己生成的 hook',
     )
     assert.ok(toml.includes(`trusted_hash = "${result.hookTrustHash}"`))
