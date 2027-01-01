@@ -23,6 +23,11 @@
     .daemon{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:12px}
     .dot{width:7px;height:7px;border-radius:50%;background:#2e9b63;box-shadow:0 0 0 3px #e5f5ec}
     .demo-tag{height:20px;padding:3px 7px 0;border:1px dashed #aab3c0;border-radius:999px;color:var(--faint);font-size:10px}
+    .owner-key{display:none;align-items:center;gap:5px}.annotations-on .owner-key{display:flex}
+    .owner-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border:1px solid;border-radius:999px;font-size:9.5px;font-weight:650;white-space:nowrap}.owner-chip.owner-flow{border-color:#cabff0;background:#f5f2ff;color:#5d469f}.owner-chip.platform{border-color:#b8cbe8;background:#eef4fc;color:#365f97}
+    .owner-toggle{height:25px;padding:0 8px;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--dim);font-size:10px;cursor:pointer}.owner-toggle[aria-pressed="true"]{border-color:#9db4d2;background:var(--blue-bg);color:#345a8e}
+    .owner-strip{display:none;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:0 22px 10px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:#fbfcfe;color:var(--dim);font-size:10px}.annotations-on .owner-strip{display:flex}.owner-strip .owner-item{display:flex;align-items:center;gap:5px;min-width:0}.owner-strip .owner-item + .owner-item{padding-left:8px;border-left:1px solid var(--border)}
+    .owner-marker{display:none;width:max-content;max-width:100%;flex:none;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:9px;font-weight:650;white-space:nowrap;vertical-align:middle}.annotations-on .owner-marker{display:inline-flex}.owner-marker.owner-flow{background:#f1edff;color:#5d469f}.owner-marker.platform{background:#edf4ff;color:#365f97}
     .shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:0}
     .sidebar{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);background:#f0f2f5}
     .side-head{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 12px 0 16px}
@@ -143,7 +148,7 @@
     .agent-work{margin:0 0 14px;border:1px solid var(--border);border-radius:var(--r);background:#fbfcfd}.agent-work summary{padding:9px 11px;color:var(--dim);font-size:11px;cursor:pointer}.agent-work .work-body{padding:0 11px 10px;border-top:1px solid var(--border)}.work-row{display:flex;align-items:center;gap:8px;padding-top:7px;color:var(--dim);font-size:11px}.work-row i{color:var(--ok);font-style:normal;font-weight:800}
     .composer-wrap{padding:10px 14px;border-top:1px solid var(--border);background:#fbfcfd}.quick{display:flex;gap:6px;margin-bottom:7px;overflow:auto}.quick button{padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.composer{display:flex;gap:7px}.composer input{height:32px;flex:1;padding:0 9px}.composer .btn{min-height:32px}
     .draftpane{min-width:0;min-height:0;padding:16px 18px 74px;overflow:auto;background:#f6f8fa}
-    .draft-title{display:flex;align-items:center;gap:8px;margin-bottom:4px}.draft-title h3{margin:0;font-size:14px}.draft-sub{margin-bottom:12px;color:var(--faint);font-size:11px}
+    .draft-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-bottom:4px}.draft-title h3{margin:0;font-size:14px}.draft-sub{margin-bottom:12px;color:var(--faint);font-size:11px}
     .draft-note{padding:9px 10px;border:1px solid #d7dfeb;border-radius:6px;background:var(--blue-bg);color:#294d85;font-size:11px}
     .prep-context{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--dim);font-size:11px}.prep-context b{color:var(--text)}.prep-context .pill{margin-left:auto}
     .draft-card{margin-top:10px;overflow:hidden;border:1px solid var(--border);border-radius:var(--r);background:#fff}.draft-card h4{margin:0;padding:9px 11px;border-bottom:1px solid var(--border);color:var(--dim);font-size:11px}
@@ -159,7 +164,7 @@
     @media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar,.nav{display:none}.summary{grid-template-columns:1fr 1fr}.sum:nth-child(3){border-left:0;border-top:1px solid var(--border)}.sum:nth-child(4){border-top:1px solid var(--border)}.page-head{flex-direction:column}.form,.confirm,.prep-layout{grid-template-columns:1fr}.prep-screen{left:0}.chatpane{display:none}}
   </style>
 </head>
-<body>
+<body class="annotations-on">
   <div class="app">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">A</span>AgentDeck</div>
@@ -167,6 +172,8 @@
         <button>聊天</button><button>任务</button><button class="active">实验</button><button>编排</button>
       </nav>
       <span class="spacer"></span>
+      <span class="owner-key" title="实验定义显示什么；平台决定怎么显示"><span class="owner-chip owner-flow">实验定义：显示什么</span><span class="owner-chip platform">平台：怎么显示</span></span>
+      <button class="owner-toggle" id="owner-toggle" aria-pressed="true">归属标注：开</button>
       <span class="demo-tag">交互 Demo</span>
       <span class="daemon"><i class="dot"></i>本机 · 4517</span>
     </header>
@@ -189,6 +196,7 @@
           </div>
           <div class="actions"><button class="btn" id="adjust-flow">和 AI 调整</button><button class="btn" id="pause">暂停</button><button class="btn danger" id="stop">停止</button></div>
         </section>
+        <div class="owner-strip" role="note"><span class="owner-item"><span class="owner-chip owner-flow">实验定义</span><span>阶段、轮次分组、候选关系、比较字段、提问与确认、可追溯产物</span></span><span class="owner-item"><span class="owner-chip platform">平台</span><span>页面结构、表格与详情组件、颜色、响应式、加载/空/错状态、权限与脱敏</span></span></div>
         <div class="notice" id="notice"><span>当前评测完成后暂停，不会生成下一轮候选。</span><button class="link" id="resume">立即继续</button></div>
         <section class="summary">
           <div class="sum"><div class="label" id="best-label">当前最佳 · 第 12 轮 T</div><div class="value" id="best-value">66.0% <small class="up">比基线 +9.5 点</small></div><div class="track"><span id="best-track" style="width:72%"></span></div></div>
@@ -203,7 +211,7 @@
         <section class="panel active" id="p-rounds">
           <div class="grid">
             <div class="rounds">
-              <div class="toolbar"><strong>候选与决定</strong><span class="spacer"></span><button class="filter active">全部</button><button class="filter">已晋级</button><button class="filter">已淘汰</button></div>
+              <div class="toolbar"><strong>候选与决定</strong><span class="owner-marker owner-flow">内容与分组：流程</span><span class="spacer"></span><button class="filter active">全部</button><button class="filter">已晋级</button><button class="filter">已淘汰</button></div>
               <div class="run-start" id="run-start" hidden><div><span class="pill run"><i class="pulse"></i>基线评测中</span><b id="run-start-title">流程 v2 · 新实验刚开始</b><p id="run-start-copy">平台先评测基线。这里暂时没有候选或成绩；旧实验的结果不会混入。</p></div></div>
               <table id="rows-table">
                 <colgroup><col style="width:30%"><col style="width:22%"><col style="width:14%"><col style="width:18%"><col style="width:16%"></colgroup>
@@ -226,7 +234,7 @@
 
         <section class="panel" id="p-definition">
           <div class="two">
-            <div class="card"><div class="card-head"><h3 id="definition-version">用户流程 · v1</h3><span class="pill ok">本次运行使用这一版</span></div>
+            <div class="card"><div class="card-head"><h3 id="definition-version">用户流程 · v1 <span class="owner-marker owner-flow">流程代码决定</span></h3><span class="pill ok">本次运行使用这一版</span></div>
               <div class="flow-stages"><span>评测基线</span><i>→</i><span>修改一个候选</span><i>→</i><span>平台评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span></div>
               <pre class="codeblock draft-code" id="definition-code" style="margin:0;border:0;border-radius:0"></pre>
               <dl>
@@ -235,14 +243,14 @@
                 <div class="row"><dt>如何决定</dt><dd>比较和停止条件写在流程里；评测失败或缺指标时，平台不会把它当作可晋级结果。</dd></div>
                 <div class="row"><dt>最终测试</dt><dd>ImageNet validation · 50,000 张 · 流程明确要求并得到确认后运行一次，结果不交给智能体。</dd></div>
               </dl></div>
-            <div class="card"><h3>平台提供什么，保证什么</h3><ul class="rules"><li>智能体运行、候选快照、平台评测、产物和持久日志；流程组合这些操作。</li><li>流程决定顺序、并行、分支、重试、预算和停止；平台不替用户决定候选。</li><li>智能体只改候选副本，正式成绩由平台评测器写入。</li><li>代码、配置与权重按快照保存，重启后同一操作不会重复执行。</li><li>运行中的流程和评测定义不能由候选修改。</li><li>Skill 提供设计实验的方法，不是正式流程，也不拥有晋级规则。</li></ul><div class="note">要让 AI 改顺序、并行度、停止条件或评测调用，先形成新草案。当前运行继续使用这份定义。<button class="link" id="derive-draft" style="margin-left:4px">和 AI 调整流程</button></div></div>
+            <div class="card"><h3>平台提供什么，保证什么 <span class="owner-marker platform">平台边界</span></h3><ul class="rules"><li>智能体运行、候选快照、平台评测、产物和持久日志；流程组合这些操作。</li><li>流程决定顺序、并行、分支、重试、预算和停止；平台不替用户决定候选。</li><li>智能体只改候选副本，正式成绩由平台评测器写入。</li><li>代码、配置与权重按快照保存，重启后同一操作不会重复执行。</li><li>运行中的流程和评测定义不能由候选修改。</li><li>Skill 提供设计实验的方法，不是正式流程，也不拥有晋级规则。</li></ul><div class="note">要让 AI 改顺序、并行度、停止条件或评测调用，先形成新草案。当前运行继续使用这份定义。<button class="link" id="derive-draft" style="margin-left:4px">和 AI 调整流程</button></div></div>
           </div>
         </section>
 
         <section class="panel" id="p-final">
           <div class="two">
-            <div class="final"><span class="pill warn" id="final-state">等待结束迭代</span><h3>用第 12 轮 · T 运行最终测试</h3><p>最终测试不参与迭代，测试结果不会返回给智能体。</p><div class="final-facts"><div class="metric"><span class="label">候选快照</span><b class="code">7f4a…b21c</b><small>代码与特征配置</small></div><div class="metric"><span class="label">最终数据</span><b>50,000 张</b><small>智能体不可见</small></div><div class="metric"><span class="label">开发成绩</span><b>66.0%</b><small>仅用于选择候选</small></div></div><div class="final-actions"><button class="btn primary" id="open-final">结束迭代并运行</button><span>结束后只增加一次最终评测，不计入轮次预算。</span></div></div>
-            <div class="card"><h3>最终测试执行器</h3><div style="padding:14px"><div class="facts"><div><dt>测试集</dt><dd>imagenet-val-v1</dd></div><div><dt>评测脚本</dt><dd>eval-final@c42d9e1</dd></div><div><dt>运行位置</dt><dd>eval-worker-2</dd></div><div><dt>候选权限</dt><dd>只读题目，不挂载答案</dd></div></div></div><div class="note">这是执行计划。Demo 会用模拟结果走完确认和完成过程。</div></div>
+            <div class="final"><span class="pill warn" id="final-state">等待结束迭代</span><span class="owner-marker owner-flow">时机与验收条件：流程决定</span><h3>用第 12 轮 · T 运行最终测试</h3><p>最终测试不参与迭代，测试结果不会返回给智能体。</p><div class="final-facts"><div class="metric"><span class="label">候选快照</span><b class="code">7f4a…b21c</b><small>代码与特征配置</small></div><div class="metric"><span class="label">最终数据</span><b>50,000 张</b><small>智能体不可见</small></div><div class="metric"><span class="label">开发成绩</span><b>66.0%</b><small>仅用于选择候选</small></div></div><div class="final-actions"><button class="btn primary" id="open-final">结束迭代并运行</button><span>结束后只增加一次最终评测，不计入轮次预算。</span></div></div>
+            <div class="card"><h3>最终测试执行器 <span class="owner-marker platform">执行器与权限：平台</span></h3><div style="padding:14px"><div class="facts"><div><dt>测试集</dt><dd>imagenet-val-v1</dd></div><div><dt>评测脚本</dt><dd>eval-final@c42d9e1</dd></div><div><dt>运行位置</dt><dd>eval-worker-2</dd></div><div><dt>候选权限</dt><dd>只读题目，不挂载答案</dd></div></div></div><div class="note">这是执行计划。Demo 会用模拟结果走完确认和完成过程。</div></div>
           </div>
         </section>
       </main>
@@ -258,7 +266,7 @@
     </header>
     <div class="prep-layout">
       <div class="chatpane">
-        <div class="chat-head"><i class="agent-dot"></i><b>实验设计对话</b><span>· 研究员</span><span class="spacer"></span><span>对话只修改草案，不直接控制运行中的轮次</span></div>
+        <div class="chat-head"><i class="agent-dot"></i><b>实验设计对话</b><span>· 研究员</span><span class="owner-marker platform">对话与文件组件：平台</span><span class="spacer"></span><span>对话只修改草案，不直接控制运行中的轮次</span></div>
         <div class="messages" id="prep-messages">
           <div class="msg user"><div class="who">你</div>帮我把这个分类器做成可自动迭代的实验。目标要超过 AlexNet，CPU 延迟不能超过 60 ms。</div>
           <div class="msg assistant"><div class="who">研究员</div><p>我先看现有代码和数据，再写评测程序、实验流程和启动前检查。</p><ul><li>评测程序由平台运行，不让候选自己报分</li><li>流程会调用平台操作；顺序、并行、重试和停止条件按你的要求写</li><li>最终数据只在验收时使用</li></ul></div>
@@ -271,11 +279,11 @@
         </div>
       </div>
       <aside class="draftpane">
-        <div class="draft-title"><h3>实验草案</h3><span class="source ai">由 AI 起草</span><span class="pill warn">待确认</span></div>
+        <div class="draft-title"><h3>实验草案</h3><span class="source ai">由 AI 起草</span><span class="pill warn">待确认</span><span class="owner-marker owner-flow">显示内容：流程定义</span><span class="owner-marker platform">组件与布局：平台</span></div>
         <div class="draft-sub">左边讨论，右边显示将要冻结的流程和约定。确认前都可以继续改。</div>
         <div class="prep-context" id="prep-context"><b>尚未启动实验。</b><span>这是 v1 草案。</span><span class="pill warn">未冻结</span></div>
         <div class="draft-note" id="draft-note"><b>流程由你定义，平台只执行它请求的操作。</b> 修改顺序、并行或停止条件，会先形成新草案。</div>
-        <div class="draft-card"><h4>流程与版本</h4>
+        <div class="draft-card"><h4>流程与版本 <span class="owner-marker owner-flow">由用户流程决定</span></h4>
           <div class="flow-stages" id="draft-stages"><span>评测基线</span><i>→</i><span>修改一个候选</span><i>→</i><span>平台评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span></div>
           <pre class="codeblock draft-code" id="flow-code" style="margin:0;border:0;border-radius:0"></pre>
         </div>
@@ -285,7 +293,7 @@
             <div class="draft-row"><dt>工作目录</dt><dd><b>imagenet-policy</b><span>候选只从当前晋级版本派生</span></dd><span class="source ai">AI 填写</span></div>
           </dl>
         </div>
-        <div class="draft-card"><h4>评测与流程影响</h4>
+        <div class="draft-card"><h4>评测与流程影响 <span class="owner-marker owner-flow">流程调用哪些评测与操作</span></h4>
           <dl>
             <div class="draft-row"><dt>评测入口</dt><dd><b>python eval.py --split dev --json metrics.json</b><span>eval/run.py · 由平台执行</span></dd><span class="source ai">AI 填写</span></div>
             <div class="draft-row"><dt>主要指标</dt><dd><b>top1 · 越大越好</b><span>至少比当前最佳提高 0.2 点</span></dd><span class="source check">待确认</span></div>
@@ -295,7 +303,7 @@
             <div class="draft-row"><dt>停止 / 预算</dt><dd><b id="draft-budget">60 轮 / 8 小时</b><span id="draft-stop">流程中的判断与平台预算</span></dd><span class="source check">来自流程</span></div>
           </dl>
         </div>
-        <div class="draft-card"><h4>启动前检查</h4><div class="checks">
+        <div class="draft-card"><h4>启动前检查 <span class="owner-marker platform">核对规则与执行：平台</span></h4><div class="checks">
           <div class="check" id="flow-check"><i>!</i>流程修改后运行一次预检</div>
         </div></div>
         <div class="launch-impact" id="launch-impact"><b>冻结后开始新实验</b>平台会为这份定义建立版本和操作记录。</div>
@@ -433,6 +441,7 @@
     document.getElementById('log-view').innerHTML=`<span class="dim">[12:32:07] controller</span> candidate snapshot verified f0c2…a613\n<span class="dim">[12:32:08] controller</span> start dev-v3@6a9c2d1 on eval-worker-1\n<span class="dim">[12:32:08] evaluator</span> dataset=imagenet-dev-v3 images=5000 batch=64\n<span class="dim">[12:32:12] evaluator</span> progress 1000 / 5000 · top1=0.659\n<span class="dim">[12:33:40] evaluator</span> progress 3000 / 5000 · top1=0.662\n<span class="good">[12:35:13] evaluator</span> metrics validated: top1=0.660, p95_latency_ms=24.1, model_bytes=19608420\n<span class="good">[12:35:14] controller</span> decision=accepted\n<span class="warnline">[12:35:14] controller</span> full log retained; agent feedback contains summary only`;
     document.getElementById('copy-log').onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById('log-view').innerText);toast('日志已复制。')}catch{toast('浏览器没有允许复制。')}};
     document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).close());
+    const ownerToggle=document.getElementById('owner-toggle');ownerToggle.onclick=()=>{const on=document.body.classList.toggle('annotations-on');ownerToggle.setAttribute('aria-pressed',String(on));ownerToggle.textContent='归属标注：'+(on?'开':'关')};
     let timer;function toast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>node.classList.remove('show'),3200)}
     render('r12');renderDraft();document.getElementById('definition-code').textContent=flowSource();
     if(location.hash==='#prepare')showPrep(false);if(location.hash==='#adjust')showPrep(true);
