@@ -13,7 +13,13 @@ export async function migrateCollaborationConversations(
   let migrated = 0
   for (const conversationId of leadConversationIds) {
     const conversation = await store.getConversation(conversationId)
-    if (!conversation || conversation.collaboration === true) continue
+    if (
+      !conversation ||
+      conversation.workspaceId !== workspaceId ||
+      conversation.collaboration === true
+    ) {
+      continue
+    }
     await store.updateConversation(conversationId, { collaboration: true })
     migrated += 1
   }

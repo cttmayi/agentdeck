@@ -72,6 +72,7 @@
     agentMemoryEnabled,
     applyChoice,
     canChatAgent,
+    chatDraftForm,
     chatFilesState,
     chatRailTabs,
     chatActivationAction,
@@ -875,6 +876,9 @@
   let draftChoice = ''
   let draftingExperiment = false
   let draftingCollaboration = false
+  $: draftForm = chatDraftForm(
+    draftingExperiment ? 'experiment' : draftingCollaboration ? 'collaboration' : 'conversation',
+  )
   /**
    * 这一项**实际**意味着什么：绑谁 + 额外带哪条 skill。
    *
@@ -4175,7 +4179,7 @@
                 >
               {/each}
             </optgroup>
-            {#if !draftingExperiment && !draftingCollaboration && skillChoices.length > 0}
+            {#if draftForm.showSkills && skillChoices.length > 0}
               <optgroup label={$t('chat.skillGroup')}>
                 {#each skillChoices as choice (choice.value)}
                   <option value={choice.value}>
@@ -4199,8 +4203,8 @@
         {:else if draftingCollaboration}
           <p class="hint">{$t('chat.collaboration.newHint')}</p>
         {/if}
-        {#if !draftingExperiment}
-        {#if !draftingCollaboration}
+        {#if draftForm.showWorkDir}
+        {#if draftForm.showConversationHelp}
           {#if heldBackSkills.length > 0}
             <p class="hint" data-skills-need-restart>
               {$t('chat.skillsNeedRestart', {
@@ -4244,7 +4248,7 @@
           <p class="hint bad" data-workdir-used>{workDirUsageNote($t, user)}</p>
         {/each}
         <p class="hint">{$t('chat.workDirWarning')}</p>
-        {#if !draftingCollaboration}
+        {#if draftForm.showSkills}
         {#if draftSkill !== null}
           <p class="hint" data-skill-owner>
             {draftSkillOwned
@@ -4255,7 +4259,7 @@
               : $t('chat.skillSelfCarried', {
                   agent: agentNames.get(draftPick.agentId) ?? '—',
                   skill: draftSkill.name,
-            })}
+                })}
           </p>
         {/if}
         {/if}

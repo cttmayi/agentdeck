@@ -233,6 +233,27 @@ describe('★ 角色已经退场（2026-11，D127）', () => {
       assert.equal(((await ok.json()) as { name: string }).name, '改个名字')
     })
   })
+
+  test('旧协作开关不能从新建或编辑接口写回', async () => {
+    await withDaemon(async (url) => {
+      for (const key of ['teamMemberEnabled', 'teamLeadEnabled']) {
+        const created = await create(url, { name: `旧协作字段 ${key}`, [key]: true })
+        assert.equal(created.status, 400, `${key}：新建必须拒绝`)
+        assert.match(String(created.body['error']), new RegExp(key))
+      }
+
+      const made = (await create(url, { name: '不能写旧协作开关' })).body as { id: string }
+      for (const key of ['teamMemberEnabled', 'teamLeadEnabled']) {
+        const patched = await fetch(`${url}/api/agents/${made.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ [key]: false }),
+        })
+        assert.equal(patched.status, 400, `${key}：编辑必须拒绝`)
+        assert.match(String(((await patched.json()) as { error: string }).error), new RegExp(key))
+      }
+    })
+  })
 })
 
 describe('★ runtime 可以选，但必须是装了的那个', () => {

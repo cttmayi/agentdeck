@@ -785,7 +785,7 @@ describe('GET /api/conversations/:id：轮次分页', () => {
 })
 
 describe('协作对话类型', () => {
-  test('只有显式新建协作会启用协作，普通对话不记录这个标记', async () => {
+  test('只有显式新建协作会启用协作，并保存创建时选择的工作目录', async () => {
     const createdAgent = await postJson(apiPath('api', 'agents'), {
       name: `协作测试-${ulid()}`,
       instructions: '',
@@ -795,17 +795,53 @@ describe('协作对话类型', () => {
     assert.equal(createdAgent.status, 201, JSON.stringify(createdAgent.body))
     const agentId = (createdAgent.body as { id: string }).id
 
+    const collaborationWorkDir = join(dataDir, 'collaboration-workdir')
+    await mkdir(collaborationWorkDir, { recursive: true })
     const collaboration = await postJson(apiPath('api', 'conversations'), {
       agentId,
       collaboration: true,
+      workDir: collaborationWorkDir,
       text: '',
     })
     assert.equal(collaboration.status, 201, JSON.stringify(collaboration.body))
-    assert.equal((collaboration.body as { conversation: { collaboration?: boolean } }).conversation.collaboration, true)
+    const created = (collaboration.body as {
+      conversation: { id: string; collaboration?: boolean; workDir: string | null }
+    }).conversation
+    assert.equal(created.collaboration, true)
+    assert.equal(created.workDir, collaborationWorkDir)
+    const persisted = await json(apiPath('api', 'conversations', created.id))
+    assert.equal(persisted.status, 200)
+    assert.equal(
+      (persisted.body as { conversation: { collaboration?: boolean; workDir: string | null } }).conversation.collaboration,
+      true,
+    )
+    assert.equal(
+      (persisted.body as { conversation: { workDir: string | null } }).conversation.workDir,
+      collaborationWorkDir,
+    )
 
     const ordinary = await postJson(apiPath('api', 'conversations'), { agentId, text: '' })
     assert.equal(ordinary.status, 201, JSON.stringify(ordinary.body))
     assert.equal((ordinary.body as { conversation: { collaboration?: boolean } }).conversation.collaboration, undefined)
+
+    const explicitlyOrdinary = await postJson(apiPath('api', 'conversations'), {
+      agentId,
+      collaboration: false,
+      text: '',
+    })
+    assert.equal(explicitlyOrdinary.status, 201, JSON.stringify(explicitlyOrdinary.body))
+    assert.equal(
+      (explicitlyOrdinary.body as { conversation: { collaboration?: boolean } }).conversation.collaboration,
+      undefined,
+    )
+
+    const invalid = await postJson(apiPath('api', 'conversations'), {
+      agentId,
+      collaboration: 'yes',
+      text: '',
+    })
+    assert.equal(invalid.status, 400, JSON.stringify(invalid.body))
+    assert.equal((invalid.body as { code?: string }).code, 'collaboration_invalid')
   })
 
   test('协作 Lead 需要 Claude runtime，其他 runtime 会被服务端拒绝', async () => {

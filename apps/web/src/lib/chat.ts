@@ -358,6 +358,22 @@ export function applyChoice(
  * ⚠️ 判据放在这里而不是模板里：`apps/web` 没有组件级测试，写在模板里的分支只能
  *    靠手点界面验证（这个仓库在这一栏上因此出过两次"看起来像没数据"）。
  */
+export type ChatDraftKind = 'conversation' | 'collaboration' | 'experiment'
+
+export interface ChatDraftForm {
+  showWorkDir: boolean
+  showSkills: boolean
+  showConversationHelp: boolean
+}
+
+export function chatDraftForm(kind: ChatDraftKind): ChatDraftForm {
+  return {
+    showWorkDir: kind !== 'experiment',
+    showSkills: kind === 'conversation',
+    showConversationHelp: kind === 'conversation',
+  }
+}
+
 export type ChatFilesState = 'hidden' | 'unsupported' | 'ready'
 
 export function chatFilesState(input: {

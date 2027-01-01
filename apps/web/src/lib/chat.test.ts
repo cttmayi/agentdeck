@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import {
   applyChoice,
   chatActivationAction,
+  chatDraftForm,
   chatFilesState,
   chatRailTabs,
   canChatAgent,
@@ -398,6 +399,23 @@ describe('聊天右侧页签', () => {
     const tabs = chatRailTabs({ filesState: 'unsupported', hasCollaboration: true, hasExperiment: true })
     assert.equal(effectiveChatRailMode('files', tabs), 'collaboration')
     assert.equal(effectiveChatRailMode('experiments', tabs), 'experiments')
+  })
+})
+
+describe('新建对话表单', () => {
+  test('协作可以设置工作目录，但不提供技能选择', () => {
+    assert.deepEqual(chatDraftForm('collaboration'), {
+      showWorkDir: true,
+      showSkills: false,
+      showConversationHelp: false,
+    })
+  })
+
+  test('普通对话和实验各保留自己的工作目录规则', () => {
+    assert.equal(chatDraftForm('conversation').showWorkDir, true)
+    assert.equal(chatDraftForm('experiment').showWorkDir, false)
+    assert.equal(chatDraftForm('conversation').showSkills, true)
+    assert.equal(chatDraftForm('experiment').showSkills, false)
   })
 })
 

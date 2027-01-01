@@ -777,6 +777,38 @@ test('协作对话的 Lead 运行获得协作工具，但不会直接拼接提�
   }
 })
 
+test('成员候选分别报告入口和运行时资格，只有两者都满足才可加入', async () => {
+  const harness = await createHarness()
+  try {
+    const codexAgent = makeAgent({
+      id: agentId('candidate-codex'),
+      workspaceId: WORKSPACE_ID,
+      name: 'Codex 成员',
+      runtimeKey: 'codex',
+      entries: ['chat', 'team-member'],
+    })
+    const noEntryAgent = makeAgent({
+      id: agentId('candidate-no-team-entry'),
+      workspaceId: WORKSPACE_ID,
+      name: '没有协作入口',
+      runtimeKey: 'claude',
+      entries: ['chat'],
+    })
+    await harness.store.insertAgent(codexAgent)
+    await harness.store.insertAgent(noEntryAgent)
+
+    const candidates = await harness.service.availableAgents(harness.leadIdentity)
+    const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]))
+    assert.equal(byId.get(WORKER_AGENT_ID)?.canJoinTeam, true)
+    assert.equal(byId.get(codexAgent.id)?.runtimeSupported, false)
+    assert.equal(byId.get(codexAgent.id)?.canJoinTeam, false, '入口存在但 runtime 不支持，仍不能加入')
+    assert.equal(byId.get(noEntryAgent.id)?.runtimeSupported, true)
+    assert.equal(byId.get(noEntryAgent.id)?.canJoinTeam, false, 'runtime 支持但没有入口，仍不能加入')
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
 test('普通对话即使执行者没有协作限制，也不会获得 Lead 工具', async () => {
   const harness = await createHarness()
   try {
@@ -803,6 +835,86 @@ test('普通对话即使执行者没有协作限制，也不会获得 Lead 工�
     const run = await harness.store.getRun(ordinaryRunId)
     assert.ok(run)
     assert.equal(await harness.service.prepareRun(run), null)
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
+test('普通对话的 Lead 凭据不能调用协作工具', async () => {
+  const harness = await createHarness()
+  try {
+    const ordinaryConversationId = conversationId('ordinary-conversation-with-token')
+    const ordinaryRunId = runId('ordinary-run-with-token')
+    await harness.store.insertConversation(
+      makeConversation({
+        id: ordinaryConversationId,
+        workspaceId: WORKSPACE_ID,
+        agentId: LEAD_AGENT_ID,
+      }),
+    )
+    await harness.store.insertRun(
+      makeRun({
+        id: ordinaryRunId,
+        workspaceId: WORKSPACE_ID,
+        agentId: LEAD_AGENT_ID,
+        status: 'running',
+        trigger: 'chat',
+        subject: { type: 'conversation', id: ordinaryConversationId },
+        startedAt: 1,
+      }),
+    )
+    const { identity } = harness.service.tokens.issue({
+      kind: 'lead',
+      workspaceId: WORKSPACE_ID,
+      conversationId: ordinaryConversationId,
+      runId: ordinaryRunId,
+      teamId: null,
+    })
+
+    await assert.rejects(
+      () => harness.service.proposeTeam(identity as LeadTeamTokenIdentity, proposal()),
+      (error: unknown) => {
+        assert.ok(error instanceof TeamServiceError)
+        assert.equal(error.code, 'collaboration_required')
+        return true
+      },
+    )
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
+test('Lead 凭据必须绑定当前对话的执行者 Run', async () => {
+  const harness = await createHarness()
+  try {
+    const wrongRunId = runId('lead-conversation-wrong-agent-run')
+    await harness.store.insertRun(
+      makeRun({
+        id: wrongRunId,
+        workspaceId: WORKSPACE_ID,
+        agentId: WORKER_AGENT_ID,
+        status: 'running',
+        trigger: 'chat',
+        subject: { type: 'conversation', id: LEAD_CONVERSATION_ID },
+        startedAt: 1,
+      }),
+    )
+    const { identity } = harness.service.tokens.issue({
+      kind: 'lead',
+      workspaceId: WORKSPACE_ID,
+      conversationId: LEAD_CONVERSATION_ID,
+      runId: wrongRunId,
+      teamId: null,
+    })
+
+    await assert.rejects(
+      () => harness.service.proposeTeam(identity as LeadTeamTokenIdentity, proposal()),
+      (error: unknown) => {
+        assert.ok(error instanceof TeamServiceError)
+        assert.equal(error.code, 'lead_run_mismatch')
+        return true
+      },
+    )
   } finally {
     await disposeHarness(harness)
   }
