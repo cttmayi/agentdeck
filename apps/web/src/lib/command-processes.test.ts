@@ -26,7 +26,7 @@ describe('聊天命令输出', () => {
 
   test('完整日志始终映射到进程自己的只读文件', () => {
     const target = commandProcessLogTarget('abc 123')
-    assert.equal(target.base, `/api/command-processes/${encodeURIComponent('abc 123')}/log`)
+    assert.equal(target.processId, 'abc 123')
     assert.equal(target.entry.path, 'output.log')
     assert.equal(target.entry.kind, 'file')
   })

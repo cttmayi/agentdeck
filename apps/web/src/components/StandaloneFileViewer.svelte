@@ -38,5 +38,5 @@
 </script>
 
 {#if request !== null}
-  <FileViewer base={request.base} entry={request.entry} onclose={close}></FileViewer>
+  <FileViewer base={request.base.startsWith('/api/') ? request.base : ''} entry={request.entry} onclose={close}></FileViewer>
 {/if}

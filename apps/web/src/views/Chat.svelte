@@ -4594,7 +4594,7 @@
         {/if}
         {#if commandLogViewer !== null}
           <FileViewer
-            base={commandLogViewer.base}
+            base={`/api/command-processes/${encodeURIComponent(commandLogViewer.processId)}/log`}
             entry={commandLogViewer.entry}
             workDir=""
             onclose={() => (commandLogViewer = null)}

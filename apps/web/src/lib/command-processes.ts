@@ -41,7 +41,7 @@ export interface CommandProcessView extends CommandProcessSummary {
 }
 
 export interface CommandProcessLogTarget {
-  base: string
+  processId: string
   entry: WorkDirFile
 }
 
@@ -124,7 +124,7 @@ export function commandProcessPreview(
 
 export function commandProcessLogTarget(processId: string): CommandProcessLogTarget {
   return {
-    base: `/api/command-processes/${encodeURIComponent(processId)}/log`,
+    processId,
     entry: {
       path: 'output.log',
       name: 'output.log',
