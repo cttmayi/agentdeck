@@ -16,7 +16,7 @@
     .splitter{position:relative;z-index:4;border-right:1px solid var(--line);border-left:1px solid var(--line);background:#eef1f5;cursor:col-resize}.splitter:after{position:absolute;top:50%;left:2px;width:2px;height:28px;border-radius:2px;background:#b8c1ce;content:"";transform:translateY(-50%)}
     .workpane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:#f6f8fb}.exp-head{display:flex;align-items:center;gap:9px;min-height:58px;padding:8px 15px;border-bottom:1px solid var(--line);background:#fff}.exp-title{min-width:0}.exp-title h1{overflow:hidden;margin:0;font-size:14px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.exp-title p{overflow:hidden;margin:3px 0 0;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.exp-head .spacer{min-width:5px}.pane-content{min-height:0;flex:1;padding:13px 15px 18px;overflow:auto}
     .run-strip{display:flex;align-items:center;gap:10px;margin-bottom:11px;padding:9px 11px;border:1px solid #cddbf0;border-radius:7px;background:var(--blue-bg)}.run-strip.stopped{border-color:#e1c983;background:var(--amber-bg)}.spinner{width:13px;height:13px;flex:none;border:2px solid #b9cce9;border-top-color:var(--blue);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.run-strip.stopped .spinner{width:8px;height:8px;margin:2px;border:0;background:#b98524;animation:none}.run-strip strong{display:block;color:#254f92;font-size:11px}.run-strip.stopped strong{color:#714b08}.run-strip span{display:block;margin-top:1px;color:#567099;font-size:10px}.run-strip.stopped span{color:#80601f}.run-strip time{flex:none;margin-left:auto;color:#5f7391;font-size:10px;font-variant-numeric:tabular-nums}
-    .records-card{overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#fff}.records-head{display:flex;align-items:center;justify-content:space-between;min-height:42px;padding:7px 11px;border-bottom:1px solid var(--line);background:#fbfcfd}.records-head strong{font-size:11px}.records-head span{color:var(--faint);font-size:9px}.records{display:grid}.record{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:11px;width:100%;min-height:57px;padding:8px 11px;border:0;border-bottom:1px solid #e7ebf0;background:#fff;text-align:left;cursor:pointer}.record:hover{background:#f8fafc}.record-main{min-width:0}.record-main b{display:flex;align-items:center;gap:5px;overflow:hidden;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.record-main small{display:block;overflow:hidden;margin-top:2px;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.version-tag{display:inline-flex;align-items:center;height:15px;padding:0 4px;border-radius:3px;background:#eef1f5;color:var(--faint);font:650 8px var(--mono)}.record time{color:var(--faint);font-size:10px;font-variant-numeric:tabular-nums}.record-open{display:flex;align-items:center;gap:5px;color:var(--blue);font-size:10px;font-weight:650}.file-kind{display:inline-flex;align-items:center;height:17px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:#f6f8fa;color:var(--dim);font:700 8px var(--mono)}.version-boundary{padding:7px 11px;border-bottom:1px solid var(--line);background:#f8fafc;color:var(--faint);font-size:9px;text-align:center}.version-boundary[hidden]{display:none}
+    .records-card{overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#fff}.records-head{display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:6px 11px;border-bottom:1px solid var(--line);background:#fbfcfd}.records-head strong{font-size:11px}.records-head span{color:var(--faint);font-size:9px}.records{display:grid}.record{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:11px;width:100%;min-height:49px;padding:6px 11px;border:0;border-bottom:1px solid #e7ebf0;background:#fff;text-align:left;cursor:pointer}.record:hover{background:#f8fafc}.record-main{min-width:0}.record-main b{display:flex;align-items:center;gap:5px;overflow:hidden;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.record-main small{display:block;overflow:hidden;margin-top:2px;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.version-tag,.record-kind{display:inline-flex;align-items:center;height:16px;flex:none;padding:0 5px;border-radius:4px;font-size:8px;font-weight:650;white-space:nowrap}.version-tag{background:#eef1f5;color:var(--faint);font-family:var(--mono)}.record-kind{background:#edf3fa;color:#4d6381}.record time{color:var(--faint);font-size:10px;font-variant-numeric:tabular-nums}.record-open{display:flex;align-items:center;gap:5px;color:var(--blue);font-size:10px;font-weight:650}.file-kind{display:inline-flex;align-items:center;height:17px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:#f6f8fa;color:var(--dim);font:700 8px var(--mono)}.version-boundary{padding:7px 11px;border-bottom:1px solid var(--line);background:#f4f7fb;color:#697789;font-size:9px;text-align:center}.version-boundary[hidden]{display:none}
     .directory{border-top:1px solid var(--line);background:#fff}.dir-head{display:flex;align-items:center;gap:7px;width:100%;min-width:0;padding:10px 11px;border:0;background:none;color:var(--faint);font-size:10px;text-align:left;cursor:pointer}.dir-head:hover{background:#fbfcfd}.dir-head .twisty{width:11px;flex:none}.dir-head strong{flex:none;font-weight:500}.dir-summary{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}.dir-body{padding:0 11px 8px}.dir-body[hidden],.tree ul[hidden]{display:none}.tree,.tree ul{list-style:none;margin:0;padding:0}.tree{padding:2px 0}.tree-dir,.tree-file{min-width:0;border:0;background:transparent;cursor:pointer;font:10.5px var(--mono);text-align:left}.tree-dir{display:flex;align-items:center;gap:3px;width:100%;min-height:25px;padding:0 5px;border-radius:5px;color:var(--dim)}.tree-dir:hover{background:#f0f3f7}.tree-twisty{display:inline-grid;width:13px;flex:none;place-items:center;color:var(--faint);font-size:9px}.tree ul{margin-left:14px;padding-left:7px;border-left:1px solid #e2e6eb}.tree-row{display:flex;align-items:center;min-width:0;min-height:25px;padding:0 5px;border-radius:5px}.tree-row:hover{background:#f0f3f7}.tree-file{overflow:hidden;flex:1;padding:0;color:var(--text);text-overflow:ellipsis;white-space:nowrap}.tree-size{flex:none;margin-left:8px;color:var(--faint);font-size:9px}
     .pane-viewer{position:absolute;inset:0;z-index:10;display:none;grid-template-rows:44px minmax(0,1fr);background:#fff}.pane-viewer.show{display:grid}.viewer-top{display:flex;align-items:center;gap:9px;padding:0 10px 0 13px;border-bottom:1px solid var(--line);background:#fbfcfd}.viewer-file{display:flex;align-items:center;gap:8px;min-width:0}.viewer-file h2{overflow:hidden;margin:0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.viewer-dir,.viewer-size{flex:none;color:var(--faint);font-size:9px}.viewer-body{min-width:0;min-height:0;overflow:auto}.markdown-body{max-width:720px;margin:0 auto;padding:28px 36px 50px;font-size:13px;line-height:1.68}.markdown-body h1{margin:0 0 8px;font-size:22px}.markdown-body h2{margin:24px 0 8px;font-size:16px}.markdown-body table{width:100%;border-collapse:collapse;margin:11px 0}.markdown-body th,.markdown-body td{padding:6px 8px;border:1px solid var(--line);text-align:left}.markdown-body th{background:#f6f8fa}.markdown-body code{font:11px var(--mono)}.html-report{display:block;width:100%;height:100%;border:0}.file-raw,.file-code{margin:0;padding:20px 24px 50px;font:11px/1.65 var(--mono);white-space:pre;overflow:auto}.file-raw{color:#28313d;background:#fff}.file-code{color:#d9e1ec;background:#171c24}.viewer-faces{display:inline-flex;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:5px}.viewer-faces button{height:25px;padding:0 8px;border:0;border-right:1px solid var(--line);background:#fff;color:var(--dim);font-size:9px;cursor:pointer}.viewer-faces button:last-child{border-right:0}.viewer-faces button.active{background:#eaf1fb;color:var(--blue);font-weight:700}
     .toast{position:fixed;right:16px;bottom:16px;z-index:90;max-width:380px;padding:9px 11px;border-radius:7px;background:#172235;color:#fff;box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translateY(7px);transition:.16s}.toast.show{opacity:1;transform:none}.mobile-switch{display:none;border:1px solid var(--line);border-radius:6px;overflow:hidden}.mobile-switch button{height:26px;padding:0 9px;border:0;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.mobile-switch button.active{background:#eaf1fb;color:var(--blue);font-weight:650}.split.focus-experiment{grid-template-columns:minmax(0,1fr)}.split.focus-experiment .chat-pane,.split.focus-experiment .splitter{display:none}
@@ -44,21 +44,21 @@
           <span class="pill run" id="chat-state">运行中</span>
         </header>
         <div class="messages" id="messages">
-          <article class="msg user"><span class="avatar">你</span><div class="msg-body">先不并行，先把基线和每一轮报告跑通。</div></article>
-          <article class="msg assistant"><span class="avatar">研</span><div class="msg-body"><p>已按这版规则开始实验：基线之后逐轮生成一个候选，报告写成 HTML。当前是流程 v1。</p><div class="context-note">实验运行时不允许修改流程。停止后，这个输入框会重新启用。</div></div></article>
+          <article class="msg user"><span class="avatar">你</span><div class="msg-body">先训练 5 次再验证一次；不设总轮数，达到目标就停。</div></article>
+          <article class="msg assistant"><span class="avatar">研</span><div class="msg-body"><p>已按这版规则开始实验。训练阶段自己判断何时结束，结束后写一条验证记录；是否继续由目标决定，报告写成 HTML。</p><div class="context-note">类型、标题和阶段都由流程写入；平台只显示记录、状态和文件。</div></div></article>
         </div>
         <div class="composer-wrap">
           <div class="quick" id="quick" hidden aria-label="快捷输入">
-            <button type="button" data-quick="question">只是问：第 12 轮为什么更好？</button>
+            <button type="button" data-quick="question">只是问：为什么训练后要验证？</button>
             <button type="button" data-quick="md">报告改成 Markdown</button>
-            <button type="button" data-quick="parallel">每轮并行两个候选</button>
-            <button type="button" data-quick="ask">连续 3 轮无提升就问我</button>
+            <button type="button" data-quick="parallel">每次训练并行两个候选</button>
+            <button type="button" data-quick="ask">连续 3 次验证无提升就问我</button>
           </div>
           <form class="composer" id="composer">
             <input id="message-input" autocomplete="off" disabled placeholder="实验运行中，停止后才能修改流程">
             <button class="btn primary" id="send-button" type="submit" disabled>发送</button>
           </form>
-          <p class="composer-hint" id="composer-hint">实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一轮生效。</p>
+          <p class="composer-hint" id="composer-hint">实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一条记录生效。</p>
         </div>
       </section>
 
@@ -66,7 +66,7 @@
 
       <aside class="workpane" id="workpane" aria-label="实验工作区">
         <header class="exp-head">
-          <div class="exp-title"><h1>不用神经网络的 ImageNet 分类器</h1><p id="exp-meta">流程 v1 · 第 14 轮</p></div>
+          <div class="exp-title"><h1>不用神经网络的 ImageNet 分类器</h1><p id="exp-meta">流程 v1 · 7 条记录</p></div>
           <span class="pill run" id="exp-status">运行中</span>
           <span class="spacer"></span>
           <button class="btn" id="run-toggle" type="button">停止并调整</button>
@@ -75,24 +75,18 @@
         <div class="pane-content">
           <div class="run-strip" id="run-strip">
             <i class="spinner" aria-hidden="true"></i>
-            <div><strong id="run-title">正在评测第 14 轮</strong><span id="run-detail">智能体已结束 · 开发测试运行中</span></div>
+            <div><strong id="run-title">正在验证 · 训练 #5</strong><span id="run-detail">流程写入：开发集 v3 + 策略集 v1</span></div>
             <time id="run-time">已运行 3h 12m</time>
           </div>
           <section class="records-card">
-            <header class="records-head"><strong>实验记录</strong><span>一条记录属于这个实验；标签标明它使用的流程版本</span></header>
-            <div class="records" id="records">
-              <button class="record" type="button" data-file="baseline"><span class="record-main"><b><span class="version-tag">v1</span>基线 · Top-1 54.8%</b><small>开发测试 v3 · 2m 41s</small></span><span class="pill ok">已完成</span><time>14:06</time><span class="record-open">打开报告 <span class="file-kind">MD</span> ↗</span></button>
-              <button class="record" type="button" data-file="r11"><span class="record-main"><b><span class="version-tag">v1</span>第 11 轮 · R</b><small>Top-1 63.2% · 没有超过当前最佳</small></span><span class="pill bad">已淘汰</span><time>14:22</time><span class="record-open">查看评审 <span class="file-kind">MD</span> ↗</span></button>
-              <button class="record" type="button" data-file="r12"><span class="record-main"><b><span class="version-tag">v1</span>第 12 轮 · T</b><small>Top-1 66.0% · Fisher + ridge</small></span><span class="pill ok">已晋级</span><time>14:31</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-              <button class="record" type="button" data-file="r13"><span class="record-main"><b><span class="version-tag">v1</span>第 13 轮 · U</b><small>Top-1 65.4% · 正则项降低后泛化下降</small></span><span class="pill bad">已淘汰</span><time>14:38</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-              <button class="record" type="button" data-file="r14"><span class="record-main"><b><span class="version-tag">v1</span>第 14 轮 · V</b><small>智能体已结束 · 正在运行开发测试</small></span><span class="pill run">评测中</span><time>14:42</time><span class="record-open">查看实时页 <span class="file-kind">HTML</span> ↗</span></button>
-            </div>
+            <header class="records-head"><strong>实验记录</strong><span>类型、标题和阶段由流程写入 · 状态、时间和文件由平台显示</span></header>
+            <div class="records" id="records"></div>
             <div class="version-boundary" id="version-boundary" hidden></div>
             <section class="directory" aria-label="实验目录">
               <button class="dir-head" id="dir-toggle" type="button" aria-expanded="false" aria-controls="dir-body"><span class="twisty" id="dir-twisty">▸</span><strong>目录</strong><span class="dir-summary">imagenet-policy · 4 项 · 整个实验共用一个工作目录</span></button>
               <div class="dir-body" id="dir-body" hidden>
                 <ul class="tree" id="workspace-tree">
-                  <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-reports"><span class="tree-twisty">▸</span><span>reports</span></button><ul id="tree-reports" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="baseline">baseline.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r11">round-11-review.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r12">round-12.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r13">round-13.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r14">round-14.html</button><span class="tree-size">7.1 KB</span></li></ul></li>
+                  <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-reports"><span class="tree-twisty">▸</span><span>reports</span></button><ul id="tree-reports" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="baseline">baseline.md</button><span class="tree-size">2.4 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train-1">training-1.md</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train-2">training-2.md</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train-3">training-3.md</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train-4">training-4.md</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train-5">training-5.md</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="validate-1">validation-1.html</button><span class="tree-size">7.1 KB</span></li></ul></li>
                   <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-src"><span class="tree-twisty">▸</span><span>src</span></button><ul id="tree-src" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="features">features.py</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train">train.py</button><span class="tree-size">3.4 KB</span></li></ul></li>
                   <li class="tree-row"><button class="tree-file" type="button" data-file="readme">README.md</button><span class="tree-size">1.2 KB</span></li>
                   <li class="tree-row"><button class="tree-file" type="button" data-file="flow-current">experiment-flow.ts</button><span class="tree-size">1.8 KB</span></li>
@@ -118,16 +112,26 @@
 
   <script>
     const split=document.getElementById('split'),messages=document.getElementById('messages'),input=document.getElementById('message-input');
-    let running=true,round=14,version=1,effectiveFromRound=null,currentFlow={parallel:false,askAfterThree:false,reportFormat:'html'},focused=false,viewerFace='rendered',openedFile=null;
+    let running=true,version=1,pendingVersion=null,activatedVersion=null,currentFlow={parallel:false,askAfterThree:false,reportFormat:'html'},focused=false,viewerFace='rendered',openedFile=null;
+    const experimentRecords=[
+      {file:'baseline',version:1,type:'基线',title:'Top-1 54.8%',summary:'评估 imagenet-dev-v3 · 作为目标起点',status:'ok',statusText:'已完成',time:'14:06',action:'打开报告',fileType:'MD'},
+      {file:'train-1',version:1,type:'训练 #1',title:'候选 A · 学习率 3e-3',summary:'完成 5 个 epoch · loss 1.84',status:'ok',statusText:'已完成',time:'14:12',action:'查看记录',fileType:'MD'},
+      {file:'train-2',version:1,type:'训练 #2',title:'候选 A · 正则项 1e-3',summary:'早停于 epoch 3 · loss 1.92',status:'ok',statusText:'已完成',time:'14:18',action:'查看记录',fileType:'MD'},
+      {file:'train-3',version:1,type:'训练 #3',title:'候选 B · 学习率 1e-3',summary:'完成 5 个 epoch · loss 1.78',status:'ok',statusText:'已完成',time:'14:25',action:'查看记录',fileType:'MD'},
+      {file:'train-4',version:1,type:'训练 #4',title:'候选 B · 特征块 8×8',summary:'完成 5 个 epoch · loss 1.71',status:'ok',statusText:'已完成',time:'14:31',action:'查看记录',fileType:'MD'},
+      {file:'train-5',version:1,type:'训练 #5',title:'候选 C · Fisher + ridge',summary:'完成 5 个 epoch · loss 1.66',status:'ok',statusText:'已完成',time:'14:38',action:'查看记录',fileType:'MD'},
+      {file:'validate-1',version:1,type:'验证 #1',title:'开发集 v3 + 策略集 v1',summary:'由训练 #5 触发 · 正在评测',status:'run',statusText:'验证中',time:'14:42',action:'查看实时页',fileType:'HTML'}
+    ];
+    const activeActivity={type:'验证',trigger:'训练 #5',detail:'流程写入：开发集 v3 + 策略集 v1'};
 
     function flowSource(flow){
-      const candidates=flow.parallel?[
+      const training=flow.parallel?[
         '  const candidates = await experiment.parallel(2, () =>',
-        '    experiment.runAgent({ from: best }))',
-        "  const results = await experiment.evaluateAll(candidates, 'dev')"
+        '    experiment.trainAgent({ from: best, epochs: 5 }))',
+        "  const trained = await experiment.evaluateAll(candidates, { stage: 'train' })"
       ]:[
-        '  const candidate = await experiment.runAgent({ from: best })',
-        "  const results = [await experiment.evaluate(candidate, 'dev')]"
+        '  const candidate = await experiment.trainAgent({ from: best, epochs: 5 })',
+        "  const trained = [await experiment.evaluate(candidate, { stage: 'train' })]"
       ];
       const writer=flow.reportFormat==='md'?'writeMarkdown':'writeHtml',ext=flow.reportFormat==='md'?'md':'html';
       const ask=flow.askAfterThree?['  if (noGain >= 3)','    await experiment.askUser({ question: \'继续吗？\' })']:[];
@@ -139,21 +143,38 @@
         "  detail: await writeMarkdown('reports/baseline.md', baselineReport(baseline)),",
         '})','',
         'let best = baseline',
-        'for (let round = 1; round <= 60; round++) {',
-        ...candidates,
-        "  best = await experiment.choose(best, results, 'highest passing score')",
-        '  for (const result of results) {',
-        `    const detail = await ${writer}('reports/round-' + round + '.${ext}', renderResult(result))`,
+        'let trainingCount = 0',
+        'let validationCount = 0',
+        "while (!await experiment.goalReached({ metric: 'top1', target: 0.70 })) {",
+        ...training,
+        '  for (const item of trained) {',
+        '    trainingCount += 1',
+        `    const detail = await ${writer}('reports/training-' + trainingCount + '.${ext}', trainingReport(item))`,
         '    await experiment.entry({',
-        "      title: '第 ' + round + ' 轮 · ' + result.name,",
-        "      summary: 'Top-1 ' + result.top1 + ' · ' + result.reason,",
-        "      status: result.passed ? 'accepted' : 'rejected',",
+        "      type: '训练 #' + trainingCount,",
+        "      title: item.name + ' · 学习率 ' + item.learningRate,",
+        "      summary: item.epochs + ' 个 epoch · loss ' + item.loss,",
         '      detail,',
         '    })',
         '  }',
+        "  best = await experiment.choose(best, trained, 'highest passing score')",
+        "  const validation = await experiment.evaluate(best, ['dev', 'policy'])",
+        '  validationCount += 1',
+        `  const detail = await ${writer}('reports/validation-' + validationCount + '.${ext}', validationReport(validation))`,
+        '  await experiment.entry({',
+        "    type: '验证 #' + validationCount,",
+        "    title: '开发集 v3 + 策略集 v1',",
+        "    summary: '训练 #' + trainingCount + ' 完成后触发 · Top-1 ' + validation.top1,",
+        "    status: validation.passed ? 'accepted' : 'rejected',",
+        '    detail,',
+        '  })',
         ...ask,
         '}'
       ].join('\n');
+    }
+
+    function renderRecords(){
+      document.getElementById('records').innerHTML=experimentRecords.map(record=>`<button class="record" type="button" data-file="${record.file}"><span class="record-main"><b><span class="version-tag">v${record.version}</span><span class="record-kind">${record.type}</span>${record.title}</b><small>${record.summary}</small></span><span class="pill ${record.status}">${record.statusText}</span><time>${record.time}</time><span class="record-open">${record.action} <span class="file-kind">${record.fileType}</span> ↗</span></button>`).join('');
     }
 
     function updateState(){
@@ -161,19 +182,20 @@
       chatState.className='pill '+(running?'run':'stopped');chatState.textContent=running?'运行中':'已停止';
       expStatus.className='pill '+(running?'run':'stopped');expStatus.textContent=running?'运行中':'已停止';
       document.getElementById('chat-context').textContent='流程 v'+version+' · '+(running?'实验运行中':'可以调整流程');
-      document.getElementById('exp-meta').textContent='流程 v'+version+' · 第 '+round+' 轮';
+      document.getElementById('exp-meta').textContent='流程 v'+version+' · '+experimentRecords.length+' 条记录';
       toggle.textContent=running?'停止并调整':'继续实验';
       strip.classList.toggle('stopped',!running);
-      document.getElementById('run-title').textContent=running?(round===14?'正在评测第 14 轮':'正在生成第 '+round+' 轮'):'实验已停止';
-      document.getElementById('run-detail').textContent=running?(round===14?'智能体已结束 · 开发测试运行中':'流程 v'+version+' · 正在生成候选'):'可以继续实验，或在左侧让 AI 调整下一轮的流程';
+      document.getElementById('run-title').textContent=running?'正在'+activeActivity.type+' · '+activeActivity.trigger:'实验已停止';
+      document.getElementById('run-detail').textContent=running?activeActivity.detail:'可以继续实验，或在左侧让 AI 调整后续流程';
       document.getElementById('run-time').textContent=running?'已运行 3h 12m':'状态与记录已保留';
       input.disabled=running;document.getElementById('send-button').disabled=running;document.getElementById('quick').hidden=running;
       input.placeholder=running?'实验运行中，停止后才能修改流程':'告诉 AI 怎么改流程；也可以只问结果';
-      document.getElementById('composer-hint').textContent=running?'实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一轮生效。':'修改只写进当前实验的下一版流程；已有记录和目录不会重建。';
+      document.getElementById('composer-hint').textContent=running?'实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一条记录生效。':'修改只写进当前实验的下一版流程；已有记录和目录不会重建。';
       const boundary=document.getElementById('version-boundary');
-      boundary.hidden=effectiveFromRound===null;boundary.textContent=effectiveFromRound===null?'':'流程 v'+version+' 从第 '+effectiveFromRound+' 轮开始生效';
+      boundary.hidden=pendingVersion===null;
+      boundary.textContent=pendingVersion===null?'':(activatedVersion===pendingVersion?'流程 v'+pendingVersion+' 已生效 · 下一条记录会标记为 v'+pendingVersion:'流程 v'+pendingVersion+' 待继续 · 下一条记录会标记为 v'+pendingVersion);
     }
-    function setRunning(next){running=next;if(next&&round===14)round=15;if(next&&effectiveFromRound!==null)round=Math.max(round,effectiveFromRound);updateState();if(next)setMobileView('experiment');else{setMobileView('chat');input.focus()}}
+    function setRunning(next){running=next;if(next&&pendingVersion!==null)activatedVersion=pendingVersion;updateState();if(next)setMobileView('experiment');else{setMobileView('chat');input.focus()}}
     document.getElementById('run-toggle').onclick=()=>{setRunning(!running);showToast(running?'实验已继续，原有记录保留。':'实验已停止，可以让 AI 调整流程。')};
 
     function appendMessage(role,text,tag=''){
@@ -188,22 +210,22 @@
       const changes=[],lower=text.toLowerCase();
       if(lower.includes('markdown')||new RegExp('(^|[^a-z])md([^a-z]|$)').test(lower)){if(currentFlow.reportFormat!=='md'){currentFlow.reportFormat='md';changes.push('报告改用 Markdown')}}
       else if(lower.includes('html')){if(currentFlow.reportFormat!=='html'){currentFlow.reportFormat='html';changes.push('报告改用 HTML')}}
-      if(['取消并行','只跑一个','不要并行'].some(part=>text.includes(part))){if(currentFlow.parallel){currentFlow.parallel=false;changes.push('每轮只跑 1 个候选')}}
-      else if(['并行两个','并行 2','并行跑两个','跑两个候选'].some(part=>text.includes(part))){if(!currentFlow.parallel){currentFlow.parallel=true;changes.push('每轮并行 2 个候选')}}
+      if(['取消并行','只跑一个','不要并行'].some(part=>text.includes(part))){if(currentFlow.parallel){currentFlow.parallel=false;changes.push('每次训练只生成 1 个候选')}}
+      else if(['并行两个','并行 2','并行跑两个','跑两个候选'].some(part=>text.includes(part))){if(!currentFlow.parallel){currentFlow.parallel=true;changes.push('每次训练并行 2 个候选')}}
       if(['不用问','不要问','取消询问','不询问'].some(part=>text.includes(part))){if(currentFlow.askAfterThree){currentFlow.askAfterThree=false;changes.push('无提升时不询问')}}
-      else if((text.includes('没有提升')||text.includes('无提升'))&&(text.includes('3 轮')||text.includes('3轮')||text.includes('三轮'))){if(!currentFlow.askAfterThree){currentFlow.askAfterThree=true;changes.push('连续 3 轮没有提升时询问用户')}}
+      else if((text.includes('没有提升')||text.includes('无提升'))&&(text.includes('3 次验证')||text.includes('三次验证')||text.includes('3 轮')||text.includes('三轮'))){if(!currentFlow.askAfterThree){currentFlow.askAfterThree=true;changes.push('连续 3 次验证没有提升时询问用户')}}
       return changes;
     }
     function sendMessage(text){
       if(running)return;const value=text.trim();if(!value)return;appendMessage('user',value);input.value='';
       const explicitChange=['改成','改用','取消','不要','并行两个','并行 2','不用问'].some(part=>value.includes(part));
       const asksOnly=!explicitChange&&(value.startsWith('只是问')||value.startsWith('问一下')||value.startsWith('为什么')||value.startsWith('是否')||value.startsWith('是不是')||value.includes('?')||value.includes('？'));
-      if(asksOnly){if(value.includes('12'))appendMessage('assistant','第 12 轮使用 Fisher + ridge，Top-1 为 66.0%，比第 11 轮高 2.8 点。这次只回答，不改变流程版本。','只回答 · 未修改流程');else appendMessage('assistant','这次只是解释当前实验，不会改变流程版本。','只回答 · 未修改流程');return}
-      const changes=applyChange(value);if(changes.length===0){appendMessage('assistant','我还不能把它当成明确修改。你可以说“报告改成 Markdown”或“每轮并行两个候选”。','未修改流程');return}
-      const previousVersion=version;version+=1;effectiveFromRound=round+1;updateState();appendMessage('assistant','已把当前实验的流程更新为 v'+version+'：'+changes.join('、')+'。从继续后的下一轮生效；v'+previousVersion+' 的记录和目录保持不变。','当前实验流程已更新');
+      if(asksOnly){if(value.includes('验证'))appendMessage('assistant','验证 #1 由流程在训练 #5 完成后主动写入，不是平台要求的固定阶段。这个流程用验证结果决定继续训练还是达到目标。这次只回答，不改变流程版本。','只回答 · 未修改流程');else appendMessage('assistant','这次只是解释当前实验，不会改变流程版本。','只回答 · 未修改流程');return}
+      const changes=applyChange(value);if(changes.length===0){appendMessage('assistant','我还不能把它当成明确修改。你可以说“报告改成 Markdown”或“每次训练并行两个候选”。','未修改流程');return}
+      const previousVersion=version;version+=1;pendingVersion=version;activatedVersion=null;updateState();appendMessage('assistant','已把当前实验的流程更新为 v'+version+'：'+changes.join('、')+'。从继续后的下一条记录生效；v'+previousVersion+' 的记录和目录保持不变。','当前实验流程已更新');
     }
     document.getElementById('composer').onsubmit=event=>{event.preventDefault();sendMessage(input.value)};
-    document.querySelectorAll('[data-quick]').forEach(button=>button.onclick=()=>sendMessage({question:'只是问：第 12 轮为什么更好？',md:'报告改成 Markdown',parallel:'每轮并行两个候选',ask:'连续 3 轮无提升就问我'}[button.dataset.quick]));
+    document.querySelectorAll('[data-quick]').forEach(button=>button.onclick=()=>sendMessage({question:'只是问：为什么训练后要验证？',md:'报告改成 Markdown',parallel:'每次训练并行两个候选',ask:'连续 3 次验证无提升就问我'}[button.dataset.quick]));
 
     document.getElementById('dir-toggle').onclick=event=>{const open=event.currentTarget.getAttribute('aria-expanded')==='true',body=document.getElementById('dir-body');event.currentTarget.setAttribute('aria-expanded',String(!open));document.getElementById('dir-twisty').textContent=open?'▸':'▾';body.hidden=open};
     document.getElementById('workspace-tree').onclick=event=>{const dir=event.target.closest('.tree-dir');if(dir){const open=dir.getAttribute('aria-expanded')==='true',list=document.getElementById(dir.getAttribute('aria-controls'));dir.setAttribute('aria-expanded',String(!open));dir.querySelector('.tree-twisty').textContent=open?'▸':'▾';list.hidden=open;return}const file=event.target.closest('[data-file]');if(file)openFile(file.dataset.file)};
@@ -211,13 +233,16 @@
 
     const markdownReport=(title,summary,rows,note)=>`<div class="markdown-body"><h1>${title}</h1><p>${summary}</p><table>${rows.map(([key,value])=>`<tr><th>${key}</th><td>${value}</td></tr>`).join('')}</table><p>${note}</p></div>`;
     const rawMarkdown=(title,summary,rows,note)=>`# ${title}\n\n${summary}\n\n${rows.map(([key,value])=>`- ${key}: ${value}`).join('\n')}\n\n${note}`;
-    const htmlReport=(title,subtitle,score,note)=>`<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f7f8fa;color:#26303c;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}main{max-width:760px;margin:0 auto;padding:36px 42px 64px}small{font-weight:700;color:#2864c7;letter-spacing:.05em}h1{margin:8px 0 4px;font-size:29px;letter-spacing:-.03em}p{color:#657082}.score{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:24px 0}.score div{padding:14px;border:1px solid #dce1e8;border-radius:9px;background:#fff}.score b{display:block;font-size:22px}.score span{font-size:11px;color:#778393}.note{padding:12px 14px;border-left:3px solid #2864c7;background:#edf4ff;color:#405674}</style><main><small>ROUND REPORT · 流程生成</small><h1>${title}</h1><p>${subtitle}</p><div class="score"><div><b>${score}</b><span>Top-1</span></div><div><b>dev-v3</b><span>评测集</span></div><div><b>通过</b><span>门禁</span></div></div><div class="note">${note}</div></main>`;
+    const htmlReport=(title,subtitle,score,note)=>`<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f7f8fa;color:#26303c;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}main{max-width:760px;margin:0 auto;padding:36px 42px 64px}small{font-weight:700;color:#2864c7;letter-spacing:.05em}h1{margin:8px 0 4px;font-size:29px;letter-spacing:-.03em}p{color:#657082}.score{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:24px 0}.score div{padding:14px;border:1px solid #dce1e8;border-radius:9px;background:#fff}.score b{display:block;font-size:22px}.score span{font-size:11px;color:#778393}.note{padding:12px 14px;border-left:3px solid #2864c7;background:#edf4ff;color:#405674}</style><main><small>VALIDATION RECORD · 流程生成</small><h1>${title}</h1><p>${subtitle}</p><div class="score"><div><b>${score}</b><span>Top-1</span></div><div><b>dev-v3</b><span>评测集</span></div><div><b>验证中</b><span>状态</span></div></div><div class="note">${note}</div></main>`;
+    const recordMarkdown=(name,title,summary,rows,note)=>({name,dir:'reports',size:'2.2 KB',kind:'markdown',raw:rawMarkdown(title,summary,rows,note),rendered:markdownReport(title,summary,rows,note)});
     const reportFiles={
-      baseline:{name:'baseline.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3'],['流程版本','v1']],'基线文件由流程写成 Markdown，平台只负责打开。'),rendered:markdownReport('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3'],['流程版本','v1']],'基线文件由流程写成 Markdown，平台只负责打开。')},
-      r11:{name:'round-11-review.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['流程版本','v1']],'评审内容由实验流程生成。'),rendered:markdownReport('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['流程版本','v1']],'评审内容由实验流程生成。')},
-      r12:{name:'round-12.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><small>ROUND REPORT · 流程生成</small><h1>第 12 轮 · T</h1><p>Fisher + ridge</p><div class="score">66.0%</div><div class="note">在本轮超过当前最佳，流程把该记录标记为已晋级。</div></main>',rendered:htmlReport('第 12 轮 · T','Fisher + ridge','66.0%','在本轮超过当前最佳，流程把该记录标记为已晋级。')},
-      r13:{name:'round-13.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><h1>第 13 轮 · U</h1><p>Top-1 65.4%</p><div>没有超过当前最佳</div></main>',rendered:htmlReport('第 13 轮 · U','正则项降低后泛化下降','65.4%','没有超过当前最佳，流程把该记录标记为已淘汰。')},
-      r14:{name:'round-14.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><h1>第 14 轮 · V</h1><p>评测运行中</p></main>',rendered:htmlReport('第 14 轮 · V','智能体已结束，平台评测正在运行','—','流程会在评测结束后写入最终结果。')},
+      baseline:recordMarkdown('baseline.md','基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['开发测试','imagenet-dev-v3'],['流程版本','v1']],'流程没有定义总轮数；它只记录已经发生的结果。'),
+      'train-1':recordMarkdown('training-1.md','训练 #1 · 候选 A','学习率 3e-3，完成 5 个 epoch。',[['Loss','1.84'],['Epoch','5 / 5'],['流程版本','v1']],'训练阶段写入了这条记录；平台不知道后面还有多少阶段。'),
+      'train-2':recordMarkdown('training-2.md','训练 #2 · 候选 A','正则项 1e-3，在 epoch 3 达到流程的早停条件。',[['Loss','1.92'],['Epoch','3'],['流程版本','v1']],'阶段何时结束由流程决定。'),
+      'train-3':recordMarkdown('training-3.md','训练 #3 · 候选 B','学习率 1e-3，完成 5 个 epoch。',[['Loss','1.78'],['Epoch','5 / 5'],['流程版本','v1']],'流程可以写入任意类型和数量的记录。'),
+      'train-4':recordMarkdown('training-4.md','训练 #4 · 候选 B','特征块 8×8，完成 5 个 epoch。',[['Loss','1.71'],['Epoch','5 / 5'],['流程版本','v1']],'平台只显示流程写下的类型、标题和摘要。'),
+      'train-5':recordMarkdown('training-5.md','训练 #5 · 候选 C','Fisher + ridge，完成 5 个 epoch。',[['Loss','1.66'],['Epoch','5 / 5'],['流程版本','v1']],'下一条验证记录由流程主动写入，不是平台规定必须出现的阶段。'),
+      'validate-1':{name:'validation-1.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><h1>验证 #1</h1><p>由训练 #5 触发，正在评测开发集 v3 和策略集 v1。</p></main>',rendered:htmlReport('验证 #1','由训练 #5 触发 · 正在评测','—','这次验证由流程写入。流程根据结果决定继续、调整或达到目标。')},
       readme:{name:'README.md',dir:'',size:'1.2 KB',kind:'markdown',raw:rawMarkdown('ImageNet policy 实验目录','这个目录属于整个实验，流程版本变化时不会重建。',[['当前流程','experiment-flow.ts'],['报告目录','reports/'],['代码目录','src/']],'旧记录保留各自使用的流程版本。'),rendered:markdownReport('ImageNet policy 实验目录','这个目录属于整个实验，流程版本变化时不会重建。',[['当前流程','experiment-flow.ts'],['报告目录','reports/'],['代码目录','src/']],'旧记录保留各自使用的流程版本。')},
       features:{name:'features.py',dir:'src',size:'2.1 KB',kind:'source',raw:['import numpy as np','from sklearn.preprocessing import StandardScaler','','def extract_blocks(images, size=4):','    batch, height, width, channels = images.shape','    patches = images.reshape(batch, int(height / size), size, int(width / size), size, channels)','    features = patches.mean(axis=(2, 4)).reshape(batch, -1)','    return StandardScaler().fit_transform(features)'].join('\n')},
       train:{name:'train.py',dir:'src',size:'3.4 KB',kind:'source',raw:['from features import extract_blocks','from sklearn.linear_model import RidgeClassifier','','def train(images, labels, alpha=1e-3):','    features = extract_blocks(images)','    model = RidgeClassifier(alpha=alpha)','    return model.fit(features, labels)'].join('\n')}
@@ -239,7 +264,7 @@
     document.getElementById('splitter').addEventListener('pointerup',event=>{dragging=false;document.body.style.userSelect='';event.currentTarget.releasePointerCapture(event.pointerId)});
     let toastTimer;function showToast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.classList.remove('show'),3200)}
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&openedFile)closeViewer()});
-    updateState();messages.scrollTop=messages.scrollHeight;
+    renderRecords();updateState();messages.scrollTop=messages.scrollHeight;
   </script>
 </body>
 </html>
