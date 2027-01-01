@@ -74,4 +74,55 @@ describe('聊天命令执行', () => {
       await cleanup(cwd)
     }
   })
+
+  test('有输出就不算空闲：总时长超过空闲上限仍能跑完', async () => {
+    const cwd = await makeTempDir('chat-command-idle-active')
+    const manager = new ChatCommandManager()
+    try {
+      await writeFile(
+        join(cwd, 'tick.cjs'),
+        "let n = 0; const t = setInterval(() => { console.log('tick ' + n); if (++n === 8) clearInterval(t) }, 200)\n",
+      )
+      const started = manager.start({
+        conversationId: 'conversation-test',
+        command: 'node tick.cjs',
+        cwd,
+        idleTimeoutMs: 800,
+      })
+      const final = await manager.wait(started.id)
+      assert.ok(final !== null)
+      assert.ok(final.durationMs > 800, `总时长应超过空闲上限，实际 ${String(final.durationMs)}ms`)
+      assert.equal(final.status, 'succeeded')
+      assert.equal(final.timedOut, false)
+    } finally {
+      await manager.close()
+      await cleanup(cwd)
+    }
+  })
+
+  test('连续没有输出达到空闲上限才终止', async () => {
+    const cwd = await makeTempDir('chat-command-idle-silent')
+    const manager = new ChatCommandManager()
+    try {
+      await writeFile(
+        join(cwd, 'silent.cjs'),
+        "console.log('ready'); setTimeout(() => {}, 60000)\n",
+      )
+      const started = manager.start({
+        conversationId: 'conversation-test',
+        command: 'node silent.cjs',
+        cwd,
+        idleTimeoutMs: 500,
+      })
+      const final = await manager.wait(started.id)
+      assert.ok(final !== null)
+      assert.equal(final.status, 'timed-out')
+      assert.equal(final.timedOut, true)
+      assert.ok(final.error?.includes('没有任何输出'))
+      assert.ok(final.stdout.includes('ready'))
+    } finally {
+      await manager.close()
+      await cleanup(cwd)
+    }
+  })
 })

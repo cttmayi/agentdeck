@@ -42,7 +42,7 @@ import {
   type SubmitRunRequest,
   type TokenUsage,
 } from '@agentdeck/protocol'
-import { startIdleWatchdog, type IdleWatchdog } from './idle-watchdog.ts'
+import { DEFAULT_IDLE_TIMEOUT_MS, startIdleWatchdog, type IdleWatchdog } from './idle-watchdog.ts'
 import { syncClaudeConfigDir } from './run-hooks/claude-config.ts'
 import {
   hostSkillsFor,
@@ -268,28 +268,6 @@ export interface RunExecutorOptions {
 const DEFAULT_WORKDIR_WAIT_MS = 0
 /** 排队时每 5 分钟一条心跳。 */
 const DEFAULT_WORKDIR_HEARTBEAT_MS = 5 * 60 * 1000
-
-/**
- * 调用方没给 `limits.timeoutMs` 时的**平台默认空闲上限**。
- *
- * ══════════════════════════════════════════════════════════════════
- * 为什么必须有一个默认值（而不是 null = 永不超时）
- * ══════════════════════════════════════════════════════════════════
- *
- * 实测踩到过：执行者用 CLI 的 **Bash 后台任务**（"Command running in
- * background with ID: …"）跑了个永远不完的截图/监听，Claude Code 会**在还有
- * 未完成的后台任务时不让会话结束**——CLI 进程一直活着，run 于是永远停在
- * `running`。而界面新建任务**永远**发 `timeoutMs: null`（NewTask.svelte 写死），
- * 看门狗因此从没被开过——"会自己卡死、且没人看得出来"是最糟的形态。
- *
- * 用**空闲**而不是墙钟是对的：耗时长不等于出问题，卡住才是。这个默认值给得
- * 够宽（30 分钟没有任何输出），正常任务不会碰到；真卡住了，它把 run 判成
- * `idle_timeout` 收掉而不是永远挂着——使用者看得见，能去查那个后台任务。
- *
- * 调用方给了值就**用它的**；只有缺省时才落到这里，并且要在日志里说清用的是
- * 默认（"没给上限 ⇒ 用平台默认"这种话必须说出来，不然会有人当成是 bug）。
- */
-const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 
 /**
  * 关停宽限期。

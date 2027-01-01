@@ -33,6 +33,10 @@ import type { AgentSession } from '@agentdeck/agent-core'
  * 要接的东西设计时就想好了，只是没接。
  */
 
+// 调用方没给空闲上限时的平台默认值：30 分钟没有任何输出就判定卡住。
+// 每一轮运行（executor）与聊天里的命令执行器共用这一个值，避免两处漂开。
+export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
+
 export interface IdleWatchdogOptions {
   session: AgentSession
   /** 多久没动静算卡住（毫秒）。 */

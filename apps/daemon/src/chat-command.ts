@@ -1,5 +1,6 @@
 import { spawnProcessTree, type ProcessHandle } from '@agentdeck/agent-core'
 import { ulid } from '@agentdeck/protocol'
+import { DEFAULT_IDLE_TIMEOUT_MS } from './idle-watchdog.ts'
 
 export type ChatCommandShell = 'shell' | 'powershell' | 'cmd'
 
@@ -28,7 +29,8 @@ export interface RunChatCommandOptions {
   command: string
   cwd: string
   shell?: ChatCommandShell
-  timeoutMs?: number
+  // 多久没有输出算卡住（毫秒）；缺省 30 分钟，与每一轮运行的默认空闲上限一致。
+  idleTimeoutMs?: number
   maxOutputChars?: number
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
@@ -72,7 +74,7 @@ interface ManagedChatCommand extends ChatCommandProcessView {
   handle: ProcessHandle | null
   done: Promise<void>
   timer: NodeJS.Timeout | null
-  timeoutMs: number
+  idleTimeoutMs: number
   maxOutputChars: number
   termination: 'cancel' | 'timeout' | null
 }
@@ -143,6 +145,23 @@ function viewOf(record: ManagedChatCommand): ChatCommandProcessView {
   }
 }
 
+function armIdleTimer(record: ManagedChatCommand): void {
+  if (record.timer !== null) {
+    clearTimeout(record.timer)
+    record.timer = null
+  }
+  if (record.status !== 'running' || record.termination !== null) return
+  record.timer = setTimeout(() => {
+    record.timer = null
+    if (record.status !== 'running' || record.termination !== null) return
+    record.timedOut = true
+    record.termination = 'timeout'
+    record.error = `已空闲超过 ${Math.round(record.idleTimeoutMs / 1000)} 秒没有任何输出，判定卡住并终止`
+    void record.handle?.terminate(5_000)
+  }, record.idleTimeoutMs)
+  record.timer.unref()
+}
+
 export class ChatCommandManager {
   readonly #records = new Map<string, ManagedChatCommand>()
   readonly #maxHistory: number
@@ -176,7 +195,7 @@ export class ChatCommandManager {
       handle: null,
       done: Promise.resolve(),
       timer: null,
-      timeoutMs: input.timeoutMs ?? 120_000,
+      idleTimeoutMs: input.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
       maxOutputChars: input.maxOutputChars ?? 64 * 1024,
       termination: null,
     }
@@ -206,6 +225,9 @@ export class ChatCommandManager {
           record.stderr = next.text
           record.truncated ||= next.truncated
         },
+        onActivity: () => {
+          armIdleTimer(record)
+        },
       })
     } catch (error) {
       this.#finish(record, null, null, error instanceof Error ? error.message : String(error))
@@ -221,14 +243,7 @@ export class ChatCommandManager {
     record.done = handle.exited.then(({ code, signal }) => {
       this.#finish(record, code, signal)
     })
-    record.timer = setTimeout(() => {
-      if (record.status !== 'running' || record.termination !== null) return
-      record.timedOut = true
-      record.termination = 'timeout'
-      record.error = `命令超过 ${String(Math.ceil(record.timeoutMs / 1000))} 秒，已停止`
-      void handle.terminate(5_000)
-    }, record.timeoutMs)
-    record.timer.unref()
+    armIdleTimer(record)
     return viewOf(record)
   }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { AgentMessage, AgentSession } from '@agentdeck/agent-core'
-import { startIdleWatchdog } from './idle-watchdog.ts'
+import { DEFAULT_IDLE_TIMEOUT_MS, startIdleWatchdog } from './idle-watchdog.ts'
 
 /**
  * 空闲看门狗（FR-RUN-08）。
@@ -208,5 +208,9 @@ describe('★ 空闲超时不是墙钟超时', () => {
     })
     assert.equal(watchdog.idleMs(), 300)
     watchdog.stop()
+  })
+
+  test('缺省空闲上限是 30 分钟（每轮运行与聊天命令共用）', () => {
+    assert.equal(DEFAULT_IDLE_TIMEOUT_MS, 30 * 60 * 1000)
   })
 })
