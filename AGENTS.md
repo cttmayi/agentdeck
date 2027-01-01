@@ -7,6 +7,9 @@ that feature's changes by default instead of waiting for a separate「提交」i
 
 - Stage and commit only the files that belong to the completed feature; preserve unrelated dirty
   worktree changes for their own commits.
+- Design discussions and iterative demo revisions are not completed features. Leave their edits
+  uncommitted even when validation passes, and commit them only after the user confirms that the
+  design is settled or explicitly asks to finalize or implement it.
 - Do not commit when validation fails or when unrelated existing changes are mixed into the same
   files and cannot be separated safely; report the blocker instead.
 - A default commit is local only. Version bumps, tags, pushes, and GitHub Releases still require an
