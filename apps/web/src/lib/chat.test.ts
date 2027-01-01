@@ -5,8 +5,10 @@ import {
   applyChoice,
   chatActivationAction,
   chatFilesState,
+  chatRailTabs,
   canChatAgent,
   conversationListStatus,
+  effectiveChatRailMode,
   earlierChatCursor,
   executorChoices,
   hasEarlierChatTurns,
@@ -371,6 +373,31 @@ describe('聊天里的「工作目录的文件」这一栏', () => {
 
   test('★ 旧 daemon（没有 conversation-files）⇒ 说明原因，不去撞 404', () => {
     assert.equal(chatFilesState({ ...base, capability: false }), 'unsupported')
+  })
+})
+
+describe('聊天右侧页签', () => {
+  test('目录、协作、实验始终是三项，没有内容只改变可用性', () => {
+    const tabs = chatRailTabs({ filesState: 'hidden', hasCollaboration: false, hasExperiment: false })
+    assert.deepEqual(Object.keys(tabs), ['files', 'collaboration', 'experiments'])
+    assert.deepEqual(tabs, {
+      files: { available: false },
+      collaboration: { available: false },
+      experiments: { available: false },
+    })
+    assert.equal(effectiveChatRailMode('files', tabs), null)
+  })
+
+  test('首选页签不可用时不保留假选中，退到第一个可用页签', () => {
+    const tabs = chatRailTabs({ filesState: 'ready', hasCollaboration: false, hasExperiment: false })
+    assert.equal(effectiveChatRailMode('collaboration', tabs), 'files')
+    assert.equal(effectiveChatRailMode('experiments', tabs), 'files')
+  })
+
+  test('协作与实验有内容后可用，顺序仍由固定页签决定', () => {
+    const tabs = chatRailTabs({ filesState: 'unsupported', hasCollaboration: true, hasExperiment: true })
+    assert.equal(effectiveChatRailMode('files', tabs), 'collaboration')
+    assert.equal(effectiveChatRailMode('experiments', tabs), 'experiments')
   })
 })
 

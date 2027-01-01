@@ -73,13 +73,16 @@
     applyChoice,
     canChatAgent,
     chatFilesState,
+    chatRailTabs,
     chatActivationAction,
     conversationListStatus,
+    effectiveChatRailMode,
     executorChoices,
     isTurnRunning,
     latestTerminalTurnId,
     skillsHeldBackByDaemon,
     stripMemoryPrefix,
+    type ChatRailMode,
     type DraftPick,
   } from '../lib/chat.ts'
   import {
@@ -933,12 +936,13 @@
   let teamChangeErrors: Record<string, string> = {}
   let teamEndingId = ''
   let teamRelaunchBusyId = ''
-  let railMode: 'collaboration' | 'files' = 'files'
+  let railMode: ChatRailMode = 'files'
   let railModeTeamId = ''
   let viewedEndedTeamId = ''
   let collaborationRailOpen = false
   let workspaceRecoveryPromptedTeamId = ''
   let railNeedsWorkspaceRecovery = false
+  const railHasExperiment = false
   let teamSupported = false
   /**
    * ★★ D463（使用者："里面有很多路径……只显示路径，不能点击打开，有点不方便"）：
@@ -2322,24 +2326,23 @@
   $: activeOrDrafting = drafting || activeConversation !== null
   /**
    * 右栏这一刻的形态：
-   *   · `none`——不该出现（草稿态还没有目录 / 设置面板占着主区 / 旧 daemon 没这条接口）；
+   *   · `none`——设置面板占着主区；
    *   · `full`——展开（默认）；
    *   · `tab`——收起成一条竖条（点它再展开）。
+   *   三个页签本身不随内容出现或消失；没有内容的页签由 `railTabs` 置灰并禁用。
    */
-  $: effectiveRailMode =
-    railHasTeam && railMode === 'collaboration'
-      ? 'collaboration'
-      : railHasTeam && filesState === 'hidden'
-        ? 'collaboration'
-        : 'files'
+  $: railTabs = chatRailTabs({
+    filesState,
+    hasCollaboration: railHasTeam,
+    hasExperiment: railHasExperiment,
+  })
+  $: effectiveRailMode = effectiveChatRailMode(railMode, railTabs)
   $: railExpanded =
     railHasTeam && effectiveRailMode === 'collaboration'
       ? collaborationRailOpen
       : filesRailOpen
   $: showFilesRail =
-    !chatSettingsOpen &&
-    activeConversation !== null &&
-    (railHasTeam || filesState !== 'hidden')
+    !chatSettingsOpen
       ? railExpanded
         ? 'full'
         : 'tab'
@@ -4409,36 +4412,40 @@
           </button>
         {:else}
           <div class="col-head">
-            {#if railHasTeam}
-              <div class="rail-mode-switch" role="tablist" aria-label={$t('chat.team.railTitle')}>
-                <button
-                  type="button"
-                  class="btn {effectiveRailMode === 'collaboration'
-                    ? 'btn--secondary'
-                    : 'btn--ghost'} btn--sm"
-                  data-rail-mode="collaboration"
-                  aria-pressed={effectiveRailMode === 'collaboration'}
-                  onclick={() => {
-                    railMode = 'collaboration'
-                    collaborationRailOpen = true
-                  }}
-                >{$t('chat.team.tabCollaboration')}</button>
-                {#if filesState !== 'hidden'}
-                  <button
-                    type="button"
-                    class="btn {effectiveRailMode === 'files' ? 'btn--secondary' : 'btn--ghost'} btn--sm"
-                    data-rail-mode="files"
-                    aria-pressed={effectiveRailMode === 'files'}
-                    onclick={() => {
-                      railMode = 'files'
-                      setFilesRail(true)
-                    }}
-                  >{$t('chat.team.tabFiles')}</button>
-                {/if}
-              </div>
-            {:else}
-              <h4>{$t('chat.workDirHeading')}</h4>
-            {/if}
+            <div class="rail-mode-switch" role="tablist" aria-label={$t('chat.railTitle')}>
+              <button
+                type="button"
+                role="tab"
+                class="btn {effectiveRailMode === 'files' ? 'btn--secondary' : 'btn--ghost'} btn--sm"
+                data-rail-mode="files"
+                aria-selected={effectiveRailMode === 'files'}
+                disabled={!railTabs.files.available}
+                onclick={() => {
+                  railMode = 'files'
+                  setFilesRail(true)
+                }}
+              >{$t('chat.team.tabFiles')}</button>
+              <button
+                type="button"
+                role="tab"
+                class="btn {effectiveRailMode === 'collaboration' ? 'btn--secondary' : 'btn--ghost'} btn--sm"
+                data-rail-mode="collaboration"
+                aria-selected={effectiveRailMode === 'collaboration'}
+                disabled={!railTabs.collaboration.available}
+                onclick={() => {
+                  railMode = 'collaboration'
+                  collaborationRailOpen = true
+                }}
+              >{$t('chat.team.tabCollaboration')}</button>
+              <button
+                type="button"
+                role="tab"
+                class="btn {effectiveRailMode === 'experiments' ? 'btn--secondary' : 'btn--ghost'} btn--sm"
+                data-rail-mode="experiments"
+                aria-selected={effectiveRailMode === 'experiments'}
+                disabled={!railTabs.experiments.available}
+              >{$t('chat.team.tabExperiments')}</button>
+            </div>
             <div class="files-rail-acts">
               {#if effectiveRailMode === 'files'}
                 {#if latestEndedTeam !== null && pendingTeam === null}
@@ -4489,13 +4496,10 @@
               onrelaunch={() => void relaunchTeam(railDisplayTeam)}
               onretry={() => void refreshTeams(teamConversationId)}
             />
-          {:else}
-          {#if runningTurn !== null}
-            <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
-          {/if}
-          {#if filesState === 'unsupported'}
-            <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
-          {:else}
+          {:else if effectiveRailMode === 'files'}
+            {#if runningTurn !== null}
+              <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>
+            {/if}
             <div class="files-rail-tree">
               <WorkDirTree
                 base={`/api/conversations/${activeConversation?.id ?? ''}`}
@@ -4503,8 +4507,10 @@
                 bind:count={filesCount}
               />
             </div>
+          {:else if filesState === 'unsupported'}
+            <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
           {/if}
-          {/if}
+          {#if effectiveRailMode !== null}
           {#if activeConversation !== null}
             <ChatExternalPaths
               paths={activeConversation?.externalPaths ?? []}
@@ -4538,6 +4544,7 @@
             <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'file')} />
             <input bind:this={dirInput} type="file" webkitdirectory multiple hidden onchange={(e) => onPickedFiles(e as unknown as Event, 'dir')} />
           </div>
+          {/if}
         {/if}
       </aside>
     {/if}

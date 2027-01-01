@@ -374,6 +374,41 @@ export function chatFilesState(input: {
   return input.capability ? 'ready' : 'unsupported'
 }
 
+export type ChatRailMode = 'files' | 'collaboration' | 'experiments'
+
+export interface ChatRailTabState {
+  available: boolean
+}
+
+export interface ChatRailTabs {
+  files: ChatRailTabState
+  collaboration: ChatRailTabState
+  experiments: ChatRailTabState
+}
+
+export function chatRailTabs(input: {
+  filesState: ChatFilesState
+  hasCollaboration: boolean
+  hasExperiment: boolean
+}): ChatRailTabs {
+  return {
+    files: { available: input.filesState === 'ready' },
+    collaboration: { available: input.hasCollaboration },
+    experiments: { available: input.hasExperiment },
+  }
+}
+
+export function effectiveChatRailMode(
+  preferred: ChatRailMode,
+  tabs: ChatRailTabs,
+): ChatRailMode | null {
+  if (tabs[preferred].available) return preferred
+  for (const mode of ['files', 'collaboration', 'experiments'] as const) {
+    if (tabs[mode].available) return mode
+  }
+  return null
+}
+
 /**
  * 「记忆触发词」——聊天里哪句话是在说"这个以后要记住"（分批第 240 批）。
  *
