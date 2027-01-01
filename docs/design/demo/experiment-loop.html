@@ -145,11 +145,16 @@
     .draftpane{min-width:0;min-height:0;padding:16px 18px 74px;overflow:auto;background:#f6f8fa}
     .draft-title{display:flex;align-items:center;gap:8px;margin-bottom:4px}.draft-title h3{margin:0;font-size:14px}.draft-sub{margin-bottom:12px;color:var(--faint);font-size:11px}
     .draft-note{padding:9px 10px;border:1px solid #d7dfeb;border-radius:6px;background:var(--blue-bg);color:#294d85;font-size:11px}
+    .prep-context{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--dim);font-size:11px}.prep-context b{color:var(--text)}.prep-context .pill{margin-left:auto}
     .draft-card{margin-top:10px;overflow:hidden;border:1px solid var(--border);border-radius:var(--r);background:#fff}.draft-card h4{margin:0;padding:9px 11px;border-bottom:1px solid var(--border);color:var(--dim);font-size:11px}
     .draft-row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:10px;align-items:start;padding:9px 11px;border-bottom:1px solid #e8ebef}.draft-row:last-child{border:0}.draft-row dt{color:var(--faint);font-size:10px}.draft-row dd{min-width:0;margin:0;font-size:11px}.draft-row dd b{display:block;font-weight:600}.draft-row dd span{display:block;margin-top:2px;color:var(--faint);font-family:var(--mono);font-size:10px;word-break:break-word}
     .source{height:18px;padding:2px 6px 0;border-radius:999px;background:var(--surface2);color:var(--faint);font-size:9px;white-space:nowrap}.source.ai{background:#f1edff;color:#624cad}.source.check{background:var(--warn-bg);color:var(--warn)}
     .checks{padding:5px 11px 8px}.check{display:flex;align-items:center;gap:7px;padding-top:6px;color:var(--dim);font-size:11px}.check i{display:grid;width:16px;height:16px;place-items:center;border-radius:50%;background:var(--ok-bg);color:var(--ok);font-size:9px;font-style:normal;font-weight:800}.check.wait i{background:var(--warn-bg);color:var(--warn)}.check.wait{color:var(--warn)}
     .draft-actions{position:sticky;bottom:-74px;display:flex;align-items:center;gap:8px;margin:14px -18px -74px;padding:11px 18px;border-top:1px solid var(--border);background:rgba(255,255,255,.96);backdrop-filter:blur(8px)}
+    .draft-code{max-height:180px;padding:10px 11px;border:0;border-radius:0;background:#171c24;color:#d9e1ec;font:10.5px/1.55 var(--mono)}
+    .flow-stages{display:flex;align-items:center;gap:5px;padding:8px 11px;border-bottom:1px solid #e8ebef;color:var(--faint);font-size:10px;overflow:auto}.flow-stages span{white-space:nowrap}.flow-stages i{color:var(--border2);font-style:normal}
+    .launch-impact{margin-top:10px;padding:8px 10px;border:1px solid var(--warn);border-radius:6px;background:var(--warn-bg);color:#704808;font-size:10px}.launch-impact b{display:block;margin-bottom:2px;color:#5d3b06}
+    .run-start{display:grid;place-items:center;min-height:390px;padding:28px;color:var(--dim);text-align:center}.run-start[hidden]{display:none}.run-start b{display:block;margin-bottom:5px;color:var(--text);font-size:14px}.run-start p{max-width:440px;margin:0}.run-start .pill{margin-bottom:10px}
     @media(max-width:1100px){.grid{grid-template-columns:1fr}.detail{position:fixed;top:48px;right:0;bottom:0;z-index:30;width:min(420px,92vw);border-left:1px solid var(--border);box-shadow:-12px 0 32px rgba(16,24,40,.14);transform:translateX(102%);transition:.16s}.detail.open{transform:none}.two{grid-template-columns:1fr}.prep-layout{grid-template-columns:1fr 1fr}.prep-screen{left:232px}}
     @media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar,.nav{display:none}.summary{grid-template-columns:1fr 1fr}.sum:nth-child(3){border-left:0;border-top:1px solid var(--border)}.sum:nth-child(4){border-top:1px solid var(--border)}.page-head{flex-direction:column}.form,.confirm,.prep-layout{grid-template-columns:1fr}.prep-screen{left:0}.chatpane{display:none}}
   </style>
@@ -169,7 +174,7 @@
       <aside class="sidebar">
         <div class="side-head"><span class="side-title">实验</span><button class="btn small" id="new-exp">＋ 新建</button></div>
         <div class="side-list">
-          <button class="experiment active"><strong>不用神经网络的 ImageNet 分类器</strong><span><i class="mini"></i>运行中 · 14 / 60 轮</span></button>
+          <button class="experiment active" id="current-experiment"><strong>不用神经网络的 ImageNet 分类器</strong><span><i class="mini"></i>运行中 · v1 · 14 / 60 轮</span></button>
           <button class="experiment"><strong>十九路围棋 · 击败 Pachi</strong><span><i class="mini done"></i>已完成 · 66.0 分</span></button>
           <button class="experiment"><strong>灵巧手转笔策略</strong><span><i class="mini done"></i>已完成 · 成功率 89.2%</span></button>
         </div>
@@ -180,26 +185,27 @@
           <div style="flex:1;min-width:0">
             <div class="eyebrow">实验</div>
             <div class="title-line"><h1>不用神经网络的 ImageNet 分类器</h1><span class="pill run" id="state"><i class="pulse"></i>运行中</span></div>
-            <div class="meta"><span>工作目录 <code>imagenet-policy</code></span><span>智能体 研究员</span><span>等级 max</span><span>开发测试 v3</span></div>
+            <div class="meta"><span>工作目录 <code>imagenet-policy</code></span><span id="flow-meta">流程 v1</span><span>智能体 研究员</span><span>等级 max</span><span>开发测试 v3</span></div>
           </div>
-          <div class="actions"><button class="btn" id="pause">暂停</button><button class="btn danger" id="stop">停止</button></div>
+          <div class="actions"><button class="btn" id="adjust-flow">和 AI 调整</button><button class="btn" id="pause">暂停</button><button class="btn danger" id="stop">停止</button></div>
         </section>
         <div class="notice" id="notice"><span>当前评测完成后暂停，不会生成下一轮候选。</span><button class="link" id="resume">立即继续</button></div>
         <section class="summary">
-          <div class="sum"><div class="label">当前最佳 · 第 12 轮 T</div><div class="value">66.0% <small class="up">比基线 +9.5 点</small></div><div class="track"><span style="width:72%"></span></div></div>
+          <div class="sum"><div class="label" id="best-label">当前最佳 · 第 12 轮 T</div><div class="value" id="best-value">66.0% <small class="up">比基线 +9.5 点</small></div><div class="track"><span id="best-track" style="width:72%"></span></div></div>
           <div class="sum"><div class="label">基线 / 目标</div><div class="value">56.5% <small>目标 &gt; 56.5%</small></div></div>
-          <div class="sum"><div class="label">轮次</div><div class="value">14 <small>/ 60</small></div></div>
-          <div class="sum"><div class="label">运行时间</div><div class="value">2h 14m <small>/ 8h</small></div></div>
+          <div class="sum"><div class="label">轮次</div><div class="value" id="round-count">14 <small>/ 60</small></div></div>
+          <div class="sum"><div class="label">运行时间</div><div class="value" id="run-time">2h 14m <small>/ 8h</small></div></div>
         </section>
         <div class="tabs">
-          <button class="tab active" data-tab="rounds">轮次 14</button><button class="tab" data-tab="definition">实验约定</button><button class="tab" data-tab="final">最终测试</button>
+          <button class="tab active" data-tab="rounds" id="rounds-tab">轮次 14</button><button class="tab" data-tab="definition">流程与实验约定</button><button class="tab" data-tab="final" id="final-tab">最终测试</button>
         </div>
 
         <section class="panel active" id="p-rounds">
           <div class="grid">
             <div class="rounds">
               <div class="toolbar"><strong>候选与决定</strong><span class="spacer"></span><button class="filter active">全部</button><button class="filter">已晋级</button><button class="filter">已淘汰</button></div>
-              <table>
+              <div class="run-start" id="run-start" hidden><div><span class="pill run"><i class="pulse"></i>基线评测中</span><b id="run-start-title">流程 v2 · 新实验刚开始</b><p id="run-start-copy">平台先评测基线。这里暂时没有候选或成绩；旧实验的结果不会混入。</p></div></div>
+              <table id="rows-table">
                 <colgroup><col style="width:30%"><col style="width:22%"><col style="width:14%"><col style="width:18%"><col style="width:16%"></colgroup>
                 <thead><tr><th>候选</th><th>来源</th><th>Top-1</th><th>决定</th><th>用时</th></tr></thead>
                 <tbody id="rows">
@@ -220,14 +226,16 @@
 
         <section class="panel" id="p-definition">
           <div class="two">
-            <div class="card"><h3>本次运行固定的约定</h3><dl>
-              <div class="row"><dt>成功标准</dt><dd>开发 Top-1 高于 56.5%，且 p95 CPU 推理延迟不超过 60 ms。</dd></div>
-              <div class="row"><dt>评测命令</dt><dd><div class="codeblock">python eval.py --candidate candidate/ --split dev --json metrics.json</div></dd></div>
-              <div class="row"><dt>晋级规则</dt><dd>Top-1 至少提高 0.2 点；延迟和模型体积不能超限；缺指标或评测失败均不晋级。</dd></div>
-              <div class="row"><dt>停止条件</dt><dd>达到目标、60 轮、8 小时，或连续 10 轮没有晋级。</dd></div>
-              <div class="row"><dt>最终测试</dt><dd>ImageNet validation · 50,000 张 · 结束迭代后运行一次，结果不交给智能体。</dd></div>
-            </dl></div>
-            <div class="card"><h3>平台保证什么</h3><ul class="rules"><li>智能体只改候选副本，不直接改当前最佳版本。</li><li>正式成绩由平台启动评测器写入，不采用智能体自报的分数。</li><li>代码、配置与权重按快照保存，每项结果都能追溯。</li><li>完整日志留在平台；下一轮只收到指标和失败摘要。</li><li>晋级规则运行期间不能由智能体修改。</li></ul><div class="note">修改任何约定都会建立新版本。本次运行仍使用发起时固定的这一版。<button class="link" id="derive-draft" style="margin-left:4px">派生新草案</button></div></div>
+            <div class="card"><div class="card-head"><h3 id="definition-version">用户流程 · v1</h3><span class="pill ok">本次运行使用这一版</span></div>
+              <div class="flow-stages"><span>评测基线</span><i>→</i><span>修改一个候选</span><i>→</i><span>平台评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span></div>
+              <pre class="codeblock draft-code" id="definition-code" style="margin:0;border:0;border-radius:0"></pre>
+              <dl>
+                <div class="row"><dt>评测程序</dt><dd><div class="codeblock">python eval.py --candidate candidate/ --split dev --json metrics.json</div><small>版本化资产，由平台执行；流程只能请求一次评测。</small></dd></div>
+                <div class="row"><dt>成功标准</dt><dd>开发 Top-1 高于 56.5%，且 p95 CPU 推理延迟不超过 60 ms。</dd></div>
+                <div class="row"><dt>如何决定</dt><dd>比较和停止条件写在流程里；评测失败或缺指标时，平台不会把它当作可晋级结果。</dd></div>
+                <div class="row"><dt>最终测试</dt><dd>ImageNet validation · 50,000 张 · 流程明确要求并得到确认后运行一次，结果不交给智能体。</dd></div>
+              </dl></div>
+            <div class="card"><h3>平台提供什么，保证什么</h3><ul class="rules"><li>智能体运行、候选快照、平台评测、产物和持久日志；流程组合这些操作。</li><li>流程决定顺序、并行、分支、重试、预算和停止；平台不替用户决定候选。</li><li>智能体只改候选副本，正式成绩由平台评测器写入。</li><li>代码、配置与权重按快照保存，重启后同一操作不会重复执行。</li><li>运行中的流程和评测定义不能由候选修改。</li><li>Skill 提供设计实验的方法，不是正式流程，也不拥有晋级规则。</li></ul><div class="note">要让 AI 改顺序、并行度、停止条件或评测调用，先形成新草案。当前运行继续使用这份定义。<button class="link" id="derive-draft" style="margin-left:4px">和 AI 调整流程</button></div></div>
           </div>
         </section>
 
@@ -244,57 +252,60 @@
   <section class="prep-screen" id="prep-screen">
     <header class="prep-top">
       <div style="min-width:0;flex:1"><h2 id="prep-title">准备实验</h2><p id="prep-subtitle">和智能体一起写验证程序、确定测量方式和胜负规则。此时还没有启动闭环。</p></div>
-      <span class="pill warn" id="prep-state">草案 v3 · 尚未启动</span>
+      <span class="pill warn" id="prep-state">草案 v1 · 尚未启动</span>
       <button class="btn small" id="manual-edit">手动调整</button>
       <button class="x" id="close-prep" aria-label="关闭">×</button>
     </header>
     <div class="prep-layout">
       <div class="chatpane">
-        <div class="chat-head"><i class="agent-dot"></i><b>实验准备</b><span>· 研究员</span><span class="spacer"></span><span>准备会话不控制正式闭环</span></div>
+        <div class="chat-head"><i class="agent-dot"></i><b>实验设计对话</b><span>· 研究员</span><span class="spacer"></span><span>对话只修改草案，不直接控制运行中的轮次</span></div>
         <div class="messages" id="prep-messages">
           <div class="msg user"><div class="who">你</div>帮我把这个分类器做成可自动迭代的实验。目标要超过 AlexNet，CPU 延迟不能超过 60 ms。</div>
-          <div class="msg assistant"><div class="who">研究员</div><p>我先看现有代码和数据，再把评测方法、晋级规则和预算写成一份实验草案。</p><ul><li>评测程序由平台运行，不让候选自己报分</li><li>开发测试每轮返回摘要，最终数据只在验收时使用</li><li>闭环使用平台固定的单候选循环，不额外生成控制器代码</li></ul></div>
+          <div class="msg assistant"><div class="who">研究员</div><p>我先看现有代码和数据，再写评测程序、实验流程和启动前检查。</p><ul><li>评测程序由平台运行，不让候选自己报分</li><li>流程会调用平台操作；顺序、并行、重试和停止条件按你的要求写</li><li>最终数据只在验收时使用</li></ul></div>
           <details class="agent-work" open><summary>已检查目录并生成 4 个文件</summary><div class="work-body"><div class="work-row"><i>✓</i>读取 policy/ 和数据说明</div><div class="work-row"><i>✓</i>编写 eval/run.py，输出 metrics.json</div><div class="work-row"><i>✓</i>在两条样例上试跑，字段符合结果约定</div><div class="work-row"><i>✓</i>填写 experiment.yaml 草案</div></div></details>
-          <div class="msg assistant"><div class="who">研究员</div><p>草案已经准备好。需要你确认两件事：晋级规则采用 <b>Top-1 至少提高 0.2 点</b>，以及最大预算是 <b>60 轮 / 8 小时</b>。</p><p>最终测试选择器还没设置。确认隔离位置后，平台会先跑基线，再从基线开始产生第一轮候选。</p></div>
+          <div class="msg assistant"><div class="who">研究员</div><p>草案已经准备好。现在的流程先测基线，每轮产生一个候选，再由平台评测和比较。</p><p>你可以继续说怎么改流程，例如并行几个候选、什么时候停下来，或者失败后走哪条分支。确认预检通过后才会冻结。</p></div>
         </div>
         <div class="composer-wrap">
-          <div class="quick"><button data-prompt="晋级至少要提高 0.5 点">最少提高 0.5 点</button><button data-prompt="把最终测试改为独立容器">最终测试用独立容器</button><button data-prompt="预算改成 100 轮">预算改成 100 轮</button></div>
+          <div class="quick"><button data-prompt="每轮并行两个候选，两个都测完再选">每轮并行两个候选</button><button data-prompt="连续 3 轮没有提升就停下来问我">连续 3 轮无提升就问我</button><button data-prompt="每次运行最多花 2 小时">最长运行 2 小时</button></div>
           <form class="composer" id="prep-form"><input id="prep-input" placeholder="告诉 AI 要改什么…"><button class="btn primary" type="submit">发送</button></form>
         </div>
       </div>
       <aside class="draftpane">
         <div class="draft-title"><h3>实验草案</h3><span class="source ai">由 AI 起草</span><span class="pill warn">待确认</span></div>
-        <div class="draft-sub">右侧是平台解析出的结构化内容。AI 改文件，这里同步更新；确认前都可以改。</div>
-        <div class="draft-note"><b>闭环流程使用固定模板：单候选循环。</b> AI 写评测程序和实验约定，平台负责循环、冻结、评测、比较和晋级。</div>
+        <div class="draft-sub">左边讨论，右边显示将要冻结的流程和约定。确认前都可以继续改。</div>
+        <div class="prep-context" id="prep-context"><b>尚未启动实验。</b><span>这是 v1 草案。</span><span class="pill warn">未冻结</span></div>
+        <div class="draft-note" id="draft-note"><b>流程由你定义，平台只执行它请求的操作。</b> 修改顺序、并行或停止条件，会先形成新草案。</div>
+        <div class="draft-card"><h4>流程与版本</h4>
+          <div class="flow-stages" id="draft-stages"><span>评测基线</span><i>→</i><span>修改一个候选</span><i>→</i><span>平台评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span></div>
+          <pre class="codeblock draft-code" id="flow-code" style="margin:0;border:0;border-radius:0"></pre>
+        </div>
         <div class="draft-card"><h4>目标与范围</h4>
           <dl>
             <div class="draft-row"><dt>成功标准</dt><dd><b>Top-1 高于 56.5%，p95 CPU 延迟 ≤ 60 ms</b><span>来自任务说明 · 可测</span></dd><span class="source ai">AI 填写</span></div>
             <div class="draft-row"><dt>工作目录</dt><dd><b>imagenet-policy</b><span>候选只从当前晋级版本派生</span></dd><span class="source ai">AI 填写</span></div>
           </dl>
         </div>
-        <div class="draft-card"><h4>测量与规则</h4>
+        <div class="draft-card"><h4>评测与流程影响</h4>
           <dl>
             <div class="draft-row"><dt>评测入口</dt><dd><b>python eval.py --split dev --json metrics.json</b><span>eval/run.py · 由平台执行</span></dd><span class="source ai">AI 填写</span></div>
             <div class="draft-row"><dt>主要指标</dt><dd><b>top1 · 越大越好</b><span>至少比当前最佳提高 0.2 点</span></dd><span class="source check">待确认</span></div>
             <div class="draft-row"><dt>开发测试</dt><dd><b>imagenet-dev-v3 · 5,000 张</b><span>每轮返回指标和失败摘要</span></dd><span class="source ai">AI 填写</span></div>
             <div class="draft-row"><dt>最终测试</dt><dd><b>imagenet-val-v1 · 50,000 张</b><span>只能由平台和人在验收时运行</span></dd><span class="source check">待确认</span></div>
-            <div class="draft-row"><dt>预算</dt><dd><b>60 轮 / 8 小时</b><span>连续 10 轮未晋级则停止</span></dd><span class="source check">待确认</span></div>
+            <div class="draft-row"><dt>候选方式</dt><dd><b id="draft-parallel">每轮 1 个，顺序运行</b><span id="draft-parallel-note">下一轮从当前最佳派生</span></dd><span class="source ai">流程</span></div>
+            <div class="draft-row"><dt>停止 / 预算</dt><dd><b id="draft-budget">60 轮 / 8 小时</b><span id="draft-stop">流程中的判断与平台预算</span></dd><span class="source check">来自流程</span></div>
           </dl>
         </div>
         <div class="draft-card"><h4>启动前检查</h4><div class="checks">
-          <div class="check"><i>✓</i>目标可以从结果中判断</div>
-          <div class="check"><i>✓</i>评测命令在样例上正常退出</div>
-          <div class="check"><i>✓</i>metrics.json 包含 top1 和延迟字段</div>
-          <div class="check"><i>✓</i>失败或缺少指标不会触发晋级</div>
-          <div class="check wait" id="isolation-check"><i>!</i>最终测试还没有选择隔离执行器</div>
+          <div class="check" id="flow-check"><i>!</i>流程修改后运行一次预检</div>
         </div></div>
+        <div class="launch-impact" id="launch-impact"><b>冻结后开始新实验</b>平台会为这份定义建立版本和操作记录。</div>
         <div class="draft-actions"><button class="btn" id="trial-eval">运行预检</button><button class="btn primary" id="activate" disabled>冻结为 v1 并测基线</button></div>
       </aside>
     </div>
   </section>
 
   <dialog id="setup">
-    <div class="dialog-head"><div><h2>新建实验</h2><p>先固定目标、测量方法和胜负规则，再让智能体开始迭代。</p></div><button class="x" data-close="setup">×</button></div>
+    <div class="dialog-head"><div><h2>手动编辑实验草案</h2><p>直接改结构化字段。保存只更新当前草案，不改正在运行的实验。</p></div><button class="x" data-close="setup">×</button></div>
     <div class="dialog-body">
       <div class="stepper" id="stepper"><span class="step-chip active" data-step-label="1"><i class="step-no">1</i>目标与范围</span><i class="sep"></i><span class="step-chip" data-step-label="2"><i class="step-no">2</i>评测与晋级</span><i class="sep"></i><span class="step-chip" data-step-label="3"><i class="step-no">3</i>预算与最终测试</span></div>
       <section class="form-step active" data-step="1"><div class="form">
@@ -314,7 +325,7 @@
         <div class="field"><label>连续未晋级</label><input value="10 轮后停止"></div><div class="field"><label>并行候选</label><select><option>1 个，顺序运行</option><option>2 个</option><option>4 个</option></select></div>
         <div class="field full"><label>最终测试套件</label><input value="ImageNet validation · 50,000 张 · 仅最终验收可见"></div>
       </div></section>
-      <div class="note" style="margin:13px 0 0">保存后先生成实验定义 v1 并评测基线。正式循环里，智能体不能修改评测命令、晋级规则或测试套件。</div>
+      <div class="note" style="margin:13px 0 0">保存只更新当前草案。顺序、并行和分支以流程代码为准；表单表达不了的流程，继续用 AI 对话调整。</div>
     </div>
     <div class="dialog-foot"><button class="btn ghost" data-close="setup">取消</button><span class="spacer"></span><button class="btn" id="prev" disabled>上一步</button><button class="btn primary" id="next">下一步</button></div>
   </dialog>
@@ -353,21 +364,69 @@
     rows.forEach(row=>row.onclick=()=>{rows.forEach(r=>r.classList.remove('selected'));row.classList.add('selected');render(row.dataset.round);detail.classList.add('open')});
     document.querySelectorAll('.tab').forEach(tab=>tab.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));tab.classList.add('active');document.getElementById('p-'+tab.dataset.tab).classList.add('active');detail.classList.remove('open')});
     const state=document.getElementById('state'),pause=document.getElementById('pause'),notice=document.getElementById('notice');
-    function setPaused(next){paused=next;pause.textContent=paused?'继续':'暂停';pause.disabled=stopped;notice.classList.toggle('show',paused);if(!stopped){state.className='pill '+(paused?'':'run');state.innerHTML=paused?'暂停中':'<i class="pulse"></i>运行中'}}
+    function setPaused(next){paused=next;pause.textContent=paused?'继续':'暂停';pause.disabled=stopped;notice.classList.toggle('show',paused);if(!stopped){state.className='pill '+(paused?'':'run');state.innerHTML=paused?'暂停中':runPhase==='baseline'?'<i class="pulse"></i>基线评测中':'<i class="pulse"></i>运行中'}}
     pause.onclick=()=>setPaused(!paused);document.getElementById('resume').onclick=()=>setPaused(false);
     document.getElementById('stop').onclick=()=>{stopped=true;paused=false;state.className='pill';state.textContent='迭代已停止';pause.disabled=true;document.getElementById('stop').disabled=true;notice.classList.remove('show');toast('迭代已停止。已有候选、评测和决定都保留。')};
     const setup=document.getElementById('setup'),prev=document.getElementById('prev'),next=document.getElementById('next');let step=1;
-    function showStep(){document.querySelectorAll('.form-step').forEach(x=>x.classList.toggle('active',+x.dataset.step===step));document.querySelectorAll('[data-step-label]').forEach(x=>x.classList.toggle('active',+x.dataset.stepLabel===step));prev.disabled=step===1;next.textContent=step===3?'保存并测基线':'下一步'}
-    prev.onclick=()=>{step--;showStep()};next.onclick=()=>{if(step<3){step++;showStep();return}setup.close();toast('已保存实验定义 v1，接下来会先评测基线。')};
-    const prep=document.getElementById('prep-screen'),prepState=document.getElementById('prep-state'),prepTitle=document.getElementById('prep-title'),prepSubtitle=document.getElementById('prep-subtitle'),activate=document.getElementById('activate'),isolation=document.getElementById('isolation-check');
-    function showPrep(derived){prepTitle.textContent=derived?'修改实验约定 · 从 v1 派生':'准备实验';prepSubtitle.textContent=derived?'当前运行仍使用 v1。新草案冻结为 v2 后另开一次实验，旧结果不会混入。':'和智能体一起写验证程序、确定测量方式和胜负规则。此时还没有启动闭环。';prep.classList.add('show')}
-    function passIsolation(){isolation.classList.remove('wait');isolation.querySelector('i').textContent='✓';isolation.lastChild.textContent='最终测试使用 eval-worker-2，不挂载答案';activate.disabled=false;prepState.className='pill ok';prepState.textContent='检查通过 · 可启动'}
-    document.getElementById('new-exp').onclick=()=>showPrep(false);document.getElementById('derive-draft').onclick=()=>showPrep(true);document.getElementById('close-prep').onclick=()=>prep.classList.remove('show');
+    function showStep(){document.querySelectorAll('.form-step').forEach(x=>x.classList.toggle('active',+x.dataset.step===step));document.querySelectorAll('[data-step-label]').forEach(x=>x.classList.toggle('active',+x.dataset.stepLabel===step));prev.disabled=step===1;next.textContent=step===3?'保存草案':'下一步'}
+    prev.onclick=()=>{step--;showStep()};next.onclick=()=>{if(step<3){step++;showStep();return}setup.close();toast('已更新当前草案，尚未冻结或启动。')};
+    const prep=document.getElementById('prep-screen'),prepState=document.getElementById('prep-state'),prepTitle=document.getElementById('prep-title'),prepSubtitle=document.getElementById('prep-subtitle'),activate=document.getElementById('activate'),flowCheck=document.getElementById('flow-check');
+    let currentVersion=1;
+    let currentFlow={parallel:false,askAfterThree:false,twoHourLimit:false};
+    const draft={mode:'new',version:'v1',parallel:false,askAfterThree:false,twoHourLimit:false,precheckPassed:false};
+    function flowSource(){
+      const candidate=draft.parallel?`  const candidates = await experiment.parallel(2, slot =>\n    experiment.runAgent({ from: best, slot }))\n  const results = await experiment.evaluateAll(candidates, 'dev')\n  best = await experiment.choose(results, 'highest passing score')`:`  const candidate = await experiment.runAgent({ from: best })\n  const result = await experiment.evaluate(candidate, 'dev')\n  best = await experiment.choose([result], 'highest passing score')`;
+      const hour=draft.twoHourLimit?`  if (elapsed() > '2h') break\n`:'';
+      const ask=draft.askAfterThree?`\n  if (noGain >= 3)\n    await experiment.askUser({ question: '连续 3 轮没有提升，继续吗？' })`:'';
+      return `const baseline = await experiment.evaluate({ suite: 'dev' })\nlet best = baseline.snapshot\n\nfor (let round = 1; round <= 60; round++) {\n${hour}${candidate}${ask}\n}`;
+    }
+    function flowStages(){return draft.parallel?'<span>评测基线</span><i>→</i><span>并行 2 个候选</span><i>→</i><span>全部评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span>':'<span>评测基线</span><i>→</i><span>修改一个候选</span><i>→</i><span>平台评测</span><i>→</i><span>选最佳</span><i>→</i><span>下一轮</span>'}
+    function renderDraft(){
+      document.getElementById('flow-code').textContent=flowSource();
+      document.getElementById('draft-stages').innerHTML=flowStages();
+      document.getElementById('draft-parallel').textContent=draft.parallel?'每轮 2 个，并行运行':'每轮 1 个，顺序运行';
+      document.getElementById('draft-parallel-note').textContent=draft.parallel?'从同一当前最佳派生；全部结束后再比较':'下一轮从当前最佳派生';
+      document.getElementById('draft-budget').textContent='60 轮 / '+(draft.twoHourLimit?'2 小时':'8 小时');
+      document.getElementById('draft-stop').textContent=draft.askAfterThree?'连续 3 轮无提升时停下来问你':'按流程判断，平台同时记录预算';
+      flowCheck.className='check '+(draft.precheckPassed?'':'wait');
+      flowCheck.innerHTML='<i>'+(draft.precheckPassed?'✓':'!')+'</i>'+(draft.precheckPassed?'流程、所需操作和预算检查通过':'流程修改后运行一次预检');
+      activate.disabled=!draft.precheckPassed;
+      prepState.className='pill '+(draft.precheckPassed?'ok':'warn');
+      prepState.textContent='草案 '+draft.version+' · '+(draft.precheckPassed?'检查通过':'待预检');
+      const running='v'+currentVersion;
+      document.getElementById('launch-impact').innerHTML=draft.mode==='adjust'?`<b>另开一次实验，不替换正在运行的 ${running}</b>新实验从基线开始；${running} 的轮次、候选和成绩留在原实验。`:'<b>冻结后开始新实验</b>平台先建立这份定义，再评测基线。';
+    }
+    function showPrep(adjust){
+      const running='v'+currentVersion,next='v'+(currentVersion+1);
+      const base=adjust?currentFlow:{parallel:false,askAfterThree:false,twoHourLimit:false};
+      Object.assign(draft,{mode:adjust?'adjust':'new',version:adjust?next:'v1',parallel:base.parallel,askAfterThree:base.askAfterThree,twoHourLimit:base.twoHourLimit,precheckPassed:false});
+      prepTitle.textContent=adjust?`继续调整实验 · 从 ${running} 派生`:'准备实验';prepSubtitle.textContent=adjust?`当前实验继续按 ${running} 运行。这里和 AI 讨论 ${next}，修改不会写进正在运行的定义。`:'和 AI 一起写实验流程、评测程序和启动前检查。冻结前都可以改。';document.getElementById('toast').classList.remove('show');document.getElementById('toast').textContent='';
+      document.getElementById('prep-context').innerHTML=adjust?`<b>当前 ${running} 不受影响。</b><span>正在编辑 ${next} 草案。</span><span class="pill warn">独立版本</span>`:'<b>尚未启动实验。</b><span>正在编辑 v1 草案。</span><span class="pill warn">未冻结</span>';
+      const messages=document.getElementById('prep-messages');
+      messages.innerHTML=adjust?`<div class="msg user"><div class="who">你</div>先帮我做一版可以运行的实验流程，从基线开始。</div><div class="msg assistant"><div class="who">研究员</div><p>已按当时的草案冻结为 ${running}，当前实验正在使用它。</p><p>现在可以继续说怎么调整。我会读 ${running} 和当前工作目录，先写 ${next} 草案；你说清楚并完成预检后，再由你冻结并启动新实验。</p></div><div class="msg assistant"><div class="who">研究员</div><p>例如可以改并行几个候选、什么时候停下来问你，或失败后走哪条分支。</p></div>`:`<div class="msg user"><div class="who">你</div>帮我把这个分类器做成可自动迭代的实验。目标要超过 AlexNet，CPU 延迟不能超过 60 ms。</div><div class="msg assistant"><div class="who">研究员</div><p>我先看现有代码和数据，再写评测程序、实验流程和启动前检查。</p><ul><li>评测程序由平台运行，不让候选自己报分</li><li>流程会调用平台操作；顺序、并行、重试和停止条件按你的要求写</li><li>最终数据只在验收时使用</li></ul></div><details class="agent-work" open><summary>已检查目录并生成 4 个文件</summary><div class="work-body"><div class="work-row"><i>✓</i>读取 policy/ 和数据说明</div><div class="work-row"><i>✓</i>编写 eval/run.py，输出 metrics.json</div><div class="work-row"><i>✓</i>在两条样例上试跑，字段符合结果约定</div><div class="work-row"><i>✓</i>填写 experiment.yaml 草案</div></div></details><div class="msg assistant"><div class="who">研究员</div><p>草案已经准备好。现在的流程先测基线，每轮产生一个候选，再由平台评测和比较。</p><p>你可以继续说怎么改流程，例如并行几个候选、什么时候停下来，或者失败后走哪条分支。</p></div>`;
+      activate.textContent=adjust?`冻结 ${next} 并启动新实验`:'冻结为 v1 并测基线';
+      renderDraft();prep.classList.add('show');requestAnimationFrame(()=>messages.scrollTop=messages.scrollHeight);
+    }
+    function runPrecheck(){draft.precheckPassed=true;renderDraft();toast('预检通过：平台操作、评测输出、预算和停止条件都可以执行。')}
+    document.getElementById('new-exp').onclick=()=>showPrep(false);document.getElementById('derive-draft').onclick=()=>showPrep(true);document.getElementById('adjust-flow').onclick=()=>showPrep(true);document.getElementById('close-prep').onclick=()=>prep.classList.remove('show');
     document.getElementById('manual-edit').onclick=()=>{step=1;showStep();setup.showModal()};
-    document.getElementById('trial-eval').onclick=()=>{passIsolation();toast('预检通过：评测退出正常，结果字段完整，失败不会晋级。')};
-    activate.onclick=()=>{prep.classList.remove('show');state.className='pill run';state.innerHTML='<i class="pulse"></i>基线评测中';toast('已冻结实验定义 v1，平台开始评测基线。正式闭环尚未开始。')};
+    document.getElementById('trial-eval').onclick=runPrecheck;
+    let runPhase='running';
+    function launchExperiment(){
+      const adjust=draft.mode==='adjust',version=draft.version,running='v'+currentVersion;
+      prep.classList.remove('show');stopped=false;paused=false;runPhase='baseline';pause.disabled=false;document.getElementById('stop').disabled=false;state.className='pill run';state.innerHTML='<i class="pulse"></i>基线评测中';
+      document.getElementById('flow-meta').textContent='流程 '+version+(draft.parallel?' · 每轮并行 2 个':'');
+      document.getElementById('best-label').textContent='当前最佳 · 正在评测基线';document.getElementById('best-value').innerHTML='— <small>尚无候选</small>';document.getElementById('best-track').style.width='0';document.getElementById('round-count').innerHTML='0 <small>/ 60</small>';document.getElementById('run-time').innerHTML='刚刚 <small>/ '+(draft.twoHourLimit?'2h':'8h')+'</small>';document.getElementById('rounds-tab').textContent='轮次 0';
+      document.getElementById('rows-table').style.display='none';document.getElementById('run-start').hidden=false;document.getElementById('run-start-title').textContent='流程 '+version+' · 新实验刚开始';document.getElementById('run-start-copy').textContent=adjust?`平台开始评测基线。${running} 的轮次和成绩保留在原实验，不会混进这里。`:'平台开始评测基线。这里暂时没有候选或成绩。';
+      detail.style.display='none';detail.classList.remove('open');document.querySelector('.grid').style.gridTemplateColumns='1fr';
+      document.getElementById('definition-version').textContent='用户流程 · '+version;document.getElementById('definition-code').textContent=flowSource();document.querySelector('#p-definition .flow-stages').innerHTML=flowStages();
+      document.getElementById('final-tab').disabled=true;document.getElementById('final-tab').textContent='最终测试 · 尚无候选';const finalButton=document.getElementById('open-final');finalButton.disabled=true;finalButton.textContent='需要先有候选';
+      if(adjust){const current=document.getElementById('current-experiment');current.classList.remove('active');const item=document.createElement('button');item.className='experiment active';item.innerHTML=`<strong>不用神经网络的 ImageNet 分类器 · ${version}</strong><span><i class="mini"></i>基线评测中 · 流程 ${version}</span>`;document.querySelector('.side-list').prepend(item)}
+      currentVersion=Number(version.slice(1));currentFlow={parallel:draft.parallel,askAfterThree:draft.askAfterThree,twoHourLimit:draft.twoHourLimit};document.querySelector('[data-tab="rounds"]').click();toast('已冻结流程 '+version+' 并建立新实验，先评测基线。'+(adjust?`当前 ${running} 保持原样。`:''));
+    }
+    activate.onclick=launchExperiment;
     document.querySelectorAll('.quick button').forEach(button=>button.onclick=()=>{document.getElementById('prep-input').value=button.dataset.prompt});
-    document.getElementById('prep-form').onsubmit=event=>{event.preventDefault();const input=document.getElementById('prep-input'),text=input.value.trim();if(!text)return;const box=document.getElementById('prep-messages'),user=document.createElement('div'),reply=document.createElement('div');user.className='msg user';user.innerHTML='<div class="who">你</div>';user.appendChild(document.createTextNode(text));box.appendChild(user);input.value='';box.scrollTop=box.scrollHeight;setTimeout(()=>{reply.className='msg assistant';reply.innerHTML='<div class="who">研究员</div><p>已更新草案 v4。我会把改动写回 experiment.yaml；正式规则仍未冻结。</p>';box.appendChild(reply);box.scrollTop=box.scrollHeight;prepState.className='pill warn';prepState.textContent='草案 v4 · 尚未启动';if(text.includes('容器'))passIsolation()},450)};
+    document.getElementById('prep-form').onsubmit=event=>{event.preventDefault();const input=document.getElementById('prep-input'),text=input.value.trim();if(!text)return;const box=document.getElementById('prep-messages'),user=document.createElement('div'),reply=document.createElement('div');user.className='msg user';user.innerHTML='<div class="who">你</div>';user.appendChild(document.createTextNode(text));box.appendChild(user);input.value='';box.scrollTop=box.scrollHeight;setTimeout(()=>{const notes=[],wantsParallel=text.includes('并行')||text.includes('两个候选')||text.includes('2个候选')||text.includes('2 个候选'),wantsAsk=(text.includes('3轮')||text.includes('3 轮')||text.includes('三轮'))&&(text.includes('提升')||text.includes('没有')||text.includes('无')),wantsHour=text.includes('2小时')||text.includes('2 小时')||text.includes('2h');if(wantsParallel){draft.parallel=true;notes.push('每轮从同一个当前最佳并行派生两个候选，全部测完再比较；一支失败不会丢掉另一支。')}if(wantsAsk){draft.askAfterThree=true;notes.push('连续 3 轮没有产生更好的版本时暂停，先问你是否继续。')}if(wantsHour){draft.twoHourLimit=true;notes.push('运行到 2 小时后不再启动下一轮；已有快照和结果继续保留。')}reply.className='msg assistant';reply.innerHTML='<div class="who">研究员</div>'+(notes.length?'<p>已更新草案 '+draft.version+'：</p><ul><li>'+notes.join('</li><li>')+'</li></ul><p>运行中的定义没有变化。重新预检后，可以由你冻结并启动。</p>':'<p>这会改变 '+draft.version+' 的流程。你希望它在每轮执行，还是只在失败后的分支里执行？我先确认作用位置，再把改动写入草案。</p>');box.appendChild(reply);box.scrollTop=box.scrollHeight;if(notes.length){draft.precheckPassed=false;renderDraft()}},450)};
     const finalDialog=document.getElementById('final-dialog'),finalState=document.getElementById('final-state'),finalBtn=document.getElementById('open-final');
     finalBtn.onclick=()=>finalDialog.showModal();document.getElementById('confirm-final').onclick=()=>{finalDialog.close();stopped=true;pause.disabled=true;document.getElementById('stop').disabled=true;notice.classList.remove('show');state.className='pill run';state.innerHTML='<i class="pulse"></i>最终测试中';finalState.className='pill run';finalState.innerHTML='<i class="pulse"></i>最终测试中';finalBtn.disabled=true;finalBtn.textContent='测试运行中…';document.querySelector('[data-tab="final"]').click();toast('最终测试已提交到 eval-worker-2。');setTimeout(()=>{state.className='pill ok';state.textContent='已完成';finalState.className='pill ok';finalState.textContent='已通过';finalBtn.disabled=false;finalBtn.textContent='查看最终报告';document.querySelectorAll('.final-facts b')[2].textContent='66.0% → 66.0%';toast('最终测试通过：Top-1 66.0%，延迟 24.4 ms。结果已记录，没有返回智能体。')},1300)};
     const logDialog=document.getElementById('log-dialog');
@@ -375,8 +434,8 @@
     document.getElementById('copy-log').onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById('log-view').innerText);toast('日志已复制。')}catch{toast('浏览器没有允许复制。')}};
     document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).close());
     let timer;function toast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>node.classList.remove('show'),3200)}
-    render('r12');
-    if(location.hash==='#prepare')showPrep(false);
+    render('r12');renderDraft();document.getElementById('definition-code').textContent=flowSource();
+    if(location.hash==='#prepare')showPrep(false);if(location.hash==='#adjust')showPrep(true);
   </script>
 </body>
 </html>
