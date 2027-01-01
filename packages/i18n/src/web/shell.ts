@@ -79,11 +79,18 @@ export const shellText = {
   'shell.processesCollapse': { zh: '收起详情', en: 'Hide details' },
   'shell.processesCwd': { zh: '工作目录', en: 'Working directory' },
   'shell.processesExit': { zh: '退出码', en: 'Exit code' },
-  'shell.processesStdout': { zh: '输出', en: 'Output' },
-  'shell.processesStderr': { zh: '错误输出', en: 'Error output' },
   'shell.processesNoOutput': { zh: '没有输出', en: 'No output' },
   'shell.processesWaiting': { zh: '等待输出…', en: 'Waiting for output…' },
-  'shell.processesTruncated': { zh: '输出过长，只显示末尾一部分', en: 'Output was long; only the tail is shown' },
+  'shell.processesOutputLines': { zh: '已 {count} 行输出', en: '{count} output line(s)' },
+  'shell.processesViewLog': { zh: '查看完整日志', en: 'View full log' },
+  'shell.processesLogTruncated': {
+    zh: '完整日志已达到 {size} 上限，后续输出未保存。',
+    en: 'The full log reached the {size} limit; later output was not saved.',
+  },
+  'shell.processesLogError': {
+    zh: '完整日志不可用：{error}',
+    en: 'Full log unavailable: {error}',
+  },
   'shell.processesDetailError': { zh: '详情加载失败：{error}', en: 'Could not load details: {error}' },
   'shell.processesCancelError': { zh: '终止失败：{error}', en: 'Could not cancel: {error}' },
   /**

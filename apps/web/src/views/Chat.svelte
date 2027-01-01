@@ -21,11 +21,16 @@
   import { ChatRenderCache } from '../lib/chat-render-cache.ts'
   import { isTerminalRunStatus } from '../lib/run-status.ts'
   import {
+    cancelCommandProcess,
+    commandProcessLogTarget,
+    commandProcessPreview,
     loadCommandProcess,
     openCommandProcessManager,
     startCommandProcess,
+    type CommandProcessLogTarget,
     type CommandProcessView,
   } from '../lib/command-processes.ts'
+  import { humanSize } from '../lib/workdir-view.ts'
   import {
     chatTurnWindow as computeChatTurnWindow,
     type ChatTurnWindow,
@@ -947,6 +952,7 @@
    * `~` 原样交给 daemon；能否读取和保存都由 daemon 的打开计划决定。
    */
   let pathViewer: WorkDirFile | null = null
+  let commandLogViewer: CommandProcessLogTarget | null = null
   /** ★ D467：这次点进来的路径带的行号（`null` = 不跳）。 */
   let pathViewerLine: number | null = null
   /** HTML 链接里的页面片段；只有渲染页会用到它。 */
@@ -3194,38 +3200,142 @@
     return $t('markdown.runCommandFailed')
   }
 
-  function renderCommandResult(container: HTMLDivElement, process: CommandProcessView): void {
-    const lines = [
-      `${commandStatusText(process)}${
-        process.exitCode === null
-          ? ''
-          : ` · ${$t('markdown.runCommandExit', { code: process.exitCode })}`
-      }`,
-    ]
-    if (process.error !== null) lines.push(process.error)
-    const output = [process.stdout.trimEnd(), process.stderr.trimEnd()]
-      .filter((part) => part !== '')
-      .join('\n')
-    if (output !== '') lines.push(output)
-    else if (process.status === 'succeeded') lines.push($t('markdown.runCommandNoOutput'))
-    if (process.truncated) lines.push($t('markdown.runCommandTruncated'))
-
+  function createCommandResultView(container: HTMLDivElement, initial: CommandProcessView) {
     container.textContent = ''
-    container.dataset['state'] =
-      process.status === 'succeeded'
-        ? 'success'
-        : process.status === 'running'
-          ? 'running'
-          : 'failed'
-    const text = document.createElement('div')
-    text.className = 'code-command-output'
-    text.textContent = lines.join('\n\n')
+    const summary = document.createElement('div')
+    summary.className = 'code-command-summary'
+    const status = document.createElement('span')
+    status.className = 'code-command-status'
+    const activity = document.createElement('span')
+    activity.className = 'code-command-activity'
+    activity.setAttribute('aria-live', 'polite')
+    summary.append(status, activity)
+
+    const detail = document.createElement('div')
+    detail.className = 'code-command-error'
+    const preview = document.createElement('pre')
+    preview.className = 'code-command-preview'
+    const warning = document.createElement('div')
+    warning.className = 'code-command-warning'
+    const actions = document.createElement('div')
+    actions.className = 'code-command-actions'
+    const stop = document.createElement('button')
+    stop.type = 'button'
+    stop.className = 'btn btn--secondary btn--sm'
+    const fullLog = document.createElement('button')
+    fullLog.type = 'button'
+    fullLog.className = 'btn btn--link btn--sm'
+    fullLog.textContent = $t('shell.processesViewLog')
     const manage = document.createElement('button')
     manage.type = 'button'
     manage.className = 'btn btn--link btn--sm'
     manage.textContent = $t('markdown.runCommandOpenManager')
-    manage.addEventListener('click', () => openCommandProcessManager(process.id))
-    container.append(text, manage)
+    actions.append(stop, fullLog, manage)
+    container.append(summary, detail, preview, warning, actions)
+
+    let current = initial
+    let pollError = ''
+    let stopError = ''
+    let stopping = false
+    let previewAtBottom = true
+
+    preview.addEventListener('scroll', () => {
+      previewAtBottom = preview.scrollHeight - preview.scrollTop - preview.clientHeight <= 4
+    })
+
+    function apply(process: CommandProcessView): void {
+      current = process
+      container.dataset['state'] =
+        process.status === 'succeeded'
+          ? 'success'
+          : process.status === 'running'
+            ? 'running'
+            : 'failed'
+      status.textContent = `${commandStatusText(process)}${
+        process.exitCode === null
+          ? ''
+          : ` · ${$t('markdown.runCommandExit', { code: process.exitCode })}`
+      }`
+      const outputLines = process.outputLines ?? 0
+      activity.textContent =
+        outputLines > 0
+          ? $t('shell.processesOutputLines', { count: outputLines })
+          : process.status === 'running'
+            ? $t('shell.processesWaiting')
+            : process.status === 'succeeded'
+              ? $t('markdown.runCommandNoOutput')
+              : ''
+      const detailText = [process.error ?? '', pollError, stopError]
+        .filter((part) => part !== '')
+        .join('\n')
+      detail.textContent = detailText
+      detail.hidden = detailText === ''
+      const previewText = commandProcessPreview(process, 8)
+      preview.textContent = previewText
+      preview.hidden = previewText === ''
+      if (!preview.hidden && previewAtBottom) {
+        requestAnimationFrame(() => {
+          if (preview.isConnected) preview.scrollTop = preview.scrollHeight
+        })
+      }
+      const warnings: string[] = []
+      if (process.logTruncated) {
+        warnings.push(
+          $t('shell.processesLogTruncated', {
+            size: humanSize(process.logLimitBytes ?? 0),
+          }),
+        )
+      }
+      if (typeof process.logError === 'string' && process.logError !== '') {
+        warnings.push($t('shell.processesLogError', { error: process.logError }))
+      }
+      warning.textContent = warnings.join('\n')
+      warning.hidden = warnings.length === 0
+      const running = process.status === 'running'
+      stop.hidden = !running
+      stop.disabled = !running || stopping
+      stop.textContent = $t(
+        stopping ? 'markdown.runCommandStopping' : 'markdown.runCommandStop',
+      )
+      fullLog.hidden = process.logAvailable !== true
+      fullLog.disabled = process.logAvailable !== true
+    }
+
+    const update = (process: CommandProcessView): void => {
+      pollError = ''
+      apply(process)
+    }
+
+    stop.addEventListener('click', () => {
+      if (current.status !== 'running' || stopping) return
+      stopping = true
+      stopError = ''
+      apply(current)
+      void (async () => {
+        try {
+          const cancelled = await cancelCommandProcess(current.id)
+          stopping = false
+          update(cancelled)
+        } catch (error) {
+          stopping = false
+          stopError = error instanceof Error ? error.message : String(error)
+          apply(current)
+        }
+      })()
+    })
+    fullLog.addEventListener('click', () => {
+      if (current.logAvailable) commandLogViewer = commandProcessLogTarget(current.id)
+    })
+    manage.addEventListener('click', () => openCommandProcessManager(current.id))
+
+    update(initial)
+    return {
+      update,
+      setError(message: string) {
+        pollError = message
+        apply(current)
+      },
+    }
   }
 
   async function runDisplayedCommand(button: HTMLButtonElement): Promise<void> {
@@ -3249,42 +3359,33 @@
     block.querySelector('.code-command-result')?.remove()
     const resultView = document.createElement('div')
     resultView.className = 'code-command-result'
-    resultView.setAttribute('aria-live', 'polite')
     block.append(resultView)
     button.dataset['commandState'] = 'running'
     button.disabled = true
     button.textContent = $t('markdown.runCommandRunning')
+    let result: ReturnType<typeof createCommandResultView> | null = null
     try {
       let process = await startCommandProcess(conversation.id, command, shell)
-      renderCommandResult(resultView, process)
+      result = createCommandResultView(resultView, process)
       while (process.status === 'running' && block.isConnected) {
         await new Promise((resolve) => window.setTimeout(resolve, 1_000))
         if (!block.isConnected) break
         try {
           process = await loadCommandProcess(process.id)
-          renderCommandResult(resultView, process)
+          result.update(process)
         } catch (error) {
-          const text = document.createElement('div')
-          text.className = 'code-command-output'
-          text.textContent = `${commandStatusText(process)}\n\n${
-            error instanceof Error ? error.message : String(error)
-          }`
-          const manage = document.createElement('button')
-          manage.type = 'button'
-          manage.className = 'btn btn--link btn--sm'
-          manage.textContent = $t('markdown.runCommandOpenManager')
-          manage.addEventListener('click', () => openCommandProcessManager(process.id))
-          resultView.textContent = ''
-          resultView.dataset['state'] = 'failed'
-          resultView.append(text, manage)
+          result.setError(error instanceof Error ? error.message : String(error))
           break
         }
       }
     } catch (error) {
-      resultView.dataset['state'] = 'failed'
-      resultView.textContent = `${$t('markdown.runCommandFailed')}\n\n${
-        error instanceof Error ? error.message : String(error)
-      }`
+      if (result !== null) result.setError(error instanceof Error ? error.message : String(error))
+      else {
+        resultView.dataset['state'] = 'failed'
+        resultView.textContent = `${$t('markdown.runCommandFailed')}\n\n${
+          error instanceof Error ? error.message : String(error)
+        }`
+      }
     } finally {
       if (button.isConnected) {
         button.disabled = false
@@ -4490,6 +4591,14 @@
               pathViewerFragment = null
             }}
           />
+        {/if}
+        {#if commandLogViewer !== null}
+          <FileViewer
+            base={commandLogViewer.base}
+            entry={commandLogViewer.entry}
+            workDir=""
+            onclose={() => (commandLogViewer = null)}
+          ></FileViewer>
         {/if}
         {#if drafting || activeConversation !== null}
       {#if errorText !== ''}

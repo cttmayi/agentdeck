@@ -6,7 +6,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { isPathWithinDirectory } from '@agentdeck/path-containment'
 import {
   ALL_KINDS,
@@ -63,6 +63,7 @@ import {
   LOCAL_PROTOCOL_VERSION,
   Capability,
   FileOpenPolicy,
+  defaultFileOpenPolicy,
   normalizeFileOpenPolicy,
   isTerminalRunStatus,
   humanTextOf,
@@ -2767,7 +2768,9 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       })
     : null
 
-  const chatCommands = new ChatCommandManager()
+  const chatCommands = new ChatCommandManager({
+    logDir: join(options.dataDir, 'logs', 'commands'),
+  })
 
   // ── Host 校验：防 DNS rebinding ──
   const server = createServer((req, res) => {
@@ -8601,6 +8604,63 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           cwd,
         }),
       )
+      return
+    }
+
+    const commandLogParts = path.split(String.fromCharCode(47))
+    const commandLogSub = commandLogParts[5] ?? ''
+    if (
+      commandLogParts.length === 6 &&
+      commandLogParts[1] === 'api' &&
+      commandLogParts[2] === 'command-processes' &&
+      commandLogParts[4] === 'log' &&
+      (commandLogSub === 'open-plan' ||
+        commandLogSub === 'file' ||
+        commandLogSub === 'file-lines' ||
+        commandLogSub === 'exists' ||
+        commandLogSub === 'open')
+    ) {
+      const processId = commandLogParts[3] ?? ''
+      if (commandLogSub === 'open') {
+        sendJson(res, 409, { error: '命令日志只能在 FileViewer 中只读查看' })
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: '这个地址只接受 GET' })
+        return
+      }
+      const requestedPaths = commandLogSub === 'exists' ? url.searchParams.getAll('path') : []
+      if (requestedPaths.length > MAX_EXISTS) {
+        sendJson(res, 400, { error: `一次最多查 ${MAX_EXISTS} 条路径` })
+        return
+      }
+      const handled = await chatCommands.withLogFile(processId, async (logPath) => {
+        const logDirectory = dirname(logPath)
+        const logName = basename(logPath)
+        if (commandLogSub === 'exists') {
+          const paths = Object.fromEntries(
+            requestedPaths.map((requested) => [requested, requested === logName]),
+          )
+          sendJson(res, 200, { paths })
+          return true
+        }
+        if (url.searchParams.get('path') !== logName) {
+          sendJson(res, 404, { error: '日志文件不存在' })
+          return true
+        }
+        const policy = defaultFileOpenPolicy()
+        if (commandLogSub === 'open-plan') {
+          await sendFileOpenPlan(res, logDirectory, logName, policy)
+          return true
+        }
+        if (commandLogSub === 'file-lines') {
+          await sendWorkFileLines(res, url.searchParams, logDirectory, logName, policy)
+          return true
+        }
+        await sendWorkFile(res, req, logDirectory, logName, policy)
+        return true
+      })
+      if (handled === null) sendJson(res, 404, { error: '日志不存在' })
       return
     }
 

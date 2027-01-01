@@ -4141,7 +4141,8 @@ a > button { width: 100%; }
 
 .markdown .code-command-result {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--sp-2);
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
@@ -4154,25 +4155,64 @@ a > button { width: 100%; }
   white-space: normal;
 }
 
-.markdown .code-command-result > .code-command-output {
-  flex: 1;
+.markdown .code-command-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
   min-width: 0;
-  max-height: 12rem;
-  overflow: auto;
+}
+
+.markdown .code-command-activity {
+  color: var(--text-dim);
+}
+
+.markdown .code-command-error,
+.markdown .code-command-warning {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.markdown .code-command-result > .btn {
-  flex: none;
+.markdown .code-command-error {
+  color: var(--bad);
+}
+
+.markdown .code-command-warning {
+  color: var(--warn);
+}
+
+.markdown .code-command-preview {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-height: 7rem;
+  margin: 0;
+  padding: var(--sp-2);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.markdown .code-command-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+}
+
+.markdown .code-command-actions > .btn {
   white-space: nowrap;
 }
 
-.markdown .code-command-result[data-state='running'] {
+.markdown .code-command-result[data-state='running'] .code-command-status {
   color: var(--text);
 }
 
-.markdown .code-command-result[data-state='failed'] {
+.markdown .code-command-result[data-state='failed'] .code-command-status {
   color: var(--bad);
 }
 

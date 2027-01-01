@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { Modal } from '@agentdeck/ui/components'
+  import FileViewer from './FileViewer.svelte'
   import { t } from '../lib/i18n.ts'
   import {
     cancelCommandProcess,
     closeCommandProcessManager,
+    commandProcessLogTarget,
+    commandProcessPreview,
     commandProcessFocusId,
     commandProcessLoadError,
     commandProcesses,
@@ -12,15 +15,18 @@
     loadCommandProcess,
     openCommandProcessManager,
     refreshCommandProcesses,
+    type CommandProcessLogTarget,
     type CommandProcessStatus,
     type CommandProcessView,
   } from '../lib/command-processes.ts'
+  import { humanSize } from '../lib/workdir-view.ts'
 
   let expandedId = ''
   let handledFocus: string | null = null
   let details: Record<string, CommandProcessView> = {}
   let detailErrors: Record<string, string> = {}
   let pending: Record<string, boolean> = {}
+  let logViewer: CommandProcessLogTarget | null = null
   let now = Date.now()
 
   $: ordered = [...$commandProcesses].sort((left, right) => {
@@ -82,7 +88,17 @@
   function closePanel(): void {
     handledFocus = null
     expandedId = ''
+    logViewer = null
     closeCommandProcessManager()
+  }
+
+  function openLog(id: string): void {
+    logViewer = commandProcessLogTarget(id)
+  }
+
+  function previewFor(id: string): string {
+    const process = details[id]
+    return process === undefined ? '' : commandProcessPreview(process, 8)
   }
 
   function toggle(id: string): void {
@@ -190,7 +206,10 @@
               <span class="process-summary">
                 <code class="process-command ellipsis">{process.command}</code>
                 <span class="process-meta ellipsis">
-                  {process.conversationTitle || '—'} · PID {process.pid ?? '—'} · {displayDuration(
+                  {process.conversationTitle || '—'} · PID {process.pid ?? '—'} · {$t(
+                    'shell.processesOutputLines',
+                    { count: process.outputLines ?? 0 },
+                  )} · {displayDuration(
                     process.startedAt,
                     process.endedAt,
                     process.durationMs,
@@ -242,25 +261,31 @@
                 {#if details[process.id]?.error}
                   <div class="process-detail-error">{details[process.id]?.error}</div>
                 {/if}
-                {#if details[process.id]?.stdout}
-                  <div class="process-output-label">{$t('shell.processesStdout')}</div>
-                  <pre class="process-output">{details[process.id]?.stdout.trimEnd()}</pre>
-                {/if}
-                {#if details[process.id]?.stderr}
-                  <div class="process-output-label">{$t('shell.processesStderr')}</div>
-                  <pre class="process-output">{details[process.id]?.stderr.trimEnd()}</pre>
-                {/if}
-                {#if !details[process.id]?.stdout && !details[process.id]?.stderr}
-                  <div class="process-no-output">
+                {#if details[process.id] !== undefined}
+                  <div class="process-activity">
                     {$t(
-                      details[process.id]?.status === 'running'
-                        ? 'shell.processesWaiting'
-                        : 'shell.processesNoOutput',
+                      (details[process.id]?.outputLines ?? 0) > 0
+                        ? 'shell.processesOutputLines'
+                        : details[process.id]?.status === 'running'
+                          ? 'shell.processesWaiting'
+                          : 'shell.processesNoOutput',
+                      { count: details[process.id]?.outputLines ?? 0 },
                     )}
                   </div>
-                {/if}
-                {#if details[process.id]?.truncated}
-                  <div class="process-warning">{$t('shell.processesTruncated')}</div>
+                  {#if previewFor(process.id) !== ''}
+                    <pre class="process-output">{previewFor(process.id)}</pre>
+                  {/if}
+                  {#if details[process.id]?.logAvailable === true}
+                    <div class="process-actions">
+                      <button type="button" class="btn btn--link btn--sm" onclick={() => openLog(process.id)}>{$t('shell.processesViewLog')}</button>
+                    </div>
+                  {/if}
+                  {#if details[process.id]?.logTruncated}
+                    <div class="process-warning">{$t('shell.processesLogTruncated', { size: humanSize(details[process.id]?.logLimitBytes ?? 0) })}</div>
+                  {/if}
+                  {#if details[process.id]?.logError}
+                    <div class="process-warning">{$t('shell.processesLogError', { error: details[process.id]?.logError ?? '' })}</div>
+                  {/if}
                 {/if}
               </div>
             {/if}
@@ -270,6 +295,15 @@
     </div>
   {/if}
 </Modal>
+
+{#if logViewer !== null}
+  <FileViewer
+    base={logViewer.base}
+    entry={logViewer.entry}
+    workDir=""
+    onclose={() => (logViewer = null)}
+  ></FileViewer>
+{/if}
 
 <style>
   .process-error,
@@ -418,10 +452,14 @@
     font-family: var(--font-mono);
   }
 
-  .process-output-label {
+  .process-activity {
     color: var(--text-dim);
     font-size: var(--fs-xs);
-    font-weight: 600;
+  }
+
+  .process-actions {
+    display: flex;
+    justify-content: flex-end;
   }
 
   .process-output {
@@ -438,11 +476,6 @@
     line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-
-  .process-no-output {
-    color: var(--text-faint);
-    font-size: var(--fs-sm);
   }
 
   .process-warning {
