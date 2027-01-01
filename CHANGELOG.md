@@ -3,6 +3,17 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.26] - 2027-01-01
+
+**验证**：`pnpm run check + build:web` 全绿（**3357** 条测试，0 失败）。
+
+- fix: expose file viewer API bases for release checks
+- feat: keep chat command output compact and save full logs
+- fix: stop chat commands only after 30 minutes without output
+- feat: move work directory actions into chat header and add terminal button
+- fix: make modal height ownership enforceable
+- fix: render markdown in standalone file viewer
+
 ## [0.9.25] - 2027-01-01
 
 **验证**：`pnpm run check + build:web` 全绿（**3336** 条测试，0 失败）。
