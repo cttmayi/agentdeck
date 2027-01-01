@@ -133,8 +133,25 @@
     .confirm{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:13px 0}.confirm div{padding:10px;border:1px solid var(--border);border-radius:6px;background:#fbfcfd}.confirm span{display:block;color:var(--faint);font-size:10px}.confirm b{display:block;margin-top:2px;font-size:12px}.warning{padding:9px 10px;border-radius:6px;background:var(--warn-bg);color:#704808;font-size:11px}
     .log-dialog{width:min(820px,calc(100vw - 32px))}.log-tools{display:flex;gap:8px;margin-bottom:10px}.log{height:350px;padding:12px;overflow:auto;border:1px solid #2a323f;border-radius:6px;background:#171c24;color:#d7deea;font:11px/1.65 var(--mono)}.log .dim{color:#8f9bad}.log .good{color:#99d8ac}.log .warnline{color:#e9c780}
     .toast{position:fixed;right:18px;bottom:18px;z-index:90;max-width:380px;padding:10px 12px;border-radius:var(--r);background:#172235;color:#fff;box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translateY(8px);transition:.16s}.toast.show{opacity:1;transform:none}
-    @media(max-width:1100px){.grid{grid-template-columns:1fr}.detail{position:fixed;top:48px;right:0;bottom:0;z-index:30;width:min(420px,92vw);border-left:1px solid var(--border);box-shadow:-12px 0 32px rgba(16,24,40,.14);transform:translateX(102%);transition:.16s}.detail.open{transform:none}.two{grid-template-columns:1fr}}
-    @media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar,.nav{display:none}.summary{grid-template-columns:1fr 1fr}.sum:nth-child(3){border-left:0;border-top:1px solid var(--border)}.sum:nth-child(4){border-top:1px solid var(--border)}.page-head{flex-direction:column}.form,.confirm{grid-template-columns:1fr}}
+    .card-head{display:flex;align-items:center;justify-content:space-between;padding:9px 14px;border-bottom:1px solid var(--border)}.card-head h3{padding:0;border:0}
+    .prep-screen{position:fixed;top:48px;right:0;bottom:0;left:232px;z-index:25;display:none;grid-template-rows:52px minmax(0,1fr);background:var(--surface)}.prep-screen.show{display:grid}
+    .prep-top{display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid var(--border);background:#fbfcfd}.prep-top h2{margin:0;font-size:15px}.prep-top p{margin:2px 0 0;color:var(--faint);font-size:11px}
+    .prep-layout{display:grid;grid-template-columns:minmax(410px,1fr) minmax(430px,.94fr);min-height:0}
+    .chatpane{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border);background:#fff}
+    .chat-head{display:flex;align-items:center;gap:8px;height:42px;padding:0 16px;border-bottom:1px solid var(--border);color:var(--dim);font-size:11px}.agent-dot{width:7px;height:7px;border-radius:50%;background:#2e9b63}
+    .messages{flex:1;min-height:0;padding:18px 20px;overflow:auto}.msg{max-width:90%;margin-bottom:13px;font-size:12px}.msg.user{margin-left:auto;padding:9px 11px;border-radius:10px 10px 3px 10px;background:#233149;color:#fff}.msg.assistant{padding-left:2px}.who{margin-bottom:4px;color:var(--faint);font-size:10px;font-weight:650}.msg p{margin:0 0 5px}.msg ul{margin:5px 0 0;padding-left:18px;color:var(--dim)}
+    .agent-work{margin:0 0 14px;border:1px solid var(--border);border-radius:var(--r);background:#fbfcfd}.agent-work summary{padding:9px 11px;color:var(--dim);font-size:11px;cursor:pointer}.agent-work .work-body{padding:0 11px 10px;border-top:1px solid var(--border)}.work-row{display:flex;align-items:center;gap:8px;padding-top:7px;color:var(--dim);font-size:11px}.work-row i{color:var(--ok);font-style:normal;font-weight:800}
+    .composer-wrap{padding:10px 14px;border-top:1px solid var(--border);background:#fbfcfd}.quick{display:flex;gap:6px;margin-bottom:7px;overflow:auto}.quick button{padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.composer{display:flex;gap:7px}.composer input{height:32px;flex:1;padding:0 9px}.composer .btn{min-height:32px}
+    .draftpane{min-width:0;min-height:0;padding:16px 18px 74px;overflow:auto;background:#f6f8fa}
+    .draft-title{display:flex;align-items:center;gap:8px;margin-bottom:4px}.draft-title h3{margin:0;font-size:14px}.draft-sub{margin-bottom:12px;color:var(--faint);font-size:11px}
+    .draft-note{padding:9px 10px;border:1px solid #d7dfeb;border-radius:6px;background:var(--blue-bg);color:#294d85;font-size:11px}
+    .draft-card{margin-top:10px;overflow:hidden;border:1px solid var(--border);border-radius:var(--r);background:#fff}.draft-card h4{margin:0;padding:9px 11px;border-bottom:1px solid var(--border);color:var(--dim);font-size:11px}
+    .draft-row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:10px;align-items:start;padding:9px 11px;border-bottom:1px solid #e8ebef}.draft-row:last-child{border:0}.draft-row dt{color:var(--faint);font-size:10px}.draft-row dd{min-width:0;margin:0;font-size:11px}.draft-row dd b{display:block;font-weight:600}.draft-row dd span{display:block;margin-top:2px;color:var(--faint);font-family:var(--mono);font-size:10px;word-break:break-word}
+    .source{height:18px;padding:2px 6px 0;border-radius:999px;background:var(--surface2);color:var(--faint);font-size:9px;white-space:nowrap}.source.ai{background:#f1edff;color:#624cad}.source.check{background:var(--warn-bg);color:var(--warn)}
+    .checks{padding:5px 11px 8px}.check{display:flex;align-items:center;gap:7px;padding-top:6px;color:var(--dim);font-size:11px}.check i{display:grid;width:16px;height:16px;place-items:center;border-radius:50%;background:var(--ok-bg);color:var(--ok);font-size:9px;font-style:normal;font-weight:800}.check.wait i{background:var(--warn-bg);color:var(--warn)}.check.wait{color:var(--warn)}
+    .draft-actions{position:sticky;bottom:-74px;display:flex;align-items:center;gap:8px;margin:14px -18px -74px;padding:11px 18px;border-top:1px solid var(--border);background:rgba(255,255,255,.96);backdrop-filter:blur(8px)}
+    @media(max-width:1100px){.grid{grid-template-columns:1fr}.detail{position:fixed;top:48px;right:0;bottom:0;z-index:30;width:min(420px,92vw);border-left:1px solid var(--border);box-shadow:-12px 0 32px rgba(16,24,40,.14);transform:translateX(102%);transition:.16s}.detail.open{transform:none}.two{grid-template-columns:1fr}.prep-layout{grid-template-columns:1fr 1fr}.prep-screen{left:232px}}
+    @media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar,.nav{display:none}.summary{grid-template-columns:1fr 1fr}.sum:nth-child(3){border-left:0;border-top:1px solid var(--border)}.sum:nth-child(4){border-top:1px solid var(--border)}.page-head{flex-direction:column}.form,.confirm,.prep-layout{grid-template-columns:1fr}.prep-screen{left:0}.chatpane{display:none}}
   </style>
 </head>
 <body>
@@ -210,7 +227,7 @@
               <div class="row"><dt>停止条件</dt><dd>达到目标、60 轮、8 小时，或连续 10 轮没有晋级。</dd></div>
               <div class="row"><dt>最终测试</dt><dd>ImageNet validation · 50,000 张 · 结束迭代后运行一次，结果不交给智能体。</dd></div>
             </dl></div>
-            <div class="card"><h3>平台保证什么</h3><ul class="rules"><li>智能体只改候选副本，不直接改当前最佳版本。</li><li>正式成绩由平台启动评测器写入，不采用智能体自报的分数。</li><li>代码、配置与权重按快照保存，每项结果都能追溯。</li><li>完整日志留在平台；下一轮只收到指标和失败摘要。</li><li>晋级规则运行期间不能由智能体修改。</li></ul><div class="note">修改任何约定都会建立新版本。本次运行仍使用发起时固定的这一版。</div></div>
+            <div class="card"><h3>平台保证什么</h3><ul class="rules"><li>智能体只改候选副本，不直接改当前最佳版本。</li><li>正式成绩由平台启动评测器写入，不采用智能体自报的分数。</li><li>代码、配置与权重按快照保存，每项结果都能追溯。</li><li>完整日志留在平台；下一轮只收到指标和失败摘要。</li><li>晋级规则运行期间不能由智能体修改。</li></ul><div class="note">修改任何约定都会建立新版本。本次运行仍使用发起时固定的这一版。<button class="link" id="derive-draft" style="margin-left:4px">派生新草案</button></div></div>
           </div>
         </section>
 
@@ -223,6 +240,58 @@
       </main>
     </div>
   </div>
+
+  <section class="prep-screen" id="prep-screen">
+    <header class="prep-top">
+      <div style="min-width:0;flex:1"><h2 id="prep-title">准备实验</h2><p id="prep-subtitle">和智能体一起写验证程序、确定测量方式和胜负规则。此时还没有启动闭环。</p></div>
+      <span class="pill warn" id="prep-state">草案 v3 · 尚未启动</span>
+      <button class="btn small" id="manual-edit">手动调整</button>
+      <button class="x" id="close-prep" aria-label="关闭">×</button>
+    </header>
+    <div class="prep-layout">
+      <div class="chatpane">
+        <div class="chat-head"><i class="agent-dot"></i><b>实验准备</b><span>· 研究员</span><span class="spacer"></span><span>准备会话不控制正式闭环</span></div>
+        <div class="messages" id="prep-messages">
+          <div class="msg user"><div class="who">你</div>帮我把这个分类器做成可自动迭代的实验。目标要超过 AlexNet，CPU 延迟不能超过 60 ms。</div>
+          <div class="msg assistant"><div class="who">研究员</div><p>我先看现有代码和数据，再把评测方法、晋级规则和预算写成一份实验草案。</p><ul><li>评测程序由平台运行，不让候选自己报分</li><li>开发测试每轮返回摘要，最终数据只在验收时使用</li><li>闭环使用平台固定的单候选循环，不额外生成控制器代码</li></ul></div>
+          <details class="agent-work" open><summary>已检查目录并生成 4 个文件</summary><div class="work-body"><div class="work-row"><i>✓</i>读取 policy/ 和数据说明</div><div class="work-row"><i>✓</i>编写 eval/run.py，输出 metrics.json</div><div class="work-row"><i>✓</i>在两条样例上试跑，字段符合结果约定</div><div class="work-row"><i>✓</i>填写 experiment.yaml 草案</div></div></details>
+          <div class="msg assistant"><div class="who">研究员</div><p>草案已经准备好。需要你确认两件事：晋级规则采用 <b>Top-1 至少提高 0.2 点</b>，以及最大预算是 <b>60 轮 / 8 小时</b>。</p><p>最终测试选择器还没设置。确认隔离位置后，平台会先跑基线，再从基线开始产生第一轮候选。</p></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="quick"><button data-prompt="晋级至少要提高 0.5 点">最少提高 0.5 点</button><button data-prompt="把最终测试改为独立容器">最终测试用独立容器</button><button data-prompt="预算改成 100 轮">预算改成 100 轮</button></div>
+          <form class="composer" id="prep-form"><input id="prep-input" placeholder="告诉 AI 要改什么…"><button class="btn primary" type="submit">发送</button></form>
+        </div>
+      </div>
+      <aside class="draftpane">
+        <div class="draft-title"><h3>实验草案</h3><span class="source ai">由 AI 起草</span><span class="pill warn">待确认</span></div>
+        <div class="draft-sub">右侧是平台解析出的结构化内容。AI 改文件，这里同步更新；确认前都可以改。</div>
+        <div class="draft-note"><b>闭环流程使用固定模板：单候选循环。</b> AI 写评测程序和实验约定，平台负责循环、冻结、评测、比较和晋级。</div>
+        <div class="draft-card"><h4>目标与范围</h4>
+          <dl>
+            <div class="draft-row"><dt>成功标准</dt><dd><b>Top-1 高于 56.5%，p95 CPU 延迟 ≤ 60 ms</b><span>来自任务说明 · 可测</span></dd><span class="source ai">AI 填写</span></div>
+            <div class="draft-row"><dt>工作目录</dt><dd><b>imagenet-policy</b><span>候选只从当前晋级版本派生</span></dd><span class="source ai">AI 填写</span></div>
+          </dl>
+        </div>
+        <div class="draft-card"><h4>测量与规则</h4>
+          <dl>
+            <div class="draft-row"><dt>评测入口</dt><dd><b>python eval.py --split dev --json metrics.json</b><span>eval/run.py · 由平台执行</span></dd><span class="source ai">AI 填写</span></div>
+            <div class="draft-row"><dt>主要指标</dt><dd><b>top1 · 越大越好</b><span>至少比当前最佳提高 0.2 点</span></dd><span class="source check">待确认</span></div>
+            <div class="draft-row"><dt>开发测试</dt><dd><b>imagenet-dev-v3 · 5,000 张</b><span>每轮返回指标和失败摘要</span></dd><span class="source ai">AI 填写</span></div>
+            <div class="draft-row"><dt>最终测试</dt><dd><b>imagenet-val-v1 · 50,000 张</b><span>只能由平台和人在验收时运行</span></dd><span class="source check">待确认</span></div>
+            <div class="draft-row"><dt>预算</dt><dd><b>60 轮 / 8 小时</b><span>连续 10 轮未晋级则停止</span></dd><span class="source check">待确认</span></div>
+          </dl>
+        </div>
+        <div class="draft-card"><h4>启动前检查</h4><div class="checks">
+          <div class="check"><i>✓</i>目标可以从结果中判断</div>
+          <div class="check"><i>✓</i>评测命令在样例上正常退出</div>
+          <div class="check"><i>✓</i>metrics.json 包含 top1 和延迟字段</div>
+          <div class="check"><i>✓</i>失败或缺少指标不会触发晋级</div>
+          <div class="check wait" id="isolation-check"><i>!</i>最终测试还没有选择隔离执行器</div>
+        </div></div>
+        <div class="draft-actions"><button class="btn" id="trial-eval">运行预检</button><button class="btn primary" id="activate" disabled>冻结为 v1 并测基线</button></div>
+      </aside>
+    </div>
+  </section>
 
   <dialog id="setup">
     <div class="dialog-head"><div><h2>新建实验</h2><p>先固定目标、测量方法和胜负规则，再让智能体开始迭代。</p></div><button class="x" data-close="setup">×</button></div>
@@ -289,7 +358,16 @@
     document.getElementById('stop').onclick=()=>{stopped=true;paused=false;state.className='pill';state.textContent='迭代已停止';pause.disabled=true;document.getElementById('stop').disabled=true;notice.classList.remove('show');toast('迭代已停止。已有候选、评测和决定都保留。')};
     const setup=document.getElementById('setup'),prev=document.getElementById('prev'),next=document.getElementById('next');let step=1;
     function showStep(){document.querySelectorAll('.form-step').forEach(x=>x.classList.toggle('active',+x.dataset.step===step));document.querySelectorAll('[data-step-label]').forEach(x=>x.classList.toggle('active',+x.dataset.stepLabel===step));prev.disabled=step===1;next.textContent=step===3?'保存并测基线':'下一步'}
-    document.getElementById('new-exp').onclick=()=>{step=1;showStep();setup.showModal()};prev.onclick=()=>{step--;showStep()};next.onclick=()=>{if(step<3){step++;showStep();return}setup.close();toast('已保存实验定义 v1，接下来会先评测基线。')};
+    prev.onclick=()=>{step--;showStep()};next.onclick=()=>{if(step<3){step++;showStep();return}setup.close();toast('已保存实验定义 v1，接下来会先评测基线。')};
+    const prep=document.getElementById('prep-screen'),prepState=document.getElementById('prep-state'),prepTitle=document.getElementById('prep-title'),prepSubtitle=document.getElementById('prep-subtitle'),activate=document.getElementById('activate'),isolation=document.getElementById('isolation-check');
+    function showPrep(derived){prepTitle.textContent=derived?'修改实验约定 · 从 v1 派生':'准备实验';prepSubtitle.textContent=derived?'当前运行仍使用 v1。新草案冻结为 v2 后另开一次实验，旧结果不会混入。':'和智能体一起写验证程序、确定测量方式和胜负规则。此时还没有启动闭环。';prep.classList.add('show')}
+    function passIsolation(){isolation.classList.remove('wait');isolation.querySelector('i').textContent='✓';isolation.lastChild.textContent='最终测试使用 eval-worker-2，不挂载答案';activate.disabled=false;prepState.className='pill ok';prepState.textContent='检查通过 · 可启动'}
+    document.getElementById('new-exp').onclick=()=>showPrep(false);document.getElementById('derive-draft').onclick=()=>showPrep(true);document.getElementById('close-prep').onclick=()=>prep.classList.remove('show');
+    document.getElementById('manual-edit').onclick=()=>{step=1;showStep();setup.showModal()};
+    document.getElementById('trial-eval').onclick=()=>{passIsolation();toast('预检通过：评测退出正常，结果字段完整，失败不会晋级。')};
+    activate.onclick=()=>{prep.classList.remove('show');state.className='pill run';state.innerHTML='<i class="pulse"></i>基线评测中';toast('已冻结实验定义 v1，平台开始评测基线。正式闭环尚未开始。')};
+    document.querySelectorAll('.quick button').forEach(button=>button.onclick=()=>{document.getElementById('prep-input').value=button.dataset.prompt});
+    document.getElementById('prep-form').onsubmit=event=>{event.preventDefault();const input=document.getElementById('prep-input'),text=input.value.trim();if(!text)return;const box=document.getElementById('prep-messages'),user=document.createElement('div'),reply=document.createElement('div');user.className='msg user';user.innerHTML='<div class="who">你</div>';user.appendChild(document.createTextNode(text));box.appendChild(user);input.value='';box.scrollTop=box.scrollHeight;setTimeout(()=>{reply.className='msg assistant';reply.innerHTML='<div class="who">研究员</div><p>已更新草案 v4。我会把改动写回 experiment.yaml；正式规则仍未冻结。</p>';box.appendChild(reply);box.scrollTop=box.scrollHeight;prepState.className='pill warn';prepState.textContent='草案 v4 · 尚未启动';if(text.includes('容器'))passIsolation()},450)};
     const finalDialog=document.getElementById('final-dialog'),finalState=document.getElementById('final-state'),finalBtn=document.getElementById('open-final');
     finalBtn.onclick=()=>finalDialog.showModal();document.getElementById('confirm-final').onclick=()=>{finalDialog.close();stopped=true;pause.disabled=true;document.getElementById('stop').disabled=true;notice.classList.remove('show');state.className='pill run';state.innerHTML='<i class="pulse"></i>最终测试中';finalState.className='pill run';finalState.innerHTML='<i class="pulse"></i>最终测试中';finalBtn.disabled=true;finalBtn.textContent='测试运行中…';document.querySelector('[data-tab="final"]').click();toast('最终测试已提交到 eval-worker-2。');setTimeout(()=>{state.className='pill ok';state.textContent='已完成';finalState.className='pill ok';finalState.textContent='已通过';finalBtn.disabled=false;finalBtn.textContent='查看最终报告';document.querySelectorAll('.final-facts b')[2].textContent='66.0% → 66.0%';toast('最终测试通过：Top-1 66.0%，延迟 24.4 ms。结果已记录，没有返回智能体。')},1300)};
     const logDialog=document.getElementById('log-dialog');
@@ -298,6 +376,7 @@
     document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).close());
     let timer;function toast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>node.classList.remove('show'),3200)}
     render('r12');
+    if(location.hash==='#prepare')showPrep(false);
   </script>
 </body>
 </html>
