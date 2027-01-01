@@ -119,6 +119,9 @@ import { ensureDevDefaultTriggerServices } from './dev-default-trigger-services.
 import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import { TriggerDependencyManager } from './trigger-service-environment.ts'
+import { ExperimentRuntime, type ExperimentAgentRunGateway } from './experiment-runtime.ts'
+import { handleExperimentHttp } from './experiment-runtime-http.ts'
+import { ExperimentStore } from './experiment-runtime-store.ts'
 import {
   type TriggerService,
   type TriggerServiceRequest,
@@ -1749,6 +1752,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const schedules: Schedule[] = schLoaded.schedules
   const triggerServiceStore = new TriggerServiceStore(options.dataDir)
   await triggerServiceStore.init()
+  const experimentStore = new ExperimentStore(options.dataDir)
+  await experimentStore.init()
+  let experimentRuntime: ExperimentRuntime | null = null
+  let experimentAgentRunGateway: ExperimentAgentRunGateway | null = null
   /*
    * 迁移与读盘的问题要说出来。旧实现是 `catch { return [] }`——文件坏了就表现为
    * "一条定时任务都没有"，而**定时任务没了 = 到点什么都不再发生**：
@@ -2817,6 +2824,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       triggerPendingDrainRef = drainAllTriggerPending
       startDirectoryRuntimesRef = startDirectoryRuntimes
       triggerServiceDrainRef = drainTriggerServiceDeliveries
+      experimentAgentRunGateway = {
+        start: startExperimentAgentRun,
+        inspect: inspectExperimentAgentRun,
+      }
       return
     }
     if (res === undefined) throw new Error('请求处理缺少响应对象')
@@ -3160,6 +3171,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       })
       return
     }
+
+    if (await handleExperimentHttp({
+      req,
+      res,
+      requestPath,
+      runtime: experimentRuntime,
+      agentRuns: experimentAgentRunGateway,
+    })) return
 
     // 触发器是定时任务的上位模型；新界面走 `/api/triggers`，旧接口与旧客户端
     // 继续走 `/api/schedules`。两条地址只在这里归一，下面只有一套路由实现。
@@ -10896,6 +10915,76 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     }
   }
 
+  async function startExperimentAgentRun(input: {
+    experimentId: string
+    executionId: string
+    agentId: string
+    task: string
+    workDir: string
+  }): Promise<{ runId: string }> {
+    const agent = await store.getAgentById(input.agentId as Agent['id'])
+    if (agent === null) throw new Error(`智能体不存在：${input.agentId}`)
+    if (!canBeDispatched(agent)) throw new Error(`「${agent.name}」不能执行智能体运行`)
+    const now = Date.now()
+    const issueId = ulid() as Issue['id']
+    const runId = ulid() as RunId
+    const issue: Issue = {
+      id: issueId,
+      workspaceId,
+      title: `实验运行 · ${agent.name}`,
+      description: input.task,
+      status: 'todo',
+      priority: 'none',
+      assignee: { type: 'agent', id: agent.id },
+      labels: [],
+      createdAt: now,
+      updatedAt: now,
+      source: null,
+      workDir: input.workDir,
+      lastSeenExecuteRunId: null,
+      confirmedExecuteRunId: null,
+      confirmedAt: null,
+    }
+    await store.insertIssue(issue)
+    const submitted = await submitRunRequest({
+      runId,
+      kind: 'execute',
+      agentRef: {
+        id: agent.id,
+        name: agent.name,
+        instructions: agent.instructions ?? '',
+      },
+      subject: { type: 'issue', id: issueId },
+      prompt: input.task,
+      workDir: input.workDir,
+      limits: { maxTurns: null, timeoutMs: null },
+    }, 'api')
+    if (submitted.status !== 202) {
+      throw new Error(`智能体运行提交失败：${extractSubmitError(submitted.body)}`)
+    }
+    return { runId }
+  }
+
+  async function inspectExperimentAgentRun(runId: string): Promise<{
+    state: 'queued' | 'running' | 'completed' | 'failed'
+    output?: string
+    error?: string
+  }> {
+    const run = await store.getRun(runId as RunId)
+    if (run === null) return { state: 'failed', error: '智能体运行不存在' }
+    if (run.status === 'completed') {
+      return { state: 'completed', output: (await finalTextOf(run.id)) ?? '' }
+    }
+    if (run.status === 'failed' || run.status === 'cancelled') {
+      return {
+        state: 'failed',
+        error: run.failureMessage ?? run.failureReason ?? `运行状态：${run.status}`,
+      }
+    }
+    if (run.status === 'deferred' || run.status === 'queued') return { state: 'queued' }
+    return { state: 'running' }
+  }
+
   async function submitRunRequest(
     body: SubmitRunRequest,
     trigger: RunTrigger,
@@ -12397,6 +12486,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
 
   const address = server.address() as AddressInfo
   const url = `http://127.0.0.1:${address.port}`
+  experimentRuntime = new ExperimentRuntime(experimentStore, {
+    workRoot,
+    controlUrl: url,
+  })
+  await experimentRuntime.reconcileInterrupted()
   resolveTeamDaemonUrl(url)
   triggerServiceDependencies = new TriggerDependencyManager(
     triggerServiceStore,
@@ -12491,6 +12585,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       // keep-alive 与 SSE 长连接可能挂很久——那会让"停止 daemon"看起来卡住。
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
+
+      await experimentRuntime?.shutdown()
 
       // ★ 关停执行器**必须**在关 store 之前，而且必须等它结束。
       //   顺序反过来的话，run 会在 store 已关之后继续写——写不进去，
