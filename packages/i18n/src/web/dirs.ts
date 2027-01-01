@@ -59,6 +59,11 @@ export const dirsText = {
     zh: '在系统的文件浏览器里打开这个目录',
     en: 'Open this directory in your file manager',
   },
+  'dirs.terminal': { zh: '终端', en: 'Terminal' },
+  'dirs.terminalTitle': {
+    zh: '在系统终端里打开这个目录',
+    en: 'Open this directory in a terminal',
+  },
   'dirs.pick': { zh: '选这个目录', en: 'Use this directory' },
   /** 目录在前、文件在后：文件只是"这里确实是那个仓库"的佐证，不能选。 */
   /*

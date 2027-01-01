@@ -29,6 +29,7 @@ async function launchDetached(
   command: string,
   args: string[],
   platform: NodeJS.Platform,
+  options: { cwd?: string; newConsole?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return await new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
@@ -42,13 +43,20 @@ async function launchDetached(
        * （所以我们收到了 `spawn` 事件、界面上"没有提示"），却不会真的把窗口交出去。
        * POSIX 上 `detached` 的作用是"父进程退出后子进程继续活着"，仍然保留。
        */
-      child = doSpawn(
-        command,
-        args,
+      const spawnOptions =
         platform === 'win32'
-          ? { stdio: 'ignore' }
-          : { stdio: 'ignore', detached: true, windowsHide: true },
-      )
+          ? {
+              stdio: 'ignore' as const,
+              ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+              ...(options.newConsole === true ? { detached: true } : {}),
+            }
+          : {
+              stdio: 'ignore' as const,
+              detached: true,
+              windowsHide: true,
+              ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+            }
+      child = doSpawn(command, args, spawnOptions)
     } catch (err) {
       resolve({ ok: false, error: `没能启动 ${command}：${err instanceof Error ? err.message : String(err)}` })
       return
@@ -204,6 +212,91 @@ export async function revealInFileManager(input: RevealInput): Promise<RevealRes
   const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, args, platform)
   if (!launched.ok) return { ok: false, code: 'no_opener', error: launched.error }
   return { ok: true, path: real }
+}
+
+export interface TerminalCommandCandidate {
+  command: string
+  args: string[]
+  cwd?: string
+  newConsole?: boolean
+}
+
+export function terminalCommandCandidatesFor(
+  platform: NodeJS.Platform,
+  dir: string,
+): TerminalCommandCandidate[] {
+  if (platform === 'darwin') {
+    return [{ command: 'open', args: ['-a', 'Terminal', dir] }]
+  }
+  if (platform === 'win32') {
+    return [
+      { command: 'wt.exe', args: ['-d', dir] },
+      { command: 'powershell.exe', args: ['-NoExit'], cwd: dir, newConsole: true },
+    ]
+  }
+  return [
+    'x-terminal-emulator',
+    'gnome-terminal',
+    'kgx',
+    'konsole',
+    'xfce4-terminal',
+    'mate-terminal',
+    'tilix',
+    'xterm',
+  ].map((command) => ({ command, args: [], cwd: dir }))
+}
+
+async function resolveTerminalCommand(
+  candidate: TerminalCommandCandidate,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  find: (command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => Promise<string | null>,
+): Promise<string | null> {
+  const resolved = await resolveSystemCommand(candidate.command, env, platform, find)
+  if (resolved !== null || platform !== 'win32' || candidate.command.toLowerCase() !== 'powershell.exe') {
+    return resolved
+  }
+  const systemRoot = env['SystemRoot'] ?? env['windir'] ?? 'C:\\Windows'
+  const direct = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const info = await stat(direct).catch(() => null)
+  return info !== null && info.isFile() ? direct : null
+}
+
+export async function openTerminalAt(input: RevealInput): Promise<RevealResult> {
+  const platform = input.platform ?? process.platform
+  const env = input.env ?? process.env
+  const asked = normalizeUserPathInput(input.path.trim(), { platform })
+  if (!isAbsolutePathInput(asked, platform)) {
+    return { ok: false, code: 'not_absolute', error: `需要一个绝对路径（收到的是「${asked}」）` }
+  }
+  let real: string
+  try {
+    real = await realpath(asked)
+  } catch {
+    return { ok: false, code: 'not_found', error: `这个目录不存在：${asked}` }
+  }
+  const info = await stat(real).catch(() => null)
+  if (info === null || !info.isDirectory()) {
+    return { ok: false, code: 'not_a_dir', error: `这不是一个目录：${real}` }
+  }
+
+  const find = input.find ?? findExecutable
+  let launchError: string | null = null
+  for (const candidate of terminalCommandCandidatesFor(platform, real)) {
+    const resolved = await resolveTerminalCommand(candidate, env, platform, find)
+    if (resolved === null) continue
+    const launched = await launchDetached(input.spawnImpl ?? spawn, resolved, candidate.args, platform, {
+      ...(candidate.cwd === undefined ? {} : { cwd: candidate.cwd }),
+      ...(candidate.newConsole === undefined ? {} : { newConsole: candidate.newConsole }),
+    })
+    if (launched.ok) return { ok: true, path: real }
+    launchError = launched.error
+  }
+  return {
+    ok: false,
+    code: 'no_opener',
+    error: launchError ?? `这台机器上没有可用的终端。目录是：${real}`,
+  }
 }
 
 /** 在文件管理器中定位一个**文件**（不是打开它）。 */

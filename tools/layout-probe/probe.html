@@ -11434,38 +11434,37 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
          */
         facts['chat.workDirReveal'] = await (async () => {
           if (!(await chatOpenFixtureConversation())) return null
-          const panel = chatFilesPanel()
-          const head = panel?.querySelector('.col-head, .files-rail-foot') ?? panel
+          const head = d().querySelector('.detail-pane .chat-head .chat-head-main')
           if (!head) {
-            errors.push('找不到「工作目录的文件」的头部')
+            errors.push('找不到聊天标题栏')
             return null
           }
           /*
-           * ⚠️ 2026-12（使用者："不需要显示路径名了，现在也显示不全"）：路径那一行整行删了，
-           *   改挂成右栏上的**只读属性** `data-files-workdir`（界面不画，`title` 里能看全）。
+           * 工作目录显示在聊天标题栏的辅助行里，`data-chat-workdir` 上挂完整路径；
+           * 「打开」「终端」紧跟在路径右侧，同一行、不换行。
            */
-          const shown = (panel?.getAttribute('data-files-workdir') ?? '').trim()
-          const btn = panel?.querySelector('[data-files-reveal]')
-          if (!btn) {
-            errors.push('「工作目录的文件」栏头没有「打开」按钮')
-            return { present: false, last: false, method: '', same: false, shown }
+          const workdir = head.querySelector('[data-chat-workdir]')
+          const shown = (workdir?.getAttribute('data-chat-workdir') ?? '').trim()
+          const btn = head.querySelector('[data-chat-workdir-reveal]')
+          const terminal = head.querySelector('[data-chat-workdir-terminal]')
+          if (!btn || !terminal) {
+            errors.push('聊天标题栏的工作目录右侧没有同时显示「打开」和「终端」')
+            return { present: false, last: false, terminal: false, method: '', same: false, shown }
           }
-          const buttons = [...(panel?.querySelectorAll('button') ?? [])]
-          /*
-           * ★ 2026-12（使用者："打开放到顶上，工作目录那一行"）：「打开」与**路径**同一行，
-           *   行内它是最后一颗（路径文字在前、按钮在右）。它后面不再跟附件三颗——那三颗
-           *   留在栏底（那条判据见 `chat.attachEntryBesideReveal`）。
-           */
-          const last = (() => {
-            const acts = btn.closest('.files-rail-acts')
-            if (acts === null) return false
-            const refresh = acts.querySelector('[data-files-refresh]')
-            if (refresh === null) return false
-            // 「打开」紧跟「刷新」（使用者："那个『打开』放刷新的旁边"）
-            const list = [...acts.querySelectorAll('button')]
-            return list.indexOf(btn) === list.indexOf(refresh) + 1
+          const orderOk = (() => {
+            if (!workdir || !btn || !terminal) return false
+            const pathRect = workdir.getBoundingClientRect()
+            const revealRect = btn.getBoundingClientRect()
+            const terminalRect = terminal.getBoundingClientRect()
+            const centerY = (rect) => rect.top + rect.height / 2
+            return (
+              revealRect.left >= pathRect.right - 1 &&
+              terminalRect.left >= revealRect.right - 1 &&
+              Math.abs(centerY(revealRect) - centerY(pathRect)) <= 4 &&
+              Math.abs(centerY(terminalRect) - centerY(revealRect)) <= 4
+            )
           })()
-          if (!last) errors.push('「打开」应当紧跟栏头的「刷新」（同一排、刷新之后）')
+          if (!orderOk) errors.push('「打开」「终端」必须在工作目录右侧同一行，且顺序为打开、终端')
           const real = f.contentWindow.fetch
           let sent = null
           f.contentWindow.fetch = function (input, init) {
@@ -11501,7 +11500,8 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           }
           return {
             present: true,
-            last,
+            last: orderOk,
+            terminal: terminal !== null,
             method: sent ? sent.method : '',
             same: sent !== null && sent.path === shown,
             shown,
@@ -11713,7 +11713,7 @@ facts['entry.技能'] = { from: f.contentWindow.location.hash, to: '#/skills', w
           const rail = d().querySelector('[data-files-rail]')
           const pathValue = (rail?.getAttribute('data-files-workdir') ?? '').trim()
           if (!rail || pathValue === '') {
-            errors.push('右栏「工作目录的文件」上没有工作目录路径（`data-files-workdir`）')
+            errors.push('右栏「工作目录」上没有工作目录路径（`data-files-workdir`）')
             return false
           }
           // 这条路径**只读**：右栏里不许有能改它的输入框（按钮是"打开/刷新/附件"，不是编辑）

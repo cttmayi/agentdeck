@@ -70,6 +70,7 @@ export const chatText = {
   'chat.noSelection': { zh: '左边选一个对话，或者新建一个。', en: 'Pick a conversation on the left, or start a new one.' },
   'chat.turnCount': { zh: '{count} 轮', en: '{count} turn(s)' },
   'chat.neverUsed': { zh: '还没说过话', en: 'Nothing said yet' },
+  'chat.workDirHeading': { zh: '工作目录', en: 'Work directory' },
 
   'chat.agentLabel': { zh: '执行者', en: 'Executor' },
   'chat.agentTeamLeadHint': { zh: '可组织协作', en: 'Can organize collaboration' },

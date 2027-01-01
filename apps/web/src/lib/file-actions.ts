@@ -45,6 +45,13 @@ export async function revealPath(path: string): Promise<void> {
   })
 }
 
+export async function openTerminal(path: string): Promise<void> {
+  await api('/api/fs/terminal', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+  })
+}
+
 /** 打开前先问 daemon：这份文件该进 FileViewer、系统默认应用，还是文件管理器。 */
 export async function readFileOpenPlan(base: string, path: string): Promise<FileOpenPlan> {
   return await api<FileOpenPlan>(`${base}/open-plan?path=${encodeURIComponent(path)}`)

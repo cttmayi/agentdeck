@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import {
   openCommandFor,
+  openTerminalAt,
   openWithDefaultApp,
   opensExternally,
   revealCommandFor,
   revealFileCommandFor,
   revealFileInFileManager,
   revealInFileManager,
+  terminalCommandCandidatesFor,
 } from './reveal.ts'
 
 /**
@@ -421,4 +423,144 @@ test('★★★ D549：Windows 打开目录要**强制新建窗口**，路径里
   } finally {
     await cleanup(dir)
   }
+})
+
+describe('终端：在系统终端里打开工作目录', () => {
+  test('平台候选只通过独立 argv 或 cwd 传入路径', () => {
+    const dir = 'Users/me/My Projects & Stuff'
+    assert.deepEqual(terminalCommandCandidatesFor('darwin', dir)[0], {
+      command: 'open',
+      args: ['-a', 'Terminal', dir],
+    })
+    assert.deepEqual(terminalCommandCandidatesFor('win32', dir).slice(0, 2), [
+      { command: 'wt.exe', args: ['-d', dir] },
+      { command: 'powershell.exe', args: ['-NoExit'], cwd: dir, newConsole: true },
+    ])
+    assert.deepEqual(terminalCommandCandidatesFor('linux', dir)[0], {
+      command: 'x-terminal-emulator',
+      args: [],
+      cwd: dir,
+    })
+  })
+
+  test('macOS 交给 Terminal，路径保持一个 argv 且目录先解析到真实路径', async () => {
+    const dir = await makeTempDir('terminal-mac')
+    const target = join(dir, 'My Projects & Stuff')
+    await mkdir(target)
+    try {
+      const fake = fakeSpawn()
+      const result = await openTerminalAt({
+        path: target,
+        platform: 'darwin',
+        spawnImpl: fake.spawn,
+        find: noFind,
+      })
+      assert.equal(result.ok, true, JSON.stringify(result))
+      if (result.ok) {
+        assert.deepEqual(fake.calls, [
+          { command: await noFind(), args: ['-a', 'Terminal', result.path] },
+        ])
+      }
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('Windows 优先 Windows Terminal，找不到时回退到新窗口 PowerShell', async () => {
+    const dir = await makeTempDir('terminal-win')
+    const target = join(dir, 'My Projects & Stuff')
+    await mkdir(target)
+    try {
+      const wt = fakeSpawn()
+      const withWt = await openTerminalAt({
+        path: target,
+        platform: 'win32',
+        spawnImpl: wt.spawn,
+        find: async (command) => (command === 'wt.exe' ? 'C:/WindowsApps/wt.exe' : null),
+      })
+      assert.equal(withWt.ok, true, JSON.stringify(withWt))
+      if (withWt.ok) {
+        assert.deepEqual(wt.calls, [{ command: 'C:/WindowsApps/wt.exe', args: ['-d', withWt.path] }])
+        assert.deepEqual(wt.spawnOptions, [{ stdio: 'ignore' }])
+      }
+
+      const fallback = fakeSpawn()
+      const withPowerShell = await openTerminalAt({
+        path: target,
+        platform: 'win32',
+        env: { PATH: '', SystemRoot: join(dir, 'nonexistent-system-root') },
+        spawnImpl: fallback.spawn,
+        find: async (command) =>
+          command === 'powershell.exe' ? 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' : null,
+      })
+      assert.equal(withPowerShell.ok, true, JSON.stringify(withPowerShell))
+      if (withPowerShell.ok) {
+        assert.deepEqual(fallback.calls, [
+          {
+            command: 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+            args: ['-NoExit'],
+          },
+        ])
+        assert.deepEqual(fallback.spawnOptions, [
+          { stdio: 'ignore', cwd: withPowerShell.path, detached: true },
+        ])
+      }
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('Linux 按候选顺序找终端，并通过 cwd 进入目录', async () => {
+    const dir = await makeTempDir('terminal-linux')
+    try {
+      const fake = fakeSpawn()
+      const result = await openTerminalAt({
+        path: dir,
+        platform: 'linux',
+        spawnImpl: fake.spawn,
+        find: async (command) => (command === 'gnome-terminal' ? 'gnome-terminal' : null),
+      })
+      assert.equal(result.ok, true, JSON.stringify(result))
+      if (result.ok) {
+        assert.deepEqual(fake.calls, [{ command: 'gnome-terminal', args: [] }])
+        assert.deepEqual(fake.spawnOptions, [
+          { stdio: 'ignore', detached: true, windowsHide: true, cwd: result.path },
+        ])
+      }
+    } finally {
+      await cleanup(dir)
+    }
+  })
+
+  test('不存在的目录与没有可用终端都不启动进程', async () => {
+    const dir = await makeTempDir('terminal-failure')
+    try {
+      const missing = fakeSpawn()
+      const notFound = await openTerminalAt({
+        path: join(dir, 'missing'),
+        platform: 'linux',
+        spawnImpl: missing.spawn,
+        find: noFind,
+      })
+      assert.equal(notFound.ok, false)
+      if (!notFound.ok) assert.equal(notFound.code, 'not_found')
+      assert.deepEqual(missing.calls, [])
+
+      const noOpener = fakeSpawn()
+      const unavailable = await openTerminalAt({
+        path: dir,
+        platform: 'linux',
+        spawnImpl: noOpener.spawn,
+        find: async () => null,
+      })
+      assert.equal(unavailable.ok, false)
+      if (!unavailable.ok) {
+        assert.equal(unavailable.code, 'no_opener')
+        assert.ok(unavailable.error.includes(await realpath(dir)))
+      }
+      assert.deepEqual(noOpener.calls, [])
+    } finally {
+      await cleanup(dir)
+    }
+  })
 })

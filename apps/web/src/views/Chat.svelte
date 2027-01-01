@@ -116,7 +116,7 @@
     type MemoryEntryInput,
   } from '../lib/memory.ts'
   import { attachConversation, type ConversationAttachmentInput } from '../lib/chat-actions.ts'
-  import { openFileByPlan, revealPath } from '../lib/file-actions.ts'
+  import { openFileByPlan, openTerminal, revealPath } from '../lib/file-actions.ts'
   import {
     approveTeamChange,
     cancelTeam,
@@ -3082,6 +3082,15 @@
     }
   }
 
+  async function openWorkDirTerminal(dir: string): Promise<void> {
+    if (dir === '') return
+    try {
+      await openTerminal(dir)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
 
   /** `ArrayBuffer` → base64（浏览器里没有 Buffer）。 */
   function arrayBufferToBase64(buf: ArrayBuffer): string {
@@ -3828,9 +3837,9 @@
               }}
             >{activeConversation.title || $t('chat.untitled')}</h2>
           {/if}
-          <span class="detail-sub ellipsis">
-            {agentOfActive?.name ?? '—'} ·
-            <span data-chat-turn-count
+          <span class="detail-sub chat-head-meta">
+            <span class="chat-head-fact ellipsis">{agentOfActive?.name ?? '—'} ·</span>
+            <span class="chat-head-turn" data-chat-turn-count
               >{activeConversation.turnCount === 0
                 ? $t('chat.neverUsed')
                 : $t('chat.turnCount', { count: activeConversation.turnCount })}</span
@@ -3841,9 +3850,24 @@
                 data-chat-workdir={actualWorkDir}
                 title={actualWorkDir}>{actualWorkDir}</span
               >
-            {/if}{#if activeSkillNames.length > 0}
-              · {activeSkillNames.join(' + ')}{/if}
-            <!-- ★ D289：短 id（点一下复制完整 id） -->
+              <button
+                type="button"
+                class="btn btn--mini chat-head-workdir-action"
+                data-chat-workdir-reveal
+                title={`${$t('dirs.revealTitle')}：${actualWorkDir}`}
+                onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
+              >
+              <button
+                type="button"
+                class="btn btn--mini chat-head-workdir-action"
+                data-chat-workdir-terminal
+                title={`${$t('dirs.terminalTitle')}：${actualWorkDir}`}
+                onclick={() => void openWorkDirTerminal(actualWorkDir)}>{$t('dirs.terminal')}</button
+              >
+            {/if}
+            {#if activeSkillNames.length > 0}
+              <span class="chat-head-fact ellipsis">· {activeSkillNames.join(' + ')}</span>
+            {/if}
             <EntityId id={activeConversation.id} />
           </span>
         </div>
@@ -4274,7 +4298,7 @@
                 ‹ {#if railHasTeam}
                   {$t('chat.team.tabFiles')}{#if filesCount > 0} · {filesCount}{/if}
                 {:else}
-                  {$t('files.heading')}{#if filesCount > 0} · {filesCount}{/if}
+                  {$t('chat.workDirHeading')}{#if filesCount > 0} · {filesCount}{/if}
                 {/if}
               </span>
               {#if railNeedsWorkspaceRecovery}
@@ -4312,7 +4336,7 @@
                 {/if}
               </div>
             {:else}
-              <h4>{$t('files.heading')}</h4>
+              <h4>{$t('chat.workDirHeading')}</h4>
             {/if}
             <div class="files-rail-acts">
               {#if effectiveRailMode === 'files'}
@@ -4327,20 +4351,6 @@
                 <button type="button" class="btn btn--ghost btn--sm" data-files-refresh onclick={() => (filesTick += 1)}>
                   {$t('files.refresh')}
                 </button>
-                <!--
-                  ★ 2026-12（使用者："那个『打开』放刷新的旁边，另外不需要显示路径名了，
-                    现在也显示不全"）：路径那一行整行删掉——它在这个宽度里永远是省略号，
-                    而"哪个目录"用「打开」的 `title` 就够了（悬停能看全，点了就在系统里打开）。
-                -->
-                {#if actualWorkDir !== null}
-                  <button
-                    type="button"
-                    class="btn btn--ghost btn--sm"
-                    data-files-reveal
-                    title={`${$t('dirs.revealTitle')}：${actualWorkDir}`}
-                    onclick={() => void revealWorkDir(actualWorkDir)}>{$t('dirs.reveal')}</button
-                  >
-                {/if}
               {/if}
               <button
                 type="button"
@@ -5243,8 +5253,27 @@
     min-width: 0;
   }
 
-  .chat-head-workdir {
+  .chat-head-meta {
+    width: 100%;
+  }
+
+  .chat-head-fact {
     flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .chat-head-turn {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .chat-head-workdir {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .chat-head-workdir-action {
+    flex: none;
   }
 
   .chat-head-main > h2 {

@@ -412,7 +412,12 @@ import {
   removeMemoryEntry,
   setMemoryPinned,
 } from './memory.ts'
-import { openWithDefaultApp, revealFileInFileManager, revealInFileManager } from './reveal.ts'
+import {
+  openTerminalAt,
+  openWithDefaultApp,
+  revealFileInFileManager,
+  revealInFileManager,
+} from './reveal.ts'
 import { RunRegistry, replayMessagesSince } from './registry.ts'
 import { createRuntimeBackend, knownRuntimeAdapters } from './runtime-registry.ts'
 import { Semaphore } from './semaphore.ts'
@@ -3569,6 +3574,23 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const result = await revealInFileManager({ path: resolveHomePath(asked) ?? asked })
+      if (!result.ok) {
+        const status = result.code === 'no_opener' ? 409 : result.code === 'not_found' ? 404 : 400
+        sendJson(res, status, { error: result.error, code: result.code })
+        return
+      }
+      sendJson(res, 200, { ok: true, path: result.path })
+      return
+    }
+
+    if (req.method === 'POST' && path === '/api/fs/terminal') {
+      const raw = (await readJsonBody(req)) as { path?: unknown }
+      const asked = typeof raw?.path === 'string' ? raw.path : ''
+      if (asked.trim() === '') {
+        sendJson(res, 400, { error: '需要 path', code: 'path_required' })
+        return
+      }
+      const result = await openTerminalAt({ path: resolveHomePath(asked) ?? asked })
       if (!result.ok) {
         const status = result.code === 'no_opener' ? 409 : result.code === 'not_found' ? 404 : 400
         sendJson(res, status, { error: result.error, code: result.code })
