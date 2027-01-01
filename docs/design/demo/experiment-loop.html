@@ -23,6 +23,8 @@
     .draftpane{min-width:0;min-height:0;padding:16px 18px 74px;overflow:auto;background:#f6f8fa}.draft-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}.draft-title h3{margin:0;font-size:14px}.draft-sub{margin:4px 0 12px;color:var(--faint);font-size:11px}.prep-context{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--dim);font-size:11px}.prep-context b{color:var(--text)}.prep-context .pill{margin-left:auto}.draft-note{padding:9px 10px;border:1px solid #d7dfeb;border-radius:6px;background:var(--blue-bg);color:#294d85;font-size:11px}.draft-card{margin-top:10px;overflow:hidden;border:1px solid var(--border);border-radius:var(--r);background:#fff}.draft-card h4{margin:0;padding:9px 11px;border-bottom:1px solid var(--border);color:var(--dim);font-size:11px}.draft-code{max-height:250px;margin:0;padding:10px 11px;border:0;border-radius:0;background:#171c24;color:#d9e1ec;font:10.5px/1.55 var(--mono);white-space:pre;overflow:auto}.output-list{padding:2px 11px 7px}.output-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;padding-top:7px;color:var(--dim);font-size:11px}.output-row code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.checks{padding:7px 11px 9px}.check{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:11px}.check i{display:grid;width:16px;height:16px;place-items:center;border-radius:50%;background:var(--warn-bg);color:var(--warn);font-size:9px;font-style:normal;font-weight:800}.check.ok i{background:var(--ok-bg);color:var(--ok)}.launch-impact{margin-top:10px;padding:8px 10px;border:1px solid #d2b56d;border-radius:6px;background:var(--warn-bg);color:#704808;font-size:10px}.launch-impact b{display:block;margin-bottom:2px;color:#5d3b06}.draft-actions{position:sticky;bottom:-74px;display:flex;align-items:center;gap:8px;margin:14px -18px -74px;padding:11px 18px;border-top:1px solid var(--border);background:rgba(255,255,255,.96);backdrop-filter:blur(8px)}
     .x{display:grid;width:28px;height:28px;place-items:center;border:0;border-radius:6px;background:none;color:var(--dim);font-size:18px;cursor:pointer}.x:hover{background:var(--surface2)}.toast{position:fixed;right:18px;bottom:18px;z-index:90;max-width:390px;padding:10px 12px;border-radius:var(--r);background:#172235;color:#fff;box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translateY(8px);transition:.16s}.toast.show{opacity:1;transform:none}
     @media(max-width:900px){.grid,.prep-layout{grid-template-columns:1fr}.prep-screen{left:0}.viewer-screen{padding:12px}.viewer-dialog{width:calc(100vw - 24px);height:92vh}.entry{grid-template-columns:minmax(0,1fr) auto 120px}.entry-time{display:none}}@media(max-width:680px){.sidebar,.nav{display:none}.shell{grid-template-columns:1fr}.page-head{flex-direction:column}.entry{grid-template-columns:minmax(0,1fr) auto}.entry-link{display:none}.chatpane{display:none}.viewer-dir,.viewer-size{display:none}}
+    .experiment-grid{display:grid;grid-template-columns:minmax(0,1fr) 282px;gap:14px;align-items:start;padding:0 24px 24px}.experiment-main{min-width:0}.experiment-grid .list-note{margin:0 0 10px}.experiment-grid .entries-wrap{margin:0}.files-pane{overflow:hidden;border:1px solid var(--border);border-radius:var(--r);background:#fbfcfd}.files-head{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:8px 12px;border-bottom:1px solid var(--border);background:#fbfcfd}.files-head strong{display:block;font-size:12px}.files-head span{display:block;margin-top:2px;color:var(--faint);font-size:10px}.wd-tree,.wd-children{list-style:none;margin:0;padding:0}.wd-tree{padding:7px 8px 9px}.wd-dir,.wd-file{min-width:0;border:0;background:transparent;cursor:pointer;font:11px var(--mono);text-align:left}.wd-dir{display:flex;align-items:center;gap:3px;width:100%;min-height:26px;padding:0 5px;border-radius:5px;color:var(--dim)}.wd-dir:hover{background:#f0f3f7;color:var(--text)}.wd-twisty{display:inline-grid;width:14px;flex:none;place-items:center;color:var(--faint);font-size:10px}.wd-children{margin-left:14px;padding-left:7px;border-left:1px solid #e1e5ea}.wd-row{display:flex;align-items:center;min-width:0;min-height:26px;padding:0 5px;border-radius:5px}.wd-row:hover{background:#f0f3f7}.wd-file{overflow:hidden;flex:1;padding:0;color:var(--text);text-overflow:ellipsis;white-space:nowrap}.wd-size{flex:none;margin-left:8px;color:var(--faint);font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap}.files-foot{padding:7px 12px;border-top:1px solid var(--border);color:var(--faint);font-size:10px}
+    @media(max-width:900px){.experiment-grid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -47,21 +49,50 @@
           <div style="flex:1;min-width:0">
             <div class="eyebrow">实验</div>
             <div class="title-line"><h1>不用神经网络的 ImageNet 分类器</h1><span class="pill run" id="state"><i class="pulse"></i>运行中</span></div>
-            <div class="meta"><span>流程 <button class="link inline-link" id="view-flow">v1 · 查看文件</button></span><span>工作目录 <code>imagenet-policy</code></span><span id="record-count">5 条记录</span></div>
+            <div class="meta"><span>流程 <button class="link inline-link" id="view-flow">v1 · 查看文件</button></span><span id="record-count">5 条记录</span></div>
           </div>
           <div class="actions"><button class="btn" id="adjust-flow">和 AI 调整</button><button class="btn" id="pause">暂停</button><button class="btn danger" id="stop">停止</button></div>
         </section>
-        <div class="list-note">报告和流程文件直接用 FileViewer 打开。列表内容与报告格式由实验流程决定；FileViewer 只按文件类型渲染。</div>
-        <section class="entries-wrap">
-          <div class="entries-head"><div><strong>实验记录</strong><span>列表不解析详情内容</span></div><span id="entry-count">5 条</span></div>
-          <div class="entry-list" id="entries">
-            <button class="entry" data-view="baseline"><span class="entry-main"><b>基线 · Top-1 54.8%</b><small>开发测试 v3 · 2m 41s</small></span><span class="pill ok">已完成</span><span class="entry-time">14:06</span><span class="entry-link">打开报告 <span class="file-kind">MD</span> ↗</span></button>
-            <button class="entry" data-view="r11"><span class="entry-main"><b>第 11 轮 · R</b><small>Top-1 63.2% · 没有超过当前最佳</small></span><span class="pill bad">已淘汰</span><span class="entry-time">14:22</span><span class="entry-link">查看评审 <span class="file-kind">MD</span> ↗</span></button>
-            <button class="entry" data-view="r12"><span class="entry-main"><b>第 12 轮 · T</b><small>Top-1 66.0% · Fisher + ridge</small></span><span class="pill ok">已晋级</span><span class="entry-time">14:31</span><span class="entry-link">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-            <button class="entry" data-view="r13"><span class="entry-main"><b>第 13 轮 · U</b><small>Top-1 65.4% · 正则项降低后泛化下降</small></span><span class="pill bad">已淘汰</span><span class="entry-time">14:38</span><span class="entry-link">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-            <button class="entry" data-view="r14"><span class="entry-main"><b>第 14 轮 · V</b><small>智能体已结束 · 正在运行开发测试</small></span><span class="pill run"><i class="pulse"></i>评测中</span><span class="entry-time">14:42</span><span class="entry-link">查看实时页 <span class="file-kind">HTML</span> ↗</span></button>
+        <div class="experiment-grid">
+          <div class="experiment-main">
+            <div class="list-note">报告和流程文件直接用 FileViewer 打开。列表内容与报告格式由实验流程决定；FileViewer 只按文件类型渲染。</div>
+            <section class="entries-wrap">
+              <div class="entries-head"><div><strong>实验记录</strong><span>列表不解析详情内容</span></div><span id="entry-count">5 条</span></div>
+              <div class="entry-list" id="entries">
+                <button class="entry" data-view="baseline"><span class="entry-main"><b>基线 · Top-1 54.8%</b><small>开发测试 v3 · 2m 41s</small></span><span class="pill ok">已完成</span><span class="entry-time">14:06</span><span class="entry-link">打开报告 <span class="file-kind">MD</span> ↗</span></button>
+                <button class="entry" data-view="r11"><span class="entry-main"><b>第 11 轮 · R</b><small>Top-1 63.2% · 没有超过当前最佳</small></span><span class="pill bad">已淘汰</span><span class="entry-time">14:22</span><span class="entry-link">查看评审 <span class="file-kind">MD</span> ↗</span></button>
+                <button class="entry" data-view="r12"><span class="entry-main"><b>第 12 轮 · T</b><small>Top-1 66.0% · Fisher + ridge</small></span><span class="pill ok">已晋级</span><span class="entry-time">14:31</span><span class="entry-link">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
+                <button class="entry" data-view="r13"><span class="entry-main"><b>第 13 轮 · U</b><small>Top-1 65.4% · 正则项降低后泛化下降</small></span><span class="pill bad">已淘汰</span><span class="entry-time">14:38</span><span class="entry-link">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
+                <button class="entry" data-view="r14"><span class="entry-main"><b>第 14 轮 · V</b><small>智能体已结束 · 正在运行开发测试</small></span><span class="pill run"><i class="pulse"></i>评测中</span><span class="entry-time">14:42</span><span class="entry-link">查看实时页 <span class="file-kind">HTML</span> ↗</span></button>
+              </div>
+            </section>
           </div>
-        </section>
+          <aside class="files-pane" aria-label="工作目录的文件">
+            <div class="files-head"><div><strong>工作目录的文件</strong><span>imagenet-policy · 4 项</span></div></div>
+            <ul class="wd-tree" id="workspace-tree">
+              <li>
+                <button class="wd-dir" data-dir="reports" aria-expanded="false" aria-controls="wd-reports"><span class="wd-twisty">▸</span><span>reports</span></button>
+                <ul class="wd-children" id="wd-reports" hidden>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="reports/baseline.md">baseline.md</button><span class="wd-size">2.6 KB</span></li>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="reports/round-11-review.md">round-11-review.md</button><span class="wd-size">2.6 KB</span></li>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="reports/round-12.html">round-12.html</button><span class="wd-size">7.1 KB</span></li>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="reports/round-13.html">round-13.html</button><span class="wd-size">7.1 KB</span></li>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="reports/round-14.html">round-14.html</button><span class="wd-size">7.1 KB</span></li>
+                </ul>
+              </li>
+              <li>
+                <button class="wd-dir" data-dir="src" aria-expanded="false" aria-controls="wd-src"><span class="wd-twisty">▸</span><span>src</span></button>
+                <ul class="wd-children" id="wd-src" hidden>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="src/features.py">features.py</button><span class="wd-size">2.1 KB</span></li>
+                  <li class="wd-row"><button class="wd-file" data-workspace-file="src/train.py">train.py</button><span class="wd-size">3.4 KB</span></li>
+                </ul>
+              </li>
+              <li class="wd-row"><button class="wd-file" data-workspace-file="README.md">README.md</button><span class="wd-size">1.2 KB</span></li>
+              <li class="wd-row"><button class="wd-file" id="workspace-flow-name" data-workspace-file="flow-current">experiment-flow.v1.ts</button><span class="wd-size">1.8 KB</span></li>
+            </ul>
+            <div class="files-foot">点目录展开一层，点文件用 FileViewer 打开</div>
+          </aside>
+        </div>
       </main>
     </div>
   </div>
@@ -191,7 +222,7 @@
       document.getElementById('view-flow').textContent=version+' · 查看文件';document.getElementById('record-count').textContent='1 条记录';document.getElementById('entry-count').textContent='1 条';
       document.getElementById('entries').innerHTML=`<button class="entry" data-view="new-baseline"><span class="entry-main"><b>基线 · 等待评测</b><small>流程 ${version} · 新实验从空白记录开始</small></span><span class="pill run"><i class="pulse"></i>评测中</span><span class="entry-time">刚刚</span><span class="entry-link">查看说明 <span class="file-kind">MD</span> ↗</span></button>`;
       document.querySelectorAll('.experiment.active').forEach(item=>item.classList.remove('active'));const item=document.createElement('button');item.className='experiment active';item.innerHTML=`<strong>不用神经网络的 ImageNet 分类器 · ${version}</strong><span><i class="mini"></i>基线评测中 · 流程 ${version}</span>`;document.querySelector('.side-list').prepend(item);
-      currentVersion=Number(version.slice(1));currentFlow={parallel:draft.parallel,askAfterThree:draft.askAfterThree,reportFormat:draft.reportFormat};toast('已冻结流程 '+version+' 并建立新实验。'+(adjust?`当前 ${running} 保持原样。`:''));
+      currentVersion=Number(version.slice(1));currentFlow={parallel:draft.parallel,askAfterThree:draft.askAfterThree,reportFormat:draft.reportFormat};document.getElementById('workspace-flow-name').textContent='experiment-flow.v'+currentVersion+'.ts';toast('已冻结流程 '+version+' 并建立新实验。'+(adjust?`当前 ${running} 保持原样。`:''));
     }
     document.getElementById('activate').onclick=launchExperiment;
 
@@ -204,12 +235,12 @@
       openedFile.render(viewerBody);
     }
     function showFile(file){openedFile=file;viewerFace='rendered';document.getElementById('viewer-title').textContent=file.name;document.getElementById('viewer-path').textContent=file.dir;document.getElementById('viewer-size').textContent=file.size;updateViewerFace();viewer.classList.add('show');viewer.setAttribute('aria-hidden','false');renderOpenedFile()}
-    function markdownReport(title,lead,rows,note){
-      const name=title.includes('基线')?'baseline.md':'round-11-review.md';
+    function markdownFile(name,dir,size,title,lead,rows,note){
       const raw=[`# ${title}`,'',lead,'','## 结果','','| 指标 | 结果 |','| --- | --- |',...rows.map(row=>'| '+row[0]+' | `'+row[1]+'` |'),'','## 说明','',note,'','这份内容由实验流程写入 Markdown 文件，FileViewer 只按文件类型渲染。'].join('\n');
       const rendered=`<article class="markdown-body"><h1>${title}</h1><p>${lead}</p><h2>结果</h2><table><thead><tr><th>指标</th><th>结果</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${row[0]}</td><td><code>${row[1]}</code></td></tr>`).join('')}</tbody></table><h2>说明</h2><p>${note}</p><p>这份内容由实验流程写入 Markdown 文件，FileViewer 只按文件类型渲染。</p></article>`;
-      showFile({name,dir:'reports',size:'2.6 KB',raw,render(body){body.innerHTML=rendered}});
+      showFile({name,dir,size,raw,render(body){body.innerHTML=rendered}});
     }
+    function markdownReport(title,lead,rows,note){markdownFile(title.includes('基线')?'baseline.md':'round-11-review.md','reports','2.6 KB',title,lead,rows,note)}
     function htmlReport(result){
       const color=result.passed?'#24744a':'#b43b35';
       const source=`<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f5f7f9;color:#1d232c;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.page{max-width:840px;margin:0 auto;padding:38px 32px}.tag{display:inline-block;padding:4px 9px;border-radius:999px;background:${result.passed?'#eaf6ef':'#fff0ee'};color:${color};font-weight:700}.hero{margin:18px 0;padding:26px;border-radius:14px;background:#fff;box-shadow:0 4px 18px rgba(16,24,40,.08)}h1{margin:0 0 8px;font-size:28px}.score{font-size:54px;font-weight:750;letter-spacing:-.04em}.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.card{padding:16px;border-radius:12px;background:#fff}.card b{display:block;margin-top:5px;font-size:20px}pre{padding:16px;border-radius:12px;background:#171c24;color:#d9e1ec;overflow:auto}</style><div class="page"><span class="tag">${result.passed?'已晋级':'未晋级'}</span><div class="hero"><h1>${result.name}</h1><div class="score">${result.score}%</div><p>${result.reason}</p></div><div class="cols"><div class="card">p95 延迟<b>${result.latency} ms</b></div><div class="card">模型大小<b>18.7 MB</b></div><div class="card">相对当前最佳<b>${result.delta}</b></div></div><h2>流程选择的改动</h2><pre>${result.diff}</pre><p>这个页面的结构、样式和内容全部来自流程生成的 HTML 文件。</p></div>`;
@@ -221,12 +252,27 @@
     function openViewer(kind){
       if(kind==='baseline')markdownReport('基线评测','第一次评测不使用智能体，结果作为流程的起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3'],['数据量','5,000 张'],['状态','完成']],'基线文件由流程写成 Markdown；平台只负责把它打开。');
       else if(kind==='r11')markdownReport('第 11 轮 · R 评审','候选没有超过当前最佳，因此流程写入淘汰状态。',[['Top-1','63.2%'],['当前最佳','66.0%'],['状态','淘汰']],'评审文字、指标选择和淘汰理由都由流程写入。');
-      else if(kind==='flow'){const source=flowSource(currentFlow);showFile({name:'experiment-flow.v'+currentVersion+'.ts',dir:'',size:'1.8 KB',raw:source,render(body){body.innerHTML='<pre class="file-code"></pre>';body.querySelector('pre').textContent=source}})}
+      else if(kind==='flow')showFlowFile();
       else if(kind==='new-baseline')markdownReport('新实验 · v'+currentVersion+' 基线说明','新实验从空白记录开始。',[['状态','等待基线评测'],['流程版本','v'+currentVersion],['旧记录','不继承']],'流程写入第一条列表记录时，会同时写出它链接的报告文件。');
       else htmlReport(htmlResults[kind]);
     }
+    function showSourceFile(name,dir,size,source){showFile({name,dir,size,raw:source,render(body){body.innerHTML='<pre class="file-code"></pre>';body.querySelector('pre').textContent=source}})}
+    function showFlowFile(){showSourceFile('experiment-flow.v'+currentVersion+'.ts','','1.8 KB',flowSource(currentFlow))}
+    const workspaceOpeners={
+      'reports/baseline.md':()=>openViewer('baseline'),
+      'reports/round-11-review.md':()=>openViewer('r11'),
+      'reports/round-12.html':()=>openViewer('r12'),
+      'reports/round-13.html':()=>openViewer('r13'),
+      'reports/round-14.html':()=>openViewer('r14'),
+      'flow-current':()=>showFlowFile(),
+      'README.md':()=>markdownFile('README.md','','1.2 KB','ImageNet policy 实验目录','这个目录保存实验流程、候选代码和每一轮的评测结果。',[['流程文件','experiment-flow.v1.ts'],['报告目录','reports/'],['代码目录','src/']],'平台只展开目录和打开文件；目录里有什么、文件如何组织，由实验流程决定。'),
+      'src/features.py':()=>showSourceFile('features.py','src','2.1 KB',["import numpy as np",'from sklearn.preprocessing import StandardScaler','','def extract_blocks(images, size=4):','    batch, height, width, channels = images.shape','    patches = images.reshape(batch, int(height / size), size, int(width / size), size, channels)','    features = patches.mean(axis=(2, 4)).reshape(batch, -1)','    return StandardScaler().fit_transform(features)'].join('\n')),
+      'src/train.py':()=>showSourceFile('train.py','src','3.4 KB',["from features import extract_blocks",'from sklearn.linear_model import RidgeClassifier','','def train(images, labels, alpha=1e-3):','    features = extract_blocks(images)','    model = RidgeClassifier(alpha=alpha)','    return model.fit(features, labels)'].join('\n'))
+    };
+    function openWorkspaceFile(path){const opener=workspaceOpeners[path];if(opener)opener()}
     function closeViewer(){viewer.classList.remove('show');viewer.setAttribute('aria-hidden','true');openedFile=null}
     document.getElementById('entries').onclick=event=>{const row=event.target.closest('[data-view]');if(row)openViewer(row.dataset.view)};
+    document.getElementById('workspace-tree').onclick=event=>{const dir=event.target.closest('.wd-dir');if(dir){const expanded=dir.getAttribute('aria-expanded')==='true',children=document.getElementById(dir.getAttribute('aria-controls'));dir.setAttribute('aria-expanded',String(!expanded));dir.querySelector('.wd-twisty').textContent=expanded?'▸':'▾';children.hidden=expanded;return}const file=event.target.closest('[data-workspace-file]');if(file)openWorkspaceFile(file.dataset.workspaceFile)};
     document.getElementById('view-flow').onclick=()=>openViewer('flow');document.getElementById('viewer-close').onclick=closeViewer;viewerRendered.onclick=()=>{viewerFace='rendered';updateViewerFace();renderOpenedFile()};viewerRaw.onclick=()=>{viewerFace='raw';updateViewerFace();renderOpenedFile()};document.addEventListener('keydown',event=>{if(event.key==='Escape'&&viewer.classList.contains('show'))closeViewer()});
 
     let timer;function toast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>node.classList.remove('show'),3200)}
