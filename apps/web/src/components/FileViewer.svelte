@@ -78,7 +78,7 @@
     parseCsv,
     refineKind,
     rawFaceIsHex,
-    shouldHighlight,
+    highlightDecision,
     splitPath,
     isHomePath,
     resolveRelativePath,
@@ -485,12 +485,14 @@
       }
     }
     if (k === 'code' || k === 'json') {
+      const decision = highlightDecision(k, bytes)
+      if (decision === 'empty' || decision === 'plain') return
       const lang = k === 'json' ? 'json' : languageOf(path)
       if (lang === null) {
         noHighlight = 'unknownLanguage'
         return
       }
-      if (!shouldHighlight(k, bytes)) {
+      if (decision === 'too-large') {
         noHighlight = 'tooBig'
         return
       }

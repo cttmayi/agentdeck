@@ -386,16 +386,20 @@ export function mediaFailureReason(probe: {
   return 'unsupportedByBrowser'
 }
 
+export type HighlightDecision = 'highlight' | 'empty' | 'too-large' | 'plain'
+
 /**
- * 要不要着色。
+ * 按内容决定怎么着色。
  *
  * ★ 阈值不是洁癖：那一栏的读取上限是 8MB，而给一屏 8MB 的文本套高亮会把页面
  *   卡死几秒到几十秒。超过阈值时**照样给原文**，只是不着色，并说明原因——
  *   "看不见"与"慢到不能用"之间，选前者。
  */
-export function shouldHighlight(kind: FileKind, bytes: number): boolean {
-  if (kind !== 'code' && kind !== 'json') return false
-  return bytes > 0 && bytes <= HIGHLIGHT_MAX_BYTES
+export function highlightDecision(kind: FileKind, bytes: number): HighlightDecision {
+  if (kind !== 'code' && kind !== 'json') return 'plain'
+  if (bytes === 0) return 'empty'
+  if (bytes > HIGHLIGHT_MAX_BYTES) return 'too-large'
+  return 'highlight'
 }
 
 /**

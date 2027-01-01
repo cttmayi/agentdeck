@@ -23,13 +23,13 @@ import {
   hasFace,
   hexDump,
   languageOf,
+  highlightDecision,
   looksBinaryBytes,
   parseCsv,
   rawFaceIsHex,
   refineKind,
   resolveRelativePath,
   isHomePath,
-  shouldHighlight,
   splitPath,
   standaloneFileViewerUrl,
   parseStandaloneFileViewerSearch,
@@ -315,17 +315,18 @@ describe('文件查看器：两面', () => {
 
 describe('文件查看器：着色', () => {
   test('只有认得出的代码才着色', () => {
-    assert.equal(shouldHighlight('code', 1000), true)
-    assert.equal(shouldHighlight('text', 1000), false, '纯文本没有语法可着')
-    assert.equal(shouldHighlight('json', 1000), true, 'JSON 与代码一样按原文高亮')
-    assert.equal(shouldHighlight('markdown', 1000), false, 'Markdown 走渲染那一面')
+    assert.equal(highlightDecision('code', 1000), 'highlight')
+    assert.equal(highlightDecision('text', 1000), 'plain', '纯文本没有语法可着')
+    assert.equal(highlightDecision('json', 1000), 'highlight', 'JSON 与代码一样按原文高亮')
+    assert.equal(highlightDecision('markdown', 1000), 'plain', 'Markdown 走渲染那一面')
   })
 
-  test('★ 超过阈值就不着色（照样给原文，并说明原因）', () => {
-    assert.equal(shouldHighlight('code', HIGHLIGHT_MAX_BYTES), true, '正好等于阈值 ⇒ 还着')
-    assert.equal(shouldHighlight('code', HIGHLIGHT_MAX_BYTES + 1), false)
-    assert.equal(shouldHighlight('code', 8 * 1024 * 1024), false)
-    assert.equal(shouldHighlight('code', 0), false, '空文件没什么可着')
+  test('★ 空文件不叫“文件太大”，只有真的超过阈值才禁止着色', () => {
+    assert.equal(highlightDecision('code', 0), 'empty')
+    assert.equal(highlightDecision('json', 0), 'empty')
+    assert.equal(highlightDecision('code', HIGHLIGHT_MAX_BYTES), 'highlight', '正好等于阈值 ⇒ 还着')
+    assert.equal(highlightDecision('code', HIGHLIGHT_MAX_BYTES + 1), 'too-large')
+    assert.equal(highlightDecision('code', 8 * 1024 * 1024), 'too-large')
   })
 
   test('★ 语言映射：认不出来给 null（绝不 highlightAuto 猜一套错的配色）', () => {
