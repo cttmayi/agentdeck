@@ -8,31 +8,21 @@
   <style>
     :root{color-scheme:light;--bg:#f3f5f8;--surface:#fff;--surface2:#f7f8fa;--hover:#f1f4f8;--line:#dce1e8;--line2:#c9d0da;--text:#1d232c;--dim:#526071;--faint:#778393;--blue:#2864c7;--blue-bg:#edf4ff;--green:#24744a;--green-bg:#eaf6ef;--amber:#87580b;--amber-bg:#fff6df;--red:#b43b35;--red-bg:#fff0ee;--r:8px;--shadow:0 20px 54px rgba(16,24,40,.22);--font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,"Cascadia Code",monospace}
     *{box-sizing:border-box}html,body{height:100%;margin:0}body{overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.45 var(--font);-webkit-font-smoothing:antialiased}button,input{font:inherit;color:inherit}
-    .app{display:grid;grid-template-rows:46px minmax(0,1fr);height:100%}
-    .topbar{display:flex;align-items:center;gap:22px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface)}
-    .brand{display:flex;align-items:center;gap:8px;min-width:162px;font-size:14px;font-weight:700;letter-spacing:-.01em}.brand-mark{display:grid;width:21px;height:21px;place-items:center;border-radius:6px;background:#1e2a3b;color:#fff;font-size:10px}
-    .nav{display:flex;align-self:stretch;gap:1px}.nav button{position:relative;padding:0 11px;border:0;background:transparent;color:var(--dim);cursor:pointer}.nav button.active{color:var(--text);font-weight:650}.nav button.active:after{position:absolute;right:11px;bottom:0;left:11px;height:2px;background:var(--blue);content:""}
-    .spacer{flex:1}.demo-tag{height:20px;padding:3px 7px 0;border:1px dashed #aab3c0;border-radius:999px;color:var(--faint);font-size:10px}.daemon{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:11px}.daemon i{width:7px;height:7px;border-radius:50%;background:#2e9b63;box-shadow:0 0 0 3px #e5f5ec}
-    .btn{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:0 9px;border:1px solid var(--line2);border-radius:6px;background:#fff;color:var(--text);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}.btn:hover:not(:disabled){border-color:#adb7c5;background:var(--hover)}.btn:disabled{cursor:not-allowed;opacity:.45}.btn.primary{border-color:var(--blue);background:var(--blue);color:#fff}.btn.subtle{border-color:transparent;background:transparent;color:var(--dim)}.btn.danger{color:var(--red)}
-    .pill{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:999px;background:#e9edf2;color:var(--dim);font-size:10px;font-weight:650;white-space:nowrap}.pill.run{background:var(--blue-bg);color:var(--blue)}.pill.draft{background:var(--amber-bg);color:var(--amber)}.pill.ok{background:var(--green-bg);color:var(--green)}.pill.bad{background:var(--red-bg);color:var(--red)}.pill.ok::before,.pill.run::before{width:5px;height:5px;border-radius:50%;background:currentColor;content:""}
-    .split{--chat-size:42%;display:grid;grid-template-columns:minmax(330px,var(--chat-size)) 7px minmax(520px,1fr);height:100%;min-height:0;background:#f6f8fb}
-    .chat-pane{display:grid;grid-template-rows:48px minmax(0,1fr) auto;min-width:0;min-height:0;background:#fff}.chat-head{display:flex;align-items:center;gap:9px;padding:0 15px;border-bottom:1px solid var(--line);background:#fff}.avatar{display:grid;width:25px;height:25px;flex:none;place-items:center;border-radius:7px;background:#e9f2ed;color:#216443;font-size:10px;font-weight:750}.chat-head strong{display:block;font-size:12px}.chat-head small{display:block;margin-top:1px;color:var(--faint);font-size:10px}.chat-head .pill{margin-left:auto}
-    .messages{display:flex;flex-direction:column;gap:16px;min-height:0;padding:18px 18px 28px;overflow:auto;background:#fbfcfd}.msg{display:grid;grid-template-columns:25px minmax(0,1fr);gap:9px;max-width:95%}.msg.user{grid-template-columns:minmax(0,1fr) 25px;align-self:flex-end}.msg.user .avatar{grid-column:2;background:#e9eef6;color:#49586c}.msg.user .msg-body{grid-column:1;grid-row:1;padding:9px 11px;border:1px solid #d7e2f5;border-radius:11px 11px 3px 11px;background:#eef4ff}.msg.assistant .msg-body{padding-top:2px}.msg-body{min-width:0;color:#2d3744}.msg-body p{margin:0}.msg-body p+p{margin-top:7px}.msg-body ul{margin:7px 0 0;padding-left:17px}.msg-body li+li{margin-top:3px}.intent-tag{display:inline-flex;align-items:center;margin-bottom:6px;padding:2px 6px;border-radius:4px;background:#eef1f5;color:var(--dim);font-size:9px;font-weight:700}.intent-tag.change{background:var(--amber-bg);color:var(--amber)}.intent-tag.answer{background:#eef4ff;color:var(--blue)}.context-note{margin-top:9px;padding:7px 9px;border-left:2px solid #a9bddc;background:#f5f8fd;color:var(--dim);font-size:11px}
-    .composer-wrap{padding:10px 13px 11px;border-top:1px solid var(--line);background:#fff}.quick{display:flex;gap:6px;margin-bottom:8px;overflow-x:auto;scrollbar-width:none}.quick::-webkit-scrollbar{display:none}.quick button{flex:none;height:25px;padding:0 8px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.quick button:hover{border-color:#b8c2cf;background:var(--surface2)}.composer{display:flex;gap:7px}.composer input{min-width:0;flex:1;height:34px;padding:0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;outline:none}.composer input:focus{border-color:#7da3df;box-shadow:0 0 0 2px #e8f0fc}.composer .btn{min-height:34px;padding:0 13px}.composer-hint{margin:6px 1px 0;color:var(--faint);font-size:10px}
+    .app{display:grid;grid-template-rows:46px minmax(0,1fr);height:100%}.topbar{display:flex;align-items:center;gap:22px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface)}.brand{display:flex;align-items:center;gap:8px;min-width:162px;font-size:14px;font-weight:700;letter-spacing:-.01em}.brand-mark{display:grid;width:21px;height:21px;place-items:center;border-radius:6px;background:#1e2a3b;color:#fff;font-size:10px}.nav{display:flex;align-self:stretch;gap:1px}.nav button{position:relative;padding:0 11px;border:0;background:transparent;color:var(--dim);cursor:pointer}.nav button.active{color:var(--text);font-weight:650}.nav button.active:after{position:absolute;right:11px;bottom:0;left:11px;height:2px;background:var(--blue);content:""}.spacer{flex:1}.demo-tag{height:20px;padding:3px 7px 0;border:1px dashed #aab3c0;border-radius:999px;color:var(--faint);font-size:10px}.daemon{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:11px}.daemon i{width:7px;height:7px;border-radius:50%;background:#2e9b63;box-shadow:0 0 0 3px #e5f5ec}
+    .btn{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:0 9px;border:1px solid var(--line2);border-radius:6px;background:#fff;color:var(--text);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}.btn:hover:not(:disabled){border-color:#adb7c5;background:var(--hover)}.btn:disabled{cursor:not-allowed;opacity:.45}.btn.primary{border-color:var(--blue);background:var(--blue);color:#fff}.btn.subtle{border-color:transparent;background:transparent;color:var(--dim)}.btn.danger{color:var(--red)}.pill{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:999px;background:#e9edf2;color:var(--dim);font-size:10px;font-weight:650;white-space:nowrap}.pill.run{background:var(--blue-bg);color:var(--blue)}.pill.run::before,.pill.ok::before{width:5px;height:5px;border-radius:50%;background:currentColor;content:""}.pill.stopped{background:var(--amber-bg);color:var(--amber)}.pill.ok{background:var(--green-bg);color:var(--green)}.pill.bad{background:var(--red-bg);color:var(--red)}
+    .split{--chat-size:42%;display:grid;grid-template-columns:minmax(330px,var(--chat-size)) 7px minmax(520px,1fr);height:100%;min-height:0;background:#f6f8fb}.chat-pane{display:grid;grid-template-rows:48px minmax(0,1fr) auto;min-width:0;min-height:0;background:#fff}.chat-head{display:flex;align-items:center;gap:9px;padding:0 15px;border-bottom:1px solid var(--line);background:#fff}.avatar{display:grid;width:25px;height:25px;flex:none;place-items:center;border-radius:7px;background:#e9f2ed;color:#216443;font-size:10px;font-weight:750}.chat-head strong{display:block;font-size:12px}.chat-head small{display:block;margin-top:1px;color:var(--faint);font-size:10px}.chat-head .pill{margin-left:auto}
+    .messages{display:flex;flex-direction:column;gap:16px;min-height:0;padding:18px 18px 28px;overflow:auto;background:#fbfcfd}.msg{display:grid;grid-template-columns:25px minmax(0,1fr);gap:9px;max-width:95%}.msg.user{grid-template-columns:minmax(0,1fr) 25px;align-self:flex-end}.msg.user .avatar{grid-column:2;background:#e9eef6;color:#49586c}.msg.user .msg-body{grid-column:1;grid-row:1;padding:9px 11px;border:1px solid #d7e2f5;border-radius:11px 11px 3px 11px;background:#eef4ff}.msg.assistant .msg-body{padding-top:2px}.msg-body{min-width:0;color:#2d3744}.msg-body p{margin:0}.intent-tag{display:inline-flex;align-items:center;margin-bottom:6px;padding:2px 6px;border-radius:4px;background:#eef1f5;color:var(--dim);font-size:9px;font-weight:700}.intent-tag.change{background:var(--amber-bg);color:var(--amber)}.intent-tag.answer{background:#eef4ff;color:var(--blue)}.context-note{margin-top:9px;padding:7px 9px;border-left:2px solid #a9bddc;background:#f5f8fd;color:var(--dim);font-size:11px}
+    .composer-wrap{padding:10px 13px 11px;border-top:1px solid var(--line);background:#fff}.quick{display:flex;gap:6px;margin-bottom:8px;overflow-x:auto;scrollbar-width:none}.quick[hidden]{display:none}.quick::-webkit-scrollbar{display:none}.quick button{flex:none;height:25px;padding:0 8px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.quick button:hover{border-color:#b8c2cf;background:var(--surface2)}.composer{display:flex;gap:7px}.composer input{min-width:0;flex:1;height:34px;padding:0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;outline:none}.composer input:focus{border-color:#7da3df;box-shadow:0 0 0 2px #e8f0fc}.composer input:disabled{background:#f4f6f8;color:var(--faint);cursor:not-allowed}.composer .btn{min-height:34px;padding:0 13px}.composer-hint{margin:6px 1px 0;color:var(--faint);font-size:10px}
     .splitter{position:relative;z-index:4;border-right:1px solid var(--line);border-left:1px solid var(--line);background:#eef1f5;cursor:col-resize}.splitter:after{position:absolute;top:50%;left:2px;width:2px;height:28px;border-radius:2px;background:#b8c1ce;content:"";transform:translateY(-50%)}
-    .workpane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:#f6f8fb}.exp-head{display:flex;align-items:center;gap:9px;min-height:58px;padding:8px 15px;border-bottom:1px solid var(--line);background:#fff}.exp-title{min-width:0}.exp-title h1{overflow:hidden;margin:0;font-size:14px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.exp-title p{overflow:hidden;margin:3px 0 0;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.exp-head .spacer{min-width:5px}.workspace-tabs{display:flex;align-items:stretch;gap:2px;height:37px;padding:0 12px;border-bottom:1px solid var(--line);background:#fff}.workspace-tabs button{position:relative;display:flex;align-items:center;gap:6px;padding:0 10px;border:0;background:transparent;color:var(--faint);font-size:11px;cursor:pointer}.workspace-tabs button[aria-selected="true"]{color:var(--text);font-weight:650}.workspace-tabs button[aria-selected="true"]:after{position:absolute;right:9px;bottom:0;left:9px;height:2px;background:var(--blue);content:""}.tab-count{display:inline-grid;min-width:17px;height:17px;padding:0 4px;place-items:center;border-radius:999px;background:#edf0f4;color:var(--dim);font-size:9px}.pane-content{min-height:0;flex:1;padding:13px 15px 18px;overflow:auto}.pane-content[hidden],.view-panel[hidden],.dir-body[hidden],.tree ul[hidden]{display:none}
-    .run-strip{display:flex;align-items:center;gap:10px;margin-bottom:11px;padding:9px 11px;border:1px solid #cddbf0;border-radius:7px;background:var(--blue-bg)}.spinner{width:13px;height:13px;flex:none;border:2px solid #b9cce9;border-top-color:var(--blue);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.run-strip strong{display:block;color:#254f92;font-size:11px}.run-strip span{display:block;margin-top:1px;color:#567099;font-size:10px}.run-strip time{flex:none;color:#5f7391;font-size:10px;font-variant-numeric:tabular-nums}.run-actions{display:flex;gap:5px;margin-left:auto}
-    .records-card{overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#fff}.records-head{display:flex;align-items:center;justify-content:space-between;min-height:42px;padding:7px 11px;border-bottom:1px solid var(--line);background:#fbfcfd}.records-head strong{font-size:11px}.records-head span{color:var(--faint);font-size:9px}.records{display:grid}.record{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:11px;width:100%;min-height:57px;padding:8px 11px;border:0;border-bottom:1px solid #e7ebf0;background:#fff;text-align:left;cursor:pointer}.record:hover{background:#f8fafc}.record-main{min-width:0}.record-main b{display:block;overflow:hidden;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.record-main small{display:block;overflow:hidden;margin-top:2px;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.record time{color:var(--faint);font-size:10px;font-variant-numeric:tabular-nums}.record-open{display:flex;align-items:center;gap:5px;color:var(--blue);font-size:10px;font-weight:650}.file-kind{display:inline-flex;align-items:center;height:17px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:#f6f8fa;color:var(--dim);font:700 8px var(--mono)}
-    .directory{border-top:1px solid var(--line);background:#fff}.dir-head{display:flex;align-items:center;gap:7px;width:100%;min-width:0;padding:10px 11px;border:0;background:none;color:var(--faint);font-size:10px;text-align:left;cursor:pointer}.dir-head:hover{background:#fbfcfd}.dir-head .twisty{width:11px;flex:none}.dir-head strong{flex:none;font-weight:500}.dir-summary{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}.dir-body{padding:0 11px 8px}.tree,.tree ul{list-style:none;margin:0;padding:0}.tree{padding:2px 0}.tree-dir,.tree-file{min-width:0;border:0;background:transparent;cursor:pointer;font:10.5px var(--mono);text-align:left}.tree-dir{display:flex;align-items:center;gap:3px;width:100%;min-height:25px;padding:0 5px;border-radius:5px;color:var(--dim)}.tree-dir:hover{background:#f0f3f7}.tree-twisty{display:inline-grid;width:13px;flex:none;place-items:center;color:var(--faint);font-size:9px}.tree ul{margin-left:14px;padding-left:7px;border-left:1px solid #e2e6eb}.tree-row{display:flex;align-items:center;min-width:0;min-height:25px;padding:0 5px;border-radius:5px}.tree-row:hover{background:#f0f3f7}.tree-file{overflow:hidden;flex:1;padding:0;color:var(--text);text-overflow:ellipsis;white-space:nowrap}.tree-size{flex:none;margin-left:8px;color:var(--faint);font-size:9px}
-    .draft-banner{display:flex;gap:9px;margin-bottom:11px;padding:9px 11px;border:1px solid #e1c983;border-radius:7px;background:var(--amber-bg);color:#6f4c0b}.draft-banner.done{border-color:#b9d9c7;background:var(--green-bg);color:#245f3f}.draft-banner i{display:grid;width:17px;height:17px;flex:none;margin-top:1px;place-items:center;border-radius:50%;background:#f1d890;color:#6a4708;font-size:9px;font-style:normal;font-weight:800}.draft-banner.done i{background:#cbe7d8;color:#236342}.draft-banner strong{display:block;font-size:11px}.draft-banner span{display:block;margin-top:2px;font-size:10px}
-    .draft-card{margin-bottom:11px;overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#fff}.draft-card>header{display:flex;align-items:center;justify-content:space-between;min-height:40px;padding:7px 11px;border-bottom:1px solid var(--line);background:#fbfcfd}.draft-card>header strong{font-size:11px}.draft-card>header span{color:var(--faint);font-size:9px}.params{padding:3px 11px 8px}.param{display:grid;grid-template-columns:118px minmax(0,1fr);align-items:center;gap:10px;min-height:37px;border-bottom:1px solid #edf0f3;font-size:10px}.param:last-child{border-bottom:0}.param-label{color:var(--dim)}.param-value{display:flex;align-items:center;gap:7px;min-width:0}.param-value del{padding:2px 6px;border-radius:4px;background:#f1f3f6;color:var(--faint);text-decoration:none}.param-value b{padding:2px 6px;border-radius:4px;background:var(--blue-bg);color:var(--blue);font-weight:650}.param-value .same{padding:2px 6px;border-radius:4px;background:#f1f3f6;color:var(--dim);font-weight:500}.code-card{overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#171c24}.code-head{display:flex;align-items:center;justify-content:space-between;padding:8px 11px;border-bottom:1px solid #2a313c;color:#cbd5e3;font:10px var(--mono)}.code-head span{color:#758296}.flow-code{max-height:300px;margin:0;padding:12px 13px 18px;overflow:auto;color:#d9e1ec;font:10.5px/1.58 var(--mono);white-space:pre}.draft-actions{position:sticky;bottom:-18px;display:flex;align-items:center;gap:7px;margin:12px -15px -18px;padding:10px 15px 12px;border-top:1px solid var(--line);background:rgba(246,248,251,.96);backdrop-filter:blur(8px)}.draft-actions .status{margin-right:auto;color:var(--faint);font-size:10px}
+    .workpane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:#f6f8fb}.exp-head{display:flex;align-items:center;gap:9px;min-height:58px;padding:8px 15px;border-bottom:1px solid var(--line);background:#fff}.exp-title{min-width:0}.exp-title h1{overflow:hidden;margin:0;font-size:14px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.exp-title p{overflow:hidden;margin:3px 0 0;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.exp-head .spacer{min-width:5px}.pane-content{min-height:0;flex:1;padding:13px 15px 18px;overflow:auto}
+    .run-strip{display:flex;align-items:center;gap:10px;margin-bottom:11px;padding:9px 11px;border:1px solid #cddbf0;border-radius:7px;background:var(--blue-bg)}.run-strip.stopped{border-color:#e1c983;background:var(--amber-bg)}.spinner{width:13px;height:13px;flex:none;border:2px solid #b9cce9;border-top-color:var(--blue);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.run-strip.stopped .spinner{width:8px;height:8px;margin:2px;border:0;background:#b98524;animation:none}.run-strip strong{display:block;color:#254f92;font-size:11px}.run-strip.stopped strong{color:#714b08}.run-strip span{display:block;margin-top:1px;color:#567099;font-size:10px}.run-strip.stopped span{color:#80601f}.run-strip time{flex:none;margin-left:auto;color:#5f7391;font-size:10px;font-variant-numeric:tabular-nums}
+    .records-card{overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:#fff}.records-head{display:flex;align-items:center;justify-content:space-between;min-height:42px;padding:7px 11px;border-bottom:1px solid var(--line);background:#fbfcfd}.records-head strong{font-size:11px}.records-head span{color:var(--faint);font-size:9px}.records{display:grid}.record{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:11px;width:100%;min-height:57px;padding:8px 11px;border:0;border-bottom:1px solid #e7ebf0;background:#fff;text-align:left;cursor:pointer}.record:hover{background:#f8fafc}.record-main{min-width:0}.record-main b{display:flex;align-items:center;gap:5px;overflow:hidden;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.record-main small{display:block;overflow:hidden;margin-top:2px;color:var(--faint);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.version-tag{display:inline-flex;align-items:center;height:15px;padding:0 4px;border-radius:3px;background:#eef1f5;color:var(--faint);font:650 8px var(--mono)}.record time{color:var(--faint);font-size:10px;font-variant-numeric:tabular-nums}.record-open{display:flex;align-items:center;gap:5px;color:var(--blue);font-size:10px;font-weight:650}.file-kind{display:inline-flex;align-items:center;height:17px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:#f6f8fa;color:var(--dim);font:700 8px var(--mono)}.version-boundary{padding:7px 11px;border-bottom:1px solid var(--line);background:#f8fafc;color:var(--faint);font-size:9px;text-align:center}.version-boundary[hidden]{display:none}
+    .directory{border-top:1px solid var(--line);background:#fff}.dir-head{display:flex;align-items:center;gap:7px;width:100%;min-width:0;padding:10px 11px;border:0;background:none;color:var(--faint);font-size:10px;text-align:left;cursor:pointer}.dir-head:hover{background:#fbfcfd}.dir-head .twisty{width:11px;flex:none}.dir-head strong{flex:none;font-weight:500}.dir-summary{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}.dir-body{padding:0 11px 8px}.dir-body[hidden],.tree ul[hidden]{display:none}.tree,.tree ul{list-style:none;margin:0;padding:0}.tree{padding:2px 0}.tree-dir,.tree-file{min-width:0;border:0;background:transparent;cursor:pointer;font:10.5px var(--mono);text-align:left}.tree-dir{display:flex;align-items:center;gap:3px;width:100%;min-height:25px;padding:0 5px;border-radius:5px;color:var(--dim)}.tree-dir:hover{background:#f0f3f7}.tree-twisty{display:inline-grid;width:13px;flex:none;place-items:center;color:var(--faint);font-size:9px}.tree ul{margin-left:14px;padding-left:7px;border-left:1px solid #e2e6eb}.tree-row{display:flex;align-items:center;min-width:0;min-height:25px;padding:0 5px;border-radius:5px}.tree-row:hover{background:#f0f3f7}.tree-file{overflow:hidden;flex:1;padding:0;color:var(--text);text-overflow:ellipsis;white-space:nowrap}.tree-size{flex:none;margin-left:8px;color:var(--faint);font-size:9px}
     .pane-viewer{position:absolute;inset:0;z-index:10;display:none;grid-template-rows:44px minmax(0,1fr);background:#fff}.pane-viewer.show{display:grid}.viewer-top{display:flex;align-items:center;gap:9px;padding:0 10px 0 13px;border-bottom:1px solid var(--line);background:#fbfcfd}.viewer-file{display:flex;align-items:center;gap:8px;min-width:0}.viewer-file h2{overflow:hidden;margin:0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.viewer-dir,.viewer-size{flex:none;color:var(--faint);font-size:9px}.viewer-body{min-width:0;min-height:0;overflow:auto}.markdown-body{max-width:720px;margin:0 auto;padding:28px 36px 50px;font-size:13px;line-height:1.68}.markdown-body h1{margin:0 0 8px;font-size:22px}.markdown-body h2{margin:24px 0 8px;font-size:16px}.markdown-body table{width:100%;border-collapse:collapse;margin:11px 0}.markdown-body th,.markdown-body td{padding:6px 8px;border:1px solid var(--line);text-align:left}.markdown-body th{background:#f6f8fa}.markdown-body code{font:11px var(--mono)}.html-report{display:block;width:100%;height:100%;border:0}.file-raw,.file-code{margin:0;padding:20px 24px 50px;font:11px/1.65 var(--mono);white-space:pre;overflow:auto}.file-raw{color:#28313d;background:#fff}.file-code{color:#d9e1ec;background:#171c24}.viewer-faces{display:inline-flex;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:5px}.viewer-faces button{height:25px;padding:0 8px;border:0;border-right:1px solid var(--line);background:#fff;color:var(--dim);font-size:9px;cursor:pointer}.viewer-faces button:last-child{border-right:0}.viewer-faces button.active{background:#eaf1fb;color:var(--blue);font-weight:700}
-    .toast{position:fixed;right:16px;bottom:16px;z-index:90;max-width:380px;padding:9px 11px;border-radius:7px;background:#172235;color:#fff;box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translateY(7px);transition:.16s}.toast.show{opacity:1;transform:none}
-    .mobile-switch{display:none;border:1px solid var(--line);border-radius:6px;overflow:hidden}.mobile-switch button{height:26px;padding:0 9px;border:0;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.mobile-switch button.active{background:#eaf1fb;color:var(--blue);font-weight:650}
-    .split.focus-experiment{grid-template-columns:minmax(0,1fr)}.split.focus-experiment .chat-pane,.split.focus-experiment .splitter{display:none}
+    .toast{position:fixed;right:16px;bottom:16px;z-index:90;max-width:380px;padding:9px 11px;border-radius:7px;background:#172235;color:#fff;box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translateY(7px);transition:.16s}.toast.show{opacity:1;transform:none}.mobile-switch{display:none;border:1px solid var(--line);border-radius:6px;overflow:hidden}.mobile-switch button{height:26px;padding:0 9px;border:0;background:#fff;color:var(--dim);font-size:10px;cursor:pointer}.mobile-switch button.active{background:#eaf1fb;color:var(--blue);font-weight:650}.split.focus-experiment{grid-template-columns:minmax(0,1fr)}.split.focus-experiment .chat-pane,.split.focus-experiment .splitter{display:none}
     @media(max-width:1180px){.record time{display:none}.record{grid-template-columns:minmax(0,1fr) auto auto}}
-    @media(max-width:980px){.topbar{gap:12px}.brand{min-width:0}.nav{display:none}.mobile-switch{display:inline-flex}.split{display:block;position:relative}.splitter{display:none}.chat-pane,.workpane{position:absolute;inset:0}.split[data-mobile="chat"] .workpane{display:none}.split[data-mobile="experiment"] .chat-pane{display:none}.split.focus-experiment .workpane{display:flex}.record time{display:none}.exp-head .btn{padding:0 7px}.draft-actions .status{display:none}}
-    @media(max-width:620px){.demo-tag,.daemon{display:none}.msg{max-width:100%}.pane-content{padding:10px}.param{grid-template-columns:96px minmax(0,1fr)}.record-open .file-kind{display:none}.workspace-tabs{padding:0 4px}}
+    @media(max-width:980px){.topbar{gap:12px}.brand{min-width:0}.nav{display:none}.mobile-switch{display:inline-flex}.split{display:block;position:relative}.splitter{display:none}.chat-pane,.workpane{position:absolute;inset:0}.split[data-mobile="chat"] .workpane{display:none}.split[data-mobile="experiment"] .chat-pane{display:none}.split.focus-experiment .workpane{display:flex}.record time{display:none}.exp-head .btn{padding:0 7px}}
+    @media(max-width:620px){.demo-tag,.daemon{display:none}.msg{max-width:100%}.pane-content{padding:10px}.record-open .file-kind{display:none}}
   </style>
 </head>
 <body>
@@ -50,35 +40,25 @@
       <section class="chat-pane" aria-label="实验对话">
         <header class="chat-head">
           <span class="avatar">研</span>
-          <div><strong>实验研究员</strong><small>绑定当前实验 · 流程 v1 运行中</small></div>
-          <span class="pill draft">准备 v2</span>
+          <div><strong>实验研究员</strong><small id="chat-context">流程 v1 · 实验运行中</small></div>
+          <span class="pill run" id="chat-state">运行中</span>
         </header>
         <div class="messages" id="messages">
-          <article class="msg assistant">
-            <span class="avatar">研</span>
-            <div class="msg-body"><p>讨论和修改会分开：问题只回答；需要改流程时，我先在右侧形成草案。正在运行的实验不会跟着变。</p><div class="context-note">当前关联：不用神经网络的 ImageNet 分类器 · v1</div></div>
-          </article>
-          <article class="msg user">
-            <span class="avatar">你</span>
-            <div class="msg-body">下一版每轮并行跑两个候选；连续 3 轮没有提升就停下来问我。</div>
-          </article>
-          <article class="msg assistant">
-            <span class="avatar">研</span>
-            <div class="msg-body"><span class="intent-tag change">流程草案 v2 已更新 · 未生效</span><p>已放进右侧草案：每轮并行 2 个候选，连续 3 轮没有提升时询问你。运行中的 v1 和已有记录保持不变。</p></div>
-          </article>
+          <article class="msg user"><span class="avatar">你</span><div class="msg-body">先不并行，先把基线和每一轮报告跑通。</div></article>
+          <article class="msg assistant"><span class="avatar">研</span><div class="msg-body"><p>已按这版规则开始实验：基线之后逐轮生成一个候选，报告写成 HTML。当前是流程 v1。</p><div class="context-note">实验运行时不允许修改流程。停止后，这个输入框会重新启用。</div></div></article>
         </div>
         <div class="composer-wrap">
-          <div class="quick" aria-label="快捷输入">
+          <div class="quick" id="quick" hidden aria-label="快捷输入">
             <button type="button" data-quick="question">只是问：第 12 轮为什么更好？</button>
             <button type="button" data-quick="md">报告改成 Markdown</button>
-            <button type="button" data-quick="parallel-off">取消并行候选</button>
-            <button type="button" data-quick="ask-off">无提升时不用问我</button>
+            <button type="button" data-quick="parallel">每轮并行两个候选</button>
+            <button type="button" data-quick="ask">连续 3 轮无提升就问我</button>
           </div>
           <form class="composer" id="composer">
-            <input id="message-input" autocomplete="off" placeholder="问结果，或提出流程修改…">
-            <button class="btn primary" type="submit">发送</button>
+            <input id="message-input" autocomplete="off" disabled placeholder="实验运行中，停止后才能修改流程">
+            <button class="btn primary" id="send-button" type="submit" disabled>发送</button>
           </form>
-          <p class="composer-hint">问句不会修改草案。只有明确的修改请求才会更新右侧流程。</p>
+          <p class="composer-hint" id="composer-hint">实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一轮生效。</p>
         </div>
       </section>
 
@@ -86,57 +66,39 @@
 
       <aside class="workpane" id="workpane" aria-label="实验工作区">
         <header class="exp-head">
-          <div class="exp-title"><h1>不用神经网络的 ImageNet 分类器</h1><p id="exp-meta">草案基于 v1 · 尚未影响运行中的实验</p></div>
-          <span class="pill draft" id="exp-status">v2 草案</span>
+          <div class="exp-title"><h1>不用神经网络的 ImageNet 分类器</h1><p id="exp-meta">流程 v1 · 第 14 轮</p></div>
+          <span class="pill run" id="exp-status">运行中</span>
           <span class="spacer"></span>
+          <button class="btn" id="run-toggle" type="button">停止并调整</button>
           <button class="btn" id="focus-toggle" type="button">独立打开</button>
         </header>
-        <div class="workspace-tabs" role="tablist" aria-label="实验工作区">
-          <button id="tab-run" type="button" role="tab" aria-selected="false">运行中的实验 <span class="tab-count">5</span></button>
-          <button id="tab-draft" type="button" role="tab" aria-selected="true">流程草案 <span class="tab-count" id="draft-version">v2</span></button>
-        </div>
-        <div class="pane-content" id="pane-content">
-          <section class="view-panel" id="run-view" role="tabpanel" hidden>
-            <div class="run-strip">
-              <i class="spinner"></i>
-              <div><strong>正在评测第 14 轮</strong><span>智能体已结束 · 开发测试运行中</span></div>
-              <time>已运行 3h 12m</time>
-              <div class="run-actions"><button class="btn" type="button">暂停</button><button class="btn danger" type="button">停止</button></div>
+        <div class="pane-content">
+          <div class="run-strip" id="run-strip">
+            <i class="spinner" aria-hidden="true"></i>
+            <div><strong id="run-title">正在评测第 14 轮</strong><span id="run-detail">智能体已结束 · 开发测试运行中</span></div>
+            <time id="run-time">已运行 3h 12m</time>
+          </div>
+          <section class="records-card">
+            <header class="records-head"><strong>实验记录</strong><span>一条记录属于这个实验；标签标明它使用的流程版本</span></header>
+            <div class="records" id="records">
+              <button class="record" type="button" data-file="baseline"><span class="record-main"><b><span class="version-tag">v1</span>基线 · Top-1 54.8%</b><small>开发测试 v3 · 2m 41s</small></span><span class="pill ok">已完成</span><time>14:06</time><span class="record-open">打开报告 <span class="file-kind">MD</span> ↗</span></button>
+              <button class="record" type="button" data-file="r11"><span class="record-main"><b><span class="version-tag">v1</span>第 11 轮 · R</b><small>Top-1 63.2% · 没有超过当前最佳</small></span><span class="pill bad">已淘汰</span><time>14:22</time><span class="record-open">查看评审 <span class="file-kind">MD</span> ↗</span></button>
+              <button class="record" type="button" data-file="r12"><span class="record-main"><b><span class="version-tag">v1</span>第 12 轮 · T</b><small>Top-1 66.0% · Fisher + ridge</small></span><span class="pill ok">已晋级</span><time>14:31</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
+              <button class="record" type="button" data-file="r13"><span class="record-main"><b><span class="version-tag">v1</span>第 13 轮 · U</b><small>Top-1 65.4% · 正则项降低后泛化下降</small></span><span class="pill bad">已淘汰</span><time>14:38</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
+              <button class="record" type="button" data-file="r14"><span class="record-main"><b><span class="version-tag">v1</span>第 14 轮 · V</b><small>智能体已结束 · 正在运行开发测试</small></span><span class="pill run">评测中</span><time>14:42</time><span class="record-open">查看实时页 <span class="file-kind">HTML</span> ↗</span></button>
             </div>
-            <section class="records-card">
-              <header class="records-head"><strong>实验记录</strong><span>平台只显示流程写入的入口</span></header>
-              <div class="records" id="records">
-                <button class="record" type="button" data-file="baseline"><span class="record-main"><b>基线 · Top-1 54.8%</b><small>开发测试 v3 · 2m 41s</small></span><span class="pill ok">已完成</span><time>14:06</time><span class="record-open">打开报告 <span class="file-kind">MD</span> ↗</span></button>
-                <button class="record" type="button" data-file="r11"><span class="record-main"><b>第 11 轮 · R</b><small>Top-1 63.2% · 没有超过当前最佳</small></span><span class="pill bad">已淘汰</span><time>14:22</time><span class="record-open">查看评审 <span class="file-kind">MD</span> ↗</span></button>
-                <button class="record" type="button" data-file="r12"><span class="record-main"><b>第 12 轮 · T</b><small>Top-1 66.0% · Fisher + ridge</small></span><span class="pill ok">已晋级</span><time>14:31</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-                <button class="record" type="button" data-file="r13"><span class="record-main"><b>第 13 轮 · U</b><small>Top-1 65.4% · 正则项降低后泛化下降</small></span><span class="pill bad">已淘汰</span><time>14:38</time><span class="record-open">打开实验页 <span class="file-kind">HTML</span> ↗</span></button>
-                <button class="record" type="button" data-file="r14"><span class="record-main"><b>第 14 轮 · V</b><small>智能体已结束 · 正在运行开发测试</small></span><span class="pill run">评测中</span><time>14:42</time><span class="record-open">查看实时页 <span class="file-kind">HTML</span> ↗</span></button>
+            <div class="version-boundary" id="version-boundary" hidden></div>
+            <section class="directory" aria-label="实验目录">
+              <button class="dir-head" id="dir-toggle" type="button" aria-expanded="false" aria-controls="dir-body"><span class="twisty" id="dir-twisty">▸</span><strong>目录</strong><span class="dir-summary">imagenet-policy · 4 项 · 整个实验共用一个工作目录</span></button>
+              <div class="dir-body" id="dir-body" hidden>
+                <ul class="tree" id="workspace-tree">
+                  <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-reports"><span class="tree-twisty">▸</span><span>reports</span></button><ul id="tree-reports" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="baseline">baseline.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r11">round-11-review.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r12">round-12.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r13">round-13.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r14">round-14.html</button><span class="tree-size">7.1 KB</span></li></ul></li>
+                  <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-src"><span class="tree-twisty">▸</span><span>src</span></button><ul id="tree-src" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="features">features.py</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train">train.py</button><span class="tree-size">3.4 KB</span></li></ul></li>
+                  <li class="tree-row"><button class="tree-file" type="button" data-file="readme">README.md</button><span class="tree-size">1.2 KB</span></li>
+                  <li class="tree-row"><button class="tree-file" type="button" data-file="flow-current">experiment-flow.ts</button><span class="tree-size">1.8 KB</span></li>
+                </ul>
               </div>
-              <section class="directory" aria-label="实验目录">
-                <button class="dir-head" id="dir-toggle" type="button" aria-expanded="false" aria-controls="dir-body"><span class="twisty" id="dir-twisty">▸</span><strong>目录</strong><span class="dir-summary">imagenet-policy · 4 项 · 报告、源码和流程文件</span></button>
-                <div class="dir-body" id="dir-body" hidden>
-                  <ul class="tree" id="workspace-tree">
-                    <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-reports"><span class="tree-twisty">▸</span><span>reports</span></button><ul id="tree-reports" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="baseline">baseline.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r11">round-11-review.md</button><span class="tree-size">2.6 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r12">round-12.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r13">round-13.html</button><span class="tree-size">7.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="r14">round-14.html</button><span class="tree-size">7.1 KB</span></li></ul></li>
-                    <li><button class="tree-dir" type="button" aria-expanded="false" aria-controls="tree-src"><span class="tree-twisty">▸</span><span>src</span></button><ul id="tree-src" hidden><li class="tree-row"><button class="tree-file" type="button" data-file="features">features.py</button><span class="tree-size">2.1 KB</span></li><li class="tree-row"><button class="tree-file" type="button" data-file="train">train.py</button><span class="tree-size">3.4 KB</span></li></ul></li>
-                    <li class="tree-row"><button class="tree-file" type="button" data-file="readme">README.md</button><span class="tree-size">1.2 KB</span></li>
-                    <li class="tree-row"><button class="tree-file" type="button" data-file="flow-v1">experiment-flow.v1.ts</button><span class="tree-size">1.8 KB</span></li>
-                  </ul>
-                </div>
-              </section>
             </section>
-          </section>
-
-          <section class="view-panel" id="draft-view" role="tabpanel">
-            <div class="draft-banner" id="draft-banner"><i>!</i><div><strong id="draft-banner-title">v2 还没有冻结</strong><span id="draft-banner-text">右侧是对话形成的草案；正在运行的 v1、评测和已有记录都不会改变。</span></div></div>
-            <section class="draft-card">
-              <header><strong>相对 v1 的改动</strong><span>只列流程参数和平台入口</span></header>
-              <div class="params" id="draft-params"></div>
-            </section>
-            <section class="code-card">
-              <div class="code-head"><b id="draft-file-name">experiment-flow.v2.ts</b><span>由 AI 起草，可继续在对话里修改</span></div>
-              <pre class="flow-code" id="draft-code"></pre>
-            </section>
-            <div class="draft-actions"><span class="status" id="draft-action-note">冻结后建立新实验，不续写 v1 的记录。</span><button class="btn" id="discard-draft" type="button">放弃草案</button><button class="btn primary" id="freeze-draft" type="button">冻结 v2 并建立新实验</button></div>
           </section>
         </div>
 
@@ -156,9 +118,7 @@
 
   <script>
     const split=document.getElementById('split'),messages=document.getElementById('messages'),input=document.getElementById('message-input');
-    const runFlow={parallel:false,askAfterThree:false,reportFormat:'html'};
-    let draftFlow={parallel:true,askAfterThree:true,reportFormat:'html'};
-    let activeTab='draft',focused=false,draftFrozen=false,viewerFace='rendered',openedFile=null;
+    let running=true,round=14,version=1,effectiveFromRound=null,currentFlow={parallel:false,askAfterThree:false,reportFormat:'html'},focused=false,viewerFace='rendered',openedFile=null;
 
     function flowSource(flow){
       const candidates=flow.parallel?[
@@ -196,40 +156,25 @@
       ].join('\n');
     }
 
-    function sameFlow(a,b){return a.parallel===b.parallel&&a.askAfterThree===b.askAfterThree&&a.reportFormat===b.reportFormat}
-    function renderDraft(){
-      document.getElementById('draft-code').textContent=flowSource(draftFlow);
-      const row=(label,before,after,changed)=>`<div class="param"><span class="param-label">${label}</span><span class="param-value">${changed?`<del>${before}</del><b>${after}</b>`:`<span class="same">${after}</span>`}</span></div>`;
-      document.getElementById('draft-params').innerHTML=[
-        row('每轮候选',runFlow.parallel?'并行 2 个':'1 个',draftFlow.parallel?'并行 2 个':'1 个',runFlow.parallel!==draftFlow.parallel),
-        row('无提升停点',runFlow.askAfterThree?'3 轮后询问':'不询问',draftFlow.askAfterThree?'3 轮后询问':'不询问',runFlow.askAfterThree!==draftFlow.askAfterThree),
-        row('报告格式',runFlow.reportFormat.toUpperCase(),draftFlow.reportFormat.toUpperCase(),runFlow.reportFormat!==draftFlow.reportFormat)
-      ].join('');
-      const changed=!sameFlow(runFlow,draftFlow),freeze=document.getElementById('freeze-draft'),banner=document.getElementById('draft-banner');
-      document.getElementById('draft-file-name').textContent='experiment-flow.v2.'+(draftFlow.reportFormat==='md'?'md':'ts');
-      if(draftFrozen&&changed){banner.classList.add('done');document.getElementById('draft-banner-title').textContent='v2 已冻结';document.getElementById('draft-banner-text').textContent='下一步是用 v2 建立新实验；运行中的 v1 仍保持原样。';freeze.textContent='建立新实验';freeze.disabled=false}
-      else if(!changed){banner.classList.remove('done');document.getElementById('draft-banner-title').textContent='当前与 v1 相同';document.getElementById('draft-banner-text').textContent='修改左侧对话里的要求后，这里会出现新的差异。';freeze.textContent='没有可冻结的改动';freeze.disabled=true}
-      else{banner.classList.remove('done');document.getElementById('draft-banner-title').textContent='v2 还没有冻结';document.getElementById('draft-banner-text').textContent='右侧是对话形成的草案；正在运行的 v1、评测和已有记录都不会改变。';freeze.textContent='冻结 v2 并建立新实验';freeze.disabled=false}
-      document.getElementById('draft-action-note').textContent=draftFrozen?'v2 已冻结，下一步建立新实验。':changed?'冻结后建立新实验，不续写 v1 的记录。':'先说明要改哪一项。';
+    function updateState(){
+      const chatState=document.getElementById('chat-state'),expStatus=document.getElementById('exp-status'),toggle=document.getElementById('run-toggle'),strip=document.getElementById('run-strip');
+      chatState.className='pill '+(running?'run':'stopped');chatState.textContent=running?'运行中':'已停止';
+      expStatus.className='pill '+(running?'run':'stopped');expStatus.textContent=running?'运行中':'已停止';
+      document.getElementById('chat-context').textContent='流程 v'+version+' · '+(running?'实验运行中':'可以调整流程');
+      document.getElementById('exp-meta').textContent='流程 v'+version+' · 第 '+round+' 轮';
+      toggle.textContent=running?'停止并调整':'继续实验';
+      strip.classList.toggle('stopped',!running);
+      document.getElementById('run-title').textContent=running?(round===14?'正在评测第 14 轮':'正在生成第 '+round+' 轮'):'实验已停止';
+      document.getElementById('run-detail').textContent=running?(round===14?'智能体已结束 · 开发测试运行中':'流程 v'+version+' · 正在生成候选'):'可以继续实验，或在左侧让 AI 调整下一轮的流程';
+      document.getElementById('run-time').textContent=running?'已运行 3h 12m':'状态与记录已保留';
+      input.disabled=running;document.getElementById('send-button').disabled=running;document.getElementById('quick').hidden=running;
+      input.placeholder=running?'实验运行中，停止后才能修改流程':'告诉 AI 怎么改流程；也可以只问结果';
+      document.getElementById('composer-hint').textContent=running?'实验运行时只查看结果；停止后可以让 AI 修改流程，继续实验后从下一轮生效。':'修改只写进当前实验的下一版流程；已有记录和目录不会重建。';
+      const boundary=document.getElementById('version-boundary');
+      boundary.hidden=effectiveFromRound===null;boundary.textContent=effectiveFromRound===null?'':'流程 v'+version+' 从第 '+effectiveFromRound+' 轮开始生效';
     }
-
-    function updateHeader(){
-      const status=document.getElementById('exp-status'),meta=document.getElementById('exp-meta');
-      status.className='pill '+(activeTab==='run'?'run':'draft');
-      status.textContent=activeTab==='run'?'运行中':draftFrozen?'v2 已冻结':'v2 草案';
-      meta.textContent=activeTab==='run'?'流程 v1 · imagenet-policy':draftFrozen?'基于 v1 · 等待建立新实验':'草案基于 v1 · 尚未影响运行中的实验';
-    }
-    function selectTab(tab){
-      activeTab=tab;
-      document.getElementById('tab-run').setAttribute('aria-selected',String(tab==='run'));
-      document.getElementById('tab-draft').setAttribute('aria-selected',String(tab==='draft'));
-      document.getElementById('run-view').hidden=tab!=='run';
-      document.getElementById('draft-view').hidden=tab!=='draft';
-      if(tab==='draft')renderDraft();
-      updateHeader();
-    }
-    document.getElementById('tab-run').onclick=()=>{selectTab('run');closeViewer();setMobileView('experiment')};
-    document.getElementById('tab-draft').onclick=()=>{selectTab('draft');closeViewer();setMobileView('experiment')};
+    function setRunning(next){running=next;if(next&&round===14)round=15;if(next&&effectiveFromRound!==null)round=Math.max(round,effectiveFromRound);updateState();if(next)setMobileView('experiment');else{setMobileView('chat');input.focus()}}
+    document.getElementById('run-toggle').onclick=()=>{setRunning(!running);showToast(running?'实验已继续，原有记录保留。':'实验已停止，可以让 AI 调整流程。')};
 
     function appendMessage(role,text,tag=''){
       const article=document.createElement('article');article.className='msg '+role;
@@ -241,31 +186,24 @@
     }
     function applyChange(text){
       const changes=[],lower=text.toLowerCase();
-      if(lower.includes('markdown')||new RegExp('(^|[^a-z])md([^a-z]|$)').test(lower)){if(draftFlow.reportFormat!=='md'){draftFlow.reportFormat='md';changes.push('报告改用 Markdown')}}
-      else if(lower.includes('html')){if(draftFlow.reportFormat!=='html'){draftFlow.reportFormat='html';changes.push('报告改用 HTML')}}
-      if(['取消并行','只跑一个','不要并行'].some(part=>text.includes(part))){if(draftFlow.parallel){draftFlow.parallel=false;changes.push('每轮只跑 1 个候选')}}
-      else if(['并行两个','并行 2','并行跑两个','跑两个候选'].some(part=>text.includes(part))){if(!draftFlow.parallel){draftFlow.parallel=true;changes.push('每轮并行 2 个候选')}}
-      if(['不用问','不要问','取消询问','不询问'].some(part=>text.includes(part))){if(draftFlow.askAfterThree){draftFlow.askAfterThree=false;changes.push('无提升时不询问')}}
-      else if((text.includes('没有提升')||text.includes('无提升'))&&(text.includes('3 轮')||text.includes('3轮')||text.includes('三轮'))){if(!draftFlow.askAfterThree){draftFlow.askAfterThree=true;changes.push('连续 3 轮没有提升时询问用户')}}
+      if(lower.includes('markdown')||new RegExp('(^|[^a-z])md([^a-z]|$)').test(lower)){if(currentFlow.reportFormat!=='md'){currentFlow.reportFormat='md';changes.push('报告改用 Markdown')}}
+      else if(lower.includes('html')){if(currentFlow.reportFormat!=='html'){currentFlow.reportFormat='html';changes.push('报告改用 HTML')}}
+      if(['取消并行','只跑一个','不要并行'].some(part=>text.includes(part))){if(currentFlow.parallel){currentFlow.parallel=false;changes.push('每轮只跑 1 个候选')}}
+      else if(['并行两个','并行 2','并行跑两个','跑两个候选'].some(part=>text.includes(part))){if(!currentFlow.parallel){currentFlow.parallel=true;changes.push('每轮并行 2 个候选')}}
+      if(['不用问','不要问','取消询问','不询问'].some(part=>text.includes(part))){if(currentFlow.askAfterThree){currentFlow.askAfterThree=false;changes.push('无提升时不询问')}}
+      else if((text.includes('没有提升')||text.includes('无提升'))&&(text.includes('3 轮')||text.includes('3轮')||text.includes('三轮'))){if(!currentFlow.askAfterThree){currentFlow.askAfterThree=true;changes.push('连续 3 轮没有提升时询问用户')}}
       return changes;
     }
     function sendMessage(text){
-      const value=text.trim();if(!value)return;
-      appendMessage('user',value);input.value='';
+      if(running)return;const value=text.trim();if(!value)return;appendMessage('user',value);input.value='';
       const explicitChange=['改成','改用','取消','不要','并行两个','并行 2','不用问'].some(part=>value.includes(part));
       const asksOnly=!explicitChange&&(value.startsWith('只是问')||value.startsWith('问一下')||value.startsWith('为什么')||value.startsWith('是否')||value.startsWith('是不是')||value.includes('?')||value.includes('？'));
-      if(asksOnly){
-        if(value.includes('12'))appendMessage('assistant','第 12 轮使用 Fisher + ridge，Top-1 为 66.0%，比第 11 轮高 2.8 点。这个回答只写进对话，右侧草案没有变化。','只回答 · 未修改草案');
-        else appendMessage('assistant','这次只是解释当前实验，不会触发流程修改。需要调整时，请明确说要改哪一项。','只回答 · 未修改草案');
-        return;
-      }
-      const changes=applyChange(value);
-      if(changes.length===0){appendMessage('assistant','我还不能把它当成明确修改，所以没有动右侧草案。你可以说“报告改成 Markdown”或“取消并行候选”。','未修改草案');return}
-      draftFrozen=false;renderDraft();selectTab('draft');setMobileView('experiment');
-      appendMessage('assistant','已更新右侧 v2 草案：'+changes.join('、')+'。运行中的 v1 和已有记录保持不变。','流程草案 v2 已更新 · 未生效');
+      if(asksOnly){if(value.includes('12'))appendMessage('assistant','第 12 轮使用 Fisher + ridge，Top-1 为 66.0%，比第 11 轮高 2.8 点。这次只回答，不改变流程版本。','只回答 · 未修改流程');else appendMessage('assistant','这次只是解释当前实验，不会改变流程版本。','只回答 · 未修改流程');return}
+      const changes=applyChange(value);if(changes.length===0){appendMessage('assistant','我还不能把它当成明确修改。你可以说“报告改成 Markdown”或“每轮并行两个候选”。','未修改流程');return}
+      const previousVersion=version;version+=1;effectiveFromRound=round+1;updateState();appendMessage('assistant','已把当前实验的流程更新为 v'+version+'：'+changes.join('、')+'。从继续后的下一轮生效；v'+previousVersion+' 的记录和目录保持不变。','当前实验流程已更新');
     }
     document.getElementById('composer').onsubmit=event=>{event.preventDefault();sendMessage(input.value)};
-    document.querySelectorAll('[data-quick]').forEach(button=>button.onclick=()=>{const value={question:'只是问：第 12 轮为什么更好？',md:'报告改成 Markdown','parallel-off':'取消并行候选','ask-off':'无提升时不用问我'}[button.dataset.quick];sendMessage(value)});
+    document.querySelectorAll('[data-quick]').forEach(button=>button.onclick=()=>sendMessage({question:'只是问：第 12 轮为什么更好？',md:'报告改成 Markdown',parallel:'每轮并行两个候选',ask:'连续 3 轮无提升就问我'}[button.dataset.quick]));
 
     document.getElementById('dir-toggle').onclick=event=>{const open=event.currentTarget.getAttribute('aria-expanded')==='true',body=document.getElementById('dir-body');event.currentTarget.setAttribute('aria-expanded',String(!open));document.getElementById('dir-twisty').textContent=open?'▸':'▾';body.hidden=open};
     document.getElementById('workspace-tree').onclick=event=>{const dir=event.target.closest('.tree-dir');if(dir){const open=dir.getAttribute('aria-expanded')==='true',list=document.getElementById(dir.getAttribute('aria-controls'));dir.setAttribute('aria-expanded',String(!open));dir.querySelector('.tree-twisty').textContent=open?'▸':'▾';list.hidden=open;return}const file=event.target.closest('[data-file]');if(file)openFile(file.dataset.file)};
@@ -275,25 +213,20 @@
     const rawMarkdown=(title,summary,rows,note)=>`# ${title}\n\n${summary}\n\n${rows.map(([key,value])=>`- ${key}: ${value}`).join('\n')}\n\n${note}`;
     const htmlReport=(title,subtitle,score,note)=>`<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f7f8fa;color:#26303c;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}main{max-width:760px;margin:0 auto;padding:36px 42px 64px}small{font-weight:700;color:#2864c7;letter-spacing:.05em}h1{margin:8px 0 4px;font-size:29px;letter-spacing:-.03em}p{color:#657082}.score{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:24px 0}.score div{padding:14px;border:1px solid #dce1e8;border-radius:9px;background:#fff}.score b{display:block;font-size:22px}.score span{font-size:11px;color:#778393}.note{padding:12px 14px;border-left:3px solid #2864c7;background:#edf4ff;color:#405674}</style><main><small>ROUND REPORT · 流程生成</small><h1>${title}</h1><p>${subtitle}</p><div class="score"><div><b>${score}</b><span>Top-1</span></div><div><b>dev-v3</b><span>评测集</span></div><div><b>通过</b><span>门禁</span></div></div><div class="note">${note}</div></main>`;
     const reportFiles={
-      baseline:{name:'baseline.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3']],'基线文件由流程写成 Markdown，平台只负责打开。'),rendered:markdownReport('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3']],'基线文件由流程写成 Markdown，平台只负责打开。')},
-      r11:{name:'round-11-review.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['结论','淘汰']],'评审内容由实验流程生成。'),rendered:markdownReport('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['结论','淘汰']],'评审内容由实验流程生成。')},
+      baseline:{name:'baseline.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3'],['流程版本','v1']],'基线文件由流程写成 Markdown，平台只负责打开。'),rendered:markdownReport('基线评测','第一次评测不使用智能体，结果作为流程起点。',[['Top-1','54.8%'],['耗时','2m 41s'],['开发测试','imagenet-dev-v3'],['流程版本','v1']],'基线文件由流程写成 Markdown，平台只负责打开。')},
+      r11:{name:'round-11-review.md',dir:'reports',size:'2.6 KB',kind:'markdown',raw:rawMarkdown('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['流程版本','v1']],'评审内容由实验流程生成。'),rendered:markdownReport('第 11 轮 · R 评审','候选没有超过当前最佳。',[['Top-1','63.2%'],['当前最佳','66.0%'],['流程版本','v1']],'评审内容由实验流程生成。')},
       r12:{name:'round-12.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><small>ROUND REPORT · 流程生成</small><h1>第 12 轮 · T</h1><p>Fisher + ridge</p><div class="score">66.0%</div><div class="note">在本轮超过当前最佳，流程把该记录标记为已晋级。</div></main>',rendered:htmlReport('第 12 轮 · T','Fisher + ridge','66.0%','在本轮超过当前最佳，流程把该记录标记为已晋级。')},
       r13:{name:'round-13.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><h1>第 13 轮 · U</h1><p>Top-1 65.4%</p><div>没有超过当前最佳</div></main>',rendered:htmlReport('第 13 轮 · U','正则项降低后泛化下降','65.4%','没有超过当前最佳，流程把该记录标记为已淘汰。')},
       r14:{name:'round-14.html',dir:'reports',size:'7.1 KB',kind:'html',raw:'<main><h1>第 14 轮 · V</h1><p>评测运行中</p></main>',rendered:htmlReport('第 14 轮 · V','智能体已结束，平台评测正在运行','—','流程会在评测结束后写入最终结果。')},
-      readme:{name:'README.md',dir:'',size:'1.2 KB',kind:'markdown',raw:rawMarkdown('ImageNet policy 实验目录','这个目录保存实验流程、候选代码和每一轮评测结果。',[['流程文件','experiment-flow.v1.ts'],['报告目录','reports/'],['代码目录','src/']],'目录里有什么、文件如何组织，由实验流程决定。'),rendered:markdownReport('ImageNet policy 实验目录','这个目录保存实验流程、候选代码和每一轮评测结果。',[['流程文件','experiment-flow.v1.ts'],['报告目录','reports/'],['代码目录','src/']],'目录里有什么、文件如何组织，由实验流程决定。')},
+      readme:{name:'README.md',dir:'',size:'1.2 KB',kind:'markdown',raw:rawMarkdown('ImageNet policy 实验目录','这个目录属于整个实验，流程版本变化时不会重建。',[['当前流程','experiment-flow.ts'],['报告目录','reports/'],['代码目录','src/']],'旧记录保留各自使用的流程版本。'),rendered:markdownReport('ImageNet policy 实验目录','这个目录属于整个实验，流程版本变化时不会重建。',[['当前流程','experiment-flow.ts'],['报告目录','reports/'],['代码目录','src/']],'旧记录保留各自使用的流程版本。')},
       features:{name:'features.py',dir:'src',size:'2.1 KB',kind:'source',raw:['import numpy as np','from sklearn.preprocessing import StandardScaler','','def extract_blocks(images, size=4):','    batch, height, width, channels = images.shape','    patches = images.reshape(batch, int(height / size), size, int(width / size), size, channels)','    features = patches.mean(axis=(2, 4)).reshape(batch, -1)','    return StandardScaler().fit_transform(features)'].join('\n')},
-      train:{name:'train.py',dir:'src',size:'3.4 KB',kind:'source',raw:['from features import extract_blocks','from sklearn.linear_model import RidgeClassifier','','def train(images, labels, alpha=1e-3):','    features = extract_blocks(images)','    model = RidgeClassifier(alpha=alpha)','    return model.fit(features, labels)'].join('\n')},
-      'flow-v1':{name:'experiment-flow.v1.ts',dir:'',size:'1.8 KB',kind:'source',raw:flowSource(runFlow)},
-      'flow-v2':{name:'experiment-flow.v2.ts',dir:'',size:'1.8 KB',kind:'source',raw:flowSource(draftFlow)}
+      train:{name:'train.py',dir:'src',size:'3.4 KB',kind:'source',raw:['from features import extract_blocks','from sklearn.linear_model import RidgeClassifier','','def train(images, labels, alpha=1e-3):','    features = extract_blocks(images)','    model = RidgeClassifier(alpha=alpha)','    return model.fit(features, labels)'].join('\n')}
     };
-
-    function openFile(key){const file=reportFiles[key];if(!file)return;openedFile=file;viewerFace=file.kind==='source'?'raw':'rendered';document.getElementById('viewer-title').textContent=file.name;document.getElementById('viewer-dir').textContent=file.dir;document.getElementById('viewer-size').textContent=file.size;document.getElementById('viewer-faces').style.visibility=file.kind==='source'?'hidden':'visible';document.getElementById('viewer').classList.add('show');renderFile();setMobileView('experiment')}
+    function currentFlowFile(){return{name:'experiment-flow.ts',dir:'流程 v'+version,size:'1.8 KB',kind:'source',raw:flowSource(currentFlow)}}
+    function openFile(key){const file=key==='flow-current'?currentFlowFile():reportFiles[key];if(!file)return;openedFile=file;viewerFace=file.kind==='source'?'raw':'rendered';document.getElementById('viewer-title').textContent=file.name;document.getElementById('viewer-dir').textContent=file.dir;document.getElementById('viewer-size').textContent=file.size;document.getElementById('viewer-faces').style.visibility=file.kind==='source'?'hidden':'visible';document.getElementById('viewer').classList.add('show');renderFile();setMobileView('experiment')}
     function renderFile(){if(!openedFile)return;const body=document.getElementById('viewer-body'),rendered=document.getElementById('viewer-rendered'),raw=document.getElementById('viewer-raw');rendered.classList.toggle('active',viewerFace==='rendered');raw.classList.toggle('active',viewerFace==='raw');rendered.setAttribute('aria-pressed',String(viewerFace==='rendered'));raw.setAttribute('aria-pressed',String(viewerFace==='raw'));if(viewerFace==='raw'||openedFile.kind==='source'){body.innerHTML='<pre class="'+(openedFile.kind==='source'?'file-code':'file-raw')+'"></pre>';body.querySelector('pre').textContent=openedFile.raw;return}if(openedFile.kind==='html'){body.innerHTML='<iframe class="html-report" sandbox></iframe>';body.querySelector('iframe').srcdoc=openedFile.rendered;return}body.innerHTML=openedFile.rendered}
     function closeViewer(){document.getElementById('viewer').classList.remove('show');openedFile=null}
     document.getElementById('viewer-close').onclick=closeViewer;document.getElementById('viewer-rendered').onclick=()=>{viewerFace='rendered';renderFile()};document.getElementById('viewer-raw').onclick=()=>{viewerFace='raw';renderFile()};
-
-    document.getElementById('discard-draft').onclick=()=>{draftFlow={...runFlow};draftFrozen=false;renderDraft();selectTab('run');showToast('已放弃 v2 草案，运行中的 v1 没有变化。')};
-    document.getElementById('freeze-draft').onclick=()=>{if(sameFlow(runFlow,draftFlow))return;if(!draftFrozen){draftFrozen=true;renderDraft();updateHeader();showToast('v2 已冻结。下一步建立新实验，v1 保持不变。');return}showToast('已用 v2 建立新实验；v1 的记录保持不变。')};
 
     function setFocused(value){focused=value;split.classList.toggle('focus-experiment',focused);document.getElementById('focus-toggle').textContent=focused?'返回对话':'独立打开';if(focused)setMobileView('experiment')}
     document.getElementById('focus-toggle').onclick=()=>setFocused(!focused);
@@ -304,10 +237,9 @@
     document.getElementById('splitter').addEventListener('pointerdown',event=>{if(focused)return;dragging=true;event.currentTarget.setPointerCapture(event.pointerId);document.body.style.userSelect='none'});
     document.getElementById('splitter').addEventListener('pointermove',event=>{if(!dragging)return;const rect=split.getBoundingClientRect(),ratio=(event.clientX-rect.left)*100*Math.pow(rect.width,-1),pct=Math.max(30,Math.min(58,ratio));split.style.setProperty('--chat-size',pct+'%')});
     document.getElementById('splitter').addEventListener('pointerup',event=>{dragging=false;document.body.style.userSelect='';event.currentTarget.releasePointerCapture(event.pointerId)});
-
     let toastTimer;function showToast(text){const node=document.getElementById('toast');node.textContent=text;node.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.classList.remove('show'),3200)}
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&openedFile)closeViewer()});
-    renderDraft();updateHeader();messages.scrollTop=messages.scrollHeight;
+    updateState();messages.scrollTop=messages.scrollHeight;
   </script>
 </body>
 </html>
