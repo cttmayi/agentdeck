@@ -467,6 +467,7 @@ export interface Store {
         | 'pinnedAt'
         | 'turnCount'
         | 'externalPaths'
+        | 'collaboration'
       >
     >,
   ): Promise<Conversation | null>

@@ -84,14 +84,14 @@ describe('★ 接入点兜底：与上面的判据同一份口径', () => {
     assert.deepEqual(agentEntries(agent({ owner: 'platform', entries: [] })), [])
   })
 
-  test('老响应：普通智能体三项全开，平台成员保守给空', () => {
-    assert.deepEqual(agentEntries(agent({})), ['chat', 'task', 'workflow'])
+  test('老响应：普通智能体四项全开，平台成员保守给空', () => {
+    assert.deepEqual(agentEntries(agent({})), ['chat', 'task', 'workflow', 'team-member'])
     assert.deepEqual(agentEntries(agent({ builtin: true, builtinKind: 'drafter' })), [])
   })
 
-  test('★ 老响应里的半内置 ⇒ 三项全开（不是空，也不是平台成员）', () => {
+  test('★ 老响应里的半内置 ⇒ 四项全开（不是空，也不是平台成员）', () => {
     const half = agent({ builtin: true })
-    assert.deepEqual(agentEntries(half), ['chat', 'task', 'workflow'])
+    assert.deepEqual(agentEntries(half), ['chat', 'task', 'workflow', 'team-member'])
     assert.equal(hasEntry(half, 'task'), true)
   })
 
@@ -107,6 +107,8 @@ describe('★ 接入点兜底：与上面的判据同一份口径', () => {
     assert.deepEqual(toggleEntryGroup(['task'], 'chatTask', true), ['task'], '只开任务的老记录不被悄悄扩权')
     assert.equal(hasEntryGroup(['task'], 'chatTask'), true)
     assert.equal(hasEntryGroup(['workflow'], 'chatTask'), false)
+    assert.deepEqual(toggleEntryGroup(['chat'], 'teamMember', true), ['chat', 'team-member'])
+    assert.deepEqual(toggleEntryGroup(['chat', 'team-member'], 'teamMember', false), ['chat'])
   })
 })
 

@@ -19,7 +19,7 @@
 | **要做什么**、验收标准、不变量、决策记录 | [`./srs/requirements.md`](./srs/requirements.md) |
 | **现在的代码长什么样**（模块、依赖、接口、数据落点、不变量强制点、代码索引） | [`./design/architecture.md`](./design/architecture.md) |
 | **护栏分几层、每一层谁在检查、规则该落在哪层** | [`./design/guardrails.md`](./design/guardrails.md) |
-| **动态多 Agent 团队在界面上怎样工作**（负责人是角色、智能体的两种协作能力、先提议后确认、待确认范围变更、从已有智能体创建成员） | [`./design/team-collaboration-experience.md`](./design/team-collaboration-experience.md)（首版实现说明；配套原型 `demo/team-collaboration.html`） |
+| **动态多 Agent 团队在界面上怎样工作**（新建协作对话选择 Lead、智能体的协作成员入口、先提议后确认、待确认范围变更、从已有智能体创建成员） | [`./design/team-collaboration-experience.md`](./design/team-collaboration-experience.md)（实现说明；配套原型 `demo/team-collaboration.html`） |
 | **东西存在哪个文件里、哪个文件说了算、能不能直接改**（智能体 / SKILL / 记忆 / 编排的落盘形状） | [`./design/workflow-agents-design.html`](./design/workflow-agents-design.html) | **编排内建智能体的界面草稿（D234 的界面落点，待拍板）** —— 一行方案：在编排详情右栏、代码编辑器下面加一节「本编排的智能体」（列表 + 新建入口），点「编辑」**跳到独立视图**（`#/workflows/agents/<编排id>/<id|new>`，栏头「← 返回编排」，与运行画面同一套机制）；落点对比、三屏 1:1 界面、交互与文案、10 条探针判据、一期不做清单、落地顺序。**设计稿，逐字嵌 `app.css`** | 草稿 |
 | [`./design/storage-layout.md`](./design/storage-layout.md) |
 | **runtime 是怎么抽象出来的**（AgentBackend 公共契约、RuntimeDescriptor 数据表、公共机器、差异点、加 runtime 清单） | [`./runtime/runtime-framework.md`](./runtime/runtime-framework.md) |

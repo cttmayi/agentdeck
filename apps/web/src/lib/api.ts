@@ -634,10 +634,6 @@ export interface Agent {
    *    （写成后者会让所有现存智能体在界面上显示"关着"，而它们的记忆一直在用）。
    */
   memoryEnabled?: boolean
-  /** 可作为团队成员参与协作；老记录缺省按开启处理。 */
-  teamMemberEnabled?: boolean
-  /** 可发起协作并承担 Lead；专业智能体默认关闭。 */
-  teamLeadEnabled?: boolean
   /** ★ 分批第 240 批：详情接口带的**记忆**（列表接口不给正文，只给 `memoryCount`）。 */
   memory?: MemoryEntryView[]
   /** 列表接口给的记忆条数（左栏那行小字）。 */
@@ -1018,6 +1014,7 @@ export interface Conversation {
   workspaceId: string
   agentId: string
   experimentId?: string
+  collaboration?: true
   /**
    * 这个对话**额外带**的 skill（第一句话定下来，之后只读）。
    *

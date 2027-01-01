@@ -134,8 +134,7 @@ export const TeamAvailableAgent = z.object({
   name: z.string(),
   runtimeKey: z.string(),
   runtimeSupported: z.boolean(),
-  teamMemberEnabled: z.boolean(),
-  teamLeadEnabled: z.boolean(),
+  canJoinTeam: z.boolean(),
   workDir: z.string().nullable(),
 })
 export type TeamAvailableAgent = z.infer<typeof TeamAvailableAgent>

@@ -86,8 +86,6 @@ import ListRow from '../components/ListRow.svelte'
     skillIds: string[]
     runtimeKey: string
     entries: string[]
-    teamMemberEnabled: boolean
-    teamLeadEnabled: boolean
   } | null = null
 
   /** `原名（副本）`，撞了就补序号——名字必须唯一（D164 起服务端会拒重名）。 */

@@ -93,24 +93,21 @@ async function createHarness(
     workspaceId: WORKSPACE_ID,
     name: '负责人助手',
     runtimeKey: 'claude',
-    teamLeadEnabled: true,
-    teamMemberEnabled: false,
+    entries: ['chat'],
   })
   const workerAgent = makeAgent({
     id: WORKER_AGENT_ID,
     workspaceId: WORKSPACE_ID,
     name: '执行助手',
     runtimeKey: 'claude',
-    teamLeadEnabled: false,
-    teamMemberEnabled: true,
+    entries: ['chat', 'team-member'],
   })
   const otherAgent = makeAgent({
     id: OTHER_AGENT_ID,
     workspaceId: WORKSPACE_ID,
     name: '其他助手',
     runtimeKey: 'claude',
-    teamLeadEnabled: false,
-    teamMemberEnabled: true,
+    entries: ['chat', 'team-member'],
   })
   await store.insertAgent(leadAgent)
   await store.insertAgent(workerAgent)
@@ -120,6 +117,7 @@ async function createHarness(
     id: LEAD_CONVERSATION_ID,
     workspaceId: WORKSPACE_ID,
     agentId: LEAD_AGENT_ID,
+    collaboration: true,
     workDir: options.leadWorkDir ?? null,
   })
   await store.insertConversation(leadConversation)
@@ -764,7 +762,7 @@ test('只读任务准备为共享检出并启用可执行的只读沙箱', async
   }
 })
 
-test('普通 Lead 运行只向模版传协作角色，不直接拼接提示词', async () => {
+test('协作对话的 Lead 运行获得协作工具，但不会直接拼接提示词', async () => {
   const harness = await createHarness()
   try {
     const run = await harness.store.getRun(LEAD_RUN_ID)
@@ -774,6 +772,37 @@ test('普通 Lead 运行只向模版传协作角色，不直接拼接提示词',
     assert.deepEqual(prepared.team, { role: 'lead' })
     assert.equal(prepared.prompt, null)
     await prepared.cleanup()
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
+test('普通对话即使执行者没有协作限制，也不会获得 Lead 工具', async () => {
+  const harness = await createHarness()
+  try {
+    const ordinaryConversationId = conversationId('ordinary-conversation')
+    const ordinaryRunId = runId('ordinary-run')
+    await harness.store.insertConversation(
+      makeConversation({
+        id: ordinaryConversationId,
+        workspaceId: WORKSPACE_ID,
+        agentId: LEAD_AGENT_ID,
+      }),
+    )
+    await harness.store.insertRun(
+      makeRun({
+        id: ordinaryRunId,
+        workspaceId: WORKSPACE_ID,
+        agentId: LEAD_AGENT_ID,
+        status: 'running',
+        trigger: 'chat',
+        subject: { type: 'conversation', id: ordinaryConversationId },
+        startedAt: 1,
+      }),
+    )
+    const run = await harness.store.getRun(ordinaryRunId)
+    assert.ok(run)
+    assert.equal(await harness.service.prepareRun(run), null)
   } finally {
     await disposeHarness(harness)
   }
@@ -1042,7 +1071,7 @@ test('只读组收到写任务先生成变更，批准后切换新 worktree 与�
   }
 })
 
-test('协作变更拒绝非 Claude 运行时、未开启成员能力的智能体和动态权限调整', async () => {
+test('协作变更拒绝非 Claude 运行时、没有成员入口的智能体和动态权限调整', async () => {
   const harness = await createHarness()
   try {
     const pending = await harness.service.proposeTeam(harness.leadIdentity, proposal())
@@ -1053,14 +1082,14 @@ test('协作变更拒绝非 Claude 运行时、未开启成员能力的智能体
       workspaceId: WORKSPACE_ID,
       name: 'Codex 助手',
       runtimeKey: 'codex',
-      teamMemberEnabled: true,
+      entries: ['chat', 'team-member'],
     })
     const disabledAgent = makeAgent({
       id: 'disabled-agent',
       workspaceId: WORKSPACE_ID,
-      name: '禁用成员',
+      name: '无成员入口',
       runtimeKey: 'claude',
-      teamMemberEnabled: false,
+      entries: ['chat'],
     })
     await harness.store.insertAgent(codexAgent)
     await harness.store.insertAgent(disabledAgent)
@@ -1126,6 +1155,24 @@ test('协作变更拒绝非 Claude 运行时、未开启成员能力的智能体
     )
     const after = await harness.store.getTeamState(pending.id)
     assert.equal(after?.changes?.filter((change) => change.status === 'pending').length ?? 0, 0)
+  } finally {
+    await disposeHarness(harness)
+  }
+})
+
+test('确认方案时再次检查成员入口，提议后被取消入口的智能体不能成为成员', async () => {
+  const harness = await createHarness()
+  try {
+    const pending = await harness.service.proposeTeam(harness.leadIdentity, proposal())
+    await harness.store.insertAgent({ ...harness.workerAgent, entries: ['chat'] })
+    await assert.rejects(
+      () => harness.service.confirmTeam(pending.id),
+      (error: unknown) => {
+        assert.ok(error instanceof TeamServiceError)
+        assert.equal(error.code, 'agent_cannot_be_member')
+        return true
+      },
+    )
   } finally {
     await disposeHarness(harness)
   }

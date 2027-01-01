@@ -261,7 +261,7 @@ export function confirmTeamProposal(
     if (agent.teamMemberEnabled === false) {
       throw new TeamRuleError(
         'agent-cannot-be-member',
-        `智能体「${agent.name}」没有开启“可作为成员参与协作”`,
+        `智能体「${agent.name}」没有「协作成员」入口`,
         { agentId: planned.agentId },
       )
     }
@@ -375,7 +375,7 @@ export function addTeamMember(state: TeamState, input: AddTeamMemberInput): Team
   if (input.agent.teamMemberEnabled === false) {
     throw new TeamRuleError(
       'agent-cannot-be-member',
-      `智能体「${input.agent.name}」没有开启“可作为成员参与协作”`,
+      `智能体「${input.agent.name}」没有「协作成员」入口`,
       { agentId: input.agent.id },
     )
   }

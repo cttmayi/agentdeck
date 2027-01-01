@@ -21,15 +21,15 @@ export function isPlatformMember(agent: Agent): boolean {
 }
 
 /**
- * 使用者能在新建 / 编辑智能体里勾的那三个入口（2026-11，D146）。
+ * 使用者能在新建 / 编辑智能体里勾的那四个入口（2026-11，D146）。
  *
- * ⚠️ 三项**顺序**是服务端规范化的顺序（`parseUserEntries` 也按这个次序落库），
+ * ⚠️ 四项**顺序**是服务端规范化的顺序（`parseUserEntries` 也按这个次序落库），
  *   所以勾选结果显示的次序、请求发出去的次序、数据里存的次序是同一个。
  *
  * ⚠️ 平台动作入口（`action:…`）**不在这里**：那是平台自己发起的流程节点，勾上也没有
  *   任何东西会叫它。服务端见到就拒（不是静默忽略）。
  */
-export const USER_ENTRY_CHOICES = ['chat', 'task', 'workflow'] as const
+export const USER_ENTRY_CHOICES = ['chat', 'task', 'workflow', 'team-member'] as const
 export type UserEntry = (typeof USER_ENTRY_CHOICES)[number]
 
 /**
@@ -39,10 +39,11 @@ export type UserEntry = (typeof USER_ENTRY_CHOICES)[number]
 export const USER_ENTRY_GROUPS = [
   { id: 'chatTask', entries: ['chat', 'task'], labelKey: 'agents.entryChatTask' },
   { id: 'workflow', entries: ['workflow'], labelKey: 'agents.entryWorkflow' },
+  { id: 'teamMember', entries: ['team-member'], labelKey: 'agents.entryTeamMember' },
 ] as const satisfies ReadonlyArray<{
   id: string
   entries: readonly UserEntry[]
-  labelKey: 'agents.entryChatTask' | 'agents.entryWorkflow'
+  labelKey: 'agents.entryChatTask' | 'agents.entryWorkflow' | 'agents.entryTeamMember'
 }>
 
 export type UserEntryGroupId = (typeof USER_ENTRY_GROUPS)[number]['id']
@@ -165,17 +166,17 @@ export function isHalfBuiltinAgent(agent: Agent): boolean {
  *   = 两处各说一半（这个仓库为这类复制栽过好几次）。
  *
  * 所以这里只做**兜底**（服务端没给 `entries` 时，比如老 daemon、或测试夹具）：
- *   · 不是平台成员 ⇒ 三项全开（用户建的智能体本来就能聊天/派活/被编排引用）；
+ *   · 不是平台成员 ⇒ 四项全开（用户建的智能体本来就能聊天/派活/被编排引用/当协作成员）；
  *   · 是平台成员但拿不到 entries ⇒ **空**（保守：宁可这一条选不到，也不要把
  *     平台成员误派成业务执行者）。
  */
 export function agentEntries(agent: Agent): string[] {
   if (Array.isArray(agent.entries)) return agent.entries
   // ⚠️ 兜底口径与 `isPlatformMember` 同一份：半内置（builtin 但岗位残缺）**不是**
-  //    平台成员 ⇒ 三项全开，而不是被当成平台成员变成一个谁也进不去的空配置。
+  //    平台成员 ⇒ 四项全开，而不是被当成平台成员变成一个谁也进不去的空配置。
   return isPlatformMember(agent) ? [] : [...USER_ENTRY_CHOICES]
 }
 
-export function hasEntry(agent: Agent, entry: 'chat' | 'task' | 'workflow'): boolean {
+export function hasEntry(agent: Agent, entry: UserEntry): boolean {
   return agentEntries(agent).includes(entry)
 }

@@ -748,7 +748,7 @@ export const Agent = z.object({
    *   · `action:<id>` —— 某个平台动作会叫它（`skill-draft` / `memory-tidy` /
    *     `agent-draft` / `agent-commit` / `workflow-commit`）
    *
-   * ⚠️ 可选。缺省按 `owner` 推：`user` ⇒ `['chat','task','workflow']`（三项全开）；
+   * ⚠️ 可选。缺省按 `owner` 推：`user` ⇒ `['chat','task','workflow','team-member']`（四项全开）；
    *   `platform` ⇒ 出厂表 `PLATFORM_MEMBER_ENTRIES`（平台成员**默认不给 task/workflow**）。
    */
   entries: z.array(z.string()).optional(),
@@ -824,8 +824,8 @@ export const Agent = z.object({
     .optional(),
 
   /**
-   * 协作能力。两项能力彼此独立：可被借作成员，不等于可以组织其他成员。
-   * 老记录缺省：参与协作开启；组织协作关闭，避免升级后专业智能体突然获得组队权限。
+   * 仅用于旧记录迁移。新记录的协作成员资格在 `entries` 的 `team-member` 入口里；
+   * Lead 是本次协作对话的角色，不再是智能体属性。启动迁移读完旧字段后会将其删除。
    */
   teamMemberEnabled: z.boolean().optional(),
   teamLeadEnabled: z.boolean().optional(),
@@ -834,14 +834,6 @@ export const Agent = z.object({
   updatedAt: EpochMs,
 })
 export type Agent = z.infer<typeof Agent>
-
-export function teamMemberEnabledOf(agent: Pick<Agent, 'teamMemberEnabled'> | null): boolean {
-  return agent?.teamMemberEnabled !== false
-}
-
-export function teamLeadEnabledOf(agent: Pick<Agent, 'teamLeadEnabled'> | null): boolean {
-  return agent?.teamLeadEnabled === true
-}
 
 // ─────────────────────────────────────────────────────────────
 // AgentMemory（分批第 240 批）：一个智能体"攒下来的经验"
@@ -1166,6 +1158,7 @@ export const Conversation = z.object({
    */
   skillIds: z.array(SkillId).default([]),
   experimentId: z.string().min(1).optional(),
+  collaboration: z.literal(true).optional(),
   /** 标题。缺省取第一句话的第一个非空行（可改）。 */
   title: z.string().min(1).max(200),
   /**

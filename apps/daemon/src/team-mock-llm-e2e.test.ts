@@ -217,18 +217,17 @@ async function openTeamHarness(): Promise<TeamHarness> {
     name: 'Mock Lead',
     instructions: '',
     runtimeKey: 'claude',
-    teamLeadEnabled: true,
-    teamMemberEnabled: false,
+    entries: ['chat'],
   })
   const worker = await post('/api/agents', {
     name: 'Mock Worker',
     instructions: '',
     runtimeKey: 'claude',
-    teamLeadEnabled: false,
-    teamMemberEnabled: true,
+    entries: ['team-member'],
   })
   const conversation = await post('/api/conversations', {
     agentId: lead['id'],
+    collaboration: true,
     text: '',
   }) as { conversation: { id: string } }
   const leadAgentId = String(lead['id'])

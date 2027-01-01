@@ -23,6 +23,17 @@ export const chatText = {
    *    删的时候探针也加了判据：三页栏头带里**都不许有 h2**（`skeleton.headsTitleless`）。
    */
   'chat.newConversation': { zh: '新建对话', en: 'New conversation' },
+  'chat.collaboration.new': { zh: '新建协作', en: 'New collaboration' },
+  'chat.collaboration.create': { zh: '创建协作对话', en: 'Create collaboration' },
+  'chat.collaboration.leadLabel': { zh: '本次 Lead', en: 'Collaboration lead' },
+  'chat.collaboration.newHint': {
+    zh: '选择本次协作的 Lead。方案和成员仍由你确认。',
+    en: 'Choose the lead for this collaboration. You still approve the plan and members.',
+  },
+  'chat.collaboration.empty': {
+    zh: '还没有协作方案。在对话中让 Lead 提议成员和工作组，确认后这里会显示进度。',
+    en: 'No collaboration plan yet. Ask the lead in chat to propose members and groups.',
+  },
   'chat.platformManager.entry': { zh: '平台管理者', en: 'Platform manager' },
   'chat.platformManager.target': { zh: '正在设计：{target}', en: 'Designing: {target}' },
   'chat.platformManager.targetUnset': { zh: '正在设计：任意对象', en: 'Designing: anything' },
@@ -74,8 +85,6 @@ export const chatText = {
   'chat.railTitle': { zh: '右侧内容', en: 'Side panel' },
 
   'chat.agentLabel': { zh: '执行者', en: 'Executor' },
-  'chat.agentTeamLeadHint': { zh: '可组织协作', en: 'Can organize collaboration' },
-  'chat.agentTeamMemberHint': { zh: '可作为协作成员', en: 'Available as a team member' },
   /* ★ D428：删掉"上文的延续是那个 CLI 的会话，换人接不上"——那是解释，留着的是结论。 */
   'chat.agentHint': {
     zh: '中途不能换执行者——要换请新建对话。',

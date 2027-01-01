@@ -50,7 +50,9 @@ import { PLATFORM_ACTION_IDS, actionEntriesFor } from './platform-actions.ts'
  * （`skill-draft` / `memory-tidy` / `agent-draft`）；纯"采纳"动作没有自己的 run，
  * 用路由名（`agent-commit` / `workflow-commit`）。
  */
-export type MemberEntry = 'chat' | 'task' | 'workflow' | `action:${string}`
+export type MemberEntry = 'chat' | 'task' | 'workflow' | 'team-member' | `action:${string}`
+
+export const TEAM_MEMBER_ENTRY = 'team-member' as const
 
 /**
  * 与动作注册表一一对应的 action id（封闭值域）。
@@ -62,11 +64,11 @@ export type MemberEntry = 'chat' | 'task' | 'workflow' | `action:${string}`
 export const MEMBER_ACTION_IDS: readonly string[] = PLATFORM_ACTION_IDS
 export type MemberActionId = (typeof PLATFORM_ACTION_IDS)[number]
 
-/** 三个"非动作"接入点。 */
-export const MEMBER_PLAIN_ENTRIES = ['chat', 'task', 'workflow'] as const
+/** 四个"非动作"接入点。 */
+export const MEMBER_PLAIN_ENTRIES = ['chat', 'task', 'workflow', TEAM_MEMBER_ENTRY] as const
 
-/** 普通智能体（`owner = 'user'`）的默认接入点：三项全开。 */
-export const USER_ENTRIES: readonly MemberEntry[] = ['chat', 'task', 'workflow']
+/** 普通智能体（`owner = 'user'`）的默认接入点：四项全开。 */
+export const USER_ENTRIES: readonly MemberEntry[] = ['chat', 'task', 'workflow', TEAM_MEMBER_ENTRY]
 
 /** 一条 `entries` 值是否合法（`owner` 那边的值域由类型管，这里只管运行时收进来的东西）。 */
 export function isMemberEntry(value: unknown): value is MemberEntry {
@@ -77,7 +79,7 @@ export function isMemberEntry(value: unknown): value is MemberEntry {
 }
 
 /* ══════════════════════════════════════════════════════════════════
- * 界面可配的那三个接入点（用户自己造的智能体只在这三项里挑）
+ * 界面可配的那四个接入点（用户自己造的智能体只在这四项里挑）
  * ══════════════════════════════════════════════════════════════════ */
 
 /**
@@ -94,9 +96,9 @@ export const USER_ENTRY_CHOICES = MEMBER_PLAIN_ENTRIES
  * 校验并规范化请求里的 `entries`（`POST /api/agents` 与 `PATCH` 共用这一处）。
  *
  * 三条口径：
- *   · **不给（`undefined` / `null`）= 三项全开**——与 `entriesOf()` 对用户记录的回退一致，
+ *   · **不给（`undefined` / `null`）= 四项全开**——与 `entriesOf()` 对用户记录的回退一致，
  *     所以"老客户端不带这个字段"和"新的默认值"是同一个结果，不会因为上线换行为；
- *   · **顺序与去重都规范化**（按 `chat, task, workflow` 的次序、去掉重复）——同一份配置
+ *   · **顺序与去重都规范化**（按 `chat, task, workflow, team-member` 的次序、去掉重复）——同一份配置
  *     不该因为勾选先后在数据里长得不一样；
  *   · **一个都不勾 = 400**：那样造出来的智能体在**每一个**入口里都叫不出来，等于一条
  *     谁也摸不着的记录。宁可在这里拒绝，也不要让人过几天发现"我建的智能体去哪了"。
@@ -176,10 +178,10 @@ export const PLATFORM_MEMBER_PLAIN_ENTRIES: Record<BuiltinKind, readonly MemberE
   /*
    * ★ 2026-11（D161）：**内置「助手」是唯一的例外**——它同时接 `chat` / `task` /
    *   `workflow`（使用者定："它默认是勾选『聊天』和『编排』和『任务』的，同时它也是
-   *   默认智能体"）。它是"默认那个干活的人"，所以这三项都该有；其余平台成员仍然
+   *   默认智能体"）。它是"默认那个干活的人"，所以这四项都该有；其余平台成员仍然
    *   只有它们自己那一件事。
    */
-  assistant: ['chat', 'task', 'workflow'],
+  assistant: ['chat', 'task', 'workflow', TEAM_MEMBER_ENTRY],
   /*
    * 已下线（沉淀线的评审整条退场）：**没有任何接入点**——谁也进不去。
    * 它的归属见 `ownerOf()`：这一类按 `user` 处理（可删、可改），因为默认身份已经删了、
@@ -245,22 +247,30 @@ export function isHalfBuiltin(agent: Pick<Agent, 'owner' | 'builtin' | 'builtinK
   return !(kind in PLATFORM_MEMBER_ENTRIES)
 }
 
-/** 接入点。平台成员按出厂表；用户记录按"三项全开"。 */
+/** 接入点。平台成员按出厂表；用户记录按"四项全开"。 */
 export function entriesOf(
-  agent: Pick<Agent, 'owner' | 'entries' | 'builtin' | 'builtinKind'>,
+  agent: Pick<
+    Agent,
+    'owner' | 'entries' | 'builtin' | 'builtinKind' | 'teamMemberEnabled'
+  >,
 ): MemberEntry[] {
-  if (Array.isArray(agent.entries)) return agent.entries.filter(isMemberEntry)
-  const owner = ownerOf(agent)
-  if (owner === 'user') return [...USER_ENTRIES]
-  const kind = agent.builtinKind
-  if (kind !== undefined && kind in PLATFORM_MEMBER_ENTRIES) {
-    return [...PLATFORM_MEMBER_ENTRIES[kind]]
-  }
-  return []
+  const base = Array.isArray(agent.entries)
+    ? agent.entries.filter(isMemberEntry)
+    : ownerOf(agent) === 'user'
+      ? [...USER_ENTRIES]
+      : agent.builtinKind !== undefined && agent.builtinKind in PLATFORM_MEMBER_ENTRIES
+        ? [...PLATFORM_MEMBER_ENTRIES[agent.builtinKind]]
+        : []
+  if (agent.teamMemberEnabled === undefined) return base
+  const withoutTeam = base.filter((entry) => entry !== TEAM_MEMBER_ENTRY)
+  if (agent.teamMemberEnabled === false) return withoutTeam
+  const actionIndex = withoutTeam.findIndex((entry) => entry.startsWith('action:'))
+  const insertAt = actionIndex === -1 ? withoutTeam.length : actionIndex
+  return [...withoutTeam.slice(0, insertAt), TEAM_MEMBER_ENTRY, ...withoutTeam.slice(insertAt)]
 }
 
 export function hasEntry(
-  agent: Pick<Agent, 'owner' | 'entries' | 'builtin' | 'builtinKind'>,
+  agent: Parameters<typeof entriesOf>[0],
   entry: MemberEntry,
 ): boolean {
   return entriesOf(agent).includes(entry)
@@ -282,6 +292,10 @@ export const canBeDispatched = (agent: Parameters<typeof hasEntry>[0]): boolean 
 /** 能不能被**编排**引用（候选名单与引擎解析**两处**都读它）。 */
 export const canBeReferencedByWorkflow = (agent: Parameters<typeof hasEntry>[0]): boolean =>
   hasEntry(agent, 'workflow')
+
+/** 能不能被协作负责人选作成员。Lead 角色属于协作对话，不属于智能体属性。 */
+export const canJoinTeam = (agent: Parameters<typeof hasEntry>[0]): boolean =>
+  hasEntry(agent, TEAM_MEMBER_ENTRY)
 
 /** 某个平台动作能不能叫它。 */
 export const canBeCalledByAction = (
@@ -310,11 +324,18 @@ export async function migratePlatformMemberFields(
   const migrated: string[] = []
   const halfBuiltin: string[] = []
   for (const agent of all) {
-    if (agent.owner !== undefined) continue
+    const hasLegacyCollaboration =
+      agent.teamMemberEnabled !== undefined || agent.teamLeadEnabled !== undefined
+    if (agent.owner !== undefined && !hasLegacyCollaboration) continue
     const half = isHalfBuiltin(agent)
     const owner = ownerOf(agent)
     const entries = entriesOf(agent)
-    await store.insertAgent({ ...agent, owner, entries, updatedAt: Date.now() })
+    const {
+      teamMemberEnabled: _teamMemberEnabled,
+      teamLeadEnabled: _teamLeadEnabled,
+      ...current
+    } = agent
+    await store.insertAgent({ ...current, owner, entries, updatedAt: Date.now() })
     migrated.push(agent.name as string)
     if (half) halfBuiltin.push(agent.name as string)
   }

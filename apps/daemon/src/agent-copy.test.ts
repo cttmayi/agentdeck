@@ -20,7 +20,7 @@ import { cleanup, makeTempDir } from './testing/tmp.ts'
  * 就**复制一条自建的去改**——平台那条原样不动。所以这组判据钉的是"复制得对、不越界"：
  *
  *   ① 配置抄全了（指令是**原文**、CLI/模型/环境变量/技能都对）；
- *   ② 副本是**你自己的**（`owner: user` + 三项入口全开），不继承 `action:` 入口；
+ *   ② 副本是**你自己的**（`owner: user` + 四项入口全开），不继承 `action:` 入口；
  *   ③ **不抄**记忆条目、**不抄**独有技能（那是它的经验与文件资产）；
  *   ④ 平台那条**一个字都没变**（复制不是"搬走"）；
  *   ⑤ 名字重了会补序号（两条一模一样的名字没人分得清）。
@@ -167,10 +167,10 @@ describe('★★ 名字唯一：新建与改名都查（点名是哪一条）', 
  */
 
 /**
- * ★ 2026-11（D161）：**内置「助手」**——平台唯一一个三项接入点全开的成员，而且**是默认**。
+ * ★ 2026-11（D161）：**内置「助手」**——平台唯一一个四项接入点全开的成员，而且**是默认**。
  */
-describe('★ 内置助手：三项入口 + 默认智能体', () => {
-  test('★★ 启动之后它在，接入点是 chat + task + workflow，而且它就是默认', async () => {
+describe('★ 内置助手：四项入口 + 默认智能体', () => {
+  test('★★ 启动之后它在，接入点是 chat + task + workflow + team-member，而且它就是默认', async () => {
     await withDaemon(async (url) => {
       const agents = await agentsOf(url)
       const assistant = agents.find((a) => a.slot === 'assistant')
@@ -179,8 +179,8 @@ describe('★ 内置助手：三项入口 + 默认智能体', () => {
       assert.equal(assistant.owner, 'platform')
       assert.deepEqual(
         [...(assistant.entries ?? [])].sort(),
-        ['chat', 'task', 'workflow'],
-        '三项入口全开（其余平台成员只有自己那一件事）',
+        ['chat', 'task', 'team-member', 'workflow'],
+        '四项入口全开（其余平台成员只有自己那一件事）',
       )
       const list = await json<{ defaultAgentId: string | null }>(`${url}/api/agents`)
       assert.equal(list.defaultAgentId, assistant.id, '它就是默认智能体')

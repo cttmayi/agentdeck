@@ -167,7 +167,7 @@ export function builtinKindOf(
  *   （判据"逐字等于旧默认"：使用者改过的名字不动）。
  */
 /**
- * ★★ 2026-11（D161）：**内置「助手」**——平台唯一一个"三项入口全开 + 默认智能体"的成员。
+ * ★★ 2026-11（D161）：**内置「助手」**——平台唯一一个"四项入口全开 + 默认智能体"的成员。
  *
  * 为什么要有它（使用者的要求）："增加一个内置智能体（助手），它默认是勾选『聊天』和
  * 『编排』和『任务』的，同时它也是默认智能体"。在此之前「助手」是**首启播种的一条普通
@@ -2335,7 +2335,7 @@ export async function ensureBuiltinWorkflowMaker(
   )
 }
 
-/** ★ 2026-11（D161）：确保内置「助手」在（默认那个；三项入口全开、记忆默认开）。 */
+/** ★ 2026-11（D161）：确保内置「助手」在（默认那个；四项入口全开、记忆默认开）。 */
 export async function ensureBuiltinAssistant(
   store: Store,
   workspaceId: WorkspaceId,
@@ -2709,7 +2709,7 @@ async function ensureBuiltinMemoryTidyInner(
  * ★★ 2026-11（D161）：内置「助手」的对账。
  *
  * 三条纪律与其它成员完全一致（幂等 / 自愈 / 使用者改过的不覆盖）。它的特别之处只有两条：
- *   · **接入点三项全开**（`chat` / `task` / `workflow`）——它是"默认那个干活的"；
+ *   · **接入点四项全开**（`chat`、`task`、`workflow`、`team-member`）——它是"默认那个干活的"；
  *   · **记忆默认开**（当初播种那条普通 agent 就是开着的，使用者天天用它记事）。
  *
  * ⚠️ 升级路径：老工作区里已经有一条**普通**「助手」（当年 `server.ts` 首启播的那条，
@@ -2746,8 +2746,6 @@ async function ensureBuiltinAssistantInner(
       env: {},
       owner: 'platform',
       entries: [...PLATFORM_MEMBER_ENTRIES['assistant']],
-      teamMemberEnabled: true,
-      teamLeadEnabled: true,
       reviewStandard: null,
       createdAt: now,
       updatedAt: now,
@@ -2757,14 +2755,16 @@ async function ensureBuiltinAssistantInner(
     return { action: 'created', agentId: agent.id as string }
   }
   const next = { ...found }
+  delete next.teamMemberEnabled
+  delete next.teamLeadEnabled
   const reasons: string[] = []
   if (next.instructions.trim() === '') {
     next.instructions = ASSISTANT_INSTRUCTIONS
     reasons.push('指令被清空了')
   }
-  if (next.teamLeadEnabled !== true) {
-    next.teamLeadEnabled = true
-    reasons.push('补齐默认的组织协作能力')
+  if (!next.entries?.includes('team-member')) {
+    next.entries = [...PLATFORM_MEMBER_ENTRIES['assistant']]
+    reasons.push('补齐默认的协作成员入口')
   }
   if (reasons.length > 0) {
     await store.insertAgent({ ...next, updatedAt: Date.now() })

@@ -357,7 +357,7 @@ const TEAM_LEAD_TOOLS: readonly McpTool[] = [
   {
     name: 'list_available_agents',
     description:
-      '列出本工作区已有智能体及其协作能力。优先选择 teamMemberEnabled 为 true 且 runtime 支持的智能体。',
+      '列出本工作区已有智能体及其协作资格。优先选择 canJoinTeam 为 true 的智能体。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async run(args, ctx) {
       exactArgs(args, [])

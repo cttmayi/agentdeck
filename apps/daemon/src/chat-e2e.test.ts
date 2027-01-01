@@ -783,3 +783,47 @@ describe('GET /api/conversations/:id：轮次分页', () => {
     assert.equal(invalid.status, 400)
   })
 })
+
+describe('协作对话类型', () => {
+  test('只有显式新建协作会启用协作，普通对话不记录这个标记', async () => {
+    const createdAgent = await postJson(apiPath('api', 'agents'), {
+      name: `协作测试-${ulid()}`,
+      instructions: '',
+      runtimeKey: 'claude',
+      entries: ['chat'],
+    })
+    assert.equal(createdAgent.status, 201, JSON.stringify(createdAgent.body))
+    const agentId = (createdAgent.body as { id: string }).id
+
+    const collaboration = await postJson(apiPath('api', 'conversations'), {
+      agentId,
+      collaboration: true,
+      text: '',
+    })
+    assert.equal(collaboration.status, 201, JSON.stringify(collaboration.body))
+    assert.equal((collaboration.body as { conversation: { collaboration?: boolean } }).conversation.collaboration, true)
+
+    const ordinary = await postJson(apiPath('api', 'conversations'), { agentId, text: '' })
+    assert.equal(ordinary.status, 201, JSON.stringify(ordinary.body))
+    assert.equal((ordinary.body as { conversation: { collaboration?: boolean } }).conversation.collaboration, undefined)
+  })
+
+  test('协作 Lead 需要 Claude runtime，其他 runtime 会被服务端拒绝', async () => {
+    const createdAgent = await postJson(apiPath('api', 'agents'), {
+      name: `协作测试-Codex-${ulid()}`,
+      instructions: '',
+      runtimeKey: 'codex',
+      entries: ['chat'],
+    })
+    assert.equal(createdAgent.status, 201, JSON.stringify(createdAgent.body))
+    const agentId = (createdAgent.body as { id: string }).id
+
+    const rejected = await postJson(apiPath('api', 'conversations'), {
+      agentId,
+      collaboration: true,
+      text: '',
+    })
+    assert.equal(rejected.status, 400, JSON.stringify(rejected.body))
+    assert.equal((rejected.body as { code?: string }).code, 'team_runtime_unsupported')
+  })
+})

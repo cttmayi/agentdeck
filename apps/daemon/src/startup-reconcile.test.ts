@@ -37,7 +37,7 @@ async function withStore<T>(fn: (store: FileStore) => Promise<T>): Promise<T> {
 }
 
 describe('★ 计划本身：所有步骤都在，依赖都指向前面的步骤', () => {
-  test('十一步一个不少，id 不重复', () => {
+  test('十二步一个不少，id 不重复', () => {
     const ids = RECONCILE_PLAN.map((s) => s.id)
     assert.deepEqual(ids, [
       // ★ D281：旧 run 补结果摘要（功能不再依赖日志）——放最前，它只碰 store 与日志
@@ -52,6 +52,7 @@ describe('★ 计划本身：所有步骤都在，依赖都指向前面的步骤
       'legacy-generators-retire',
       'agent-legacy-cleanup',
       'platform-member-fields',
+      'collaboration-conversations',
       'workflow-refs-scan',
     ])
     assert.equal(new Set(ids).size, ids.length)
@@ -108,13 +109,13 @@ describe('★★ 真跑一遍：内置成员齐了、owner/entries 写进了数�
         assert.ok((a.entries ?? []).length > 0, `${String(a.name)} 一个接入点都没有`)
         /*
          * ⚠️ 2026-11（D161）：「助手」是唯一**没有** `action:` 接入点的成员（它不做平台
-         *   发起的动作，它就是"默认那个干活的"）⇒ 对它单独钉"三项全开"。
+         *   发起的动作，它就是"默认那个干活的"）⇒ 对它单独钉"四项全开"。
          */
         if (String(a.name) === '助手') {
           assert.deepEqual(
             [...(a.entries ?? [])].sort(),
-            ['chat', 'task', 'workflow'],
-            '助手：三项入口全开（唯一一个）',
+            ['chat', 'task', 'team-member', 'workflow'],
+            '助手：四项入口全开（唯一一个）',
           )
           continue
         }

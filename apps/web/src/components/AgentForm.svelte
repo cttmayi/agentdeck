@@ -116,8 +116,6 @@
         skillIds: string[]
         runtimeKey: string
         entries: string[]
-        teamMemberEnabled: boolean
-        teamLeadEnabled: boolean
       }
     | undefined = undefined
   /** 新建成功后（父组件决定切到哪儿）。 */
@@ -138,8 +136,6 @@
         skillIds: string[]
         runtimeKey: string
         entries: string[]
-        teamMemberEnabled: boolean
-        teamLeadEnabled: boolean
       }) => void)
     | undefined = undefined
 
@@ -332,8 +328,6 @@
      *    而它们的记忆其实一直在用——那种不一致比没有开关更糟。
      */
     memoryEnabled: agent.memoryEnabled !== false,
-    teamMemberEnabled: agent.teamMemberEnabled !== false,
-    teamLeadEnabled: agent.teamLeadEnabled === true,
     /**
      * ★ 2026-11（D146）：**入口**（对话 / 任务 / 编排）。
      *
@@ -586,8 +580,6 @@
       runtimeKey: prefill?.runtimeKey ?? 'default',
       // 新建时还没有实体，记忆无处可存 ⇒ 恒关（那一格在新建态是置灰的）
       memoryEnabled: false,
-      teamMemberEnabled: prefill?.teamMemberEnabled ?? true,
-      teamLeadEnabled: prefill?.teamLeadEnabled ?? false,
       entries: prefill?.entries?.length
         ? [...prefill.entries]
         : scope.kind === 'workflow'
@@ -734,18 +726,6 @@
    * **看着能改、实际改不了**，还有可能反过来（服务端拒、界面放行）。
    */
   $: readOnly = isPlatformMember(agent)
-  $: effectiveRuntimeKey =
-    draft.runtimeKey === 'default'
-      ? ($identity?.defaultRuntimeKey?.trim() || $identity?.currentRuntime || '')
-      : draft.runtimeKey
-  $: collaborationRuntimeKnown = effectiveRuntimeKey !== ''
-  $: collaborationRuntimeSupported = effectiveRuntimeKey === 'claude'
-  $: collaborationRuntimeLocked =
-    collaborationRuntimeKnown && !collaborationRuntimeSupported
-  $: if (collaborationRuntimeLocked) {
-    draft.teamMemberEnabled = false
-    draft.teamLeadEnabled = false
-  }
   /**
    * 已下线的内置审核者（`skill-reviewer`）：它现在是**普通智能体**（`owner: 'user'`，
    * 能改能删），所以徽标只负责说清"它是那条已下线流程留下的"——不再代表只读。
@@ -800,14 +780,6 @@
     // ★ 分批第 245 批：总开关变了才发（保存语义与「指令」一致：一份表单一次提交）
     if (dr.memoryEnabled !== (ag.memoryEnabled !== false)) {
       patch['memoryEnabled'] = dr.memoryEnabled
-    }
-    const teamMemberEnabled = collaborationRuntimeLocked ? false : dr.teamMemberEnabled
-    const teamLeadEnabled = collaborationRuntimeLocked ? false : dr.teamLeadEnabled
-    if (teamMemberEnabled !== (ag.teamMemberEnabled !== false)) {
-      patch['teamMemberEnabled'] = teamMemberEnabled
-    }
-    if (teamLeadEnabled !== (ag.teamLeadEnabled === true)) {
-      patch['teamLeadEnabled'] = teamLeadEnabled
     }
     if (dr.skillIds.slice().sort().join() !== ag.skillIds.slice().sort().join())
       patch['skillIds'] = dr.skillIds
@@ -954,8 +926,6 @@
             runtimeKey: draft.runtimeKey,
             reviewStandard: draft.reviewStandard,
             entries: draft.entries,
-            teamMemberEnabled: collaborationRuntimeLocked ? false : draft.teamMemberEnabled,
-            teamLeadEnabled: collaborationRuntimeLocked ? false : draft.teamLeadEnabled,
           })
         }
         showToast(tx('agents.created'))
@@ -1228,18 +1198,16 @@
         skillIds: string[]
         runtimeKey: string
         entries?: string[]
-        teamMemberEnabled?: boolean
-        teamLeadEnabled?: boolean
       }>(`/api/agents/${encodeURIComponent(agent.id)}`)
       oncopy?.({
         name: detail.name,
         instructions: detail.rawInstructions ?? detail.instructions,
         skillIds: detail.skillIds ?? [],
         runtimeKey: detail.runtimeKey,
-        // 副本是普通智能体：入口只取它**能配**的那三项（`action:` 不属于它）
-        entries: (detail.entries ?? []).filter((e) => ['chat', 'task', 'workflow'].includes(e)),
-        teamMemberEnabled: detail.teamMemberEnabled !== false,
-        teamLeadEnabled: detail.teamLeadEnabled === true,
+        // 副本是普通智能体：入口只取它**能配**的那几项（`action:` 不属于它）
+        entries: (detail.entries ?? []).filter((e) =>
+          ['chat', 'task', 'workflow', 'team-member'].includes(e),
+        ),
       })
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -1668,7 +1636,7 @@
           加上标题栏的「平台内置」徽标、再加上下面「入口」那一格里的动作名，已经说全了；
         · 而真正说不全的是另一半：「入口」原来只画 `chat / task / workflow` 三个勾选框，
           `action:` 那一半（起草技能、整理记忆、写岗位卡…）在界面上一个字都没有。
-      所以这一格的信息**搬进「入口」**：勾选框（用户可配的三项）+ 平台动作徽标（不可勾，
+      所以这一格的信息**搬进「入口」**：勾选框（用户可配的四项）+ 平台动作徽标（不可勾，
       只显示它被什么叫着）。
     -->
 
@@ -1917,7 +1885,7 @@
              （探针 `agents.cardNoHoles` 钉着）。
           ★ 平台成员这一格**锁着但照样显示**（与「挂载的技能」同一套方案 A）：
              看得见它现在能被谁叫，也不会去想"怎么少了这一格"。
-          ★ 勾选只改**配置**，不改行为：`chat` / `task` / `workflow` 三处判据各自读它
+          ★ 勾选只改**配置**，不改行为：`chat` / `task` / `workflow` / `team-member` 四处判据各自读它
              （D145），勾上或取消立刻在下拉 / 候选里生效。
         -->
         <section class="cell entry-cell" data-agent-entries>
@@ -1963,46 +1931,6 @@
             <p class="hint entry-warning" data-entries-empty>{$t('agents.entriesEmpty')}</p>
           {/if}
         </section>
-
-        {#if !isWf}
-          <section class="cell collab-cell" data-agent-collaboration>
-            <span class="cell-label">{$t('agents.collaborationLabel')}</span>
-            <div class="collab-options" class:locked={readOnly || collaborationRuntimeLocked}>
-              <label class="collab-option">
-                <input
-                  type="checkbox"
-                  data-team-member-enabled
-                  bind:checked={draft.teamMemberEnabled}
-                  disabled={readOnly || collaborationRuntimeLocked}
-                  title={readOnly
-                    ? $t('agents.builtinReadOnly')
-                    : collaborationRuntimeLocked
-                      ? $t('agents.collaborationUnavailable')
-                      : ''}
-                />
-                <span>
-                  <strong>{$t('agents.teamMemberEnabled')}</strong>
-                </span>
-              </label>
-              <label class="collab-option">
-                <input
-                  type="checkbox"
-                  data-team-lead-enabled
-                  bind:checked={draft.teamLeadEnabled}
-                  disabled={readOnly || collaborationRuntimeLocked}
-                  title={readOnly
-                    ? $t('agents.builtinReadOnly')
-                    : collaborationRuntimeLocked
-                      ? $t('agents.collaborationUnavailable')
-                      : ''}
-                />
-                <span>
-                  <strong>{$t('agents.teamLeadEnabled')}</strong>
-                </span>
-              </label>
-            </div>
-          </section>
-        {/if}
 
         <!--
           ══════════ 记忆（分批第 240 批）══════════

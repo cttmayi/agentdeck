@@ -4812,8 +4812,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         //   ⚠️ 白名单漏了它 ⇒ 带着这个字段的请求会被 400 拒绝（"不认识的字段"），
         //      而界面上看不出原因。这条白名单就是"新建能配什么"的唯一清单。
         'memoryEnabled',
-        'teamMemberEnabled',
-        'teamLeadEnabled',
         /*
          * ★ 2026-11（D146）：**接入点**（`chat` / `task` / `workflow`）。
          *   以前它只能由服务端按"是不是内置"推出来，界面上一个字都看不到——
@@ -4902,7 +4900,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
        */
 
       /*
-       * ★ 2026-11（D146）：接入点（不传 = 三项全开，与 `entriesOf()` 对用户记录的回退一致）。
+       * ★ 2026-11（D146）：接入点（不传 = 四项全开，与 `entriesOf()` 对用户记录的回退一致）。
        *   校验规则在 `parseUserEntries` 一处（新建与编辑同一份）：值域封闭、`action:` 拒绝、
        *   一个都不勾拒绝。
        */
@@ -4937,13 +4935,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       if (!envCheck.ok) {
         sendJson(res, 400, { error: envCheck.error })
         return
-      }
-
-      for (const key of ['teamMemberEnabled', 'teamLeadEnabled'] as const) {
-        if (body[key] !== undefined && typeof body[key] !== 'boolean') {
-          sendJson(res, 400, { error: `${key} 必须是 true / false` })
-          return
-        }
       }
 
 
@@ -4995,10 +4986,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         env: envCheck.value,
         // D37：审核标准内联在 agent 上（校验在上面）
         reviewStandard: standardCheck.value,
-        // ★ 2026-11（D146）：显式落库（不再只靠 `entriesOf()` 的回退把三项还给它）
+        // ★ 2026-11（D146）：显式落库（不再只靠 `entriesOf()` 的回退把四项还给它）
         entries: entriesCheck.value,
-        teamMemberEnabled: body['teamMemberEnabled'] !== false,
-        teamLeadEnabled: body['teamLeadEnabled'] === true,
         /*
          * ⚠️ 2026-11（S3）：这里原来落 `ownerGroupId`（私有归属）。组退场 ⇒ 不落。
          */
@@ -5399,8 +5388,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           'memory',
           // ★ 分批第 245 批：记忆功能的总开关（关掉之后不带入、不能手写、不能整理）
           'memoryEnabled',
-          'teamMemberEnabled',
-          'teamLeadEnabled',
           /*
            * ★ 2026-11（D146）：接入点可改。
            *   ⚠️ 平台成员在**上面那道只读闸**就被拒了，走不到这里——所以"谁能改自己的
@@ -5519,15 +5506,6 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           }
           patch.memoryEnabled = body['memoryEnabled']
         }
-
-        for (const key of ['teamMemberEnabled', 'teamLeadEnabled'] as const) {
-          if (body[key] !== undefined && typeof body[key] !== 'boolean') {
-            sendJson(res, 400, { error: `${key} 必须是 true / false` })
-            return
-          }
-        }
-        if (body['teamMemberEnabled'] !== undefined) patch.teamMemberEnabled = body['teamMemberEnabled'] as boolean
-        if (body['teamLeadEnabled'] !== undefined) patch.teamLeadEnabled = body['teamLeadEnabled'] as boolean
 
         if (body['env'] !== undefined) {
           const envCheck = parseEnvMap(body['env'])
@@ -8526,6 +8504,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         text?: unknown
         skillIds?: unknown
         ephemeral?: unknown
+        collaboration?: unknown
       }
       const agentIdRaw = typeof body?.agentId === 'string' ? body.agentId : ''
       if (agentIdRaw === '') {
@@ -8533,6 +8512,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const text = typeof body?.text === 'string' ? body.text.trim() : ''
+      if (body.collaboration !== undefined && typeof body.collaboration !== 'boolean') {
+        sendJson(res, 400, {
+          error: 'collaboration 必须是布尔值',
+          code: 'collaboration_invalid',
+        })
+        return
+      }
+      const collaboration = body.collaboration === true
       const agent = await store.getAgentById(agentIdRaw as Agent['id'])
       if (!agent || agent.workspaceId !== workspaceId) {
         sendJson(res, 400, { error: `执行者不存在（${agentIdRaw}）`, code: 'agent_not_found' })
@@ -8566,6 +8553,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             `「${agent.name}」不参与对话——它的接入点里没有「对话」` +
             `（平台自己发起的活不走聊天）。`,
           code: 'agent_no_chat',
+        })
+        return
+      }
+      if (collaboration && (await effectiveRuntimeKeyOf(agent)) !== 'claude') {
+        sendJson(res, 400, {
+          error: `「${agent.name}」使用的 runtime 暂不支持协作；协作 Lead 需要 Claude`,
+          code: 'team_runtime_unsupported',
         })
         return
       }
@@ -8621,6 +8615,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         workspaceId,
         agentId: agent.id,
         skillIds,
+        ...(collaboration ? { collaboration: true as const } : {}),
         // ★ D220：`text === ''` ⇒ 空标题（未命名），由第一句话来命名
         title:
           typeof body.title === 'string' && body.title.trim() !== ''

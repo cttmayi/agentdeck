@@ -469,8 +469,8 @@
           railMode = 'collaboration'
           collaborationRailOpen = preferred.team === null
         } else if (preferred === null) {
-          railMode = 'files'
-          collaborationRailOpen = false
+          railMode = activeConversation?.collaboration === true ? 'collaboration' : 'files'
+          collaborationRailOpen = activeConversation?.collaboration === true
         }
       }
       teamLoadedConversation = conversationId
@@ -874,6 +874,7 @@
    */
   let draftChoice = ''
   let draftingExperiment = false
+  let draftingCollaboration = false
   /**
    * 这一项**实际**意味着什么：绑谁 + 额外带哪条 skill。
    *
@@ -1406,20 +1407,6 @@
   $: agentNames = new Map(
     $agents.map((a) => [a.id as string, memberLabel(a, $t('agents.builtinNameSuffix'))]),
   )
-  $: agentChoiceLabels = new Map<string, string>(
-    $agents.map((agent) => {
-      const name = agentNames.get(agent.id) ?? '—'
-      if (!teamSupported) return [agent.id as string, name]
-      const hint =
-        agent.teamLeadEnabled === true
-          ? $t('chat.agentTeamLeadHint')
-          : agent.teamMemberEnabled !== false
-            ? $t('chat.agentTeamMemberHint')
-            : ''
-      return [agent.id as string, hint === '' ? name : `${name} · ${hint}`]
-    }),
-  )
-
   $: detail = $chatDetail
   /**
    * ★ 2026-11（D260）：**「收进编排库」在顶栏**（使用者："要放在顶栏，默认置灰，
@@ -1842,7 +1829,7 @@
     activeTeamState !== null && activeTeamState.team?.status === 'active'
       ? pendingTeamChange(activeTeamState)
       : null
-  $: railHasTeam = railDisplayTeam !== null
+  $: railHasTeam = activeConversation?.collaboration === true
   $: railTeamGroupCount =
     railDisplayTeam === null
       ? 0
@@ -2449,6 +2436,15 @@
         })
         railMode = 'experiments'
         setFilesRail(true)
+      } else if (draftingCollaboration) {
+        await startConversation({
+          agentId: draftPick.agentId,
+          collaboration: true,
+          ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
+        })
+        railMode = 'collaboration'
+        collaborationRailOpen = true
+        setFilesRail(true)
       } else {
         await startConversation({
           agentId: draftPick.agentId,
@@ -2459,6 +2455,7 @@
       }
       drafting = false
       draftingExperiment = false
+      draftingCollaboration = false
       input = ''
     } catch (err) {
       errorText = err instanceof Error ? err.message : String(err)
@@ -2470,6 +2467,7 @@
   function startExperimentDrafting(): void {
     startDrafting()
     draftingExperiment = true
+    draftingCollaboration = false
     const preferred =
       executors.find((agent) => agent.id === $effectiveDefaultAgentId) ?? executors[0]
     draftChoice = preferred === undefined ? '' : `agent:${preferred.id}`
@@ -2479,10 +2477,18 @@
     draftEphemeral = false
   }
 
+  function startCollaborationDrafting(): void {
+    startDrafting()
+    draftingExperiment = false
+    draftingCollaboration = true
+    draftDesignTarget = null
+  }
+
   function startDrafting(): void {
     chatSettingsOpen = false
     drafting = true
     draftingExperiment = false
+    draftingCollaboration = false
     errorText = ''
     /*
      * ⚠️ D493：这里原来有一句 `input = ''`。草稿改成按对话存之后它必须**删掉**——
@@ -2540,6 +2546,13 @@
       kind: 'secondary' as const,
       disabled: drafting,
       onActivate: startExperimentDrafting,
+    },
+    {
+      id: 'new-collaboration',
+      label: $t('chat.collaboration.new'),
+      kind: 'secondary' as const,
+      disabled: drafting,
+      onActivate: startCollaborationDrafting,
     },
     // 聊天页自己的全局入口：进入平台管理者新建对话。
     {
@@ -2703,6 +2716,7 @@
           const out = await startExperimentConversation({ agentId: draftPick.agentId, text })
           drafting = false
           draftingExperiment = false
+          draftingCollaboration = false
           railMode = 'experiments'
           setFilesRail(true)
           input = ''
@@ -2732,13 +2746,21 @@
           agentId: draftPick.agentId,
           // 命令这一句先不投递：它要等对话建好、展开成那段话之后，作为第一句再发出去
           ...(isCommand ? {} : { text }),
-          skillIds: draftPick.skillId === '' ? [] : [draftPick.skillId],
+          ...(draftingCollaboration
+            ? { collaboration: true }
+            : { skillIds: draftPick.skillId === '' ? [] : [draftPick.skillId] }),
           // 空 = 平台自动分配：**不传** `workDir`（`exactOptionalPropertyTypes`
           // 下显式传 undefined 是非法的；省略才是"没设"）。
           ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
           ...(draftEphemeral ? { ephemeral: true } : {}),
         })
+        if (draftingCollaboration) {
+          railMode = 'collaboration'
+          collaborationRailOpen = true
+          setFilesRail(true)
+        }
         drafting = false
+        draftingCollaboration = false
         input = ''
         reportExternalPathScan(out.externalPathScan)
         if (isCommand) {
@@ -3575,6 +3597,7 @@
     if (id === $activeConversationId && !drafting) return
     drafting = false
     draftingExperiment = false
+    draftingCollaboration = false
     pendingText = ''
     errorText = ''
     chatLiveRunId.set(null)
@@ -3916,7 +3939,11 @@
           -->
           <div class="detail-head">
             <div class="detail-head-main">
-              <h2>{draftingExperiment ? $t('chat.experiment.new') : $t('chat.newConversation')}</h2>
+              <h2>{draftingExperiment
+                  ? $t('chat.experiment.new')
+                  : draftingCollaboration
+                    ? $t('chat.collaboration.new')
+                    : $t('chat.newConversation')}</h2>
               {#if !draftingExperiment && draftIsPlatformManager}
                 <p
                   class="detail-sub"
@@ -3938,13 +3965,19 @@
                 class="btn btn--primary"
                 data-chat-create
                 disabled={creating || draftPick.agentId === ''}
-                title={draftingExperiment ? $t('chat.experiment.newHint') : $t('chat.createHint')}
+                title={draftingExperiment
+                  ? $t('chat.experiment.newHint')
+                  : draftingCollaboration
+                    ? $t('chat.collaboration.newHint')
+                    : $t('chat.createHint')}
                 onclick={() => void createDraftConversation()}
               >
                 {creating
                   ? $t('common.creating')
                   : draftingExperiment
                     ? $t('chat.experiment.create')
+                    : draftingCollaboration
+                      ? $t('chat.collaboration.create')
                     : $t('chat.createConversation')}
               </button>
               <button
@@ -3954,6 +3987,7 @@
                 onclick={() => {
                   drafting = false
                   draftingExperiment = false
+                  draftingCollaboration = false
                 }}
               >{$t('common.cancel')}</button>
             </div>
@@ -4128,18 +4162,20 @@
           <ChatSettings onclose={() => (chatSettingsOpen = false)} />
         {:else if drafting}
         <div class="field field--flush">
-          <label for="chat-agent">{$t('chat.agentLabel')}</label>
+          <label for="chat-agent">{draftingCollaboration
+              ? $t('chat.collaboration.leadLabel')
+              : $t('chat.agentLabel')}</label>
           <select id="chat-agent" class="select--full" value={draftChoice} onchange={onDraftChoice}>
             <optgroup label={$t('chat.agentGroup')}>
               {#each agentChoices as choice (choice.value)}
                 <!-- ★ 2026-11（D165）：内置成员在下拉里补「（内置）」标识（使用者要求）；
                      而没有 chat 入口的根本不出现（原来是显示 + 置灰，本批改回不显示）。 -->
                 <option value={choice.value}
-                  >{agentChoiceLabels.get(choice.agentId) ?? agentNames.get(choice.agentId) ?? '—'}</option
+                  >{agentNames.get(choice.agentId) ?? '—'}</option
                 >
               {/each}
             </optgroup>
-            {#if !draftingExperiment && skillChoices.length > 0}
+            {#if !draftingExperiment && !draftingCollaboration && skillChoices.length > 0}
               <optgroup label={$t('chat.skillGroup')}>
                 {#each skillChoices as choice (choice.value)}
                   <option value={choice.value}>
@@ -4160,6 +4196,8 @@
         {/if}
         {#if draftingExperiment}
           <p class="hint">{$t('chat.experiment.newHint')}</p>
+        {:else if draftingCollaboration}
+          <p class="hint">{$t('chat.collaboration.newHint')}</p>
         {:else}
         {#if heldBackSkills.length > 0}
           <p class="hint" data-skills-need-restart>
@@ -4554,7 +4592,7 @@
               loadError={teamLoadError}
               canRelaunch={activeTeamState === null &&
                 teamSupported &&
-                agentOfActive?.teamLeadEnabled === true}
+                activeConversation?.collaboration === true}
               relaunching={teamRelaunchBusyId === railDisplayTeam.id}
               onend={() => {
                 if (activeTeamState !== null) void endActiveTeam(activeTeamState)
@@ -4565,6 +4603,8 @@
               onrelaunch={() => void relaunchTeam(railDisplayTeam)}
               onretry={() => void refreshTeams(teamConversationId)}
             />
+          {:else if effectiveRailMode === 'collaboration'}
+            <p class="hint" data-collaboration-empty>{$t('chat.collaboration.empty')}</p>
           {:else if effectiveRailMode === 'files'}
             {#if runningTurn !== null}
               <p class="hint" data-files-running>{$t('chat.filesRunningHint')}</p>

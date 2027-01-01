@@ -462,16 +462,13 @@ export const agentsText = {
   'agents.actionWorkflowCommit': { zh: '确认采纳编排', en: 'Confirm workflow' },
   'agents.actionTriggerCommit': { zh: '确认采纳触发器', en: 'Confirm trigger' },
   'agents.entryWorkflow': { zh: '编排', en: 'Workflows' },
+  'agents.entryTeamMember': { zh: '协作成员', en: 'Team member' },
   /** 一个都不勾时的提示（这是**拒绝**的理由，不是说明文字——所以它跟着校验走）。 */
   'agents.entriesEmpty': {
     zh: '至少要留一个入口。',
     en: 'Keep at least one entry point.',
     /* ★ D428：后半句"一个都没有的智能体，哪个入口都叫不动它"是解释，删掉。 */
   },
-  'agents.collaborationLabel': { zh: '协作能力', en: 'Collaboration' },
-  'agents.teamMemberEnabled': { zh: '可作为成员参与协作', en: 'Can join as a team member' },
-  'agents.teamLeadEnabled': { zh: '可组织协作', en: 'Can lead collaboration' },
-  'agents.collaborationUnavailable': { zh: '当前 CLI 不支持协作', en: 'Collaboration unavailable for this CLI' },
   'agents.runtimeFieldLabel': { zh: 'CLI', en: 'CLI' },
   'agents.runtimeUnverified': {
     zh: '（没核对过）',

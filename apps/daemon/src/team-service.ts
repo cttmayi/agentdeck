@@ -38,8 +38,6 @@ import {
   EndTeamRequest,
   RequestTeamChangeRequest as RequestTeamChangeRequestSchema,
   isTerminalRunStatus,
-  teamLeadEnabledOf,
-  teamMemberEnabledOf,
   ulid,
 } from '@agentdeck/protocol'
 import type { ApproveTeamChangeInput, Store } from '@agentdeck/domain'
@@ -82,6 +80,7 @@ import {
 import { effectiveInstructions } from './builtin-drafter.ts'
 import { loadInjectableSkills, skillSourcesOfAgent } from './agent-injectable-skills.ts'
 import { repoFile } from './repo-root.ts'
+import { canJoinTeam } from './platform-member.ts'
 
 function runtimePermissionModeFor(mode: TeamWorkerPermissionMode): string | undefined {
   if (mode === 'auto') return 'auto'
@@ -260,9 +259,7 @@ export class TeamService {
     if (!conversation) throw new TeamServiceError('conversation_missing', 'Lead 对话不存在', 404)
 
     const agent = await this.#deps.store.getAgentById(conversation.agentId)
-    if (!agent || !teamLeadEnabledOf(agent)) {
-      throw new TeamServiceError('lead_disabled', '当前智能体没有开启“可组织协作”', 403)
-    }
+    if (!agent) throw new TeamServiceError('agent_missing', '当前对话的执行者不存在', 404)
     if ((await this.#effectiveRuntimeKey(agent)) !== 'claude') {
       throw new TeamServiceError('team_runtime_unsupported', '团队协作一期只支持 Claude runtime', 400)
     }
@@ -439,9 +436,13 @@ export class TeamService {
     if (state.proposal.status === 'pending') {
       const conversation = await this.#deps.store.getConversation(state.proposal.leadConversationId)
       if (!conversation) throw new TeamServiceError('conversation_missing', 'Lead 对话不存在', 404)
+      if (conversation.collaboration !== true) {
+        throw new TeamServiceError('collaboration_required', '只有协作对话可以确认协作方案', 403)
+      }
       const leadAgent = await this.#deps.store.getAgentById(state.proposal.leadAgentId)
-      if (!leadAgent || !teamLeadEnabledOf(leadAgent)) {
-        throw new TeamServiceError('lead_disabled', '负责人的“可组织协作”能力已经关闭', 403)
+      if (!leadAgent) throw new TeamServiceError('agent_missing', '当前对话的执行者不存在', 404)
+      if (leadAgent.id !== conversation.agentId) {
+        throw new TeamServiceError('lead_run_mismatch', '协作方案的负责人不是当前对话执行者', 403)
       }
       if ((await this.#effectiveRuntimeKey(leadAgent)) !== 'claude') {
         throw new TeamServiceError('team_runtime_unsupported', '团队协作一期只支持 Claude runtime', 400)
@@ -465,13 +466,28 @@ export class TeamService {
             400,
           )
         }
+        if (!canJoinTeam(agent)) {
+          throw new TeamServiceError(
+            'agent_cannot_be_member',
+            `智能体「${agent.name}」没有「协作成员」入口`,
+            400,
+          )
+        }
+        const runtimeKey = await this.#effectiveRuntimeKey(agent)
+        if (!isTeamRuntimeSupported(runtimeKey)) {
+          throw new TeamServiceError(
+            'team_runtime_unsupported',
+            `智能体「${agent.name}」使用的 runtime「${runtimeKey}」暂不支持协作`,
+            400,
+          )
+        }
         agents[group.agentId] = {
           id: agent.id,
           name: agent.name,
-          runtimeKey: await this.#effectiveRuntimeKey(agent),
+          runtimeKey,
           model: agent.model,
           workDir: conversation.workDir ?? agent.workDir,
-          teamMemberEnabled: teamMemberEnabledOf(agent),
+          teamMemberEnabled: canJoinTeam(agent),
         }
       }
       await this.#assertWorktreesReady(conversation, state.proposal.groups)
@@ -743,7 +759,7 @@ export class TeamService {
           runtimeKey,
           model: agent.model,
           workDir: conversation?.workDir ?? agent.workDir,
-          teamMemberEnabled: teamMemberEnabledOf(agent),
+          teamMemberEnabled: canJoinTeam(agent),
         },
         groupId: parsed.groupId,
         ...(parsed.displayName ? { displayName: parsed.displayName } : {}),
@@ -1003,8 +1019,7 @@ export class TeamService {
         name: agent.name,
         runtimeKey,
         runtimeSupported: isTeamRuntimeSupported(runtimeKey),
-        teamMemberEnabled: teamMemberEnabledOf(agent),
-        teamLeadEnabled: teamLeadEnabledOf(agent),
+        canJoinTeam: canJoinTeam(agent) && isTeamRuntimeSupported(runtimeKey),
         workDir: agent.workDir,
       })
     }
@@ -1892,8 +1907,9 @@ export class TeamService {
   async #prepareOrdinaryLeadRun(run: Run, conversationId: ConversationId): Promise<TeamPreparedRun | null> {
     const conversation = await this.#deps.store.getConversation(conversationId)
     if (!conversation || conversation.workspaceId !== run.workspaceId) return null
+    if (conversation.collaboration !== true) return null
     const agent = await this.#deps.store.getAgentById(run.agentId)
-    if (!agent || !teamLeadEnabledOf(agent)) return null
+    if (!agent || agent.id !== conversation.agentId) return null
     if ((await this.#effectiveRuntimeKey(agent)) !== 'claude') return null
     const state = await this.#leadStateForConversation(conversation)
     const token = this.tokens.issue({
@@ -2230,9 +2246,12 @@ export class TeamService {
     ) {
       throw new TeamServiceError('lead_run_mismatch', '团队凭据与当前负责人对话不匹配', 403)
     }
-    const agent = await this.#deps.store.getAgentById(run.agentId)
-    if (!agent || !teamLeadEnabledOf(agent)) {
-      throw new TeamServiceError('lead_disabled', '当前智能体没有开启“可组织协作”', 403)
+    const conversation = await this.#deps.store.getConversation(identity.conversationId)
+    if (!conversation || conversation.collaboration !== true) {
+      throw new TeamServiceError('collaboration_required', '只有协作对话可以使用协作工具', 403)
+    }
+    if (run.agentId !== conversation.agentId) {
+      throw new TeamServiceError('lead_run_mismatch', '团队凭据与当前负责人对话不匹配', 403)
     }
   }
 
@@ -2338,10 +2357,10 @@ export class TeamService {
       if (!agent || agent.workspaceId !== state.workspaceId) {
         throw new TeamServiceError('agent_missing', `智能体不存在：${agentId}`, 400)
       }
-      if (!teamMemberEnabledOf(agent)) {
+      if (!canJoinTeam(agent)) {
         throw new TeamServiceError(
           'agent_cannot_be_member',
-          `智能体「${agent.name}」没有开启“可作为成员参与协作”`,
+          `智能体「${agent.name}」没有「协作成员」入口`,
           400,
         )
       }

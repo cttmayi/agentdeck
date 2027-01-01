@@ -68,6 +68,7 @@ import {
   type SlotTable,
 } from './platform-slots.ts'
 import { PLATFORM_MEMBER_ENTRIES, canBeDispatched, canChat, ownerOf } from './platform-member.ts'
+import { migrateCollaborationConversations } from './team-conversation-migration.ts'
 
 /* ══════════════════════════════════════════════════════════════════
  * 内置成员对账结果的"日志行"（D144：逐项都要说得出来）
@@ -86,7 +87,7 @@ export function builtinAccountingRows(
   builtin: Awaited<ReturnType<typeof ensureBuiltinAgents>>,
 ): ReadonlyArray<readonly [string, EnsureDrafterResult, string]> {
   return [
-    // ★ 2026-11（D161）：默认那个（唯一一个三项接入点全开的成员）
+    // ★ 2026-11（D161）：默认那个（唯一一个四项接入点全开的成员）
     ['内置助手', builtin.assistant, '默认那个：接任务、能聊天、也能被编排引用'],
     ['平台管理者', builtin.platformManager, '统一起草技能、智能体、编排与触发器'],
     ['内置起草者', builtin.drafter, '沉淀这条链用的'],
@@ -111,6 +112,7 @@ export type ReconcileStepId =
   | 'legacy-generators-retire'
   | 'agent-legacy-cleanup'
   | 'platform-member-fields'
+  | 'collaboration-conversations'
   | 'workflow-refs-scan'
 
 /**
@@ -192,6 +194,11 @@ export const RECONCILE_PLAN: ReadonlyArray<{
     id: 'platform-member-fields',
     needs: ['agent-legacy-cleanup'],
     what: '把 owner + entries 写进数据（只补缺的；半内置点名）',
+  },
+  {
+    id: 'collaboration-conversations',
+    needs: ['platform-member-fields'],
+    what: '把已有协作团队的 Lead 对话标记为协作对话',
   },
   {
     id: 'workflow-refs-scan',
@@ -551,6 +558,11 @@ export async function reconcileStartup(deps: ReconcileDeps): Promise<ReconcileRe
             '平台成员缺了会对账重新建一条（这条坏记录按你自己的智能体处理）',
         )
       }
+    },
+
+    'collaboration-conversations': async () => {
+      const migrated = await migrateCollaborationConversations(store, workspaceId)
+      if (migrated > 0) info(`已有协作对话已补齐标识：${String(migrated)} 条`)
     },
 
     'workflow-refs-scan': async () => {

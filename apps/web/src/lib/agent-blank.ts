@@ -26,7 +26,5 @@ export function blankAgent(): Agent {
     reviewStandard: null,
     entries: [],
     memoryEnabled: false,
-    teamMemberEnabled: true,
-    teamLeadEnabled: false,
   }
 }

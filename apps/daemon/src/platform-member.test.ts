@@ -68,14 +68,14 @@ describe('归属 owner：只读 / 可删的**唯一**判据（D145）', () => {
   test('★ 已下线的 skill-reviewer 按用户记录处理（可删、可改）', () => {
     const retired = member({ name: 'r', builtin: true, builtinKind: 'skill-reviewer' })
     assert.equal(ownerOf(retired), 'user')
-    assert.deepEqual(entriesOf(retired), ['chat', 'task', 'workflow'])
+    assert.deepEqual(entriesOf(retired), ['chat', 'task', 'workflow', 'team-member'])
   })
 })
 
 describe('接入点 entries：谁能叫它（多选）', () => {
-  test('★★ 平台成员按出厂表；用户记录三项全开', () => {
+  test('★★ 平台成员按出厂表；用户记录四项全开', () => {
     const user = member({ name: 'u' })
-    assert.deepEqual(entriesOf(user), ['chat', 'task', 'workflow'])
+    assert.deepEqual(entriesOf(user), ['chat', 'task', 'workflow', 'team-member'])
     assert.equal(canChat(user) && canBeDispatched(user) && canBeReferencedByWorkflow(user), true)
 
     /*
@@ -121,6 +121,23 @@ describe('接入点 entries：谁能叫它（多选）', () => {
     for (const id of MEMBER_ACTION_IDS) assert.equal(isMemberEntry(`action:${id}`), true)
   })
 
+  test('★ 旧协作字段只用于迁移读取；teamLeadEnabled 不再授予任何入口', () => {
+    const on = member({ name: 'on', entries: ['chat'], teamMemberEnabled: true })
+    assert.deepEqual(entriesOf(on), ['chat', 'team-member'])
+
+    const off = member({ name: 'off', entries: ['chat'], teamMemberEnabled: false })
+    assert.deepEqual(entriesOf(off), ['chat'])
+
+    const legacyOff = member({ name: 'legacy-off', teamMemberEnabled: false })
+    assert.deepEqual(entriesOf(legacyOff), ['chat', 'task', 'workflow'])
+
+    const legacyOn = member({ name: 'legacy-on', teamMemberEnabled: true })
+    assert.deepEqual(entriesOf(legacyOn), ['chat', 'task', 'workflow', 'team-member'])
+
+    const leadOnly = member({ name: 'lead-only', entries: ['chat'], teamLeadEnabled: true })
+    assert.deepEqual(entriesOf(leadOnly), ['chat'], 'Lead 属于协作对话，不是智能体入口')
+  })
+
   test('★ 六条出厂成员都有声明（加一条成员时表里必须有）', () => {
     for (const kind of [
       'assistant',
@@ -135,7 +152,7 @@ describe('接入点 entries：谁能叫它（多选）', () => {
   })
 })
 
-describe('迁移：把推导结果写进数据（幂等、不删老字段、半内置点名）', () => {
+describe('迁移：把推导结果写进数据（幂等、半内置点名、旧协作字段写回后删除）', () => {
   test('★★★ 迁移一次就位；再跑一遍什么都不写；半内置被点名', async () => {
     const dir = await makeTempDir('platform-member-migrate')
     const store = await FileStore.open({ dataDir: dir, fsync: false })
@@ -172,7 +189,7 @@ describe('迁移：把推导结果写进数据（幂等、不删老字段、半�
 
       const half = (await store.listAgents(WS)).find((a) => a.name === '坏掉的')!
       assert.equal(half.owner, 'user', '半内置按用户记录处理（可修可删）')
-      assert.deepEqual(half.entries, ['chat', 'task', 'workflow'])
+      assert.deepEqual(half.entries, ['chat', 'task', 'workflow', 'team-member'])
 
       const again = await migratePlatformMemberFields(store, WS)
       assert.deepEqual(again.migrated, [], '第二遍不再写')
@@ -186,6 +203,46 @@ describe('迁移：把推导结果写进数据（幂等、不删老字段、半�
         undefined,
         'D154：新建的成员不写 builtin / builtinKind',
       )
+    } finally {
+      await store.close()
+      await cleanup(dir)
+    }
+  })
+
+  test('★ 旧协作字段写进 entries 后从记录删除；再次迁移不再写', async () => {
+    const dir = await makeTempDir('platform-member-collaboration-migrate')
+    const store = await FileStore.open({ dataDir: dir, fsync: false })
+    await ensureTestWorkspace(store, WS)
+    try {
+      await store.insertAgent(
+        member({ name: '旧成员开', owner: 'user', entries: ['chat'], teamMemberEnabled: true }),
+      )
+      await store.insertAgent(
+        member({ name: '旧成员关', owner: 'user', entries: ['chat'], teamMemberEnabled: false }),
+      )
+      await store.insertAgent(
+        member({ name: '旧Lead', owner: 'user', entries: ['chat'], teamLeadEnabled: true }),
+      )
+
+      const first = await migratePlatformMemberFields(store, WS)
+      assert.deepEqual(first.migrated.slice().sort(), ['旧Lead', '旧成员关', '旧成员开'].sort())
+
+      const agents = await store.listAgents(WS)
+      const on = agents.find((agent) => agent.name === '旧成员开')!
+      assert.deepEqual(on.entries, ['chat', 'team-member'])
+      assert.equal(on.teamMemberEnabled, undefined)
+      assert.equal(on.teamLeadEnabled, undefined)
+
+      const off = agents.find((agent) => agent.name === '旧成员关')!
+      assert.deepEqual(off.entries, ['chat'])
+      assert.equal(off.teamMemberEnabled, undefined)
+
+      const leadOnly = agents.find((agent) => agent.name === '旧Lead')!
+      assert.deepEqual(leadOnly.entries, ['chat'], '旧 Lead 开关不产生成员入口')
+      assert.equal(leadOnly.teamLeadEnabled, undefined)
+
+      const again = await migratePlatformMemberFields(store, WS)
+      assert.deepEqual(again.migrated, [], '第二遍不再写')
     } finally {
       await store.close()
       await cleanup(dir)
@@ -230,11 +287,11 @@ describe('上线前的体检：现有编排里引用平台成员的，启动时�
  * （`agents-create.test.ts`）另外钉"它真的被接在两条路上"。
  */
 describe('★ 入口校验：值域封闭、action 不给自定义智能体、一个都不留要拒', () => {
-  test('不传 ⇒ 三项全开（与 entriesOf 对用户记录的回退一致）', () => {
+  test('不传 ⇒ 四项全开（与 entriesOf 对用户记录的回退一致）', () => {
     for (const raw of [undefined, null]) {
       const r = parseUserEntries(raw)
       assert.equal(r.ok, true)
-      assert.deepEqual(r.ok && r.value, ['chat', 'task', 'workflow'])
+      assert.deepEqual(r.ok && r.value, ['chat', 'task', 'workflow', 'team-member'])
     }
   })
 

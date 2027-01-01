@@ -2407,6 +2407,7 @@ export class FileStore implements Store {
         | 'pinnedAt'
         | 'turnCount'
         | 'externalPaths'
+        | 'collaboration'
       >
     >,
   ): Promise<Conversation | null> {

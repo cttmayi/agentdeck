@@ -553,24 +553,24 @@ describe('★ 默认智能体：设 / 取消 / 只认执行者', () => {
  * `entries` 之后，`entries` 只由服务端按"是不是内置"推出来，界面/接口都改不了。
  * 这一组钉四件事：默认值、能改、值域封闭、以及"一个都不留"要拒。
  */
-describe('★ 入口（entries）：不传 = 三项全开，能改，值域封闭', () => {
-  test('★ 不传 ⇒ 落库为 chat + task + workflow（与回退同一个结果，不改变默认行为）', async () => {
+describe('★ 入口（entries）：不传 = 四项全开，能改，值域封闭', () => {
+  test('★ 不传 ⇒ 落库为 chat + task + workflow + team-member（与回退同一个结果）', async () => {
     await withDaemon(async (url) => {
       const a = await create(url, { name: '默认入口' })
       assert.equal(a.status, 201)
-      assert.deepEqual(a.body['entries'], ['chat', 'task', 'workflow'])
+      assert.deepEqual(a.body['entries'], ['chat', 'task', 'workflow', 'team-member'])
       // 列表与详情都带上它（界面的「入口」那一格读它，不自己按 builtin 猜）
       const list = (await (await fetch(`${url}/api/agents`)).json()) as {
         agents: Array<Record<string, unknown>>
       }
       const row = list.agents.find((x) => x['name'] === '默认入口')
-      assert.deepEqual(row?.['entries'], ['chat', 'task', 'workflow'])
+      assert.deepEqual(row?.['entries'], ['chat', 'task', 'workflow', 'team-member'])
       assert.equal(row?.['owner'], 'user')
       const detail = (await (await fetch(`${url}/api/agents/${String(a.body['id'])}`)).json()) as Record<
         string,
         unknown
       >
-      assert.deepEqual(detail['entries'], ['chat', 'task', 'workflow'])
+      assert.deepEqual(detail['entries'], ['chat', 'task', 'workflow', 'team-member'])
     })
   })
 

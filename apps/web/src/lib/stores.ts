@@ -645,6 +645,7 @@ export async function loadEarlierConversation(id: string, beforeSeq: number): Pr
  */
 export async function startConversation(input: {
   agentId: string
+  collaboration?: boolean
   /** 省略 = 只建 item，不发第一句。 */
   text?: string
   workDir?: string
@@ -677,6 +678,7 @@ export async function startConversation(input: {
         ...(input.text !== undefined ? { text: input.text } : {}),
         ...(input.workDir ? { workDir: input.workDir } : {}),
         ...(input.ephemeral === true ? { ephemeral: true } : {}),
+        ...(input.collaboration === true ? { collaboration: true } : {}),
         ...(input.skillIds && input.skillIds.length > 0 ? { skillIds: input.skillIds } : {}),
       }),
     },
@@ -996,11 +998,9 @@ export async function createAgent(input: {
   reviewStandard?: ReviewStandard | null
   /**
    * ★ 2026-11（D146）：**接入点**（`chat` / `task` / `workflow`），新建表单那一格勾的。
-   *   不传 = 服务端按三项全开落库（与 `entriesOf()` 对用户记录的回退一致）。
+   *   不传 = 服务端按四项全开落库（与 `entriesOf()` 对用户记录的回退一致）。
    */
   entries?: string[]
-  teamMemberEnabled?: boolean
-  teamLeadEnabled?: boolean
   /**
    * ⚠️ 2026-10：这里原来还有 **`allowedActions` / `actionParams` / `debugActions`**
    *    三个"行动权限"字段（D40 收口时它们是审核者身上的配置）。**整个能力从
@@ -1027,10 +1027,6 @@ export async function createAgent(input: {
       runtimeKey: input.runtimeKey,
       reviewStandard: input.reviewStandard ?? null,
       ...(input.entries !== undefined ? { entries: input.entries } : {}),
-      ...(input.teamMemberEnabled !== undefined
-        ? { teamMemberEnabled: input.teamMemberEnabled }
-        : {}),
-      ...(input.teamLeadEnabled !== undefined ? { teamLeadEnabled: input.teamLeadEnabled } : {}),
     }),
   })
   await loadAgents()
