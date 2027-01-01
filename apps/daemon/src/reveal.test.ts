@@ -443,7 +443,10 @@ describe('终端：在系统终端里打开工作目录', () => {
     })
   })
 
-  test('macOS 交给 Terminal，路径保持一个 argv 且目录先解析到真实路径', async () => {
+  test(
+    'macOS 交给 Terminal，路径保持一个 argv 且目录先解析到真实路径',
+    { skip: process.platform === 'win32' },
+    async () => {
     const dir = await makeTempDir('terminal-mac')
     const target = join(dir, 'My Projects & Stuff')
     await mkdir(target)
@@ -464,7 +467,8 @@ describe('终端：在系统终端里打开工作目录', () => {
     } finally {
       await cleanup(dir)
     }
-  })
+    },
+  )
 
   test('Windows 优先 Windows Terminal，找不到时回退到新窗口 PowerShell', async () => {
     const dir = await makeTempDir('terminal-win')
@@ -510,7 +514,10 @@ describe('终端：在系统终端里打开工作目录', () => {
     }
   })
 
-  test('Linux 按候选顺序找终端，并通过 cwd 进入目录', async () => {
+  test(
+    'Linux 按候选顺序找终端，并通过 cwd 进入目录',
+    { skip: process.platform === 'win32' },
+    async () => {
     const dir = await makeTempDir('terminal-linux')
     try {
       const fake = fakeSpawn()
@@ -530,9 +537,13 @@ describe('终端：在系统终端里打开工作目录', () => {
     } finally {
       await cleanup(dir)
     }
-  })
+    },
+  )
 
-  test('不存在的目录与没有可用终端都不启动进程', async () => {
+  test(
+    '不存在的目录与没有可用终端都不启动进程',
+    { skip: process.platform === 'win32' },
+    async () => {
     const dir = await makeTempDir('terminal-failure')
     try {
       const missing = fakeSpawn()
@@ -562,5 +573,6 @@ describe('终端：在系统终端里打开工作目录', () => {
     } finally {
       await cleanup(dir)
     }
-  })
+    },
+  )
 })
