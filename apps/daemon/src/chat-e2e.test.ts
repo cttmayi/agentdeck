@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { startDaemon, type DaemonHandle } from './server.ts'
 import { cleanup, makeTempDir } from './testing/tmp.ts'
 import { bundledMaterialRoot } from './material-seed.ts'
+import { experimentPlatformReadRoot } from './experiment-context.ts'
 
 /**
  * ══════════════════════════════════════════════════════════════════
@@ -131,6 +132,9 @@ const postJson = (path: string, body: unknown): Promise<{ status: number; body: 
     body: JSON.stringify(body),
   })
 
+const apiPath = (...segments: string[]): string =>
+  ['', ...segments].join(String.fromCharCode(47))
+
 /**
  * ★ 2026-11（D161）：首启**不再播种普通智能体**（「助手」现在是平台成员），所以这些
  *   e2e 原来那句 `list.find((a) => a.builtin !== true)` 已经取不到任何东西。
@@ -217,6 +221,63 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     const roots = JSON.parse(rawRoots) as string[]
     assert.ok(roots.includes(bundledMaterialRoot()))
     assert.ok(roots.includes(join(dataDir, 'runtime', 'platform-manager', conversation.workspaceId)))
+  })
+
+  test('新建实验创建独立关联对话，运行注入实验资料，删除对话保留实验', async () => {
+    const created = await postJson(apiPath('api', 'experiments', 'conversations'), {
+      agentId,
+      title: '验证闭环实验',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const { experiment, conversation } = created.body as {
+      experiment: { id: string; title: string; workDir: string; status: string }
+      conversation: { id: string; experimentId: string; workDir: string }
+    }
+    assert.equal(experiment.status, 'draft')
+    assert.equal(experiment.title, '验证闭环实验')
+    assert.equal(conversation.experimentId, experiment.id)
+    assert.equal(conversation.workDir, experiment.workDir)
+
+    const briefPath = join(experiment.workDir, 'experiment', 'brief.md')
+    const rulesPath = join(experiment.workDir, 'experiment', 'rules.md')
+    assert.equal(existsSync(briefPath), true)
+    assert.equal(existsSync(rulesPath), true)
+
+    const locked = await json(apiPath('api', 'conversations', conversation.id), {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workDir: join(dataDir, 'another-directory') }),
+    })
+    assert.equal(locked.status, 409)
+    assert.equal((locked.body as { code: string }).code, 'experiment_workdir_locked')
+
+    const sent = await postJson(apiPath('api', 'conversations', conversation.id, 'turns'), {
+      text: '先补全目标，再写实验程序',
+    })
+    assert.equal(sent.status, 202, JSON.stringify(sent.body))
+    const runId = (sent.body as { runId: string }).runId
+    await waitForTerminal(runId)
+
+    const delivered = [backend.seenSystem.at(-1) ?? '', backend.seen.at(-1) ?? ''].join('\n\n')
+    assert.ok(delivered.includes(experiment.id))
+    assert.ok(delivered.includes(experiment.workDir))
+    assert.ok(delivered.includes(briefPath))
+    assert.ok(delivered.includes(rulesPath))
+    assert.ok(delivered.includes(join(bundledMaterialRoot(), 'experiment', 'README.md')))
+
+    const environment = backend.seenEnvs.at(-1) ?? {}
+    const readRootsKey = Object.keys(environment).find((key) => key.endsWith('PLATFORM_READ_ROOTS'))
+    assert.ok(readRootsKey)
+    const readRoots = JSON.parse(environment[readRootsKey] ?? '[]') as string[]
+    assert.ok(readRoots.includes(experimentPlatformReadRoot()))
+
+    const removed = await json(apiPath('api', 'conversations', conversation.id), {
+      method: 'DELETE',
+    })
+    assert.equal(removed.status, 200)
+    const preserved = await json(apiPath('api', 'experiments', experiment.id))
+    assert.equal(preserved.status, 200)
+    assert.equal(existsSync(briefPath), true)
   })
 
   test('提到的外部路径会落盘并进入运行环境，右侧改读写后再次提及不会降级', async () => {

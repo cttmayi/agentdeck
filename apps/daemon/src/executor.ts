@@ -54,6 +54,7 @@ import { defaultIsolationDeps, isolationRootFor, profileFor } from './run-hooks/
 import { homeKeyForAgent } from './run-hooks/managed-home.ts'
 import { DEFAULT_LOCALE } from '@agentdeck/i18n'
 import { bundledMaterialRoot } from './material-seed.ts'
+import { experimentPlatformReadRoot } from './experiment-context.ts'
 import { slotOf } from './platform-slots.ts'
 import { externalPathPolicyEnv } from './external-paths.ts'
 
@@ -1408,12 +1409,15 @@ export class RunExecutor {
                 : [join(this.#deps.dataDir, 'runtime', 'platform-manager', run.workspaceId)]),
             ]
           : []
-      const externalPathPolicies =
+      const conversationForRun =
         run.subject.type === 'conversation'
-          ? (
-              (await store.getConversation(run.subject.id as ConversationId))?.externalPaths ?? []
-            )
-          : []
+          ? await store.getConversation(run.subject.id as ConversationId)
+          : null
+      if (conversationForRun?.experimentId !== undefined) {
+        platformManagerReadRoots.push(experimentPlatformReadRoot())
+      }
+      const externalPathPolicies =
+        conversationForRun?.externalPaths ?? []
       const teamTemplateContext = prepared?.team ?? null
       const deliveryPrompt = prepared?.prompt ?? req.prompt
 

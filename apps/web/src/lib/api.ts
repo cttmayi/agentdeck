@@ -1017,6 +1017,7 @@ export interface Conversation {
   id: string
   workspaceId: string
   agentId: string
+  experimentId?: string
   /**
    * 这个对话**额外带**的 skill（第一句话定下来，之后只读）。
    *
@@ -1073,6 +1074,15 @@ export interface ConversationListItem extends Conversation {
     turnId: string
     succeeded: boolean
   } | null
+}
+
+export interface Experiment {
+  id: string
+  title: string
+  workDir: string
+  status: 'draft' | 'running' | 'completed' | 'failed' | 'interrupted'
+  createdAt: number
+  updatedAt: number
 }
 
 export type TeamParty =

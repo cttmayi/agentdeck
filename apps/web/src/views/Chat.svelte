@@ -178,6 +178,7 @@
     setConversationPinned,
     skills,
     startConversation,
+    startExperimentConversation,
   } from '../lib/stores.ts'
 
   /** 当前是否展示在用户面前。App 让聊天页常驻，隐藏时保留状态但停止页面级副作用。 */
@@ -872,6 +873,11 @@
    *    skill 之后框里会跳成某个执行者的名字，看起来像点错了。
    */
   let draftChoice = ''
+  let experimentCreateOpen = false
+  let experimentTitle = ''
+  let experimentAgentId = ''
+  let experimentCreating = false
+  let experimentCreateError = ''
   /**
    * 这一项**实际**意味着什么：绑谁 + 额外带哪条 skill。
    *
@@ -942,7 +948,7 @@
   let collaborationRailOpen = false
   let workspaceRecoveryPromptedTeamId = ''
   let railNeedsWorkspaceRecovery = false
-  const railHasExperiment = false
+  $: railHasExperiment = activeConversation?.experimentId !== undefined
   let teamSupported = false
   /**
    * ★★ D463（使用者："里面有很多路径……只显示路径，不能点击打开，有点不方便"）：
@@ -2453,6 +2459,34 @@
     }
   }
 
+  function openExperimentCreate(): void {
+    const preferred =
+      executors.find((agent) => agent.id === $effectiveDefaultAgentId) ?? executors[0]
+    experimentTitle = ''
+    experimentAgentId = preferred?.id ?? ''
+    experimentCreateError = ''
+    experimentCreateOpen = true
+  }
+
+  async function createExperimentConversation(): Promise<void> {
+    if (experimentCreating || experimentTitle.trim() === '' || experimentAgentId === '') return
+    experimentCreating = true
+    experimentCreateError = ''
+    try {
+      await startExperimentConversation({
+        agentId: experimentAgentId,
+        title: experimentTitle.trim(),
+      })
+      railMode = 'experiments'
+      setFilesRail(true)
+      experimentCreateOpen = false
+    } catch (err) {
+      experimentCreateError = err instanceof Error ? err.message : String(err)
+    } finally {
+      experimentCreating = false
+    }
+  }
+
   function startDrafting(): void {
     chatSettingsOpen = false
     drafting = true
@@ -2506,6 +2540,13 @@
       icon: 'plus' as const,
       disabled: drafting,
       onActivate: startDrafting,
+    },
+    {
+      id: 'new-experiment',
+      label: $t('chat.experiment.new'),
+      kind: 'secondary' as const,
+      disabled: drafting || experimentCreating,
+      onActivate: openExperimentCreate,
     },
     // 聊天页自己的全局入口：进入平台管理者新建对话。
     {
@@ -4444,6 +4485,10 @@
                 data-rail-mode="experiments"
                 aria-selected={effectiveRailMode === 'experiments'}
                 disabled={!railTabs.experiments.available}
+                onclick={() => {
+                  railMode = 'experiments'
+                  setFilesRail(true)
+                }}
               >{$t('chat.team.tabExperiments')}</button>
             </div>
             <div class="files-rail-acts">
@@ -4506,6 +4551,11 @@
                 reloadKey={filesReloadKey}
                 bind:count={filesCount}
               />
+            </div>
+          {:else if effectiveRailMode === 'experiments'}
+            <div class="files-rail-tree" data-experiment-rail>
+              <p class="hint">{$t('chat.experiment.draftStatus')}</p>
+              <p class="hint">{$t('chat.experiment.nextStep')}</p>
             </div>
           {:else if filesState === 'unsupported'}
             <p class="hint" data-files-need-restart>{$t('chat.filesNeedRestart')}</p>
@@ -4776,6 +4826,56 @@
       的高度、自己内部滚动——给固定 max-height 会让弹窗里出现**两个**滚动条
       （任务详情页为这件事改过一次，D69.12）。
     -->
+    <Modal
+      open={experimentCreateOpen}
+      title={$t('chat.experiment.new')}
+      subtitle={$t('chat.experiment.newHint')}
+      size="wide"
+      closeLabel={$t('common.close')}
+      ariaLabel={$t('chat.experiment.new')}
+      onclose={() => {
+        if (!experimentCreating) experimentCreateOpen = false
+      }}
+    >
+      <div class="experiment-create">
+        {#if experimentCreateError !== ''}
+          <p class="notice bad">{experimentCreateError}</p>
+        {/if}
+        <div class="field field--flush">
+          <label for="experiment-title">{$t('chat.experiment.title')}</label>
+          <input
+            id="experiment-title"
+            bind:value={experimentTitle}
+            maxlength="200"
+            placeholder={$t('chat.experiment.titlePlaceholder')}
+          >
+        </div>
+        <div class="field field--flush">
+          <label for="experiment-agent">{$t('chat.agentLabel')}</label>
+          <select id="experiment-agent" class="select--full" bind:value={experimentAgentId}>
+            {#each executors as agent (agent.id)}
+              <option value={agent.id}>{agent.name}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="detail-actions">
+          <button
+            type="button"
+            class="btn btn--ghost"
+            disabled={experimentCreating}
+            onclick={() => (experimentCreateOpen = false)}
+          >{$t('common.cancel')}</button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            data-experiment-create-submit
+            disabled={experimentCreating || experimentTitle.trim() === '' || experimentAgentId === ''}
+            onclick={() => void createExperimentConversation()}
+          >{experimentCreating ? $t('common.creating') : $t('chat.experiment.create')}</button>
+        </div>
+      </div>
+    </Modal>
+
     <Modal
       open={detailRunId !== ''}
       title={$t('chat.turnDetailTitle')}
@@ -5543,6 +5643,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1);
+  }
+
+  .experiment-create {
+    display: grid;
+    gap: var(--sp-3);
   }
 
   .turn-placeholder {

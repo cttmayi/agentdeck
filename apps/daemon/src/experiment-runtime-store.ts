@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ulid } from '@agentdeck/protocol'
 import { atomicWrite, ensureDir, readJsonOrNull } from '@agentdeck/store-file'
@@ -160,6 +160,18 @@ export class ExperimentStore {
     }
     await this.save(state)
     return this.view(state)
+  }
+
+  discardDraft(id: string): Promise<void> {
+    return this.serialize(id, async () => {
+      const state = this.states.get(id)
+      if (state === undefined) return
+      if (state.executions.length > 0 || state.flowVersions.length > 0) {
+        throw new ExperimentStoreError(409, 'experiment_not_draft', '只能撤回尚未保存流程的实验')
+      }
+      await rm(join(this.root, id), { recursive: true, force: true })
+      this.states.delete(id)
+    })
   }
 
   get(id: string): ReturnType<ExperimentStore['view']> | null {

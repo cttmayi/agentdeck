@@ -1165,6 +1165,7 @@ export const Conversation = z.object({
    *    "未知"，所以解析成一个空数组而不是拒绝。
    */
   skillIds: z.array(SkillId).default([]),
+  experimentId: z.string().min(1).optional(),
   /** 标题。缺省取第一句话的第一个非空行（可改）。 */
   title: z.string().min(1).max(200),
   /**

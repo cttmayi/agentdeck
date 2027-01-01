@@ -1167,6 +1167,25 @@ export const chatText = {
   'chat.team.tabCollaboration': { zh: '协作', en: 'Team' },
   'chat.team.tabFiles': { zh: '目录', en: 'Directory' },
   'chat.team.tabExperiments': { zh: '实验', en: 'Experiments' },
+  'chat.experiment.new': { zh: '新建实验', en: 'New experiment' },
+  'chat.experiment.newHint': {
+    zh: '创建独立实验和实验对话；此时尚未保存流程，也不会开始运行。',
+    en: 'Create an independent experiment and its conversation. No flow is saved and nothing starts yet.',
+  },
+  'chat.experiment.title': { zh: '实验标题', en: 'Experiment title' },
+  'chat.experiment.titlePlaceholder': {
+    zh: '例如：验证训练后的模型',
+    en: 'For example: validate the trained model',
+  },
+  'chat.experiment.create': { zh: '创建实验', en: 'Create experiment' },
+  'chat.experiment.draftStatus': {
+    zh: '实验已创建，流程还是空草案。',
+    en: 'The experiment exists, and its flow is still an empty draft.',
+  },
+  'chat.experiment.nextStep': {
+    zh: '在左侧对话说明目标和验收要求，让智能体编写实验程序与资料；保存和运行由你确认。',
+    en: 'Describe the goal and acceptance criteria in the conversation. The agent writes the program and materials; you confirm saving and running.',
+  },
   'chat.team.leadName': { zh: '负责人 · {name}', en: 'Lead · {name}' },
   'chat.team.leadParty': { zh: '负责人 {name}', en: 'Lead {name}' },
   'chat.team.statusPending': { zh: '等待确认', en: 'Awaiting approval' },

@@ -216,6 +216,11 @@ export async function submitChatTurn(
     dataDir?: string
     log?: { info?: (message: string) => void; warn?: (message: string) => void }
     externalPathExists?: (path: string) => Promise<boolean>
+    experiment?: {
+      id: string
+      status: string
+      flowVersion: number | null
+    }
   },
 ): Promise<ChatTurnOutcome> {
   const log = opts?.log
@@ -318,7 +323,7 @@ export async function submitChatTurn(
       })
   }
 
-  const runtimeInstructions =
+  const baseInstructions =
     slot === 'platform-manager'
       ? [
           effectiveInstructions(agent),
@@ -349,6 +354,27 @@ export async function submitChatTurn(
             : []),
         ].join('\n')
       : effectiveInstructions(agent)
+  const experimentInstructions =
+    opts?.experiment === undefined
+      ? ''
+      : [
+          '## 当前实验',
+          '',
+          `当前对话绑定实验 \`${opts.experiment.id}\`。`,
+          `状态：${opts.experiment.status}`,
+          `当前流程：${opts.experiment.flowVersion === null ? '尚未保存' : `v${String(opts.experiment.flowVersion)}`}`,
+          `实验工作目录：\`${dir}\``,
+          `目标与验收要求：\`${join(dir, 'experiment', 'brief.md')}\``,
+          `项目约定：\`${join(dir, 'experiment', 'rules.md')}\``,
+          '',
+          `开始编写或修改实验程序前，完整阅读平台资料 \`${join(bundledMaterialRoot(), 'experiment', 'README.md')}\`、\`${join(bundledMaterialRoot(), 'experiment', 'lifecycle.md')}\` 和 \`${join(bundledMaterialRoot(), 'experiment', 'runtime-api.md')}\`，以及本次实验资料。`,
+          '',
+          '实验程序负责流程、调用具体智能体、验证和判断何时结束；当前对话中的智能体负责讨论并编写实验程序与实验资料。',
+          '保存流程、运行、继续和停止实验由使用者确认；不要直接调用平台实验管理接口。',
+        ].join('\n')
+  const runtimeInstructions = [baseInstructions, experimentInstructions]
+    .filter((part) => part !== '')
+    .join('\n\n')
 
   const seq = maxSeq(await store.listChatTurns(conversation.id)) + 1
   /*

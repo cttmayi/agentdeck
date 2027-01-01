@@ -120,7 +120,7 @@ import { TriggerServiceRuntime } from './trigger-service-runtime.ts'
 import { TriggerServiceStore, TriggerServiceValidationError } from './trigger-services-store.ts'
 import { TriggerDependencyManager } from './trigger-service-environment.ts'
 import { ExperimentRuntime, type ExperimentAgentRunGateway } from './experiment-runtime.ts'
-import { handleExperimentHttp } from './experiment-runtime-http.ts'
+import { handleExperimentHttp, isLoopbackOrigin } from './experiment-runtime-http.ts'
 import { ExperimentStore } from './experiment-runtime-store.ts'
 import {
   type TriggerService,
@@ -2211,6 +2211,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const cleanupPlansOf = async (
     conversation: Conversation,
   ): Promise<{ auto: boolean; plans: WorkDirPlan[] }> => {
+    if (conversation.experimentId !== undefined) return { auto: false, plans: [] }
     const dirs = await chatWorkDirsOf(conversation)
     const agent = await store.getAgentById(conversation.agentId).catch(() => null)
     const managed = await managedPathsOf(agent)
@@ -3169,6 +3170,65 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           allowLanRemoteDirectory ? '（只接受回环或局域网私有 IPv4 地址）' : '（只接受回环地址）'
         }`,
       })
+      return
+    }
+
+    if (
+      req.method === 'POST' &&
+      requestPath === ['', 'api', 'experiments', 'conversations'].join(String.fromCharCode(47))
+    ) {
+      res.setHeader('Cache-Control', 'no-store')
+      const origin = req.headers.origin
+      if (typeof origin === 'string' && origin !== '' && !isLoopbackOrigin(origin)) {
+        sendJson(res, 403, { code: 'origin_not_allowed', error: '实验管理接口只允许本机页面访问' })
+        return
+      }
+      if (experimentRuntime === null) {
+        sendJson(res, 503, { code: 'experiments_unavailable', error: '实验运行设施尚未就绪' })
+        return
+      }
+      const runtime = experimentRuntime
+      const body = (await readJsonBody(req)) as { title?: unknown; agentId?: unknown }
+      const title = typeof body.title === 'string' ? body.title.trim() : ''
+      const agentId = typeof body.agentId === 'string' ? body.agentId : ''
+      if (title === '' || title.length > 200) {
+        sendJson(res, 400, { code: 'invalid_title', error: '标题必须是 1 到 200 个字符' })
+        return
+      }
+      const agent = await store.getAgentById(agentId as Agent['id'])
+      if (!agent || agent.workspaceId !== workspaceId) {
+        sendJson(res, 400, { code: 'agent_not_found', error: '执行者不存在' })
+        return
+      }
+      if (!canChat(agent)) {
+        sendJson(res, 400, { code: 'agent_no_chat', error: `「${agent.name}」不参与对话` })
+        return
+      }
+      const experiment = await runtime.createExperiment(title)
+      const now = Date.now()
+      const conversation: Conversation = {
+        id: ulid() as ConversationId,
+        workspaceId,
+        agentId: agent.id,
+        skillIds: [],
+        title: experiment.title,
+        workDir: experiment.workDir,
+        experimentId: experiment.id,
+        createdAt: now,
+        updatedAt: now,
+        lastTurnAt: null,
+        lastSeenTerminalTurnId: null,
+        pinnedAt: null,
+        externalPaths: [],
+        turnCount: 0,
+      }
+      try {
+        await store.insertConversation(conversation)
+      } catch (error) {
+        await runtime.store.discardDraft(experiment.id).catch(() => undefined)
+        throw error
+      }
+      sendJson(res, 201, { experiment, conversation })
       return
     }
 
@@ -8566,9 +8626,22 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 201, { conversation, turn: null, runId: null, failure: null })
         return
       }
+      const experiment =
+        conversation.experimentId === undefined
+          ? null
+          : experimentStore.get(conversation.experimentId)
       const out = await teamService.withConversationWrite(conversation.id, () =>
         submitChatTurn(store, executor, conversation, agent, text, now, workRoot, {
           dataDir: options.dataDir,
+          ...(experiment === null
+            ? {}
+            : {
+                experiment: {
+                  id: experiment.id,
+                  status: experiment.status,
+                  flowVersion: experiment.flowVersions.at(-1)?.version ?? null,
+                },
+              }),
         }),
       )
       sendJson(res, 201, out)
@@ -9291,6 +9364,14 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           patch.title = title.slice(0, 200)
         }
         if (body?.workDir !== undefined) {
+          const current = await store.getConversation(id)
+          if (current?.experimentId !== undefined) {
+            sendJson(res, 409, {
+              error: '实验对话的工作目录由实验固定，不能在这里更换。',
+              code: 'experiment_workdir_locked',
+            })
+            return
+          }
           if (body.workDir !== null && typeof body.workDir !== 'string') {
             sendJson(res, 400, { error: 'workDir 只能是字符串或 null' })
             return
@@ -9981,6 +10062,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         })
         return
       }
+      const experiment =
+        conversation.experimentId === undefined
+          ? null
+          : experimentStore.get(conversation.experimentId)
       const out = await teamService.withConversationWrite(conversation.id, () =>
         submitChatTurn(
           store,
@@ -9994,6 +10079,15 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
             dataDir: options.dataDir,
             // ★ D337：这一轮的附件（已在上面的 `verifyAttachments` 校验过）
             attachments: attached.attachments,
+            ...(experiment === null
+              ? {}
+              : {
+                  experiment: {
+                    id: experiment.id,
+                    status: experiment.status,
+                    flowVersion: experiment.flowVersions.at(-1)?.version ?? null,
+                  },
+                }),
             // ★ D273：现场清单/资料写失败要说得出来（静默失败是本仓库最防的一类）
             log: { info: (m) => info(m), warn: (m) => warn(m) },
           },

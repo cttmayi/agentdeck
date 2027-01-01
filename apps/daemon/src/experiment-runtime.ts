@@ -22,6 +22,7 @@ import {
   ExperimentStoreError,
   type ExperimentAuthorization,
 } from './experiment-runtime-store.ts'
+import { initializeExperimentWorkspace } from './experiment-workspace.ts'
 
 export interface ExperimentAgentRunHandle {
   runId: string
@@ -117,14 +118,16 @@ export class ExperimentRuntime {
     }
   }
 
-  async createExperiment(rawTitle: unknown): Promise<ReturnType<ExperimentStore['get']>> {
+  async createExperiment(rawTitle: unknown): Promise<NonNullable<ReturnType<ExperimentStore['get']>>> {
     if (typeof rawTitle !== 'string' || rawTitle.trim() === '' || rawTitle.trim().length > 500) {
       throw new ExperimentInputError('invalid_title', 'title 必须是 1 到 500 个字符的字符串')
     }
     const root = join(this.options.workRoot, 'experiments')
     await ensureDir(root)
     const workDir = await mkdirCandidate(root)
-    return this.store.createExperiment({ title: rawTitle.trim(), workDir, now: Date.now() })
+    const title = rawTitle.trim()
+    await initializeExperimentWorkspace(workDir, title)
+    return this.store.createExperiment({ title, workDir, now: Date.now() })
   }
 
   async setFlow(id: string, rawFlow: unknown): Promise<ReturnType<ExperimentStore['get']>> {

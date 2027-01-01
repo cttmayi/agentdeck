@@ -30,7 +30,7 @@ function segmentOf(value: string): string | null {
   }
 }
 
-function isLoopbackOrigin(origin: string): boolean {
+export function isLoopbackOrigin(origin: string): boolean {
   let parsed: URL
   try {
     parsed = new URL(origin)

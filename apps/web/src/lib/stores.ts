@@ -8,6 +8,7 @@ import {
   type ChatTurnView,
   type Conversation,
   type ConversationListItem,
+  type Experiment,
   type FirstSentenceKind,
   type Identity,
   type InboxItem,
@@ -678,6 +679,22 @@ export async function startConversation(input: {
         ...(input.ephemeral === true ? { ephemeral: true } : {}),
         ...(input.skillIds && input.skillIds.length > 0 ? { skillIds: input.skillIds } : {}),
       }),
+    },
+  )
+  await loadConversations()
+  await openConversation(out.conversation.id)
+  return out
+}
+
+export async function startExperimentConversation(input: {
+  agentId: string
+  title: string
+}): Promise<{ experiment: Experiment; conversation: Conversation }> {
+  const out = await api<{ experiment: Experiment; conversation: Conversation }>(
+    ['', 'api', 'experiments', 'conversations'].join(String.fromCharCode(47)),
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
     },
   )
   await loadConversations()
