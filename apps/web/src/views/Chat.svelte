@@ -4198,15 +4198,18 @@
           <p class="hint">{$t('chat.experiment.newHint')}</p>
         {:else if draftingCollaboration}
           <p class="hint">{$t('chat.collaboration.newHint')}</p>
-        {:else}
-        {#if heldBackSkills.length > 0}
-          <p class="hint" data-skills-need-restart>
-            {$t('chat.skillsNeedRestart', {
-              skills: heldBackSkills.map((s) => s.name).join(', '),
-            })}
-          </p>
         {/if}
-        <p class="hint">{$t('chat.agentHint')}</p>
+        {#if !draftingExperiment}
+        {#if !draftingCollaboration}
+          {#if heldBackSkills.length > 0}
+            <p class="hint" data-skills-need-restart>
+              {$t('chat.skillsNeedRestart', {
+                skills: heldBackSkills.map((s) => s.name).join(', '),
+              })}
+            </p>
+          {/if}
+          <p class="hint">{$t('chat.agentHint')}</p>
+        {/if}
         <!--
           工作目录（2026-10 起**只在这里设**）：建对话时定一次，之后详情页只读。
           留空 = 平台自动分配（`conversation.workDir = null`）；填了 = 接进你的
@@ -4241,6 +4244,7 @@
           <p class="hint bad" data-workdir-used>{workDirUsageNote($t, user)}</p>
         {/each}
         <p class="hint">{$t('chat.workDirWarning')}</p>
+        {#if !draftingCollaboration}
         {#if draftSkill !== null}
           <p class="hint" data-skill-owner>
             {draftSkillOwned
@@ -4251,8 +4255,9 @@
               : $t('chat.skillSelfCarried', {
                   agent: agentNames.get(draftPick.agentId) ?? '—',
                   skill: draftSkill.name,
-                })}
+            })}
           </p>
+        {/if}
         {/if}
         {/if}
         {#if errorText !== ''}
