@@ -3,6 +3,32 @@
 本文件由 `pnpm run release` 维护：条目机械取自 `git log`（上一版 tag 之后），
 不做摘要、不调用模型——"这一版改了什么"必须能一条条核对到提交。
 
+## [0.9.27] - 2027-01-02
+
+**验证**：`pnpm run check + build:web` 全绿（**3389** 条测试，0 失败）。
+
+- fix: cover collaboration conversation boundaries
+- fix: allow work directory for collaboration
+- feat: create collaboration conversations
+- fix: reuse drafting view for experiments
+- feat: create experiment conversations
+- fix: keep chat side tabs visible
+- feat: add experiment runtime control
+- docs: defer commits until design is settled
+- docs: support goal-driven experiment records
+- docs: simplify experiment workspace workflow
+- docs: redesign experiment demo as a chat workspace
+- docs: move experiment directory to page footer
+- docs: add work directory tree to experiment demo
+- docs: open experiment reports in FileViewer
+- docs: simplify experiment demo to generic list and links
+- docs: annotate experiment and platform display ownership
+- docs: show experiment flow adjustments in demo
+- docs: add experiment preparation handoff to demo
+- docs: add experiment loop interface demo
+- fix: answer chat questions before making changes
+- fix: do not label empty files as too large
+
 ## [0.9.26] - 2027-01-01
 
 **验证**：`pnpm run check + build:web` 全绿（**3357** 条测试，0 失败）。
