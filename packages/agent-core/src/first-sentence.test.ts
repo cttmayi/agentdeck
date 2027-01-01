@@ -532,6 +532,15 @@ describe('第一句话：默认模版', () => {
     assert.doesNotMatch(DEFAULT_TEMPLATES.execute.setting ?? '', /干活时能用的工具包/)
   })
 
+  test('★★ 聊天默认规则先分清提问与执行：问句先回答，明确要求或确认方案后才动手', () => {
+    const setting = DEFAULT_TEMPLATES.chat.setting ?? ''
+    assert.ok(setting.includes('提问、质疑、核对现状，或“为什么、是否、怎么”这类话只回答'))
+    assert.ok(setting.includes('只有用户明确要求你改、修、做、继续执行，或已经确认方案时，才动手'))
+    assert.ok(setting.includes('上一轮有未完成的修改或计划，也不会把这一轮的问句自动变成执行指令'))
+    assert.ok(setting.includes('意图不明确时先回答或问一句'))
+    assert.ok(!setting.includes('需要动手就动手'))
+  })
+
   test('★ ① 设定框默认 = 框架 + `{{identity}}`；② 任务框 = `{{task}}` + 附件段（条件）', () => {
     for (const kind of KINDS) {
       /*
