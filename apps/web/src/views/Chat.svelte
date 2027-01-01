@@ -873,11 +873,7 @@
    *    skill 之后框里会跳成某个执行者的名字，看起来像点错了。
    */
   let draftChoice = ''
-  let experimentCreateOpen = false
-  let experimentTitle = ''
-  let experimentAgentId = ''
-  let experimentCreating = false
-  let experimentCreateError = ''
+  let draftingExperiment = false
   /**
    * 这一项**实际**意味着什么：绑谁 + 额外带哪条 skill。
    *
@@ -2267,7 +2263,9 @@
   $: draftIsPlatformManager =
     draftPick.agentId !== '' && draftPick.agentId === draftPlatformManagerId
   $: composerPlaceholderKey =
-    drafting && draftIsPlatformManager
+    drafting && draftingExperiment
+      ? ('chat.experiment.placeholder' as const)
+      : drafting && draftIsPlatformManager
       ? platformManagerPlaceholderKey(draftDesignTarget)
       : ('chat.placeholder' as const)
   /** 被这个旧 daemon 挡住、因此没进选项的那些 skill（页面上要点名说出来）。 */
@@ -2444,13 +2442,23 @@
     creating = true
     errorText = ''
     try {
-      await startConversation({
-        agentId: draftPick.agentId,
-        ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
-        ...(draftPick.skillId === '' ? {} : { skillIds: [draftPick.skillId] }),
-        ...(draftEphemeral ? { ephemeral: true } : {}),
-      })
+      if (draftingExperiment) {
+        await startExperimentConversation({
+          agentId: draftPick.agentId,
+          title: $t('chat.experiment.untitled'),
+        })
+        railMode = 'experiments'
+        setFilesRail(true)
+      } else {
+        await startConversation({
+          agentId: draftPick.agentId,
+          ...(draftWorkDir.trim() === '' ? {} : { workDir: draftWorkDir.trim() }),
+          ...(draftPick.skillId === '' ? {} : { skillIds: [draftPick.skillId] }),
+          ...(draftEphemeral ? { ephemeral: true } : {}),
+        })
+      }
       drafting = false
+      draftingExperiment = false
       input = ''
     } catch (err) {
       errorText = err instanceof Error ? err.message : String(err)
@@ -2459,37 +2467,22 @@
     }
   }
 
-  function openExperimentCreate(): void {
+  function startExperimentDrafting(): void {
+    startDrafting()
+    draftingExperiment = true
     const preferred =
       executors.find((agent) => agent.id === $effectiveDefaultAgentId) ?? executors[0]
-    experimentTitle = ''
-    experimentAgentId = preferred?.id ?? ''
-    experimentCreateError = ''
-    experimentCreateOpen = true
-  }
-
-  async function createExperimentConversation(): Promise<void> {
-    if (experimentCreating || experimentTitle.trim() === '' || experimentAgentId === '') return
-    experimentCreating = true
-    experimentCreateError = ''
-    try {
-      await startExperimentConversation({
-        agentId: experimentAgentId,
-        title: experimentTitle.trim(),
-      })
-      railMode = 'experiments'
-      setFilesRail(true)
-      experimentCreateOpen = false
-    } catch (err) {
-      experimentCreateError = err instanceof Error ? err.message : String(err)
-    } finally {
-      experimentCreating = false
-    }
+    draftChoice = preferred === undefined ? '' : `agent:${preferred.id}`
+    draftPick = { agentId: preferred?.id ?? '', skillId: '' }
+    draftDesignTarget = null
+    draftWorkDir = ''
+    draftEphemeral = false
   }
 
   function startDrafting(): void {
     chatSettingsOpen = false
     drafting = true
+    draftingExperiment = false
     errorText = ''
     /*
      * ⚠️ D493：这里原来有一句 `input = ''`。草稿改成按对话存之后它必须**删掉**——
@@ -2545,8 +2538,8 @@
       id: 'new-experiment',
       label: $t('chat.experiment.new'),
       kind: 'secondary' as const,
-      disabled: drafting || experimentCreating,
-      onActivate: openExperimentCreate,
+      disabled: drafting,
+      onActivate: startExperimentDrafting,
     },
     // 聊天页自己的全局入口：进入平台管理者新建对话。
     {
@@ -2702,6 +2695,25 @@
     if (drafting) {
       if (draftPick.agentId === '') {
         errorText = $t('chat.noExecutor')
+        return
+      }
+      if (draftingExperiment) {
+        sending = true
+        try {
+          const out = await startExperimentConversation({ agentId: draftPick.agentId, text })
+          drafting = false
+          draftingExperiment = false
+          railMode = 'experiments'
+          setFilesRail(true)
+          input = ''
+          reportExternalPathScan(out.externalPathScan)
+          chatLiveRunId.set(out.runId)
+          if (out.runId === null) errorText = out.turn?.error ?? $t('chat.turnFailed')
+        } catch (err) {
+          errorText = err instanceof Error ? err.message : String(err)
+        } finally {
+          sending = false
+        }
         return
       }
       /**
@@ -3562,6 +3574,7 @@
   async function select(id: string): Promise<void> {
     if (id === $activeConversationId && !drafting) return
     drafting = false
+    draftingExperiment = false
     pendingText = ''
     errorText = ''
     chatLiveRunId.set(null)
@@ -3903,8 +3916,8 @@
           -->
           <div class="detail-head">
             <div class="detail-head-main">
-              <h2>{$t('chat.newConversation')}</h2>
-              {#if draftIsPlatformManager}
+              <h2>{draftingExperiment ? $t('chat.experiment.new') : $t('chat.newConversation')}</h2>
+              {#if !draftingExperiment && draftIsPlatformManager}
                 <p
                   class="detail-sub"
                   data-platform-manager-target={draftDesignTarget ?? 'any'}
@@ -3925,16 +3938,23 @@
                 class="btn btn--primary"
                 data-chat-create
                 disabled={creating || draftPick.agentId === ''}
-                title={$t('chat.createHint')}
+                title={draftingExperiment ? $t('chat.experiment.newHint') : $t('chat.createHint')}
                 onclick={() => void createDraftConversation()}
               >
-                {creating ? $t('common.creating') : $t('chat.createConversation')}
+                {creating
+                  ? $t('common.creating')
+                  : draftingExperiment
+                    ? $t('chat.experiment.create')
+                    : $t('chat.createConversation')}
               </button>
               <button
                 type="button"
                 class="btn btn--ghost"
                 data-chat-cancel
-                onclick={() => (drafting = false)}
+                onclick={() => {
+                  drafting = false
+                  draftingExperiment = false
+                }}
               >{$t('common.cancel')}</button>
             </div>
           </div>
@@ -4119,7 +4139,7 @@
                 >
               {/each}
             </optgroup>
-            {#if skillChoices.length > 0}
+            {#if !draftingExperiment && skillChoices.length > 0}
               <optgroup label={$t('chat.skillGroup')}>
                 {#each skillChoices as choice (choice.value)}
                   <option value={choice.value}>
@@ -4138,6 +4158,9 @@
         {#if executors.length === 0}
           <p class="notice warn">{$t('chat.noExecutor')}</p>
         {/if}
+        {#if draftingExperiment}
+          <p class="hint">{$t('chat.experiment.newHint')}</p>
+        {:else}
         {#if heldBackSkills.length > 0}
           <p class="hint" data-skills-need-restart>
             {$t('chat.skillsNeedRestart', {
@@ -4192,6 +4215,7 @@
                   skill: draftSkill.name,
                 })}
           </p>
+        {/if}
         {/if}
         {#if errorText !== ''}
           <p class="notice bad">{errorText}</p>
@@ -4826,56 +4850,6 @@
       的高度、自己内部滚动——给固定 max-height 会让弹窗里出现**两个**滚动条
       （任务详情页为这件事改过一次，D69.12）。
     -->
-    <Modal
-      open={experimentCreateOpen}
-      title={$t('chat.experiment.new')}
-      subtitle={$t('chat.experiment.newHint')}
-      size="wide"
-      closeLabel={$t('common.close')}
-      ariaLabel={$t('chat.experiment.new')}
-      onclose={() => {
-        if (!experimentCreating) experimentCreateOpen = false
-      }}
-    >
-      <div class="experiment-create">
-        {#if experimentCreateError !== ''}
-          <p class="notice bad">{experimentCreateError}</p>
-        {/if}
-        <div class="field field--flush">
-          <label for="experiment-title">{$t('chat.experiment.title')}</label>
-          <input
-            id="experiment-title"
-            bind:value={experimentTitle}
-            maxlength="200"
-            placeholder={$t('chat.experiment.titlePlaceholder')}
-          >
-        </div>
-        <div class="field field--flush">
-          <label for="experiment-agent">{$t('chat.agentLabel')}</label>
-          <select id="experiment-agent" class="select--full" bind:value={experimentAgentId}>
-            {#each executors as agent (agent.id)}
-              <option value={agent.id}>{agent.name}</option>
-            {/each}
-          </select>
-        </div>
-        <div class="detail-actions">
-          <button
-            type="button"
-            class="btn btn--ghost"
-            disabled={experimentCreating}
-            onclick={() => (experimentCreateOpen = false)}
-          >{$t('common.cancel')}</button>
-          <button
-            type="button"
-            class="btn btn--primary"
-            data-experiment-create-submit
-            disabled={experimentCreating || experimentTitle.trim() === '' || experimentAgentId === ''}
-            onclick={() => void createExperimentConversation()}
-          >{experimentCreating ? $t('common.creating') : $t('chat.experiment.create')}</button>
-        </div>
-      </div>
-    </Modal>
-
     <Modal
       open={detailRunId !== ''}
       title={$t('chat.turnDetailTitle')}
@@ -5643,11 +5617,6 @@
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1);
-  }
-
-  .experiment-create {
-    display: grid;
-    gap: var(--sp-3);
   }
 
   .turn-placeholder {

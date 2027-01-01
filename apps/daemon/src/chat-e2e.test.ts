@@ -280,6 +280,24 @@ describe('D49 端到端：聊天投递的就是那句话', () => {
     assert.equal(existsSync(briefPath), true)
   })
 
+  test('新建实验的第一句同时创建实验并运行', async () => {
+    const created = await postJson(apiPath('api', 'experiments', 'conversations'), {
+      agentId,
+      text: '开始一个验证实验',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const { experiment, conversation, runId } = created.body as {
+      experiment: { id: string; title: string }
+      conversation: { experimentId: string; title: string }
+      runId: string | null
+    }
+    assert.equal(experiment.title, '开始一个验证实验')
+    assert.equal(conversation.title, '开始一个验证实验')
+    assert.equal(conversation.experimentId, experiment.id)
+    assert.ok(runId)
+    await waitForTerminal(runId)
+  })
+
   test('提到的外部路径会落盘并进入运行环境，右侧改读写后再次提及不会降级', async () => {
     const externalDir = await makeTempDir('chat-external-paths')
     try {

@@ -688,13 +688,30 @@ export async function startConversation(input: {
 
 export async function startExperimentConversation(input: {
   agentId: string
-  title: string
-}): Promise<{ experiment: Experiment; conversation: Conversation }> {
-  const out = await api<{ experiment: Experiment; conversation: Conversation }>(
+  title?: string
+  text?: string
+}): Promise<{
+  experiment: Experiment
+  conversation: Conversation
+  turn: ChatTurnView | null
+  runId: string | null
+  externalPathScan?: { added: string[]; missing: string[] }
+}> {
+  const out = await api<{
+    experiment: Experiment
+    conversation: Conversation
+    turn: ChatTurnView | null
+    runId: string | null
+    externalPathScan?: { added: string[]; missing: string[] }
+  }>(
     ['', 'api', 'experiments', 'conversations'].join(String.fromCharCode(47)),
     {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        agentId: input.agentId,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.text === undefined ? {} : { text: input.text }),
+      }),
     },
   )
   await loadConversations()

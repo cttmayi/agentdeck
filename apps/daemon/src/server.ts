@@ -3188,11 +3188,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         return
       }
       const runtime = experimentRuntime
-      const body = (await readJsonBody(req)) as { title?: unknown; agentId?: unknown }
+      const body = (await readJsonBody(req)) as {
+        title?: unknown
+        agentId?: unknown
+        text?: unknown
+      }
       const title = typeof body.title === 'string' ? body.title.trim() : ''
+      const text = typeof body.text === 'string' ? body.text.trim() : ''
       const agentId = typeof body.agentId === 'string' ? body.agentId : ''
-      if (title === '' || title.length > 200) {
-        sendJson(res, 400, { code: 'invalid_title', error: '标题必须是 1 到 200 个字符' })
+      if (title.length > 200) {
+        sendJson(res, 400, { code: 'invalid_title', error: '标题不能超过 200 个字符' })
         return
       }
       const agent = await store.getAgentById(agentId as Agent['id'])
@@ -3204,14 +3209,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         sendJson(res, 400, { code: 'agent_no_chat', error: `「${agent.name}」不参与对话` })
         return
       }
-      const experiment = await runtime.createExperiment(title)
+      const experimentTitle =
+        title !== '' ? title : text === '' ? '未命名实验' : titleFromText(text)
+      const experiment = await runtime.createExperiment(experimentTitle)
       const now = Date.now()
       const conversation: Conversation = {
         id: ulid() as ConversationId,
         workspaceId,
         agentId: agent.id,
         skillIds: [],
-        title: experiment.title,
+        title: title !== '' ? title : text === '' ? '' : titleFromText(text),
         workDir: experiment.workDir,
         experimentId: experiment.id,
         createdAt: now,
@@ -3228,7 +3235,21 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
         await runtime.store.discardDraft(experiment.id).catch(() => undefined)
         throw error
       }
-      sendJson(res, 201, { experiment, conversation })
+      if (text === '') {
+        sendJson(res, 201, { experiment, conversation, turn: null, runId: null, failure: null })
+        return
+      }
+      const out = await teamService.withConversationWrite(conversation.id, () =>
+        submitChatTurn(store, executor, conversation, agent, text, now, workRoot, {
+          dataDir: options.dataDir,
+          experiment: {
+            id: experiment.id,
+            status: experiment.status,
+            flowVersion: null,
+          },
+        }),
+      )
+      sendJson(res, 201, { experiment, ...out })
       return
     }
 

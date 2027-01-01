@@ -1169,14 +1169,14 @@ export const chatText = {
   'chat.team.tabExperiments': { zh: '实验', en: 'Experiments' },
   'chat.experiment.new': { zh: '新建实验', en: 'New experiment' },
   'chat.experiment.newHint': {
-    zh: '创建独立实验和实验对话；此时尚未保存流程，也不会开始运行。',
-    en: 'Create an independent experiment and its conversation. No flow is saved and nothing starts yet.',
+    zh: '实验目录由平台分配并固定。创建后仍是空草案，不会自动保存流程或开始运行。',
+    en: 'The platform assigns and fixes the experiment directory. Creating it leaves an empty draft; no flow is saved and nothing runs automatically.',
   },
-  'chat.experiment.title': { zh: '实验标题', en: 'Experiment title' },
-  'chat.experiment.titlePlaceholder': {
-    zh: '例如：验证训练后的模型',
-    en: 'For example: validate the trained model',
+  'chat.experiment.placeholder': {
+    zh: '描述实验目标，或者先创建空实验…',
+    en: 'Describe the experiment goal, or create an empty experiment first…',
   },
+  'chat.experiment.untitled': { zh: '未命名实验', en: 'Untitled experiment' },
   'chat.experiment.create': { zh: '创建实验', en: 'Create experiment' },
   'chat.experiment.draftStatus': {
     zh: '实验已创建，流程还是空草案。',
